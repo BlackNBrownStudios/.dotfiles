@@ -587,3 +587,20 @@ partial_said() { dispatch_store partial-said -- ${2:+"$2"} <<<"$1"; }
 # partial_rest_merged <item json> <since> -> the PRs the final landing waits on, once every one has merged after <since> (the
 # review: stamp of its park); fails otherwise (fleet src/dispatch/partial.rs).
 partial_rest_merged() { dispatch_store partial-rest-merged --since "$2" <<<"$1"; }
+
+# partial_void <slug> <session> -- settle_item's partial whose rest is void (every PR closed with no change left, partial.rs rest_void) is no partial: those refs
+# leave pr: and open_pr:, partial: clears, and settle_item goes on with the PRs left, which landed, so it closes on
+# them; merged: goes, as agent-queue set drops it on a new pr:, and settle_item reads the merge again. Rewrites
+# settle_item's it to match the item. Fails, the item untouched, when the
+# rest is not void, no PR is left, or the item cannot be rewritten.
+partial_void() {
+  local void pr open
+  void=$(dispatch_store partial-rest-void <<<"$it") || return 1
+  IFS=$'\x1f' read -r pr open < <(jq -r --arg v " ${void,,} " 'def keep: [split(" ")[] | select(. != "") | . as $r
+    | select($v | contains(" " + ($r | ascii_downcase) + " ") | not)] | join(" ");
+    [(.pr // "" | keep), (.open_pr // "" | keep)] | join("\u001f")' <<<"$it")
+  [ -n "$pr" ] && AQ_PR_PROVEN=1 agent-queue set "$1" "pr=$pr" "open_pr=$open" partial= >/dev/null || return 1
+  it=$(jq -c --arg p "$pr" --arg o "$open" '.pr = $p | .open_pr = $o | .partial = "" | del(.merged)' <<<"$it")
+  note_add "$1" "$it" "session $2 ended; $void closed with no change left to land, so it settles on $pr"
+  logline "reaped $2: queue item $1: its partial rest $void closed with no change left to land; it settles on $pr"
+}

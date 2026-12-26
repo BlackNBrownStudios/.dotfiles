@@ -554,7 +554,7 @@ lost_ladder() { jq -r 'select((.trainee // "") + (.direct // "") != "") | "agent
 # with a pending ask for its item is held on it where ask_home puts it (its board row behind the ask,
 # else queued/ with the ask's hold tag; a review item too), and one that ended at the plan's usage limit, after a partial landing,
 # or before its `after:` item finished, goes back to queued/ for its next start.
-# A partial goes to settle_partial.
+# A partial goes to settle_partial, unless its rest has nothing left to land: then it settles on its own PRs (partial_void, ar-10147).
 # Each note is added in front of the one the session left (note_add), never over it.
 settle_item() {
   local st it pr report info state='' oid head='' ci='' mergeable='' reruns='' redjobs='' end=() why='' ask after; st=$(item_state "$1" ${5+"$5"})
@@ -570,7 +570,7 @@ settle_item() {
   }
   case "$st" in running | review) ;; *) logline "reaped $2: queue item $1 ${st:-gone}"; return 0 ;; esac
   it=$(item_with_branch_pr "$1" "$2" '' ${5+"$5"})
-  [ "$(jq -r '.partial // ""' <<<"$it")" != yes ] || { settle_partial "$1" "$2"; return 0; }
+  [ "$(jq -r '.partial // ""' <<<"$it")" != yes ] || partial_void "$1" "$2" || { settle_partial "$1" "$2"; return 0; }
   IFS=$'\x1f' read -r pr report oid < <(jq -r '[.pr // "", .report // "", .merged // ""] | join("\u001f")' <<<"$it")
   if [ -n "$pr" ] && [ -n "$oid" ]; then state=MERGED
   elif [ -n "$pr" ]; then info=$(pr_snap_line "$pr" || item_pr_state "$1" "$it") || info=''; read -r state oid head ci mergeable reruns redjobs <<<"$info"; oid=${oid#-} oid=${oid//,/ } head=${head#-}

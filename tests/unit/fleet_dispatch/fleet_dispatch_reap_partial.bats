@@ -164,3 +164,37 @@ open_pr_partial() {
   assert_output --partial 'ended: its final landing, after a PR merged as a partial, now that o/game#12 o/game#13 o/game#14 merged)'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.pr_owner // ""), (.partial_parked // ""), (.own_pr // "")] | join("|")')" "queued|||"
 }
+
+@test "reap: a parked partial whose rest PR has no change left closes on its merged PR" {
+  # NEGATIVE CONTROL: partial_waits_on counted o/game#13 after it closed with nothing left to land (no changed file,
+  # additions and deletions 0), so the item sat parked in review after o/game#12 merged, as p18r did on
+  # kblack0610/.dotfiles-private#338 after .dotfiles#5230 (12-16 to 12-17, ar-10147). The stub prints pr.13 as
+  # rest_void reads it: state, changedFiles, additions, deletions.
+  pr_item MERGED
+  agent-queue set fix-crash "merged=$OID" partial=yes 'pr=o/game#12 o/game#13' open_pr=o/game#13 landed_by=s1=o/game#12 >/dev/null
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ -s "$NOTES_FIXTURE/pr.$3" ] || exit 1; cat "$NOTES_FIXTURE/pr.$3"'
+  # While o/game#13 still carries a change, its runs end without the final landing and it parks in review.
+  set_pr 12 "MERGED $OID"
+  set_pr 13 'CLOSED 2 3 1'
+  run cmd_reap
+  assert_output --partial 'requeued queue item fix-crash'
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join("|")')" "review|yes"
+  # A file with no line change (a binary asset) is still a change: it stays parked.
+  set_pr 13 'CLOSED 1 0 0'
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join("|")')" "review|yes"
+  # An open one reads 0/0 before gh has computed its diff: it stays parked.
+  set_pr 13 'OPEN 0 0 0'
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join("|")')" "review|yes"
+  # Its branch caught up with a base that landed the same change and it closed: nothing is left, so it settles on o/game#12.
+  set_pr 13 'CLOSED 0 0 0'
+  run cmd_reap
+  assert_success
+  assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr, .open_pr, (.partial // "")] | join("|")')" "done|o/game#12||"
+  grep -qF -- '- [x] fix crash' "$NOTES_FIXTURE/rows.game.agent"
+}

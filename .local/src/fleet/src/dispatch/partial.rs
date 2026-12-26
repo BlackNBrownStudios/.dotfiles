@@ -4,6 +4,7 @@
 //! partial-owned                   exit 0 when own_parked_pr owns the partial's open PR (partial_parked names its rest) (adopt.sh partial_owned)
 //! partial-said [rest]             "<landed> merged as a partial", with `rest` the PRs still to land (adopt.sh partial_said)
 //! partial-rest-merged --since S   the PRs the final landing waits on once every one merged after S; exit 1 otherwise (adopt.sh partial_rest_merged)
+//! partial-rest-void               the PRs the final landing waits on when every one closed with no change left; exit 1 otherwise (adopt.sh partial_rest_void)
 //! pr-live-line --fields F REF PROJECT        the PR_STATE line of one PR read live; exit 1 when the forge does not answer (adopt.sh pr_live_line)
 //! pr-snap --jobs N --fields F                a queue list on stdin: "<ref>\t<PR_STATE line>" for each review item's open PR, N reads at once (adopt.sh reap_prs)
 
@@ -19,13 +20,19 @@ use std::sync::Mutex;
 
 pub(crate) const OPS: &Ops = &[
     ("partial-owned", &[], 0, |c| Ok(verdict(owned(&item(c)?)))),
-    ("partial-said", &[], 0, |c| {
+    ("partial-said", &[], 1, |c| {
         let rest = c.words.first().is_some_and(|w| w == "rest");
         Ok(text_out(&said(&item(c)?, rest)))
     }),
     ("partial-rest-merged", &["--since"], 0, |c| {
         let since = need(c, "--since")?;
         Ok(match rest_merged(&item(c)?, since) {
+            Some(refs) => text_out(&refs),
+            None => 1,
+        })
+    }),
+    ("partial-rest-void", &[], 0, |c| {
+        Ok(match rest_void(&item(c)?) {
             Some(refs) => text_out(&refs),
             None => 1,
         })
@@ -49,10 +56,10 @@ pub(crate) const OPS: &Ops = &[
 /// waits on (an older stamp of the raw `pr:` also counts).
 fn owned(it: &Value) -> bool {
     let rest = partial_rest(it);
-    let parked = it.at("partial_parked").text();
+    let parked = it.str_at("partial_parked");
     !rest.is_empty()
         && !parked.is_empty()
-        && (parked == rest.join(" ") || parked == it.at("pr").text())
+        && (parked == rest.join(" ") || parked == it.str_at("pr"))
 }
 
 /// partial_said: what reap's notes, rows and asks say a partial landed, with the part still to land.
@@ -76,7 +83,7 @@ fn said(it: &Value, rest: bool) -> String {
 /// the last merged after `since` (the stamp of the park, so a merge acted on never sends it back twice).
 fn rest_merged(it: &Value, since: &str) -> Option<String> {
     let since = clock::epoch(since)?;
-    let project = it.at("project").text();
+    let project = it.str_at("project");
     let refs = partial_rest(it);
     if refs.is_empty() {
         return None;
@@ -86,14 +93,13 @@ fn rest_merged(it: &Value, since: &str) -> Option<String> {
         if !sys::is_repo_ref(r) {
             return None;
         }
-        let l = pr_line(
-            r,
-            &project,
-            "state,mergedAt",
-            r#"[.state, (.mergedAt // "-")] | join(" ")"#,
-        )
-        .ok()?;
-        let (st, at) = l.split_once(' ')?;
+        let dir = sys::pr_dir(r, project);
+        let pick = r#"[.state, (.mergedAt // "-")] | join(" ")"#;
+        let view = sys::forge_pr(&["view", r, &dir, "state,mergedAt", pick], true);
+        if !view.ok() {
+            return None;
+        }
+        let (st, at) = view.out.trim_end().split_once(' ')?;
         if st != "MERGED" || !at.starts_with(|ch: char| ch.is_ascii_digit()) {
             return None;
         }
@@ -102,24 +108,54 @@ fn rest_merged(it: &Value, since: &str) -> Option<String> {
     (last > since).then(|| refs.join(" "))
 }
 
-/// reap_prs: each review item's PR that names one (owner/repo#N, no `merged:`), read once, `jobs` at once.
-/// An open PR whose mergeable reads UNKNOWN (the forge recomputing after a push to its base) is left out,
-/// so its item reads live (ar-9893).
-fn snap(list: &str, jobs: usize, fields: &str) -> Vec<String> {
+/// partial_rest_void: the refs the final landing waits on, space-joined, once every one closed unmerged
+/// with nothing left to land: no changed file, no added or deleted line. A changed file with no line
+/// change (a binary asset) is still a change (ar-10147).
+fn rest_void(it: &Value) -> Option<String> {
+    let project = it.str_at("project");
+    let refs = partial_rest(it);
+    if refs.is_empty() {
+        return None;
+    }
+    for r in &refs {
+        if !sys::is_repo_ref(r) {
+            return None;
+        }
+        let dir = sys::pr_dir(r, project);
+        let pick = r#"[.state, (.changedFiles // "-"), (.additions // "-"), (.deletions // "-")] | map(tostring) | join(" ")"#;
+        let fields = "state,changedFiles,additions,deletions";
+        let view = sys::forge_pr(&["view", r, &dir, fields, pick], true);
+        if !view.ok() || view.out.trim_end() != "CLOSED 0 0 0" {
+            return None;
+        }
+    }
+    Some(refs.join(" "))
+}
+
+/// The PRs a snap reads, each once with its project: a review item's one `owner/repo#N`, no `merged:`.
+fn snap_refs(list: &str) -> Vec<(String, String)> {
     let mut refs: Vec<(String, String)> = vec![];
     for row in list.lines().filter_map(json::parse) {
-        let pr = row.at("pr").text();
-        let ok = row.at("state").text() == "review"
-            && row.at("merged").text().is_empty()
+        let pr = row.str_at("pr").to_string();
+        let ok = row.str_at("state") == "review"
+            && row.str_at("merged").is_empty()
             && sys::is_repo_ref(&pr)
             && !pr.contains(' ')
             && pr
                 .rsplit_once('#')
                 .is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
         if ok && !refs.iter().any(|(r, _)| *r == pr) {
-            refs.push((pr, row.at("project").text()));
+            refs.push((pr, row.str_at("project").to_string()));
         }
     }
+    refs
+}
+
+/// reap_prs: each review item's PR that names one (owner/repo#N, no `merged:`), read once, `jobs` at once.
+/// An open PR whose mergeable reads UNKNOWN (the forge recomputing after a push to its base) is left out,
+/// so its item reads live (ar-9893).
+fn snap(list: &str, jobs: usize, fields: &str) -> Vec<String> {
+    let refs = snap_refs(list);
     let todo = Mutex::new(refs.iter().enumerate());
     let done = Mutex::new(vec![]);
     std::thread::scope(|s| {
@@ -177,6 +213,19 @@ mod tests {
             "o/r#1 merged as a partial, o/r#2 still to land"
         );
         assert_eq!(said(&v("{}"), false), "a PR merged as a partial");
+    }
+
+    #[test]
+    fn a_snap_reads_each_review_items_unmerged_pr_once() {
+        let list = r#"{"state":"review","pr":"o/r#1","project":"p"}
+{"state":"review","pr":"o/r#1","project":"p"}
+{"state":"review","pr":"o/r#2","merged":"abc","project":"p"}
+{"state":"running","pr":"o/r#3","project":"p"}
+{"state":"review","pr":"o/r#4 o/r#5","project":"p"}
+{"state":"review","project":"p"}
+{"state":"review","pr":"o/r#6"}"#;
+        let want = [("o/r#1", "p"), ("o/r#6", "")].map(|(a, b)| (a.to_string(), b.to_string()));
+        assert_eq!(snap_refs(list), want);
     }
 
     #[test]
