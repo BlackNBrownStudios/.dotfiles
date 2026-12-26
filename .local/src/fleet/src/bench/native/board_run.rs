@@ -158,13 +158,13 @@ fn reads(cache: &Cache) -> Option<Reads> {
         return None;
     };
     let items = items(cache);
-    let owned = match items.as_ref().map(|i| owned(&text, i)) {
-        Some(Some(o)) => o,
-        _ => {
+    // An unread queue reads null with no line of its own: only a failed owners call is said.
+    let owned = items.as_ref().map_or(Value::Null, |i| {
+        owned(&text, i).unwrap_or_else(|| {
             io::say("board: the owned rows cannot be read, so stale doing reads ?");
             Value::Null
-        }
-    };
+        })
+    });
     let (rc, doc) = cache.read(&io::words(&conf::get("BENCH_DOCTOR_PROJECTS_CMD")));
     let doctor = if rc == 0 {
         doctor_counts(&doc)
