@@ -462,7 +462,7 @@ settle_partial() {
   fi
   # Handed off awaiting its open PR's checks: parked on that PR; one no longer open goes on below like any other run.
   [ "$st" != review ] || [ -n "$cleared$merged" ] || partial_owned "$it" || ! awaits_checks "$it" ||
-    ! partial_own_open_pr "$1" "$2" "$it" || return 0
+    ! own_first_open "$1" "$2" "$it" || return 0
   head=$(note_head "$it")
   if [ -n "$cleared$merged" ] || { [[ "$head" != *"ended: $PARTIAL_REQUEUED"* && "$head" != *"$PARTIAL_PARKED"* ]] &&
     ! partial_owned "$it"; }; then
@@ -477,7 +477,7 @@ settle_partial() {
     return 0
   fi
   [ "$st" = review ] || reap_move "$1" review --if "$st" >/dev/null || return 0
-  ! partial_own_open_pr "$1" "$2" "$it" || return 0
+  ! own_first_open "$1" "$2" "$it" || return 0
   [[ "$head" == *"$PARTIAL_PARKED"* ]] ||
     note_add "$1" "$it" "session $2 $PARTIAL_PARKED; parked in review until its after: item or the rest of its PRs land"
   reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 waits for its final landing (partial, its requeued run ended without it)" \
@@ -486,7 +486,7 @@ settle_partial() {
 
 # awaits_checks <item json> -- the run that ended handed the item off waiting on its open PR's checks (agent-land
 # wait_handoff: end_reason handoff, awaiting: that PR). reap reads its session as ended whatever its pane does
-# (reap_once), and a partial is parked on that PR as partial_own_open_pr parks one: a requeue would start a session
+# (reap_once), and a partial is parked on that PR as own_first_open parks one: a requeue would start a session
 # only to wait on the same checks. agent-queue refused that handoff for a partial, and bar-231's session waited 14h on
 # unity-core-playground#3683 (ar-7559). end_reason goes when a run starts, and once parked partial_owned holds it; a
 # PR no longer open gets the run's usual requeue or park.
@@ -622,9 +622,9 @@ settle_item() {
   OPEN) reap_unstuck "$1" ;;
   MERGED) [ -z "$oid" ] || watch_wait "$1" || reap_unstuck "$1" ;;
   esac
-  # Already parked on its open PR, this pass reaps nothing: no event for every pass of the wait,
-  # unless its checks finished with nobody on it (own_parked_pr).
-  [ "$state:$st" != OPEN:review ] || { own_parked_pr "$1" "$2" "$it" "$head" "$ci" "$mergeable" "$reruns" "$redjobs"; return 0; }
+  # Already parked on its open PR, this pass reaps nothing: no event for every pass of the wait, unless its checks
+  # finished with nobody on it (own_parked_pr, on the first open of its PRs).
+  [ "$state:$st" != OPEN:review ] || { own_first_open "$1" "$2" "$it" "$pr" "$info" || :; return 0; }
   case "$st:$pr$report" in review:)
     [ -z "$(jq -r '.note // ""' <<<"$it")" ] || return 0
     note_add "$1" "$it" "session $2 ended; $st without a PR"

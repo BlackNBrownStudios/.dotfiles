@@ -180,8 +180,6 @@ struct Land {
     url: String,
     /// The merge commit, once the forge names it.
     oid: String,
-    /// The `open_pr:` this landing's own replaced.
-    prior_open: String,
     /// The merge commit of each other PR the item records.
     prior_oid: HashMap<String, String>,
     /// The name the forge gives each repo the item's refs name.

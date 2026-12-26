@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::ctx::{text, Ctx};
+use super::ctx::Ctx;
 use super::{fail, Gate};
 use crate::{planlinks, plans};
 
@@ -32,18 +32,47 @@ pub fn loose(c: &Ctx) -> Gate {
     fail("loose", format!("{item} filed open row(s) {rows} that no phase of {plan} takes. Two ways out: take each into the plan, a phase line \"- [ ] P<N> <what> takes <row id> (after N; needs ...)\" then agent-queue add --plan {plan} (or \"takes <row id>\" on this phase's own line when this PR does that work); or ask the human to drop it (agent-ask post). Then re-run agent-land; nothing was merged"))
 }
 
-/// The item's own `open_pr:` set to this PR before the gates run, so a landing that ends unmerged leaves its item parked
-/// on it (fleet-dispatch settle, ar-4551). Returns the one it replaces, for a --partial landing to hand open_pr: back to
-/// (ar-9167), read now and not from the record the run began with: another landing may have moved it since.
-pub fn record_open(c: &Ctx) -> String {
-    if !c.done_as.is_empty() {
-        return String::new();
+/// " -<ref>" for each PR but this one the item's `open_pr:` names that --supersedes closes (`sup_ref`) or its forge
+/// reads merged, closed or missing (forge-pr view's exit 3). One the forge cannot say stays: nothing else names an
+/// unmerged PR (ar-11430).
+pub fn gone_prs(c: &Ctx, sup_ref: &str) -> String {
+    let project = c.of("project");
+    let mut gone = String::new();
+    for r in c.of("open_pr").split_whitespace() {
+        if r == c.pr_ref || r == c.pr {
+            continue;
+        }
+        let done = r == sup_ref || {
+            let dir = c.forge_pr(&["dir", r, &project]).unwrap_or_default();
+            match super::ctx::run(&mut c.forge_cmd(&[
+                "view",
+                r,
+                &dir,
+                "state,mergeCommit",
+                ".state",
+            ])) {
+                (0, st, _) => matches!(st.trim(), "MERGED" | "CLOSED"),
+                (rc, _, _) => rc == 3,
+            }
+        };
+        if done {
+            gone += &format!(" -{r}");
+        }
     }
-    let prior = c.show(&c.item).map(|it| text(&it, "open_pr"));
-    if c.aq(&["set", &c.item, &format!("open_pr={}", c.pr_ref)]).rc != 0 {
+    gone
+}
+
+/// This PR put first in the item's own `open_pr:` before the gates run, so a landing that ends unmerged leaves its item
+/// parked on it (fleet-dispatch settle, ar-4551). The store edits the list under its lock, so the item's other open PRs
+/// stay on it and only the finished ones go (gone_prs, ar-11430).
+pub fn record_open(c: &Ctx, sup_ref: &str) {
+    if !c.done_as.is_empty() {
+        return;
+    }
+    let edit = format!("open_pr=+{}{}", c.pr_ref, gone_prs(c, sup_ref));
+    if c.aq(&["set", &c.item, &edit]).rc != 0 {
         eprintln!("item: could not record open_pr:{} on {}", c.pr_ref, c.item);
     }
-    prior.unwrap_or_default()
 }
 
 /// A red item for a Sentinel watch cannot close ok while its watch's probe still trips; the PR merged (and autopull ran

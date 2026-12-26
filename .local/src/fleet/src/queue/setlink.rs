@@ -1,5 +1,5 @@
 //! agent-queue `set` and `link`, native (the bash set they replace is gone). `set` writes an item's
-//! fields: each key=value is checked before the queue lock (its shape, a hold tag, a job, a priority, an
+//! fields (an `open_pr="+<ref> -<ref>"` edits the item's list in place): each key=value is checked before the queue lock (its shape, a hold tag, a job, a priority, an
 //! after:, an end, a PR's claim on the item, a project), then under the lock the owner checks run (a red, a
 //! plan phase, a taken row: one live item each) and every field goes on in one rename. The lock is let go
 //! before notes writes a row (the priority, a moved row, taken rows), as move does (ar-3025). `link` gives an
@@ -13,6 +13,7 @@ use super::additem;
 use super::addops::{self, die};
 use super::cancelverbs::{stranded, unlanded};
 use super::moveverbs::{fatal, stamp_outcome, world, Ends};
+use super::openpr::{open_pr_list, open_pr_named};
 use super::owners::{self, Ask, Item};
 use super::setverbs::{env, exclusive, find, item_set, synced, who};
 use super::{
@@ -441,7 +442,8 @@ fn landed_refusal(c: &SetCall, item_landed_by: &str, old_pr: &str, new_pr: &str)
 }
 
 /// The written form of each key=value: takes the resolved rows, session its qualified name, after a word
-/// list, pr and open_pr a PR list (a space list, as agent-land and reap split it, ar-1228), phases a word
+/// list, pr and open_pr a PR list (a space list, as agent-land and reap split it, ar-1228; an open_pr= edit
+/// applied to `open_pr`, the item's list now), phases a word
 /// list, title one line. `has_keys`: the item has phase_keys: (add --plan wrote them), so a hand after= is
 /// marked after_by_hand and a hand phases= drops the keys, as a number set by hand wins. The pairs to write and
 /// the header keys to drop.
@@ -449,6 +451,7 @@ fn writes(
     kvs: &[String],
     takes_set: &str,
     sessions: &[String],
+    open_pr: &str,
     mut has_keys: bool,
 ) -> (Vec<(String, String)>, Vec<&'static str>) {
     let (mut pairs, mut drop) = (Vec::new(), Vec::new());
@@ -464,7 +467,8 @@ fn writes(
                 }
                 takes::word_list(v).join(" ")
             }
-            "pr" | "open_pr" => admit::pr_list(v).join(" "),
+            "pr" => admit::pr_list(v).join(" "),
+            "open_pr" => open_pr_list(v, open_pr).join(" "),
             "phases" => {
                 drop.push("phase_keys");
                 has_keys = false;
@@ -492,15 +496,15 @@ fn pre(s: &Setting, c: &SetCall, ends: &Ends) -> Result<Pre, i32> {
         sessions: Vec::new(),
     };
     let me = env("AGENT_QUEUE_ITEM");
-    let own_set = admit::pr_list(
-        &c.kvs
-            .iter()
-            .filter(|kv| matches!(key(kv), "pr" | "open_pr"))
-            .map(|kv| val(kv))
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
-    .join(" ");
+    let mut own_set = Vec::new();
+    for kv in &c.kvs {
+        match key(kv) {
+            "pr" => own_set.extend(admit::pr_list(val(kv))),
+            "open_pr" => own_set.extend(open_pr_named(val(kv)).map_err(die)?),
+            _ => {}
+        }
+    }
+    let own_set = own_set.join(" ");
     for kv in &c.kvs {
         let (k, v) = (key(kv), val(kv));
         match k {
@@ -535,7 +539,8 @@ fn pre(s: &Setting, c: &SetCall, ends: &Ends) -> Result<Pre, i32> {
                     return Err(die(why));
                 }
             }
-            "pr" | "open_pr" => pr_checks(s, &c.slug, &me, v)?,
+            "pr" => pr_checks(s, &c.slug, &me, &admit::pr_list(v))?,
+            "open_pr" => pr_checks(s, &c.slug, &me, &open_pr_named(v).map_err(die)?)?,
             "project" => project_check(s, v)?,
             "session" => p.sessions.push(qualified(s, v)?),
             _ => {}
@@ -574,16 +579,15 @@ fn after_check(s: &Setting, c: &SetCall, v: &str) -> Result<(), i32> {
 
 /// A pr= or open_pr= a queue item's session adds must name the item (pr_claim); one written outside a
 /// session must name a PR its forge knows (pr_known). Both read the forge, so both run before the lock.
-fn pr_checks(s: &Setting, slug: &str, me: &str, v: &str) -> Result<(), i32> {
-    let refs = admit::pr_list(v);
+fn pr_checks(s: &Setting, slug: &str, me: &str, refs: &[String]) -> Result<(), i32> {
     let forge = Forge(s.entry());
     let item = find(s, slug, true)?.map(|f| PrItem::of(&f));
     if env("AQ_PR_PROVEN").is_empty() {
-        pr_claim(me, slug, item.as_ref(), &refs, &|r, p| forge.body(r, p)).map_err(die)?;
+        pr_claim(me, slug, item.as_ref(), refs, &|r, p| forge.body(r, p)).map_err(die)?;
     }
     if me.is_empty() {
         let old = item.map(|i| i.old).unwrap_or_default();
-        forge.known(&refs, &old).map_err(die)?;
+        forge.known(refs, &old).map_err(die)?;
     }
     Ok(())
 }
@@ -813,6 +817,7 @@ fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf
         &c.kvs,
         &p.takes_set,
         &p.sessions,
+        &hold::head(&fs, "open_pr"),
         !hold::head(&fs, "phase_keys").is_empty(),
     );
     let set_merged = c.kvs.iter().any(|kv| key(kv) == "merged");
@@ -1397,14 +1402,20 @@ mod tests {
     #[test]
     fn writes_shape_each_value_and_drop_phase_keys_on_a_hand_phases() {
         let kvs = words("after=a,b,a pr=https://github.com/o/r/pull/7,o/r#8 session=x title=t");
-        let (pairs, drop) = writes(&kvs, "", &["w:x".into()], true);
+        let (pairs, drop) = writes(&kvs, "", &["w:x".into()], "", true);
         let get = |k: &str| pairs.iter().find(|(p, _)| p == k).map(|(_, v)| v.as_str());
         assert_eq!(get("after"), Some("a b"));
         assert_eq!(get("after_by_hand"), Some("yes"));
         assert_eq!(get("pr"), Some("o/r#7 o/r#8"));
         assert_eq!(get("session"), Some("w:x"));
         assert!(drop.is_empty());
-        let (pairs, drop) = writes(&words("phases=3,4 after=a takes=x"), "ar:ar-1", &[], true);
+        let (pairs, drop) = writes(
+            &words("phases=3,4 after=a takes=x"),
+            "ar:ar-1",
+            &[],
+            "",
+            true,
+        );
         assert_eq!(drop, ["phase_keys"]);
         assert!(
             !pairs.iter().any(|(k, _)| k == "after_by_hand"),

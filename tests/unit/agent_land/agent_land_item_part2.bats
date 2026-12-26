@@ -399,6 +399,46 @@ EOS
   assert_equal "$(jq -r '.open_pr // "gone"' <<<"$output")" 'o/r#9'
 }
 
+# ar-11430: each re-run on .dotfiles#6782 dropped .dotfiles-private#658 from ar-11107's open_pr: (2026-12-22).
+@test "re-running agent-land on the first of an item's two PRs keeps the second in open_pr:, until its forge reads it done (ar-11430)" {
+  # NEGATIVE CONTROL: record_open wrote open_pr: whole, so a run that ended on red checks left o/r#42 alone there.
+  local open_pr='agent-queue show tidy-loader --json | jq -r .open_pr'
+  item tidy-loader
+  agent-queue set tidy-loader 'open_pr=o/r#42 o/p#9'
+  printf 'Checks\tfail\t1m\n' >"$NOTES_FIXTURE/checks.out"
+  printf 'Checks\n' >"$NOTES_FIXTURE/checks.failed"
+  run "$LAND" 42 --item tidy-loader --partial
+  assert_failure
+  assert_output --partial 'checks failed: Checks'
+  assert_equal "$(eval "$open_pr")" 'o/r#42 o/p#9'
+  # Recorded second first, this PR still leads: a reader of one ref takes the one this run is on.
+  agent-queue set tidy-loader 'open_pr=o/p#9'
+  run "$LAND" 42 --item tidy-loader --partial
+  assert_equal "$(eval "$open_pr")" 'o/r#42 o/p#9'
+  # A forge that does not answer drops nothing; one that reads it closed does.
+  echo 'not json' >"$NOTES_FIXTURE/prior.json"
+  run "$LAND" 42 --item tidy-loader --partial
+  assert_equal "$(eval "$open_pr")" 'o/r#42 o/p#9'
+  echo '{"state":"CLOSED","mergeCommit":null}' >"$NOTES_FIXTURE/prior.json"
+  run "$LAND" 42 --item tidy-loader --partial
+  assert_equal "$(eval "$open_pr")" 'o/r#42'
+}
+
+@test "a --partial landing that failed once still hands open_pr: to the item's second PR on its re-run (ar-11430)" {
+  # NEGATIVE CONTROL: the second PR lived only in the first run's memory (prior_open), so the re-run cleared open_pr:.
+  item tidy-loader
+  agent-queue set tidy-loader open_pr=o/p#9
+  printf 'Checks\tfail\t1m\n' >"$NOTES_FIXTURE/checks.out"
+  printf 'Checks\n' >"$NOTES_FIXTURE/checks.failed"
+  run "$LAND" 42 --item tidy-loader --partial
+  assert_failure
+  rm "$NOTES_FIXTURE/checks.out"
+  run "$LAND" 42 --item tidy-loader --partial
+  assert_success
+  run agent-queue show tidy-loader --json
+  assert_equal "$(jq -r '"\(.state) \(.pr) \(.open_pr)"' <<<"$output")" 'running o/r#42 o/p#9'
+}
+
 @test "a --partial landing of the PR open_pr: names clears it, so the item never parks on a merged PR (ar-9167)" {
   item tidy-loader
   agent-queue set tidy-loader open_pr=o/r#42
