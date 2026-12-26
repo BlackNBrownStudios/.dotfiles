@@ -458,6 +458,23 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_equal "$(asks | xargs -d '\n' grep -h '^status:' | sort -u)" 'status: cancelled'
 }
 
+@test "protected: each file that sizes CI or checks its size asks alone, and the CI inventory alone does not" {
+  local f
+  protected_change 46 19
+  gate() { "$LAND" store protected-gate --pr 42 --pr-ref o/r#42 --base main --remote origin --item cap --list "$REPO_ROOT/.config/agent-ask/protected-files.md"; }
+  for f in apps/actions-runner-controller/{big-job-room/room.py,listener-values.yaml} scripts/ci/{check-scale-set-sizes,render-ci-topology}.py apps/github-runner-exporter/deployment.yaml tests/{shard,hosted-busy}.sh; do
+    printf '%s\n' ansible/inventory.yml "$f" >"$NOTES_FIXTURE/files"
+    run gate
+    assert_failure 3
+    assert_output --partial "#42 changes $f, which only the human may approve"
+  done
+  # A cut made in the inventory is refused by the size check in home-config's CI, so an ordinary host edit lands unasked.
+  echo ansible/inventory.yml >"$NOTES_FIXTURE/files"
+  run gate
+  assert_success
+  assert_output 'protected: no protected file changed'
+}
+
 @test "protected: the human's yes does not stand in for a second agent on the PR's other files" {
   protected_change 46 19
   printf '%s\n' apps/actions-runner-controller/org-pool/heavy/kustomization.yaml .local/lib/judge.sh >"$NOTES_FIXTURE/files"
