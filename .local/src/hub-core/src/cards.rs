@@ -22,6 +22,7 @@ mod trader_card;
 pub use bar_card::{bar, with_bar};
 pub use flow_card::{flow, inbox};
 pub use health::health;
+use health::with_fleet;
 pub use need_card::needs;
 pub use trader_card::trader;
 
@@ -1247,6 +1248,8 @@ pub struct Reads<'a> {
     pub pipeline: Option<&'a Result<Option<crate::pipeline::Pipeline>, String>>,
     pub alerts: Got<'a, crate::alerts::Alerts>,
     pub infra: Got<'a, crate::infra::Infra>,
+    /// Whether the fleet is on (`fleet_switch`), the Health card's Fleet part; None leaves it out.
+    pub fleet: Option<&'a crate::fleet_switch::FleetSwitch>,
     pub costs: Got<'a, crate::costs::Costs>,
     pub releases: Got<'a, crate::releases::Releases>,
     pub schedules: Got<'a, crate::schedules::Schedules>,
@@ -1445,7 +1448,9 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         ),
     };
     vec![
-        one(r.infra, "health", "Health", health),
+        one(r.infra, "health", "Health", |i| {
+            with_fleet(health(i), r.fleet)
+        }),
         match r.rail {
             None => Card::reading("flow", "Flow"),
             Some(rail) => flow(rail, r.needs),

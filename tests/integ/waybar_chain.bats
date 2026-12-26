@@ -3,7 +3,7 @@
 # `hub bar --json` .chain on the retained agents/<host>/summary/bar (plan jsut-vectorized-crown P3).
 # What these pin: each node's text, class and tooltip come from the document and nothing is counted
 # here; a count over 999 is shortened; a `N stuck` sub shows as xN; an unread count is a red `-`;
-# no document, one older than STALE_SECS (three missed minute sends), or one with no node for the state reads `<word> ?` in amber;
+# no document, one older than BAR_STALE_SECS (three missed minute sends), or one with no node for the state reads `<word> ?` in amber;
 # a node's summary lines (the Running node's one per machine) sit above its rows; the summary and
 # rows are capped to the bar channel's lines with +N more; what hub-core could not read shows in
 # amber; the chain chips share one broker read; the modules are gated and registered.
@@ -75,6 +75,15 @@ send() {
   assert_line --index 1 "<span color='$Y'>The oldest line is 3d old.</span>"
   run "$MODULE" done
   assert_equal "$(text)" "<span color='$D'>Done</span> 12k"
+}
+
+@test "a stage held on purpose is blue, not red, and its hover still says why" {
+  send main 99940 '[]' "$(mknode done Done '"259"' "" neutral "held by human since Dec 23: paused" 0)"
+  run "$MODULE" done
+  assert_equal "$(text)" "<span color='$D'>Done</span> <span color='#6cb6ff'>259</span>"
+  assert_equal "$(class)" ok
+  run tip
+  assert_line --index 1 "<span color='#6cb6ff'>Held by human since Dec 23: paused.</span>"
 }
 
 @test "a stuck sub-count shows as xN beside the count" {
