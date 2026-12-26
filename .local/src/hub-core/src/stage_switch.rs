@@ -94,6 +94,15 @@ impl Stages {
         Stages::of(registry(), &crate::settings_live::holds_now())
     }
 
+    /// Whether a hold somebody set on purpose stops stage `id`: a readable `holds::deliberate` one.
+    /// Such a stage is off, not broken, so it is neutral; an unreadable switch never is.
+    pub fn calm(&self, id: &str) -> bool {
+        self.error.is_none()
+            && (self.rows.iter().filter(|r| r.stage == id))
+                .filter_map(|r| r.held.as_ref())
+                .any(|h| crate::holds::deliberate(&h.kind, &h.by))
+    }
+
     /// Why stage `id` is stopped: its hold, or that its switch cannot be read. None while it runs,
     /// and always for a stage with no hold (intake): it has no switch to read.
     pub fn stop(&self, id: &str) -> Option<String> {

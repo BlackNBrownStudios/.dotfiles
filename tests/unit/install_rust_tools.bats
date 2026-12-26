@@ -258,3 +258,14 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   done < <(local_rust_tools)
   [ "$n" -gt 0 ]
 }
+
+@test "crate_target takes any crate's release build under .local, and nothing else (ar-11431)" {
+  source "$REPO_ROOT/.local/lib/crate-links.sh"
+  local t
+  for t in ../src/target/release/q ../src/fleet/target/release/q ../rust/target/release/q; do
+    crate_target "$t" || fail "$t is no crate link"
+  done
+  for t in ../src/tmux/tags.sh ../../elsewhere/target/release/q ../src/target/debug/q /x/src/target/release/q; do
+    ! crate_target "$t" || fail "$t is a crate link"
+  done
+}
