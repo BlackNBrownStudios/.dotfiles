@@ -41,17 +41,17 @@ load 'fleet_dispatch_run_floors'
   full_fleet
   local old; old=$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%SZ)
   queued_item p high "$old"
-  run cmd_starved
+  run starved_run
   assert_success
   assert_output --partial 'held by a full fleet'
   plan_queued pa '- [ ] one'
   sed -i "s/^queued: .*/queued: $old/" "$AGENT_QUEUE_DIR"/queued/*-pa-p1.md
-  run cmd_starved
+  run starved_run
   assert_success
   assert_output --partial 'held by a full fleet'
   # Negative control: under the target, the same old phase starves at once.
   fleet_state 0
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial 'pa-p1 (high'
 }

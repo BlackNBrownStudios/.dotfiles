@@ -4,9 +4,9 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! held-why --full --chit --mhit --head --waits   a held pass's PICK_WHY from the cause lines on stdin (queue.sh)
-//! queue-twins --dir D                    a line for each slug two active queue files hold (status.sh)
-//! starve-record --file F                 the starve record rewritten from the run's marks on stdin (status.sh)
-//! unowned-last --file F --stale M        the last pass's unowned-row count (status.sh)
+//! queue-twins --dir D                    a line for each slug two active queue files hold (headroom.sh)
+//! starve-record --file F                 the starve record rewritten from the run's marks on stdin (headroom.sh)
+//! unowned-last --file F --stale M        the last pass's unowned-row count (headroom.sh)
 //! parked-by --dir D WHY                  `<parked>\t<ledger>` of each parked ledger of that cause, oldest first (queue.sh)
 
 use super::Call;

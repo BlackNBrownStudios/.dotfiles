@@ -2,21 +2,11 @@
 # fleet-dispatch lib/fill.sh: Tops the queue up from the board (fill, pull-after). The fill itself is fleet src/dispatch/fill.rs, run by fill_op; promote is promote.rs.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# picks_store <op> [<candidates>] -> one `store` op of picks.rs (or approved.rs) over the pass's gates and idle pools: the rows a session
-# may take by the verdicts in force, or those the judge has yet to read. Status 1 when a read failed.
+# picks_store <op> [<candidates>] -> one `store` op of approved.rs (or, for a test, picks.rs) over the pass's gates and idle pools. Status 1 when a read failed.
 picks_store() {
   load_gates
   (walk_env; export TRIAGE_ROUTES; printf '%s\x1d\x1d%s\x1d%s' "${GATES_OUT:-}" "${POOL_IDLE:-}" "${2:-}" | dispatch_store "$1")
 }
-
-# picks <candidates> <room> -> the day rows to launch, one an area, at most <room>, in rank order.
-picks() {
-  [ "$2" -gt 0 ] && [ -n "$1" ] || return 0
-  (walk_env; export TRIAGE_ROUTES; dispatch_store picks --room "$2" <<<"$1")
-}
-
-
-# unjudged_rows -> the open rows no verdict covers yet, tier-3 rows and day candidates, once each. Status 1 when a read failed.
 
 # promote <row> <tags> [<task>] [repeat] [mode] -- one row of a walk or a board read into the queue (`store promote-row`,
 # promote.rs: every refusal, the claim, the item, an epic row's stories or chain). PROMOTED is the item it queued and
@@ -32,7 +22,6 @@ promote() {
   IFS=$ROW_US read -r PROMOTED EPIC_TOOK <<<"${out%%$'\n'*}"
   [[ $out != *$'\n'* ]] || printf '%s\n' "${out#*$'\n'}"
 }
-
 
 # fill_op <op> [flags] [-- words] -> one fill.rs op (`store fill-day`, `promote-ready`, `judge-once`, `fill`) over the
 # pass's gates and idle pools. The op leaves what the pass reads in a state file, which lands here as the pass's own
@@ -65,7 +54,6 @@ promote_ready() { fill_op promote-ready --drained "${FILL_DRAINED:-}" --started 
 judge_once() { fill_op judge-once; }
 fill_held_record() { dispatch_store fill-held-record --fresh "${FRESH_BOARD:-}"; }
 cmd_fill() { fill_op fill -- "$@"; }
-
 
 # cmd_pull_after [--queue-only] <row id> -- the open board rows gated #after/<row id>, on Tasks or in `## Waiting`
 # (one aimed at a later release stays there, as `rows` leaves it out), agent rows and epics only, since the human's own row

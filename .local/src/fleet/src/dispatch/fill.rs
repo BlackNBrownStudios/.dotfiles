@@ -468,12 +468,16 @@ impl Fill {
     /// mix is off or either read fails.
     fn project_gaps(&self) -> Vec<String> {
         let mix = sys::queue_read(&["mix", "--json"]);
+        // The active list reads every item's gates, so a mix that is off never asks for it.
+        if !mix.ok() {
+            return Vec::new();
+        }
         // A pass's own snapshot of the active list (ACTIVE_SNAP, set even when empty) wins over a read.
         let (code, items) = match std::env::var("ACTIVE_SNAP") {
             Ok(snap) => (0, snap),
             Err(_) => snap::active(&self.scratch),
         };
-        if !mix.ok() || code != 0 {
+        if code != 0 {
             return Vec::new();
         }
         let Some(mix) = json::values(&mix.out).into_iter().next() else {

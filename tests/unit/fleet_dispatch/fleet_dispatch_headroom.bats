@@ -17,7 +17,7 @@ load 'main'
   assert_failure
   queued_item old high "$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%SZ)"
   acct main:pace
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_equal "$(cat "$NOTES_FIXTURE/room.n")" 1
 }
@@ -33,7 +33,7 @@ load 'main'
   # A machine held by load still names the dead gate, as the pass's row-state record reads it, and fails.
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   run row_state_write; assert_success
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial 'board rows gated on what can never clear, or that route did not move on two passes in a row:'
   assert_output --partial 'gm-8 (game, human): #ask/dead1 never clears: '
@@ -54,7 +54,7 @@ load 'main'
   assert_line --regexp $'^ungate\tgame\tgm-4\t#after/gm-5 waits on a row dropped or never filed: '
   refute_output --partial 'gm-2'
   # route has a move for them, so starved does not page them on the first record
-  run cmd_starved
+  run starved_run
   assert_success
   refute_output --partial 'gm-3 ('
   refute_output --partial 'gm-4 ('
@@ -71,14 +71,14 @@ load 'main'
   # line (fleet-bench's watch red lines), so that line is the dead row, not the held or the dry line.
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   run row_state_write; assert_success
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial 'trainee pool dry since '
   assert_equal "${lines[-1]}" '  gm-3 (game, waits): #after/2026-11-23 never clears: after 2026-11-23: no board row has that id; a date is an at gate: #at/2026-11-23/HHMM'
   # Negative control: with the gate gone (and the next pass's record), the dry pool alone trips nothing.
   notes ptask game --owner agent tag --remove after/2026-11-23 gm-3
   run row_state_write; assert_success
-  run cmd_starved
+  run starved_run
   assert_success
   refute_output --partial 'can never clear'
 }
