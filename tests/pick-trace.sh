@@ -32,14 +32,36 @@ _test_pick_trace_files() {
 }
 
 # _test_pick_trace_tests: `<test>\t<blobs>` for each .bats file of the fast tiers at HEAD, <test> as
-# pick.sh names it (under tests/): its blob, then those of the .bash files beside it, which it can
-# load. A test whose line differs from the map's has changed since the trace was taken.
+# pick.sh names it (under tests/): its blob, then those of the .bash files beside it that it can load:
+# each one a line of it with `load` or `.bash` names, or a line of a .bash so counted, and
+# setup_suite.bash, which bats loads itself; all of them when such a line builds the name (`load "$x"`, not `load "$dir/common"`).
+# A test whose line differs from the map's has changed since the trace was taken. Why by name: 7 of the
+# 315 tests in tests/unit load pick.bash, and each change to it marked all 315 (ar-11226).
 _test_pick_trace_tests() {
-  git -C "$_TEST_PICK_REPO" ls-tree -r HEAD -- tests/unit tests/integ 2>/dev/null | awk -F'\t' '
-    { split($1, m, " "); d = $2; sub(/\/[^\/]*$/, "", d)
-      if ($2 ~ /\.bash$/) lib[d] = lib[d] " " m[3]
-      else if ($2 ~ /\.bats$/) { blob[$2] = m[3]; dir[$2] = d } }
-    END { for (p in blob) print substr(p, 7) "\t" blob[p] lib[dir[p]] }' | sort
+  { git -C "$_TEST_PICK_REPO" ls-tree -r HEAD -- tests/unit tests/integ 2>/dev/null || return 1
+    git -C "$_TEST_PICK_REPO" grep -E '(^|[^A-Za-z0-9_])load([^A-Za-z0-9_]|$)|\.bash([^A-Za-z0-9_]|$)' HEAD -- \
+      'tests/unit/*.ba[ts]*' 'tests/integ/*.ba[ts]*' 2>/dev/null || [ $? -eq 1 ] # 1: no test loads a file
+  } | awk '
+    # reach(p): puts in want the .bash files beside p that it names, and those they name.
+    function reach(p,   k, l, n) {
+      n = split(libs[dir[p]], l, " ")
+      for (k = 1; k <= n; k++) if ((p in built || (p, l[k]) in names || l[k] == "setup_suite") && !(l[k] in want)) { want[l[k]]; reach(dir[p] "/" l[k] ".bash") }
+    }
+    !/^HEAD:/ {
+      split($0, a, "\t"); split(a[1], m, " "); p = d = n = a[2]; sub(/\/[^\/]*$/, "", d); sub(/^.*\//, "", n)
+      if (p !~ /\.ba(sh|ts)$/) next
+      blob[p] = m[3]; dir[p] = d
+      if (sub(/\.bash$/, "", n)) { lib[d, n] = m[3]; libs[d] = libs[d] " " n }
+      next
+    }
+    { s = substr($0, 6); i = index(s, ":"); p = substr(s, 1, i - 1); s = substr(s, i + 1)
+      if (s ~ /(^|[^A-Za-z0-9_])load[[:space:]]+[^[:space:]]*[$][^[:space:]\/]*([[:space:]]|$)/ || s ~ /([$][A-Za-z0-9_]+|[}*])\.bash/) built[p]
+      while (match(s, /[A-Za-z0-9_-]+/)) { w = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH); if ((dir[p], w) in lib) names[p, w] } }
+    END { for (p in blob) if (p ~ /\.bats$/) {
+      split("", want); reach(p); line = substr(p, 7) "\t" blob[p]
+      n = split(libs[dir[p]], l, " ")
+      for (k = 1; k <= n; k++) if (l[k] in want) line = line " " lib[dir[p], l[k]]
+      print line } }' | sort
 }
 
 # _test_pick_trace_sums <dir>: `<file>\t<function>\t<sums>\t<ids>` for each function of the scope's
@@ -79,28 +101,35 @@ _test_pick_trace_read() { pick_core trace-read "$1" "$2" || printf 'W\tagent-cor
 # now runs `agent-queue add`), so the tests that run it are judged by the read (test_pick_trace). A test
 # file of the fast tiers and a .bash beside it are left out: their own change since the map already marks
 # them (_test_pick_trace_tests' blobs). So is binary media, which no test reads for words; a doc or text
-# file stays, as a test that reads one can run what it names (code-review). The paths are named first and
+# file stays, as a test that reads one can run what it names (code-review). An added line that is a comment
+# calls nothing, and a path into a tool's config (.config/fleet-dispatch/classes.json) is not the tool: read as
+# one, that path in tests/helpers/sandbox.bash sent every test back to the read (ar-11226). The paths are named first and
 # the diff reads only the rest: in the weights job's blob:none checkout each blob the diff reads is fetched
 # (validation; measured on 3 days of main in a blob:none clone: 781 files, 9 MB packed unfiltered, 564 files
 # and 6 MB so, about 4 s either way).
 _TEST_PICK_TRACE_INERT_RE='\.(png|jpe?g|gif|webp|ico|ttf|otf|woff2?|wav|mp3|ogg|pdf|pb)$'
 _test_pick_trace_since() {
-  local tools=${_TEST_PICK_TRACE_RE#*\(} list diff paths=()
+  local tools=${_TEST_PICK_TRACE_RE#*\(} list diff added paths=()
   tools=${tools%%\)*}
   list=$(git -C "$_TEST_PICK_REPO" -c core.quotePath=false diff --name-only --no-renames "$1" "$2") || return 1
   mapfile -t paths < <(grep -vE -e "$_TEST_PICK_TRACE_RE" -e '^tests/(unit|integ)/.*\.(bats|bash)$' -e "$_TEST_PICK_TRACE_INERT_RE" <<<"$list" | grep . || true)
   [ ${#paths[@]} -gt 0 ] || return 0
   diff=$(git -C "$_TEST_PICK_REPO" --literal-pathspecs -c core.quotePath=false diff -U0 --no-color --no-ext-diff --no-renames "$1" "$2" -- "${paths[@]}") || return 1
-  PICK_NAMES=$3$'\n'${tools//|/$'\n'} awk '
-    BEGIN { n = split(ENVIRON["PICK_NAMES"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") N[a[i]] }
+  # Each added line as `<file>\t<line>`, its comment dropped (uncomment; a line of only `//` text here).
+  added=$(awk '
     /^\+\+\+ / { f = substr($0, 5); f = f ~ /^b\// ? substr(f, 3) : ""; next }
-    /^\+/ && f != "" && !(f in out) {
-      s = substr($0, 2)
+    /^\+/ && f != "" && !/^\+[[:space:]]*\/\// { print f "\t" substr($0, 2) }' <<<"$diff" | uncomment) || return 1
+  PICK_NAMES=$3$'\n'${tools//|/$'\n'} PICK_CONF="[.]config/($tools)([^A-Za-z0-9_-]|\$)" awk '
+    BEGIN { n = split(ENVIRON["PICK_NAMES"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") N[a[i]] }
+    { i = index($0, "\t"); f = substr($0, 1, i - 1) }
+    f != "" && !(f in out) {
+      s = substr($0, i + 1)
+      gsub(ENVIRON["PICK_CONF"], " ", s)
       while (match(s, /[A-Za-z0-9_:.-]+/)) {
         t = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
         if (t in N) { out[f]; print f; break }
       }
-    }' <<<"$diff"
+    }' <<<"$added"
 }
 
 # test_pick_trace <changed paths> <map>: what the trace map says of the change, for pick.sh. Each

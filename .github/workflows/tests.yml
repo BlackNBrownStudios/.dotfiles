@@ -1326,16 +1326,23 @@ jobs:
           pattern: fn-trace-*
           path: fn-trace
           merge-multiple: true
-      - name: Build the function trace map
-        id: trace-map
+      # tests/fn-trace.sh sums the functions with agent-core, which this job does not build. Why: with none
+      # here every sweep from 2026-12-21 built no map, under a green gate (ar-11226).
+      - uses: ./.github/actions/queue-bin
+        id: trace-core
         if: ${{ steps.traces.outcome == 'success' }}
         timeout-minutes: 1
         continue-on-error: true
+      - name: Build the function trace map
+        id: trace-map
+        if: ${{ steps.trace-core.outcome == 'success' }}
+        timeout-minutes: 1
+        continue-on-error: true
         run: |
-          tests/fn-trace.sh --junit junit fn-trace >"$RUNNER_TEMP/fn-trace.tsv" ||
-            { echo "::warning::this sweep built no function trace map, so PR picks keep the last one"; exit 1; }
+          tests/fn-trace.sh --junit junit fn-trace >"$RUNNER_TEMP/fn-trace.tsv"
           echo "Function trace map: $(grep -c '^T' "$RUNNER_TEMP/fn-trace.tsv") test files, $(awk -F'\t' '$1 == "T" && $3 == "-"' "$RUNNER_TEMP/fn-trace.tsv" | wc -l) of them left to the read (red, unfinished, not traced or not traceable), $(grep -c '^C' "$RUNNER_TEMP/fn-trace.tsv") test-to-function lines" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
+        id: trace-save
         if: ${{ steps.trace-map.outcome == 'success' }}
         timeout-minutes: 1
         continue-on-error: true
@@ -1387,11 +1394,17 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           IDLE: ${{ needs.picks.result == 'success' && needs.picks.outputs.idle || '[]' }}
+          # The map steps go on past a failure so this check still runs, so a sweep that saved no map is red
+          # here: a pick that lost its map only grows wider, and no PR shows it.
+          MAP_LOST: ${{ needs.image.outputs.sweep == 'true' && needs.fast.result != 'skipped' && steps.trace-save.outcome != 'success' }}
+          MAP_STEPS: checkout ${{ steps.checkout.outcome }}, JUnit ${{ steps.junit.outcome }}, traces ${{ steps.traces.outcome }}, agent-core ${{ steps.trace-core.outcome }}, map ${{ steps.trace-map.outcome }}, upload ${{ steps.trace-save.outcome }}
         run: |
+          [ "$MAP_LOST" != true ] || echo "::error::this sweep saved no function trace map, so PR picks keep the last one until it is 3 days old: $MAP_STEPS"
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
           # A pull request saves no fronts to the registry, so its queue-bin-save skips.
           [ "$GITHUB_EVENT_NAME" != pull_request ] || IDLE=$(jq -c '. + ["queue-bin-save"]' <<<"$IDLE")
           jq -e --argjson idle "${IDLE:-[]}" '(.["fast-again"].result == "success") as $again | length > 0 and all(to_entries[]; .value.result == (.key | if IN($idle[]) then "skipped" elif IN("stalled", "fast-again") then (if $again then "success" else "skipped" end) elif . == "fast" and $again then "failure" else "success" end))' <<<"$NEEDS" >/dev/null
+          [ "$MAP_LOST" != true ]
 
   # On a pull request and in the merge queue it runs as two pods at once: `tests` (cargo test and the two
   # steps that reuse its build) and `lint` (clippy of each member alone, and fmt). One target/ runs one

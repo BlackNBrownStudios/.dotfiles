@@ -21,17 +21,32 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/.." && pwd -P)
-# The files that make up the picker: pick.sh sources test-pick.sh, which sources uncomment.sh, and
-# with a map tests/pick-trace.sh, which a picker rev older than the trace pick lacks. uncomment.sh runs
-# agent-core's `pick` verbs (the judge too, `pick files`), the binary run_one lays in beside them (-k).
-PICKER_FILES='tests/pick.sh .local/lib/test-pick.sh .local/lib/uncomment.sh tests/pick-trace.sh'
+# The files that make up the picker: pick.sh sources test-pick.sh, which sources uncomment.sh; crate-links.sh,
+# which finds the fronts a crate change rebuilds; and, with a map, tests/pick-trace.sh, which a picker rev older
+# than the trace pick lacks. uncomment.sh runs agent-core's `pick` verbs (the judge too, `pick files`), the
+# binary run_one lays in beside them (-k).
+PICKER_FILES='tests/pick.sh .local/lib/test-pick.sh .local/lib/uncomment.sh .local/lib/crate-links.sh tests/pick-trace.sh'
 # The commits report's second set: a change to a fast fleet tool.
 FLEET_RE='^\.local/src/(agent-queue|fleet-dispatch)/'
 
 die() { echo "pick-replay: $*" >&2; exit 2; }
 
+# one_workspace <worktree>: a commit before the one workspace (ar-10965) as crate-links.sh reads one after it:
+# each front's link into the workspace's target, and a workspace that lists the crates. Why: the picker found
+# no front in such a commit, so a replay counted no crate rebuild and read 25 of 30 commits wide where all 30 are (ar-11226).
+one_workspace() {
+  local wt=$1 l t
+  for l in "$wt"/.local/bin/*; do
+    t=$(readlink "$l") || continue
+    case $t in ../src/*/target/release/*) ln -sfn "../src/target/release/${t##*/}" "$l" ;; esac
+  done
+  { echo '[workspace]'; echo 'members = ['
+    git -C "$wt" ls-files '.local/src/*/Cargo.toml' | sed -nE 's#^\.local/src/([^/]+)/Cargo\.toml$#  "\1",#p'
+    echo ']'; } >"$wt/.local/src/Cargo.toml"
+}
+
 run_one() { # <worktree> <sha> <picker rev> <outdir> <agent-core>
-  local wt=$1 sha=$2 rev=$3 out=$4 core=$5 f made=
+  local wt=$1 sha=$2 rev=$3 out=$4 core=$5 f made= laid=
   git -C "$wt" checkout -q --detach "$sha"
   # The build the commit's .local/bin/agent-core link names, git-ignored, so the checkouts keep it.
   # Both layouts: a commit before the one workspace (ar-10965) links into the fleet crate's own target.
@@ -44,8 +59,10 @@ run_one() { # <worktree> <sha> <picker rev> <outdir> <agent-core>
     git -C "$REPO" show "$rev:$f" >"$wt/$f" || die "cannot read $f at $rev"
   done
   chmod +x "$wt/tests/pick.sh"
+  [ -f "$wt/.local/src/Cargo.toml" ] || { one_workspace "$wt" && laid=1; }
   if (cd "$wt" && ./tests/pick.sh unit "$sha^" >"$out/$sha.picked" 2>"$out/$sha.why"); then : >"$out/$sha.done"; else echo "pick-replay: pick failed on $sha" >&2; fi
   git -C "$wt" checkout -q -- .
+  [ -z "$laid" ] || rm -f "$wt/.local/src/Cargo.toml"
   [ -z "$made" ] || rm -f "$wt/.local/bin/agent-core"
 }
 

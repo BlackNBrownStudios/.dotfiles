@@ -235,6 +235,33 @@ fix_map() {
   assert_success
   assert_output "$(printf '%s\n' unit/fleet_dispatch/doc.bats unit/fleet_dispatch/run_land.bats unit/fleet_dispatch/status.bats)"
   [[ "$stderr" == *"speaks for the change to 1 traced files: 0 of the tier's files ran a function it reaches; 3 of the tier's files changed since the trace or were not traced"* ]]
+  # bats strips the directory of a report's first file from the names in it, so a shard names a file bare
+  # (its first is in the same folder) or by its part under tests/unit (its first is there): each is the
+  # tracked test it ends, in the tier its artifact names (ar-11226). A name two tests end is no test's, and
+  # neither is the ui tier's, which is not traced.
+  rm -rf "$BATS_TEST_TMPDIR/junit" && mkdir -p "$BATS_TEST_TMPDIR/junit/junit-unit-0/r" "$BATS_TEST_TMPDIR/junit/junit-unit-1/r" "$BATS_TEST_TMPDIR/junit/junit-ui-0/r"
+  mkdir -p "$FIX/tests/unit/two" "$FIX/tests/integ" && cp "$FIX/tests/unit/fleet_dispatch/status.bats" "$FIX/tests/unit/two/" && cp "$FIX/tests/unit/other.bats" "$FIX/tests/integ/"
+  git -C "$FIX" add -A && fix_commit two
+  printf '<testsuite name="%s" tests="1" failures="0" errors="0" skipped="0" time="1">\n</testsuite>\n' \
+    run_land.bats status.bats >"$BATS_TEST_TMPDIR/junit/junit-unit-0/r/report.xml"
+  printf '<testsuite name="%s" tests="1" failures="0" errors="0" skipped="0" time="1">\n</testsuite>\n' \
+    other.bats fleet_dispatch/run_plain.bats >"$BATS_TEST_TMPDIR/junit/junit-unit-1/r/report.xml"
+  printf '<testsuite name="doc.bats" tests="1" failures="0" errors="0" skipped="0" time="1">\n</testsuite>\n' >"$BATS_TEST_TMPDIR/junit/junit-ui-0/r/report.xml"
+  run --separate-stderr "$FIX/tests/fn-trace.sh" --junit "$BATS_TEST_TMPDIR/junit" "$TRACE"
+  assert_success
+  refute_line "T"$'\t'"unit/fleet_dispatch/run_land.bats"$'\t'"-"
+  refute_line "T"$'\t'"unit/fleet_dispatch/run_plain.bats"$'\t'"-"
+  refute_line "T"$'\t'"unit/other.bats"$'\t'"-"
+  assert_line "T"$'\t'"unit/fleet_dispatch/status.bats"$'\t'"-"
+  assert_line "T"$'\t'"unit/fleet_dispatch/doc.bats"$'\t'"-"
+  assert_line "T"$'\t'"integ/other.bats"$'\t'"-"
+  [[ "$stderr" == *"1 JUnit suites name no one file under tests/unit or tests/integ"* ]]
+  # No trace at all is a lost upload too, and builds no map.
+  mkdir "$BATS_TEST_TMPDIR/notrace"
+  run --separate-stderr "$FIX/tests/fn-trace.sh" --junit "$BATS_TEST_TMPDIR/junit" "$BATS_TEST_TMPDIR/notrace"
+  assert_failure 1
+  assert_output ''
+  [[ "$stderr" == *"no trace file in "* ]]
   # A JUnit with no passed file is a lost upload: no map, so the newest stays the last good one.
   mkdir "$BATS_TEST_TMPDIR/nojunit"
   run --separate-stderr "$FIX/tests/fn-trace.sh" --junit "$BATS_TEST_TMPDIR/nojunit" "$TRACE"
@@ -336,6 +363,57 @@ fix_map() {
   PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
   assert_success
   assert_line unit/wrap.bats
+}
+
+@test "a comment or a path into the tool's config, added since the map outside the scope, is no call into it" {
+  fix_init
+  mkdir -p "$FIX/.local/bin"
+  printf '#!/usr/bin/env bash\necho wrap\n' >"$FIX/.local/bin/wrap"
+  chmod +x "$FIX/.local/bin/wrap"
+  printf '@test "w" {\n  run "$BATS_TEST_DIRNAME/../../.local/bin/wrap"\n}\n' >"$FIX/tests/unit/wrap.bats"
+  git -C "$FIX" add -A && fix_commit wrap
+  BATS_TEST_FILENAME="$FIX/tests/unit/wrap.bats" PICK_TRACE_ROOT=$FIX PICK_TRACE_DIR=$TRACE \
+    BASH_ENV="$FIX/tests/helpers/fn-trace/hook.bash" "$FIX/.local/bin/wrap"
+  fix_map >"$BATS_TEST_TMPDIR/map"
+  printf '  # fleet-dispatch reads it\ntrue  # as fleet-dispatch does\ncat "$HOME/.config/fleet-dispatch/classes.json"\n' >>"$FIX/.local/bin/wrap"
+  fix_commit after-trace
+  sed -i 's/echo land/echo landed/' "$FIX/.local/src/fleet-dispatch/lib/start.sh"
+  fix_commit land
+  PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
+  assert_success
+  assert_output "$(printf '%s\n' unit/fleet_dispatch/doc.bats unit/fleet_dispatch/run_land.bats)"
+  [[ "$stderr" != *"naming what the change reaches"* ]]
+  # The negative control: the tool's own path on a line of code. The read then judges wrap.bats, and it does
+  # not follow a script that runs the tool (the test above), so the line on stderr is what shows it counted.
+  git -C "$FIX" reset -q --hard HEAD~1
+  printf '"$HOME/.local/src/fleet-dispatch/fleet-dispatch" status\n' >>"$FIX/.local/bin/wrap"
+  fix_commit wrap-runs
+  sed -i 's/echo land/echo landed/' "$FIX/.local/src/fleet-dispatch/lib/start.sh"
+  fix_commit land
+  PICK_FN_MAP="$BATS_TEST_TMPDIR/map" run --separate-stderr "$FIX/tests/pick.sh" unit HEAD~1
+  assert_success
+  [[ "$stderr" == *"naming what the change reaches: .local/bin/wrap;"* ]]
+}
+
+@test "a .bash file changed since the map marks the tests that load it, straight or through another, and not its whole folder" {
+  local d
+  fix_init
+  d=$FIX/tests/unit/fleet_dispatch
+  printf ': one\n' >"$d/leaf.bash"
+  printf "load 'leaf'\n" >"$d/mid.bash"
+  sed -i "1i load 'mid'" "$d/run_plain.bats"
+  sed -i "1i load \"\$BATS_TEST_DIRNAME/leaf\"" "$d/run_land.bats"
+  sed -i '1i load "$WHICH"' "$d/doc.bats"
+  git -C "$FIX" add -A && fix_commit libs
+  . "$BATS_TEST_DIRNAME/../../.local/lib/test-pick.sh"
+  . "$BATS_TEST_DIRNAME/../pick-trace.sh"
+  _TEST_PICK_REPO=$FIX
+  _test_pick_trace_tests >"$BATS_TEST_TMPDIR/before"
+  printf ': two\n' >"$d/leaf.bash"
+  fix_commit leaf
+  # run_land loads leaf, run_plain through mid, doc a name it builds; status names none.
+  run bash -c 'comm -13 "$1" - | cut -f1' _ "$BATS_TEST_TMPDIR/before" < <(_test_pick_trace_tests)
+  assert_output "$(printf '%s\n' unit/fleet_dispatch/doc.bats unit/fleet_dispatch/run_land.bats unit/fleet_dispatch/run_plain.bats)"
 }
 
 @test "a function or a script changed since the map to call an unchanged function that calls a changed one has its tests picked" {
