@@ -62,13 +62,34 @@ fn print(rc: i32, rows: impl Iterator<Item = Value>) -> Result<i32, String> {
 /// A gated row is never judged: its gates cleared, so it is committed work. The tier-3 copy lets
 /// the judge dispatch a row at any tier the gate allows.
 fn unjudged(c: &Call) -> Result<i32, String> {
+    let (rc, rows) = unjudged_rows(&c.stdin_text()?)?;
+    print(rc, rows.into_iter())
+}
+
+/// The open rows no verdict covers over a walk's stdin, and the exit of a read that failed
+/// (`unjudged`, which starved reads in process).
+pub(super) fn unjudged_rows(text: &str) -> Result<(i32, Vec<Value>), String> {
     let Ok(judged) = candidates::judged_keys() else {
-        return Ok(1);
+        return Ok((1, Vec::new()));
     };
-    let text = c.stdin_text()?;
-    let input = Input::parse(&text).holding(judged);
+    let input = Input::parse(text).holding(judged);
     let (rc, rows) = input.walk(&[Mode::T3, Mode::Open], true, false, OnceCell::new())?;
-    print(rc, once_each(rows).into_iter())
+    Ok((rc, once_each(rows)))
+}
+
+/// The rows a pass would pick off the board over a walk's stdin, at most `room`, as `all_open`
+/// then `picks --room` list them: no verdict holds a row out of the walk. Err when a read failed.
+pub(super) fn open_picks(text: &str, room: usize) -> Result<Vec<Value>, String> {
+    let (rc, rows) =
+        Input::parse(text).walk(&[Mode::Open], false, false, OnceCell::from(Vec::new()))?;
+    if rc != 0 {
+        return Err("the open rows could not be read".into());
+    }
+    let (rc, ranked) = ready(rows)?;
+    if rc != 0 {
+        return Err("the verdicts could not be read".into());
+    }
+    Ok(one_an_area(ranked).into_iter().take(room).collect())
 }
 
 fn once_each(rows: Vec<(Mode, Value)>) -> Vec<Value> {

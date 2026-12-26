@@ -1,11 +1,11 @@
-//! status.sh's depth 1 reads over the runner state (plan P217): the count of passes whose
+//! headroom.sh's depth 1 reads over the runner state (plan P217): the count of passes whose
 //! row-state record failed to write and the page it makes, the full-fleet jam
 //! line, and the Stopped line of each held stage. What they read through stays bash glue: the stage
 //! registry and agent-hold (stage-hold.sh); the fleet state document is live_sessions.rs.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! row-state-failing --file F --min M     the two page lines while F, under M minutes old, counts 2 or more failed passes (status.sh)
-//! stalled-full --target T < counts       the jam line when live_counts' object is at the target with most dispatch sessions STALLED (status.sh)
+//! row-state-failing --file F --min M     the two page lines while F, under M minutes old, counts 2 or more failed passes (headroom.sh)
+//! stalled-full --target T < counts       the jam line when live_counts' object is at the target with most dispatch sessions STALLED (headroom.sh)
 
 use super::op::{int, lines, Ops};
 use crate::call::need;

@@ -736,7 +736,7 @@ STUB
   run row_state_write; assert_success
   run cmd_route --dry-run
   assert_line --regexp $'^ungate\tgame\tgm-3\t#after/gm-404 waits on a row dropped or never filed: '
-  run cmd_starved
+  run starved_run
   refute_output --partial 'gm-3 ('
   refute_output --partial 'gm-4 ('
   refute_output --partial 'hm-8 ('
@@ -813,7 +813,7 @@ STUB
   grep -q '^- \[ \] feat(game): after both halves .*#after/gm-42 #after/gm-43 <!-- id:gm-44 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): waits on parked .*#after/hm-45 <!-- id:gm-46 -->' <<<"$agent"
   run row_state_write; assert_success
-  run cmd_starved
+  run starved_run
   refute_output --partial 'gm-34 ('
   refute_output --partial 'gm-36 ('
   run cmd_route --dry-run

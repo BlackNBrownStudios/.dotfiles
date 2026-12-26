@@ -120,8 +120,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/reconcile.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/status.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/headroom.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/pass.sh"
