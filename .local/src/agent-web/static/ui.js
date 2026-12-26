@@ -116,7 +116,8 @@ const answerOf = async (r) => (r.status === 204 ? null : (r.headers.get("content
 async function refusal(path, r, verb) {
   const what = path.replace(/^\/api\//, "").split(/[/?]/)[0] || "the page";
   const said = ((await r.text()) || r.statusText).trim().slice(0, 300);
-  return new Error(`Could not ${verb} ${what} (HTTP ${r.status})${said ? ": " + said : ""}. Retry, or check the agent-web log.`);
+  const words = `Could not ${verb} ${what} (HTTP ${r.status})${said ? ": " + said : ""}. Retry, or check the agent-web log.`;
+  return Object.assign(new Error(words), { status: r.status });
 }
 
 // An action row's required params the write leaves blank, from the table's own rows (actbar.js

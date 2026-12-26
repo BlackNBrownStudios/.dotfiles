@@ -81,6 +81,14 @@ setup() {
   assert_output 'fix(ci): b'
 }
 
+@test "row_checked keeps the line's #needs/, so its row starts only where it can run (ar-11375)" {
+  run row_checked 'check(deploy): read the pods #normal' game "$EPICS" '#agent #from/x-1 check(deploy): read the pods #high #at/2026-12-26/0900 #needs/cluster' "$BOARD"
+  assert_output 'check(deploy): read the pods #normal #at/2026-12-26/0900 #needs/cluster'
+  # negative control: words that only name the tag
+  run row_checked 'fix(ci): b' game "$EPICS" 'fix(ci): a row drops its #needs/<x> or #needs/ tag, not `#needs/cluster`' "$BOARD"
+  assert_output 'fix(ci): b'
+}
+
 @test "row_checked copies a gate only in its reader's whole form, never one a code span quotes (ar-11238)" {
   # The writer refuses a dateless or hourless #at/, and a #hold/ that is only quoted would hold the row.
   local bad

@@ -342,12 +342,12 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   # A git diff that errors fails the step, never reads as a change or as none.
   STUB_DIFF_RC=128 run jobs_step pull_request 'fix: a' tests/unit/x.bats ''
   assert_failure
-  # The base build is fail-before's alone: it waits on picks' flag, and only fail-before needs it.
+  # The base build is fail-before's alone: it waits on picks' flags, and only fail-before needs it.
   run python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 print(jobs["queue-bin-base"]["if"])
 print(" ".join(sorted(j for j, v in jobs.items() if "queue-bin-base" in (v.get("needs") or []))))' "$SRC/../.github/workflows/tests.yml"
-  assert_output "$(printf '%s\n' "\${{ !cancelled() && needs.image.result == 'success' && needs.picks.outputs.fail-before-base == 'true' }}" fail-before)"
+  assert_output "$(printf '%s\n' "\${{ !cancelled() && needs.image.result == 'success' && needs.picks.outputs.fail-before-base == 'true' && needs.picks.outputs.fail-before-base-cached != 'true' }}" fail-before)"
 }
 
 @test "the picks job runs fail-before for a fix pull request that changes a test, and rust for picked crates" {

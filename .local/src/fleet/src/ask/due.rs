@@ -1255,6 +1255,12 @@ fn batch_take(env: &Env, file: &str) {
         if a.get("status") != "pending" {
             continue;
         }
+        // Judged again since the batch was cut, it may be one the briefing no longer lists.
+        let row = list::row(&a, &list::Filter::default(), env.now() as u64);
+        if !row.is_some_and(|r| list::batched(&r)) {
+            eprintln!("agent-ask batch: {id} left the batch since it was cut; answer it by name");
+            continue;
+        }
         // An approval is batched, never taken in bulk: it is answered by naming it.
         if a.get("kind") == "approval" {
             eprintln!("agent-ask batch: {id} is an approval; answer it by name");

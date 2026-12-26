@@ -981,6 +981,7 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
                 subs: vec![],
                 hot: false,
                 stopped: false,
+                calm: false,
                 to: None,
                 table: match *k {
                     "queued" => Some(("flow", "ready", "state")),
@@ -1050,6 +1051,7 @@ fn gates_and_controls_open_intakes_and_dispatchs_panels_and_a_new_one_drops_the_
         subs: vec![],
         hot: false,
         stopped: false,
+        calm: false,
         to: None,
         table: None,
         stop: None,

@@ -86,6 +86,17 @@ fn only_a_line_a_read_needs_must_be_json() {
 }
 
 #[test]
+fn a_card_is_found_for_every_harnesss_id() {
+    let row =
+        |id: &str| format!(r#"{{"session_id":"{id}","observed":"1","updated_epoch":1800000000}}"#);
+    let ids = ["ses_eval1797559834949160756", "agy_1797803435238799570"];
+    let (_d, s) = stores("so-ids", &[&row(ids[0]), &row(ids[1])], &[]);
+    for id in ids {
+        assert!(ask(&s, &format!("card {id}")).is_ok(), "{id}");
+    }
+}
+
+#[test]
 fn a_store_not_written_yet_answers_with_nothing() {
     let d = Scratch::new("so-none");
     let s = Stores {

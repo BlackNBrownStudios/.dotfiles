@@ -727,6 +727,7 @@ impl App {
         let now = jobs::now();
         // The Flow card's rail, the Flow tab's (`App::rail`): reading until the queue is in.
         let rail = self.queue.as_ref().map(|q| self.rail(q, now));
+        let fleet = hub_core::fleet_switch::FleetSwitch::now();
         hub_core::cards::grid(&hub_core::cards::Reads {
             sessions: self.controls.all().map(Ok),
             waits: Some(Ok(&waits)),
@@ -741,6 +742,7 @@ impl App {
             pipeline: self.line.pipeline.as_ref(),
             alerts: self.alerts.as_ref().map(Ok),
             infra: infra.map(Ok),
+            fleet: Some(&fleet),
             costs: self.costs.as_ref().map(Ok),
             releases: self.releases.as_ref().map(Ok),
             schedules: self.schedules.as_ref().map(Ok),

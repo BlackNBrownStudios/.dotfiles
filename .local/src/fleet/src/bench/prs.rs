@@ -87,13 +87,32 @@ pub(super) fn canon_ref(r: &str, forgejo: &[String]) -> String {
         .map_or_else(|| r.to_owned(), |f| format!("{f}#{n}"))
 }
 
+/// An item a session works or will start on.
+fn live(i: &Value) -> bool {
+    matches!(i.at("state").as_str(), Some("running" | "queued"))
+}
+
+/// The refs of the open PRs whose body names the live item `i` on an `Item:` line. An item records its
+/// PR only once agent-land starts on it, so between the PR's opening and its landing the body is the only
+/// tie: ar-11238 ran, waiting on a CI rerun of .dotfiles#6858, while its `pr:` held only the PR it had
+/// landed, and adopt-prs gave #6858 a second session whose push cancelled the rerun (ar-11358). An item
+/// in any other state has no session to work it, so it owns only the PRs it records.
+fn body_refs<'a>(i: &Value, prs: &'a [Value]) -> impl Iterator<Item = &'a str> {
+    let slug = Some(str_or_empty(i, "slug").to_owned()).filter(|s| live(i) && !s.is_empty());
+    prs.iter()
+        .filter(move |p| {
+            slug.as_deref()
+                .is_some_and(|s| p.at("items").items().iter().any(|x| x.as_str() == Some(s)))
+        })
+        .filter_map(|p| p.at("ref").as_str())
+}
+
 /// The PR refs an item names: its `pr:` and `open_pr:`, a validate item's `review_pr:` while it is running
 /// or queued, and the PRs it lands as a land step. A validate item lands the PR it reviews on a pass
 /// (agent-land --verdict), so a live one owns the PR its author's agent-land handed over by exit 5 (ar-9842); in
 /// any other state its `review_pr:` owns nothing, since nobody will run it.
 fn item_refs(i: &Value) -> Vec<String> {
-    let live = matches!(i.at("state").as_str(), Some("running" | "queued"));
-    let fields: &[&str] = if live {
+    let fields: &[&str] = if live(i) {
         &["pr", "open_pr", "review_pr"]
     } else {
         &["pr", "open_pr"]
@@ -109,13 +128,22 @@ fn item_refs(i: &Value) -> Vec<String> {
     refs
 }
 
-/// The queue item that owns each PR ref (`item_refs`, by `canon_ref`, lowercased: dispatch's pr_twin_pick matches
+/// The queue item that owns each PR ref (`item_refs` by `canon_ref`, and `body_refs`, lowercased: dispatch's pr_twin_pick matches
 /// refs in any case), the one furthest along: running, queued, then any other; the
 /// first of equals. An item with a ref whose state is no string fails, as jq fails to index `{running: 0, ...}` with it.
-fn owners(items: &[Value], forgejo: &[String]) -> Result<HashMap<String, (u8, Value)>, String> {
+fn owners(
+    items: &[Value],
+    prs: &[Value],
+    forgejo: &[String],
+) -> Result<HashMap<String, (u8, Value)>, String> {
     let mut own: HashMap<String, (u8, Value)> = HashMap::new();
     for i in items {
-        let refs = item_refs(i);
+        let refs: Vec<String> = item_refs(i)
+            .iter()
+            .map(|r| canon_ref(r, forgejo))
+            .chain(body_refs(i, prs).map(str::to_owned))
+            .map(|r| r.to_ascii_lowercase())
+            .collect();
         if refs.is_empty() {
             continue;
         }
@@ -142,7 +170,6 @@ fn owners(items: &[Value], forgejo: &[String]) -> Result<HashMap<String, (u8, Va
             who.put("human_merges", Value::Bool(true));
         }
         for r in refs {
-            let r = canon_ref(&r, forgejo).to_ascii_lowercase();
             if own.get(&r).is_none_or(|(k, _)| rank < *k) {
                 own.insert(r, (rank, who.clone()));
             }
@@ -288,7 +315,7 @@ pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
         ("window_d", r.lim.or("pr_window_d", &n(30.0)).clone()),
         ("queued_h", r.lim.or("pr_queued_h_max", &n(4.0)).clone()),
     ]);
-    let own = owners(&r.items, &r.forgejo)?;
+    let own = owners(&r.items, &r.prs, &r.forgejo)?;
     let prs = r
         .prs
         .iter()
@@ -646,10 +673,12 @@ mod tests {
         assert_eq!(pr_repos(&r.prs).unwrap(), ["a", "off"]);
         assert_eq!(pr_repos(&vals(r##"{"ref":"#1"}"##)).unwrap(), ["null"]);
         // jq fails to index the ranks with a missing state, but only for an item with a ref
-        assert!(owners(&vals(r#"{"slug":"i","pr":"o/a#2"}"#), &[]).is_err());
-        assert!(owners(&vals(r#"{"slug":"i","pr":"","state":null}"#), &[])
-            .unwrap()
-            .is_empty());
+        assert!(owners(&vals(r#"{"slug":"i","pr":"o/a#2"}"#), &[], &[]).is_err());
+        assert!(
+            owners(&vals(r#"{"slug":"i","pr":"","state":null}"#), &[], &[])
+                .unwrap()
+                .is_empty()
+        );
         // a draft never reads the window, so a window that is no number still classes it aged
         let draft = PrsIn {
             prs: vals(
@@ -727,6 +756,51 @@ mod tests {
                 "o/a#4 null stranded",
             ]
         );
+    }
+
+    #[test]
+    fn a_live_item_owns_the_pr_whose_body_names_it_before_it_records_it_ar11358() {
+        // .dotfiles#6858 as adopt-prs read it at 2026-12-22T15:06:18Z: red, last commit 11:02:03Z
+        let read = |body_items: &str, item: &str| {
+            let r = PrsIn {
+                prs: vals(&format!(
+                    r#"{{"ref":"O/.dotfiles#6858","items":{body_items},"draft":false,"created":"2026-12-22T11:03:44Z","updated":"2026-12-22T11:03:44Z","commit":"2026-12-22T11:02:03Z","mergeable":"MERGEABLE","checks":"FAILURE"}}"#
+                )),
+                items: vals(item),
+                branches: Vec::new(),
+                lim: one("{}"),
+                off: Vec::new(),
+                forgejo: Vec::new(),
+                mergeable: Vec::new(),
+            };
+            let p = prs(1_797_951_978, &r).unwrap().at("prs").items()[0].clone();
+            format!(
+                "{} {}",
+                p.at("owner").at("slug").text(),
+                p.at("class").text()
+            )
+        };
+        let named = r#"["ar-11238"]"#;
+        // its pr: held only the PR it had landed (partial)
+        let running = r#"{"slug":"ar-11238","state":"running","pr":"O/ucp#4081"}"#;
+        assert_eq!(read(named, running), "ar-11238 none");
+        let queued = r#"{"slug":"ar-11238","state":"queued"}"#;
+        assert_eq!(read(named, queued), "ar-11238 none");
+        // a running item the body names outranks a parked one that records the PR
+        let parked = r#"{"slug":"pr-6858","state":"review","pr":"O/.dotfiles#6858"}"#;
+        assert_eq!(
+            read(named, &format!("{parked}\n{running}")),
+            "ar-11238 none"
+        );
+        // NEGATIVE CONTROLS: an item nobody works, another item, and a body that names none
+        for (body, item) in [
+            (named, r#"{"slug":"ar-11238","state":"review"}"#),
+            (named, r#"{"slug":"ar-1123","state":"running"}"#),
+            ("[]", running),
+            ("null", running),
+        ] {
+            assert_eq!(read(body, item), "null blocked", "{body} {item}");
+        }
     }
 
     #[test]

@@ -39,6 +39,7 @@ Notable changes to the dotfiles and the agent runtime built on them, newest firs
 
 ### Fixed
 
+- `dotfiles-autopull`, `dotfiles-deploy`: a pull that moves where a Rust tool builds has it built and in place before the checkout switches, or keeps the old head, so `agent-land`, `agent-queue` and `agent-core` no longer dangle; `dotfiles-deploy --check` fails on a tracked tool link with no binary, UNBUILT (ar-11431).
 - `fleet-bench prs`: a check counts by its newest run, so a PR whose older run was cancelled by the newer one that passed no longer reads "checks red" in `pr-blocked` (ar-10910).
 - `dotfiles-autopull`: a user timer or path unit a pull deletes is stopped before systemd reloads, so it no longer stays failed and pages through `systemd-user-failed` (ar-11101).
 - `hub`, `agent-web`, phone widget: the card that counts every open task is titled Tasks, the tab it opens; Board is only the agent backlog, one figure on the chain, tmux and waybar. The card's id stays `board`, so saved `?cards=` lists keep working (ar-11139).
