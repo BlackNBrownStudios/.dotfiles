@@ -213,7 +213,7 @@ load 'common'
 @test "add --plan --phase on a phase whose gated row holds it and no item does refuses naming the row, with no shell error" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   plan_fixture
-  # the phase waits on its board row behind an at/ gate (plan_gated_rows), as a phase whose first run cancelled for no data does
+  # the phase waits on its board row behind an at/ gate, as a phase whose first run cancelled for no data does
   jq -n --arg d "Phase 2 of the plan $SANDBOX/my-plan.md: Second thing." \
     '{rows: [{project: "level", profile: "bnb", owner: "agent", id: "lv-9", state: "open", tags: ["at/2099-12-23/0900"], details: [$d]}], done: []}' > "$NOTES_FIXTURE/board.json"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level --phase 2
