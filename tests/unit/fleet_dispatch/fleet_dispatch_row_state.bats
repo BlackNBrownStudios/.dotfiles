@@ -30,7 +30,7 @@ contract_board() {
   # gm-13 was skipped on its old text: the edit is judged afresh, so that skip no longer holds it.
   row game agent gm-13 "- [ ] fix(game): skipped before its edit $T <!-- id:gm-13 -->"
   row game agent gm-10 "- [ ] feat(game): split me first $T #plan <!-- id:gm-10 -->"
-  # gm-11 is tier 3 with no worker tag: the tier-3 gate takes it (day_picks), so dispatch owns it (mighty-dawn P5).
+  # gm-11 is tier 3 with no worker tag: the tier-3 gate takes it (day_rows, picks.rs), so dispatch owns it (mighty-dawn P5).
   row game agent gm-11 "- [ ] fix(game): a tier-3 row #tier/3 <!-- id:gm-11 -->"
   # gm-12 needs shaping but already waits on an ask, whose answer decides it.
   row game agent gm-12 "- [ ] feat(game): split me, asked already $T #plan #ask/a1 <!-- id:gm-12 -->"
@@ -170,9 +170,9 @@ contract_board() {
   refute_output --partial 'ga-4 '
 }
 
-# ar-10337: row-state's ahead must be built over the day_picks ranking, so tier-3 rows rank too;
-# of two tier-3 rows in one free area only the one day_picks starts reads ready, the other waits naming it ahead.
-@test "row-state: two tier-3 rows in one free area: only the one day_picks starts reads ready, the other waits naming it ahead (ar-10337)" {
+# ar-10337: row-state's ahead must be built over the day_rows ranking (picks.rs), so tier-3 rows rank too;
+# of two tier-3 rows in one free area only the one the fill starts reads ready, the other waits naming it ahead.
+@test "row-state: two tier-3 rows in one free area: only the one the fill starts reads ready, the other waits naming it ahead (ar-10337)" {
   project game beta "$SANDBOX/repos/game"
   stub agentctl 'exit 0'
   row game agent t3-1 "- [ ] fix(game): tier three first #tier/3 $T <!-- id:t3-1 -->"
@@ -181,7 +181,7 @@ contract_board() {
   verdict game agent t3-2 dispatch S 3 jump
   run cmd_row_state --dry-run
   assert_success
-  # day_picks starts the top-ranked tier-3 row of the free area; the other waits naming it ahead.
+  # The fill starts the top-ranked tier-3 row of the free area; the other waits naming it ahead.
   assert_line '  t3-2 (game): ready, owner dispatch'
   assert_line '  t3-1 (game): waits, owner the row ahead in its area: t3-2 ranks ahead of it in area game/jump, and fill starts one row an area'
   run cmd_row_state --json --dry-run

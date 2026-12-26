@@ -103,7 +103,7 @@ fn projects(facts: &mut Facts, board: &Value) -> Result<(), String> {
 
 /// Every row suggest lists, verdicts aside, and the row ahead of each in its area. Picks starts one
 /// row a free area, the first in rank, so each other row of it names that one (ar-8230); it reads the
-/// ranking day_picks cuts, tier-3 rows included (ar-10337).
+/// ranking day_rows (picks.rs) cuts, tier-3 rows included (ar-10337).
 fn listed(facts: &mut Facts, input: &str) -> Result<(), String> {
     let rows = walk(input).map_err(|()| "fleet-dispatch candidates failed")?;
     let free = |r: &&Value| {

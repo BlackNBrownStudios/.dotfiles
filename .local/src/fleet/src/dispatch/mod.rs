@@ -27,6 +27,7 @@ pub mod covered;
 pub mod direct;
 pub mod events;
 pub mod feed;
+pub mod fill;
 pub(crate) mod grants;
 pub mod held;
 pub mod heldrows;

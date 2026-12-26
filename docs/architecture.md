@@ -111,7 +111,7 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `fleet-triage` | `canary-queue.sh`, `core.sh`, `improve.sh`, `spent-asks.sh`, `triage.sh` | Rust, `src/bench/` beside the routes and reds it acts on | outbox P23 remainder | telemetry |
 | `fleet-dispatch` | `core.sh`, `hosts.sh` | Rust, `fleet` crate, new `src/dispatch/` | ar-8098 (P24) | dispatch |
 | `fleet-dispatch` | `queue.sh`, `row-facts.sh` | Rust, `src/dispatch/` | ar-8099 (P25) | dispatch |
-| `fleet-dispatch` | `fill.sh`, `pace.sh`, `headroom.sh` | Rust, `src/dispatch/`; the starved probe already is (`starved.rs`) | ar-8100 (P26) | dispatch |
+| `fleet-dispatch` | `fill.sh`, `pace.sh`, `headroom.sh` | Rust, `src/dispatch/`; the fill (`fill.rs`) and the starved probe (`starved.rs`) already are | ar-8100 (P26) | dispatch |
 | `fleet-dispatch` | `trainee.sh` | Rust, `src/dispatch/`; its ladder verbs went in hamster P220, the ladder gates it shares with a direct run moved here to go with it | ar-8101 (P27), hamster P225 | dispatch |
 | `fleet-dispatch` | `start.sh` | Rust, `src/dispatch/`; the launch line (harness, account, sandbox) already is (`routing.rs`, `gateway.rs`, `claude_start.rs`), and the tmux and ssh calls stay outside programs the Rust runs by name | ar-8102 (P28) | dispatch |
 | `fleet-dispatch` | `pass.sh`, `verdicts.sh`, `adopt.sh`, `asks.sh` | Rust, `src/dispatch/` | ar-8103 (P29) | dispatch |

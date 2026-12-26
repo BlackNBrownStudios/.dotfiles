@@ -3,7 +3,6 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table), the items on stdin:
 //! item-sessions --me HOST                a \x1f-joined line for each started item (settle.sh item_sessions)
-//! project-gaps --mix JSON                `<gap> <projects>` for each class under its min_live (fill.sh project_gaps)
 //! session-reused --me HOST --session S --host H --started T --sessions IDS --starting yes|no
 //!                                        exit 0 when another run holds that session (settle.sh session_reused)
 //! slot-holder --me HOST --slug X --session S --host H
@@ -15,7 +14,6 @@ use crate::json::{self, Value};
 
 pub(crate) const OPS: &Ops = &[
     ("item-sessions", &["--me"], 0, item_sessions_op),
-    ("project-gaps", &["--mix"], 0, project_gaps_op),
     (
         "session-reused",
         &[
@@ -158,10 +156,10 @@ pub fn slot_holder<'a>(
         .map(|it| text(it, "slug"))
 }
 
-/// project_gaps: `<gap> <projects>` for each class of the mix whose min_live its projects' live
+/// project_gaps (fill.rs reads it): `<gap> <projects>` for each class of the mix whose min_live its projects' live
 /// items do not reach; nothing while the mix is off. A live item is one not a job, not in review,
 /// and not queued on a hold.
-pub fn project_gaps(mix: &Value, items: &[Value]) -> Vec<String> {
+pub(super) fn project_gaps(mix: &Value, items: &[Value]) -> Vec<String> {
     if *mix.at("on") != Value::Bool(true) {
         return Vec::new();
     }
@@ -196,16 +194,6 @@ pub fn project_gaps(mix: &Value, items: &[Value]) -> Vec<String> {
 fn item_sessions_op(c: &Call) -> Result<i32, String> {
     let me = need(c, "--me")?;
     lines(item_sessions(&json::values(&c.stdin_text()?), me))
-}
-
-/// project-gaps --mix <agent-queue mix --json>, the active items on stdin. A mix that is no JSON
-/// is no gap, as jq's failure printed none.
-fn project_gaps_op(c: &Call) -> Result<i32, String> {
-    let mix = json::values(need(c, "--mix")?);
-    let Some(mix) = mix.first() else {
-        return Ok(0);
-    };
-    lines(project_gaps(mix, &json::values(&c.stdin_text()?)))
 }
 
 /// session-reused, the active items on stdin: exit 0 when the session is another run's.

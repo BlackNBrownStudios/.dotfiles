@@ -79,7 +79,7 @@ load 'fleet_dispatch_run_trainee'
   assert_equal "$(cat "$SANDBOX/refused")" "$(printf 'game\ttr-big')"
 }
 
-# 2026-11-19: the floor read only judged day_picks rows, about 9 a day, while 653 open rows were #pts/1-3 (ar-3727).
+# 2026-11-19: the floor read only judged day-pick rows, about 9 a day, while 653 open rows were #pts/1-3 (ar-3727).
 @test "trainee floor: it draws from every open agent row, unjudged ones too; a row a failed or skip verdict holds, or a human row, stays out; a tier-3 row keeps the tier-3 gate" {
   trainee_ready
   export ACCT_FLEET_CAP=6
