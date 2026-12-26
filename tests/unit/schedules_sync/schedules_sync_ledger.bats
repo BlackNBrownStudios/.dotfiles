@@ -794,6 +794,25 @@ lrow() {
   assert_output --partial 'work: unknown option'
 }
 
+@test "work: a job cancelled while still queued waited until its cancel, and did no work (ar-11260)" {
+  mkdir -p "$(dirname "$LEDGER")"
+  echo '{"repos":{"github:o/game":{"synced_at":"2025-11-06T11:55:00Z"}}}' > "$XDG_STATE_HOME/ci/sync.json"
+  lrow 1 1 main 2025-11-06T10:00:00Z cancelled
+  # The shape of dotfiles run 51006065972: a (7 s) releases q and r, no runner takes q for 666 s and the
+  # run is cancelled. GitHub stamps q's started_at with its created_at. r had a runner when it was
+  # cancelled, so it queued 20 s and worked 60 s. n was created by the cancel, a second after its end.
+  j() { printf '{"name":"%s","conclusion":"%s","runner_name":%s,"steps":%s,"labels":["self-hosted"],"created_at":"2025-11-06T10:%s","started_at":"2025-11-06T10:%s","completed_at":"2025-11-06T10:%s"}' "$@"; }
+  printf '{"forge":"github","repo":"o/game","run_id":1,"attempt":1,"complete":true,"jobs":[%s,%s,%s,%s]}\n' \
+    "$(j a success '"pod-a"' '[{"name":"x"}]' 00:00Z 00:02Z 00:09Z)" \
+    "$(j q cancelled '""' '[]' 00:10Z 00:10Z 11:16Z)" \
+    "$(j r cancelled '"pod-b"' '[{"name":"x"}]' 00:10Z 00:30Z 01:30Z)" \
+    "$(j n cancelled null '[]' 11:17Z 11:17Z 11:16Z)" > "$JOBS"
+  run "$SUBJECT" work o/game
+  assert_success
+  run jq -c 'map([.work_s, .pool_queue_s])' <<<"$output"
+  assert_output '[[67,[2,666,20]]]'
+}
+
 @test "work: a job waits only on the needs the workflow names, not on one that merely ended first (ar-10772)" {
   mkdir -p "$(dirname "$LEDGER")" "$(dirname "$STATE")"
   echo '{"repos":{"github:o/game":{"synced_at":"2025-11-06T11:55:00Z"}}}' > "$XDG_STATE_HOME/ci/sync.json"
