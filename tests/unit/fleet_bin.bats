@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # .github/actions/fleet-bin/fleet-bin.sh: the key the fleet fronts are kept under in the LAN registry
-# (ar-9054), and a fetch that fails loudly when the registry has no exact copy or cannot be reached. No registry runs
+# (ar-9054), held (whether it holds them, ar-11871), and a fetch that fails loudly when the registry has no exact copy or cannot be reached. No registry runs
 # here: the dead one is a closed loopback port.
 
 bats_require_minimum_version 1.5.0
@@ -110,4 +110,91 @@ base_key() { (cd "$REPO" && "$SUBJECT" base-key "$@"); }
   assert_output "own-key-$(git -C "$REPO" rev-parse --short HEAD)"
   run base_key
   assert_failure 2
+}
+
+# registry_stub <tag>...: a curl that answers tags/list with these tags (none: a 404, a registry with no
+# repo yet) and fails any other request, since held must fetch nothing.
+registry_stub() {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  {
+    echo '#!/usr/bin/env bash'
+    echo 'out= url=; while [ $# -gt 0 ]; do case $1 in -o) out=$2; shift ;; http*) url=$1 ;; esac; shift; done'
+    echo 'case $url in */tags/list) ;; *) echo "curl: (22) unexpected $url" >&2; exit 22 ;; esac'
+    if [ $# -eq 0 ]; then
+      echo 'printf 404'
+    else
+      printf "printf '{\"tags\":[%s]}' >\"\$out\"; printf 200\n" "$(printf '"%s",' "$@" | sed 's/,$//')"
+    fi
+  } >"$BATS_TEST_TMPDIR/bin/curl"
+  chmod +x "$BATS_TEST_TMPDIR/bin/curl"
+  export REGISTRY=registry.test:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR" PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+}
+
+# tag_of <key>: the tag cargo-cache.sh saves a key with no restore-keys under (its h16 of each).
+tag_of() { echo "$(printf '' | sha256sum | cut -c1-16)-20261228T153600Z-$(printf '%s' "$1" | sha256sum | cut -c1-16)"; }
+
+@test "held says whether the registry holds HEAD's fronts, without fetching them (ar-11871)" {
+  local k other
+  k=$(key)
+  registry_stub "$(tag_of "$k")"
+  run "$SUBJECT" held "$REPO"
+  assert_success
+  assert_output --partial "the registry holds the fronts for $(git -C "$REPO" rev-parse --short HEAD) ($k)"
+  # The tip a merge around the queue pushed: a crate edit moves the key past the stored copy.
+  echo '// around the queue' >>"$REPO/.local/src/fleet/src/main.rs"
+  commit around
+  other=$(key)
+  run "$SUBJECT" held "$REPO"
+  assert_failure 1
+  assert_output --partial "the registry holds no fronts for $(git -C "$REPO" rev-parse --short HEAD) ($other)"
+  registry_stub
+  run "$SUBJECT" held "$REPO"
+  assert_failure 1
+  assert_output --partial 'holds no fronts'
+  run git -C "$REPO" status --porcelain
+  assert_output ''
+}
+
+@test "held tells a registry it cannot read from one with no copy, and a bad call is a usage error" {
+  export REGISTRY=127.0.0.1:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR" RUNNER_NAME=seat-1
+  run "$SUBJECT" held "$REPO"
+  assert_failure 3
+  assert_output --partial '::error::fleet-bin: runner seat-1 could not ask the LAN registry 127.0.0.1:1'
+  assert_output --partial 'curl: (7)'
+  run find "$RUNNER_TEMP" -maxdepth 1 \( -name 'fleet-bin.*' -o -name 'cargo-cache.*' \)
+  assert_output ''
+  run "$SUBJECT" held
+  assert_failure 2
+  run "$SUBJECT" held "$REPO" extra
+  assert_failure 2
+}
+
+# main_fronts_ok <workflow>: main-fronts.yml runs on each push to main, asks held of the pushed tip, and
+# starts tests.yml on main on a miss (exit 1) alone; a registry it cannot read fails the job.
+main_fronts_ok() {
+  local wf=$1 case_body
+  { grep -qE '^  push:$' "$wf" && grep -qF 'branches: [main]' "$wf"; } || { echo "no push trigger on main"; return 1; }
+  grep -qF '.github/actions/fleet-bin/fleet-bin.sh held . || rc=$?' "$wf" || { echo "does not ask held of the checkout"; return 1; }
+  grep -qE '^  actions: write' "$wf" || { echo "no actions: write for the dispatch"; return 1; }
+  case_body=$(sed -n '/case \$rc in/,/esac/p' "$wf")
+  grep -A2 -E '^ +1\)$' <<<"$case_body" | grep -qF 'gh workflow run tests.yml --ref main' || { echo "a miss does not start tests.yml on main"; return 1; }
+  grep -qE '^ +\*\) exit 1 ;;$' <<<"$case_body" || { echo "a dead registry does not fail the job"; return 1; }
+  [ "$(grep -cE '^ +gh workflow run' "$wf")" -eq 1 ] || { echo "tests.yml is started outside the miss case"; return 1; }
+}
+
+@test "a push to main that left no fronts starts the tests.yml run that stores them (ar-11871)" {
+  local wf="$BATS_TEST_DIRNAME/../../.github/workflows/main-fronts.yml"
+  run main_fronts_ok "$wf"
+  assert_success
+  # The run it starts stores them: queue-bin-save runs on every tests.yml event but a pull request.
+  grep -qE '^  workflow_dispatch:' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
+  # Negative controls: no dispatch on a miss, and a dead registry passed as a miss.
+  sed '/gh workflow run tests.yml/d' "$wf" >"$BATS_TEST_TMPDIR/nodispatch.yml"
+  run main_fronts_ok "$BATS_TEST_TMPDIR/nodispatch.yml"
+  assert_failure
+  assert_output 'a miss does not start tests.yml on main'
+  sed 's/^\( *\)\*) exit 1 ;;$/\1*) ;;/' "$wf" >"$BATS_TEST_TMPDIR/deadok.yml"
+  run main_fronts_ok "$BATS_TEST_TMPDIR/deadok.yml"
+  assert_failure
+  assert_output 'a dead registry does not fail the job'
 }

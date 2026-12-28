@@ -1,0 +1,66 @@
+name: main fronts
+
+# Every push to main leaves the prebuilt fleet fronts for its tip in the LAN registry, where the private
+# repo's ledger and gate-guard jobs read them (.github/actions/fleet-bin). A merge through the queue has
+# them already: its merge_group run's queue-bin-save stored them before the gate went green. A merge
+# around the queue (unjam's bypass, agent-land --outage, the GitHub UI) has no such run, so every
+# private PR failed until the next queue merge (e92c16aca on 2026-12-28: fleet-bin-323c60fd missing,
+# private PR 745 red; ar-11871). On a miss this starts tests.yml on main, whose queue-bin-save stores
+# them, the remedy fleet-bin.sh names, and which also gives the unqueued merge the suite it skipped.
+# A dispatch from GITHUB_TOKEN starts a run (GitHub's one exception to its no-recursion rule).
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: write   # gh workflow run
+
+# Only main's newest tip matters: a later push supersedes an older one's check.
+concurrency:
+  group: main-fronts
+  cancel-in-progress: true
+
+# git aborts a checkout transfer silent for 20 s, so a dead connection fails into the action's fetch
+# retry instead of hanging to the job cap (why and the numbers: tests.yml's env, ar-10545).
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1
+  GIT_HTTP_LOW_SPEED_TIME: 20
+
+jobs:
+  fronts:
+    name: fleet fronts for main's tip
+    # The registry is on the home LAN, so the pool runs this; with the pool or the registry off, no job
+    # reads the fronts from it either.
+    if: ${{ vars.LINUX_RUNNER_LIGHT != '' && vars.CI_REGISTRY != '' }}
+    runs-on: ${{ fromJSON(vars.LINUX_RUNNER_LIGHT) }}
+    timeout-minutes: 5
+    steps:
+      # The key reads git ids alone (fleet-bin.sh), which a blob:none checkout of .github keeps for the
+      # whole tree. measured: queue-bin-save's text-only checkout p99 17 s (tests.yml, queue-bin).
+      - uses: actions/checkout@v4
+        timeout-minutes: 2
+        with:
+          filter: blob:none
+          sparse-checkout: .github
+          persist-credentials: false
+      # held lists the registry's tags once: measured p99 21 s for a whole restore (cargo-cache.sh),
+      # and a stalled request is cut at 30 s and tried once more.
+      - name: Start tests.yml on main when the registry holds no fronts for this tip
+        timeout-minutes: 2
+        env:
+          REGISTRY: ${{ vars.CI_REGISTRY }}
+          PASSWORD: ${{ secrets.CI_REGISTRY_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          rc=0
+          .github/actions/fleet-bin/fleet-bin.sh held . || rc=$?
+          case $rc in
+            0) ;;
+            1)
+              gh workflow run tests.yml --ref main
+              echo "::notice::main's tip $GITHUB_SHA merged around the queue: started tests.yml on main, whose queue-bin-save stores its fleet fronts"
+              ;;
+            *) exit 1 ;;
+          esac
