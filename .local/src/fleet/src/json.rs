@@ -581,45 +581,73 @@ pub fn set_top_key(text: &str, key: &str, raw: &str) -> Option<String> {
     if !matches!(parse(text)?, Value::Obj(_)) {
         return None;
     }
-    let mut p = Parser {
-        b: text.as_bytes(),
-        i: 0,
-        depth: 0,
-    };
-    p.ws();
-    p.eat("{");
-    let (mut spans, mut last_end) = (Vec::new(), None);
-    let close = loop {
-        p.ws();
-        if p.eat("}") {
-            break p.i - 1;
-        }
-        let k = p.string()?;
-        p.ws();
-        p.eat(":");
-        p.ws();
-        let start = p.i;
-        p.value()?;
-        if k == key {
-            spans.push((start, p.i));
-        }
-        last_end = Some(p.i);
-        p.ws();
-        p.eat(",");
-    };
+    let open = text.bytes().position(|c| !c.is_ascii_whitespace())?;
+    let (mems, close) = members(text, open)?;
     let mut out = text.to_string();
+    let spans: Vec<_> = mems.iter().filter(|m| m.key == key).collect();
     if spans.is_empty() {
         let member = format!("{}: {raw}", quote(key));
-        match last_end {
-            Some(end) => out.insert_str(end, &format!(", {member}")),
+        match mems.last() {
+            Some(m) => out.insert_str(m.value.end, &format!(", {member}")),
             None => out.insert_str(close, &member),
         }
     } else {
-        for (start, end) in spans.into_iter().rev() {
-            out.replace_range(start..end, raw);
+        for m in spans.into_iter().rev() {
+            out.replace_range(m.value.clone(), raw);
         }
     }
     Some(out)
+}
+
+/// One member of a JSON object as its text lays it out: the key, the byte offset of the key's
+/// opening quote, and the byte range of the value.
+pub struct Member {
+    pub key: String,
+    pub at: usize,
+    pub value: std::ops::Range<usize>,
+}
+
+/// The members of the object whose `{` is byte `open` of `text`, and the offset of its `}`: the
+/// spans an edit that keeps every other byte works from. `None` when no object starts there or it
+/// does not parse.
+pub fn members(text: &str, open: usize) -> Option<(Vec<Member>, usize)> {
+    if text.as_bytes().get(open) != Some(&b'{') {
+        return None;
+    }
+    let mut p = Parser {
+        b: text.as_bytes(),
+        i: open + 1,
+        depth: 1,
+    };
+    let mut out = Vec::new();
+    p.ws();
+    if p.eat("}") {
+        return Some((out, p.i - 1));
+    }
+    loop {
+        p.ws();
+        let at = p.i;
+        let key = p.string()?;
+        p.ws();
+        if !p.eat(":") {
+            return None;
+        }
+        p.ws();
+        let start = p.i;
+        p.value()?;
+        out.push(Member {
+            key,
+            at,
+            value: start..p.i,
+        });
+        p.ws();
+        if p.eat("}") {
+            return Some((out, p.i - 1));
+        }
+        if !p.eat(",") {
+            return None;
+        }
+    }
 }
 
 /// Every JSON value in `s`, one after another as jq's `inputs` reads them (any whitespace or none
