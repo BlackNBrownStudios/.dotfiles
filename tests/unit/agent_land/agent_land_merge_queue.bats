@@ -799,7 +799,7 @@ GIT
   printf '%s\n' "$QUEUED_READ" "$QUEUED_READ" >"$NOTES_FIXTURE/queue.seq"
   run "$LAND" 42 --item ship
   assert_failure 1
-  ask=$(find "$AGENT_ASK_ROOT" -mindepth 2 -name '*.md' | sort | head -1)
+  ask=$(find "$AGENT_ASK_ROOT" -mindepth 2 -name '*.md' | sort | sed -n 1p)
   sed -i -E '/^(status|answer|answered_by): ?/d' "$ask"
   printf 'status: answered\nanswer: hold\nanswered_by: human\n' >>"$ask"
   printf '%s\n' "$QUEUED_READ" "$QUEUED_READ" >"$NOTES_FIXTURE/queue.seq"
