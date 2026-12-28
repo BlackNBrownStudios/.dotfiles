@@ -11,7 +11,7 @@
 //! Claude while no account had room or past an account's pace) are the weekly pace's, a cap the human
 //! keeps (plan floors-obey-load, 2026-12-08), not the chain's: they are taken out of it and counted as
 //! `paced` beside it (ask Wq57O8, ar-9852). The minutes a `dispatch` or `runners` hold stood (the
-//! audit log's hold.placed to hold.released, cut at the first pass after it that started work) are
+//! audit log's hold.placed to hold.released, or to now while it is still held) are
 //! the hold's, not the chain's: a held dispatcher starts nothing, and the hold has its own watch
 //! (hold-age). They are taken out and counted as `held` (ar-11821: the human's 4.5 day pause read
 //! as a 2589 min urgent handoff).
@@ -363,27 +363,41 @@ fn off_record() -> Off {
     let now = clock::now_f64() as i64;
     Off {
         paced: pace_spans(&passes, now),
-        held: hold_spans(&audit, &passes, now),
+        held: hold_spans(&audit, &live_stop_holds(), now),
     }
 }
 
-/// The spans a STOP_HOLDS hold stood: each from a hold.placed line while it was not held to the
-/// next hold.released line, cut at the first dispatch pass after it that started work (a hold past
-/// its --until ends with no release line), else `now`. Overlapping spans are merged.
-fn hold_spans(audit: &str, passes: &str, now: i64) -> Vec<(i64, i64)> {
-    let mut starts: Vec<i64> = passes
-        .lines()
-        .filter_map(json::parse)
-        .filter(|v| v.at("started").as_f64().is_some_and(|n| n > 0.0))
-        .filter_map(|v| clock::epoch(v.at("ts").as_str()?))
-        .collect();
-    starts.sort_unstable();
+/// The STOP_HOLDS held now: `agent-hold check <res> --no-caller` exits 1, the test agentctl@.service's
+/// ExecCondition makes (an expired --until reads released). One that cannot be asked reads free, so
+/// its minutes stay the chain's.
+fn live_stop_holds() -> Vec<&'static str> {
+    STOP_HOLDS
+        .into_iter()
+        .filter(|h| {
+            Command::new("agent-hold")
+                .args(["check", h, "--no-caller"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|st| st.code() == Some(1))
+        })
+        .collect()
+}
+
+/// The spans a STOP_HOLDS hold stood: each from an ok hold.placed line while it was not held to the
+/// next ok hold.released line. One with no release runs to `now` while the hold is in `live`; one
+/// not live is a hold past its --until, whose end no line records, so it takes nothing out.
+/// Overlapping spans are merged.
+fn hold_spans(audit: &str, live: &[&str], now: i64) -> Vec<(i64, i64)> {
     let mut spans = Vec::new();
     for hold in STOP_HOLDS {
         let mut ev: Vec<(i64, bool)> = audit
             .lines()
             .filter_map(json::parse)
-            .filter(|v| v.at("target").as_str() == Some(hold))
+            .filter(|v| {
+                v.at("target").as_str() == Some(hold) && v.at("outcome").as_str() == Some("ok")
+            })
             .filter_map(|v| {
                 let placed = match v.at("action").as_str()? {
                     "hold.placed" => true,
@@ -405,19 +419,12 @@ fn hold_spans(audit: &str, passes: &str, now: i64) -> Vec<(i64, i64)> {
                 _ => {}
             }
         }
-        if let Some(f) = open {
+        if let (Some(f), true) = (open, live.contains(&hold)) {
             spans.push((f, now));
         }
     }
-    let mut cut: Vec<(i64, i64)> = spans
-        .into_iter()
-        .map(|(f, t)| {
-            let worked = starts.iter().find(|&&s| s > f).copied().unwrap_or(t);
-            (f, t.min(worked))
-        })
-        .filter(|(f, t)| t > f)
-        .collect();
-    merged(&mut cut)
+    spans.retain(|(f, t)| t > f);
+    merged(&mut spans)
 }
 
 /// The spans sorted and merged, so no second counts twice.
@@ -1228,7 +1235,7 @@ mod tests {
             "not json\n".into(),
         ]
         .concat();
-        let held = hold_spans(&audit, "", NOW as i64);
+        let held = hold_spans(&audit, &[], NOW as i64);
         assert_eq!(held, vec![(t(3000), t(1010))]);
         let off = Off {
             paced: Vec::new(),
@@ -1252,30 +1259,31 @@ mod tests {
     }
 
     #[test]
-    fn a_hold_span_with_no_release_ends_at_the_first_pass_that_started_work_or_now() {
+    fn a_hold_span_with_no_release_runs_to_now_only_while_held_and_a_failed_line_is_none() {
         let t = |m: i64| NOW as i64 - m * 60;
-        let placed = |m: i64| {
+        let line = |m: i64, action: &str, outcome: &str| {
             format!(
-                "{{\"at\":{},\"action\":\"hold.placed\",\"target\":\"dispatch\"}}\n",
+                "{{\"at\":{},\"action\":\"{action}\",\"target\":\"dispatch\",\"outcome\":\"{outcome}\"}}\n",
                 t(m)
             )
         };
-        // a hold past its --until leaves no release line: a later pass that started work ends it,
-        // a blocked pass does not
-        let passes = format!(
-            "{{\"ts\":\"{}\",\"outcome\":\"BLOCKED\",\"started\":0}}\n{{\"ts\":\"{}\",\"outcome\":\"WORKED\",\"started\":1}}\n",
-            at(90),
-            at(60)
-        );
-        assert_eq!(
-            hold_spans(&placed(120), &passes, NOW as i64),
-            vec![(t(120), t(60))]
-        );
+        let placed = line(120, "hold.placed", "ok");
         // still held: it runs to now
         assert_eq!(
-            hold_spans(&placed(30), &passes, NOW as i64),
-            vec![(t(30), NOW as i64)]
+            hold_spans(&placed, &["dispatch"], NOW as i64),
+            vec![(t(120), NOW as i64)]
         );
+        // not held now and no release line (a hold past its --until): its end is unknown, so none
+        assert_eq!(hold_spans(&placed, &["runners"], NOW as i64), vec![]);
+        // a refused placement opens nothing, and a refused release closes nothing
+        let failed = [
+            line(200, "hold.placed", "failed: held by human"),
+            line(120, "hold.placed", "ok"),
+            line(90, "hold.released", "failed: a hold by: human"),
+            line(60, "hold.released", "ok"),
+        ]
+        .concat();
+        assert_eq!(hold_spans(&failed, &[], NOW as i64), vec![(t(120), t(60))]);
         // a pace span inside a hold span is counted once, as the hold's
         let it = items(&format!(
             r#"[{{"slug":"a","state":"running","after":"x","ready":"{r}","started":"{s}"}}]"#,
