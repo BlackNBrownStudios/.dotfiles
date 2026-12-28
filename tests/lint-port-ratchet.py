@@ -17,7 +17,8 @@ merge commit's first parent in CI, else the merge base with origin/main):
   bottom-up step of a port; it is retired when the bash that calls it is ported, and the op with it.
 - lines: the shell-side lines (every tracked file but .md, tests/ and .bats) of each tool the port
   targets (TOOLS), under .local/src/<tool>, and its entry at .local/bin/<tool> while that is a file and
-  not yet a link into the tree, so moving the entry reads as a move and not as new bash.
+  not yet a link into the tree, so moving the entry reads as a move and not as new bash. A file's
+  `# Rust or bash:` verdict line is not counted.
 
 The rules:
 
@@ -171,6 +172,10 @@ def storeops(root, files, rev=None):
     return counts
 
 
+# A file's `# Rust or bash:` verdict line (docs/architecture.md "Rust or bash") is metadata, not bash to port.
+VERDICT = re.compile(r"^# Rust or bash: .*\n", re.M)
+
+
 def tool_lines(root, files, rev=None, code=False):
     """tool -> its lines under .local/src/<tool> and in a .local/bin/<tool> that is no link (code=True: only code lines, for rule 3)."""
     counts = collections.Counter()
@@ -185,7 +190,7 @@ def tool_lines(root, files, rev=None, code=False):
             continue
         text = read_at(root, path, rev)
         if text is not None:
-            counts[tool] += sum(1 for ln in text.splitlines() if code_line(ln)) if code else text.count("\n")
+            counts[tool] += sum(1 for ln in text.splitlines() if code_line(ln)) if code else text.count("\n") - len(VERDICT.findall(text))
     return counts
 
 
@@ -332,6 +337,9 @@ def self_test():
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; }\ng() { :; }\n')
         checks.append(("a feat that grows a tool's bash fails", against("--title", "feat(q): more") == 1))
         checks.append(("a fix that grows it passes", against("--title", "fix(q): more") == 0))
+        put(".local/src/agent-queue/lib/a.sh", ratchet_git(d, "show", "HEAD:.local/src/agent-queue/lib/a.sh") +
+            "# Rust or bash: Rust, agent-queue | carried by: P1 | system: dispatch\n")
+        checks.append(("a feat that adds only a verdict line passes", against("--title", "feat(q): verdict") == 0))
         put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; aq_store x; }\nh() { :; }\nk() { :; }\nm() { :; }\n')
         commit("long")
         put(".local/src/agent-queue/lib/b.sh", '#!/usr/bin/env bash\ng() { aq_store y; }\n')
