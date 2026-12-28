@@ -847,8 +847,7 @@ prep_floor() {
     if [ "${BATCH_PASS:-0}" = 1 ]; then
       floor=" on the trainee floor: a batch review of the waiting trainee diffs"
       [ -z "$(jq -r '.pr_owner // ""' <<<"$it")" ] || floor=" on the trainee floor: the $(jq -r .pr_owner <<<"$it") session of a trainee's PR"
-    elif [ "${VERIFY_PASS:-0}" = 1 ]; then
-      floor=" on the verify floor, past the pace target: the check of a landed epic"
+    elif [ "${VERIFY_PASS:-0}" = 1 ]; then floor=" on the verify floor, past the pace target: the check of a landed epic"
     elif human_floor_open; then
       floor=" on the human floor, past the weekly pace: $([ "$(runs_now_label "$it")" = urgent ] && echo "urgent from the human" || echo "the human's ask")"
       [ -z "$(jq -r '.plan // ""' <<<"$it")" ] || floor=" on the human floor, past the weekly pace: a ready phase of a plan the human approved"

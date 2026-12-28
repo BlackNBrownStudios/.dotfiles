@@ -24,7 +24,7 @@ load 'fleet_dispatch_run_floors'
   # While it runs, a second verify waits for it.
   verify_item verify-gm-6-2
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'verify floor: 1 epic verify item(s) wait while verify-gm-5-3 runs'
+  assert_output --partial 'verify floor: 1 epic verify item(s) wait: verify-gm-5-3 runs'
   refute_output --partial 'started queue item verify-gm-6-2'
   # The first gone, the floor still obeys load: nothing starts on a machine over its load gate.
   agent-queue drop verify-gm-5-3 >/dev/null

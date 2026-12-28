@@ -621,11 +621,9 @@ cmd_run() {
   # and a due batch review (trainee_floor_start, queued or promoted from the board in the same step). With room,
   # each start takes one of it, so the pass starts no more than before; a park, a hold or an error ends the pass
   # here. An open sprint's urgent rows, reds and chain successors start first in pass_order, through the full gate.
-  local frc fbefore=${STARTED:-0}
-  trainee_floor_start; frc=$?
-  case "$frc" in 0 | "$FLOOR_SHUT") ;; *) return "$frc" ;; esac
-  verify_floor_start; frc=$?   # one landed epic's verify a time past the target (epics.sh, ar-11573)
-  case "$frc" in 0 | "$FLOOR_SHUT") ;; *) return "$frc" ;; esac
+  local f frc fbefore=${STARTED:-0}
+  for f in trainee_floor_start verify_floor_start; do   # verify: one landed epic's check a time past the target (epics.sh, ar-11573)
+    "$f"; frc=$?; case "$frc" in 0 | "$FLOOR_SHUT") ;; *) return "$frc" ;; esac; done
   if [ "${STARTED:-0}" -gt "$fbefore" ]; then
     room=$(( room - STARTED + fbefore )); [ "$room" -ge 0 ] || room=0
   fi
