@@ -265,6 +265,23 @@ HUMAN='{"kind":"human","claude":true,"headless":false}'
   assert_output $'["started",2,null]\n["timed out",2,124]'
 }
 
+# ar-10005: the human interrupting the approval signals the hook mid-add; it logs a reason, never only started.
+# The stub signals the hook: the last of the nearest run of plan-approved.sh processes above it (the hook, not its
+# command-substitution fork), never a farther ancestor whose command line only names the file.
+@test "a hook signalled during the add logs interrupted, or the add's own outcome when it finished" {
+  chaining "$HUMAN"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "agent-queue $*" >> "$CALLS"' 'p=$PPID top=' \
+    'while [ "${p:-1}" -gt 1 ]; do if grep -qF plan-approved.sh "/proc/$p/cmdline" 2>/dev/null; then top=$p; elif [ -n "$top" ]; then break; fi; p=$(awk "{print \$4}" "/proc/$p/stat"); done' \
+    'kill -TERM "$top"' 'exit "$AQ_RC"' > "$BATS_TEST_TMPDIR/bin/agent-queue"
+  AQ_RC=143 run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  assert_output --partial 'the hook was stopped during the add (exit 143)'
+  AQ_RC=0 run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
+  assert_success
+  run jq -c 'select(.outcome != "started") | [.outcome, .open, .rc]' "$HOME/.agent/plans/approved-chains.jsonl"
+  assert_output $'["interrupted",2,143]\n["filed",2,0]'
+}
+
 @test "an epic: new plan is proposed and its chain waits behind the proposal: no add" {
   chaining "$HUMAN"
   proposing 0 '- [ ] epic(ui): a lobby #plan/p <!-- id:ag-9 -->'

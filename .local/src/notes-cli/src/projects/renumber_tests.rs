@@ -93,8 +93,9 @@ fn a_named_level_never_renumbers_the_open_version() {
 }
 
 /// NEGATIVE CONTROL: the renumber writes nothing and refuses when a file is already at the new
-/// number, when a row is aimed between the two numbers (it would fold that later release into
-/// this one), and when the open-rows gate refuses the release.
+/// number, when an open row is aimed between the two numbers (it would fold that later release
+/// into this one; a closed or dropped one does not), and when the open-rows gate refuses the
+/// release.
 #[test]
 fn a_renumber_refuses_a_taken_number_a_folded_row_and_a_gated_release() {
     let (s, dir) = demo("refuse", "v0.4.1", "v0.4.2", &feature(1));
@@ -112,9 +113,14 @@ fn a_renumber_refuses_a_taken_number_a_folded_row_and_a_gated_release() {
     held("- [ ] fix(ui): later #v0.4.4 <!-- id:db-11 -->\n");
     let e = cut(&s, None).unwrap_err().to_string();
     assert!(e.contains("a row is aimed between them"), "{e}");
-    held("- [ ] fix(ui): still open <!-- id:db-11 -->\n");
+    // a closed or dropped row aimed between them folds nothing, so the open-rows gate refuses
+    held(
+        "- [x] fix(ui): done long ago #v0.4.4 <!-- id:db-12 -->\n\
+         - [x] fix(ui): dropped #v0.4.4 <!-- id:db-13 dropped: superseded -->\n\
+         - [ ] fix(ui): still open <!-- id:db-11 -->\n",
+    );
     let e = cut(&s, None).unwrap_err().to_string();
-    assert!(e.contains("open"), "{e}");
+    assert!(!e.contains("aimed between") && e.contains("open"), "{e}");
     assert!(read(&dir, "README.md").contains("Version: v0.4.2 #alpha"));
     assert!(dir.join("sprints/v0.4.2.md").exists() && !dir.join("sprints/v0.5.0.md").exists());
     assert!(!dir.join("versions/v0.4.2.md").exists() && !dir.join("versions/v0.5.0.md").exists());
