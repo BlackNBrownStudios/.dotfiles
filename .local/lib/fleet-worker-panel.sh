@@ -226,8 +226,10 @@ base_unignored() {
   local -A gone=()
   mapfile -d '' recs
   for e in "${recs[@]}"; do [ "${e:0:3}" != '?? ' ] || untracked+=("${e:3}"); done
-  if [ -n "$base" ] && [ "${#untracked[@]}" -gt 0 ] && gd="$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null)" \
-    && t="$(mktemp -d)"; then
+  # A branch whose .gitignore files match the base's already reads its rules: no scratch tree per tick.
+  if [ -n "$base" ] && [ "${#untracked[@]}" -gt 0 ] \
+    && ! git -C "$d" diff --quiet HEAD "$base" -- ':(glob)**/.gitignore' 2>/dev/null \
+    && gd="$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null)" && t="$(mktemp -d)"; then
     while IFS= read -r -d '' p; do
       mkdir -p "$t/$(dirname -- "$p")" && git -C "$d" cat-file blob "$base:$p" >"$t/$p" 2>/dev/null
     done < <(git -C "$d" ls-tree -r -z --name-only "$base" 2>/dev/null | grep -zE '(^|/)\.gitignore$')
