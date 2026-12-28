@@ -690,19 +690,11 @@ impl Settle<'_> {
         return_chain(self.s, &self.w, &r, &d.items, lock)
     }
 
-    /// dead_ask_post: file the one ask for a queued item whose own hold is dead and that could not go back to its
-    /// row (`why`): release (take that hold off, so it starts) or drop the chain; recommend release for a cancelled
-    /// or missing ask or a dropped row, drop for an ask answered with another option and for a PR closed unmerged.
-    fn dead_post(&self, slug: &str, why: &str) -> Result<i32, i32> {
-        let Some(d) = reads::locked(self.s, || self.dead_chain(slug))?? else {
-            return Ok(0);
-        };
-        let f0 = PathBuf::from(&d.items[0].1);
-        let title = title_of(&f0);
-        let list = names(&d.items);
-        let n = d.items.len();
+    /// What dead_post says of the dead hold `d.da`: its kind, how the item waits on it, and whether drop is the
+    /// recommended answer (an ask answered with another option, or a PR closed unmerged).
+    fn dead_words(&self, d: &Dead) -> (&'static str, String, bool) {
         let da = &d.da;
-        let (kind, waits, drops) = match da.strip_prefix("ask:") {
+        match da.strip_prefix("ask:") {
             _ if !d.pr.is_empty() => {
                 let review = da.strip_prefix("after/").unwrap_or(da);
                 let waits = format!(
@@ -721,7 +713,22 @@ impl Settle<'_> {
                 format!("waits on {da}, and that board row is dropped or gone"),
                 false,
             ),
+        }
+    }
+
+    /// dead_ask_post: file the one ask for a queued item whose own hold is dead and that could not go back to its
+    /// row (`why`): release (take that hold off, so it starts) or drop the chain; recommend release for a cancelled
+    /// or missing ask or a dropped row, drop for an ask answered with another option and for a PR closed unmerged.
+    fn dead_post(&self, slug: &str, why: &str) -> Result<i32, i32> {
+        let Some(d) = reads::locked(self.s, || self.dead_chain(slug))?? else {
+            return Ok(0);
         };
+        let f0 = PathBuf::from(&d.items[0].1);
+        let title = title_of(&f0);
+        let list = names(&d.items);
+        let n = d.items.len();
+        let da = &d.da;
+        let (kind, waits, drops) = self.dead_words(&d);
         let mut opts =
             format!("release=take {da} off {slug}, so it starts on the next pass with room");
         if n != 1 {
