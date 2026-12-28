@@ -188,7 +188,6 @@ pass_room() {
     room_record "$ACTIVE_SNAP" "$room" "$(( ${LAUNCHING_N:-0} > 0 ? took : 0 ))"; room_part room_record   # mechanism: the null check runs only beside launches
   fi
   room_parts=$parts
-  return 0
 }
 
 # serve_events -- run what the queue asked for (src/dispatch/events.rs), without the kick's lock fd (9), which a session it starts would keep; a failure stops no pass
@@ -595,12 +594,10 @@ cmd_run() {
   # and a due batch review (trainee_floor_start, queued or promoted from the board in the same step). With room,
   # each start takes one of it, so the pass starts no more than before; a park, a hold or an error ends the pass
   # here. An open sprint's urgent rows, reds and chain successors start first in pass_order, through the full gate.
-  local frc fbefore=${STARTED:-0}
-  trainee_floor_start; frc=$?
-  case "$frc" in 0 | "$FLOOR_SHUT") ;; *) return "$frc" ;; esac
-  if [ "${STARTED:-0}" -gt "$fbefore" ]; then
-    room=$(( room - STARTED + fbefore )); [ "$room" -ge 0 ] || room=0
-  fi
+  local f frc fbefore=${STARTED:-0}
+  for f in trainee_floor_start verify_floor_start; do   # verify: one landed epic's check a time past full run units (epics.sh, ar-11573)
+    "$f"; frc=$?; case "$frc" in 0 | "$FLOOR_SHUT") ;; *) return "$frc" ;; esac; done
+  room=$(( room - ${STARTED:-0} + fbefore )); [ "$room" -ge 0 ] || room=0
   pass_mark floors
   if [ "$room" -le 0 ]; then
     local full="$live run units held, none free (this machine's memory room $(host_free "$FLEET_HOST"))$([ -z "$(probed_workers)" ] || echo ', every fleet worker full')"

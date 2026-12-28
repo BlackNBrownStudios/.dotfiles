@@ -125,3 +125,64 @@ load 'fleet_dispatch_run_holds'
   pick_item "$(item)" || fail "the answered item still waits: $PICK_WHY"
   assert_equal "$(jq -r .slug <<<"$PICKED")|$PLACE_HOST" 'fix-crash|'
 }
+
+# ar-11624: each pick of a round read every held item ahead of its own again, so an 11-pick round spent 463 s
+# picking (2026-12-23). A later pick skips what an earlier one found held; the round's items keep them.
+@test "a round's later picks skip the items an earlier pick found held" {
+  local h1='{"slug":"held-1","project":"game"}' p1='{"slug":"ok-1","project":"app"}' p2='{"slug":"ok-2","project":"app"}'
+  HOST_PROBE=()
+  place_host() { return 1; }
+  host_free() { echo 9; }
+  host_agent() { :; }
+  slot_full() { return 1; }
+  own_checkout_why() { jq -r .slug <<<"$1" >> "$SANDBOX/read.log"; [ "$(jq -r .project <<<"$1")" != game ] || echo "this machine has no checkout of x"; }
+  gate() { :; }
+  kick_yields() { return 1; }
+  acct_rows() { echo '{}'; }
+  start_units() { :; }
+  start_item_prep() { r_harness[$2]=claude r_acct[$2]=main r_host[$2]=''; }
+  TARGET=4 DRY=0 UNITS_FREE=4
+  local items="$h1"$'\n'"$p1"$'\n'"$p2" n=0 room=3 usage=0 gated='' yielded=''
+  round_picks || fail "the round failed: $PICK_WHY"
+  assert_equal "${#r_it[@]}" 2
+  assert_equal "$(grep -c held-1 "$SANDBOX/read.log")" 1
+  assert_equal "$items" "$h1"
+  # negative control: the pick alone, with nothing skipped, reads the held item each time
+  pick_item "$h1"$'\n'"$p2" || fail "no pick: $PICK_WHY"
+  assert_equal "$(grep -c held-1 "$SANDBOX/read.log")" 2
+}
+
+# ar-11624 review: the pool keeps the item a pick reserved units for, and a pick that fails over a narrowed pool with
+# nothing pending reads every item before it parks or stops, so its why names them all.
+@test "a round's pool keeps the reserved item, and its last pick reads every item" {
+  local u='{"slug":"urgent-1","project":"app","priority":"urgent","weight":"heavy"}' w='{"slug":"w-1","project":"app"}'
+  local h1='{"slug":"held-1","project":"game"}' p1='{"slug":"ok-1","project":"app"}' h2='{"slug":"held-2","project":"game"}'
+  HOST_PROBE=()
+  place_host() { [ "$(jq -r .slug <<<"$1")" = w-1 ] && echo razer-laptop; }
+  host_free() { echo 9; }
+  host_agent() { :; }
+  slot_full() { return 1; }
+  runs_now() { [ "$(jq -r '.priority // ""' <<<"$1")" = urgent ]; }
+  own_checkout_why() { jq -r .slug <<<"$1" >> "$SANDBOX/read.log"; [ "$(jq -r .project <<<"$1")" != game ] || echo "this machine has no checkout of x"; }
+  gate() { :; }
+  kick_yields() { return 1; }
+  acct_rows() { echo '{}'; }
+  start_units() { :; }
+  preempt_pick() { return 1; }
+  pick_stop() { echo "$PICK_WHY" > "$SANDBOX/stop.why"; }
+  # The pick of w-1 (a worker's) keeps the units urgent-1 waits on: the pool after it holds urgent-1, not held-1.
+  start_item_prep() { printf '%s\n' "$pool" > "$SANDBOX/pool.$1"; return 1; }
+  TARGET=4 DRY=0 UNITS_FREE=1
+  local items="$h1"$'\n'"$u"$'\n'"$w" n=0 room=1 usage=0 gated='' yielded=''
+  round_picks && fail "the round started something"
+  assert_equal "$(jq -r .slug "$SANDBOX/pool.$w")" urgent-1
+  # Prep refused ok-1 with nothing pending, and the narrowed pool (held-2) held: the last pick read held-1 again.
+  rm -f "$SANDBOX/read.log" "$SANDBOX/stop.why"
+  UNITS_FREE=4 items="$h1"$'\n'"$p1"$'\n'"$h2"
+  round_picks && fail "the round started something"
+  assert_equal "$(jq -r .slug "$SANDBOX/pool.$p1")" held-2
+  assert_equal "$(grep -c held-1 "$SANDBOX/read.log")" 2
+  run cat "$SANDBOX/stop.why"
+  assert_output --partial held-1
+  assert_output --partial held-2
+}
