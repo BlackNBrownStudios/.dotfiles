@@ -6,7 +6,7 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! reap-held-rows          the reap step: each held item its row can stand in for returned to it, logged (settle.sh)
-//! held-queued --cut EPOCH a line an item a reap step returns, queued before EPOCH; nothing when the queue is unreadable (status.sh)
+//! held-queued --cut EPOCH a line an item a reap step returns, queued before EPOCH; nothing when the queue is unreadable (headroom.sh)
 
 use super::op::{int, lines, Ops};
 use super::{key_text, sys};
@@ -27,11 +27,16 @@ pub(super) fn follows(it: &Value, slug: &str) -> bool {
 pub(super) const OPS: &Ops = &[
     ("reap-held-rows", &[], 0, |_| Ok(reap())),
     ("held-queued", &["--cut"], 0, |c| {
-        let cut = int(c, "--cut")?;
-        let items = json::values(&active().out);
-        lines(Queue::of(&items, clock::now()).overdue(cut))
+        lines(held_queued(int(c, "--cut")?))
     }),
 ];
+
+/// The lines of the items a reap step returns that were already held at `cut` (the unreadable
+/// queue lists none).
+pub fn held_queued(cut: i64) -> Vec<String> {
+    let items = json::values(&active().out);
+    Queue::of(&items, clock::now()).overdue(cut)
+}
 
 /// The human's rule (plan pasted-content-id-65a2-ng-the-misty-pancake P4, 2026-12-17): an `at:` hold
 /// this many hours out or less is work about to start and stays queued; one further out waits on its

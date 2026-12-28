@@ -354,6 +354,8 @@ pub struct Bar {
     /// The work chain, one node per stage with its count, tone and dropdown rows (`chain::Chain`):
     /// what the six stage chips, tmux and the phone read.
     pub chain: crate::chain::Chain,
+    /// Whether the fleet is on, paused or partly held: the bar's fleet chip and the heart's hover.
+    pub fleet: crate::fleet_switch::FleetSwitch,
     /// `<source>: <why>` for each source that could not be read or is stale: a reader shows
     /// the rows it has and says what is missing (dashboards.md rule 6). Sent as plain strings:
     /// waybar's chain.sh and a reader of the lease holder's bar read them so.
@@ -378,6 +380,7 @@ pub fn build(
 ) -> Bar {
     let mut bar = Bar {
         as_of: now,
+        fleet: reads.fleet.clone(),
         ..Bar::default()
     };
     let queue = Queue::from_reads(items, stats);
@@ -505,13 +508,14 @@ fn chain_of(bar: &Bar, queue: &Queue, reads: &ChainReads, now: i64) -> crate::ch
     )
 }
 
-/// The reads only the chain needs: fleet-bench's snapshot, the board feed's two counts, the flow
-/// registry with its holds, and the PRs merged today.
+/// The reads the chain needs: fleet-bench's snapshot, the board feed's two counts, the flow
+/// registry with its holds, and the PRs merged today; and the fleet's own holds.
 pub struct ChainReads {
     pub pipeline: Result<Option<crate::pipeline::Pipeline>, String>,
     pub board: flow::Board,
     pub stages: crate::stage_switch::Stages,
     pub merged: Option<Vec<String>>,
+    pub fleet: crate::fleet_switch::FleetSwitch,
 }
 
 /// The tmux space of a target, `[<host>@]<server>/<session>:<window>`: its server.
@@ -681,6 +685,7 @@ pub fn gather() -> Bar {
             board: flow::Board::of(feed.as_ref()),
             stages: crate::stage_switch::Stages::read(),
             merged: crate::phone::merged_today(),
+            fleet: crate::fleet_switch::FleetSwitch::now(),
         },
         chrono::Utc::now().timestamp(),
     )

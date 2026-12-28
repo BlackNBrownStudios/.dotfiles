@@ -2,17 +2,19 @@
 //! `<host>@<server>/<session>:<window>`, the form fleet-sessions and state.json carry for a worker's
 //! rows (fleet-hosts.sh `fleet_host_panel`), so it names no tmux server here. One row, one
 //! transport: the same argv runs here, or behind `fleet-host-run <host>`, the one ssh path, where
-//! that worker's own agent-panel and tmux act on it. Whether a worker's pane is a live agent never
-//! goes over ssh: it comes from the snapshot the minute record publishes, read by
-//! `hub_core::session_table`. ssh is for acting on one, and for [`run`]ning `hub transcript` on the
-//! host an ended session's transcript is on.
+//! that worker's own agent-panel and tmux act on it. A read never goes over ssh: whether a worker's
+//! pane is a live agent comes from the snapshot the minute record publishes, read by
+//! `hub_core::session_table`; ssh is for acting on one, and for the one page a person opened whose
+//! log only the machine that ran it keeps ([`ended_page`]).
 
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
 use agent_core::tmux;
+use hub_core::conversation;
 use hub_core::session_table::worker_pane;
+use hub_core::transcript::Want;
 
 /// How long one call to a pane may take before it is given up on. ssh ends a dead link on its own
 /// (fleet-hosts.sh `_fh_ssh`); this ends a worker that answers and then hangs, so a request never
@@ -81,6 +83,41 @@ pub async fn run(host: Option<&str>, argv: &[&str], ok: &[i32]) -> Result<String
         255 if host.is_some() => Err(Failed::Unreachable(err)),
         c => Err(Failed::Exit(c, err)),
     }
+}
+
+/// The page of an ended session no store here keeps, as JSON, from whichever of the other machines
+/// does: all are asked at once and the first that has it answers, so one asleep delays only a session
+/// nobody has. None comes with what each machine that could not be read said.
+pub async fn ended_page(id: &str, want: Want) -> (Option<String>, Vec<String>) {
+    let hosts = match conversation::elsewhere(id) {
+        Ok(h) => h,
+        Err(e) => return (None, vec![format!("the fleet roster: {e}")]),
+    };
+    let argv = conversation::argv(id, want);
+    let mut asked = tokio::task::JoinSet::new();
+    for host in hosts {
+        let argv = argv.clone();
+        asked.spawn(async move {
+            let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+            let got = run(Some(&host), &words, &[]).await;
+            (host, got)
+        });
+    }
+    let mut unread = vec![];
+    while let Some(done) = asked.join_next().await {
+        match done {
+            Ok((_, Ok(body))) if body.trim() == "null" => {}
+            Ok((_, Ok(body))) if body.starts_with('{') => return (Some(body), unread),
+            Ok((h, Ok(_))) => unread.push(format!("{h}: not a page")),
+            Ok((h, Err(Failed::Unreachable(e)))) => unread.push(format!("{h}: {e}")),
+            Ok((h, Err(Failed::Exit(c, e)))) => {
+                let why = e.lines().next().unwrap_or_default();
+                unread.push(format!("{h}: exit {c}: {why}"));
+            }
+            Err(e) => unread.push(e.to_string()),
+        }
+    }
+    (None, unread)
 }
 
 impl Live {

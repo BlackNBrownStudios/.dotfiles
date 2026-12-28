@@ -167,7 +167,7 @@ fn why(now: &Point, clean: &VecDeque<Point>) -> String {
         .collect();
     let mut out = String::new();
     if let Some((part, by)) = top(&rises).filter(|(_, by)| *by > 0.0) {
-        out.push_str(&format!(", most of it {part}, up {}", cents(by)));
+        out.push_str(&format!(", the largest part {part}, up {}", cents(by)));
     }
     let id = |p: &Point| {
         top(&p.models)

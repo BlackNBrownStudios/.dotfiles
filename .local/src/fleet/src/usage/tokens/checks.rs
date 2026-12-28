@@ -39,7 +39,7 @@ pub(super) fn run(dir: &Path, args: &[String]) -> Result<i32, String> {
         }
         results.push(match i {
             0 => drift(&files, &newest, &settings),
-            1 => super::cost::check(&files, &newest, &settings.cost),
+            1 => cost(&files, &newest, &settings),
             2 => langfuse(&files, &newest),
             _ => gateway(&newest, &settings),
         });
@@ -159,13 +159,31 @@ fn langfuse_pair(prev: Option<&Value>, newest: &Value) -> Verdict {
         ),
     )
 }
+/// The watch's fix time, when it is later than the start of `date`: that day still holds what the fix removed.
+fn fixed_after(date: &str) -> Option<i64> {
+    let since = crate::var("SENTINEL_SINCE");
+    let since = agent_core::whole(since.trim()).and_then(|n| i64::try_from(n).ok())?;
+    day_window(date)
+        .is_some_and(|(start, _)| since > start)
+        .then_some(since)
+}
+/// A finding on a day the fix did not cover in full is no verdict on the fix, so it waits for the next whole day.
+fn cost(files: &[PathBuf], newest: &Value, settings: &Settings) -> Verdict {
+    let (rc, said) = super::cost::check(files, newest, &settings.cost);
+    match fixed_after(&newest.at("date").text()) {
+        Some(since) if rc == 1 => {
+            let fix = clock::local_minute(since).replace('T', " ");
+            (
+                0,
+                format!("no whole day since the fix at {fix} yet; before it, {said}"),
+            )
+        }
+        _ => (rc, said),
+    }
+}
 fn gateway(newest: &Value, settings: &Settings) -> Verdict {
     let date = newest.at("date").text();
-    let since = crate::var("SENTINEL_SINCE");
-    let since = agent_core::whole(since.trim())
-        .and_then(|n| i64::try_from(n).ok())
-        .unwrap_or(0);
-    if day_window(&date).is_some_and(|(start, _)| since > start) {
+    if let Some(since) = fixed_after(&date) {
         return live_gateway(since, settings);
     }
     let gw = newest.at("langfuse").at("gateway");

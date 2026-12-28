@@ -51,7 +51,6 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("rollup", crate::dispatch::rollup_pass::rollup_verb),
     ("direct-land", crate::dispatch::direct::direct_land_verb),
     ("promote", crate::dispatch::promote::verb),
-    ("trainee-files", crate::dispatch::trainee_gate::files_verb),
     ("trainee-patch", crate::dispatch::trainee_verbs::patch_verb),
     (
         "trainee-review",
@@ -86,7 +85,7 @@ pub fn verdicts() -> Result<Vec<String>, i32> {
 /// The bash entry of the checkout this binary runs from, for the verbs still bash: a tool of this
 /// crate runs one through it, never through whatever `fleet-dispatch` its PATH names.
 pub fn bash_entry() -> Result<PathBuf, String> {
-    let exe = crate::front::own_exe().map_err(|e| e.to_string())?;
+    let exe = crate::front::own_path().map_err(|e| e.to_string())?;
     Ok(crate::front::bash_dir(&exe, "fleet-dispatch")?.join("fleet-dispatch"))
 }
 

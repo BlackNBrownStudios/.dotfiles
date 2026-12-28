@@ -3,6 +3,7 @@
 
 mod asks;
 mod board_links;
+mod board_run;
 mod bottleneck;
 mod chain_run;
 mod chain_verbs;

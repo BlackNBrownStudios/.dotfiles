@@ -18,6 +18,22 @@
 # fleet-dispatch and fleet-worker-panel.sh read them here. fleet-worker-panel.sh runs on a worker
 # from text, so fleet_host_panel sends this file ahead of it.
 
+# name_remote <dir> -> the remote that names <dir>'s repo: its only remote, else origin (agent-core's
+# forge::remote::name_remote). A home-config clone has only `forgejo`, so reading `origin` there named
+# no repo, and a session waiting on its open PR read as LANDED (ar-11283). Every "origin" read below
+# is of this remote.
+name_remote() {
+  local r
+  r=$(git -C "$1" remote 2>/dev/null)
+  case "$r" in ''|*$'\n'*) echo origin ;; *) printf '%s\n' "$r" ;; esac
+}
+
+# name_url <dir> -> the URL of name_remote; rc 1 when there is none. origin is asked first, so a clone
+# that has one costs one git call.
+name_url() {
+  git -C "$1" remote get-url origin 2>/dev/null || git -C "$1" remote get-url "$(name_remote "$1")" 2>/dev/null
+}
+
 # origin_repo <dir> [host] -> <owner>/<repo> of <dir>'s origin remote: the URL's last two path
 # parts, trailing slashes and .git dropped, so https://host/o/r(.git)(/), git@host:o/r.git and
 # ssh://git@host:port/o/r.git all give o/r. Nothing and rc 1 when <dir> is empty or has no
@@ -26,7 +42,7 @@
 origin_repo() {
   local url
   [ -n "${1:-}" ] || return 1
-  url=$(git -C "$1" remote get-url origin 2>/dev/null) && [ -n "$url" ] || return 1
+  url=$(name_url "$1") && [ -n "$url" ] || return 1
   [ -z "${2:-}" ] || [ "$(url_host "$url")" = "${2,,}" ] || return 1
   url_repo "$url"
 }
@@ -69,7 +85,7 @@ is_linked_checkout() {
 # path origin, and rc 1 with no origin.
 origin_host() {
   local url
-  url=$(git -C "$1" remote get-url origin 2>/dev/null) && [ -n "$url" ] || return 1
+  url=$(name_url "$1") && [ -n "$url" ] || return 1
   url_host "$url"
 }
 
@@ -162,7 +178,7 @@ so_forgejo_hosts() { fleet_forge hosts; }
 
 # so_forge_remote CHECKOUT - the forge CHECKOUT lands on, the one rule agent-land and `project-map
 # forges` share: "<remote> HOST/OWNER/REPO" when it is Forgejo (its checkout commits the mirror
-# marker, forge_canonical, or its origin is on a host so_forgejo_hosts lists). rc 1: GitHub (or any
+# marker, forge_canonical, or its name_remote is on a host so_forgejo_hosts lists). rc 1: GitHub (or any
 # other origin). rc 2: Forgejo-canonical, but no remote is on a listed host.
 so_forge_remote() { fleet_forge forge-remote "$1"; }
 

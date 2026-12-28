@@ -4,6 +4,7 @@
 # shard-seconds: 36 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
+load 'real_notes'
 load 'urgent_phase'
 
 @test "a canary item files no story row, and --from takes only the known origins, research:<facet> among them" {
@@ -1114,26 +1115,6 @@ OUT
   [ -n "$(item running sturdy)" ]
 }
 
-# real_notes_game -- the real notes (NOTES_BIN, built by CI's notes-bin job for the notes bats job) on a sandbox vault with an empty
-# game board (code gm, profile personal); skips when there is no built notes.
-real_notes_game() {
-  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
-  ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"; export AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}' # a hand start: dispatch's pull, and the person's own rows
-  # fleet-dispatch promote reads gates through `agent-queue` on PATH; CI has no stowed copy.
-  ln -sf "$AQ" "$SANDBOX/bin/agent-queue"
-  dir="$HOME/.notes/lab/projects/current/game"
-  mkdir -p "$dir" "$HOME/.config/notes"
-  : >"$dir/summary.md"
-  printf 'vault = "~/.notes"\n[profile.personal]\nroot = "~/.notes/lab"\n' >"$HOME/.config/notes/config.toml"
-  printf '%s\n' '# game' '' 'Version: v1.0.0 #beta' '' '## Inbox' '' '## Tasks' '' >"$dir/README.md"
-  export PROJECT_MAP_FILE="$AGENT_QUEUE_PROJECT_MAP" NOTES_CONFIG="$HOME/.config/notes/config.toml" NOTES_NO_LAB_REFRESH=1
-  unset NOTES_PROFILE
-  jq -n --arg r "$REPO" '{paths: {($r): "game"}, trackers: {game: {code: "gm", lab: "personal"}}}' >"$AGENT_QUEUE_PROJECT_MAP"
-}
-
-# gm_row <words> -> the raw line of the one open row on the game board whose title holds <words>.
-gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -v w="$1" 'index($4, w) { print $4 }'; }
-
 # The row is the task's record (ar-2927), against the real notes and a sandbox vault: an item's body
 # is its row's brief, so a return loses nothing, the next promote briefs the new item from the row,
 # and an edit rewrites the row first. NEGATIVE CONTROL: before ar-2927 the re-promoted body was the
@@ -1375,14 +1356,6 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
 
 # The held-Tasks invariant end to end (plan ar-10439 P4): a held writer's row waits in ## Waiting, off the board's
 # rows, and a held row written onto Tasks by hand fails `agent-queue held-tasks`. Only this sandbox's rows are read.
-
-# gm_add <title> -- an agent row with its brief, filed by the real notes (ids run gm-1, gm-2, ...).
-gm_add() {
-  notes --profile personal ptask game --owner agent add --detail "goal: $1 works" --detail 'check: its test passes' -- "$1 #size/s" >/dev/null
-}
-
-# gm_ids <section> -- the ids `notes board --json --waiting` lists in rows or waiting, one line.
-gm_ids() { notes board --json --waiting | jq -r --arg s "$1" '[.[$s][]?.id] | join(" ")'; }
 
 @test "end to end: a return re-gates the row after it into Waiting, off the board's rows, and it comes back once only when its gate clears" {
   real_notes_game

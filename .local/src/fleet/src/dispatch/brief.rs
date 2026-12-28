@@ -142,7 +142,7 @@ fn merge_approved(it: &Value, head: &str) -> Option<String> {
 /// The PRs a partial has merged: each pr: with its merged: commit while the two lists are in step,
 /// then those landed_by records. Never the raw pr:, which also holds the PRs still open: ar-10626's
 /// brief said a Forgejo PR "merged as a partial" while it was open (ar-10646).
-fn partial_landed(it: &Value) -> Vec<String> {
+pub(super) fn partial_landed(it: &Value) -> Vec<String> {
     let mut all = words(it, "pr");
     if all.len() != words(it, "merged").len() {
         all.clear();
@@ -159,7 +159,7 @@ fn partial_landed(it: &Value) -> Vec<String> {
 }
 
 /// What partial_landed leaves of the PRs a partial names: the part still to land.
-fn partial_left(it: &Value) -> Vec<String> {
+pub(super) fn partial_left(it: &Value) -> Vec<String> {
     let done: Vec<String> = partial_landed(it).iter().map(|r| ref_id(r)).collect();
     let mut rest = partial_rest(it);
     rest.retain(|r| !done.contains(&ref_id(r)));

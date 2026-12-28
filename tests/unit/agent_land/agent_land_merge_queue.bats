@@ -520,6 +520,94 @@ DISARMED="merge: disarmed #42's auto-merge into main, so nothing merges it befor
   refute_output --partial 'dequeue failed'
 }
 
+# failed_review: the validate item of crit's PR posts a fail verdict from its own session.
+failed_review() {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict fail --note 'gate coverage lost'
+  assert_failure 1
+  assert_equal "$(jq -r '.[0].state' "$NOTES_FIXTURE/review.json")" failure
+  assert_equal "$(agent-queue show crit --json | jq -r .state)" queued
+}
+
+HELD='{"id":"PR_kw42","state":"OPEN","isInMergeQueue":true,"autoMergeRequest":null}'
+FREE='{"id":"PR_kw42","state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null}'
+AUTO='{"id":"PR_kw42","state":"OPEN","isInMergeQueue":false,"autoMergeRequest":{"enabledAt":"2026-12-22T23:22:04Z"}}'
+
+# crit_note: the note the author's next session reads.
+crit_note() { agent-queue show crit --json | jq -r .note; }
+# writes MUTATION: how many times the land called it on the PR.
+writes() { grep -c "^gh api graphql -f id=PR_kw42 .*$1" "$LOG" || true; }
+
+@test "a queued PR whose review verdict is a fail leaves the merge queue as the verdict posts, before its item is requeued (#6935, ar-11467)" {
+  queue_base
+  fake_sleep
+  printf '%s\n' "$HELD" "$FREE" >"$NOTES_FIXTURE/queue.seq"
+  failed_review
+  assert_line "validate: #42 left the merge queue, since validate-crit-01234567 failed it"
+  assert_output --partial '#42 stays open and crit is back in the queue with its findings'
+  assert_equal "$(writes dequeuePullRequest)" 1
+  assert_equal "$(writes disablePullRequestAutoMerge)" 0
+  assert_equal "$(crit_note)" 'validation failed on #42 at 01234567 (validate-crit-01234567): gate coverage lost'
+}
+
+@test "a failed review turns off an auto-merge that would enqueue the PR once its checks pass" {
+  queue_base
+  fake_sleep
+  printf '%s\n' "$AUTO" "$FREE" >"$NOTES_FIXTURE/queue.seq"
+  failed_review
+  assert_line "validate: #42 lost its auto-merge, since validate-crit-01234567 failed it"
+  assert_equal "$(writes disablePullRequestAutoMerge)" 1
+  assert_equal "$(writes dequeuePullRequest)" 0
+}
+
+@test "a failed review reads again when isInMergeQueue lags the enqueue" {
+  queue_base
+  fake_sleep
+  printf '%s\n' "$FREE" "$HELD" "$FREE" >"$NOTES_FIXTURE/queue.seq"
+  failed_review
+  assert_equal "$(writes dequeuePullRequest)" 1
+  assert_output --partial '#42 stays open'
+  assert_equal "$(grep -c '^sleep 30$' "$LOG")" 2
+}
+
+@test "a failed review whose dequeue keeps failing still requeues the item, and its note says the PR can still merge and the hand step" {
+  queue_base
+  fake_sleep
+  printf '%s\n' "$HELD" "$HELD" "$HELD" "$HELD" "$HELD" >"$NOTES_FIXTURE/queue.seq"
+  echo 'HTTP 403: Resource not accessible by integration' >"$NOTES_FIXTURE/queue.dequeue.err"
+  failed_review
+  assert_output --partial 'dequeuePullRequest(input: {id: $id}): HTTP 403: Resource not accessible by integration'
+  refute_output --partial 'stays open'
+  assert_equal "$(writes dequeuePullRequest)" 5
+  run crit_note
+  assert_output --partial 'gate coverage lost; #42 can still merge'
+  assert_output --partial 'gh pr merge 42 --disable-auto'
+}
+
+@test "a failed review of a PR the queue merged first says it merged and needs a revert, never that it stays open" {
+  queue_base
+  fake_sleep
+  printf '%s\n' "$HELD" '{"id":"PR_kw42","state":"MERGED","isInMergeQueue":false}' >"$NOTES_FIXTURE/queue.seq"
+  echo 'GraphQL: Pull request is not in the merge queue' >"$NOTES_FIXTURE/queue.dequeue.err"
+  failed_review
+  refute_output --partial 'stays open'
+  run crit_note
+  assert_output --partial '#42 MERGED into main before it could leave the merge queue'
+  assert_output --partial 'revert it'
+}
+
+@test "negative control: a failed review of a PR neither queued nor set to auto-merge writes nothing to the queue" {
+  queue_base
+  fake_sleep
+  printf '%s\n' "$FREE" "$FREE" >"$NOTES_FIXTURE/queue.seq"
+  failed_review
+  assert_output --partial '#42 stays open'
+  assert_equal "$(writes dequeuePullRequest)" 0
+  assert_equal "$(writes disablePullRequestAutoMerge)" 0
+}
+
 @test "a queue base, behind main before the checks: no merge-up and no push, the queue tests the merged tree; the PR's own checks still pass first, then it is enqueued (toasty-spindle P5)" {
   queue_base
   printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
@@ -590,6 +678,129 @@ stall_stamp() { "$LAND" store queue-stall-stamp --item "$1" --base main --busy 7
   assert_success
   assert_output --partial 'was not written (agent-queue set exited 75: store locked)'
   assert_equal "$(grep -c '^set$' "$BATS_TEST_TMPDIR/sets")" 2
+}
+
+@test "a landing whose merge queue wait times out leaves queue_stall on its item (ar-11429)" {
+  queue_base
+  printf 'OPEN\n' >"$NOTES_FIXTURE/merged.state"
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  # The wait is real time and bounds the checks wait too, so it is long enough for that to end first;
+  # one poll as long as the wait makes one read.
+  AGENT_LAND_CHECKS_WAIT_TIMEOUT=5 AGENT_LAND_QUEUE_POLL=5 run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 is still in main's merge queue after 5s"
+  run jq -r .queue_stall < <(agent-queue show ship --json)
+  assert_output 0123456789abcdef
+}
+
+# ar-11107's landing: a deploy removed the target folder an hour-long wait ran from, so the stamp's in-process
+# agent-queue could not find its own checkout and the item was left without one.
+@test "a merge queue wait whose binary is deleted under it still stamps the item (ar-11429)" {
+  queue_base
+  local co="$BATS_TEST_TMPDIR/co" bin
+  bin="$co/.local/src/target/release/agent-land"
+  mkdir -p "${bin%/*}"
+  ln -s "$REPO_ROOT/.config" "$co/.config"
+  ln -s "$REPO_ROOT/.local/lib" "$REPO_ROOT/.local/bin" "$co/.local/"
+  ln -s "$REPO_ROOT/.local/src/agent-land" "$REPO_ROOT/.local/src/fleet" "$co/.local/src/"
+  cp -L "$REPO_ROOT/.local/src/target/release/agent-land" "$bin"
+  mv "$NOTES_FIXTURE/gh.script" "$NOTES_FIXTURE/gh.waited"
+  gh_script <<EOF
+[ "\$1 \$2" != 'api graphql' ] || rm -rf '$co/.local/src/target'
+. "\$NOTES_FIXTURE/gh.waited"
+EOF
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  run "$bin" store pr-queue-wait --pr 42 --pr-ref o/r#42 --base main --wait 1 --poll 1 --item ship --busy 75 --tries 1 -- 0123456789abcdef 2026-12-08T00:00:00Z
+  assert_failure 1
+  assert_output --partial "#42 is still in main's merge queue after 1s"
+  [ ! -e "$bin" ] || fail 'the stub deleted no binary'
+  run jq -r .queue_stall < <(agent-queue show ship --json)
+  assert_output 0123456789abcdef
+}
+
+# late_queue: a queue base whose land reads 5 s on its clock (AGENT_LAND_CLOCK) from the red-main read on, the last
+# step before the merge, and 0 s before it, so a HANDOFF_AFTER of 4 passes in the queue wait and never in the checks wait.
+late_queue() {
+  queue_base
+  echo 0 >"$NOTES_FIXTURE/clock"
+  printf '#!/usr/bin/env bash\ncat >/dev/null\necho 5 >"$NOTES_FIXTURE/clock"\n' >"$SANDBOX/bin/hub-cases"
+  chmod +x "$SANDBOX/bin/hub-cases"
+  export AGENT_LAND_CLOCK="$NOTES_FIXTURE/clock"
+  printf 'abcabcabcabcabca\n' >"$NOTES_FIXTURE/remote.tip"
+  fake_sleep
+}
+
+# ar-11411: the queue wait ran inside one store call to its 3600s cap and exited 1, so #6891's session re-ran it for 2h.
+@test "a dispatched session whose merge queue wait passes HANDOFF_AFTER hands its item off awaiting the PR and exits 6, its queue_stall stamped (ar-11411)" {
+  item ship
+  handoff_stub 0
+  late_queue
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=4 run "$LAND" 42 --item ship
+  assert_failure 6
+  assert_output --partial 'ship: handed off (1 of 2) to wait on o/r#42 in review'
+  assert_output --partial "agent-land: waited 5s on #42's merge queue entry, past the cache TTL: ship is handed off"
+  run grep -c -- '--await o/r#42' "$SANDBOX/handoff.log"
+  assert_output 1
+  # enqueued once and left in the queue, which merges it with no session waiting
+  run grep '^gh pr merge' "$LOG"
+  assert_output 'gh pr merge 42 --squash --auto --match-head-commit 0123456789abcdef'
+  run jq -r .queue_stall < <(agent-queue show ship --json)
+  assert_output 0123456789abcdef
+  run cat "$HOME/.agent/handoffs/ship-land-o-r-42.md"
+  assert_output --partial 'handed off while waiting on its merge queue entry'
+  assert_output --partial '    agent-land 42 --item ship'
+}
+
+@test "a merge queue handoff agent-queue refuses is asked once, and the wait goes on to the merge (ar-11411)" {
+  item ship
+  handoff_stub 2
+  late_queue
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=4 run "$LAND" 42 --item ship
+  assert_success
+  assert_output --partial 'wait: not handed off (agent-queue: ship has handed off 2 times'
+  assert_line 'landed #42'
+  run grep -c . "$SANDBOX/handoff.log"
+  assert_output 1
+}
+
+# The second run must read the first entry's removal: agent-land passes one --since, taken before the first enqueue, to both.
+@test "after a refused merge queue handoff the wait still reads the first enqueue's removal and red run (ar-11411)" {
+  item ship
+  handoff_stub 2
+  late_queue
+  export SANDBOX
+  local at gone
+  at=$(/bin/date -u +%FT%TZ)
+  gone='{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null,"timelineItems":{"nodes":[{"reason":"failed status checks","createdAt":"'$at'"}]}}'
+  printf '%s\n' "$IN_QUEUE" "$gone" "$gone" >"$NOTES_FIXTURE/queue.seq"
+  echo '[{"databaseId":9,"headBranch":"gh-readonly-queue/main/pr-42-abc","status":"completed","conclusion":"failure","createdAt":"'$at'"}]' >"$NOTES_FIXTURE/queue.runs"
+  echo 'bats (3)' >"$NOTES_FIXTURE/queue.jobs"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=4 run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "#42 left main's merge queue unmerged (failed status checks; run 9, failed: bats (3))"
+}
+
+@test "a --partial landing's merge queue wait past HANDOFF_AFTER waits on, so its merge records partial: yes (ar-11411)" {
+  item ship
+  handoff_stub 0
+  late_queue
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=4 run "$LAND" 42 --item ship --partial
+  assert_success
+  [ ! -e "$SANDBOX/handoff.log" ]
+  assert_equal "$(agent-queue show ship --json | jq -r .partial)" yes
+}
+
+@test "NEGATIVE CONTROL: a hand session's merge queue wait past HANDOFF_AFTER is never handed off (ar-11411)" {
+  item ship
+  handoff_stub 0
+  late_queue
+  printf '%s\n' "$IN_QUEUE" "$IN_QUEUE" >"$NOTES_FIXTURE/queue.seq"
+  AGENT_LAND_HANDOFF_AFTER=4 run "$LAND" 42 --item ship
+  assert_success
+  [ ! -e "$SANDBOX/handoff.log" ]
 }
 
 # ar-9819: a checkout reaped under a running landing. A bash started in a deleted cwd prints its "shell-init: ...

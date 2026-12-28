@@ -84,8 +84,10 @@ function renderHead() {
   const noPane = !!(st.sel.parked || st.sel.paneless);
   $("compose").hidden = noPane;
   $("v-screen").disabled = noPane;
-  // A fleet worker's transcript is on that machine: its screen is what this page can read.
-  $("v-transcript").disabled = !!st.sel.host;
+  // A fleet worker's transcript is on that machine: its screen is what this page can read. An
+  // ended session's harness may keep no conversation (load marks it `noTalk`).
+  $("v-transcript").disabled = !!(st.sel.host || st.sel.noTalk);
+  $("v-transcript").title = st.sel.noTalk || "";
   renderActs();
   renderPin();
 }
@@ -145,8 +147,16 @@ async function load() {
   if (st.view === "screen") return loadScreen();
   const a = st.sel, still = () => st.sel === a && st.view === "transcript";
   let page;
+  // One no machine kept answers once every machine has, which takes seconds.
+  if (a.paneless) $("scroll").innerHTML = readPanel(null, "Reading the conversation.");
   try { page = await query(`/api/transcript?t=${encodeURIComponent(a.target)}`, { stale: 0 }); }
-  catch (e) { if (still()) $("scroll").innerHTML = errPanel(e.message, { card: true }); return; }
+  catch (e) {
+    if (!still()) return;
+    // An ended session nobody kept the words of is no fault: its Details are what there is to read.
+    if (a.paneless && e.status === 404) { a.noTalk = e.message; renderHead(); return setView("page"); }
+    $("scroll").innerHTML = errPanel(e.message, { card: true });
+    return;
+  }
   if (!still()) return;
   st.start = page.start; st.end = page.end; newer.at = null;
   convoReset();
