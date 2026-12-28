@@ -761,3 +761,55 @@ STUB
   assert_output --partial '#42 was closed while in main'"'"'s merge queue'
   refute_output --partial 'queued land-crit-01234567'
 }
+
+# ar-11521 (#6928): an auto-merge armed before the protected-file gate asked was queued by GitHub on the next green head,
+# with the human's ask unanswered. So the gate's wait or no takes the auto-merge off and the queue entry out.
+protected_stub() {
+  queue_base
+  item ship
+  mv "$SANDBOX/bin/git" "$SANDBOX/bin/git.land"
+  printf '%s\n' ":100644 100644 blob46 blob19 M s" '' 'diff --git a/s b/s' '@@ -1 +1 @@' '-slots: 46' '+slots: 19' >"$NOTES_FIXTURE/protected.diff"
+  echo apps/actions-runner-controller/repo-scale-sets.yaml >"$NOTES_FIXTURE/files"
+  cat >"$SANDBOX/bin/git" <<'GIT'
+#!/usr/bin/env bash
+case "$*" in
+*' --raw '*' :(top,literal)'*) cat "$NOTES_FIXTURE/protected.diff" ;;
+'diff --name-only -z --no-renames --no-relative --ignore-submodules=none origin/main...HEAD') tr '\n' '\0' <"$NOTES_FIXTURE/files" ;;
+*) exec "$0.land" "$@" ;;
+esac
+GIT
+  chmod +x "$SANDBOX/bin/git"
+}
+
+@test "the protected gate waiting on the human disarms the auto-merge an earlier run set (ar-11521)" {
+  protected_stub
+  printf '%s\n' "$ARMED_READ" "$ARMED_READ" >"$NOTES_FIXTURE/queue.seq"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'which only the human may approve: posted ask '
+  assert_line "$DISARMED"
+  run grep -c "$DISARM" "$LOG"
+  assert_output 1
+  run merges
+  assert_output 0
+}
+
+@test "the protected gate refusing on the human's hold takes the PR out of the merge queue (ar-11521)" {
+  protected_stub
+  printf '%s\n' "$QUEUED_READ" "$QUEUED_READ" >"$NOTES_FIXTURE/queue.seq"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  ask=$(find "$AGENT_ASK_ROOT" -mindepth 2 -name '*.md' | sort | head -1)
+  sed -i -E '/^(status|answer|answered_by): ?/d' "$ask"
+  printf 'status: answered\nanswer: hold\nanswered_by: human\n' >>"$ask"
+  printf '%s\n' "$QUEUED_READ" "$QUEUED_READ" >"$NOTES_FIXTURE/queue.seq"
+  : >"$LOG"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'with "hold"'
+  assert_output --partial "took #42 out of main's merge queue"
+  run grep -c 'dequeuePullRequest' "$LOG"
+  assert_output 1
+  run merges
+  assert_output 0
+}
