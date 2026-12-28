@@ -286,7 +286,8 @@ mod tests {
     fn fit_breaks_at_parts_then_spaces() {
         assert_eq!(fit_to("one . two . three", 1000), "one . two . three");
         assert_eq!(fit_to("one . two . three", 9), "one . two\nthree");
-        assert_eq!(fit_to("aaaa bbbb cccc", 9), "aaaa bbbb\ncccc");
+        // fold -s breaks after the last space inside the width: printf 'aaaa bbbb cccc' | fold -s -w 9
+        assert_eq!(fit_to("aaaa bbbb cccc", 9), "aaaa\nbbbb cccc");
         assert_eq!(fit_to("abcdefghij", 4), "abcd\nefgh\nij");
     }
 
@@ -305,8 +306,9 @@ mod tests {
 
     #[test]
     fn layout_cycles_stacked_side_hidden() {
-        assert_eq!(next_layout(100, 60), "side");
-        assert_eq!(next_layout(100, 40), "hidden");
+        // The card full width is stacked, so side next; a narrower one is side, so hidden next.
+        assert_eq!(next_layout(100, 90), "side");
+        assert_eq!(next_layout(100, 60), "hidden");
         assert_eq!(next_layout(100, 0), "stacked");
         assert_eq!(
             layout_spec("hidden"),
