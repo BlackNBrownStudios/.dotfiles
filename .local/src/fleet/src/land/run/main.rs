@@ -122,6 +122,7 @@ impl Land {
             unlisted: 0,
             dead_seen: None,
             stale_done: false,
+            landed_at: Default::default(),
             net: 0,
             policy: None,
             live_said: String::new(),
