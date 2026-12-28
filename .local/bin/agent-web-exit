@@ -22,7 +22,7 @@
 # host or user-manager crash logs no stop, so it stays a start after a start: the record's missed stop.
 # A restart loop (Restart=on-failure never trips the start limit at RestartSec=5s) is folded: a failed
 # stop (a result other than success) whose record ends in the same stop and then a start, on this host,
-# replaces those two lines with that stop plus {count: N, last: <now>}; its at stays the first failure,
+# replaces those two lines with that stop plus {count: N, last: <now>}, a stop read from the journal too; its at stays the first failure,
 # so the loop cannot push it out of the record. The record keeps its last 500 lines. AGENT_WEB_EXITS
 # overrides its path, AGENT_WEB_UNIT the unit name. It always exits 0 on a known verb: a record it cannot
 # write must never fail or block the unit.
@@ -42,7 +42,7 @@ REASON_SECS=300 # mechanism: a restart or stop reaches ExecStopPost within agent
 
 unrecorded() { printf 'agent-web-exit: %s, so this %s is not recorded\n' "$1" "$verb" >&2; exit 0; }
 
-verb="${1:-}"
+verb="${1:-}" stop=""
 case "$verb" in start | stop) ;; *) echo "usage: agent-web-exit start|stop" >&2; exit 2 ;; esac
 LOG="${AGENT_WEB_EXITS:-$(store_dir unit-exits --write)/$UNIT.jsonl}" || unrecorded "the unit-exits store has no path"
 host=$(uname -n | cut -d. -f1)
@@ -82,8 +82,7 @@ case "$verb" in
     prev=$( { [ -s "$LOG" ] && jq -Rr --arg host "$host" 'fromjson? | select(.host? == $host)
       | "\(.event) \(try (.at | fromdate) catch "")"' "$LOG" 2>/dev/null; } | tail -n 1)
     if [[ "$prev" =~ ^start\ ([0-9]+)$ ]]; then
-      missed=$(journal_stop "${BASH_REMATCH[1]}")
-      [ -z "$missed" ] || line="$missed"$'\n'"$line"
+      stop=$(journal_stop "${BASH_REMATCH[1]}")
     fi
     ;;
   stop)
@@ -98,6 +97,7 @@ case "$verb" in
       --arg status "${EXIT_STATUS:-}" --arg reason "$reason" \
       'def n: if . == "" then null else . end;
        {at: $at, host: $host, event: "stop", result: ($result | n), code: ($code | n), status: ($status | n), reason: ($reason | n)}')
+    stop=$line
     ;;
 esac
 [ -n "$line" ] || unrecorded "jq gave no line"
@@ -119,16 +119,21 @@ folded() { sed '$d' "$LOG" | sed '$d' && printf '%s\n' "$1"; }
 
 mkdir -p "$(dirname "$LOG")" || unrecorded "cannot make $(dirname "$LOG")"
 fold=""
-if [ "$verb" = stop ] && [ -n "${SERVICE_RESULT:-}" ] && [ "$SERVICE_RESULT" != success ] && [ -s "$LOG" ]; then
+if [ -n "$stop" ] && [ -s "$LOG" ]; then
   # A last line that is not JSON gives no fold, so the stop is appended as any other.
-  # bounded: $line is one stop line whose only free text is the first line of a planner's reason
-  fold=$(tail -n 2 "$LOG" | jq -sc --argjson new "$line" '
+  # bounded: $stop is one stop line whose only free text is the first line of a planner's reason
+  fold=$(tail -n 2 "$LOG" | jq -sc --argjson new "$stop" '
     def same: {host, event, result, code, status, reason};
-    if length == 2 and .[1].event == "start" and .[1].host == $new.host and (.[0] | same) == ($new | same)
+    if length == 2 and (($new.result // "success") != "success") and .[1].event == "start"
+      and .[1].host == $new.host and (.[0] | same) == ($new | same)
     then .[0] + {count: ((.[0].count // 1) + 1), last: $new.at} else empty end' 2>/dev/null)
 fi
+# A start's stop came from the journal, and its own line follows the stop, folded or not.
 if [ -n "$fold" ]; then
   rewrite folded "$fold" || unrecorded "cannot fold it into $LOG"
+  [ "$verb" = stop ] || printf '%s\n' "$line" >>"$LOG" || unrecorded "cannot append to $LOG"
+elif [ "$verb" = start ] && [ -n "$stop" ]; then
+  printf '%s\n%s\n' "$stop" "$line" >>"$LOG" || unrecorded "cannot append to $LOG"
 else
   printf '%s\n' "$line" >>"$LOG" || unrecorded "cannot append to $LOG"
 fi

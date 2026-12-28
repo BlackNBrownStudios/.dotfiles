@@ -123,6 +123,14 @@ journal() {
   assert_equal "$(jq -c 'select(.event == "stop") | [.result, .code, .status, .oomd_killed]' "$LOG")" '["exit-code","exited","1",null]'
 }
 
+@test "a loop of oomd kills read from the journal folds into one counted stop, as a recorded loop does" {
+  journal 'agent-web.service: systemd-oomd killed 25 process(es) in this unit.' \
+    "agent-web.service: Failed with result 'signal'."
+  for _ in 1 2 3 4; do "$BIN" start; done
+  assert_equal "$(jq -c '.event' "$LOG" | tr '\n' ' ')" '"start" "stop" "start" '
+  assert_equal "$(jq -c 'select(.event == "stop") | [.count, .via, .oomd_killed]' "$LOG")" '[3,"journal",25]'
+}
+
 @test "a crash the journal holds no stop for stays a start after a start, the record's missed stop" {
   journal 'agent-web: listening on 0.0.0.0:8790'
   "$BIN" start
