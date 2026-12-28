@@ -137,7 +137,7 @@ pub(crate) fn told(rows: &[Value]) -> (Vec<String>, String) {
             "claude-acct: {name} would be refused an automatic start, {why}; this start goes ahead"
         ));
     }
-    if rows.iter().all(|r| r.at("room").at("capped").truthy()) {
+    if rows.iter().any(|r| r.at("room").at("capped").truthy()) {
         say.push(
             "claude-acct: every account is spent; cl --lazer runs Sonnet on the Lazer reserve, where dispatch passes already route Sonnet-lane items"
                 .into(),
