@@ -236,49 +236,19 @@ trainee_floor_start() {
   # A shut floor is no dry pool: its hold or gate is what starved and the Stopped line name.
   [ -z "$why" ] || { rm -f "$TRAINEE_DRY"; trainee_floor_log "shut, $why"; [ "${STARTED:-0}" -gt "$before" ] || return "$FLOOR_SHUT"; return 0; }   # mechanism: an unset STARTED is no start yet
   pass_queue && queued=$NEXT_QUEUED || { trainee_floor_log "the queue's runnable items could not be read"; settle FAILED "trainee floor: the queue's runnable items could not be read"; return 1; }
-  local nb refused hq slug sb promoted nope shut_before; refused=$(scratch_mktemp) || return 1
+  local nb refused hq slug sb promoted hs0; refused=$(scratch_mktemp) || return 1
   for h in "${hs[@]}"; do
     why=$(trainee_pass_why "$h") || { shut+=("$why"); continue; }
-    # A pick route refuses (its pair held on the class, say) is passed over for the harness's next queued one,
-    # to the end of the pass's queue, never left to head it pass after pass: nim refused ar-10762 46 times in 27
-    # hours with its slot empty (ar-11528). Its refusal is said only when the harness starts nothing.
-    hq=$queued promoted=0 nope=()
-    while :; do
-      it=$(trainee_queued_pick "$h" "$hq")
-      if [ -z "$it" ]; then
-        [ "$promoted" = 0 ] || break   # one board row a harness a pass: a refused promotion stays queued, and the next pass tries it with the queue
-        [ "$bread" = 1 ] || { board=$(trainee_rows) || { trainee_floor_log "the board read failed"; bfail=1; }; bread=1; }
-        : >"$refused"
-        c=$(trainee_board_pick "$h" "$board" "$refused")
-        if [ -s "$refused" ]; then
-          # a failed filter keeps the board as read: an empty one would mark every later harness dry
-          if nb=$(jq -c --rawfile r "$refused" '($r | split("\n") | map(select(. != "") | {(.): true}) | add // {}) as $x
-            | select($x[(.project // "") + "\t" + (.key // "")] | not)' <<<"$board"); then board=$nb
-          else say "trainee floor: the refused-row filter failed; the board stays as read"; fi
-        fi
-        if [ -z "$c" ]; then
-          [ "${#nope[@]}" -gt 0 ] || { nope+=("$h has a slot, and no queued or board row is one it takes"); dry+=("$h"); }
-          break
-        fi
-        key=$(jq -r .key <<<"$c")
-        board=$(jq -c --arg k "$key" --arg p "$(jq -r .project <<<"$c")" 'select(.key != $k or .project != $p)' <<<"$board")
-        if [ "$DRY" = 1 ]; then say "trainee floor: would promote $(jq -r .project <<<"$c") row $key and start it on $h"; nope=(); break; fi
-        PROMOTED='' promoted=1
-        promote "$c" "$(jq -r '[if .cleanup == 0 then "cleanup" else empty end, if .tier then "tier\(.tier)" else empty end] | join(" ")' <<<"$c")" >/dev/null && [ -n "$PROMOTED" ] || { nope+=("$h: could not promote row $key"); continue; }
-        it=$(agent-queue show "$PROMOTED" --json --points)
-        say "trainee floor: promoted row $key to queue item $PROMOTED for $h"
-      fi
+    # A pick route refuses (its pair held on the class, say) gives way to the harness's next queued one, to the end
+    # of the pass's queue, then one board row: nim refused ar-10762 46 times in 27 hours with its slot empty
+    # (ar-11528). The refusals are said only when the harness starts nothing.
+    hq=$queued promoted=0 hs0=${#shut[@]}
+    while it=$(trainee_queued_pick "$h" "$hq"); [ -n "$it" ] || { [ "$promoted" = 0 ] && promoted=1 && trainee_floor_promote "$h"; }; do
       slug=$(jq -r .slug <<<"$it") sb=${STARTED:-0}   # mechanism: an unset STARTED is no start yet
-      shut_before=${#shut[@]}
       trainee_start_one "$h" "$it" || { rc=$?; rm -f "$refused"; return "$rc"; }
-      if [ "${STARTED:-0}" -gt "$sb" ] || [ "$DRY" = 1 ]; then
-        queued=$(jq -c --arg s "$slug" 'select(.slug != $s)' <<<"$queued"); nope=(); break
-      fi
-      # trainee_start_one put why it did not start on shut; it moves to this harness's own list
-      nope+=("${shut[@]:$shut_before}"); shut=("${shut[@]:0:$shut_before}")
-      hq=$(jq -c --arg s "$slug" 'select(.slug != $s)' <<<"$hq")
+      [ "${STARTED:-0}" -gt "$sb" ] || [ "$DRY" = 1 ] || { hq=$(jq -c --arg s "$slug" 'select(.slug != $s)' <<<"$hq"); continue; }
+      queued=$(jq -c --arg s "$slug" 'select(.slug != $s)' <<<"$queued"); shut=("${shut[@]:0:$hs0}"); break
     done
-    shut+=("${nope[@]}")
   done
   rm -f "$refused"
   [ "${#shut[@]}" -eq 0 ] || { why=$(printf '%s; ' "${shut[@]}"); trainee_floor_log "${why%; }"; }
@@ -288,6 +258,29 @@ trainee_floor_start() {
   # 2026-11-23 it ran dry at 06:21 with free slots on go and ocfree, and nothing said so (ar-4739).
   [ "$DRY" = 1 ] || [ "$bfail" = 1 ] || trainee_dry_mark "${dry[@]}"
   [ "${STARTED:-0}" -gt "$before" ] || return "$FLOOR_SHUT"
+}
+
+# trainee_floor_promote <harness> -- trainee_floor_start's board pick: the top-ranked board row the harness takes,
+# promoted, its item in the caller's `it`; each row no trainee takes leaves the caller's board. Rc 1 when none
+# starts: no row (the harness marked dry unless a refusal this pass said why), a failed promote, or a dry run.
+trainee_floor_promote() {
+  [ "$bread" = 1 ] || { board=$(trainee_rows) || { trainee_floor_log "the board read failed"; bfail=1; }; bread=1; }
+  : >"$refused"
+  c=$(trainee_board_pick "$1" "$board" "$refused")
+  if [ -s "$refused" ]; then
+    # a failed filter keeps the board as read: an empty one would mark every later harness dry
+    if nb=$(jq -c --rawfile r "$refused" '($r | split("\n") | map(select(. != "") | {(.): true}) | add // {}) as $x
+      | select($x[(.project // "") + "\t" + (.key // "")] | not)' <<<"$board"); then board=$nb
+    else say "trainee floor: the refused-row filter failed; the board stays as read"; fi
+  fi
+  [ -n "$c" ] || { [ "${#shut[@]}" -gt "$hs0" ] || { shut+=("$1 has a slot, and no queued or board row is one it takes"); dry+=("$1"); }; return 1; }
+  key=$(jq -r .key <<<"$c")
+  board=$(jq -c --arg k "$key" --arg p "$(jq -r .project <<<"$c")" 'select(.key != $k or .project != $p)' <<<"$board")
+  if [ "$DRY" = 1 ]; then say "trainee floor: would promote $(jq -r .project <<<"$c") row $key and start it on $1"; return 1; fi
+  PROMOTED=''
+  promote "$c" "$(jq -r '[if .cleanup == 0 then "cleanup" else empty end, if .tier then "tier\(.tier)" else empty end] | join(" ")' <<<"$c")" >/dev/null && [ -n "$PROMOTED" ] || { shut+=("$1: could not promote row $key"); return 1; }
+  it=$(agent-queue show "$PROMOTED" --json --points)
+  say "trainee floor: promoted row $key to queue item $PROMOTED for $1"
 }
 
 # trainee_start_one <harness> <item json> -- start the harness's pick (start_items); a pick that did not start adds
