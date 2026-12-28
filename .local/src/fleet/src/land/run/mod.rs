@@ -379,7 +379,7 @@ impl Land {
                 done => return done,
             }
             again = true;
-            self.wait_handoff()?;
+            self.wait_handoff("checks")?;
             // The ledger has no event: hub-cases ingest rewrites it on a timer.
             self.nap(self.k.queue_poll);
             left = deadline.saturating_sub(self.secs());
