@@ -482,7 +482,7 @@ echo game-agent-1'
   project app beta "$SANDBOX/repos/app"
   agent-queue add --project app --slug a1 --priority low "app work" >/dev/null
   focus_on game
-  run cmd_starved
+  run starved_run
   assert_success
   refute_output --partial 'focus:'
 }

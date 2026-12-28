@@ -575,6 +575,7 @@ main() {
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;
     fill) shift; cmd_fill "$@" ;;
+    judge-batch) shift; cmd_judge_batch "$@" ;;
     pull-after) shift; cmd_pull_after "$@" ;;
     route) shift; cmd_route "$@" ;;
     reap) cmd_reap ;;

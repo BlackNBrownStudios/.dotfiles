@@ -844,6 +844,22 @@ codex_run() {
 # t3_taken -> the tier-3 rows a session may take, a JSON line each, in rank order.
 t3_taken() { picks_store day-ranked '' | jq -c '.[]'; }
 
+# picks <candidates> <room> -> the day rows a session may take, one an area, at most <room>, in rank order.
+picks() {
+  [ "$2" -gt 0 ] && [ -n "$1" ] || return 0
+  (walk_env; export TRIAGE_ROUTES; dispatch_store picks --room "$2" <<<"$1")
+}
+
+# unjudged_rows -> the rows the judge has yet to read, a JSON line each, as a dry fill lists them.
+unjudged_rows() { cmd_fill --dry-run --json | jq -c 'select(.state == "unjudged")'; }
+
+# settings_unread -- a malformed live dispatch setting: every native read of the conf fails from here on, while the
+# board walk, which reads no conf, still answers. So the picks fail and the judge's read does not.
+settings_unread() {
+  export SETTINGS_OVERRIDES="$SANDBOX/bad-overrides"
+  echo 'dispatch.no_such_key|x|||' > "$SETTINGS_OVERRIDES"
+}
+
 # pr_lane_ready: the agent-runtime board, every gate passing.
 pr_lane_ready() {
   project agent-runtime alpha "$SANDBOX/repos/app"

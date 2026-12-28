@@ -7,8 +7,8 @@
 //! Which states are on the chain is the registry's: a state with a `chip` in `flow.json` is a node, in
 //! registry order, so `waiting` (the Needs chip's) has none. A count its source did not give is None
 //! and its node is red, never 0 (dashboards rules 5 and 6). A node is amber past its age bound and red
-//! when its state is stopped or the switch of the arrow leaving it is held. A node's rows are worst
-//! first and at most `ROWS_MAX`; the rest are `more`.
+//! when its state is stopped or the switch of the arrow leaving it cannot be read; a deliberate hold on
+//! that arrow is neutral, off and not broken (`Stages::calm`). A node's rows are worst first and at most `ROWS_MAX`; the rest are `more`.
 
 use serde::Serialize;
 
@@ -40,7 +40,8 @@ pub struct ChainNode {
     /// A part of the count in words: `12 ready` under queue, `2 stuck` under session.
     #[serde(serialize_with = "crate::display::as_text_opt")]
     pub sub: Option<Shown>,
-    /// `ok`, `warn` past the age bound, `bad` when stopped or unread.
+    /// `ok`, `warn` past the age bound, `bad` when stopped or unread, `neutral` under a
+    /// deliberate hold.
     pub tone: Level,
     /// Why the tone is not ok, in words.
     #[serde(serialize_with = "crate::display::as_text_opt")]
@@ -127,7 +128,7 @@ pub struct Feeds<'a> {
 
 /// A state's outgoing arrow: the stage whose `from` is the state, and for the first state the one
 /// that leaves the point `want`, which is the inbox's intake.
-fn leaving<'a>(stages: &'a Stages, id: &str) -> Option<&'a str> {
+pub(crate) fn leaving<'a>(stages: &'a Stages, id: &str) -> Option<&'a str> {
     let first = stages.states.first().map(|s| s.id.as_str());
     stages
         .rows
@@ -463,8 +464,10 @@ impl Chain {
             let Some(r) = rail.nodes.iter().find(|n| n.key == st.id) else {
                 continue;
             };
-            let held = leaving(stages, &st.id).and_then(|a| stages.stop(a));
-            let (tone, why) = tone_of(r, held.clone());
+            let arrow = leaving(stages, &st.id);
+            let held = arrow.and_then(|a| stages.stop(a));
+            let calm = arrow.is_some_and(|a| stages.calm(a));
+            let (tone, why) = tone_of(r, held.clone(), calm);
             let mut rows = rows_of(&st.id, r, f);
             // The hold leads the dropdown unless the node's why already says it (its own stop is
             // that hold, or it has none and the hold is the why), so a line of why and first row
@@ -512,27 +515,27 @@ impl Chain {
     }
 }
 
-/// The hold on the arrow leaving state `id`, read off the Rail's links (`leaving` over the
+/// The hold on the arrow leaving state `id` and whether it is a deliberate one (`Link::calm`), read off the Rail's links (`leaving` over the
 /// registry, for a reader with no `Stages`: the phone's Inbox card).
-pub(crate) fn rail_hold(rail: &Rail, id: &str) -> Option<String> {
+pub(crate) fn rail_hold(rail: &Rail, id: &str) -> Option<(String, bool)> {
     let first = rail.nodes.first().map(|n| n.key.as_str());
     rail.links
         .iter()
         .find(|l| {
             l.from == id || (Some(id) == first && !rail.nodes.iter().any(|n| n.key == l.from))
         })
-        .and_then(|l| l.stop.as_ref())
-        .map(|s| s.full().to_string())
+        .and_then(|l| Some((l.stop.as_ref()?.full().to_string(), l.calm)))
 }
 
-/// A node's tone and why: unread, stopped or held, past its age bound, else ok. No count is the
+/// A node's tone and why: unread, stopped or held, past its age bound, else ok. `calm` is a
+/// deliberate hold on the arrow leaving it (`Stages::calm`): off, so neutral and never red. No count is the
 /// snapshot's (the inbox and the backlog are the board feed's, `flow::Board`), so its age tints none.
 /// The chain's chips and the phone's Inbox card.
-pub(crate) fn tone_of(r: &Node, held: Option<String>) -> (Level, Option<String>) {
+pub(crate) fn tone_of(r: &Node, held: Option<String>, calm: bool) -> (Level, Option<String>) {
     if r.count.is_none() {
         (Level::Bad, Some(crate::reading::NOT_READ.to_string()))
     } else if let Some(s) = r.stop.as_ref().map(|s| s.full().to_string()).or(held) {
-        (Level::Bad, Some(s))
+        (if calm { Level::Neutral } else { Level::Bad }, Some(s))
     } else if r.hot {
         (Level::Warn, Some("past its age bound".to_string()))
     } else {

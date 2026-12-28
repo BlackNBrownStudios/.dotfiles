@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # locate-read-nudge.py: a ranged read near a hit an earlier numbered grep printed gets one line of
-# context naming rg -n -C 20; any other read gets nothing. The pair is tool_calls.locate_pair.
+# context naming rgs; a read of lines an earlier read printed, with no write between, gets one naming
+# that call; any other read gets nothing. The tests are tool_calls.locate_pair and reread_pair.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -12,7 +13,12 @@ setup() {
   export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" SETTINGS_OVERRIDES="$D/overrides"
   : > "$T"
   R30="{\"file_path\":\"$F\",\"offset\":30,\"limit\":30}"
+  P=/srv/proj/src.py  # a re-read never counts under /tmp, where BATS_TEST_TMPDIR can be
+  P30="{\"file_path\":\"$P\",\"offset\":30,\"limit\":30}"
 }
+
+# sed ID A,B [FILE]: a Bash sed -n of lines A..B of FILE (default $P), in response ID's own MID
+sed_n() { jq -nc --arg c "sed -n ${2}p ${3:-$P}" '{command:$c}'; }
 
 # call MID ID NAME INPUT: an assistant line carrying one tool_use (calls with one MID are one response)
 call() {
@@ -60,11 +66,64 @@ nudge() {
 @test "negative control: a range far from the hit and a whole-file read get nothing" {
   grep_hit m1
   call m2 r1 Read "{\"file_path\":\"$F\",\"offset\":200,\"limit\":20}"
-  call m3 r2 Read "{\"file_path\":\"$F\"}"
   run nudge r1 Read "{\"file_path\":\"$F\",\"offset\":200,\"limit\":20}"
   assert_output ''
+  : > "$T"
+  grep_hit m1
+  call m2 r2 Read "{\"file_path\":\"$F\"}"
   run nudge r2 Read "{\"file_path\":\"$F\"}"
   assert_output ''
+}
+
+@test "a sed -n of lines an earlier Read printed gets the re-read nudge naming that Read and its lines" {
+  call m1 r1 Read "$P30"
+  result r1 code
+  call m2 s1 Bash "$(sed_n s1 40,70)"
+  run nudge s1 Bash "$(sed_n s1 40,70)"
+  assert_output --partial 'locate-read-nudge: an earlier Read of lines 30-59 of /srv/proj/src.py'
+  refute_output --partial 'rgs'
+}
+
+@test "a Read of lines an earlier sed -n printed names the sed, and a whole-file Read after a slice is a re-read" {
+  call m1 s1 Bash "$(sed_n s1 1,40)"
+  call m2 r1 Read "$P30"
+  call m3 r2 Read "{\"file_path\":\"$P\"}"
+  run nudge r1 Read "$P30"
+  assert_output --partial 'an earlier sed -n of lines 1-40 of /srv/proj/src.py'
+  run nudge r2 Read "{\"file_path\":\"$P\"}"
+  assert_output --partial 'locate-read-nudge: an earlier '
+}
+
+@test "negative control: an Edit or a Write to the file between the two reads is no re-read" {
+  call m1 r1 Read "$P30"
+  call m2 e1 Edit "{\"file_path\":\"$P\",\"old_string\":\"a\",\"new_string\":\"b\"}"
+  call m3 s1 Bash "$(sed_n s1 40,70)"
+  call m4 r2 Read "$P30"
+  call m5 w1 Write "{\"file_path\":\"$P\",\"content\":\"x\"}"
+  call m6 r3 Read "$P30"
+  run nudge s1 Bash "$(sed_n s1 40,70)"
+  assert_output ''
+  run nudge r3 Read "$P30"
+  assert_output ''
+  run nudge r2 Read "$P30"  # s1 printed 40-70 after the Edit, and r2 reads 30-59 again
+  assert_output --partial 'an earlier sed -n of lines 40-70'
+}
+
+@test "negative control: another file, lines no call printed, one shared page boundary, a failed read and /tmp are no re-read" {
+  call m1 r1 Read "$P30"
+  call m2 s1 Bash "$(sed_n s1 30,59 /srv/proj/other.py)"
+  call m3 s2 Bash "$(sed_n s2 60,90)"
+  call m4 s3 Bash "$(sed_n s3 90,120)"
+  call m5 s4 Bash "$(sed_n s4 200,210)"
+  jq -nc --arg id s4 '{type:"user", message:{content:[{type:"tool_result", tool_use_id:$id, is_error:true, content:"Exit code 1"}]}}' >> "$T"
+  call m6 s5 Bash "$(sed_n s5 200,210)"
+  call m7 t1 Bash "$(sed_n t1 1,9 /tmp/x.py)"
+  call m8 t2 Bash "$(sed_n t2 1,9 /tmp/x.py)"
+  for c in "s1 30,59 /srv/proj/other.py" "s2 60,90" "s3 90,120" "s5 200,210" "t2 1,9 /tmp/x.py"; do
+    set -- $c
+    run nudge "$1" Bash "$(sed_n "$@")"
+    assert_output ''
+  done
 }
 
 @test "negative control: a grep that prints no line numbers is no pair" {

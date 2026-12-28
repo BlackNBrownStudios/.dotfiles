@@ -1,477 +1,26 @@
 #!/usr/bin/env python3
-"""agent-usage burn: where a window's Claude tokens went, from counted sources only.
-
-Called by `agent-usage burn`; it owns every number the usage-cleanup skill reports, so a
-pass and the next one measure the same way. Not on a render path: it reads every
-transcript touched in the window (minutes for a week of a busy fleet).
-
-Sources and what each one is trusted for:
-  transcripts  $PROJECTS_ROOT/**/*.jsonl, main and subagent threads, here and on every fleet peer
-               (fleet_peers; each runs `agent-usage burn --transcripts-json` over fleet-host-run while
-               this machine scans, and its paths gain a `host:` prefix). A transcript stays on the
-               machine it ran on, so a worker's sessions count only through its peer scan; a peer
-               that cannot be read is named in `peers.unread`. Tokens, models,
-               turns, triggers, tool calls. One assistant message is counted once, by
-               message id (streamed chunks repeat the same usage). A hand session (claude-recall's
-               session_kind) also counts its human prompts and responses up to its first
-               compact_boundary (hand_to_compact).
-  registry     $SESS_ROOT/*/sessions.jsonl. Billed cost (reported by Claude Code, so only the
-               sessions that report it) and the account, read from the transcript path's account dir.
-  cost         every dollar figure (per merged PR, by origin, by session) is fleet_cost(): billed
-               sessions keep their bill, the rest are priced at rates fitted to the billed ones.
-               A window starting inside Prometheus's history (about a week) reads Prometheus; an
-               older one reads VictoriaMetrics (prom.sh vm_q, two years), whose bills cover every
-               host; a bill whose session no scan read counts in sessions_billed_no_transcript. The store
-               down means no dollar figure and a cost_error, never the billed-only sum.
-  outcomes     $OUTCOMES_ROOT/*/*.jsonl. Merged PRs, one per repo#number merged in the window,
-               and which session merged them (the zero-merge share is over transcript context).
-  dream log    $DREAM_LOG. Dream runs per night (dry runs left out).
-  queue        $AGENT_QUEUE_DIR/**/*.md. A session's origin (plan, or the item's `origin:` hand,
-               run, resume), item and #size/ tag. Joined by the item's `sessions:` ids, else by
-               its tmux `session:` name matching the worktree the session ran in while the item
-               ran (items older than `sessions:` carry only that). A session no item names is
-               a runner when headless, else interactive.
-  shepherd     $FLEET_SHEPHERD_DIR/passes.tsv and .pass: every fleet-shepherd pass id. A pass
-               is an interactive cli session in ~/.dotfiles, so without this it reads as
-               interactive; it gets origin shepherd.
-  requests     the api-request lines Claude Code writes before each call, main threads and
-               subagents alike: a shape (system prompt, tools) by shapeHash, and the messages
-               as the base request's first `keep` plus a `tail` of blob hashes. Only blobs
-               Claude Code adds itself (instructions, listings, reminders) are stored as
-               api-request-blob lines; most conversation messages are in the transcript
-               instead, so they count in a request's tokens, not its parts (`conversation` is
-               only the stored ones). The response names its request
-               (requestRef). Parts are chars, because only the request total has a token
-               count: chars_per_token is the first requests' chars over their tokens, which
-               are nearly all fixed text, and every request's context_share uses it.
-There is no price table on purpose; see the agent-usage header.
-"""
+"""agent-usage fleet-cost pricing, retained until P16. Native burn owns transcript collection."""
 import argparse
 import datetime as dt
 import glob
 import json
 import os
 import re
-import statistics
 import subprocess
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
-from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from agent_store import store_dir  # noqa: E402
-from agent_usage_requests import Parts, Requests  # noqa: E402
-from agent_usage_peers import acc_shard, merge_peers, peers_line, start_peers  # noqa: E402
-from agent_usage_lanes import LaneScan, landed_tasks, lane_rows, work_rows  # noqa: E402
 
-# A plain wait: a sleep, an until-loop, a read of a background task's output. A CI wait is a
-# `gate` line of time-use.conf (time_use_class).
-WAIT_RE = re.compile(r"(^|[;&|\s(])sleep\s+\d|\buntil\b.*;\s*do\b|/tasks/[^\s'\"]+\.output")
-# The edit tools: .config/agent-panel/edit-tools.conf, the one list (EDIT_TOOLS_CONF to read another).
-EDIT_TOOLS_CONF = os.environ.get("EDIT_TOOLS_CONF") or os.path.join(
-    os.path.dirname(os.path.realpath(__file__)), "..", "..", ".config", "agent-panel", "edit-tools.conf")
-try:
-    with open(EDIT_TOOLS_CONF, encoding="utf-8") as _f:
-        _edit_tools = [ln.strip() for ln in _f if ln.strip() and not ln.lstrip().startswith("#")]
-except OSError as e:
-    sys.exit(f"agent-usage-burn: cannot read the edit-tool list {EDIT_TOOLS_CONF}: {e}")
-# A response's turn class, from its tool calls: write wins over wait, wait over investigate;
-# a response with no tool call is a reply.
-WRITE_TOOLS = frozenset(_edit_tools)
-WRITE_RE = re.compile(r"\bgit\s+(commit|push|merge)\b|\bgh\s+pr\s+(create|merge|edit|comment)\b|\bagent-land\b")
-# Which command is a merge gate, a test run or a build: the gate, test and build lines of
-# time-use.conf, where a line's text runs as a command. The match is agent-core's time_use.rs `runs`
-# on `unquoted` text: heredoc bodies dropped, each `sh -c '...'` text on lines of its own, every other
-# quoted string emptied; then where a command starts, past assignments, wrappers with their options,
-# `timeout N`, `flock FILE` and if/while/until/do/then/else/!, any path before the text, and a boundary after
-# it. agent-core's time_use.rs matches the same way, and tests/fixtures/time-use-commands.tsv holds
-# both readers to it. A command that names no line but runs a session-written script is read by
-# the script's text (`wrapper_class`, as time_use.rs `wrapper_wait` does).
-TIME_USE_CONF = os.environ.get("TIME_USE_CONF") or os.path.join(
-    os.path.dirname(os.path.realpath(__file__)), "..", "..", ".config", "agent-panel", "time-use.conf")
-# A quoted string: '...', or "..." with backslash escapes (a command in "$(...)" is missed).
-TIME_USE_QUOTE = r"'([^']*)'|\"((?:\\.|[^\"\\])*)\""
-TIME_USE_SHELL_C = re.compile(r"(?:^|(?<=[\s;&|(`/]))((?:ba|z)?sh(?:\s+-\S+)*?\s+-[a-z]*c\s+)(?:"
-                              + TIME_USE_QUOTE + ")")
-TIME_USE_QUOTED = re.compile(TIME_USE_QUOTE)
-# A heredoc, `<<[-] WORD` (WORD may be quoted), through its end line: cut to what follows WORD.
-TIME_USE_HEREDOC = re.compile(r"(?<!<)<<(?!<)-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_])\1"
-                              r"([^\n]*)(?:\n[^\n]*)*?\n[ \t]*\2[ \t]*(?![^\n])")
-TIME_USE_COMMAND = (r"(^|[;&|(\n`])\s*((\w+=\S*|(env|nice|xargs|sudo|nohup|exec|command|time|stdbuf|setsid|ionice|sh|bash|zsh)"
-                    r"(\s+-n\s+[0-9]+|\s+-\S+)*|timeout(\s+-\S+)*\s+[0-9]\S*|flock(\s+-\S+)*\s+\S+|if|while|until|do|then|else|!)\s+)*")
-TIME_USE_START = TIME_USE_COMMAND + r"(\S*/)?"
-# The command word of a segment, for a session-written script (time_use.rs `wrapper_wait`).
-TIME_USE_WORD = re.compile(TIME_USE_COMMAND + r"(?P<word>[^\s;&|(`-][^\s;&|(`]*)")
-SCRIPT_READ_LIMIT = 64 * 1024  # time_use.rs reads the same limit
-TIME_USE_END = r"($|[^\w.])"
-TIME_USE_LOOP = re.compile(TIME_USE_START + "(for|while|until)" + TIME_USE_END)
-TIME_USE_SLEEP = re.compile(TIME_USE_START + "sleep" + TIME_USE_END)
-MIX = ("investigate", "wait", "write", "reply")
-IDLE_LONG = 3600     # the prompt cache TTL these sessions request ("1h")
-ITEM_LEAD = 600      # seconds a session may start before its item records `started:`
-CONTINUED = "This session is being continued"  # a compaction summary's opening words
-
+ITEM_LEAD = 600
+TOKEN_TYPES = ("input", "output", "cache_read", "cache_write")
 def ts(s):
     try:
         return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
     except (AttributeError, ValueError):
         return None
-
-
-def text_of(msg):
-    c = msg.get("content")
-    if isinstance(c, str):
-        return c
-    if isinstance(c, list):
-        return "\n".join(x.get("text", "") for x in c if isinstance(x, dict) and x.get("type") == "text")
-    return ""
-
-
-def trigger(d):
-    """What started the API call that follows this user line (agent-usage wakes' names)."""
-    msg = d.get("message") or {}
-    c = msg.get("content")
-    if isinstance(c, list) and any(isinstance(x, dict) and x.get("type") == "tool_result" for x in c):
-        return "tool-result"
-    t = text_of(msg).lstrip()
-    if "<task-notification>" in t:
-        return "background-task"
-    if t.startswith("Another Claude session sent a message"):
-        return "peer-message"
-    if d.get("isCompactSummary"):
-        return "compaction"
-    if t.startswith("Stop hook"):
-        return "stop-hook"
-    if "<command-message>" in t:
-        return "command"
-    if d.get("isMeta") or t.startswith("Base directory for this skill") or not re.sub(
-            r"<system-reminder>[\s\S]*?</system-reminder>", "", t).strip():
-        return "meta"
-    return "human"
-
-
-def recall():
-    """claude-recall's classify part: its session_kind is the one hand/dispatched/runner rule."""
-    pkg = os.path.normpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "src", "claude-recall"))
-    if pkg not in sys.path:  # called per record: one entry, not one a call
-        sys.path.insert(0, pkg)
-    from claude_recall import classify
-    return classify
-
-
-def typed_before_compact(d, text):
-    """A user record the human typed, by claude-recall's human_prompt (harness-prefixes.conf)."""
-    return text is not None and recall().human_prompt(d, text)
-
-
-class ToCompact:
-    """One transcript up to its first compact_boundary, sidechain records left out: the human
-    prompts, the responses (one per message id, not synthetic, some input), whether a compaction
-    summary came before any prompt (a continuation), and the first typed text session_kind reads."""
-
-    def __init__(self):
-        self.prompts = self.responses = 0
-        self.boundary, self.continued, self.entry, self.first, self.mids = None, False, None, None, set()
-
-    def see(self, d):
-        """Count one record; return it, so scan's parse line feeds it through."""
-        t = d.get("type")
-        if self.first is None and t == "user" and not d.get("isMeta"):
-            self.entry, self.first = d.get("entrypoint"), recall().user_text(d) or None
-        if self.mids is None or d.get("isSidechain"):
-            return d
-        msg, text = d.get("message") or {}, recall().user_text(d) if t == "user" else None
-        if t == "system" and d.get("subtype") == "compact_boundary":
-            self.boundary, self.mids = ts(d.get("timestamp", "")) or 0, None
-        elif t == "user" and not self.prompts and (text or "")[:80].lstrip().startswith(CONTINUED):
-            self.continued = True
-        elif t == "user" and typed_before_compact(d, text):
-            self.prompts += 1
-        elif t == "assistant" and (mid := msg.get("id") or d.get("requestId")) and mid not in self.mids:
-            self.mids.add(mid)
-            u = msg.get("usage") or {}
-            self.responses += msg.get("model") != "<synthetic>" and bool(
-                u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0))
-        return d
-
-
-def hand_to_compact(by_path, meta, start, end):
-    """Over the hand main threads with turns in the window (meta), continuations counted apart: how
-    many there are, and the prompts and responses of each whose first compaction fell in the window.
-    The lists are per session, so fleet-bench pools days into one median."""
-    n, prompts, responses = Counter(), [], []
-    for path, c in by_path.items():
-        if "/subagents/" in path or session_of(path) not in meta or recall().session_kind(Path(path), c.entry, c.first) != "hand":
-            continue
-        n["continued" if c.continued else "sessions"] += 1
-        if not c.continued and c.boundary is not None and start <= c.boundary < end:
-            prompts.append(c.prompts)
-            responses.append(c.responses)
-    return {"sessions": n["sessions"], "compacted": len(prompts), "continued": n["continued"],
-            "prompts_median": statistics.median(prompts) if prompts else None,
-            "responses_median": statistics.median(responses) if responses else None,
-            "prompts": sorted(prompts), "responses": sorted(responses)}
-
-
-def hand_line(h):
-    med = f"median {h['prompts_median']} prompts, {h['responses_median']} responses; " if h["compacted"] else ""
-    return (f"hand sessions to first compaction: {med}"
-            f"{h['compacted']} of {h['sessions']} compacted ({h['continued']} continuations left out)")
-
-
-def session_of(path):
-    """The session a transcript belongs to: its own id, or its parent's for a subagent thread."""
-    parts = path.split(os.sep)
-    if "subagents" in parts:
-        return parts[parts.index("subagents") - 1]
-    return os.path.splitext(os.path.basename(path))[0]
-
-
-def time_use_patterns(path=TIME_USE_CONF):
-    """(kind, text, regex) for each gate, test, build or poll line of time-use.conf, in order. A conf
-    that is missing or has no such line is said on stderr, and every command is then `jobs`."""
-    try:
-        with open(path, encoding="utf-8") as fh:
-            lines = fh.read().splitlines()
-    except OSError:
-        lines = []
-    out = []
-    for line in lines:
-        kind_text = line.strip().split(None, 1)
-        if len(kind_text) == 2 and kind_text[0] in ("gate", "test", "build", "poll"):
-            text = kind_text[1].strip()
-            out.append((kind_text[0], text, re.compile(TIME_USE_START + re.escape(text) + TIME_USE_END)))
-    if not out:
-        print(f"agent-usage-burn: no gate or test line in {path}; every command counts as jobs", file=sys.stderr)
-    return out
-
-
-def heredocs_dropped(command):
-    """`command` without heredoc bodies: time_use.rs `heredocs_dropped`."""
-    return TIME_USE_HEREDOC.sub(lambda m: m[3], command)
-
-
-def unquoted(command):
-    """`command` without heredoc bodies, each `sh -c` text on lines of its own and every other
-    quoted string `''`: time_use.rs `unquoted`."""
-    command = heredocs_dropped(command)
-    command = TIME_USE_SHELL_C.sub(lambda m: m[1] + "\n" + (m[2] if m[2] is not None else m[3]) + "\n", command)
-    return TIME_USE_QUOTED.sub("''", command)
-
-
-def has_words(command, text):
-    """Every word of `text` is in `command`, in any order: time_use.rs `has_words`."""
-    return all(word in command for word in text.split())
-
-
-def time_use_class(command, patterns):
-    """gate, test or build: the first line of `patterns` whose text runs in `command`; else gate for
-    a loop that sleeps and holds a poll line's words; else jobs."""
-    if not any(has_words(command, text) for _, text, _ in patterns):
-        return "jobs"
-    shell = unquoted(command)
-    for kind, text, rx in patterns:
-        if kind != "poll" and text in shell and rx.search(shell):
-            return kind
-    # The URL may be quoted, so it is read with the quotes still in.
-    body = heredocs_dropped(command)
-    polls = any(kind == "poll" and has_words(body, text) for kind, text, _ in patterns)
-    if polls and TIME_USE_LOOP.search(shell) and TIME_USE_SLEEP.search(shell):
-        return "gate"
-    return "jobs"
-
-
-_WRAPPER_TEXT = {}  # (path, mtime_ns, size) -> class, so a rewritten script is read again
-_WRAPPER_RANK = {"gate": 3, "test": 2, "build": 1}
-
-
-def wrapper_class(command, cwd, patterns):
-    """What a session-written script counts as, read by what it runs (time_use.rs `wrapper_wait`):
-    for each command word of `command` that names a file (a path or `*.sh`, joined to `cwd`), the
-    strongest `time_use_class` of those files' text. One level; a script gone from disk, over
-    SCRIPT_READ_LIMIT or not UTF-8 is jobs, and the class is the file's text now."""
-    if not cwd or not patterns:
-        return "jobs"
-    best = "jobs"
-    for m in TIME_USE_WORD.finditer(unquoted(command)):
-        word = m["word"]
-        if "/" not in word and not word.endswith(".sh"):
-            continue
-        path = os.path.join(cwd, word)
-        try:
-            st = os.stat(path)
-            stamp = (path, st.st_mtime_ns, st.st_size)
-        except OSError:
-            continue
-        if stamp not in _WRAPPER_TEXT:
-            text = None
-            if os.path.isfile(path) and st.st_size <= SCRIPT_READ_LIMIT:
-                try:
-                    with open(path, encoding="utf-8") as fh:
-                        text = fh.read()
-                except (OSError, ValueError):
-                    pass
-            _WRAPPER_TEXT[stamp] = time_use_class(text, patterns) if text is not None else "jobs"
-        kind = _WRAPPER_TEXT[stamp]
-        if _WRAPPER_RANK.get(kind, 0) > _WRAPPER_RANK.get(best, 0):
-            best = kind
-    return best
-
-
-def call_class(name, inp, patterns, cwd=""):
-    """One tool call's turn class: wait for a plain wait, write for an edit or a write command,
-    wait for a time-use.conf gate, else investigate. Write comes before the gate, so agent-land,
-    a gate line that also merges, stays write."""
-    command = inp.get("command")
-    command = command if isinstance(command, str) else ""
-    probe = command or inp.get("file_path") or ""
-    probe = probe if isinstance(probe, str) else ""
-    if WAIT_RE.search(probe):
-        return "wait"
-    if name in WRITE_TOOLS or (name == "Bash" and WRITE_RE.search(probe)):
-        return "write"
-    kind = time_use_class(command, patterns)
-    if kind == "jobs":
-        kind = wrapper_class(command, cwd, patterns)
-    if kind == "gate":
-        return "wait"
-    return "investigate"
-
-
-def turn_class(tools):
-    if not tools:
-        return "reply"
-    for c in ("write", "wait"):
-        if c in tools:
-            return c
-    return "investigate"
-
-
-def kind_of(path, first):
-    if "/subagents/" in path:
-        return "subagent"
-    if first.get("entrypoint") == "sdk-cli":
-        return "headless"
-    if "/.worktrees/" in (first.get("cwd") or ""):
-        return "worktree"
-    return "interactive"
-
-
-def scan(path, start, end, acc):
-    seen, last_t, pending, after_compact = set(), None, "human", False
-    ctx_by_mid, wait_mids, tools_by_mid = {}, set(), defaultdict(set)
-    sid = session_of(path)
-    sess = acc["session"][sid]
-    first, turns, seq = None, 0, 0  # seq: the session's responses, in the window or not
-    reqs, h2c, lanes = Requests(), acc["h2c"][path], LaneScan(path, start, end, acc["lanes"])
-    try:
-        fh = open(path, errors="ignore")
-    except OSError:
-        return
-    with fh:
-        for line in fh:
-            try:
-                d = lanes.see(h2c.see(json.loads(line)))
-            except ValueError:
-                continue
-            if first is None and d.get("type") in ("user", "assistant"):
-                first = d
-            t = d.get("type")
-            if t in ("api-request-shape", "api-request-blob", "api-request"):
-                reqs.line(d)
-                continue
-            if t == "system" and "compact" in str(d.get("subtype", "")):
-                after_compact = True
-                n = 1 if start <= (ts(d.get("timestamp", "")) or 0) < end else 0
-                acc["compactions"] += n
-                sess["compactions"] += n
-                continue
-            if t == "user":
-                pending = trigger(d)
-                continue
-            if t != "assistant":
-                continue
-            msg = d.get("message") or {}
-            now = ts(d.get("timestamp", ""))
-            in_win = now is not None and start <= now < end
-            if in_win:
-                for b in msg.get("content") or []:
-                    if not isinstance(b, dict) or b.get("type") != "tool_use":
-                        continue
-                    tmid = msg.get("id") or d.get("requestId")
-                    c = call_class(b.get("name"), b.get("input") or {}, acc["time_use"], d.get("cwd") or "")
-                    if c == "wait":
-                        acc["wait_calls"] += 1
-                        wait_mids.add(tmid)
-                    tools_by_mid[tmid].add(c)
-            mid = msg.get("id") or d.get("requestId")
-            if not mid or mid in seen:
-                continue
-            seen.add(mid)
-            u = msg.get("usage") or {}
-            if not u:
-                continue
-            gap = (now - last_t) if (now and last_t) else None
-            last_t = now or last_t
-            model = msg.get("model") or "?"
-            seq += model != "<synthetic>"
-            if not in_win or model == "<synthetic>":
-                after_compact = False
-                continue
-            turns += 1
-            kind = kind_of(path, first or {})
-            sess[("s:" if kind == "subagent" else "m:") + model] += 1
-            if kind == "subagent":
-                sess["subagent_turns"] += 1
-            elif sid not in acc["meta"]:
-                acc["meta"][sid] = (kind, (first or {}).get("cwd") or "", ts((first or {}).get("timestamp", "")) or now)
-            i, o = u.get("input_tokens", 0), u.get("output_tokens", 0)
-            cw, cr = u.get("cache_creation_input_tokens", 0), u.get("cache_read_input_tokens", 0)
-            ctx = i + cw + cr
-            ctx_by_mid[mid] = ctx
-            for key in (("kind", kind), ("model", model)):
-                b = acc[key[0]][key[1]]
-                b["turns"] += 1
-                b["input"] += i
-                b["output"] += o
-                b["cache_write"] += cw
-                b["cache_read"] += cr
-            per_type = acc["tok"][(sid, model)]
-            per_type["input"] += i
-            per_type["output"] += o
-            per_type["cache_write"] += cw
-            per_type["cache_read"] += cr
-            acc["kind_files"][kind].add(path)
-            sess["turns"] += 1
-            sess["context"] += ctx
-            if kind == "subagent":
-                sess["subagent_context"] += ctx
-            req = reqs.parts(d.get("requestRef"))
-            if req is not None:
-                acc["every_parts"].add(ctx, *req)
-                acc["every_kind"][kind] += 1
-            else:
-                acc["every_unrecorded"] += 1
-            if seq == 1 and kind != "subagent":
-                acc["first_ctx"].append(ctx)
-                sess["first_turn_context"] = ctx
-                if req is not None:
-                    acc["first_parts"].add(ctx, *req)
-            elif not after_compact and gap is not None and gap > IDLE_LONG:
-                acc["idle_wakes"][pending]["wakes"] += 1
-                acc["idle_wakes"][pending]["cache_write"] += cw
-            acc["trigger"][pending]["turns"] += 1
-            acc["trigger"][pending]["context"] += ctx
-            after_compact = False
-    # A message's tool_use blocks can sit on lines after the one carrying its usage.
-    acc["wait_ctx"] += sum(ctx_by_mid.get(x, 0) for x in wait_mids)
-    sess["wait_context"] += sum(ctx_by_mid.get(x, 0) for x in wait_mids)
-    for mid, ctx in ctx_by_mid.items():
-        c = turn_class(tools_by_mid.get(mid))
-        acc["mix"][c]["turns"] += 1
-        acc["mix"][c]["context"] += ctx
-        sess[c] += 1
 
 
 def registry(start, end, root):
@@ -505,87 +54,11 @@ def registry(start, end, root):
     return n, cost, by_acct, by_proj, last
 
 
-def fleet_cut(reg, fc, priced):
-    """One by_account or by_project table. Its dollars and sessions are the fleet_cost cut fc (cost_usd,
-    measured, estimated; sessions priced in the window), its cache_read and output the registry cut reg,
-    and billed_usd the registry's billed-only sum, kept as the cross-check. With no fleet cost (priced
-    False) the dollars are None and sessions are the registry's."""
-    out = {}
-    for k in set(reg) | set(fc):
-        r, f = reg.get(k) or {}, fc.get(k) or {}
-        out[k] = {"sessions": f.get("sessions", 0) if priced else r.get("sessions", 0),
-                  **{name: round(f.get(src, 0), 2) if priced else None
-                     for name, src in (("cost_usd", "usd"), ("measured", "measured"), ("estimated", "estimated"))},
-                  "billed_usd": round(r.get("cost_usd", 0), 2),
-                  "cache_read": r.get("cache_read", 0), "output": r.get("output", 0)}
-    return dict(sorted(out.items(), key=lambda kv: (-(kv[1]["cost_usd"] or 0), -kv[1]["billed_usd"], kv[0])))
-
-
-def merge_key(ref):
-    """A "repo#N" ref's dedupe key, (repo name, N) lowercased: one PR is written under a renamed owner (kblack0610-lab/
-    .dotfiles is BlackNBrownStudios/.dotfiles) and a Forgejo PR as host/owner/repo in an outcome but owner/repo in
-    landed_by. Every repo name in the outcomes (2026-12-11) names one repo; two that share one count once."""
-    repo, _, num = ref.rpartition("#")
-    return repo.rsplit("/", 1)[-1].lower(), num
-
-
-def merged_prs(start, end, root, items):
-    """The PRs merged in the window -> (count, {session id: {"repo#N", ...}}), deduped by merge_key: an outcome's
-    PR merged in the window, credited to the session whose transcript opened or merged it, and each landed_by pair
-    of an item that finished in the window (it records no merge time), credited to the session that ran agent-land.
-    An outcome misses a landing after the session's last observation, as when it lands and winds down in one turn
-    (ar-9101). A PR opened by one session and landed by another credits both; each keeps its first ref."""
-    keys, last, by_sess = set(), {}, defaultdict(dict)
-
-    def credit(sid, ref):
-        k = merge_key(ref)
-        keys.add(k)
-        by_sess[sid].setdefault(k, ref)
-
-    for f in sorted(glob.glob(os.path.join(root, "*", "*.jsonl"))):
-        for line in open(f, errors="ignore"):
-            try:
-                r = json.loads(line)
-            except ValueError:
-                continue
-            if r.get("session_id"):
-                last[r["session_id"]] = r
-    for r in last.values():
-        if not start <= (r.get("updated_epoch") or 0) < end:
-            continue
-        for p in r.get("prs") or []:
-            m = ts(p.get("merged_at") or "")
-            if p.get("state") == "MERGED" and m and start <= m < end:
-                credit(r["session_id"], f"{p.get('repo')}#{p.get('number')}")
-    for it in items:
-        if it["finished"] and start <= it["finished"] < end:
-            for pair in it["landed_by"]:
-                sid, _, ref = pair.partition("=")
-                if sid and "#" in ref:
-                    credit(sid, ref)
-    return len(keys), {sid: set(refs.values()) for sid, refs in by_sess.items()}
-
-
-def dream_runs(start, end, path):
-    nights, stamp = Counter(), None
-    try:
-        lines = open(path, errors="ignore")
-    except OSError:
-        return {}
-    for line in lines:
-        m = re.match(r"=== (\d{4}-\d\d-\d\dT[\d:]+[-+]\d\d:\d\d) ===", line)
-        if m:
-            stamp = ts(m.group(1))
-        elif line.startswith("agent: dream") and "dry-run: 0" in line and stamp and start <= stamp < end:
-            nights[dt.datetime.fromtimestamp(stamp).strftime("%Y-%m-%d")] += 1
-    return dict(sorted(nights.items()))
-
-
 def queue_items(root):
     items = []
     for f in sorted(glob.glob(os.path.join(root, "**", "*.md"), recursive=True)):  # sorted: a stable ref per PR (merged_prs)
         try:
-            head, _, body = open(f, errors="ignore").read().partition("\n---\n")
+            head = open(f, errors="ignore").read().partition("\n---\n")[0]
         except OSError:
             continue
         fm = dict(m.groups() for m in re.finditer(r"^([a-z_]+): ?(.*)$", head, re.M))
@@ -595,8 +68,6 @@ def queue_items(root):
                       "sessions": fm.get("sessions", "").split(), "tmux": fm.get("session", "").split(":")[-1],
                       "started": ts(fm.get("started", "")), "finished": ts(fm.get("finished", "")),
                       "size": fm.get("size") or None,  # start's size= stamp (item_size)
-                      # an item with no type stamp names its kind in its first line: "fix(ci): ..."
-                      "type": fm.get("type") or next(iter(re.findall(r"\A([a-z]+)(?:\([^)\n]*\))?!?: ", body)), None), "outcome": fm.get("outcome") or None,
                       "landed_by": fm.get("landed_by", "").split()})  # agent-land's <session>=<repo#N> pairs
     return items
 
@@ -632,9 +103,6 @@ def origin_of(sid, meta, by_sid, by_tmux, passes=frozenset()):
     return ("runner" if kind == "headless" else "interactive"), None
 
 
-# The fleet's dollars. Rates are fitted to the sessions Claude Code billed, on every run, so no price
-# table can drift. A model the fit cannot price stays named, never $0.
-TOKEN_TYPES = ("input", "output", "cache_read", "cache_write")
 PROM_TOKEN_TYPES = {"input": "input", "output": "output", "cacheRead": "cache_read", "cacheCreation": "cache_write"}
 PROM_COST = "claude_code_cost_usage_USD_total"
 PROM_TOKENS = "claude_code_token_usage_tokens_total"
@@ -661,7 +129,7 @@ def _query(store, query, at):
     lib = os.environ.get("PROM_LIB") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "prom.sh")
     # a guard on a hung store, not a tuning; measured: 0.7s max over two 7d-window VictoriaMetrics reads (2026-12-15)
     env = {**os.environ, "PROM_TIMEOUT": "40"}
-    r = subprocess.run(["bash", "-c", '. "$1"; ' + store + ' "$2" "$3"', "burn", lib, query, str(int(at))],
+    r = subprocess.run(["bash", "-c", '. "$0"; ' + store + ' "$1" "$2"', lib, query, str(int(at))],
                        capture_output=True, text=True, env=env)
     try:
         if r.returncode:
@@ -1056,7 +524,10 @@ def print_fleet_cost(d):
     if c["estimated_token_share"] is not None:
         print(f"{c['estimated_token_share']:.0%} of tokens estimated: {c['sessions_estimated']} of {c['sessions']} sessions have no cost telemetry")
     print(f"{c['sessions_billed_no_transcript']} of {c['sessions_billed']} billed sessions have no transcript here or on a peer read")
-    print(peers_line(d["peers"]))
+    peers = d["peers"]
+    unread = "; ".join(f"{h}: {why}" for h, why in sorted(peers["unread"].items()))
+    print(f"peers read: {', '.join(peers['read']) or 'none'}"
+          + (f"  (unread, their sessions count by bill only: {unread})" if unread else ""))
     for k, v in d["by_origin"].items():
         print(f"  {k:<14} ${v['usd']:>9,.2f}  {v['sessions']:>4} sessions, ${v['measured']:,.2f} measured")
     for k, v in d["other_harness"].items():
@@ -1066,63 +537,6 @@ def print_fleet_cost(d):
         print(f"  {m} priced at the rate fitted on {day} (none fitted in this window)")
     for m, u in d["unpriced"].items():
         print(f"  unpriced {m}: {u['tokens']:,} tokens in {u['sessions']} sessions ({u['why']})")
-
-
-def burn_parser():
-    """The argument parser of `agent-usage burn`."""
-    ap = argparse.ArgumentParser(prog="agent-usage burn")
-    ap.add_argument("--days", type=float, default=7)
-    ap.add_argument("--since", help="start of the window (YYYY-MM-DD, an ISO time, or 90m/12h/2d ago); overrides --days")
-    ap.add_argument("--before", help="end of the window (YYYY-MM-DD or ISO time), default now")
-    ap.add_argument("--top", type=int, default=15, help="sessions in the by-session table (all in --json)")
-    ap.add_argument("--sort", choices=("cost", "turns", "context"), default="cost",
-                    help="order of the by-session table and its --json: fleet cost (default), turns, or context tokens")
-    ap.add_argument("--json", action="store_true")
-    ap.add_argument("--fleet-cost", action="store_true", help="the whole fleet's dollars: API cash and subscription burn, each measured or estimated")
-    ap.add_argument("--transcripts-json", action="store_true",
-                    help="this machine's transcript scan of the window as JSON, all a peer's burn reads from it")
-    return ap
-
-
-def burn_window(ap, a):
-    """The (start, end) epoch seconds the arguments ask for; a bad --before or --since ends in ap.error."""
-    end = ts(a.before) if a.before else dt.datetime.now().timestamp()
-    if end is None:
-        ap.error(f"bad --before {a.before!r} (use YYYY-MM-DD or an ISO time)")
-    start = end - a.days * 86400
-    if a.since:
-        rel = re.fullmatch(r"(\d+)([mhd])", a.since)
-        start = (dt.datetime.now().timestamp() - int(rel.group(1)) * {"m": 60, "h": 3600, "d": 86400}[rel.group(2)]
-                 if rel else ts(a.since))
-        if start is None or start >= end:
-            ap.error(f"bad --since {a.since!r} (use YYYY-MM-DD, an ISO time, or 90m/12h/2d, before the end)")
-    return start, end
-
-
-def scan_burn(proj_root, start, end):
-    """Scan every transcript under proj_root touched in the window -> the accumulator."""
-    acc = {"kind": defaultdict(Counter), "model": defaultdict(Counter),
-           "trigger": defaultdict(Counter), "idle_wakes": defaultdict(Counter), "first_ctx": [],
-           "mix": defaultdict(Counter), "session": defaultdict(Counter), "meta": {},
-           "first_parts": Parts(), "every_parts": Parts(), "every_kind": Counter(), "every_unrecorded": 0,
-           "wait_calls": 0, "wait_ctx": 0, "compactions": 0, "kind_files": defaultdict(set), "h2c": defaultdict(ToCompact),
-           "tok": defaultdict(Counter), "lanes": defaultdict(Counter), "time_use": time_use_patterns()}
-    for p in glob.glob(os.path.join(proj_root, "**", "*.jsonl"), recursive=True):
-        try:
-            if os.path.getmtime(p) < start:
-                continue
-        except OSError:
-            continue
-        scan(p, start, end, acc)
-    return acc
-
-
-def load_sources(start, end, env, home, items):
-    """The registry's billed sessions and the merged PRs of the window, each from its root (env or home default)."""
-    n, cost, by_acct, by_proj, reg_last = registry(start, end, env.get("SESS_ROOT") or store_dir("sessions"))
-    prs, prs_by_sess = merged_prs(start, end, env.get("OUTCOMES_ROOT") or store_dir("outcomes"), items)
-    return SimpleNamespace(n=n, cost=cost, by_acct=by_acct, by_proj=by_proj, reg_last=reg_last,
-                           prs=prs, prs_by_sess=prs_by_sess)
 
 
 def queue_index(items):
@@ -1136,287 +550,53 @@ def queue_index(items):
     return by_sid, by_tmux
 
 
-def session_models(v):
-    """A session's models by turns, from its "m:" and "s:" counters, most used first."""
-    models = Counter()
-    for k, turns in v.items():
-        if k[:2] in ("m:", "s:"):
-            models[k[2:]] += turns
-    return dict(models.most_common())
-
-
-def opus_turns(v, pre):
-    """The turns of a session's counters that start with pre and name an opus model."""
-    return sum(n for k, n in v.items() if k.startswith(pre) and "opus" in k)
-
-
-def tally_origin(by_origin, first_by_origin, origin, v, c, sp):
-    """Add one session's turns, context and cost to its origin's row, and its subagent threads to theirs."""
-    # A session's cost is the whole session's, subagents included, so it stays with the
-    # session's origin; the subagent row is subagent threads' turns and context only.
-    o = by_origin[origin]
-    o["sessions"] += 1
-    o["cost_usd"] += c or 0
-    o["sessions_unpriced"] += c is None
-    o["turns"] += v["turns"] - v["subagent_turns"]
-    o["context"] += v["context"] - v["subagent_context"]
-    o["opus_turns"] += opus_turns(v, "m:")
-    if not sp:
-        o["zero_merge_context"] += v["context"] - v["subagent_context"]
-    if v.get("first_turn_context"):
-        first_by_origin[origin].append(v["first_turn_context"])
-    if v["subagent_turns"]:
-        by_origin["subagent"]["sessions"] += 1
-        by_origin["subagent"]["turns"] += v["subagent_turns"]
-        by_origin["subagent"]["context"] += v["subagent_context"]
-        by_origin["subagent"]["opus_turns"] += opus_turns(v, "s:")
-
-
-def session_entry(v, r, c, sp, origin, it, meta_kind, models):
-    """One session's row of the by_session table."""
-    return {
-        "project": r.get("project") or "?", "cost_usd": round(c, 2) if c is not None else None,
-        "origin": origin, "kind": meta_kind, "item": it["slug"] if it else None, "size": it["size"] if it else None,
-        "models": models, "subagent_turns": v["subagent_turns"],
-        "turns": v["turns"], "context": v["context"],
-        "mix": {k: v[k] for k in MIX},
-        "wait_share": round(v["wait_context"] / v["context"], 3) if v["context"] else None,
-        "compactions": v["compactions"], "first_turn_context": v.get("first_turn_context"),
-        "merged_prs": sp, "cost_per_merged_pr": round(c / len(sp), 2) if sp and c is not None else None}
-
-
-def rollup_sessions(acc, src, usd_by_sid, by_sid, by_tmux, passes):
-    """Per-session rows and per-origin sums -> SimpleNamespace(sessions, by_origin, first_by_origin, zero_ctx, sess_ctx)."""
-    sessions, by_origin, first_by_origin = {}, defaultdict(Counter), defaultdict(list)
-    zero_ctx = sess_ctx = 0
-    for sid, v in acc["session"].items():
-        if not v["turns"] and not v["compactions"]:
-            continue
-        r = src.reg_last.get(sid) or {}
-        sp = sorted(src.prs_by_sess.get(sid, ()))
-        c = usd_by_sid.get(sid)
-        origin, it = origin_of(sid, acc["meta"], by_sid, by_tmux, passes)
-        tally_origin(by_origin, first_by_origin, origin, v, c, sp)
-        sess_ctx += v["context"]
-        if not sp:
-            zero_ctx += v["context"]
-        sessions[sid] = session_entry(v, r, c, sp, origin, it, acc["meta"].get(sid, ("subagent",))[0], session_models(v))
-    return SimpleNamespace(sessions=sessions, by_origin=by_origin, first_by_origin=first_by_origin,
-                           zero_ctx=zero_ctx, sess_ctx=sess_ctx)
-
-
-def sort_sessions(sessions, sort):
-    """The by-session rows ordered by cost, turns or context, the other two breaking ties."""
-    by_field = {"cost": lambda x: (-(x[1]["cost_usd"] or 0), -x[1]["context"]),
-                "turns": lambda x: (-x[1]["turns"], -x[1]["context"]),
-                "context": lambda x: (-x[1]["context"], -x[1]["turns"])}
-    return dict(sorted(sessions.items(), key=by_field[sort]))
-
-
-def burn_report_head(start, end, acc, d, cost_error, src, items, ctx_all):
-    """The first keys of the burn report: window, cost, registry, account, project, kind, model, PR totals."""
-    t = d["total"] if d else None
-    return {
-        "window": {"start": dt.datetime.fromtimestamp(start).isoformat(timespec="minutes"),
-                   "end": dt.datetime.fromtimestamp(end).isoformat(timespec="minutes"),
-                   "transcripts": len(set().union(*acc["kind_files"].values()))},
-        # the fleet peers whose transcripts are in every figure below, and each one that is not, with why
-        "peers": acc["peers"],
-        "cost": ({"usd": t["usd"], "measured": t["measured"], "estimated": t["estimated"],
-                  "estimated_token_share": d["coverage"]["estimated_token_share"]} if d else None),
-        "cost_error": cost_error,
-        "fleet_cost": d,
-        # billed sessions only: a cross-check on the fitted cost, never the headline
-        "registry": {"sessions": src.n, "cost_usd": round(src.cost, 2)},
-        "by_account": fleet_cut(src.by_acct, (d or {}).get("by_account") or {}, d is not None),
-        "by_project": fleet_cut(src.by_proj, (d or {}).get("by_project") or {}, d is not None),
-        "by_kind": {k: {**v, "sessions": len(acc["kind_files"][k])}
-                    for k, v in sorted(acc["kind"].items(), key=lambda x: (-x[1]["cache_read"], x[0]))},
-        "by_model": {k: dict(v) for k, v in sorted(acc["model"].items(), key=lambda x: (-x[1]["turns"], x[0]))},
-        "lanes": lane_rows(acc["lanes"], (d or {}).get("rates") or {}),
-        "landed_tasks": landed_tasks(items, src.reg_last, start, end),
-        "work": work_rows(d["by_session"], items) if d else None,
-        "context_tokens": ctx_all,
-        "merged_prs": src.prs,
-        "per_merged_pr": {"context": ctx_all // src.prs if src.prs else None,
-                          "cost_usd": round(t["usd"] / src.prs, 2) if src.prs and t else None},
-    }
-
-
-def first_turn_summary(fc, first_by_origin):
-    """The first-turn context block: sessions, p10, median and p90 of fc (sorted), and the median by origin."""
-    def q(p):
-        return fc[min(len(fc) - 1, int(len(fc) * p))] if fc else None
-    return {"sessions": len(fc), "p10": q(0.1),
-            "median": int(statistics.median(fc)) if fc else None, "p90": q(0.9),
-            "by_origin": {k: {"sessions": len(v), "median": int(statistics.median(v))}
-                          for k, v in sorted(first_by_origin.items(), key=lambda x: (-len(x[1]), x[0]))}}
-
-
-def burn_report_tail(start, end, acc, d, roll, ctx_all, env, home):
-    """The last keys of the burn report: first-turn context, request parts, waits, mix, origins, sessions, causes."""
-    turns_all = sum(v["turns"] for v in acc["mix"].values())
-    first = acc["first_parts"]
-    return {
-        "zero_merge_context_share": round(roll.zero_ctx / roll.sess_ctx, 3) if roll.sess_ctx else None,
-        "first_turn_context": first_turn_summary(sorted(acc["first_ctx"]), roll.first_by_origin),
-        "first_request_parts": first.summary(),
-        "every_request_parts": {**acc["every_parts"].summary(first.cpt()),
-                                "by_kind": dict(acc["every_kind"].most_common()),
-                                "unrecorded": acc["every_unrecorded"]},
-        "waits": {"calls": acc["wait_calls"], "context": acc["wait_ctx"],
-                  "share": round(acc["wait_ctx"] / ctx_all, 3) if ctx_all else None},
-        "turn_mix": {k: {"turns": acc["mix"][k]["turns"], "context": acc["mix"][k]["context"],
-                         "share": round(acc["mix"][k]["turns"] / turns_all, 3) if turns_all else None}
-                     for k in MIX},
-        "by_origin": {k: {**v, "cost_usd": round(v["cost_usd"], 2) if d else None} if k != "subagent" else dict(v)
-                      for k, v in sorted(roll.by_origin.items(), key=lambda x: (-x[1]["cost_usd"], -x[1]["context"], x[0]))},
-        "by_session": roll.sessions,
-        "idle_wakes_by_trigger": {k: dict(v) for k, v in sorted(acc["idle_wakes"].items(), key=lambda x: (-x[1]["wakes"], x[0]))},
-        "turns_by_trigger": {k: dict(v) for k, v in sorted(acc["trigger"].items(), key=lambda x: (-x[1]["context"], x[0]))},
-        "compactions": acc["compactions"], "hand_to_compact": hand_to_compact(acc["h2c"], acc["meta"], start, end),
-        "dream_runs_by_night": dream_runs(start, end, env.get("DREAM_LOG", f"{home}/.local/log/dream.log")),
-    }
-
-
-def mega(x):
-    """A token count in millions to one decimal, or "-" for none."""
-    return f"{x / 1e6:,.1f}M" if x is not None else "-"
-
-
-def burn_table(title, rows, cols):
-    """Print a titled tab-separated table of rows (name -> counters) over cols."""
-    print(title)
-    print("  " + "\t".join(["name"] + cols))
-    for k, v in rows.items():
-        print("  " + "\t".join([k] + [f"{v.get(c, 0):,.0f}" if isinstance(v.get(c, 0), (int, float)) else str(v.get(c)) for c in cols]))
-    print()
-
-
-def burn_rows(title, rows, cols, top=12):
-    """Print a titled tab-separated table of the first rows (all are in --json) over cols."""
-    print(f"{title}, top {min(top, len(rows))} of {len(rows)}")
-    print("  " + "\t".join(cols))
-    for r in rows[:top]:
-        print("  " + "\t".join("-" if r[c] is None else str(r[c]) for c in cols))
-    print()
-
-
-def print_burn_head(out, d, cost_error, src):
-    """Print the burn's opening lines: window, cost, registry, context, and the five by-tables."""
-    t = d["total"] if d else None
-    w = out["window"]
-    print(f"burn {w['start']} -> {w['end']}  ({w['transcripts']} transcripts with turns in the window)")
-    print(peers_line(out["peers"]) + "\n")
-    pr_usd = out["per_merged_pr"]["cost_usd"]
-    print(f"cost: about ${t['usd']:,.0f} (measured ${t['measured']:,.0f}, estimated ${t['estimated']:,.0f}, "
-          f"{d['coverage']['estimated_token_share'] or 0:.0%} of tokens estimated)" if t else f"cost: unknown ({cost_error})")
-    print(f"registry (billed sessions only): {src.n} sessions, ${src.cost:,.0f}")
-    print(f"context read {mega(out['context_tokens'])}; {src.prs} merged PRs, {mega(out['per_merged_pr']['context'])} context and "
-          + (f"${pr_usd:,.2f}" if pr_usd is not None else "$?") + " per merged PR; "
-          f"sessions that merged nothing hold {out['zero_merge_context_share']} of session context\n")
-    burn_table("by account (fleet cost; billed_usd is the registry)", out["by_account"], ["sessions", "cost_usd", "billed_usd", "cache_read", "output"])
-    burn_table("by project (fleet cost; billed_usd is the registry)", out["by_project"], ["sessions", "cost_usd", "billed_usd", "cache_read", "output"])
-    burn_table("by kind (transcripts)", out["by_kind"], ["sessions", "turns", "input", "output", "cache_write", "cache_read"])
-    burn_table("by model (transcripts)", out["by_model"], ["turns", "input", "output", "cache_write", "cache_read"])
-    burn_rows("by model, Claude Code version and thread (priced from tokens)", out["lanes"],
-              ["model", "version", "thread", "replies", "usd", "usd_per_reply", "tool_chars_per_call"])
-    burn_rows("landed tasks by model and size (whole bill of their sessions)", out["landed_tasks"],
-              ["model", "size", "tasks", "unpriced", "median_usd", "mean_usd", "usd"])
-    burn_rows("by kind of work", out["work"] or [], ["project", "work", "sessions", "items", "usd"])
-    burn_table("by origin (fleet cost; subagent row is its threads' tokens, their cost is in the parent's row)",
-               out["by_origin"], ["sessions", "cost_usd", "turns", "context", "zero_merge_context", "opus_turns"])
-
-
-def print_burn_parts(out):
-    """Print the first-turn context, request-part, wait, turn-mix and compaction lines."""
-    f = out["first_turn_context"]
-    print(f"first-turn context (main threads): median {f['median']}, p10 {f['p10']}, p90 {f['p90']} over {f['sessions']} sessions; "
-          "by origin: " + ", ".join(f"{k} {v['median']:,} ({v['sessions']})" for k, v in f["by_origin"].items()))
-    r = out["first_request_parts"]
-    if r["requests"]:
-        print(f"first request by part ({r['requests']} sessions, {r['chars_per_token']} chars a token): "
-              + ", ".join(f"{k} {v['mean_chars']:,} ({v['share']:.0%})" for k, v in r["parts"].items() if v["share"] >= 0.005))
-        print("  largest tools (mean chars over the requests that carry them): "
-              + ", ".join(f"{k} {v:,}" for k, v in r["tools_mean_chars"].items()))
-    r = out["every_request_parts"]
-    if r["requests"]:
-        print(f"every request by part ({r['requests']:,} recorded: "
-              + ", ".join(f"{k} {v:,}" for k, v in r["by_kind"].items()) + f"; {r['unrecorded']:,} unrecorded), share of their context: "
-              + ", ".join(f"{k} {v['context_share']:.1%}" for k, v in r["parts"].items()
-                          if v.get("context_share") is not None and v["context_share"] >= 0.001))
-    wt = out["waits"]
-    print(f"wait-style calls: {wt['calls']:,}, context {mega(wt['context'])} ({wt['share']} of all)")
-    print("turn mix: " + ", ".join(f"{k} {v['turns']:,} ({v['share']})" for k, v in out["turn_mix"].items()))
-    print(f"compactions: {out['compactions']}\n{hand_line(out['hand_to_compact'])}\n")
-
-
-def print_burn_sessions(out, top, sort):
-    """Print the by-session table (the top rows), the cache-write, wake and trigger tables, the dream runs."""
-    sessions = out["by_session"]
-    print(f"by session (top {top} of {len(sessions)} by {sort}; cost is the session's in the window, billed or priced from its tokens)")
-    print("  " + "\t".join(["session", "project", "origin", "model", "cost_usd", "turns", "context", "inv/wait/write/reply",
-                            "wait_share", "compactions", "first_turn", "merged_prs", "per_pr"]))
-    for sid, v in list(sessions.items())[:top]:
-        print("  " + "\t".join(str(x) for x in (
-            sid[:8], v["project"], v["origin"], next(iter(v["models"]), "-"), "-" if v["cost_usd"] is None else f"{v['cost_usd']:,.2f}", v["turns"],
-            mega(v["context"]), "/".join(str(v["mix"][k]) for k in MIX), v["wait_share"], v["compactions"],
-            v["first_turn_context"] or "-", len(v["merged_prs"]),
-            "-" if v["cost_per_merged_pr"] is None else f"{v['cost_per_merged_pr']:,.2f}")))
-    print()
-    burn_table("wakes after an idle gap over 1h, by trigger", out["idle_wakes_by_trigger"], ["wakes", "cache_write"])
-    burn_table("turns by trigger", out["turns_by_trigger"], ["turns", "context"])
-    print("dream runs by night: " + (", ".join(f"{k} {v}" for k, v in out["dream_runs_by_night"].items()) or "none"))
-
-
 def main():
-    ap = burn_parser()
+    ap = argparse.ArgumentParser(prog="agent-usage fleet-cost")
+    ap.add_argument("--days", type=float, default=1)
+    ap.add_argument("--since")
+    ap.add_argument("--before")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--fleet-cost", action="store_true")
+    ap.add_argument("--scan-stdin", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args()
-    start, end = burn_window(ap, a)
-    env = os.environ
-    home = os.path.expanduser("~")
-    proj_root = env.get("PROJECTS_ROOT", f"{home}/.claude/projects")
-    if a.transcripts_json:   # a peer's half: its own transcripts only, so a peer never asks its peers
-        json.dump(acc_shard(scan_burn(proj_root, start, end)), sys.stdout)
-        print()
-        return
-    peers, deadline, unread = start_peers(start, end, env)
-    acc = scan_burn(proj_root, start, end)
-    read, unread = merge_peers(acc, peers, deadline, unread)
-    acc["peers"] = {"read": read, "unread": unread}
+    end = ts(a.before) if a.before else dt.datetime.now().timestamp()
+    if end is None:
+        ap.error("bad --before")
+    start = end - a.days * 86400
+    if a.since:
+        relative = re.fullmatch(r"(\d+)([mhd])", a.since)
+        start = (dt.datetime.now().timestamp() - int(relative[1]) * {"m": 60, "h": 3600, "d": 86400}[relative[2]]
+                 if relative else ts(a.since))
+        if start is None or start >= end:
+            ap.error("bad --since")
+    if a.scan_stdin:
+        shard = json.load(sys.stdin)
+    else:
+        entry = Path(__file__).resolve().parent.parent / "bin" / "agent-usage"
+        iso = lambda t: dt.datetime.fromtimestamp(t, dt.timezone.utc).isoformat()
+        result = subprocess.run([str(entry), "burn", "--scan-json", "--since", iso(start), "--before", iso(end)],
+                                capture_output=True, text=True)
+        if result.returncode:
+            sys.exit(result.stderr.strip() or "native burn scan failed")
+        shard = json.loads(result.stdout)
+    if shard.get("schema") != 2:
+        sys.exit("unsupported burn shard schema")
+    acc = {"tok": {(sid, model): tokens for sid, model, tokens in shard["tok"]}, "meta": shard["meta"]}
+    env, home = os.environ, os.path.expanduser("~")
     items = queue_items(env.get("AGENT_QUEUE_DIR") or store_dir("queue"))
-    src = load_sources(start, end, env, home, items)
-    ctx_all = sum(b["input"] + b["cache_write"] + b["cache_read"] for b in acc["kind"].values())
     by_sid, by_tmux = queue_index(items)
     passes = shepherd_passes(env.get("FLEET_SHEPHERD_DIR") or store_dir("shepherd"))
+    reg_last = registry(start, end, env.get("SESS_ROOT") or store_dir("sessions"))[-1]
     try:
-        d, cost_error = fleet_cost(start, end, acc, src.reg_last, by_sid, by_tmux, passes, env, home), None
+        result = fleet_cost(start, end, acc, reg_last, by_sid, by_tmux, passes, env, home)
     except PromError as e:
-        d, cost_error = None, str(e)
-    if a.fleet_cost:
-        if cost_error:
-            sys.exit(f"agent-usage fleet-cost: {cost_error}")
-        d["peers"] = acc["peers"]
-        print(json.dumps(d, default=float) if a.json else "", end="\n" if a.json else "")
-        if not a.json:
-            print_fleet_cost(d)
-        return
-    # A session with no fleet-cost row has no price of its own: its model had no fit (named in
-    # fleet_cost.unpriced) or it ran on the gateway (the other_harness.gateway line), so its cost is
-    # unknown, never $0, and its origin counts it in sessions_unpriced. Per merged PR divides the
-    # whole fleet total, gateway and helper lines included: what the fleet spent per PR it merged.
-    usd_by_sid = {r["sid"]: r["usd"] for r in d["by_session"]} if d else {}
-    roll = rollup_sessions(acc, src, usd_by_sid, by_sid, by_tmux, passes)
-    roll.sessions = sort_sessions(roll.sessions, a.sort)
-    out = {**burn_report_head(start, end, acc, d, cost_error, src, items, ctx_all),
-           **burn_report_tail(start, end, acc, d, roll, ctx_all, env, home)}
+        sys.exit(str(e))
+    if not a.scan_stdin:
+        result["peers"] = shard["peers"]
     if a.json:
-        json.dump(out, sys.stdout, indent=1)
-        print()
-        return
-    print_burn_head(out, d, cost_error, src)
-    print_burn_parts(out)
-    print_burn_sessions(out, a.top, a.sort)
+        print(json.dumps(result, default=float))
+    else:
+        print_fleet_cost(result)
 
 
 if __name__ == "__main__":

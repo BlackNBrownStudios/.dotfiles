@@ -4,9 +4,9 @@ Description=Promote ready board rows into the queue when a board sheet is saved
 # agentctl-inbox-triage --watch touches ~/.local/state/notes/board.changed once a burst of project sheet
 # (README.md) saves settles, local or pulled by notes sync (board_changed), and a fleet-dispatch pass with more rows to
 # judge than one call takes touches it too (judge_once). Each touch starts one
-# `fleet-dispatch fill --wake`: the timed pass's top-up on the event (fill_wake), so a row that turns ready is
+# `fleet-dispatch fill --wake`: the timed pass's top-up on the event (fill.rs wake), so a row that turns ready is
 # queued in about a minute; the 15-min pass stays as the resync. PathChanged= is an edge and drops a touch that
-# lands while the unit runs, so fill_wake runs another round while the flag moved (DISPATCH_PROMOTE_ROUNDS).
+# lands while the unit runs, so fill.rs runs another round while the flag moved (DISPATCH_PROMOTE_ROUNDS).
 # The unit is a generated agentctl runner (agents/fleet-promote.conf), a singleton: on a machine that does not
 # hold the fleet lease its ExecCondition skips the start.
 [Path]

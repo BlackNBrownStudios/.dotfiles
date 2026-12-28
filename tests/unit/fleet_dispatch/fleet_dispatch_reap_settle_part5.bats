@@ -59,23 +59,21 @@ load 'common'
   q asked gm-6 "ask:$ask=a+b"
   agent-queue set asked open_pr=o/game#6 >/dev/null
   cut=$(date +%s)
-  run held_queued "$cut"
+  run dispatch_store held-queued --cut "$cut"
   assert_success
   assert_output ''
   q later gm-2 "at:2099-01-01T09:00"
-  run held_queued "$cut"
+  run dispatch_store held-queued --cut "$cut"
   assert_output 'later (at:2099-01-01T09:00, queued 2026-11-01T10:00:00Z)'
   # One whose row can carry the ask is what reap_ask_held returns, so it trips once over the window.
   agent-queue set asked open_pr= >/dev/null
-  run held_queued "$cut"
+  run dispatch_store held-queued --cut "$cut"
   assert_output --partial "asked (ask:$ask=a+b (pending)"
-  starve_marks="$SANDBOX/marks"; : > "$starve_marks"
-  run starved_side ''
+  run starved_run
   assert_failure
+  assert_line --index 0 --partial 'queue items held over'
   assert_output --partial '  later (at:2099-01-01T09:00'
-  grep -qx held "$starve_marks" || fail "the held branch was not marked"
-  run starve_reason "$starve_marks"
-  assert_output --partial 'queue items held over'
+  assert_equal "$(jq .starve_held "$STARVED_REC")" 1
 }
 
 
