@@ -42,9 +42,6 @@ setup() {
 @test "each repo file the fixture's answers read is named here, so a change to one picks this file" {
   local -a confs=(
     .config/claude-acct/pace.conf
-    .config/claude-acct/sources
-    .config/fleet-dispatch/classes.json
-    .config/fleet-dispatch/kinds.json
     tests/fixtures/settings/settings.json
   )
   run bash -c 'grep -o "<repo>/[A-Za-z0-9._][A-Za-z0-9._/-]*" "$1" | sed "s,^<repo>/,," | LC_ALL=C sort -u' _ "$FIXTURE"

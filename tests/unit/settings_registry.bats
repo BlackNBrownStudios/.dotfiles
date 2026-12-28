@@ -84,28 +84,9 @@ dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' 
   assert_failure
 }
 
-@test "classes.json is marked json, and kinds.json and workers.json have no registry row: each file is the one home of its values" {
-  [ "$(jq -r '.confs.classes.json' "$REG")" = true ]
-  run jq -r '[.settings[] | select((.conf | IN("kinds", "workers")) or (.key | startswith("kinds.") or startswith("workers.") or startswith("human.")))] | length' "$REG"
-  assert_output 0
-  [ "$(jq -r '.confs | has("kinds") or has("workers")' "$REG")" = false ]
-}
-
-# classes.json: its top-level numbers and, per class, share and (where the class has one) min_live. A row's `path` names the element, an array's by its `name`.
-classes_keys() {
-  jq -r '"classes.on", "classes.window_days",
-    (.classes[] | .name as $n | "classes.\($n).share", (select(.min_live != null) | "classes.\($n).min_live"))' "$REPO_ROOT/.config/fleet-dispatch/classes.json" | sort
-}
-
-@test "every class of classes.json has its share row (and min_live row when it sets one), and no row is left over" {
-  run diff <(classes_keys) <(jq -r '.settings[] | select(.conf == "classes") | .key' "$REG" | sort)
-  assert_success
-  # a per-class row names its path, which is its key
-  run jq -r '.settings[] | select(.conf == "classes" and (.key | split(".") | length) == 3) | select(.path != .key) | "\(.key): path \(.path)"' "$REG"
+@test "a source, class, kind, worker or model lane has no registry row: its own file is the one home of its values" {
+  run jq -r '[.settings[], (.confs | keys[] | {key: "\(.).", conf: .}) | select((.key | split(".")[0]) | IN("source", "classes", "kinds", "workers", "human", "model")) | .key] | join(" ")' "$REG"
   assert_output ''
-  # negative control: a class with no row is caught
-  run diff <({ classes_keys; echo classes.newclass.share; } | sort) <(jq -r '.settings[] | select(.conf == "classes") | .key' "$REG" | sort)
-  assert_failure
 }
 
 # The runner group: its confs are the private agents/*.conf, which this repo's CI cannot see, so the
@@ -231,17 +212,6 @@ private_surfaces() {
     grep -qx -- "$(sed 's/[.]/\\./g; s/\*/.*/g' <<<"$p")" <<<"$uncovered" || bad+="pending $p matches no conf line without a row: delete it"$'\n'
   done < <(jq -r '.pending[] | select(startswith("runner.") or startswith("kpi.") or startswith("dispatch."))' "$REG")
   [[ -z "$bad" ]] || fail "$bad"
-}
-
-# The model group (P14): each lane of model-lane's lanes.yaml that runs a trial split has its model.TRIAL_SHARE row, so a
-# lane added with a trial_share is settable too (the default check above proves each row's path is a line the file has).
-@test "every lanes.yaml lane with a trial_share has its model.TRIAL_SHARE.<lane> row" {
-  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
-  local lane bad=""
-  while IFS= read -r lane; do
-    jq -e --arg k "model.TRIAL_SHARE.$lane" '.settings[] | select(.key == $k and .conf == "model")' "$REG" >/dev/null || bad+="$lane "
-  done < <(python3 -I -c 'import sys, yaml; [print(k) for k, v in yaml.safe_load(open(sys.argv[1]))["lanes"].items() if "trial_share" in v]' "$SETTINGS_PRIVATE_REPO/.claude/skills/ops/model-lane/lanes.yaml")
-  [[ -z "$bad" ]] || fail "lanes with a trial_share and no model.TRIAL_SHARE row: $bad"
 }
 
 # A locked row is a safety switch under an invariant rule or a tuned bar under a provisional one (model-lane's promote

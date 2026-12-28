@@ -2,8 +2,7 @@
 //! each `agent-core settings <verb>`, whose every answer
 //! tests/fixtures/settings-answers.jsonl holds.
 
-use super::ordered::Doc;
-use super::{conf_line, num, path_of, Conf, Form, Paths, Settings};
+use super::{conf_line, num, Conf, Paths, Settings};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -147,51 +146,6 @@ pub fn log(
     append(&paths.history(), &line)
 }
 
-/// The path array of dot path `p` in the JSON file, compact (`null` when a step before the last is
-/// not in it): what `settings promote` edits. Err when the file is not JSON.
-pub fn path_of_file(file: &Path, p: &str) -> Result<String, String> {
-    let (_, doc) = read_json(file)?;
-    Ok(path_of(&doc, p).map_or_else(|| "null".into(), |q| Value::from(q).to_string()))
-}
-
-/// The file's text, read once (a FILE may be a pipe), and its JSON.
-fn read_json(file: &Path) -> Result<(String, Value), String> {
-    let t = std::fs::read_to_string(file)
-        .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-    let doc =
-        serde_json::from_str(&t).map_err(|e| format!("{} is not JSON: {e}", file.display()))?;
-    Ok((t, doc))
-}
-
-/// Set `v` at path `q` of `doc`, as jq's setpath does for a path `path_of` found.
-fn set_path(doc: &mut Value, q: &[Value], v: Value) {
-    let Some((last, head)) = q.split_last() else {
-        *doc = v;
-        return;
-    };
-    let mut cur = doc;
-    for k in head {
-        let next = match k {
-            Value::String(n) => cur.get_mut(n.as_str()),
-            Value::Number(n) => n.as_u64().and_then(|i| cur.get_mut(i as usize)),
-            _ => None,
-        };
-        let Some(n) = next else { return };
-        cur = n;
-    }
-    match (cur, last) {
-        (Value::Object(o), Value::String(n)) => {
-            o.insert(n.clone(), v);
-        }
-        (Value::Array(a), Value::Number(n)) => {
-            if let Some(slot) = n.as_u64().and_then(|i| a.get_mut(i as usize)) {
-                *slot = v;
-            }
-        }
-        _ => {}
-    }
-}
-
 impl Settings {
     pub fn paths(&self) -> &Paths {
         &self.paths
@@ -283,11 +237,9 @@ impl Settings {
             .rows
             .get(key)
             .filter(|r| r.default.is_none())
-            .and_then(|r| {
-                let form = self.confs.get(&r.conf).and_then(|c| c.form);
+            .and_then(|_| {
                 let file = self.conf_file(key)?;
-                form.is_none()
-                    .then(|| conf_line(Path::new(&file), &self.conf_name(key), &['"', '\'']))?
+                conf_line(Path::new(&file), &self.conf_name(key), &['"', '\''])
             });
         match plain {
             Some(v) => format!("{v}\n"),
@@ -296,22 +248,11 @@ impl Settings {
     }
 
     /// The comment block directly above KEY's line in its conf, each leading `# ` dropped; None when
-    /// there is none (a registry row's own default, a json or yaml conf, no comment).
+    /// there is none (a registry row's own default, no comment).
     pub fn why(&self, key: &str) -> Option<String> {
-        let r = self.row(key)?;
         let file = self.conf_file(key).filter(|f| !f.is_empty())?;
         let text = std::fs::read_to_string(&file).ok()?;
-        let mut name = self.conf_name(key);
-        let opts = match self.confs.get(&r.conf).and_then(|c| c.form) {
-            Some(Form::Json | Form::Yaml) => return None,
-            Some(Form::Opts) => {
-                name = name
-                    .rsplit_once('.')
-                    .map_or(name.clone(), |(s, _)| s.to_string());
-                true
-            }
-            None => false,
-        };
+        let name = self.conf_name(key);
         let lead = format!("{name}=");
         let mut b = String::new();
         for l in records(&text) {
@@ -321,47 +262,12 @@ impl Settings {
                 b.push('\n');
                 continue;
             }
-            let hit = if opts {
-                l.split_whitespace().next() == Some(name.as_str())
-            } else {
-                l.starts_with(&lead)
-            };
-            if hit {
+            if l.starts_with(&lead) {
                 return (!b.is_empty()).then_some(b);
             }
             b.clear();
         }
         None
-    }
-
-    /// FILE, a json conf, with the live overrides of its GROUP.* keys laid on, compact on one line
-    /// in FILE's key order: each value as its type (a bool or a number as JSON, the rest a string), a
-    /// later row's path found in the document the earlier ones made. Err on a malformed row of one or
-    /// when FILE is not JSON.
-    pub fn json_overlay(&self, group: &str, file: &Path) -> Result<String, String> {
-        let rows = self.overrides(group)?;
-        let (text, mut doc) = read_json(file)?;
-        let mut out: Doc = serde_json::from_str(&text)
-            .map_err(|e| format!("{} is not JSON: {e}", file.display()))?;
-        for (k, v) in rows {
-            let Some(q) = path_of(&doc, &self.conf_name(&k)) else {
-                continue;
-            };
-            let typed = matches!(
-                self.row(&k).map(|r| r.ty.as_str()),
-                Some("bool" | "int" | "float")
-            );
-            let val = if typed {
-                serde_json::from_str(&v).map_err(|e| format!("{k} {v} is not JSON: {e}"))?
-            } else {
-                Value::from(v)
-            };
-            out.set(&q, &val);
-            set_path(&mut doc, &q, val);
-        }
-        serde_json::to_string(&out)
-            .map(|t| t + "\n")
-            .map_err(|e| e.to_string())
     }
 
     /// FILE's bare `name=value` lines (the KPI bars), each value replaced by the live override of
@@ -417,7 +323,7 @@ impl Settings {
     }
 
     /// One field of KEY's row as the registry holds it (`type`, `min`, `max`, `values`,
-    /// `conf`, `who`, `rule`, `file`, `reason`, `path`); None for a key or field it lacks.
+    /// `conf`, `who`, `rule`, `file`, `reason`); None for a key or field it lacks.
     pub fn meta(&self, key: &str, field: &str) -> Option<String> {
         let r = self.row(key)?;
         Some(
@@ -431,25 +337,18 @@ impl Settings {
                 "rule" => &r.rule,
                 "file" => &r.file,
                 "reason" => &r.reason,
-                "path" => &r.path,
                 _ => return None,
             }
             .clone(),
         )
     }
 
-    /// One field of registry conf CONF (`form`: json, yaml, opts or empty; `dir`, `env`, `path`,
+    /// One field of registry conf CONF (`dir`, `env`, `path`,
     /// `file`, `prefix`); empty for a conf it lacks.
     pub fn conf_meta(&self, conf: &str, field: &str) -> Option<String> {
         let empty = Conf::default();
         let c = self.confs.get(conf).unwrap_or(&empty);
         Some(match field {
-            "form" => match c.form {
-                Some(Form::Json) => "json".into(),
-                Some(Form::Yaml) => "yaml".into(),
-                Some(Form::Opts) => "opts".into(),
-                None => String::new(),
-            },
             "dir" => c.dir.clone(),
             "env" => c.env.clone(),
             "path" => c.path.clone(),

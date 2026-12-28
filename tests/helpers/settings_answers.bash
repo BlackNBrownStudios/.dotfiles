@@ -11,7 +11,7 @@
 
 # settings_answers_seed: the overrides every call reads (the clock is SETTINGS_NOW, 1800000000): a stale
 # standing override, a window in force over a standing one, an ended and an upcoming window, a bad row, two
-# orphans, a locked key's row, and live rows of the json, opts, yaml, kpi, runner and hook confs; and the
+# orphans, a locked key's row, and live rows of the session, kpi, runner and hook groups; and the
 # KPI bars file.
 settings_answers_seed() {
   cat > "$SETTINGS_OVERRIDES" <<'EOF'
@@ -26,13 +26,9 @@ gone.OLD|2|0|1799990000|test
 kpi.doctor_fail_max|9|0||test
 runner.fleet-promote.ENABLED|no|0||test
 runner.inbox-triage.INBOX_TRIAGE_MAX|3|0||test
-model.PROMOTE_BARS|x|0||test
-classes.window_days|30|0||test
-classes.bug.share|40|0||test
-classes.on|false|0||test
+land.workflow-gate.MODE|x|0||test
+session.AWAY_AFTER_MIN|30|0||test
 hook.release-guard.MODE|off|0||test
-source.codex.reserve|12.5|0||test
-model.TRIAL_SHARE.opus|5|0||test
 EOF
   # a runner the registry does not list: its switch needs the conf alone
   printf 'NAME=fleet-promote\n' > "$AGENTCTL_CONF_DIR/fleet-promote.conf"
@@ -42,8 +38,6 @@ EOF
 
 # settings_answer_of LINE -> LINE with its answer: its call run as `agent-core settings --as settings-answers`
 # (the prefix of each stderr line), an eval call in a fresh bash, its env set and its stdin fed, with the history file it wrote; <repo> and <sandbox> in its args are those paths, and paths under HOME, the sandbox and the repo written as <home>, <sandbox> and <repo>.
-# A json overlay's document is held as compact JSON in its file's key order, so a reader that
-# sorts the keys fails here.
 settings_answer_of() {
   local line=$1 dir=$BATS_TEST_TMPDIR/answer rc=0 out err files
   mkdir -p "$dir"
@@ -62,14 +56,10 @@ settings_answer_of() {
   # bounded: rc is one exit code
   jq -c --argjson rc "$rc" --arg out "$out" --arg err "$err" --arg files "$files" \
     --arg home "$HOME" --arg sb "$SANDBOX" --arg repo "$REPO_ROOT" '
-    def settings_answer_json($f; $rc):
-      if $f == "json-overlay" and $rc == 0
-      then fromjson | tojson
-      else . end;
     # a whole path only: CI mounts the repo at /work, which workers.json starts with
     def esc: gsub("(?<c>[.\\[\\](){}*+?^$|\\\\])"; "\\\(.c)");
     def named($p; $t): gsub(($p | esc) + "(?![A-Za-z0-9_-])"; $t);
     def norm: named($home; "<home>") | named($sb; "<sandbox>") | named($repo; "<repo>");
-    .call[0] as $f | {call, env, stdin} | with_entries(select(.value != null))
-    + {rc: $rc, out: ($out | norm | settings_answer_json($f; $rc)), err: ($err | norm), files: ($files | norm)}' <<< "$line"
+    {call, env, stdin} | with_entries(select(.value != null))
+    + {rc: $rc, out: ($out | norm), err: ($err | norm), files: ($files | norm)}' <<< "$line"
 }
