@@ -1,12 +1,12 @@
-//! The lab nouns' backend leaves: the board and its inbox (notes ptask, board, outbox), work
-//! trackers and client updates (ticket, work-update, work-deploy), the home lab's hosts and
-//! cluster (home-config's scripts, found through project-map) and the kblab sites (kblab-app,
-//! kblab-menu). As in `fleet.rs`, each maps the tool's own word onto the grammar, no word repeats
+//! The lab nouns' backend leaves: the board and its inbox (notes ptask, board, outbox), the
+//! compiled knowledge pages (notes knowledge), work trackers and client updates (ticket,
+//! work-update, work-deploy), the home lab's hosts and cluster (home-config's scripts, found
+//! through project-map) and the kblab sites (kblab-app, kblab-menu). As in `fleet.rs`, each maps the tool's own word onto the grammar, no word repeats
 //! an action row's (the outbox's drop and move are `intake` rows), and each goes when its verb
 //! becomes a row or the tool is ported in process.
 //!
 //! The journal (`notes today`, zettel, meeting) stays out: `notes` is its own product, and only
-//! its board and inbox verbs are lab operations.
+//! its board, inbox and knowledge-reading verbs are lab operations.
 
 use hub_core::action_table::Confirm;
 
@@ -46,6 +46,11 @@ pub const LAB: &[Backend] = &[
     b("inbox", "file", "notes", &["ptask", T, "file"], "<project> <query...> (--as \"<row>\"... | --dup <id>)", "File an Inbox line onto the board as typed rows, or into the row it repeats.", Json::No),
     b("inbox", "split", "notes", &["ptask", T, "split"], "<project> [<id> --as \"<row>\"...]", "Turn each list in the Inbox into one line per ask, or split an open row.", Json::No),
     b("inbox", "tags", "notes", &["outbox", "tags"], "[--json]", "The intake tags a line may carry and what each does.", Json::Pass),
+    // knowledge: the compiled pages under ~/.notes/knowledge, read only (`notes knowledge apply` is
+    // their one writer).
+    b("knowledge", "list", "notes", &["knowledge", "list"], "[domain] [--json]", "The knowledge domains with their page counts, or one domain's pages with sizes and summaries.", Json::Pass),
+    b("knowledge", "search", "notes", &["knowledge", "search"], "<words...> [-n N] [--json]", "The compiled knowledge pages that answer the words, best first.", Json::Pass),
+    b("knowledge", "show", "notes", &["knowledge", "show"], "<page> [--section <heading>] [--match <words>] [--json]", "A knowledge page, or the headings of one over 16 KB; --section and --match print a part.", Json::Pass),
     // work: the repo's own tracker through ticket, a client EOD or weekly through work-update,
     // and a work machine's links through work-deploy.
     b("work", "tracker", "ticket", &["system"], "", "Which tracker this repo files to (project-map trackers).", Json::Gap),

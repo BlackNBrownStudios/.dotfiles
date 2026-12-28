@@ -3,8 +3,6 @@
 #
 # forge-pr.sh - read one PR from the forge its repo lives on: so_pr_view (gh for a GitHub repo, Forgejo's
 # API in gh's shape for a Forgejo one), so_branch_prs, so_pr_dir and the so_forgejo_* calls under them.
-# Split out of session-outcomes.sh, which still sources it, so agent-queue's pr: hold reads a PR without
-# loading the transcript scan (its jq tables and two jq forks, about 40 ms of every call; ar-8600).
 # Needs origin-repo.sh (so_forge_remote, so_forgejo_hosts) and, for so_map_forgejo, project-name.sh.
 
 _FORGE_PR_LIB="${SO_LIB:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}"

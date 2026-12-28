@@ -288,6 +288,33 @@ test("an opened session starts on its conversation, not its Details page", () =>
   run(`load = __load`);
 });
 
+test("an ended session whose harness kept no conversation opens on its Details; any other failed read still says so", async () => {
+  setup();
+  ctx.PAGE_STUB = PAGE;
+  const open = async (sel, status) => {
+    ctx.SEL = { session: sel.target, status: "", summary: { text: "" }, actions: [], ...sel };
+    await run(`(async () => {
+      QUERY.clear(); wst.open = {};
+      api = async (u) => { if (u.startsWith("/api/transcript")) throw Object.assign(new Error("Could not read transcript"), { status: ${status} }); return PAGE_STUB; };
+      select(SEL);
+    })()`);
+    await new Promise(setImmediate);
+  };
+  await open({ target: "s9", paneless: true }, 404);
+  assert.equal(run("st.view"), "page");
+  assert.equal(run(`$("v-transcript").disabled`), true, "there is no conversation to go back to");
+  assert.match(boxes.scroll.innerHTML, /#1915 merged/);
+  assert.doesNotMatch(boxes.scroll.innerHTML, /Could not read/);
+  await open({ target: "ucp-394", paneless: true }, 404);
+  assert.equal(run("st.sel.target"), "s9", "the page names the session behind an item's link");
+  assert.equal(run(`$("v-transcript").disabled`), true, "whose conversation the server looked for by that link");
+  for (const [sel, status] of [[{ target: "s9", paneless: true }, 500], [{ target: "hub/a:1" }, 404]]) {
+    await open(sel, status);
+    assert.equal(run("st.view"), "transcript");
+    assert.match(boxes.scroll.innerHTML, /Could not read transcript/);
+  }
+});
+
 test("a fleet worker's session opens on its screen, with no conversation to read, and its row names the machine", () => {
   setup();
   run(`__load = load; load = () => {}; select({ target: "razer-laptop@lab/x:1", session: "w-id", status: "busy", host: "razer-laptop", actions: [] })`);

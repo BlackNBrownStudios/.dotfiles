@@ -74,7 +74,7 @@ cancel_shaped_away() {
 ask_failed_rows() {
   local held board prof p key text fails n hold why rec aid rc
   local -A sheet_of=()
-  held=$(judged_keys | awk -F'\t' '$2 == "agent" && $4 == "*" && $5 == "*"')
+  held=$(judged_keys | awk -F'\t' '$2 == "agent" && $4 == "*" && $5 == "*"') || { logline "ask_failed_rows: the verdicts could not be read, so the next reap asks"; return 1; }
   [ -n "$held" ] || return 0
   board=$(notes board --json 2>/dev/null) || return 0
   while IFS=$'\x1f' read -r prof p key text; do
@@ -603,14 +603,14 @@ inbox_plan_items() { dispatch_store inbox-plan-items --shape "$SHAPE_TAG_ERE" --
 
 # epic_verify_task <profile> <project> <epic id> <title> <evidence dir> -> the task of a verify item
 # (reconcile_epics): what the epic promised, proof of it seen live, and the epic closed on that proof.
-# item_brief gives a `verify` item proof_brief's close (its own story row and the item), never a PR.
+# item_brief gives a `verify` item the proof brief's close (its own story row and the item), never a PR.
 # <evidence dir> is the evidence store reconcile_epics made, where the session keeps a file it cites as proof (ar-9787).
 epic_verify_task() {
   local pf=''
   [ -z "$1" ] || pf=" --profile $1"
   echo "Verify epic $3 on $2: \"$4\". Every leaf has landed, so it waits on proof of its outcome, and a PR only proves a leaf landed."
   echo "Read what it promised: its row on the human sheet and its leaves, plans and PRs (notes$pf projects --roadmap $2 --json). Then see that outcome work live and keep the evidence: a run id, a URL, a command and its output, and a file kept as proof (a screenshot, a saved feed) saved as $5/$3-<what>-<date>-<time>.<ext>, its path named in the proof."
-  echo "Count started or unowned board rows with \`fleet-dispatch row-state --dry-run --json\`, never an ad hoc scan of item: lines: select \`rows[]\` on \`.project\` (and \`.key\`, \`.state\`), a row is unowned when \`.live\` is false. \`counts[]\` and \`board_unowned_rows\` cover the whole board. rc 1 above the KPI bar still prints the JSON; rc 2 prints \`unreadable:\`, which is no count."
+  echo "Count started or unowned board rows with \`fleet-dispatch row-state --dry-run --json\`, never an ad hoc scan of item: lines: select \`rows[]\` on \`.project\` (and \`.key\`, \`.state\`), a row is unowned when \`.live\` is false. \`counts[]\` and \`board_unowned_rows\` cover the whole board. rc 1 above 0 still prints the JSON; rc 2 prints \`unreadable:\`, which is no count."
   echo "When it works, close the epic on that evidence: notes$pf ptask $2 done $3 --proof \"<evidence>\". An open check(...): verify $3 row on the human sheet is this same check: close it with the same proof."
   echo "When part of it does not work, send one follow-up per gap under the epic (notes$pf ptask $2 --owner agent add --detail \"goal: <the outcome that gap must reach>\" --detail \"check: <a command or observable state that proves it>\" -- \"fix(<area>): <gap> #size/<s|m|l> #of/$3\", which goes to the outbox for inbox-triage to file, or onto the board while inbox-triage is off). Every gap row carries both the goal: and the check: line: without them the board's ready check keeps the row in the Inbox and the epic stalls. Leave the epic open, and close this item with those gaps named as its proof: the rows filed, once they land, queue the epic's next verify."
   echo "Only when no artifact can prove it (a look, a feel, a play only the human can judge) post one agent-ask naming what to try and what counts as yes, and once they answer yes close the epic with --proof \"human: <their words>\"."

@@ -538,9 +538,6 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
   assert_success
   assert_called 'claude --model haiku --effort low --setting-sources local --disable-slash-commands --settings \{\"disableAllHooks\":true\} --disallowedTools'
-  # full is the normal launch: no flag at all.
-  assert_equal "$(dispatch_store claude-context <<<'{"context": "full"}')$(dispatch_store claude-context <<<'{}')" ''
-  assert_equal "$(dispatch_store claude-context <<<'{"context": "domain"}')" ' --setting-sources project,local --disable-slash-commands --settings \{\"disableAllHooks\":true\}'
 }
 
 

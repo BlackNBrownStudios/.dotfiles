@@ -33,18 +33,17 @@ pub fn loose(c: &Ctx) -> Gate {
 }
 
 /// The item's own `open_pr:` set to this PR before the gates run, so a landing that ends unmerged leaves its item parked
-/// on it (fleet-dispatch settle, ar-4551). The one it replaces goes to stdout, for a --partial landing to hand open_pr:
-/// back to (ar-9167), read now and not from the record the run began with: another landing may have moved it since.
-pub fn record_open(c: &Ctx) {
+/// on it (fleet-dispatch settle, ar-4551). Returns the one it replaces, for a --partial landing to hand open_pr: back to
+/// (ar-9167), read now and not from the record the run began with: another landing may have moved it since.
+pub fn record_open(c: &Ctx) -> String {
     if !c.done_as.is_empty() {
-        return;
+        return String::new();
     }
-    if let Some(it) = c.show(&c.item) {
-        println!("{}", text(&it, "open_pr"));
-    }
+    let prior = c.show(&c.item).map(|it| text(&it, "open_pr"));
     if c.aq(&["set", &c.item, &format!("open_pr={}", c.pr_ref)]).rc != 0 {
         eprintln!("item: could not record open_pr:{} on {}", c.pr_ref, c.item);
     }
+    prior.unwrap_or_default()
 }
 
 /// A red item for a Sentinel watch cannot close ok while its watch's probe still trips; the PR merged (and autopull ran

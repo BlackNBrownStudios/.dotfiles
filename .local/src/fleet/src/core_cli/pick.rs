@@ -1,6 +1,6 @@
 //! `agent-core pick <verb>`: the test picker's reads of shell text ([`agent_core::pick`]) for
-//! `.local/lib/uncomment.sh`'s `pick_core`, which test-pick.sh, tests/pick.sh, pick-trace.sh and
-//! release-state reach through it. Status 1 is each verb's "no" or "the whole file"; any other
+//! `.local/lib/uncomment.sh`'s `pick_core`, which test-pick.sh, tests/pick.sh and
+//! pick-trace.sh reach through it. Status 1 is each verb's "no" or "the whole file"; any other
 //! failure is 2, which every caller reads as an over-read.
 //!
 //! - `uncomment`: stdin without its shell comments on stdout; exit 1 when stdin does not read.

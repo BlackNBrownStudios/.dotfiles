@@ -4,6 +4,8 @@
 //! its verb becomes a row or the tool is ported in process; a `Json::Gap` is a read the port
 //! gives a `--json` (`kblab gaps`).
 
+use hub_core::action_table::Confirm;
+
 use crate::tree::{backend as b, Backend, Json};
 
 #[rustfmt::skip]
@@ -71,6 +73,7 @@ pub const FLEET: &[Backend] = &[
     b("acct", "pick", "claude-acct", &["pick"], "[name]", "The CLAUDE_CONFIG_DIR a new session would use.", Json::No),
     // land: agent-land.
     b("land", "merge", "agent-land", &[], "<pr> [--repo <owner>/<repo>] [--item <slug>] [--plan <file> --phase \"<text>\"]", "Wait for a PR's checks, merge it and record it on its item.", Json::No),
+    b("land", "unjam", "agent-land", &["unjam"], "[<pr>...] [--anyway <pr>]... [--close] [--repo <owner>/<repo>]", "What holds a stuck merge queue; from the human's own terminal, force-merge the PRs named.", Json::No),
     // lease: fleet-lease. renew is a row.
     b("lease", "show", "fleet-lease", &["status"], "[--lease L] [--json]", "Who holds the lease, until when, on which remote.", Json::Pass),
     b("lease", "log", "fleet-lease", &["log"], "[--lease L]", "Each change of holder and each pin, oldest first.", Json::Gap),
@@ -97,6 +100,12 @@ pub const FLEET: &[Backend] = &[
     // lessons: lessons.
     b("lessons", "list", "lessons", &["pick"], "[-n N] <file> [text...]", "The lessons in a file that fit the text.", Json::Gap),
     b("lessons", "archive", "lessons", &["archive"], "[--days N] [--dry-run] [dir]", "Move stale lessons no session used to the archive.", Json::No),
+    // memory: mem0. It has no `list`: the server answers one with its 20 oldest rows only.
+    b("memory", "search", "mem0", &["search"], "[-n N] <words>", "The mem0 memories closest to the words, across projects: id, score, text.", Json::Pass),
+    b("memory", "show", "mem0", &["show"], "<id>", "One memory.", Json::Pass),
+    b("memory", "add", "mem0", &["add"], "<fact>", "Store a fact that spans projects, as written, and print its id.", Json::No),
+    b("memory", "set", "mem0", &["set"], "<id> <fact>", "Replace a memory's text.", Json::No),
+    b("memory", "drop", "mem0", &["drop"], "<id>", "Delete a memory, printing it first.", Json::No).asks(Confirm::Once),
     // recall: claude-recall, and sessions plans.
     b("recall", "list", "claude-recall", &["list"], "[--project P] [--limit N]", "Past transcripts, newest first.", Json::Gap),
     b("recall", "show", "claude-recall", &["show"], "<session id or prefix>", "One transcript.", Json::Gap),

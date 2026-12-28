@@ -9,7 +9,7 @@ use super::{json_rows, print_lines, publish, unreadable, Cfg, Eta};
 use crate::ask::list;
 use crate::ask::sys;
 use crate::clock;
-use crate::dispatch_conf::Conf;
+use crate::dispatch_constants::DISPATCH_STARVED_MIN;
 use crate::json::{self, Value};
 use crate::live_sessions;
 use crate::proof;
@@ -90,10 +90,7 @@ fn document(
         ..list::Filter::default()
     };
     let asks = list::rows(&asks::root(), Scope::All, &pending, started.max(0) as u64).join("\n");
-    let stopped = stopped().unwrap_or_else(|| {
-        unreadable(scratch, "dispatch stopped");
-        String::new()
-    });
+    let stopped = stopped();
     let overdue = cfg
         .overdue_floor
         .as_ref()
@@ -129,11 +126,11 @@ fn document(
 }
 
 /// The dispatch hold that has stopped every pass for DISPATCH_STARVED_MIN (hub Home's Stopped row):
-/// its JSON, empty with none, None when its limit cannot be read.
-fn stopped() -> Option<String> {
-    let min = Conf::load().ok()?.whole("DISPATCH_STARVED_MIN").ok()?;
+/// its JSON, empty with none.
+fn stopped() -> String {
     let held = proof::held(&proof::Env::from_env(), "fleet-dispatch");
-    Some(stopped_line::stopped(held.as_deref(), clock::now(), min, true).unwrap_or_default())
+    stopped_line::stopped(held.as_deref(), clock::now(), DISPATCH_STARVED_MIN, true)
+        .unwrap_or_default()
 }
 
 /// Take `<dir>/.lock`, waiting at most `LOCK_WAIT_S`; the lock goes with the file returned.

@@ -212,17 +212,6 @@ Phase 1 of the plan $SANDBOX/on.md: Only. Read the plan whole, then do ONLY this
   [ "$(field "$(item queued nd-p3)" tags)" = "extra" ]
 }
 
-@test "agent-land closes an item's takes: from the item, never from the plan line (item_taken_rows)" {
-  it='{"slug":"x","row":"arena:ar-1","takes":"arena:ar-1 arena:ar-5324 level:lv-9"}'
-  run bash -c 'it=$1; . "$2/.local/src/agent-land/lib/item.sh" 2>/dev/null; item_taken_rows' _ "$it" "$REPO_ROOT"
-  assert_success
-  assert_output $'ar-5324\nlv-9'
-  # NEGATIVE CONTROL: an item with no takes: closes nothing beside its own row.
-  run bash -c 'it=$1; . "$2/.local/src/agent-land/lib/item.sh" 2>/dev/null; item_taken_rows' _ '{"slug":"x","row":"arena:ar-1"}' "$REPO_ROOT"
-  assert_success
-  assert_output ''
-}
-
 @test "a promote's add (--from board:) of a row another live item works or takes is refused, exit 8, writing nothing (ar-6521)" {
   # 2026-12-01: an adopt landing linked ucp-3386 from its PR's Task: line, a promote queued a second item on the row,
   # agent-land left the row to that item, and its return un-started the row with the work merged.

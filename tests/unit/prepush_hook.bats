@@ -41,6 +41,14 @@ stub() {
   chmod +x "$W/$1"
 }
 
+# deployed <body>: a stand-in for the fleet-bench on PATH, the one the ledger step runs.
+deployed() {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/usr/bin/env bash\n%s\n' "$1" >"$BATS_TEST_TMPDIR/bin/fleet-bench"
+  chmod +x "$BATS_TEST_TMPDIR/bin/fleet-bench"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+}
+
 # stubs: every tool the hook calls, each logging its call; the callers override one.
 stubs() {
   stub tests/lint-files.sh 'printf "%s\n" a.sh b.sh'
@@ -108,7 +116,7 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
 
 @test "ledger: a launch with no row in the private launch table refuses the push; no overlay or no scanned path skips it" {
   mkrepo; stubs
-  stub .local/src/fleet-bench/fleet-bench 'echo "fleet-bench $* $LEDGER_PIPELINES" >>"$CALLS"; echo "launch with no PIPELINES.md row: x"; exit 1'
+  deployed 'echo "fleet-bench $* $LEDGER_PIPELINES" >>"$CALLS"; echo "launch with no PIPELINES.md row: x"; exit 1'
   export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
   PREPUSH_CHANGED=README run --separate-stderr hook
   assert_success
@@ -126,23 +134,17 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   assert_line "fleet-bench ledger --unlisted $DOTFILES_PRIVATE/.config/agentctl/PIPELINES.md"
 }
 
-@test "ledger: the real scan passes in a worktree whose fleet build is stale or missing, and still refuses an unlisted launch (ar-10760)" {
+@test "ledger: the real scan runs the deployed build, so a worktree's stale or missing one refuses no push, and an unlisted launch still does (ar-10760)" {
   mkrepo; stubs
-  local rel="$W/.local/src/target/release" f state
-  mkdir -p "$W/.local/bin" "$W/.config" "$rel"
-  cp -R "$REPO/.local/lib" "$W/.local/"
-  cp -R "$REPO/.local/src/fleet-bench" "$W/.local/src/"
-  cp -R "$REPO/.config/shared-hooks" "$REPO/.config/agent-stores" "$W/.config/"
-  for f in agent-core fleet-bench; do ln -s "../src/target/release/$f" "$W/.local/bin/$f"; done
+  deployed "exec '$REPO/.local/bin/fleet-bench' \"\$@\""
+  local state
+  mkdir -p "$W/.config" "$W/.local/src"
   export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
   mkdir -p "$DOTFILES_PRIVATE/.config/agentctl"
   printf '## Model calls outside agentctl-run\n\n| File | Pipeline |\n| --- | --- |\n' >"$DOTFILES_PRIVATE/.config/agentctl/PIPELINES.md"
   for state in stale missing; do
-    rm -f "$rel"/* "$W/.local/src/launch.sh"
-    # a build older than the verb asked of it (agent-core before #6444 had no `state`) exits 2 on it
-    if [ "$state" = stale ]; then
-      for f in agent-core fleet-bench; do stub ".local/src/target/release/$f" 'echo "unknown verb: $*" >&2; exit 2'; done
-    fi
+    rm -rf "$W/.local/src/target" "$W/.local/src/launch.sh"
+    [ "$state" = missing ] || stub .local/src/target/release/fleet-bench 'echo "unknown verb: $*" >&2; exit 2'
     PREPUSH_CHANGED=.local/bin/x run --separate-stderr hook
     assert_success
     [[ "$stderr" == *"ledger (launch table: $DOTFILES_PRIVATE) ok"* ]]
@@ -156,7 +158,7 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
 
 @test "ledger: a work machine skips it" {
   mkrepo; stubs
-  stub .local/src/fleet-bench/fleet-bench 'echo "fleet-bench $*" >>"$CALLS"; exit 1'
+  deployed 'echo "fleet-bench $*" >>"$CALLS"; exit 1'
   export DOTFILES_PRIVATE="$BATS_TEST_TMPDIR/priv"
   mkdir -p "$DOTFILES_PRIVATE/.config/agentctl" && : >"$DOTFILES_PRIVATE/.config/agentctl/PIPELINES.md"
   echo DOTFILES_ROLE=work >"$DOTFILES_MACHINE_ENV"

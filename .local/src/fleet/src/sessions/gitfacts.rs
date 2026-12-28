@@ -556,7 +556,7 @@ pub fn worker_clone(dir: &str, url: &str) -> Option<String> {
     if dir.is_empty() || url.is_empty() {
         return None;
     }
-    let here = git_out(dir, &["remote", "get-url", "origin"])?;
+    let here = agent_core::forge::remote::name_url(dir)?;
     (here == url || url_repo(&here) == url_repo(url)).then(|| dir.to_string())
 }
 

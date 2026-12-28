@@ -1,6 +1,6 @@
 //! What the trainee floor draws from and what of it a trainee takes (P225): the candidate walk's
 //! open agent rows, the next queued item or board row each harness gets, and `trainee-pool`'s
-//! report. The ladder's "is this harness open" gate stays in bash (ladder_open_why), so its answers
+//! report. The "is this harness open" gate is source_gate.rs's (ladder_shut), whose answers
 //! come in as `--pass` and `--held`.
 //!
 //! Its `fleet-dispatch store` ops:

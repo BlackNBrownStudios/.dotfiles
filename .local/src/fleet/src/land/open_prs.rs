@@ -30,7 +30,7 @@ use std::process::Command;
 /// The most results one GitHub search returns: a list this long may be cut short, so it refuses.
 pub const GH_SEARCH_MAX: usize = 1000; // mechanism: GitHub's search API cap
 
-/// The landing the search runs for, as the bash entry holds it.
+/// The landing the search runs for, as the landing holds it.
 #[derive(Debug, Default, Clone)]
 pub struct Ctx {
     /// The PR, `OWNER/REPO#N`.

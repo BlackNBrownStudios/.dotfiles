@@ -189,7 +189,7 @@ pub struct Client<N: Net> {
 }
 
 /// `SO_FORGEJO_GATE_TRIES`, else [`GATE_TRIES`] (also for a value that is not a count of 1 or more).
-/// A caller that must not wait sets it to 1: agent-land's mirror_sync and fleet-dispatch's bot_grants.
+/// A caller that must not wait sets it to 1: agent-land's mirror_sync and fleet-dispatch's grant probe (grants.rs).
 pub fn gate_tries_from_env() -> u32 {
     std::env::var("SO_FORGEJO_GATE_TRIES")
         .ok()
@@ -466,7 +466,7 @@ impl Pr {
     }
 }
 
-/// One entry of gh's statusCheckRollup, so fleet's sessions/pr_ci.rs reads it unchanged. It keeps its
+/// One entry of gh's statusCheckRollup, so fleet's pr_ci.rs reads it unchanged. It keeps its
 /// context too, so that drops agent-land's REVIEW_CONTEXT verdict here as it does on GitHub.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Check {
@@ -536,7 +536,7 @@ fn jq_cmp(a: &Value, b: &Value) -> std::cmp::Ordering {
 /// A commit's statuses as gh's statusCheckRollup. A Forgejo status is pending, success, warning,
 /// error or failure, and warning is a pass (Forgejo's own combined state does not fail on it).
 /// Of each context and Actions run (a status with no run is one per context) it keeps the newest
-/// post, the highest id; sessions/pr_ci.rs then keeps only each context's newest run. The combined
+/// post, the highest id; pr_ci.rs then keeps only each context's newest run. The combined
 /// commits/SHA/status keeps whichever post came last, so on home-config PR #1521 (head 1fbd16c8)
 /// run 5863 re-posted its red zomboid-scripts at 13:18:59, after run 5864's green at 13:14:08, and
 /// agent-land refused a head whose newer run was green (2026-11-25, ar-5884). The order is jq's

@@ -1,7 +1,7 @@
 //! The headline cards (`hub_core::cards`): Needs you, Main red, then the grid, one card per tab and
 //! Done today, each from its tab's own kept read, so a card and its tab show the same numbers.
 //! The Overview draws them by section (`overview`); the widget and the push take every card
-//! (`read`). The Board card maps the board Home itself keeps (`board::KEPT`), so the grid adds no
+//! (`read`). The Tasks card maps the board Home itself keeps (`board::KEPT`), so the grid adds no
 //! `notes board` read.
 
 use axum::extract::State;
@@ -477,6 +477,7 @@ impl Sources {
         let now = hub_core::jobs::now();
         let rail = self.rail(queue.as_ref(), &pipeline, now);
         let needs = home.and_then(Result::ok).map(|h| h.waiting().count);
+        let fleet = hub_core::fleet_switch::FleetSwitch::now();
         let mut all = home_cards(home);
         all.extend(cards::grid(&cards::Reads {
             sessions: sessions.map(|r| {
@@ -495,6 +496,7 @@ impl Sources {
             pipeline: Some(&pipeline),
             alerts: kept(&self.alerts),
             infra,
+            fleet: Some(&fleet),
             costs: kept(&self.costs),
             releases: kept(&self.releases),
             schedules: kept(&self.schedules),

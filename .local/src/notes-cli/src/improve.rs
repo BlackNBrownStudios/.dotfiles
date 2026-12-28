@@ -124,6 +124,19 @@ fn health(text: &str) -> Option<&'static str> {
     fault_now(&words)
 }
 
+/// Why `text` is the step a merged PR left for after its deploy, as agent-land titles it
+/// (`merge_step_add`: `check(deploy): <step> (left by <pr>)`), or `None`. It is owed work of that
+/// PR: the one home-config#2622 left was shelved, and what the merge had cut went unseen
+/// (ar-11375). Only that title counts, so `chore(deploy): ...` or prose about a deploy check stays
+/// a nicety.
+fn after_deploy(text: &str) -> Option<&'static str> {
+    let low = own_words(text);
+    low.strip_prefix("- [ ] ")
+        .unwrap_or(&low)
+        .starts_with("check(deploy):")
+        .then_some("checks a merged change once it is live")
+}
+
 /// `text` lower-cased without its slug tags: a slug tag is bookkeeping, so `#plan/agent-stuck-fix`
 /// names no fault and no stage (ar-10733). A bare topic tag (`#ci`, `#perf`) is the row's own word.
 fn own_words(text: &str) -> String {
@@ -158,23 +171,8 @@ fn fault_now(words: &[&str]) -> Option<&'static str> {
     if any(&VULN) || (any(&SECRET) && any(&EXPOSED)) {
         return Some("fixes a security fault");
     }
-    if any(&BROKEN) {
-        return Some("fixes broken behaviour");
-    }
-    if words.first() == Some(&"check")
-        && words.get(1).is_some_and(|w| ALARM.contains(w))
-        && any(&TRIPPED)
-    {
-        return Some("answers an alert or watch that fires now");
-    }
-    None
+    any(&BROKEN).then_some("fixes broken behaviour")
 }
-
-// An alert or watch's own row reporting it fired is a fault happening now (ar-9020: `check(alert):
-// NodeLoadHigh raspberrypi firing #why/fault` was shelved in improvements.md). Only that row shape
-// counts, so `fix(ui): a nicer toast when an alert fires` stays a nicety.
-const TRIPPED: [&str; 5] = ["firing", "fires", "fired", "tripped", "tripping"];
-const ALARM: [&str; 4] = ["alert", "alarm", "watch", "probe"];
 
 // A security fault needs no number: one leaked key is the fault (pmp-345, a Square bearer token
 // logged to pmp-api.log on the prod path, sat in improvements.md on no board). A secret counts only
@@ -366,10 +364,27 @@ pub fn run(p: &Profile, log: &Logger, a: Args) -> Result<i32> {
     save(p, log, &a.project, a.why.as_deref(), &text, line)
 }
 
-/// Why `text` (a row or a line, its bookkeeping tags ignored) is health work, or `None`: what
-/// `--check` answers, and what the intake gate (`gate.rs`) admits onto a gated board.
+/// Why `text` (a row or a line, its bookkeeping tags ignored) is health work ([`health`]) or a
+/// merged PR's after-deploy check ([`after_deploy`]), or `None`: what `--check` answers, and what
+/// the intake gate (`gate.rs`) admits onto a gated board.
 pub(crate) fn health_of(text: &str) -> Option<&'static str> {
-    health(&one_line(text))
+    let text = one_line(text);
+    if let Some(why) = after_deploy(&text) {
+        return Some(why);
+    }
+    if alarm_row(&text) {
+        return None;
+    }
+    health(&text)
+}
+
+/// Whether `text`, a line or a `- [ ]` row, is an alert's or watch's own row. Its words are the
+/// alarm's name and rule (`intake-stuck`, `expected: no failed run`), no evidence of a fault, so
+/// only its `#why/` level says whether it is a live red (ar-10988).
+fn alarm_row(text: &str) -> bool {
+    text.split_whitespace()
+        .find(|w| !w.starts_with('#') && w.contains(|c: char| c.is_alphanumeric()))
+        .is_some_and(|w| ["check(alert):", "check(watch):"].contains(&w))
 }
 
 /// Why `text` belongs on the board and never in `improvements.md`: what the intake gate admits by
@@ -853,14 +868,28 @@ mod tests {
         assert_eq!(health_of("a nicer empty state"), None);
     }
 
+    /// ar-10988: a watch named for the fault it looks for is no evidence of one.
     #[test]
-    fn a_critical_reason_or_a_firing_alert_is_refused_and_a_plain_fault_is_kept() {
+    fn an_alarm_rows_own_words_are_no_health_work() {
+        for text in [
+            "check(watch): intake-stuck tripped since 2026-12-20 #normal #why/fault",
+            "- [ ] #agent #from/fleet-bench check(watch): x tripped, expected: no failed run",
+            "#red check(alert): JobFailed gc firing, 3 timeouts a day #low #why/minor-fault",
+        ] {
+            assert_eq!(health_of(text), None, "{text}");
+        }
+        // NEGATIVE CONTROL: another row that names an alarm is judged by its words.
+        let fix = "fix(triage): check(watch): intake-stuck is broken";
+        assert_eq!(health_of(fix), Some("fixes broken behaviour"));
+    }
+
+    #[test]
+    fn a_critical_reason_is_refused_and_a_plain_fault_is_kept() {
         let (root, p, _) = project("reason");
         // The gate admits each of these (gate::refusal_in), so a shelved one is lost work (ar-9020).
         for text in [
-            "check(alert): NodeLoadHigh raspberrypi firing #why/fault",
-            "check(watch): disk-free tripped since 12-08 #why/fault",
-            "check(probe): ssh-razer firing since 12-10",
+            "check(alert): NodeLoadHigh raspberrypi firing #high #why/firing-alert",
+            "check(watch): disk-free tripped since 12-08 #high #why/runtime-fault",
             "fix(notes): rename the sync flag #high #why/runtime-fault",
             "fix(ci): main is red on the bats job #why/red-main",
             "fix(hub): the board is down #urgent #why/outage",
@@ -874,9 +903,13 @@ mod tests {
             "the reason on its was: line"
         );
         // NEGATIVE CONTROLS: a reason below high, or one the gate never admits on its own, stays an
-        // improvement, as does an alert or a firing outside an alert's own row, or no reason at all.
+        // improvement, as does no reason at all. A firing alert or tripped watch is no exception:
+        // its row's level says whether it is a live red (ar-10988).
         for text in [
             plain,
+            "check(alert): NodeLoadHigh raspberrypi firing #normal #why/fault",
+            "check(watch): disk-free tripped since 12-08 #low #why/minor-fault",
+            "check(probe): ssh-razer firing since 12-10",
             "fix(ui): a nicer toast when an alert fires",
             "fix(dispatch): a log line says start twice #normal #why/fault",
             "fix(ui): a typo in the footer #why/quick-fault",
@@ -889,6 +922,32 @@ mod tests {
             assert_eq!(board_work(&p, text, None).unwrap(), None, "{text}");
         }
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_merged_prs_after_deploy_check_is_board_work_and_other_deploy_lines_are_kept() {
+        for text in [
+            // as triage hands over a held step, then as a queue add with an origin, then the row filed
+            "#agent #from/ar-10700 check(deploy): read rust jobs created_at to started_at over the \
+             #high #at/2026-12-21/2200 #needs/cluster #owner/agent",
+            "#agent #from/ar-9669 #origin/agent-queue check(deploy): recheck the hub page #high",
+            "- [ ] check(deploy): read the menu page (left by o/r#42) #low #why/upkeep",
+        ] {
+            assert_eq!(
+                health_of(text),
+                Some("checks a merged change once it is live"),
+                "{text}"
+            );
+        }
+        // NEGATIVE CONTROLS: deploy work that is no merged PR's step.
+        for text in [
+            "chore(deploy): tidy the help text",
+            "feat(deploy): a nicer progress line",
+            "check(docs): read the deploy page",
+            "a nicer check(deploy): title",
+        ] {
+            assert_eq!(health_of(text), None, "{text}");
+        }
     }
 
     #[test]

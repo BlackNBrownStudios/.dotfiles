@@ -78,25 +78,10 @@ plan_open() { _pp_test plan-open "$1"; }
 PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
   def names_plan($p): ($p | split("/") | last) as $b | ((.plan // "") | split("/") | last) == $b
     or (if replay then "" else (.task // "") end | contains("/" + $b));'
-# A jq def, the one test of a board row that waits on a gate (a `notes board --json` row with an after/, at/, ask/, pr/,
-# hold/, rbw/, nightly/ or outbox/ tag), read by plan_gated_rows and fleet-sessions' gated_row_owner.
-# BOARD_GATED_RE is the tag ERE itself; fleet-sessions' Rust has the same value (src/sessions/defaults.conf), pinned to this line by a test.
+# BOARD_GATED_RE is the ERE of the tag of a board row that waits on a gate (after/, at/, ask/, pr/, hold/, rbw/, nightly/ or outbox/);
+# fleet-sessions' Rust has the same value (src/sessions/defaults.conf), pinned to this line by a test.
 # shellcheck disable=SC2034  # read by the scripts that source this file
 BOARD_GATED_RE='^(after|at|ask|pr|hold|rbw|nightly|outbox)/'
-# shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
-BOARD_GATED_JQ='def gated: any(.tags[]?; test("'"$BOARD_GATED_RE"'"));'
-
-# plan_gated_rows -> each open board row that waits on a gate (BOARD_GATED_JQ), one
-# queue-item-shaped JSON line ({slug: the row id, task: its brief}) for PLAN_ITEMS_JQ: agent-queue add --plan
-# files a phase whose wait is not met on its row, its brief naming the plan, so the row holds that phase as
-# a queued item did. Nothing when the board cannot be read. Why: a phase that waits on a row id is a row, not an item (ar-3121).
-# fleet-sessions reads the same rows in Rust (gated_rows in .local/src/fleet/src/links_rules.rs): change both together.
-# [<board json>]: a `notes board --json` feed the caller already read, instead of reading it again.
-plan_gated_rows() {
-  { if [ $# -gt 0 ]; then printf '%s\n' "$1"; else notes board --json 2>/dev/null; fi; } | jq -c "$BOARD_GATED_JQ"'.rows[]? | select(.state == "open")
-    | select(gated)
-    | {slug: .id, task: ((.details // []) | if type == "array" then join("\n") else tostring end)}' 2>/dev/null || true
-}
 
 # plan_pointer <plan file> -> "<canonical plan path> TAB <N>" when the file is a pointer stub, whose
 # opening lines say `Phase N of <path>.md` (a phase plan agent-queue wrote into ~/.claude*/plans/),
@@ -263,14 +248,8 @@ epic_plans() { _pp_store epic-plans --dirs "$PLAN_DIRS"; }
 
 # plan_rows <plan file> -> each `<code>-<N>` on the plan's lowercase `rows:` line, one a line: the
 # open rows the plan answers (a request row like ucp-134), which close once the plan's last phase
-# lands (plan_rows_due), so the row the human filed closes with the work and not by hand.
+# lands (fleet plans::rows_due), so the row the human filed closes with the work and not by hand.
 plan_rows() { _pp_store plan-rows -- "$1"; }
-
-# plan_rows_due <plan file> -> its rows (plan_rows) once nothing of the plan is left to run, the one test of
-# when a plan's rows close: agent-land once it ticks the last phase, and agent-queue when an item closes ok on a
-# plan already finished (a last phase other work landed, closed by its session or settle_landed; ar-6517).
-# rc 0 with the ids; 1 with a phase open or no rows: line; 2 superseded; 3 a deferred phase (its rows wait).
-plan_rows_due() { _pp_store plan-rows-due -- "$1"; }
 
 # plan_for_row <row id> [<item>] -> the one approved plan a hand session worked for a board row, else nothing: the
 # plan file named for the row or the item (_live/<id>.md), or one in the approved ledger whose `# ` title opens with

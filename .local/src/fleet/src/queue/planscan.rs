@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 /// `realpath -m`: the absolute path with `.` and `..` folded and the part that exists resolved.
-pub(super) fn realpath_m(p: &str) -> String {
+pub(crate) fn realpath_m(p: &str) -> String {
     let abs = if p.starts_with('/') {
         PathBuf::from(p)
     } else {

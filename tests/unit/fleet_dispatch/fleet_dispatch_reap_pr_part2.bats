@@ -239,19 +239,19 @@ load 'fleet_dispatch_reap_pr'
 - [ ] P3 last
 EOF
   agent-queue set fix-crash "land_tries=1 $OID" pr_owner=land "plan=$SANDBOX/plan.md" phases=2 >/dev/null
-  run land_brief "$(agent-queue show fix-crash --json)" claude
+  run item_brief "$(agent-queue show fix-crash --json)"
   assert_output --partial "agent-land 12 --repo o/game --item fix-crash --plan $SANDBOX/plan.md --phase 'P2 the user'\\''s fix (after 1)' in the foreground"
   # NEGATIVE CONTROL: an item holding two phases, or none, gets the bare landing.
   agent-queue set fix-crash phases='2 3' >/dev/null
-  run land_brief "$(agent-queue show fix-crash --json)" claude
+  run item_brief "$(agent-queue show fix-crash --json)"
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash in the foreground'
   refute_output --partial '--phase'
   # a held phase already ticked, and an item with no plan, get the bare landing too
   sed -i 's/^- \[ \] P2/- [x] P2/' "$SANDBOX/plan.md"
   agent-queue set fix-crash phases=2 >/dev/null
-  run land_brief "$(agent-queue show fix-crash --json)" claude
+  run item_brief "$(agent-queue show fix-crash --json)"
   refute_output --partial '--phase'
-  run land_brief "$(agent-queue show fix-crash --json | jq -c 'del(.plan)')" claude
+  run item_brief "$(agent-queue show fix-crash --json | jq -c 'del(.plan)')"
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash in the foreground'
 }
 
@@ -260,8 +260,10 @@ EOF
 @test "a land, fix-ci or continue brief reads, checks out and closes a Forgejo PR through Forgejo, never gh" {
   fj_item open success
   agent-queue set fix-crash "land_tries=1 $OID" "fix_tries=1 $OID" pr_owner=land >/dev/null
-  local it; it=$(agent-queue show fix-crash --json)
-  run land_brief "$it" claude
+  local it fix rest
+  it=$(agent-queue show fix-crash --json)
+  fix=$(jq -c '.pr_owner = "fix"' <<<"$it"); rest=$(jq -c 'del(.pr_owner, .fix_tries, .land_tries)' <<<"$it")
+  run item_brief "$it"
   assert_output --partial 'it is on Forgejo (git.example.test/o/game), not GitHub'
   assert_output --partial '| curl -s -K - https://git.example.test/api/v1/repos/o/game/pulls/12'
   assert_output --partial 'git worktree add ~/.worktrees/<repo>-<head> -b <head> <remote>/<head>'
@@ -271,30 +273,30 @@ EOF
   assert_output --partial 'On any other POST status do not PATCH, and on a PATCH status other than 201: the PR is still open, so end the item naming that status, agent-queue move fix-crash done --status failed --why "Forgejo <POST comment|PATCH close> on #12 returned <status>, PR left open", never deleting the branch'
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash'
   refute_output --partial 'gh pr '
-  run fix_ci_brief "$it" claude
+  run item_brief "$fix"
   assert_output --partial 'never a new one: it is on Forgejo (git.example.test/o/game)'
   refute_output --partial 'gh pr '
-  run pr_line "$it"
+  run item_brief "$rest"
   assert_output --partial 'check out its head branch (it is on Forgejo (git.example.test/o/game)'
   refute_output --partial 'gh pr '
   # NEGATIVE CONTROL: the same ref with no Forgejo remote is a GitHub PR, read with gh.
   git -C "$SANDBOX/repos/game" remote remove forgejo
-  run land_brief "$it" claude
+  run item_brief "$it"
   assert_output --partial 'gh pr view 12 -R o/game, its diff and checks'
   assert_output --partial 'gh pr checkout 12 -R o/game;'
   refute_output --partial 'Forgejo'
-  run fix_ci_brief "$it" claude
+  run item_brief "$fix"
   assert_output --partial 'never a new one: gh pr checkout 12 -R o/game here (when git'
-  run pr_line "$it"
+  run item_brief "$rest"
   assert_output --partial 'check out its head branch (gh pr checkout 12 -R o/game)'
 }
 
 # ar-10646: ar-10626 landed BlackNBrownStudios/.dotfiles#6428 --partial, and its requeued run's brief said Forgejo
-# .dotfiles-private#583 "merged as a partial landing" while it was open: pr_line named the first pr: ref.
+# .dotfiles-private#583 "merged as a partial landing" while it was open: its brief named the first pr: ref.
 @test "a partial's brief names the PR it merged and the open Forgejo PR still to land, through Forgejo, never gh" {
   fj_item open success
   AQ_PR_PROVEN=1 agent-queue set fix-crash partial=yes 'pr=o/game#12 o/core#5' landed_by=s1=o/core#5 >/dev/null
-  run pr_line "$(agent-queue show fix-crash --json)"
+  run item_brief "$(agent-queue show fix-crash --json)"
   assert_success
   # NEGATIVE CONTROL: before partial_landed this read "merged o/game#12 as a partial landing".
   assert_output --partial 'merged o/core#5 as a partial landing (agent-land --partial), and o/game#12 has no landing recorded yet'
@@ -303,7 +305,7 @@ EOF
   refute_output --partial 'gh pr '
   # With nothing left to land, it names the merged PR to close on.
   AQ_PR_PROVEN=1 agent-queue set fix-crash 'landed_by=s1=o/core#5 s2=o/game#12' >/dev/null
-  run pr_line "$(agent-queue show fix-crash --json)"
+  run item_brief "$(agent-queue show fix-crash --json)"
   assert_output --partial 'merged o/core#5 o/game#12 as a partial landing'
   assert_output --partial 'close it that way on o/game#12.'
 }

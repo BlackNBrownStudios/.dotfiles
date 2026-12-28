@@ -16,11 +16,13 @@ const HOST_JOBS: &str = "50"; // mechanism: the sample every host is judged on
 /// A group with no job in the week before the day ended is a retired host, not a quiet one.
 const HOST_IDLE_S: i64 = 7 * 86_400; // mechanism: a week, the window the record's week view reads
 
-/// How long the GitHub reads of one night may wait out a rate-limit back-off (`GH_APP_WAIT_UNTIL`,
-/// .local/bin/gh), one deadline for them all: one refused read makes a repo's CI partial. 45 min covers
-/// the 23-minute limit of 2026-12-22, whose doubled pauses end at 31, and leaves a reader the rest of
-/// its own CALL_TIMEOUT_S.
-const GH_WAIT_S: i64 = 2700; // mechanism: tied to CALL_TIMEOUT_S, which it must stay inside
+/// How long the GitHub reads of one night may wait out a rate limit (`GH_APP_WAIT_UNTIL`,
+/// .local/bin/gh), one deadline for them all: one refused read makes a repo's CI partial. A spent
+/// budget resets within the hour, so one hour covers a budget spent before the reads began.
+pub(super) const GH_WAIT_S: i64 = 3600; // mechanism: GitHub's budget window
+/// What the wait leaves of the runner step's STEP_TIMEOUT (agentctl-steps exports it) for the reads and
+/// the record after them: a step killed mid-wait loses the whole night, a refused read only one repo's CI.
+const READS_S: i64 = 3000; // mechanism: measured, 42 min was the longest of 24 nights (2026-12-12)
 
 pub(super) struct Repo {
     pub name: String,
@@ -38,13 +40,15 @@ struct Day<'a> {
 }
 
 impl Day<'_> {
-    /// `day`, midnight to midnight here, its GitHub reads waiting from now.
-    fn of(day: &str) -> Result<Day<'_>, String> {
+    /// `day`, midnight to midnight here, its GitHub reads waiting from now, in a step that `began` then.
+    fn of(day: &str, began: i64) -> Result<Day<'_>, String> {
+        let hour = crate::clock::now() + GH_WAIT_S;
+        let step = crate::var("STEP_TIMEOUT").parse::<i64>().ok();
         Ok(Day {
             day,
             start: local(day, 0, "00:00")?,
             end: local(day, 1, "00:00")?,
-            wait_until: crate::clock::now() + GH_WAIT_S,
+            wait_until: step.map_or(hour, |s| hour.min(began + s - READS_S)),
         })
     }
 
@@ -247,8 +251,8 @@ pub(super) fn row(
 
 /// The day's CI, and why each read that failed did on stderr, the runner's log; false when any did,
 /// so a failed nightly says so.
-pub(super) fn read_day(day: &str) -> Result<(Value, bool), String> {
-    let at = Day::of(day)?;
+pub(super) fn read_day(day: &str, began: i64) -> Result<(Value, bool), String> {
+    let at = Day::of(day, began)?;
     let gathered_at = crate::clock::local_is(crate::clock::now());
     let mut bad: Vec<String> = Vec::new();
     let mut named = |what: &str, got: Result<Value, String>| -> Option<Value> {

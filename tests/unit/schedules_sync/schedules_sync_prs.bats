@@ -298,6 +298,23 @@ label = "ubuntu-*"'
   assert_output --partial 'o/game: no PR store at '
 }
 
+@test "prs: a listed repo the store holds nothing of is unread (exit 1), never not listed (exit 3) (ar-11305)" {
+  prs_page o/game "$(gh_pr 9 open null feat-z)"
+  "$SUBJECT"
+  echo '{broken' > "$PRS/sync.json"
+  run "$SUBJECT" prs o/game --state open --stale-ok
+  assert_failure 1
+  assert_output "o/game: no PRs synced yet ($PRS/sync.json)"
+  rm "$PRS/sync.json"
+  run "$SUBJECT" prs O/Game
+  assert_failure 1
+  run "$SUBJECT" prs o/nope
+  assert_failure 3
+  rm "$XDG_STATE_HOME/ci/sync.json" # no list either: nothing says the repo is off it
+  run "$SUBJECT" prs o/nope
+  assert_failure 1
+}
+
 @test "prs: a bare repo name reads the one listed repo it names; two listed repos with it fail 3 and list both (ar-10114)" {
   prs_page o/game "$(gh_pr 9 open null feat-z)"
   "$SUBJECT"

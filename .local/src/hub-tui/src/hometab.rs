@@ -729,7 +729,7 @@ mod tests {
         assert_eq!(at80.len(), 7 * 5, "{at80:#?}");
         assert!(at80[0].starts_with("HEALTH  - reading") && at80[0].contains("FLOW  - reading"));
         assert_eq!(at80[0].find("FLOW"), Some(39 + 2), "{:?}", at80[0]);
-        assert!(at80[5].starts_with("INBOX") && at80[5].contains("BOARD"));
+        assert!(at80[5].starts_with("INBOX") && at80[5].contains("TASKS"));
         assert!(at80[20].starts_with("ALERTS") && at80[20].contains("COSTS"));
         assert!(at80[25].starts_with("TRADER") && at80[25].contains("RELEASES"));
         assert!(at80[30].starts_with("SCHEDULES") && at80[30].contains("PROJECTS"));
@@ -737,7 +737,7 @@ mod tests {
         let at160 = grid_text(&all, 160);
         assert_eq!(at160.len(), 4 * 5);
         assert!(
-            at160[0].contains("BOARD")
+            at160[0].contains("TASKS")
                 && at160[5].contains("SESSIONS")
                 && at160[5].contains("DONE")
         );

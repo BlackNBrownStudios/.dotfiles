@@ -1,5 +1,5 @@
-//! fleet-bench board (lib/board.sh): the board-cleanup report over the files cmd_board's readers
-//! gather into the read cache. `report` counts the open agent rows per board, `table` and `vs`
+//! fleet-bench board: the board-cleanup report over the files board_run.rs reads
+//! into the read cache. `report` counts the open agent rows per board, `table` and `vs`
 //! render that report, `tree` lists every open row of both owners as epic trees. Each prints what
 //! the jq it replaced printed, byte for byte.
 
@@ -11,6 +11,11 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
+
+/// A board row dispatch may pull: an agent's, in a project whose automation is on.
+pub fn agent_row(r: &Value) -> bool {
+    r.at("owner").as_str() == Some("agent") && r.at("automation") != &Value::Bool(false)
+}
 
 /// Every JSON value in `f` (jq's `--slurpfile`); a file jq could not read fails it.
 pub fn values(f: &Path) -> Result<Vec<Value>, String> {
@@ -222,11 +227,7 @@ pub fn report(r: &Reads, t: i64, oldest: usize) -> Result<Value, String> {
         .items()
         .iter()
         .enumerate()
-        .filter(|(_, x)| {
-            x.at("owner").as_str() == Some("agent")
-                && matches!(x.at("state").as_str(), Some("open" | "doing"))
-                && x.at("automation") != &Value::Bool(false)
-        })
+        .filter(|(_, x)| agent_row(x) && matches!(x.at("state").as_str(), Some("open" | "doing")))
         .collect();
     let owned = owned_set(&r.owned);
     let stale = |set: &[(usize, &Value)]| {

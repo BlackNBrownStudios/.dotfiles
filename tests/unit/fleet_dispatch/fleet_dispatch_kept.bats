@@ -155,3 +155,17 @@ probe_here() { probe_hosts || :; }
   assert_equal "$(host_sizes | jq -c .)" '{"razer-laptop":9}'
   remote_open || fail "a free worker did not open the fleet"
 }
+
+@test "a store op that asks a worker is handed the roster this shell read, for that call alone, and none when it read none" {
+  roster_seen() { with_roster printenv FLEET_HOSTS_JSON; }
+  unset FLEET_HOSTS_JSON
+  run roster_seen
+  assert_failure   # unset, never empty: an empty roster lists no worker, and their sessions would read gone
+  FLEET_HOSTS_JSON='{"name":"hp"}'
+  run roster_seen
+  assert_success
+  assert_output '{"name":"hp"}'
+  with_roster true
+  run printenv FLEET_HOSTS_JSON
+  assert_failure
+}

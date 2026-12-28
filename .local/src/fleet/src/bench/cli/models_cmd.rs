@@ -152,7 +152,7 @@ fn runners(c: &Call, by: &str, now: i64, days: &Value) -> (Option<i64>, Vec<Valu
     if !split("role") || split("class") {
         return (None, Vec::new());
     }
-    let (calls, why) = calls::made(c.flag("--calls").unwrap_or(""));
+    let (calls, why) = calls::made(Path::new(c.flag("--calls").unwrap_or("")));
     if let Some(why) = why {
         eprintln!("models: the call ledger is partial: {why}");
     }

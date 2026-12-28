@@ -1,5 +1,5 @@
 //! What a landing reads from the PR body: the checks its gates call (`gate`), each Ok or the line the gate
-//! fails on, and the `agent-land store` ops of the steps still in bash, each on the body on stdin.
+//! fails on, and the reads and writes of the steps after the merge (`run`).
 //!
 //! - `review`: the body has a `Review: /code-review <level>, <what it found and what you did>`
 //!   line (the review gate, a tier-3 item: fix-red step 5). The first `Review: ` line is the one read, and
@@ -13,10 +13,10 @@
 //! - `escapes`: each `Dup:` or `Bash:` line names an open row that names what it lists, and a
 //!   `Bash:` line names no tool whose `.local/bin` entry at the merge base with REF is a Rust front
 //!   (the shape gate; shape-grow refuses the same line).
-//! - `body-steps`: the `After deploy:` steps deploy_steps files, each as `<at: hold>\x1f<slug key>\x1f<step>`.
-//! - `body-stamp -- ITEM`: the body with its one `Item: ITEM` line (stamp_item).
-//! - `body-scratch`: deletes each ~/.cache copy of the merged body (score_body), printing what went.
-//! - `step-is-cmd`: exit 0 when the step on stdin is one shell command line, not prose (deploy_steps).
+//! - `steps`: the `After deploy:` steps deploy_steps files, each as `<at: hold>\x1f<slug key>\x1f<step>`.
+//! - `stamp`: the body with its one `Item: ` line.
+//! - `drop_scratch`: deletes each ~/.cache copy of the merged body, saying what went.
+//! - `is_cmd`: whether a step is one shell command line, not prose (deploy_steps).
 //!
 //! Why each piece is here:
 //! - Only the review gate enforced a body line before; Subtract First ("the PR body names what went, or
@@ -38,19 +38,9 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use agent_core::{priority, session, sheet_rows};
+use agent_core::{priority, sheet_rows};
 
-use super::cli::{words, NO_ANSWER};
 use super::plumb::lastline;
-use crate::call::{emit, Call};
-
-/// The ops this module answers, each with the words it takes.
-pub(super) const OPS: [(&str, usize); 4] = [
-    ("body-steps", 0),
-    ("body-stamp", 1),
-    ("body-scratch", 0),
-    ("step-is-cmd", 0),
-];
 
 const REVIEW_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// A what or a why that says nothing.
@@ -553,26 +543,6 @@ pub fn drop_scratch(body: &str, dir: &Path) -> Vec<String> {
             )
         })
         .collect()
-}
-
-pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
-    words(c, super::cli::arity(&OPS, &c.op).unwrap_or(0))?;
-    let body = c.stdin_text()?;
-    let got = match c.op.as_str() {
-        "body-steps" => Ok(steps(&body).join("\n")),
-        "body-stamp" => stamp(&body, &c.words[0]).ok_or_else(String::new),
-        "body-scratch" => Ok(drop_scratch(&body, &session::home().join(".cache")).join("\n")),
-        "step-is-cmd" => is_cmd(body.strip_suffix('\n').unwrap_or(&body))
-            .then(String::new)
-            .ok_or_else(String::new),
-        op => return Err(format!("no op {op}")),
-    };
-    // Err is the no-answer, its line (if any) the reason, as the bash it replaced printed it.
-    let (line, rc) = got.map_or_else(|why| (why, NO_ANSWER), |line| (line, 0));
-    if !line.is_empty() {
-        emit(line);
-    }
-    Ok(rc)
 }
 
 #[cfg(test)]

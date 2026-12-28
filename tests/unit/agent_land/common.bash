@@ -159,7 +159,7 @@ land_stub_tools() {
   printf '0\n' >"$NOTES_FIXTURE/behind"
   cat >"$SANDBOX/bin/git" <<'EOF'
 #!/usr/bin/env bash
-# land_hold's lock, unlock and git-dir probe (ar-9822) change nothing a landing asserts on: answered, never logged
+# the landing's worktree lock, unlock and git-dir probe (ar-9822) change nothing a landing asserts on: answered, never logged
 case "$*" in *'worktree lock '*|*'worktree unlock '*|*'rev-parse --path-format=absolute --git-dir'*) exit 0 ;; esac
 printf 'git %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
 dir=''
@@ -230,7 +230,7 @@ show) case "$2" in *:.agent-land/after-merge) cat "$NOTES_FIXTURE/after-merge" 2
   *:.agent-land/queue-statuses) cat "$NOTES_FIXTURE/queue-statuses" 2>/dev/null || exit 128 ;;
   *:.agent-land/role-targets) cat "$NOTES_FIXTURE/role-targets" 2>/dev/null || exit 128 ;; esac ;;
 # tree/: the files of the commit git archive packs (an empty tar when absent)
-archive) mkdir -p "$NOTES_FIXTURE/tree"; tar -C "$NOTES_FIXTURE/tree" -cf - . ;;
+archive) mkdir -p "$NOTES_FIXTURE/tree"; out=-; [ "$3" != -o ] || out=$4; tar -C "$NOTES_FIXTURE/tree" -cf "$out" . ;;
 # diff.status: what `git diff --name-status` prints (nothing when absent)
 # base.files: the files the base moved by (diff HEAD...<base>; diff.status when absent);
 # head.files: the head's own changes (diff <mb> HEAD; nothing when absent); own.<oid>: an open PR's head's own changes (diff <mb> <oid>)
@@ -375,9 +375,10 @@ fi
 exec "$SANDBOX/bin/agent-queue.real" "\$@"
 EOS
   chmod +x "$SANDBOX/bin/agent-queue"
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the landing calls the queue in-process, so the stub is named to it
 }
 
-# fake_sleep: agent-land's sleeps, its bash's and its Rust's (AGENT_LAND_SLEEP), are logged as `sleep N`, not slept
+# fake_sleep: agent-land's sleeps (AGENT_LAND_SLEEP) are logged as `sleep N`, not slept
 fake_sleep() {
   printf '#!/bin/sh\necho "sleep $1" >>"$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/sleep"
   chmod +x "$SANDBOX/bin/sleep"
@@ -590,7 +591,10 @@ sub_fixture() {
   export C1 C2 PRE SUP
 }
 
-follow() { git merge -q --no-edit main && . "$REPO_ROOT/.local/lib/submodule-follow.sh" && submodule_follow "$PRE"; }
+# gate_alone <landing json> <name> [word...]: one gate of the shipped agent-land over this checkout (fleet src/land/run/one.rs).
+gate_alone() { "$LAND" store gate -- "${@:2}" <<<"$1"; }
+
+follow() { git merge -q --no-edit main && gate_alone '{}' submodules "$PRE"; }
 
 # lock_busy <verb> <n>: the sandbox agent-queue answers its next <n> <verb> calls with exit 75, what
 # the real one exits when its lock wait runs out, then runs for real.

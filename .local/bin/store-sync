@@ -178,7 +178,8 @@ usage() { awk 'NR==1 && /^#!/ {next} /^#/ {sub(/^# ?/,""); print; next} {exit}' 
 
 # No git inherits the sync lock's fds (sync_lock) or the write locks' (write_lock): a detached auto gc would hold
 # every later sync and notes writer for its run, minutes on a big store (ar-10933). net closes the same ones.
-g() { git -C "$STORE" "$@" 8>&- 9>&- 20>&- 21>&- 22>&- 23>&- 24>&- 25>&- 26>&- 27>&-; }
+# NO_DETACHED_EXPIRE (store-remote.sh): that maintenance expires no reflog outside the sync lock.
+g() { git -C "$STORE" "${NO_DETACHED_EXPIRE[@]}" "$@" 8>&- 9>&- 20>&- 21>&- 22>&- 23>&- 24>&- 25>&- 26>&- 27>&-; }
 
 # Point origin and backup at the conf's URLs; a URL the conf leaves empty keeps the clone's own.
 apply_remotes() {
@@ -850,6 +851,22 @@ clear_stale_lock() {
   return 0
 }
 
+# tidy_git_dir: the housekeeping of the clone's .git that must not race a sync, run under the sync lock.
+# An interrupted fetch leaves .git/objects/pack/tmp_pack_*, which only gc removes: on 2026-09-14 a flapping
+# notes remote left 4 GB of them in 21 minutes. The age floor spares a live transfer.
+# The timer's pass expires the reflog, which g and net keep out of git's detached maintenance
+# (NO_DETACHED_EXPIRE): about 160 ms on the agent store's 78k-line reflog (2026-12-23), and plain
+# `reflog expire` runs on every git, where the maintenance task needs 2.5x (the CI test image lacks it).
+tidy_git_dir() {
+  find "$STORE/.git/objects/pack" -maxdepth 1 -name 'tmp_pack_*' -mmin +60 -delete 2>/dev/null
+  [ "$mode" = all ] || return 0
+  local err
+  err=$(git -C "$STORE" reflog expire --all 2>&1 >/dev/null \
+    8>&- 9>&- 20>&- 21>&- 22>&- 23>&- 24>&- 25>&- 26>&- 27>&-) \
+    || log "WARN: the reflog expiry failed, and the next timer pass runs it again: ${err:-git gave no reason}"
+  return 0
+}
+
 ref_of() { g rev-parse -q --verify "refs/remotes/$1/$BRANCH" 2>/dev/null; }
 
 # heal_head: an unclean shutdown can lose the newest loose objects while HEAD, already on disk, still
@@ -1167,9 +1184,7 @@ cmd_sync() {
   apply_remotes
   apply_merge_drivers
   apply_local_excludes
-  # An interrupted fetch leaves .git/objects/pack/tmp_pack_*, which only gc removes: on 2026-09-14
-  # a flapping notes remote left 4 GB of them in 21 minutes. The age floor spares a live transfer.
-  find "$STORE/.git/objects/pack" -maxdepth 1 -name 'tmp_pack_*' -mmin +60 -delete 2>/dev/null
+  tidy_git_dir
   clear_stale_lock
   heal_head
   commit_paths "$HOST_TAG store-sync $mode $(date '+%Y-%m-%d_%H:%M:%S')" "${paths[@]}" \

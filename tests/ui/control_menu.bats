@@ -74,8 +74,8 @@ gone() { ! _tm has-session 2>/dev/null; }
   assert_equal "$(cat "$FX/clicked")" left
 }
 
-@test "Enter while the bar texts still load runs the chip once they land" {
-  # A chip whose exec waits on a fifo holds the live reload open until the test releases it.
+# gated_load: a chip whose exec waits on a fifo holds the live reload open until the test writes to fd 9.
+gated_load() {
   mkfifo "$FX/gate"
   printf '#!/usr/bin/env bash\nread -r _ < "%s"\necho {}\n' "$FX/gate" > "$FX/slow.sh"
   chmod +x "$FX/slow.sh"
@@ -85,12 +85,19 @@ gone() { ! _tm has-session 2>/dev/null; }
   # fd 9 holds the fifo open read-write for the whole test (fd 3 is bats'), so the release written
   # after Enter waits in the pipe whenever the chip opens it, and opening it never blocks here.
   exec 9<>"$FX/gate"
+}
+
+@test "Enter while the bar texts still load runs the chip once they land" {
+  gated_load
   open_menu
   wait_until 'screen_has "A slow chip"'
   wait_until 'screen_has "Good hover"'
   run screen_matches "A good chip +OK 3"
   assert_failure
   tmux_keys Enter
+  # The Enter is marked, not waiting in fzf, whose read may drop the result it would wait for.
+  wait_until 'screen_has "control loading, then enter>"'
+  keep_screen loading
   printf 'go\n' >&9
   wait_until gone
   wait_until '[ -s "$FX/clicked" ]'
@@ -98,10 +105,31 @@ gone() { ! _tm has-session 2>/dev/null; }
   assert_equal "$(cat "$FX/clicked")" left
 }
 
+@test "a cursor move after an Enter during the load drops it: no click runs, the menu stays" {
+  gated_load
+  open_menu
+  wait_until 'screen_has "Good hover"'
+  tmux_keys Enter
+  wait_until 'screen_has "control loading, then enter>"'
+  tmux_keys Down
+  wait_until 'screen_has "prometheus down"'
+  printf 'go\n' >&9
+  wait_until 'screen_matches "A good chip +OK 3"'
+  # The load has run once the prompt is back to idle.
+  wait_until 'screen_has "control>"'
+  exec 9>&-
+  run gone
+  assert_failure
+  [ ! -e "$FX/clicked" ]
+  # Negative control: back on the first row, an Enter now acts at once.
+  tmux_keys Up Enter
+  wait_until gone
+  wait_until '[ -s "$FX/clicked" ]'
+}
+
 @test "a dropdown chip's Enter runs in this window and the list comes back" {
   open_menu
-  # Type once the live reload has landed, so this Enter's own search runs with no read in flight
-  # and always ends final (ar-9367). Test 11 covers an Enter during the load.
+  # Type once the live reload has landed: the tests above cover an Enter during the load.
   wait_until 'screen_matches "A good chip +OK 3"'
   tmux_type dropdown
   # The row shows before the query filters the list, so this Enter lands while the search for

@@ -33,15 +33,13 @@ EOF
   chmod +x "$T/skill-drift"
 }
 
-# land [pr_ref]: dups gate as agent-land calls it, from the PR's checkout, under its errexit and pipefail.
-# The sandbox repo stands in for the stowed public checkout (STOWED overrides it); the entry's lib/dotfiles-repos.sh sets PUB_STOWED and PRIV_STOWED, so the stand-ins are put back after it.
+# land [pr_ref]: the dups gate alone (fleet src/land/run/one.rs), from the PR's checkout (CHECKOUT), the sandbox repo standing in for
+# the stowed public checkout (STOWED).
 land() {
-  cd "$T/pub"
-  T=$T SKILL_DRIFT=$T/skill-drift PUB_STOWED=${STOWED-$T/pub} PRIV_STOWED=$T/none bash -c 'set -eo pipefail
-    . "$0/../../../lib/scratch.sh"; scratch_open agent-land || exit 1
-    pub=$PUB_STOWED priv=$PRIV_STOWED; . "$0/../agent-land"; PUB_STOWED=$pub PRIV_STOWED=$priv
-    dry=1 pr=42 pr_ref=$1 item=ar-x remote=origin base=main
-    gate_op dups' "$REPO_ROOT/.local/src/agent-land/lib" "${1:-BlackNBrownStudios/.dotfiles#42}"
+  cd "${CHECKOUT:-$T/pub}"
+  T=$T SKILL_DRIFT=$T/skill-drift "$REPO_ROOT/.local/bin/agent-land" store gate -- dups <<EOF
+{"pr":"42","pr_ref":"${1:-BlackNBrownStudios/.dotfiles#42}","item":"ar-x","base":"main","stowed":"${STOWED-$T/pub}","stowed_private":"$T/none"}
+EOF
 }
 
 # pair <file a> <line a> <file b> <line b>: the scorer reports one pair, exit 1
@@ -126,11 +124,7 @@ pair() {
   git -C "$T/pub" worktree add -q "$T/wt" -b wt-42 pr-42
   printf 'a line\n' >>"$T/wt/skills/a/SKILL.md" && git -C "$T/wt" commit -qam line
   WT=$(git -C "$T/wt" rev-parse --show-toplevel)
-  cd "$T/wt"
-  T=$T SKILL_DRIFT=$T/skill-drift PUB_STOWED=$T/pub PRIV_STOWED=$T/none run bash -c 'set -eo pipefail
-    . "$0/../../../lib/scratch.sh"; scratch_open agent-land || exit 1; pub=$PUB_STOWED priv=$PRIV_STOWED; . "$0/../agent-land"; PUB_STOWED=$pub PRIV_STOWED=$priv
-    dry=1 pr=42 pr_ref=o/.dotfiles#42 item=ar-x remote=origin base=main
-    gate_op dups' "$REPO_ROOT/.local/src/agent-land/lib"
+  CHECKOUT=$T/wt run land
   assert_success
   run cat "$T/drift.calls"
   assert_output "--dups --json --file $WT/skills/a/SKILL.md"

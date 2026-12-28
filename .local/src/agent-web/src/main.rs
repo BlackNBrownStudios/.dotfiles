@@ -92,7 +92,7 @@ use hub_core::home::{Home, Need};
 use hub_core::session_actions::{self as actions, Fail, Failure};
 use hub_core::session_table::{self, Live};
 use hub_core::table::{self, Summary, View};
-use hub_core::{boards, transcript};
+use hub_core::{boards, conversation, transcript};
 use notify::{EventKind, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
@@ -668,71 +668,68 @@ struct PageQuery {
     limit: Option<usize>,
 }
 
-async fn transcript_page(Query(q): Query<PageQuery>) -> ApiResult<Response> {
-    let at = match find_any(&q.t).await {
-        Ok(agent) => session_table::Recorded {
-            path: agent
-                .jsonl
-                .ok_or_else(|| bad(StatusCode::NOT_FOUND, "agent has no transcript yet"))?,
-            host: None,
-        },
-        // An ended session is on no pane; the registry still names its transcript and its host.
-        Err(gone) => {
-            let id = q.t.clone();
-            tokio::task::spawn_blocking(move || {
-                session_table::transcript(&session_table::registry(), &id)
-            })
+async fn transcript_page(
+    State(s): State<Shared>,
+    Query(q): Query<PageQuery>,
+) -> ApiResult<Response> {
+    let want = transcript::Want {
+        before: q.before,
+        after: q.after,
+        limit: q.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX),
+    };
+    let Ok(agent) = find_any(&q.t).await else {
+        return ended_page(&s, &q.t, want).await;
+    };
+    let path = agent
+        .jsonl
+        .ok_or_else(|| bad(StatusCode::NOT_FOUND, "agent has no transcript yet"))?;
+    let page =
+        tokio::task::spawn_blocking(move || transcript::page(&path, transcript::parse_line, want))
             .await
             .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-            .ok_or(gone)?
-        }
-    };
-    page_of(at, &q).await
+            .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(page).into_response())
 }
 
-/// One page of a recorded transcript: from this disk when the file is here, else from the host
-/// that wrote it, whose own `hub transcript` prints the same page. Its JSON is the body as it came.
-async fn page_of(at: session_table::Recorded, q: &PageQuery) -> ApiResult<Response> {
-    let limit = q.limit.unwrap_or(PAGE_DEFAULT).clamp(1, PAGE_MAX);
-    let (path, before, after) = (at.path.clone(), q.before, q.after);
-    let here = tokio::task::spawn_blocking(move || match after {
-        Some(after) => transcript::page_after(&path, after, limit),
-        None => transcript::page_before(&path, before, limit),
-    })
-    .await
-    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    match here {
-        Ok(page) => return Ok(Json(page).into_response()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+/// What this machine keeps of session `id`; the error is a log here that cannot be read.
+async fn kept_here(id: &str, want: transcript::Want) -> ApiResult<Option<Response>> {
+    let id = id.to_string();
+    let page = tokio::task::spawn_blocking(move || conversation::of(&id, want))
+        .await
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(page.map(|p| Json(p).into_response()))
+}
+
+/// A session on no pane: what its harness kept of it, here or on the machine that ran it. A 404 when
+/// none kept anything, naming each machine that could not say; a log here that cannot be read is a 500.
+async fn ended_page(s: &Shared, t: &str, want: transcript::Want) -> ApiResult<Response> {
+    let mut here = kept_here(t, want).await;
+    if let Ok(Some(page)) = here {
+        return Ok(page);
     }
-    let path = at.path.to_string_lossy();
-    let purged = |on: &str| {
-        let why = format!("the transcript was purged: {path} is gone{on}");
-        bad(StatusCode::NOT_FOUND, why)
-    };
-    let Some(host) = at.host.as_deref() else {
-        return Err(purged(""));
-    };
-    let limit = limit.to_string();
-    let from = after
-        .map(|n| ("--after", n.to_string()))
-        .or(before.map(|n| ("--before", n.to_string())));
-    let mut argv = vec!["hub", "transcript", &*path];
-    if let Some((side, n)) = &from {
-        argv.extend([*side, n.as_str()]);
-    }
-    argv.extend(["--limit", &limit]);
-    match remote::run(Some(host), &argv, &[]).await {
-        Ok(page) => Ok(([(header::CONTENT_TYPE, "application/json")], page).into_response()),
-        Err(remote::Failed::Exit(transcript::GONE_EXIT, _)) => Err(purged(&format!(" on {host}"))),
-        // A hub without the verb prints its whole usage, so only the first line is shown.
-        Err(remote::Failed::Exit(c, why)) => {
-            let why = why.lines().next().unwrap_or_default().to_string();
-            Err(pane_err(Some(host), remote::Failed::Exit(c, why)))
+    // Named by its item, it is under another id. The table is read only now: a session kept here
+    // under its own id does not wait for it.
+    let named = s.session_table.session_id(s, t).await;
+    let id = named
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .ok_or_else(|| bad(StatusCode::NOT_FOUND, format!("{t} records no session")))?;
+    if id != t {
+        here = kept_here(&id, want).await;
+        if let Ok(Some(page)) = here {
+            return Ok(page);
         }
-        Err(e) => Err(pane_err(Some(host), e)),
     }
+    let (page, unread) = remote::ended_page(&id, want).await;
+    if let Some(body) = page {
+        return Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response());
+    }
+    here?;
+    let mut why = format!("no machine keeps a conversation of {id}");
+    if !unread.is_empty() {
+        why += &format!("; not read: {}", unread.join("; "));
+    }
+    Err(bad(StatusCode::NOT_FOUND, why))
 }
 
 #[derive(Deserialize)]

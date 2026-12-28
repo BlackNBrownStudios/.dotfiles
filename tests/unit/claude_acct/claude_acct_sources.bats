@@ -270,14 +270,10 @@ load 'common'
   rm -f "$XDG_CACHE_HOME"/claude-acct/*.json
   run --separate-stderr "$ACCT" check underuse codex
   assert_success
-  # a name that is no paced source is nothing read; a missing number stops the check
+  # a name that is no paced source is nothing read
   run --separate-stderr "$ACCT" check underuse lazer
   assert_failure 1
   assert_output 'not a paced source: lazer'
-  grep -v '^UNDERUSE_HOURS=' "$REPO_ROOT/.config/claude-acct/pace.conf" > "$SANDBOX/pace.conf"
-  CLAUDE_ACCT_PACE_CONF="$SANDBOX/pace.conf" run --separate-stderr "$ACCT" check underuse codex
-  assert_failure 2
-  [[ "$stderr" == *'pace.UNDERUSE_HOURS is not set to a whole number'* ]] || fail "$stderr"
 }
 
 @test "check pace: a source source.ALERT leaves out never trips it, and dispatch still keeps to its room" {

@@ -134,6 +134,7 @@ fn style(n: &Node, p: Palette) -> Style {
 
 fn link_style(l: &Link, p: Palette) -> Style {
     match l.state {
+        LinkState::Held if l.calm => Style::default(),
         LinkState::Held => p.bad(),
         LinkState::Paused => p.warn(),
         _ if l.hot => p.warn(),
@@ -304,9 +305,14 @@ fn node_detail(
     out: &mut Vec<Line<'static>>,
 ) {
     if let Some(s) = &n.stop {
+        let (word, st) = if n.calm {
+            ("HELD", Style::default())
+        } else {
+            ("STOPPED", p.bad())
+        };
         out.push(Line::styled(
-            format!("STOPPED {}: {}", n.label.full(), s.full()),
-            p.bad(),
+            format!("{word} {}: {}", n.label.full(), s.full()),
+            st,
         ));
     }
     question(n.question.as_ref(), p, out);
@@ -516,7 +522,11 @@ fn narrow(
     for (i, e) in r.walk().iter().enumerate() {
         match e {
             Pick::Node(n) => {
-                let stopped = if n.stopped { "  STOPPED" } else { "" };
+                let stopped = match (n.stopped, n.calm) {
+                    (true, _) => "  STOPPED",
+                    (_, true) => "  HELD",
+                    _ => "",
+                };
                 out.push(Line::styled(
                     format!(
                         "{:<LABEL_COLS$} {:>5}  {}{stopped}",
@@ -620,6 +630,7 @@ mod tests {
             subs: vec![],
             hot: false,
             stopped: false,
+            calm: false,
             to: Some(Target {
                 tab: "flow",
                 state: "",
@@ -678,6 +689,7 @@ mod tests {
             resource: key.into(),
             switch: Toggle::Hold,
             stop: None,
+            calm: false,
             held: None,
             hot: false,
             question: None,

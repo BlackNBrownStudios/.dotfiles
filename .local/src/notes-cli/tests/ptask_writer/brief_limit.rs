@@ -1,16 +1,11 @@
-//! A brief over what the dispatch judge reads (`DISPATCH_DETAIL_CHARS`, 800 in the fixture conf) is
+//! A brief over what the dispatch judge reads (`DISPATCH_DETAIL_CHARS`) is
 //! written with a warning that names the limit; one that fits is written with none (ar-11440).
 
 use super::caller::as_writer;
 use super::{err, ok, Home};
-use std::fs;
 use std::process::Output;
 
 const KEY: &str = "DISPATCH_DETAIL_CHARS";
-const CONF: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../../tests/fixtures/fleet-dispatch.conf"
-);
 
 /// A brief of exactly `n` characters, more bytes than that: the judge's cut counts characters.
 fn brief(n: usize) -> String {
@@ -20,16 +15,15 @@ fn brief(n: usize) -> String {
     b
 }
 
-/// `notes ptask demo <args>` as the writer `env` describes, under the dispatch conf at `conf`.
-fn ptask(h: &Home, conf: &str, env: &[(&str, &str)], args: &[&str]) -> Output {
+/// `notes ptask demo <args>` as the writer `env` describes.
+fn ptask(h: &Home, env: &[(&str, &str)], args: &[&str]) -> Output {
     let mut c = h.bare_cmd(&[&["ptask", "demo"], args].concat());
     as_writer(&mut c, env);
-    c.env_remove(KEY).env("DISPATCH_CONF", conf);
     c.output().unwrap()
 }
 
 fn agent(h: &Home, args: &[&str]) -> Output {
-    ptask(h, CONF, &[], &[&["--owner", "agent"], args].concat())
+    ptask(h, &[], &[&["--owner", "agent"], args].concat())
 }
 
 fn warned(o: &Output, len: usize) {
@@ -137,7 +131,7 @@ fn a_row_bound_for_the_outbox_is_warned_about_as_it_is_written() {
     let add = |title: &str, n: usize| {
         let b = brief(n);
         let args = ["--owner", "agent", "add", title, "--detail", &b];
-        ptask(&h, CONF, &[("AGENT_QUEUE_ITEM", "ar-9")], &args)
+        ptask(&h, &[("AGENT_QUEUE_ITEM", "ar-9")], &args)
     };
     let o = add("fix(ui): the menu is slow #size/s", 801);
     assert_eq!(o.status.code(), Some(4), "{}", err(&o));
@@ -212,7 +206,6 @@ fn a_row_the_judge_never_reads_is_not_warned_about() {
     let long = brief(900);
     let o = ptask(
         &h,
-        CONF,
         &[],
         &[
             "add",
@@ -232,55 +225,6 @@ fn a_row_the_judge_never_reads_is_not_warned_about() {
         "item: ar-9",
     ];
     let o = agent(&h, &story);
-    ok(&o);
-    quiet(&o);
-}
-
-#[test]
-fn the_limit_is_the_live_setting_over_the_conf_and_an_unreadable_one_is_said() {
-    let h = Home::new("limit-source");
-    let add = |conf: &str, title: &str| {
-        ptask(
-            &h,
-            conf,
-            &[],
-            &["--owner", "agent", "add", title, "--detail", &brief(801)],
-        )
-    };
-    // No conf (a phone, a worker): no limit to read.
-    let o = add(
-        h.0.join("none.conf").to_str().unwrap(),
-        "fix(ui): the menu is slow #size/s",
-    );
-    ok(&o);
-    quiet(&o);
-    // A conf that lost the key: the row is written, and the missed check is named.
-    let bare = h.0.join("bare.conf");
-    fs::write(&bare, "DISPATCH_JUDGE_MAX=40\n").unwrap();
-    let o = add(
-        bare.to_str().unwrap(),
-        "fix(db): vacuum locks the table #size/s",
-    );
-    ok(&o);
-    assert!(
-        err(&o).contains("the brief's length was not checked"),
-        "{}",
-        err(&o)
-    );
-    assert!(
-        err(&o).contains(&format!("does not set {KEY}")),
-        "{}",
-        err(&o)
-    );
-    // A live setting beats the conf's 800.
-    let store = h.0.join(".agent/settings");
-    fs::create_dir_all(&store).unwrap();
-    fs::write(
-        store.join("overrides"),
-        "dispatch.DETAIL_CHARS|900|1||hand\n",
-    )
-    .unwrap();
-    let o = add(CONF, "fix(net): the proxy drops idle sockets #size/s");
     ok(&o);
     quiet(&o);
 }

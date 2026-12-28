@@ -8,9 +8,9 @@ pub(super) mod prs;
 mod tests;
 
 use super::due::{self, When};
+use super::lessons::{self, Lesson};
 use crate::json::{self, Value};
 use agent_core::forge::remote::{store_host_read, store_key, Hosts};
-use agent_core::store::env_dir;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -105,7 +105,10 @@ impl Inputs {
             due: asked.due,
             seen: asked.seen,
             landed: asked.landed,
-            sigs: metrics::lesson_sigs(&env_dir("SO_LESSONS_DIR", "lessons")),
+            sigs: lessons::sigs(&lessons::dir())
+                .iter()
+                .map(Lesson::dated)
+                .collect(),
             repos: Repos::load(asked.map)?,
             metrics: BTreeMap::new(),
             time_use: BTreeMap::new(),

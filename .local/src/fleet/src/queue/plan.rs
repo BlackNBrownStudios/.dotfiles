@@ -7,6 +7,7 @@
 //! holds it to a time, `(urgent)` asks for its item to file at urgent (additem::may_mark_urgent). A phase's key is its words without those markers and the PR ticks a landing
 //! appends, so it is found again when lines move or are reworded around it (ar-3190, ar-7789).
 
+use super::planafter::unread_after;
 use super::planscan::same_plan;
 use crate::ere::word_char;
 use crate::json::{self, Value};
@@ -111,7 +112,7 @@ fn with_at(b: &[u8], i: usize) -> Option<(usize, u64)> {
 }
 
 /// `\(after [Pp]?[0-9][^)]*\)` at `i`: its end.
-fn after_at(b: &[u8], i: usize) -> Option<usize> {
+pub(super) fn after_at(b: &[u8], i: usize) -> Option<usize> {
     if !lit(b, i, "(after ") {
         return None;
     }
@@ -346,7 +347,7 @@ fn has_word(s: &str, words: &[&str]) -> bool {
 }
 
 /// `sub("; *needs .*$"; "")`: the text before the first `; needs <result>`.
-fn before_needs(s: &str) -> &str {
+pub(super) fn before_needs(s: &str) -> &str {
     let b = s.as_bytes();
     let cut = (0..b.len()).find(|&i| {
         b[i] == b';' && {
@@ -358,7 +359,7 @@ fn before_needs(s: &str) -> &str {
 }
 
 /// `sub(" *;.*$"; "")`: the phase list of a marker, before its first `;` and the spaces before it.
-fn before_semicolon(s: &str) -> &str {
+pub(super) fn before_semicolon(s: &str) -> &str {
     match s.find(';') {
         Some(k) => s[..k].trim_end_matches(' '),
         None => s,
@@ -381,6 +382,9 @@ fn after_marker(p: &Phase) -> Result<Vec<u64>, String> {
         }
     }
     let n = n_text(&p.n);
+    if let Some(body) = unread_after(&p.name) {
+        return Err(format!("phase {n}: (after {body}) names no phase number, so it would hold nothing; for a phase of this plan write (after N; needs <result>); for a PR or a row outside it, take the marker off and queue the phase with its wait: agent-queue add --plan <plan> --phase P{n} --after <its row id or item slug>, or --tags pr:<owner>/<repo>#<N>"));
+    }
     let m = match found.as_slice() {
         [] => return Ok(Vec::new()),
         [m] => *m,
@@ -1098,6 +1102,22 @@ mod tests {
             err("P2 b (after 1; needs x) (after 1; needs y)"),
             "phase 2: more than one (after ...) marker; list the phases in one: (after 1, 2; needs <result>)"
         );
+    }
+
+    #[test]
+    fn a_marker_that_names_no_phase_number_is_refused_and_prose_is_not() {
+        let one = |name: &str| deps(&[("open", name)]);
+        // The line that started while #6784 was still open (ar-11241).
+        assert_eq!(
+            one("P1 build-run (after #6784; needs its `build_run`)").unwrap_err(),
+            "phase 1: (after #6784; needs its `build_run`) names no phase number, so it would hold nothing; for a phase of this plan write (after N; needs <result>); for a PR or a row outside it, take the marker off and queue the phase with its wait: agent-queue add --plan <plan> --phase P1 --after <its row id or item slug>, or --tags pr:<owner>/<repo>#<N>"
+        );
+        assert_eq!(
+            one("P1 a (after the session line)"),
+            Ok(vec![g("base", &[1])])
+        );
+        // A landed line's words hold nothing back.
+        assert!(deps(&[("done", "P1 a (after #5)"), ("open", "P2 b")]).is_ok());
     }
 
     #[test]

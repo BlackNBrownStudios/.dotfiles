@@ -55,8 +55,8 @@ esac
 [[ "$1" =~ ^[0-9]+$ ]] || { echo "gh-run-wait: run id must be a number, got '$1'" >&2; exit 2; }
 id="$1" label="${2:-run $1}"
 
-# shellcheck source=../lib/session-outcomes.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/session-outcomes.sh" || exit 2
+# shellcheck source=../lib/forge-pr.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/forge-pr.sh" || exit 2
 # A HOST/OWNER/REPO on a listed Forgejo host is read there; any other GH_REPO (owner/repo, github.com/...) is gh's.
 FJ_REPO='' rc=0
 if [[ "${GH_REPO:-}" == */*/* ]]; then

@@ -53,6 +53,11 @@ path = "src/bin/fleet-bench.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "judge-eval"
+path = "src/bin/judge-eval.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-sessions"
 path = "src/bin/fleet-sessions.rs"
 required-features = ["front"]

@@ -152,8 +152,12 @@ fn covers(c: &Ctx, name: &str, for_names: &[&str], files: &str) -> Result<(), St
 /// release starts it again, so no grant ask is named: sessions asked the human for a grant per PR under
 /// ar-8003-landings (hSxXoj, 12-09) and finished work waited on those asks for a week.
 fn way_out(c: &Ctx, res: &str) -> String {
-    let item = [c.item.as_str(), "<item>"][usize::from(c.item.is_empty())];
-    let res = [res, "<resource>"][usize::from(res.is_empty())];
+    let item = if c.item.is_empty() {
+        "<item>"
+    } else {
+        c.item.as_str()
+    };
+    let res = if res.is_empty() { "<resource>" } else { res };
     format!("put {item} behind it (agent-queue requeue {item} --hold {res}) and end the session: the hold's release starts it again, so post no grant ask")
 }
 
@@ -218,7 +222,7 @@ fn requeue(c: &Ctx, res: &str, line: &str, why: &str) -> Gate {
 /// stands for the item, that is the outage the hold names and a re-run cannot pass: the item's own session parks it
 /// (exit 6), a hand session or a dry run is refused with the requeue command. No hold returns, and the caller refuses
 /// as before. Why: on 2026-12-13 sessions died here on the private forge's 403 under the forgejo hold with "re-run",
-/// held green PRs for hours and tripped fleet-bottleneck each day (ar-9614).
+/// held green PRs for hours each day (ar-9614).
 pub fn pair_held(c: &Ctx, what: &str, why: &str) -> Gate {
     let ours = |r: &str| r.ends_with("/.dotfiles") || r.ends_with("/.dotfiles-private");
     let res = pair();

@@ -11,6 +11,7 @@ use super::suggest::word;
 use super::walkload::row_kinds;
 use super::{covered, feed, sys, verbs, walk};
 use crate::call::say;
+use crate::dispatch_conf::Conf;
 use crate::json::{self, Value};
 use std::collections::HashSet;
 
@@ -22,7 +23,9 @@ pub(super) const OPS: &Ops = &[("take-approved", &[], 0, |c| {
 
 /// The projects at dev or past it that are not off, as their agent rows would need.
 fn eligible(rules: &Rules) -> HashSet<String> {
-    let profiles = sys::conf(&["DISPATCH_PROFILES"]);
+    let profiles = Conf::load()
+        .and_then(|c| c.need("DISPATCH_PROFILES"))
+        .map_err(|why| say(sys::TOOL, &why));
     let (Ok(profiles), Some(stages)) = (profiles, covered::ladder("")) else {
         return HashSet::new();
     };
@@ -31,8 +34,7 @@ fn eligible(rules: &Rules) -> HashSet<String> {
         covered::stage(sheet, &ladder).is_some_and(|s| covered::dispatchable(s, &ladder))
     };
     profiles
-        .iter()
-        .flat_map(|p| p.split_whitespace())
+        .split_whitespace()
         .flat_map(covered::projects)
         .filter(|(p, sheet)| rules.off(p).is_none() && dispatches(sheet))
         .map(|(p, _)| p)

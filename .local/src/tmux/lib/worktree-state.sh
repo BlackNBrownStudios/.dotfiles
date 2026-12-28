@@ -217,7 +217,8 @@ wt_occupied_reason() {
   # every push, and a `gc` that happened to run in that window would delete the tree out from
   # under it mid-turn. Being unattached says nothing about whether anything is running there.
   # This is why wind-down -- and now `done` -- reap only AFTER the kill: by then there is no
-  # session, and the check passes honestly rather than being waived.
+  # session, and the check passes honestly rather than being waived. gc does the same for a
+  # session that is only an idle prompt: it closes it first (wt_idle_prompt), then asks here.
   if wt_session_exists "$(panel_session_name "$1")"; then
     printf 'its tmux session is live\n'
     return 1
@@ -256,47 +257,144 @@ wt_occupied_reason() {
   return 0
 }
 
+# wt_idle_prompt <path> -- print `<server> <pid>...` when <path>'s own tmux session is only left-over
+# shell prompts, which gc closes; rc 1 for anything else. `wt new --detach` opens a session at a
+# prompt, the agent that asked for the tree works from its own window, and nothing ended the prompt:
+# 17 of them held landed trees for up to 29 days (2026-12-23). Every pane must be dead or a shell
+# with no child, with no client on the session, and nothing typed, printed or attached for
+# WT_IDLE_DAYS. A running queue item, or a park, keeps it: claude-acct names the ledger
+# `<session>` or `<session>:<pane id>`, and its `pane=` line tells a live park from one of an older session.
+# The colon in `=<name>:` matters: without it tmux matches a window of that name first.
+WT_IDLE_DAYS="${WT_IDLE_DAYS:-1}" # mechanism: one gc cycle, so a prompt used since the last nightly pass is kept
+wt_idle_prompt() {
+  local name srv rows since pane dead pid attached seen last cmd pids=''
+  name=$(panel_session_name "$1")
+  srv=$(wt_session_server "$name") || return 1
+  wt_queue_claim "$1" >/dev/null && return 1
+  rows=$(tmux -L "$srv" list-panes -s -t "=$name:" -F \
+    '#{pane_id}|#{pane_dead}|#{pane_pid}|#{session_attached}|#{window_activity}|#{session_last_attached}|#{pane_current_command}' 2>/dev/null) && [ -n "$rows" ] || return 1
+  since=$(($(date +%s) - WT_IDLE_DAYS * 86400))
+  while IFS='|' read -r pane dead pid attached seen last cmd; do
+    [ "$attached" = 0 ] && [ -n "$seen" ] || return 1
+    [ "$seen" -le "$since" ] && [ "${last:-0}" -le "$since" ] || return 1
+    ! grep -qsx -- "pane=$pane" "$WT_PARKED_DIR/$name" "$WT_PARKED_DIR/$name:$pane" || return 1
+    [ "$dead" != 1 ] || continue
+    case "$cmd" in zsh | bash | fish | sh) ;; *) return 1 ;; esac
+    [ -n "$pid" ] && ! pgrep -P "$pid" >/dev/null || return 1
+    pids+=" $pid"
+  done <<<"$rows"
+  printf '%s%s\n' "$srv" "$pids"
+}
+
+# wt_close_idle <path> <server> [pid]... -- close the session wt_idle_prompt named and wait for its
+# shells to go, so the tree is judged with nobody in it. tmux-close refuses a world session.
+wt_close_idle() {
+  local path="$1" srv="$2"
+  shift 2
+  "${SELF%/*}/close.sh" -L "$srv" session "$(panel_session_name "$path")" || return 1
+  [ $# -eq 0 ] || wt_await_exit "$@"
+}
+
 # This machine's fleet name, worked out exactly as agent-queue's this_host writes an item's `host:`
 # (FLEET_HOST as is, else uname -n up to the first dot), so the two never disagree. Set here, not
 # in worktree.sh, because dirty-mains sources this part on its own.
 : "${WT_HOST:=${FLEET_HOST:-$(uname -n | cut -d. -f1)}}"
 
-# wt_queue_claim <path> -- print why the queue owns <path>: the first running
-# item whose `session:` (`<server>:<name>`, or a bare name) is <path>'s session and whose `host:`
-# is this machine (WT_HOST) or empty; rc 1 when none. Every host cuts the same slot names, so an
+# wt_queue_items -- `<slug><TAB><session name><TAB><PR refs>` for each running queue item of this host:
+# its `host:` is this machine (WT_HOST) or empty. Every host cuts the same slot names, so an
 # item on a fleet worker names a session on THAT machine: matched by name alone, hp-victus and
 # razer-laptop items held 54 dotfiles slots here, none of them recycled (ar-9173).
-# An item with no host stays a claim everywhere. Frontmatter only: the body is the task text,
-# which may quote any session line. A queue it cannot read claims the tree too: a reaper that
-# fails open is the bug this check exists for. A review item claims nothing: its PR head is pushed,
-# its lander works in `gh pr checkout`, and restore brings back running items only;
-# review items held 13 of hp-victus's 66 dotfiles trees with no session (2026-12-15).
-wt_queue_claim() {
-  local name f out rc
+# An item with no host stays a claim everywhere. The refs are its `pr:` and `open_pr:`. Frontmatter
+# only: the body is the task text, which may quote any of these lines. rc is awk's.
+wt_queue_items() {
+  local f
   local -a files=()
-  name=$(panel_session_name "$1")
   for f in "$WT_QUEUE_DIR"/running/*.md; do
     [ -f "$f" ] && files+=("$f")
   done
-  [ "${#files[@]}" -gt 0 ] || return 1
-  out=$(awk -v n="$name" -v me="$WT_HOST" '
-    FNR == 1 { slug = ""; s = ""; h = ""; k = split(FILENAME, p, "/"); st = p[k - 1] }
-    /^---$/ { if (s == n && (h == "" || h == me)) { found = 1; exit } nextfile }
+  [ "${#files[@]}" -gt 0 ] || return 0
+  awk -v me="$WT_HOST" '
+    FNR == 1 { slug = s = h = refs = "" }
+    /^---$/ { if (h == "" || h == me) printf "%s\t%s\t%s\n", slug, s, refs; nextfile }
     /^slug: / { slug = substr($0, 7) }
     /^host:/ { h = substr($0, 6); sub(/^[ \t]+/, "", h); sub(/[ \t\r]+$/, "", h) }
     /^session: / { s = substr($0, 10); sub(/^[^:]*:/, "", s); sub(/[ \t\r]+$/, "", s) }
-    END { if (found) printf "queue item %s (%s) names its session\n", slug, st; exit !found }
-  ' "${files[@]}" 2>&1)
-  rc=$?
-  [ "$rc" -ne 1 ] || return 1
-  [ "$rc" -eq 0 ] || out="the agent queue could not be read (awk rc $rc)"
-  printf '%s\n' "$out"
+    /^(open_)?pr: / { r = $0; sub(/^[^:]*:/, "", r); sub(/[ \t\r]+$/, "", r); refs = refs r }
+  ' "${files[@]}" 2>/dev/null
+}
+
+# wt_queue_claim <path> -- print why the queue owns <path>; rc 1 when it does not. A running item
+# of this host (wt_queue_items) owns the tree its `session:` (`<server>:<name>`, or a bare name)
+# names, and the tree its open PR is checked out in (wt_pr_claim). A queue it cannot read claims the
+# tree too: a reaper that fails open is the bug this check exists for. A review item claims nothing:
+# its PR head is pushed, its lander works in `gh pr checkout`, and restore brings back running items
+# only; review items held 13 of hp-victus's 66 dotfiles trees with no session (2026-12-15).
+wt_queue_claim() {
+  local items slug
+  items=$(wt_queue_items) || {
+    printf 'the agent queue could not be read (awk rc %s)\n' "$?"
+    return 0
+  }
+  [ -n "$items" ] || return 1
+  if slug=$(awk -F'\t' -v n="$(panel_session_name "$1")" '$2 == n { print $1; found = 1; exit } END { exit !found }' <<<"$items"); then
+    printf 'queue item %s (running) names its session\n' "$slug"
+    return 0
+  fi
+  wt_pr_claim "$1" "$items"
+}
+
+# wt_pr_claim <path> <items> -- print which of <items> (wt_queue_items) has its open PR checked out in
+# <path>; rc 1 when none. The PR's branch is <path>'s own, or the one it pushes to (its upstream, never
+# the default branch, which every fresh cut tracks), or its head is HEAD: agent-land pushes
+# `HEAD:refs/heads/<head_ref>`, so a slot branch or a detached tree may hold a PR of another name. An
+# item owns a PR as agent-land reads it: its `pr:` or `open_pr:` names it, or the PR's body has its
+# `Item:` line. A ref may leave out the forge host the store's key carries.
+# Why: a session homed in another repo works in this tree only between its commands, so nothing sits
+# in it, and gc reaped platform-ar-11288 as landed while platform#1945 was open (ar-11305). Read from
+# the PR store, a repo's last rows when its forge fails to sync (--stale-ok); a store or a forge
+# client that cannot answer claims the tree, as an unreadable queue does. A PR opened since the last
+# sync (10 minutes) is not seen yet.
+wt_pr_claim() {
+  local head branch up main key rows prs rc=0
+  [ -e "$1/.git" ] && head=$(git -C "$1" rev-parse --verify --quiet HEAD) || return 1
+  branch=$(git -C "$1" symbolic-ref --short -q HEAD) || branch=''
+  up=$(git -C "$1" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null) || up=''
+  up=${up#*/}
+  if [ -n "$up" ] && main=$(wt_main_repo "$1") && [ "$up" = "$(wt_default_branch "$main")" ]; then up=''; fi
+  key=$(so_checkout_store_key "$1" 2>/dev/null) || rc=$?
+  [ "$rc" -ne 1 ] || return 1 # no forge repo, so no PR
+  if [ "$rc" -eq 0 ]; then
+    rows=$(pr_store "$key" --state open --stale-ok 2>/dev/null) || rc=$?
+    [ "$rc" -ne 3 ] || return 1 # a repo the store does not list
+  fi
+  if [ "$rc" -ne 0 ] || ! prs=$(jq -r --arg b "$branch" --arg u "$up" --arg h "$head" '.[]
+      | select(.state == "OPEN" and (.head_sha == $h or (.branch | . != null and . != "" and (. == $b or . == $u))))
+      | "\(.number)\t\(.items // [] | join(" "))"' <<<"$rows" 2>/dev/null); then
+    printf 'the PR store could not say whether it holds an open PR\n'
+    return 0
+  fi
+  [ -n "$prs" ] || return 1
+  awk -F'\t' -v key="$key" '
+    BEGIN { key = "/" tolower(key) }
+    NR == FNR { open[$1]; k = split($2, w, " "); for (i = 1; i <= k; i++) named[w[i]] = $1; next }
+    {
+      n = ($1 in named) ? named[$1] : ""
+      k = split($3, w, " ")
+      for (i = 1; i <= k && n == ""; i++) {
+        if (split(w[i], r, "#") != 2 || !(r[2] in open)) continue
+        repo = "/" tolower(r[1])
+        if (substr(key, length(key) - length(repo) + 1) == repo) n = r[2]
+      }
+      if (n != "") { printf "queue item %s (running) has its open PR #%s here\n", $1, n; found = 1; exit }
+    }
+    END { exit !found }
+  ' <(printf '%s\n' "$prs") <(printf '%s\n' "$2")
 }
 
 # wt_foreign_lock <path> -- print the reason of a git lock on linked worktree <path> that is not
 # wt's own hold; rc 1 when it has no lock or only wt's. wt's is told by the prefix of
 # WT_HOLD_REASON, so rewording the rest of it, or a slot an older wt locked, still reads as wt's.
-# agent-land's lock (land_hold) names its run, `agent-land pid <N>: ...`: one whose pid is gone was left by a
+# agent-land's lock (hold in fleet's land/run/place.rs) names its run, `agent-land pid <N>: ...`: one whose pid is gone was left by a
 # run killed past its trap, so it reads as no lock and reap takes it off, never a tree held for good (ar-9822).
 wt_foreign_lock() {
   local gd reason

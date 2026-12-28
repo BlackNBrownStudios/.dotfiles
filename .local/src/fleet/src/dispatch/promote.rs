@@ -16,6 +16,7 @@ use super::{adopt, feed, key_text, startrows, stranded, sys, take_epic, verbs, w
 use crate::ask::sys::{run, Opt};
 use crate::call::{emit, say, Call};
 use crate::clock;
+use crate::dispatch_conf::Conf;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::planlinks::BOARD_GATED_RE;
@@ -73,6 +74,19 @@ fn promote_row(c: &Call) -> Result<i32, String> {
         emit(format!("{}\x1f{epic}\n{}\n", t.item, t.said));
         0
     }))
+}
+
+/// One pick of a fill: the candidate as a pass names it, its own words the task. The words said on
+/// a queued row, None for a refused one (why said on stderr).
+pub(super) fn pick(row: &Value, tags: &str, pass_gates: &str, rules: &Rules) -> Option<String> {
+    let row = Row::of(row);
+    let ask = Ask {
+        tags: tags.to_string(),
+        task: row_task(&row.text),
+        pass_gates: pass_gates.to_string(),
+        ..Ask::default()
+    };
+    promote(&row, &ask, rules).map(|t| t.said)
 }
 
 /// The row promote is asked for, as a pass's candidate names it; `text` is empty on a hand promote.
@@ -187,7 +201,9 @@ impl Rules {
         });
         Ok(Rules {
             off: crate::switches::off_list().map_err(|why| bad(&why))?,
-            cleanup: sys::conf(&["DISPATCH_CLEANUP_PROJECTS"])?.concat(),
+            cleanup: Conf::load()
+                .and_then(|c| c.need("DISPATCH_CLEANUP_PROJECTS"))
+                .map_err(|why| bad(&why))?,
             // an empty pattern matches every row, so a registry without one stops the promote
             cleanup_not: cleanup_not
                 .ok_or_else(|| bad(&format!("tier3 cleanup_not is not set in {classes}")))?,
@@ -528,9 +544,23 @@ struct Refused<'a> {
     out: &'a str,
     /// The closed status of the item a restart follows.
     closed: Option<&'a str>,
+    /// The row carries an #after/ gate (pull-after's, or one `start --now` passed), so it can still wait on it.
+    after: bool,
 }
 
 impl Refused<'_> {
+    /// The row back un-started; one pulled on its #after/ goes back to `## Waiting`, since held-tasks reads
+    /// one left on Tasks with that gate as a fault.
+    fn unstart(&self) {
+        let id = self.item.id.as_str();
+        let back: &[&str] = if self.after {
+            &["wait", "--unstart", id]
+        } else {
+            &["unstart", id]
+        };
+        let _ = self.r.ptask(back);
+    }
+
     /// The row stays started, goes back un-started, or goes back with a failed verdict, each said.
     fn settle(&self) {
         let (r, id, out) = (self.r, self.item.id.as_str(), self.out);
@@ -556,7 +586,7 @@ impl Refused<'_> {
             say(sys::TOOL, &format!("could not queue {project} row, left started: {id} (its item {id} closed {closed}, and no fresh one was filed: {out})"));
             return;
         }
-        let _ = r.ptask(&["unstart", id]);
+        self.unstart();
         say(
             sys::TOOL,
             &format!("could not queue {project} row, un-started: {id} ({out})"),
@@ -568,7 +598,7 @@ impl Refused<'_> {
     /// plan row (whose phases all landed, or whose plan is gone, so no item can close it), go back with a failed verdict
     /// marked `hold`, since a retry cannot change it, so neither is queued again every pass.
     fn finished(&self, why: &str) {
-        let (r, id) = (self.r, self.item.id.as_str());
+        let r = self.r;
         if r.lane == "agent" && self.item.plan.is_none() {
             say(
                 sys::TOOL,
@@ -579,7 +609,7 @@ impl Refused<'_> {
             );
             return;
         }
-        let _ = r.ptask(&["unstart", id]);
+        self.unstart();
         let s = |t: &str| Value::Str(t.into());
         let verdict = Value::obj(vec![
             ("project", s(&r.project)),
@@ -885,6 +915,7 @@ fn promote(r: &Row, ask: &Ask, rules: &Rules) -> Option<Took> {
         rc,
         out: &out,
         closed: closed.as_deref(),
+        after: cleared.gates.iter().any(|g| g.starts_with("after/")),
     };
     refused.settle();
     None

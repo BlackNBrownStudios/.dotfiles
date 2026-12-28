@@ -947,11 +947,6 @@ seed_live() {
   run "$REPO_ROOT/.local/bin/fleet-sessions" --write
   assert_success
   [ "$(jq -c .stopped "$doc")" = '[]' ]
-  # a limit that reads as no number is no answer: no line, and "dispatch stopped" is named unreadable
-  DISPATCH_STARVED_MIN=x run "$REPO_ROOT/.local/bin/fleet-sessions" --write
-  assert_success
-  [ "$(jq -c .stopped "$doc")" = '[]' ]
-  jq -e '.unreadable | index("dispatch stopped")' "$doc" >/dev/null
 }
 
 @test "--write: publishes the document to node_exporter as fleet_sessions.prom" {

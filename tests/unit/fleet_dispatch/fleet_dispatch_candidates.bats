@@ -73,11 +73,10 @@ load 'main'
 @test "candidates: a failed walk call fails candidates, and a failed item-tier call reads as tier 3, never a quiet tier 1" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash' "- [ ] fix crash $T"
-  dispatch_store() { [ "$1" != walk ] && [ "$1" != item-tier ] || return 1; "$SPLIT_BIN/fleet-dispatch" store "$@"; }
-  run cmd_candidates
-  assert_failure
-  run item_tier '{"project": "game", "title": "fix: x"}'
-  assert_failure
+  run store_fails walk cmd_candidates
+  assert_failure 1
+  run store_fails item-tier item_tier '{"project": "game", "title": "fix: x"}'
+  assert_failure 1
   assert_line 3
   assert_output --partial 'counts as tier 3'
 }
@@ -439,6 +438,8 @@ load 'main'
   row game agent ga-4 "- [ ] feat(game): the keys $T #after/ga-1 #rbw/infra/x <!-- id:ga-4 -->"
   row game agent ga-5 "- [ ] feat(game): unrelated $T <!-- id:ga-5 -->"
   row game agent ga-7 "- [ ] feat(game): the sounds $T #normal #after/ga-1 <!-- id:ga-7 -->"
+  # The human's own row is not pulled: a cleared gate commits an agent row only.
+  row game human gh-9 "- [ ] feat(game): the human's row $T #high #after/ga-1 <!-- id:gh-9 -->"
   cmd_start() { echo "start $*" >> "$NOTES_FIXTURE/started"; }
   run cmd_pull_after ga-1
   assert_success

@@ -204,5 +204,35 @@
       }
     }
   },
-  "line": "tokens 2026-01-01: 1.2k context over 6 responses, 200/response, carried 10% (10x its size), start median 600, $4.50/merged PR (2), 0 long runs without compaction"
+  "line": "tokens 2026-01-01: 1.2k context over 6 responses, 200/response, carried 10% (10x its size), start median 600, $4.50/merged PR (2), 0 long runs without compaction",
+  "lanes": [
+    {
+      "model": "claude-opus-5-5",
+      "version": "2.1.357",
+      "thread": "main",
+      "replies": 6,
+      "usd": 3.0,
+      "usd_per_reply": 0.5
+    }
+  ],
+  "landed_tasks": [
+    {
+      "model": "claude-opus-5-5",
+      "size": "s",
+      "tasks": 1,
+      "unpriced": 0,
+      "usd": 3.0,
+      "median_usd": 3.0,
+      "mean_usd": 3.0
+    }
+  ],
+  "work": [
+    {
+      "project": "demo",
+      "work": "fix",
+      "usd": 3.0,
+      "sessions": 2,
+      "items": 1
+    }
+  ]
 }

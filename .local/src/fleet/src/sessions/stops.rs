@@ -792,7 +792,7 @@ mod tests {
 
     fn item(slug: &str, tags: &str, pr: &str) -> String {
         format!(
-            r#"{{"slug":"{slug}","state":"running","pr":"{pr}","tags":"{tags}","title":"check(watch): queue-age tripped since 2026-12-06"}}"#
+            r#"{{"slug":"{slug}","state":"running","pr":"{pr}","tags":"{tags}","title":"check(watch): queue-starved tripped since 2026-12-06"}}"#
         )
     }
 
@@ -803,7 +803,7 @@ mod tests {
     #[test]
     fn a_held_red_item_waits_on_its_tripped_watch() {
         let st = tmp("watch");
-        std::fs::write(st.join("queue-age.state"), "TRIP\n").unwrap();
+        std::fs::write(st.join("queue-starved.state"), "TRIP\n").unwrap();
         let items = [
             item("ar-1", "red watch", "o/r#1"),
             item("ar-2", "fix", "o/r#2"),
@@ -815,7 +815,7 @@ mod tests {
         assert_eq!(
             got,
             format!(
-                "its item ar-1 waits until watch queue-age reads OK, every phase done or queued; {}; {}",
+                "its item ar-1 waits until watch queue-starved reads OK, every phase done or queued; {}; {}",
                 held("ar-2"),
                 held("ar-3")
             )
@@ -824,7 +824,7 @@ mod tests {
             watch_wait_text("item:ar-1", &text, &items, &NoProgs, &st),
             text
         );
-        std::fs::write(st.join("queue-age.state"), "OK\n").unwrap();
+        std::fs::write(st.join("queue-starved.state"), "OK\n").unwrap();
         assert_eq!(
             watch_wait_text("own:ar-1", &text, &items, &NoProgs, &st),
             text
@@ -841,7 +841,7 @@ mod tests {
         }
         fn run(&self, prog: &str, _: &[&str], _: bool) -> (i32, String) {
             match prog {
-                "fleet-triage" => (0, "watch queue-age\talert".into()),
+                "fleet-triage" => (0, "watch queue-starved\talert".into()),
                 _ => (1, String::new()),
             }
         }
@@ -852,10 +852,10 @@ mod tests {
     #[test]
     fn an_erroring_watch_waits_too_and_an_alert_routed_one_keeps_the_reason() {
         let st = tmp("watch-error");
-        std::fs::write(st.join("queue-age.state"), "ERROR\n").unwrap();
+        std::fs::write(st.join("queue-starved.state"), "ERROR\n").unwrap();
         let items = item("ar-1", "red watch", "o/r#1");
         let waits =
-            "its item ar-1 waits until watch queue-age reads OK, every phase done or queued";
+            "its item ar-1 waits until watch queue-starved reads OK, every phase done or queued";
         assert_eq!(
             watch_wait_text("own:ar-1", &held("ar-1"), &items, &NoProgs, &st),
             waits

@@ -67,7 +67,8 @@ file_instead() {
     return 0
   fi
   [ "$2" = improvement ] && is_session "$5" && board_work_line "${7:-${11}}" "$5" || return 1
-  printf '%s\x1f%s\x1f%s\x1f%s\n' "$7" agent "$5" "board work, not an improvement; ${10}"
+  # Its leading #agent #from/ tags would hide its row type from own_row, and the filing reads them off the line.
+  printf '%s\x1f%s\x1f%s\x1f%s\n' "$7" agent "$(own_row "$(sed -E 's/^(#[^[:space:]]+[[:space:]]+)+//' <<<"$5")")" "board work, not an improvement; ${10}"
 }
 
 # blocker_of <text> <board json>: "<project> <id>" of the open row a session returned gated on
@@ -206,8 +207,13 @@ own_link_dup() {
   printf '%s\x1f%s\x1f%s\n' "$dest" "$lane" "$rows"
 }
 
-# from_item <text>: the item a session's line came from (its #from/<item>), lower-cased, or empty.
-from_item() { local re=' #from/([A-Za-z0-9_-]+)'; [[ " $1" =~ $re ]] && printf '%s\n' "${BASH_REMATCH[1],,}" || :; }
+# from_item <text>: the item a session's line came from (its #from/<item>), lower-cased, or empty. A systemd unit
+# (agent-ask-deliver.service) is no item, as notes-cli `origin_item` reads it: its lines are not one session's.
+from_item() {
+  local re=' #from/([^[:space:]]+)' word; [[ " $1" =~ $re ]] || return 0
+  word="${BASH_REMATCH[1],,}"
+  [[ "$word" == *.service ]] || printf '%s\n' "${word%%[^a-z0-9_-]*}"
+}
 
 # follow_up_of <text>: from_item, or empty when the line also waits on that item (#outbox/<item>): a plan phase a
 # session added --after outbox/<its own item> carries both, and is the row waiting on the follow-up, never the

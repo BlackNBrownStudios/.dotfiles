@@ -43,10 +43,7 @@ EOF
 # land_gate <item json> [partial] [done_as]: the shipped gate against HEAD of the current checkout, the open
 # queue the sandbox store (common's `item`; none by default).
 land_gate() {
-  . "$REPO_ROOT/.local/lib/scratch.sh"   # scratch_mktemp, which the entry sources; no SCRATCH, so the system temp dir
-  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
-  it=$1 partial=${2:-0} done_as=${3:-} item=ar-x dry=1   # dry: a refusal here writes no land-failed event
-  gate_op quarantine
+  gate_alone "$(jq -nc --argjson it "$1" --arg partial "${2:-0}" --arg as "${3:-}" '{it: $it, partial: ($partial == "1"), done_as: $as, item: "ar-x"}')" quarantine
 }
 
 OWNED=(

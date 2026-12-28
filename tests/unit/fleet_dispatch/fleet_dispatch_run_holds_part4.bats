@@ -28,11 +28,12 @@ load 'fleet_dispatch_run_holds'
 # ar-9741: can-we-right-merry-moler-p2 was OOM-killed twice on hp-victus (oom_killed, ar-9026) and needed a hand start
 # elsewhere. An item settle_item marked `oom:` goes to another worker with room, or to none.
 @test "placement skips the worker an item's run was OOM-killed on, not one it was lost on to a reboot" {
-  export FLEET_HOSTS_JSON=$'{"name":"hp-victus","place":true,"local":false}\n{"name":"razer-laptop","place":true,"local":false}'
+  export FLEET_HOSTS_JSON=$'{"name":"hp-victus","place":true,"local":false,"repos":["REPO"]}\n{"name":"razer-laptop","place":true,"local":false,"repos":["REPO"]}'
+  FLEET_HOSTS_JSON=${FLEET_HOSTS_JSON//REPO/$SANDBOX/repos/game}
+  project game beta "$SANDBOX/repos/game"
   HOST_PROBE=([hp-victus]="0.5 16 1 50" [razer-laptop]="0.5 16 1 50")
-  host_takers() { echo hp-victus; echo razer-laptop; }
-  host_why() { :; }
-  host_share() { [ "$1" = hp-victus ] && echo 50 || echo 30; }
+  HOST_KIT=([hp-victus]=claude [razer-laptop]=claude) HOST_ROOM=([hp-victus]='9 0 50 1 room' [razer-laptop]='5 0 30 1 room') HOST_TAKEN=()
+  ACCT_RC=0 ACCT_ROWS='{"accounts":[],"sources":[]}'
   run place_host '{"slug":"fix-crash","project":"game","lost":"hp-victus sid-a","oom":"hp-victus"}'
   assert_success
   assert_output razer-laptop
@@ -43,7 +44,7 @@ load 'fleet_dispatch_run_holds'
   # oom: is a list (one host each OOM kill): a run killed on both workers is placed on neither
   run place_host '{"slug":"fix-crash","project":"game","oom":"razer-laptop hp-victus"}'
   assert_failure
-  host_takers() { echo hp-victus; }
+  HOST_KIT[razer-laptop]=''
   run place_host '{"slug":"fix-crash","project":"game","oom":"hp-victus"}'
   assert_failure
 }

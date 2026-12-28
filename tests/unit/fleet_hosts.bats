@@ -174,23 +174,6 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
   assert_equal "$(grep -c '^ssh ' "$NOTES_FIXTURE/calls.log")" 1
 }
 
-@test "fleet_host_wedged is true for a worker this run's marker names, and false for any other, an empty dir or no deadline (ar-8969)" {
-  export FLEET_SSH_DEADLINE=30 FLEET_SSH_WEDGED_DIR="$BATS_TEST_TMPDIR/wedged"
-  # NEGATIVE CONTROL: no marker yet.
-  run fleet_host_wedged hp-victus
-  assert_failure
-  mkdir -p "$FLEET_SSH_WEDGED_DIR"
-  : > "$FLEET_SSH_WEDGED_DIR/kb@192.0.2.30"
-  run fleet_host_wedged hp-victus
-  assert_success
-  run fleet_host_wedged not-in-the-roster
-  assert_failure
-  FLEET_SSH_DEADLINE=0 run fleet_host_wedged hp-victus
-  assert_failure
-  FLEET_SSH_WEDGED_DIR= run fleet_host_wedged hp-victus
-  assert_failure
-}
-
 @test "under a deadline a worker's own exit, its own timeout's 124 included, comes back as it was and marks nothing" {
   export FLEET_SSH_DEADLINE=30 FLEET_SSH_WEDGED_DIR="$BATS_TEST_TMPDIR/wedged"
   echo 124 > "$NOTES_FIXTURE/ssh.rc"
@@ -590,6 +573,29 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
   run wp_wait "" 0 lab/a:1 "$me" "$snap"
   assert_output '{"procs":[],"alone":false,"log_min":null}'
   kill "$gate"; wait "$gate" 2>/dev/null || true
+}
+
+@test "wp_git reads a clone whose only remote is forgejo as it reads origin (ar-11283)" {
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/origin-repo.sh"
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/agent-merge-proof.sh"
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
+  local w="$SANDBOX/r" g=(git -C "$SANDBOX/r" -c user.email=t@t -c user.name=t)
+  git init -q --bare "$SANDBOX/fj.git"
+  git clone -q -o forgejo "$SANDBOX/fj.git" "$w" 2>/dev/null
+  "${g[@]}" commit -q --allow-empty -m init
+  "${g[@]}" push -q forgejo HEAD:main 2>/dev/null
+  "${g[@]}" checkout -q -b feat/x
+  echo a > "$w/a.txt"; "${g[@]}" add a.txt; "${g[@]}" commit -q -m a
+  run wp_git "$w" ''
+  assert_output --partial "\"origin\":\"$SANDBOX/fj.git\""
+  assert_output --partial '"ahead":1,"based":true'
+  # NEGATIVE CONTROL: a second remote and no origin name neither
+  "${g[@]}" remote add other "$SANDBOX/fj.git"
+  run wp_git "$w" ''
+  assert_output --partial '"origin":""'
 }
 
 @test "wp_git in a submodule: a pin behind origin/master that the superproject pins counts ahead 0 (ar-2445)" {

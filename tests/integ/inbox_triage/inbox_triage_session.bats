@@ -336,6 +336,30 @@ propose() {
   assert_output --partial 'intake gate'
 }
 
+# ar-11375, the 2026-12-20 sweep: home-config#2622 left a held After deploy step, triage kept it in
+# improvements.md, and nobody read what the merge had cut.
+@test "session line: a merged PR's after-deploy check is filed on a gated board, whether the model files it or calls it an improvement (ar-11375)" {
+  sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
+  sheet '- [ ] #agent #from/ar-10700 check(deploy): read rust jobs created_at to started_at over the #high #at/2099-12-21/2200 #needs/cluster #owner/agent\n  check(deploy): read rust jobs created_at to started_at over the 24 hours after the merge (left by o/home-config#2622)\n- [ ] #agent #from/ar-10701 check(deploy): the lobby page lists the new hosts #high #needs/cluster #owner/agent\n- [ ] #agent #from/ar-10703 check(deploy): the wall panel page, the tablet page and the phone page each list every new host once the rollout has finished on every node #high #at/2099-12-21/2200 #needs/cluster #owner/agent\n- [ ] #agent #from/ar-10702 chore(deploy): a nicer progress line #owner/agent\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["check(deploy): read rust jobs created_at to started_at over the 24 hours after the merge #low #why/upkeep #size/s"], "lane": "agent"}' \
+    '{"n": 2, "action": "improvement", "project": "scratch", "why": "not critical", "goal": "the page lists the new hosts", "check": "the page is read"}' \
+    '{"n": 3, "action": "improvement", "project": "scratch", "why": "not critical", "goal": "each page lists them", "check": "the pages are read"}' \
+    '{"n": 4, "action": "improvement", "project": "scratch", "why": "polish"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 2'
+  assert_output --partial 'left in the inbox for the planner: '   # line 3: a row cut at its length would lose its hold
+  assert_output --partial 'improvements 1'
+  agent="$(agent_rows)"
+  grep -q 'check(deploy): read rust jobs created_at .*#at/2099-12-21/2200 #needs/cluster' "$agent" || fail "the held check is no row, or lost its hold or its machine: $(cat "$agent")"
+  grep -q 'check(deploy): the lobby page lists the new hosts .*#needs/cluster' "$agent" || fail "the check called an improvement is no row: $(cat "$agent")"
+  run inbox
+  assert_output --partial 'finished on every node #high #at/2099-12-21/2200 #needs/cluster'
+  run cat "$PROJ/scratch/improvements.md"
+  refute_output --partial 'check(deploy)'
+  assert_output --partial 'a nicer progress line'
+}
+
 # ar-10738: a line both the gate and improve refused was left in its Inbox, and no later sweep asked about it.
 @test "session line: a line the intake gate and improve both refuse leaves the Inbox in the same sweep (ar-10738)" {
   sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
@@ -520,6 +544,18 @@ blocker_and_nice() {
   run inbox
   refute_output --partial 'notes: 32 rows'
   refute_output --partial '#from/sc-1'
+}
+
+# A systemd unit writes a line on every run, so its second line about one red is no sibling of its first (ar-11563).
+# Line 2 is a dup of line 1, the half route.sh judges; the row's half is notes-cli's (inbox_tests/closest.rs).
+@test "session lines: a systemd unit's second line on one red joins the row its first filed, a unit being no session" {
+  sheet '- [ ] fix(asks): the watch store-sync-fresh is red again #agent #from/ask-deliver@home.service\n- [ ] fix(asks): store-sync-fresh tripped once more and waits on a call #agent #from/ask-deliver@home.service\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["fix(asks): the watch store-sync-fresh is red again #high #why/runtime-fault #size/s"], "lane": "agent", "goal": "store-sync-fresh reads OK", "check": "the watch reads OK on two probes"}' \
+    '{"n": 2, "action": "dup", "line": 1, "why": "the same red"}'
+  run "$TRIAGE"
+  assert_success
+  refute_output --partial 'two lines of'
+  grep -q '  was: fix(asks): store-sync-fresh tripped once more' "$(agent_rows)" || fail "the second line did not join: $(cat "$(agent_rows)" "$HOME/.local/state/notes/ingest.jsonl")"
 }
 
 @test "session line: on a gated board a new epic whose rows the gate refuses is dropped again, never left with none" {

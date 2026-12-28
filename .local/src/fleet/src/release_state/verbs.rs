@@ -4,6 +4,8 @@
 use super::prov::{epoch_value, Line};
 use super::scope;
 use super::tags;
+use super::view;
+use crate::call::emit;
 use crate::front::Verb;
 use crate::json::{str_or_null, Value};
 
@@ -12,29 +14,29 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("changelog", changelog),
     ("released", released),
     ("merged", merged),
+    ("show", view::show),
+    ("check", view::check),
 ];
 
 /// Most merged-PR lines a tag's changelog lists when it has no CHANGELOG.md section.
 const CHANGELOG_LINES: usize = 100; // mechanism: a display length, the list's cut for a reader, no operator choice
 /// The cap on subjects a read collects before any cut, as the bash passed it.
 const ALL_SUBJECTS: usize = 100_000; // mechanism: git log -n's stand-in for no cap, every subject in range
-/// How long `--fetch` waits for the remote's tags: RELEASE_PROBE_TIMEOUT, the guard refresh puts on
-/// every external call.
-const PROBE_TIMEOUT: &str = "20"; // mechanism: a guard on each external call
 
-fn die(msg: &str) -> i32 {
+pub(super) fn die(msg: &str) -> i32 {
     eprintln!("release-state: {msg}");
     2
 }
 
 /// The bash entry's header, the one home of the usage text, as its `usage` prints it, then `code`.
-fn usage(code: i32) -> i32 {
+pub(super) fn usage(code: i32) -> i32 {
     let text = crate::front::own_exe()
         .ok()
         .and_then(|exe| crate::front::bash_dir(&exe, "release-state").ok())
         .and_then(|d| std::fs::read_to_string(d.join("release-state")).ok())
         .unwrap_or_default();
-    print!("{}", header(&text));
+    let text = header(&text);
+    emit(text.strip_suffix('\n').unwrap_or(&text));
     code
 }
 
@@ -54,33 +56,13 @@ fn header(text: &str) -> String {
     out
 }
 
-/// `branch_ref <dir> <branch>`: `<remote>/<branch>`, the remote the branch tracks, else origin.
-fn branch_ref(repo: &str, branch: &str) -> String {
-    let (_, r) = tags::git(
-        repo,
-        &["config", "--get", &format!("branch.{branch}.remote")],
-    );
-    let r = r.trim_end_matches('\n');
-    let r = if r.is_empty() || r == "." {
-        "origin"
-    } else {
-        r
-    };
-    format!("{r}/{branch}")
-}
-
 /// The project's registry `branch`, else the checkout's default branch (merge_proof_branch).
 fn branch_of(reg: &project_map::Registry, proj: &str, repo: &str) -> String {
     let b = scope::field(reg, proj, "branch");
     if !b.is_empty() {
         return b;
     }
-    agent_core::merge_proof::merge_proof_branch(
-        repo,
-        &agent_core::merge_proof::env_remote(),
-        &agent_core::merge_proof::env_branch(),
-    )
-    .unwrap_or_default()
+    tags::default_branch(repo)
 }
 
 /// `provenance [--fetch] [--dated|--tagged|--line] <project> [value...]`: with no value, every tag
@@ -108,13 +90,13 @@ fn provenance(args: &[String]) -> i32 {
     }
     let line = Line::load(&reg, proj);
     match mode {
-        "--line" => println!("{}", line.facts().to_json()),
+        "--line" => emit(line.facts().to_json()),
         _ if !vals.is_empty() || !mode.is_empty() => match placed(&line, mode, vals) {
-            Ok(rows) => rows.iter().for_each(|r| println!("{}", r.to_json())),
+            Ok(rows) => rows.iter().for_each(|r| emit(r.to_json())),
             Err(what) => return die(&format!("provenance {mode} takes <value> <{what}> pairs")),
         },
         _ => match line.tags() {
-            Some(rows) => rows.iter().for_each(|r| println!("{}", r.to_json())),
+            Some(rows) => rows.iter().for_each(|r| emit(r.to_json())),
             None => return die(&format!("{proj} has no checkout, so no tags to read")),
         },
     }
@@ -173,28 +155,7 @@ fn fetch_tags(reg: &project_map::Registry, proj: &str) -> bool {
         Some(r) if !r.is_empty() => r.to_string(),
         _ => "origin".into(),
     };
-    let secs = match crate::var("RELEASE_PROBE_TIMEOUT") {
-        t if !t.is_empty() => t,
-        _ => PROBE_TIMEOUT.into(),
-    };
-    crate::status(
-        std::process::Command::new("timeout")
-            .args([
-                secs.as_str(),
-                "git",
-                "-C",
-                &dir,
-                "fetch",
-                "-q",
-                "--no-tags",
-                &remote,
-                "refs/tags/*:refs/tags/*",
-            ])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null()),
-    )
-    .is_ok_and(|s| s.success())
+    tags::fetch(&dir, &["--no-tags", &remote, "refs/tags/*:refs/tags/*"])
 }
 
 /// The subjects as a markdown list, cut at CHANGELOG_LINES with a line saying so.
@@ -239,7 +200,7 @@ fn changelog(args: &[String]) -> i32 {
         Err(msg) => return die(&msg),
     };
     if list {
-        all.iter().for_each(|t| println!("{t}"));
+        all.iter().for_each(emit);
         return 0;
     }
     if tag.is_empty() {
@@ -283,14 +244,14 @@ fn show_changelog(
                 Value::Arr(all.into_iter().map(Value::Str).collect()),
             ),
         ]);
-        println!("{}", v.to_pretty());
+        emit(v.to_pretty());
     } else {
         let text = if text.is_empty() {
             format!("no merged PRs in {range}")
         } else {
             text
         };
-        println!("{proj} {tag} ({range}, from {source})\n\n{text}");
+        emit(format!("{proj} {tag} ({range}, from {source})\n\n{text}"));
     }
 }
 
@@ -334,7 +295,7 @@ fn shipped(
     let ver = tags::tag_version(tag);
     let mut refs = vec![tag.to_string()];
     if !branch.is_empty() {
-        refs.push(branch_ref(repo, &branch));
+        refs.push(tags::branch_ref(repo, &branch));
     }
     let mut files = Vec::new();
     if !path.is_empty() {
@@ -415,7 +376,7 @@ fn merged(args: &[String]) -> i32 {
             "{proj}: no branch to read (no default branch on origin, none declared)"
         ));
     }
-    let range = branch_ref(&s.repo, &branch);
+    let range = tags::branch_ref(&s.repo, &branch);
     for subj in tags::subjects(
         &s.repo,
         &range,
@@ -423,7 +384,7 @@ fn merged(args: &[String]) -> i32 {
         ALL_SUBJECTS,
         Some(&format!("{days} days ago")),
     ) {
-        println!("{}", pr_first(&subj));
+        emit(pr_first(&subj));
     }
     0
 }
@@ -485,7 +446,7 @@ fn released(args: &[String]) -> i32 {
         if !err.is_empty() {
             v.put("error", Value::Str(err.into()));
         }
-        println!("{}", v.to_json());
+        emit(v.to_json());
     }
     0
 }

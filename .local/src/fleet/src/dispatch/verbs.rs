@@ -4,12 +4,13 @@
 //! computes. adopt-prs and validate (adopt.rs, validate.rs) load what their bash did from the same
 //! conf; kit and hosts are P221's (worker.rs, hosts.rs); stats
 //! and covered are P256's (stats.rs, covered.rs); serve-events is events.rs; the ladder verbs are P220's (ladder.rs,
-//! canary.rs, runend.rs, rollup_pass.rs, direct.rs); the trainee verbs are P225's (trainee_verbs.rs); promote is
+//! canary.rs, runend.rs, rollup_pass.rs, direct.rs); run-oomed is hostlive.rs; the trainee verbs are P225's (trainee_verbs.rs); promote is
 //! P270's (promote.rs).
 
 use super::reads;
 use crate::call::say;
 use crate::dispatch_conf::{verdicts_file, Conf, EX_CONFIG};
+use crate::dispatch_constants::{DISPATCH_SKIP_TTL_HOURS, DISPATCH_STARVED_MIN};
 use crate::front::Verb;
 use crate::json;
 use std::path::{Path, PathBuf};
@@ -28,6 +29,8 @@ pub const VERBS: &[(&str, Verb)] = &[
     // kit, which a fleet worker answers for the dispatching machine (worker), and hosts, whose
     // read of the last probe's snapshot is native and whose live read is the bash entry's.
     ("kit", crate::dispatch::worker::kit),
+    // This machine's memory as a start reads it, which the probe asks each worker for (mem).
+    ("mem", crate::dispatch::mem::verb),
     ("harness-ready", crate::dispatch::ready::harness_ready),
     ("harness-prep", crate::dispatch::ready::harness_prep),
     ("lane-sandbox", crate::dispatch::ready::lane_sandbox),
@@ -41,6 +44,7 @@ pub const VERBS: &[(&str, Verb)] = &[
     ),
     ("run-log", crate::dispatch::ladder::run_log_verb),
     ("run-result", crate::dispatch::ladder::run_result_verb),
+    ("run-oomed", crate::dispatch::hostlive::run_oomed_verb),
     ("canary-close", crate::dispatch::canary::canary_close_verb),
     ("item-end", crate::dispatch::runend::item_end_verb),
     ("record-end", crate::dispatch::runend::record_end_verb),
@@ -82,7 +86,7 @@ pub fn verdicts() -> Result<Vec<String>, i32> {
 /// The bash entry of the checkout this binary runs from, for the verbs still bash: a tool of this
 /// crate runs one through it, never through whatever `fleet-dispatch` its PATH names.
 pub fn bash_entry() -> Result<PathBuf, String> {
-    let exe = crate::front::own_exe().map_err(|e| e.to_string())?;
+    let exe = crate::front::own_path().map_err(|e| e.to_string())?;
     Ok(crate::front::bash_dir(&exe, "fleet-dispatch")?.join("fleet-dispatch"))
 }
 
@@ -98,22 +102,7 @@ pub(super) fn latest(file: Option<PathBuf>) -> Result<Vec<String>, i32> {
         return Ok(Vec::new());
     };
     let tries = c.whole("DISPATCH_FIX_TRIES").map_err(refuse)? as f64;
-    let ttl = c.need("DISPATCH_SKIP_TTL_HOURS").map_err(refuse)?;
-    let hours = match ttl.as_str() {
-        "0" => 0,
-        t if t.starts_with(|d: char| ('1'..='9').contains(&d))
-            && t.bytes().all(|b| b.is_ascii_digit()) =>
-        {
-            t.parse::<i64>().unwrap_or(0)
-        }
-        t => {
-            return Err(refuse(format!(
-                "DISPATCH_SKIP_TTL_HOURS is {t:?}, a whole number of hours (0 for none) in {}",
-                c.file().display()
-            )))
-        }
-    };
-    let cut = (hours > 0).then(|| (crate::clock::now() - hours * 3600) as f64);
+    let cut = Some((crate::clock::now() - DISPATCH_SKIP_TTL_HOURS * 3600) as f64);
     super::records::latest_verdicts(&String::from_utf8_lossy(&text), tries, cut).map_err(|e| {
         say("fleet-dispatch", &e);
         1
@@ -197,26 +186,19 @@ fn item_tier(args: &[String]) -> i32 {
 }
 
 /// What holds the whole dispatch, as `stopped` says it (`json`: its object); none while it runs.
-pub fn stopped_line(json: bool) -> Result<Option<String>, i32> {
-    let min = conf()?.whole("DISPATCH_STARVED_MIN").map_err(|e| {
-        say("fleet-dispatch", &e);
-        EX_CONFIG
-    })?;
+pub fn stopped_line(json: bool) -> Option<String> {
     let held = crate::proof::held(&crate::proof::Env::from_env(), "fleet-dispatch");
-    Ok(crate::stopped_line::stopped(
+    crate::stopped_line::stopped(
         held.as_deref(),
         crate::clock::now(),
-        min,
+        DISPATCH_STARVED_MIN,
         json,
-    ))
+    )
 }
 
 fn stopped(args: &[String]) -> i32 {
     let json = args.first().is_some_and(|a| a == "--json");
-    let line = match stopped_line(json) {
-        Ok(l) => l,
-        Err(rc) => return rc,
-    };
+    let line = stopped_line(json);
     let rc = i32::from(line.is_some());
     if let Some(line) = line {
         println!("{line}");

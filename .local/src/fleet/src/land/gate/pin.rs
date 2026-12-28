@@ -1,6 +1,6 @@
 //! A PR whose submodule pin does not contain its base's pin stops before the checks, since merged it would take back the
 //! submodule commits the base landed. Why: #4432, a stale branch, put .local/src/muxpoon back from b335dfa to 40c0d50
-//! and undid #4381 unseen (ar-8166). gate-guard skips gitlinks and submodule_follow reads pins only after a merge, so
+//! and undid #4381 unseen (ar-8166). gate-guard skips gitlinks and the submodule follow reads pins only after a merge, so
 //! nothing else reads this. In agent-land's own clone the submodule a moved pin names is initialised first; a checkout
 //! of someone's own is never changed. A pin the checkout cannot compare, or a diff it cannot read, stops too, so an
 //! unread pin never passes. It runs before the checks and again on the head that merges, since a catch-up can move it. To

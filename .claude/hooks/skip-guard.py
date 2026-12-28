@@ -57,10 +57,6 @@ VERB_VALUE = {
 }
 # Prefixes that drop the global or system config, where the hook dispatcher's core.hooksPath lives.
 CONFIG_ENV = {"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "HOME", "XDG_CONFIG_HOME"}
-CONFIG_VALUE_OPTS = {"-f", "--file", "--blob", "--type", "--default", "--comment", "--value"}
-CONFIG_READ = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list"}
-CONFIG_EDIT = {"-e", "--edit", "edit"}
-CONFIG_WRITE = {"--unset", "--unset-all", "--add", "--replace-all"}
 PUSH_ALL = {"--all", "--branches", "--mirror"}
 KEY = "core.hookspath"  # git config keys are case-insensitive
 
@@ -189,29 +185,6 @@ def option_hookspath(opts):
     return False
 
 
-def config_writes_hookspath(args):
-    """True when `git config <args>` sets, unsets or opens an editor on the config; a read passes."""
-    words, write, read, it = [], False, False, iter(args)
-    for a in it:
-        if a in CONFIG_EDIT and not words:
-            return True  # an editor can set anything, core.hooksPath included
-        if a in CONFIG_VALUE_OPTS:
-            next(it, None)
-        elif a in CONFIG_WRITE:
-            write = True
-        elif a in CONFIG_READ:
-            read = True
-        elif not a.startswith("-"):
-            words.append(a)
-    if words[:1] in (["set"], ["unset"]):
-        write, words = True, words[1:]
-    elif words[:1] in (["get"], ["list"]):
-        return False
-    if not words or words[0].lower() != KEY:
-        return False
-    return write or (not read and len(words) > 1)
-
-
 def skips_verify(verb, args):
     """`--no-verify`, or for commit a -n, before any `--`; a flag's value is never read as one."""
     skip = False
@@ -304,7 +277,8 @@ def check(head, argv, env, cwd):
     dropped = sorted(CONFIG_ENV & env.keys())
     if verb in HOOKED and dropped:
         return HOOKSPATH_MSG.format(what="`%s=... git %s`" % (dropped[0], verb))
-    if verb == "config" and config_writes_hookspath(args):
+    w = hooklib.config_write(args) if verb == "config" else None
+    if w and (w[1] == "edit" or w[0] == KEY):
         return HOOKSPATH_MSG.format(what="`git config %s`" % " ".join(args[:3]))
     if verb in HOOKED and skips_verify(verb, args):
         return VERIFY_MSG.format(what="`git %s`" % " ".join(argv[i : i + 4]))

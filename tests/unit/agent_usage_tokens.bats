@@ -12,6 +12,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
   export TZ=UTC TOKENS_TODAY=2026-01-02 TOKENS_DIR="$HOME/.agent/token-usage"
+  export BURN_PEERS=true
   export CLAUDE_TRANSCRIPTS="$HOME/.claude/projects"
   AU="$REPO_ROOT/.local/bin/agent-usage"
   export TOKENS_RECALL_CMD="$REPO_ROOT/.local/bin/claude-recall tool-output" TOKENS_BURN_CMD="$AU burn"
@@ -214,6 +215,11 @@ EOS
   "$AU" tokens snapshot >/dev/null
   assert_equal "$(snap '[(.context_split | add) == .totals.context, (.cache_write_by_cause | add) == .totals.cache_write]')" '[true,true]'
   assert_equal "$(snap '[(.responses_per_session | keys), (.hook_turns | keys), (.reads | has("read_rule_doc"))]')" '[["count","p50","p90","single"],["stop_feedback","tool_denied"],true]'
+}
+
+@test "snapshot: the cost breakdown by model, landed task and kind of work is burn's, its replies and dollars the totals'" {
+  "$AU" tokens snapshot >/dev/null
+  assert_equal "$(snap '[([.lanes[].replies] | add) == ([.by_model[].turns] | add), ([.work[].usd] | add) == ([.fleet_cost.by_session[].usd] | add), (.landed_tasks | type)]')" '[true,true,"array"]'
 }
 
 @test "snapshot: sessions by kind and by account, and json serves the day for day-log" {

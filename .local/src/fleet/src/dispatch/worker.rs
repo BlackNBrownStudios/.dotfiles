@@ -1,12 +1,8 @@
-//! The verbs a fleet worker answers for the dispatching machine, native (P221): `kit`, run by
-//! fleet-dispatch's front before the bash entry loads, and `workflow-scope-held`, the store op the
-//! pass's host placement asks. They read no conf: a worker carries no private overlay, so every
-//! setting is an environment variable with the mechanism default it had in the entry.
-//!
-//! Its `fleet-dispatch store` op (cli.rs routes it to this table):
-//! workflow-scope-held                    exit 0 when this machine's gh token holds the `workflow` scope (pace.sh workflow_scope_why)
+//! The verb a fleet worker answers for the dispatching machine, native (P221): `kit`, run by
+//! fleet-dispatch's front before the bash entry loads, with the workflow scope of this machine's gh
+//! token, which a placement here reads too (route.rs). They read no conf: a worker carries no private
+//! overlay, so every setting is an environment variable with the mechanism default it had in the entry.
 
-use super::op::{verdict, Ops};
 use crate::ask::sys::{self, Opt};
 use crate::call::say;
 use crate::clock;
@@ -15,10 +11,6 @@ use std::path::Path;
 use super::sys::TOOL;
 use crate::sandbox::on_path;
 const EX_CONFIG: i32 = 78; // mechanism: sysexits EX_CONFIG, the code a verb refuses with when it cannot find its checkout
-
-pub const OPS: &Ops = &[("workflow-scope-held", &[], 0, |_| {
-    Ok(verdict(workflow_scope_held()))
-})];
 
 /// The environment setting `k`, or what `fallback` builds when it is unset or empty.
 pub(super) fn setting(k: &str, fallback: impl FnOnce() -> String) -> String {

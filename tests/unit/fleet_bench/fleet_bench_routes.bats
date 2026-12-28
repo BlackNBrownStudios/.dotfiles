@@ -378,8 +378,8 @@ load 'common'
   assert_failure
   assert_output 'watch standing owned:ar-1 is on no board here'
   # the routes_unresolved KPI counts it
-  run bash -c 'source "$1"; triage_coverage --count' _ "$SUBJECT_SRC"
-  assert_output 'routes_unresolved=1'
+  run bash -c '"$1" chain --json --kpi routes_unresolved | jq ".routes_unresolved[\"7d\"]"' _ "$SUBJECT"
+  assert_output 1
   # a feed that cannot be read is not a clean one
   BENCH_NOTES_CMD=false run "$SUBJECT_TRIAGE" triage --coverage
   assert_failure

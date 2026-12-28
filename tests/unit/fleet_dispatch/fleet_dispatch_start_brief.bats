@@ -207,6 +207,10 @@ load 'common'
   f gm-2 'queue item gm-2 ended failed'
   f gm-3 'x'; f gm-3 'y'
   sheet_asks
+  # Verdicts that cannot be read are said and fail, never read as no held row (ar-10975); the next call asks.
+  run store_fails judged-keys ask_failed_rows
+  assert_failure 1
+  grep -q 'ask_failed_rows: the verdicts could not be read' "$FLEET_DISPATCH_JOURNAL" || fail "no log line"
   run ask_failed_rows
   assert_success
   assert_output 'asked about game: gm-1 (failed 2 times, decision sheet sheet1)'
@@ -312,12 +316,12 @@ load 'common'
 
 @test "a start waits for another start of a queue item to claim its own, and leaves it queued past the wait" {
   two_items
-  export DISPATCH_START_WAIT=0
+  start_locks_now
   mkdir -p "$FLEET_DISPATCH_DIR/.start"; exec 7>"$FLEET_DISPATCH_DIR/.start/fix-app.lock"; flock 7
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
   exec 7>&-
   assert_failure
-  assert_output --partial 'another start of fix-app held its lock for 0s; fix-app stays queued'
+  assert_output --partial 'another start of fix-app held its lock for 120s; fix-app stays queued'
   [ -n "$(qitem queued fix-app)" ] || fail "fix-app stays queued"
   assert_not_called 'wt new'
 }
@@ -326,7 +330,7 @@ load 'common'
 # 2026-12-05: one lock for every start (#812) held each start's wt new, so the fleet started one session a minute.
 @test "a start of one queue item does not wait on a start of another" {
   two_items
-  export DISPATCH_START_WAIT=0
+  start_locks_now
   # Negative control: a start of fix-app is refused while fix-app's own lock is held.
   mkdir -p "$FLEET_DISPATCH_DIR/.start"; exec 7>"$FLEET_DISPATCH_DIR/.start/fix-app.lock"; flock 7
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
@@ -418,6 +422,20 @@ load 'common'
   [ -n "$(qitem running fix-game)" ] || fail "fix-game is not running"
 }
 
+@test "a start whose brief cannot be built opens no session and leaves its item queued" {
+  two_items
+  # NEGATIVE CONTROL: with the brief's exit dropped, this opened a session with no task and marked the item running.
+  echo '[]' > "$SANDBOX/kinds.json"
+  DISPATCH_KINDS="$SANDBOX/kinds.json" run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  assert_failure 1
+  assert_output --partial 'could not build the brief of fix-app; it stays queued'
+  assert_not_called 'new-session'
+  [ -n "$(qitem queued fix-app)" ] || fail "fix-app stays queued"
+  # With its registry back, the same item starts.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  assert_success
+  [ -n "$(qitem running fix-app)" ] || fail "fix-app is not running"
+}
 
 # --- start: the one launch path for every agent-started session --------------------------
 # 2026-10-28: only `run` tagged @dispatch and kept a record, so restored and hand-launched

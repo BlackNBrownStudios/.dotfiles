@@ -40,8 +40,8 @@ pub struct Pending<'a> {
     pub own_pr_set: &'a str,
 }
 
-/// The board row id an `after:` item's row names: what follows its first `:`.
-fn row_id(row: &str) -> &str {
+/// The board row id a `<board>:<id>` reference names: what follows its first `:`.
+pub(crate) fn row_id(row: &str) -> &str {
     row.split_once(':').map_or(row, |(_, r)| r)
 }
 

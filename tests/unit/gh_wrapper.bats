@@ -850,7 +850,7 @@ app_wait_setup() {
   done
 }
 
-@test "app budget: a read held by another's back-off waits before GH_APP_WAIT_UNTIL; past it, on a spent budget or a bad value it exits 75" {
+@test "app budget: a read held by another's back-off waits before GH_APP_WAIT_UNTIL; past it or on a bad value it exits 75" {
   app_wait_setup
   mkdir -p "$GH_CALLS_DIR" "$BATS_TEST_TMPDIR/mine"
   local f="$GH_CALLS_DIR/app-spent-acme-core" now; now=$(date +%s)
@@ -863,12 +863,39 @@ app_wait_setup() {
   [ -d "$BATS_TEST_TMPDIR/mine" ]
   rm "$BATS_TEST_TMPDIR/slept" "$BATS_TEST_TMPDIR/real.log"
   local row
-  for row in "$((now + 900)) 960|$((now + 600))" "$((now + 300))|$((now + 600))" "$((now + 300)) 480|10m"; do
+  for row in "$((now + 900)) 960|$((now + 600))" "$((now + 900))|$((now + 600))" "$((now + 300)) 480|10m" "$((now + 300))|10m"; do
     echo "${row%|*}" > "$f"
     GH_APP_WAIT_UNTIL="${row#*|}" run -75 as_caller ci-failures.py run view 5 -R acme/x --json status
   done
   assert_equal "$(slept)" ""
   [ ! -e "$BATS_TEST_TMPDIR/real.log" ]
+}
+
+# 2026-12-23 03:25: the App's budget was spent until 03:41, inside the nightly's deadline, and the read
+# still exited 75 (ar-11280 again).
+@test "app budget: before GH_APP_WAIT_UNTIL a read on a spent budget waits for its reset and is answered by the App" {
+  app_wait_setup
+  mkdir -p "$GH_CALLS_DIR"
+  local how now
+  for how in refused held; do
+    rm -f "$BATS_TEST_TMPDIR/real.log" "$BATS_TEST_TMPDIR/slept" "$BATS_TEST_TMPDIR/rate" "$GH_CALLS_DIR/app-spent-acme-core"
+    now=$(date +%s)
+    # refused: the App says so and the probe reads the reset; held: another read wrote the reset
+    case "$how" in
+      refused) echo "0 $((now + 300))" > "$BATS_TEST_TMPDIR/rate" ;;
+      held) echo "$((now + 300))" > "$GH_CALLS_DIR/app-spent-acme-core" ;;
+    esac
+    GH_APP_WAIT_UNTIL=$((now + 600)) RATE=$([ "$how" = held ] && echo 0 || echo 1) \
+      RATE_ERR='HTTP 403: API rate limit exceeded for installation ID 1.' REAL_OUT=ok \
+      run --separate-stderr as_caller ci-failures.py run view 5 -R acme/x --json status
+    assert_success
+    assert_output ok
+    # a second past the reset, never before it
+    [ "$(slept)" -ge 295 ]
+    [ "$(slept)" -le 301 ]
+    assert_equal "$(grep -c '^none|run view' "$BATS_TEST_TMPDIR/real.log")" 0
+    assert_equal "$(bucket)" app:acme
+  done
 }
 
 # gh trusts any run-log zip in XDG_CACHE_HOME/gh and writes it non-atomically, so one interrupted

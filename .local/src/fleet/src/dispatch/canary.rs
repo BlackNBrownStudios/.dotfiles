@@ -1,5 +1,5 @@
 //! `fleet-dispatch canary-close <slug> [--no-start <output>]`: a canary's item closed from its
-//! fleet-bench score, its pane's last step (fleet-triage's canary-queue.sh, launch.sh) once the run
+//! fleet-bench score, its pane's last step (fleet-triage's canary-queue.sh, gateway.rs) once the run
 //! is scored. A verdict of pass or fail closes it ok or failed, so a model's failure is a finished
 //! measurement, not a fault of the harness or instrument (the model did not fail it). A run that
 //! ended outside the model (its profile's outside_ends: a provider fault, a refusal, a limit, a cut,

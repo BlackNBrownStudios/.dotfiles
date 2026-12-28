@@ -83,6 +83,13 @@ pub fn lease_holder(lease: &str) -> Option<String> {
     (!host.is_empty() && host != this_host()).then_some(host)
 }
 
+/// This machine holds the fleet lease, as it last read it (no network): `fleet-lease held` exits 0.
+pub fn lease_held() -> bool {
+    let mut held = Command::new(lease_tool());
+    held.arg("held").stdin(Stdio::null()).stderr(Stdio::null());
+    crate::output(&mut held).is_ok_and(|o| o.status.success())
+}
+
 /// The fleet lease tool: FLEET_LEASE, else `fleet-lease`.
 pub fn lease_tool() -> String {
     std::env::var("FLEET_LEASE")
@@ -630,6 +637,9 @@ pub fn roster_text() -> String {
 pub fn roster() -> Vec<Value> {
     crate::json::values(&roster_text())
 }
+
+/// ssh's own exit, which `fleet-host-run` passes on, for a host that did not answer.
+pub const SSH_LOST: i32 = 255; // mechanism: ssh(1), EXIT STATUS
 
 /// `fleet-host-run`, the one ssh path to a worker: the checkout's own, else the one on PATH.
 pub fn host_run() -> String {

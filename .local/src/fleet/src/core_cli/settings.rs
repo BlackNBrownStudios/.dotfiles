@@ -6,7 +6,8 @@
 //! SETTINGS_AGENT_ENV), `lines [GROUP] [--why]` (every list line in one call), `meta KEY FIELD`,
 //! `conf-meta CONF FIELD` and `path-of FILE DOTPATH`, for the `settings` CLI.
 
-use super::{stdin, usage};
+use super::usage;
+use crate::stdin;
 use agent_core::settings::{self, Paths, Settings};
 use std::io::Write;
 use std::path::Path;
@@ -125,8 +126,8 @@ pub fn run(args: &[String]) -> i32 {
     // answer from an empty registry
     let load = || Settings::load(paths.clone());
     let a = match verb.as_str() {
-        "keys" | "has-row" | "covers" | "window-max-days" | "overrides" | "orphans"
-        | "json-overlay" | "kpi-lines" | "lines" => match load() {
+        "keys" | "has-row" | "covers" | "window-max-days" | "needs-end" | "overrides"
+        | "orphans" | "json-overlay" | "kpi-lines" | "lines" => match load() {
             Ok(s) => ready(&s, verb, rest, &paths, tool),
             Err(e) => Answer::fail(e),
         },
@@ -258,6 +259,8 @@ fn ready(s: &Settings, verb: &str, rest: &[String], paths: &Paths, tool: &str) -
         "has-row" => Answer::code(s.has_row(a(0))),
         "covers" => Answer::code(s.covers(a(0))),
         "window-max-days" => Answer::text(s.window_max_days()),
+        // needs-end KEY VALUE: why a standing set is refused, or nothing
+        "needs-end" => Answer::text(s.needs_end(a(0), a(1)).unwrap_or_default()),
         "overrides" => Answer::printed(
             s.overrides(a(0))
                 .map(|rows| rows.iter().map(|(k, v)| format!("{k}\t{v}\n")).collect()),

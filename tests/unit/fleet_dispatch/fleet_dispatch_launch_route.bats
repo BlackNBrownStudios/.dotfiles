@@ -19,9 +19,9 @@ load 'main'
   mask_sid "$NOTES_FIXTURE/cmds.log"
   run cat "$NOTES_FIXTURE/cmds.log"
   # The default is claude-telemetry.sh's, the one list every automated start reads.
-  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=plain AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode"
+  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=plain AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID --permission-mode"
   [ "$(grep -c -- --disallowedTools "$NOTES_FIXTURE/cmds.log")" -eq 1 ] || fail "only plain drops tools: $(cat "$NOTES_FIXTURE/cmds.log")"
-  assert_line --index 4 --partial "AGENT_QUEUE_ITEM=off AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID --permission-mode"
+  assert_line --index 4 --partial "AGENT_QUEUE_ITEM=off AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID --permission-mode"
   # A value that is not a list of tool names never reaches the command line.
   agent-queue add --project game --slug bad "fix the header" >/dev/null
   CLAUDE_AUTO_DROP_TOOLS='Bash(rm:*);x' run cmd_start --item bad
@@ -46,11 +46,11 @@ load 'main'
   for s in ci art wfs wf; do cmd_start --item "$s" >/dev/null || fail "start $s"; done
   mask_sid "$NOTES_FIXTURE/cmds.log"
   run cat "$NOTES_FIXTURE/cmds.log"
-  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=ci AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
-  assert_line --index 1 --partial "AGENT_QUEUE_ITEM=art AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
-  assert_line --index 2 --partial "AGENT_QUEUE_ITEM=wfs AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
+  assert_line --index 0 --partial "AGENT_QUEUE_ITEM=ci AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
+  assert_line --index 1 --partial "AGENT_QUEUE_ITEM=art AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
+  assert_line --index 2 --partial "AGENT_QUEUE_ITEM=wfs AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --disallowedTools Workflow,ScheduleWakeup,Artifact --session-id SID"
   # Negative control: the tool named as a word keeps every tool.
-  assert_line --index 3 --partial "AGENT_QUEUE_ITEM=wf AGENT_QUEUE_SID=SID ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID"
+  assert_line --index 3 --partial "AGENT_QUEUE_ITEM=wf AGENT_QUEUE_SID=SID ${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus --session-id SID"
 }
 
 
@@ -173,14 +173,17 @@ load 'main'
 }
 
 
-@test "pr_line: an item with no PR names none, so its session is never told to check out PR null" {
-  run pr_line '{"slug": "a", "pr": null}'
-  assert_output ''
-  run pr_line '{"slug": "a"}'
-  assert_output ''
-  run pr_line '{"slug": "a", "pr": "o/game#12"}'
+@test "item_brief: an item with no PR names none, so its session is never told to check out PR null" {
+  it() { jq -cn --argjson x "$1" '{slug: "a", mode: "oneshot", title: "plain task", task: "plain task"} + $x'; }
+  run item_brief "$(it '{"pr": null}')"
+  assert_success
+  refute_output --partial 'already opened'
+  refute_output --partial 'null'
+  run item_brief "$(it '{}')"
+  refute_output --partial 'already opened'
+  run item_brief "$(it '{"pr": "o/game#12"}')"
   assert_output --partial 'already opened o/game#12'
-  run pr_line '{"slug": "a", "open_pr": "o/.dotfiles#7"}'
+  run item_brief "$(it '{"open_pr": "o/.dotfiles#7"}')"
   assert_output --partial 'already opened o/.dotfiles#7'
 }
 
@@ -302,12 +305,26 @@ load 'main'
     "codex: runs headless, and the exclusion list $SANDBOX/bad-match.json is unreadable or has a bad match; claude: no account has room"
 }
 
-@test "a jail whose env cannot be cleared prints no line, so no run starts with the pane's env" {
-  mkdir -p "$SANDBOX/core"
-  printf '#!/bin/sh\nexit 64\n' > "$SANDBOX/core/agent-core"; chmod +x "$SANDBOX/core/agent-core"
-  jailed() { run bash -c '. "$0"; SPLIT_BIN="$1" gateway_jail /run s1' "$REPO_ROOT/.local/src/fleet-dispatch/lib/launch.sh" "$SANDBOX/core"; }
-  jailed; assert_failure; assert_output ''
-  # NEGATIVE CONTROL: an agent-core that answers gets both lines
-  printf '#!/bin/sh\necho env -i\n' > "$SANDBOX/core/agent-core"
-  jailed; assert_success; assert_output --partial 'env -i TMPDIR=/run/tmp'
+
+@test "a start and a resume of its session name the pinned Opus and Sonnet models, the human's own resume names none, and a bad id starts nothing (ar-11600)" {
+  local sid=0a0a0a0a-0000-4000-8000-000000000001
+  start() { run "$REPO_ROOT/.local/bin/fleet-dispatch" store claude-start --cwd "$SANDBOX" --model opus --account '' "${@:2}" <<<"{\"slug\": \"pin\", \"task\": \"fix it\"$1}"; }
+  start ''
+  assert_success
+  assert_line --index 0 --partial "${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus"
+  start ', "origin": "run"' --resume "$sid"
+  assert_success
+  assert_line --index 0 --partial "${PINNED_ENV}env -u CLAUDE_CONFIG_DIR claude --model opus"
+  # Negative controls: the human's own conversation (no start gave its item an origin), and no conf line.
+  start '' --resume "$sid"
+  assert_success
+  refute_output --regexp '(OPUS|SONNET)_MODEL='
+  dispatch_conf DISPATCH_OPUS_MODEL= DISPATCH_SONNET_MODEL=
+  start ''
+  assert_success
+  refute_output --regexp '(OPUS|SONNET)_MODEL='
+  dispatch_conf DISPATCH_OPUS_MODEL=opus
+  start ''
+  assert_failure 78
+  assert_output --partial "DISPATCH_OPUS_MODEL is 'opus', not a full Claude model id"
 }

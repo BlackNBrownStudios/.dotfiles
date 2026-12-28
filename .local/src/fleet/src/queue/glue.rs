@@ -177,7 +177,7 @@ fn pr_state(s: &Setting, r: &str, now: bool) -> i32 {
 
 /// `owner/repo` of a ref `<owner>/<repo>#<N>` (a repo with no `/` or `#`, N digits); None for any
 /// other shape, which is read alone.
-fn ref_repo(r: &str) -> Option<&str> {
+pub(crate) fn ref_repo(r: &str) -> Option<&str> {
     let (repo, n) = r.rsplit_once('#')?;
     let (owner, name) = repo.split_once('/')?;
     let ok = !owner.is_empty()

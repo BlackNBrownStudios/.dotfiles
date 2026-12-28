@@ -124,6 +124,8 @@ load 'run'
   row game human 'second row' "- [ ] second row #high $T"
   verdict game human 'second row' dispatch S 1 other
   agent-queue add --project game --slug mine "mine"
+  # queued in whole seconds, and a tie goes by name: gm-1, promoted within the same second, would start first
+  sed -i "s/^queued: .*/queued: $(date -u -d '1 minute ago' +%FT%TZ)/" "$(qitem queued mine)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started game-agent-1: game: mine'

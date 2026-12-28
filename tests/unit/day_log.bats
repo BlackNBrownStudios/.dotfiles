@@ -894,8 +894,8 @@ EOF
   assert_output '[10,2,{"runs":9,"green":7,"pass":0.7778},{"runs":4,"red":1},{"runs":8,"green":6,"pass":0.75},1.0,3.5,6]'
   assert_equal "$(cat "$SANDBOX/cif-args")" "--repo O/game --base trunk --days 1.000000 --until 2026-10-28T07:00:00Z --json"
   # one refused read makes the night's CI partial (ar-11280): the readers get a deadline to wait to
-  [ "$(cat "$SANDBOX/cif-wait")" -ge $((before + 2700)) ]
-  [ "$(cat "$SANDBOX/cif-wait")" -le $(($(date +%s) + 2700)) ]
+  [ "$(cat "$SANDBOX/cif-wait")" -ge $((before + 3600)) ]
+  [ "$(cat "$SANDBOX/cif-wait")" -le $(($(date +%s) + 3600)) ]
   local since until; since=$(date -d '2026-10-27 00:00' +%s) until=$(date -d '2026-10-28 00:00' +%s)
   assert_equal "$(cat "$SANDBOX/hub-args")" "ci pass --since $since --until $until
 ci hosts --since $((until - 7 * 86400)) --until $until --last 50
@@ -908,6 +908,19 @@ ci pass --since $since --until $until --branch trunk"
   assert_output '10'
   run "$SUBJECT" show --date 2026-10-27
   assert_output --partial '- CI game: 2 red of 10 runs, 1 on main, gate wall p50 40 min, 3.5 runner-hours, 1 branches re-gated'
+}
+
+# A step killed while a read waits out the App's budget loses the whole night, not one repo's CI (ar-11280).
+@test "nightly: the wait its CI readers get ends 50 minutes before the runner's step does" {
+  mkdir -p "$PROM_TEXTFILE_DIR"
+  local before step; before=$(date +%s)
+  for step in 3600 7200; do
+    STEP_TIMEOUT=$step run "$SUBJECT" nightly
+    assert_success
+    # 3600 leaves ten minutes of wait; 7200 leaves the whole hour
+    [ "$(cat "$SANDBOX/cif-wait")" -ge $((before + (step == 3600 ? 600 : 3600))) ]
+    [ "$(cat "$SANDBOX/cif-wait")" -le $(($(date +%s) + (step == 3600 ? 600 : 3600))) ]
+  done
 }
 
 @test "nightly: a Sunday also files the week's gate changes, any other day does not" {

@@ -3,9 +3,9 @@
 //! `validate_failed_here`), read as agent-land's validate gate reads them.
 
 use super::git::{self, Base};
-use super::prs::re_quote;
 use super::prs_store::{each, field, values};
 use crate::ancestry::{adds_only_merges, merges_clean};
+use crate::ere::re_quote;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use std::io::{BufRead, BufReader};

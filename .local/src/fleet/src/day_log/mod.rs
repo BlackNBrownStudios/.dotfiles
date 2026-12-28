@@ -24,7 +24,8 @@ use crate::json::{self, Value};
 use std::process::{Command, Stdio};
 
 /// A guard, so a hung read fails its section instead of stalling the nightly.
-const CALL_TIMEOUT_S: &str = "3600"; // mechanism: far past the slowest read, a busy repo's ci-failures
+/// An hour is far past the slowest read, a busy repo's ci-failures, once its rate-limit wait is out.
+const CALL_TIMEOUT_S: i64 = 3600 + ci::GH_WAIT_S; // mechanism: the read's own hour, plus the wait it may make
 
 // --- the reads every section shares ------------------------------------------
 
@@ -73,7 +74,7 @@ impl Ran {
 fn run(argv: &[String], input: &[u8]) -> Result<Ran, String> {
     let mut child = crate::spawn(
         Command::new("timeout")
-            .arg(CALL_TIMEOUT_S)
+            .arg(CALL_TIMEOUT_S.to_string())
             .args(argv)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

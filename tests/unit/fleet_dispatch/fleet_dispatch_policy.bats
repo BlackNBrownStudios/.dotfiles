@@ -26,17 +26,11 @@ load 'main'
   assert_failure
 }
 
-@test "store reads fail closed: a stale binary without the op makes the tier 3, the judge refuse, the gate the whole reason, and the Stopped read warn" {
+@test "store reads fail closed: a stale binary without the op makes the tier 3, the judge refuse, and the Stopped read warn" {
   dispatch_store() { echo "fleet-dispatch store: unknown op $1" >&2; return 2; }
   assert_equal "$(item_tier '{"project": "game", "title": "fix: x"}')" 3
   run policy_sig
   assert_failure
-  assert_equal "$(held_short 'budget: out (until 09:00)' 2>/dev/null)" 'budget: out (until 09:00)'
-  assert_equal "$(held_short '' 2>&1)" ''
-  # a store that answers with nothing (a reason that is all notes) keeps the reason, with no warning
-  dispatch_store() { :; }
-  assert_equal "$(held_short 'budget: out (until 09:00)' 2>&1)" 'budget: out (until 09:00)'
-  dispatch_store() { echo "fleet-dispatch store: unknown op $1" >&2; return 2; }
   run stopped_line
   assert_equal "$status" 2
   assert_output --partial 'a standing hold is unknown'
@@ -233,9 +227,6 @@ J
     '{project: "game", owner: "human", key: "sheet", verdict: "skip", rule: "needs-person", reason: "a person signs", at: $at}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   DISPATCH_SKIP_TTL_HOURS=12 run latest_verdicts
   assert_equal "$(jq -r '"\(.owner)/\(.key)"' <<<"$output" | sort | paste -sd,)" 'agent/fresh,human/sheet'
-  # 0 is off: both skips hold
-  DISPATCH_SKIP_TTL_HOURS=0 run cmd_candidates
-  assert_equal "$output" ''
 }
 
 @test "judge: a reply that names no rule is an error record, and the verdict from an older policy stays in force" {
@@ -675,8 +666,14 @@ J
   assert_failure 2
   assert_output --partial 'unreadable: notes board --json failed or has no sprints'
   grep -q "^game$(printf '\t')gm-1$(printf '\t')" "$FLEET_DISPATCH_DIR/sprint-stalled.tsv" || fail "an unreadable pass wiped the sightings"
-  # Control: with both reads restored the same sightings trip.
+  # A walk that fails on a board that reads keeps them too (ar-10975).
   cp "$SANDBOX/notes.keep" "$SANDBOX/bin/notes"
+  echo 'not json' > "$SANDBOX/bad-kinds.json"   # a kind registry that does not parse fails every walk
+  DISPATCH_KINDS="$SANDBOX/bad-kinds.json" run cmd_sprint_stalled
+  assert_failure 2
+  assert_output --partial 'unreadable: the candidates walk failed'
+  grep -q "^game$(printf '\t')gm-1$(printf '\t')" "$FLEET_DISPATCH_DIR/sprint-stalled.tsv" || fail "a failed walk wiped the sightings"
+  # Control: with every read restored the same sightings trip.
   run cmd_sprint_stalled
   assert_failure 1
   assert_output --partial '  gm-1 (game, 61 min)'

@@ -739,7 +739,7 @@ MD
   [ -z "$(plan_pointer "$SANDBOX/long.md")" ]
 }
 
-@test "plan_rows_due, plan_open and plan_headings read through the store ops with the old exit codes and lines" {
+@test "plan_open and plan_headings read through the store ops with the old exit codes and lines" {
   . "$REPO_ROOT/.local/lib/plan-phases.sh"
   local d="$SANDBOX/rd"; mkdir -p "$d"
   printf '# done\nrows: ab-2, AB-1\n## Phases\n- [x] one\n' > "$d/done.md"
@@ -747,12 +747,6 @@ MD
   printf '# norows\n## Phases\n- [x] one\n' > "$d/norows.md"
   printf '# sup\n\nSuperseded by other.md\nrows: ab-1\n## Phases\n- [ ] one\n' > "$d/sup.md"
   printf '# def\nrows: ab-1\n## Phases\n- [x] one\n- [-] two\n' > "$d/def.md"
-  run plan_rows_due "$d/done.md"; assert_success; assert_output "$(printf 'ab-1\nab-2')"
-  run plan_rows_due "$d/open.md"; assert_failure 1
-  run plan_rows_due "$d/norows.md"; assert_failure 1
-  run plan_rows_due "$d/missing.md"; assert_failure 1
-  run plan_rows_due "$d/sup.md"; assert_failure 2
-  run plan_rows_due "$d/def.md"; assert_failure 3
   printf 'Phase 2 of %s.\n' "$d/done.md" > "$d/stub.md"
   # a pointer stub is judged as the plan it names; a missing file and a superseded plan are not open
   run plan_open "$d/stub.md"; assert_failure 1

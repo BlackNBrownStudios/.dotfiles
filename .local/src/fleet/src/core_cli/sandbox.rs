@@ -9,7 +9,7 @@ use crate::{sandbox, var};
 
 const USAGE: &str = "sandbox load|refuse <why> [--name N --role R --harness H] | claude-settings FILE | \
 codex-refusal FILE | codex-flags FILE BIN | srt-settings FILE [--ro P]... [--rw P]... | agy-bin | agy-settings FILE TMP | \
-env-clear | env-keep | masks-home NAME | hold CMD... | commondir-release COMMON LOCK";
+env-clear | env-keep | hold CMD... | commondir-release COMMON LOCK";
 
 /// Who a refusal is recorded for.
 #[derive(Default)]
@@ -146,7 +146,6 @@ pub(super) fn run(args: &[String]) -> i32 {
         ("agy-bin", []) => super::print_lines([sandbox::agy_bin()]),
         ("env-clear", []) => super::print_lines([sandbox::env_clear()]),
         ("env-keep", []) => super::print_lines([sandbox::ENV_KEEP.to_string()]),
-        ("masks-home", [name]) => i32::from(!sandbox::masks_home(name)),
         ("hold", cmd) => sandbox::hold(cmd),
         ("commondir-release", [common, lock]) => {
             sandbox::commondir_release(common, lock);
