@@ -667,8 +667,13 @@ mod tests {
             not_gone(&n(&["lib/kept.sh", "kept.sh", "lib"]), moved, tree),
             vec!["lib/kept.sh", "kept.sh", "lib"]
         );
-        // A name that is no path of the tree keeps the deleted-line rule.
-        assert!(not_gone(&n(&["lib/new.sh"]), moved, tree).is_empty());
+        // A name that is no path of the tree keeps the deleted-line rule: on a deleted line it is gone, on an
+        // added one it is not.
+        assert!(not_gone(&n(&["lib/kept"]), moved, tree).is_empty());
+        assert_eq!(
+            not_gone(&n(&["lib/new.sh"]), moved, tree),
+            vec!["lib/new.sh"]
+        );
     }
 
     #[test]
