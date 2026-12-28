@@ -58,6 +58,21 @@ path = "src/bin/judge-eval.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "coord-watch"
+path = "src/bin/coord-watch.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-close-diff"
+path = "src/bin/fleet-close-diff.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "sessions"
+path = "src/bin/sessions.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-sessions"
 path = "src/bin/fleet-sessions.rs"
 required-features = ["front"]

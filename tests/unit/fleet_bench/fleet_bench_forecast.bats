@@ -739,9 +739,9 @@ epics_fixture() {
   printf '# extra\n\nepic: gm-8\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/p2/extra.md"
   run bash -c '. "$1"; PLAN_DIRS="$2/p1:$2/p2" epic_plans | jq -r "[.epic, (.phases | map(.state) | join(\"\"))] | @tsv" | tr "\t\n" " "' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output "gm-9 donedeferreddeferred gm-1 doneopen gm-2 doneopen gm-3 doneopen gm-4 doneopen gm-5 doneopen gm-6 doneopen gm-7 doneopen gm-10  gm-8 open "
-  # each plan's line is the one the single-plan readers give: plan_epic, and plan_phase_list (its n numbering too)
+  # each plan's phases are the ones the single-plan reader gives: plan_phase_list (its n numbering too)
   run bash -c '. "$1"; PLAN_DIRS="$2/p1:$2/p2" epic_plans | while IFS= read -r l; do f=$(jq -r .file <<<"$l")
-      [ "$(jq -c "[.epic, .phases]" <<<"$l")" = "$(jq -cn --arg e "$(plan_epic "$f")" --argjson p "$(plan_phase_list "$f")" "[\$e, \$p]")" ] || echo "differs: $f"; done; echo checked' _ "$SUBJECT_SRC" "$SANDBOX"
+      [ "$(jq -c .phases <<<"$l")" = "$(plan_phase_list "$f" | jq -c .)" ] || echo "differs: $f"; done; echo checked' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output checked
 }
 
@@ -757,8 +757,8 @@ epics_fixture() {
   # an empty id list once hid every filed proposal
   run bash -c 'PATH="$2/bin:$PATH"; . "$1"; PLAN_DIRS="$2/p" epic_plans | jq -r "[(.file | split(\"/\") | last), .epic] | @tsv"' _ "$SUBJECT_SRC" "$SANDBOX"
   assert_output $'a.md\tgm-5'
-  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; plan_epic "$2/p/a.md"; plan_epic_verdict "$2/p/b.md"' _ "$SUBJECT_SRC" "$SANDBOX"
-  assert_output $'gm-5\ndropped not one'
+  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; plan_epic_verdict "$2/p/b.md"' _ "$SUBJECT_SRC" "$SANDBOX"
+  assert_output 'dropped not one'
 }
 
 @test "live_now is latest_live without the phase history, read from the newest sample's file alone, a sealed one included (ar-7871)" {

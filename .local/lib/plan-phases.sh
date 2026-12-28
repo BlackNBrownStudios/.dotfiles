@@ -127,11 +127,6 @@ task_plan_phases() {
   return 0   # a brief line with no .md path is no phase, never a failed parse (set -e callers)
 }
 
-# plan_epic <plan file> -> the `<code>-<N>` of the plan's lowercase `epic:` line, or nothing. An
-# `epic: new` proposal reads as the epic inbox-triage filed or joined it to (plan_epic_verdict), and
-# as nothing while it waits or once it was dropped. epic-plans (queue/epicplans.rs) applies the same rule to many plans at once.
-plan_epic() { _pp_store plan-epic -- "$1"; }
-
 # plan_epic_new [<plan file>] -> the epic a plan proposes on its `epic: new epic(<system>): <outcome>`
 # line (planning.md, Epic:), outside code fences, or nothing. Reads stdin with no file:
 # plan-standard.sh holds the plan as text.
@@ -355,10 +350,6 @@ plan_row_task() {
   printf "Run the open phases of the approved plan %s in order, one PR each, marking each done in the plan's ## Phases." "$1"
 }
 
-# plan_headings < NUL-separated plan paths -> "path \t heading" per plan that has a heading (crate::plans heading, the
-# store op plan-headings): the first `# ` line outside a leading `---` front matter block and code fences, `#`, `<`, `>`
-# and non-ASCII dropped, spaces squeezed. One call reads thousands of plans (sessions).
-plan_headings() { _pp_store plan-headings; }
 
 # _epic_line <key> [<file>]: the one parse of an epic id after `<key>:`, outside code fences, so an
 # example in a fence is no epic. Reads stdin with no file: plan-standard.sh holds the plan as text.
