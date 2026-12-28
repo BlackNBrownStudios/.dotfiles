@@ -1,9 +1,10 @@
 //! The tag reads release-state's native verbs and fleet-bench's release link make: git-release.sh's
 //! read rules (`git_tags`, `git_latest_tag`, `git_product_tag`, `git_prev_tag`, `git_tag_at`,
-//! `git_tag_for_version`, `git_version_next_ok`, `_gr_subjects`) run as the same git, as a program. git-release.sh stays the shell's home for the rules its other sourcers read; a change to
+//! `git_version_next_ok`, `_gr_subjects`) run as the same git, as a program. git-release.sh stays the shell's home for the rules its other sourcers read; a change to
 //! one rule there changes it here in the same PR: tests/unit/git_release.bats pins the shell's rules
 //! and tests/unit/release_state*.bats the verbs', each against fixtures of the same shape.
-//! [`first_tags`] has no shell twin: `released` was its one caller.
+//! [`first_tags`] has no shell twin: `released` was its one caller. Nor has [`tag_for_version`]: the
+//! bash notes-roll was the last caller of the shell's.
 
 use crate::ere::{glob, Ere};
 use std::path::Path;
@@ -111,10 +112,12 @@ pub fn tag_version(tag: &str) -> &str {
 /// `git_version_ge a b`: a's version is b's or above, by GNU `sort -V` (the last line of the two
 /// sorted is a's), ties of the version order broken as sort breaks them, by the locale's collation.
 pub fn version_ge(a: &str, b: &str) -> bool {
-    let (a, b) = (tag_version(a), tag_version(b));
-    filevercmp(a.as_bytes(), b.as_bytes())
-        .then_with(|| crate::ere::collate(a, b))
-        .is_ge()
+    sort_v(tag_version(a), tag_version(b)).is_ge()
+}
+
+/// GNU `sort -V`'s order of two lines: `filevercmp`, ties broken by the locale's collation.
+pub fn sort_v(a: &str, b: &str) -> std::cmp::Ordering {
+    filevercmp(a.as_bytes(), b.as_bytes()).then_with(|| crate::ere::collate(a, b))
 }
 
 /// `git_version_next_ok`: whether `v` is above `shipped` and a version the project could ship next,
@@ -379,17 +382,46 @@ pub fn at_field(at: &str, n: usize) -> &str {
     at.split(' ').nth(n).unwrap_or_default()
 }
 
-/// `git_tag_for_version` with a glob: the first of the glob's tags (git's order) whose version is
-/// `version`'s, its `v` aside; empty when none is.
+/// The tag that shipped exactly `version` (notes-roll's guard, provenance): with a glob, the first of the glob's tags (git's order) whose version is
+/// `version`'s, its `v` aside; with none, the first of `<product>-<version>`,
+/// `<product>-web-<version>` and `<version>` that is a tag, else the first `<product>-*-<version>`.
+/// Empty when none is.
 pub fn tag_for_version(repo: &str, product: &str, version: &str, given: &str) -> String {
     if product.is_empty() || version.is_empty() || !has_git(repo) {
         return String::new();
+    }
+    if given.is_empty() {
+        return ladder_tag(repo, product, version);
     }
     let want = version.strip_prefix('v').unwrap_or(version);
     tag_lines(repo, &pats(given), &[])
         .unwrap_or_default()
         .into_iter()
         .find(|t| tag_version(t) == want)
+        .unwrap_or_default()
+}
+
+/// [`tag_for_version`] with no glob: the literal names, then the `<product>-*-<version>` listing,
+/// which a glob ending in `-<version>` keeps from matching `-<version>-rc1`.
+fn ladder_tag(repo: &str, product: &str, version: &str) -> String {
+    let literal = [
+        format!("{product}-{version}"),
+        format!("{product}-web-{version}"),
+        version.to_string(),
+    ];
+    if let Some(t) = literal.into_iter().find(|t| {
+        git(
+            repo,
+            &["rev-parse", "-q", "--verify", &format!("refs/tags/{t}")],
+        )
+        .0
+    }) {
+        return t;
+    }
+    let end = format!("-{version}");
+    lines(&git(repo, &["tag", "--list", &format!("{product}-*{end}")]).1)
+        .into_iter()
+        .find(|t| t.ends_with(&end))
         .unwrap_or_default()
 }
 
@@ -672,6 +704,33 @@ mod tests {
             first_tags(none.to_str().unwrap(), "app", true, "", &ids(&[&sha])),
             None
         );
+    }
+
+    #[test]
+    fn a_version_with_no_glob_takes_the_product_ladder_and_never_a_prerelease() {
+        let s = crate::test_util::Scratch::new("tag-ladder");
+        let r = s.0.as_path();
+        tag_line(r);
+        sh(r, None, &["tag", "shop-web-v2.0.0"]);
+        sh(r, None, &["tag", "shop-api-v3.0.0"]);
+        sh(r, None, &["tag", "shop-api-v3.1.0-rc1"]);
+        let repo = r.to_str().unwrap();
+        let tfv = |p: &str, v: &str| tag_for_version(repo, p, v, "");
+        assert_eq!(tfv("app", "v1.0.0"), "app-v1.0.0");
+        assert_eq!(tfv("shop", "v2.0.0"), "shop-web-v2.0.0");
+        assert_eq!(tfv("shop", "v3.0.0"), "shop-api-v3.0.0");
+        // NEGATIVE CONTROL: a prerelease or another version's tag ships nothing of this one
+        assert_eq!(tfv("shop", "v3.1.0"), "");
+        assert_eq!(tfv("app", "v1.2.0"), "");
+        // a glob given is the only family read: its exact version, never a prerelease
+        sh(r, None, &["tag", "folio-v1.6.4"]);
+        sh(r, None, &["tag", "folio-v1.7.0-rc1"]);
+        assert_eq!(
+            tag_for_version(repo, "app", "v1.6.4", "folio-v*"),
+            "folio-v1.6.4"
+        );
+        assert_eq!(tag_for_version(repo, "app", "v1.7.0", "folio-v*"), "");
+        assert_eq!(tag_for_version(repo, "app", "v1.0.0", "other-v*"), "");
     }
 
     #[test]
