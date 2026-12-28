@@ -220,7 +220,6 @@ main() {
     rules) shift; kept rules "$@" ;;
     kept-step) kept_step ;;
     kpi) shift; kept kpi "$@" ;;
-    board) shift; cmd_board "$@" ;;
     effect) shift; cmd_effect "$@" ;;
     models) shift; cmd_models "$@" ;;
     -h | --help) usage ;;

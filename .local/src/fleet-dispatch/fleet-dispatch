@@ -40,7 +40,6 @@
 #   fleet-dispatch stats --room      only room_max_live, the pace target the last pass published ({} when stale): the slots fleet-bench places queue items on;
 #                                    off the holder it reads the copy the holder's pass pushed, with no hop
 #   fleet-dispatch item-tier SLUG    the queue item's tier (item_tier): agent-land gates a tier-3 one
-#   fleet-dispatch trainee-files REPO  of the files on stdin, those a trainee's sandbox may change (lint-scout)
 #   fleet-dispatch trainee-pool [--json]  the board rows a trainee takes, how many each refusal turns away, and the floor open or shut
 #   fleet-dispatch trainee-review SLUG  a trainee run's tail, in its worktree: its diff to a patch that waits for a batch review
 #   fleet-dispatch trainee-reject SLUG [--cause C | --end E] --why TEXT  send a trainee's row back to the normal queue, on claude
@@ -120,8 +119,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/reconcile.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/status.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/headroom.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/pass.sh"
@@ -140,7 +137,7 @@ set -uo pipefail
 # matching vocabulary the judge policy names, and switches whose empty value is off.
 export DISPATCH_CONF="${DISPATCH_CONF:-$HOME/.config/agentctl/agents/fleet-dispatch.conf}"   # exported, as DISPATCH_WORKERS/KINDS/CLASSES are: `agent-core settings` reads each as a conf path
 DISPATCH_CONF_KEYS=(
-  DISPATCH_PROFILES DISPATCH_MAX_LOAD DISPATCH_HOST_MEM_MIN_PCT DISPATCH_SLICE_BURST_MIB DISPATCH_START_LOAD
+  DISPATCH_PROFILES DISPATCH_MAX_LOAD DISPATCH_HOST_MEM_MIN_PCT DISPATCH_SLICE_BURST_MIB
   DISPATCH_FIX_TRIES DISPATCH_CLEANUP_PROJECTS DISPATCH_PLAN_RULES
 )
 # EX_CONFIG and EX_TEMPFAIL: dispatch_conf_load below exits with the first, so this loads before it.
@@ -214,8 +211,6 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 . "${FLEET_HOSTS_LIB:-$HERE/../lib/fleet-hosts.sh}"
 # shellcheck source=../lib/cpu-temp.sh
 . "$HERE/../lib/cpu-temp.sh"   # FLEET_CRIT_TCTL, the mark host_why skips a worker at
-# shellcheck source=../lib/fan-out.sh
-. "$HERE/../lib/fan-out.sh"   # fan_out, here too: a test's stub FLEET_HOSTS_LIB carries none
 # shellcheck source=../lib/agent-store.sh
 . "$HERE/../lib/agent-store.sh"   # store_dir: the stores below, each by its registry name
 export DISPATCH_WORKERS="${DISPATCH_WORKERS:-$HOME/.config/fleet-dispatch/workers.json}"
@@ -236,7 +231,7 @@ PARKED_DIR="${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}" || ex
 # fleet-agent image's ssh session has no jq on PATH (the smoke's `kit` read empty), so only a dispatching pass loads it.
 # shellcheck source=../lib/priority.sh
 [ -n "$DISPATCH_WORKER_VERB" ] || . "$HERE/../lib/priority.sh"   # prio_text_rank_set, PRIO_WORDS: a row's rank and word
-# The settle window (pace.conf; a wake is `agent-core wake`) is the start-load window too
+# The settle window (pace.conf; a wake is `agent-core wake`) is how far back the load gate counts starts too
 # (pending_load): `agent-core settings get` leaves a bad one empty, which would count every start, so it stops here (a worker verb reads no load).
 WAKE_SETTLE_MIN=$(agent-core settings get pace.WAKE_SETTLE_MIN)
 [ -n "$DISPATCH_WORKER_VERB" ] || [[ "$WAKE_SETTLE_MIN" =~ ^[0-9]+$ ]] || { echo "fleet-dispatch: pace.WAKE_SETTLE_MIN is not a whole number of minutes (settings get pace.WAKE_SETTLE_MIN)" >&2; exit "$EX_CONFIG"; }
@@ -283,11 +278,10 @@ CANDIDATES="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/candid
 ROW_STATE="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/row-state.json"   # the last real pass's `row-state --dry-run --json` (row_state_write), which starved reads and route moves rows from
 ROW_STATE_PREV="${ROW_STATE%.json}.prev.json"   # the pass before's, so starved names a row unowned on two passes in a row
 ROW_STATE_FAIL="${ROW_STATE%.json}.fail.json"   # {since, n, why}: the passes in a row whose row_state_write failed (status.rs row_state_fail), which starved pages on (row_state_failing); a written record removes it
-STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_twin, starve_rowstate, starve_rows, starve_unjudged, starve_fill, starve_failing, starve_stalled, starve_held}, each 0 unless that run tripped on it (starve_rows: how many rows) (store op starve-record), which stats publishes for the hub's starve line
+STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_twin, starve_rowstate, starve_rows, starve_unjudged, starve_fill, starve_failing, starve_stalled, starve_held, starve_checkout}, each 0 unless that run tripped on it (starve_rows: how many rows) (store op starve-record), which stats publishes for the hub's starve line
 FILL_HELD_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/fill-held"   # `<passes> <first epoch> <last epoch>`: how many real passes in a row held their fill on a board behind origin, since when, and when the last pass wrote it (fill_held_record), which starved reads (fill_held_streak); this machine's, as the passes are the lease holder's
 ITEM_SKIPS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/item-skips.tsv"   # <slug> TAB <gate id> TAB <epoch>: the gate each held queue item last had a skipped event for (item_skip); derived, so out of the autocommitted agent store
 PASS_HELD="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/pass-held.tsv"   # <slug> TAB <gate id> TAB <cause>: each item the last real pass (and the kicks since) held, every pass (item_skip, pass_held); the pass's own headroom counts it as held_by, and the pass steps line carries that; derived
-FLOOR_SHORTS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/floor-shorts.tsv"   # <project> TAB <short> TAB <epoch>: the shortfall each project under its class min_live last had a floor-short event for (floor_short_event); derived
 HOSTS_SNAP="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/hosts.json"   # the newest probe's `hosts --json` as one array, a pass's or a kick's (hosts_write), which the hub bar's Machines roll-up reads (hub_core::bar)
 ALERTS_WATCH=alertmanager-fleet   # the Sentinel watch whose evidence lists each firing alert and its label (hostrows.rs, the hosts snapshot)
 : "${HOST_FAIL_DAYS:=7}"   # the window of a worker's session failure rate in the hosts snapshot (host_fails) # mechanism: the window the bar line names (7d), not an operator choice
@@ -299,7 +293,7 @@ PROVIDER_ENDS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/pro
 # worker, whatever workers.json says: the human's decision of 2026-10-27, after a dispatched session
 # spent 50 minutes on a `ci:` row. Raising this is a conversation, not a config edit. Tier 3 runs
 # unattended only through its own gate (policy.md "Tier"): a red item and a tier-3 row of any project
-# (in day_picks) merge behind the red-fix gate, which agent-land enforces. The ceiling holds
+# (in the day picks) merge behind the red-fix gate, which agent-land enforces. The ceiling holds
 # board fill (picks, workers, walk facts), not the harness: any harness takes a queued tier-3 item since
 # 2026-12-21 (the human: "raise it"), a headless one --pr-only, so a claude lander still holds its merge (route).
 UNATTENDED_TIER_CEILING=2
@@ -672,7 +666,7 @@ DISPATCH_LOCK_STALE_S=${DISPATCH_LOCK_STALE_S:-3000}
 # The most rounds one kick runs: a wake that lands during a round gets one more round (cmd_kick).
 KICK_ROUNDS=${KICK_ROUNDS:-3}
 # The board-save flag `fill --wake` reads (agentctl-inbox-triage --watch writes it, and a pass with more rows to judge than one call, judge_once), and the most rounds one runs: a
-# save that lands during a round gets one more round (fill_wake).
+# save that lands during a round gets one more round (fill.rs wake).
 DISPATCH_PROMOTE_WAKE=${DISPATCH_PROMOTE_WAKE:-${XDG_STATE_HOME:-$HOME/.local/state}/notes/board.changed}
 DISPATCH_PROMOTE_ROUNDS=${DISPATCH_PROMOTE_ROUNDS:-3}   # mechanism: a bound on rounds for saves systemd merged, as KICK_ROUNDS; the 15-min pass reads a save past it
 

@@ -23,6 +23,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_SOURCES_CMD", "acct_status"),
     ("BENCH_HOLDS_CMD", "dispatch_holds"),
     ("BENCH_ITEMS_CMD", "queue_view --state active"),
+    ("BENCH_HOLD_CHECK_CMD", "agent-hold check"),
     (
         "BENCH_DONE_ITEMS_CMD",
         "queue_view --state done --brief",
@@ -39,6 +40,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "notes board --json --done-days $BOARD_SHIP_DAYS",
     ),
     ("BENCH_ROADMAP_CMD", "notes projects --roadmap"),
+    ("BENCH_DOCTOR_PROJECTS_CMD", "notes doctor --projects"),
+    ("BOARD_OLDEST", "5"),
     ("BENCH_REVIEW_MAX_DAYS", "7"),
     ("BENCH_CI_MATCH_CMD", "hub ci --pool-match"),
     (

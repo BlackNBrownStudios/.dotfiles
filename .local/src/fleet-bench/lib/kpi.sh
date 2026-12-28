@@ -160,6 +160,7 @@ queue_section() {
 # _unscoped is an item with neither, never a role guessed from its title. With role, redo counts the
 # runs of that role: a run of an item in the window takes the item's own role, so an item and its redo
 # never split across two rows; a run of no item in the window takes the role it logged, else _unscoped.
+# With role and no class, runs also counts the subagent runs of the window (`subagent_pairs` in models.rs).
 # lane is the model-lane lane the item's run logged under (the
 # run its lane_run= names; unrouted when it has none), so a lane's trial candidate is scored on its
 # own lane's landings; with lane alone, redo counts the runs of that lane. This is the evidence a
@@ -207,7 +208,7 @@ models_section() {
     cols="Class | " ;;
   esac
   case ",$by," in *,role,*)
-    echo "Role is the system the item's board row is scoped to (\`fix(ci)\` is ci), stamped on its sessions' outcome rows by \`agentctl-session-outcomes\`, else the role \`model-lane log --role\` recorded on its run (a subagent's agent type, a runner's conf); _unscoped is an item with neither. Redo counts the runs of that role: a run of an item in the window takes the item's role, any other the role it logged. A runner is a role of its own, its conf name. Runs adds its calls in the window from this machine's ledger, and from other machines' outcome rows, which name a runner only for a headless session the nightly writer's own ledger holds, so some of their calls are missing. Cost adds the priced calls; Per PR leaves them out. A call inside an item's session (ask-resume) is in that item's Cost too, so rows do not add to a total."
+    echo "Role is the system the item's board row is scoped to (\`fix(ci)\` is ci), stamped on its sessions' outcome rows by \`agentctl-session-outcomes\`, else the role \`model-lane log --role\` recorded on its run (a subagent's agent type, a runner's conf); _unscoped is an item with neither. Redo counts the runs of that role: a run of an item in the window takes the item's role, any other the role it logged. Each subagent run of the window counts under its agent type, from its session's outcome row alone (a \`model-lane log\` line that names an agent type rates its run and adds none), so a run shows once \`agentctl-session-outcomes\` has observed the session, and not when split by class too; its cost is in that session's, so a row of only subagent runs has none. A runner is a role of its own, its conf name. Runs adds its calls in the window from this machine's ledger, and from other machines' outcome rows, which name a runner only for a headless session the nightly writer's own ledger holds, so some of their calls are missing. Cost adds the priced calls; Per PR leaves them out. A call inside an item's session (ask-resume) is in that item's Cost too, so rows do not add to a total."
     echo
     cols="${cols}Role | " ;;
   esac
@@ -249,10 +250,12 @@ nearest_promotion_line() {
 # the pairs table's own join, and whose agent is not claude: a row it redid, or landed for a trainee, keeps the
 # item's trainee field), and on a day with none the floor's causes from BENCH_TRAINEE_FLOOR_LOG (fleet-dispatch
 # trainee_floor_record), so a day that landed nothing says why after the journal that held it rolled (ar-10582).
+# The read starts a day before the oldest day: --since goes by the done/<date> an item is filed under, and one
+# filed late on the day before can finish on the oldest day (ar-11531); the store keeps only the 7 days' finishes.
 # An unreadable queue reads ?.
 trainee_days() {
   local items
-  items=$(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_MODELS" --since "$(date -u -d "@$(( $1 - 6 * 86400 ))" +%F)" 2>/dev/null) || { echo "- Last 7 days: ? (the queue's done items unreadable)"; return 0; }
+  items=$(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_MODELS" --since "$(date -u -d "@$(( $1 - 7 * 86400 ))" +%F)" 2>/dev/null) || { echo "- Last 7 days: ? (the queue's done items unreadable)"; return 0; }
   bench_store trainee-days --now "$1" --lanes "$BENCH_LANE_LOG" --floor "$BENCH_TRAINEE_FLOOR_LOG" <<<"$items"
 }
 

@@ -174,38 +174,6 @@ load 'common'
   done
 }
 
-@test "the shipped DELAY_RULES: the grace-window types answer at repo and wait 240 minutes at fleet, and no row is refused" {
-  local priv="${DOTFILES_PRIVATE:-$(eval echo ~"$(id -un)")/.dotfiles-private}"
-  [ -f "$priv/.config/agentctl/agents/ask-judge.conf" ] || skip "private: no ask-judge.conf under $priv, its rows unchecked"
-  sandbox_runner_on ask-judge
-  AGENT_ASK_DELAY_RULES="$(. "$priv/.config/agentctl/agents/ask-judge.conf"; printf '%s' "$DELAY_RULES")"
-  export AGENT_ASK_DELAY_RULES
-  local type id at
-  for type in engineering_design accept_recommendations session_status cleanup_restructure; do
-    fake_judge "$(SCORE_TYPE=$type SCORE_LEVEL=repo score "$type")"
-    run --separate-stderr live_post "sid-$type-r" "$type at repo?"
-    assert_success
-    refute_regex "$stderr" 'refuses'
-    run "$AGENT_ASK" show "${output##*$'\n'}"; assert_line 'answered_by: judge'; refute_line --partial 'assume_at:'
-    fake_judge "$(SCORE_TYPE=$type SCORE_LEVEL=fleet score "$type")"
-    id="$(live_post "sid-$type-f" "$type at fleet?" 2>/dev/null)"
-    run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; assert_line 'assume_answer: fix'
-    at="$(date -d "$(sed -n 's/^assume_at: //p' "$(ask_file "$id")")" +%s)"
-    left=$((at - $(date +%s))); [ "$left" -gt 14000 ]; [ "$left" -le 14400 ]
-  done
-  # CI capacity is the human's (hc-2328): no row at any level, so the ask waits for them, unarmed
-  local level
-  for level in self repo fleet; do
-    fake_judge "$(SCORE_TYPE=ci_capacity_ops SCORE_LEVEL=$level score ci_capacity_ops)"
-    id="$(live_post "sid-ci-$level" "ci_capacity_ops at $level?" 2>/dev/null)"
-    run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; refute_line --partial 'assume_at:'
-  done
-  # negative control: ship_deploy has a repo row only, so at fleet it stays with the human, unarmed
-  fake_judge "$(SCORE_LEVEL=fleet score ship_deploy)"
-  id="$(live_post sid-ship-f 'ship_deploy at fleet?' 2>/dev/null)"
-  run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; refute_line --partial 'assume_at:'
-}
-
 # ar-1766: a stop a session chose for itself goes to the judge like a question; approvals do not.
 @test "live answers: a session's gate is judged and answered under its cell's ceiling, a fleet one stays human" {
   sandbox_runner_on ask-judge

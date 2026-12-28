@@ -111,7 +111,7 @@ fn scan(env: &Env, lessons: &[Lesson], days: i64) -> Result<usize, String> {
     if due.is_empty() {
         return Ok(0);
     }
-    let registry = registry(env)?;
+    let registry = registry(&env.sessions)?;
     for (lesson, window, from, to) in &due {
         let (sessions, hits) = measure(&registry, lesson, *from as f64, *to as f64)?;
         let row = Value::obj(vec![
@@ -132,17 +132,22 @@ fn scan(env: &Env, lessons: &[Lesson], days: i64) -> Result<usize, String> {
     Ok(due.len())
 }
 
-/// The registry's newest row of each session.
-fn registry(env: &Env) -> Result<Vec<Value>, String> {
-    let mut files = outcomes::files(&env.sessions)?;
+/// The registry's newest row of each session. A value that is not an object is named and skipped, so
+/// one bad line never ends the night's scan; text that is not JSON still fails it, since the rows after
+/// it in that file would be lost unseen.
+pub(super) fn registry(sessions: &Path) -> Result<Vec<Value>, String> {
+    let mut files = outcomes::files(sessions)?;
     files.retain(|f| f.ends_with("sessions.jsonl"));
-    let rows = outcomes::newest(&files, None)?;
+    let rows = outcomes::newest_with(&files, None, |why| {
+        eprintln!("{NAME} lessons: {why}: skipped");
+        Ok(())
+    })?;
     Ok(rows.values().filter_map(|t| json::parse(t)).collect())
 }
 
-/// The project's sessions that stopped in the window with a transcript on disk, and how many of them ran
-/// a command the sig matches.
-fn measure(
+/// The project's sessions that stopped in the window with a transcript on disk that reads, and how many
+/// of them ran a command the sig matches.
+pub(super) fn measure(
     registry: &[Value],
     lesson: &Lesson,
     from: f64,
@@ -155,16 +160,29 @@ fn measure(
     let paths = registry.iter().filter(inside);
     let paths = paths.filter_map(|r| r.at("transcript").as_str().map(Path::new));
     let paths: Vec<&Path> = paths.filter(|p| p.is_file()).collect();
-    let hits = paths.chunks(BATCH).map(|batch| matched(&lesson.sig, batch));
-    Ok((paths.len(), hits.sum::<Result<usize, String>>()?))
+    let (mut sessions, mut hits) = (0, 0);
+    for batch in paths.chunks(BATCH) {
+        let (read, hit) = matched(&lesson.sig, batch)?;
+        sessions += read;
+        hits += hit;
+    }
+    Ok((sessions, hits))
 }
 
-/// How many of the transcripts ran a command the sig matches.
-fn matched(sig: &str, transcripts: &[&Path]) -> Result<usize, String> {
+/// How many of the transcripts read, and how many of those ran a command the sig matches. One that
+/// will not read (its mode, or pruned since it was listed) is named and counts in neither.
+pub(super) fn matched(sig: &str, transcripts: &[&Path]) -> Result<(usize, usize), String> {
     let mut input = json::text(sig).to_json();
+    let mut read = 0;
     for path in transcripts {
-        input.push('\n');
-        input.push_str(&Value::Arr(commands(path)?).to_json());
+        match commands(path) {
+            Ok(commands) => {
+                input.push('\n');
+                input.push_str(&Value::Arr(commands).to_json());
+                read += 1;
+            }
+            Err(why) => eprintln!("{NAME} lessons: transcript {why}: skipped"),
+        }
     }
     let opt = Opt {
         stdin: Some(&input),
@@ -172,7 +190,7 @@ fn matched(sig: &str, transcripts: &[&Path]) -> Result<usize, String> {
     };
     let got = run(&["jq", "-n", HITS], &opt);
     match got.out.trim().parse() {
-        Ok(hits) if got.ok() => Ok(hits),
+        Ok(hits) if got.ok() => Ok((read, hits)),
         _ => Err(format!("sig {sig} unread (jq exit {})", got.code)),
     }
 }

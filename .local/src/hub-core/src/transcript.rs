@@ -1,4 +1,5 @@
-//! Page through a Claude transcript JSONL by byte offset.
+//! Page through a transcript JSONL by byte offset: Claude's, or another harness's through its own
+//! line parser (`crate::conversation`).
 //!
 //! Transcripts grow to tens of MB, so a page is read from the end backwards in
 //! chunks and never loads the whole file. Offsets always sit on a line start, so a
@@ -46,6 +47,63 @@ pub struct Event {
     pub error: bool,
 }
 
+impl Event {
+    fn new(ts: &str, role: &'static str, kind: &'static str, text: &str) -> Event {
+        Event {
+            ts: ts.to_string(),
+            role,
+            kind,
+            tool: None,
+            text: Shown::note_lines(&clip(text)),
+            id: None,
+            error: false,
+        }
+    }
+
+    /// Words `role` said.
+    pub fn said(ts: &str, role: &'static str, text: &str) -> Event {
+        Event::new(ts, role, "text", text)
+    }
+
+    /// A call of `tool`; `id` is what its result names.
+    pub fn call(ts: &str, id: Option<String>, tool: Option<String>, input: &str) -> Event {
+        Event {
+            id,
+            tool,
+            ..Event::new(ts, "assistant", "tool_use", input)
+        }
+    }
+
+    /// What the call `id` gave back.
+    pub fn result(ts: &str, id: Option<String>, text: &str, error: bool) -> Event {
+        Event {
+            id,
+            error,
+            ..Event::new(ts, "user", "tool_result", text)
+        }
+    }
+}
+
+/// One line of a log to zero or more events.
+pub type Parse = fn(&[u8]) -> Vec<Event>;
+
+/// Which events a page asks for: those `after` an offset it holds, else up to `limit` ending at
+/// `before` (default: the end).
+#[derive(Clone, Copy, Debug)]
+pub struct Want {
+    pub before: Option<u64>,
+    pub after: Option<u64>,
+    pub limit: usize,
+}
+
+/// The page of the log at `path` that `want` asks for, each line read by `parse`.
+pub fn page(path: &Path, parse: Parse, want: Want) -> std::io::Result<Page> {
+    match want.after {
+        Some(after) => page_after(path, parse, after, want.limit),
+        None => page_before(path, parse, want.before, want.limit),
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct Page {
     pub events: Vec<Event>,
@@ -56,7 +114,12 @@ pub struct Page {
 }
 
 /// Up to `limit` events ending at `before` (default: end of file).
-pub fn page_before(path: &Path, before: Option<u64>, limit: usize) -> std::io::Result<Page> {
+fn page_before(
+    path: &Path,
+    parse: Parse,
+    before: Option<u64>,
+    limit: usize,
+) -> std::io::Result<Page> {
     let mut f = File::open(path)?;
     let len = f.metadata()?.len();
     let end = complete_end(&mut f, before.unwrap_or(len).min(len))?;
@@ -88,7 +151,7 @@ pub fn page_before(path: &Path, before: Option<u64>, limit: usize) -> std::io::R
         let base = pos + split as u64;
 
         for (off, line) in lines_with_offsets(&complete).into_iter().rev() {
-            let mut evs = parse_line(line);
+            let mut evs = parse(line);
             evs.reverse();
             rev.extend(evs);
             start = base + off as u64;
@@ -110,11 +173,11 @@ pub fn page_before(path: &Path, before: Option<u64>, limit: usize) -> std::io::R
 
 /// Every event from `after` to the last complete line. Falls back to the newest
 /// page when the gap is too large to send in one response.
-pub fn page_after(path: &Path, after: u64, limit: usize) -> std::io::Result<Page> {
+fn page_after(path: &Path, parse: Parse, after: u64, limit: usize) -> std::io::Result<Page> {
     let mut f = File::open(path)?;
     let len = f.metadata()?.len();
     if after > len || len - after > MAX_FORWARD {
-        return page_before(path, None, limit);
+        return page_before(path, parse, None, limit);
     }
     let mut buf = Vec::with_capacity((len - after) as usize);
     f.seek(SeekFrom::Start(after))?;
@@ -127,7 +190,7 @@ pub fn page_after(path: &Path, after: u64, limit: usize) -> std::io::Result<Page
     buf.truncate(cut);
     let events = lines_with_offsets(&buf)
         .into_iter()
-        .flat_map(|(_, l)| parse_line(l))
+        .flat_map(|(_, l)| parse(l))
         .collect();
     Ok(Page {
         events,
@@ -136,8 +199,8 @@ pub fn page_after(path: &Path, after: u64, limit: usize) -> std::io::Result<Page
     })
 }
 
-/// Pull `end` back to just after the last newline, so a line Claude is still
-/// writing is never parsed half-done.
+/// Pull `end` back to just after the last newline, so a line still being
+/// written is never parsed half-done.
 fn complete_end(f: &mut File, end: u64) -> std::io::Result<u64> {
     let mut pos = end;
     let mut buf = [0u8; 4096];
@@ -165,7 +228,7 @@ fn lines_with_offsets(buf: &[u8]) -> Vec<(usize, &[u8])> {
     out
 }
 
-/// One JSONL line to zero or more display events. Meta lines (system reminders,
+/// Claude's [`Parse`]. Meta lines (system reminders,
 /// command echoes), thinking blocks and non-message records are dropped.
 pub fn parse_line(line: &[u8]) -> Vec<Event> {
     let Ok(v) = serde_json::from_slice::<Value>(line) else {
@@ -179,41 +242,27 @@ pub fn parse_line(line: &[u8]) -> Vec<Event> {
     if v.get("isMeta").and_then(Value::as_bool) == Some(true) {
         return Vec::new();
     }
-    let ts = v
-        .get("timestamp")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let ev = |kind, tool: Option<String>, text: String| Event {
-        ts: ts.clone(),
-        role,
-        kind,
-        tool,
-        text: Shown::note_lines(&clip(&text)),
-        id: None,
-        error: false,
-    };
+    let ts = v.get("timestamp").and_then(Value::as_str).unwrap_or("");
     let id = |b: &Value, key| b.get(key).and_then(Value::as_str).map(String::from);
 
     match v.pointer("/message/content") {
-        Some(Value::String(s)) => vec![ev("text", None, s.clone())],
+        Some(Value::String(s)) => vec![Event::said(ts, role, s)],
         Some(Value::Array(blocks)) => blocks
             .iter()
             .filter_map(|b| match b.get("type").and_then(Value::as_str)? {
-                "text" => Some(ev("text", None, str_of(b.get("text")))),
-                "tool_use" => Some(Event {
-                    id: id(b, "id"),
-                    ..ev(
-                        "tool_use",
-                        b.get("name").and_then(Value::as_str).map(String::from),
-                        tool_input(b.get("input")),
-                    )
-                }),
-                "tool_result" => Some(Event {
-                    id: id(b, "tool_use_id"),
-                    error: b.get("is_error").and_then(Value::as_bool) == Some(true),
-                    ..ev("tool_result", None, result_text(b.get("content")))
-                }),
+                "text" => Some(Event::said(ts, role, &str_of(b.get("text")))),
+                "tool_use" => Some(Event::call(
+                    ts,
+                    id(b, "id"),
+                    id(b, "name"),
+                    &tool_input(b.get("input")),
+                )),
+                "tool_result" => Some(Event::result(
+                    ts,
+                    id(b, "tool_use_id"),
+                    &result_text(b.get("content")),
+                    b.get("is_error").and_then(Value::as_bool) == Some(true),
+                )),
                 _ => None,
             })
             .collect(),
@@ -222,7 +271,7 @@ pub fn parse_line(line: &[u8]) -> Vec<Event> {
 }
 
 /// Tool result content is a string or an array of `{type:text,text}` blocks.
-fn result_text(v: Option<&Value>) -> String {
+pub(crate) fn result_text(v: Option<&Value>) -> String {
     match v {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Array(items)) => items
@@ -298,7 +347,7 @@ mod tests {
         let mut seen = Vec::new();
         let mut before = None;
         loop {
-            let page = page_before(&p, before, 1000).unwrap();
+            let page = page_before(&p, parse_line, before, 1000).unwrap();
             let mut texts: Vec<String> = page
                 .events
                 .into_iter()
@@ -323,13 +372,13 @@ mod tests {
             "partial",
             &format!("{}{}{{\"type\":\"user\",\"mess", user(1), user(2)),
         );
-        let page = page_before(&p, None, 10).unwrap();
+        let page = page_before(&p, parse_line, None, 10).unwrap();
         assert_eq!(page.events.len(), 2);
         assert_eq!(page.end as usize, user(1).len() + user(2).len());
 
         let mut f = std::fs::OpenOptions::new().append(true).open(&p).unwrap();
         f.write_all(b"age\":{\"content\":\"msg 3\"}}\n").unwrap();
-        let fwd = page_after(&p, page.end, 10).unwrap();
+        let fwd = page_after(&p, parse_line, page.end, 10).unwrap();
         assert_eq!(fwd.events.len(), 1);
         assert_eq!(fwd.events[0].text.full(), "msg 3");
         assert_eq!(fwd.start, page.end);

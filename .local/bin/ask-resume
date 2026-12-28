@@ -82,8 +82,8 @@ run_resume() { # $1=id $2=project $3=command
   fi
   if [[ "$cmd" != run:* ]]; then
     command -v agentctl-run >/dev/null 2>&1 || { echo "ask-resume: agentctl-run not on PATH" >&2; return 1; }
-    # The caller's session, item and pane are not this run's, so none of them is recorded on it
-    # (agent-queue reads an empty one as unset).
+    # The caller's session, item and pane are not this run's, so none of them is recorded on it, here or
+    # by the close below (agent-queue reads an empty one as unset, and a close stamps AGENT_QUEUE_SID).
     slug="$(CLAUDE_CODE_SESSION_ID='' AGENT_QUEUE_ITEM='' TMUX='' agent-queue add --running --repeat \
       --project "$project" --from "ask:$id" --slug "$slug" --title "chore(asks): resume answered ask $id" "$cmd" |
       sed -n 's/^running \([^ ]*\) -> .*/\1/p')"
@@ -119,7 +119,7 @@ run_resume() { # $1=id $2=project $3=command
   # as literal arguments from each call site and logs the very arguments it passed, so a repeat shows
   # what agent-queue was given. A done ok refused with exit 7 (its open PR waits on its validate verdict, ar-8576) parks it in review. One refused with exit 9 (a plan phase whose box is still open, ar-9096) goes back to queued/ for its next start to tick it.
   # shellcheck disable=SC2016 # the inner shell's $1..$4: the prompt, max turns, the item and its session id
-  "${detach[@]}" env AGENT_QUEUE_ITEM="$slug" bash -c '
+  "${detach[@]}" env AGENT_QUEUE_ITEM="$slug" AGENT_QUEUE_SID="$sid" CLAUDE_CODE_SESSION_ID='' bash -c '
     agentctl-run --agent ask-resume -p "$1" --max-turns "$2" ${4:+--session-id "$4"}; rc=$?
     item="$3"
     close() { local r=0; agent-queue move "$item" "$@" >/dev/null || r=$?; [ "$r" != 7 ] || { set -- review; agent-queue move "$item" review >/dev/null && return; }; [ "$r" != 9 ] || { set -- queued --cause blocked; agent-queue move "$item" queued --cause blocked --why "its plan phase box is still open" >/dev/null && return; }; [ "$r" = 0 ] || echo "ask-resume: $item is left open: agent-queue move $item $*" >&2; }
