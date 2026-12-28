@@ -6,9 +6,9 @@
 //! filed: a row's first added or filed event, counted once; followups: those a session left as
 //! its own, read by the line's session (events.rs `session`: the outbox line's writer, never the
 //! triage that filed it, ar-10530), with no origin (field or `#origin/` tag: a plan phase or an
-//! agent-queue step is no follow-up); closed: done, or settled with a PR, each row id once a day
-//! (a row closed by a PR logs both, ar-11581); dropped: dropped or dup, kept apart so one board
-//! cut never reads as work closed.
+//! agent-queue step is no follow-up); closed: done, or settled with a PR, once per close (a row
+//! closed by a PR logs both; only a reopen lets it close again, ar-11581); dropped: dropped or
+//! dup, kept apart so one board cut never reads as work closed.
 
 use super::events::origin_tag;
 use super::kpi::{ratio, round_to, Obj};
@@ -97,11 +97,15 @@ fn counted<'a>(
         (&["dropped", "dup"], "dropped"),
         (&["reopened"], "reopened"),
     ] {
-        let mut seen = BTreeSet::new();
+        // A row already closed and not reopened since closes no second time (ar-11581).
+        let mut shut = BTreeSet::new();
         for e in ev {
             let a = e.at("action").as_str().unwrap_or("");
+            if k == "closed" && a == "reopened" {
+                shut.remove(&e.at("id").text());
+            }
             if kinds.contains(&a) && (a != "settled" || set(e.at("pr"))) {
-                if k == "closed" && !seen.insert((e.at("id").text(), day(e).ok()??)) {
+                if k == "closed" && !shut.insert(e.at("id").text()) {
                     continue;
                 }
                 add(e, k)?;
@@ -353,9 +357,10 @@ mod tests {
         assert_eq!(n("followups"), 2, "ar-1 and the line ar-8 left");
     }
 
-    /// A row closed by a PR logs done and settled: closed counts it once that day (ar-11581).
+    /// A row closed by a PR logs done and settled: closed counts it once, even across midnight,
+    /// and again only after a reopen (ar-11581).
     #[test]
-    fn a_row_done_and_settled_the_same_day_is_closed_once() {
+    fn a_row_done_and_settled_is_closed_once() {
         let ev = |a: &str, id: &str, ts: &str, pr: &str| {
             json::parse(&format!(
                 r#"{{"action":"{a}","id":"{id}","ts":"{ts}"{pr}}}"#
@@ -366,9 +371,11 @@ mod tests {
         let evs = [
             ev("done", "ar-1", "2026-12-22T10:00:00-08:00", ""),
             ev("settled", "ar-1", "2026-12-22T10:01:00-08:00", pr),
-            // NEGATIVE CONTROLS: another row the same day, and the same row closed again a day on.
-            ev("done", "ar-2", "2026-12-22T11:00:00-08:00", ""),
-            ev("settled", "ar-1", "2026-12-23T09:00:00-08:00", pr),
+            ev("done", "ar-2", "2026-12-22T23:50:00-08:00", ""),
+            ev("settled", "ar-2", "2026-12-23T00:10:00-08:00", pr),
+            // NEGATIVE CONTROL: a reopen lets the row close again.
+            ev("reopened", "ar-1", "2026-12-23T09:00:00-08:00", ""),
+            ev("done", "ar-1", "2026-12-23T10:00:00-08:00", ""),
         ];
         let kinds = counted(&evs, None).unwrap();
         let on = |d: &str| {
@@ -377,7 +384,11 @@ mod tests {
                 .count()
         };
         assert_eq!(on("2026-12-22"), 2, "ar-1 once, ar-2 once");
-        assert_eq!(on("2026-12-23"), 1);
+        assert_eq!(
+            on("2026-12-23"),
+            1,
+            "ar-1 after its reopen, not ar-2's settle"
+        );
     }
 
     #[test]
