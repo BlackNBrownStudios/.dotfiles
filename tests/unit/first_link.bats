@@ -5,7 +5,7 @@
 load '../vendor/bats-support/load'
 load '../vendor/bats-assert/load'
 
-LIB="$BATS_TEST_DIRNAME/../../.local/lib/first-link.sh"
+LIB="$BATS_TEST_DIRNAME/../../.local/src/installation_scripts/lib/first-link.sh"
 
 setup() {
   export HOME="$BATS_TEST_TMPDIR/home" CLAUDE_SKILLS="$BATS_TEST_TMPDIR/home/.claude/skills"

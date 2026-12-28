@@ -150,171 +150,75 @@ impl State {
         let h = home();
         let new = format!("{h}/{lp}.unfold-{}", self.stamp);
         let old = format!("{h}/{lp}.folded-{}", self.stamp);
-        let under = format!("{lp}/");
-        let mut links = Vec::new();
-        let mut other: HashMap<String, String> = HashMap::new();
-        for e in &self.manifest {
-            if !e.path.starts_with(&under) {
-                continue;
-            }
-            links.push((e.path.clone(), e.dir.clone()));
-            if e.dir != repo {
-                other.insert(e.path.clone(), e.dir.clone());
-            }
-        }
-        let other_under = |e: &str| {
-            let p = format!("{e}/");
-            other.keys().any(|k| k.starts_with(&p))
-        };
-        let mut queue: std::collections::VecDeque<String> = untracked_under(repo, lp)
-            .into_iter()
-            .map(|e| e.trim_end_matches('/').to_string())
-            .collect();
-        let (mut twins, mut moves, mut blockers, mut expanded, mut caches) =
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        while let Some(e) = queue.pop_front() {
-            let re = format!("{repo}/{e}");
-            let real_dir = Path::new(&re).is_dir() && !is_link(&re);
-            if other.contains_key(&e) || (is_link(&re) && other_under(&e)) {
-                twins.push(e);
-            } else if Path::new(&format!("{re}/.git")).exists() {
-                blockers.push(format!("{e}/ (a clone)"));
-            } else if e == lp || (real_dir && other_under(&e)) {
-                let kids = fs::read_dir(&re)
-                    .map(|rd| {
-                        rd.flatten()
-                            .map(|k| format!("{re}/{}", k.file_name().to_string_lossy()))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                for k in sorted(kids) {
-                    queue.push_back(k[repo.len() + 1..].to_string());
-                }
-                expanded.push(e);
-            } else if real_dir {
-                let spec = format!(":(literal){e}/");
-                if git(
-                    repo,
-                    &["ls-files", "--others", "--exclude-standard", "--", &spec],
-                )
-                .is_some_and(|o| !o.is_empty())
-                {
-                    blockers.push(format!("{e}/"));
-                } else if is_cache(&re) {
-                    caches.push(e);
-                } else {
-                    moves.push(e);
-                }
-            } else if git(repo, &["check-ignore", "-q", "--", &e]).is_some() {
-                moves.push(e);
-            } else {
-                blockers.push(e);
-            }
-        }
-        if !blockers.is_empty() {
-            eprintln!(
-                "  SKIP  {lp} - {} untracked path(s) git does not ignore, maybe work in progress: {}",
-                blockers.len(),
-                blockers.iter().take(5).cloned().collect::<Vec<_>>().join(" ")
-            );
-            return self.fail();
-        }
-        let mut ign = Ignore::load(repo);
-        let mut keeps = Vec::new();
-        for e in nul_records(git(
-            repo,
-            &["ls-files", "-z", "--", &format!(":(literal){lp}")],
-        )) {
-            if !ign.ignored(&e) {
-                continue;
-            }
-            let re = format!("{repo}/{e}");
-            if is_link(&re) && link_text(&re).is_some_and(|t| t.starts_with('/')) {
-                keeps.push(e);
-            } else {
-                blockers.push(e);
-            }
-        }
-        if !blockers.is_empty() {
-            eprintln!(
-                "  SKIP  {lp} - {} tracked path(s) stow ignores would leave $HOME: {}",
-                blockers.len(),
-                blockers
-                    .iter()
-                    .take(5)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            );
-            return self.fail();
-        }
-        if present(&new) || present(&old) {
-            eprintln!("  SKIP  {lp} - {new} or {old} already exists");
-            return self.fail();
-        }
         let at = format!("{h}/{lp}");
-        if dev_of(format!("{repo}/{lp}")) != dev_of(dirname(&at)) {
-            eprintln!("  SKIP  {lp} - the checkout and $HOME are on different filesystems");
+        let under = format!("{lp}/");
+        let links: Vec<(String, String)> = self
+            .manifest
+            .iter()
+            .filter(|e| e.path.starts_with(&under))
+            .map(|e| (e.path.clone(), e.dir.clone()))
+            .collect();
+        let other: HashMap<String, String> =
+            links.iter().filter(|(_, d)| d != repo).cloned().collect();
+        let mut plan = sort_untracked(repo, lp, &other);
+        if !plan.blockers.is_empty() {
+            skip_paths(
+                lp,
+                "untracked path(s) git does not ignore, maybe work in progress",
+                &plan.blockers,
+            );
             return self.fail();
         }
-        let Some(mode) = mode_of(format!("{repo}/{lp}")) else {
+        plan.keeps = tracked_keeps(repo, lp, &mut plan.blockers);
+        if !plan.blockers.is_empty() {
+            skip_paths(
+                lp,
+                "tracked path(s) stow ignores would leave $HOME",
+                &plan.blockers,
+            );
+            return self.fail();
+        }
+        let Some(mode) = unfold_preflight(lp, repo, &new, &old, &at) else {
             return self.fail();
         };
-        if fs::create_dir(&new).is_err() {
-            return self.fail();
-        }
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&new, fs::Permissions::from_mode(mode));
-        }
-        let rest = |p: &str| p[lp.len() + 1..].to_string();
-        let mut done = true;
-        for (path, dir) in &links {
-            let c = format!("{new}/{}", rest(path));
-            if !(mkdir_parent(&c) && link(&c, &format!("{dir}/{path}"))) {
-                done = false;
-                break;
-            }
-        }
-        for e in &keeps {
-            if !done {
-                break;
-            }
-            let c = format!("{new}/{}", rest(e));
-            let t = link_text(format!("{repo}/{e}")).unwrap_or_default();
-            if !(mkdir_parent(&c) && std::os::unix::fs::symlink(&t, &c).is_ok()) {
-                done = false;
-            }
-        }
         let mut moved = Vec::new();
-        if done {
-            for e in &moves {
-                if !move_entry(&format!("{repo}/{e}"), &format!("{new}/{}", rest(e))) {
-                    done = false;
-                    break;
-                }
-                moved.push(e.clone());
-            }
-        }
-        if done && fs::rename(&at, &old).is_ok() {
-            if fs::rename(&new, &at).is_ok() {
-                let _ = fs::remove_file(&old);
-            } else {
-                let _ = fs::rename(&old, &at);
-                done = false;
-            }
-        } else {
-            done = false;
-        }
+        let done = build_unfolded(&new, mode, lp, repo, &links, &plan, &mut moved)
+            && swap_in(&at, &old, &new);
         if !done {
             for e in &moved {
-                let _ = fs::rename(format!("{new}/{}", rest(e)), format!("{repo}/{e}"));
+                let _ = fs::rename(
+                    format!("{new}/{}", &e[lp.len() + 1..]),
+                    format!("{repo}/{e}"),
+                );
             }
             clear_links(&new);
             eprintln!("  FAIL  {lp} - unfold rolled back, the directory link is unchanged");
             return self.fail();
         }
-        for e in &twins {
+        self.drop_twins(repo, &plan.twins, &other);
+        for e in plan.expanded.iter().rev() {
+            let _ = fs::remove_dir(format!("{repo}/{e}"));
+        }
+        move_runtime_out(repo, lp, &other, &h, &mut moved);
+        print!(
+            "  unfolded  ~/{lp}: {} link(s), {} runtime entr(ies) moved out of the checkout, {} twin(s) removed",
+            links.len() + plan.keeps.len(),
+            moved.len(),
+            plan.twins.len()
+        );
+        if !plan.caches.is_empty() {
+            print!(
+                ", {} build cache(s) kept in the checkout",
+                plan.caches.len()
+            );
+        }
+        println!();
+        self.ok()
+    }
+
+    /// Twins of the other repo's files go from this checkout; one that differs is backed up first.
+    fn drop_twins(&mut self, repo: &str, twins: &[String], other: &HashMap<String, String>) {
+        for e in twins {
             let re = format!("{repo}/{e}");
             if let Some(src) = other.get(e) {
                 if Path::new(&re).is_file()
@@ -331,31 +235,6 @@ impl State {
             }
             let _ = fs::remove_file(&re);
         }
-        for e in expanded.iter().rev() {
-            let _ = fs::remove_dir(format!("{repo}/{e}"));
-        }
-        for e in untracked_under(repo, lp) {
-            let e = e.trim_end_matches('/').to_string();
-            let re = format!("{repo}/{e}");
-            if !other.contains_key(&e)
-                && !is_cache(&re)
-                && git(repo, &["check-ignore", "-q", "--", &e]).is_some()
-                && move_entry(&re, &format!("{h}/{e}"))
-            {
-                moved.push(e);
-            }
-        }
-        print!(
-            "  unfolded  ~/{lp}: {} link(s), {} runtime entr(ies) moved out of the checkout, {} twin(s) removed",
-            links.len() + keeps.len(),
-            moved.len(),
-            twins.len()
-        );
-        if !caches.is_empty() {
-            print!(", {} build cache(s) kept in the checkout", caches.len());
-        }
-        println!();
-        self.ok()
     }
 
     /// STALE: the dangling link goes, and a unit it served that still runs is stopped first.
@@ -520,4 +399,178 @@ fn runtime_dir() -> String {
         let uid = fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(0);
         format!("/run/user/{uid}")
     })
+}
+
+/// Where each untracked entry under ~/<lp> goes when the fold is undone.
+#[derive(Default)]
+struct UnfoldPlan {
+    twins: Vec<String>,
+    moves: Vec<String>,
+    blockers: Vec<String>,
+    expanded: Vec<String>,
+    caches: Vec<String>,
+    keeps: Vec<String>,
+}
+
+/// Sorts the checkout's untracked entries under `lp`, descending into a directory that holds
+/// the other repo's paths.
+fn sort_untracked(repo: &str, lp: &str, other: &HashMap<String, String>) -> UnfoldPlan {
+    let other_under = |e: &str| {
+        let p = format!("{e}/");
+        other.keys().any(|k| k.starts_with(&p))
+    };
+    let mut queue: std::collections::VecDeque<String> = untracked_under(repo, lp)
+        .into_iter()
+        .map(|e| e.trim_end_matches('/').to_string())
+        .collect();
+    let mut plan = UnfoldPlan::default();
+    while let Some(e) = queue.pop_front() {
+        let re = format!("{repo}/{e}");
+        let real_dir = Path::new(&re).is_dir() && !is_link(&re);
+        if other.contains_key(&e) || (is_link(&re) && other_under(&e)) {
+            plan.twins.push(e);
+        } else if Path::new(&format!("{re}/.git")).exists() {
+            plan.blockers.push(format!("{e}/ (a clone)"));
+        } else if e == lp || (real_dir && other_under(&e)) {
+            let kids = fs::read_dir(&re)
+                .map(|rd| {
+                    rd.flatten()
+                        .map(|k| format!("{re}/{}", k.file_name().to_string_lossy()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            for k in sorted(kids) {
+                queue.push_back(k[repo.len() + 1..].to_string());
+            }
+            plan.expanded.push(e);
+        } else if real_dir {
+            let spec = format!(":(literal){e}/");
+            let args = ["ls-files", "--others", "--exclude-standard", "--", &spec];
+            if git(repo, &args).is_some_and(|o| !o.is_empty()) {
+                plan.blockers.push(format!("{e}/"));
+            } else if is_cache(&re) {
+                plan.caches.push(e);
+            } else {
+                plan.moves.push(e);
+            }
+        } else if git(repo, &["check-ignore", "-q", "--", &e]).is_some() {
+            plan.moves.push(e);
+        } else {
+            plan.blockers.push(e);
+        }
+    }
+    plan
+}
+
+fn skip_paths(lp: &str, what: &str, paths: &[String]) {
+    eprintln!(
+        "  SKIP  {lp} - {} {what}: {}",
+        paths.len(),
+        paths.iter().take(5).cloned().collect::<Vec<_>>().join(" ")
+    );
+}
+
+/// Tracked paths under `lp` stow ignores: an absolute link is kept, anything else blocks.
+fn tracked_keeps(repo: &str, lp: &str, blockers: &mut Vec<String>) -> Vec<String> {
+    let mut ign = Ignore::load(repo);
+    let mut keeps = Vec::new();
+    let spec = format!(":(literal){lp}");
+    for e in nul_records(git(repo, &["ls-files", "-z", "--", &spec])) {
+        if !ign.ignored(&e) {
+            continue;
+        }
+        let re = format!("{repo}/{e}");
+        if is_link(&re) && link_text(&re).is_some_and(|t| t.starts_with('/')) {
+            keeps.push(e);
+        } else {
+            blockers.push(e);
+        }
+    }
+    keeps
+}
+
+/// The checkout dir's mode, None (after a SKIP line) when the unfold cannot be done safely.
+fn unfold_preflight(lp: &str, repo: &str, new: &str, old: &str, at: &str) -> Option<u32> {
+    if present(new) || present(old) {
+        eprintln!("  SKIP  {lp} - {new} or {old} already exists");
+        return None;
+    }
+    if dev_of(format!("{repo}/{lp}")) != dev_of(dirname(at)) {
+        eprintln!("  SKIP  {lp} - the checkout and $HOME are on different filesystems");
+        return None;
+    }
+    mode_of(format!("{repo}/{lp}"))
+}
+
+/// Fills `new` with the per-file links, the kept absolute links and the moved runtime entries;
+/// each entry moved is recorded in `moved` so a failure can put it back.
+fn build_unfolded(
+    new: &str,
+    mode: u32,
+    lp: &str,
+    repo: &str,
+    links: &[(String, String)],
+    plan: &UnfoldPlan,
+    moved: &mut Vec<String>,
+) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    if fs::create_dir(new).is_err() {
+        return false;
+    }
+    let _ = fs::set_permissions(new, fs::Permissions::from_mode(mode));
+    let rest = |p: &str| p[lp.len() + 1..].to_string();
+    for (path, dir) in links {
+        let c = format!("{new}/{}", rest(path));
+        if !(mkdir_parent(&c) && link(&c, &format!("{dir}/{path}"))) {
+            return false;
+        }
+    }
+    for e in &plan.keeps {
+        let c = format!("{new}/{}", rest(e));
+        let t = link_text(format!("{repo}/{e}")).unwrap_or_default();
+        if !(mkdir_parent(&c) && std::os::unix::fs::symlink(&t, &c).is_ok()) {
+            return false;
+        }
+    }
+    for e in &plan.moves {
+        if !move_entry(&format!("{repo}/{e}"), &format!("{new}/{}", rest(e))) {
+            return false;
+        }
+        moved.push(e.clone());
+    }
+    true
+}
+
+/// The built directory replaces the directory link at `at`; the link is restored on failure.
+fn swap_in(at: &str, old: &str, new: &str) -> bool {
+    if fs::rename(at, old).is_err() {
+        return false;
+    }
+    if fs::rename(new, at).is_ok() {
+        let _ = fs::remove_file(old);
+        return true;
+    }
+    let _ = fs::rename(old, at);
+    false
+}
+
+/// Ignored runtime entries left in the checkout under `lp` move out to $HOME.
+fn move_runtime_out(
+    repo: &str,
+    lp: &str,
+    other: &HashMap<String, String>,
+    h: &str,
+    moved: &mut Vec<String>,
+) {
+    for e in untracked_under(repo, lp) {
+        let e = e.trim_end_matches('/').to_string();
+        let re = format!("{repo}/{e}");
+        if !other.contains_key(&e)
+            && !is_cache(&re)
+            && git(repo, &["check-ignore", "-q", "--", &e]).is_some()
+            && move_entry(&re, &format!("{h}/{e}"))
+        {
+            moved.push(e);
+        }
+    }
 }

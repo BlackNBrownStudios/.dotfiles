@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # first-link.sh - the installer's first links, for a host whose dotfiles-deploy and skill-deploy
 # (Rust, fleet crate) are not built yet: a fresh install links before any build runs. Sourced by
-# installation_scripts/base_functions.sh. It only adds a link where nothing is; every repair and
+# base_functions.sh beside it. It only adds a link where nothing is; every repair and
 # every conflict is the Rust tools' job, and dotfiles-autopull runs both after its first build.
 #
 #   first_link_submodules <repo> <sub>...   each submodule path with nothing in $HOME, as one
@@ -10,8 +10,8 @@
 #                                           whose name has nothing in ~/.claude/skills, linked flat
 # Why bash: it runs before a Rust binary can exist on the machine (a fresh install).
 
-# shellcheck source=stow-link.sh
-. "$(dirname -- "${BASH_SOURCE[0]}")/stow-link.sh"
+# shellcheck source=../../../lib/stow-link.sh
+. "$(dirname -- "${BASH_SOURCE[0]}")/../../../lib/stow-link.sh"
 
 first_link_submodules() {
   local repo=$1 sub

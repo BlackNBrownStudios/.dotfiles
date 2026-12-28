@@ -74,6 +74,20 @@ fn resolve_gone(link: &str) -> String {
     format!("{}{tail}", real(&t))
 }
 
+/// One skill-deploy pass: where it links, and what it did.
+#[derive(Default)]
+struct Run {
+    dry: bool,
+    pubr: String,
+    privr: String,
+    skills: String,
+    linked: u32,
+    already: u32,
+    conflict: u32,
+    relinked: u32,
+    removed: u32,
+}
+
 /// skill-deploy [--dry-run] [--quiet]: exit 1 on any conflict or failed link.
 pub fn cli(args: &[String]) -> i32 {
     let (mut dry, mut quiet) = (false, false);
@@ -91,126 +105,153 @@ pub fn cli(args: &[String]) -> i32 {
     if let Some(rc) = super::refuse_work("skill-deploy") {
         return rc;
     }
-    let (pubr, privr, skills) = (pub_repo(), priv_repo(), skills_dir());
-    let _ = std::fs::create_dir_all(&skills);
-    let (mut linked, mut already, mut conflict, mut relinked, mut removed) = (0, 0, 0, 0, 0);
-    // name -> Some(source dir), None for a name both repos define
-    let mut owner: HashMap<String, Option<String>> = HashMap::new();
-    let mut first: HashMap<String, String> = HashMap::new();
-    for repo in [&pubr, &privr] {
-        let root = format!("{repo}/.claude/skills");
-        if !Path::new(&root).is_dir() {
-            continue;
-        }
-        for manifest in sorted(skill_files(&root)) {
-            let dir = dirname(&manifest);
-            let name = basename(&dir);
-            match owner.entry(name) {
-                Entry::Occupied(mut e) => {
-                    println!(
-                        "CONFLICT  {}  defined in BOTH {} and {dir} - skipped, resolve by hand",
-                        e.key(),
-                        first[e.key()]
-                    );
-                    e.insert(None);
-                    conflict += 1;
-                }
-                Entry::Vacant(e) => {
-                    first.insert(e.key().clone(), dir.clone());
-                    e.insert(Some(dir));
-                }
-            }
+    let mut r = Run {
+        dry,
+        pubr: pub_repo(),
+        privr: priv_repo(),
+        skills: skills_dir(),
+        ..Run::default()
+    };
+    let _ = std::fs::create_dir_all(&r.skills);
+    let owner = r.owners();
+    for name in sorted(owner.keys().cloned().collect()) {
+        if let Some(src) = &owner[&name] {
+            r.link_one(&name, src);
         }
     }
-    let ours = |p: &str| p.starts_with(&format!("{pubr}/")) || p.starts_with(&format!("{privr}/"));
-    for name in sorted(owner.keys().cloned().collect()) {
-        let Some(src) = owner[&name].clone() else {
-            continue;
-        };
-        let want = relative_to(Path::new(&skills), Path::new(&src));
+    r.prune_gone(&owner);
+    if !quiet {
+        println!(
+            "skill-deploy: {} linked, {} already correct, {} relinked, {} removed, {} conflict(s)",
+            r.linked, r.already, r.relinked, r.removed, r.conflict
+        );
+    }
+    i32::from(r.conflict > 0)
+}
+
+impl Run {
+    fn ours(&self, p: &str) -> bool {
+        p.starts_with(&format!("{}/", self.pubr)) || p.starts_with(&format!("{}/", self.privr))
+    }
+
+    /// name -> Some(source dir), None for a name both repos define (a CONFLICT).
+    fn owners(&mut self) -> HashMap<String, Option<String>> {
+        let mut owner: HashMap<String, Option<String>> = HashMap::new();
+        let mut first: HashMap<String, String> = HashMap::new();
+        for repo in [self.pubr.clone(), self.privr.clone()] {
+            let root = format!("{repo}/.claude/skills");
+            if !Path::new(&root).is_dir() {
+                continue;
+            }
+            for manifest in sorted(skill_files(&root)) {
+                let dir = dirname(&manifest);
+                match owner.entry(basename(&dir)) {
+                    Entry::Occupied(mut e) => {
+                        println!(
+                            "CONFLICT  {}  defined in BOTH {} and {dir} - skipped, resolve by hand",
+                            e.key(),
+                            first[e.key()]
+                        );
+                        e.insert(None);
+                        self.conflict += 1;
+                    }
+                    Entry::Vacant(e) => {
+                        first.insert(e.key().clone(), dir.clone());
+                        e.insert(Some(dir));
+                    }
+                }
+            }
+        }
+        owner
+    }
+
+    /// Links ~/.claude/skills/<name> to `src`, or repoints a link left by a moved source.
+    fn link_one(&mut self, name: &str, src: &str) {
+        let skills = self.skills.clone();
+        let want = relative_to(Path::new(&skills), Path::new(src));
         let link = format!("{skills}/{name}");
         if is_link(&link) {
-            let have = link_text(&link).unwrap_or_default();
-            if have == want {
-                already += 1;
-                continue;
-            }
-            let lives = Path::new(&link).exists();
-            let have_abs = if have.starts_with('/') {
-                have.clone()
-            } else {
-                format!("{skills}/{have}")
-            };
-            if lives && real(&have_abs) == real(&src) {
-                already += 1;
-                continue;
-            }
-            if !lives && ours(&resolve_gone(&link)) {
-                if dry {
-                    println!("WOULD RELINK {name}  (source moved) -> {want}");
-                } else if std::fs::remove_file(&link).is_ok()
-                    && std::os::unix::fs::symlink(&want, &link).is_ok()
-                {
-                    println!("RELINKED  {name} -> {want}");
-                } else {
-                    println!("FAILED    {name}  could not repoint stale link");
-                    conflict += 1;
-                    continue;
-                }
-                relinked += 1;
-                continue;
-            }
-            println!("CONFLICT  {name}  links to '{have}', expected '{want}' - skipped");
-            conflict += 1;
-            continue;
+            return self.check_link(name, src, &link, &want);
         }
         if Path::new(&link).exists() {
             println!("CONFLICT  {name}  exists as a real path in {skills} - skipped");
-            conflict += 1;
-            continue;
+            self.conflict += 1;
+            return;
         }
-        if dry {
+        if self.dry {
             println!("WOULD LINK  {name} -> {want}");
         } else if std::os::unix::fs::symlink(&want, &link).is_ok() {
             println!("LINKED    {name} -> {want}");
         } else {
             println!("FAILED    {name} -> {want}");
-            conflict += 1;
-            continue;
+            self.conflict += 1;
+            return;
         }
-        linked += 1;
+        self.linked += 1;
     }
-    let entries: Vec<String> = std::fs::read_dir(&skills)
-        .map(|rd| {
-            rd.flatten()
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .filter(|n| !n.starts_with('.'))
-                .collect()
-        })
-        .unwrap_or_default();
-    for name in sorted(entries) {
-        let link = format!("{skills}/{name}");
-        if !is_link(&link) || Path::new(&link).exists() || owner.contains_key(&name) {
-            continue;
-        }
-        if !ours(&resolve_gone(&link)) {
-            continue;
-        }
-        if dry {
-            println!("WOULD REMOVE {name}  (skill deleted from the repos)");
-        } else if std::fs::remove_file(&link).is_ok() {
-            println!("REMOVED   {name}  (skill deleted from the repos)");
+
+    /// An existing link: already right, a stale one of ours to repoint, or a CONFLICT.
+    fn check_link(&mut self, name: &str, src: &str, link: &str, want: &str) {
+        let have = link_text(link).unwrap_or_default();
+        let lives = Path::new(link).exists();
+        let have_abs = if have.starts_with('/') {
+            have.clone()
         } else {
-            println!("FAILED    {name}  could not remove stale link");
-            conflict += 1;
-            continue;
+            format!("{}/{have}", self.skills)
+        };
+        if have == want || (lives && real(&have_abs) == real(src)) {
+            self.already += 1;
+            return;
         }
-        removed += 1;
+        if lives || !self.ours(&resolve_gone(link)) {
+            println!("CONFLICT  {name}  links to '{have}', expected '{want}' - skipped");
+            self.conflict += 1;
+            return;
+        }
+        if self.dry {
+            println!("WOULD RELINK {name}  (source moved) -> {want}");
+        } else if std::fs::remove_file(link).is_ok()
+            && std::os::unix::fs::symlink(want, link).is_ok()
+        {
+            println!("RELINKED  {name} -> {want}");
+        } else {
+            println!("FAILED    {name}  could not repoint stale link");
+            self.conflict += 1;
+            return;
+        }
+        self.relinked += 1;
     }
-    if !quiet {
-        println!("skill-deploy: {linked} linked, {already} already correct, {relinked} relinked, {removed} removed, {conflict} conflict(s)");
+
+    /// Removes each dangling link of ours whose skill was deleted from the repos.
+    fn prune_gone(&mut self, owner: &HashMap<String, Option<String>>) {
+        let entries: Vec<String> = std::fs::read_dir(&self.skills)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.file_name().to_string_lossy().into_owned())
+                    .filter(|n| !n.starts_with('.'))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for name in sorted(entries) {
+            let link = format!("{}/{name}", self.skills);
+            if !is_link(&link) || Path::new(&link).exists() || owner.contains_key(&name) {
+                continue;
+            }
+            if !self.ours(&resolve_gone(&link)) {
+                continue;
+            }
+            if self.dry {
+                println!("WOULD REMOVE {name}  (skill deleted from the repos)");
+            } else if std::fs::remove_file(&link).is_ok() {
+                println!("REMOVED   {name}  (skill deleted from the repos)");
+            } else {
+                println!("FAILED    {name}  could not remove stale link");
+                self.conflict += 1;
+                continue;
+            }
+            self.removed += 1;
+        }
     }
-    i32::from(conflict > 0)
 }
 
 /// `find root -mindepth 2 -maxdepth 3 -name SKILL.md -type f`: a skill's SKILL.md, or one a

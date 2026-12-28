@@ -51,8 +51,9 @@ setup() {
 }
 
 @test "before the fleet crate is built, first-link.sh links a missing submodule as one directory and stow runs after" {
-  mkdir -p "$PUB/.local/lib"
-  cp "$REPO_ROOT/.local/lib/first-link.sh" "$REPO_ROOT/.local/lib/stow-link.sh" "$PUB/.local/lib/"
+  mkdir -p "$PUB/.local/lib" "$PUB/.local/src/installation_scripts/lib"
+  cp "$REPO_ROOT/.local/lib/stow-link.sh" "$PUB/.local/lib/"
+  cp "$REPO_ROOT/.local/src/installation_scripts/lib/first-link.sh" "$PUB/.local/src/installation_scripts/lib/"
   ln -sfn ../src/target/release/dotfiles-deploy "$PUB/.local/bin/dotfiles-deploy"
   run apply_dotfiles
   assert_success

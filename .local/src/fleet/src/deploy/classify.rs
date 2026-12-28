@@ -353,57 +353,15 @@ impl State {
                 continue;
             };
             let memo = format!("{root}/{name}");
-            let mut since = String::new();
-            let mut mine: HashSet<String> = HashSet::new();
-            if let Ok(b) = std::fs::read(&memo) {
-                let mut recs = b
-                    .split(|c| *c == 0)
-                    .map(|x| String::from_utf8_lossy(x).into_owned());
-                since = recs.next().unwrap_or_default();
-                mine.extend(recs.filter(|x| !x.is_empty()));
-                if git(
-                    &r,
-                    &[
-                        "rev-parse",
-                        "-q",
-                        "--verify",
-                        &format!("{since}^{{commit}}"),
-                    ],
-                )
-                .is_none()
-                {
-                    since.clear();
-                    mine.clear();
-                }
-            }
+            let (since, mut mine) = read_memo(&r, &memo);
             if since != head {
                 let range = if since.is_empty() {
                     head.clone()
                 } else {
                     format!("{since}..{head}")
                 };
-                match git(
-                    &r,
-                    &["log", "--no-renames", "--diff-filter=D", "--name-only", "--format=", "-z", &range],
-                ) {
-                    None => eprintln!(
-                        "dotfiles-deploy: NOT CHECKED - the history of {} cannot be read, so links in its retired directories may be missed",
-                        tilde(&r)
-                    ),
-                    Some(out) => {
-                        for d in nul_records(Some(out)) {
-                            let mut d = d.as_str();
-                            while d.contains('/') {
-                                d = strip_last(d);
-                                if !mine.insert(format!("/{d}")) {
-                                    break;
-                                }
-                            }
-                        }
-                        if self.apply {
-                            write_memo(&root, &memo, &head, &mine);
-                        }
-                    }
+                if add_deleted_dirs(&r, &range, &mut mine) && self.apply {
+                    write_memo(&root, &memo, &head, &mine);
                 }
             }
             all.extend(mine);
@@ -412,25 +370,8 @@ impl State {
         all
     }
 
-    fn link_findings(&mut self) {
-        self.held.clear();
-        let mut dirs: HashSet<String> = HashSet::new();
-        let mut deploys: HashSet<String> = HashSet::new();
-        for e in &self.manifest {
-            deploys.insert(e.path.clone());
-            let mut d = if e.path.contains('/') {
-                strip_last(&e.path)
-            } else {
-                ""
-            };
-            loop {
-                dirs.insert(format!("/{d}"));
-                if d.is_empty() {
-                    break;
-                }
-                d = if d.contains('/') { strip_last(d) } else { "" };
-            }
-        }
+    /// Every symlink directly under a manifest directory or a retired one that is still a real dir.
+    fn link_candidates(&mut self, dirs: &HashSet<String>) -> Vec<String> {
         let retired = self.load_retired();
         let mut starts = Vec::new();
         for d in dirs
@@ -455,51 +396,67 @@ impl State {
                 }
             }
         }
+        sorted(links)
+    }
+
+    /// A live directory link into a checkout directory no repo tracks: RUNTIME.
+    fn runtime_finding(&mut self, l: &str, rel: &str, dirs: &HashSet<String>) {
+        if self.only_missing || !Path::new(l).is_dir() || dirs.contains(&format!("/{rel}")) {
+            return;
+        }
+        let rl = real(l);
+        for (r, name) in self.repos.clone() {
+            if rl != real(format!("{r}/{rel}")) {
+                continue;
+            }
+            if Path::new(&format!("{r}/{rel}/.git")).exists() || self.tracked_anywhere(rel) {
+                continue;
+            }
+            self.findings.push(Finding {
+                status: "RUNTIME",
+                owner: name,
+                path: rel.to_string(),
+                phys: l.to_string(),
+                detail:
+                    "directory link to a checkout directory no repo tracks: all of it is runtime"
+                        .into(),
+            });
+        }
+    }
+
+    /// The repo a dangling link `l` points into, when the link is STALE rather than expected.
+    fn stale_repo(&self, l: &str, rel: &str, deploys: &HashSet<String>) -> Option<String> {
+        if deploys.contains(rel) {
+            return None;
+        }
+        if let Some(dir) = self.unbuilt.get(rel) {
+            if links_to(l, &format!("{dir}/{rel}")) && crate_link_builds(dir, rel) {
+                return None;
+            }
+        }
+        self.repo_of_target(l)
+    }
+
+    fn link_findings(&mut self) {
+        self.held.clear();
+        let (dirs, deploys) = manifest_dirs(&self.manifest);
         let mut why: HashMap<String, String> = HashMap::new();
         let mut held: HashMap<String, usize> = HashMap::new();
         let hp = format!("{}/", self.home);
-        for l in sorted(links) {
+        for l in self.link_candidates(&dirs) {
             let rel = l.strip_prefix(&hp).unwrap_or(&l).to_string();
             if Path::new(&l).exists() {
-                if self.only_missing || !Path::new(&l).is_dir() || dirs.contains(&format!("/{rel}"))
-                {
-                    continue;
-                }
-                let rl = real(&l);
-                for (r, name) in self.repos.clone() {
-                    if rl != real(format!("{r}/{rel}")) {
-                        continue;
-                    }
-                    if Path::new(&format!("{r}/{rel}/.git")).exists() || self.tracked_anywhere(&rel)
-                    {
-                        continue;
-                    }
-                    self.findings.push(Finding {
-                        status: "RUNTIME",
-                        owner: name,
-                        path: rel.clone(),
-                        phys: l.clone(),
-                        detail: "directory link to a checkout directory no repo tracks: all of it is runtime".into(),
-                    });
-                }
+                self.runtime_finding(&l, &rel, &dirs);
                 continue;
             }
-            if deploys.contains(&rel) {
-                continue;
-            }
-            if let Some(dir) = self.unbuilt.get(&rel) {
-                if links_to(&l, &format!("{dir}/{rel}")) && crate_link_builds(dir, &rel) {
-                    continue;
-                }
-            }
-            let Some(r) = self.repo_of_target(&l) else {
+            let Some(r) = self.stale_repo(&l, &rel, &deploys) else {
                 continue;
             };
-            let w = why
+            if !why
                 .entry(r.clone())
                 .or_insert_with(|| unsettled(&r))
-                .clone();
-            if !w.is_empty() {
+                .is_empty()
+            {
                 *held.entry(r).or_insert(0) += 1;
                 continue;
             }
@@ -541,6 +498,54 @@ impl State {
         }
     }
 
+    /// A manifest path with nothing at it: MISSING, once per fold point when a directory link serves it.
+    fn missing_finding(&mut self, e: &Entry, tgt: String, seen_fold: &mut HashSet<String>) {
+        if let Some(fold) = self.fold_point(&e.path, &e.dir) {
+            if seen_fold.insert(fold.clone()) {
+                self.findings.push(Finding {
+                    status: "MISSING",
+                    owner: e.owner.clone(),
+                    phys: self.at(&fold),
+                    path: fold,
+                    detail: "directory, one link serves every path under it".into(),
+                });
+            }
+            return;
+        }
+        let detail = if is_link(&tgt) {
+            "symlink dangles (target missing)"
+        } else {
+            "not linked into $HOME (stow has not run)"
+        };
+        self.findings.push(Finding {
+            status: "MISSING",
+            owner: e.owner.clone(),
+            path: e.path.clone(),
+            phys: tgt,
+            detail: detail.into(),
+        });
+    }
+
+    /// A served path whose first link is absolute: ABSLINK, once per link.
+    fn abs_finding(&mut self, e: &Entry, seen_abs: &mut HashSet<String>) {
+        let Some(lp) = self.first_link(&e.path) else {
+            return;
+        };
+        if !seen_abs.contains(&lp)
+            && link_text(self.at(&lp)).is_some_and(|t| t.starts_with('/'))
+            && real(self.at(&lp)) == real(format!("{}/{lp}", e.dir))
+        {
+            seen_abs.insert(lp.clone());
+            self.findings.push(Finding {
+                status: "ABSLINK",
+                owner: e.owner.clone(),
+                phys: self.at(&lp),
+                path: lp,
+                detail: "absolute link, stow does not own it, so `stow .` aborts".into(),
+            });
+        }
+    }
+
     fn classify_all(&mut self) {
         self.findings.clear();
         if self.only_missing {
@@ -562,30 +567,7 @@ impl State {
             let src = format!("{}/{}", e.dir, e.path);
             let tgt = self.at(&e.path);
             if !Path::new(&tgt).exists() {
-                if let Some(fold) = self.fold_point(&e.path, &e.dir) {
-                    if seen_fold.insert(fold.clone()) {
-                        self.findings.push(Finding {
-                            status: "MISSING",
-                            owner: e.owner.clone(),
-                            phys: self.at(&fold),
-                            path: fold,
-                            detail: "directory, one link serves every path under it".into(),
-                        });
-                    }
-                } else {
-                    let detail = if is_link(&tgt) {
-                        "symlink dangles (target missing)"
-                    } else {
-                        "not linked into $HOME (stow has not run)"
-                    };
-                    self.findings.push(Finding {
-                        status: "MISSING",
-                        owner: e.owner.clone(),
-                        path: e.path.clone(),
-                        phys: tgt,
-                        detail: detail.into(),
-                    });
-                }
+                self.missing_finding(&e, tgt, &mut seen_fold);
                 continue;
             }
             if self.only_missing || e.mode == "120000" {
@@ -594,22 +576,7 @@ impl State {
             let real_src = real(&src);
             let real_tgt = real(&tgt);
             if !real_src.is_empty() && real_tgt == real_src {
-                if let Some(lp) = self.first_link(&e.path) {
-                    if !seen_abs.contains(&lp)
-                        && link_text(self.at(&lp)).is_some_and(|t| t.starts_with('/'))
-                        && real(self.at(&lp)) == real(format!("{}/{lp}", e.dir))
-                    {
-                        seen_abs.insert(lp.clone());
-                        self.findings.push(Finding {
-                            status: "ABSLINK",
-                            owner: e.owner.clone(),
-                            phys: self.at(&lp),
-                            path: lp,
-                            detail: "absolute link, stow does not own it, so `stow .` aborts"
-                                .into(),
-                        });
-                    }
-                }
+                self.abs_finding(&e, &mut seen_abs);
                 continue;
             }
             self.findings.push(Finding {
@@ -642,6 +609,75 @@ impl State {
 }
 
 /// `%Y%m%dT%H%M%S` in the local zone, once a run: every backup of a run sits under one stamp.
+/// Every directory ("/<dir>", "/" for $HOME) holding a manifest path, and the paths themselves.
+fn manifest_dirs(manifest: &[Entry]) -> (HashSet<String>, HashSet<String>) {
+    let mut dirs: HashSet<String> = HashSet::new();
+    let mut deploys: HashSet<String> = HashSet::new();
+    for e in manifest {
+        deploys.insert(e.path.clone());
+        let mut d = if e.path.contains('/') {
+            strip_last(&e.path)
+        } else {
+            ""
+        };
+        loop {
+            dirs.insert(format!("/{d}"));
+            if d.is_empty() {
+                break;
+            }
+            d = if d.contains('/') { strip_last(d) } else { "" };
+        }
+    }
+    (dirs, deploys)
+}
+
+/// The memo's head and its dirs, both empty when there is none or its head left the history.
+fn read_memo(r: &str, memo: &str) -> (String, HashSet<String>) {
+    let Ok(b) = std::fs::read(memo) else {
+        return (String::new(), HashSet::new());
+    };
+    let mut recs = b
+        .split(|c| *c == 0)
+        .map(|x| String::from_utf8_lossy(x).into_owned());
+    let since = recs.next().unwrap_or_default();
+    let mine: HashSet<String> = recs.filter(|x| !x.is_empty()).collect();
+    let spec = format!("{since}^{{commit}}");
+    if git(r, &["rev-parse", "-q", "--verify", &spec]).is_none() {
+        return (String::new(), HashSet::new());
+    }
+    (since, mine)
+}
+
+/// Adds "/<dir>" for every directory `range` deleted a file from; false when the log cannot be read.
+fn add_deleted_dirs(r: &str, range: &str, mine: &mut HashSet<String>) -> bool {
+    let args = [
+        "log",
+        "--no-renames",
+        "--diff-filter=D",
+        "--name-only",
+        "--format=",
+        "-z",
+        range,
+    ];
+    let Some(out) = git(r, &args) else {
+        eprintln!(
+            "dotfiles-deploy: NOT CHECKED - the history of {} cannot be read, so links in its retired directories may be missed",
+            tilde(r)
+        );
+        return false;
+    };
+    for d in nul_records(Some(out)) {
+        let mut d = d.as_str();
+        while d.contains('/') {
+            d = strip_last(d);
+            if !mine.insert(format!("/{d}")) {
+                break;
+            }
+        }
+    }
+    true
+}
+
 fn stamp() -> String {
     crate::clock::local_stamp(crate::clock::now_f64() as i64).replacen('-', "T", 1)
 }

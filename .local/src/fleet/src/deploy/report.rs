@@ -38,95 +38,119 @@ enum Format {
     Json,
 }
 
-/// dotfiles-deploy: exit 0 clean (or converged), 1 work to do (or did not converge), 2 refused.
-pub fn cli(args: &[String]) -> i32 {
-    let (mut apply, mut format, mut only_missing, mut only) =
-        (false, Format::Text, false, Vec::new());
+/// The parsed command line.
+struct Args {
+    apply: bool,
+    format: Format,
+    only_missing: bool,
+    only: Vec<String>,
+}
+
+/// Parses the flags; Err is the exit code (help printed, or a usage error said).
+fn parse(args: &[String]) -> Result<Args, i32> {
+    let mut a = Args {
+        apply: false,
+        format: Format::Text,
+        only_missing: false,
+        only: Vec::new(),
+    };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--check" => apply = false,
-            "--apply" => apply = true,
-            "--quiet" => format = Format::Quiet,
-            "--json" => format = Format::Json,
-            "--missing" => only_missing = true,
+            "--check" => a.apply = false,
+            "--apply" => a.apply = true,
+            "--quiet" => a.format = Format::Quiet,
+            "--json" => a.format = Format::Json,
+            "--missing" => a.only_missing = true,
             "--only" => {
                 let Some(p) = args.get(i + 1) else {
                     eprintln!("dotfiles-deploy: --only needs a directory");
-                    return 2;
+                    return Err(2);
                 };
                 if p.starts_with('/') || p == "." || p == "./" || p == ".." || p.starts_with("../")
                 {
                     eprintln!("dotfiles-deploy: --only takes a path under ~, relative: {p}");
-                    return 2;
+                    return Err(2);
                 }
-                only.push(p.strip_suffix('/').unwrap_or(p).to_string());
+                a.only.push(p.strip_suffix('/').unwrap_or(p).to_string());
                 i += 1;
             }
-            "-h" | "--help" => return super::print_help(HELP),
-            a => {
-                eprintln!("dotfiles-deploy: unknown argument: {a} (try --help)");
-                return 2;
+            "-h" | "--help" => return Err(super::print_help(HELP)),
+            x => {
+                eprintln!("dotfiles-deploy: unknown argument: {x} (try --help)");
+                return Err(2);
             }
         }
         i += 1;
     }
+    Ok(a)
+}
+
+/// dotfiles-deploy: exit 0 clean (or converged), 1 work to do (or did not converge), 2 refused.
+pub fn cli(args: &[String]) -> i32 {
+    let a = match parse(args) {
+        Ok(a) => a,
+        Err(rc) => return rc,
+    };
     if let Some(rc) = super::refuse_work("dotfiles-deploy") {
         return rc;
     }
-    let mut s = match State::build(only_missing, only, apply) {
+    let mut s = match State::build(a.only_missing, a.only, a.apply) {
         Ok(s) => s,
         Err(rc) => return rc,
     };
     s.classify();
-    if format == Format::Text && !s.held.is_empty() {
+    if a.format == Format::Text {
         for h in &s.held {
             eprintln!("{h}");
         }
     }
-    let n = s.manifest.len();
-    if apply {
-        if s.findings.is_empty() {
-            if s.only_missing {
-                println!(
-                    "dotfiles-deploy: nothing to attach - none of {n} deploy path(s) is missing"
-                );
-            } else {
-                println!("dotfiles-deploy: nothing to do - all {n} deploy path(s) already resolve to their tracked source");
-            }
-            return 0;
-        }
-        println!("dotfiles-deploy: repairing {} path(s)", s.findings.len());
-        print!("{}", diffs(&s));
-        println!();
-        s.apply_all();
-        s.classify();
-        if s.findings.is_empty() && s.failed == 0 {
-            if s.only_missing {
-                println!("\ndotfiles-deploy: converged - {} path(s) linked or pruned, none missing now (copies not checked: --missing)", s.applied);
-            } else {
-                println!(
-                    "\ndotfiles-deploy: converged - {} path(s) repaired, re-check is clean",
-                    s.applied
-                );
-            }
-            return 0;
-        }
-        eprintln!(
-            "\ndotfiles-deploy: DID NOT CONVERGE - {} repaired, {} refused, {} still wrong",
-            s.applied,
-            s.failed,
-            s.findings.len()
-        );
-        eprint!("{}", text(&s));
-        return 1;
+    if a.apply {
+        return apply(&mut s);
     }
-    match format {
+    match a.format {
         Format::Quiet => {}
         Format::Json => print!("{}", json(&s)),
         Format::Text => print!("{}", text(&s)),
     }
     i32::from(!s.findings.is_empty())
+}
+
+/// --apply: repair every finding, then re-check; 0 when it converged.
+fn apply(s: &mut State) -> i32 {
+    let n = s.manifest.len();
+    if s.findings.is_empty() {
+        if s.only_missing {
+            println!("dotfiles-deploy: nothing to attach - none of {n} deploy path(s) is missing");
+        } else {
+            println!("dotfiles-deploy: nothing to do - all {n} deploy path(s) already resolve to their tracked source");
+        }
+        return 0;
+    }
+    println!("dotfiles-deploy: repairing {} path(s)", s.findings.len());
+    print!("{}", diffs(s));
+    println!();
+    s.apply_all();
+    s.classify();
+    if s.findings.is_empty() && s.failed == 0 {
+        if s.only_missing {
+            println!("\ndotfiles-deploy: converged - {} path(s) linked or pruned, none missing now (copies not checked: --missing)", s.applied);
+        } else {
+            println!(
+                "\ndotfiles-deploy: converged - {} path(s) repaired, re-check is clean",
+                s.applied
+            );
+        }
+        return 0;
+    }
+    eprintln!(
+        "\ndotfiles-deploy: DID NOT CONVERGE - {} repaired, {} refused, {} still wrong",
+        s.applied,
+        s.failed,
+        s.findings.len()
+    );
+    eprint!("{}", text(s));
+    1
 }
 
 /// The diff of each MIRROR copy whose content differs, DIFF_CAP lines each.
