@@ -1086,6 +1086,7 @@ queued_item() {
 
 # units_left <here> [<workers>]: the last pass's headroom, that many run units free here and on the workers.
 units_left() {
+  export DISPATCH_KEPT_MIN=45   # the sandbox's 0 reads no kept headroom at all
   mkdir -p "$(dirname "$HEADROOM")"
   printf '{"slots_free":%s,"workers_free":%s}\n' "$1" "${2:-0}" > "$HEADROOM"
 }
