@@ -250,6 +250,24 @@ impl Run {
     fn take(&mut self, m: &Move) {
         let (p, id) = (m.project.as_str(), m.id.as_str());
         match m.mv.as_str() {
+            "link" => self.link(m),
+            "project" => self.project(m),
+            "settle" => self.settle.push(format!("{p}:{id}")),
+            "shape" | "sheet" | "gate" | "ungate" => match self.moved_row(m) {
+                Ok(()) => {
+                    sys::logline(&format!("route: {} {p} agent row {id} ({})", m.mv, m.why));
+                    self.moved += 1;
+                }
+                Err(why) => say(sys::TOOL, &format!("route: {why}")),
+            },
+            _ => {}
+        }
+    }
+
+    /// A shape, sheet, gate or ungate move made on the row; Err says why it was not.
+    fn moved_row(&mut self, m: &Move) -> Result<(), String> {
+        let (p, id) = (m.project.as_str(), m.id.as_str());
+        match m.mv.as_str() {
             "shape" => {
                 let rules = self.rules.get_or_insert_with(Rules::load);
                 let row = Value::obj(vec![
@@ -259,13 +277,9 @@ impl Run {
                     ("key", json::text(id)),
                 ]);
                 let task = shape_brief(m);
-                if !matches!(rules, Ok(r) if promote::shaping(&row, &task, r)) {
-                    say(
-                        sys::TOOL,
-                        &format!("route: could not start {p} {id} as a shaping item"),
-                    );
-                    return;
-                }
+                matches!(rules, Ok(r) if promote::shaping(&row, &task, r))
+                    .then_some(())
+                    .ok_or(format!("could not start {p} {id} as a shaping item"))
             }
             "sheet" => {
                 let text = format!("{}; {}", m.why, m.raw);
@@ -273,93 +287,73 @@ impl Run {
                     profile: &m.prof,
                     project: p,
                 };
-                if !self.sheets.join(at, id, &m.rec, &text, &self.board, "") {
-                    say(
-                        sys::TOOL,
-                        &format!("route: {p} {id} did not join its board's decision sheet"),
-                    );
-                    return;
-                }
+                self.sheets
+                    .join(at, id, &m.rec, &text, &self.board, "")
+                    .then_some(())
+                    .ok_or(format!("{p} {id} did not join its board's decision sheet"))
             }
-            "gate" => {
-                if !self.agent(m, &["tag", "--add", &m.gate, id]) {
-                    say(
-                        sys::TOOL,
-                        &format!("route: could not gate {p} {id} #{}", m.gate),
-                    );
-                    return;
-                }
-            }
-            "ungate" => {
-                let Some(words) = self.ungate(m) else {
-                    say(
-                        sys::TOOL,
-                        &format!("route: could not read where the rows {p} {id} waits on went"),
-                    );
-                    return;
-                };
+            "gate" => self
+                .agent(m, &["tag", "--add", &m.gate, id])
+                .then_some(())
+                .ok_or(format!("could not gate {p} {id} #{}", m.gate)),
+            _ => {
+                let words = self.ungate(m).ok_or(format!(
+                    "could not read where the rows {p} {id} waits on went"
+                ))?;
                 let mut w: Vec<&str> = vec!["tag"];
                 w.extend(words.iter().map(String::as_str));
                 w.push(id);
-                if !self.agent(m, &w) {
-                    say(
-                        sys::TOOL,
-                        &format!("route: could not retag {p} {id} ({})", words.join(" ")),
-                    );
-                    return;
-                }
+                self.agent(m, &w)
+                    .then_some(())
+                    .ok_or(format!("could not retag {p} {id} ({})", words.join(" ")))
             }
-            "link" => {
-                let rowref = format!("{p}:{id}");
-                let prof = format!("profile={}", m.prof);
-                let mut w = vec!["link", &m.item, &rowref];
-                if !m.prof.is_empty() {
-                    w.push(&prof);
-                }
-                w.push("--free");
-                let ran = sys::call_ran(sys::queue(&w));
-                if !ran.ok() {
-                    let said = format!("{}{}", ran.out, ran.err);
-                    let last = said
-                        .trim_end_matches('\n')
-                        .rsplit('\n')
-                        .next()
-                        .unwrap_or("");
-                    say(sys::TOOL, &format!("route: {p} agent row {id} names queue item {}, which has no row, but would not link ({last})", m.item));
-                    return;
-                }
-                sys::logline(&format!(
-                    "route: link {p} agent row {id} to queue item {}",
-                    m.item
-                ));
-                self.linked += 1;
-                return;
-            }
-            "project" => {
-                let key = format!("{}/{p}", m.prof);
-                let at = self.projects.iter().position(|e| e.0 == key);
-                let at = at.unwrap_or_else(|| {
-                    self.projects
-                        .push((key, m.prof.clone(), vec![], String::new(), String::new()));
-                    self.projects.len() - 1
-                });
-                let e = &mut self.projects[at];
-                // A project with one row recommending leave stays leave.
-                if e.4 != "leave" {
-                    e.4 = m.rec.clone();
-                }
-                e.3 = m.why.clone();
-                e.2.push(id.to_string());
-                self.moved += 1;
-                return;
-            }
-            "settle" => {
-                self.settle.push(format!("{p}:{id}"));
-                return;
-            }
-            _ => return,
         }
-        sys::logline(&format!("route: {} {p} agent row {id} ({})", m.mv, m.why));
+    }
+
+    /// A row that names a queue item with no row of its own is linked to it.
+    fn link(&mut self, m: &Move) {
+        let (p, id) = (m.project.as_str(), m.id.as_str());
+        let rowref = format!("{p}:{id}");
+        let prof = format!("profile={}", m.prof);
+        let mut w = vec!["link", &m.item, &rowref];
+        if !m.prof.is_empty() {
+            w.push(&prof);
+        }
+        w.push("--free");
+        let ran = sys::call_ran(sys::queue(&w));
+        if !ran.ok() {
+            let said = format!("{}{}", ran.out, ran.err);
+            let last = said
+                .trim_end_matches('\n')
+                .rsplit('\n')
+                .next()
+                .unwrap_or("");
+            say(sys::TOOL, &format!("route: {p} agent row {id} names queue item {}, which has no row, but would not link ({last})", m.item));
+            return;
+        }
+        sys::logline(&format!(
+            "route: link {p} agent row {id} to queue item {}",
+            m.item
+        ));
+        self.linked += 1;
+    }
+
+    /// A row of an unlisted project joins that project's one line, sent once every row is read.
+    fn project(&mut self, m: &Move) {
+        let key = format!("{}/{}", m.prof, m.project);
+        let at = self.projects.iter().position(|e| e.0 == key);
+        let at = at.unwrap_or_else(|| {
+            self.projects
+                .push((key, m.prof.clone(), vec![], String::new(), String::new()));
+            self.projects.len() - 1
+        });
+        let e = &mut self.projects[at];
+        // A project with one row recommending leave stays leave.
+        if e.4 != "leave" {
+            e.4 = m.rec.clone();
+        }
+        e.3 = m.why.clone();
+        e.2.push(m.id.clone());
         self.moved += 1;
     }
 
@@ -568,7 +562,11 @@ mod tests {
         };
         // a row an open row gates #after/ on keeps its id even as a duplicate: a drop would remove the
         // id the gate reads; agent-queue's clear_shaping_row finds the paragraph by its lead (SHAPE_LEAD)
-        let dup = shape_brief(&m(true, "-", "judge: duplicate: twin-open does the same fix"));
+        let dup = shape_brief(&m(
+            true,
+            "-",
+            "judge: duplicate: twin-open does the same fix",
+        ));
         assert!(dup.contains("keep its id") && !dup.contains("agent-queue drop"));
         assert!(dup.starts_with("Shape agent row a-1 of p, "));
         // a split closes the shaping item with a close agent-queue takes (ar-8832)

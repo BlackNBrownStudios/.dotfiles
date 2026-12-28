@@ -229,7 +229,10 @@ fn capabilities() -> Result<Vec<String>, String> {
         verbs::judge_files().map_err(|_| "the dispatch conf did not read".to_string())?;
     let keys = agent_core::capabilities::keys(&doc);
     if keys.is_empty() {
-        return Err(format!("no key in the human-only table of {}", doc.display()));
+        return Err(format!(
+            "no key in the human-only table of {}",
+            doc.display()
+        ));
     }
     Ok(keys)
 }

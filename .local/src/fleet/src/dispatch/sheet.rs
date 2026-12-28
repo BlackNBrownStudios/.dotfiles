@@ -21,6 +21,7 @@ use crate::ask::sys::{run, Opt};
 use crate::call::need;
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::queue::asks::is_id;
 use std::collections::HashMap;
 
 pub(super) const OPS: &Ops = &[
@@ -186,50 +187,9 @@ impl Sheets {
                 _ => return false,
             }
         }
-        let opts = if lo.is_empty() {
-            SHEET_OPTS.to_string()
-        } else {
-            format!("{SHEET_OPTS}|{lo}")
-        };
-        let ctx = format!("{SHEET_CTX} - {line}");
-        let q = format!("{SHEET_Q} start, move to your sheet, or leave each {p} agent row below?");
-        let mut w = vec![
-            "env",
-            "-u",
-            "CLAUDE_CODE_SESSION_ID",
-            "-u",
-            "TMUX",
-            "-u",
-            "TMUX_PANE",
-            "-u",
-            "AGENTCTL_NAME",
-            "agent-ask",
-            "post",
-            "--kind",
-            "approval",
-            "--project",
-            p,
-        ];
-        if !prof.is_empty() {
-            w.extend(["--profile", prof]);
-        }
-        w.extend([
-            "--options",
-            &opts,
-            "--recommend",
-            "recs",
-            "--why",
-            "each line's recommendation follows the rule that put its row here",
-            "--context",
-            &ctx,
-            "--",
-            &q,
-        ]);
-        let posted = run(&w, &Opt::quiet());
-        let aid = posted.out.lines().last().unwrap_or("").to_string();
-        if !is_id(&aid) {
+        let Some(aid) = post(prof, p, &lo, line) else {
             return false;
-        }
+        };
         if !gate_all(prof, p, &format!("ask/{aid}/{kind}"), &gate, ids) {
             let why = format!("fleet-dispatch could not gate row {} on it", ids.join(" "));
             crate::ask::TOOL.call(&["drop", &aid, &why]).run();
@@ -240,10 +200,50 @@ impl Sheets {
     }
 }
 
-fn is_id(s: &str) -> bool {
-    !s.is_empty()
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+/// A new sheet for `p` with `line` its first, posted by no session; its id, None when it did not post.
+fn post(prof: &str, p: &str, lo: &str, line: &str) -> Option<String> {
+    let opts = if lo.is_empty() {
+        SHEET_OPTS.to_string()
+    } else {
+        format!("{SHEET_OPTS}|{lo}")
+    };
+    let ctx = format!("{SHEET_CTX} - {line}");
+    let q = format!("{SHEET_Q} start, move to your sheet, or leave each {p} agent row below?");
+    let mut w = vec![
+        "env",
+        "-u",
+        "CLAUDE_CODE_SESSION_ID",
+        "-u",
+        "TMUX",
+        "-u",
+        "TMUX_PANE",
+        "-u",
+        "AGENTCTL_NAME",
+        "agent-ask",
+        "post",
+        "--kind",
+        "approval",
+        "--project",
+        p,
+    ];
+    if !prof.is_empty() {
+        w.extend(["--profile", prof]);
+    }
+    w.extend([
+        "--options",
+        &opts,
+        "--recommend",
+        "recs",
+        "--why",
+        "each line's recommendation follows the rule that put its row here",
+        "--context",
+        &ctx,
+        "--",
+        &q,
+    ]);
+    let posted = run(&w, &Opt::quiet());
+    let aid = posted.out.lines().last().unwrap_or("").to_string();
+    is_id(&aid).then_some(aid)
 }
 
 /// A line's text: plain ASCII, no tag, at most 240 characters.

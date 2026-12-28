@@ -19,12 +19,10 @@ use crate::json::Value;
 use crate::links_rules::open_rows;
 use std::collections::{HashMap, HashSet};
 
-pub(crate) const OPS: &Ops = &[
-    ("follow-moved-gates", &[], usize::MAX, |c| {
-        follow(&c.words);
-        Ok(0)
-    }),
-];
+pub(crate) const OPS: &Ops = &[("follow-moved-gates", &[], usize::MAX, |c| {
+    follow(&c.words);
+    Ok(0)
+})];
 
 /// Each dead row with the open rows its work went to, for the row `gated` that waits on them, in the
 /// order asked; None when a read failed (route's ungate move).

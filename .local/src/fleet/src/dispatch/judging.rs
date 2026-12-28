@@ -153,7 +153,11 @@ impl Judge {
         }
         self.append(&got.verdicts);
         self.size_back(rows, &got.verdicts);
-        let missing = verdicts::missing(rows, &got.verdicts.join("\n"));
+        self.retry(verdicts::missing(rows, &got.verdicts.join("\n")))
+    }
+
+    /// The one retry for the `missing` rows a reply left out.
+    fn retry(&mut self, missing: Vec<String>) -> i32 {
         if missing.is_empty() {
             return 0;
         }
@@ -523,11 +527,6 @@ fn words(s: &str) -> Vec<String> {
 fn near(rows: &[Value], items: &[Value], titles: &[String]) -> String {
     let projects: Vec<String> = rows.iter().map(|r| key_text(r, "project")).collect();
     let t = |i: usize| titles.get(i).cloned().unwrap_or_default();
-    struct Item<'a> {
-        it: &'a Value,
-        title: String,
-        w: Vec<String>,
-    }
     let pool: Vec<Item> = items
         .iter()
         .enumerate()
@@ -550,46 +549,10 @@ fn near(rows: &[Value], items: &[Value], titles: &[String]) -> String {
         .collect();
     let mut blocks = Vec::new();
     for (i, row) in rows.iter().enumerate() {
-        let (p, key) = (key_text(row, "project"), key_text(row, "key"));
-        let w = words(&t(i));
-        let mut hits: Vec<(i64, bool, &Item)> = pool
-            .iter()
-            .filter(|x| {
-                key_text(x.it, "project") == p
-                    && key_text(x.it, "slug") != key
-                    && key_text(x.it, "row") != format!("{p}:{key}")
-                    && key_text(x.it, "from") != format!("board:{p}:{key}")
-            })
-            .filter_map(|x| {
-                let n = x.w.iter().filter(|a| w.contains(a)).count();
-                let mut all: Vec<&String> = w.iter().chain(&x.w).collect();
-                all.sort();
-                all.dedup();
-                let share = (n * 100 / all.len().max(1)) as i64;
-                (n > 0 && share >= DISPATCH_TWIN_MIN)
-                    .then(|| (share, key_text(x.it, "state") == "done", x))
-            })
-            .collect();
-        hits.sort_by_key(|h| (-h.0, h.1));
-        let mut seen = std::collections::HashSet::new();
-        hits.retain(|h| seen.insert(h.2.title.to_ascii_lowercase()));
-        hits.truncate(DISPATCH_TWIN_TOP as usize);
-        if hits.is_empty() {
+        let lines = near_lines(row, &words(&t(i)), &pool);
+        if lines.is_empty() {
             continue;
         }
-        let lines: Vec<String> = hits
-            .iter()
-            .map(|(_, done, x)| {
-                let state = if *done {
-                    "landed".to_string()
-                } else {
-                    key_text(x.it, "state")
-                };
-                let pr = key_text(x.it, "pr");
-                let pr = if pr.is_empty() { pr } else { format!(", {pr}") };
-                format!("- {} ({state}{pr}): {}", key_text(x.it, "slug"), x.title)
-            })
-            .collect();
         blocks.push(format!("Row {}:\n{}", i + 1, lines.join("\n")));
     }
     if blocks.is_empty() {
@@ -599,6 +562,53 @@ fn near(rows: &[Value], items: &[Value], titles: &[String]) -> String {
         "\n\n## Queue items near each row (queued, running, in review, or landed in the last {DISPATCH_TWIN_DAYS} days)\n\n{}",
         blocks.join("\n\n")
     )
+}
+
+/// A queue item of the same project near a row's words: its record, title cut, and the title's words.
+struct Item<'a> {
+    it: &'a Value,
+    title: String,
+    w: Vec<String>,
+}
+
+/// The lines for one `row` (its title's words `w`): the top DISPATCH_TWIN_TOP items of `pool` whose
+/// words share at least DISPATCH_TWIN_MIN percent with the row's, open first, one per title.
+fn near_lines(row: &Value, w: &[String], pool: &[Item]) -> Vec<String> {
+    let (p, key) = (key_text(row, "project"), key_text(row, "key"));
+    let mut hits: Vec<(i64, bool, &Item)> = pool
+        .iter()
+        .filter(|x| {
+            key_text(x.it, "project") == p
+                && key_text(x.it, "slug") != key
+                && key_text(x.it, "row") != format!("{p}:{key}")
+                && key_text(x.it, "from") != format!("board:{p}:{key}")
+        })
+        .filter_map(|x| {
+            let n = x.w.iter().filter(|a| w.contains(a)).count();
+            let mut all: Vec<&String> = w.iter().chain(&x.w).collect();
+            all.sort();
+            all.dedup();
+            let share = (n * 100 / all.len().max(1)) as i64;
+            (n > 0 && share >= DISPATCH_TWIN_MIN)
+                .then(|| (share, key_text(x.it, "state") == "done", x))
+        })
+        .collect();
+    hits.sort_by_key(|h| (-h.0, h.1));
+    let mut seen = std::collections::HashSet::new();
+    hits.retain(|h| seen.insert(h.2.title.to_ascii_lowercase()));
+    hits.truncate(DISPATCH_TWIN_TOP as usize);
+    hits.iter()
+        .map(|(_, done, x)| {
+            let state = if *done {
+                "landed".to_string()
+            } else {
+                key_text(x.it, "state")
+            };
+            let pr = key_text(x.it, "pr");
+            let pr = if pr.is_empty() { pr } else { format!(", {pr}") };
+            format!("- {} ({state}{pr}): {}", key_text(x.it, "slug"), x.title)
+        })
+        .collect()
 }
 
 /// The judge over `rows` for a fill: its exit and why it failed (empty when it did not).
