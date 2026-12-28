@@ -688,6 +688,10 @@ mod tests {
             .contains("Parking stopped your background waits"));
         assert!(resume_prompt("move", "main", "alt", "idle", "", "")
             .contains("moved from the main Claude account to alt"));
+        assert!(!resume_prompt("move", "main", "alt", "idle", "", "")
+            .contains("The move stopped your background shells"));
+        assert!(resume_prompt("move", "main", "alt", "shell", "", "")
+            .contains("The move stopped your background shells: restart any you still need."));
         let lazer = resume_prompt("move", GATEWAY_FROM, "alt", "shell", "", "");
         assert!(lazer
             .contains("from the Lazer gateway to alt, because the gateway refused it on budget"));
@@ -853,6 +857,31 @@ mod tests {
                 .unwrap()
                 .to_name,
             "alt"
+        );
+        // move reads the same line in its own words, and park's flags are refused on it
+        assert_eq!(
+            err("move", &[]),
+            "claude-acct: move: name the tmux session, window or pane to move"
+        );
+        assert_eq!(
+            err("move", &["a", "--force"]),
+            "claude-acct: move: unknown flag '--force'"
+        );
+        assert_eq!(
+            err("move", &["a", "--server"]),
+            "claude-acct: move: --server needs a value"
+        );
+        assert_eq!(
+            err("move", &["a", "--pr", "o/r#1"]),
+            "claude-acct: move: --pr is for park"
+        );
+        assert_eq!(
+            err("park", &["a", "--why", "pr", "--pr", "o/r"]),
+            "claude-acct: park: --pr needs <owner>/<repo>#<N>"
+        );
+        assert_eq!(
+            err("park", &["a", "--for", "two words"]),
+            "claude-acct: park: --for needs a lowercase word"
         );
     }
 }
