@@ -215,7 +215,7 @@ load 'main'
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'sk-3,sk-4,sk-6,sk-7,sk-8'
   # The fixture's title is the one project-stage-check files, so a reword there fails here.
-  grep -q 'chore(stage): meet the $TARGET stage standard' "$BATS_TEST_DIRNAME/../../../.local/bin/project-stage-check"
+  grep -qF 'chore(stage): meet the {t} stage standard' "$BATS_TEST_DIRNAME/../../../.local/src/fleet/src/stage_check/file.rs"
 }
 
 @test "candidates: a worker with no projects or only_tag is unlimited by them" {

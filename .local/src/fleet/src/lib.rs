@@ -57,6 +57,7 @@ pub mod sha1;
 pub mod sha256;
 pub mod shepherd;
 pub mod signals;
+pub mod stage_check;
 pub mod stopped_line;
 pub mod store;
 pub mod streaks;

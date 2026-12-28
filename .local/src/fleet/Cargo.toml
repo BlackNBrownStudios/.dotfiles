@@ -83,6 +83,11 @@ path = "src/bin/agent-land.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "project-stage-check"
+path = "src/bin/project-stage-check.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "release-state"
 path = "src/bin/release-state.rs"
 required-features = ["front"]

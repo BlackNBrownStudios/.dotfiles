@@ -58,7 +58,7 @@ fn header(text: &str) -> String {
 
 /// The project's registry `branch`, else the checkout's default branch (merge_proof_branch).
 fn branch_of(reg: &project_map::Registry, proj: &str, repo: &str) -> String {
-    let b = scope::field(reg, proj, "branch");
+    let b = reg.field(proj, "branch");
     if !b.is_empty() {
         return b;
     }
@@ -290,7 +290,7 @@ fn shipped(
     prev: &str,
 ) -> (&'static str, String) {
     let repo = s.repo.as_str();
-    let path = scope::field(reg, proj, "path");
+    let path = reg.field(proj, "path");
     let branch = branch_of(reg, proj, repo);
     let ver = tags::tag_version(tag);
     let mut refs = vec![tag.to_string()];
@@ -369,7 +369,7 @@ fn merged(args: &[String]) -> i32 {
     let Some(s) = scope::tag_scope(&reg, &proj) else {
         return die(&format!("{proj} has no checkout, so no merges to read"));
     };
-    let path = scope::field(&reg, &proj, "path");
+    let path = reg.field(&proj, "path");
     let branch = branch_of(&reg, &proj, &s.repo);
     if branch.is_empty() {
         return die(&format!(

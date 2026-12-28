@@ -36,11 +36,11 @@ pub fn link_facts(
     mut fetched: HashMap<String, bool>,
 ) -> Value {
     let ships = || p.visible.iter().filter(|n| p.ships(n));
-    let repos: BTreeSet<String> = ships().map(|n| scope::repo_name(&p.reg, n)).collect();
+    let repos: BTreeSet<String> = ships().map(|n| p.reg.repo_name(n).to_string()).collect();
     let mut environments = Vec::new();
     let mut workflows = Vec::new();
     for key in repos {
-        let slug = scope::field(&p.reg, &key, "github");
+        let slug = p.reg.field(&key, "github");
         if !slug.is_empty() {
             environments.push((key.clone(), environments_of(&slug)));
         }
@@ -134,7 +134,7 @@ fn versions<'a>(
     let mut roots: HashMap<String, String> = HashMap::new();
     let mut out = Vec::new();
     for proj in ships.filter(|n| !manual(n)) {
-        let lab = scope::field(&p.reg, proj, "lab");
+        let lab = p.reg.field(proj, "lab");
         if lab.is_empty() {
             continue;
         }

@@ -59,8 +59,8 @@ pub fn core(v: &str) -> String {
 
 impl Line {
     pub fn load(reg: &Registry, proj: &str) -> Line {
-        let from = scope::field(reg, proj, "releaseFrom");
-        let repo = scope::repo_name(reg, proj);
+        let from = reg.field(proj, "releaseFrom");
+        let repo = reg.repo_name(proj).to_string();
         let cutter = match scope::cut_rows().get(&repo).map(|r| r.at("cut_workflow")) {
             Some(w) if w.truthy() => w.text(),
             _ => String::new(),
