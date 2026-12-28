@@ -13,7 +13,8 @@
 //! - `close-stamp <file> --status S [--why W] [--as A] [--end E] [--glue <entry>] --held`: status:,
 //!   finished: and what the close records past them, in one write, the caller holding the lock: a
 //!   cancel's cancelled_by:, cancel_why: and cancel_as:; a failed close's reason in note: ([`fail_note`])
-//!   and its end_reason: (`stopped` when none says how the run ended, ar-8501, ar-9764); for a close ok
+//!   and its end_reason: (`failed` when none says how the run ended, ar-8501, ar-9764: the closer ended it
+//!   itself; `stopped` is reap's, a run that ended without closing, ar-11268); for a close ok
 //!   its kind ([`phase_is_check`]) and its --why, a landed_by_other one on its note ahead of any it had,
 //!   any other as close_why:. A landed or cancelled close drops end_reason: (landed_by_other keeps it),
 //!   and every close drops a close_why: from an earlier one.
@@ -343,13 +344,15 @@ fn stamp_cancelled(why: &str, as_: &str, who: &str) -> Stamp {
 }
 
 /// A failed close: its note (fail_note) and how its run ended. Every failed close says how its run
-/// ended, but a canary's failure is its oracle's verdict.
+/// ended, but a canary's failure is its oracle's verdict. One that names no end was closed by its own
+/// session, job or script, so it records `failed`, its reason in the note; `stopped` is reap's alone, a run
+/// that ended without closing its item (ar-11268).
 fn stamp_failed(f: &Path, end: &str, why: &str, who: &str) -> Stamp {
     let note = fail_note(f, end, why, who).unwrap_or_default();
-    let stopped = end.is_empty()
+    let unsaid = end.is_empty()
         && store::field(f, "end_reason").is_empty()
         && store::field(f, "from") != "canary";
-    let end = if stopped { "stopped" } else { end };
+    let end = if unsaid { "failed" } else { end };
     (
         pairs(&[("note", &note), ("end_reason", end)]),
         vec!["close_why"],
@@ -739,7 +742,7 @@ mod tests {
         );
         assert_eq!(
             (head(&f, "note"), head(&f, "end_reason")),
-            ("broke; was: zero".into(), "stopped".into())
+            ("broke; was: zero".into(), "failed".into())
         );
         let f = w.item("running", "g", "", "t");
         assert_eq!(w.exit("s1", &["close-stamp", &f, "--status", "failed"]), 0);

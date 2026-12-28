@@ -393,6 +393,30 @@ lane_event() {
   assert_output 'rollup: no new cause since '"$(date -u -d '7 days ago' +%F)"
 }
 
+# ar-11268: three script jobs (deploy steps, a release cut) closed failed by fleet-dispatch's job reap, with no
+# --end, filed "runs end on stopped" for claude:-. A job runs no model; a failed one opens its own session.
+@test "rollup: three failed job items file no fix(runs) row; three failed sessions still do" {
+  rollup_setup
+  for i in 1 2 3; do
+    agent-queue add --project agent-runtime --slug job-$i "job $i" >/dev/null
+    sed -i 's/^mode: oneshot$/mode: job/' "$AGENT_QUEUE_DIR"/*/*-job-$i.md
+    agent-queue move job-$i done --status failed --why "runner deploy-step ended FAILED" >/dev/null
+  done
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  refute_output --partial 'fix(runs)'
+  run grep -F 'fix(runs): ' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  # NEGATIVE CONTROL: the same three closes from model sessions are a cause.
+  for i in 1 2 3; do
+    agent-queue add --project agent-runtime --slug s-$i "session $i" >/dev/null
+    agent-queue move s-$i done --status failed --why "the gate stayed red" >/dev/null
+  done
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  assert_output --partial 'runs end on failed (3 since'
+}
+
 @test "rollup: a model-lane demote or retire files one row on its first night, joins the open row after, and a promote after it files none" {
   rollup_setup
   lane_event opus demoted fix/m claude:sonnet 1

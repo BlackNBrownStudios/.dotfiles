@@ -212,12 +212,15 @@ pub fn trainee(log: &str, since: &str, stamps: &Value) -> Result<Vec<String>, St
 }
 
 /// The non-landings among the done items `items` (agent-queue's JSON lines): a failed or no-pr one,
-/// finished since `since`, by the end it ended on.
+/// finished since `since`, by the end it ended on. A `mode: job` item ran a script with no model, so it
+/// is no model's run: a failed job opens its own session (jobs.rs file_session), ar-11268.
 pub fn ends(items: &str, since: &str, stamps: &Value) -> Result<Vec<String>, String> {
     let mut runs = Vec::new();
     for it in json::values(items) {
         let outcome = it.at("outcome").as_str().unwrap_or("");
-        if !(outcome == "failed" || outcome == "no-pr") || stamp(&it, "finished")?.as_str() < since
+        if !(outcome == "failed" || outcome == "no-pr")
+            || it.at("mode").as_str() == Some("job")
+            || stamp(&it, "finished")?.as_str() < since
         {
             continue;
         }
@@ -495,6 +498,8 @@ mod tests {
             "\n",
             r#"{"slug":"d","outcome":"failed","finished":"2026-11-02T02:00:00"}"#,
             "\n",
+            r#"{"slug":"e","outcome":"failed","finished":"2026-12-02T03:00:00","mode":"job","end_reason":"failed"}"#,
+            "\n",
         );
         let got = ends(items, "2026-12-01T00:00:00", &stamps("{}")).unwrap();
         assert_eq!(got.len(), 2);
@@ -517,6 +522,8 @@ mod tests {
         assert!(got.iter().any(|l| l.contains("close with no PR")
             && l.contains("claude:- 1")
             && l.contains("b no-pr on no account")));
+        // NEGATIVE CONTROL: the failed job e is no model's run, so no row names it.
+        assert!(!got.iter().any(|l| l.contains("end on failed")));
     }
 
     #[test]
