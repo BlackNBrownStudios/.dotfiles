@@ -327,7 +327,7 @@ fn verdict_sha(c: &Ctx, vslug: &str, head: &str) -> Gate<String> {
     let (at, base) = (cut(head), &c.base);
     if !covers(c, head, vhead) {
         // gate: al-verdict-gate
-        return die(format!("{vslug} reviews {vhead}, but HEAD is {at}, which is more than a clean merge of {base} into it (a merge that resolved conflicts counts as more): review the head it names"));
+        return die(format!("{vslug} reviews {vhead}, but HEAD is {at}, which is more than a merge of {base} into it (a merge that resolved conflicts is more too): review the head it names"));
     }
     println!("validate: HEAD {at} only merged {base} into {vhead}, so the verdict goes on {vhead}");
     Ok(sha)
