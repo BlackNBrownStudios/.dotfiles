@@ -322,6 +322,19 @@ cmd_set() {
     echo "$key: $value from $(at "$from") until $(at "$until"); in force now: $(core get "$key") ($(source_text "$(core source "$key")"))"
 }
 
+# named_window KEY FROM -> exit 0 when the overrides file holds a well-formed window of KEY that
+# starts at FROM and has not ended: the row an end of KEY FROM takes beside any malformed one,
+# which the who:human refusal guards as ever (drop_row's own test, on the rows as they stand)
+named_window() {
+    [[ -n "$2" ]] || return 1
+    local k v f u by
+    while IFS='|' read -r k v f u by; do
+        core row-ok "$k" "$v" "$f" "$u" && return 0
+    done < <(live_rows | awk -F'|' -v k="$1" -v f="$2" -v now="$NOW" \
+        '$1 == k && $3 == f && $4 ~ /^[0-9]+$/ && $4 + 0 > now')
+    return 1
+}
+
 cmd_end() {
     [[ $# -ge 1 && $# -le 2 ]] || usage
     local key=$1 from="" by
@@ -335,9 +348,13 @@ cmd_end() {
     fi
     known "$key"
     by=$(actor)
-    # a malformed row is damage, not a value someone chose: anyone may drop it, so its readers resume
-    ! core override "$key" > /dev/null 2>&1 || refuse_unless_allowed "$key" "" "$by"
     [[ -z "${2:-}" ]] || from=$(epoch_of "$2")
+    # a malformed row is damage, not a value someone chose: anyone may drop it, so its readers resume.
+    # The skip is the malformed row's alone: a well-formed window beside the damage is a choice, and
+    # an end that names one takes it, so the refusal guards it as ever
+    if core override "$key" > /dev/null 2>&1 || named_window "$key" "$from"; then
+        refuse_unless_allowed "$key" "" "$by"
+    fi
     settings_write drop_row "$key" "$from" || exit 1
     log_or_warn end "$key" "" "$from" "" "$by"
     echo "$key: $(core get "$key") now ($(source_text "$(core source "$key")"))"
