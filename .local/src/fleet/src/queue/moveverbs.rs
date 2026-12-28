@@ -39,7 +39,7 @@ const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers 
 /// launches a fresh session and records it, and until then a stale `session:` points shepherd and
 /// fleet-sessions at a window that no longer works it. `sessions:` stays: it is the history of who worked
 /// the item. lane_run goes too, as the next start logs a run of its own, and host:, since the next start may
-/// run it here, and pos, a place in the queue (ar-8246).
+/// run it here (queued_stamps keeps it as `ran_on:`), and pos, a place in the queue (ar-8246).
 pub(super) const REQUEUE_DROPS: [&str; 9] = [
     "session",
     "window",
@@ -560,10 +560,17 @@ fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Resul
 /// The stamps of a move to queued. `requeued` is when it went back: the items engine (items.rs) reads its
 /// ready time from there, since `started` is gone and a restart a week later would otherwise read as a week
 /// of waiting since the predecessor finished. `first_started` keeps the first start, set once: stats
-/// measures a chain handoff to it (ar-4436). An item never started gets neither.
+/// measures a chain handoff to it (ar-4436). An item never started gets neither. `ran_on` keeps the host
+/// its last run was on, which the requeue drops: a start on another machine asks that host whether the
+/// run still lives there (startload.rs remote_why). Why: ucp-4835's session lived on the workstation
+/// while razer-laptop, holding the lease, read only its own and started a second (ar-11526).
 pub(super) fn queued_stamps(f: &Path, now: &str) -> Vec<Pair> {
     let st = store::field(f, "started");
     let mut pairs = Vec::new();
+    let host = store::field(f, "host");
+    if !host.is_empty() {
+        pairs.push(pair("ran_on", &host));
+    }
     if !st.is_empty() {
         pairs.push(pair("requeued", now));
         if store::field(f, "first_started").is_empty() {
@@ -1101,6 +1108,33 @@ mod tests {
             Some(("gpu".into(), "desk:gpu".into()))
         );
         assert_eq!(start_holds("hold:gpu"), Some(("gpu".into(), String::new())));
+    }
+
+    #[test]
+    fn a_requeue_keeps_the_host_its_run_was_on_as_ran_on() {
+        let f = std::env::temp_dir().join(format!("moveverbs-ran-on-{}.q", std::process::id()));
+        let stamps = |head: &str| -> Vec<(String, String)> {
+            std::fs::write(&f, format!("slug: s\n{head}---\nx\n")).unwrap();
+            queued_stamps(&f, "now")
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect()
+        };
+        let p = |k: &str, v: &str| (k.to_string(), v.to_string());
+        assert_eq!(
+            stamps("host: cachyos-x8664-main\nstarted: then\n"),
+            [
+                p("ran_on", "cachyos-x8664-main"),
+                p("requeued", "now"),
+                p("first_started", "then")
+            ]
+        );
+        assert_eq!(
+            stamps("started: then\nfirst_started: before\n"),
+            [p("requeued", "now")]
+        );
+        assert_eq!(stamps(""), []);
+        std::fs::remove_file(&f).unwrap();
     }
 
     #[test]

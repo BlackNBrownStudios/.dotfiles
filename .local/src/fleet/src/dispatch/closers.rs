@@ -295,6 +295,12 @@ pub(super) fn merge_state(slug: &str, it: &Value) -> Result<(String, String), i3
     Ok(state_of(&item_pr_state(slug, it, "state,mergeCommit")?))
 }
 
+/// merge_state's read with the PR's head too: the whole PR state line, for `state_of` and the head
+/// word after the merge commit.
+pub(super) fn head_state(slug: &str, it: &Value) -> Result<String, i32> {
+    item_pr_state(slug, it, "state,mergeCommit,headRefOid")
+}
+
 /// A PR state line's state and merge commit, as `merge_state` gives them.
 pub(super) fn state_of(line: &str) -> (String, String) {
     let mut words = line.split_whitespace();

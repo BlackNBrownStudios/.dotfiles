@@ -188,7 +188,7 @@ start_lock_item() {
 start_load_item() {
   local out rc=0
   out=$(settled start-load --watch-wait "${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S}" --harnesses "$HARNESSES" --run-types "$DISPATCH_RUN_TYPES" \
-    --codex-sessions "$CODEX_SESSIONS" --proc "$DISPATCH_PROC" ${resume:+--resume "$resume"} ${session:+--session "$session"} ${key:+--row "$key"} -- "$item") || rc=$?
+    --codex-sessions "$CODEX_SESSIONS" --proc "$DISPATCH_PROC" --host-secs "$_FH_PANEL_SECS" ${resume:+--resume "$resume"} ${session:+--session "$session"} ${key:+--row "$key"} -- "$item") || rc=$?
   [ "$rc" = 0 ] || { [ -z "$out" ] || printf '%s\n' "$out"; exec 7>&-; return "$rc"; }
   it=$out
   [ -z "$resume" ] || { rh=$(jq -r '.agent // "claude"' <<<"$it"); [ "$rh" != claude ] || rh=''; }
