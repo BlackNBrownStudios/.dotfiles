@@ -196,11 +196,7 @@ fn spawn(argv: &[String], keep_stdin: bool) -> i32 {
     } else {
         Stdio::null()
     };
-    match Command::new(&argv[0])
-        .args(&argv[1..])
-        .stdin(stdin)
-        .status()
-    {
+    match status(Command::new(&argv[0]).args(&argv[1..]).stdin(stdin)) {
         Ok(s) => rc_of(s),
         Err(e) => {
             eprintln!("fleet-hosts: {}: {e}", argv[0]);
