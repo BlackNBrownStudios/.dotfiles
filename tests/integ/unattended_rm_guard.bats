@@ -8,6 +8,7 @@ setup() {
   load '../vendor/bats-assert/load'
   GUARD="$BATS_TEST_DIRNAME/../../.claude/hooks/unattended-rm-guard.py"
   export AGENT_QUEUE_ITEM=ar-test
+  unset CODEX_THREAD_ID
 }
 
 at() { jq -nc --arg c "$1" '{tool_name:"Bash", cwd:"/tmp", tool_input:{command:$c}}' | python3 "$GUARD"; }
@@ -73,6 +74,11 @@ allowed() { assert_success; assert_output ''; }
   run at 'rm -rf "$T"/x'
   allowed
   run at "bash -c 'rm -rf /tmp/literal'"
+  allowed
+}
+
+@test "a Codex session (CODEX_THREAD_ID) passes: Codex has no such dialog" {
+  CODEX_THREAD_ID=0b7e5a00-0000-4000-8000-00000000cccc run at 'rm -rf "$T"/x'
   allowed
 }
 

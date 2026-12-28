@@ -10,7 +10,8 @@ a green PR open (ar-11596).
 
 Denied, only while $AGENT_QUEUE_ITEM is set (a dispatched session; a subagent inherits it): an rm
 operand that holds a $ or backtick expansion, and an rm a `bash`/`sh`/`zsh`/`dash -c` script or an
-`eval` runs. The deny names the rewrite Claude's check passes: print the value, then rm the literal
+`eval` runs. A Codex session (CODEX_THREAD_ID set) passes: walker-guards runs for it too, and Codex
+has no such dialog. The deny names the rewrite Claude's check passes: print the value, then rm the literal
 path as a command of its own. Walked like empty-var-guard: heredocs stripped, quoted text is not a
 command, substituted commands are read as code. Not covered: find -delete or -exec rm, xargs rm, rm
 from a script file. Fail-open: any error allows the command.
@@ -93,7 +94,8 @@ def first_refusal(cmd, shell=None):
 def decide(data):
     # gate: hook-unattended-rm-guard
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
-    if not os.environ.get("AGENT_QUEUE_ITEM"):
+    # Codex (CODEX_THREAD_ID, as scratch-rm-guard reads it) runs these guards too and has no such dialog.
+    if not os.environ.get("AGENT_QUEUE_ITEM") or os.environ.get("CODEX_THREAD_ID"):
         return None
     cmd = hooklib.bash_command(data, ("rm",))
     if cmd is None or not re.search(r"(?<![\w.-])rm(?![\w.-])", cmd):
