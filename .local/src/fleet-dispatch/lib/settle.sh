@@ -394,8 +394,7 @@ item_pr_state() { dispatch_store item-pr-state --fields "$PR_STATE_JSON" -- "$1"
 # start would launch into the same limit, so a pass starts it when there is room. stdin and fd 3 are closed, so the
 # launch cannot read the reap loop's pipe.
 restart_human_item() {
-  [ -z "${REAP_PAUSED:-}" ] || return 0
-  [ "$3" = limit ] || [ "$3" = provider ] || [ "$(jq -r '.from // ""' <<<"$2")" != human ] || agent-queue start "$1" </dev/null 3<&- || true
+  [ -n "${REAP_PAUSED:-}" ] || [ "$3" = limit ] || [ "$3" = provider ] || [ "$(jq -r '.from // ""' <<<"$2")" != human ] || agent-queue start "$1" </dev/null 3<&- || true
 }
 
 # settle_partial <slug> <session> -- settle_item for an item merged as a partial. A partial merge proves only
@@ -637,8 +636,7 @@ settle_item() {
       [ "$why" != limit ] || { requeue_blocked "$1" "$2" "the plan's usage limit, with PR $pr open"; return 0; }
       reap_move "$1" "review" ${end[@]+"${end[@]}"} --if "$st" >/dev/null || return 0
       note_add "$1" "$it" "session $2 ended with PR $pr open${why:+ (end_reason: $why)}"
-      logline "reaped $2: session gone, queue item $1 in review on its open PR $pr"
-      echo "review queue item $1 (PR $pr open, $2 ended)" ;;
+      logline "reaped $2: session gone, queue item $1 in review on its open PR $pr"; echo "review queue item $1 (PR $pr open, $2 ended)" ;;
     CLOSED)
       set_end
       settle_closed "$1" "$2" "$it" "$pr" "$st" "$why" ;;
@@ -659,22 +657,12 @@ settle_item() {
     if [ "$why" = provider ] && settle_provider "$1" "$2"; then return 0; fi
     if after=$(agent-queue after-open "$1" 2>/dev/null) &&
       agent-queue return "$1" --why "session $2 ended before $after, which it waits after, closed: its row waits on it" >/dev/null 2>&1; then
-      logline "reaped $2: session gone, queue item $1 returned to its board row: it waits after $after"
-      echo "returned queue item $1 ($2 ended; it waits after $after)"
-      return 0
+      logline "reaped $2: session gone, queue item $1 returned to its board row: it waits after $after"; echo "returned queue item $1 ($2 ended; it waits after $after)"; return 0
     fi
-    # Ended with no reason of its own while the fleet is paused: the pause stopped it, so it goes back to queued/
-    # with its branch and tries as they were, and no hand start relaunches it (restart_human_item). A failed close
-    # counted the human's pause as a failed try (ar-11644).
-    local paused
-    if [ "$(failed_end "$why")" = stopped ] && paused=$(fleet_paused); then
-      local REAP_PAUSED=1; requeue_blocked "$1" "$2" "the fleet is paused (${paused#held: })"; return 0
-    fi
-    takeover_branch "$1" "$2" "$it" "$st" ${end[@]+"${end[@]}"} && return 0
+    ! paused_requeue "$1" "$2" "$why" || return 0; takeover_branch "$1" "$2" "$it" "$st" ${end[@]+"${end[@]}"} && return 0
     why=$(failed_end "$why"); reap_move "$1" "done" --status failed --end "$why" --if "$st" >/dev/null || return 0
     note_add "$1" "$it" "session $2$REAP_DIED_NOTE (end_reason: $why)"
-    logline "reaped $2: session gone, queue item $1 failed: no PR, end_reason $why"
-    echo "failed queue item $1 ($2 ended without closing it, end_reason $why)"
+    logline "reaped $2: session gone, queue item $1 failed: no PR, end_reason $why"; echo "failed queue item $1 ($2 ended without closing it, end_reason $why)"
   fi
 }
 
@@ -682,6 +670,11 @@ settle_item() {
 # read no end (no transcript on the reaping host, a worker that did not answer, no assistant message), but the
 # run still ended, and a failed close with none is what fleet-bench counts as an uncaused close (ar-8501, ar-8380).
 failed_end() { echo "${1:-stopped}"; }
+
+# paused_requeue <slug> <session> <why> -> rc 0 when the item ended with no reason of its own (failed_end: stopped)
+# while the fleet is paused: the pause stopped it, so it went back to queued/ with its branch and tries as they were,
+# and no hand start relaunches it (restart_human_item). A failed close counted the human's pause as a failed try (ar-11644).
+paused_requeue() { local p REAP_PAUSED=1; [ "$(failed_end "$3")" = stopped ] && p=$(fleet_paused) || return 1; requeue_blocked "$1" "$2" "the fleet is paused (${p#held: })"; return 0; }
 
 # fleet_paused -> rc 0 while the fleet is paused on purpose, the hold line on stdout: a runners hold (runners_held, the
 # one agentctl@.service skips oneshot starts on) or the dispatch stage's (stage_held). A runners check that failed is no pause.
@@ -977,8 +970,7 @@ reap_once() {
   local REAP_SNAP q key rc paused=''; local -A SESSION_SNAP=() PR_SNAP=() REAP_ITEM=()
   reap_reset
   fleet_hosts >/dev/null   # once, so each subshell and with_roster has the roster
-  ! runners_held >/dev/null 2>&1 || paused=1
-  [ -n "$paused" ] || reap_steps
+  runners_held >/dev/null 2>&1 && paused=1 || reap_steps
   ! q=$(active_items) || { REAP_SNAP=$q; while read -r key rc; do SESSION_SNAP[$key]=$rc; done < <(room_sessions "$q"); }
   [ -z "${REAP_SNAP+x}" ] || while IFS=$'\t' read -r key rc; do PR_SNAP[$key]=$rc; done < <(reap_prs "$REAP_SNAP")
   [ -z "${REAP_SNAP+x}" ] || while IFS=$'\t' read -r key rc; do REAP_ITEM[$key]=$rc; done < <(jq -r '"\(.slug)\t\(tojson)"' <<<"$REAP_SNAP" 2>/dev/null)

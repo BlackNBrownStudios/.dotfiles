@@ -132,6 +132,15 @@ _enum_ok() {
     printf 'invalid %s=%s (%s)\n' "$k" "$v" "$*" >&2; return 1
 }
 
+# hold_self_ok: defaults HOLD_SELF to no and checks it. HOLD_SELF=yes starts through a runners hold too and reads
+# the hold itself: fleet-dispatch's alone, whose pass under it only settles the sessions the pause ended (ar-11644),
+# so no other runner opts out of a pause.
+hold_self_ok() {
+    : "${HOLD_SELF:=no}"; _enum_ok HOLD_SELF "$HOLD_SELF" yes no || return 1
+    [ "$HOLD_SELF" = no ] || [ "$NAME" = fleet-dispatch ] \
+        || { printf 'HOLD_SELF=yes is fleet-dispatch'"'"'s alone, not %s: the runners holds must stop every other runner\n' "$NAME" >&2; return 1; }
+}
+
 # Source a config in a subshell, validate, emit normalized KEY=VALUE lines.
 load_agent() {
     local name="$1"
@@ -190,20 +199,12 @@ load_agent() {
         resolve_enabled "$NAME" || exit 1
         # CRITICAL=yes starts even while a runners hold is set (agentctl@.service's
         # ExecCondition): infra the machine needs whatever the fleet is doing.
-        : "${CRITICAL:=no}"
-        case "$CRITICAL" in
-            yes|no) ;;
-            *) printf 'invalid CRITICAL=%s (yes|no)\n' "$CRITICAL" >&2; exit 1 ;;
-        esac
+        : "${CRITICAL:=no}"; _enum_ok CRITICAL "$CRITICAL" yes no || exit 1
         # The runners holds are how model work and load are stopped, so only a runner that runs no
         # model may start through one.
         [ "$CRITICAL" = no ] || [ "$EFFECT" = none ] \
             || { printf 'CRITICAL=yes needs EFFECT=none, not %s: the runners holds must stop model work\n' "$EFFECT" >&2; exit 1; }
-        # HOLD_SELF=yes starts through a runners hold too, and reads the hold itself: fleet-dispatch alone, whose
-        # pass under it only settles the sessions the pause ended (ar-11644), so no other runner opts out of a pause.
-        : "${HOLD_SELF:=no}"; _enum_ok HOLD_SELF "$HOLD_SELF" yes no || exit 1
-        [ "$HOLD_SELF" = no ] || [ "$NAME" = fleet-dispatch ] \
-            || { printf 'HOLD_SELF=yes is fleet-dispatch'"'"'s alone, not %s: the runners holds must stop every other runner\n' "$NAME" >&2; exit 1; }
+        hold_self_ok || exit 1
         # A systemd time span, or 0 for a runner whose start time is a promise (see
         # write_timer_file). Checked here so a typo is an invalid conf, not a timer that
         # systemd quietly runs with no delay.
@@ -256,8 +257,7 @@ load_agent() {
         printf 'SCHEDULE=%s\n' "$SCHEDULE"
         printf 'AUTOSTART=%s\n' "$AUTOSTART"
         printf 'ENABLED=%s\n' "$ENABLED"
-        printf 'CRITICAL=%s\n' "$CRITICAL"
-        printf 'HOLD_SELF=%s\n' "$HOLD_SELF"
+        printf 'CRITICAL=%s\nHOLD_SELF=%s\n' "$CRITICAL" "$HOLD_SELF"
         printf 'RANDOM_DELAY=%s\n' "$RANDOM_DELAY"
         printf 'RESTART=%s\n' "$RESTART"
         printf 'START_LIMIT=%s\n' "$START_LIMIT"
