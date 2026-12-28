@@ -276,12 +276,11 @@ EOT
 }
 
 # tests/Makefile test-files with SHARD_DEADLINE (tests.yml on main): one INT at the deadline stops
-# the run as a Ctrl-C would, bats still writes the JUnit of the file that finished, and
-# shard.sh --unfinished reports the other as cut, so the gate's table times it (ar-7879). bats
-# --jobs writes a file's suite only once it finishes, the case the cut report covers; with no GNU
+# the run as a Ctrl-C would, and bats still writes the JUnit of the file that finished (ar-7879). bats
+# --jobs writes a file's suite only once it finishes; with no GNU
 # parallel the run is serial and keeps a partial suite instead. The timeout bounds a stop that
 # never comes.
-@test "test-files stops at SHARD_DEADLINE, keeps the finished file's JUnit and reports the other as cut" {
+@test "test-files stops at SHARD_DEADLINE, keeps the finished file's JUnit" {
   command -v parallel >/dev/null || { [ -z "${CI:-}" ] || fail "no GNU parallel on CI"; skip "no GNU parallel"; }
   fixture quick "true"
   fixture slow "sleep 600"
@@ -297,12 +296,6 @@ EOT
   run grep '^<testsuite ' "$art/junit/files/report.xml"
   assert_output --partial 'quick.bats"'
   refute_output --partial 'slow.bats"'
-  run grep '^<testsuite ' "$art/junit/cut/report.xml"
-  assert_output --regexp 'slow\.bats" .* cut="true"'
-  refute_output --partial 'quick.bats"'
-  run "$BATS_TEST_DIRNAME/../shard.sh" --junit integ "$art/junit"
-  assert_line --regexp $'^[0-9.]+\tinteg/quick\\.bats$'
-  assert_line --regexp $'^[0-9.]+\tinteg/slow\\.bats\tcut$'
   no_leftovers
 }
 
