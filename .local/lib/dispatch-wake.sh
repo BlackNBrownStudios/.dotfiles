@@ -133,7 +133,7 @@ dispatch_release_holder() {
   h=$(_dispatch_other_holder) || return 0
   # shellcheck disable=SC2016 # the unit's shell expands these
   _dispatch_unit 900 bash -c '. "$1" && dispatch_release_push "$2" "$3"' \
-    dispatch-release "$(readlink -f "${BASH_SOURCE[0]}")" "$h" "${AGENT_STORE_DIR:-$HOME/.agent}"
+    dispatch-release "$(readlink -f "${BASH_SOURCE[0]}")" "$h" "$(store_root)"
 }
 
 # dispatch_release_push <holder> <store> -- dispatch_release_holder's unit: push the store, and once origin's holds/
