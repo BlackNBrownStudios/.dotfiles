@@ -84,13 +84,21 @@ cmd_new() {
   # old tip is landed on the new one.
   def=$(wt_default_branch "$main") || panel_die "cannot resolve the default branch of $main"
   wt_base_ref "$main" "$def" >/dev/null || panel_die "no $def in $main to branch from"
-  slot=$(wt_next_slot "$repo" "$main") || return
-  n="${slot%%$PANEL_TAB*}"
-  kind="${slot#*$PANEL_TAB}"
-  path="$WT_ROOT/$repo-agent-$n"
-  name="$repo-agent-$n"
   # The slot is this run's: the claim holds it and the repo lock goes, so the fetch below holds no other `wt new`.
-  wt_slot_claim "$name" "$repo"
+  # A reap that took the slot's claim after the pick read it (wt_slot_take) keeps it, so pick again: the
+  # pick skips a claimed slot, and the reap's tree is gone or kept once it lets go. Bounded, as each lost
+  # race is a different reap.
+  local tries=0
+  while :; do
+    slot=$(wt_next_slot "$repo" "$main") || return
+    n="${slot%%$PANEL_TAB*}"
+    kind="${slot#*$PANEL_TAB}"
+    path="$WT_ROOT/$repo-agent-$n"
+    name="$repo-agent-$n"
+    wt_slot_claim "$name" "$repo" && break
+    tries=$((tries + 1))
+    [ "$tries" -lt 3 ] || panel_die "could not claim a $repo slot: a reap held each one picked"
+  done
 
   # In tmux: create the session now, running the slow half in its first pane, and go there.
   # Doing that work in the background first meant ~20 s of nothing (a whole asset-library
