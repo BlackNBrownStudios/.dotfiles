@@ -44,7 +44,7 @@ dog=$(alerts 'active=true&filter=alertname%3D%22Watchdog%22') || { echo "$dog"; 
 
 # Record the silenced names; a failed read leaves the last record as it was.
 sdir=${SENTINEL_STATE:-$HOME/.local/state/watch-companion}
-if [ -d "$sdir" ] && sil=$(alerts 'active=true&silenced=true&inhibited=false&filter=fleet%3D%22fix%22'); then
+if [ -d "$sdir" ] && sil=$(alerts 'active=true&silenced=true&filter=fleet%3D%22fix%22'); then
   names=$(printf '%s' "$sil" | jq -r '.[] | select((.status.silencedBy // []) | length > 0) | .labels.alertname' | sort -u)
   if [ -n "$names" ]; then printf '%s\n' "$names" > "$sdir/alertmanager-fleet.silenced.tmp" && mv -f "$sdir/alertmanager-fleet.silenced.tmp" "$sdir/alertmanager-fleet.silenced"
   else rm -f "$sdir/alertmanager-fleet.silenced"; fi

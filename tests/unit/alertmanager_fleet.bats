@@ -12,7 +12,7 @@ setup() {
 #!/usr/bin/env bash
 # The URL is the last argument; STUB_CURL_FAIL names the query (dog|fleet) that fails like curl -f.
 url=${!#}
-case "$url" in *alertname%3D%22Watchdog%22*) q=dog ;; *) q=fleet ;; esac
+case "$url" in *alertname%3D%22Watchdog%22*) q=dog ;; *silenced=true*) q=sil ;; *) q=fleet ;; esac
 echo "$url" >> "$STUB_URLS"
 [ "${STUB_CURL_FAIL-}" != "$q" ] || exit 22
 cat "$STUB_DIR/$q.json"
@@ -21,7 +21,7 @@ EOF
   export PATH="$BATS_TEST_TMPDIR/bin:$PATH" STUB_DIR="$BATS_TEST_TMPDIR" STUB_URLS="$BATS_TEST_TMPDIR/urls"
   export SENTINEL_STATE="$BATS_TEST_TMPDIR/state"; mkdir -p "$SENTINEL_STATE"
   echo '[]' > "$STUB_DIR/dog.json"
-  echo '[]' > "$STUB_DIR/fleet.json"
+  echo '[]' > "$STUB_DIR/fleet.json"; echo '[]' > "$STUB_DIR/sil.json"
 }
 
 watchdog() { echo '[{"labels":{"alertname":"Watchdog","severity":"none"},"startsAt":"2026-12-13T00:00:00.123Z"}]' > "$STUB_DIR/dog.json"; }
@@ -146,14 +146,17 @@ EOF
   [ ! -e "$STUB_URLS" ]
 }
 
-@test "only a silenced fleet=fix alert is named in the state-side record, and the record goes when none is (ar-11354)" {
+@test "a silenced fleet=fix alert leaves the watch OK, is kept beside the state, and a failed read keeps the record (ar-11354)" {
   watchdog
-  echo '[{"labels":{"alertname":"HomeMetricsMissing","fleet":"fix"},"status":{"silencedBy":["s1"]}},{"labels":{"alertname":"Other","fleet":"fix"},"status":{"silencedBy":[]}}]' > "$STUB_DIR/fleet.json"
+  echo '[{"labels":{"alertname":"HomeMetricsMissing","fleet":"fix"},"status":{"silencedBy":["s1"]}},{"labels":{"alertname":"Other","fleet":"fix"},"status":{"silencedBy":[]}}]' > "$STUB_DIR/sil.json"
   run "$BIN" --url https://am.example
-  assert_failure 1
+  assert_success
+  assert_output ""
   assert_equal "$(cat "$SENTINEL_STATE/alertmanager-fleet.silenced")" "HomeMetricsMissing"
-  # nothing silenced any more: the record goes
-  echo '[]' > "$STUB_DIR/fleet.json"
+  STUB_CURL_FAIL=sil run "$BIN" --url https://am.example
+  assert_success
+  assert_equal "$(cat "$SENTINEL_STATE/alertmanager-fleet.silenced")" "HomeMetricsMissing"
+  echo '[]' > "$STUB_DIR/sil.json"
   run "$BIN" --url https://am.example
   assert_success
   [ ! -e "$SENTINEL_STATE/alertmanager-fleet.silenced" ]
