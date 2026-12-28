@@ -27,13 +27,11 @@
 {"call":["has-row","runner.fleet-dispatch"],"rc":0,"out":"","err":"","files":""}
 {"call":["has-row","runner.fleet-promote.ENABLED.x"],"rc":1,"out":"","err":"","files":""}
 {"call":["has-row",""],"rc":1,"out":"","err":"","files":""}
-{"call":["covers","hook.ask-settle"],"rc":0,"out":"","err":"","files":""}
 {"call":["covers","runner.foo.COMMAND"],"rc":0,"out":"","err":"","files":""}
 {"call":["covers","runner.foo.NOPE"],"rc":1,"out":"","err":"","files":""}
 {"call":["covers","pace"],"rc":0,"out":"","err":"","files":""}
 {"call":["covers","dispatch.PROFILES"],"rc":0,"out":"","err":"","files":""}
 {"call":["covers","dispatch.PROFILESX"],"rc":1,"out":"","err":"","files":""}
-{"call":["covers","hook.ask-settle.MODE"],"rc":1,"out":"","err":"","files":""}
 {"call":["window-max-days"],"rc":0,"out":"7","err":"","files":""}
 {"call":["conf-file","pace.WAKE_SETTLE_MIN"],"rc":0,"out":"<repo>/.config/claude-acct/pace.conf","err":"","files":""}
 {"call":["conf-file","runner.inbox-triage.INBOX_TRIAGE_MAX"],"rc":0,"out":"<home>/.config/agentctl/agents/inbox-triage.conf","err":"","files":""}
@@ -115,7 +113,6 @@
 {"call":["overrides","runner"],"rc":0,"out":"runner.inbox-triage.INBOX_TRIAGE_MAX\t3\nrunner.fleet-promote.ENABLED\tno\n","err":"","files":""}
 {"call":["overrides","kpi"],"rc":0,"out":"kpi.doctor_fail_max\t9\n","err":"","files":""}
 {"call":["overrides","model"],"rc":0,"out":"model.TRIAL_SHARE.opus\t5\n","err":"","files":""}
-{"call":["overrides","hook"],"rc":0,"out":"","err":"","files":""}
 {"call":["overrides","nope"],"rc":0,"out":"","err":"","files":""}
 {"call":["overrides","pace"],"env":{"SETTINGS_REGISTRY":"/nonexistent/settings.json"},"rc":1,"out":"","err":"settings-answers: cannot read the settings registry /nonexistent/settings.json","files":""}
 {"call":["get","pace.WAKE_SETTLE_MIN"],"rc":0,"out":"5","err":"","files":""}
@@ -138,7 +135,6 @@
 {"call":["get","notify.buzzes_per_day_max"],"rc":0,"out":"15","err":"","files":""}
 {"call":["get","kpi.doctor_fail_max"],"rc":0,"out":"9","err":"","files":""}
 {"call":["get","source.ALERT"],"rc":0,"out":"codex,codex-core,core,eval,go,lazer,nim,ocfree,reserve","err":"","files":""}
-{"call":["get","hook.release-guard.MODE"],"rc":0,"out":"","err":"settings-answers: hook.release-guard.MODE is locked: The system cuts every release, and a pushed tag cannot be taken back. It changes only by a PR to .claude/hooks/release-guard.py (rule hook-release-guard)","files":""}
 {"call":["get","pace.WAKE_SETTLE_MIN"],"env":{"SETTINGS_REGISTRY":"/nonexistent/settings.json"},"rc":0,"out":"","err":"settings-answers: cannot read the settings registry /nonexistent/settings.json","files":""}
 {"call":["get","pace.WAKE_SETTLE_MIN"],"env":{"SETTINGS_OVERRIDES":"/nonexistent/overrides"},"rc":0,"out":"5","err":"","files":""}
 {"call":["get","pace.WAKE_SETTLE_MIN"],"env":{"SETTINGS_NOW":"1800003600"},"rc":0,"out":"4","err":"","files":""}
@@ -152,8 +148,8 @@
 {"call":["source","dispatch.HOST_MEM_MIN_PCT"],"rc":0,"out":"","err":"","files":""}
 {"call":["source","nope.x"],"rc":0,"out":"","err":"","files":""}
 {"call":["source","model.PROMOTE_BARS"],"rc":0,"out":"default\n","err":"","files":""}
-{"call":["stale"],"rc":0,"out":"pace.BURN_OVER_PCT|50|1700000000|1157\npace.WAKE_SETTLE_MIN|4|0|20833\ndispatch.HOST_MEM_MIN_PCT|junk|0|20833\ngone.KEY|1|1790000000|115\nkpi.doctor_fail_max|9|0|20833\nrunner.fleet-promote.ENABLED|no|0|20833\nrunner.inbox-triage.INBOX_TRIAGE_MAX|3|0|20833\nmodel.PROMOTE_BARS|x|0|20833\nclasses.window_days|30|0|20833\nclasses.bug.share|40|0|20833\nclasses.on|false|0|20833\nhook.release-guard.MODE|off|0|20833\nsource.codex.reserve|12.5|0|20833\nmodel.TRIAL_SHARE.opus|5|0|20833\n","err":"","files":""}
-{"call":["stale","1701000000"],"rc":0,"out":"pace.WAKE_SETTLE_MIN|4|0|19687\ndispatch.HOST_MEM_MIN_PCT|junk|0|19687\nkpi.doctor_fail_max|9|0|19687\nrunner.fleet-promote.ENABLED|no|0|19687\nrunner.inbox-triage.INBOX_TRIAGE_MAX|3|0|19687\nmodel.PROMOTE_BARS|x|0|19687\nclasses.window_days|30|0|19687\nclasses.bug.share|40|0|19687\nclasses.on|false|0|19687\nhook.release-guard.MODE|off|0|19687\nsource.codex.reserve|12.5|0|19687\nmodel.TRIAL_SHARE.opus|5|0|19687\n","err":"","files":""}
+{"call":["stale"],"rc":0,"out":"pace.BURN_OVER_PCT|50|1700000000|1157\npace.WAKE_SETTLE_MIN|4|0|20833\ndispatch.HOST_MEM_MIN_PCT|junk|0|20833\ngone.KEY|1|1790000000|115\nkpi.doctor_fail_max|9|0|20833\nrunner.fleet-promote.ENABLED|no|0|20833\nrunner.inbox-triage.INBOX_TRIAGE_MAX|3|0|20833\nmodel.PROMOTE_BARS|x|0|20833\nclasses.window_days|30|0|20833\nclasses.bug.share|40|0|20833\nclasses.on|false|0|20833\nsource.codex.reserve|12.5|0|20833\nmodel.TRIAL_SHARE.opus|5|0|20833\n","err":"","files":""}
+{"call":["stale","1701000000"],"rc":0,"out":"pace.WAKE_SETTLE_MIN|4|0|19687\ndispatch.HOST_MEM_MIN_PCT|junk|0|19687\nkpi.doctor_fail_max|9|0|19687\nrunner.fleet-promote.ENABLED|no|0|19687\nrunner.inbox-triage.INBOX_TRIAGE_MAX|3|0|19687\nmodel.PROMOTE_BARS|x|0|19687\nclasses.window_days|30|0|19687\nclasses.bug.share|40|0|19687\nclasses.on|false|0|19687\nsource.codex.reserve|12.5|0|19687\nmodel.TRIAL_SHARE.opus|5|0|19687\n","err":"","files":""}
 {"call":["stale"],"env":{"SETTINGS_OVERRIDES":"/nonexistent/overrides"},"rc":0,"out":"","err":"","files":""}
 {"call":["orphans"],"rc":0,"out":"gone.KEY|1|1790000000|\n","err":"","files":""}
 {"call":["orphans","1700000000"],"rc":0,"out":"gone.KEY|1|1790000000|\ngone.OLD|2|0|1799990000\n","err":"","files":""}
@@ -188,6 +184,3 @@
 {"call":["live-rows","1700000000"],"stdin":"c.d|2|0|1799999999|t\n","rc":0,"out":"c.d|2|0|1799999999|t\n","err":"","files":""}
 {"call":["log","set","pace.WAKE_SETTLE_MIN","3","1800000000","","hand"],"rc":0,"out":"","err":"","files":"history.jsonl: {\"at\":1800000000,\"op\":\"set\",\"key\":\"pace.WAKE_SETTLE_MIN\",\"value\":\"3\",\"from\":1800000000,\"until\":null,\"by\":\"hand\"}\n"}
 {"call":["log","end","pace.WAKE_SETTLE_MIN","","","1800003600","agent-web"],"rc":0,"out":"","err":"","files":"history.jsonl: {\"at\":1800000000,\"op\":\"end\",\"key\":\"pace.WAKE_SETTLE_MIN\",\"value\":null,\"from\":null,\"until\":1800003600,\"by\":\"agent-web\"}\n"}
-{"call":["eval","agent-core settings hook-mode 'release-guard' 2> /dev/null || echo deny"],"rc":0,"out":"deny\n","err":"","files":""}
-{"call":["eval","agent-core settings hook-mode 'nope' 2> /dev/null || echo deny"],"rc":0,"out":"deny\n","err":"","files":""}
-{"call":["eval","agent-core settings hook-mode 'release-guard' 2> /dev/null || echo deny"],"env":{"SETTINGS_REGISTRY":"/nonexistent/settings.json"},"rc":0,"out":"deny\n","err":"","files":""}

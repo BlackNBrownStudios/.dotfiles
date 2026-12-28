@@ -6,7 +6,6 @@ setup() {
   load '../vendor/bats-assert/load'
   HOOK="$BATS_TEST_DIRNAME/../../.claude/hooks/large-read-guard.py"
   D="$BATS_TEST_TMPDIR"
-  export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" SETTINGS_OVERRIDES="$D/overrides"
   seq 1 2500 > "$D/big.txt"
   seq 1 1999 > "$D/small.txt"
   { printf 'x\0y\n'; seq 1 3000; } > "$D/blob.dat"
@@ -89,10 +88,4 @@ EOF" 'cat'; do
   assert_output 'Read|Bash'
   run grep -c 'large-file-warning' "$settings"
   assert_output 0
-}
-
-@test "hook.large-read-guard.MODE: off skips it" {
-  printf 'hook.large-read-guard.MODE|off|0||t\n' > "$D/overrides"
-  run read_decision "{\"file_path\":\"$D/big.txt\"}"
-  assert_output allow
 }

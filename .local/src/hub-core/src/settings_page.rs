@@ -25,7 +25,6 @@ use crate::settings::{at, source_text, text, Row, Setting, Settings};
 pub const SECTIONS: &[(&str, &str, &[&str])] = &[
     ("capacity", "Capacity", &["pace", "source", "gh"]),
     ("runners", "Runners", &["runner"]),
-    ("hooks", "Hooks", &["hook"]),
     (
         "sessions",
         "Sessions and landing",

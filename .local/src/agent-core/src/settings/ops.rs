@@ -406,16 +406,6 @@ impl Settings {
         out
     }
 
-    /// deny or off, for hook.NAME.MODE: a hook with no row, a locked row or an unreadable
-    /// value runs as deny, so a hook never relaxes by accident.
-    pub fn hook_mode(&self, name: &str) -> &'static str {
-        let key = format!("hook.{name}.MODE");
-        match self.get(&key).as_deref() {
-            Ok("off") => "off",
-            _ => "deny",
-        }
-    }
-
     /// One field of KEY's row as the registry holds it (`type`, `min`, `max`, `values`,
     /// `conf`, `who`, `rule`, `file`, `reason`, `path`); None for a key or field it lacks.
     pub fn meta(&self, key: &str, field: &str) -> Option<String> {

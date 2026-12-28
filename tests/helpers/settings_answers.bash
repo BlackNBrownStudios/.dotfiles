@@ -2,7 +2,7 @@
 # The settings answers fixture, tests/fixtures/settings-answers.jsonl: one JSON line per call, {call, env,
 # stdin, rc, out, err, files}, against the fixture registry, the runner confs seed_runner_confs stubs and the
 # overrides settings_answers_seed writes. A call is an `agent-core settings` verb and its args, or `eval` and a
-# line of bash as a caller writes it (a hook's fail-closed hook-mode, a script's `eval` of the shell verb). The
+# line of bash as a caller writes it (a script's `eval` of the shell verb). The
 # answers were recorded from the bash body of the old lib/settings.sh before it moved to Rust (P170, ar-10660;
 # its wrappers deleted by P187), so the Rust reader is held to the bash one call by call:
 # tests/unit/settings_answers.bats replays each line.
@@ -11,7 +11,7 @@
 
 # settings_answers_seed: the overrides every call reads (the clock is SETTINGS_NOW, 1800000000): a stale
 # standing override, a window in force over a standing one, an ended and an upcoming window, a bad row, two
-# orphans, a locked key's row, and live rows of the json, opts, yaml, kpi, runner and hook confs; and the
+# orphans, a locked key's row, and live rows of the json, opts, yaml, kpi and runner confs; and the
 # KPI bars file.
 settings_answers_seed() {
   cat > "$SETTINGS_OVERRIDES" <<'EOF'
@@ -30,7 +30,6 @@ model.PROMOTE_BARS|x|0||test
 classes.window_days|30|0||test
 classes.bug.share|40|0||test
 classes.on|false|0||test
-hook.release-guard.MODE|off|0||test
 source.codex.reserve|12.5|0||test
 model.TRIAL_SHARE.opus|5|0||test
 EOF

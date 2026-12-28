@@ -24,8 +24,6 @@ setup() {
 
 H=3600
 K=pace.BURN_OVER_PCT
-# hook_mode NAME, as a hook calls it: fail closed on deny
-hook_mode() { agent-core settings hook-mode "$@" 2> /dev/null || echo deny; }
 
 @test "agent-core settings require: the value in force, or exit 1 with the reason when agent-core settings get has none" {
   assert_equal "$(agent-core settings require $K)" "$DEFAULT"
@@ -938,13 +936,13 @@ ROWS
 }
 
 @test "a locked key is shown with its reason and file, and no one sets, ends or reads it" {
-  local L=hook.release-guard.MODE file
+  local L=land.workflow-gate.MODE file
   file=$(jq -r --arg k $L '.settings[] | select(.key == $k) | .file' "$SETTINGS_REGISTRY")
   # refused to the hub's audited route and to a hand run alike, naming the PR route
   # (no run: AGENT_AUDITED must be the pid of the tool's own parent)
   ! AGENT_AUDITED=$BASHPID "$ST" set $L off 2> "$SANDBOX/err" || fail "the hub set a locked key"
   stderr=$(< "$SANDBOX/err")
-  [[ "$stderr" == *"$L is locked: "*"It changes only by a PR to $file (rule hook-release-guard)"* ]] || fail "$stderr"
+  [[ "$stderr" == *"$L is locked: "*"It changes only by a PR to $file (rule al-workflow-gate)"* ]] || fail "$stderr"
   run --separate-stderr "$ST" end $L
   assert_failure 1
   [[ "$stderr" == *"$L is locked"* ]] || fail "$stderr"
@@ -955,7 +953,7 @@ ROWS
   [[ "$stderr" == *"$L is locked"* ]] || fail "$stderr"
   # a hand-written row of a locked key is no override, and does not stop its group's readers
   printf '%s|off|%s||hand\n' $L "$SETTINGS_NOW" > "$SETTINGS_OVERRIDES"
-  run agent-core settings overrides hook
+  run agent-core settings overrides land
   assert_success
   assert_output ''
   # the list shows it, without failing for the value it has none of
@@ -963,21 +961,21 @@ ROWS
   run --separate-stderr "$ST" --json
   assert_success
   assert_equal "$(jq -c --arg k $L '.settings[] | select(.key == $k) | [.type, .value, .source, .who, .rule, .file, (.reason | length > 0)]' <<<"$output")" \
-    "[\"locked\",null,\"locked\",null,\"hook-release-guard\",\"$file\",true]"
+    "[\"locked\",null,\"locked\",null,\"al-workflow-gate\",\"$file\",true]"
   assert_equal "$(jq -c '.settings[] | select(.key == "pace.RESERVE_PCT") | [.who, .rule]' <<<"$output")" '["human","settings-who-human"]'
   run "$ST"
   assert_success
-  assert_line --regexp "^hook\.release-guard\.MODE +- +locked +- +PR to ${file//./\\.}$"
+  assert_line --regexp "^land\.workflow-gate\.MODE +- +locked +- +PR to ${file//./\\.}$"
 }
 
 @test "agent-core settings covers takes a row of the name or under it, or a pending glob, and nothing else" {
-  agent-core settings covers hook.release-guard
-  agent-core settings covers hook.release-guard.MODE
-  run ! agent-core settings covers hook.release
-  run ! agent-core settings covers hook.no-such-guard
+  agent-core settings covers land.workflow-gate
+  agent-core settings covers land.workflow-gate.MODE
+  run ! agent-core settings covers land.workflow
+  run ! agent-core settings covers land.no-such-gate
   local reg="$SANDBOX/settings.json"
-  jq '.pending = ["hook.planted-*", "runner.*.SCHEDULE"]' "$SETTINGS_REGISTRY" > "$reg"
-  SETTINGS_REGISTRY=$reg agent-core settings covers hook.planted-stop
+  jq '.pending = ["land.planted-*", "runner.*.SCHEDULE"]' "$SETTINGS_REGISTRY" > "$reg"
+  SETTINGS_REGISTRY=$reg agent-core settings covers land.planted-gate
   SETTINGS_REGISTRY=$reg agent-core settings covers runner.dream.SCHEDULE
   SETTINGS_REGISTRY=$reg run ! agent-core settings covers runner.dream.COMMAND
 }
@@ -1019,38 +1017,4 @@ ROWS
   assert_equal "$(agent-core settings get land.REVIEW_SHARE)" 10
   assert_equal "$(agent-core settings get queue.HANDOFF_KEEP_D)" 14
   assert_equal "$(agent-core settings get gh.BUDGET_RESERVE)" 1000
-}
-
-@test "hook_mode is deny unless a row of its own says off, in force now; a locked row, a missing row and a bad value are deny" {
-  run hook_mode plan-standard
-  assert_output deny
-  printf 'hook.plan-standard.MODE|off|0||t\nhook.release-guard.MODE|off|0||t\nhook.nope.MODE|off|0||t\nhook.ask-filed.MODE|bogus|0||t\n' > "$SETTINGS_OVERRIDES"
-  run hook_mode plan-standard
-  assert_output off
-  run hook_mode release-guard
-  assert_output deny
-  run hook_mode nope
-  assert_output deny
-  run hook_mode ask-filed
-  assert_output deny
-  # a window runs only between its bounds, then the standing value comes back by itself
-  printf 'hook.plan-standard.MODE|off|%s|%s|t\n' $((SETTINGS_NOW - 10)) $((SETTINGS_NOW + 10)) > "$SETTINGS_OVERRIDES"
-  run hook_mode plan-standard
-  assert_output off
-  SETTINGS_NOW=$((SETTINGS_NOW + 20)) run hook_mode plan-standard
-  assert_output deny
-}
-
-@test "hooklib reads a hook's mode as agent-core settings get does: a window, an override and a locked or missing row" {
-  py() { python3 -I -c "import sys; sys.path.insert(0, '$REPO_ROOT/.claude/hooks'); import hooklib; print($1)"; }
-  run py 'hooklib.hook_mode("block-pip")'
-  assert_output deny
-  printf 'hook.block-pip.MODE|off|0||t\nhook.release-guard.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
-  run py 'hooklib.hook_mode("block-pip"), hooklib.hook_mode("release-guard"), hooklib.hook_mode("nope")'
-  assert_output 'off deny deny'
-  printf 'hook.block-pip.MODE|off|%s|%s|t\n' $((SETTINGS_NOW - 10)) $((SETTINGS_NOW + 10)) > "$SETTINGS_OVERRIDES"
-  run env SETTINGS_NOW=$((SETTINGS_NOW + 20)) python3 -I -c "import sys; sys.path.insert(0, '$REPO_ROOT/.claude/hooks'); import hooklib; print(hooklib.hook_mode('block-pip'))"
-  assert_output deny
-  SETTINGS_REGISTRY=/nonexistent run py 'hooklib.hook_mode("block-pip")'
-  assert_output deny
 }

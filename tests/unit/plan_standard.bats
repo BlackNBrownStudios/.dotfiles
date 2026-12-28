@@ -268,9 +268,6 @@ edit() { # edit <file> <old> <new>: an Edit payload, as the tool sends it
   printf '# p\n\n## Phases\n\n- [ ] P1 one (independent)\n- [ ] P2 two (after 1; needs it)\n' > "$plan"
   run edit "$plan" 'not in the file' '- [-] P1 one'
   assert_output ''
-  printf 'hook.plan-standard.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
-  run edit "$plan" '- [ ] P1 one' '- [-] P1 one'
-  assert_success; assert_output ''
 }
 
 # write <file> <content> -> the hook's answer to a Write of that plan file.
@@ -729,14 +726,4 @@ SH
   run gate aninfra ''
   assert_success
   assert_output ''
-}
-
-@test "hook.plan-standard.MODE: off skips the gate" {
-  bad="$(base; printf '\nRun with /one-shot, one phase after another in this session.\n'; phases 2)"
-  printf 'hook.plan-standard.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
-  run gate untyped "$bad"
-  assert_success; assert_output ''
-  rm -f "$SETTINGS_OVERRIDES"
-  run gate untyped "$bad"
-  assert_output --partial 'plan-standard: 1 gap'
 }
