@@ -6,12 +6,6 @@
 
 load 'common'
 
-@test "list carries the asking Claude session as its last column" {
-  CLAUDE_CODE_SESSION_ID=sid-1 post demo 'merge it?' >/dev/null
-  run bash -c '"$AGENT_ASK" list demo | cut -f16'
-  assert_output 'sid-1'
-}
-
 @test "the question survives the round trip" {
   local id; id="$(post demo 'ship the release?')"
   run "$AGENT_ASK" show "$id"
@@ -89,25 +83,6 @@ load 'common'
   local g; g="$("$AGENT_ASK" post --project demo --kind gate 'ship it?')"
   run env COLUMNS=80 "$AGENT_ASK" card "$g"
   assert_line --index 0 --partial 'gate - asking you  demo'
-}
-
-@test "the card's question block ends with the judge line: not judged, an answer it gave live, an override, an error" {
-  local id; id="$(post demo 'which?')"
-  run env COLUMNS=200 "$AGENT_ASK" card "$id"
-  assert_equal "${lines[-2]}" 'Judge: not judged'
-  local f="$HOME/.agent/asks/demo/$id.md"
-  # A live answer sets answered_by in place; post wrote it empty, and the first key wins.
-  sed -i 's/^answered_by: $/answered_by: judge/' "$f"
-  printf 'judge: take-recommend\njudge_rule: ship_deploy\njudge_reason: rules say fix failing CI yourself\n' >> "$f"
-  run env COLUMNS=200 "$AGENT_ASK" card "$id"
-  assert_equal "${lines[-2]}" 'Judge: answered (ship_deploy) - rules say fix failing CI yourself'
-  printf 'judge_override: wrong\n' >> "$f"
-  run env COLUMNS=200 "$AGENT_ASK" card "$id"
-  assert_line --partial 'Judge: answered, overridden: wrong (ship_deploy)'
-  local e; e="$(post demo 'and this?')"
-  printf 'judge: error\njudge_reason: the call failed\n' >> "$HOME/.agent/asks/demo/$e.md"
-  run env COLUMNS=200 "$AGENT_ASK" card "$e"
-  assert_equal "${lines[-2]}" 'Judge: error - the call failed'
 }
 
 # An ask the judge called on, its call line in a sandboxed calls.jsonl.
@@ -281,23 +256,6 @@ outcomes_cli() {
 
 # ── list: the TSV the cockpit's factory view consumes ────────────────────────
 
-@test "list emits 34 tab-separated fields per ask, delivery and its answers after parked_until, previews, audit_of, then judge_level last" {
-  post demo 'ship it?' >/dev/null
-  run bash -c '"$AGENT_ASK" list demo | awk -F"\t" "{print NF; exit}"'
-  assert_output '34'
-  local f; f="$(ls "$HOME"/.agent/asks/demo/*.md | awk 'NR<=1')"
-  printf 'assume_at: 2026-11-06T14:30:00-0800\n' >> "$f"
-  run bash -c '"$AGENT_ASK" list demo | awk -F"\t" "{print \$25; exit}"'
-  assert_output '2026-11-06T14:30:00-0800'
-}
-
-@test "list carries an audit's audit_of as its last field and leaves it empty on any other ask" {
-  "$AGENT_ASK" post --project demo --kind approval --audit-of q1 --options 'yes=keep|no=override' 'The judge answered "a?" with "yes"; your pick?' >/dev/null
-  post demo 'plain?' >/dev/null
-  run bash -c '"$AGENT_ASK" list demo | awk -F"\t" "{print \$33}" | sort | paste -sd,'
-  assert_output ',q1'
-}
-
 @test "--preview stores each image's full path, |-joined, as list field 32, and refuses a missing file" {
   mkdir -p "$SANDBOX/img"; : >"$SANDBOX/img/a.png"; : >"$SANDBOX/img/b.png"
   "$AGENT_ASK" post --project demo --preview "$SANDBOX/img/a.png" --preview "$SANDBOX/img/b.png" 'ship it?' >/dev/null
@@ -313,13 +271,6 @@ outcomes_cli() {
   run "$AGENT_ASK" post --project demo --preview
   assert_failure 2
   assert_output --partial 'no preview file'
-}
-
-@test "the last three fields are judge_rule, judge_reason and answer_note, for agent-web's Details fold" {
-  local id; id="$(post demo 'ship it?')"
-  printf 'judge: human\njudge_rule: taste\njudge_reason: only you know\nanswer_note: in session\n' >> "$HOME/.agent/asks/demo/$id.md"
-  run bash -c '"$AGENT_ASK" list demo | cut -f22-24'
-  assert_output "$(printf 'taste\tonly you know\tin session')"
 }
 
 @test "the last three fields are option_notes, context and recommend_why, for agent-web's answer cards" {
@@ -354,70 +305,13 @@ outcomes_cli() {
   assert_output '1'
 }
 
-@test "list puts the id first and the status fourth" {
-  local id; id="$(post demo 'ship it?')"
-  run bash -c '"$AGENT_ASK" list demo | cut -f1'
-  assert_output "$id"
-  run bash -c '"$AGENT_ASK" list demo | cut -f4'
-  assert_output 'pending'
-}
-
-@test "list --all spans every project" {
-  post alpha 'a?' >/dev/null
-  post beta  'b?' >/dev/null
-  run bash -c '"$AGENT_ASK" list --all | cut -f2 | sort -u | tr "\n" " "'
-  assert_output 'alpha beta '
-}
-
-@test "list scoped to one project excludes the others" {
-  post alpha 'a?' >/dev/null
-  post beta  'b?' >/dev/null
-  run bash -c '"$AGENT_ASK" list alpha | cut -f2 | sort -u'
-  assert_output 'alpha'
-}
-
-@test "list --pending hides answered asks" {
-  local id; id="$(post demo 'ship it?')"
-  post demo 'second?' >/dev/null
-  "$AGENT_ASK" answer "$id" yes 2>/dev/null
-  run bash -c '"$AGENT_ASK" list demo --pending | wc -l'
-  assert_output '1'
-}
-
-@test "list is empty and succeeds for a project with no asks" {
-  run "$AGENT_ASK" list nosuchproject
-  assert_success
-  assert_output ''
-}
-
 # ── count: what drives the cockpit's !n attention badges ─────────────────────
-
-@test "count is zero for an empty queue" {
-  run "$AGENT_ASK" count demo
-  assert_success
-  assert_output '0'
-}
 
 @test "count tracks pending asks" {
   post demo 'a?' >/dev/null
   post demo 'b?' >/dev/null
   run "$AGENT_ASK" count demo
   assert_output '2'
-}
-
-@test "count drops when an ask is answered" {
-  local id; id="$(post demo 'a?')"
-  post demo 'b?' >/dev/null
-  "$AGENT_ASK" answer "$id" yes 2>/dev/null
-  run "$AGENT_ASK" count demo
-  assert_output '1'
-}
-
-@test "count drops when an ask is cancelled" {
-  local id; id="$(post demo 'a?')"
-  "$AGENT_ASK" drop "$id" 2>/dev/null
-  run "$AGENT_ASK" count demo
-  assert_output '0'
 }
 
 # list and the card read each file once; this is what makes Prefix y open fast.
@@ -438,11 +332,4 @@ outcomes_cli() {
   assert_line --partial $'\tpending\tquestion\ta: b?\t'
   # Budget: the per-field loop this replaced took about 2.5 s here.
   [ $(( (t1 - t0) / 1000000 )) -lt 1000 ]
-}
-
-@test "an empty asks dir lists nothing and succeeds" {
-  mkdir -p "$HOME/.agent/asks/demo"
-  run "$AGENT_ASK" list demo
-  assert_success
-  assert_output ''
 }

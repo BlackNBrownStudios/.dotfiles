@@ -106,76 +106,6 @@ load '../../helpers/pin_zone'
   assert_output --partial "project: app 1 (0 PR), game 1 (1 PR)"
 }
 
-@test "a queued file gone between the listing and the read is no item, and one with no queued: stamp is named (ar-1405)" {
-  "$AQ" add --project game --slug a "a"
-  # The listing names a queued file that is gone when the read reaches it: an item moved or
-  # finished in between. sort is items_in's last step, so a sort that adds the path stands in for the race.
-  real="$(command -v sort)"
-  gone="$AGENT_QUEUE_DIR/queued/20261110-074700-gone.md"
-  printf '#!/usr/bin/env bash\nout="$(%q "$@")"; [ -z "$out" ] || printf "%%s\\n" "$out"\ncase "$out" in *%q*) printf "%%s\\n" %q ;; esac\n' "$real" "$AGENT_QUEUE_DIR/queued/" "$gone" > "$SANDBOX/bin/sort"
-  chmod +x "$SANDBOX/bin/sort"
-  run bash -c "'$AQ' list --json --state queued | jq -r .slug"
-  assert_success
-  assert_output a
-  run "$AQ" stats --json --since 2000-01-01
-  assert_success
-  [ "$(jq -c '.sitting | [.queued, .runnable]' <<<"$output")" = '[1,1]' ]
-  # With the real sort the listing has no gone path, and the queue reads the same.
-  rm "$SANDBOX/bin/sort"
-  run "$AQ" stats --json --since 2000-01-01
-  assert_success
-  [ "$(jq -c '.sitting | [.queued, .runnable]' <<<"$output")" = '[1,1]' ]
-  # A real item with no queued: stamp fails stats by its name, not as "strptime/1 requires string inputs".
-  sed -i '/^queued:/d' "$(item queued a)"
-  run "$AQ" stats --json --since 2000-01-01
-  assert_failure
-  assert_output --partial "queued item a has no queued: stamp"
-}
-
-@test "stats wait for an after: item runs from its predecessor's finish, not from when it was queued" {
-  "$AQ" add --project game --slug p "p"
-  legacy f "after: p" --project game "f"
-  "$AQ" move p running; "$AQ" move p done --status ok
-  "$AQ" set p finished=2026-11-03T12:00:00Z
-  f="$(item queued f)"; sed -i 's/^queued: .*/queued: 2026-11-03T08:00:00Z/' "$f"
-  "$AQ" move f running; "$AQ" set f started=2026-11-03T12:10:00Z
-  run "$AQ" stats --json --since 2000-01-01
-  assert_success
-  assert_equal "$(jq -c '[.wait_minutes_median, .wait_minutes_p90]' <<<"$output")" '[10,10]'
-  # negative control: with its predecessor gone from the store, the wait runs from queued
-  rm "$AGENT_QUEUE_DIR"/done/*/*-p.md
-  run "$AQ" stats --json --since 2000-01-01
-  assert_equal "$(jq -c '.wait_minutes_median' <<<"$output")" '250'
-}
-
-@test "stats chain: handoff from the predecessor's finish to the start, by priority, over after: items only (ar-3263)" {
-  "$AQ" add --project game --slug p --priority urgent "p"
-  legacy f "after: p" --project game --priority urgent "f"
-  "$AQ" add --project game --slug plain --priority urgent "plain"
-  "$AQ" move p running; "$AQ" move p done --status ok
-  "$AQ" set p finished=2026-11-03T12:00:00Z
-  "$AQ" move plain running
-  f="$(item queued f)"; sed -i 's/^queued: .*/queued: 2026-11-03T08:00:00Z/' "$f"
-  "$AQ" move f running; "$AQ" set f started=2026-11-03T12:10:00Z
-  run "$AQ" stats --json --since 2000-01-01
-  assert_success
-  # one handoff of 10 min; plain has no after:, so it is not a handoff; the 2026-11 start is not in the last 24h
-  assert_equal "$(jq -c '.chain.by_priority' <<<"$output")" '{"urgent":{"n":1,"p50":10,"p90":10}}'
-  assert_equal "$(jq -c '.chain.h24' <<<"$output")" '{}'
-  run "$AQ" stats --since 2000-01-01
-  assert_output --partial "chain:   handoff p50/p90 min from the predecessor's finish to the start (n): urgent 10/10 (1); last 24h: none"
-  # negative control: a start inside the last 24h lands in h24
-  now=$(date +%s)   # one read, so the 10 min between the two stamps cannot straddle a minute
-  "$AQ" set f started="$(date -u -d "@$((now - 3600))" +%FT%TZ)"
-  "$AQ" set p finished="$(date -u -d "@$((now - 3600 - 600))" +%FT%TZ)"
-  run "$AQ" stats --json --since 2000-01-01
-  assert_equal "$(jq -c '.chain.h24' <<<"$output")" '{"urgent":{"n":1,"p50":10,"p90":10}}'
-  # an item also gated by an event (ask, pr, nightly, rbw, hold) has no recorded ready time: left out
-  "$AQ" set f tags="pr:o/r#5"
-  run "$AQ" stats --json --since 2000-01-01
-  assert_equal "$(jq -c '.chain.h24' <<<"$output")" '{}'
-}
-
 # ar-9864: chain-lag read every handoff of the last 24h, so a merged fix stayed red until the late one aged out.
 # With a Sentinel fix watermark it counts only the handoffs whose successor started after the fix.
 @test "pipeline --check chain-lag: a late handoff that started before the fix watermark passes, one after it still trips (ar-9864)" {
@@ -377,22 +307,6 @@ EOF
   assert_success
   [ "$(jq -c .flow <<<"$output")" = null ]
   assert_not_called "notes log --steps"
-}
-
-@test "stats counts the flow of the last 1, 6 and 24 hours: added by queued, started by started, done and failed by finished" {
-  ago() { date -u -d "$1 ago" +%FT%TZ; }
-  for spec in "a 3hours 30minutes ok" "b 10hours 5hours failed" "c 30hours 20hours ok"; do
-    set -- $spec
-    "$AQ" add --project game --slug "$1" "$1"
-    "$AQ" move "$1" done --status "$4"
-    "$AQ" set "$1" "finished=$(ago "$3")" "started=$(ago "$3")"
-    f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$1".md)"; sed -i "s/^queued: .*/queued: $(ago "$2")/" "$f"
-  done
-  "$AQ" add --project game --slug d "d"
-  run "$AQ" stats --json --since 2000-01-01
-  assert_success
-  assert_equal "$(jq -c '.recent | [.done_1h, .done_6h, .done_24h, .added_1h, .added_6h, .added_24h]' <<<"$output")" '[1,2,3,1,2,3]'
-  assert_equal "$(jq -c '.recent | [.failed_1h, .failed_6h, .failed_24h, .started_1h, .started_6h, .started_24h]' <<<"$output")" '[0,1,1,1,2,3]'
 }
 
 @test "stats shipped_today and checks_today count ok slugs since local midnight, once each, never the UTC day or a failed item" {

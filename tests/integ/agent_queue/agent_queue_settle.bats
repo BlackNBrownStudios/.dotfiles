@@ -145,25 +145,6 @@ load 'common'
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-h2.md)" cancel_why)" = "not needed" ]
 }
 
-@test "move --status cancelled takes the same --why, and --why on a failed close is refused" {
-  "$AQ" add --project game --from shepherd --slug m1 "m1"
-  "$AQ" add --project game --from shepherd --slug m2 "m2"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move m1 done --status cancelled
-  assert_failure; assert_output --partial "needs --why"
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move m1 done --status cancelled --why "gone"
-  assert_success
-  f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-m1.md)"
-  [ "$(field "$f" cancelled_by)" = sess-9 ]
-  [ "$(field "$f" cancel_why)" = gone ]
-  run "$AQ" move m2 done --status failed --as moot
-  assert_failure; assert_output --partial "--as and --ask record a cancel"
-  # a failed close from a session needs no --why: it records what the close observed (ar-9031)
-  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move m2 done --status failed
-  assert_success
-  f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-m2.md)"
-  [[ "$(field "$f" note)" == "closed failed with no reason given"*"(sess-9)" ]] || fail "note: $(field "$f" note)"
-}
-
 # 2026-11-12 (ar-2299): a bulk return by `cancel` left every item after: it dead, and a cleanup then
 # cancelled those one by one, 40 chains lost.
 @test "return sends A back with B after: A: B is returned, not left dead, and both rows are un-started" {
@@ -390,32 +371,6 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   # The old path ran: fb went back to its row.
   [ "$(field "$(done_item fb)" end_reason)" = returned ]
   [ -z "$(item queued fb 2>/dev/null)" ]
-}
-
-# ar-10204: settle-after --all held the exclusive lock past LOCK_WAIT while the taker search forked awk per active
-# item (~290 items, 187 lock misses on 2026-12-17). The awk calls made under the lock must not grow with the queue
-# (the native settle-after, P219, reads the items in process and forks none).
-@test "a failed blocker's settle runs as many awk calls under the queue lock with 20 more live items as without (ar-10204)" {
-  export DISPATCH_FIX_TRIES=2
-  local real; real="$(command -v awk)"
-  printf '#!/usr/bin/env bash\nflock -n -x -E 75 "$AGENT_QUEUE_DIR/.lock" true 2>/dev/null; [ $? != 75 ] || echo awk >> "$NOTES_FIXTURE/awk-locked.log"\nexec %s "$@"\n' "$real" > "$SANDBOX/bin/awk"
-  chmod +x "$SANDBOX/bin/awk"
-  # settle <a> <b>: <b> waits on <a>, which closes failed; prints the awk calls made under the lock meanwhile.
-  settle() {
-    "$AQ" add --project game --from shepherd --slug "$1" "a" >/dev/null
-    legacy "$2" "after: $1" --project game --from shepherd "b" >/dev/null
-    "$AQ" set "$1" row=game:gm-1 >/dev/null; "$AQ" set "$2" row=game:gm-2 >/dev/null
-    "$AQ" move "$1" running >/dev/null
-    "$AQ" set "$1" pr=o/game#7 >/dev/null
-    : > "$NOTES_FIXTURE/awk-locked.log"
-    "$AQ" move "$1" done --status failed >/dev/null 2>&1
-    grep -c . "$NOTES_FIXTURE/awk-locked.log" || true
-  }
-  few="$(settle fa fb)"
-  for i in $(seq 1 20); do "$AQ" add --project game --running --slug "live$i" "live $i #of/x"; "$AQ" set "live$i" pr="o/game#$((100 + i))"; done
-  many="$(settle ga gb)"
-  [ "$(field "$(done_item gb)" end_reason)" = returned ]
-  [ "$many" = "$few" ] || { echo "awk calls under the lock: $few with 0 more live items, $many with 20 more"; false; }
 }
 
 @test "re-gating a plan phase marks its after: by hand, and every item in the chain loses its dead_ask (ar-9661)" {

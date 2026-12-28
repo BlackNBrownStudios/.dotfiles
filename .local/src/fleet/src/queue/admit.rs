@@ -506,6 +506,12 @@ mod tests {
         let u2 = r#"{"at":"2026-12-04T00:00:00Z","from":"y","project":"p","slug":"b","title":"land #2","why":"under-way"}"#;
         let log = [old, a, "not json", a2, u, u2].join("\n");
         assert_eq!(counts(&log, &s), (1, 1), "retries count once");
+        let lone = old.replace(r#""slug":"a""#, r#""slug":"z""#);
+        assert_eq!(
+            counts(&lone, &s),
+            (0, 0),
+            "a line past the window counts for nothing"
+        );
         let line = [
             ("at", "2026-12-08T12:00:00Z"),
             ("from", "item:x"),
@@ -540,6 +546,7 @@ mod tests {
         );
     }
 
+    // ar-1228
     #[test]
     fn pr_list_writes_each_url_as_its_ref_once() {
         assert_eq!(

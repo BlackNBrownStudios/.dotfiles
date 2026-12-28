@@ -944,4 +944,85 @@ mod tests {
         assert_eq!((r[0].phases.as_str(), r[0].gated), ("2", true));
         assert_eq!((r[1].phases.as_str(), r[1].gated), ("3 4", false));
     }
+
+    #[test]
+    fn plan_drift_names_each_landed_phase_whose_box_is_open_where_its_line_sits_now() {
+        let s = Scratch::new("planscan-drift");
+        let plan = s.0.join("mp.md");
+        let path = plan.display().to_string();
+        let put = |boxes: &[&str]| {
+            write(
+                &plan,
+                &format!("# mp\n\n## Phases\n\n{}\n", boxes.join("\n")),
+            );
+        };
+        let file = |slug: &str| {
+            s.0.join(format!("done/2026-12-08/20261208-100000-{slug}.md"))
+        };
+        let done = |slug: &str, head: &str, task: &str| {
+            let text = format!("slug: {slug}\nstatus: ok\n{head}\n---\n{task}\n");
+            write(&file(slug), &text);
+        };
+        let canon = realpath_m(&path);
+        let row = |n: u64, slug: &str, pr: &str| format!("{canon}\tP{n}\t{slug}\t{pr}");
+        let read = || drift(&s.0).unwrap();
+
+        let filed = format!("plan: {path}\nphases: 1\npr: BNB/x#1");
+        done("ar-1", &filed, "P1: the reader");
+        let task = format!("Phase 2 of the plan {path}: the writer");
+        done("ar-2", "pr: BNB/x#2", &task);
+        let (p1, p2, p3) = (
+            "- [x] P1 the reader",
+            "- [x] P2 the writer",
+            "- [ ] P3 docs",
+        );
+        put(&[p1, p2, p3]);
+        assert!(read().is_empty());
+        put(&[p1, "- [ ] P2 the writer", p3]);
+        assert_eq!(read(), [row(2, "ar-2", "BNB/x#2")]);
+        put(&["- [-] P1 the reader", p2, p3]);
+        assert!(read().is_empty(), "a deferred box is no drift");
+        fs::remove_file(&plan).unwrap();
+        assert!(read().is_empty(), "nor is a plan that is gone");
+
+        // Only a close with proof lands a phase (ar-10505).
+        put(&[p1, p2, p3]);
+        let docs = format!("Phase 3 of the plan {path}: docs");
+        for head in ["close_why: re-planned", "pr: BNB/x#3\npartial: yes"] {
+            done("ar-3", head, &docs);
+            assert!(read().is_empty(), "{head}");
+            let landed = plan_landed(&s.0, &path);
+            assert_eq!(landed, [(1, "ar-1".into()), (2, "ar-2".into())]);
+        }
+        for head in ["end_reason: landed_by_other", "report: r.md"] {
+            done("ar-3", head, &docs);
+            assert_eq!(read(), [row(3, "ar-3", "-")], "{head}");
+        }
+
+        // A step inserted mid-list moves a keyed item with its line (ar-10542).
+        for slug in ["ar-1", "ar-2", "ar-3"] {
+            fs::remove_file(file(slug)).unwrap();
+        }
+        let keyed = |slug: &str, n: u64, key: &str, pr: u64| {
+            let head =
+                format!("plan: {path}\nphases: {n}\nphase_keys: [\"{key}\"]\npr: BNB/x#{pr}");
+            done(slug, &head, "t");
+        };
+        let (reader, step) = ("- [x] the reader", "- [ ] a new step");
+        put(&[reader, step, "- [x] the writer (BNB/x#2)", "- [ ] docs"]);
+        keyed("ar-5", 2, "the writer", 2);
+        assert!(read().is_empty());
+        keyed("ar-6", 3, "docs", 3);
+        assert_eq!(read(), [row(4, "ar-6", "BNB/x#3")]);
+        let landed = plan_landed(&s.0, &path);
+        assert_eq!(landed, [(3, "ar-5".into()), (4, "ar-6".into())]);
+        // A key that finds no line is no drift and keeps the number it was filed with.
+        put(&[reader, step, "- [x] the writer", "- [ ] docs, renamed"]);
+        keyed("ar-6", 4, "docs", 3);
+        assert!(read().is_empty());
+        assert!(plan_landed(&s.0, &path).contains(&(4, "ar-6".into())));
+        let by_hand = format!("plan: {path}\nphases: 2\npr: BNB/x#9");
+        done("ar-9", &by_hand, "by hand");
+        assert_eq!(read(), [row(2, "ar-9", "BNB/x#9")]);
+    }
 }

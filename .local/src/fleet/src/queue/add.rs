@@ -976,6 +976,21 @@ mod tests {
     }
 
     #[test]
+    fn a_promotes_brief_loses_its_item_lines_and_another_adds_task_keeps_them() {
+        let text = |from: &str| {
+            let a = Args {
+                mode: "oneshot".into(),
+                from: from.into(),
+                task: words(&["Paint it.\nitem: old-item"]),
+                ..Args::default()
+            };
+            task_text(&a).unwrap()
+        };
+        assert_eq!(text("board:game:g-9"), "Paint it.");
+        assert_eq!(text("human"), "Paint it.\nitem: old-item");
+    }
+
+    #[test]
     fn the_caller_predicates_match_lib_caller() {
         let c = |j: &str| Caller::parse(j);
         let human = c(r#"{"kind":"human","claude":true}"#);

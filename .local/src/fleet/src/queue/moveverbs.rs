@@ -1047,7 +1047,17 @@ mod tests {
                 .starts_with("--why, --as and --ask record a cancel")
         );
         assert!(close_flags(&m(&["a", "queued", "--as", "moot"]), "").is_err());
+        assert!(close_flags(&m(&["a", "done", "--status", "failed", "--as", "moot"]), "").is_err());
         assert!(close_flags(&m(&["a", "running", "--why", "x"]), "").is_err());
+        assert!(close_flags(&m(&["a", "review", "--why", "x"]), "").is_err());
+        assert!(close_flags(&m(&["a", "queued", "--why", "x", "--ask", "q1"]), "").is_err());
+        assert_eq!(
+            close_flags(
+                &m(&["a", "done", "--status", "failed", "--why", "two\nlines"]),
+                ""
+            ),
+            Err("--why is one line".into())
+        );
         assert!(close_flags(&m(&["a", "running"]), "").is_ok());
         assert!(close_flags(
             &m(&[
@@ -1154,6 +1164,26 @@ mod tests {
             of("running", "queued", "", "handoff", "", ""),
             t("unrated", "handoff", "")
         );
+        // ar-4725, ar-7426: an unrated end outranks the mover's cause; a cause that is no model's miss
+        // (a no-diff run that said why, a partial's requeue) is unrated, a redo is not.
+        assert_eq!(
+            of("running", "queued", "", "limit", "fix-ci", ""),
+            t("unrated", "limit", "")
+        );
+        for c in ["lost", "already-fixed", "blocked", "partial"] {
+            assert_eq!(
+                of("running", "queued", "", "", c, ""),
+                t("unrated", c, ""),
+                "{c}"
+            );
+        }
+        for c in ["conflict", "takeover"] {
+            assert_eq!(
+                of("running", "queued", "", "", c, ""),
+                t("redo", c, ""),
+                "{c}"
+            );
+        }
         assert_eq!(of("queued", "running", "", "", "", ""), None);
         assert_eq!(of("running", "review", "", "handoff", "", ""), None);
         assert_eq!(of("queued", "queued", "", "", "", ""), None);

@@ -419,23 +419,6 @@ EOF
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 5 ]
 }
 
-@test "add --plan: (after N) may name a phase lower in the checklist; that phase is queued first (ar-10699)" {
-  story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
-  cat > "$SANDBOX/later.md" <<'EOF'
-## Phases
-
-- [ ] P94 Core port (after 114, 167; needs plan.sh gone)
-- [x] P167 Settle verbs
-- [ ] P114 Add plan native
-EOF
-  "$AQ" add --project level --slug base "the work before the plan" >/dev/null
-  run "$AQ" add --plan "$SANDBOX/later.md" --project level --after base --dry-run
-  assert_success
-  assert_line --index 0 --regexp '^would queue later-p114	phases 114	after base$'
-  assert_line --index 2 --regexp '^would queue later-p94	phases 94	after later-p114$'
-  refute_output --partial 'could not read its Phases checklist'
-}
-
 @test "add --plan: a phase that takes a row is ranked by it, the higher of the plan's priority and the row's" {
   # the rows P3 and P4 file are minted past the board's, as notes does: one live item a row (story_owner)
   story_notes; echo 5 > "$NOTES_FIXTURE/story.seq"

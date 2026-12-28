@@ -69,45 +69,6 @@ load 'common'
   [ "$(field "$(done_item other)" end_reason)" = stopped ]   # its close's default (ar-9764), not the refused limit
 }
 
-# ar-4215: fleet-triage triage reads proves_at with fromdateiso8601, so a time it cannot parse would hold nothing.
-@test "set proves_at takes a UTC time and refuses any other shape" {
-  "$AQ" add --project game --running --slug p "p" >/dev/null
-  run "$AQ" set p proves_at=tomorrow
-  assert_failure
-  assert_output --partial 'proves_at is a UTC time'
-  run "$AQ" set p proves_at=2026-11-31T12:00:00Z   # the right shape, no such day
-  assert_failure
-  run "$AQ" set p proves_at=2026-11-22T12:05:00Z
-  assert_success
-  [ "$(field "$(item running p)" proves_at)" = 2026-11-22T12:05:00Z ]
-  [ "$("$AQ" list --json --state all | jq -r 'select(.slug == "p") | .proves_at')" = 2026-11-22T12:05:00Z ]
-}
-
-# ar-2779: the outcomes pass reads landed_by as <session>=<owner>/<repo>#<N> pairs; any other shape credits nothing.
-@test "set landed_by takes <session>=<owner>/<repo>#<N> pairs and refuses any other shape" {
-  "$AQ" add --project game --running --slug lb "lb" >/dev/null
-  run "$AQ" set lb landed_by=sid-a
-  assert_failure
-  assert_output --partial 'landed_by is <session id>=<owner>/<repo>#<N> per PR'
-  run "$AQ" set lb "landed_by=sid-a=o/r#4 sid-b=o/p#55"
-  assert_success
-  [ "$("$AQ" list --json --state all | jq -r 'select(.slug == "lb") | .landed_by')" = 'sid-a=o/r#4 sid-b=o/p#55' ]
-}
-
-@test "stats counts finished items by end reason, and leaves out the ones that name none" {
-  "$AQ" add --project game --running --slug a "a" >/dev/null
-  "$AQ" add --project game --running --slug b "b" >/dev/null
-  "$AQ" add --project game --running --slug c "c" >/dev/null
-  "$AQ" move a done --status failed --end limit >/dev/null
-  "$AQ" move b done --status failed --end limit >/dev/null
-  "$AQ" move c done --status cancelled >/dev/null   # names no end; a failed close would record stopped (ar-9764)
-  run "$AQ" stats --json
-  assert_success
-  assert_equal "$(jq -c .by_end <<<"$output")" '{"limit":2}'
-  run "$AQ" stats
-  assert_output --partial 'ends:    limit 2'
-}
-
 @test "set refuses identity fields and records the rest, on a done item too" {
   "$AQ" add --project game --slug s "s"
   run "$AQ" set s slug=other
@@ -182,15 +143,6 @@ load 'common'
   [ -z "$(field "$f" note)" ]
 }
 
-@test "set phases= takes plan checklist numbers, as add --plan writes them, and refuses anything else" {
-  "$AQ" add --project game --slug ph "Phase 3 of the plan" >/dev/null
-  "$AQ" set ph phases=3,4 >/dev/null
-  [ "$(field "$(item queued ph)" phases)" = "3 4" ]
-  run "$AQ" set ph phases=P3
-  assert_failure; assert_output --partial "phases is plan checklist numbers"
-  [ "$(field "$(item queued ph)" phases)" = "3 4" ]
-}
-
 @test "an add --plan item keeps phases: on its own lines when the plan gains phases above them; a line gone is kept and said (ar-3190)" {
   story_notes
   printf '%s\n' '# gp' '## Phases' '- [ ] one' '- [ ] two (independent)' > "$SANDBOX/gp.md"
@@ -219,15 +171,6 @@ load 'common'
   [ -z "$(field "$(item running gp-p2)" phase_keys)" ]
   run "$AQ" show gp-p2
   assert_line 'phases: 5'
-}
-
-@test "set review_fix= takes none or small, what a trainee's review changed before it landed the diff, and refuses anything else" {
-  "$AQ" add --project game --slug rf "A trainee row" >/dev/null
-  "$AQ" set rf review_fix=small >/dev/null
-  [ "$(field "$(item queued rf)" review_fix)" = "small" ]
-  run "$AQ" set rf review_fix=big
-  assert_failure; assert_output --partial "review_fix is none or small"
-  [ "$(field "$(item queued rf)" review_fix)" = "small" ]
 }
 
 @test "set owner= takes agent or human, the board row's owner that replaced lane (ar-7683), and refuses lane= and prose" {

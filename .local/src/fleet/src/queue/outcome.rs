@@ -267,7 +267,7 @@ mod tests {
             &'static [(&'static str, &'static str)],
             Option<&'static str>,
         );
-        let cases: [Case; 17] = [
+        let cases: [Case; 21] = [
             (
                 &[("status", "cancelled"), ("pr", "o/r#1")],
                 Some("cancelled"),
@@ -295,6 +295,22 @@ mod tests {
             (&[("status", "ok"), ("from", "session")], Some("unrated")),
             (&[("status", "ok"), ("from", "auto:train")], Some("unrated")),
             (&[("status", "ok"), ("from", "ask:a-1")], Some("unrated")),
+            // ar-9063: the source decides a no-PR close only for those three.
+            (&[("status", "ok"), ("from", "human")], Some("no-pr")),
+            (&[("status", "ok"), ("from", "item:x")], Some("no-pr")),
+            (
+                &[("status", "failed"), ("from", "auto:train")],
+                Some("failed"),
+            ),
+            (
+                &[
+                    ("status", "ok"),
+                    ("from", "session"),
+                    ("pr", "o/r#1"),
+                    ("merged", "abc123"),
+                ],
+                Some("landed"),
+            ),
             (&[("status", "ok"), ("type", "check")], Some("unrated")),
             (&[("status", "ok"), ("type", "fix")], Some("no-pr")),
         ];

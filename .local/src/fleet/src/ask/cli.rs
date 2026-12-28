@@ -680,6 +680,16 @@ mod tests {
         assert_eq!(pending_count(&root, "other", now_secs()), 0);
         assert_eq!(pending_count(&root, "--all", now_secs()), 1);
         assert_eq!(pending_count(&root, "nobody", now_secs()), 0);
+        write(
+            &root.join("demo/A3.md"),
+            "id: A3\nproject: demo\nstatus: cancelled\nquestion: no?\n",
+        );
+        write(&root.join("demo/A4.md"), "id: A4\nproject: demo\nstatus: pending\nquestion: lapsed?\nparked_until: 2000-01-01T00:00:00Z\n");
+        assert_eq!(
+            pending_count(&root, "demo", now_secs()),
+            2,
+            "a cancelled ask is out, a park past its date is back"
+        );
     }
 
     #[test]

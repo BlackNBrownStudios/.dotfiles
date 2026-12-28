@@ -963,6 +963,15 @@ mod tests {
         assert!(item(&r, None).get("hold").is_none());
         let r = rec("queued", &[("slug", "a")], "t\n## Blockedness");
         assert!(item(&r, None).get("hold").is_none());
+        // ar-4471: an inline mention is no heading, and a released item is ready from its queued time.
+        let r = rec(
+            "queued",
+            &[("slug", "a"), ("queued", "2026-12-18T10:00:00Z")],
+            "t, mentions ## Blocked inline only",
+        );
+        let o = item(&r, None);
+        assert!(o.get("hold").is_none());
+        assert_eq!(sv(&o, "ready"), "2026-12-18T10:00:00Z");
     }
 
     #[test]
