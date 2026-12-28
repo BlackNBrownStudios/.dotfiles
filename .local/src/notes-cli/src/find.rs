@@ -898,10 +898,15 @@ pub fn eval(p: &Profile, file: &Path) -> Result<EvalScore> {
     let mut misses = Vec::new();
     let t1 = std::time::Instant::now();
     for c in &cases {
-        let hits = rank(&docs, &parse_query(&c.query), &aliases, EVAL_DEPTH);
+        let query = parse_query(&c.query);
+        let hits = rank(&docs, &query, &aliases, EVAL_DEPTH);
         if c.expect.is_empty() {
             neg += 1;
-            match hits.iter().find(|h| h.coverage >= 1.0) {
+            let terms = expand(&query.words, &query.joins, &docs, &aliases);
+            match hits
+                .iter()
+                .find(|h| h.coverage >= 1.0 && stated_together(&docs, &h.path, &terms))
+            {
                 None => neg_ok += 1,
                 Some(h) => misses.push(format!(
                     "NEG  {}  matched {}",
@@ -961,6 +966,47 @@ pub fn eval(p: &Profile, file: &Path) -> Result<EvalScore> {
         misses,
         millis_per_query: load_ms + query_ms,
     })
+}
+
+/// Whether one paragraph or list item of the page at `path` holds a term of every query word.
+/// A negative case is matched only so: as the vault grows, a long page holds every word of an
+/// unrelated query somewhere ("kafka" in a skills list, "grouping" 200 lines on, three rows of
+/// a sheet), which is not coverage.
+fn stated_together(docs: &[Doc], path: &Path, terms: &[Vec<(String, f64)>]) -> bool {
+    docs.iter().filter(|d| d.path == path).any(|d| {
+        blocks(&d.content).iter().any(|block| {
+            let toks: HashSet<String> = tokenize(block).into_iter().collect();
+            terms.iter().all(|g| g.iter().any(|(t, _)| toks.contains(t)))
+        })
+    })
+}
+
+/// `content` cut into paragraphs: a blank line ends one, and a heading or a list item starts
+/// one, so each row of a sheet is its own; a wrapped line stays with the line before it.
+fn blocks(content: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut open = false;
+    for line in content.lines() {
+        let t = line.trim_start();
+        let item = t.starts_with('#')
+            || ["- ", "* ", "+ "].iter().any(|m| t.starts_with(m))
+            || t.split_once(". ").is_some_and(|(n, _)| {
+                !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+            });
+        if t.is_empty() {
+            open = false;
+            continue;
+        }
+        match out.last_mut() {
+            Some(last) if open && !item => {
+                last.push('\n');
+                last.push_str(line);
+            }
+            _ => out.push(line.to_string()),
+        }
+        open = true;
+    }
+    out
 }
 
 /// The eval file's own floor, a comment line such as `# floor: recall5=0.90 ms=400`: the
@@ -1225,6 +1271,36 @@ mod tests {
         assert!(q("   ").is_empty());
         assert!(q("#nosuchtag").is_empty());
         assert!(q("#nosuchtag security").is_empty());
+    }
+
+    #[test]
+    fn a_negative_matches_only_words_stated_in_one_paragraph() {
+        let docs = vec![
+            doc(
+                "lab/resume.md",
+                "# Resume\nData: Kafka, Spark.\n\nConsumer apps shipped.\n\nGrouping by team.\n",
+            ),
+            doc(
+                "knowledge/software/kafka.md",
+                "# Kafka\nKafka consumer groups split a topic's partitions.\n",
+            ),
+            doc(
+                "lab/sheet.md",
+                "# Sheet\n- fix(kafka): bump the client\n- fix: grouping\n  wrapped kafka consumer note\n",
+            ),
+            doc(
+                "lab/rows.md",
+                "# Rows\n- fix(kafka): bump the client\n- feat: consumer page\n1. grouping\n",
+            ),
+        ];
+        let query = parse_query("kafka consumer groups");
+        let terms = expand(&query.words, &query.joins, &docs, &HashMap::new());
+        let together = |rel: &str| stated_together(&docs, &Path::new("/v").join(rel), &terms);
+        assert!(!together("lab/resume.md"), "scattered words are no match");
+        assert!(together("knowledge/software/kafka.md"));
+        // Each row of a sheet is its own paragraph; a wrapped line stays with its row.
+        assert!(together("lab/sheet.md"), "the last row and its wrapped line hold all three");
+        assert!(!together("lab/rows.md"), "three rows, one word each");
     }
 
     #[test]
