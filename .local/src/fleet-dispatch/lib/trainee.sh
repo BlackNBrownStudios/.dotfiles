@@ -38,11 +38,11 @@ route_store() {
 trainee_store() { trainee_load; route_store "$@"; }
 
 # trainee_waiting -> the rows whose diff waits for a batch review, as item JSON lines: in review, a
-# trainee's, their patch in TRAINEE_DIR, and no PR yet (an approved row whose PR has not merged is no
-# new diff). A run on a fleet worker left its patch in the worker's TRAINEE_DIR, so it is fetched here
-# first (trainee_fetch).
+# trainee's, their patch in TRAINEE_DIR, and no PR yet, open or merged (an approved row whose PR waits
+# on CI is no new diff: ar-11529). A run on a fleet worker left its patch in the worker's TRAINEE_DIR,
+# so it is fetched here first (trainee_fetch).
 trainee_waiting() {
-  active_items | jq -c 'select(.state == "review" and (.trainee // "") != "" and ((.pr // "") == ""))' |
+  active_items | jq -c 'select(.state == "review" and (.trainee // "") != "" and ((.pr // "") + (.open_pr // "") == ""))' |
     while IFS= read -r it; do
       [ -s "$TRAINEE_DIR/$(jq -r .slug <<<"$it").patch" ] || trainee_fetch "$it" || continue
       echo "$it"
@@ -363,19 +363,22 @@ cmd_trainee_pool() {
 # the waiting patches as it is filed (trainee_batch_task); it runs on claude at the reviewer lane's model
 # while an account has room, else on lanes.yaml trainee `reviewer_fallback` (trainee_reviewer_pin, asked
 # again each pass it is started). A row whose fix landed on main since its trainee's base is dropped before
-# a new batch counts it (trainee_drop_landed). Rc FLOOR_SHUT when none is due.
+# a new batch counts it (trainee_drop_landed). An open batch that no longer runs and names (its `## Queue
+# item <slug>` parts) no row still waiting only waits on its approved PRs to merge, so it holds no new
+# batch: on 2026-12-22 two approved diffs on a slow CI queue held the floor 16 hours (ar-11529). Rc
+# FLOOR_SHUT when none is due.
 trainee_batch_start() {
   local waiting n want max full='' h open slug model live oldest age=-1 aged why='' batch
   waiting=$(trainee_waiting); n=$(grep -c . <<<"$waiting" || true)
   [ "$n" -gt 0 ] || return "$FLOOR_SHUT"
   batch=$(agent-queue list --json --points --state active 2>/dev/null | jq -c 'select((" " + (.tags // "") + " ") | contains(" trainee-batch "))')
-  if [ -n "$batch" ] && jq -se 'any(.[]; .state != "queued")' <<<"$batch" >/dev/null; then
+  if [ -n "$batch" ] && jq -se --slurpfile w <(jq -c .slug <<<"$waiting") 'any(.[]; .state == "running" or (.state != "queued" and any((.task // "") | scan("(?:^|\\n)## Queue item (\\S+)") | .[0]; IN($w[]))))' <<<"$batch" >/dev/null; then
     trainee_floor_log "$n diff(s) wait for the batch review already open"; return "$FLOOR_SHUT"
   fi
   live=$(trainee_review_live)
   [ -z "$live" ] || { trainee_floor_log "$n diff(s) wait while $live, the trainee review running, finishes"; return "$FLOOR_SHUT"; }
-  if [ -n "$batch" ]; then
-    batch=$(head -n 1 <<<"$batch"); slug=$(jq -r .slug <<<"$batch")
+  batch=$(jq -sc 'map(select(.state == "queued"))[0] // empty' <<<"$batch"); if [ -n "$batch" ]; then
+    slug=$(jq -r .slug <<<"$batch")
     if [ "$DRY" = 1 ]; then trainee_floor_log "would start $slug, the batch review still queued"; return "$FLOOR_SHUT"; fi
     local before=${STARTED:-0} rc
     # Started as the pin leaves it: the item read above predates it.

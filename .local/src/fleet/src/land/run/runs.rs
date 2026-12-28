@@ -342,7 +342,7 @@ impl Land {
 
     /// RUN, made at MADE, when its queued job waits on a workflow the base has changed since. A failed read is named and
     /// counts as none.
-    fn stale(&self, run: &Value, made: i64, repo: &str) -> Option<Stale> {
+    fn stale(&mut self, run: &Value, made: i64, repo: &str) -> Option<Stale> {
         let id = run.at("databaseId").text();
         let wf = json::or_dash(run.at("workflowName"));
         let jobs = self.gh_r(&["run", "view", &id], &["--json", "jobs"]);
@@ -372,9 +372,19 @@ impl Land {
         args.extend(calls.iter().map(String::as_str));
         args.push(&path);
         let log = git(&args).ok()?;
-        let fix = log
-            .lines()
-            .find(|l| word(l, 1).parse::<i64>().is_ok_and(|t| t > made))?;
+        // Newest first: the base is linear, so the first commit that landed before the run ends the search.
+        let mut fix = None;
+        for l in log.lines() {
+            match self.landed(repo, l) {
+                Some(t) if t > made => {
+                    fix = Some(l);
+                    break;
+                }
+                Some(_) => break,
+                None => continue,
+            }
+        }
+        let fix = fix?;
         let (sha, subject) = (json::head(fix, 10), fix.splitn(3, ' ').nth(2).unwrap_or(""));
         let or = if calls.is_empty() {
             ""
@@ -387,6 +397,44 @@ impl Land {
             line,
             workflow: wf,
         })
+    }
+
+    /// When the base commit on LINE (`%H %ct %s`) landed: the merged_at of the PR that merged it (its merge_commit_sha),
+    /// else the earliest merged PR carrying it, since a merge queue builds the commit before the run and merges it after
+    /// (ar-11462). A commit with no merged PR is a direct push, dated by its commit time and said so, unless its subject
+    /// names a PR (`(#N)`): then GitHub has not indexed it yet, read as failed. A failed read is named and counts as none.
+    fn landed(&mut self, repo: &str, line: &str) -> Option<i64> {
+        let sha = word(line, 0);
+        if let Some(t) = self.landed_at.get(sha) {
+            return Some(*t);
+        }
+        let pulls = format!("repos/{repo}/commits/{sha}/pulls");
+        let jq = format!(
+            "(map(select(.merge_commit_sha == \"{sha}\")) + sort_by(.merged_at // \"~\")) | [.[].merged_at | strings] | .[0] // empty"
+        );
+        let got = self.gh(&["api", &pulls, "--jq", &jq]);
+        let short = json::head(sha, 10);
+        let fail = |why: &str| {
+            println!(
+                "checks: reading the PR of base commit {short} for a stale workflow failed: {why}"
+            );
+            None
+        };
+        if !got.ok {
+            return fail(lastline(&got.err));
+        }
+        let t = match got.out.trim() {
+            "" if line.contains("(#") => return fail("GitHub lists no merged PR for it yet"),
+            "" => {
+                println!(
+                    "checks: base commit {short} has no merged PR; dating it by its commit time"
+                );
+                word(line, 1).parse().ok()?
+            }
+            at => epoch_of(at)?,
+        };
+        self.landed_at.insert(sha.to_string(), t);
+        Some(t)
     }
 
     /// Why a head whose checks read `none`, or failed or cancelled (`stale`), still has its run coming: an open run on
