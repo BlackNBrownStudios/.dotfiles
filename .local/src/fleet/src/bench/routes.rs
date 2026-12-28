@@ -630,7 +630,6 @@ impl Ctx {
             let l = self.line(i);
             let sev = super::watch::severity(&format!("{}/{n}.yaml", self.watches));
             out += &below_high(key, &sev, &l.route, &l.tags);
-            }
         }
         out + &owned
     }
