@@ -41,6 +41,7 @@ pub const FLEET: &[Backend] = &[
     b("hold", "show", "agent-hold", &["show"], "<resource>", "One hold's file.", Json::Gap),
     b("hold", "grant", "agent-hold", &["grant"], "<resource> [--ask <id>] <name>...", "Let the named sessions, rows or plans go while the hold stays.", Json::No),
     b("hold", "claim", "agent-hold", &["claim"], "<resource> [--by name] [--class c] \"<what>\"", "Take one session's exclusive use of a resource.", Json::No),
+    b("fleet", "show", "agent-hold", &["show", "fleet"], "", "What each machine reads of the fleet hold.", Json::Gap),
     // session: fleet-sessions and sessions. Its stop, park, nudge and the rest are rows.
     b("session", "list", "fleet-sessions", &[], "[--fresh] [--json]", "Every live session, grouped by bucket, from the fleet state document.", Json::Pass),
     b("session", "show", "fleet-sessions", &["explain"], "<who>", "One session: its task, plan, PRs, where its time went, what it is doing.", Json::Gap),

@@ -32,9 +32,11 @@ struct Call {
     dry_run: bool,
 }
 
-/// A row's words: flags, `key=value`, and one bare word as `target` when the row takes one.
+/// A row's words: flags, `key=value`, and one bare word: its `target`, or its `reason` when it takes no target.
 fn parse(def: &Def, words: &[String]) -> Result<Call, String> {
-    let takes_target = def.params.iter().any(|p| p.name == "target");
+    let bare = ["target", "reason"]
+        .into_iter()
+        .find(|n| def.params.iter().any(|p| p.name == *n));
     let mut c = Call::default();
     for a in words {
         match a.as_str() {
@@ -42,10 +44,10 @@ fn parse(def: &Def, words: &[String]) -> Result<Call, String> {
             "--json" => c.json = true,
             "--dry-run" => c.dry_run = true,
             _ => {
-                let (k, v) = match a.split_once('=').filter(|(k, _)| !k.is_empty()) {
-                    Some(kv) => kv,
-                    None if takes_target && !a.starts_with(['-', '=']) => ("target", a.as_str()),
-                    None => return Err(format!("'{a}' is not key=value")),
+                let (k, v) = match (a.split_once('=').filter(|(k, _)| !k.is_empty()), bare) {
+                    (Some(kv), _) => kv,
+                    (None, Some(name)) if !a.starts_with(['-', '=']) => (name, a.as_str()),
+                    _ => return Err(format!("'{a}' is not key=value")),
                 };
                 if c.args.insert(k.to_string(), v.to_string()).is_some() {
                     return Err(format!("{k} given twice"));
@@ -289,6 +291,18 @@ mod tests {
             parse(&stop, &v(&["target=lab/x:1"])).unwrap().args,
             Args::from([("target".into(), "lab/x:1".into())])
         );
+    }
+
+    #[test]
+    fn a_bare_word_is_the_reason_of_a_row_with_no_target() {
+        let hold = action_table::find("fleet-hold").unwrap();
+        assert_eq!(
+            parse(&hold, &v(&["paused until I confirm"])).unwrap().args,
+            Args::from([("reason".into(), "paused until I confirm".into())])
+        );
+        assert!(parse(&hold, &v(&["a", "b"]))
+            .unwrap_err()
+            .contains("reason given twice"));
     }
 
     #[test]

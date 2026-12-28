@@ -52,8 +52,8 @@ load 'common'
   echo "$(( $(date +%s) - 3600 ))" > "$HOME/.local/state/agentctl/fleet-dispatch/held_since"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_failure
-  assert_line --index 0 --regexp '^Dispatch stopped 1h[0-9]{2}m: held by dotfiles: until the queue is set up\. Clears with agent-hold release dispatch\.$'
-  assert_line 'Dispatch held since 2026-11-12T09:04:57-0800 by dotfiles: until the queue is set up. Clears with agent-hold release dispatch.'
+  assert_line --index 0 --regexp '^Dispatch stopped 1h[0-9]{2}m: held by dotfiles: until the queue is set up\. Clears with kblab hold release dispatch\.$'
+  assert_line 'Dispatch held since 2026-11-12T09:04:57-0800 by dotfiles: until the queue is set up. Clears with kblab hold release dispatch.'
   assert_not_called 'wt new'
 }
 

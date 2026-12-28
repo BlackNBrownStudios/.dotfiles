@@ -15,10 +15,13 @@ agent-ask wait-delivered	kblab ask wait
 agent-hold claim	kblab hold claim
 agent-hold grant	kblab hold grant
 agent-hold list	kblab hold list
+agent-hold release	kblab fleet release
 agent-hold release	kblab hold release
+agent-hold set	kblab fleet hold
 agent-hold set	kblab hold repo
 agent-hold set	kblab hold set
 agent-hold show	kblab hold show
+agent-hold show fleet	kblab fleet show
 agent-land	kblab land merge
 agent-land unjam	kblab land unjam
 agent-notify	kblab notify send

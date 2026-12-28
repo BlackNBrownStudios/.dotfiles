@@ -51,6 +51,9 @@ dispatch run	tool
 dispatch verdicts	tool
 due skip	row
 flag set	row
+fleet hold	row
+fleet release	row
+fleet show	tool
 fleet spin-down	row
 fleet spin-up	row
 hold claim	tool

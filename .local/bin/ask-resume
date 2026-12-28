@@ -17,8 +17,8 @@
 # refuses a bare fleet command, which would reach the model as a prompt.
 #
 # `agent-ask answer` calls it with an id, so answering IS starting from any surface.
-# `--all` is the manual backstop for an answer recorded while runner.ask-resume.ENABLED was no or
-# whose resume could not start.
+# `--all` is the manual backstop for an answer recorded while runner.ask-resume.ENABLED was no, while
+# a runners hold stood, or whose resume could not start.
 #
 # Marking happens BEFORE running (`agent-ask mark-resumed`), so a resume that dies part
 # way is not retried forever. These commands create tickets and cut branches; re-running
@@ -49,7 +49,14 @@ command -v agent-ask >/dev/null 2>&1 || { echo "ask-resume: agent-ask not on PAT
 # A switched-off runner starts no MODEL resume and marks none resumed: `agentctl-run` would refuse the call
 # after the mark, and the answer would go nowhere with its "resumed_at is empty" signal gone. A `run:`
 # resume makes no model call, never reaches agentctl-run, and runs with the runner off.
+# The runners hold stops them too, so a fleet pause needs no switch of its own here; `agent-hold release fleet` runs --all.
+# shellcheck source=../lib/runners-hold.sh
+. "$(dirname "$(readlink -f "$0")")/../lib/runners-hold.sh"
 model_resume_off() { # $1=id
+  local held
+  if held="$(runners_held)"; then
+    echo "ask-resume: $1: $held; nothing resumed (kblab fleet release picks it up)" >&2; return 0
+  fi
   [ "$(agent-core settings runner-enabled ask-resume "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/ask-resume.conf")" = yes ] && return 1
   echo "ask-resume: $1: runner.ask-resume.ENABLED is not yes; nothing resumed (agentctl enable ask-resume)" >&2
 }

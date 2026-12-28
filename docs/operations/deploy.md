@@ -82,7 +82,8 @@ A worktree is not the deployed copy: links point at the main checkout, so run a 
 
 ## Stop and roll back
 
-- Stop everything: `agent-hold set runners "<why>"` (from an agent session add `--until "+4 hours"`; no oneshot starts on any machine until `agent-hold release runners`; `sentinel` and `CRITICAL=yes` reapers keep running). One runner: `agentctl disable <name>`.
+- Pause the whole fleet: `kblab fleet hold "<why>"` holds dispatch, runners and promote on every machine and prints what each one reads; `kblab fleet release` ends it, `kblab fleet show` reads it. Running sessions go on and finished work still lands. The members are `.config/agent-hold/groups.conf`.
+- Stop only the runners: `agent-hold set runners "<why>"` (from an agent session add `--until "+4 hours"`; no oneshot starts on any machine until `agent-hold release runners`; `sentinel` and `CRITICAL=yes` reapers keep running). One runner: `agentctl disable <name>`.
 - Caps: a runner over its budget exits 75 and pages once; `agentctl budget <name> raise <usd>` lifts it until midnight.
 - Roll back by reverting the PR on `main` (a new revert PR, never a rewrite of pushed history), pulling in the checkout, and running `agentctl reload`.
 
