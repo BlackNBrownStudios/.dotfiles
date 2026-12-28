@@ -14,7 +14,10 @@ setup() {
   # A hosted rust job (the pool or the set off) gets no job container: it cannot reach the registry.
   grep -qxF "      full-image: \${{ vars.LINUX_RUNNER_LIGHT != '' && vars.LINUX_RUNNER_RUST != '' && steps.full.outputs.ref || '' }}" "$WF" || fail "full-image is not empty for a hosted rust job"
   # rust-pod is set exactly when full-image is, so a --failed rerun cannot split the runner from the image.
-  grep -qxF "      rust-pod: \${{ vars.LINUX_RUNNER_LIGHT != '' && steps.full.outputs.ref != '' && vars.LINUX_RUNNER_RUST || '' }}" "$WF" || fail "rust-pod does not follow full-image"
+  # Only a merge_group run reads the queue set's variable, and unset it falls back to the PR set's (ar-11857).
+  grep -qxF "      rust-pod: \${{ vars.LINUX_RUNNER_LIGHT != '' && steps.full.outputs.ref != '' && vars.LINUX_RUNNER_RUST != '' && (github.event_name == 'merge_group' && vars.LINUX_RUNNER_RUST_QUEUE || vars.LINUX_RUNNER_RUST) || '' }}" "$WF" || fail "rust-pod does not follow full-image"
+  run grep -cE '^[^#]*LINUX_RUNNER_RUST_QUEUE' "$WF"
+  assert_output 1
   run runs_on "$WF"
   assert_line "rust $RUST_RUNNER"
   run off_pool "$WF"
