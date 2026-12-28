@@ -16,7 +16,7 @@ use crate::ere::{glob, Ere};
 use crate::release_state::{scope, tags, version};
 use project_map::Registry;
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const NOTES_ROLL_HELP: &str = "usage: notes-roll [--tag vX.Y.Z] <profile> <project> [auto|patch|minor|major|vX.Y.Z] [carry|renumber|carry,renumber]";
@@ -81,6 +81,43 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 /// `vX.Y.Z` exactly, the shape a release tag names.
+/// A renumber freezes a version no tag will ever ship: what can be checked is that the sheet ran
+/// ahead of the newest tag, and the version it lands on is still above it. Says why when not.
+fn renumber_ok(target: &str, to: &str, shipped: &str) -> bool {
+    let ok = above(target, shipped) && above(to, shipped);
+    if !ok {
+        eprintln!(
+            "roll: refusing to renumber {target} to {to} - both must be above the newest tag {shipped}."
+        );
+    }
+    ok
+}
+
+/// The family notes freezes rows under: the scope's releases only, as project_release_tags_since
+/// reads them, one `vX.Y.Z TAB tag` line each. None when it has none.
+fn family(s: scope::Scope, name: &str) -> Option<Family> {
+    let lines: String = tags::tags(&s.repo, name, s.scoped, &s.glob)
+        .iter()
+        .filter_map(|t| {
+            let v = format!("v{}", tags::tag_version(t));
+            release(&v).then(|| format!("{v}\t{t}\n"))
+        })
+        .collect();
+    (!lines.is_empty()).then_some(Family {
+        repo: s.repo,
+        lines,
+    })
+}
+
+/// Why an untagged version is refused, and what to do about it.
+fn refuse_untagged(target: &str, sheet: &str, shipped: &str) {
+    eprintln!("roll: refusing to freeze {target} - no git tag ships it.");
+    if !sheet.is_empty() && target != sheet {
+        eprintln!("  a feature closed in {sheet} numbers it {target}; to freeze it as {sheet}, name the level (patch), which needs a tag of {sheet}.");
+    }
+    eprintln!("  newest shipped tag: {shipped}");
+    eprintln!("  push the release tag first, then roll.");
+}
 fn release(v: &str) -> bool {
     Ere::new(r"^v[0-9]+\.[0-9]+\.[0-9]+$").is_match(v)
 }
@@ -157,35 +194,7 @@ impl Roll<'_> {
         let Ok(family) = self.guard(&reg) else {
             return 1;
         };
-        let mut args: Vec<String> = [
-            "--profile",
-            self.profile,
-            "projects",
-            "--release",
-            self.name,
-        ]
-        .map(String::from)
-        .to_vec();
-        args.extend(self.flags.iter().cloned());
-        if !self.tag.is_empty() {
-            args.extend(["--tag".into(), self.tag.into()]);
-        }
-        let mut merges_file = None;
-        if let Some(f) = &family {
-            args.extend(
-                ["--checkout", f.repo.as_str(), "--family", "/dev/stdin"].map(String::from),
-            );
-            match merges(&f.repo).and_then(|m| keep(&m)) {
-                Some(path) => {
-                    args.extend(["--merges".into(), path.display().to_string()]);
-                    merges_file = Some(path);
-                }
-                None => eprintln!(
-                    "roll: no PR store answer for {}: rows with no commit: freeze with the tag",
-                    self.name
-                ),
-            }
-        }
+        let (args, merges_file) = self.release_args(family.as_ref());
         let input = family.as_ref().map_or("", |f| f.lines.as_str());
         let (ok, out) = merged("notes", &args, input);
         if let Some(p) = merges_file {
@@ -203,20 +212,60 @@ impl Roll<'_> {
             self.changelog(&reg, &frozen);
         }
         if crate::which("notes-version-summary").is_some() {
-            let base = basename(&frozen);
-            println!("summarizing {base} ...");
-            let _ = std::io::stdout().flush();
-            let summarized = crate::status(Command::new("notes-version-summary").args([
-                self.profile,
-                self.name,
-                &frozen,
-            ]))
-            .is_ok_and(|s| s.success());
-            if !summarized {
-                println!("(summary skipped - see calls.jsonl, agent version-summary)");
-            }
+            self.summarize(&frozen);
         }
         0
+    }
+
+    /// The `notes projects --release` argv, and the merges file it names (the caller removes it).
+    fn release_args(&self, family: Option<&Family>) -> (Vec<String>, Option<PathBuf>) {
+        let mut args: Vec<String> = [
+            "--profile",
+            self.profile,
+            "projects",
+            "--release",
+            self.name,
+        ]
+        .map(String::from)
+        .to_vec();
+        args.extend(self.flags.iter().cloned());
+        if !self.tag.is_empty() {
+            args.extend(["--tag".into(), self.tag.into()]);
+        }
+        let mut merges_file = None;
+        if let Some(f) = family {
+            args.extend(
+                ["--checkout", f.repo.as_str(), "--family", "/dev/stdin"].map(String::from),
+            );
+            match merges(&f.repo).and_then(|m| keep(&m)) {
+                Some(path) => {
+                    args.extend(["--merges".into(), path.display().to_string()]);
+                    merges_file = Some(path);
+                }
+                None => eprintln!(
+                    "roll: no PR store answer for {}: rows with no commit: freeze with the tag",
+                    self.name
+                ),
+            }
+        }
+        (args, merges_file)
+    }
+
+    /// The summary block, best-effort: a model outage never fails the roll. Spawned by name, as the
+    /// bash did, so a test's PATH decides which summarizer runs.
+    fn summarize(&self, frozen: &str) {
+        let base = basename(frozen);
+        println!("summarizing {base} ...");
+        let _ = std::io::stdout().flush();
+        let summarized = crate::status(Command::new("notes-version-summary").args([
+            self.profile,
+            self.name,
+            frozen,
+        ]))
+        .is_ok_and(|s| s.success());
+        if !summarized {
+            println!("(summary skipped - see calls.jsonl, agent version-summary)");
+        }
     }
 
     /// The tag guard: Ok with the family to hand notes (a `--tag` roll whose tag was found), Ok(None)
@@ -237,13 +286,7 @@ impl Roll<'_> {
         // A renumber freezes a version no tag will ever ship: what can be checked is that the sheet
         // ran ahead of the newest tag, and the version it lands on is still above it.
         if let Some(to) = self.renumber_to {
-            if above(&target, &shipped) && above(to, &shipped) {
-                return Ok(None);
-            }
-            eprintln!(
-                "roll: refusing to renumber {target} to {to} - both must be above the newest tag {shipped}."
-            );
-            return Err(());
+            return renumber_ok(&target, to, &shipped).then_some(None).ok_or(());
         }
         // The family `shipped` was read from, so the guard and the version agree on the tags.
         let Some(s) = scope::tag_scope(reg, name) else {
@@ -254,18 +297,7 @@ impl Roll<'_> {
             if self.tag.is_empty() {
                 return Ok(None);
             }
-            // Releases only, as project_release_tags_since reads them.
-            let lines: String = tags::tags(&s.repo, name, s.scoped, &s.glob)
-                .iter()
-                .filter_map(|t| {
-                    let v = format!("v{}", tags::tag_version(t));
-                    release(&v).then(|| format!("{v}\t{t}\n"))
-                })
-                .collect();
-            return Ok((!lines.is_empty()).then_some(Family {
-                repo: s.repo,
-                lines,
-            }));
+            return Ok(family(s, name));
         }
         if !self.tag.is_empty() {
             eprintln!(
@@ -279,12 +311,7 @@ impl Roll<'_> {
         if above(&shipped, &target) {
             return Ok(None);
         }
-        eprintln!("roll: refusing to freeze {target} - no git tag ships it.");
-        if !sheet.is_empty() && target != sheet {
-            eprintln!("  a feature closed in {sheet} numbers it {target}; to freeze it as {sheet}, name the level (patch), which needs a tag of {sheet}.");
-        }
-        eprintln!("  newest shipped tag: {shipped}");
-        eprintln!("  push the release tag first, then roll.");
+        refuse_untagged(&target, &sheet, &shipped);
         Err(())
     }
 
@@ -457,7 +484,7 @@ fn merges(repo: &str) -> Option<String> {
 }
 
 /// `merges` in a file of this run's own for `--merges`, None when it cannot be written.
-fn keep(merges: &str) -> Option<std::path::PathBuf> {
+fn keep(merges: &str) -> Option<PathBuf> {
     let path = std::env::temp_dir().join(format!("notes-roll-merges-{}", std::process::id()));
     std::fs::write(&path, merges).ok().map(|()| path)
 }
