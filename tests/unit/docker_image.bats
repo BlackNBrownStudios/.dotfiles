@@ -172,6 +172,14 @@ FAKE
   done
 }
 
+@test "the shard's tree time reaches the container by name" {
+  touch "$BATS_TEST_TMPDIR/present"
+  SHARD_TREE_AT=1 run "$T/tests/docker.sh" --run x
+  assert_success
+  run grep -cE '^run .*--env SHARD_TREE_AT ' "$LOG"
+  assert_output 1
+}
+
 # In a GitHub job the command runs by docker exec in a detached container, so the step never
 # waits on the container's exit and removal (ar-5740); anywhere else, CI set or not, it is one docker run.
 @test "in a GitHub job a command runs by docker exec in a detached container and keeps its exit status" {

@@ -6,15 +6,15 @@
 #   runs:    lint  rust
 # lint here also runs shape-grow over what the branch adds, with the pushed commit messages as the
 # body, so a "Dup:" or "Bash:" line in a commit message covers a copy or grown fleet bash here as the PR body does in CI.
-#   CI only: fast stalled fast-again weights picks image queue-bin queue-bin-save queue-bin-base ui gate notes-bin notes skills fail-before queue-guard
+#   CI only: fast image queue-bin queue-bin-save queue-bin-base ui gate notes-bin notes skills fail-before queue-guard
 # lint here needs shellcheck installed (LINT_REQUIRE_SHELLCHECK=1): a missing one refuses the push, not skips.
 # One step is no tests.yml job: the launch table check of the private repo's ledger.yml.
 # The first push per worktree, crate or toolchain builds its dependencies cold (minutes); later ones reuse the cache.
 # fast stays CI only: the unit bats took 17 s to over 120 s a push, past the 10 s budget.
-# weights, picks and gate check nothing: they pick the shards and the jobs, and total the jobs. stalled and fast-again run on a merge queue run alone.
+# gate checks nothing: it totals the jobs. queue-guard runs on a merge queue run alone.
 # image, queue-bin, queue-bin-base and notes-bin build the test image, the fleet fronts and the notes binary (minutes cold); queue-bin-save copies the fronts to the LAN registry. ui, notes and fail-before run
 # in that image after those builds. skills: the full skill lint took 11.8 s here (2026-12-08, ar-8168).
-# A pick that says "full:" (the harness changed) is left to CI. The working tree is what gets
+# A pick that says "full:" (the harness changed) is left to CI, and so is clippy while a load hold is in force. The working tree is what gets
 # checked, so only a push of the checked-out HEAD is; another ref is left to CI and said so, and a
 # tracked file that differs from HEAD refuses the push (#6170: an uncommitted rustfmt passed here, CI failed the commit).
 # Bare slot branches (agent-N) are refused: cuts start on agent-N-<stamp> (#1702).
@@ -116,6 +116,14 @@ if [ -n "$shape_base" ] && [ -x .local/bin/shape-grow ]; then
   step "copy+shape (shape-grow)" bash -c 'git log --format=%B "$1..$2" | .local/bin/shape-grow --body - "$1" "$2"' _ "$shape_base" "$shape_head"
 fi
 
+# A load hold (agent-hold list --kind load: the fleet shedding load on this machine) leaves clippy to CI:
+# under a cpu hold a cold fmt+clippy ran 1461s and refused the push (ar-11368), and the build adds to the
+# load the hold is shedding. fmt builds nothing, so it still runs. A machine with no agent-hold has no holds.
+load_holds=
+if command -v agent-hold >/dev/null 2>&1; then
+  load_holds=$(agent-hold list --kind load 2>/dev/null | cut -f1 | paste -sd, -)
+fi
+
 why=$(mktemp "${TMPDIR:-/tmp}/pre-push-why.XXXXXX")
 if picked=$(PICK_CHANGED=$changed tests/pick.sh rust HEAD 2>"$why"); then
   why_text=$(<"$why")
@@ -127,7 +135,12 @@ if picked=$(PICK_CHANGED=$changed tests/pick.sh rust HEAD 2>"$why"); then
     # mtime, so a worktree whose build.rs is older than another's build ran the other's build script
     # (ar-10674). An agent slot is reused across tasks, so its cache stays warm.
     mapfile -t crates <<<"$picked"
-    step "rust fmt+clippy" env CLIPPY=1 RUST_TESTS=0 tests/rust.sh "${crates[@]}"
+    if [ -n "$load_holds" ]; then
+      echo "pre-push: rust clippy left to CI: load hold in force ($load_holds)" >&2
+      step "rust fmt" env CLIPPY=0 RUST_TESTS=0 tests/rust.sh "${crates[@]}"
+    else
+      step "rust fmt+clippy" env CLIPPY=1 RUST_TESTS=0 tests/rust.sh "${crates[@]}"
+    fi
   fi
 else
   echo "pre-push: tests/pick.sh rust failed: $(<"$why")" >&2
