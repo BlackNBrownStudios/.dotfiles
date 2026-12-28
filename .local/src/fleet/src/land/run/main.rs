@@ -163,11 +163,18 @@ impl Land {
             self.outage.line = recall.out.trim_end_matches('\n').into();
             println!("merge: #{} already MERGED, recording it", self.c.pr);
         } else {
-            self.gates()?;
-            self.checked()?;
+            self.before_merge()
+                .or_else(|stop| self.rerun_on_stop(stop))?;
             self.merge()?;
         }
         self.finish()
+    }
+
+    /// The gates and checks ahead of the merge: where a rebuilt agent-core can fail a step the old code runs.
+    // gate: none
+    fn before_merge(&mut self) -> Gate {
+        self.gates()?;
+        self.checked()
     }
 
     /// Everything read before the PR: the item, the checkout, the forge and the plan. A dry run ends here.
