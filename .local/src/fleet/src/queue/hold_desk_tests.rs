@@ -1,5 +1,5 @@
 //! The desk turn's tests (hold.rs desk_wait): one waiter per release on a desk, by class, and none on a
-//! pause (ar-11679). Its own file, as hold.rs sits near the 1500-line cap. A sibling module, not a #[path] child: tests/pick.sh reads a #[path] module as reaching every bin.
+//! pause (ar-11679). Its own file, as hold.rs sits near the 1500-line cap; a sibling module, since tests/pick.sh reads a path-attribute module as reaching every bin.
 
 use super::hold::tests::{item, script, world};
 use super::hold::Eval;
