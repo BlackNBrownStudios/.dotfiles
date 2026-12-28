@@ -167,6 +167,59 @@ fn ci_path() -> Result<std::path::PathBuf, String> {
     Ok(conf::bench_dir()?.join("pr-ci.jsonl"))
 }
 
+/// What `models-json` is called with.
+struct ModelsIn<'a> {
+    now: i64,
+    days: i64,
+    esc: i64,
+    qday: i64,
+    eday: i64,
+    by: &'a str,
+    rt: String,
+    items: String,
+    outcomes: String,
+    moved: String,
+    ci: String,
+    sessions: String,
+}
+
+/// The argv of store `models-json` for `m`.
+fn models_args(m: &ModelsIn) -> Vec<String> {
+    let mut args = strs(&["models-json", "--now"]);
+    args.extend([
+        io::s(m.now),
+        "--days".into(),
+        io::s(m.days),
+        "--escape-days".into(),
+        io::s(m.esc),
+        "--qday".into(),
+        io::s(m.qday),
+        "--eday".into(),
+        io::s(m.eday),
+        "--by".into(),
+        m.by.into(),
+        "--run-types".into(),
+        m.rt.clone(),
+        "--items".into(),
+        m.items.clone(),
+        "--outcomes".into(),
+        m.outcomes.clone(),
+        "--calls".into(),
+        conf::calls(),
+        "--moved".into(),
+        m.moved.clone(),
+        "--lane-log".into(),
+        conf::lane_log(),
+        "--voids".into(),
+        conf::lane_voids(),
+        "--ci".into(),
+        m.ci.clone(),
+        "--sessions".into(),
+        m.sessions.clone(),
+    ]);
+    args
+}
+
 /// models_json's object for the last `days` days, one line. `sessions` is the cache to read the
 /// sources' sessions through; None reads none, for a caller that counts items only.
 fn models_json(
@@ -199,38 +252,20 @@ fn models_json(
         (0, m) if !m.trim().is_empty() => m.trim().to_string(),
         _ => "{}".to_string(),
     };
-    let mut args = strs(&["models-json", "--now"]);
-    args.extend([
-        io::s(now),
-        "--days".into(),
-        io::s(days),
-        "--escape-days".into(),
-        io::s(esc),
-        "--qday".into(),
-        io::s(day_start(&qday)?),
-        "--eday".into(),
-        io::s(day_start(&eday)?),
-        "--by".into(),
-        by.into(),
-        "--run-types".into(),
+    let args = models_args(&ModelsIn {
+        now,
+        days,
+        esc,
+        qday: day_start(&qday)?,
+        eday: day_start(&eday)?,
+        by,
         rt,
-        "--items".into(),
-        items.arg(),
-        "--outcomes".into(),
-        outcomes.arg(),
-        "--calls".into(),
-        conf::calls(),
-        "--moved".into(),
+        items: items.arg(),
+        outcomes: outcomes.arg(),
         moved,
-        "--lane-log".into(),
-        conf::lane_log(),
-        "--voids".into(),
-        conf::lane_voids(),
-        "--ci".into(),
-        ci.arg(),
-        "--sessions".into(),
-        sess.arg(),
-    ]);
+        ci: ci.arg(),
+        sessions: sess.arg(),
+    });
     match io::store(&args, b"") {
         (0, j) => Ok(j.trim_end_matches('\n').to_string() + "\n"),
         _ => Err("the queue, the outcomes or the run-type profiles are unreadable".into()),
@@ -465,10 +500,17 @@ pub(super) fn kpi_tokens() -> String {
     out
 }
 
-/// `fleet-bench effect <T | owner/repo#N> [--days N] [--compare C] [--json]`: what changed after a
-/// change landed: each windowed KPI over the N days up to T against the N days after it (the
-/// verdicts are `bench::kpi`'s, store `kpi-effect`).
-pub fn effect_verb(args: &[String]) -> i32 {
+/// What `effect` was asked: the change, its time, the control time and the window.
+struct EffectPlan {
+    reference: String,
+    json_out: bool,
+    t: i64,
+    cmp: i64,
+    days: i64,
+}
+
+/// `effect`'s arguments read and checked; Err is the exit code, its message already said.
+fn effect_plan(args: &[String]) -> Result<EffectPlan, i32> {
     let use_ = "usage: fleet-bench effect <T | owner/repo#N> [--days N] [--compare C] [--json]";
     let (mut reference, mut json_out) = (String::new(), false);
     let (mut days, mut compare) = (conf::get("BENCH_EFFECT_DAYS"), String::new());
@@ -478,7 +520,7 @@ pub fn effect_verb(args: &[String]) -> i32 {
             "--days" | "--compare" => {
                 let Some(v) = it.next() else {
                     io::say(use_);
-                    return 2;
+                    return Err(2);
                 };
                 if a == "--days" {
                     days = v.clone();
@@ -489,14 +531,14 @@ pub fn effect_verb(args: &[String]) -> i32 {
             "--json" => json_out = true,
             x if x.starts_with('-') => {
                 io::say(use_);
-                return 2;
+                return Err(2);
             }
             x => reference = x.to_string(),
         }
     }
     if reference.is_empty() {
         io::say(use_);
-        return 2;
+        return Err(2);
     }
     let Some(days) = days
         .parse::<i64>()
@@ -504,17 +546,14 @@ pub fn effect_verb(args: &[String]) -> i32 {
         .filter(|d| *d > 0 && !days.starts_with('+'))
     else {
         io::say("effect: --days takes a day count");
-        return 2;
+        return Err(2);
     };
     let t = if reference.contains('/')
         && reference
             .split_once('/')
             .is_some_and(|(_, r)| r.contains('#'))
     {
-        match merged_at(&reference) {
-            Ok(t) => t,
-            Err(rc) => return rc,
-        }
+        merged_at(&reference)?
     } else if reference.len() <= 9
         && !reference.is_empty()
         && reference.bytes().all(|b| b.is_ascii_digit())
@@ -522,13 +561,13 @@ pub fn effect_verb(args: &[String]) -> i32 {
         io::say(&format!(
             "effect: {reference} reads as a PR number; give it as owner/repo#{reference}"
         ));
-        return 2;
+        return Err(2);
     } else {
         match io::epoch(&reference) {
             Some(t) => t,
             None => {
                 io::say(&format!("effect: cannot read the time {reference}"));
-                return 2;
+                return Err(2);
             }
         }
     };
@@ -546,14 +585,38 @@ pub fn effect_verb(args: &[String]) -> i32 {
                 compare
             }
         ));
-        return 2;
+        return Err(2);
     };
     if (cmp - t).abs() < days * 86400 {
         io::say(&format!(
             "effect: --compare must be {days} days or more from the change"
         ));
-        return 2;
+        return Err(2);
     }
+    Ok(EffectPlan {
+        reference,
+        json_out,
+        t,
+        cmp,
+        days,
+    })
+}
+
+/// `fleet-bench effect <T | owner/repo#N> [--days N] [--compare C] [--json]`: what changed after a
+/// change landed: each windowed KPI over the N days up to T against the N days after it (the
+/// verdicts are `bench::kpi`'s, store `kpi-effect`).
+pub fn effect_verb(args: &[String]) -> i32 {
+    let plan = match effect_plan(args) {
+        Ok(p) => p,
+        Err(rc) => return rc,
+    };
+    let EffectPlan {
+        reference,
+        json_out,
+        t,
+        cmp,
+        days,
+    } = plan;
     let (Ok(outcomes), Ok(ci), Ok(tokens)) = (
         Temp::new(outcomes_newest().as_bytes()),
         ci_path().and_then(|p| Temp::new(ci_claimed(&p).as_bytes())),
