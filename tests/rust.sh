@@ -16,11 +16,11 @@
 # THE GATES
 # ---------
 # cargo test and cargo fmt (--all for a workspace root, so timebox checks its member crates; a
-# member of the .local/src workspace checks only itself) block on every run. cargo clippy blocks too, unless CLIPPY=0 (a local shortcut: CI never sets it, so a
-# lint reds the pull request, not main). Clippy is a full second compile. The members of a workspace share
+# member of the .local/src workspace checks only itself) block on every run. cargo clippy blocks too, unless CLIPPY=0 (a local shortcut, and the
+# tests part of tests.yml's rust job, whose lint part runs clippy beside it, so a lint reds the pull request, not main). Clippy is a full second compile. The members of a workspace share
 # one cargo test (cargo_runs); clippy and fmt take each member alone.
 CLIPPY="${CLIPPY:-1}"
-# RUST_TESTS=0 skips cargo test: .githooks/pre-push runs only the lint steps, the tests stay in CI.
+# RUST_TESTS=0 skips cargo test: .githooks/pre-push and the rust job's lint part run only the lint steps.
 RUST_TESTS="${RUST_TESTS:-1}"
 
 # No `-e`: this script runs several gates over several crates and accumulates rc, so one

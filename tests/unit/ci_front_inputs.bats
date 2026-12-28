@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # What the fleet fronts build from (ar-8489, ar-9054): .github/actions/fleet-bin/fleet-bin.sh inputs is
-# the one list. queue-bin-save keys the registry copy on it, and picks reads it to decide whether a fix's
+# the one list. queue-bin-save keys the registry copy on it, and image reads it to decide whether a fix's
 # fail-before job gets the merge base's own fronts (queue-bin-base) or this run's.
 
 bats_require_minimum_version 1.5.0
@@ -17,11 +17,11 @@ wiring() {
   python3 -I - "$1" <<'PY'
 import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
-pick = next(s for s in jobs["picks"]["steps"] if s.get("id") == "jobs")
+pick = next(s for s in jobs["image"]["steps"] if s.get("id") == "fix")
 if "FRONT_INPUTS" in pick.get("env", {}):
-    print("picks keeps its own FRONT_INPUTS list")
+    print("image keeps its own FRONT_INPUTS list")
 if ".github/actions/fleet-bin/fleet-bin.sh inputs" not in pick["run"]:
-    print("picks does not read fleet-bin.sh inputs")
+    print("image does not read fleet-bin.sh inputs")
 steps = jobs["queue-bin-save"]["steps"]
 key = next((s for s in steps if s.get("id") == "key"), {}).get("run", "")
 for m in ("key", "fronts"):
@@ -37,14 +37,14 @@ for s in cache:
 PY
 }
 
-@test "picks and queue-bin-save read what the fronts build from off fleet-bin.sh, no copy (ar-8489, ar-9054)" {
+@test "image and queue-bin-save read what the fronts build from off fleet-bin.sh, no copy (ar-8489, ar-9054)" {
   run wiring "$WF"
   assert_success
   assert_output ''
-  # Negative controls: picks back on a list of its own, and the save keyed by hand.
+  # Negative controls: image back on a list of its own, and the save keyed by hand.
   sed 's#\$(\.github/actions/fleet-bin/fleet-bin\.sh inputs)#".local/src/fleet"#' "$WF" >"$BATS_TEST_TMPDIR/pick.yml"
   run wiring "$BATS_TEST_TMPDIR/pick.yml"
-  assert_output --partial 'picks does not read fleet-bin.sh inputs'
+  assert_output --partial 'image does not read fleet-bin.sh inputs'
   awk '/name: Save the front binaries/ { s = 1 } s && /key: \$\{\{ steps.key.outputs.key \}\}/ { sub(/steps.key.outputs.key/, "github.sha"); s = 0 } 1' "$WF" >"$BATS_TEST_TMPDIR/save.yml"
   run wiring "$BATS_TEST_TMPDIR/save.yml"
   assert_output --partial "queue-bin-save's save is not keyed by the key step"
@@ -85,8 +85,8 @@ PY
 }
 
 # fronts_named <wf> <action> <fleet-bin.sh>: queue-bin's uploaded binaries (fleet-bin.sh fronts, by
-# its fronts step's output), queue-bin-base's uploaded and --version-checked ones (its match step reads
-# fleet-bin.sh fronts and the upload takes what that step copied), the action's chmod list and
+# its fronts step's output), queue-bin-base's saved and --version-checked ones (its match step reads
+# fleet-bin.sh fronts and the save takes what that step copied), the action's chmod list and
 # fleet-bin.sh fronts, each sorted on one line
 fronts_named() {
   python3 -I - "$1" "$2" <<<"$("$3" fronts)" 3<&0 <<'PY'
@@ -100,8 +100,9 @@ else:
     m = re.search(r"for b in ([^;]+); do", loop)
     checked = sorted(m.group(1).split()) if m else []
 def up(job):
-    s = next(s for s in jobs[job]["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact"))
-    path = s["with"]["path"].strip()
+    s = next(s for s in jobs[job]["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact")
+             or s.get("with", {}).get("name") == "fleet-bin-base")
+    path = s["with"].get("path", s["with"].get("paths")).strip()
     step = next((s for s in jobs[job]["steps"] if s.get("id") == "fronts"), {}).get("run", "")
     if path == "${{ steps.fronts.outputs.paths }}" and ".github/actions/fleet-bin/fleet-bin.sh fronts;" in step:
         return fronts
@@ -121,7 +122,7 @@ PY
   run fronts_named "$WF" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml" "$FB"
   assert_success
   [ "${#lines[@]}" -eq 5 ] || fail "want five lists: $output"
-  [ "${lines[0]}" = "${lines[1]}" ] || fail "queue-bin-base uploads other fronts than queue-bin: $output"
+  [ "${lines[0]}" = "${lines[1]}" ] || fail "queue-bin-base saves other fronts than queue-bin uploads: $output"
   [ "${lines[0]}" = "${lines[2]}" ] || fail "queue-bin-base checks other fronts than queue-bin uploads: $output"
   [ "${lines[0]}" = "${lines[3]}" ] || fail "the action's chmod names other fronts than queue-bin uploads: $output"
   [ "${lines[0]}" = "${lines[4]}" ] || fail "fleet-bin.sh fronts (the registry copy) names other fronts than queue-bin uploads: $output"
@@ -219,54 +220,59 @@ print([s.get("continue-on-error") for s in yaml.safe_load(open(sys.argv[1]))["jo
   assert_output '[None]'
 }
 
-# base_cache <wf>: one line per way queue-bin-base fails to reuse the base tip's fleet-bin cache (ar-10062)
-base_cache() {
+# base_source <wf>: one line per way a fix that touches the fronts' inputs gets the base's fronts other
+# than from the LAN registry when it holds them, and from queue-bin-base's cold build when not (ar-11348)
+base_source() {
   python3 -I - "$1" <<'PY'
 import sys, yaml
-steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["queue-bin-base"]["steps"]
-by = {s.get("id"): s for s in steps if s.get("id")}
-key = by.get("key", {}).get("run", "")
-if ".github/actions/fleet-bin/fleet-bin.sh base-key HEAD^1" not in key:
-    print("the key step does not key the base tip with the base's own fleet-bin.sh (key HEAD^1)")
-if "key=$(" not in key or 'echo "key=$key"' not in key:
-    print("the key step echoes the key from inside a substitution, which hides a failure")
-order = [s.get("id") for s in steps if s.get("id") in ("key", "bin", "build", "match")]
-if order != ["key", "bin", "build", "match"]:
-    print(f"the steps run out of order: {order}")
-if bin_ := by.get("bin", {}):
-    if bin_.get("continue-on-error"):
-        print("the restore may fail without failing the job")
-if ".github/actions/fleet-bin/fleet-bin.sh fronts" not in key:
-    print("the key step does not list the fronts as the cache paths")
-bin_ = by.get("bin", {})
-w = bin_.get("with", {})
-if bin_.get("uses") != "./.github/actions/cargo-cache" or w.get("name") != "fleet-bin" or w.get("mode", "restore") != "restore":
-    print("no restore of the fleet-bin cache through cargo-cache")
-if w.get("key") != "${{ steps.key.outputs.key }}" or w.get("paths") != "${{ steps.key.outputs.paths }}":
-    print(f"the restore is not keyed by the key step: {w}")
-if str(by.get("build", {}).get("if")) != "steps.bin.outputs.cache-hit != 'true'":
-    print("the build does not skip on a cache hit")
-if str(by.get("match", {}).get("if")) != "steps.build.outputs.built == 'true' || steps.bin.outputs.cache-hit == 'true'":
-    print("the match step does not run on a cache hit or a cold build, and only then")
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+image, build, fail = jobs["image"], jobs["queue-bin-base"], jobs["fail-before"]
+by = {s.get("id"): s for s in image["steps"] if s.get("id")}
+core = by.get("core", {})
+if 'fleet-bin.sh base-key HEAD^1' not in by.get("core-key", {}).get("run", ""):
+    print("image does not key the base tip with the base's own fleet-bin.sh")
+if core.get("uses") != "./.github/actions/cargo-cache" or core.get("with", {}).get("key") != "${{ steps.core-key.outputs.key }}":
+    print("image does not look the base's key up in the registry")
+if image["outputs"].get("fail-before-base-cached") != "${{ steps.core.outputs.cache-hit == 'true' && vars.CI_REGISTRY != '' && secrets.CI_REGISTRY_PASSWORD != '' }}":
+    print("image does not say whether the registry holds the base's fronts")
+if "needs.image.outputs.fail-before-base-cached != 'true'" not in build["if"]:
+    print("queue-bin-base runs, and uploads over the WAN, when the registry holds the base's fronts")
+if any("cargo-cache" in str(s.get("uses")) and s.get("with", {}).get("mode") != "save" for s in build["steps"]):
+    print("queue-bin-base restores what image found missing")
+hit = "needs.image.outputs.fail-before-base == 'true' && needs.image.outputs.fail-before-base-cached == 'true'"
+own = "needs.image.outputs.fail-before-base != 'true'"
+steps = fail["steps"]
+at = lambda f: next((i for i, s in enumerate(steps) if f(s)), None)
+tree = at(lambda s: s.get("run") == "git worktree add --detach base HEAD^1")
+fetch = at(lambda s: s.get("uses") == "./base/.github/actions/fleet-bin")
+art = at(lambda s: s.get("uses") == "./.github/actions/queue-bin")
+built = at(lambda s: s.get("with", {}).get("name") == "fleet-bin-base")
+if tree is None or fetch is None or tree > fetch:
+    print("fail-before does not fetch the base's fronts with the base's own action")
+else:
+    if steps[tree].get("if") != hit or steps[fetch].get("if") != hit:
+        print("the fetch does not run on exactly a registry hit")
+    if steps[fetch].get("continue-on-error"):
+        print("a failed fetch reads as a verdict without the fronts")
+    if steps[fetch]["with"].get("path") != "base":
+        print("the fetch fills another tree than FAIL_BEFORE_BASE_BUILD")
+if art is None or steps[art].get("if") != own:
+    print("the artifact download does not run on exactly the fixes that keep the base's fronts")
+# queue-bin-base runs only on a miss, so its key is set on exactly the other fixes that touch the fronts.
+if built is None or steps[built].get("if") != "needs.queue-bin-base.outputs.key != ''":
+    print("the cold build's restore does not run on exactly a registry miss")
 PY
 }
 
-@test "queue-bin-base restores the base tip's fleet-bin cache and builds cold only on a miss (ar-10062)" {
-  run base_cache "$WF"
+@test "fail-before takes the base's fronts from the LAN registry, and queue-bin-base builds only on a miss (ar-11348)" {
+  run base_source "$WF"
   assert_success
   assert_output ''
-  # Negative controls: keyed by this run's tree (the PR's fronts for the base), the build always on, a hit never matched.
-  sed 's#fleet-bin\.sh base-key HEAD^1#fleet-bin.sh key HEAD^1#' "$WF" >"$BATS_TEST_TMPDIR/k.yml"
-  run base_cache "$BATS_TEST_TMPDIR/k.yml"
-  assert_output --partial 'the key step does not key the base tip with the base'"'"'s own'
-  python3 -I - "$WF" >"$BATS_TEST_TMPDIR/b.yml" <<'PY'
-import sys
-s = open(sys.argv[1]).read()
-s = s.replace("        if: steps.bin.outputs.cache-hit != 'true'\n        timeout-minutes: 10\n        env:", "        timeout-minutes: 10\n        env:")
-s = s.replace("if: steps.build.outputs.built == 'true' || steps.bin.outputs.cache-hit == 'true'", "if: steps.build.outputs.built == 'true'", 1)
-print(s, end="")
-PY
-  run base_cache "$BATS_TEST_TMPDIR/b.yml"
-  assert_output --partial 'the build does not skip on a cache hit'
-  assert_output --partial 'the match step does not run on a cache hit or a cold build'
+  # Negative controls: the build and its upload back on a hit, and a fetch whose failure is let through.
+  sed "s# && needs.image.outputs.fail-before-base-cached != 'true' }}# }}#" "$WF" >"$BATS_TEST_TMPDIR/up.yml"
+  run base_source "$BATS_TEST_TMPDIR/up.yml"
+  assert_output 'queue-bin-base runs, and uploads over the WAN, when the registry holds the base'"'"'s fronts'
+  sed 's#^        uses: \./base/.*#&\n        continue-on-error: true#' "$WF" >"$BATS_TEST_TMPDIR/quiet.yml"
+  run base_source "$BATS_TEST_TMPDIR/quiet.yml"
+  assert_output 'a failed fetch reads as a verdict without the fronts'
 }

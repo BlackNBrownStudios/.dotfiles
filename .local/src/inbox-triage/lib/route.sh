@@ -67,7 +67,8 @@ file_instead() {
     return 0
   fi
   [ "$2" = improvement ] && is_session "$5" && board_work_line "${7:-${11}}" "$5" || return 1
-  printf '%s\x1f%s\x1f%s\x1f%s\n' "$7" agent "$5" "board work, not an improvement; ${10}"
+  # Its leading #agent #from/ tags would hide its row type from own_row, and the filing reads them off the line.
+  printf '%s\x1f%s\x1f%s\x1f%s\n' "$7" agent "$(own_row "$(sed -E 's/^(#[^[:space:]]+[[:space:]]+)+//' <<<"$5")")" "board work, not an improvement; ${10}"
 }
 
 # blocker_of <text> <board json>: "<project> <id>" of the open row a session returned gated on

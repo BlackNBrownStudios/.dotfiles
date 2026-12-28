@@ -3,14 +3,10 @@ description: >-
   Put the queue-bin job's binaries (agent-queue, agent-land, agent-usage, claude-acct, agent-ask, day-log, fleet-bench, fleet-dispatch, fleet-sessions, judge-eval, fleet-shepherd, agentctl-session-outcomes, release-state, fleet-forge, the Forgejo client the bash libs call, and agent-core, the shared verbs the bash libs call: proof, live sessions, transcripts, the state doc, the roster) where the tracked .local/bin links
   point (.local/src/target/release), so a bats file that runs one of those paths reaches the
   bash entry through the front, as a node does. Every job that runs bats uses this after the
-  checkout, and its job needs queue-bin. fail-before takes the merge base's build instead
-  (fleet-bin-base) into a directory of its own, which tests/fail-before.sh copies into the base's
-  worktree. The download retries once through .github/actions/artifact-download (ar-9753, ar-10352).
+  checkout, and its job needs queue-bin. fail-before takes them into a directory of its own, which
+  tests/fail-before.sh copies into the base's worktree, when the base's fronts are this checkout's. The download retries once through .github/actions/artifact-download (ar-9753, ar-10352).
   An artifact drops the mode bits, so the step sets them back.
 inputs:
-  name:
-    description: the artifact, fleet-bin (this checkout's build) or fleet-bin-base (the merge base's, a pull request only)
-    default: fleet-bin
   path:
     description: where the binaries go, relative to the checkout
     default: .local/src/target/release
@@ -19,7 +15,7 @@ runs:
   steps:
     - uses: ./.github/actions/artifact-download
       with:
-        name: ${{ inputs.name }}
+        name: fleet-bin
         path: ${{ inputs.path }}
     - shell: bash
       env:

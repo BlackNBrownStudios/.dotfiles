@@ -252,6 +252,34 @@ prs_stub() {
   assert_failure
 }
 
+@test "adopt-prs: a blocked PR whose body names a running item stays that item's, though the item has not recorded it; one whose named item is gone is adopted (ar-11358)" {
+  project game beta "$SANDBOX/repos/game"
+  # ar-11238's shape: running, its pr: only the PR it already landed
+  started_item ar-11238 lab:game-agent-31
+  sed -i 's|^slug: ar-11238$|&\npr: o/other#4081|' "$(grep -rl '^slug: ar-11238$' "$AGENT_QUEUE_DIR/running")"
+  # the real fleet-bench over a canned GitHub search: both PRs red, their last commit 5h old
+  stub fleet-bench "exec '$REPO_ROOT/.local/bin/fleet-bench' \"\$@\""
+  stub schedules-sync 'echo "[]"'
+  export SCHEDULES_SYNC="$SANDBOX/bin/schedules-sync" BENCH_BRANCHES_CMD=true
+  local c; c=$(date -u -d '5 hours ago' +%FT%TZ)
+  jq -cn --arg c "$c" '
+    def node($n; $body): {number: $n, title: "fix(x): work", body: $body, isDraft: false, createdAt: $c, updatedAt: $c, mergeable: "MERGEABLE",
+      isInMergeQueue: false, url: "https://github.com/o/game/pull/\($n)", headRefName: "b\($n)", repository: {nameWithOwner: "o/game"},
+      commits: {nodes: [{commit: {committedDate: $c, statusCheckRollup: {state: "FAILURE", contexts: {totalCount: 0, nodes: []}}}}]}};
+    {data: {search: {pageInfo: {hasNextPage: false}, nodes: [
+      node(51; "Why.\r\n\r\nItem: ar-11238\r\nTask: ar-11238\r\n"), node(52; "Why.\n\nItem: ar-gone\n")]}}}' > "$SANDBOX/search.json"
+  stub gh 'case "$*" in "api graphql "*) while [ $# -gt 0 ]; do [ "$1" = --jq ] && q=$2; shift; done; jq -c "$q" "'"$SANDBOX"'/search.json" ;;
+    *) echo 0123456789abcdef0123456789abcdef01234567 ;; esac'
+  run fleet-bench prs --json
+  assert_success
+  assert_equal "$(jq -c '[.prs[] | [.ref, .owner.slug, .class]]' <<<"$output")" '[["o/game#51","ar-11238","none"],["o/game#52",null,"blocked"]]'
+  run adopt_prs
+  assert_success
+  assert_output 'adopted o/game#52 as pr-o-game-52 (fix-ci)'
+  run agent-queue show pr-o-game-51
+  assert_failure
+}
+
 @test "adopt-prs: one PR number in two repos gets two items, and a title with a newline stays one record" {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"

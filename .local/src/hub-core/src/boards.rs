@@ -290,9 +290,12 @@ impl Ask {
     /// Whether the daily Decisions batch lists it: an ask the judge levelled below critical. An
     /// approval is batched like any other kind (the judge scores its level and never answers it).
     /// An ask with no level and a critical one are not, since nothing shows they can wait a day,
-    /// and the needs pager pages them (`agent-ask batch`).
+    /// and the needs pager pages them (`agent-ask batch`). Nor is one that takes something away
+    /// from other work, at any level: p11Rae waited 4 hours in the batch with no page.
     pub fn batchable(&self) -> bool {
-        self.audit_of.is_empty() && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
+        self.audit_of.is_empty()
+            && self.judge_rule != "takes-away"
+            && matches!(self.judge_level.as_str(), "self" | "repo" | "fleet")
     }
 
     /// The judge's verdict as one line, in the words agent-ask's judge_line puts on the CLI card:

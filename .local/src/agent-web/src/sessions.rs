@@ -44,7 +44,7 @@ pub(crate) struct Read {
     buckets: Vec<String>,
     errors: Vec<String>,
     /// The machines that did not answer the pass (`session_table::silent`): the table shows them
-    /// after `errors`, and Home's card names them.
+    /// after `errors`, and the Overview's card names them.
     pub(crate) silent: Vec<String>,
 }
 
@@ -166,6 +166,14 @@ impl Cache {
             )
         });
         self.page.get_if(key, read, Option::is_some).await
+    }
+
+    /// The session `id` names: an item's link carries the item's slug (`session_page::find`). None for
+    /// an item no session is recorded on; `id` itself when no row has it.
+    pub async fn session_id(&self, s: &Shared, id: &str) -> Result<Option<String>, String> {
+        let table = self.read(s).await?;
+        let sid = session_page::find(&table.rows, id).map_or(id, |r| r.session_id.as_str());
+        Ok(Some(sid.to_string()).filter(|s| !s.is_empty()))
     }
 
     pub async fn capacity(&self) -> Result<Arc<Capacity>, String> {

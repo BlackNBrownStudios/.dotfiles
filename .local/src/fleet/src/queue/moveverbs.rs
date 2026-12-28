@@ -17,6 +17,7 @@ use super::addops::die;
 use super::close::{cancel_refusal, cancel_why, lane_note, row_refusal};
 use super::events::{self, Ask};
 use super::itemevent::{self, Event};
+use super::ownstamps::stamp_own_run;
 use super::setverbs::{env, exclusive, find, transition, who};
 use super::{
     cli, closerows, gate, hold, outcome, owners, phaseresolve, plantick, redclose, store, story,
@@ -506,6 +507,7 @@ pub(super) fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<M
         return Ok(None);
     }
     let why = move_gates(s, m, &f, &from, ends)?;
+    stamp_own_run(&f)?;
     let run = store::field(&f, "lane_run");
     let end = state_write(s, m, &f, &why)?;
     if m.to != "done" && !end.is_empty() {

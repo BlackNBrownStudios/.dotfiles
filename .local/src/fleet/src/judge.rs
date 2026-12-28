@@ -219,15 +219,21 @@ fn widest<'a>(ds: &'a [Value], levels: &[String]) -> &'a Value {
         .unwrap_or(&Value::Null)
 }
 
-/// The first evidence said for an `external` met or a `reversible` not met, over the decisions.
+/// The human criteria that flag an ask `human_only` when met, beside a `reversible` not met: its
+/// harm reaches someone who was not asked, outside the fleet or in the work that loses something.
+const HUMAN_ONLY: [&str; 2] = ["external", "takes-away"];
+
+/// The first evidence said for a `HUMAN_ONLY` criterion met or a `reversible` not met, over the
+/// decisions.
 fn human_only_said(ds: &[Value]) -> Value {
     first_said(ds.iter().flat_map(|d| {
-        let ext = met(d, "external")
-            .truthy()
-            .then(|| d.at("external").at("evidence").clone());
+        let stops = HUMAN_ONLY
+            .iter()
+            .filter(|c| met(d, c).truthy())
+            .map(|c| d.at(c).at("evidence").clone());
         let rev =
             (!met(d, "reversible").truthy()).then(|| d.at("reversible").at("evidence").clone());
-        ext.into_iter().chain(rev)
+        stops.chain(rev)
     }))
 }
 
@@ -276,7 +282,7 @@ pub fn derive(reply: &str) -> Option<Value> {
         .find(|c| holds(c))
         .or_else(|| needed.iter().find(|c| !holds(c)));
     let top = widest(ds, &levels);
-    let human_only = holds("external") || !holds("reversible");
+    let human_only = HUMAN_ONLY.iter().any(|c| holds(c)) || !holds("reversible");
     let evidence = rule_said(ds, by, is_human);
     let human_only_evidence = if human_only {
         human_only_said(ds)
@@ -574,6 +580,7 @@ mod tests {
             "against-precedent",
             "fleet-scope",
             "ci-capacity",
+            "takes-away",
             "grounded",
         ]
         .iter()
@@ -613,6 +620,17 @@ mod tests {
         assert_eq!(v.at("evidence").text(), "ext ev");
         assert_eq!(v.at("level").text(), "fleet");
         assert_eq!(v.at("human_only_evidence").text(), "ext ev");
+        // a loss to other work is human-only too, though a revert would undo it (p11Rae)
+        let cut = ok.replacen(
+            "\"takes-away\":{\"met\":false",
+            "\"takes-away\":{\"met\":true",
+            1,
+        );
+        let v = derive(&cut).unwrap();
+        assert_eq!(v.at("rule").text(), "takes-away");
+        assert_eq!(v.at("answerable"), &Value::Bool(false));
+        assert_eq!(v.at("human_only"), &Value::Bool(true));
+        assert_eq!(v.at("human_only_evidence").text(), "takes-away ev");
         assert!(derive("{\"type\":\"t\",\"decisions\":[]}").is_none());
         assert!(derive("not json").is_none());
         let missing = ok.replace("\"taste\":{\"met\":false", "\"taste\":{\"met\":null");

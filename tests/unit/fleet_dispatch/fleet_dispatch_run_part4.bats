@@ -40,9 +40,13 @@ floor_short() { grep -- '--action floor-short' "$NOTES_FIXTURE/calls.log" 2>/dev
   assert_line --index 1 --partial '--from game --by fleet-dispatch -- game still 3 under its min_live'
   [ "${#lines[@]}" -eq 2 ] || fail "expected two floor-short events, got: $output"
   # A fill that leaves game off the short list drops its stamp, so its next shortfall writes again.
-  DRY=0 floor_shorts_keep "other"
-  ! grep -q '^game' "$FLOOR_SHORTS" || fail "the game stamp outlived its floor: $(cat "$FLOOR_SHORTS")"
-  DRY=0 floor_short_event game 3 'game still 3 under its min_live'
+  local shorts="${CANDIDATES%/*}/floor-shorts.tsv"
+  grep -q '^game' "$shorts" || fail "no game stamp in $shorts"
+  class_floors 0 0 0
+  "$REPO_ROOT/.local/bin/fleet-dispatch" run >/dev/null
+  ! grep -q '^game' "$shorts" || fail "the game stamp outlived its floor: $(cat "$shorts")"
+  class_floors 0 0 3
+  "$REPO_ROOT/.local/bin/fleet-dispatch" run >/dev/null
   [ "$(floor_short | grep -c .)" -eq 3 ] || fail "a shortfall after its stamp went wrote no event: $(floor_short)"
 }
 
