@@ -202,13 +202,7 @@ start_round_pick() {
   return "$rc"
 }
 
-# round_picks -- start_round_pick's picks, in the round it opened. A later pick reads only its pool: the items behind
-# the last one picked, and the one it reserved units for (PICK_RESERVED). pick_item takes the first item nothing holds,
-# so each one ahead of it was held, and a round only takes units, slots and account room until it launches, so none
-# frees before then; the next round reads every item again. With nothing pending, the pick that ends the round reads
-# every item, so pick_stop's why names them all; after a park (preempt_pick) the items ahead of the reserved one wait
-# for the next round. Why: each pick read every held item again, so a round's pick time grew with picks times held
-# items (round-steps pick p90 166 s, 463 s for 11 picks, 2026-12-23, ar-11624).
+# round_picks -- start_round_pick's picks, in the round it opened. A later pick reads only its pool, the items behind the last pick and the one it reserved units for (PICK_RESERVED): pick_item takes the first item nothing holds, and a round only takes units, slots and account room until it launches, so each item ahead of a pick stays held until the next round reads them all again; with nothing pending, the pick that ends the round reads every item, so pick_stop names them all (after a park, preempt_pick, the items ahead of the reserved one wait a round). Why: each pick re-read every held item, so an 11-pick round spent 463 s picking (round-steps pick p90 166 s, 2026-12-23, ar-11624).
 round_picks() {
   local START_PENDING=0 rc i PICK_ACCT_ROWS='' pool=$items
   # A kick's serve beside its round's launches (kick_serve): each launch still running is a pick of this round on
@@ -230,8 +224,7 @@ round_picks() {
         [ "$START_PENDING" -gt 0 ] || say "kick: $PICK_WHY beside the $LAUNCHING_N launching, the next round reads it with them done"
         return 0
       fi
-      # A pick over a pool reads every item before it parks or stops. A park frees an account: its pick reads the room, inputs too, afresh.
-      { [ "${pool:-$items}" != "$items" ] && pick_item "$items"; } || { PICK_ACCT_ROWS=''; rm -f "${CLAUDE_ACCT_BASE:-/nonexistent}"; preempt_pick || { pick_stop; return 1; }; }
+      { [ "${pool:-$items}" != "$items" ] && pick_item "$items"; } || { PICK_ACCT_ROWS=''; rm -f "${CLAUDE_ACCT_BASE:-/nonexistent}"; preempt_pick || { pick_stop; return 1; }; }   # a pool's failed pick reads every item first; a park frees an account: its pick reads the room, inputs too, afresh
     fi
     items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
     pool=$(jq -sc --arg s "$(jq -r .slug <<<"$PICKED")" --arg r "$(jq -r '.slug // ""' <<<"${PICK_RESERVED:-null}")" '(map(.slug) | index($s)) as $k | to_entries[] | select(.value.slug != $s and ($k == null or .key > $k or .value.slug == $r)) | .value' <<<"$pool")
