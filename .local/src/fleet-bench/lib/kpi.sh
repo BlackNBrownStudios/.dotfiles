@@ -144,10 +144,12 @@ nearest_promotion_line() {
 # the pairs table's own join, and whose agent is not claude: a row it redid, or landed for a trainee, keeps the
 # item's trainee field), and on a day with none the floor's causes from BENCH_TRAINEE_FLOOR_LOG (fleet-dispatch
 # trainee_floor_record), so a day that landed nothing says why after the journal that held it rolled (ar-10582).
+# The read starts a day before the oldest day: --since goes by the done/<date> an item is filed under, and one
+# filed late on the day before can finish on the oldest day (ar-11531); the store keeps only the 7 days' finishes.
 # An unreadable queue reads ?.
 trainee_days() {
   local items
-  items=$(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_MODELS" --since "$(date -u -d "@$(( $1 - 6 * 86400 ))" +%F)" 2>/dev/null) || { echo "- Last 7 days: ? (the queue's done items unreadable)"; return 0; }
+  items=$(bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_MODELS" --since "$(date -u -d "@$(( $1 - 7 * 86400 ))" +%F)" 2>/dev/null) || { echo "- Last 7 days: ? (the queue's done items unreadable)"; return 0; }
   bench_store trainee-days --now "$1" --lanes "$BENCH_LANE_LOG" --floor "$BENCH_TRAINEE_FLOOR_LOG" <<<"$items"
 }
 

@@ -73,6 +73,26 @@ EOF
   refute_output --partial "kube-state-metrics"
 }
 
+@test "many jobs waiting in one CI pool are one line, so triage files one red (ar-11295)" {
+  watchdog
+  # The 2026-12-22 series: nine home-config jobs waiting on the docker pool (ar-11180, ar-11269 to ar-11276).
+  printf '%s\n' kustomize-builds ci-disk-prune copies fleet-roster frigate-config-scope prometheus-rules zomboid-scripts build-gallery lint \
+    | jq -R '{labels: {alertname: "ForgejoJobQueuedTooLong", severity: "warning", fleet: "fix", system: "ci", repo: "home-config", job_name: ., labels: "docker"}, startsAt: "2026-12-22T10:16:00Z"}' \
+    | jq -s . > "$STUB_DIR/fleet.json"
+  run "$BIN" --url https://am.example
+  assert_failure 1
+  assert_line --index 0 "ForgejoJobQueuedTooLong docker"
+  assert_line --index 1 --regexp '^since: '
+  assert_line "fleet=fix firing: ForgejoJobQueuedTooLong docker"
+  refute_output --partial "ci-disk-prune"
+  # A second label set is a second pool, so a second cause; a host still wins over labels.
+  jq '. + [{labels: {alertname: "ForgejoJobQueuedTooLong", severity: "warning", fleet: "fix", repo: "platform", job_name: "Build", labels: "unity"}},
+           {labels: {alertname: "ForgejoJobQueuedTooLong", severity: "warning", fleet: "fix", host: "ms-a2", job_name: "x", labels: "docker"}}]' \
+    "$STUB_DIR/fleet.json" > "$STUB_DIR/f2" && mv "$STUB_DIR/f2" "$STUB_DIR/fleet.json"
+  run "$BIN" --url https://am.example
+  assert_line "fleet=fix firing: ForgejoJobQueuedTooLong docker; ForgejoJobQueuedTooLong ms-a2; ForgejoJobQueuedTooLong unity"
+}
+
 @test "a lone critical, with or without a category, pages high: only an urgent watch is red" {
   watchdog
   for cat in '' ',"category":"cost"'; do
