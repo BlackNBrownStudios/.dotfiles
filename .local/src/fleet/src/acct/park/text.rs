@@ -858,7 +858,11 @@ mod tests {
                 .to_name,
             "alt"
         );
-        // move reads the same line in its own words, and park's flags are refused on it
+    }
+
+    #[test]
+    fn move_reads_the_command_line_in_its_own_words_and_refuses_parks_flags() {
+        let err = |v: &str, w: &[&str]| parse_args(v, &argv(w)).unwrap_err();
         assert_eq!(
             err("move", &[]),
             "claude-acct: move: name the tmux session, window or pane to move"

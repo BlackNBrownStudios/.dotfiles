@@ -483,7 +483,10 @@ mod tests {
     #[test]
     fn told_names_the_pick_warns_past_its_pace_and_hints_lazer_only_when_every_account_is_spent() {
         let (say, dir) = told(&[]);
-        assert_eq!(say, ["claude-acct: no usage data, using the default account"]);
+        assert_eq!(
+            say,
+            ["claude-acct: no usage data, using the default account"]
+        );
         assert_eq!(dir, "", "no rows: the default account");
         let r = rows(&[
             r#"{"name":"main","dir":"","rank":1,"state":"ok","five_hour":100,"week_used":40,"room":{"ok":false,"why":"15 points over its weekly pace","capped":true}}"#,
