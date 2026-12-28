@@ -231,6 +231,7 @@ fn models_json(
 ) -> Result<String, String> {
     let rt = run_types_file();
     crate::runtypes::RunTypes::load(&rt)?;
+    models::RunTypes::load(std::path::Path::new(&rt)).map_err(|e| format!("run-types: {e}"))?;
     let esc = conf::escape_days();
     let (qday, eday) = (
         clock::local_day(now - days * 86400),
@@ -385,8 +386,13 @@ pub fn models_verb(args: &[String]) -> i32 {
                 io::out(&j);
                 0
             }
-            Err(_) => {
-                io::say("the queue, the outcomes or the run-type profiles are unreadable");
+            Err(e) => {
+                let named = e.starts_with("run-types:");
+                io::say(if named {
+                    &e
+                } else {
+                    "the queue, the outcomes or the run-type profiles are unreadable"
+                });
                 1
             }
         };
