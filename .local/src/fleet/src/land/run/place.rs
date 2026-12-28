@@ -475,9 +475,16 @@ fn restarts(stop: &Stop) -> bool {
         return false;
     };
     let cause = cause.to_lowercase();
-    ["unknown verb", "unrecognized", "unexpected argument", "usage:", "no such verb", "command not found"]
-        .iter()
-        .any(|m| cause.contains(m))
+    [
+        "unknown verb",
+        "unrecognized",
+        "unexpected argument",
+        "usage:",
+        "no such verb",
+        "command not found",
+    ]
+    .iter()
+    .any(|m| cause.contains(m))
 }
 
 #[cfg(test)]
