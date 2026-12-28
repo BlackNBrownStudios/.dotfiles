@@ -44,11 +44,10 @@ setup() {
   # stops checking. If one of these is renamed or retired, this test should go red and
   # someone should edit the list - that is a five-second fix and a real signal.
   assert_line '.local/bin/agentctl'
-  assert_line '.local/bin/dotfiles-deploy'
-  assert_line '.local/bin/dotfiles-drift'
+  assert_line '.local/bin/dotfiles-autopull'
   assert_line '.local/bin/sessions'
   assert_line '.local/bin/tmx'
-  assert_line '.local/bin/skill-deploy'
+  assert_line '.local/bin/work-deploy'
   assert_line '.local/bin/ask-resume'
 
   # .local/bin/ticket is deliberately NOT pinned either way. It is tracked, but as a symlink

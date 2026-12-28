@@ -8,7 +8,7 @@ use std::path::Path;
 const HELP: &str = include_str!("help/dotfiles-deploy.txt");
 
 /// How many lines of each copy's diff the report shows.
-const DIFF_CAP: usize = 40; // mechanism: a screenful per copy
+const DIFF_CAP: usize = 40; // limit(size): a screenful of diff per copy
 
 const LEGEND: &str = "
   MIRROR  -> a physical copy is serving this path. `dotfiles-deploy --apply` replaces the

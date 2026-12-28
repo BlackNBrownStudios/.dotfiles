@@ -237,7 +237,7 @@ pub(super) fn alias_var(m: &[u8]) -> &[u8] {
 /// `readlink -f` or `realpath`, else `dir`, the one it was run from; each `dirname` nested in it
 /// takes off one more directory, and one that climbs past the repo top stays as written. So a
 /// sibling it runs as `"$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/<name>"` reads as the repo
-/// path `<dir>/<name>`. Why: dotfiles-drift runs dotfiles-autopull that way, so #6419's change to
+/// path `<dir>/<name>`. Why: the bash dotfiles-drift ran dotfiles-autopull that way, so #6419's change to
 /// autopull picked no dotfiles_drift.bats and main went red (ar-10641).
 pub(super) fn own_dir(code: &[u8], dir: &[u8], real: &[u8]) -> Vec<u8> {
     const OPEN: &[u8] = b"$(dirname";

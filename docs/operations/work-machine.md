@@ -19,7 +19,7 @@ A work machine carries only a clean core of this repo: shell, editor, terminal, 
 | Tool | On a work machine |
 |---|---|
 | `work-deploy` | the deployer: links the manifest, removes everything else |
-| `dotfiles-deploy`, `skill-deploy` | refuse to run (exit 2) and name `work-deploy` |
+| `dotfiles-deploy`, `skill-deploy` | Rust fronts of the fleet crate, not built there; a build of either refuses to run (exit 2) and names `work-deploy` |
 | `dotfiles-autopull` | pulls only `~/.dotfiles`, then runs `work-deploy --apply --quiet`; no private overlay, skills, Rust builds, runners or timers |
 | `cl` | plain `claude` in plan mode on the one logged-in account, bypass in the Shift+Tab cycle; no `claude-acct`, no Lazer |
 | Claude hooks | the global config runs large-read-guard, failed-output-note and the wind-down pair (disarm on a prompt, fire on Stop); this repo's own `.claude/settings.json` hooks run when Claude works in `~/.dotfiles`, so the manifest links `.claude/hooks/` and `review-findings` |

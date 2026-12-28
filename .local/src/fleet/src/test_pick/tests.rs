@@ -383,7 +383,7 @@ fn a_script_the_test_runs_by_path_is_read_one_level_down_for_the_repo_paths_it_n
 
 /// A script the test runs by path names a sibling through its own directory, `$(dirname "$0")` or
 /// `$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")`: that is the sibling's repo path (ar-10641:
-/// dotfiles-drift runs dotfiles-autopull so, and #6419's autopull change picked no dotfiles_drift.bats).
+/// the bash dotfiles-drift ran dotfiles-autopull so, and #6419's autopull change picked no dotfiles_drift.bats).
 #[test]
 fn the_one_level_hop_reads_a_script_s_own_directory_as_its_repo_directory() {
     let fx = Fx::plain("hop-own-dir");

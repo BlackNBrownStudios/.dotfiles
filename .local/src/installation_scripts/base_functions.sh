@@ -822,16 +822,24 @@ apply_dotfiles() {
         # (ar-6981). Link each before stow runs: stow leaves a directory link it owns alone.
         # One whose $HOME parent is reached through a link is skipped: --only also repairs the
         # fold above a path, and an unfold moves files, which is a hand step, never this one.
-        local sub up home only=()
+        # Before the fleet crate is built, first-link.sh adds the links that are missing and repairs nothing.
+        local sub up home subs=() only=()
         home="$(cd -P -- "$HOME" && pwd -P)"
         while read -r _ sub; do
             up="${sub%/*}"
             if [ ! -e "$HOME/$up" ] || [ "$(cd -P -- "$HOME/$up" && pwd -P)" = "$home/$up" ]; then
-                only+=(--only "$sub")
+                subs+=("$sub") only+=(--only "$sub")
             fi
         done < <(git config -f .gitmodules --get-regexp '\.path$' 2>/dev/null)
-        [ "${#only[@]}" -eq 0 ] || ./.local/bin/dotfiles-deploy --apply "${only[@]}" \
-            || log_warn "a submodule is not one directory link (see the SKIP line above)"
+        if [ "${#only[@]}" -eq 0 ]; then
+            :
+        elif [ -x ./.local/bin/dotfiles-deploy ]; then
+            ./.local/bin/dotfiles-deploy --apply "${only[@]}" \
+                || log_warn "a submodule is not one directory link (see the SKIP line above)"
+        else
+            ( . ./.local/lib/first-link.sh && first_link_submodules "$PWD" "${subs[@]}" ) \
+                || log_warn "a submodule could not be linked; dotfiles-deploy --apply repairs it once built"
+        fi
     fi
 
     # --no-folding: per-item symlinks so the private overlay (~/.dotfiles-private)
@@ -869,7 +877,12 @@ apply_dotfiles() {
 # exist - a public-only machine gets the public half and nothing dangles.
 deploy_skills() {
     local sd="$HOME/.dotfiles/.local/bin/skill-deploy"
-    [ -x "$sd" ] || return 0
+    if [ ! -x "$sd" ]; then
+        # skill-deploy is not built yet: link the missing ones; it resolves the rest once built.
+        ( . "$HOME/.dotfiles/.local/lib/first-link.sh" && first_link_skills "$HOME/.dotfiles" "$HOME/.dotfiles-private" ) \
+            || log_warn "some skills could not be linked; skill-deploy links them once built"
+        return 0
+    fi
     # Non-fatal: a conflict must not abort an install.
     "$sd" --quiet || log_warn "skill-deploy reported conflicts; run 'skill-deploy --dry-run' to inspect"
 }
@@ -926,8 +939,13 @@ setup_dotfiles_private() {
     # stow silently skips any overlay path that a pre-existing (public-pointing)
     # symlink already occupies, so on a folded box it attaches nothing. Link whatever
     # still resolves to nothing - idempotent, a file in $HOME is never replaced.
-    "$HOME/.dotfiles/.local/bin/dotfiles-deploy" --apply --missing \
-        || log_warn "dotfiles-deploy could not attach every overlay path; run it to see which"
+    # Not built yet: dotfiles-autopull attaches them after its first build.
+    if [ -x "$HOME/.dotfiles/.local/bin/dotfiles-deploy" ]; then
+        "$HOME/.dotfiles/.local/bin/dotfiles-deploy" --apply --missing \
+            || log_warn "dotfiles-deploy could not attach every overlay path; run it to see which"
+    else
+        log_warn "dotfiles-deploy is not built yet; dotfiles-autopull attaches what stow skipped after its build"
+    fi
 
     # Again, now that the private half exists: apply_dotfiles ran before the
     # overlay was cloned, so its pass linked only the public skills.

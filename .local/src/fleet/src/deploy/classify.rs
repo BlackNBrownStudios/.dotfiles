@@ -641,11 +641,9 @@ impl State {
     }
 }
 
-/// `date +%Y%m%dT%H%M%S`, once a run: every backup of a run sits under one stamp.
+/// `%Y%m%dT%H%M%S` in the local zone, once a run: every backup of a run sits under one stamp.
 fn stamp() -> String {
-    let mut cmd = std::process::Command::new("date");
-    cmd.arg("+%Y%m%dT%H%M%S");
-    crate::code_and_out(&mut cmd).1.trim().to_string()
+    crate::clock::local_stamp(crate::clock::now_f64() as i64).replacen('-', "T", 1)
 }
 
 fn write_memo(root: &str, memo: &str, head: &str, mine: &HashSet<String>) {

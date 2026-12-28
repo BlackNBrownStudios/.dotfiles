@@ -42,31 +42,20 @@ pub fn skills_dir() -> String {
     crate::var_or("CLAUDE_SKILLS", &format!("{}/.claude/skills", home()))
 }
 
-/// The DOTFILES_ROLE the machine-local env file sets, empty when there is none. The file is shell,
-/// so a shell reads it, in a child as machine-role.sh's subshell did.
-pub fn machine_role() -> String {
-    let file = crate::var_or(
-        "DOTFILES_MACHINE_ENV",
-        &format!("{}/.config/dotfiles/machine.env", home()),
-    );
-    if std::fs::File::open(&file).is_err() {
-        return String::new();
-    }
-    let mut cmd = Command::new("sh");
-    cmd.args([
-        "-c",
-        r#". "$1" >/dev/null 2>&1; printf %s "${DOTFILES_ROLE:-}""#,
-        "_",
-        &file,
-    ])
-    .stdin(Stdio::null())
-    .stderr(Stdio::null());
-    crate::code_and_out(&mut cmd).1
+/// `work` on a work machine: `machine-role` beside this front says so (it reads
+/// `$DOTFILES_MACHINE_ENV`, default `~/.config/dotfiles/machine.env`).
+pub fn is_work() -> bool {
+    let Ok(local) = crate::front::local() else {
+        return false;
+    };
+    let mut cmd = Command::new(local.join("bin/machine-role"));
+    cmd.stdin(Stdio::null()).stderr(Stdio::null());
+    crate::code_and_out(&mut cmd).1.trim() == "work"
 }
 
 /// The refusal a fleet deploy tool gives on a work machine, where work-deploy deploys: Some(exit).
 pub fn refuse_work(tool: &str) -> Option<i32> {
-    (machine_role() == "work").then(|| {
+    is_work().then(|| {
         eprintln!("{tool}: this is a work machine; work-deploy deploys it");
         2
     })
