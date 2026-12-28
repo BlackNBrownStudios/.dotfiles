@@ -208,7 +208,7 @@ trainee_floor_record() {
 # live at a time, then one start a pass on each trainee harness with a slot, least recently run first (trainee_harnesses): the first queued
 # row it takes (trainee_queued_pick), else the top-ranked board row it takes (trainee_board_pick),
 # promoted and started in the same step, so no promoted row waits in the queue; a pick that does not start
-# gives way to the harness's next, up to TRAINEE_FLOOR_TRIES. The gate still holds
+# gives way to the harness's next queued one, and one board row at most is promoted a harness a pass. The gate still holds
 # it, route still needs the trainee's source room, and each pass says why the floor is shut when it
 # is (trainee_floor_log): a silent starved floor goes unseen. Rc FLOOR_SHUT when nothing started.
 # Off with lanes.yaml trainee `candidates: []`.
@@ -236,17 +236,17 @@ trainee_floor_start() {
   # A shut floor is no dry pool: its hold or gate is what starved and the Stopped line name.
   [ -z "$why" ] || { rm -f "$TRAINEE_DRY"; trainee_floor_log "shut, $why"; [ "${STARTED:-0}" -gt "$before" ] || return "$FLOOR_SHUT"; return 0; }   # mechanism: an unset STARTED is no start yet
   pass_queue && queued=$NEXT_QUEUED || { trainee_floor_log "the queue's runnable items could not be read"; settle FAILED "trainee floor: the queue's runnable items could not be read"; return 1; }
-  local nb refused hq slug sb tries nope shut_before; refused=$(scratch_mktemp) || return 1
+  local nb refused hq slug sb promoted nope shut_before; refused=$(scratch_mktemp) || return 1
   for h in "${hs[@]}"; do
     why=$(trainee_pass_why "$h") || { shut+=("$why"); continue; }
-    # A pick route refuses (its pair held on the class, say) is passed over for the harness's next one, up to
-    # TRAINEE_FLOOR_TRIES, never left to head the queue pass after pass: nim refused ar-10762 46 times in 27
+    # A pick route refuses (its pair held on the class, say) is passed over for the harness's next queued one,
+    # to the end of the pass's queue, never left to head it pass after pass: nim refused ar-10762 46 times in 27
     # hours with its slot empty (ar-11528). Its refusal is said only when the harness starts nothing.
-    hq=$queued tries=0 nope=()
-    while [ "$tries" -lt "$TRAINEE_FLOOR_TRIES" ]; do
-      tries=$((tries + 1))
+    hq=$queued promoted=0 nope=()
+    while :; do
       it=$(trainee_queued_pick "$h" "$hq")
       if [ -z "$it" ]; then
+        [ "$promoted" = 0 ] || break   # one board row a harness a pass: a refused promotion stays queued, and the next pass tries it with the queue
         [ "$bread" = 1 ] || { board=$(trainee_rows) || { trainee_floor_log "the board read failed"; bfail=1; }; bread=1; }
         : >"$refused"
         c=$(trainee_board_pick "$h" "$board" "$refused")
@@ -263,7 +263,7 @@ trainee_floor_start() {
         key=$(jq -r .key <<<"$c")
         board=$(jq -c --arg k "$key" --arg p "$(jq -r .project <<<"$c")" 'select(.key != $k or .project != $p)' <<<"$board")
         if [ "$DRY" = 1 ]; then say "trainee floor: would promote $(jq -r .project <<<"$c") row $key and start it on $h"; nope=(); break; fi
-        PROMOTED=''
+        PROMOTED='' promoted=1
         promote "$c" "$(jq -r '[if .cleanup == 0 then "cleanup" else empty end, if .tier then "tier\(.tier)" else empty end] | join(" ")' <<<"$c")" >/dev/null && [ -n "$PROMOTED" ] || { nope+=("$h: could not promote row $key"); continue; }
         it=$(agent-queue show "$PROMOTED" --json --points)
         say "trainee floor: promoted row $key to queue item $PROMOTED for $h"
