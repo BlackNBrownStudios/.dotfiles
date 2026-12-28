@@ -19,7 +19,7 @@ setup() {
   AQ="$REPO_ROOT/.local/src/fleet/src/queue/add.rs"
   AQ_RUN="$REPO_ROOT/.local/src/fleet/src/queue/addrun.rs"
   CLIB="$REPO_ROOT/.local/lib/caller.sh"
-  DRIFT="$REPO_ROOT/.local/src/skill-drift/lib/static.sh"  # check_admit lives in this lib
+  DRIFT="$REPO_ROOT/.local/src/fleet/src/skill_drift/statics.rs"  # check_admit lives in this module
   PRIVATE="${DOTFILES_PRIVATE:-$HOME/.dotfiles-private}"
   QDOC="$PRIVATE/.config/agentctl/QUEUE.md"
 }
@@ -161,6 +161,11 @@ fn_body() {
   awk -v f="$2" 'index($0, f "() {") == 1 {on = 1} on {print} on && (/^}/ || /; }$/) {exit}' "$1"
 }
 
+# rs_fn_body <file.rs> <function> -> its lines, from `pub(super) fn name(` to the first unindented `}`
+rs_fn_body() {
+  awk -v f="$2" 'index($0, "pub(super) fn " f "(") == 1 {on = 1} on {print} on && /^}/ {exit}' "$1"
+}
+
 # conds <add.rs> -> "<function>;<condition>" for each test: the `(<test>, "<signal>")` rows of `pulls` in add.rs, the
 # signal list addrun.rs asks for the land step ($AQ_RUN), each `&&` or `||` term of add.rs's Caller::hand, and each
 # `[ ... ]` or call of another caller predicate in caller_pull, caller_start and caller_land (lib/caller.sh, $CLIB)
@@ -199,9 +204,9 @@ check_doc() { # <QUEUE.md>
   return "$bad"
 }
 
-check_admit_names() { # <skill-drift>
+check_admit_names() { # <statics.rs>
   local e fn c t body bad=0
-  body="$(fn_body "$1" check_admit)"
+  body="$(rs_fn_body "$1" check_admit)"
   [ -n "$body" ] || { echo "$1 has no check_admit"; return 1; }
   for e in "${COND[@]}"; do
     IFS=';' read -r fn c _ t <<<"$e"
@@ -244,7 +249,7 @@ check_admit_names() { # <skill-drift>
 }
 
 @test "negative control: an ADMIT that stops reading --running fails" {
-  sed '/^check_admit() {/,/^}/ s/--running/--RUN/g' "$DRIFT" > "$BATS_TEST_TMPDIR/drift"
+  sed '/^pub(super) fn check_admit(/,/^}/ s/--running/--RUN/g' "$DRIFT" > "$BATS_TEST_TMPDIR/drift"
   run check_admit_names "$BATS_TEST_TMPDIR/drift"
   assert_failure
   assert_output --partial 'check_admit does not decide by --running'

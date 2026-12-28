@@ -244,8 +244,8 @@ realrepo() {
     cp "$REPO/tests/$f" "$W/tests/$f"
   done
   cp "$REPO/.shellcheckrc" "$W/"
-  # the tree files the real lint reads: test-pick's libs, and skill-drift with its retired list (RULE 6)
-  local lib=(.config/fleet-dispatch/gates.tsv .local/lib/test-pick.sh .local/lib/uncomment.sh .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/shape_conf.py .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired)
+  # the tree files the real lint reads: test-pick's libs
+  local lib=(.config/fleet-dispatch/gates.tsv .local/lib/test-pick.sh .local/lib/uncomment.sh .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/shape_conf.py)
   for f in "${lib[@]}"; do mkdir -p "$W/$(dirname "$f")"; cp "$REPO/$f" "$W/$f"; done
   : >"$W/tests/broad.txt"
   # the layer lint's conf (RULE 18): one tool and its module, so the rule reads a tree here too

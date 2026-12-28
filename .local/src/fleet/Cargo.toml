@@ -93,6 +93,11 @@ path = "src/bin/fleet-forge.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "skill-drift"
+path = "src/bin/skill-drift.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agent-core"
 path = "src/bin/agent-core.rs"
 required-features = ["front"]

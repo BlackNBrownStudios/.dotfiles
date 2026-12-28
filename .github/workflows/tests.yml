@@ -1640,6 +1640,7 @@ jobs:
           tests/docker.sh --run .local/src/target/release/fleet-dispatch --version
           tests/docker.sh --run .local/src/target/release/fleet-sessions --version
           tests/docker.sh --run .local/src/target/release/fleet-forge --version
+          tests/docker.sh --run .local/src/target/release/skill-drift --version
           tests/docker.sh --run .local/src/target/release/fleet-shepherd --version
       - name: The fronts' paths
         id: fronts
@@ -2061,10 +2062,11 @@ jobs:
 
   skills:
     name: skill lint (frontmatter + house rules)
-    needs: queue-guard
+    needs: [queue-guard, queue-bin]
     if: *queue-clear
     uses: ./.github/workflows/skill-lint.yml
     with:
+      fronts: artifact
       runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || 'ubuntu-24.04' }}
 
   lint:

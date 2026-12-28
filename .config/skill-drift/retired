@@ -1,6 +1,6 @@
 # Retired names: the identifiers (a command, a variable, a function, a file) a change removed, read by
 # skill-drift's WORDS check over every file git tracks in a checkout, code, tests and confs included
-# (`skill-drift --words DIR`). tests/lint.sh runs it in the public repo's PR gate; the private repo is
+# (`skill-drift --words DIR`). tests/integ/tree_scans.bats runs it in the public repo's PR gate; the private repo is
 # checked by the nightly --docs run, which scans both repos. The prose words the work flow retired
 # stay in ARCHITECTURE.md Words (`not:`), a docs-only check, since in code those words are also a
 # live subcommand (`notes ingest record`) or a sheet's Backlog.

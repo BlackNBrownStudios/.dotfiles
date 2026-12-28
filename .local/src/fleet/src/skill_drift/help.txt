@@ -1,0 +1,198 @@
+skill-drift - does a skill still describe a system that exists?
+
+A SKILL.md is prose an agent OBEYS. When a path in it moves, nothing fails
+loudly: the agent opens a file that is not there, improvises, and the session
+degrades silently. That is the same class as the LiteLLM/Ollama stale-SETUP
+incident (an email-triage skill classified against a host decommissioned
+months earlier, failing closed to "everything FYI" with no error) and as
+dotfiles-drift's merged-is-not-deployed gap.
+
+It was written after `update-rules` was found pointing EVERY path it named at
+~/.dotfiles/, months after the rule layer moved to the ~/.dotfiles-private
+overlay. Six workflows, all opening files that did not exist. Its own built-in
+self-check had the same bug, so it could not report itself.
+
+The checks split into two families, and the split is what lets CI run this.
+
+STATIC - decidable from a repo checkout alone, so they gate every PR (--lint). They
+enforce the standard in ~/.local/src/docs/skills.md, which is the one home for the
+rules; this file holds only the mechanism.
+
+  NOFRONTMATTER  no YAML frontmatter, or no name:/description:.
+  BADYAML    the frontmatter does not parse, so Claude Code drops every field.
+  BADNAME    name is not kebab-case, or does not match its directory. A
+             mismatch is invisible until the wrong thing is invoked.
+  DUPNAME    the same skill name defined twice. ~/.claude/skills is ONE flat
+             namespace across both repos, so a duplicate is ambiguous.
+  BADMETA    metadata.category / tags / reviewed missing or malformed, a
+             category outside the known set, a category that disagrees with
+             the parent directory, or a skill with no category directory.
+  SYSTEM     metadata.system missing, not an inline list, an id outside the systems
+             registry, or `any` beside another id. The registry is the Systems table
+             of systems.md plus each project's own ids in project-map.json; where no
+             project map is readable (the public repo's CI) an id outside the table is
+             checked for form only, and the lint says so.
+  CATCOLLIDE a category sharing a name with a skill. `comms/comms/` makes
+             `git mv` refuse, and the first attempt at the category migration
+             silently moved two sibling skills INSIDE the comms skill.
+  LONGDESC   description + when_to_use over 300 bytes, measured on the PARSED
+             value (a `>-` or `|` block counts its folded text, not its raw
+             lines). The session's skill listing has one shared budget of
+             about 30 KB for every skill and command; past it the rest arrive
+             as a bare name, so a long description costs other skills theirs.
+  LONGSKILL  a SKILL.md over SKILL_MAX (500) lines: once loaded its body stays in
+             context for the rest of the session (skills.md).
+  NONASCII   the house plain-ASCII rule (em/en dash, arrows, >=, ellipsis...).
+  NOHEADING  no `## Scope and triggers` heading, so a reader cannot find what the
+             skill covers in the same place in every skill.
+  ARGSUB     a `$N` in the body. Claude Code replaces it with argument N when the
+             skill is called with that many arguments, so awk '{print $1}' or
+             "costs $0" turn into argument text. It has no escape for `$N`.
+  GHWATCH    a `gh run watch <id>` or `gh pr checks --watch` a skill tells a session to run,
+             which the gh-workflows deny row refuses.
+  ADMIT      an `agent-queue add` example with a concrete --from other than human and
+             no --running: agent-queue's pull_ok makes it board-only
+             (exit 5, nothing queued), so the reader is shown a queue item that never
+             exists. Also run over the --docs set.
+
+.claude/commands/**/*.md and .claude/agents/*.md are linted too, as command:<path>
+and agent:<name>: NOFRONTMATTER, BADYAML, LONGDESC and NONASCII.
+
+NONASCII, NOHEADING and every command or agent finding can be frozen in
+tests/skill-lint.baseline; all other static findings are hard errors. --ratchet is
+what makes that file shrink-only, and --lint names any line whose debt is gone.
+
+ENVIRONMENTAL - need a real machine, so they stay local (report/--json):
+
+  DEADPATH   a ~/ or $HOME/ path named in a SKILL.md does not exist. This is
+             the update-rules class and the reason this script exists.
+  NOCMD      a command the skill tells you to RUN does not resolve on PATH.
+             (`rulesync` lives at ~/.rulesync/bin/rulesync, never on PATH.)
+             A name the same doc defines as a shell function is not a command.
+  KNOB       a knob named with a number (`NAME` (N), NAME is N) that is not its
+             effective value: the agentctl conf's, else the scripts' `: "${NAME:=N}"`
+             default. Needs the private conf, so it is environmental.
+  LINEREF    a `path:N` whose file exists and has fewer than N lines. The file is
+             often outside the checkout (~/.agent, another repo), so it is environmental.
+  WORDS      A word the Words section of ARCHITECTURE.md retires (its `not:`) used in a doc's
+             prose, or an entry point its `code:` names that does not exist (--docs only). Also a
+             name .config/skill-drift/retired lists (a removed command, variable or function)
+             in any file git tracks: --words DIR for one checkout, in the PR gate (tests/integ/tree_scans.bats),
+             and --docs for both repos. Each list is the one home: a new entry needs no change here.
+  UNDEPLOYED a skill dir exists in a repo but has no link in ~/.claude/skills,
+             so it is documented and unreachable.
+  GHOST      CLAUDE.md bullets a skill that is not on disk (retired but still
+             advertised, so the agent tries to invoke it).
+  STALE      metadata.reviewed is older than STALE_DAYS. Not "last edited",
+             which git already answers - last VERIFIED against reality.
+  UNUSED     no use in USAGE_DAYS of transcripts, by any of the six signals
+             `claude-recall stats` counts (USE_KINDS below). A skill nothing calls
+             still spends its description tokens in every session, so a skill the
+             listing carries no description for (`paths:`, model-disabled, or name-only
+             by the toggle) is not reported. This is a SIGNAL, not a verdict: a release
+             runbook fires per release and is supposed to look idle. Neither UNUSED nor
+             RETIRE is judged while the transcripts start inside the window (stats
+             covered_from); the report says so on stderr.
+  RETIRE     UNUSED, and the skill declares metadata.replaces and nobody typed any of
+             those forms either: nobody does the work at all. Reported instead of UNUSED,
+             listed or not.
+  PROMOTE    a `status: draft` skill used in more than TOGGLE_MAX sessions in TOGGLE_DAYS:
+             the counterpart of the toggle's demote, over the same window and bar. A
+             signal for a human, who lifts `status` and `disable-model-invocation`
+             (the lifecycle is in skills.md).
+  BYPASSED   sessions typed a form the skill's metadata.replaces names without using the
+             skill (claude-recall's bypass kind; the rows are hand_methods.py's), counted
+             from the commit that gave the row's match its current form.
+  LISTBUDGET every listed skill and command together are over the shared listing
+             budget, so the last ones arrive as a bare name. A skill with `paths:`
+             or `disable-model-invocation: true` is not listed. Needs both repos
+             deployed, so it lives here and not in --lint.
+
+Deliberately trivial and dependency-free: a checker that needs a working
+environment cannot report a broken one. CI runs --lint and the nightly docs-cleanup
+runner reads --json and --docs --json. The 12h sentinel watch on --quiet was deleted 2026-11-02 (red
+84 days, nobody read it), and --quiet, --new and the ~/.agent/skill-drift.baseline they read went
+2026-11-23 with no caller left: the report always shows every finding.
+
+Escape hatch: a line containing `skill-drift: ignore` is skipped entirely.
+Hostnames of the form *.example.internal are SANITIZATION for the public repo
+(see dotfiles-land), never drift - paths containing them are skipped.
+
+Usage:
+  skill-drift                  human-readable report (everything)
+  skill-drift --json           machine-readable (everything)
+  skill-drift --lint [DIR] [--profile full|project] [--allow-empty]
+                               STATIC checks only, over DIR/.claude. What CI runs:
+                               no deployed tree, no private repo and no CLAUDE.md
+                               exist on a runner, so the environmental checks
+                               cannot even be attempted. `full` is the dotfiles
+                               corpus. `project` is a game repo: no metadata.* or
+                               category rules, and flat .claude/skills/<name>/.
+                               Finding nothing fails, unless --allow-empty says
+                               this repo tracks no skills on purpose.
+  skill-drift --write-lint-baseline [DIR] [--profile full|project]
+                               freeze the current frozen-eligible debt
+  skill-drift --ratchet [DIR] [BASE]
+                               exit 1 if tests/skill-lint.baseline gained a line
+                               since the merge base with BASE (default origin/main).
+                               A commit trailer `Skill-Baseline-Raise: <why>` in
+                               that range allows it: a new check has debt to freeze.
+  skill-drift --overrides [--json]
+                               the skill-usage toggle: the skillOverrides object that keeps
+                               "name-only" on the skills used in no more than
+                               SKILL_TOGGLE_MAX_SESSIONS (5) sessions in SKILL_TOGGLE_DAYS (30),
+                               by any of the six signals, and lists one again past twice that
+                               (the band stops a skill at the bar flipping nightly), from the settings
+                               file SKILL_SETTINGS (~/.claude/settings.json). A skill another
+                               SKILL.md or a CLAUDE.md layer names (routes to) is never hidden
+                               and never restored for that alone; one used past the bar is restored. A
+                               `paths:` or disable-model-invocation skill is never toggled,
+                               nor is an override value other than "name-only".
+                               Prints the hide and restore lists; --json adds the object, which a
+                               context-trim pass puts in .claude/settings.json by PR.
+                               Exit 2 when no use is counted at all: no transcripts is not
+                               "nothing used". Exit 3 when a transcript root does not reach
+                               back the whole window (claude-recall stats "covered_from" after
+                               "since"): a skill used only before then would read as unused.
+  skill-drift --systems [--json]
+                               each system id of the registry the SYSTEM check reads, with its
+                               skills (metadata.system in the deployed tree), its pass skills (those
+                               naming analysis-streams.md), its watches (a watch manifest's system:,
+                               SKILL_WATCHES) and its red owner (the triage-routes skill of its
+                               watches, from fleet-triage triage --route, else fix-red); none is a
+                               gap. [any] skills, watches naming no system and ids outside the
+                               registry are listed apart. Report-only: exit 0 with gaps, 2 when no
+                               registry, no skill or no route table was read. no_skill lists the systems with no
+                               skill; its length is fleet-bench's systems_no_skill KPI.
+  skill-drift --docs [--json]  DEADPATH, NOCMD, ADMIT, KNOB, LINEREF and WORDS over the GLOBAL docs instead of
+                               the skills: both CLAUDE.md layers, AGENTS.md,
+                               ~/.local/src/docs, the agentctl runbooks, every
+                               auto-memory file, anchor and lessons file. Each
+                               finding names the doc and its first line. Override
+                               the set with DRIFT_DOCS (newline-separated paths).
+                               The nightly docs-cleanup runner reads --docs --json.
+  skill-drift --words [DIR]    the retired names of .config/skill-drift/retired (SKILL_RETIRED overrides)
+                               in every file git tracks in DIR (default .): exit 1 with findings, 2 when
+                               the list names none, so a broken read never passes. tests/integ/tree_scans.bats runs it.
+  skill-drift --dups [--json] [--check | --file PATH]
+                               RESTATED instructions: a line of 90+ chars in one home
+                               that shares 4-word shingles (Jaccard >= 0.3) with a line
+                               in another. Corpus: the --docs set plus every SKILL.md and
+                               the agentctl roles and prompts. Each pair prints both homes
+                               and the one that wins (higher rank in the agentctl conf's
+                               instruction-homes.json; equal rank: a session picks).
+                               Exit 0 with pairs, 2 on an empty corpus or no homes file.
+                               --check exits 1 while any pair is left. --file PATH (repeatable)
+                               keeps the pairs that have a line in one of those files, exit 1 when
+                               there are any (the edit-time guard's question, and agent-land's
+                               dups gate over a PR's changed files). A PATH in a worktree of a repo
+                               whose main checkout holds corpus files is read in place of its
+                               main-checkout twin when the twin is a corpus file, beside the
+                               corpus when it has no twin yet (a new doc), and not at all when
+                               the twin is no corpus file (a generated copy), as in the main
+                               checkout; every other file is still read from there.
+                               Anchor/anchor pairs are not counted: every anchor is
+                               one generated template.
+                               AUTO:START/END blocks are skipped (a file with `<!-- shared: -->`
+                               markers holds none of the spliced text), and so are the regex keys (match, unless, where, a block scalar's lines included) in a file's closed YAML frontmatter, which hand_methods.py compiles; a row's use and why still count. A lexical floor: only
+                               near-verbatim lines are found, paraphrase is not.

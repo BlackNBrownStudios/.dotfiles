@@ -104,6 +104,22 @@ setup() {
   assert_success
 }
 
+# No retired name comes back. A name .config/skill-drift/retired lists (a removed command, variable or
+# function) is used in no tracked file, code, tests and confs included; `skill-drift --words` holds the
+# match and its exemptions. The planted copy of the list, at a path the list does not exempt, is the
+# negative control: a scan that stops matching fails here instead of passing.
+@test "no retired name is back in the tree, and the scan finds a planted copy of the list" {
+  local plant="$BATS_TEST_TMPDIR/plant"
+  mkdir -p "$plant"
+  cp "$REPO_ROOT/.config/skill-drift/retired" "$plant/planted"
+  git -C "$plant" init -q && git -C "$plant" add planted
+  run "$REPO_ROOT/.local/bin/skill-drift" --words "$plant"
+  [ "$status" -eq 1 ] || fail "skill-drift --words missed the planted retired names (status $status, its scan is broken): $output"
+  assert_output --regexp 'planted .* retired: '
+  run "$REPO_ROOT/.local/bin/skill-drift" --words "$REPO_ROOT"
+  [ "$status" -eq 0 ] || fail "a retired name is back: use what replaced it, or mark a history line \`skill-drift: ignore\`:"$'\n'"$output"
+}
+
 # docs/architecture.md "Rust or bash" gives every agent-system bash file a verdict and an owner
 # (ar-8548, widened by ar-10973): each .local/src/<tool>/lib/*.sh, and each bash file (a .sh name
 # or a sh or bash shebang) in .local/src, .local/src/<dir>, .local/bin, .local/lib, .claude/hooks

@@ -356,7 +356,7 @@ pub fn text(cfg: &Cfg) -> Option<String> {
 type Vars = HashMap<String, Yaml>;
 
 /// Python's `str()` of a YAML scalar, the form the roster's fields took when a Python script read it.
-fn py_str(y: &Yaml) -> String {
+pub(crate) fn py_str(y: &Yaml) -> String {
     match y {
         Yaml::String(s) | Yaml::Real(s) => s.clone(),
         Yaml::Integer(i) => i.to_string(),
