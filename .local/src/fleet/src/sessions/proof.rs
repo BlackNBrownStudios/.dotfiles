@@ -4,7 +4,7 @@
 
 use super::git::{self, Base};
 use super::prs_store::{each, field, values};
-use crate::ancestry::{adds_only_merges, merges_clean};
+use crate::ancestry::adds_only_merges;
 use crate::ere::re_quote;
 use crate::ere::Ere;
 use crate::json::{self, Value};
@@ -282,7 +282,7 @@ pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
     let vd = json::tsv_cell(rec.or("verdict", &dash)).ok()?;
     let vh = json::tsv_cell(rec.or("verdict_head", &dash)).ok()?;
     let st = json::tsv_cell(rec.at("state")).ok()?;
-    if vd == "fail" && head_covers(h, &vh) && head_merges_clean(h, &vh) {
+    if vd == "fail" && head_covers(h, &vh) {
         return Some(format!("failed {v}"));
     }
     let live = crate::queue::store::ACTIVE.contains(&st.as_str());
@@ -295,7 +295,7 @@ fn clone_of<'a>(h: &Head<'a>) -> Option<&'a str> {
     Some(h.clone).filter(|c| !c.is_empty() && *c != "-")
 }
 
-/// `adds_only_merges` of the head in its clone, over that clone's base. A clone that lacks either
+/// `adds_only_merges` (clean merges only) of the head in its clone, over that clone's base. A clone that lacks either
 /// commit, or no clone, covers only the head itself.
 fn head_covers(h: &Head, sha: &str) -> bool {
     if sha.is_empty() || sha == "-" {
@@ -305,15 +305,6 @@ fn head_covers(h: &Head, sha: &str) -> bool {
         return true;
     }
     clone_of(h).is_some_and(|c| adds_only_merges(c, h.oid, sha, || git::default_base(c, h.base)))
-}
-
-/// `merges_clean` of the head in its clone, over that clone's base. A clone that lacks either
-/// commit, or no clone, is clean only at `sha` itself.
-fn head_merges_clean(h: &Head, sha: &str) -> bool {
-    if h.oid.starts_with(sha) {
-        return true;
-    }
-    clone_of(h).is_some_and(|c| merges_clean(c, h.oid, sha, &git::default_base(c, h.base)))
 }
 
 /// The numbers of the PRs of `repo` (`owner/repo`, case-blind) a session owns, ascending and once
