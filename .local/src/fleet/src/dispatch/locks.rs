@@ -157,7 +157,7 @@ fn gate_form(p: &str) -> bool {
     matches!(parts[..], ["pr", _, _, n] if crate::ere::digits(n))
 }
 
-/// The repo paths the item's task, title and plan phase name, sorted: all the files a queued item
+/// The repo paths the item's task and title name (a phase's brief carries its line), sorted: all the files a queued item
 /// can be known by before it has changed any. One that names none locks nothing and starts, and git
 /// resolves what two edits of one file make at rebase. A path leading with `/` or `~` is outside
 /// the repo. A validate item reads a PR and writes none, so it names none: else it waits behind the
@@ -167,7 +167,7 @@ fn named_paths(it: &Value) -> BTreeSet<String> {
     if tagged(it, "validate") {
         return out;
     }
-    for key in ["task", "title", "phase_keys"] {
+    for key in ["task", "title"] {
         let v = it.at(key);
         if !v.truthy() {
             continue;

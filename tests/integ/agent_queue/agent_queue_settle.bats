@@ -424,7 +424,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   legacy fb "after: fa" --project game --from shepherd "b"
   legacy fc "after: fb" --project game --from shepherd "c"
   "$AQ" set fa row=game:gm-1; "$AQ" set fb row=game:gm-2; "$AQ" set fc row=game:gm-3
-  sed -i '0,/^after: /s//phase_keys: ["two"]\ndead_ask: old1\nafter: /' "$(item queued fb)"
+  sed -i '0,/^after: /s//plan: \/x\/p.md\ndead_ask: old1\nafter: /' "$(item queued fb)"
   sed -i '0,/^after: /s//dead_ask: old2\nafter: /' "$(item queued fc)"
   "$AQ" add --project game --running --slug ft "takes over the PR"
   "$AQ" set ft pr=o/game#7

@@ -7,7 +7,6 @@ use super::plan;
 use super::planfile;
 use super::planhold::word_in;
 use super::planscan::{self, realpath_m};
-use super::planstamp::row_at;
 use crate::call::{emit, Call};
 use crate::json::Value;
 use crate::plans;
@@ -19,6 +18,7 @@ use std::path::Path;
 struct Row {
     words: HashSet<String>,
     board: Value,
+    brief: String,
 }
 
 impl Row {
@@ -31,16 +31,19 @@ impl Row {
             ("details", Value::Arr(vec![Value::Str(brief.into())])),
         ]);
         Row {
-            words: plan::words(words),
+            words: words_of(words),
             board: Value::obj(vec![("rows", Value::Arr(vec![row]))]),
+            brief: brief.to_string(),
         }
     }
 
-    /// The phases of `file` its brief names, as `list` is numbered now: empty when the plan
-    /// reworded them, none for a brief of another plan.
+    /// The phases of `file` its brief names, as `list` is numbered now: the lines its titles name, empty when
+    /// the plan reworded them, none for a brief of another plan. Both rows had the id, so the lines that carry
+    /// it cannot say whose they are: the brief's titles do, else its numbers.
     fn phases(&self, file: &str, list: &[plan::Phase]) -> Option<String> {
-        let rows = planscan::phase_rows(&self.board, file, "");
-        rows.first().map(|r| row_at(list, r))
+        let r = planscan::phase_rows(&self.board, file, "").into_iter().next()?;
+        let titled = planscan::brief_at(&self.brief).and_then(|(_, rest)| plan::titled_lines(list, rest));
+        Some(titled.unwrap_or(r.filed))
     }
 
     fn shared(&self, words: &HashSet<String>) -> usize {
@@ -63,6 +66,20 @@ struct Line {
 struct Placed {
     follow: Vec<BTreeSet<(String, String)>>,
     unsure: Vec<bool>,
+}
+
+/// Words too common to tell one row from another.
+const FILLER: [&str; 12] = [
+    "the", "and", "for", "with", "from", "into", "its", "that", "each", "per", "are", "not",
+];
+
+/// The words of `s` that tell one row from another: three characters or more, lower case, no [`FILLER`].
+fn words_of(s: &str) -> HashSet<String> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() > 2)
+        .map(str::to_lowercase)
+        .filter(|w| !FILLER.contains(&w.as_str()))
+        .collect()
 }
 
 /// The words a line shares with a row before they place it.
@@ -103,7 +120,7 @@ fn place(old: &str, new: &str, ours: &Row, theirs: &Row, files: &[String]) -> Pl
         unsure: vec![false; files.len()],
     };
     for l in lines {
-        let words = plan::words(&l.at.1);
+        let words = words_of(&l.at.1);
         let (a, b) = (ours.shared(&words), theirs.shared(&words));
         let follows = match (l.ours, l.theirs) {
             // the other host's; when both hosts filed this phase, a row still stands for it

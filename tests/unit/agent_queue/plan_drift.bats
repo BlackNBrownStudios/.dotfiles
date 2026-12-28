@@ -119,28 +119,28 @@ done_item() {
   assert_output "$CANON"$'\tP3\tar-3\t-'
 }
 
-@test "a phase inserted mid-list moves add --plan items by their phase_keys:, so ticked boxes read landed and an open keyed line drifts under its new number (ar-10542)" {
+@test "a phase inserted mid-list moves add --plan items by the row id their lines carry, so ticked boxes read landed and an open line drifts under its new number (ar-10542, ar-11368)" {
   # add --plan filed ar-5 and ar-6 (slugs off the mp-p<N> chain, as above) when the plan read P1..P3 unlabelled; then a step was inserted after the first line, so the
   # writer sits at 3 and docs at 4 while the done items still name phases: 2 and 3.
-  printf '%s\n' '# mp' '' '## Phases' '' '- [x] the reader' '- [ ] a new step' '- [x] the writer (BNB/x#2)' '- [ ] docs' > "$PLAN"
+  printf '%s\n' '# mp' '' '## Phases' '' '- [x] the reader' '- [ ] a new step' '- [x] the writer <!-- row:ar-5 --> (BNB/x#2)' '- [ ] docs <!-- row:ar-6 -->' > "$PLAN"
   rm "$AGENT_QUEUE_DIR"/done/2026-12-08/*
-  done_item ar-5 ok "plan: $PLAN"$'\n'"phases: 2"$'\n''phase_keys: ["the writer"]'$'\n'"pr: BNB/x#2" 'Phase 2 of the plan: the writer'
+  done_item ar-5 ok "plan: $PLAN"$'\n'"phases: 2"$'\n''row: game:ar-5'$'\n'"pr: BNB/x#2" 'Phase 2 of the plan: the writer'
   run agent-queue plan-drift
   assert_success
   assert_output ''
-  # A landed phase whose keyed line is still open is reported where that line sits now, P4, not P3.
-  done_item ar-6 ok "plan: $PLAN"$'\n'"phases: 3"$'\n''phase_keys: ["docs"]'$'\n'"pr: BNB/x#3" 'Phase 3 of the plan: docs'
+  # A landed phase whose line is still open is reported where that line sits now, P4, not P3.
+  done_item ar-6 ok "plan: $PLAN"$'\n'"phases: 3"$'\n''row: game:ar-6'$'\n'"pr: BNB/x#3" 'Phase 3 of the plan: docs'
   run agent-queue plan-drift
   assert_failure 1
   assert_output "$CANON"$'\tP4\tar-6\tBNB/x#3'
-  # add --plan reads the same keys: the new step at 2 is not landed, docs at 4 is.
+  # add --plan reads the same ids: the new step at 2 is not landed, docs at 4 is.
   run agent-queue add --plan "$PLAN" --project game --dry-run
   assert_output --partial "phase 4 of mp.md already landed on item ar-6"
   assert_output --partial "would queue mp-p2"
-  # A key that finds no line (docs reworded) is no drift, but keeps the number it was filed with, so
-  # add --plan does not queue that landed phase again; an item with no phase_keys: keeps its number.
-  printf '%s\n' '# mp' '' '## Phases' '' '- [x] the reader' '- [ ] a new step' '- [x] the writer' '- [ ] docs, renamed' > "$PLAN"
-  done_item ar-6 ok "plan: $PLAN"$'\n'"phases: 4"$'\n''phase_keys: ["docs"]'$'\n'"pr: BNB/x#3" 'Phase 4 of the plan: docs'
+  # A row id no line carries (docs lost its mark) is no drift, but keeps the number it was filed with, so
+  # add --plan does not queue that landed phase again; an item with no row: keeps its number.
+  printf '%s\n' '# mp' '' '## Phases' '' '- [x] the reader' '- [ ] a new step' '- [x] the writer <!-- row:ar-5 -->' '- [ ] docs, renamed' > "$PLAN"
+  done_item ar-6 ok "plan: $PLAN"$'\n'"phases: 4"$'\n''row: game:ar-6'$'\n'"pr: BNB/x#3" 'Phase 4 of the plan: docs'
   run agent-queue plan-drift
   assert_success
   run agent-queue add --plan "$PLAN" --project game --dry-run
@@ -172,15 +172,15 @@ done_item() {
   run agent-queue plan-drift --after "$SANDBOX/after.md"
   assert_failure
   assert_output --partial 'usage: agent-queue plan-drift'
-  # A revision that inserts a step mid-list moves a keyed landed phase down with its box still ticked:
-  # placed against the new text by phase_keys:, it is no new drift; reopened, it is.
+  # A revision that inserts a step mid-list moves a landed phase down with its box still ticked:
+  # placed against the new text by the row id its line carries, it is no new drift; reopened, it is.
   rm "$AGENT_QUEUE_DIR"/done/2026-12-08/*
-  printf '%s\n' '# mp' '' '## Phases' '' '- [x] the reader' '- [x] the writer (BNB/x#2)' > "$PLAN"
-  done_item ar-5 ok "plan: $PLAN"$'\n'"phases: 2"$'\n''phase_keys: ["the writer"]'$'\n'"pr: BNB/x#2" 'Phase 2 of the plan: the writer'
-  printf '%s\n' '# mp' '' '## Phases' '' '- [x] the reader' '- [ ] a new step' '- [x] the writer (BNB/x#2)' > "$SANDBOX/after.md"
+  printf '%s\n' '# mp' '' '## Phases' '' '- [x] the reader' '- [x] the writer <!-- row:ar-5 --> (BNB/x#2)' > "$PLAN"
+  done_item ar-5 ok "plan: $PLAN"$'\n'"phases: 2"$'\n''row: game:ar-5'$'\n'"pr: BNB/x#2" 'Phase 2 of the plan: the writer'
+  printf '%s\n' '# mp' '' '## Phases' '' '- [x] the reader' '- [ ] a new step' '- [x] the writer <!-- row:ar-5 --> (BNB/x#2)' > "$SANDBOX/after.md"
   run agent-queue plan-drift --plan "$PLAN" --after "$SANDBOX/after.md"
   assert_success
-  printf '%s\n' '# mp' '' '## Phases' '' '- [x] the reader' '- [ ] a new step' '- [ ] the writer' > "$SANDBOX/after.md"
+  printf '%s\n' '# mp' '' '## Phases' '' '- [x] the reader' '- [ ] a new step' '- [ ] the writer <!-- row:ar-5 -->' > "$SANDBOX/after.md"
   run agent-queue plan-drift --plan "$PLAN" --after "$SANDBOX/after.md"
   assert_failure 1
   assert_output "$CANON"$'\tP3\tar-5\tBNB/x#2'

@@ -18,16 +18,16 @@ setup() {
   PLAN="$SANDBOX/ucp.md"
 }
 
-# plan <P5 line> -- the plan: P4 landed, then the given P5 line.
-plan() { printf '%s\n' '# ucp' '' '## Phases' '' '- [x] P4: readmit (#10)' "$1" > "$PLAN"; }
+# plan <P5 line> -- the plan: P4 landed, then the given P5 line, carrying row ar-5 as add --plan marks it.
+plan() { printf '%s\n' '# ucp' '' '## Phases' '' '- [x] P4: readmit (#10)' "$1 <!-- row:ar-5 -->" > "$PLAN"; }
 
-# item <slug> <extra header lines> <body> -- a running item; add --plan's own adds plan:, phases: and phase_keys:.
+# item <slug> <extra header lines> <body> -- a running item; add --plan's own adds plan:, phases: and row:.
 item() {
   printf 'slug: %s\nproject: game\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\n%squeued: 2026-12-06T10:00:00Z\nstarted: 2026-12-06T10:05:00Z\n---\n%s\n' \
     "$1" "$2" "$3" > "$AGENT_QUEUE_DIR/running/20261206-100000-$1.md"
 }
 
-plan_item() { item "$1" "plan: $PLAN"$'\n'"phases: 5"$'\n''phase_keys: ["P5: extended readmit"]'$'\n'"$2" 'phase'; }
+plan_item() { item "$1" "plan: $PLAN"$'\n'"phases: 5"$'\n''row: game:ar-5'$'\n'"$2" 'phase'; }
 
 @test "done ok with no pr: on a phase whose box is open is refused and names the hold" {
   plan '- [ ] P5: extended readmit'
@@ -67,7 +67,7 @@ plan_item() { item "$1" "plan: $PLAN"$'\n'"phases: 5"$'\n''phase_keys: ["P5: ext
   assert_success
 }
 
-@test "NEGATIVE CONTROL: a report:, a plan that is gone, or a line reworded past its key is not judged" {
+@test "NEGATIVE CONTROL: a report:, a plan that is gone, or a row no line carries is not judged" {
   plan '- [ ] P5: extended readmit'
   plan_item rep-p5 'report: docs/briefs/readmit.md'$'\n'
   run agent-queue move rep-p5 done --status ok
@@ -76,9 +76,9 @@ plan_item() { item "$1" "plan: $PLAN"$'\n'"phases: 5"$'\n''phase_keys: ["P5: ext
   sed -i "s|^plan: .*|plan: $SANDBOX/gone.md|" "$AGENT_QUEUE_DIR"/running/*-gone-p5.md
   run agent-queue move gone-p5 done --status ok
   assert_success
-  # An unlabelled line reworded: phases: 1 is kept, but it now names another open line, which is not judged by number.
+  # Its row's mark lost: phases: 1 now names another open line, which is not judged by number.
   printf '%s\n' '# ucp' '' '## Phases' '' '- [ ] another phase entirely' > "$PLAN"
-  item word-p1 "plan: $PLAN"$'\n'"phases: 1"$'\n''phase_keys: ["the old words"]'$'\n' 'phase'
+  item word-p1 "plan: $PLAN"$'\n'"phases: 1"$'\n''row: game:ar-1'$'\n' 'phase'
   run agent-queue move word-p1 done --status ok
   assert_success
 }

@@ -7,6 +7,7 @@ use super::addops;
 use super::cli;
 use super::gate;
 use super::hold;
+use super::owners;
 use super::plan;
 use super::planfile;
 use super::planrun::{By, Run, R};
@@ -33,6 +34,39 @@ pub(super) fn word_in(list: &str, word: &str) -> bool {
 /// Why an add refuses a started row no item here works, and the ways out.
 pub(super) fn no_item_works(proj: &str, id: &str) -> String {
     format!("but no item in this queue works it: an item promoted on another host is here once store-sync pulls it, so run the same add again then; if no host works it, notes ptask {proj} unstart {id} and run it again (nothing was added)")
+}
+
+/// Why an add refuses a live row or item whose row id no line of the plan carries: the line was deleted or
+/// its mark lost, and only a person can say which line, if any, is its phase now.
+fn unplaced(what: &str, planf: &str, id: &str, drop: &str) -> String {
+    format!("{what} of {planf}, and no line of it carries <!-- row:{id} --> now: put the mark back on the line that is its phase, or {drop} if the plan no longer has that work (nothing was added)")
+}
+
+impl Run<'_> {
+    /// Each live item of the plan works a row that a line of the plan carries; the caller's own item, which
+    /// may be re-cutting the plan, is not checked.
+    pub(super) fn unplaced_items(&self) -> R<()> {
+        let me = add::env("AGENT_QUEUE_ITEM").unwrap_or_default();
+        for it in owners::active_items(&self.s.dir) {
+            if it.replay() || it.slug == me || !it.names_plan(&self.planf) {
+                continue;
+            }
+            if !it.plan.is_empty() && !planscan::same_plan(&it.plan, &self.planf) {
+                continue;
+            }
+            let row = hold::item_row(&it.file);
+            let id = row.rsplit(':').next().unwrap_or_default();
+            if !id.is_empty() && plan::at_row(&self.list, id).is_none() {
+                return Err(addops::die(unplaced(
+                    &format!("{} works row {id} for phase(s) {}", it.slug, it.phases),
+                    &self.planf,
+                    id,
+                    &format!("agent-queue drop {} --as moot --why \"<why>\"", it.slug),
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// `s` as a literal in an ERE.
@@ -259,13 +293,18 @@ impl Run<'_> {
         } else if !loose.is_empty() {
             format!("and phase(s){loose} it would drop are on no other row or item")
         } else {
-            "and no one detail line of the row names those phases and the plan's file, so it cannot be narrowed here".to_string()
+            NO_BRIEF_LINE.to_string()
         };
-        Err(addops::die(format!(
+        Err(self.split_refusal(slug, id, &was, phases, &why))
+    }
+
+    /// The refusal for row `id`, filed for phases `was`, that the plan now gives `slug` as `phases`.
+    fn split_refusal(&self, slug: &str, id: &str, was: &str, phases: &str, why: &str) -> i32 {
+        addops::die(format!(
             "row {id} holds phases {was} of {}, which gives {slug} phases {phases} now, {why} (nothing was added; keep each filed phase's P<N> label, or, if the plan split the row, narrow it: notes {}edit {id} --allow-unbriefed --brief '<the brief for phases {phases}>')",
             self.planf,
             self.edit_prefix(id)
-        )))
+        ))
     }
 
     /// The `[--profile P ]ptask <project> [--owner agent ]` words of the command that edits row `id`.
@@ -304,7 +343,7 @@ impl Run<'_> {
     /// fresh. Refuses before anything is written.
     pub(super) fn scan(&mut self) -> R<()> {
         let planf = self.planf.clone();
-        self.lost_items()?;
+        self.unplaced_items()?;
         self.taken = self.live_owner(
             "plan",
             &planf,
@@ -318,7 +357,6 @@ impl Run<'_> {
             }
             self.landed_rows(&pepic);
         }
-        self.place_moved()?;
         for p in self.picked.clone() {
             if !self.rows.iter().any(|r| word_in(&r.phases, &p)) {
                 return Err(addops::die(format!(
@@ -331,13 +369,13 @@ impl Run<'_> {
             self.settle_row(r)?;
         }
         self.after_gate()?;
-        if self.fresh.is_empty() && self.lost.is_empty() && self.narrow.is_empty() {
+        if self.fresh.is_empty() && self.narrow.is_empty() {
             self.raise_rows(); // a mark added to a filed plan is the whole point of this re-add
             self.stamp();
             return Err(addops::die(self.nothing_fresh()));
         }
         for s in &self.fresh {
-            if !self.drops_item(s) && matches!(gate::find_item(&self.s.dir, s), Ok(Some(_))) {
+            if matches!(gate::find_item(&self.s.dir, s), Ok(Some(_))) {
                 return Err(addops::die(format!(
                     "already in the queue: {s} (nothing was added)"
                 )));
@@ -346,19 +384,19 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// The phases a done board row landed. One an open or started row holds, or a queued one whose words moved
-    /// onto it, is left to that row or item, since it was filed again on purpose (--repeat).
+    /// The phases a done board row landed. One an open or started row holds is left to that row, since it was
+    /// filed again on purpose (--repeat).
     fn landed_rows(&mut self, pepic: &str) {
         let Some(b) = &self.board else { return };
         for (n, id) in planscan::rows_landed(b, &self.planf, pepic, &self.list) {
-            if !self.rowph.values().any(|ph| word_in(ph, &n)) && !self.moved_onto(&n) {
+            if !self.rowph.values().any(|ph| word_in(ph, &n)) {
                 self.landed.entry(n).or_insert(By::Row(id));
             }
         }
     }
 
     /// The board rows that stand for this plan's phases, sorted into open (`rowof`) and started
-    /// (`rowup`); one whose phase the plan lost is in neither (`lost_row`).
+    /// (`rowup`), each at the lines that carry its id. One whose id no line carries refuses the add.
     fn scan_board(&mut self, pepic: &str) -> R<()> {
         let planf = self.planf.clone();
         self.board = story::board_of_plans(self.n);
@@ -369,8 +407,19 @@ impl Run<'_> {
             .map(|b| planscan::phase_rows(b, &planf, pepic))
             .unwrap_or_default();
         for r in found {
-            if r.id.is_empty() || self.lost_row(&r)? {
+            if r.id.is_empty() {
                 continue;
+            }
+            if !r.placed && !r.filed.is_empty() {
+                return Err(addops::die(unplaced(
+                    &format!("row {} stands for phase(s) {}", r.id, r.filed),
+                    &planf,
+                    &r.id,
+                    "drop the row",
+                )));
+            }
+            if r.filed != r.phases && !r.filed.is_empty() {
+                self.rowfiled.insert(r.id.clone(), r.filed.clone());
             }
             if r.phases.is_empty() {
                 if r.gated && r.state == "open" {
@@ -407,9 +456,16 @@ impl Run<'_> {
         if !by.is_empty() {
             self.holder.insert(s.clone(), by);
         } else if let Some(id) = self.rowof.get(s).cloned() {
-            // One place_moved put on this line has its brief already.
-            if self.rowph.get(&id) != Some(ph) && !self.nbrief.contains_key(s) {
+            if self.rowph.get(&id) != Some(ph) {
                 self.row_split(s, &id, ph, &r.task())?;
+            } else if self.rowfiled.contains_key(&id) {
+                // Its lines moved since it was filed: its brief names them as they are numbered now.
+                let Some(nb) = self.narrowed_brief(&id, &r.task()) else {
+                    let was = self.rowfiled[&id].clone();
+                    return Err(self.split_refusal(s, &id, &was, ph, NO_BRIEF_LINE));
+                };
+                self.nbrief.insert(s.clone(), nb);
+                self.narrow.push((s.clone(), ph.clone()));
             }
         } else if word_in(&self.taken.join(" "), s) {
             if !self.claimless_holder(s, ph) {
@@ -539,20 +595,25 @@ impl Run<'_> {
         }
     }
 
-    /// add_plan_narrow: each row row_split found split by the plan, or place_moved found on another line of
-    /// it, gets the brief they built and its P label.
+    /// add_plan_narrow: each row row_split found split by the plan, or whose lines moved since it was filed,
+    /// gets the brief they built and its P label.
     pub(super) fn narrow_rows(&mut self) -> R<()> {
         let planf = self.planf.clone();
         for (s, ph) in self.narrow.clone() {
             let Some(id) = self.rowof.get(&s).cloned() else {
                 continue;
             };
-            let was = self.rowph.get(&id).cloned().unwrap_or_default();
+            let was = self
+                .rowfiled
+                .get(&id)
+                .or_else(|| self.rowph.get(&id))
+                .cloned()
+                .unwrap_or_default();
             let (was_and, ph_and) = (was.replace(' ', " and "), ph.replace(' ', " and "));
             let (verb, past, why) = if ph.split_whitespace().all(|p| word_in(&was, p)) {
                 ("narrow", "narrowed", "as the plan split them")
             } else {
-                ("move", "moved", "where its words sit now")
+                ("move", "moved", "where the lines that carry its id sit now")
             };
             if self.a.dry {
                 println!(
@@ -627,6 +688,10 @@ fn narrowed(d: &Value, p: &str, brief: &str) -> Option<String> {
     }
     hit.then(|| out.join("\n"))
 }
+
+/// Why a row whose phases moved cannot be rebriefed: its brief is not on one detail line.
+const NO_BRIEF_LINE: &str =
+    "and no one detail line of the row names those phases and the plan's file, so it cannot be narrowed here";
 
 #[cfg(test)]
 mod tests {

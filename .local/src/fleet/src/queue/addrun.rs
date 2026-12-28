@@ -57,7 +57,7 @@ pub(crate) const EX_FINISHED: i32 = 4; // mechanism: the exit contract agent-que
 
 /// The call's flags: the add's values after the verb's parse, the caller's identity and the queue's
 /// settings; with the hold world and the lock's common flags besides.
-pub(super) const FLAGS: [&str; 42] = [
+pub(super) const FLAGS: [&str; 41] = [
     "--map",
     "--project",
     "--mode",
@@ -91,7 +91,6 @@ pub(super) const FLAGS: [&str; 42] = [
     "--me",
     "--plan",
     "--phases",
-    "--phase-keys",
     "--item-takes",
     "--item-held",
     "--why",
@@ -296,7 +295,10 @@ impl Add<'_> {
     /// the phase closes, as that add names only the row it comes from (ar-11151).
     fn phase_takes(&self) -> String {
         match self.f("--item-takes") {
-            "" if self.from.starts_with("board:") => planscan::closes_now(&self.text),
+            "" => match self.from.strip_prefix("board:") {
+                Some(row) => planscan::closes_now(&self.text, row),
+                None => String::new(),
+            },
             t => t.to_string(),
         }
     }
@@ -713,7 +715,6 @@ impl Add<'_> {
             pr: f("--pr"),
             plan: f("--plan"),
             phases: f("--phases"),
-            phase_keys: f("--phase-keys"),
             from: &self.from,
             agent: f("--agent"),
             now,

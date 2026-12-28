@@ -191,15 +191,16 @@ load 'common'
   [ "$(field "$(item queued ph)" phases)" = "3 4" ]
 }
 
-@test "an add --plan item keeps phases: on its own lines when the plan gains phases above them; a line gone is kept and said (ar-3190)" {
+@test "an add --plan item keeps phases: on the line that carries its row when the plan gains phases above it; a mark lost is kept and said (ar-3190, ar-11368)" {
   story_notes
   printf '%s\n' '# gp' '## Phases' '- [ ] one' '- [ ] two (independent)' > "$SANDBOX/gp.md"
   AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/gp.md" --project level --from shepherd --priority low >/dev/null
   f="$(item queued gp-p2)"
   [ "$(field "$f" phases)" = 2 ]
-  [ "$(field "$f" phase_keys)" = '["two"]' ]
+  one="$(grep -F -- '- [ ] one' "$SANDBOX/gp.md")" two="$(grep -F -- '- [ ] two' "$SANDBOX/gp.md")"
+  [[ "$two" == *"<!-- row:"* ]] || fail "add --plan left no row id on its line: $two"
   # Two lines go in above it, and phase 1 is ticked with its PR: its line is phase 4 now.
-  printf '%s\n' '# gp' '## Phases' '- [x] one (#12)' '- [ ] found a' '- [ ] found b' '- [ ] two (independent)' > "$SANDBOX/gp.md"
+  printf '%s\n' '# gp' '## Phases' "${one/\[ \]/[x]} (#12)" '- [ ] found a' '- [ ] found b' "$two" > "$SANDBOX/gp.md"
   run "$AQ" show gp-p2
   assert_success
   assert_line 'phases: 4'
@@ -208,15 +209,18 @@ load 'common'
   sed -i 's/^phases: 4$/phases: 2/' "$f"
   "$AQ" move gp-p2 running >/dev/null 2>&1
   [ "$(field "$(item running gp-p2)" phases)" = 4 ]
-  # NEGATIVE CONTROL: its line reworded, the item keeps its number and says why.
-  sed -i 's/^- \[ \] two (independent)$/- [ ] two, reworded/' "$SANDBOX/gp.md"
+  # Reworded, it is still the line that carries its row.
+  sed -i 's/^- \[ \] two (independent)/- [ ] two, reworded (independent)/' "$SANDBOX/gp.md"
+  run "$AQ" show gp-p2
+  assert_line 'phases: 4'
+  # NEGATIVE CONTROL: its mark lost, the item keeps its number and says why.
+  sed -i 's/ <!-- row:[^ ]* -->//' "$SANDBOX/gp.md"
   run "$AQ" show gp-p2
   assert_success
   assert_line 'phases: 4'
-  assert_output --partial "a phase line it was filed for is gone from $SANDBOX/gp.md"
-  # A number set by hand wins: the keys go, so no later read moves it back.
+  assert_output --partial "no line of $SANDBOX/gp.md carries its row"
+  # A number set by hand holds while no line carries the row.
   "$AQ" set gp-p2 phases=5 >/dev/null
-  [ -z "$(field "$(item running gp-p2)" phase_keys)" ]
   run "$AQ" show gp-p2
   assert_line 'phases: 5'
 }

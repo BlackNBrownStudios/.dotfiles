@@ -15,11 +15,10 @@ use super::plan::{self, Group};
 use super::planepic;
 use super::planfile;
 use super::planhold::{base, word_in};
-use super::planlost::Lost;
 use super::plantakes::{self, Rank, Waits};
 use super::story::Notes;
 use super::{addcheck, additem, addops, addsteps, gate, hold, planscan, store, takes, writers};
-use crate::json::{self, Value};
+use crate::json::Value;
 use crate::plans;
 use crate::store::caller::Caller;
 use project_map::Registry;
@@ -98,14 +97,13 @@ pub(super) struct Run<'a> {
     pub board: Option<Value>,
     /// Board row ids by the item slug their phases stand for (open rows).
     pub rowof: HashMap<String, String>,
-    /// The phases each row (by id) holds.
+    /// The phases each row (by id) holds: the lines that carry its id.
     pub rowph: HashMap<String, String>,
+    /// The phases each row's brief or label names (by id), where that differs from its lines: the row was
+    /// filed before the plan renumbered or moved them, and `narrow_rows` re-briefs it.
+    pub rowfiled: HashMap<String, String>,
     /// Started rows, `<project>:<id>`, by item slug.
     pub rowup: HashMap<String, String>,
-    /// The queued items and open rows of phases the plan no longer has, which this add drops.
-    pub lost: Vec<Lost>,
-    /// The items of such phases that an add with --phase leaves alone.
-    pub left: Vec<String>,
     /// What landed each phase, by its number.
     pub landed: HashMap<String, By>,
     pub holder: HashMap<String, String>,
@@ -183,8 +181,7 @@ impl<'a> Run<'a> {
             rowof: HashMap::new(),
             rowph: HashMap::new(),
             rowup: HashMap::new(),
-            lost: Vec::new(),
-            left: Vec::new(),
+            rowfiled: HashMap::new(),
             landed: HashMap::new(),
             holder: HashMap::new(),
             unpicked: HashMap::new(),
@@ -206,7 +203,7 @@ impl<'a> Run<'a> {
     }
 
     /// live_owner: the slugs of the active items that own `value` (the session's own item not counted
-    /// when `me` is its slug). An item whose phase the plan lost (planlost.rs) holds no phase of the plan.
+    /// when `me` is its slug).
     pub(super) fn live_owner(&self, kind: &str, value: &str, me: &str) -> R<Vec<String>> {
         let items = owners::active_items(&self.s.dir);
         let q = Ask {
@@ -217,12 +214,7 @@ impl<'a> Run<'a> {
             ..Ask::default()
         };
         owners::owners(&items, &q)
-            .map(|v| {
-                v.iter()
-                    .map(|i| i.slug.clone())
-                    .filter(|s| kind != "plan" || !self.holds_none(s))
-                    .collect()
-            })
+            .map(|v| v.iter().map(|i| i.slug.clone()).collect())
             .map_err(addops::die)
     }
 
@@ -334,8 +326,8 @@ impl<'a> Run<'a> {
     }
 
     /// Whether the newest done item of `slug` was filed from this plan for lines none of `phases` is:
-    /// its `phase_keys:` find their lines (plan::resolve) at other numbers. An item with no keys, from
-    /// another plan, or whose keys find no line or two, is no clash, so finished_ok still reads it.
+    /// the lines that carry its row sit at other numbers. An item with no row, from another plan, or whose
+    /// row no line carries, is no clash, so finished_ok still reads it.
     fn done_holds_other(&self, slug: &str, phases: &str) -> bool {
         let Some(f) = store::latest_done(&self.s.dir, slug) else {
             return false;
@@ -344,18 +336,12 @@ impl<'a> Run<'a> {
         if plan.is_empty() || planscan::realpath_m(&planscan::expand_home(&plan)) != self.planf {
             return false;
         }
-        let Some(keys) = json::parse(&store::field(&f, "phase_keys")) else {
-            return false;
-        };
-        match plan::resolve(&self.list, &keys)
-            .as_deref()
-            .and_then(|r| r.split_once('\t'))
-        {
-            // Disjoint, not unequal: a row that joins the item's own line with another (`(with N)`)
-            // is still that item's work, which finished_ok reads.
-            Some((now, _)) => {
-                !now.is_empty() && now.split_whitespace().all(|n| !word_in(phases, n))
-            }
+        let row = hold::item_row(&f.to_string_lossy());
+        let id = row.rsplit(':').next().unwrap_or_default();
+        // Disjoint, not unequal: a row that joins the item's own line with another (`(with N)`)
+        // is still that item's work, which finished_ok reads.
+        match plan::at_row(&self.list, id).filter(|_| !id.is_empty()) {
+            Some(now) => now.split_whitespace().all(|n| !word_in(phases, n)),
             None => false,
         }
     }
@@ -592,7 +578,6 @@ impl<'a> Run<'a> {
         let vars = [
             ("AQ_ITEM_PLAN", &ph.plan),
             ("AQ_ITEM_PHASES", &ph.phases),
-            ("AQ_ITEM_PHASE_KEYS", &ph.keys),
             ("AQ_ROWS_FILED", &ph.rows),
             ("AQ_ITEM_TAKES", &ph.takes),
         ];
@@ -843,13 +828,9 @@ impl<'a> Run<'a> {
     /// Add the phase's item in-process, its plan vouched in the env, and read how it came out.
     fn file_phase(&mut self, r: &Row, args: &[String], tk: String, t: &mut Tally) -> R<()> {
         let (s, ph, planf) = (r.slug.as_str(), r.phases.as_str(), self.planf.clone());
-        let keys = plan::keys_of(&self.list, ph)
-            .map(|k| Value::Arr(k.into_iter().map(Value::Str).collect()).to_json())
-            .unwrap_or_default();
         let phase = Phase {
             plan: planf.clone(),
             phases: ph.to_string(),
-            keys,
             rows: self.rows_filed(),
             takes: tk,
             held: plantakes::held(&self.ranked, s).to_string(),
@@ -938,7 +919,6 @@ impl<'a> Run<'a> {
     pub(super) fn run(&mut self) -> R<()> {
         self.load()?;
         self.scan()?;
-        self.drop_lost()?;
         self.narrow_rows()?;
         self.landed()?;
         // An add that stops part way has filed the phases before it: their lines name their rows too.

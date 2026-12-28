@@ -330,7 +330,7 @@ impl Settle<'_> {
                 ok = false;
                 continue;
             }
-            if !store::field(p, "phase_keys").is_empty()
+            if !store::field(p, "plan").is_empty()
                 && set_header(p, &[("after_by_hand", "yes")]).is_err()
             {
                 ok = false;
