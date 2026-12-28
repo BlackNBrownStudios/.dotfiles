@@ -12,9 +12,12 @@ _lease_of() { local l; l=$(load_agent "$1" 2>/dev/null | kv_get LEASE); echo "${
 # (the workstation, 2026-12-07, ar-7982). The holder's own status is the lane's; `agentctl list` reads it.
 # A skip this machine cannot explain (it holds the lane's lease, the runners holds and its stage are free, the runner is on) adds
 # to skip_streak, which liveness pages on (_skip_standing); any other skip ends the streak.
+# The first skip since the last start stamps skip_since, whatever skipped it but the lease (that fire ran on the
+# holder) or the runner's own switch; a start removes it. Liveness reads its age (_skip_aged, ar-11646).
 _skip_kvs() {
-    local lease lrc n held sf="$STATE_DIR/$1/skip_streak"
+    local lease lrc n held sf="$STATE_DIR/$1/skip_streak" ss="$STATE_DIR/$1/skip_since"
     rm -f "$STATE_DIR/$1/lease_skip"
+    [ -e "$ss" ] || { mkdir -p "${ss%/*}" && date +%s > "$ss"; } 2>/dev/null || :
     if runners_held >/dev/null 2>&1; then rm -f "$sf"; printf '%s\n' state=idle "detail=held: $RUNNERS_HELD"; return 0; fi
     if held=$(_stage_held "$1"); then rm -f "$sf"; printf '%s\n' state=idle "detail=$held"; return 0; fi
     lease=$(fleet-lease held --lease "$(_lease_of "$1")" 2>&1) && lrc=0 || lrc=$?
@@ -26,6 +29,7 @@ _skip_kvs() {
     esac
     if [ "$lrc" != 0 ] || [ "$(agent-core settings runner-enabled "$1" "$CONFIG_DIR/$1.conf")" != yes ]; then
         rm -f "$sf"
+        [ "$lrc" = 2 ] || rm -f "$ss"
         [ "$lrc" = 1 ] || [ "$lrc" = 2 ] || printf '%s\n' state=idle 'detail=a start condition skipped it'
         return 0
     fi
@@ -59,6 +63,17 @@ _skip_standing() {
         && [ "$(unit_result "$1")" = exec-condition ] || return 1
     printf '%s: %s starts in a row skipped on the lease holder with the runners holds free (its start checks: %s)\n' \
         "$1" "$s" "$STATE_DIR/$1.stderr.log"
+}
+
+# _skip_aged NAME NOW: exit 0, printing for how long, once every start of NAME since its skip_since stamp was
+# a skip for LIVENESS_SKIP_AGE_S or more and its last start was still one. A runners or stage hold left on, or
+# a start check that keeps failing, ran nothing for days and paged nothing: project-index swept no sheet
+# from 2026-12-23 to 12-28 under the human's runners hold (ar-11646).
+_skip_aged() {
+    local s
+    s=$(cat "$STATE_DIR/$1/skip_since" 2>/dev/null) && [[ "$s" =~ ^[0-9]+$ ]] && [ $(($2 - s)) -ge "$LIVENESS_SKIP_AGE_S" ] \
+        && [ "$(unit_result "$1")" = exec-condition ] || return 1
+    fmt_dur $(($2 - s))
 }
 
 # _outcome_standing NAME - NAME's FAILED or STALLED has held for LIVENESS_BAD_STREAK passes in a

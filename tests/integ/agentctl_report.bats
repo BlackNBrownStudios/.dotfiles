@@ -208,6 +208,29 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   assert_equal "$(field detail)" 'a start condition skipped it'
 }
 
+# ar-11646: project-index skipped every start for five days under a runners hold and nothing said so.
+@test "skip_since stamps the first skip since a start and keeps it across skips; a start, a lease skip or the runner's own switch removes it" {
+  local ss="$AGENTCTL_STATE_DIR/alpha/skip_since"
+  sandbox_hold_runners
+  SERVICE_RESULT=exec-condition "$AGENTCTL_BIN" report --name alpha --lifecycle stop
+  [[ "$(cat "$ss")" =~ ^[0-9]+$ ]]
+  printf '1000' > "$ss"
+  SERVICE_RESULT=exec-condition "$AGENTCTL_BIN" report --name alpha --lifecycle stop
+  assert_equal "$(cat "$ss")" 1000
+  "$AGENTCTL_BIN" report --name alpha --lifecycle start
+  [ ! -e "$ss" ]
+  # Another machine held the lease: that fire was the holder's run, not a skip of this lane.
+  sandbox_release_runners
+  SERVICE_RESULT=exec-condition "$AGENTCTL_BIN" report --name alpha --lifecycle stop
+  [ -e "$ss" ]
+  FLEET_LEASE_STUB_RC=1 SERVICE_RESULT=exec-condition "$AGENTCTL_BIN" report --name alpha --lifecycle stop
+  [ ! -e "$ss" ]
+  # A runner switched off is out of liveness's scope, and its stamp would outlive its switch.
+  printf 'NAME=alpha\nENABLED=no\n' > "$AGENTCTL_CONF_DIR/alpha.conf"
+  SERVICE_RESULT=exec-condition "$AGENTCTL_BIN" report --name alpha --lifecycle stop
+  [ ! -e "$ss" ]
+}
+
 @test "--lifecycle stop preserves what the runner last said it was doing" {
   "$AGENTCTL_BIN" report --name alpha project=bnb-platform item='shipped PR #12'
   SERVICE_RESULT=success run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
