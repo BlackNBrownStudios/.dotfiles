@@ -92,7 +92,7 @@ mod tests {
 
     fn git(d: &str, args: &[&str]) -> String {
         let a = ["-c", "user.name=t", "-c", "user.email=t@t", "-C", d];
-        let o = Command::new("git").args(a).args(args).output().unwrap();
+        let o = crate::output(Command::new("git").args(a).args(args)).unwrap();
         assert!(
             o.status.success(),
             "git {args:?}: {}",
@@ -132,10 +132,9 @@ mod tests {
     #[test]
     fn a_merge_that_resolved_a_conflict_is_more_than_the_reviewed_head() {
         let (_s, d, sha) = repo("anc-conflict", "mine\n", "theirs\n");
-        let m = Command::new("git")
-            .args(["-C", &d, "merge", "-q", "--no-edit", "main"])
-            .output()
-            .unwrap();
+        let m =
+            crate::output(Command::new("git").args(["-C", &d, "merge", "-q", "--no-edit", "main"]))
+                .unwrap();
         assert!(!m.status.success(), "the two sides must conflict");
         std::fs::write(format!("{d}/f"), "resolved\n").unwrap();
         git(&d, &["add", "f"]);
