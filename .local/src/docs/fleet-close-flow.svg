@@ -195,9 +195,10 @@
   <text class="elabel" x="353" y="1646">no</text>
   <text class="step" x="36" y="1693">requeued</text>
   <rect class="decision" x="130" y="1654" width="430" height="78" rx="6"/>
-  <text class="label sm" x="345" y="1677">DONE, and its queue item moved on back to the queue; fleet-dispatch</text>
-  <text class="label sm" x="345" y="1693">starts no queued item while a session in its sessions: is live, so</text>
-  <text class="label sm" x="345" y="1709">waiting out the timer would hold the retry an hour</text>
+  <text class="label sm" x="345" y="1669">DONE, and its queue item moved on back to the queue; fleet-dispatch</text>
+  <text class="label sm" x="345" y="1685">starts no queued item while a session in its sessions: is live, here</text>
+  <text class="label sm" x="345" y="1701">or on the host it last ran on, so waiting out the timer would hold the</text>
+  <text class="label sm" x="345" y="1717">retry an hour</text>
   <path class="edge" d="M560,1693 H598"/>
   <text class="elabel" x="569" y="1687">yes</text>
   <rect class="now" x="600" y="1654" width="250" height="78" rx="20"/>
