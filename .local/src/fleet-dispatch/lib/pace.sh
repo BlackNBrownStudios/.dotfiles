@@ -44,12 +44,8 @@ fill_own_row() { HOST_ROOM[$FLEET_HOST]=${1:-$(holder_room)}; }
 # (preempt_pick, unpark_preempted, headroom) the pace target does not clamp it. A floor passes the pace target with its own
 # UNITS_FREE, never its row's memory, which each start here takes from (start_units, host_why).
 own_room() {
-  local free=$(( TARGET - $1 )) mem
   fill_own_row "${3:-}"; HOST_TAKEN[$FLEET_HOST]=0
-  mem=$(host_free "$FLEET_HOST")
-  [ "$free" -le "$mem" ] || free=$mem
-  [ "${2:-1}" -gt 0 ] || free=0
-  UNITS_FREE=$free
+  UNITS_FREE=$(dispatch_store own-free --target "$TARGET" --live "${1:-0}" --gap "${2:-1}" --mem "$(host_free "$FLEET_HOST")")
 }
 
 # live_counts -> the counts of the fleet state document ({live, needs, working, dispatch, stalled}; fleet
@@ -166,7 +162,7 @@ human_floor_start() {
 
 # acct_rows -> the `claude-acct room --json` answer the caller already read (ACCT_ROWS), else the one the round's
 # pick read (PICK_ACCT_ROWS, start_round_pick), else one asked now.
-acct_rows() { printf '%s\n' "${ACCT_ROWS:-${PICK_ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}}"; }
+acct_rows() { printf '%s\n' "${ACCT_ROWS:-${PICK_ACCT_ROWS:-$(dispatch_store acct-rows)}}"; }
 
 # shared_read <key> <command...> -> the command's stdout, stderr and rc, read once a round of picks: the first
 # call in the round (PICK_SHARE, start_round_pick) runs it and keeps all three under <key>, each later call of the
