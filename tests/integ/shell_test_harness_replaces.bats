@@ -10,19 +10,9 @@
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
-  REPO="$BATS_TEST_DIRNAME/../.."
-  GUARD="$REPO/.claude/hooks/hand_methods.py"
-  export CLAUDE_SKILLS="$BATS_TEST_TMPDIR/skills" XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
-  mkdir -p "$CLAUDE_SKILLS"
-  ln -s "$REPO/.claude/skills/authoring/shell-test-harness" "$CLAUDE_SKILLS/shell-test-harness"
+  load '../helpers/hand_methods'
+  replaces_fixture authoring/shell-test-harness
   WT=/home/u/.worktrees/dotfiles-agent-3
-}
-
-# decision <cwd> <command>: deny, or allow when the guard prints nothing.
-decision() {
-  local out
-  out=$(jq -nc --arg w "$1" --arg c "$2" '{tool_name:"Bash", cwd:$w, tool_input:{command:$c}}' | python3 "$GUARD")
-  if [ -z "$out" ]; then echo allow; else jq -r .hookSpecificOutput.permissionDecision <<<"$out"; fi
 }
 
 # expect <deny|allow> <cwd> <command...>: every command gets that decision; a miss names itself.
@@ -30,7 +20,7 @@ expect() {
   local want=$1 w=$2 c got
   shift 2
   for c in "$@"; do
-    got=$(decision "$w" "$c")
+    got=$(decision "$c" "$w")
     [ "$got" = "$want" ] || { echo "want $want, got $got, in $w: $c" >&2; return 1; }
   done
 }
