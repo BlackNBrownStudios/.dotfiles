@@ -122,6 +122,18 @@ impl Value {
 }
 
 impl Value {
+    /// jq's `type`: the name its errors give a value.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Value::Null => "null",
+            Value::Bool(_) => "boolean",
+            Value::Num(_) | Value::Lit(..) => "number",
+            Value::Str(_) => "string",
+            Value::Arr(_) => "array",
+            Value::Obj(_) => "object",
+        }
+    }
+
     /// jq's truth: everything but `null` and `false`.
     pub fn truthy(&self) -> bool {
         !matches!(self, Value::Null | Value::Bool(false))

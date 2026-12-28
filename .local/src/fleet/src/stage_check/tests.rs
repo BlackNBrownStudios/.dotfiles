@@ -3,10 +3,10 @@
 
 use super::at_least;
 use super::docs::{code_words, kind_of, predicate, rows_of, split_comma, Kind};
-use super::file::{
+use super::judge::{line, Extra};
+use super::rows::{
     brief_in, gap_title, held, marker_id, raw_rows, task_indent, title_of, twins, Row,
 };
-use super::judge::{line, Extra};
 
 #[test]
 fn rows_of_reads_the_named_table_only_with_escaped_pipes() {

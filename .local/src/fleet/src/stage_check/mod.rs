@@ -7,6 +7,7 @@
 mod docs;
 mod file;
 mod judge;
+mod rows;
 mod stage;
 mod systems;
 #[cfg(test)]
@@ -17,7 +18,7 @@ use project_map::Registry;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const USAGE: &str = include_str!("usage.txt");
+const HELP: &str = include_str!("usage.txt");
 
 /// The priority reason (priority-reasons.tsv) of a rollup whose gate blocks: it holds the project at
 /// its stage.
@@ -36,7 +37,7 @@ fn die(msg: &str) -> i32 {
 }
 
 fn usage(code: i32) -> i32 {
-    print!("{USAGE}");
+    print!("{HELP}");
     code
 }
 
@@ -234,82 +235,35 @@ fn lab_of(roots: &[String], name: &str) -> String {
 fn context(a: Args, stages_doc: String, systems_doc: String) -> R<Ctx> {
     let name = a.name.clone();
     let map = project_map::map_path();
-    let map_s = map.to_string_lossy().into_owned();
     let reg = Registry::from_path(&map);
     let roots = lab_roots();
     let lab = roots
         .as_deref()
         .map(|r| lab_of(r, &name))
         .unwrap_or_default();
-    let (mut board, mut file_lab) = (name.clone(), lab.clone());
-    if let (true, true, Some(roots), Some(reg)) = (lab.is_empty(), a.systems, &roots, &reg) {
-        if let Some(b) = reg.board(&name).filter(|b| !b.is_empty() && *b != name) {
-            let l = lab_of(roots, &b);
-            if !l.is_empty() {
-                (board, file_lab) = (b, l);
-            }
-        }
-    }
+    let (board, file_lab) = match (lab.is_empty() && a.systems, &roots, &reg) {
+        (true, Some(roots), Some(reg)) => board_lab(reg, roots, &name),
+        _ => (name.clone(), lab.clone()),
+    };
     let field = |n: &str, k: &str| reg.as_ref().map(|r| r.field(n, k)).unwrap_or_default();
     let typ = reg
         .as_ref()
         .map(|r| r.inherited(&name, "type"))
         .unwrap_or_default();
-    let mut tags = vec![
-        "base".to_string(),
-        if typ.is_empty() {
-            "none".into()
-        } else {
-            typ.clone()
-        },
-    ];
-    let store = typ == "game" || {
-        let lab_names = reg.as_ref().map(|r| r.lab_names(&name)).unwrap_or_default();
-        ships_through_store(&map, &name, &lab_names).ok_or_else(|| {
-            die(&format!(
-                "cannot read the targets of \"{name}\" from {map_s}"
-            ))
-        })?
-    };
-    if store {
-        tags.push("store".into());
-    }
+    let tags = tags_of(&map, reg.as_ref(), &name, &typ)?;
     if lab.is_empty() && typ.is_empty() {
         return Err(die(&format!(
             "no lab dir and no project-map type for \"{name}\""
         )));
     }
-    let home = crate::var("HOME");
-    let mut repo = reg
-        .as_ref()
-        .and_then(|r| r.repo_path(&name).map(str::to_string))
-        .unwrap_or_default();
-    if let Some(rest) = repo.strip_prefix('~') {
-        repo = format!("{home}{rest}");
-    }
-    let mut mirror = false;
-    if !a.list && !a.file && !repo.is_empty() && !Path::new(&repo).is_dir() {
-        let reg = reg.as_ref().ok_or(2)?;
-        repo = mirror_repo(reg, &name, &repo)?;
-        mirror = true;
-    }
+    let (repo, mirror) = repo_of(&a, reg.as_ref())?;
     let sub = field(&name, "path");
     let root = match (repo.is_empty(), sub.is_empty()) {
         (true, _) => String::new(),
         (false, true) => repo.clone(),
         (false, false) => format!("{repo}/{sub}"),
     };
-    let mut doc_sub = sub.clone();
-    let docs = field(&name, "docs");
-    if !docs.is_empty() {
-        let d = docs.strip_prefix("./").unwrap_or(&docs);
-        let d = d.strip_suffix('/').unwrap_or(d);
-        doc_sub = if d == "." {
-            String::new()
-        } else {
-            d.to_string()
-        };
-    }
+    let doc_sub = doc_sub_of(&sub, &field(&name, "docs"));
     let doc_ref = doc_ref(&a, &repo, mirror)?;
     Ok(Ctx {
         a,
@@ -327,6 +281,65 @@ fn context(a: Args, stages_doc: String, systems_doc: String) -> R<Ctx> {
         mirror,
         check_dir: String::new(),
     })
+}
+
+/// The board and lab a lab-less project's systems rows go on: its project-map `board`'s, when
+/// that board has a lab; else its own name and no lab.
+fn board_lab(reg: &Registry, roots: &[String], name: &str) -> (String, String) {
+    if let Some(b) = reg.board(name).filter(|b| !b.is_empty() && *b != name) {
+        let l = lab_of(roots, &b);
+        if !l.is_empty() {
+            return (b, l);
+        }
+    }
+    (name.to_string(), String::new())
+}
+
+/// The Applies tags the project takes: `base`, its type (`none` without one), and `store` when it
+/// ships through a store.
+fn tags_of(map: &Path, reg: Option<&Registry>, name: &str, typ: &str) -> R<Vec<String>> {
+    let mut tags = vec![
+        "base".to_string(),
+        if typ.is_empty() { "none" } else { typ }.to_string(),
+    ];
+    let store = typ == "game" || {
+        let lab_names = reg.map(|r| r.lab_names(name)).unwrap_or_default();
+        ships_through_store(map, name, &lab_names).ok_or_else(|| {
+            die(&format!(
+                "cannot read the targets of \"{name}\" from {}",
+                map.display()
+            ))
+        })?
+    };
+    if store {
+        tags.push("store".into());
+    }
+    Ok(tags)
+}
+
+/// The project's checkout, `~` expanded, and whether it is the shallow mirror: a repo not cloned
+/// here is read from a mirror, save for `--list` and `--file`, which read no repo.
+fn repo_of(a: &Args, reg: Option<&Registry>) -> R<(String, bool)> {
+    let mut repo = reg
+        .and_then(|r| r.repo_path(&a.name).map(str::to_string))
+        .unwrap_or_default();
+    if let Some(rest) = repo.strip_prefix('~') {
+        repo = format!("{}{rest}", crate::var("HOME"));
+    }
+    if a.list || a.file || repo.is_empty() || Path::new(&repo).is_dir() {
+        return Ok((repo, false));
+    }
+    Ok((mirror_repo(reg.ok_or(2)?, &a.name, &repo)?, true))
+}
+
+/// DOC_SUB: the project's `docs` dir (`./` and a trailing `/` dropped, `.` for none), else its `path`.
+fn doc_sub_of(sub: &str, docs: &str) -> String {
+    if docs.is_empty() {
+        return sub.to_string();
+    }
+    let d = docs.strip_prefix("./").unwrap_or(docs);
+    let d = d.strip_suffix('/').unwrap_or(d);
+    if d == "." { "" } else { d }.to_string()
 }
 
 /// Whether a project with no game type ships through a store: a steam, play or testflight target
@@ -493,6 +506,25 @@ impl Ctx {
     fn tags_text(&self) -> String {
         self.tags.join(" ")
     }
+}
+
+/// The `*.md` files of `dir`, hidden ones skipped, sorted as a shell glob lists them.
+fn md_files(dir: &str) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let n = p
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            !n.starts_with('.') && n.ends_with(".md") && p.is_file()
+        })
+        .collect();
+    files.sort();
+    files
 }
 
 /// The stage ladder: LAB_STAGES, else `notes projects --stages` (lab-feed.sh `lab_stages`).

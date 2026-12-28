@@ -201,18 +201,7 @@ fn day10(v: &Value) -> Result<Value, String> {
     match v {
         Value::Null => Ok(Value::Null),
         Value::Str(s) => Ok(Value::Str(json::head(s, 10).to_string())),
-        v => Err(format!("Cannot index {} with object", kind(v))),
-    }
-}
-
-fn kind(v: &Value) -> &'static str {
-    match v {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Num(_) | Value::Lit(..) => "number",
-        Value::Str(_) => "string",
-        Value::Arr(_) => "array",
-        Value::Obj(_) => "object",
+        v => Err(format!("Cannot index {} with object", v.kind())),
     }
 }
 

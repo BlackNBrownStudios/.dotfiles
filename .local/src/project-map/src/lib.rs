@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+mod fields;
+
 pub struct Registry {
     raw: Value,
     index: HashMap<String, String>,
@@ -417,49 +419,6 @@ impl Registry {
     /// answers of this, never one with the shell's.
     pub fn repo_path(&self, name: &str) -> Option<&str> {
         self.paths_of(self.repo_name(name)).next()
-    }
-
-    /// The repo key of project `name`: its tracker's `repo`, else `name` itself
-    /// (`project_repo_name` in project-name.sh).
-    pub fn repo_name<'a>(&'a self, name: &'a str) -> &'a str {
-        self.tracker(name)
-            .and_then(|t| t.get("repo"))
-            .and_then(Value::as_str)
-            .filter(|r| !r.is_empty())
-            .unwrap_or(name)
-    }
-
-    /// A scalar field of `name`'s tracker as `project_field` prints it (`jq -r`): a string as is,
-    /// a number in its JSON text, `true`; empty for a missing, null, false, object or array value.
-    pub fn field(&self, name: &str, key: &str) -> String {
-        match self.tracker(name).and_then(|t| t.get(key)) {
-            Some(Value::String(s)) => s.clone(),
-            Some(v @ Value::Number(_)) => v.to_string(),
-            Some(Value::Bool(true)) => "true".into(),
-            _ => String::new(),
-        }
-    }
-
-    /// `name`'s own [`Registry::field`], else the one value every project of [`Registry::lab_names`]
-    /// shares, else empty (`project_inherited`): `.dotfiles` has no type of its own, but both its
-    /// projects are infra.
-    pub fn inherited(&self, name: &str, key: &str) -> String {
-        let own = self.field(name, key);
-        if !own.is_empty() {
-            return own;
-        }
-        let mut vals: Vec<String> = self
-            .lab_names(name)
-            .iter()
-            .map(|n| self.field(n, key))
-            .filter(|v| !v.is_empty())
-            .collect();
-        vals.sort();
-        vals.dedup();
-        match vals.as_slice() {
-            [one] => one.clone(),
-            _ => String::new(),
-        }
     }
 
     /// The host of forge `forge` (`forges.<forge>`); None when the
@@ -1495,28 +1454,5 @@ mod tests {
             "mono-canon"
         );
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn field_repo_name_and_inherited_read_as_project_name_sh() {
-        let r = super::Registry::parse(
-            r#"{"paths": {"/c/dots": "dots"}, "trackers": {
-              "dots": {"n": 3, "on": true, "off": false, "list": [1]},
-              "a": {"repo": "dots", "type": "infra"}, "b": {"repo": "dots", "type": "infra"},
-              "mixed": {}, "m1": {"repo": "mixed", "type": "game"}, "m2": {"repo": "mixed", "type": "app"},
-              "own": {"repo": "", "type": "app"}}}"#,
-        )
-        .unwrap();
-        assert_eq!(r.field("dots", "n"), "3");
-        assert_eq!(r.field("dots", "on"), "true");
-        assert_eq!(r.field("dots", "off"), "");
-        assert_eq!(r.field("dots", "list"), "");
-        assert_eq!(r.field("nobody", "type"), "");
-        assert_eq!(r.repo_name("a"), "dots");
-        assert_eq!(r.repo_name("own"), "own");
-        assert_eq!(r.repo_path("a"), Some("/c/dots"));
-        assert_eq!(r.inherited("dots", "type"), "infra");
-        assert_eq!(r.inherited("own", "type"), "app");
-        assert_eq!(r.inherited("mixed", "type"), "");
     }
 }

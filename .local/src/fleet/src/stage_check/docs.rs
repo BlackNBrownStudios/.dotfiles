@@ -155,8 +155,19 @@ pub(super) fn code_words(s: &str) -> Vec<String> {
     out
 }
 
-/// `--requirements`: the Requirements rows for no project.
-pub(super) fn requirements(stages_doc: &str, json: bool) -> R<i32> {
+/// One Requirements row as `--requirements` reports it.
+struct Req {
+    stage: String,
+    app: String,
+    kind: Kind,
+    skills: Vec<String>,
+    req: String,
+    check: String,
+    dept: String,
+}
+
+/// The Requirements rows, each Dept checked; exit 2, said, on an unknown Dept or no rows.
+fn req_rows(stages_doc: &str) -> R<Vec<Req>> {
     let dir = crate::var_or(
         "SKILLS_DIR",
         &format!("{}/.claude/skills", crate::var("HOME")),
@@ -164,41 +175,60 @@ pub(super) fn requirements(stages_doc: &str, json: bool) -> R<i32> {
     let depts = depts_text(stages_doc);
     let mut reqs = Vec::new();
     for r in rows(stages_doc, "Requirements") {
-        let (stage, app, req, check, dept) = (
-            cell(&r, 0),
-            cell(&r, 1),
-            cell(&r, 2),
-            cell(&r, 3),
-            cell(&r, 4),
-        );
+        let (req, dept) = (cell(&r, 2), cell(&r, 4));
         known_dept(stages_doc, &depts, dept, req)?;
-        let skills = skills_of(req, &dir);
-        reqs.push((
-            stage.to_string(),
-            app.to_string(),
-            kind_of(check),
-            skills,
-            req.to_string(),
-            check.to_string(),
-            dept.to_string(),
-        ));
+        reqs.push(Req {
+            stage: cell(&r, 0).to_string(),
+            app: cell(&r, 1).to_string(),
+            kind: kind_of(cell(&r, 3)),
+            skills: skills_of(req, &dir),
+            req: req.to_string(),
+            check: cell(&r, 3).to_string(),
+            dept: dept.to_string(),
+        });
     }
     if reqs.is_empty() {
         return Err(die(&format!("no Requirements rows in {stages_doc}")));
     }
+    Ok(reqs)
+}
+
+/// `--requirements`: the Requirements rows for no project.
+pub(super) fn requirements(stages_doc: &str, json: bool) -> R<i32> {
+    let reqs = req_rows(stages_doc)?;
     if !json {
-        for (stage, app, kind, skills, req, _, _) in &reqs {
-            let by = if skills.is_empty() {
+        for r in &reqs {
+            let by = if r.skills.is_empty() {
                 String::new()
             } else {
-                format!(" (by {})", skills.join(" "))
+                format!(" (by {})", r.skills.join(" "))
             };
-            println!("{stage:<5} {app:<10} {:<9} {req}{by}", kind.word());
+            println!(
+                "{:<5} {:<10} {:<9} {}{by}",
+                r.stage,
+                r.app,
+                r.kind.word(),
+                r.req
+            );
         }
         return Ok(0);
     }
+    let out = Value::obj(vec![
+        ("enforced_from", str_or_null(&enforced_from(stages_doc))),
+        ("departments", Value::Arr(departments_json(stages_doc))),
+        (
+            "requirements",
+            Value::Arr(reqs.iter().map(req_json).collect()),
+        ),
+    ]);
+    println!("{}", out.to_pretty());
+    Ok(0)
+}
+
+/// The Departments rows as `--requirements --json` lists them.
+fn departments_json(stages_doc: &str) -> Vec<Value> {
     let opt = |r: &[String], i: usize| r.get(i).map(|c| text(c)).unwrap_or(Value::Null);
-    let departments = rows(stages_doc, "Departments")
+    rows(stages_doc, "Departments")
         .iter()
         .map(|r| {
             Value::obj(vec![
@@ -208,34 +238,20 @@ pub(super) fn requirements(stages_doc: &str, json: bool) -> R<i32> {
                 ("owns", opt(r, 3)),
             ])
         })
-        .collect();
-    let requirements = reqs
-        .into_iter()
-        .map(|(stage, app, kind, skills, req, check, dept)| {
-            Value::obj(vec![
-                ("stage", text(&stage)),
-                (
-                    "applies",
-                    Value::Arr(split_comma(&app).into_iter().map(|a| text(&a)).collect()),
-                ),
-                ("kind", text(kind.word())),
-                (
-                    "skills",
-                    Value::Arr(skills.iter().map(|s| text(s)).collect()),
-                ),
-                ("requirement", text(&req)),
-                ("check", text(&check)),
-                ("dept", text(&dept)),
-            ])
-        })
-        .collect();
-    let out = Value::obj(vec![
-        ("enforced_from", str_or_null(&enforced_from(stages_doc))),
-        ("departments", Value::Arr(departments)),
-        ("requirements", Value::Arr(requirements)),
-    ]);
-    println!("{}", out.to_pretty());
-    Ok(0)
+        .collect()
+}
+
+fn req_json(r: &Req) -> Value {
+    let strs = |v: &[String]| Value::Arr(v.iter().map(|s| text(s)).collect());
+    Value::obj(vec![
+        ("stage", text(&r.stage)),
+        ("applies", strs(&split_comma(&r.app))),
+        ("kind", text(r.kind.word())),
+        ("skills", strs(&r.skills)),
+        ("requirement", text(&r.req)),
+        ("check", text(&r.check)),
+        ("dept", text(&r.dept)),
+    ])
 }
 
 /// jq's `split(", ")`: none for an empty cell.

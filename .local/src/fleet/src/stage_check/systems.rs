@@ -30,23 +30,12 @@ fn tracker_key(map: &Value, name: &str, key: &str) -> Result<Value, String> {
     let t = match t {
         Value::Null => return Ok(Value::Null),
         Value::Obj(_) => t.at(name),
-        _ => return Err(format!("Cannot index {} with \"{name}\"", kind(t))),
+        _ => return Err(format!("Cannot index {} with \"{name}\"", t.kind())),
     };
     match t {
         Value::Null => Ok(Value::Null),
         Value::Obj(_) => Ok(t.at(key).clone()),
-        _ => Err(format!("Cannot index {} with \"{key}\"", kind(t))),
-    }
-}
-
-fn kind(v: &Value) -> &'static str {
-    match v {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Num(_) | Value::Lit(..) => "number",
-        Value::Str(_) => "string",
-        Value::Arr(_) => "array",
-        Value::Obj(_) => "object",
+        _ => Err(format!("Cannot index {} with \"{key}\"", t.kind())),
     }
 }
 
@@ -149,6 +138,35 @@ pub(super) fn systems(c: &Ctx) -> R<i32> {
             ))
         });
     }
+    let res = judged(c, &known, &ids)?;
+    if c.a.json {
+        println!("{}", report(c, &ids, &res).to_pretty());
+    } else {
+        let parts: Vec<String> = ids
+            .iter()
+            .map(|id| {
+                let n = |f: &dyn Fn(&Res) -> bool| n_of(&res, id, f);
+                format!("{id} {}/{}", n(&|x| x.r == "PASS"), n(&|x| x.r != "N/A"))
+            })
+            .collect();
+        println!("systems: {name}: {}", parts.join(", "));
+    }
+    Ok(if res.iter().any(|x| x.r == "FAIL") {
+        1
+    } else {
+        0
+    })
+}
+
+/// The rows of system `id` that `f` takes.
+fn n_of(res: &[Res], id: &str, f: &dyn Fn(&Res) -> bool) -> usize {
+    res.iter().filter(|x| x.sys == id && f(x)).count()
+}
+
+/// Each Criteria row of the systems `ids` that applies, judged (a not_applicable mark makes a
+/// failing one N/A), its line printed unless `--json`.
+fn judged(c: &Ctx, known: &[String], ids: &[String]) -> R<Vec<Res>> {
+    let name = &c.a.name;
     let mut marks = Marks { loaded: None };
     let mut res: Vec<Res> = Vec::new();
     for row in rows(&c.systems_doc, "Criteria") {
@@ -161,7 +179,7 @@ pub(super) fn systems(c: &Ctx) -> R<i32> {
         if !ids.iter().any(|i| i == sys) || !c.applies(app) {
             continue;
         }
-        c.load_marks(&mut marks, &known, &ids)?;
+        c.load_marks(&mut marks, known, ids)?;
         let m = marks
             .loaded
             .iter()
@@ -195,72 +213,56 @@ pub(super) fn systems(c: &Ctx) -> R<i32> {
             na,
         });
     }
-    let n_of =
-        |id: &str, f: &dyn Fn(&Res) -> bool| res.iter().filter(|x| x.sys == id && f(x)).count();
-    if c.a.json {
-        let mut met = 0;
-        let mut total = 0;
-        let systems: Vec<Value> = ids
-            .iter()
-            .map(|id| {
-                let m = n_of(id, &|x| x.r == "PASS");
-                let t = n_of(id, &|x| x.r != "N/A");
-                met += m;
-                total += t;
-                let criteria = res
-                    .iter()
-                    .filter(|x| &x.sys == id)
-                    .map(|x| {
-                        let mut v = Value::obj(vec![
-                            ("result", text(x.r)),
-                            ("criterion", text(&x.crit)),
-                            ("check", text(&x.check)),
-                        ]);
-                        if let Some((w, u)) = &x.na {
-                            v.put("why", text(w));
-                            v.put("until", text(u));
-                        }
-                        v
-                    })
-                    .collect();
-                Value::obj(vec![
-                    ("id", text(id)),
-                    ("met", count(m)),
-                    ("total", count(t)),
-                    ("na", count(n_of(id, &|x| x.r == "N/A"))),
-                    ("fail", count(n_of(id, &|x| x.r == "FAIL"))),
-                    ("human", count(n_of(id, &|x| x.r == "HUMAN"))),
-                    ("todo", count(n_of(id, &|x| x.r == "TODO"))),
-                    ("criteria", Value::Arr(criteria)),
-                ])
-            })
-            .collect();
-        let out = Value::obj(vec![
-            ("project", text(name)),
-            ("type", str_or_null(&c.typ)),
-            ("met", count(met)),
-            ("total", count(total)),
-            ("systems", Value::Arr(systems)),
-        ]);
-        println!("{}", out.to_pretty());
-    } else {
-        let parts: Vec<String> = ids
-            .iter()
-            .map(|id| {
-                format!(
-                    "{id} {}/{}",
-                    n_of(id, &|x| x.r == "PASS"),
-                    n_of(id, &|x| x.r != "N/A")
-                )
-            })
-            .collect();
-        println!("systems: {name}: {}", parts.join(", "));
+    Ok(res)
+}
+
+/// The `--systems --json` report.
+fn report(c: &Ctx, ids: &[String], res: &[Res]) -> Value {
+    let (mut met, mut total) = (0, 0);
+    let systems: Vec<Value> = ids
+        .iter()
+        .map(|id| {
+            let n = |f: &dyn Fn(&Res) -> bool| n_of(res, id, f);
+            let (m, t) = (n(&|x| x.r == "PASS"), n(&|x| x.r != "N/A"));
+            met += m;
+            total += t;
+            let criteria = res
+                .iter()
+                .filter(|x| &x.sys == id)
+                .map(criterion_json)
+                .collect();
+            Value::obj(vec![
+                ("id", text(id)),
+                ("met", count(m)),
+                ("total", count(t)),
+                ("na", count(n(&|x| x.r == "N/A"))),
+                ("fail", count(n(&|x| x.r == "FAIL"))),
+                ("human", count(n(&|x| x.r == "HUMAN"))),
+                ("todo", count(n(&|x| x.r == "TODO"))),
+                ("criteria", Value::Arr(criteria)),
+            ])
+        })
+        .collect();
+    Value::obj(vec![
+        ("project", text(&c.a.name)),
+        ("type", str_or_null(&c.typ)),
+        ("met", count(met)),
+        ("total", count(total)),
+        ("systems", Value::Arr(systems)),
+    ])
+}
+
+fn criterion_json(x: &Res) -> Value {
+    let mut v = Value::obj(vec![
+        ("result", text(x.r)),
+        ("criterion", text(&x.crit)),
+        ("check", text(&x.check)),
+    ]);
+    if let Some((w, u)) = &x.na {
+        v.put("why", text(w));
+        v.put("until", text(u));
     }
-    Ok(if res.iter().any(|x| x.r == "FAIL") {
-        1
-    } else {
-        0
-    })
+    v
 }
 
 /// `^[a-z][a-z0-9-]*$` (an alias) or, with `digits` false, `^[a-z][a-z-]*$` (an id).
@@ -393,6 +395,18 @@ fn build_list(c: &Ctx, own: &[(String, Value)]) -> Result<Vec<Value>, String> {
         .copied()
         .chain(keys.iter().copied().filter(|k| !ids.contains(k)))
         .collect();
+    let clash = clashes(own, &mine);
+    if !clash.is_empty() {
+        return Err(format!(
+            "an alias names two systems or is itself a system id: {}",
+            clash.join(", ")
+        ));
+    }
+    Ok(entries(&doc, &applies, own))
+}
+
+/// The aliases that two own systems share or that are themselves a system id, sorted, once each.
+fn clashes(own: &[(String, Value)], mine: &[&str]) -> Vec<String> {
     let mut pairs: Vec<String> = own.iter().flat_map(|(_, v)| aliases(v)).collect();
     pairs.sort();
     let mut clash: Vec<String> = Vec::new();
@@ -405,12 +419,13 @@ fn build_list(c: &Ctx, own: &[(String, Value)]) -> Result<Vec<Value>, String> {
             clash.push(a.clone());
         }
     }
-    if !clash.is_empty() {
-        return Err(format!(
-            "an alias names two systems or is itself a system id: {}",
-            clash.join(", ")
-        ));
-    }
+    clash
+}
+
+/// The list: the doc's systems that apply, then the project's own.
+fn entries(doc: &[Vec<String>], applies: &[&str], own: &[(String, Value)]) -> Vec<Value> {
+    let ids: Vec<&str> = doc.iter().map(|r| cell(r, 0)).collect();
+    let own_at = |k: &str| own.iter().find(|(o, _)| o == k).map(|(_, v)| v);
     let al = |v: Option<&Value>| {
         Value::Arr(
             v.map(aliases)
@@ -444,5 +459,5 @@ fn build_list(c: &Ctx, own: &[(String, Value)]) -> Result<Vec<Value>, String> {
                 ])
             }),
     );
-    Ok(out)
+    out
 }

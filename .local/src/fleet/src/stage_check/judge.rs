@@ -69,20 +69,7 @@ impl Evidence {
         if lab.is_empty() {
             return Evidence(Vec::new());
         }
-        let mut files: Vec<_> = std::fs::read_dir(format!("{lab}/docs/evidence"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                let n = p
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                !n.starts_with('.') && n.ends_with(".md") && p.is_file()
-            })
-            .collect();
-        files.sort();
+        let files = super::md_files(&format!("{lab}/docs/evidence"));
         Evidence(
             files
                 .into_iter()
