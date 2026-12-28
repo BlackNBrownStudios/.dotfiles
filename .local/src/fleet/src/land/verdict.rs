@@ -35,8 +35,8 @@ pub(super) enum Hold {
     Edited,
 }
 
-/// Whether the fail DESC holds on a head its verdict covers (only git's own merges since, `ancestry::adds_only_merges`).
-/// BODY counts only for a marked DESC.
+/// Whether the fail DESC holds on a head that adds to the failed commit only git's own merges (`ancestry::adds_only_merges`,
+/// which the validate gate's covers reads first). BODY counts only for a marked DESC.
 pub(super) fn hold(desc: &str, body: &str) -> Hold {
     match note(desc) {
         n if !n.starts_with(MARK) => Hold::Holds,

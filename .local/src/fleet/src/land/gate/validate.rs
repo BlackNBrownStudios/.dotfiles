@@ -4,6 +4,7 @@
 use super::ctx::{cut, git, last, text, Ctx};
 use super::review::{self, covers, head_of, live, own_validate, reread, worked_item};
 use super::{fail, Gate, Stop};
+use crate::ancestry::{is_ancestor, merges_clean};
 use crate::dispatch::validate::{validate_slug, verb};
 use crate::json::Value;
 use crate::judge;
@@ -37,6 +38,7 @@ pub fn gate(c: &mut Ctx) -> Gate {
         let got = if covered {
             posted(c, &vslug, vit)?
         } else {
+            say_merged_by_hand(c, &vslug);
             Posted::None
         };
         if let Posted::Verdict(v) = got {
@@ -264,6 +266,16 @@ fn wait(c: &Ctx, why: &str) -> Gate {
     }
     eprintln!("agent-land: {why}");
     Err(Stop::Exit(VALIDATE_WAIT))
+}
+
+/// HEAD descends from the head VSLUG reviews but merged the base with changes of its own (a conflict resolved by hand,
+/// often the very fix a fail asked for), which is why `covers` turned the review down: said, so the new validate item
+/// it gets reads as that (ar-11537).
+fn say_merged_by_hand(c: &Ctx, vslug: &str) {
+    let vhead = head_of(vslug);
+    if is_ancestor(".", vhead, "HEAD") && !merges_clean(".", "HEAD", vhead, &c.onto()) {
+        println!("validate: HEAD {} merged {} with changes of its own since {vhead}, so a new validate item reviews it", cut(&c.head), c.base);
+    }
 }
 
 /// Whether the fail VSLUG posted on SHA holds on HEAD, which `covers` already read as SHA plus git's own merges of the

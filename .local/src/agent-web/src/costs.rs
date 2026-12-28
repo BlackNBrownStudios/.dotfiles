@@ -65,7 +65,7 @@ fn kept(c: &Costs) -> bool {
     c.live.is_some() || !c.spend_days.is_empty() || c.errors.is_empty()
 }
 
-/// The one kept read, the tab's and Home's Costs card's.
+/// The one kept read, the tab's and the Overview's Costs card's.
 pub async fn read() -> Result<Arc<Costs>, String> {
     let read = off(|| {
         let now = chrono::Utc::now().timestamp();

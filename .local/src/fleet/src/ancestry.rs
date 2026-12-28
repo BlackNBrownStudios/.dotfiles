@@ -57,7 +57,7 @@ pub fn adds_only_merges(clone: &str, head: &str, sha: &str, base: impl FnOnce() 
 
 /// Every merge `head` adds to `sha` outside `base` is git's own merge of its two parents (the tree
 /// `git merge-tree --write-tree` makes), not one that resolved a conflict or carries an edit.
-fn merges_clean(clone: &str, head: &str, sha: &str, base: &str) -> bool {
+pub fn merges_clean(clone: &str, head: &str, sha: &str, base: &str) -> bool {
     let (not_sha, not_base) = (format!("^{sha}"), format!("^{base}"));
     let args = [
         "rev-list",

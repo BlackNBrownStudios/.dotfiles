@@ -49,7 +49,7 @@ const WRAPPERS: &[&[u8]] = &[
 /// Each fixture a shared helper points a tool at for every test, with the ERE of what reads it: a
 /// test that runs the command, or uses the variable, reads the fixture without naming it.
 /// sandbox.bash exports SETTINGS_REGISTRY at tests/fixtures/settings/settings.json, so #6590's key
-/// removal there picked no settings_answers.bats and main went red (ar-10904). The command may sit
+/// removal there picked no test of the settings verbs and main went red (ar-10904). The command may sit
 /// behind a path and a closing quote (`"$REPO_ROOT/.local/bin/agent-core" settings`).
 const FIXTURE_READERS: &[(&[u8], &[u8])] = &[(
     b"tests/fixtures/settings/settings.json",
