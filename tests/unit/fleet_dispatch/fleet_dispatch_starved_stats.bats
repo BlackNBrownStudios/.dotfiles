@@ -177,6 +177,40 @@ bats_require_minimum_version 1.5.0
   assert_output --partial 'mine (urgent from the human'
 }
 
+@test "starved: a high item behind a full fleet is held, not starved; a unit free, a stale count, a red or urgent item or a standing hold starves" {
+  local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
+  queued_item stuck high "$old"
+  units_left 0; dispatch_sessions 3
+  run starved_run
+  assert_success
+  assert_output --partial 'held by a full fleet ('
+  # NEGATIVE CONTROLS: a unit free on a worker, then a stale fleet state, hold nothing here.
+  units_left 0 1
+  run starved_run
+  assert_failure
+  assert_output --partial 'stuck (high'
+  units_left 0; dispatch_sessions 3 30
+  run starved_run
+  assert_failure
+  assert_output --partial 'stuck (high'
+  dispatch_sessions 3
+  queued_item stuck-red high "$old" 'red cause:ab'
+  run starved_run
+  assert_failure
+  assert_output --partial 'stuck-red (high, red'
+  rm "$AGENT_QUEUE_DIR"/queued/*-stuck-red.md
+  hold_for 125 'no account has room; main is the closest, 5 points over its weekly pace, queue item stuck waits'
+  run starved_run
+  assert_failure
+  assert_output --partial 'Dispatch stopped 2h05m: no account has room'
+  refute_output --partial 'stuck (high'
+  rm "$HOME/.local/state/agentctl/fleet-dispatch/held_since"
+  queued_item hot urgent "$old"
+  run starved_run
+  assert_failure
+  assert_output --partial 'hot (urgent'
+}
+
 @test "starved: a hold standing the limit trips it, led by the Stopped line, and a run start does not clear it; a younger hold or none does not" {
   queued_item fresh low "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   acct main:pace
@@ -876,7 +910,7 @@ SH
 
 # 2026-12-15: idle landers left by the forgejo outage held about 30 of 39 slots and dispatch started
 # nothing, with no red (plan plsea-look-at-all-composed-chipmunk P5).
-@test "starved: no run start in the window with most live dispatch sessions STALLED trips it; a few STALLED, hand sessions or a recent run start do not" {
+@test "starved: no run unit free with most live dispatch sessions STALLED trips it; a few STALLED, hand sessions, a unit free or an unread headroom do not" {
   acct main:pace
   # stalled_at <live> <stalled> [<by>]: fleet_state's live sessions all started by <by>, the first <stalled> of them STALLED.
   stalled_at() {
@@ -886,13 +920,14 @@ SH
         then . + {by: $by} + (if (.target | ltrimstr("hub/s:") | tonumber) < $n then {bucket: "STALLED"} else {} end) else . end]' \
       "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
   }
+  units_left 0
   stalled_at 39 20
   run starved_run
   assert_failure
-  assert_line --index 0 --partial "nothing started in $DISPATCH_STARVED_MIN min with most live dispatch sessions STALLED"
-  assert_output --partial "no run pass started anything in the last $DISPATCH_STARVED_MIN min with 20 of 39 live dispatch sessions STALLED, holding room others wait for"
+  assert_line --index 0 --partial "no run unit free with most live dispatch sessions STALLED"
+  assert_output --partial "no run unit is free and 20 of 39 live dispatch sessions are STALLED, holding room others wait for"
   assert_equal "$(jq -c .starve_stalled "$STARVED_REC")" 1
-  # NEGATIVE CONTROLS: 2 of 39 STALLED, the same 20 started by hand, and 20 of 39 beside a recent run start do not trip.
+  # NEGATIVE CONTROLS: 2 of 39 STALLED, the same 20 started by hand, and 20 of 39 with a unit free here or on a worker, or with no headroom read, do not trip.
   stalled_at 39 2
   run starved_run
   assert_success
@@ -903,8 +938,11 @@ SH
   assert_success
   refute_output --partial 'STALLED'
   stalled_at 39 20
-  dispatch_started '-10 minutes' x run
-  run starved_run
-  assert_success
-  refute_output --partial 'STALLED'
+  local free
+  for free in '1 0' '-2 1' none; do
+    if [ "$free" = none ]; then rm "$HEADROOM"; else units_left $free; fi
+    run starved_run
+    assert_success
+    refute_output --partial 'STALLED'
+  done
 }

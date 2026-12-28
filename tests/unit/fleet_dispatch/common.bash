@@ -760,6 +760,12 @@ fleet_state() {
            {target: "lab/cx", bucket: "WORKING", account: "codex"}, {target: "razer-laptop@lab/oc", bucket: "WORKING", account: "opencode"}])}' > "$FLEET_STATE_FILE"
 }
 
+# dispatch_sessions <n> [<minutes old>]: fleet_state's sessions, each started by dispatch.
+dispatch_sessions() {
+  fleet_state "$@"
+  jq -c '.sessions |= map(. + {by: "dispatch"})' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
+}
+
 # line_state <working> <waiting> <project>: fleet_state's <working> sessions plus <waiting> of <project> whose
 # background shell is a gate waiting its landing turn (open_job queue, fleet-sessions live_wait).
 line_state() {
@@ -1076,6 +1082,12 @@ queued_item() {
     [ -z "${5:-}" ] || printf 'after: %s\n' "$5"
     printf -- '---\n%s\n' "$1"
   } > "$d/20261103-100000-$1.md"
+}
+
+# units_left <here> [<workers>]: the last pass's headroom, that many run units free here and on the workers.
+units_left() {
+  mkdir -p "$(dirname "$HEADROOM")"
+  printf '{"slots_free":%s,"workers_free":%s}\n' "$1" "${2:-0}" > "$HEADROOM"
 }
 
 # hold_for <minutes ago> <why>: the hold agent-proof.sh keeps for fleet-dispatch.

@@ -389,7 +389,7 @@ pass_wake_room() {
   pass_room
   [ "$room" -gt 0 ] || { room=$1; return 1; }
   dispatch_wake_note "$DIR" "$seen"
-  say "a wake landed during the pass's starts ($words): $room more fit ($TOTAL_LIVE live)"
+  say "a wake landed during the pass's starts ($words): $room more fit"
   room=$(( $1 + room ))
 }
 

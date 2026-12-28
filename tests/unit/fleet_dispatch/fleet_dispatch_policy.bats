@@ -270,7 +270,7 @@ J
   acct
   echo '99.00 99.00 99.00 1/1 1' > "$DISPATCH_LOADAVG"
   run gate
-  assert_output --regexp '^no account has room under its weekly pace and after its live sessions, and no other source has room; load 99.00 on [0-9]+ cores is over the [0-9.]+ pace$'
+  assert_output --regexp '^no account has room under its weekly pace, and no other source has room; load 99.00 on [0-9]+ cores is over the [0-9.]+ pace$'
   stub claude-acct 'exit 2'
   run gate
   assert_output --partial 'account usage unreadable (claude-acct room --json gave no answer); load 99.00'

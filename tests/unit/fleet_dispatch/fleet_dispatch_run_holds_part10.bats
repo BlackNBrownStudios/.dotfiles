@@ -90,7 +90,7 @@ load 'fleet_dispatch_run_holds'
   agent-queue add --project game --slug later-one --priority high "later one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_equal "$(last_pass | jq -r '[.gate, .started, .floor] | @tsv')" "$(printf 'at N run units held, none free\t0\tfalse')"
+  assert_equal "$(last_pass | jq -r '[.gate, .started, .floor] | @tsv')" "$(printf 'at N run units held, none free, starting nothing\t0\tfalse')"
 }
 
 # ar-8065: each real room read leaves one room.jsonl line beside passes.jsonl, {ts, runnable, room, live, free, wake},

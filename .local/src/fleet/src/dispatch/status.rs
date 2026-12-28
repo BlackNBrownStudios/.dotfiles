@@ -102,12 +102,12 @@ pub fn row_state_failing(kept: &str) -> Vec<String> {
 
 /// The jam line over live_counts' object (live_sessions.rs counts): more than half of the live dispatch
 /// sessions read STALLED; None else, and for no object (a document that was missing or stale).
-pub fn stalled_most(counts: &str, min: i64) -> Option<String> {
+pub fn stalled_most(counts: &str) -> Option<String> {
     let v = json::values(counts).into_iter().next()?;
     let (stalled, dispatch) = (v.at("stalled").as_f64()?, v.at("dispatch").as_f64()?);
     (stalled * 2.0 > dispatch).then(|| {
         format!(
-            "no run pass started anything in the last {min} min with {} of {} live dispatch sessions STALLED, holding room others wait for (fleet-sessions close gives the verdict on each)",
+            "no run unit is free and {} of {} live dispatch sessions are STALLED, holding room others wait for (fleet-sessions close gives the verdict on each)",
             v.at("stalled").text(),
             v.at("dispatch").text()
         )
@@ -222,15 +222,15 @@ mod tests {
     fn stalled_most_trips_when_most_dispatch_sessions_are_stalled() {
         let c = r#"{"live":10,"needs":0,"working":4,"dispatch":8,"stalled":5}"#;
         assert_eq!(
-            stalled_most(c, 30).as_deref(),
-            Some("no run pass started anything in the last 30 min with 5 of 8 live dispatch sessions STALLED, holding room others wait for (fleet-sessions close gives the verdict on each)")
+            stalled_most(c).as_deref(),
+            Some("no run unit is free and 5 of 8 live dispatch sessions are STALLED, holding room others wait for (fleet-sessions close gives the verdict on each)")
         );
         // NEGATIVE CONTROL: half stalled, no document
         assert_eq!(
-            stalled_most(r#"{"live":10,"dispatch":8,"stalled":4}"#, 30),
+            stalled_most(r#"{"live":10,"dispatch":8,"stalled":4}"#),
             None
         );
-        assert_eq!(stalled_most("", 30), None);
+        assert_eq!(stalled_most(""), None);
     }
 
     #[test]

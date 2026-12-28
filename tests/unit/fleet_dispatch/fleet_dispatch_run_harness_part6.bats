@@ -22,6 +22,7 @@ load 'fleet_dispatch_run_harness_part2'
 @test "workers first: with room here and on the worker, the worker takes the start, whoever has more free room" {
   run_room 1
   game_ready
+  : > "$NOTES_FIXTURE/rows.game.human"   # no board row: the items under test are the pass's only starts
   # The worker's share is 92 (its memory room over what the floor leaves): it takes the start while this machine has room.
   worker '0.5 16 1 50'
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null

@@ -16,6 +16,7 @@ load 'run'
   assert_not_called 'agent-codex'
   # With resume, codex takes a plan item: it posts the plan and is resumed on the answer.
   harness_set '.harnesses.codex.resume = true'
+  run_room 2   # a plan item is heavy
   agent-queue add --project game --slug plan-next --mode plan --priority urgent "Plan the next menu" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item plan-next on codex (sol)'

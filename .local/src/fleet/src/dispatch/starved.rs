@@ -1,6 +1,6 @@
 //! The starved probe (P273 of the port plan; the former status.sh cmd_starved and starved_run): what
 //! `fleet-dispatch starved` prints and records. The walk's facts that bash alone still holds (the
-//! runnable queue, the gate's words, the room read) come in as flags; every file
+//! runnable queue, the gate's words, the room read, the free run units) come in as flags; every file
 //! the probe reads, and the board rows it counts, it reads here.
 //!
 //! Its `fleet-dispatch store` op: starved <flags>, the walk's frame on stdin: the probe's text on
@@ -36,6 +36,8 @@ pub struct Facts<'a> {
     pub gate: String,
     pub room: i32,
     pub live_counts: String,
+    /// The run units free on every machine at the last pass's end; None when that read is stale or missing.
+    pub free: Option<i64>,
     pub started: Option<i64>,
     pub last_pass: String,
     pub promote_held: bool,
@@ -51,6 +53,16 @@ pub struct Facts<'a> {
     pub held: Vec<String>,
     pub picks: Rows<'a>,
     pub unjudged: Rows<'a>,
+}
+
+impl Facts<'_> {
+    /// The live dispatch sessions when they hold every run unit: a working fleet, not a blocked one. None
+    /// with a unit free, with either count unread, and with no dispatch session live to hold them.
+    fn full(&self) -> Option<i64> {
+        let live = json::values(&self.live_counts).into_iter().next()?;
+        let n = live.at("dispatch").as_f64()? as i64;
+        (self.free? <= 0 && n > 0).then_some(n)
+    }
 }
 
 /// One probe's output lines and the branches it marked.
@@ -262,11 +274,10 @@ fn board_starved(f: &Facts, cut: i64) -> Result<Option<String>, ()> {
 /// starved_side: the stalled, held, failing and fill lines, the stuck rows under their header and
 /// the KPI lines; 1 when there is any, else `unread` (2 prints `unreadable:`).
 fn side(f: &Facts, r: &mut Run, e: &Side, unread: i32) -> i32 {
-    // A start in the window says the stalled sessions hold nothing back.
-    let stalled = match f.started {
-        Some(s) if s >= f.now - f.min * 60 => String::new(),
-        _ => stalled_most(&f.live_counts, f.min).unwrap_or_default(),
-    };
+    let stalled = f
+        .full()
+        .and_then(|_| stalled_most(&f.live_counts))
+        .unwrap_or_default();
     let held = f.held.join("\n");
     if e.dead.is_empty()
         && e.kpi.is_empty()
@@ -448,7 +459,7 @@ fn cmd_starved(f: &Facts, r: &mut Run) -> i32 {
     let Ok(starved) = starved_items(queued, &Value::Num(cut as f64), f.now, f.fresh_h) else {
         return unreadable(r);
     };
-    let starved = starved.join("\n");
+    let mut starved = starved.join("\n");
     let mut board = String::new();
     match board_starved(f, cut) {
         Ok(b) => board = b.unwrap_or_default(),
@@ -456,6 +467,16 @@ fn cmd_starved(f: &Facts, r: &mut Run) -> i32 {
     }
     if stopped.is_empty() && starved.is_empty() && board.is_empty() {
         return side(f, r, &e, unread);
+    }
+    let urgent_or_ask = starved
+        .lines()
+        .any(|l| l.contains("(urgent, ") || l.contains(", red, ") || l.contains(", ask, "));
+    if let (Some(n), false, false) = (f.full(), starved.is_empty(), urgent_or_ask) {
+        r.say(format!("held by a full fleet ({n} live dispatch sessions, no run unit free), so no queued item is starved"));
+        starved.clear();
+        if stopped.is_empty() && board.is_empty() {
+            return side(f, r, &e, unread);
+        }
     }
     if held_by_load(f, r, &human) {
         return side(f, r, &e, unread);
@@ -511,9 +532,7 @@ fn reason(marks: &[String], min: i64) -> Option<String> {
         ));
     }
     if has("stalled") {
-        why.push(format!(
-            "nothing started in {min} min with most live dispatch sessions STALLED"
-        ));
+        why.push("no run unit free with most live dispatch sessions STALLED".to_string());
     }
     if has("held") {
         why.push(format!(
@@ -670,6 +689,7 @@ fn starved_op(c: &Call) -> Result<i32, String> {
         gate: need(c, "--gate")?.to_string(),
         room: int_of(c, "--room").unwrap_or(1) as i32,
         live_counts: need(c, "--live-counts")?.to_string(),
+        free: int_of(c, "--free"),
         started: int_of(c, "--started"),
         last_pass: read(&proof.join("activity.log").to_string_lossy())
             .lines()
@@ -710,6 +730,7 @@ pub(super) const STARVED_OPS: &Ops = &[(
         "--gate",
         "--room",
         "--live-counts",
+        "--free",
         "--started",
         "--promote-held",
         "--store-root",
@@ -741,6 +762,7 @@ mod tests {
             gate: String::new(),
             room: 0,
             live_counts: String::new(),
+            free: Some(3),
             started: Some(NOW - 60),
             last_pass: "pass".into(),
             promote_held: false,
@@ -813,6 +835,22 @@ mod tests {
         );
         assert!(out.ends_with("last pass: pass"), "{out}");
         assert_eq!(marks, ["item"]);
+        // a full fleet is working, not blocked; a unit free, an unread count, no dispatch session to
+        // hold the units, and an urgent item each still trip
+        f.live_counts = r#"{"dispatch":5,"stalled":0}"#.into();
+        f.free = Some(0);
+        let (rc, out, _) = run(&f);
+        assert_eq!((rc, out.as_str()), (0, "held by a full fleet (5 live dispatch sessions, no run unit free), so no queued item is starved"));
+        for free in [Some(1), None] {
+            f.free = free;
+            assert_eq!(run(&f).0, 1, "{free:?}");
+        }
+        f.free = Some(0);
+        f.live_counts = r#"{"dispatch":0,"stalled":0}"#.into();
+        assert_eq!(run(&f).0, 1);
+        f.live_counts = r#"{"dispatch":5,"stalled":0}"#.into();
+        f.queue = item("ar-2", "urgent", NOW - 7200);
+        assert_eq!(run(&f).0, 1);
     }
 
     #[test]

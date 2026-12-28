@@ -858,7 +858,7 @@ rpd_reads() { jq -nc --arg n "$1" '{status: "success", data: {resultType: "vecto
   # Pick two: pick one pending on main counts as live there, over the same inputs (no second read).
   CLAUDE_ACCT_BASE=$base CLAUDE_ACCT_PENDING=$'claude\t\n' run --separate-stderr "$ACCT" room --json
   assert_success
-  assert_equal "$(field main '[.live, .burn, .room.reason]' <<<"$output" | jq -c .)" '[1,1,"ok"]'
+  assert_equal "$(field main '[.live, .room.reason]' <<<"$output" | jq -c .)" '[1,"ok"]'
   assert_equal "$(wc -l < "$base.reads")" 1
   # Negative controls: with nothing pending main has no live session, and without the base the live read
   # sees main's week in its reserve.

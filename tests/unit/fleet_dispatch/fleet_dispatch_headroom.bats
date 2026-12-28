@@ -175,7 +175,7 @@ load 'main'
   # NEGATIVE CONTROL: a large machine is held by its own memory alone.
   printf 'MemTotal: 67108864 kB\nMemAvailable: 62914560 kB\n' > "$DISPATCH_MEMINFO"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -r '[.units_max, .slots_free] | @tsv' <<<"$output")" $'6\t5'
+  assert_equal "$(jq -r '[.units_max, .slots_free] | @tsv' <<<"$output")" $'47\t46'
   # No room: the held reason names the memory.
   printf 'MemTotal: 10485760 kB\nMemAvailable: 2621440 kB\n' > "$DISPATCH_MEMINFO"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json

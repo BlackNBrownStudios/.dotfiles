@@ -165,11 +165,11 @@ tail --pid="$(cat "$FLEET_DISPATCH_DIR/.beside-open")" -f /dev/null >/dev/null 2
 }
 
 
-@test "a close during a pass's starts gets its slot in the same pass, its own start counted live (ar-7893)" {
+@test "a close during a pass's starts gets its slot in the same pass (ar-7893)" {
   close_during_starts
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'a wake landed during the pass'\''s starts (1796000000 test: a session closed): 1 more fit (1 live)'
+  assert_output --partial 'a wake landed during the pass'\''s starts (1796000000 test: a session closed): 1 more fit'
   [ -n "$(qitem running fix-game)" ] || fail "the pass did not start its first item"
   [ -n "$(qitem running fix-app)" ] || fail "the slot the close freed waited for the next pass"
   refute_output --partial 'dispatch_kick_start'   # the re-read noted the wake it served, so the reopen starts no kick

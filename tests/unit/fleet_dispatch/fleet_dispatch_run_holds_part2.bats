@@ -45,8 +45,9 @@ load 'fleet_dispatch_run_holds'
 # ar-8363: a full store-sync holds store-sync's one lock, so a push inside each launch ran a round's worker starts one
 # after another (11 starts of one round recorded over 82 s on 2026-12-08).
 @test "a round's worker starts share one store push before their panes and one after, never one a launch (ar-8363)" {
-  run_room 2   # the round holds the two starts; the board's top-up row waits for the next pass
+  run_room 2
   game_ready
+  : > "$NOTES_FIXTURE/rows.game.human"   # no board row: the items under test are the pass's only starts
   worker '2.0 16 1 50'
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
@@ -75,6 +76,7 @@ load 'fleet_dispatch_run_holds'
 @test "a 2-start round says each phase's seconds and the item and host of its slowest launch, and stats --kick reads them (ar-9010)" {
   run_room 2
   game_ready
+  : > "$NOTES_FIXTURE/rows.game.human"   # no board row: the items under test are the pass's only starts
   worker '2.0 16 1 50'
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
