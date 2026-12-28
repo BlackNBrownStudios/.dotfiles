@@ -21,6 +21,7 @@ pub mod defaults;
 pub mod dispatch;
 pub mod dispatch_conf;
 pub mod dispatch_constants;
+pub mod docs_cleanup;
 pub mod ere;
 pub mod forge;
 pub mod hash;
