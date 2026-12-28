@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 
 /// One scripted answer: the exit, stdout and stderr.
 #[derive(Clone)]
-pub struct Reply {
+pub(crate) struct Reply {
     pub rc: i32,
     pub out: String,
     pub err: String,
@@ -32,17 +32,17 @@ thread_local! {
 }
 
 /// The script this thread's calls answer from, until it drops.
-pub struct Script(());
+pub(crate) struct Script(());
 
 impl Script {
-    pub fn new() -> Script {
+    pub(crate) fn new() -> Script {
         HELD.with(|h| *h.borrow_mut() = Some(State::default()));
         Script(())
     }
 
     /// A call whose line holds NEEDLE exits RC with OUT and ERR. A second answer for the same NEEDLE answers the call
     /// after; the last one repeats. The first rule added whose needle matches answers, so a narrower needle goes first.
-    pub fn on(&self, needle: &str, rc: i32, out: &str, err: &str) -> &Script {
+    pub(crate) fn on(&self, needle: &str, rc: i32, out: &str, err: &str) -> &Script {
         let reply = Reply {
             rc,
             out: out.into(),
@@ -63,12 +63,12 @@ impl Script {
     }
 
     /// A call whose line holds NEEDLE prints OUT and exits 0.
-    pub fn ok(&self, needle: &str, out: &str) -> &Script {
+    pub(crate) fn ok(&self, needle: &str, out: &str) -> &Script {
         self.on(needle, 0, out, "")
     }
 
     /// Every call and wait so far, in order.
-    pub fn log(&self) -> Vec<String> {
+    pub(crate) fn log(&self) -> Vec<String> {
         HELD.with(|h| {
             h.borrow()
                 .as_ref()
@@ -78,12 +78,12 @@ impl Script {
     }
 
     /// How many logged lines hold NEEDLE.
-    pub fn count(&self, needle: &str) -> usize {
+    pub(crate) fn count(&self, needle: &str) -> usize {
         self.log().iter().filter(|l| l.contains(needle)).count()
     }
 
     /// The waits so far, as `sleep <secs>` lines.
-    pub fn sleeps(&self) -> Vec<String> {
+    pub(crate) fn sleeps(&self) -> Vec<String> {
         let log = self.log();
         log.into_iter()
             .filter(|l| l.starts_with("sleep "))
@@ -99,7 +99,7 @@ impl Drop for Script {
 
 /// The scripted answer to PROGRAM ARGS, None when this thread holds no script. A call no rule answers panics with
 /// its line, so a test sees every call it did not expect.
-pub fn answer(program: &str, args: &[String]) -> Option<Reply> {
+pub(crate) fn answer(program: &str, args: &[String]) -> Option<Reply> {
     HELD.with(|h| {
         let mut h = h.borrow_mut();
         let st = h.as_mut()?;
@@ -121,7 +121,7 @@ pub fn answer(program: &str, args: &[String]) -> Option<Reply> {
 }
 
 /// Whether this thread's script takes a wait of SECS, logged as `sleep <secs>`, in place of sleeping.
-pub fn napped(secs: u64) -> bool {
+pub(crate) fn napped(secs: u64) -> bool {
     HELD.with(|h| {
         h.borrow_mut()
             .as_mut()

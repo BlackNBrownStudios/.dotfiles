@@ -96,10 +96,7 @@ fn a_cancelled_check_with_a_newer_run_of_its_workflow_waits_then_reads_its_green
         r#"[{"status":"in_progress","workflowName":"Checks"}]"#,
     );
     s.ok(HEAD_RUNS, "[]");
-    let mut l = scripted("");
-    assert_eq!(l.wait_checks(), Ok(()));
-    assert_eq!(s.count(WATCH), 2);
-    assert_eq!(s.sleeps(), ["sleep 60"]);
+    green_after_one_wait(&s);
 }
 
 #[test]
@@ -145,10 +142,7 @@ fn a_green_watch_beside_a_rerun_with_no_check_yet_waits_for_it_ar_6084() {
         r#"[{"status":"queued","workflowName":"shell tests","attempt":2}]"#,
     );
     s.ok(HEAD_RUNS, "[]");
-    let mut l = scripted("");
-    assert_eq!(l.wait_checks(), Ok(()));
-    assert_eq!(s.count(WATCH), 2);
-    assert_eq!(s.sleeps(), ["sleep 60"]);
+    green_after_one_wait(&s);
 }
 
 #[test]
@@ -367,4 +361,12 @@ fn after_a_watch_timeout_a_failed_check_of_an_older_run_no_newer_entry_shares_a_
     ];
     let why = checks_failed(after_timeout(&rollup(&entries)));
     assert!(why.starts_with("only in the old run"), "{why}");
+}
+
+/// The wait is green after one more watch, a minute after the first.
+fn green_after_one_wait(s: &Script) {
+    let mut l = scripted("");
+    assert_eq!(l.wait_checks(), Ok(()));
+    assert_eq!(s.count(WATCH), 2);
+    assert_eq!(s.sleeps(), ["sleep 60"]);
 }
