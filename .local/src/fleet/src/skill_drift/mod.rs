@@ -234,7 +234,8 @@ struct Ctx {
     since: String,
     covered: String,
     seen: HashMap<String, String>,
-    route_docs: Vec<String>,
+    /// (path, text) of each route doc, read once for every hide candidate `routed` checks.
+    route_docs: Vec<(String, String)>,
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -719,10 +720,7 @@ impl Ctx {
 
     /// A path with the home directory written as `~`.
     fn tilde(&self, p: &str) -> String {
-        match p.strip_prefix(self.home.as_str()) {
-            Some(rest) if !self.home.is_empty() => format!("~{rest}"),
-            _ => p.to_string(),
-        }
+        agent_core::paths::tilde_in(Path::new(&self.home), Path::new(p))
     }
 
     /// `~/` and `$HOME/` at the start made the home directory.

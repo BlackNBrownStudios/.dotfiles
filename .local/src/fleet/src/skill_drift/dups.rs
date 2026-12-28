@@ -171,10 +171,7 @@ impl Dups<'_> {
     }
 
     fn tilde(&self, path: &str) -> String {
-        match path.strip_prefix(&format!("{}/", self.home)) {
-            Some(r) => format!("~/{r}"),
-            None => path.to_string(),
-        }
+        agent_core::paths::tilde_in(Path::new(self.home), Path::new(path))
     }
 }
 

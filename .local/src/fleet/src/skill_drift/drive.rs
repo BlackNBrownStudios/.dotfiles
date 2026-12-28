@@ -244,11 +244,10 @@ impl Ctx {
             "(^|[^[:alnum:]_-]){}([^[:alnum:]_-]|$)",
             crate::ere::re_quote(s)
         ));
-        self.route_docs.iter().filter(|f| **f != own).any(|f| {
-            super::lines(&read(f).unwrap_or_default())
-                .iter()
-                .any(|l| re.is_match(l))
-        })
+        self.route_docs
+            .iter()
+            .filter(|(f, _)| *f != own)
+            .any(|(_, text)| super::lines(text).iter().any(|l| re.is_match(l)))
     }
 }
 

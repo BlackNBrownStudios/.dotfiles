@@ -232,7 +232,7 @@ impl Ctx {
         ));
         let at = Ere::new(&format!("^{KNOB_RE}"));
         let docs = self.mode == Mode::Docs;
-        let (conf, def) = self.knobs().clone();
+        let (conf, def) = self.knobs();
         let mut found = Vec::new();
         for (n, l) in lines(text).into_iter().enumerate() {
             if l.contains(IGNORE) {
@@ -243,7 +243,7 @@ impl Ctx {
                     Some(c) if !c.is_ascii_uppercase() => &hit[c.len_utf8()..],
                     _ => hit.as_str(),
                 };
-                if let Some((k, msg)) = knob_finding(frag, &at, &conf, &def) {
+                if let Some((k, msg)) = knob_finding(frag, &at, conf, def) {
                     let at_n = if docs {
                         format!(" (line {})", n + 1)
                     } else {

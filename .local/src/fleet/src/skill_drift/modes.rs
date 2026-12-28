@@ -71,7 +71,14 @@ impl Ctx {
             );
             return 3;
         }
-        self.route_docs = self.route_docs_list();
+        self.route_docs = self
+            .route_docs_list()
+            .into_iter()
+            .map(|f| {
+                let text = read(&f).unwrap_or_default();
+                (f, text)
+            })
+            .collect();
         let state: HashMap<String, String> = cur
             .entries()
             .iter()
