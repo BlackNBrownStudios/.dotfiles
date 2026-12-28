@@ -603,45 +603,7 @@ impl Ctx {
             let paused = base.ends_with(".paused");
             let name = base.strip_suffix(".paused").unwrap_or(base);
             let name = name.strip_suffix(".yaml").unwrap_or(name);
-            let state_of = |ext: &str| cat(format!("{}/{name}.{ext}", self.wstate));
-            // First: a leftover TRIP of a paused watch reads no quarantine.
-            let ws = if paused {
-                "PAUSED".into()
-            } else {
-                state_of("state")
-            };
-            let tripped = ws == "TRIP" || ws == "ERROR";
-            let quarantined = if !tripped {
-                Value::Bool(false)
-            } else {
-                // A quarantine store that cannot be read is null, never "not quarantined" (ar-8863).
-                quarantine.as_deref().map_or(Value::Null, |q| {
-                    Value::Bool(crate::bench::watch::quarantined(q, &self.wstate, name, now))
-                })
-            };
-            let since = state_of("since");
-            let lr = state_of("lastrun");
-            // A paused watch is not polled on purpose, so it is never stale.
-            let stale = !paused && crate::bench::watch::is_stale(&f, &lr, now);
-            let severity = crate::bench::watch::trip_level(&f, &self.wstate);
-            let mut payload = Value::obj(vec![
-                (
-                    "state",
-                    Value::Str(if ws.is_empty() { "NEW".into() } else { ws }),
-                ),
-                ("paused", Value::Bool(paused)),
-                ("since", iso(&since)),
-                ("last_run", iso(&lr)),
-                ("tripped", Value::Bool(tripped)),
-                ("stale", Value::Bool(stale)),
-                ("since_epoch", epoch_num(&since)),
-                // The level of the trip on (a probe page: line) else the manifest severity, ranked
-                // because mqtt2prom drops text: the command-center catch-all warns on a low one.
-                ("severity", json::str_or_null(&severity)),
-                ("severity_rank", severity_rank(&severity)),
-                // A red its owner took on with an expiry: the rollup counts it a warning, not down.
-                ("quarantined", quarantined),
-            ]);
+            let mut payload = self.watch_payload(&f, name, paused, quarantine.as_deref(), now);
             if let Some(labels) = &labels {
                 put_labels(&mut payload, labels, name);
             }
@@ -654,6 +616,56 @@ impl Ctx {
             ));
         }
         out
+    }
+
+    /// One watch's state payload from its manifest `f` and watch-companion's files.
+    fn watch_payload(
+        &self,
+        f: &str,
+        name: &str,
+        paused: bool,
+        quarantine: Option<&str>,
+        now: i64,
+    ) -> Value {
+        let state_of = |ext: &str| cat(format!("{}/{name}.{ext}", self.wstate));
+        // First: a leftover TRIP of a paused watch reads no quarantine.
+        let ws = if paused {
+            "PAUSED".into()
+        } else {
+            state_of("state")
+        };
+        let tripped = ws == "TRIP" || ws == "ERROR";
+        let quarantined = if !tripped {
+            Value::Bool(false)
+        } else {
+            // A quarantine store that cannot be read is null, never "not quarantined" (ar-8863).
+            quarantine.map_or(Value::Null, |q| {
+                Value::Bool(crate::bench::watch::quarantined(q, &self.wstate, name, now))
+            })
+        };
+        let since = state_of("since");
+        let lr = state_of("lastrun");
+        // A paused watch is not polled on purpose, so it is never stale.
+        let stale = !paused && crate::bench::watch::is_stale(f, &lr, now);
+        let severity = crate::bench::watch::trip_level(f, &self.wstate);
+        Value::obj(vec![
+            (
+                "state",
+                Value::Str(if ws.is_empty() { "NEW".into() } else { ws }),
+            ),
+            ("paused", Value::Bool(paused)),
+            ("since", iso(&since)),
+            ("last_run", iso(&lr)),
+            ("tripped", Value::Bool(tripped)),
+            ("stale", Value::Bool(stale)),
+            ("since_epoch", epoch_num(&since)),
+            // The level of the trip on (a probe page: line) else the manifest severity, ranked
+            // because mqtt2prom drops text: the command-center catch-all warns on a low one.
+            ("severity", json::str_or_null(&severity)),
+            ("severity_rank", severity_rank(&severity)),
+            // A red its owner took on with an expiry: the rollup counts it a warning, not down.
+            ("quarantined", quarantined),
+        ])
     }
 
     /// The summary/feed line: whether this host holds the fleet lease. Every host sends it, a peer
