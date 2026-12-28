@@ -12,7 +12,7 @@
 
 use super::{kpi, sample};
 use crate::clock;
-use crate::json::{self, Value};
+use crate::json::{self, or_empty, Value};
 use crate::queue::owners::Item;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -80,16 +80,6 @@ pub fn read_scores(dir: &Path) -> Result<String, String> {
 /// `split("/") | last`: none for the empty string, whose split is `[]`.
 fn last_seg(s: &str) -> Option<&str> {
     (!s.is_empty()).then(|| s.rsplit('/').next().unwrap_or(s))
-}
-
-/// A key as jq's `.key // ""` reads it, as text.
-fn or_empty(v: &Value, k: &str) -> String {
-    let x = v.at(k);
-    if x.truthy() {
-        x.text()
-    } else {
-        String::new()
-    }
 }
 
 /// `match("/([^/]*?\\.md)"; "g") | .captures[0].string`: each `/<name>.md` in `t`, to the first
