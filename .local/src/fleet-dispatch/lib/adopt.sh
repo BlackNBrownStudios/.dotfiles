@@ -113,8 +113,8 @@ stall_try_back() {
 }
 
 # pr_twin_owner <slug> <item json> -> the other live queue item that owns this one's PR, by agent-queue's one owner
-# rule (owner-check --twin, fleet src/queue/owners.rs): one queued or running that names any PR of this item's pr: or
-# open_pr: (in its pr: or open_pr:) or lands it, else the item in review queued first (slug order on a tie); an item
+# rule (owner-check --twin, fleet src/queue/owners.rs): one queued or running that names any PR of this item's pr: (in
+# its pr: or open_pr:) or lands it, else the item in review queued first (slug order on a tie); an item
 # adopt-prs filed stands in for the PR's own item and outranks no other (owners.rs stand_in). Prints nothing when
 # this item is the owner, or the queue cannot be read. `add --pr` refuses a twin (agent-queue add_owners,
 # src/queue/addcheck.rs), but `set pr=` never does, so two items can park on one PR: ucp-486 and ucp-486-finish-landing
@@ -127,7 +127,7 @@ stall_try_back() {
 # REAP_SNAP jq walk (ar-9334): measured: 4 ms a call over 185 active items (2026-12-20).
 pr_twin_owner() {
   local prs=() refs=() r _ref slug _state step sess host
-  read -ra prs <<<"$(jq -r '[.pr // "", .open_pr // ""] | join(" ") | gsub(","; " ") | ascii_downcase' <<<"$2")"
+  read -ra prs <<<"$(jq -r '.pr // "" | ascii_downcase' <<<"$2")"
   for r in "${prs[@]}"; do [[ $r =~ ^[^/\ ]+/[^/\ ]+#[0-9]+$ ]] && refs+=(--pr "$r"); done
   [ "${#refs[@]}" -gt 0 ] || return 0
   while IFS=$'\t' read -r _ref slug _state step sess host; do
