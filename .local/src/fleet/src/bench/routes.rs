@@ -580,20 +580,15 @@ impl Ctx {
     /// coverage's route half: each standing watch (no expiry) and runner (`<agents>/*.conf`)
     /// whose row no line resolves, each watch no line names, and each watch on an `agent` route
     /// below high (`<key> below high`: the intake gate refuses its row, so its fix never gets an
-    /// item, ar-11757; the manifest's `severity:`, the level of every trip whose probe prints no
-    /// `page:` line, never one trip's override), one key a line; then each `owned:<row>` route as `key TAB row`. Nothing
-    /// with no watch or runner.
+    /// item, ar-11757; a `pass` route says its pass never starts, ar-11667), one key a line; then
+    /// each `owned:<row>` route as `key TAB row`. Nothing with no watch or runner.
     fn triage_coverage(&mut self, agents: &str) -> String {
         let expiry = Ere::new("^expiry: *[^n[:space:]]");
-        let high = Ere::new("^severity: *[\"']?(high|urgent)([\"'[:space:]#]|$)");
-        let (mut rows, mut low) = (String::new(), Vec::new());
+        let mut rows = String::new();
         for (path, n) in listed(&self.watches, ".yaml") {
             let lines = lines_of(&path);
             if lines.iter().any(|l| expiry.is_match(l)) {
                 continue;
-            }
-            if !lines.iter().any(|l| high.is_match(l)) {
-                low.push(n.clone());
             }
             rows += &format!("watch {n}\t{}\t-\n", self.triage_shape("watch", &n));
             if n == self.alert_watch {
@@ -626,13 +621,24 @@ impl Ctx {
                 continue;
             };
             let text = self.triage_shape("watch", n);
-            let named = self.triage_line(&text).is_some_and(|i| {
+            let Some(i) = self.triage_line(&text).filter(|&i| {
                 Ere::new(&format!("(^|[^a-z0-9_-]){n}([^a-z0-9_-]|$)")).is_match(&self.line(i).re)
-            });
-            if !named {
+            }) else {
                 out += &format!("{key}\n");
-            } else if route == "agent" && low.contains(&n.to_string()) {
-                out += &format!("{key} below high\n");
+                continue;
+            };
+            // An `agent` route files a row, which the intake gate takes from a watch only at high
+            // (ar-10988): below that no item is queued (ar-11757) and a `pass` never starts (ar-11667).
+            let l = self.line(i);
+            let sev = super::watch::severity(&format!("{}/{n}.yaml", self.watches));
+            if l.route == "agent" && !matches!(sev.as_str(), "high" | "urgent") {
+                if l.tags.split(is_ifs).any(|t| t == "pass") {
+                    out += &format!(
+                        "{key} below high: severity {sev} files no row, so its pass never starts\n"
+                    );
+                } else {
+                    out += &format!("{key} below high\n");
+                }
             }
         }
         out + &owned
@@ -1313,6 +1319,33 @@ mod tests {
             ctx(&e).coverage("/no/such/dir", "/no/such/cmd"),
             "skill the SKILL check failed: \n",
             "a check that cannot run is not a clean one"
+        );
+    }
+
+    #[test]
+    fn coverage_lists_a_pass_routes_watch_below_high() {
+        // a pass route's watch below high is listed (ar-11667); at high, or with no pass tag, it is not
+        let p = Scratch::new("routes-cov-pass");
+        write(
+            &p.0.join("watches/due.yaml"),
+            "severity: normal\nexpiry: null\n",
+        );
+        write(
+            &p.0.join("watches/hot.yaml"),
+            "severity: high\nexpiry: null\n",
+        );
+        write(&p.0.join("watches/plain.yaml"), "expiry: null\n");
+        routes(
+            &p,
+            &[
+                "^check.watch.: (due|hot) tripped\tagent\tboard-cleanup\trun a pass\t#size/m pass",
+                "^check.watch.: plain tripped\tagent\t-\tfix it\t-",
+                "^fix.hold.: ([a-z0-9-]+) went red\tagent\t-\tfix it\t-",
+            ],
+        );
+        assert_eq!(
+            ctx(&p).triage_coverage("/no/such/dir"),
+            "watch due below high: severity normal files no row, so its pass never starts\n"
         );
     }
 }
