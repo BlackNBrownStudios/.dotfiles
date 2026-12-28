@@ -119,43 +119,50 @@ build_cpus() {
 # user@1000 slice, and the kernel killed at the slice, not in a scope (ar-10550).
 BUILD_SLOT="${DOTFILES_AUTOPULL_BUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-autopull/build}/build.lock"
 
-# The deploy's claim on the slot's next turn: dotfiles-autopull holds it (build_first) while its pass builds, and any
-# other build that gets the slot while it is held lets the slot go and waits on the claim, so the deploy builds next and
-# keeps the slot between its crates. flock wakes its waiters in no order, so without it each landing's overlay builds
-# (agent-land, two cold agent-core builds each) took the slot ahead of the deploy: razer-laptop, 2026-12-23 21:53 and
-# 22:08, two passes spent their 900s budget waiting behind four landings and left main undeployed (ar-11632).
+# The deploy's claim on the slot's next turn: a dotfiles-autopull pass holds it (build_first) from its first staged build
+# to its last, and any other build that gets the slot while it is held lets the slot go and waits on the claim, so the
+# deploy builds next and keeps the slot between its crates. flock wakes its waiters in no order, so without it each
+# landing's overlay builds (agent-land, two cold agent-core builds each) took the slot ahead of the deploy: razer-laptop,
+# 2026-12-23 21:53 and 22:08, two passes spent their 900s budget waiting behind four landings and left main undeployed
+# (ar-11632). The after round holds no claim: no fast-forward waits on it, and its hour-long builds would hold every
+# landing off. fd 6 for the claim and 5 for a look at it: dotfiles-autopull holds 7 to 9 for its own locks.
 BUILD_FIRST="${BUILD_SLOT%/*}/build.first"
-BUILD_FIRST_HELD='' # set by build_first in the shell that holds the claim on fd 8; build_slot there takes the slot as its own
+BUILD_FIRST_HELD='' # set by build_first in the shell that holds the claim on fd 6; build_slot there takes the slot as its own
 
-# build_first: take the deploy's claim on fd 8, held until build_first_end or the shell exits. Run the work under it as
-# `<fn> 8>&-`: bash keeps fd 8 on a close-on-exec copy meanwhile, so no child left behind (an sccache server) holds the
-# claim. Shared: a pass and its after round
-# (another process) both hold it and take the slot in turn between them. A build that waits on the claim holds it
-# exclusive only for an instant, so the take waits at most that; past the guard the deploy goes on without its turn.
-# No flock (macOS): no claim.
+# build_first: take the deploy's claim on fd 6 unless this shell holds it, kept until build_first_end or the shell exits.
+# Run each build under it with 6>&- (bash keeps the claim on a close-on-exec copy meanwhile), so no child left behind
+# (an sccache server) holds the claim. Shared, and a build that looks at the claim holds it exclusive only for an
+# instant, so the take waits at most that; past the guard the deploy goes on without its turn. No flock (macOS): none.
 build_first() {
-  command -v flock >/dev/null 2>&1 || return 0
-  mkdir -p "${BUILD_FIRST%/*}" && exec 8>>"$BUILD_FIRST" || return 0
+  [ -z "$BUILD_FIRST_HELD" ] && command -v flock >/dev/null 2>&1 || return 0
+  mkdir -p "${BUILD_FIRST%/*}" && exec 6>>"$BUILD_FIRST" || return 0
   # mechanism: a guard on a stuck holder, against exclusive holds of an instant
-  flock -w 10 -s 8 && BUILD_FIRST_HELD=1 || { exec 8>&- && return 1; }
+  flock -w 10 -s 6 && BUILD_FIRST_HELD=1 || { exec 6>&- && return 1; }
 }
 
 # build_first_end: let the deploy's claim go.
 build_first_end() {
-  [ -z "$BUILD_FIRST_HELD" ] || { BUILD_FIRST_HELD='' && exec 8>&-; }
+  [ -z "$BUILD_FIRST_HELD" ] || { BUILD_FIRST_HELD='' && exec 6>&-; }
 }
 
-# build_first_wait <secs|''>: in a build_slot that holds the slot, 0 when the deploy holds no claim; else the slot goes
-# and this waits on the claim (at most <secs>), then 1 to take the slot again, or 75 past <secs>.
+# build_first_wait <secs|''>: in a build_slot that holds the slot, 0 when the deploy holds no claim (or the claim cannot
+# be read); else the slot goes and this waits on the claim, at most <secs>: 74 to take the slot again, 75 past <secs>.
 build_first_wait() {
-  [ -z "$BUILD_FIRST_HELD" ] && [ -e "$BUILD_FIRST" ] || return 0
+  [ -z "$BUILD_FIRST_HELD" ] && [ -r "$BUILD_FIRST" ] || return 0
   local rc=0
-  { flock -n 9 || {
-    flock -u 7
-    echo "waiting for the deploy's build (${BUILD_FIRST/#"$HOME"/\~}), it goes next" >&2
-    if [ -z "$1" ]; then flock 9; else flock -w "$(($1 > 0 ? $1 : 0))" 9 || rc=75; fi
-    [ "$rc" -ne 0 ] || rc=1
-  }; } 9<"$BUILD_FIRST"
+  {
+    flock -n -E 75 5 || rc=$?
+    if [ "$rc" -eq 75 ]; then
+      flock -u 7
+      echo "waiting for the deploy's build (${BUILD_FIRST/#"$HOME"/\~}), it goes next" >&2
+      rc=0
+      if [ -z "$1" ]; then flock -E 75 5 || rc=$?; else flock -w "$(($1 > 0 ? $1 : 0))" -E 75 5 || rc=$?; fi
+      # Waited out (or flock failed once the slot was let go): take the slot again.
+      [ "$rc" -eq 75 ] && [ -n "$1" ] || rc=74
+    else
+      rc=0
+    fi
+  } 5<"$BUILD_FIRST"
   return "$rc"
 }
 
@@ -179,7 +186,7 @@ build_slot() {
     fi
     if command -v flock >/dev/null 2>&1; then
       left=${secs:+$((secs - SECONDS + start))}
-      build_first_wait "$left" || { rc=$? && [ "$rc" -eq 1 ] && continue; return "$rc"; }
+      build_first_wait "$left" || { rc=$? && [ "$rc" -eq 74 ] && continue; return "$rc"; }
     fi
     build_room "${2:-}" && { BUILD_SLOT_HELD=1; return 0; }
     ! command -v flock >/dev/null 2>&1 || flock -u 7

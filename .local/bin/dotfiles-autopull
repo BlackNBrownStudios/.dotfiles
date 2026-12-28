@@ -615,17 +615,6 @@ sync_tree() {
 # after build gets AFTER_SECS of its own. A crate that failed at <rev> earlier in this pass (pull's
 # build, then attach_rust's) is not built or said again ($BUILD_TREE/failed).
 build_at() {
-  local rc=0
-  # The pass builds ahead of every other build waiting for the slot (agent-land's overlay builds), and keeps the
-  # slot between its crates (ar-11632).
-  build_first || log "the deploy's claim on the build slot was not taken, its builds wait their turn"
-  # 8>&-: the shell keeps the claim on a close-on-exec copy, so no child it starts (cargo, sccache, git) holds it.
-  build_tools_at "$@" 8>&- || rc=$?
-  build_first_end
-  return "$rc"
-}
-
-build_tools_at() {
   local rev crate bins member b rel out rc left deadline how key new
   BUILT=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
@@ -969,8 +958,12 @@ run_locked() {
 }
 
 # pass_start: the pass holds the lock, so it fixes the one deadline of its staged builds, notes when it
-# started (PASS_T0), and forgets the build failures of the pass before, which it tries again.
+# started (PASS_T0), and forgets the build failures of the pass before, which it tries again. It takes the deploy's
+# claim on the build slot (build_first), so its staged builds, pull's and attach_rust's, go ahead of every other build
+# waiting for the slot (agent-land's overlay builds) and keep it between crates; the pass runs each step under it with
+# 6>&- and lets it go once attach_all ends, before the after round (ar-11632).
 pass_start() {
+  build_first || log "the deploy's claim on the build slot was not taken, its builds wait their turn"
   PASS_T0=$(date +%s)
   BUILD_DEADLINE=$((PASS_T0 + BUILD_SECS))
   rm -f "$BUILD_DIR/failed"
@@ -1334,13 +1327,14 @@ if [ "${1:-}" = --now ]; then
     fetched=() lines=()
     for r in "${order[@]}"; do
       fetched+=("$(date +%s%N)")
-      line=$(pull "$r")
+      line=$(pull "$r" 6>&-)
       lines+=("$line")
       [[ "$line" != *": fast-forwarded "* ]] || PASS_MOVED=1
       # Another checkout speaks only when it moved or could not.
       if [ "$r" = "$repo" ]; then echo "$line"; else printf '%s\n' "$line" | grep -v ' already current at [0-9a-f]*$' || :; fi
     done
-    attach_all
+    attach_all 6>&-
+    build_first_end
     for i in "${!order[@]}"; do proved "$(phys "${order[$i]}")" "${fetched[$i]}" "${lines[$i]}"; done
     [ -z "${DOTFILES_AUTOPULL_BG:-}" ] || log "--now $2 (background): done; ${lines[0]##*$'\n'}"
     log "--now $2: the pass held the pass lock $(($(date +%s) - PASS_T0))s"
@@ -1365,14 +1359,15 @@ echo "$now" >"$STAMP"
 
 for repo in "${REPOS[@]}"; do
   [ -d "$repo/.git" ] || continue
-  line=$(pull "$repo")
+  line=$(pull "$repo" 6>&-)
   [[ "$line" != *": fast-forwarded "* ]] || PASS_MOVED=1
   # Only speak in the foreground: backgrounded from .zshrc it stays silent.
   if [[ -t 1 && "$line" == *": fast-forwarded "* ]]; then echo "$line"; fi
 done
 # Every pass attaches, moved or not: a checkout another tool pulled moved without this script, and
 # its new files would otherwise never link.
-line=$(attach_all)
+line=$(attach_all 6>&-)
+build_first_end
 [[ ! -t 1 || -z "$line" ]] || echo "$line"
 [ -n "${DOTFILES_AUTOPULL_LOCKED:-}" ] || after_pass "$@"
 exit 0

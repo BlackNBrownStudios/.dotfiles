@@ -193,14 +193,22 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   assert_failure 75
   assert_output "waiting for the deploy's build ($BATS_TEST_TMPDIR/build.first), it goes next"
   # The claim goes while it waits (the wait itself lets it go, so the test waits on no clock), and it builds.
-  flock() { case "$*" in "-w "*" 9") command flock -u 8 ;; esac; command flock "$@"; }
+  flock() { case "$*" in "-w "*" -E 75 5") command flock -u 6 ;; esac; command flock "$@"; }
   waited() { BUILD_FIRST_HELD='' && build_slot 600 && echo built; }
   run waited
   assert_success
   assert_output "waiting for the deploy's build ($BATS_TEST_TMPDIR/build.first), it goes next"$'\nbuilt'
-  # Negative control: with no claim held, a build takes the free slot and says nothing.
+  # A claim it cannot read is no claim: the build takes the slot at once, never spinning on it.
   unset -f flock
   build_first_end
+  build_first
+  chmod 000 "$BUILD_FIRST"
+  BUILD_FIRST_HELD='' run build_slot 0
+  assert_success
+  assert_output ''
+  # Negative control: with no claim held, a build takes the free slot and says nothing.
+  build_first_end
+  chmod 644 "$BUILD_FIRST"
   BUILD_FIRST_HELD='' run build_slot 0
   assert_success
   assert_output ''
