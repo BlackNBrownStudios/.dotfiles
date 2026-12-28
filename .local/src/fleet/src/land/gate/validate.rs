@@ -34,7 +34,7 @@ pub fn gate(c: &mut Ctx) -> Gate {
         .filter(|v| !v.is_empty())
         .and_then(|v| c.show(v));
     if let Some(vit) = &vit {
-        let covered = covers(c, &c.head, head_of(&vslug));
+        let covered = covers(c, &c.head, head_of(&vslug)) && merged_clean(c, &vslug);
         let got = if covered {
             posted(c, &vslug, vit)?
         } else {
@@ -267,9 +267,20 @@ fn wait(c: &Ctx, why: &str) -> Gate {
     Err(Stop::Exit(VALIDATE_WAIT))
 }
 
-/// Whether the fail VSLUG posted on SHA holds on HEAD. It does only across git's own merges of the base: a merge that
-/// resolved a conflict (often the very fix the verdict asked for) is the author's own code, which a new validate item
-/// reviews. A fail on the body alone holds while the body reads as it did.
+/// Whether HEAD adds to the head VSLUG reviews only git's own merges of the base. A merge that resolved a conflict (often
+/// the very fix a fail asked for) is the author's own code, which no verdict or waiting review on the older head saw, so
+/// a new validate item reviews it.
+fn merged_clean(c: &Ctx, vslug: &str) -> bool {
+    let vhead = head_of(vslug);
+    if c.head.starts_with(vhead) || merges_clean(".", "HEAD", vhead, &c.onto()) {
+        return true;
+    }
+    println!("validate: HEAD {} merged {} with changes of its own since {vhead}, so a new validate item reviews it", cut(&c.head), c.base);
+    false
+}
+
+/// Whether the fail VSLUG posted on SHA, which HEAD covers by git's own merges alone, holds on HEAD. A fail on the body
+/// alone holds while the body reads as it did.
 fn ruled(c: &Ctx, (vslug, vit): (&str, &Value), sha: String, desc: String) -> Gate<Posted> {
     let body = if marked(&desc) {
         review::body_now(c).or_else(|e| {
@@ -285,14 +296,9 @@ fn ruled(c: &Ctx, (vslug, vit): (&str, &Value), sha: String, desc: String) -> Ga
     } else {
         String::new()
     };
-    let clean = merges_clean(".", "HEAD", &sha, &c.onto());
-    let fix = match hold(clean, &desc, &body) {
+    let fix = match hold(&desc, &body) {
         Hold::Holds => "a new head",
         Hold::HoldsBody => "an edit of the PR body (or a new head)",
-        Hold::Merged => {
-            println!("validate: {vslug} failed {}; HEAD {} merged {} with changes of its own, so a new validate item reviews it", cut(&sha), cut(&c.head), c.base);
-            return Ok(Posted::Stale);
-        }
         Hold::Edited => {
             println!("validate: #{}'s body changed since {vslug} failed it, so a new validate item reviews it", c.pr);
             // A reviewer that has ruled will not look again: its item, when not closed yet, is dropped like an older

@@ -105,6 +105,38 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '.headless_land // ""')" "$h2 $host"
 }
 
+# ar-11411: the queue merges a PR its session handed off, and reap closed the item with its After deploy: steps never added.
+@test "reap: a handed-off item whose PR the queue merged is recorded by a headless agent-land, and closes here only once that ended or for an item not handed off" {
+  pr_item OPEN
+  run cmd_reap
+  agent-queue set fix-crash end_reason=handoff >/dev/null
+  sed -i 's/^agent: claude$/agent: claude\nawaiting: o\/game#12/' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md
+  stub systemctl '[ -e "$NOTES_FIXTURE/land-unit.active" ]'
+  stub journalctl 'echo "agent-land: could not record"'
+  echo 0 > "$NOTES_FIXTURE/land-unit.rc"
+  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
+  # The load holds it for a later pass: a lander on a worker is no way to record a merge.
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  run cmd_reap
+  assert_not_called '--unit fleet-land-fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
+  run cmd_reap
+  assert_success
+  : > "$NOTES_FIXTURE/land-unit.active"
+  run grep -c -- '--unit fleet-land-fix-crash .* -- agent-land 12 --repo o/game --item fix-crash$' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .merged] | join("|")')" "review|$OID"
+  # It ended with the item still in review: one try per merge, then reap closes it as before.
+  rm "$NOTES_FIXTURE/land-unit.active"
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .status] | join("|")')" 'done|ok'
+  run grep -c -- '--unit fleet-land-fix-crash' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+}
+
 # The validation of #5882: a reap started a unit for every green PR, past the dispatch hold and the load pace, and
 # agent-land's overlay_gate runs bats here, so a backlog of 11 green PRs ran 11 at once.
 @test "reap: a green PR's headless land waits, with no lander, under the dispatch hold, the load pace with no worker open, and after the pass's one start" {
