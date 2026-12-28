@@ -486,7 +486,7 @@ STUB
   assert_equal "$(cx_cost)" '[null,null]'
   cx_prices
   jq -c 'select(.type == "turn_context") |= (.payload.model = "gpt-6-luna")' "$SO_CODEX_SESSIONS"/2026/10/19/rollout-*-cx-root.jsonl > "$SANDBOX/r.jsonl"
-  jq -cn --arg t "$(jq -r '.timestamp' "$SANDBOX/r.jsonl" | head -1)" '{timestamp: $t, type: "turn_context", payload: {model: "gpt-6.1-sol"}}' >> "$SANDBOX/r.jsonl"
+  jq -cn --arg t "$(jq -r '.timestamp' "$SANDBOX/r.jsonl" | awk 'NR<=1')" '{timestamp: $t, type: "turn_context", payload: {model: "gpt-6.1-sol"}}' >> "$SANDBOX/r.jsonl"
   mv "$SANDBOX/r.jsonl" "$SO_CODEX_SESSIONS"/2026/10/19/rollout-2026-10-19T00-00-00-cx-root.jsonl
   run "$SUBJECT" run --all
   assert_success

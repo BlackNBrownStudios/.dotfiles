@@ -1,0 +1,25 @@
+agentctl-session-outcomes - nightly, model-free record of what each session did.
+
+  agentctl-session-outcomes [run] [--all]                observe due sessions (--all: every one)
+  agentctl-session-outcomes worst [--by hook|skill] [--project P] [--days N] [-n N] [--json]
+  agentctl-session-outcomes card <session-id prefix> [--json]   one session's full card
+  agentctl-session-outcomes ran [--days N] [-n N]        per skill, the newest N sessions that ran it, one JSON line each
+  agentctl-session-outcomes ended [--days N]             the sessions that stopped that recently, one JSON line each, newest first
+  agentctl-session-outcomes langfuse [--all]             push outcomes and judge verdicts to Langfuse as scores
+  agentctl-session-outcomes backfill-harness YYYY-MM     give that month's rows with no harness one
+  agentctl-session-outcomes rework DIR [--days N] [--until T] [--sample N]   rework over a repo's commits
+  agentctl-session-outcomes lessons [--days N] [--json [--seen]] [--cached]   did each lesson with a sig change behaviour
+  agentctl-session-outcomes headless-rows                this machine's opencode, Codex and agy rows (what `run` reads of a worker)
+  agentctl-session-outcomes transcript-reads             stdin: {session_id, transcript} lines; this machine's read of each (what `run` reads of the host that wrote it)
+
+run (also the bare call): every registry session (sessions.jsonl of the sessions store) that is new, was
+resumed, or just turned 7 days old gets one line in the outcomes store. Outcomes: WORKED = lines written,
+NOOP = nothing due, STALLED (exit 1) = a read or a write failed, in which case NOTHING is written and the
+next run catches up. --all observes every session again, so a fixed detector reaches sessions already
+past their final observation. A headless session (`claude -p`, a runner) files under project `_runner`
+with no corrections: nobody is there to correct it. Every run ends with `langfuse`: rows observed since
+the last push go to Langfuse as session scores, and each judge verdict that names its call as a score on
+that call's session. URL: SO_LF_URL (the private runner conf sets it). Key: the file SO_LF_KEY_FILE names
+(the same conf), "pk-lf-...:sk-lf-...", a file so the fleet lease holder, which has no rbw, reads it.
+With either missing the push is skipped; a failed one is sent again by the next run. The marks live in
+the outcomes store (.langfuse/), which syncs, so they follow the fleet lease (ar-9288).

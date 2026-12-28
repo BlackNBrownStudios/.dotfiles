@@ -321,7 +321,7 @@ impl Row {
 
     /// Counted in the feed's `totals.open` (notes-cli `FeedRow::on_board`): a human row open or
     /// started, never an epic nor held, or an agent row on the agent board.
-    /// The Board card ranks its late and requested rows over these, so its parts sum to `open`.
+    /// The Tasks card ranks its late and requested rows over these, so its parts sum to `open`.
     pub fn on_board(&self) -> bool {
         match self.who() {
             "human" => self.state != "done" && !self.is_epic() && !self.held(),
@@ -696,7 +696,7 @@ impl Feed {
         })
     }
 
-    /// The rows `totals.open` counts ([`Row::on_board`]), in `open_rows`' order: the Board card ranks these.
+    /// The rows `totals.open` counts ([`Row::on_board`]), in `open_rows`' order: the Tasks card ranks these.
     pub fn counted_rows(&self) -> Vec<&Row> {
         let mut rows = self.open_rows(None);
         rows.retain(|r| r.on_board());

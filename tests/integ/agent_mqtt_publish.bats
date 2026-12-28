@@ -287,101 +287,22 @@ age_reads() {
   assert_equal "$(payload agents/testhost/summary/pager)" ''
 }
 
-# sessions_figures <headline> <working> <need you>: the lease host's cards document, with the Sessions figures.
-sessions_figures() {
-  overview_stub 'exit 1'
-  cards_stub "{\"state\":\"ok\",\"figures\":{\"sessions_headline\":$1,\"sessions_working\":$2,\"sessions_need_you\":$3},\"sections\":[]}"
-}
-
-@test "the sessions figures are hub-core's, every host, not a count of this host's panes" {
-  # Three panes here, but the Sessions card counts 9 over every host: the sensor says 9.
-  printf 'a:1\t~\tp1\tt1\nb:1\t!\tp2\tt2\nc:1\t\xe2\x9c\x93\tp3\tt3\n' > "$NOTES_FIXTURE/agent-panel.list"
-  sessions_figures 9 4 2
-  run "$PUB" --quiet
-  p="$(payload agents/testhost/summary/sessions)"
-  assert_equal "$(jq -r .state <<< "$p")" 9
-  assert_equal "$(jq -r .working <<< "$p")" 4
-  assert_equal "$(jq -r .attention <<< "$p")" 2
-  assert_equal "$(jq -r '.sessions | length' <<< "$p")" 3
-}
-
-@test "a host that reads no cards publishes no session figure, never a pane count" {
-  printf 'a:1\t~\tp1\tt1\nb:1\t!\tp2\tt2\n' > "$NOTES_FIXTURE/agent-panel.list"
-  run "$PUB" --quiet
-  p="$(payload agents/testhost/summary/sessions)"
-  assert_equal "$(jq -c '[.state, .working, .attention]' <<< "$p")" '[null,null,null]'
-  assert_equal "$(jq -r '.sessions | length' <<< "$p")" 2
-}
-
-@test "sessions are grouped per project like the waybar module, most urgent status wins" {
-  printf 'a:1\t~\tplatform\tt1\na:2\t!\tplatform\tt2\nb:1\t\xe2\x9c\x93\tdotfiles\tt3\n' > "$NOTES_FIXTURE/agent-panel.list"
+# ar-11197: the publisher sends no asks or sessions topics. A host that had sent them still has them in
+# its sent cache, so the next run retracts each with its discovery config.
+@test "a host that had sent the asks and sessions topics retracts them and their discovery configs (ar-11197)" {
+  local t old=(
+    agents/testhost/summary/asks_open homeassistant/sensor/agent_testhost_summary_asks_open/config
+    agents/testhost/summary/sessions homeassistant/sensor/agent_testhost_summary_sessions/config
+    agents/testhost/sessions/dotfiles homeassistant/sensor/agent_testhost_sessions_dotfiles/config
+  )
+  mkdir -p "$HOME/.local/state/agent-mqtt/sent"
+  for t in "${old[@]}"; do printf '{"state":1}' > "$HOME/.local/state/agent-mqtt/sent/${t//\//%}"; done
   run "$PUB" --quiet
   assert_success
-  p="$(payload agents/testhost/sessions/platform)"
-  assert_equal "$(jq -r .state <<< "$p")" attention
-  assert_equal "$(jq -r .glyphs <<< "$p")" '~!'
-  assert_equal "$(jq -r .count <<< "$p")" 2
-  assert_equal "$(jq -r .state <<< "$(payload agents/testhost/sessions/dotfiles)")" idle
-  c="$(payload homeassistant/sensor/agent_testhost_sessions_platform/config)"
-  assert_equal "$(jq -r .default_entity_id <<< "$c")" sensor.agent_sessions_platform
-}
-
-@test "each session carries its bucket from the fleet state document, joined by target" {
-  printf 'a:1\t\xe2\x9c\x93\tplatform\tt1\na:2\t~\tplatform\tt2\n' > "$NOTES_FIXTURE/agent-panel.list"
-  mkdir -p "$XDG_STATE_HOME/fleet"
-  echo '{"schema":1,"generated_at":"2026-10-28T20:00:00Z","sessions":[{"target":"a:1","bucket":"NEEDS"}],"main":[{"repo":"unity-core-playground","reason":"red"}],"counts":{"NEEDS":1,"STALLED":0}}' \
-    > "$XDG_STATE_HOME/fleet/state.json"
-  run "$PUB" --quiet
-  assert_success
-  p="$(payload agents/testhost/summary/sessions)"
-  assert_equal "$(jq -c .main_red <<< "$p")" '["unity-core-playground"]'
-  assert_equal "$(jq -r '.sessions[0].bucket' <<< "$p")" NEEDS
-  # a session the document has not seen yet has no bucket; it is never guessed
-  assert_equal "$(jq -r '.sessions[1].bucket' <<< "$p")" null
-  # every bucket the document counts is named, an empty one as 0, so a reader keyed on the
-  # bucket never keeps an emptied bucket's last count; the counts are the document's own
-  assert_equal "$(jq -c -S .buckets <<< "$p")" '{"NEEDS":1,"STALLED":0,"unknown":0}'
-  assert_equal "$(jq -r .fleet_state_at <<< "$p")" 2026-10-28T20:00:00Z
-  assert_equal "$(jq -r .needs <<< "$(payload agents/testhost/sessions/platform)")" 1
-}
-
-@test "the shepherd pass's pane (label shepherd in the document) is not a session" {
-  printf 'a:1\t~\tplatform\tt1\nhub/dotfiles:9\t~\tdotfiles\tpass\n' > "$NOTES_FIXTURE/agent-panel.list"
-  mkdir -p "$XDG_STATE_HOME/fleet"
-  echo '{"schema":1,"sessions":[{"target":"hub/dotfiles:9","bucket":"WORKING","labels":["manual","shepherd"]}],"counts":{"WORKING":0}}' \
-    > "$XDG_STATE_HOME/fleet/state.json"
-  run "$PUB" --quiet
-  assert_success
-  p="$(payload agents/testhost/summary/sessions)"
-  assert_equal "$(jq -r '.sessions | length' <<< "$p")" 1
-  assert_equal "$(jq -r '.sessions[0].target' <<< "$p")" a:1
-  assert_equal "$(payload agents/testhost/sessions/dotfiles)" ''
-  # negative control: manual alone is still a session
-  jq '.sessions[0].labels = ["manual"]' "$XDG_STATE_HOME/fleet/state.json" > "$SANDBOX/s" && mv "$SANDBOX/s" "$XDG_STATE_HOME/fleet/state.json"
-  run "$PUB" --quiet
-  assert_equal "$(jq -r '.sessions | length' <<< "$(payload agents/testhost/summary/sessions)")" 2
-}
-
-@test "no fleet state document: sessions still publish, with no bucket" {
-  printf 'a:1\t~\tplatform\tt1\n' > "$NOTES_FIXTURE/agent-panel.list"
-  run "$PUB" --quiet
-  assert_success
-  p="$(payload agents/testhost/summary/sessions)"
-  assert_equal "$(jq -r '.sessions | length' <<< "$p")" 1
-  assert_equal "$(jq -r '.sessions[0].bucket' <<< "$p")" null
-  assert_equal "$(jq -c .main_red <<< "$p")" '[]'
-}
-
-@test "a project whose last session closed is deleted from HA" {
-  printf 'a:1\t~\tplatform\tt1\nb:1\t~\tdotfiles\tt3\n' > "$NOTES_FIXTURE/agent-panel.list"
-  "$PUB" --quiet
-  : > "$PUBLOG"
-  printf 'b:1\t~\tdotfiles\tt3\n' > "$NOTES_FIXTURE/agent-panel.list"
-  run "$PUB" --quiet
-  assert_success
-  grep -qxF "homeassistant/sensor/agent_testhost_sessions_platform/config"$'\t' "$PUBLOG"
-  run grep -qxF "homeassistant/sensor/agent_testhost_sessions_dotfiles/config"$'\t' "$PUBLOG"
-  assert_failure
+  for t in "${old[@]}"; do
+    grep -qxF "$t"$'\t' "$PUBLOG"
+    [ ! -e "$HOME/.local/state/agent-mqtt/sent/${t//\//%}" ]
+  done
 }
 
 @test "diff: a second run with nothing changed sends nothing" {
@@ -742,7 +663,7 @@ sessions_figures() {
 }
 
 @test "cards: agent-web's widget document rides as an attribute and its state is the worst card's level" {
-  doc='{"version":0,"title":"Fleet","updated_at":"2026-11-21T20:00:00Z","state":"bad","figures":{"queue_on_deck":13,"done_shipped":12},"sections":[{"id":"queue","items":[{"kind":"metric","value":"13","unit":"on deck, 1..."},{"kind":"pill","label":"Held","value":"4"}]}]}'
+  doc='{"version":0,"title":"Fleet","updated_at":"2026-11-21T20:00:00Z","state":"bad","figures":{"queue_on_deck":13,"done_headline":12},"sections":[{"id":"queue","items":[{"kind":"metric","value":"13","unit":"on deck, 1..."},{"kind":"pill","label":"Held","value":"4"}]}]}'
   cards_stub "$doc"
   run "$PUB" --quiet
   assert_success

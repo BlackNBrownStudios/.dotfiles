@@ -1,10 +1,11 @@
-//! The `ask-hold` check of `fleet-bench pipeline --check` over the active queue items (chain.sh's
-//! `pipeline_check`): a queued item a pending ask names as its task with no `ask:<id>` tag holding
-//! it, as the one line the check prints, or None when it passes. Its `held` check is fleet-dispatch
-//! held-rows.sh `held_items`, the selection the reap itself reads (ar-10535).
+//! Two checks of `fleet-bench pipeline --check` over the active queue items (native/chain_verbs.rs
+//! `probe`), each the one line the check prints, or None when it passes: `ask-hold`, a
+//! queued item a pending ask names as its task with no `ask:<id>` tag holding it, and `held`, a queued
+//! item a reap step returns to its board row (dispatch/heldrows.rs, the reap's own selection, ar-10535).
 
 use crate::ask::list::COLUMNS;
 use crate::bench::R;
+use crate::dispatch::{heldrows, key_text};
 use crate::json::Value;
 
 /// "<n> <what>: <the first five, comma-joined>", or None for none.
@@ -21,6 +22,15 @@ fn text<'a>(it: &'a Value, key: &str) -> R<&'a str> {
         Value::Str(s) => Ok(s),
         v => Err(format!("{key} {} is not a string", v.to_json())),
     }
+}
+
+/// `held`: each queued item a reap step returns, with its hold.
+pub fn held(items: &[Value], now: i64) -> Option<String> {
+    let held = heldrows::Queue::of(items, now).held();
+    let hits = held
+        .iter()
+        .map(|it| format!("{} ({})", key_text(it, "slug"), heldrows::why(it)));
+    line(hits.collect(), "queued on a gate its board row can carry")
 }
 
 /// `ask-hold`: each queued item a pending ask (a row of `agent-ask list --all`, by

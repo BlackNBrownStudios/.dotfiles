@@ -1,6 +1,11 @@
 # shellcheck shell=bash
-# This file is SOURCED, never executed, so it carries a shell directive rather
-# than a shebang (SC2148).
+# This file is SOURCED by a shell, so it carries a shell directive rather than a shebang (SC2148).
+# A caller that is no shell runs it as a program, `bash claude-telemetry.sh <verb>`:
+#   launch-env [dir]    print claude_launch_env's launch-line prefix (claude-acct park, unpark, move)
+#   exec <command...>   exec the command with this file's environment (the shepherd's pass)
+#   launch <command...> the same, labelled for this directory and queue item (claude-acct run reads it
+#                       from `launch env -0`, then starts claude itself); a label that fails says why
+#                       and leaves the ones the caller had
 #
 # claude-telemetry.sh — the ONE definition of Claude Code's OTel export env.
 #
@@ -36,6 +41,9 @@
 # On-LAN it resolves in a few ms (telemetry on); off-LAN it is killed at 0.3s and
 # telemetry stays off, which is the intent. That timeout matters even more on the headless
 # path: a runner fires every 12 minutes, and an 8s stall on each would be permanent.
+# A cut lookup (rc 124) is asked once more: one stalled lookup kept a queue session dark for its whole
+# 98 minutes (2026-12-22, ar-11353). The second answer counts only when it is the home address, since a
+# resolver on another network may by then have cached what it was too slow to say the first time.
 
 # The labels and the launch line are computed in Rust (`agent-core telemetry`, the fleet crate's
 # core_cli/telemetry.rs); these functions wrap it. Its agent-core is the one beside this lib (its
@@ -83,7 +91,16 @@ case "$CLAUDE_AUTO_DROP_TOOLS" in
 esac
 export CLAUDE_AUTO_DROP_TOOLS
 
-if timeout 0.3 getent hosts hp-victus >/dev/null 2>&1; then
+# _ct_home_answers: hp-victus resolves within 0.3s to CC_OTLP_ADDR, its address in the private
+# command-center env. No address there: rc 1, and telemetry stays off.
+_ct_home_answers() {
+    local home got
+    # shellcheck source=/dev/null
+    home="$(. "$HOME/.config/command-center/env" 2>/dev/null && printf '%s' "${CC_OTLP_ADDR:-}")"
+    [ -n "$home" ] && got="$(timeout 0.3 getent hosts hp-victus 2>/dev/null)" && [ "${got%%[[:space:]]*}" = "$home" ]
+}
+
+if timeout 0.3 getent hosts hp-victus >/dev/null 2>&1 || { [ $? = 124 ] && _ct_home_answers; }; then
     # claude_otel_attr <key>[=<value>]... -> OTEL_RESOURCE_ATTRIBUTES with each <key> set to <value>,
     # or dropped when there is none, and every other attribute kept: a value someone else set
     # survives, and sourcing this twice never stacks copies.
@@ -165,3 +182,19 @@ claude_launch_env() {
     command -v claude_telemetry_launch >/dev/null 2>&1 && lan=on
     _ct_core launch-env "$lan" "${OTEL_RESOURCE_ATTRIBUTES:-}" "${AGENT_QUEUE_ITEM:-}" "${1:-$PWD}"
 }
+
+# Run as a program, not sourced. An exec keeps the pid, so a caller's scope and signals reach the command.
+if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
+    case "${1:-}:$#" in
+        launch-env:1 | launch-env:2) claude_launch_env "${@:2}"; exit ;;
+        exec:1 | launch:1) ;;
+        exec:*) exec "${@:2}" ;;
+        launch:*)
+            if declare -F claude_telemetry_launch >/dev/null && _ct_attrs="$(claude_telemetry_launch)"; then
+                export OTEL_RESOURCE_ATTRIBUTES="$_ct_attrs"
+            fi
+            exec "${@:2}" ;;
+    esac
+    echo "usage: claude-telemetry.sh launch-env [dir] | exec <command...> | launch <command...>" >&2
+    exit 2
+fi

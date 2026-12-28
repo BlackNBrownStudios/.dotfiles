@@ -594,6 +594,12 @@ impl Registry {
             .collect()
     }
 
+    /// The stage rung a deploy channel serves (the registry's `channels`), None for a word it does
+    /// not map.
+    pub fn channel_stage(&self, channel: &str) -> Option<&str> {
+        self.raw.get("channels")?.get(channel)?.as_str()
+    }
+
     /// The project whose release tag numbers `name`'s versions (stages.md, "Versions"): a key
     /// with `buildTags` whose `repo` is another tracker declaring a `tagGlob`, a game built from
     /// the playground. The one definition: notes applies it (`projects::version_parent_dir`, only
@@ -1054,6 +1060,16 @@ mod tests {
         assert!(r.build_workflows("Org/bats").is_empty());
         assert_eq!(r.artifact_store("Org/bats"), None);
         assert_eq!(r.artifact_store("Org/nobody"), None);
+    }
+
+    #[test]
+    fn a_channel_names_the_rung_it_serves() {
+        let r = Registry::parse(r#"{"channels": {"internal": "alpha", "odd": 1}}"#).unwrap();
+        assert_eq!(r.channel_stage("internal"), Some("alpha"));
+        // negative control: a word the map does not name, a value that is no rung, no map at all.
+        assert_eq!(r.channel_stage("prod"), None);
+        assert_eq!(r.channel_stage("odd"), None);
+        assert_eq!(Registry::parse("{}").unwrap().channel_stage("prod"), None);
     }
 
     #[test]

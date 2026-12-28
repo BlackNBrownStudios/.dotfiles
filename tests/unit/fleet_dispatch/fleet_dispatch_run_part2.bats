@@ -203,6 +203,9 @@ load 'run'
   assert_not_called 'model-lane classify Fix the menu sides'
   assert_not_called 'weight'
   assert_called 'model-lane log --item fix-menu --task fix(menu): sides overlap --lane sonnet'
+  # and classify reads it, to leave out a pair model-lane score holds off the role (ar-11083)
+  run grep -E '^model-lane classify .* --role menu$' "$NOTES_FIXTURE/calls.log"
+  assert_success
   # fleet-bench models --by role reads the run's role for an item no outcome row names a system for
   run grep -E '^model-lane log .* --role menu$' "$NOTES_FIXTURE/calls.log"
   assert_success

@@ -13,6 +13,7 @@ setup() {
   export HOME="$S/home"; mkdir -p "$HOME"
   export FORGEJO_TOKEN=tok SO_FORGEJO_GATE_WAIT=0 SO_CURL="$S/curl" APP_FLAGS_KUBECTL="$S/kubectl" AFS="$S"
   APP="$ROOT/.local/bin/app-flags"
+  eval "$(agent-core settings shell)"; unset $SETTINGS_AGENT_ENV   # a run from an agent session is not agent-web's
   cat > "$S/app-flags.json" <<'C'
 {"host":"git.test","repo":"o/home-config","ref":"master","kube_context":"ctx","confirm":[],
  "links":[{"app":"pmp","label":"PMP in-app flags","url":"https://pmp.test/admin/flags","note":"In its own admin screen."}]}
@@ -103,6 +104,18 @@ cm() {
   assert_success
   run jq -r .message "$S/put.json"
   assert_output 'flags(a): X_ENABLED true -> false (by agent-web)'
+  # kblab uses the same runner: one an agent session ran is not agent-web's
+  run bash -c "CLAUDECODE=1 AGENT_AUDITED=\$\$ '$APP' set a X_ENABLED false; :"
+  assert_success
+  run jq -r .message "$S/put.json"
+  assert_output 'flags(a): X_ENABLED true -> false (by hand)'
+  # a session check that cannot run is no proof of agent-web
+  mkdir "$S/broken"; printf '#!/bin/sh\nexit 127\n' > "$S/broken/agent-core"; chmod +x "$S/broken/agent-core"
+  rm "$S/put.json"
+  run bash -c "PATH='$S/broken':\$PATH AGENT_AUDITED=\$\$ '$APP' set a X_ENABLED false; :"
+  assert_success
+  run jq -r .message "$S/put.json"
+  assert_output 'flags(a): X_ENABLED true -> false (by hand)'
 }
 
 @test "set: the value it already has, a non-bool, an unknown flag or app, a bad name: no commit" {

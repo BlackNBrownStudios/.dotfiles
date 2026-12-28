@@ -21,7 +21,7 @@
     "Stop": [
       {
         "hooks": [
-          { "type": "command", "command": "bash $HOME/.claude/hooks/pre-stop-checks.sh --checks-only", "timeout": 600 },
+          { "type": "command", "command": "bash $HOME/.claude/hooks/pre-stop-checks.sh --checks-only", "timeout": 1200 },
           { "type": "command", "command": "bash $HOME/.claude/hooks/codex-item-stop.sh", "timeout": 30 }
         ]
       }

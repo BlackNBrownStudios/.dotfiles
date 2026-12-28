@@ -28,13 +28,15 @@ pub(super) fn locked<T>(s: &Setting, read: impl FnOnce() -> T) -> Result<T, i32>
     }
 }
 
-/// The lines on stdout, or kept for hub-core when the verb runs in its process (hub.rs).
+/// The lines on stdout, or kept for hub-core when the verb runs in its process (hub.rs). A kept
+/// read takes no stdout lock: a caller that holds it while waiting on the read would never return.
 pub(super) fn print(lines: &[String]) {
+    if super::hub::keep(lines) {
+        return;
+    }
     let mut out = std::io::stdout().lock();
     for l in lines {
-        if !super::hub::out(l) {
-            let _ = writeln!(out, "{l}");
-        }
+        let _ = writeln!(out, "{l}");
     }
 }
 

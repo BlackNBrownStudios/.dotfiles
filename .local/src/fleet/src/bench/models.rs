@@ -1,6 +1,7 @@
 //! fleet-bench models (lib/kpi.sh models_json): the queue items finished in the window, the
-//! model-lane runs and (split by role) the sessions' subagent runs, joined to the sessions' outcomes,
-//! as one row per model, run type and (by --by) class, role or lane; and the tables the scorecard cuts from those rows (models_section,
+//! model-lane runs and (split by role) the sessions' subagent runs and the runner calls, joined to the
+//! sessions' outcomes, as one row per model, run type and (by --by) class, role or lane; and the tables
+//! the scorecard cuts from those rows (models_section,
 //! trainee_section). Each prints what the jq it replaced printed, byte for byte.
 //!
 //! The run-type profiles (run-types.json) provide the harness keys and lists used here.
@@ -11,15 +12,11 @@ use super::board;
 use super::items::sids;
 use super::kpi::{put, round_to, Obj};
 use crate::clock::epoch;
-use crate::json::{self, count, Value};
+use crate::json::{self, count, text, Value};
 use crate::lane_runs::lane_runs;
 use agent_core::transcript::model_alias as alias;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
-
-fn text(s: &str) -> Value {
-    Value::Str(s.into())
-}
 
 fn opt(s: &Option<String>) -> Value {
     s.as_deref().map_or(Value::Null, text)
@@ -389,8 +386,8 @@ impl<'a> Ctx<'a> {
             .as_str()
             .filter(|s| !s.is_empty())
             .map(String::from)
-            .or_else(|| self.spent_most(&ids))
-            .map_or_else(|| "unrecorded".to_string(), |m| alias(&m));
+            .or_else(|| self.spent_most(&ids));
+        let m = model_cell(m);
         let key = (
             Some(m),
             self.rt.row(v).to_string(),
@@ -457,6 +454,8 @@ pub struct Inputs<'a> {
     pub items: &'a [Value],
     /// outcomes_latest's `{session_id: row}`.
     pub outcomes: &'a Value,
+    /// `calls::made`'s cut of the runner call ledger; empty unless split by role.
+    pub calls: &'a [Value],
     /// model-lane's run log and its voids, as written.
     pub lane_log: &'a str,
     pub voids: &'a str,
@@ -529,11 +528,6 @@ fn run_rows<'a>(
         .collect()
 }
 
-/// The epoch the `days` window ending at `now` starts at.
-fn window_start(now: i64, days: &Value) -> i64 {
-    now - (days.as_f64().unwrap_or(0.0) as i64) * 86400
-}
-
 /// Since when a report split `by` counts subagent runs: only by role, and not by class, which no
 /// run carries.
 pub fn subagents_since(by: &str, now: i64, days: &Value) -> Option<i64> {
@@ -571,6 +565,58 @@ fn subagent_pairs(ctx: &Ctx, i: &Inputs) -> BTreeMap<Pair, usize> {
     out
 }
 
+/// A pair's runner calls in the window: how many, and what the priced ones cost.
+#[derive(Default)]
+struct Runner {
+    runs: usize,
+    usd: Option<f64>,
+}
+
+/// Each runner call of the window under its conf name, which is its role (roles.md rule 1): a line
+/// of this machine's call ledger, and an outcome row naming a runner whose session no line holds
+/// (a headless call made elsewhere, named by the outcome writer's ledger).
+fn runner_calls(ctx: &Ctx, i: &Inputs, since: i64) -> BTreeMap<Pair, Runner> {
+    let mut out: BTreeMap<Pair, Runner> = BTreeMap::new();
+    if !ctx.rl || ctx.cl {
+        return out;
+    }
+    let mut add = |v: &Value, at: &str, model: Option<String>| {
+        let Some(agent) = v.at("agent").as_str().filter(|s| !s.is_empty()) else {
+            return;
+        };
+        if v.at(at).as_str().and_then(epoch).is_none_or(|e| e < since) {
+            return;
+        }
+        let key = (
+            Some(model_cell(model)),
+            ctx.rt.of(v.at("harness")).to_string(),
+            None,
+            Some(agent.to_string()),
+            ctx.ln.then(|| "unrouted".to_string()),
+        );
+        let r = out.entry(key).or_default();
+        r.runs += 1;
+        if let Some(u) = v.at("cost_usd").as_f64() {
+            *r.usd.get_or_insert(0.0) += u;
+        }
+    };
+    for c in i.calls {
+        let model = c.at("model").as_str().filter(|m| !m.is_empty());
+        add(c, "at", model.map(String::from));
+    }
+    let logged: HashSet<&str> = i
+        .calls
+        .iter()
+        .filter_map(|c| c.at("session_id").as_str())
+        .collect();
+    if let Value::Obj(rows) = i.outcomes {
+        for (sid, row) in rows.iter().filter(|(s, _)| !logged.contains(s.as_str())) {
+            add(row, "updated", ctx.spent_most(&[sid]));
+        }
+    }
+    out
+}
+
 /// `$firsts`: the first rated run of each item on any pair (eval lane left out), so an item a
 /// trainee had rejected is a miss for the trainee pair and no first success for the run that landed it.
 fn first_rated<'b, 'a>(rs: &'b [Run<'a>]) -> Vec<&'b Run<'a>> {
@@ -600,12 +646,13 @@ fn first_rated<'b, 'a>(rs: &'b [Run<'a>]) -> Vec<&'b Run<'a>> {
     firsts
 }
 
-/// Every pair that has an item or a subagent run, and with no class split every pair that has a run.
+/// Every pair that has an item, a subagent run or a runner call, and with no class split every pair that has a run.
 fn pair_set(
     ctx: &Ctx,
     items: &[&It],
     rs: &[Run],
     subagents: &BTreeMap<Pair, usize>,
+    runners: &BTreeMap<Pair, Runner>,
 ) -> BTreeSet<Pair> {
     let mut pairs: BTreeSet<Pair> = items.iter().map(|x| x.key.clone()).collect();
     pairs.extend(subagents.keys().cloned());
@@ -620,6 +667,7 @@ fn pair_set(
             )
         }));
     }
+    pairs.extend(runners.keys().cloned());
     pairs
 }
 
@@ -631,6 +679,15 @@ fn ran(items: &[Value]) -> impl Iterator<Item = &Value> {
     items.iter().filter(|v| {
         v.at("model").as_str().is_some_and(|m| !m.is_empty()) || !sids(v).is_empty() || metered(v)
     })
+}
+
+fn model_cell(model: Option<String>) -> String {
+    model.map_or_else(|| "unrecorded".to_string(), |m| alias(&m))
+}
+
+/// The first second of the report's window.
+pub fn window_start(now: i64, days: &Value) -> i64 {
+    now - (days.as_f64().unwrap_or(0.0) as i64) * 86400
 }
 
 pub fn models_json(i: &Inputs) -> Result<Value, String> {
@@ -674,8 +731,10 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
     let firsts = first_rated(&rs);
     let both: Vec<&It> = done.iter().chain(&ret).copied().collect();
     let subagents = subagent_pairs(&ctx, i);
+    let runners = runner_calls(&ctx, i, since);
     let cells = Cells {
         subagents: &subagents,
+        runners: &runners,
         done: &done,
         ret: &ret,
         elanded: &elanded,
@@ -683,7 +742,7 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
         firsts: &firsts,
     };
     let mut models = Vec::new();
-    for p in &pair_set(&ctx, &both, &rs, &subagents) {
+    for p in &pair_set(&ctx, &both, &rs, &subagents, &runners) {
         models.push(row(&ctx, p, &cells)?);
     }
     Ok(Value::Obj(vec![
@@ -700,6 +759,7 @@ struct Cells<'a, 'b> {
     rs: &'b [Run<'a>],
     firsts: &'b [&'b Run<'a>],
     subagents: &'b BTreeMap<Pair, usize>,
+    runners: &'b BTreeMap<Pair, Runner>,
 }
 
 fn nf(x: usize) -> f64 {
@@ -715,7 +775,14 @@ fn row(ctx: &Ctx, p: &Pair, c: &Cells) -> Result<Value, String> {
     let mut o = item_fields(ctx, p, c, &ia, &it, &li);
     o.extend(run_fields(ctx, p, c));
     let subagents_only = ia.is_empty() && c.subagents.contains_key(p);
-    o.extend(cost_fields(ctx, h, &ia, &it, subagents_only)?);
+    o.extend(cost_fields(
+        ctx,
+        h,
+        &ia,
+        &it,
+        subagents_only,
+        c.runners.get(p),
+    )?);
     o.extend(ci_fields(ctx, &li));
     o.extend(points_fields(ctx, h, &li));
     escape_fields(&mut o, ctx, p, c);
@@ -758,7 +825,7 @@ fn item_fields(ctx: &Ctx, p: &Pair, c: &Cells, ia: &[&It], it: &[&It], li: &[&It
     ]
 }
 
-/// The pair's model-lane runs, `runs` to `first_attempt_ci`; `runs` also counts its subagent runs.
+/// The pair's model-lane runs, `runs` to `first_attempt_ci`; `runs` also counts its subagent runs and runner calls.
 fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
     let mine = |x: &&Run| {
         !ctx.cl
@@ -787,7 +854,11 @@ fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
     vec![
         (
             "runs".into(),
-            count(logged + c.subagents.get(p).copied().unwrap_or(0)),
+            count(
+                logged
+                    + c.subagents.get(p).copied().unwrap_or(0)
+                    + c.runners.get(p).map_or(0, |x| x.runs),
+            ),
         ),
         (
             "approved".into(),
@@ -813,49 +884,62 @@ fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
     ]
 }
 
-/// Cost, how many landed items it prices and where the prices come from. A subagent run's cost is in
-/// its session's, so a row of only those has none.
+/// Where an item's price comes from, none when it has none.
+fn price_source(ctx: &Ctx, h: &str, x: &It) -> Option<&'static str> {
+    let priced = |s: &&str| !matches!(ctx.orow(s).at("cost_usd"), Value::Null);
+    if metered(x.v) {
+        Some("gateway")
+    } else if ctx.own(h, &x.sids).iter().any(priced) {
+        Some("list")
+    } else {
+        None
+    }
+}
+
+/// Cost with canaries and without, how many landed items it prices and where the prices come from.
+/// Runner calls add to the first cost only, never to the work's or the per-PR one. A subagent run's
+/// cost is in its session's, so a row of only those has none.
 fn cost_fields(
     ctx: &Ctx,
     h: &str,
     ia: &[&It],
     it: &[&It],
     subagents_only: bool,
+    runner: Option<&Runner>,
 ) -> Result<Obj, String> {
     let priced_items: Vec<(bool, bool, Option<&str>)> = ia
         .iter()
-        .map(|x| {
-            let source = if metered(x.v) {
-                Some("gateway")
-            } else if ctx
-                .own(h, &x.sids)
-                .iter()
-                .any(|s| !matches!(ctx.orow(s).at("cost_usd"), Value::Null))
-            {
-                Some("list")
-            } else {
-                None
-            };
-            (is_landed(x.v), canary(x.v), source)
-        })
+        .map(|x| (is_landed(x.v), canary(x.v), price_source(ctx, h, x)))
         .collect();
-    let cost = ctx.cost_of(ia, h)?;
-    let src: BTreeSet<&str> = priced_items.iter().filter_map(|x| x.2).collect();
+    let mut cost = ctx.cost_of(ia, h)?;
+    let work = ctx.cost_of(it, h)?;
+    let work_unpriced = !priced_items.iter().any(|x| !x.1 && x.2.is_some());
+    let mut src: BTreeSet<&str> = priced_items.iter().filter_map(|x| x.2).collect();
+    if let Some(u) = runner.and_then(|r| r.usd) {
+        cost += u;
+        src.insert("list");
+    }
     let priced = priced_items
         .iter()
         .filter(|x| x.0 && x.2.is_some() && !x.1)
         .count();
-    let unpriced = src.is_empty() && (h != ctx.rt.default || subagents_only);
+    // no price at all reads null, not $0: another run type's, or a row of runner calls or subagent runs alone
+    let nullable = h != ctx.rt.default || (runner.is_some() && ia.is_empty()) || subagents_only;
+    let usd = |x: f64, unpriced: bool| {
+        if nullable && unpriced {
+            Value::Null
+        } else {
+            cut(x, 2)
+        }
+    };
     Ok(vec![
-        (
-            "cost_usd".into(),
-            if unpriced { Value::Null } else { cut(cost, 2) },
-        ),
+        ("cost_usd".into(), usd(cost, src.is_empty())),
+        ("work_usd".into(), usd(work, work_unpriced)),
         ("priced".into(), count(priced)),
         (
             "cost_per_pr".into(),
             if priced > 0 {
-                cut(ctx.cost_of(it, h)? / nf(priced), 2)
+                cut(work / nf(priced), 2)
             } else {
                 Value::Null
             },
@@ -1293,6 +1377,7 @@ mod tests {
             rt,
             items,
             outcomes: o,
+            calls: &[],
             lane_log: log,
             voids: "",
             ci: &[],
@@ -1315,13 +1400,14 @@ mod tests {
             r#"{"slug":"b","model":"claude-opus-4-1","outcome":"failed","finished":"2026-12-01T00:00:00Z","sessions":"s3","gateway_cost_usd":"0.5"}"#,
             r#"{"slug":"c","model":"gpt","harness":"codex","outcome":"no-pr","finished":"2026-12-02T00:00:00Z","sessions":"s4"}"#,
             r#"{"slug":"d","model":"gpt","harness":"codex","outcome":"cancelled","end_reason":"returned","finished":"2026-12-02T00:00:00Z"}"#,
-            r#"{"slug":"e","model":"opus","outcome":"landed","finished":"2026-12-02T00:00:00Z","canary":true}"#,
+            r#"{"slug":"e","model":"opus","outcome":"landed","finished":"2026-12-02T00:00:00Z","sessions":"s5","canary":true}"#,
+            r#"{"slug":"f","model":"gpt","harness":"codex","outcome":"landed","finished":"2026-12-02T00:00:00Z","sessions":"s6","canary":true}"#,
         ]
         .iter()
         .map(|s| v(s))
         .collect();
         let o = v(
-            r#"{"s1":{"cost_usd":1.25,"harness":"claude"},"s2":{"cost_usd":0.5,"harness":"claude"},"s4":{"cost_usd":2,"harness":"claude"}}"#,
+            r#"{"s1":{"cost_usd":1.25,"harness":"claude"},"s2":{"cost_usd":0.5,"harness":"claude"},"s4":{"cost_usd":2,"harness":"claude"},"s5":{"cost_usd":3,"harness":"claude"},"s6":{"cost_usd":1,"harness":"codex"}}"#,
         );
         let log = r#"{"id":"r1","ts":"2026-12-01T00:00:00Z","ran":"claude-opus-4-1","outcome":"ok","lane":"trial","item":"a"}"#;
         let days = v("28");
@@ -1331,8 +1417,8 @@ mod tests {
             j.to_json(),
             concat!(
                 r#"{"days":28,"escape_days":28,"models":["#,
-                r#"{"model":"gpt","run_type":"codex","harnesses":["codex"],"done":1,"canary":0,"returned":1,"landed":0,"no_pr":1,"landed_rate":0,"landed_n":1,"landed_ci":{"lo":0,"hi":0.79},"failed":0,"unrated":0,"fix_none":0,"fix_small":0,"runs":0,"approved":0,"rated":0,"redo":0,"redo_rate":null,"first_attempt_ok":0,"first_attempt_n":0,"first_attempt_rate":null,"first_attempt_ci":null,"cost_usd":null,"priced":0,"cost_per_pr":null,"source":"-","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":null,"points_per_pr":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0},"#,
-                r#"{"model":"opus","run_type":"claude","harnesses":["claude","lazer"],"done":2,"canary":1,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":1,"fix_small":0,"runs":1,"approved":1,"rated":1,"redo":0,"redo_rate":0,"first_attempt_ok":1,"first_attempt_n":1,"first_attempt_rate":1,"first_attempt_ci":{"lo":0.21,"hi":1},"cost_usd":2.25,"priced":1,"cost_per_pr":2.25,"source":"mixed","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":4.5,"points_per_pr":4.5,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}]}"#
+                r#"{"model":"gpt","run_type":"codex","harnesses":["codex"],"done":1,"canary":1,"returned":1,"landed":0,"no_pr":1,"landed_rate":0,"landed_n":1,"landed_ci":{"lo":0,"hi":0.79},"failed":0,"unrated":0,"fix_none":0,"fix_small":0,"runs":0,"approved":0,"rated":0,"redo":0,"redo_rate":null,"first_attempt_ok":0,"first_attempt_n":0,"first_attempt_rate":null,"first_attempt_ci":null,"cost_usd":1,"work_usd":null,"priced":0,"cost_per_pr":null,"source":"list","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":null,"points_per_pr":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0},"#,
+                r#"{"model":"opus","run_type":"claude","harnesses":["claude","lazer"],"done":2,"canary":1,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":1,"fix_small":0,"runs":1,"approved":1,"rated":1,"redo":0,"redo_rate":0,"first_attempt_ok":1,"first_attempt_n":1,"first_attempt_rate":1,"first_attempt_ci":{"lo":0.21,"hi":1},"cost_usd":5.25,"work_usd":2.25,"priced":1,"cost_per_pr":2.25,"source":"mixed","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":4.5,"points_per_pr":4.5,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}]}"#
             )
         );
     }
@@ -1391,6 +1477,52 @@ mod tests {
         for by in ["", "lane", "role,class"] {
             assert!(rows(&[], by, "").is_empty(), "{by}");
         }
+    }
+
+    #[test]
+    fn a_role_split_counts_each_runner_call_once_under_its_conf_name() {
+        let rt = rt();
+        let calls: Vec<Value> = [
+            r#"{"agent":"judge","harness":"claude","at":"2026-11-30T00:00:00-05:00","session_id":"s1","cost_usd":0.25,"model":"claude-sonnet-5-5"}"#,
+            r#"{"agent":"judge","harness":"claude","at":"2026-11-30T01:00:00-05:00","cost_usd":0.5,"model":"claude-sonnet-5-5"}"#,
+            r#"{"agent":"engine","harness":"codex","at":"2026-11-30T02:00:00-05:00","model":"gpt"}"#,
+            r#"{"agent":"judge","harness":"claude","at":"2026-10-01T00:00:00Z","cost_usd":9,"model":"claude-sonnet-5-5"}"#,
+        ]
+        .iter()
+        .map(|s| v(s))
+        .collect();
+        // s1 is in the ledger, so only s2 (another machine's call) counts from its row
+        let o = v(r#"{
+            "s1":{"agent":"judge","updated":"2026-11-30T00:00:00Z","cost_usd":0.25},
+            "s2":{"agent":"plan","harness":"claude","updated":"2026-11-30T00:00:00Z","models":["claude-opus-4-1"]},
+            "s3":{"agent":"plan","updated":"2026-10-01T00:00:00Z"}}"#);
+        let days = v("28");
+        let sa = v("{}");
+        let rows = |by: &str| {
+            let mut i = inputs(&rt, &[], &o, by, "", &days, &sa);
+            i.calls = &calls;
+            models_json(&i)
+                .unwrap()
+                .at("models")
+                .items()
+                .iter()
+                .map(|r| {
+                    ["role", "model", "run_type", "runs", "cost_usd", "source"]
+                        .map(|k| r.at(k).text())
+                        .join(" ")
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows("role"),
+            [
+                "engine gpt codex 1 null -",
+                "plan opus claude 1 null -",
+                "judge sonnet claude 2 0.75 list",
+            ]
+        );
+        assert!(rows("role,class").is_empty());
+        assert!(rows("lane").is_empty());
     }
 
     #[test]

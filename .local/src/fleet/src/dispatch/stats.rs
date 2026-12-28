@@ -11,7 +11,7 @@ use super::{hop, hosts, kick, locks, pace, pass_log, records, rowfacts, runnow, 
 use super::{sys, worker};
 use crate::call::{emit, say, strs};
 use crate::clock;
-use crate::dispatch_conf::Conf;
+use crate::dispatch_constants::{DISPATCH_ASK_FRESH_H, DISPATCH_FLAP_MOVES, DISPATCH_STARVED_MIN};
 use crate::json::{self, count, Value};
 use crate::queue::hub;
 use std::os::unix::fs::MetadataExt;
@@ -21,8 +21,8 @@ use std::path::Path;
 const REAP_BY: &str = "fleet-dispatch-reap"; // mechanism: the actor name the record's lines carry
 
 /// The pass-wide holds of gates.tsv, each published as a 0/1.
-const HOLDS: [&str; 9] = [
-    "hold", "restore", "room", "usage", "github", "machine", "pace", "units", "state",
+const HOLDS: [&str; 8] = [
+    "hold", "restore", "room", "usage", "machine", "pace", "units", "state",
 ];
 
 fn whole(n: i64) -> Value {
@@ -251,18 +251,12 @@ struct Tuning {
     starved_min: f64,
 }
 
-fn tuning() -> Result<Tuning, String> {
-    let c = Conf::load()?;
-    let num = |k: &str| {
-        let v = c.need(k)?;
-        v.parse::<f64>()
-            .map_err(|_| format!("{k}={v} is no number"))
-    };
-    Ok(Tuning {
-        fresh_h: num("DISPATCH_ASK_FRESH_H")?,
-        flap: c.whole("DISPATCH_FLAP_MOVES")?,
-        starved_min: num("DISPATCH_STARVED_MIN")?,
-    })
+fn tuning() -> Tuning {
+    Tuning {
+        fresh_h: DISPATCH_ASK_FRESH_H as f64,
+        flap: DISPATCH_FLAP_MOVES,
+        starved_min: DISPATCH_STARVED_MIN as f64,
+    }
 }
 
 /// The items of each active state, as `agent-queue stats` counts them.
@@ -351,13 +345,7 @@ pub fn verb(args: &[String]) -> i32 {
     if words.first() == Some(&"--kick") {
         return kick::verb(&args[1..]);
     }
-    let tuning = match tuning() {
-        Ok(t) => t,
-        Err(why) => {
-            say(sys::TOOL, &why);
-            return crate::dispatch_conf::EX_CONFIG;
-        }
-    };
+    let tuning = tuning();
     match stats(&tuning) {
         Ok(v) => {
             emit(v.to_json());

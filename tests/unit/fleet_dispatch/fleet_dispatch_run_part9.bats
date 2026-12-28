@@ -49,7 +49,7 @@ load 'run'
 }
 
 # ar-4554: on 2026-12-18 about 94 claude-only items waited on account room for 5 h while each pass read a green NOOP
-# naming only the one item with no checkout here, so queue-age tripped with no stall shown.
+# naming only the one item with no checkout here, so the queue aged with no stall shown.
 @test "a pass whose other items are held names the claude-only items no account has room for, and is BLOCKED, never NOOP" {
   route_ready
   srcs codex:reserve:1 reserve:ok:20

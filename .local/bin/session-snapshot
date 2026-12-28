@@ -150,7 +150,7 @@ cmd_up() {
   # before its 600s start timeout killed up with both levers still set (ar-3601). So up reopens none
   # itself and returns in seconds. The order the hold kept, no pass starting new work into a session
   # still coming back, is kept by dispatch itself: its gate reads closed while the walk runs
-  # (fleet-dispatch restore_walking), and a walk cut short is walked again by the minute record.
+  # (fleet-dispatch store hold-why), and a walk cut short is walked again by the minute record.
   restore=$(fleet-dispatch restore --defer 2>&1) || { rc=1; prio=normal; reopen_failed=1; }
   printf '%s\n' "$restore"
   # In reverse of down, so dispatch, set first, is released last, once the runners are back.

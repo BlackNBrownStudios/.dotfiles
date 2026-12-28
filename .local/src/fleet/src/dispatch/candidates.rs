@@ -1,5 +1,4 @@
-//! The board walk (P265 of the port plan): the loaders and the row loop that were cmd_candidates and
-//! t3_rows. A walk reads the lab projects, their boards and the board feed once, and prints one
+//! The board walk (P265 of the port plan): the loaders and the row loop. A walk reads the lab projects, their boards and the board feed once, and prints one
 //! candidate object a row (rank.rs open_row, t3_row). The pass's gates, judged keys and idle pools
 //! come in on stdin, so each is still read once a pass (row-facts.sh walk_store).
 //!
@@ -7,10 +6,12 @@
 //! walk --mode open|t3|t3,open [--judging 1]   stdin `gates GS judged GS idle`; a project's rows in the modes' order (row-facts.sh)
 //! judged-keys                                 `project TAB lane TAB key TAB line TAB dsig` of the verdict in force on each row (row-facts.sh)
 //! idle-repos CLASSES                          `repo TAB pool` per repo whose CI runs on an idle pool (row-facts.sh)
+//! suggest                                     suggest.rs
 
 use super::op::{lines, Ops};
 use super::pace::has_tag;
 use super::rank::{open_row, rank_fields, t3_row, Board, Regs, Today};
+use super::rollup::or_text;
 use super::rowfacts::{self, cleanup_of, scope_off, t3_skips, Holds};
 use super::walkload::{row_kinds, Kinds};
 use super::{board, covered, sys, verbs, walk};
@@ -26,6 +27,7 @@ use std::path::{Path, PathBuf};
 
 pub(super) const OPS: &Ops = &[
     ("walk", &["--mode", "--judging"], 0, walk_op),
+    ("suggest", &[], 2, super::suggest::op),
     ("judged-keys", &[], 0, |c| match judged_keys() {
         Ok(k) => lines(k).map_err(|e| format!("{}: {e}", c.op)),
         Err(rc) => Ok(rc),
@@ -36,7 +38,7 @@ pub(super) const OPS: &Ops = &[
 ];
 
 #[derive(Clone, Copy, PartialEq)]
-enum Mode {
+pub(super) enum Mode {
     Open,
     T3,
 }
@@ -49,72 +51,111 @@ fn walk_op(c: &Call) -> Result<i32, String> {
         m => return Err(format!("walk: --mode {m} is no open, t3 or t3,open")),
     };
     let judging = c.flag("--judging").is_some_and(|j| !j.is_empty());
-    let input = c.stdin_text()?;
-    let mut parts = input.trim_end_matches('\n').splitn(3, '\x1d');
-    let gates = parts.next().unwrap_or("");
-    let judged = parts.next().unwrap_or("");
-    let idle = parts.next().unwrap_or("");
-    let today = var("DISPATCH_TODAY");
-    // Unset is no empty list: a walk without the human-merge list would hold nothing.
-    for hold in [
-        "DISPATCH_T3_SKIP",
-        "DISPATCH_T3_SKIP_WORDS",
-        "DISPATCH_CLEANUP_NOT",
-    ] {
-        if std::env::var_os(hold).is_none() {
-            return Err(format!("walk: {hold} is unset"));
-        }
-    }
-    let pattern = var("DISPATCH_T3_OBSERVER");
-    let observer = Ere::icase(&pattern);
-    if !observer.ok() {
-        return Err(format!(
-            "walk: DISPATCH_T3_OBSERVER {pattern:?} is no POSIX ERE"
-        ));
-    }
-    let pass = Pass {
-        suggest: var("SUGGEST") == "1",
-        judging,
-        off_say: var("OFF_SAY") == "1",
-        gates_failed: !var("GATES_FAILED").is_empty(),
-        gates: Gates::parse(gates),
-        held: judged
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(str::to_string)
-            .collect(),
-        idle: idle
-            .lines()
-            .filter_map(|l| l.split_once('\t'))
-            .map(|(r, p)| (r.to_string(), p.to_string()))
-            .collect(),
-        today: Today::new(&today)?,
-        regs: Regs::new(),
-        requested: Ere::new("(^| )#requested( |$)"),
-        observer,
-        observer_any: pattern.is_empty(),
-        verdicts: OnceCell::new(),
-    };
-    pass.run(&modes)
+    let suggest = var("SUGGEST") == "1";
+    let text = c.stdin_text()?;
+    let (rc, rows) = Input::parse(&text).walk(&modes, judging, suggest, OnceCell::new())?;
+    lines(rows.iter().map(|(_, r)| r.to_json()).collect())?;
+    Ok(rc)
 }
 
-/// The gates of the pass (load_gates): the scope holds in force and, by gate tag (`tag@row id` for a
-/// grant), its state and gate_wait's clause.
-struct Gates {
+/// suggest's walk: the open rows of every lane, no row held or passed on a verdict.
+pub(super) fn listing(input: &str) -> Result<(i32, Vec<Value>), String> {
+    let seen = OnceCell::from(Vec::new());
+    let (rc, rows) = Input::parse(input).walk(&[Mode::Open], false, true, seen)?;
+    Ok((rc, rows.into_iter().map(|(_, r)| r).collect()))
+}
+
+/// The trainee floor's walk (trainee_pool.rs): a project's tier-3 rows, then its open ones.
+pub(super) fn t3_open(input: &str) -> Result<(i32, Vec<Value>), String> {
+    let suggest = var("SUGGEST") == "1";
+    let modes = [Mode::T3, Mode::Open];
+    let (rc, rows) = Input::parse(input).walk(&modes, false, suggest, OnceCell::new())?;
+    Ok((rc, rows.into_iter().map(|(_, r)| r).collect()))
+}
+
+/// What a pass hands a walk on stdin, `gates GS judged GS idle`, and what a caller adds after a
+/// third GS.
+pub(super) struct Input<'a> {
+    pub(super) gates: &'a str,
+    held: HashSet<String>,
+    idle: &'a str,
+    pub(super) rest: &'a str,
+}
+
+impl<'a> Input<'a> {
+    pub(super) fn parse(text: &'a str) -> Input<'a> {
+        let mut parts = text.trim_end_matches('\n').splitn(4, '\x1d');
+        let mut next = || parts.next().unwrap_or("");
+        let (gates, judged) = (next(), next());
+        Input {
+            gates,
+            held: line_set(judged.lines().map(str::to_string)),
+            idle: next(),
+            rest: next(),
+        }
+    }
+
+    /// This input with the rows `judged` names (judged-keys' lines) held.
+    pub(super) fn holding(self, judged: Vec<String>) -> Input<'a> {
+        let held = line_set(judged.into_iter());
+        Input { held, ..self }
+    }
+
+    /// A walk of `modes`: its exit, and its rows with the mode that listed each.
+    pub(super) fn walk(
+        self,
+        modes: &[Mode],
+        judging: bool,
+        suggest: bool,
+        verdicts: OnceCell<Vec<Value>>,
+    ) -> Result<(i32, Vec<(Mode, Value)>), String> {
+        let today = var("DISPATCH_TODAY");
+        let pattern = var("DISPATCH_T3_OBSERVER");
+        let pass = Pass::new(self, (judging, suggest), (&today, &pattern), verdicts)?;
+        let mut rows = Vec::new();
+        let rc = pass.run(modes, &mut rows)?;
+        Ok((rc, rows))
+    }
+}
+
+fn line_set(lines: impl Iterator<Item = String>) -> HashSet<String> {
+    lines.filter(|l| !l.is_empty()).collect()
+}
+
+/// What a pass read of one gate: its state, why it is not clear, the queue words its item takes once it
+/// clears, and gate_wait's clause.
+#[derive(Default)]
+struct Gate {
+    state: String,
+    why: String,
+    queue: String,
+    clause: String,
+}
+
+/// The gates of the pass (load_gates): the scope holds in force and each gate by its tag (`tag@row id`
+/// for a grant).
+#[derive(Default)]
+pub(super) struct Gates {
     scopes: String,
-    by_tag: HashMap<String, (String, String)>,
+    by_tag: HashMap<String, Gate>,
 }
 
 impl Gates {
     /// `store gates`' answer: the scope holds, RS, a `tag US state US why US queue US clause` line a gate.
-    fn parse(text: &str) -> Gates {
+    pub(super) fn parse(text: &str) -> Gates {
         let (scopes, rest) = text.split_once('\x1e').unwrap_or((text, ""));
         let by_tag = rest
             .lines()
             .filter_map(|l| {
                 let f: Vec<&str> = l.splitn(5, '\x1f').collect();
                 let at = |i: usize| f.get(i).copied().unwrap_or("").to_string();
-                (!at(0).is_empty()).then(|| (at(0), (at(1), at(4))))
+                let gate = Gate {
+                    state: at(1),
+                    why: at(2),
+                    queue: at(3),
+                    clause: at(4),
+                };
+                (!at(0).is_empty()).then(|| (at(0), gate))
             })
             .collect();
         Gates {
@@ -123,18 +164,47 @@ impl Gates {
         }
     }
 
-    /// gate_wait: why the row may not start yet, a clause a gate that is not clear; a line for the
-    /// row's own id (a grant) is read before the tag's.
-    fn wait(&self, gates: &str, id: &str) -> String {
-        let clause = |g: &str| {
-            let own = (!id.is_empty())
-                .then(|| self.by_tag.get(&format!("{g}@{id}")))
-                .flatten();
-            match own.or_else(|| self.by_tag.get(g)) {
-                Some((state, _)) if state == "clear" => None,
-                Some((_, say)) if !say.is_empty() => Some(say.clone()),
-                _ => Some(format!("waits on {g}")),
-            }
+    /// Whether a line read `tag` as a gate.
+    pub(super) fn knows(&self, tag: &str) -> bool {
+        self.by_tag.contains_key(tag)
+    }
+
+    /// The gate `tag` is for row `id`: a line for the row's own id (a grant) is read before the tag's.
+    fn gate(&self, tag: &str, id: &str) -> Option<&Gate> {
+        let own = (!id.is_empty())
+            .then(|| self.by_tag.get(&format!("{tag}@{id}")))
+            .flatten();
+        own.or_else(|| self.by_tag.get(tag))
+    }
+
+    /// The state of the gate `tag` is for row `id`, and why it is not clear.
+    pub(super) fn of(&self, tag: &str, id: &str) -> Option<(&str, &str)> {
+        self.gate(tag, id)
+            .map(|g| (g.state.as_str(), g.why.as_str()))
+    }
+
+    /// The gate counts as clear from here on.
+    pub(super) fn clear(&mut self, tag: &str) {
+        self.by_tag.entry(tag.to_string()).or_default().state = "clear".into();
+    }
+
+    /// The queue words the gate leaves on the item it held.
+    pub(super) fn queue(&self, tag: &str) -> &str {
+        self.by_tag.get(tag).map_or("", |g| &g.queue)
+    }
+
+    /// Whether an #rbw/ gate is pending.
+    pub(super) fn secret_waits(&self) -> bool {
+        let mut gates = self.by_tag.iter();
+        gates.any(|(t, g)| t.starts_with("rbw/") && g.state == "pending")
+    }
+
+    /// gate_wait: why the row may not start yet, a clause a gate that is not clear.
+    pub(super) fn wait(&self, gates: &str, id: &str) -> String {
+        let clause = |g: &str| match self.gate(g, id) {
+            Some(gate) if gate.state == "clear" => None,
+            Some(gate) if !gate.clause.is_empty() => Some(gate.clause.clone()),
+            _ => Some(format!("waits on {g}")),
         };
         gates
             .split_whitespace()
@@ -156,15 +226,16 @@ fn signed(gates: &str, root: &Path) -> bool {
         let parts: Vec<&str> = rest.split('/').collect();
         match parts.as_slice() {
             [.., "left" | "line" | "project"] if parts.len() > 1 => false,
-            [id] => {
-                !id.is_empty()
-                    && crate::ask::cli::human_decision(root, id)
-                        .starts_with(crate::ask::due::SHEET_Q)
-            }
+            [id] => !id.is_empty() && sheet_answered(root, id),
             [_, _] => true,
             _ => false,
         }
     })
+}
+
+/// Whether ask `id` is a decision sheet the human answered.
+pub(super) fn sheet_answered(root: &Path, id: &str) -> bool {
+    crate::ask::cli::human_decision(root, id).starts_with(crate::ask::due::SHEET_Q)
 }
 
 /// What one feed row adds to its board row.
@@ -283,7 +354,7 @@ impl Feed {
 
 /// `notes ptask`'s `list` as `key TAB row` lines: columns 3 and 4, the key the row's `id:` (which
 /// outlives an edit to its text) when the row carries one.
-fn keyed_rows(list: &str) -> String {
+pub(super) fn keyed_rows(list: &str) -> String {
     let mut out = Vec::new();
     for line in list.lines() {
         let f: Vec<&str> = line.split('\t').collect();
@@ -322,7 +393,7 @@ fn pushed_as(dir: &str) -> String {
 }
 
 /// The `notes` call of a profile; the CLI's own default when it is empty.
-fn notes(profile: &str, words: &[&str]) -> String {
+pub(super) fn notes(profile: &str, words: &[&str]) -> String {
     let mut w = vec!["notes"];
     if !profile.is_empty() {
         w.extend(["--profile", profile]);
@@ -441,8 +512,52 @@ impl Facts {
     }
 }
 
-impl Pass<'_> {
-    fn run(&self, modes: &[Mode]) -> Result<i32, String> {
+impl<'a> Pass<'a> {
+    fn new(
+        input: Input,
+        (judging, suggest): (bool, bool),
+        (today, observer): (&'a str, &str),
+        verdicts: OnceCell<Vec<Value>>,
+    ) -> Result<Pass<'a>, String> {
+        // Unset is no empty list: a walk without the human-merge list would hold nothing.
+        for hold in [
+            "DISPATCH_T3_SKIP",
+            "DISPATCH_T3_SKIP_WORDS",
+            "DISPATCH_CLEANUP_NOT",
+        ] {
+            if std::env::var_os(hold).is_none() {
+                return Err(format!("walk: {hold} is unset"));
+            }
+        }
+        let ere = Ere::icase(observer);
+        if !ere.ok() {
+            return Err(format!(
+                "walk: DISPATCH_T3_OBSERVER {observer:?} is no POSIX ERE"
+            ));
+        }
+        Ok(Pass {
+            suggest,
+            judging,
+            off_say: var("OFF_SAY") == "1",
+            gates_failed: !var("GATES_FAILED").is_empty(),
+            gates: Gates::parse(input.gates),
+            held: input.held,
+            idle: input
+                .idle
+                .lines()
+                .filter_map(|l| l.split_once('\t'))
+                .map(|(r, p)| (r.to_string(), p.to_string()))
+                .collect(),
+            today: Today::new(today)?,
+            regs: Regs::new(),
+            requested: Ere::new("(^| )#requested( |$)"),
+            observer: ere,
+            observer_any: observer.is_empty(),
+            verdicts,
+        })
+    }
+
+    fn run(&self, modes: &[Mode], out: &mut Vec<(Mode, Value)>) -> Result<i32, String> {
         // With the gates unread no board row starts: any row could carry one that is not clear.
         let modes: Vec<Mode> = modes
             .iter()
@@ -463,7 +578,7 @@ impl Pass<'_> {
                 if name.is_empty() {
                     continue;
                 }
-                self.project(&loaded, &modes, profile, name, sheet);
+                self.project(&loaded, &modes, (profile, name, sheet), out);
             }
         }
         Ok(0)
@@ -481,7 +596,10 @@ impl Pass<'_> {
                 return Ok(Err(i32::from(modes.contains(&Mode::T3))));
             }
         };
-        let Some(feed) = read_feed(number("DISPATCH_DETAIL_CHARS")?, &self.gates) else {
+        let Some(feed) = read_feed(
+            crate::dispatch_constants::DISPATCH_DETAIL_CHARS,
+            &self.gates,
+        ) else {
             return Ok(Err(1));
         };
         let kinds = match load_kinds() {
@@ -520,7 +638,13 @@ impl Pass<'_> {
         Vec::new()
     }
 
-    fn project(&self, l: &Loaded, modes: &[Mode], profile: &str, name: &str, sheet: &str) {
+    fn project(
+        &self,
+        l: &Loaded,
+        modes: &[Mode],
+        (profile, name, sheet): (&str, &str, &str),
+        out: &mut Vec<(Mode, Value)>,
+    ) {
         let ladder: Vec<&str> = l.ladder.split_whitespace().collect();
         if ladder.is_empty() {
             return;
@@ -531,10 +655,7 @@ impl Pass<'_> {
             return;
         };
         let draft = !covered::dispatchable(stage, &ladder);
-        let off = var("DISPATCH_OFF_PROJECTS")
-            .split_whitespace()
-            .any(|p| p == name)
-            .then(|| off_why(name));
+        let off = covered::turned_off(&var("DISPATCH_OFF_PROJECTS"), name).then(|| off_why(name));
         let modes = self.modes_for(modes, off.as_deref());
         if modes.is_empty() {
             return;
@@ -548,13 +669,7 @@ impl Pass<'_> {
             pushed_as(&repo)
         };
         let pidle = self.idle.get(&pushed).map_or("", String::as_str);
-        let active = self.suggest
-            && modes.contains(&Mode::Open)
-            && agent_core::forge::remote::git(
-                &repo,
-                &["log", "-1", "--since=24.hours", "--format=%h"],
-            )
-            .is_some_and(|h| !h.trim().is_empty());
+        let active = self.suggest && modes.contains(&Mode::Open) && committed_today(&repo);
         let p = Project {
             b: Board {
                 profile,
@@ -574,13 +689,13 @@ impl Pass<'_> {
                 Mode::T3 => &["agent"],
             };
             for lane in lanes {
-                self.board(l, &p, mode, lane);
+                self.board(l, &p, mode, lane, out);
             }
         }
     }
 
-    /// One lane of one project: its rows, each parsed once, then each candidate printed.
-    fn board(&self, l: &Loaded, p: &Project, mode: Mode, lane: &str) {
+    /// One lane of one project: its rows, each parsed once, then each candidate added to `out`.
+    fn board(&self, l: &Loaded, p: &Project, mode: Mode, lane: &str, out: &mut Vec<(Mode, Value)>) {
         let text = lane_rows(p, lane);
         let rows = open_rows(&text, p.draft);
         let texts: Vec<&str> = rows.iter().map(|r| r.2).collect();
@@ -605,7 +720,6 @@ impl Pass<'_> {
             scopes: &self.gates.scopes,
             repo: p.pushed,
         };
-        let mut out = Vec::new();
         for (i, &(n, key, text)) in rows.iter().enumerate() {
             let kind = kinds.get(i).map(String::as_str).unwrap_or("");
             let value = if cleanup {
@@ -619,24 +733,17 @@ impl Pass<'_> {
                 Mode::T3 => self.t3(l, p, &row, n),
             };
             match object {
-                Some(Ok(v)) => out.push(v.to_json()),
+                Some(Ok(v)) => out.push((mode, v)),
                 Some(Err(e)) => eprintln!("fleet-dispatch: board row {key} left out: {e}"),
                 None => {}
             }
-        }
-        if !out.is_empty() {
-            crate::call::emit(out.join("\n"));
         }
     }
 
     /// Why the row may not dispatch whatever the judge says: its kind is off, it is a
     /// parent (which closes when its children do), or a scope hold covers its work.
     fn off(&self, l: &Loaded, row: &Row) -> String {
-        if l.kinds
-            .0
-            .iter()
-            .any(|(n, k)| n == row.kind && k.enabled != "true")
-        {
+        if l.kinds.off(row.kind) {
             return format!("kind {} is off", row.kind);
         }
         match &l.feed.parents {
@@ -675,22 +782,13 @@ impl Pass<'_> {
         ) && (judging || self.pr_rule_verdict("auth-pr", project, "agent", row.key))
     }
 
-    /// pr_rule_verdict: the row's item carries the rule as a tag, or the row's verdict in force is a
+    /// The row's item carries the rule as a tag, or the row's verdict in force is a
     /// dispatch under it.
     fn pr_rule_verdict(&self, rule: &str, project: &str, lane: &str, key: &str) -> bool {
-        sys::show(key).is_some_and(|it| has_tag(&it, rule))
-            || self
-                .verdicts
-                .get_or_init(|| latest().unwrap_or_default())
-                .iter()
-                .any(|v| {
-                    let at = |k: &str| v.at(k).as_str().unwrap_or("").to_string();
-                    at("project") == project
-                        && at("owner") == lane
-                        && at("key") == key
-                        && at("verdict") == "dispatch"
-                        && at("rule") == rule
-                })
+        sys::show(key).is_some_and(|it| has_tag(&it, rule)) || {
+            let all = self.verdicts.get_or_init(|| latest().unwrap_or_default());
+            ruled(all, rule, project, lane, key)
+        }
     }
 
     /// The worker that takes an open row; None for a row none takes that the walk does not list.
@@ -814,7 +912,7 @@ impl Pass<'_> {
             && row_tags::owner(body, "agent") != "human"
             && !x.plan
             && self.off(l, row).is_empty()
-            // A gated row starts with no verdict (t3_ready), so only a #tier/3 tag makes one tier 3
+            // A gated row starts with no verdict (picks.rs), so only a #tier/3 tag makes one tier 3
             // here; an untagged one stays with the worker path, where the board worker takes it.
             && (x.gates.is_empty()
                 || (self.gates.wait(&x.gates, row.key).is_empty() && f.tier == "3"))
@@ -823,7 +921,7 @@ impl Pass<'_> {
             && (row.skip_full.is_empty() || self.authpr(p.b.project, row, self.judging))
     }
 
-    /// One open agent-lane row only tier keeps from a worker (t3_rows); None when it is none.
+    /// One open agent-lane row only tier keeps from a worker; None when it is none.
     fn t3(
         &self,
         l: &Loaded,
@@ -860,7 +958,7 @@ impl Pass<'_> {
 }
 
 /// A number the steering vars must carry.
-fn number<T: std::str::FromStr>(name: &str) -> Result<T, String> {
+pub(super) fn number<T: std::str::FromStr>(name: &str) -> Result<T, String> {
     var(name)
         .parse()
         .map_err(|_| format!("walk: {name} is no number"))
@@ -908,9 +1006,30 @@ fn read_feed(detail_chars: usize, gates: &Gates) -> Option<Feed> {
     feed
 }
 
+/// Whether the row's verdict in force is a dispatch under `rule`.
+pub(super) fn ruled(verdicts: &[Value], rule: &str, project: &str, lane: &str, key: &str) -> bool {
+    verdicts.iter().any(|v| {
+        let is = |k: &str, want: &str| v.at(k).as_str() == Some(want);
+        is("project", project)
+            && is("owner", lane)
+            && is("key", key)
+            && is("verdict", "dispatch")
+            && is("rule", rule)
+    })
+}
+
+/// Whether `repo` took a commit in the last 24 hours, suggest's `active`.
+fn committed_today(repo: &str) -> bool {
+    let args = ["log", "-1", "--since=24.hours", "--format=%h"];
+    agent_core::forge::remote::git(repo, &args).is_some_and(|h| !h.trim().is_empty())
+}
+
 /// The kind registry; the Err is the exit for one that does not parse.
-fn load_kinds() -> Result<Kinds, i32> {
-    let file = PathBuf::from(var("DISPATCH_KINDS"));
+pub(super) fn load_kinds() -> Result<Kinds, i32> {
+    let file = PathBuf::from(sys::or_home(
+        "DISPATCH_KINDS",
+        ".config/fleet-dispatch/kinds.json",
+    ));
     if std::fs::File::open(&file).is_err() {
         say(
             sys::TOOL,
@@ -922,7 +1041,7 @@ fn load_kinds() -> Result<Kinds, i32> {
     }
     Kinds::load(&file).map_err(|why| {
         say(sys::TOOL, &why);
-        sys::EX_CONFIG
+        crate::dispatch_conf::EX_CONFIG
     })
 }
 
@@ -989,14 +1108,19 @@ fn covered(held: &HashSet<String>, row: [&str; 3], line: &str, dsig: &str) -> bo
         .any(|(l, d)| held.contains(&format!("{k}\t{l}\t{d}")))
 }
 
-/// latest_verdicts over the caller's VERDICTS file (all_open and suggest read /dev/null), else the
+/// latest_verdicts over the caller's VERDICTS file (all_open reads /dev/null), else the
 /// store's.
-fn latest() -> Result<Vec<Value>, i32> {
+pub(super) fn latest() -> Result<Vec<Value>, i32> {
     let file = sys::var("VERDICTS").map(PathBuf::from);
     Ok(verbs::latest(file)?
         .iter()
         .filter_map(|l| json::parse(l))
         .collect())
+}
+
+/// ROW_JQ's usable: a dispatch or skip whose rule the policy still has.
+pub(super) fn usable(verdict: &str, rule: &str, rules: &[String]) -> bool {
+    matches!(verdict, "dispatch" | "skip") && rules.iter().any(|r| r == rule)
 }
 
 /// judged_keys: the verdict in force on each row (latest_verdicts, the one picks reads): made under
@@ -1005,7 +1129,7 @@ fn latest() -> Result<Vec<Value>, i32> {
 /// whatever the details. An `error` holds nothing. Every in-force verdict held before: a row edited
 /// A -> B -> A read judged on A's old verdict while picks read B's, so it was neither judged again
 /// nor picked (ucp-4659, ar-10761).
-fn judged_keys() -> Result<Vec<String>, i32> {
+pub(super) fn judged_keys() -> Result<Vec<String>, i32> {
     let verdicts = latest()?;
     if verdicts.is_empty() {
         return Ok(Vec::new());
@@ -1015,30 +1139,30 @@ fn judged_keys() -> Result<Vec<String>, i32> {
     Ok(judged_lines(&verdicts, &sig, &rules))
 }
 
-fn judged_lines(verdicts: &[Value], sig: &str, rules: &[String]) -> Vec<String> {
-    let cell = |v: &Value, k: &str, unset: &str| {
-        let c = v.at(k);
-        if c.truthy() {
-            json::tsv_escape(&c.text())
-        } else {
-            unset.to_string()
-        }
+/// The row line and details verdict `v` covers while it is in force ("*" is any), the one rule of
+/// judged_keys and row-state. With no `sig` a verdict holds by its rule alone.
+pub(super) fn in_force(v: &Value, sig: Option<&str>, rules: &[String]) -> Option<(String, String)> {
+    let text = |k: &str| v.at(k).as_str().unwrap_or("");
+    let verdict = text("verdict");
+    let current = || {
+        let policy = v.at("policy").as_str();
+        (policy.is_some() && policy == sig) || usable(verdict, text("rule"), rules)
     };
+    match verdict {
+        "failed" => Some(("*".into(), "*".into())),
+        "error" => None,
+        _ => current().then(|| (or_text(v, "line", ""), or_text(v, "dsig", "*"))),
+    }
+}
+
+fn judged_lines(verdicts: &[Value], sig: &str, rules: &[String]) -> Vec<String> {
+    let cell = |v: &Value, k: &str| json::tsv_escape(&or_text(v, k, ""));
     verdicts
         .iter()
         .filter_map(|v| {
-            let verdict = v.at("verdict").as_str().unwrap_or("");
-            let rule = v.at("rule").as_str().unwrap_or("");
-            let usable = matches!(verdict, "dispatch" | "skip") && rules.iter().any(|r| r == rule);
-            let (line, dsig) = match verdict {
-                "failed" => ("*".to_string(), "*".to_string()),
-                "error" => return None,
-                _ if v.at("policy").as_str() == Some(sig) || usable => {
-                    (cell(v, "line", ""), cell(v, "dsig", "*"))
-                }
-                _ => return None,
-            };
-            let [p, o, k] = ["project", "owner", "key"].map(|f| cell(v, f, ""));
+            let (line, dsig) = in_force(v, Some(sig), rules)?;
+            let (line, dsig) = (json::tsv_escape(&line), json::tsv_escape(&dsig));
+            let [p, o, k] = ["project", "owner", "key"].map(|f| cell(v, f));
             Some(format!("{p}\t{o}\t{k}\t{line}\t{dsig}"))
         })
         .collect()
@@ -1110,6 +1234,11 @@ mod tests {
         assert_eq!(g.wait("hold/a at/x", "gm-2"), "waits for a");
         assert_eq!(g.wait("hold/a", "gm-1"), "");
         assert_eq!(g.wait("ask/q at/x", "gm-2"), "waits on ask/q");
+        assert_eq!(g.of("hold/a", "gm-2"), Some(("pending", "w")));
+        assert_eq!(g.of("hold/a", "gm-1"), Some(("clear", "")));
+        assert_eq!(g.of("ask/q", "gm-1"), None);
+        assert!(!g.secret_waits());
+        assert!(Gates::parse("\x1erbw/k\x1fpending\x1f\x1f\x1f").secret_waits());
     }
 
     #[test]

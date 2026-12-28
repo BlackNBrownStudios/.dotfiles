@@ -1284,7 +1284,7 @@ fn a_paused_watch_is_under_paused_only_and_a_quarantined_one_keeps_its_state_too
     let ws = vec![
         held_watch("ci-red", "TRIP", "ci", false, true),
         held_watch("disk-full", "ERROR", "infra", false, false),
-        held_watch("queue-age", "OK", "fleet", false, false),
+        held_watch("queue-starved", "OK", "fleet", false, false),
         held_watch("old-probe", "TRIP", "ci", true, false),
     ];
     let names = |q: &str, s: &str| {

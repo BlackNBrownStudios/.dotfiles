@@ -51,7 +51,7 @@ pub fn draft_scope(board: &str) -> Vec<String> {
 }
 
 /// The row text past its `- [?] ` box, any one character in it.
-fn strip_box(row: &str) -> &str {
+pub(super) fn strip_box(row: &str) -> &str {
     let mut c = row.chars();
     let boxed = c.next() == Some('-')
         && c.next() == Some(' ')

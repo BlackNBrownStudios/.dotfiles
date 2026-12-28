@@ -100,7 +100,7 @@ id_of_name()  { _tm list-windows -t work: -F '#{window_name} #{window_id}' | awk
   wait_until '[ "$(win_count)" = 4 ]'
   local ed_id base expected
   ed_id="$(marked)"
-  assert_equal "$(index_of "$ed_id")" "$(_tm list-windows -t work: -F '#{window_index}' | head -1)"
+  assert_equal "$(index_of "$ed_id")" "$(_tm list-windows -t work: -F '#{window_index}' | awk 'NR<=1')"
   # And the others kept their order behind it, renumbered gapless.
   assert_equal "$(_tm list-windows -t work: -F '#{window_name}' | tr '\n' ' ')" "edit one two three "
 

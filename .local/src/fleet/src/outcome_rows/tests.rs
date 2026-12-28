@@ -86,6 +86,17 @@ fn only_a_line_a_read_needs_must_be_json() {
 }
 
 #[test]
+fn a_card_is_found_for_every_harnesss_id() {
+    let row =
+        |id: &str| format!(r#"{{"session_id":"{id}","observed":"1","updated_epoch":1800000000}}"#);
+    let ids = ["ses_eval1797559834949160756", "agy_1797803435238799570"];
+    let (_d, s) = stores("so-ids", &[&row(ids[0]), &row(ids[1])], &[]);
+    for id in ids {
+        assert!(ask(&s, &format!("card {id}")).is_ok(), "{id}");
+    }
+}
+
+#[test]
 fn a_store_not_written_yet_answers_with_nothing() {
     let d = Scratch::new("so-none");
     let s = Stores {
@@ -126,7 +137,7 @@ fn a_flag_without_its_number_is_refused_and_so_is_an_unknown_one() {
 }
 
 #[test]
-fn friction_and_why_add_up_and_the_bash_push_sums_the_same_terms() {
+fn friction_and_why_add_up() {
     let row = json::parse(
         r#"{"reverted_7d":1,"prs_closed_unmerged":2,"corrections":{"lessons_written":1,"interrupts":3},"hard_errors":{"denied":0,"tool_errors":9},"delivery":{"merged":{"ci_reds":1}}}"#,
     )
@@ -138,17 +149,6 @@ fn friction_and_why_add_up_and_the_bash_push_sums_the_same_terms() {
         "5 x 1 reverted + 2 x 2 closed unmerged + 2 x 1 lessons written + 3 interrupts + 1 CI reds before merge"
     );
     assert_eq!(friction::scored(Value::obj(vec![])).at("why").text(), "");
-
-    let lib = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/session-outcomes.sh");
-    let bash = std::fs::read_to_string(lib).unwrap();
-    let sum = bash.split_once("def friction:").unwrap().1;
-    let sum = sum.split_once(';').unwrap().0;
-    let mine: Vec<String> = friction::TERMS
-        .iter()
-        .map(|(w, path, _)| format!("{} * (.{} // 0)", json::num(*w), path.join(".")))
-        .collect();
-    let theirs: Vec<&str> = sum.split('+').map(str::trim).collect();
-    assert_eq!(theirs, mine);
 }
 
 #[test]

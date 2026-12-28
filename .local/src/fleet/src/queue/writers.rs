@@ -15,14 +15,7 @@ use std::process::{Command, Stdio};
 
 /// Whether `prog` is on the PATH, as `command -v` finds it.
 pub(crate) fn on_path(prog: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|p| {
-        std::env::split_paths(&p).any(|d| {
-            std::fs::metadata(d.join(prog)).is_ok_and(|m| {
-                m.is_file()
-                    && std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0
-            })
-        })
-    })
+    crate::which(prog).is_some()
 }
 
 /// A hashtag's characters: letters, digits and `_ . / -`, at least one.
@@ -47,8 +40,8 @@ pub struct Pending<'a> {
     pub own_pr_set: &'a str,
 }
 
-/// The board row id an `after:` item's row names: what follows its first `:`.
-fn row_id(row: &str) -> &str {
+/// The board row id a `<board>:<id>` reference names: what follows its first `:`.
+pub(crate) fn row_id(row: &str) -> &str {
     row.split_once(':').map_or(row, |(_, r)| r)
 }
 
@@ -237,13 +230,13 @@ fn names_row(dir: &Path, s: &str) -> Result<bool, String> {
 
 /// The state of the board row the `after` word `s` names, none when it names an item. Refuses a row that
 /// never closes done: dropped, or on no board.
-fn after_row(w: &World, s: &str) -> Result<Option<State>, String> {
+fn after_row(w: &World, s: &str) -> Result<Option<(State, String)>, String> {
     if !names_row(&w.dir, s)? {
         return Ok(None);
     }
     match Engine::row_state(w, s) {
         (State::Dead, why) => Err(format!("--after {s}: {why}")),
-        (st, _) => Ok(Some(st)),
+        line => Ok(Some(line)),
     }
 }
 
@@ -283,7 +276,9 @@ pub fn add_gates(
         }
         match after_row(w, s)? {
             None => items.push(s),
-            Some(State::Pending) => rows.push(s),
+            Some((State::Pending, _)) => rows.push(s),
+            // A wait that is over with its row still open says why; a done row has nothing to say.
+            Some((_, why)) if !why.is_empty() => eprintln!("agent-queue: {slug}: {why}"),
             Some(_) => {}
         }
     }
@@ -402,6 +397,9 @@ pub fn start_gate(
             "{slug} waits on {}, so it cannot {verb}: {fix}",
             h.why
         ));
+    }
+    if !h.cleared.is_empty() {
+        eprintln!("agent-queue: {slug}: {}", h.cleared);
     }
     Ok(())
 }
@@ -611,6 +609,7 @@ pub(crate) mod fixture {
             hold_bin: script(&d.join("bin/agent-hold"), "case $1 in check) exit 0;; esac"),
             presence: script(&d.join("bin/presence"), "echo here"),
             schedules: script(&d.join("bin/schedules"), "exit 0"),
+            cases: script(&d.join("bin/hub-cases"), "exit 1"),
             pr_cache: d.join("pr"),
             pr_ttl: 120,
             desk_start_min: 10,
