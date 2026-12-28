@@ -177,7 +177,7 @@ def storeops(root, files, rev=None):
 
 
 # A file's `# Rust or bash:` verdict line (docs/architecture.md "Rust or bash") is metadata, not bash to port.
-VERDICT = re.compile(r"^# Rust or bash: .*\n", re.M)
+VERDICT = re.compile(r"^# Rust or bash: .*\n?", re.M)
 
 
 # The most code lines a glue file may have (docs/architecture.md "Rust or bash"); tests/integ/tree_scans.bats reads it here.
@@ -439,6 +439,8 @@ def self_test():
         put(".local/bin/g", glue(GLUE_MAX + 1, "Rust: soon"))
         rc, out = run("--base", "HEAD", "--title", "fix: x")
         checks.append(("a new bash file over the glue limit fails, a fix too", rc == 1 and "essentials: 0 -> 1" in out))
+        put(".local/bin/g", glue(GLUE_MAX + 1, "Rust: soon").rstrip("\n"))
+        checks.append(("a new long file whose verdict line has no final newline fails", against() == 1))
         put(".local/bin/g", glue(GLUE_MAX + 1, "Bash: bootstrap, x"))
         checks.append(("a new bootstrap file over the limit passes", against() == 0))
         put(".local/bin/g", glue(GLUE_MAX + 1, "Rust: soon"))
