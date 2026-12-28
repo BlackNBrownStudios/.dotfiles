@@ -449,12 +449,18 @@ fn stamp_ok(f: &Path, end: &str, why: &str, check: bool) -> Stamp {
 }
 
 /// A close ok's times when its red is a CronJob's alert, `run` that job's next run (redclose.rs cron_run; empty for
-/// none): proves_run: takes it, and so does proves_at: unless its fixer set one. triage holds the cause to proves_at:, with
-/// a proves_run: beside it for up to TRIAGE_PROVES_DAYS, else for a day (bench/causes.rs holds_until). A proves_at: that repeats
-/// proves_run: is an earlier close's stamp, not a fixer's, so it is taken afresh (ar-10954).
+/// none): proves_run: takes it, and so does proves_at: unless its fixer set a later one. triage holds the cause to proves_at:,
+/// with a proves_run: beside it for up to TRIAGE_PROVES_DAYS, else for a day (bench/causes.rs holds_until). A proves_at: that
+/// repeats proves_run: is an earlier close's stamp, not a fixer's, so it is taken afresh (ar-10954). A fixer's time at or before
+/// the run, often one a slow merge queue let pass before the close, would let triage queue the red again before the run reads
+/// the fix, so the run replaces it; so does one that is no time (ar-11525).
 fn proves_stamp(f: &Path, run: &str) -> Vec<(String, String)> {
     let own = store::field(f, "proves_at");
-    let stamped = own.is_empty() || own == store::field(f, "proves_run");
+    let later = |o: &str| match (clock::from_utc_iso(o), clock::from_utc_iso(run)) {
+        (Ok(o), Ok(r)) => o > r,
+        _ => false,
+    };
+    let stamped = own == store::field(f, "proves_run") || !later(&own);
     pairs(&[
         ("proves_run", run),
         ("proves_at", if stamped { run } else { "" }),
@@ -1028,18 +1034,20 @@ mod tests {
     }
 
     #[test]
-    fn an_ok_close_stamps_its_cronjobs_run_and_keeps_a_fixers_own_time() {
+    fn an_ok_close_stamps_its_cronjobs_run_and_keeps_only_a_fixers_later_time() {
         const RUN: &str = "2026-12-23T03:20:00Z";
         let w = world("close-proves");
         for (i, (head, status, run, want)) in [
             ("", "ok", RUN, [RUN, RUN]),
-            // the fixer's own time stays, the job's run beside it
+            // the fixer's own time, later than the job's run, stays, the run beside it
             (
                 "proves_at: 2026-12-29T04:00:00Z\n",
                 "ok",
                 RUN,
                 ["2026-12-29T04:00:00Z", RUN],
             ),
+            // a fixer's time a slow merge queue let pass before the close gives way to the job's next run (ar-11525)
+            ("proves_at: 2026-12-22T09:00:00Z\n", "ok", RUN, [RUN, RUN]),
             // an earlier close's stamp is taken afresh
             (
                 "proves_at: 2026-12-22T03:20:00Z\nproves_run: 2026-12-22T03:20:00Z\n",
