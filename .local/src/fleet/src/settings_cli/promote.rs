@@ -38,8 +38,14 @@ struct Promote<'a> {
     opened: Vec<String>,
 }
 
-fn die<T>(m: impl Into<String>) -> Result<T, Stop> {
-    Err(Stop::Die(m.into()))
+/// The value of `key`'s last standing override among the `live` rows, "" when it has none.
+fn standing(live: &str, key: &str) -> String {
+    live.lines()
+        .rev()
+        .map(|l| l.split('|').collect::<Vec<_>>())
+        .filter(|f| f.first() == Some(&key) && f.get(3).is_some_and(|u| u.is_empty()))
+        .find_map(|f| f.get(1).map(|v| v.to_string()))
+        .unwrap_or_default()
 }
 
 pub(super) fn run(cx: &Cx, args: &[&str]) -> Done {
@@ -54,14 +60,7 @@ pub(super) fn run(cx: &Cx, args: &[&str]) -> Done {
     if let Some(why) = s.refusal(key, &Cx::actor()) {
         return die(why);
     }
-    let val = cx
-        .live()
-        .lines()
-        .rev()
-        .map(|l| l.split('|').collect::<Vec<_>>())
-        .filter(|f| f.first() == Some(&key) && f.get(3).is_some_and(|u| u.is_empty()))
-        .find_map(|f| f.get(1).map(|v| v.to_string()))
-        .unwrap_or_default();
+    let val = standing(&cx.live(), key);
     if val.is_empty() {
         return die(format!("{key} has no standing override to promote (a window ends by itself; settings set {key} <value> lays one)"));
     }
@@ -71,23 +70,7 @@ pub(super) fn run(cx: &Cx, args: &[&str]) -> Done {
             "{key}'s override is already its default ({cur}): settings end {key} drops it"
         ));
     }
-    let slug: String = key
-        .chars()
-        .map(|c| match c {
-            '.' | '_' => '-',
-            c => c.to_ascii_lowercase(),
-        })
-        .collect();
-    let mut p = Promote {
-        key,
-        title: format!("feat(settings): {key} {val}, was {cur} (settings promote)"),
-        branch: format!("settings-promote-{slug}"),
-        ty: s.meta(key, "type").unwrap_or_default(),
-        val,
-        cur,
-        slug,
-        opened: Vec::new(),
-    };
+    let mut p = Promote::new(key, val, cur, s.meta(key, "type").unwrap_or_default());
     let edits = p.check(&plan(cx, &s, key)?)?;
     let mut tops: Vec<String> = Vec::new();
     for e in &edits {
@@ -173,7 +156,27 @@ fn ok(cmd: &mut Command) -> bool {
     crate::status(cmd).is_ok_and(|s| s.success())
 }
 
-impl Promote<'_> {
+impl<'a> Promote<'a> {
+    fn new(key: &'a str, val: String, cur: String, ty: String) -> Self {
+        let slug: String = key
+            .chars()
+            .map(|c| match c {
+                '.' | '_' => '-',
+                c => c.to_ascii_lowercase(),
+            })
+            .collect();
+        Promote {
+            key,
+            title: format!("feat(settings): {key} {val}, was {cur} (settings promote)"),
+            branch: format!("settings-promote-{slug}"),
+            ty,
+            val,
+            cur,
+            slug,
+            opened: Vec::new(),
+        }
+    }
+
     /// Each planned edit made on a scratch copy first, so a file promote cannot change fails before
     /// anything is cut.
     fn check(&self, plan: &[(String, String, String)]) -> Result<Vec<Edit>, Stop> {
@@ -337,33 +340,9 @@ impl Promote<'_> {
         }
         let body = self.body(next);
         if !r.fj.is_empty() {
-            let data = Value::obj(vec![
-                ("title", json::text(&self.title)),
-                ("body", json::text(&body)),
-                ("head", json::text(branch)),
-                ("base", json::text(trunk)),
-            ])
-            .to_json();
-            let reply = crate::forge::client_for(&r.fj, "").map(|mut c| {
-                c.get(
-                    &r.fj,
-                    "pulls",
-                    &["-X", "POST", "-H", "Content-Type: application/json", "--data-binary", &data]
-                        .map(String::from),
-                )
-            });
-            let (rc, raw) = match reply {
-                Ok(rep) => (rep.rc, String::from_utf8_lossy(&rep.body).into_owned()),
-                Err(f) => (f.rc.max(1), f.err),
-            };
-            let v = json::parse(&raw).unwrap_or_default();
-            match v.at("html_url").as_str() {
-                Some(url) if rc == 0 && !url.is_empty() => Ok(url.to_string()),
-                _ => {
-                    let why = v.at("message").as_str().map_or(raw.trim().to_string(), str::to_string);
-                    self.fail(format!("cannot open the PR on {} ({why}): {branch} is pushed from {}; open it with the forgejo-ops Pull requests recipe", r.fj, wt.display()))
-                }
-            }
+            forgejo_pr(&r.fj, [&self.title, &body, branch, trunk]).or_else(|why| {
+                self.fail(format!("cannot open the PR on {} ({why}): {branch} is pushed from {}; open it with the forgejo-ops Pull requests recipe", r.fj, wt.display()))
+            })
         } else {
             let (rc, url) = crate::code_and_out(
                 Command::new("gh")
@@ -380,6 +359,27 @@ impl Promote<'_> {
 }
 
 /// A path's last part, as basename prints it.
+/// Open a PR on the Forgejo repo `fj`: its URL, or why it was not opened.
+fn forgejo_pr(fj: &str, [title, body, head, base]: [&str; 4]) -> Result<String, String> {
+    let data = Value::obj(vec![
+        ("title", json::text(title)),
+        ("body", json::text(body)),
+        ("head", json::text(head)),
+        ("base", json::text(base)),
+    ])
+    .to_json();
+    let post = ["-X", "POST", "-H", "Content-Type: application/json", "--data-binary", &data].map(String::from);
+    let (rc, raw) = match crate::forge::client_for(fj, "").map(|mut c| c.get(fj, "pulls", &post)) {
+        Ok(rep) => (rep.rc, String::from_utf8_lossy(&rep.body).into_owned()),
+        Err(f) => (f.rc.max(1), f.err),
+    };
+    let v = json::parse(&raw).unwrap_or_default();
+    match v.at("html_url").as_str() {
+        Some(url) if rc == 0 && !url.is_empty() => Ok(url.to_string()),
+        _ => Err(v.at("message").as_str().map_or(raw.trim().to_string(), str::to_string)),
+    }
+}
+
 fn base_name(p: &str) -> String {
     Path::new(p)
         .file_name()

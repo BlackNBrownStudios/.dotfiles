@@ -50,36 +50,38 @@ pub(super) fn run(cx: &Cx, args: &[&str]) -> Done {
     // `sort -sn`: by the number the time starts with, a stable sort
     let mut rows = rows;
     rows.sort_by(|a, b| lead(&s(a, "at")).total_cmp(&lead(&s(b, "at"))));
-    for r in &rows {
-        let (t, op, v, f, u, by) = (
-            s(r, "at"),
-            s(r, "op"),
-            s(r, "value"),
-            s(r, "from"),
-            s(r, "until"),
-            s(r, "by"),
-        );
-        let k = if key.is_empty() { format!("{} ", s(r, "key")) } else { String::new() };
-        let when = at(&t);
-        match op.as_str() {
-            "set" if !u.is_empty() => println!(
-                "{when}  {k}set {v} from {} until {}, by {by}",
-                at(&f),
-                at(&u)
-            ),
-            "set" => println!("{when}  {k}set {v} standing, by {by}"),
-            "end" => {
-                let of = if f.is_empty() { String::new() } else { format!(" of the window from {}", at(&f)) };
-                println!("{when}  {k}end{of}, by {by}");
-            }
-            "refused" => {
-                let what = if v.is_empty() { "end".to_string() } else { format!("set {v}") };
-                println!("{when}  {k}refused {what}, by {by}");
-            }
-            _ => {}
-        }
+    for line in rows.iter().filter_map(|r| line(r, key.is_empty())) {
+        println!("{line}");
     }
     Ok(0)
+}
+
+/// One history row as the text view prints it, its key named when `all` keys are listed; None for an
+/// op it does not know.
+fn line(r: &Value, all: bool) -> Option<String> {
+    let (t, op, v, f, u, by) = (
+        s(r, "at"),
+        s(r, "op"),
+        s(r, "value"),
+        s(r, "from"),
+        s(r, "until"),
+        s(r, "by"),
+    );
+    let k = if all { format!("{} ", s(r, "key")) } else { String::new() };
+    let when = at(&t);
+    Some(match op.as_str() {
+        "set" if !u.is_empty() => format!("{when}  {k}set {v} from {} until {}, by {by}", at(&f), at(&u)),
+        "set" => format!("{when}  {k}set {v} standing, by {by}"),
+        "end" => {
+            let of = if f.is_empty() { String::new() } else { format!(" of the window from {}", at(&f)) };
+            format!("{when}  {k}end{of}, by {by}")
+        }
+        "refused" => {
+            let what = if v.is_empty() { "end".to_string() } else { format!("set {v}") };
+            format!("{when}  {k}refused {what}, by {by}")
+        }
+        _ => return None,
+    })
 }
 
 /// jq's `. // "" | tostring` of a field.

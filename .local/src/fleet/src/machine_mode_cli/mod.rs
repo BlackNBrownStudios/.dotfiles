@@ -18,7 +18,7 @@ use agent_core::machine_mode as mm;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-const USAGE: &str = include_str!("usage.txt");
+const MODE_USAGE: &str = include_str!("usage.txt");
 
 /// The tick's exit when a hand mode holds while the human is here: machine-clock.service retries it.
 const HELD: i32 = crate::EX_TEMPFAIL; // mechanism: the status machine-clock.service restarts on
@@ -57,7 +57,7 @@ pub fn run(args: &[String]) -> i32 {
         Some("hours") => m.list_hours(),
         Some("--json") => m.json(),
         Some("-h" | "--help") => {
-            print!("{USAGE}");
+            print!("{MODE_USAGE}");
             0
         }
         Some("next") => m.switch(&m.next(), "hand", None, true),
@@ -284,7 +284,7 @@ impl Mm {
         if let Some(d) = self.state.parent() {
             std::fs::create_dir_all(d)?;
         }
-        replace(&self.state, text)
+        agent_core::files::replace(&self.state, text)
     }
 
     /// Keep the state before a switch, with what the switch just wrote, for `undo`.
@@ -295,7 +295,7 @@ impl Mm {
         let mut lines = vec![format!("AT:{at}")];
         lines.extend(prefixed(before.trim_end_matches('\n'), "PREV:"));
         lines.extend(prefixed(&self.state_text(), "NOW:"));
-        let _ = replace(&self.undo, &(lines.join("\n") + "\n"));
+        let _ = agent_core::files::replace(&self.undo, &(lines.join("\n") + "\n"));
     }
 
     /// Restore the state before the last hand switch. Refused once the state is not the one that
@@ -317,22 +317,12 @@ impl Mm {
         let _ = std::fs::remove_file(&self.undo);
         if prev.is_empty() {
             let _ = std::fs::remove_file(&self.state);
-        } else if replace(&self.state, &(prev.join("\n") + "\n")).is_err() {
+        } else if agent_core::files::replace(&self.state, &(prev.join("\n") + "\n")).is_err() {
             return die(&format!("could not write {}", self.state.display()));
         }
         signal();
         self.status()
     }
-}
-
-/// FILE replaced whole by TEXT through a temp file beside it.
-fn replace(file: &PathBuf, text: &str) -> std::io::Result<()> {
-    let tmp = agent_core::files::with_suffix(file, &format!(".{}", std::process::id()));
-    std::fs::write(&tmp, text)
-        .and_then(|()| std::fs::rename(&tmp, file))
-        .inspect_err(|_| {
-            let _ = std::fs::remove_file(&tmp);
-        })
 }
 
 /// True unless fleet-presence says away. Unreadable counts as here: the slower rate.

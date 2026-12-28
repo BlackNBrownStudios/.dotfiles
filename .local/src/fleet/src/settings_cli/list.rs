@@ -123,6 +123,68 @@ fn typed(s: &str, ty: &str) -> Value {
     }
 }
 
+/// The registry row of a key; from_entries: the last row of a key wins.
+fn meta_of(reg: &Value, k: &str) -> Value {
+    reg.at("settings")
+        .items()
+        .iter()
+        .rev()
+        .find(|m| m.at("key").as_str() == Some(k))
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// One `settings[]` entry of the JSON view: a `lines` row with its registry row `m`.
+fn setting(l: &str, m: &Value) -> Value {
+    let f: Vec<&str> = l.split(US).collect();
+    let g = |i: usize| f.get(i).copied().unwrap_or("");
+    let ty = m.at("type").as_str().unwrap_or("").to_string();
+    let mut src = g(2).split(' ');
+    let why = g(4);
+    let why = if why.is_empty() { Value::Null } else { json::text(&why.replace('\x1e', "\n")) };
+    let mut out = vec![
+        ("key", json::text(g(0))),
+        ("group", json::text(g(0).split('.').next().unwrap_or(""))),
+        ("label", m.at("label").clone()),
+        ("type", m.at("type").clone()),
+        ("value", typed(g(1), &ty)),
+        ("default", typed(g(3), &ty)),
+        ("source", json::text(src.next().unwrap_or(""))),
+        ("until", num(src.next().unwrap_or(""))),
+    ];
+    for k in ["min", "max", "values", "scope", "reader", "description", "detail"] {
+        out.push((k, m.at(k).clone()));
+    }
+    out.push(("why", why));
+    for k in ["who", "rule", "file", "reason"] {
+        out.push((k, m.at(k).clone()));
+    }
+    Value::obj(out)
+}
+
+/// One `schedule[]` entry: an override row, its state against `now` and whether a window of its key
+/// is in force (which shadows a standing row).
+fn scheduled(r: &[String], now: f64, windowed: bool, m: &Value) -> Value {
+    let (k, until) = (col(r, 0), num(col(r, 3)));
+    let from = num(col(r, 2));
+    let state = if until == Value::Null {
+        if windowed { "shadowed" } else { "in_force" }
+    } else if from.f() > now && from != Value::Null {
+        "upcoming"
+    } else {
+        "in_force"
+    };
+    let ty = m.at("type").as_str().unwrap_or("").to_string();
+    Value::obj(vec![
+        ("key", json::text(k)),
+        ("value", typed(col(r, 1), &ty)),
+        ("from", from),
+        ("until", until),
+        ("by", json::text(col(r, 4))),
+        ("state", json::text(state)),
+    ])
+}
+
 fn json_view(cx: &Cx, lines: &[String], rows: Vec<Vec<String>>) -> Result<Value, Stop> {
     let reg_path = &cx.paths.registry;
     let reg = std::fs::read_to_string(reg_path)
@@ -134,80 +196,15 @@ fn json_view(cx: &Cx, lines: &[String], rows: Vec<Vec<String>>) -> Result<Value,
                 reg_path.display()
             ))
         })?;
-    let meta = |k: &str| -> Value {
-        reg.at("settings")
-            .items()
-            .iter()
-            .rev() // from_entries: the last row of a key wins
-            .find(|m| m.at("key").as_str() == Some(k))
-            .cloned()
-            .unwrap_or_default()
-    };
-    let settings: Vec<Value> = lines
-        .iter()
-        .map(|l| {
-            let f: Vec<&str> = l.split(US).collect();
-            let g = |i: usize| f.get(i).copied().unwrap_or("");
-            let m = meta(g(0));
-            let ty = m.at("type").as_str().unwrap_or("").to_string();
-            let mut src = g(2).split(' ');
-            let why = g(4);
-            Value::obj(vec![
-                ("key", json::text(g(0))),
-                ("group", json::text(g(0).split('.').next().unwrap_or(""))),
-                ("label", m.at("label").clone()),
-                ("type", m.at("type").clone()),
-                ("value", typed(g(1), &ty)),
-                ("default", typed(g(3), &ty)),
-                ("source", json::text(src.next().unwrap_or(""))),
-                ("until", num(src.next().unwrap_or(""))),
-                ("min", m.at("min").clone()),
-                ("max", m.at("max").clone()),
-                ("values", m.at("values").clone()),
-                ("scope", m.at("scope").clone()),
-                ("reader", m.at("reader").clone()),
-                ("description", m.at("description").clone()),
-                ("detail", m.at("detail").clone()),
-                (
-                    "why",
-                    if why.is_empty() { Value::Null } else { json::text(&why.replace('\x1e', "\n")) },
-                ),
-                ("who", m.at("who").clone()),
-                ("rule", m.at("rule").clone()),
-                ("file", m.at("file").clone()),
-                ("reason", m.at("reason").clone()),
-            ])
-        })
-        .collect();
+    let meta = |k: &str| meta_of(&reg, k);
+    let settings: Vec<Value> = lines.iter().map(|l| setting(l, &meta(l.split(US).next().unwrap_or("")))).collect();
     let windowed = |k: &str| {
         settings
             .iter()
             .any(|s| s.at("key").as_str() == Some(k) && s.at("source").as_str() == Some("window"))
     };
     let now = cx.now as f64;
-    let schedule: Vec<Value> = rows
-        .iter()
-        .map(|r| {
-            let (k, until) = (col(r, 0), num(col(r, 3)));
-            let from = num(col(r, 2));
-            let state = if until == Value::Null {
-                if windowed(k) { "shadowed" } else { "in_force" }
-            } else if from.f() > now && from != Value::Null {
-                "upcoming"
-            } else {
-                "in_force"
-            };
-            let ty = meta(k).at("type").as_str().unwrap_or("").to_string();
-            Value::obj(vec![
-                ("key", json::text(k)),
-                ("value", typed(col(r, 1), &ty)),
-                ("from", from),
-                ("until", until),
-                ("by", json::text(col(r, 4))),
-                ("state", json::text(state)),
-            ])
-        })
-        .collect();
+    let schedule: Vec<Value> = rows.iter().map(|r| scheduled(r, now, windowed(col(r, 0)), &meta(col(r, 0)))).collect();
     let schedule = json::sort_by(schedule, |v| {
         Value::Arr(vec![v.at("key").clone(), v.at("from").clone()])
     });

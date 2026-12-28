@@ -18,7 +18,7 @@ mod promote;
 use agent_core::settings::write::{self as w, Kept, NoRow, Row};
 use agent_core::settings::{self, Paths, Settings};
 
-const USAGE: &str = include_str!("usage.txt");
+const SETTINGS_USAGE: &str = include_str!("usage.txt");
 const TOOL: &str = "settings";
 
 /// How a verb stops short of its answer.
@@ -62,7 +62,7 @@ pub fn run(args: &[String]) -> i32 {
             1
         }
         Err(Stop::Usage) => {
-            eprint!("{USAGE}");
+            eprint!("{SETTINGS_USAGE}");
             2
         }
     }
@@ -210,18 +210,7 @@ impl Cx {
 
     fn set(&self, rest: &[&str]) -> Done {
         let [key, value, opts @ ..] = rest else { return Err(Stop::Usage) };
-        let (mut from, mut until, mut dur, mut ask) = ("", "", "", "");
-        let mut o = opts.iter();
-        while let Some(flag) = o.next() {
-            let val = *o.next().ok_or(Stop::Usage)?;
-            match *flag {
-                "--ask" if !val.is_empty() && val.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') => ask = val,
-                "--from" => from = val,
-                "--until" => until = val,
-                "--for" => dur = val,
-                _ => return Err(Stop::Usage),
-            }
-        }
+        let [from, until, dur, ask] = set_flags(opts)?;
         let s = self.known(key)?;
         let mut by = Self::actor();
         self.allowed(&s, key, value, &by)?;
@@ -247,29 +236,7 @@ impl Cx {
         }
         let from = if from.is_empty() { now } else { Self::epoch(from)? };
         let until = if dur.is_empty() { Self::epoch(until)? } else { from + seconds_of(dur)? };
-        if until <= now {
-            return die(format!(
-                "the end {} is not in the future (for a time tomorrow, say 'tomorrow 22:00')",
-                at(&until.to_string())
-            ));
-        }
-        if until <= from {
-            return die(format!(
-                "the end {} is not after the start {}",
-                at(&until.to_string()),
-                at(&from.to_string())
-            ));
-        }
-        let days = s.window_max_days();
-        if !agent_core::digits(days) {
-            return die(format!(
-                "window_max_days is not set to a whole number in {}",
-                self.reg()
-            ));
-        }
-        if until - from > days.parse::<i64>().unwrap_or(0) * 86400 {
-            return die(format!("the window is longer than window_max_days ({days} days, {}): a forgotten one must end by itself", self.reg()));
-        }
+        window_fits((from, until), now, s.window_max_days(), &self.reg()).map_err(Stop::Die)?;
         self.write(|t| {
             w::put_window(&self.kept(&s, t, key), key, value, (from, until), now, &by).map_err(|r| {
                 format!(
@@ -485,6 +452,49 @@ impl Cx {
 }
 
 /// `<n>m`, `<n>h` or `<n>d` as seconds.
+/// `set`'s flags, each given once with its value: `[--from, --until, --for, --ask]`, "" when not given.
+fn set_flags<'a>(opts: &[&'a str]) -> Result<[&'a str; 4], Stop> {
+    let mut v = [""; 4];
+    let mut o = opts.iter();
+    while let Some(flag) = o.next() {
+        let val = *o.next().ok_or(Stop::Usage)?;
+        let i = match *flag {
+            "--from" => 0,
+            "--until" => 1,
+            "--for" => 2,
+            "--ask" if !val.is_empty() && val.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') => 3,
+            _ => return Err(Stop::Usage),
+        };
+        v[i] = val;
+    }
+    Ok(v)
+}
+
+/// Why the window `(from, until)` may not be set at `now`: an end not in the future, not after its
+/// start, or past `window_max_days` (`days`, as the registry `reg` holds it).
+fn window_fits((from, until): (i64, i64), now: i64, days: &str, reg: &str) -> Result<(), String> {
+    if until <= now {
+        return Err(format!(
+            "the end {} is not in the future (for a time tomorrow, say 'tomorrow 22:00')",
+            at(&until.to_string())
+        ));
+    }
+    if until <= from {
+        return Err(format!(
+            "the end {} is not after the start {}",
+            at(&until.to_string()),
+            at(&from.to_string())
+        ));
+    }
+    if !agent_core::digits(days) {
+        return Err(format!("window_max_days is not set to a whole number in {reg}"));
+    }
+    if until - from > days.parse::<i64>().unwrap_or(0) * 86400 {
+        return Err(format!("the window is longer than window_max_days ({days} days, {reg}): a forgotten one must end by itself"));
+    }
+    Ok(())
+}
+
 fn seconds_of(d: &str) -> Result<i64, Stop> {
     let bad = || Stop::Die(format!("--for takes <n>m, <n>h or <n>d, not '{d}'"));
     let (n, unit) = d.split_at(d.len().saturating_sub(1));
