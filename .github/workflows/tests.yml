@@ -3,7 +3,7 @@ name: shell tests
 # The jobs, by what they can catch:
 #
 #   fast   the tmux-free tiers (unit + integ), in shards, in the test image with tmux and fzf off
-#          PATH (tests/Dockerfile). A pull request runs two jobs: tests/broad.txt and the bats files
+#          PATH (tests/Dockerfile). A pull request runs three jobs: tests/broad.txt and the bats files
 #          it edits. A merge queue run, the three-hourly schedule and a manual run: every file.
 #   ui     the tmux ui tier, inside the SAME container a developer uses locally
 #          (tests/docker.sh). Dev/CI parity is the point: if the image or the entry script
@@ -476,7 +476,7 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
-  # The bats tiers with no tmux. The job list is written here, never computed: a pull request runs two
+  # The bats tiers with no tmux. The job list is written here, never computed: a pull request runs three
   # jobs, tests/broad.txt and the bats files it edits, and the merge queue, the schedule and a manual run
   # run every file once in the same fixed shards, dealt in name order. So nothing merges without the
   # whole suite, and a red names a file, never a pick. ci_gate.bats fails on a computed matrix.
@@ -492,7 +492,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && '["unit 1/1", "integ 1/1"]' || '["unit 1/24", "unit 2/24", "unit 3/24", "unit 4/24", "unit 5/24", "unit 6/24", "unit 7/24", "unit 8/24", "unit 9/24", "unit 10/24", "unit 11/24", "unit 12/24", "unit 13/24", "unit 14/24", "unit 15/24", "unit 16/24", "unit 17/24", "unit 18/24", "unit 19/24", "unit 20/24", "unit 21/24", "unit 22/24", "unit 23/24", "unit 24/24", "integ 1/6", "integ 2/6", "integ 3/6", "integ 4/6", "integ 5/6", "integ 6/6"]') }}
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '["unit 1/2", "unit 2/2", "integ 1/1"]' || '["unit 1/24", "unit 2/24", "unit 3/24", "unit 4/24", "unit 5/24", "unit 6/24", "unit 7/24", "unit 8/24", "unit 9/24", "unit 10/24", "unit 11/24", "unit 12/24", "unit 13/24", "unit 14/24", "unit 15/24", "unit 16/24", "unit 17/24", "unit 18/24", "unit 19/24", "unit 20/24", "unit 21/24", "unit 22/24", "unit 23/24", "unit 24/24", "integ 1/6", "integ 2/6", "integ 3/6", "integ 4/6", "integ 5/6", "integ 6/6"]') }}
     steps:
       - &group-alive
         name: The merge group is still in the queue
@@ -530,8 +530,9 @@ jobs:
             edited=$(git diff --name-only --no-renames --diff-filter=d HEAD^1 HEAD -- "tests/$tier/*.bats")
             files=$({ sed -n "s#^$tier/[^ ]*#tests/&#; s/ .*//; /^tests/p" tests/broad.txt; echo "$edited"; } | sed '/^$/d' | sort -u)
           else
-            files=$(git ls-files "tests/$tier/*.bats" | sort | awk -v i="${part%/*}" -v n="${part#*/}" 'NR % n == i % n')
+            files=$(git ls-files "tests/$tier/*.bats" | sort)
           fi
+          files=$(awk -v i="${part%/*}" -v n="${part#*/}" 'NR % n == i % n' <<<"$files")
           [ -n "$files" ] || { echo "::error::no $tier file for shard $part"; exit 1; }
           sed 's#^tests/##' <<<"$files" | tee "$RUNNER_TEMP/files"   # make runs in tests/
       - uses: ./.github/actions/test-image
