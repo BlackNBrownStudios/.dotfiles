@@ -361,13 +361,15 @@ sandbox_stubs() {
   # legitimately) writes straight THROUGH the link and truncates the real script in the
   # repo. That is a test suite silently editing its own subject.
   local b
-  for b in ask-resume settings forge-pr fleet-host-run fleet-host-panel; do
+  for b in settings forge-pr fleet-host-run fleet-host-panel; do
     [ -f "$REPO_ROOT/.local/bin/$b" ] || continue
     cp "$REPO_ROOT/.local/bin/$b" "$SANDBOX/bin/$b"
     chmod +x "$SANDBOX/bin/$b"
   done
   # agent-ask is the built Rust front alone (no bash folder since ar-10168), as the repo has it.
   sandbox_split_tool agent-ask shared
+  # ask-resume too (P8): `agent-ask answer` runs it by name, and the tests drive it by name.
+  sandbox_split_tool ask-resume shared
   # agent-core is the shared verbs the bash libs call (proof, live sessions, transcripts, the state doc, the roster), found on PATH like agent-ask; project-name.sh calls the build beside it, so a test that deploys it links it from the repo rather than copying it.
   sandbox_split_tool agent-core shared
 

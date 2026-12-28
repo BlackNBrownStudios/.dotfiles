@@ -1,5 +1,632 @@
-//! stub
+//! ask-resume: run the `resume` of an answered ask, the producer half of the human<->agent loop.
+//! `agent-ask answer` calls it with an id, so answering is starting from any surface; `--all` is the
+//! backstop for an answer recorded while runner.ask-resume.ENABLED was no or whose resume could not start.
+//!
+//! A `resume` is a prompt for the ask-resume agent, or `run: <command>`: a script that posts an ask and
+//! consumes its own answer, run as `<command> <id>` with no model call. A `run:` that starts a queue item
+//! (`fleet-dispatch start --item <slug>`) is pointed at the item live on that slug's board row when the
+//! slug has ended, as a park leaves it ([`live_start_item`]).
+//!
+//! The ask is marked resumed BEFORE its command runs (`agent-ask mark-resumed`), so a resume that dies
+//! part way is not retried forever: these commands file tickets and cut branches. A failed resume shows
+//! in its log under `<state>/ask-resume/<project>.log`.
+//!
+//! A model resume runs detached as this binary's hidden `__close-out` verb, never a `bash -c` string: the
+//! close-out reads the item's JSON, which in bash took jq, and a verb here is the same code the tests
+//! build. A `run:` command stays `bash -c`, since it is shell text the asker wrote.
 
-pub fn main(_args: &[String]) -> i32 {
-    2
+use crate::ask::sys::{run, with, Env, Opt, Ran};
+use crate::ere::Ere;
+/// A model resume not run while the runner is off: it runs once the runner is on.
+use crate::EX_TEMPFAIL;
+use crate::json::{self, Value};
+use std::fs::OpenOptions;
+use std::process::{Command, Stdio};
+
+const TOOL: &str = "ask-resume";
+const HELP: &str = "ask-resume - run the `resume` command of an answered ask. The producer half of the
+human<->agent loop, and the piece that was missing.
+
+  ask-resume <id>          resume one ask (what `agent-ask answer` calls)
+  ask-resume --all         drain every resumable ask, any project
+  ask-resume --dry-run     print what would run, run nothing
+
+Without this, an answer is only a field on disk: an agent posts a gate, you answer";
+/// The hidden verb the detached model run re-enters this binary with.
+const CLOSE_VERB: &str = "__close-out";
+/// `agent-queue move` exits: the item has a PR (7), its plan phase box is still open (9).
+const MOVE_HAS_PR: i32 = 7; // mechanism: agent-queue's move exit for an item with a PR
+const MOVE_PHASE_OPEN: i32 = 9; // mechanism: agent-queue's move exit for an open plan phase box
+/// A `run:` that starts a queue item, group 2 its slug.
+const START_RE: &str =
+    "fleet-dispatch[[:space:]]+start[[:space:]]([^;&|]*[[:space:]])?--item[[:space:]]+([A-Za-z0-9._-]+)";
+
+pub fn main(args: &[String]) -> i32 {
+    if args.first().map(String::as_str) == Some(CLOSE_VERB) {
+        return close_out(&args[1..]);
+    }
+    // The tools this calls by name are the user's own first, as every runner sees them.
+    let home = std::env::var("HOME").unwrap_or_default();
+    let path = std::env::var("PATH").unwrap_or_default();
+    std::env::set_var("PATH", format!("{home}/.local/bin:{path}"));
+
+    let (mut dry, mut target) = (false, String::new());
+    for a in args {
+        match a.as_str() {
+            "--all" => target = "--all".into(),
+            "--dry-run" => dry = true,
+            "-h" | "--help" => {
+                println!("{HELP}");
+                return 0;
+            }
+            f if f.starts_with('-') => {
+                eprintln!("{TOOL}: unknown flag '{f}'");
+                return 2;
+            }
+            t => target = t.into(),
+        }
+    }
+    if target.is_empty() {
+        target = "--all".into();
+    }
+    if crate::which("agent-ask").is_none() {
+        eprintln!("{TOOL}: agent-ask not on PATH");
+        return 1;
+    }
+    let env = match Env::load(&[]) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{TOOL}: {e}");
+            return 1;
+        }
+    };
+    let list = run(&["agent-ask", "resumable", "--all"], &Opt::quiet()).out;
+    if target != "--all" {
+        let Some(line) = list
+            .lines()
+            .find(|l| l.split('\t').next() == Some(target.as_str()))
+        else {
+            return 0;
+        };
+        let (id, project, cmd) = fields(line);
+        return run_resume(&env, dry, &id, &project, &cmd);
+    }
+    let mut n = 0;
+    for line in list.lines() {
+        let (id, project, cmd) = fields(line);
+        if id.is_empty() {
+            continue;
+        }
+        if run_resume(&env, dry, &id, &project, &cmd) != EX_TEMPFAIL {
+            n += 1;
+        }
+    }
+    if n > 0 {
+        eprintln!("{TOOL}: resumed {n}");
+    }
+    0
+}
+
+/// A `resumable` line's id, project and command, its tabs read as `read` with IFS=tab reads them:
+/// a run of tabs is one separator.
+fn fields(line: &str) -> (String, String, String) {
+    let mut f = line.split('\t').filter(|s| !s.is_empty());
+    let mut next = || f.next().unwrap_or_default().to_string();
+    (next(), next(), next())
+}
+
+/// A JSON field as `jq -r '.k // empty'` prints it: empty for a missing, null or false value.
+fn field(v: &Value, k: &str) -> String {
+    match v.get(k) {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => String::new(),
+        Some(x) => x.text(),
+    }
+}
+
+/// The first line of `text` that starts `key:`, after the colon and its spaces (sed's `/^key: */`).
+fn line_field(text: &str, key: &str) -> String {
+    text.lines()
+        .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))
+        .map(|v| v.trim_start_matches(' ').to_string())
+        .unwrap_or_default()
+}
+
+fn run_resume(env: &Env, dry: bool, id: &str, project: &str, cmd: &str) -> i32 {
+    let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
+    let mut cmd = cmd.to_string();
+    let mut start = false;
+    if cmd.starts_with("run:") {
+        match live_start_item(&cmd, &RealQueue(q)) {
+            Live::Cmd(live) => {
+                start = start_slug(&live).is_some();
+                cmd = live;
+            }
+            Live::Gone => {
+                if !dry {
+                    run(&["agent-ask", "mark-resumed", id], &Opt::silent());
+                }
+                eprintln!("{TOOL}: {id}: its start target has ended and no queued item holds its row; the answer's release starts the row's next item, so nothing runs");
+                return 0;
+            }
+        }
+    }
+    let shell = cmd.strip_prefix("run:").map(str::to_string);
+    if shell.is_none() && model_resume_off(env, id) {
+        return EX_TEMPFAIL;
+    }
+    let mut slug = format!("{TOOL}-{id}");
+    if dry {
+        match &shell {
+            Some(s) => println!("would run: {s} {id}   (ask {id})"),
+            None => println!("would run: agentctl-run --agent {TOOL} -p '{cmd}'   (ask {id}, item {slug})"),
+        }
+        return 0;
+    }
+    let mut sid = String::new();
+    if shell.is_none() {
+        if crate::which("agentctl-run").is_none() {
+            eprintln!("{TOOL}: agentctl-run not on PATH");
+            return 1;
+        }
+        match file_item(q, id, project, &slug, &cmd) {
+            Some(s) => slug = s,
+            None => {
+                eprintln!("{TOOL}: {id} not resumed: agent-queue did not file its item (above); ask-resume --all retries it");
+                return 1;
+            }
+        }
+        sid = new_sid();
+        if !aq(q, &["claim", &slug, "--sid", &sid], &mute()).ok() {
+            eprintln!("{TOOL}: {slug} has no session: agent-queue claim {slug} --sid {sid}");
+        }
+    }
+    run(&["agent-ask", "mark-resumed", id], &Opt::silent());
+    eprintln!("{TOOL}: {id} ({project}) -> {cmd}");
+    let dir = crate::proof::Env::from_env().state_dir.join(TOOL);
+    let _ = std::fs::create_dir_all(&dir);
+    let log = dir.join(format!("{project}.log"));
+    // Under a systemd unit, its own scope: the unit's stop would kill a child left in its cgroup.
+    let detacher: &[&str] = if std::env::var("INVOCATION_ID").is_ok_and(|v| !v.is_empty()) {
+        &["systemd-run", "--user", "--scope", "--quiet", "setsid", "-f"]
+    } else {
+        &["setsid", "-f"]
+    };
+    let mut words: Vec<String> = detacher.iter().map(|w| w.to_string()).collect();
+    match shell {
+        Some(s) if start => words.extend(["bash".into(), "-c".into(), s, TOOL.into()]),
+        Some(s) => words.extend([
+            "bash".into(),
+            "-c".into(),
+            format!("{s} \"$1\""),
+            TOOL.into(),
+            id.into(),
+        ]),
+        None => {
+            let exe = crate::front::own_exe()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| TOOL.into());
+            let turns = std::env::var("ASK_RESUME_MAX_TURNS")
+                .ok()
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| "60".into());
+            words.extend([
+                "env".into(),
+                format!("AGENT_QUEUE_ITEM={slug}"),
+                format!("AGENT_QUEUE_SID={sid}"),
+                "CLAUDE_CODE_SESSION_ID=".into(),
+                exe,
+                CLOSE_VERB.into(),
+                cmd.clone(),
+                turns,
+                slug.clone(),
+                sid.clone(),
+            ]);
+        }
+    }
+    let rc = detach(&words, &log);
+    if cmd.starts_with("run:") {
+        0
+    } else {
+        rc
+    }
+}
+
+/// A switched-off runner starts no MODEL resume and marks none resumed: agentctl-run would refuse the
+/// call after the mark, and the answer would go nowhere with its "resumed_at is empty" signal gone.
+fn model_resume_off(env: &Env, id: &str) -> bool {
+    if !env.runner_off(TOOL) {
+        return false;
+    }
+    eprintln!("{TOOL}: {id}: runner.{TOOL}.ENABLED is not yes; nothing resumed (agentctl enable {TOOL})");
+    true
+}
+
+/// The queue command (`AGENT_ASK_QUEUE_CMD`, agent-ask's setting) run with `more`.
+fn aq(q: &str, more: &[&str], o: &Opt) -> Ran {
+    run(&with(q, more), o)
+}
+
+fn mute<'a>() -> Opt<'a> {
+    Opt {
+        mute: true,
+        ..Opt::default()
+    }
+}
+
+/// File the resume's queue item, running, with its origin and the asker's board row: its slug, or
+/// `None` when agent-queue filed none. The add runs as no session, so it is never the caller's item.
+fn file_item(q: &str, id: &str, project: &str, slug: &str, cmd: &str) -> Option<String> {
+    let from = format!("ask:{id}");
+    let title = format!("chore(asks): resume answered ask {id}");
+    let add = aq(
+        q,
+        &[
+            "add",
+            "--running",
+            "--repeat",
+            "--project",
+            project,
+            "--from",
+            &from,
+            "--slug",
+            slug,
+            "--title",
+            &title,
+            cmd,
+        ],
+        &Opt {
+            env: &[
+                ("CLAUDE_CODE_SESSION_ID", ""),
+                ("AGENT_QUEUE_ITEM", ""),
+                ("TMUX", ""),
+            ],
+            ..Opt::default()
+        },
+    );
+    let slug = add.out.lines().find_map(|l| {
+        let (s, rest) = l.strip_prefix("running ")?.split_once(' ')?;
+        rest.starts_with("-> ").then(|| s.to_string())
+    })?;
+    if !aq(q, &["set", &slug, "origin=ask"], &mute()).ok() {
+        eprintln!("{TOOL}: {slug} has no origin: agent-queue set {slug} origin=ask");
+    }
+    let own = asking_row(q, id);
+    if !own.is_empty() {
+        let mut w = vec!["set", slug.as_str()];
+        w.extend(own.iter().map(String::as_str));
+        if !aq(q, &w, &mute()).ok() {
+            eprintln!(
+                "{TOOL}: {slug} has no board row: agent-queue set {slug} {}",
+                own.join(" ")
+            );
+        }
+    }
+    Some(slug)
+}
+
+/// A fresh session id, lower case.
+fn new_sid() -> String {
+    std::fs::read_to_string("/proc/sys/kernel/random/uuid")
+        .unwrap_or_else(|_| crate::ask::sys::run(&["uuidgen"], &Opt::quiet()).out)
+        .trim()
+        .to_lowercase()
+}
+
+/// The `row=`, `profile=` and `owner=` of the queue item that asked `id`: its `task:`, else the newest
+/// item of its `claude_session:`. None when neither is found.
+fn asking_row(q: &str, id: &str) -> Vec<String> {
+    let ask = run(&["agent-ask", "show", id], &Opt::quiet());
+    if !ask.ok() {
+        return vec![];
+    }
+    let show = |t: &str| aq(q, &["show", t, "--json"], &Opt::quiet());
+    let mut task = line_field(&ask.out, "task");
+    let mut it = if task.is_empty() {
+        String::new()
+    } else {
+        Some(show(&task)).filter(|r| r.ok()).map(|r| r.out).unwrap_or_default()
+    };
+    if it.is_empty() {
+        let sid = line_field(&ask.out, "claude_session");
+        if sid.is_empty() {
+            return vec![];
+        }
+        let mine = aq(q, &["mine", "--sid", &sid, "--newest"], &Opt::quiet());
+        task = mine.out.trim_end_matches('\n').to_string();
+        if !mine.ok() || task.is_empty() {
+            return vec![];
+        }
+        let r = show(&task);
+        if !r.ok() {
+            return vec![];
+        }
+        it = r.out;
+    }
+    let v = json::parse(it.trim()).unwrap_or_default();
+    let row = field(&v, "row");
+    if row.is_empty() {
+        eprintln!("{TOOL}: {id} was asked by queue item {task}, which has no board row, so its resume item has none");
+        return vec![];
+    }
+    let mut own = vec![format!("row={row}")];
+    for k in ["profile", "owner"] {
+        let x = field(&v, k);
+        if !x.is_empty() {
+            own.push(format!("{k}={x}"));
+        }
+    }
+    own
+}
+
+/// The slug a `fleet-dispatch start --item <slug>` command starts, if it is one.
+fn start_slug(cmd: &str) -> Option<String> {
+    let re = Ere::new(START_RE);
+    re.is_match(cmd).then(|| re.group(cmd, 2))
+}
+
+/// What the queue answers a `run:` start: an item's JSON, and the queued items' JSON lines.
+trait Queue {
+    fn show(&self, slug: &str) -> Option<String>;
+    fn queued(&self) -> Option<String>;
+}
+
+struct RealQueue<'a>(&'a str);
+
+impl Queue for RealQueue<'_> {
+    fn show(&self, slug: &str) -> Option<String> {
+        let r = aq(self.0, &["show", slug, "--json"], &Opt::quiet());
+        r.ok().then_some(r.out)
+    }
+
+    fn queued(&self) -> Option<String> {
+        let r = aq(
+            self.0,
+            &["list", "--json", "--state", "queued"],
+            &Opt::default(),
+        );
+        r.ok().then_some(r.out)
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Live {
+    /// The command to run: as written, or pointed at the item live on the ended slug's row.
+    Cmd(String),
+    /// The start target ended and no queued item holds its row: nothing runs.
+    Gone,
+}
+
+/// A `run:` that starts an ended queue item, pointed at the item queued on that item's board row (a
+/// park ends the slug and queues its row's next item). A slug the queue cannot show, or one still
+/// queued, running or in review, keeps the command as written.
+fn live_start_item(cmd: &str, q: &dyn Queue) -> Live {
+    let same = || Live::Cmd(cmd.to_string());
+    let Some(slug) = start_slug(cmd) else {
+        return same();
+    };
+    let Some(it) = q.show(&slug) else {
+        return same();
+    };
+    let it = json::parse(it.trim()).unwrap_or_default();
+    if matches!(
+        field(&it, "state").as_str(),
+        "queued" | "running" | "review" | ""
+    ) {
+        return same();
+    }
+    let row = field(&it, "row");
+    if row.is_empty() {
+        return Live::Gone;
+    }
+    let Some(list) = q.queued() else {
+        return Live::Gone;
+    };
+    let live = json::values(&list)
+        .into_iter()
+        .find(|v| field(v, "slug") != slug && field(v, "row") == row)
+        .map(|v| field(&v, "slug"))
+        .unwrap_or_default();
+    if live.is_empty() {
+        return Live::Gone;
+    }
+    Live::Cmd(cmd.replacen(
+        &format!("--item {slug}"),
+        &format!("--item {live}"),
+        1,
+    ))
+}
+
+/// Run `words` detached (`setsid -f`, in its own scope under systemd), stdin /dev/null, stdout and
+/// stderr appended to `log`: the detacher's exit.
+fn detach(words: &[String], log: &std::path::Path) -> i32 {
+    let out = match OpenOptions::new().create(true).append(true).open(log) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("{TOOL}: {}: {e}", log.display());
+            return 1;
+        }
+    };
+    let Ok(err) = out.try_clone() else {
+        return 1;
+    };
+    let mut c = Command::new(&words[0]);
+    c.args(&words[1..])
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(err);
+    exit_of(crate::status(&mut c))
+}
+
+/// A child's exit as a shell reports it: its code, 128 plus a signal, 127 when it could not start.
+fn exit_of(s: std::io::Result<std::process::ExitStatus>) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    match s {
+        Ok(s) => s
+            .code()
+            .unwrap_or_else(|| 128 + s.signal().unwrap_or_default()),
+        Err(_) => crate::ask::sys::EX_NO_RUN,
+    }
+}
+
+/// The detached model run: `agentctl-run` on the prompt, then the item closed by how it ended (review
+/// with a PR, done ok or failed without one); an item no longer running is left as the run left it.
+/// Args: prompt, max turns, item, session id. Exits with agentctl-run's exit.
+fn close_out(args: &[String]) -> i32 {
+    let a = |i: usize| args.get(i).map(String::as_str).unwrap_or_default();
+    let (prompt, turns, item, sid) = (a(0), a(1), a(2), a(3));
+    let env = match Env::load(&[]) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{TOOL}: {item} is left open: {e}");
+            return 1;
+        }
+    };
+    let q = env.ctx.s("AGENT_ASK_QUEUE_CMD");
+    let mut c = Command::new("agentctl-run");
+    c.args(["--agent", TOOL, "-p", prompt, "--max-turns", turns]);
+    if !sid.is_empty() {
+        c.args(["--session-id", sid]);
+    }
+    let rc = exit_of(crate::status(&mut c));
+    let it = aq(q, &["show", item, "--json"], &Opt::quiet()).out;
+    let it = json::parse(it.trim()).unwrap_or_default();
+    if it.get("state").map(Value::text).as_deref() != Some("running") {
+        return rc;
+    }
+    if !field(&it, "pr").is_empty() {
+        close(q, item, &["review"]);
+    } else if rc == 0 {
+        close(
+            q,
+            item,
+            &["done", "--status", "ok", "--why", "ask answered, the session ended clean with no PR"],
+        );
+    } else {
+        let why = format!("ask-resume run exited {rc} with the item still running");
+        close(q, item, &["done", "--status", "failed", "--why", &why]);
+    }
+    rc
+}
+
+/// `agent-queue move <item> <to>`, falling back to review when the item has a PR and to queued when
+/// its plan phase box is open; a move that still fails is said once.
+fn close(q: &str, item: &str, to: &[&str]) {
+    let mv = |more: &[&str]| {
+        let mut w = vec!["move", item];
+        w.extend_from_slice(more);
+        aq(q, &w, &mute()).code
+    };
+    let r = mv(to);
+    let mut said = to.join(" ");
+    if r == MOVE_HAS_PR {
+        if mv(&["review"]) == 0 {
+            return;
+        }
+        said = "review".into();
+    } else if r == MOVE_PHASE_OPEN {
+        if mv(&[
+            "queued",
+            "--cause",
+            "blocked",
+            "--why",
+            "its plan phase box is still open",
+        ]) == 0
+        {
+            return;
+        }
+        said = "queued --cause blocked".into();
+    }
+    if r != 0 {
+        eprintln!("{TOOL}: {item} is left open: agent-queue move {item} {said}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fake {
+        show: Option<&'static str>,
+        queued: Option<&'static str>,
+    }
+
+    impl Queue for Fake {
+        fn show(&self, _: &str) -> Option<String> {
+            self.show.map(str::to_string)
+        }
+        fn queued(&self) -> Option<String> {
+            self.queued.map(str::to_string)
+        }
+    }
+
+    const CMD: &str = "run: fleet-dispatch start --item ar-1";
+
+    #[test]
+    fn start_re_takes_the_slug_after_any_flags() {
+        assert_eq!(start_slug(CMD).as_deref(), Some("ar-1"));
+        assert_eq!(
+            start_slug("run: fleet-dispatch  start --now  --item\tx.y_z-2 && echo").as_deref(),
+            Some("x.y_z-2")
+        );
+        assert_eq!(start_slug("run: mkt answer"), None);
+        // A flag past a shell separator belongs to another command.
+        assert_eq!(start_slug("run: fleet-dispatch start ; other --item ar-1"), None);
+    }
+
+    #[test]
+    fn an_ended_slug_is_pointed_at_its_rows_queued_item() {
+        let q = Fake {
+            show: Some(r#"{"slug":"ar-1","state":"done","row":"p:ar-1"}"#),
+            queued: Some(
+                "{\"slug\":\"ar-1\",\"row\":\"p:ar-1\"}\n{\"slug\":\"z\",\"row\":\"p:other\"}\n{\"slug\":\"ar-1b\",\"row\":\"p:ar-1\"}\n",
+            ),
+        };
+        assert_eq!(
+            live_start_item(CMD, &q),
+            Live::Cmd("run: fleet-dispatch start --item ar-1b".into())
+        );
+    }
+
+    #[test]
+    fn a_live_or_unknown_slug_keeps_the_command() {
+        for show in [
+            None,
+            Some(r#"{"state":"queued","row":"p:ar-1"}"#),
+            Some(r#"{"state":"review","row":"p:ar-1"}"#),
+            Some(r#"{"row":"p:ar-1"}"#),
+        ] {
+            let q = Fake { show, queued: None };
+            assert_eq!(live_start_item(CMD, &q), Live::Cmd(CMD.into()));
+        }
+        let q = Fake { show: None, queued: None };
+        assert_eq!(live_start_item("run: mkt answer", &q), Live::Cmd("run: mkt answer".into()));
+    }
+
+    #[test]
+    fn an_ended_slug_with_no_row_or_no_queued_item_is_gone() {
+        let done_no_row = Fake {
+            show: Some(r#"{"state":"done"}"#),
+            queued: Some("{\"slug\":\"x\",\"row\":\"\"}"),
+        };
+        assert_eq!(live_start_item(CMD, &done_no_row), Live::Gone);
+        let none_on_row = Fake {
+            show: Some(r#"{"state":"done","row":"p:ar-1"}"#),
+            queued: Some("{\"slug\":\"other\",\"row\":\"p:other\"}"),
+        };
+        assert_eq!(live_start_item(CMD, &none_on_row), Live::Gone);
+        let unread = Fake {
+            show: Some(r#"{"state":"done","row":"p:ar-1"}"#),
+            queued: None,
+        };
+        assert_eq!(live_start_item(CMD, &unread), Live::Gone);
+    }
+
+    #[test]
+    fn resumable_fields_collapse_tab_runs() {
+        assert_eq!(
+            fields("a1\tp\trun: x\tanswer"),
+            ("a1".into(), "p".into(), "run: x".into())
+        );
+        assert_eq!(line_field("id: 1\ntask:  ar-2\ntask: no", "task"), "ar-2");
+    }
 }
