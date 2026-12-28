@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
   actions: read
+# A silent git transfer ends after 20 s, inside the checkout's guard (tests.yml; unit/text_only_checkout.bats).
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1
+  GIT_HTTP_LOW_SPEED_TIME: 20
 jobs:
   save:
     name: fleet fronts in the registry
