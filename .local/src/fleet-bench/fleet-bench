@@ -179,7 +179,7 @@
 #                                or no fix (failed with no PR); and each
 #                                merged cleanup item, its hold: holding (under 24h old), held,
 #                                went red (a red now names it) or recovered (a red named it, now over).
-#                                A looping: line names each red queued again after TRIAGE_CAUSE_BACKS
+#                                A looping: line names each red queued again after 2
 #                                or more of its items closed, with its item count
 #                                A cleanup hold it cannot read prints an unreadable: line first
 #                                (on stderr with --json, which still exits 0)
@@ -237,7 +237,7 @@
 #                                dollars, landed PRs, dollars and PRs per point, and the provider hold a source stands under
 #                                beside its used percent (exit 1 unreadable)
 #   fleet-bench sizes [--json|--check]
-#                                work minutes per row size over BENCH_SIZES_DAYS against the weight
+#                                work minutes per row size over 28 days against the weight
 #                                the rollups use, and cycle and lead time per row kind; --check is the
 #                                pts-bands watch's probe: exit 1 when, over 7 days of closes,
 #                                the median l is not slower than m or m not slower than s
@@ -248,8 +248,8 @@
 # Formulas, fields and outcomes: the fleet-bench skill.
 # Seams: FLEET_BENCH_DIR, BENCH_NOW, BENCH_SESSIONS_CMD, BENCH_NEEDS_CMD, BENCH_LIB_DIR, BENCH_OUTCOMES_DIR,
 # BENCH_CI_MATCH_CMD, BENCH_JOBS_CMD, BENCH_CI_RUNS_CMD, BENCH_WAITS_REPO, BENCH_WAITS_JOB (the last four read by the native waits verb, fleet/src/bench/forecast_verbs.rs), BENCH_NOTES_CMD, BENCH_WAKES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP, BENCH_QUEUE_CMD,
-# BENCH_ITEMS_CMD, BENCH_GRANT_NAMES_CMD, BENCH_HOLD_CHECK_CMD, BENCH_MIX_CMD, BENCH_CLASSES, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD, BENCH_QUEUE_SLOTS, BENCH_DISPATCH_STATS_CMD, BENCH_FORECAST_HORIZON_H,
-# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_TRAINEE_CMD, BENCH_PROMOTE_CMD, BENCH_TRAINEE_FLOOR_LOG, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_ABLATION, BENCH_CANARY_PAIRS, BENCH_CLAUDE_VERSION_CMD, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
+# BENCH_ITEMS_CMD, BENCH_GRANT_NAMES_CMD, BENCH_HOLD_CHECK_CMD, BENCH_MIX_CMD, BENCH_CLASSES, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD, BENCH_QUEUE_SLOTS, BENCH_DISPATCH_STATS_CMD,
+# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_TRAINEE_CMD, BENCH_PROMOTE_CMD, BENCH_TRAINEE_FLOOR_LOG, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_ABLATION, BENCH_CANARY_PAIRS, BENCH_CLAUDE_VERSION_CMD, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
 # FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_HUB_FIGURE_CMD, BENCH_MERGEABLE_CMD, BENCH_MERGEABLE_BUDGET_S.
 
 # >>> tool libs: sources this tool's libs (docs/architecture.md "Fleet code")
@@ -312,7 +312,7 @@ bench_state_rows() { "$BENCH_BIN/agent-core" state rows "$@"; }
 . "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/sentinel-watch.sh" ||   # watch_is_stale, watch_quarantined: the rule every watch reader shares
   { echo "fleet-bench: cannot read sentinel-watch.sh" >&2; exit 1; }
 
-: "${BENCH_DEFAULT_PHASE_MIN:=60}"   # before anything is measured: today's observed pace
+BENCH_DEFAULT_PHASE_MIN=60   # before anything is measured: today's observed pace
 BENCH_CAL_MIN_N=5            # scored ETAs a basis needs before its median ratio scales new ones
 : "${BENCH_BASIS_MIN_N:=3}"          # measured phases a session or project needs before its median makes ETAs
 BENCH_CAL_MIN=0.25           # clamp on that factor: a few odd runs cannot shrink an ETA to nothing
@@ -320,8 +320,8 @@ BENCH_CAL_MAX=4              # nor stretch it to days
 : "${BENCH_SESSIONS_CMD:=bench_state_rows}"   # <state file> <now>: the live session rows, not a --write pass of its own (ar-6797)
 : "${BENCH_CI_MATCH_CMD:=hub ci --pool-match}"   # given the wait (s) a job must have waited; hub_core::ci's pool match rows
 : "${BENCH_ASKS_ALL_CMD:=agent-ask list --all}"   # every ask, for the ask KPIs
-: "${BENCH_WINDOW_H:=24}"            # what a scorecard and the headline cover, and review's first window
-: "${BENCH_GAP_CAP_MIN:=20}"         # two sampler cadences: a longer gap is a sampler outage, not time spent
+BENCH_WINDOW_H=24            # what a scorecard and the headline cover, and review's first window
+BENCH_GAP_CAP_MIN=20         # two sampler cadences: a longer gap is a sampler outage, not time spent
 : "${BENCH_SCORECARD_DIR:=$HOME/.notes/lab/projects/current/agent-runtime/docs/bench}"
 BENCH_OUTCOMES_DIR="${BENCH_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
 BENCH_TIME_DAYS=7
@@ -331,8 +331,8 @@ BENCH_TIME_DAYS=7
 : "${BENCH_TRAINEE_CMD:=timeout 120 fleet-dispatch trainee-pool --json}"   # the trainee pool and the floor's state, as dispatch reads them
 : "${BENCH_PROMOTE_CMD:=timeout 120 model-lane score --dry}"   # the promotion verdict of every trainee pair and class, whose bars are model-lane's; the scorecard names the nearest
 : "${BENCH_LESSONS_CMD:=agentctl-session-outcomes lessons --cached --json}"   # each lesson with a sig: did it hold; retro adds --seen
-: "${BENCH_SIZES_DAYS:=28}"          # the done items fleet-bench sizes calibrates on
-: "${BENCH_SIZES_MIN:=10}"           # items with work_min a size needs before it is calibrated
+BENCH_SIZES_DAYS=28          # the done items fleet-bench sizes calibrates on
+BENCH_SIZES_MIN=10           # items with work_min a size needs before it is calibrated
 : "${LEDGER_CONF_DIR:=$HOME/.config/agentctl/agents}"
 : "${KPI_THRESHOLDS:=$HOME/.config/agentctl/kpi-thresholds}"
 BENCH_EFFECT_DAYS=14        # effect: the window on each side of a change
@@ -353,12 +353,12 @@ TRIAGE_WATCHES="${TRIAGE_WATCHES:-$(store_dir watches)}" || exit 2   # triage: e
 TRIAGE_FIX_DAYS=7           # triage: the window a cause's fix items are counted in
 : "${TRIAGE_FIX_TRIES:=2}"          # triage: fix items a cause gets in the window; past them one escalation, then it is spent
 : "${TRIAGE_ESCALATE_MODEL:=opus}"  # triage: the model the escalation item, a fix-red root-cause pass, is pinned to
-: "${TRIAGE_CAUSE_BACKS:=2}"        # triage: closes of a red's family it came back after in TRIAGE_FIX_DAYS make it a loop: one cause item, then spent with one ask; reds prints the loops
+TRIAGE_CAUSE_BACKS=2        # triage: closes of a red's family it came back after in TRIAGE_FIX_DAYS make it a loop: one cause item, then spent with one ask; reds prints the loops
 : "${TRIAGE_ASK_CMD:=agent-ask}"   # triage: posts the one ask a spent cause gets, and cancels it once the cause leaves
 : "${TRIAGE_HELD_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-held}"   # triage: the ask of each cause that left the spent set, cause TAB ask id TAB epoch it left, kept TRIAGE_FIX_DAYS
 TRIAGE_ASK_HOLD_SEC=86400   # triage: a cause whose ask was cancelled (not by triage) is not asked again this long after the cancel (ar-6233)
 : "${REDS_DAYS:=7}"                 # reds: days of red fixes the report and its KPIs read
-: "${REDS_ETA_SAMPLES:=5}"          # reds: merged fixes in the window before a fix in hand gets a due time (their p90 minutes)
+REDS_ETA_SAMPLES=5          # reds: merged fixes in the window before a fix in hand gets a due time (their p90 minutes)
 : "${TRIAGE_HOLD_CMD:=stage_free promote}"   # triage: the promote stage's hold (stage-hold.sh) stops queueing, never filing
 : "${TRIAGE_ITEMS_CMD:=queue_view --state all}"   # triage: given --since <date>
 : "${TRIAGE_RED_CMD:=bench_red_items}"    # triage: given the epoch, the cc:red_now items that stayed red
@@ -366,15 +366,15 @@ TRIAGE_ASK_HOLD_SEC=86400   # triage: a cause whose ask was cancelled (not by tr
 : "${TRIAGE_NOTIFY_CMD:=agent-notify}"   # triage: pages a human route once, when its row lands
 : "${TRIAGE_PROMOTE_CMD:=fleet-dispatch promote}"   # triage: queue one board row as it stands
 TRIAGE_WATCH_AFTER=1800      # triage: seconds a watch must stay TRIP before it is a row and a red item: two dispatch passes, so its owner runs the hour it trips (human, 2026-11-10, ar-1531)
-: "${TRIAGE_PROVES_MAX:=86400}"     # triage: the longest a red fix's proves_at (agent-queue set) holds its cause after the item closed: a daily CronJob's next run (ar-4215)
-: "${TRIAGE_WATCH_HIGH_AFTER:=900}" # triage: the same for a high or urgent watch: one dispatch pass, so one flap is not a row
+TRIAGE_PROVES_MAX=86400     # triage: the longest a red fix's proves_at (agent-queue set) holds its cause after the item closed: a daily CronJob's next run (ar-4215)
+TRIAGE_WATCH_HIGH_AFTER=900 # triage: the same for a high or urgent watch: one dispatch pass, so one flap is not a row
 BENCH_GUARD_RECUR=2         # retro: sessions a lesson must recur in before it wants a guard
 BENCH_GUARD_SEEN=3          # retro: dream sweeps that found a lesson again (its seen marker) before it wants a guard (provisional, rules.jsonl)
 : "${BENCH_SO_LIB:=$HOME/.local/lib/forge-pr.sh}"   # so_pr_view, so_pr_dir
 : "${BENCH_CANARY_DIR:=$HOME/.config/fleet-bench/canary}"   # canary: one <id>.json per task (content as data)
 : "${BENCH_CANARY_ORACLES:=$BENCH_CANARY_DIR/../canary-oracles}"   # canary: the answer-key scripts a task's oracle.script and oracle.answer.script name (content as data)
 : "${BENCH_CANARY_QUEUE_CMD:=agent-queue}"   # canary queue: show and add
-: "${BENCH_CANARY_RETRIES:=1}"   # canary queue: times a canary a session cancelled is queued again in its week (a cancel by hand stays cancelled)
+BENCH_CANARY_RETRIES=1   # canary queue: times a canary a session cancelled is queued again in its week (a cancel by hand stays cancelled)
 : "${BENCH_CANARY_WRAP:=}"   # canary score: a shell prefix the oracle command runs inside (fleet-dispatch: a sandboxed lane's srt line)
 : "${BENCH_CANARY_HARNESS:=}"   # canary score: the harness and model the launcher started (fleet-dispatch's tail), read before the item records them
 : "${BENCH_CANARY_MODEL:=}"
@@ -396,7 +396,7 @@ BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # th
 : "${BENCH_JUDGE_CMD:=judge-eval}"                 # the judge lanes scored against their ground truth: `kpi --json`
 : "${BENCH_OWNERS_CMD:=fact-owners}"               # the Owners table's counts: `count --json` is {owner_debt, unowned}, the one place they are worked out (kpi_live)
 WAKE_CALLS_TARGET=2          # calls a passing background-task wake should take: read the verdict, nothing else
-: "${BENCH_FORECAST_HORIZON_H:=48}"   # a baseline still open this long is scored as a lower bound
+BENCH_FORECAST_HORIZON_H=48   # a baseline still open this long is scored as a lower bound
 : "${BENCH_ITEMS_CMD:=queue_view --state active}"   # the queue's items: work already asked for
 : "${BENCH_GRANT_NAMES_CMD:=agent-queue grant-names}"   # an item's names an agent-hold grant can give (session_holds)
 : "${BENCH_HOLD_CHECK_CMD:=agent-hold check}"   # exit 1 while a hold in force holds the names given (session_holds)

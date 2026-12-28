@@ -842,9 +842,8 @@ key_of() {
   triage_setup
   watch spend TRIP -25200 high
   board_row ' ' 'check(watch): spend tripped since 2026-11-01, expected: spend is healthy.'
-  # a flag the binary refuses fails every watch-reds call, as a stale or missing build does
-  export TRIAGE_WATCH_HIGH_AFTER=x
-  run "$SUBJECT_TRIAGE" triage --dry-run
+  # every watch-keys call fails, as with a stale or missing build
+  run bash -c '. "$1"; scratch_open fleet-triage; watch_keys() { return 1; }; triage_main triage --dry-run' _ "$SUBJECT_TRIAGE"
   assert_output --partial 'retire: cannot read the watch keys'
   refute_output --partial 'retire: check(watch): spend'
 }

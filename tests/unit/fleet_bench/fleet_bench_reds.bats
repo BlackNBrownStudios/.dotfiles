@@ -67,9 +67,6 @@ load 'common'
   parses 'check(watch): pend tripped since 2026-11-01, expected: pend' check watch 'pend tripped since 2026-11-01, expected: pend'
   run "$SUBJECT" reds
   assert_line 'looping (queued again after 2 or more closes): watch loop 3'
-  # NEGATIVE CONTROL: two closes followed by a later item are no loop under a bar of three
-  TRIAGE_CAUSE_BACKS=3 run "$SUBJECT" reds
-  refute_line --partial 'looping'
 }
 
 # ar-9159: ar-9156 found 46 misses, each with a later item or an open board row as its owner, yet the
@@ -160,19 +157,22 @@ load 'common'
   red_item a done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -3600 r#1 sha1   # 60 min
   red_item b done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -6000 r#2 sha2   # 20 min
   red_item c done 'check(watch): fine tripped since 2026-11-01, expected: fine' -9000 -3600 r#3 sha3   # 90 min
+  red_item d done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -6600 r#4 sha4   # 10 min
+  red_item f done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -5400 r#5 sha5   # 30 min
   red_item e running 'fix(runner): beta is FAILED: x' -600 - - -
   red_item q queued 'fix(runner): gamma is FAILED: x' -60 - - -
   jq -c 'if .slug == "e" then . + {session: "lab:dotfiles-agent-7"} else . end' "$ITEMS" > "$ITEMS.new" && mv "$ITEMS.new" "$ITEMS"
   parses "check(watch): fine tripped since 2026-11-01, expected: fine" check watch "fine tripped since 2026-11-01, expected: fine"
   parses 'fix(runner): beta is FAILED: x' fix runner 'beta is FAILED: x'
   parses 'fix(runner): gamma is FAILED: x' fix runner 'gamma is FAILED: x'
-  # Three merged fixes, 20, 60 and 90 minutes: the nearest-rank p90 is 90
-  REDS_ETA_SAMPLES=3 run "$SUBJECT" reds --json
+  # Five merged fixes, 10 to 90 minutes: the nearest-rank p90 is 90
+  run "$SUBJECT" reds --json
   assert_success
   run jq -rs 'map("\(.slug) \(.session) \(.due)") | .[]' <<<"$output"
-  assert_output "$(printf '%s\n' 'a null null' 'b null null' 'c null null' "e lab:dotfiles-agent-7 $((T0 - 600 + 5400))" "q null $((T0 - 60 + 5400))")"
+  assert_output "$(printf '%s\n' 'a null null' 'b null null' 'c null null' 'd null null' 'f null null' "e lab:dotfiles-agent-7 $((T0 - 600 + 5400))" "q null $((T0 - 60 + 5400))")"
   # Too few merged fixes for a basis: no due time, never a guessed one
-  REDS_ETA_SAMPLES=4 run "$SUBJECT" reds --json
+  jq -c 'select(.slug != "f")' "$ITEMS" > "$ITEMS.new" && mv "$ITEMS.new" "$ITEMS"
+  run "$SUBJECT" reds --json
   assert_equal "$(jq -rs 'map(.due) | unique | @json' <<<"$output")" '[null]'
 }
 

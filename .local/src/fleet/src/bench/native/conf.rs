@@ -8,11 +8,7 @@ use std::path::PathBuf;
 
 /// `KEY`, its default as the entry writes it (`$HOME`, `$PUB`, `$PRIV` and `$BOARD_SHIP_DAYS` expand in [`get`]).
 pub const DEFAULTS: &[(&str, &str)] = &[
-    ("BENCH_WINDOW_H", "24"),
-    ("BENCH_GAP_CAP_MIN", "20"),
     ("BENCH_QUEUE_DAYS", "7"),
-    ("BENCH_SIZES_DAYS", "28"),
-    ("BENCH_SIZES_MIN", "10"),
     ("KPI_THRESHOLDS", "$HOME/.config/agentctl/kpi-thresholds"),
     (
         "BENCH_HARNESSES",
@@ -53,18 +49,14 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "TRIAGE_INFO_RE",
         "^([^ :]+: (kick: )?started [0-9]+ queue item|inbox-triage: [^:]+: left in [^:]+: .*#from/fleet-bench |HEAD is now at |[^ :]+: line [0-9]+: warning: )",
     ),
-    ("TRIAGE_CAUSE_BACKS", "2"),
     ("REDS_DAYS", "7"),
-    ("REDS_ETA_SAMPLES", "5"),
     ("TRIAGE_ITEMS_CMD", "queue_view --state all"),
     ("TRIAGE_RED_CMD", "bench_red_items"),
     (
         "TRIAGE_RED_SINCE_FILE",
         "${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/triage-red-since",
     ),
-    ("TRIAGE_WATCH_HIGH_AFTER", "900"),
     ("LANDED_DAYS", "14"),
-    ("BENCH_DEFAULT_PHASE_MIN", "60"),
     ("BENCH_BASIS_MIN_N", "3"),
     ("BENCH_ASKS_ALL_CMD", "ask_list"),
     ("BENCH_QUEUE_CMD", "dispatch_fill"),
@@ -109,6 +101,22 @@ pub const FIXED: &[(&str, &str)] = &[
     ("TRIAGE_LOG_HOURS", "24"),
     // triage: seconds a red may be gone (a flap) and keep its since-day; past it, a red is a new one
     ("TRIAGE_RED_GAP", "21600"),
+    // hours a scorecard and the headline cover
+    ("BENCH_WINDOW_H", "24"),
+    // two sampler cadences: a longer gap is a sampler outage, not time spent
+    ("BENCH_GAP_CAP_MIN", "20"),
+    // the done items `sizes` calibrates on
+    ("BENCH_SIZES_DAYS", "28"),
+    // items with work_min a size needs before it is calibrated
+    ("BENCH_SIZES_MIN", "10"),
+    // closes of a red's family it came back after that make it a loop
+    ("TRIAGE_CAUSE_BACKS", "2"),
+    // merged fixes in the window before a fix in hand gets a due time
+    ("REDS_ETA_SAMPLES", "5"),
+    // triage: TRIAGE_WATCH_AFTER for a high or urgent watch
+    ("TRIAGE_WATCH_HIGH_AFTER", "900"),
+    // minutes a phase takes before anything is measured
+    ("BENCH_DEFAULT_PHASE_MIN", "60"),
 ];
 
 /// The settings the reds read whose `: "${KEY:=default}"` line is a shared lib's under `.local/lib`
