@@ -467,10 +467,9 @@ repose_ask() {
 reconcile_plans() {
   local unheld orphans c plan project out rc board rows open judged=1 loose_filed=""
   unheld=$(plans_unheld) || return 0
-  [ -n "$unheld" ] || return 0
   # Every orphan, old or new, first has the phases its rows already closed ticked (plan_tick_taken); then only the
   # plans approved since the cutover go on.
-  if orphans=$(plans_orphaned <(printf '%s\n' "$unheld")); then plan_tick_taken "$orphans"; else orphans="" judged=""; fi
+  if orphans=$(plans_orphaned <(printf '%s\n' "$unheld")); then plan_tick_taken "$orphans" | while IFS= read -r c; do logline "$c"; echo "$c"; done; else orphans="" judged=""; fi
   unheld=$(jq -c --argjson t "$PLAN_CUTOVER_EPOCH" 'select((.epoch // 0) >= $t)' <<<"$unheld") || return 0   # bounded: one epoch integer
   [ -n "$unheld" ] || return 0
   orphans=$(jq -c --argjson t "$PLAN_CUTOVER_EPOCH" 'select((.epoch // 0) >= $t)' <<<"$orphans") || orphans="" judged=""   # bounded: one epoch integer
@@ -504,40 +503,6 @@ reconcile_plans() {
       say "could not file the phases of $plan: $out"
     fi
   done < <(jq -sc 'sort_by(-(.epoch // 0))[]' <<<"$orphans")
-}
-
-# plan_tick_taken <plans_orphaned lines> -- tick each open phase of those plans whose every row it takes (phase-takes)
-# closed done, not dropped or dup-closed: `(<the rows' PRs>)`, or `(no PR: row <id>)` for a row closed with none, by
-# agent-queue plan-tick. One `notes board --id` read takes every row; a row open, dropped or not found, a phase that
-# takes none, or a board that cannot be read ticks nothing. A plan with no open phase left is no orphan the next read.
-# Why: 43 plans approved before the cutover sat in plans_unqueued for the human to file or drop, 8 of their phases
-# taking rows other work had already landed (ar-11546).
-plan_tick_taken() {
-  local plan takes id board closed key ids proof
-  local -a args=()
-  local -A by=()
-  while IFS= read -r plan; do
-    takes=$(plan_phase_list "$plan" | jq -r '.[] | select(.state == "open" and (.n | type) == "number") | "\(.n)\t\(.name)"' |
-      _pp_store phase-takes) || continue
-    [ -z "$takes" ] || by[$plan]=$takes
-  done < <(jq -r '.plan // empty' <<<"$1" | sort -u)
-  [ "${#by[@]}" -gt 0 ] || return 0
-  for id in $(printf '%s\n' "${by[@]}" | cut -f2 | tr ' ' '\n' | sort -u); do args+=(--id "$id"); done
-  board=$(notes board --json "${args[@]}" </dev/null 2>/dev/null) || return 0
-  closed=$(jq -c '[.rows[]? | select(.closed != null and .dup == null and ((.marker // "") | test("(^| )dropped:") | not))
-    | {key: .id, value: (if (.prs // []) == [] then "no PR: row \(.id)" else (.prs | join(", ")) end)}] | from_entries' <<<"$board") || return 0
-  for plan in "${!by[@]}"; do
-    while IFS=$'\t' read -r key ids; do
-      proof=$(jq -r --arg ids "$ids" '. as $c | [$ids | split(" ")[] | select(. != "") | $c[.]]
-        | if length > 0 and all(. != null) then unique | join(", ") else empty end' <<<"$closed")
-      [ -n "$proof" ] || continue
-      if agent-queue plan-tick "$plan" "$proof" --n "$key" </dev/null >/dev/null 2>&1; then
-        logline "ticked phase $key of $(basename "$plan"): the rows it takes ($ids) closed ($proof)"
-        echo "ticked phase $key of $(basename "$plan") ($proof)"
-      fi
-    done <<<"${by[$plan]}"
-  done
-  return 0
 }
 
 # reconcile_loose <plans_unheld lines> -- hand each of those plans its loose rows (plans_loose, read once) to

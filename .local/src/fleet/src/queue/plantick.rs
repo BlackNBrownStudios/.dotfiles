@@ -6,13 +6,18 @@
 //! one there (queue-plan-drift, ar-10505).
 //!
 //! `agent-queue plan-tick` is the same write for a box the item does not name: the one agent-land
-//! is given by `--plan --phase`, or a taken row's brief names.
+//! is given by `--plan --phase`, or a taken row's brief names. The store op `plan-tick-taken` is the
+//! write for a box whose taken rows other work closed ([`tick_taken`]).
 
 use super::addops::die;
 use super::planfile;
 use super::planscan::{self, Landed};
 use super::setverbs;
+use crate::json::{self, Value};
+use crate::planlinks::Feeds;
 use crate::plans::{self, Pick};
+use agent_core::names::basename;
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -59,6 +64,100 @@ fn rewrite<T>(
         let (out, row) = pick(&String::from_utf8_lossy(text));
         Ok((out, row.map(|row| plans::ticked(text, row, proof))))
     })
+}
+
+/// plan-tick-taken: each open phase of `plans` whose every taken row (plans::phase_takes) the board reads
+/// closed done, not dropped or dup-closed, ticked `(<the rows' PRs>)`, or `(no PR: row <id>)` for a row
+/// closed with none, a line said for each. One board read takes every row: None when it failed, and then
+/// nothing is ticked. A row open, dropped or not found, or a phase that takes none, ticks nothing.
+/// Why: plans approved before the cutover sat in plans_unqueued for the human to file or drop, with
+/// phases whose rows other work had already landed (ar-11546).
+pub(crate) fn tick_taken(plans: &[String], f: &dyn Feeds) -> Option<Vec<String>> {
+    let due: Vec<(&String, u64, Vec<String>)> = plans
+        .iter()
+        .flat_map(|plan| {
+            plans::phase_list(plan)
+                .into_iter()
+                .filter(|p| p.str_at("state") == "open")
+                .filter_map(move |p| {
+                    let n = match p.at("n") {
+                        Value::Num(_) | Value::Lit(..) => p.at("n").as_f64()? as u64,
+                        _ => return None,
+                    };
+                    let ids = plans::phase_takes(p.str_at("name"));
+                    (!ids.is_empty()).then_some((plan, n, ids))
+                })
+        })
+        .collect();
+    if due.is_empty() {
+        return Some(Vec::new());
+    }
+    let mut ids: Vec<String> = due.iter().flat_map(|d| d.2.iter().cloned()).collect();
+    ids.sort();
+    ids.dedup();
+    let closed = closed_rows(&json::parse(&f.board(&ids)?)?);
+    let mut said = Vec::new();
+    for (plan, n, ids) in due {
+        let Some(mut proofs) = ids
+            .iter()
+            .map(|i| closed.get(i).cloned())
+            .collect::<Option<Vec<_>>>()
+        else {
+            continue;
+        };
+        proofs.sort();
+        proofs.dedup();
+        let proof = proofs.join(", ");
+        let ticked = rewrite(plan, &proof, |text| {
+            match find(text, &Pick::Number(n), &proof) {
+                Found::Open(row) => (true, Some(row)),
+                _ => (false, None),
+            }
+        });
+        match ticked {
+            Ok(true) => said.push(format!(
+                "ticked phase {n} of {}: the rows it takes ({}) closed ({proof})",
+                basename(plan),
+                ids.join(" ")
+            )),
+            Ok(false) => {}
+            Err(e) => eprintln!("agent-queue: plan-tick-taken: {plan}: {e}"),
+        }
+    }
+    Some(said)
+}
+
+/// The rows of a `notes board --json --id` feed that closed done, not dropped or dup-closed, by id:
+/// the proof a tick of them carries.
+fn closed_rows(board: &Value) -> HashMap<String, String> {
+    board
+        .at("rows")
+        .items()
+        .iter()
+        .filter(|r| {
+            *r.at("closed") != Value::Null
+                && *r.at("dup") == Value::Null
+                && !r
+                    .str_at("marker")
+                    .split(' ')
+                    .any(|w| w.starts_with("dropped:"))
+        })
+        .map(|r| {
+            let id = r.str_at("id").to_string();
+            let prs: Vec<&str> = r
+                .at("prs")
+                .items()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            let proof = if prs.is_empty() {
+                format!("no PR: row {id}")
+            } else {
+                prs.join(", ")
+            };
+            (id, proof)
+        })
+        .collect()
 }
 
 /// What `plan-tick` found for the box it was asked for.
@@ -169,6 +268,80 @@ mod tests {
     use super::*;
 
     const PLAN: &str = "## Phases\n- [x] P1 a (o/r#4)\n- [ ] P2 b\n- [ ] c\n- [ ] c too\n- [-] d\n";
+
+    struct Board(Option<String>);
+
+    impl Feeds for Board {
+        fn queue(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn board(&self, _: &[String]) -> Option<String> {
+            self.0.clone()
+        }
+        fn log(&self) -> Option<String> {
+            None
+        }
+        fn live_sessions(&self) -> Option<String> {
+            None
+        }
+    }
+
+    // ar-11546: a phase is ticked only when every row it takes closed done.
+    #[test]
+    fn a_phase_whose_taken_rows_all_closed_done_is_ticked_with_their_proof() {
+        let s = crate::test_util::Scratch::new("plantick-taken");
+        let plan = s.0.join("p.md");
+        crate::test_util::write(
+            &plan,
+            "## Phases\n- [ ] P1 one, takes gm-5\n- [ ] P2 two (takes gm-6)\n- [ ] P3 three (takes gm-7)\n- [ ] P4 four (takes gm-5) (takes gm-8)\n- [ ] P5 five\n",
+        );
+        let row = |id: &str, closed: &str, marker: &str, prs: &str| {
+            format!(
+                r#"{{"id":"{id}","closed":{closed},"dup":null,"marker":"{marker}","prs":{prs}}}"#
+            )
+        };
+        let feed = format!(
+            r#"{{"rows":[{},{},{},{}]}}"#,
+            row(
+                "gm-5",
+                "\"2026-12-20\"",
+                "id:gm-5 done:2026-12-20",
+                r#"["o/r#12"]"#
+            ),
+            row(
+                "gm-6",
+                "\"2026-12-19\"",
+                "id:gm-6 done:2026-12-19 children: gm-9",
+                "[]"
+            ),
+            row(
+                "gm-7",
+                "\"2026-12-19\"",
+                "id:gm-7 dropped: human: not wanted",
+                "[]"
+            ),
+            row("gm-8", "null", "id:gm-8", "[]")
+        );
+        let plans = vec![plan.to_string_lossy().into_owned()];
+        // NEGATIVE CONTROL: a board that cannot be read ticks nothing
+        assert_eq!(tick_taken(&plans, &Board(None)), None);
+        let said = tick_taken(&plans, &Board(Some(feed))).unwrap();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[0].ends_with("the rows it takes (gm-5) closed (o/r#12)"));
+        let text = fs::read_to_string(&plan).unwrap();
+        assert!(
+            text.contains("- [x] P1 one, takes gm-5 (o/r#12)\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- [x] P2 two (takes gm-6) (no PR: row gm-6)\n"),
+            "{text}"
+        );
+        // a dropped row, a row still open beside a closed one, and a phase that takes none stay open
+        assert!(text.contains("- [ ] P3 three (takes gm-7)\n"));
+        assert!(text.contains("- [ ] P4 four (takes gm-5) (takes gm-8)\n"));
+        assert!(text.contains("- [ ] P5 five\n"));
+    }
 
     #[test]
     fn a_box_is_named_by_its_words_its_label_or_its_number() {
