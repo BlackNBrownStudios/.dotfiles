@@ -277,7 +277,7 @@ fn epic_gap_filed(feed: &board::Board, epic: &str) -> bool {
 /// reader ([`board::NOTES`]).
 fn verify_open(notes: &str, f: &Path, slug: &str) -> Option<String> {
     let epic = verify_epic(f)?;
-    let st = board::read(notes, "", &[epic.clone()])?;
+    let st = board::read(notes, "", std::slice::from_ref(&epic))?;
     if !st.rows.iter().any(|r| {
         r.open()
             && r.id
