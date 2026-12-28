@@ -215,6 +215,13 @@ fn ask_load(id: &str) -> Ask {
     a
 }
 
+/// `kblab ask <args>`, with its rc and error text (stdout too when `both`).
+fn ask(args: &[&str], both: bool) -> (i32, String) {
+    let mut cmd = kblab();
+    cmd.arg("ask").args(args);
+    run_err(cmd, both)
+}
+
 /// A call's exit code and its trimmed stderr (stdout dropped), or both streams when `both`.
 fn run_err(mut cmd: Command, both: bool) -> (i32, String) {
     cmd.stdin(Stdio::null())
@@ -401,28 +408,10 @@ impl State {
         let typing = mode == "typing";
         Ok(match k {
             // Moving to another question disarms a choice made on the last one; typing keeps going.
-            "focus" => match mode.as_str() {
-                "" => footer(KEYS),
-                "said" | "typing" => String::new(),
-                _ if sid == id => String::new(),
-                _ => {
-                    self.write(&[""]);
-                    footer(KEYS)
-                }
-            },
+            "focus" => self.focus(&mode, &sid, id),
             "fit" if mode.is_empty() => footer(KEYS),
             "fit" => String::new(),
-            "esc" => {
-                if mode.is_empty() || mode == "said" {
-                    return Ok("abort".into());
-                }
-                self.write(&[""]);
-                let mut o = "hide-input+change-prompt~~+".to_string();
-                if typing {
-                    o.push_str(&self.header_count());
-                }
-                o + &footer(KEYS)
-            }
+            "esc" => self.esc(&mode),
             "g" | "P" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "d" | "p" | "t"
                 if typing =>
             {
@@ -442,30 +431,59 @@ impl State {
             "enter" => self.enter(&mode, &opt, &sid, &seen, q),
             "dsend" => self.dsend(id, q),
             "delivered" => self.delivered(id),
-            "loaded" => {
-                let mut j = String::new();
-                if let Some(jump) = self.side("jump") {
-                    let p = std::fs::read_to_string(&jump).unwrap_or_default();
-                    let _ = std::fs::remove_file(&jump);
-                    let p = p.lines().next().unwrap_or("");
-                    if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) {
-                        j = format!("pos({p})");
-                    }
-                }
-                let h = if typing {
-                    String::new()
-                } else {
-                    self.header_count().trim_end_matches('+').to_string()
-                };
-                let sep = if !j.is_empty() && !h.is_empty() {
-                    "+"
-                } else {
-                    ""
-                };
-                format!("{j}{sep}{h}")
-            }
+            "loaded" => self.loaded(typing),
             _ => return Err(format!("unknown key: {k}")),
         })
+    }
+
+    /// Moving to another question disarms a choice made on the last one; typing keeps going.
+    fn focus(&self, mode: &str, sid: &str, id: &str) -> String {
+        match mode {
+            "" => footer(KEYS),
+            "said" | "typing" => String::new(),
+            _ if sid == id => String::new(),
+            _ => {
+                self.write(&[""]);
+                footer(KEYS)
+            }
+        }
+    }
+
+    /// esc: out of a choice or the input back to the list; from the list, close the panel.
+    fn esc(&self, mode: &str) -> String {
+        if mode.is_empty() || mode == "said" {
+            return "abort".into();
+        }
+        self.write(&[""]);
+        let mut o = "hide-input+change-prompt~~+".to_string();
+        if mode == "typing" {
+            o.push_str(&self.header_count());
+        }
+        o + &footer(KEYS)
+    }
+
+    /// The rows loaded: the cursor back where a key left it (.jump), and the header's count.
+    fn loaded(&self, typing: bool) -> String {
+        let mut j = String::new();
+        if let Some(jump) = self.side("jump") {
+            let p = std::fs::read_to_string(&jump).unwrap_or_default();
+            let _ = std::fs::remove_file(&jump);
+            let p = p.lines().next().unwrap_or("");
+            if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) {
+                j = format!("pos({p})");
+            }
+        }
+        let h = if typing {
+            String::new()
+        } else {
+            self.header_count().trim_end_matches('+').to_string()
+        };
+        let sep = if !j.is_empty() && !h.is_empty() {
+            "+"
+        } else {
+            ""
+        };
+        format!("{j}{sep}{h}")
     }
 
     fn go(&self, id: &str) -> String {
@@ -477,9 +495,7 @@ impl State {
             return format!("execute-silent(agent-panel jump {})+abort", shell_word(t));
         }
         // agent-ask resolves the session and reopens an ended one through fleet-dispatch.
-        let mut cmd = kblab();
-        cmd.args(["ask", "target", "--reopen", id]);
-        match run_err(cmd, true) {
+        match ask(&["target", "--reopen", id], true) {
             (0, to) => format!("execute-silent(agent-panel jump {})+abort", shell_word(&to)),
             (_, to) => footer(if to.is_empty() {
                 "no session to go to"
@@ -519,41 +535,8 @@ impl State {
             return self.dialog_key(k, t);
         }
         let a = ask_load(id);
-        // An answer on its way, or one that failed: g goes there, d then enter clears a failed one.
-        if a.status == "answered" && a.delivery == "failed" {
-            if k == "d" {
-                self.write(&["seen", "-", id]);
-                return footer(&format!(
-                    "clear the not-delivered note on {id}? enter clears . esc cancels"
-                ));
-            }
-            let note = if a.note.is_empty() {
-                "agent-ask deliver failed"
-            } else {
-                &a.note
-            };
-            return footer(&format!(
-                "answered, not delivered: {note} . g goes there . d clears it"
-            ));
-        }
-        if a.status == "answered" && (a.delivery == "queued" || a.delivery == "delivering") {
-            return footer(&format!(
-                "answered . sending it to {} . g goes there",
-                a.who
-            ));
-        }
-        // A key pressed before the reload after a send lands on a row closed meanwhile: refresh.
-        if a.status != "pending" {
-            let st = if a.status.is_empty() {
-                "closed"
-            } else {
-                &a.status
-            };
-            return self.after(
-                &format!("that question was just {st}; the list is refreshed"),
-                "",
-                "",
-            );
+        if let Some(msg) = self.not_pending(&a, k, id) {
+            return msg;
         }
         match k {
             "t" => {
@@ -596,6 +579,47 @@ impl State {
                 }
             }
         }
+    }
+
+    /// The footer for a key on an ask no longer pending, or None when it is pending.
+    fn not_pending(&self, a: &Ask, k: &str, id: &str) -> Option<String> {
+        // An answer on its way, or one that failed: g goes there, d then enter clears a failed one.
+        if a.status == "answered" && a.delivery == "failed" {
+            if k == "d" {
+                self.write(&["seen", "-", id]);
+                return Some(footer(&format!(
+                    "clear the not-delivered note on {id}? enter clears . esc cancels"
+                )));
+            }
+            let note = if a.note.is_empty() {
+                "agent-ask deliver failed"
+            } else {
+                &a.note
+            };
+            return Some(footer(&format!(
+                "answered, not delivered: {note} . g goes there . d clears it"
+            )));
+        }
+        if a.status == "answered" && (a.delivery == "queued" || a.delivery == "delivering") {
+            return Some(footer(&format!(
+                "answered . sending it to {} . g goes there",
+                a.who
+            )));
+        }
+        // A key pressed before the reload after a send lands on a row closed meanwhile: refresh.
+        if a.status != "pending" {
+            let st = if a.status.is_empty() {
+                "closed"
+            } else {
+                &a.status
+            };
+            return Some(self.after(
+                &format!("that question was just {st}; the list is refreshed"),
+                "",
+                "",
+            ));
+        }
+        None
     }
 
     /// A number arms that dialog option (one that takes text opens the answer line), t opens the
@@ -768,24 +792,23 @@ impl State {
         bg.after(&msg, "", "")
     }
 
+    /// The footer for a kblab ask verb that failed; `clear` drops the armed state.
+    fn failed(&self, what: &str, verb: &str, err: &str, clear: bool) -> String {
+        if clear {
+            self.write(&[""]);
+        }
+        let why = if err.is_empty() {
+            format!("kblab ask {verb} failed")
+        } else {
+            err.to_string()
+        };
+        footer(&format!("{what}: {why}"))
+    }
+
     /// Send the armed choice.
     fn enter(&self, mode: &str, opt: &str, sid: &str, seen: &str, q: &str) -> String {
-        let ask = |args: &[&str], both: bool| {
-            let mut cmd = kblab();
-            cmd.arg("ask").args(args);
-            run_err(cmd, both)
-        };
-        let failed = |what: &str, verb: &str, err: &str, clear: bool| {
-            if clear {
-                self.write(&[""]);
-            }
-            let why = if err.is_empty() {
-                format!("kblab ask {verb} failed")
-            } else {
-                err.to_string()
-            };
-            footer(&format!("{what}: {why}"))
-        };
+        let failed =
+            |what: &str, verb: &str, err: &str, clear: bool| self.failed(what, verb, err, clear);
         match mode {
             "armed" => {
                 if sid.starts_with('@') {
@@ -881,6 +904,14 @@ fn card(args: &[&str]) -> i32 {
 /// The card for a dialog agent-panel cannot read (a permission prompt): the session from the
 /// state document and the bottom of its pane, where the dialog is drawn.
 fn prompt_card(t: &str) -> String {
+    let mut out = session_lines(t);
+    out.push('\n');
+    out.push_str(&pane_tail(t));
+    out
+}
+
+/// The hub state's lines for the session at target `t`: reason, topic, doing, said.
+fn session_lines(t: &str) -> String {
     let c = panel::palette();
     let mut out = String::new();
     let doc = std::fs::read_to_string(state_file())
@@ -931,7 +962,12 @@ fn prompt_card(t: &str) -> String {
             ));
         }
     }
-    out.push('\n');
+    out
+}
+
+/// The last 30 lines of the pane at `t` up to its last non-blank one.
+fn pane_tail(t: &str) -> String {
+    let mut out = String::new();
     let (world, local) = t.split_once('/').unwrap_or((t, t));
     let mut cmd = Command::new("tmux");
     cmd.args(["-L", world, "capture-pane", "-p", "-J", "-t", local])
@@ -978,7 +1014,26 @@ fn pick() -> i32 {
     let st = State::from_env();
     st.rows_build();
     let saved = st.rows_saved();
-    let me = st.me.clone();
+    let args = fzf_args(&st, &saved, layout);
+    let mut cmd = Command::new("fzf");
+    cmd.args(&args).stdin(Stdio::piped()).stdout(Stdio::null());
+    let rc = match crate::spawn(&mut cmd) {
+        Ok(mut child) => {
+            if let Some(mut w) = child.stdin.take() {
+                let _ = std::io::Write::write_all(&mut w, st.parked_filter(&saved).as_bytes());
+            }
+            let _ = child.wait();
+            0
+        }
+        Err(e) => fail(format!("fzf: {e}")),
+    };
+    clean_state(&dir, &tag, &parked);
+    rc
+}
+
+/// fzf's arguments for the panel: the base, the layout, the columns and every key binding.
+fn fzf_args(st: &State, saved: &str, layout: Vec<String>) -> Vec<String> {
+    let me = &st.me;
     let mut args: Vec<String> = panel::FZF_BASE.iter().map(|s| s.to_string()).collect();
     args.extend(layout);
     args.extend(
@@ -995,7 +1050,7 @@ fn pick() -> i32 {
         ]
         .map(String::from),
     );
-    args.push(format!("--header={}", st.waiting(&saved)));
+    args.push(format!("--header={}", st.waiting(saved)));
     args.push(format!("--footer={KEYS}"));
     args.push(format!(
         "--preview=AGENT_ASK_COLOR=1 COLUMNS=$FZF_PREVIEW_COLUMNS {me} card {{1}}"
@@ -1012,29 +1067,20 @@ fn pick() -> i32 {
     args.push(format!("--bind=focus:transform({me} key focus {{1}})"));
     args.push(format!("--bind=start,resize:transform({me} key fit)"));
     args.push(format!("--bind=load:transform({me} key loaded)"));
-    let mut cmd = Command::new("fzf");
-    cmd.args(&args).stdin(Stdio::piped()).stdout(Stdio::null());
-    let rc = match crate::spawn(&mut cmd) {
-        Ok(mut child) => {
-            if let Some(mut w) = child.stdin.take() {
-                let _ = std::io::Write::write_all(&mut w, st.parked_filter(&saved).as_bytes());
-            }
-            let _ = child.wait();
-            0
-        }
-        Err(e) => fail(format!("fzf: {e}")),
-    };
-    // The state files go with the panel: the state, its .rows/.jump/.send.* and the toggle.
+    args
+}
+
+/// The state files go with the panel: the state, its .rows/.jump/.send.* and the toggle.
+fn clean_state(dir: &std::path::Path, tag: &str, parked: &std::path::Path) {
     let prefix = format!("{tag}.state");
-    if let Ok(entries) = std::fs::read_dir(&dir) {
+    if let Ok(entries) = std::fs::read_dir(dir) {
         for e in entries.flatten() {
             if e.file_name().to_string_lossy().starts_with(&prefix) {
                 let _ = std::fs::remove_file(e.path());
             }
         }
     }
-    let _ = std::fs::remove_file(&parked);
-    rc
+    let _ = std::fs::remove_file(parked);
 }
 
 #[cfg(test)]

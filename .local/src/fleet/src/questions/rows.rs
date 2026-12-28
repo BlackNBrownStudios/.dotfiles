@@ -122,124 +122,130 @@ struct Row {
 
 /// The rows of an ask list (TSV, `kblab ask list` fields) and the dialogs, sorted and formatted.
 pub fn format(list: &str, prompts: &[Prompt], cx: &Ctx, c: &Palette) -> String {
-    let mut rows: Vec<Row> = Vec::new();
-    let faint = |s: String| {
-        if s.is_empty() {
-            s
-        } else {
-            format!("{}{s}{}", c.faint, c.off)
-        }
+    let mut rows: Vec<Row> = prompts.iter().map(|p| prompt_row(p, cx)).collect();
+    rows.extend(
+        list.lines()
+            .filter(|l| !l.is_empty())
+            .map(|l| ask_row(l, cx)),
+    );
+    render(&rows, c)
+}
+
+/// A dialog's row: the session waiting in its terminal, by the tool it waits in.
+fn prompt_row(p: &Prompt, cx: &Ctx) -> Row {
+    let s = local_session(&p.target);
+    let mut who = slug(&p.project, &p.target);
+    if let Some(n) = agent_number(s) {
+        who = format!("{who}:{n}");
+    } else if let Some(w) = window_suffix(&p.target) {
+        who = format!("{who}:{w}");
+    }
+    let e = cx.now - (p.idle_min * 60.0) as i64;
+    let tool = p.doing.split(':').next().unwrap_or("");
+    let question = match tool {
+        "ExitPlanMode" => "plan waiting for approval".to_string(),
+        "AskUserQuestion" => "question waiting for an answer".to_string(),
+        _ if p.doing.is_empty() => "prompt waiting in its terminal".to_string(),
+        _ => format!("prompt waiting in its terminal: {}", p.doing),
     };
-    for p in prompts {
-        let s = local_session(&p.target);
-        let mut who = slug(&p.project, &p.target);
-        if let Some(n) = agent_number(s) {
-            who = format!("{who}:{n}");
-        } else if let Some(w) = window_suffix(&p.target) {
-            who = format!("{who}:{w}");
-        }
-        let e = cx.now - (p.idle_min * 60.0) as i64;
-        let tool = p.doing.split(':').next().unwrap_or("");
-        let question = match tool {
-            "ExitPlanMode" => "plan waiting for approval".to_string(),
-            "AskUserQuestion" => "question waiting for an answer".to_string(),
-            _ if p.doing.is_empty() => "prompt waiting in its terminal".to_string(),
-            _ => format!("prompt waiting in its terminal: {}", p.doing),
-        };
-        rows.push(Row {
-            group: 2,
-            key: e,
-            id: format!("@{}", p.target),
-            who,
-            mode: 2,
-            age: span(cx.now - e),
-            question,
-            under: faint(p.topic.clone()),
-        });
+    Row {
+        group: 2,
+        key: e,
+        id: format!("@{}", p.target),
+        who,
+        mode: 2,
+        age: span(cx.now - e),
+        question,
+        under: p.topic.clone(),
     }
-    for line in list.lines().filter(|l| !l.is_empty()) {
-        let f = |i: usize| crate::field(line, i - 1);
-        let (id, session, sid) = (f(1), f(13), f(16));
-        let who = who_of(f(2), session);
-        let created = crate::clock::epoch_of(f(12));
-        let mut mode = if sid.is_empty() {
-            1
-        } else if cx.live.contains(sid) {
-            2
-        } else {
-            0
-        };
-        let group = if !cx.here.is_empty() && session == cx.here {
-            0
-        } else if mode != 0 {
-            1
-        } else {
-            3
-        };
-        let age = created.map_or(String::new(), |e| span(cx.now - e));
-        let mut row = Row {
-            group,
-            key: created.unwrap_or(0),
-            id: id.to_string(),
-            who,
-            mode,
-            age,
-            question: f(6).to_string(),
-            under: String::new(),
-        };
-        if !f(27).is_empty() {
-            if let Some(back) = crate::clock::epoch_of(f(27)) {
-                mode = 3;
-                row.group = 5;
-                row.key = back;
-                row.age = span(back - cx.now);
-            }
-        }
-        // What the judge would do rather than defer ($17 judge, $25 the armed deadline), then the
-        // session title: a deferral and an unjudged ask carry no mark, the card says which.
-        let judge = f(17);
-        let j = if judge == "take-recommend" || judge.starts_with("answer:") {
-            match f(25) {
-                "" => "judge leans answer".to_string(),
-                at => format!(
-                    "judge answers at {}",
-                    at.chars().skip(11).take(5).collect::<String>()
-                ),
-            }
-        } else if !judge.is_empty() && judge != "human" {
-            format!("judge {judge}")
-        } else {
-            String::new()
-        };
-        let t = if sid.is_empty() {
-            ""
-        } else {
-            cx.titles.get(sid).map_or("", String::as_str)
-        };
-        let sep = if !j.is_empty() && !t.is_empty() {
-            "  "
-        } else {
-            ""
-        };
-        row.under = faint(format!("{j}{sep}{t}"));
-        // An answered ask is here only while its answer is on its way ($28) or failed ($29 why);
-        // $31 is a human answer given beside the judge's ($30), the one being sent.
-        if f(4) == "answered" {
-            mode = if f(28) == "failed" { 5 } else { 4 };
-            row.group = 4;
-            row.key = created.unwrap_or(0);
-            row.under = if mode == 5 {
-                faint(format!("not delivered: {}", f(29)))
-            } else {
-                faint(format!(
-                    "answer: {}",
-                    if f(31).is_empty() { f(30) } else { f(31) }
-                ))
-            };
-        }
-        row.mode = mode;
-        rows.push(row);
+}
+
+/// An ask's row: here, live or dead by its session, parked until its back date, or answered and
+/// on its way or failed.
+fn ask_row(line: &str, cx: &Ctx) -> Row {
+    let f = |i: usize| crate::field(line, i - 1);
+    let (session, sid) = (f(13), f(16));
+    let created = crate::clock::epoch_of(f(12));
+    let mut mode = if sid.is_empty() {
+        1
+    } else if cx.live.contains(sid) {
+        2
+    } else {
+        0
+    };
+    let group = if !cx.here.is_empty() && session == cx.here {
+        0
+    } else if mode != 0 {
+        1
+    } else {
+        3
+    };
+    let mut row = Row {
+        group,
+        key: created.unwrap_or(0),
+        id: f(1).to_string(),
+        who: who_of(f(2), session),
+        mode,
+        age: created.map_or(String::new(), |e| span(cx.now - e)),
+        question: f(6).to_string(),
+        under: String::new(),
+    };
+    if let Some(back) = crate::clock::epoch_of(f(27)).filter(|_| !f(27).is_empty()) {
+        mode = 3;
+        row.group = 5;
+        row.key = back;
+        row.age = span(back - cx.now);
     }
+    // What the judge would do rather than defer ($17 judge, $25 the armed deadline), then the
+    // session title: a deferral and an unjudged ask carry no mark, the card says which.
+    let j = judge_mark(f(17), f(25));
+    let t = if sid.is_empty() {
+        ""
+    } else {
+        cx.titles.get(sid).map_or("", String::as_str)
+    };
+    let sep = if !j.is_empty() && !t.is_empty() {
+        "  "
+    } else {
+        ""
+    };
+    row.under = format!("{j}{sep}{t}");
+    // An answered ask is here only while its answer is on its way ($28) or failed ($29 why);
+    // $31 is a human answer given beside the judge's ($30), the one being sent.
+    if f(4) == "answered" {
+        mode = if f(28) == "failed" { 5 } else { 4 };
+        row.group = 4;
+        row.key = created.unwrap_or(0);
+        row.under = if mode == 5 {
+            format!("not delivered: {}", f(29))
+        } else {
+            format!("answer: {}", if f(31).is_empty() { f(30) } else { f(31) })
+        };
+    }
+    row.mode = mode;
+    row
+}
+
+/// The judge's mark under an ask: what it would do rather than defer, and when when it is armed.
+fn judge_mark(judge: &str, at: &str) -> String {
+    if judge == "take-recommend" || judge.starts_with("answer:") {
+        match at {
+            "" => "judge leans answer".to_string(),
+            at => format!(
+                "judge answers at {}",
+                at.chars().skip(11).take(5).collect::<String>()
+            ),
+        }
+    } else if !judge.is_empty() && judge != "human" {
+        format!("judge {judge}")
+    } else {
+        String::new()
+    }
+}
+
+/// The rows sorted and laid out: tag, name and age columns as wide as their widest (the name
+/// capped), the line under a row indented to the question.
+fn render(rows: &[Row], c: &Palette) -> String {
     let w = rows
         .iter()
         .map(|r| r.who.chars().count())
@@ -254,34 +260,36 @@ pub fn format(list: &str, prompts: &[Prompt], cx: &Ctx, c: &Palette) -> String {
         .max(TAG_MIN);
     let mut lines: Vec<(u8, i64, String)> = rows
         .iter()
-        .map(|r| {
-            let tag = TAGS[r.mode];
-            let tc = match tag {
-                "LIVE" => format!("{}{}", c.bold, c.inp),
-                "sending" => c.sel.to_string(),
-                "failed" => format!("{}{}", c.bold, c.err),
-                _ => c.faint.to_string(),
-            };
-            let name: String = r.who.chars().take(w).collect();
-            let mut s = format!(
-                "{}\t{tc}{tag:<tw$}{off} {bold}{name:<w$}{off} {faint}{age:>3}{off}  {q}",
-                r.id,
-                off = c.off,
-                bold = c.bold,
-                faint = c.faint,
-                age = r.age,
-                q = r.question,
-            );
-            if !r.under.is_empty() {
-                s.push('\n');
-                s.push_str(&" ".repeat(w + tw + 7));
-                s.push_str(&r.under);
-            }
-            (r.group, r.key, s)
-        })
+        .map(|r| (r.group, r.key, render_row(r, w, tw, c)))
         .collect();
     lines.sort();
     lines.into_iter().map(|(_, _, s)| s + "\0").collect()
+}
+
+fn render_row(r: &Row, w: usize, tw: usize, c: &Palette) -> String {
+    let tag = TAGS[r.mode];
+    let tc = match tag {
+        "LIVE" => format!("{}{}", c.bold, c.inp),
+        "sending" => c.sel.to_string(),
+        "failed" => format!("{}{}", c.bold, c.err),
+        _ => c.faint.to_string(),
+    };
+    let name: String = r.who.chars().take(w).collect();
+    let mut s = format!(
+        "{}\t{tc}{tag:<tw$}{off} {bold}{name:<w$}{off} {faint}{age:>3}{off}  {q}",
+        r.id,
+        off = c.off,
+        bold = c.bold,
+        faint = c.faint,
+        age = r.age,
+        q = r.question,
+    );
+    if !r.under.is_empty() {
+        s.push('\n');
+        s.push_str(&" ".repeat(w + tw + 7));
+        s.push_str(&format!("{}{}{}", c.faint, r.under, c.off));
+    }
+    s
 }
 
 /// The session part of a target: its "<world>/" prefix and ":<window>" suffix taken off.
@@ -492,7 +500,7 @@ mod tests {
         }
     }
 
-    fn ask_row(fields: &[(usize, &str)]) -> String {
+    fn tsv_row(fields: &[(usize, &str)]) -> String {
         let mut f = vec![String::new(); 31];
         for (i, v) in fields {
             f[i - 1] = v.to_string();
@@ -517,8 +525,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn rows_sort_here_live_dialogs_dead_sending_parked_and_count() {
+    /// Five asks (dead, live with a judge, here, sending, parked) and one dialog, as rows.
+    fn sample_rows() -> String {
         let now = 1_000_000;
         let cx = Ctx {
             now,
@@ -527,7 +535,7 @@ mod tests {
             titles: [("sid-live".to_string(), "live-work".to_string())].into(),
         };
         let list = [
-            ask_row(&[
+            tsv_row(&[
                 (1, "dead1"),
                 (2, "demo"),
                 (4, "pending"),
@@ -536,7 +544,7 @@ mod tests {
                 (13, "s"),
                 (16, "sid-gone"),
             ]),
-            ask_row(&[
+            tsv_row(&[
                 (1, "live1"),
                 (2, "demo"),
                 (4, "pending"),
@@ -546,7 +554,7 @@ mod tests {
                 (16, "sid-live"),
                 (17, "take-recommend"),
             ]),
-            ask_row(&[
+            tsv_row(&[
                 (1, "mine"),
                 (2, "demo"),
                 (4, "pending"),
@@ -554,7 +562,7 @@ mod tests {
                 (12, "@999900"),
                 (13, "me-agent-3"),
             ]),
-            ask_row(&[
+            tsv_row(&[
                 (1, "sent"),
                 (2, "demo"),
                 (4, "answered"),
@@ -563,7 +571,7 @@ mod tests {
                 (28, "queued"),
                 (30, "a"),
             ]),
-            ask_row(&[
+            tsv_row(&[
                 (1, "park1"),
                 (2, "demo"),
                 (4, "pending"),
@@ -580,7 +588,12 @@ mod tests {
             doing: "ExitPlanMode: x".into(),
             topic: "t".into(),
         }];
-        let rows = format(&list, &prompts, &cx, &plain());
+        format(&list, &prompts, &cx, &plain())
+    }
+
+    #[test]
+    fn rows_sort_here_live_dialogs_dead_sending_parked() {
+        let rows = sample_rows();
         let ids: Vec<&str> = records(&rows)
             .map(|r| r.split('\t').next().unwrap())
             .collect();
@@ -595,6 +608,11 @@ mod tests {
                 "park1"
             ]
         );
+    }
+
+    #[test]
+    fn rows_lay_out_tag_name_age_and_count() {
+        let rows = sample_rows();
         let first: Vec<&str> = records(&rows)
             .map(|r| r.split('\n').next().unwrap())
             .collect();
