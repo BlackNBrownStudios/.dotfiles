@@ -149,6 +149,11 @@ last_line() { grep ' outcome=' "$AGENTCTL_STATE_DIR/$1/activity.log" | tail -n 1
   run "$STEPS_BIN" 'a=limit'
   assert_output --partial 'limit 7200'
   refute_output --partial 'limit 5400'
+  # a hand run has no unit environment: it reads the same conf line
+  printf 'STEP_TIMEOUT=7100\n' > "$AGENTCTL_CONF_DIR/nightly-measure.conf"
+  unset STEP_TIMEOUT
+  run "$STEPS_BIN" 'a=limit'
+  assert_output --partial 'limit 7100'
 }
 
 @test "a step's bad streak spans the runner's passes, and a FAILED with no count on file carries as one" {

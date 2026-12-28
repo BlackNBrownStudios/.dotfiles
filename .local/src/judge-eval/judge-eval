@@ -728,12 +728,13 @@ cells() {
 
 # promote_json <any-prompt 0|1>: every rated shadow cell of the answer judge with its bar, its
 # status (candidate, below, held) and why. A level's bar is the PROMOTE_BAR_<LEVEL> line of ask-judge.conf;
-# a level with no such line (fleet) has none, and a cell with no bar is never a candidate. Exit 1 when a
-# bar's line is there but is not a whole percent.
+# fleet has no bar by design, so its cells are never candidates. Exit 1 when another level's line is
+# missing (agent-core names the file) or is not a whole percent: a bar never reads as absent by accident.
 promote_json() {
   local bars='{}' l v
   for l in $JUDGE_LEVELS; do
-    v="$(agent-core conf get ask-judge "PROMOTE_BAR_${l^^}" 2>/dev/null)" || continue
+    [ "$l" = fleet ] && continue
+    v="$(agent-core conf get ask-judge "PROMOTE_BAR_${l^^}")" || return 1
     [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -le 100 ] || { echo "judge-eval: PROMOTE_BAR_${l^^} in ask-judge.conf is '$v', not a whole percent" >&2; return 1; }
     bars="$(jq -c --arg l "$l" --slurpfile v <(printf '%s\n' "$v") '. + {($l): $v[0]}' <<<"$bars")"
   done

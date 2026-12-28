@@ -406,11 +406,11 @@ cell() {
   run --separate-stderr "$JUDGE_EVAL" promote --json
   assert_failure 1
   [[ "$stderr" == *"PROMOTE_BAR_SELF in ask-judge.conf is 'lots'"* ]] || fail "stderr: $stderr"
-  # a level whose line is gone has no bar, as fleet has none: none of its cells is a candidate
+  # a level whose line is gone stops the read, naming the file: only fleet has no bar
   sed -i '/^PROMOTE_BAR_/d' "$AGENTCTL_CONF_DIR/ask-judge.conf"
-  run "$JUDGE_EVAL" promote --json
-  assert_success
-  assert_equal "$(jq -c '[.[] | select(.status == "candidate")] | length' <<<"$output")" 0
+  run --separate-stderr "$JUDGE_EVAL" promote --json
+  assert_failure 1
+  [[ "$stderr" == *"ask-judge.conf sets no PROMOTE_BAR_SELF"* ]] || fail "stderr: $stderr"
   run "$JUDGE_EVAL" promote --sideways
   assert_failure 2
   run "$JUDGE_EVAL" promote --ask --any-prompt

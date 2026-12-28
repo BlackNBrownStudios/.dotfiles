@@ -29,6 +29,8 @@ die() { echo "agentctl-steps: $*" >&2; proof_runner_outcome FAILED "$*"; exit 2;
 # seconds (the conf may set it; 3600 is 6x the longest step on 2026-11-19, token-usage at 587 s),
 # and one that runs past it is FAILED, saying so. It is exported, so a step that waits on something
 # (release-cut on its cut run) can check that its wait fits.
+# A hand run has no unit environment, so it reads the runner's conf line, as the timer run's EnvironmentFile does.
+if [ -z "${STEP_TIMEOUT:-}" ] && [ -n "$RUNNER" ]; then STEP_TIMEOUT="$(agent-core conf get "$RUNNER" STEP_TIMEOUT 2>/dev/null)" || STEP_TIMEOUT=""; fi
 LIMIT="${STEP_TIMEOUT:-3600}"
 [[ "$LIMIT" =~ ^[1-9][0-9]*$ ]] || die "STEP_TIMEOUT='$LIMIT' is not a whole number of seconds"
 export STEP_TIMEOUT="$LIMIT"
