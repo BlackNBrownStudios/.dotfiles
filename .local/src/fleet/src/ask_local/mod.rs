@@ -18,7 +18,7 @@ const ASK_LOCAL_HELP: &str = include_str!("usage.txt");
 const LOCAL_ROUTE: &str = "gateway-local";
 
 /// Exit 2: the tool cannot start, or a call could not be asked of the model at all.
-const CANNOT: i32 = 2;
+const CANNOT: i32 = 2; // mechanism: the exit code callers read as "cannot run"
 
 /// The parsed command line.
 #[derive(Debug, PartialEq)]

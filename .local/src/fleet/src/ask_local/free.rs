@@ -16,11 +16,14 @@ use super::{die, done};
 use crate::json::Value;
 
 const FREE_ROUTE: &str = "gateway-free";
+// mechanism: mirrors the gateway-free route's rpm (home-config apps/litellm/config.yaml), which is the setting
 const FREE_RPM: u64 = 14; // limit(cost): the gateway route's rpm for the shared free key
+                          // mechanism: kept under the gateway-free route's tpm, which is the setting
 const FREE_TPM: u64 = 7000; // limit(cost): under the route's 8000 tokens a minute
+                            // mechanism: ask-local's half of the free plan's 200K-token day, a share of a provider fact
 const FREE_DAY_TOKENS: u64 = 100_000; // limit(cost): half the free plan's day, the rest for fleet trials
-const DAY: u64 = 86_400;
-const MINUTE: u64 = 60;
+const DAY: u64 = 86_400; // mechanism: seconds in a day
+const MINUTE: u64 = 60; // mechanism: seconds in a minute
 
 /// A failed local call the free route may take: no answer at all, a 429 or a 5xx. A refusal
 /// (401, 403), a bad request or an empty answer would fail the same way there, so those stay
