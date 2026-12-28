@@ -2,7 +2,7 @@
 # fleet-agent-smoke.sh <image>: prove a fleet-agent image is a worker, the way fleet-dispatch sees one.
 # Starts it with fleet-agent up on throwaway volumes, waits for systemd to finish booting (sshd and the
 # user's lingering manager, which runs the lease units), then runs fleet-dispatch's own readiness probe
-# (probe_hosts) over fleet-hosts.sh's own ssh path (_fh_ssh). A fresh node must read
+# (probe_hosts) over plain ssh (the ssh path itself is tests/unit/fleet_hosts.bats's). A fresh node must read
 # not ready with no claude in its kit (the negative control: no peer store, no account token); the same
 # node with placeholder tokens and a peer store must read ready with claude in its kit. Run by
 # .github/workflows/fleet-agent.yml; never touches the fleet-agent-home volume or a real login.
@@ -81,10 +81,8 @@ docker exec "${user_ctl[@]}" --failed --no-legend --plain | sed 's/^/smoke: fail
 docker exec -u kblack0610 "$run" test -e /home/kblack0610/.agent/.sync/no-lease ||
   { echo "smoke: a fresh container has no no-lease marker, so its fleet-lease.timer may take the lease" >&2; exit 1; }
 
-# shellcheck source=../.local/lib/fleet-hosts.sh
-. "$repo/.local/lib/fleet-hosts.sh"
 on_node() {
-  _fh_ssh kblack0610@127.0.0.1 -p "$port" -i "$work/key" -o StrictHostKeyChecking=no \
+  ssh -n kblack0610@127.0.0.1 -p "$port" -i "$work/key" -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -- "$@"
 }
 
