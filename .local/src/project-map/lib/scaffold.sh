@@ -124,4 +124,4 @@ scaffold_stage_check() {
     *) echo "project-map: $check could not run for $1 (exit $rc; the entry stays)" >&2; return 1 ;;
   esac
 }
-# Rust or bash: Bash: git and template copies for the bash `project-map add --scaffold` | carried by: stays | system: notes
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11702 | system: notes

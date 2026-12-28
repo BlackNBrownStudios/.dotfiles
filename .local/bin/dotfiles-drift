@@ -191,4 +191,4 @@ cat <<'EOF'
             applying. Differing copies are backed up before replacement.
 EOF
 exit 1
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: telemetry
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11694 | system: telemetry

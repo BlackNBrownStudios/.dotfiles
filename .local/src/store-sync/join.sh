@@ -172,4 +172,4 @@ drop_removed_rows() {
   done
   echo "$rows"
 }
-# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11700 | system: dispatch

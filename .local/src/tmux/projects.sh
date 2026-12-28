@@ -326,4 +326,4 @@ case "${1:-}" in
 -h | --help) panel_usage ;;
 *) panel_die "unknown verb: $1 (try --help)" ;;
 esac
-# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: notes
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11688 | system: notes

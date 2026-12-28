@@ -107,4 +107,4 @@ case "$VERB" in
     exit 2
     ;;
 esac
-# Rust or bash: Bash: glue, a hook or sourced helper that calls our tools as programs or sets env | carried by: stays | system: sessions
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11701 | system: sessions

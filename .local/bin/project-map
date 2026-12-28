@@ -296,4 +296,4 @@ case "${1:-}" in
   -h|--help) usage 0 ;;
   *) usage ;;
 esac
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: notes
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11702 | system: notes

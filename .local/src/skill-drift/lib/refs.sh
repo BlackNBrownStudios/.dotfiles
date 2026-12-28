@@ -363,4 +363,4 @@ check_names() {
     END { for (k in n) print k "\t" n[k] "\t" first[k] }' | sort)
   return 0
 }
-# Rust or bash: Bash: text checks over skill docs | carried by: stays | system: notes
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11698 | system: notes

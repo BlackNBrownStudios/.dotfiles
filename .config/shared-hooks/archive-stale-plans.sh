@@ -146,4 +146,4 @@ done < <(find "$PLANS_DIR" -path "$ARCHIVE_DIR" -prune -o -type f -name '*.md' -
 echo "  idle plans: $idle"
 
 echo "=== done ==="
-# Rust or bash: Bash: glue, a hook or sourced helper that calls our tools as programs or sets env | carried by: stays | system: dispatch
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11701 | system: dispatch

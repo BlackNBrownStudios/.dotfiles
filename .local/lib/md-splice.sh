@@ -130,4 +130,4 @@ md_replace() {
   rm -f "$sib"
   return 1
 }
-# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: notes
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11702 | system: notes

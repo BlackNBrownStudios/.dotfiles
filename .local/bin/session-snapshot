@@ -187,4 +187,4 @@ case "${1:-}" in
   -h|--help|help|'') sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) say "unknown verb: $1"; exit 2 ;;
 esac
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: sessions
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11690 | system: sessions

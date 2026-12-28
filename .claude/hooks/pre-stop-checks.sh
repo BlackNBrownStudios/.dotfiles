@@ -346,4 +346,4 @@ POST_RC=$?
 if [ $CONTENT_BLOCKED -eq 1 ]; then exit 2; fi
 [ "$POST_RC" -gt 1 ] && exit "$POST_RC"
 exit 0
-# Rust or bash: Bash: glue, a Claude hook that reads its payload and calls our tools as programs | carried by: stays | system: sessions
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11701 | system: sessions

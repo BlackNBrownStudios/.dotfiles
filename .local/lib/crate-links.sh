@@ -125,4 +125,4 @@ bin_path() {
 # ws_member <checkout> <dir name> -> succeeds when .local/src/<dir name> is a member the workspace's
 # Cargo.toml lists; a crate checked out beside them (a submodule, a hand-built one) builds on its own
 ws_member() { grep -qE "^[[:space:]]*\"$2\",?\$" "$1/.local/src/Cargo.toml" 2>/dev/null; }
-# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11704 | system: dispatch

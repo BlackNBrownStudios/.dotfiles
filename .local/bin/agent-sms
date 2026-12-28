@@ -178,4 +178,4 @@ while :; do
   fi
   sleep "$POLL_SECS"
 done
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: sessions
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11704 | system: sessions

@@ -203,4 +203,4 @@ done
 say "skill-deploy: $linked linked, $already already correct, $relinked relinked, $removed removed, $conflict conflict(s)"
 [ "$conflict" -gt 0 ] && exit 1
 exit 0
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: notes
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11694 | system: notes

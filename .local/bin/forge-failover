@@ -83,4 +83,4 @@ case "$verb" in
     rm -f "$state"
     echo "off: $fjr/$branch fast-forwarded to $gh_tip; $slug lands on Forgejo again" ;;
 esac
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11697 | system: dispatch

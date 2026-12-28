@@ -121,4 +121,4 @@ pr_ci_steps() {
   fi
   jq -c '.statusCheckRollup |= map(if .pullCut == "unread" then del(.pullCut) else . end)' <<<"$out"
 }
-# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: sessions
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11697 | system: sessions

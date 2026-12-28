@@ -287,4 +287,4 @@ root="$(root_of "${POS[0]}" "${POS[1]}")"
 vlist="$(all_versions "${root:-$(dirname "${POS[2]}")/..}")"
 [ -n "$vlist" ] || vlist="$(all_versions "$(dirname "${POS[2]}")/..")"
 process_file "${POS[0]}" "${POS[1]}" "${POS[2]}" "$vlist"
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: notes
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11702 | system: notes

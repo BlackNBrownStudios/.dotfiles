@@ -329,4 +329,4 @@ route_explain() {
   if [ -n "$ROUTE_NOTE" ]; then printf 'note:        %s\n' "$ROUTE_NOTE"; fi
   return 0
 }
-# Rust or bash: Bash: the launcher builds one environment and execs the harness; role, route and budget turn conf files into that environment and read no store, and harness is glue | carried by: stays | system: dispatch
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11699 | system: dispatch

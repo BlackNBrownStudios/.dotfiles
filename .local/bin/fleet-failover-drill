@@ -130,4 +130,4 @@ wait_holder "$ME" "$DRILL_LEASE_WAIT_S" || fail "$ME does not hold the lease aga
 away=0
 pass "$ME holds the lease again after $(($(date +%s) - t0))s in all"
 say "DONE: both moves held"
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11695 | system: dispatch

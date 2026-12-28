@@ -192,4 +192,4 @@ case "$(cat "$status")" in 000|429|5??) ;; *) exit 1 ;; esac
 free_admit "$(( $(printf '%s' "$messages" | wc -c) / 2 + MAX_TOKENS ))" || exit 1
 echo "ask-local: the local model did not answer, trying $FREE_ROUTE (--free: the input is public)" >&2
 call "$messages" "$FREE_ROUTE" public
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: notes
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11702 | system: notes

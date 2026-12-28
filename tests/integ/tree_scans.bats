@@ -111,8 +111,12 @@ setup() {
 #   # Rust or bash: <Rust or Bash verdict> | carried by: <row, phase or stays> | system: <system>
 # (docs/architecture.md "Rust or bash" holds the rule; ar-8548, ar-10973, ar-10692). The verdict
 # lives in the file, so a port that deletes a file deletes its verdict and edits no shared doc.
+# Glue is short: a `Bash:` verdict over GLUE_MAX code lines (tests/lint-port-ratchet.py) is printed too,
+# unless it says `Bash: bootstrap, <why>` or `Bash: not agent system` (ar-11685).
 rust_or_bash_gaps() {
-  local root=$1 f n
+  local root=$1 f n max
+  max=$(sed -n 's/^GLUE_MAX = //p' "$REPO_ROOT/tests/lint-port-ratchet.py")
+  [ -n "$max" ] || { echo "no GLUE_MAX in tests/lint-port-ratchet.py"; return 1; }
   # Symlinks (mode 120000) point at a file listed under its own path; a submodule (160000, gungan)
   # has its own repo.
   git -C "$root" ls-files -s -- ':(glob).local/src/*/lib/*.sh' ':(glob).local/src/*' ':(glob).local/src/*/*' \
@@ -125,6 +129,10 @@ rust_or_bash_gaps() {
       elif [ "$n" -gt 1 ]; then echo "$n verdict lines: $f"
       else grep -qE '^# Rust or bash: (Rust|Bash)[,:] .+ \| carried by: .+ \| system: [a-z-]+$' "$root/$f" ||
         echo "malformed verdict line (Rust|Bash ... | carried by: ... | system: ...): $f"
+        grep -qE '^# Rust or bash: Bash: (bootstrap, |not agent system)' "$root/$f" && continue
+        grep -q '^# Rust or bash: Bash' "$root/$f" || continue
+        n=$(grep -cvE '^[[:space:]]*(#|$)' "$root/$f" || true)
+        [ "$n" -le "$max" ] || echo "glue of $n code lines, over $max: $f"
       fi
     done
 }
@@ -156,10 +164,28 @@ rust_or_bash_gaps() {
   assert_output --partial '2 verdict lines: .local/src/t/lib/two.sh'
   assert_output --partial 'malformed verdict line (Rust|Bash ... | carried by: ... | system: ...): .local/src/t/lib/bad.sh'
   [ "$(grep -vc '^file:' <<<"$output")" = 3 ] || fail "$output"
-  git -C "$fix" rm -q .local/src/t/lib/none.sh .local/src/t/lib/two.sh .local/src/t/lib/bad.sh
+  git -C "$fix" rm -qf .local/src/t/lib/none.sh .local/src/t/lib/two.sh .local/src/t/lib/bad.sh
   run rust_or_bash_gaps "$fix"
   assert_success
   assert_output 'file:.local/src/t/lib/good.sh'
+}
+
+# The negative control: glue one line over the limit fails; at the limit, bootstrap, a personal tool
+# and a file a phase owes to Rust pass.
+@test "the Rust or bash check fails glue over 40 code lines, and lets bootstrap and owed files be longer (ar-11685)" {
+  local fix="$BATS_TEST_TMPDIR/repo" d=.local/src/t/lib end='| carried by: stays | system: dispatch' f41 f40
+  mkdir -p "$fix/$d"
+  f40=$(printf 'x=%s\n' {1..40}) f41=$(printf 'x=%s\n' {1..41})
+  printf '%s\n' "$f40" '# a comment' '' "# Rust or bash: Bash: glue $end" >"$fix/$d/at.sh"
+  printf '%s\n' "$f41" "# Rust or bash: Bash: glue $end" >"$fix/$d/over.sh"
+  printf '%s\n' "$f41" "# Rust or bash: Bash: bootstrap, runs before any binary $end" >"$fix/$d/boot.sh"
+  printf '%s\n' "$f41" "# Rust or bash: Bash: not agent system (desktop) $end" >"$fix/$d/mine.sh"
+  printf '%s\n' "$f41" "# Rust or bash: Rust: over the 40-line limit for glue $end" >"$fix/$d/owed.sh"
+  git -C "$fix" init -q -b main
+  git -C "$fix" add -A
+  run rust_or_bash_gaps "$fix"
+  assert_success
+  assert_equal "$(grep -v '^file:' <<<"$output")" "glue of 41 code lines, over 40: $d/over.sh"
 }
 
 # rust_inputs_missing <root>: prints each outside path a crate source under <root> names that

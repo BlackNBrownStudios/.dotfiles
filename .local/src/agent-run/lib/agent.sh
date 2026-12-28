@@ -143,4 +143,4 @@ agent_otel_runner() {
   a=$(agent-core telemetry attr "$OTEL_RESOURCE_ATTRIBUTES" "agentctl.runner=$1") || return 0
   export OTEL_RESOURCE_ATTRIBUTES="$a"
 }
-# Rust or bash: Bash: the launcher builds one environment and execs the harness; role, route and budget turn conf files into that environment and read no store, and harness is glue | carried by: stays | system: dispatch
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11699 | system: dispatch

@@ -108,4 +108,4 @@ case ${1-} in
   '') stores; check_all "${repos[@]}" ;;
   *) check_all "$@" ;;
 esac
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11703 | system: dispatch

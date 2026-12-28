@@ -333,4 +333,4 @@ elif [ "$DRY" != 1 ] && [ "${#gated[@]}" = 0 ]; then rm -f "$HELDF"; fi
 if [ "${#filed[@]}" -gt 0 ]; then report WORKED "$(join "${filed[@]}" ${held[@]+"${held[@]}"} ${gated[@]+"${gated[@]}"}) ($summary)"
 elif [ "${#held[@]}" -gt 0 ] || [ "${#gated[@]}" -gt 0 ]; then report NOOP "$(join ${held[@]+"${held[@]}"} ${gated[@]+"${gated[@]}"} ${open[@]+"${open[@]}"}) ($summary)"
 else report NOOP "passes still open: $(join "${open[@]}") ($summary)"; fi
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: notes
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11702 | system: notes

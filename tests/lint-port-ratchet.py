@@ -46,6 +46,10 @@ The rules:
    delete it, so a port can become a second copy with the bash still running; Rust takes 5 to 7 times
    the lines of the bash it replaces, so the bar is on the tool over its whole port, never on one PR
    (the measurement is in RATIO_CONF).
+4. essentials: the bash files over GLUE_MAX code lines that a phase still owes (their verdict line says
+   neither `Bash: bootstrap` nor `Bash: not agent system`) may not rise in number over REV's, whatever
+   the title. A rename keeps the count. Why: `tests/integ/tree_scans.bats` refuses oversize glue, but
+   a new file could call itself `Rust` and be owed for ever; this list only shrinks (ar-11685).
 
 What retires each site left is the port plan's business (its phases), not this file's. --self-test runs
 the negative controls (self_test). Exit 0 clean, 1 on a finding, 2 on a usage or read error, a missing
@@ -174,6 +178,26 @@ def storeops(root, files, rev=None):
 
 # A file's `# Rust or bash:` verdict line (docs/architecture.md "Rust or bash") is metadata, not bash to port.
 VERDICT = re.compile(r"^# Rust or bash: .*\n", re.M)
+
+
+# The most code lines a glue file may have (docs/architecture.md "Rust or bash"); tests/integ/tree_scans.bats reads it here.
+GLUE_MAX = 40
+
+
+def owed_files(root, files, rev=None, labelled=()):
+    """The files whose verdict line leaves them owed to a port: over GLUE_MAX code lines, not bootstrap, not outside the agent system.
+    One of `labelled` counts with no verdict line too: a long file that only gained its line is not a new one."""
+    out = []
+    for path in files:
+        if path.endswith(".md") or path.startswith("tests/"):
+            continue
+        text = read_at(root, path, rev)
+        verdict = VERDICT.search(text) if text else None
+        exempt = verdict and verdict[0].startswith(("# Rust or bash: Bash: bootstrap", "# Rust or bash: Bash: not agent system"))
+        if (verdict or (text and path in labelled)) and not exempt:
+            if sum(1 for ln in text.splitlines() if code_line(ln)) > GLUE_MAX:
+                out.append(path)
+    return out
 
 
 def tool_lines(root, files, rev=None, code=False):
@@ -406,6 +430,27 @@ def self_test():
         commit("bad conf")
         rc, out = run("--base", "HEAD")
         checks.append(("a bad ratio conf at the base skips rule 3, saying so", rc == 0 and "the ratio rule skipped" in out))
+
+        def glue(n, verdict):
+            return "#!/usr/bin/env bash\n" + "x=1\n" * n + f"# Rust or bash: {verdict} | carried by: x | system: dispatch\n"
+
+        put(".local/bin/g", glue(GLUE_MAX, "Rust: soon"))
+        checks.append(("a new bash file at the glue limit passes", against() == 0))
+        put(".local/bin/g", glue(GLUE_MAX + 1, "Rust: soon"))
+        rc, out = run("--base", "HEAD", "--title", "fix: x")
+        checks.append(("a new bash file over the glue limit fails, a fix too", rc == 1 and "essentials: 0 -> 1" in out))
+        put(".local/bin/g", glue(GLUE_MAX + 1, "Bash: bootstrap, x"))
+        checks.append(("a new bootstrap file over the limit passes", against() == 0))
+        put(".local/bin/g", glue(GLUE_MAX + 1, "Rust: soon"))
+        commit("owed")
+        put(".local/bin/h", glue(GLUE_MAX + 1, "Rust: soon"))
+        os.remove(os.path.join(d, ".local/bin/g"))
+        ratchet_git(d, "add", "-A")
+        checks.append(("a renamed oversize file passes", against() == 0))
+        put(".local/bin/i", "#!/usr/bin/env bash\n" + "x=1\n" * (GLUE_MAX + 1))
+        commit("unlabelled")
+        put(".local/bin/i", glue(GLUE_MAX + 1, "Rust: soon"))
+        checks.append(("an old long file that only gains its verdict line passes", against() == 0))
     finally:
         shutil.rmtree(d, ignore_errors=True)
     bad = [name for name, ok in checks if not ok]
@@ -491,6 +536,11 @@ def main():
     out += found
     if skipped:
         print(f"port-ratchet: {skipped}")
+    owed = owed_files(root, now_c)
+    was_owed = owed_files(root, then_c, a.base, labelled=owed)
+    if len(owed) > len(was_owed):
+        out.append(f"essentials: {len(was_owed)} -> {len(owed)} changed bash files over {GLUE_MAX} code lines: "
+                   f"{', '.join(sorted(set(owed) - set(was_owed)))}. Write it in Rust; bash is bootstrap or a short front")
     for line in out:
         print(f"port-ratchet: {line}", file=sys.stderr)
     if out:

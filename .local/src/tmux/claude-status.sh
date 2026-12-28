@@ -164,4 +164,4 @@ case "$1" in
         fi
         ;;
 esac
-# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: views
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11687 | system: views

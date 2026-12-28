@@ -172,4 +172,4 @@ for line in E["TAGS"].splitlines():
 
 print(json.dumps(out, separators=(",", ":")))
 PY
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: views
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11702 | system: views

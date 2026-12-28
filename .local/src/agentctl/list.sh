@@ -131,4 +131,4 @@ _list_row() {
     next=$(unit_next_run "$1")
     printf '%s\t%s\t%s\n' "$state" "$(_list_last "$1" "$(kv_get KIND <<<"$2")" "$3")" "${next:--}"
 }
-# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-10162 | system: dispatch

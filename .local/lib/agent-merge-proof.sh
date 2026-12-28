@@ -232,4 +232,4 @@ merge_proof_readback() {
   printf 'read-back confirms %s is done' "$label"
   return 0
 }
-# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11697 | system: dispatch

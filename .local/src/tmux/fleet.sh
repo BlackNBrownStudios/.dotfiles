@@ -459,4 +459,4 @@ list_all | fzf \
   --bind "x:execute-silent($SELF --runner-op {1} stop {2})+reload($SELF --list)" \
   --bind "R:execute-silent($SELF --runner-op {1} restart {2})+reload($SELF --list)" \
   --bind "l:execute-silent($SELF --journal {2})"
-# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: views
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11688 | system: views

@@ -125,4 +125,4 @@ popup) cmd_popup ;;
 -h | --help) panel_usage ;;
 *) panel_die "unknown verb: ${1:-} (try --help)" ;;
 esac
-# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: sessions
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11689 | system: sessions

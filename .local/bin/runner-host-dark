@@ -79,4 +79,4 @@ out=$(jq -rn --slurpfile r <(printf '%s\n' "$online") --argjson reg "$reg" \
 printf '%s\n' "$out"
 grep -qE '^(unreadable|reason): ' <<<"$out" && exit 1
 exit 0
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: telemetry
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11703 | system: telemetry

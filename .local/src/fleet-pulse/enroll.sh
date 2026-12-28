@@ -370,4 +370,4 @@ if [ "$OS" = termux ]; then
 else
     printf 'Add "%s" to the fleet_pulse group in home-config ansible/inventory.yml and run scripts/hosts/render-fleet-pulse.py, or it will not be counted.\n' "$NAME"
 fi
-# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: telemetry
+# Rust or bash: Bash: bootstrap, enrolls a bare host that has no checkout and no binary | carried by: stays | system: telemetry

@@ -63,4 +63,4 @@ cmd_merge_ask() {
   rm -f "$tmp" "$tmp.won"
   keep_ours "$3" "$4"
 }
-# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: sessions
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11700 | system: sessions

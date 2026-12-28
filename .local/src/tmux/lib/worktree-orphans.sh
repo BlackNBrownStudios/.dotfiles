@@ -171,4 +171,4 @@ cmd_orphans() {
   [ "$n" -gt 0 ] || panel_hint 'no orphans'
   return "$rc"
 }
-# Rust or bash: Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | carried by: stays | system: dispatch
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11692 | system: dispatch

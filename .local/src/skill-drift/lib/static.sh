@@ -275,4 +275,4 @@ check_admit() {
     }' "$2")
   return 0
 }
-# Rust or bash: Bash: text checks over skill docs | carried by: stays | system: notes
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11698 | system: notes

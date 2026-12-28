@@ -207,4 +207,4 @@ check_listing() {
     && add LISTBUDGET listing "${total}B" "listed skills and commands are over the ${LISTING_MAX}-byte budget, so the last ones arrive as a bare name"
   return 0
 }
-# Rust or bash: Bash: text checks over skill docs | carried by: stays | system: notes
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11698 | system: notes

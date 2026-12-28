@@ -224,4 +224,4 @@ else
 fi
 echo "release-legacy-archive $proj: tags $ntags legacy of $nall, runs $nruns, logs copied $copied, already archived $kept, expired $expired, failed $failed, deployments $ndep, statuses not read $unread"
 [ "$failed" = 0 ] && [ "$unread" = 0 ]
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: telemetry
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11703 | system: telemetry

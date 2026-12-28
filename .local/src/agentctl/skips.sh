@@ -118,4 +118,4 @@ _fault() {
     # shellcheck disable=SC2059
     printf "$4\n" "${@:5}"
 }
-# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-10162 | system: dispatch

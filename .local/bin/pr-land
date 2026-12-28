@@ -88,4 +88,4 @@ while :; do
   [ "$SECONDS" -lt "$deadline" ] || { echo "pr-land: #$pr not merged after ${TIMEOUT}s: re-run to wait again" >&2; exit 1; }
   sleep "$POLL"
 done
-# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch
+# Rust or bash: Rust: over the 40-line limit for glue | carried by: ar-11697 | system: dispatch
