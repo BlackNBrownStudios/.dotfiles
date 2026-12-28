@@ -5,7 +5,7 @@ use super::{Gate, Land};
 use crate::land::gate::ctx::{git, last};
 use crate::land::gate::Stop;
 
-const HANDED_OFF: i32 = 6; // mechanism: the exit one-shot and the wind-down read as handed off
+pub(super) const HANDED_OFF: i32 = 6; // mechanism: the exit one-shot and the wind-down read as handed off
 /// A repo's own gate and landing, which takes the seat its landing lane reads.
 const REPO_LAND_WRAPPER: &str = include_str!("repo-wrapper.txt");
 
@@ -35,15 +35,23 @@ fn store() -> Option<std::path::PathBuf> {
 }
 
 impl Land {
-    /// Hand the item off and exit once this landing has waited past `handoff_after`. A session waiting on checks past
+    /// This landing may hand its item off: the item's own session (no dry run), HANDOFF_AFTER on, not tried yet, no outage wait.
+    pub(super) fn handoff_armed(&self) -> bool {
+        self.k.handoff_after > 0
+            && !self.handoff_off
+            && self.c.own_run()
+            && self.outage.open.is_empty()
+    }
+
+    /// Hand the item off and exit once this landing has waited past `handoff_after` on WHAT (its checks, or its merge
+    /// queue entry). A session waiting past
     /// the prompt cache's hour pays a full cache rewrite on its next call (telemetry lever 1, ar-6496). Only the item's own
     /// session, and no dry run, may move the item.
-    pub(super) fn wait_handoff(&mut self) -> Gate {
-        let after = self.k.handoff_after;
-        if after == 0 || self.handoff_off || !self.c.own_run() || !self.outage.open.is_empty() {
+    pub(super) fn wait_handoff(&mut self, what: &str) -> Gate {
+        if !self.handoff_armed() {
             return Ok(());
         }
-        let waited = self.waited()?;
+        let (after, waited) = (self.k.handoff_after, self.waited()?);
         if waited < after {
             return Ok(());
         }
@@ -59,8 +67,8 @@ impl Land {
             "{item}-land-{}.md",
             pr_ref.replace(['/', '#'], "-")
         ));
-        if let Err(e) =
-            std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&note, self.handoff_note()))
+        if let Err(e) = std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(&note, self.handoff_note(what)))
         {
             eprintln!("wait: not handed off ({}: {e}), waiting on", note.display());
             return Ok(());
@@ -88,7 +96,7 @@ impl Land {
             return Ok(());
         }
         print!("{}", got.out);
-        eprintln!("agent-land: waited {waited}s on #{}'s checks, past the cache TTL: {item} is handed off, end this session now (/wind-down, not auto)", self.c.pr);
+        eprintln!("agent-land: waited {waited}s on #{}'s {what}, past the cache TTL: {item} is handed off, end this session now (/wind-down, not auto)", self.c.pr);
         Err(Stop::Exit(HANDED_OFF))
     }
 
@@ -128,7 +136,7 @@ impl Land {
         )
     }
 
-    fn handoff_note(&self) -> String {
+    fn handoff_note(&self, what: &str) -> String {
         let (cmd, how) = self.handoff_cmd();
         let (item, pr, pr_ref, after) = (
             &self.c.item,
@@ -142,8 +150,8 @@ impl Land {
             format!("none was on this host, so add one from {}", self.cut_from)
         };
         format!(
-            "# {item}: landing #{pr} ({pr_ref}) handed off while its checks ran\n\n\
-             The session that opened {pr_ref} waited {after}s on its checks, which is the prompt cache's lifetime, and handed the item off (agent-land exit 6) instead of waking after the cache lapsed.\n\
+            "# {item}: landing #{pr} ({pr_ref}) handed off while waiting on its {what}\n\n\
+             The session that opened {pr_ref} waited {after}s on its {what}, which is the prompt cache's lifetime, and handed the item off (agent-land exit 6) instead of waking after the cache lapsed.\n\
              The work is done and pushed. Re-run, from the checkout of the PR's branch ({from}), {how}:\n\n    {cmd}\n\n\
              It merges a green PR and records it on the item. When a check is red, fix the PR at its cause first (fix-ci), push, and run it again.\n"
         )

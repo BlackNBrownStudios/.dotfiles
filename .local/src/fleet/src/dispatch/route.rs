@@ -178,22 +178,7 @@ impl Placer {
     /// refuse. The disk, not the roster: razer-laptop held the lease with no unity-core clone and
     /// each pass started one there, 60 failed runs in two days (ar-7614).
     fn own_checkout_why(&self) -> Option<String> {
-        let dir = &self.dir;
-        if dir.is_empty() {
-            return None;
-        }
-        if !Path::new(dir).is_dir() {
-            return Some(format!("this machine has no checkout of {dir}"));
-        }
-        let on = key_text(&self.it, "stacked_on");
-        let pr = on.split_once('=').map_or(on.as_str(), |(_, r)| r);
-        if pr.is_empty() || (self.holds_pr)(pr, &project(&self.it), dir) {
-            return None;
-        }
-        let (repo, n) = sys::split_ref(pr);
-        Some(format!(
-            "this machine has no checkout of {repo}, whose open PR #{n} it is stacked on"
-        ))
+        checkout_why(&self.it, &self.dir, &*self.holds_pr)
     }
 
     /// Why a machine (empty: this one) cannot push the item's change: it is tagged
@@ -500,6 +485,39 @@ fn runnable(queue: Vec<Value>) -> Vec<Value> {
             && it.str_at("mode") != "job"
     };
     queue.into_iter().filter(open).collect()
+}
+
+/// own_checkout_why for item `it` whose project maps checkout `dir`; `holds_pr` says whether a
+/// checkout here holds the open PR the item is stacked on.
+fn checkout_why(
+    it: &Value,
+    dir: &str,
+    holds_pr: &dyn Fn(&str, &str, &str) -> bool,
+) -> Option<String> {
+    if dir.is_empty() {
+        return None;
+    }
+    if !Path::new(dir).is_dir() {
+        return Some(format!("this machine has no checkout of {dir}"));
+    }
+    let on = key_text(it, "stacked_on");
+    let pr = on.split_once('=').map_or(on.as_str(), |(_, r)| r);
+    if pr.is_empty() || holds_pr(pr, &project(it), dir) {
+        return None;
+    }
+    let (repo, n) = sys::split_ref(pr);
+    Some(format!(
+        "this machine has no checkout of {repo}, whose open PR #{n} it is stacked on"
+    ))
+}
+
+/// Why this machine cannot cut item `it`'s worktree now, read from the project map and the disk
+/// alone (no route table): what the `checkout` gate held it on, for the starved page.
+pub(super) fn here_checkout_why(it: &Value, map: &Value) -> Option<String> {
+    let dir = super::trainee_gate::repo_path(map, &project(it));
+    checkout_why(it, &dir, &|pr, project, dir| {
+        stack_dir(pr, project, dir).is_some()
+    })
 }
 
 fn project(it: &Value) -> String {
