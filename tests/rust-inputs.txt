@@ -5,6 +5,7 @@
 .local/src/agent-core  .config/agent-panel/typed-prefixes.conf
 .local/src/agent-core  .config/agent-panel/harness-prefixes.conf
 .local/src/agent-core  tests/fixtures/flow/flow.json
+.local/src/agent-core  tests/fixtures/factory/factory/factory.json
 .local/src/agent-core  .config/agent-panel/edit-tools.conf
 .local/src/agent-core  tests/fixtures/typed-prompts.tsv
 .local/src/agent-core  tests/fixtures/time-use-commands.tsv
