@@ -310,16 +310,7 @@ fn side(f: &Facts, r: &mut Run, e: &Side, unread: i32) -> i32 {
         r.mark(&["stalled"]);
         r.say(stalled);
     }
-    if !held.is_empty() {
-        r.mark(&["held"]);
-        r.say(format!("queue items held over {} min on what their board row could carry (reap returns them; agentctl logs fleet-dispatch, grep \"held item\", says why one stayed):", f.min));
-        r.indent(&held);
-    }
-    if !f.checkout.is_empty() {
-        r.mark(&["checkout"]);
-        r.say(format!("queue items held over {} min for a checkout this machine lacks, and no fleet worker with one takes them (clone the repo here, or on a worker that runs the item):", f.min));
-        r.indent(&f.checkout.join("\n"));
-    }
+    held_lines(f, r, &held);
     if !e.failing.is_empty() {
         r.mark(&["failing"]);
         r.say(e.failing.clone());
@@ -348,6 +339,20 @@ fn side(f: &Facts, r: &mut Run, e: &Side, unread: i32) -> i32 {
         r.say(l.clone());
     }
     1
+}
+
+/// The held and checkout branches' lines of starved_side.
+fn held_lines(f: &Facts, r: &mut Run, held: &str) {
+    if !held.is_empty() {
+        r.mark(&["held"]);
+        r.say(format!("queue items held over {} min on what their board row could carry (reap returns them; agentctl logs fleet-dispatch, grep \"held item\", says why one stayed):", f.min));
+        r.indent(held);
+    }
+    if !f.checkout.is_empty() {
+        r.mark(&["checkout"]);
+        r.say(format!("queue items held over {} min for a checkout this machine lacks, and no fleet worker with one takes them (clone the repo here, or on a worker that runs the item):", f.min));
+        r.indent(&f.checkout.join("\n"));
+    }
 }
 
 /// The streak and failure reads starved_side prints.
