@@ -5,7 +5,7 @@
 //! owner and this module only joins them and says the words, so agent-web and the hub TUI print
 //! the same lines: `fleet-bench epics` (the chain, `epics.rs`), `project-stage-check` (next stage
 //! and system criteria), `notes projects --roadmap --json` (shipped versions) and
-//! `project-timeline` (`timeline.rs`). A source that fails is named in `errors` and the rest of
+//! `agent-core project timeline` (`timeline.rs`). A source that fails is named in `errors` and the rest of
 //! the page still shows.
 
 use std::collections::{BTreeMap, HashMap};
@@ -164,7 +164,7 @@ pub struct Page {
     /// The app's Gatus groups (`app_status::groups`), empty for a project with no channels.
     #[serde(skip)]
     pub check_groups: Vec<String>,
-    /// The Timeline fold; None when `project-timeline` could not be read (named in `errors`).
+    /// The Timeline fold; None when `agent-core project timeline` could not be read (named in `errors`).
     pub timeline: Option<crate::timeline::Timeline>,
     /// The Knowledge tab: the project's docs, plans, lessons, notes, asks and queue items in one
     /// place (`crate::space`); None when `notes projects <name> --json` could not be read.
@@ -943,7 +943,7 @@ mod tests {
                     r#"{"rows":[{"project":"game","id":"game-prod","status":"drift"}]}"#.into(),
                 ),
                 (
-                    "project-timeline --days 7 game",
+                    "agent-core project timeline --days 7 game",
                     0,
                     r#"{"tags":[{"tag":"v0.1.0","at":1794000000}]}"#.into(),
                 ),
@@ -1399,7 +1399,7 @@ mod tests {
         // NEGATIVE CONTROL: a source the line does not say (the timeline) failing still gives it.
         let mut f = status_fake();
         f.answers
-            .retain(|(k, ..)| !k.starts_with("project-timeline"));
+            .retain(|(k, ..)| !k.starts_with("agent-core project timeline"));
         assert!(status_in(&f, "game", NOW, &Value::Null).is_ok());
         assert!(status(&status_fake(), "nosuch", NOW).is_err());
     }
