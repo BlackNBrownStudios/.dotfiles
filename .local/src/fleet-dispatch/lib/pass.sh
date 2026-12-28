@@ -624,6 +624,8 @@ cmd_run() {
   local frc fbefore=${STARTED:-0}
   trainee_floor_start; frc=$?
   case "$frc" in 0 | "$FLOOR_SHUT") ;; *) return "$frc" ;; esac
+  verify_floor_start; frc=$?   # one landed epic's verify a time past the target (epics.sh, ar-11573)
+  case "$frc" in 0 | "$FLOOR_SHUT") ;; *) return "$frc" ;; esac
   if [ "${STARTED:-0}" -gt "$fbefore" ]; then
     room=$(( room - STARTED + fbefore )); [ "$room" -ge 0 ] || room=0
   fi

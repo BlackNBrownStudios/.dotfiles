@@ -57,6 +57,23 @@ reconcile_epics() {
   done
 }
 
+# verify_floor_start -- the verify floor: one queued check(epics) verify item (from auto:epics) starts past the pace
+# target while no other runs, through every other gate (gate: holds, account room and weekly pace, this machine's
+# load and memory), so a landed epic is not held behind live sessions: verify-ar-10956-9 sat queued 8h at 11 live
+# against a target of 8 (ar-11573). A pass runs only on the fleet lease holder (lease_guard), where its needs:lease
+# placement starts it. Rc FLOOR_SHUT when none starts; a failed running-items read starts none.
+verify_floor_start() {
+  local items running live why
+  pass_queue || return "$FLOOR_SHUT"
+  items=$(jq -c 'select(.from == "auto:epics")' <<<"$NEXT_QUEUED") && [ -n "$items" ] || return "$FLOOR_SHUT"
+  running=$(agent-queue list --json --state running 2>/dev/null </dev/null) || { say "verify floor: the running items could not be read, so no epic verify starts past the pace target"; return "$FLOOR_SHUT"; }
+  live=$(jq -rn 'first(inputs | select(.from == "auto:epics")) | .slug' <<<"$running")
+  [ -z "$live" ] || { say "verify floor: $(grep -c . <<<"$items") epic verify item(s) wait while $live runs"; return "$FLOOR_SHUT"; }
+  why=$(gate)
+  [ -z "$why" ] || { say "verify floor: $(grep -c . <<<"$items") epic verify item(s) wait: $why"; return "$FLOOR_SHUT"; }
+  VERIFY_PASS=1 FLOOR_QUIET=1 UNITS_FREE=2 start_items "$(head -n 1 <<<"$items")" 1
+}
+
 # epic_gaps_live <profile> <epic id> -- succeeds when the epic's gaps may still be live where its open count
 # cannot see them: a line naming `#of/<id>` in the profile's outbox or any project's `## Inbox` (the sweep
 # routes a gap's line by its `#p:`, not its epic's project), or an open ask naming the epic; and when one of
