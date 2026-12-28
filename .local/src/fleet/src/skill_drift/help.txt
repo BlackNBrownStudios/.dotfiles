@@ -111,7 +111,7 @@ ENVIRONMENTAL - need a real machine, so they stay local (report/--json):
 Deliberately trivial and dependency-free: a checker that needs a working
 environment cannot report a broken one. CI runs --lint and the nightly docs-cleanup
 runner reads --json and --docs --json. The 12h sentinel watch on --quiet was deleted 2026-11-02 (red
-84 days, nobody read it), and --quiet, --new and the ~/.agent/skill-drift.baseline they read went
+84 days, nobody read it), and --quiet, --new and the baseline file they read went
 2026-11-23 with no caller left: the report always shows every finding.
 
 Escape hatch: a line containing `skill-drift: ignore` is skipped entirely.
