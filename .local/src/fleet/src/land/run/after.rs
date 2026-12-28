@@ -368,7 +368,7 @@ impl Land {
             Ok(f) => f,
             Err(e) => return eprintln!("after-merge: no step added, {} could not list #{pr}'s files ({}); re-run agent-land {pr}", self.api(), lastline(&e)),
         };
-        let project = super::place::registry().map_or(repo.clone(), |r| r.canonical(&repo));
+        let project = crate::registry().map_or(repo.clone(), |r| r.canonical(&repo));
         let mut after = AfterMerge {
             land: self,
             queued: self.queued_roles(&project),

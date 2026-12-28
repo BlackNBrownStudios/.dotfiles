@@ -52,7 +52,7 @@ use crate::call::{emit, front, need, Call};
 use crate::clock::now;
 use crate::hosts;
 use crate::json;
-use std::io::Write;
+use crate::put;
 use std::path::Path;
 
 pub use crate::call::EX_USAGE;
@@ -98,11 +98,6 @@ fn yes(b: bool) -> i32 {
     } else {
         NO_ANSWER
     }
-}
-
-/// Output that is already whole lines, each with its newline (none for no answer).
-fn put(text: &str) {
-    let _ = std::io::stdout().lock().write_all(text.as_bytes());
 }
 
 pub fn run(args: &[String]) -> i32 {

@@ -6,7 +6,7 @@
 //! the environment, as the predicate has them.
 
 use crate::release_state::{scope, version};
-use project_map::Registry;
+use crate::{put, registry};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -215,11 +215,6 @@ fn rc(c: &mut Command) -> i32 {
     crate::status(c).map_or(1, crate::rc_of)
 }
 
-/// Write to stdout; a reader that stopped early (`| grep -q`) is not an error.
-fn put(text: &str) {
-    let _ = std::io::stdout().write_all(text.as_bytes());
-}
-
 /// `cat <path>`: 1 when it cannot be read, said on stderr when `say`.
 fn cat(path: &str, say: bool) -> i32 {
     match std::fs::read(path) {
@@ -274,10 +269,6 @@ fn budget(kind: &str) -> i32 {
         .collect();
     put(&vals);
     0
-}
-
-fn registry() -> Option<Registry> {
-    Registry::from_path(&project_map::map_path())
 }
 
 /// `project_release_version <project>`: `v<version>` of its newest shipped tag, else nothing.

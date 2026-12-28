@@ -25,11 +25,6 @@ pub(super) fn enter(dir: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The project registry, None when it cannot be read.
-pub(super) fn registry() -> Option<project_map::Registry> {
-    project_map::Registry::from_path(&project_map::map_path())
-}
-
 /// `HOST/O/R` when a tracker of MAP has REPO as its `forgejo` slug and that forge is a listed host. Exact: case is the
 /// forge's mark.
 fn on_forgejo(map: &Value, repo: &str, hosts: &Hosts) -> Option<String> {

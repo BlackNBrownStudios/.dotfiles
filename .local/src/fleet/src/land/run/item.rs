@@ -181,7 +181,7 @@ impl Land {
             self.implied.clone(),
         );
         let project = self.c.of("project");
-        let reg = super::place::registry();
+        let reg = crate::registry();
         if let (Some((_, name)), Some(reg), false) = (
             self.c.nwo().and_then(|r| r.split_once('/')),
             reg,
