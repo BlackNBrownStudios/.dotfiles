@@ -27,20 +27,61 @@ inputs() {
   # The toolchain, image and cargo settings the build runs with, the crates (unit/ci_bin_keys.bats
   # checks every file they embed or build.rs reads is covered), and each outside path
   # tests/rust-inputs.txt lists for them (unit/ci_front_inputs.bats).
-  printf '%s\n' tests/rust-toolchain tests/Dockerfile tests/cargo-ci.env \
-    .local/src/Cargo.toml .local/src/Cargo.lock \
-    .local/src/agent-core .local/src/project-map .local/src/fleet .local/src/agent-usage \
-    .local/src/fleet-bench .local/src/fleet-dispatch .local/src/judge-eval .local/src/release-state \
-    .config/agent-stores/stores.json .local/lib/board-keys.sh .local/lib/plan-phases.sh .local/lib/human-ask.sh .local/lib/end-reasons.conf .local/lib/chain-kpis.conf .local/lib/agent-proof.sh .local/lib/judge.sh \
-    .local/src/agent-run/lib/budget.sh .local/src/agent-run/lib/calls.sh .local/src/tmux/panel-palette.sh .local/src/tmux/lib/worktree-repo.sh \
-    .local/lib/test-pick.sh .local/lib/triage-routes.sh .local/lib/fleet-hosts.sh .local/lib/main-state.sh .local/lib/fleet-worker-panel.sh \
-    .local/lib/dotfiles-repos.sh .local/lib/pr-ci.sh .local/lib/scratch.sh \
-    .config/agent-panel .config/machine-mode/modes .config/machine-mode/levels .local/src/docs/capabilities.md \
-    .config/priority/priorities.json tests/fixtures/flow/flow.json .config/fleet-bench/canary-harvest.json \
-    tests/fixtures/time-use-commands.tsv tests/fixtures/typed-prompts.tsv
+  # One path a line, sorted, so two PRs that each add one rarely edit the same line.
+  cat <<'PATHS'
+.config/agent-panel
+.config/agent-stores/stores.json
+.config/fleet-bench/canary-harvest.json
+.config/machine-mode/levels
+.config/machine-mode/modes
+.config/priority/priorities.json
+.local/lib/agent-proof.sh
+.local/lib/board-keys.sh
+.local/lib/chain-kpis.conf
+.local/lib/dotfiles-repos.sh
+.local/lib/end-reasons.conf
+.local/lib/fleet-hosts.sh
+.local/lib/fleet-worker-panel.sh
+.local/lib/human-ask.sh
+.local/lib/judge.sh
+.local/lib/main-state.sh
+.local/lib/plan-phases.sh
+.local/lib/pr-ci.sh
+.local/lib/scratch.sh
+.local/lib/test-pick.sh
+.local/lib/triage-routes.sh
+.local/src/Cargo.lock
+.local/src/Cargo.toml
+.local/src/agent-core
+.local/src/agent-run/lib/budget.sh
+.local/src/agent-run/lib/calls.sh
+.local/src/agent-usage
+.local/src/docs/capabilities.md
+.local/src/fleet
+.local/src/fleet-bench
+.local/src/fleet-dispatch
+.local/src/judge-eval
+.local/src/project-map
+.local/src/release-state
+.local/src/tmux/lib/worktree-repo.sh
+.local/src/tmux/panel-palette.sh
+tests/Dockerfile
+tests/cargo-ci.env
+tests/fixtures/flow/flow.json
+tests/fixtures/time-use-commands.tsv
+tests/fixtures/typed-prompts.tsv
+tests/rust-toolchain
+PATHS
 }
 
-front_paths() { printf "$REL/%s\n" agent-queue agent-land agent-usage claude-acct agent-ask day-log fleet-bench fleet-dispatch fleet-sessions judge-eval fleet-forge fleet-shepherd agent-core agentctl-session-outcomes release-state; }
+# front_paths: a front is a [[bin]] of the fleet crate, so its Cargo.toml is the one list. Read as text: the
+# jobs that call this have no cargo.
+front_paths() {
+  local names
+  names=$(sed -n '/^\[\[bin\]\]$/,/^name = /s/^name = "\(.*\)"$/\1/p' "$here/../../../.local/src/fleet/Cargo.toml" | LC_ALL=C sort)
+  [ -n "$names" ] || { echo "fleet-bin: no [[bin]] name read from the fleet crate's Cargo.toml" >&2; return 1; }
+  sed "s#^#$REL/#" <<<"$names"
+}
 
 # fronts_key <rev>: an input missing at rev hashes as missing, so adding it later moves the key.
 fronts_key() {

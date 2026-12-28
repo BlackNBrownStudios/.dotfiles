@@ -111,9 +111,38 @@ setup() {
 # cell is a tool (it names files in that tool's lib/) or a repo dir starting with a dot (files
 # under it). A file added with no row, or a row left naming a file a port deleted, fails here,
 # so the PR that changes the files edits the map. A file in two rows is a second verdict, and fails too.
+# A row names one file, in sorted order, so two PRs that touch different files edit different lines: packed
+# rows put dozens of names on one line, and the merge queue rejected PRs for conflicts on it.
+
+# map_rows <doc>: the rows of its "Rust or bash" table
+map_rows() { awk '/^### Rust or bash$/ { on = 1; next } on && /^#/ { exit } on && /^\| `/' "$1"; }
+
+# map_shape <doc>: one line per row that does not name exactly one file, and one for the first row out of order
+map_shape() {
+  map_rows "$1" | awk -F'|' 'split($3, a, "`") != 3 { print "not one file:" $2 "|" $3 }'
+  map_rows "$1" | awk -F'|' '{ gsub(/[` ]/, "", $2); gsub(/[` ]/, "", $3); print $2 "\t" $3 }' |
+    LC_ALL=C sort -c 2>&1 | sed 's/^.*disorder: /out of order: /'
+}
+
+@test "Rust or bash: one file a row, in sorted order; a packed row and a row out of order are seen" {
+  local doc="$REPO_ROOT/docs/architecture.md" bad="$BATS_TEST_TMPDIR/bad.md"
+  run map_shape "$doc"
+  assert_output ''
+  # Negative controls, each on a small table the check passes first.
+  printf '### Rust or bash\n\n| Tool or dir | Files |\n| --- | --- |\n| `a` | `x.sh` | v |\n| `a` | `y.sh` | v |\n| `b` | `c.sh` | v |\n' >"$bad"
+  run map_shape "$bad"
+  assert_output ''
+  sed 's/`x.sh`/`w.sh`, `x.sh`/' "$bad" >"$bad.two"
+  run map_shape "$bad.two"
+  assert_output --partial 'not one file: `a` | `w.sh`, `x.sh`'
+  sed 's/`x.sh`/`z.sh`/' "$bad" >"$bad.order"
+  run map_shape "$bad.order"
+  assert_output "$(printf 'out of order: a\ty.sh')"
+}
+
 @test "Rust or bash: every agent-system bash file has one row in docs/architecture.md, and every row names a file" {
   local map tree missing stale twice f
-  map=$(awk '/^### Rust or bash$/ { on = 1; next } on && /^#/ { exit } on && /^\| `/' "$REPO_ROOT/docs/architecture.md" |
+  map=$(map_rows "$REPO_ROOT/docs/architecture.md" |
     awk -F'|' '{ where = $2; gsub(/[` ]/, "", where); n = split($3, a, "`")
       for (i = 2; i <= n; i += 2) print (where ~ /^\./ ? where "/" a[i] : ".local/src/" where "/lib/" a[i]) }' | sort)
   # Symlinks (mode 120000) point at a file listed under its own path; a submodule (160000, gungan)
