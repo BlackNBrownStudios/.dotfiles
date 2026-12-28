@@ -3,6 +3,7 @@
 # knowledge page or ran its show verb counts once in hub_open_sessions, out of work_sessions (the
 # fleet-bench KPI hub_open_share). Negative controls: a search is no open, a failed show is no
 # open, a subagent's read is no work session, and a session with no reply in the window is none.
+# Each session has its own message ids: claude-recall counts a reply id once across files.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -20,15 +21,15 @@ setup() {
   day=2026-10-20
   page="$HOME/.notes/knowledge/core/ops/ci.md"
   # opens by a Read of the page, twice: one session
-  { P $day 'fix ci'; A $day m1 01 "$(T t1 "$page")"; R $day t1 false; A $day m2 02 "$(T t2 "$page")"; R $day t2 false; A $day m3 03 ''; } > "$D/projects/p/s1.jsonl"
+  { P $day 'fix ci'; A $day a1 01 "$(T t1 "$page")"; R $day t1 false; A $day a2 02 "$(T t2 "$page")"; R $day t2 false; A $day a3 03 ''; } > "$D/projects/p/s1.jsonl"
   # opens by the show verb, chained after a cd
-  { P $day 'look up the queue'; A $day m1 01 "$(B t1 'cd /tmp && kblab knowledge show core/agents/queue-and-dispatch')"; R $day t1 false; A $day m2 02 ''; } > "$D/projects/p/s2.jsonl"
+  { P $day 'look up the queue'; A $day b1 01 "$(B t1 'cd /tmp && kblab knowledge show core/agents/queue-and-dispatch')"; R $day t1 false; A $day b2 02 ''; } > "$D/projects/p/s2.jsonl"
   # a search, a failed show and a read of another note: no open
-  { P $day 'search'; A $day m1 01 "$(B t1 'kblab knowledge search queue')"; R $day t1 false
-    A $day m2 02 "$(B t2 'kblab knowledge show core/nowhere')"; R $day t2 true
-    A $day m3 03 "$(T t3 "$HOME/.notes/lab/x.md")"; R $day t3 false; A $day m4 04 ''; } > "$D/projects/p/s3.jsonl"
+  { P $day 'search'; A $day c1 01 "$(B t1 'kblab knowledge search queue')"; R $day t1 false
+    A $day c2 02 "$(B t2 'kblab knowledge show core/nowhere')"; R $day t2 true
+    A $day c3 03 "$(T t3 "$HOME/.notes/lab/x.md")"; R $day t3 false; A $day c4 04 ''; } > "$D/projects/p/s3.jsonl"
   # a subagent that reads a page is not a work session
-  { P $day 'brief'; A $day m1 01 "$(T t1 "$page")"; R $day t1 false; A $day m2 02 ''; } > "$D/projects/p/s6/subagents/agent-a.jsonl"
+  { P $day 'brief'; A $day d1 01 "$(T t1 "$page")"; R $day t1 false; A $day d2 02 ''; } > "$D/projects/p/s6/subagents/agent-a.jsonl"
 }
 
 out() { "$RECALL" tool-calls --since 2026-10-01 --top 0 --json "$@"; }
