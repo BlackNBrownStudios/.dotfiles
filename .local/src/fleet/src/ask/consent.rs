@@ -307,13 +307,12 @@ pub fn approved(c: &Change) -> Result<String, Refused> {
         }
         Stand::No(id, said) => {
             let no = format!("{needs}: they answered ask {id} with \"{said}\", so it does not merge unless they change that answer (agent-ask answer {id} approve) and this landing is run again");
-            match hold(c.item, c.of) {
-                Ok(()) => Err(Refused::Human(no)),
-                Err(why) => Err(Refused::Broken(format!(
-                    "{no}; and the hold could not be recorded on {}: {why}",
-                    c.item
-                ))),
-            }
+            // Still the human's no when the hold cannot be written: the gate refuses all the same.
+            let why = match hold(c.item, c.of) {
+                Ok(()) => no,
+                Err(fault) => format!("{no}. The hold could not be recorded on {}, so dispatch may start a lander that this gate refuses again: {fault}", c.item),
+            };
+            Err(Refused::Human(why))
         }
         Stand::Waiting(id) => Err(Refused::Human(format!(
             "{needs}: ask {id} is waiting on them. {THEN}"
@@ -372,6 +371,9 @@ fn held(shown: Result<String, String>, of: &str) -> Result<String, String> {
 /// The human said no to the PR `of`: it is theirs to merge, so dispatch starts no lander on the item
 /// (human_merges_pr reads held_prs, which a fix-ci restamp of pr_owner leaves).
 fn hold(item: &str, of: &str) -> Result<(), String> {
+    if item.is_empty() {
+        return Ok(());
+    }
     let show = crate::queue::TOOL.call(&["show", item, "--json"]).run();
     let prs = held(queue_said(show, "show"), of)?;
     let set = crate::queue::TOOL

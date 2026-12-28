@@ -162,9 +162,11 @@ fn owners(
         if let Value::Str(_) = i.at("started") {
             who.put("started", i.at("started").clone());
         }
-        // the human merges it: stamped pr_owner human, or a legal-pr or auth-pr item whatever its pr_owner, as
-        // fleet-dispatch's human_merges_pr (adopt.sh) reads it, so no watch asks an agent to land it
+        // the human merges it: stamped pr_owner human, a PR held on the human's no (held_prs, which a fix-ci
+        // restamp of pr_owner leaves), or a legal-pr or auth-pr item whatever its pr_owner, as fleet-dispatch's
+        // human_merges_pr (adopt.sh) reads it, so no watch asks an agent to land it
         if str_or_empty(i, "pr_owner") == "human"
+            || !str_or_empty(i, "held_prs").trim().is_empty()
             || crate::row_tags::human_approves(str_or_empty(i, "tags"))
         {
             who.put("human_merges", Value::Bool(true));
@@ -454,6 +456,14 @@ mod tests {
         assert_eq!(
             class(
                 r#"{"slug":"i","state":"running","pr":"o/a#1","pr_owner":"fix","tags":"legal-pr agent"}"#,
+                1_796_688_000
+            ),
+            Value::Str("none".into())
+        );
+        // a protected-file PR the human held keeps its held_prs after a fix-ci restamp of pr_owner (ar-11496)
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"running","pr":"o/a#1","pr_owner":"fix","held_prs":"o/a#1"}"#,
                 1_796_688_000
             ),
             Value::Str("none".into())
