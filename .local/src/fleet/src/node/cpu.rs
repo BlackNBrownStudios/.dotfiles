@@ -119,7 +119,7 @@ fn live_runs(units: &[String], out: &mut String) {
 }
 
 /// systemd's span text ("1h 5min 3.2s", "850ms") in seconds.
-fn dur(s: &str) -> f64 {
+fn span_secs(s: &str) -> f64 {
     s.split_whitespace()
         .map(|t| {
             let cut = t
@@ -160,11 +160,11 @@ fn consumed(l: &str, want: &[String]) -> Option<(f64, String, f64, f64)> {
     let c = &rest[rest
         .rfind(": Consumed ")
         .map_or(0, |j| j + ": Consumed ".len())..];
-    let cpu = dur(c.split(" CPU time").next().unwrap_or(""));
+    let cpu = span_secs(c.split(" CPU time").next().unwrap_or(""));
     let w = c
         .split_once(" CPU time over ")
         .and_then(|(_, r)| r.split_once(" wall clock"))
-        .map_or(0.0, |(w, _)| dur(w));
+        .map_or(0.0, |(w, _)| span_secs(w));
     Some((end, u.to_string(), cpu, w))
 }
 
