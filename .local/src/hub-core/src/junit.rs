@@ -6,7 +6,8 @@
 //! (docs/dashboards.md rule 10) and kept under the hub cache, since a finished run's artifacts never
 //! change and their source drops them after its retention. A repo that declares an `artifactStore`
 //! keeps them in the home store and is read from it alone (`artifact_store::get`); any other repo
-//! is read from GitHub with `gh run download`.
+//! is read from GitHub with `gh run download`: the run's one `junit` bundle when it has it, else each
+//! artifact (`from_github`).
 //!
 //! | fact                    | home                                                              |
 //! |-------------------------|-------------------------------------------------------------------|
@@ -625,6 +626,10 @@ pub(crate) fn safe_repo(repo: &str) -> bool {
 
 const NONE_MARK: &str = ".none";
 
+/// The one artifact tests.yml's gate job uploads with every `junit-*` artifact of the run in it, one
+/// directory each. Its name matches no `junit-*`, so a read by glob never counts a result twice.
+const BUNDLE: &str = "junit";
+
 fn none_note(globs: &[&str], store: bool) -> String {
     let globs = globs.join(" or ");
     if store {
@@ -678,7 +683,7 @@ fn fetch(dir: &Path, run: &PickRun, runner: &dyn Runner) -> Result<bool, String>
         Some(script) => script
             .clone()
             .and_then(|s| from_store(&part, run, &s, runner)),
-        None => from_github(&part, run).map(|_| true),
+        None => from_github(&part, run, &gh).map(|_| true),
     };
     if !matches!(got, Ok(true)) {
         let _ = std::fs::remove_dir_all(&part);
@@ -752,22 +757,70 @@ fn from_store(
     Ok(!names.is_empty())
 }
 
-fn from_github(part: &Path, run: &PickRun) -> Result<(), String> {
+/// What one `gh run download` came to.
+#[derive(Debug, PartialEq)]
+enum Download {
+    Got,
+    /// The run holds no artifact at all.
+    Empty,
+    /// It holds some, none of them asked for.
+    NoMatch,
+}
+
+/// The gh wrapper's exit for a read it will not make until a budget resets.
+// mechanism: the wrapper's exit code, no operator choice
+const GH_DEFERRED: i32 = 75;
+
+/// How the error of a read the wrapper deferred starts, so a caller with more runs to read stops.
+pub const DEFERRED: &str = "gh deferred the read";
+
+/// gh's exit and stderr as what the download came to. gh has one exit for every failure, so its two
+/// ways to say "none" are told by their words.
+fn told(code: Option<i32>, stderr: &str) -> Result<Download, String> {
+    let why = || crate::reading::failure(stderr.trim());
+    match code {
+        Some(0) => Ok(Download::Got),
+        Some(GH_DEFERRED) => Err(format!("{DEFERRED}: {}", why())),
+        _ if stderr.contains("no valid artifacts") => Ok(Download::Empty),
+        _ if stderr.contains("no artifact matches any") => Ok(Download::NoMatch),
+        _ => Err(format!("gh run download: {}", why())),
+    }
+}
+
+fn gh(args: &[String]) -> Result<Download, String> {
     let out = Command::new("gh")
-        .args(["run", "download", &run.id.to_string(), "-R", &run.repo])
-        .args(run.globs().iter().flat_map(|g| ["-p", *g]))
-        .arg("-D")
-        .arg(part)
+        .args(args)
         .output()
         .map_err(|e| format!("gh: {e}"))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        if !err.contains("no valid artifacts") {
-            return Err(format!(
-                "gh run download: {}",
-                crate::reading::failure(&err)
-            ));
-        }
+    told(out.status.code(), &String::from_utf8_lossy(&out.stderr))
+}
+
+/// The run's artifacts that match its globs, each into `part/<name>`, or the none marker. gh spends
+/// one API call per artifact, and a full run has about 40, so the default globs are first asked for as
+/// `BUNDLE`. A run without it (older, or its gate did not get that far) is read one by one.
+fn from_github(
+    part: &Path,
+    run: &PickRun,
+    gh: &dyn Fn(&[String]) -> Result<Download, String>,
+) -> Result<(), String> {
+    let globs = run.globs();
+    let ask = |which: &[&str]| {
+        let id = run.id.to_string();
+        let dir = part.to_string_lossy();
+        let mut args = vec!["run", "download", &id, "-R", &run.repo];
+        args.extend(which);
+        args.extend(["-D", &dir]);
+        gh(&args.into_iter().map(String::from).collect::<Vec<_>>())
+    };
+    let mut got = Download::NoMatch;
+    if globs == [project_map::DEFAULT_TEST_ARTIFACTS] {
+        got = ask(&["-n", BUNDLE])?;
+    }
+    if got == Download::NoMatch {
+        let each: Vec<&str> = globs.iter().flat_map(|g| ["-p", *g]).collect();
+        got = ask(&each)?;
+    }
+    if got != Download::Got {
         std::fs::write(part.join(NONE_MARK), "").map_err(|e| e.to_string())?;
     }
     Ok(())

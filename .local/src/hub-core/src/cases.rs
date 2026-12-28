@@ -56,8 +56,8 @@ pub const KEEP_DAYS: i64 = 90;
 pub const LIVE_DAYS: i64 = 3;
 /// How far back `--backfill` reaches by default, the span of the runs ledger.
 pub const BACKFILL_DAYS: i64 = 30;
-/// A run with no results is marked `.none` only once it started this long ago: its last upload
-/// may still be coming.
+/// A run of a store repo with no results is marked `.none` only once it started this long ago: its
+/// last put may still be coming. GitHub takes no upload after a run ends, so its none is final.
 pub const NONE_SETTLE_SECS: i64 = 4 * 3600;
 /// The most runs one pass fetches, newest first, so a backlog drains over passes and one pass
 /// never spends the provider's budget or the store's time at a gulp.
@@ -68,8 +68,6 @@ pub const PASS_FETCHES: usize = 40;
 pub const PROOF_MARKS: &[&str] = &["all red", "readmit", "flake-hunt", "proof"];
 /// The most of a failure's first line kept.
 pub const MESSAGE_CHARS: usize = 400;
-/// What the gh wrapper prints when a read waits for the reset (`~/.local/bin/gh`): the pass stops.
-const DEFERRED: &str = "REST calls left";
 
 /// One execution of one case.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -717,7 +715,7 @@ pub fn ingest(
         }
         let dir = match got {
             Ok(d) => d,
-            Err(e) if e.contains(DEFERRED) => {
+            Err(e) if e.starts_with(junit::DEFERRED) => {
                 rep.deferred = true;
                 rep.pending += runs.len() - n;
                 break;
@@ -746,7 +744,7 @@ pub fn ingest(
                 rep.refused.push(Shown::note_kept(&format!("{tag}: {why}")));
                 write_mark(root, &run, "refused", &why)
             }
-            Outcome::None if now - run.started >= NONE_SETTLE_SECS => {
+            Outcome::None if run.store.is_none() || now - run.started >= NONE_SETTLE_SECS => {
                 rep.none += 1;
                 write_mark(root, &run, "none", "no results artifact")
             }
@@ -1277,6 +1275,7 @@ mod tests {
         let root = scratch("fresh-root");
         let mut run = pick(1);
         run.started = 1_000_000;
+        run.store = Some(Ok("tools/art.py".into()));
         let opts = Opts {
             days: 30,
             ..Default::default()
@@ -1289,7 +1288,7 @@ mod tests {
             &mut |_| Ok(None),
         );
         assert_eq!(fresh.none, 0);
-        assert!(!done(&root, &run), "its last upload may still be coming");
+        assert!(!done(&root, &run), "its last put may still be coming");
         let err = ingest(
             &root,
             vec![run.clone()],
@@ -1299,6 +1298,20 @@ mod tests {
         );
         assert_eq!(err.errors.len(), 1);
         assert!(!done(&root, &run));
+    }
+
+    /// Asked again every pass for days, such runs spent the App's hourly budget (2026-12-28).
+    #[test]
+    fn a_finished_github_run_with_no_results_is_marked_the_first_time() {
+        let root = scratch("github-none");
+        let mut run = pick(1);
+        run.started = 1_000_000;
+        let opts = Opts::default();
+        let rep = ingest(&root, vec![run.clone()], &opts, 1_000_600, &mut |_| {
+            Ok(None)
+        });
+        assert_eq!(rep.none, 1);
+        assert!(done(&root, &run));
     }
 
     #[test]
@@ -1329,7 +1342,7 @@ mod tests {
             now,
             &mut |_| {
                 n += 1;
-                Err("gh: 400 REST calls left, under the 1000 kept".into())
+                Err(format!("{}: the budget is spent", junit::DEFERRED))
             },
         );
         assert!(rep.deferred);

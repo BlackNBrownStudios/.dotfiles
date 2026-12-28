@@ -939,3 +939,65 @@ fn a_store_glob_takes_star_and_question_mark() {
     assert!(!matches("test-runs-*", "hd-test-runs"));
     assert!(!matches("junit-?", "junit-12"));
 }
+
+/// What the default run's read asks gh for, when gh gives each of `answers` in turn.
+fn asked(tag: &str, run: &PickRun, answers: &[(i32, &str)]) -> (Vec<String>, Result<bool, String>) {
+    let part = scratch(tag);
+    let asks = std::cell::RefCell::new(vec![]);
+    let got = from_github(&part, run, &|args| {
+        assert_eq!(args[..2], ["run", "download"]);
+        assert_eq!(args[args.len() - 2..], ["-D", part.to_str().unwrap()]);
+        let mut asks = asks.borrow_mut();
+        let (code, stderr) = answers[asks.len()];
+        asks.push(args[5..args.len() - 2].join(" "));
+        told(Some(code), stderr)
+    });
+    let none = part.join(NONE_MARK).exists();
+    let _ = std::fs::remove_dir_all(&part);
+    (asks.into_inner(), got.map(|()| none))
+}
+
+const NO_MATCH: &str = "no artifact matches any of the names or patterns provided";
+
+#[test]
+fn a_github_run_is_read_by_its_one_bundle_and_shard_by_shard_only_without_it() {
+    let run = pick();
+    let (asks, none) = asked("bundle", &run, &[(0, "")]);
+    assert_eq!((asks, none), (vec!["-n junit".to_string()], Ok(false)));
+    let (asks, none) = asked("shards", &run, &[(1, NO_MATCH), (0, "")]);
+    assert_eq!(asks, ["-n junit", "-p junit-*"]);
+    assert_eq!(none, Ok(false));
+    // a repo that names its own artifacts has no such bundle
+    let own = PickRun {
+        artifacts: vec!["test-runs-*".into(), "logs-*".into()],
+        ..run
+    };
+    let (asks, _) = asked("own", &own, &[(0, "")]);
+    assert_eq!(asks, ["-p test-runs-* -p logs-*"]);
+}
+
+#[test]
+fn a_run_that_uploaded_only_other_artifacts_has_none_as_one_that_uploaded_nothing_does() {
+    let run = pick();
+    let (asks, none) = asked("other", &run, &[(1, NO_MATCH), (1, NO_MATCH)]);
+    assert_eq!((asks.len(), none), (2, Ok(true)));
+    let empty = "no valid artifacts found to download";
+    let (asks, none) = asked("empty", &run, &[(1, empty)]);
+    assert_eq!((asks.len(), none), (1, Ok(true)));
+    // any other failure is an error, not a none
+    let (_, none) = asked("down", &run, &[(1, "HTTP 502: Bad Gateway")]);
+    assert_eq!(none, Err("gh run download: HTTP 502: Bad Gateway".into()));
+}
+
+#[test]
+fn a_read_the_gh_wrapper_defers_says_so_whichever_budget_is_spent() {
+    for words in [
+        "gh: the GitHub App's budget for Org is spent until 11:59; hub-cases waits",
+        "gh: 400 REST calls left, under the 1000 kept for gates and merges",
+    ] {
+        let (asks, none) = asked("deferred", &pick(), &[(GH_DEFERRED, words)]);
+        assert_eq!(asks.len(), 1, "it asks no more");
+        assert!(none.unwrap_err().starts_with(DEFERRED));
+        assert!(!told(Some(1), words).unwrap_err().starts_with(DEFERRED));
+    }
+}
