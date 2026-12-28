@@ -2,11 +2,13 @@
 //! the systems.md Criteria of its systems), print the gaps, and with `--file` keep them as rows on
 //! its sheet. How a Check cell is written and run: `~/.local/src/docs/stages.md`, "Requirements";
 //! the flags: `usage.txt`. The project's facts come from project-map (`project_map::Registry`), the
-//! Check cells stay shell and run in `prelude.sh` (judge.rs).
+//! Check cells stay shell, run by judge.rs over this binary's `--helper` verbs (helpers.rs).
 
 mod docs;
 mod file;
+mod helpers;
 mod judge;
+mod mirror;
 mod rows;
 mod stage;
 mod systems;
@@ -133,6 +135,9 @@ pub fn main(args: &[String]) -> i32 {
 }
 
 fn run(args: &[String]) -> R<i32> {
+    if let Some(("--helper", rest)) = args.split_first().map(|(f, r)| (f.as_str(), r)) {
+        return Ok(helpers::run(rest));
+    }
     let a = parse(args)?;
     let home = crate::var("HOME");
     let stages_doc = crate::var_or("STAGES_DOC", &format!("{home}/.local/src/docs/stages.md"));
@@ -199,26 +204,54 @@ impl Drop for Scratch {
     }
 }
 
-/// The lab roots `lab_roots` prints (the private overlay's lab-roots.sh), None when it is not there.
+/// The lab roots, as lab-roots.sh `lab_roots` lists them: LAB_CURRENT alone when set, else the
+/// `notes path projects` of each notes profile this machine owns that is a directory here. A box
+/// pinned by `[hostname_map]` owns its one profile, any other every profile. None when `notes`
+/// cannot be run.
 fn lab_roots() -> Option<Vec<String>> {
-    let lib = crate::var_or(
-        "LAB_ROOTS_LIB",
-        &format!("{}/.config/shared-hooks/lab-roots.sh", crate::var("HOME")),
-    );
-    std::fs::File::open(&lib).ok()?;
-    let (rc, out) = crate::code_and_out(
-        Command::new("bash")
-            .args([
-                "-c",
-                ". \"$1\" || exit 3; declare -F lab_roots >/dev/null || exit 3; lab_roots",
-                "_",
-                &lib,
-            ])
-            .env_remove("BASH_ENV")
-            .stdin(Stdio::null())
-            .stderr(Stdio::inherit()),
-    );
-    (rc != 3).then(|| out.lines().map(str::to_string).collect())
+    if let Some(c) = crate::env_set("LAB_CURRENT") {
+        return Some(vec![c]);
+    }
+    let notes = |args: &[&str]| {
+        crate::code_and_out(
+            Command::new("notes")
+                .args(args)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+    };
+    let (rc, cfg) = notes(&["config"]);
+    if rc == 127 {
+        return None;
+    }
+    let profiles: Vec<String> = if rc != 0 {
+        Vec::new()
+    } else if cfg
+        .lines()
+        .any(|l| l.starts_with("resolved by hostname_map["))
+    {
+        cfg.lines()
+            .map(|l| l.split_whitespace().collect::<Vec<_>>())
+            .find(|w| w.first() == Some(&"profile"))
+            .and_then(|w| w.get(1).map(|p| p.to_string()))
+            .into_iter()
+            .collect()
+    } else {
+        let (_, out) = notes(&["config", "--profiles"]);
+        out.lines().map(str::to_string).collect()
+    };
+    let root = |p: &String| {
+        let (rc, out) = notes(&["--profile", p, "path", "projects"]);
+        let r = out.trim_end_matches('\n');
+        (rc == 0 && !r.is_empty() && Path::new(r).is_dir()).then(|| r.to_string())
+    };
+    Some(
+        profiles
+            .iter()
+            .filter(|p| !p.is_empty())
+            .filter_map(root)
+            .collect(),
+    )
 }
 
 /// The first root holding `<root>/<name>/summary.md`, as `<root>/<name>`.
@@ -327,7 +360,7 @@ fn repo_of(a: &Args, reg: Option<&Registry>) -> R<(String, bool)> {
     if a.list || a.file || repo.is_empty() || Path::new(&repo).is_dir() {
         return Ok((repo, false));
     }
-    Ok((mirror_repo(reg.ok_or(2)?, &a.name, &repo)?, true))
+    Ok((mirror::mirror_repo(reg.ok_or(2)?, &a.name, &repo)?, true))
 }
 
 /// DOC_SUB: the project's `docs` dir (`./` and a trailing `/` dropped, `.` for none), else its `path`.
@@ -375,71 +408,6 @@ fn ships_through_store(map: &Path, name: &str, lab_names: &[String]) -> Option<b
         keys.iter()
             .any(|k| matches!(k.as_str(), "steam" | "play" | "testflight")),
     )
-}
-
-/// The shallow bare mirror of an uncloned repo, fetched now: the repo key's `forgejo` slug on
-/// project-map's `forges.forgejo` host, else its `github` slug on github.com, at its `branch` (else
-/// the remote's HEAD), one per repo key under STAGE_CHECK_MIRRORS. The fetch runs over this host's
-/// credentials (origin-repo.sh host_creds) with LFS smudge off, under a lock per mirror, so
-/// overlapping runs wait their turn instead of failing on git's ref or shallow lock. A failed fetch
-/// exits 2: a stale mirror is never judged as today's tree.
-fn mirror_repo(reg: &Registry, name: &str, checkout: &str) -> R<String> {
-    let key = reg.repo_name(name);
-    let host = reg.forge_host("forgejo").unwrap_or("");
-    let (fj, gh) = (reg.field(key, "forgejo"), reg.field(key, "github"));
-    let url = if reg.tracker(key).is_none() {
-        String::new()
-    } else if !fj.is_empty() && !host.is_empty() {
-        format!("https://{host}/{fj}.git")
-    } else if !gh.is_empty() {
-        format!("https://github.com/{gh}.git")
-    } else {
-        String::new()
-    };
-    if url.is_empty() {
-        return Err(die(&format!("{checkout} is not checked out here, and project-map gives \"{key}\" no forgejo or github slug to fetch it from")));
-    }
-    let branch = reg.field(key, "branch");
-    let base = crate::env_set("STAGE_CHECK_MIRRORS").unwrap_or_else(|| {
-        let cache = crate::var_or("XDG_CACHE_HOME", &format!("{}/.cache", crate::var("HOME")));
-        format!("{cache}/project-stage-check")
-    });
-    let leaf = Path::new(checkout)
-        .file_name()
-        .map(|f| f.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let m = format!("{base}/{key}/{leaf}");
-    if std::fs::create_dir_all(&m).is_err() {
-        return Err(2);
-    }
-    let lib = crate::front::local()
-        .map(|l| l.join("lib/origin-repo.sh").to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let refspec = format!(
-        "+{}:{MIRROR_REF}",
-        if branch.is_empty() { "HEAD" } else { &branch }
-    );
-    // mechanism: a hang guard on the lock wait and on one fetch; measured: a whole run, its fetch
-    // included, took 1 to 10 s for each of the five uncloned repos, cold and warm (2026-12-18).
-    let script = r#". "$1" || exit 1
-m="$2"
-( flock -w 120 9 || exit 1
-  [ -f "$m/HEAD" ] || git init -q --bare "$m" || exit 1
-  GIT_LFS_SKIP_SMUDGE=1 host_creds timeout 120 git -C "$m" fetch -q --depth 1 --no-tags "$3" "$4"
-) 9>"$m.lock" >&2"#;
-    let ok = crate::status(
-        Command::new("bash")
-            .args(["-c", script, "_", &lib, &m, &url, &refspec])
-            .env_remove("BASH_ENV")
-            .stdin(Stdio::null()),
-    )
-    .is_ok_and(|s| s.success());
-    if !ok {
-        return Err(die(&format!(
-            "{checkout} is not checked out here, and the fetch of {url} into {m} failed"
-        )));
-    }
-    Ok(m)
 }
 
 /// `git -C <dir> <args>`'s stdout, trimmed, when it succeeds.
@@ -541,7 +509,7 @@ fn notes_stages() -> String {
     out.trim_end_matches('\n').to_string()
 }
 
-/// `lab_stage_at_least <stage> <floor>`: both on the ladder, the stage at the floor or above.
+/// Both on the ladder, the stage at the floor or above.
 fn at_least(ladder: &[&str], stage: &str, floor: &str) -> bool {
     let at = |s: &str| ladder.iter().position(|l| *l == s);
     !stage.is_empty() && matches!((at(stage), at(floor)), (Some(s), Some(f)) if s >= f)

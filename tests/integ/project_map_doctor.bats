@@ -489,7 +489,7 @@ JSON
   printf '# shooter\nVersion: v0.1.0 #%s\n\n## Inbox\n' "$1" > "$r/summary.md"
   printf 'draft dev alpha beta prod\n' > "$NOTES_FIXTURE/stages"
   printf 'lab_roots() { printf "%%s\\n" "%s"; }\n' "$HOME/vault/personal/projects/current" > "$HOME/lab-roots.sh"
-  export LAB_ROOTS_LIB="$HOME/lab-roots.sh" LAB_FEED_LIB="$REPO_ROOT/.local/lib/lab-feed.sh"
+  export LAB_ROOTS_LIB="$HOME/lab-roots.sh" LAB_CURRENT="$HOME/vault/personal/projects/current" LAB_FEED_LIB="$REPO_ROOT/.local/lib/lab-feed.sh"
 }
 
 @test "game stage: a lab tag equal to the game status on origin/main passes" {

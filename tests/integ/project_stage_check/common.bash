@@ -68,7 +68,7 @@ EOF
   ROOTS="$HOME/vault/personal/projects/current"
   printf '%s\n' "$ROOTS" > "$NOTES_FIXTURE/path.personal.projects"
   printf 'lab_roots() { printf "%%s\\n" "%s"; }\n' "$ROOTS" > "$HOME/lab-roots.sh"
-  export LAB_ROOTS_LIB="$HOME/lab-roots.sh"
+  export LAB_ROOTS_LIB="$HOME/lab-roots.sh" LAB_CURRENT="$ROOTS"
   LAB="$ROOTS/shooter"
   mkdir -p "$LAB"
   printf '# shooter\n' > "$LAB/summary.md"

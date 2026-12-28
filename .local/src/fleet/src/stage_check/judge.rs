@@ -1,14 +1,13 @@
 //! Judging one Check cell, the evidence a human attests from, and the report line.
 
 use super::docs::{kind_of, predicate, Kind};
+use super::helpers;
 use super::Ctx;
 use std::process::{Command, Stdio};
 
-const PRELUDE: &str = include_str!("prelude.sh");
-
 impl Ctx {
-    /// PASS, FAIL, HUMAN or TODO for one Check cell. A predicate runs in bash (prelude.sh) from the
-    /// check dir, its output dropped; `stage` is STAGE in its environment.
+    /// PASS, FAIL, HUMAN or TODO for one Check cell. A predicate runs in bash from the check dir, its
+    /// output dropped; `stage` is STAGE in its environment.
     pub(super) fn judge(&self, check: &str, stage: &str) -> &'static str {
         match kind_of(check) {
             Kind::Human => "HUMAN",
@@ -23,19 +22,22 @@ impl Ctx {
         }
     }
 
+    /// The predicate under `bash -u` (plain shell: `ls a b | grep -q .` must not fail on pipefail),
+    /// each helper a function that runs this binary's `--helper` (helpers.rs); its exit status is the
+    /// verdict.
     fn run_predicate(&self, pred: &str, stage: &str) -> bool {
-        let local = crate::front::local().ok();
-        let at = |rel: &str| {
-            local
-                .as_ref()
-                .map(|l| l.join(rel).to_string_lossy().into_owned())
-                .unwrap_or_default()
-        };
-        let feed = crate::env_set("LAB_FEED_LIB").unwrap_or_else(|| at("lib/lab-feed.sh"));
+        let me = crate::front::own_exe().unwrap_or_else(|_| "project-stage-check".into());
+        let mut script: String = helpers::NAMES
+            .iter()
+            .map(|h| format!("{h}() {{ \"$PSC_SELF\" --helper {h} \"$@\"; }}\n"))
+            .collect();
+        script.push_str("eval \"$PSC_PRED\"\n");
         crate::status(
             Command::new("bash")
-                .args(["-c", PRELUDE])
+                .args(["-uc", &script])
+                .current_dir(&self.check_dir)
                 .env_remove("BASH_ENV")
+                .env("PSC_SELF", me)
                 .envs([
                     ("NAME", self.a.name.as_str()),
                     ("TYPE", &self.typ),
@@ -45,13 +47,7 @@ impl Ctx {
                     ("STAGE", stage),
                     ("DOC_REF", &self.doc_ref),
                     ("DOC_SUB", &self.doc_sub),
-                    ("PSC_DIR", &self.check_dir),
                     ("PSC_PRED", pred),
-                    ("PSC_LAB_FEED_LIB", &feed),
-                    (
-                        "PSC_BUDGET_CONF",
-                        &at("../.config/context-budget/budget.conf"),
-                    ),
                 ])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())

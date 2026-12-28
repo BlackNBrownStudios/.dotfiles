@@ -74,8 +74,7 @@ pub(crate) fn without_owner(text: &str) -> String {
 }
 
 /// The owner a row's `#owner/` tag names, or None when it has none or its value is no lane
-/// (`notes doctor --projects` lists that one). The first tag wins, as the shell reader
-/// `row_owner_set` (`.local/lib/row-tags.sh`) reads it.
+/// (`notes doctor --projects` lists that one). The first tag wins, as fleet's row_tags::owner reads it.
 pub(crate) fn owner_of(line: &str) -> Option<Lane> {
     owner_words(line).first().and_then(|w| Lane::parse(w))
 }
