@@ -22,11 +22,12 @@ use std::path::{Path, PathBuf};
 /// (`check(canary): <task> <YYYYwWW>`), outside an ablation context, whose cell holds across weeks.
 /// fleet-bench's canary retire cancels these; the canary top-up's keep counts none of them, so an
 /// earlier week's set left queued never fills DISPATCH_CANARY_KEEP and holds the week's pair runs out
-/// (five week-52 items did, ar-11649).
+/// (five week-52 items did, ar-11649). The title is the item's `title`, else its `task` (an item
+/// whose file carries no title line lists only `task`).
 pub fn canary_superseded(v: &Value, week: &str) -> bool {
     let title = crate::ere::Ere::new("^check\\(canary\\): [^ ]+ ([0-9]{4}w[0-9]{2})( |$)");
     let none = Value::Str(String::new());
-    let t = v.at("title").as_str().unwrap_or("");
+    let t = v.or("title", v.at("task")).as_str().unwrap_or("");
     v.at("from").as_str() == Some("canary")
         && matches!(v.or("context", &none), Value::Str(c) if c.is_empty())
         && title.captures(t).is_some()
@@ -564,7 +565,7 @@ mod tests {
     fn canary_keep_counts_no_earlier_week_canary() {
         let q: Vec<Value> = [
             r#"{"from":"canary","title":"check(canary): a 2026w52"}"#,
-            r#"{"from":"canary","title":"check(canary): b 2026w52 codex/sol@high"}"#,
+            r#"{"from":"canary","task":"check(canary): b 2026w52 codex/sol@high"}"#,
             r#"{"from":"canary","title":"check(canary): c 2026w53"}"#,
             r#"{"from":"canary","title":"check(canary): d 2026w52 claude#domain","context":"domain"}"#,
             r#"{"from":"canary","title":"check(canary): e"}"#,
