@@ -20,12 +20,12 @@ use std::time::Instant;
 const USAGE: &str =
     "usage: fleet-bench prs [--json | --check stranded|blocked|queued|aged|branches]";
 
-/// The open PRs the fleet authored, 100 a page: the last commit's check rollup and GitHub's
+/// The open PRs the fleet authored, 50 a page (100 a page drew GitHub 504s, ar-11533): the last commit's check rollup and GitHub's
 /// mergeable verdict ride along, so a check costs one request, not one per PR. The search never
 /// makes GitHub compute mergeable, so it reads UNKNOWN for hours; prs_json reads each UNKNOWN PR
 /// that would be blocked on a conflict on its own (`mergeable`).
 const GRAPHQL: &str = "query($q: String!, $endCursor: String) {
-  search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
+  search(query: $q, type: ISSUE, first: 50, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest { number title body isDraft createdAt updatedAt mergeable isInMergeQueue mergeQueueEntry { enqueuedAt } url headRefName
       repository { nameWithOwner } commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state contexts(first: 100) { totalCount nodes { ... on StatusContext { context state description } ... on CheckRun { name status conclusion checkSuite { workflowRun { databaseId event workflow { databaseId } } } } } } } } } } } }
@@ -435,6 +435,18 @@ fn check_out(j: &Value, class: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pr_search_asks_for_at_most_50_a_page() {
+        // 100 a page timed out at GitHub with a 504 (4 of 4, 2026-12-23); 50 read in 7.4s.
+        let page: u32 = GRAPHQL
+            .split("type: ISSUE, first: ")
+            .nth(1)
+            .and_then(|rest| rest.split(',').next())
+            .and_then(|n| n.trim().parse().ok())
+            .expect("the search names its page size");
+        assert!(page <= 50, "page size {page} is over 50");
+    }
 
     #[test]
     fn a_branch_an_open_pr_names_or_a_merged_head_is_owned() {

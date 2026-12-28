@@ -283,7 +283,7 @@ pub fn add_gates(
         }
     }
     let items = items.join(" ");
-    check_after(&w.dir, &items, slug)?;
+    check_after(&w.dir, "", &items, slug)?;
     let h = Eval::new(w).hold(&items, tags, "", "", false);
     if h.dead {
         return Err(format!("{slug} would never start: {}", h.why));
@@ -317,16 +317,22 @@ pub fn board_gates(w: &World, p: &Pending, held: bool, rows: &str) -> Result<Str
 }
 
 /// Refuse an `after:` slug no item has, one naming the item itself, or one that waits on the item through
-/// other active items (a cycle), since none of these ever releases. An empty `own` skips the item checks.
-pub fn check_after(dir: &Path, slugs: &str, own: &str) -> Result<(), String> {
+/// other active items and the open rows' `after/` gates on the board of `profile` (a cycle), since none of these
+/// ever releases. An empty `own` skips the item checks.
+pub fn check_after(dir: &Path, profile: &str, slugs: &str, own: &str) -> Result<(), String> {
     // gate: aq-check-after
-    check_add_after(dir, slugs, &waitpath::added(own, "", "", ""))
+    check_add_after(dir, profile, slugs, &waitpath::added(own, "", "", ""))
 }
 
 /// check_after for an add known by the names `own` (waitpath::added).
-pub fn check_add_after(dir: &Path, slugs: &str, own: &[String]) -> Result<(), String> {
+pub fn check_add_after(
+    dir: &Path,
+    profile: &str,
+    slugs: &str,
+    own: &[String],
+) -> Result<(), String> {
     for s in slugs.split_whitespace() {
-        check_wait(dir, s, own, false, || waitpath::item_cycle(dir, s, own))?;
+        check_wait(dir, s, own, false, || waitpath::cycle(dir, profile, s, own))?;
     }
     Ok(())
 }
@@ -755,19 +761,19 @@ mod tests {
         let w = world(&s);
         item(&w, "queued", "a", "");
         done(&w, "b", "ok", "");
-        assert!(check_after(&w.dir, "a b", "x").is_ok());
+        assert!(check_after(&w.dir, "", "a b", "x").is_ok());
         assert_eq!(
-            check_after(&w.dir, "a x", "x").unwrap_err(),
+            check_after(&w.dir, "", "a x", "x").unwrap_err(),
             "--after x: an item cannot wait on itself"
         );
         assert_eq!(
-            check_after(&w.dir, "a zz", "x").unwrap_err(),
+            check_after(&w.dir, "", "a zz", "x").unwrap_err(),
             "--after zz: no item has that slug"
         );
-        assert!(check_after(&w.dir, "", "").is_ok());
+        assert!(check_after(&w.dir, "", "", "").is_ok());
         done(&w, "blank", "", "");
         assert_eq!(
-            check_after(&w.dir, "blank", "x").unwrap_err(),
+            check_after(&w.dir, "", "blank", "x").unwrap_err(),
             "--after blank: no item has that slug",
             "a done file with no status is no item"
         );
@@ -784,21 +790,21 @@ mod tests {
         item(&w, "queued", "p14", "after: p13\n");
         done(&w, "p10", "ok", "");
         assert_eq!(
-            check_after(&w.dir, "p14", "p11").unwrap_err(),
+            check_after(&w.dir, "", "p14", "p11").unwrap_err(),
             "--after p14: p11 would wait in a cycle (p11 -> p14 -> p13 -> p12 -> p11), so none of them would ever start"
         );
         assert!(
-            check_after(&w.dir, "p10", "p11").is_ok(),
+            check_after(&w.dir, "", "p10", "p11").is_ok(),
             "a finished item waits on nothing"
         );
         assert!(
-            check_after(&w.dir, "p11", "p14").is_ok(),
+            check_after(&w.dir, "", "p11", "p14").is_ok(),
             "the chain's own direction is no cycle"
         );
         // A diamond reaches p11 twice and is not a cycle.
         item(&w, "queued", "d1", "after: p11\n");
         item(&w, "queued", "d2", "after: p11 d1\n");
-        assert!(check_after(&w.dir, "d2", "new").is_ok());
+        assert!(check_after(&w.dir, "", "d2", "new").is_ok());
         // add_gates refuses it the same way.
         let e = add_gates(&w, "p11", "p14", "", "").unwrap_err();
         assert!(e.contains("would wait in a cycle"), "{e}");
