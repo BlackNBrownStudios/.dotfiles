@@ -49,7 +49,7 @@ STUB
 case "$1" in
   --json) if [ -n "${SKILLS_JSON:-}" ]; then echo "$SKILLS_JSON"; else echo '{"findings":[]}'; fi ;;
   --docs) echo '{"drift":3}' ;;
-  --dups) echo '{"pairs":60,"max":60,"over":0}' ;;
+  --dups) echo '{"pairs":0}' ;;
 esac
 STUB
   chmod +x "$BIN"/*

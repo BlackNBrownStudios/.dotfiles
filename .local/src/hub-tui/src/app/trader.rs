@@ -3,7 +3,7 @@ use super::*;
 
 impl App {
     /// While a card page is shown, the tick re-reads the Trader card once `TRADER_REFRESH` has
-    /// passed; Home's cards read it with theirs (`read_home_cards`).
+    /// passed; entering one reads it with the rest (`read_cards_all`).
     pub(super) fn read_trader_due(&mut self, tab: Tab) {
         if tab.cards() && self.polls.trader.due(TRADER_REFRESH) {
             self.read_trader();

@@ -155,7 +155,7 @@ load 'common'
   for s in f1 g1 other; do [ -n "$(qitem queued "$s")" ] || fail "$s left queued/"; done
   assert_not_called "tag --add ask/"
   assert_called 'tag --add after/gm-4 gm-12'
-  if grep -v '^notes board --json' "$NOTES_FIXTURE/calls.log" | grep -q 'gm-11'; then fail "f1's row was touched"; fi
+  if grep -q 'gm-11' <<<"$(grep -v '^notes board --json' "$NOTES_FIXTURE/calls.log")"; then fail "f1's row was touched"; fi
   # The next pass leaves it held, its row untouched.
   run cmd_reap
   assert_equal "$(agent-queue show p --json | jq -r .state)" queued
@@ -201,7 +201,7 @@ load 'common'
   # Negative control: an answered ask holds nothing, so dispatch starts that item as it is.
   [ -n "$(qitem queued answered)" ] || fail "an item its answered ask released left the queue"
   # agent-queue list joins each item's row (`notes board --json --id`, board_ids), a read; nothing else touches gm-7.
-  if grep -v '^notes board --json' "$NOTES_FIXTURE/calls.log" | grep -qF gm-7; then fail "the answered item's row was touched"; fi
+  if grep -qF gm-7 <<<"$(grep -v '^notes board --json' "$NOTES_FIXTURE/calls.log")"; then fail "the answered item's row was touched"; fi
   grep -q "reap: queue item rowed returned to its board row behind ask $id" "$FLEET_DISPATCH_JOURNAL" || fail "the sweep was not logged"
 }
 

@@ -19,6 +19,20 @@ const FLOW_KEYS: [&str; 6] = [
     "dwell_p90_min",
 ];
 
+/// The minutes the intake runner may sit stopped.
+const INTAKE_STOPPED_MAX_MIN: f64 = 360.0; // limit(size): bounds what the watch names, three of the runner's two-hourly passes; no work waits on it
+
+/// The minutes a step's age p90 may reach before it scores over, 1.5 times the p90 it ran at. They
+/// rank the Flow page's rows and its bottleneck; what is red is each item's own watch (pr-stranded,
+/// shepherd-stuck, queue-starved).
+fn step_age_bound(step: &str) -> Option<f64> {
+    match step {
+        "running" => Some(8580.0),
+        "review" => Some(7680.0),
+        _ => None,
+    }
+}
+
 /// What every step and stage row reads.
 struct Ctx<'a> {
     r: &'a Reads,
@@ -72,7 +86,7 @@ fn measure(c: &Ctx, id: &str, w: &Step, p90: &Value, bound: Option<f64>) -> (Val
         "dispatch" => (or_null(c.held_min), r.headroom.at("starved_min").clone()),
         "intake" => (
             r.intake.at("stopped_min").clone(),
-            or_null(r.limits.at("intake_stopped_max").as_f64()),
+            num(INTAKE_STOPPED_MAX_MIN),
         ),
         _ => (
             match (p90, &w.n) {
@@ -125,7 +139,7 @@ fn row(c: &Ctx, s: &Value, kind: &str) -> Value {
     let f = (c.flows.get(&s.text()).copied())
         .filter(|f| f.truthy())
         .unwrap_or(&c.empty);
-    let bound = r.limits.at(&format!("step_age_p90_{id}_max")).as_f64();
+    let bound = step_age_bound(id);
     let p90 = pct_rank(&w.ages, 90.0);
     let (m, b) = measure(c, id, w, &p90, bound);
     let score = ratio(m.as_f64(), b.as_f64());
@@ -226,17 +240,6 @@ fn drift(r: &Reads) -> Value {
     num((apart + gone) as f64)
 }
 
-/// How far the record's open inbox count is from the inbox read now.
-fn inbox_drift(r: &Reads) -> Value {
-    let open = (r.record.at("steps").items().iter())
-        .filter(|s| s.at("step").as_str() == Some("inbox"))
-        .find_map(|s| s.at("open").as_f64());
-    match (open, &r.inbox) {
-        (Some(o), Some(i)) => num((o - i.len() as f64).abs()),
-        _ => Value::Null,
-    }
-}
-
 /// The row the headline names: a stopped one, else an over one, the largest score first (none
 /// reads as 0).
 fn worst<'v>(all: &[&'v Value]) -> Option<&'v Value> {
@@ -294,8 +297,7 @@ fn headline_of(w: &Value) -> Value {
     };
     let y = match w.at("held") {
         h if h.truthy() => Some(h.text()),
-        _ => (w.at("why").items().iter())
-            .find(|x| x.at("reason").as_str() != Some("runnable"))
+        _ => (w.at("why").items().first())
             .map(|x| format!("{} ({})", x.at("reason").text(), x.at("n").text())),
     };
     let clears = w.at("clears");
@@ -356,7 +358,6 @@ pub(super) fn snapshot(reg: &Reg, r: &Reads) -> Value {
         ("since", rec.at("since").clone()),
         ("items_since", rec.at("items_since").clone()),
         ("drift", drift(r)),
-        ("inbox_drift", inbox_drift(r)),
         ("doors_24h", ev.at("doors").clone()),
         ("out_24h", ev.at("out").clone()),
         ("loops", ev.at("loops").clone()),

@@ -106,7 +106,7 @@ plan() {
 # says <stderr line> and exits <rc>, printing the counters plan_row left.
 file_exit() {
   # Match `notes ptask <project> --exact file ...`: $1=ptask $2=project $3=--exact $4=file.
-  printf '#!/usr/bin/env bash\nif [[ "$1" == "ptask" && "$4" == "file" ]]; then\n  echo "%s" >&2\n  exit %s\nfi\nexit 0\n' "$2" "$1" \
+  printf '#!/usr/bin/env bash\necho "$*" >>"%s/notes.calls"\nif [[ "$1" == "ptask" && "$4" == "file" ]]; then\n  echo "%s" >&2\n  exit %s\nfi\nexit 0\n' "$BATS_TEST_TMPDIR" "$2" "$1" \
     >"$SANDBOX/bin/notes"; chmod +x "$SANDBOX/bin/notes"
   { echo INBOX-PLAN-START
     printf '{"row":"feat(brand): a brand kit","goal":"g","approach":["a"],"checks":["c"],"size":"l","split":["docs(brand): guide #size/m","feat(brand): logos #size/s"]}\n'
@@ -146,5 +146,7 @@ file_exit() {
   file_exit 6 "scratch is paused for intake"
   assert_output --partial 'waits in the Inbox'
   assert_output --partial 'rc=3 kept=1 failed=0 declined=0'
+  grep -qx 'ingest record --action left --from scratch --why paused: scratch: scratch is paused for intake -- a brand kit for the studio' "$BATS_TEST_TMPDIR/notes.calls" ||
+    fail "no pause on the record, so every pass would plan the line again: $(cat "$BATS_TEST_TMPDIR/notes.calls")"
   refute_output --partial 'REFUSED'
 }

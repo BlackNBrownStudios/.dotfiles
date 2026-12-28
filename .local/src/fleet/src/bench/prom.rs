@@ -164,7 +164,7 @@ fn kpi_gauges(out: &mut String, k: &Value) -> Result<(), String> {
     gauge(
         out,
         "agent_bench_kpi_limit",
-        "Each KPI's threshold from kpi-thresholds.",
+        "Each KPI's threshold, from kpi-thresholds or its constant (kpi.rs fixed_max).",
         limit,
     );
     gauge(
@@ -242,7 +242,7 @@ fn chain_gauges(out: &mut String, pl: &Value) -> Result<(), String> {
     gauge(
         out,
         "agent_chain_age_ratio",
-        "Each step's age p90 over its bound in kpi-thresholds; past 1 is a bottleneck.",
+        "Each step's age p90 over its bound (step_age_bound: running and review); past 1 is a bottleneck.",
         by(&steps, "step", "ratio"),
     );
     gauge(out, "agent_chain_score", "Each step's or stage's measure over its bound (fleet-bench pipeline): a step's age p90 or the minutes dispatch has been held; 1 or more is over.", both("score"));
@@ -273,8 +273,6 @@ fn chain_gauges(out: &mut String, pl: &Value) -> Result<(), String> {
         "Queue items the record and the queue folders place at different steps.",
         vec![(vec![], drift)],
     );
-    let inbox = field(pl, "inbox_drift")?;
-    gauge(out, "agent_chain_inbox_drift", "Lines the record holds in the inbox step against the lines the outbox and every ## Inbox hold, apart.", vec![(vec![], inbox)]);
     Ok(())
 }
 

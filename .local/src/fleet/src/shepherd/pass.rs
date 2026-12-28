@@ -118,7 +118,7 @@ struct Replaced {
 /// already let a young one be) and settle its pane. In the pass session, alive or dead, the pane is
 /// reused; elsewhere (a pass resumed into another session) it closes. A gone pass whose pane runs
 /// something else is left alone, since that is no longer the pass.
-fn replace_pass(ctx: &Ctx, r: &Reader, pass: &stats::Pass, due: &str) -> Replaced {
+fn replace_pass(ctx: &Ctx, r: &Reader, pass: &stats::Pass) -> Replaced {
     let id = pass.id.as_str();
     let st = r.status(id);
     let why = if st == "idle" || st == "gone" {
@@ -138,7 +138,7 @@ fn replace_pass(ctx: &Ctx, r: &Reader, pass: &stats::Pass, due: &str) -> Replace
     }
     let start = pass.start.parse().unwrap_or(0);
     let n = pass.due.parse().unwrap_or(0);
-    let (verdict, detail) = score::score_pass(ctx, id, start, n, &why, due);
+    let (verdict, detail) = score::score_pass(ctx, id, start, n, &why);
     println!("{}: {verdict} {detail}", ctx.name);
     if verdict == "FAILED" || verdict == "STALLED" {
         out.sv = verdict;
@@ -147,9 +147,9 @@ fn replace_pass(ctx: &Ctx, r: &Reader, pass: &stats::Pass, due: &str) -> Replace
     out
 }
 
-/// The lines pass `id` was started with are handed to it, so the next check can hold the ones it
-/// leaves against it, and its lane file keeps them for its score (score.rs `lane_cols`).
-fn hand_due(ctx: &Ctx, id: &str, due: &str) {
+/// The lines a pass was started with are handed to it, so the next check can hold the ones it
+/// leaves against it.
+fn hand_due(ctx: &Ctx, due: &str) {
     let k = Keyer::new();
     let keys: String = due
         .lines()
@@ -157,10 +157,6 @@ fn hand_due(ctx: &Ctx, id: &str, due: &str) {
         .map(|l| k.key(l) + "\n")
         .collect();
     receipts::hand_keys(ctx, &keys);
-    let lane = ctx.ledger.join(format!(".lane-{id}"));
-    if lane.exists() {
-        let _ = sys::append(&lane, if keys.is_empty() { "\n" } else { &keys });
-    }
 }
 
 /// A run that starts no pass because one is mid-sweep or with the human still closes what is
@@ -272,20 +268,16 @@ fn over_budget(ctx: &Ctx) -> bool {
     }
 }
 
-/// The check's due lines for the pass, the check's own lines for its score, and the trouble with
-/// its exit code when the document could not be refreshed or read: the pass's first problem, not a
-/// reason to have no pass.
+/// The check's due lines for the pass, and the trouble with its exit code when the document could
+/// not be refreshed or read: the pass's first problem, not a reason to have no pass.
 fn run_due(ctx: &Ctx, table: &Table) -> Due {
     match check::check_lines(ctx, table, false) {
-        Ok(lines) => {
-            let due = lines.join("\n");
-            (due.clone(), due, None)
-        }
-        Err(1) => (String::new(), String::new(), None),
+        Ok(lines) => (lines.join("\n"), None),
+        Err(1) => (String::new(), None),
         Err(rc) => {
             let trouble = "could not refresh or read the state document".to_string();
             let due = format!("{trouble}: fleet-state.service, {}", ctx.state.display());
-            (due, String::new(), Some((trouble, rc)))
+            (due, Some((trouble, rc)))
         }
     }
 }
@@ -298,8 +290,8 @@ fn joined(sd: &str) -> String {
     }
 }
 
-/// run_due's due lines, score lines and trouble.
-type Due = (String, String, Option<(String, i32)>);
+/// run_due's due lines and trouble.
+type Due = (String, Option<(String, i32)>);
 
 /// What the run starts a pass on (run_due), or the code it returns with no new pass: one is
 /// mid-sweep or with the human, the debounce holds the due lines, or the day cap is spent.
@@ -323,7 +315,7 @@ fn gate(ctx: &Ctx, r: &Reader, table: &Table) -> Result<Due, i32> {
             &format!("pass {id} talking to the human, {age}m"),
         ));
     }
-    let (due, score_due, trouble) = run_due(ctx, table);
+    let (due, trouble) = run_due(ctx, table);
     if !due.is_empty() {
         println!("{}: due\n{due}", ctx.name);
     }
@@ -337,12 +329,12 @@ fn gate(ctx: &Ctx, r: &Reader, table: &Table) -> Result<Due, i32> {
     if over_budget(ctx) {
         return Err(0);
     }
-    Ok((due, score_due, trouble))
+    Ok((due, trouble))
 }
 
 /// The last pass scored and replaced in its own pane (replace_pass), and the handover file holding
 /// what the human said to it, when they said anything.
-fn hand_over(ctx: &Ctx, r: &Reader, new: &str, score_due: &str) -> (Replaced, Option<PathBuf>) {
+fn hand_over(ctx: &Ctx, r: &Reader, new: &str) -> (Replaced, Option<PathBuf>) {
     let hand = ctx.ledger.join(format!(".handover-{new}"));
     let pass = stats::read_pass(&ctx.ledger);
     let mut rep = Replaced::default();
@@ -351,7 +343,7 @@ fn hand_over(ctx: &Ctx, r: &Reader, new: &str, score_due: &str) -> (Replaced, Op
         if !turns.is_empty() {
             let _ = std::fs::write(&hand, format!("# Pass {}\n\n{turns}\n\n", short(&pass.id)));
         }
-        rep = replace_pass(ctx, r, &pass, score_due);
+        rep = replace_pass(ctx, r, &pass);
         let _ = std::fs::remove_file(ctx.ledger.join(".pass"));
     }
     let handed = std::fs::metadata(&hand).is_ok_and(|m| m.len() > 0);
@@ -384,7 +376,7 @@ fn cmd_run(ctx: &Ctx, table: &Table) -> i32 {
         return ledger::die(&format!("no checkout above {}", ctx.bin.display()));
     };
     let r = Reader::new(local.to_path_buf(), ctx.ledger.clone());
-    let (due, score_due, trouble) = match gate(ctx, &r, table) {
+    let (due, trouble) = match gate(ctx, &r, table) {
         Ok(d) => d,
         Err(rc) => return rc,
     };
@@ -401,7 +393,7 @@ fn cmd_run(ctx: &Ctx, table: &Table) -> i32 {
         return 1;
     };
     let new = new.trim();
-    let (rep, hand) = hand_over(ctx, &r, new, &score_due);
+    let (rep, hand) = hand_over(ctx, &r, new);
     if !launch::launch_pass(ctx, &skill, new, &due, hand.as_deref(), &rep.reuse) {
         if let Some(hand) = &hand {
             let _ = std::fs::remove_file(hand);
@@ -417,7 +409,7 @@ fn cmd_run(ctx: &Ctx, table: &Table) -> i32 {
         );
         return 1;
     }
-    hand_due(ctx, new, &due);
+    hand_due(ctx, &due);
     let attach = ctx.attach();
     println!("{}: started pass {}: {attach}", ctx.name, short(new));
     let n = due.lines().filter(|l| !l.is_empty()).count();

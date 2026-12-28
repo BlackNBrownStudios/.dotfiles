@@ -312,6 +312,38 @@ gh_stub() { gh_script "echo $(printf %q "$1") >&2; exit 1"; }
   assert_output "fleet-bench rules: $co has origin but no origin/HEAD, so its working tree is read; git -C $co remote set-head origin -a fixes it"
 }
 
+@test "rules --check: a source deleted from a checkout here is stale, its directory gone or not and through a link; one it never had is absent" {
+  local up="$SANDBOX/up" co="$SANDBOX/co" lone="$SANDBOX/lone" f
+  git init -q -b main "$up"
+  mkdir "$up/sub"
+  printf -- '- Gone soon.\n' > "$up/old.md"
+  printf -- '- Gone soon.\n' > "$up/sub/old.md"
+  git -C "$up" add -A && git -C "$up" -c user.name=t -c user.email=t@t commit -qm one
+  git clone -q "$up" "$co"
+  git clone -q "$up" "$lone" && git -C "$lone" remote remove origin
+  git -C "$up" rm -q old.md sub/old.md
+  git -C "$up" -c user.name=t -c user.email=t@t commit -qm two
+  git -C "$co" pull -q
+  git -C "$lone" rm -q old.md
+  [ ! -e "$co/sub" ]
+  # Relative links, as stow writes them: one to the file, one to the directory, both now dangling.
+  ln -s co/sub/old.md "$SANDBOX/filelink"
+  ln -s co/sub "$SANDBOX/dirlink"
+  printf 'local.md\n' >> "$co/.git/info/exclude"
+  # A submodule not initialised: an empty directory the index holds as a commit.
+  git -C "$co" update-index --add --cacheinfo "160000,$(git -C "$co" rev-parse HEAD),mod"
+  mkdir "$co/mod"
+  for f in "$co/old.md" "$co/sub/old.md" "$lone/old.md" "$SANDBOX/filelink" "$SANDBOX/dirlink/old.md" \
+    "$co/nested/x.md" "$co/local.md" "$co/mod/x.md"; do
+    jq -nc --arg s "$f" '{source: $s, anchor: "Gone soon", kind: "invariant", enforced_by: env.ENF}' >> "$RULES_REGISTER"
+  done
+  run "$SUBJECT" rules --json
+  assert_success
+  assert_equal "$(jq -c '[.[] | .state]' <<<"$output")" '["stale","stale","stale","stale","stale","absent","absent","absent"]'
+  run "$SUBJECT" rules --check
+  assert_failure 1
+}
+
 @test "rules: a checkout whose only remote is not origin is read at that remote's HEAD, never a branch's upstream" {
   local up="$SANDBOX/up" co="$SANDBOX/co"
   git init -q -b master "$up"
@@ -450,7 +482,7 @@ gate_row() {
 # left on that link, or on a deleted file, would drop the tool's refusals from the scan without a word.
 @test "rules --gates: a GATE_TOOLS entry that is gone or a link to a binary fails, naming the entry" {
   gate_repo
-  ln -s ../src/fleet/target/release/agent-y "$G/.local/bin/agent-y"
+  ln -s ../src/target/release/agent-y "$G/.local/bin/agent-y"
   export GATE_TOOLS=".local/bin/agent-x .local/bin/agent-y .local/src/agent-x/lib/gone.sh"
   run "$SUBJECT" rules --gates main
   assert_failure 1
@@ -458,9 +490,43 @@ gate_row() {
   assert_line --partial 'missing gate tool: .local/src/agent-x/lib/gone.sh:'
   refute_output --partial '.local/bin/agent-x:'
   # the link resolving (a built crate) is still no script: the scan would grep a binary
-  mkdir -p "$G/.local/src/fleet/target/release" && printf '\177ELF' > "$G/.local/src/fleet/target/release/agent-y"
+  mkdir -p "$G/.local/src/target/release" && printf '\177ELF' > "$G/.local/src/target/release/agent-y"
   run "$SUBJECT" rules --gates main
   assert_line --partial 'missing gate tool: .local/bin/agent-y:'
+}
+
+@test "rules --gates: a GATE_TOOLS directory is every Rust source in it, and an empty one is missing" {
+  gate_repo
+  export GATE_TOOLS=".local/bin/agent-x .local/src/agent-x/gate"
+  mkdir -p "$G/.local/src/agent-x/gate"
+  run "$SUBJECT" rules --gates main
+  assert_failure 1
+  assert_line --partial 'missing gate tool: .local/src/agent-x/gate:'
+  printf '// gate: ghost-gate\nfn a() {}\n' >"$G/.local/src/agent-x/gate/new.rs"
+  run "$SUBJECT" rules --gates main
+  assert_failure 1
+  assert_line --partial 'unregistered gate: .local/src/agent-x/gate/new.rs:1: gate: ghost-gate has no row in the register'
+  refute_output --partial 'missing gate tool'
+}
+
+# agent-land's gates moved to Rust (P119, ar-10673): a // marker counts, and a // comment is no refusal.
+@test "rules --gates: a Rust source is read like a bash one: its // markers count and its // comments are no refusal" {
+  gate_repo
+  export GATE_TOOLS=".local/bin/agent-x .local/src/agent-x/gate.rs"
+  mkdir -p "$G/.local/src/agent-x"
+  printf '//! This gate refuses a bad PR.\nfn gate() {\n    // gate: tool-refuse\n    die("no")\n}\n' >"$G/.local/src/agent-x/gate.rs"
+  git -C "$G" add -A
+  git -C "$G" -c user.name=t -c user.email=t@t commit -qm rust
+  run "$SUBJECT" rules --gates main
+  assert_success
+  assert_output ''
+  printf '%s\n' '' '' '' '' '' '' '' '// gate: ghost-gate' 'fn b() {}' '' '' '' '' '' '' 'fn c() { die("new") }' '' '' '' '' '' '' 'fn d() { fail("step", "new") }' >>"$G/.local/src/agent-x/gate.rs"
+  run "$SUBJECT" rules --gates main
+  assert_failure 1
+  assert_line --partial 'unregistered gate: .local/src/agent-x/gate.rs:13: gate: ghost-gate has no row in the register'
+  assert_line --partial 'unmarked refusal: .local/src/agent-x/gate.rs:21:'
+  # A failed step refuses the landing as die does.
+  assert_line --partial 'unmarked refusal: .local/src/agent-x/gate.rs:28:'
 }
 
 @test "rules --gates: a hook that denies with no marker fails (negative control)" {

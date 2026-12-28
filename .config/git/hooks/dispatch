@@ -42,6 +42,17 @@ ours() {
   [ -n "$owner" ] && cat "$here/owners" "$here/owners.private" 2>/dev/null | grep -qixF -e "$owner"
 }
 
+# A commit in our clone first passes local-identity, found beside the resolved dispatcher: the stow
+# links are per file, so a pull that adds it needs no restow.
+case $name in
+  pre-commit | pre-merge-commit)
+    if ours; then
+      real=$(readlink -f "${BASH_SOURCE[0]}")
+      bash "${real%/*}/local-identity" || exit 1
+    fi
+    ;;
+esac
+
 if [ -n "$top" ] && [ -x "$top/.githooks/$name" ] && ours; then
   exec "$top/.githooks/$name" "$@"
 fi

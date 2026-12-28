@@ -238,7 +238,61 @@ EOF
   run cat "$FX/binds"
   assert_line 'ctrl-d:preview-half-page-down,ctrl-u:preview-half-page-up,page-down:preview-page-down,page-up:preview-page-up'
   # Negative control: the menu's own keys are still there beside them.
-  assert_line --partial 'ctrl-r:reload-sync('
+  assert_line "ctrl-r:transform($MENU on ctrl-r)"
+}
+
+# fzf can drop a read's final result when a search is asked for during the read, and a `wait` on it
+# never ends (ar-11540). The race needs both in one matcher pickup, which no test can force, so
+# these pin what rules it out: no wait and no search while a read is in flight.
+@test "an Enter during a read only marks the prompt; the load runs it, and no key waits on a read" {
+  local p k
+  export CONTROL_MENU_MARK="$FX/mark" FZF_POS=1 FZF_QUERY=
+  for p in 'control opening' 'control loading'; do
+    for k in enter alt-enter; do
+      FZF_PROMPT="$p> " run "$MENU" on "$k"
+      assert_output "change-prompt($p, then $k> )"
+    done
+    # The last key pressed wins; ctrl-r starts no second read during one.
+    FZF_PROMPT="$p, then enter> " run "$MENU" on alt-enter
+    assert_output "change-prompt($p, then alt-enter> )"
+    FZF_PROMPT="$p> " run "$MENU" on ctrl-r
+    assert_output refresh-preview
+  done
+
+  # The first list's load starts the live read and keeps the mark.
+  FZF_PROMPT='control opening, then enter> ' run "$MENU" on load
+  assert_output "change-prompt(control loading, then enter> )+reload-sync($MENU rows --live)"
+  # The live load searches again, then runs the marked key, or none.
+  local idle='change-prompt(control> )+toggle-sort+toggle-sort'
+  FZF_PROMPT='control loading> ' run "$MENU" on load
+  assert_output "$idle"
+  FZF_PROMPT='control loading, then enter> ' run "$MENU" on load
+  assert_output "$idle+wait+transform($MENU action {1} left {3})"
+  FZF_PROMPT='control loading, then alt-enter> ' run "$MENU" on load
+  assert_output "$idle+wait+transform($MENU action {1} right {3})"
+
+  # A cursor move or an edit after the Enter drops it: the click never runs on another row.
+  FZF_POS=2 FZF_PROMPT='control loading, then enter> ' run "$MENU" on load
+  assert_output "$idle"
+  FZF_QUERY=x FZF_PROMPT='control loading, then enter> ' run "$MENU" on load
+  assert_output "$idle"
+
+  # Negative control: with no read in flight the keys act at once.
+  FZF_PROMPT='control> ' run "$MENU" on enter
+  assert_output "$idle+wait+transform($MENU action {1} left {3})"
+  FZF_PROMPT='control> ' run "$MENU" on ctrl-r
+  assert_output "change-prompt(control loading> )+reload-sync($MENU rows --live)+refresh-preview"
+}
+
+@test "the menu opens in the reading state, and no key bind waits by itself" {
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$FX/args"\n' > "$SANDBOX/bin/fzf"
+  chmod +x "$SANDBOX/bin/fzf"
+  run "$MENU" menu
+  assert_success
+  run cat "$FX/args"
+  assert_line '--prompt=control opening> '
+  for k in load ctrl-r enter alt-enter; do assert_line "--bind=$k:transform($MENU on $k)"; done
+  refute_output --regexp '--bind=.*wait'
 }
 
 @test "pango_ansi: a close restores the tag still open; NO_COLOR strips; entities decode" {

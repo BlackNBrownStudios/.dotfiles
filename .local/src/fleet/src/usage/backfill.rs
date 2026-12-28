@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use agent_core::files::{flock_within, replace_private, with_suffix, Mode};
 
 use super::registry;
-use super::session::{bound_queries, Usage};
+use super::session::Usage;
 use crate::json::{self, Value};
 
 /// How far back a row's cost is still looked for: Prometheus's week and a day of slack.
@@ -131,7 +131,6 @@ pub fn run(argv: &[String]) -> i32 {
         true => "",
         false => &a.what,
     };
-    bound_queries();
     let (mut n, mut rc) = (0, 0);
     for f in registry::files(&root, project) {
         match fill(&f, since, looked_up) {

@@ -146,6 +146,10 @@ pub fn edit_ask(root: &Path, id: &str, text: &[String]) -> Said {
     let refuse = |status: &str| {
         format!("agent-ask: {id} is {status}; only a pending ask's question is edited")
     };
+    let ask = find(root, id).and_then(|f| Ask::read(&f));
+    if let Some(why) = ask.and_then(|a| super::consent::fixed(&a)) {
+        return Err((EX_BAD_CALL, format!("agent-ask edit: {why}")));
+    }
     rewrite_if(root, id, "pending", refuse, |f| {
         set::write(f, &[pair("question", &to)])
     })?;

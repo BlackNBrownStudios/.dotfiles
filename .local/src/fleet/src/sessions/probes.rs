@@ -10,6 +10,7 @@
 use super::facts::lines;
 use super::{git, tasks, waits};
 use crate::json::{self, Value};
+use crate::procs::ppid_of;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -81,16 +82,9 @@ fn take() -> (String, String) {
     (p, c)
 }
 
-/// The parent of live process `pid`: the field after the state in /proc/<pid>/stat, past the
-/// command name's parentheses (a name may hold either).
+/// The parent of live process `pid`.
 fn parent(pid: u64) -> Option<u64> {
-    let s = String::from_utf8_lossy(&fs::read(format!("/proc/{pid}/stat")).ok()?).into_owned();
-    s.rsplit_once(')')?
-        .1
-        .split_whitespace()
-        .nth(1)?
-        .parse()
-        .ok()
+    ppid_of(Path::new("/proc"), &pid.to_string())?.parse().ok()
 }
 
 /// This process and its live ancestors. The pass that reads a session's processes may run inside

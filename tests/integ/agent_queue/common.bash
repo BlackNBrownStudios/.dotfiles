@@ -7,6 +7,8 @@ setup() {
   load '../../helpers/sandbox'
   sandbox_init basic
   sandbox_worlds
+  # notes always has a board: an empty one until a test writes its own, so a row item's gates can be read (ar-11125).
+  echo '{"today": "", "rows": [], "done": []}' > "$NOTES_FIXTURE/board.json"
   AQ="$REPO_ROOT/.local/bin/agent-queue"
   export AGENT_QUEUE_DIR="$HOME/.agent/queue"
   export AGENT_QUEUE_PROJECT_MAP="$SANDBOX/map.json"
@@ -149,6 +151,8 @@ case " $* " in
 *' run '*) [ ! -e "$NOTES_FIXTURE/run.rc" ] || { echo "no open task matches" >&2; exit 1; } ;;
 *' list '*) [ ! -e "$NOTES_FIXTURE/list.rc" ] || exit 1; cat "$NOTES_FIXTURE/list.out" 2>/dev/null ;;
 *' epics '*) cat "$NOTES_FIXTURE/epics.out" 2>/dev/null; exit 0 ;;
+# A row in Waiting is under `waiting`, and under `rows` when it is asked for by id, as notes answers.
+*' board '*' --id '*) jq -c '.rows += (.waiting // [])' "$NOTES_FIXTURE/board.json" 2>/dev/null || cat "$NOTES_FIXTURE/board.json" 2>/dev/null; exit 0 ;;
 *' board '*) cat "$NOTES_FIXTURE/board.json" 2>/dev/null; exit 0 ;;
 ' log --trace '*) [ ! -e "$NOTES_FIXTURE/trace.fail" ] || { echo "notes: index locked" >&2; exit 2; }; [ ! -s "$NOTES_FIXTURE/trace" ] || cat "$NOTES_FIXTURE/trace"; exit 0 ;;
 esac

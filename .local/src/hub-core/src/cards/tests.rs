@@ -196,7 +196,7 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
     assert_eq!((at("done").tab, at("done").big.full()), ("done", "0"));
     assert_eq!(at("done").level, Level::Warn);
     assert_eq!(
-        at("done").parts.last().map(|p| p.value.full()),
+        at("done").parts.first().map(|p| p.value.full()),
         Some(crate::reading::NOT_READ)
     );
     assert_eq!((g[0].big.full(), g[0].unit.as_str()), ("-", "reading"));
@@ -516,6 +516,22 @@ fn health_that_did_not_answer_is_no_data_with_why() {
     );
 }
 
+/// A paused fleet is said on the card and leaves its level alone: a pause is no fault.
+#[test]
+fn health_says_the_fleet_is_paused_and_keeps_its_level() {
+    let hold = |r: &str| crate::holds::Hold::parse(r, "kind: resource\nby: human\n");
+    let f = crate::fleet_switch::FleetSwitch::of(Ok(vec![hold("dispatch"), hold("runners")]), 0);
+    let i = crate::infra::Infra {
+        ok: true,
+        ..Default::default()
+    };
+    let plain = health(&i);
+    let c = super::health::with_fleet(health(&i), Some(&f));
+    let part = c.parts.iter().find(|p| p.label == "Fleet").unwrap();
+    assert_eq!((part.value.full(), part.level), ("PAUSED", Level::Nodata));
+    assert_eq!(c.level, plain.level);
+}
+
 /// The fleet chip's hover reads the Health card's "N of M machines up" as two figures, since the
 /// big itself is no figure: they are the same N and M the card shows.
 #[test]
@@ -778,7 +794,7 @@ fn projects_list_who_has_work_in_flight_and_count_nobody_waiting_or_hot() {
     });
     let growing = read.parts.iter().find(|p| p.label == "Growing").unwrap();
     assert_eq!((growing.value.full(), growing.level), ("2", Level::Warn));
-    // Nothing grew: the part reads 0 and is green (Home's grid then leaves it out).
+    // Nothing grew: the part reads 0 and is green (`Card::drawn` then leaves it out).
     let calm = projects(&crate::projects::Projects {
         cards: vec![grew(-5), grew(0)],
         ..Default::default()
@@ -1185,13 +1201,17 @@ fn the_done_card_is_the_items_shipped_with_prs_and_deploys_as_detail() {
         .collect();
     assert_eq!(
         parts,
-        [
-            ("Shipped", "0"),
-            ("Checks", "0"),
-            ("PRs merged", "9"),
-            ("Deploys", "3")
-        ]
+        [("PRs merged", "9"), ("Checks", "0"), ("Deploys", "3")]
     );
+    // A 4x4 widget has room for one pill: it is the PRs merged, never the headline again (ar-11128).
+    let doc = crate::widget_doc::document(std::slice::from_ref(&c), &[], 0, None);
+    let first = doc.sections[0].items.iter().find_map(|i| match i {
+        crate::widget_doc::Item::Pill { label, value, .. } => {
+            Some((label.as_str(), value.as_str()))
+        }
+        _ => None,
+    });
+    assert_eq!(first, Some(("PRs merged", "9")));
     let rows: Vec<_> = c.lists[1]
         .rows
         .iter()
@@ -1287,7 +1307,7 @@ fn an_overview_card_opens_a_tab_on_its_own_site() {
 }
 
 #[test]
-fn home_draws_only_its_own_sites_cards() {
+fn a_section_holds_only_its_own_sites_cards() {
     let mut all = vec![
         Card::new("needs", "Needs you", ""),
         Card::new("red", "Main red", ""),
@@ -1299,11 +1319,9 @@ fn home_draws_only_its_own_sites_cards() {
         ["needs", "board", "projects"],
         "work's cards, in ORDER"
     );
-    let want: Vec<_> = in_section("work").collect();
-    assert_eq!(ids, want, "Home's cards are the Overview's Work section");
 }
 
-// The Board card's Requested and Late rank the rows `totals.open` counts: a parked agent row that
+// The Tasks card's Requested and Late rank the rows `totals.open` counts: a parked agent row that
 // was asked for, or an epic past its due day, is in neither part (ar-7922).
 #[test]
 fn the_board_card_ranks_only_the_rows_open_counts() {

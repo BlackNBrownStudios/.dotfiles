@@ -21,6 +21,7 @@
 #   tmux.session                name returned for `#{session_name}`
 #   tmux.sessions.<server>      sessions on `-L <server>`, for has-session and list-sessions
 #   tmux.panes.<server>         lines for `-L <server> list-panes -a -F ...`
+#   tmux.session_panes.<sess>   lines for `list-panes -s -t =<sess>: -F ...`
 #   tmux.fleet_windows.<srv>    `session:index` windows that carry @fleet_stage (fleet-sessions)
 #   tmux.agent_glyphs           `session:index<TAB>glyph` per window, for claude-status.sh
 #   tmux.script                 present => a test's own behaviour, written by `tmux_script` (sandbox.bash):
@@ -85,7 +86,10 @@ case "$verb" in
   list-panes)
     # Per-server fixture first: worktree.sh asks every live server, and a test pinning a
     # pane on another server must be able to put it on only that one.
-    if [ -n "$server" ] && [ -f "$FIX/tmux.panes.$server" ]; then
+    # `=<sess>:` only: a target with no colon matches a window of that name first.
+    if [[ "$target" == =*: ]] && s="${target#=}" && [ -f "$FIX/tmux.session_panes.${s%:}" ]; then
+      cat "$FIX/tmux.session_panes.${s%:}"
+    elif [ -n "$server" ] && [ -f "$FIX/tmux.panes.$server" ]; then
       cat "$FIX/tmux.panes.$server"
     elif [ -f "$FIX/tmux.panes" ]; then
       cat "$FIX/tmux.panes"

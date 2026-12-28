@@ -5,7 +5,7 @@
 load 'fleet_dispatch_run_harness'
 
 
-# 2026-12-09 to 12-11: host_agent's route read the trainee lane in a subshell per item, so each pick, room_fits and
+# 2026-12-09 to 12-11: host_agent's route read the trainee lane in a subshell per item, so each pick and
 # unplaced ran `model-lane trainee` (2 s) once an item, and passes on cachyos-x8664-main hit the 30m RuntimeMaxSec (ar-8959).
 @test "a pass with a fleet worker reads the trainee lane once, however many queued items its picks walk" {
   route_ready
@@ -19,32 +19,32 @@ load 'fleet_dispatch_run_harness'
 }
 
 
-# 2026-12-02 to 12-05: razer-laptop held the lease, and agy items had no run, since agy's login is on the workstation alone (ar-7623).
-@test "a harness whose login is on another host (claude-acct source-host) never starts here: it waits for a worker that runs it" {
+# 2026-12-02 to 12-05: razer-laptop held the lease, and agy items had no run, since agy's login is on the workstation alone
+# (ar-7623). The holder's row has the harness column every row has: its own kit and harness-ready (ar-11072).
+@test "a holder without a harness's login never starts it: it waits for a machine that runs it" {
   route_ready
   acct main:ok
   srcs codex:ok:5
   agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
-  mv "$SANDBOX/bin/claude-acct" "$SANDBOX/bin/claude-acct-room"
-  stub claude-acct '[ "$1 ${2:-}" != "source-host codex" ] || { cat "$NOTES_FIXTURE/codex.home" 2>/dev/null; exit 0; }; exec claude-acct-room "$@"'
-  echo razer-laptop > "$NOTES_FIXTURE/codex.home"
   worker '2.0 16 1 50' true '[]' '[]'
+  both_listed '[codex]' '[]' 'codex: not logged in here'
   agent-queue add --project game --slug cx-away --agent codex --priority urgent "Fix the map" >/dev/null
   agent-queue set cx-away model=sol >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'started queue item cx-away'
-  assert_output --partial 'codex spends codex, whose login is on razer-laptop (host= in the claude-acct sources file), and no fleet worker that runs it takes it now'
+  assert_output --partial 'this machine does not run codex (its kit and fleet_harnesses, fleet-dispatch hosts), and no fleet worker that runs it takes it now'
   [ -n "$(qitem queued cx-away)" ] || fail "the item left the queue with no host that has its login: $output"
   # The worker runs codex: the pass places it there.
   worker '2.0 16 1 50' true '[]' '[codex]'
   printf 'harnesses\ncodex\n' >> "$NOTES_FIXTURE/ssh.probe"
+  both_listed '[codex]' '[codex]' 'codex: not logged in here'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started queue item cx-away on razer-laptop'
-  # Negative control: a source this machine reads (source-host says nothing) starts here with no worker that runs it.
+  # Negative control: the holder's probe reads codex ready and no worker runs it, so it starts here.
   agent-queue move cx-away done --status ok >/dev/null
-  rm "$NOTES_FIXTURE/codex.home"
-  worker '2.0 16 1 50' false '[]' '[]'
+  worker '2.0 16 1 50' true '[]' '[]'
+  both_listed '[codex]' '[]' 'codex'
   agent-queue add --project game --slug cx-here --agent codex --priority urgent "Fix the menu" >/dev/null
   agent-queue set cx-here model=sol >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -97,4 +97,26 @@ case "$url" in */repos/o/game/collaborators/fleet-worker/permission) cat "$NOTES
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item unread-al on razer-laptop'
   [ "$(grep -c /permission "$NOTES_FIXTURE/fj.urls")" = 1 ] || fail "grant reads: $(cat "$NOTES_FIXTURE/fj.urls")"
+}
+
+@test "a listed holder still starts a harness no worker can run: the launcher in its kit is enough, with no assignment" {
+  route_ready
+  acct "alt:pace:/home/u/.claude-personal:4 points over its weekly pace"
+  srcs reserve:ok:5
+  stub claude-lazer 'exit 0'
+  agent-queue move fix-menu done --status ok >/dev/null
+  worker '2.0 16 1 50' true '[]' '[]'
+  both_listed '[]' '[]' 'codex'
+  # kit lists claude-lazer only with its key; both_listed's stub stands for this machine's answer after that.
+  CLAUDE_LAZER_KEY="$SANDBOX/reserve.key" run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  assert_output --partial claude-lazer
+  CLAUDE_LAZER_KEY="$SANDBOX/no.key" run "$REPO_ROOT/.local/bin/fleet-dispatch" kit
+  refute_output --partial claude-lazer
+  stub fleet-dispatch "case \$1 in kit) echo claude codex srt claude-lazer ;; harness-ready) echo codex ;; *) exec '$REPO_ROOT/.local/bin/fleet-dispatch' \"\$@\" ;; esac"
+  agent-queue add --project game --slug lz-here --agent lazer-reserve --priority urgent "Review the menu" >/dev/null
+  agent-queue set lz-here model=sonnet >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started queue item lz-here'
+  refute_output --partial 'started queue item lz-here on razer-laptop'
 }

@@ -1,12 +1,12 @@
 //! `fleet-dispatch suggest` (P242 of the port plan): every open agent row, and each human row a
 //! worker takes, in rank order with its verdict and what blocks it. It never judges: its walk
 //! (candidates.rs) holds no row on a verdict, and each row takes the one in force from the cache.
-//! The row tests and the rank are ROW_JQ's and RANK_JQ's, which the bash picks still read.
+//! picks.rs reads the same row tests and rank.
 //!
 //! Its `fleet-dispatch store` op (candidates.rs OPS):
 //! suggest [-- --json | -- --write F]   stdin `gates GS GS idle`; a line a row, JSON lines under --json, or those lines written whole to F (the candidates snapshot)
 
-use super::{board, candidates, rowfacts, sys, verbs};
+use super::{board, candidates, picks, rowfacts, sys, verbs};
 use crate::board_keys::{BOARD_KEY_ERE, BOARD_TAGS_ERE, WATCH_KEY_ERE};
 use crate::call::{emit, say, Call};
 use crate::ere::{has_word, Ere};
@@ -77,15 +77,15 @@ fn json_lines(rows: &[Value]) -> String {
 
 /// The listing's exit (not 0 for a walk or a read that could not list) and its rows, ranked.
 fn listing(c: &Call) -> Result<(i32, Vec<Value>), String> {
-    let (rc, rows) = candidates::listing(c)?;
+    let (rc, rows) = candidates::listing(&c.stdin_text()?)?;
     if rc != 0 || rows.is_empty() {
         return Ok((rc, rows));
     }
-    let (facts, verdicts) = match Facts::load(&rows) {
+    let (facts, verdicts) = match Facts::load(rows.iter()) {
         Ok(read) => read,
         Err(rc) => return Ok((rc, Vec::new())),
     };
-    let by: HashMap<[String; 3], &Value> = verdicts.iter().map(|v| (row_id(v), v)).collect();
+    let by = by_row(&verdicts);
     let judged = rows.into_iter().map(|r| {
         let d = by.get(&row_id(&r)).copied();
         facts.judged(r, d)
@@ -93,24 +93,34 @@ fn listing(c: &Call) -> Result<(i32, Vec<Value>), String> {
     Ok((0, rank(judged.collect())))
 }
 
-fn row_id(v: &Value) -> [String; 3] {
+/// ROW_JQ's holds: verdict `d` still covers row `c`'s text and, when it recorded them, its details.
+fn covers(d: &Value, c: &Value) -> bool {
+    d.at("line") == c.at("line") && (d.at("dsig") == &Value::Null || d.at("dsig") == c.at("dsig"))
+}
+
+/// Each verdict by its row.
+pub(super) fn by_row(verdicts: &[Value]) -> HashMap<[String; 3], &Value> {
+    verdicts.iter().map(|v| (row_id(v), v)).collect()
+}
+
+pub(super) fn row_id(v: &Value) -> [String; 3] {
     ["project", "owner", "key"].map(|f| v.at(f).to_json())
 }
 
 /// A field's text, empty for a null, a false or a missing one (jq's `// ""`).
-fn word<'a>(v: &'a Value, key: &str) -> &'a str {
+pub(super) fn word<'a>(v: &'a Value, key: &str) -> &'a str {
     v.at(key).as_str().unwrap_or("")
 }
 
 /// The row-key regexes of lib/board-keys.sh.
-struct Keys {
+pub(super) struct Keys {
     key: Ere,
     tags: Ere,
     watch: Ere,
 }
 
 impl Keys {
-    fn new() -> Keys {
+    pub(super) fn new() -> Keys {
         Keys {
             key: Ere::new(BOARD_KEY_ERE),
             tags: Ere::new(BOARD_TAGS_ERE),
@@ -125,6 +135,11 @@ impl Keys {
         tags.and_then(|(_, end)| text.get(end..)).unwrap_or(text)
     }
 
+    /// ROW_JQ's bench_keyed: a row fleet-triage triage filed by key.
+    pub(super) fn keyed(&self, text: &str) -> bool {
+        self.key.is_match(self.title(text))
+    }
+
     /// ROW_JQ's triage_red: a keyed row of a watch or an alert.
     fn red(&self, title: &str) -> bool {
         self.key.is_match(title)
@@ -132,8 +147,8 @@ impl Keys {
     }
 }
 
-/// What the listing reads once to judge its rows.
-struct Facts {
+/// What a listing or a pick reads once to judge its rows.
+pub(super) struct Facts {
     keys: Keys,
     sig: String,
     rules: Vec<String>,
@@ -147,15 +162,31 @@ struct Facts {
 }
 
 impl Facts {
+    /// The facts of a policy with these rules, triage filing on `board`, with no game or route.
+    #[cfg(test)]
+    pub(super) fn of(rules: &[&str], board: &str) -> Facts {
+        Facts {
+            keys: Keys::new(),
+            sig: String::new(),
+            rules: rules.iter().map(|r| r.to_string()).collect(),
+            games: Value::Null,
+            board: board.to_string(),
+            routed: HashSet::new(),
+            spent: String::new(),
+        }
+    }
+
     /// The facts and the verdicts in force; Err is the exit of a read that failed, said there.
-    fn load(rows: &[Value]) -> Result<(Facts, Vec<Value>), i32> {
+    pub(super) fn load<'a>(
+        rows: impl Iterator<Item = &'a Value> + Clone,
+    ) -> Result<(Facts, Vec<Value>), i32> {
         let verdicts = candidates::latest()?;
         let keys = Keys::new();
         let board = var("KPI_BOARD");
         // None of these is a watch red, so of triage_queues (lib/triage-routes.sh) only its agent
         // route can hold. An unreadable table routes none.
         let titles = rows
-            .iter()
+            .clone()
             .filter(|r| word(r, "project") == board)
             .map(|r| keys.title(word(r, "text")))
             .filter(|t| keys.key.is_match(t) && !keys.red(t));
@@ -174,7 +205,7 @@ impl Facts {
         let facts = Facts {
             sig: verbs::sig()?,
             rules: crate::judge::rules(Path::new(&var("DISPATCH_POLICY"))),
-            games: rowfacts::game_areas(rows),
+            games: rowfacts::game_areas(rows.clone()),
             board,
             routed,
             spent: String::from_utf8_lossy(&spent).into_owned(),
@@ -184,7 +215,7 @@ impl Facts {
     }
 
     /// The verdict `d` as it stands for row `c`: unjudged when its rule or the row's text moved on.
-    fn verdict<'a>(&self, c: &Value, d: Option<&'a Value>) -> &'a str {
+    pub(super) fn verdict<'a>(&self, c: &Value, d: Option<&'a Value>) -> &'a str {
         let Some(d) = d else { return "unjudged" };
         let said = word(d, "verdict");
         if said == "failed" {
@@ -192,16 +223,14 @@ impl Facts {
         }
         let rule = word(d, "rule");
         let usable = candidates::usable(said, rule, &self.rules);
-        let holds = d.at("line") == c.at("line")
-            && (d.at("dsig") == &Value::Null || d.at("dsig") == c.at("dsig"));
-        if !usable || !holds {
+        if !usable || !covers(d, c) {
             return "unjudged";
         }
-        // ROW_JQ's red_unclear: an unclear agent-only skip of a triage red at no higher tier
+        // red_unclear: an unclear agent-only skip of a triage red at no higher tier
         let unclear = said == "skip"
             && rule == "unclear"
             && d.at("agent_only") == &Value::Bool(true)
-            && self.keys.red(self.keys.title(word(c, "text")))
+            && self.is_red(c)
             && matches!((d.at("tier").as_f64(), c.at("tier").as_f64()), (Some(d), Some(c)) if d <= c);
         if unclear {
             "dispatch"
@@ -210,9 +239,40 @@ impl Facts {
         }
     }
 
+    /// A watch or alert row triage keyed.
+    pub(super) fn is_red(&self, c: &Value) -> bool {
+        self.keys.red(self.keys.title(word(c, "text")))
+    }
+
+    /// The title of a row of KPI_BOARD that triage_promote alone queues: a red, or a keyed row its
+    /// route queues. A fill that took one queued it with no cause tag, so triage could not count
+    /// its tries and the row came back at every close (ar-6096, ar-7445).
+    fn triage_title<'a>(&self, row: &'a Value) -> Option<&'a str> {
+        let title =
+            (word(row, "project") == self.board).then(|| self.keys.title(word(row, "text")));
+        title.filter(|t| self.keys.red(t) || self.routed.contains(*t))
+    }
+
+    pub(super) fn triage_queued(&self, row: &Value) -> bool {
+        self.triage_title(row).is_some()
+    }
+
+    /// Whether the verdict `d` in force keeps row `c` from the trainee floor: a failure, a gated
+    /// row's compliance skip no sign-off lifts, or another row's skip that still covers its text.
+    pub(super) fn holds_back(&self, c: &Value, d: &Value) -> bool {
+        let said = word(d, "verdict");
+        if said == "failed" {
+            return true;
+        }
+        if c.at("gated") == &Value::Bool(true) {
+            return picks::unsigned(c, d);
+        }
+        said == "skip" && candidates::usable(said, word(d, "rule"), &self.rules) && covers(d, c)
+    }
+
     /// ROW_JQ's row_area: the first game of its project the row's text names before the trailing
     /// comment, else the area the verdict named, lowercased.
-    fn area(&self, c: &Value, d: &Value) -> String {
+    pub(super) fn area(&self, c: &Value, d: &Value) -> String {
         let text = word(c, "text").split("<!--").next().unwrap_or("");
         let text = text.to_ascii_lowercase();
         let games = self.games.at(word(c, "project")).items();
@@ -261,9 +321,7 @@ impl Facts {
             add("waits on a plan");
         }
         add(word(row, "gate_wait"));
-        let title =
-            (word(row, "project") == self.board).then(|| self.keys.title(word(row, "text")));
-        if let Some(title) = title.filter(|t| self.keys.red(t) || self.routed.contains(*t)) {
+        if let Some(title) = self.triage_title(row) {
             add(&match spent_on(&self.spent, title) {
                 None => "fleet-bench triage queues it".to_string(),
                 Some("") => "fleet-bench triage spent its cause: no ask holds it yet".to_string(),
@@ -297,8 +355,8 @@ fn spent_on<'a>(spent: &'a str, title: &str) -> Option<&'a str> {
 }
 
 /// RANK_JQ's `rank`: what the human asked for, sprint, cleanup, then an idle pool within a million
-/// of the feed's rank, the feed's rank, worker, kind and stage.
-fn rank(rows: Vec<Value>) -> Vec<Value> {
+/// of the feed's rank, the feed's rank, worker, kind and stage, then a tier-3 row's own order.
+pub(super) fn rank(rows: Vec<Value>) -> Vec<Value> {
     let pools = rows.iter().any(|r| !word(r, "pool_idle").is_empty());
     json::sort_by(rows, |r| {
         let or = |key: &str, unset: f64| match r.at(key) {
@@ -324,6 +382,10 @@ fn rank(rows: Vec<Value>) -> Vec<Value> {
         };
         by.extend([or("frank", 1e15), or("wrank", 0.0), or("krank", 1.0)]);
         by.push(Value::Num(stage));
+        by.push(match r.at("t3rank") {
+            Value::Null => Value::Arr(Vec::new()),
+            order => order.clone(),
+        });
         Value::Arr(by)
     })
 }

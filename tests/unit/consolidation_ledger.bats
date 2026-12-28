@@ -32,9 +32,9 @@ setup() {
   cat > "$SANDBOX/bin/needs-stub" <<'NS'
 #!/usr/bin/env bash
 echo '{"errors": [], "needs": [
-  {"kind": "ask", "id": "old", "project": "p", "text": "q", "score": {"session": false, "phases": 0, "holds": "", "age_min": 28800}},
-  {"kind": "session", "id": "lab/p:1", "project": "p", "text": "s", "score": {"session": true, "phases": 0, "holds": "session", "age_min": 60}},
-  {"kind": "ask", "id": "new", "project": "p", "text": "q", "score": {"session": false, "phases": 0, "holds": "", "age_min": 1440}}]}'
+  {"kind": "ask", "id": "old", "project": "p", "text": {"role": "note", "text": "q"}, "score": {"session": false, "phases": 0, "holds": {"role": "note", "text": ""}, "age_min": 28800}},
+  {"kind": "session", "id": "lab/p:1", "project": "p", "text": {"role": "note", "text": "s"}, "score": {"session": true, "phases": 0, "holds": {"role": "note", "text": "session"}, "age_min": 60}},
+  {"kind": "ask", "id": "new", "project": "p", "text": {"role": "note", "text": "q"}, "score": {"session": false, "phases": 0, "holds": {"role": "note", "text": ""}, "age_min": 1440}}]}'
 NS
   chmod +x "$SANDBOX/bin/needs-stub"
   # the board feed (notes board --json): an open and a started agent row count; a human-lane row,

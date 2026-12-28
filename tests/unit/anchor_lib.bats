@@ -83,11 +83,12 @@ seed_anchor() {
 
 @test "anchor_inject: a log that runs to end-of-file still gets its pointer" {
   # No trailing section to trigger the section-close path -- the END rule must.
-  printf '# proj\n## Decisions log\n- **2026-08-02:** two\n  more\n- **2026-08-01:** one\n' > "$ANCHOR"
+  printf '# proj\n## Decisions log\n- **2026-08-02:** the newer entry\n  more\n- **2026-08-01:** the older entry\n' > "$ANCHOR"
   run anchor_inject "$ANCHOR"
   assert_success
   assert_output --partial '## Decisions log: 2 entries'
-  refute_output --partial 'two'
+  # Words with a space: the pointer line names a random mktemp path, which once held `two`.
+  refute_output --partial 'newer entry'
 }
 
 @test "anchor_inject: the drop pattern removes only the matching sections" {

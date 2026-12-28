@@ -34,9 +34,10 @@ run_one() { # <worktree> <sha> <picker rev> <outdir> <agent-core>
   local wt=$1 sha=$2 rev=$3 out=$4 core=$5 f made=
   git -C "$wt" checkout -q --detach "$sha"
   # The build the commit's .local/bin/agent-core link names, git-ignored, so the checkouts keep it.
-  mkdir -p "$wt/.local/src/fleet/target/release" && ln -sfn "$core" "$wt/.local/src/fleet/target/release/agent-core"
+  # Both layouts: a commit before the one workspace (ar-10965) links into the fleet crate's own target.
+  for d in fleet/target target; do mkdir -p "$wt/.local/src/$d/release" && ln -sfn "$core" "$wt/.local/src/$d/release/agent-core"; done
   # A commit before the tracked link (a2f5344d23) gets one for this run, gone before the next checkout.
-  [ -L "$wt/.local/bin/agent-core" ] || { ln -s ../src/fleet/target/release/agent-core "$wt/.local/bin/agent-core" && made=1; }
+  [ -L "$wt/.local/bin/agent-core" ] || { ln -s ../src/target/release/agent-core "$wt/.local/bin/agent-core" && made=1; }
   for f in $PICKER_FILES; do
     # Only pick-trace.sh may be missing at the rev; a failed read of any other picker file is a broken replay.
     if [ "$f" = tests/pick-trace.sh ] && ! git -C "$REPO" cat-file -e "$rev:$f" 2>/dev/null; then rm -f "$wt/$f"; continue; fi

@@ -242,7 +242,7 @@ fn a_pool_with_no_pod_holds_its_labels_for_its_forge_and_scope() {
         "light/arc-repo-dotfiles,self-hosted | docker | heavy"
     );
     // ar-6935: a pool is no machine, so a job only a pool fits is no machine's next and makes no
-    // machine row (one with no reading read `no data` on Home's Health card).
+    // machine row (one with no reading read `no data` on the Health card).
     i.ci = ci;
     let next = next_by_host(&i);
     let (machines, _) = crate::machines::build(&i);
@@ -685,4 +685,12 @@ fn the_glance_serves_its_head_and_waiting_lines_as_strings() {
     );
     let json = serde_json::to_value(g).unwrap();
     assert_eq!(json["head"]["text"], g.head.text());
+    // agent-web's one row: the jobs and the runners, nothing the page's tables repeat (ar-11133).
+    assert_eq!(
+        json["line"]["text"],
+        format!(
+            "1 running, 2 waiting (oldest 15m), {} runners up",
+            g.up_line()
+        )
+    );
 }
