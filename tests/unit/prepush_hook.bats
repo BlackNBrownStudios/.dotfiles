@@ -18,6 +18,7 @@ setup() {
   unset PREPUSH_CHANGED GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR
   # The hook builds in each crate's own target/, as a push does; an inherited target dir would be shared by the fixture worktrees.
   unset CARGO_TARGET_DIR
+  export AGENT_HOLD_DIR="$BATS_TEST_TMPDIR/holds" # no hold in force unless a test stubs one
   # The suite HOME is a throwaway one: the toolchains are the account's (RUSTUP_HOME, CARGO_HOME; rustup proxies need both).
   export RUSTUP_HOME="${RUSTUP_HOME:-${ACCOUNT_HOME:-$HOME}/.rustup}" CARGO_HOME="${CARGO_HOME:-${ACCOUNT_HOME:-$HOME}/.cargo}"
 }
@@ -92,6 +93,30 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   mkrepo; stubs
   export STUB_CRATES=.local/src/c1
   PREPUSH_CHANGED=.local/src/c1/main.rs run hook
+  assert_success
+  run cat "$CALLS"
+  assert_line "rust CLIPPY=1 RUST_TESTS=0 .local/src/c1"
+}
+
+@test "a load hold leaves clippy to CI while fmt and lint still run, and with none clippy runs (ar-11753)" {
+  mkrepo; stubs
+  export STUB_CRATES=.local/src/c1
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  cat >"$BATS_TEST_TMPDIR/bin/agent-hold" <<'EOS'
+#!/usr/bin/env bash
+if [ "$*" = "list --kind load" ] && [ -n "$STUB_LOAD" ]; then printf '%s\tsince\tby\twhy\n' "$STUB_LOAD"; fi
+EOS
+  chmod +x "$BATS_TEST_TMPDIR/bin/agent-hold"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  STUB_LOAD=cpu PREPUSH_CHANGED=$'.local/src/c1/main.rs\na.sh' run --separate-stderr hook
+  assert_success
+  [[ "$stderr" == *"rust clippy left to CI: load hold in force (cpu)"* ]]
+  run cat "$CALLS"
+  assert_line "lint --only a.sh"
+  assert_line "rust CLIPPY=0 RUST_TESTS=0 .local/src/c1"
+  refute_line --partial "CLIPPY=1"
+  : >"$CALLS"
+  STUB_LOAD= PREPUSH_CHANGED=.local/src/c1/main.rs run hook
   assert_success
   run cat "$CALLS"
   assert_line "rust CLIPPY=1 RUST_TESTS=0 .local/src/c1"
