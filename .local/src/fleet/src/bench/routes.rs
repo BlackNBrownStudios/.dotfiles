@@ -1326,6 +1326,7 @@ mod tests {
             &[
                 "^check.watch.: (due|hot) tripped\tagent\tboard-cleanup\trun a pass\t#size/m pass",
                 "^check.watch.: plain tripped\tagent\t-\tfix it\t-",
+                "^fix.hold.: ([a-z0-9-]+) went red\tagent\t-\tfix it\t-",
             ],
         );
         assert_eq!(
