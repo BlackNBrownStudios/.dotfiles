@@ -96,7 +96,7 @@ vague_setup() {
   run inbox
   assert_output --partial '- the menu flickers'
   [ -z "$(record refused)" ] || fail "$(record refused)"
-  record left | grep -q "ask $id's answer repeats the line | fix it" || fail "$(record left)"
+  grep -q "ask $id's answer repeats the line | fix it" <<<"$(record left)" || fail "$(record left)"
 }
 
 @test "vague: the reply option picked with no words keeps a one-line ask's line" {
@@ -111,7 +111,7 @@ vague_setup() {
   assert_success
   run inbox
   assert_output --partial 'the thing with the other thing'
-  record left | grep -q "ask $id named no entry 1" || fail "$(record left)"
+  grep -q "ask $id named no entry 1" <<<"$(record left)" || fail "$(record left)"
 }
 
 @test "vague: an answer of drop alone drops every line of the ask" {
@@ -163,7 +163,7 @@ vague_setup() {
   INBOX_NOW=$later run "$TRIAGE"
   assert_failure
   assert_output --partial 'not closed: agent-ask: the store refused'
-  notes outbox list | grep -q 'do the stuff' || fail "a line left while its ask stayed open"
+  grep -q 'do the stuff' <<<"$(notes outbox list)" || fail "a line left while its ask stayed open"
   [ -z "$(record dropped)" ] || fail "$(record dropped)"
   grep -q '^status: pending' "$(the_ask)" || fail "$(cat "$(the_ask)")"
   ln -sf "$AGENT_ASK" "$SANDBOX/bin/agent-ask"
@@ -187,7 +187,7 @@ vague_setup() {
   INBOX_NOW=$later run "$TRIAGE"
   assert_failure
   grep -q '^status: cancelled' "$(the_ask)" || fail "the ask stayed open: $(cat "$(the_ask)")"
-  notes outbox list | grep -q 'do the stuff' || fail "the stub did not hold the line: $output"
+  grep -q 'do the stuff' <<<"$(notes outbox list)" || fail "the stub did not hold the line: $output"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
   INBOX_NOW=$later run "$TRIAGE"
   assert_success
@@ -225,7 +225,7 @@ vague_setup() {
   # the lines are the new ask's: the expired one must not drop them
   run "$TRIAGE"
   assert_success
-  notes outbox list | grep -q 'do the stuff' || fail "the retyped line was dropped: $(record dropped)"
+  grep -q 'do the stuff' <<<"$(notes outbox list)" || fail "the retyped line was dropped: $(record dropped)"
   run inbox
   assert_output --partial 'the thing with the other thing'
 }
@@ -270,7 +270,7 @@ vague_setup() {
   agent-ask answer "$id" drop
   run "$TRIAGE" --answer "$id"
   assert_success
-  record dropped | grep -q "vague (ask $id): the line was already gone | do the stuff" || fail "$(record dropped)"
+  grep -q "vague (ask $id): the line was already gone | do the stuff" <<<"$(record dropped)" || fail "$(record dropped)"
   [ -z "$(record refused)" ] || fail "$(record refused)"
   run notes outbox list
   refute_output --partial 'fix it'
@@ -286,7 +286,7 @@ vague_setup() {
   INBOX_NOW=$later run "$TRIAGE"
   assert_success
   grep -q '^status: cancelled' "$(the_ask)" || fail "the ask stayed open: $(cat "$(the_ask)")"
-  record dropped | grep -q "vague (ask $id): the line was already gone | the thing with the other thing" || fail "$(record dropped)"
+  grep -q "vague (ask $id): the line was already gone | the thing with the other thing" <<<"$(record dropped)" || fail "$(record dropped)"
   records="$(record dropped)"
   INBOX_NOW=$later run "$TRIAGE"
   assert_success
@@ -302,7 +302,7 @@ vague_setup() {
   agent-ask answer "$id" "1: polish the menu"
   run "$TRIAGE" --answer "$id"
   assert_success
-  record dropped | grep -q "vague (ask $id): the line was already gone | polish the whatsit" || fail "$(record dropped)"
+  grep -q "vague (ask $id): the line was already gone | polish the whatsit" <<<"$(record dropped)" || fail "$(record dropped)"
 }
 
 @test "vague: an answer whose lines cannot be listed fails and records nothing, and a later run applies it" {
@@ -318,7 +318,7 @@ vague_setup() {
   run "$TRIAGE" --answer "$id"
   assert_failure
   assert_output --partial 'cannot read its lines'
-  if record dropped | grep -q 'the other thing'; then fail "recorded gone on a failed read: $(record dropped)"; fi
+  if grep -q 'the other thing' <<<"$(record dropped)"; then fail "recorded gone on a failed read: $(record dropped)"; fi
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
   run "$TRIAGE" --answer "$id"
   assert_success
@@ -334,9 +334,9 @@ vague_setup() {
   agent-ask drop "$id" "not needed"
   INBOX_NOW=$(($(date +%s) + 4 * 86400)) run "$TRIAGE"
   assert_success
-  notes outbox list | grep -q 'do the stuff' || fail "a line dropped: $(record dropped)"
+  grep -q 'do the stuff' <<<"$(notes outbox list)" || fail "a line dropped: $(record dropped)"
   [ -z "$(record dropped)" ] || fail "$(record dropped)"
-  record left | grep -q "its vague ask $id ended cancelled with no answer" || fail "$(record left)"
+  grep -q "its vague ask $id ended cancelled with no answer" <<<"$(record left)" || fail "$(record left)"
 }
 
 @test "vague: an expired ask the sweep cannot settle sets no wake, so the watcher does not rerun every second" {
