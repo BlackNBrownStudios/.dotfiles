@@ -1033,8 +1033,30 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   printf 'feedface\n' >"$NOTES_FIXTURE/merge.tree"
   run "$LAND" 42 --item crit
   assert_failure 5
-  assert_output --partial 'merged main with changes of its own, so a new validate item reviews it'
   assert_output --partial 'queued validate-crit-01234567'
+  assert_equal "$(merges)" 0
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
+}
+
+@test "validate: a pass on an older head does not carry across a merge of main the author resolved by hand (ar-11515)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
+  vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
+  review_json success 'validate-crit-aaaaaaaa: read the diff'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  # HEAD 01234567 is aaaaaaaa plus one merge of main whose tree is not git's own: the author resolved it by hand
+  printf 'm1 aaaaaaaa b1\n' >"$NOTES_FIXTURE/merges.parents"
+  printf 'feedface\n' >"$NOTES_FIXTURE/merge.tree"
+  # the reviewer's own --verdict on the old head is refused: HEAD is more than a merge of main into it
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-aaaaaaaa run "$LAND" 42 --item crit --verdict pass --note ok
+  assert_failure 2
+  assert_output --partial 'validate-crit-aaaaaaaa reviews aaaaaaaa, but HEAD is 01234567, which is more than a merge of main into it'
+  # and agent-land does not carry the posted pass to it: a new validate item reviews the resolution
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'queued validate-crit-01234567'
+  refute_output --partial 'validate: pass from validate-crit-aaaaaaaa'
   assert_equal "$(merges)" 0
   run agent-queue show crit --json
   assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567

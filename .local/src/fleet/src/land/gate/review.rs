@@ -179,8 +179,9 @@ fn filed_for(all: &[Value], prefix: &str, ours: &str) -> String {
         .map_or_else(String::new, |it| text(it, "slug"))
 }
 
-/// The head that would merge is SHA, or adds to it nothing but merges of the base (catch_up's clean merges), so a
-/// verdict on SHA still reads its diff.
+/// The head that would merge is SHA, or adds to it nothing but git's own merges of the base (catch_up's clean merges),
+/// so a verdict on SHA still reads its diff. A merge the author resolved by hand is not covered: a pass or a fail on
+/// SHA does not carry to it, and a new validate item reviews it (ar-11515).
 pub fn covers(c: &Ctx, head: &str, sha: &str) -> bool {
     !sha.is_empty() && (head.starts_with(sha) || adds_only_merges(".", "HEAD", sha, || c.onto()))
 }
