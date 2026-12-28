@@ -253,6 +253,16 @@ load 'common'
   assert_output 0
 }
 
+@test "a Forgejo red its own context's newer run replaces keeps waiting and lands on that run (ar-11494)" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  echo '[{"id":1,"status":"failure","context":"checks / test","target_url":"/o/r/actions/runs/1/jobs/0"},{"id":2,"status":"pending","context":"checks / test","target_url":"/o/r/actions/runs/2/jobs/0"}]' >"$NOTES_FIXTURE/fj.status.once"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'landed #42'
+  refute_output --partial 'checks failed'
+}
+
 @test "a Forgejo status read that loses its connection reads again and lands" {
   forgejo
   printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
