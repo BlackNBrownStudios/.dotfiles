@@ -50,12 +50,8 @@ fn systemctl(args: &[&str]) -> Command {
     c
 }
 
-/// Exit 1 on a claim in force the caller does not hold, unless --force. `quiet`: print nothing on
-/// stdout (a claim's takeover of a hold past its until).
-pub(super) fn release(ctx: &Ctx, args: &[String], quiet: bool) -> Run {
-    let resource = args.first().map_or("", String::as_str);
-    need_resource(resource)?;
-    let rest = args.get(1..).unwrap_or(&[]);
+/// release's flags: --by, --force and --quote.
+fn release_args(rest: &[String]) -> Result<(String, bool, Option<String>), i32> {
     let (mut by, mut force, mut quote) = (String::new(), false, None::<String>);
     let mut i = 0;
     while i < rest.len() {
@@ -86,44 +82,39 @@ pub(super) fn release(ctx: &Ctx, args: &[String], quiet: bool) -> Run {
             a => return Err(die(2, format!("agent-hold release: unknown argument {a}"))),
         }
     }
-    let say = |s: String| {
-        if !quiet {
-            println!("{s}");
-        }
+    Ok((by, force, quote))
+}
+
+/// The audit note a claim in force adds, or exit 1 when the caller does not hold it. A claim is one
+/// session's: another session's release would free a desktop still being driven (2026-11-06, a
+/// session released agent-42's mac-desktop claim, ar-751). A claim whose holder is gone is freed
+/// with --force by whoever finds it; the audit line names whose claim it freed. A claim past its
+/// until is over, as check reads it, so anyone releases it.
+fn claim_note(f: &Path, resource: &str, by: &str, force: bool) -> Result<String, i32> {
+    if field(f, "kind") != "claim" || expired(f) {
+        return Ok(String::new());
+    }
+    let holder = field(f, "by");
+    if force {
+        return Ok(format!(" (forced over {holder}'s claim)"));
+    }
+    let names = if by.is_empty() {
+        callers()
+    } else {
+        vec![by.to_string()]
     };
-    let f = ctx.file(resource);
-    if !f.is_file() {
-        // gate: none
-        return Err(die(1, format!("agent-hold: {resource} is not held")));
+    if !owns_claim(f, &names) {
+        return Err(die(1, format!("agent-hold release: {resource} is claimed by {holder} since {}: {}. Only its holder releases it, from its own session; --force (audited) only when that session is gone.", field(f, "since"), field(f, "reason"))));
     }
-    let (reason, roster) = (field(&f, "reason"), field(&f, "roster"));
-    // A claim is one session's: another session's release would free a desktop still being driven
-    // (2026-11-06, a session released agent-42's mac-desktop claim, ar-751). A claim whose holder is
-    // gone is freed with --force by whoever finds it; the audit line names whose claim it freed. A
-    // claim past its until is over, as check reads it, so anyone releases it.
-    let mut note = String::new();
-    if field(&f, "kind") == "claim" && !expired(&f) {
-        let holder = field(&f, "by");
-        if force {
-            note = format!(" (forced over {holder}'s claim)");
-        } else {
-            let names = if by.is_empty() {
-                callers()
-            } else {
-                vec![by.clone()]
-            };
-            if !owns_claim(&f, &names) {
-                return Err(die(1, format!("agent-hold release: {resource} is claimed by {holder} since {}: {reason}. Only its holder releases it, from its own session; --force (audited) only when that session is gone.", field(&f, "since"))));
-            }
-            if !by.is_empty() {
-                note = format!(" (released as {by})");
-            }
-        }
-    }
-    if let Some(n) = human_release(ctx, &f, resource, &by, quote.as_deref())? {
-        note = n;
-    }
-    let lowered = field(&f, "lowered");
+    Ok(if by.is_empty() {
+        String::new()
+    } else {
+        format!(" (released as {by})")
+    })
+}
+
+/// Restore each unit `lower` slowed; the live ones that could not be, joined by commas.
+fn restore_units(lowered: &str, say: &dyn Fn(String)) -> String {
     let mut failed: Vec<&str> = Vec::new();
     for unit in lowered.split([',', ' ', '\t']).filter(|u| !u.is_empty()) {
         // An empty CPUWeight= drops the runtime setting. A pane closed since has no scope left.
@@ -154,18 +145,11 @@ pub(super) fn release(ctx: &Ctx, args: &[String], quiet: bool) -> Run {
             failed.push(unit);
         }
     }
-    // The hold file is the only record of what is still lowered, so it stays until each live
-    // unit is restored.
-    if !failed.is_empty() {
-        let failed = failed.join(",");
-        let _ = super::fm_set(&f, &[("lowered", &failed)]);
-        eprintln!("agent-hold release: could not restore {failed}; {resource} stays held, release it again");
-        return Ok(1);
-    }
-    let _ = crate::store::set::locked(&f, false, || match std::fs::remove_file(&f) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
-    });
+    failed.join(",")
+}
+
+/// The hold is gone: wake dispatch, clear its page, post GO and audit it.
+fn released(resource: &str, reason: &str, note: &str) {
     // A lifted hold is what held starts back: wake a kick rather than wait for the timer.
     crate::ask::sys::dispatch_wake(&format!("agent-hold release {resource}"));
     notify(&["clear", "-i", &format!("hold:{resource}")]);
@@ -176,11 +160,47 @@ pub(super) fn release(ctx: &Ctx, args: &[String], quiet: bool) -> Run {
         &format!("go: {resource}"),
         &format!("released (was: {reason})"),
     ]);
-    let to = match note.strip_prefix(' ').unwrap_or(&note) {
+    let to = match note.strip_prefix(' ').unwrap_or(note) {
         "" => format!("was: {reason}"),
         n => format!("{n}; was: {reason}"),
     };
     audit(&default_by(), "hold.released", resource, &to);
+}
+
+/// Exit 1 on a claim in force the caller does not hold, unless --force. `quiet`: print nothing on
+/// stdout (a claim's takeover of a hold past its until).
+pub(super) fn release(ctx: &Ctx, args: &[String], quiet: bool) -> Run {
+    let resource = args.first().map_or("", String::as_str);
+    need_resource(resource)?;
+    let (by, force, quote) = release_args(args.get(1..).unwrap_or(&[]))?;
+    let say = |s: String| {
+        if !quiet {
+            println!("{s}");
+        }
+    };
+    let f = ctx.file(resource);
+    if !f.is_file() {
+        // gate: none
+        return Err(die(1, format!("agent-hold: {resource} is not held")));
+    }
+    let (reason, roster) = (field(&f, "reason"), field(&f, "roster"));
+    let mut note = claim_note(&f, resource, &by, force)?;
+    if let Some(n) = human_release(ctx, &f, resource, &by, quote.as_deref())? {
+        note = n;
+    }
+    // The hold file is the only record of what is still lowered, so it stays until each live
+    // unit is restored.
+    let failed = restore_units(&field(&f, "lowered"), &say);
+    if !failed.is_empty() {
+        let _ = super::fm_set(&f, &[("lowered", &failed)]);
+        eprintln!("agent-hold release: could not restore {failed}; {resource} stays held, release it again");
+        return Ok(1);
+    }
+    let _ = crate::store::set::locked(&f, false, || match std::fs::remove_file(&f) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    });
+    released(resource, &reason, &note);
     say(format!("released: {resource}"));
     // Printed so the caller can send GO to exactly the sessions that were told to stop.
     if !roster.is_empty() {

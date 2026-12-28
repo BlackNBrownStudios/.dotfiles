@@ -9,7 +9,7 @@
 
 use super::{die, field, fm_set, need_resource, text::in_list, Ctx, Run};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// 1 of the default 100: a held scope gets about 1% of a contended CPU, near nice 19's share.
@@ -142,10 +142,9 @@ fn lower_unit(f: &Path, lowered: &mut String, unit: &str, what: &str) -> Result<
     Ok(false)
 }
 
-pub(super) fn lower(ctx: &Ctx, args: &[String]) -> Run {
-    let resource = args.first().map_or("", String::as_str);
+/// The hold file `lower` records on: one held, and not a claim.
+fn lower_target(ctx: &Ctx, resource: &str, pids: &[String]) -> Result<PathBuf, i32> {
     need_resource(resource)?;
-    let pids = args.get(1..).unwrap_or(&[]);
     if pids.is_empty() {
         // gate: none
         return Err(die(2, "agent-hold lower: name at least one pid"));
@@ -163,73 +162,98 @@ pub(super) fn lower(ctx: &Ctx, args: &[String]) -> Run {
             format!("agent-hold lower: {resource} is a claim, not a load hold"),
         ));
     }
-    let mut lowered = field(&f, "lowered");
-    let me = unit_of(&ctx.proc_root, "self").ok();
-    let mut rc = 0;
-    let left = |rc: &mut i32, msg: String| {
-        eprintln!("{msg}");
-        *rc = (*rc).max(1);
+    Ok(f)
+}
+
+/// The batch unit `pid` runs in, or the exit and why it is left alone.
+fn pid_unit(ctx: &Ctx, pid: &str, me: Option<&str>) -> Result<String, (i32, String)> {
+    if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return Err((2, format!("agent-hold lower: bad pid '{pid}'")));
+    }
+    let unit = match unit_of(&ctx.proc_root, pid) {
+        Ok(u) => u,
+        Err(NoUnit::Gone) => return Err((1, format!("agent-hold lower: no process {pid}"))),
+        Err(NoUnit::NotUser) => {
+            return Err((
+                1,
+                format!(
+                "agent-hold lower: pid {pid} is not under this user's systemd manager; left alone"
+            ),
+            ))
+        }
     };
-    for pid in pids {
-        if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
-            eprintln!("agent-hold lower: bad pid '{pid}'");
-            rc = 2;
+    // Only units that are batch work: a desktop terminal's or app's scope is the human's, and
+    // the caller's own pane would slow the pass that has to lift the hold.
+    if !batch_unit(&unit) {
+        return Err((1, format!("agent-hold lower: pid {pid} runs in {unit}, not a tmux pane, agent session or agentctl unit; left alone")));
+    }
+    if me == Some(unit.as_str()) {
+        return Err((
+            1,
+            format!("agent-hold lower: pid {pid} is in this pane ({unit}); left alone"),
+        ));
+    }
+    Ok(unit)
+}
+
+/// Lower each batch unit under `pid`. A claude started from a pane's shell runs in its own agent-*
+/// scope (claude-acct scope), so the pane's pid alone left the session and all its work at full
+/// weight: on 2026-11-29 the cpu hold's hand sessions had to be lowered by hand (ar-6765). A pane
+/// running a build has hundreds of processes in a few cgroups, and this runs under load, so each
+/// cgroup is resolved once. Whether every one was lowered.
+fn lower_under(
+    ctx: &Ctx,
+    f: &Path,
+    lowered: &mut String,
+    pid: &str,
+    me: Option<&str>,
+) -> Result<bool, i32> {
+    let mut ok = true;
+    let mut seen = HashSet::new();
+    for kid in descendants(&ctx.proc_root, pid) {
+        let cg = std::fs::read(ctx.proc_root.join(&kid).join("cgroup")).unwrap_or_default();
+        let cg = String::from_utf8_lossy(&cg);
+        let cg = cg.split('\n').next().unwrap_or("").trim().to_string();
+        if cg.is_empty() || !seen.insert(cg) {
             continue;
         }
-        let unit = match unit_of(&ctx.proc_root, pid) {
+        let Ok(unit) = unit_of(&ctx.proc_root, &kid) else {
+            continue;
+        };
+        if !batch_unit(&unit) || me == Some(unit.as_str()) || in_list(&unit, lowered) {
+            continue;
+        }
+        if !lower_unit(f, lowered, &unit, &format!("pid {kid}, under {pid}"))? {
+            ok = false;
+        }
+    }
+    Ok(ok)
+}
+
+pub(super) fn lower(ctx: &Ctx, args: &[String]) -> Run {
+    let resource = args.first().map_or("", String::as_str);
+    let pids = args.get(1..).unwrap_or(&[]);
+    let f = lower_target(ctx, resource, pids)?;
+    let mut lowered = field(&f, "lowered");
+    let me = unit_of(&ctx.proc_root, "self").ok();
+    let me = me.as_deref();
+    let mut rc = 0;
+    for pid in pids {
+        let unit = match pid_unit(ctx, pid, me) {
             Ok(u) => u,
-            Err(NoUnit::Gone) => {
-                left(&mut rc, format!("agent-hold lower: no process {pid}"));
-                continue;
-            }
-            Err(NoUnit::NotUser) => {
-                left(&mut rc, format!("agent-hold lower: pid {pid} is not under this user's systemd manager; left alone"));
+            Err((code, msg)) => {
+                eprintln!("{msg}");
+                rc = if code == 2 { 2 } else { rc.max(1) };
                 continue;
             }
         };
-        // Only units that are batch work: a desktop terminal's or app's scope is the human's, and
-        // the caller's own pane would slow the pass that has to lift the hold.
-        if !batch_unit(&unit) {
-            left(&mut rc, format!("agent-hold lower: pid {pid} runs in {unit}, not a tmux pane, agent session or agentctl unit; left alone"));
-            continue;
-        }
-        if me.as_deref() == Some(unit.as_str()) {
-            left(
-                &mut rc,
-                format!("agent-hold lower: pid {pid} is in this pane ({unit}); left alone"),
-            );
-            continue;
-        }
         if in_list(&unit, &lowered) {
             println!("lowered: {unit} (pid {pid}, already)");
         } else if !lower_unit(&f, &mut lowered, &unit, &format!("pid {pid}"))? {
             rc = rc.max(1);
         }
-        // A claude started from a pane's shell runs in its own agent-* scope (claude-acct scope),
-        // so the pane's pid alone left the session and all its work at full weight: on 2026-11-29
-        // the cpu hold's hand sessions had to be lowered by hand (ar-6765). Each batch unit under
-        // the pid goes too. A pane running a build has hundreds of processes in a few cgroups, and
-        // this runs under load, so each cgroup is resolved once.
-        let mut seen = HashSet::new();
-        for kid in descendants(&ctx.proc_root, pid) {
-            let cg = std::fs::read(ctx.proc_root.join(&kid).join("cgroup")).unwrap_or_default();
-            let cg = String::from_utf8_lossy(&cg);
-            let cg = cg.split('\n').next().unwrap_or("").trim().to_string();
-            if cg.is_empty() || !seen.insert(cg) {
-                continue;
-            }
-            let Ok(unit) = unit_of(&ctx.proc_root, &kid) else {
-                continue;
-            };
-            if !batch_unit(&unit)
-                || me.as_deref() == Some(unit.as_str())
-                || in_list(&unit, &lowered)
-            {
-                continue;
-            }
-            if !lower_unit(&f, &mut lowered, &unit, &format!("pid {kid}, under {pid}"))? {
-                rc = rc.max(1);
-            }
+        if !lower_under(ctx, &f, &mut lowered, pid, me)? {
+            rc = rc.max(1);
         }
     }
     Ok(rc)

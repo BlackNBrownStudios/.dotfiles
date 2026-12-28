@@ -22,18 +22,9 @@ fn told(rc: i32, err: String) -> Checked {
     }
 }
 
-/// check: exit 1 (and print the hold) while held; 0 when free, past its until, or when the caller
-/// is granted or holds the claim. --no-caller asks as no session (agent-queue's hold:<resource>
-/// asks for a session that does not exist yet), so neither counts. --for names the work asked
-/// about (its row, epic and plan ids), and a grant naming any passes, every granted one said, so
-/// one call answers a batch of rows (agent-queue gate --all).
-fn check(ctx: &Ctx, args: &[String]) -> Checked {
-    let resource = args.first().map_or("", String::as_str);
-    if let Some(m) = bad_resource(resource) {
-        return told(2, m);
-    }
+/// check's flags: --no-caller, and the work --for names.
+fn check_args(rest: &[String]) -> Result<(bool, Vec<String>), String> {
     let (mut nocaller, mut work) = (false, Vec::new());
-    let rest = args.get(1..).unwrap_or(&[]);
     let mut i = 0;
     while i < rest.len() {
         match rest[i].as_str() {
@@ -48,9 +39,41 @@ fn check(ctx: &Ctx, args: &[String]) -> Checked {
                     i += 1;
                 }
             }
-            a => return told(2, format!("agent-hold check: unknown argument {a}")),
+            a => return Err(format!("agent-hold check: unknown argument {a}")),
         }
     }
+    Ok((nocaller, work))
+}
+
+/// The grant that lets the caller go: a session (matched against the caller's names) first, else
+/// every row, epic or plan id of --for (the work asked about) it names.
+fn granted_for(granted: &str, me: &[String], work: &[String]) -> Option<String> {
+    let mut hit = Vec::new();
+    for name in granted.split(',') {
+        if in_names(name, me) {
+            return Some(name.to_string());
+        }
+        if in_names(name, work) {
+            hit.push(name);
+        }
+    }
+    (!hit.is_empty()).then(|| hit.join(" "))
+}
+
+/// check: exit 1 (and print the hold) while held; 0 when free, past its until, or when the caller
+/// is granted or holds the claim. --no-caller asks as no session (agent-queue's hold:<resource>
+/// asks for a session that does not exist yet), so neither counts. --for names the work asked
+/// about (its row, epic and plan ids), and a grant naming any passes, every granted one said, so
+/// one call answers a batch of rows (agent-queue gate --all).
+fn check(ctx: &Ctx, args: &[String]) -> Checked {
+    let resource = args.first().map_or("", String::as_str);
+    if let Some(m) = bad_resource(resource) {
+        return told(2, m);
+    }
+    let (nocaller, work) = match check_args(args.get(1..).unwrap_or(&[])) {
+        Ok(a) => a,
+        Err(m) => return told(2, m),
+    };
     let f = ctx.file(resource);
     if !f.is_file() {
         return Checked {
@@ -72,20 +95,8 @@ fn check(ctx: &Ctx, args: &[String]) -> Checked {
     if field(&f, "kind") == "claim" && owns_claim(&f, &me) {
         return told(0, format!("claimed: {resource} by {}", field(&f, "by")));
     }
-    // A grant names a session (matched against the caller's names) or a row, epic or plan id
-    // (matched against --for, the work asked about).
-    let granted = field(&f, "granted");
-    let mut hit = Vec::new();
-    for name in granted.split(',') {
-        if in_names(name, &me) {
-            return told(0, format!("granted: {resource} for {name}"));
-        }
-        if in_names(name, &work) {
-            hit.push(name);
-        }
-    }
-    if !hit.is_empty() {
-        return told(0, format!("granted: {resource} for {}", hit.join(" ")));
+    if let Some(name) = granted_for(&field(&f, "granted"), &me, &work) {
+        return told(0, format!("granted: {resource} for {name}"));
     }
     let held = format!(
         "held: {resource} since {} by {}: {}",

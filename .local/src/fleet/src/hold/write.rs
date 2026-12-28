@@ -100,12 +100,8 @@ fn need_until_in_session(
     Err(die(2, "agent-hold set: a resource hold set from a Claude session needs --until <time>, at most 24h ahead ('released' is refused too: a hold nobody lifts outlives its session); set it again to extend it, which drops its grants, so repeat --scope and --roster"))
 }
 
-/// set: place or re-set a hold. A re-set writes the kind, scope, roster and reason afresh, drops
-/// the grants and keeps since; a hold by: human is re-set only --by human.
-pub(super) fn set(ctx: &Ctx, args: &[String]) -> Run {
-    let resource = args.first().map_or("", String::as_str);
-    need_resource(resource)?;
-    let mut a = set_args(args.get(1..).unwrap_or(&[]))?;
+/// set's checks on its flags alone: a kind, a reason and a default --by.
+fn set_checks(resource: &str, a: &mut SetArgs) -> Result<(), i32> {
     if a.kind.is_empty() {
         a.kind = text::default_kind(resource).into();
     }
@@ -129,6 +125,11 @@ pub(super) fn set(ctx: &Ctx, args: &[String]) -> Run {
     if a.by.is_empty() {
         a.by = default_by();
     }
+    Ok(())
+}
+
+/// --until read as a time no later than 24h ahead: whether it says released, the epoch, and now.
+fn set_until(a: &SetArgs) -> Result<(bool, Option<i64>, i64), i32> {
     let released = a.until == "released";
     let mut u = None;
     if !released && !a.until.is_empty() {
@@ -161,6 +162,66 @@ pub(super) fn set(ctx: &Ctx, args: &[String]) -> Run {
             ));
         }
     }
+    Ok((released, u, now))
+}
+
+/// The new hold file.
+fn set_body(f: &Path, resource: &str, a: &SetArgs, by: &str, u: Option<i64>) -> String {
+    // A re-set keeps what `lower` changed, so the release that ends it still restores it, and its
+    // since, while it stays the same kind of hold: it has stood since it was first set, which is
+    // what hold-age ages. A new kind is a new hold (a load hold re-set as a human's lockdown, a set
+    // over a claim, a hold past its until), and a since no date reads is repaired, not carried.
+    let lowered = field(f, "lowered");
+    let mut since = String::new();
+    if f.is_file() && hold_kind(f) == a.kind && !expired(f) {
+        since = field(f, "since");
+        if since.is_empty() || clock::epoch_of(&since).is_none() {
+            since.clear();
+        }
+    }
+    if since.is_empty() {
+        since = clock::local_iso(clock::now());
+    }
+    format!(
+        "resource: {resource}\nkind: {}\nsince: {since}\nby: {by}\nroster: {}\ngranted: \n{}reason: {}\n",
+        a.kind,
+        oneline(&a.roster),
+        set_lines(&[
+            ("scope", a.scope.clone()),
+            ("lowered", lowered),
+            ("until", u.map(clock::local_iso).unwrap_or_default()),
+            ("quote", crate::store::text::cut(&a.quote, 300)),
+        ]),
+        oneline(&a.reason)
+    )
+}
+
+/// Page and audit a placed hold.
+fn placed(resource: &str, by: &str, a: &SetArgs) {
+    // Low on set and on release: fleet-pace sets and lifts holds itself, so a hold is the fleet
+    // pacing itself, not something the human acts on. At high it was 10 of the phone's 270 pages
+    // in 48h (2026-10-28). -i hold:<resource>: one card per hold, so a re-set replaces it.
+    let reason = oneline(&a.reason);
+    notify(&[
+        "-p",
+        "low",
+        "-i",
+        &format!("hold:{resource}"),
+        "-t",
+        &format!("hold: {resource}"),
+        &format!("{reason} (by {by})"),
+    ]);
+    audit(by, "hold.placed", resource, &reason);
+}
+
+/// set: place or re-set a hold. A re-set writes the kind, scope, roster and reason afresh, drops
+/// the grants and keeps since; a hold by: human is re-set only --by human.
+pub(super) fn set(ctx: &Ctx, args: &[String]) -> Run {
+    let resource = args.first().map_or("", String::as_str);
+    need_resource(resource)?;
+    let mut a = set_args(args.get(1..).unwrap_or(&[]))?;
+    set_checks(resource, &mut a)?;
+    let (released, u, now) = set_until(&a)?;
     let by = oneline(&a.by);
     // The human's word is checked the way agent-ask checks a relayed answer: outside an agent
     // session it is the human's own shell; inside one it takes --quote, words the transcript shows
@@ -186,52 +247,13 @@ pub(super) fn set(ctx: &Ctx, args: &[String]) -> Run {
     if field(&f, "by") == "human" && !expired(&f) && by != "human" {
         return Err(die(1, format!("agent-hold set: the human set {resource}, so a re-set by {by} is refused (its grants would need no ask); ask the human, or release it on their word")));
     }
-    // A re-set keeps what `lower` changed, so the release that ends it still restores it, and its
-    // since, while it stays the same kind of hold: it has stood since it was first set, which is
-    // what hold-age ages. A new kind is a new hold (a load hold re-set as a human's lockdown, a set
-    // over a claim, a hold past its until), and a since no date reads is repaired, not carried.
-    let lowered = field(&f, "lowered");
-    let mut since = String::new();
-    if f.is_file() && hold_kind(&f) == a.kind && !expired(&f) {
-        since = field(&f, "since");
-        if since.is_empty() || clock::epoch_of(&since).is_none() {
-            since.clear();
-        }
-    }
-    if since.is_empty() {
-        since = clock::local_iso(clock::now());
-    }
-    let body = format!(
-        "resource: {resource}\nkind: {}\nsince: {since}\nby: {by}\nroster: {}\ngranted: \n{}reason: {}\n",
-        a.kind,
-        oneline(&a.roster),
-        set_lines(&[
-            ("scope", a.scope.clone()),
-            ("lowered", lowered),
-            ("until", u.map(clock::local_iso).unwrap_or_default()),
-            ("quote", crate::store::text::cut(&a.quote, 300)),
-        ]),
-        oneline(&a.reason)
-    );
+    let body = set_body(&f, resource, &a, &by, u);
     // Re-setting an existing hold replaces it (new reason, new roster, no grants, the same since),
     // atomically, so a reader never sees half a file.
     // gate: none
     replace(&f, &body)
         .map_err(|e| die(1, format!("agent-hold: cannot write {}: {e}", f.display())))?;
-    // Low on set and on release: fleet-pace sets and lifts holds itself, so a hold is the fleet
-    // pacing itself, not something the human acts on. At high it was 10 of the phone's 270 pages
-    // in 48h (2026-10-28). -i hold:<resource>: one card per hold, so a re-set replaces it.
-    let reason = oneline(&a.reason);
-    notify(&[
-        "-p",
-        "low",
-        "-i",
-        &format!("hold:{resource}"),
-        "-t",
-        &format!("hold: {resource}"),
-        &format!("{reason} (by {by})"),
-    ]);
-    audit(&by, "hold.placed", resource, &reason);
+    placed(resource, &by, &a);
     println!("held: {resource}");
     Ok(0)
 }
@@ -251,15 +273,9 @@ fn replace(f: &Path, body: &str) -> std::io::Result<()> {
     r
 }
 
-/// claim: a hold one session takes for its own use, so two sessions never drive the same desktop
-/// at once. Unlike `set`, it never replaces someone else's hold: the file is created only when
-/// absent, so of two racing claims exactly one wins. Re-claiming your own refreshes it. A claim
-/// left by a dead session is released by whoever finds it, with `release --force`.
-pub(super) fn claim(ctx: &Ctx, args: &[String]) -> Run {
-    let resource = args.first().map_or("", String::as_str);
-    need_resource(resource)?;
+/// claim's flags and its words: --by, --class and the reason, checked.
+fn claim_args(rest: &[String]) -> Result<(String, String, String), i32> {
     let (mut by, mut class, mut reason) = (String::new(), String::new(), String::new());
-    let rest = args.get(1..).unwrap_or(&[]);
     let mut i = 0;
     while i < rest.len() {
         let flag = rest[i].as_str();
@@ -301,6 +317,40 @@ pub(super) fn claim(ctx: &Ctx, args: &[String]) -> Run {
             format!("agent-hold claim: unknown class '{class}' (agent-hold classes)"),
         ));
     }
+    Ok((by, class, reason))
+}
+
+/// Exit 1 with who holds it. The holder keeps it; a better class is told it starts next, not
+/// that it may take over. A class the table no longer has (or a claim from before classes) ranks
+/// last.
+fn busy(f: &Path, resource: &str, class: &str) -> i32 {
+    let held = field(f, "class");
+    let hr = text::class_rank(&held).unwrap_or(9);
+    let mut msg = format!(
+        "busy: {resource} since {} by {}",
+        field(f, "since"),
+        field(f, "by")
+    );
+    if !held.is_empty() {
+        msg.push_str(&format!(" ({held})"));
+    }
+    msg.push_str(&format!(": {}", field(f, "reason")));
+    if !held.is_empty() && text::class_rank(class).is_some_and(|r| r < hr) {
+        msg.push_str(&format!(
+            " (you outrank it: requeue with --class {class}, it starts next)"
+        ));
+    }
+    die(1, msg)
+}
+
+/// claim: a hold one session takes for its own use, so two sessions never drive the same desktop
+/// at once. Unlike `set`, it never replaces someone else's hold: the file is created only when
+/// absent, so of two racing claims exactly one wins. Re-claiming your own refreshes it. A claim
+/// left by a dead session is released by whoever finds it, with `release --force`.
+pub(super) fn claim(ctx: &Ctx, args: &[String]) -> Run {
+    let resource = args.first().map_or("", String::as_str);
+    need_resource(resource)?;
+    let (mut by, mut class, reason) = claim_args(args.get(1..).unwrap_or(&[]))?;
     // A claim taken as this session also records its Claude session id: renumber-windows moves a
     // window's index, and so its target, while the claim is held, and the id keeps it the owner.
     // One made for a name given by --by is that name's alone.
@@ -351,36 +401,11 @@ pub(super) fn claim(ctx: &Ctx, args: &[String]) -> Run {
         println!("claimed: {resource}");
         return Ok(0);
     }
-    // The holder keeps it; a better class is told it starts next, not that it may take over. A
-    // class the table no longer has (or a claim from before classes) ranks last.
-    let held = field(&f, "class");
-    let hr = text::class_rank(&held).unwrap_or(9);
-    let mut msg = format!(
-        "busy: {resource} since {} by {}",
-        field(&f, "since"),
-        field(&f, "by")
-    );
-    if !held.is_empty() {
-        msg.push_str(&format!(" ({held})"));
-    }
-    msg.push_str(&format!(": {}", field(&f, "reason")));
-    if !held.is_empty() && text::class_rank(&class).is_some_and(|r| r < hr) {
-        msg.push_str(&format!(
-            " (you outrank it: requeue with --class {class}, it starts next)"
-        ));
-    }
-    Err(die(1, msg))
+    Err(busy(&f, resource, &class))
 }
 
-/// grant: GO for those names while the hold stays, keeping since. A grant on a hold the human set
-/// (by: human) is the human's word, so it takes --ask <id>: an ask the human answered `grant` after
-/// since, naming the resource and each name granted. Without one it is refused: by 2026-11-25 the
-/// critical lockdown carried about 60 grants agent sessions had written themselves, and the human
-/// had made none (ar-6046). The ask id goes beside each name on `granted_ask:` (name=id).
-pub(super) fn grant(ctx: &Ctx, args: &[String]) -> Run {
-    let resource = args.first().map_or("", String::as_str);
-    need_resource(resource)?;
-    let rest = args.get(1..).unwrap_or(&[]);
+/// grant's flags: --ask <id> and the names.
+fn grant_args(rest: &[String]) -> Result<(String, Vec<String>), i32> {
     let (mut id, mut names) = (String::new(), Vec::new());
     let mut i = 0;
     while i < rest.len() {
@@ -406,14 +431,11 @@ pub(super) fn grant(ctx: &Ctx, args: &[String]) -> Run {
     if names.is_empty() {
         return Err(none());
     }
-    let f = ctx.file(resource);
-    if !f.is_file() {
-        // gate: none
-        return Err(die(
-            1,
-            format!("agent-hold: {resource} is not held, nothing to grant"),
-        ));
-    }
+    Ok((id, names))
+}
+
+/// The names to grant, each one id, or exit 2.
+fn clean_names(names: Vec<String>) -> Result<Vec<String>, i32> {
     let mut clean = Vec::new();
     for n in names {
         let n = oneline(&n);
@@ -427,17 +449,20 @@ pub(super) fn grant(ctx: &Ctx, args: &[String]) -> Run {
         clean.push(n);
     }
     if clean.is_empty() {
-        return Err(none());
+        // gate: none
+        return Err(die(
+            2,
+            "agent-hold grant: name at least one session, row, epic or plan",
+        ));
     }
-    let listed = clean.join(" ");
-    if !id.is_empty() {
-        human_answer("grant", resource, &id, &f, &clean)?;
-    } else if field(&f, "by") == "human" {
-        return Err(die(1, format!("agent-hold grant: the human set {resource}, so only the human grants on it (--ask <id>: an ask they answered grant, naming {resource} and {listed}). A session it stops posts no grant ask: it puts its item behind the hold (agent-queue requeue <item> --hold {resource}) and ends, and the release starts it again")));
-    }
-    let (mut granted, mut asks) = (field(&f, "granted"), field(&f, "granted_ask"));
-    // A name granted again under an ask takes that ask, so every granted name shows whose words let it run.
-    for n in &clean {
+    Ok(clean)
+}
+
+/// `granted` and `granted_ask` with `clean` added. A name granted again under an ask takes that
+/// ask, so every granted name shows whose words let it run.
+fn granted_lists(granted: &str, asks: &str, clean: &[String], id: &str) -> (String, String) {
+    let (mut granted, mut asks) = (granted.to_string(), asks.to_string());
+    for n in clean {
         if !text::in_list(n, &granted) {
             granted = if granted.is_empty() {
                 n.clone()
@@ -456,6 +481,39 @@ pub(super) fn grant(ctx: &Ctx, args: &[String]) -> Run {
         kept.push(&new);
         asks = kept.join(",");
     }
+    (granted, asks)
+}
+
+/// grant: GO for those names while the hold stays, keeping since. A grant on a hold the human set
+/// (by: human) is the human's word, so it takes --ask <id>: an ask the human answered `grant` after
+/// since, naming the resource and each name granted. Without one it is refused: by 2026-11-25 the
+/// critical lockdown carried about 60 grants agent sessions had written themselves, and the human
+/// had made none (ar-6046). The ask id goes beside each name on `granted_ask:` (name=id).
+pub(super) fn grant(ctx: &Ctx, args: &[String]) -> Run {
+    let resource = args.first().map_or("", String::as_str);
+    need_resource(resource)?;
+    let (id, names) = grant_args(args.get(1..).unwrap_or(&[]))?;
+    let f = ctx.file(resource);
+    if !f.is_file() {
+        // gate: none
+        return Err(die(
+            1,
+            format!("agent-hold: {resource} is not held, nothing to grant"),
+        ));
+    }
+    let clean = clean_names(names)?;
+    let listed = clean.join(" ");
+    if !id.is_empty() {
+        human_answer("grant", resource, &id, &f, &clean)?;
+    } else if field(&f, "by") == "human" {
+        return Err(die(1, format!("agent-hold grant: the human set {resource}, so only the human grants on it (--ask <id>: an ask they answered grant, naming {resource} and {listed}). A session it stops posts no grant ask: it puts its item behind the hold (agent-queue requeue <item> --hold {resource}) and ends, and the release starts it again")));
+    }
+    let (granted, asks) = granted_lists(
+        &field(&f, "granted"),
+        &field(&f, "granted_ask"),
+        &clean,
+        &id,
+    );
     super::fm_set(&f, &[("granted", &granted), ("granted_ask", &asks)])?;
     let via = if id.is_empty() {
         String::new()

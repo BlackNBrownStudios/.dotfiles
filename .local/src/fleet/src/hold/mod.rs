@@ -257,7 +257,7 @@ pub fn main(args: &[String]) -> i32 {
         .split_first()
         .map_or(("", &[][..]), |(v, r)| (v.as_str(), r));
     if matches!(verb, "-h" | "--help" | "help") {
-        print!("{}", text::USAGE);
+        print!("{}", text::HOLD_USAGE);
         return 0;
     }
     let root = match hold_root() {
@@ -288,7 +288,7 @@ pub fn main(args: &[String]) -> i32 {
         "scopes" => read::scopes(&ctx, rest),
         "covers" => read::covers(&ctx, rest),
         _ => {
-            eprint!("{}", text::USAGE);
+            eprint!("{}", text::HOLD_USAGE);
             return 2;
         }
     };

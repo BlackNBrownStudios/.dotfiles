@@ -10,7 +10,7 @@
 pub const DESK_CLASSES: &str = include_str!("classes.tsv");
 
 /// The help: the verbs and the why, printed by `help` and on a bad verb.
-pub const USAGE: &str = include_str!("usage.txt");
+pub const HOLD_USAGE: &str = include_str!("usage.txt");
 
 /// A class's rank, `None` for a class the table does not have.
 pub fn class_rank(class: &str) -> Option<u32> {
@@ -23,10 +23,10 @@ pub fn class_rank(class: &str) -> Option<u32> {
 /// A resource is one path segment of letters, digits, `.`, `_` and `-`, never `.` or `..`:
 /// anything else could escape the hold directory.
 pub fn valid_resource(r: &str) -> bool {
-    !matches!(r, "" | "." | "..") && r.bytes().all(name_byte)
+    !matches!(r, "" | "." | "..") && r.bytes().all(resource_byte)
 }
 
-fn name_byte(b: u8) -> bool {
+fn resource_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-')
 }
 
@@ -92,7 +92,7 @@ pub fn scope_norm(list: &str) -> Result<String, String> {
                 "agent-hold set: --scope entry '{e}' names no path after the colon (<repo> for the whole repo)"
             ));
         }
-        if r.is_empty() || !r.bytes().all(name_byte) || r == "." || r == ".." {
+        if r.is_empty() || !r.bytes().all(resource_byte) || r == "." || r == ".." {
             return Err(format!(
                 "agent-hold set: --scope entry '{e}' names no repo (<repo> or <repo>:<path>)"
             ));
