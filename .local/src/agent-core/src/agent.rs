@@ -73,8 +73,8 @@ impl Agent {
     /// Waiting on the human, the fleet's NEEDS (`~/.local/src/docs/fleet-states.md`): at a
     /// prompt or dialog (`!`, a plan to approve included) or holding a pending ask. Idle in plan
     /// mode with no dialog open waits on nothing, as fleet-sessions reads it since #1360. A
-    /// question asked only in the conversation is not a source: the Stop check makes the
-    /// session file it.
+    /// question asked only in the conversation is not a source here: the Stop check makes the
+    /// session file it, and fleet-sessions reads it from the row's `asks_human`.
     pub fn needs_attention(&self) -> bool {
         self.at_dialog() || self.ask.is_some()
     }
@@ -481,6 +481,7 @@ pub fn attached_first(agents: &mut [Agent]) {
 pub struct ListRow<'a> {
     pub account: &'a str,
     pub ask: Option<&'a str>,
+    pub asks_human: bool,
     pub attached: bool,
     pub compactions: u64,
     pub context_tokens: u64,
@@ -535,6 +536,7 @@ fn list_row(a: &Agent, info: transcript::FleetInfo, mtime: u64) -> ListRow<'_> {
     ListRow {
         account: &a.account,
         ask: a.ask.as_deref(),
+        asks_human: info.asks_human,
         attached: a.attached,
         compactions: info.compactions,
         context_tokens: info.context_tokens,
@@ -974,6 +976,7 @@ mod tests {
             [
                 "account",
                 "ask",
+                "asks_human",
                 "attached",
                 "compactions",
                 "context_tokens",

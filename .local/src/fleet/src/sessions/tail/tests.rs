@@ -190,6 +190,24 @@ fn the_transcript_is_read_only_for_an_idle_local_session_or_the_one_asking() {
 }
 
 #[test]
+fn the_panels_asks_human_reaches_the_bucket() {
+    // hub %1014 slippi, 2026-12-23: idle 4.2h with its item running and a step handed to the human.
+    let r = rule();
+    let f = Fake::default();
+    let b = |asked: &str| {
+        let w = words(&[
+            ("phases", "-"),
+            ("bidle", "252"),
+            ("bitem", "own:slippi"),
+            ("asked", asked),
+        ]);
+        bucket_step(&Cells::parse(&w).unwrap(), "", &tail(&r), &f).bucket
+    };
+    assert!(b("0").starts_with("STALLED "), "{}", b("0"));
+    assert_eq!(b("1"), "NEEDS its last turn hands you a question or a step");
+}
+
+#[test]
 fn a_parked_ask_names_the_humans_later_step_only_when_every_ask_is_parked() {
     let r = rule();
     let f = Fake::default();

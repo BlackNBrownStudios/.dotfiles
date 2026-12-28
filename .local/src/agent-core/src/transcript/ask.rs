@@ -18,7 +18,7 @@ pub fn asks_human_at(path: &Path) -> bool {
 /// The session ended its turn by asking the human something in its own conversation: it has an
 /// `open_question` that is not a permission prompt. A turn never ends on a call waiting for
 /// permission, so at Stop that kind cannot be open.
-fn asks_human(text: &str) -> bool {
+pub(super) fn asks_human(text: &str) -> bool {
     open_question(text).is_some_and(|q| q.kind != "tool")
 }
 
@@ -188,14 +188,23 @@ fn text_asks(msg: &str) -> bool {
 
 /// Phrases that hand the next step to the human ("when that's done, I'll re-run it"), matched in
 /// the lowercased closing paragraph with curly apostrophes folded.
-const ACTION_CUES: [&str; 7] = [
+const ACTION_CUES: [&str; 5] = [
     "when that's done",
     "once that's done",
     "when you've",
     "once you've",
-    "let me know when",
-    "tell me when",
     "once you have",
+];
+
+/// Phrases that ask the human outright to report back, matched in either of the last two prose
+/// paragraphs: a closing note after one ("I'll check the PR when you're back") does not hide it.
+/// hub %1014 slippi, 2026-12-22: "Tell me once the install finishes" sat one paragraph before
+/// such a note, so the turn read as handed back and the session STALLED for 14h.
+const DIRECT_CUES: [&str; 4] = [
+    "let me know when",
+    "let me know once",
+    "tell me when",
+    "tell me once",
 ];
 
 /// Phrases in a prose block beside a fenced command that hand the command to the human. The
@@ -214,7 +223,8 @@ const HANDOFF_CUES: [&str; 7] = [
 /// The message ends by asking the human to act rather than asking a question: one of its last
 /// two blocks is a fenced `! <command>` line (only the human's prompt runs those), or is a fence
 /// beside a prose block that hands it over (`HANDOFF_CUES`), or its closing prose paragraph
-/// carries an `ACTION_CUES` phrase. 2026-10-28 a session ended on a `! ssh ...`
+/// carries an `ACTION_CUES` phrase, or one of its last two prose paragraphs a `DIRECT_CUES` one.
+/// 2026-10-28 a session ended on a `! ssh ...`
 /// block and "When that's done, I'll re-run the job." with no `?`, and waited unflagged.
 fn text_requests_action(msg: &str) -> bool {
     // Blocks: blank-line separated prose paragraphs, and each fence as one block of its own.
@@ -248,7 +258,14 @@ fn text_requests_action(msg: &str) -> bool {
         let p = prose(b);
         !*f && ACTION_CUES.iter().any(|c| p.contains(c))
     });
-    command || handed || cue
+    let direct = blocks
+        .iter()
+        .rev()
+        .filter(|(f, _)| !*f)
+        .take(2)
+        .map(|(_, b)| prose(b))
+        .any(|p| DIRECT_CUES.iter().any(|c| p.contains(c)));
+    command || handed || cue || direct
 }
 
 /// Each sentence in `lines` that ends in `?`, lowercased, with markdown emphasis stripped.
@@ -390,6 +407,8 @@ mod tests {
             // The hand-off sentence alone, closing line carries no cue.
             "Run this in your terminal:\n\n```\nagent-ask answer qAlEej a\n```\n\nThen the chip closes.",
             "Please tell me when the key is in rbw.",
+            // hub %1014 slippi, 2026-12-22: the request sits one paragraph before a closing note.
+            SLIPPI,
         ] {
             assert!(asks_human(&said(msg)), "should ask: {msg}");
         }
@@ -403,10 +422,15 @@ mod tests {
             "The fix is in:\n\n```\nagent-land 2362\n```",
             "I pasted the failing output below:\n\n```\nFAILED x\n```",
             "I'll run this through the gate:\n\n```\nbats tests/unit/x.bats\n```",
+            // A direct request further back than the closing two paragraphs is history.
+            "Tell me once it is set.\n\nYou set it.\n\nThe deploy ran and is green.",
         ] {
             assert!(!asks_human(&said(msg)), "should not ask: {msg}");
         }
     }
+
+    /// The closing of hub %1014 slippi's last turn on 2026-12-22, which read STALLED for 14h.
+    const SLIPPI: &str = "**You can install Slippi now.** Run this (it asks for your sudo password):\n\n```\n~/.worktrees/dotfiles-slippi-setup/.local/src/installation_scripts/install.sh --only slippi\n```\n\nThis path is different from the one I gave you earlier, because PR #6927 hasn't merged yet.\n\n**Then, to play:**\n1. Open **Slippi Launcher** from the app menu.\n2. Press **Play**.\n\nI still haven't been able to test opening the launcher. Tell me once the install finishes, or paste any error, and I'll check that everything is in place.\n\nThe PR should merge by itself when its turn comes. I'm no longer watching it, so I'll check it when you're back.";
 
     const ASK: &str = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"AskUserQuestion","input":{"questions":[{"question":"Which key?","options":[{"label":"mint-key"},{"label":"stay-off"}]}]}}]}}"#;
     const ANSWERED: &str = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"mint-key"}]}}"#;

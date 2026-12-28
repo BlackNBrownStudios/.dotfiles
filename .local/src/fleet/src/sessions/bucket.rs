@@ -51,6 +51,7 @@ pub struct Rule {
 ///                [<detached: an idle session's gate, test or queue process (probes.rs detached_gate) runs detached: the session's next
 ///                 wake-up (wakes.rs wake_facts' wake, not tied to the gate's end), none when it has none, or - when no such process runs>]
 ///                [<landers: its own running items own_parked_pr stamped pr_owner: land (handoffs.rs item_landers), comma-separated, or ->]
+///                [<asked: 1 when its last turn ended asking the human (the panel's asks_human: a question, a step for them, an open dialog), else 0 or ->]
 ///   -> "<bucket> <reason>"
 /// ```
 ///
@@ -183,6 +184,9 @@ impl Facts {
     }
     fn carried(&self) -> &str {
         self.or_dash(24)
+    }
+    fn asked(&self) -> &str {
+        self.raw(27)
     }
     fn landers(&self) -> &str {
         self.or_dash(26)
@@ -521,6 +525,12 @@ pub fn session_bucket(f: &Facts, rule: &Rule) -> String {
     }
     if gt(f.asks(), 0) {
         return ask_bucket(f, rule);
+    }
+    // A turn that ended handing the human a question or a step waits on them, filed as an ask or
+    // not: hub %1014 slippi (2026-12-22) handed the human a sudo install step, filed no ask and
+    // read STALLED for 14h, drawing nudges the busy prompt refused and tripping fleet-bottleneck.
+    if st == "idle" && f.asked() == "1" {
+        return "NEEDS its last turn hands you a question or a step".into();
     }
     let cn = match conflicts(f, rule) {
         Break(b) => return b,
@@ -1206,6 +1216,33 @@ mod tests {
         let carried = run.with(24, "ucp-1");
         assert_eq!(session_bucket(&carried, &r), "WORKING clean, nothing on the branch, no plan file, its item coord is carried by live items: ucp-1");
         assert!(!session_finished(&carried, &r));
+    }
+
+    #[test]
+    fn a_turn_handing_the_human_a_step_reads_needs_not_stalled() {
+        // hub %1014 slippi, 2026-12-23: idle 4.2h, clean, its item running, its last turn handing
+        // the human a sudo install step with no ask filed; the prompt took no keys.
+        let r = rule();
+        let slippi = at(
+            "idle 0 0 0 252 1 0 0 - - - 1",
+            &[
+                (17, "none"),
+                (20, "own:set-up-slippi-melee-online-and-the-gamec"),
+            ],
+        );
+        assert!(session_bucket(&slippi, &r).starts_with("STALLED "));
+        let asked = slippi.with(27, "1");
+        assert_eq!(
+            session_bucket(&asked, &r),
+            "NEEDS its last turn hands you a question or a step"
+        );
+        // A filed ask still says so; a busy turn is still working; the work half is unchanged.
+        assert_eq!(
+            session_bucket(&asked.with(3, "1"), &r),
+            "NEEDS 1 pending ask(s)"
+        );
+        assert_eq!(session_bucket(&asked.with(1, "busy"), &r), "WORKING busy");
+        assert_eq!(session_finished(&asked, &r), session_finished(&slippi, &r));
     }
 
     #[test]
