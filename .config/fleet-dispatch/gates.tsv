@@ -24,7 +24,7 @@ live	item	fact	a run of the item's own is still live (a Claude conversation its 
 checkout	item	fact	no checkout of the item's repo here, and no fleet worker with one takes it
 harness	item	fact	the item's harness is not logged in here, and no fleet worker that runs it takes it
 slot	item	fact	every worktree slot of the item's repo is taken here (wt new exited 75 this pass), and no fleet worker with a free one takes it
-oom	item	fact	an earlier run of the item was OOM-killed on this machine (its oom:), and no other fleet worker takes it
+oom	item	fact	an earlier run of the item was OOM-killed on this machine (its oom:), and no other fleet worker takes it (with none that ever will, dispatch asks you once)
 pace	item	cost	the fleet is at its pace target
 no-route	item	cost	no source with room may run the item
 hidden	item	fact	the item's project is a client's work project hidden on this machine
