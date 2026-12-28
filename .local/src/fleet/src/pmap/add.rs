@@ -9,7 +9,7 @@ use project_map::Registry;
 
 use super::scaffold::{self, Cut, Template};
 use super::splice::splice;
-use super::{die, usage, REFUSED};
+use super::{checkout_file, die, usage, REFUSED};
 use crate::json::{self, Value};
 use crate::signals::{self, SIGHUP, SIGINT, SIGTERM};
 
@@ -102,9 +102,10 @@ fn check(o: &mut Opts, map: &Path) -> Result<Checked, String> {
     let m = json::parse(&text).ok_or_else(invalid)?;
     let reg = Registry::parse(&text).ok_or_else(invalid)?;
     let in_paths = check_name(o, &m, &reg)?;
-    let template = match o.scaffold {
-        true => Some(scaffold::plan(o, in_paths, &m, &reg)?),
-        false => None,
+    let template = if o.scaffold {
+        Some(scaffold::plan(o, in_paths, &m, &reg)?)
+    } else {
+        None
     };
     check_place(o, in_paths, &m, &reg)?;
     if !o.lab.is_empty() {
@@ -155,11 +156,7 @@ fn check_name(o: &Opts, m: &Value, reg: &Registry) -> Result<bool, String> {
 /// The closed set of types a map entry may declare, space-joined: `.config/project-map/types` of
 /// this checkout, one per line, which project-map-doctor checks the map against too.
 fn project_types() -> Result<String, String> {
-    let local = crate::front::local()?;
-    let file = local
-        .parent()
-        .unwrap_or(&local)
-        .join(".config/project-map/types");
+    let file = checkout_file(".config/project-map/types")?;
     let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     let types: Vec<&str> = text
         .lines()
@@ -355,13 +352,7 @@ fn anchor_writer() -> Result<String, String> {
     let w = ws
         .first()
         .ok_or("the anchors store names no writer in .config/agent-stores/stores.json")?;
-    let local = crate::front::local()?;
-    Ok(local
-        .parent()
-        .unwrap_or(&local)
-        .join(w)
-        .display()
-        .to_string())
+    Ok(checkout_file(w)?.display().to_string())
 }
 
 #[cfg(test)]

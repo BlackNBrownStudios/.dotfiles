@@ -29,6 +29,11 @@ fn die(msg: &str) -> i32 {
     REFUSED
 }
 
+/// `<path>` in this binary's checkout, where its config and the anchors writer live.
+fn checkout_file(path: &str) -> Result<std::path::PathBuf, String> {
+    crate::front::local().map(|l| agent_core::settings::checkout(&l).join(path))
+}
+
 /// The usage on stdout, and `code`.
 fn usage(code: i32) -> i32 {
     print!("{PMAP_USAGE}");

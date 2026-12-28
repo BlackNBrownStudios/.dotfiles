@@ -57,9 +57,7 @@ fn file() -> Result<PathBuf, String> {
     if let Some(f) = crate::env_set("PROJECT_MAP_SCAFFOLD") {
         return Ok(f.into());
     }
-    let local = crate::front::local()?;
-    let checkout = local.parent().unwrap_or(&local);
-    Ok(checkout.join(".config/project-map/scaffold.json"))
+    super::checkout_file(".config/project-map/scaffold.json")
 }
 
 /// Read the type's template and check where its output lands, touching nothing. Sets `o`'s
@@ -165,7 +163,7 @@ fn plan_run(o: &mut Opts, tpl: &Value, m: &Value, reg: &Registry) -> Result<Temp
         ));
     }
     let dir = repo_path(m, repo);
-    if !Path::new(&dir).join(".git").exists() || dir.is_empty() {
+    if dir.is_empty() || !Path::new(&dir).join(".git").exists() {
         let shown = if dir.is_empty() { "no path" } else { &dir };
         return Err(format!(
             "--scaffold: {repo} is not checked out on this machine ({shown})"
