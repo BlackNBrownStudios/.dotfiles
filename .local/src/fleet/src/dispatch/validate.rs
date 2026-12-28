@@ -126,9 +126,7 @@ fn file(a: &Ask) -> i32 {
         "--title",
         &title,
     ];
-    // A review that ruled is asked for again only once its fail stopped holding (the validate
-    // gate's `ruled`): on an unchanged head that is new work under a finished slug.
-    words.extend((was("verdict") == "fail").then_some("--repeat"));
+    words.extend((prior.is_some() && asks_again(&was("verdict"))).then_some("--repeat"));
     let add = queue(&words).stdin(&task).env("AGENT_QUEUE_START", "0");
     let r = call_ran(add);
     if !r.ok() {
@@ -142,6 +140,14 @@ fn file(a: &Ask) -> i32 {
     ));
     say(TOOL, &format!("validate: queued {vslug}"));
     0
+}
+
+/// Whether a finished review of this head is filed again, as new work under its slug: once its fail
+/// stopped holding (the validate gate's `ruled`), or when its session closed it with no verdict at
+/// all, so no `review` status will ever come. Why: a review closed ok without ruling held its PR
+/// unmergeable, every re-file refused as finished ok (ar-11744).
+fn asks_again(verdict: &str) -> bool {
+    matches!(verdict, "fail" | "")
 }
 
 /// validate-<item>-<head:0:8>, the second agent's review of <item>'s PR at <head>; given no head,
@@ -267,6 +273,13 @@ mod tests {
             format!("{pre}01234567")
         );
         assert_eq!(validate_slug("crit", ""), "validate-crit-");
+    }
+
+    #[test]
+    fn a_fail_or_no_ruling_is_asked_again_and_a_pass_is_not() {
+        assert!(asks_again("fail"));
+        assert!(asks_again(""));
+        assert!(!asks_again("pass"));
     }
 
     #[test]
