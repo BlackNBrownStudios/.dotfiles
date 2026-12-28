@@ -9,7 +9,7 @@
 //!   skipped by every later call of the run (hp-victus, out of memory, kept the link up while its
 //!   command never returned, and held calls 2 to 50 min, 2026-12-10, ar-646)
 
-use crate::{hosts, rc_of, var};
+use crate::{hosts, rc_of, status, var};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -92,12 +92,12 @@ pub fn has_command(words: &[String]) -> bool {
 /// A lone word that holds = and is no bare NAME=VALUE runs as a `bash -c` string; both paths run
 /// `env <words>`, which would read the string as an assignment with no command.
 pub fn legacy(words: Vec<String>) -> Vec<String> {
-    if let [one] = words.as_slice() {
-        if one.contains('=') && !bare_assignment(one) {
-            return vec!["bash".into(), "-c".into(), one.clone()];
+    match words.as_slice() {
+        [one] if one.contains('=') && !bare_assignment(one) => {
+            vec!["bash".into(), "-c".into(), one.clone()]
         }
+        _ => words,
     }
-    words
 }
 
 fn bare_assignment(w: &str) -> bool {
