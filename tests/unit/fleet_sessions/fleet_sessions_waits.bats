@@ -457,8 +457,8 @@ load 'common'
   # the shipped wrapper, by its repo path, as the stowed one runs: its argv stays in /proc while the command runs
   (cd "$SANDBOX/wt" && exec "$REPO_ROOT/.local/bin/gate-test-run" 6h bash restore-drill) >/dev/null 2>&1 3>&- &
   pid=$!
-  # the process is the event: wait until /proc shows the wrapped command started, not for a delay
-  until pgrep -f -P "$(pgrep -P "$pid" | head -1)" restore-drill >/dev/null 2>&1; do kill -0 "$pid" || fail "the wrapper exited before its command started"; done
+  # the process is the event: wait until /proc shows the wrapper's exec, not for a delay
+  until grep -q gate-test-run "/proc/$pid/cmdline" 2>/dev/null; do kill -0 "$pid" || fail "the wrapper exited before it started"; done
   run live_wait "$SANDBOX/wt"
   assert_output 'queue'
   run b shell 0 0 0 400 1 0 0 2710 OPEN PASS 1 - 2/3 x - queue
