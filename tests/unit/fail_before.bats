@@ -376,7 +376,7 @@ print(" ".join(sorted(j for j, v in jobs.items() if "queue-bin-base" in (v.get("
   # The four jobs run on exactly those outputs: the gate passes their skip only because picks named
   # them idle, so any other skip condition on them would pass unseen. The bats ones also wait on
   # queue-bin, whose failure the gate reads itself (it needs queue-bin), and notes on notes-bin, which
-  # builds the binary its parts download (ar-10283); fail-before waits on its
+  # builds the binary its parts restore (ar-10283); fail-before waits on its
   # success only when it downloads fleet-bin, not on the fleet-bin-base path (ar-10176). It also
   # needs queue-bin-base, whose skip or failure leaves the base's links dangling, which its verdict names.
   run python3 -I -c 'import sys, yaml
