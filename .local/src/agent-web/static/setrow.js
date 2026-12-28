@@ -1,8 +1,8 @@
 "use strict";
 // The one setting row (plan wher-is-my-human-tidy-charm): a registry key (hub_core::settings_page
-// Item) as one table row, the same on every surface that sets one (Settings' Fleet and Bars tables,
+// Item) as one table row, the same on every surface that sets one (Settings' Fleet table,
 // Flow's intake and dispatch panels). Its cells follow hub_core::settings_rows::SettingRow's columns:
-// the label over its description (ui.md rule 9), its section on the Fleet and Bars tables, the value
+// the label over its description (ui.md rule 9), its section on the Fleet table, the value
 // (the typed input, how long it lasts, Set and End), its source, who set it and since when. A locked
 // row draws the same cells with a locked pill and no input. A click on the label opens the row's detail
 // under it: default, range, readers, scope, who sets it, Promote, and each window of its schedule
@@ -99,8 +99,8 @@ function setrowDetail(it, o) {
 
 // One setting as its row, then its detail when opened and its last refusal when there is one. In `o`:
 // open (key -> true), draft(it) (the input's value and span), msg (key -> refusal), said (key -> what
-// Promote printed), maxDays (the longest window), section (draw the row's section cell: the Fleet and
-// Bars tables). A write's controls are settings.js's setPend: the clicked one spins and the key's
+// Promote printed), maxDays (the longest window), section (draw the row's section cell: the Fleet
+// table). A write's controls are settings.js's setPend: the clicked one spins and the key's
 // others are off until it answers.
 function setRow(it, o) {
   const k = esc(it.key), open = !!o.open?.[it.key], span = SETROW_COLS + (o.section ? 1 : 0);
