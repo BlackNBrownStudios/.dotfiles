@@ -748,6 +748,19 @@ mod tests {
             &feed("", r#"{"raw":"- [ ] fix(ui): lobby #of/gm-5 #size/s"}"#),
             "gm-5"
         ));
+    }
+
+    #[test]
+    fn no_closed_own_or_other_epic_row_reads_as_a_gap() {
+        let feed = |rows: &str, inbox: &str| {
+            board::parse(&format!(
+                r#"{{"rows":[{rows}],"inbox":{{"lines":[{inbox}]}}}}"#
+            ))
+            .unwrap()
+        };
+        let row = |st: &str, text: &str, tag: &str| {
+            format!(r#"{{"id":"gm-9","state":"{st}","text":"{text}","tags":["{tag}"]}}"#)
+        };
         // NEGATIVE CONTROLS: a closed gap, the verify's own row, another epic and a longer id are no gap
         assert!(!epic_gap_filed(
             &feed(&row("done", "fix(ui): lobby", "of/gm-5"), ""),
