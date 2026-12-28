@@ -32,14 +32,13 @@ use std::process::{Command, Stdio};
 use super::usage;
 
 /// What every step reads: the stowed public checkout, the home, the tool links, the build tree, the
-/// log and the shared bash libs (tmux-servers.sh, the one tmux server list).
+/// log.
 pub(crate) struct Ctx {
     home: PathBuf,
     public: PathBuf,
     bin_dir: PathBuf,
     build_dir: PathBuf,
     log: PathBuf,
-    libs: Option<PathBuf>,
 }
 
 impl Ctx {
@@ -55,7 +54,6 @@ impl Ctx {
             bin_dir: need("DOTFILES_AUTOPULL_BIN")?,
             build_dir: need("DOTFILES_AUTOPULL_BUILD_DIR")?,
             log: need("DOTFILES_AUTOPULL_LOG")?,
-            libs: crate::front::local().ok().map(|l| l.join("lib")),
         })
     }
 

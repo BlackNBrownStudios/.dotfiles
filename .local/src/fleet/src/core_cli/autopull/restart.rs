@@ -143,9 +143,6 @@ fn shell_quote(w: &str) -> String {
 /// (macOS) restarts none.
 fn panes(c: &Ctx, runs: &[String]) {
     let proc_dir = PathBuf::from(crate::var_or("DOTFILES_AUTOPULL_PROC", "/proc"));
-    let Some(libs) = c.libs.as_ref() else {
-        return;
-    };
     if !proc_dir.is_dir() || crate::which("tmux").is_none() {
         return;
     }
@@ -169,7 +166,7 @@ fn panes(c: &Ctx, runs: &[String]) {
         cmd.stdin(Stdio::null()).stderr(Stdio::null());
         cmd
     };
-    for srv in crate::acct::park::sys::tmux_servers(libs) {
+    for srv in agent_core::tmux::servers().0 {
         let (ok, list) = super::quiet(&mut tmux(
             &srv,
             &[
