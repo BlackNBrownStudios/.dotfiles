@@ -88,13 +88,13 @@ names=() ran=() skipped=() pids=()
 # At LINT_DEADLINE the clock ends each rule still running, so one that stalls reads "did not finish" beside every
 # other rule's report, where the job timeout would cancel the run with nothing printed. A shellcheck batch has its own
 # stop (shellcheck_batch). A read that times out, not a sleep: it leaves no child behind when the trap ends it.
-clock() {
+end_stalled_rules() {
   local f
   read -rt "$1" _ <> <(:)
   for f in "$T"/*.pid; do [ -e "${f%.pid}.rc" ] || kill "$(<"$f")"; done 2>/dev/null
 }
 clock_s=$((${LINT_DEADLINE:-0} - $(date +%s)))
-[ "$clock_s" -le 0 ] || clock "$clock_s" &
+[ "$clock_s" -le 0 ] || end_stalled_rules "$clock_s" &
 
 # unchecked <why>: the rule could not check; the summary names it, since a skipped gate is not a passing one.
 unchecked() { echo "$name: $1 (skipped)"; : >"$T/$name.skip"; }
