@@ -138,7 +138,7 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `.local/src/judge-eval` | `judge-eval` | Rust, `src/judge_eval/`: `prompts`, `calls` and the call reads (`store calls`, `calls-where`, `every-node`, `shas`) are native; the scoring verbs, then the entry, go next | telemetry-rollups-in-rust P4 to P6 | telemetry |
 | `.local/src/fzf` | `dbconnect.sh`, `dev.sh`, `history.sh`, `notes-projects.sh` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/src/git` | `notes-sync-bootstrap.sh` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
-| `.local/src/installation_scripts` | `base_functions.sh`, `bootstrap.sh`, `brew-audit.sh`, `install.sh`, `packages.conf`, `setup-unity-omnisharp.sh` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
+| `.local/src/installation_scripts` | `base_functions.sh`, `bootstrap.sh`, `brew-audit.sh`, `install.sh`, `node-install`, `packages.conf`, `setup-unity-omnisharp.sh` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/src/markdown` | `md-export` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/src/meeting-status` | `build.sh` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/src/store-sync` | `feed-pulled.sh`, `merge-item.sh`, `renumber.sh` | Rust: merge and renumber rules over queue item files | outbox: store-sync's merge and renumber logic in Rust | dispatch |
