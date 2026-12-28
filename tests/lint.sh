@@ -83,7 +83,18 @@ T=$(mktemp -d) || exit 1
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$T"' EXIT
 trap 'exit 143' TERM INT
 rc=0 busy=0
-names=() ran=() skipped=()
+names=() ran=() skipped=() pids=()
+
+# At LINT_DEADLINE the clock ends each rule still running, so one that stalls reads "did not finish" beside every
+# other rule's report, where the job timeout would cancel the run with nothing printed. A shellcheck batch has its own
+# stop (shellcheck_batch). A read that times out, not a sleep: it leaves no child behind when the trap ends it.
+clock() {
+  local f
+  read -rt "$1" _ <> <(:)
+  for f in "$T"/*.pid; do [ -e "${f%.pid}.rc" ] || kill "$(<"$f")"; done 2>/dev/null
+}
+clock_s=$((${LINT_DEADLINE:-0} - $(date +%s)))
+[ "$clock_s" -le 0 ] || clock "$clock_s" &
 
 # skip <why>: the rule could not check; the summary names it, since a skipped gate is not a passing one.
 skip() { echo "$name: $1 (skipped)"; : >"$T/$name.skip"; }
@@ -96,7 +107,8 @@ job() {
   names+=("$name")
   if [ "$busy" -ge "$JOBS" ]; then wait -n; busy=$((busy - 1)); fi
   busy=$((busy + 1))
-  (rc=0; "$@"; echo "$rc" >"$T/$name.rc") >"$T/$name.out" 2>"$T/$name.err" &
+  (rc=0; case $name in shellcheck-*) ;; *) echo "$BASHPID" >"$T/$name.pid" ;; esac; "$@"; echo "$rc" >"$T/$name.rc") >"$T/$name.out" 2>"$T/$name.err" &
+  pids+=($!)
 }
 
 # rules <name...>: a job per rule, rule_<name> with - as _.
@@ -630,7 +642,7 @@ else
   echo "shellcheck: NOT INSTALLED (skipped)"
   skipped+=("shellcheck")
 fi
-wait
+wait "${pids[@]}"
 
 for name in "${names[@]}"; do
   cat "$T/$name.out"

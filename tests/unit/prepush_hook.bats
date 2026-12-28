@@ -401,6 +401,16 @@ realrepo() {
   [[ "$stderr" != *"STOPPED"* ]]
 }
 
+@test "lint.sh ends a stalled rule at LINT_DEADLINE, names it and prints the others' reports (ar-11787)" {
+  realrepo
+  cd "$W"
+  sed -i.orig 's/^rule_layers() {$/&\n  read -rt 120 _ <> <(:)/' tests/lint.sh
+  LINT_DEADLINE=$(($(date +%s) + 10)) run --separate-stderr tests/lint.sh --only tests/cpus.sh
+  assert_failure 1
+  assert_line 'house-rules: every tmux script has a source guard'
+  [[ "$stderr" == *"lint: layers did not finish"* ]] || fail "$stderr"
+}
+
 @test "the lint job's LINT_GUARD is its timeout-minutes in seconds and its clock starts after the queue check (ar-10331)" {
   run python3 -I - "$WF" <<'PY'
 import sys, yaml
