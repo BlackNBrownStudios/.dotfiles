@@ -543,7 +543,7 @@ main() {
   case "${1:-}" in
     run)
       PASS_TIMES='' PASS_MARK=$SECONDS
-      shift; local room_line='' room_picks=0 room_reads='' JUDGE_NOWAIT=1; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"   # the pass's last room read (room_record), once its picks are known; a failed pass held none
+      shift; local room_line='' room_picks=0 room_reads='' JUDGE_NOWAIT=1; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"; ! runners_held >/dev/null 2>&1 || return "$rc"   # the pass's last room read (room_record), once its picks are known; a failed pass held none. Under a runners hold (run_paused) none of the tail below runs: no promote, judge or adopt
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
       # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
