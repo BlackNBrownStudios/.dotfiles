@@ -38,7 +38,6 @@ HELD_RE='-eq "?5"?|-eq "?\$AQ_EX_HELD"?|^[[:space:]]*5\)|\^held '
 #   human  <proof> is a string the call line must not hold: with no --from the add is the human's
 KNOWN=(
   'canary-queue.sh|$BENCH_CANARY_QUEUE_CMD add|pull|fleet-dispatch:fleet-triage canary queue --max|dispatch tops the canaries up as its own pull'
-  'agent-propose|"agent-queue", "add"|human|--from|run by the human accepting a proposal (hub, agent-propose accept)'
 )
 
 # calls <root> -> "<file>\t<line>\t<text>" for each line under <root>/.local/bin, or in a split tool's folder
