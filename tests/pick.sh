@@ -200,7 +200,8 @@ fronts() {
 # depth, and from a module to each one that writes an impl for its types (impl_edges). A change to
 # src/bin/<file> reaches its own bin; one to src/<mod>.rs or src/<mod>/ the bins
 # that reach <mod>; anything else (lib.rs, Cargo.toml, build.rs) every bin, as does a crate with a
-# macro or a #[path] module, which can carry code where no path names it. Over-reading is safe: a
+# macro or a #[path] module (an attribute line, not the words in a comment or string), which can
+# carry code where no path names it. Over-reading is safe: a
 # word that only looks like a path (std::hash::) adds a bin, never drops one. Measured on the window
 # of ci-queue-run-pick P1: 8 of 17 commits that rebuilt all five fleet fronts changed only
 # src/bench/ (and src/ask/), which only fleet-bench (and agent-ask) run, and picked all 48 unit shards.
@@ -208,7 +209,8 @@ crate_bins() {
   local c=$1 src=$ROOT/$1/src p rel m mods bins b f list edges own
   local modre='^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?mod[[:space:]]+([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*;'
   local -A changed=() bfile=() bpath=()
-  [ -f "$src/lib.rs" ] && ! grep -rqE 'macro_rules!|#\[path' "$src" || { echo '*'; return 0; }
+  [ -f "$src/lib.rs" ] && ! grep -rqE 'macro_rules!' "$src" \
+    && ! grep -rqE '^[[:space:]]*(#\[[^]]*\][[:space:]]*)*#\[path[[:space:]]*=' "$src" || { echo '*'; return 0; }
   mods=$(sed -nE "s/$modre.*/\3/p" "$src/lib.rs" | sort -u)
   # name<TAB>path of each [[bin]], from Cargo.toml.
   bins=$(awk '/^\[\[bin\]\]/ { s = 1; n = p = ""; next } /^\[/ { s = 0 }
