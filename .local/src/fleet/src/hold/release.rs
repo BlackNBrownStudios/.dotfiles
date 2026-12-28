@@ -149,9 +149,18 @@ fn restore_units(lowered: &str, say: &dyn Fn(String)) -> String {
 }
 
 /// The hold is gone: wake dispatch, clear its page, post GO and audit it.
-fn released(resource: &str, reason: &str, note: &str) {
-    // A lifted hold is what held starts back: wake a kick rather than wait for the timer.
-    crate::ask::sys::dispatch_wake(&format!("agent-hold release {resource}"));
+fn released(ctx: &Ctx, resource: &str, reason: &str, note: &str) {
+    use crate::ask::sys::dispatch_lib;
+    // A lifted hold is what held starts back: wake dispatch rather than wait for the timer, and,
+    // when another machine holds the fleet lease, have it pull the release (a kick skips itself
+    // off the holder).
+    dispatch_lib("release", &format!("agent-hold release {resource}"));
+    if crate::store::shared(&ctx.root) {
+        dispatch_lib(
+            "release-holder",
+            &agent_core::store::root().to_string_lossy(),
+        );
+    }
     notify(&["clear", "-i", &format!("hold:{resource}")]);
     notify(&[
         "-p",
@@ -200,7 +209,7 @@ pub(super) fn release(ctx: &Ctx, args: &[String], quiet: bool) -> Run {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
     });
-    released(resource, &reason, &note);
+    released(ctx, resource, &reason, &note);
     say(format!("released: {resource}"));
     // Printed so the caller can send GO to exactly the sessions that were told to stop.
     if !roster.is_empty() {

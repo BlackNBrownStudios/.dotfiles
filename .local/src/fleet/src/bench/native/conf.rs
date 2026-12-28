@@ -23,6 +23,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("BENCH_SOURCES_CMD", "acct_status"),
     ("BENCH_HOLDS_CMD", "dispatch_holds"),
     ("BENCH_ITEMS_CMD", "queue_view --state active"),
+    ("BENCH_HOLD_CHECK_CMD", "agent-hold check"),
     (
         "BENCH_DONE_ITEMS_CMD",
         "queue_view --state done --brief",
