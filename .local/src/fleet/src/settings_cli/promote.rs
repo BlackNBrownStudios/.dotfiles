@@ -3,7 +3,7 @@
 //! file edits are agent-core's ([`agent_core::settings::promote`]); this plans them, checks each on a
 //! scratch copy, and cuts, pushes and opens each repo's branch.
 
-use super::{Cx, Done, Stop};
+use super::{die, Cx, Done, Stop};
 use crate::json::{self, Value};
 use agent_core::forge::remote::{forge_remote, state_dir, Hosts, NotForgejo};
 use agent_core::settings::{promote::edit, Settings};
