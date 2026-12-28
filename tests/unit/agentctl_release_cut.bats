@@ -112,6 +112,8 @@ with_gh_wrapper() {
   local w="$SANDBOX/wrap"
   mkdir -p "$w"
   cp "$REPO_ROOT/.local/bin/gh" "$w/gh"
+  mkdir -p "$SANDBOX/lib"
+  cp "$REPO_ROOT/.local/lib/gh-budget.sh" "$SANDBOX/lib/" # the wrapper sources ../lib from its own place
   printf '#!/usr/bin/env bash\nexit 2\n' > "$w/gh-app"
   chmod +x "$w/gh" "$w/gh-app"
   export PATH="$w:$PATH" GH_REAL="$SANDBOX/bin/gh" GH_CALLS_DIR="$SANDBOX/gh-calls" GH_RETRY_BASE_S=0

@@ -357,7 +357,6 @@ mod tests {
             Ok(close::Cfg {
                 idle_close: Value::Num(60.0),
                 chat_close_h: Value::Num(24.0),
-                keep_hand_open: false,
                 asker: String::new(),
             })
         };

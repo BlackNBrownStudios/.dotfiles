@@ -67,6 +67,8 @@ _fa_lib="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib"
 . "$_fa_lib/cpu-temp.sh"            # read_tctl
 # shellcheck source=../lib/agent-units.sh
 . "$_fa_lib/agent-units.sh"         # AGENT_PANE_SCOPES, for CAP_PROBE
+# shellcheck source=../lib/gh-budget.sh
+. "$_fa_lib/gh-budget.sh"           # GH_BUDGET_RESERVE, the gh wrapper's reserve
 WATCH_TRIP_FILE="${SENTINEL_STATE:-$HOME/.local/state/watch-companion}/fleet-thermal.state"
 
 # fleet_verdict <load1> <cores> <tctl|-> <mem_avail_pct> <held 0|1> [<mem_stall_pct>] -> "VERDICT reason"
@@ -808,11 +810,11 @@ gh_budget() {
     remaining="$wf" reset="$wf_reset" bucket=" (actions/workflows)"
   fi
   line="github: $remaining/$limit REST calls left$bucket, resets $(date -d "@$reset" +%H:%M)"
-  # LOW: under the calls the gh wrapper keeps for gates and merges (gh.BUDGET_RESERVE), with over 20 min to the
+  # LOW: under the calls the gh wrapper keeps for gates and merges (GH_BUDGET_RESERVE), with over 20 min to the
   # reset (2026-10-29 the fleet spent all 5,000 and every gh call failed 40 min).
-  low="$(agent-core settings get gh.BUDGET_RESERVE)"
+  low="$GH_BUDGET_RESERVE"
   if ! [[ "$low" =~ ^[0-9]+$ ]]; then
-    line="$line, gh.BUDGET_RESERVE unreadable so never LOW"
+    line="$line, GH_BUDGET_RESERVE not a number so never LOW"
   elif [ "$remaining" -lt "$low" ] && [ $(( reset - $(date +%s) )) -gt 1200 ]; then
     callers="$(gh_callers)"
     line="$line, LOW${callers:+; last $(( GH_CALLERS_WINDOW_S / 60 )) min on the user token: $callers}"

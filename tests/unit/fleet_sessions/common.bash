@@ -422,10 +422,9 @@ main_change() {
 
 # closed <jq row>: the row jq builds, as `close --judge` writes it (src/sessions/close.rs, the
 # close flow in fleet-states.md), at a 60 minute idle timer and a 24 hour chat timer. SELF names the
-# session asking about itself (close --self). KEEP_HAND_OPEN is the session.KEEP_HAND_OPEN switch,
-# true here (the registry default is false) so the stay and chat cases hold until a test turns it off.
+# session asking about itself (close --self).
 closed() {
-  jq -nc "$1" | FLEET_IDLE_CLOSE_MIN=60 FLEET_CHAT_CLOSE_H=24 FLEET_KEEP_HAND_OPEN="${KEEP_HAND_OPEN:-true}" \
+  jq -nc "$1" | FLEET_IDLE_CLOSE_MIN=60 FLEET_CHAT_CLOSE_H=24 \
     fs close --judge "${SELF:-}"
 }
 

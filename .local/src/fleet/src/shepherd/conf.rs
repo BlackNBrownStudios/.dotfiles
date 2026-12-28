@@ -16,9 +16,9 @@ pub fn value(key: &str) -> String {
     ENV_DEFAULTS.value(key)
 }
 
-/// The debounce setting and the idle close minutes, read in process (agent_core::settings): the
-/// env's FLEET_IDLE_CLOSE_MIN wins over the setting session.FLEET_IDLE_CLOSE_MIN, for a test. Err is
-/// the exit code once the settings layer has said why on stderr.
+/// The debounce setting, read in process (agent_core::settings), and the idle close minutes
+/// (the env, else defaults.conf). Err is the exit code once the settings
+/// layer has said why on stderr.
 fn settings(local: &std::path::Path) -> Result<(String, String), i32> {
     use agent_core::settings::{say, Settings};
     let fail = |e: String| {
@@ -29,12 +29,7 @@ fn settings(local: &std::path::Path) -> Result<(String, String), i32> {
     let debounce = s
         .require("runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN")
         .map_err(fail)?;
-    let idle = env_set("FLEET_IDLE_CLOSE_MIN").unwrap_or_else(|| {
-        s.get("session.FLEET_IDLE_CLOSE_MIN").unwrap_or_else(|e| {
-            say("fleet-shepherd", &e);
-            String::new()
-        })
-    });
+    let idle = value("FLEET_IDLE_CLOSE_MIN");
     Ok((debounce, idle))
 }
 
@@ -46,10 +41,10 @@ pub(super) fn server(session: &str) -> String {
     })
 }
 
-/// session.FLEET_IDLE_CLOSE_MIN as whole minutes, else 1 having said why.
+/// FLEET_IDLE_CLOSE_MIN as whole minutes, else 1 having said why.
 fn idle_min(idle: &str) -> Result<i64, i32> {
     idle.parse().ok().filter(|_| idle.bytes().all(|b| b.is_ascii_digit())).ok_or_else(|| {
-        eprintln!("fleet-shepherd: FLEET_IDLE_CLOSE_MIN is not a whole number (the session.FLEET_IDLE_CLOSE_MIN setting, else the env)");
+        eprintln!("fleet-shepherd: FLEET_IDLE_CLOSE_MIN is not a whole number (the env, else defaults.conf)");
         1
     })
 }
