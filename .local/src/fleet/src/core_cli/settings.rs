@@ -127,7 +127,7 @@ pub fn run(args: &[String]) -> i32 {
     let load = || Settings::load(paths.clone());
     let a = match verb.as_str() {
         "keys" | "has-row" | "covers" | "window-max-days" | "needs-end" | "overrides"
-        | "orphans" | "json-overlay" | "kpi-lines" | "lines" => match load() {
+        | "orphans" | "json-overlay" | "lines" => match load() {
             Ok(s) => ready(&s, verb, rest, &paths, tool),
             Err(e) => Answer::fail(e),
         },
@@ -269,7 +269,6 @@ fn ready(s: &Settings, verb: &str, rest: &[String], paths: &Paths, tool: &str) -
             |text| s.orphans(&text, clock(a(0), paths)),
         )),
         "json-overlay" => Answer::printed(s.json_overlay(a(0), Path::new(a(1)))),
-        "kpi-lines" => Answer::printed(s.kpi_lines(Path::new(a(0)))),
         // lines [GROUP] [--why]: every list line of GROUP, exit 1 when a value is unreadable
         _ => {
             let why = rest.iter().any(|a| a == "--why");

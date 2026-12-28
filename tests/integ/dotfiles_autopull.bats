@@ -1428,6 +1428,25 @@ reload_says() {
   refute_line --partial 'reload'
 }
 
+@test "a host with no systemctl runs no agentctl reload, so the pass says no exit 127 (ar-11534)" {
+  local nosd="$SANDBOX/nosystemctl" d f n dirs
+  mkdir -p "$nosd"
+  IFS=: read -ra dirs <<<"$PATH"
+  for d in "${dirs[@]}"; do
+    for f in "$d"/*; do
+      n=${f##*/}
+      [ "$n" = systemctl ] || [ -e "$nosd/$n" ] || ln -s "$f" "$nosd/$n"
+    done
+  done
+  reload_says 127 'agentctl: line 1364: systemctl: command not found'
+  merge pub v2
+  PATH="$nosd" run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
+  assert_not_called 'agentctl reload --if-stale'
+  refute_line --partial 'reload --if-stale failed'
+}
+
 @test "a failed reload is named on the line and logged, and the pull still succeeds" {
   reload_says 3 'agentctl: bad conf'
   merge pub v2

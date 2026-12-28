@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # Every cap the fleet runs on has a settings registry row: each cap token in the claude-acct sources file is
 # a source.<name>.<opt> row, and each such row a cap still there. Hooks have no rows: each always runs, and a
-# change to one is a PR (ar-11682). The private surfaces (agents/*.conf lines, kpi-thresholds bars) and
+# change to one is a PR (ar-11682). The private surfaces (agents/*.conf lines) and
 # each row's rule in rules.jsonl are settings_registry.bats's, which the private repo's CI runs. Usage:
 # settings.md, "Coverage".
 

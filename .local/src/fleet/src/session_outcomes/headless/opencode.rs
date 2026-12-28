@@ -78,16 +78,15 @@ pub fn messages(db: &str, id: &str) -> Result<Vec<Message>, String> {
 const BUSY: &str = ".timeout 5000";
 
 fn select(db: &str, query: &str) -> Result<Vec<Value>, String> {
+    let docs = json::slurp(&read(db, &format!("{TREE} {query}"))?, "sqlite3's answer")?;
+    Ok(docs.iter().flat_map(Value::items).cloned().collect())
+}
+
+/// `query`'s rows in `db` as sqlite3's JSON text, empty for no row. The one read of an opencode DB:
+/// it waits out a writer's lock, and one it cannot read is an error, never no rows.
+pub fn read(db: &str, query: &str) -> Result<String, String> {
     let got = run(
-        &[
-            "sqlite3",
-            "-readonly",
-            "-cmd",
-            BUSY,
-            "-json",
-            db,
-            &format!("{TREE} {query}"),
-        ],
+        &["sqlite3", "-readonly", "-cmd", BUSY, "-json", db, query],
         &Opt {
             capture_err: true,
             ..Opt::default()
@@ -99,8 +98,7 @@ fn select(db: &str, query: &str) -> Result<Vec<Value>, String> {
             e => e.to_string(),
         });
     }
-    let docs = json::slurp(&got.out, "sqlite3's answer")?;
-    Ok(docs.iter().flat_map(Value::items).cloned().collect())
+    Ok(got.out)
 }
 
 /// What a finished PR call printed; None for any other part of a message.

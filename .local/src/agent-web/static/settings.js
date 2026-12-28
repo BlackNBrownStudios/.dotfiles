@@ -2,8 +2,8 @@
 // The Settings tab, in its inner tabs, each drawn and read only while it shows. Fleet is the
 // registry, from /api/settings (hub_core::settings_page, the page the hub TUI draws
 // too): every setting, its value in force, where that came from, and the one place to change it.
-// Fleet's keys, and Bars' KPI bars, are each one shared table (hub_core::settings_rows::SettingRow,
-// cut by the server to the view keys under FLEET_PRE and BARS_PRE): its section
+// Fleet's keys are one shared table (hub_core::settings_rows::SettingRow, cut by the server to the
+// view keys under FLEET_PRE): its section
 // (hub_core::settings_page::SECTIONS, one per system: Capacity, Runners, Models, ...) is a column and a
 // facet, and each row is a setrow.js `setRow` (the input, how long it lasts, Set and End on the row; a
 // click on the label opens its detail). A runner's keys are rows of section Runners. Each
@@ -22,7 +22,7 @@
 // The overrides file pushes (watcher.rs SETTINGS_EVENT), so the timed re-read (queryTab ms) is only the stale-days clock.
 const SETTINGS_REFRESH_MS = 300e3;
 // The inner tabs each source feeds: the registry, and settings-live.js's switches.
-const SETTINGS_REG = ["fleet", "bars"], SETTINGS_LIVE = ["switches"];
+const SETTINGS_REG = ["fleet"], SETTINGS_LIVE = ["switches"];
 const settingsPart = () => innerOf("settings", st.arg)[0];
 const settingsShows = (parts) => st.tab === "settings" && parts.includes(settingsPart());
 
@@ -47,8 +47,8 @@ const sset = {
 const setPend = (key, what) => pendingAttrs(`set:${key}:${what}`, { lock: `set:${key}` });
 const projPend = (key, field, v = "") => pendingAttrs(`p:${key}:${field}${v ? `:${v}` : ""}`, { lock: `p:${key}` });
 const settingsEpoch = (minute) => (minute ? `@${Math.floor(new Date(minute).getTime() / 1000)}` : "");
-// Every key the read holds: Fleet's and Bars' rows on screen, and Flow's groups.
-const settingsItems = () => (sset.data ? [...(sset.data.fleet?.rows || []), ...(sset.data.bars?.rows || []), ...sset.data.groups.flatMap((g) => g.items)] : []);
+// Every key the read holds: Fleet's rows on screen, and Flow's groups.
+const settingsItems = () => (sset.data ? [...(sset.data.fleet?.rows || []), ...sset.data.groups.flatMap((g) => g.items)] : []);
 const settingsItemOf = (key) => settingsItems().find((i) => i.key === key);
 // What the editor shows: the draft while one is being typed, else the value now in force. Drawing never stores one, so a refresh shows the fresh value.
 const settingsDraft = (it) => sset.draft[it.key] || { value: it.kind === "bool" ? it.value_text : it.value_text === "-" ? "" : it.value_text, lasts: "", from: "", until: "" };
@@ -106,20 +106,17 @@ function settingsRecent() {
   return cfold("settings-recent", secHead("", "Recent changes", t.data ? t.data.table.total : null, "", "span"), body, sset.open, true);
 }
 
-// Fleet's keys and Bars' KPI bars: each one shared table of setting rows (hub_core::settings_rows::
-// SettingRow), its view under its own keys in the URL and in /api/settings (settings.rs FLEET_PRE,
-// BARS_PRE), read with the registry. Intake's and dispatch's keys are Flow's link panels
+// Fleet's keys: one shared table of setting rows (hub_core::settings_rows::SettingRow), its view
+// under its own keys in the URL and in /api/settings (settings.rs FLEET_PRE), read with the registry. Intake's and dispatch's keys are Flow's link panels
 // (flow-intake.js, flow-dispatch.js).
-const FLEET_PRE = "f", BARS_PRE = "k";
+const FLEET_PRE = "f";
 const SETTING_COLS = { setting: ["setting"], section: ["section"], value: ["value", "", true], source: ["source"], by: ["by", "", true], since: ["since", "n", true] };
 const settingsRegBody = (v, none) => (v.rows.length
   ? tblPanel(tblHead(v.table, SETTING_COLS), v.rows.map((it) => setRow(it, { ...settingsRowOpts(), section: true })), "setrows")
   : tblEmpty(v.table, none, "panel muted"));
 const settingsTable = (id, pre, part, hint, none) => settingsTbl(id, pre, hint, () => sset.data?.[part], () => settingsRefresh(), (v) => settingsRegBody(v, none));
 const fleetT = settingsTable("set-fleet", FLEET_PRE, "fleet", "search, or section:Runners", "No setting is in the registry.");
-const barsT = settingsTable("set-bars", BARS_PRE, "bars", "search, or changed", "No KPI bar is in the registry.");
 const settingsBody = (d) => settingsTally(d) + fleetT.html() + settingsRecent();
-const settingsBars = () => barsT.html();
 
 // The field in use keeps focus through a repaint: a timed re-read or a pushed event redraws the tab.
 const settingsFocus = () => {
@@ -136,20 +133,19 @@ const settingsFocus = () => {
 function settingsRender() {
   if (st.tab === "flow") { intakePaint(); dispatchPaint(); return; }
   const el = $("settings");
-  if (!el || st.tab !== "settings" || [fleetT, barsT, liveHoldT, recentT].some((t) => t.repaint())) return;
+  if (!el || st.tab !== "settings" || [fleetT, liveHoldT, recentT].some((t) => t.repaint())) return;
   const f = settingsFocus();
   const reg = (draw) => (!sset.data ? readPanel(sset.err, "Reading the settings...")
     : stalePanel(sset.err) + (sset.data.error ? errPanel(errText(sset.data.error), { card: true }) : draw(sset.data)));
   const parts = {
     fleet: () => innerWrap("settings", "settings", reg(settingsBody)),
-    bars: () => innerWrap("settings", "bars", reg(settingsBars)),
     switches: () => innerWrap("settings", "switches", settingsLiveBody(settingsSwitches)),
   };
   paint(el, innerStrip("settings") + pageHead("", "Settings") + settingsToast() + parts[settingsPart()](), sset.open);
   if (f) el.querySelector(f[0])?.focus();
 }
 
-// /api/settings with the views of Fleet's and Bars' tables (fq, ks, ...), and /api/settings/projects
+// /api/settings with the view of Fleet's table (fq, fs, ...), and /api/settings/projects
 // with those of Flow's two project tables (flow-intake.js, flow-dispatch.js), whose view keys carry
 // these prefixes (gbq, dpq, ...) in the URL and in the API (settings.rs INTAKE_PRE, DISPATCH_PRE).
 // Declared here, not in those scripts: every landing read asks each tab for its reads, and one that
@@ -157,7 +153,7 @@ function settingsRender() {
 const GATES_PRE = "gb";
 const CONTROLS_PRE = "dp";
 const settingsPath = () => {
-  const p = tblViews(st.views.settings, [FLEET_PRE, BARS_PRE]);
+  const p = tblViews(st.views.settings, [FLEET_PRE]);
   return "/api/settings" + (p ? "?" + p : "");
 };
 const settingsProjectsPath = () => {
