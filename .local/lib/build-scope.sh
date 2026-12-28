@@ -3,7 +3,7 @@
 # in its own transient scope with a MemoryMax, at most as many jobs as that budget holds, as the OOM
 # killer's first pick, at nice 19 and in the idle IO class. The one home for it: dotfiles-autopull's
 # building() and the installer's build_local_rust_tools() (fleet-node install, home-config's fleet-worker
-# play) build here, and so does pre-push's rust gate (through .local/bin/build-scope), so none can fill the
+# play) build here, and so does pre-push's rust gate, so none can fill the
 # user slice and get a bystander killed.
 # Why: a build in the caller's session scope shares the slice's MemoryMax with every session, and the
 # kernel kills by score, not by who filled it: agent-web's rustc at 2.8 GB and 1.9 GB filled ctl-hel1's

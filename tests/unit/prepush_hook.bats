@@ -28,10 +28,9 @@ setup() {
 
 # mkrepo: an empty repo with the hook, one commit, and origin/main at it.
 mkrepo() {
-  mkdir -p "$W/.githooks" "$W/tests/unit" "$W/.local/lib" "$W/.local/bin"
+  mkdir -p "$W/.githooks" "$W/tests/unit" "$W/.local/lib"
   cp "$HOOK" "$W/.githooks/pre-push"
   cp "$REPO/.local/lib/machine-role.sh" "$REPO/.local/lib/build-scope.sh" "$W/.local/lib/"
-  cp "$REPO/.local/bin/build-scope" "$W/.local/bin/"
   git -C "$W" init -q -b main
   git -C "$W" config user.name t && git -C "$W" config user.email t@t
   printf 'x\n' >"$W/README"
@@ -102,7 +101,7 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   assert_line "rust CLIPPY=1 RUST_TESTS=0 .local/src/c1"
 }
 
-@test "the rust step builds in the host's build slot with a job cap, and is left to CI while another build holds it or the slice has no room (ar-11404)" {
+@test "the rust step builds in the host's build slot with a job cap, and is left to CI while another build holds it, the slice has no room or its cap killed it (ar-11404)" {
   mkrepo; stubs
   stub tests/rust.sh 'echo "rust jobs=$CARGO_BUILD_JOBS $*" >>"$CALLS"'
   export STUB_CRATES=.local/src/c1
@@ -126,6 +125,23 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   assert_success
   [[ "$stderr" == *"rust left to CI (the user slice had no room for a build"* ]] || fail "$stderr"
   [ ! -s "$CALLS" ]
+
+  # killed at its scope's cap: nothing said of the sources; any other red still refuses
+  slice_fixture "$BATS_TEST_TMPDIR/cg" max 0
+  stub tests/rust.sh 'exit 137'
+  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
+  assert_success
+  [[ "$stderr" == *"rust left to CI (killed at its scope's memory cap, exit 137)"* ]] || fail "$stderr"
+  stub tests/rust.sh 'echo "clippy: c1 FAILED"; exit 1'
+  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
+  assert_failure 1
+  [[ "$stderr" == *"rust fmt+clippy FAILED"* && "$stderr" == *"clippy: c1 FAILED"* ]] || fail "$stderr"
+
+  # a slot that cannot be taken says why and refuses
+  rm -rf "$DOTFILES_AUTOPULL_BUILD_DIR" && : >"$DOTFILES_AUTOPULL_BUILD_DIR"
+  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
+  assert_failure 1
+  [[ "$stderr" == *"rust: the build slot could not be taken (exit 1)"* ]] || fail "$stderr"
 }
 
 @test "a pick that says full is left to CI and nothing runs for it" {
