@@ -10,12 +10,13 @@
 # backend, inside bwrap with /dev/input an empty tmpfs: it reads no key or mouse of the desktop,
 # draws on a headless output only, and has its own XDG_RUNTIME_DIR, so hyprctl here never reaches
 # the desktop's session. It loads only look-and-feel and keybindings from config-dir (default:
-# the main checkout), never autostart. Each bind's action is recorded as it is made, so
+# the checkout this script is in), never autostart. Each bind's action is recorded as it is made, so
 # `hyprctl eval` runs the exact closure the chord runs; a real key press is not driven.
 # Needs Hyprland, bwrap, kitty (the stand-in) and jq.
 set -euo pipefail
 
-conf=${1:-$HOME/.dotfiles/.config/hypr}
+# Default: the config this script sits in, so a worktree's copy tests the worktree's binds.
+conf=$(cd "${1:-$(dirname "$0")/..}" && pwd)
 [[ -f $conf/conf/keybindings.lua ]] || { echo "pip-headless-check: no conf/keybindings.lua under $conf" >&2; exit 2; }
 for bin in Hyprland hyprctl bwrap kitty jq; do
   command -v "$bin" >/dev/null || { echo "pip-headless-check: $bin not on PATH" >&2; exit 2; }
@@ -120,20 +121,28 @@ echo "bare pin:      $control"
 ev 'PRESS("SUPER + SHIFT + P")'
 before=$(client)
 echo "after chord:   $before"
+ws_before=$(hc -j activeworkspace | jq '.id')
 ev 'PRESS("SUPER + 2")'
 after=$(client)
-echo "workspace:     $(hc -j activeworkspace | jq -c '{id}')"
+ws_after=$(hc -j activeworkspace | jq '.id')
+echo "workspace:     $ws_before -> $ws_after"
 echo "after switch:  $after"
 
 # hyprctl reports at and size in layout units, the monitor in pixels: divide by its scale.
 mon=$(hc -j monitors | jq -c '.[0] | {x, y, scale, width: (.width / .scale), height: (.height / .scale)}')
 echo "monitor:       $mon"
-ok=0
-jq -e -n --argjson c "$control" '$c.pinned == false and $c.fullscreen == 1' >/dev/null || { echo "control: the stand-in is not in the game's state"; ok=1; }
-for c in "$before" "$after"; do
-  jq -e -n --argjson c "$c" --argjson m "$mon" '
-    $c.pinned and $c.floating and $c.fullscreen == 0 and $c.size == [640, 360]
-    and ($m.x + $m.width - $c.at[0] - $c.size[0]) <= 50 and ($c.at[1] - $m.y) <= 50' >/dev/null || ok=1
-done
-if ((ok == 0)); then echo "PASS: pinned in the top-right corner before and after the switch"; else echo "FAIL"; fi
-exit "$ok"
+# Each check prints its name when it fails. A corner gap is 0 to 50 layout units from the
+# right and top edges, so a window pushed off screen fails too.
+fails=$(printf '{"control":%s,"before":%s,"after":%s,"mon":%s,"ws":[%s,%s]}' \
+  "$control" "$before" "$after" "$mon" "$ws_before" "$ws_after" | jq -r '
+  def corner(c): (.mon.x + .mon.width - c.at[0] - c.size[0]) as $r | (c.at[1] - .mon.y) as $t
+    | c.pinned and c.floating and c.fullscreen == 0 and c.size == [640, 360]
+      and $r >= 0 and $r <= 50 and $t >= 0 and $t <= 50;
+  [ (if .control.pinned == false and .control.fullscreen == 1 then empty else "control: the stand-in is not in the game state" end),
+    (if .ws[0] != .ws[1] and .ws[1] == 2 then empty else "the workspace did not switch to 2" end),
+    (if .after.workspace == .ws[1] then empty else "the window did not follow the switch" end),
+    (if corner(.before) then empty else "not pinned in the corner after the chord" end),
+    (if corner(.after) then empty else "not pinned in the corner after the switch" end) ] | .[]')
+if [[ -z $fails ]]; then echo "PASS: pinned in the top-right corner before and after the switch"; exit 0; fi
+echo "FAIL: $fails"
+exit 1
