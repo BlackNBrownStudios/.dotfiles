@@ -674,18 +674,26 @@ pub fn goal_check(phases: &str, full: &str) -> String {
 const BRIEF_TAIL: &str = ". Read the plan whole, then do ONLY ";
 
 /// The numbers of the lines whose titles are the ones a brief item_rows wrote names (`rest`: its text after
-/// ` of the plan `), each title on exactly one line: none for a brief written by hand, empty when a title is on
-/// no line or on two. Only planfollow reads it: two rows minted on one id are the one case the id cannot tell apart.
+/// ` of the plan `), each title on exactly one line: none for a brief written by hand or a title on two lines (its
+/// filed number tells those apart), empty when a title is on no line. Only planfollow reads it: two rows minted on
+/// one id are the one case the id cannot tell apart.
 pub fn titled_lines(list: &[Phase], rest: &str) -> Option<String> {
     let (_, words) = rest.split_once(": ")?;
     let (titles, _) = words.split_once(BRIEF_TAIL)?;
-    let at = |t: &str| {
-        let mut hit = list.iter().filter(|p| title(&bare_name(&p.name)) == t);
-        let p = hit.next()?;
-        hit.next().is_none().then(|| n_text(&p.n))
-    };
-    let ns: Option<Vec<String>> = titles.split("; ").map(at).collect();
-    Some(ns.map(|ns| ns.join(" ")).unwrap_or_default())
+    let mut ns = Vec::new();
+    let mut lost = false;
+    for t in titles.split("; ") {
+        let hits: Vec<&Phase> = list
+            .iter()
+            .filter(|p| title(&bare_name(&p.name)) == t)
+            .collect();
+        match hits[..] {
+            [p] => ns.push(n_text(&p.n)),
+            [] => lost = true,
+            _ => return None,
+        }
+    }
+    Some(if lost { String::new() } else { ns.join(" ") })
 }
 
 const GOAL_TAIL: &str = ", merged as the plan lays out";

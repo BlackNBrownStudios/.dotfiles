@@ -789,20 +789,35 @@ mod tests {
         assert_eq!((row("waiting"), row("backlog")), (0, 1));
     }
 
-    #[test]
-    fn a_done_row_lands_the_lines_that_carry_its_id_now() {
+    /// The brief add --plan writes for phase `n` of /x/p.md.
+    fn brief(n: &str, title: &str) -> String {
+        format!(
+            "Phase {n} of the plan /x/p.md: {title}. Read the plan whole, then do ONLY this phase"
+        )
+    }
+
+    /// The phases done row ar-1, in `state` with detail `d`, lands on `list`.
+    fn at(list: &[plan::Phase], state: &str, d: &str) -> Vec<(String, String)> {
+        let b = format!(
+            r#"{{"rows":[],"done":[{{"id":"ar-1","state":"{state}","details":["{d}"]}}]}}"#
+        );
+        rows_landed(&json::parse(&b).unwrap(), "/x/p.md", "", list)
+    }
+
+    fn on(n: &str) -> Vec<(String, String)> {
+        vec![(n.to_string(), "ar-1".to_string())]
+    }
+
+    /// The reader, a new step and the writer, the reader carrying row ar-1.
+    fn landed_list() -> Vec<plan::Phase> {
         let mut list = lines(&["the reader", "a new step", "port the writer"]);
         list[0].row = Some("ar-1".into());
-        let brief = |n: &str, title: &str| {
-            format!("Phase {n} of the plan /x/p.md: {title}. Read the plan whole, then do ONLY this phase")
-        };
-        let at = |list: &[plan::Phase], state: &str, d: &str| {
-            let b = format!(
-                r#"{{"rows":[],"done":[{{"id":"ar-1","state":"{state}","details":["{d}"]}}]}}"#
-            );
-            rows_landed(&json::parse(&b).unwrap(), "/x/p.md", "", list)
-        };
-        let on = |n: &str| vec![(n.to_string(), "ar-1".to_string())];
+        list
+    }
+
+    #[test]
+    fn a_done_row_lands_the_lines_that_carry_its_id_now() {
+        let mut list = landed_list();
         assert_eq!(at(&list, "done", &brief("1", "the reader")), on("1"));
         // Filed as phase 2 under other words: the line that carries its id is its phase.
         assert_eq!(at(&list, "done", &brief("2", "gone")), on("1"));
@@ -820,16 +835,17 @@ mod tests {
             ),
             vec![]
         );
+        // A brief naming a path that is gone, with no line carrying its id, lands nothing either.
+        let gone = brief("1", "the reader").replace("/x/", "/gone/");
+        assert_eq!(at(&list, "done", &gone), vec![]);
+        // A row id is one row's on the whole board: the line that carries it places it, whatever path it names.
         list[0].row = Some("ar-1".into());
-        // A plan of the same name that is gone from its path is not this one.
-        assert_eq!(
-            at(
-                &list,
-                "done",
-                &brief("1", "the reader").replace("/x/", "/gone/")
-            ),
-            vec![]
-        );
+        assert_eq!(at(&list, "done", &gone), on("1"));
+    }
+
+    #[test]
+    fn a_done_row_lands_only_for_its_mark_and_real_work() {
+        let list = landed_list();
         // A row a phase took lands the phase its mark brings, not the one its own words name (ar-11151).
         let mark = taken_mark(&[]);
         let took = format!(
@@ -838,9 +854,10 @@ mod tests {
             brief("3", "port the writer")
         );
         assert_eq!(at(&list, "done", &took), on("1"));
-        // Neither a dropped row nor one that only cites the plan lands a phase.
+        // A dropped row lands no phase; one that only cites the plan lands one only on a line that carries its id.
         assert_eq!(at(&list, "dropped", &brief("1", "the reader")), vec![]);
-        assert_eq!(at(&list, "done", "see /x/p.md"), vec![]);
+        assert_eq!(at(&list, "done", "see /x/p.md"), on("1"));
+        assert_eq!(at(&lines(&["the reader"]), "done", "see /x/p.md"), vec![]);
         // Closed on its item's word alone, with no PR, it did no phase work (ar-10505).
         let closed = |prs: &str| {
             let b = format!(
