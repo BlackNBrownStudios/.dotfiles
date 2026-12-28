@@ -518,12 +518,13 @@ renew_one() {
       0) h=1 ;;
       1) h=0; unpublish
          [ "$HELD_TO" -gt "$(now)" ] || echo "fleet-lease: $(held_by)" ;;
-      # No remote took the write: keep what the last write says until it lapses, and say so. On a machine
-      # whose own record names it the renewal failed, so the unit fails too: silent, the pinned lease lapsed
-      # on razer-laptop with three empty runs in the journal (2026-12-22, ar-11311).
+      # No remote took the write: keep what the last write says until it lapses, and say so. On the holder
+      # (a live record, or a pinned lease its record names, which no other machine takes) the renewal failed,
+      # so the unit fails too: silent, the pinned lease lapsed on razer-laptop with three empty runs in the
+      # journal (2026-12-22, ar-11311). A lapsed unpinned lease is no longer this machine's to renew.
       *) if held; then h=1; fi
          echo "fleet-lease: $ME could not renew or take the $NAME lease: $TAKE_WHY" >&2
-         ! own_record || FAILED=1 ;;
+         if held || { own_record && lease_pinned; }; then FAILED=1; fi ;;
     esac
   fi
   follow "$h"

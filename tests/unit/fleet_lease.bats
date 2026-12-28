@@ -437,6 +437,13 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   run on b renew
   assert_success
   assert_line "fleet-lease: b could not renew or take the fleet lease: origin did not answer, nor did backup"
+  # A lapsed unpinned lease its record names is no longer its own: it says so, and does not fail.
+  export FLEET_LEASE_NOW=$((T0 + 900))
+  FLEET_LEASE_PINNED='' run on a renew
+  assert_success
+  assert_line "fleet-lease: a could not renew or take the fleet lease: origin did not answer, nor did backup"
+  # Pinned, the same lapsed record is still the holder's, so it fails.
+  run -1 on a renew
   # The negative control: origin answers again and the holder's renew passes, silent.
   conf "$ORIGIN"
   run on a renew
