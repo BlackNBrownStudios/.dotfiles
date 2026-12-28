@@ -18,7 +18,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// Who writes a reap move in the chain record (REAP_BY of the bash `reap_move`).
-const REAP_BY: &str = "fleet-dispatch-reap"; // mechanism: the actor name the record's lines carry
+pub(super) const REAP_BY: &str = "fleet-dispatch-reap"; // mechanism: the actor name the record's lines carry
 
 /// The pass-wide holds of gates.tsv, each published as a 0/1.
 const HOLDS: [&str; 8] = [

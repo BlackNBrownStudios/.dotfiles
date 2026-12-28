@@ -6,8 +6,9 @@
 //! changes the same files, since that is all two changes need kept apart: held by area, one parked
 //! item once held 11 queued items and about 72 rows (ar-10103).
 //!
-//! The one `fleet-dispatch store` op (cli.rs routes each call to this table):
-//! runnable --want kept|held|holders --active F < queued   kept: the queued items a pass may start; held: those a gate holds back, each with `held: {gate, by}` (live and merge-queue add `say`, the clause held_mark logs); holders: `<slug> TAB <key>` of each lock held (core.sh runnable_read)
+//! The `fleet-dispatch store` ops (cli.rs routes each call to this table):
+//! runnable --want kept|held|holders --active F < queued   kept: the queued items a pass may start; held: those a gate holds back, each with `held: {gate, by}` (live and merge-queue add `say`, the clause held_mark logs); holders: `<slug> TAB <key>` of each lock held
+//! pass-queue --want kept|held [--points 1] [--snap 1] [--scratch D] [< active]   runnable over its own reads, the active items on stdin with --snap, rc 1 and a stderr line when either does not read (core.sh runnable_read)
 
 use super::op::{lines, Ops};
 use super::sys;
@@ -646,7 +647,12 @@ fn runnable_op(c: &Call) -> Result<i32, String> {
         return lines(held.iter().map(|(s, k)| format!("{s}\t{k}")).collect());
     }
     let queued = json::slurp(&c.stdin_text()?, "stdin")?;
-    let r = match read(&queued, &active, super::queued::holds) {
+    pick(want, &queued, &active)
+}
+
+/// The rows of `want` (kept or held) over this machine's reads: rc 1 and a stderr line when they do not read.
+fn pick(want: &str, queued: &[Value], active: &[Value]) -> Result<i32, String> {
+    let r = match read(queued, active, super::queued::holds) {
         Ok(r) => r,
         Err(why) => {
             say(sys::TOOL, &why);
@@ -661,7 +667,50 @@ fn runnable_op(c: &Call) -> Result<i32, String> {
     lines(rows.iter().map(Value::to_json).collect())
 }
 
-pub(crate) const OPS: &Ops = &[("runnable", &["--want", "--active"], 0, runnable_op)];
+/// `pass-queue`: `runnable` with its own reads, the queued list (`--points` joins each row's points) and the
+/// active items (`--active F` when the caller holds a snapshot of them, else the scratch dir's one read).
+fn pass_queue_op(c: &Call) -> Result<i32, String> {
+    let want = need(c, "--want")?;
+    let mut list = vec!["list", "--json"];
+    list.extend(c.flag("--points").map(|_| "--points"));
+    list.extend(["--state", "queued"]);
+    let r = sys::queue_read(&list);
+    let queued = match json::slurp(&r.out, "agent-queue list")
+        .ok()
+        .filter(|_| r.ok())
+    {
+        Some(q) => q,
+        None => {
+            say(sys::TOOL, "runnable: agent-queue list failed");
+            return Ok(1);
+        }
+    };
+    let active = match c.flag("--snap").filter(|v| !v.is_empty()) {
+        Some(_) => json::slurp(&c.stdin_text()?, "stdin").ok(),
+        None => {
+            let (rc, text) = super::snap::active(c.flag("--scratch").unwrap_or(""));
+            json::slurp(&text, "active items").ok().filter(|_| rc == 0)
+        }
+    };
+    let Some(active) = active else {
+        say(
+            sys::TOOL,
+            "runnable: lock_holders could not read the active items",
+        );
+        return Ok(1);
+    };
+    pick(want, &queued, &active)
+}
+
+pub(crate) const OPS: &Ops = &[
+    ("runnable", &["--want", "--active"], 0, runnable_op),
+    (
+        "pass-queue",
+        &["--want", "--points", "--snap", "--scratch"],
+        0,
+        pass_queue_op,
+    ),
+];
 
 #[cfg(test)]
 mod tests {
