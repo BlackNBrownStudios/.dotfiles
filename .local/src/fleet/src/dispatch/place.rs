@@ -491,7 +491,11 @@ pub(crate) const OPS: &Ops = &[
     }),
     ("host-lacks-clone", &[], 2, |c| {
         let t = Table::load(c)?;
-        Ok(verdict(lacks_clone(&t, c.word(0, "a machine")?, c.word(1, "a directory")?)))
+        Ok(verdict(lacks_clone(
+            &t,
+            c.word(0, "a machine")?,
+            c.word(1, "a directory")?,
+        )))
     }),
     ("host-rooms", &["--own"], 0, |c| {
         for (name, room) in rooms(&Table::load(c)?, c.flag("--own").is_some()) {

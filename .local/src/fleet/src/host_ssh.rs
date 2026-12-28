@@ -48,9 +48,17 @@ impl Env {
         Env {
             stdin: var("FLEET_SSH_STDIN") == "1" || tty,
             tty,
-            deadline: if tty || !digits { 0 } else { given.parse().unwrap_or(0) },
+            deadline: if tty || !digits {
+                0
+            } else {
+                given.parse().unwrap_or(0)
+            },
             wedged_dir: (!dir.is_empty()).then(|| PathBuf::from(dir)),
-            ssh_secs: if secs.is_empty() { SSH_SECS.into() } else { secs },
+            ssh_secs: if secs.is_empty() {
+                SSH_SECS.into()
+            } else {
+                secs
+            },
             home: var("HOME"),
             path: var("PATH"),
             lang: var("LANG"),
@@ -97,7 +105,8 @@ fn bare_assignment(w: &str) -> bool {
         return false;
     };
     let mut c = name.chars();
-    c.next().is_some_and(|f| f.is_ascii_alphabetic() || f == '_')
+    c.next()
+        .is_some_and(|f| f.is_ascii_alphabetic() || f == '_')
         && c.all(|b| b.is_ascii_alphanumeric() || b == '_')
         && !value.contains(|b: char| b.is_whitespace() || ";&|".contains(b))
 }
@@ -151,7 +160,11 @@ pub fn ssh_argv(dest: &str, opts: &[String], cmd: &[String], e: &Env) -> Vec<Str
     v.extend(opts.iter().cloned());
     v.push(dest.into());
     v.push(REMOTE_ENV.into());
-    v.push(format!("{}{}", identity(cmd.first().map_or("", String::as_str), e), quoted(cmd)));
+    v.push(format!(
+        "{}{}",
+        identity(cmd.first().map_or("", String::as_str), e),
+        quoted(cmd)
+    ));
     v
 }
 
@@ -159,11 +172,17 @@ pub fn ssh_argv(dest: &str, opts: &[String], cmd: &[String], e: &Env) -> Vec<Str
 /// is set, outside the caller's tmux client (a login over ssh is in none), and the queue identity only for
 /// an agent-queue command.
 pub fn here_argv(cmd: &[String], e: &Env) -> Vec<String> {
-    let mut v: Vec<String> = ["env", "-u", "TMUX", "-u", "TMUX_PANE"].map(String::from).into();
+    let mut v: Vec<String> = ["env", "-u", "TMUX", "-u", "TMUX_PANE"]
+        .map(String::from)
+        .into();
     if !is_queue(cmd.first().map_or("", String::as_str)) {
         v.extend(["-u", "AGENT_QUEUE_ITEM", "-u", "CLAUDE_CODE_SESSION_ID"].map(String::from));
     }
-    let lang = if e.lang.is_empty() { "C.UTF-8" } else { &e.lang };
+    let lang = if e.lang.is_empty() {
+        "C.UTF-8"
+    } else {
+        &e.lang
+    };
     v.push(format!("PATH={}/.local/bin:{}", e.home, e.path));
     v.push(format!("LANG={lang}"));
     v.extend(cmd.iter().cloned());
@@ -172,8 +191,16 @@ pub fn here_argv(cmd: &[String], e: &Env) -> Vec<String> {
 
 /// Run `argv` with the call's stdin and stdout, and its exit as bash reports it (128 plus the signal).
 fn spawn(argv: &[String], keep_stdin: bool) -> i32 {
-    let stdin = if keep_stdin { Stdio::inherit() } else { Stdio::null() };
-    match Command::new(&argv[0]).args(&argv[1..]).stdin(stdin).status() {
+    let stdin = if keep_stdin {
+        Stdio::inherit()
+    } else {
+        Stdio::null()
+    };
+    match Command::new(&argv[0])
+        .args(&argv[1..])
+        .stdin(stdin)
+        .status()
+    {
         Ok(s) => rc_of(s),
         Err(e) => {
             eprintln!("fleet-hosts: {}: {e}", argv[0]);
@@ -199,7 +226,10 @@ pub fn ssh(dest: &str, opts: &[String], cmd: &[String], e: &Env) -> i32 {
     let rc = spawn(&ssh_argv(dest, opts, cmd, e), e.stdin);
     // timeout's 124 (137 after -k) is also what a worker's own `timeout`, or its OOM killer, exits with. No
     // call outlives the deadline without ours firing, so one that ran at least that long is ours.
-    if e.deadline > 0 && (rc == 124 || rc == 137) && start.elapsed() >= Duration::from_secs(e.deadline) {
+    if e.deadline > 0
+        && (rc == 124 || rc == 137)
+        && start.elapsed() >= Duration::from_secs(e.deadline)
+    {
         eprintln!("fleet-hosts: {dest} did not finish in {}s", e.deadline);
         if let (Some(m), Some(d)) = (mark, e.wedged_dir.as_ref()) {
             let _ = std::fs::create_dir_all(d).and_then(|()| std::fs::write(m, ""));
@@ -248,7 +278,10 @@ mod tests {
 
     #[test]
     fn each_word_is_single_quoted_and_a_quote_in_it_closes_and_reopens() {
-        assert_eq!(quoted(&w(&["printf", "a b", "it's", "=x"])), r"'printf' 'a b' 'it'\''s' '=x' ");
+        assert_eq!(
+            quoted(&w(&["printf", "a b", "it's", "=x"])),
+            r"'printf' 'a b' 'it'\''s' '=x' "
+        );
     }
 
     #[test]
@@ -261,7 +294,10 @@ mod tests {
 
     #[test]
     fn one_word_holding_an_assignment_and_more_runs_as_a_bash_string() {
-        assert_eq!(legacy(w(&["x=1; echo $x"])), w(&["bash", "-c", "x=1; echo $x"]));
+        assert_eq!(
+            legacy(w(&["x=1; echo $x"])),
+            w(&["bash", "-c", "x=1; echo $x"])
+        );
         assert_eq!(legacy(w(&["x=1"])), w(&["x=1"]));
         assert_eq!(legacy(w(&["a=b c"])), w(&["bash", "-c", "a=b c"]));
         assert_eq!(legacy(w(&["true", "a=b c"])), w(&["true", "a=b c"]));
@@ -275,7 +311,10 @@ mod tests {
             queue_item: "it's".into(),
             ..env()
         };
-        assert_eq!(identity("/x/agent-queue", &e), r"'CLAUDE_CODE_SESSION_ID=s1' 'AGENT_QUEUE_ITEM=it'\''s' ");
+        assert_eq!(
+            identity("/x/agent-queue", &e),
+            r"'CLAUDE_CODE_SESSION_ID=s1' 'AGENT_QUEUE_ITEM=it'\''s' "
+        );
         // NEGATIVE CONTROL: any other command, and a caller with none
         assert_eq!(identity("fleet-dispatch", &e), "");
         assert_eq!(identity("agent-queue", &env()), "");
@@ -293,24 +332,38 @@ mod tests {
 
     #[test]
     fn a_deadline_puts_timeout_first_and_stdin_drops_the_n_and_a_tty_asks_for_one() {
-        let e = Env { deadline: 30, stdin: true, ..env() };
+        let e = Env {
+            deadline: 30,
+            stdin: true,
+            ..env()
+        };
         let v = ssh_argv("d", &[], &w(&["true"]), &e);
         assert_eq!(v[..6].join(" "), "timeout --foreground -k 5 30 ssh");
         assert!(!v.contains(&"-n".to_string()) && v.contains(&"-T".to_string()));
-        let t = Env { tty: true, stdin: true, ..env() };
+        let t = Env {
+            tty: true,
+            stdin: true,
+            ..env()
+        };
         let v = ssh_argv("d", &[], &w(&["true"]), &t);
         assert!(v.contains(&"-t".to_string()) && !v.contains(&"timeout".to_string()));
     }
 
     #[test]
     fn the_call_here_drops_tmux_and_the_queue_identity_unless_it_is_agent_queue() {
-        let e = Env { lang: "en_US.UTF-8".into(), ..env() };
+        let e = Env {
+            lang: "en_US.UTF-8".into(),
+            ..env()
+        };
         assert_eq!(
             here_argv(&w(&["true"]), &e).join(" "),
             "env -u TMUX -u TMUX_PANE -u AGENT_QUEUE_ITEM -u CLAUDE_CODE_SESSION_ID PATH=/h/.local/bin:/bin LANG=en_US.UTF-8 true"
         );
         let q = here_argv(&w(&["agent-queue", "show"]), &env());
-        assert_eq!(q.join(" "), "env -u TMUX -u TMUX_PANE PATH=/h/.local/bin:/bin LANG=C.UTF-8 agent-queue show");
+        assert_eq!(
+            q.join(" "),
+            "env -u TMUX -u TMUX_PANE PATH=/h/.local/bin:/bin LANG=C.UTF-8 agent-queue show"
+        );
     }
 
     #[test]
@@ -318,7 +371,11 @@ mod tests {
         let d = std::env::temp_dir().join(format!("host-ssh-wedged-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("kb@h"), "").unwrap();
-        let e = Env { deadline: 3, wedged_dir: Some(d.clone()), ..env() };
+        let e = Env {
+            deadline: 3,
+            wedged_dir: Some(d.clone()),
+            ..env()
+        };
         assert_eq!(ssh("kb@h", &[], &w(&["true"]), &e), hosts::SSH_LOST);
         let _ = std::fs::remove_dir_all(&d);
     }
