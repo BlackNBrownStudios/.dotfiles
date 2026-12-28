@@ -60,3 +60,4 @@ agent-notify -p normal -t "Session spend: ${CWD##*/}" ${REF:+-r "tmux:$REF"} \
 
 find "$DIR" -type f -mtime +7 -delete || true
 exit 0
+# Rust or bash: Bash: glue, a Claude hook that reads its payload and calls our tools as programs | carried by: stays | system: telemetry

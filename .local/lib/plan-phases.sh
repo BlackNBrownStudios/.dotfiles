@@ -437,3 +437,4 @@ plan_carried() {
   plan_store_ready || return 2
   _pp_checked plan-carried --filed "${PLANS_FILED:-${FLEET_DISPATCH_DIR:-$_PP_DISPATCH}/plans-filed}" -- "$1" <<<"$2"
 }
+# Rust or bash: Rust: plan phase reads and the plan hooks' decisions over the plan store | carried by: outbox: the plan hooks and plan-phases.sh in Rust | system: dispatch

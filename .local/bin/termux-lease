@@ -124,3 +124,4 @@ case "${1:-}" in
   install) cmd_install ;;
   *) sed -n '2,7s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

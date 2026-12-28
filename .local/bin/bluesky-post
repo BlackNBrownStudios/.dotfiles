@@ -96,3 +96,4 @@ xrpc com.atproto.repo.createRecord "$work/post" "$token"
 uri="$(jq -r '.uri // empty' "$work/body")"
 [[ "$uri" == at://*/app.bsky.feed.post/* ]] || die "createRecord returned no post uri; check the profile"
 printf 'https://bsky.app/profile/%s/post/%s\n' "$handle" "${uri##*/}"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

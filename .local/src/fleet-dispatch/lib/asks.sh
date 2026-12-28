@@ -131,3 +131,4 @@ ask_answered_requeue() {
 # queue_on_ask <slug> <tags> <ask tag> <state> -- the item waits in queued/ on the ask, moved --if <state> (fleet
 # src/dispatch/askhome.rs). Fails when the move was refused.
 queue_on_ask() { dispatch_store queue-on-ask --tags "$2" --tag "$3" --state "$4" -- "$1" </dev/null; }
+# Rust or bash: Rust, `src/dispatch/` | carried by: ar-8103 (P29) | system: dispatch

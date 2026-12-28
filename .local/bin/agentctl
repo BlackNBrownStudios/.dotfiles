@@ -1482,3 +1482,4 @@ case "${1:-}" in
     help|--help|-h|"") cmd_help ;;
     *)  die "unknown subcommand: $1 (see 'agentctl help'; the action table's rows run as kblab <noun> <verb>, kblab help lists them)" ;;
 esac
+# Rust or bash: Rust: kblab fronts the runners and agentctl is retired | carried by: ar-10162 | system: dispatch

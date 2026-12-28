@@ -1251,3 +1251,4 @@ case "${1:-}" in
   follow-renumbered) shift; follow_renumbered "$@" ;;
   *) cmd_sync "$@" ;;
 esac
+# Rust or bash: Rust: merge and renumber rules over queue item files | carried by: outbox: store-sync's merge and renumber logic in Rust | system: dispatch

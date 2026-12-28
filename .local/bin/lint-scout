@@ -113,3 +113,4 @@ scout_retire "" "${keep[@]}"
 if [[ -n "$scout_bad" ]]; then scout_report FAILED "$scout_bad"; exit 1; fi
 tally=$(scout_tally lint)
 if (( scout_sent + scout_inboxed + scout_kept )); then scout_report WORKED "$tally"; elif (( scout_held )); then scout_report NOOP "$tally"; else scout_report NOOP "no lint row filed"; fi
+# Rust or bash: Rust: scouts that join catalogs and file, dedupe and retire board rows | carried by: outbox: the board scouts in Rust | system: dispatch

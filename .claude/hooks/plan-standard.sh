@@ -389,3 +389,4 @@ reason="plan-standard: ${#gaps[@]} gap(s) for $label. Fix the plan file and call
 for g in "${gaps[@]}"; do reason+=$'\n'"- $g"; done
 reason+=$'\n'"Standard: $DOC"
 deny "$reason"
+# Rust or bash: Rust: plan phase reads and the plan hooks' decisions over the plan store | carried by: outbox: the plan hooks and plan-phases.sh in Rust | system: dispatch

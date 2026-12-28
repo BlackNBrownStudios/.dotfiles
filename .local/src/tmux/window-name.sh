@@ -21,3 +21,4 @@ _tmux_rename_window() {
     # background shell's prompt renamed whatever window you were looking at.
     tmux rename-window -t "$TMUX_PANE" "$name"
 }
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

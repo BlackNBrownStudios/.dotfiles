@@ -41,3 +41,4 @@ fi
 # stays out of the prompt.
 agent-ask settle-session "$sid" answered "$prompt" 2>/dev/null | grep '^agent-ask: ask ' || true
 exit 0
+# Rust or bash: Bash: glue, a hook or sourced helper that calls our tools as programs or sets env | carried by: stays | system: sessions

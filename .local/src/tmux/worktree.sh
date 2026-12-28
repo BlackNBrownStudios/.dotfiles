@@ -243,3 +243,4 @@ preview)
 -h | --help) panel_usage ;;
 *) panel_die "unknown verb: $1 (try --help)" ;;
 esac
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch

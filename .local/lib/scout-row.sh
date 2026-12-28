@@ -91,3 +91,4 @@ scout_tally() {
 # scout_report VERDICT WORDS: this pass's outcome under agentctl (the nightly-measure step), which reads a
 # step that declares none as STALLED; SCOUT_DRY declares nothing. The caller sources agent-proof.sh.
 scout_report() { [[ -n "${SCOUT_DRY:-}" ]] || proof_runner_outcome "$@"; }
+# Rust or bash: Rust: scouts that join catalogs and file, dedupe and retire board rows | carried by: outbox: the board scouts in Rust | system: notes

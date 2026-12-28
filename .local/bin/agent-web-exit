@@ -95,3 +95,4 @@ if [ "$(wc -l <"$LOG")" -gt "$KEEP" ]; then
   rewrite tail -n "$KEEP" "$LOG" || echo "agent-web-exit: cannot trim $LOG to $KEEP lines" >&2
 fi
 exit 0
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: telemetry

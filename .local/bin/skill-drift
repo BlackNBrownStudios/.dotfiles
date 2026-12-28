@@ -827,3 +827,4 @@ for f in "${FINDINGS[@]}"; do
 done
 grep -v '^#' "$FIXES"
 exit 1
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: notes

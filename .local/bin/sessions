@@ -1029,3 +1029,4 @@ case "$sub" in
   -h|--help|help) usage ;;
   *) echo "sessions: unknown command '$sub'" >&2; usage; exit 1 ;;
 esac
+# Rust or bash: Rust: joins over the session registry, its transcripts and the stores a session starts from | carried by: outbox: the session registry readers in Rust | system: sessions

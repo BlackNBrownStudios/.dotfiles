@@ -172,3 +172,4 @@ if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
   set -o pipefail
   mem0_main "$@"
 fi
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: notes

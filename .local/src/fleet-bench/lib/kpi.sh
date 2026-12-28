@@ -457,3 +457,4 @@ cmd_effect() {
   [ $(( cmp > t ? cmp - t : t - cmp )) -ge $((days * 86400)) ] || { say "effect: --compare must be $days days or more from the change"; return 2; }
   kpi_store kpi-effect --ref "$ref" --at "$t" --compare "$cmp" --days "$days" --now "$(now)" --flat "$BENCH_EFFECT_FLAT" ${text:+--text}
 }
+# Rust or bash: Rust, `src/bench/`: the compute is there, and the gathering that stayed bash goes with the entry | carried by: ar-8112 (P38) | system: telemetry

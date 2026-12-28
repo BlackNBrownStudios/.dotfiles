@@ -24,3 +24,4 @@ shot_time() {
   SHOT_SLOWEST="${slow:+${slow#* } ${slow%% *} ms}"
   rm -f "$err"
 }
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: views

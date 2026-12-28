@@ -555,3 +555,4 @@ else
 fi
 { log_call "$@"; } 2>/dev/null || true
 exit "$rc"
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

@@ -128,3 +128,4 @@ if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
     *) echo "usage: dispatch-wake.sh wake|holder <why> | worker <worker> <ns> <why>" >&2; exit 2 ;;
   esac
 fi
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

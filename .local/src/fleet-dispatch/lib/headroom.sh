@@ -221,3 +221,4 @@ kept_said() {
   m=$(stat -c %Y -- "$1" 2>/dev/null) || return 0
   echo "  kept:      from the pass at $(date -d "@$m" +%H:%M), $(( ($(date +%s) - m) / 60 )) min ago; --live reads now${2:-}"
 }
+# Rust or bash: Rust, `src/dispatch/`; the fill (`fill.rs`) and the starved probe (`starved.rs`) already are | carried by: ar-8100 (P26) | system: dispatch

@@ -117,3 +117,4 @@ held_words=${gw_held:+"gateway down ($gw_url/health/liveliness did not answer 20
 if [[ -n "$scout_bad" ]]; then scout_report FAILED "$scout_bad${held_words:+; $held_words}"; exit 1; fi
 if [[ -n "$held_words" ]]; then scout_report BLOCKED "$held_words; $tally"; exit 75; fi
 if (( scout_sent + scout_inboxed + scout_kept )); then scout_report WORKED "$tally"; elif (( scout_held )); then scout_report NOOP "$tally"; else scout_report NOOP "no gap row filed"; fi
+# Rust or bash: Rust: scouts that join catalogs and file, dedupe and retire board rows | carried by: outbox: the board scouts in Rust | system: dispatch

@@ -246,3 +246,4 @@ read_board() {
   rm -f -- "$err"
   return "$rc"
 }
+# Rust or bash: Rust: plans, routes and cuts over the board lines notes-cli owns | carried by: outbox: the inbox runners, wave-roll and release-cut in Rust | system: notes

@@ -114,3 +114,4 @@ epic_verify_slug() {
 epic_again_note() {
   [ -z "$1" ] || echo "This is a second check. The last one ($1) closed with the epic open, and none of the gaps it named is live: no open row, outbox or Inbox line carries #of/$2 and no open ask names it, so they closed unlanded and no landing will queue another check. Read its note (agent-queue show $1 --json) and each gap row's close (notes board --json --id <id>). Do not file a closed gap again: when the outcome works now, close the epic on evidence as above; else post one agent-ask naming each gap and why it closed, with the options close the epic as it is, refile the gaps, or drop the epic."
 }
+# Rust or bash: Rust, `src/dispatch/`: the entry goes once every verb is native | carried by: hamster P239 | system: dispatch

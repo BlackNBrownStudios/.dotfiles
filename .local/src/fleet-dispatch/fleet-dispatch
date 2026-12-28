@@ -685,3 +685,4 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   scratch_open fleet-dispatch || SCRATCH=''
   main "$@"
 fi
+# Rust or bash: Rust, `src/dispatch/`: the entry goes once every verb is native | carried by: hamster P239 | system: dispatch

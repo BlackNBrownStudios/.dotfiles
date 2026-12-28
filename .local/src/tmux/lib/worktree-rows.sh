@@ -359,3 +359,4 @@ cmd_run() {
   rm -f -- "$1"
   exec "${SHELL:-/bin/sh}" -c "$cmd"
 }
+# Rust or bash: Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | carried by: stays | system: dispatch

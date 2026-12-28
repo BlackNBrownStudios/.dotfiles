@@ -95,3 +95,4 @@ hold_union() {
   done
   printf '%s' "$out"
 }
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: sessions

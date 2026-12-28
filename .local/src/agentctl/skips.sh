@@ -118,3 +118,4 @@ _fault() {
     # shellcheck disable=SC2059
     printf "$4\n" "${@:5}"
 }
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch

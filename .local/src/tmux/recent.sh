@@ -114,3 +114,4 @@ cmd_recent() {
 
 # A library: run directly it only defines these functions; sourced it returns here.
 [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

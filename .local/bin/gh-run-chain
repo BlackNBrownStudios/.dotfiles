@@ -105,3 +105,4 @@ for (( ; i <= runs; i++)); do
   [ "$rc" = 0 ] || { [ "$rc" = 1 ] && chain_log "red at run $i"; exit "$rc"; }
 done
 chain_log "all $runs green"
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

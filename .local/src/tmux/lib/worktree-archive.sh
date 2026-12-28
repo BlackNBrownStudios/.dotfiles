@@ -249,3 +249,4 @@ wt_revive_bundle() {
   wt_hold "$path"
   printf 'revived %s from %s on %s\n' "$name" "$file" "${branch:-a detached HEAD}"
 }
+# Rust or bash: Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | carried by: stays | system: dispatch

@@ -150,3 +150,4 @@ cmd_candidates() { local judged; judged=$(judged_keys) && walk_store open "$judg
 
 # all_open -- candidates without the judged filter: every open, eligible row
 all_open() { VERDICTS=/dev/null cmd_candidates; }
+# Rust or bash: Rust, `src/dispatch/` | carried by: ar-8099 (P25) | system: dispatch

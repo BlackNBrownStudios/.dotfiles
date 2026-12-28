@@ -172,3 +172,4 @@ kept_behind() {
   shift
   BENCH_KEPT_BEHIND=1 setsid -f "$BENCH_BIN/fleet-bench" "$@" </dev/null >/dev/null 2>&1 9>&- || true
 }
+# Rust or bash: Rust, `src/bench/`: the sample verbs native | carried by: hamster P253 | system: telemetry

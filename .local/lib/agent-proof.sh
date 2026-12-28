@@ -139,3 +139,4 @@ proof_start_args() { _proof_core start-args "$1" || true; }
 proof_runner_outcome() {
   [ -z "${AGENTCTL_NAME:-}" ] || proof_outcome "$AGENTCTL_NAME" "$1" "${2:-}"
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

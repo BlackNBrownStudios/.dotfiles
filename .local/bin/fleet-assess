@@ -824,3 +824,4 @@ gh_budget() {
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   main "$@"
 fi
+# Rust or bash: Rust: lease election, the dispatch gate verdict, the start-rate mode and typed settings | carried by: outbox: fleet-lease, fleet-assess, machine-mode and settings logic in Rust | system: dispatch
