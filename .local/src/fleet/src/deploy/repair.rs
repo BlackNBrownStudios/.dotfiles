@@ -30,7 +30,7 @@ fn ln_sfn(target: &str, at: &str) -> bool {
 /// `find d -depth \( -type l -o -type d -empty \) -delete`, `d` itself last.
 fn clear_links(d: &str) {
     let mut entries = walk(d);
-    entries.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    entries.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
     for (p, dir, l) in entries {
         if l {
             let _ = fs::remove_file(&p);
