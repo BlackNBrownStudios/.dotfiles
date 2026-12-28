@@ -1016,6 +1016,15 @@ tst() { mkdir -p "$R/$(dirname "$1")"; { printf '#!/usr/bin/env bats\n\n%s() {\n
   assert_output ''
 }
 
+@test "copy: the shipped conf lists a shared test helper pasted into a test (ar-11785)" {
+  mapfile -t lines <"$BATS_TEST_DIRNAME/../../.config/shape-grow/copy.conf"
+  cnf "${lines[@]}"; tst tests/helpers/repo.bash make_repo alpha beta gamma; a=$(commit)
+  tst tests/unit/b.bats make_repo alpha beta gamma; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'tests/unit/b.bats:3 copy function make_repo, also tests/helpers/repo.bash:3'
+}
+
 @test "copy: a block in test code passes at its second standing and is listed at its third (ar-11785)" {
   cnf 'block-lines 6' 'test tests/unit/*'; mkdir -p "$R/tests/unit"
   { echo '@test "a" {'; blk; echo '}'; } >"$R/tests/unit/a.bats"; a=$(commit)
