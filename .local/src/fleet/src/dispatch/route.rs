@@ -5,7 +5,8 @@
 //! Its `fleet-dispatch store` ops, each with the machine table and the item (`var item`) on stdin and
 //! the pass's settings in the environment (place_store in hosts.sh, route_store in trainee.sh):
 //! host-agent                   the harness a start of the item runs, which a worker must run; nothing when it stays here by design
-//! host-takers                  the machines provisioned for the item, a line each, in the inventory's order
+//! host-takers [--may may]       the machines provisioned for the item, a line each, in the inventory's order; with
+//!                              --may, also a placed worker the last probe could not reach (oom_ask)
 //! place-host                   the one of them with the most free room that takes it now, one whose `first`
 //!                              names a class of the item ahead of the rest; exit 1 with none
 //! own-checkout-why             why this machine cannot cut the item's worktree, or nothing
@@ -22,7 +23,7 @@ use super::held::lanes;
 use super::lease::{Lease, Ties};
 use super::op::{int, line, lines, Ops};
 use super::pace::{has_tag, num};
-use super::place::Table;
+use super::place::{Table, UNREACHABLE};
 use super::routing::{agent, is_canary, Pass, Router};
 use super::stack::stack_dir;
 use super::startrows::item_units;
@@ -236,6 +237,12 @@ impl Placer {
     /// taker at most, its holder. With `first`, only the machines whose `first` names a class of the
     /// item: its own canary, or a trainee floor start.
     fn takers(&self, agent: Option<&str>, first: bool) -> Vec<String> {
+        self.takers_with(agent, first, false)
+    }
+
+    /// takers, and with `may` also a placed worker that lists the repo but the last probe could
+    /// not reach: it may take the item once back, so oom_ask raises no ask while one is only offline.
+    fn takers_with(&self, agent: Option<&str>, first: bool, may: bool) -> Vec<String> {
         let (t, me) = (&self.t, &self.t.me);
         let classes = self.first_classes();
         if first && classes.is_empty() {
@@ -263,7 +270,9 @@ impl Placer {
                 name if name == me => self.own_takes(&ties, agent),
                 name => {
                     (holder.is_empty() || name == holder)
-                        && agent.is_some_and(|a| self.worker_takes(row, a))
+                        && agent.is_some_and(|a| {
+                            self.worker_takes(row, a) || (may && self.offline_lister(row))
+                        })
                 }
             })
             .map(|row| row.str_at("name").to_string())
@@ -286,6 +295,13 @@ impl Placer {
             && (ties.causes.is_empty() || self.lease.why(ties, "").is_none())
             && self.workflow_scope_why("").is_none()
             && self.own_checkout_why().is_none()
+    }
+
+    /// Whether the roster lists the item's repo on a worker the last probe could not reach.
+    fn offline_lister(&self, row: &Value) -> bool {
+        !self.dir.is_empty()
+            && self.lists_repo(row)
+            && self.t.get("probe", row.str_at("name")) == Some(UNREACHABLE)
     }
 
     /// Whether a worker may take the item: the roster lists its repo there, it has cloned it, it runs
@@ -493,9 +509,10 @@ pub(crate) const OPS: &Ops = &[
     ("host-agent", &[], 0, |c| {
         Ok(line(Placer::load(c)?.host_agent()))
     }),
-    ("host-takers", &[], 0, |c| {
+    ("host-takers", &["--may"], 0, |c| {
         let p = Placer::load(c)?;
-        lines(p.takers(p.host_agent().as_deref(), false))
+        let may = c.flag("--may") == Some("may");
+        lines(p.takers_with(p.host_agent().as_deref(), false, may))
     }),
     ("place-host", &[], 0, |c| {
         let p = Placer::load(c)?;
@@ -646,6 +663,15 @@ mod tests {
         assert_eq!(p.takers(None, false), ["here"]);
         p.t.set("missing", "w1", &format!("/x\n{}", p.dir));
         assert_eq!(p.takers(Some("claude"), false), ["w2", "here"]);
+        // An unreachable worker that lists the repo may take it once back.
+        p.t.set("probe", "w1", UNREACHABLE);
+        assert_eq!(p.takers(Some("claude"), false), ["w2", "here"]);
+        assert_eq!(
+            p.takers_with(Some("claude"), false, true),
+            ["w1", "w2", "here"]
+        );
+        // NEGATIVE CONTROL: work that stays here (no harness for a worker) names no offline one.
+        assert_eq!(p.takers_with(None, false, true), ["here"]);
         p.dir = "/nowhere".into();
         assert!(p.takers(Some("claude"), false).is_empty());
         assert_eq!(
