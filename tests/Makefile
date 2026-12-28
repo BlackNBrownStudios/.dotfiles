@@ -47,8 +47,7 @@ junit_mk  = $(if $(junit_on),mkdir -p $(call junit_dir,$(1)) &&)
 # Wall-clock cap for the ui tier (seconds). Generous enough for a cold container on a slow
 # runner, short enough that a blocked test fails the job instead of hanging it.
 UI_TIMEOUT  ?= 420
-# The ui files to run, relative to tests/ (tests.yml passes the ones tests/pick.sh ui picked); unset,
-# every file. Why: a pick of one file of 28 ran all 202 tests (ar-9862).
+# The ui files to run, relative to tests/; unset, every file.
 UI_FILES    ?=
 
 .PHONY: test test-fast test-pr test-unit test-integ test-files test-ui test-ui-inner test-container \
@@ -59,7 +58,7 @@ help:
 	@echo ""
 	@echo "host-safe (no tmux server started):"
 	@echo "  make test-pr      the files the PR gate picks for this change (PR_BASE=<rev>, default the merge-base with origin/main)"
-	@echo "  make test-fast    unit + integ, every file (the three-hourly schedule and a manual run run it; CI shards it: shard.sh)"
+	@echo "  make test-fast    unit + integ, every file (the merge queue, the schedule and a manual run; CI shards it)"
 	@echo "  make test-files   FILES=... only these (CI's shards call it)"
 	@echo "  make test-unit    sourced-function tests"
 	@echo "  make test-integ   --verb contract tests"
@@ -105,15 +104,12 @@ test-unit: $(BATS)
 test-integ: $(BATS)
 	@$(call junit_mk,integ) $(RUN_BATS) $(BATS_FLAGS) $(FAST_PAR) $(call junit,integ) -r $(HERE)integ
 
-# CI's entry (one shard.sh shard) and a session's by hand (the files tests/pick.sh picks).
+# CI's entry (one fast shard) and a session's by hand (FILES=...).
 # One bats run over every file, in parallel like test-unit and test-integ, so one report names
-# every red. SHARD_DEADLINE (epoch seconds; tests.yml sets it on main) stops the run there with
+# every red. SHARD_DEADLINE (epoch seconds; tests.yml sets it on a full run) stops the run there with
 # one INT, which run-bats.sh hands to bats as it would a Ctrl-C, so bats still writes the JUnit of
-# every file that finished; shard.sh --unfinished then reports each other file as cut, for the
-# gate's weights table. Why: a shard cut at its job timeout uploaded no JUnit, so a file the table
-# underweighed was never timed and was cut again on every run (ar-7879). Only with bats --jobs: a
-# serial run keeps a partial suite of the file it stopped in, which would read as that file's time.
-# A stop before the deadline (an OOM kill is also 137) is not reported as cut.
+# every file that finished (ar-7879). Only with bats --jobs: a serial run keeps a partial suite of the
+# file it stopped in, which would read as that file's time.
 test-files: $(BATS)
 ifeq ($(and $(SHARD_DEADLINE),$(FAST_PAR)),)
 	@$(call junit_mk,files) $(RUN_BATS) $(BATS_FLAGS) $(FAST_PAR) $(call junit,files) $(FILES)
@@ -122,7 +118,6 @@ else
 	timeout --foreground -s INT -k 15 $$(( left > 1 ? left : 1 )) $(RUN_BATS) $(BATS_FLAGS) $(FAST_PAR) $(call junit,files) $(FILES) || { \
 	  rc=$$?; { [ $$rc -eq 124 ] || [ $$rc -eq 137 ]; } && [ $$(date +%s) -ge $(SHARD_DEADLINE) ] || exit $$rc; wall=$$(( $$(date +%s) - start )); \
 	  echo "test-files stopped at the shard deadline after $${wall}s" >&2; \
-	  $(if $(junit_on),mkdir -p $(call junit_dir,cut) && $(HERE)shard.sh --unfinished $$wall $(UNIT_JOBS) $(call junit_dir,files) $(FILES) >$(call junit_dir,cut)/report.xml;) \
 	  exit $$rc; }
 endif
 

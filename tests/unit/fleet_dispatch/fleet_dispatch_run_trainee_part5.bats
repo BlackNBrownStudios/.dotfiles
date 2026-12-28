@@ -135,3 +135,50 @@ load 'fleet_dispatch_run_trainee'
   # The harness started a row, so the floor names neither row as a cause: no slug heads its line pass after pass.
   ! grep -qE 'f-(pr|held[0-9]*)' "$FLEET_DISPATCH_DIR/trainee-floor.jsonl" 2>/dev/null || fail "the floor still names a row it passed over: $(cat "$FLEET_DISPATCH_DIR/trainee-floor.jsonl")"
 }
+
+# 2026-12-22: ar-11188 and ar-11156, approved and waiting on CI with open_pr: set, held agy-claude at max_waiting and
+# their batch held the next one for 16 hours, so no free agent landed that UTC day (ar-11529).
+@test "trainee floor: an approved diff whose PR waits on CI counts toward neither max_waiting nor the next batch, and its batch holds none" {
+  trainee_ready
+  acct "main:ok"
+  export ACCT_FLEET_CAP=6
+  fleet_state 8
+  d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
+  local s b lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":3,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"}'
+  for s in a-1 w-2 w-3; do
+    agent-queue add --project game --slug "$s" --tags tier1 "Fix the $s label #pts/1" >/dev/null
+    agent-queue set "$s" agent=gotrain trainee=gotrain:glm >/dev/null
+    agent-queue move "$s" running >/dev/null; agent-queue move "$s" review >/dev/null
+    printf 'diff --git a/x b/x\n' > "$d/$s.patch"; echo base0 > "$d/$s.base"
+  done
+  # a-1 was approved by an earlier batch, whose session ended: its PR is open and waits on CI.
+  AQ_PR_PROVEN=1 agent-queue set a-1 "open_pr=o/game#7" >/dev/null
+  AGENT_QUEUE_START=0 agent-queue add --from trainee --project game --tags "trainee-review trainee-batch tier1" --slug trainee-batch-old \
+    --title "check(trainee): review 1 trainee diff(s)" -- "$(printf 'Review.\n\n## Queue item a-1\n\nThe trainee ran it.')" >/dev/null
+  agent-queue move trainee-batch-old running >/dev/null; agent-queue move trainee-batch-old review >/dev/null
+  run ladder_counts gotrain
+  assert_output 2
+  TRAINEE_CONF=$lane run ladder_open_why gotrain
+  assert_success
+  run trainee_waiting
+  refute_output --partial '"slug":"a-1"'
+  TRAINEE_LANE=$lane run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'wait for the batch review already open'
+  assert_output --regexp 'trainee floor: trainee-batch-[0-9-]+ reviews 2 diff\(s\)'
+  b=$(agent-queue list --json | jq -r 'select((.slug | startswith("trainee-batch-")) and .slug != "trainee-batch-old") | .task')
+  grep -q '## Queue item w-2' <<<"$b" && grep -q '## Queue item w-3' <<<"$b" || fail "the new batch does not review w-2 and w-3"
+  ! grep -q '## Queue item a-1' <<<"$b" || fail "the new batch reviews the approved a-1"
+  # NEGATIVE CONTROL: a batch that still names a waiting row holds the next one.
+  for b in $(agent-queue list --json --state active | jq -r 'select(.slug | startswith("trainee-batch-")) | .slug'); do
+    agent-queue move "$b" done --status ok --why "test: closed" >/dev/null
+  done
+  AGENT_QUEUE_START=0 agent-queue add --from trainee --project game --tags "trainee-review trainee-batch tier1" --slug trainee-batch-held \
+    --title "check(trainee): review 1 trainee diff(s)" -- "$(printf 'Review.\n\n## Queue item w-2\n\nThe trainee ran it.')" >/dev/null
+  agent-queue move trainee-batch-held running >/dev/null; agent-queue move trainee-batch-held review >/dev/null
+  TRAINEE_LANE=$lane run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'trainee floor: 2 diff(s) wait for the batch review already open'
+  # A merged pr: recorded counts toward max_waiting no more than an open one.
+  AQ_PR_PROVEN=1 agent-queue set a-1 open_pr= "pr=o/game#7" >/dev/null
+  run ladder_counts gotrain
+  assert_output 2
+}

@@ -78,7 +78,7 @@ checkouts() {
   refute_output --partial orphan
   refute_output --partial unpaired
   assert_equal "$(grep -c '^first$' <<<"$output")" "$(grep -c '^retry$' <<<"$output")"
-  ((${#lines[@]} >= 8)) || fail "found ${#lines[@]} text-only checkouts, expected the weights, picks, fast-shard and rust pairs"
+  ((${#lines[@]} >= 8)) || fail "found ${#lines[@]} text-only checkouts, expected the image, fast-shard, queue-bin-save and rust pairs"
 }
 
 @test "the rust job's checkout is a capped, retried pair whose list is &text-only's plus .local/src (ar-10597)" {
@@ -106,7 +106,7 @@ checkouts() {
   run checkouts <(printf '%s\n' "$img")
   assert_output $'first\nretry'
   [ "$(grep -c 'uses: actions/checkout@' <<<"$img")" -eq 2 ] || fail "the image job has a checkout outside its capped pair"
-  [ "$(grep -c 'with: \*text-only$' <<<"$img")" -eq 2 ] || fail "the image job's pair is not both &text-only"
+  [ "$(grep -c 'with: [&*]text-only$' <<<"$img")" -eq 2 ] || fail "the image job's pair is not both &text-only"
   # The tag hashes tests/docker.sh's CONTEXT, so that directory must hold no file the list excludes.
   ! grep -qE '\.(ttf|jpe?g|png|woff2|webp|wav|pb)$' <<<"$(git -C "$BATS_TEST_DIRNAME/../.." ls-files .local/src/tmux/patched)" || fail "a binary type sits in the image's build context, which the text-only checkout drops"
 }
@@ -199,7 +199,7 @@ jobpod_checkouts() {
   run jobpod_checkouts "$WF/tests.yml"
   assert_success
   refute_output --partial uncapped
-  ((${#lines[@]} >= 8)) || fail "found ${#lines[@]} job-pod checkouts, expected fast's pair and queue-bin-base, notes-bin, notes, lint, ui and fail-before"
+  ((${#lines[@]} >= 6)) || fail "found ${#lines[@]} job-pod checkouts, expected queue-bin-base, notes-bin, notes, lint, ui and fail-before"
 }
 
 @test "jobpod_checkouts flags an uncapped checkout on a job-pod job and skips other runners" {

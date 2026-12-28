@@ -3,7 +3,7 @@
 //! Its `fleet-dispatch store` ops, each taking the flags of `load_read` (the caller's own settings, so
 //! a shell's or a test's value is the one read):
 //! pace-load                  `<load> <load1> <busy> <load15>`: the load judged (Reading::busy_judged), then each reading (`-` for one unread)
-//! pending-load < record      `<starts> <load>`: the sessions started in the last settle window and the load not yet on that reading; exit 1, said, on a record it cannot read
+//! pending-load < record      `<starts> <cores>`: the sessions started in the last settle window and the cores they hold until that reading shows them; exit 1, said, on a record it cannot read
 //! load-why < record          why the load holds a start, or nothing
 //! machine-why < record       fleet-assess's hold and load-why's, `; `-joined, or nothing
 
@@ -132,11 +132,25 @@ fn reading(c: &Call) -> Result<Reading, String> {
     })
 }
 
-/// The starts still to count: those of `epochs` inside the window of `win` seconds, each whole, or,
-/// with the busy reading the one judged (`decay`, its span), by the part of it that reading has not
-/// averaged yet (a start `age` s old is in it for age/span of its load); plus `fresh`, the starts no
-/// event records yet. Counted whole on top of the busy reading a start was counted twice, and the
-/// double count capped starts at 28 of 35 on an idle machine (2026-12-01, ar-7228).
+/// The part of a start `age` seconds old that the load judged does not show yet, 1 to 0. The busy
+/// reading (`span`, the seconds it averages) holds age/span of it; the 1-min load average decays by
+/// e every 60 s, the kernel's own figure, so it lacks exp(-age/60).
+///
+/// A start holds one core for this part alone: the load is measured, and only what it cannot show
+/// yet is reserved. One core: measured 2026-12-18, n=360 isolated starts, a start adds 0.79 busy
+/// cores on a worker, p90 1.16 (ar-10428). Held whole for the settle window, a start the load
+/// already shows is counted twice: 18 in 5 min is 18 cores on a 16-core machine (2026-12-28), and
+/// starts stopped at 28 of 35 on an idle one (2026-12-01, ar-7228).
+pub(crate) fn unseen(age: f64, span: Option<i64>) -> f64 {
+    let age = age.max(0.0);
+    match span {
+        Some(span) if span > 0 => (1.0 - age / span as f64).max(0.0),
+        _ => (-age / 60.0).exp(),
+    }
+}
+
+/// The starts still to count and the cores they hold: those of `epochs` inside the window of `win`
+/// seconds, each by its `unseen` part, plus `fresh`, the starts no event records yet, each whole.
 fn pending(epochs: &[i64], now: i64, win: i64, decay: Option<i64>, fresh: i64) -> (i64, f64) {
     let (mut n, mut sum) = (0, 0.0);
     for e in epochs {
@@ -144,10 +158,7 @@ fn pending(epochs: &[i64], now: i64, win: i64, decay: Option<i64>, fresh: i64) -
         if age > win {
             continue;
         }
-        let w = match decay {
-            Some(span) if span > 0 => 1.0 - age as f64 / span as f64,
-            _ => 1.0,
-        };
+        let w = unseen(age as f64, decay);
         if w > 0.0 {
             n += 1;
             sum += w;
@@ -156,15 +167,11 @@ fn pending(epochs: &[i64], now: i64, win: i64, decay: Option<i64>, fresh: i64) -
     (n + fresh, sum + fresh as f64)
 }
 
-/// `pending` over the record on stdin, as `<starts>` and `<load>`; None when the record cannot be
+/// `pending` over the record on stdin, as `<starts>` and `<cores>`; None when the record cannot be
 /// read, since the starts are then unknown, never 0, and the load gate holds. A start's load arrives
 /// minutes late on the 1-min average, so a loop of starts that each read the load sees the same low
 /// number; counting the starts closes that.
 fn pending_load(c: &Call, r: &Reading) -> Result<Option<(i64, String)>, String> {
-    let per_start = need(c, "--start-load")?;
-    if per_start == "0" {
-        return Ok(Some((0, "0.0".to_string())));
-    }
     let win = super::op::int(c, "--settle-min")? * 60;
     let fresh = super::op::int(c, "--fresh")?;
     if need(c, "--record")? != "ok" {
@@ -177,7 +184,7 @@ fn pending_load(c: &Call, r: &Reading) -> Result<Option<(i64, String)>, String> 
     let epochs = started_epochs(&rows, now, now - win);
     let decay = r.busy_judged().map(|(_, span)| *span);
     let (n, sum) = pending(&epochs, now, win, decay, fresh);
-    Ok(Some((n, format!("{:.1}", sum * num(per_start)))))
+    Ok(Some((n, format!("{sum:.1}"))))
 }
 
 /// Why the load holds a start, or nothing. Every start reads it: no floor goes past it (plan
@@ -208,7 +215,9 @@ fn load_why(c: &Call) -> Result<Option<String>, String> {
     let plus = if starts == 0 {
         String::new()
     } else {
-        format!(" plus {pend} for {starts} started in the last {settle} min")
+        format!(
+            " plus {pend} it does not show yet of the {starts} started in the last {settle} min"
+        )
     };
     Ok(Some(format!(
         "load {load}{lower}{plus} on {cores} cores is over the {max} pace"
@@ -244,7 +253,6 @@ const FLAGS: &[&str] = &[
     "--cores",
     "--record",
     "--max",
-    "--start-load",
     "--settle-min",
     "--fresh",
     "--loadavg",
@@ -332,8 +340,22 @@ mod tests {
     }
 
     #[test]
-    fn a_start_counts_whole_until_the_judged_busy_reading_has_averaged_it() {
-        assert_eq!(pending(&[1000, 970, 100], 1000, 600, None, 0), (2, 2.0));
+    fn a_start_counts_only_for_the_part_the_judged_reading_does_not_show() {
+        // the 1-min load average: whole when new, about a third at a minute, nothing by five
+        assert_eq!(unseen(0.0, None), 1.0);
+        assert!((unseen(60.0, None) - 0.368).abs() < 0.001);
+        assert!(unseen(300.0, None) < 0.01);
+        // 18 starts spread over 5 minutes hold under 4 cores, never 18
+        let spread: Vec<i64> = (0..18).map(|i| 1000 - i * 300 / 18).collect();
+        let (n, held) = pending(&spread, 1000, 300, None, 0);
+        assert_eq!(n, 18);
+        assert!(held < 4.5, "{held}");
+        // NEGATIVE CONTROL: a burst the load cannot show yet holds a core each (ar-875: 21 hand
+        // starts read one stale load and took 24 cores from 14.6 to 73.6)
+        assert_eq!(pending(&[1000; 21], 1000, 300, None, 0), (21, 21.0));
+        assert!(over_pace("0.1", "24", "21.0", "0.7"));
+        // out of the window counts nothing
+        assert_eq!(pending(&[100], 1000, 600, None, 0), (0, 0.0));
         assert_eq!(pending(&[1000, 970], 1000, 600, Some(60), 0), (2, 1.5));
         // a start older than the span is all in the reading; fresh picks count whole
         assert_eq!(pending(&[900], 1000, 600, Some(60), 2), (2, 2.0));
