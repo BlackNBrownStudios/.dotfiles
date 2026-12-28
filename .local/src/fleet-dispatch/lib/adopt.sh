@@ -577,9 +577,8 @@ pr_owner_drop() { dispatch_store pr-owner-drop -- "$1" "${@:3}" <<<"$2"; }
 # parked partial with none left, all from the one list (partial_rest, fleet src/dispatch/locks.rs). Fails when there are none.
 partial_waits_on() { dispatch_store partial-waits <<<"$1"; }
 
-# partial_landed <item json> -> the PRs a partial has merged, space-joined; partial_left -> partial_waits_on's refs that list
-# leaves out, the part still to land (fleet src/dispatch/brief.rs).
-partial_landed() { dispatch_store partial-landed <<<"$1"; }
+# partial_left <item json> -> partial_waits_on's refs that the PRs a partial has merged leave out, the part still to land
+# (fleet src/dispatch/brief.rs).
 partial_left() { dispatch_store partial-left <<<"$1"; }
 
 # partial_said <item json> [rest] -> "<landed> merged as a partial" for reap's notes, rows and asks; with rest, the PRs still to land.
