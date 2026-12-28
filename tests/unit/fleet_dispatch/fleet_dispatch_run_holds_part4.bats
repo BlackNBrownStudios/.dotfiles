@@ -125,3 +125,30 @@ load 'fleet_dispatch_run_holds'
   pick_item "$(item)" || fail "the answered item still waits: $PICK_WHY"
   assert_equal "$(jq -r .slug <<<"$PICKED")|$PLACE_HOST" 'fix-crash|'
 }
+
+# ar-11624: each pick of a round read every held item ahead of its own again, so an 11-pick round spent 463 s
+# picking (2026-12-23). A later pick skips what an earlier one found held; the round's items keep them.
+@test "a round's later picks skip the items an earlier pick found held" {
+  local h1='{"slug":"held-1","project":"game"}' p1='{"slug":"ok-1","project":"app"}' p2='{"slug":"ok-2","project":"app"}'
+  HOST_PROBE=()
+  place_host() { return 1; }
+  host_free() { echo 9; }
+  host_agent() { :; }
+  slot_full() { return 1; }
+  own_checkout_why() { jq -r .slug <<<"$1" >> "$SANDBOX/read.log"; [ "$(jq -r .project <<<"$1")" != game ] || echo "this machine has no checkout of x"; }
+  gate() { :; }
+  kick_yields() { return 1; }
+  acct_rows() { echo '{}'; }
+  start_units() { :; }
+  start_item_prep() { r_harness[$2]=claude r_acct[$2]=main r_host[$2]=''; }
+  TARGET=4 DRY=0 UNITS_FREE=4
+  local items="$h1"$'\n'"$p1"$'\n'"$p2" n=0 room=3 usage=0 gated='' yielded=''
+  round_picks || fail "the round failed: $PICK_WHY"
+  assert_equal "${#r_it[@]}" 2
+  assert_equal "$(grep -c held-1 "$SANDBOX/read.log")" 1
+  assert_equal "$items" "$h1"
+  # negative control: the pick alone, with nothing skipped, reads the held item each time
+  pick_item "$h1"$'\n'"$p2" || fail "no pick: $PICK_WHY"
+  assert_equal "$(grep -c held-1 "$SANDBOX/read.log")" 2
+  assert_equal "$PICK_HELD" "held-1"
+}

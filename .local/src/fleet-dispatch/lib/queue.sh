@@ -202,21 +202,25 @@ start_round_pick() {
   return "$rc"
 }
 
-# round_picks -- start_round_pick's picks, in the round it opened.
+# round_picks -- start_round_pick's picks, in the round it opened. A later pick skips the items an earlier pick
+# found held (PICK_HELD): a round only takes units, slots and account room until it launches, so nothing it holds
+# frees before then, except a park (preempt_pick), after which the round's picks read every item again. The pick's
+# reserved item (PICK_RESERVED) stays, so the units it keeps stay kept. Why: every pick re-read each held item ahead of
+# its own, so a round's pick time grew with picks times held items (pick p90 166 s, 463 s for 11 picks, 2026-12-23, ar-11624).
 round_picks() {
-  local START_PENDING=0 rc i PICK_ACCT_ROWS=''
+  local START_PENDING=0 rc i PICK_ACCT_ROWS='' pool=$items
   # A kick's serve beside its round's launches (kick_serve): each launch still running is a pick of this round on
   # its account (LAUNCHING_ACCT) and to the load gate (LAUNCHING_N, pending_load); pass_room took it off the room.
   local -x CLAUDE_ACCT_PENDING=${LAUNCHING_ACCT:-} CLAUDE_ACCT_BASE=${PICK_SHARE:+$PICK_SHARE/acct-base}   # base: the round's inputs
   r_it=() r_host=() r_slug=() r_harness=() r_floor=() r_verdict=() r_acct=() r_model=() r_paced=()
-  while [ -n "$items" ] && [ $(( n + START_PENDING )) -lt "$room" ]; do
+  while [ -n "$pool" ] && [ $(( n + START_PENDING )) -lt "$room" ]; do
     ! kick_yields || { yielded=1; room_flush 1; return 0; }   # the pass it yields to starts what fit (room_flush)
     PICK_ACCT_ROWS=$(ACCT_ROWS='' PICK_ACCT_ROWS='' acct_rows)   # a fresh read: neither an earlier pick's nor the caller's
     if [ $(( n + START_PENDING + ${LAUNCHING_N:-0} )) -gt 0 ]; then   # mechanism: no serve is none launching
       why=$(gate)
       [ -z "$why" ] || { gated=$why; return 0; }
     fi
-    if ! pick_item "$items"; then
+    if ! pick_item "$pool"; then
       # A pick that fails with launches pending launches them first: the next round picks against what they
       # freed or took (a serve's, beside its round's launches: cmd_kick's next round, as start_items ends a serve). A park (preempt_pick) reads the live units, which a pending launch is not in yet, nor a
       # round's launch still running beside a kick's serve (LAUNCHING_N).
@@ -224,10 +228,16 @@ round_picks() {
         [ "$START_PENDING" -gt 0 ] || say "kick: $PICK_WHY beside the $LAUNCHING_N launching, the next round reads it with them done"
         return 0
       fi
-      PICK_ACCT_ROWS=''; rm -f "${CLAUDE_ACCT_BASE:-/nonexistent}"   # a park frees an account: its pick reads the room, inputs too, afresh
-      preempt_pick || { pick_stop; return 1; }
+      # With none pending, the pick that ends the round reads every item, so its why (pick_stop) and reservation name
+      # the ones an earlier pick skipped too: only a pick whose start the prep refused leaves them out of the pool.
+      if [ "$pool" = "$items" ] || ! pick_item "$items"; then
+        PICK_ACCT_ROWS=''; rm -f "${CLAUDE_ACCT_BASE:-/nonexistent}"   # a park frees an account: its pick reads the room, inputs too, afresh
+        preempt_pick || { pick_stop; return 1; }
+        pool=$items PICK_HELD=''   # the park freed units: what an earlier pick found held may fit now
+      fi
     fi
     items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
+    pool=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" --arg h "$PICK_HELD" '($h | split("\n")) as $held | select(.slug != $s and (.slug as $x | $held | index($x) | not))' <<<"$pool")
     i=${#r_it[@]}
     start_item_prep "$PICKED" "$i"; rc=$?
     [ "$rc" -ne 3 ] || { usage=1; room_flush 1; return 0; }   # a fault, not a hold: what fit stays owed (room_flush)
@@ -593,6 +603,7 @@ units_why() {
 # An item whose run was OOM-killed on a machine (`oom:`) is never placed there (place_host); with no other row taking
 # it, one killed here waits on gate oom (ar-9741), and the human is asked once when no worker ever will (oom_ask, ar-11286). With no row taking it, the wait is this machine's row's: its units or
 # memory (units_why), its pace, then what it lacks (pick_holds).
+# PICK_HELD lists the slugs of the items it found held, one a line, less the reserved one (round_picks skips them).
 # PICK_FULL is 1 when units alone held them all. On the trainee floor the items are only the floor's, so
 # PICK_WHY says the floor's item waits, not every queue item.
 pick_item() {
@@ -604,7 +615,7 @@ pick_item() {
   [ -n "${HOST_ROOM[$FLEET_HOST]+x}" ] || fill_own_row
   [ -z "$workers" ] && [ "${TRAINEE_PASS:-0}" = 0 ] || SELF_PACE=$(machine_why)
   if [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" != 00 ]; then waits="the trainee floor's item waits"; fi
-  PICKED='' PICK_WHY='' PICK_FULL=1 PLACE_HOST='' PICK_RESERVED=''
+  PICKED='' PICK_WHY='' PICK_FULL=1 PLACE_HOST='' PICK_RESERVED='' PICK_HELD=''
   free=${UNITS_FREE:-$TARGET}
   while IFS= read -r it; do
     [ -n "$it" ] || continue
@@ -633,7 +644,9 @@ pick_item() {
       return 0
     fi
     [ "$DRY" = 0 ] || say "queue item $(jq -r .slug <<<"$it") waits: $why"
-    held+=("$(jq -r .slug <<<"$it") ($why)"); item_skip "$it" "$kind" '' "$([ "$uwait" = 2 ] && echo "memory on ${FLEET_HOST:-this machine}" || echo "$cause")"   # the held record's cause (pass_held): units held by this machine's memory name the machine
+    held+=("$(jq -r .slug <<<"$it") ($why)")
+    [ "${held[-1]%% *}" = "$reserved" ] || PICK_HELD+="${held[-1]%% *}"$'\n'
+    item_skip "$it" "$kind" '' "$([ "$uwait" = 2 ] && echo "memory on ${FLEET_HOST:-this machine}" || echo "$cause")"   # the held record's cause (pass_held): units held by this machine's memory name the machine
     causes+="$kind"$'\t'"${cause//[$'\t\n']/ }"$'\t'"$(jq -r '.project // ""' <<<"$it")"$'\n'; [ "$cause" = 'run units' ] || PICK_FULL=0   # units alone held them all, or not
   done <<<"$items"
   # The lead names what held the most items and their projects, a tally of the causes follows, the first
