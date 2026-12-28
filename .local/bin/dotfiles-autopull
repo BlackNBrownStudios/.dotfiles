@@ -132,6 +132,9 @@ BUILD_TREE=$BUILD_DIR
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/gone-units.sh"   # start_back_units, for attach_manager
 # shellcheck source=../lib/build-scope.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/build-scope.sh"   # building's scope, jobs and nice; the deploy's nice
+AUTOPULL_SELF="${BASH_SOURCE[0]}"
+# shellcheck source=../src/dotfiles-autopull/lib/build-named.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/dotfiles-autopull/lib/build-named.sh"   # --build: installer_tools, staged_round, build_named
 LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long for the one before it
 # A merge fetched while a pass holds the lock waits up to LOCK_SECS for it, then up to BUILD_SECS for its own
 # pass's staged builds (the deadline pass_start fixes). ctl-hel1, 2026-12-18: agent-web and hub-core, built
@@ -545,17 +548,6 @@ prune_member_targets() {
   done
 }
 
-# installer_tools -> "<name><TAB><its built binary path in the public checkout>" per tool the installer builds
-# (its local_rust_tools, the list fleet-node ready reads).
-installer_tools() {
-  local f="${REPOS[0]}/.local/src/installation_scripts/base_functions.sh" entry name
-  [ -r "$f" ] || return 0
-  bash -c '. "$1" >/dev/null 2>&1; local_rust_tools' _ "$f" | while IFS= read -r entry; do
-    name=${entry%%:*}
-    printf '%s\t%s\n' "$name" "$(bin_path "${REPOS[0]}" "${entry#*:}" "$name")"
-  done
-}
-
 # unlinked_tools -> "<name><TAB><its built binary path in the public checkout>" of installer_tools with
 # nothing at ~/.local/bin/<name> here, but agent-web: as in fleet-node's tool_needs, only the holder serves
 # it and the fleet-worker play installs it (web_needs), so a home without it builds none.
@@ -918,51 +910,6 @@ after_build() {
     [[ "$asked" =~ ^[0-9]+$ && "$last" =~ ^[0-9]+$ ]] && [ "$asked" -gt "$last" ] || return 0
     BUILD_NAMES='' wait=(-n)
   done
-}
-
-# staged_round -> attach_rust for BUILD_NAMES on one pass's budget, as build_named runs it under the pass
-# lock; returns 76 when the budget cut a build, which the next round resumes. Each round gets its own
-# BUILD_SECS: with no flock it runs in build_named's shell, where attach_rust's deadline would carry over.
-staged_round() {
-  local CUT='' BUILD_DEADLINE=''
-  rm -f "$BUILD_TREE/failed"
-  attach_rust
-  [ -z "$CUT" ] || return 76
-}
-
-# build_named <name>... -> what the builds of these tools at the public checkout's HEAD say: the staged
-# crates under the pass lock, the others under the after lock, in the trees a pass builds in. It waits for
-# each lock with no limit, since every holder's builds are bounded and an install that gave up would be
-# stamped done with nothing built. A staged build the budget cuts lets the lock go before it resumes, so a
-# landing waits no longer than behind a pass (--flight-secs); past HOLD_PASSES more rounds it returns 1.
-# The installer compiled every tool in the checkout, a second build tree, so a fleet-node install repeated
-# for 85 min what a pass had built an hour before (ctl-hel1 2026-12-22, hc-2333).
-build_named() {
-  local n rc
-  BUILD_NAMES="$*"
-  mkdir -p "$CACHE_DIR" 2>/dev/null
-  for ((n = 0; n <= HOLD_PASSES; n++)); do
-    rc=0
-    if command -v flock >/dev/null 2>&1; then
-      DOTFILES_AUTOPULL_BUILD_NAMES="$BUILD_NAMES" flock -o "$CACHE_DIR/pass.lock" bash "${BASH_SOURCE[0]}" --staged-round || rc=$?
-    else
-      staged_round || rc=$?
-    fi
-    [ "$rc" -eq 76 ] || break
-  done
-  after_build
-  if [ "$rc" -ne 0 ]; then
-    announce "~: the staged builds of $* did not end (exit $rc); rerun: dotfiles-autopull --build $*"
-    return 1
-  fi
-  # A build that failed at HEAD leaves an older binary in place, which the installer must not take as built.
-  local rev failed
-  rev=$(git -C "${REPOS[0]}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || return 0
-  failed=$(cat "$BUILD_DIR/failed" "$BUILD_DIR/after/failed" 2>/dev/null | awk -v rev="$rev" -v names=" $* " '
-    $1 == rev { for (i = 3; i <= NF; i++) if (index(names, " " $i " ") && !seen[$i]++) printf "%s ", $i }')
-  [ -n "$failed" ] || return 0
-  announce "~: ${failed% } failed to build at ${rev:0:8}; the binary on disk is older"
-  return 1
 }
 
 # after_pass <pass args...>: after_build, its lines said where the pass says its own: a --now pass's

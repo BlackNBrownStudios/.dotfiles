@@ -227,7 +227,9 @@ build_fixture() {
   run "$PULL" --build agent-web
   assert_success
   assert_line '~: rebuilt hub (cargo build --release)'
-  # Served, it is not built for again.
+  # Served, it is not built for again. Every built key gone, so each tool has something to compile and a
+  # full round would build hub-tui too (a build at its last key runs no cargo, ar-11118).
+  find "$c" -name 'built-key.*' -delete
   : >"$NOTES_FIXTURE/calls.log"
   run "$PULL" --build agent-web
   assert_success
