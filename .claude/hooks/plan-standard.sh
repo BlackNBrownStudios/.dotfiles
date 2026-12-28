@@ -264,15 +264,18 @@ removes_gap() {
 rm_gap=$(removes_gap)
 [ -z "$rm_gap" ] || gaps+=("$rm_gap")
 
-# The first script-tree path ## Changes names (its docs excepted), which the Rejected: and Owners: rules read.
-touched=$(grep -oE '(^|[^[:alnum:]_.-])\.local/(bin|lib|src)(/[^[:space:]`,;:)]*)?([^[:alnum:]_/-]|$)' <<<"$changes" |
-  sed -E 's/[^[:alnum:]_\/]*$//; s/^[^.]*//' | grep -vE "^\.local/src/docs(/|$)" | head -n1)
+# The script-tree paths ## Changes names (its docs excepted): the Owners: rule reads the first, the Rejected: rule
+# the first that is no docs or data file.
+touched_all=$(grep -oE '(^|[^[:alnum:]_.-])\.local/(bin|lib|src)(/[^[:space:]`,;:)]*)?([^[:alnum:]_/-]|$)' <<<"$changes" |
+  sed -E 's/[^[:alnum:]_\/]*$//; s/^[^.]*//' | grep -vE "^\.local/src/docs(/|$)")
+touched=$(head -n1 <<<"$touched_all")
 
 # The doc's Rejected: rule: a plan that changes code names, under ## Approach, the easier option it turned
 # down, so the human sees a shortcut before approving it. A few words, never `none`.
+code=$(grep -vE '/docs(/|$)|\.(md|txt|json|jsonl|toml|conf|ya?ml|lock|list|svg)$' <<<"$touched_all" | head -n1)
 code_ext='sh|bash|zsh|fish|bats|ps1|py|rs|tsx?|jsx?|[cm]js|[cm]ts|vue|svelte|cs|c|cc|cpp|h|hpp|java|kt|swift|go|rb|php|gd|lua|sql'
-# Also a script with no extension under a scripts or .githooks directory, by its place.
-code=${touched:-$(grep -oE "[[:alnum:]_./~*-]+\.($code_ext)([^[:alnum:]_]|\$)|(\.githooks|scripts)/[[:alnum:]_/-]*[[:alnum:]_]([^[:alnum:]_./-]|\.[[:space:]]|\.?\$)" <<<"$changes" | sed -E 's/[^[:alnum:]_]+$//' | head -n1)}
+# Else a file with a code extension, or a script with none, by its place: under a scripts or .githooks directory.
+code=${code:-$(grep -oE "[[:alnum:]_./~*-]+\.($code_ext)([^[:alnum:]_]|\$)|(^|[^[:alnum:]_-])(\.githooks|scripts)/[[:alnum:]_/-]*[[:alnum:]_]([^[:alnum:]_./-]|\.[[:space:]]|\.?\$)" <<<"$changes" | sed -E 's/[^[:alnum:]_]+$//; s/^[^[:alnum:]_.~*\/-]+//' | head -n1)}
 if [ -n "$code" ] && ! plan_section Approach <<<"$plan" | labelled Rejected | sed 's/^R://' |
   grep -viE '^(none|nothing|n/a|-+)([^[:alnum:]]|$)' | awk 'NF >= 3 { ok = 1 } END { exit !ok }'; then
   gaps+=("## Changes names $code but ## Approach has no filled Rejected: line: name the easiest fix and what it leaves broken, or, when this plan is the smaller option, the fuller design and why not")

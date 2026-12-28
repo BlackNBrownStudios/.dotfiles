@@ -537,9 +537,16 @@ rejected() { base | sed "s|^Adds: .*|Adds: $1|" | L="$2" awk '/^Rejected: / { if
     assert_output --partial "## Changes names $l but ## Approach has no filled Rejected: line"
   done
   # A plan that changes only docs or data needs none.
-  for l in docs/foo.md scripts/README.md .githooks/sensitive-tokens.txt app/config.json; do
+  for l in docs/foo.md scripts/README.md .githooks/sensitive-tokens.txt app/config.json '~/.claude/transcripts/archive'; do
     run gate untyped "$(rejected "\`$l\` (4 lines)." '')"
     assert_output ''
+  done
+  # Nor does docs or data in the script tree (the Owners rule still reads it), but code beside it does.
+  for l in .local/src/agent-queue/docs/contract.md .local/src/hub-core/prose-fields.txt; do
+    run gate untyped "$(rejected "\`$l\` (4 lines)." '')"
+    refute_output --partial 'no filled Rejected: line'
+    run gate untyped "$(rejected "\`$l\`, \`.local/bin/foo\`." '')"
+    assert_output --partial '## Changes names .local/bin/foo but ## Approach has no filled Rejected: line'
   done
 }
 
