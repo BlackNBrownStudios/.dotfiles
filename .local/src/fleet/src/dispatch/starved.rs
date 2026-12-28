@@ -10,6 +10,7 @@ use super::heldrows::held_queued;
 use super::marks::human_urgent;
 use super::op::Ops;
 use super::picks::{open_picks, unjudged_rows};
+use super::route::here_checkout_why;
 use super::runnow::{runs_now, slurp, starved_items};
 use super::starve::{queue_twins, starve_record};
 use super::status::{kept, row_state_failing, stalled_full};
@@ -71,6 +72,8 @@ pub struct Facts<'a> {
     pub verdicts_mtime: i64,
     pub store_root: String,
     pub held: Vec<String>,
+    /// Queued items held on the `checkout` gate since before the window, a line each.
+    pub checkout: Vec<String>,
     pub picks: Rows<'a>,
     pub unjudged: Rows<'a>,
 }
@@ -296,6 +299,7 @@ fn side(f: &Facts, r: &mut Run, e: &Side, unread: i32) -> i32 {
         && e.failing.is_empty()
         && stalled.is_empty()
         && held.is_empty()
+        && f.checkout.is_empty()
     {
         if unread != 0 {
             r.say("unreadable: the walk of the open rows failed");
@@ -310,6 +314,11 @@ fn side(f: &Facts, r: &mut Run, e: &Side, unread: i32) -> i32 {
         r.mark(&["held"]);
         r.say(format!("queue items held over {} min on what their board row could carry (reap returns them; agentctl logs fleet-dispatch, grep \"held item\", says why one stayed):", f.min));
         r.indent(&held);
+    }
+    if !f.checkout.is_empty() {
+        r.mark(&["checkout"]);
+        r.say(format!("queue items held over {} min for a checkout this machine lacks, and no fleet worker with one takes them (clone the repo here, or on a worker that runs the item):", f.min));
+        r.indent(&f.checkout.join("\n"));
     }
     if !e.failing.is_empty() {
         r.mark(&["failing"]);
@@ -559,6 +568,11 @@ fn reason(marks: &[String], min: i64) -> Option<String> {
             "queue items held over {min} min on a gate their board row could carry"
         ));
     }
+    if has("checkout") {
+        why.push(format!(
+            "queue items held over {min} min for a missing checkout"
+        ));
+    }
     if has("twin") {
         why.push("a queue item in two active files, which no pass can start".to_string());
     }
@@ -646,6 +660,43 @@ fn dry_lines(cut: i64) -> String {
         .join("\n")
 }
 
+/// The `checkout` stamps of ITEM_SKIPS (`slug TAB gate TAB epoch`, item_skip) set at or before
+/// `cut` whose item is still queued, each with what `why` says it lacks now: a stamp of an item no
+/// longer queued, or one whose checkout is there now, is dropped.
+fn checkout_held(
+    skips: &str,
+    queued: &[Value],
+    cut: i64,
+    why: &dyn Fn(&Value) -> Option<String>,
+) -> Vec<String> {
+    skips
+        .lines()
+        .filter_map(|l| {
+            let mut c = l.split('\t');
+            let (slug, gate) = (c.next()?, c.next()?);
+            let since: i64 = c.next()?.trim().parse().ok()?;
+            if gate != "checkout" || since > cut {
+                return None;
+            }
+            let it = queued
+                .iter()
+                .find(|i| i.at("slug").as_str() == Some(slug))?;
+            let lacks = why(it)?;
+            Some(format!("{slug} (held since {}: {lacks})", stamp(since)))
+        })
+        .collect()
+}
+
+/// checkout_held over this machine's ITEM_SKIPS and the runnable `queue`, the repo each lacks read
+/// from the project map and the disk.
+fn checkout_here(queue: &str, cut: i64) -> Vec<String> {
+    let map = super::sys::project_map();
+    let queued = slurp(queue).unwrap_or_default();
+    checkout_held(&read(&var("ITEM_SKIPS")), &queued, cut, &|it| {
+        here_checkout_why(it, &map)
+    })
+}
+
 /// Rewrite STARVED_REC from the run's marks.
 fn write_record(m: &[String], now: i64) {
     let rec = starve_record(&m.join("\n"), now).to_json() + "\n";
@@ -712,11 +763,13 @@ fn starved_op(c: &Call) -> Result<i32, String> {
     let cut = now - min * 60;
     let held = crate::proof::held(&env, "fleet-dispatch");
     let dry = dry_lines(cut);
+    let queue = read(need(c, "--queue-file")?);
+    let checkout = checkout_here(&queue, cut);
     let f = Facts {
         now,
         min,
         fresh_h: crate::call::whole(c, "--fresh-h")?,
-        queue: read(need(c, "--queue-file")?),
+        queue,
         queue_rc: int_of(c, "--queue-rc").unwrap_or(1) as i32,
         dispatch_held: c.flag("--held") == Some("1"),
         gate: need(c, "--gate")?.to_string(),
@@ -742,6 +795,7 @@ fn starved_op(c: &Call) -> Result<i32, String> {
             .unwrap_or(0),
         store_root: need(c, "--store-root")?.to_string(),
         held: held_queued(cut),
+        checkout,
         picks: &picks,
         unjudged: &unjudged,
     };
@@ -814,6 +868,7 @@ mod tests {
             verdicts_mtime: NOW,
             store_root: "/store".into(),
             held: Vec::new(),
+            checkout: Vec::new(),
             picks,
             unjudged,
         }
@@ -1089,5 +1144,43 @@ mod tests {
         g.started = None;
         g.verdicts_mtime = 0;
         assert_eq!(starved_run(&g, &q, None).2, None);
+    }
+
+    #[test]
+    fn a_checkout_hold_over_the_window_trips_while_other_runs_start() {
+        // ar-11157: validate-ar-9908 sat 4 days on a missing checkout while other items started.
+        let queued: Vec<Value> = [item("ar-1", "low", NOW), item("ar-2", "low", NOW)]
+            .iter()
+            .filter_map(|t| json::parse(t))
+            .collect();
+        let cut = NOW - 3600;
+        let skips = format!(
+            "ar-1\tcheckout\t{}\nar-2\tcheckout\t{}\ngone\tcheckout\t{}\nar-3\tunits\t{}\n",
+            cut - 60,
+            cut + 60,
+            cut - 60,
+            cut - 60
+        );
+        let lacks = |it: &Value| Some(format!("no checkout of /r/{}", it.at("slug").text()));
+        let held = checkout_held(&skips, &queued, cut, &lacks);
+        assert_eq!(held.len(), 1, "{held:?}");
+        assert!(
+            held[0].starts_with("ar-1 (held since ")
+                && held[0].ends_with(": no checkout of /r/ar-1)")
+        );
+        assert!(
+            checkout_held(&skips, &queued, cut, &|_| None).is_empty(),
+            "a checkout there now clears it"
+        );
+        let mut f = facts(&none, &none);
+        f.checkout = held;
+        let (rc, out, marks) = run(&f);
+        assert_eq!((rc, marks), (1, vec!["checkout".to_string()]));
+        assert!(out.contains("  ar-1 (held since "), "{out}");
+        let r = reason(&["checkout".into()], 60).unwrap();
+        assert_eq!(
+            r,
+            "reason: queue items held over 60 min for a missing checkout"
+        );
     }
 }
