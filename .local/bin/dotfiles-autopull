@@ -848,9 +848,11 @@ attach_runners() {
 # not armed until `agentctl reload` writes its timer, and nothing else in a landing runs one:
 # mkt-drafts and store-sales merged and never fired (2026-11-17). `reload --if-stale` owns the rule
 # of which timer lags and is silent when none does. Runs after attach_missing, which links a conf
-# the pull added. Its whole report goes to the log.
+# the pull added. Its whole report goes to the log. A host with no systemctl (macOS) has no timer to
+# arm, and the reload there died at its daemon-reload, exit 127, every pass (mac-mini, ar-11534).
 attach_timers() {
   local out rc
+  command -v systemctl >/dev/null 2>&1 || return 0
   command -v agentctl >/dev/null 2>&1 || return 0
   out=$(capped "$DEPLOY_SECS" agentctl reload --if-stale 2>&1)
   rc=$?
