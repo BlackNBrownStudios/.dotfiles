@@ -160,19 +160,20 @@ fn cmd_run(dir: PathBuf, args: &[String]) -> i32 {
 
 /// The outcome verdict, exit and summary line of a run that exited `rc` so far.
 fn verdict_of(s: &Sweep, rc: i32, summary: String) -> (&'static str, i32, String) {
-    let mut verdict = if s.filed > 0 { "WORKED" } else { "NOOP" };
-    // A budget stop alone is the cap holding, not a fault; the watermarks resume it next run.
-    if rc != 0 {
-        verdict = "BLOCKED";
-    }
+    // One branch per verdict, the worst first, as proof::Watch::verdict picks.
     if s.fault {
-        verdict = "FAILED";
+        ("FAILED", rc, summary)
+    } else if rc != 0 && s.stopped {
+        // A budget stop alone is the cap holding, not a fault; the watermarks resume it next run.
+        // "budget: " is what agentctl-briefing reads on the last outcome line.
+        ("BLOCKED", EX_BUDGET, format!("budget: {summary}"))
+    } else if rc != 0 {
+        ("BLOCKED", rc, summary)
+    } else if s.filed > 0 {
+        ("WORKED", rc, summary)
+    } else {
+        ("NOOP", rc, summary)
     }
-    // "budget: " is what agentctl-briefing reads on the last outcome line.
-    if verdict == "BLOCKED" && s.stopped {
-        return (verdict, EX_BUDGET, format!("budget: {summary}"));
-    }
-    (verdict, rc, summary)
 }
 
 impl Sweep {
