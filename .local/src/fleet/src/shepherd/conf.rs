@@ -17,7 +17,7 @@ pub fn value(key: &str) -> String {
 }
 
 /// The debounce setting, read in process (agent_core::settings), and the idle close minutes
-/// (the env, else defaults.conf). Err is the exit code once the settings
+/// (the env, else crate::defaults::IDLE_CLOSE). Err is the exit code once the settings
 /// layer has said why on stderr.
 fn settings(local: &std::path::Path) -> Result<(String, String), i32> {
     use agent_core::settings::{say, Settings};
@@ -29,7 +29,7 @@ fn settings(local: &std::path::Path) -> Result<(String, String), i32> {
     let debounce = s
         .require("runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN")
         .map_err(fail)?;
-    let idle = value("FLEET_IDLE_CLOSE_MIN");
+    let idle = crate::defaults::IDLE_CLOSE.value("FLEET_IDLE_CLOSE_MIN");
     Ok((debounce, idle))
 }
 
@@ -44,7 +44,7 @@ pub(super) fn server(session: &str) -> String {
 /// FLEET_IDLE_CLOSE_MIN as whole minutes, else 1 having said why.
 fn idle_min(idle: &str) -> Result<i64, i32> {
     idle.parse().ok().filter(|_| idle.bytes().all(|b| b.is_ascii_digit())).ok_or_else(|| {
-        eprintln!("fleet-shepherd: FLEET_IDLE_CLOSE_MIN is not a whole number (the env, else defaults.conf)");
+        eprintln!("fleet-shepherd: FLEET_IDLE_CLOSE_MIN is not a whole number (the env, else crate::defaults::IDLE_CLOSE)");
         1
     })
 }

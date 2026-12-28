@@ -49,8 +49,8 @@ fn number(key: &str, v: &str) -> Result<Value, String> {
     json::number(v).ok_or_else(|| format!("{key} {v:?} is not a number"))
 }
 
-/// A threshold's value `v` (the env, else a defaults.conf: FLEET_IDLE_CLOSE_MIN is the shepherd's,
-/// whose close pass reads it too), in digits alone.
+/// A threshold's value `v` (the env, else defaults.conf, or crate::defaults::IDLE_CLOSE for the
+/// close minutes the shepherd reads too), in digits alone.
 fn threshold(v: &str, key: &str) -> Result<String, String> {
     Some(v.to_string())
         .filter(|v| agent_core::digits(v))
@@ -162,7 +162,7 @@ impl Conf {
             progress: vocab::BUCKET_IN_PROGRESS.join(" "),
             idle_min: threshold(&ENV.value("FLEET_IDLE_MIN"), "FLEET_IDLE_MIN")?,
             idle_close: threshold(
-                &crate::shepherd::conf::value("FLEET_IDLE_CLOSE_MIN"),
+                &crate::defaults::IDLE_CLOSE.value("FLEET_IDLE_CLOSE_MIN"),
                 "FLEET_IDLE_CLOSE_MIN",
             )?,
             browser_cap: threshold(&ENV.value("AGENT_BROWSER_CAP"), "AGENT_BROWSER_CAP")?,

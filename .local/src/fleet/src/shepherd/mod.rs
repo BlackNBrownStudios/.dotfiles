@@ -12,7 +12,7 @@ mod checks;
 pub mod cli;
 pub use budget::size_of;
 mod close;
-pub(crate) mod conf;
+mod conf;
 pub(crate) use rows::kept;
 mod due;
 mod ghost;
