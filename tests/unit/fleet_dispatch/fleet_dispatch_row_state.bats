@@ -170,6 +170,26 @@ contract_board() {
   refute_output --partial 'ga-4 '
 }
 
+# ar-11545: reads(), the listing walk and day_ranked's walk each ran notes board --json, about 1 s each on the live
+# board; the walks now read the text reads() holds. Before the fix this count was 3.
+@test "row-state: one report runs notes board --json once, the walks reading the text it holds (ar-11545)" {
+  project game beta "$SANDBOX/repos/game"
+  stub agentctl 'exit 0'
+  row game agent gb-1 "- [ ] fix(game): the jump fix $T <!-- id:gb-1 -->"
+  row game agent gb-2 "- [ ] fix(game): the jump polish $T <!-- id:gb-2 -->"
+  verdict game agent gb-1 dispatch S 1 jump
+  verdict game agent gb-2 dispatch S 1 jump
+  # The gates frame is the pass's read, once a pass before any report (pass.sh): load it here, so the count is the report's.
+  GATES_LOADED=''; load_gates
+  export GATES_LOADED GATES_OUT GATES_FAILED
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_row_state --dry-run
+  assert_success
+  # The walks read the board: gb-2 waits behind gb-1, which only the ranked walk over the rows can say.
+  assert_line '  gb-2 (game): waits, owner the row ahead in its area: gb-1 ranks ahead of it in area game/jump, and fill starts one row an area'
+  assert_equal "$(grep -c '^notes board --json' "$NOTES_FIXTURE/calls.log")" 1
+}
+
 # ar-10337: row-state's ahead must be built over the day_rows ranking (picks.rs), so tier-3 rows rank too;
 # of two tier-3 rows in one free area only the one the fill starts reads ready, the other waits naming it ahead.
 @test "row-state: two tier-3 rows in one free area: only the one the fill starts reads ready, the other waits naming it ahead (ar-10337)" {

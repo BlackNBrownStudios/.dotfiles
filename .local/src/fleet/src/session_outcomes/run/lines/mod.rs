@@ -98,6 +98,7 @@ fn did(m: &Value, runner: bool) -> Fields {
         ("lesson_hits", hits),
         ("activity", or_null(m.at("activity"))),
         ("uses", or_null(m.at("uses"))),
+        ("subagent_runs", or_null(m.at("subagent_runs"))),
     ]
 }
 
