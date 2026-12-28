@@ -509,6 +509,30 @@ struct EffectPlan {
     days: i64,
 }
 
+/// The time of the change `reference` names: a PR's merge, or a time given as is.
+fn change_time(reference: &str) -> Result<i64, i32> {
+    if reference.contains('/')
+        && reference
+            .split_once('/')
+            .is_some_and(|(_, r)| r.contains('#'))
+    {
+        merged_at(reference)
+    } else if reference.len() <= 9
+        && !reference.is_empty()
+        && reference.bytes().all(|b| b.is_ascii_digit())
+    {
+        io::say(&format!(
+            "effect: {reference} reads as a PR number; give it as owner/repo#{reference}"
+        ));
+        Err(2)
+    } else {
+        io::epoch(reference).ok_or_else(|| {
+            io::say(&format!("effect: cannot read the time {reference}"));
+            2
+        })
+    }
+}
+
 /// `effect`'s arguments read and checked; Err is the exit code, its message already said.
 fn effect_plan(args: &[String]) -> Result<EffectPlan, i32> {
     let use_ = "usage: fleet-bench effect <T | owner/repo#N> [--days N] [--compare C] [--json]";
@@ -548,29 +572,7 @@ fn effect_plan(args: &[String]) -> Result<EffectPlan, i32> {
         io::say("effect: --days takes a day count");
         return Err(2);
     };
-    let t = if reference.contains('/')
-        && reference
-            .split_once('/')
-            .is_some_and(|(_, r)| r.contains('#'))
-    {
-        merged_at(&reference)?
-    } else if reference.len() <= 9
-        && !reference.is_empty()
-        && reference.bytes().all(|b| b.is_ascii_digit())
-    {
-        io::say(&format!(
-            "effect: {reference} reads as a PR number; give it as owner/repo#{reference}"
-        ));
-        return Err(2);
-    } else {
-        match io::epoch(&reference) {
-            Some(t) => t,
-            None => {
-                io::say(&format!("effect: cannot read the time {reference}"));
-                return Err(2);
-            }
-        }
-    };
+    let t = change_time(&reference)?;
     let want = if compare.is_empty() {
         io::s(t - days * 86400)
     } else {
