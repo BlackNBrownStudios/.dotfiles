@@ -480,7 +480,7 @@ $(r after-up 'after up')
 $(r asked 'ask:k2=a+b (pending)')"
   run "$SUBJECT" pipeline --check held
   assert_failure 1
-  assert_output '3 queued on a gate its board row can carry: far (at:2099-01-01T09:00), after-up (after up), asked (ask:k2=a+b (pending))'
+  assert_output '3 queued on its board row's gate: far (at:2099-01-01T09:00), after-up (after up), asked (ask:k2=a+b (pending))'
   # the check and the starved branch's held_queued count and name the same items, read from the same queue
   local line=$output slugs
   ln -sf items-stub "$SANDBOX/bin/agent-queue"
@@ -507,7 +507,7 @@ $(r asked 'ask:k2=a+b (pending)')"
   items_stub "$(item a queued high human "{\"row\":\"game:a\",\"hold\":\"at:$past\"}")"
   run "$SUBJECT" pipeline --check held
   assert_failure 1
-  assert_output "1 queued on a gate its board row can carry: a (at:$past)"
+  assert_output "1 queued on its board row's gate: a (at:$past)"
 }
 
 @test "pipeline --check owner: an active item no session owns trips it; owned and queued items pass; an unreadable list exits 2" {

@@ -2,7 +2,7 @@
 //! board row can carry goes back to that row with the gate. This is the one home of what a row can
 //! carry: the reap step that returns those items, the starved branch that names one still queued,
 //! and `fleet-bench pipeline --check held` all read `Queue`, so the watch counts only what the reap
-//! moves (ar-10535).
+//! moves (ar-10535), plus the `stranded` items no reap may move, which wait on a person (ar-11570).
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! reap-held-rows          the reap step: each held item its row can stand in for returned to it, logged (settle.sh)
