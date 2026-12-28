@@ -52,6 +52,7 @@ extern "C" {
     fn regfree(re: *mut RegexT);
     fn setlocale(cat: c_int, locale: *const c_char) -> *mut c_char;
     fn strcoll(a: *const c_char, b: *const c_char) -> c_int;
+    fn fnmatch(pat: *const c_char, s: *const c_char, flags: c_int) -> c_int;
 }
 
 static LOCALE: Once = Once::new();
@@ -65,6 +66,18 @@ fn locale() {
 }
 
 pub use agent_core::digits;
+
+/// `text` with the characters an extended regex reads as syntax escaped.
+pub fn re_quote(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if "[]\\.*^$+?(){}|".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
 
 /// A `\w` character, one a `\b` stands beside: a letter, digit or underscore.
 pub fn word_char(c: char) -> bool {
@@ -91,6 +104,17 @@ pub fn collate(a: &str, b: &str) -> Ordering {
         _ => Ordering::Equal,
     };
     by_locale.then_with(|| a.as_bytes().cmp(b.as_bytes()))
+}
+
+/// `[[ s == pat ]]` with `pat` unquoted: a shell glob (`*`, `?`, `[...]`, a `*` crossing `/`)
+/// through libc's `fnmatch` in the environment's locale; false for a string holding a NUL.
+pub fn glob(pat: &str, s: &str) -> bool {
+    locale();
+    match (CString::new(pat), CString::new(s)) {
+        // SAFETY: two NUL-terminated strings; flags 0 is plain matching.
+        (Ok(p), Ok(t)) => unsafe { fnmatch(p.as_ptr(), t.as_ptr(), 0) == 0 },
+        _ => false,
+    }
 }
 
 /// One compiled ERE; `None` inside when regcomp refused it.
@@ -407,12 +431,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_regex_metacharacter_is_escaped_and_a_word_is_not() {
+        assert_eq!(re_quote("o/r.git"), "o/r\\.git");
+        assert_eq!(
+            re_quote("a[b]c\\d*e^f$g+h?i(j)k{l}m|n"),
+            "a\\[b\\]c\\\\d\\*e\\^f\\$g\\+h\\?i\\(j\\)k\\{l\\}m\\|n"
+        );
+        assert_eq!(re_quote("feature-x_1"), "feature-x_1");
+    }
+
+    #[test]
     fn has_word_reads_as_grep_w() {
         assert!(has_word("a lv-9 b", "lv-9"));
         assert!(!has_word("lv-90", "lv-9"));
         assert!(has_word("x lv-90 lv-9", "lv-9"));
         assert!(!has_word("", "lv-9"));
         assert!(!has_word("lv-9", ""));
+    }
+
+    #[test]
+    fn glob_matches_as_bash_double_bracket_does() {
+        assert!(glob("game-*-v*", "game-web-v1.2.3"));
+        assert!(glob("v[0-9]*", "v1.0"));
+        assert!(
+            glob("a*", "a/b"),
+            "a star crosses a slash, as [[ == ]] does"
+        );
+        assert!(glob("v?.0", "v1.0"));
+        // NEGATIVE CONTROL: a near miss and a NUL never match
+        assert!(!glob("game-*-v*", "game-v1.2.3"));
+        assert!(!glob("v[0-9]*", "vx"));
+        assert!(!glob("a*", "a\0b"));
     }
 
     #[test]

@@ -25,7 +25,7 @@ stub() {
 }
 
 # held <resource> - exit 0 while agent-hold lists it as held.
-held() { "$REPO_ROOT/.local/bin/agent-hold" list | grep -q "^$1"$'\t'; }
+held() { grep -q "^$1"$'\t' <<<"$("$REPO_ROOT/.local/bin/agent-hold" list)"; }
 
 @test "down holds dispatch and the runners, records the panes and writes what it set" {
   run "$SNAP" down "kernel upgrade"

@@ -56,7 +56,7 @@ load 'fleet_dispatch_run_floors'
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_equal "$(grep -o 'started queue item [a-z0-9-]*' <<<"$output" | head -n 1)" 'started queue item r'
+  assert_equal "$(grep -o 'started queue item [a-z0-9-]*' <<<"$output" | awk 'NR<=1')" 'started queue item r'
   refute_output --partial 'started queue item p '
 }
 
@@ -98,7 +98,7 @@ load 'fleet_dispatch_run_floors'
   queued_item mine urgent "$old"
   plan_queued pa '- [ ] one'
   sed -i "s/^queued: .*/queued: $old/" "$AGENT_QUEUE_DIR"/queued/*-pa-p1.md
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_output --partial "and the human's urgent items wait on it:"
   assert_output --partial 'mine (urgent from the human'
@@ -107,7 +107,7 @@ load 'fleet_dispatch_run_floors'
   agent-queue move mine done --status cancelled --why test >/dev/null
   agent-queue move pa-p1 done --status cancelled --why test >/dev/null
   queued_item plain high "$old"
-  run cmd_starved
+  run starved_run
   assert_output --partial 'so nothing is starved'
 }
 

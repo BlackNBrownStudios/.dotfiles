@@ -8,7 +8,7 @@ description: >-
   test-image. Why: on a pool pod the Actions cache came over the WAN, where 4 of 31 restores of the
   ~500 MB cache failed on one stalled 4 MiB GET after the Azure SDK's 100 s timeout, and the job
   compiled cold (ar-5867; home-config apps/actions-runner-controller README, Troubleshooting).
-  Inputs name and paths make it another cache: queue-bin keeps the fleet fronts under fleet-bin.
+  Inputs name and paths make it another cache: queue-bin-save keeps the fleet fronts under fleet-bin.
 inputs:
   mode:
     description: restore (the default), lookup (whether the exact key exists, nothing fetched) or save

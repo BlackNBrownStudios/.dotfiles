@@ -234,6 +234,18 @@ parked_files() { ls -A "$HOME/.agent/parked" | grep -v "^\.lock\." || true; }
   assert_line --partial 'OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus:4318'
 }
 
+@test "a moved session the fleet started keeps the model pin of its launch line (ar-11600)" {
+  session lab agent-2 %7 200 200 idle "" --model opus
+  printf 'AGENT_QUEUE_ITEM=fix-menu\0' > "$CLAUDE_ACCT_PROC/200/environ"
+  export AGENT_QUEUE_DIR="$SANDBOX/queue"
+  mkdir -p "$AGENT_QUEUE_DIR/running"
+  printf 'slug: fix-menu\norigin: %s\n\nfix it\n' run > "$AGENT_QUEUE_DIR/running/20261223-110302-fix-menu.md"
+  run "$ACCT" move agent-2 --server lab
+  assert_success
+  run tmux_calls
+  assert_line --partial "AGENT_QUEUE_ITEM=fix-menu ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 claude --model opus --resume sid-1"
+}
+
 @test "a respawn says so when it cannot build the launch env, and still carries the queue item" {
   session lab agent-2 %7 200 200 idle "" --model opus
   printf 'AGENT_QUEUE_ITEM=fix-menu\0' > "$CLAUDE_ACCT_PROC/200/environ"
@@ -754,7 +766,7 @@ trust_prompt() {
   [ "$(grep -c 'send-keys -t =new-1: Down' "$FIX/calls.log")" -eq 1 ]
   [ "$(grep -c 'send-keys -t =new-1: Enter' "$FIX/calls.log")" -eq 1 ]
   # Enter only after the redraw put the cursor on Yes
-  [ "$(grep -n 'send-keys' "$FIX/calls.log" | head -1 | grep -c Down)" -eq 1 ]
+  [ "$(grep -n 'send-keys' "$FIX/calls.log" | awk 'NR<=1' | grep -c Down)" -eq 1 ]
   grep -qF 'plan the thing' "$FIX/started"
 }
 
@@ -1145,11 +1157,12 @@ store_open1() {
   "$ACCT" park a1 --server lab
   session lab a2 %6 110 111 idle ""
   "$ACCT" park a2 --server lab
-  sed "s/^WAKE_BUDGET=.*/WAKE_BUDGET=1/" "$REPO_ROOT/.config/claude-acct/pace.conf" > "$BATS_TEST_TMPDIR/pace.conf"
-  CLAUDE_ACCT_PACE_CONF="$BATS_TEST_TMPDIR/pace.conf" run "$ACCT" unpark --all
+  export WAKE_PACE_LEDGER="$BATS_TEST_TMPDIR/wakes"
+  printf '%s\tprior\twake\n' "$(date +%s)" "$(date +%s)" > "$WAKE_PACE_LEDGER"
+  run "$ACCT" unpark --all
   assert_success
   assert_line --partial 'claude-acct: unparked a1 on alt'
-  assert_output --partial 'claude-acct: unpark: 1 stay parked: the wake budget is 1 per 5 min'
+  assert_output --partial 'claude-acct: unpark: 1 stay parked: the wake budget is 3 per 5 min'
   [ -e "$(PARKED_LEDGER a2)" ] || fail "a2 woke past the budget"
   touch "$FIX/hot"
   run "$ACCT" unpark a2

@@ -56,7 +56,7 @@ BG_OUTPUT = re.compile(r"/tasks/([\w.-]+)\.output")
 WORD = re.compile(r"[\w./~@:-]{5,}")
 
 
-# A guard names itself first in its deny reason; same capture as session-outcomes.sh's guards count.
+# A guard names itself first in its deny reason; same capture as the guards count of fleet src/session_outcomes.
 GUARD_DENY = re.compile(r"^PreToolUse:\w+ hook error: (?:([a-z][a-z0-9-]+): )?")
 
 

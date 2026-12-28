@@ -13,29 +13,10 @@ load 'common'
 ## Phases
 
 - [x] 1. done already (#1)
-- [x] 6. agent-land (#42)
+- [x] 6. agent-land (o/r#42)
 - [ ] 7. gate-then-land
 - [ ] 6b. not this one
 EOF
-}
-
-@test "--plan on an item that names none leaves the plan kept for its row alone; with no --plan the close ticks that one (ar-11443)" {
-  local own="$HOME/.agent/plans/_live/ar-7074.md"
-  mkdir -p "${own%/*}"
-  printf '%s\n' '# later work' '' '## Phases' '' '- [ ] 1. later' >"$own"
-  item hand 'board:dotfiles:ar-7074' agent
-  run "$LAND" 42 --item hand --plan "$PLAN" --phase "6. agent-land"
-  assert_success
-  assert_line 'plan: ticked "6. agent-land"'
-  run tail -n 1 "$own"
-  assert_output '- [ ] 1. later'
-  # NEGATIVE CONTROL: a landing that names no plan has the close tick it.
-  item bare 'board:dotfiles:ar-7074' agent
-  printf 'OPEN\n' >"$NOTES_FIXTURE/state"
-  run "$LAND" 43 --item bare
-  assert_success
-  run tail -n 1 "$own"
-  assert_output --partial '- [x] 1. later ('
 }
 
 @test "the plan's rows: close with the PR's proof on its last phase only, each on its own board and lane" {
@@ -87,6 +68,37 @@ EOF2
   assert_line --index -1 'landed #43'
 }
 
+@test "an item's takes: close before its move to done pulls the rows after it, one held in Waiting too (ar-11160)" {
+  # add --plan gates a phase's other rows #after/ the row it runs on, so they wait there and the move pulls them.
+  jq -n '{rows: [{project: "agent-runtime", owner: "agent", id: "ar-7", state: "doing"},
+                 {project: "agent-runtime", owner: "agent", id: "ar-8", state: "open", tags: ["after/ar-7"]}],
+          waiting: [{project: "agent-runtime", owner: "agent", id: "ar-9", state: "open", section: "waiting", tags: ["after/ar-7"]},
+                    {project: "agent-runtime", owner: "agent", id: "ar-10", state: "open", section: "waiting", tags: ["after/ar-7"]}]}' >"$NOTES_FIXTURE/board.json"
+  item phase 'board:agent-runtime:ar-7' agent '' 'agent-runtime:ar-8 agent-runtime:ar-9'
+  run "$LAND" 42 --item phase
+  assert_success
+  assert_line 'rows: closed ar-8 on agent-runtime'
+  assert_line 'rows: closed ar-9 on agent-runtime'
+  # NEGATIVE CONTROL: ar-10 waits on the same row, but the item does not take it.
+  # The move's record (notes ingest item-moved) comes after the taken rows close and before the item's own row.
+  run sh -c "grep -E 'item-moved .*--to done|done ar-[0-9]' '$LOG' | grep -oE 'to done|done ar-[0-9]+'"
+  assert_output $'done ar-8\ndone ar-9\nto done\ndone ar-7'
+}
+
+@test "a re-run on an item already done closes the rows it takes that the first run left open (ar-11160)" {
+  jq -n '{rows: [{project: "agent-runtime", owner: "agent", id: "ar-7", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
+  item phase 'board:agent-runtime:ar-7' agent '' 'agent-runtime:ar-8'
+  run "$LAND" 42 --item phase
+  assert_success
+  # NEGATIVE CONTROL: the first run's board feed held no ar-8, so it closed none.
+  run grep -c 'done ar-8' "$LOG"
+  assert_output 0
+  jq -n '{rows: [{project: "agent-runtime", owner: "agent", id: "ar-8", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  run "$LAND" 42 --item phase
+  assert_success
+  assert_line 'rows: closed ar-8 on agent-runtime'
+}
+
 @test "loose: a phase whose item filed open rows no phase line takes is refused before the merge, naming both ways out" {
   loose_fixture
   run "$LAND" 42 --item ship --plan "$PLAN" --phase "2. last"
@@ -118,7 +130,7 @@ EOF2
   run grep -c 'pr merge' "$LOG"
   assert_output 0
   run "$LAND" 42 --item ship --dry-run
-  assert_line --partial "loose: plan_loose_rows $PLAN ship"
+  assert_line --partial "loose: the rows ship left loose of $PLAN"
   run "$LAND" 42 --item ship --partial --dry-run
   refute_line --partial 'loose: '
 }
@@ -176,6 +188,7 @@ EOF2
 @test "a queue that cannot be read past the merge leaves the rows open with the command, and the plan still ticks (ar-1793)" {
   printf '%s\n' '# plan' 'rows: ar-9' '' '## Phases' '' '- [ ] 1. only' >"$PLAN"
   jq -n '{rows: [{profile: "personal", project: "agent-runtime", owner: "agent", id: "ar-9", state: "doing"}]}' >"$NOTES_FIXTURE/board.json"
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the landing calls the queue in process (kept.rs)
   mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
   printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != owner-check ] || exit 1' '[ "$1" != close-merged ] || exit 75' 'exec "${0%/*}/agent-queue.real" "$@"' >"$SANDBOX/bin/agent-queue"
   chmod +x "$SANDBOX/bin/agent-queue"
@@ -252,18 +265,19 @@ EOF2
   assert_line --index 8 --partial 'checks: gh pr checks 42, every 60s while one is pending'
   assert_line --index 9 --partial 'fetch: git fetch origin'
   assert_line --index 10 --partial 'overlay: on a BlackNBrownStudios/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
-  assert_line --index 11 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge_work_level'
-  assert_line --index 12 --partial 'red-main: on a GitHub base with a merge_queue rule and no --admin, pr_files | hub-cases red-main'
-  assert_line --index 13 --partial 'merge: gh pr merge 42 --squash --match-head-commit'
-  assert_line --index 14 --partial 'body: gh pr view 42 --json body | comms-lint --channel pr-body -'
-  assert_line --index 15 --partial 'proof: gh pr view 42 --json mergeCommit'
-  assert_line --index 16 --partial 'live: dotfiles-autopull --now .'
-  assert_line --index 17 --partial 'prs: schedules-sync sync-prs <owner>/<repo>'
-  assert_line --index 18 --partial 'mirror: POST <the forgejo_mirror the project map names for <owner>/<repo>; none, no step>/mirror-sync on Forgejo'
-  assert_line --index 19 --partial 'split: gh search prs --owner <owner> --state open --match body -- "Item: ship"'
-  assert_line --index 20 'item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok'
-  assert_line --index 21 'board: notes ptask dotfiles --owner agent done ship it --proof pr:42'
-  assert_line --index 22 --partial 'plan: tick'
+  assert_line --index 11 --partial 'protected: git diff --name-only -z --no-renames --no-relative --ignore-submodules=none origin/<base>...HEAD against .config/agent-ask/protected-files.md'
+  assert_line --index 12 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge::work_level'
+  assert_line --index 13 --partial 'red-main: on a GitHub base with a merge_queue rule and no --admin, its changed files | hub-cases red-main'
+  assert_line --index 14 --partial 'merge: gh pr merge 42 --squash --match-head-commit'
+  assert_line --index 15 --partial 'body: gh pr view 42 --json body | comms-lint --channel pr-body -'
+  assert_line --index 16 --partial 'proof: gh pr view 42 --json mergeCommit'
+  assert_line --index 17 --partial 'live: dotfiles-autopull --now .'
+  assert_line --index 18 --partial 'prs: schedules-sync sync-prs <owner>/<repo>'
+  assert_line --index 19 --partial 'mirror: POST <the forgejo_mirror the project map names for <owner>/<repo>; none, no step>/mirror-sync on Forgejo'
+  assert_line --index 20 --partial 'split: gh search prs --owner <owner> --state open --match body -- "Item: ship"'
+  assert_line --index 21 'item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok'
+  assert_line --index 22 'board: notes ptask dotfiles --owner agent done ship it --proof pr:42'
+  assert_line --index 23 --partial 'plan: tick'
   run ran
   assert_output ''
   run grep -c '^- \[x\] 6' "$PLAN"
@@ -283,8 +297,8 @@ EOF2
   item tidy-loader
   CLAUDE_CODE_SESSION_ID=sid-l run "$LAND" 42 --item tidy-loader
   assert_success
-  assert_line --index 9 'item: tidy-loader done with pr:o/r#42'
-  assert_line --index 10 'landed #42'
+  assert_line --index 10 'item: tidy-loader done with pr:o/r#42'
+  assert_line --index 11 'landed #42'
   run board_calls
   assert_output ''
   run agent-queue show tidy-loader --json
@@ -412,7 +426,7 @@ EOF
   agent-queue set menus row=db:db-12
   run "$LAND" 42 --item menus
   assert_success
-  assert_line --index 10 'board: closed "db-12" with pr:o/r#42 commit:fedcba987654'
+  assert_line --index 11 'board: closed "db-12" with pr:o/r#42 commit:fedcba987654'
   run board_calls
   assert_output 'notes --profile bnb ptask db --owner agent done db-12 --proof pr:o/r#42 commit:fedcba987654'
 }
@@ -487,7 +501,7 @@ EOF
   printf 'The change.\n\nItem: by-hand\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42
   assert_success
-  assert_line --index 9 'item: by-hand done with pr:o/r#42'
+  assert_line --index 10 'item: by-hand done with pr:o/r#42'
   run agent-queue show by-hand --json
   assert_equal "$(jq -r '"\(.state) \(.pr)"' <<<"$output")" 'done o/r#42'
 }
@@ -541,6 +555,32 @@ EOF
   assert_output --partial 'fix the crash on save'
   refute_output --partial 'stop the load crash'
   grep -qE -- '- \[x\] stop the load crash .*id:gm-1' "$sheet" || fail "the edited row did not close: $(cat "$sheet")"
+}
+
+@test "end to end: a promoted phase item's other rows, held in Waiting, close as it lands and none starts as a session (ar-11160)" {
+  real_notes_board
+  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"
+  sheet="$dir/README.md"
+  printf '%s\n' '# game' '' 'Version: v1.0.0 #beta' '' '## Inbox' '' '## Tasks' '' '- [ ] feat(menu): the map #high' >"$sheet"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --raw '- [ ] feat(menu): the map #high'
+  assert_success
+  assert_output --partial 'queued game: gm-1'
+  # The rows its phase also takes, as add --plan leaves them, and one it does not take.
+  sed -i 's/^## Tasks$/## Waiting\n- [ ] feat(menu): the doors #high #after\/gm-1 <!-- id:gm-2 -->\n- [ ] feat(menu): the paint #high #after\/gm-1 <!-- id:gm-3 -->\n- [ ] feat(menu): the roof #high #at\/2099-01-01T00:00 <!-- id:gm-4 -->\n\n&/' "$sheet"
+  agent-queue move gm-1 running
+  # Set by hand: these rows were filed after the promote, so it recorded none of them.
+  sed -i 's/^slug: gm-1$/&\ntakes: game:gm-2 game:gm-3/' "$AGENT_QUEUE_DIR"/running/*gm-1.md
+  run "$LAND" 42 --item gm-1
+  assert_success
+  assert_output --partial 'board: closed "gm-1" with pr:o/r#42'
+  for id in gm-1 gm-2 gm-3; do
+    grep -qE -- "- \[x\] .*id:$id\b" "$sheet" || fail "$id did not close: $(cat "$sheet")"
+  done
+  grep -qE -- '- \[ \] .*id:gm-4\b' "$sheet" || fail "a row the item does not take closed: $(cat "$sheet")"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" pull-after gm-1
+  assert_success
+  # ship is the item setup runs in every case; pull-after adds none beside it.
+  assert_equal "$(for st in queued running; do agent-queue list --state "$st" --json; done | jq -r .slug)" ship
 }
 
 @test "end to end: a hand item's story is filed started under its epic by add and closed by agent-land" {
@@ -688,8 +728,7 @@ EOF
 @test "submodule: run from a subdirectory, the paths are read from the toplevel and the checkout still moves" {
   sub_fixture
   mkdir deep && git merge -q --no-edit main && cd deep
-  . "$REPO_ROOT/.local/lib/submodule-follow.sh"
-  run submodule_follow "$PRE"
+  run gate_alone '{}' submodules "$PRE"
   assert_success
   assert_output "submodule: moved sub from ${C1:0:8} to the new pin ${C2:0:8}"
   [ "$(git -C ../sub rev-parse HEAD)" = "$C2" ]
@@ -706,23 +745,17 @@ EOF
 
 @test "submodule: an old rev that is not a commit says nothing was compared" {
   sub_fixture
-  . "$REPO_ROOT/.local/lib/submodule-follow.sh"
-  run submodule_follow deadbeef
+  run gate_alone '{}' submodules deadbeef
   assert_success
   assert_output --partial 'submodule: no pins compared, deadbeef is not a commit'
 }
 
-# pin_gate (ar-8166): #4432, a stale branch, put .local/src/muxpoon back from b335dfa to 40c0d50. In
+# pin gate (ar-8166): #4432, a stale branch, put .local/src/muxpoon back from b335dfa to 40c0d50. In
 # sub_fixture main pins sub at C2 and the PR branch at C1, the stale checkout a merge leaves behind.
 # pins_back runs the shipped gate, with origin/main at main, from the current directory.
 pins_back() {
-  . "$REPO_ROOT/.local/lib/submodule-follow.sh"
-  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
-  remote=origin base=main pr=42
-  # The failure line as the entry prints it, without its record on the pipeline.
-  fail() { printf 'agent-land: %s failed: %s\n' "$1" "$2" >&2; exit 1; }
   git update-ref refs/remotes/origin/main main
-  pin_gate
+  gate_alone '{"base":"main","pr":"42","clone":'"${clone:-false}"'}' pin
 }
 
 # stale_pin: the PR merges main, then commits the stale checkout it left on C1, as `git add -A` would.
@@ -776,11 +809,11 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
   [ ! -e sub/.git ]
 }
 
-@test "pin: in agent-land's own clone an uninitialised submodule is initialised, then compared (ar-8499)" {
+@test "pin: in a clone or worktree agent-land made an uninitialised submodule is initialised, then compared (ar-8499, ar-11102)" {
   sub_fixture
   stale_pin
   git submodule deinit -q -f sub
-  clone_dir=$SANDBOX/clone run pins_back
+  clone=true run pins_back
   assert_failure 1
   assert_output --partial "pin failed: sub pins ${C1:0:8}, an ancestor of origin/main's ${C2:0:8}"
   [ -e sub/.git ]
@@ -792,7 +825,7 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
   git submodule deinit -q -f sub
   rm -rf .git/modules/sub
   sed -i "s#url = .*#url = $SANDBOX/missing.git#" .gitmodules
-  clone_dir=$SANDBOX/clone run pins_back
+  clone=true run pins_back
   assert_failure 1
   assert_output --partial "its checkout cannot compare them (git submodule update --init -- sub)"
 }
@@ -825,10 +858,10 @@ stale_pin() { git merge -q --no-edit main && git add sub && git commit -q -m 'st
 ## Phases
 
 - [x] 1. first (#1)
-- [x] 2. gate-then-land (#42)
+- [x] 2. gate-then-land (o/r#42)
 - [ ] 3. last
 EOF2
-  run grep -c '^- \[x\] 2. gate-then-land (#42)$' "$SANDBOX/stub.md"
+  run grep -c '^- \[x\] 2. gate-then-land (o/r#42)$' "$SANDBOX/stub.md"
   assert_output 1
   # negative control: a phase the canonical plan lacks is refused, whatever the stub says
   printf '%s\n' "Phase 2 of $SANDBOX/canon.md" '' '## Phases' '' '- [ ] 9. nope' >"$SANDBOX/stub.md"
@@ -865,6 +898,84 @@ EOF2
   refute_output --partial 'was already closed'
   assert_line 'plan: ticked "6. agent-land"'
   assert_line --index -1 'landed #42'
+}
+
+# hand_plan (ar-8335): an item that names no plan, landed with no --plan, ticks the one approved plan its board row has.
+hand_plan_fixture() {
+  HP_STORE="$HOME/.agent/plans"
+  mkdir -p "$HP_STORE/_live"
+  : >"$HP_STORE/approved.jsonl"
+  item hand 'board:dotfiles:ar-7074' agent
+}
+
+@test "hand_plan: a plan named for the row, with one open phase, is ticked with the PR (ar-8335)" {
+  hand_plan_fixture
+  printf '%s\n' '# the work' '' '## Phases' '' '- [ ] 1. only phase' >"$HP_STORE/_live/ar-7074.md"
+  run "$LAND" 42 --item hand
+  assert_success
+  assert_line --partial "is the approved plan for ar-7074; its one open phase is ticked"
+  assert_line 'plan: ticked "1. only phase"'
+  run grep -F -- '- [x] 1. only phase (o/r#42)' "$HP_STORE/_live/ar-7074.md"
+  assert_success
+}
+
+@test "hand_plan: an approved plan whose title names the row is ticked; a ledger plan that does not is left (ar-8335)" {
+  hand_plan_fixture
+  printf '%s\n' '# ar-7074: the notes job' '' '## Phases' '' '- [ ] 1. build it' >"$HP_STORE/_live/some-slug.md"
+  printf '%s\n' '# ar-70741: another' '' '## Phases' '' '- [ ] 1. other' >"$HP_STORE/_live/other-slug.md"
+  printf '%s\n' '{"epoch":1,"plan":"/x/.claude/plans/some-slug.md"}' '{"epoch":2,"plan":"/y/.claude/plans/other-slug.md"}' >"$HP_STORE/approved.jsonl"
+  run "$LAND" 42 --item hand
+  assert_success
+  assert_line 'plan: ticked "1. build it"'
+  run grep -c '#42)' "$HP_STORE/_live/other-slug.md"
+  assert_output 0
+}
+
+@test "hand_plan: no tick when it is not plain: a plan not in the ledger, two open phases, a superseded plan, two plans, --partial, an item that names a plan (ar-8335)" {
+  hand_plan_fixture
+  # a title naming the row in a plan the ledger never approved
+  printf '%s\n' '# ar-7074 draft' '' '## Phases' '' '- [ ] 1. only' >"$HP_STORE/_live/draft.md"
+  run "$LAND" 42 --item hand --dry-run
+  assert_success
+  refute_output --partial 'approved plan for'
+  # NEGATIVE CONTROL: the same plan, approved, is found.
+  printf '%s\n' '{"epoch":1,"plan":"/x/draft.md"}' >"$HP_STORE/approved.jsonl"
+  run "$LAND" 42 --item hand --dry-run
+  assert_line --partial "draft.md is the approved plan for ar-7074"
+  # a title that only mentions the row, and a finished plan that opens with it
+  printf '%s\n' '# Follow-up to ar-7074' '' '## Phases' '' '- [ ] 1. other' >"$HP_STORE/_live/draft.md"
+  run "$LAND" 42 --item hand --dry-run
+  refute_output --partial 'approved plan for'
+  printf '%s\n' '# ar-7074 part 1' '' '## Phases' '' '- [x] 1. done (#9)' >"$HP_STORE/_live/draft.md"
+  run "$LAND" 42 --item hand --dry-run
+  refute_output --partial 'approved plan for'
+  # two open phases: the PR may be either
+  printf '%s\n' '# ar-7074' '' '## Phases' '' '- [ ] 1. a' '- [ ] 2. b' >"$HP_STORE/_live/ar-7074.md"
+  rm "$HP_STORE/_live/draft.md"
+  run "$LAND" 42 --item hand --dry-run
+  refute_output --partial 'approved plan for'
+  # superseded
+  printf '%s\n' '# ar-7074' '' 'Superseded by other.md' '' '## Phases' '' '- [ ] 1. a' >"$HP_STORE/_live/ar-7074.md"
+  run "$LAND" 42 --item hand --dry-run
+  refute_output --partial 'approved plan for'
+  # two different plans: the file named for the row and a ledger plan naming it
+  printf '%s\n' '# ar-7074' '' '## Phases' '' '- [ ] 1. a' >"$HP_STORE/_live/ar-7074.md"
+  printf '%s\n' '# ar-7074 too' '' '## Phases' '' '- [ ] 1. b' >"$HP_STORE/_live/two.md"
+  printf '%s\n' '{"epoch":1,"plan":"/x/two.md"}' >"$HP_STORE/approved.jsonl"
+  run "$LAND" 42 --item hand --dry-run
+  refute_output --partial 'approved plan for'
+  # --partial finishes no phase
+  rm "$HP_STORE/_live/two.md"; : >"$HP_STORE/approved.jsonl"
+  run "$LAND" 42 --item hand --partial --dry-run
+  refute_output --partial 'approved plan for'
+  # NEGATIVE CONTROL: with none of those, the dry run names the tick.
+  run "$LAND" 42 --item hand --dry-run
+  assert_line --partial 'ar-7074.md is the approved plan for ar-7074'
+  assert_line --partial 'plan: tick "- [ ] 1. a"'
+  # an item that names a plan of its own keeps it
+  "$SANDBOX/bin/agent-queue" set hand "plan=$PLAN" >/dev/null
+  run "$LAND" 42 --item hand --dry-run
+  refute_output --partial 'approved plan for'
 }
 
 @test "a plan or taken row notes refuses for open children is un-started, not left started or failed (ar-8343)" {

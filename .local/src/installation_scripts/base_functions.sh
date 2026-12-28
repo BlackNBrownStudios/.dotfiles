@@ -487,6 +487,20 @@ local_rust_tools() {
         hub-cases:.local/src/hub-core kblab:.local/src/kblab timebox:.local/src/timebox
 }
 
+# build_tool <name> <build dir>: its release build, in the host's one build slot and its own scope (build-scope.sh). A
+# failure is said and returned; rc 76 when no room came for it, and then no later tool is worth a wait of its own.
+build_tool() {
+    local rc=0
+    log_info "Building $1 (cargo build --release --bin $1)..."
+    (cd "$2" && build_run '' '' cargo build --release --bin "$1") || rc=$?
+    case $rc in
+        0) ;;
+        76) log_warn "$(build_slot_why "$rc") past ${BUILD_ROOM_SECS}s: $1 and the tools after it not built; re-run with memory free." ;;
+        *) log_warn "$1 build failed; existing binary (if any) left in place." ;;
+    esac
+    return "$rc"
+}
+
 # Build local Rust tools that live in the dotfiles and symlink them onto PATH.
 # Single static binaries, identical on macOS and Linux. Failures are non-fatal so
 # the rest of the install proceeds. Mirrors notes-bootstrap's build_notes_cli.
@@ -510,7 +524,6 @@ build_local_rust_tools() {
     # in the host's one build slot, so it never runs beside another install's or autopull's (ar-10550).
     # shellcheck source=../../lib/build-scope.sh
     . "$HOME/.dotfiles/.local/lib/build-scope.sh"
-    build_argv '' cargo build --release --bin
     # shellcheck source=../../lib/crate-links.sh
     . "$HOME/.dotfiles/.local/lib/crate-links.sh"
 
@@ -525,13 +538,9 @@ build_local_rust_tools() {
             log_info "$name prebuilt -> ~/.local/bin/$name"
             continue
         fi
-        log_info "Building $name (cargo build --release --bin $name)..."
-        if ( cd "$src" && build_slot && "${BUILD_ARGV[@]}" "$name" 7>&- ); then
-            ln -sf "$bin" "$HOME/.local/bin/$name"
-            log_info "✓ Installed $name -> ~/.local/bin/$name"
-        else
-            log_warn "$name build failed; existing binary (if any) left in place."
-        fi
+        build_tool "$name" "$src" || { [[ $? -ne 76 ]] || return 0; continue; }
+        ln -sf "$bin" "$HOME/.local/bin/$name"
+        log_info "✓ Installed $name -> ~/.local/bin/$name"
     done < <(local_rust_tools)
 
     # A link the checkout tracks into a crate's build (crate_links: agent-queue) is stow's to place, so
@@ -543,12 +552,8 @@ build_local_rust_tools() {
             log_info "$name prebuilt, linked by stow as ~/.local/bin/$name"
             continue
         fi
-        log_info "Building $name (cargo build --release --bin $name)..."
-        if ( cd "$(bin_build_dir "$HOME/.dotfiles" "$src" "$name")" && build_slot && "${BUILD_ARGV[@]}" "$name" 7>&- ); then
-            log_info "Built $name, linked by stow as ~/.local/bin/$name"
-        else
-            log_warn "$name build failed; existing binary (if any) left in place."
-        fi
+        build_tool "$name" "$(bin_build_dir "$HOME/.dotfiles" "$src" "$name")" || { [[ $? -ne 76 ]] || return 0; continue; }
+        log_info "Built $name, linked by stow as ~/.local/bin/$name"
     done < <(crate_links "$HOME/.dotfiles")
 }
 

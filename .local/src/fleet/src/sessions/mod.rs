@@ -17,9 +17,9 @@
 //! activity and plan words (health), and the tick's reads over a pass's rows: the board's cells and the `--json` rows (board), what moved, the rows
 //! a blind source keeps, the eta cells, the overdue verdicts and the state document (tick), the
 //! pass that builds every row from those reads and hands each to its tail (collect), and the driver
-//! that runs a pass, ticks, and writes and publishes what it built (driver).
-//! The bash reaches them through `fleet-sessions store <op>` (cli), one-line wrappers in its libs,
-//! until the passes that call them are ported.
+//! that runs a pass, ticks, and writes and publishes what it built (driver). The verbs (verbs) read
+//! their settings once (conf), answer close --self from the pushed document (held) where a pass would be
+//! blind or slow, and serve `store <op>` (cli): the pass's child and the single reads the tests call.
 
 pub mod board;
 pub mod browsers;
@@ -27,6 +27,7 @@ pub mod bucket;
 pub mod cli;
 pub mod close;
 pub mod collect;
+pub mod conf;
 pub mod driver;
 pub mod facts;
 pub mod fills;
@@ -35,6 +36,7 @@ pub mod gitfacts;
 pub mod handed;
 pub mod handoffs;
 pub mod health;
+pub mod held;
 pub mod items;
 pub mod landing;
 pub mod ledger;
@@ -52,6 +54,7 @@ pub mod stops;
 pub mod tail;
 pub mod tasks;
 pub mod tick;
+pub mod verbs;
 pub mod views;
 pub mod waits;
 pub mod wakes;

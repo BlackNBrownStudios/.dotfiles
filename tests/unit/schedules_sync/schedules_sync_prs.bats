@@ -298,6 +298,23 @@ label = "ubuntu-*"'
   assert_output --partial 'o/game: no PR store at '
 }
 
+@test "prs: a listed repo the store holds nothing of is unread (exit 1), never not listed (exit 3) (ar-11305)" {
+  prs_page o/game "$(gh_pr 9 open null feat-z)"
+  "$SUBJECT"
+  echo '{broken' > "$PRS/sync.json"
+  run "$SUBJECT" prs o/game --state open --stale-ok
+  assert_failure 1
+  assert_output "o/game: no PRs synced yet ($PRS/sync.json)"
+  rm "$PRS/sync.json"
+  run "$SUBJECT" prs O/Game
+  assert_failure 1
+  run "$SUBJECT" prs o/nope
+  assert_failure 3
+  rm "$XDG_STATE_HOME/ci/sync.json" # no list either: nothing says the repo is off it
+  run "$SUBJECT" prs o/nope
+  assert_failure 1
+}
+
 @test "prs: a bare repo name reads the one listed repo it names; two listed repos with it fail 3 and list both (ar-10114)" {
   prs_page o/game "$(gh_pr 9 open null feat-z)"
   "$SUBJECT"
@@ -375,6 +392,25 @@ label = "ubuntu-*"'
   run "$SUBJECT" prs o/game --checks
   assert_success
   assert_equal "$(jq -c 'map([.number, .ci, .red])' <<<"$output")" '[[9,"PENDING","-"],[8,"FAIL","55"],[7,"PASS","-"],[6,"NONE","-"]]'
+}
+
+@test "prs --checks: a cancelled run never replaces the twin created in the same second, whatever its id (ar-11108)" {
+  game_files
+  prs_page o/game "$(gh_pr 9 open null feat-y 'pr 9' '' abc)"
+  runs "$(gh_run 41 .github/workflows/checks.yml 2025-11-06T11:30:00Z completed success 1 pull_request 9)" \
+       "$(gh_run 42 .github/workflows/checks.yml 2025-11-06T11:30:00Z completed cancelled 1 pull_request 9)" | page1
+  run "$SUBJECT"
+  assert_success
+  run "$SUBJECT" prs o/game --checks
+  assert_success
+  assert_equal "$(jq -r '.[0].ci' <<<"$output")" PASS
+  # NEGATIVE CONTROL: a run cancelled that was created later is the newest one's verdict
+  runs "$(gh_run 43 .github/workflows/checks.yml 2025-11-06T11:40:00Z completed cancelled 1 pull_request 9)" | page1
+  echo '{"jobs":[]}' | serve 'repos/o/game/actions/runs/43/attempts/1/jobs?per_page=30'
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  run "$SUBJECT" prs o/game --checks
+  assert_equal "$(jq -r '.[0].ci' <<<"$output")" FAIL
 }
 
 @test "prs --checks: a pending run beside a passed gate guard reads PENDING, not PASS (ar-11306)" {

@@ -308,7 +308,7 @@ repo() {
   text="$(sed -E 's/^- (\[ \] )?//; s, ?#(from/research-pick|p:hot),,g' <<<"$line")"
   AGENTCTL_NAME=inbox-triage AGENT_CALLER_FAKE="$triage" run notes --profile personal ptask hot --owner agent add "${brief[@]}" -- "$text"
   assert_success
-  id="$(sed -n 's/.*<!-- id:\(ht-[0-9]*\).*/\1/p' <<<"$output" | head -n 1)"
+  id="$(sed -n 's/.*<!-- id:\(ht-[0-9]*\).*/\1/p' <<<"$output" | awk 'NR<=1')"
   r="$(row "$id")"
   [[ "$r" == *'research(hot)'* ]] || fail "no research row $id on the board: $(cat "$dir/README.md")"
   [[ "$r" == *'#interrupt'* && "$r" != *'#v1.0.1'* ]] || fail "the research row did not join the sprint: $r"

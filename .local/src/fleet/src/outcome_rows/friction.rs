@@ -4,8 +4,6 @@
 //! shepherd nudge or CI red before a merge is friction (1): pipeline-eval found nudges and reds are
 //! rework worth scoring. `tool_errors` stay out: failed commands are how work gets done. Minutes,
 //! cost and escalations stay on the card and out of the sum: they measure size, not friction.
-//!
-//! Until `run`'s Langfuse push is native (P11), session-outcomes.sh sums the same terms for it.
 
 use crate::json::{self, Value};
 

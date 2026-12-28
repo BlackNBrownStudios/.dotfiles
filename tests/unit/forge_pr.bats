@@ -55,3 +55,63 @@ fake_curl() {
   assert_success
   assert_output '{"permission": "write"}'
 }
+
+# agent-land's gates (fleet src/land/gate) reach the two reads below through the program, not the lib.
+@test "forge-pr branch-prs: a GitHub checkout's PRs of one branch as a JSON array; a gh that fails is exit 1" {
+  local co="$BATS_TEST_TMPDIR/co"
+  git init -q "$co" && git -C "$co" remote add origin git@github.com:o/r.git
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  cat >"$BATS_TEST_TMPDIR/bin/gh" <<'EOS'
+#!/usr/bin/env bash
+[ -z "${GH_DOWN:-}" ] || exit 1
+[[ "$*" == "pr list --head feat "* ]] || exit 9
+echo '[{"number":7,"url":"https://github.com/o/r/pull/7","state":"OPEN","headRefOid":"abc"}]'
+EOS
+  chmod +x "$BATS_TEST_TMPDIR/bin/gh"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH" run "$REPO_ROOT/.local/bin/forge-pr" branch-prs "$co" feat
+  assert_success
+  assert_output '[{"number":7,"state":"OPEN","headRefOid":"abc","repo":"o/r"}]'
+  GH_DOWN=1 PATH="$BATS_TEST_TMPDIR/bin:$PATH" run "$REPO_ROOT/.local/bin/forge-pr" branch-prs "$co" feat
+  assert_failure 1
+  assert_output ''
+}
+
+@test "forge-pr fetch: the ref is fetched into the checkout; a remote that is not there fails and says why" {
+  local up="$BATS_TEST_TMPDIR/up" co="$BATS_TEST_TMPDIR/co"
+  git init -q -b main "$up" && git -C "$up" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m one
+  git init -q "$co" && git -C "$co" remote add origin "$up"
+  run "$REPO_ROOT/.local/bin/forge-pr" fetch "$co" 30 origin main
+  assert_success
+  assert_equal "$(git -C "$co" rev-parse FETCH_HEAD)" "$(git -C "$up" rev-parse main)"
+  git -C "$co" remote set-url origin "$BATS_TEST_TMPDIR/gone"
+  run "$REPO_ROOT/.local/bin/forge-pr" fetch "$co" 30 origin main
+  assert_failure
+  assert_output --partial 'gone'
+  run "$REPO_ROOT/.local/bin/forge-pr" fetch "$co"
+  assert_failure 2
+}
+
+@test "so_pr_files: a forge it could not tell fails with its reason, never read as GitHub (ar-11166)" {
+  so_ref_forgejo() { return 3; }
+  so_gh_pr_files() { echo asked-gh; }
+  run so_pr_files o/game 12 "$BATS_TEST_TMPDIR"
+  assert_failure 1
+  assert_output 'the forge of o/game#12 could not be told (so_ref_forgejo rc 3)'
+  # NEGATIVE CONTROL: rc 1 is GitHub
+  so_ref_forgejo() { return 1; }
+  run so_pr_files o/game 12 "$BATS_TEST_TMPDIR"
+  assert_success
+  assert_output asked-gh
+}
+
+@test "so_pr_files: a Forgejo repo that is not the ref's own is not read, its same number is another PR (ar-11166)" {
+  so_ref_forgejo() { echo git.example.test/o/game; }
+  so_gh_pr_files() { echo "gh $*"; }
+  fleet_forge() { echo "fj $*"; }
+  run so_pr_files other/game 12 "$BATS_TEST_TMPDIR"
+  assert_success
+  assert_output "gh other/game 12 $BATS_TEST_TMPDIR"
+  # NEGATIVE CONTROL: the ref's own repo is read there
+  run so_pr_files o/game 12 "$BATS_TEST_TMPDIR"
+  assert_output 'fj pr-files git.example.test/o/game 12'
+}

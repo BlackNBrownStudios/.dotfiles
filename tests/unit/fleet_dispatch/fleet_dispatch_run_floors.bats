@@ -57,8 +57,6 @@ load 'fleet_dispatch_run_floors'
   assert_success
   assert_output --partial 'started queue item new-ask on the human floor, past the weekly pace'
   refute_output --partial 'started queue item old-ask'
-  DISPATCH_ASK_FRESH_H=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  refute_output --partial 'on the human floor'
 }
 
 

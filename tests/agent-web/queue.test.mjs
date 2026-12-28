@@ -121,6 +121,16 @@ test("the rail draws its entries in the order hub-core sends, and the head's ent
   assert.doesNotMatch(drawStrip(rail(), null, "inbox"), />open</, "the inbox's panel is its waiting lines on Flow, no link");
 });
 
+test("a deliberate hold reads held in grey on its link and its state, never red and never ok", () => {
+  const link = { key: "promote", state: "held", calm: true, stop: sh("note", HELD) };
+  const node = { key: "queued", stopped: false, calm: true, stop: sh("note", HELD) };
+  const js = (f, ...a) => run(`${f}(${a.map((x) => JSON.stringify(x)).join(",")})`);
+  for (const [e, isLink] of [[link, true], [node, false]]) assert.equal(js("railPill", e, isLink), js("statePill", "held", "neutral"));
+  assert.match(js("railStop", node, false), /Held: held by human/);
+  assert.equal(js("railTone", link), null);
+  assert.equal(js("railPill", { ...node, calm: false, stopped: true }, false), js("statePill", "stopped", "bad"));
+});
+
 test("a link a gate paused is amber and says why; held is red; on says nothing", () => {
   const html = drawStrip(rail({ links: { dispatch: { state: "paused", switch: "hold", held: null, stop: sh("note", "load 26.5 is over its cap of 19.8") } } }), null, "dispatch");
   assert.match(html, /class="rnode arrow hot sel" data-rail="dispatch"/);

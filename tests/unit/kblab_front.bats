@@ -60,7 +60,7 @@ uses() {
   local f
   while IFS=$'\t' read -r f _; do
     [ -n "$f" ] || continue
-    views | grep -qxF "$f" || { echo "baseline names $f, which is not a view file" >&2; return 1; }
+    grep -qxF "$f" <<<"$(views)" || { echo "baseline names $f, which is not a view file" >&2; return 1; }
   done < <(grep -v '^#' "$BASELINE")
   assert_equal "$(grep -v '^#' "$BASELINE" | cut -f1 | sort | uniq -d | wc -l)" 0
 }

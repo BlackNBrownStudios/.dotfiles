@@ -22,7 +22,7 @@ Also denied, foreground or background: a wait loop on `pgrep -f` (or `pidwait -f
 payload or a heredoc body fed to a shell too. The full command line it matches holds the waiting
 shell's own (the name is in it) and every other session's process of that name, so the loop never
 ends and its session waits on it until someone reads the pane: shepherd/log.md has ten such stalls
-from 2026-11-07 to 12-05, 3.3h of one fleet-bottleneck trip alone (ar-5878). The LOOP_MSG background
+from 2026-11-07 to 12-05, 3.3h of one stall alone (ar-5878). The LOOP_MSG background
 advice above is what let them through.
 Fail-open: any error allows the call.
 """

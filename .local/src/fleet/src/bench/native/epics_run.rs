@@ -69,11 +69,6 @@ fn cal() -> Result<sample::Cal, String> {
     })
 }
 
-/// `$PLAN_DIRS`, else the plan stores' default (plan-phases.sh).
-fn plan_dirs() -> String {
-    conf::get("PLAN_DIRS")
-}
-
 /// The project map's first value, null when there is none to read.
 fn project_map() -> Value {
     board::first(&review::map_file()).unwrap_or(Value::Null)
@@ -301,7 +296,7 @@ fn epics_doc(r: &Run, project: Option<&str>, idle: bool) -> Result<Value, String
     let mut doc = epics::epics(&epics::Input {
         t: r.t,
         projects: &projects,
-        plans: &epicplans::read(&Real, &plan_dirs()),
+        plans: &epicplans::read(&Real, &crate::planlinks::plan_dirs()),
         items: &all,
         fc: &fc,
         map: &project_map(),

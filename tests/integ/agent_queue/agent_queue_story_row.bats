@@ -4,6 +4,7 @@
 # shard-seconds: 36 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
+load 'real_notes'
 load 'urgent_phase'
 
 @test "a canary item files no story row, and --from takes only the known origins, research:<facet> among them" {
@@ -184,8 +185,8 @@ notes --profile bnb ptask level --owner agent start lv-4'
   story_notes
   "$AQ" add --project game --epic lv-3 --slug ours "feat(menu): ours" >/dev/null
   "$AQ" add --project game --epic lv-3 --slug theirs "feat(menu): theirs" >/dev/null
+  "$AQ" move ours running >/dev/null  # before theirs is on its row, which would hold it (ar-11242)
   "$AQ" set theirs row=level:lv-9 >/dev/null
-  "$AQ" move ours running >/dev/null
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" rehome lv-9 --from level --board level --to lv-12 --slug ours
   assert_success; assert_output "ours: row level:lv-12"
@@ -1098,7 +1099,7 @@ OUT
 }
 
 @test "an item write never fails on its event: a notes that cannot record leaves the write standing" {
-  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/notes"
+  printf '#!/usr/bin/env bash\n# the board still reads, or the start would hold (ar-11125)\ncase " $* " in *" board --json "*) echo "{\\"rows\\": []}" ;; *) exit 1 ;; esac\n' > "$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
   run "$AQ" add --project game --from board:level:lv-2 --slug sturdy "fix(x): y"
   assert_success
@@ -1113,26 +1114,6 @@ OUT
   assert_output --partial "board row lv-2 on level not marked run"
   [ -n "$(item running sturdy)" ]
 }
-
-# real_notes_game -- the real notes (NOTES_BIN, built by CI's notes-bin job for the notes bats job) on a sandbox vault with an empty
-# game board (code gm, profile personal); skips when there is no built notes.
-real_notes_game() {
-  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
-  ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"; export AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}' # a hand start: dispatch's pull, and the person's own rows
-  # fleet-dispatch promote reads gates through `agent-queue` on PATH; CI has no stowed copy.
-  ln -sf "$AQ" "$SANDBOX/bin/agent-queue"
-  dir="$HOME/.notes/lab/projects/current/game"
-  mkdir -p "$dir" "$HOME/.config/notes"
-  : >"$dir/summary.md"
-  printf 'vault = "~/.notes"\n[profile.personal]\nroot = "~/.notes/lab"\n' >"$HOME/.config/notes/config.toml"
-  printf '%s\n' '# game' '' 'Version: v1.0.0 #beta' '' '## Inbox' '' '## Tasks' '' >"$dir/README.md"
-  export PROJECT_MAP_FILE="$AGENT_QUEUE_PROJECT_MAP" NOTES_CONFIG="$HOME/.config/notes/config.toml" NOTES_NO_LAB_REFRESH=1
-  unset NOTES_PROFILE
-  jq -n --arg r "$REPO" '{paths: {($r): "game"}, trackers: {game: {code: "gm", lab: "personal"}}}' >"$AGENT_QUEUE_PROJECT_MAP"
-}
-
-# gm_row <words> -> the raw line of the one open row on the game board whose title holds <words>.
-gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -v w="$1" 'index($4, w) { print $4 }'; }
 
 # The row is the task's record (ar-2927), against the real notes and a sandbox vault: an item's body
 # is its row's brief, so a return loses nothing, the next promote briefs the new item from the row,
@@ -1179,7 +1160,7 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
   assert_success
   fix="$(notes board --json | jq -c '[.rows[] | select(.project == "game" and (.text | contains("fix the crash")))] | .[0]')"
   [ "$(jq -r .priority <<<"$fix")" = urgent ] || fail "the fix row is not #urgent: $(cat "$dir/README.md")"
-  grep -F 'release the fix' "$dir/README.md" | grep -qF ' #normal ' || fail "the unmarked phase moved off #normal: $(cat "$dir/README.md")"
+  grep -qF ' #normal ' <<<"$(grep -F 'release the fix' "$dir/README.md")" || fail "the unmarked phase moved off #normal: $(cat "$dir/README.md")"
   close_and_cut "$(jq -r .id <<<"$fix")"
 }
 
@@ -1203,7 +1184,7 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
   plan_add save
   assert_success
   [ "$(marks gm-2)" = 'normal false' ] || fail "an unmarked take moved its row: $(cat "$dir/README.md")"
-  sed -i 's/takes gm-2$/takes gm-2 (urgent)/' "$SANDBOX/save.md"
+  sed -i 's/takes gm-2/& (urgent)/' "$SANDBOX/save.md"   # the add ended the line in its row mark
   plan_add save
   assert_output --partial 'raised row game:gm-2'
   [ "$(marks gm-2)" = 'urgent true' ] || fail "the filed row, $output: $(cat "$dir/README.md")"
@@ -1216,7 +1197,7 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
   plan_add load
   assert_success
   assert_output --partial 'row game:gm-3 (load-p1) is not raised to #urgent'
-  grep -F 'id:gm-3' "$dir/README.md" | grep -qF ' #normal ' || fail "a session reprioritized a sprint row: $(cat "$dir/README.md")"
+  grep -qF ' #normal ' <<<"$(grep -F 'id:gm-3' "$dir/README.md")" || fail "a session reprioritized a sprint row: $(cat "$dir/README.md")"
 }
 
 @test "ar-2943: a session's add names its priority; an add by hand keeps the high default" {
@@ -1376,14 +1357,6 @@ gm_row() { notes --profile personal ptask game --owner agent list | awk -F'\t' -
 # The held-Tasks invariant end to end (plan ar-10439 P4): a held writer's row waits in ## Waiting, off the board's
 # rows, and a held row written onto Tasks by hand fails `agent-queue held-tasks`. Only this sandbox's rows are read.
 
-# gm_add <title> -- an agent row with its brief, filed by the real notes (ids run gm-1, gm-2, ...).
-gm_add() {
-  notes --profile personal ptask game --owner agent add --detail "goal: $1 works" --detail 'check: its test passes' -- "$1 #size/s" >/dev/null
-}
-
-# gm_ids <section> -- the ids `notes board --json --waiting` lists in rows or waiting, one line.
-gm_ids() { notes board --json --waiting | jq -r --arg s "$1" '[.[$s][]?.id] | join(" ")'; }
-
 @test "end to end: a return re-gates the row after it into Waiting, off the board's rows, and it comes back once only when its gate clears" {
   real_notes_game
   gm_add 'fix(menu): the back button'
@@ -1398,7 +1371,7 @@ gm_ids() { notes board --json --waiting | jq -r --arg s "$1" '[.[$s][]?.id] | jo
   # The held writer's row is in Waiting with its gate and brief, and no board view lists it.
   assert_equal "$(gm_ids rows)" gm-1
   assert_equal "$(gm_ids waiting)" gm-2
-  awk '/^## Waiting/ { w = 1 } /^## Tasks/ { w = 0 } w' "$dir/README.md" | grep -q 'settings page .*#after/gm-1' || fail "gm-2 is not waiting on gm-1: $(cat "$dir/README.md")"
+  grep -q 'settings page .*#after/gm-1' <<<"$(awk '/^## Waiting/ { w = 1 } /^## Tasks/ { w = 0 } w' "$dir/README.md")" || fail "gm-2 is not waiting on gm-1: $(cat "$dir/README.md")"
   grep -qxF '  goal: feat(menu): the settings page works' "$dir/README.md" || fail "the brief was lost: $(cat "$dir/README.md")"
   run notes --profile personal ptask game --owner agent list
   refute_output --partial 'settings page'

@@ -126,6 +126,11 @@ track_symlink() {
   git -C "$1" add -- "$2"
 }
 
+# aq_crate - the public checkout's workspace has one member, fleet, whose [[bin]] is aq.
+aq_crate() {
+  mkdir -p "$PUB/.local/src/fleet" && printf '[[bin]]\nname = "aq"\n' >"$PUB/.local/src/fleet/Cargo.toml" && printf '[workspace]\nmembers = [\n    "fleet",\n]\n' >"$PUB/.local/src/Cargo.toml"
+}
+
 # world_wt_private — the same world, but the PRIVATE repo is a git worktree.
 world_wt_private() {
   mkrepo          "$PUB"  '^/\.git$' '^/\.gitignore$' '^/README\.md$'
@@ -783,7 +788,7 @@ systemd_fold() {
 @test "a home link into a tracked crate link not built yet is kept, neither STALE nor MISSING (ar-8362)" {
   world
   track_symlink "$PUB" .local/bin/aq ../src/target/release/aq
-  mkdir -p "$PUB/.local/src/fleet" && printf '[[bin]]\nname = "aq"\n' >"$PUB/.local/src/fleet/Cargo.toml" && printf '[workspace]\nmembers = [\n    "fleet",\n]\n' >"$PUB/.local/src/Cargo.toml"
+  aq_crate
   ln -s ../../.dotfiles/.local/bin/aq "$HOME/.local/bin/aq"
   # The same name into somewhere else in the checkout is a stale link all the same.
   ln -s ../../.dotfiles/.local/old/aq2 "$HOME/.local/bin/aq2"
@@ -796,6 +801,37 @@ systemd_fold() {
   mkdir -p "$PUB/.local/src/target/release"
   printf 'built\n' >"$PUB/.local/src/target/release/aq"
   assert_equal "$(cat "$HOME/.local/bin/aq")" built
+}
+
+@test "--check fails on a tracked crate link with no binary, --missing leaves it, --apply cannot repair it, and its build clears it (ar-11431)" {
+  world
+  track_symlink "$PUB" .local/bin/aq ../src/target/release/aq
+  aq_crate
+  # A crate with a target/ of its own, and a link no crate in the checkout builds.
+  track_symlink "$PUB" .local/bin/own ../src/own/target/release/own
+  mkdir -p "$PUB/.local/src/own" && printf '[[bin]]\nname = "own"\n' >"$PUB/.local/src/own/Cargo.toml"
+  track_symlink "$PUB" .local/bin/dead ../src/target/release/dead
+  ln -s ../../.dotfiles/.local/bin/aq "$HOME/.local/bin/aq"
+  ln -s ../../.dotfiles/.local/bin/own "$HOME/.local/bin/own"
+  run "$DEPLOY" --check
+  assert_failure 1
+  assert_line --regexp '^  UNBUILT +public +\.local/bin/aq +the crate it links into is not built'
+  assert_line --regexp '^  UNBUILT +public +\.local/bin/own +the crate it links into is not built'
+  assert_line --regexp '^  UNBUILT +public +\.local/bin/dead +no crate in the checkout builds'
+  run "$DEPLOY" --quiet
+  assert_failure 1
+  # A pass attaches links before it builds, so --missing does not count it, and keeps the home links.
+  run "$DEPLOY" --apply --missing
+  assert_success
+  [ -L "$HOME/.local/bin/aq" ] && [ -L "$HOME/.local/bin/own" ] || fail 'a home link into an unbuilt crate link was pruned'
+  run "$DEPLOY" --apply
+  assert_failure 1
+  assert_line --partial 'unbuilt   ~/.local/bin/aq: only a build makes it run'
+  mkdir -p "$PUB/.local/src/target/release" "$PUB/.local/src/own/target/release"
+  : >"$PUB/.local/src/target/release/aq" && : >"$PUB/.local/src/own/target/release/own"
+  git -C "$PUB" rm -q --cached .local/bin/dead && rm "$PUB/.local/bin/dead"
+  run "$DEPLOY" --check
+  assert_success
 }
 
 # settling_world - the public checkout on main, three commits: base, a second file, then
@@ -851,6 +887,95 @@ settling_world() {
   assert_output --partial 'pruned    ~/.local/bin/aq'
   refute_output --partial 'HELD'
   [ ! -L "$HOME/.local/bin/aq" ] || fail 'a file removed on the settled default branch kept its link'
+}
+
+# gcommit <repo> <message> - commit that repo's index.
+gcommit() { git -C "$1" -c user.email=t@example.com -c user.name=tester commit -qm "$2"; }
+
+@test "a dangling link in a directory whose last tracked file was retired is STALE, and pruned (ar-11203)" {
+  world
+  # One directory deleted whole, one moved whole to another path, a level down each.
+  radd "$PUB"  .config/gone/lib/a.sh 'a'
+  radd "$PRIV" .config/old/lib/b.sh  'b'
+  gcommit "$PUB" base
+  gcommit "$PRIV" base
+  link .config/gone/lib/a.sh "$PUB"
+  link .config/old/lib/b.sh  "$PRIV"
+  ln -s /nonexistent/elsewhere "$HOME/.config/gone/lib/foreign"
+  printf 'mine\n' > "$HOME/.config/gone/lib/notes"
+  git -C "$PUB" rm -qr .config/gone
+  git -C "$PRIV" mv .config/old .config/new
+  gcommit "$PUB" 'retire gone'
+  gcommit "$PRIV" 'move old'
+  link .config/new/lib/b.sh "$PRIV"
+  run "$DEPLOY" --check
+  assert_failure
+  assert_output --regexp 'STALE +public +\.config/gone/lib/a\.sh +dangling'
+  assert_output --regexp 'STALE +private +\.config/old/lib/b\.sh +dangling'
+  refute_output --partial 'foreign'
+  run "$DEPLOY" --apply --missing
+  assert_success
+  assert_output --partial 'pruned    ~/.config/gone/lib/a.sh'
+  assert_output --partial 'pruned    ~/.config/old/lib/b.sh'
+  [ ! -L "$HOME/.config/gone/lib/a.sh" ] || fail 'the link in the retired directory survived'
+  [ ! -L "$HOME/.config/old/lib/b.sh" ] || fail 'the link in the moved directory survived'
+  [ -L "$HOME/.config/gone/lib/foreign" ] || fail 'a link into no repo was pruned'
+  assert_equal "$(cat "$HOME/.config/gone/lib/notes")" 'mine'
+}
+
+@test "a history git cannot read is named, and the deploy paths are still checked (ar-11203)" {
+  world
+  radd "$PUB" .config/gone/a.sh 'a'
+  gcommit "$PUB" base
+  git -C "$PUB" rm -qr .config/gone
+  gcommit "$PUB" 'retire gone'
+  local parent; parent="$(git -C "$PUB" rev-parse HEAD~1)"
+  rm -f "$PUB/.git/objects/${parent:0:2}/${parent:2}"
+  run "$DEPLOY" --check
+  assert_success
+  assert_output --partial 'NOT CHECKED - the history of ~/.dotfiles cannot be read'
+}
+
+@test "--apply keeps the retired directories, and a later run reads only the commits since (ar-11203)" {
+  world
+  radd "$PUB" .config/one/a.sh 'a'
+  radd "$PUB" .config/two/b.sh 'b'
+  gcommit "$PUB" base
+  git -C "$PUB" rm -qr .config/one
+  gcommit "$PUB" 'retire one'
+  local memo="$HOME/.local/state/dotfiles-deploy/retired/public"
+  run "$DEPLOY" --check --missing
+  [ ! -e "$memo" ] || fail '--check wrote the list'
+  link .config/two/b.sh "$PUB"
+  run "$DEPLOY" --apply --missing
+  assert_success
+  [ -s "$memo" ] || fail '--apply kept no list'
+  git -C "$PUB" rm -qr .config/two
+  gcommit "$PUB" 'retire two'
+  # With the first commit gone a walk of the whole history fails: only the kept list can name one.
+  local first; first="$(git -C "$PUB" rev-parse HEAD~2)"
+  rm -f "$PUB/.git/objects/${first:0:2}/${first:2}"
+  mkdir -p "$HOME/.config/one"
+  ln -s ../../.dotfiles/.config/one/a.sh "$HOME/.config/one/a.sh"
+  run "$DEPLOY" --apply --missing
+  assert_success
+  refute_output --partial 'NOT CHECKED'
+  assert_output --partial 'pruned    ~/.config/one/a.sh'
+  assert_output --partial 'pruned    ~/.config/two/b.sh'
+}
+
+@test "a kept list whose commit the repo no longer has is read again in full (ar-11203)" {
+  world
+  radd "$PUB" .config/gone/a.sh 'a'
+  gcommit "$PUB" base
+  link .config/gone/a.sh "$PUB"
+  git -C "$PUB" rm -qr .config/gone
+  gcommit "$PUB" 'retire gone'
+  mkdir -p "$HOME/.local/state/dotfiles-deploy/retired"
+  printf '%s\0' 0123456789012345678901234567890123456789 > "$HOME/.local/state/dotfiles-deploy/retired/public"
+  run "$DEPLOY" --apply --missing
+  assert_success
+  assert_output --partial 'pruned    ~/.config/gone/a.sh'
 }
 
 # -- RUNTIME: a directory link to a checkout directory no repo tracks --

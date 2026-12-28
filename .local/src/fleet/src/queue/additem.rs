@@ -3,48 +3,11 @@
 //! the working directory, the priority an add files at, and the item file it writes. The ops that
 //! call them are in addops.rs; the add verb that calls every step in order is add.rs.
 
+use crate::machine::{Machine, Runner};
 use project_map::Registry;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-
-/// A program's stdout, its trailing newlines cut, and its exit: `hold::run`'s shape.
-pub type Runner<'a> = &'a dyn Fn(&str, &[&str]) -> (i32, String);
-
-/// This machine's own notes profile (`notes config --machine-profile`), read once and kept.
-/// `PROJECT_MACHINE_PROFILE` stands in for it when set. When notes cannot say, the warning goes on
-/// stderr and the answer is `personal`, so the box hides work rather than listing it
-/// (project_machine_profile in project-name.sh).
-pub struct Machine<'a> {
-    env: Option<String>,
-    run: Runner<'a>,
-    kept: Option<String>,
-}
-
-impl<'a> Machine<'a> {
-    pub fn new(env: Option<String>, run: Runner<'a>) -> Self {
-        Machine {
-            env: env.filter(|p| !p.is_empty()),
-            run,
-            kept: None,
-        }
-    }
-
-    pub fn profile(&mut self) -> String {
-        if let Some(p) = self.kept.as_ref().or(self.env.as_ref()) {
-            return p.clone();
-        }
-        let (_, out) = (self.run)("notes", &["config", "--machine-profile"]);
-        let p = if out.is_empty() {
-            eprintln!("project-name: `notes config --machine-profile` failed, so work projects are hidden here; rebuild notes (notes-bootstrap --build-only)");
-            "personal".to_string()
-        } else {
-            out
-        };
-        self.kept = Some(p.clone());
-        p
-    }
-}
 
 /// Whether an add with these arguments files work: anything but a `--running` record or a plan
 /// `--dry-run` or `--check`, read from the arguments before any `--`.

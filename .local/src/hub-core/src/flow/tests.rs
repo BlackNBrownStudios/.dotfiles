@@ -539,7 +539,7 @@ fn intake_stopped_by_its_runner_pauses_amber_with_its_passes_and_heads_the_rail(
 }
 
 #[test]
-fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
+fn a_stage_the_human_holds_is_held_and_neutral_and_no_other_is() {
     let hold = crate::settings_live::HoldRow {
         resource: "promote".into(),
         by: "human".into(),
@@ -575,7 +575,7 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
         1
     );
     let h = r.head.as_ref().unwrap();
-    assert_eq!((h.tone, h.key.as_str()), (Level::Bad, "promote"));
+    assert_eq!((h.tone, h.key.as_str()), (Level::Neutral, "promote"));
     // The head names the held link; its stop is said once, in the panel the head opens.
     assert_eq!(h.text, "Bottleneck: promote held.");
     assert_eq!(r.open_key, "promote");
@@ -588,6 +588,59 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     });
     let r = build(Some(&q), None, &held);
     assert_eq!(r.head.unwrap().key, "promote");
+}
+
+/// A deliberate hold is off, not broken: its link and head are neutral, and a stop nobody chose
+/// still leads it.
+#[test]
+fn a_deliberate_hold_is_neutral_and_a_real_stop_heads_the_rail_first() {
+    let row = |resource: &str, kind: &str| crate::settings_live::HoldRow {
+        resource: resource.into(),
+        kind: kind.into(),
+        by: "shepherd".into(),
+        ..Default::default()
+    };
+    let rail = |rows| {
+        let holds = Holds {
+            rows,
+            ..Holds::default()
+        };
+        let st = Stages::of(Ok(agent_core::stages::fixture()), &holds);
+        build(Some(&queue()), None, &st)
+    };
+    let r = rail(vec![row("promote", "resource")]);
+    let l = link_at(&r, "promote");
+    assert_eq!((l.state, l.calm), (LinkState::Held, true));
+    let h = r.head.unwrap();
+    assert_eq!((h.tone, h.key.as_str()), (Level::Neutral, "promote"));
+    let r = rail(vec![row("promote", "resource"), row("land", "load")]);
+    assert!(!link_at(&r, "land").calm);
+    let h = r.head.unwrap();
+    assert_eq!((h.tone, h.key.as_str()), (Level::Bad, "land"));
+}
+
+/// A state the snapshot calls stopped is held, not stopped, when a deliberate hold is why.
+#[test]
+fn a_stopped_state_under_a_deliberate_hold_is_calm() {
+    let mut p = pipe(0.5);
+    let q = p.steps.iter_mut().find(|s| s.stage == "queued").unwrap();
+    q.verdict = Some("stopped".into());
+    for (by, calm) in [("human", true), ("shepherd", false)] {
+        let holds = Holds {
+            rows: vec![crate::settings_live::HoldRow {
+                resource: "dispatch".into(),
+                kind: "load".into(),
+                by: by.into(),
+                ..Default::default()
+            }],
+            ..Holds::default()
+        };
+        let st = Stages::of(Ok(agent_core::stages::fixture()), &holds);
+        let r = build(Some(&queue()), Some(p.clone()), &st);
+        let n = node_at(&r, "queued");
+        assert_eq!((n.calm, n.stopped), (calm, !calm), "{by}");
+        assert!(n.stop.is_some(), "why is said either way");
+    }
 }
 
 /// A rail with promote held by the human, land by a session's claim, and dispatch paused by a gate.

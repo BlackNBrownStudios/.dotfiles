@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# dotfiles-autopull, continued from dotfiles_autopull.bats: a pre-merge build cut by its budget holds the checkout; the workspace build per member (ar-10965).
+# dotfiles-autopull, continued from dotfiles_autopull.bats: a pre-merge build cut by its budget holds the checkout; the workspace build per member (ar-10965); a merge that moves where a tool builds (ar-11431).
 
 bats_require_minimum_version 1.5.0
 
@@ -25,7 +25,7 @@ load 'dotfiles_autopull'
   mkdir -p "$c" && printf '3 1 0123456789abcdef\n' >"$c/held"
   run "$PULL" --now "$PUB"
   assert_line '~: build budget of 900s ran out mid-build, agent-queue not rebuilt'
-  assert_line --regexp '^~/\.dotfiles: the build of [0-9a-f]{8} ran out of its budget, so main stays at [0-9a-f]{8} and the next pass resumes it$'
+  assert_line --regexp '^~/\.dotfiles: the build of [0-9a-f]{8} was cut short, so main stays at [0-9a-f]{8} and the next pass resumes it$'
   refute_line --partial 'fast-forwarded main'
   assert_equal "$(cat "$PUB/f")" v1
   run cat "$c/held"
@@ -41,7 +41,7 @@ load 'dotfiles_autopull'
   printf '3 1 %s\n' "$(head_of "$PUB")" >"$c/held"
   DOTFILES_AUTOPULL_BUILD_SECS=0 run "$PULL" --now "$PUB"
   assert_line '~: build budget of 0s spent, agent-queue not rebuilt'
-  assert_line '~/.dotfiles: the build ran out of its budget 3 passes in a row, so main moves without it'
+  assert_line '~/.dotfiles: the build was cut short 3 passes in a row, so main moves without it'
   assert_equal "$(cat "$PUB/f")" v3
 }
 
@@ -57,7 +57,7 @@ load 'dotfiles_autopull'
   rm -f "$d/setsid"
   PATH=$d DOTFILES_AUTOPULL_BUILD_SECS=0 DOTFILES_AUTOPULL_LOCK_SECS=5 run "$PULL" --now "$PUB"
   assert_line '~: build budget of 0s spent, agent-queue not rebuilt'
-  assert_line '~/.dotfiles: the build ran out of its budget and this host cannot detach the next pass, so main moves without it'
+  assert_line '~/.dotfiles: the build was cut short and this host cannot detach the next pass, so main moves without it'
   assert_equal "$(cat "$PUB/f")" v2
   assert [ ! -e "$XDG_CACHE_HOME/dotfiles-autopull/held" ]
 }
@@ -101,6 +101,150 @@ load 'dotfiles_autopull'
   run "$PULL" --now "$PUB"
   assert_not_called "src/.local/src/agent-web"
   assert [ ! -e "$HOME/.local/bin/agent-web" ]
+}
+
+@test "a warm-up step is skipped, not run beside a build, while the build slot is held or the user slice has no room (ar-11029)" {
+  printf '#!/bin/sh\necho "$*" >>"$SANDBOX/bench.calls"\n' >"$SANDBOX/bench-stub" && chmod +x "$SANDBOX/bench-stub"
+  export SANDBOX DOTFILES_BENCH="$SANDBOX/bench-stub"
+  local slot="$XDG_CACHE_HOME/dotfiles-autopull/build/build.lock" log="$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  hold_lock "$slot"
+  run "$PULL" --now "$PUB"
+  exec {held}>&-
+  assert_success
+  refute_output --partial 'kept-step'
+  [ ! -e "$SANDBOX/bench.calls" ] || fail 'kept-step ran beside the build that holds the slot'
+  run grep -c 'bench-stub kept-step: skipped, another build held the build slot' "$log"
+  assert_output 1
+  # 9216 - 1152 - 7500 - 200 = 364 MiB of room, under what a warm-up needs.
+  slice_fixture "$SANDBOX/cg" 9216 9000
+  run "$PULL" --now "$PUB"
+  assert_success
+  [ ! -e "$SANDBOX/bench.calls" ] || fail 'kept-step ran in a slice with no room'
+  # Negative control: with the slot free and room for it, under what a compile needs, it runs.
+  slice_fixture "$SANDBOX/cg" 9216 8156
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_equal "$(cat "$SANDBOX/bench.calls")" kept-step
+}
+
+@test "an autopull build is held to the room in the user slice, and builds nothing when none frees within its wait (ar-11029)" {
+  rust_tool agent-web agent-web 500
+  printf '#!/bin/sh\necho "jobs=$CARGO_BUILD_JOBS" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
+  printf '#!/bin/sh\necho 8\n' >"$SANDBOX/bin/nproc"
+  chmod +x "$SANDBOX/bin/cargo" "$SANDBOX/bin/nproc"
+  # 6000 MiB of budget would give 2 jobs; the 3364 MiB of room gives 1.
+  slice_fixture "$SANDBOX/cg" 9216 6000
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run "$PULL" --now "$PUB"
+  assert_success
+  assert_equal "$(cat "$SANDBOX/cargo.env")" jobs=1
+  rm "$SANDBOX/cargo.env"
+  # With the head already built, a pass compiles nothing, so 1208 MiB of room is enough and it waits on nothing.
+  slice_fixture "$SANDBOX/cg" 9216 8156
+  run "$PULL" --now "$PUB"
+  assert_success
+  refute_output --partial 'waiting for memory'
+  assert_equal "$(cat "$SANDBOX/cargo.env")" jobs=1
+  rm "$SANDBOX/cargo.env"
+  merge pub v2
+  # A sleep that returns at once: the wait ends on its own limit, not on the poll.
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
+  DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
+  assert_success
+  assert_line 'waiting for memory: a build needs 3072 MiB and the user slice has 1208 MiB of room'
+  assert_line '~: the user slice had no room for a build past 1s, agent-web not rebuilt and the round ends'
+  [ ! -e "$SANDBOX/cargo.env" ] || fail 'a build ran in a slice with no room'
+}
+
+@test "a merge that touches no Rust input leaves a built crate built, so a full slice never holds the checkout for it; one that does asks for a build's room (ar-11029)" {
+  rust_tool fleet agent-queue 500 front
+  add_upstream pub tests/rust-inputs.txt '.local/src/fleet conf/embedded'
+  add_upstream pub conf/embedded v1
+  slice_fixture "$SANDBOX/cg" 9216 6000
+  run "$PULL" --now "$PUB"
+  assert_success
+  slice_fixture "$SANDBOX/cg" 9216 8156
+  # The workspace root holds the bash tools and docs too, so a file there that no crate reads is no Rust input.
+  add_upstream pub .local/src/docs/x.md v1
+  merge pub v2
+  DOTFILES_AUTOPULL_BUILD_SECS=5 run "$PULL" --now "$PUB"
+  assert_success
+  refute_output --partial 'waiting for memory'
+  assert_equal "$(cat "$PUB/f")" v2
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
+  add_upstream pub conf/embedded v2
+  DOTFILES_AUTOPULL_BUILD_SECS=2 run "$PULL" --now "$PUB"
+  assert_line --partial 'waiting for memory: a build needs'
+  assert_line --partial 'the user slice had no room for a build, agent-queue not rebuilt'
+  # The backstop's detached passes end before the sandbox goes.
+  ! command -v setsid >/dev/null 2>&1 || timeout 60 flock -x "$XDG_CACHE_HOME/dotfiles-autopull/bg.lock" true
+}
+
+@test "one member's build does not count as another's in the workspace's one target, so the one that failed still asks for a build's room (ar-11029)" {
+  rust_tool fleet agent-queue 500 front
+  rust_tool kblab kblab 500 front
+  sed -i "2i case \" \$* \" in *' --bin agent-queue '*) echo 'error: stub'; exit 101 ;; esac" "$SANDBOX/bin/cargo"
+  slice_fixture "$SANDBOX/cg" 9216 6000
+  run "$PULL" --now "$PUB"
+  assert_line --partial '~: cargo build of agent-queue failed (exit 101)'
+  refute_line --partial 'cargo build of kblab failed'
+  slice_fixture "$SANDBOX/cg" 9216 8156
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
+  DOTFILES_AUTOPULL_BUILD_SECS=2 run "$PULL" --now "$PUB"
+  assert_line --partial 'the user slice had no room for a build, agent-queue not rebuilt'
+}
+
+@test "a pre-merge build killed for memory holds the checkout, as one the budget cuts does, and is no compile failure (ar-11029)" {
+  command -v setsid >/dev/null 2>&1 || skip 'no setsid here'
+  rust_tool fleet agent-queue 500 front
+  # Killed once: the backstop's detached pass then builds, and moves the checkout.
+  mv "$SANDBOX/bin/cargo" "$SANDBOX/bin/cargo-stub"
+  printf '#!/bin/sh\n[ ! -e "%s/cargo.kill" ] || { rm "%s/cargo.kill"; echo "rustc (signal: 9, SIGKILL: kill)"; exit 101; }\nexec "%s/bin/cargo-stub" "$@"\n' \
+    "$SANDBOX" "$SANDBOX" "$SANDBOX" >"$SANDBOX/bin/cargo"
+  chmod +x "$SANDBOX/bin/cargo" && touch "$SANDBOX/cargo.kill" "$SANDBOX/cargo.builds"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_line --partial '~: the build of agent-queue was killed for memory (exit 101), not rebuilt'
+  assert_line --regexp '^~/\.dotfiles: the build of [0-9a-f]{8} was cut short, so main stays at [0-9a-f]{8} and the next pass resumes it$'
+  refute_line --partial 'cargo build of agent-queue failed'
+  timeout 60 flock -x "$XDG_CACHE_HOME/dotfiles-autopull/bg.lock" true
+  assert_equal "$(cat "$PUB/f")" v2
+  # The held pass built nothing at the old head, which would undo the partial build the next one resumes.
+  run cat "$PUB/.local/src/target/release/agent-queue"
+  assert_output --partial 'built from f=v2 '
+  run grep '^built agent-queue' "$NOTES_FIXTURE/calls.log"
+  assert_line --index 0 'built agent-queue with the checkout at f=v1'
+  assert_equal "${#lines[@]}" 2
+}
+
+@test "a toolchain update asks for a build's room where PATH lacks rustup's dir, as a unit's does (ar-11029)" {
+  rust_tool agent-web agent-web 500
+  mkdir -p "$HOME/.cargo/bin" && mv "$SANDBOX/bin/cargo" "$HOME/.cargo/bin/cargo"
+  # PATH with no cargo or rustc: a dir that holds one is replaced by links to the rest of it.
+  local d keep='' n=0
+  while IFS= read -r d; do
+    if [ -x "$d/cargo" ] || [ -x "$d/rustc" ]; then
+      n=$((n + 1)) && mkdir "$SANDBOX/path$n" && find "$d" -mindepth 1 -maxdepth 1 ! -name cargo ! -name rustc -exec ln -s -t "$SANDBOX/path$n" {} +
+      d="$SANDBOX/path$n"
+    fi
+    keep+="${keep:+:}$d"
+  done < <(tr ':' '\n' <<<"$PATH")
+  PATH=$keep
+  run command -v cargo rustc
+  assert_failure
+  printf '#!/bin/sh\ncat "%s/rustc.version"\n' "$SANDBOX" >"$HOME/.cargo/bin/rustc" && chmod +x "$HOME/.cargo/bin/rustc"
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
+  add_upstream pub tests/rust-inputs.txt '.local/src/agent-web conf/embedded'
+  echo 'rustc 1' >"$SANDBOX/rustc.version"
+  slice_fixture "$SANDBOX/cg" 9216 6000
+  run "$PULL" --now "$PUB"
+  assert_success
+  # Negative control: the same toolchain has nothing to compile.
+  slice_fixture "$SANDBOX/cg" 9216 8156
+  DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
+  refute_output --partial 'waiting for memory'
+  echo 'rustc 2' >"$SANDBOX/rustc.version"
+  DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
+  assert_line --partial 'waiting for memory: a build needs'
 }
 
 @test "a home link into a workspace member's own target moves to the workspace build once that is built, and the member's old target goes with it (ar-10965)" {
@@ -207,4 +351,92 @@ BODY
   assert_line '~: restarted tmux pane hub/hub:board on the new hub'
   assert_called 'respawn-pane -k -t %1 '
   assert_not_called 'respawn-pane -k -t %2 '
+}
+
+# moved_q -> #6691's shape: the checkout tracks .local/bin/q into the fleet crate's own target, where a built q
+# prints "old q", and origin's main moves fleet into the workspace and q's link to the workspace's target. cargo
+# is a stub that fails while $SANDBOX/cargo.fail exists and else builds the layout's own q ("new q" in the workspace); a post-merge
+# hook logs what q prints at the moment the checkout has switched.
+moved_q() {
+  export DOTFILES_DEPLOY="$REPO_ROOT/.local/bin/dotfiles-deploy" SANDBOX PUB
+  rm -rf "$PRIV" # both fixtures track f; one repo keeps the manifest free of dual ownership
+  local up="$SANDBOX/pub-up" old="$PUB/.local/src/fleet/target/release"
+  mkdir -p "$up/.local/bin" "$up/.local/src/fleet" "$HOME/.local/bin"
+  printf '[package]\nname = "fleet"\n\n[[bin]]\nname = "q"\n' >"$up/.local/src/fleet/Cargo.toml"
+  ln -s ../src/fleet/target/release/q "$up/.local/bin/q"
+  git -C "$up" add .local && git -C "$up" commit -qm 'q front' && git -C "$up" push -q origin HEAD:main
+  git -C "$PUB" pull -q --ff-only
+  mkdir -p "$old" && printf '#!/bin/sh\necho old q\n' >"$old/q" && chmod +x "$old/q"
+  ln -s ../../.dotfiles/.local/bin/q "$HOME/.local/bin/q"
+  cat >"$SANDBOX/bin/cargo" <<'STUB'
+#!/bin/sh
+[ -e "$SANDBOX/cargo.fail" ] && { echo 'error: stub'; exit 101; }
+case $CARGO_TARGET_DIR in */fleet) q='old q' ;; *) q='new q' ;; esac
+mkdir -p "$CARGO_TARGET_DIR/release" && printf '#!/bin/sh\necho %s\n' "$q" >"$CARGO_TARGET_DIR/release/q" && chmod +x "$CARGO_TARGET_DIR/release/q"
+STUB
+  mkdir -p "$PUB/.git/hooks"
+  printf '#!/bin/sh\necho "at the switch: $("$HOME/.local/bin/q" 2>&1)" >>"$NOTES_FIXTURE/calls.log"\n' >"$PUB/.git/hooks/post-merge"
+  chmod +x "$SANDBOX/bin/cargo" "$PUB/.git/hooks/post-merge"
+  q_crate "$up"
+  ln -sfn ../src/target/release/q "$up/.local/bin/q"
+  git -C "$up" add .local && git -C "$up" commit -qm 'one workspace' && git -C "$up" push -q origin HEAD:main
+}
+
+@test "a merge that moves where a tool builds has it built and in place before the checkout switches (ar-11431)" {
+  moved_q
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --index 0 '~: rebuilt q (cargo build --release)'
+  assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
+  run grep '^at the switch' "$NOTES_FIXTURE/calls.log"
+  assert_output 'at the switch: new q'
+  run "$HOME/.local/bin/q"
+  assert_output 'new q'
+  run "$DOTFILES_DEPLOY" --check
+  refute_output --partial 'UNBUILT'
+}
+
+@test "a moved tool with no build holds the checkout, whose old tool still runs, past any count of passes, until a build lands (ar-11431)" {
+  moved_q
+  local head c="$XDG_CACHE_HOME/dotfiles-autopull"
+  head=$(head_of "$PUB")
+  touch "$SANDBOX/cargo.fail"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --partial '~: cargo build of q failed (exit 101)'
+  assert_line --regexp '^~/\.dotfiles: [0-9a-f]{8} moves where these tools build and there is no build there yet, so main stays at [0-9a-f]{8} and a later pass tries again: q$'
+  assert_equal "$(head_of "$PUB")" "$head"
+  # It asks for no pass of its own: the same build would fail in a loop.
+  assert [ ! -e "$c/held" ]
+  # A build the budget cuts moves without it after 3 held passes, but never past a tool that would dangle.
+  mkdir -p "$c" && printf '3 1 %s\n' "$head" >"$c/held"
+  DOTFILES_AUTOPULL_BUILD_SECS=0 run "$PULL" --now "$PUB"
+  assert_line --partial 'so main stays at'
+  refute_line --partial 'moves without it'
+  assert_equal "$(head_of "$PUB")" "$head"
+  run "$HOME/.local/bin/q"
+  assert_output 'old q'
+  rm "$SANDBOX/cargo.fail"
+  run "$PULL" --now "$PUB"
+  assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
+  run grep '^at the switch' "$NOTES_FIXTURE/calls.log"
+  assert_output 'at the switch: new q'
+}
+
+@test "a merge that moves a tool is built first even with a local file in the way, since a restore may let it through (ar-11431)" {
+  moved_q
+  merge pub v2
+  # A real local edit still refuses the merge; the old tool runs on.
+  printf 'local edit\n' >"$PUB/f"
+  run "$PULL" --now "$PUB"
+  assert_line --partial 'local files in the way: f'
+  run "$HOME/.local/bin/q"
+  assert_output 'old q'
+  # One that already landed is restored and the merge goes through, with q in place.
+  rm -rf "$PUB/.local/src/target"
+  printf 'v2\n' >"$PUB/f"
+  run "$PULL" --now "$PUB"
+  assert_line --partial 'f already matched upstream, restored from HEAD'
+  run grep '^at the switch' "$NOTES_FIXTURE/calls.log"
+  assert_output 'at the switch: new q'
 }

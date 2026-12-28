@@ -683,7 +683,7 @@ held_slot() {
 }
 
 @test "gc keeps a landed tree an agent-land run holds, and reaps one whose run is gone" {
-  # agent-land locks the worktree it lands in (land_hold, ar-9822). Its reason names its pid: a live run keeps the tree,
+  # agent-land locks the worktree it lands in (ar-9822). Its reason names its pid: a live run keeps the tree,
   # and a run killed past its trap leaves a lock that wt takes off, not a tree held for good.
   make_repo
   git -C "$MAIN" worktree add --quiet --detach "$WT_ROOT/repo-land-1" origin/main
@@ -727,6 +727,123 @@ held_slot() {
   # Once the item closes, nothing holds it.
   mv "$HOME/.agent/queue/running/20261117-000000-foliage-p3.md" "$HOME/.agent/queue/done/"
   run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+}
+
+# pr_item <state> <slug> <host> [frontmatter line] -- a queue item homed in another repo's session.
+pr_item() {
+  mkdir -p "$HOME/.agent/queue/$1"
+  printf 'slug: %s\nhost: %s\nsession: lab:elsewhere-agent-9\n%s---\ntask\n' "$2" "$3" "${4:+$4$'\n'}" > "$HOME/.agent/queue/$1/20261222-000000-$2.md"
+}
+
+# pr_in_store <state> [items json] -- the store holds PR 7 from feat/x of me/repo in that state.
+pr_in_store() {
+  ss_answer prs.me_repo.out "$(printf '[{"number":7,"branch":"feat/x","state":"%s","head_sha":"%s","items":%s}]' "$1" "$HEAD_OID" "${2:-[]}")"
+}
+
+# pushed_candidate -- the squash candidate with its branch pushed: clean, landed by its upstream, nobody in it.
+pushed_candidate() {
+  make_squash_candidate
+  git -C "$MAIN" remote set-url origin "$ORIGIN"
+  git -C "$WT_ROOT/repo-agent-1" push --quiet -u origin feat/x
+  git -C "$MAIN" remote set-url origin https://github.com/me/repo.git
+}
+
+@test "a tree on the branch of a running item's open PR is claimed, and landed once the PR is merged (ar-11305)" {
+  # platform-ar-11288, 2026-12-22: the item's session was homed in dotfiles, so nothing sat in its
+  # platform checkout between commands, and gc reaped it while platform#1945 was open.
+  pushed_candidate
+  pr_item running second-checkout "$WT_HOST" 'pr: other/repo#3 me/repo#7'
+  pr_in_store OPEN
+  run wt_state "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output $'claimed\tqueue item second-checkout (running) has its open PR #7 here'
+  run cmd_reap "$WT_ROOT/repo-agent-1"
+  assert_failure
+  [ -f "$WT_ROOT/repo-agent-1/.git" ]
+  pr_in_store MERGED
+  run wt_state "$WT_ROOT/repo-agent-1"
+  assert_success
+  assert_output $'landed\t'
+}
+
+@test "an open PR is a running item's by open_pr:, by a ref with no forge host, or by its Item: line (ar-11305)" {
+  pushed_candidate
+  local wt="$WT_ROOT/repo-agent-1" claim='has its open PR #7 here'
+  pr_in_store OPEN
+  pr_item running mine "$WT_HOST" 'open_pr: Me/Repo#7'
+  run wt_occupied_reason "$wt"
+  assert_failure
+  assert_output "queue item mine (running) $claim"
+  # The PR names the item; the item records no PR yet.
+  pr_item running mine "$WT_HOST"
+  run wt_occupied_reason "$wt"
+  assert_success
+  pr_in_store OPEN '["other","mine"]'
+  run wt_occupied_reason "$wt"
+  assert_failure
+  assert_output "queue item mine (running) $claim"
+  # A Forgejo key carries its host; the item's ref does not.
+  so_checkout_store_key() { echo git.example.test/me/repo; }
+  ss_answer prs.git.example.test_me_repo.out "$(cat "$SS_FIXTURE/ss.prs.me_repo.out")"
+  pr_item running mine "$WT_HOST" 'pr: me/repo#7'
+  run wt_occupied_reason "$wt"
+  assert_failure
+  assert_output "queue item mine (running) $claim"
+}
+
+@test "an open PR no running item of this host owns does not claim its tree (ar-11305)" {
+  pushed_candidate
+  local wt="$WT_ROOT/repo-agent-1"
+  pr_in_store OPEN '["far","in-review"]'
+  pr_item running far far-host 'pr: me/repo#7'
+  pr_item review in-review "$WT_HOST" 'pr: me/repo#7'
+  pr_item running near "$WT_HOST" 'pr: me/repo#8 notme/repo#7 other/me-repo#7'
+  run wt_occupied_reason "$wt"
+  assert_success
+  assert_output ''
+}
+
+@test "a PR store or forge client that cannot answer claims a tree, and a repo it does not list does not (ar-11305)" {
+  pushed_candidate
+  pr_item running mine "$WT_HOST" 'pr: me/repo#7'
+  ss_answer prs.me_repo.rc 1
+  run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output 'the PR store could not say whether it holds an open PR'
+  ss_answer prs.me_repo.rc 3
+  run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+  so_checkout_store_key() { return 127; } # fleet-forge is not built
+  run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output 'the PR store could not say whether it holds an open PR'
+  so_checkout_store_key() { return 1; } # no forge repo
+  run wt_occupied_reason "$WT_ROOT/repo-agent-1"
+  assert_success
+}
+
+@test "a running item's open PR claims a tree on another branch name, by its upstream or its head (ar-11305)" {
+  # agent-land pushes HEAD:refs/heads/<head_ref>, so a slot branch or a detached tree may hold the PR.
+  pushed_candidate
+  local wt="$WT_ROOT/repo-agent-1" claim='queue item mine (running) has its open PR #7 here'
+  pr_item running mine "$WT_HOST" 'pr: me/repo#7'
+  pr_in_store OPEN
+  git -C "$wt" switch --quiet --detach
+  run wt_occupied_reason "$wt"
+  assert_failure
+  assert_output "$claim"
+  # A push the store has not read yet: only the upstream still names the PR.
+  git -C "$wt" switch --quiet -c agent-1-slot
+  git -C "$wt" branch --quiet --set-upstream-to=origin/feat/x
+  HEAD_OID=$(git -C "$MAIN" rev-parse origin/main) pr_in_store OPEN
+  run wt_occupied_reason "$wt"
+  assert_failure
+  assert_output "$claim"
+  # Tracking the default branch says nothing: every fresh cut does, and a PR may have it as its head.
+  git -C "$wt" branch --quiet --set-upstream-to=origin/main
+  ss_answer prs.me_repo.out '[{"number":7,"branch":"main","state":"OPEN","head_sha":"0","items":[]}]'
+  run wt_occupied_reason "$wt"
   assert_success
 }
 
@@ -841,6 +958,117 @@ held_slot() {
   assert_line --regexp '^skipped +broken +not-a-worktree'
   assert_line --regexp '^skipped +clone +not-a-worktree +a main checkout'
   assert_output --partial 'held 0, not-a-worktree 2'
+}
+
+# -- an idle prompt is not a claim: gc closes it, then judges the tree --
+
+# idle_slot <seconds unused> [pid] [command] [attached] -- a landed slot whose own session on `lab` is one
+# pane at a prompt.
+idle_slot() {
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/repo-agent-1" -b agent-1 origin/main
+  tmux_live_servers() { printf 'lab\n'; }
+  printf 'repo-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  printf '%%5|0|%s|%s|%s||%s\n' "${2:-$(childless)}" "${4:-0}" "$(($(date +%s) - $1))" "${3:-zsh}" > "$NOTES_FIXTURE/tmux.session_panes.repo-agent-1"
+}
+
+# childless -- a pid that has exited, so it has no child and nothing waits on it.
+childless() { sh -c 'echo $$'; }
+
+assert_session_kept() {
+  grep -qx repo-agent-1 "$NOTES_FIXTURE/tmux.sessions.lab" || fail "gc closed the session"
+  [ -d "$WT_ROOT/repo-agent-1" ] || fail "gc reaped the tree"
+}
+
+@test "gc closes a prompt unused for a day and reaps its landed tree" {
+  idle_slot 90000
+  run cmd_gc
+  assert_success
+  assert_line --regexp '^reaped +repo-agent-1 +landed +[(]idle prompt closed[)]'
+  [ ! -s "$NOTES_FIXTURE/tmux.sessions.lab" ] || fail "the session is still up"
+  [ ! -d "$WT_ROOT/repo-agent-1" ] || fail "the tree is still there"
+}
+
+@test "gc closes an idle prompt over unlanded work and keeps the work as held" {
+  idle_slot 90000
+  printf 'edit\n' > "$WT_ROOT/repo-agent-1/file.txt"
+  run cmd_gc
+  assert_success
+  assert_line --regexp '^kept +repo-agent-1 +held +dirty .*[(]idle prompt closed[)]'
+  assert_equal "$(cat "$WT_ROOT/repo-agent-1/file.txt")" edit
+}
+
+@test "gc closes a session whose only pane is dead" {
+  idle_slot 90000
+  printf '%%5|1||0|%s||worktree.sh\n' "$(($(date +%s) - 90000))" > "$NOTES_FIXTURE/tmux.session_panes.repo-agent-1"
+  run cmd_gc
+  assert_line --regexp '^reaped +repo-agent-1 '
+}
+
+@test "gc --dry-run names an idle prompt and closes nothing" {
+  idle_slot 90000
+  run cmd_gc --dry-run
+  assert_line --regexp '^would close +repo-agent-1 +claimed +an idle prompt, then reaped'
+  assert_session_kept
+}
+
+@test "gc keeps a prompt used within the day" {
+  idle_slot 80000
+  run cmd_gc
+  assert_line --regexp '^kept +repo-agent-1 +claimed '
+  assert_session_kept
+}
+
+@test "gc keeps a prompt a client is on" {
+  idle_slot 90000 '' zsh 1
+  run cmd_gc
+  assert_session_kept
+}
+
+@test "gc keeps a session that is not at a prompt" {
+  idle_slot 90000 '' claude
+  run cmd_gc
+  assert_session_kept
+}
+
+@test "gc keeps a shell with a job under it" {
+  idle_slot 90000 "$$"  # this bats process runs the children the check looks for
+  run cmd_gc
+  assert_session_kept
+}
+
+@test "gc keeps a session with one busy pane beside an idle one" {
+  idle_slot 90000
+  printf '%%6|0|%s|0|%s||claude\n' "$(childless)" "$(($(date +%s) - 90000))" >> "$NOTES_FIXTURE/tmux.session_panes.repo-agent-1"
+  run cmd_gc
+  assert_session_kept
+}
+
+@test "gc keeps a parked pane, whichever of its two names the ledger has" {
+  local key
+  idle_slot 90000
+  mkdir -p "$WT_PARKED_DIR"
+  for key in repo-agent-1 repo-agent-1:%5; do
+    printf 'server=lab\npane=%%5\n' > "$WT_PARKED_DIR/$key"
+    run cmd_gc
+    assert_session_kept
+    rm "$WT_PARKED_DIR/$key"
+  done
+}
+
+@test "a park of an older session's pane does not keep an idle prompt" {
+  idle_slot 90000
+  mkdir -p "$WT_PARKED_DIR"
+  printf 'server=lab\npane=%%4\n' > "$WT_PARKED_DIR/repo-agent-1"
+  run cmd_gc
+  assert_line --regexp '^reaped +repo-agent-1 '
+}
+
+@test "gc keeps an idle prompt a running queue item names" {
+  idle_slot 90000
+  queue_item running t lab:repo-agent-1
+  run cmd_gc
+  assert_session_kept
 }
 
 @test "gc --tsv over nothing keeps stdout empty" {
@@ -973,7 +1201,7 @@ held_slot() {
   run wt_next_slot repo "$MAIN"
   assert_success
   assert_output "2${PANEL_TAB}fresh"
-  git -C "$MAIN" worktree list --porcelain | grep -q '^locked'
+  grep -q '^locked' <<<"$(git -C "$MAIN" worktree list --porcelain)"
 }
 
 # -- husks: a dir with no .git left behind after its worktree went --

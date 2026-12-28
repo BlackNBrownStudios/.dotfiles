@@ -238,7 +238,7 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   assert_line --partial "renew on a did not run"
   assert_equal "$(holder "$ORIGIN")" b
   assert_equal "$(holder "$BACKUP")" b
-  git -C "$ORIGIN" log -1 --format=%s lease/fleet | grep -q "pinned by b" || fail "the pin commit does not say who pinned"
+  grep -q "pinned by b" <<<"$(git -C "$ORIGIN" log -1 --format=%s lease/fleet)" || fail "the pin commit does not say who pinned"
   # a's own record still says a, its lease far from expiry: its renew reads origin and stops.
   export FLEET_LEASE_NOW=$((T0 + 30))
   run on a renew
@@ -298,7 +298,7 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   # The key the refusal names is a human-only key, so agent-ask post files the pin ask (ar-10100).
   assert_output --partial "capability: fleet-lease-pin"
   . "$REPO_ROOT/.local/lib/capabilities.sh"
-  capability_keys "$REPO_ROOT/.local/src/docs/capabilities.md" | grep -qx fleet-lease-pin
+  grep -qx fleet-lease-pin <<<"$(capability_keys "$REPO_ROOT/.local/src/docs/capabilities.md")"
   run -1 agent AGENT_QUEUE_ITEM=x b pin b
   assert_equal "$(holder "$ORIGIN")" a
   run -2 human b pin
@@ -523,6 +523,20 @@ EOS
   run on a tenure
   assert_success
   assert_output ''
+}
+
+@test "a lapsed lease last read on another machine is off the holder to tenure, and unknown to held (ar-11049)" {
+  on a fleet-dispatch 2>/dev/null
+  on b fleet-dispatch 2>/dev/null || :
+  export FLEET_LEASE_NOW=$((T0 + 301))
+  # b's own verdicts predate a's tenure, lapsed or not: fleet-bench must not count them.
+  run -1 on b tenure --lane fleet-dispatch
+  assert_output --partial "b last read the fleet lease on a, so it is off the holder"
+  run -2 on b held
+  # Negative controls: a's own lapsed record, and a machine that never read one, stay unknown.
+  run -2 on a tenure --lane fleet-dispatch
+  peer c
+  run -2 on c tenure --lane fleet-dispatch
 }
 
 @test "holder prints the live holder's name alone from the local record, on every machine, and 2 with none" {

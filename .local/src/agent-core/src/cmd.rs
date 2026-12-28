@@ -16,3 +16,12 @@ pub fn stdout_of(cmd: &mut Command) -> Option<String> {
             .to_string()
     })
 }
+
+/// `systemd-escape -- <s>`, one unit-name part, so a literal `-` only separates the parts (the scope
+/// claude-acct names a session by, which reap looks up). Empty when it cannot run.
+pub fn unit_part(s: &str) -> String {
+    if s.is_empty() {
+        return String::new();
+    }
+    stdout_of(Command::new("systemd-escape").args(["--", s])).unwrap_or_default()
+}

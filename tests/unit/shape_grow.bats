@@ -292,7 +292,7 @@ EOF
 @test "copy: a pasted block of six significant lines is listed; five are not" {
   cnf 'block-lines 6'; { echo '#!/usr/bin/env bash'; blk; } >"$R/a.sh"; a=$(commit)
   { echo '#!/usr/bin/env bash'; echo 'echo start'; blk; } >"$R/b.sh"
-  { echo '#!/usr/bin/env bash'; blk | head -n 5; } >"$R/c.sh"; b=$(commit)
+  { echo '#!/usr/bin/env bash'; blk | awk 'NR<=5'; } >"$R/c.sh"; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
   assert_failure 1
   assert_output 'b.sh:3 copy block of 6 lines, also a.sh:2'
@@ -300,8 +300,8 @@ EOF
 
 @test "copy: a block an edit completes around an old line is listed against another file, not its own (negative control)" {
   cnf 'block-lines 6'; { echo '#!/usr/bin/env bash'; blk; } >"$R/a.sh"
-  { echo '#!/usr/bin/env bash'; blk | head -n 1; echo 'echo b'; } >"$R/b.sh"
-  { echo '#!/usr/bin/env bash'; blk | sed 's/default_branch/trunk/g'; echo 'echo c'; blk | sed 's/default_branch/trunk/g' | head -n 1; } >"$R/c.sh"; a=$(commit)
+  { echo '#!/usr/bin/env bash'; blk | awk 'NR<=1'; echo 'echo b'; } >"$R/b.sh"
+  { echo '#!/usr/bin/env bash'; blk | sed 's/default_branch/trunk/g'; echo 'echo c'; blk | sed 's/default_branch/trunk/g' | awk 'NR<=1'; } >"$R/c.sh"; a=$(commit)
   { echo '#!/usr/bin/env bash'; blk; echo 'echo b'; } >"$R/b.sh"
   { echo '#!/usr/bin/env bash'; blk | sed 's/default_branch/trunk/g'; echo 'echo c'; blk | sed 's/default_branch/trunk/g'; } >"$R/c.sh"; b=$(commit)
   run --separate-stderr "$SG" -C "$R" "$a" "$b"
@@ -444,6 +444,27 @@ rsf() { { printf 'fn %s() -> u32 {\n' "$2"; for w in "${@:3}"; do printf '    le
   run --separate-stderr "$SG" -C "$R" "$c" "$d"
   assert_failure 1
   assert_output 'c.rs:1 copy function read_rows, also a.rs:1'
+}
+
+# keep <file> -> the Rust file with only its own filler fn (lines 1-7), named for the file so no two files' fillers are namesakes
+keep() { rsf "$1" "keep_${1%.rs}" k l m n; }
+# two <file> <name> <word>... -> the Rust file with its keep fn before the rsf one, so taking that one out is an edit, no rename
+two() { rsf "$1" "$2" "${@:3}"; mv "$R/$1" "$R/t"; keep "$1"; cat "$R/t" >>"$R/$1"; rm "$R/t"; }
+
+@test "copy: a Rust fn a move rewrites into a third file's namesake is listed; a plain move, or one that alike before it, is not (ar-11152)" {
+  cnf 'block-lines 12'; two settings.rs stdin one two three four; rsf setops.rs stdin alpha beta gamma delta; a=$(commit)
+  keep settings.rs; two mod.rs stdin one two three four; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  keep mod.rs; two core.rs stdin alpha beta gamma delta; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output 'core.rs:8 copy function stdin, also setops.rs:1'
+  keep core.rs; two call.rs stdin alpha beta gamma delta epsilon; d=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$c" "$d"
+  assert_success
+  assert_output ''
 }
 
 # fleetfn <file> <who> -> the three pub Rust fns #6114 (ar-10527) added copies of in a second module, `<who>` the
@@ -710,7 +731,7 @@ tsx() { { printf 'const own = "%s";\n' "$1"; printf '%s\n' "${@:2}"; } >"$R/$1";
   run --separate-stderr "$SG" --stock --name demo "$R"
   assert_success
   assert_line 'demo_fn_over_cap=2'
-  # no baseline line for it is no `over`: its bar is fn_over_cap_max in kpi-thresholds
+  # no baseline line for it is no `over`: its bar is kpi.rs FN_OVER_CAP
   printf 'demo_functions=0\ndemo_constants=0\ndemo_blocks=0\ndemo_sites=0\n' >"$BATS_TEST_TMPDIR/base"
   run --separate-stderr "$SG" --stock --name demo --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
   assert_success
@@ -815,6 +836,17 @@ sg() {
   run --separate-stderr "$SG" -C "$R" --body - "$a" "$b" <<<$'Split: ar-7 fleet-bench->fleet-dispatch\nDup: ar-7 fleet-bench->fleet-dispatch'
   assert_failure 1
   assert_output "fleet-bench edge fleet-bench -> fleet-dispatch 0->1 calls, $EDGE"
+}
+
+@test "coupling: a # bounded: line hides no write on the function's last line: taking the comment out adds none, a new write is listed" {
+  real; fn .local/bin/fleet-dispatch pick '# bounded: a flag' 'true' 'N=1'; a=$(commit)
+  fn .local/bin/fleet-dispatch pick 'true' 'N=1'; b=$(commit)
+  run --separate-stderr sg -C "$R" "$a" "$b"
+  assert_success
+  fn .local/bin/fleet-dispatch pick '# bounded: a flag' 'true' 'N=1' 'M=1'; c=$(commit)
+  run --separate-stderr sg -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output 'fleet-dispatch upper 1->2 un-local UPPER writes: make each local, or return the value'
 }
 
 @test "coupling: an UPPER write a function does not declare local is listed; local (after bare names too), env prefix, the line after a read loop and conf load are not" {

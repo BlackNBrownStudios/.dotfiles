@@ -57,7 +57,7 @@ mk_sentinel() { SENTINEL="$BATS_TEST_TMPDIR/s.request"; cat > "$SENTINEL"; }
   # `kill-window -t 3` is a different window after any renumber. @N never moves.
   STUB_WINDOW_ID='@7' STUB_LABEL='cockpit:3' wd arm
   assert_success
-  local s; s="$(ls "$SPIN_DIR"/*.request | head -1)"
+  local s; s="$(ls "$SPIN_DIR"/*.request | awk 'NR<=1')"
   assert_equal "$(grep '^target=' "$s" | cut -d= -f2-)" '@7'
   # the index-bearing label is recorded too, but only as a human string
   assert_equal "$(grep '^label=' "$s" | cut -d= -f2-)" 'cockpit:3'
@@ -101,11 +101,11 @@ mk_sentinel() { SENTINEL="$BATS_TEST_TMPDIR/s.request"; cat > "$SENTINEL"; }
 
 @test "--session widens the scope, and the default does not" {
   wd arm --session
-  local s; s="$(ls "$SPIN_DIR"/*.request | head -1)"
+  local s; s="$(ls "$SPIN_DIR"/*.request | awk 'NR<=1')"
   assert_equal "$(grep '^scope=' "$s" | cut -d= -f2-)" 'session'
   rm -f "$SPIN_DIR"/*.request
   wd arm
-  s="$(ls "$SPIN_DIR"/*.request | head -1)"
+  s="$(ls "$SPIN_DIR"/*.request | awk 'NR<=1')"
   assert_equal "$(grep '^scope=' "$s" | cut -d= -f2-)" 'window'
 }
 
@@ -330,7 +330,7 @@ mk_worktree() {
   mkdir -p "$HOME/.worktrees/repo-agent-1/tests"
   STUB_PANE_PATH="$HOME/.worktrees/repo-agent-1/tests" wd arm
   assert_success
-  local s; s="$(ls "$SPIN_DIR"/*.request | head -1)"
+  local s; s="$(ls "$SPIN_DIR"/*.request | awk 'NR<=1')"
   run grep '^worktree=' "$s"
   assert_output "worktree=$HOME/.worktrees/repo-agent-1"
 }
@@ -341,7 +341,7 @@ mk_worktree() {
   mk_worktree
   STUB_PANE_PATH="$HOME/repo" wd arm
   assert_success
-  local s; s="$(ls "$SPIN_DIR"/*.request | head -1)"
+  local s; s="$(ls "$SPIN_DIR"/*.request | awk 'NR<=1')"
   run grep '^worktree=' "$s"
   assert_output 'worktree='
 }

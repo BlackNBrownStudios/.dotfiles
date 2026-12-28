@@ -7,6 +7,7 @@
 
 use super::routes::{cut_comment, is_ifs, is_space, lines_of, manifest_value};
 use crate::ere::Ere;
+use crate::text::cat;
 
 /// A slug in log_norm: a hyphenated word led by letters with a digit in a later part, or of four
 /// parts or more. A date or a number range starts with a digit, so it stays `N-N-N`. The pattern
@@ -20,16 +21,6 @@ const STALE_FACTOR: i64 = 3; // mechanism: the factor watch-companion-loop polls
 /// The interval of a manifest with none, or one the loop's to_secs refuses.
 const DEFAULT_INTERVAL: i64 = 300; // mechanism: watch-companion-loop's to_secs default
 const LEVELS: [&str; 4] = ["low", "normal", "high", "urgent"];
-
-/// `$(cat <path>)`: the file's text less its trailing newlines; `None` when it cannot be read.
-pub fn cat(path: &str) -> Option<String> {
-    let b = std::fs::read(path).ok()?;
-    Some(
-        String::from_utf8_lossy(&b)
-            .trim_end_matches('\n')
-            .to_string(),
-    )
-}
 
 /// The first line's IFS fields, as `read -r a b _ < <path>` splits them; none for no file.
 pub fn read_fields(path: &str) -> Vec<String> {
@@ -112,8 +103,8 @@ pub fn trip_level(manifest: &str, state_dir: &str) -> String {
         _ => base,
     };
     let n = base.strip_suffix(".yaml").unwrap_or(base);
-    let tripped = cat(&format!("{state_dir}/{n}.state")).as_deref() == Some("TRIP");
-    match cat(&format!("{state_dir}/{n}.level")) {
+    let tripped = cat(format!("{state_dir}/{n}.state")).as_deref() == Some("TRIP");
+    match cat(format!("{state_dir}/{n}.level")) {
         Some(l) if tripped && LEVELS.contains(&l.as_str()) => l,
         _ => severity(manifest),
     }
@@ -271,7 +262,7 @@ pub fn quarantined(quarantine: &str, state: &str, name: &str, now: i64) -> bool 
     quarantine_open(quarantine, name, now) && uncovered(quarantine, state, name).is_empty()
 }
 
-/// watch_paused: `<name>.yaml.paused` is there. Its state is kept for when it resumes, but it is no
+/// Whether `<name>.yaml.paused` is there. Its state is kept for when it resumes, but it is no
 /// live red.
 pub fn paused(watches: &str, name: &str) -> bool {
     std::path::Path::new(&format!("{watches}/{name}.yaml.paused")).exists()

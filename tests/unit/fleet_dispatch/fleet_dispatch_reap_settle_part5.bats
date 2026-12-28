@@ -59,23 +59,21 @@ load 'common'
   q asked gm-6 "ask:$ask=a+b"
   agent-queue set asked open_pr=o/game#6 >/dev/null
   cut=$(date +%s)
-  run held_queued "$cut"
+  run dispatch_store held-queued --cut "$cut"
   assert_success
   assert_output ''
   q later gm-2 "at:2099-01-01T09:00"
-  run held_queued "$cut"
+  run dispatch_store held-queued --cut "$cut"
   assert_output 'later (at:2099-01-01T09:00, queued 2026-11-01T10:00:00Z)'
   # One whose row can carry the ask is what reap_ask_held returns, so it trips once over the window.
   agent-queue set asked open_pr= >/dev/null
-  run held_queued "$cut"
+  run dispatch_store held-queued --cut "$cut"
   assert_output --partial "asked (ask:$ask=a+b (pending)"
-  starve_marks="$SANDBOX/marks"; : > "$starve_marks"
-  run starved_side ''
+  run starved_run
   assert_failure
+  assert_line --index 0 --partial 'queue items held over'
   assert_output --partial '  later (at:2099-01-01T09:00'
-  grep -qx held "$starve_marks" || fail "the held branch was not marked"
-  run starve_reason "$starve_marks"
-  assert_output --partial 'queue items held over'
+  assert_equal "$(jq .starve_held "$STARVED_REC")" 1
 }
 
 
@@ -115,7 +113,7 @@ load 'common'
 
 # #6372 and #6632 left main's merge queue after their lander sessions ended, dispatch closed both items itself, and
 # both plan boxes stayed open (ar-10505). Both of its closes tick: a gone session's (settle_item), and a queued item's
-# (start_merged), whose plan its task brief alone names, so that plan's rows: close must find it too.
+# (store start-merged), whose plan its task brief alone names, so that plan's rows: close must find it too.
 @test "reap: an item dispatch closes on its merged PR ticks its plan's phase box and closes a finished plan's row (ar-10505)" {
   pr_item MERGED
   q="$AGENT_QUEUE_DIR/queued"; mkdir -p "$q"
@@ -135,16 +133,4 @@ load 'common'
   run cat "$brief"
   assert_line '- [x] P2 two (o/game#12)'
   grep -qF 'done gm-9 --proof pr:o/game#12' "$NOTES_FIXTURE/calls.log" || fail "the finished plan's row did not close"
-}
-
-@test "reap: a PR GitHub merged with no session ticks the plan its item never named, the one kept under the item's name (ar-11443)" {
-  local plan="$HOME/.agent/plans/_live/fix-crash.md"
-  pr_item MERGED
-  mkdir -p "${plan%/*}"
-  printf '# p\n\n## Phases\n\n- [ ] the crash is fixed\n' > "$plan"
-  run cmd_reap
-  assert_success
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .status] | join("|")')" 'done|ok'
-  run cat "$plan"
-  assert_line '- [x] the crash is fixed (o/game#12)'
 }

@@ -218,7 +218,7 @@ fn live(panes: Vec<tmux::Pane>, asking: &HashMap<String, String>) -> (Vec<Agent>
 /// (`activity_status`): busy while it wrote its rollout or drew in its pane within
 /// `HARNESS_IDLE_SECS` before `now`, idle after. Its transcript is not Claude's, so `jsonl` stays empty.
 /// An opencode with no `run` argument is a headless run's replay, its TUI on the finished run's
-/// transcript (fleet-dispatch gateway_launch), so it reads as done. The summary names the run's pair
+/// transcript (fleet-dispatch gateway.rs), so it reads as done. The summary names the run's pair
 /// (`AGENT_RUN_PAIR`, harness:model, else the harness) and, once it ended, what it left
 /// (`AGENT_RUN_RESULT`, `fleet-dispatch run-result`).
 /// An opencode with no queue item is the human's own (`ocp`), not a fleet run, so it gets no row;

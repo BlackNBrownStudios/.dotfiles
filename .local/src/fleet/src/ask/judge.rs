@@ -173,11 +173,13 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
     let mut lines: Vec<String> = Vec::new();
     let mem0 = env.ctx.s("AGENT_ASK_MEM0_CMD");
     let hits = if mem0.is_empty() {
-        sys::bash(
-            &["mem0.sh"],
-            "mem0_load >/dev/null 2>&1 && MEM0_TRIES=1 MEM0_TIMEOUT=5 mem0_search \"$1\" 3",
-            &[&q],
-            &Opt::quiet(),
+        sys::shared(
+            "lib/mem0.sh",
+            &["search", "-n", "3", "--", &q],
+            &Opt {
+                env: &[("MEM0_TRIES", "1"), ("MEM0_TIMEOUT", "5")],
+                ..Opt::quiet()
+            },
         )
     } else {
         sys::run(&sys::with(mem0, &[&q]), &Opt::quiet())
@@ -186,7 +188,7 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
         hits.out
             .lines()
             .filter(|l| !l.is_empty())
-            .map(|l| format!("- mem0: {l}")),
+            .map(|l| format!("- mem0: {}", l.rsplit('\t').next().unwrap_or(l))),
     );
     let lf = format!(
         "{}/{}.md",
@@ -481,12 +483,18 @@ struct Decided {
 }
 
 /// The call and the rule the verdict gives before the floor looks at it: an approval is never
-/// answered, only scored, under the gate rule judge-eval leaves out.
+/// answered, only scored, under the gate rule, or under takes-away, which keeps it out of the
+/// daily batch so that it pages (`list::batched`).
 fn first_call(ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String) {
-    if ask.get("kind") == "approval" {
-        return ("human".into(), "gate".into());
-    }
     let (rule, answer) = (v("rule"), v("answer"));
+    if ask.get("kind") == "approval" {
+        let kept = if rule == "takes-away" {
+            rule.as_str()
+        } else {
+            "gate"
+        };
+        return ("human".into(), kept.into());
+    }
     if v("answerable") != "true" {
         return ("human".into(), rule);
     }
@@ -513,7 +521,7 @@ fn level_of(env: &Env, ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String
     (level, lev_ev, false)
 }
 
-/// The human-stop flag beside the level (external, or not reversible), never a level.
+/// The human-stop flag beside the level (external, takes-away, or not reversible), never a level.
 fn human_only_kv(v: &dyn Fn(&str) -> String) -> Vec<(&'static str, String)> {
     if v("human_only") != "true" {
         return Vec::new();
@@ -783,6 +791,25 @@ mod tests {
     fn an_ask_text_is_its_judged_fields_each_followed_by_a_space() {
         let a = Ask::parse("task: t\nquestion: q\nrecommend_why: w\nother: x\n");
         assert_eq!(ask_text(&a), "t q    w ");
+    }
+
+    #[test]
+    fn an_approval_is_the_humans_under_gate_unless_it_takes_something_away() {
+        let ask = Ask::parse("kind: approval\nrecommend: yes\n");
+        for (rule, kept) in [
+            ("takes-away", "takes-away"),
+            ("fleet-scope", "gate"),
+            ("ship_deploy", "gate"),
+        ] {
+            let v = |k: &str| {
+                if k == "rule" {
+                    rule.into()
+                } else {
+                    "true".into()
+                }
+            };
+            assert_eq!(first_call(&ask, &v), ("human".into(), kept.into()));
+        }
     }
 
     #[test]

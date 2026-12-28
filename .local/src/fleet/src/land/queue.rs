@@ -1,23 +1,24 @@
-//! A GitHub base's merge queue, as agent-land's bash used to do it: the merge that enqueues
-//! a PR and waits for the queue to merge or remove it, and the dequeue before a push to a queued head.
-//! Each op keeps the bash function's exit (0, 1, and 3 for a conflict) and its words. Progress lines go to stdout (bash's fd 3, which the caller
-//! sends to its stderr); a verdict, a refusal and a failed write go to stderr, where the caller reads
+//! A GitHub base's merge queue: the merge that enqueues
+//! a PR and waits for the queue to merge or remove it, the dequeue before a push to a queued head,
+//! and the stamp a timed-out wait leaves on the item. Each op exits 0, 1
+//! or 3 (a conflict). Progress lines go to stdout, which the caller sends to its stderr; a verdict, a refusal and a failed write go to stderr, where the caller reads
 //! its last line.
 //! - `pr-merge [--queue] [--cross] [--admin] --method M -- HEAD`: merge pinned to HEAD, the full sha
 //!   (Forgejo answers 409 to a short one). With `--queue` (a GitHub base with a merge queue, which the
-//!   bash's queue_base decides) it enqueues the PR (`gh pr merge --auto`, pinned the same way) and
+//!   landing's branch policy says) it enqueues the PR (`gh pr merge --auto`, pinned the same way) and
 //!   returns once the queue merged it (pr-queue-wait); a human's `--admin` landing bypasses the queue,
-//!   as GitHub lets it, so the bash never passes `--queue` with it. A fork head is never enqueued, nor
-//!   a `--merge` (foreign_merge's, or a train's): the queue squashes by its rule and would flatten the
+//!   as GitHub lets it, so a landing never passes `--queue` with it. A fork head is never enqueued, nor
+//!   a `--merge` (gate_op merge-method's, or a train's): the queue squashes by its rule and would flatten the
 //!   parent that `--merge` keeps. A failed enqueue is 1 whatever gh exits; only the wait's conflict is 3.
 //! - `pr-queue-wait -- HEAD SINCE`: the enqueued PR's wait (`wait`, whose doc keeps the verdicts).
 //! - `pr-dequeue`: a PR in its base's merge queue taken out of it (`dequeue`).
-//! - `pr-queued-id`: the PR's node id when it is OPEN and queued, nothing when not (`queued_id`).
-//!
-//! `queued_prs` lists every queued PR of a repo, for dispatch (`fleet-dispatch store merge-queue`).
+//! - `pr-disarm`: an open PR's auto-merge taken off, its queue entry left (`disarm`).
+//! - `pr-queued-id`: the PR's node id when it is OPEN and queued, nothing when not (`entry`).
+//! - `queue-stall-stamp -- HEAD`: the item's `queue_stall` after a wait that timed out (`stall_stamp`).
 //!
 //! Each takes the landing's PR as `--pr --repo --fj --pr-ref` and its base as `--base`; the wait
-//! takes `--wait` (CHECKS_WAIT_TIMEOUT) and `--poll` (QUEUE_POLL).
+//! takes `--wait` (CHECKS_WAIT_TIMEOUT) and `--poll` (QUEUE_POLL), and the stamp `--item`, `--busy`
+//! (QUEUE_BUSY) and `--tries` (QUEUE_TRIES), the agent-queue retry on a busy lock.
 
 use std::time::Instant;
 
@@ -28,30 +29,35 @@ use crate::call::strs;
 use crate::call::{emit, need, whole, Call};
 use crate::json::{self, Value};
 
-/// A conflict with the base: agent-land exits 3 on it as queue_conflict's exit (merge_conflicted).
+/// A conflict with the base: agent-land exits 3 on it as queue_conflict's exit (gate_op merge-conflicted).
 const CONFLICT: i32 = 3; // mechanism: agent-land's exit for a conflict with the base
 
 /// The ops this module answers, each with the words it takes.
-pub(super) const OPS: [(&str, usize); 4] = [
+pub(super) const OPS: [(&str, usize); 6] = [
     ("pr-merge", 1),
     ("pr-queue-wait", 2),
     ("pr-dequeue", 0),
+    ("pr-disarm", 0),
     ("pr-queued-id", 0),
+    ("queue-stall-stamp", 1),
 ];
+
+/// The flags of the queue stall stamp, which the wait passes on.
+const STAMP_FLAGS: [&str; 4] = ["--item", "--base", "--busy", "--tries"];
 
 /// The flags OP takes.
 pub(super) fn takes(op: &str, k: &str) -> bool {
-    let of_base = PR_FLAGS.contains(&k) || k == "--base";
-    let wait = of_base || k == "--wait" || k == "--poll";
+    let wait = PR_FLAGS.contains(&k) || STAMP_FLAGS.contains(&k) || k == "--wait" || k == "--poll";
     match op {
         "pr-merge" => wait || ["--method", "--queue", "--cross", "--admin"].contains(&k),
         "pr-queue-wait" => wait,
-        "pr-dequeue" | "pr-queued-id" => of_base,
+        "pr-dequeue" | "pr-disarm" | "pr-queued-id" => PR_FLAGS.contains(&k) || k == "--base",
+        "queue-stall-stamp" => STAMP_FLAGS.contains(&k),
         _ => false,
     }
 }
 
-/// `OWNER/REPO` the GraphQL reads name: the PR's URL's, else `--repo` (bash's `${pr_ref%#*}`, `$repo`
+/// `OWNER/REPO` the GraphQL reads name: the PR's URL's, else `--repo` (`--pr-ref`'s, `--repo`
 /// when pr_ref has no `#`), split as `${nwo%/*}` and `${nwo#*/}`.
 fn nwo(pr: &Pr) -> (String, String) {
     let nwo = match pr.pr_ref.rsplit_once('#') {
@@ -94,92 +100,98 @@ fn pull(ans: &Value) -> &Value {
     ans.at("data").at("repository").at("pullRequest")
 }
 
-const QUEUED_ID_QUERY: &str = "query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) { id state isInMergeQueue } } }";
+const ENTRY_QUERY: &str = "query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, name: $r) { pullRequest(number: $n) { id state isInMergeQueue autoMergeRequest { enabledAt } } } }";
 
-/// The queued-id verdict on a read: the node id when OPEN and queued, "" when not (merged or closed
-/// reads as not queued), None for an answer that says neither.
-fn queued_verdict(out: &str) -> Option<String> {
+/// What GitHub may merge of the PR with no agent-land run: a queue entry, or an armed auto-merge,
+/// which queues it once its checks pass. Neither for a PR not OPEN.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Entry {
+    pub(super) id: String,
+    pub(super) queued: bool,
+    armed: bool,
+}
+
+/// The entry verdict on a read, None for an answer that does not say, or names no node id for a PR
+/// that is queued or armed.
+fn entry_verdict(out: &str) -> Option<Entry> {
     let ans = json::parse(out)?;
     let p = pull(&ans);
     match p.at("state") {
         // A state that is not "OPEN" (merged, closed) reads as not queued, as jq's `.state != "OPEN"`.
         Value::Null => {}
         Value::Str(s) if s == "OPEN" => {}
-        _ => return Some(String::new()),
+        _ => return Some(Entry::default()),
     }
-    match (p.at("isInMergeQueue"), p.at("id")) {
-        (Value::Bool(true), Value::Str(id)) => Some(id.clone()),
-        (Value::Bool(false), _) => Some(String::new()),
-        _ => None,
-    }
-}
-
-/// pr-queued-id: the node id, "" when not queued; a failed read is Err with gh's error or the answer.
-fn queued_id(pr: &Pr) -> Result<String, String> {
-    let out = graphql(pr, QUEUED_ID_QUERY)?;
-    queued_verdict(&out).ok_or(out)
-}
-
-const QUEUED_PRS_QUERY: &str = "query($o: String!, $r: String!, $c: String) { repository(owner: $o, name: $r) { pullRequests(states: OPEN, first: 100, after: $c) { pageInfo { hasNextPage endCursor } nodes { number isInMergeQueue } } } }";
-
-/// One page of a repo's open PRs: the numbers of those in a merge queue, and the cursor of the next
-/// page; None for an answer that lists none (an error, a repo the token cannot read).
-fn queued_page(out: &str) -> Option<(Vec<String>, Option<String>)> {
-    let ans = json::parse(out)?;
-    let prs = ans.at("data").at("repository").at("pullRequests");
-    let Value::Arr(nodes) = prs.at("nodes") else {
+    let Value::Bool(queued) = *p.at("isInMergeQueue") else {
         return None;
     };
-    let queued = nodes
-        .iter()
-        .filter(|n| n.at("isInMergeQueue").truthy())
-        .map(|n| n.at("number").text())
-        .collect();
-    let next = match (
-        prs.at("pageInfo").at("hasNextPage"),
-        prs.at("pageInfo").at("endCursor"),
-    ) {
-        (Value::Bool(false), _) => None,
-        (Value::Bool(true), Value::Str(c)) => Some(c.clone()),
-        _ => return None,
-    };
-    Some((queued, next))
+    let armed = p.at("autoMergeRequest").truthy();
+    let id = p.at("id").as_str().unwrap_or_default().to_string();
+    (!id.is_empty() || !(queued || armed)).then_some(Entry { id, queued, armed })
 }
 
-/// The numbers of the GitHub repo's open PRs in a merge queue, whatever their base; a failed read is
-/// Err with gh's last line, never a short list. One call lists 100 PRs, where asking each of a reap's
-/// parked PRs was a call each (100 queued, 2026-12-22, ar-11443). Auto-merge set on a PR the queue has
-/// not taken is not queued: it may never enter.
-pub(crate) fn queued_prs(repo: &str) -> Result<Vec<String>, String> {
+/// The PR's entry now; a failed read is Err with gh's error or the answer.
+pub(super) fn entry(pr: &Pr) -> Result<Entry, String> {
+    let out = graphql(pr, ENTRY_QUERY)?;
+    entry_verdict(&out).ok_or(out)
+}
+
+/// A GraphQL mutation on the PR's node ID.
+pub(super) fn mutate(pr: &Pr, id: &str, mutation: &str) -> Result<String, String> {
+    let args = strs(&[
+        "api",
+        "graphql",
+        "-f",
+        &format!("id={id}"),
+        "-f",
+        &format!("query=mutation($id: ID!) {{ {mutation} {{ clientMutationId }} }}"),
+    ]);
+    gh_text(&args, pr)
+}
+
+/// pr-disarm: an open PR's auto-merge (`gh pr merge --auto`, armed by this run or an earlier one)
+/// is taken off. agent-land's exit trap calls it when a run ends with the PR unmerged, a dequeue's run
+/// included: GitHub keeps auto-merge across a push, so the lander's next push was queued once its checks
+/// passed with no agent-land gate run on it (#6708, armed by a run that exited 3, ar-11115). A PR in the
+/// queue keeps its entry: a run gated that head, and GitHub refuses a push to it. Exit 1, with the hand
+/// step, when the read failed or the auto-merge is still set.
+fn disarm(pr: &Pr, base: &str) -> i32 {
+    let n = &pr.n;
+    let (state, out) = match entry(pr) {
+        Err(out) => ("may be armed and could not be read", out),
+        Ok(e) if e.queued || !e.armed => return 0,
+        Ok(e) => match mutate(
+            pr,
+            &e.id,
+            "disablePullRequestAutoMerge(input: {pullRequestId: $id})",
+        ) {
+            Ok(_) => {
+                emit(format!("merge: disarmed #{n}'s auto-merge into {base}, so nothing merges it before the next agent-land run"));
+                return 0;
+            }
+            // GitHub may have merged or queued it, or cleared the auto-merge, since the read.
+            Err(_) if entry(pr).is_ok_and(|e| e.queued || !e.armed) => return 0,
+            Err(out) => ("is armed and the disarm failed", out),
+        },
+    };
+    let (o, r) = nwo(pr);
+    eprintln!("agent-land: #{n}'s auto-merge {state} ({}), so GitHub can merge it with no agent-land run: gh pr merge {n} -R {o}/{r} --disable-auto", lastline(&out));
+    NO_ANSWER
+}
+
+/// Whether the GitHub PR `<owner>/<repo>#<n>` waits in its base's merge queue, for dispatch's reap
+/// (`fleet-dispatch store pr-queued`); a failed read is Err with its last line.
+pub(crate) fn in_queue(pr_ref: &str) -> Result<bool, String> {
+    let (repo, n) = pr_ref.rsplit_once('#').ok_or("no <owner>/<repo>#<n>")?;
     let pr = Pr {
-        n: String::new(),
+        n: n.into(),
         repo: repo.into(),
         fj: String::new(),
-        pr_ref: String::new(),
+        pr_ref: pr_ref.into(),
     };
-    let (o, r) = nwo(&pr);
-    let (mut queued, mut cursor) = (vec![], None::<String>);
-    loop {
-        let mut args = strs(&[
-            "api",
-            "graphql",
-            "-f",
-            &format!("o={o}"),
-            "-f",
-            &format!("r={r}"),
-        ]);
-        if let Some(c) = &cursor {
-            args.extend(strs(&["-f", &format!("c={c}")]));
-        }
-        args.extend(strs(&["-f", &format!("query={QUEUED_PRS_QUERY}")]));
-        let out = gh_text(&args, &pr).map_err(|e| lastline(&e).to_string())?;
-        let (page, next) = queued_page(&out).ok_or_else(|| lastline(&out).to_string())?;
-        queued.extend(page);
-        if next.is_none() || next == cursor {
-            return Ok(queued);
-        }
-        cursor = next;
-    }
+    entry(&pr)
+        .map(|e| e.queued)
+        .map_err(|out| lastline(&out).to_string())
 }
 
 /// pr-dequeue: a PR in its GitHub base's merge queue (an earlier run's enqueue) is taken out of it
@@ -188,34 +200,26 @@ pub(crate) fn queued_prs(repo: &str) -> Result<Vec<String>, String> {
 /// push of a resolved conflict (#5689, ar-9376). A conflicting head is dequeued too: it needs that
 /// push, and cannot merge from the queue. Exit 1 only when the PR is still queued after a failed
 /// dequeue, naming the hand step; a failed read says the hand step and exits 0, as the PR may not be
-/// queued at all. The bash calls it only on a GitHub base with a merge queue (queue_on).
+/// queued at all. Called only on a GitHub base with a merge queue.
 fn dequeue(pr: &Pr, base: &str) -> i32 {
     let n = &pr.n;
     let hand = format!("gh api graphql -f query='mutation {{ dequeuePullRequest(input: {{id: \"<node-id>\"}}) {{ clientMutationId }} }}' (<node-id>: gh pr view {n} --json id -q .id)");
-    let id = match queued_id(pr) {
+    let id = match entry(pr) {
         Err(out) => {
             eprintln!("agent-land: could not read whether #{n} is in {base}'s merge queue ({}): if it is, GitHub refuses a push to its head until it is dequeued: {hand}", lastline(&out));
             return 0;
         }
-        Ok(id) if id.is_empty() => return 0,
-        Ok(id) => id,
+        Ok(e) if !e.queued => return 0,
+        Ok(e) => e.id,
     };
     let hand = hand.replace("<node-id>", &id);
-    let args = strs(&[
-        "api",
-        "graphql",
-        "-f",
-        &format!("id={id}"),
-        "-f",
-        "query=mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { clientMutationId } }",
-    ]);
-    match gh_text(&args, pr) {
+    match mutate(pr, &id, "dequeuePullRequest(input: {id: $id})") {
         Ok(_) => {
             emit(format!("fetch: took #{n} out of {base}'s merge queue, since GitHub refuses a push to a queued PR's head; the landing enqueues it again once its checks pass"));
             0
         }
         // The queue may have merged or removed it since the read: only a PR still queued fails.
-        Err(_) if queued_id(pr).is_ok_and(|id| id.is_empty()) => {
+        Err(_) if entry(pr).is_ok_and(|e| !e.queued) => {
             emit(format!(
                 "fetch: #{n} left {base}'s merge queue on its own before the dequeue"
             ));
@@ -411,6 +415,8 @@ trait World {
     fn sleep(&mut self, s: u64);
     /// Whole seconds since the wait began.
     fn elapsed(&self) -> u64;
+    /// The item's queue_stall stamp for HEAD.
+    fn stamp(&mut self, head: &str);
     /// A progress line.
     fn say(&mut self, line: &str);
 }
@@ -432,8 +438,8 @@ trait World {
 /// a secondary limit, a 429) after a QUEUE_POLL more, as GitHub asks after a secondary limit: the gh
 /// wrapper's rate-limit wait never covered a `gh api graphql` read (ar-10568: #6320 and #6339 failed
 /// their landings queued, 2026-12-18). The wait is capped by `--wait`; one that ends on a rate limit
-/// says so, since the PR's state is unread. One that ends with the PR still queued leaves it there: the
-/// queue merges it with no session, and dispatch starts no lander on it meanwhile (`queued_prs`).
+/// says so and stamps no queue stall, since the PR's state is unread. One that ends with the PR still
+/// queued stamps the item's queue stall (`stall_stamp`).
 ///
 /// Returns the exit and its verdict line ("" on a merge).
 fn wait(w: &mut impl World, q: &Q, head: &str, since: &str) -> (i32, String) {
@@ -488,6 +494,7 @@ fn wait(w: &mut impl World, q: &Q, head: &str, since: &str) -> (i32, String) {
         w.sleep(q.poll);
     }
     if rated.is_empty() {
+        w.stamp(head);
         rated = format!("#{n} is still in {base}'s merge queue after {}s", q.wait);
     }
     (
@@ -505,7 +512,7 @@ fn removal_verdict(w: &mut impl World, q: &Q, out: &str, since: &str) -> Option<
     let (why, who) = removal(&ans, since);
     let conflicting = matches!(pull(&ans).at("mergeable"), Value::Str(m) if m == "CONFLICTING");
     if why.is_empty() && conflicting {
-        return Some((CONFLICT, format!("#{n} never entered {base}'s merge queue: its head conflicts with {base} (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR, though its auto-merge stays set; merge origin/{base} in, resolve, push, then re-run agent-land")));
+        return Some((CONFLICT, format!("#{n} never entered {base}'s merge queue: its head conflicts with {base} (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR; merge origin/{base} in, resolve, push, then re-run agent-land")));
     }
     let mut jobs = "its merge_group run is not found".to_string();
     let (mut run, mut rstatus, mut rconc) = (String::new(), String::new(), String::new());
@@ -550,9 +557,50 @@ fn removal_verdict(w: &mut impl World, q: &Q, out: &str, since: &str) -> Option<
     Some((rc, line))
 }
 
+/// The item's stamp settings.
+struct Stamp<'a> {
+    item: &'a str,
+    base: &'a str,
+    busy: i32,
+    tries: u32,
+}
+
+/// queue-stall-stamp HEAD: a wait that timed out with the PR still queued is the queue's stall, not
+/// the PR's fault (ar-9179: 12 green PRs each spent 2 land tries at position 59 and got their own
+/// board row). The item gets `queue_stall: <head>`, on which fleet-dispatch own_parked_pr gives the
+/// land try back once per head. No item stamps nothing. A busy queue store is tried again, as
+/// aq_retry did. A stamp that could not be written is a progress line, never the exit or the
+/// verdict, which are the wait's: with no stamp the try counts.
+fn stall_stamp(s: &Stamp, head: &str) {
+    if s.item.is_empty() {
+        return;
+    }
+    if let Err(why) = write_stamp(s, head) {
+        emit(format!("merge: {}'s queue_stall stamp was not written ({why}), so this wait can count as a land try", s.item));
+    }
+}
+
+/// stall_stamp's set, or why the item has no stamp.
+fn write_stamp(s: &Stamp, head: &str) -> Result<(), String> {
+    let field = format!("queue_stall={head}");
+    let mut why = String::new();
+    for _ in 0..s.tries.max(1) {
+        let set = crate::queue::TOOL.call(&["set", s.item, &field]).run();
+        if set.rc == 0 {
+            return Ok(());
+        }
+        why = format!("agent-queue set exited {}: {}", set.rc, lastline(&set.err));
+        if set.rc != s.busy {
+            break;
+        }
+    }
+    Err(why)
+}
+
 /// The wait on the live forge: gh reads, real sleeps, wall time.
 struct Live<'a> {
     pr: &'a Pr,
+    stamp: Stamp<'a>,
     t0: Instant,
 }
 
@@ -590,21 +638,36 @@ impl World for Live<'_> {
         self.t0.elapsed().as_secs()
     }
 
+    fn stamp(&mut self, head: &str) {
+        stall_stamp(&self.stamp, head);
+    }
+
     fn say(&mut self, line: &str) {
         emit(line);
     }
 }
 
+fn stamp_of(c: &Call) -> Result<Stamp<'_>, String> {
+    Ok(Stamp {
+        item: c.flag("--item").unwrap_or(""),
+        base: need(c, "--base")?,
+        busy: whole(c, "--busy")?,
+        tries: whole(c, "--tries")?,
+    })
+}
+
 /// pr-queue-wait's run on the live forge: its exit, the verdict on stderr.
 fn wait_live(c: &Call, pr: &Pr, head: &str, since: &str) -> Result<i32, String> {
+    let stamp = stamp_of(c)?;
     let q = Q {
         n: &pr.n,
-        base: need(c, "--base")?,
+        base: stamp.base,
         wait: whole(c, "--wait")?,
         poll: whole(c, "--poll")?,
     };
     let mut live = Live {
         pr,
+        stamp,
         t0: Instant::now(),
     };
     let (rc, line) = wait(&mut live, &q, head, since);
@@ -681,9 +744,10 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
         "pr-merge" => merge(c, &pr, w(0))?,
         "pr-queue-wait" => wait_live(c, &pr, w(0), w(1))?,
         "pr-dequeue" => dequeue(&pr, need(c, "--base")?),
-        "pr-queued-id" => match queued_id(&pr) {
-            Ok(id) => {
-                emit(id);
+        "pr-disarm" => disarm(&pr, need(c, "--base")?),
+        "pr-queued-id" => match entry(&pr) {
+            Ok(e) => {
+                emit(if e.queued { e.id } else { String::new() });
                 0
             }
             Err(out) => {
@@ -691,6 +755,10 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
                 NO_ANSWER
             }
         },
+        "queue-stall-stamp" => {
+            stall_stamp(&stamp_of(c)?, w(0));
+            0
+        }
         op => return Err(format!("no op {op}")),
     })
 }
@@ -720,14 +788,15 @@ mod tests {
         )
     }
 
-    /// A scripted world: reads, run lists and job reads popped in order; sleeps and progress lines
-    /// kept; each read or sleep moves the clock a second.
+    /// A scripted world: reads, run lists and job reads popped in order; sleeps, stamps and progress
+    /// lines kept; each read or sleep moves the clock a second.
     #[derive(Default)]
     struct Fake {
         reads: VecDeque<Result<String, String>>,
         runs: VecDeque<Result<String, String>>,
         jobs: VecDeque<Result<String, String>>,
         sleeps: usize,
+        stamps: Vec<String>,
         said: Vec<String>,
         t: u64,
     }
@@ -759,6 +828,9 @@ mod tests {
         fn elapsed(&self) -> u64 {
             self.t
         }
+        fn stamp(&mut self, head: &str) {
+            self.stamps.push(head.into());
+        }
         fn say(&mut self, line: &str) {
             self.said.push(line.into());
         }
@@ -773,33 +845,6 @@ mod tests {
 
     fn run_wait(f: &mut Fake) -> (i32, String) {
         wait(f, &Q42, "0123456789abcdef", SINCE)
-    }
-
-    #[test]
-    fn a_page_of_open_prs_lists_the_queued_ones_and_its_next_cursor() {
-        let page = |info: &str| {
-            format!(
-                r#"{{"data":{{"repository":{{"pullRequests":{{"pageInfo":{info},"nodes":[{{"number":7,"isInMergeQueue":true}},{{"number":8,"isInMergeQueue":false}},{{"number":9,"isInMergeQueue":true}}]}}}}}}}}"#
-            )
-        };
-        let nine = vec!["7".to_string(), "9".to_string()];
-        assert_eq!(
-            queued_page(&page(r#"{"hasNextPage":true,"endCursor":"Y3"}"#)),
-            Some((nine.clone(), Some("Y3".into())))
-        );
-        assert_eq!(
-            queued_page(&page(r#"{"hasNextPage":false,"endCursor":"Y3"}"#)),
-            Some((nine, None))
-        );
-        // NEGATIVE CONTROL: an answer that lists no PRs is a failed read, never "none is queued"
-        for bad in [
-            "",
-            "gh: HTTP 502",
-            r#"{"data":{"repository":null}}"#,
-            &page(r#"{"hasNextPage":true}"#),
-        ] {
-            assert_eq!(queued_page(bad), None, "{bad}");
-        }
     }
 
     #[test]
@@ -837,7 +882,7 @@ mod tests {
         let mut f = fake(vec![ok(&c), ok(&c)]);
         let (rc, line) = run_wait(&mut f);
         assert_eq!(rc, 3);
-        assert_eq!(line, "#42 never entered main's merge queue: its head conflicts with main (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR, though its auto-merge stays set; merge origin/main in, resolve, push, then re-run agent-land");
+        assert_eq!(line, "#42 never entered main's merge queue: its head conflicts with main (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR; merge origin/main in, resolve, push, then re-run agent-land");
         // NEGATIVE CONTROL: the same auto-merge, mergeable, is still queued
         let m = answer(
             r#"{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":{"enabledAt":"x"},"mergeable":"MERGEABLE"}"#,
@@ -960,7 +1005,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rate_limit_waits_two_polls_and_one_at_the_deadline_says_unread() {
+    fn a_rate_limit_waits_two_polls_and_one_at_the_deadline_stamps_nothing() {
         let limited =
             err("{\"data\":null}\nGraphQL: API rate limit already exceeded for user ID 4242.\n");
         let mut f = fake(vec![limited.clone(), ok(&answer(r#"{"state":"MERGED"}"#))]);
@@ -970,14 +1015,16 @@ mod tests {
         let mut f = fake((0..100).map(|_| limited.clone()).collect());
         let q = Q { wait: 1, ..Q42 };
         assert_eq!(wait(&mut f, &q, "0123456789abcdef", SINCE), (1, "GitHub rate limited #42's last merge queue read, 1s into the wait, so its state is unread: re-run agent-land to wait again, or read its merge_group run".into()));
+        assert!(f.stamps.is_empty());
     }
 
     #[test]
-    fn a_wait_that_times_out_says_the_pr_is_still_queued() {
+    fn a_wait_that_times_out_queued_stamps_the_stall() {
         let mut f = fake(vec![]);
         let (rc, line) = run_wait(&mut f);
         assert_eq!(rc, 1);
         assert_eq!(line, "#42 is still in main's merge queue after 60s: re-run agent-land to wait again, or read its merge_group run");
+        assert_eq!(f.stamps, ["0123456789abcdef"]);
         assert!(f
             .said
             .contains(&"merge: #42 still in main's merge queue after 50s".to_string()));
@@ -997,23 +1044,44 @@ mod tests {
     }
 
     #[test]
-    fn the_queued_id_is_the_node_id_only_when_open_and_queued() {
-        let v = |pr: &str| queued_verdict(&answer(pr));
+    fn the_entry_is_queued_or_armed_only_while_the_pr_is_open() {
+        let v = |pr: &str| entry_verdict(&answer(pr));
+        let e = |id: &str, queued: bool, armed: bool| {
+            Some(Entry {
+                id: id.into(),
+                queued,
+                armed,
+            })
+        };
         assert_eq!(
-            v(r#"{"id":"PR_kw42","state":"OPEN","isInMergeQueue":true}"#),
-            Some("PR_kw42".into())
+            v(r#"{"id":"PR_kw42","state":"OPEN","isInMergeQueue":true,"autoMergeRequest":null}"#),
+            e("PR_kw42", true, false)
+        );
+        // #6752's read, 2026-12-22: armed by a run that ended, in no queue
+        assert_eq!(
+            v(
+                r#"{"id":"PR_kw42","state":"OPEN","isInMergeQueue":false,"autoMergeRequest":{"enabledAt":"2026-12-22T06:29:43Z"}}"#
+            ),
+            e("PR_kw42", false, true)
         );
         assert_eq!(
             v(r#"{"id":"PR_kw42","state":"OPEN","isInMergeQueue":false}"#),
-            Some(String::new())
+            e("PR_kw42", false, false)
         );
         assert_eq!(
-            v(r#"{"id":"PR_kw42","state":"MERGED","isInMergeQueue":true}"#),
-            Some(String::new())
+            v(
+                r#"{"id":"PR_kw42","state":"MERGED","isInMergeQueue":true,"autoMergeRequest":{"enabledAt":"x"}}"#
+            ),
+            e("", false, false)
         );
+        // An answer that does not say, or names no id to act on, is no answer.
         assert_eq!(v(r#"{"id":"PR_kw42","state":"OPEN"}"#), None);
+        assert_eq!(
+            v(r#"{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":{"enabledAt":"x"}}"#),
+            None
+        );
         assert_eq!(v("null"), None);
-        assert_eq!(queued_verdict("not json"), None);
+        assert_eq!(entry_verdict("not json"), None);
     }
 
     #[test]
@@ -1033,7 +1101,26 @@ mod tests {
         assert!(takes("pr-merge", "--queue") && takes("pr-merge", "--pr-ref"));
         assert!(!takes("pr-queue-wait", "--queue"));
         assert!(!takes("pr-dequeue", "--wait"));
+        assert!(takes("pr-disarm", "--base") && !takes("pr-disarm", "--wait"));
+        assert!(!takes("queue-stall-stamp", "--pr"));
         let c = Call::parse(&strs(&["pr-dequeue", "--", "x"]), &[]).unwrap();
         assert!(dispatch(&c).is_err());
+        let c = Call::parse(
+            &strs(&[
+                "queue-stall-stamp",
+                "--base",
+                "main",
+                "--busy",
+                "75",
+                "--tries",
+                "1",
+                "--",
+                "abc",
+            ]),
+            &[],
+        )
+        .unwrap();
+        // no item stamps nothing and reads no remote
+        assert_eq!(dispatch(&c), Ok(0));
     }
 }

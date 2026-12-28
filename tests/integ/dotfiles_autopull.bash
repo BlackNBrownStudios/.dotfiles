@@ -5,6 +5,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/slice'
   sandbox_init basic
   PULL="$REPO_ROOT/.local/bin/dotfiles-autopull"
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
@@ -101,4 +102,13 @@ q_crate() {
 unit() {
   printf '%s\n' "$2" >"$NOTES_FIXTURE/systemctl.show.$1.service.ActiveState"
   printf '@%s\n' "$3" >"$NOTES_FIXTURE/systemctl.show.$1.service.ActiveEnterTimestamp"
+}
+
+# hold_lock [file]: another process's lock, the pass lock with no file, on fd $held until the test closes it
+hold_lock() {
+  command -v flock >/dev/null 2>&1 || skip 'no flock here'
+  local lock=${1:-$XDG_CACHE_HOME/dotfiles-autopull/pass.lock}
+  mkdir -p "${lock%/*}"
+  exec {held}>"$lock"
+  flock "$held"
 }
