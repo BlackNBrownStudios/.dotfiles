@@ -419,6 +419,7 @@ BODY
   refute_output --partial 'gave way'
   run cat "$PUB/.local/src/target/release/agent-web"
   assert_output --partial 'built from f=v1'
+}
 
 # moved_q -> #6691's shape: the checkout tracks .local/bin/q into the fleet crate's own target, where a built q
 # prints "old q", and origin's main moves fleet into the workspace and q's link to the workspace's target. cargo
