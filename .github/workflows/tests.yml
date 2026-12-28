@@ -693,16 +693,15 @@ jobs:
           pattern: junit-*
           path: junit
       # The readers of a finished run (hub_core::junit) spend one API call per artifact, and a run has
-      # about 40: this is all of them as one. It goes before the naming step, which edits the files.
+      # about 40: this is all of them as one, named by its attempt, since a rerun keeps the last one's. It goes before the naming step, which edits the files.
       - name: Upload every JUnit as one artifact
         if: ${{ env.DRAW == 'true' && steps.junit.outcome == 'success' }}
         timeout-minutes: 1
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: junit
+          name: junit.${{ github.run_attempt }}
           path: junit
-          overwrite: true
           if-no-files-found: ignore
           retention-days: 14
       # bats names a suite by its file's basename, and a basename can exist in two tiers

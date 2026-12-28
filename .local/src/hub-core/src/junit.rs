@@ -6,7 +6,7 @@
 //! (docs/dashboards.md rule 10) and kept under the hub cache, since a finished run's artifacts never
 //! change and their source drops them after its retention. A repo that declares an `artifactStore`
 //! keeps them in the home store and is read from it alone (`artifact_store::get`); any other repo
-//! is read from GitHub with `gh run download`: the run's one `junit` bundle when it has it, else each
+//! is read from GitHub with `gh run download`: the run's one `junit.<attempt>` bundle when it has it, else each
 //! artifact (`from_github`).
 //!
 //! | fact                    | home                                                              |
@@ -627,8 +627,11 @@ pub(crate) fn safe_repo(repo: &str) -> bool {
 const NONE_MARK: &str = ".none";
 
 /// The one artifact tests.yml's gate job uploads with every `junit-*` artifact of the run in it, one
-/// directory each. Its name matches no `junit-*`, so a read by glob never counts a result twice.
-const BUNDLE: &str = "junit";
+/// directory each. It names the attempt, so a rerun that made none is not read from the attempt before
+/// it, and it matches no `junit-*`, so a read by glob never counts a result twice.
+fn bundle(attempt: u32) -> String {
+    format!("junit.{attempt}")
+}
 
 fn none_note(globs: &[&str], store: bool) -> String {
     let globs = globs.join(" or ");
@@ -797,7 +800,7 @@ fn gh(args: &[String]) -> Result<Download, String> {
 
 /// The run's artifacts that match its globs, each into `part/<name>`, or the none marker. gh spends
 /// one API call per artifact, and a full run has about 40, so the default globs are first asked for as
-/// `BUNDLE`. A run without it (older, or its gate did not get that far) is read one by one.
+/// `bundle`. A run without it (older, or its gate did not get that far) is read one by one.
 fn from_github(
     part: &Path,
     run: &PickRun,
@@ -814,7 +817,7 @@ fn from_github(
     };
     let mut got = Download::NoMatch;
     if globs == [project_map::DEFAULT_TEST_ARTIFACTS] {
-        got = ask(&["-n", BUNDLE])?;
+        got = ask(&["-n", &bundle(run.attempt)])?;
     }
     if got == Download::NoMatch {
         let each: Vec<&str> = globs.iter().flat_map(|g| ["-p", *g]).collect();

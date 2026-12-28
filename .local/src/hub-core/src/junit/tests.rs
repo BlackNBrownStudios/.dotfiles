@@ -961,11 +961,14 @@ const NO_MATCH: &str = "no artifact matches any of the names or patterns provide
 
 #[test]
 fn a_github_run_is_read_by_its_one_bundle_and_shard_by_shard_only_without_it() {
-    let run = pick();
+    let run = PickRun {
+        attempt: 2,
+        ..pick()
+    };
     let (asks, none) = asked("bundle", &run, &[(0, "")]);
-    assert_eq!((asks, none), (vec!["-n junit".to_string()], Ok(false)));
+    assert_eq!((asks, none), (vec!["-n junit.2".to_string()], Ok(false)));
     let (asks, none) = asked("shards", &run, &[(1, NO_MATCH), (0, "")]);
-    assert_eq!(asks, ["-n junit", "-p junit-*"]);
+    assert_eq!(asks, ["-n junit.2", "-p junit-*"]);
     assert_eq!(none, Ok(false));
     // a repo that names its own artifacts has no such bundle
     let own = PickRun {

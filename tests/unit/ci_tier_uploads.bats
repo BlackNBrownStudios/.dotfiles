@@ -53,8 +53,8 @@ print(s["with"]["name"], "of", s["with"]["path"] + ",", "whole" if "steps.junit.
   # One download a shard spent the GitHub App's 5,000 calls an hour in 26 minutes (2026-12-28).
   run junit_bundle "$WF"
   assert_success
-  assert_output 'junit of junit, whole and before the edit'
-  grep -qF 'const BUNDLE: &str = "junit";' "$BATS_TEST_DIRNAME/../../.local/src/hub-core/src/junit.rs"
+  assert_output 'junit.${{ github.run_attempt }} of junit, whole and before the edit'
+  grep -qF 'format!("junit.{attempt}")' "$BATS_TEST_DIRNAME/../../.local/src/hub-core/src/junit.rs"
   # Negative control: the upload taken out is named.
   sed '/^      - name: Upload every JUnit as one artifact$/,/^          retention-days: 14$/d' "$WF" >"$BATS_TEST_TMPDIR/nobundle.yml"
   run junit_bundle "$BATS_TEST_TMPDIR/nobundle.yml"
