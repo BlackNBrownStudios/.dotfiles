@@ -1327,7 +1327,7 @@ mod tests {
 
     #[test]
     fn coverage_lists_a_pass_routes_watch_below_high() {
-        // a pass route's watch below high is listed (ar-11667); at high, or with no pass tag, it is not
+        // a pass route's watch below high says its pass never starts (ar-11667); a plain agent route below high is named (ar-11757); at high, neither is
         let p = Scratch::new("routes-cov-pass");
         write(
             &p.0.join("watches/due.yaml"),
@@ -1348,7 +1348,7 @@ mod tests {
         );
         assert_eq!(
             ctx(&p).triage_coverage("/no/such/dir"),
-            "watch due below high: severity normal files no row, so its pass never starts\n"
+            "watch due below high: severity normal files no row, so its pass never starts\nwatch plain below high\n"
         );
     }
 }
