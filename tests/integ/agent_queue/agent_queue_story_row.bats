@@ -799,8 +799,27 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
   run "$AQ" add --project level --slug capped "x"
   assert_failure 6
   assert_output --partial "no story row filed on level: level is paused for intake"
-  assert_output --partial "capped is not queued: its board row was refused by the board's intake"
+  # The last line carries notes' own reason: dispatch and agent-land keep only that line (ar-11834).
+  assert_equal "${lines[-1]}" "agent-queue: capped is not queued: the board's intake refused its row: level is paused for intake (#intake/paused on its project page), so nothing was added"
+  refute_output --partial 'the reason is above'
   [ -z "$(item queued capped)" ]
+}
+
+# ar-11834: with triage off (the runners hold) the intake refuses every new row, and a review that queued nothing left the author's PR unlandable.
+@test "a second agent's review whose story row the intake refuses still queues, with no row" {
+  story_notes
+  echo 6 > "$NOTES_FIXTURE/story.rc"
+  echo 'agent-runtime: triage is off, so the evidence gate holds new rows' > "$NOTES_FIXTURE/story.out"
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 "$AQ" add --project level --slug validate-x --tags validate --from auto:validate "check(validate): x, PR 7"
+  assert_success
+  assert_output --partial "no story row filed on level: agent-runtime: triage is off"
+  assert_output --partial "validate-x queues with no board row of its own"
+  [ -n "$(item queued validate-x)" ]
+  [ -z "$(field "$(item queued validate-x)" row)" ]
+  # NEGATIVE CONTROL: the same refusal on any other add still queues nothing.
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 "$AQ" add --project level --slug adopt-x --from auto:adopt "chore(menu): adopt x"
+  assert_failure 6
+  [ -z "$(item queued adopt-x)" ]
 }
 
 @test "a failed story write never stops the add: the item is written with no row" {

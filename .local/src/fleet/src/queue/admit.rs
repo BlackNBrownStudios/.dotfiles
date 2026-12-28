@@ -345,9 +345,32 @@ pub fn row_door(row: &str, running: &str, promote: &str) -> Option<String> {
     })
 }
 
-/// An add whose own story row was refused (`gated`, file_story's) queues nothing: why, exit EX_GATED.
-pub fn story_refused(story: &str, slug: &str) -> Option<String> {
-    (story == "gated").then(|| format!("agent-queue: {slug} is not queued: its board row was refused by the board's intake (the reason is above)"))
+/// An add whose own story row was refused (`gated`, file_story's) queues nothing: why, with notes'
+/// own refusal line `why`, exit EX_GATED. The reason ends the line because callers keep only the
+/// last one (dispatch's and agent-land's `last_line`, ar-11834).
+pub fn story_refused(story: &str, slug: &str, why: &str) -> Option<String> {
+    (story == "gated").then(|| {
+        format!(
+            "agent-queue: {slug} is not queued: the board's intake refused its row: {}",
+            notes_said(why)
+        )
+    })
+}
+
+/// A second agent's review (`auto:validate`) whose row the board's intake refused still queues, with
+/// no row: it is a landing's own gate, which admission never holds either (add.rs queue_holds), and
+/// triage off (the runners hold) refuses every new row, so the author's PR could not land (ar-11834).
+pub fn refused_row_queues(story: &str, from: &str) -> bool {
+    story == "gated" && from == "auto:validate"
+}
+
+/// notes' refusal line, or what to say when it printed none.
+fn notes_said(why: &str) -> &str {
+    if why.trim().is_empty() {
+        "notes gave no reason"
+    } else {
+        why.trim()
+    }
 }
 
 /// What an add the queue does not take says once its board row was filed: lines for stderr, the
@@ -372,16 +395,17 @@ fn hashed(gates: &str) -> String {
 /// overflow_row's answer to file_story's `kept` (`inbox`, `gated`, `taken`, `<board>\t<profile>\t<id>`, or
 /// empty when the project has no board): the row left un-started with its rank and brief, gated on
 /// `gates` when it waits on any; a project with no board gets the command to run by hand and exit 1.
-pub fn overflow_said(kept: &str, project: &str, name: &str, gates: &str) -> Said {
+pub fn overflow_said(kept: &str, project: &str, name: &str, gates: &str, why: &str) -> Said {
     let g = hashed(gates);
+    let why = notes_said(why);
     match kept {
         "inbox" => Said {
-            err: vec![format!("agent-queue: {name} is no board row: notes sent it to the outbox (a session's follow-up, for inbox-triage) or to {project}'s Inbox (not ready for the board, the reason is above)")],
+            err: vec![format!("agent-queue: {name} is no board row: notes sent it to the outbox (a session's follow-up, for inbox-triage) or to {project}'s Inbox (not ready for the board): {why}")],
             out: Some(format!("inboxed {name} -> inbox")),
             rc: 0,
         },
         "gated" => Said {
-            err: vec![format!("agent-queue: {project}'s board refused {name} (the reason is above): nothing was filed or kept, so file it again tomorrow, or keep it with notes improve {project}")],
+            err: vec![format!("agent-queue: nothing was filed or kept for {name}, so file it again tomorrow, or keep it with notes improve {project}; {project}'s board refused it: {why}")],
             out: None,
             rc: EX_GATED,
         },
@@ -702,26 +726,52 @@ mod tests {
             "dotfiles",
             "x",
             "after/ar-1 night",
+            "",
         );
         assert_eq!(
             s.out.as_deref(),
             Some("held x -> agent-runtime:ar-9 (#after/ar-1 #night)")
         );
         assert!(s.err[0].contains("waits on #after/ar-1 #night"));
-        let s = overflow_said("p\t\tp-2", "p", "x", "");
+        let s = overflow_said("p\t\tp-2", "p", "x", "", "");
         assert_eq!((s.out.as_deref(), s.rc), (Some("held x -> p:p-2"), 0));
         assert_eq!(
-            overflow_said("inbox", "p", "x", "").out.as_deref(),
+            overflow_said("inbox", "p", "x", "", "").out.as_deref(),
             Some("inboxed x -> inbox")
         );
-        assert_eq!(overflow_said("gated", "p", "x", "").rc, EX_GATED);
-        let s = overflow_said("taken", "p", "x", "at/2026-12-22/0900");
+        assert_eq!(overflow_said("gated", "p", "x", "", "").rc, EX_GATED);
+        let s = overflow_said("taken", "p", "x", "at/2026-12-22/0900", "");
         assert_eq!((s.out, s.rc), (None, super::super::addcheck::EX_OWNED));
-        let s = overflow_said("", "p", "x", "night");
+        let s = overflow_said("", "p", "x", "night", "");
         assert_eq!(s.rc, 1);
         assert!(s.err[0].ends_with("#size/s #night\""));
-        assert!(story_refused("gated", "x").is_some());
-        assert_eq!(story_refused("p\tlab\tp-1", "x"), None);
+        assert_eq!(story_refused("p\tlab\tp-1", "x", ""), None);
+    }
+
+    #[test]
+    fn only_a_review_queues_past_a_refused_row() {
+        assert!(refused_row_queues("gated", "auto:validate"));
+        // NEGATIVE CONTROL: any other add, and a review whose row was filed, keep their path.
+        assert!(!refused_row_queues("gated", "human"));
+        assert!(!refused_row_queues("gated", "auto:adopt"));
+        assert!(!refused_row_queues("p\tlab\tp-1", "auto:validate"));
+    }
+
+    #[test]
+    fn a_refusal_ends_on_notes_own_line_not_a_pointer_above() {
+        // Callers keep only the last line (dispatch validate, agent-land), so the reason ends it (ar-11834).
+        let why = "agent-runtime: the evidence gate needs a check: line";
+        let msg = story_refused("gated", "x", why).unwrap();
+        assert!(msg.ends_with(why), "{msg}");
+        assert!(!msg.contains("above"), "{msg}");
+        // NEGATIVE CONTROL: notes printed nothing, and the line says so instead of pointing above.
+        let msg = story_refused("gated", "x", " ").unwrap();
+        assert!(msg.ends_with("notes gave no reason"), "{msg}");
+        for kept in ["gated", "inbox"] {
+            let s = overflow_said(kept, "p", "x", "", why);
+            assert!(s.err[0].ends_with(why), "{kept}: {:?}", s.err);
+            assert!(!s.err[0].contains("above"), "{kept}: {:?}", s.err);
+        }
     }
 
     #[test]
