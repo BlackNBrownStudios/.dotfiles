@@ -796,7 +796,11 @@ mod tests {
     #[test]
     fn a_word_names_its_inner_tab_and_anything_else_is_fleet() {
         assert_eq!(shown("watches"), "fleet", "Watches is Alerts' now");
-        assert_eq!(shown("bars"), "fleet", "the KPI bars are no settings (ar-11681)");
+        assert_eq!(
+            shown("bars"),
+            "fleet",
+            "the KPI bars are no settings (ar-11681)"
+        );
         assert_eq!(shown("set-apps"), "fleet", "Apps is Releases' Flags now");
         assert_eq!(shown("apps"), "fleet");
         assert_eq!(

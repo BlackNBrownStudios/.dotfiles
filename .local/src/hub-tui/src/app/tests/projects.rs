@@ -494,7 +494,10 @@ fn settings_table_keys_go_to_the_table_before_the_inner_tabs_and_a_new_view_scro
         a.on.settings, "switches",
         "with no query typed, Right steps the inner tab"
     );
-    assert_eq!(a.on.tables.fleet.view.q, "x", "the view stays with its table");
+    assert_eq!(
+        a.on.tables.fleet.view.q, "x",
+        "the view stays with its table"
+    );
 }
 
 #[test]

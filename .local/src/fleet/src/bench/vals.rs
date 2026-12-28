@@ -143,7 +143,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("vals-bars-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("kpi-thresholds");
-        std::fs::write(&f, "# a=1 comment\ncost_per_pr_max=4.0\nBad=2\n=3\nno_value\nfinding_x_max=5\n").unwrap();
+        std::fs::write(
+            &f,
+            "# a=1 comment\ncost_per_pr_max=4.0\nBad=2\n=3\nno_value\nfinding_x_max=5\n",
+        )
+        .unwrap();
         assert_eq!(bars(&f), "cost_per_pr_max=4.0\nfinding_x_max=5\n");
         assert_eq!(bars(&dir.join("none")), "");
         std::fs::remove_dir_all(&dir).unwrap();

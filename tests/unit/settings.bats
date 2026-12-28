@@ -982,7 +982,9 @@ ROWS
   SETTINGS_REGISTRY=$reg run ! agent-core settings covers runner.dream.COMMAND
 }
 
-@test "the checks wait cap is a locked row: no value, and a set is refused" {
+@test "a KPI bar is no setting and the checks wait cap is a locked row: a set of either is refused" {
+  run "$ST" set kpi.chain_drift_max 99
+  assert_failure
   run "$ST" set land.CHECKS_WAIT_TIMEOUT 99
   assert_failure
   assert_equal "$(agent-core settings get land.CHECKS_WAIT_TIMEOUT)" ''

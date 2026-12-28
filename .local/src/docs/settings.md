@@ -135,7 +135,7 @@ The `model.*` rows are lines of model-lane's `lanes.yaml` (private, `~/.claude/s
 
 ## KPI bars, sessions and landing
 
-The KPI bars are no settings: `kpi-thresholds` (`confs.kpi`, env `AGENTCTL_KPI_DIR`) is their one home, and a bar moves by a PR to that file, its reason in the comment above the line (ar-11681). Every reader takes its bare `name=value` lines as written: fleet-bench through `vals::bars` in `.local/src/fleet/src/bench/vals.rs`, `comms-lint` by reading the file. A bar that is not an operator's choice is a constant in fleet-bench (`fixed_max` in `.local/src/fleet/src/bench/kpi.rs`), lowered by the PR that brings the count down. `land.CHECKS_WAIT_TIMEOUT` is locked: a red is never passed by raising a timeout (`ci.md`).
+The KPI bars are no settings: `kpi-thresholds` (`confs.kpi`, env `AGENTCTL_KPI_DIR`) is their one home, and a bar moves by a PR to that file, its reason in the comment above the line (ar-11681). No session or page sets a bar, and the ratchet bars of kpi-thresholds only move down, by a PR (today `chain_drift_max`). Every reader takes its bare `name=value` lines as written: fleet-bench through `vals::bars` in `.local/src/fleet/src/bench/vals.rs`, `comms-lint` by reading the file. A bar that is not an operator's choice is a constant in fleet-bench (`fixed_max` in `.local/src/fleet/src/bench/kpi.rs`), lowered by the PR that brings the count down. `land.CHECKS_WAIT_TIMEOUT` is locked: a red is never passed by raising a timeout (`ci.md`).
 
 ## Why a default is what it is
 
