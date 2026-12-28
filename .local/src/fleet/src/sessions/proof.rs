@@ -295,7 +295,7 @@ fn clone_of<'a>(h: &Head<'a>) -> Option<&'a str> {
     Some(h.clone).filter(|c| !c.is_empty() && *c != "-")
 }
 
-/// `adds_only_merges` (clean merges only) of the head in its clone, over that clone's base. A clone that lacks either
+/// `adds_only_merges` (clean merges only: a conflict-resolving merge ends the cover for a pass too) in its clone. A clone that lacks either
 /// commit, or no clone, covers only the head itself.
 fn head_covers(h: &Head, sha: &str) -> bool {
     if sha.is_empty() || sha == "-" {

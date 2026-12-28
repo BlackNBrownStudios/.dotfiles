@@ -179,7 +179,7 @@ fn filed_for(all: &[Value], prefix: &str, ours: &str) -> String {
         .map_or_else(String::new, |it| text(it, "slug"))
 }
 
-/// The head that would merge is SHA, or adds to it nothing but merges of the base (catch_up's clean merges), so a
+/// The head that would merge is SHA, or adds to it nothing but clean merges of the base (catch_up's; a merge that resolved conflicts is not one), so a
 /// verdict on SHA still reads its diff.
 pub fn covers(c: &Ctx, head: &str, sha: &str) -> bool {
     !sha.is_empty() && (head.starts_with(sha) || adds_only_merges(".", "HEAD", sha, || c.onto()))
@@ -327,7 +327,7 @@ fn verdict_sha(c: &Ctx, vslug: &str, head: &str) -> Gate<String> {
     let (at, base) = (cut(head), &c.base);
     if !covers(c, head, vhead) {
         // gate: al-verdict-gate
-        return die(format!("{vslug} reviews {vhead}, but HEAD is {at}, which is more than a merge of {base} into it: review the head it names"));
+        return die(format!("{vslug} reviews {vhead}, but HEAD is {at}, which is more than a clean merge of {base} into it (a merge that resolved conflicts counts as more): review the head it names"));
     }
     println!("validate: HEAD {at} only merged {base} into {vhead}, so the verdict goes on {vhead}");
     Ok(sha)
