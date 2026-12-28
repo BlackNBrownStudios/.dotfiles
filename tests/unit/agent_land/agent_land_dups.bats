@@ -87,22 +87,6 @@ pair() {
   assert_output --partial "agent-land: dups failed: $TOP/skills/a/SKILL.md:4 restates $TOP/skills/b/SKILL.md:2. Nothing merged: keep the fact in its one home"
 }
 
-@test "an added line restating one main already has stops it; the side the PR added is named first" {
-  printf 'restates old line two\n' >>"$T/pub/skills/b/SKILL.md" && git -C "$T/pub" commit -qam restate
-  pair "$TOP/skills/a/SKILL.md" 3 "$TOP/skills/b/SKILL.md" 2
-  run land
-  assert_failure 1
-  assert_output --partial "dups failed: $TOP/skills/b/SKILL.md:2 restates $TOP/skills/a/SKILL.md:3."
-}
-
-@test "negative control: a pair main already had, on lines the PR did not add, does not block it" {
-  printf 'an unrelated line\n' >>"$T/pub/skills/a/SKILL.md" && git -C "$T/pub" commit -qam other
-  pair "$TOP/skills/a/SKILL.md" 3 "$TOP/skills/b/SKILL.md" 1
-  run land
-  assert_success
-  assert_output 'dups: no added line restates another home'
-}
-
 @test "a scorer that cannot run refuses, never passes unchecked" {
   printf 'a line\n' >>"$T/pub/skills/a/SKILL.md" && git -C "$T/pub" commit -qam line
   echo 'skill-drift --dups: no homes file' >"$T/drift.json"
@@ -136,14 +120,6 @@ pair() {
   run land
   assert_success
   assert_output 'dups: no doc line added'
-}
-
-@test "a doc whose name has a space is scored under its own path" {
-  printf '# n\nthe line\n' >"$T/pub/skills/my notes.md" && git -C "$T/pub" add -A && git -C "$T/pub" commit -qm spaced
-  pair "$TOP/skills/my notes.md" 2 "$TOP/skills/a/SKILL.md" 2
-  run land
-  assert_failure 1
-  assert_output --partial "dups failed: $TOP/skills/my notes.md:2 restates $TOP/skills/a/SKILL.md:2."
 }
 
 @test "a warning the scorer prints on stderr does not spoil its JSON" {

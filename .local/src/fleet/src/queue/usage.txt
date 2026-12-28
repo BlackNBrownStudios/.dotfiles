@@ -137,6 +137,8 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       PR landed, names that PR (required with no pr:) on the item's note and reads unrated, not no-pr (fleet src/queue/moveverbs.rs, ar-8838)
       An untyped plan item closed ok with no PR whose plan ticks each of its phases "no PR" or "board only" is stamped
       type: check first (close-stamp), so its outcome is unrated, not no-pr, and it owes no --why
+      A check(epics) verify item closed ok while its epic is still open is refused unless an open row, outbox or Inbox line carries
+      #of/<epic>: the run closes the epic on its proof or files its gap rows first (close-check verify_open, ar-11555)
       move <slug> running of a queued item is refused while its hold is pending (after:, a tag gate), as add --running --after is
       --end records why a run ended (end_reason:), one of END_REASONS (lib/end-reasons.sh). An
       UNRATED_ENDS one is not the model's doing, so the run's model-lane outcome is filed unrated, that end its cause.
