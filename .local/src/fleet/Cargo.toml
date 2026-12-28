@@ -96,3 +96,23 @@ required-features = ["front"]
 name = "agent-core"
 path = "src/bin/agent-core.rs"
 required-features = ["front"]
+
+[[bin]]
+name = "agent-hold"
+path = "src/bin/agent-hold.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-propose"
+path = "src/bin/agent-propose.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "ask-resume"
+path = "src/bin/ask-resume.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "ask-sweep"
+path = "src/bin/ask-sweep.rs"
+required-features = ["front"]
