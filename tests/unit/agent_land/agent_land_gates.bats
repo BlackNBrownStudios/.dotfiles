@@ -894,10 +894,10 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
 @test "validate: --verdict fail on an adopted item sends the findings to the item that owns its PR, and only that one goes back" {
   mkdir -p "$AGENT_QUEUE_DIR/review"
   item pr-o-r-42 auto:adopt
-  fm pr-o-r-42 'sessions: s-author' 'validate: validate-pr-o-r-42-01234567' 'pr: o/r#42'
+  fm pr-o-r-42 'sessions: s-author' 'validate: validate-pr-o-r-42-01234567' 'pr: o\/r#42'
   mv "$AGENT_QUEUE_DIR"/running/*-pr-o-r-42.md "$AGENT_QUEUE_DIR/review/"
   item ar-1
-  fm ar-1 'open_pr: o/r#42'
+  fm ar-1 'open_pr: o\/r#42'
   mv "$AGENT_QUEUE_DIR"/running/*-ar-1.md "$AGENT_QUEUE_DIR/review/"
   vitem validate-pr-o-r-42-01234567 pr-o-r-42 'sessions: s-validator'
   printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
