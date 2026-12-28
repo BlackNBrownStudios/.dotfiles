@@ -128,15 +128,29 @@ dispatch_wake_holder() {
 # have the holder pull it, whose wake_on_pull (store-sync) wakes its dispatch. The pull comes first because a kick
 # that still reads the hold starts nothing. Without it an unpause on the workstation (2026-12-28 08:46) reached the
 # holder on that store's next sync, and nothing woke dispatch for it: the first session started 3 minutes later.
-# `fresh` and not `--now` on the holder: `--now` with nothing to commit there exits before it fetches.
-# Each fresh gives up its wait on a running sync after 30 s, and that sync may have read origin before the push, so
-# it is asked up to 3 times. The unit's limit covers this store's own lock wait (300 s) and those three.
 dispatch_release_holder() {
   local h
   h=$(_dispatch_other_holder) || return 0
   # shellcheck disable=SC2016 # the unit's shell expands these
-  _dispatch_unit 600 bash -c '"$1/store-sync" --store agent --now && "$1/fleet-host-run" "$2" bash -c "$3"' \
-    dispatch-release "$(_dispatch_bin)" "$h" 'for _ in 1 2 3; do store-sync --store agent fresh && exit 0; done; exit 1'
+  _dispatch_unit 900 bash -c '. "$1" && dispatch_release_push "$2" "$3"' \
+    dispatch-release "$(readlink -f "${BASH_SOURCE[0]}")" "$h" "${AGENT_STORE_DIR:-$HOME/.agent}"
+}
+
+# dispatch_release_push <holder> <store> -- dispatch_release_holder's unit: push the store, and once origin's holds/
+# match it, have <holder> pull. rc 1, said in the unit's journal, when either did not happen.
+# A full sync, never `--now`: one that finds another waiting on the lock leaves its write to that one and exits 0 at
+# once, and a release starts one of its own (agent-hold's exit sync). The compare is the verdict, since a sync also
+# exits 0 on a SKIP. On the holder `fresh`, not `--now`, which with nothing to commit exits before it fetches; it gives
+# up on a running sync after 30 s, so it is asked up to 3 times. The unit's limit covers both syncs' lock waits (300 s).
+dispatch_release_push() {
+  local h=$1 store=$2 try
+  for try in 1 2; do
+    store-sync --store agent --no-backup
+    git -C "$store" diff --quiet '@{u}' -- holds && break
+    [ "$try" = 1 ] || { echo "dispatch-release: origin does not hold this store's holds/; $h was not asked to pull" >&2; return 1; }
+  done
+  fleet-host-run "$h" bash -c 'for _ in 1 2 3; do store-sync --store agent fresh && exit 0; done; exit 1' ||
+    { echo "dispatch-release: $h did not pull the release; its next sync does" >&2; return 1; }
 }
 
 # _dispatch_me -> the roster's name for this machine, by fleet-hosts.sh's own rule.

@@ -1153,7 +1153,32 @@ systemctl_calls() { grep '^systemctl ' "$NOTES_FIXTURE/calls.log" 2>/dev/null | 
   [ ! -s "$runs" ] || fail "a set, or holds outside the store, reached the holder: $(cat "$runs")"
   "$HOLD" release dispatch
   run cat "$runs"
-  assert_output --regexp '^--user --quiet --collect --no-block -p RuntimeMaxSec=600 bash -c .*store-sync" --store agent --now && .*fleet-host-run.* dispatch-release .*/bin hub .*store-sync --store agent fresh'
+  assert_output --regexp '^--user --quiet --collect --no-block -p RuntimeMaxSec=900 bash -c .*dispatch_release_push .* dispatch-release .*/dispatch-wake.sh hub '
+}
+
+@test "the holder is asked to pull a release only once origin holds it, though the sync exits 0 either way" {
+  local store="$SANDBOX/rel" calls="$SANDBOX/host-run.log"
+  git init -q --bare "$SANDBOX/rel.git"
+  git init -q "$store"
+  git -C "$store" remote add origin "$SANDBOX/rel.git"
+  mkdir -p "$store/holds"; echo hot > "$store/holds/dispatch"
+  git -C "$store" add -A
+  git -C "$store" -c user.name=t -c user.email=t@t commit -qm held
+  git -C "$store" push -qu origin HEAD
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$calls" > "$SANDBOX/bin/fleet-host-run"
+  printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/bin/store-sync"
+  chmod +x "$SANDBOX/bin/fleet-host-run" "$SANDBOX/bin/store-sync"
+  rm "$store/holds/dispatch"
+  # A sync that left its write to another: exit 0, nothing pushed.
+  run bash -c '. "$1"; dispatch_release_push hub "$2"' _ "$REPO_ROOT/.local/lib/dispatch-wake.sh" "$store"
+  assert_failure
+  assert_output --partial 'hub was not asked to pull'
+  [ ! -e "$calls" ] || fail "the holder pulled before the push: $(cat "$calls")"
+  printf '#!/bin/sh\ncd "%s" && git -c user.name=t -c user.email=t@t commit -qam lifted && git push -q\n' "$store" > "$SANDBOX/bin/store-sync"
+  run bash -c '. "$1"; dispatch_release_push hub "$2"' _ "$REPO_ROOT/.local/lib/dispatch-wake.sh" "$store"
+  assert_success
+  run cat "$calls"
+  assert_output --regexp '^hub bash -c .*store-sync --store agent fresh'
 }
 
 # A session a hold stops requeues its item behind it (agent-land's hold gate) and posts no grant ask, so release has none
