@@ -827,7 +827,7 @@ impl Ctx {
     }
 
     fn snapshot(&self, watch_rc: i32) -> Vec<Line> {
-        let r = self.start_readers();
+        let mut r = self.start_readers();
         // Runners: the roster is the conf dir, so a retired runner drops out of HA with its conf.
         let mut out = Vec::new();
         for conf in sorted_files(&self.conf_dir, |n| n.ends_with(".conf")) {
@@ -838,7 +838,7 @@ impl Ctx {
         let measure = || Value::obj(vec![("state_class", Value::Str("measurement".into()))]);
         // Dispatch: as fleet-dispatch itself counts it; a queue it cannot read publishes nothing, so
         // the sensor goes unavailable at expire_after.
-        if let Some(p) = r.dispatch {
+        if let Some(p) = r.dispatch.take() {
             if let Some(d) = json::parse(&self.resolve(p)).filter(|d| is_num(d.at("runnable"))) {
                 out.extend(self.emit(
                     "summary",
