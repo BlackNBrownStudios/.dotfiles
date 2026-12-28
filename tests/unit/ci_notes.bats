@@ -13,9 +13,7 @@ setup() {
 }
 
 # notes_faults <wf> <action>: what breaks the notes job's budget (ar-5836, ar-7074, ar-10283), one
-# fault a line: its guard is not 21 minutes or its test steps' is not 10 (the notes-bin job's: ci_gate.bats), either job does not wait for picks or
-# skip on its pick, the picks job does not run the pick or name both idle when it picks nothing (the
-# gate would read the skip as red), a pick step or a gate on one is left in the job, a part restores
+# fault a line: its guard is not 21 minutes or its test steps' is not 10 (the notes-bin job's: ci_gate.bats), a part restores
 # the cargo cache or builds notes (the notes-bin job builds once and the parts restore its copy),
 # the parts do not wait on notes-bin, restore its copy by the key it gives or fail without one, the
 # action's restore or build runs on a binary cache hit, the job's save does not run on every miss, in
@@ -28,32 +26,15 @@ import os, re, sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 action = yaml.safe_load(open(sys.argv[2]))
 act = action["runs"]["steps"]
-job, build, picks = jobs["notes"], jobs["notes-bin"], jobs["picks"]
+job, build = jobs["notes"], jobs["notes-bin"]
 root = sys.argv[3]
 name = lambda s: s.get("name") or s.get("uses") or s.get("run")
 if job.get("timeout-minutes") != 21:
     print(f"notes: timeout-minutes is {job.get('timeout-minutes')}, not 21")
-for n, j in (("notes", job), ("notes-bin", build)):
-    needs = j.get("needs", [])
-    if "picks" not in ([needs] if isinstance(needs, str) else needs):
-        print(f"{n}: does not need picks")
-    if "needs.picks.outputs.notes == 'true'" not in str(j.get("if", "")):
-        print(f"{n}: does not skip on its pick")
 if "notes-bin" not in job.get("needs", []) or "needs.notes-bin.result == 'success'" not in str(job.get("if", "")):
     print("notes: does not wait on the notes-bin job's success")
-pick = next((s for s in picks["steps"] if "tests/pick.sh notes" in s.get("run", "")), None)
-if pick is None:
-    print("picks does not run tests/pick.sh notes")
-elif "idle+=(notes notes-bin)" not in pick["run"]:
-    print("picks does not name notes and notes-bin idle when it picks nothing")
-if "notes" not in picks.get("outputs", {}):
-    print("picks has no notes output")
 steps = job["steps"]
 for s in steps:
-    if "tests/pick.sh notes" in s.get("run", ""):
-        print(f"{name(s)}: picks in the job, which the picks job does")
-    if "steps.pick" in s.get("if", ""):
-        print(f"{name(s)}: gated on a pick step the job no longer has")
     if s.get("uses") == "./.github/actions/notes-bin" or "cargo build" in s.get("run", ""):
         print(f"{name(s)}: a part builds notes, which the notes-bin job does once")
 BIN = ".local/src/target/debug/notes"
@@ -118,27 +99,17 @@ for c in crates:
 PY
 }
 
-@test "the notes job runs only what the picks job picks for it, and only the notes-bin job builds the binary" {
+@test "each notes part runs its own files under its guard, and only the notes-bin job builds the binary" {
   run notes_faults "$WF" "$ACT"
   assert_success
   assert_output ''
-  # Negative controls: no skip on its pick (either job), a picks job that does not name them idle,
-  # a step gated on the old in-job pick, a part that builds, a part that does not wait on or
+  # Negative controls: a step on no part or the wrong one, a part that builds, a part that does not wait on or
   # restore the binary, or goes on without it, the build run on a hit, the save skipped on a pull
   # request or under the shared key there, a path dependency left out of the key, a job guard with
   # no room for the pod's start and stop, and a test step with no guard.
-  sed "/^  notes:\$/,/^  [a-z]/ s/ && needs.picks.outputs.notes == 'true'//" "$WF" >"$BATS_TEST_TMPDIR/noskip.yml"
-  run notes_faults "$BATS_TEST_TMPDIR/noskip.yml" "$ACT"
-  assert_output 'notes: does not skip on its pick'
-  sed "/^  notes-bin:\$/,/^  [a-z]/ s/ && needs.picks.outputs.notes == 'true'//" "$WF" >"$BATS_TEST_TMPDIR/binskip.yml"
-  run notes_faults "$BATS_TEST_TMPDIR/binskip.yml" "$ACT"
-  assert_output 'notes-bin: does not skip on its pick'
-  sed 's/idle+=(notes notes-bin)/:/' "$WF" >"$BATS_TEST_TMPDIR/noidle.yml"
-  run notes_faults "$BATS_TEST_TMPDIR/noidle.yml" "$ACT"
-  assert_output 'picks does not name notes and notes-bin idle when it picks nothing'
   sed "/^      - name: Notes bats (triage)\$/{n;s/if: .*/if: steps.pick.outputs.run == 'true'/}" "$WF" >"$BATS_TEST_TMPDIR/oldgate.yml"
   run notes_faults "$BATS_TEST_TMPDIR/oldgate.yml" "$ACT"
-  assert_output "$(printf '%s\n' 'Notes bats (triage): gated on a pick step the job no longer has' 'Notes bats (triage): runs on no matrix part (want if: matrix.part == '"'"'<part>'"'"' alone)' 'part triage: runs no test step')"
+  assert_output "$(printf '%s\n' 'Notes bats (triage): runs on no matrix part (want if: matrix.part == '"'"'<part>'"'"' alone)' 'part triage: runs no test step')"
   sed "s/if: matrix.part == 'plan'\$/if: matrix.part == 'triage'/" "$WF" >"$BATS_TEST_TMPDIR/nopart.yml"
   run notes_faults "$BATS_TEST_TMPDIR/nopart.yml" "$ACT"
   assert_output "$(printf '%s\n' 'part triage: runs 2 test steps' 'part plan: runs no test step')"
@@ -148,7 +119,7 @@ PY
   sed '/^      - name: The notes binary was there$/i\      - run: cargo build --locked --manifest-path .local/src/notes-cli/Cargo.toml' "$WF" >"$BATS_TEST_TMPDIR/partbuild.yml"
   run notes_faults "$BATS_TEST_TMPDIR/partbuild.yml" "$ACT"
   assert_output 'cargo build --locked --manifest-path .local/src/notes-cli/Cargo.toml: a part builds notes, which the notes-bin job does once'
-  sed 's/^    needs: \[image, picks, queue-bin, notes-bin\]$/    needs: [image, picks, queue-bin]/' "$WF" >"$BATS_TEST_TMPDIR/nowait.yml"
+  sed 's/^    needs: \[image, queue-bin, notes-bin\]$/    needs: [image, queue-bin]/' "$WF" >"$BATS_TEST_TMPDIR/nowait.yml"
   run notes_faults "$BATS_TEST_TMPDIR/nowait.yml" "$ACT"
   assert_output "notes: does not wait on the notes-bin job's success"
   sed '/^  notes:$/,/^  [a-z]/ s/^          name: notes-bin$/          name: notes-bun/' "$WF" >"$BATS_TEST_TMPDIR/nodl.yml"
@@ -177,7 +148,7 @@ PY
   assert_output 'Notes bats (plan): its timeout-minutes is None, not 10'
 }
 
-@test "the fail-before job builds the notes binary through the notes-bin action, and its flag and stage come from picks" {
+@test "the fail-before job builds the notes binary through the notes-bin action, and its flag and stage come from image" {
   # The build runs only on a miss and in the rust stage; the job builds only for a flagged pull request,
   # and passes the binary to the run as a path from the checkout's root.
   run python3 -I -c 'import sys, yaml
@@ -188,5 +159,5 @@ run = [s for s in job["steps"] if "fail-before.sh" in s.get("run", "")][0]["run"
 print("NOTES_BIN=.local/src/target/debug/notes" in run, job["timeout-minutes"])
 act = yaml.safe_load(open(sys.argv[2]))["runs"]["steps"]
 print([s["if"] for s in act if "cargo build" in s.get("run", "")][0])' "$WF" "$ACT"
-  assert_output "$(printf '%s\n' "1 needs.picks.outputs.fail-before-notes == 'true'" 'True 10' "steps.bin.outputs.cache-hit != 'true'")"
+  assert_output "$(printf '%s\n' "1 needs.image.outputs.fail-before-notes == 'true'" 'True 10' "steps.bin.outputs.cache-hit != 'true'")"
 }

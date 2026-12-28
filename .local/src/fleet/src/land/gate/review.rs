@@ -335,9 +335,10 @@ fn verdict_sha(c: &Ctx, vslug: &str, head: &str) -> Gate<String> {
 
 /// `--verdict pass|fail --note <text>`, run by the validate item's session from its worktree at the head it reviewed.
 /// It posts the review status on that head ("<vslug>: <note>") and keeps the whole note on the validate item. A fail
-/// also sends the author item back to the queue with the findings and stops, the PR left open; a pass goes on to land,
-/// where validate reads the status back. skip-guard denies posting that status any other way.
-pub fn verdict(c: &mut Ctx) -> Gate {
+/// also takes the PR out of its base's merge queue and clears its auto-merge (`pr-dequeue --failed-by`, whose doc says
+/// why), then sends the author item back to the queue with the findings and stops, the PR left open; a pass goes on to
+/// land, where validate reads the status back. skip-guard denies posting that status any other way. POLL is QUEUE_POLL.
+pub fn verdict(c: &mut Ctx, poll: u64) -> Gate {
     if c.verdict.is_empty() {
         return Ok(());
     }
@@ -393,19 +394,46 @@ pub fn verdict(c: &mut Ctx) -> Gate {
     if verdict != "fail" {
         return Ok(());
     }
-    failed(c, &vslug, at)
+    failed(c, &vslug, at, poll)
 }
 
-/// The author item back in the queue with the findings, and the landing stopped.
-fn failed(c: &Ctx, vslug: &str, at: &str) -> Gate {
+/// The PR out of the merge queue, the author item back in the queue with the findings, and the landing stopped.
+fn failed(c: &Ctx, vslug: &str, at: &str, poll: u64) -> Gate {
     let (pr, item) = (&c.pr, &c.item);
+    // Before the requeue, so the author's next session can push its fix (GH006); left is what the author must know
+    // when the PR is not out.
+    let left = if c.fj.is_empty() {
+        let poll = poll.to_string();
+        let flags = [
+            "--base",
+            c.base.as_str(),
+            "--failed-by",
+            vslug,
+            "--poll",
+            &poll,
+        ];
+        // Shown: its stderr says what it took off the PR.
+        let r = c.op_shown("pr-dequeue", &flags, &[]);
+        if r.rc == 0 {
+            r.out.trim_end_matches('\n').to_string()
+        } else {
+            format!("#{pr} can still merge, since its dequeue did not run: take it out of the merge queue by hand")
+        }
+    } else {
+        String::new()
+    };
+    let left_note = if left.is_empty() {
+        String::new()
+    } else {
+        format!("; {left}")
+    };
     let clears = if c.body_only {
         " (the PR body alone: edit it and re-run agent-land, no new head needed)"
     } else {
         ""
     };
     let note = format!(
-        "note=validation failed on #{pr} at {at} ({vslug}): {}{clears}",
+        "note=validation failed on #{pr} at {at} ({vslug}): {}{clears}{left_note}",
         c.vnote
     );
     let back = c
@@ -415,10 +443,17 @@ fn failed(c: &Ctx, vslug: &str, at: &str) -> Gate {
         // gate: al-verdict-gate
         return fail(
             "validate",
-            format!("{vslug} failed #{pr}, and {item} could not go back to the queue: {e}"),
+            format!(
+                "{vslug} failed #{pr}, and {item} could not go back to the queue: {e}{left_note}"
+            ),
         );
     }
-    eprintln!("agent-land: validate failed: {vslug} failed #{pr} on {at}; #{pr} stays open and {item} is back in the queue with its findings");
+    let stands = if left.is_empty() {
+        format!("#{pr} stays open")
+    } else {
+        left
+    };
+    eprintln!("agent-land: validate failed: {vslug} failed #{pr} on {at}; {stands} and {item} is back in the queue with its findings");
     c.land_failed("validate", &format!("{vslug} failed it"));
     Err(Stop::Exit(1)) // mechanism: a landing's failed-step exit
 }

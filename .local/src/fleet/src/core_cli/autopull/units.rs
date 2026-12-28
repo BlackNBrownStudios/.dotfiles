@@ -12,7 +12,7 @@ fn manager_secs() -> u64 {
     secs("DOTFILES_AUTOPULL_MANAGER_SECS", 30) // mechanism: a guard, not a budget
 }
 
-fn has_systemctl() -> bool {
+pub(super) fn has_systemctl() -> bool {
     crate::which("systemctl").is_some()
 }
 

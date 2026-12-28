@@ -70,12 +70,12 @@ struct Placed {
 }
 
 /// The free share of a machine, a whole percent: the lesser of its memory's and the pace's CPU
-/// headroom (the pace on its cores less its load, the cores its pods book and `starts` not yet in
-/// its load) over that capacity. A machine is as full as its fullest resource.
-fn room_share(mem: i64, load: f64, cores: f64, booked: f64, starts: i64, t: &Table) -> i64 {
+/// headroom (the pace on its cores less its load, the cores its pods book and the `unseen` cores
+/// its load does not show yet) over that capacity. A machine is as full as its fullest resource.
+fn room_share(mem: i64, load: f64, cores: f64, booked: f64, unseen: f64, t: &Table) -> i64 {
     let cap = cores * num(&t.knobs.max_load);
     let cpu = if cap > 0.0 {
-        (cap - load - booked - starts as f64 * num(&t.knobs.start_load)) * 100.0 / cap
+        (cap - load - booked - unseen) * 100.0 / cap
     } else {
         0.0
     };
@@ -92,7 +92,8 @@ fn host_share(t: &Table, name: &str) -> i64 {
     let mut f = probe.split_whitespace();
     let (load, cores) = (f.next().unwrap_or("0"), f.next().unwrap_or("1"));
     let word = |n| t.room_word(name, n).parse::<i64>().unwrap_or(0);
-    let (slots, young, free) = (word(0), word(1), t.free(name));
+    let (slots, free) = (word(0), t.free(name));
+    let unseen = num(t.room_word(name, 1)) + (slots - free) as f64;
     let share = if slots > 0 {
         word(2) * free / slots
     } else {
@@ -100,7 +101,7 @@ fn host_share(t: &Table, name: &str) -> i64 {
     };
     let cores = t.agent_cores(name).map_or(num(cores), |n| n as f64);
     let booked = t.booking(name).0.f();
-    room_share(share, num(load), cores, booked, young + slots - free, t)
+    room_share(share, num(load), cores, booked, unseen, t)
 }
 
 impl Placer {
@@ -177,22 +178,7 @@ impl Placer {
     /// refuse. The disk, not the roster: razer-laptop held the lease with no unity-core clone and
     /// each pass started one there, 60 failed runs in two days (ar-7614).
     fn own_checkout_why(&self) -> Option<String> {
-        let dir = &self.dir;
-        if dir.is_empty() {
-            return None;
-        }
-        if !Path::new(dir).is_dir() {
-            return Some(format!("this machine has no checkout of {dir}"));
-        }
-        let on = key_text(&self.it, "stacked_on");
-        let pr = on.split_once('=').map_or(on.as_str(), |(_, r)| r);
-        if pr.is_empty() || (self.holds_pr)(pr, &project(&self.it), dir) {
-            return None;
-        }
-        let (repo, n) = sys::split_ref(pr);
-        Some(format!(
-            "this machine has no checkout of {repo}, whose open PR #{n} it is stacked on"
-        ))
+        checkout_why(&self.it, &self.dir, &*self.holds_pr)
     }
 
     /// Why a machine (empty: this one) cannot push the item's change: it is tagged
@@ -499,6 +485,39 @@ fn runnable(queue: Vec<Value>) -> Vec<Value> {
             && it.str_at("mode") != "job"
     };
     queue.into_iter().filter(open).collect()
+}
+
+/// own_checkout_why for item `it` whose project maps checkout `dir`; `holds_pr` says whether a
+/// checkout here holds the open PR the item is stacked on.
+fn checkout_why(
+    it: &Value,
+    dir: &str,
+    holds_pr: &dyn Fn(&str, &str, &str) -> bool,
+) -> Option<String> {
+    if dir.is_empty() {
+        return None;
+    }
+    if !Path::new(dir).is_dir() {
+        return Some(format!("this machine has no checkout of {dir}"));
+    }
+    let on = key_text(it, "stacked_on");
+    let pr = on.split_once('=').map_or(on.as_str(), |(_, r)| r);
+    if pr.is_empty() || holds_pr(pr, &project(it), dir) {
+        return None;
+    }
+    let (repo, n) = sys::split_ref(pr);
+    Some(format!(
+        "this machine has no checkout of {repo}, whose open PR #{n} it is stacked on"
+    ))
+}
+
+/// Why this machine cannot cut item `it`'s worktree now, read from the project map and the disk
+/// alone (no route table): what the `checkout` gate held it on, for the starved page.
+pub(super) fn here_checkout_why(it: &Value, map: &Value) -> Option<String> {
+    let dir = super::trainee_gate::repo_path(map, &project(it));
+    checkout_why(it, &dir, &|pr, project, dir| {
+        stack_dir(pr, project, dir).is_some()
+    })
 }
 
 fn project(it: &Value) -> String {

@@ -142,9 +142,10 @@ fn skills(c: &Ctx) {
 /// landing runs one: mkt-drafts and store-sales merged and never fired (2026-11-17). `reload
 /// --if-stale` owns which timer lags and is silent when none does. It waits while a tracked front has
 /// no binary still to be built: agentctl runs on the fleet fronts, so the after round that builds it
-/// reloads.
+/// reloads. A host with no systemctl (macOS) has no timer to arm, and the reload there died at its
+/// daemon-reload, exit 127, every pass (mac-mini, ar-11534).
 fn timers(c: &Ctx) {
-    if crate::which("agentctl").is_none() {
+    if !units::has_systemctl() || crate::which("agentctl").is_none() {
         return;
     }
     if let Some(front) = dangling_front(c) {

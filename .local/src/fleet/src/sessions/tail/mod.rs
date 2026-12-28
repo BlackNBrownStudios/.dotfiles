@@ -104,6 +104,7 @@ pub const CELLS: &[&str] = &[
     "qslot",
     "iat",
     "age",
+    "asked",
 ];
 
 /// The row's values by name: every name of `CELLS` once, no other.
@@ -230,13 +231,13 @@ fn pair(s: &str) -> (String, String) {
     }
 }
 
-/// The 26 session_bucket arguments, with positions 22 to 25 given.
+/// The 27 session_bucket arguments, with positions 22 to 25 given.
 fn facts(c: &Cells, p22: &str, p23: &str, p24: &str, p25: &str) -> Facts {
     let mut a: Vec<String> = CELLS[..BUCKET_ARGS]
         .iter()
         .map(|n| c.v(n).to_string())
         .collect();
-    a.extend([p22, p23, p24, p25, c.v("landers")].map(String::from));
+    a.extend([p22, p23, p24, p25, c.v("landers"), c.v("asked")].map(String::from));
     Facts::new(&a)
 }
 
