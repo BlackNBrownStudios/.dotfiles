@@ -1067,7 +1067,7 @@ EOS
   assert_line 'claude_account_read_ok{account="main",kind="claude"} 1'
 }
 
-# --- models: the catalog a litellm key may call (ladder-scout) --------------------------
+# --- models: the catalog a litellm key may call --------------------------
 @test "models: a litellm-key source lists the ids its key may call, one a line" {
   src_setup
   sed -i 's|\*/team/info\*) cat|*/v1/models) cat "$SANDBOX/gw/models.$key.json" ;;\n  */team/info*) cat|' "$SANDBOX/bin/curl"
