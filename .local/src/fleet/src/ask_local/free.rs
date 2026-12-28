@@ -22,7 +22,6 @@ const FREE_RPM: u64 = 14; // limit(cost): the gateway route's rpm for the shared
 const FREE_TPM: u64 = 7000; // limit(cost): under the route's 8000 tokens a minute
                             // mechanism: ask-local's half of the free plan's 200K-token day, a share of a provider fact
 const FREE_DAY_TOKENS: u64 = 100_000; // limit(cost): half the free plan's day, the rest for fleet trials
-const DAY: u64 = 86_400; // mechanism: seconds in a day
 const MINUTE: u64 = 60; // mechanism: seconds in a minute
 
 /// A failed local call the free route may take: no answer at all, a 429 or a 5xx. A refusal
@@ -71,7 +70,7 @@ fn refusal(lines: &str, need: u64, now: u64) -> Option<String> {
     let (mut day, mut calls, mut minute) = (0, 0, 0);
     for (at, tokens) in lines.lines().filter_map(entry) {
         let age = now.saturating_sub(at);
-        if age < DAY {
+        if age < (crate::outcome_rows::DAY as u64) {
             day += tokens;
         }
         if age < MINUTE {
@@ -127,7 +126,10 @@ fn admit(path: &PathBuf, need: u64, now: u64) -> Result<(), String> {
     }
     let mut kept: String = lines
         .lines()
-        .filter(|l| entry(l).is_some_and(|(at, _)| now.saturating_sub(at) < DAY))
+        .filter(|l| {
+            entry(l)
+                .is_some_and(|(at, _)| now.saturating_sub(at) < (crate::outcome_rows::DAY as u64))
+        })
         .map(|l| format!("{l}\n"))
         .collect();
     kept.push_str(&format!("{now} {need}\n"));
