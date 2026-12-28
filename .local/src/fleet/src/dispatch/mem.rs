@@ -21,6 +21,9 @@ pub(crate) struct Knobs {
     pub floor_pct: String,
     /// What live sessions may grow by together, MiB: the least floor of a slice.
     pub burst_mib: f64,
+    /// What a session holds by the end of the settle window, MiB: the charge of a young session and
+    /// of a start, when it is more than the settled mean; 0 charges the mean alone.
+    pub young_mib: f64,
     pub settle_s: f64,
     /// Load per core the pace holds, and what one start adds to the load.
     pub max_load: String,
@@ -40,6 +43,7 @@ impl Knobs {
         Ok(Knobs {
             floor_pct: figure("DISPATCH_HOST_MEM_MIN_PCT")?,
             burst_mib: of("DISPATCH_SLICE_BURST_MIB")?,
+            young_mib: of("DISPATCH_YOUNG_SESSION_MIB")?,
             settle_s: of("WAKE_SETTLE_MIN")? * 60.0,
             max_load: figure("MAX_LOAD")?,
             start_load: figure("DISPATCH_START_LOAD")?,
@@ -316,7 +320,11 @@ fn young_sessions(mem: &str, figure: f64, settle_s: f64) -> (i64, f64) {
 /// `fleet` the fleet's figure for one settled session when it has none of its own.
 ///
 /// It is the lesser of the machine's bound and its slice's. From either, each young session is
-/// charged the figure less what it holds yet, and the lease singletons' reserve comes off.
+/// charged the charge less what it holds yet, and the lease singletons' reserve comes off; the rest
+/// is divided by the charge. The charge is the larger of the settled figure and what a session holds
+/// by the end of the settle window (DISPATCH_YOUNG_SESSION_MIB): a start grows past 2 GiB within
+/// minutes, and charging the settled mean, about 190 MiB, let razer-laptop take 11 starts from 24
+/// sessions at 4.4 GiB, which reached 15.6 GiB while systemd-oomd killed 5 (2026-12-28, hc-2393).
 pub(crate) fn mem_room(mem: &str, booked: f64, fleet: Option<i64>, k: &Knobs) -> Room {
     let mut lines = mem
         .lines()
@@ -334,7 +342,8 @@ pub(crate) fn mem_room(mem: &str, booked: f64, fleet: Option<i64>, k: &Knobs) ->
             why: "reported no memory (fleet-dispatch mem; an older fleet-dispatch there: pull its ~/.dotfiles)".into(),
         };
     }
-    let figure = mem_figure(mem, k.settle_s).or(fleet).unwrap_or(SESSION_KB) as f64;
+    let figure = (mem_figure(mem, k.settle_s).or(fleet).unwrap_or(SESSION_KB) as f64)
+        .max(k.young_mib * 1024.0);
     let (young, owed) = young_sessions(mem, figure, k.settle_s);
     let machine = machine_bound(&h, booked, k);
     let Bound { room, cap, mut why } = match slice_bound(&h, k) {
@@ -387,6 +396,7 @@ mod tests {
         Knobs {
             floor_pct: "20".into(),
             burst_mib: 1024.0, // under every slice's 20% here; the burst case sets its own
+            young_mib: 0.0,    // the settled mean alone; the young case sets its own
             settle_s: 300.0,
             max_load: "0.7".into(),
             start_load: "2".into(),
@@ -466,6 +476,43 @@ mod tests {
         // One already past the mean is charged nothing.
         let r = room(&format!("{one}\ns 900000 30"), 0.0);
         assert_eq!((r.slots, r.young), (12, 1));
+    }
+
+    #[test]
+    fn a_start_is_charged_what_a_session_holds_by_the_end_of_the_settle_window_razer_2026_12_28() {
+        let at = |mem: &str, young: f64| {
+            let k = Knobs {
+                burst_mib: 4096.0,
+                young_mib: young,
+                ..knobs()
+            };
+            mem_room(mem, 0.0, None, &k)
+        };
+        // razer-laptop 18:00Z: a 20 GiB slice holding 4.4 GiB in 24 settled sessions (190 MiB each).
+        let settled = "s 194560 3600\n".repeat(24);
+        let razer = format!("mem 32113908 25381116 - 20971520 4613734 0 0\n{settled}");
+        let r = at(&razer, 2730.0);
+        assert_eq!((r.slots, r.young), (4, 0));
+        assert!(
+            r.why.ends_with(
+                "less the 4.0 floor and the 4.4 it holds: 11.6 GiB, 4 sessions of 2730 MiB"
+            ),
+            "{}",
+            r.why
+        );
+        // NEGATIVE CONTROL: charged the settled mean, the same slice read room for 62.
+        assert_eq!(at(&razer, 0.0).slots, 62);
+        // Two started a minute ago at 200 MiB are each charged the rest of the 2730.
+        let r = at(&format!("{razer}s 204800 60\ns 204800 60\n"), 2730.0);
+        assert_eq!((r.slots, r.young), (2, 2));
+        assert!(
+            r.why.contains(", 4.9 charged to 2 young sessions: "),
+            "{}",
+            r.why
+        );
+        // A host whose settled sessions are larger than the charge keeps its own figure.
+        let big = "mem 32113908 25381116 - 20971520 6291456 0 0\ns 3145728 3600\ns 3145728 3600";
+        assert_eq!(at(big, 2730.0), at(big, 0.0));
     }
 
     #[test]

@@ -501,6 +501,7 @@ pub(crate) mod tests {
             knobs: Knobs {
                 floor_pct: "20".into(),
                 burst_mib: 1024.0,
+                young_mib: 0.0,
                 settle_s: 300.0,
                 max_load: "0.7".into(),
                 start_load: "2".into(),
