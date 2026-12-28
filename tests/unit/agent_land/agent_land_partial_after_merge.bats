@@ -274,12 +274,12 @@ step_cmds() {
   local s1
   s1=after-deploy-42-$(printf '%s' 'agent-usage burn --since 2026-12-09' | sha1sum | cut -c1-7)-dotfiles
   aq_add_stub; step_cmds agent-usage notes
-  printf 'The change.\n\nAfter deploy: at:2026-12-10T09:00 agent-usage burn --since 2026-12-09\nAfter deploy: at:  notes doctor\nAfter deploy: at:2026-13-10 notes check\nAfter deploy: at:2026-13-01T09:00 notes verify\nAfter deploy: at:18:30 notes sync\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nAfter deploy: at:2099-12-10T09:00 agent-usage burn --since 2026-12-09\nAfter deploy: at:  notes doctor\nAfter deploy: at:2026-13-10 notes check\nAfter deploy: at:2026-13-01T09:00 notes verify\nAfter deploy: at:18:30 notes sync\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   assert_line "deploy: added $s1 as a job (deploy-step $s1): agent-usage burn --since 2026-12-09"
   run cat "$SANDBOX/aq.add"
-  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at:2026-12-10T09:00 --mode job --run deploy-step $s1 check(deploy): agent-usage burn --since 2026-12-09 (left by o/.dotfiles#42)"
+  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at:2099-12-10T09:00 --mode job --run deploy-step $s1 check(deploy): agent-usage burn --since 2026-12-09 (left by o/.dotfiles#42)"
   # NEGATIVE CONTROL: a bare at: and a month agent-queue would refuse, with a time or without, are no hold, so each line goes in whole and ungated, never lost
   assert_line --index 1 --partial "--tags needs:cluster check(deploy): at:  notes doctor (left by o/.dotfiles#42)"
   assert_line --index 2 --partial "--tags needs:cluster check(deploy): at:2026-13-10 notes check (left by o/.dotfiles#42)"
@@ -292,9 +292,9 @@ step_cmds() {
 @test "deploy: a step held to a date with no time is queued gated for that date's 00:00 (ar-10279)" {
   local s1 s2
   s1=after-deploy-42-$(printf '%s' 'Check the trading attempt.' | sha1sum | cut -c1-7)-dotfiles
-  s2=after-deploy-42-$(printf '%s' 'at:2027-01-28T00:00 Check the trading attempt.' | sha1sum | cut -c1-7)-dotfiles
+  s2=after-deploy-42-$(printf '%s' 'at:2099-01-28T00:00 Check the trading attempt.' | sha1sum | cut -c1-7)-dotfiles
   aq_add_stub; step_cmds notes
-  printf 'The change.\n\nAfter deploy: at:2027-01-21 Check the trading attempt.\nAfter deploy: at:2027-01-28 Check the trading attempt.\nAfter deploy: at:2027-01-21 Check the trading attempt.\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\n\nAfter deploy: at:2099-01-21 Check the trading attempt.\nAfter deploy: at:2099-01-28 Check the trading attempt.\nAfter deploy: at:2099-01-21 Check the trading attempt.\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
   assert_success
   assert_line "deploy: added $s1: Check the trading attempt."
@@ -303,6 +303,17 @@ step_cmds() {
   # the same check a week later is its own item; the same line twice is one
   assert_line --index 1 "add --project dotfiles --priority high --from item:ship --slug $s2 --tags needs:cluster at:2027-01-28T00:00 check(deploy): Check the trading attempt. (left by o/.dotfiles#42)"
   assert_equal "${#lines[@]}" 2
+}
+
+# ar-11811: #6795's at:2026-12-23T04:30 check merged on 12-28, so the hold was past and the check ran before the nightly pass it needed.
+@test "holds: a dated After deploy: hold already past stops the landing before the checks, naming it" {
+  printf 'The change.\n\nAfter deploy: at:2020-01-01T00:00 notes check\nAfter deploy: at:2099-01-01T00:00 notes sync\nAfter deploy: at:04:30 notes doctor\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'holds failed: an After deploy: hold is already past, so its step would run at the merge: at:2020-01-01T00:00 notes check. Set each at:'
+  refute_output --partial 'notes sync'
+  run grep -c 'pr checks\|pr merge' "$LOG"
+  assert_output 0
 }
 
 # ar-10195: every After deploy: step cost a Claude session, a one-line restart or sync too.

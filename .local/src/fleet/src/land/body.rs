@@ -396,6 +396,20 @@ pub fn steps(body: &str) -> Vec<String> {
     keyed(&out)
 }
 
+/// Each `After deploy:` step of BODY whose dated `at:` hold is already past at NOW, as `<hold> <step>`; an `at:HH:MM` hold
+/// is the next such minute, never past. A past hold holds nothing, so the step runs at the merge: #6795's
+/// `at:2026-12-23T04:30`, written for a merge five days before the one it got, ran its check before the nightly pass
+/// it waited on (ar-11811).
+pub fn past_holds(body: &str, now: i64) -> Vec<String> {
+    let past = |s: &String| {
+        let (at, rest) = s.split_once('\x1f')?;
+        let when = crate::clock::local_epoch(at.strip_prefix("at:")?)?;
+        let step = rest.split_once('\x1f').map_or(rest, |(_, step)| step);
+        (when <= now).then(|| format!("{at} {step}"))
+    };
+    steps(body).iter().filter_map(past).collect()
+}
+
 /// Each (hold, step) as `<at>\x1f<slug key>\x1f<step>`. The key is what the item's slug hashes: the step
 /// alone, so moving its `at:` files nothing twice, or the hold and the step when the body has the same
 /// step under another hold first (a recheck a week on is its own item).
@@ -725,6 +739,23 @@ mod tests {
                 "\x1fat:2027-01-21\x1fat:2027-01-21",
             ]
         );
+    }
+
+    #[test]
+    fn a_dated_hold_at_or_before_now_is_past_and_a_clock_hold_never_is() {
+        let body = "After deploy: at:2026-12-23T04:30 fleet-bench models\nAfter deploy: at:2026-12-29T01:00 later\n\
+                    After deploy: at:2026-12-28 today\nAfter deploy: at:04:30 nightly\nAfter deploy: plain\n";
+        let now = crate::clock::local_epoch("2026-12-28T12:00").unwrap();
+        assert_eq!(
+            past_holds(body, now),
+            [
+                "at:2026-12-23T04:30 fleet-bench models",
+                "at:2026-12-28T00:00 today"
+            ]
+        );
+        let at = crate::clock::local_epoch("2026-12-29T01:00").unwrap();
+        assert_eq!(past_holds(body, at).len(), 3);
+        assert_eq!(past_holds(body, at - 1).len(), 2);
     }
 
     #[test]

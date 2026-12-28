@@ -64,6 +64,24 @@ pub fn gate(c: &Ctx) -> Gate {
     Ok(())
 }
 
+/// Every `After deploy:` step's dated `at:` hold is still ahead (`body::past_holds`): a past one holds nothing, so its
+/// step would run at the merge, before what it waits on.
+// gate: al-past-hold-gate
+pub fn holds(c: &Ctx) -> Gate {
+    let past = crate::land::body::past_holds(&c.body, crate::clock::now());
+    if past.is_empty() {
+        return Ok(());
+    }
+    // gate: al-past-hold-gate
+    fail(
+        "holds",
+        format!(
+            "an After deploy: hold is already past, so its step would run at the merge: {}. Set each at: to when the step can first run, counted from now, then edit the PR body (gh pr edit <N> --body-file <file>; no new commit) and re-run agent-land",
+            past.join("; ")
+        ),
+    )
+}
+
 /// Why a PR that is not critical still waits on a second agent, None when it does not: a routine workflow change,
 /// gate-guard's human-only label on it (LABEL in gate-guard, its one home), or a tier-3 item whose slug's salted cksum
 /// is a multiple of REVIEW_SHARE. Unreadable labels: Err and why.

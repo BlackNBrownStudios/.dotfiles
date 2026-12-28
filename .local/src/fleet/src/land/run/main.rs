@@ -374,6 +374,7 @@ impl Land {
         let (rc, tier, _) = run(std::process::Command::new(tool).args(["item-tier", &self.c.item]));
         self.c.tier = if rc == 0 { tier } else { TIER_UNREAD.into() };
         review::gate(&self.c)?;
+        review::holds(&self.c)?;
         hold::gate(&self.c)?;
         item::loose(&self.c)?;
         if self.c.outage {
@@ -420,7 +421,8 @@ impl Land {
         }
         self.red_main_wait()?;
         self.c.method = tree::merge_method(&self.c)?;
-        Ok(())
+        // Again after every wait above: a hold ahead at the start can be past at the merge.
+        review::holds(&self.c)
     }
 
     // gate: none
