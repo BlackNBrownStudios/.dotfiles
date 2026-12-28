@@ -128,14 +128,19 @@ pub(crate) fn tick_taken(plans: &[String], f: &dyn Feeds) -> Option<Vec<String>>
 }
 
 /// The rows of a `notes board --json --id` feed that closed done, not dropped or dup-closed, by id:
-/// the proof a tick of them carries.
+/// the proof a tick of them carries. An id the feed also lists open (a reopened row beside its old
+/// done copy) is not closed: open beats done, as `queue::board::states` reads it.
 fn closed_rows(board: &Value) -> HashMap<String, String> {
-    board
-        .at("rows")
-        .items()
+    let rows = board.at("rows").items();
+    let reopened: Vec<&str> = rows
         .iter()
+        .filter(|r| *r.at("closed") == Value::Null)
+        .map(|r| r.str_at("id"))
+        .collect();
+    rows.iter()
         .filter(|r| {
             *r.at("closed") != Value::Null
+                && !reopened.contains(&r.str_at("id"))
                 && *r.at("dup") == Value::Null
                 && !r
                     .str_at("marker")
@@ -293,7 +298,7 @@ mod tests {
         let plan = s.0.join("p.md");
         crate::test_util::write(
             &plan,
-            "## Phases\n- [ ] P1 one, takes gm-5\n- [ ] P2 two (takes gm-6)\n- [ ] P3 three (takes gm-7)\n- [ ] P4 four (takes gm-5) (takes gm-8)\n- [ ] P5 five\n",
+            "## Phases\n- [ ] P1 one, takes gm-5\n- [ ] P2 two (takes gm-6)\n- [ ] P3 three (takes gm-7)\n- [ ] P4 four (takes gm-5) (takes gm-8)\n- [ ] P5 five\n- [ ] P6 six, takes gm-10\n",
         );
         let row = |id: &str, closed: &str, marker: &str, prs: &str| {
             format!(
@@ -301,7 +306,7 @@ mod tests {
             )
         };
         let feed = format!(
-            r#"{{"rows":[{},{},{},{}]}}"#,
+            r#"{{"rows":[{},{},{},{},{},{}]}}"#,
             row(
                 "gm-5",
                 "\"2026-12-20\"",
@@ -320,7 +325,14 @@ mod tests {
                 "id:gm-7 dropped: human: not wanted",
                 "[]"
             ),
-            row("gm-8", "null", "id:gm-8", "[]")
+            row("gm-8", "null", "id:gm-8", "[]"),
+            row(
+                "gm-10",
+                "\"2026-12-18\"",
+                "id:gm-10 done:2026-12-18",
+                r#"["o/r#9"]"#
+            ),
+            row("gm-10", "null", "id:gm-10", "[]")
         );
         let plans = vec![plan.to_string_lossy().into_owned()];
         // NEGATIVE CONTROL: a board that cannot be read ticks nothing
@@ -340,6 +352,8 @@ mod tests {
         // a dropped row, a row still open beside a closed one, and a phase that takes none stay open
         assert!(text.contains("- [ ] P3 three (takes gm-7)\n"));
         assert!(text.contains("- [ ] P4 four (takes gm-5) (takes gm-8)\n"));
+        // a reopened row (an open copy beside its old done one) is not closed
+        assert!(text.contains("- [ ] P6 six, takes gm-10\n"));
         assert!(text.contains("- [ ] P5 five\n"));
     }
 
