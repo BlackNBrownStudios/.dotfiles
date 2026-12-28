@@ -711,9 +711,10 @@ impl<'a> Eval<'a> {
             .unwrap_or_default()
     }
 
-    /// is_desk: whether a claim ever took that resource (`agent-hold desks`). A set hold is a pause, so its
-    /// waiters take no desk turn: 38 items requeued behind the dispatch pause started one per turn behind a
-    /// head dispatch never started (ar-11679). An unreadable list keeps the turn, as before it was read.
+    /// is_desk: whether that resource is a desk (`agent-hold desks`), one a session claims for its own use.
+    /// Any other hold is a pause, so its waiters take no desk turn: 38 items requeued behind the dispatch
+    /// pause started one per turn behind a head dispatch never started (ar-11679). An unreadable list keeps
+    /// the turn, as before it was read.
     fn is_desk(&mut self, res: &str) -> bool {
         let desks = self.memo("desks", |e| match run(&e.w.hold_bin, &["desks"], &[]) {
             (0, out) => out,
@@ -722,14 +723,17 @@ impl<'a> Eval<'a> {
         desks == "?" || desks.lines().any(|l| l.trim() == res)
     }
 
-    /// desk_wait: the hold while that free resource goes to another waiter first, one start per
-    /// release; a desk:auth item waits while the human is away. Only a claimed resource is a desk.
+    /// desk_wait: the hold while that free desk goes to another waiter first, one start per release; a
+    /// desk:auth item waits while the human is away, on any resource.
     fn desk_wait(&mut self, res: &str, tags: &str, file: &str) -> String {
-        if file.is_empty() || !self.is_desk(res) {
+        if file.is_empty() {
             return String::new();
         }
         if desk_class(tags) == "auth" && self.human_away() {
             return format!("hold:{res} (desk:auth waits for the human, away)");
+        }
+        if !self.is_desk(res) {
+            return String::new();
         }
         let st = self.memo(&format!("desk-start:{res}"), |e| e.desk_starting(res));
         if !st.is_empty() {
