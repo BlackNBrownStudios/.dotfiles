@@ -874,7 +874,18 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_equal "$(merges)" 1
 }
 
+# unqueued: a merge queue read of the PR (a fail verdict makes two) says neither queued nor set to auto-merge.
+unqueued() {
+  fake_sleep
+  mv "$NOTES_FIXTURE/gh.script" "$NOTES_FIXTURE/gh.main"
+  gh_script <<'EOF'
+[ "$1 $2" != 'api graphql' ] || { echo '{"data":{"repository":{"pullRequest":{"id":"PR_kw42","state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null}}}}'; exit 0; }
+. "$NOTES_FIXTURE/gh.main"
+EOF
+}
+
 @test "validate: --verdict fail posts a failure status, leaves the PR open and sends the author item back with the findings" {
+  unqueued
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
@@ -911,6 +922,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
 }
 
 @test "validate: a requeued item whose validate: names the old head's item is pointed at the new head's, and its verdict posts (ar-8632)" {
+  unqueued
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
   vitem validate-crit-aaaaaaaa crit 'sessions: s-old'
@@ -942,6 +954,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
 }
 
 @test "validate: --verdict fail skips the landing-only gates: a plan with a skipped phase and an open sibling PR on the item (ar-8034)" {
+  unqueued
   # NEGATIVE CONTROL: before ar-8034 the validate prompt's full flags failed twice on #4776: --plan refused a
   # "- [-]" phase line, and a sibling PR naming the item demanded --partial, so the fail verdict never posted.
   item crit
@@ -1054,14 +1067,38 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   printf 'feedface\n' >"$NOTES_FIXTURE/merge.tree"
   run "$LAND" 42 --item crit
   assert_failure 5
-  assert_output --partial 'merged main with changes of its own, so a new validate item reviews it'
+  assert_output --partial 'merged main with changes of its own since aaaaaaaa, so a new validate item reviews it'
   assert_output --partial 'queued validate-crit-01234567'
   assert_equal "$(merges)" 0
   run agent-queue show crit --json
   assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
 }
 
+@test "validate: a waiting review of an older head covers git's own merge of main; a merge that resolved a conflict replaces it (ar-11537)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
+  vitem validate-crit-aaaaaaaa crit
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  # HEAD 01234567 is aaaaaaaa plus one merge of main, which git made itself: the review still covers it
+  printf 'm1 aaaaaaaa b1\n' >"$NOTES_FIXTURE/merges.parents"
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'so it waits on validate-crit-aaaaaaaa'
+  # the merge resolved a conflict: code the waiting review never saw, so a new validate item reviews the head
+  printf 'feedface\n' >"$NOTES_FIXTURE/merge.tree"
+  run "$LAND" 42 --item crit
+  assert_failure 5
+  assert_output --partial 'merged main with changes of its own since aaaaaaaa, so a new validate item reviews it'
+  assert_output --partial 'queued validate-crit-01234567'
+  assert_equal "$(merges)" 0
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .validate <<<"$output")" validate-crit-01234567
+  run agent-queue show validate-crit-aaaaaaaa --json
+  assert_equal "$(jq -r '[.status, .cancel_as] | join(" ")' <<<"$output")" "cancelled duplicate"
+}
+
 @test "validate: a --body-only fail clears on a body edit and a merge of main, with no hand-filed validate (ar-10980)" {
+  unqueued
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
   vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
@@ -1092,6 +1129,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
 }
 
 @test "validate: a body edit under a --body-only fail on this head drops its ruled item and files the review again (ar-10980)" {
+  unqueued
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'
@@ -1114,6 +1152,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
 }
 
 @test "validate: a body edit on an unchanged head files the review again under the slug its reviewer closed ok (ar-10980)" {
+  unqueued
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
   vitem validate-crit-01234567 crit 'sessions: s-validator'

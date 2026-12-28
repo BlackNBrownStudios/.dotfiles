@@ -285,13 +285,14 @@ impl Land {
             // The rows the item takes close before the move: it pulls the rows gated #after/ the item's own row, as
             // add --plan gates a phase's other rows, so one still open could start as a session of its own (ar-11160).
             self.close_rows(&self.taken_rows());
-            self.set_item(&crate::call::strs(&[
-                "move",
-                &self.c.item,
-                "done",
-                "--status",
-                "ok",
-            ]))?;
+            // A close that goes through still says its warnings, such as a proves_at it could not set (ar-10954).
+            let r = self.c.aq(&["move", &self.c.item, "done", "--status", "ok"]);
+            if r.rc != 0 {
+                return fail("item", crate::land::gate::ctx::last(&r));
+            }
+            if !r.err.trim().is_empty() {
+                eprintln!("{}", r.err.trim_end());
+            }
         }
         Ok(credited)
     }

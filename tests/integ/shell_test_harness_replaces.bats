@@ -127,7 +127,7 @@ ONE_PER_ROW=('make -C tests test-pr' 'make test-files' 'bats tests/unit' 'tests/
   assert_output --partial 'hand-methods: '
   assert_output --partial 'shell-test-harness'
   assert_output --partial "the PR's CI"
-  assert_output --partial 'tests/pick.sh'
+  assert_output --partial 'tests/broad.txt'
   assert_output --partial 'FILES=<file>.bats'
   assert_output --partial 'load 40'
 }
