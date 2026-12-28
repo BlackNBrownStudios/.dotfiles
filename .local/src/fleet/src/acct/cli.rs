@@ -42,12 +42,13 @@ const VERBS: [&str; 9] = [
     "cost",
 ];
 
-/// The pace settings, in the order Env reads them; the first three must be set.
-const PACE: [&str; 4] = [
+/// The pace settings, in the order Env reads them; all but the last two must be set.
+const PACE: [&str; 5] = [
     "pace.PACE_SLACK_PCT",
     "pace.RESERVE_PCT",
     "pace.BURN_OVER_PCT",
     "source.ALERT",
+    "pace.FIRST_ACCOUNT",
 ];
 
 /// The settings layer of the checkout whose `.local` is `local`, read in process; None having
@@ -107,7 +108,7 @@ fn xdg(kind: &str, dot: &str, home: &Path) -> PathBuf {
 fn pace_settings(local: &Path) -> Result<(Vec<String>, [String; 2], String), i32> {
     let s = settings_of(local).ok_or(1)?;
     let v = values(&s, &PACE);
-    if v[..PACE.len() - 1].iter().any(String::is_empty) {
+    if v[..PACE.len() - 2].iter().any(String::is_empty) {
         return Err(1);
     }
     let overrides = s.overrides("source").map_err(|e| {
@@ -214,6 +215,7 @@ impl Env {
             alert: self.pace("source.ALERT").into(),
             rate_ttl: self.rate_ttl,
             burn_over: self.pace("pace.BURN_OVER_PCT").into(),
+            first: self.pace("pace.FIRST_ACCOUNT").into(),
         }
     }
 
@@ -227,8 +229,12 @@ impl Env {
         let [slack, over] = &self.limit_srcs;
         let points = format!("{} points", self.pace("pace.PACE_SLACK_PCT"));
         let pct = format!("{}%", self.pace("pace.BURN_OVER_PCT"));
+        let first = match self.pace("pace.FIRST_ACCOUNT") {
+            "" | "none" => String::new(),
+            name => format!(", {name} first"),
+        };
         format!(
-            "slack {}, allowance {}",
+            "slack {}, allowance {}{first}",
             report::setting_text(slack, &points),
             report::setting_text(over, &pct)
         )
