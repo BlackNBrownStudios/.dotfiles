@@ -33,7 +33,7 @@ reconcile_epics() {
   ev=$(store_dir evidence --write) && mkdir -p "$ev" || { say "the evidence store did not resolve: no verify item is queued"; return 1; }
   while IFS=$'\x1f' read -r prof project id done_ title; do
     epic_verify_slug "$prof" "$id" "$done_" || continue
-    out=$({ epic_verify_task "$prof" "$project" "$id" "$title" "$ev"; epic_again_note "$again" "$id"; } \
+    out=$({ epic_verify_task "$prof" "$project" "$id" "$title" "$ev"; epic_again_note "$again" "$prof" "$project" "$id"; } \
 | AGENT_QUEUE_START=0 agent-queue add --project "$project" --slug "$slug" --epic "$id" \
       --title "check(epics): verify $id $title" --priority high --tags "verify needs:lease" --from auto:epics 2>&1); rc=$?
     if [ "$rc" -eq 0 ]; then
@@ -109,8 +109,20 @@ epic_verify_slug() {
   done
 }
 
-# epic_again_note <last slug> <epic id> -- the brief's last line for a check after one that closed ok
-# (epic_verify_slug's exception 2): it must not refile the closed gaps. Prints nothing with no last slug.
+# epic_again_note <last slug> <profile> <project> <epic id> -- the brief's last line for a check after one that
+# closed ok (epic_verify_slug's exception 2): it must not refile the closed gaps. Its close/refile/drop ask carries
+# epic_answer_resume, so the answer queues the chosen action. Prints nothing with no last slug.
 epic_again_note() {
-  [ -z "$1" ] || echo "This is a second check. The last one ($1) closed with the epic open, and none of the gaps it named is live: no open row, outbox or Inbox line carries #of/$2 and no open ask names it, so they closed unlanded and no landing will queue another check. Read its note (agent-queue show $1 --json) and each gap row's close (notes board --json --id <id>). Do not file a closed gap again: when the outcome works now, close the epic on evidence as above; else post one agent-ask naming each gap and why it closed, with the options close the epic as it is, refile the gaps, or drop the epic."
+  [ -z "$1" ] || echo "This is a second check. The last one ($1) closed with the epic open, and none of the gaps it named is live: no open row, outbox or Inbox line carries #of/$4 and no open ask names it, so they closed unlanded and no landing will queue another check. Read its note (agent-queue show $1 --json) and each gap row's close (notes board --json --id <id>). Do not file a closed gap again: when the outcome works now, close the epic on evidence as above; else post one agent-ask naming each gap and why it closed, with the options close=close the epic as it is, refile=refile the gaps, drop=drop the epic, and with this resume, which queues the chosen action once it is answered (so do not act on the answer yourself): --resume '$(epic_answer_resume "$2" "$3" "$4")'"
+}
+
+# epic_answer_resume <profile> <project> <epic id> -- the `run:` resume of a second check's close/refile/drop ask:
+# on the answer it queues one item that carries out the chosen action. ask-resume runs it as `<command> "$1"`
+# with the ask id as $1 (hence the closing `true`). No single quote or backtick: the brief puts it in '...'.
+# Why: asks c97dYi (apo-57) and HPsNAy (ar-6529) were answered refile with an empty resume and both epics sat
+# in landed_unverified (ar-11605). Its title is a check(epics) row, so its story row holds no leaf.
+epic_answer_resume() {
+  local pf=''
+  [ -z "$1" ] || pf=" --profile $1"
+  printf '%s' "run: a=\$(agent-ask answer-names \"\$1\" | head -n 1); a=\${a:-other}; echo \"Epic $3 on $2: its second verify check asked whether to close it as it is, refile its gaps, or drop it, and ask \$1 was answered \$a; agent-ask show \$1 has the gaps and the answer in full. close: close the epic, notes$pf ptask $2 done $3 --proof naming ask \$1 and who answered it. refile: file each gap the ask names again under the epic, one row each with a goal: and a check: detail and #of/$3 (notes$pf ptask $2 --owner agent add, as a verify brief says), and leave the epic open. drop: notes$pf ptask $2 drop $3 --why naming ask \$1. Any other answer: do what it says.\" | agent-queue add --project $2 --epic $3 --slug \"$3-\$a-\${1,,}\" --title \"check(epics): \$a epic $3, the answer to ask \$1\" --priority high --from auto:epics; true"
 }
