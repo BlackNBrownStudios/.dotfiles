@@ -538,7 +538,7 @@ lost_ladder() { jq -r 'select((.trainee // "") + (.direct // "") != "") | "agent
 # list, and it waits for its next start, PR or not (consoles-p3 failed so, 2026-11-13, ar-2267), unless that PR merges
 # first: the reap's queued-merged (landed.rs) closes it then. merged: goes first,
 # since agent-queue closes an item with a PR ok only once it has one; it is the PR's fact either way.
-# A Codex or opencode run that ends without closing also records why (item_end, --end), named in the note; a failed close that read none records `stopped`. A run that was blocked, not wrong, is not failed: one
+# A Codex or opencode run that ends without closing also records why (item_end, --end), named in the note; a failed close that read none records `stopped`, since the run still ended and a failed close with none is what fleet-bench counts as uncaused (ar-8501, ar-8380). A run that was blocked, not wrong, is not failed: one
 # with a pending ask for its item is held on it where ask_home puts it (its board row behind the ask,
 # else queued/ with the ask's hold tag; a review item too), and one that ended at the plan's usage limit, after a partial landing,
 # or before its `after:` item finished, goes back to queued/ for its next start.
@@ -675,9 +675,6 @@ settle_item() {
       return 0
     fi
     takeover_branch "$1" "$2" "$it" "$st" ${end[@]+"${end[@]}"} && return 0
-    # A failed close records item_end's end_reason, else `stopped`: the classifier read no end (no transcript on the reaping
-    # host, a worker that did not answer, no assistant message), but the run still ended, and a failed close with none is
-    # what fleet-bench counts as an uncaused close (ar-8501, ar-8380).
     why=${why:-stopped}; reap_move "$1" "done" --status failed --end "$why" --if "$st" >/dev/null || return 0
     note_add "$1" "$it" "session $2$REAP_DIED_NOTE (end_reason: $why)"
     logline "reaped $2: session gone, queue item $1 failed: no PR, end_reason $why"
