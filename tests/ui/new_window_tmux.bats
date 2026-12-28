@@ -12,6 +12,11 @@ setup() {
   require_tmux || return 1
   tmux_passthrough_shim
 
+  # The conf's own hooks stamp each window's automatic name.
+  t start-server \; set-option -g exit-empty off
+  grep -E '^set-hook -g after-new-(window|session) ' "$REPO_ROOT/.tmux.conf" > "$SANDBOX/hooks.conf"
+  [ "$(wc -l < "$SANDBOX/hooks.conf")" -eq 2 ] || fail "want the two naming hooks in .tmux.conf"
+  t source-file "$SANDBOX/hooks.conf"
   t new-session -d -s one -n w1
   t set-option -g base-index 1
   t set-option -g renumber-windows on
@@ -19,8 +24,6 @@ setup() {
   t move-window -r -t '=one:'
   local n
   for n in w2 w3 w4; do t new-window -d -t '=one:' -n "$n"; done
-  # w1..w4 are automatic names until a test renames one.
-  for n in 1 2 3 4; do t set-option -wF -t "=one:$n" @auto_name '#{window_name}'; done
   t select-window -t '=one:2'
 }
 
@@ -78,6 +81,32 @@ order() {
   t rename-window -t '=one:2' ar-12
   press c
   assert_equal "$(names)" "w1 ar-12 ar-12-2 w3 w4"
+}
+
+@test "a window made with a name by a script is not numbered from, in any session window" {
+  press c
+  t select-window -t '=one:1'
+  press c
+  refute_regex "$(names)" 'w[12]-2'
+}
+
+@test "a numbered window renamed by hand starts its own numbers" {
+  t rename-window -t '=one:2' x
+  press c
+  t rename-window -t '=one:3' x-logs
+  press c
+  assert_equal "$(names)" "w1 x x-logs x-logs-2 w3 w4"
+}
+
+@test "a # in the session's directory is not expanded" {
+  mkdir -p "$SANDBOX/C#Proj"
+  t new-session -d -s two -c "$SANDBOX/C##Proj"
+  t set-option -g base-index 1
+  # The current window decides where the bind acts, so make two the only session.
+  t kill-session -t '=one'
+  t rename-session -t '=two' one
+  press c
+  assert_equal "$(t display-message -p -t '=one:' '#{pane_start_path}')" "$SANDBOX/C#Proj"
 }
 
 @test "the prompt hook keeps a numbered name and still renames an automatic one" {

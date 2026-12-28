@@ -158,12 +158,11 @@ cmd_ensure() {
   #
   # The shell is RESOLVED and interpolated, not left as a `$SHELL` for the window's own sh to
   # expand: under run-shell that variable is unset, and `exec ""` closes the window.
-  win="$(tmux new-window -P -F '#{window_id}' -d -c "$root" -t "$sess:" \
+  win="$(tmux new-window -P -F '#{window_id}' -d -n "$EDITOR_WINDOW_NAME" -c "$root" -t "$sess:" \
     "$EDITOR_WINDOW_CMD; exec $(printf '%q' "$(_fallback_shell)")" 2>/dev/null)"
   [ -n "$win" ] || { panel_fail "tmux would not create the editor window"; return 1; }
 
   tmux set-option -w -t "$win" "$EDITOR_MARK" 1
-  tmux rename-window -t "$win" "$EDITOR_WINDOW_NAME" 2>/dev/null || true
 
   # Put it FIRST. The target is the first window's real index, not a literal 1: base-index
   # is a setting and the list can have gaps, so `-t "$sess:1"` would fail outright on a

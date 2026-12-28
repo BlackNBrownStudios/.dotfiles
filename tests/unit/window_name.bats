@@ -37,6 +37,13 @@ setup() {
   assert_output 0
 }
 
+@test "a # in a branch name is doubled, so tmux runs no format in it" {
+  git() { [ "$1 $2" = "rev-parse --is-inside-work-tree" ] && return 0; echo 'x#(id)'; }
+  _tmux_rename_window
+  run grep -cF 'rename-window -t %42 x##(id) ;' "$CALLS"
+  assert_output 1
+}
+
 @test "does nothing outside tmux" {
   unset TMUX
   run _tmux_rename_window
