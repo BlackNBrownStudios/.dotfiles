@@ -108,7 +108,7 @@ impl PickRun {
     }
 
     /// Its artifact globs, `junit-*` when none were given.
-    fn globs(&self) -> Vec<&str> {
+    pub(crate) fn globs(&self) -> Vec<&str> {
         match self.artifacts.as_slice() {
             [] => vec![project_map::DEFAULT_TEST_ARTIFACTS],
             a => a.iter().map(String::as_str).collect(),

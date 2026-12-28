@@ -465,14 +465,28 @@ fn stem(run: &PickRun) -> String {
     format!("{}-{}", run.id, run.attempt)
 }
 
-const MARKS: [&str; 4] = ["tsv.gz", "infra", "refused", "none"];
+const MARKS: [&str; 4] = ["tsv.gz", "infra", "refused", NONE];
 
 /// Whether `run` has been read: it has rows or one of the three marks.
 pub fn done(root: &Path, run: &PickRun) -> bool {
     let d = repo_dir(root, &run.repo);
-    MARKS
-        .iter()
-        .any(|m| d.join(format!("{}.{m}", stem(run))).exists())
+    MARKS.iter().any(|m| {
+        let p = d.join(format!("{}.{m}", stem(run)));
+        if *m != NONE {
+            return p.exists();
+        }
+        // a mark from before the globs were in it stands
+        std::fs::read_to_string(&p).is_ok_and(|t| t.trim() == none_why(run) || !t.contains(NONE_OF))
+    })
+}
+
+const NONE: &str = "none";
+const NONE_OF: &str = "no results artifact of ";
+
+/// What a none mark says: the globs asked for, so a run is read again once its repo's
+/// `testArtifacts` is corrected.
+fn none_why(run: &PickRun) -> String {
+    format!("{NONE_OF}{}", run.globs().join(" or "))
 }
 
 /// The ledger's row files of a repo, oldest name first.
@@ -662,7 +676,7 @@ impl Report {
             s.push_str(&format!(", {} run(s) still to read", self.pending));
         }
         if self.deferred {
-            s.push_str(" (GitHub budget reserve: stopped until its reset)");
+            s.push_str(" (a GitHub budget is spent: that owner's runs wait for its reset)");
         }
         if self.timed_out {
             s.push_str(" (out of time: the rest next pass)");
@@ -676,7 +690,8 @@ impl Report {
 
 /// Reads each of `runs` not yet in the ledger under `root`, newest first, at most `opts.cap` of them.
 /// `fetch` gives a run's artifacts on disk, None when it has none. A fetch that fails leaves the
-/// run unmarked, so the next pass asks again.
+/// run unmarked, so the next pass asks again. A deferred read leaves the rest of that owner's GitHub
+/// runs for a later pass, since the App's budget is each owner's own; the other runs are read.
 pub fn ingest(
     root: &Path,
     mut runs: Vec<PickRun>,
@@ -693,14 +708,24 @@ pub fn ingest(
             && !done(root, r)
     });
     runs.sort_by(|a, b| b.started.cmp(&a.started).then(b.id.cmp(&a.id)));
-    rep.pending = runs.len().saturating_sub(opts.cap);
-    runs.truncate(opts.cap);
+    let owner = |r: &PickRun| r.repo.split('/').next().unwrap_or_default().to_string();
+    let mut spent: Vec<String> = vec![];
+    let mut asked = 0;
     for (n, run) in runs.iter().enumerate() {
+        if run.store.is_none() && spent.contains(&owner(run)) {
+            rep.pending += 1;
+            continue;
+        }
+        if asked == opts.cap {
+            rep.pending += runs.len() - n;
+            break;
+        }
         if opts.until.is_some_and(|t| std::time::Instant::now() >= t) {
             rep.timed_out = true;
             rep.pending += runs.len() - n;
             break;
         }
+        asked += 1;
         let run = run.clone();
         let tag = format!("{} run {}", run.repo, run.id);
         let mut bundle = false;
@@ -717,8 +742,9 @@ pub fn ingest(
             Ok(d) => d,
             Err(e) if e.starts_with(junit::DEFERRED) => {
                 rep.deferred = true;
-                rep.pending += runs.len() - n;
-                break;
+                rep.pending += 1;
+                spent.push(owner(&run));
+                continue;
             }
             Err(e) => {
                 rep.errors.note(format!("{tag}: {e}"));
@@ -728,6 +754,12 @@ pub fn ingest(
         let outcome = dir
             .as_deref()
             .map_or(Outcome::None, |d| load_run(d, &run, bundle));
+        if !matches!(outcome, Outcome::None) {
+            // a none mark whose globs were corrected
+            let _ = std::fs::remove_file(
+                repo_dir(root, &run.repo).join(format!("{}.{NONE}", stem(&run))),
+            );
+        }
         let wrote = match outcome {
             Outcome::Rows(rows, left) => {
                 let rows = without_earlier_attempts(root, &run, rows);
@@ -746,7 +778,7 @@ pub fn ingest(
             }
             Outcome::None if run.store.is_none() || now - run.started >= NONE_SETTLE_SECS => {
                 rep.none += 1;
-                write_mark(root, &run, "none", "no results artifact")
+                write_mark(root, &run, NONE, &none_why(&run))
             }
             Outcome::None => Ok(()),
         };
@@ -1315,6 +1347,59 @@ mod tests {
     }
 
     #[test]
+    fn one_owners_spent_budget_leaves_the_other_owners_and_the_store_runs_to_read() {
+        let root = scratch("owners");
+        let mut runs: Vec<PickRun> = (1..=4).map(pick).collect();
+        for (i, r) in runs.iter_mut().enumerate() {
+            r.started = 1_000_000 - i as i64;
+        }
+        runs[2].repo = "Other/app".into();
+        runs[3].store = Some(Ok("tools/art.py".into()));
+        let mut asked = vec![];
+        let opts = Opts {
+            cap: 3,
+            ..Default::default()
+        };
+        let rep = ingest(&root, runs, &opts, 1_000_600, &mut |r| {
+            asked.push(r.id);
+            match r.id {
+                1 => Err(format!("{}: spent", junit::DEFERRED)),
+                _ => Ok(None),
+            }
+        });
+        assert_eq!(asked, [1, 3, 4], "a run skipped is not one of the cap");
+        assert_eq!((rep.deferred, rep.pending), (true, 2));
+    }
+
+    #[test]
+    fn a_none_mark_stands_until_the_repos_globs_change() {
+        let root = scratch("globs");
+        let mut run = pick(1);
+        run.started = 1_000_000;
+        let opts = Opts::default();
+        ingest(&root, vec![run.clone()], &opts, 1_000_600, &mut |_| {
+            Ok(None)
+        });
+        assert!(done(&root, &run));
+        run.artifacts = vec!["results-*".into()];
+        assert!(!done(&root, &run), "the corrected globs are asked for");
+        let src = scratch("globs-src");
+        let art = src.join("results-unit-1");
+        std::fs::create_dir_all(&art).unwrap();
+        std::fs::write(art.join("report.xml"), "<testsuites><testsuite name=\"a.bats\" time=\"1\"><testcase classname=\"a.bats\" name=\"ok\" time=\"0.1\"/></testsuite></testsuites>").unwrap();
+        let rep = ingest(&root, vec![run.clone()], &opts, 1_000_600, &mut |_| {
+            Ok(Some(src.clone()))
+        });
+        assert_eq!((rep.ingested, rep.none), (1, 0));
+        let mark = repo_dir(&root, &run.repo).join(format!("{}.none", stem(&run)));
+        assert!(done(&root, &run) && !mark.exists());
+        run.id = 2;
+        let mark = repo_dir(&root, &run.repo).join(format!("{}.none", stem(&run)));
+        std::fs::write(&mark, "no results artifact\n").unwrap();
+        assert!(done(&root, &run), "an older mark names no globs and stands");
+    }
+
+    #[test]
     fn the_cap_stops_a_pass_and_the_budget_wait_ends_it() {
         let root = scratch("cap-root");
         let mut runs: Vec<PickRun> = (1..=5).map(pick).collect();
@@ -1346,7 +1431,7 @@ mod tests {
             },
         );
         assert!(rep.deferred);
-        assert_eq!(n, 1, "one deferred read ends the pass");
+        assert_eq!(n, 1, "one deferred read ends the owner's");
         assert!(rep.errors.is_empty());
     }
 
