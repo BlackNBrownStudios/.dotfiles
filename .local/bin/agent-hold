@@ -687,8 +687,10 @@ cmd_release() {
     return 1
   fi
   hold_locked rm -f "$f"
-  # A lifted hold is what held starts back: wake a kick (dispatch_wake) rather than wait for the timer.
-  dispatch_wake "agent-hold release $resource"
+  # A lifted hold is what held starts back: wake dispatch rather than wait for the timer, here and, when another
+  # machine holds the fleet lease, there (a kick skips itself off the holder).
+  dispatch_release_wake "agent-hold release $resource"
+  ! holds_shared || dispatch_release_holder
   notify clear -i "hold:$resource"
   notify -p low -t "go: $resource" "released (was: $reason)"
   audit_append "$(default_by)" hold.released "$resource" ok "${note:+${note# }; }was: $reason"
@@ -873,6 +875,10 @@ cmd_show() {
 
 cmd_classes() { printf '%s\n' "$DESK_CLASSES"; }
 
+# holds_shared: rc 0 when a write here goes to the other machines: these holds are the store's, and this is no
+# write under the store hook's own sync.
+holds_shared() { [[ "$HOLD_ROOT/" == "$(store_root)/"* ]] && [ -z "${AGENT_STORE_HOOK:-}" ]; }
+
 # usage: the header up to its second blank comment line, the summary and the verbs (a line count went stale).
 usage() { awk 'NR == 1 { next } $0 == "#" && ++b == 2 { exit } { sub(/^# ?/, ""); print }' "$0"; }
 
@@ -884,7 +890,7 @@ verb="${1:-}"; shift || true
 # own sync starts none.
 case "$verb" in
   set | claim | grant | lower | release)
-    [[ "$HOLD_ROOT/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
+    ! holds_shared ||
       trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 2>/dev/null' EXIT ;;
 esac
 case "$verb" in

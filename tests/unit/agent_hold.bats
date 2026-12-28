@@ -1130,6 +1130,30 @@ systemctl_calls() { grep '^systemctl ' "$NOTES_FIXTURE/calls.log" 2>/dev/null | 
   "$HOLD" release dispatch
   [ -s "$FLEET_DISPATCH_DIR/.wake" ] || fail "a lifted hold wrote no wake"
   grep -q 'agent-hold release dispatch' "$FLEET_DISPATCH_DIR/.wake"
+  # A kick starts queued items only, so the release starts a promote of the ready rows too.
+  [ -e "$HOME/.local/state/notes/board.changed" ] || fail "a lifted hold woke no promote"
+}
+
+# 2026-12-28: an unpause on the workstation woke only the workstation, whose kick skips itself off the lease holder.
+@test "a release off the lease holder pushes it, then has the holder pull it; one on the holder, or outside the store, does not" {
+  export FLEET_DISPATCH_DIR="$SANDBOX/dispatch" FLEET_HOST=wk
+  local runs="$SANDBOX/systemd-run.log"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\n' "$runs" > "$SANDBOX/bin/systemd-run"
+  printf '#!/bin/sh\nexit 0\n' > "$SANDBOX/bin/store-sync"
+  chmod +x "$SANDBOX/bin/systemd-run" "$SANDBOX/bin/store-sync"
+  : > "$runs"
+  # Negative control: on the holder the release's own wake is the kick's.
+  "$HOLD" set dispatch --by c "hot"
+  "$HOLD" release dispatch
+  [ ! -s "$runs" ] || fail "a release on the holder went over ssh: $(cat "$runs")"
+  export FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=hub
+  AGENT_HOLD_DIR="$SANDBOX/elsewhere" "$HOLD" set dispatch --by c "hot"
+  AGENT_HOLD_DIR="$SANDBOX/elsewhere" "$HOLD" release dispatch
+  "$HOLD" set dispatch --by c "hot"
+  [ ! -s "$runs" ] || fail "a set, or holds outside the store, reached the holder: $(cat "$runs")"
+  "$HOLD" release dispatch
+  run cat "$runs"
+  assert_output --regexp '^--user --quiet --collect --no-block -p RuntimeMaxSec=600 bash -c .*store-sync" --store agent --now && .*fleet-host-run.* dispatch-release .*/bin hub .*store-sync --store agent fresh'
 }
 
 # A session a hold stops requeues its item behind it (agent-land's hold gate) and posts no grant ask, so release has none
