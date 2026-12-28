@@ -756,3 +756,7 @@ canary_top_up() {
   if grep -qE ': [1-9][0-9]* queued for ' <<<"$out"; then rm -f "$DIR/canary-idle"; unset NEXT_QUEUED
   elif [ "$rc" = 0 ]; then printf '%s %s\n' "$(date +%Gw%V)" "$(date +%s)" >"$DIR/canary-idle"; fi
 }
+
+# judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.
+# With none, a read around it failed, which the log names.
+judge_failed() { printf 'could not judge the new rows (%s)' "${JUDGE_WHY:-the open rows could not all be read: agentctl logs fleet-dispatch}"; }

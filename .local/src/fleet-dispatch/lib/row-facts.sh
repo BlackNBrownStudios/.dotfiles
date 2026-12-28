@@ -23,20 +23,6 @@ cleanup_row() {
 # row_sig <row text> -> a verdict's cache key: the sig of the text the judge rules on (walk.rs sig_text).
 row_sig() { row_fact 9 "$1"; }
 
-# policy_sig -> changes whenever the policy does: it dates a verdict, it does not void one (the policy-sig store op, reads.rs).
-# Unreadable (a stale binary prints nothing) it fails, and the judge refuses (judge, verdicts.sh), so no verdict is written with an empty sig.
-policy_sig() {
-  local s; s=$(dispatch_store policy-sig --policy "$DISPATCH_POLICY" --doc "$DISPATCH_CAPABILITIES_DOC") && [ -n "$s" ] ||
-    { warn "policy_sig: fleet-dispatch store policy-sig printed nothing (a stale fleet binary?)"; return 1; }
-  echo "$s"
-}
-# skip_cut -> the epoch seconds a cached `skip` verdict's `at` must be at or after to stay in force
-# (IN_FORCE_JQ reads `at` with its offset), or nothing when DISPATCH_SKIP_TTL_HOURS is 0 and a skip
-# holds until its row, the policy or a failure changes.
-skip_cut() { [ "$DISPATCH_SKIP_TTL_HOURS" = 0 ] || echo $(( $(date +%s) - DISPATCH_SKIP_TTL_HOURS * 3600 )); }
-
-# policy_rules -> the policy's rule ids as a JSON array, for ROW_JQ's usable
-policy_rules() { judge_rules "$DISPATCH_POLICY" | jq -Rsc 'split("\n") | map(select(length > 0))'; }
 
 # load_gates -- GATE_ST, GATE_WHY and GATE_SAY by board gate tag: its state (clear, pending or dead),
 # hold_for's words and gate_wait's clause, for every gate an open row carries, from one `store gates`
@@ -116,7 +102,7 @@ walk_env() {
   export SUGGEST OFF_SAY GATES_FAILED VERDICTS DISPATCH_T3_OBSERVER UNATTENDED_TIER_CEILING DISPATCH_WORKERS \
     DISPATCH_DETAIL_CHARS DISPATCH_KINDS LAB_STAGES DISPATCH_PROFILES DISPATCH_OFF_PROJECTS DISPATCH_CLEANUP_PROJECTS \
     DISPATCH_T3_SKIP DISPATCH_T3_SKIP_WORDS DISPATCH_CLEANUP_NOT DISPATCH_T3_AUTHPR DISPATCH_POLICY \
-    DISPATCH_CAPABILITIES_DOC DISPATCH_PROJECT_MAP DISPATCH_CONF DISPATCH_FIX_TRIES DISPATCH_SKIP_TTL_HOURS SAY_QUIET
+    DISPATCH_CAPABILITIES_DOC DISPATCH_PROJECT_MAP DISPATCH_CONF DISPATCH_FIX_TRIES SAY_QUIET
   export DISPATCH_TODAY="${DISPATCH_TODAY:-$(date +%F)}"
 }
 

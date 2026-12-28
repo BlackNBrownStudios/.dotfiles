@@ -1277,7 +1277,7 @@ fn batch_take(env: &Env, file: &str) {
     eprintln!("agent-ask batch: took the recommendation on each pending pick");
 }
 
-/// How a decision sheet's question opens: fleet-dispatch's `SHEET_Q` (lib/verdicts.sh) writes it.
+/// How a decision sheet's question opens: fleet-dispatch writes it (`SHEET_OPTS`, `src/dispatch/sheet.rs`).
 /// relay.rs reads an answer to one by it; agent_ask_standing_batch.bats fails when the two drift.
 pub(crate) const SHEET_Q: &str = "Decision sheet:";
 

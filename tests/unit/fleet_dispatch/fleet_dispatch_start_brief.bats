@@ -228,7 +228,7 @@ load 'common'
   : > "$NOTES_FIXTURE/calls.log"
   run ask_failed_rows
   assert_output ''
-  run grep -cE '^agent-ask (post|line)' "$NOTES_FIXTURE/calls.log"
+  run grep -cE '^agent-ask post' "$NOTES_FIXTURE/calls.log"
   assert_output 0
 }
 
@@ -250,7 +250,7 @@ load 'common'
   stub notes '[[ " $* " == *" tag "* ]] && exit 1; exec notes-real "$@"'
   run ask_failed_rows
   assert_success
-  grep -q '^agent-ask drop sheet1' "$NOTES_FIXTURE/calls.log" || fail "sheet not cancelled"
+  grep -q '^status: cancelled' "$HOME/.agent/asks/game/sheet1.md" || fail "sheet not cancelled: $(cat "$HOME/.agent/asks/game/sheet1.md")"
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }')" 'gm-1'
   run jq -r 'select(.verdict == "cleared") | .key' "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   assert_output ''
@@ -260,7 +260,7 @@ load 'common'
   : > "$NOTES_FIXTURE/calls.log"
   run ask_failed_rows
   assert_success
-  run grep -E '^agent-ask (line|post)' "$NOTES_FIXTURE/calls.log"
+  run grep -E '^agent-ask post' "$NOTES_FIXTURE/calls.log"
   assert_failure
   run grep -c 'gm-1' "$HOME/.agent/asks/game/sheet9.md"
   assert_output 0

@@ -540,7 +540,7 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | pull-after | route) lease_guard "$1" && forge_ready || return 1 ;; starved | headroom | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
+    reap | start | fill | pull-after) lease_guard "$1" && forge_ready || return 1 ;; starved | headroom | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
   esac
   case "${1:-}" in
     run)
@@ -575,9 +575,8 @@ main() {
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;
     fill) shift; cmd_fill "$@" ;;
-    judge-batch) shift; cmd_judge_batch "$@" ;;
     pull-after) shift; cmd_pull_after "$@" ;;
-    route) shift; cmd_route "$@" ;;
+    route-settle) shift; route_settle " $*" ;;   # routerows.rs's settle move, until reap is native
     reap) cmd_reap ;;
     starved) starved_run ;;
     sprint-stalled) cmd_sprint_stalled ;;

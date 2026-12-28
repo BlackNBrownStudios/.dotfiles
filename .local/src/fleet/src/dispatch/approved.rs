@@ -130,9 +130,8 @@ fn take(gates: &Gates) {
     let (Some(kinds), Ok(verdicts)) = (kinds, latest()) else {
         return;
     };
-    let doc = sys::var("DISPATCH_CAPABILITIES_DOC").map(Into::into);
-    let doc = doc.or_else(|| Some(crate::front::local().ok()?.join("src/docs/capabilities.md")));
-    let keys = agent_core::capabilities::keys(&doc.unwrap_or_default());
+    let doc = super::verbs::judge_files().map(|f| f.1).unwrap_or_default();
+    let keys = agent_core::capabilities::keys(&doc);
     let (skip, words) = (
         crate::var("DISPATCH_T3_SKIP"),
         crate::var("DISPATCH_T3_SKIP_WORDS"),

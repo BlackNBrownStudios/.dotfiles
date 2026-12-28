@@ -5,7 +5,7 @@
 //! intake runs, or this item's session) takes it off; the other finds it gone and files nothing.
 //!
 //! Its `fleet-dispatch store` op (cli.rs routes each call to this table):
-//! inbox-plan-items --shape RE --off PROJECTS   queue the lines `RE` (SHAPE_TAG_ERE) or `#plan` names, but for those of the space-separated off projects (reconcile.sh inbox_plan_items)
+//! inbox-plan-items --shape RE --off PROJECTS   queue the lines `RE` (SHAPE_TAG_ERE) or `#plan` names, but for those of the space-separated off projects (headroom.sh exits_pass)
 
 use super::closers::{self, BoardRow};
 use super::key_text;

@@ -33,8 +33,7 @@ fill_op() {
   st=$(scratch_mktemp) || { say "fill: no temp file"; return 1; }
   (walk_env; export TRIAGE_ROUTES; [ -z "${ACTIVE_SNAP+x}" ] || export ACTIVE_SNAP
    printf '%s\x1d\x1d%s\x1d' "${GATES_OUT:-}" "${POOL_IDLE:-}" | dispatch_store "$op" --state "$st" --dry "$dry" \
-     --fresh "${FRESH_BOARD:-}" --judge-rc "${JUDGE_RC:-}" ${JUDGE_NOWAIT:+--nowait 1} --batch "$JUDGE_BATCH" \
-     --entry "$SPLIT_DIR/fleet-dispatch" --pull-secs "$WORKER_PULL_SECS" --wake-file "$DISPATCH_PROMOTE_WAKE" \
+     --fresh "${FRESH_BOARD:-}" --judge-rc "${JUDGE_RC:-}" ${JUDGE_NOWAIT:+--nowait 1} --pull-secs "$WORKER_PULL_SECS" --wake-file "$DISPATCH_PROMOTE_WAKE" \
      --rounds "$DISPATCH_PROMOTE_ROUNDS" --scratch "${SCRATCH:-}" "$@"); rc=$?
   IFS=$'\x1f' read -r ran filled held short drained jrc why fresh moved <"$st" || :
   rm -f "$st"

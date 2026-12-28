@@ -179,8 +179,25 @@ cmd_row_state() { row_state_read row-state -- "$@"; }
 # without --no-record, its KPI line. rc 1 when it is unreadable or not written, said and counted in $ROW_STATE_FAIL.
 row_state_write() { row_state_read row-state-write -- "$@"; }
 
-# routed_record -- the KPI line of a pass that routed (exits_pass), read after route_rows.
+# routed_record -- the KPI line of a pass that routed (exits_pass), read after its route-rows.
 routed_record() { row_state_read routed-record; }
+
+# exits_pass -- the run pass's moves: the pass records each row's owner (row_state_write), which starved reads, and
+# route's moves (routerows.rs, the route-rows op) take each row's from that record unless promote is held, then each size L
+# or #plan Inbox line gets its shaping item (inboxplan.rs; route-rows' rc is the pass's). main runs it after the starts, under the pass's lock: no start reads what it moves, and run before them, 38 asks held every start of the 13:31 pass for 17
+# minutes (2026-12-06). stage_held is rc 0 while held: `|| return` read it inverted, so route ran only under a promote
+# hold and board_unowned_rows climbed from 0 to 171 in a day (2026-12-07, ar-8441).
+# The pass's KPI record is read after route-rows (routed_record), so a row the pass moved counts as moved (ar-8999).
+exits_pass() {
+  pass_mark exits
+  if stage_held promote >/dev/null; then row_state_write; return 0; fi
+  row_state_write --no-record || return 0
+  local rc=0
+  (walk_env; dispatch_store route-rows --file "$ROW_STATE") || rc=$?
+  dispatch_store inbox-plan-items --shape "$SHAPE_TAG_ERE" --off "$DISPATCH_OFF_PROJECTS" </dev/null || :
+  routed_record
+  return "$rc"
+}
 
 # starved -- `fleet-dispatch starved`: rc 1 and the lines naming what is starved, led on a trip by a `reason:` line the Sentinel
 # watch queue-starved puts in its page; every run rewrites STARVED_REC (the hub's starve line). The whole probe is Rust (starved.rs,

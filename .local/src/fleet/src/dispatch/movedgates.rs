@@ -7,16 +7,15 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! follow-moved-gates DEAD...     retag each open row gated on one of these dead rows, each move in the journal (reconcile.sh follow_moved_gates)
-//! moved-copies --self ID DEAD... `<dead> TAB <the open rows its work went to>` a line, the open board on stdin; exit 1 when a read failed (verdicts.sh route_rows, its ungate move)
 
 use super::closers::{self, BoardRow};
 use super::key_text;
-use super::op::{lines, Ops};
+use super::op::Ops;
 use super::sys::{self, TOOL};
 use crate::ask::sys::Opt;
-use crate::call::{need, say};
+use crate::call::say;
 use crate::ere::Ere;
-use crate::json::{self, Value};
+use crate::json::Value;
 use crate::links_rules::open_rows;
 use std::collections::{HashMap, HashSet};
 
@@ -25,16 +24,22 @@ pub(crate) const OPS: &Ops = &[
         follow(&c.words);
         Ok(0)
     }),
-    ("moved-copies", &["--self"], usize::MAX, |c| {
-        let gated = need(c, "--self")?;
-        let board = json::parse(&c.stdin_text()?).ok_or("moved-copies: the board is no JSON")?;
-        let Some(copies) = Copies::load(&c.words, rows_by_id) else {
-            return Ok(1);
-        };
-        let to = |dead: &String| format!("{dead}\t{}", copies.of(dead, gated, &board).1.join(" "));
-        lines(c.words.iter().map(to).collect())
-    }),
 ];
+
+/// Each dead row with the open rows its work went to, for the row `gated` that waits on them, in the
+/// order asked; None when a read failed (route's ungate move).
+pub(super) fn copies(
+    gated: &str,
+    dead: &[String],
+    board: &Value,
+) -> Option<Vec<(String, Vec<String>)>> {
+    let copies = Copies::load(dead, rows_by_id)?;
+    Some(
+        dead.iter()
+            .map(|d| (d.clone(), copies.of(d, gated, board).1))
+            .collect(),
+    )
+}
 
 /// What the dead rows' drops say of where their work went, read once for a set of dead rows.
 struct Copies {
@@ -216,6 +221,7 @@ fn retag(row: &Value, gate: &str, to: &[String], end: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json;
 
     fn rows(text: &str) -> Vec<Value> {
         json::values(text)

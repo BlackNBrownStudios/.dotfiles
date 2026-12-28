@@ -8,7 +8,7 @@
 #   fleet-dispatch covered           the projects an untagged worker takes: stage dev or later (a draft only dispatches its stage rollup row and the rows under it), a repo, not on DISPATCH_OFF_PROJECTS
 #   fleet-dispatch report            latest verdict per row: picked or skipped, and why
 #   fleet-dispatch verdicts          the same as JSON lines, each with plan: true for a skip by a DISPATCH_PLAN_RULES rule
-#   fleet-dispatch route [--dry-run] move each unowned row by its row_state: a shaping item, the human sheet, a gate tag or a story link; it posts no ask (cmd_route; each run pass does)
+#   fleet-dispatch route [--dry-run] move each unowned row by its row_state: a shaping item, the human sheet, a gate tag or a story link; it posts no ask (fleet src/dispatch/routerows.rs; each run pass does)
 #   fleet-dispatch fill [--dry-run] [--json] [--wake]  promote picked board rows into agent-queue; --dry-run lists them; --wake is fleet-promote.path's promote on a board save
 #   fleet-dispatch promote --project P [--profile X] [--agent] [--restart] [--tags T] (--raw LINE | --row ID)  queue one board row as it stands: the Board tab's Start (--raw), or by its id (--row), in `## Waiting` too, where its gates answer; an off project's row is refused (only start --now takes one); --tags rides on the item; --restart takes a started row no live item holds (row_restart)
 #   fleet-dispatch pull-after [--queue-only] ID  promote, and start unless normal, low or --queue-only, the open rows gated #after/ID: a kick or a pass runs it on the event agent-queue leaves when ID's item closes ok (serve_events), and a pass runs it --queue-only for a row closed with no item (pull_closed_after)
@@ -104,8 +104,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/queue.sh"
 # shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/verdicts.sh"
-# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/fill.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/hosts.sh"
@@ -168,7 +166,6 @@ esac
 # item), so it carries on without a nudge: on 2026-11-16 restored sessions sat idle until the human
 # nudged each one.
 : "${RESTORE_PROMPT:=fleet-dispatch restore reopened this session after its tmux server was lost (a crash or reboot). Carry on with queue item %s from where you stopped; first check what changed while you were down (git status, your PR, agent-queue show %s).}"
-: "${DISPATCH_JUDGE_CMD:=agentctl-run --agent dispatch-judge}"
 # Projects whose work runs on the home cluster: only their items wait while the cluster is red or
 # unreadable (`fleet-shepherd infra`: its nodes and components, not its watches; `store cluster-item`, pick_item). On 2026-11-23 a failing cluster-janitor watch turned the k3s domain red
 # twice for 15 minutes and the machine-wide gate held every start, Unity included.
@@ -181,23 +178,10 @@ esac
 : "${DISPATCH_CLOSE_DECISION:=superseded by #[0-9]+|on its base at [0-9a-f]{7,40\}}"   # ERE, case-blind (the \} keeps the brace in the default; bare, it closed the expansion and the sha alternative never matched): the land brief's close reasons that cite a decision; an adopt item's close comment that matches one closes the item cancelled as done and drops its row (adopt_close_decision)
 : "${DISPATCH_CLOSE_ANSWERS:=close|drop|cancel}"   # ERE, case-blind: the answers of a cited ask that decide a close (adopt_close_decision)
 : "${DISPATCH_CLOSE_COMMENT_S:=300}"   # mechanism: how long before closedAt a PR comment may be made to be the close's own (gh pr close -c posts it a second before) (adopt_close_decision)
-: "${DISPATCH_HUMAN_CLASSES:=knowledge external taste}"   # the decision classes of the ask policy (.config/agent-ask/policy.md "The human's") a human-rule skip may name in place of a capabilities.md key (the capability-names store op): a choice, so such a skip takes a shaping item that posts it as one ask, never a sheet line (row-state skip_move)
-# The judge's policy is its agent conf's PROMPT (agentctl-run puts it ahead of the rows); read
-# here so a policy edit re-judges rows (policy_sig), and for the rule ids a verdict may name.
-: "${DISPATCH_POLICY:=$(. "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/dispatch-judge.conf" 2>/dev/null; printf '%s' "${PROMPT:-}")}"
-# Its reply shape is the conf's SCHEMA; each call holds it to exactly the rows it sends (judge).
-: "${DISPATCH_SCHEMA:=$(. "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/dispatch-judge.conf" 2>/dev/null; printf '%s' "${SCHEMA:-}")}"
 # .local/bin: where the sibling tools and ../lib are (SPLIT_BIN, set by the tool libs block).
 HERE=$SPLIT_BIN
 # shellcheck source=../lib/row-tags.sh
 . "$HERE/../lib/row-tags.sh"   # tag_of, row_size_set: a row's #<namespace>/ tags and its size
-# shellcheck source=../lib/fmt.sh
-. "$HERE/../lib/fmt.sh"   # JQ_EPOCH: IN_FORCE_JQ reads a stamp with its offset
-# shellcheck source=../lib/judge.sh
-. "$HERE/../lib/judge.sh"
-# shellcheck source=../lib/capabilities.sh
-. "$HERE/../lib/capabilities.sh"   # capability_keys: the person a human-rule skip names (the capability-names store op)
-: "${DISPATCH_CAPABILITIES_DOC:=$HERE/../src/docs/capabilities.md}"
 # shellcheck source=../lib/human-ask.sh
 . "$HERE/../lib/human-ask.sh"   # HUMAN_ASK_JQ: human_ask, fresh_ask
 # shellcheck source=../lib/board-keys.sh
@@ -467,32 +451,6 @@ def runs_now($now; $h): .priority == "urgent" or fresh_ask($now; $h);'
 # per pass, and the item routes on the real pick once the classifier answers. A row with no cached_at
 # (written before the TTL) is past it.
 LANE_FALLBACK_TTL=${LANE_FALLBACK_TTL:-900}
-
-# IN_FORCE_JQ: in_force($tries), of one row's verdict records in file order, the ones still in force.
-# A `failed` record (its item ended failed, or its row sat orphaned) expires every verdict before it,
-# so the row is judged again, or picked again when it is `gated` and needs no verdict. Once $tries
-# (DISPATCH_FIX_TRIES) failed records follow the row's last `cleared`, the newest of them holds the
-# row whatever changed, and ask_failed_rows asks the human; the `cleared` it writes with that ask
-# starts the count again. A `failed` with `hold: true` (a cause a retry cannot change, as promote
-# records it) holds at once. `error` records stay in, for the reader to skip or show. A `skip` whose `at`
-# is before $skip_cut (skip_cut: epoch seconds DISPATCH_SKIP_TTL_HOURS ago, "" when off) is no longer in
-# force, so the row is judged again: a skip waits on an event (a PR landing, a run, a date) that the row
-# text never records. A human-lane skip holds past that cut: the row is already on the person's sheet, so
-# a fresh judgement could only cost a judge call every TTL (the retired `hold` exit did this through its stamp;
-# the `exit` an old record carries is not read). Only a skip expires by age: `failed` records count until a `cleared`
-# follows them (ask_failed_rows writes that with its ask), wherever the row moved in between.
-IN_FORCE_JQ="$JQ_EPOCH"'
-  def in_force($tries; $skip_cut):
-    to_entries as $e
-    | ([$e[] | select(.value.verdict == "cleared") | .key] | max // -1) as $c
-    | [$e[] | select(.value.verdict == "failed")] as $f
-    | [$f[] | select(.key > $c)] as $n
-    | if ($n | length) > 0 and (($n | length) >= $tries or any($n[]; .value.hold == true)) then [$f[-1].value]
-      else ([$f[] | .key] | max // -1) as $lf
-        | [$e[] | select(.key > $lf and .value.verdict != "failed" and .value.verdict != "cleared")
-            | select(.value.verdict != "skip" or $skip_cut == "" or .value.owner == "human" or .value.at == null
-                or ((.value.at | epoch) // 0) >= ($skip_cut | tonumber)) | .value]
-      end;'
 
 # --- judgment ------------------------------------------------------------------------
 

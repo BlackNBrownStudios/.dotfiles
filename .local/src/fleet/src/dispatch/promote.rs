@@ -89,6 +89,19 @@ pub(super) fn pick(row: &Value, tags: &str, pass_gates: &str, rules: &Rules) -> 
     promote(&row, &ask, rules).map(|t| t.said)
 }
 
+/// route's shape move: the row promoted as a `shaping` check item whose task is `task` (the item ends in
+/// board rows, never a PR, and check's exit is report, so a close reads unrated, not no-pr, ar-8837).
+/// False for a row not promoted, its why said.
+pub(super) fn shaping(row: &Value, task: &str, rules: &Rules) -> bool {
+    let ask = Ask {
+        tags: "shaping".into(),
+        task: task.to_string(),
+        kind: "check".into(),
+        ..Ask::default()
+    };
+    promote(&Row::of(row), &ask, rules).is_some()
+}
+
 /// The row promote is asked for, as a pass's candidate names it; `text` is empty on a hand promote.
 #[derive(Clone, Default)]
 pub(super) struct Row {
@@ -163,7 +176,7 @@ struct Ask {
     /// A hand start or promote, which the human runs past the promote hold.
     hand: bool,
     model: String,
-    /// The item's type in place of the one the row's words give (route_rows files a shaping item as check,
+    /// The item's type in place of the one the row's words give (route files a shaping item as check,
     /// whose exit is report, ar-8837); a plan row ignores it.
     kind: String,
     /// A gate the caller has proof is clear: pull-after's row, which may still read open.

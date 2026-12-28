@@ -13,7 +13,7 @@ use crate::dispatch_conf::{verdicts_file, Conf, EX_CONFIG};
 use crate::dispatch_constants::{DISPATCH_SKIP_TTL_HOURS, DISPATCH_STARVED_MIN};
 use crate::front::Verb;
 use crate::json;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 pub const VERBS: &[(&str, Verb)] = &[
@@ -51,6 +51,7 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("rollup", crate::dispatch::rollup_pass::rollup_verb),
     ("direct-land", crate::dispatch::direct::direct_land_verb),
     ("promote", crate::dispatch::promote::verb),
+    ("route", crate::dispatch::routerows::verb),
     ("trainee-files", crate::dispatch::trainee_gate::files_verb),
     ("trainee-patch", crate::dispatch::trainee_verbs::patch_verb),
     (
@@ -127,27 +128,41 @@ fn path_set(c: &Conf, key: &str) -> Option<String> {
     c.get(key).filter(|v| !v.is_empty())
 }
 
-/// `policy_sig`: the policy file is DISPATCH_POLICY, else the PROMPT of dispatch-judge.conf; the
-/// capabilities doc is DISPATCH_CAPABILITIES_DOC, else the checkout's `.local/src/docs/capabilities.md`.
-pub(super) fn sig() -> Result<String, i32> {
+/// A key of dispatch-judge.conf (`$AGENTCTL_CONF_DIR`, else ~/.config/agentctl/agents), as the
+/// entry sourced it; None when the conf or the key is missing or empty.
+fn agent_conf(key: &str) -> Option<String> {
+    let dir = std::env::var("AGENTCTL_CONF_DIR")
+        .ok()
+        .filter(|d| !d.is_empty())
+        .map_or_else(
+            || agent_core::session::home().join(".config/agentctl/agents"),
+            PathBuf::from,
+        );
+    let home = agent_core::session::home().display().to_string();
+    let text = std::fs::read_to_string(dir.join("dispatch-judge.conf")).unwrap_or_default();
+    agent_core::conf::assignments(&text, &home)
+        .into_iter()
+        .rev()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v)
+        .filter(|v| !v.is_empty())
+}
+
+/// A judge setting: `key` of the dispatch conf or environment, else `conf_key` of dispatch-judge.conf.
+pub(super) fn judge_conf(key: &str, conf_key: &str) -> Option<String> {
+    conf()
+        .ok()
+        .and_then(|c| path_set(&c, key))
+        .or_else(|| agent_conf(conf_key))
+}
+
+/// The policy file (DISPATCH_POLICY, else the PROMPT of dispatch-judge.conf) and the capabilities
+/// doc (DISPATCH_CAPABILITIES_DOC, else the checkout's `.local/src/docs/capabilities.md`).
+pub(super) fn judge_files() -> Result<(PathBuf, PathBuf), i32> {
     let c = conf()?;
-    let policy = path_set(&c, "DISPATCH_POLICY").unwrap_or_else(|| {
-        let dir = std::env::var("AGENTCTL_CONF_DIR")
-            .ok()
-            .filter(|d| !d.is_empty())
-            .map_or_else(
-                || agent_core::session::home().join(".config/agentctl/agents"),
-                PathBuf::from,
-            );
-        let home = agent_core::session::home().display().to_string();
-        let text = std::fs::read_to_string(dir.join("dispatch-judge.conf")).unwrap_or_default();
-        agent_core::conf::assignments(&text, &home)
-            .into_iter()
-            .rev()
-            .find(|(k, _)| k == "PROMPT")
-            .map(|(_, v)| v)
-            .unwrap_or_default()
-    });
+    let policy = path_set(&c, "DISPATCH_POLICY")
+        .or_else(|| agent_conf("PROMPT"))
+        .unwrap_or_default();
     let doc = match path_set(&c, "DISPATCH_CAPABILITIES_DOC") {
         Some(d) => PathBuf::from(d),
         None => crate::front::local()
@@ -157,7 +172,13 @@ pub(super) fn sig() -> Result<String, i32> {
             })?
             .join("src/docs/capabilities.md"),
     };
-    Ok(reads::policy_sig(Path::new(&policy), &doc))
+    Ok((PathBuf::from(policy), doc))
+}
+
+/// `policy_sig` over [`judge_files`].
+pub(super) fn sig() -> Result<String, i32> {
+    let (policy, doc) = judge_files()?;
+    Ok(reads::policy_sig(&policy, &doc))
 }
 
 fn item_tier(args: &[String]) -> i32 {

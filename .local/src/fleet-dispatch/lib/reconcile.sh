@@ -2,6 +2,24 @@
 # fleet-dispatch lib/reconcile.sh: After a reap, reconciles the board with the queue: answered and moved gates, failed-row asks, orphaned starts and plan reconcile.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
+# How a decision sheet's question opens (fleet src/ask/due.rs SHEET_Q, which writes it: sheet.rs), so settle tells a sheet's answer
+# from any other ask's; agent_ask_standing_batch.bats fails when the two drift.
+SHEET_Q='Decision sheet:'
+
+# sheet_join <profile> <project> <row id> <recommendation> <line text> <board json> [old gate] -- the row as a line of its
+# board's one open decision sheet (fleet src/dispatch/sheet.rs). The caller declares `local -A sheet_of=()`, which keeps
+# the sheet each <profile>/<project> joined this run, since <board json> was read before it. rc 1 when no sheet took it.
+sheet_join() {
+  local aid
+  aid=$(dispatch_store sheet-join --profile "$1" --project "$2" --id "$3" --rec "$4" --text "$5" --gate "${7:-}" \
+    --sheet "${sheet_of[$1/$2]:-}" <<<"$6") || return 1
+  sheet_of[$1/$2]=$aid
+}
+
+# sheet_row <profile> <project> <row id> <row body> [detail line]... -- hand the agent row to the human in place
+# (sheet.rs to_human). rc 1 when notes would not retag it.
+sheet_row() { dispatch_store sheet-row --profile "$1" --project "$2" --id "$3" --body "$4" -- "${@:5}"; }
+
 # land_row <project> <row id> -- closes an open agent row whose work merged while it stayed open (fleet
 # src/dispatch/orphans.rs); 0 closed or its PR is open, 1 no PR holds it, 2 its forge did not answer, 3 the done
 # items were not read.
@@ -36,7 +54,7 @@ reap_reconcile() {
   return 0
 }
 
-# cancel_shaped_away -- a queued shaping item (route_rows `shape`) whose row reads closed by id (done, or dropped: a
+# cancel_shaped_away -- a queued shaping item (route's `shape`, routerows.rs) whose row reads closed by id (done, or dropped: a
 # split by hand, the human's drop) is cancelled as moot, its why the row's marker: its brief is to rewrite or split
 # a row no board shows open any more, so a start would only find that out, and left queued it reads as live work.
 # Only a queued one: a started item's session is the one shaping, and closes its own item. A row the id read does not
@@ -110,7 +128,7 @@ ask_failed_rows() {
 # line: start, sheet, leave, drop or inbox, else nothing (the answer does not decide it). The row's own word first
 # ("gm-4 sheet", "gm-4: leave", "gm-4:leave"; drop only so, by the human's word); on a project line ([project] given),
 # then the project's word ("gungan inbox", PROJECT_WORD: no drop); else the one bulk option the rest of the answer
-# names, every "<id> <word>" pair cut: recs is the line's own recommendation (a project line's "(project, leave)" or "(project, inbox)", project_join), start-all,
+# names, every "<id> <word>" pair cut: recs is the line's own recommendation (a project line's "(project, leave)" or "(project, inbox)", routerows.rs project_lines), start-all,
 # sheet-all and leave-all their word. inbox is a project line's word alone: a row's own inbox elsewhere decides nothing.
 SHEET_WORD='([[:space:]]*[:=][[:space:]]*|[[:space:]]+)(start|sheet|leave|drop|inbox)([^a-z0-9_-]|$)'
 PROJECT_WORD='([[:space:]]*[:=][[:space:]]*|[[:space:]]+)(start|sheet|leave|inbox)([^a-z0-9_-]|$)'
@@ -597,9 +615,6 @@ plan_fix_row() {
   # 3: an open twin, or the item that owns its cause holds it; 4: the outbox took it, where inbox-triage joins a later twin.
   case "$rc" in 0|3|4) logline "filed a fix row for $(basename "$1"): agent-queue refuses its Phases checklist" ;; *) return 1 ;; esac
 }
-
-# inbox_plan_items -- queues a shaping item for each size L or #plan Inbox line (fleet src/dispatch/inboxplan.rs).
-inbox_plan_items() { dispatch_store inbox-plan-items --shape "$SHAPE_TAG_ERE" --off "$DISPATCH_OFF_PROJECTS" </dev/null || :; }
 
 # epic_verify_task <profile> <project> <epic id> <title> <evidence dir> -> the task of a verify item
 # (reconcile_epics): what the epic promised, proof of it seen live, and the epic closed on that proof.

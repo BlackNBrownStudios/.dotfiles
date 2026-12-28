@@ -204,7 +204,7 @@ impl Facts {
             triage_files::fresh(Path::new(&spent), stale, SystemTime::now()).unwrap_or_default();
         let facts = Facts {
             sig: verbs::sig()?,
-            rules: crate::judge::rules(Path::new(&var("DISPATCH_POLICY"))),
+            rules: crate::judge::rules(&verbs::judge_files()?.0),
             games: rowfacts::game_areas(rows.clone()),
             board,
             routed,
