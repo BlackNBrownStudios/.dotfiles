@@ -71,7 +71,11 @@ impl Line {
             .map(|w| w.text())
             .unwrap_or_default();
         let note = if !from.is_empty() && cutter.is_empty() {
-            let keys = if repo == proj { repo.clone() } else { format!("{proj} or its repo {repo}") };
+            let keys = if repo == proj {
+                repo.clone()
+            } else {
+                format!("{proj} or its repo {repo}")
+            };
             format!("no cut_workflow for {keys} in {}", scope::cut_conf())
         } else {
             String::new()
