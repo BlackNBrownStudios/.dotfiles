@@ -259,6 +259,46 @@ fn a_closed_row_and_a_written_lesson_count_when_their_call_worked() {
 }
 
 #[test]
+fn a_subagent_run_is_its_agent_type_the_model_that_answered_and_when() {
+    let dir = Scratch::new("reads-subagents");
+    let (main, sub) = (dir.0.join("s.jsonl"), dir.0.join("s/subagents"));
+    write(&main, "{}\n");
+    let reader = Reader::new(shipped());
+    let runs = || reader.read(&main).unwrap().at("subagent_runs").to_json();
+    assert_eq!(runs(), "[]");
+    let said = |model: &str, at: &str| {
+        format!(
+            r#"{{"type":"assistant","timestamp":"{at}","message":{{"model":"{model}","content":[]}}}}"#
+        ) + "\n"
+    };
+    // the meta's model is what was asked for, so the transcript's wins; an API error's record is no answer
+    write(
+        &sub.join("agent-a.meta.json"),
+        r#"{"agentType":"Explore","model":"inherit"}"#,
+    );
+    let user =
+        r#"{"type":"user","timestamp":"2026-12-01T00:00:00.000Z","message":{"content":"go"}}"#;
+    let answers = [
+        said("<synthetic>", "2026-12-01T00:00:01.000Z"),
+        said("claude-sonnet-5-5", "2026-12-01T00:00:02.000Z"),
+        said("claude-opus-4-1", "2026-12-01T00:00:03.000Z"),
+    ];
+    write(
+        &sub.join("agent-a.jsonl"),
+        &format!("{user}\ntorn {{\n{}", answers.concat()),
+    );
+    // no file beside it names a type; one with no answer ran on no model
+    let early = said("claude-opus-4-1", "2026-11-30T00:00:00.000Z");
+    write(&sub.join("deep/agent-b.jsonl"), &early);
+    write(&sub.join("agent-c.jsonl"), user);
+    write(&sub.join("other.jsonl"), &early);
+    assert_eq!(
+        runs(),
+        r#"[{"type":null,"model":"claude-opus-4-1","at":"2026-11-30T00:00:00.000Z"},{"type":"Explore","model":"claude-sonnet-5-5","at":"2026-12-01T00:00:02.000Z"}]"#
+    );
+}
+
+#[test]
 fn links_come_from_the_attachment_record_of_a_transcript_and_its_subagents() {
     let dir = Scratch::new("reads-links");
     let link = |id: &str| {

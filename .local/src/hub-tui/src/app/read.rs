@@ -3,7 +3,7 @@
 use super::*;
 
 impl App {
-    /// Whether the page shown draws a Boards read: the card tabs, Projects and Tasks (the fleet state),
+    /// Whether the page shown draws a Boards read: Home and the Overview, Projects and Tasks (the fleet state),
     /// Log (its days, history and changes), Flow (done's merges by hour, `Boards::today`),
     /// Reports' Rundowns and Sessions' Sessions inner tab (the table's states); Runners and
     /// Shepherd read their own (rule 10).
@@ -11,7 +11,7 @@ impl App {
         match self.tab {
             Tab::Projects | Tab::Tasks | Tab::Log | Tab::Flow => true,
             Tab::Reports => self.on.reports == "rundowns",
-            t => t.cards() || (t == Tab::Sessions && self.sessions_inner == "sessions"),
+            t => t.home_reads() || (t == Tab::Sessions && self.sessions_inner == "sessions"),
         }
     }
 
@@ -1114,6 +1114,8 @@ impl App {
         if self.tasks_read.done() {
             self.read_tasks();
         }
+        self.open_wanted();
+        self.want_proj_page();
         self.read_sprint_due();
     }
 
@@ -1344,9 +1346,11 @@ impl App {
         )
     }
 
-    /// Open the project a `hub tab projects <name>` named, once the cards are read.
+    /// Open the project a `hub tab projects <name>` named, once the cards, the queue that orders
+    /// them and the feed that lists the sprint windows have all answered. The caller asks for the
+    /// project's page (`want_proj_page`): `--once` has read it already.
     pub(super) fn open_wanted(&mut self) {
-        if self.projects.is_none() {
+        if self.projects.is_none() || self.queue.is_none() || self.tasks.is_none() {
             return;
         }
         if let Some(name) = self.pv.want.take() {
