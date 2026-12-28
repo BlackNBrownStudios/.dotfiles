@@ -549,6 +549,7 @@ jobs:
         run: |
           files=$(<"$RUNNER_TEMP/files")
           [ -n "$files" ] || { echo "::error::this step read no files (shell: ${BASH_VERSION:-not bash})"; exit 1; }
+          export SHARD_TREE_AT=$(($(date +%s) + 600 - 60))   # a shard still going prints its process tree (tests/run-bats.sh)
           [ "$SHARD_STOP" != true ] || export SHARD_DEADLINE=$(($(date +%s) + 600 - 45))
           tests/docker.sh test-files FILES="$(tr '\n' ' ' <<<"$files")"
       - name: Upload JUnit
