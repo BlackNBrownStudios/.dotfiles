@@ -57,3 +57,64 @@ fn a_mark_counts_for_the_lesson_it_sits_in() {
     let three = r#"{"title":"three","seen":1,"last":"2026-11-06","claim":"three","file":"a.md"}"#;
     assert_eq!(rows, [one, three]);
 }
+
+/// A transcript whose one Bash call ran `command`.
+fn transcript(path: &Path, command: &str) {
+    let call = Value::obj(vec![
+        ("type", json::text("tool_use")),
+        ("name", json::text("Bash")),
+        ("input", Value::obj(vec![("command", json::text(command))])),
+    ]);
+    let message = Value::obj(vec![("content", Value::Arr(vec![call]))]);
+    let record = Value::obj(vec![
+        ("type", json::text("assistant")),
+        ("message", message),
+    ]);
+    write(path, &format!("{}\n", record.to_json()));
+}
+
+#[test]
+fn a_transcript_that_will_not_read_counts_in_neither_window_count() {
+    let dir = Scratch::new("lessons-unread");
+    let (hit, miss) = (dir.0.join("hit.jsonl"), dir.0.join("miss.jsonl"));
+    transcript(&hit, "killall x");
+    transcript(&miss, "ls");
+    let gone = dir.0.join("pruned.jsonl");
+    let lesson = Lesson {
+        sig: r"(^|[;&|]\s*)killall\s".to_string(),
+        since: "2026-10-02".to_string(),
+        file: "p.md".to_string(),
+        claim: "Name the pid.".to_string(),
+    };
+    let row = |path: &Path, updated: f64| {
+        Value::obj(vec![
+            ("project", json::text("p")),
+            ("updated", Value::Num(updated)),
+            ("transcript", json::text(&path.display().to_string())),
+        ])
+    };
+    let registry = [
+        row(&hit, 10.0),
+        row(&miss, 11.0),
+        row(&gone, 12.0),
+        row(&hit, 99.0),
+    ];
+    assert_eq!(effect::measure(&registry, &lesson, 0.0, 50.0), Ok((2, 1)));
+    // pruned between the listing and the read: named on stderr, counted in neither
+    let read = effect::matched(
+        &lesson.sig,
+        &[hit.as_path(), gone.as_path(), miss.as_path()],
+    );
+    assert_eq!(read, Ok((2, 1)));
+    assert_eq!(effect::matched(&lesson.sig, &[gone.as_path()]), Ok((0, 0)));
+}
+
+#[test]
+fn a_registry_value_that_is_not_an_object_is_skipped_not_fatal() {
+    let dir = Scratch::new("lessons-registry");
+    let rows = "{\"session_id\":\"a\",\"updated\":1}\n[1]\n{\"session_id\":\"b\",\"updated\":2}\n";
+    write(&dir.0.join("p/sessions.jsonl"), rows);
+    let got = effect::registry(&dir.0).unwrap();
+    let ids: Vec<&str> = got.iter().map(|r| r.str_at("session_id")).collect();
+    assert_eq!(ids, ["a", "b"]);
+}

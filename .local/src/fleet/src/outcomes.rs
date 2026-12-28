@@ -116,11 +116,34 @@ pub fn newest(
     files: &[PathBuf],
     only: Option<&BTreeSet<String>>,
 ) -> Result<BTreeMap<String, String>, String> {
+    newest_with(files, only, Err::<(), String>)
+}
+
+/// [`newest`], with `bad` given each file it cannot read and each value that is not JSON or not an
+/// object: an `Err` from it fails the read, an `Ok` skips that file or value (text that is not JSON
+/// still ends its file, as it ends jq's read).
+pub fn newest_with(
+    files: &[PathBuf],
+    only: Option<&BTreeSet<String>>,
+    mut bad: impl FnMut(String) -> Result<(), String>,
+) -> Result<BTreeMap<String, String>, String> {
     let mut out: BTreeMap<String, (Seen, String)> = BTreeMap::new();
     for f in files {
-        let text = read(f)?;
+        let text = match read(f) {
+            Ok(text) => text,
+            Err(why) => {
+                bad(why)?;
+                continue;
+            }
+        };
         for r in values(f, &text) {
-            let Row { id, seen, span } = r?;
+            let Row { id, seen, span } = match r {
+                Ok(row) => row,
+                Err(why) => {
+                    bad(why)?;
+                    continue;
+                }
+            };
             let Some(id) = id.filter(|id| only.is_none_or(|o| o.contains(id))) else {
                 continue;
             };
