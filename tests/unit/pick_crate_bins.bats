@@ -54,7 +54,8 @@ EOF
 
 @test "a #[path] attribute line picks every bin" {
   local line
-  for line in '#[path = "c.rs"] mod c;' '    #[path="c.rs"]' '#[cfg(test)] #[path = "c.rs"] mod c;'; do
+  for line in '#[path = "c.rs"] mod c;' '    #[path="c.rs"]' '#[cfg(test)] #[path = "c.rs"] mod c;' \
+    'mod t { #[path = "c.rs"] mod c; }' '#[path'; do
     printf '%s\npub fn b() {}\n' "$line" >"$C/src/b.rs"
     run crate_bins k k/src/a.rs
     assert_success
