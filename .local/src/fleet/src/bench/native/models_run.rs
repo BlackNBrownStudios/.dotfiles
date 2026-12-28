@@ -238,12 +238,18 @@ fn models_json(
     );
     let items = Temp::new(items_cut(now, days, by, cache)?.as_bytes())?;
     let outcomes = Temp::new(outcomes_latest()?.as_bytes())?;
-    let ci = Temp::new(ci_claimed(&ci_path()?).as_bytes())?;
+    let ci = Temp::new(fs::read(ci_path()?).unwrap_or_default().as_slice())?;
     let sess = match sessions {
         Some(c) => {
-            let attr =
-                json::parse(&reads::source_attr(now, c)?).ok_or("the sources are unreadable")?;
-            attr.at("sessions").to_json() + "\n"
+            // unreadable sources leave the points columns empty, as the bash did
+            let attr = reads::source_attr(now, c)
+                .ok()
+                .and_then(|t| json::parse(&t))
+                .map_or(Value::Null, |v| v.at("sessions").clone());
+            match attr {
+                Value::Null => "{}\n".to_string(),
+                v => v.to_json() + "\n",
+            }
         }
         None => "{}\n".to_string(),
     };
@@ -462,8 +468,10 @@ pub(super) fn kpi_tokens() -> String {
         };
         let sessions: Vec<f64> = v
             .at("by_kind")
-            .items()
+            .entries()
             .iter()
+            .map(|(_, k)| k)
+            .chain(v.at("by_kind").items())
             .filter_map(|k| k.at("sessions").as_f64())
             .collect();
         let sessions = if sessions.is_empty() {
