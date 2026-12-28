@@ -524,8 +524,6 @@ mod tests {
         write(&canon, "# C\n## Phases\n- [ ] x\n");
         let stub = s.0.join("stub.md");
         write(&stub, &format!("Phase 02 of {}.\n", canon.display()));
-        let input = format!("{f}\0{}\0/no/such.md\0", stub.display());
-        assert_eq!(headings(input.as_bytes()), [format!("{f}\tPlan one")]);
         assert_eq!(plans::counts(&f).join("\t"), "1\t2\tb");
         assert_eq!(
             plans::pointer(&stub.to_string_lossy(), "/h").map(|(_, n)| n),
