@@ -806,6 +806,11 @@ STUB
   assert_success
 }
 
+@test "desks lists the agent machine's desktop, the one resource sessions take one at a time (ar-11679)" {
+  run "$HOLD" desks
+  assert_success; assert_output 'mac-desktop'
+}
+
 @test "release frees a claim only for its holder; --force frees one whose holder is gone (ar-751)" {
   "$HOLD" claim mac-desktop --by agent-42 "store form"
   # another session, by its own names or another --by, is refused and the claim stays
