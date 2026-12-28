@@ -174,6 +174,30 @@ private_pr() {
   assert_output --partial 'land it next (agent-land 8 --repo kblack0610/.dotfiles-private --item hc-x)'
 }
 
+@test "a head behind main is checked merged with main, so a row private main dropped with it gives no land-first advice (ar-11510)" {
+  # #6823 and dotfiles-private#670: the head drops id a and its private PR row a, while public main and private main both
+  # dropped o after the head was cut. Read at the merge base, o was red on both sides and hid that #8 needs the head.
+  private_pr 8
+  git -C "$T/pub" checkout -q main
+  printf 'a\nc\nd\ne\no\n' >"$T/pub/code.ids" && touch "$T/pub/both"
+  git -C "$T/pub" add -A && git -C "$T/pub" commit -qm 'names o, both ways' && git -C "$T/pub" push -q origin main 2>/dev/null
+  git -C "$T/pub" checkout -qB pr-42
+  printf 'c\nd\ne\no\n' >"$T/pub/code.ids" && git -C "$T/pub" commit -qam 'drops a'
+  git -C "$T/pub" checkout -q main
+  printf 'a\nc\nd\ne\n' >"$T/pub/code.ids" && git -C "$T/pub" commit -qam 'drops o' && git -C "$T/pub" push -q origin main 2>/dev/null
+  git -C "$T/pub" checkout -q pr-42 && git -C "$T/pub" fetch -q origin
+  printf 'a\nc\nd\ne\no\n' >"$T/priv/rows" && git -C "$T/priv" commit -qam 'rows o' && git -C "$T/priv" push -q origin main 2>/dev/null
+  printf 'a\nc\nd\ne\n' >"$T/priv/rows" && git -C "$T/priv" commit -qam 'drops o' && git -C "$T/priv" push -q origin main 2>/dev/null
+  git -C "$T/priv" checkout -qb drop-a && printf 'c\nd\ne\n' >"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'drops a' && git -C "$T/priv" push -q origin HEAD:refs/pull/8/head 2>/dev/null
+  git -C "$T/priv" checkout -q main
+  run land
+  assert_success
+  assert_output --partial "overlay: #42 is behind origin/main, so the gate checks it merged with $(git -C "$T/pub" rev-parse origin/main | cut -c1-8)"
+  assert_output --partial 'each need the other'
+  refute_output --partial 'land it first'
+}
+
 @test "a PR in any other repo runs nothing" {
   rm -rf "$T/priv"
   run land Kblack0610/other#42
