@@ -14,7 +14,7 @@
 {"call":["locked","nope.x"],"rc":1,"out":"","err":"","files":""}
 {"call":["agent-session"],"rc":1,"out":"","err":"","files":""}
 {"call":["agent-session"],"env":{"CODEX_THREAD_ID":"t1"},"rc":0,"out":"CODEX_THREAD_ID=t1","err":"","files":""}
-{"call":["agent-session"],"env":{"AGENT_QUEUE_ITEM":"ar-1","CLAUDECODE":"1"},"rc":0,"out":"CLAUDECODE=1","err":"","files":""}
+{"call":["agent-session"],"env":{"AGENT_QUEUE_ITEM":"ar-1","CLAUDECODE":"1"},"rc":0,"out":"AGENT_QUEUE_ITEM=ar-1","err":"","files":""}
 {"call":["refusal","pace.WAKE_SETTLE_MIN","hand"],"rc":0,"out":"","err":"","files":""}
 {"call":["refusal","pace.WAKE_SETTLE_MIN","hand"],"env":{"CLAUDE_CODE_SESSION_ID":"s1"},"rc":1,"out":"pace.WAKE_SETTLE_MIN is who: human, and this is an agent session (CLAUDE_CODE_SESSION_ID=s1): the human sets it on agent-web's Settings page; ask with agent-ask post (rule settings-who-human)\n","err":"","files":""}
 {"call":["refusal","pace.WAKE_SETTLE_MIN","agent-web"],"env":{"CLAUDE_CODE_SESSION_ID":"s1"},"rc":0,"out":"","err":"","files":""}
