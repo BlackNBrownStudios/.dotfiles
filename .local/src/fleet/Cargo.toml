@@ -83,6 +83,11 @@ path = "src/bin/agent-land.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "ask-local"
+path = "src/bin/ask-local.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "notes-roll"
 path = "src/bin/notes-roll.rs"
 required-features = ["front"]
@@ -105,4 +110,9 @@ required-features = ["front"]
 [[bin]]
 name = "agent-core"
 path = "src/bin/agent-core.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "project-map"
+path = "src/bin/project-map.rs"
 required-features = ["front"]
