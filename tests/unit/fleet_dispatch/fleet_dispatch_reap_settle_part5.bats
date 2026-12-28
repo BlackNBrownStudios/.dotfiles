@@ -84,6 +84,7 @@ load 'common'
   rm -rf "$SANDBOX/repos/nogame"
   agent-queue add --project game --slug held1 --priority low "work held1" >/dev/null
   dispatch_event started game "other work" --item other --why "origin=run"
+  mkdir -p "${ITEM_SKIPS%/*}"
   printf 'held1\tcheckout\t%s\n' "$(( $(date +%s) - 61 * 60 ))" > "$ITEM_SKIPS"
   run starved_run
   assert_failure
