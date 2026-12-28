@@ -287,7 +287,8 @@ pub fn validate_hold(q: &str, slugs: &str, h: &Head) -> Option<String> {
     }
     let live = crate::queue::store::ACTIVE.contains(&st.as_str());
     let sha = v.rsplit('-').next().unwrap_or_default();
-    (live && vd != "fail" && head_covers(h, sha) && head_merges_clean(h, sha)).then(|| format!("{v}, a second agent's review"))
+    (live && vd != "fail" && head_covers(h, sha) && head_merges_clean(h, sha))
+        .then(|| format!("{v}, a second agent's review"))
 }
 
 /// The head's clone, None for none.
