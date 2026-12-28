@@ -42,27 +42,23 @@ load 'common'
   [ "$n" = 0 ] || fail "a pass with no idle stamp logged $n stderr line(s) about reading it"
 }
 
-# 2026-12-28: five week-52 canaries filled DISPATCH_CANARY_KEEP=5, so the top-up wanted 0, never asked the queue verb, and the
-# 12 due pair runs (canary-pair-due, which only that verb reads) never queued (ar-11649).
-@test "canary top-up: a keep full of an earlier week's canaries is retired and topped up, so the queue verb (and its pair runs) is asked" {
+# 2026-12-28: five week-52 canaries filled DISPATCH_CANARY_KEEP=5 into week 53, so the top-up wanted 0 and never asked the
+# queue verb, which alone retires them and reads canary-pair-due; the 12 due pair runs never queued (ar-11649).
+@test "canary top-up: an earlier week's queued canaries hold no keep slot, so the queue verb (its retire and pair runs) is asked" {
   project game beta "$SANDBOX/repos/game"
   export ACCT_FLEET_CAP=6
   fleet_state 8
-  for t in a b c d e; do agent-queue add --project game --slug "old-$t" --priority low --from canary --tags canary "check(canary): $t 2026w52" >/dev/null; done
-  # The stub retires the way canary-retire does: it drops every queued canary and says the count.
-  stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'
-    if [ \"\$2\" = retire ]; then for s in a b c d e; do agent-queue drop old-\$s --why superseded >/dev/null; done; echo 'fleet-bench: canary: retired 5 queued item(s) of an earlier week than 2026w53'
-    else echo 'canary: 12 queued for 2026w53 (claude/pair)'; fi"
+  old=$(date -d '-7 days' +%Gw%V) week=$(date +%Gw%V)
+  for t in a b c d e; do agent-queue add --project game --slug "old-$t" --priority low --from canary --tags canary "check(canary): $t $old" >/dev/null; done
+  stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 5 queued for $week'"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_equal "$(cat "$SANDBOX/bench.calls")" $'canary retire\ncanary queue --max 5'
-  assert_output --partial 'canary top-up: fleet-bench: canary: retired 5 queued item(s)'
+  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 5'
   assert_output --partial 'canary top-up (keep 5, 0 queued, 5 wanted)'
-  # Negative control: a keep full of canaries the retire leaves (this week's) asks for none.
+  # Negative control: five of this week's canaries fill the keep, and nothing is asked.
   rm "$SANDBOX/bench.calls"
-  for t in a b c d e; do agent-queue add --project game --slug "now-$t" --priority low --from canary --tags canary "check(canary): $t 2026w53" >/dev/null; done
-  stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'"
+  for t in a b c d e; do agent-queue drop "old-$t" --why test >/dev/null; agent-queue add --project game --slug "now-$t" --priority low --from canary --tags canary "check(canary): $t $week" >/dev/null; done
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary retire'
+  [ ! -e "$SANDBOX/bench.calls" ] || fail "a keep of this week's canaries asked: $(cat "$SANDBOX/bench.calls")"
 }
