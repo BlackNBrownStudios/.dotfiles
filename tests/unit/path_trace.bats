@@ -176,8 +176,10 @@ for d in "${ds[@]}"; do [ -x "$d/a-b" ] && [ "$(readlink -f "$d/a-b")" != "$self
   export READY="$BATS_TEST_TMPDIR/ready"
   stub hold 'echo $$ >"$READY"; exec sleep 300'
   stub top 'hold; echo after-hold'
-  # Its own process group, as a terminal's foreground job is; `trap - INT` undoes the ignore `&` sets.
-  (trap - INT; exec setsid "$PT" --bin "$B" -- top >"$BATS_TEST_TMPDIR/out" 2>/dev/null) &
+  # Its own process group, as a terminal's foreground job is, with INT at its default as a terminal gives
+  # it. env restores it, not `trap - INT`: a CI job starts the suite with INT ignored, and bash 5.3 keeps
+  # a signal ignored at entry ignored through `trap -`, as POSIX says (5.2 lifted it; ar-11808).
+  (exec env --default-signal=INT setsid "$PT" --bin "$B" -- top >"$BATS_TEST_TMPDIR/out" 2>/dev/null) &
   pt=$!
   read -r held <"$READY"
   kill -INT -- -"$pt"
