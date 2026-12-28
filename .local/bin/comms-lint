@@ -515,15 +515,14 @@ def summary(out):
 
 
 def kpi_threshold(key):
-    """A bar of kpi-thresholds under its live kpi.<name> setting: `settings kpi` is the one reader."""
-    settings = os.path.join(os.path.dirname(os.path.realpath(__file__)), "settings")
+    """A bar of kpi-thresholds as written there, its one home (ar-11681); None when the file or line is unreadable."""
     try:
-        out = subprocess.run([settings, "kpi", KPI_THRESHOLDS], capture_output=True, text=True, check=True).stdout
-        for line in out.splitlines():
-            k, _, v = line.strip().partition("=")
-            if k == key:
-                return float(v)
-    except (OSError, ValueError, subprocess.CalledProcessError):
+        with open(KPI_THRESHOLDS, encoding="utf-8") as f:
+            for line in f:
+                k, _, v = line.strip().partition("=")
+                if k == key:
+                    return float(v)
+    except (OSError, ValueError):
         pass
     return None
 

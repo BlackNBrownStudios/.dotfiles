@@ -273,6 +273,5 @@ pub fn kpi_limits() -> String {
     if !agent_core::paths::readable(Path::new(&file)) {
         return "{}".into();
     }
-    let lines = io::command_any(&["agent-core", "settings", "kpi-lines", &file]);
-    vals::kv_json(&lines).to_pretty() + "\n"
+    vals::kv_json(&vals::bars(Path::new(&file))).to_pretty() + "\n"
 }
