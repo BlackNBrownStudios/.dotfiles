@@ -247,8 +247,7 @@ pub fn pr_for_head(
         return row;
     }
     if row.is_none() || (s != "OPEN" && has_commit(dir, o) && !is_ancestor(dir, at, o)) {
-        if let Some(held) =
-            holding_head(p, dir, at, "OPEN").or_else(|| holding_head(p, dir, at, "MERGED"))
+        if let Some(held) = pr_holding_head(p, dir, at).or_else(|| merged_holding_head(p, dir, at))
         {
             return Some(held);
         }
@@ -265,11 +264,34 @@ pub fn pr_for_head(
 /// from HEAD (rev-list --ancestry-path lists a tip only when HEAD is its ancestor), where a
 /// merge-base call per PR cost 230 ms on dotfiles' 57 open PRs (ar-8333).
 pub fn pr_holding_head(p: &Pass, dir: &str, head: &str) -> Option<String> {
-    holding_head(p, dir, head, "OPEN")
+    holding_head(p, dir, head, is_open)
 }
 
-/// `pr_holding_head` over the PRs in `state` (OPEN or MERGED).
-fn holding_head(p: &Pass, dir: &str, head: &str, state: &str) -> Option<String> {
+/// The row of the oldest MERGED PR into the default branch whose head holds HEAD, or None. A PR
+/// merged into another base (a stack, a develop branch) has not landed what it holds, so only a
+/// PR the store's `bases` file (prs_store::fill) names with the default branch counts.
+fn merged_holding_head(p: &Pass, dir: &str, head: &str) -> Option<String> {
+    let key = runs::prs_key(dir, p.cache)?;
+    let base = git::default_base(dir, &p.base());
+    let base = after_slash(base.trim_end_matches('\n'));
+    let bases = std::fs::read_to_string(format!("{key}.bases")).unwrap_or_default();
+    let landed: Vec<&str> = bases
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .filter(|(_, b)| !base.is_empty() && *b == base)
+        .map(|(n, _)| n)
+        .collect();
+    if landed.is_empty() {
+        return None;
+    }
+    holding_head(p, dir, head, |r| {
+        field(r, 2) == "MERGED" && landed.contains(&field(r, 1))
+    })
+}
+
+/// `pr_holding_head` over the rows `keep` passes. The heads go to rev-list on stdin: dotfiles had
+/// 6145 merged ones, about 250 KB, past a 256 KB argv limit as the list grows.
+fn holding_head(p: &Pass, dir: &str, head: &str, keep: impl Fn(&str) -> bool) -> Option<String> {
     let head = no_lazy_out(
         dir,
         &["rev-parse", "-q", "--verify", &format!("{head}^{{commit}}")],
@@ -277,27 +299,25 @@ fn holding_head(p: &Pass, dir: &str, head: &str, state: &str) -> Option<String> 
     let rows = store_rows(p, dir)?;
     let tips: Vec<&str> = rows
         .iter()
-        .filter(|r| field(r, 2) == state)
+        .filter(|r| keep(r))
         .map(|r| field(r, 4))
         .collect();
     let heads = commits_among(dir, &tips);
     if heads.is_empty() {
         return None;
     }
-    let mut args = vec![
-        "rev-list".to_string(),
-        "--ancestry-path".into(),
-        format!("^{head}"),
-    ];
-    args.extend(heads);
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let desc = no_lazy_out(dir, &args)?;
+    let not_head = format!("^{head}");
+    let desc = git_stdin(
+        dir,
+        &["rev-list", "--ancestry-path", "--stdin", &not_head],
+        heads.join("\n") + "\n",
+    )?;
     let mut held: Vec<&str> = vec![head.as_str()];
     held.extend(desc.lines().filter(|l| !l.is_empty()));
     // Rows are newest first, so the last hit is the oldest.
     rows.iter()
         .rev()
-        .find(|r| field(r, 2) == state && held.contains(&field(r, 4)))
+        .find(|r| keep(r) && held.contains(&field(r, 4)))
         .cloned()
 }
 
@@ -313,20 +333,31 @@ fn no_lazy_out(dir: &str, args: &[&str]) -> Option<String> {
 
 /// Which of `shas` are commits `dir` has: one `cat-file --batch-check`, not a call a sha.
 fn commits_among(dir: &str, shas: &[&str]) -> Vec<String> {
-    let child = crate::spawn(
+    let args = ["cat-file", "--batch-check=%(objectname) %(objecttype)"];
+    git_stdin(dir, &args, shas.join("\n") + "\n")
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let (sha, kind) = l.split_once(' ')?;
+            (kind == "commit").then(|| sha.to_string())
+        })
+        .collect()
+}
+
+/// git `args` in `dir` with `input` on stdin and no lazy fetch: its stdout, None when it would
+/// not start or exited non-zero.
+fn git_stdin(dir: &str, args: &[&str], input: String) -> Option<String> {
+    let mut child = crate::spawn(
         Command::new("git")
             .env("GIT_NO_LAZY_FETCH", "1")
             .arg("-C")
             .arg(dir)
-            .args(["cat-file", "--batch-check=%(objectname) %(objecttype)"])
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null()),
-    );
-    let Ok(mut child) = child else {
-        return Vec::new();
-    };
-    let input = shas.join("\n") + "\n";
+    )
+    .ok()?;
     // Written on its own thread: git answers a line as it reads one, so a long list would fill
     // the pipe both ways.
     let feeder = child.stdin.take().map(|mut stdin| {
@@ -340,16 +371,11 @@ fn commits_among(dir: &str, shas: &[&str]) -> Vec<String> {
         let _ = out.read_to_end(&mut bytes);
         text = String::from_utf8_lossy(&bytes).into_owned();
     }
-    let _ = child.wait();
+    let ok = child.wait().is_ok_and(|s| s.success());
     if let Some(f) = feeder {
         let _ = f.join();
     }
-    text.lines()
-        .filter_map(|l| {
-            let (sha, kind) = l.split_once(' ')?;
-            (kind == "commit").then(|| sha.to_string())
-        })
-        .collect()
+    ok.then_some(text)
 }
 
 /// What one checkout's row reads from the shared panel lib in one call: its dirty paths (one per
@@ -1024,9 +1050,14 @@ mod tests {
     #[test]
     fn pr_for_head_falls_back_to_the_merged_pr_whose_head_holds_head() {
         let s = stack("gf-for-merged", |shas, _| {
-            format!("feat-top\t3\tMERGED\t-\t{}\t-\n", shas[2])
+            format!(
+                "feat-top\t3\tMERGED\t-\t{}\t-\nfeat-dev\t2\tMERGED\t-\t{}\t-\n",
+                shas[2], shas[1]
+            )
         });
         let p = pass(&s);
+        let key = runs::prs_key(&s.dir, &s.cache).unwrap();
+        std::fs::write(format!("{key}.bases"), "3\tmain\n2\tdevelop\n").unwrap();
         let n = |head: &str| {
             pr_for_head(&p, &s.dir, "slot", "1", head, "", "").map(|r| field(&r, 1).to_string())
         };
@@ -1035,6 +1066,11 @@ mod tests {
         assert_eq!(n(&s.shas[2]).as_deref(), Some("3"));
         // A HEAD no merged head holds has no PR.
         assert_eq!(n(&s.other), None);
+        // Merged into develop is not landed, nor is a merge the store names no base for.
+        std::fs::write(format!("{key}.bases"), "2\tdevelop\n").unwrap();
+        assert_eq!(n(&s.shas[0]), None);
+        std::fs::remove_file(format!("{key}.bases")).unwrap();
+        assert_eq!(n(&s.shas[0]), None);
         // The open scan alone still skips it.
         assert_eq!(pr_holding_head(&p, &s.dir, &s.shas[0]), None);
     }
@@ -1311,11 +1347,9 @@ mod tests {
             lib_dir: lib_dir(),
             ..super::super::fills::tests::pass(cache, &sync)
         };
-        std::fs::write(
-            runs::prs_key(&wt, cache).unwrap(),
-            format!("agent-5\t9\tMERGED\tPASS\t{merged}\t-\n"),
-        )
-        .unwrap();
+        let key = runs::prs_key(&wt, cache).unwrap();
+        std::fs::write(&key, format!("agent-5\t9\tMERGED\tPASS\t{merged}\t-\n")).unwrap();
+        std::fs::write(format!("{key}.bases"), "9\tmain\n").unwrap();
         // lib.rs differs from main, but the merged PR holds HEAD: landed, not ahead with no PR.
         let f = facts_of(&p, &wt);
         assert_eq!(f[2..5], ["1", "9", "MERGED"], "{f:?}");
