@@ -12,6 +12,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
   export TZ=UTC TOKENS_TODAY=2026-01-02 TOKENS_DIR="$HOME/.agent/token-usage"
+  export BURN_PEERS=true
   export CLAUDE_TRANSCRIPTS="$HOME/.claude/projects"
   AU="$REPO_ROOT/.local/bin/agent-usage"
   export TOKENS_RECALL_CMD="$REPO_ROOT/.local/bin/claude-recall tool-output" TOKENS_BURN_CMD="$AU burn"

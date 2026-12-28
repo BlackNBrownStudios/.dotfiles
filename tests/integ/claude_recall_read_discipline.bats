@@ -326,3 +326,24 @@ out() { "$RECALL" tool-calls --since 2026-10-01 --top 0 --json "$@"; }
   run "$RECALL" tool-calls --since 2026-10-01 --top 0
   assert_output --regexp 'locate-read-nudge: 0 fires; .* before a fire n/a, of the 20 after n/a'
 }
+
+@test "nudge: a re-read the hook fired on counts in nudge_fires, and one it missed in reread_unnudged" {
+  rm "$D/projects/p/s1.jsonl" "$D/projects/p/s2.jsonl" "$D/projects/p/s3.jsonl"
+  N() { echo "{\"type\":\"attachment\",$cwd,\"timestamp\":\"2026-10-20T18:00:00Z\",\"attachment\":{\"type\":\"hook_additional_context\",\"hookName\":\"PostToolUse:Bash\",\"toolUseID\":\"$1\",\"content\":[\"locate-read-nudge: an earlier Read of lines 1-40 of /home/u/proj/src/a.py already printed lines this read prints\"]}}"; }
+  {
+    echo "{\"type\":\"user\",$cwd,\"timestamp\":\"2026-10-20T18:00:00Z\",\"message\":{\"content\":\"look\"}}"
+    A k1 10 01 "$(T x1 Read '{"file_path":"/home/u/proj/src/a.py","offset":1,"limit":40}')"
+    R x1 'code'
+    A k2 20 02 "$(B x2 'sed -n 10,30p src/a.py')"
+    R x2 'code'
+    N x2
+    A k3 30 03 "$(B x3 'sed -n 20,25p src/a.py')"
+    R x3 'code'
+    A k4 40 04 ''
+  } > "$D/projects/p/s10.jsonl"
+  # reads x1, x2 (re-read, fired), x3 (re-read, no fire); no grep, so no locate pair
+  run jq -c '.buckets.all | [.reads, .reread_same_lines, .nudge_fires, .reread_unnudged, .locate_then_read // 0]' <<<"$(out)"
+  assert_output '[3,2,1,1,0]'
+  run "$RECALL" tool-calls --since 2026-10-01 --top 0
+  assert_output --regexp 'locate-read-nudge: 1 fires; .*; 1 of 2 re-reads drew none'
+}

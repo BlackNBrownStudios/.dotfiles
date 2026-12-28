@@ -137,7 +137,8 @@ bats_require_minimum_version 1.5.0
 
 @test "hosts lists the roster with what a pass reads from each worker" {
   project game beta "$SANDBOX/repos/game"
-  worker '2.0 16 1 50'
+  # 96 cores, so its memory is the bound and not its CPU.
+  worker '2.0 96 1 50'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
   assert_success
   assert_equal "$(jq -r '"\(.name) \(.dest) \(.free) \(.why)"' <<<"$output")" 'razer-laptop kb@192.0.2.26 47 '
@@ -482,7 +483,7 @@ echo game-agent-1'
   project app beta "$SANDBOX/repos/app"
   agent-queue add --project app --slug a1 --priority low "app work" >/dev/null
   focus_on game
-  run cmd_starved
+  run starved_run
   assert_success
   refute_output --partial 'focus:'
 }

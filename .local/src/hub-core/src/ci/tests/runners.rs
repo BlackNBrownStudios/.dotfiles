@@ -242,7 +242,7 @@ fn a_pool_with_no_pod_holds_its_labels_for_its_forge_and_scope() {
         "light/arc-repo-dotfiles,self-hosted | docker | heavy"
     );
     // ar-6935: a pool is no machine, so a job only a pool fits is no machine's next and makes no
-    // machine row (one with no reading read `no data` on Home's Health card).
+    // machine row (one with no reading read `no data` on the Health card).
     i.ci = ci;
     let next = next_by_host(&i);
     let (machines, _) = crate::machines::build(&i);

@@ -33,15 +33,6 @@ pub(crate) fn usage(msg: &str) -> i32 {
     EX_USAGE
 }
 
-/// All of stdin as text, bytes that are not UTF-8 replaced (as `$(cat)` keeps them); an
-/// unreadable stdin reads as empty.
-pub(crate) fn stdin() -> String {
-    use std::io::Read;
-    let mut b = Vec::new();
-    let _ = std::io::stdin().read_to_end(&mut b);
-    String::from_utf8_lossy(&b).into_owned()
-}
-
 /// Print each line, stopping quietly when the reader has gone.
 pub(crate) fn print_lines<I: IntoIterator<Item = String>>(lines: I) -> i32 {
     let mut out = std::io::stdout().lock();

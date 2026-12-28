@@ -47,7 +47,8 @@ load 'run'
   local d="$HOME/.local/state/agentctl/fleet-dispatch"
   two_items
   acct "main:pace::5 points over its weekly pace (17% used, 7% of its week gone, 5 points of slack)"
-  DRY=0 run store_fails day-picks cmd_run
+  picks_unread() { settings_unread; cmd_run; }
+  DRY=0 run picks_unread
   assert_equal "$(outcome)" FAILED
   grep -q 'outcome=FAILED why: could not judge the new rows (the open rows could not all be read' "$d/activity.log" ||
     fail "$(cat "$d/activity.log")"

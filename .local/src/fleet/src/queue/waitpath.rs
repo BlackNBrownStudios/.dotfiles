@@ -40,11 +40,6 @@ pub(crate) fn added(slug: &str, row: &str, from: &str, takes: &str) -> Vec<Strin
         .collect()
 }
 
-/// cycle through the active items alone, for an item not added yet: no row waits on it by its slug.
-pub(crate) fn item_cycle(dir: &Path, from: &str, own: &[String]) -> Option<String> {
-    over(dir, from, own, |_| HashMap::new())
-}
-
 /// The walk; `rows` gives the `after/` gates of the open rows among the ids it is asked for.
 fn over(
     dir: &Path,
@@ -201,17 +196,40 @@ mod tests {
             assert_eq!(over(&s.0, from, &r1, on).as_deref(), want, "{from}");
         }
         assert_eq!(over(&s.0, "lv-1", &own(&["r2", "lv-3"]), on), None);
-        assert_eq!(item_cycle(&s.0, "r3", &r1), None, "no board, no path");
         // An add that will take the row r3 waits on closes a cycle, by --takes, --row or --from alike.
         for add in [
             added("n", "", "", "lv:lv-49,lv-50"),
             added("n", "lv:lv-50", "", ""),
             added("n", "", "board:lv:lv-50", ""),
         ] {
-            let path = item_cycle(&s.0, "r3", &add);
+            let path = over(&s.0, "r3", &add, on);
             assert_eq!(path.as_deref(), Some("n -> r3 -> lv-50"), "{add:?}");
         }
-        assert_eq!(item_cycle(&s.0, "r3", &added("n", "", "human", "")), None);
+        assert_eq!(over(&s.0, "r3", &added("n", "", "human", ""), on), None);
+    }
+
+    #[test]
+    fn an_add_closes_a_cycle_only_the_boards_gates_show() {
+        let s = Scratch::new("waitpath-add");
+        item(&s, "r3", "from: board:lv:lv-4\nafter: lv-50\n");
+        item(&s, "r7", "row: lv:lv-8\n");
+        let on = |ids: &[String]| {
+            let all = [("lv-50", "lv-51"), ("lv-8", "lv-2")];
+            all.iter()
+                .filter(|(id, _)| ids.iter().any(|i| i == id))
+                .map(|(id, to)| (id.to_string(), vec![to.to_string()]))
+                .collect()
+        };
+        // An add that takes a row the item it waits on is held by, through its own row's after/ gate (r7: lv-8
+        // waits on lv-2) or a row its after: names (r3: lv-50 waits on lv-51), is refused (ar-11569).
+        for (from, takes, want) in [
+            ("r7", "lv:lv-2", "n -> r7 -> lv-2"),
+            ("r3", "lv:lv-51", "n -> r3 -> lv-50 -> lv-51"),
+        ] {
+            let add = added("n", "", "", takes);
+            assert_eq!(over(&s.0, from, &add, on).as_deref(), Some(want), "{from}");
+            assert_eq!(over(&s.0, from, &add, |_| HashMap::new()), None, "{from}");
+        }
     }
 
     #[test]
@@ -219,13 +237,13 @@ mod tests {
         let s = Scratch::new("waitpath-done");
         item(&s, "a", "after: lv-7\n");
         item(&s, "again", "row: lv:lv-7\nafter: own\n");
-        assert!(item_cycle(&s.0, "a", &own(&["own"])).is_some());
+        assert!(over(&s.0, "a", &own(&["own"]), |_| HashMap::new()).is_some());
         fs::create_dir_all(s.0.join("done/2026-12-20")).unwrap();
         fs::write(
             s.0.join("done/2026-12-20/lv-7.md"),
             "slug: lv-7\nstatus: ok\nfinished: 2026-12-20T01:00:00Z\n---\nt\n",
         )
         .unwrap();
-        assert_eq!(item_cycle(&s.0, "a", &own(&["own"])), None);
+        assert_eq!(over(&s.0, "a", &own(&["own"]), |_| HashMap::new()), None);
     }
 }

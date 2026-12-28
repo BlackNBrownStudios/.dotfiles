@@ -744,7 +744,6 @@ mod phone_routes {
     /// Stub `notes` programs and the audit log, written once before any test runs one: a script
     /// written while another test forks cannot be executed ("text file busy"). `ok` answers the
     /// list with a document and any other verb with its own argv; `miss` exits 3 and `fail` 1.
-    /// With them a `fleet-host-run`, first on PATH: its host's name picks the answer.
     pub(super) fn stubs() -> &'static Path {
         static DIR: OnceLock<PathBuf> = OnceLock::new();
         DIR.get_or_init(|| {
@@ -755,7 +754,6 @@ mod phone_routes {
                 ("ok", "[ \"$2\" = list ] && echo '{\"date\":\"2026-11-30\",\"items\":[{\"uid\":\"a\",\"text\":\"buy milk\",\"done\":false}]}' || echo \"$@\"\n"),
                 ("miss", "echo 'no such item' >&2\nexit 3\n"),
                 ("fail", "echo boom >&2\nexit 1\n"),
-                ("fleet-host-run", "case $1 in\npeer) shift; echo \"{\\\"asked\\\":\\\"$*\\\"}\" ;;\npurged) exit 3 ;;\ndown) echo 'ssh: connect timed out' >&2; exit 255 ;;\n*) printf 'usage: hub\\nmore\\n' >&2; exit 2 ;;\nesac\n"),
             ];
             for (name, body) in scripts {
                 use std::os::unix::fs::PermissionsExt;
@@ -764,9 +762,6 @@ mod phone_routes {
                 std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
             }
             std::env::set_var("AGENT_AUDIT_LOG", dir.join("audit.jsonl"));
-            let path = std::env::var_os("PATH").unwrap_or_default();
-            let dirs = std::iter::once(dir.clone()).chain(std::env::split_paths(&path));
-            std::env::set_var("PATH", std::env::join_paths(dirs).unwrap());
             dir
         })
     }
@@ -1467,6 +1462,5 @@ mod handoff;
 mod health;
 mod kept_probe;
 mod refusals;
-mod transcripts;
 mod warm_list;
 mod widget_bar;

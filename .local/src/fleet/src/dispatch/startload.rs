@@ -3,7 +3,7 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! start-load --watch-wait S --harnesses F --run-types F --codex-sessions DIR --proc DIR [--resume SID] [--session S] [--row K] SLUG   the item to start; exit 1 it may not, 2 a bad call, 4 its PR had merged (closed, or its close waits), 6 a run of its own is live, 7 a hold is pending (start.sh start_load_item)
-//! start-merged --watch-wait S SLUG [PR-LINE] < item   close a queued item whose PR merged; exit 0 closed, 1 the start goes on, 3 its close found a lock busy (settle.sh settle_queued_merged)
+//! start-merged --watch-wait S SLUG [PR-LINE] < item   close a queued item whose PR merged; exit 0 closed, 1 the start goes on, 3 its close found a lock busy (landed.rs queued_merged)
 //! pr-owner-drop SLUG [FIELD=]... < item   drop own_parked_pr's stamps and the fields named; exit is agent-queue set's (adopt.sh pr_owner_drop)
 //!
 //! The first two print what the closer did with the row as `closers::tell` does, so the bash calls them through
@@ -19,7 +19,7 @@ use crate::json::{self, Value};
 use crate::runtypes::RunTypes;
 use std::path::Path;
 
-const BUSY: i32 = 3; // mechanism: the close waits, and no session starts on the merged PR
+pub(super) const BUSY: i32 = 3; // mechanism: the close waits, and no session starts on the merged PR
 const MERGED: i32 = 4; // mechanism: cmd_start's exits, which start_item_done reads
 const LIVE: i32 = 6; // mechanism: a run of the item is still live
 const HELD: i32 = 7; // mechanism: the item is held, so it stays queued
@@ -272,7 +272,7 @@ fn live_sid(it: &Value, live: &[String]) -> Option<String> {
 }
 
 /// What a start does with an item whose `pr:` may have merged.
-enum Merged {
+pub(super) enum Merged {
     /// No PR merged that ends the item, so the start goes on.
     GoOn,
     /// Closed done: the item as closed, and what came of its row.
@@ -316,7 +316,7 @@ fn waited(it: &Value) -> Value {
 /// The close of a red watch item rechecks its watch under the Sentinel pass lock, so it waits `wait`
 /// seconds for that lock, not the loop's 600: a kick held the dispatch lock 10 min per close while a
 /// 22 min Sentinel pass ran, and every dispatch pass beside it was a NOOP (2026-11-29).
-fn start_merged(slug: &str, it: &Value, line: Option<&str>, wait: &str) -> Merged {
+pub(super) fn start_merged(slug: &str, it: &Value, line: Option<&str>, wait: &str) -> Merged {
     let pr = key_text(it, "pr");
     if pr.is_empty() || tagged(it, "validate") {
         return Merged::GoOn;
