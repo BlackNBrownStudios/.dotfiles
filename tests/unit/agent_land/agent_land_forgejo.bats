@@ -241,6 +241,18 @@ load 'common'
   assert_output 0
 }
 
+@test "a failed Forgejo job beside a blocked caller status stops at checks at once, naming the job (ar-11494)" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  echo '[{"id":1,"status":"failure","context":"queue / doc (pull_request)","target_url":"/o/r/actions/runs/17599/jobs/0"},{"id":2,"status":"pending","context":"queue (pull_request)","description":"Blocked by required conditions","target_url":"/o/r/actions/runs/17599"}]' >"$NOTES_FIXTURE/fj.status"
+  AGENT_LAND_CHECKS_WAIT_TIMEOUT=5 run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'checks failed: queue / doc (pull_request)'
+  refute_output --partial 'timed out waiting for checks'
+  run grep -c 'pulls/42/merge' "$LOG"
+  assert_output 0
+}
+
 @test "a Forgejo status read that loses its connection reads again and lands" {
   forgejo
   printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"

@@ -153,7 +153,11 @@ impl Land {
         }
         self.net = 0; // a read that answered ends the run of lost ones: a long wait meets several separate bursts
         let ci = Ci::of_statuses(&got.out);
-        Ok(match ci.verdict {
+        // A red status ends the wait at once, whatever else still runs: a reusable workflow's caller status stays
+        // pending ("Blocked by required conditions") after its job fails, so the verdict never leaves PENDING
+        // (private #654 waited 3600 s, ar-11494). A Forgejo status is per head commit, so no newer run replaces it.
+        let verdict = if ci.reds.is_empty() { ci.verdict } else { "FAIL" };
+        Ok(match verdict {
             "PASS" => {
                 println!("checks: green");
                 Read::Green
