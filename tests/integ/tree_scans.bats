@@ -118,6 +118,8 @@ rust_or_bash_gaps() {
   git -C "$root" ls-files -s -- ':(glob).local/src/*/lib/*.sh' ':(glob).local/src/*' ':(glob).local/src/*/*' \
     .local/bin .local/lib .claude/hooks .config/shared-hooks | awk '$1 != 120000 && $1 != 160000 { print $4 }' |
     while read -r f; do
+      # A tracked file the checkout left out (CI's sparse fonts) has no text to scan.
+      [ -f "$root/$f" ] || continue
       [[ "$f" == *.sh ]] || grep -qE '^#!.*[/ ](ba)?sh( |$)' <<<"$(head -n 1 "$root/$f" | tr -d '\0')" || continue
       echo "file:$f"
       n=$(grep -c '^# Rust or bash: ' "$root/$f")
