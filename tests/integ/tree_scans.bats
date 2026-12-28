@@ -156,7 +156,7 @@ rust_or_bash_gaps() {
   assert_output --partial '2 verdict lines: .local/src/t/lib/two.sh'
   assert_output --partial 'malformed verdict line (Rust|Bash ... | carried by: ... | system: ...): .local/src/t/lib/bad.sh'
   [ "$(grep -vc '^file:' <<<"$output")" = 3 ] || fail "$output"
-  git -C "$fix" rm -q .local/src/t/lib/none.sh .local/src/t/lib/two.sh .local/src/t/lib/bad.sh
+  git -C "$fix" rm -qf .local/src/t/lib/none.sh .local/src/t/lib/two.sh .local/src/t/lib/bad.sh
   run rust_or_bash_gaps "$fix"
   assert_success
   assert_output 'file:.local/src/t/lib/good.sh'
