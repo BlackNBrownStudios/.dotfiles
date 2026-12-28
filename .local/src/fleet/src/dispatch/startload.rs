@@ -286,9 +286,10 @@ impl Runs<'_> {
 
     /// Why the item may still be live on the host its last run was on (`ran_on:`, kept by the requeue),
     /// asked there over fleet-host-run as reap asks a worker (settle.sh host_claude_live). A host that
-    /// answers none live, or one that cannot ever tell (no /proc, no agent-core or one too old), lets the
-    /// start go on, and so does one ssh cannot reach, whose run cannot be told from a lost one; a read
-    /// that may tell next time (past its bound, a registry that did not read) holds it.
+    /// answers live holds the item; any other answer lets the start go on, said when it is not a plain
+    /// none-live: a read that fails (ssh lost, past its bound, an unreadable registry, no /proc or
+    /// agent-core) may fail on every pass, and a hold on it would keep the item queued with no run
+    /// known to exist and nothing to settle it.
     fn remote_why(&self, it: &Value) -> Option<String> {
         let host = key_text(it, "ran_on");
         let sessions = key_text(it, "sessions");
@@ -314,9 +315,6 @@ impl Runs<'_> {
                 "is still live in a Claude conversation on {host}, where it last ran"
             )),
             1 => None,
-            rc @ (2 | 124) => Some(format!(
-                "may still be live on {host}, where it last ran: its live read exited {rc}"
-            )),
             rc => {
                 say(TOOL, &format!("start: {host}, where {} last ran, could not say whether its run lives (exit {rc}), so it starts", key_text(it, "slug")));
                 None
