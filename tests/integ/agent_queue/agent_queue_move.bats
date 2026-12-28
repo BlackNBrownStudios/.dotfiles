@@ -259,8 +259,7 @@ load 'common'
 }
 
 # 2026-12-15 (ar-9764): sessions, ask-resume and the canary close failed with no --end, so hc-2137 and 10 more since
-# 2026-12-08 said nothing about how their run ended. Every failed close with none records failed: the closer ended
-# the run itself, so it is no stop; `stopped` is reap's alone, a run that ended without closing (ar-11268).
+# 2026-12-08 said nothing about how their run ended. Every failed close with none records failed, not stopped (ar-11268).
 @test "a failed close with no --end records end_reason failed from any filer; --end, a reason already on the item, a cancel and a canary are left as given" {
   "$AQ" add --running --project game --from session --slug s1 "s1" >/dev/null
   CLAUDE_CODE_SESSION_ID= AGENT_QUEUE_ITEM=s1 run "$AQ" move s1 done --status failed
