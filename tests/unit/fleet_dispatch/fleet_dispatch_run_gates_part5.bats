@@ -233,7 +233,9 @@ EOF
   agent-queue add --project game --slug ca4 --priority high --from canary --tags canary "check(canary): d 2026w47" >/dev/null
   agent-queue add --project game --slug ca5 --priority high --from canary --tags canary "check(canary): e 2026w47" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  [ ! -e "$SANDBOX/bench.calls" ] || fail "a met keep asked: $(cat "$SANDBOX/bench.calls")"
+  # A met keep asks only for an earlier week's to be retired (ar-11649); the stub retires none, so it queues none.
+  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary retire'
+  rm "$SANDBOX/bench.calls"
   agent-queue move ca3 done --status ok >/dev/null
   stub agent-hold '[ "$2" = dispatch ] && exit 1; exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

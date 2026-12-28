@@ -729,24 +729,42 @@ provider_hold_scan() {
     mv "$PROVIDER_ENDS.tmp" "$PROVIDER_ENDS"
 }
 
+# canary_queued -> sets have (canary_top_up's, by dynamic scope) to the queued canary count; says and returns 1 when the queue is unreadable.
+canary_queued() {
+  have=$(agent-queue list --json --state queued 2>/dev/null | jq -s "$CANARY_JQ"'[.[] | select(canary_item)] | length') || have=
+  [[ "$have" =~ ^[0-9]+$ ]] || { say "canary top-up: the queue is unreadable, so none is queued"; return 1; }
+}
+
 # canary_top_up -- hold DISPATCH_CANARY_KEEP canary items queued or running: the ones missing are
 # queued by `fleet-triage canary queue --max N` as dispatch's own pull (kind dispatch: it runs under fleet-dispatch, so
 # agent-queue takes them), one task a lane a round, so a week's set trickles in as each one finishes
 # instead of sitting in the queue whole (the queue age counts every queued item). They start
 # in queue order like any item, the class mix (classes.json `cleanup`, tag `canary`) keeping their class
-# from falling behind. Skipped in a dry run, at 0, and
+# from falling behind. A keep that queued canaries fill is first cleared of an earlier week's (`fleet-triage canary retire`). Skipped in a dry run, at 0, and
 # while floor_gate is shut (a red cluster with the gateway down), dispatch's hold included; a failure is said once, never the end of the pass. A top-up that queued nothing is not asked again in
 # its ISO week for DISPATCH_CANARY_IDLE_MIN (the canary-idle store op).
 canary_top_up() {
   local live have want out rc=0 note='' FLOOR_WHY
   [ "$DRY" = 0 ] && [ "${DISPATCH_CANARY_KEEP}" -gt 0 ] 2>/dev/null || return 0
-  have=$(agent-queue list --json --state queued 2>/dev/null | jq -s "$CANARY_JQ"'[.[] | select(canary_item)] | length') || have=
-  [[ "$have" =~ ^[0-9]+$ ]] || { say "canary top-up: the queue is unreadable, so none is queued"; return 0; }
+  canary_queued || return 0
   live=$(live_canaries | grep -c . || true)
   want=$(( DISPATCH_CANARY_KEEP - have - live ))
-  [ "$want" -gt 0 ] || return 0
-  dispatch_store canary-idle --stamp "$DIR/canary-idle" --min "$DISPATCH_CANARY_IDLE_MIN" && return 0
-  floor_gate; [ -z "$FLOOR_WHY" ] || return 0   # only when canaries are missing: it reads gate and the gateway
+  if [ "$want" -le 0 ]; then
+    # A keep filled by queued canaries may be an earlier week's, which the queue verb below retires only when it is asked:
+    # five week-52 items held the keep into week 53 and no pair run was ever asked for (ar-11649). Retire them here and count again.
+    [ "$have" -gt 0 ] || return 0
+    floor_gate; [ -z "$FLOOR_WHY" ] || return 0
+    out=$(fleet-triage canary retire 2>&1) || say "canary top-up: could not retire every earlier week's run${out:+: ${out//$'\n'/; }}"
+    [[ $out == *retired* ]] || return 0
+    say "canary top-up: ${out//$'\n'/; }"
+    rm -f "$DIR/canary-idle"   # the retired items' slots are asked for now, not after canary_idle's wait
+    canary_queued || return 0
+    want=$(( DISPATCH_CANARY_KEEP - have - live ))
+    [ "$want" -gt 0 ] || return 0
+  else
+    dispatch_store canary-idle --stamp "$DIR/canary-idle" --min "$DISPATCH_CANARY_IDLE_MIN" && return 0
+    floor_gate; [ -z "$FLOOR_WHY" ] || return 0   # only when canaries are missing: it reads gate and the gateway
+  fi
   out=$(fleet-triage canary queue --max "$want" 2>&1) || rc=$?
   [ "$rc" = 0 ] || note="$note, not every lane queued"
   [ -n "$out" ] || [ "$rc" = 0 ] || out="fleet-triage exited $rc"
