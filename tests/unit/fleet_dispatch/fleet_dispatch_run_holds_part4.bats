@@ -150,5 +150,4 @@ load 'fleet_dispatch_run_holds'
   # negative control: the pick alone, with nothing skipped, reads the held item each time
   pick_item "$h1"$'\n'"$p2" || fail "no pick: $PICK_WHY"
   assert_equal "$(grep -c held-1 "$SANDBOX/read.log")" 2
-  assert_equal "$PICK_HELD" $'held-1\n'
 }
