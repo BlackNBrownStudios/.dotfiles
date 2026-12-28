@@ -667,13 +667,8 @@ build_at() {
       log_report "cargo build --release ($bins at ${rev:0:8})" "$rc" "$out"
       announce "~: the build of $bins was killed for memory (exit $rc), not rebuilt; report in ${LOG/#"$HOME"/\~}"
       CUT=1
-    elif [ "$rc" -eq 77 ]; then
-      # The pass that stopped it runs the next round once it lets the pass lock go (after_pass).
-      announce "~: the build of $bins gave way to a staged build, and the next round finishes it"
-      return 0
-    elif [ "$rc" -eq 75 ] || [ "$rc" -eq 76 ]; then
-      # The round ends here: each crate left would wait AFTER_SECS of its own for the same slot or room.
-      announce "~: $(build_slot_why "$rc") past ${AFTER_SECS}s, $bins not rebuilt and the round ends"
+    elif [ "$rc" -ge 75 ] && [ "$rc" -le 77 ]; then
+      announce "~: $(round_end_why "$rc" "$bins")"
       return 0
     else
       printf '%s %s %s\n' "$rev" "$rel" "$bins" >>"$BUILD_TREE/failed"
@@ -745,6 +740,17 @@ build_crate() {
   fi
   [ "$rc" -ne 0 ] || { mkdir -p "$2" && printf '%s\n' "$5 $6" >"$built"; }
   return "$rc"
+}
+
+# round_end_why <rc> <bins> -> why an after round ends at this crate: it gave way to a staged build (77; the pass that
+# stopped it runs the next round once it lets the pass lock go, after_pass), or it waited past AFTER_SECS for the slot or
+# room (75, 76), which each crate left would wait again.
+round_end_why() {
+  if [ "$1" -eq 77 ]; then
+    echo "the build of $2 gave way to a staged build, and the next round finishes it"
+  else
+    echo "$(build_slot_why "$1") past ${AFTER_SECS}s, $2 not rebuilt and the round ends"
+  fi
 }
 
 # staged_waits: a staged build that has something to compile is waiting for the build slot now (its pid is alive).
