@@ -563,7 +563,7 @@ cmd_report() {
             # PENDING and is expected to overwrite it.
             _run_lock "$name"
             _outcome_seed "$name"
-            rm -f "$STATE_DIR/$name/skip_streak" "$STATE_DIR/$name/lease_skip"
+            rm -f "$STATE_DIR/$name/skip_streak" "$STATE_DIR/$name/lease_skip" "$STATE_DIR/$name/skip_since"
             _ledger_start "$name"
             STATUS_PUBLISH_ASYNC=1 ;;
         missed)

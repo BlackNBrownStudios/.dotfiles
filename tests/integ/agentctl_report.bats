@@ -225,8 +225,10 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   [ -e "$ss" ]
   FLEET_LEASE_STUB_RC=1 SERVICE_RESULT=exec-condition "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   [ ! -e "$ss" ]
-  # A runner switched off is out of liveness's scope, and its stamp would outlive its switch.
+  # A runner switched off is out of liveness's scope, and its stamp would outlive its switch, under a hold too.
+  SERVICE_RESULT=exec-condition "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   printf 'NAME=alpha\nENABLED=no\n' > "$AGENTCTL_CONF_DIR/alpha.conf"
+  sandbox_hold_runners
   SERVICE_RESULT=exec-condition "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   [ ! -e "$ss" ]
 }

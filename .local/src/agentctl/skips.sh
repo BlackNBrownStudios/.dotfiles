@@ -15,9 +15,10 @@ _lease_of() { local l; l=$(load_agent "$1" 2>/dev/null | kv_get LEASE); echo "${
 # The first skip since the last start stamps skip_since, whatever skipped it but the lease (that fire ran on the
 # holder) or the runner's own switch; a start removes it. Liveness reads its age (_skip_aged, ar-11646).
 _skip_kvs() {
-    local lease lrc n held sf="$STATE_DIR/$1/skip_streak" ss="$STATE_DIR/$1/skip_since"
+    local lease lrc n held on sf="$STATE_DIR/$1/skip_streak" ss="$STATE_DIR/$1/skip_since"
     rm -f "$STATE_DIR/$1/lease_skip"
-    [ -e "$ss" ] || { mkdir -p "${ss%/*}" && date +%s > "$ss"; } 2>/dev/null || :
+    on=$(agent-core settings runner-enabled "$1" "$CONFIG_DIR/$1.conf")
+    if [ "$on" != yes ]; then rm -f "$ss"; elif [ ! -e "$ss" ]; then { mkdir -p "${ss%/*}" && date +%s > "$ss"; } 2>/dev/null || :; fi
     if runners_held >/dev/null 2>&1; then rm -f "$sf"; printf '%s\n' state=idle "detail=held: $RUNNERS_HELD"; return 0; fi
     if held=$(_stage_held "$1"); then rm -f "$sf"; printf '%s\n' state=idle "detail=$held"; return 0; fi
     lease=$(fleet-lease held --lease "$(_lease_of "$1")" 2>&1) && lrc=0 || lrc=$?
@@ -27,9 +28,9 @@ _skip_kvs() {
         1) { mkdir -p "$STATE_DIR/$1" && printf '%s\n' "${lease#fleet-lease: }" > "$STATE_DIR/$1/lease_skip"; } 2>/dev/null || : ;;
         2) printf '%s\n' state=error "detail=${lease#fleet-lease: }" ;;
     esac
-    if [ "$lrc" != 0 ] || [ "$(agent-core settings runner-enabled "$1" "$CONFIG_DIR/$1.conf")" != yes ]; then
+    if [ "$lrc" != 0 ] || [ "$on" != yes ]; then
         rm -f "$sf"
-        [ "$lrc" = 2 ] || rm -f "$ss"
+        [ "$lrc" != 1 ] || rm -f "$ss"
         [ "$lrc" = 1 ] || [ "$lrc" = 2 ] || printf '%s\n' state=idle 'detail=a start condition skipped it'
         return 0
     fi
