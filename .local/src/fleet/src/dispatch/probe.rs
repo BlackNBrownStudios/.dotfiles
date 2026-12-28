@@ -9,6 +9,7 @@ use crate::ask::sys::{run, Opt};
 use crate::call::{need, Call};
 use crate::hosts;
 use crate::json::{self, Value};
+use std::collections::BTreeMap;
 use std::io::Write;
 
 pub(crate) const OPS: &Ops = &[("probe-hosts", &["--kept", "--worker"], 0, probe_op)];
@@ -160,6 +161,23 @@ fn answers(asks: &[Ask]) -> Vec<Option<String>> {
         let answer = |c: std::thread::ScopedJoinHandle<_>| c.join().unwrap_or(None);
         calls.into_iter().map(answer).collect()
     })
+}
+
+/// One worker's probe as the placement table holds it (`HOST_PROBE` is the `probe` map, and so on): a hand
+/// start asks the one worker it names, placed or not (place.rs hand-host-why).
+pub(crate) fn one(rows: &[Value], worker: &str) -> BTreeMap<String, BTreeMap<String, String>> {
+    let asks: Vec<Ask> = rows
+        .iter()
+        .filter_map(|r| Ask::of(r, Some(worker), &[]))
+        .collect();
+    let mut out: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    for (a, answer) in asks.iter().zip(answers(&asks)) {
+        for (map, value) in a.facts(answer.as_deref()) {
+            let map = map.trim_start_matches("HOST_").to_lowercase();
+            out.entry(map).or_default().insert(a.name.clone(), value);
+        }
+    }
+    out
 }
 
 fn probe_op(c: &Call) -> Result<i32, String> {

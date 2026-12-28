@@ -12,6 +12,10 @@
 //! own-runs HARNESS                 exit 0 when this machine runs the harness
 //! workers-free                     the run units free on the workers that take a session now
 //! remote-open                      exit 0 when some worker takes a session now
+//! hand-host-why NAME ITEM          why a hand start of the item (its JSON) would overfill that worker, from a probe of it now (the table's maps are not read)
+//! host-lacks-clone NAME DIR        exit 0 when the roster lists DIR for the worker and its probe found no checkout there
+//! hand-host-why NAME ITEM          why a hand start of the item (its JSON) would overfill that worker, from a probe of it now; the table's maps are not read
+//! host-lacks-clone NAME DIR        exit 0 when the roster lists DIR for the worker and its probe found no checkout there
 //! store-split-why                  why no worker can see what this machine writes to the store now, or nothing
 //! booked                           `hub booked --json` as one line, or the line saying why it is unread
 
@@ -452,7 +456,43 @@ fn rooms(t: &Table, own: bool) -> Vec<(String, String)> {
     out
 }
 
+/// Why a hand start of an item of `need` run units on `host` would overfill it, or none: a pass's start is
+/// placed by `why` already, so only a hand start asks, from a probe of that one worker now, as a pass reads
+/// it. About 29 hand starts OOM-rebooted razer-laptop 2026-12-05, when only a pass checked its room (ar-8162).
+/// This machine's own row is the table's as given.
+fn hand_why(t: &mut Table, host: &str, need: i64) -> Option<String> {
+    if host != t.me {
+        t.maps = super::probe::one(&t.roster, host);
+        t.maps
+            .entry("var".into())
+            .or_default()
+            .insert("booked".into(), read_booked());
+        let r: Vec<_> = rooms(t, false);
+        t.maps.entry("room".into()).or_default().extend(r);
+    }
+    t.why(host, need)
+}
+
+/// The roster lists `dir` for the worker, and its probe found no checkout there: the play that clones it has
+/// not run or failed, and a start would die in the worker's wt ("not a directory"), leaving the item queued
+/// for the next pass to try again (razer-laptop, unity-core-playground, 2026-11-24, ar-5245). A worker the
+/// probe could not reach lacks nothing.
+fn lacks_clone(t: &Table, name: &str, dir: &str) -> bool {
+    t.get("missing", name)
+        .is_some_and(|m| m.lines().any(|l| l == dir))
+}
+
 pub(crate) const OPS: &Ops = &[
+    ("hand-host-why", &[], 2, |c| {
+        let mut t = Table::load(c)?;
+        let it = json::parse(c.word(1, "an item")?.trim()).unwrap_or(Value::Null);
+        let need = i64::from(super::startrows::item_units(&it));
+        Ok(line(hand_why(&mut t, c.word(0, "a machine")?, need)))
+    }),
+    ("host-lacks-clone", &[], 2, |c| {
+        let t = Table::load(c)?;
+        Ok(verdict(lacks_clone(&t, c.word(0, "a machine")?, c.word(1, "a directory")?)))
+    }),
     ("host-rooms", &["--own"], 0, |c| {
         for (name, room) in rooms(&Table::load(c)?, c.flag("--own").is_some()) {
             print!("{name}\0{room}\0");
@@ -534,6 +574,23 @@ pub(crate) mod tests {
             let m = self.maps.entry(map.into()).or_default();
             m.insert(name.into(), value.into());
         }
+    }
+
+    #[test]
+    fn a_checkout_the_probe_missed_is_lacked_and_an_unreached_worker_lacks_nothing() {
+        let mut t = table();
+        t.set("missing", "w1", "/r/app\n/r/x");
+        assert!(lacks_clone(&t, "w1", "/r/app") && lacks_clone(&t, "w1", "/r/x"));
+        // NEGATIVE CONTROL: a path that only opens a missing one, a clone that is there, a worker never probed
+        assert!(!lacks_clone(&t, "w1", "/r") && !lacks_clone(&t, "w1", "/r/dot"));
+        assert!(!lacks_clone(&t, "w2", "/r/app"));
+    }
+
+    #[test]
+    fn this_machine_s_hand_start_is_the_table_s_own_answer_and_no_probe_runs() {
+        let mut t = table();
+        t.set("var", "self_pace", "paced");
+        assert_eq!(hand_why(&mut t, "here", 1).as_deref(), Some("paced"));
     }
 
     #[test]
