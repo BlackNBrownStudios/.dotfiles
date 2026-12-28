@@ -533,6 +533,33 @@ fn change_time(reference: &str) -> Result<i64, i32> {
     }
 }
 
+/// The control time: `compare`, or `days` before `t`; it must lie a whole window from `t`.
+fn compare_time(compare: &str, t: i64, days: i64) -> Result<i64, i32> {
+    let want = if compare.is_empty() {
+        io::s(t - days * 86400)
+    } else {
+        compare.to_string()
+    };
+    let Some(cmp) = io::epoch(&want) else {
+        io::say(&format!(
+            "effect: cannot read the compare time {}",
+            if compare.is_empty() {
+                format!("T - {days} days")
+            } else {
+                compare.to_string()
+            }
+        ));
+        return Err(2);
+    };
+    if (cmp - t).abs() < days * 86400 {
+        io::say(&format!(
+            "effect: --compare must be {days} days or more from the change"
+        ));
+        return Err(2);
+    }
+    Ok(cmp)
+}
+
 /// `effect`'s arguments read and checked; Err is the exit code, its message already said.
 fn effect_plan(args: &[String]) -> Result<EffectPlan, i32> {
     let use_ = "usage: fleet-bench effect <T | owner/repo#N> [--days N] [--compare C] [--json]";
@@ -573,28 +600,7 @@ fn effect_plan(args: &[String]) -> Result<EffectPlan, i32> {
         return Err(2);
     };
     let t = change_time(&reference)?;
-    let want = if compare.is_empty() {
-        io::s(t - days * 86400)
-    } else {
-        compare.clone()
-    };
-    let Some(cmp) = io::epoch(&want) else {
-        io::say(&format!(
-            "effect: cannot read the compare time {}",
-            if compare.is_empty() {
-                format!("T - {days} days")
-            } else {
-                compare
-            }
-        ));
-        return Err(2);
-    };
-    if (cmp - t).abs() < days * 86400 {
-        io::say(&format!(
-            "effect: --compare must be {days} days or more from the change"
-        ));
-        return Err(2);
-    }
+    let cmp = compare_time(&compare, t, days)?;
     Ok(EffectPlan {
         reference,
         json_out,
