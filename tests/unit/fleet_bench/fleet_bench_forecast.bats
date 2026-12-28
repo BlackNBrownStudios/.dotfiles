@@ -400,14 +400,14 @@ rowp() {
   assert_line --partial 'queue:game  q2'
 }
 
-@test "forecast reads the slot count from the pace target dispatch published, never a conf number (ar-4200)" {
+@test "forecast reads the slot count from the run units dispatch published, never a conf number (ar-4200)" {
   row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
   iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
   items_stub \
     '{"slug":"q1","project":"game","mode":"oneshot","state":"queued","queued":"'"$(iso "$T0")"'"}' \
     '{"slug":"q2","project":"game","mode":"oneshot","state":"queued","queued":"'"$(iso "$T0")"'"}'
   # the accounts carry 2 now: the slots are the last pass's headroom target, from stats
-  printf '#!/bin/sh\necho "{\\"room_max_live\\":2}"\n' > "$SANDBOX/bin/stats-stub"; chmod +x "$SANDBOX/bin/stats-stub"
+  printf '#!/bin/sh\necho "{\\"room_units_max\\":2}"\n' > "$SANDBOX/bin/stats-stub"; chmod +x "$SANDBOX/bin/stats-stub"
   unset BENCH_QUEUE_SLOTS
   BENCH_DISPATCH_STATS_CMD=stats-stub BENCH_ITEMS_CMD=items-stub BENCH_NOW=$((T0 + 600)) run bash -c '"$0" forecast --json 2>/dev/null' "$SUBJECT"
   assert_success
@@ -419,7 +419,7 @@ rowp() {
   assert_success
   assert_line --partial "the dispatcher's slot count is unread, zero or stale"
   # a zero target and a failing stats read the same: one slot, said out loud
-  printf '#!/bin/sh\necho "{\\"room_max_live\\":0}"\n' > "$SANDBOX/bin/stats-stub"
+  printf '#!/bin/sh\necho "{\\"room_units_max\\":0}"\n' > "$SANDBOX/bin/stats-stub"
   BENCH_DISPATCH_STATS_CMD=stats-stub BENCH_ITEMS_CMD=items-stub BENCH_NOW=$((T0 + 600)) run "$SUBJECT" forecast
   assert_line --partial "the dispatcher's slot count is unread, zero or stale"
   BENCH_DISPATCH_STATS_CMD=false BENCH_ITEMS_CMD=items-stub BENCH_NOW=$((T0 + 600)) run "$SUBJECT" forecast
@@ -678,7 +678,7 @@ epics_fixture() {
   epics_fixture
   row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
   printf '#!/usr/bin/env bash\necho q >> "%s"\ncat "%s"\n' "$SANDBOX/calls" "$SANDBOX/all-items.jsonl" > "$SANDBOX/bin/all-items-stub"
-  printf '#!/bin/sh\necho s >> "%s"\necho "{\\"room_max_live\\":1}"\n' "$SANDBOX/calls" > "$SANDBOX/bin/stats-stub"
+  printf '#!/bin/sh\necho s >> "%s"\necho "{\\"room_units_max\\":1}"\n' "$SANDBOX/calls" > "$SANDBOX/bin/stats-stub"
   chmod +x "$SANDBOX/bin/all-items-stub" "$SANDBOX/bin/stats-stub"
   unset BENCH_QUEUE_SLOTS
   : > "$SANDBOX/calls"
@@ -697,7 +697,7 @@ epics_fixture() {
 @test "epics runs a failing stats read once a call, not once per section, and answers as stats with no target (ar-9142)" {
   epics_fixture
   row a lab/game-agent-1:1 0 1 > "$SNAP"; sample_at 0
-  printf '#!/bin/sh\necho s >> "%s"\necho "{\\"room_max_live\\":5}"\nexit 124\n' "$SANDBOX/calls" > "$SANDBOX/bin/stats-fail"
+  printf '#!/bin/sh\necho s >> "%s"\necho "{\\"room_units_max\\":5}"\nexit 124\n' "$SANDBOX/calls" > "$SANDBOX/bin/stats-fail"
   printf '#!/bin/sh\necho "{}"\n' > "$SANDBOX/bin/stats-none"
   chmod +x "$SANDBOX/bin/stats-fail" "$SANDBOX/bin/stats-none"
   unset BENCH_QUEUE_SLOTS

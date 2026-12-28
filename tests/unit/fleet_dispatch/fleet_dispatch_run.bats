@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-dispatch, a `run` pass: the queue, the board fill, the pace target and the model-lane and source routing of a start.
+# fleet-dispatch, a `run` pass: the queue, the board fill, the run units and the model-lane and source routing of a start.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them;
 # the fixtures and setup they share are in common.bash beside it.
 # One of ten files (fleet_dispatch_run.bats, then _part2 to _part10), split so CI shards can spread them: as one file it was
@@ -119,7 +119,7 @@ load 'run'
 
 
 @test "run promotes every row the board offers after the queue pass, however deep the queue" {
-  export ACCT_FLEET_CAP=1
+  run_room 1
   game_ready
   row game human 'second row' "- [ ] second row #high $T"
   verdict game human 'second row' dispatch S 1 other
@@ -137,7 +137,7 @@ load 'run'
 
 
 @test "run queues an open sprint's dispatchable row before the queue pass, which starts it ahead of queued off-sprint items" {
-  export ACCT_FLEET_CAP=1
+  run_room 1
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug one --priority low "one"
   agent-queue add --project game --slug two --priority low "two"

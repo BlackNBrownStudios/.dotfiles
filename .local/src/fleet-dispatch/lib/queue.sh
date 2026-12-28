@@ -114,13 +114,13 @@ start_items() {
     [ -z "${KICK_SERVING:-}" ] || return 0
   done
   # No item it tried had a source with room it may run on: held, so BLOCKED, naming what it tried.
-  if [ "$n" -eq 0 ] && [ "$taken" -eq 0 ] && [ "$unrouted" = 1 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}" = 000 ]; then
+  if [ "$n" -eq 0 ] && [ "$taken" -eq 0 ] && [ "$unrouted" = 1 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" = 00 ]; then
     settle BLOCKED "${NO_ROOM:+$NO_ROOM, and }no queue item has a source with room it may run on: $(no_route_list)"
     return 0
   fi
   # Every item this pass picked was started by someone else, or held after the pick (late_held, slot_held, start_item_done):
   # the work moved or waits, nothing failed.
-  if [ "$n" -eq 0 ] && [ "$taken" -gt 0 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}" = 000 ]; then
+  if [ "$n" -eq 0 ] && [ "$taken" -gt 0 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" = 00 ]; then
     local other=$(( taken - late_held - slot_held ))
     why=''
     [ "$late_held" -eq 0 ] || why="$late_held queue item(s) this pass picked wait on a hold set after the pick"
@@ -132,13 +132,13 @@ start_items() {
   fi
   [ "$n" -gt 0 ] && [ -n "$items" ] || return 0
   # A limit, not the machine, stopped the pass: say which, so the human can raise it (headroom).
-  # Not on a floor past a full fleet: the pace target already holds the rest, by design. Not in a kick's serve
+  # Not on a floor, which takes only its own. Not in a kick's serve
   # (kick_serve), whose room counted its round's launches whole: the round's own read says what is left.
   [ "${FLOOR_QUIET:-0}" = 0 ] && [ -z "${KICK_SERVING:-}" ] || return 0
   why=$(gate)
   [ -z "$why" ] || return 0
-  local limit="the pace target $TARGET"
-  settle WORKED "under-used: started $n, $limit is the limit while $(grep -c . <<<"$items") runnable wait and the gates are open (fleet-dispatch headroom)"; item_skip "$(head -n 1 <<<"$items")" pace
+  local limit="run units"
+  settle WORKED "under-used: started $n, $limit is the limit while $(grep -c . <<<"$items") runnable wait and the gates are open (fleet-dispatch headroom)"; item_skip "$(head -n 1 <<<"$items")" units
   [ "$DRY" = 1 ] || logline "under-used: started $n, $limit is the limit, $(grep -c . <<<"$items") runnable left"
   return 0
 }
@@ -605,7 +605,7 @@ pick_item() {
   [ -z "$workers" ] && [ "${TRAINEE_PASS:-0}" = 0 ] || SELF_PACE=$(machine_why)
   if [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" != 00 ]; then waits="the trainee floor's item waits"; fi
   PICKED='' PICK_WHY='' PICK_FULL=1 PLACE_HOST='' PICK_RESERVED=''
-  free=${UNITS_FREE:-$TARGET}
+  free=${UNITS_FREE:-0}   # mechanism: unset reads as no free unit, so nothing starts on an unread room
   while IFS= read -r it; do
     [ -n "$it" ] || continue
     need=$(dispatch_store item-units <<<"$it")
@@ -621,11 +621,11 @@ pick_item() {
       cwhy=$(lease_why "$it" -); [ -z "$cwhy" ] || why="$SELF_PACE, and $cwhy"
     fi
     [ -n "$why" ] || pick_holds "$it"
-    # The first urgent item or fresh ask (runs_now) that waits only on units, and could fit them all,
+    # The first urgent item or fresh ask (runs_now) that waits only on units
     # keeps the free ones: a later item that would use them waits too, or a stream of light items starves a heavy one.
     if [ -n "$reserved" ] && [ -z "$why" ] && [ -z "$host" ] && ! runs_now "$it"; then
       why="the $free free run units wait for $(runs_now_label "$PICK_RESERVED") $reserved"
-    elif [ -z "$reserved" ] && [ "$uwait" = 1 ] && [ "$need" -le "$TARGET" ] && runs_now "$it"; then
+    elif [ -z "$reserved" ] && [ "$uwait" = 1 ] && runs_now "$it"; then
       reserved=$(jq -r .slug <<<"$it") PICK_RESERVED=$it
     fi
     if [ -z "$why" ]; then
@@ -699,24 +699,22 @@ preempt_for() {
 # park a victim for it (preempt_for), re-read the units, and pick that item alone, so the units the
 # park freed go to it and to no item ahead of it. Rc 1, with pick_item's PICK_WHY kept, when nothing parks.
 preempt_pick() {
-  # Past a full Claude target (OTHER_PASS) claude is refused, so a park would free units no start can use.
   # A park frees units here, so while this machine's own pace holds (the gate let the pass on for an
   # open worker) it would interrupt a session for a start that cannot run here.
-  [ "${OTHER_PASS:-0}" = 0 ] && [ -n "${PICK_RESERVED:-}" ] && [ -z "$(machine_why)" ] && preempt_for "$PICK_RESERVED" || return 1
+  [ -n "${PICK_RESERVED:-}" ] && [ -z "$(machine_why)" ] && preempt_for "$PICK_RESERVED" || return 1
   PREEMPT_PARKED=1
-  own_room "$(live_units)"
+  own_room
   pick_item "$PICK_RESERVED"
 }
 
-# preempt_items -> with preempt on, the runnable urgent items and fresh asks (runs_now) the pace target's run units
-# can fit, in queue order: what a pass at full run units goes on to pick (preempt_pick) instead of
+# preempt_items -> with preempt on, the runnable urgent items and fresh asks (runs_now),
+# in queue order: what a pass at full run units goes on to pick (preempt_pick) instead of
 # stopping there. rc 1, said on stderr, when the queue cannot be read.
 preempt_items() {
   local q; q=$(queued_items) || { echo "preempt_items: the queue's runnable items could not be read" >&2; return 1; }
-  # bounded: max, now and h are each one integer
-  jq -c --argjson max "$TARGET" \
-    --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
-    select(runs_now($now; $h) and (if (.weight // "light") == "heavy" then 2 else 1 end) <= $max)' 2>/dev/null <<<"$q"
+  # bounded: now and h are each one integer
+  jq -c --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
+    select(runs_now($now; $h))' 2>/dev/null <<<"$q"
   return 0
 }
 
@@ -750,7 +748,7 @@ unpark_preempted() {
       say "$held"
     fi
   fi
-  own_room "$(live_units)"; free=$(( UNITS_FREE - keep ))
+  own_room; free=$(( UNITS_FREE - keep ))
   items=$(item_sessions)
   while IFS=$'\t' read -r _ f; do
     key=${f##*/}

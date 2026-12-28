@@ -6,7 +6,7 @@
 
 load 'common'
 
-# live_count <state document> -- its live sessions, as fleet-dispatch's pace target counts them.
+# live_count <state document> -- its live sessions, as fleet-dispatch's run units count them.
 live_count() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "$1" | jq .live; }
 
 @test "the ledger nudges once per fact, and a new fact is nudgeable again" {
@@ -216,7 +216,7 @@ live_count() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "
 }
 
 @test "end to end: a row carries the open job its shell waits on, and null when none is known" {
-  # fleet-dispatch counts no open_job queue session toward its pace target (pipeline-eval-p2).
+  # fleet-dispatch counts no open_job queue session toward its run units (pipeline-eval-p2).
   landed_fixture
   PANEL_STATUS=shell PANEL_JOB=queue panel "$SANDBOX/wt" "$SANDBOX/plan.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json

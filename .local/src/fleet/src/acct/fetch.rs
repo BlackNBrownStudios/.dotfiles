@@ -42,8 +42,6 @@ pub struct Reader<'a> {
     pub alert: String,
     /// How long a measured session rate is kept, seconds.
     pub rate_ttl: i64,
-    /// pace.BURN_OVER_PCT in force (usage::over_factor).
-    pub burn_over: String,
     /// pace.FIRST_ACCOUNT in force: the account starts take first, `none` for no such account.
     pub first: String,
 }
@@ -603,8 +601,8 @@ impl Reader<'_> {
         Ok(b)
     }
 
-    /// What every row of a pass weighs alike: the inputs' scaled slack and reserves and spend, the
-    /// over factor, and the live sessions and each source's live count with the round's pending
+    /// What every row of a pass weighs alike: the inputs' scaled slack and reserves and spend, and
+    /// the live sessions and each source's live count with the round's pending
     /// starts (CLAUDE_ACCT_PENDING) added, so each pick counts the picks before it.
     fn pass(&self, b: &Base, all: bool) -> Result<Pass, String> {
         let srclive = if all {
@@ -622,7 +620,6 @@ impl Reader<'_> {
             own: b.scaled[2..].to_vec(),
             spend: b.spend.clone(),
             lives: live,
-            over: usage::over_factor(&self.burn_over)?,
             srclive,
         })
     }
@@ -706,7 +703,6 @@ impl Reader<'_> {
             slack: p.slack,
             room_reserve,
             week: WEEK,
-            over: p.over,
             usage: r.usage.clone().unwrap_or(Value::Obj(Vec::new())),
             first: s.kind == "claude" && s.name == self.first,
         }))
@@ -751,7 +747,6 @@ struct Pass {
     own: Vec<String>,
     spend: Value,
     lives: Vec<lives::Life>,
-    over: f64,
     srclive: Value,
 }
 
@@ -824,7 +819,6 @@ mod tests {
             overrides: String::new(),
             alert: "all".into(),
             rate_ttl: 3600,
-            burn_over: "0".into(),
             first: "none".into(),
         }
     }

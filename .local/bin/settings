@@ -43,7 +43,7 @@
 #                                                 takes the live layer in one read; the conf name is the key's dot
 #                                                 path in a json or yaml conf
 #
-# KEY is namespaced, <group>.<NAME> (pace.BURN_OVER_PCT). T and FROM are anything `date -d` reads
+# KEY is namespaced, <group>.<NAME> (pace.PACE_SLACK_PCT). T and FROM are anything `date -d` reads
 # ("tomorrow 22:00", "2026-11-24T22:00", "@1795586400"). A set takes only a value of the setting's
 # type inside its registry bounds. A window beats the standing override; when it ends, the standing
 # one or the default is back with no timer. A standing override left past stale_days is a second

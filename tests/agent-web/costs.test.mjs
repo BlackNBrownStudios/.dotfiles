@@ -73,16 +73,6 @@ const burn = (o = {}) => shownBurn({
 });
 const shownBurn = (b) => ({ ...b, no_data: sh(b.no_data), head: sh(b.head), drip_line: sh(b.drip_line), stale: b.stale == null ? null : sh(b.stale),
   drip: { ...b.drip, held: b.drip.held == null ? null : sh(b.drip.held) }, keys: b.keys && { ...b.keys, head: sh(b.keys.head) } });
-// hub_core::settings::View as serialized: the allowance at 400% from a window ending Tue 22:00. The
-// schedule and every other pace key are Settings' (settings_page), not Costs'.
-const pace = (o = {}) => ({
-  error: null,
-  allowance: {
-    key: "pace.BURN_OVER_PCT", in_force: { role: "chip", text: "400%" }, source: "window to Tue 22:00", default: { role: "chip", text: "200%" }, level: "warn", lagging: false, allowed: 5.5, sustain: 1.37, burn: 4.52, spare: 3, as_of: 1793999400,
-    note: sh("Loosens only committed: pace, reserve, 5-hour and capped still refuse on their own."),
-  },
-  ...o,
-});
 const board = (o = {}) => ({
   at: 1794000000, by: "model", window: "7d",
   cuts: ["session", "model", "harness", "tool", "project", "runner", "kind"], windows: ["24h", "7d", "30d"],
@@ -97,7 +87,7 @@ const board = (o = {}) => ({
   ],
   shown_usd: 40,
   table: { q: "", state: "", sort: "cost", dir: "asc", total: 2, shown: 2, states: [], columns: LINE_COLS.map((k) => (k === "cost" ? col(k, "asc", ["", "desc"]) : col(k))), facets: [{ key: "harness", on: null, clear: "", values: [{ value: "codex", n: 1, q: "harness:codex" }] }] },
-  grafana: "https://grafana.example/d/kb-agents-overview", burn: burn(), pace: pace(), ...o,
+  grafana: "https://grafana.example/d/kb-agents-overview", burn: burn(), ...o,
 });
 // A section table's summary as hub_core::table sends it: every row shown, no state but all.
 const view = (rows, keys) => ({ q: "", state: "", sort: "", dir: "", total: rows.length, shown: rows.length, states: [{ name: "all", n: rows.length }], columns: keys.map((k) => col(k)), facets: [] });
@@ -998,44 +988,9 @@ test("every Costs section is drawn in the layout's order, so each inner tab's gr
   assert.deepEqual(at, [...at].sort((a, b) => a - b), `DOM order ${drawn} at ${at}`);
 });
 
-test("Allowance draws what is in force and what it lets through, and links to Settings for the change", () => {
-  run("st.arg = ''; cost.open = {}");
-  const h = show(board());
-  assert.ok(h.indexOf("sec-burn") >= 0 && h.indexOf("sec-allowance") > h.indexOf("sec-burn"), "burn, then allowance");
-  assert.match(h, /400% \(window to Tue 22:00\), default 200%/);
-  assert.match(h, /<span class="burn warn">4\.52\/h now<\/span> against 1\.37\/h sustainable and 5\.50\/h allowed, 3 spare sessions/, "over sustainable and within the allowance is amber");
-  assert.match(show(board({ pace: pace({ allowance: { ...pace().allowance, level: "bad" } }) })), /<span class="burn bad">4\.52\/h now/, "the view's verdict hues the figure, as the hub's does");
-  assert.match(show(board({ pace: pace({ allowance: { ...pace().allowance, lagging: true } }) })), /<span class="warn">figures from [^<]*, before this allowance<\/span>/, "a figure from before the change says so");
-  const again = show(board());
-  assert.match(again, /<div class="muted fold">figures from [^<]*, change it in <a /);
-  assert.match(again, /<a href="#settings">Settings<\/a>/, "the edit lives on Settings");
-});
-
 test("Costs no longer holds the pace config table, the schedule or the form: those are Settings'", () => {
   const h = show(board());
   assert.doesNotMatch(h, /sec-pace|Pace config|pace-set|data-pace-end|pace-value|data-sk=/);
   assert.equal(run("typeof paceAct"), "undefined");
-  assert.deepEqual(JSON.parse(run("JSON.stringify(INNER_TABS.costs.tabs.find((t) => t[0] === 'limits')[2])")), ["burn", "allowance", "consumers", "cpu"]);
-});
-
-test("an unreadable pace config says why in the allowance, and an old server's board draws none", () => {
-  const h = show(board({ pace: { error: sh("settings: cannot read the settings registry"), allowance: null } }));
-  assert.match(h, /id="sec-allowance">Allowance<\/h2><div class="kb-card err">settings: cannot read the settings registry/);
-  const old = show(board({ pace: undefined }));
-  assert.doesNotMatch(old, /sec-allowance/);
-  show(board());
-});
-
-test("an overrides change refreshes Costs' allowance line, and another tab's does not", async () => {
-  run("st.tab = 'costs'");
-  asked.length = 0;
-  run("TABS.costs.onEvent({ kind: 'settings' })");
-  await tick(); await tick();
-  assert.ok(asked.some((u) => u.startsWith("/api/costs")), `asked ${asked}`);
-  asked.length = 0;
-  run("st.tab = 'flow'");
-  run("TABS.costs.onEvent({ kind: 'settings' })");
-  await tick(); await tick();
-  assert.deepEqual(asked, []);
-  run("st.tab = 'costs'");
+  assert.deepEqual(JSON.parse(run("JSON.stringify(INNER_TABS.costs.tabs.find((t) => t[0] === 'limits')[2])")), ["burn", "consumers", "cpu"]);
 });

@@ -43,10 +43,9 @@ const VERBS: [&str; 9] = [
 ];
 
 /// The pace settings, in the order Env reads them; all but the last two must be set.
-const PACE: [&str; 5] = [
+const PACE: [&str; 4] = [
     "pace.PACE_SLACK_PCT",
     "pace.RESERVE_PCT",
-    "pace.BURN_OVER_PCT",
     "source.ALERT",
     "pace.FIRST_ACCOUNT",
 ];
@@ -102,10 +101,10 @@ fn xdg(kind: &str, dot: &str, home: &Path) -> PathBuf {
     env_set(&format!("XDG_{kind}_HOME")).map_or_else(|| home.join(dot), PathBuf::from)
 }
 
-/// The pace settings in PACE's order (each but the last readable, else exit 1), where
-/// BURN_OVER_PCT comes from, and the live source.* overrides as key=value lines (sources.rs reads
+/// The pace settings in PACE's order (each but the last two readable, else exit 1), where
+/// the slack comes from, and the live source.* overrides as key=value lines (sources.rs reads
 /// them so).
-fn pace_settings(local: &Path) -> Result<(Vec<String>, [String; 2], String), i32> {
+fn pace_settings(local: &Path) -> Result<(Vec<String>, String, String), i32> {
     let s = settings_of(local).ok_or(1)?;
     let v = values(&s, &PACE);
     if v[..PACE.len() - 2].iter().any(String::is_empty) {
@@ -116,8 +115,7 @@ fn pace_settings(local: &Path) -> Result<(Vec<String>, [String; 2], String), i32
         1
     })?;
     let overrides: Vec<String> = overrides.iter().map(|(k, v)| format!("{k}={v}")).collect();
-    let src =
-        ["pace.PACE_SLACK_PCT", "pace.BURN_OVER_PCT"].map(|k| s.source(k).unwrap_or_default());
+    let src = s.source("pace.PACE_SLACK_PCT").unwrap_or_default();
     Ok((v, src, overrides.join("\n")))
 }
 
@@ -135,8 +133,8 @@ pub struct Env {
     pub local: PathBuf,
     /// The pace settings in PACE's order.
     pace: Vec<String>,
-    /// Where the slack and the allowance come from ([`Env::limits`]), and the live source.* overrides.
-    limit_srcs: [String; 2],
+    /// Where the slack comes from ([`Env::limits`]), and the live source.* overrides.
+    limit_src: String,
     overrides: String,
     rate_ttl: i64,
 }
@@ -179,7 +177,7 @@ impl Env {
             now,
         };
         let rate_ttl = seconds("CLAUDE_ACCT_RATE_TTL", RATE_TTL).map_err(fail)?;
-        let (v, limit_srcs, overrides) = pace_settings(local)?;
+        let (v, limit_src, overrides) = pace_settings(local)?;
         Ok(Env {
             probe,
             sources,
@@ -189,7 +187,7 @@ impl Env {
             home,
             local: local.to_path_buf(),
             pace: v,
-            limit_srcs,
+            limit_src,
             overrides,
             rate_ttl,
         })
@@ -214,29 +212,21 @@ impl Env {
             overrides: self.overrides.clone(),
             alert: self.pace("source.ALERT").into(),
             rate_ttl: self.rate_ttl,
-            burn_over: self.pace("pace.BURN_OVER_PCT").into(),
             first: self.pace("pace.FIRST_ACCOUNT").into(),
         }
     }
 
-    fn over(&self) -> Result<f64, String> {
-        usage::over_factor(self.pace("pace.BURN_OVER_PCT"))
-    }
-
-    /// The pace slack and the allowance in force and where each comes from, for the fleet line. A
+    /// The pace slack in force and where it comes from, for the fleet line. A
     /// raised slack let every account start work past its weekly pace, unseen for days (ar-11601).
     fn limits(&self) -> String {
-        let [slack, over] = &self.limit_srcs;
         let points = format!("{} points", self.pace("pace.PACE_SLACK_PCT"));
-        let pct = format!("{}%", self.pace("pace.BURN_OVER_PCT"));
         let first = match self.pace("pace.FIRST_ACCOUNT") {
             "" | "none" => String::new(),
             name => format!(", {name} first"),
         };
         format!(
-            "slack {}, allowance {}{first}",
-            report::setting_text(slack, &points),
-            report::setting_text(over, &pct)
+            "slack {}{first}",
+            report::setting_text(&self.limit_src, &points)
         )
     }
 
@@ -343,19 +333,11 @@ fn status(env: &Env, json: bool) -> i32 {
         line(&rows_json(rows));
         return 0;
     }
-    match env.over() {
-        Ok(over) => {
-            print!(
-                "{}",
-                report::status_table(&rows, env.probe.now, over, &env.limits())
-            );
-            0
-        }
-        Err(e) => {
-            eprintln!("claude-acct: {e}");
-            1
-        }
-    }
+    print!(
+        "{}",
+        report::status_table(&rows, env.probe.now, &env.limits())
+    );
+    0
 }
 
 /// An exit code as bash reports one: the code, else 128 plus the signal.
@@ -400,14 +382,7 @@ fn textfile(env: &Env, given: &str) -> i32 {
     let Ok(rows) = env.rows(false, true, "") else {
         return 1;
     };
-    let over = match env.over() {
-        Ok(o) => o,
-        Err(e) => {
-            eprintln!("claude-acct: {e}");
-            return 1;
-        }
-    };
-    let fleet = usage::fleet(&rows, env.probe.now, over);
+    let fleet = usage::fleet(&rows, env.probe.now);
     let body = textfile::textfile(&rows, &fleet);
     match replace_mode(
         &Path::new(&dir).join("claude_acct.prom"),
@@ -619,13 +594,7 @@ fn room(env: &Env, args: &[String]) -> i32 {
     let now = env.probe.now;
     let pick = report::pick(&rows, now);
     if json {
-        match env.over() {
-            Ok(over) => line(&report::room_json(&rows, &pick, now, over).to_pretty()),
-            Err(e) => {
-                eprintln!("claude-acct: {e}");
-                return 2;
-            }
-        }
+        line(&report::room_json(&rows, &pick, now).to_pretty());
     } else if pick.name.is_empty() {
         eprintln!("claude-acct: {}", pick.why);
     } else {
@@ -711,10 +680,10 @@ fn check(env: &mut Env, what: &str, names: &[String]) -> i32 {
                     return 2;
                 }
             }
-            let (Ok(rows), Ok(over)) = (env.rows(true, true, ""), env.over()) else {
+            let Ok(rows) = env.rows(true, true, "") else {
                 return 2;
             };
-            report::check_pace(&rows, env.probe.now, over)
+            report::check_pace(&rows, env.probe.now)
         }
         "underuse" => {
             let Ok(rows) = env.rows(true, true, "") else {

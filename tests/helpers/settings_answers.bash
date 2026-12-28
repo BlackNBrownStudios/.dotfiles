@@ -9,13 +9,12 @@
 # SETTINGS_ANSWERS_RECORD=1 on that file rewrites the answers from the calls; a change of an answer is then a
 # reviewed diff of the fixture, never a silent one.
 
-# settings_answers_seed: the overrides every call reads (the clock is SETTINGS_NOW, 1800000000): a stale
-# standing override, a window in force over a standing one, an ended and an upcoming window, a bad row, two
+# settings_answers_seed: the overrides every call reads (the clock is SETTINGS_NOW, 1800000000): a
+# window in force over a standing one, an ended and an upcoming window, a bad row, two
 # orphans, a locked key's row, and live rows of the json, opts, yaml, kpi, runner and hook confs; and the
 # KPI bars file.
 settings_answers_seed() {
   cat > "$SETTINGS_OVERRIDES" <<'EOF'
-pace.BURN_OVER_PCT|50|1700000000||test
 pace.WAKE_SETTLE_MIN|4|0||test
 pace.WAKE_SETTLE_MIN|5|1799996400|1800003600|hand
 pace.RESERVE_PCT|9|1799992800|1799996400|hand

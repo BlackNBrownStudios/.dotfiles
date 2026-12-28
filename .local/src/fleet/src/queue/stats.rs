@@ -1014,7 +1014,7 @@ mod tests {
             format!("{}-08:00", z.trim_end_matches('Z'))
         };
         let passes = format!(
-            "{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"at the pace target\"}}\nnot json\n{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"\"}}\n",
+            "{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"run units\"}}\nnot json\n{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"\"}}\n",
             at(300),
             at(200),
             local(90),

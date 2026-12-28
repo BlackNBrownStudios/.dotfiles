@@ -81,8 +81,9 @@ load 'fleet_dispatch_kick'
 
 @test "a launch that fails leaves the round's other starts started and gives its units to the next pick (ar-4935)" {
   five_items
-  export ACCT_FLEET_CAP=3
-  wt_counted 'if [ "$k" = 2 ]; then echo "command too long" >&2; exit 1; fi; echo "game-agent-$k"'
+  run_room 3
+  memory_moves
+  wt_counted 'if [ "$k" = 2 ]; then echo "command too long" >&2; exit 1; fi; memory-moves -1; echo "game-agent-$k"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   assert_output --partial 'command too long'
@@ -177,7 +178,8 @@ exec claude-acct-room "$@"'
   agent-queue add --project game --slug g4 "game 4" >/dev/null
   stub agent-hold "case \"\$*\" in 'check dispatch'*) [ ! -s '$NOTES_FIXTURE/base.log' ] || [ -e '$SANDBOX/g5.done' ] || { : > '$SANDBOX/g5.done'; agent-queue add --project game --slug g5 'game 5' >/dev/null; };; esac; exit 0"
   : > "$NOTES_FIXTURE/base.log"
-  ACCT_FLEET_CAP=7 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick   # room for two more beside the five
+  run_room 2
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   assert_output --regexp "kick steps: .*beside the round's launches: starts, 1 room input read 0\.40s [0-9]+s, starts \(2, 1 room input read 0\.40s\) "
   assert_equal "$(grep -v '^none$' "$NOTES_FIXTURE/base.log" | sort -u | wc -l)" 2

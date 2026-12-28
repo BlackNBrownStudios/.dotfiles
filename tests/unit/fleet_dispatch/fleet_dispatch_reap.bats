@@ -116,6 +116,7 @@ real_epic_board() {
   park_stub
   ledger game-agent-l1 preempt
   ledger game-agent-h1 park
+  run_room 4   # the memory the two parked sessions left
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_called 'claude-acct unpark game-agent-l1'
@@ -125,6 +126,7 @@ real_epic_board() {
 @test "unpark: a preempt ledger waits while an urgent item is runnable, or while its units are not free" {
   six_of_six_units
   ledger game-agent-l2 preempt
+  run_room 1   # the memory l2 left
   agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_not_called 'claude-acct unpark'
@@ -133,17 +135,19 @@ real_epic_board() {
   # l2 parked frees its unit, which a new runner session then took: 6 of 6 again
   started_item l3 lab:game-agent-l3 run area-l3
   echo game-agent-l3 >> "$NOTES_FIXTURE/tmux.sessions.lab"
+  run_room 0
   : > "$NOTES_FIXTURE/calls.log"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_not_called 'claude-acct unpark'
 }
 
 @test "unpark: a preempt ledger is resumed when the free units fit it beside the urgent item that waits (ar-3467)" {
-  # l1 parked: h1 and h2 hold 4 of 6 units, so 2 are free, one for l1 and one for the light urgent item.
+  # l1 parked: h1 and h2 hold 4 units and 2 are free, one for l1 and one for the light urgent item.
   # The negative control, units that fit only the urgent item, is the test above: l2 stays parked.
   five_of_six_units
   park_stub
   ledger game-agent-l1 preempt
+  run_room 2
   agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -155,6 +159,7 @@ real_epic_board() {
   five_of_six_units
   park_stub
   ledger game-agent-l1 preempt
+  run_room 2
   agent-queue add --project game --slug big-one --priority urgent --weight heavy "big one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -167,6 +172,7 @@ real_epic_board() {
   # (the negative control): here load holds the urgent item, so it could not take l2's unit.
   six_of_six_units
   ledger game-agent-l2 preempt
+  run_room 1   # the memory l2 left
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

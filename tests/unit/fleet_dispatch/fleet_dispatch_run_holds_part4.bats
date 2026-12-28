@@ -13,7 +13,7 @@ load 'fleet_dispatch_run_holds'
   place_host() { return 1; }
   fleet-shepherd() { echo "infra: k3s nodes red"; }
   own_checkout_why() { [ "$(jq -r .project <<<"$1")" != game ] || echo "this machine has no checkout of x"; }
-  TARGET=4 DRY=0 UNITS_FREE=4
+  DRY=0 UNITS_FREE=4
   # No checkout holds the first item, the cluster the next two: the cluster leads, counts first.
   pick_item "$db"$'\n'"$hc1"$'\n'"$hc2" && fail "an item was picked"
   assert_equal "$PICK_WHY" "cluster for home-config: 2 on infra: k3s nodes red in home-config, 1 on no checkout here in game; db-1 (this machine has no checkout of x, and no fleet worker with one takes it now), hc-1 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), hc-2 (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)), no item waits on run units or machine pace"
@@ -55,7 +55,7 @@ load 'fleet_dispatch_run_holds'
   export FLEET_HOST=hp-victus
   HOST_PROBE=()
   place_host() { return 1; }
-  TARGET=4 DRY=0 UNITS_FREE=4
+  DRY=0 UNITS_FREE=4
   pick_item '{"slug":"fix-crash","project":"game","lost":"hp-victus sid-a","oom":"hp-victus"}' && fail "it started here, where its run was OOM-killed"
   assert_equal "$PICK_WHY" "oom-killed here: fix-crash (its run was OOM-killed on hp-victus, and no other fleet worker takes it (agent-queue set fix-crash oom= clears it)), no item waits on run units or machine pace"
   assert_equal "$PICK_FULL" 0
@@ -79,7 +79,7 @@ load 'fleet_dispatch_run_holds'
   HOST_PROBE=()
   holder_takes() { :; }
   place_host() { return 1; }
-  TARGET=4 DRY=0 UNITS_FREE=4
+  DRY=0 UNITS_FREE=4
   agent-queue add --project game --slug fix-crash "fix the crash" >/dev/null
   agent-queue set fix-crash "oom=hp-victus razer-laptop" >/dev/null
   item() { agent-queue show fix-crash --json; }

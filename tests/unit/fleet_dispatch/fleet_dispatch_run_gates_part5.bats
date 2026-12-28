@@ -6,26 +6,26 @@ load 'common'
 
 
 @test "a real pass leaves its headroom for stats; a dry pass, or one older than three passes, gives none" {
-  export ACCT_FLEET_CAP=1
+  run_room 1
   two_items
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_success
   [ ! -e "$FLEET_DISPATCH_DIR/headroom.json" ] || fail "a dry pass wrote the snapshot"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  # The pass started fix-game and held fix-app on pace (its under-used line), so could_start counts it out though the
+  # The pass started fix-game and held fix-app on the run units (its under-used line), so could_start counts it out though the
   # stub session leaves a slot free (ar-10156); held_by names that hold.
   assert_equal "$(jq -r '[.could_start, .runnable] | @tsv' "$FLEET_DISPATCH_DIR/headroom.json")" $'0\t1'
-  assert_equal "$(jq -c '.held_by' "$FLEET_DISPATCH_DIR/headroom.json")" '[{"kind":"pace","cause":"pace","n":1}]'
+  assert_equal "$(jq -c '.held_by' "$FLEET_DISPATCH_DIR/headroom.json")" '[{"kind":"units","cause":"units","n":1}]'
   run dispatch_stats
   assert_equal "$(jq -r .could_start <<<"$output")" 0
-  assert_equal "$(jq -c '[.room_live_runs, .room_max_live, .room_live_hand, .room_held_pace, .room_held_machine, .room_total_live, .room_load_at_hold]' <<<"$output")" '[0,1,0,0,0,0,null]'
+  assert_equal "$(jq -c '[.room_live_runs, .room_units_max, .room_live_hand, .room_held_pace, .room_held_machine, .room_total_live, .room_load_at_hold]' <<<"$output")" '[0,1,0,0,0,0,null]'
   # stats --room is the slot count alone (ar-1737): the same number, with no queue or board read behind it
   run dispatch_stats --room
-  assert_equal "$output" '{"room_max_live":1}'
+  assert_equal "$output" '{"room_units_max":1}'
   touch -d '-46 minutes' "$FLEET_DISPATCH_DIR/headroom.json"
   run dispatch_stats
-  assert_equal "$(jq -c '[.could_start, .room_max_live]' <<<"$output")" '[null,null]'
+  assert_equal "$(jq -c '[.could_start, .room_units_max]' <<<"$output")" '[null,null]'
   run dispatch_stats --room
   assert_equal "$output" '{}'
   run dispatch_stats --rooms
@@ -38,11 +38,11 @@ load 'common'
   local pushed="$XDG_STATE_HOME/agentctl/dispatch/headroom.json"
   mkdir -p "$FLEET_DISPATCH_DIR" "${pushed%/*}"
   # This machine's own snapshot is its last tenure's: a worker never reads it.
-  echo '{"max_live":9}' > "$FLEET_DISPATCH_DIR/headroom.json"
-  echo '{"max_live":4}' > "$pushed"
+  echo '{"units_max":9}' > "$FLEET_DISPATCH_DIR/headroom.json"
+  echo '{"units_max":4}' > "$pushed"
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
   assert_success
-  assert_output '{"room_max_live":4}'
+  assert_output '{"room_units_max":4}'
   touch -d '-46 minutes' "$pushed"
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
   assert_success
@@ -55,7 +55,7 @@ load 'common'
   # Negative control: on the holder --room reads its own snapshot.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
   assert_success
-  assert_output '{"room_max_live":9}'
+  assert_output '{"room_units_max":9}'
 }
 
 
@@ -67,10 +67,10 @@ load 'common'
   READ='kill -KILL $$' write
   assert_failure 137
   assert_equal "$(ls -A "$SANDBOX/store")" ''
-  READ='echo "{\"max_live\":4}"' write
+  READ='echo "{\"units_max\":4}"' write
   assert_success
   assert_equal "$(ls -A "$SANDBOX/store")" headroom.json
-  assert_equal "$(cat "$SANDBOX/store/headroom.json")" '{"max_live":4}'
+  assert_equal "$(cat "$SANDBOX/store/headroom.json")" '{"units_max":4}'
 }
 
 
@@ -104,7 +104,7 @@ EOF
     printf '[%s] outcome=WORKED kick: started queue item q%s [wake %s item-added q%s]\n' \
       "$(date -d "@$(( now - 3600 + i * 10 ))" --iso-8601=seconds)" "$i" "$(( now - 3600 ))" "$i" >> "$d/activity.log"
   done
-  printf '[%s] outcome=NOOP kick: at the pace target (5 of 3 live), starting nothing [wake %s item-added x]\n' \
+  printf '[%s] outcome=NOOP kick: run units full (5 held), starting nothing [wake %s item-added x]\n' \
     "$(date -d "@$(( now - 3000 ))" --iso-8601=seconds)" "$(( now - 3500 ))" >> "$d/activity.log"
   printf '[%s] outcome=WORKED kick: started queue item old [wake %s item-added old]\n' \
     "$(date -d "@$(( now - 9 * 86400 ))" --iso-8601=seconds)" "$(( now - 9 * 86400 - 400 ))" >> "$d/activity.log"
@@ -135,7 +135,7 @@ EOF
   printf '[%s] outcome=WORKED kick: started queue item q0 [wake %s item-added q0]\n' \
     "$(date -d "@$(( w + 100 ))" --iso-8601=seconds)" "$w" >> "$d/activity.log"
   # a kick line that started nothing carries both fields too, and counts in neither the starts nor the split
-  printf '[%s] outcome=NOOP kick: at the pace target (5 of 5 live) [kick %s] [wake %s item-added q3]\n' \
+  printf '[%s] outcome=NOOP kick: run units full (5 held) [kick %s] [wake %s item-added q3]\n' \
     "$(date -d "@$(( k + 5 ))" --iso-8601=seconds)" "$k" "$w" >> "$d/activity.log"
   run dispatch_stats --kick 7
   assert_success
@@ -194,20 +194,19 @@ EOF
 }
 
 
-# Plan vast-soaring-prism P3: the canary floor that started canaries past a full pace target is gone;
+# Plan vast-soaring-prism P3: the canary floor that started canaries past a full fleet is gone;
 # a canary is a cleanup-class item (classes.json) and starts in queue order like any other.
-@test "canary: a fleet past its pace target starts no canary; with room it starts in queue order, on no floor" {
+@test "canary: with every run unit held no canary starts; with room it starts in queue order, on no floor" {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 0
   agent-queue add --project game --slug ca1 --priority high --from canary --tags canary "check(canary): a 2026w47" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'at 8 live sessions, the pace target is 6, starting nothing'
+  assert_output --partial 'run units held, none free'
   assert_not_called 'wt new'
-  [ -n "$(qitem queued ca1)" ] || fail "ca1 left the queue past a full target"
+  [ -n "$(qitem queued ca1)" ] || fail "ca1 left the queue with no unit free"
   # Positive control: with room, the same canary starts as a plain queue item.
-  fleet_state 5
+  run_room 1
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started queue item ca1'
@@ -218,8 +217,7 @@ EOF
 # 2026-11-18: the weekly retro filed 149 canaries at once, and the queue counts every one of them (ar-3029).
 @test "canary top-up: a pass queues the canaries DISPATCH_CANARY_KEEP lacks as dispatch's pull; a met keep, a held dispatch and a dry run ask for none" {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 0
   stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 2 queued for 2026w47'"
   agent-queue add --project game --slug ca1 --priority high --from canary --tags canary "check(canary): a 2026w47" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

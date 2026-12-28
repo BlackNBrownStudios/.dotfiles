@@ -24,8 +24,7 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: a harness with a slot and no row it takes marks the pool dry, starved names it past DISPATCH_STARVED_MIN without tripping, and a start clears it (ar-4739, ar-5747)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"
   printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"
@@ -70,8 +69,8 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee-pool: a harness the floor passes over takes no row in the readout, so the next harness shows it (ar-7624)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
-  fleet_state 8
+  run_room 1
+  export DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
   harness_set '.harnesses.atrain = (.harnesses.gotrain + {source: "nim"})'
   srcs go:ok:0.1 nim:ok:0.2 codex:ok:5
   TRAINEE_LANE=$(jq -c '.candidates += [{harness: "atrain", model: "glm"}]' <<<"$TRAINEE_LANE"); export TRAINEE_LANE
@@ -95,8 +94,8 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: a harness one of whose trainee routes the upstream refuses is shut, and trainee-pool shows its source shut with that why (ar-7867)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
-  fleet_state 8
+  run_room 1
+  export DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
   : > "$DISPATCH_LANE_RUNS"
   row game agent tr-go "- [ ] fix(menu): the pause menu title is wrong #pts/1 #high $T <!-- id:tr-go -->"
   verdict game agent tr-go dispatch

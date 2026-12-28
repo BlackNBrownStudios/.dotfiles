@@ -177,57 +177,6 @@ bats_require_minimum_version 1.5.0
   assert_output --partial 'mine (urgent from the human'
 }
 
-@test "starved: a high item behind a fleet at its pace target is held, not starved, whatever gate is closed; one under it, a stale count, an urgent item or a standing hold starves" {
-  local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
-  queued_item stuck high "$old"
-  acct main:pace
-  export ACCT_FLEET_CAP=3
-  fleet_state 3
-  run starved_run
-  assert_success
-  assert_output --partial 'held by a full fleet (3 live sessions, the pace target is 3)'
-  # Negative control: one under the target the account gate binds, and the item starves.
-  fleet_state 2
-  run starved_run
-  assert_failure
-  assert_output --partial 'stuck (high'
-  # A stale fleet state document reads no live count, so it holds nothing here.
-  fleet_state 3 30
-  run starved_run
-  assert_failure
-  assert_output --partial 'stuck (high'
-  # A red item behind a full fleet starves: no floor starts it there, so its wait pages.
-  queued_item stuck-red high "$old" 'red cause:ab'
-  run starved_run
-  assert_failure
-  assert_output --partial 'stuck-red (high, red'
-  rm "$AGENT_QUEUE_DIR"/queued/*-stuck-red.md
-  fleet_state 3
-  # A fresh ask behind a full fleet starves too: it may preempt like an urgent item (runs_now, ar-3468).
-  queued_item stuck-ask high "$old" requested
-  sed -i "s/^queued: /asked: $(date +%F)\nqueued: /" "$AGENT_QUEUE_DIR"/queued/*-stuck-ask.md
-  run starved_run
-  assert_failure
-  assert_output --partial 'stuck-ask (high, ask'
-  # Negative control: asked before DISPATCH_ASK_FRESH_H, it is a high item and the full fleet holds it.
-  sed -i "s/^asked: .*/asked: $(date -d '-3 days' +%F)/" "$AGENT_QUEUE_DIR"/queued/*-stuck-ask.md
-  run starved_run
-  assert_success
-  rm "$AGENT_QUEUE_DIR"/queued/*-stuck-ask.md
-  # A standing hold still trips at a full fleet, led by its Stopped line.
-  fleet_state 3
-  hold_for 125 'no account has room; main is the closest, 5 points over its weekly pace, queue item stuck waits'
-  run starved_run
-  assert_failure
-  assert_line --index 1 --partial 'Dispatch stopped 2h05m: no account has room'
-  rm "$HOME/.local/state/agentctl/fleet-dispatch/held_since"
-  # An urgent item may preempt a runner session at a full fleet, so it still starves.
-  queued_item hot urgent "$old"
-  run starved_run
-  assert_failure
-  assert_output --partial 'hot (urgent'
-}
-
 @test "starved: a hold standing the limit trips it, led by the Stopped line, and a run start does not clear it; a younger hold or none does not" {
   queued_item fresh low "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   acct main:pace
@@ -365,7 +314,7 @@ bats_require_minimum_version 1.5.0
 }
 
 # 2026-11-05: 220 rows sat unjudged since 11-02 while every pass stopped at held queue items.
-@test "starved: board rows nobody judged that long trip it, the human here or away; a recent judge or a full fleet does not" {
+@test "starved: board rows nobody judged that long trip it, the human here or away; a recent judge does not" {
   game_ready
   rm -f "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   local p; for p in 'away 90 tmux' 'away 10 tmux' 'here 0 tmux'; do
@@ -374,18 +323,7 @@ bats_require_minimum_version 1.5.0
     assert_failure
     assert_output --partial '1 board rows unjudged, none judged since never'
   done
-  # A fleet at its pace target never reaches the fill, so the rows wait on sessions finishing.
   acct main:pace
-  export ACCT_FLEET_CAP=3
-  fleet_state 3
-  run starved_run
-  assert_success
-  refute_output --partial 'unjudged'
-  # Negative control: one under the target, and the same rows starve.
-  fleet_state 2
-  run starved_run
-  assert_failure
-  assert_output --partial '1 board rows unjudged'
   # A judge inside the window: the board is turning.
   verdict game human 'fix crash on load' dispatch
   rm -f "$FLEET_DISPATCH_DIR/verdicts.jsonl"; mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
@@ -936,11 +874,10 @@ SH
 
 }
 
-# 2026-12-15: idle landers left by the forgejo outage held about 30 of 39 slots and dispatch at its target started
+# 2026-12-15: idle landers left by the forgejo outage held about 30 of 39 slots and dispatch started
 # nothing, with no red (plan plsea-look-at-all-composed-chipmunk P5).
-@test "starved: a fleet at its pace target with most live dispatch sessions STALLED trips it; a few STALLED, hand sessions or a fleet under its target do not" {
+@test "starved: no run start in the window with most live dispatch sessions STALLED trips it; a few STALLED, hand sessions or a recent run start do not" {
   acct main:pace
-  export ACCT_FLEET_CAP=39
   # stalled_at <live> <stalled> [<by>]: fleet_state's live sessions all started by <by>, the first <stalled> of them STALLED.
   stalled_at() {
     fleet_state "$1"
@@ -952,10 +889,10 @@ SH
   stalled_at 39 20
   run starved_run
   assert_failure
-  assert_line --index 0 --partial 'dispatch at its pace target with most of its live sessions STALLED'
-  assert_output --partial 'dispatch is at its pace target (39 live sessions, the target is 39) with 20 of its 39 live dispatch sessions STALLED'
+  assert_line --index 0 --partial "nothing started in $DISPATCH_STARVED_MIN min with most live dispatch sessions STALLED"
+  assert_output --partial "no run pass started anything in the last $DISPATCH_STARVED_MIN min with 20 of 39 live dispatch sessions STALLED, holding room others wait for"
   assert_equal "$(jq -c .starve_stalled "$STARVED_REC")" 1
-  # NEGATIVE CONTROLS: 2 of 39 STALLED, the same 20 started by hand, and 20 of 38 under the target do not trip.
+  # NEGATIVE CONTROLS: 2 of 39 STALLED, the same 20 started by hand, and 20 of 39 beside a recent run start do not trip.
   stalled_at 39 2
   run starved_run
   assert_success
@@ -965,7 +902,8 @@ SH
   run starved_run
   assert_success
   refute_output --partial 'STALLED'
-  stalled_at 38 20
+  stalled_at 39 20
+  dispatch_started '-10 minutes' x run
   run starved_run
   assert_success
   refute_output --partial 'STALLED'

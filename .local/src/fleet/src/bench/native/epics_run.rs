@@ -74,8 +74,8 @@ fn project_map() -> Value {
     board::first(&review::map_file()).unwrap_or(Value::Null)
 }
 
-/// queue_slots: how many sessions fleet-dispatch keeps live: BENCH_QUEUE_SLOTS, else the pace target its
-/// last pass published (`room_max_live` of the stats). "" when unread, not a whole number or zero.
+/// queue_slots: how many sessions fleet-dispatch keeps live: BENCH_QUEUE_SLOTS, else the run units its
+/// last pass published (`room_units_max` of the stats). "" when unread, not a whole number or zero.
 fn queue_slots(cache: &Cache) -> String {
     let set = std::env::var("BENCH_QUEUE_SLOTS")
         .ok()
@@ -83,7 +83,7 @@ fn queue_slots(cache: &Cache) -> String {
     let n = set.unwrap_or_else(|| {
         let (rc, text) = cache.read(&words("BENCH_DISPATCH_STATS_CMD"));
         let stats = board::values_in(&text, "stats").unwrap_or_default();
-        match (rc, stats.first().map(|s| s.at("room_max_live"))) {
+        match (rc, stats.first().map(|s| s.at("room_units_max"))) {
             (0, Some(Value::Num(n))) if n.fract() == 0.0 => format!("{n}"),
             (0, Some(Value::Str(s))) => s.clone(),
             _ => String::new(),
