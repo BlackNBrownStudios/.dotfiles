@@ -6,8 +6,9 @@
 //! filed: a row's first added or filed event, counted once; followups: those a session left as
 //! its own, read by the line's session (events.rs `session`: the outbox line's writer, never the
 //! triage that filed it, ar-10530), with no origin (field or `#origin/` tag: a plan phase or an
-//! agent-queue step is no follow-up); closed: done, or settled with a PR; dropped: dropped or
-//! dup, kept apart so one board cut never reads as work closed.
+//! agent-queue step is no follow-up); closed: done, or settled with a PR, each row id once a day
+//! (a row closed by a PR logs both, ar-11581); dropped: dropped or dup, kept apart so one board
+//! cut never reads as work closed.
 
 use super::events::origin_tag;
 use super::kpi::{ratio, round_to, Obj};
@@ -15,7 +16,7 @@ use super::live::windows;
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The record: its first day, whether the merges were read, and each day's counts.
 pub struct Churn {
@@ -96,9 +97,13 @@ fn counted<'a>(
         (&["dropped", "dup"], "dropped"),
         (&["reopened"], "reopened"),
     ] {
+        let mut seen = BTreeSet::new();
         for e in ev {
             let a = e.at("action").as_str().unwrap_or("");
             if kinds.contains(&a) && (a != "settled" || set(e.at("pr"))) {
+                if k == "closed" && !seen.insert((e.at("id").text(), day(e).ok()??)) {
+                    continue;
+                }
                 add(e, k)?;
             }
         }
@@ -346,6 +351,33 @@ mod tests {
         let n = |k: &str| kinds.iter().filter(|(_, x)| *x == k).count();
         assert_eq!(n("filed"), 5);
         assert_eq!(n("followups"), 2, "ar-1 and the line ar-8 left");
+    }
+
+    /// A row closed by a PR logs done and settled: closed counts it once that day (ar-11581).
+    #[test]
+    fn a_row_done_and_settled_the_same_day_is_closed_once() {
+        let ev = |a: &str, id: &str, ts: &str, pr: &str| {
+            json::parse(&format!(
+                r#"{{"action":"{a}","id":"{id}","ts":"{ts}"{pr}}}"#
+            ))
+            .unwrap()
+        };
+        let pr = r#","pr":"o/r#3""#;
+        let evs = [
+            ev("done", "ar-1", "2026-12-22T10:00:00-08:00", ""),
+            ev("settled", "ar-1", "2026-12-22T10:01:00-08:00", pr),
+            // NEGATIVE CONTROLS: another row the same day, and the same row closed again a day on.
+            ev("done", "ar-2", "2026-12-22T11:00:00-08:00", ""),
+            ev("settled", "ar-1", "2026-12-23T09:00:00-08:00", pr),
+        ];
+        let kinds = counted(&evs, None).unwrap();
+        let on = |d: &str| {
+            (kinds.iter())
+                .filter(|(x, k)| *k == "closed" && x == d)
+                .count()
+        };
+        assert_eq!(on("2026-12-22"), 2, "ar-1 once, ar-2 once");
+        assert_eq!(on("2026-12-23"), 1);
     }
 
     #[test]
