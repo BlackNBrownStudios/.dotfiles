@@ -36,6 +36,69 @@ struct Step {
     after: String,
 }
 
+/// How a step goes into the queue: a job with its runner and the items it waits on, or a session.
+struct Mode {
+    job: bool,
+    run: String,
+    after: String,
+}
+
+impl Mode {
+    /// The add's flags for it.
+    fn flags(&self) -> Vec<&str> {
+        let mut f = Vec::new();
+        if self.job {
+            f.extend(["--mode", "job", "--run", self.run.as_str()]);
+            if !self.after.is_empty() {
+                f.extend(["--after", self.after.as_str()]);
+            }
+        }
+        f
+    }
+
+    /// A refusal the add goes around, read from its last line L, never losing the step: a wait the queue refuses (an
+    /// apply reaped since it was read) costs the wait, and a runner it refuses makes it a session (ar-10744). The
+    /// warning, or None when the result stands.
+    fn step_back(&mut self, l: &str) -> Option<&'static str> {
+        if !self.job {
+            return None;
+        }
+        if !self.after.is_empty()
+            && (l.starts_with("agent-queue: --after ") || l.contains("would never start"))
+        {
+            self.after.clear();
+            return Some("goes in waiting on nothing");
+        }
+        if l.starts_with("agent-queue: --run ") {
+            (self.job, self.after) = (false, String::new());
+            return Some("goes in as a session, not a job");
+        }
+        None
+    }
+
+    /// What the added line says of it; SESSION when a refused runner made it one.
+    fn form(&self, session: bool) -> String {
+        match (self.job, self.after.is_empty()) {
+            (true, false) => format!(" as a job ({}), after {}", self.run, self.after),
+            (true, true) => format!(" as a job ({})", self.run),
+            _ if session => " as a session".into(),
+            _ => String::new(),
+        }
+    }
+
+    /// Its flags as the add to run by hand spells them.
+    fn shown(&self) -> String {
+        let mut s = String::new();
+        if self.job {
+            s = format!(" --mode job --run '{}'", self.run);
+            if !self.after.is_empty() {
+                s += &format!(" --after '{}'", self.after);
+            }
+        }
+        s
+    }
+}
+
 /// `after-deploy-<pr>-<hash of the key>-<repo>`, as a slug: the PR, the step and the repo name it, so a re-run of the
 /// landing adds none twice, even after the body was edited.
 fn deploy_slug(pr: &str, key: &str, repo: &str) -> String {
@@ -504,18 +567,20 @@ impl Land {
             mut title,
             step,
             body,
-            mut job,
-            mut after,
+            job,
+            after,
         } = s;
         if title.is_empty() {
             title = format!("check(deploy): {step} (left by {})", self.c.pr_ref);
         }
-        let (from, run) = (
-            format!("item:{}", self.c.item),
-            format!("deploy-step {slug}"),
-        );
+        let from = format!("item:{}", self.c.item);
         let text = format!("{title}\n\n{body}");
-        let mut why = String::new();
+        let mut mode = Mode {
+            job,
+            run: format!("deploy-step {slug}"),
+            after,
+        };
+        let mut session = false;
         let r = loop {
             let mut args = vec![
                 "add",
@@ -530,37 +595,17 @@ impl Land {
                 "--tags",
                 &tags,
             ];
-            if job {
-                args.extend(["--mode", "job", "--run", &run]);
-                if !after.is_empty() {
-                    args.extend(["--after", &after]);
-                }
-            }
+            args.extend(mode.flags());
             args.push(&text);
             let r = self.c.aq(&args);
-            // A wait the queue refuses (an apply reaped since it was read) costs the wait, never the step.
             let l = last(&r);
-            if job
-                && !after.is_empty()
-                && (l.starts_with("agent-queue: --after ") || l.contains("would never start"))
-            {
-                eprintln!("{label}: warning: {slug} goes in waiting on nothing: {l}");
-                after.clear();
-                continue;
-            }
-            if !job || !l.starts_with("agent-queue: --run ") {
+            let Some(warn) = mode.step_back(&l) else {
                 break r;
-            }
-            (why, job) = (l, false);
-            eprintln!("{label}: warning: {slug} goes in as a session, not a job: {why}");
+            };
+            session |= !mode.job;
+            eprintln!("{label}: warning: {slug} {warn}: {l}");
         };
-        let form = if job && !after.is_empty() {
-            format!(" as a job ({run}), after {after}")
-        } else if job {
-            format!(" as a job ({run})")
-        } else {
-            (if why.is_empty() { "" } else { " as a session" }).into()
-        };
+        let form = mode.form(session);
         match r.rc {
             0 => println!("{label}: added {slug}{form}: {step}"),
             5 => println!("{label}: {slug} filed on the {project} board, the queue takes it from there: {step}"),
@@ -569,13 +614,7 @@ impl Land {
                 println!("{label}: {slug} already queued: {step}");
                 return true;
             }
-            _ => {
-                let mut mode = if job { format!(" --mode job --run '{run}'") } else { String::new() };
-                if job && !after.is_empty() {
-                    mode += &format!(" --after '{after}'");
-                }
-                eprintln!("{label}: not added ({}): agent-queue add --project {project} --priority high --from {from} --slug {slug} --tags '{tags}'{mode} '{title}'", last(&r));
-            }
+            _ => eprintln!("{label}: not added ({}): agent-queue add --project {project} --priority high --from {from} --slug {slug} --tags '{tags}'{} '{title}'", last(&r), mode.shown()),
         }
         r.rc == 0
     }
@@ -710,5 +749,42 @@ mod tests {
         assert!(matches!(&t[0], (r, Target::NoHost(w)) if r == "x" && w == "no host has it"));
         assert!(matches!(&t[1], (r, Target::Cmd(c)) if r == "y" && c.ends_with("--tags y")));
         assert_eq!(t.len(), 2);
+    }
+
+    #[test]
+    fn a_refused_wait_or_runner_costs_the_wait_or_the_job_never_the_step() {
+        let job = |after: &str| Mode {
+            job: true,
+            run: "deploy-step s".into(),
+            after: after.into(),
+        };
+        let mut m = job("a b");
+        assert_eq!(
+            m.flags(),
+            ["--mode", "job", "--run", "deploy-step s", "--after", "a b"]
+        );
+        assert_eq!(m.form(false), " as a job (deploy-step s), after a b");
+        assert_eq!(m.step_back("agent-queue: s: added"), None);
+        assert!(m
+            .step_back("agent-queue: --after a: no item has that slug")
+            .is_some());
+        assert_eq!((m.job, m.after.as_str()), (true, ""));
+        assert_eq!(m.shown(), " --mode job --run 'deploy-step s'");
+        let mut m = job("a");
+        assert!(m
+            .step_back("agent-queue: s would never start: a failed")
+            .is_some());
+        assert!(m.after.is_empty());
+        let mut m = job("a");
+        assert!(m
+            .step_back("agent-queue: --run names no agentctl runner")
+            .is_some());
+        assert!(!m.job && m.flags().is_empty());
+        assert_eq!(m.form(true), " as a session");
+        // NEGATIVE CONTROL: a session add goes around nothing
+        assert_eq!(
+            m.step_back("agent-queue: --after a: no item has that slug"),
+            None
+        );
     }
 }
