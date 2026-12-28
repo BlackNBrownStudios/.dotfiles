@@ -28,7 +28,8 @@
 #                                tags it files the fix with and its key (fix-red step 5 tags a fix
 #                                queued by hand with them); --coverage lists each standing watch,
 #                                runner and the hold row no line resolves, each owned:<row> route
-#                                whose row is not open, and each runner whose SKILL names nothing; --backs prints a
+#                                whose row is not open, each watch on a `pass` route below high (its row
+#                                never passes the intake gate), and each runner whose SKILL names nothing; --backs prints a
 #                                cause's closes in TRIAGE_FIX_DAYS before <epoch> (slug, PR or -,
 #                                finished), the earlier closes a cause item's brief lists, then
 #                                the watch's probe output file when given its watch; given an
