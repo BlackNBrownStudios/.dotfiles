@@ -193,8 +193,7 @@ load '../../helpers/pin_zone'
   chain p1 f1 270 180
   printf '#!/usr/bin/env bash\nexec "%s" stats --json "$@"\n' "$AQ" > "$SANDBOX/bin/aq-stats"
   chmod +x "$SANDBOX/bin/aq-stats"
-  export BENCH_QUEUE_STATS_CMD=aq-stats KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
-  echo chain_handoff_p90_max=60 > "$KPI_THRESHOLDS"
+  export BENCH_QUEUE_STATS_CMD=aq-stats
   FB="$REPO_ROOT/.local/bin/fleet-bench"
   # with no watermark the late handoff trips
   run "$FB" pipeline --check chain-lag
@@ -228,8 +227,7 @@ load '../../helpers/pin_zone'
   "$AQ" move f1 running; "$AQ" set f1 started="$(at 30)"
   printf '#!/usr/bin/env bash\nexec "%s" stats --json "$@"\n' "$AQ" > "$SANDBOX/bin/aq-stats"
   chmod +x "$SANDBOX/bin/aq-stats"
-  export BENCH_QUEUE_STATS_CMD=aq-stats KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
-  echo chain_handoff_p90_max=60 > "$KPI_THRESHOLDS"
+  export BENCH_QUEUE_STATS_CMD=aq-stats
   FB="$REPO_ROOT/.local/bin/fleet-bench"
   run "$FB" pipeline --check chain-lag
   assert_failure 1

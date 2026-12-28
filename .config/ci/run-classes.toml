@@ -50,7 +50,7 @@ workflow = "Tests (*"
 
 [[rule]]
 class = "full"
-file = ["multi.yml", "soak.yml", "slim-tour.yml", "players.yml", "games.yml", "hd.yml", "method.yml", "playloop.yml"]
+file = ["multi.yml", "soak.yml", "ranked.yml", "slim-tour.yml", "players.yml", "games.yml", "hd.yml", "method.yml", "playloop.yml"]
 
 [[rule]]
 class = "checks"

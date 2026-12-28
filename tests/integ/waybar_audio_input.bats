@@ -141,9 +141,9 @@ field() { jq -r ".$1" <<<"$LINE"; }
   next_line
   assert_equal "$(field class)" ok
   [[ $(field text) == *" Mic" ]]
-  assert_equal "$(field tooltip | head -1)" '<b>Mic direct</b>  85%'
-  field tooltip | grep -qx '<tt>> m</tt>  Mic direct'
-  field tooltip | grep -qx '<tt>  g</tt>  Rig Guitar'
+  assert_equal "$(field tooltip | awk 'NR<=1')" '<b>Mic direct</b>  85%'
+  grep -qx '<tt>> m</tt>  Mic direct' <<<"$(field tooltip)"
+  grep -qx '<tt>  g</tt>  Rig Guitar' <<<"$(field tooltip)"
 }
 
 @test "set resolves the glob to the live node and changes only the default" {
@@ -187,7 +187,7 @@ field() { jq -r ".$1" <<<"$LINE"; }
   start
   next_line
   assert_equal "$(field class)" warn
-  field tooltip | grep -q 'REAPER is closed'
+  grep -q 'REAPER is closed' <<<"$(field tooltip)"
   echo yes > "$FX/mute"
   echo "Event 'change' on source #58" >&5
   next_line

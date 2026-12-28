@@ -132,7 +132,7 @@ fn merge_lines(text: &str, a: f64, b: f64, h: f64, out: &mut Vec<String>) -> Res
         out.push("merges unread: the project map is unreadable".into());
     } else if !unread.is_empty() {
         out.push(format!(
-            "merges unread (no mapped repo, or no clone here that fetches): {}",
+            "merges unread (no mapped repo, no clone here that fetches, or no PR store read): {}",
             unread.join(", ")
         ));
     }
@@ -284,7 +284,7 @@ mod tests {
             [
                 "local runs: 1/h, 50% not passed, editor 0.1h, of which on runs not passed 0.1h",
                 "merges/h: repo-a 0.5, repo-b 1",
-                "merges unread (no mapped repo, or no clone here that fetches): ghost",
+                "merges unread (no mapped repo, no clone here that fetches, or no PR store read): ghost",
                 "pool hosted: now 3 waiting",
                 "pool lin: now 2 waiting, 1 running, oldest 1.5h; finished jobs waited p50 2m, p90 2h (24h)",
                 "hosts, load per core: c 1.5x, a 1x",

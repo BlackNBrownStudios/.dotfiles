@@ -13,7 +13,8 @@
 #                                1 another machine does (or this one never may), 2 no holder known
 #   fleet-lease held --lane N    the same for the lease lane N's conf names; exit 0 for an every-node lane
 #   fleet-lease tenure [--lease L | --lane N]  held's answer, and on the holder of a singleton lease the epoch
-#                                this machine's tenure of it began (since-<lease>), nothing when unread
+#                                this machine's tenure of it began (since-<lease>), nothing when unread; 1, not 2,
+#                                when the lapsed record it read last names another machine
 #   fleet-lease holder [--lease L]  the holder held reads (this machine's or another's name, alone),
 #                                no network: exit 0 a live holder known, 2 none
 #   fleet-lease status [--lease L] [--json]  who holds it, until when, on which remote
@@ -69,6 +70,8 @@ TTL_S="${FLEET_LEASE_TTL_S:-300}"
 # A holder this far from expiry passes the gate with no network call.
 MARGIN_S=60
 LOCK_WAIT_S=30
+# The most lines lease.git/shallow may hold before renew removes the repo (drop_cache).
+SHALLOW_MAX="${FLEET_LEASE_SHALLOW_MAX:-32}" # mechanism: a cache reset size, about 1.7 KB of shallow lines a call; the env form lets a test shrink it
 # The persistent singleton units the renewer starts on the holder and stops elsewhere, besides each
 # KIND=persistent singleton agentctl lane (agentctl@<name>.service). Only an enabled one is started.
 UNITS="${FLEET_LEASE_UNITS:-agent-web.service}"
@@ -170,6 +173,18 @@ lacks() {
   [ -n "$out" ] || echo "fleet-node tools failed"
 }
 
+# drop_cache: remove lease.git once its shallow list passes SHALLOW_MAX lines; the next fetch makes it again.
+# It only caches tips the remotes hold, and each fetch --depth=1 of a tip another machine wrote adds a line that
+# every later fetch and push uploads: razer-laptop's 13,763 lines (about 700 KB a call) made its renewals
+# overrun and the pinned lease lapse (2026-12-21, ar-11146). Renamed aside before the rm: a half-removed lease.git
+# is no repo, so `git -C` there would find the store above it.
+drop_cache() {
+  local n=0
+  [ ! -f "$LDIR/shallow" ] || n=$(wc -l < "$LDIR/shallow")
+  [ "$n" -gt "$SHALLOW_MAX" ] || return 0
+  rm -rf "${LDIR:?}.old" && mv "$LDIR" "$LDIR.old" && rm -rf "$LDIR.old"
+}
+
 # url_of <remote> -> its URL: store.env's, else the store clone's own.
 url_of() {
   local u
@@ -261,7 +276,8 @@ observe() {
     url_of "$r" >/dev/null && fetch "$r" || continue
     read -r tip h e < <(read_lease "$r")
     [ "$tip" = - ] || HOLDER=$h HELD_TO=$e READ_ON=$r
-    [ "$tip" = - ] || [ "$e" -le "$(now)" ] || save "$h" "$e" "$r"
+    # backup may lag, so a read of it older than the record never replaces it (take, below).
+    [ "$tip" = - ] || [ "$e" -le "$(now)" ] || { [ "$r" = backup ] && outlives "$e"; } || save "$h" "$e" "$r"
     return 0
   done
 }
@@ -271,9 +287,12 @@ observe() {
 # of its own lapsed lease after a stalled renewer. A lease taken from another, or pinned here, starts one.
 tenure() { [ "$1" != "$ME" ] || { [ "$2" = 1 ] && [ "$3" = "$ME" ]; } || printf '%s\n' "$(now)" > "$SINCE"; }
 
+# outlives <expires> -> rc 0 when this machine's record runs past <expires>.
+outlives() { local e; read -r _ e _ 2>/dev/null < "$LOCAL" && [[ "$e" =~ ^[0-9]+$ ]] && [ "$e" -gt "$1" ]; }
+
 # take [holder] -> rc 0 this machine (or <holder>, a pin) holds the lease (on SOURCE), 1 another
-# does (HOLDER, HELD_TO), 2 no remote answered. origin decides while it answers, and its holder's lease
-# goes over backup's.
+# does (HOLDER, HELD_TO), 2 no remote answered with a lease to go by. origin decides while it answers, and
+# its holder's lease goes over backup's.
 take() {
   local exp rc who="${1:-$ME}" mine=0 h prev
   exp=$(( $(now) + TTL_S ))
@@ -283,9 +302,11 @@ take() {
   if url_of origin >/dev/null; then
     take_on origin "$exp" '' "$who"; rc=$? prev=${PREV:-}
     case "$rc" in
-      0) SOURCE=origin
+      # Saved before backup is written: that write can hang until the unit's timeout kills this run, and
+      # a record saved after it then read lapsed while origin named this machine (ar-11143).
+      0) SOURCE=origin; save "$who" "$exp" origin; tenure "$who" "$mine" "$prev"
          ! url_of backup >/dev/null || take_on backup "$exp" over "$who" || :
-         save "$who" "$exp" origin; tenure "$who" "$mine" "$prev"; return 0 ;;
+         return 0 ;;
       1) save "$HOLDER" "$HELD_TO" origin; READ_ON=origin; return 1 ;;
       4) return 2 ;;
     esac
@@ -294,7 +315,14 @@ take() {
   take_on backup "$exp" '' "$who"; rc=$?
   case "$rc" in
     0) SOURCE=backup; save "$who" "$exp" backup; tenure "$who" "$mine" "${PREV:-}"; return 0 ;;
-    1) save "$HOLDER" "$HELD_TO" backup; READ_ON=backup; return 1 ;;
+    # A write backup missed leaves it behind origin, so a read older than this machine's record never
+    # replaces it: the record stands, another's lease (1, live or pinned) or nothing to go by (2).
+    1) if outlives "$HELD_TO"; then
+         read -r HOLDER HELD_TO _ < "$LOCAL"
+         [ "$HOLDER" != "$ME" ] && { [ "$HELD_TO" -gt "$(now)" ] || lease_pinned; } && return 1
+         return 2
+       fi
+       save "$HOLDER" "$HELD_TO" backup; READ_ON=backup; return 1 ;;
   esac
   return 2
 }
@@ -349,7 +377,7 @@ cmd_gate() {
   case "$rc" in
     0) echo "fleet-lease: $ME took the $NAME lease on $SOURCE until $(hm "$(( $(now) + TTL_S ))") for $lane" >&2; exit 0 ;;
     1) echo "fleet-lease: $lane is a singleton and $(held_by), so $ME skips it" >&2; exit 1 ;;
-    *) echo "fleet-lease: no remote of the store answered, so $ME cannot tell who holds the $NAME lease and skips $lane" >&2; exit 2 ;;
+    *) echo "fleet-lease: no remote of the store answered with a current lease, so $ME cannot tell who holds the $NAME lease and skips $lane" >&2; exit 2 ;;
   esac
 }
 
@@ -492,7 +520,9 @@ renew_one() {
 # cmd_renew: every lease, one lock, so the timer and a gate never race each other.
 cmd_renew() {
   local l
-  if [ -f "$(store_peer_file)" ] && [ ! -f "$NOLEASE" ]; then lock || exit 0; fi
+  # A no-lease peer locks too: it reads the lease into lease.git, which drop_cache may remove.
+  if [ -f "$(store_peer_file)" ]; then lock || exit 0; fi
+  drop_cache
   for l in $LEASES; do
     use_lease "$l"
     renew_one
@@ -523,14 +553,20 @@ cmd_held() {
 
 # cmd_tenure [--lane N]: held's exit code, its message on stderr, and on stdout only the epoch the holder's tenure
 # began (a verdict a runner wrote before it belongs to an older tenure, ar-4272). An every-node lane: exit 0, no epoch.
+# Unlike held, a lapsed record that names another machine exits 1: this one's tenure ended when that one's began, so
+# what its runners wrote here is old however long the holder's record stays unread (ar-11049).
 cmd_tenure() {
-  local rc=0 t
+  local rc=0 t h
   if [ "${1:-}" = --lane ]; then
     [[ "${2:-}" =~ ^[A-Za-z0-9@._-]+$ ]] || die "usage: fleet-lease tenure --lane <lane>"
     [ "$(scope "$2")" = singleton ] || exit 0
     use_lease "$(lease_of "$2")"
   fi
   (cmd_held) >&2 || rc=$?
+  if [ "$rc" = 2 ] && read -r h _ 2>/dev/null < "$LOCAL" && [ "$h" != "$ME" ]; then
+    echo "fleet-lease: $ME last read the $NAME lease on $h, so it is off the holder" >&2
+    rc=1
+  fi
   [ "$rc" = 0 ] || exit "$rc"
   read -r t 2>/dev/null < "$SINCE" && [[ "$t" =~ ^[0-9]+$ ]] && echo "$t"
   exit 0
@@ -601,19 +637,22 @@ cmd_pin() {
   load_conf
   url_of origin >/dev/null || die "the store has no origin remote, so no pin can be written"
   exp=$(( $(now) + TTL_S )) PIN_BY=$ME
+  lock || :   # keeps the timer's drop_cache out; past LOCK_WAIT_S the human's pin still writes, never refused
   take_on origin "$exp" over "$to"; rc=$?
   [ "$rc" = 0 ] || die "origin did not take the pin (take_on rc $rc): fleet-lease status --lease $NAME"
   old=${PREV:-}
-  if url_of backup >/dev/null && ! take_on backup "$exp" over "$to"; then
-    echo "fleet-lease: backup did not take the pin; renew on $to writes it there with the next take" >&2
-  fi
+  # Saved before backup is written, as take does: that write can hang (ar-11143).
   save "$to" "$exp" origin
   # A pin here starts this machine's tenure, as a take would; its renew below finds the lease held and takes nothing.
   [ "$to" != "$ME" ] || tenure "$to" 1 "$old"
+  if url_of backup >/dev/null && ! take_on backup "$exp" over "$to"; then
+    echo "fleet-lease: backup did not take the pin; renew on $to writes it there with the next take" >&2
+  fi
   echo "fleet-lease: pinned the $NAME lease to $to (was ${old:--})"
   # shellcheck source=../lib/fleet-hosts.sh
   . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/fleet-hosts.sh"
   hosts=("$old"); [ "$to" = "$old" ] || hosts+=("$to")
+  exec 8>&-   # each renew below takes the lock itself
   for h in "${hosts[@]}"; do
     [ -n "$h" ] && [ "$h" != - ] || continue
     # This machine runs this script itself, the one that wrote the pin, never another fleet-lease on PATH.

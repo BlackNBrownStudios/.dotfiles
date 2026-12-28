@@ -87,7 +87,8 @@ setup() {
 # set it is the empty-input guard: a scan that found no libs block at all would read as clean.
 @test "no split tool falls back from SPLIT_BIN" {
   run bash -c "grep -rlI '^SPLIT_BIN=' '$REPO_ROOT'/.local/src | wc -l"
-  [ "$output" -ge 4 ]
+  # Each port to Rust takes one away, so this asks only that the scan still finds a split tool.
+  [ "$output" -ge 1 ]
   run grep -rnIF 'SPLIT_BIN:-' "$REPO_ROOT/.local"
   assert_output ''
 }
@@ -97,7 +98,7 @@ setup() {
 # writer, the writers past each store's first and the stores with none number exactly
 # extra_writers_pinned and no_writer_pinned, and the files that still spell a store path by hand
 # number exactly its paths_pinned; each pin only falls (agent-store-check; its negative controls
-# are unit/agent_store.bats). The live store is not here, so --dirs is not run.
+# are unit/agent_store.bats). The live store is not here, so --dirs and --merges are not run.
 @test "agent-store-check passes on the real tree: the registry, the store names, the writers and the pins" {
   run "$REPO_ROOT/.local/bin/agent-store-check" check --registry --names --writes --writers --paths
   assert_success
@@ -120,7 +121,7 @@ setup() {
   tree=$(git -C "$REPO_ROOT" ls-files -s -- ':(glob).local/src/*/lib/*.sh' ':(glob).local/src/*' ':(glob).local/src/*/*' \
     .local/bin .local/lib .claude/hooks .config/shared-hooks | awk '$1 != 120000 && $1 != 160000 { print $4 }' |
     while read -r f; do
-      [[ "$f" == *.sh ]] || head -n 1 "$REPO_ROOT/$f" | grep -qE '^#!.*[/ ](ba)?sh( |$)' && echo "$f"
+      [[ "$f" == *.sh ]] || grep -qE '^#!.*[/ ](ba)?sh( |$)' <<<"$(head -n 1 "$REPO_ROOT/$f" | tr -d '\0')" && echo "$f"
     done | sort -u)
   # An empty read on either side is a broken parse, not a clean map.
   [ "$(grep -c . <<<"$map")" -gt 300 ] || fail "read $(grep -c . <<<"$map") files from the Rust or bash table; its heading or row shape changed"
@@ -202,6 +203,26 @@ rust_inputs_missing() {
   rm "$fix/tests/fixtures/new.txt"
   run rust_inputs_missing "$fix"
   assert_output --partial 'stale:.local/src/c:tests/fixtures/new.txt'
+}
+
+# A link of a shape crate_target lacks is one dotfiles-autopull never builds: a merge that brings it dangles.
+@test "every tracked .local/bin link serves a tracked file, a submodule or a build some crate declares (ar-11431)" {
+  source "$REPO_ROOT/.local/lib/crate-links.sh"
+  local t link rel subs n=0
+  subs=$(git -C "$REPO_ROOT" config -f .gitmodules --get-regexp '\.path$' | cut -d' ' -f2)
+  while IFS= read -r link; do
+    n=$((n + 1))
+    t=$(readlink "$REPO_ROOT/$link")
+    case $t in ../../*) continue ;; esac # another repo's file (ticket, the private overlay's)
+    if crate_target "$t"; then
+      crate_link_builds "$REPO_ROOT" "$link" || fail "$link links $t, which no crate builds"
+      continue
+    fi
+    rel=.local/${t#../}
+    grep -qxF -- "$(cut -d/ -f1-3 <<<"$rel")" <<<"$subs" && continue
+    [ -n "$(git -C "$REPO_ROOT" ls-files -- "$rel")" ] || fail "$link links $t, which is no tracked file and no crate build"
+  done < <(git -C "$REPO_ROOT" ls-files -s -- .local/bin | awk '$1 == 120000 { print $4 }')
+  [ "$n" -gt 0 ]
 }
 
 # The picker reads a test's dependencies from the names in it, and a directory only as

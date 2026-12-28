@@ -22,12 +22,21 @@ pub const STANDING_SECS: i64 = 86400;
 /// `HUMAN_RELEASED_AGE_DAYS`, seven days.
 pub const HUMAN_STANDING_SECS: i64 = 7 * 86400; // mechanism: agent-hold aged's HUMAN_RELEASED_AGE_DAYS, mirrored so Home reds what the watch pages
 
+const RESOURCE: &str = "resource";
+
+/// Whether somebody stopped it on purpose: a resource hold, or any of the human's but a claim. A
+/// `load` hold by the fleet is pacing, but it is also the kind `agent-hold set` gives the human's own
+/// hold on promote or land when they name none.
+pub fn deliberate(kind: &str, by: &str) -> bool {
+    kind == RESOURCE || (kind != "claim" && by == HUMAN)
+}
+
 /// One hold file, the fields a reader shows.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Hold {
     pub resource: String,
     /// `load`, `resource` or `claim`; a file with no `kind:` line reads as `agent-hold set` gives
-    /// it: resource for `dispatch`, else load.
+    /// it: resource for `dispatch` and `runners`, else load.
     pub kind: String,
     pub by: String,
     /// When it was set, epoch seconds; none when its `since:` does not read.
@@ -52,7 +61,7 @@ impl Hold {
         };
         let kind = match field("kind") {
             k if !k.is_empty() => k,
-            _ if resource == "dispatch" => "resource".into(),
+            _ if matches!(resource, "dispatch" | "runners") => RESOURCE.into(),
             _ => "load".into(),
         };
         Hold {
@@ -81,7 +90,7 @@ impl Hold {
     /// it was set (`HUMAN_STANDING_SECS` for one by: human). A since that does not read stands: it is as old as anything, as `agent-hold
     /// aged` reads it.
     pub fn standing(&self, now: i64) -> bool {
-        let theirs = self.kind == "resource" || (self.kind != "claim" && self.human());
+        let theirs = deliberate(&self.kind, &self.by);
         let after = if self.human() {
             HUMAN_STANDING_SECS
         } else {

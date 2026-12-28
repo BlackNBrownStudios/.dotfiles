@@ -144,9 +144,12 @@ fi
 # one that cannot cap pipes into a consumer that does, `awk 'NR<=N'`, so nothing upstream meets a
 # closed pipe. A script with no pipefail is not flagged; a library is, as it runs under its caller's:
 # a file under a lib/ directory, or a .sh or .bash with no #! first line (fleet-dispatch/epics.sh,
-# tests/helpers/*.bash), which nothing runs and a caller sources.
+# tests/helpers/*.bash), which nothing runs and a caller sources. Every .bats file is flagged too:
+# a test that sources a pipefail script runs under its pipefail, and which one does is not in its text.
+# fleet_dispatch_capability.bats read "no (external)" from an intact policy.md once the section it
+# greps outgrew sed's 4 KB write (nightly run 51275619380, ar-11554).
 # The match, quote-aware and across continued lines, is tests/lint-head.awk.
-pipe_hits=()
+pipe_files=()
 for f in "${FILES[@]}"; do
   case "$f" in
     */lib/*) ;;
@@ -158,11 +161,19 @@ for f in "${FILES[@]}"; do
       esac
       ;;
   esac
-  while IFS= read -r hit; do pipe_hits+=("$f:$hit"); done < <(awk -f tests/lint-head.awk "$f")
+  pipe_files+=("$f")
 done
-if [ "${#pipe_hits[@]}" -gt 0 ]; then
-  echo "house-rules: FAILED - command piped into head or grep -q in a pipefail script (it dies of SIGPIPE):" >&2
-  printf '  %s\n' "${pipe_hits[@]}" >&2
+mapfile -t -O "${#pipe_files[@]}" pipe_files < <(find tests -name '*.bats' -not -path 'tests/vendor/*' | sort)
+# One awk takes 5 s over the bats files (2026-12-23), so four share them. The scan's own status, which
+# pipefail carries past the sort, is read first, as in RULE 4.
+pipe_hits=$(printf '%s\0' "${pipe_files[@]}" | xargs -0 -r -P 4 -n 50 awk -f tests/lint-head.awk | sort -t: -k1,1 -k2,2n)
+pipe_rc=$?
+if [ "$pipe_rc" -ne 0 ]; then
+  echo "house-rules: FAILED - the scan for pipes into head or grep -q did not run cleanly (status $pipe_rc)" >&2
+  rc=1
+elif [ -n "$pipe_hits" ]; then
+  echo "house-rules: FAILED - command piped into head or grep -q in a pipefail script or a bats file (it dies of SIGPIPE):" >&2
+  printf '%s\n' "$pipe_hits" | sed 's/^/  /' >&2
   echo "  grep -q: a here-string, grep -q RE <<<\"\$v\" or <<<\"\$(cmd)\". head: cap inside the producer (jq first(...), grep -m N, sed '/re/{s///p;q;}', find -print -quit) or read to EOF (| awk 'NR<=N'). See tests/lint.sh." >&2
   rc=1
 else
@@ -201,7 +212,8 @@ ran+=("house-rules")
 # RULE 5: a hard-coded policy default (a shell ${NAME:-<number>} or ${NAME:=<number>}, a Rust int or float const) under
 # .local/{bin,lib,src} is a settings row of its tool or carries a `mechanism: <reason>` comment, and a file holds no
 # more uncovered ones than it did at the base; on the start path a time limit is measured (measured:
-# p99, tests/start-path-limits.baseline the ones before that rule); tests/lint-policy-defaults.py holds the rule. The
+# p99, tests/start-path-limits.baseline the ones before that rule), and a new limit (MAX, CAP, LIMIT, QUOTA, RESERVE,
+# SLOTS) or dispatch gate is load, cost, order or a fact; tests/lint-policy-defaults.py holds the rule. The
 # base it counts against: LINT_BASE, else a pull request's merge commit's first parent (CI), else the merge base
 # with origin/main; with none (a merge queue run's shallow checkout) the count is skipped and says so, the start-path rule
 # still runs: each queue entry's PR run held its own delta to its base tip at zero or less. The planted default is the negative control.
@@ -212,15 +224,17 @@ if command -v python3 >/dev/null 2>&1; then
   pd_args=(--no-base)
   [ -z "$pd_base" ] || pd_args=(--base "$pd_base")
   pd_plant=$(mktemp -d)
-  printf 'cap="${NEW_CAP:-10}"\n' >"$pd_plant/planted"
-  printf 'cap="${NEW_CAP:-10}" # mechanism: retry count\n' >"$pd_plant/marked"
+  printf 'n="${NEW_TRIES:-10}"\n' >"$pd_plant/planted"
+  printf 'n="${NEW_CAP:-10}" # mechanism: a safety cap\n' >"$pd_plant/capped"
+  printf 'n="${NEW_TRIES:-10}" # mechanism: retry count\n' >"$pd_plant/marked"
   # The start-path plant is #5454's line: a guessed deadline under a mechanism: marker.
   mkdir -p "$pd_plant/.local/src/fleet-dispatch"
   printf 'SSH_DEADLINE=$((WORKER_PULL_SECS + 30))   # mechanism: derived\n' >"$pd_plant/.local/src/fleet-dispatch/start"
   if tests/lint-policy-defaults.py "$pd_plant/planted" >/dev/null 2>&1 \
+    || tests/lint-policy-defaults.py "$pd_plant/capped" >/dev/null 2>&1 \
     || ! tests/lint-policy-defaults.py "$pd_plant/marked" >/dev/null 2>&1 \
     || tests/lint-policy-defaults.py --start-baseline /dev/null "$pd_plant/.local/src/fleet-dispatch/start" >/dev/null 2>&1; then
-    echo "house-rules: FAILED - the policy-default lint missed a planted default or guessed start limit, or refused its marked one (tests/lint-policy-defaults.py is broken)" >&2
+    echo "house-rules: FAILED - the policy-default lint missed a planted default, unclassed limit or guessed start limit, or refused its marked one (tests/lint-policy-defaults.py is broken)" >&2
     rc=1
   elif ! tests/lint-policy-defaults.py "${pd_args[@]}"; then
     rc=1
@@ -308,7 +322,7 @@ if ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/bin/skill-drift"'; then
 elif ! grep -qE "$su_re" <<<'  . "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch"'; then
   echo "house-rules: FAILED - the bare-source match missed its planted fleet-dispatch entry line (tests/lint.sh rule 9 is broken)" >&2
   rc=1
-elif ! grep -qE "$su_re" <<<'  (source "$REPO_ROOT/.local/src/fleet-sessions/fleet-sessions" && x)'; then
+elif ! grep -qE "$su_re" <<<'  (source "$REPO_ROOT/.local/src/fleet-bench/fleet-bench" && x)'; then
   echo "house-rules: FAILED - the bare-source match missed its planted .local/src line (tests/lint.sh rule 9 is broken)" >&2
   rc=1
 elif grep -qE "$su_re" <<<'  source "$REPO_ROOT/.local/src/tmux/servers.sh"'; then

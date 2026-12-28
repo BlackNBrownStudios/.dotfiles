@@ -144,7 +144,7 @@ bats_require_minimum_version 1.5.0
     '["r","build","unrecorded","requested",null,false,null]' '["s","revert","human","requested",null,false,null]' \
     '["t","docs","unrecorded","requested",null,false,null]' '["u","bench","unrecorded","requested",null,false,null]' '["v","deploy","from: item or session","why/runtime-fault",null,false,null]')"
   run "$SUBJECT" landed --json
-  assert_equal "$(jq -c '.by_kind[] | [.kind, .landed, .share, .cost_usd, .cost_share, .held]' <<<"$output" | head -1)" '["fix",2,0.111,3.5,0.467,1]'
+  assert_equal "$(jq -c '.by_kind[] | [.kind, .landed, .share, .cost_usd, .cost_share, .held]' <<<"$output" | awk 'NR<=1')" '["fix",2,0.111,3.5,0.467,1]'
   assert_equal "$(jq -c '.by_target[] | select(.target == "kpi") | [.kpi_claims, .kpi_pending]' <<<"$output")" '[1,1]'
   assert_equal "$(jq -c '.by_target[] | select(.target == "red") | [.reds, .reds_fixed, .reds_back]' <<<"$output")" '[1,1,0]'
   run "$SUBJECT" landed
@@ -662,8 +662,8 @@ esac'
     '[["_unscoped",2,2,2,1,1],["ci",2,1,10,2,2],["deploy",1,1,8,1,0]]'
   run env BENCH_NOW=$T0 "$SUBJECT" models --by role
   assert_success
-  assert_line --partial '| Role | Model | Run type | Done |'
-  assert_line --partial '| ci | sonnet | claude | 2 |'
+  assert_line --partial '| Role | Model | Run type | Runs | Done |'
+  assert_line --partial '| ci | sonnet | claude | 2 | 2 |'
   # role with class: redo is left out as for class alone; with lane the pairings split by lane too
   run env BENCH_NOW=$T0 "$SUBJECT" models --by lane,role,class --json
   assert_success
@@ -695,6 +695,33 @@ esac'
   run env BENCH_NOW=$T0 "$SUBJECT" models --json
   assert_success
   assert_equal "$(jq -c '[.models[] | [.model, .done, .failed, .redo]]' <<<"$output")" '[["sonnet",0,0,1]]'
+}
+
+@test "models --by role: each runner's calls are a row under its conf name, from the ledger, its rotations and other machines' outcome rows (ar-11084)" {
+  export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" BENCH_CALLS="$SANDBOX/calls.jsonl"
+  export BENCH_DONE_ITEMS_CMD=true
+  : > "$BENCH_LANE_LOG"
+  at=$(date -u -d "@$T0" +%FT%T+00:00) up=$(date -u -d "@$T0" +%FT%TZ)
+  call() { echo "{\"agent\":\"$1\",\"harness\":\"claude\",\"at\":\"$at\",\"session_id\":\"$2\",\"cost_usd\":$3,\"gen_ai.response.model\":\"claude-sonnet-5-5\"}"; }
+  { call dispatch-judge c1 0.25; echo 'torn {'; } > "$BENCH_CALLS"
+  call dispatch-judge c2 0.5 | gzip > "$BENCH_CALLS.1.gz"
+  mkdir -p "$BENCH_OUTCOMES_DIR/_runner"
+  # c1 is in the ledger, so its row is not counted again; far is a call made on another machine
+  {
+    echo "{\"session_id\":\"c1\",\"agent\":\"dispatch-judge\",\"updated\":\"$up\",\"cost_usd\":0.25}"
+    echo "{\"session_id\":\"far\",\"agent\":\"inbox-plan\",\"harness\":\"claude\",\"updated\":\"$up\",\"cost_usd\":2,\"models\":[\"claude-opus-4-1\"]}"
+  } > "$BENCH_OUTCOMES_DIR/_runner/2026-10.jsonl"
+  run env BENCH_NOW=$T0 "$SUBJECT" models --by role --json
+  assert_success
+  assert_equal "$(jq -c '[.models[] | [.role, .model, .runs, .cost_usd, .work_usd]] | sort' <<<"$output")" \
+    '[["dispatch-judge","sonnet",2,0.75,null],["inbox-plan","opus",1,2,null]]'
+  run env BENCH_NOW=$T0 "$SUBJECT" models --by role
+  assert_success
+  assert_line --partial '| Role | Model | Run type | Runs | Done |'
+  assert_line --partial '| dispatch-judge | sonnet | claude | 2 | 0 |'
+  # the default view counts no runner call
+  run env BENCH_NOW=$T0 "$SUBJECT" models --json
+  assert_equal "$(jq -c '.models' <<<"$output")" '[]'
 }
 
 @test "models: an item with no model= takes the model its sessions spent most on, then the one their rows name; no row is unrecorded" {
@@ -785,7 +812,7 @@ esac'
   # one models read covers both windows, the 30 days escaped looks back over and the 7 the rest counts (other readers, run beside it, log their own)
   grep -qx "$(date -d "@$((T0 - 30 * 86400))" +%F)" "$ITEMS.since"
   row() { jq -c ".models[] | select(.model == \"$1\" and .run_type == \"${2:-claude}\") | $3" <<<"$output"; }
-  assert_equal "$(row sonnet claude .)" '{"model":"sonnet","run_type":"claude","harnesses":["claude","claude-lazer","lazer-reserve"],"done":2,"canary":0,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":0,"fix_small":0,"runs":3,"approved":1,"rated":2,"redo":1,"redo_rate":0.5,"first_attempt_ok":1,"first_attempt_n":2,"first_attempt_rate":0.5,"first_attempt_ci":{"lo":0.09,"hi":0.91},"cost_usd":8,"priced":1,"cost_per_pr":8,"source":"list","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":null,"points_per_pr":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}'
+  assert_equal "$(row sonnet claude .)" '{"model":"sonnet","run_type":"claude","harnesses":["claude","claude-lazer","lazer-reserve"],"done":2,"canary":0,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":0,"fix_small":0,"runs":3,"approved":1,"rated":2,"redo":1,"redo_rate":0.5,"first_attempt_ok":1,"first_attempt_n":2,"first_attempt_rate":0.5,"first_attempt_ci":{"lo":0.09,"hi":0.91},"cost_usd":8,"work_usd":8,"priced":1,"cost_per_pr":8,"source":"list","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":null,"points_per_pr":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}'
   assert_equal "$(row opus claude '[.landed_rate, .cost_per_pr, .redo_rate]')" '[1,3,null]'
   assert_equal "$(row unrecorded claude '[.done, .landed, .priced, .cost_per_pr, .source]')" '[1,1,0,null,"-"]'
   run env BENCH_NOW=$T0 "$SUBJECT" models

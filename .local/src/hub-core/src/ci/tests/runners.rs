@@ -685,4 +685,12 @@ fn the_glance_serves_its_head_and_waiting_lines_as_strings() {
     );
     let json = serde_json::to_value(g).unwrap();
     assert_eq!(json["head"]["text"], g.head.text());
+    // agent-web's one row: the jobs and the runners, nothing the page's tables repeat (ar-11133).
+    assert_eq!(
+        json["line"]["text"],
+        format!(
+            "1 running, 2 waiting (oldest 15m), {} runners up",
+            g.up_line()
+        )
+    );
 }

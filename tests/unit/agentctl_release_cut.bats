@@ -68,11 +68,14 @@ case "$*" in
   *matching-refs/tags/*) echo x >> "$FX/refs.calls"; [ -e "$FX/defer.refs" ] && exit 75
     if [ -e "$FX/refs.err" ]; then cat "$FX/refs.err" >&2; [ ! -e "$FX/refs.once" ] || rm "$FX/refs.err"; exit 1; fi
     [ "$(cat "$FX/tag")" = 1 ] && j="$(jq -c '[{ref: "refs/tags/v1.2.0"}] + .' "$FX/gametags" 2>/dev/null || echo '[{"ref":"refs/tags/v1.2.0"}]')" || j='[]' ;;
+  # An owner-tagged project on develop: main's version file ($FX/mainver) and the develop commits main lacks.
+  *"contents/api/package.json?ref=main"*) [ -e "$FX/defer.version" ] && exit 75; cat "$FX/mainver"; exit ;;
+  *"compare/main...develop?"*) [ -e "$FX/defer.compare" ] && exit 75; j="$(jq -Rsc '{commits: [splits("\\s+") | select(. != "") | {sha: .}]}' "$FX/unpromoted")" ;;
   # GitHub answers 404 for a commit the repo does not have ($FX/nocommit).
   *compare/*) [ -e "$FX/defer.compare" ] && exit 75; [ -e "$FX/nocommit" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     j="$(cat "$FX/compare" 2>/dev/null || echo '{"status":"behind"}')" ;;
   "run list"*cut.yml*) j="$(cat "$FX/cutruns" 2>/dev/null || echo '[]')" ;;
-  "run list"*test.yml*) [ -e "$FX/defer.runs" ] && exit 75; [ -e "$FX/fail.runs" ] && exit 1; j='[{"databaseId":7,"displayTitle":"Tests (affected)","headSha":"bbb"},{"databaseId":5,"displayTitle":"Tests (all)","headSha":"aaa"}]' ;;
+  "run list"*test.yml*) echo "$*" >> "$FX/runlist"; [ -e "$FX/defer.runs" ] && exit 75; [ -e "$FX/fail.runs" ] && exit 1; j='[{"databaseId":7,"displayTitle":"Tests (affected)","headSha":"bbb"},{"databaseId":5,"displayTitle":"Tests (all)","headSha":"aaa"}]' ;;
   # Each tag's deployments, newest first: the version's beta (41) behind a newer non-beta one, and
   # the dodge2 game's beta ($FX/dodgeid, default 42; a game name that ends in a digit).
   *"deployments?ref=v1.2.0&"*) j='[{"id":40,"environment":"steam"},{"id":41,"environment":"game-steam-beta","payload":{"build":"777"}}]' ;;
@@ -417,6 +420,125 @@ owner_conf() {
   assert_output --partial 'FAILED game v1.2.0: the cut.yml run 99 ended without success and made no tag'
   grep -qF -- '-d release-cut:cutfailed-game@v1.2.0' "$F/paged"
   [ ! -e "$F/ptask" ]
+}
+
+# develop_owner: the owner-tagged game released from develop, whose release PR puts the version on main.
+develop_owner() {
+  echo 'project_field() { [ "$2" = branch ] && echo develop; return 0; }' >> "$F/hooks.sh"
+  owner_conf '"tags_by": "owner", "ship_command": "ship", "version_file": "api/package.json"'
+  jq -c '.game.tests = {"workflow": "test.yml", "tested": "head"}' "$F/conf.json" > "$F/c" && mv "$F/c" "$F/conf.json"
+  echo '{"version":"1.1.9"}' > "$F/mainver"
+  echo bbb > "$F/unpromoted"
+}
+
+@test "an owner-tagged project on develop is held, not cut or failed, until main holds the version, then cut at the newest green commit main has (ar-11373)" {
+  develop_owner
+  board - g-1:done
+  # The mark of a cut sent before the hold: its run failed, which would fail every pass at that sha.
+  mkdir -p "$AGENTCTL_INBOX/cuts" && printf 'aaa\t2026-11-19T07:00\t0\t98\n' > "$AGENTCTL_INBOX/cuts/game@v1.2.0"
+  echo '[{"status":"completed","conclusion":"failure","databaseId":98}]' > "$F/cutruns"
+  run "$BIN"
+  assert_success
+  assert_output --partial 'game v1.2.0: ready to cut, but main is at 1.1.9: filed the row for its release PR from develop'
+  refute_output --partial FAILED
+  [ ! -e "$F/dispatched" ]
+  assert_equal "$(cat "$F/ptask")" "--profile p ptask game add prepare game v1.2.0: open and land its release PR from develop to main, up to the owner's ship command; main is at 1.1.9 --owner agent --origin release-cut --cause release-cut:prepare:game@v1.2.0"
+  # The next pass still holds, and neither logs nor files again.
+  run "$BIN"
+  assert_success
+  assert_output --partial 'main is at 1.1.9, waiting on the release PR'
+  assert_equal "$(grep -c 'ready to cut' "$AGENTCTL_INBOX/activity.log")" 1
+  assert_equal "$(wc -l < "$F/ptask")" 1
+  [ ! -e "$F/dispatched" ]
+  # The release PR merges, and develop is already a green commit (bbb) ahead: the cut goes at aaa.
+  echo '{"version":"1.2.0"}' > "$F/mainver"
+  run "$BIN"
+  assert_success
+  assert_equal "$(cat "$F/dispatched")" 'workflow run cut.yml -R acme/game --ref develop -f version=1.2.0 -f sha=aaa'
+  assert_output --partial 'filed the ship row: ship game v1.2.0: ship'
+}
+
+@test "an early or patch cut of an owner-tagged project waits until main has the rows it is made for; at its cut time none hold it (ar-11373)" {
+  develop_owner
+  echo '{"version":"1.2.0"}' > "$F/mainver"
+  echo bbb2222bbb > "$F/unpromoted"
+  board - g-1:done::aaa1111 g-2:done::bbb2222
+  run "$BIN"
+  assert_success
+  assert_output --partial 'game v1.2.0: ready to cut, but main lacks g-2: filed the row'
+  board - g-1:open g-5:done:urgent:bbb2222:i
+  echo '{"status":"ahead"}' > "$F/compare"
+  run "$BIN"
+  assert_success
+  assert_output --partial 'ready to cut, but main lacks g-5'
+  [ ! -e "$F/dispatched" ]
+  RELEASE_CUT_NOW=2026-11-20T22:00 run "$BIN"
+  assert_success
+  assert_output --partial 'dispatched cut.yml for game v1.2.0 at bbb'
+}
+
+@test "main past an owner-tagged project's open version fails: no wait mends it (ar-11373)" {
+  develop_owner
+  board - g-1:done
+  echo '{"version":"1.10.0"}' > "$F/mainver"
+  run "$BIN"
+  assert_failure
+  assert_output --partial 'FAILED game v1.2.0: main is already at 1.10.0, past the open version'
+  [ ! -e "$F/ptask" ]
+}
+
+@test "a head-tested green run is a push run, never a release PR's check, and with none main has the failure says so (ar-11373)" {
+  develop_owner
+  board - g-1:done
+  echo '{"version":"1.2.0"}' > "$F/mainver"
+  printf 'bbb\naaa\n' > "$F/unpromoted"
+  run "$BIN"
+  assert_failure
+  assert_output --partial 'no green test.yml run on develop to cut at among the commits main has'
+  grep -q 'a new release PR brings it one' "$F/paged"
+  grep -q -- '--event push' "$F/runlist"
+}
+
+@test "whether main holds an owner-tagged version is never guessed: no version_file or no version in it fails, a deferred read is DEFERRED, a dry run writes nothing (ar-11373)" {
+  develop_owner
+  board - g-1:done
+  run "$BIN" --dry-run
+  assert_success
+  assert_output --partial 'main is at 1.1.9, waiting on the release PR'
+  [ ! -e "$AGENTCTL_INBOX" ]
+  [ ! -e "$F/paged" ]
+  touch "$F/defer.version"
+  run "$BIN"
+  assert_output --partial 'DEFERRED game v1.2.0: cannot read the version in api/package.json'
+  rm "$F/defer.version"
+  echo '{"version":"1.2.0"}' > "$F/mainver"; touch "$F/defer.compare"
+  run "$BIN"
+  assert_output --partial 'DEFERRED game v1.2.0: cannot list the develop commits main lacks'
+  rm "$F/defer.compare"
+  echo '{}' > "$F/mainver"
+  run "$BIN"
+  assert_failure
+  assert_output --partial 'FAILED game v1.2.0: cannot read the version in api/package.json'
+  jq -c 'del(.game.version_file)' "$F/conf.json" > "$F/c" && mv "$F/c" "$F/conf.json"
+  run "$BIN"
+  assert_failure
+  assert_output --partial 'but no version_file, so whether main holds it is unknown'
+  [ ! -e "$F/dispatched" ]
+}
+
+@test "a board past a pipe's size is read with no temp file: a full disk is no old notes binary, and an unreadable field is not one either (ar-11373)" {
+  board - g-1:done
+  jq -c '.pad = ("x" * 200000)' "$F/board.json" > "$F/b" && mv "$F/b" "$F/board.json"
+  # A full /tmp: with SIGXFSZ ignored, a file past 40 KB fails its write, as bash's here-string file did.
+  run bash -c 'trap "" XFSZ; ulimit -f 40; exec "$1" --dry-run' _ "$BIN"
+  assert_success
+  refute_output --partial 'cannot create temp file'
+  assert_output --partial 'would dispatch cut.yml'
+  echo '{"windows":[5]}' > "$F/board.json"
+  run "$BIN"
+  assert_failure
+  assert_output --partial 'cannot read .windows[].closed_uncommitted from notes board --json (jq exit 5)'
+  refute_output --partial 'predates it'
 }
 
 @test "tags_by owner with no ship_command, a tags_by that is not owner, or a ship row notes refuses fails the pass (pmp-497)" {

@@ -1,5 +1,4 @@
-//! The finding ops cli.rs documents (`finding-limits`, `findings-run`, `loop-episodes`), over
-//! findings.rs.
+//! The finding ops cli.rs documents (`finding-limits`, `findings-run`), over findings.rs.
 
 use super::{flags_only, need, print_lines, text_of, values_of, whole, Fail};
 use crate::bench::{findings, verbs};
@@ -12,7 +11,6 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         "finding-limits" => op_limits(c)?,
         "findings-run" => op_run(c)?,
-        "loop-episodes" => op_loop(c)?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -130,18 +128,6 @@ fn values_of_or_none(f: &Path) -> Result<Vec<json::Value>, String> {
     verbs::stored(f)
 }
 
-fn op_loop(c: &Call) -> Result<(), Fail> {
-    flags_only(
-        c,
-        &["--now", "--since", "--kpi", "--findings", "--responses"],
-    )?;
-    let (t, since) = (whole::<i64>(c, "--now")?, whole::<i64>(c, "--since")?);
-    let (f, r) = (values_of(c, "--findings")?, values_of(c, "--responses")?);
-    let l = findings::Limits::of(&kpi_limits_of(c)?).map_err(Fail::Read)?;
-    let eps = findings::loop_episodes(&f, &r, t, since, &l).map_err(Fail::Read)?;
-    print_lines(&eps)
-}
-
 #[cfg(test)]
 mod tests {
     use crate::call::EX_USAGE;
@@ -154,7 +140,6 @@ mod tests {
     #[test]
     fn a_finding_op_without_its_flags_is_a_usage_error() {
         assert_eq!(run_args(&["findings-run", "--now", "x"]), EX_USAGE);
-        assert_eq!(run_args(&["loop-episodes", "--now", "1"]), EX_USAGE);
         assert_eq!(run_args(&["finding-limits", "--defaults", "{}"]), EX_USAGE);
     }
 
@@ -201,28 +186,9 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_store_exits_1_and_a_missing_kpi_file_is_no_override() {
+    fn a_missing_kpi_file_is_no_override() {
         let s = Scratch::new("bench-cli-findings");
         let missing = s.0.join("none").display().to_string();
-        assert_eq!(
-            run_args(&["finding-limits", "--kpi", &missing]),
-            0,
-            "no file is no override"
-        );
-        let head = [
-            "loop-episodes",
-            "--now",
-            "1",
-            "--since",
-            "0",
-            "--kpi",
-            &missing,
-        ];
-        let none = ["--findings", &missing, "--responses", &missing];
-        assert_eq!(
-            run_args(&[&head[..], &none].concat()),
-            1,
-            "an unreadable store fails"
-        );
+        assert_eq!(run_args(&["finding-limits", "--kpi", &missing]), 0);
     }
 }

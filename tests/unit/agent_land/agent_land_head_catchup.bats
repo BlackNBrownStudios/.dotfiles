@@ -141,7 +141,7 @@ load 'agent_land_head_catchup'
   assert_success
   assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
   assert_line 'landed #42'
-  [ "$(grep -n '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG" | cut -d: -f1)" -lt "$(grep -n 'pr checks' "$LOG" | head -1 | cut -d: -f1)" ]
+  [ "$(grep -n '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG" | cut -d: -f1)" -lt "$(grep -n 'pr checks' "$LOG" | awk 'NR<=1' | cut -d: -f1)" ]
 }
 
 
@@ -229,7 +229,7 @@ load 'agent_land_head_catchup'
   assert_success
   assert_line "fetch: the head's own checks are pending or green; waiting on them before any merge of origin/main"
   assert_line 'landed #42'
-  [ "$(grep -n 'pr checks 42$' "$LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n '^git merge -q --no-edit .*origin/main$' "$LOG" | head -1 | cut -d: -f1)" ]
+  [ "$(grep -n 'pr checks 42$' "$LOG" | awk 'NR<=1' | cut -d: -f1)" -lt "$(grep -n '^git merge -q --no-edit .*origin/main$' "$LOG" | awk 'NR<=1' | cut -d: -f1)" ]
   second_wait
 }
 
@@ -267,7 +267,7 @@ load 'agent_land_head_catchup'
   run "$LAND" 42 --item ship
   assert_success
   refute_line --partial "the head's own checks are pending or green"
-  [ "$(grep -n '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG" | cut -d: -f1)" -lt "$(grep -n 'pr checks 42$' "$LOG" | head -1 | cut -d: -f1)" ]
+  [ "$(grep -n '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG" | cut -d: -f1)" -lt "$(grep -n 'pr checks 42$' "$LOG" | awk 'NR<=1' | cut -d: -f1)" ]
 }
 
 
@@ -291,7 +291,7 @@ load 'agent_land_head_catchup'
   # one read of each, the policy the checks wait takes (required_unlisted); the catch-up reads none more
   run grep -c '^gh api repos/o/r/rules/branches/main$\|^gh api repos/o/r/branches/main/protection$' "$LOG"
   assert_output 2
-  # The merge, then submodule_follow from the pre-merge head (rev-parse's stub answer), then the push.
+  # The merge, then the submodule follow from the pre-merge head (rev-parse's stub answer), then the push.
   local m d p
   m=$(grep -n '^git merge -q --no-edit .*origin/main$' "$LOG" | cut -d: -f1)
   d=$(grep -n '^git -C /nowhere diff --raw -z --no-abbrev --no-renames --diff-filter=M 0123456789abcdef HEAD$' "$LOG" | cut -d: -f1)

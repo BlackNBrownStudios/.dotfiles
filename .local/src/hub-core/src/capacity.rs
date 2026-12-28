@@ -1,4 +1,4 @@
-//! The header over Sessions on both surfaces: how many sessions are live and who started them,
+//! The header over Sessions on both surfaces: who started the live sessions,
 //! the run units `fleet-dispatch` has used, and whether the two timers that move work are on.
 //! The session counts come from the state document (`fleet-sessions`), the run units from
 //! the last dispatch pass's `headroom.json`, the timers from `jobs::timer_starts`, and the shepherd's
@@ -28,8 +28,8 @@ const RELOAD: &str = "runners-reload";
 /// One piece of the header: `text` is its line, on the web and in the hub alike. `warn` is amber,
 /// `action` names the action-table row this part's button runs, and `confirm` is what its confirm
 /// says. `quiet` is a part with nothing to act on, which the web leaves out (a number said twice is
-/// noise, dashboards.md): the live count is the session table's own chip, and a timer that is on and
-/// holds nothing says nothing. The hub still prints every part's `text`.
+/// noise, dashboards.md): the live split asks for nothing, and a timer that is on and holds
+/// nothing says nothing. The hub still prints every part's `text`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Part {
     pub text: Shown,
@@ -40,10 +40,10 @@ pub struct Part {
 }
 
 impl Part {
-    /// The live sessions: their count, and who started them.
-    fn live(count: usize, sub: String) -> Part {
+    /// Who started the live sessions. No total: the session table's `live` chip is the one.
+    fn live(split: String) -> Part {
         Part {
-            text: Shown::note(&format!("{count} live: {sub}")),
+            text: Shown::note(&split),
             quiet: true,
             ..Part::default()
         }
@@ -75,7 +75,6 @@ impl Part {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Capacity {
     pub parts: Vec<Part>,
-    pub live: usize,
     pub unlinked: usize,
     /// `<source>: <why>` for each source that could not be read.
     pub errors: Vec<Shown>,
@@ -105,7 +104,7 @@ pub fn clock(epoch: i64) -> String {
 
 /// The live sessions by who started them (fleet-sessions' `by`): dispatch's runs; the shepherd and
 /// the NIGHTLY and SHARED rows are the fleet's own; every other one (hand, resume) is by hand.
-fn live_part(sessions: &[Value], h: Option<&Value>) -> (Part, usize, usize) {
+fn live_part(sessions: &[Value], h: Option<&Value>) -> (Part, usize) {
     let live: Vec<&Value> = sessions.iter().filter(|s| is_live(s)).collect();
     let other = live.iter().filter(|s| is_machine(s)).count();
     let run = live
@@ -125,7 +124,7 @@ fn live_part(sessions: &[Value], h: Option<&Value>) -> (Part, usize, usize) {
     });
     let unlinked = live.iter().filter(|s| is_unlinked(s)).count();
     let sub = format!("{hand} hand, {run} dispatched ({units}), {other} other");
-    (Part::live(live.len(), sub), live.len(), unlinked)
+    (Part::live(sub), unlinked)
 }
 
 /// `<name> on, <last>, next HH:MM`, or amber with a Reload when its timer is stopped (`timers`
@@ -169,7 +168,7 @@ fn last_pass(stats: Option<&Value>) -> Option<String> {
 
 /// The header from what was read. A stuck shepherd is amber.
 pub fn build(sessions: &[Value], src: Sources) -> Capacity {
-    let (live_p, live, unlinked) = live_part(sessions, src.headroom.as_ref());
+    let (live_p, unlinked) = live_part(sessions, src.headroom.as_ref());
     let timers = src.timers.as_ref();
     let mut dispatch = timer_part(TIMERS[0], timers, None);
     if let Some(h) = src.headroom.as_ref().and_then(|h| h["held"].as_str()) {
@@ -184,7 +183,6 @@ pub fn build(sessions: &[Value], src: Sources) -> Capacity {
     }
     Capacity {
         parts: vec![live_p, dispatch, shepherd],
-        live,
         unlinked,
         errors: src.errors,
         headroom: src.headroom,
@@ -295,11 +293,10 @@ mod tests {
                 ..Sources::default()
             },
         );
-        assert_eq!(c.live, 4);
         assert_eq!(c.unlinked, 1);
         assert_eq!(
             c.parts[0].text,
-            "4 live: 2 hand, 1 dispatched (2/40 run units), 1 other"
+            "2 hand, 1 dispatched (2/40 run units), 1 other"
         );
         assert!(c.parts.iter().all(|p| !p.warn && p.action.is_none()));
         // Nothing to act on: the web leaves every part out.
@@ -315,7 +312,7 @@ mod tests {
         );
         assert_eq!(
             c.parts[0].text,
-            "4 live: 2 hand, 1 dispatched (2/6 run units), 1 other"
+            "2 hand, 1 dispatched (2/6 run units), 1 other"
         );
     }
 
@@ -331,9 +328,9 @@ mod tests {
         );
         assert_eq!(
             c.parts[0].text,
-            "4 live: 2 hand, 1 dispatched (2/40 run units), 1 other"
+            "2 hand, 1 dispatched (2/40 run units), 1 other"
         );
-        assert!(c.parts[0].quiet, "the live count is the table's own chip");
+        assert!(c.parts[0].quiet, "the split asks for nothing");
         let dispatch = c.parts[1].text.full();
         assert!(dispatch.starts_with("dispatch on, next ") && dispatch.ends_with(", held: HOLD"));
         assert!(!c.parts[1].quiet, "a hold is something to read");

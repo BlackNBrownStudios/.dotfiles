@@ -112,7 +112,7 @@ ascii_fixture() {
   assert_output $'["canary-ascii-w1",false,null]\n["canary-ascii-w2",true,null]'
 }
 
-@test "canary score: a claude run's record carries its item's context and the instruction text its transcript opened; another harness's opened is null" {
+@test "canary score: a claude run's record carries its item's context, the instruction text its transcript opened and the Claude Code version its main thread ran; another harness's opened and version are null" {
   ascii_fixture
   git -C "$CREPO" worktree add -q -b s4 "$SANDBOX/wt4" main
   cd "$SANDBOX/wt4"
@@ -121,21 +121,23 @@ ascii_fixture() {
   # The session's transcript: a Read of a doc (twice) and of a script, a Skill call, a Bash line naming a doc and a
   # glob, and a user line that only echoes a tool_use. The doc, the skill and the Bash path count, once each.
   tx="$HOME/.claude/projects/-wt4/c4.jsonl"; mkdir -p "$(dirname "$tx")"
-  use() { jq -nc --arg n "$1" --argjson i "$2" --arg t "${3:-assistant}" '{type: $t, message: {content: [{type: "tool_use", name: $n, input: $i}]}}'; }
+  # Each line carries the Claude Code version it ran on: the main thread's last one counts, a subagent's (sidechain) never.
+  use() { jq -nc --arg n "$1" --argjson i "$2" --arg t "${3:-assistant}" --arg v "${4:-2.1.356}" '{type: $t, version: $v, message: {content: [{type: "tool_use", name: $n, input: $i}]}}'; }
   { use Read '{"file_path": "/r/AGENTS.md"}'; use Read '{"file_path": "/r/AGENTS.md"}'; use Read '{"file_path": "/r/a.sh"}'
-    use Skill '{"skill": "ops"}'; use Bash '{"command": "head -1 docs/x.md && rg -l foo -g '"'"'*.md'"'"'"}'
-    use Read '{"file_path": "/r/user.md"}' user; } > "$tx"
+    use Skill '{"skill": "ops"}' assistant 2.1.357; use Bash '{"command": "head -1 docs/x.md && rg -l foo -g '"'"'*.md'"'"'"}' assistant 2.1.357
+    use Read '{"file_path": "/r/user.md"}' user 9.0.0
+    jq -nc '{type: "assistant", isSidechain: true, version: "9.0.1", message: {content: [{type: "text", text: "sub"}]}}'; } > "$tx"
   CLAUDE_CODE_SESSION_ID=c4 AGENT_QUEUE_ITEM=ctx run "$SUBJECT" canary score ascii
   assert_success
-  run jq -c 'select(.run == "ctx") | [.context, .opened]' "$FLEET_BENCH_DIR/canary.jsonl"
-  assert_output '["minimal",["/r/AGENTS.md","docs/x.md","skill:ops"]]'
+  run jq -c 'select(.run == "ctx") | [.context, .opened, .cc_version]' "$FLEET_BENCH_DIR/canary.jsonl"
+  assert_output '["minimal",["/r/AGENTS.md","docs/x.md","skill:ops"],"2.1.357"]'
   # Negative control: a codex run has no claude transcript and no context, so its record says neither.
   "$SUBJECT" canary start ascii >/dev/null
   jq -n '{slug: "cx4", agent: "codex", model: "sol"}' > "$CQ/cx4.json"
   CODEX_THREAD_ID=c4 AGENT_QUEUE_ITEM=cx4 run "$SUBJECT" canary score ascii
   assert_success
-  run jq -c 'select(.run == "cx4") | [has("context"), .opened]' "$FLEET_BENCH_DIR/canary.jsonl"
-  assert_output '[false,null]'
+  run jq -c 'select(.run == "cx4") | [has("context"), .opened, .cc_version]' "$FLEET_BENCH_DIR/canary.jsonl"
+  assert_output '[false,null,null]'
 }
 
 @test "canary control: a claude/opus run of a 1-point known-answer task is the positive control; an oracle whose runner is missing (rc 127) fails it, and the run says its week reads instrument" {

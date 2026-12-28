@@ -540,6 +540,8 @@ const glance = { busy: 5, queued: 23, oldest: 1260, done: 759, pass: 0.91,
     line: { role: "note", text: "taken 4.4 of 64 (7%), free 59.6, real use 9.6 (15%)" }, columns: ["TAKEN BY", "PODS", "EACH", "UNITS", "SHARE"],
     rows: [["arc-org-light", "2", "1.69", "3.4", "5%"], ["other", "-", "-", "1.0", "2%"], ["free", "", "", "59.6", "93%"]] }, pending: [{ kind: "arc-org-light", n: 3, cpu: 1.69, mem: 1.3e9 }], alert: "ok", up: 12, expected: 12,
   head: { role: "note", text: "5 running, 23 queued (oldest 21m), taken 4.4/64 units (7%), 12/12 runners up, 759 done 24h, 91% passed" },
+  line: { role: "note", text: "5 running, 23 waiting (oldest 21m), 12/12 runners up" },
+  drain_line: { role: "note", text: "drains in ~17m at 80 jobs/h (light last)" },
   pending_line: { role: "note", text: "waiting for room: arc-org-light x3 (1.69 cpu 1.2G each)" } };
 
 // hub_core::infra::Kpi as /api/infra sends it under kpis (its tone; none for a count with no verdict): the tile's value, lines and hue are
@@ -587,7 +589,7 @@ test("the overall pill keeps the heart's verdict and counts the warn domains bes
 test("the Runners head and the waiting line are hub_core's glance words, drawn as sent", () => {
   Object.assign(ist, { open: {} });
   const s = section({ rows: [], queue: [], red: [], local: LOCAL_OK, glance });
-  assert.match(s, /<div class="cline">5 running, 23 queued \(oldest 21m\), taken 4\.4\/64 units \(7%\), 12\/12 runners up, 759 done 24h, 91% passed<\/div>/);
+  assert.match(s, /<div class="cline" title="5 running, 23 queued \(oldest 21m\), taken 4\.4\/64 units \(7%\), 12\/12 runners up, 759 done 24h, 91% passed">5 running, 23 waiting \(oldest 21m\), 12\/12 runners up<\/div><div class="cline">drains in ~17m at 80 jobs\/h \(light last\)<\/div>/, "a row each, the whole head on hover");
   // The CI POOL block under the head: Rust's head and line beside a bar of the share taken, then
   // TAKEN BY with its cells as sent, a free row last.
   assert.match(s, /<b>CI POOL 64 units \(1 unit = 1 CI core\)<\/b>[\s\S]*?<span style="width:6\.8%;[^"]*"><\/span><\/span> taken 4\.4 of 64 \(7%\), free 59\.6, real use 9\.6 \(15%\)/);
@@ -595,8 +597,8 @@ test("the Runners head and the waiting line are hub_core's glance words, drawn a
   assert.match(s, /<tr><td>arc-org-light<\/td><td class="n">2<\/td><td class="n">1\.69<\/td><td class="n">3\.4<\/td><td class="n">5%<\/td><\/tr><tr><td>other<\/td>/);
   assert.match(s, /<td>free<\/td><td class="n"><\/td><td class="n"><\/td><td class="n">59\.6<\/td><td class="n">93%<\/td>/);
   // No CI node read draws no pool.
-  const bare = section({ rows: [], queue: [], red: [], local: LOCAL_OK, glance: { ...glance, units: null, head: { role: "note", text: "5 running, 23 queued (oldest 21m), -/- runners up, 759 done 24h" } } });
-  assert.match(bare, /5 running, 23 queued \(oldest 21m\), -\/- runners up, 759 done/);
+  const bare = section({ rows: [], queue: [], red: [], local: LOCAL_OK, glance: { ...glance, units: null, line: { role: "note", text: "5 running, 23 waiting (oldest 21m), -/- runners up" } } });
+  assert.match(bare, />5 running, 23 waiting \(oldest 21m\), -\/- runners up</);
   assert.doesNotMatch(bare, /CI POOL/);
   // Pods no CI node has room for: one line under the machines, as Rust says it; none when none wait.
   assert.equal(run(`pendingLine(${JSON.stringify(glance)})`), '<div class="cline warn">waiting for room: arc-org-light x3 (1.69 cpu 1.2G each)</div>');

@@ -65,6 +65,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
        hub vitals [--json]
        hub needs --json | --page
        hub ui-text --json
+       hub conversation ID [--before N | --after N] --limit N
        hub bar --json
        hub alerts --reasons --json
        hub providers --json
@@ -76,6 +77,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
        hub projects --json
        hub projects --page NAME | --status NAME
        hub board --json
+       hub transcript PATH --uses
        hub releases --json | check
        hub quarantine soon
        hub tabs
@@ -118,6 +120,11 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           below critical, a plan approval) waits for the briefing's daily Decisions batch
   ui-text every text Home, the board, the projects cards and the briefing send, one JSON line each
           ({ts, path, role, text}), what comms-lint grades under its `ui` channel
+  conversation
+          up to N events of what ended session ID said, as the page /api/transcript serves, from the
+          log its harness kept on this machine (hub_core::conversation); null when it kept none.
+          agent-web asks it of the other machines for a session it keeps nothing of. Exits 1 when a
+          log could not be read
   bar     what the queue and sessions chip hovers lay out as {as_of, sessions, ready,
           candidates, drain, hosts, chain, errors} (hub_core::bar); chain is one node per stage
           (In, Board, Q, sessions, CI, Done) with its count, tone and dropdown rows. Also: live
@@ -149,6 +156,14 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
   board   the task feed as {today, heads, hints, rows, done, errors}: each open row with its
           forecast day and queue state, one head line per project and the words beside each
           sheet row (what nvim draws as virtual text over a project sheet)
+  transcript PATH
+          one page of the Claude transcript at PATH on this machine as {events, start, end}
+          (hub_core::transcript): the last LIMIT events, those before byte offset N, or those
+          after it. agent-web runs it on the host an ended session ran on, where its transcript
+          is. Exits 3 when the file is gone, 1 when it cannot be read
+  transcript PATH --uses
+          the skills it called and the models that answered, counted, as {skills, models}: what
+          the session page runs on that host for its Model and Skills parts
   releases --json
           the Releases tab's read as JSON: every app with its channels and its release history
           (each tag's PRs, board rows and the deploys it reached, hub_core::release_graph);
@@ -172,10 +187,11 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
 type Verb = fn(Vec<String>) -> i32;
 
 /// The verbs that take their own arguments and exit with their own code.
-const VERBS: [(&str, Verb); 12] = [
+const VERBS: [(&str, Verb); 14] = [
     ("actions", actions),
     ("booked", booked),
     ("cards", cards),
+    ("conversation", conversation),
     ("phone", phone),
     ("vitals", vitals),
     ("briefing", briefing),
@@ -185,6 +201,7 @@ const VERBS: [(&str, Verb); 12] = [
     ("providers", providers),
     ("releases", releases_cmd),
     ("quarantine", quarantine_cmd),
+    ("transcript", transcript_cmd),
 ];
 
 fn main() {
@@ -381,6 +398,25 @@ fn providers(args: Vec<String>) -> i32 {
         hub_core::kept::read::<hub_core::providers::Providers>().doc()
     );
     0
+}
+
+/// `hub conversation ID [--before N | --after N] --limit N`: a page of what an ended session said, from
+/// this machine's own stores, or null.
+fn conversation(args: Vec<String>) -> i32 {
+    let Some((id, want)) = hub_core::conversation::asked(&args) else {
+        die(USAGE);
+    };
+    let page = hub_core::conversation::of(id, want);
+    match page.and_then(|p| serde_json::to_string(&p).map_err(|e| e.to_string())) {
+        Ok(json) => {
+            println!("{json}");
+            0
+        }
+        Err(e) => {
+            eprintln!("hub conversation: {e}");
+            1
+        }
+    }
 }
 
 /// `hub ui-text --json`: every text the pages agent-web and the TUI draw send, one JSON object per
@@ -811,6 +847,36 @@ fn quarantine_cmd(args: Vec<String>) -> i32 {
     soon.exit()
 }
 
+/// `hub transcript PATH --uses`: the skill and model counts of a transcript on this machine.
+/// `GONE_EXIT` is a file that is gone, apart from the usage error's 2, which is also what a hub
+/// without this verb or flag answers. A page of an ended session is `hub conversation`.
+fn transcript_cmd(args: Vec<String>) -> i32 {
+    let [path, flag] = &args[..] else { die(USAGE) };
+    if flag != "--uses" {
+        die(USAGE);
+    }
+    let counts = agent_core::transcript::uses(std::path::Path::new(path));
+    printed(path, counts.map(|c| serde_json::to_string(&c)))
+}
+
+/// What `hub transcript` read of `path`, as JSON on stdout, or why not on stderr.
+fn printed(path: &str, read: std::io::Result<serde_json::Result<String>>) -> i32 {
+    match read {
+        Ok(json) => {
+            println!("{}", json.unwrap_or_default());
+            0
+        }
+        Err(e) => {
+            eprintln!("hub transcript: {path}: {e}");
+            if e.kind() == std::io::ErrorKind::NotFound {
+                hub_core::transcript::GONE_EXIT
+            } else {
+                1
+            }
+        }
+    }
+}
+
 /// `hub vitals`: the one-line summary, then a row per question, for tmux, waybar and the briefing;
 /// `--json` is the same read whole. Exit 1 when Prometheus did not answer.
 fn vitals(args: Vec<String>) -> i32 {
@@ -983,7 +1049,8 @@ fn print_once(req: Option<tabreq::Req>) -> i32 {
     let (tx, _rx) = mpsc::channel();
     let mut a = App::new(tab.unwrap_or(Tab::Home), tx);
     a.p.no_color = true;
-    let mut out = std::io::stdout().lock();
+    // Never `.lock()`: the reads run on threads this one joins, and one that prints would deadlock.
+    let mut out = std::io::stdout();
     if let Some(code) = printonce::print_front_tab(&mut a, o, &mut out) {
         return code;
     }
