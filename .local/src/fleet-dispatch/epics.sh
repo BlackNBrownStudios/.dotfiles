@@ -74,7 +74,7 @@ epic_gaps_live() {
     done <<<"${seen[inboxes]}") || seen[unread]+="inbox "
   # an answered ask whose resume has not run yet still carries the epic: its resume queues the chosen action
   # (epic_answer_resume), and a check queued before it would own the epic's row and refuse that add (ar-11605)
-  [ -n "${seen[asks]+x}" ] || seen[asks]=$(open_asks </dev/null && agent-ask resumable --all </dev/null) || seen[unread]+="asks "
+  [ -n "${seen[asks]+x}" ] || seen[asks]=$(open_asks </dev/null && ask_read resumable --all </dev/null) || seen[unread]+="asks "
   if [ -n "${seen[unread]:-}" ]; then
     [ -n "${seen[said]+x}" ] || { seen[said]=1; say "could not read ${seen[unread]% }: a landed epic whose verify closed ok waits for a pass that can"; }
     return 0
@@ -114,9 +114,7 @@ epic_verify_slug() {
 # epic_again_note <last slug> <profile> <project> <epic id> -- the brief's last line for a check after one that
 # closed ok (epic_verify_slug's exception 2): it must not refile the closed gaps. Its close/refile/drop ask carries
 # epic_answer_resume, so the answer queues the chosen action. Prints nothing with no last slug.
-epic_again_note() {
-  [ -z "$1" ] || echo "This is a second check. The last one ($1) closed with the epic open, and none of the gaps it named is live: no open row, outbox or Inbox line carries #of/$4 and no open ask names it, so they closed unlanded and no landing will queue another check. Read its note (agent-queue show $1 --json) and each gap row's close (notes board --json --id <id>). Do not file a closed gap again: when the outcome works now, close the epic on evidence as above; else post one agent-ask naming each gap and why it closed, with the options close=close the epic as it is, refile=refile the gaps, drop=drop the epic, and with this resume, which queues the chosen action once it is answered (so do not act on the answer yourself): --resume '$(epic_answer_resume "$2" "$3" "$4")'"
-}
+epic_again_note() { [ -z "$1" ] || echo "This is a second check. The last one ($1) closed with the epic open, and none of the gaps it named is live: no open row, outbox or Inbox line carries #of/$4 and no open ask names it, so they closed unlanded and no landing will queue another check. Read its note (agent-queue show $1 --json) and each gap row's close (notes board --json --id <id>). Do not file a closed gap again: when the outcome works now, close the epic on evidence as above; else post one agent-ask naming each gap and why it closed, with the options close=close the epic as it is, refile=refile the gaps, drop=drop the epic, and with this resume, which queues the chosen action once it is answered (so do not act on the answer yourself): --resume '$(epic_answer_resume "$2" "$3" "$4")'"; }
 
 # epic_answer_resume <profile> <project> <epic id> -- the `run:` resume of a second check's close/refile/drop ask:
 # on the answer it queues one item that carries out the chosen action. ask-resume runs it as `<command> "$1"`
@@ -126,7 +124,4 @@ epic_again_note() {
 # Why: asks c97dYi (apo-57) and HPsNAy (ar-6529) were answered refile with an empty resume and both epics sat
 # in landed_unverified (ar-11605). Its title is a check(epics) row, so its story row holds no leaf.
 epic_answer_resume() {
-  local pf=''
-  [ -z "$1" ] || pf=" --profile $1"
-  printf '%s' "run: a=\$(agent-ask answer-names \"\$1\" | paste -sd- -); a=\${a:-other}; echo \"Epic $3 on $2: its second verify check asked whether to close it as it is, refile its gaps, or drop it, and ask \$1 was answered \$a; agent-ask show \$1 has the gaps and the answer in full. close: close the epic, notes$pf ptask $2 done $3 --proof naming ask \$1 and who answered it. refile: file each gap the ask names again under the epic, one row each with a goal: and a check: detail and #of/$3 (notes$pf ptask $2 --owner agent add, as a verify brief says), and leave the epic open. drop: notes$pf ptask $2 --owner agent drop $3 --why naming ask \$1. Any other answer: do what it says.\" | AGENT_QUEUE_START=0 agent-queue add --project $2 --epic $3 --slug \"$3-\$a-\${1,,}\" --title \"check(epics): \$a epic $3, the answer to ask \$1\" --priority high --from auto:epics || exit 1; :"
-}
+  local pf=${1:+ --profile $1}; printf '%s' "run: a=\$(agent-ask answer-names \"\$1\" | paste -sd- -); a=\${a:-other}; echo \"Epic $3 on $2: its second verify check asked whether to close it as it is, refile its gaps, or drop it, and ask \$1 was answered \$a; agent-ask show \$1 has the gaps and the answer in full. close: close the epic, notes$pf ptask $2 done $3 --proof naming ask \$1 and who answered it. refile: file each gap the ask names again under the epic, one row each with a goal: and a check: detail and #of/$3 (notes$pf ptask $2 --owner agent add, as a verify brief says), and leave the epic open. drop: notes$pf ptask $2 --owner agent drop $3 --why naming ask \$1. Any other answer: do what it says.\" | AGENT_QUEUE_START=0 agent-queue add --project $2 --epic $3 --slug \"$3-\$a-\${1,,}\" --title \"check(epics): \$a epic $3, the answer to ask \$1\" --priority high --from auto:epics || exit 1; :"; }
