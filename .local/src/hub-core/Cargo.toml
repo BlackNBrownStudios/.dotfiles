@@ -31,5 +31,3 @@ toml = "0.8"
 [dev-dependencies]
 # The stage registry fixture (agent_core::stages::fixture) for the flow strip and Switches tests.
 agent-core = { path = "../agent-core", features = ["fixtures"] }
-# The shepherd reader over a test registry (Reader::with_settings) for the session page tests.
-fleet-tools = { package = "fleet", path = "../fleet", default-features = false, features = ["fixtures"] }

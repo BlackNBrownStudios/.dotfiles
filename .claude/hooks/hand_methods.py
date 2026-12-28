@@ -8,18 +8,22 @@ frontmatter, so the process and the forms it retires have one home:
       replaces:
         - match: '\\s-executeMethod\\s'        # Python regex over the command as code
           use: scripts/authoring/unity-method.sh <Namespace.Class.Method>
-          mode: deny                           # deny | report
-          setting: test-suite                  # instead of mode: the row's mode is hook.test-suite.MODE
+          setting: test-suite                  # optional: off while hook.test-suite.MODE is off
           where: unity-core-playground         # optional regex over the working directory
           unless: 'cd [^;&|]*asset-library'    # optional regex over the command as code
           unless_live: dead-queue-ref          # optional: a LIVE_CHECKS name, run by the guard only
           why: a bare -batchmode skips the hold and the run slots
 
-A row that names a `setting` in place of a `mode` takes its mode from the registry key
-hook.<setting>.MODE (deny, report or off), so the Settings page and `settings set` flip every row of
-that setting at once, with a window, and no skill edit or PR: the shell-test-harness rows are the
-`test-suite` setting. The guard as a whole is hook.hand-methods.MODE. Report logs the denial it
-would have made under the setting's name (hooklib.log_would_deny).
+A row denies. One that names a `setting` is skipped while the registry key hook.<setting>.MODE is
+off, so the Settings page and `settings set` switch every row of that setting at once, with a window,
+and no skill edit or PR: the shell-test-harness rows are the `test-suite` setting. The guard as a
+whole is hook.hand-methods.MODE.
+
+A row has `match` or `writes`. `writes: <dir>/<name glob>` names files no command may put there by
+hand: it hits when a redirect or `tee` target, or the Write tool's path, resolves to a file in that
+directory (not below it) whose name matches. It reads the real words through forge-guard's walk, so
+a quoted path and a path relative to the cwd count, which a `match` over blanked text cannot see.
+`cp`, `mv` and a script's own writes are not seen.
 
 A row's `unless_live` names a check in LIVE_CHECKS below, run when the command carries its marker:
 the guard runs it in full (network calls), matches()'s other reader (claude-recall's replay of past
@@ -46,17 +50,22 @@ the cache's one writer. `hand_methods.py --list` prints the rows; `--check <SKIL
 what is wrong with one file's rows (skill-drift's BADMETA lint).
 Fail-open: any error allows the call.
 """
+import fnmatch
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
 
 import hooklib
 
+SUBSTITUTION = re.compile(r"\$\([^()]*\)|`[^`]*`")
+# A whole word that is only an operator in quotes; `"$a">"$b"` holds a real redirect.
+QUOTED_OPERATOR = re.compile(r"""(?<!\S)(["'])[<>&|]+\1(?!\S)""")
+COMMENT = re.compile(r"(?<![^\s;&|(])#")
 HOOK = "hand-methods"
-MODES = ("deny", "report")
 DEAD_REF = re.compile(r"#\s*dead-queue-ref:\s*(?:refs/heads/)?(gh-readonly-queue/[\w.-]+(?:/[\w.-]+)*/pr-\d+-[0-9a-f]{7,40})(?=\s|$)")
 # One cancel: `gh run cancel <args>` (args up to the comment) or a gh api .../runs/<id>/cancel path.
 CANCEL = re.compile(r"(?:^|[;&|(){}\s/])gh(?:\s+(?:-R|--repo)[\s=]\S+)*\s+(?:run\s+cancel(?![\w-])(?P<args>[^;&|\n#]*)"
@@ -151,25 +160,26 @@ def row_problems(row):
     if not isinstance(row, dict):
         return ["a replaces row is not a mapping"]
     out = []
-    for key in ("match", "use"):
-        if not isinstance(row.get(key), str) or not row[key].strip():
-            out.append(f"replaces row needs a non-empty {key}")
-    if row.get("mode", "deny") not in MODES:
-        out.append(f"replaces mode must be one of {'|'.join(MODES)}")
+    if not isinstance(row.get("use"), str) or not row["use"].strip():
+        out.append("replaces row needs a non-empty use")
+    given = [k for k in ("match", "writes") if k in row]
+    if len(given) != 1 or not isinstance(row[given[0]], str) or not row[given[0]].strip():
+        out.append("replaces row needs one non-empty match or writes")
     for key in ("match", "where", "unless"):
         if isinstance(row.get(key), str):
             try:
                 re.compile(row[key])
             except re.error as e:
                 out.append(f"replaces {key} is not a valid regex: {e}")
+    pattern = row.get("writes")
+    if isinstance(pattern, str) and (not pattern.startswith(("/", "~/")) or set("*?[") & set(os.path.dirname(pattern))):
+        out.append("replaces writes must be an absolute or ~/ folder, then a name glob")
     if "unless_live" in row and (not isinstance(row["unless_live"], str) or row["unless_live"] not in LIVE_CHECKS):
         out.append(f"replaces unless_live must be one of {'|'.join(LIVE_CHECKS)}")
     if "setting" in row:
-        if "mode" in row:
-            out.append("replaces row names a setting or a mode, not both")
         if not isinstance(row["setting"], str) or not re.fullmatch(r"[a-z][a-z0-9-]*", row["setting"]):
             out.append("replaces setting must be a lowercase name such as test-suite")
-    unknown = set(row) - {"match", "use", "mode", "where", "unless", "unless_live", "why", "setting"}
+    unknown = set(row) - {"match", "writes", "use", "where", "unless", "unless_live", "why", "setting"}
     if unknown:
         out.append(f"replaces row has unknown keys: {', '.join(sorted(unknown))}")
     return out
@@ -238,8 +248,8 @@ def load_rules(root=None):
             pass
     rules = []
     for r in raw:
-        rules.append({**r, "mode": r.get("mode", "deny"),
-                      "_match": re.compile(r["match"], re.S),
+        rules.append({**r,
+                      "_match": re.compile(r["match"], re.S) if r.get("match") else None,
                       "_where": re.compile(r["where"]) if r.get("where") else None,
                       "_unless": re.compile(r["unless"], re.S) if r.get("unless") else None})
     return rules
@@ -280,6 +290,48 @@ def code_texts(cmd, keep_words=False):
     return texts
 
 
+def uncommented(cmd):
+    """cmd without its comments: the walk would lex an apostrophe or a `>` inside one."""
+    quote_flags = hooklib.load("block-poll").quote_flags
+    out, quote = [], None
+    for line in cmd.split("\n"):
+        flags, _ = quote_flags(line, quote)
+        cut = next((m.start() for m in COMMENT.finditer(line) if not flags[m.start()]), len(line))
+        _, quote = quote_flags(line[:cut], quote)
+        out.append(line[:cut])
+    return "\n".join(out)
+
+
+def shell_outputs(cmd, cwd):
+    """(directory, name) of each file cmd writes by redirect or tee, the directory resolved against
+    the cwd at that point; one the shell would have to compute is left out."""
+    forge = hooklib.load("forge-guard")
+    out = []
+
+    def check(head, argv, env, here):
+        if head in (">", "tee"):
+            for arg in argv[1:]:
+                folder = forge.resolve(here, os.path.dirname(arg) or ".")
+                if folder:
+                    out.append((os.path.realpath(folder), os.path.basename(arg)))
+
+    # A quoted ">" is an argument. A substitution splits the walk's words, so a second pass holds
+    # each as one name: pr-$(date).md is still a .md.
+    cmd = QUOTED_OPERATOR.sub("Q", uncommented(cmd)).replace(")>", ") >")  # the lexer reads `)>` as a word
+    for text in dict.fromkeys((cmd, SUBSTITUTION.sub("$SUB", cmd))):
+        try:
+            forge.reason(text, cwd or None, check, redirects=True)
+        except ValueError:  # an unbalanced quote: the other rows still run
+            pass
+    return out
+
+
+def writes_into(pattern, files):
+    folder, name = os.path.split(os.path.expanduser(pattern))
+    folder = os.path.realpath(folder)
+    return any(d == folder and fnmatch.fnmatchcase(n, name) for d, n in files)
+
+
 def matches(cmd, cwd, rules, live=False):
     """The rules one Bash command hits, in rule order.
 
@@ -289,11 +341,16 @@ def matches(cmd, cwd, rules, live=False):
     if not rules or not cmd:
         return []
     texts = code_texts(cmd, True)
+    wants_files = any(r.get("writes") for r in rules) and (">" in cmd or "tee" in cmd)
+    files = shell_outputs(cmd, cwd) if wants_files else []
     hit = []
     for r in rules:
         if r["_where"] and not r["_where"].search(cwd or ""):
             continue
-        if not any(r["_match"].search(t) for t in texts):
+        if r["_match"]:
+            if not any(r["_match"].search(t) for t in texts):
+                continue
+        elif not writes_into(r["writes"], files):
             continue
         if r["_unless"] and any(r["_unless"].search(t) for t in texts):
             continue
@@ -316,16 +373,17 @@ def reason(rule):
 
 
 def decide(data):
-    if data.get("tool_name", "Bash") != "Bash":
+    tool, given = data.get("tool_name", "Bash"), data.get("tool_input") or {}
+    if tool == "Bash":
+        cmd, rules = given.get("command") or "", load_rules()
+    elif tool == "Write":  # the same file rows, the path read as a redirect to it
+        cmd, rules = "> " + shlex.quote(given.get("file_path") or ""), [r for r in load_rules() if r.get("writes")]
+    else:
         return None
-    cmd = (data.get("tool_input") or {}).get("command") or ""
-    for r in matches(cmd, data.get("cwd") or os.getcwd(), load_rules(), live=True):
+    for r in matches(cmd, data.get("cwd") or os.getcwd(), rules, live=True):
         name = r.get("setting")
-        mode = hooklib.hook_mode(name) if name else r["mode"]
-        if mode == "report" and name:
-            hooklib.log_would_deny(name, reason(r))
         # gate: hook-hand-methods
-        if mode == "deny":
+        if not (name and hooklib.hook_mode(name) == "off"):
             return reason(r)
     return None
 
@@ -333,7 +391,7 @@ def decide(data):
 def list_rows():
     for r in load_rules():
         scope = f" where={r['where']}" if r.get("where") else ""
-        print(f"{r['id']}\t{r['mode']}{scope}\t{r['match']}\t-> {r['use']}")
+        print(f"{r['id']}{scope}\t{r.get('match') or 'writes ' + r['writes']}\t-> {r['use']}")
 
 
 def check_file(skill_md):

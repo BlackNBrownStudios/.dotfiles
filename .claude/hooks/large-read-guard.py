@@ -19,6 +19,7 @@ import shlex
 import hooklib
 
 CHUNK = 1 << 16
+MAX_LINES = 2000  # Read's own page: a longer file arrives cut, and the session re-sends it
 MAX_SCAN = 8 << 20  # bytes; a file with few newlines is not scanned past this, inside the 5s hook timeout
 BINARY_EXT = {
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".pdf", ".ipynb", ".zip", ".gz",
@@ -30,23 +31,21 @@ KEYWORDS = {"then", "do", "else", "elif", "if", "while", "until", "!", "time"}
 STDOUT_OPS = {">", ">>", ">|", "&>", "&>>"}
 
 READ_MSG = (
-    "large-read-guard: {path} has {lines}+ lines, past Read's 2,000-line page, and the session "
+    "large-read-guard: {path} runs past Read's 2,000-line page, and the session "
     "re-sends whatever it reads on every later request. Print the part you need with its lines in "
     "one call: `rgs <pattern> {path}`. To read the first page anyway, call Read again with limit set."
 )
 CAT_MSG = (
-    "large-read-guard: `cat` prints all of {path} ({lines}+ lines) into the context, and the "
+    "large-read-guard: `cat` prints all of {path} (over 2,000 lines) into the context, and the "
     "session re-sends it on every later request. Print only the part you need, with its lines in "
     "one call: `rgs <pattern> {path}`, or `head -n <N> {path}` for the first page."
 )
 
 
 def long_text(path):
-    """The file's line count when it is a text file over hook.large-read-guard.MAX_LINES lines, else 0
-    (the guard allows the read when the registry cannot say how many)."""
-    max_lines = hooklib.hook_value("hook.large-read-guard.MAX_LINES")
-    if not max_lines or os.path.splitext(path)[1].lower() in BINARY_EXT or not os.path.isfile(path):
-        return 0
+    """Is this a text file over MAX_LINES lines?"""
+    if os.path.splitext(path)[1].lower() in BINARY_EXT or not os.path.isfile(path):
+        return False
     lines = scanned = 0
     with open(path, "rb") as f:
         first = True
@@ -54,14 +53,14 @@ def long_text(path):
             buf = f.read(CHUNK)
             scanned += len(buf)
             if not buf:
-                return 0
+                return False
             if first and b"\0" in buf[:8192]:
-                return 0
+                return False
             first = False
             lines += buf.count(b"\n")
-            if lines > max_lines:
-                return max_lines
-    return 0
+            if lines > MAX_LINES:
+                return True
+    return False
 
 
 def strip_heredocs(cmd):
@@ -143,15 +142,12 @@ def decide(data):
     cwd = data.get("cwd") or os.getcwd()
     if tool == "Read":
         path = tin.get("file_path") or ""
-        if path and tin.get("limit") is None:
-            lines = long_text(path)
-            if lines:
-                return READ_MSG.format(path=path, lines=lines)
+        if path and tin.get("limit") is None and long_text(path):
+            return READ_MSG.format(path=path)
     elif tool == "Bash" and not tin.get("run_in_background"):
         for arg, path in cat_targets(tin.get("command") or "", cwd):
-            lines = long_text(path)
-            if lines:
-                return CAT_MSG.format(path=arg, lines=lines)
+            if long_text(path):
+                return CAT_MSG.format(path=arg)
     return None
 
 

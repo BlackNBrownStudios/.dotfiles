@@ -23,7 +23,9 @@ use super::storyfile::{self, Filing};
 use super::storyops::{file_with, row_owner, Unread};
 use super::storyprio::{self, Names};
 use super::takes::{self, Refusal};
-use super::{admission, admit, brief, hold, owners, store, story, tags, writers};
+use super::{
+    admission, admit, brief, hold, owners, planscan, store, story, tags, waitpath, writers,
+};
 use crate::call::Call;
 use crate::clock;
 use agent_core::admission::Table;
@@ -51,7 +53,7 @@ pub(super) fn take_held() -> Option<String> {
 }
 
 /// AQ_EX_FINISHED: the slug's work already finished ok.
-pub(super) const EX_FINISHED: i32 = 4; // mechanism: the exit contract agent-queue add's callers read
+pub(crate) const EX_FINISHED: i32 = 4; // mechanism: the exit contract agent-queue add's callers read
 
 /// The call's flags: the add's values after the verb's parse, the caller's identity and the queue's
 /// settings; with the hold world and the lock's common flags besides.
@@ -91,9 +93,9 @@ pub(super) const FLAGS: [&str; 42] = [
     "--phases",
     "--phase-keys",
     "--item-takes",
+    "--item-held",
     "--why",
     "--rows-filed",
-    "--held-days",
     "--admission-log",
     "--sid",
     "--aq-by",
@@ -278,7 +280,6 @@ impl Add<'_> {
 
     fn log(&self, why: &str) -> Result<(), String> {
         admitops::admission_log(
-            self.f("--held-days"),
             Path::new(self.f("--admission-log")),
             [
                 &self.from,
@@ -289,6 +290,15 @@ impl Add<'_> {
             ],
         )
         .map(drop)
+    }
+
+    /// The rows the add's phase takes: `--item-takes`, or for a promoted board row the ones its mark line says
+    /// the phase closes, as that add names only the row it comes from (ar-11151).
+    fn phase_takes(&self) -> String {
+        match self.f("--item-takes") {
+            "" if self.from.starts_with("board:") => planscan::closes_now(&self.text),
+            t => t.to_string(),
+        }
     }
 
     fn filing<'b>(&'b self, title: &'b str, want: &'b str) -> Filing<'b> {
@@ -344,7 +354,9 @@ impl Add<'_> {
             let rc = self.board_hold(lock)?;
             return exit(rc);
         }
-        if let Err(e) = writers::check_after(self.dir, &self.after, &self.r.slug) {
+        let takes = format!("{} {}", self.f("--takes"), self.phase_takes());
+        let own = waitpath::added(&self.r.slug, self.f("--row"), &self.from, &takes);
+        if let Err(e) = writers::check_add_after(self.dir, &self.after, &own) {
             return die(&e);
         }
         if self.running() && !self.carea.is_empty() {
@@ -437,7 +449,7 @@ impl Add<'_> {
             Err(Unread::Busy) => Ok(None),
             Err(Unread::Stop(e)) => Err(e),
         };
-        match takes::add_takes(self.n, &owner, self.f("--takes"), self.f("--item-takes")) {
+        match takes::add_takes(self.n, &owner, self.f("--takes"), &self.phase_takes()) {
             Ok((rows, warned)) => {
                 warned.iter().for_each(|l| eprintln!("{l}"));
                 self.takes = rows.join(" ");
@@ -771,7 +783,7 @@ impl Add<'_> {
         }
         let warned = if self.running() {
             takes::mark_row(self.n, path, "run")
-        } else if !self.takes.is_empty() && self.f("--item-takes").is_empty() {
+        } else if !self.takes.is_empty() && self.phase_takes().is_empty() {
             takes::mark_takes(self.n, path, "start")
         } else {
             Vec::new()
@@ -815,6 +827,7 @@ impl Add<'_> {
                 pull,
                 pulled,
                 rows_filed: self.f("--rows-filed"),
+                held: self.f("--item-held"),
                 queue_holds: on(self.c, "--queue-holds"),
             },
             land_pull,

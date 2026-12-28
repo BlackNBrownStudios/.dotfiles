@@ -359,7 +359,7 @@ impl Resolver {
 /// Why this host's copy of `plan` is not the one the item `f` was filed from: older than its
 /// `queued:`, or with no line for a phase its `after:` names. The item syncs on store-sync's --now
 /// write and the plan on its timer (ar-7949).
-fn behind(f: &Path, plan: &str, list: &[Phase], sib: &[&str]) -> Option<String> {
+pub(super) fn behind(f: &Path, plan: &str, list: &[Phase], sib: &[&str]) -> Option<String> {
     let queued = store::field(f, "queued");
     let mtime = std::fs::metadata(plan)
         .and_then(|m| m.modified())

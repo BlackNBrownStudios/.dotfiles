@@ -160,6 +160,28 @@ fn an_inbox_count_unread_is_a_dash_never_a_green_zero() {
     assert_eq!(g.iter().find(|c| c.tab == "inbox").unwrap().big, "-");
 }
 
+/// A deliberate hold is said on the Flow card, which stays green: nothing is wrong or unread.
+#[test]
+fn a_deliberate_hold_is_said_on_the_flow_card_and_is_neither_a_fault_nor_no_data() {
+    let held = crate::flow::Node {
+        calm: true,
+        ..inbox_node(Some("9"))
+    };
+    let rail = crate::flow::Rail {
+        head: Some(crate::flow::Head {
+            text: crate::display::Shown::note("Bottleneck: dispatch held."),
+            tone: crate::vocab::Level::Neutral,
+            key: "dispatch".into(),
+        }),
+        ..one(held)
+    };
+    let c = crate::cards::flow(&rail, Some(0));
+    let row = &c.lists[0].rows[0];
+    assert_eq!((c.level, row.level), (Level::Ok, Level::Ok));
+    assert_eq!(row.text.full(), "Bottleneck: dispatch held.");
+    assert_eq!(c.parts[0].level, Level::Nodata, "its count is grey");
+}
+
 #[test]
 fn a_stopped_inbox_is_red_and_one_past_its_bound_amber() {
     // A live node sets both (`flow.rs`: `stopped: stop.is_some()`).
@@ -169,6 +191,15 @@ fn a_stopped_inbox_is_red_and_one_past_its_bound_amber() {
         ..inbox_node(Some("9"))
     };
     assert_eq!(crate::cards::inbox(&one(stopped)).level, Level::Red);
+    // Its count unread, the card is no data and the stop is still red.
+    let unread = crate::flow::Node {
+        stopped: true,
+        stop: Some(crate::display::Shown::note("intake stopped")),
+        ..inbox_node(None)
+    };
+    let c = crate::cards::inbox(&one(unread));
+    let row = &c.lists[0].rows[0];
+    assert_eq!((row.text.full(), row.level), ("intake stopped", Level::Red));
     let hot = crate::flow::Node {
         hot: true,
         ..inbox_node(Some("9"))

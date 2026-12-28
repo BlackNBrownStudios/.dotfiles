@@ -46,8 +46,9 @@ mkdir -p "$INBOX"
 # shellcheck source=/dev/null
 . "$HOOKS" || { echo "wave-roll: cannot source $HOOKS" >&2; exit 1; }
 project_release_lib || { echo "wave-roll: cannot load git-release.sh" >&2; exit 1; }
-# Every project's cadence facts (`release`: due, backlog, bump) and `automation`, read once per pass.
-STATS="$(notes projects --stats --json 2>/dev/null | jq -ce 'arrays' 2>/dev/null)" || STATS='[]'
+# Every project's cadence facts (`release`: due, backlog, bump) and `automation`, read once per pass. A failed
+# read leaves it empty, which fails each project below: `[]` read every one as writable and not due.
+STATS="$(notes projects --stats --json 2>/dev/null | jq -ce 'arrays' 2>/dev/null)" || STATS=''
 
 is_ver() { [[ "$1" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 # has_sheet DIR: the project keeps a versioned working sheet, the rule `notes` uses for one
@@ -228,7 +229,11 @@ while read -r profile; do
     name="${row%%$'\t'*}" ver="${row##*$'\t'}" sheet="$(cut -f2 <<<"$row")"
     [ -n "$name" ] || continue
     [ -z "$ONE" ] || [ "$name" = "$ONE" ] || continue
-    st="$(jq -c --arg p "$profile" --arg n "$name" 'first(.[] | select(.profile == $p and .name == $n)) // {}' <<<"$STATS" 2>/dev/null)" || st='{}'
+    # A pipe, never a here-string: the stats outgrow the pipe's size, and bash spills those to a file in /tmp.
+    # A failed read rolls nothing: read as {} it lost `automation = false` and the parent, and a full
+    # /tmp passed as NOOP (2026-12-22, ar-11373).
+    st="$(printf '%s' "$STATS" | jq -ce --arg p "$profile" --arg n "$name" 'first(.[] | select(.profile == $p and .name == $n)) // {}')" || {
+      failed=$((failed + 1)); log "FAILED $name: cannot read its stats, so it is not rolled"; continue; }
     # A profile with `automation = false` (client work tracked elsewhere) is no loop's to write.
     [ "$(jq -r '.automation != false' <<<"$st")" = true ] || continue
     fetch_tags "$name"

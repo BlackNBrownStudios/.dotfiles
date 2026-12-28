@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2034  # the colours are for the scripts that source this
-# pango.sh - markup helpers for the waybar load, work chain, health, trader, webcam and printer chips (load.sh, chain.sh, health.sh, trader.sh, webcam.sh, printer.sh). The
+# pango.sh - markup helpers for the waybar load, work chain, health, trader, webcam, printer and fleet switch chips (load.sh, chain.sh, health.sh, fleet_switch.sh, trader.sh, webcam.sh, printer.sh). The
 # Prometheus reader they share with the hub board is .local/lib/prom.sh.
 
 # Bar theme (Jackie Brown) colours, the set fleet_pulse.sh uses: the pale Catppuccin
@@ -10,6 +10,9 @@ LEVEL_CLASS=(ok warn critical)
 C_GRN="${LEVEL_COLOUR[0]}"
 C_YEL="${LEVEL_COLOUR[1]}"
 C_RED="${LEVEL_COLOUR[2]}"
+# Held on purpose: the fleet chip while the fleet is paused, and the stage counts that hold stops. No
+# level colour, since off is not broken, and nothing else wears it.
+C_PAUSED="#6cb6ff"
 # Quiet text: a label, a free slot's cell.
 C_DIM="#7f7f7f"
 # The palette theme-switch writes beside this file (gitignored, one per clone); PANGO_PALETTE

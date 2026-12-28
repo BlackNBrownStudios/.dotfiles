@@ -531,7 +531,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   [ -z "$(field "$(item queued rb)" dead_ask)" ]
   # It failed again after the retry: the next ask recommends drop and says so.
   "$AQ" move ra done --status failed >/dev/null
-  a2="$(grep -rl "failed again after the retry ask $id" "$HOME/.agent/asks" | head -n1)"
+  a2="$(grep -rl "failed again after the retry ask $id" "$HOME/.agent/asks" | awk 'NR<=1')"
   [ -n "$a2" ]
   grep -q "^recommend: drop" "$a2"
   [ "$(field "$(item queued rb)" dead_ask)" = "$(basename "$a2" .md)" ]
@@ -541,7 +541,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   legacy zb "after: za" --project game --from shepherd "b"
   "$AQ" set za row=game:gm-5
   "$AQ" move za done --status failed >/dev/null
-  z="$(grep -rl "za (a) closed failed" "$HOME/.agent/asks" | head -n1)"
+  z="$(grep -rl "za (a) closed failed" "$HOME/.agent/asks" | awk 'NR<=1')"
   grep -q "^recommend: drop" "$z"
   grep -qx "options: retry|drop" "$z"
   # An ask filed before ar-10081 and answered keep leaves the waits and takes the stamp off, so the next settle asks again.
@@ -549,7 +549,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   "$AQ" add --project game --from shepherd --slug ko "other"
   legacy kb "after: ka ko" --project game --from shepherd "b"
   "$AQ" move ka done --status failed >/dev/null
-  k="$(grep -rl "ka failed" "$HOME/.agent/asks" | head -n1)"; kid="$(basename "$k" .md)"
+  k="$(grep -rl "ka failed" "$HOME/.agent/asks" | awk 'NR<=1')"; kid="$(basename "$k" .md)"
   sed -i 's/^status: .*/status: answered/; s/^answer: .*/answer: keep/' "$k"
   grep -q "^answer: keep" "$k" || printf 'answer: keep\n' >> "$k"
   run "$AQ" settle-after ka "$kid"
@@ -565,7 +565,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   "$AQ" add --project game --from shepherd --slug xa "a"
   legacy xb "after: xa" --project game --from shepherd "b"
   "$AQ" move xa done --status failed >/dev/null
-  x="$(grep -rl "xa failed" "$HOME/.agent/asks" | head -n1)"; xid="$(basename "$x" .md)"
+  x="$(grep -rl "xa failed" "$HOME/.agent/asks" | awk 'NR<=1')"; xid="$(basename "$x" .md)"
   sed -i 's/^status: .*/status: answered/; s/^answer: .*/answer: maybe/' "$x"
   grep -q "^answer: maybe" "$x" || printf 'answer: maybe\n' >> "$x"
   run "$AQ" settle-after xa "$xid"
@@ -628,6 +628,37 @@ tags: validate" --project game --from shepherd "validate a"
   assert_output ""
   assert_not_called "ptask"
   [ -z "$(asks)" ]
+}
+
+# ar-10810: set after= takes a board row's id, so a row dropped later is a hold that never releases.
+@test "an item waiting on a dropped board row goes back to its row with that gate, and one with no row is asked about once" {
+  row_is() { jq -n --arg s "$1" '{rows: [], done: [{id: "gm-70", state: $s, marker: "id:gm-70 \($s):2026-12-20"}]}' > "$NOTES_FIXTURE/board.json"; }
+  legacy wr "after: gm-70" --project game --from shepherd "waits on a row"
+  "$AQ" set wr row=game:gm-1
+  legacy wn "after: gm-70" --project game --from shepherd "has no row"
+  # NEGATIVE CONTROL: a row that closed done releases both, and the guard leaves them.
+  row_is "done"
+  run "$AQ" settle-after --all
+  assert_success
+  [ -n "$(item queued wr)" ]
+  row_is dropped
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" settle-after --all
+  assert_success
+  [ "$(field "$(done_item wr)" end_reason)" = returned ]
+  assert_called "ptask game --owner agent tag --add after/gm-70 gm-1"
+  a="$(grep -rl "wn waits on a closed board row" "$HOME/.agent/asks")"
+  [ "$(grep -c . <<<"$a")" = 1 ]
+  id="$(basename "$a" .md)"
+  [ "$(field "$(item queued wn)" hold_ask)" = "$id" ]
+  # A hold that dies after the ask was posted is not what its answer releases.
+  legacy_hold wn "tags: ask:gone1"
+  env -u AGENT_CALLER_FAKE "$SANDBOX/bin/agent-ask" answer "$id" release >/dev/null
+  run "$AQ" settle-after wn "$id"
+  assert_success
+  assert_output --partial "released wn off dead after/gm-70"
+  [ -z "$(field "$(item queued wn)" after)" ]
+  [ "$(field "$(item queued wn)" tags)" = ask:gone1 ]
 }
 
 # 2026-12-02: f984-once-harm-p3 and bnb-99 sat queued behind cancelled asks, which held them for good and nothing
@@ -1150,7 +1181,7 @@ already"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop own --dup-of twin --why "same change"
   assert_failure; assert_output --partial "strands it"
   [ -n "$(item running own)" ]
-  # A pr: with no merged: is not landed either; a merged: says it is.
+  # A pr: is not landed either.
   "$AQ" set own open_pr= pr=Org/game#7 >/dev/null
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop own --why "moot"
   assert_failure; assert_output --partial "own lists PR Org/game#7"
@@ -1188,5 +1219,71 @@ already"
   "$AQ" add --project game --running --from shepherd --slug term "term" >/dev/null
   "$AQ" set term open_pr=Org/game#7 >/dev/null
   run "$AQ" drop term
+  assert_success
+}
+
+# ar-11262: a session's set cleared pr= or open_pr=, or wrote merged=, and the cancel after it passed.
+@test "a session's set takes no unowned open PR off its item and writes no merged= over one, and a merged: already there does not pass a cancel" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  gh_script "cat \"$SANDBOX/pr-\$3\""
+  echo OPEN > "$SANDBOX/pr-7"; echo CLOSED > "$SANDBOX/pr-8"; echo MERGED > "$SANDBOX/pr-9"
+  "$AQ" add --project game --running --from shepherd --slug own "own work" >/dev/null
+  "$AQ" set own pr=Org/game#7 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set own pr=
+  assert_failure; assert_output --partial "own: this set takes PR Org/game#7, OPEN here, off the item"
+  # The item's own session is held too, as its own drop is.
+  AGENT_QUEUE_ITEM=own run "$AQ" set own merged=deadbeef
+  assert_failure; assert_output --partial "own: merged= says PR Org/game#7 landed, and it is OPEN here"
+  [ "$(field "$(item running own)" pr)" = "Org/game#7" ]
+  [ -z "$(field "$(item running own)" merged)" ]
+  # A merged: written another way is not trusted by the cancel.
+  "$AQ" set own merged=deadbeef >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop own --why "moot"
+  assert_failure; assert_output --partial "own lists PR Org/game#7, OPEN here, and no other live item owns it"
+  "$AQ" set own pr= open_pr=Org/game#7 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set own open_pr=
+  assert_failure; assert_output --partial "takes PR Org/game#7"
+  # With no pr: a merged= has nothing to be read against, and one already there does not vouch for the open_pr: a
+  # move to review records as pr:.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set own merged=deadbeef
+  assert_failure; assert_output --partial "own: merged= says a PR landed, and the item has no pr: to read"
+  "$AQ" set own merged=deadbeef >/dev/null
+  "$AQ" move own review >/dev/null
+  [ "$(field "$(item review own)" pr)" = "Org/game#7" ]
+  [ -z "$(field "$(item review own)" merged)" ]
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move own done --status ok
+  assert_failure
+  "$AQ" move own running >/dev/null
+  "$AQ" set own pr= open_pr=Org/game#7 >/dev/null
+  # Moved between the fields it stays on the item; handed to a live item it may come off.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set own open_pr= pr=Org/game#7
+  assert_success
+  "$AQ" add --project game --from shepherd --slug twin "the same work" >/dev/null
+  "$AQ" set twin open_pr=Org/game#7 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set own pr=
+  assert_success
+  # A PR its forge reads merged takes merged=, and the cancel after it passes; a closed one comes off.
+  "$AQ" set own pr=Org/game#9 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set own merged=abc1234
+  assert_success
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" drop own --why "moot"
+  assert_success
+  "$AQ" add --project game --running --from shepherd --slug shut "shut" >/dev/null
+  "$AQ" set shut open_pr=Org/game#8 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set shut open_pr=
+  assert_success
+  # NEGATIVE CONTROLS: a validate item, a caller that read the forge itself, and the human at a terminal.
+  "$AQ" add --project game --from shepherd --slug rev --tags validate --after shut "review PR 7" >/dev/null
+  "$AQ" set rev pr=Org/game#7 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set rev pr=
+  assert_success
+  "$AQ" set twin open_pr= >/dev/null
+  "$AQ" set shut open_pr=Org/game#7 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 AQ_PR_PROVEN=1 run "$AQ" set shut open_pr=
+  assert_success
+  "$AQ" set shut pr=Org/game#7 >/dev/null
+  run "$AQ" set shut merged=deadbeef
+  assert_success
+  run "$AQ" set shut pr=
   assert_success
 }

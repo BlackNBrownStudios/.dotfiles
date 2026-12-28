@@ -35,46 +35,12 @@ fn key_file() -> Result<String, String> {
         .strip_prefix("~/")
         .map_or_else(|| path.clone(), |r| format!("{}/{r}", crate::var("HOME"))))
 }
-/// LF_CURL is shlex words: quotes group without expansion.
 fn command_words(text: &str) -> Result<Vec<String>, String> {
-    let (mut words, mut word, mut quote, mut started) = (vec![], String::new(), None, false);
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match (quote, c) {
-            (None, ' ' | '\t' | '\r' | '\n') => {
-                if started {
-                    words.push(std::mem::take(&mut word));
-                    started = false;
-                }
-            }
-            (None, '\'' | '"') => {
-                quote = Some(c);
-                started = true;
-            }
-            (Some(q), c) if q == c => quote = None,
-            (None, '\\') => {
-                word.push(chars.next().ok_or("LF_CURL: trailing escape")?);
-                started = true;
-            }
-            (Some('"'), '\\') => {
-                if chars.peek().is_some_and(|c| matches!(c, '"' | '\\')) {
-                    word.push(chars.next().unwrap());
-                } else {
-                    word.push(c);
-                }
-            }
-            _ => {
-                word.push(c);
-                started = true;
-            }
-        }
-    }
-    if quote.is_some() {
-        return Err("LF_CURL: unclosed quote".into());
-    }
-    if started {
-        words.push(word);
-    }
+    use super::command_words::{self, SplitError};
+    let words = command_words::split(text).map_err(|why| match why {
+        SplitError::TrailingEscape { quoted: false } => "LF_CURL: trailing escape",
+        _ => "LF_CURL: unclosed quote",
+    })?;
     if words.is_empty() {
         return Err("LF_CURL: empty command".into());
     }
@@ -508,61 +474,7 @@ fn report(c: &Client) -> Result<Value, String> {
     ]))
 }
 fn utc(text: &str) -> Option<String> {
-    let day = text.get(..10)?;
-    let epoch_day = crate::clock::day_num(day)?;
-    if !crate::clock::utc_z(epoch_day * 86400).starts_with(day) {
-        return None;
-    }
-    let rest = if text.len() == 10 {
-        "00:00:00"
-    } else {
-        text.get(11..)?
-    };
-    let zone_start = rest.find(['Z', '+', '-']).unwrap_or(rest.len());
-    let (time, zone) = rest.split_at(zone_start);
-    let civil = time.split_once(['.', ',']).map_or(time, |(t, _)| t);
-    if let Some(fraction) = time.get(civil.len() + 1..) {
-        if fraction.is_empty() || !fraction.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-    }
-    let parts: Vec<_> = civil.split(':').collect();
-    if !(1..=3).contains(&parts.len()) || parts.iter().any(|p| p.len() != 2) {
-        return None;
-    }
-    let hour: u32 = parts[0].parse().ok()?;
-    let minute: u32 = parts.get(1).unwrap_or(&"0").parse().ok()?;
-    let second: u32 = parts.get(2).unwrap_or(&"0").parse().ok()?;
-    if hour >= 24 || minute >= 60 || second >= 60 {
-        return None;
-    }
-    let zone = zone_text(zone)?;
-    crate::clock::iso_epoch(&format!("{day}T{hour:02}:{minute:02}:{second:02}{zone}"))
-        .map(crate::clock::utc_z)
-}
-fn zone_text(zone: &str) -> Option<String> {
-    if zone.is_empty() || zone == "Z" {
-        return Some(zone.into());
-    }
-    let sign = zone.get(..1)?;
-    if sign != "+" && sign != "-" {
-        return None;
-    }
-    let digits = zone[1..].replace(':', "");
-    let digits = if digits.len() == 2 {
-        format!("{digits}00")
-    } else {
-        digits
-    };
-    if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    let hour: u32 = digits[..2].parse().ok()?;
-    let minute: u32 = digits[2..].parse().ok()?;
-    if hour >= 24 || minute >= 60 {
-        return None;
-    }
-    Some(format!("{sign}{digits}"))
+    crate::clock::epoch_of(text).map(crate::clock::utc_z)
 }
 /// `agent-usage langfuse --since ISO --until ISO`, or `--key-file`.
 pub fn run(args: &[String]) -> i32 {
@@ -712,7 +624,13 @@ mod tests {
             command_words("'a b' --opt \"$HOME\" c\\ d").unwrap(),
             vec!["a b", "--opt", "$HOME", "c d"]
         );
-        assert!(command_words("'unclosed").is_err());
-        assert!(command_words("").is_err());
+        for (text, error) in [
+            ("'unclosed", "LF_CURL: unclosed quote"),
+            ("\"trailing\\", "LF_CURL: unclosed quote"),
+            ("trailing\\", "LF_CURL: trailing escape"),
+            ("", "LF_CURL: empty command"),
+        ] {
+            assert_eq!(command_words(text), Err(error.into()), "{text}");
+        }
     }
 }

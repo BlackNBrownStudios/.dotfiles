@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions queue items (lib/core.sh): the item a session runs, carried_by, the asks an item holds and
+# fleet-sessions queue items (src/sessions/items.rs, facts.rs): the item a session runs, carried_by, the asks an item holds and
 # the rows an item hands off, joined to a session by id.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 39 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
@@ -143,7 +143,7 @@ load 'common'
   assert_output --partial 'its item ar-9624 is running here'
 }
 
-@test "a green PR no one has touched past FLEET_GREEN_IDLE_MIN carries nothing: STALLED, so the shepherd nudges it" {
+@test "a green PR no one has touched past 4 hours carries nothing: STALLED, so the shepherd nudges it" {
   # 2026-12-15: 17 green PRs sat 2 days after agent-land died on the private forge's 403; their sessions read WORKING
   CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
   local old fresh
@@ -166,8 +166,6 @@ load 'common'
     run item_open_prs "$q" "${s%%:*}"
     assert_output "o/r#${s#*:}"
   done
-  FLEET_GREEN_IDLE_MIN=600 run item_open_prs "$q" s1
-  assert_output 'o/r#1'
 }
 
 @test "a queued <slug>-close item held by its at: time carries the open item, so the session is not STALLED (ar-4582)" {
@@ -376,7 +374,7 @@ load 'common'
 @test "end to end: a pending ask pages once across a branch switch and a push, and the next ask pages again (ar-233)" {
   landed_fixture
   CLAUDE_CODE_SESSION_ID=sid-9 "$AGENT_ASK" post --project demo --session s1 'ship it?' >/dev/null
-  id="$(basename "$(find "${AGENT_ASK_ROOT:-$HOME/.agent/asks}" -name '*.md' | head -1)" .md)"
+  id="$(basename "$(find "${AGENT_ASK_ROOT:-$HOME/.agent/asks}" -name '*.md' | awk 'NR<=1')" .md)"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
   "$REPO_ROOT/.local/bin/fleet-sessions" escalate sid-9 "$(jq -r .fact <<<"$output")"
@@ -495,15 +493,16 @@ load 'common'
 
 @test "end to end: a failed agent-queue read is unreadable and keeps the rows' last cells, never 'no items' (ar-2839)" {
   clean_fixture
-  cp -P "$SANDBOX/bin/agent-queue" "$SANDBOX/agent-queue.ok"
   local doc="$XDG_STATE_HOME/fleet/state.json"
   # running here with nothing on the branch: STALLED by its item
   queue_item running lab:s1
   "$REPO_ROOT/.local/bin/fleet-sessions" tick
   [ "$(cut -f10 "$FLEET_SHEPHERD_DIR/watch.state")" = STALLED ]
   cp "$FLEET_SHEPHERD_DIR/watch.state" "$SANDBOX/state.ok"
-  # the lock busy past LOCK_WAIT: exit 1, nothing printed. Read as no items, the row would be CHAT.
-  printf '#!/usr/bin/env bash\necho "agent-queue: lock busy" >&2\nexit 1\n' > "$SANDBOX/bin/agent-queue"
+  # the lock busy past LOCK_WAIT: the read is refused. Read as no items, the row would be CHAT.
+  export AGENT_QUEUE_LOCK_WAIT=1
+  exec 9> "$AGENT_QUEUE_DIR/.lock"
+  flock 9
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
   [ "$(jq -c .unreadable "$doc")" = '["agent-queue"]' ]
@@ -516,7 +515,7 @@ load 'common'
 
   # NEGATIVE CONTROL: a good read that really has no item logs the move, names nothing unreadable,
   # and the same CHAT row closes now
-  cp -P "$SANDBOX/agent-queue.ok" "$SANDBOX/bin/agent-queue"
+  flock -u 9
   rm -r "$HOME/.agent/queue/running"
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
@@ -687,7 +686,7 @@ load 'common'
 
 @test "end to end: a session whose own ask the human parked waits on the human's later step: NEEDS, never STALLED, and its window reopens on the answer (ar-7872)" {
   # 2026-11-29 06:55: parks moved dotfiles-agent-29, -55 and platform-agent-3 to STALLED for about an hour, so they
-  # counted in the fleet-bottleneck KPI (fleet-bench counts STALLED samples only): pending_asks dropped a parked ask.
+  # counted as stalled time (fleet-bench counts STALLED samples only): pending_asks dropped a parked ask.
   landed_fixture
   export ASK_ROOT="$HOME/.agent/asks"
   mkdir -p "$ASK_ROOT/demo"
@@ -719,6 +718,27 @@ load 'common'
   sed -i 's/^status: pending/status: answered/' "$ASK_ROOT/demo/Pk1.md" "$ASK_ROOT/demo/Pk2.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = STALLED ]
+}
+
+@test "end to end: a quiet session whose running item waits on its own ask closes; an ask for another item keeps it" {
+  # 2026-12-23: 12 sessions sat open up to 6 days. The item read running here, which kept the window, and it leaves
+  # running/ only once the window closes.
+  PANEL_IDLE_S=9000 clean_fixture
+  export ASK_ROOT="$HOME/.agent/asks"
+  mkdir -p "$ASK_ROOT/apociseum"
+  queue_item running lab:s1
+  local a="$ASK_ROOT/apociseum/Wa1.md"
+  printf 'id: Wa1\nstatus: pending\ntask: fix-wave-save\nsession: s1\nclaude_session: sid-9\n' > "$a"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
+  [ "$(jq -r '.blockers[-1]' <<<"$output")" = 'its item fix-wave-save waits on ask Wa1' ]
+  [ "$(jq -r .close.verdict <<<"$output")" = now ]
+  # negative control: filed for another item, reap would end this one as failed, so the window stays
+  sed -i 's/^task: .*/task: other-item/' "$a"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r '.blockers[-1]' <<<"$output")" = 'its item fix-wave-save is running here' ]
+  [ "$(jq -r .close.verdict <<<"$output")" = keep ]
 }
 
 @test "end to end: a session that joined an ask a queued item holds still waits on it; the hand-over leaves only a joiner its ask (ar-5878)" {

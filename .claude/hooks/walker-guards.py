@@ -2,20 +2,19 @@
 """PreToolUse(Bash): the Bash guards, in one process.
 
 forge-guard, checkout-guard, release-guard, scratch-rm-guard, empty-var-guard, gh-login-guard, host-power-guard,
-shared-state-guard, block-pip, block-poll, python-write-guard and skip-guard each keep their logic and their own file; this reads
+remote-build-guard, shared-state-guard, block-pip, block-poll, python-write-guard and skip-guard each keep their logic and their own file; this reads
 the payload once and asks each one's decide(data). One Python start per Bash call instead of nine,
 and forge-guard's walker is loaded once and shared. Every guard that refuses is named in the one deny, as when they
 ran as separate hooks. A guard that raises is skipped, the others still run: each one fails open on
 its own, as before. block-poll's Read deny is its own hook (settings.json), since this runs on Bash. Each guard's
-hook.<name>.MODE (deny, report or off) is read here: off skips it, report logs what it would have denied
-(hooklib.log_would_deny) and lets the call through; a locked row (the safety guards) is always deny.
+hook.<name>.MODE (deny or off) is read here: off skips it; a locked row (the safety guards) is always deny.
 """
 import sys
 
 import hooklib
 
 GUARDS = ("forge-guard", "checkout-guard", "release-guard", "scratch-rm-guard", "empty-var-guard", "gh-login-guard", "host-power-guard",
-          "shared-state-guard", "block-pip", "block-poll", "python-write-guard", "skip-guard")
+          "remote-build-guard", "shared-state-guard", "block-pip", "block-poll", "python-write-guard", "skip-guard")
 
 
 def reasons(data):
@@ -33,7 +32,6 @@ def reasons(data):
         except Exception as e:  # stderr on exit 0 reaches the transcript, never the model
             print("walker-guards: %s skipped, it raised %r" % (name, e), file=sys.stderr)
             continue
-        r = r and hooklib.gate(name, r)
         if r:
             out.append(r)
     return out

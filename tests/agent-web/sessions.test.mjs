@@ -59,9 +59,9 @@ const ROWS = [
 const TABLE = { q: "", state: "", shown: 3, total: 3, facets: [{ key: "project", clear: "", on: [], values: [{ q: "project:dotfiles", value: "dotfiles", n: 3, pct: 50, on: false }] }],
   states: [{ name: "live", n: 2 }, { name: "running", n: 0 }, { name: "needs you", n: 1, tone: "bad" }, { name: "stalled", n: 1, tone: "warn" }, { name: "ended today", n: 1, tone: "ok", means: note("ended today") }, { name: "all", n: 3 }],
   columns: ["bucket", "project", "task", "by", "pr", "phases", "idle", "ctx", "acct", "harness", "model", "close", "item", "source", "session", "machine"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "asc" })) };
-const CAP = { parts: [{ text: { role: "note", text: "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other" }, warn: false, quiet: true, action: null, confirm: { role: "note", text: "" } },
+const CAP = { parts: [{ text: { role: "note", text: "14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other" }, warn: false, quiet: true, action: null, confirm: { role: "note", text: "" } },
   { text: { role: "note", text: "dispatch on, next 13:01" }, warn: false, quiet: true, action: null, confirm: { role: "note", text: "" } },
-  { text: { role: "note", text: "shepherd timer stopped" }, warn: true, quiet: false, action: "runners-reload", confirm: { role: "note", text: "Reload the runners?" } }], live: 38, unlinked: 21, errors: ["fleet-dispatch headroom: exit 1"] };
+  { text: { role: "note", text: "shepherd timer stopped" }, warn: true, quiet: false, action: "runners-reload", confirm: { role: "note", text: "Reload the runners?" } }], unlinked: 21, errors: ["fleet-dispatch headroom: exit 1"] };
 // GET /api/action's rows the tests press (hub-core action_table::table, serialized).
 const ROWS_ACT = [
   { name: "runners-reload", label: "Reload", describe: "re-arm the timers", danger: false, confirm: "once", on: "runners", params: [] },
@@ -93,7 +93,8 @@ test("the header draws only the parts with something to act on: a stopped timer 
   assert.doesNotMatch(html, /kb-tiles roomy stats|LIVE|DISPATCH|dispatch on/, "the live count is the table's own chip and an on timer says nothing, so no tile restates them");
   assert.match(html, /<div class="capline"><span class="capwarn">shepherd timer stopped<\/span> <span class="abar" data-abar="cap:2"><button class="btn sm" data-abn="runners-reload"[^>]*>Reload<\/button>/);
   assert.equal(html.match(/data-abn/g).length, 1, "a running timer has no button");
-  assert.match(html, /21 of 38 live sessions have no queue item <button class="btn sm" data-unlinked>Show/);
+  assert.match(html, />21 sessions have no queue item <button class="btn sm" data-unlinked>Show/);
+  assert.doesNotMatch(html, /live sessions have no queue item/, "the live chip is the one live total");
   assert.match(html, /fleet-dispatch headroom: exit 1/, "what could not be read says so");
   const sent = [];
   run(`var __sent = __d; api = async (p, o) => { __sent.push([p, o && o.body]); return p.startsWith("/api/action/") ? { output: "" } : __api(p, o); }`, sent);
@@ -285,6 +286,33 @@ test("an opened session starts on its conversation, not its Details page", () =>
   run(`__load = load; load = () => {}; select({ target: "hub/a:1", session: "hub/a:1-id", status: "idle", actions: [] })`);
   assert.equal(run("st.view"), "transcript");
   run(`load = __load`);
+});
+
+test("an ended session whose harness kept no conversation opens on its Details; any other failed read still says so", async () => {
+  setup();
+  ctx.PAGE_STUB = PAGE;
+  const open = async (sel, status) => {
+    ctx.SEL = { session: sel.target, status: "", summary: { text: "" }, actions: [], ...sel };
+    await run(`(async () => {
+      QUERY.clear(); wst.open = {};
+      api = async (u) => { if (u.startsWith("/api/transcript")) throw Object.assign(new Error("Could not read transcript"), { status: ${status} }); return PAGE_STUB; };
+      select(SEL);
+    })()`);
+    await new Promise(setImmediate);
+  };
+  await open({ target: "s9", paneless: true }, 404);
+  assert.equal(run("st.view"), "page");
+  assert.equal(run(`$("v-transcript").disabled`), true, "there is no conversation to go back to");
+  assert.match(boxes.scroll.innerHTML, /#1915 merged/);
+  assert.doesNotMatch(boxes.scroll.innerHTML, /Could not read/);
+  await open({ target: "ucp-394", paneless: true }, 404);
+  assert.equal(run("st.sel.target"), "s9", "the page names the session behind an item's link");
+  assert.equal(run(`$("v-transcript").disabled`), true, "whose conversation the server looked for by that link");
+  for (const [sel, status] of [[{ target: "s9", paneless: true }, 500], [{ target: "hub/a:1" }, 404]]) {
+    await open(sel, status);
+    assert.equal(run("st.view"), "transcript");
+    assert.match(boxes.scroll.innerHTML, /Could not read transcript/);
+  }
 });
 
 test("a fleet worker's session opens on its screen, with no conversation to read, and its row names the machine", () => {

@@ -1,0 +1,94 @@
+{
+  "merged_prs": 2,
+  "per_merged_pr": {
+    "cost_usd": 4.5
+  },
+  "first_turn_context": {
+    "median": 600,
+    "by_origin": {
+      "run": {
+        "sessions": 25,
+        "median": 600
+      }
+    }
+  },
+  "fleet_cost": {
+    "total": {
+      "usd": 9.0,
+      "unattributed": 1.0,
+      "sessions": 2
+    },
+    "by_session": [
+      {
+        "sid": "one",
+        "usd": 6.0
+      },
+      {
+        "sid": "two",
+        "usd": 2.0
+      }
+    ]
+  },
+  "by_project": {
+    "demo": {
+      "sessions": 2,
+      "cost_usd": 9.0
+    }
+  },
+  "by_model": {
+    "model": {
+      "responses": 6
+    }
+  },
+  "by_account": {
+    "account": {
+      "sessions": 2
+    }
+  },
+  "by_kind": {
+    "run": {
+      "sessions": 2
+    }
+  },
+  "compactions": 1,
+  "hand_to_compact": {
+    "sessions": 1,
+    "compacted": 1,
+    "prompts_median": 2,
+    "responses_median": 4
+  },
+  "peers": {
+    "read": [],
+    "unread": {}
+  },
+  "lanes": [
+    {
+      "model": "claude-opus-5-5",
+      "version": "2.1.357",
+      "thread": "main",
+      "replies": 6,
+      "usd": 3.0,
+      "usd_per_reply": 0.5
+    }
+  ],
+  "landed_tasks": [
+    {
+      "model": "claude-opus-5-5",
+      "size": "s",
+      "tasks": 1,
+      "unpriced": 0,
+      "usd": 3.0,
+      "median_usd": 3.0,
+      "mean_usd": 3.0
+    }
+  ],
+  "work": [
+    {
+      "project": "demo",
+      "work": "fix",
+      "usd": 3.0,
+      "sessions": 2,
+      "items": 1
+    }
+  ]
+}

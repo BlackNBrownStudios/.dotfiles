@@ -35,7 +35,7 @@ use super::returnchain::{return_chain, Ret};
 use super::setops::chain_of;
 use super::setverbs::{env, exclusive, find, synced, transition, who};
 use super::story::Real;
-use super::{board, owners, store, tags, takes};
+use super::{owners, store, tags, takes, waitpath};
 use crate::call::emit;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -136,19 +136,17 @@ fn return_in(s: &Setting, args: &[String]) -> Result<i32, i32> {
 /// that is no board gate tag.
 fn named_gates(s: &Setting, w: &World, a: &ReturnArgs) -> Result<String, i32> {
     let slug = a.slug.as_str();
-    let (own, prof) = if a.gates.is_empty() {
-        Default::default()
+    let f = if a.gates.is_empty() {
+        None
     } else {
         find(s, slug, false)?
-            .map(|f| {
-                (
-                    hold::item_row(&f.to_string_lossy()),
-                    store::field(&f, "profile"),
-                )
-            })
-            .unwrap_or_default()
     };
+    let f = f.map_or(String::new(), |f| f.display().to_string());
+    let (own, prof) = (hold::item_row(&f), hold::head(&f, "profile"));
     let own_id = own.split_once(':').map_or("", |(_, id)| id);
+    // The return lets go of the rows it takes, so a wait on one of those is no cycle.
+    let mut names = waitpath::names(&f);
+    names.retain(|n| n == own_id || n == slug);
     let mut out: Vec<String> = Vec::new();
     for g in &a.gates {
         let t = g.strip_prefix('#').unwrap_or(g);
@@ -161,10 +159,10 @@ fn named_gates(s: &Setting, w: &World, a: &ReturnArgs) -> Result<String, i32> {
         }
         if let Some(path) = t
             .strip_prefix("after/")
-            .and_then(|id| board::after_cycle(board::NOTES, &prof, id, own_id))
+            .and_then(|id| waitpath::cycle(&w.dir, &prof, id, &names))
         {
             return Err(die(format!(
-                "{behind}: it closes a cycle ({path}), so none of those rows would ever start"
+                "{behind}: it closes a cycle ({path}), so none of them would ever start"
             )));
         }
         let (st, why) = gate_state(w, &t);

@@ -16,7 +16,9 @@
 use super::{say, Env};
 use crate::bench::items::sids;
 use crate::bench::kpi;
+use crate::bench::sources_read;
 use crate::bench::vals::s;
+use crate::dispatch::ladder::project_ok;
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
@@ -92,22 +94,6 @@ fn tagged(v: &Value, t: &str) -> bool {
         .unwrap_or("")
         .split(' ')
         .any(|x| x == t)
-}
-
-/// harness_project_why's verdict on `p` for an entry with a `projects` key: whether it may run the
-/// project; why not, when its list is not a list of names.
-fn project_ok(entry: &Value, p: &str, file: &str) -> Result<bool, String> {
-    let Value::Arr(ps) = entry.at("projects") else {
-        return Err(format!(
-            "its projects in {file} is not a list of project names"
-        ));
-    };
-    if ps.iter().any(|x| x.as_str().is_none_or(str::is_empty)) {
-        return Err(format!(
-            "its projects in {file} is not a list of project names"
-        ));
-    }
-    Ok(ps.iter().any(|x| x.as_str() == Some(p)))
 }
 
 /// One piece of evidence for a cell or a mode: its verdict (pass, fail, none), when, and what.
@@ -702,10 +688,9 @@ fn parsed_tasks(env: &Env) -> Result<Vec<Value>, (String, i32)> {
 /// The done items since `since`, an array answer flattened; none when the command failed or
 /// answered other than JSON.
 fn done_items(env: &Env, since: &str) -> Option<Vec<Value>> {
-    let out = super::stdout_ok(super::cmd(
-        &env.done_items,
-        &["--keys", KEYS, "--since", since],
-    ))?;
+    let mut words = env.done_items.clone();
+    words.extend(["--keys", KEYS, "--since", since].map(String::from));
+    let out = sources_read::ok_text(&words)?;
     let vals = json::slurp(&out, "done items").ok()?;
     Some(
         vals.into_iter()

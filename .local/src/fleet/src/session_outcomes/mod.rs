@@ -1,61 +1,93 @@
-//! Session outcomes: agentctl-session-outcomes' reads of what happened. `headless-rows` and
-//! `transcript-reads` are native verbs (one fleet host runs them on another); the reads `run` and
-//! `backfill-harness` still make from bash come through `agentctl-session-outcomes store <op>`:
-//! - `due-rows SEEN ALL LANDED --now --days --vdays`: the registry lines on stdin due an observation.
-//! - `queue-index [--since DAY]`: what the queue knows of each session.
-//! - `queue-since DUE --now`: the day `queue-index` reads from for those rows.
-//! - `roadmap-index QUEUE DUE`: the size, kind and area of the rows those sessions' items name.
-//! - `queue-join QUEUE ROADMAP --map FILE`: stdin's due rows with their items, class, harness and PRs.
-//! - `harness-of QUEUE`: stdin's rows, each with no harness given one by the same rule.
-//! - `headless-rows NOTES`: this machine's headless rows and every worker's; what went unread, a line
-//!   each, to the NOTES file.
-//! - `session-links PATH...`: the claude.ai/code session ids the transcripts there recorded.
+//! Session outcomes: one line per finished session of what its work became, from transcript structure,
+//! git and the PR store, never from what the agent said. `run` (also the bare call) appends the lines
+//! and sends what follows from them, `langfuse` makes the one push by hand, and `worst`, `ran`, `ended`
+//! and `card` read the store ([`outcome_rows`], a module of its own so a caller of one read does not
+//! reach dispatch). `headless-rows` and `transcript-reads` are verbs too: one fleet host runs them on
+//! another. `lessons` says whether each lesson changed behaviour, `rework` counts a repo's own commits
+//! as `run` counts a merged PR, and `backfill-harness` gives a month's rows with no harness one.
+//! `usage.txt` is the `--help` text.
+//!
+//! Environment, for tests and other hosts: SO_SESSIONS SO_OUT SO_NOW SO_FINAL_DAYS SO_REWORK_VERIFY_DAYS
+//! SO_PROJECT_MAP SO_HARNESSES SO_ROADMAP SO_TRANSCRIPT_ROOTS SO_QUEUE SO_BENCH SO_CURL
+//! SO_VERDICTS SO_LF_URL SO_LF_KEY_FILE SO_LF_MAX_ROWS SO_FORGEJO_HOSTS SO_LESSONS_DIR SO_LESSONS_CMD
+//! SO_LESSON_HELD_RATIO SO_LESSON_MIN_SESSIONS SO_OPENCODE_DB
+//! SO_CODEX_SESSIONS SO_AGY_RUNS SO_WORKERS SO_WORKER_RUN SO_WORKER_SECS SCHEDULES_SYNC.
+//!
+//! What a line says beyond its counts:
+//! - PRs. A PR's state, merge and body come from the PR store (`schedules-sync prs`, one read per repo
+//!   per run), a Forgejo PR (repo `host/owner/repo`) as a GitHub one. A transcript prints the public host
+//!   and the store keys the repo under the project map's `forges.forgejo` host, so a claim's host is
+//!   mapped to the store's first (`inputs`). A GitHub repo that moved has its claims put under the slug
+//!   GitHub answers now. A failed read holds back the sessions naming that repo; a repo the store does
+//!   not list has its claims dropped and named, unless the project map lists it: then the store's list has
+//!   a gap, those sessions are held and the run ends STALLED after writing the rest.
+//! - `class` is `{size, kind}` of the queue item the session worked: from the item's `row:` on its
+//!   project's roadmap, else the item's own `type:`; the first item of a chain that has either wins.
+//!   `system` is the `(area)` of that row's `type(area):` prefix. A session with no item, or a row with no
+//!   well-formed prefix, has none: null, never a guess. A read that cannot resolve them keeps the last
+//!   row's.
+//! - `rework`: the fixes that rewrote each merged PR's lines, for a repo with a clone in the project map,
+//!   from one blame pass per repo per run (`run/rework`). A session with a merged PR is observed once more
+//!   when it turns 30 days old, so the verified count has had its whole window.
+//! - Links: a PR whose body names a claude.ai/code session link is a PR of the session whose transcript
+//!   or subagents recorded that link. A link no local transcript recorded, with a PR merged in the band,
+//!   is a session that ran elsewhere: it gets a line of its own, harness claude-cloud.
+//! - `project` on a merged PR is the app its changed paths belong to (`agent-queue credit-of`), and
+//!   `projects` is the session's plus its PRs' and its items', which `worst --project` matches.
 
+mod backfill;
 pub mod due;
+mod env;
 pub mod headless;
 pub mod index;
+pub mod inputs;
 pub mod join;
+mod lessons;
+mod push;
 pub mod reads;
+mod run;
+mod workers;
 
-use crate::call::{self, Call};
+use crate::call;
 use crate::dispatch::{ladder, sys};
 use crate::front::Verb;
-use crate::json::{self, Value};
+use crate::json::Value;
+use crate::outcome_rows::{self, account_dir, NAME};
 
 pub const TOOL: &str = "agentctl-session-outcomes";
-/// The name its notes go by, on stderr and in the run's line.
-pub const NAME: &str = "session-outcomes";
 
-/// The verbs that run natively; the rest are the bash entry's.
-pub const VERBS: &[(&str, Verb)] = &[
+const VERBS: &[(&str, Verb)] = &[
+    ("run", run::verb),
+    ("langfuse", push::langfuse::verb),
+    ("lessons", lessons::effect::verb),
+    ("rework", run::rework::repo::verb),
+    ("backfill-harness", backfill::verb),
     ("headless-rows", headless::verb),
     ("transcript-reads", reads::verb),
+    ("worst", |a| outcome_rows::verb("worst", a)),
+    ("ran", |a| outcome_rows::verb("ran", a)),
+    ("ended", |a| outcome_rows::verb("ended", a)),
+    ("card", |a| outcome_rows::verb("card", a)),
 ];
 
-/// `agentctl-session-outcomes store <op>`.
-pub fn store(args: &[String]) -> i32 {
-    call::front(TOOL, args, &[], dispatch)
-}
+const OUTCOMES_USAGE: &str = include_str!("usage.txt");
 
-fn dispatch(c: &Call) -> Result<i32, String> {
-    let takes: &[&str] = match c.op.as_str() {
-        "due-rows" => &["--now", "--days", "--vdays"],
-        "queue-index" => &["--since"],
-        "queue-since" => &["--now"],
-        "queue-join" => &["--map"],
-        _ => &[],
+/// `agentctl-session-outcomes <args>`; a bare call is `run`.
+pub fn cli(args: &[String]) -> i32 {
+    let (verb, rest) = match args.split_first() {
+        Some((verb, rest)) => (verb.as_str(), rest),
+        None => ("run", args),
     };
-    c.refuse_unless(|f| takes.contains(&f))?;
-    match c.op.as_str() {
-        "due-rows" => due::op(c),
-        "queue-index" => index::queue_op(c),
-        "queue-since" => index::since_op(c),
-        "roadmap-index" => index::roadmap_op(c),
-        "queue-join" => join::queue_op(c),
-        "harness-of" => join::harness_op(c),
-        "headless-rows" => headless::op(c),
-        "session-links" => reads::links_op(c),
-        op => Err(format!("no op {op}")),
+    if matches!(verb, "-h" | "--help") {
+        print!("{OUTCOMES_USAGE}");
+        return 0;
+    }
+    match VERBS.iter().find(|(name, _)| *name == verb) {
+        Some((_, run)) => run(rest),
+        None => {
+            eprint!("{OUTCOMES_USAGE}");
+            2
+        }
     }
 }
 
@@ -65,34 +97,35 @@ fn warn(msg: &str) {
 
 fn print(rows: &[Value]) {
     if !rows.is_empty() {
-        call::emit(lines(rows));
+        call::emit(crate::jsonl::text(rows));
     }
-}
-
-fn lines(rows: &[Value]) -> String {
-    let l: Vec<String> = rows.iter().map(Value::to_json).collect();
-    l.join("\n")
-}
-
-/// The first JSON value of a file the bash wrote; text that is not one is refused.
-fn doc(c: &Call, i: usize, what: &str) -> Result<Value, String> {
-    let first = file_rows(c, i, what)?.into_iter().next();
-    Ok(first.unwrap_or(Value::Null))
-}
-
-/// The JSON rows of a file the bash wrote.
-fn file_rows(c: &Call, i: usize, what: &str) -> Result<Vec<Value>, String> {
-    json::slurp(&c.read_file(what, c.word(i, what)?)?, what)
-}
-
-/// The JSON rows on stdin.
-fn stdin_rows(c: &Call) -> Result<Vec<Value>, String> {
-    json::slurp(&c.stdin_text()?, "stdin")
 }
 
 /// The harness map; `SO_HARNESSES` names another file.
 fn harness_map() -> Value {
     ladder::harness_map(&sys::var("SO_HARNESSES").unwrap_or_else(sys::harnesses))
+}
+
+/// The queue's CLI; `SO_QUEUE` names another.
+fn queue() -> String {
+    sys::var("SO_QUEUE").unwrap_or_else(|| "agent-queue".into())
+}
+
+/// `SO_CURL` names another.
+fn curl() -> String {
+    sys::var("SO_CURL").unwrap_or_else(|| "curl".into())
+}
+
+/// Whether `[--all]` was given; none, said on stderr, for any other word.
+fn all_flag(verb: &str, args: &[String]) -> Option<bool> {
+    match args.first().map_or("", String::as_str) {
+        "" => Some(false),
+        "--all" => Some(true),
+        other => {
+            eprintln!("{NAME} {verb}: unknown arg {other}");
+            None
+        }
+    }
 }
 
 /// `owner/repo#N`, a host before the owner or not: the repo and the number.
@@ -110,6 +143,20 @@ fn pr(repo: &str, number: f64) -> Value {
         ("repo", Value::Str(repo.to_string())),
         ("number", Value::Num(number)),
     ])
+}
+
+/// A day count of one or more, no sign or leading zero.
+fn whole_days(text: &str) -> Option<i64> {
+    let plain = !text.starts_with(['0', '+', '-']);
+    text.parse().ok().filter(|_| plain)
+}
+
+/// `a` of `b` as a percentage with one decimal, `-` of none.
+fn percent(a: f64, b: f64) -> String {
+    match b == 0.0 {
+        true => "-".to_string(),
+        false => format!("{}%", (a / b * 1000.0).round() / 10.0),
+    }
 }
 
 /// The words of a space-separated field.

@@ -1,4 +1,4 @@
-//! A row's CI health reads (lib/core.sh wraps each): the red workflows of a default branch (`main_state`),
+//! A row's CI health reads: the red workflows of a default branch (`main_state`),
 //! the PR-only workflows no PR can start (`pr_stuck`), a checkout's main health line with its
 //! suspects (`main_health`, `main_blame`), what a session is doing now (`activity`), and the plan
 //! and slug words its row shows (`phases_word`, `own_slugs`). How a run reads as red is
@@ -16,15 +16,29 @@ use agent_core::cmd::stdout_of;
 use std::path::Path;
 use std::process::Command;
 
+/// Minutes from the start of a later run of a workflow red for one run, still open in the run
+/// ledger, that its NIGHTLY row waits before it is the shepherd's (main_health's settle, the row's
+/// wait_until): the run takes ~15, and the ledger shows its end up to ~20 later (the exporter
+/// re-reads finished runs every 10 minutes, schedules-sync its feed every 10). Why: 2026-12-01 a
+/// curl flake @e4efc6dd read due at 09:06Z after the next run went green at 08:54Z (ar-7198). A
+/// second red is due at once.
+const SETTLE_MIN: i64 = 40; // mechanism: the run plus its two feeds' lag
+/// A red workflow names its PRs as suspects only up to this many; past it (a nightly suite after a
+/// busy day) nobody can be told it was theirs.
+const SUSPECTS_MAX: usize = 3; // mechanism: past it the range names nobody
+/// Distinct branches whose newest PR run of a PR-only workflow must all have failed to start before
+/// the repo's NIGHTLY row names it (pr_stuck): main_state reads the default branch alone, so a
+/// PR-only workflow that starts no job on any PR was seen by nobody (ar-9630: dotfiles gate guard,
+/// startup_failure on every PR 12-03 to 12-08). One branch's own broken workflow file is that PR's
+/// red; three branches rule it out.
+const STUCK_RUNS: usize = 3; // mechanism: rules out one branch's own broken file
+
 /// The entry's settings main health reads (FLEET_PARTIAL_RUNS, MAIN_STALE_HOURS,
-/// FLEET_DEPLOY_PROBES, FLEET_NIGHTLY_SETTLE_MIN, FLEET_SUSPECTS_MAX, FLEET_PR_STUCK_RUNS).
+/// FLEET_DEPLOY_PROBES).
 pub struct Rules<'a> {
     pub partial: &'a str,
     pub stale_hours: f64,
     pub deploy_probes: &'a str,
-    pub settle_min: i64,
-    pub suspects_max: usize,
-    pub stuck_runs: usize,
 }
 
 /// One red workflow: its name, the red run's and last green's head, and the latest start of a
@@ -111,18 +125,9 @@ pub fn main_state(text: &str, partial: &str, stale_hours: f64) -> Result<String,
     Ok(out)
 }
 
-/// FLEET_PR_STUCK_RUNS: a whole number of 2 or more, else 3.
-pub fn stuck_runs(s: &str) -> usize {
-    let n = (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| s.parse::<usize>().ok())
-        .flatten();
-    n.filter(|n| *n >= 2).unwrap_or(3)
-}
-
 /// `workflow \t run id \t n` for each live workflow run only on PRs whose newest run on each of its
-/// `n` newest branches failed to start: one branch's broken file is that PR's red, `n` are the
-/// workflow's.
-pub fn pr_stuck(text: &str, n: usize, stale_hours: f64) -> Result<String, String> {
+/// `STUCK_RUNS` newest branches failed to start.
+pub fn pr_stuck(text: &str, stale_hours: f64) -> Result<String, String> {
     let runs = streaks::live(rows(text)?, stale_hours)?;
     let mut out = String::new();
     for g in json::group_by(runs, |x| x.at("workflowPath").clone()) {
@@ -141,12 +146,12 @@ pub fn pr_stuck(text: &str, n: usize, stale_hours: f64) -> Result<String, String
             .collect();
         let mut tops = json::sort_by(tops, |x| x.at("createdAt").clone());
         tops.reverse();
-        tops.truncate(n);
+        tops.truncate(STUCK_RUNS);
         let failed = |x: &Value| x.at("conclusion").as_str() == Some("startup_failure");
-        if tops.len() == n && tops.iter().all(failed) {
+        if tops.len() == STUCK_RUNS && tops.iter().all(failed) {
             let wf = json::tsv_cell(tops[0].at("workflowName"))?;
             let id = json::tsv_escape(&tops[0].at("id").text());
-            out.push_str(&format!("{wf}\t{id}\t{n}\n"));
+            out.push_str(&format!("{wf}\t{id}\t{STUCK_RUNS}\n"));
         }
     }
     Ok(out)
@@ -163,23 +168,24 @@ fn repo_name(url: &str) -> &str {
 /// `RED \t <detail> \t <red sha>`, `OK` or `UNKNOWN \t - \t -`, cached per repo per pass in
 /// `main_<slug>`, whose line adds the repo name and a fifth field: `ledger` for an UNKNOWN whose
 /// ledger is down for a shared cause (main_rows folds those into one row), a RED's settle epoch or
-/// `-` (the NIGHTLY row's wait_until: the latest open later run's start plus `settle_min`, when
+/// `-` (the NIGHTLY row's wait_until: the latest open later run's start plus `SETTLE_MIN`, when
 /// every red workflow has one, so the shepherd does not page for a red a later run cleared, ar-7198).
 /// A red workflow's range is last-green..red on this clone, and its `(#N)` squash subjects are its
-/// suspects when there are `suspects_max` or fewer, kept in `blame_<slug>` for main_blame. An
+/// suspects when there are `SUSPECTS_MAX` or fewer, kept in `blame_<slug>` for main_blame. An
 /// UNKNOWN marks the row blind.
 pub fn main_health(p: &Pass, dir: &str, r: &Rules) -> String {
     let Some(slug) = git::repo_slug(dir, p.cache) else {
         return "OK".into();
     };
     let blame = p.file(&format!("blame_{slug}"));
-    let line = pass_fill(
-        &p.file(&format!("main_{slug}")),
-        || match agent_core::forge::remote::git(dir, &["remote", "get-url", "origin"]) {
-            Some(url) => health_fill(p, dir, &url, &blame, r),
-            None => "OK\n".into(),
-        },
-    );
+    let line =
+        pass_fill(
+            &p.file(&format!("main_{slug}")),
+            || match agent_core::forge::remote::name_url(dir) {
+                Some(url) => health_fill(p, dir, &url, &blame, r),
+                None => "OK\n".into(),
+            },
+        );
     let head: Vec<&str> = line
         .lines()
         .next()
@@ -244,18 +250,9 @@ fn health_fill(p: &Pass, dir: &str, url: &str, blame: &Path, r: &Rules) -> Strin
         if sha.is_empty() {
             sha.clone_from(&red);
         }
-        settle = settle
-            .zip(x.open)
-            .map(|(s, o)| s.max(o + r.settle_min * 60));
+        settle = settle.zip(x.open).map(|(s, o)| s.max(o + SETTLE_MIN * 60));
         let green = x.green.truthy().then(|| json::join_cell(&x.green));
-        let (range, named) = range_of(
-            dir,
-            &wf,
-            &red,
-            green.as_deref(),
-            probes.as_ref(),
-            r.suspects_max,
-        );
+        let (range, named) = range_of(dir, &wf, &red, green.as_deref(), probes.as_ref());
         // No green: the oldest red in view slides as runs age out, so that fact names no sha.
         let one = match green {
             None => format!("{wf} ({range})"),
@@ -285,7 +282,6 @@ fn range_of(
     red: &str,
     green: Option<&str>,
     probes: Option<&Ere>,
-    suspects_max: usize,
 ) -> (String, Vec<u64>) {
     if probes.is_some_and(|e| e.is_match(wf)) {
         return ("probes a deployment".into(), Vec::new());
@@ -309,7 +305,7 @@ fn range_of(
     prs.dedup();
     match prs.len() {
         0 => ("no PR in range".into(), prs),
-        n if n <= suspects_max => {
+        n if n <= SUSPECTS_MAX => {
             let words: Vec<String> = prs.iter().map(|n| format!("#{n}")).collect();
             (words.join(" "), prs)
         }
@@ -333,7 +329,7 @@ fn stuck_fill(p: &Pass, dir: &str, repo: &str, r: &Rules) {
         return;
     };
     let text = std::fs::read_to_string(&all).unwrap_or_default();
-    let lines: String = pr_stuck(&text, r.stuck_runs, r.stale_hours)
+    let lines: String = pr_stuck(&text, r.stale_hours)
         .unwrap_or_default()
         .lines()
         .filter(|l| !l.is_empty())
@@ -469,9 +465,6 @@ mod tests {
         partial: r"\((named|affected)\)$",
         stale_hours: 72.0,
         deploy_probes: "Production Smoke",
-        settle_min: 40,
-        suspects_max: 3,
-        stuck_runs: 3,
     };
 
     fn run(wf: &str, status: &str, conclusion: &str, minute: u32, sha: &str) -> String {
@@ -576,12 +569,8 @@ mod tests {
         let stuck: Vec<String> = (1..=3)
             .map(|m| run("Gate", "completed", "startup_failure", m, "s"))
             .collect();
-        assert_eq!(pr_stuck(&arr(&stuck), 3, 72.0).unwrap(), "Gate\t3\t3\n");
-        assert_eq!(pr_stuck(&arr(&stuck[..2]), 3, 72.0).unwrap(), "");
-        assert_eq!(
-            (stuck_runs("1"), stuck_runs("x"), stuck_runs("5")),
-            (3, 3, 5)
-        );
+        assert_eq!(pr_stuck(&arr(&stuck), 72.0).unwrap(), "Gate\t3\t3\n");
+        assert_eq!(pr_stuck(&arr(&stuck[..2]), 72.0).unwrap(), "");
     }
 
     #[test]

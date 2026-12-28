@@ -2,17 +2,17 @@
 # This file is SOURCED, never executed.
 #
 # caller.sh - who is calling, as `agent-panel caller --json` derives it (agent-core src/caller.rs, the one
-# implementation: the process's cgroup, its claude ancestor's /proc environ and the fleet tool above it).
+# implementation: the process's cgroup, its agent ancestor's /proc environ and the fleet tool above it).
 # Nothing here reads CLAUDE_CODE_ENTRYPOINT, AGENT_QUEUE_PULL or any other variable the caller sets: an env
 # var is a claim, and any shell can make one. With no agent-panel, no /proc (the mac-mini) or no answer the
 # kind is `unknown`, which every test below reads as "not the human, not a pull": board-only, never trusted.
 #
 # caller_load reads it once per process into CALLER_*; the predicates below answer from those.
 #   CALLER_KIND     human | session | dispatch | land | machine | unknown
-#   CALLER_ITEM     the queue item the claude ancestor works on, empty with none
+#   CALLER_ITEM     the queue item the agent ancestor works on, empty with none
 #   CALLER_SESSION  its Claude session id, empty with none
-#   CALLER_CLAUDE   true with a claude ancestor at all
-#   CALLER_HEADLESS true when that claude is headless (`claude -p`)
+#   CALLER_CLAUDE   true with an agent ancestor at all: a claude, Codex, opencode or agy
+#   CALLER_HEADLESS true when no human is known to sit at it (`claude -p`, or an agent that is no claude)
 #   CALLER_TOOL     the fleet tool between the caller and its claude (fleet-dispatch, agent-land) or empty
 # The tests (tests/helpers/stubs/agent-panel, notes-cli's fixtures build) set AGENT_CALLER_FAKE to a JSON line.
 

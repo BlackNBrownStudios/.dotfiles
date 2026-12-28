@@ -10,11 +10,11 @@
 //! validate items closes cancelled with no ask. A slug live again, closed other than failed, or with nothing after
 //! it, is left alone.
 //!
-//! A queued slug is no failed close: when its own ask: hold can never release (dead_ask_tag) it goes back to its
-//! board row with the queued items after it, the row carrying that #ask/ gate for the board to settle, or, when an
-//! item of that chain has no row to carry it, one ask is filed (release it off the closed ask, or drop the chain),
+//! A queued slug is no failed close: when its own ask: hold or its wait on a board row can never release (own_dead) it goes back to its
+//! board row with the queued items after it, the row carrying that #ask/ or #after/ gate for the board to settle, or, when an
+//! item of that chain has no row to carry it, one ask is filed (release it off that hold, or drop the chain),
 //! its id stamped as hold_ask:. `--all` runs both for each queued item whose dead hold names a failed slug or whose
-//! ask: hold is dead: the tick's guard (fleet-dispatch reap) for a failed close that settled nothing.
+//! own hold is dead: the tick's guard (fleet-dispatch reap) for a failed close that settled nothing.
 //!
 //! One settle at a time, from the check for an ask to its stamp (`<dir>/.settle.lock`, waited on for the queue's
 //! lock wait): the move's own settle and a reap tick's --all in the seconds an ask takes to post would each file
@@ -26,7 +26,7 @@ use super::addops::die;
 use super::asks;
 use super::asktool;
 use super::cancelverbs::dead_root;
-use super::hold::{self, Eval, World};
+use super::hold::{self, Eval, World, ROW_DROPPED};
 use super::moveverbs::{op_call, world, Ends};
 use super::returnchain::{return_chain, Ret};
 use super::setops::chain_of;
@@ -88,17 +88,21 @@ fn run(s: &Setting, args: &[String]) -> Result<i32, i32> {
 
 impl Settle<'_> {
     /// settle-after for each failed slug the dead hold of a queued item names (dead_root), then the dead-ask
-    /// settle for each queued item whose own ask: hold is dead.
+    /// settle for each queued item held on a closed ask or a dropped board row (own_dead).
     fn all(&self) -> Result<i32, i32> {
         let (roots, held) = reads::locked(self.s, || {
             let (mut roots, mut held) = (BTreeSet::new(), BTreeSet::new());
+            let mut ev = Eval::new(&self.w);
             for f in store::items_in(&self.s.dir.join("queued")) {
-                if let Some((root, st)) = dead_root(&self.w, &f) {
-                    if st == "failed" {
+                match dead_root(&mut ev, &f) {
+                    Some((root, st)) if st == "failed" => {
                         roots.insert(root);
                     }
-                } else if !self.dead_ask_tag(&f).is_empty() {
-                    held.insert(store::field(&f, "slug"));
+                    Some((_, st)) if st != ROW_DROPPED => {}
+                    _ if own_dead(&mut ev, &f).is_empty() => {}
+                    _ => {
+                        held.insert(store::field(&f, "slug"));
+                    }
                 }
             }
             (roots, held)
@@ -578,20 +582,7 @@ impl Settle<'_> {
         (pick, ans)
     }
 
-    /// dead_ask_tag: the item's first ask: tag whose ask can never release it (asks.rs dead), else empty.
-    fn dead_ask_tag(&self, f: &Path) -> String {
-        let ev = Eval::new(&self.w);
-        store::field(f, "tags")
-            .split_whitespace()
-            .find(|t| {
-                t.strip_prefix("ask:")
-                    .is_some_and(|spec| !spec.is_empty() && asks::dead(&ev.ask_pending(spec)))
-            })
-            .unwrap_or("")
-            .to_string()
-    }
-
-    /// dead_ask_chain: the queued `slug`, held on a dead ask, and the queued items after it; none when `slug` is not
+    /// dead_ask_chain: the queued `slug`, held on a dead ask or a dropped row (own_dead), and the queued items after it; none when `slug` is not
     /// queued or has none. The caller holds the lock.
     fn dead_chain(&self, slug: &str) -> Result<Option<Dead>, i32> {
         let Some(f) = find(self.s, slug, false)? else {
@@ -601,7 +592,7 @@ impl Settle<'_> {
         if store::state_of(&self.s.dir, &fs) != "queued" {
             return Ok(None);
         }
-        let da = self.dead_ask_tag(&f);
+        let da = own_dead(&mut Eval::new(&self.w), &f);
         if da.is_empty() {
             return Ok(None);
         }
@@ -707,7 +698,10 @@ impl Settle<'_> {
         let list = names(&d.items);
         let n = d.items.len();
         let da = &d.da;
-        let st = self.pending(da.strip_prefix("ask:").unwrap_or(da));
+        let (kind, st) = match da.strip_prefix("ask:") {
+            Some(ask) => ("ask", self.pending(ask)),
+            None => ("board row", "dropped or gone".into()),
+        };
         let mut opts =
             format!("release=take {da} off {slug}, so it starts on the next pass with room");
         if n != 1 {
@@ -724,9 +718,9 @@ impl Settle<'_> {
         } else {
             format!(", nor do the {} queued items after it", n - 1)
         };
-        let ctx = format!("A queue item is one task an agent session works; a board row is that task's line on the board. {slug} ({}) waits on {da}, and that ask is {st}, so it never starts{more}. It was not sent back to its board row, where the board would settle the closed ask, because {why}.", cut(&title, 120));
-        let q = format!("{slug} waits on a closed ask: release it or drop {list}?");
-        let wait = format!("{slug} waits on a closed ask for good");
+        let ctx = format!("A queue item is one task an agent session works; a board row is that task's line on the board. {slug} ({}) waits on {da}, and that {kind} is {st}, so it never starts{more}. It was not sent back to its board row, where the board would settle the closed {kind}, because {why}.", cut(&title, 120));
+        let q = format!("{slug} waits on a closed {kind}: release it or drop {list}?");
+        let wait = format!("{slug} waits on a closed {kind} for good");
         match self.post(slug, &f0, &opts, rec, &wait, &ctx, &q) {
             Err(e) => {
                 eprintln!("agent-queue: the ask for {slug}, held on dead {da}, did not post ({e}), so it stays as it is for the next settle-after");
@@ -751,8 +745,18 @@ impl Settle<'_> {
         }
     }
 
+    /// The hold the release option of the ask `aid` names (dead_post): `take <hold> off <slug>, ...`.
+    fn asked(&self, aid: &str, slug: &str) -> Option<String> {
+        let ask = asks::read(&self.w.asks, aid)?;
+        let notes = ask.get("option_notes").to_string();
+        let (hold, _) = notes
+            .strip_prefix("take ")?
+            .split_once(&format!(" off {slug},"))?;
+        Some(hold.to_string())
+    }
+
     /// dead_ask_answer: act on the answered ask `aid` about the queued `slug` held on the dead ask `da`: release
-    /// takes that ask: tag off the item, drop closes the chain and its rows (the cancel guard reads the ask). An
+    /// takes that hold off the item (without), drop closes the chain and its rows (the cancel guard reads the ask). An
     /// answer that picks neither is said on the ask's resume and leaves them.
     fn dead_answer(&self, slug: &str, aid: &str, da: &str, resume: bool) -> Result<i32, i32> {
         let (pick, ans) = self.pick(aid, &["release", "drop"]);
@@ -763,20 +767,18 @@ impl Settle<'_> {
                     return Ok(0);
                 };
                 let f = Path::new(&d.items[0].1);
-                let all = store::field(f, "tags");
-                let tags: Vec<&str> = all.split_whitespace().filter(|t| *t != d.da).collect();
+                // The hold the ask named: another can have died since it was posted.
+                let hold = self.asked(aid, slug).unwrap_or(d.da);
+                let (key, left) = without(f, &hold);
                 // The stamp goes with the tag: left, it would read as answered release for the next dead ask: tag too.
-                set_header(f, &[("tags", &tags.join(" ")), ("hold_ask", "")])?;
+                set_header(f, &[(key, &left), ("hold_ask", "")])?;
                 item_set(
                     self.s,
                     f,
-                    &format!(
-                        "tags without {}, hold_ask cleared: ask {aid} answered release",
-                        d.da
-                    ),
+                    &format!("{key} without {hold}, hold_ask cleared: ask {aid} answered release"),
                 );
                 drop(lock);
-                println!("released {slug} off dead {} (ask {aid})", d.da);
+                println!("released {slug} off dead {hold} (ask {aid})");
                 Ok(0)
             }
             "drop" => Ok(self.return_dead(slug, aid, true)),
@@ -812,6 +814,33 @@ impl Settle<'_> {
             .ok()?;
         flock_within(f, Mode::Exclusive, self.wait).ok().flatten()
     }
+}
+
+/// The item's first own hold that can never release: an ask: tag whose ask is closed (asks.rs dead), else
+/// `after/<id>` for a board row in its after: that was dropped. Empty when it has none.
+fn own_dead(ev: &mut Eval, f: &Path) -> String {
+    let tags = store::field(f, "tags");
+    let ask = tags.split_whitespace().find(|t| {
+        t.strip_prefix("ask:")
+            .is_some_and(|spec| !spec.is_empty() && asks::dead(&ev.ask_pending(spec)))
+    });
+    if let Some(t) = ask {
+        return t.to_string();
+    }
+    store::field(f, "after")
+        .split_whitespace()
+        .find(|s| ev.after_status(s) == ROW_DROPPED)
+        .map_or(String::new(), |s| format!("after/{s}"))
+}
+
+/// The header `f` holds the dead hold `da` (own_dead) in, and its value with that hold taken off.
+fn without(f: &Path, da: &str) -> (&'static str, String) {
+    let (key, gone) = da
+        .strip_prefix("after/")
+        .map_or(("tags", da), |id| ("after", id));
+    let all = store::field(f, key);
+    let left: Vec<&str> = all.split_whitespace().filter(|t| *t != gone).collect();
+    (key, left.join(" "))
 }
 
 /// settle_unstamp: every item of the chain loses its dead_ask:, so the next settle-after asks afresh. The caller

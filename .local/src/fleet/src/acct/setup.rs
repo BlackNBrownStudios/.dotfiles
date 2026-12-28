@@ -4,16 +4,17 @@
 //! The probe: claude -p "Reply with the word ok" --model haiku, on the new token, so a token that
 //! cannot run a call is never stored (PIPELINES.md lists it under this file).
 
-use super::accounts::{which, write_new, Ctx};
+use super::accounts::{write_new, Ctx};
 use super::token::{acct_token, rbw_get, rbw_unlocked, TOKEN_ENTRY, TOKEN_HEAD};
 use crate::clock;
+use crate::signals;
+use crate::which;
 use agent_core::conf::shell_quote;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// `sk-ant-oat01-` and 95 more; a shorter scrape is a wrapped line, so setup-token asks for a paste.
 const TOKEN_LEN: usize = 108; // mechanism: the token format's length
@@ -21,20 +22,6 @@ const TOKEN_LEN: usize = 108; // mechanism: the token format's length
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 /// A minted token's life, as `claude setup-token` grants it; the `expires:` note token-expiry reads.
 const TOKEN_DAYS: i64 = 365; // mechanism: the life claude setup-token grants
-
-static INTERRUPTED: AtomicBool = AtomicBool::new(false);
-
-extern "C" fn on_signal(_: i32) {
-    INTERRUPTED.store(true, Ordering::SeqCst);
-}
-
-extern "C" {
-    fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
-}
-
-/// SIGINT and SIGTERM, the same number on Linux and macOS.
-const SIGINT: i32 = 2; // mechanism: the signal number
-const SIGTERM: i32 = 15; // mechanism: the signal number
 
 /// The scratch dir, removed however the run ends.
 struct Tmp(PathBuf);
@@ -58,7 +45,7 @@ impl Tmp {
     }
     /// A child just ended: an interrupt the terminal sent it was ours too, so end the run.
     fn checkpoint(&self) {
-        if INTERRUPTED.load(Ordering::SeqCst) {
+        if signals::caught().is_some() {
             let _ = fs::remove_dir_all(&self.0);
             std::process::exit(130);
         }
@@ -338,7 +325,7 @@ fn setup_one(c: &Ctx, name: &str, dir: &str, renew: bool) -> bool {
 fn keep(tmp: &Tmp, name: &str, email: &str, tok: &str) -> Result<String, String> {
     if ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]
         .iter()
-        .any(|v| super::accounts::env_set(v).is_some())
+        .any(|v| crate::env_set(v).is_some())
     {
         return Err("ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN is set, so the call would not bill the subscription; unset it and re-run".into());
     }
@@ -392,11 +379,7 @@ pub fn setup_token(c: &Ctx, args: &[String]) -> i32 {
             a => want = a.to_string(),
         }
     }
-    // SAFETY: the handler only stores to an atomic, which is async-signal-safe.
-    unsafe {
-        signal(SIGINT, on_signal);
-        signal(SIGTERM, on_signal);
-    }
+    signals::catch(&[signals::SIGHUP, signals::SIGINT, signals::SIGTERM]);
     if let Some(why) = unready() {
         eprintln!("claude-acct setup-token: {why}");
         return 1;
@@ -418,7 +401,7 @@ pub fn setup_token(c: &Ctx, args: &[String]) -> i32 {
     let mut fail = 0;
     // An interrupt outside a child (rbw's read-back, between accounts) ends the run here, once
     // setup_one has removed its scratch dir, before the next account opens a browser.
-    let stop = || INTERRUPTED.load(Ordering::SeqCst);
+    let stop = || signals::caught().is_some();
     for (n, dir) in c.accounts() {
         if stop() {
             break;

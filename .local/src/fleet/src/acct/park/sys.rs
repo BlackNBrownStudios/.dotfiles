@@ -1,19 +1,23 @@
 //! What park, unpark and move read and run: /proc, the session registry, tmux, the park lock, the
 //! usage ranking and the audit and chain records. The audit line goes through `agent_core::audit`
 //! and the chain record through `queue::itemevent`; the bash libs other tools share (tmux-pane,
-//! tmux-servers, claude-telemetry) are called through `bridge`, so each stays the one home of its
-//! own logic; the wake budget is agent_core::wake.
+//! tmux-servers, claude-telemetry) are run as programs, so each stays the one home of its own
+//! logic; the wake budget is agent_core::wake.
 
 use super::text::{dialog_choice, Dest, Shell};
-use crate::acct::accounts::{env_set, stdout_of, Ctx};
+use crate::acct::accounts::{stdout_of, Ctx};
 use crate::acct::{core, launch};
+use crate::dispatch_conf::{fleet_started, Conf};
+use crate::env_set;
 use crate::json::{self, Value};
+use crate::procs::ppid_of;
+use crate::queue;
 use crate::store::text::cut;
 use agent_core::account::env_of;
 use agent_core::files::{flock_within, Mode};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// Seconds between two looks at a pane or the registry: the default of `CLAUDE_ACCT_POLL`.
@@ -140,62 +144,28 @@ pub fn has_window(server: &str, session: &str, window: &str) -> bool {
     })
 }
 
-// --- bash bridges -----------------------------------------------------------------------
+// --- the shared bash libs, each run as a program ---------------------------------------
 
-fn bridge_cmd(lib: &Path, func: &str, args: &[&str]) -> Command {
+/// `bash <lib> <args>...`, its stdin closed and its stderr the caller's.
+fn program(lib: &Path, args: &[&str]) -> Command {
     let mut c = Command::new("bash");
-    c.args(["-c", r#". "$1" >/dev/null && shift && "$@""#, "_"])
-        .arg(lib)
-        .arg(func)
+    c.arg(lib)
         .args(args)
-        .stdin(Stdio::null());
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit());
     c
-}
-
-/// `func args...` of the bash lib, its stdout read: `None` when the lib or the function fails.
-pub fn bridge_out(lib: &Path, func: &str, args: &[&str], envs: &[(&str, &str)]) -> Option<String> {
-    bridge_rc_out(lib, func, args, envs).and_then(|(rc, text)| (rc == 0).then_some(text))
-}
-
-/// `func args...` of the bash lib: its exit code (128 + the signal that killed it) and its stdout
-/// less trailing newlines; `None` when bash could not be started.
-pub fn bridge_rc_out(
-    lib: &Path,
-    func: &str,
-    args: &[&str],
-    envs: &[(&str, &str)],
-) -> Option<(i32, String)> {
-    use std::os::unix::process::ExitStatusExt;
-    let out: Output = crate::output(
-        bridge_cmd(lib, func, args)
-            .envs(envs.iter().copied())
-            .stderr(Stdio::inherit()),
-    )
-    .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout)
-        .trim_end_matches('\n')
-        .to_string();
-    let rc = out
-        .status
-        .code()
-        .unwrap_or_else(|| 128 + out.status.signal().unwrap_or(0));
-    Some((rc, text))
-}
-
-/// `func args...` of the bash lib, its output the caller's; whether it succeeded.
-pub fn bridge_run(lib: &Path, func: &str, args: &[&str]) -> bool {
-    crate::status(&mut bridge_cmd(lib, func, args)).is_ok_and(|s| s.success())
 }
 
 /// Take the pane out of any tmux mode before keys are typed into it (tmux-pane.sh in the shared
 /// bash `libs` dir, which the fleet's park and shepherd each find their own way).
 pub fn leave_mode(libs: &Path, server: &str, pane: &str) -> bool {
-    bridge_run(&libs.join("tmux-pane.sh"), "leave_mode", &[server, pane])
+    let mut c = program(&libs.join("tmux-pane.sh"), &["leave-mode", server, pane]);
+    crate::status(&mut c).is_ok_and(|s| s.success())
 }
 
 /// Every tmux server there is, one name a line (tmux-servers.sh in the shared bash `libs` dir).
 pub fn tmux_servers(libs: &Path) -> Vec<String> {
-    bridge_out(&libs.join("tmux-servers.sh"), "tmux_servers_all", &[], &[])
+    stdout_of(&mut program(&libs.join("tmux-servers.sh"), &["all"]))
         .map(|o| o.lines().map(str::to_string).collect())
         .unwrap_or_default()
 }
@@ -215,25 +185,19 @@ pub fn wake(env: &Env) -> agent_core::wake::Wake {
 }
 
 /// The launch-line prefix for a claude that is its pane's own process, which runs no rc file: its
-/// queue item, then claude-telemetry.sh's `claude_launch_env`. Says so on stderr when it cannot
-/// build one.
+/// queue item, then claude-telemetry.sh's `launch-env`, then the model pin of a session the fleet
+/// started. Says so on stderr when it cannot build one.
 pub fn launch_env(env: &Env, cwd: &str, item: &str) -> String {
-    let f = env.home.join(".config/shared-hooks/claude-telemetry.sh");
+    let f = launch::telemetry(&env.home);
     let mut out = String::new();
     if !item.is_empty() {
         out = format!("AGENT_QUEUE_ITEM={} ", agent_core::conf::shell_quote(item));
     }
     let got = f
         .is_file()
-        .then(|| {
-            bridge_out(
-                &f,
-                "claude_launch_env",
-                &[cwd],
-                &[("AGENT_QUEUE_ITEM", item)],
-            )
-        })
-        .flatten();
+        .then(|| stdout_of(program(&f, &["launch-env", cwd]).env("AGENT_QUEUE_ITEM", item)))
+        .flatten()
+        .filter(|e| !e.is_empty());
     match got {
         Some(e) => out.push_str(&e),
         None => eprintln!(
@@ -241,18 +205,33 @@ pub fn launch_env(env: &Env, cwd: &str, item: &str) -> String {
             f.display()
         ),
     }
+    let pin = queue::add::queue_dir().and_then(|dir| model_pin(&dir, item, Conf::load));
+    match pin {
+        Ok(pin) => out.push_str(&pin),
+        Err(why) => eprintln!("claude-acct: no model pin on the resume: {why}"),
+    }
     out
 }
 
-// --- /proc and the registry -------------------------------------------------------------
-
-/// The parent of `pid`: the second field of its stat, read after the comm, which may hold spaces.
-pub fn ppid_of(proc: &Path, pid: &str) -> Option<String> {
-    let st = fs::read_to_string(proc.join(pid).join("stat")).ok()?;
-    let st = st.trim_end_matches('\n');
-    let rest = st.rfind(") ").map_or(st, |i| &st[i + 2..]);
-    Some(rest.split(' ').nth(1).unwrap_or("").to_string())
+/// The model pin (`Conf::model_env`) its start gave item `slug`'s session, from the queue at `dir`;
+/// empty for the human's own session, whose item no start opened, or none.
+fn model_pin(
+    dir: &Path,
+    slug: &str,
+    conf: impl FnOnce() -> Result<Conf, String>,
+) -> Result<String, String> {
+    let own = !slug.is_empty()
+        && queue::store::active_copies(dir, slug)
+            .iter()
+            .any(|f| fleet_started(&queue::store::field(f, "origin")));
+    if own {
+        conf()?.model_env()
+    } else {
+        Ok(String::new())
+    }
 }
+
+// --- /proc and the registry -------------------------------------------------------------
 
 /// The process is the ancestor or runs somewhere under it.
 pub fn descends(proc: &Path, pid: &str, ancestor: &str) -> bool {
@@ -556,6 +535,17 @@ pub fn pwd_base() -> String {
     p.rsplit('/').next().unwrap_or("").to_string()
 }
 
+/// The slug of the newest live queue item session `sid` works; None when it works none or the queue
+/// cannot be read.
+pub fn live_item(sid: &str) -> Option<String> {
+    if sid.is_empty() {
+        return None;
+    }
+    let mine = queue::TOOL.call(&["mine", "--sid", sid, "--newest"]).run();
+    let slug = mine.out.trim_end();
+    (mine.rc == 0 && !slug.is_empty()).then(|| slug.to_string())
+}
+
 /// Park, move and unpark change the fleet the way a hold does, so each pages low with a
 /// `park: <key>` title and writes a line on the audit log, which keeps the history (the ledger is
 /// removed on unpark). With an action (`parked`, `unparked`) it is also a dispatch step on the
@@ -584,16 +574,7 @@ pub fn record(key: &str, msg: &str, action: Option<&str>, sid: &str) {
     let act = action.map_or("park.dropped".to_string(), |a| format!("session.{a}"));
     audit_append(&by, &act, key, msg);
     let Some(action) = action else { return };
-    let item = if sid.is_empty() {
-        String::new()
-    } else {
-        stdout_of(
-            Command::new("agent-queue")
-                .args(["mine", "--sid", sid, "--newest"])
-                .stderr(Stdio::null()),
-        )
-        .unwrap_or_default()
-    };
+    let item = live_item(sid).unwrap_or_default();
     crate::queue::itemevent::chain_event(
         "dispatch",
         action,
@@ -652,6 +633,33 @@ mod tests {
             &root.join(pid).join("stat"),
             &format!("{pid} ({comm}) S {ppid} 1 1 0 -1\n"),
         );
+    }
+
+    #[test]
+    fn a_resume_keeps_the_model_pin_of_a_fleet_session_and_never_pins_the_humans_own() {
+        let s = Scratch::new("model-pin");
+        for (slug, origin) in [
+            ("fleet", "origin: run\n"),
+            ("own", ""),
+            ("back", "origin: resume\n"),
+        ] {
+            write(
+                &s.0.join(format!("running/20261223-110302-{slug}.md")),
+                &format!("slug: {slug}\n{origin}\ntask\n"),
+            );
+        }
+        let conf = || {
+            let live = vec![("DISPATCH_OPUS_MODEL".into(), "claude-opus-5-5".into())];
+            Ok(Conf::from(Path::new("/nonexistent"), live))
+        };
+        let pin = |slug: &str| model_pin(&s.0, slug, conf).unwrap();
+        assert_eq!(
+            pin("fleet"),
+            "ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 "
+        );
+        for slug in ["own", "back", "gone", ""] {
+            assert_eq!(pin(slug), "", "{slug}");
+        }
     }
 
     #[test]

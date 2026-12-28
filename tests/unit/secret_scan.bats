@@ -24,7 +24,7 @@ setup() {
 }
 
 # token: a fresh GitHub personal access token shape, which gitleaks's github-pat rule matches
-token() { printf 'ghp_%s' "$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 36)"; }
+token() { local t; t=$(head -c 4096 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9'); printf 'ghp_%s' "${t:0:36}"; }
 
 commit() { git -C "$O" add -A && git -C "$O" commit -qm "$1"; }
 

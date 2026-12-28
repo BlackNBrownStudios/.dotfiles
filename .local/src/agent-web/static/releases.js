@@ -496,7 +496,7 @@ function flagsFile(a) {
 // one table. Releases > Flags draws every app's, an app's page its own.
 function flagsBody(d) {
   const links = d.links.map((l) => `<div class="cline"><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(shownFull(l.label))}</a> <span class="muted">${esc(shownFull(l.note))}</span></div>`).join("");
-  return `<div class="panel"><div class="muted fold">A flip commits <code>NAME=value</code> to <code>${esc(d.repo)}</code> ${esc(d.git_ref)}; Flux applies it and the app rolls. Revert the commit to undo it. <code>app-flags</code> on the command line is the same writer.</div>` +
+  return `<div class="panel"><div class="muted fold">Flips commit to <code>${esc(d.repo)}</code> ${esc(d.git_ref)}</div>` +
     `${d.apps.map(flagsFile).join("")}${links}</div>${relList("flags", "No flag in these files.")}`;
 }
 function relFlagsBlock() {

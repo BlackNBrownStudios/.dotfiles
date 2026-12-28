@@ -1,9 +1,8 @@
 //! The chain event log's reopens (`row-last`) and board_orphan_started's first sightings
-//! (`orphan-held`), the readers chain.sh's row_last, orphan_firsts, orphan_sight, orphans_held and
-//! orphan_started_rows were. Shared links_rules.rs finds the orphaned rows; these take its
+//! (`orphan-held`). Shared links_rules.rs finds the orphaned rows; these take its
 //! rows as a JSON array (`--rows`) or the chain-links lines on stdin. The
 //! sightings code also keeps ready_unstarted_h's first sightings (ready.rs), under its own name.
-//! `stores_behind` is the store sync gate (chain.sh's stores_behind and orphans_unless_behind were).
+//! `stores_behind` is the store sync gate.
 //! board_orphan_started joins the queue (~/.agent) and the board (~/.notes), each synced across hosts
 //! on its own, so while one is behind, a row closed on another host reads as a started row no item
 //! owns: store-sync-fresh's red, not an orphan, so the KPI reads `?` (ar-6517: razer-laptop's notes
@@ -142,7 +141,7 @@ fn read(p: &Path) -> String {
     )
 }
 
-/// firsts, with the file rewritten under its own lock (chain_snapshot holds chain.lock across its
+/// firsts, with the file rewritten under its own lock (chain_verbs.rs snapshot holds chain.lock across its
 /// count, a different file).
 fn sight(s: &Sight, rows: &[String], wait: u64) -> Result<Vec<(String, f64)>, String> {
     let (file, lock) = (s.path("tsv"), s.path("lock"));

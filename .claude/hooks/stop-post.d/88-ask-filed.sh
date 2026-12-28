@@ -13,7 +13,7 @@
 # the window. Blocks once per turn with the instruction to file it (stop_hook_active guards the
 # loop), the JSON-on-stdout protocol pre-stop-checks.sh documents.
 #
-# Off or report: hook.ask-filed.MODE (settings set hook.ask-filed.MODE off --for 2h), read by
+# Off: hook.ask-filed.MODE (settings set hook.ask-filed.MODE off --for 2h), read by
 # pre-stop-checks.sh, which runs this script. It replaced the CLAUDE_SKIP_ASK_GATE env variable.
 
 set -uo pipefail

@@ -2,20 +2,19 @@
 //! line a headless run's replay shows, a direct run's PR body, the provider holds, the opencode log
 //! lines of one run and a harness's lane-sandbox run dir. The verbs run-result, run-log and
 //! provider-holds are native (src/bin/fleet-dispatch.rs); the ladder glue the pass still calls
-//! (provider_hold_scan, ladder_back, canary_top_up) stays bash in lib/trainee.sh and lib/pass.sh.
+//! (provider_hold_scan, canary_top_up) stays bash in lib/trainee.sh and lib/pass.sh.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! canary-idle --stamp F --min N          exit 0 while stamp F says the last canary top-up queued nothing, this ISO week, under N minutes ago, else 1 (pass.sh)
-//! provider-hold --ends F SRC             why SRC takes no start under the provider-ends ledger F, exit 0, or nothing and exit 1 (trainee.sh, canary-return.sh)
-//! item-rollout --harnesses F --dir D < item   `<thread id> <rollout file>` of the newest thread the item's Codex run claimed whose rollout is under D, else nothing (core.sh, launch.sh)
 //! ladder-counts --harness H < items  how many of the items are trainee or direct runs on harness H (trainee.sh)
 
-use super::op::{self, int, item, text_out, Ops};
+use super::op::{self, int, text_out, Ops};
 use super::runnow::slurp;
 use super::sys::{self, TOOL};
 use crate::call::{emit, need, say, Call};
 use crate::clock;
 use crate::json::{self, Value};
+use crate::text::find;
 use std::path::{Path, PathBuf};
 
 /// canary_idle: the stamp `<ISO week> <epoch>` the last top-up that queued nothing wrote is this
@@ -141,7 +140,7 @@ pub fn hold_until(ledger: &str, src: &str) -> i64 {
         .fold(0, i64::max)
 }
 
-/// provider_hold_why: why `src` takes no start at `now` (a run on it ended on a provider refusal
+/// Why `src` takes no start at `now` (a run on it ended on a provider refusal
 /// and its hold stands), or `None`.
 pub fn hold_why(ledger: &str, src: &str, now: i64) -> Option<String> {
     if src.is_empty() {
@@ -183,10 +182,6 @@ fn run_id(line: &[u8]) -> Option<&[u8]> {
         from = i + 1;
     }
     None
-}
-
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
 }
 
 /// cmd_run_log: the lines of an opencode log that the runs claiming `ids` wrote. A run claims an id
@@ -256,21 +251,6 @@ pub fn ladder_counts(items: &[Value], harness: &str) -> Result<usize, String> {
 
 pub(crate) const OPS: &Ops = &[
     ("canary-idle", &["--stamp", "--min"], 0, canary_idle_op),
-    ("provider-hold", &["--ends"], 1, |c| {
-        let src = c.words.first().map_or("", String::as_str);
-        let why = ledger(c)?.and_then(|l| hold_why(&l, src, clock::now()));
-        Ok(why.map_or(1, |w| text_out(&w)))
-    }),
-    ("item-rollout", &["--harnesses", "--dir"], 0, |c| {
-        let (map, dir) = (need(c, "--harnesses")?, need(c, "--dir")?);
-        let it = item(c)?;
-        let agent = match it.at("agent") {
-            a if a.truthy() => super::shell_text(a),
-            _ => "claude".to_string(),
-        };
-        let found = item_rollout(&it, harness_launcher(map, &agent), Path::new(dir));
-        Ok(found.map_or(0, |(id, f)| text_out(&format!("{id} {}", f.display()))))
-    }),
     ("ladder-counts", &["--harness"], 0, |c| {
         let n = ladder_counts(&slurp(&c.stdin_text()?)?, need(c, "--harness")?)?;
         emit(n.to_string());
@@ -290,6 +270,11 @@ pub fn launcher_of(map: &Value, h: &str) -> String {
         l if l.truthy() => super::shell_text(l),
         _ => h.to_string(),
     }
+}
+
+/// harnesses.json's flag `key` of a harness: true, and nothing else, is on.
+pub(super) fn harness_flag(map: &Value, h: &str, key: &str) -> bool {
+    matches!(map.at("harnesses").at(h).at(key), Value::Bool(true))
 }
 
 /// item_rollout: on a Codex launcher, the newest thread id the item's `sessions:` names (its last
@@ -339,10 +324,6 @@ fn first_file(dir: &Path, is: &dyn Fn(&str) -> bool) -> Option<PathBuf> {
 /// A file the bash tested with `[ -r ]`: its text, or None when it cannot be read.
 fn readable(path: &str) -> Option<Vec<u8>> {
     std::fs::read(path).ok()
-}
-
-fn ledger(c: &Call) -> Result<Option<String>, String> {
-    Ok(readable(need(c, "--ends")?).map(|b| String::from_utf8_lossy(&b).into_owned()))
 }
 
 fn canary_idle_op(c: &Call) -> Result<i32, String> {
@@ -400,9 +381,15 @@ pub fn run_log_verb(args: &[String]) -> i32 {
     0
 }
 
-/// `fleet-dispatch provider-holds`: the JSON object source -> why for each source the harness map
-/// names (sorted, once each) that the provider-ends ledger holds; `{}` when none is held.
+/// `fleet-dispatch provider-holds`.
 pub fn provider_holds_verb(_: &[String]) -> i32 {
+    emit(provider_holds());
+    0
+}
+
+/// The JSON object source -> why for each source the harness map names (sorted, once each) that the
+/// provider-ends ledger holds; `{}` when none is held.
+pub fn provider_holds() -> String {
     let map = harness_map(&sys::harnesses());
     let mut sources: Vec<String> = match map.at("harnesses") {
         Value::Obj(kv) => kv
@@ -418,8 +405,56 @@ pub fn provider_holds_verb(_: &[String]) -> i32 {
     let ledger = readable(&sys::provider_ends())
         .map(|b| String::from_utf8_lossy(&b).into_owned())
         .unwrap_or_default();
-    emit(holds(&ledger, &sources.join("\n"), clock::now()));
-    0
+    holds(&ledger, &sources.join("\n"), clock::now())
+}
+
+/// harness_project_why's verdict on `p` for an entry with a `projects` key: whether it may run the
+/// project; why not, when its list is not a list of names.
+pub(crate) fn project_ok(entry: &Value, p: &str, file: &str) -> Result<bool, String> {
+    let Value::Arr(ps) = entry.at("projects") else {
+        return Err(format!(
+            "its projects in {file} is not a list of project names"
+        ));
+    };
+    if ps.iter().any(|x| x.as_str().is_none_or(str::is_empty)) {
+        return Err(format!(
+            "its projects in {file} is not a list of project names"
+        ));
+    }
+    Ok(ps.iter().any(|x| x.as_str() == Some(p)))
+}
+
+/// Why the harness of this map entry may not run the project's work (its `projects` allowlist), or that
+/// the list cannot be read, which refuses too. A harness with no list takes every project.
+pub(super) fn project_why(entry: &Value, project: &str, file: &str) -> Option<String> {
+    if !matches!(entry, Value::Obj(_)) {
+        return Some(format!("its project allowlist cannot be read from {file}"));
+    }
+    entry.get("projects")?;
+    match project_ok(entry, project, file) {
+        Ok(true) => None,
+        Err(why) => Some(why),
+        Ok(false) => {
+            let ps: Vec<_> = entry
+                .at("projects")
+                .items()
+                .iter()
+                .map(Value::text)
+                .collect();
+            if ps.is_empty() {
+                return Some(format!("its projects in {file} allows no project"));
+            }
+            let this = if project.is_empty() {
+                "an item with no project"
+            } else {
+                project
+            };
+            Some(format!(
+                "it takes only {} work (projects in {file}), and this is {this}",
+                ps.join(",")
+            ))
+        }
+    }
 }
 
 /// The harness map at `path`, Null when it cannot be read or is no JSON.
@@ -429,8 +464,10 @@ pub fn harness_map(path: &str) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// harness_run_dir: where harness `h`'s lane sandbox keeps its runs' data, `<config_dir>/run` with
-/// `~` for HOME and its trailing slashes cut; None for a harness with no config_dir.
+/// harness_run_dir: where a sandboxed opencode harness `h` keeps its runs' data (XDG_DATA_HOME,
+/// `<dir>/data`), cache, state and tmp: `<config_dir>/run` with `~` for HOME and its trailing slashes
+/// cut, inside the config_dir its sandbox leaves writable, so the shared opencode.db stays masked;
+/// None for a harness with no config_dir.
 pub fn harness_run_dir(map: &Value, h: &str) -> Option<String> {
     let Value::Str(d) = map.at("harnesses").at(h).at("config_dir") else {
         return None;
@@ -478,6 +515,20 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_sandboxed_harness_keeps_its_runs_under_config_dir_run() {
+        let map = json::parse(r#"{"harnesses":{"free":{"config_dir":"~/free//"},"go":{"config_dir":"/x/go"},"nodir":{}}}"#)
+            .unwrap();
+        let home = std::env::var("HOME").unwrap_or_default();
+        assert_eq!(
+            harness_run_dir(&map, "free"),
+            Some(format!("{home}/free/run"))
+        );
+        assert_eq!(harness_run_dir(&map, "go"), Some("/x/go/run".into()));
+        // NEGATIVE CONTROL: no config_dir, no run dir
+        assert_eq!(harness_run_dir(&map, "nodir"), None);
+    }
 
     #[test]
     fn canary_idle_holds_this_week_under_the_window_only() {

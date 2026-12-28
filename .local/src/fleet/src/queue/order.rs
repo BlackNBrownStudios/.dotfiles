@@ -15,7 +15,7 @@
 //! An item that works an open board row ranks by that row's priority (row_prio, from
 //! storyprio::row_prios), so a retag re-ranks it and the item's own line is only the fallback when
 //! notes cannot answer (ar-3011). Two keep their own: a red, whose priority its filer set, and a
-//! cleanup item on a #low row, which dispatch promotes at high (fleet-dispatch row_priority) and so
+//! cleanup item on a #low row, which dispatch promotes at high (dispatch/promote.rs) and so
 //! still ranks high. The board read runs while the mix counts: each took about 0.15 s of a queued
 //! listing on hp-victus, one after the other (ar-9524). `--feed <file>` gets that board read for the
 //! listing's sizes (sizing_join) to reuse; a failed write costs only that reuse.
@@ -36,14 +36,14 @@
 //! unasked one; an ask of any priority outranks an aged or chain item that is not one. `--age-now`
 //! (AGENT_QUEUE_NOW as epoch seconds) is the clock it ages by, else the wall clock. Why: strict tiers
 //! let highs that arrive all day hold a low item without bound (2026-11-25: 8 low items queued 13-15h,
-//! queued age p90 765m against step_age_p90_queued_max 420m, while the queue moved 594 items in 24h
+//! queued age p90 765m, while the queue moved 594 items in 24h
 //! with a dwell p50 of 7m).
 //!
 //! The class mix (`--classes <cfg>`, class_cfg's JSON; only a listing with queued items mixes, so a
 //! read of running or done items pays no read of done/): inside each bucket the next item comes from
 //! the class furthest under its share of the starts counted in the window (done in the last
 //! window_days plus running and review), a class short of its `min_live` first, ties by class order.
-//! `lag_places` bounds how far a class's past lead counts. A listing that already holds every running,
+//! `LAG_PLACES` bounds how far a class's past lead counts. A listing that already holds every running,
 //! review and done item since the window's first day counts from itself (ar-7706); any other reads the
 //! window, each done day before today from its count file under `--mix-cache` while that file's key
 //! holds: the dir, the day, the day dir's mtime and file count, then the class config (ar-9164).
@@ -207,6 +207,11 @@ pub(crate) fn str_or_empty<'a>(it: &'a Value, k: &str) -> Result<&'a str, String
 /// jq's `$` at a test's end: the end, or just before a final newline.
 fn strip_nl(s: &str) -> &str {
     s.strip_suffix('\n').unwrap_or(s)
+}
+
+/// `from` is the human, which is also the default of an item with none.
+pub(crate) fn human_from(it: &Value) -> bool {
+    it.or("from", &Value::Str("human".into())).as_str() == Some("human")
 }
 
 /// lib/human-ask.sh `human_ask`: a #requested item whose asker is not an agent.
@@ -434,8 +439,14 @@ fn counts_value(m: &Counts) -> Value {
     Value::Obj(m.iter().map(|(k, v)| (k.clone(), Value::Num(*v))).collect())
 }
 
+/// The days a class with runnable items may start none before mix calls it starved.
+pub(super) const STARVE_DAYS: f64 = 3.0; // mechanism: nothing ever set it, and the mix's window is the knob
+/// How many of the shares' places a class's past lead counts for, so one idle for days does not take
+/// every start until it catches up.
+const LAG_PLACES: f64 = 20.0; // mechanism: nothing ever set it; the shares are the knob
+
 /// STARTED_JQ's `started_counts` over items that started: by class (window), those running (live), and
-/// those started in the last starve_days (recent, which only `mix` prints).
+/// those started in the last `STARVE_DAYS` (recent, which only `mix` prints).
 pub(super) struct Started {
     pub(super) window: Counts,
     pub(super) live: Counts,
@@ -443,22 +454,12 @@ pub(super) struct Started {
 }
 
 /// STARTED_JQ's `started_counts`: the items that started, by class (the window), the running ones
-/// (live) and the ones whose started (its fraction cut) is within starve_days of now (recent).
+/// (live) and the ones whose started (its fraction cut) is within `STARVE_DAYS` of now (recent).
 pub(super) fn started_counts<'a>(
     cfg: &Value,
     items: impl Iterator<Item = &'a Value>,
 ) -> Result<Started, String> {
-    let starve = match cfg.at("starve_days") {
-        Value::Null | Value::Bool(false) => 3.0,
-        v @ (Value::Num(_) | Value::Lit(..)) => v.f(),
-        v => {
-            return Err(format!(
-                "item-list: starve_days is no number: {}",
-                v.to_json()
-            ))
-        }
-    };
-    let cut = clock::now_f64() - starve * 86400.0;
+    let cut = clock::now_f64() - STARVE_DAYS * 86400.0;
     let ix = class_index(cfg.at("classes"))?;
     let mut n = Started {
         window: Counts::new(),
@@ -792,7 +793,7 @@ fn num_or_zero(v: &Value, what: &str) -> Result<f64, String> {
 /// first, ties by class order. An item that holds still takes its place (the mix orders, never
 /// drops), and only one that can start counts toward its class (ar-7868: a held head stopped
 /// counting a start it never made). Each class keeps its own place in its line (p), so a held head
-/// is passed once, not every step. `lag_places` caps a class's lead before each bucket, so a class
+/// is passed once, not every step. `LAG_PLACES` caps a class's lead before each bucket, so a class
 /// idle for days does not take every start until it catches up.
 fn mix(m: Base, items: Vec<Value>, age: &Age) -> Result<Vec<Value>, String> {
     let sh = Shares::of(&m.cfg)?;
@@ -819,13 +820,12 @@ fn free(it: &Value) -> bool {
     *it.at("hold") == Value::Null
 }
 
-/// The mix config read once: each class's share and min_live, the positive shares' sum, lag_places.
+/// The mix config read once: each class's share and min_live, and the positive shares' sum.
 struct Shares {
     ix: Index,
     share: HashMap<String, f64>,
     minlive: HashMap<String, f64>,
     sum: f64,
-    lag: Option<f64>,
 }
 
 impl Shares {
@@ -851,16 +851,11 @@ impl Shares {
             minlive.insert(name, num_or_zero(class_key(c, "min_live")?, "min_live")?);
         }
         let sum: f64 = share.values().filter(|s| **s > 0.0).sum();
-        let lag = match m.at("lag_places") {
-            Value::Null => None,
-            v => Some(num_or_zero(v, "lag_places")?),
-        };
         Ok(Shares {
             ix,
             share,
             minlive,
             sum,
-            lag,
         })
     }
 
@@ -886,12 +881,12 @@ impl Shares {
             .map_or(1e9, |i| i as f64)
     }
 
-    /// lag_places: cap each sharing class with a free item at `lag_places / sum` ahead of the
-    /// furthest behind of them.
+    /// Cap each sharing class with a free item at `LAG_PLACES / sum` ahead of the furthest behind
+    /// of them.
     fn cap_lead(&self, q: &BTreeMap<String, Vec<Value>>, n: &mut Counts) {
-        let Some(lag) = self.lag.filter(|_| self.sum != 0.0) else {
+        if self.sum == 0.0 {
             return;
-        };
+        }
         let inn: Vec<&String> = q
             .iter()
             .filter(|(c, its)| self.sh(c) > 0.0 && its.iter().any(free))
@@ -904,7 +899,7 @@ impl Shares {
             .iter()
             .map(|c| self.ratio(c, n))
             .fold(f64::INFINITY, f64::min)
-            + lag / self.sum;
+            + LAG_PLACES / self.sum;
         for c in inn {
             let cap = top * self.sh(c);
             let v = n.get(c.as_str()).copied().unwrap_or(0.0).min(cap);
@@ -1138,9 +1133,9 @@ mod tests {
     }
 
     #[test]
-    fn lag_places_caps_a_lead() {
+    fn a_lead_is_capped_at_lag_places() {
         let m = json::parse(
-            r#"{"classes":[{"name":"a","tags":["a"],"share":1},{"name":"b","tags":["b"],"share":1}],"done":{"a":100,"b":0},"lag_places":2}"#,
+            r#"{"classes":[{"name":"a","tags":["a"],"share":1},{"name":"b","tags":["b"],"share":1}],"done":{"a":100,"b":0}}"#,
         )
         .unwrap();
         let it = |slug: &str, tag: &str, q: &str| {
@@ -1152,16 +1147,14 @@ mod tests {
                 ("queued", q),
             ])
         };
-        let items = vec![
-            it("b1", "b", "1"),
-            it("b2", "b", "2"),
-            it("b3", "b", "3"),
-            it("a1", "a", "4"),
-        ];
-        // a's lead of 100 is capped at lag_places / share sum = 1, so b's first start ties them
-        // and a wins the tie on config order; uncapped, a1 would come last. The jq MIX gave the same.
+        let mut items: Vec<Value> = (10..22)
+            .map(|i| it(&format!("b{i}"), "b", &i.to_string()))
+            .collect();
+        items.push(it("a1", "a", "30"));
+        // a's lead of 100 is capped at LAG_PLACES / share sum = 10, so b's tenth start ties them and
+        // a wins the tie on config order; uncapped, a1 would come last.
         let out = mix(base_of(m), items, &AGE).unwrap();
-        assert_eq!(slugs(&out), ["b1", "a1", "b2", "b3"]);
+        assert_eq!(slugs(&out)[9..12], ["b19", "a1", "b20"]);
     }
 
     #[test]

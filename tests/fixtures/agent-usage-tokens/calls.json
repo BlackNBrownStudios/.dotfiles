@@ -1,0 +1,20 @@
+{
+  "buckets": {
+    "all": {
+      "reads": 4,
+      "locate_then_read": 2,
+      "reread_same_lines": 1,
+      "locate_then_read_ctx": 30,
+      "reread_same_lines_ctx": 10
+    }
+  },
+  "groups": {
+    "hot_target": [
+      {
+        "key": "demo.md",
+        "calls": 2,
+        "ctx": 60
+      }
+    ]
+  }
+}

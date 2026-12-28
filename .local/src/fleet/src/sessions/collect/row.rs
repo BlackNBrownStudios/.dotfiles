@@ -327,7 +327,7 @@ impl<'a> Row<'a> {
         let a = row::row_asks(&ctx.asks, &r, Path::new(cfg.asks), &ctx.host, ctx.home);
         let n = a.ids.len();
         self.set_all(
-            &["item", "ownask", "askids", "asks", "hv", "parkn"],
+            &["item", "ownask", "askids", "asks", "hv", "parkn", "askfor"],
             vec![
                 a.item,
                 a.own.to_string(),
@@ -335,6 +335,7 @@ impl<'a> Row<'a> {
                 n.to_string(),
                 bit(a.heavy),
                 a.parked.to_string(),
+                a.waited.join(" "),
             ],
         );
         if ctx.qblind {
@@ -414,7 +415,6 @@ impl<'a> Row<'a> {
                 foreign: "",
                 own: &own,
                 tops: cfg.tops,
-                names: cfg.names,
             };
             (gitfacts::git_facts(p, &c), None)
         } else {
@@ -430,7 +430,6 @@ impl<'a> Row<'a> {
                 dash(self.v("sjob")),
                 self.v("chain"),
                 &own,
-                cfg.names,
             );
             (facts, Some((dash(&field("head")).to_string(), gd)))
         };
@@ -771,7 +770,6 @@ impl<'a> Row<'a> {
         let m: HashMap<&str, &str> = CELLS.iter().map(|k| (*k, self.v(k))).collect();
         let t = Tail {
             rule: &cfg.rule,
-            api_idle_min: cfg.api_idle_min,
             close_self: cfg.close_self,
             finished: cfg.finished,
         };

@@ -1135,37 +1135,28 @@ pub fn build(
     out
 }
 
-/// A card's one-line progress, the same words on both surfaces, every number named:
-/// `v0.0.1 window 1/84 rows, due 11-22 (4 days left), closed 103 in 7d, 239 in 28d; no target`.
-/// With no window it says `no window`, and the last cut's score when there was one. It is a
-/// sub, so it holds the sub role's cap: the last cut's line is the part cut (with a "..."), so
-/// the closed counts and the on-time verdict always show.
-pub fn summary(c: &Card) -> String {
+/// The most characters of a last cut's line `summary` keeps, so its first line fits a phone's row.
+const LAST_CUT_CHARS: usize = 24; // mechanism: the width of a phone's row, no operator choice
+
+/// A card's progress, one short line per fact, every number named: `v0.0.1 window 1/84 rows, due
+/// 11-22 (4 days left)`, `closed 103 in 7d, 239 in 28d`, and the on-time verdict. With no window
+/// the first says `no window`, and the last cut's score when there was one.
+pub fn summary(c: &Card) -> Vec<String> {
     let p = &c.progress;
-    let cap = crate::display::Role::Sub.caps().chars;
-    let mut s = c.version.clone().unwrap_or_else(|| "no version".into());
-    let tail = format!(
-        ", closed {} in 7d, {} in 28d; {}",
-        p.closed_7d,
-        p.closed_28d,
-        on_time_words(c)
-    );
-    if c.window.is_some() {
-        s += &format!(" window {}", window_words(c));
-    } else {
-        s += &format!(" {NO_WINDOW}");
-        if let Some(l) = &c.last_window {
-            let head = format!(" (last {}: ", l.version);
-            let room = cap.saturating_sub(
-                s.chars().count() + head.chars().count() + tail.chars().count() + 1,
-            );
-            // Too little room for words worth reading: leave the last cut out.
-            if room >= 12 {
-                s += &format!("{head}{})", crate::text::cap(l.line.full(), room));
-            }
+    let version = c.version.as_deref().unwrap_or("no version");
+    let window = match (&c.window, &c.last_window) {
+        (Some(_), _) => format!("window {}", window_words(c)),
+        (None, Some(l)) => {
+            let line = crate::text::cap(l.line.full(), LAST_CUT_CHARS);
+            format!("{NO_WINDOW} (last {}: {line})", l.version)
         }
-    }
-    crate::text::cap(&(s + &tail), cap)
+        (None, None) => NO_WINDOW.to_string(),
+    };
+    vec![
+        format!("{version} {window}"),
+        format!("closed {} in 7d, {} in 28d", p.closed_7d, p.closed_28d),
+        on_time_words(c),
+    ]
 }
 
 /// The card's queue in one line, at the head of `counts`: `1 running, 0 waiting, 2 queued`.

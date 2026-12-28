@@ -393,7 +393,7 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   [ "$(jq -r .slug <<<"$output")" = ph ]
 }
 
-@test "the class mix is elastic: lag_places bounds how far the window's history holds a class back, and a class with nothing queued gives its turns to the rest" {
+@test "the class mix is elastic: 20 places bound how far the window's history holds a class back, and a class with nothing queued gives its turns to the rest" {
   export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
   today="$(date +%F)"
   # Requested ran 30 this week (30/60 = 0.5); bug and feature ran none.
@@ -403,30 +403,25 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   for i in 1 2 3 4 5 6; do "$AQ" add --project game --from shepherd --slug "f$i" "feature $i"; done
   for i in 1 2; do "$AQ" add --project game --from shepherd --slug "b$i" "fix(game): bug $i"; done
   n=0; for s in r1 f1 f2 f3 f4 f5 f6 b1 b2; do n=$((n + 1)); sed -i "s/^queued: .*/queued: ${today}T00:0$n:00Z/" "$(item queued "$s")"; done
-  lag() { jq --argjson l "$1" '.on = true | .lag_places = $l | del(.classes[].min_live)' "$REPO_ROOT/.config/fleet-dispatch/classes.json" > "$SANDBOX/classes.json"; }
+  mix_classes true
   order() { "$AQ" list --json --state queued | jq -r .slug | paste -sd' '; }
-  # lag 10 over shares summing to 100: requested is cut to 0.1 above the lowest (0), so it waits only
-  # for the one feature and two bugs at or under that, and goes 4th.
-  lag 10
+  # 20 places over shares summing to 130: requested is cut to 0.15 above the lowest (0), so it waits only
+  # for the features and bugs under that. With no bound, the week's history (0.5) would park it behind five features.
   run order
   assert_success
-  assert_output 'b1 f1 b2 r1 f2 f3 f4 f5 f6'
-  # NEGATIVE CONTROL: with no bound, the week's history parks r1 behind five features.
-  lag null
-  run order
-  assert_output 'b1 f1 b2 f2 f3 f4 f5 r1 f6'
-  # A lag_places that is not a number is no mix: plain queued time.
-  lag '"10"'
+  assert_output 'b1 f1 b2 f2 r1 f3 f4 f5 f6'
+  # NEGATIVE CONTROL: with the mix off, plain queued time.
+  mix_classes false
   run order
   assert_output 'r1 f1 f2 f3 f4 f5 f6 b1 b2'
   # With no requested item queued, its share goes to the rest by theirs: bug 15 to feature 10.
   rm "$(item queued r1)"
-  lag 10
+  mix_classes true
   run order
   assert_output 'b1 f1 b2 f2 f3 f4 f5 f6'
 }
 
-@test "mix: each class's starts in the window against its share, runnable counts, and a class with runnable work and no start in starve_days is starved, mix on or off (plan P4)" {
+@test "mix: each class's starts in the window against its share, runnable counts, and a class with runnable work and no start in 3 days is starved, mix on or off (plan P4)" {
   export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
   today="$(date +%F)" five="$(date -d '5 days ago' +%F)"
   # Started in the window: 2 requested today, 1 bug 5 days ago, 1 feature running since today. Never started: 1 research.
@@ -456,22 +451,20 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   assert_line 'mix (off): items started in 7d against each class share'
   assert_line 'bug            15%        1    25%         1          0         0'
   assert_line 'starved: bug, research (runnable, none started in 3d)'
-  # NEGATIVE CONTROL: a 7-day starve window counts the 5-day-old bug start, and research stays starved.
-  jq '.starve_days = 7 | .on = true' "$SANDBOX/classes.json" > "$SANDBOX/c2.json" && mv "$SANDBOX/c2.json" "$SANDBOX/classes.json"
+  # NEGATIVE CONTROL: a bug started today is no longer starved, and research stays starved.
+  mix_done "$today" db2 shepherd "fix: new bug" 1
+  mix_classes true
   run bash -c "'$AQ' mix --json | jq -c '[.on, .starved]'"
   assert_output '[true,["research"]]'
-  # A starve window longer than the window is refused by mix, but starve_days only steers the watch:
-  # the listing keeps the mix's order, which differs from the order with the mix off.
-  run bash -c "'$AQ' list --json --state queued | jq -r .slug"
-  on="$output"
-  [ "$on" != "$off" ] || fail "the mix did not change the order, so the check below proves nothing"
-  jq '.starve_days = 10' "$SANDBOX/classes.json" > "$SANDBOX/c2.json" && mv "$SANDBOX/c2.json" "$SANDBOX/classes.json"
+  # A window shorter than the 3 starve days is refused by mix, but those only steer the watch: the
+  # listing keeps the mix, whose order differs from the order with the mix off.
+  jq '.window_days = 2' "$SANDBOX/classes.json" > "$SANDBOX/c2.json" && mv "$SANDBOX/c2.json" "$SANDBOX/classes.json"
   run "$AQ" mix
   assert_failure
-  assert_output --partial 'not whole days inside the window'
+  assert_output --partial 'not whole days of 3 or more'
   run bash -c "'$AQ' list --json --state queued | jq -r .slug"
   assert_success
-  assert_output "$on"
+  [ "$output" != "$off" ] || fail "a short window turned the order's mix off"
 }
 
 @test "classes.json: every kind it names is a kinds.json kind, every class has a share, and one is the default" {
@@ -501,7 +494,7 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   [ "$(jq -r .slug <<<"$output")" = b-app-red ]
 }
 
-@test "lag_places: a class with only held items sets no floor for the bound, as it starts nothing" {
+@test "the lead bound: a class with only held items sets no floor for it, as it starts nothing" {
   export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
   today="$(date +%F)"
   # This week: requested 30 of 60 (0.5), feature 10 of 10 (1.0); research none (0), but its one item is held.
@@ -513,9 +506,9 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   "$AQ" add --project game --from shepherd --slug f1 "feature 1"
   legacy z1 "after: r2" --project game --from shepherd "research(game): held question"
   n=0; for s in r2 r3 f1 z1; do n=$((n + 1)); sed -i "s/^queued: .*/queued: ${today}T00:0$n:00Z/" "$(item queued "$s")"; done
-  jq '.on = true | .lag_places = 10 | del(.classes[].min_live)' "$REPO_ROOT/.config/fleet-dispatch/classes.json" > "$SANDBOX/classes.json"
-  # The floor is requested's 0.5, so feature is cut to 0.6 and both requested items go before it. Had
-  # held research's 0 set the floor, both would be cut to 0.1 and f1 would go second.
+  mix_classes true
+  # The floor is requested's 0.5, so feature is cut to 0.65 and both requested items go before it. Had
+  # held research's 0 set the floor, both would be cut to 0.15 and f1 would go second.
   run bash -c "'$AQ' list --json --state queued | jq -r .slug | paste -sd' '"
   assert_success
   assert_output 'z1 r2 r3 f1'

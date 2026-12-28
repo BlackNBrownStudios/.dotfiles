@@ -11,23 +11,6 @@
 [ -f "$HOME/.config/shared-hooks/claude-telemetry.sh" ] \
     && . "$HOME/.config/shared-hooks/claude-telemetry.sh"
 
-# --- mem0 API key ------------------------------------------------------------
-# The self-hosted mem0 server authenticates on an X-API-Key header carrying a
-# m0sk_ CLIENT key, exported here for interactive mem0 calls (the mem0-ops skill).
-# Without it every call 401s, which two dream-diary entries once misread as a
-# server fault: the server answers 200 with the right key.
-#
-# The config (MEM0_BASE_URL, MEM0_USER_ID, MEM0_SECRET) and the key reader are the
-# ones agent-propose, agentctl-dream and agentctl-nightly-sync use: see mem0.sh.
-# Unset is a valid outcome, not a failure: on a corporate machine there is no
-# mem0.env or no age key, and personal memory should not be reachable from there.
-# A subshell reads it, so only the key reaches the environment: not the endpoint, the user,
-# the secret path, or mem0_load and mem0_key as shell functions.
-if [ -z "${MEM0_API_KEY:-}" ] && [ -r "$HOME/.local/lib/mem0.sh" ]; then
-    MEM0_API_KEY="$( { . "$HOME/.local/lib/mem0.sh" && mem0_load && mem0_key; } 2>/dev/null )"
-    if [ -n "$MEM0_API_KEY" ]; then export MEM0_API_KEY; else unset MEM0_API_KEY; fi
-fi
-
 # Claude Code entry point: every start offers bypassPermissions in the Shift+Tab cycle
 # (--allow-dangerously-skip-permissions, available, not activated), on every machine, work
 # included. settings.json "defaultMode": "plan" still boots each session in plan.

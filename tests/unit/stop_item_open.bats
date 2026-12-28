@@ -237,9 +237,51 @@ STUB
   blocks
 }
 
+# ar-11294 (ar-11269, 2026-12-22): a worker's run returned its item while its own clone still read it queued,
+# dispatch's start record not there yet, so the closed copy named no session and the hook blocked the Stop.
+unstarted() {
+  printf 'slug: item-1\nproject: game\nmode: oneshot\npriority: high\nfrom: shepherd\nagent: claude\nqueued: 2026-12-11T17:50:00Z\n---\nfix the menu again\n' \
+    > "$AGENT_QUEUE_DIR/queued/20261211-175000-item-1.md"
+  export AGENT_QUEUE_SID="$S" CLAUDE_CODE_SESSION_ID="$S"
+}
+closed_and_passes() {
+  run --separate-stderr "$AGENT_QUEUE_BIN" show item-1 --json --sid "$S"
+  assert_success
+  [ "$(jq -r '.state + " " + .sessions' <<<"$output")" = "done $S" ]
+  run bash "$CHECK" <<<"$(stop_payload)"
+  passes
+}
+
+@test "an item its own run returns before the start record carries its session: show --sid reads it and the hook passes" {
+  real_queue
+  unstarted
+  run "$AGENT_QUEUE_BIN" return item-1 --why "another item owns it"
+  assert_success
+  closed_and_passes
+}
+
+@test "an item its own run moves to done before the start record carries its session" {
+  real_queue
+  unstarted
+  run "$AGENT_QUEUE_BIN" move item-1 done --status ok --why "nothing to do"
+  assert_success
+  closed_and_passes
+}
+
+@test "negative control: a claude started from the run's pane stamps no session, so the run's own show still exits 3" {
+  real_queue
+  unstarted
+  CLAUDE_CODE_SESSION_ID=child run "$AGENT_QUEUE_BIN" return item-1 --why "another item owns it"
+  assert_success
+  run --separate-stderr "$AGENT_QUEUE_BIN" show item-1 --json --sid "$S"
+  assert_failure 3
+  run bash "$CHECK" <<<"$(stop_payload)"
+  blocks
+}
+
 # The post phase end to end: pre-stop-checks.sh runs a stop-post.d holding whichever *-item-open.sh this
-# tree has, so the case reads the block the model gets, and hook.item-open.MODE report turns it into a log line.
-@test "pre-stop-checks prints the block for a running item left open, and MODE report logs it instead" {
+# tree has, so the case reads the block the model gets, and hook.item-open.MODE off skips it.
+@test "pre-stop-checks prints the block for a running item left open, and MODE off skips it" {
   local hd="$SANDBOX/hooks" s
   mkdir -p "$hd/stop-checks.d" "$hd/stop-post.d" "$HOME/.config/shared-hooks" "$HOME/.local/lib"
   cp "$REPO_ROOT/.claude/hooks/pre-stop-checks.sh" "$hd/"
@@ -248,15 +290,13 @@ STUB
   cp "$REPO_ROOT/.config/shared-hooks/stop-session-changes.py" "$HOME/.config/shared-hooks/"
   ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
   ln -s "$REPO_ROOT/.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"
-  export SETTINGS_HOOK_REPORT="$SANDBOX/hook-report.jsonl"
   cd "$SANDBOX"
   run --separate-stderr bash "$hd/pre-stop-checks.sh" <<<"$(stop_payload)"
   assert_success
   [ "$(jq -r .decision <<<"$output")" = block ]
   [[ "$(jq -r .reason <<<"$output")" == "item-open: your queue item item-1 still reads running"* ]]
-  printf 'hook.item-open.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
+  printf 'hook.item-open.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
   run --separate-stderr bash "$hd/pre-stop-checks.sh" <<<"$(stop_payload)"
   assert_success
   assert_output ''
-  grep -q 'item-open' "$SETTINGS_HOOK_REPORT"
 }

@@ -50,14 +50,14 @@ fn session_id(v: &Value) -> Result<Option<&Value>, ()> {
 }
 
 /// When a row was seen, `[.observed, .updated]`: the greater is the newer observation.
-struct Seen(Value, Value);
+pub(crate) struct Seen(Value, Value);
 
 impl Seen {
-    fn of(row: &Value) -> Seen {
+    pub(crate) fn of(row: &Value) -> Seen {
         Seen(row.at("observed").clone(), row.at("updated").clone())
     }
 
-    fn before(&self, other: &Seen) -> bool {
+    pub(crate) fn before(&self, other: &Seen) -> bool {
         json::cmp(&self.0, &other.0)
             .then_with(|| json::cmp(&self.1, &other.1))
             .is_lt()
@@ -109,7 +109,7 @@ pub fn ids(f: &Path) -> Result<BTreeSet<String>, String> {
 }
 
 /// The newest value's text for each string session id, by session id: the one seen last, and on a tie
-/// the later one, files in the order given and values in file order (so_newest's rule: a session can
+/// the later one, files in the order given and values in file order (a session can
 /// have rows under two projects, and the path that sorts last may hold the older). With `only`, just those sessions. A
 /// value with a null or no session id is skipped; one that is not JSON or not an object fails it.
 pub fn newest(

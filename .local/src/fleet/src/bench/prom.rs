@@ -7,37 +7,7 @@
 use super::vals::items;
 use crate::clock;
 use crate::json::{self, Value};
-
-/// One series: its labels in order and its value.
-type Series = (Vec<(&'static str, Value)>, Value);
-
-/// prom-textfile.sh `lbl`: a label value as the exposition format escapes it.
-fn lbl(v: &Value) -> String {
-    v.text()
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-}
-
-/// prom-textfile.sh `gauge($name; $help; series)`.
-fn gauge(out: &mut String, name: &str, help: &str, series: Vec<Series>) {
-    out.push_str(&format!("# HELP {name} {help}\n# TYPE {name} gauge\n"));
-    for (labels, v) in series {
-        let v = match v {
-            Value::Null => continue,
-            Value::Bool(b) => (b as u8).to_string(),
-            v => v.text(),
-        };
-        let l: Vec<String> = labels
-            .iter()
-            .map(|(k, x)| format!("{k}=\"{}\"", lbl(x)))
-            .collect();
-        match l.is_empty() {
-            true => out.push_str(&format!("{name} {v}\n")),
-            false => out.push_str(&format!("{name}{{{}}} {v}\n", l.join(","))),
-        }
-    }
-}
+use crate::promtext::{gauge, Series};
 
 /// `vals::each` with the error naming what was iterated.
 fn each_of<'a>(v: &'a Value, what: &str) -> Result<Vec<&'a Value>, String> {
@@ -194,7 +164,7 @@ fn kpi_gauges(out: &mut String, k: &Value) -> Result<(), String> {
     gauge(
         out,
         "agent_bench_kpi_limit",
-        "Each KPI's threshold from kpi-thresholds.",
+        "Each KPI's threshold, from kpi-thresholds or its constant (kpi.rs fixed_max).",
         limit,
     );
     gauge(
@@ -272,7 +242,7 @@ fn chain_gauges(out: &mut String, pl: &Value) -> Result<(), String> {
     gauge(
         out,
         "agent_chain_age_ratio",
-        "Each step's age p90 over its bound in kpi-thresholds; past 1 is a bottleneck.",
+        "Each step's age p90 over its bound (step_age_bound: running and review); past 1 is a bottleneck.",
         by(&steps, "step", "ratio"),
     );
     gauge(out, "agent_chain_score", "Each step's or stage's measure over its bound (fleet-bench pipeline): a step's age p90 or the minutes dispatch has been held; 1 or more is over.", both("score"));
@@ -303,8 +273,6 @@ fn chain_gauges(out: &mut String, pl: &Value) -> Result<(), String> {
         "Queue items the record and the queue folders place at different steps.",
         vec![(vec![], drift)],
     );
-    let inbox = field(pl, "inbox_drift")?;
-    gauge(out, "agent_chain_inbox_drift", "Lines the record holds in the inbox step against the lines the outbox and every ## Inbox hold, apart.", vec![(vec![], inbox)]);
     Ok(())
 }
 
@@ -659,24 +627,6 @@ mod tests {
             .map(|x| format!("{}:{}", x.at("question").text(), x.at("kpi").text()))
             .collect();
         assert_eq!(got, ["q1:a", "q1:b", "q4:e", "q4:"]);
-    }
-
-    #[test]
-    fn a_gauge_drops_null_writes_booleans_as_bits_and_escapes_labels() {
-        let mut out = String::new();
-        let s: Vec<Series> = vec![
-            (
-                vec![("a", Value::Str("x\"y\\\nz".into()))],
-                Value::Bool(true),
-            ),
-            (vec![("a", Value::Num(2.0))], Value::Null),
-            (vec![], Value::Num(1.5)),
-        ];
-        gauge(&mut out, "g", "Help.", s);
-        assert_eq!(
-            out,
-            "# HELP g Help.\n# TYPE g gauge\ng{a=\"x\\\"y\\\\\\nz\"} 1\ng 1.5\n"
-        );
     }
 
     #[test]

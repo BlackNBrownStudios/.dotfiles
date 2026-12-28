@@ -16,7 +16,7 @@
 //! machine's own rounds; its phases leave out a kick's serve rounds, whose seconds are inside the outer
 //! round's launches.
 
-use super::{hop, worker};
+use super::worker;
 use crate::ask::sys::{run, Opt};
 use crate::call::{emit, say};
 use crate::clock;
@@ -42,7 +42,10 @@ const DAYS: i64 = 7; // mechanism: the window the epic's p95 is judged over
 
 /// One host's kick log text: `peer` over ssh, None this machine's. An Err is one that did not read whole.
 fn host_log(peer: Option<&str>) -> Result<String, ()> {
-    let (bin, state) = (hop::host_run(), crate::proof::Env::from_env().state_dir);
+    let (bin, state) = (
+        crate::hosts::host_run(),
+        crate::proof::Env::from_env().state_dir,
+    );
     let state = state.to_string_lossy();
     let mut words = vec!["bash", "-c", UNPACK, "kick-logs"];
     match peer {
@@ -119,7 +122,7 @@ pub(super) fn verb(args: &[String]) -> i32 {
         return 1;
     }
     let rounds = std::fs::read_to_string(format!("{}/round-steps.jsonl", worker::state_dir()));
-    let host = super::sys::read(&["hostname", "-s"], None).out;
+    let host = crate::hosts::short_name();
     emit(
         summary(
             &log,

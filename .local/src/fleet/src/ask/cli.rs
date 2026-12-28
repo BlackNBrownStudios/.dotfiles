@@ -94,6 +94,11 @@ fn list_rows(
     Ok(rows.iter().map(|r| format!("{r}\n")).collect())
 }
 
+/// What `list --all` prints: every ask of every project.
+pub fn list_all() -> Result<String, String> {
+    list_rows(&asks::root(), &["--all".into()], here, clock::now())
+}
+
 fn list_verb(args: &[String]) -> i32 {
     match list_rows(&asks::root(), args, here, clock::now()) {
         Ok(out) => {
@@ -176,11 +181,12 @@ fn decision_in(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
             ))
         }
     };
-    let human = matches!(ask.get("answered_by"), "" | "human");
-    Ok(match (ask.get("status") == "answered", brief) {
-        (true, true) => format!("{}\n", brief_line(&ask)),
-        (true, false) if human => format!("{}\n", ask.decision_line(ask.get("answer"))),
-        _ => String::new(),
+    Ok(if brief && ask.get("status") == "answered" {
+        format!("{}\n", brief_line(&ask))
+    } else if !brief && by_human(&ask) {
+        format!("{}\n", ask.decision_line(ask.get("answer")))
+    } else {
+        String::new()
     })
 }
 
@@ -217,9 +223,25 @@ fn standing_answer(ask: &Ask) -> (&str, &str) {
 
 /// The human's decision on ask `id` as `decision` prints it, empty for one they have not answered
 /// or one that cannot be read.
-#[cfg_attr(not(feature = "front"), allow(dead_code))]
 pub(crate) fn human_decision(root: &Path, id: &str) -> String {
     decision_in(root, &[id.to_string()]).unwrap_or_default()
+}
+
+/// The brief's line for ask `id` as `decision --brief` prints it: whoever's answer stands and who gave
+/// it, empty for one not answered or one that cannot be read.
+#[cfg_attr(not(feature = "front"), allow(dead_code))]
+pub(crate) fn brief_decision(root: &Path, id: &str) -> String {
+    decision_in(root, &[id.to_string(), "--brief".to_string()]).unwrap_or_default()
+}
+
+/// The human's own words on ask `id`, None for one they have not answered or one that cannot be read.
+pub(crate) fn human_answer(root: &Path, id: &str) -> Option<String> {
+    let (_, ask) = ask_named(root, &[id.to_string()], "decision").ok()?;
+    by_human(&ask).then(|| ask.get("answer").to_string())
+}
+
+fn by_human(ask: &Ask) -> bool {
+    ask.get("status") == "answered" && matches!(ask.get("answered_by"), "" | "human")
 }
 
 /// Each option the answer names, one a line; nothing for an ask with no options or no answer.
@@ -372,7 +394,7 @@ fn harness_prefixes_verb(_args: &[String]) -> i32 {
 
 /// `launch-ready <harnesses.json> <harness> <mode>`: the text the harness's pane shows once <mode> is
 /// on (empty when it has none to wait for), rc 0; rc 2 with the reason on stdout when the map cannot
-/// say. fleet-dispatch's `set_ready` reads it; the shepherd calls `agent_core::launch_ready` itself.
+/// say. The harness contract test reads the map by it; a start calls `agent_core::launch_ready` itself.
 fn launch_ready_verb(args: &[String]) -> i32 {
     let [map, harness, mode] = args else {
         eprintln!("usage: agent-ask launch-ready <harnesses.json> <harness> <permission mode>");

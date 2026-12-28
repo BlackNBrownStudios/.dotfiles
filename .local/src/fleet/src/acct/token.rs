@@ -2,7 +2,8 @@
 //! only with its `claude-oauth-<name>` token in rbw, or, on a machine whose rbw is locked, the 0600
 //! copy `token push` left in the token dir.
 
-use super::accounts::{stdout_of, which, Ctx};
+use super::accounts::{stdout_of, Ctx};
+use crate::which;
 use agent_core::conf::shell_quote;
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -141,14 +142,7 @@ fn is_here(host: &str) -> bool {
     if matches!(host, "localhost" | "127.0.0.1") {
         return true;
     }
-    ["-s", ""].iter().any(|flag| {
-        let mut cmd = Command::new("hostname");
-        if !flag.is_empty() {
-            cmd.arg(flag);
-        }
-        crate::output(cmd.stderr(Stdio::null()))
-            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim_end_matches('\n') == host)
-    })
+    host == crate::hosts::host_name() || host == crate::hosts::short_name()
 }
 
 /// `token push <host...>`: copy every account's token from this machine's unlocked rbw to each

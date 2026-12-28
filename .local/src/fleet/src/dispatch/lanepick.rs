@@ -1,0 +1,212 @@
+//! The model a start's item runs on (plan P233): model-lane's pick, and the lane record of the run.
+//!
+//! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
+//! lane-pick --floor F [--harness H] SLUG   model-lane's verdict for a queued Claude item with no pinned model, or nothing (start.sh start_lock_item, queue.sh)
+//! log-lane --harness H --model M [--pair P] [--verdict V] SLUG < item   the started item's record in model-lane's log, its run id on the item (start.sh start_fresh)
+
+use super::op::{item, json_of, line, Ops};
+use super::startrows::{lane_route, LaneRoute};
+use super::sys::{self, logline};
+use super::trainee_gate::kind_or;
+use super::walkload::{row_heads, RowHead};
+use super::{key_text, launch};
+use crate::call::need;
+use crate::json::{self, Value};
+use crate::queue::store::headline;
+use crate::row_tags;
+
+const NO_KEY: i32 = 3; // mechanism: model-lane classify's exit for a missing gateway key
+
+pub(crate) const OPS: &Ops = &[
+    ("lane-pick", &["--floor", "--harness"], 1, |c| {
+        let slug = c.word(0, "the item's slug")?;
+        let harness = c.flag("--harness").unwrap_or("");
+        Ok(match pick(slug, harness, need(c, "--floor")?) {
+            Some(v) => line(Some(v.to_json())),
+            None => 0,
+        })
+    }),
+    (
+        "log-lane",
+        &["--harness", "--model", "--pair", "--verdict"],
+        1,
+        |c| {
+            let slug = c.word(0, "the item's slug")?;
+            let verdict = match c.flag("--verdict").unwrap_or("") {
+                "" => Value::Null,
+                _ => json_of(c, "--verdict")?,
+            };
+            let run = Run {
+                harness: need(c, "--harness")?,
+                model: need(c, "--model")?,
+                paired: !c.flag("--pair").unwrap_or("").is_empty(),
+            };
+            log(slug, &item(c)?, &run, &verdict);
+            Ok(0)
+        },
+    ),
+];
+
+/// model-lane's verdict for a queued Claude item started with no --model, at the floor; None when it is
+/// not queued, runs another harness, names a pinned model (the human's or a canary's pick, as --model
+/// is), or model-lane fails. It classifies the item's headline, its board #size/ tag and its kind,
+/// which make the task class a candidate is promoted for (model-lane score), never the whole task: the
+/// body carries the same dispatch boilerplate on every item, and its words would pick the lane. Not the
+/// item's weight either: agent-queue derives that from load (a Unity checkout or a plan is heavy), not
+/// size. The headline's area goes along as the role, as `log` records it: a pair score holds off that
+/// role takes none of it. Every start of an item comes through cmd_start (a pass, a hand start, a plan
+/// phase, an after: chain), so this is the one place an item's model is picked.
+fn pick(slug: &str, harness: &str, floor: &str) -> Option<Value> {
+    let it = sys::show(slug)?;
+    let agent = key_text(&it, "agent");
+    let on = [harness, &agent, "claude"]
+        .into_iter()
+        .find(|h| !h.is_empty());
+    if key_text(&it, "state") != "queued" || on != Some("claude") || !launch::pin(&it).is_empty() {
+        return None;
+    }
+    let head = headline(&it);
+    let size = match row_tags::size(&key_text(&it, "task")) {
+        "XL" => String::new(), // model-lane knows S, M and L
+        s => s.to_lowercase(),
+    };
+    let kind = kind_or(&it, |text| row_head(text).kind);
+    let area = row_head(&head).area;
+    let mut words = vec!["model-lane", "classify", &head, "--floor", floor];
+    for (flag, v) in [("--size", &size), ("--kind", &kind), ("--role", &area)] {
+        if !v.is_empty() {
+            words.extend([flag, v]);
+        }
+    }
+    let r = sys::read(&words, None);
+    // This host's missing gateway key writes no fallback row: said, or the item starts unpicked unseen.
+    if r.code == NO_KEY {
+        logline(&format!("queue item {slug} starts with no lane pick: model-lane classify has no gateway key on this host (fleet-node ready names it)"));
+    }
+    json::parse(&r.out).filter(|v| v.at("lane").truthy() && v.at("dispatch_model").truthy())
+}
+
+/// A row's type and area, each empty when `notes row parse` names none or fails (row_heads says so).
+pub(super) fn row_head(text: &str) -> RowHead {
+    let head = row_heads(&[text]).and_then(|h| h.into_iter().next());
+    head.unwrap_or_default()
+}
+
+/// What ran the item.
+struct Run<'a> {
+    harness: &'a str,
+    model: &'a str,
+    /// A trainee or direct run: its harness:model pair is what the log scores.
+    paired: bool,
+}
+
+/// The lane record of a run, None when it logs none. A trainee or direct run logs under lane trainee
+/// (one record per pair, which model-lane score and its send-back read), with the class of the verdict
+/// that routed it when one did. A routed start is not an experiment: it logs under the lane model-lane
+/// picked, with its harness. A cloud session no verdict routed is no pairing the human picked, and no
+/// model of ours ran it. Any other gateway run logs under lane eval: the human picked the pairing, and
+/// an experiment must not count against the lane that shares its model. A claude start with no verdict
+/// (model-lane failed) logs nothing: it ran on opus, and a broken router never blocks a start.
+fn route(run: &Run, verdict: &Value) -> Option<LaneRoute> {
+    if run.harness == "claude" {
+        return lane_route(verdict, None);
+    }
+    if run.paired {
+        return lane_route(verdict, Some(("trainee", "rule", run.model)));
+    }
+    if *verdict != Value::Null {
+        return lane_route(verdict, None);
+    }
+    match run.harness {
+        "claude-cloud" => None,
+        _ => lane_route(verdict, Some(("eval", "human", run.model))),
+    }
+}
+
+/// Log the started item's pick with model-lane, with the verdict's task class and the headline's area
+/// as its role (fleet-bench models --by role reads it for an item no outcome row names a system for),
+/// and put the run id on the item as `lane_run`, so the item's close reports the outcome (agent-queue
+/// move) and the lane, or a candidate promoted for the class, can demote on evidence.
+fn log(slug: &str, it: &Value, run: &Run, verdict: &Value) {
+    let Some(r) = route(run, verdict).filter(|r| !r.lane.is_empty()) else {
+        return;
+    };
+    let task = headline(it);
+    let role = row_head(&task).area;
+    let harness = match run.harness {
+        "claude" => "",
+        h => h,
+    };
+    let mut words = vec!["model-lane", "log", "--item", slug, "--task", &task];
+    words.extend(["--lane", &r.lane, "--by", &r.by, "--picked", &r.picked]);
+    words.extend(["--ran", run.model]);
+    for (flag, v) in [
+        ("--harness", harness),
+        ("--class", &r.class),
+        ("--role", &role),
+    ] {
+        if !v.is_empty() {
+            words.extend([flag, v]);
+        }
+    }
+    let id = sys::read(&words, None);
+    if !id.ok() || id.out.is_empty() {
+        let why = "it runs unrated";
+        return logline(&format!(
+            "model-lane log failed for queue item {slug}; {why}"
+        ));
+    }
+    let stamp = format!("lane_run={}", id.out);
+    if sys::queue_quiet(sys::queue(&["set", slug, &stamp])) != 0 {
+        logline(&format!("could not stamp {stamp} on queue item {slug}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lane(
+        harness: &str,
+        paired: bool,
+        verdict: &str,
+    ) -> Option<(String, String, String, String)> {
+        let run = Run {
+            harness,
+            model: "ran",
+            paired,
+        };
+        let v = json::parse(verdict).unwrap_or(Value::Null);
+        route(&run, &v).map(|r| (r.lane, r.by, r.picked, r.class))
+    }
+
+    fn rec(l: &str, b: &str, p: &str, c: &str) -> Option<(String, String, String, String)> {
+        Some((l.into(), b.into(), p.into(), c.into()))
+    }
+
+    const V: &str = r#"{"lane":"sonnet","by":"llm","dispatch_model":"s5","class":"fix/s"}"#;
+
+    #[test]
+    fn a_routed_start_logs_the_lane_model_lane_picked() {
+        assert_eq!(
+            lane("claude", false, V),
+            rec("sonnet", "llm", "s5", "fix/s")
+        );
+        assert_eq!(lane("codex", false, V), rec("sonnet", "llm", "s5", "fix/s"));
+        let own = lane("claude-cloud", false, V);
+        assert_eq!(own, rec("sonnet", "llm", "s5", "fix/s"));
+    }
+
+    #[test]
+    fn a_trainee_pair_logs_under_trainee_with_the_verdicts_class() {
+        assert_eq!(lane("nim", true, V), rec("trainee", "rule", "ran", "fix/s"));
+        assert_eq!(lane("nim", true, ""), rec("trainee", "rule", "ran", ""));
+    }
+
+    #[test]
+    fn a_start_with_no_verdict_is_an_eval_or_logs_nothing() {
+        assert_eq!(lane("opencode", false, ""), rec("eval", "human", "ran", ""));
+        assert_eq!(lane("claude", false, ""), None);
+        assert_eq!(lane("claude-cloud", false, ""), None);
+    }
+}

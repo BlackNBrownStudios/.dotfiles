@@ -69,19 +69,19 @@ switches() {
   assert_output 1
 }
 
-@test "inbox plan: an add agent-queue refuses leaves no plan and is tried next pass; DISPATCH_EXIT_MAX caps the adds; switches it cannot read read no Inbox (plan mighty-dawn P17)" {
+@test "inbox plan: an add agent-queue refuses leaves no plan and is tried next pass, and one pass adds every line; switches it cannot read read no Inbox (plan mighty-dawn P17)" {
   items
   printf '%s\n' '- one big thing #size/l' '- two big thing #size/xl' > "$NOTES_FIXTURE/inbox.game"
   local s1; s1=$(key game 'one big thing')
   echo 2 > "$NOTES_FIXTURE/add.rc"
-  DISPATCH_EXIT_MAX=1 run inbox_plan_items
+  run inbox_plan_items
   assert_success
-  assert_equal "$(grep -c '^agent-queue add ' "$NOTES_FIXTURE/calls.log")" 1
+  assert_equal "$(grep -c '^agent-queue add ' "$NOTES_FIXTURE/calls.log")" 2
   [ ! -e "$HOME/.agent/plans/game/$s1.md" ]
   rm "$NOTES_FIXTURE/add.rc"
-  DISPATCH_EXIT_MAX=0 run inbox_plan_items
+  run inbox_plan_items
   assert_equal "$(grep -c "^agent-queue add --plan $HOME/.agent/plans/game/$s1.md " "$NOTES_FIXTURE/calls.log")" 2
-  assert_equal "$(grep -c '^agent-queue add ' "$NOTES_FIXTURE/calls.log")" 3
+  assert_equal "$(grep -c '^agent-queue add ' "$NOTES_FIXTURE/calls.log")" 4
   [ -f "$HOME/.agent/plans/game/$s1.md" ]
   # the switch read fails: nothing is read, never every Inbox
   : > "$NOTES_FIXTURE/calls.log"

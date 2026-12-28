@@ -1,17 +1,15 @@
-//! The forge adapter's PR reads and writes, as `agent-land store` ops: the entry and its libs
-//! call each through `pr_op`. GitHub is read through
-//! gh, Forgejo through agent-core's client (`forge::client_for`, the token the bash holds on stdin).
+//! The forge adapter's PR reads and writes, as `agent-land store` ops. GitHub is read
+//! through gh, Forgejo through agent-core's client (`forge::client_for`, the token on stdin).
 //! Every op takes the landing as `--pr N --repo OWNER/REPO --fj HOST/OWNER/REPO --pr-ref OWNER/REPO#N`
 //! (`--repo` is gh's `-R`, empty for the checkout's own; `--fj` empty on a GitHub landing), and every
-//! failure is exit 1 with the forge's reason last on stderr, never a usage exit, so the bash reads it as
-//! the function's own "no".
+//! failure is exit 1 with the forge's reason last on stderr, never a usage exit, so the caller reads it as
+//! the op's own "no".
 //!
 //! - `fj-detect`: `REMOTE HOST/OWNER/REPO` when this checkout lands on Forgejo, nothing for GitHub, exit 1
 //!   with the line saying why for a Forgejo-canonical checkout with no remote on a listed host.
-//! - `fj-send -- METHOD PATH JSON`: one authed write to the PR's Forgejo repo.
 //! - `pr-view -- FIELDS JQ`: `gh pr view --json FIELDS -q JQ`; on Forgejo the API's PR in gh's field
 //!   names (agent-core `forge::api::Pr`, the shape fleet-forge's pr prints too), so one query reads
-//!   both; a PR the forge lost exits 3, as fleet-forge's pr does.
+//!   both (`read_query`); a PR the forge lost exits 3, as fleet-forge's pr does.
 //! - `pr-edit-body`: stdin (after the token line) becomes the PR body.
 //! - `pr-files`: the PR's changed paths on Forgejo, one a line, a rename's old path too (GitHub stays
 //!   so_gh_pr_files, which reads a diff too big for GitHub from the checkout).
@@ -20,7 +18,6 @@
 //! - `pr-head-checks -- SHA`: Forgejo's statuses on SHA in gh's check shape.
 //! - `branch-policy -- REPO BASE`: `KEY VALUE` lines for what BASE asks of a head's checks (strict,
 //!   required, required_names, queue), only those it sets.
-//! - `mirror-of -- OWNER/REPO`: `HOST/OWNER/REPO` of the repo's Forgejo pull mirror, exit 1 for none.
 //! - `mirror-sync --tries N --poll S -- OWNER/REPO MERGED BASE`: the line saying whether the mirror has
 //!   the merge; always exit 0.
 //!
@@ -30,7 +27,7 @@
 //! - A refusal ends stderr with Forgejo's reason (a protected branch, a 409 stale head), or the
 //!   client's line naming the proxy that refused it before Forgejo saw it, which fail prints last.
 //! - A rename's old path is listed: moving a file out of a Judge authority name is critical
-//!   (validate_gate).
+//!   (validate gate).
 //! - Statuses are read on every page, since CI statuses posted after a verdict would push it off the
 //!   first one; Forgejo's own list, not pr-head-checks, which reads a warning as a pass.
 //! - gh from a checkout reaped under a running landing runs from /, with the PR's repo in GH_REPO, as
@@ -41,7 +38,7 @@
 //!   an unread rule falls back to BASE's own branch read: its enable_status_check gives required, and
 //!   strict is no, since Forgejo's merge itself refuses a head block_on_outdated_branch finds behind.
 //! - The mirror is a project-map key of its own (a tracker's forgejo_mirror on forges.forgejo), since a
-//!   tracker's forgejo slug marks the repo Forgejo-canonical (so_mapped_repos).
+//!   tracker's forgejo slug marks the repo Forgejo-canonical (session_outcomes `mapped`).
 //! - After a GitHub merge the mirror is asked to sync, so a job that reads it sees the merge now, not
 //!   at its next pull, up to 10 minutes on: the private repo's queue-doc reads public main there
 //!   (.dotfiles-private#358 after #5320, ar-8672). The POST only queues the pull, so the mirror is read
@@ -50,6 +47,7 @@
 
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use agent_core::forge::api::{self, Client, Fail, Net};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
@@ -63,9 +61,8 @@ use crate::json::{self, Value};
 pub(super) const PR_FLAGS: [&str; 4] = ["--pr", "--repo", "--fj", "--pr-ref"];
 
 /// The ops this module answers, each with the words it takes.
-pub(super) const OPS: [(&str, usize); 11] = [
+pub(super) const OPS: [(&str, usize); 9] = [
     ("fj-detect", 0),
-    ("fj-send", 3),
     ("pr-view", 2),
     ("pr-edit-body", 0),
     ("pr-files", 0),
@@ -73,20 +70,19 @@ pub(super) const OPS: [(&str, usize); 11] = [
     ("pr-post-status", 4),
     ("pr-head-checks", 1),
     ("branch-policy", 2),
-    ("mirror-of", 1),
     ("mirror-sync", 3),
 ];
 
 /// The flags OP takes.
 pub(super) fn takes(op: &str, k: &str) -> bool {
     match op {
-        "fj-detect" | "mirror-of" => false,
+        "fj-detect" => false,
         "mirror-sync" => k == "--tries" || k == "--poll",
         _ => super::cli::arity(&OPS, op).is_some() && PR_FLAGS.contains(&k),
     }
 }
 
-/// The landing's PR, as the bash entry holds it.
+/// The landing's PR.
 pub(super) struct Pr {
     pub(super) n: String,
     pub(super) repo: String,
@@ -105,8 +101,8 @@ impl Pr {
         }
     }
 
-    /// `OWNER/REPO` of `--pr-ref` (bash's `${pr_ref%#*}`).
-    fn owner_repo(&self) -> &str {
+    /// `OWNER/REPO` of `--pr-ref`.
+    pub(super) fn owner_repo(&self) -> &str {
         self.pr_ref
             .rsplit_once('#')
             .map_or(&self.pr_ref, |(r, _)| r)
@@ -130,8 +126,8 @@ fn no(f: Fail) -> i32 {
 
 /// A failed gh: its stdout and its stderr, each for its own stream.
 pub(super) struct GhFail {
-    out: Vec<u8>,
-    err: String,
+    pub(super) out: Vec<u8>,
+    pub(super) err: String,
 }
 
 impl GhFail {
@@ -140,7 +136,7 @@ impl GhFail {
         format!("{}{}", String::from_utf8_lossy(&self.out), self.err)
     }
 
-    /// Each on its own stream, as bash's gh wrapper left them; exit 1.
+    /// Each on its own stream; exit 1.
     fn show(self) -> i32 {
         let _ = std::io::stdout().write_all(&self.out);
         eprint!("{}", self.err);
@@ -162,7 +158,7 @@ pub(super) fn reaped(cmd: &mut Command, pr: &Pr) {
     }
 }
 
-/// gh, its stdout on success (a warning on stderr is dropped, as bash's gh wrapper did), else what
+/// gh, its stdout on success (a warning on stderr is dropped), else what
 /// it printed. From a reaped cwd it runs from /, with the PR's repo in GH_REPO unless one is set.
 pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u8>, GhFail> {
     let mut cmd = Command::new("gh");
@@ -210,7 +206,7 @@ fn client(fj: &str) -> Result<Client<api::Curl>, Fail> {
 }
 
 /// The ops that read only Forgejo, which a GitHub landing never calls; one called without --fj exits 1.
-const FORGEJO_ONLY: [&str; 3] = ["fj-send", "pr-files", "pr-head-checks"];
+const FORGEJO_ONLY: [&str; 2] = ["pr-files", "pr-head-checks"];
 
 /// Forgejo's reason in a refused reply's body: `.message`, nothing for a body with none, the body
 /// itself when it is not a JSON object.
@@ -254,7 +250,7 @@ fn send<N: Net>(
     Err(err)
 }
 
-/// fj-send's exit: the write, its stderr printed.
+/// One authed write to the PR's Forgejo repo, its stderr printed; its exit.
 pub(super) fn fj_send(fj: &str, method: &str, path: &str, data: &str) -> i32 {
     let mut cl = match client(fj) {
         Ok(cl) => cl,
@@ -285,50 +281,66 @@ fn fj_pr<N: Net>(cl: &mut Client<N>, fj: &str, n: &str) -> Result<String, Fail> 
     api::json_line(&pr.with_branch())
 }
 
-/// pr-view on Forgejo: the PR shaped as gh's, through `jq -r JQ`.
+/// What QUERY, one a landing gives `gh pr view -q`, reads of a PR, as `jq -r` prints it: `.a.b` paths
+/// joined by ` + " " + ` (one that is no string through `(... | tostring)`), the labels' names, or
+/// `{a, b} | tojson`. None for a query of any other shape.
+fn read_query(pr: &Value, query: &str) -> Option<String> {
+    if query == r#"[.labels[].name] | join(" ")"# {
+        let labels = pr.at("labels").items();
+        let names: Vec<String> = labels.iter().map(|l| l.at("name").text()).collect();
+        return Some(names.join(" "));
+    }
+    let word = |k: &str| !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric());
+    let object = query
+        .strip_prefix('{')
+        .and_then(|q| q.strip_suffix("} | tojson"));
+    if let Some(keys) = object {
+        let keys: Vec<&str> = keys.split(", ").collect();
+        return keys
+            .iter()
+            .all(|k| word(k))
+            .then(|| pr.fields(&keys).to_json());
+    }
+    let terms: Vec<&str> = query.split(r#" + " " + "#).collect();
+    let mut out = Vec::new();
+    for term in &terms {
+        let shown = term
+            .strip_prefix('(')
+            .and_then(|t| t.strip_suffix(" | tostring)"));
+        let path: Vec<&str> = shown
+            .unwrap_or(term)
+            .strip_prefix('.')?
+            .split('.')
+            .collect();
+        if !path.iter().all(|k| word(k)) {
+            return None;
+        }
+        out.push(match pr.dig(&path) {
+            // jq adds null to a string as nothing
+            Value::Null if shown.is_none() && terms.len() > 1 => String::new(),
+            v => v.text(),
+        });
+    }
+    Some(out.join(" "))
+}
+
+/// pr-view on Forgejo: the PR shaped as gh's, read as QUERY asks.
 fn fj_view(pr: &Pr, query: &str) -> i32 {
     let raw = match client(&pr.fj).and_then(|mut cl| fj_pr(&mut cl, &pr.fj, &pr.n)) {
         Ok(raw) => raw,
         Err(f) if f.rc == 3 => return crate::forge::fail(f),
         Err(f) => return no(f),
     };
-    let mut jq = Command::new("jq");
-    jq.args(["-r", query])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped());
-    let out = crate::spawn(&mut jq).and_then(|mut child| {
-        if let Some(mut w) = child.stdin.take() {
-            w.write_all(raw.as_bytes())?;
+    match json::parse(&raw).and_then(|v| read_query(&v, query)) {
+        Some(text) => {
+            emit(text);
+            0
         }
-        child.wait_with_output()
-    });
-    match out {
-        Ok(o) => {
-            let _ = std::io::stdout().write_all(&o.stdout);
-            if o.status.success() {
-                0
-            } else {
-                NO_ANSWER
-            }
-        }
-        Err(e) => {
-            eprintln!("jq: {e}");
+        None => {
+            eprintln!("agent-land: pr-view reads no '{query}' on Forgejo");
             NO_ANSWER
         }
     }
-}
-
-/// Each changed path of a page of Forgejo's PR files, a rename's old path after its new one.
-fn file_paths(files: &[Value]) -> Vec<String> {
-    let mut out = Vec::new();
-    for f in files {
-        out.push(f.at("filename").text());
-        let old = f.at("previous_filename");
-        if old.truthy() {
-            out.push(old.text());
-        }
-    }
-    out
 }
 
 /// GitHub's statuses, every page of `gh api --paginate` (a stream of arrays), as one array.
@@ -339,13 +351,6 @@ fn joined(pages: &str) -> Value {
             .flat_map(|p| p.items().to_vec())
             .collect(),
     )
-}
-
-/// agent-core's values as fleet's model.
-fn ours(vs: Vec<impl ToString>) -> Vec<Value> {
-    vs.iter()
-        .filter_map(|v| json::parse(&v.to_string()))
-        .collect()
 }
 
 /// What a base asks of a head's checks, each `None` where the read sets nothing.
@@ -415,6 +420,7 @@ fn gh_rules(out: &str) -> (Policy, bool) {
         return (
             Policy {
                 required_names: Some("[]".into()),
+                queue: Some("unread"),
                 ..Policy::default()
             },
             false,
@@ -455,6 +461,14 @@ fn gh_rules(out: &str) -> (Policy, bool) {
     (p, !strict)
 }
 
+/// The check names GitHub's rules on BASE require (`rules/branches/BASE`), None when OUT is no such answer.
+pub(super) fn gh_required(out: &str) -> Option<Vec<String>> {
+    let (p, _) = gh_rules(out);
+    let names = json::parse(&p.required_names?)?;
+    let names = names.items().iter().filter_map(Value::as_str);
+    (p.queue != Some("unread")).then(|| names.map(String::from).collect())
+}
+
 /// GitHub's classic protection on BASE (`branches/BASE/protection`) over the rules' policy: its
 /// contexts join the names, and a 404 (no protection) is not strict.
 fn gh_protection(mut p: Policy, read: Result<&str, &str>) -> Policy {
@@ -491,7 +505,8 @@ fn gh_protection(mut p: Policy, read: Result<&str, &str>) -> Policy {
     p
 }
 
-/// branch-policy: the base's policy on the PR's forge; a read that fails sets nothing.
+/// branch-policy: the base's policy on the PR's forge; a read that fails sets nothing but `queue unread`
+/// on GitHub, so agent-land's exit still disarms a PR there (`disarm` in queue.rs).
 fn branch_policy(pr: &Pr, repo: &str, base: &str) -> Policy {
     if !pr.fj.is_empty() {
         let Ok(mut cl) = client(&pr.fj) else {
@@ -501,7 +516,10 @@ fn branch_policy(pr: &Pr, repo: &str, base: &str) -> Policy {
     }
     let rules = format!("repos/{repo}/rules/branches/{base}");
     let Ok(out) = gh(&strs(&["api", &rules]), None, pr) else {
-        return Policy::default();
+        return Policy {
+            queue: Some("unread"),
+            ..Policy::default()
+        };
     };
     let (p, more) = gh_rules(&String::from_utf8_lossy(&out));
     if !more {
@@ -548,18 +566,18 @@ fn mirror_in(map: &Value, repo: &str) -> Option<String> {
     Some(format!("{host}/{}", m.at("forgejo_mirror").text()))
 }
 
-/// mirror-of: the project map SO_PROJECT_MAP names, else the stowed one.
-fn mirror_of(repo: &str) -> Option<String> {
-    let path = std::env::var("SO_PROJECT_MAP")
-        .ok()
-        .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| {
-            format!(
-                "{}/.config/shared-hooks/project-map.json",
-                std::env::var("HOME").unwrap_or_default()
-            )
-        });
-    let map = json::parse(&std::fs::read_to_string(path).ok()?)?;
+/// The project map the forge reads use: SO_PROJECT_MAP, else the stowed one.
+pub(super) fn so_map() -> String {
+    let home = crate::var("HOME");
+    crate::var_or(
+        "SO_PROJECT_MAP",
+        &format!("{home}/.config/shared-hooks/project-map.json"),
+    )
+}
+
+/// `HOST/OWNER/REPO` of the repo's Forgejo pull mirror, by [`so_map`].
+pub(super) fn mirror_of(repo: &str) -> Option<String> {
+    let map = json::parse(&std::fs::read_to_string(so_map()).ok()?)?;
     mirror_in(&map, repo)
 }
 
@@ -631,14 +649,46 @@ fn detect() -> i32 {
     }
 }
 
+/// The PR's body on either forge (Forgejo reads the held token on stdin), else the last line of why not.
+pub(super) fn body_of(pr: &Pr) -> Result<String, String> {
+    let why = |text: &str| lastline(text.trim_end_matches('\n')).to_string();
+    if !pr.fj.is_empty() {
+        let raw = client(&pr.fj)
+            .and_then(|mut cl| fj_pr(&mut cl, &pr.fj, &pr.n))
+            .map_err(|f| why(&f.err))?;
+        return match json::parse(&raw).as_ref().map(|v| v.at("body")) {
+            Some(Value::Str(body)) => Ok(body.clone()),
+            Some(_) => Ok(String::new()),
+            None => Err(why(&raw)),
+        };
+    }
+    gh_text(&pr_args(pr, "view", &["--json", "body", "-q", ".body"]), pr)
+}
+
+/// `gh pr VERB <n>` on the landing's repo, then TAIL.
+pub(super) fn pr_args(pr: &Pr, verb: &str, tail: &[&str]) -> Vec<String> {
+    let mut a = strs(&["pr", verb, &pr.n]);
+    a.extend(pr.r());
+    a.extend(strs(tail));
+    a
+}
+
+/// gh's stdout without the trailing newlines, else the last line it printed.
+pub(super) fn gh_text(a: &[String], pr: &Pr) -> Result<String, String> {
+    match gh(a, None, pr) {
+        Ok(out) => Ok(String::from_utf8_lossy(&out)
+            .trim_end_matches('\n')
+            .to_string()),
+        Err(f) => Err(lastline(f.text().trim_end_matches('\n')).to_string()),
+    }
+}
+
 /// pr-view FIELDS QUERY.
 fn view(pr: &Pr, fields: &str, query: &str) -> i32 {
     if !pr.fj.is_empty() {
         return fj_view(pr, query);
     }
-    let mut a = strs(&["pr", "view", &pr.n]);
-    a.extend(pr.r());
-    a.extend(strs(&["--json", fields, "-q", query]));
+    let a = pr_args(pr, "view", &["--json", fields, "-q", query]);
     gh_out(&a, None, pr, true)
 }
 
@@ -648,9 +698,7 @@ fn edit_body(c: &Call, pr: &Pr) -> Result<i32, String> {
     let token = crate::forge::held_token();
     let body = c.stdin_bytes()?;
     if pr.fj.is_empty() {
-        let mut a = strs(&["pr", "edit", &pr.n]);
-        a.extend(pr.r());
-        a.extend(strs(&["--body-file", "-"]));
+        let a = pr_args(pr, "edit", &["--body-file", "-"]);
         return Ok(gh_out(&a, Some(&body), pr, true));
     }
     let mut cl = match crate::forge::client_for(&pr.fj, &token) {
@@ -675,12 +723,9 @@ fn edit_body(c: &Call, pr: &Pr) -> Result<i32, String> {
 
 /// pr-files on Forgejo, one path a line.
 fn files(pr: &Pr) -> i32 {
-    match client(&pr.fj).and_then(|mut cl| cl.pages(&pr.fj, &format!("pulls/{}/files", pr.n), None))
-    {
+    match client(&pr.fj).and_then(|mut cl| cl.pr_files(&pr.fj, &pr.n)) {
         Ok(files) => {
-            for p in file_paths(&ours(files)) {
-                emit(p);
-            }
+            files.into_iter().for_each(emit);
             0
         }
         Err(f) => no(f),
@@ -738,6 +783,18 @@ fn head_checks(pr: &Pr, sha: &str) -> i32 {
     }))
 }
 
+/// Wait `secs`: agent-land's one sleep. `AGENT_LAND_SLEEP` is a test's program run with them in its place, so a
+/// suite reads the waits and moves AGENT_LAND_CLOCK without spending them. A signal the landing catches ends it.
+pub(super) fn pause(secs: u64) {
+    match crate::var("AGENT_LAND_SLEEP") {
+        stand_in if stand_in.is_empty() => crate::signals::sleep(Duration::from_secs(secs)),
+        stand_in => {
+            let _ = crate::status(Command::new(stand_in).arg(secs.to_string()));
+        }
+    }
+    crate::signals::stop_if_caught();
+}
+
 /// mirror-sync REPO SHA BASE: wait for the tracker's mirror to hold the merge.
 fn mirror_sync(c: &Call, repo: &str, sha: &str, base: &str) -> Result<i32, String> {
     let Some(m) = mirror_of(repo) else {
@@ -746,11 +803,8 @@ fn mirror_sync(c: &Call, repo: &str, sha: &str, base: &str) -> Result<i32, Strin
     let tries: u32 = whole(c, "--tries")?;
     let poll: u64 = whole(c, "--poll")?;
     // Forgejo sends no event when a queued mirror pull ends, so the mirror is read again after
-    // a wait; the sleep binary, so the suite's fake sleep sees it.
-    let wait = |s: u64| {
-        let _ = crate::status(Command::new("sleep").arg(s.to_string()));
-    };
-    emit(sync(client(&m), &m, sha, base, (tries, poll), wait));
+    // a wait.
+    emit(sync(client(&m), &m, sha, base, (tries, poll), pause));
     Ok(0)
 }
 
@@ -761,7 +815,7 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     let w = |i: usize| c.words[i].as_str();
     let pr = Pr::of(c);
     if pr.fj.is_empty() && FORGEJO_ONLY.contains(&c.op.as_str()) {
-        // The function's own "no", not a usage exit, which land_store reads as fatal to the landing.
+        // The op's own "no", not a usage exit, which is fatal to the landing.
         eprintln!(
             "{} reads Forgejo: a GitHub landing (no --fj) has no answer",
             c.op
@@ -770,7 +824,6 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     }
     Ok(match c.op.as_str() {
         "fj-detect" => detect(),
-        "fj-send" => fj_send(&pr.fj, w(0), w(1), w(2)),
         "pr-view" => view(&pr, w(0), w(1)),
         "pr-edit-body" => edit_body(c, &pr)?,
         "pr-files" => files(&pr),
@@ -787,10 +840,6 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
             }
             0
         }
-        "mirror-of" => mirror_of(w(0)).map_or(NO_ANSWER, |m| {
-            emit(m);
-            0
-        }),
         "mirror-sync" => mirror_sync(c, w(0), w(1), w(2))?,
         op => return Err(format!("no op {op}")),
     })
@@ -856,6 +905,35 @@ mod tests {
     }
 
     #[test]
+    fn a_query_a_landing_asks_reads_as_jq_read_it() {
+        let pr = v(
+            r#"{"state":"OPEN","headRefOid":"abc","isCrossRepository":true,"body":"a \"b\"\nc","mergedAt":null,"labels":[{"name":"x"},{"name":"y z"}],"mergeCommit":null}"#,
+        );
+        for (query, want) in [
+            (".state", Some("OPEN")),
+            (".body", Some("a \"b\"\nc")),
+            (".mergedAt", Some("null")),
+            (".mergeCommit.oid", Some("null")),
+            (r#"[.labels[].name] | join(" ")"#, Some("x y z")),
+            (
+                r#".state + " " + .headRefOid + " " + (.isCrossRepository | tostring) + " " + .mergedAt"#,
+                Some("OPEN abc true "),
+            ),
+            (
+                "{state, body, mergedAt} | tojson",
+                Some(r#"{"state":"OPEN","body":"a \"b\"\nc","mergedAt":null}"#),
+            ),
+            (".labels | length", None),
+            (".state // .body", None),
+            (".", None),
+            ("state", None),
+            ("{} | tojson", None),
+        ] {
+            assert_eq!(read_query(&pr, query).as_deref(), want, "{query}");
+        }
+    }
+
+    #[test]
     fn a_refusal_names_forgejos_reason_or_the_body() {
         assert_eq!(
             reason(br#"{"message":"branch is protected"}"#),
@@ -880,14 +958,6 @@ mod tests {
             send(&mut cl, "h/o/r", "POST", "statuses/s", "{}"),
             Ok(String::new())
         );
-    }
-
-    #[test]
-    fn a_rename_lists_both_paths() {
-        let files = v(
-            r#"[{"filename":"a"},{"filename":"b","previous_filename":"c"},{"filename":"d","previous_filename":""}]"#,
-        );
-        assert_eq!(file_paths(files.items()), ["a", "b", "c", "d", ""]);
     }
 
     #[test]
@@ -1062,10 +1132,9 @@ mod tests {
             Call::parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &[]).unwrap()
         };
         assert!(takes("pr-view", "--pr") && takes("branch-policy", "--fj"));
-        assert!(!takes("mirror-of", "--pr") && !takes("fj-detect", "--fj"));
+        assert!(!takes("fj-detect", "--fj"));
         assert!(takes("mirror-sync", "--tries") && !takes("mirror-sync", "--pr"));
         assert!(dispatch(&call(&["pr-view", "--", "state"])).is_err());
-        assert!(dispatch(&call(&["mirror-of"])).is_err());
         assert!(dispatch(&call(&["fj-detect", "--", "x"])).is_err());
         let gh_landing = dispatch(&call(&["pr-files", "--pr", "7"]));
         assert_eq!(gh_landing, Ok(NO_ANSWER));

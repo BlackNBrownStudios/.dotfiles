@@ -5,10 +5,12 @@
 //! (item_open_prs, session_carried).
 
 use super::fills::repo_prs;
-use super::git::{self, age_secs, land, nonempty, pass_fill};
+use super::git::{self, age_secs, land, pass_fill};
 use super::handoffs;
 use super::pass::Pass;
 use crate::json::{self, Value};
+use crate::pr_ci::{Checks, Settings};
+use agent_core::files::nonempty;
 use agent_core::forge::remote::{self, Hosts};
 use agent_core::transcript::prs::Claim;
 use std::collections::{BTreeSet, HashMap};
@@ -164,7 +166,7 @@ pub fn sibling_pr(p: &Pass, dir: &str, prs: &str) -> Option<String> {
         .map(|v| v.at("headRefOid").clone())
         .filter(Value::truthy)
         .map_or("-".to_string(), |o| o.text());
-    Some(format!("{repo}\t{n}\t{}\t{oid}", ci_of(p.ci_lib, &view)))
+    Some(format!("{repo}\t{n}\t{}\t{oid}", ci_of(&view)))
 }
 
 /// `gh pr view N --repo R --json statusCheckRollup,headRefOid`, when it answers with a PR.
@@ -185,33 +187,12 @@ fn gh_view(repo: &str, n: &str) -> Option<String> {
     Some(view)
 }
 
-/// pr-ci.sh's CI_JQ `ci` of a `gh pr view` answer: PASS, FAIL, PENDING or NONE. A bridge until that
-/// lib is ported: the verdict rule stays in the one place every bash tool reads it from.
-fn ci_of(lib: &str, view: &str) -> String {
-    let mut child = match crate::spawn(
-        Command::new("bash")
-            .args(["-c", r#". "$1" && jq -r "$CI_JQ ci""#, "_", lib])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null()),
-    ) {
-        Ok(c) => c,
-        Err(_) => return "-".into(),
-    };
-    if let Some(mut i) = child.stdin.take() {
-        let _ = std::io::Write::write_all(&mut i, view.as_bytes());
-    }
-    child
-        .wait_with_output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .trim_end_matches('\n')
-                .to_string()
-        })
-        .filter(|c| !c.is_empty())
-        .unwrap_or_else(|| "-".into())
+/// The CI of a `gh pr view` answer: PASS, FAIL, PENDING or NONE, `-` when it does not read.
+fn ci_of(view: &str) -> &'static str {
+    let set = Settings::from_env();
+    json::parse(view)
+        .and_then(|v| Checks::read(&v, &set).ok().map(|c| c.ci()))
+        .unwrap_or("-")
 }
 
 /// `\bphases? <word> of ` in a task, case-blind: the item holds a phase of a plan.
@@ -319,10 +300,15 @@ fn own_item_refs(q: &str, own: &str) -> BTreeSet<String> {
     refs
 }
 
+/// Minutes a green PR out of the merge queue may sit untouched and still carry its item. A landing
+/// touches its PR inside the hour (agent-land edits the body, a train merges it); 4h is past any
+/// live one.
+const GREEN_IDLE_MIN: i64 = 240; // mechanism: a bound past any live landing
+
 /// The comma list of the refs on `own`'s running items that are OPEN in the store with CI not red,
 /// or `-`: the PR rides another session's branch or a landing train, so its owner lands it and the
 /// item's idle session has nothing to do (ar-3580). A red PR is nobody's landing. A green PR
-/// untouched for `p.idle_min` and not in the merge queue carries nothing either: a lander touches
+/// untouched for `GREEN_IDLE_MIN` and not in the merge queue carries nothing either: a lander touches
 /// its PR well inside that, so no one is landing it (2026-12-15: 17 green PRs sat 2 days).
 pub fn item_open_prs(p: &Pass, q: &str, own: &str, now: i64) -> String {
     let refs = own_item_refs(q, own);
@@ -341,7 +327,7 @@ pub fn item_open_prs(p: &Pass, q: &str, own: &str, now: i64) -> String {
                 && ci != "FAIL"
                 && (ci != "PASS"
                     || r.at("merge_queue") == &Value::Bool(true)
-                    || touched > now - p.idle_min * 60);
+                    || touched > now - GREEN_IDLE_MIN * 60);
             if carried {
                 live.insert(format!("{repo}#{}", r.at("number").text()));
             }
@@ -425,7 +411,7 @@ mod tests {
             .collect()
     }
 
-    // The store-key cases canon-claims also reads (fleet-forge's canon_claims test).
+    // The store-key cases session outcomes' run also reads (its inputs tests).
     #[test]
     fn a_claim_on_a_listed_alias_host_is_read_under_the_stores_host_and_a_broken_map_is_none() {
         let s = Scratch::new("own-session-canon");
@@ -764,19 +750,14 @@ mod tests {
         let main = s.0.join("main");
         std::fs::create_dir_all(&pass_dir).unwrap();
         std::fs::create_dir_all(&main).unwrap();
-        // a stand-in for pr-ci.sh's CI_JQ: the last check's state, so the view is what it reads
-        let lib = s.0.join("ci.sh");
-        std::fs::write(&lib, "CI_JQ='def ci: .statusCheckRollup[-1].state; '\n").unwrap();
         let view = r#"{"headRefOid":"abc123","statusCheckRollup":[{"conclusion":"SUCCESS"},{"state":"PENDING"}]}"#;
         std::fs::write(main.join("view_o_three_3.json"), view).unwrap();
-        let (c, m, l) = (
+        let (c, m) = (
             pass_dir.to_string_lossy().into_owned(),
             main.to_string_lossy().into_owned(),
-            lib.to_string_lossy().into_owned(),
         );
         let p = Pass {
             main_cache: &m,
-            ci_lib: &l,
             ..pass(&c, &ss)
         };
         let one = clone_of(&s.0, "one", "git@github.com:o/One.git");

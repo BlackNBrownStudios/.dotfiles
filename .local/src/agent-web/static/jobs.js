@@ -59,7 +59,6 @@ function jobsHead(d) {
 }
 
 const jobsTail = () => (jst.data ? readLine(jst.data.at, `over the last ${Math.round((jst.data.window_secs || 86400) / 3600)}h`) : "") +
-  `<div class="muted fold">A runner or timer that ran more than once shows its latest run plus every failure; its RUNS count lists them all. Click a row for its log.</div>` +
   (jst.log ? `${secHead("", "Log")}<div class="panel">${pageRow("Job", esc(jst.log.title))}<pre class="joblog">${esc(jst.log.text)}</pre></div>` : "");
 
 // A job's log through /api/jobs/log (its byte range for an agentctl run), or why it has none.

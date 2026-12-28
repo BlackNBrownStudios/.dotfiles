@@ -410,6 +410,12 @@ fn files_with(env: &Env, line: &str) -> Vec<PathBuf> {
     fs_
 }
 
+/// The characters an ask's question may hold when AGENT_ASK_QUESTION_MAX sets no other number.
+pub const QUESTION_MAX: usize = 150; // mechanism: a question is read on a phone
+
+/// How the refusal of a session's second open ask starts; the open ask's id and question follow.
+pub const HOLDS_ONE: &str = "agent-ask post: this session already has pending ask ";
+
 /// One open question per session: a pending ask of this session (that no queue item waits on)
 /// refuses the post, unless both share no blocker... the same blocker joins it instead.
 fn one_per_session(env: &Env, owner: &str, blocker: &str) -> Res<()> {
@@ -429,10 +435,7 @@ fn one_per_session(env: &Env, owner: &str, blocker: &str) -> Res<()> {
         if !b.is_empty() && (blocker.is_empty() || b == blocker) {
             continue;
         }
-        eprintln!(
-            "agent-ask post: this session already has pending ask {mine}: \"{}\"",
-            a.get("question")
-        );
+        eprintln!("{HOLDS_ONE}{mine}: \"{}\"", a.get("question"));
         return no(&format!("One open question per session. Fold this decision into that one: agent-ask drop {mine} superseded, then post one question that covers both (several decisions -> options like 'take-all=<each recommendation>|one-by-one=go through them here', the per-decision detail in --context). If {mine} is moot, drop it and post this one."), EX_BAD_CALL);
     }
     Ok(())
@@ -617,21 +620,42 @@ fn apply_sets(p: &mut Post) -> Res<()> {
     Ok(())
 }
 
-/// The pending ask (or the routed one whose sheet row is still open) that already carries `blocker`, the
-/// oldest first; one a reopen made is that ask again.
-fn blocker_ask(env: &Env, blocker: &str) -> Option<PathBuf> {
+/// The pending ask (or the routed one whose sheet row is still open) that already carries the post's
+/// blocker, the oldest first; one a reopen made is that ask again. With none, the answered one whose
+/// answer to the same question is still being carried out (`answer_holds`).
+fn blocker_ask(env: &Env, p: &Post) -> Option<PathBuf> {
     let reopen = env.ctx.s("REOPEN_RESUME");
-    files_with(env, &format!("blocker: {blocker}"))
+    files_with(env, &format!("blocker: {}", p.blocker))
         .into_iter()
         .filter_map(|f| {
             let a = env.ask(&f);
             let open = still_open(&a);
+            let stands = open || answer_holds(p, &a);
             let resume = a.get("resume");
-            (open && (resume.is_empty() || resume == reopen))
-                .then(|| (a.get("created").to_string(), f))
+            (stands && (resume.is_empty() || resume == reopen))
+                .then(|| (!open, a.get("created").to_string(), f))
         })
         .min()
-        .map(|(_, f)| f)
+        .map(|(_, _, f)| f)
+}
+
+/// A `--file-answer` post asks what `ask` was answered, and that answer is still being carried out
+/// (`route::answer_stands`): its asker is a script on any machine, and only this store knows the
+/// question was answered. The same question has the same options and names no capability the ask did
+/// not; its words carry counts that move. A session's post is never held, since it waits for its own answer.
+fn answer_holds(p: &Post, ask: &Ask) -> bool {
+    p.file_answer
+        && ask.get("options") == oneline(&p.options)
+        && names_every_capability(ask.get("context"), &p.context)
+        && route::answer_stands(ask)
+}
+
+/// Every human-only step `context` names is one the answered context named: joined reds each add theirs.
+fn names_every_capability(answered: &str, context: &str) -> bool {
+    let known = route::named_capabilities(answered);
+    route::named_capabilities(context)
+        .iter()
+        .all(|c| known.contains(c))
 }
 
 /// The ask still open: pending, or routed with its sheet row still open (`routed_stands`).
@@ -984,7 +1008,8 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
         return no("agent-ask post: no question given", EX_BAD_CALL);
     }
     p.question = oneline(&p.question);
-    let max = usize::try_from(env.ctx.n("AGENT_ASK_QUESTION_MAX", 150)).unwrap_or(150);
+    let max = env.ctx.s("AGENT_ASK_QUESTION_MAX").trim().parse();
+    let max = max.unwrap_or(QUESTION_MAX);
     question_form(&p.question, max)?;
     resume_form(&p.resume, env.ctx.s("ASK_BIN"))?;
     if !p.options.is_empty() {
@@ -1053,6 +1078,34 @@ fn scope_question(p: &Post) -> bool {
             ))
 }
 
+/// The reply of a post whose blocker ask `shared` already carries, `held` let go before any wait; none
+/// when the session could not be added to it, so the post files its own.
+fn take_shared(env: &Env, p: &Post, shared: &Path, held: &mut Option<fs::File>) -> Option<Out> {
+    let theirs = env.ask(shared);
+    let id = theirs.get("id");
+    if answer_holds(p, &theirs) {
+        // No id on stdout: a caller that kept it would read this post as asked, and never ask again.
+        eprintln!("agent-ask post: no ask filed: blocker {} was answered \"{}\" in ask {id}, and that answer is still being carried out; post again once its board row is closed", p.blocker, theirs.get("answer"));
+        return Some((String::new(), EX_BAD_CALL));
+    }
+    // A join writes no set: line, and a set is positional against --options: a post whose set or options
+    // differ from the shared ask's would be dropped silently.
+    if set_would_drop(p, theirs.get("set"), theirs.get("options")) {
+        eprintln!(
+            "agent-ask post: blocker {} already has ask {id}, whose --options or --set differ from this post, and a join keeps the ask's own; post the same --options and --set to join it",
+            p.blocker
+        );
+        return Some((String::new(), EX_BAD_CALL));
+    }
+    if !p.owner.is_empty() && !attach_session(env, shared, &p.owner) {
+        return None;
+    }
+    add_context(env, shared, &p.context);
+    *held = None;
+    let head = format!("blocker {}", p.blocker);
+    Some(joined_reply(env, shared, "This blocker", &head, p.wait))
+}
+
 pub fn post(env: &Env, words: &[String]) -> Out {
     let p = match ready(env, words) {
         Ok(p) => p,
@@ -1069,29 +1122,9 @@ pub fn post(env: &Env, words: &[String]) -> Out {
             .open(env.root.join(".blocker.lock"))
             .ok()
             .filter(|f| f.lock().is_ok());
-        if let Some(shared) = blocker_ask(env, &p.blocker) {
-            // A join writes no set: line, and a set is positional against --options: a post whose set or options
-            // differ from the shared ask's would be dropped silently.
-            let theirs = env.ask(&shared);
-            if set_would_drop(&p, theirs.get("set"), theirs.get("options")) {
-                eprintln!(
-                    "agent-ask post: blocker {} already has ask {}, whose --options or --set differ from this post, and a join keeps the ask's own; post the same --options and --set to join it",
-                    p.blocker,
-                    theirs.get("id")
-                );
-                return (String::new(), EX_BAD_CALL);
-            }
-            let joined = p.owner.is_empty() || attach_session(env, &shared, &p.owner);
-            if joined {
-                add_context(env, &shared, &p.context);
-                drop(held);
-                return joined_reply(
-                    env,
-                    &shared,
-                    "This blocker",
-                    &format!("blocker {}", p.blocker),
-                    p.wait,
-                );
+        if let Some(shared) = blocker_ask(env, &p) {
+            if let Some(out) = take_shared(env, &p, &shared, &mut held) {
+                return out;
             }
         }
     }
@@ -1131,6 +1164,18 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn an_answered_context_covers_only_the_steps_it_named() {
+        let answered = "Red a capability: sudo-workstation What Red b capability: physical What";
+        assert!(names_every_capability(answered, "capability: physical"));
+        assert!(names_every_capability(answered, "no step"));
+        assert!(!names_every_capability(
+            answered,
+            "capability: outside-credential"
+        ));
+        assert!(!names_every_capability("no step", "capability: physical"));
+    }
 
     #[test]
     fn blocker_key_names_the_repo_and_cause() {

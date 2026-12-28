@@ -6,6 +6,9 @@ use crate::ere::Ere;
 /// board-keys.sh's WATCH_KEY_ERE and WATCH_ROW_RESERVED_ERE, read from it at build time (build.rs).
 pub const WATCH_KEY_ERE: &str = env!("FLEET_WATCH_KEY_ERE");
 pub const WATCH_ROW_RESERVED_ERE: &str = env!("FLEET_WATCH_ROW_RESERVED_ERE");
+/// Its BOARD_KEY_ERE (a row fleet-triage filed by key) and BOARD_TAGS_ERE (a row's leading #tags).
+pub const BOARD_KEY_ERE: &str = env!("FLEET_BOARD_KEY_ERE");
+pub const BOARD_TAGS_ERE: &str = env!("FLEET_BOARD_TAGS_ERE");
 
 /// key_watch by `ere` (WATCH_KEY_ERE), for a caller with no Routes: group 2, else 3.
 pub fn key_watch(ere: &Ere, key: &str) -> Option<String> {

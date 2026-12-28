@@ -50,6 +50,17 @@ setup() {
   [ ! -e "$LOG/left" ] || fail "left, though the gate refused it: $(cat "$LOG/left")"
 }
 
+@test "a session line the gate and improve both refuse is dropped; one too big for a row stays for its shaping session (ar-10738)" {
+  file_line() { FILE_GATE_WHY="scratch takes a session's row only as an evidenced fault at urgent or high"; return 6; }
+  notes() { [ "$1" != improve ] || return 3; }
+  drop_session() { printf '%s\n' "$3" >>"$LOG/dropped"; }
+  for t in 'fix(x): fails 3 of 20 #from/ar-1' 'fix(x): fails 4 of 20 #size/L #from/ar-1' 'fix(x): fails 5 of 20 #agent'; do
+    file_routed inbox "$t" "$t" scratch '' 0 --owner agent || true
+  done
+  run cat "$LOG/dropped"
+  assert_output 'fix(x): fails 3 of 20 #from/ar-1'
+}
+
 @test "every line reaches notes and an epic is made for its rows; no count holds either back (the human, 2026-12-08)" {
   file_line() { printf '%s\n' "$*" >>"$LOG/filed"; return 0; }
   for t in 'fix(x): the board is down #urgent #why/outage #agent' 'chore(x): tidy #agent' 'fix(x): phase #origin/plan #agent'; do

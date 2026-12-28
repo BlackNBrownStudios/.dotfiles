@@ -108,7 +108,7 @@ function open_lesson(t,   k) {
     bytes[cur] += length($0) + 1
     if (/[^[:space:]]/) end[cur] = NR
     text[cur] = text[cur] " " tolower($0)
-    # The grammar of so_lesson_sigs (session-outcomes.sh), whose sigs key lesson_hits: the
+    # The grammar of marker() in fleet/src/session_outcomes/lessons/mod.rs, whose sigs key lesson_hits: the
     # last marker on the line, a YYYY-MM-DD date, the regex up to the first " -->".
     if ((i = index($0, "<!-- sig:"))) {
       s = $0; while ((i = index(s, "<!-- sig:"))) s = substr(s, i + 9)

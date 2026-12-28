@@ -15,6 +15,7 @@ use super::{conf, reads, review};
 use crate::bench::epic_idle::Ask;
 use crate::bench::{
     board, epic_idle, epic_projects, epics, epics_view, flow, forecast, progress, sample,
+    sources_read,
 };
 use crate::call::Call;
 use crate::json::Value;
@@ -66,11 +67,6 @@ fn cal() -> Result<sample::Cal, String> {
         lo: real("BENCH_CAL_MIN")?,
         hi: real("BENCH_CAL_MAX")?,
     })
-}
-
-/// `$PLAN_DIRS`, else the plan stores' default (plan-phases.sh).
-fn plan_dirs() -> String {
-    conf::get("PLAN_DIRS")
 }
 
 /// The project map's first value, null when there is none to read.
@@ -300,7 +296,7 @@ fn epics_doc(r: &Run, project: Option<&str>, idle: bool) -> Result<Value, String
     let mut doc = epics::epics(&epics::Input {
         t: r.t,
         projects: &projects,
-        plans: &epicplans::read(&Real, &plan_dirs()),
+        plans: &epicplans::read(&Real, &crate::planlinks::plan_dirs()),
         items: &all,
         fc: &fc,
         map: &project_map(),
@@ -453,12 +449,7 @@ fn forecast_run(json: bool, with_queue: bool, label: &str) -> Result<i32, String
         cache: &cache,
     };
     let queue = if with_queue {
-        io::command_ok(
-            &conf::get("BENCH_QUEUE_CMD")
-                .split_whitespace()
-                .collect::<Vec<_>>(),
-        )
-        .unwrap_or_else(|| {
+        sources_read::ok_text(&words("BENCH_QUEUE_CMD")).unwrap_or_else(|| {
             io::say("the dispatch queue could not be read; forecast without it");
             String::new()
         })

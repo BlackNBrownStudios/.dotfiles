@@ -115,8 +115,6 @@ pub struct Edits<'a> {
     pub sid: &'a str,
     /// The stores' roots (":<root>:<root>:"), which store-sync lands on its own (#2719, ar-3883).
     pub tops: &'a str,
-    /// FLEET_DIRTY_NAMES.
-    pub names: usize,
 }
 
 /// `git -C <dir> rev-parse --show-toplevel`, None outside a work tree.
@@ -169,7 +167,6 @@ pub fn edited_work_blockers(p: &Pass, rules: &Rules, rule: &Rule, e: &Edits) -> 
             foreign: "1",
             own: "",
             tops: e.tops,
-            names: e.names,
         };
         let f = read_fields(&gitfacts::git_facts(p, &checkout), 13, &[' ', '\t', '\n']);
         let red = if f[4] == "MERGED" {
@@ -543,7 +540,6 @@ mod tests {
             edited,
             sid: "",
             tops,
-            names: 3,
         }
     }
 
@@ -695,8 +691,8 @@ mod tests {
     }
 
     /// A worktree under a scratch `$HOME/.worktrees` (dirty_paths reads such a tree as a worktree)
-    /// whose submodule pin another writer staged and whose `tracked` file is edited, and a lib that
-    /// sources the panel lib under that HOME without touching this process's HOME: (lib, tree,
+    /// whose submodule pin another writer staged and whose `tracked` file is edited, and a lib dir
+    /// whose panel lib sources the real one under that HOME without touching this process's HOME: (lib, tree,
     /// submodule).
     fn foreign_pin_worktree(
         s: &crate::test_util::Scratch,
@@ -731,12 +727,17 @@ mod tests {
         sh(&module, &["checkout", "-q", "--detach", "origin/HEAD"]);
         sh(&d, &["add", "module"]);
         std::fs::write(d.join("tracked"), "x\n").unwrap();
-        let lib = s.0.join("panel.sh");
+        let lib = s.0.join("lib");
+        std::fs::create_dir_all(&lib).unwrap();
         let panel = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../lib/fleet-worker-panel.sh"
         );
-        std::fs::write(&lib, format!("HOME='{}'\n. '{panel}'\n", home.display())).unwrap();
+        std::fs::write(
+            lib.join("fleet-worker-panel.sh"),
+            format!("HOME='{}'\n. '{panel}'\n", home.display()),
+        )
+        .unwrap();
         (lib, d, module)
     }
 
@@ -752,7 +753,7 @@ mod tests {
         let sync = super::super::fills::tests::sync(&s.0, "exit 3");
         let p = Pass {
             main_cache: main,
-            panel_lib: lib.to_str().unwrap(),
+            lib_dir: lib.to_str().unwrap(),
             ..super::super::fills::tests::pass(cache, &sync)
         };
         let ds = d.to_str().unwrap();
@@ -763,9 +764,6 @@ mod tests {
             partial: r"\(named\)$",
             stale_hours: 72.0,
             deploy_probes: "",
-            settle_min: 40,
-            suspects_max: 3,
-            stuck_runs: 3,
         };
         let own = git_init(&s.0.join("own"));
         let edited =
@@ -794,7 +792,7 @@ mod tests {
 
     fn item(slug: &str, tags: &str, pr: &str) -> String {
         format!(
-            r#"{{"slug":"{slug}","state":"running","pr":"{pr}","tags":"{tags}","title":"check(watch): queue-age tripped since 2026-12-06"}}"#
+            r#"{{"slug":"{slug}","state":"running","pr":"{pr}","tags":"{tags}","title":"check(watch): queue-starved tripped since 2026-12-06"}}"#
         )
     }
 
@@ -805,7 +803,7 @@ mod tests {
     #[test]
     fn a_held_red_item_waits_on_its_tripped_watch() {
         let st = tmp("watch");
-        std::fs::write(st.join("queue-age.state"), "TRIP\n").unwrap();
+        std::fs::write(st.join("queue-starved.state"), "TRIP\n").unwrap();
         let items = [
             item("ar-1", "red watch", "o/r#1"),
             item("ar-2", "fix", "o/r#2"),
@@ -817,7 +815,7 @@ mod tests {
         assert_eq!(
             got,
             format!(
-                "its item ar-1 waits until watch queue-age reads OK, every phase done or queued; {}; {}",
+                "its item ar-1 waits until watch queue-starved reads OK, every phase done or queued; {}; {}",
                 held("ar-2"),
                 held("ar-3")
             )
@@ -826,7 +824,7 @@ mod tests {
             watch_wait_text("item:ar-1", &text, &items, &NoProgs, &st),
             text
         );
-        std::fs::write(st.join("queue-age.state"), "OK\n").unwrap();
+        std::fs::write(st.join("queue-starved.state"), "OK\n").unwrap();
         assert_eq!(
             watch_wait_text("own:ar-1", &text, &items, &NoProgs, &st),
             text
@@ -843,7 +841,7 @@ mod tests {
         }
         fn run(&self, prog: &str, _: &[&str], _: bool) -> (i32, String) {
             match prog {
-                "fleet-triage" => (0, "watch queue-age\talert".into()),
+                "fleet-triage" => (0, "watch queue-starved\talert".into()),
                 _ => (1, String::new()),
             }
         }
@@ -854,10 +852,10 @@ mod tests {
     #[test]
     fn an_erroring_watch_waits_too_and_an_alert_routed_one_keeps_the_reason() {
         let st = tmp("watch-error");
-        std::fs::write(st.join("queue-age.state"), "ERROR\n").unwrap();
+        std::fs::write(st.join("queue-starved.state"), "ERROR\n").unwrap();
         let items = item("ar-1", "red watch", "o/r#1");
         let waits =
-            "its item ar-1 waits until watch queue-age reads OK, every phase done or queued";
+            "its item ar-1 waits until watch queue-starved reads OK, every phase done or queued";
         assert_eq!(
             watch_wait_text("own:ar-1", &held("ar-1"), &items, &NoProgs, &st),
             waits

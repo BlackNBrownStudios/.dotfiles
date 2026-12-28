@@ -43,8 +43,8 @@ DOCKER_NETWORK="${DOCKER_NETWORK:-none}"
 # The image comes in four sizes, the Dockerfile's stages: lean (the tmux-free tiers and lint),
 # editors (lean plus bun and nvim: the fast shards whose files run them, tests/editors.txt), rust
 # (editors plus the toolchain: the notes job) and full (plus chromium, tmux and fzf: the ui and
-# rust jobs, and every local run). A CI job sets TEST_IMAGE_KIND to the smallest stage that has what
-# it runs, because each pool pod loads its image over a link shared with dozens of others
+# rust jobs, and every local run). A CI job takes the smallest stage that has what it runs, as its
+# job container or by TEST_IMAGE_KIND, because a node pulls and unpacks each stage its jobs take
 # (ar-5632). Each kind has its own tag, so its own cache entry and its own present check.
 KIND="${TEST_IMAGE_KIND:-full}"
 case "$KIND" in
@@ -97,18 +97,20 @@ fi
 # fail-before step runs bats through --run, and rust_gate.bats expects the default pool of 1).
 # Set before the in-place branch below, which passes nothing through. A caller's own value stays,
 # if it is a positive integer without a leading zero (the shell reads 08 as octal).
-# The crate gate gates as many crates at once as the run has CPUs, never more than it picked
-# (its CRATES= argument; none means every crate), and gives each cargo its share of the CPUs, so
-# one picked crate on a 4-CPU pod builds with 4 rustc. The CI rust job runs on a set that books
+# The crate gate gates as many build units at once as the run has CPUs, never more than its picked
+# crates make (its CRATES= argument; none means every crate; tests/rust.sh --units: the .local/src
+# workspace is one, timebox another), and gives each cargo its share of the CPUs, so one unit on a
+# 4-CPU pod builds with 4 rustc. The CI rust job runs on a set that books
 # 4 cores (tests.yml, LINUX_RUNNER_RUST), so cpus.sh reads 4 there (ar-9048, after ar-8963's
 # floor of 4 crates on a pod that booked 1).
 if [ -n "${CI:-}" ] && { [ "${1:-}" = "--run" ] || [ "${1:-}" = "test-rust" ]; }; then
   cpus="$("$HERE/cpus.sh")"
   if [ "$1" = "test-rust" ]; then
-    picked=0
+    c=()
     for a in "$@"; do
-      case $a in CRATES=*) read -ra c <<<"${a#CRATES=}"; picked=${#c[@]} ;; esac
+      case $a in CRATES=*) read -ra c <<<"${a#CRATES=}" ;; esac
     done
+    picked=$("$HERE/rust.sh" --units ${c[@]+"${c[@]}"} | grep -c .) || picked=0
     [[ "${RUST_JOBS:-}" =~ ^[1-9][0-9]*$ ]] || RUST_JOBS=$((picked > 0 && picked < cpus ? picked : cpus))
     [[ "${CARGO_BUILD_JOBS:-}" =~ ^[1-9][0-9]*$ ]] || CARGO_BUILD_JOBS=$(((cpus + RUST_JOBS - 1) / RUST_JOBS))
     export RUST_JOBS
@@ -251,7 +253,8 @@ fi
 # the pull request's title rule 16 reads,
 # FN_TRACE=1 the sweep run's function trace (tests/run-bats.sh).
 # UI_FILES is the ui files tests.yml's picks job picked, relative to tests/ (tests/Makefile test-ui-inner).
-# No path goes through: the checkout is /work in here, so a path is passed as /work/...
+# No path goes through: the checkout is /work in here and elsewhere in a CI job container, so a path
+# is passed relative to the checkout's root.
 # Each goes by name alone, so docker reads the value from this environment and a token never
 # sits in the docker command line.
 for v in BATS_FLAGS CI CI_CPU_MILLI FN_TRACE JUNIT RUST_JOBS CARGO_BUILD_JOBS LINT_DEADLINE LINT_PR_TITLE SHARD_DEADLINE TILECAST_READ_TOKEN UI_FILES "${CARGO_CI_VARS[@]}"; do
