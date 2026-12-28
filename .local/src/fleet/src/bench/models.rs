@@ -18,6 +18,10 @@ use agent_core::transcript::model_alias as alias;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
+mod subagents;
+use subagents::subagent_pairs;
+pub use subagents::{subagent_runs, subagents_since};
+
 fn opt(s: &Option<String>) -> Value {
     s.as_deref().map_or(Value::Null, text)
 }
@@ -528,43 +532,6 @@ fn run_rows<'a>(
         .collect()
 }
 
-/// Since when a report split `by` counts subagent runs: only by role, and not by class, which no
-/// run carries.
-pub fn subagents_since(by: &str, now: i64, days: &Value) -> Option<i64> {
-    let split = |k: &str| by.split(',').any(|b| b == k);
-    (split("role") && !split("class")).then(|| window_start(now, days))
-}
-
-/// The subagent runs an outcome row lists that started since `since`.
-pub fn subagent_runs(row: &Value, since: i64) -> impl Iterator<Item = &Value> {
-    let runs = row.at("subagent_runs").items().iter();
-    runs.filter(move |r| {
-        let at = r.at("at").as_str().and_then(epoch);
-        at.is_some_and(|e| e >= since)
-    })
-}
-
-/// How many subagent runs of the window each pair has, the role being the agent type (roles.md rule 1)
-/// and `_unscoped` for a run with none; empty unless `subagents_since` counts them.
-fn subagent_pairs(ctx: &Ctx, i: &Inputs) -> BTreeMap<Pair, usize> {
-    let mut out = BTreeMap::new();
-    let Some(since) = subagents_since(i.by, i.now, i.days) else {
-        return out;
-    };
-    for run in ctx.o.values().flat_map(|row| subagent_runs(row, since)) {
-        let role = run.at("type").as_str().filter(|t| !t.is_empty());
-        let pair = (
-            Some(alias(&run.at("model").text())),
-            ctx.rt.default.clone(),
-            None,
-            Some(role.unwrap_or("_unscoped").to_string()),
-            ctx.ln.then(|| "unrouted".to_string()),
-        );
-        *out.entry(pair).or_insert(0) += 1;
-    }
-    out
-}
-
 /// A pair's runner calls in the window: how many, and what the priced ones cost.
 #[derive(Default)]
 struct Runner {
@@ -741,14 +708,12 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
         rs: &rs,
         firsts: &firsts,
     };
-    let mut models = Vec::new();
-    for p in &pair_set(&ctx, &both, &rs, &subagents, &runners) {
-        models.push(row(&ctx, p, &cells)?);
-    }
+    let pairs = pair_set(&ctx, &both, &rs, &subagents, &runners);
+    let models: Result<Vec<_>, _> = pairs.iter().map(|p| row(&ctx, p, &cells)).collect();
     Ok(Value::Obj(vec![
         ("days".into(), i.days.clone()),
         ("escape_days".into(), i.escape_days.clone()),
-        ("models".into(), Value::Arr(models)),
+        ("models".into(), Value::Arr(models?)),
     ]))
 }
 
@@ -835,11 +800,8 @@ fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
             && (!ctx.ln || p.4.as_deref() == Some(x.lane.as_str()))
     };
     let r: Vec<&Run> = c.rs.iter().filter(mine).collect();
-    // its transcript counts a subagent run, so a log line naming an agent type only rates it
-    let transcribed = |x: &&&Run| {
-        let role = x.v.at("role").as_str();
-        role.is_some() && c.subagents.keys().any(|k| k.3.as_deref() == role)
-    };
+    // on a pair with transcribed subagent runs, a log line naming an agent type only rates one
+    let transcribed = |x: &&&Run| x.v.at("role").as_str().is_some() && c.subagents.contains_key(p);
     let logged = r.iter().filter(|x| !transcribed(x)).count();
     let rated = r.iter().filter(|x| x.v.at("outcome").truthy()).count();
     let redo = r
@@ -1260,7 +1222,7 @@ pub fn trainee_pairs(j: &Value) -> Result<Option<String>, String> {
 mod tests {
     use super::*;
 
-    fn v(s: &str) -> Value {
+    pub(super) fn v(s: &str) -> Value {
         json::parse(s).unwrap()
     }
 
@@ -1343,7 +1305,7 @@ mod tests {
         );
     }
 
-    fn rt() -> RunTypes {
+    pub(super) fn rt() -> RunTypes {
         let j = r#"{"run_types":{
             "claude":{"kind":"harness","harnesses":["claude","lazer"],"default":true},
             "codex":{"kind":"harness","harnesses":["codex"],"default":false},
@@ -1364,7 +1326,7 @@ mod tests {
         assert_eq!(rt.harnesses("canary").to_json(), "[]");
     }
 
-    fn inputs<'a>(
+    pub(super) fn inputs<'a>(
         rt: &'a RunTypes,
         items: &'a [Value],
         o: &'a Value,
@@ -1421,62 +1383,6 @@ mod tests {
                 r#"{"model":"opus","run_type":"claude","harnesses":["claude","lazer"],"done":2,"canary":1,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":1,"fix_small":0,"runs":1,"approved":1,"rated":1,"redo":0,"redo_rate":0,"first_attempt_ok":1,"first_attempt_n":1,"first_attempt_rate":1,"first_attempt_ci":{"lo":0.21,"hi":1},"cost_usd":5.25,"work_usd":2.25,"priced":1,"cost_per_pr":2.25,"source":"mixed","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":4.5,"points_per_pr":4.5,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}]}"#
             )
         );
-    }
-
-    #[test]
-    fn a_role_split_counts_each_subagent_run_once_under_its_agent_type() {
-        let rt = rt();
-        // now is 2026-11-30; x is older than the window
-        let o = v(r#"{
-            "s1":{"cost_usd":3,"subagent_runs":[
-                {"type":"Explore","model":"claude-sonnet-5-5","at":"2026-11-29T00:00:00.123Z"},
-                {"type":"Explore","model":"claude-sonnet-5-5","at":"2026-11-29T01:00:00.123Z"},
-                {"type":"Explore","model":"claude-opus-4-1","at":"2026-11-29T01:00:00.123Z"},
-                {"type":null,"model":"claude-sonnet-5-5","at":"2026-11-29T01:00:00.123Z"},
-                {"type":"x","model":"claude-sonnet-5-5","at":"2026-10-01T00:00:00.123Z"}]},
-            "s2":{"subagent_runs":null},
-            "s3":{"system":"ci","cost_usd":1}}"#);
-        // r1 and r3 log Explore runs by hand, r3 from inside an item, whose role it takes; r2 names no role
-        let log = concat!(
-            r#"{"id":"r1","ts":"2026-11-29T00:00:00Z","lane":"explore","ran":"sonnet","role":"Explore","outcome":"ok"}"#,
-            "\n",
-            r#"{"id":"r2","ts":"2026-11-29T00:00:00Z","lane":"sonnet","ran":"sonnet"}"#,
-            "\n",
-            r#"{"id":"r3","ts":"2026-11-29T00:00:00Z","lane":"sonnet","ran":"sonnet","role":"Explore","item":"a","outcome":"ok"}"#
-        );
-        let items = [v(
-            r#"{"slug":"a","model":"sonnet","outcome":"landed","finished":"2026-12-01T00:00:00Z","sessions":"s3"}"#,
-        )];
-        let days = v("28");
-        let sa = v("{}");
-        let rows = |items: &[Value], by: &str, log: &str| {
-            let j = models_json(&inputs(&rt, items, &o, by, log, &days, &sa)).unwrap();
-            let cells = ["role", "lane", "model", "runs", "rated", "cost_usd"];
-            let line = |r: &Value| cells.map(|k| r.at(k).text()).join(" ");
-            j.at("models").items().iter().map(line).collect::<Vec<_>>()
-        };
-        assert_eq!(
-            rows(&[], "role", ""),
-            [
-                "Explore null opus 1 0 null",
-                "Explore null sonnet 2 0 null",
-                "_unscoped null sonnet 1 0 null",
-            ]
-        );
-        let mut logged = rows(&items, "role", log);
-        logged.sort();
-        assert_eq!(
-            logged,
-            [
-                "Explore null opus 1 0 null",
-                "Explore null sonnet 2 1 null",
-                "_unscoped null sonnet 2 0 null",
-                "ci null sonnet 0 1 1",
-            ]
-        );
-        for by in ["", "lane", "role,class"] {
-            assert!(rows(&[], by, "").is_empty(), "{by}");
-        }
     }
 
     #[test]
