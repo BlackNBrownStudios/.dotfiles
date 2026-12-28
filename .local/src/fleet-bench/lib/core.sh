@@ -175,7 +175,7 @@ watch_since() { bench_store triage-watch-since --watch-state "$TRIAGE_WATCH_STAT
 failed_units() { bench_store failed-units; }
 # triage_rows -> the runner, failed-unit (less TRIAGE_GONE's) and watch rows: key, text and priority
 triage_rows() { TRIAGE_GONE=${TRIAGE_GONE:-} bench_store triage-rows; }
-# log_lines and triage_log_rows -> the error lines of the runs of the last TRIAGE_LOG_HOURS and their rows; in a triage pass (TRIAGE_LOG_READ set) from its one read, TRIAGE_LOG_LINES
+# log_lines and triage_log_rows -> the error lines of the runs of the last 24 hours and their rows; in a triage pass (TRIAGE_LOG_READ set) from its one read, TRIAGE_LOG_LINES
 log_lines() { bench_store log-lines ${TRIAGE_LOG_READ:+--read "$TRIAGE_LOG_READ"} <<<"${TRIAGE_LOG_LINES:-}"; }
 triage_log_rows() { bench_store log-rows ${TRIAGE_LOG_READ:+--read "$TRIAGE_LOG_READ"} <<<"${TRIAGE_LOG_LINES:-}"; }
 # bench_red_items <epoch> -> the cc:red_now items red now and TRIAGE_WATCH_AFTER ago; rc 1 when unread
