@@ -580,7 +580,8 @@ impl Ctx {
     /// coverage's route half: each standing watch (no expiry) and runner (`<agents>/*.conf`)
     /// whose row no line resolves, each watch no line names, and each watch on an `agent` route
     /// below high (`<key> below high`: the intake gate refuses its row, so its fix never gets an
-    /// item, ar-11757), one key a line; then each `owned:<row>` route as `key TAB row`. Nothing
+    /// item, ar-11757; the manifest's `severity:`, the level of every trip whose probe prints no
+    /// `page:` line, never one trip's override), one key a line; then each `owned:<row>` route as `key TAB row`. Nothing
     /// with no watch or runner.
     fn triage_coverage(&mut self, agents: &str) -> String {
         let expiry = Ere::new("^expiry: *[^n[:space:]]");
