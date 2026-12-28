@@ -207,7 +207,7 @@ impl Drop for Scratch {
 /// The lab roots, as lab-roots.sh `lab_roots` lists them: LAB_CURRENT alone when set, else the
 /// `notes path projects` of each notes profile this machine owns that is a directory here. A box
 /// pinned by `[hostname_map]` owns its one profile, any other every profile. None when `notes`
-/// cannot be run.
+/// cannot be run. A second copy of lab-roots.sh until notes owns one roots op (the outbox row from this item).
 fn lab_roots() -> Option<Vec<String>> {
     if let Some(c) = crate::env_set("LAB_CURRENT") {
         return Some(vec![c]);
@@ -360,7 +360,14 @@ fn repo_of(a: &Args, reg: Option<&Registry>) -> R<(String, bool)> {
     if a.list || a.file || repo.is_empty() || Path::new(&repo).is_dir() {
         return Ok((repo, false));
     }
-    Ok((mirror::mirror_repo(reg.ok_or(2)?, &a.name, &repo)?, true))
+    Ok((
+        mirror::mirror_repo(
+            reg.ok_or_else(|| die("project-map unreadable"))?,
+            &a.name,
+            &repo,
+        )?,
+        true,
+    ))
 }
 
 /// DOC_SUB: the project's `docs` dir (`./` and a trailing `/` dropped, `.` for none), else its `path`.

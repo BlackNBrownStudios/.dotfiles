@@ -66,9 +66,12 @@ EOF
     }}' > "$PROJECT_MAP_FILE"
 
   ROOTS="$HOME/vault/personal/projects/current"
+  # project-stage-check asks notes for the roots (profiles, then each profile's projects path);
+  # project-map-doctor still sources a lab-roots.sh, so it gets a stub naming the same root.
+  printf 'personal\n' > "$NOTES_FIXTURE/profiles"
   printf '%s\n' "$ROOTS" > "$NOTES_FIXTURE/path.personal.projects"
   printf 'lab_roots() { printf "%%s\\n" "%s"; }\n' "$ROOTS" > "$HOME/lab-roots.sh"
-  export LAB_ROOTS_LIB="$HOME/lab-roots.sh" LAB_CURRENT="$ROOTS"
+  export LAB_ROOTS_LIB="$HOME/lab-roots.sh"
   LAB="$ROOTS/shooter"
   mkdir -p "$LAB"
   printf '# shooter\n' > "$LAB/summary.md"

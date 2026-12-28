@@ -144,19 +144,9 @@ fn detail(r: &mut RawRow, line: &str) -> bool {
 fn marker_token(line: &str) -> Option<&str> {
     let c = &line[line.rfind("<!--")? + 4..];
     let c = c.find("-->").map_or(c, |e| &c[..e]);
-    let spaced = c.char_indices().find_map(|(i, ch)| {
-        (ch == ' ' || ch == '\t')
-            .then(|| &c[i + 1..])
-            .filter(|r| r.starts_with("id:"))
-    });
-    let at = if c.starts_with("id:") {
-        Some(c)
-    } else {
-        spaced
-    }?;
-    let tok = &at[3..];
-    let tok = &tok[..tok.find([' ', '\t']).unwrap_or(tok.len())];
-    (!tok.is_empty()).then_some(tok)
+    c.split([' ', '\t'])
+        .filter_map(|w| w.strip_prefix("id:"))
+        .find(|t| !t.is_empty())
 }
 
 /// `[a-z0-9]+-[0-9]+` at the start of `s`: its length.

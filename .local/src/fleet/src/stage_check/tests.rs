@@ -66,6 +66,7 @@ fn marker_id_reads_the_trailing_marker_token() {
         "ar-12"
     );
     assert_eq!(marker_id("- [ ] x <!-- by:me id:ab-3 at:now -->"), "ab-3");
+    assert_eq!(marker_id("- [ ] x <!-- id: by:me id:ar-5 -->"), "ar-5");
     assert_eq!(marker_id("no marker"), "");
 }
 
