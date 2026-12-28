@@ -76,6 +76,10 @@ file_chain() {
   read -r count first <<<"$open"
   [ "${count:-0}" -gt 1 ] || { chain_note "not a chain" "${count:-0}"; return 0; }
   if declare -F caller_human_session >/dev/null && caller_human_session && [ -z "$(caller_item)" ]; then keep="$first"; fi
+  # A hook stopped mid-add (the human interrupts the approval) still logs why: the trap keeps bash alive past
+  # the signal, so the add's own outcome is logged, and one the signal ended logs interrupted (ar-10005).
+  local sig=''
+  trap 'sig=1' TERM INT HUP
   chain_note started "$count"
   t0=$SECONDS
   out=$(AGENT_QUEUE_START=0 AGENT_QUEUE_PLAN_LOCK_TRIES=$CHAIN_LOCK_TRIES timeout -k 5 "$CHAIN_ADD_TIMEOUT" \
@@ -84,6 +88,11 @@ file_chain() {
   # said whatever the exit: only the human can raise that row
   local unraised
   unraised=$(grep -F 'is not raised to #urgent' <<<"$out") && tell "$unraised"
+  if [ -n "$sig" ] && [ "$rc" != 0 ]; then
+    chain_note interrupted "$count" "$rc" "$secs"
+    tell "the chain of $(basename "$plan") was not queued: the hook was stopped during the add (exit $rc). Run agent-queue add --plan $plan --project $project --from auto:plans now; it keeps what is queued. Otherwise fleet-dispatch reap files it (reconcile_plans)."
+    return 0
+  fi
   case "$rc:$out" in
     0:*) chain_note filed "$count" 0 "$secs"
          tell "the chain of $(basename "$plan") is in the queue${keep:+, phase $keep running under this session}." ;;

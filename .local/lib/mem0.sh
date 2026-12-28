@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # mem0.sh - the one mem0 client: config, key reader and calls. As a program it is `mem0` on PATH, which
-# `kblab memory search|show|add|set|drop` runs (mem0_usage), and agent-ask and agent-propose too. .ai-rc,
+# `kblab memory search|show|add|set|drop` runs (mem0_usage), and agent-ask and agent-propose too.
 # agentctl-dream and agentctl-nightly-sync source it for the config and the key.
 #
 # The endpoint, user and secret path stay out of this public repo. They live in

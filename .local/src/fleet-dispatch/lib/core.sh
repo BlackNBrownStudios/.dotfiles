@@ -521,10 +521,8 @@ runnable() { runnable_read kept "$@"; }
 runnable_held() { runnable_read held; }
 # runnable_read kept|held [--points] -- runnable's rule, once: kept lists what runnable lists, held the rest with why.
 runnable_read() {
-  local q active
-  q=$(agent-queue list --json ${2:+"$2"} --state queued 2>/dev/null) || { echo "runnable: agent-queue list failed" >&2; return 1; }
-  active=$(active_items) || { echo "runnable: lock_holders could not read the active items" >&2; return 1; }
-  dispatch_store runnable --want "$1" --active <(printf '%s' "$active") <<<"$q"
+  # The pass's active snapshot, when it holds one, goes in on stdin: a descriptor held across the call is closed by then.
+  dispatch_store pass-queue --want "$1" ${2:+--points 1} --scratch "${SCRATCH:-}" --snap "${ACTIVE_SNAP+1}" <<<"${ACTIVE_SNAP-}"
 }
 
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
