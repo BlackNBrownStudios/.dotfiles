@@ -18,8 +18,6 @@ use project_map::Registry;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const HELP: &str = include_str!("usage.txt");
-
 /// The priority reason (priority-reasons.tsv) of a rollup whose gate blocks: it holds the project at
 /// its stage.
 const STAGE_WHY: &str = "blocks-work";
@@ -37,7 +35,7 @@ fn die(msg: &str) -> i32 {
 }
 
 fn usage(code: i32) -> i32 {
-    print!("{HELP}");
+    print!("{}", include_str!("usage.txt"));
     code
 }
 
