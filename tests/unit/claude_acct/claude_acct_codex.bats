@@ -88,6 +88,31 @@ agy_usage() {
   [ "$(field agy .room.ok <<<"$output")" = true ]
 }
 
+@test "sources: agy-3p reads the Claude and GPT group, and each agy source is gated on its own week alone (ar-3990)" {
+  agy_setup
+  echo "agy-3p  agy           3p          reserve=5" >> "$CLAUDE_ACCT_SOURCES"
+  agy_usage 0.7 0.94 84
+  jq --arg wr "$(date -u -d "@$((NOW + 84 * 3600))" +%FT%TZ)" \
+    '.command.data.groups |= map(.buckets |= map(if .id == "3p-weekly" then .remaining_fraction = 0.8 | .reset_time = $wr else . end))' \
+    "$SANDBOX/agy.json" > "$SANDBOX/agy.x" && mv "$SANDBOX/agy.x" "$SANDBOX/agy.json"
+  run --separate-stderr "$ACCT" status --json
+  assert_success
+  [ "$(field agy-3p .kind <<<"$output")" = agy ]
+  [ "$(field agy-3p .state <<<"$output")" = ok ]
+  [ "$(field agy-3p .week_used <<<"$output")" = 20 ]
+  [ "$(field agy .week_used <<<"$output")" = 30 ]
+  [ "$(field agy-3p .room.ok <<<"$output")" = true ]
+  # a spent 3p week refuses the 3p source only: the gemini source keeps its room
+  jq '.command.data.groups |= map(.buckets |= map(if .id == "3p-weekly" then .remaining_fraction = 0 else . end))' \
+    "$SANDBOX/agy.json" > "$SANDBOX/agy.x" && mv "$SANDBOX/agy.x" "$SANDBOX/agy.json"
+  rm -f "$XDG_CACHE_HOME/claude-acct/agy.json" "$XDG_CACHE_HOME/claude-acct/agy-3p.json"
+  run --separate-stderr "$ACCT" room --source agy-3p
+  assert_failure 1
+  run --separate-stderr "$ACCT" status --json
+  [ "$(field agy-3p .room.reason <<<"$output")" = capped ]
+  [ "$(field agy .room.ok <<<"$output")" = true ]
+}
+
 @test "sources: agy reads unread, and refuses a start, when /usage fails or names no bucket of its stem" {
   agy_setup
   agy_usage 0.7 0.94 84
