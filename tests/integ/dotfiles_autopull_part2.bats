@@ -326,6 +326,45 @@ load 'dotfiles_autopull'
   assert_output 1
 }
 
+@test "a pass with a dangling front runs no agentctl reload, and the after round that builds it does (ar-11420)" {
+  rust_tool fleet agent-core 500 front
+  local bin="$PUB/.local/src/target/release/agent-core"
+  # A no-op cargo builds nothing, so the front stays dangling through the pass and its after round.
+  rm "$bin"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_not_called 'agentctl reload --if-stale'
+  run cat "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  assert_output --partial 'the front agent-core has no binary yet'
+  touch "$SANDBOX/cargo.builds"
+  run "$PULL" --after-round
+  assert_success
+  assert_line '~: rebuilt agent-core (cargo build --release)'
+  assert_called 'agentctl reload --if-stale'
+  # Negative control: with every front in place a pass reloads.
+  : >"$NOTES_FIXTURE/calls.log"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_called 'agentctl reload --if-stale'
+}
+
+@test "an after build is installed as it ends, so a later crate's failed build does not hold it back (ar-11420)" {
+  rust_tool fleet agent-queue 500 front
+  rust_tool kblab kblab 500 front
+  sed -i "2i case \" \$* \" in *' --bin kblab '*) [ -s \"\$PUB/.local/src/target/release/agent-queue\" ] && echo 'agent-queue in place' >>\"\$NOTES_FIXTURE/calls.log\"; echo 'error: stub'; exit 101 ;; esac" "$SANDBOX/bin/cargo"
+  touch "$SANDBOX/cargo.builds"
+  rm "$PUB/.local/src/target/release/agent-queue" "$PUB/.local/src/target/release/kblab"
+  run "$PULL" --after-round
+  assert_success
+  assert_line '~: rebuilt agent-queue (cargo build --release)'
+  assert_line --partial '~: cargo build of kblab failed (exit 101)'
+  assert_called 'agent-queue in place'
+  # kblab's front has no binary, but its build failed at this head, so it does not hold the reload.
+  assert_called 'agentctl reload --if-stale'
+  run cat "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  refute_output --partial 'the front kblab has no binary yet'
+}
+
 @test "a pane on a binary of a member's deleted old target is respawned on the workspace build (ar-10965)" {
   rust_tool hub-tui hub 500
   export DOTFILES_AUTOPULL_PROC="$SANDBOX/proc"

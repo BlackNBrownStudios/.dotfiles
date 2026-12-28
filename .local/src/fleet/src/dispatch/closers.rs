@@ -12,7 +12,7 @@
 //! process-run-live --harnesses F --run-types F --proc D SLUG AGENT   exit 0 while the item's run holds a process, or none can be told; 1 for no live one (settle.sh process_run_live)
 //!
 //! A row neither can settle is one line for settle.sh `settled` (`tell`): reap_stuck, which times and
-//! files the ask about it, is bash until P230.
+//! files the ask about it, is bash until P288.
 
 use super::ladder::harness_launcher;
 use super::op::{item, lines, text_out, verdict, Ops};
@@ -619,7 +619,7 @@ fn done_rows() -> Vec<String> {
 /// spans repos, so it reads from the project's checkout and answers nothing unless a line of the PR's
 /// body is exactly the item's `Item:` stamp. A `pr:` of several PRs (a public and private split) reads
 /// each one (joined).
-fn item_pr_state(slug: &str, it: &Value, fields: &str) -> Result<String, i32> {
+pub(super) fn item_pr_state(slug: &str, it: &Value, fields: &str) -> Result<String, i32> {
     let (pr, project) = (key_text(it, "pr"), key_text(it, "project"));
     if pr.is_empty() {
         return Err(1);
