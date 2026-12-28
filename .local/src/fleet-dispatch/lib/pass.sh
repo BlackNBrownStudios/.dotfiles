@@ -586,6 +586,13 @@ cmd_run() {
   # on it here reaped nothing while its exits still wrote the row state, so the rows of items cancelled meanwhile
   # read unowned with no move for 50 min of back-to-back kicks and tripped queue-starved (2026-12-12, ar-5747).
   beside_mark; [ "$DRY" = 1 ] || trap pass_stopped TERM   # past its lock, a stopped pass says and records how far it got
+  # Paused (a runners hold, which this runner alone passes, HOLD_SELF=yes): the reap settles the sessions the pause
+  # ended, and nothing else runs, no triage, judge, promote, job or start. The pause that ended 51 sessions also
+  # skipped the reap after them, and the board read them running for 12 hours (2026-12-24, ar-11644).
+  if runners_held >/dev/null 2>&1; then
+    [ "$DRY" = 1 ] || cmd_reap
+    settle NOOP "paused (held: $RUNNERS_HELD): settled ended sessions, starting nothing"; return 0
+  fi
 
   [ "$DRY" = 1 ] || { cmd_reap; provider_hold_scan; pass_mark scan; }   # the scan reads the runs the reap just closed
   # Once a pass, so each subshell of the pass reads the same gates; after the reap, whose returns

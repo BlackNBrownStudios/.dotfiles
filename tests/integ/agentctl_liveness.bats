@@ -275,6 +275,27 @@ outcome() {
   assert_success
 }
 
+@test "only fleet-dispatch may read the runners hold itself (HOLD_SELF=yes), and list names it under the hold (ar-11644)" {
+  runner beta 'SCHEDULE=hourly' 'HOLD_SELF=yes'
+  liveness_run
+  assert_failure
+  assert_output --partial "beta: invalid conf (HOLD_SELF=yes is fleet-dispatch's alone, not beta"
+  runner beta 'SCHEDULE=hourly' 'HOLD_SELF=maybe'
+  liveness_run
+  assert_output --partial 'beta: invalid conf (invalid HOLD_SELF=maybe'
+  rm "$AGENTCTL_CONF_DIR/beta.conf"
+  # Negative control: fleet-dispatch's own conf takes it, model effect and all.
+  runner fleet-dispatch 'SCHEDULE=hourly' 'EFFECT=acts' 'HOLD_SELF=yes'
+  liveness_run
+  refute_output --partial 'invalid conf'
+  run "$AGENTCTL_BIN" list
+  refute_output --partial 'reading the hold itself'
+  sandbox_hold_runners
+  run "$AGENTCTL_BIN" list
+  assert_success
+  assert_output --partial 'still starting, reading the hold itself (HOLD_SELF=yes): fleet-dispatch'
+}
+
 @test "on a machine that does not hold the fleet lease a singleton's skipped fires are no fault, an every-node lane's still are, and no known holder is one fault" {
   runner beta 'SCHEDULE=daily' 'SCOPE=every-node'
   local u

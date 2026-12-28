@@ -358,6 +358,11 @@ PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 . "${CHAIN_EVENT_LIB:-$HERE/../lib/chain-event.sh}"
 # shellcheck source=../lib/stage-hold.sh
 . "$HERE/../lib/stage-hold.sh"   # stage_held: each stage's one switch, its hold in flow.json
+# runners_held: the fleet's pause, read through the same agent-hold as stage_held. Its conf's HOLD_SELF=yes lets a pass run
+# under it, and the pass then only settles ended sessions (cmd_run, reap_once, settle_item; ar-11644).
+RUNNERS_HOLD_BIN=${STAGE_HOLD_BIN:-agent-hold}
+# shellcheck source=../lib/runners-hold.sh
+. "$HERE/../lib/runners-hold.sh"
 
 # The kind registry, kinds.json, is keyed by notes-cli's ROW_TYPES (a bats test pins the two): per
 # type its `rank` within a priority, the `entry` skill a session starts on,
