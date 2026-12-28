@@ -196,7 +196,7 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   done
   [ ! -s "$HOME/panel.calls" ]
   # Sent, but the mark not recorded: an exit of its own, so a pass never reads it as unsent and types it again.
-  stub fleet-sessions '[ "$1" != mark ] && [ "$1" != nudged ]'
+  stub_bin fleet-sessions '[ "$1" != mark ] && [ "$1" != nudged ]'
   STUB_PANE="$IDLE" run "$SH" say razer-laptop@lab/%12 "Open the PR."
   assert_equal "$status" 4
 }
@@ -297,12 +297,12 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   assert_line 'send --wait 0 --pane lab/%8 /wind-down auto'
   : > "$HOME/panel.calls"
   # mark --close exits 1 when the session already holds its close claim: another check got there first.
-  stub fleet-sessions 'echo "$*" >> "$HOME/sessions.calls"; [ "$1" != mark ]'
+  stub_bin fleet-sessions 'echo "$*" >> "$HOME/sessions.calls"; [ "$1" != mark ]'
   doc "[$(crow 7 DONE now)]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
   [ -z "$(typed)" ]
   # A session that is not the lease holder never acts for the shepherd.
-  stub fleet-sessions 'echo "$*" >> "$HOME/sessions.calls"'
+  stub_bin fleet-sessions 'echo "$*" >> "$HOME/sessions.calls"'
   printf 'x %s other-pass x\n' "$(date +%s)" > "$FLEET_SHEPHERD_DIR/.lease"
   printf 'other-pass %s 1 %%9\n' "$(date +%s)" > "$FLEET_SHEPHERD_DIR/.pass"
   CLAUDE_CODE_SESSION_ID=me STUB_PANE="$IDLE" "$SH" check >/dev/null 2>&1 || true
@@ -366,7 +366,7 @@ HOOK
 }
 
 @test "check closes the window of a NEEDS row that turned down its close, setting its own asks to reopen it first" {
-  stub agent-ask 'echo "$CLAUDE_CODE_SESSION_ID $*" >> "$HOME/ask.calls"; [ -z "${STUB_ASK_FAIL:-}" ]'
+  stub_bin agent-ask 'echo "$CLAUDE_CODE_SESSION_ID $*" >> "$HOME/ask.calls"; [ -z "${STUB_ASK_FAIL:-}" ]'
   nudged_ago 30 3
   doc "[$(crow 3 NEEDS now '{"nudged":true,"close_sent":true,"own_asks":2,"asks":2,"idle_min":2000,"blockers":["open ask Ab12","open ask Cd34"]}')]"
   # Negative control: an ask that cannot be set to reopen it keeps the window, logged once.
@@ -385,7 +385,7 @@ HOOK
 }
 
 @test "check keeps the window of a row whose blockers name fewer asks than it holds" {
-  stub agent-ask 'echo "$CLAUDE_CODE_SESSION_ID $*" >> "$HOME/ask.calls"'
+  stub_bin agent-ask 'echo "$CLAUDE_CODE_SESSION_ID $*" >> "$HOME/ask.calls"'
   nudged_ago 30 3
   doc "[$(crow 3 NEEDS now '{"nudged":true,"close_sent":true,"own_asks":2,"asks":2,"idle_min":2000,"blockers":["open ask Ab12"]}')]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
@@ -397,7 +397,7 @@ HOOK
 @test "check closes the window of a row whose only ask a queue item holds, setting no reopen (ar-4271)" {
   # lab/dotfiles-agent-4 (2026-11-26): item ar-3447 held ask poGHJB, so the row read own_asks 1, asks 0,
   # no ask blocker, and every check refused its close with "its asks (-) could not be set to reopen it".
-  stub agent-ask 'echo "$CLAUDE_CODE_SESSION_ID $*" >> "$HOME/ask.calls"'
+  stub_bin agent-ask 'echo "$CLAUDE_CODE_SESSION_ID $*" >> "$HOME/ask.calls"'
   nudged_ago 30 3
   doc "[$(crow 3 DONE now '{"nudged":true,"close_sent":true,"own_asks":1,"asks":0,"idle_min":2000,"blockers":[]}')]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
@@ -450,7 +450,7 @@ HOOK
 }
 
 @test "a row whose only blocker is its own item, every phase done, quiet the close timer, has the item moved done; a busy, waking, worker or refused one is left (2026-11-18: agent-22 sat 7h on its item)" {
-  stub agent-queue 'echo "$AGENT_QUEUE_START $*" >> "$HOME/aq.calls"; [ "$2" != refused ] || { echo "agent-queue: refused has a partial landing" >&2; exit 1; }; exit 0'
+  stub_bin agent-queue 'echo "$AGENT_QUEUE_START $*" >> "$HOME/aq.calls"; [ "$2" != refused ] || { echo "agent-queue: refused has a partial landing" >&2; exit 1; }; exit 0'
   items='{"idle_min":90,"age_min":300,"close":{"verdict":"after","why":"w","items":["fin-1"]}}'
   doc "[$(crow 1 STALLED after "$items"),
         $(crow 2 STALLED after "$(jq -c '.idle_min = 5' <<<"$items")"),
@@ -473,7 +473,7 @@ HOOK
 }
 
 @test "an item refused because its watch still trips (exit 6) or its PR waits on a validate verdict (exit 7) is parked in review, not retried done; a park that fails is logged once (ar-7901, ar-8576)" {
-  stub agent-queue 'echo "$AGENT_QUEUE_START $*" >> "$HOME/aq.calls"; [ "$3" != done ] || { [ "$2" != val-1 ] || exit 7; echo "agent-queue: $2 is a red item for watch w" >&2; exit 6; }; [ "$2" != stuck ] || exit 1; exit 0'
+  stub_bin agent-queue 'echo "$AGENT_QUEUE_START $*" >> "$HOME/aq.calls"; [ "$3" != done ] || { [ "$2" != val-1 ] || exit 7; echo "agent-queue: $2 is a red item for watch w" >&2; exit 6; }; [ "$2" != stuck ] || exit 1; exit 0'
   items='{"idle_min":90,"age_min":300,"close":{"verdict":"after","why":"w","items":["red-1"]}}'
   doc "[$(crow 1 STALLED after "$items"), $(crow 2 STALLED after "$(jq -c '.close.items = ["stuck"]' <<<"$items")"), $(crow 3 STALLED after "$(jq -c '.close.items = ["val-1"]' <<<"$items")")]"
   "$SH" check >/dev/null || true
