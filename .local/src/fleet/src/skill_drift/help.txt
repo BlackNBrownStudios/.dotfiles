@@ -73,7 +73,7 @@ ENVIRONMENTAL - need a real machine, so they stay local (report/--json):
              effective value: the agentctl conf's, else the scripts' `: "${NAME:=N}"`
              default. Needs the private conf, so it is environmental.
   LINEREF    a `path:N` whose file exists and has fewer than N lines. The file is
-             often outside the checkout (~/.agent, another repo), so it is environmental.
+             often outside the checkout (the agent store, another repo), so it is environmental.
   WORDS      A word the Words section of ARCHITECTURE.md retires (its `not:`) used in a doc's
              prose, or an entry point its `code:` names that does not exist (--docs only). Also a
              name .config/skill-drift/retired lists (a removed command, variable or function)
