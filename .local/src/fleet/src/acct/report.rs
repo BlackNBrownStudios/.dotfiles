@@ -315,12 +315,8 @@ fn why_of(r: &Value) -> String {
     crate::json::join_cell(r.at("room").at("why"))
 }
 
-/// The best Claude account with room, whether one is unread, and the account a refused start
-/// would fall back to with its own why and clock. `within` adds, in rank order, every other account
-/// refused while within its weekly pace (its 5h window or max_live alone), so a mostly unused
-/// week says why it was refused.
 /// The accounts inside their weekly pace that only a session or five-hour limit refuses, one clause each.
-fn within_text(claude: &[Value], closest: Option<&Value>, now: i64) -> String {
+fn within_text(claude: &[Value], closest: Option<&Value>) -> String {
     json::sort_by(
         claude
             .iter()
@@ -347,6 +343,10 @@ fn within_text(claude: &[Value], closest: Option<&Value>, now: i64) -> String {
     .collect()
 }
 
+/// The best Claude account with room, whether one is unread, and the account a refused start
+/// would fall back to with its own why and clock. `within` adds, in rank order, every other account
+/// refused while within its weekly pace (its 5h window or max_live alone), so a mostly unused
+/// week says why it was refused.
 pub fn pick(all: &[Value], now: i64) -> Pick {
     let claude: Vec<Value> = all.iter().filter(|r| is_claude(r)).cloned().collect();
     let by_rank = |rows: Vec<Value>| json::sort_by(rows, |r| r.at("rank").clone());
@@ -354,7 +354,7 @@ pub fn pick(all: &[Value], now: i64) -> Pick {
     let known = by_rank(claude.iter().filter(|r| !unread(r)).cloned().collect());
     let (p, c) = (best.first(), known.first());
     let has_unread = claude.iter().any(unread);
-    let within = within_text(&claude, c, now);
+    let within = within_text(&claude, c);
     let (name, dir, line) = match p {
         Some(p) => {
             let unknown = Value::Str("?".into());
