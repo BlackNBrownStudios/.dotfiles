@@ -240,7 +240,7 @@ realrepo() {
   mkrepo
   mkdir -p "$W/.local/src/tmux" "$W/.local/src/neg/src"
   mkdir -p "$W/tests/fixtures/settings"
-  for f in lint.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py lint-mktemp.py lint-waiting-state.py lint-dead-code.py lint-port-ratchet.py ratchet_git.py lint-old-names.py lint-layers.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json pick.sh rust.sh rust-crates.sh rust-inputs.txt rust-toolchain; do
+  for f in lint.sh cpus.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py lint-mktemp.py lint-waiting-state.py lint-dead-code.py lint-port-ratchet.py ratchet_git.py lint-old-names.py lint-layers.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json pick.sh rust.sh rust-crates.sh rust-inputs.txt rust-toolchain; do
     cp "$REPO/tests/$f" "$W/tests/$f"
   done
   cp "$REPO/.shellcheckrc" "$W/"
@@ -313,16 +313,22 @@ realrepo() {
   [[ "$stderr" == *"NOT INSTALLED, and this run requires it"* && "$stderr" == *"pacman -S shellcheck"* ]]
 }
 
-@test "lint.sh runs shellcheck in batches, and one failing batch fails the gate (ar-8476)" {
-  local sc="$BATS_TEST_TMPDIR/sc" calls="$BATS_TEST_TMPDIR/sc-calls" files=() i
-  # one line per process: how many files it got; the second process fails
-  printf '#!/bin/sh\nn=0; for a; do case $a in -*) ;; *) n=$((n+1));; esac; done\necho "$n" >>"%s"\n[ "$(wc -l <"%s")" -ne 2 ]\n' "$calls" "$calls" >"$sc"
+@test "lint.sh runs shellcheck in batches, and one failing or killed batch fails the gate (ar-8476, ar-11787)" {
+  local sc="$BATS_TEST_TMPDIR/sc" calls="$BATS_TEST_TMPDIR/sc-calls" files=() i how
+  # one line per process: how many files it got; the process that gets cpus.sh, in the last batch, fails or kills its job
+  printf '#!/bin/sh\nn=0; hit=; for a; do case $a in -*) ;; *) n=$((n+1));; esac; case $a in */cpus.sh) hit=1;; esac; done\necho "$n" >>"%s"\n[ -z "$hit" ] || eval "$SC_HIT"\n' "$calls" >"$sc"
   chmod +x "$sc"
-  for i in $(seq 1 30); do files+=("$REPO/tests/lint.sh"); done
+  for i in $(seq 1 24); do files+=("$REPO/tests/lint.sh"); done
+  files+=("$REPO/tests/cpus.sh")
   # only the shellcheck lines are asserted: the house rules scan the whole tree and may fail for their own reasons
-  LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$REPO/tests/lint.sh" --only "${files[@]}"
-  [ "$(paste -sd, "$calls")" = "25,5" ]
-  [[ "$stderr" == *"shellcheck: FAILED at severity=error (30 files)"* ]]
+  for how in 'exit 1' 'kill -9 $PPID'; do
+    : >"$calls"
+    SC_HIT=$how LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$REPO/tests/lint.sh" --only "${files[@]}"
+    assert_failure 1
+    [ "$(sort -n "$calls" | paste -sd,)" = "5,10,10" ]
+    [[ "$stderr" == *"shellcheck: FAILED at severity=error (25 files)"* ]] || fail "$how: $stderr"
+  done
+  [[ "$stderr" == *"lint: shellcheck-20 did not finish"* ]] || fail "$stderr"
 }
 
 @test "lint.sh stops the shellcheck pass at LINT_DEADLINE, naming how far it got and the pod's CPU (ar-10331)" {
@@ -338,7 +344,7 @@ realrepo() {
   [[ "$stderr" == *"shellcheck: FAILED at severity=error (30 files)"* ]]
   # Negative control: a deadline still ahead runs every batch, under its cap, and passes.
   LINT_DEADLINE=$(($(date +%s) + 3600)) LINT_SHELLCHECK_BIN="$sc" run --separate-stderr "$REPO/tests/lint.sh" --only "${files[@]}"
-  [ "$(wc -l <"$calls")" -eq 2 ]
+  [ "$(wc -l <"$calls")" -eq 3 ]
   [[ "$output" == *"shellcheck: clean at severity=error (30 files)"* ]]
   [[ "$stderr" != *"STOPPED"* ]]
 }
