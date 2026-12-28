@@ -25,6 +25,7 @@ pub mod cli;
 pub mod closers;
 pub mod covered;
 pub mod direct;
+pub mod epicask;
 pub mod events;
 pub mod feed;
 pub mod fill;

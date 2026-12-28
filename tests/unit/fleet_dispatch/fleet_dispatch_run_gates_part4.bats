@@ -7,11 +7,11 @@ load 'common'
 
 @test "a pass's own earlier start counts against the load room too" {
   two_items
-  export DISPATCH_START_LOAD="$(nproc)"
+  echo '27.90 27.90 27.90 1/1 1' > "$DISPATCH_LOADAVG"   # a tenth of a core under the pace: one start fills it
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(grep -c 'wt new' "$NOTES_FIXTURE/calls.log")" 1
-  assert_output --partial 'for 1 started in the last 5 min on'
+  assert_output --partial 'it does not show yet of the 1 started in the last 5 min on'
   assert_output --partial 'the pass stops after 1 started'
 }
 

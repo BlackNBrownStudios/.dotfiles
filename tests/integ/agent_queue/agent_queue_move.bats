@@ -443,6 +443,18 @@ load 'common'
   refute_output --partial "behind waits"
 }
 
+@test "a set hold is no desk: on its release every waiter starts, not one per turn (ar-11679)" {
+  export AGENT_HOLD_DIR="$SANDBOX/holds" AGENT_QUEUE_NOW=12:00
+  "$REPO_ROOT/.local/bin/agent-hold" set dispatch --kind resource --by fleet-dispatch "pause" >/dev/null
+  legacy one "tags: tier2 hold:dispatch" --project game "ship" >/dev/null
+  legacy two "tags: tier3 hold:dispatch" --project game "fix" >/dev/null
+  run "$AQ" list --state queued
+  assert_output --partial "hold:dispatch (since"
+  "$REPO_ROOT/.local/bin/agent-hold" release dispatch --by fleet-dispatch >/dev/null
+  run "$AQ" list --state queued
+  refute_output --partial "hold:dispatch ("
+}
+
 @test "requeue --class tags the item's desk class once, and a later --class replaces it" {
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   "$AQ" add --project game --running --slug forms "fill the store forms" >/dev/null
