@@ -196,9 +196,9 @@ load 'fleet_dispatch_reap_pr'
 
 # ar-10621: human_merges_pr's case table, each row's answer column written as the ask file its merge_ask names.
 @test "human_merges_pr: every row of tests/fixtures/human-merges-pr.tsv" {
-  local n=0 bad='' tags owner_ owner color stamp ans head want case it got asks="$HOME/.agent/asks/p"
+  local n=0 bad='' tags owner_ held owner color stamp ans head want case it got asks="$HOME/.agent/asks/p"
   mkdir -p "$asks"
-  while IFS=$'\t' read -r tags owner_ owner color stamp ans head want case; do
+  while IFS=$'\t' read -r tags owner_ held owner color stamp ans head want case; do
     case "$ans" in
       none) printf -- '---\nid: a1\nquestion: q?\nstatus: pending\n---\n' ;;
       judge) printf -- '---\nid: a1\nquestion: q?\nstatus: answered\nanswered_by: judge\nanswer: approve\n---\n' ;;
@@ -207,12 +207,13 @@ load 'fleet_dispatch_reap_pr'
     [ "$tags" != - ] || tags=''
     [ "$stamp" != - ] || stamp=''
     [ "$color" != - ] || color=''
-    it=$(jq -nc --arg t "$tags" --arg o "$owner_" --arg m "$stamp" '{tags: $t, pr_owner: $o, merge_ask: $m}')
+    [ "$held" != - ] || held=''
+    it=$(jq -nc --arg t "$tags" --arg o "$owner_" --arg m "$stamp" --arg h "$held" '{tags: $t, pr_owner: $o, held_prs: $h, merge_ask: $m}')
     if human_merges_pr "$it" "$owner" "$color" "$head"; then got=yes; else got=no; fi
-    [ "$got" = "$want" ] || bad="$bad'$tags' $owner_/$owner $color '$stamp' $ans at $head -> $got (want $want): $case"$'\n'
+    [ "$got" = "$want" ] || bad="$bad'$tags' $owner_/$owner held '$held' $color '$stamp' $ans at $head -> $got (want $want): $case"$'\n'
     n=$((n + 1))
   done < <(grep -v '^#' "$REPO_ROOT/tests/fixtures/human-merges-pr.tsv" | grep -v '^$')
-  [ "$n" -ge 18 ] || fail "the fixture lost its rows: $n"
+  [ "$n" -ge 20 ] || fail "the fixture lost its rows: $n"
   [ -z "$bad" ] || fail "$bad"
 }
 

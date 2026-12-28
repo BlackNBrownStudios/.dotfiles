@@ -108,6 +108,8 @@ fn protected(c: &Ctx) -> Gate {
     let mut flags = vec!["--base", &c.base, "--remote", &c.remote];
     flags.extend(["--item", &c.item, "--project", &project, "--list", &list]);
     let r = c.op_ran("protected-gate", &flags, &[]);
+    // The ask card the op relays from agent-ask in an attended pane: a landing run by hand shows it.
+    eprint!("{}", r.err);
     let said = r.out.trim_end_matches('\n');
     let why = if said.is_empty() {
         last(&r)

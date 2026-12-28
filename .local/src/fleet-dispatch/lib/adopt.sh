@@ -168,7 +168,8 @@ human_merges_pr() {
     [ "$3" = green ] && merge_approved "$1" "${4:-}" && return 1
     return 0
   fi
-  [ "$3" = green ] && [ "$(jq -r '.pr_owner // ""' <<<"$1")" = human ]
+  # held_prs (agent-ask consent.rs hold) bars it on its own: a fix-ci run restamps pr_owner fix, which must not hand the human's PR a lander.
+  [ "$3" = green ] && jq -e '.pr_owner == "human" or ((.held_prs // "") | test("\\S"))' <<<"$1" >/dev/null
 }
 
 # merge_approved <item json> <head> -- rc 0 when the human answered approve on the merge ask the item records for <head> (fleet src/dispatch/brief.rs).
