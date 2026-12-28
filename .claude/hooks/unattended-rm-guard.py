@@ -52,13 +52,13 @@ def held_word(argv):
     return None
 
 
-def first_refusal(cmd, shell=None):
+def unseen_rm(cmd, shell=None):
     """The first refusal in cmd; shell names the `sh -c` or eval cmd runs inside, if any."""
     if not EMPTY:
         EMPTY.append(hooklib.load("empty-var-guard"))
     cmd, inner = EMPTY[0].flatten(FORGE._strip_heredocs()(cmd))
     for sub in inner:
-        r = first_refusal(sub, shell)
+        r = unseen_rm(sub, shell)
         if r:
             return r
     for seg in FORGE.segments(cmd):
@@ -72,9 +72,9 @@ def first_refusal(cmd, shell=None):
         if head in FORGE.SHELLS:
             c = next((j for j, a in enumerate(argv[1:], 1) if re.fullmatch(r"-[a-z]*c[a-z]*", a)), None)
             if c is not None and c + 1 < len(argv):
-                r = first_refusal(argv[c + 1], shell or "%s %s" % (head, argv[c]))
+                r = unseen_rm(argv[c + 1], shell or "%s %s" % (head, argv[c]))
         elif head == "eval":
-            r = first_refusal(" ".join(argv[1:]), shell or "eval")
+            r = unseen_rm(" ".join(argv[1:]), shell or "eval")
         elif head == "rm":
             word = held_word(argv)
             if shell:
@@ -102,7 +102,7 @@ def decide(data):
         return None
     global FORGE
     FORGE = FORGE or hooklib.load("forge-guard")
-    return first_refusal(cmd)
+    return unseen_rm(cmd)
 
 
 if __name__ == "__main__":
