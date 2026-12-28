@@ -719,7 +719,7 @@ fn check(env: &mut Env, what: &str, names: &[String]) -> i32 {
 }
 
 /// `models <source>`: the ids a litellm-key source's key may call, one a line, from the
-/// gateway's /v1/models (ladder-scout's catalog).
+/// gateway's /v1/models.
 fn models(env: &Env, args: &[String]) -> i32 {
     let Some(name) = args.first() else {
         return need("claude-acct models <source>");

@@ -1,6 +1,5 @@
 //! The rest of the settings layer's readers, and its writer of a record (the history): the body of
-//! each `agent-core settings <verb>`, whose every answer
-//! tests/fixtures/settings-answers.jsonl holds.
+//! each `agent-core settings <verb>`.
 
 use super::{conf_line, num, Conf, Paths, Settings};
 use serde_json::Value;
