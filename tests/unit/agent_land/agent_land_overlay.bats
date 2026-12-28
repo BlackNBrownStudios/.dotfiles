@@ -341,3 +341,28 @@ slot_held() {
   assert_success
   assert_output --partial "the queue doc suites pass with #42 against private main ${landed:0:8}"
 }
+
+# A fetch in the shared private checkout by another landing (dotfiles-autopull, wt) rewrites its FETCH_HEAD between the
+# gate's fetch and its read. The git shim replays that interleave with no timing: right after each gate fetch there, it
+# fetches the other ref, main after the PR head and the PR head after main. Read from FETCH_HEAD, private main reads as
+# #7's head and the red head passes, or #7's head reads as main and it is "still red with #7 applied" (ar-11558).
+@test "another fetch in the private checkout after the gate's own leaves the gate reading the heads it fetched (ar-11558)" {
+  private_pr
+  real=$(command -v git)
+  cat >"$T/forge/git" <<EOF
+#!/usr/bin/env bash
+"$real" "\$@"; rc=\$?
+case "\$*" in
+  "-C $T/priv fetch "*refs/pull/7/head*) "$real" -C "$T/priv" fetch -q origin main ;;
+  "-C $T/priv fetch "*" main" | "-C $T/priv fetch "*main:*) "$real" -C "$T/priv" fetch -q origin refs/pull/7/head ;;
+esac
+exit \$rc
+EOF
+  chmod +x "$T/forge/git"
+  run land
+  assert_failure 2
+  refute_output --partial 'still red with'
+  assert_output --partial 'until kblack0610/.dotfiles-private#7 lands'
+  # The gate's own ref was read and dropped.
+  assert_equal "$(git -C "$T/priv" for-each-ref refs/agent-land)" ''
+}

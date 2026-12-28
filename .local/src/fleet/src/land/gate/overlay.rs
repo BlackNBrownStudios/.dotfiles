@@ -214,11 +214,24 @@ impl<'a> Trees<'a> {
     }
 
     /// The commit REF is on the private checkout's origin, fetched into its objects (a fetch of main also moves its
-    /// origin/main).
+    /// origin/main). It is read from a ref this gate alone writes, never FETCH_HEAD: the fetch's turn on the lock ends
+    /// with the fetch, so another fetch in the shared checkout could rewrite FETCH_HEAD before the read, and a gate read
+    /// main as the private PR's head and refused a green change as "still red with #650 applied" (ar-11558).
     fn fetch(&self, r: &str) -> Result<String, String> {
+        let own = format!("refs/agent-land/overlay/{}", std::process::id());
+        let spec = format!("+{r}:{own}");
         self.c
-            .forge_pr(&["fetch", &self.private, &fetch_timeout(), "origin", r])?;
-        git(&["-C", &self.private, "rev-parse", "FETCH_HEAD"])
+            .forge_pr(&["fetch", &self.private, &fetch_timeout(), "origin", &spec])?;
+        let sha = git(&[
+            "-C",
+            &self.private,
+            "rev-parse",
+            "--verify",
+            &format!("{own}^{{commit}}"),
+        ]);
+        // The commit stays in the objects the clones share; the ref is only the read.
+        let _ = git(&["-C", &self.private, "update-ref", "-d", &own]);
+        sha
     }
 
     /// Private main as the private checkout's origin has it, fetched live, else the checkout's cached origin/main, which
