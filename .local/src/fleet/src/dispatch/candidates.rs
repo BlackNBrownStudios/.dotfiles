@@ -59,9 +59,9 @@ fn walk_op(c: &Call) -> Result<i32, String> {
 }
 
 /// suggest's walk: the open rows of every lane, no row held or passed on a verdict.
-pub(super) fn listing(input: &str) -> Result<(i32, Vec<Value>), String> {
+pub(super) fn listing(input: Input) -> Result<(i32, Vec<Value>), String> {
     let seen = OnceCell::from(Vec::new());
-    let (rc, rows) = Input::parse(input).walk(&[Mode::Open], false, true, seen)?;
+    let (rc, rows) = input.walk(&[Mode::Open], false, true, seen)?;
     Ok((rc, rows.into_iter().map(|(_, r)| r).collect()))
 }
 
@@ -74,12 +74,14 @@ pub(super) fn t3_open(input: &str) -> Result<(i32, Vec<Value>), String> {
 }
 
 /// What a pass hands a walk on stdin, `gates GS judged GS idle`, and what a caller adds after a
-/// third GS.
+/// third GS. `board` is a `notes board --json` the caller already read, which the walk reads in
+/// place of its own (ar-11545).
 pub(super) struct Input<'a> {
     pub(super) gates: &'a str,
     held: HashSet<String>,
     idle: &'a str,
     pub(super) rest: &'a str,
+    board: Option<&'a str>,
 }
 
 impl<'a> Input<'a> {
@@ -92,6 +94,15 @@ impl<'a> Input<'a> {
             held: line_set(judged.lines().map(str::to_string)),
             idle: next(),
             rest: next(),
+            board: None,
+        }
+    }
+
+    /// This input with `board`, a `notes board --json` already read, as the walk's board.
+    pub(super) fn reading(self, board: &'a str) -> Input<'a> {
+        Input {
+            board: Some(board),
+            ..self
         }
     }
 
@@ -409,6 +420,8 @@ struct Pass<'a> {
     off_say: bool,
     gates_failed: bool,
     gates: Gates,
+    /// The board text the caller read, if it did.
+    board: Option<&'a str>,
     /// judged-keys' lines, which hold their rows.
     held: HashSet<String>,
     idle: HashMap<String, String>,
@@ -514,7 +527,7 @@ impl Facts {
 
 impl<'a> Pass<'a> {
     fn new(
-        input: Input,
+        input: Input<'a>,
         (judging, suggest): (bool, bool),
         (today, observer): (&'a str, &str),
         verdicts: OnceCell<Vec<Value>>,
@@ -541,6 +554,7 @@ impl<'a> Pass<'a> {
             off_say: var("OFF_SAY") == "1",
             gates_failed: !var("GATES_FAILED").is_empty(),
             gates: Gates::parse(input.gates),
+            board: input.board,
             held: input.held,
             idle: input
                 .idle
@@ -599,6 +613,7 @@ impl<'a> Pass<'a> {
         let Some(feed) = read_feed(
             crate::dispatch_constants::DISPATCH_DETAIL_CHARS,
             &self.gates,
+            self.board,
         ) else {
             return Ok(Err(1));
         };
@@ -988,13 +1003,18 @@ fn signed_mark(gates: &str) -> &'static str {
     }
 }
 
-/// The board feed, said when it cannot be read (None) or knows no parent.
-fn read_feed(detail_chars: usize, gates: &Gates) -> Option<Feed> {
-    let r = sys::read(&["notes", "board", "--json"], None);
-    let feed = r
-        .ok()
-        .then(|| Feed::parse(&r.out, detail_chars, gates))
-        .flatten();
+/// The board feed from `given`, or read when none is, said when it cannot be read (None) or knows
+/// no parent.
+fn read_feed(detail_chars: usize, gates: &Gates, given: Option<&str>) -> Option<Feed> {
+    let read;
+    let text = match given {
+        Some(text) => Some(text),
+        None => {
+            read = sys::read(&["notes", "board", "--json"], None);
+            read.ok().then_some(read.out.as_str())
+        }
+    };
+    let feed = text.and_then(|t| Feed::parse(t, detail_chars, gates));
     match &feed {
         None => say(
             sys::TOOL,

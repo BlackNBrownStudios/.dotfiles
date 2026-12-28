@@ -40,7 +40,6 @@
 #   fleet-dispatch stats --room      only room_max_live, the pace target the last pass published ({} when stale): the slots fleet-bench places queue items on;
 #                                    off the holder it reads the copy the holder's pass pushed, with no hop
 #   fleet-dispatch item-tier SLUG    the queue item's tier (item_tier): agent-land gates a tier-3 one
-#   fleet-dispatch trainee-files REPO  of the files on stdin, those a trainee's sandbox may change (lint-scout)
 #   fleet-dispatch trainee-pool [--json]  the board rows a trainee takes, how many each refusal turns away, and the floor open or shut
 #   fleet-dispatch trainee-review SLUG  a trainee run's tail, in its worktree: its diff to a patch that waits for a batch review
 #   fleet-dispatch trainee-reject SLUG [--cause C | --end E] --why TEXT  send a trainee's row back to the normal queue, on claude
@@ -196,8 +195,6 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 . "${FLEET_HOSTS_LIB:-$HERE/../lib/fleet-hosts.sh}"
 # shellcheck source=../lib/cpu-temp.sh
 . "$HERE/../lib/cpu-temp.sh"   # FLEET_CRIT_TCTL, the mark host_why skips a worker at
-# shellcheck source=../lib/fan-out.sh
-. "$HERE/../lib/fan-out.sh"   # fan_out, here too: a test's stub FLEET_HOSTS_LIB carries none
 # shellcheck source=../lib/agent-store.sh
 . "$HERE/../lib/agent-store.sh"   # store_dir: the stores below, each by its registry name
 export DISPATCH_WORKERS="${DISPATCH_WORKERS:-$HOME/.config/fleet-dispatch/workers.json}"
@@ -265,7 +262,7 @@ CANDIDATES="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/candid
 ROW_STATE="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/row-state.json"   # the last real pass's `row-state --dry-run --json` (row_state_write), which starved reads and route moves rows from
 ROW_STATE_PREV="${ROW_STATE%.json}.prev.json"   # the pass before's, so starved names a row unowned on two passes in a row
 ROW_STATE_FAIL="${ROW_STATE%.json}.fail.json"   # {since, n, why}: the passes in a row whose row_state_write failed (status.rs row_state_fail), which starved pages on (row_state_failing); a written record removes it
-STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_twin, starve_rowstate, starve_rows, starve_unjudged, starve_fill, starve_failing, starve_stalled, starve_held}, each 0 unless that run tripped on it (starve_rows: how many rows) (store op starve-record), which stats publishes for the hub's starve line
+STARVED_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/starved.json"   # the last `starved` run's branches, {ts, starve_hold, starve_item, starve_twin, starve_rowstate, starve_rows, starve_unjudged, starve_fill, starve_failing, starve_stalled, starve_held, starve_checkout}, each 0 unless that run tripped on it (starve_rows: how many rows) (store op starve-record), which stats publishes for the hub's starve line
 FILL_HELD_REC="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/fill-held"   # `<passes> <first epoch> <last epoch>`: how many real passes in a row held their fill on a board behind origin, since when, and when the last pass wrote it (fill_held_record), which starved reads (fill_held_streak); this machine's, as the passes are the lease holder's
 ITEM_SKIPS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/item-skips.tsv"   # <slug> TAB <gate id> TAB <epoch>: the gate each held queue item last had a skipped event for (item_skip); derived, so out of the autocommitted agent store
 PASS_HELD="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/pass-held.tsv"   # <slug> TAB <gate id> TAB <cause>: each item the last real pass (and the kicks since) held, every pass (item_skip, pass_held); the pass's own headroom counts it as held_by, and the pass steps line carries that; derived

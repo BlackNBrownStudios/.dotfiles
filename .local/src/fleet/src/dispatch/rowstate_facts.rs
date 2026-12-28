@@ -43,7 +43,7 @@ pub(super) fn report(input: &str) -> Result<Report, String> {
         ..Facts::default()
     };
     projects(&mut facts, &r.board)?;
-    listed(&mut facts, input)?;
+    listed(&mut facts, input, &r.board_text)?;
     facts.judged = judged()?;
     facts.asked = asked(&facts.gates)?;
     facts.capabilities = capabilities()?;
@@ -102,15 +102,16 @@ fn projects(facts: &mut Facts, board: &Value) -> Result<(), String> {
 
 /// Every row suggest lists, verdicts aside, and the row ahead of each in its area. Picks starts one
 /// row a free area, the first in rank, so each other row of it names that one (ar-8230); it reads the
-/// ranking day_rows (picks.rs) cuts, tier-3 rows included (ar-10337).
-fn listed(facts: &mut Facts, input: &str) -> Result<(), String> {
-    let rows = walk(input).map_err(|()| "fleet-dispatch candidates failed")?;
+/// ranking day_rows (picks.rs) cuts, tier-3 rows included (ar-10337). Both walks read `board`, the
+/// report's one `notes board --json` (ar-11545).
+fn listed(facts: &mut Facts, input: &str, board: &str) -> Result<(), String> {
+    let rows = walk(input, board).map_err(|()| "fleet-dispatch candidates failed")?;
     let free = |r: &&Value| {
         let holds = ["off", "gate_wait", "nobody"];
         r.at("plan") != &Value::Bool(true) && holds.iter().all(|k| word(r, k).is_empty())
     };
     let free: Vec<Value> = rows.iter().filter(free).cloned().collect();
-    let ranked = match picks::day_ranked(Input::parse(input), free) {
+    let ranked = match picks::day_ranked(Input::parse(input).reading(board), free) {
         Ok((0, ranked)) => ranked,
         failed => {
             if let Err(why) = failed {

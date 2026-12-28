@@ -40,6 +40,7 @@ pub mod jobs;
 mod judging;
 pub mod kick;
 pub mod ladder;
+pub mod landed;
 pub mod lanepick;
 pub mod launch;
 pub mod ledgers;

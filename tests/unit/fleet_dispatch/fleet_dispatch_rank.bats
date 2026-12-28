@@ -265,7 +265,11 @@ case "${*: -1}" in */api/v1/repos/o/game/pulls/12/files\?*) echo "[{\"filename\"
   assert_equal "$(jq -r .slug <<<"$output")" 'free'
   run runnable_held
   assert_equal "$(jq -r '"\(.slug) \(.held.by)"' <<<"$output")" 'clash big'
-  active_items() { return 1; }
+  # the active read fails as a locked queue does: no runnable item is named from an empty one
+  local real="$SANDBOX/bin/agent-queue.real"
+  cp -P "$SANDBOX/bin/agent-queue" "$real"
+  stub agent-queue "if [ \"\$1\" = list ] && [[ \" \$* \" == *' active '* ]]; then exit 1; fi; exec '$real' \"\$@\""
+  unset SCRATCH ACTIVE_SNAP
   run next_items
   assert_failure
   assert_output --partial 'lock_holders could not read'
