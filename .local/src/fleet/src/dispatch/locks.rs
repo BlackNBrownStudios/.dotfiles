@@ -8,7 +8,7 @@
 //!
 //! The `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! runnable --want kept|held|holders --active F < queued   kept: the queued items a pass may start; held: those a gate holds back, each with `held: {gate, by}`; holders: `<slug> TAB <key>` of each lock held
-//! pass-queue --want kept|held [--points] [--active F] [--scratch D]   runnable over its own reads, rc 1 and a stderr line when either does not read (core.sh runnable_read)
+//! pass-queue --want kept|held [--points 1] [--snap 1] [--scratch D] [< active]   runnable over its own reads, the active items on stdin with --snap, rc 1 and a stderr line when either does not read (core.sh runnable_read)
 
 use super::op::{lines, Ops};
 use super::sys;
@@ -620,7 +620,12 @@ fn runnable_op(c: &Call) -> Result<i32, String> {
         return lines(held.iter().map(|(s, k)| format!("{s}\t{k}")).collect());
     }
     let queued = json::slurp(&c.stdin_text()?, "stdin")?;
-    let r = match read(&queued, &active) {
+    pick(want, &queued, &active)
+}
+
+/// The rows of `want` (kept or held) over this machine's reads: rc 1 and a stderr line when they do not read.
+fn pick(want: &str, queued: &[Value], active: &[Value]) -> Result<i32, String> {
+    let r = match read(queued, active) {
         Ok(r) => r,
         Err(why) => {
             say(sys::TOOL, &why);
@@ -653,10 +658,8 @@ fn pass_queue_op(c: &Call) -> Result<i32, String> {
             return Ok(1);
         }
     };
-    let active = match c.flag("--active") {
-        Some(f) => std::fs::read_to_string(f)
-            .ok()
-            .and_then(|t| json::slurp(&t, "--active").ok()),
+    let active = match c.flag("--snap").filter(|v| !v.is_empty()) {
+        Some(_) => json::slurp(&c.stdin_text()?, "stdin").ok(),
         None => {
             let (rc, text) = super::snap::active(c.flag("--scratch").unwrap_or(""));
             json::slurp(&text, "active items").ok().filter(|_| rc == 0)
@@ -669,26 +672,14 @@ fn pass_queue_op(c: &Call) -> Result<i32, String> {
         );
         return Ok(1);
     };
-    let r = match read(&queued, &active) {
-        Ok(r) => r,
-        Err(why) => {
-            say(sys::TOOL, &why);
-            return Ok(1);
-        }
-    };
-    let rows = match want {
-        "kept" => r.kept,
-        "held" => r.held,
-        w => return Err(format!("pass-queue: --want {w} is not kept or held")),
-    };
-    lines(rows.iter().map(Value::to_json).collect())
+    pick(want, &queued, &active)
 }
 
 pub(crate) const OPS: &Ops = &[
     ("runnable", &["--want", "--active"], 0, runnable_op),
     (
         "pass-queue",
-        &["--want", "--points", "--active", "--scratch"],
+        &["--want", "--points", "--snap", "--scratch"],
         0,
         pass_queue_op,
     ),
