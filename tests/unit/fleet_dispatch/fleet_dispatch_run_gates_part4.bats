@@ -105,7 +105,8 @@ load 'common'
 
 @test "a queue item still waits on every other gate, and a dry run names it and starts nothing" {
   game_ready
-  agent-queue add --project game --slug mine "mine"
+  # mine is queued a minute back: the pass promotes the high row gm-1 too, and a same-second tie on .queued sorts gm-1 first by file name (ar-11825).
+  queued_item mine high "$(date -u -d '-1 minute' +%Y-%m-%dT%H:%M:%SZ)"
   stub agent-hold '[ "$2" = dispatch ] || exit 0; echo "held: dispatch since 2026-11-12T09:04:57-0800 by binks: load"; exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'held (agent-hold dispatch) by binks: load, queue item mine waits'
