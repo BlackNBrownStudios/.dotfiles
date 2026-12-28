@@ -212,7 +212,7 @@ pub fn run_cli(args: &[String]) -> i32 {
     }
 }
 
-/// `install`: the bootstrap bash, not exec, so the installer's own EXIT traps run and its output goes straight through.
+/// `install`: the bootstrap bash (node-install) as a child, its output straight through, its exit code this one's.
 fn install(c: &Ctx, rest: &[&str]) -> i32 {
     let script = c
         .dotfiles

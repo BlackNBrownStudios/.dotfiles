@@ -597,16 +597,11 @@ fn watch_needs(c: &Ctx) -> Vec<String> {
 /// carries the sessions, so its available memory falls with the load the lease is meant to carry, and a
 /// gate on it would hand the lease away from the busy holder and back again. A home with no roster row
 /// readable keeps the session floor, so an unknown home fails safe.
-/// Memory a lease home has in all, in MiB: agent-web's cap (its own phase), about 2 GiB for Sentinel,
-/// dispatch and the lane runners, and the sessions its measured memory room leaves it (fleet-dispatch
-/// holder_room). A starting value, re-derived with agent-web's cap.
-/// mechanism: a size derived from what the holder runs, to be re-derived with agent-web's cap, not an operator choice
-/// The floor for a home whose roster row says fleet_place: false (ctl-hel1): no sessions are placed
-/// there, so it needs agent-web's cap (MemoryMax=5G in its unit) and about 2 GiB for Sentinel, dispatch
-/// and the lane runners. holder_room still measures, so a holder this size starts no session of its own.
-/// mechanism: agent-web's cap plus the lanes, re-derived with that cap, not an operator choice
 fn memory_needs(c: &Ctx) -> Option<String> {
     let mut var = "FLEET_READY_MEM_FLOOR_MB";
+    // Memory a lease home has in all, in MiB: agent-web's cap, about 2 GiB for Sentinel, dispatch and the lane
+    // runners, and the sessions its measured memory room leaves it (fleet-dispatch holder_room).
+    // mechanism: a size derived from what the holder runs, re-derived with agent-web's cap, not an operator choice
     let mut floor = set(var, "16384");
     let mut need = "agent-web, the singleton lanes and the sessions";
     let me = crate::hosts::roster()
@@ -614,6 +609,9 @@ fn memory_needs(c: &Ctx) -> Option<String> {
         .find(|h| h.at("name").text() == c.me);
     if me.is_some_and(|m| *m.at("place") == Value::Bool(false)) {
         var = "FLEET_READY_NOPLACE_MEM_FLOOR_MB";
+        // The floor for a home whose roster row says fleet_place: false (ctl-hel1): agent-web's cap (MemoryMax=5G)
+        // and about 2 GiB for the lanes; holder_room still measures, so a holder this size starts no session.
+        // mechanism: agent-web's cap plus the lanes, re-derived with that cap, not an operator choice
         floor = set(var, "7168");
         need = "agent-web and the singleton lanes (fleet_place: false, no sessions)";
     }

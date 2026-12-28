@@ -234,7 +234,11 @@ fn peak_of(
         .iter()
         .map(|(u, w)| {
             let p = pk.map_or(0.0, |k| bu.get(&(k, u.clone())).copied().unwrap_or(0.0));
-            (p.round() as u64, w.round() as u64, u.clone())
+            (
+                p.round_ties_even() as u64,
+                w.round_ties_even() as u64,
+                u.clone(),
+            )
         })
         .collect();
     // sort -k3,3nr: window CPU-s, most first; ties by the whole line
@@ -244,9 +248,9 @@ fn peak_of(
         })
     });
     LeaseCpu {
-        peak: m.round() as u64,
+        peak: m.round_ties_even() as u64,
         at: pk.map_or(0, |k| k * 900),
-        total: total.round() as u64,
+        total: total.round_ties_even() as u64,
         units,
     }
 }

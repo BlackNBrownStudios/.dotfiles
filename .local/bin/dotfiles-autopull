@@ -528,7 +528,7 @@ prune_member_targets() {
 }
 
 # unlinked_tools -> "<name><TAB><its built binary path in the public checkout>" per tool the installer builds
-# (its local_rust_tools, the list fleet-node ready reads) that has nothing at ~/.local/bin/<name> here, but
+# (installation_scripts/local-rust-tools.list, the list fleet-node ready reads) that has nothing at ~/.local/bin/<name> here, but
 # agent-web: as in fleet-node's tool_needs, only the holder serves it and the fleet-worker play installs it
 # (web_needs), so a home without it builds none.
 # rust_targets lists each, so the after round builds it, and link_unlinked links it once built: #6321 added
