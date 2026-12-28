@@ -296,6 +296,34 @@ def moved_controls(d, put, against, commit):
     return checks
 
 
+def self_test_cases(root, put, commit, run, against):
+    """Rule 4's controls, on self_test's repo: each (what it proves, whether it held)."""
+    checks = []
+    bats = "#!/usr/bin/env bats\n" + '@test "one" {\n  true\n}\n'
+    put("tests/unit/fleet_shepherd/a.bats", bats)
+    put("tests/unit/agent_ask_x.bats", bats)
+    commit("cases")
+    put("tests/unit/fleet_shepherd_b.bats", bats)
+    rc, out = run("--base", "HEAD", "--title", "fix(shepherd): x")
+    checks.append(("a new bats case for a tool with no bash fails, a fix too", rc == 1 and "cases fleet-shepherd: 1 more" in out))
+    checks.append(("so it does with no title", against() == 1))
+    ratchet_git(root, "rm", "-q", "tests/unit/fleet_shepherd/a.bats")
+    checks.append(("one that replaces another passes", against() == 0))
+    commit("replaced")
+    put("tests/unit/agent_ask_x.bats", bats + bats)
+    checks.append(("a feat's new case for a tool that still has bash fails", against("--title", "feat(ask): x") == 1))
+    checks.append(("a fix's passes", against("--title", "fix(ask): x") == 0))
+    commit("fixed")
+    put("tests/unit/agent_asker.bats", bats)
+    checks.append(("another tool's file passes", against("--title", "feat(x): x") == 0))
+    commit("asker")
+    put("tests/unit/session_outcomes/x.bats", bats)
+    rc, out = run("--base", "HEAD")
+    checks.append(("a suite not named for its tool counts under it", rc == 1 and "cases agentctl-session-outcomes: 1 more" in out))
+    commit("outcomes")
+    return checks
+
+
 def self_test():
     """The negative controls, in a scratch repo, each against its last commit: a planted bridge and
     store-op call, a count over its base, a site re-added after a shrink and a second store-op call on a
@@ -377,28 +405,7 @@ def self_test():
         put(".local/src/agent-ask/more.sh", "#!/usr/bin/env bash\nh() { :; }\n")
         checks.append(("a feat that moves it and adds bash fails", against("--title", "feat(ask): move") == 1))
         commit("entry moved")
-        bats = "#!/usr/bin/env bats\n" + '@test "one" {\n  true\n}\n'
-        put("tests/unit/fleet_shepherd/a.bats", bats)
-        put("tests/unit/agent_ask_x.bats", bats)
-        commit("cases")
-        put("tests/unit/fleet_shepherd_b.bats", bats)
-        rc, out = run("--base", "HEAD", "--title", "fix(shepherd): x")
-        checks.append(("a new bats case for a tool with no bash fails, a fix too", rc == 1 and "cases fleet-shepherd: 1 more" in out))
-        checks.append(("so it does with no title", against() == 1))
-        ratchet_git(d, "rm", "-q", "tests/unit/fleet_shepherd/a.bats")
-        checks.append(("one that replaces another passes", against() == 0))
-        commit("replaced")
-        put("tests/unit/agent_ask_x.bats", bats + bats)
-        checks.append(("a feat's new case for a tool that still has bash fails", against("--title", "feat(ask): x") == 1))
-        checks.append(("a fix's passes", against("--title", "fix(ask): x") == 0))
-        commit("fixed")
-        put("tests/unit/agent_asker.bats", bats)
-        checks.append(("another tool's file passes", against("--title", "feat(x): x") == 0))
-        commit("asker")
-        put("tests/unit/session_outcomes/x.bats", bats)
-        rc, out = run("--base", "HEAD")
-        checks.append(("a suite not named for its tool counts under it", rc == 1 and "cases agentctl-session-outcomes: 1 more" in out))
-        commit("outcomes")
+        checks += self_test_cases(d, put, commit, run, against)
         dsh, drs = ".local/src/fleet-dispatch/d.sh", ".local/src/fleet/src/dispatch/m.rs"
 
         def code(n, name="f"):
