@@ -57,8 +57,15 @@ pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> 
             )
         })
         .collect();
-    let (wu, lu) = (f(w, "until"), f(l, "until"));
-    let until = if human {
+    val.push(("until", until(w, l, human)));
+    val.push(("reason", reason(ctx, w, l, path)));
+    i32::from(std::fs::write(ours, render(w, &val)).is_err())
+}
+
+/// The merged until: the human's own, else the later of two, else none (one side holds with no end).
+fn until(w: &str, l: &str, human: bool) -> String {
+    let (wu, lu) = (field(w, "until"), field(l, "until"));
+    if human {
         wu
     } else if !wu.is_empty() && !lu.is_empty() {
         match (crate::clock::epoch_of(&lu), crate::clock::epoch_of(&wu)) {
@@ -67,8 +74,13 @@ pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> 
         }
     } else {
         String::new()
-    };
-    val.push(("until", until));
+    }
+}
+
+/// The merged reason: the winner's, with the loser's appended unless it is a claim or already said; a claim
+/// held on two machines is logged.
+fn reason(ctx: &Ctx, w: &str, l: &str, path: &str) -> String {
+    let f = |t: &str, k: &str| field(t, k);
     let (wr, lr, kind) = (f(w, "reason"), f(l, "reason"), f(w, "kind"));
     if kind == "claim" && f(w, "by") != f(l, "by") {
         ctx.log(
@@ -80,22 +92,19 @@ pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> 
             ),
         );
     }
-    let reason = if lr.is_empty() || wr.contains(lr.as_str()) || kind == "claim" {
-        wr
+    if lr.is_empty() || wr.contains(lr.as_str()) || kind == "claim" {
+        return wr;
+    }
+    let lead = if wr.is_empty() {
+        String::new()
     } else {
-        let lead = if wr.is_empty() {
-            String::new()
-        } else {
-            format!("{wr}; ")
-        };
-        format!(
-            "{lead}also set by {} since {}: {lr}",
-            f(l, "by"),
-            f(l, "since")
-        )
+        format!("{wr}; ")
     };
-    val.push(("reason", reason));
-    i32::from(std::fs::write(ours, render(w, &val)).is_err())
+    format!(
+        "{lead}also set by {} since {}: {lr}",
+        f(l, "by"),
+        f(l, "since")
+    )
 }
 
 /// The winner's lines with each merged value: a key's first line takes its value (an empty until goes), a later
