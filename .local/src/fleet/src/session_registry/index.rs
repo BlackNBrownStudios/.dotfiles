@@ -72,7 +72,20 @@ pub(crate) fn index(env: &Env, rebuild: bool, quiet: bool) -> i32 {
         }
         return 0;
     }
-    let old = old.unwrap_or_default();
+    let Some(n) = refresh(&recall, &old.unwrap_or_default(), &tmp, &file) else {
+        let _ = std::fs::remove_file(&tmp);
+        return 1;
+    };
+    let _ = std::fs::remove_file(&tmp);
+    if !quiet {
+        eprintln!("refreshed {n} session(s)");
+    }
+    0
+}
+
+/// Card what changed since the index's newest mtime into `tmp` and merge it over `old` into
+/// `file`, the fresh row of an id kept: how many rows were fresh, None on a failure.
+fn refresh(recall: &str, old: &str, tmp: &Path, file: &Path) -> Option<usize> {
     let floor = old
         .lines()
         .map(|l| crate::field(l, 3))
@@ -80,11 +93,10 @@ pub(crate) fn index(env: &Env, rebuild: bool, quiet: bool) -> i32 {
         .filter_map(|m| m.parse::<u64>().ok())
         .max()
         .unwrap_or(0);
-    if !cards(&recall, &["--since-mtime", &floor.to_string()], &tmp) {
-        let _ = std::fs::remove_file(&tmp);
-        return 1;
+    if !cards(recall, &["--since-mtime", &floor.to_string()], tmp) {
+        return None;
     }
-    let fresh = std::fs::read_to_string(&tmp).unwrap_or_default();
+    let fresh = std::fs::read_to_string(tmp).unwrap_or_default();
     let n = fresh.lines().count();
     if n > 0 {
         // New rows first, so the first seen of an id is the fresh one.
@@ -96,16 +108,10 @@ pub(crate) fn index(env: &Env, rebuild: bool, quiet: bool) -> i32 {
                 merged.push('\n');
             }
         }
-        if std::fs::write(&tmp, merged).is_err() || std::fs::rename(&tmp, &file).is_err() {
-            let _ = std::fs::remove_file(&tmp);
-            return 1;
-        }
+        std::fs::write(tmp, merged).ok()?;
+        std::fs::rename(tmp, file).ok()?;
     }
-    let _ = std::fs::remove_file(&tmp);
-    if !quiet {
-        eprintln!("refreshed {n} session(s)");
-    }
-    0
+    Some(n)
 }
 
 /// The index newest first, built first when there is none and refreshed first unless `cached`:
@@ -217,22 +223,7 @@ pub(crate) fn search(env: &Env, args: &[String]) -> i32 {
         interactive = false;
     }
     if !interactive {
-        let rows = filter(env, false, all, &q);
-        if rows.is_empty() {
-            eprintln!(
-                "No sessions matched '{q}'.\n\nFor a full-text sweep of every message:\n  {} search '{q}'",
-                Env::recall()
-            );
-            return 0;
-        }
-        println!(
-            "{:<8}  {:<5}  {:<6}  {:<20}  WHAT",
-            "ID", "AGE", "LIVE", "PROJECT"
-        );
-        for (_, r) in rows {
-            println!("{r}");
-        }
-        return 0;
+        return table(env, all, &q);
     }
     // It opens on the cached index, so the list is there at once, and refreshes the index
     // detached, so closing the popup does not kill it. Not a start:reload: rows reordering under
@@ -247,7 +238,42 @@ pub(crate) fn search(env: &Env, args: &[String]) -> i32 {
         let _ = crate::status(&mut cmd);
     }
     let rows = filter(env, true, all, &q);
-    let me_q = crate::quoted(&me);
+    let fzf_args = window_args(&crate::quoted(&me), &q, all);
+    let body: String = rows.iter().map(|(id, r)| format!("{id}\t{r}\n")).collect();
+    let id = pick(&fzf_args, &body);
+    if id.is_empty() {
+        return 0;
+    }
+    let mut a = Vec::new();
+    if window {
+        a.push("--window".to_string());
+    }
+    a.push(id);
+    super::resume::resume(env, &a)
+}
+
+/// The scriptable answer: a fixed-width table of the matches, or how to sweep every message.
+fn table(env: &Env, all: bool, q: &str) -> i32 {
+    let rows = filter(env, false, all, q);
+    if rows.is_empty() {
+        eprintln!(
+            "No sessions matched '{q}'.\n\nFor a full-text sweep of every message:\n  {} search '{q}'",
+            Env::recall()
+        );
+        return 0;
+    }
+    println!(
+        "{:<8}  {:<5}  {:<6}  {:<20}  WHAT",
+        "ID", "AGE", "LIVE", "PROJECT"
+    );
+    for (_, r) in rows {
+        println!("{r}");
+    }
+    0
+}
+
+/// The search window's fzf arguments: its own matcher off, each keystroke a `_filter` reload.
+fn window_args(me_q: &str, q: &str, all: bool) -> Vec<String> {
     let all_arg = if all { "--all " } else { "" };
     let hint = if all { "" } else { " | --all shows dispatched" };
     let mut fzf_args = vec![
@@ -263,23 +289,13 @@ pub(crate) fn search(env: &Env, args: &[String]) -> i32 {
         ),
         format!("--bind=ctrl-t:execute({me_q} prompts {{1}})"),
     ];
-    fzf_args.extend(super::layout::args(&me_q));
+    fzf_args.extend(super::layout::args(me_q));
     fzf_args.push(format!("--preview={me_q} show {{1}}"));
     fzf_args.push("--prompt=session> ".into());
     fzf_args.push(format!(
         "--header=enter resume | ctrl-t prompts | ctrl-g full-text{hint}"
     ));
-    let body: String = rows.iter().map(|(id, r)| format!("{id}\t{r}\n")).collect();
-    let id = pick(&fzf_args, &body);
-    if id.is_empty() {
-        return 0;
-    }
-    let mut a = Vec::new();
-    if window {
-        a.push("--window".to_string());
-    }
-    a.push(id);
-    super::resume::resume(env, &a)
+    fzf_args
 }
 
 /// fzf over `body` with `args`: the first field of the line picked, empty for none.

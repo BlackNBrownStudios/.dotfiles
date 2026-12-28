@@ -147,10 +147,8 @@ fn bad(msg: &str) -> i32 {
     2
 }
 
-/// `plans [--days N] [-n N] [--brief] <topic words>`: the plans whose titles best match, newest
-/// first among equals, each with its age, phases done of total, a Results mark and its epic.
-/// `--days 0` reads every plan; `--brief` is one line per plan, for the first-prompt preflight.
-pub(crate) fn plans(env: &Env, args: &[String]) -> i32 {
+/// `plans`' options: days (digits), n (above 0), brief, the topic; Err the exit of a bad call.
+fn parse(args: &[String]) -> Result<(String, String, bool, String), i32> {
     let (mut days, mut n, mut brief) = (DAYS.to_string(), N.to_string(), false);
     let mut words = Vec::new();
     let mut it = args.iter();
@@ -164,16 +162,27 @@ pub(crate) fn plans(env: &Env, args: &[String]) -> i32 {
     }
     let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     if !digits(&days) {
-        return bad("--days takes a number");
+        return Err(bad("--days takes a number"));
     }
     if !digits(&n) || n.parse::<u64>().unwrap_or(0) == 0 {
-        return bad("-n takes a number above 0");
+        return Err(bad("-n takes a number above 0"));
     }
     let q = words.join(" ");
     if q.is_empty() {
         eprintln!("usage: sessions plans [--days N] [-n N] <topic words>");
-        return 2;
+        return Err(2);
     }
+    Ok((days, n, brief, q))
+}
+
+/// `plans [--days N] [-n N] [--brief] <topic words>`: the plans whose titles best match, newest
+/// first among equals, each with its age, phases done of total, a Results mark and its epic.
+/// `--days 0` reads every plan; `--brief` is one line per plan, for the first-prompt preflight.
+pub(crate) fn plans(env: &Env, args: &[String]) -> i32 {
+    let (days, n, brief, q) = match parse(args) {
+        Ok(o) => o,
+        Err(rc) => return rc,
+    };
     let store = PathBuf::from(crate::planlinks::store());
     let file = cache(&store);
     let text = std::fs::read_to_string(&file).unwrap_or_default();
@@ -187,26 +196,9 @@ pub(crate) fn plans(env: &Env, args: &[String]) -> i32 {
         crate::clock::now() - days * 86_400
     };
     let rows: Vec<&str> = text.lines().collect();
-    // Each title a `## ` lesson for the scorer, tagged with its cache line; the number is no word to it.
-    let doc_text: String = rows
-        .iter()
-        .enumerate()
-        .filter(|(_, l)| crate::field(l, 0).parse::<i64>().unwrap_or(0) >= since)
-        .map(|(i, l)| format!("## {} [{}]\n\n", chars(crate::field(l, 2), 160), i + 1))
-        .collect();
-    let doc = dir().join(format!(".plans-doc.{}", std::process::id()));
-    if std::fs::write(&doc, doc_text).is_err() {
+    let Some(picks) = pick(env, &rows, since, &n, &q) else {
         return 1;
-    }
-    let (_, out) = crate::code_and_out(
-        Command::new(env.local.join("bin/lessons"))
-            .args(["pick", "-n", &n, "--matched", "--min-terms", MIN_TERMS])
-            .arg(&doc)
-            .arg(&q)
-            .stderr(Stdio::null()),
-    );
-    let _ = std::fs::remove_file(&doc);
-    let picks: Vec<usize> = out.lines().filter_map(pick_nr).collect();
+    };
     if picks.is_empty() {
         if !brief {
             let window = if days == 0 {
@@ -238,6 +230,30 @@ pub(crate) fn plans(env: &Env, args: &[String]) -> i32 {
         println!("{}", line(path, title, &age(mt), brief));
     }
     0
+}
+
+/// The cache line numbers (from 1) of the `n` titles since `since` that best match `q`, by
+/// `lessons pick` over each title as a `## ` lesson tagged with its line. None when the scratch
+/// doc cannot be written.
+fn pick(env: &Env, rows: &[&str], since: i64, n: &str, q: &str) -> Option<Vec<usize>> {
+    // The number is no word to the scorer.
+    let doc_text: String = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| crate::field(l, 0).parse::<i64>().unwrap_or(0) >= since)
+        .map(|(i, l)| format!("## {} [{}]\n\n", chars(crate::field(l, 2), 160), i + 1))
+        .collect();
+    let doc = dir().join(format!(".plans-doc.{}", std::process::id()));
+    std::fs::write(&doc, doc_text).ok()?;
+    let (_, out) = crate::code_and_out(
+        Command::new(env.local.join("bin/lessons"))
+            .args(["pick", "-n", n, "--matched", "--min-terms", MIN_TERMS])
+            .arg(&doc)
+            .arg(q)
+            .stderr(Stdio::null()),
+    );
+    let _ = std::fs::remove_file(&doc);
+    Some(out.lines().filter_map(pick_nr).collect())
 }
 
 /// One plan's row, or its `--brief` line. The brief line reads the epic line only: the full

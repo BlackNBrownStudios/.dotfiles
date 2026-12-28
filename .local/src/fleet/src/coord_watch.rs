@@ -546,6 +546,22 @@ fn follow(args: &[String]) -> Result<i32, Fail> {
             format!("{}\n", abs.display()),
         );
     }
+    watchable(plan, &open)?;
+    let _mark = arm(&state, sid.as_deref(), &abs);
+    let cursor = state.join(format!("{}.ts", stem(plan)));
+    opts.since = std::fs::read_to_string(&cursor)
+        .map(|t| t.trim_end_matches('\n').to_string())
+        .unwrap_or_else(|_| now_ts());
+    opts.cursor = Some(cursor);
+    if until {
+        let b = crate::var_or("COORD_WATCH_BATCH_S", BATCH_S);
+        opts.batch = Some(b.parse().map_err(|_| usage())?);
+    }
+    tail_filter(plan, &opts)
+}
+
+/// Refuses a ledger the watch could never end on: every line ticked, or a line no event carries.
+fn watchable(plan: &Path, open: &[String]) -> Result<(), Fail> {
     if open.is_empty() {
         return Err((
             TICKED,
@@ -555,7 +571,7 @@ fn follow(args: &[String]) -> Result<i32, Fail> {
             ),
         ));
     }
-    let left = unknown(&open);
+    let left = unknown(open);
     if !left.is_empty() {
         return Err((
             BAD,
@@ -566,42 +582,38 @@ fn follow(args: &[String]) -> Result<i32, Fail> {
             ),
         ));
     }
-    // The armed mark: stop-post.d/89-coord-watch.sh blocks a coordinator's turn end while no live
-    // watch of its own session is recorded here. A kill that skips the cleanup leaves the file; the
-    // reader checks the pid is a live coord-watch, so a stale file never passes.
-    let _mark = match &sid {
-        Some(sid) => {
-            let mark = state.join(format!("session-{sid}.pid"));
-            let _ = std::fs::write(&mark, format!("{} {}\n", std::process::id(), abs.display()));
-            Mark(Some(mark))
-        }
-        None => {
-            eprintln!(
-                "coord-watch: no CLAUDE_CODE_SESSION_ID, so no armed mark for the Stop check"
-            );
-            Mark(None)
-        }
+    Ok(())
+}
+
+/// The armed mark: stop-post.d/89-coord-watch.sh blocks a coordinator's turn end while no live
+/// watch of its own session is recorded here. A kill that skips the cleanup leaves the file; the
+/// reader checks the pid is a live coord-watch, so a stale file never passes.
+fn arm(state: &Path, sid: Option<&str>, abs: &Path) -> Mark {
+    let Some(sid) = sid else {
+        eprintln!("coord-watch: no CLAUDE_CODE_SESSION_ID, so no armed mark for the Stop check");
+        return Mark(None);
     };
-    let stem = plan
+    let mark = state.join(format!("session-{sid}.pid"));
+    let _ = std::fs::write(&mark, format!("{} {}\n", std::process::id(), abs.display()));
+    Mark(Some(mark))
+}
+
+/// The plan's file name without `.md`, the name of its cursor file.
+fn stem(plan: &Path) -> String {
+    let name = plan
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let stem = match stem.strip_suffix(".md") {
+    match name.strip_suffix(".md") {
         Some(s) if !s.is_empty() => s.to_string(),
-        _ => stem,
-    };
-    let cursor = state.join(format!("{stem}.ts"));
-    opts.since = std::fs::read_to_string(&cursor)
-        .map(|t| t.trim_end_matches('\n').to_string())
-        .unwrap_or_else(|_| now_ts());
-    opts.cursor = Some(cursor);
-    if until {
-        let b = crate::var_or("COORD_WATCH_BATCH_S", BATCH_S);
-        opts.batch = Some(b.parse().map_err(|_| usage())?);
+        _ => name,
     }
+}
+
+/// One tail follows both sources (-q: no file headers), and -F waits for a pull feed that no
+/// sync has written yet. Its own group, so a TERM to this watch ends it at once.
+fn tail_filter(plan: &Path, opts: &Opts) -> Result<i32, Fail> {
     signals::catch(&[signals::SIGTERM, signals::SIGINT, signals::SIGHUP]);
-    // One tail follows both sources (-q: no file headers), and -F waits for a pull feed that no
-    // sync has written yet. Its own group, so a TERM to this watch ends it at once.
     let mut cmd = Command::new("tail");
     cmd.args(["-q", "-n", REPLAY_LINES, "-F"])
         .arg(log())
@@ -617,7 +629,7 @@ fn follow(args: &[String]) -> Result<i32, Fail> {
     if let Some(out) = tail.stdout.take() {
         std::thread::spawn(move || relay(std::io::BufReader::new(out), tx));
     }
-    let rc = filter(plan, &opts, rx);
+    let rc = filter(plan, opts, rx);
     signals::release_group();
     let _ = tail.kill();
     let _ = tail.wait();

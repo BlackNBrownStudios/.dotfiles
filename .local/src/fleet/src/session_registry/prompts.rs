@@ -225,6 +225,7 @@ pub(crate) fn read(id: &str, utc: &str) -> i32 {
 /// A needle later prompts repeat ("continue", "yes") is searched again once per later repeat, so
 /// the pick lands on its own copy.
 pub(crate) fn jump(env: &Env, args: &[String]) -> i32 {
+    use super::resume::tmux;
     let arg = |i: usize| args.get(i).map_or("", String::as_str);
     let (id, utc, needle) = (arg(0), arg(1), arg(2));
     let at = super::resume::session_pane(id);
@@ -235,63 +236,47 @@ pub(crate) fn jump(env: &Env, args: &[String]) -> i32 {
     else {
         return read(id, utc);
     };
-    let later = prompt_rows(env, id).map_or(0, |rows| {
+    let session = win.split(':').next().unwrap_or(win);
+    // @tsv doubled each backslash in the needle; the screen has one.
+    let text = needle.replace("\\\\", "\\");
+    let go = [
+        ["select-window", "-t", win, ";"].as_slice(),
+        &["select-pane", "-t", pane, ";"],
+        &["switch-client", "-t", session, ";"],
+        &["copy-mode", "-t", pane, ";"],
+        &["send-keys", "-t", pane, "-X", "history-bottom", ";"],
+        &[
+            "send-keys",
+            "-t",
+            pane,
+            "-X",
+            "search-backward-text",
+            text.as_str(),
+        ],
+    ]
+    .concat();
+    if !tmux(&go) {
+        return read(id, utc);
+    }
+    let later = later_repeats(env, id, utc, needle);
+    if later > 0 {
+        let n = later.to_string();
+        tmux(&["send-keys", "-t", pane, "-N", &n, "-X", "search-again"]);
+    }
+    // Close the `sessions search --window` popup this runs in; with none open it does nothing.
+    tmux(&["display-popup", "-C"]);
+    0
+}
+
+/// How many prompts after the one at `utc` have the same needle.
+fn later_repeats(env: &Env, id: &str, utc: &str, needle: &str) -> usize {
+    prompt_rows(env, id).map_or(0, |rows| {
         rows.iter()
             .skip_while(|r| r[0] != utc)
             .skip(1)
             .filter(|r| r[2] == needle)
             .count()
-    });
-    let session = win.split(':').next().unwrap_or(win);
-    // @tsv doubled each backslash in the needle; the screen has one.
-    let text = needle.replace("\\\\", "\\");
-    let mut cmd = Command::new("tmux");
-    cmd.args([
-        "select-window",
-        "-t",
-        win,
-        ";",
-        "select-pane",
-        "-t",
-        pane,
-        ";",
-    ])
-    .args([
-        "switch-client",
-        "-t",
-        session,
-        ";",
-        "copy-mode",
-        "-t",
-        pane,
-        ";",
-    ])
-    .args(["send-keys", "-t", pane, "-X", "history-bottom", ";"])
-    .args(["send-keys", "-t", pane, "-X", "search-backward-text", &text])
-    .stderr(Stdio::null());
-    if !crate::status(&mut cmd).is_ok_and(|s| s.success()) {
-        return read(id, utc);
-    }
-    if later > 0 {
-        let mut again = Command::new("tmux");
-        again
-            .args([
-                "send-keys",
-                "-t",
-                pane,
-                "-N",
-                &later.to_string(),
-                "-X",
-                "search-again",
-            ])
-            .stderr(Stdio::null());
-        let _ = crate::status(&mut again);
-    }
-    // Close the `sessions search --window` popup this runs in; with none open it does nothing.
-    let mut close = Command::new("tmux");
-    close.args(["display-popup", "-C"]).stderr(Stdio::null());
-    let _ = crate::status(&mut close);
-    0
+    })
 }
 
 #[cfg(test)]

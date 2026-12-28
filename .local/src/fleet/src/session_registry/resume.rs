@@ -57,7 +57,7 @@ pub(crate) fn session_window(id: &str) -> Option<String> {
     session_pane(id).map(|at| at.split(' ').next().unwrap_or("").to_string())
 }
 
-fn tmux(args: &[&str]) -> bool {
+pub(super) fn tmux(args: &[&str]) -> bool {
     let mut cmd = Command::new("tmux");
     cmd.args(args).stderr(Stdio::null());
     crate::status(&mut cmd).is_ok_and(|s| s.success())

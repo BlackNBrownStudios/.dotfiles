@@ -145,46 +145,66 @@ fn term_width() -> usize {
     w.parse::<usize>().unwrap_or(100).max(60) // mechanism: the narrowest table still readable
 }
 
-pub(crate) fn list(env: &Env, args: &[String]) -> i32 {
-    let (mut scope_name, mut showall, mut liveonly) = (String::new(), false, false);
-    let mut limit = DEFAULT_LIMIT.to_string();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--all" => showall = true,
-            "--live" => liveonly = true,
-            "-n" => {
-                limit = it
-                    .next()
-                    .cloned()
-                    .unwrap_or_else(|| DEFAULT_LIMIT.to_string())
+/// `list`'s options: the registry key, whether every project shows, live rows only, the row cap.
+struct Opts {
+    key: String,
+    showall: bool,
+    liveonly: bool,
+    limit: usize,
+}
+
+impl Opts {
+    fn parse(args: &[String]) -> Opts {
+        let (mut scope_name, mut showall, mut liveonly) = (String::new(), false, false);
+        let mut limit = DEFAULT_LIMIT.to_string();
+        let mut it = args.iter();
+        while let Some(a) = it.next() {
+            match a.as_str() {
+                "--all" => showall = true,
+                "--live" => liveonly = true,
+                "-n" => {
+                    limit = it
+                        .next()
+                        .cloned()
+                        .unwrap_or_else(|| DEFAULT_LIMIT.to_string())
+                }
+                s if s.starts_with("--limit=") => limit = s["--limit=".len()..].to_string(),
+                s if s.starts_with("-n") => limit = s[2..].to_string(),
+                s => scope_name = s.to_string(),
             }
-            s if s.starts_with("--limit=") => limit = s["--limit=".len()..].to_string(),
-            s if s.starts_with("-n") => limit = s[2..].to_string(),
-            s => scope_name = s.to_string(),
+        }
+        let limit = if !limit.is_empty() && limit.bytes().all(|b| b.is_ascii_digit()) {
+            limit.parse().unwrap_or(DEFAULT_LIMIT)
+        } else {
+            DEFAULT_LIMIT
+        };
+        let key = if showall {
+            "--all".to_string()
+        } else if !scope_name.is_empty() {
+            scope_name
+        } else {
+            project_map::project_for_path(&pwd())
+        };
+        Opts {
+            key,
+            showall,
+            liveonly,
+            limit,
         }
     }
-    let limit: usize = if !limit.is_empty() && limit.bytes().all(|b| b.is_ascii_digit()) {
-        limit.parse().unwrap_or(DEFAULT_LIMIT)
-    } else {
-        DEFAULT_LIMIT
-    };
-    let key = if showall {
-        "--all".to_string()
-    } else if !scope_name.is_empty() {
-        scope_name
-    } else {
-        project_map::project_for_path(&pwd())
-    };
-    let mut rows = rows_of(env, &key);
+}
+
+pub(crate) fn list(env: &Env, args: &[String]) -> i32 {
+    let o = Opts::parse(args);
+    let mut rows = rows_of(env, &o.key);
     if rows.is_empty() {
-        eprintln!("No registered sessions for '{key}'.");
+        eprintln!("No registered sessions for '{}'.", o.key);
         return 0;
     }
-    let width = term_width();
-    let proj_w = if showall { 14 } else { 0 }; // mechanism: a project name's column
-                                               // 8 id + 2 + 6 age + 2 + 5 edits + 2 + 6 live + 2 + 1, then the project's column and its gap
-    let mut what_w = width.saturating_sub(34);
+    // mechanism: a project name's column
+    let proj_w = if o.showall { 14 } else { 0 };
+    // 8 id + 2 + 6 age + 2 + 5 edits + 2 + 6 live + 2 + 1, then the project's column and its gap
+    let mut what_w = term_width().saturating_sub(34);
     if proj_w > 0 {
         what_w = what_w.saturating_sub(proj_w + 2);
     }
@@ -200,37 +220,58 @@ pub(crate) fn list(env: &Env, args: &[String]) -> i32 {
             "ID", "AGE", "EDITS", "LIVE"
         );
     }
-    // A session registers when it Stops, so one started this minute runs unregistered: for the
-    // live view that is the row that matters, so it is made from the live state.
-    if liveonly {
-        for l in reg::live() {
-            if rows.iter().any(|r| r.id == l.id) {
-                continue;
-            }
-            let cwd = if l.cwd.is_empty() {
-                pwd()
-            } else {
-                l.cwd.clone()
-            };
-            rows.push(Row {
-                id: l.id.clone(),
-                updated: dash(l.start.clone()),
-                edits: "-".into(),
-                project: dash(project_map::project_for_path(&cwd)),
-                transcript: "-".into(),
-                prompt: "(running, not registered yet)".into(),
-            });
-        }
-        rows.sort_by_key(|r| std::cmp::Reverse(num(&r.updated)));
+    if o.liveonly {
+        add_unregistered(&mut rows);
     }
+    let (shown, total) = print_rows(&rows, &o, proj_w, what_w);
+    if !o.liveonly && total > shown {
+        let hint = if o.showall {
+            ""
+        } else {
+            " or --all for every project"
+        };
+        eprintln!(
+            "\n  {} more - `sessions list -n {total}`{hint}",
+            total - shown
+        );
+    }
+    0
+}
+
+/// A session registers when it Stops, so one started this minute runs unregistered: for the live
+/// view that is the row that matters, so it is made from the live state.
+fn add_unregistered(rows: &mut Vec<Row>) {
+    for l in reg::live() {
+        if rows.iter().any(|r| r.id == l.id) {
+            continue;
+        }
+        let cwd = if l.cwd.is_empty() {
+            pwd()
+        } else {
+            l.cwd.clone()
+        };
+        rows.push(Row {
+            id: l.id.clone(),
+            updated: dash(l.start.clone()),
+            edits: "-".into(),
+            project: dash(project_map::project_for_path(&cwd)),
+            transcript: "-".into(),
+            prompt: "(running, not registered yet)".into(),
+        });
+    }
+    rows.sort_by_key(|r| std::cmp::Reverse(num(&r.updated)));
+}
+
+/// Prints up to the cap of `rows` (live ones only under --live): how many it printed, of how many.
+fn print_rows(rows: &[Row], o: &Opts, proj_w: usize, what_w: usize) -> (usize, usize) {
     let (mut shown, mut total) = (0, 0);
-    for r in &rows {
+    for r in rows {
         let mark = marker(&r.id);
-        if liveonly && mark.is_empty() {
+        if o.liveonly && mark.is_empty() {
             continue;
         }
         total += 1;
-        if shown >= limit {
+        if shown >= o.limit {
             continue;
         }
         shown += 1;
@@ -250,18 +291,7 @@ pub(crate) fn list(env: &Env, args: &[String]) -> i32 {
             println!("{id:<8}  {age:<6}  {:>5}  {mark:<6}  {what}", r.edits);
         }
     }
-    if !liveonly && total > shown {
-        let hint = if showall {
-            ""
-        } else {
-            " or --all for every project"
-        };
-        eprintln!(
-            "\n  {} more - `sessions list -n {total}`{hint}",
-            total - shown
-        );
-    }
-    0
+    (shown, total)
 }
 
 /// What a session was about, best name first: the name it set itself, its AI title, its prompt.

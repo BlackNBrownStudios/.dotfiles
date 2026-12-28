@@ -112,23 +112,8 @@ pub fn main(args: &[String]) -> i32 {
         ),
         "plans" => plans::plans(&env, rest),
         "_filter" => index::filter_cmd(&env, rest),
-        "_branch" => {
-            // the branch a conversation last ran on (fleet-dispatch restore)
-            if let Some(b) =
-                reg::transcript_path(&env, arg1).and_then(|t| reg::last_branch(&t, false))
-            {
-                println!("{b}");
-            }
-            0
-        }
-        "_window" => {
-            if let Ok(id) = reg::resolve_id_quiet(&env, arg1) {
-                if let Some(w) = resume::session_window(&id) {
-                    println!("{w}");
-                }
-            }
-            0
-        }
+        "_branch" => branch(&env, arg1),
+        "_window" => window(&env, arg1),
         "show" => list::show(&env, arg1),
         "prompts" => prompts::prompts(&env, arg1),
         "_layout-next" => layout::next_cmd(),
@@ -145,4 +130,23 @@ pub fn main(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// `_branch <id>`: the branch a conversation last ran on (fleet-dispatch restore).
+fn branch(env: &Env, id: &str) -> i32 {
+    if let Some(b) = reg::transcript_path(env, id).and_then(|t| reg::last_branch(&t, false)) {
+        println!("{b}");
+    }
+    0
+}
+
+/// `_window <id>`: the tmux window a live session runs in, nothing when none.
+fn window(env: &Env, id: &str) -> i32 {
+    if let Some(w) = reg::resolve_id_quiet(env, id)
+        .ok()
+        .and_then(|id| resume::session_window(&id))
+    {
+        println!("{w}");
+    }
+    0
 }
