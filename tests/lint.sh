@@ -43,9 +43,28 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 # with origin/main, committed, staged or not (a file git does not track is not listed). Either way the house rules that read the tree
 # still run whole. No argument is the whole tree, CI's run: 630 files took 249 CPU-s on one core
 # (2026-12-05), and a session iterating on a change needs only its own files (ar-7708). Any other
-# argument is refused: a bare file list once linted the whole tree with nothing said.
-usage() { echo "usage: tests/lint.sh [--only <file>... | --changed]" >&2; exit 2; }
+# argument is refused: a bare file list once linted the whole tree with nothing said. `lint.sh --base` prints
+# the base the counting rules (5 on) hold a change to, and exits.
+usage() { echo "usage: tests/lint.sh [--only <file>... | --changed | --base]" >&2; exit 2; }
+# lint_base -> that base: LINT_BASE, else on a pull_request run the PR merge commit's first parent (the base
+# tip), else the merge base with origin/main; nothing when there is none (a merge queue run's shallow checkout).
+# Only the event says HEAD is GitHub's PR merge: a branch that merged origin/main has a second parent too,
+# and its first is the old branch head, which blamed main's lines on the branch (#6770, ar-11536).
+lint_base() {
+  if [ -n "${LINT_BASE:-}" ]; then
+    echo "$LINT_BASE"
+  elif [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && git rev-parse -q --verify HEAD^2 >/dev/null; then
+    git rev-parse HEAD^1
+  else
+    git merge-base HEAD origin/main 2>/dev/null || true
+  fi
+}
 case "${1-}" in
+  --base)
+    [ "$#" -eq 1 ] || usage
+    lint_base
+    exit 0
+    ;;
   --only)
     shift
     FILES=("$@")
@@ -214,13 +233,10 @@ ran+=("house-rules")
 # more uncovered ones than it did at the base; on the start path a time limit is measured (measured:
 # p99, tests/start-path-limits.baseline the ones before that rule), and a new limit (MAX, CAP, LIMIT, QUOTA, RESERVE,
 # SLOTS) or dispatch gate is load, cost, order or a fact; tests/lint-policy-defaults.py holds the rule. The
-# base it counts against: LINT_BASE, else a pull request's merge commit's first parent (CI), else the merge base
-# with origin/main; with none (a merge queue run's shallow checkout) the count is skipped and says so, the start-path rule
+# base it counts against is lint_base's; with none (a merge queue run's shallow checkout) the count is skipped and says so, the start-path rule
 # still runs: each queue entry's PR run held its own delta to its base tip at zero or less. The planted default is the negative control.
 if command -v python3 >/dev/null 2>&1; then
-  pd_base=${LINT_BASE:-}
-  [ -n "$pd_base" ] || ! git rev-parse -q --verify HEAD^2 >/dev/null || pd_base=$(git rev-parse HEAD^1)
-  [ -n "$pd_base" ] || pd_base=$(git merge-base HEAD origin/main 2>/dev/null) || pd_base=''
+  pd_base=$(lint_base)
   pd_args=(--no-base)
   [ -z "$pd_base" ] || pd_args=(--base "$pd_base")
   pd_plant=$(mktemp -d)
