@@ -512,6 +512,25 @@ STUB
   assert_equal "$(cat "$PUB/f")" v1
 }
 
+@test "negative control: the index.lock of a commit waiting in its editor stays, though no process holds it (ar-11758)" {
+  command -v fuser >/dev/null || skip 'no fuser'
+  local lk="$PUB/.git/index.lock" job kept=0
+  merge pub v2
+  mkfifo "$SANDBOX/ready" "$SANDBOX/go"
+  echo mine >>"$PUB/f"
+  GIT_EDITOR="echo >'$SANDBOX/ready'; read _ <'$SANDBOX/go'; false" git -C "$PUB" commit -a >/dev/null 2>&1 3>&- &
+  job=$!
+  read -r _ <"$SANDBOX/ready" || true
+  touch -d '20 minutes ago' "$lk"
+  assert_equal "$(fuser "$lk" 2>/dev/null)" ''
+  run "$PULL" --now "$PUB"
+  [ ! -e "$lk" ] || kept=1
+  echo >"$SANDBOX/go"
+  wait "$job" || true
+  assert_equal "$kept" 1
+  assert_output --partial "index.lock stays while git runs in $PUB"
+}
+
 @test "a fast-forward git refuses for another reason names git's error, not its last progress line (ar-11758)" {
   local real
   real=$(command -v git)
