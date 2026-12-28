@@ -931,6 +931,14 @@ ROWS
   echo "$K|nope|$SETTINGS_NOW||hand" > "$SETTINGS_OVERRIDES"
   CLAUDECODE=1 "$ST" end $K
   [ ! -s "$SETTINGS_OVERRIDES" ]
+  # the skip is the malformed row's alone: a human's window beside it, named by its start, is refused
+  "$ST" set $K 300 --for 1h
+  echo "$K|nope|$SETTINGS_NOW||hand" >> "$SETTINGS_OVERRIDES"
+  CLAUDECODE=1 run --separate-stderr "$ST" end $K "@$SETTINGS_NOW"
+  assert_failure 1
+  [[ "$stderr" == *"who: human"* ]] || fail "$stderr"
+  grep -q "^$K|300|$SETTINGS_NOW|$((SETTINGS_NOW + 3600))|" "$SETTINGS_OVERRIDES" || fail "the window was dropped"
+  : > "$SETTINGS_OVERRIDES"
   # negative control: a who: any key sets from the agent session
   CLAUDECODE=1 run "$ST" set runner.ask-judge.ENABLED no
   assert_success
