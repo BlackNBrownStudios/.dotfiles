@@ -641,6 +641,30 @@ impl System {
     }
 }
 
+/// A place in `slots` for `cmd`, waited for within `limit`, and what is left of `limit` after the
+/// wait. No slots: no place is needed. None free within `limit`: `cmd` is not run.
+fn place(
+    slots: Option<&Arc<Slots>>,
+    cmd: &str,
+    limit: Option<Duration>,
+) -> Result<(Option<Slot>, Option<Duration>), Failure> {
+    let Some(slots) = slots else {
+        return Ok((None, limit));
+    };
+    let asked = Instant::now();
+    let slot = slots.take(limit).ok_or_else(|| {
+        Failure::new(
+            Fail::NotRun,
+            format!(
+                "{cmd}: not run: {} commands were still running after {} s; read again",
+                slots.max,
+                limit.unwrap_or_default().as_secs()
+            ),
+        )
+    })?;
+    Ok((Some(slot), limit.map(|l| l.saturating_sub(asked.elapsed()))))
+}
+
 /// The command with no shell, answered within `limit` (none: it waits for the command to end), its
 /// data limit capped at `data` bytes and its start held for a slot in `slots`, when given. The
 /// wait for a slot counts against `limit`.
@@ -654,21 +678,7 @@ fn exec_capped(
     let (cmd, args) = argv
         .split_first()
         .ok_or_else(|| Failure::new(Fail::Refused, "empty command"))?;
-    let asked = Instant::now();
-    let slot = match slots {
-        None => None,
-        Some(s) => Some(s.take(limit).ok_or_else(|| {
-            Failure::new(
-                Fail::NotRun,
-                format!(
-                    "{cmd}: not run: {} commands were still running after {} s; read again",
-                    s.max,
-                    limit.unwrap_or_default().as_secs()
-                ),
-            )
-        })?),
-    };
-    let limit = limit.map(|l| l.saturating_sub(asked.elapsed()));
+    let (slot, limit) = place(slots, cmd, limit)?;
     let not_run = |e: std::io::Error| Failure::new(Fail::NotRun, format!("{cmd}: {e}"));
     let mut command = Command::new(cmd);
     if let Some(bytes) = data {
@@ -704,9 +714,8 @@ fn exec_capped(
     // ends and holds its slot till then.
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let out = child.wait_with_output();
+        let _ = tx.send(child.wait_with_output());
         drop(slot);
-        let _ = tx.send(out);
     });
     match rx.recv_timeout(limit) {
         Ok(out) => out.map_err(not_run),

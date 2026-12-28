@@ -109,7 +109,7 @@ journal() {
   assert_equal "$(jq -c '.event' "$LOG" | tr '\n' ' ')" '"start" "stop" "start" '
   assert_equal "$(jq -c 'select(.event == "stop") | [.at, .result, .code, .status, .reason, .oomd_killed, .via]' "$LOG")" \
     '["2026-12-28T18:21:31Z","signal","killed","KILL",null,77,"journal"]'
-  first=$(jq -r 'select(.event == "start") | .at' "$LOG" | head -n 1)
+  first=$(jq -rn 'first(inputs | select(.event == "start") | .at)' "$LOG")
   assert_equal "$(cat "$SANDBOX/journal.args")" "--user -u agent-web.service --since @$(jq -rn --arg a "$first" '$a | fromdate') -o json --output-fields=MESSAGE --no-pager -q"
 }
 
