@@ -208,6 +208,20 @@ build_fixture() {
   assert_line --partial 'the staged builds of agent-queue did not end'
 }
 
+@test "--build still exits 1 when a pass deletes the shared failed record before it reads it (hc-2333 review)" {
+  command -v flock >/dev/null || skip 'no flock'
+  build_fixture
+  # A pass's pass_start deletes $BUILD_DIR/failed; here it lands while --build waits for the after lock.
+  local real
+  real=$(command -v flock)
+  printf '#!/bin/sh\ncase "$*" in *after.lock*) rm -f "%s/failed" ;; esac\nexec "%s" "$@"\n' "$(build_dir)" "$real" >"$SANDBOX/bin/flock"
+  chmod +x "$SANDBOX/bin/flock"
+  touch "$SANDBOX/cargo.fail"
+  run "$PULL" --build agent-queue
+  assert_failure 1
+  assert_line --regexp '^~: agent-queue failed to build at [0-9a-f]{8}; the binary on disk is older$'
+}
+
 @test "a full round whose served stamp cannot be written still ends (hc-2333)" {
   command -v flock >/dev/null || skip 'no flock'
   build_fixture

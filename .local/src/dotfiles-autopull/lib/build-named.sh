@@ -25,7 +25,15 @@ staged_round() {
   local CUT='' BUILD_DEADLINE=''
   rm -f "$BUILD_TREE/failed"
   attach_rust
+  keep_failed
   [ -z "$CUT" ] || return 76
+}
+
+# keep_failed -> this round's failed builds ($BUILD_TREE/failed) appended to DOTFILES_AUTOPULL_FAILED_OUT, the
+# file of the --build that started it, while the round still holds its lock: a pass's pass_start and the next
+# after round delete the shared record, so build_named read it gone and linked an older binary (hc-2333 review).
+keep_failed() {
+  [ -z "${DOTFILES_AUTOPULL_FAILED_OUT:-}" ] || cat "$BUILD_TREE/failed" >>"$DOTFILES_AUTOPULL_FAILED_OUT" 2>/dev/null || :
 }
 
 # build_named <name>... -> what the builds of these tools at the public checkout's HEAD say: the staged
@@ -36,29 +44,39 @@ staged_round() {
 # The installer compiled every tool in the checkout, a second build tree, so a fleet-node install repeated
 # for 85 min what a pass had built an hour before (ctl-hel1 2026-12-22, hc-2333).
 build_named() {
-  local n rc
+  local n rc failed
   BUILD_NAMES="$*"
   mkdir -p "$CACHE_DIR" 2>/dev/null
+  export DOTFILES_AUTOPULL_FAILED_OUT="$CACHE_DIR/build-failed.$$"
+  : >"$DOTFILES_AUTOPULL_FAILED_OUT"
   for ((n = 0; n <= HOLD_PASSES; n++)); do
     rc=0
     if command -v flock >/dev/null 2>&1; then
-      DOTFILES_AUTOPULL_BUILD_NAMES="$BUILD_NAMES" flock -o "$CACHE_DIR/pass.lock" bash "$AUTOPULL_SELF" --staged-round || rc=$?
+      DOTFILES_AUTOPULL_BUILD_NAMES="$BUILD_NAMES" flock -o "$CACHE_DIR/pass.lock" bash "${AUTOPULL_SELF:?set by dotfiles-autopull}" --staged-round || rc=$?
     else
       staged_round || rc=$?
     fi
     [ "$rc" -eq 76 ] || break
   done
   after_build
+  failed=$(named_failed "$@")
+  rm -f "$DOTFILES_AUTOPULL_FAILED_OUT"
   if [ "$rc" -ne 0 ]; then
     announce "~: the staged builds of $* did not end (exit $rc); rerun: dotfiles-autopull --build $*"
     return 1
   fi
   # A build that failed at HEAD leaves an older binary in place, which the installer must not take as built.
-  local rev failed
-  rev=$(git -C "${REPOS[0]}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || return 0
-  failed=$(cat "$BUILD_DIR/failed" "$BUILD_DIR/after/failed" 2>/dev/null | awk -v rev="$rev" -v names=" $* " '
-    $1 == rev { for (i = 3; i <= NF; i++) if (index(names, " " $i " ") && !seen[$i]++) printf "%s ", $i }')
   [ -n "$failed" ] || return 0
-  announce "~: ${failed% } failed to build at ${rev:0:8}; the binary on disk is older"
+  announce "~: ${failed% at *} failed to build at ${failed##* at }; the binary on disk is older"
   return 1
+}
+
+# named_failed <name>... -> "<name> ... at <short rev>" of the named tools whose build failed at HEAD in this
+# --build's rounds (keep_failed), or nothing.
+named_failed() {
+  local rev out
+  rev=$(git -C "${REPOS[0]}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || return 0
+  out=$(awk -v rev="$rev" -v names=" $* " '
+    $1 == rev { for (i = 3; i <= NF; i++) if (index(names, " " $i " ") && !seen[$i]++) printf "%s ", $i }' "$DOTFILES_AUTOPULL_FAILED_OUT" 2>/dev/null)
+  [ -z "$out" ] || printf "%s at %s" "${out% }" "${rev:0:8}"
 }
