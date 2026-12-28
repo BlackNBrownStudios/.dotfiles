@@ -219,15 +219,25 @@ fn feed(cache: &Cache) -> Option<Value> {
     )
 }
 
-/// The board feed and the asks the idle annotation reads, each None when unreadable.
-type Idle = (Option<Value>, Option<HashMap<String, Ask>>);
+/// The board feed, the asks and the chain record's moves the idle annotation reads, each None when
+/// unreadable.
+type Idle = (
+    Option<Value>,
+    Option<HashMap<String, Ask>>,
+    Option<epic_idle::Moves>,
+);
 
 /// What `epics_doc` reads at once: the queue's items (None: unreadable), the forecast's fixed reads
-/// when the progress log has rows, the projects, and with `idle` the board feed and the asks.
+/// when the progress log has rows, the projects, the epic plans, the epic scores and baselines, and
+/// with `idle` the board feed, the asks and the moves. Each read is its own thread, so the page
+/// waits on the slowest one, not their sum (ar-11452: the moves and plans ran after the scope).
 struct Gathered {
     items: Option<Vec<Value>>,
     fx: Option<Fixed>,
     projects: Vec<Value>,
+    plans: Vec<Value>,
+    scores: Result<String, String>,
+    base: String,
     idle: Option<Idle>,
 }
 
@@ -244,16 +254,20 @@ fn gather(r: &Run, project: Option<&str>, idle: bool) -> Result<Gathered, String
                 project,
             })
         });
+        let plans = s.spawn(|| epicplans::read(&Real, &crate::planlinks::plan_dirs()));
+        let scores = s.spawn(|| epics::read_scores(&conf::outcomes_dir()?));
+        let base = s.spawn(|| epics::read_baselines(&progress::dir().join("epic-baselines.jsonl")));
         let extra = idle.then(|| {
             let feed = s.spawn(|| feed(r.cache));
             let asks = s.spawn(|| {
                 let (rc, text) = r.cache.read(&words("BENCH_ASKS_ALL_CMD"));
                 (rc == 0).then(|| epic_idle::asks(&text))
             });
-            (feed, asks)
+            let moves = s.spawn(|| epic_idle::moves(&reads::ingest_path(r.cache)));
+            (feed, asks, moves)
         });
         let idle = extra
-            .map(|(f, a)| Ok::<_, String>((join(f)?, join(a)?)))
+            .map(|(f, a, m)| Ok::<_, String>((join(f)?, join(a)?, join(m)?)))
             .transpose()?;
         Ok(Gathered {
             items: join(items)?,
@@ -262,6 +276,9 @@ fn gather(r: &Run, project: Option<&str>, idle: bool) -> Result<Gathered, String
                 None
             }),
             projects: join(projects)??,
+            plans: join(plans)?,
+            scores: join(scores)?,
+            base: join(base)?,
             idle,
         })
     })
@@ -273,6 +290,9 @@ fn epics_doc(r: &Run, project: Option<&str>, idle: bool) -> Result<Value, String
         items,
         fx,
         projects,
+        plans,
+        scores,
+        base,
         idle: extra,
     } = gather(r, project, idle)?;
     let all = items.clone().unwrap_or_else(|| {
@@ -287,16 +307,14 @@ fn epics_doc(r: &Run, project: Option<&str>, idle: bool) -> Result<Value, String
     let fc = fx
         .and_then(|fx| forecast_doc(r, &fx, "", Some(&open), false).ok())
         .map_or(Value::Null, |d| d.at("items").clone());
-    let outcomes_dir = conf::outcomes_dir()?;
-    let scores = epics::read_scores(&outcomes_dir)?;
+    let scores = scores?;
     let acc = sample::accuracy(&board::values_in(&scores, "epic scores")?, &cal()?)?;
     let mine = board::values_in(&epics::of_project(&scores, project), "epic scores")?;
-    let base = epics::read_baselines(&progress::dir().join("epic-baselines.jsonl"));
     let base = board::values_in(&epics::of_project(&base, project), "baselines")?;
     let mut doc = epics::epics(&epics::Input {
         t: r.t,
         projects: &projects,
-        plans: &epicplans::read(&Real, &crate::planlinks::plan_dirs()),
+        plans: &plans,
         items: &all,
         fc: &fc,
         map: &project_map(),
@@ -304,8 +322,7 @@ fn epics_doc(r: &Run, project: Option<&str>, idle: bool) -> Result<Value, String
         scores: &mine,
         acc: &acc,
     });
-    if let Some((feed, asks)) = extra {
-        let moves = epic_idle::moves(&reads::ingest_path(r.cache));
+    if let Some((feed, asks, moves)) = extra {
         epic_idle::annotate(
             &mut doc,
             &epic_idle::Inputs {

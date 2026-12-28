@@ -356,7 +356,7 @@ impl Add<'_> {
         }
         let takes = format!("{} {}", self.f("--takes"), self.phase_takes());
         let own = waitpath::added(&self.r.slug, self.f("--row"), &self.from, &takes);
-        if let Err(e) = writers::check_add_after(self.dir, &self.after, &own) {
+        if let Err(e) = writers::check_add_after(self.dir, &self.sprof, &self.after, &own) {
             return die(&e);
         }
         if self.running() && !self.carea.is_empty() {
