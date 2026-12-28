@@ -176,6 +176,8 @@ if [ "\$1" = add ]; then
   ! grep -qxF "\$slug" "$SANDBOX/aq.slugs" 2>/dev/null || { echo "agent-queue: already in the queue: \$slug" >&2; exit 1; }
   # aq.norunner: this host has no stowed runner conf, so a job add is refused as the real one refuses it (ar-10744)
   [ ! -e "$SANDBOX/aq.norunner" ] || ! printf '%s\n' "\$@" | grep -qx -- --run || { echo "agent-queue: --run names no agentctl runner: deploy-step has no /h/.config/agentctl/agents/deploy-step.conf" >&2; exit 1; }
+  # aq.afterfail: an item the add waits on is gone, so the queue refuses its --after (hc-2345)
+  [ ! -e "$SANDBOX/aq.afterfail" ] || ! printf '%s\n' "\$@" | grep -qx -- --after || { echo "agent-queue: --after gone: no item has that slug" >&2; exit 1; }
   printf '%s\n' "\${*%%\$'\n'*}" >>"$SANDBOX/aq.add"
   printf '%s\n---\n' "\${@: -1}" >>"$SANDBOX/aq.task"
   agent-panel caller --json | jq -r .kind >>"$SANDBOX/aq.pull"
@@ -483,6 +485,13 @@ step_cmds() {
   : >"$SANDBOX/aq.slugs"
   run "$LAND" 42 --item ship
   assert_success
+  assert_line "deploy: added $sd2 as a job (deploy-step $sd2): notes sync"
+  # a wait the queue refuses costs the wait, never the step: it goes in again waiting on nothing, said
+  printf '%s\n' apps/monitoring/helm-values.yaml >"$NOTES_FIXTURE/files"
+  : >"$SANDBOX/aq.slugs"; touch "$SANDBOX/aq.afterfail"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "deploy: warning: $sd2 goes in waiting on nothing: agent-queue: --after gone: no item has that slug"
   assert_line "deploy: added $sd2 as a job (deploy-step $sd2): notes sync"
 }
 

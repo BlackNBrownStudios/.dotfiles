@@ -505,7 +505,7 @@ impl Land {
             step,
             body,
             mut job,
-            after,
+            mut after,
         } = s;
         if title.is_empty() {
             title = format!("check(deploy): {step} (left by {})", self.c.pr_ref);
@@ -538,10 +538,20 @@ impl Land {
             }
             args.push(&text);
             let r = self.c.aq(&args);
-            if !job || !last(&r).starts_with("agent-queue: --run ") {
+            // A wait the queue refuses (an apply reaped since it was read) costs the wait, never the step.
+            let l = last(&r);
+            if job
+                && !after.is_empty()
+                && (l.starts_with("agent-queue: --after ") || l.contains("would never start"))
+            {
+                eprintln!("{label}: warning: {slug} goes in waiting on nothing: {l}");
+                after.clear();
+                continue;
+            }
+            if !job || !l.starts_with("agent-queue: --run ") {
                 break r;
             }
-            (why, job) = (last(&r), false);
+            (why, job) = (l, false);
             eprintln!("{label}: warning: {slug} goes in as a session, not a job: {why}");
         };
         let form = if job && !after.is_empty() {
