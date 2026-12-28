@@ -1044,17 +1044,13 @@ fn no_author_hold(after: &str, tags: &str, file: &str) -> Option<Hold> {
 }
 
 #[cfg(test)]
-#[path = "hold_desk_tests.rs"]
-mod desk_tests;
-
-#[cfg(test)]
 pub(super) mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
     use std::os::unix::fs::PermissionsExt;
 
     /// A program at `p` that runs `body` under sh.
-    pub(super) fn script(p: &Path, body: &str) -> String {
+    pub(in crate::queue) fn script(p: &Path, body: &str) -> String {
         write(p, &format!("#!/bin/sh\n{body}\n"));
         fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
         p.display().to_string()
@@ -1382,6 +1378,44 @@ pub(super) mod tests {
         Eval::new(&w).cache_rbw().hold("", "rbw:f/k", "", "", false);
         assert_eq!(reads(), 4);
         assert!(!f.exists());
+    }
+
+    #[test]
+    fn a_held_resource_holds_unless_it_grants_the_items_names_and_the_desk_goes_by_class() {
+        let s = Scratch::new("hold-desk");
+        let mut w = world(&s);
+        w.hold_bin = script(
+            &s.0.join("bin/agent-hold2"),
+            r#"case $1 in
+      check) for a; do [ "$a" = ar-9 ] && exit 0; done; [ "$2" = busy ] && { echo "held: busy by s1: why"; exit 1; }; exit 0;;
+      grants) echo ar-9;;
+      desks) echo desk;;
+      classes) printf 'other\t5\tthe default\nauth\t1\ta 2FA code\n';;
+    esac"#,
+        );
+        let granted = item(&w, "queued", "g", "row: ar:ar-9\n");
+        let held = item(&w, "queued", "h", "");
+        let mut e = Eval::new(&w);
+        // The granted item's row, read and ungated: its gates are not under test.
+        e.taken = Some(Box::new(gate::Taken::with_rows(
+            &w,
+            &[("ar-9", Some(&[]))],
+            &[],
+        )));
+        assert_eq!(
+            e.hold("", "hold:busy", &held, "", false).why,
+            "hold:busy (by s1: why)"
+        );
+        assert_eq!(e.hold("", "hold:busy", &granted, "", false).why, "");
+        // A free resource goes to the best class first: auth before other.
+        let other = item(&w, "queued", "o", "tags: hold:desk\n");
+        let auth = item(&w, "queued", "u", "tags: hold:desk desk:auth\n");
+        let mut e = Eval::new(&w);
+        assert_eq!(e.hold("", "hold:desk desk:auth", &auth, "", false).why, "");
+        assert_eq!(
+            e.hold("", "hold:desk", &other, "", false).why,
+            "hold:desk (behind u, auth)"
+        );
     }
 
     #[test]
