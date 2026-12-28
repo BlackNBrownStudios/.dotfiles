@@ -139,7 +139,7 @@ load 'fleet_dispatch_reap_pr'
 
 # The validation of #5882: a reap started a unit for every green PR, past the dispatch hold and the load pace, and
 # agent-land's overlay_gate runs bats here, so a backlog of 11 green PRs ran 11 at once.
-@test "reap: a green PR's headless land waits, with no lander, under the dispatch hold, the load pace with no worker open, and after the pass's one start" {
+@test "reap: a green PR's headless land waits, with no lander, under the dispatch hold, the load pace with no worker open, and the land units the load does not show yet" {
   local h1=1111111111111111111111111111111111111111 it
   pr_item OPEN
   run cmd_reap
@@ -161,15 +161,32 @@ load 'fleet_dispatch_reap_pr'
   it=$(agent-queue show fix-crash --json)
   run eval 'pr_fj() { return 3; }; headless_land fix-crash "$it" o/game#12 "$h1"'
   assert_failure
-  headless_started=1 run headless_land fix-crash "$(agent-queue show fix-crash --json)" o/game#12 "$h1"
+  # Land units started this second, more than the cores: the load reads idle, but they hold a core each (ar-11873).
+  local now; now=$(date +%s)
+  land_starts() { local i; for ((i = 0; i < $(nproc) * 2; i++)); do printf '%s ' "$now"; done; }
+  run headless_land fix-crash "$(agent-queue show fix-crash --json)" o/game#12 "$h1"
   assert_success
-  run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} waits for its headless agent-land, no lander: this pass started its one headless land" "$FLEET_DISPATCH_JOURNAL"
+  run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} waits for its headless agent-land, no lander: load .* plus .* it does not show yet of the .* started" "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
   assert_not_called '--unit fleet-land-fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .headless_land // "", .land_tries // ""] | join("|")')" "review||"
-  # NEGATIVE CONTROL: with every gate open the same reap starts it, a start the environment names included (cmd_reap's own count).
-  headless_started=1 run cmd_reap
+  # NEGATIVE CONTROL: with every gate open the same reap starts it; no flag of an earlier start in this reap holds it.
+  unset -f land_starts
+  run cmd_reap
   assert_output --partial "landing queue item fix-crash headless (PR o/game#12 green at ${h1:0:12}, unit fleet-land-fix-crash)"
+}
+
+@test "land_starts: the start epoch of each active fleet-land unit, for the load gate" {
+  stub systemctl 'printf "ActiveState=active\nActiveEnterTimestamp=@100\n\nActiveState=inactive\nActiveEnterTimestamp=@200\n\nActiveState=active\nActiveEnterTimestamp=@300\n"'
+  run land_starts
+  assert_output '100 300'
+  # NEGATIVE CONTROL: an active unit with no start time, or no user manager at all, is no land
+  stub systemctl 'printf "ActiveState=active\nActiveEnterTimestamp=\n"'
+  run land_starts
+  assert_output ''
+  stub systemctl 'exit 1'
+  run land_starts
+  assert_output ''
 }
 
 # The validation of #5882 at cb6368d2: under this machine's load the PR waited with no lander, where a lander could

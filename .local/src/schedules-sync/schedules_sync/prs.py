@@ -218,14 +218,16 @@ def dispatch_wake(why):
 def pr_events(forge, repo, rows, was, last, finished):
     """The PR events a sync saw, for the wake: each PR `was` (number -> state before the write) held OPEN
     that a row of this read has MERGED or CLOSED, and each open PR of `last` (the store after the write)
-    whose head a run that finished this pass (`finished`, its shas) left FAIL (pr_checks). A PR the store
-    did not hold yet (a cold read) is no event."""
+    whose head a run that finished this pass (`finished`, its shas) left FAIL or PASS (pr_checks): red or
+    green, the green one landed by the reap the kick starts (fleet-dispatch kick_reap). A PR the store did
+    not hold yet (a cold read) is no event."""
     out = [f"#{r['number']} {r['state'].lower()}" for r in rows
            if r.get("state") in ("MERGED", "CLOSED") and was.get(r["number"]) == "OPEN"]
     heads = [dict(r) for r in last.values() if r.get("state") == "OPEN" and r.get("head_sha") in finished] if finished else []
     if heads:
         pr_checks(forge, repo, heads)
-        out += [f"#{r['number']} red" for r in heads if r.get("ci") == "FAIL"]
+        out += [f"#{r['number']} {color}" for r in heads
+                for color in [{"FAIL": "red", "PASS": "green"}.get(r.get("ci"))] if color]
     return out
 
 
@@ -264,8 +266,9 @@ def sync_prs(forge, repo, host, t, wait=True, finished=()):
     agent-land never stalls behind a pass's cold read. A deferred read (GhDeferred) is None too, with
     the entry keeping it: the reserve never defers agent-land, the one verb caller that needs the answer.
     A stored OPEN PR that now reads MERGED or CLOSED, or an open PR's head that a run in `finished` (the
-    shas of the runs this pass saw finish) left red, wakes a fleet-dispatch kick once (dispatch_wake), which
-    resumes a session parked on that PR (fleet-dispatch unpark_pr_waits)."""
+    shas of the runs this pass saw finish) left red or green, wakes a fleet-dispatch kick once (dispatch_wake),
+    which resumes a session parked on that PR (fleet-dispatch unpark_pr_waits) and, on a green one, starts the
+    reap that lands it (kick_reap)."""
     name = pr_name(forge, repo, host)
     events = []
     os.makedirs(PRS_DIR, exist_ok=True)

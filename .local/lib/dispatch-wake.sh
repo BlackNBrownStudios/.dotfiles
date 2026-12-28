@@ -27,7 +27,7 @@
 # one that did not reach it, and for a worker's add: worker_wake), a fleet-sessions
 # write of the state document (its live count dropped: a session that just finished is live in it until a
 # write drops it), schedules-sync's PR sync (a PR merged or closed, or a red head: a session parked on it
-# resumes, unpark_pr_waits). The 15-minute `fleet-dispatch run` stays the resync for a start the gates held.
+# resumes, unpark_pr_waits; a green head: the kick starts the reap that lands it, kick_reap). The 15-minute `fleet-dispatch run` stays the resync for a start the gates held.
 #
 # Never fails and never waits: a wake that is not written is read by the next timed pass.
 # shellcheck source=agent-store.sh

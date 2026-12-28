@@ -3,7 +3,7 @@
 //! Its `fleet-dispatch store` ops, each taking the flags of `load_read` (the caller's own settings, so
 //! a shell's or a test's value is the one read):
 //! pace-load                  `<load> <load1> <busy> <load15>`: the load judged (Reading::busy_judged), then each reading (`-` for one unread)
-//! pending-load < record      `<starts> <cores>`: the sessions started in the last settle window and the cores they hold until that reading shows them; exit 1, said, on a record it cannot read
+//! pending-load < record      `<starts> <cores>`: the sessions started in the last settle window, and the headless lands of `--lands`, and the cores they hold until that reading shows them; exit 1, said, on a record it cannot read
 //! load-why < record          why the load holds a start, or nothing
 //! machine-why < record       fleet-assess's hold and load-why's, `; `-joined, or nothing
 
@@ -167,13 +167,30 @@ fn pending(epochs: &[i64], now: i64, win: i64, decay: Option<i64>, fresh: i64) -
     (n + fresh, sum + fresh as f64)
 }
 
-/// `pending` over the record on stdin, as `<starts>` and `<cores>`; None when the record cannot be
-/// read, since the starts are then unknown, never 0, and the load gate holds. A start's load arrives
-/// minutes late on the 1-min average, so a loop of starts that each read the load sees the same low
-/// number; counting the starts closes that.
+/// The start epochs of `--lands` (lib/adopt.sh land_starts: each live headless agent-land unit's,
+/// space-separated, empty or absent for none). A word that is no epoch is an error, never a land
+/// dropped from the count.
+fn land_epochs(c: &Call) -> Result<Vec<i64>, String> {
+    c.flag("--lands")
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(|w| {
+            w.parse()
+                .map_err(|_| format!("{}: --lands {w} is not an epoch", c.op))
+        })
+        .collect()
+}
+
+/// `pending` over the record on stdin and the headless lands of `--lands`, as `<starts>` and
+/// `<cores>`; None when the record cannot be read, since the starts are then unknown, never 0, and
+/// the load gate holds. A start's load arrives minutes late on the 1-min average, so a loop of
+/// starts that each read the load sees the same low number; counting the starts closes that. A
+/// headless land runs agent-land's overlay gate here and holds a core as a session start does, so
+/// it is counted the same way: any number start while the load has room, none past it (ar-11873).
 fn pending_load(c: &Call, r: &Reading) -> Result<Option<(i64, String)>, String> {
     let win = super::op::int(c, "--settle-min")? * 60;
     let fresh = super::op::int(c, "--fresh")?;
+    let lands = land_epochs(c)?;
     if need(c, "--record")? != "ok" {
         return Ok(None);
     }
@@ -181,7 +198,8 @@ fn pending_load(c: &Call, r: &Reading) -> Result<Option<(i64, String)>, String> 
         return Ok(None);
     };
     let now = clock::now();
-    let epochs = started_epochs(&rows, now, now - win);
+    let mut epochs = started_epochs(&rows, now, now - win);
+    epochs.extend(lands);
     let decay = r.busy_judged().map(|(_, span)| *span);
     let (n, sum) = pending(&epochs, now, win, decay, fresh);
     Ok(Some((n, format!("{sum:.1}"))))
@@ -255,6 +273,7 @@ const FLAGS: &[&str] = &[
     "--max",
     "--settle-min",
     "--fresh",
+    "--lands",
     "--loadavg",
     "--proc-stat",
     "--cpus",
@@ -361,6 +380,23 @@ mod tests {
         assert_eq!(pending(&[900], 1000, 600, Some(60), 2), (2, 2.0));
         // an event stamped ahead of now is no older than now
         assert_eq!(pending(&[1100], 1000, 600, Some(60), 0), (1, 1.0));
+    }
+
+    #[test]
+    fn the_headless_lands_are_read_from_lands_and_a_word_that_is_no_epoch_is_refused() {
+        let call = |a: &[&str]| {
+            Call::parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>(), &[]).unwrap()
+        };
+        assert_eq!(
+            land_epochs(&call(&["pending-load", "--lands", "900 970"])),
+            Ok(vec![900, 970])
+        );
+        // three lands started this second each hold a core, as three session starts do
+        assert_eq!(pending(&[1000; 3], 1000, 600, None, 0), (3, 3.0));
+        // NEGATIVE CONTROL: no flag and an empty one are no lands; a word that is no epoch is an error
+        assert_eq!(land_epochs(&call(&["pending-load"])), Ok(vec![]));
+        assert_eq!(land_epochs(&call(&["pending-load", "--lands", ""])), Ok(vec![]));
+        assert!(land_epochs(&call(&["pending-load", "--lands", "900 @970"])).is_err());
     }
 
     #[test]

@@ -411,6 +411,23 @@ fresh_starts() {
   TOTAL_LIVE=$(( TOTAL_LIVE + ${fresh:-0} ))
 }
 
+# kick_reap -- a wake that names a PR's head turned green (schedules-sync pr_events: `pr-event <repo> #N green`) starts
+# `fleet-dispatch reap` as the transient unit fleet-dispatch-reap, so a parked green PR starts its headless land
+# (own_parked_pr, headless_land) when it turns green, not at the next timed pass 15 to 30 minutes on (ar-11873). Its
+# own unit: a reap takes seconds to minutes, past a kick's, and outlives the kick's oneshot cgroup. While one runs
+# the start fails and is said: that reap, the next green wake or the timed pass reads the PR. It runs from / with
+# this PATH, as dispatch_land does, so the reap reads the same settings as a timed pass's.
+kick_reap() {
+  [[ " ${KICK_WAKE:-} " == *" pr-event "*" green"[,\ ]* ]] || return 0
+  if systemd-run --user --unit fleet-dispatch-reap --collect --quiet -p WorkingDirectory=/ "--setenv=PATH=$PATH" -- \
+    "$SPLIT_BIN/fleet-dispatch" reap </dev/null 9>&- 2>/dev/null; then
+    say "kick: a PR turned green, reap started in unit fleet-dispatch-reap to land it [wake $KICK_WAKE]"
+  else
+    say "kick: a PR turned green, but no reap started (unit fleet-dispatch-reap runs already, or no user manager): that reap or the next pass lands it"
+  fi
+  pass_mark "${KICK_ROUND:-}green reap"
+}
+
 # kick_start -- cmd_kick past its lock: the gates, the room, the starts.
 kick_start() {
   local live room gap
@@ -418,8 +435,9 @@ kick_start() {
   # The dispatch stage's hold (stage_held, stage-hold.sh) starts nothing, as cmd_run reads it.
   ! stage_held dispatch >/dev/null || { settle NOOP "kick: held (agent-hold dispatch), starting nothing"; return 0; }
   # A PR's merge, close or red head is a wake of its own (schedules-sync): its parked session resumes here,
-  # within a kick, not at the next timed pass.
+  # within a kick, not at the next timed pass. A green head starts the reap that lands it (kick_reap).
   unpark_pr_waits; pass_mark "${KICK_ROUND:-}pr waits"
+  kick_reap
   # The gates (agent-queue gate --all, a board read) once a kick, in its first round (cmd_kick): a later round
   # starts queue items, which no gate read holds, and a read a round cost 1 to 8 s of each (ar-7539). A failed
   # read (GATES_FAILED) stays failed for the kick; only board-row paths read it, and a kick starts none.
