@@ -60,6 +60,8 @@ set -uo pipefail
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
 # shellcheck source=../lib/crate-links.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/crate-links.sh"
+# shellcheck source=../lib/git-locks.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/git-locks.sh"
 # The stowed checkouts, whatever $DOTFILES and $DOTFILES_PRIVATE say: those point a script at a
 # worktree, and a session that set one and landed ran skill-deploy against its worktree, every skill
 # link a CONFLICT (ar-6970). Exported, so every step this pass runs reads them too.
@@ -1250,6 +1252,22 @@ stage_build() {
   install_built new
 }
 
+# unlocked <checkout> <name> <branch> <head> -> succeeds when no lock a fast-forward needs is left: a dead one
+# is removed with a line (git_lock_clear). One that stays holds the merge, since git writes the files and the
+# index before it takes HEAD's lock: a refused one left razer's checkout with 103 staged files on its old head.
+unlocked() {
+  local lk out
+  for lk in "$1/.git/index.lock" "$1/.git/HEAD.lock" "$1/.git/refs/heads/$3.lock"; do
+    [ -e "$lk" ] || continue
+    if out=$(git_lock_clear "$lk"); then
+      announce "$2: $out"
+    elif [ -e "$lk" ]; then # a live git may have let it go meanwhile
+      announce "$2: not fast-forwarded, $3 stays at ${4:0:8}: $out"
+      return 1
+    fi
+  done
+}
+
 # pull <checkout> -> one line on stdout saying what happened, after build_at's and install_built's
 # lines and one line per file restore_no_work restored; every outcome but "already current" is logged,
 # so the silent shell pass leaves a trace of a checkout it could not move. The public checkout, outside
@@ -1295,6 +1313,7 @@ pull() {
   # The merge waits for this build by design: until then the checkout stays whole on the old head.
   [ -z "$stage" ] || stage_build "$repo" "$up"
   if [ -n "$stage" ] && stays "$name" "$branch" "$head" "$up" "$CUT" "$repo"; then return 0; fi
+  unlocked "$repo" "$name" "$branch" "$head" || return 0
   if out=$(git -C "$repo" merge --ff-only "$up" 2>&1) ||
     { restore_no_work "$repo" "$name" "$out" && out=$(git -C "$repo" merge --ff-only "$up" 2>&1); }; then
     [ -z "$stage" ] || install_built
@@ -1309,7 +1328,7 @@ pull() {
     if [ -n "$files" ]; then
       announce "$name: not fast-forwarded, $branch stays at ${head:0:8}: local files in the way: $files"
     else
-      announce "$name: not fast-forwarded, $branch stays at ${head:0:8}: $(printf '%s\n' "$out" | tail -n 1)"
+      announce "$name: not fast-forwarded, $branch stays at ${head:0:8}: $(printf '%s\n' "$out" | awk '/^(error|fatal):/ { e = $0; exit } { l = $0 } END { print (e != "" ? e : l) }')"
     fi
   fi
 }
