@@ -607,10 +607,13 @@ shellcheck_verdict() {
 # ── the run ──────────────────────────────────────────────────────────────────
 rules sed-subjects source-guards pipe-readers bare-sleep
 py_rules policy-defaults argjson
-rules retired-names return-traps untraced-source
+rules retired-names untraced-source
 py_rules mktemp-owner
 rules dispatch-dir redirect-order fork-loop
 py_rules waiting-state dead-code port-ratchet old-names layers
+# A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
+adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))
+[ -z "$adrift" ] || { echo "lint: the rule lists and the rule_ functions differ:" $adrift >&2; rc=1; }
 batches=0
 if [ "${#FILES[@]}" -eq 0 ]; then
   echo "shellcheck: no shell file to check (--only or --changed named none)"

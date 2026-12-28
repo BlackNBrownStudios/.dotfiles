@@ -372,6 +372,17 @@ realrepo() {
   [[ "$stderr" == *"lint: shellcheck-20 did not finish"* ]] || fail "$stderr"
 }
 
+@test "lint.sh fails on a listed rule with no function, and on a rule function no list names (ar-11787)" {
+  realrepo
+  cd "$W"
+  run tests/lint.sh --only tests/lint.sh
+  refute_output --partial 'the rule lists'
+  sed -i.orig 's/^rule_layers()/rule_strays()/' tests/lint.sh
+  run tests/lint.sh --only tests/lint.sh
+  assert_failure
+  assert_output --partial 'the rule lists and the rule_ functions differ: layers strays'
+}
+
 @test "lint.sh stops the shellcheck pass at LINT_DEADLINE, naming how far it got and the pod's CPU (ar-10331)" {
   realrepo
   local sc="$BATS_TEST_TMPDIR/sc" calls="$BATS_TEST_TMPDIR/sc-calls" files=() i

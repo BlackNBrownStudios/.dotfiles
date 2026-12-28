@@ -237,7 +237,7 @@ EOF
   assert_line 'lint: RUST_TESTS=0 [Save cargo]'
 }
 
-@test "every tests.yml job but the hosted queue-bin and fast runs where the one &pool or &job-pod anchor says" {
+@test "every tests.yml job but the hosted queue-bin, fast and lint runs where the one &pool or &job-pod anchor says" {
   run runs_on "$WF"
   assert_success
   [[ "$output" == *"&pool "* ]] || fail "no job defines the &pool anchor: $output"
@@ -251,9 +251,9 @@ EOF
   assert_output 'gate'
   # Negative control: a job pasting the job-pod expression is named.
   jp=$(sed -nE 's/^    runs-on: &job-pod (.*)$/\1/p' "$WF")
-  awk -v jp="$jp" '/^  lint:$/ { l = 1 } l && /^    runs-on: \*job-pod$/ { print "    runs-on: " jp; l = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/pasted.yml"
+  awk -v jp="$jp" '/^  notes:$/ { l = 1 } l && /^    runs-on: \*job-pod$/ { print "    runs-on: " jp; l = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/pasted.yml"
   run off_pool "$BATS_TEST_TMPDIR/pasted.yml"
-  assert_output 'lint'
+  assert_output 'notes'
 }
 
 @test "the &job-pod anchor is the pool the image job names with its image, else the &pool choice" {
@@ -265,7 +265,7 @@ EOF
   assert_output 1
   # The image job names the pool only beside its image, so a --failed rerun reusing both agrees.
   # Only a merge_group run reads the queue set's variable, and unset it falls back to the PR set's (ar-11442).
-  run grep -cxF -- "      job-pod: \${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && (github.event_name == 'merge_group' && vars.LINUX_RUNNER_JOB_POD_QUEUE || vars.LINUX_RUNNER_JOB_POD) || '' }}" "$WF"
+  run grep -cxF -- "      job-pod: \${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.editors.outputs.ref != '' && (github.event_name == 'merge_group' && vars.LINUX_RUNNER_JOB_POD_QUEUE || vars.LINUX_RUNNER_JOB_POD) || '' }}" "$WF"
   assert_output 1
   run grep -cE '^[^#]*LINUX_RUNNER_JOB_POD_QUEUE' "$WF"
   assert_output 1
@@ -371,24 +371,24 @@ image_faults() {
 @test "no job loads the test image inside its own pod, and a job on the job pod runs in the image job's image (ar-11381)" {
   run runs_on "$WF"
   run awk '$2 ~ /^[&*]job-pod$/ { print $1 }' <<<"$output"
-  assert_output "$(printf '%s\n' ui queue-bin-base notes-bin notes lint fail-before)"
+  assert_output "$(printf '%s\n' ui queue-bin-base notes-bin notes fail-before)"
   run image_faults "$WF"
   assert_success
   assert_output ''
-  # Negative controls: lint without its container, and with a test-image step that always runs.
-  sed '/^  lint:$/,/^  [a-z]/{/^      image: /d}' "$WF" >"$BATS_TEST_TMPDIR/nocontainer.yml"
+  # Negative controls: notes without its container, and with a test-image step that always runs.
+  sed '/^  notes:$/,/^  [a-z]/{/^      image: /d}' "$WF" >"$BATS_TEST_TMPDIR/nocontainer.yml"
   run image_faults "$BATS_TEST_TMPDIR/nocontainer.yml"
-  assert_output 'lint: no job container from the image job'
-  sed "/^  lint:\$/,/^  [a-z]/ s/^      - if: needs.image.outputs.job-image == ''\$/      - if: always()/" "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
+  assert_output 'notes: no job container from the image job'
+  sed "/^  notes:\$/,/^  [a-z]/ s/^      - if: needs.image.outputs.rust-image == ''\$/      - if: always()/" "$WF" >"$BATS_TEST_TMPDIR/unguarded.yml"
   run image_faults "$BATS_TEST_TMPDIR/unguarded.yml"
-  assert_output 'lint: loads the test image inside it'
+  assert_output 'notes: loads the test image inside it'
   # One that does not wait for the image job would run before the registry holds the image.
-  sed '/^  lint:$/,/^  [a-z]/{/^    needs: image$/d}' "$WF" >"$BATS_TEST_TMPDIR/nowait.yml"
+  sed '/^  notes:$/,/^  [a-z]/ s/^    needs: \[image, /    needs: [/' "$WF" >"$BATS_TEST_TMPDIR/nowait.yml"
   run image_faults "$BATS_TEST_TMPDIR/nowait.yml"
-  assert_output 'lint: does not need the image job'
-  # notes runs in the rust stage: its load guarded on the lean image is still a load inside it, and
+  assert_output 'notes: does not need the image job'
+  # notes runs in the rust stage: its load guarded on the editors image is still a load inside it, and
   # a container image that is no output of the image job is no job container.
-  sed "/^  notes:\$/,/^  [a-z]/ s/needs.image.outputs.rust-image == ''/needs.image.outputs.job-image == ''/" "$WF" >"$BATS_TEST_TMPDIR/wrongguard.yml"
+  sed "/^  notes:\$/,/^  [a-z]/ s/needs.image.outputs.rust-image == ''/needs.image.outputs.editors-image == ''/" "$WF" >"$BATS_TEST_TMPDIR/wrongguard.yml"
   run image_faults "$BATS_TEST_TMPDIR/wrongguard.yml"
   assert_output 'notes: loads the test image inside it'
   sed "/^  notes:\$/,/^  [a-z]/ s/^      image: .*/      image: debian:trixie-slim/" "$WF" >"$BATS_TEST_TMPDIR/foreign.yml"
@@ -502,8 +502,8 @@ kinds() {
   assert_success
   # The cheapest stage with the tools each job runs (tests/Dockerfile): the pool's link is shared,
   # so a job that loads more than it uses can run out its timeout in the restore (ar-5632).
-  # The fast job runs in editors: some of its files run bun or nvim.
-  assert_output "$(printf '%s\n' 'fail-before chosen' 'fast editors' 'image lean,editors,rust,full,full,full,full,full' 'lint lean' 'notes rust' 'notes-bin rust' 'queue-bin rust' 'queue-bin-base rust' 'rust full' 'ui full')"
+  # The fast job runs in editors: some of its files run bun or nvim. lint loads it too, the stage the hosted cache holds.
+  assert_output "$(printf '%s\n' 'fail-before chosen' 'fast editors' 'image editors,rust,full,full,full,full,full' 'lint editors' 'notes rust' 'notes-bin rust' 'queue-bin rust' 'queue-bin-base rust' 'rust full' 'ui full')"
   # The fail-before job's kind is an expression: editors, or rust when the image job flags a changed file that reads NOTES_BIN or needs the toolchain.
   run grep -F "TEST_IMAGE_KIND: \${{ (needs.image.outputs.fail-before-notes == 'true' || needs.image.outputs.fail-before-toolchain == 'true') && 'rust' || 'editors' }}" "$WF"
   assert_success
@@ -511,7 +511,7 @@ kinds() {
   run grep -cE '^FROM .* AS (rust|editors)$' "$BATS_TEST_DIRNAME/../Dockerfile"
   assert_output 2
   # Negative control: a job with no kind is named "-".
-  sed '/TEST_IMAGE_KIND: lean   # shellcheck/d' "$WF" >"$BATS_TEST_TMPDIR/nokind.yml"
+  sed '/TEST_IMAGE_KIND: editors   # the stage hosted/d' "$WF" >"$BATS_TEST_TMPDIR/nokind.yml"
   run kinds "$BATS_TEST_TMPDIR/nokind.yml"
   assert_line 'lint -'
 }
@@ -1033,7 +1033,7 @@ own_triggers() { sed -n '/^on:$/,/^[a-z]/{s/^  \([a-z_]*\):.*/\1/p}' "$1"; }
   refute_line pull_request
 }
 
-@test "the hosted image seeder builds the image kinds the hosted fast and queue-bin jobs load, on main, never on a pull request" {
+@test "the hosted image seeder builds the image kinds the hosted fast, lint and queue-bin jobs load, on main, never on a pull request" {
   local seed="$BATS_TEST_DIRNAME/../../.github/workflows/hosted-image.yml" want got
   # A seeder on another set saves keys no job asks for.
   want=$(python3 -I -c 'import sys, yaml
