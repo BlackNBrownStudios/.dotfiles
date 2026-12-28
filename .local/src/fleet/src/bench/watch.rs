@@ -256,10 +256,25 @@ pub fn quarantine_open(quarantine: &str, name: &str, now: i64) -> bool {
         .is_some_and(|u| u.parse::<i128>().is_ok_and(|u| u > i128::from(now)))
 }
 
+/// The line a probe prints when its source is stale only because a hold in force stops the runner
+/// that writes it (`source held: <agent-hold check's held: line>`), e.g. fleet-bench bottleneck under a
+/// runners hold (ar-11648). Not agent-hold's own `held: ` prefix, which hold-age's red prints.
+pub const SOURCE_HELD: &str = "source held: ";
+
+/// Whether the watch's newest reading (`<state>/<name>.out`) says a hold blinds its source: it reads
+/// held, a warning as a quarantine is, until the next poll finds the hold released (ar-11648).
+pub fn held(state: &str, name: &str) -> bool {
+    lines_of(&format!("{state}/{name}.out"))
+        .iter()
+        .any(|l| l.len() > SOURCE_HELD.len() && l.starts_with(SOURCE_HELD))
+}
+
 /// watch_quarantined: a quarantine holds, open and covering every red line the watch names now
-/// (ar-3916). Past UNTIL, or once it names a red it was not taken on, the watch reads red again.
+/// (ar-3916), or the reading says a hold blinds its source ([`held`]). Past UNTIL, or once it names a
+/// red it was not taken on, the watch reads red again.
 pub fn quarantined(quarantine: &str, state: &str, name: &str, now: i64) -> bool {
-    quarantine_open(quarantine, name, now) && uncovered(quarantine, state, name).is_empty()
+    held(state, name)
+        || (quarantine_open(quarantine, name, now) && uncovered(quarantine, state, name).is_empty())
 }
 
 /// Whether `<name>.yaml.paused` is there. Its state is kept for when it resumes, but it is no
@@ -442,6 +457,44 @@ mod tests {
         assert!(
             !quarantine_open(&q, "w", 100),
             "an ended quarantine is empty"
+        );
+    }
+
+    // ar-11648: the 2026-12-23 full pause held the shepherd 4.4 days and fleet-bottleneck read TRIP on
+    // its stale sampler with no fault; a reading that says a hold blinds it reads held, not red.
+    #[test]
+    fn a_source_a_hold_blinds_reads_held_with_no_quarantine() {
+        let s = Scratch::new("watch-held");
+        let (q, st) = (path(&s, "q"), path(&s, "st"));
+        write(
+            &s.0.join("st/w.out"),
+            "TRIP exit 2 (want 0)\nbottleneck --check stalled: the newest session sample is older than 20 minutes\n",
+        );
+        assert!(!held(&st, "w"));
+        assert!(
+            !quarantined(&q, &st, "w", 100),
+            "a stale source with no hold is red"
+        );
+        write(
+            &s.0.join("st/w.out"),
+            "TRIP exit 2 (want 0)\nsource held: held: runners since 2026-12-23T22:48 by human: full pause\npage: low\n",
+        );
+        assert!(held(&st, "w"));
+        assert!(
+            quarantined(&q, &st, "w", 100),
+            "held, with no quarantine record"
+        );
+        assert!(
+            quarantined("", &st, "w", 100),
+            "held, with no quarantine dir"
+        );
+        write(
+            &s.0.join("st/w.out"),
+            "TRIP exit 1\nheld: runners\nsource held: \n",
+        );
+        assert!(
+            !held(&st, "w"),
+            "agent-hold's own held: line or an empty one is no hold on the source"
         );
     }
 }

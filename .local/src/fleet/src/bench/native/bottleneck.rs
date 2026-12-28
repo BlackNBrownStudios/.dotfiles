@@ -20,11 +20,12 @@
 use super::io;
 use super::{conf, throughput_run};
 use crate::bench::scorecard::{self, Bottleneck, STALLED, WAITING};
-use crate::bench::{board, progress, sample, vals};
+use crate::bench::{board, progress, sample, vals, watch};
 use crate::call::{whole, Call};
 use crate::json::{self, Value};
 use agent_core::prom::{self, HOSTED, W};
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 const USAGE: &str = "usage: fleet-bench bottleneck [--json | --check [stalled|waiting|pools]]";
 
@@ -150,13 +151,42 @@ fn bound(name: &str) -> Result<Value, String> {
         .ok_or_else(|| format!("no {name} in {bars}"))
 }
 
+/// The runners hold in force that stops the session sampler (the shepherd, a oneshot runner), as
+/// agent-hold check's `held: <resource> ...` line; None when neither `runners` nor `runners.<host>`
+/// holds or a check could not run. The two agentctl@.service and .local/lib/runners-hold.sh read, and
+/// as there only check's exit 1 is a hold, so a broken agent-hold never reads held.
+fn runners_held() -> Option<String> {
+    let cmd = io::words(&conf::get("BENCH_HOLD_CHECK_CMD"));
+    let (prog, args) = cmd.split_first()?;
+    let host = format!("runners.{}", crate::hosts::short_name());
+    ["runners", host.as_str()].into_iter().find_map(|r| {
+        let out = crate::output(
+            Command::new(prog)
+                .args(args)
+                .args([r, "--no-caller"])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .ok()?;
+        (out.status.code() == Some(1)).then(|| {
+            let mark = format!("held: {r}");
+            let said = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .find(|l| l.starts_with(&mark))
+                .map(str::to_string);
+            said.unwrap_or(mark)
+        })
+    })
+}
+
 /// `--check stalled` and `--check waiting`: the line naming each session whose unbroken run up to the
 /// newest sample is past `<check>_session_hours_max`, or nothing. Stalled is a session STALLED, not held
 /// by the human, not blind and not paged to the human after a failed takeover; waiting is one waiting on
 /// the human (NEEDS: an ask, a prompt or permission, a plan to approve), not held, paged or not (ar-9452).
 /// An error when the bar is unset or the sampler is stale (its newest sample older than two cadences), so
-/// a dead sampler never reads as clear. A run that began before the window reads whole (the sampler's
-/// carry, ar-9480), so a bar past BENCH_WINDOW_H can trip.
+/// a dead sampler never reads as clear; under a runners hold that stops it, the error adds a
+/// `source held:` line and `page: low`, so the watch reads held, not red (ar-11648). A run that began
+/// before the window reads whole (the sampler's carry, ar-9480), so a bar past BENCH_WINDOW_H can trip.
 fn check_now(name: &str, kind: (&str, &str), t: i64) -> Result<String, String> {
     let max = bound(&format!("{name}_session_hours_max"))?;
     let cap = conf::whole("BENCH_GAP_CAP_MIN")?;
@@ -164,10 +194,17 @@ fn check_now(name: &str, kind: (&str, &str), t: i64) -> Result<String, String> {
     let rows = samples(t).map_err(unread)?;
     let newest = rows.iter().map(|r| r.at("epoch").f()).fold(0.0, f64::max);
     if t as f64 - newest > (cap * 60) as f64 {
-        return Err(format!(
+        let stale = format!(
             "the newest session sample in {} is older than {cap} minutes",
             progress::dir().display()
-        ));
+        );
+        return Err(match runners_held() {
+            Some(held) => format!(
+                "{stale}, while a runners hold stops the sampler\n{}{held}\npage: low",
+                watch::SOURCE_HELD
+            ),
+            None => stale,
+        });
     }
     let stats = window(&rows, t).map_err(unread)?;
     Ok(scorecard::bottleneck_now(&stats, &max, kind))
