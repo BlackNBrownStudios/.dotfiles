@@ -32,6 +32,142 @@ const STATUSES: [&str; 6] = ["open", "asked", "accepted", "rejected", "expired",
 /// A failure the caller prints as `agent-propose: <msg>` and exits 1 on (the bash `die`).
 type Die = String;
 
+/// What `add` was asked to file, its flags read and checked.
+#[derive(Default)]
+struct AddArgs {
+    stream: String,
+    project: String,
+    verb: String,
+    arg: String,
+    why: String,
+    evidence: String,
+    key: String,
+    title: String,
+}
+
+impl AddArgs {
+    /// The open record for this proposal, filed as `id` at `created`.
+    fn record(&self, id: &str, created: &str, expires: &str) -> Value {
+        let s = |v: &str| json::text(v);
+        Value::obj(vec![
+            ("id", s(id)),
+            ("stream", s(&self.stream)),
+            ("project", s(&self.project)),
+            ("title", s(&self.title)),
+            ("why", s(&self.why)),
+            ("evidence", s(&self.evidence)),
+            ("verb", s(&self.verb)),
+            ("arg", s(&self.arg)),
+            ("key", s(&self.key)),
+            ("status", s("open")),
+            ("created", s(created)),
+            ("expires", s(expires)),
+        ])
+    }
+}
+
+/// `add`'s flags and title; the key defaults to stream/project/title.
+fn add_args(args: &[String]) -> Result<AddArgs, Die> {
+    let mut a = AddArgs::default();
+    let mut i = 0;
+    while i < args.len() && args[i].starts_with("--") {
+        let flag = args[i].as_str();
+        let Some(v) = args.get(i + 1).cloned() else {
+            return Err(format!("add: {flag} needs a value"));
+        };
+        match flag {
+            "--stream" => a.stream = v,
+            "--project" => a.project = v,
+            "--verb" => a.verb = v,
+            "--arg" => a.arg = v,
+            "--why" => a.why = v,
+            "--evidence" => a.evidence = v,
+            "--key" => a.key = v,
+            _ => return Err(format!("add: unknown flag {flag}")),
+        }
+        i += 2;
+    }
+    a.title = args[i..].join(" ");
+    if a.stream.is_empty() || a.project.is_empty() || a.title.is_empty() {
+        return Err("add needs --stream, --project and a title".into());
+    }
+    // gate: none
+    match a.verb.as_str() {
+        "queue" | "mem0" if a.arg.is_empty() => {
+            return Err(format!("add: --verb {} needs --arg", a.verb))
+        }
+        "queue" | "mem0" | "none" => {}
+        _ => {
+            return Err("add: --verb must be queue, mem0 or none (a row goes through the outbox: notes ptask <project> --owner agent add)".into())
+        }
+    }
+    if a.key.is_empty() {
+        a.key = format!("{}/{}/{}", a.stream, a.project, a.title);
+    }
+    Ok(a)
+}
+
+/// `list`'s flags: json or not, the status (open by default) and the stream filter.
+fn list_args(args: &[String]) -> Result<(bool, String, String), Die> {
+    let (mut as_json, mut status, mut stream) = (false, "open".to_string(), String::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" => as_json = true,
+            "--status" | "--stream" => {
+                let v = it
+                    .next()
+                    .filter(|v| !v.is_empty())
+                    .ok_or_else(|| format!("list: {a} needs a value"))?;
+                if a == "--status" {
+                    status = v.clone();
+                } else {
+                    stream = v.clone();
+                }
+            }
+            _ => return Err(format!("list: unknown arg {a}")),
+        }
+    }
+    if !STATUSES.contains(&status.as_str()) {
+        return Err(format!("list: no status {status}"));
+    }
+    Ok((as_json, status, stream))
+}
+
+/// The tab-separated lines of `list`: id, status, stream, project, created day, title. 0, or 5
+/// with jq's words on stderr when a cell cannot be printed, as the bash's jq exited.
+fn print_rows(rows: &[Value]) -> i32 {
+    for r in rows {
+        let created = match r.at("created") {
+            Value::Null => Value::Null,
+            Value::Str(c) => json::text(&c.chars().take(10).collect::<String>()),
+            v => {
+                eprintln!("jq: error: {} cannot be sliced", v.to_json());
+                return 5;
+            }
+        };
+        let cells = [
+            r.at("id"),
+            r.at("status"),
+            r.at("stream"),
+            r.at("project"),
+            &created,
+            r.at("title"),
+        ]
+        .iter()
+        .map(|v| json::tsv_cell(v))
+        .collect::<Result<Vec<_>, _>>();
+        match cells {
+            Ok(c) => println!("{}", c.join("\t")),
+            Err(e) => {
+                eprintln!("jq: error: {e}");
+                return 5;
+            }
+        }
+    }
+    0
+}
+
 /// The store and its settings, read once from the environment.
 struct Store {
     dir: PathBuf,
@@ -272,48 +408,14 @@ impl Store {
     }
 
     fn add(&self, args: &[String]) -> Result<i32, Die> {
-        let (mut stream, mut project, mut verb, mut arg) =
-            (String::new(), String::new(), String::new(), String::new());
-        let (mut why, mut evidence, mut key) = (String::new(), String::new(), String::new());
-        let mut i = 0;
-        while i < args.len() && args[i].starts_with("--") {
-            let flag = args[i].as_str();
-            let Some(v) = args.get(i + 1).cloned() else {
-                return Err(format!("add: {flag} needs a value"));
-            };
-            match flag {
-                "--stream" => stream = v,
-                "--project" => project = v,
-                "--verb" => verb = v,
-                "--arg" => arg = v,
-                "--why" => why = v,
-                "--evidence" => evidence = v,
-                "--key" => key = v,
-                _ => return Err(format!("add: unknown flag {flag}")),
-            }
-            i += 2;
-        }
-        let title = args[i..].join(" ");
-        if stream.is_empty() || project.is_empty() || title.is_empty() {
-            return Err("add needs --stream, --project and a title".into());
-        }
-        // gate: none
-        match verb.as_str() {
-            "queue" | "mem0" if arg.is_empty() => return Err(format!("add: --verb {verb} needs --arg")),
-            "queue" | "mem0" | "none" => {}
-            _ => {
-                return Err("add: --verb must be queue, mem0 or none (a row goes through the outbox: notes ptask <project> --owner agent add)".into())
-            }
-        }
-        if key.is_empty() {
-            key = format!("{stream}/{project}/{title}");
-        }
+        let a = add_args(args)?;
         let _lock = self.lock()?;
         self.sweep()?;
         // A repeat is the open record, or a decision still kept: a rejected idea is not asked again
         // nightly. An expired one was never decided, so it may come back.
         let seen = self.records().unwrap_or_default().into_iter().rfind(|r| {
-            r.at("key").as_str() == Some(key.as_str()) && r.at("status").as_str() != Some("expired")
+            r.at("key").as_str() == Some(a.key.as_str())
+                && r.at("status").as_str() != Some("expired")
         });
         if let Some(id) = seen.map(|r| r.at("id").clone()) {
             if !matches!(id, Value::Null | Value::Bool(false)) {
@@ -321,54 +423,17 @@ impl Store {
             }
             return Ok(0);
         }
-        let t = now();
-        let id = crate::sha256::hex(key.as_bytes())[..12].to_string();
+        let id = crate::sha256::hex(a.key.as_bytes())[..12].to_string();
         let expires = epoch_of(&format!("+{} days", self.ttl))
             .map(utc_z)
             .unwrap_or_default();
-        let s = |v: &str| json::text(v);
-        let rec = Value::obj(vec![
-            ("id", s(&id)),
-            ("stream", s(&stream)),
-            ("project", s(&project)),
-            ("title", s(&title)),
-            ("why", s(&why)),
-            ("evidence", s(&evidence)),
-            ("verb", s(&verb)),
-            ("arg", s(&arg)),
-            ("key", s(&key)),
-            ("status", s("open")),
-            ("created", s(&utc_z(t))),
-            ("expires", s(&expires)),
-        ]);
-        self.write(&id, &rec)?;
+        self.write(&id, &a.record(&id, &utc_z(now()), &expires))?;
         println!("{id}");
         Ok(0)
     }
 
     fn list(&self, args: &[String]) -> Result<i32, Die> {
-        let (mut as_json, mut status, mut stream) = (false, "open".to_string(), String::new());
-        let mut it = args.iter();
-        while let Some(a) = it.next() {
-            match a.as_str() {
-                "--json" => as_json = true,
-                "--status" | "--stream" => {
-                    let v = it
-                        .next()
-                        .filter(|v| !v.is_empty())
-                        .ok_or_else(|| format!("list: {a} needs a value"))?;
-                    if a == "--status" {
-                        status = v.clone();
-                    } else {
-                        stream = v.clone();
-                    }
-                }
-                _ => return Err(format!("list: unknown arg {a}")),
-            }
-        }
-        if !STATUSES.contains(&status.as_str()) {
-            return Err(format!("list: no status {status}"));
-        }
+        let (as_json, status, stream) = list_args(args)?;
         let all = match self.records() {
             Ok(r) => r,
             Err(e) => {
@@ -396,35 +461,7 @@ impl Store {
             println!("{}", Value::Arr(rows).to_json());
             return Ok(0);
         }
-        for r in &rows {
-            let created = match r.at("created") {
-                Value::Null => Value::Null,
-                Value::Str(c) => json::text(&c.chars().take(10).collect::<String>()),
-                v => {
-                    eprintln!("jq: error: {} cannot be sliced", v.to_json());
-                    return Ok(5);
-                }
-            };
-            let cells = [
-                r.at("id"),
-                r.at("status"),
-                r.at("stream"),
-                r.at("project"),
-                &created,
-                r.at("title"),
-            ]
-            .iter()
-            .map(|v| json::tsv_cell(v))
-            .collect::<Result<Vec<_>, _>>();
-            match cells {
-                Ok(c) => println!("{}", c.join("\t")),
-                Err(e) => {
-                    eprintln!("jq: error: {e}");
-                    return Ok(5);
-                }
-            }
-        }
-        Ok(0)
+        Ok(print_rows(&rows))
     }
 
     fn show(&self, id: &str) -> Result<i32, Die> {
