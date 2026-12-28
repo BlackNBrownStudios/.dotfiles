@@ -41,8 +41,14 @@ _fh_core() {
     echo "fleet-hosts: agent-core is not on PATH; build it: cargo build --release --features front --manifest-path ~/.dotfiles/.local/src/fleet/Cargo.toml" >&2
     return 127
   }
-  FLEET_INVENTORY="${FLEET_INVENTORY-}" FLEET_HOSTS_GROUP="$FLEET_HOSTS_GROUP" FLEET_FETCH_SECS="$FLEET_FETCH_SECS" FLEET_SSH_TIMEOUT="$FLEET_SSH_TIMEOUT" FLEET_HOST="$FLEET_HOST" \
-    agent-core hosts "$@"
+  # The ssh path reads these from its environment: a caller's unexported copy (a `local`, fleet_ssh_bound's) reaches it too.
+  local -a pass=()
+  local v
+  for v in FLEET_HOSTS_JSON FLEET_SSH_DEADLINE FLEET_SSH_WEDGED_DIR FLEET_SSH_STDIN FLEET_SSH_TTY; do
+    [ -z "${!v+x}" ] || pass+=("$v=${!v}")
+  done
+  env "${pass[@]}" FLEET_INVENTORY="${FLEET_INVENTORY-}" FLEET_HOSTS_GROUP="$FLEET_HOSTS_GROUP" FLEET_FETCH_SECS="$FLEET_FETCH_SECS" \
+    FLEET_SSH_TIMEOUT="$FLEET_SSH_TIMEOUT" FLEET_HOST="$FLEET_HOST" agent-core hosts "$@"
 }
 
 # fleet_inventory_repo -> home-config's checkout, from the project map; rc 1 with no word on a
@@ -134,10 +140,7 @@ fleet_host() { fleet_hosts | jq -c --arg n "$1" 'select(.name == $n)' 2>/dev/nul
 # in a `while read` loop must not eat the loop's input. A call naming this machine ($FLEET_HOST) runs here, never over
 # ssh. FLEET_SSH_DEADLINE and FLEET_SSH_WEDGED_DIR: fleet_ssh_bound below. The roster is read once per shell
 # (fleet_hosts) and handed to the call, which is host_ssh.rs's.
-fleet_host_run() {
-  fleet_hosts >/dev/null
-  if [ -n "${FLEET_HOSTS_JSON+x}" ]; then FLEET_HOSTS_JSON=$FLEET_HOSTS_JSON _fh_core run "$@"; else _fh_core run "$@"; fi
-}
+fleet_host_run() { fleet_hosts >/dev/null; _fh_core run "$@"; }
 
 # fleet_put <name> <path> [<stale path>...] -- stdin: a document the lease holder publishes; written on the
 # worker as <path> under its ${XDG_STATE_HOME:-~/.local/state}, renamed into place so no reader there sees

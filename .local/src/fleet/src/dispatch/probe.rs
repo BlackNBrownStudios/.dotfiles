@@ -2,7 +2,7 @@
 //! what a pass places by: load, memory, sessions, its kit, its harnesses and its missing checkouts.
 //!
 //! Its `fleet-dispatch store` op (cli.rs routes each call to this table):
-//! probe-hosts --kept NAMES [--worker W] < rows   probe each inventory row, and print what fills the shell's HOST_* maps: a NUL-ended map, name and value each time (hosts.sh probe_hosts)
+//! probe-hosts --kept NAMES < rows   probe each inventory row, and print what fills the shell's HOST_* maps: a NUL-ended map, name and value each time (hosts.sh probe_hosts)
 
 use super::op::Ops;
 use crate::ask::sys::{run, Opt};
@@ -12,7 +12,7 @@ use crate::json::{self, Value};
 use std::collections::BTreeMap;
 use std::io::Write;
 
-pub(crate) const OPS: &Ops = &[("probe-hosts", &["--kept", "--worker"], 0, probe_op)];
+pub(crate) const OPS: &Ops = &[("probe-hosts", &["--kept"], 0, probe_op)];
 
 /// What a worker's own shell runs, `$0` the mode (`kept`, or `_` for a full probe) and `$@` the
 /// harnesses to ask about. One line in single-quote-free sh: tests/fleet-agent-smoke.sh reads it here.
@@ -42,7 +42,7 @@ fn repo_path(s: &str) -> bool {
 
 impl Ask {
     /// The ask of one inventory row: a placed worker, or the lease holder's own (`holder`), whose
-    /// fleet_place is only about taking a holder's items. With `worker`, that one alone, placed or not: a
+    /// fleet_place is only about taking a holder's items. With `worker`, that one alone, placed or not (`one`): a
     /// hand start asks the one it names.
     fn of(row: &Value, worker: Option<&str>, kept: &[&str]) -> Option<Ask> {
         let name = row.at("name").text();
@@ -183,7 +183,7 @@ pub(crate) fn one(rows: &[Value], worker: &str) -> BTreeMap<String, BTreeMap<Str
 fn probe_op(c: &Call) -> Result<i32, String> {
     let kept: Vec<&str> = need(c, "--kept")?.split_whitespace().collect();
     let rows = json::values(&c.stdin_text()?);
-    let ask = |r| Ask::of(r, c.flag("--worker"), &kept);
+    let ask = |r| Ask::of(r, None, &kept);
     let asks: Vec<Ask> = rows.iter().filter_map(ask).collect();
     let mut out = String::new();
     for (a, answer) in asks.iter().zip(answers(&asks)) {

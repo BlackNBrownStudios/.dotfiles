@@ -288,7 +288,7 @@ mod tests {
             v.join(" "),
             format!("ssh -n -T -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -p 2222 kb@h {REMOTE_ENV} 'printf' '%s\n' ")
         );
-        assert_eq!(v.len(), 15);
+        assert_eq!(v.len(), 16);
     }
 
     #[test]

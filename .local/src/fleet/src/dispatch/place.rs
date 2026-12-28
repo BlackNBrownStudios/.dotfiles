@@ -14,8 +14,6 @@
 //! remote-open                      exit 0 when some worker takes a session now
 //! hand-host-why NAME ITEM          why a hand start of the item (its JSON) would overfill that worker, from a probe of it now (the table's maps are not read)
 //! host-lacks-clone NAME DIR        exit 0 when the roster lists DIR for the worker and its probe found no checkout there
-//! hand-host-why NAME ITEM          why a hand start of the item (its JSON) would overfill that worker, from a probe of it now; the table's maps are not read
-//! host-lacks-clone NAME DIR        exit 0 when the roster lists DIR for the worker and its probe found no checkout there
 //! store-split-why                  why no worker can see what this machine writes to the store now, or nothing
 //! booked                           `hub booked --json` as one line, or the line saying why it is unread
 
@@ -462,7 +460,9 @@ fn rooms(t: &Table, own: bool) -> Vec<(String, String)> {
 /// This machine's own row is the table's as given.
 fn hand_why(t: &mut Table, host: &str, need: i64) -> Option<String> {
     if host != t.me {
-        t.maps = super::probe::one(&t.roster, host);
+        for (map, rows) in super::probe::one(&t.roster, host) {
+            t.maps.entry(map).or_default().extend(rows);
+        }
         t.maps
             .entry("var".into())
             .or_default()
