@@ -176,6 +176,19 @@ pub fn shared(rel: &str, args: &[&str], o: &Opt) -> Ran {
     run(&words, o)
 }
 
+/// mem0's one caller in the crate: `lib/mem0.sh` run as a program (it reads MEM0_BASE_URL and the key
+/// from the private overlay, so the URL never enters this repo), or `lib`, a copy a test names.
+pub fn mem0(lib: Option<&str>, args: &[&str], o: &Opt) -> Ran {
+    match lib {
+        Some(f) => {
+            let mut words = vec!["bash", f];
+            words.extend_from_slice(args);
+            run(&words, o)
+        }
+        None => shared("lib/mem0.sh", args, o),
+    }
+}
+
 /// Wake a fleet-dispatch kick (dispatch-wake.sh `wake`), `why` its reason.
 pub fn dispatch_wake(why: &str) {
     use crate::queue::itemevent::{wake, WAKE_LIB};

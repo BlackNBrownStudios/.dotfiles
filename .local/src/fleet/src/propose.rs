@@ -46,7 +46,7 @@ struct Store {
     /// Where an expiring proposal is asked.
     ask_cmd: String,
     /// Where the mem0 verb posts, a lib that reads MEM0_BASE_URL and its key from the private overlay.
-    mem0_lib: String,
+    mem0_lib: Option<String>,
 }
 
 /// The windows by stream, in the order given; a later one for the same stream wins, as jq's `add`.
@@ -209,12 +209,7 @@ impl Store {
             keep: crate::var_or("AGENT_PROPOSE_KEEP_DAYS", "90"),
             windows,
             ask_cmd: crate::var_or("AGENT_PROPOSE_ASK_CMD", "agent-ask"),
-            mem0_lib: crate::env_set("AGENT_PROPOSE_MEM0_LIB").unwrap_or_else(|| {
-                agent_core::session::home()
-                    .join(".local/lib/mem0.sh")
-                    .display()
-                    .to_string()
-            }),
+            mem0_lib: crate::env_set("AGENT_PROPOSE_MEM0_LIB"),
         })
     }
 
@@ -470,22 +465,16 @@ impl Store {
     /// failed. Its stdout and stderr both are the result, as `$(apply 2>&1)` read them.
     fn apply(&self, r: &Value) -> Result<String, String> {
         if r.at("verb").as_str() == Some("mem0") {
-            let mut cmd = Command::new("bash");
-            cmd.arg(&self.mem0_lib)
-                .args(["add", "--"])
-                .arg(r.at("arg").text())
-                .stderr(Stdio::piped());
-            return match crate::output(&mut cmd) {
-                Ok(o) => {
-                    let err = String::from_utf8_lossy(&o.stderr).into_owned();
-                    if o.status.success() {
-                        let id = String::from_utf8_lossy(&o.stdout);
-                        Ok(trim_nl(&format!("{err}mem0 {}", trim_nl(&id))).to_string())
-                    } else {
-                        Err(trim_nl(&err).to_string())
-                    }
-                }
-                Err(_) => Err("agent-propose: bash: command not found".into()),
+            let arg = r.at("arg").text();
+            let o = crate::ask::sys::Opt {
+                capture_err: true,
+                ..Default::default()
+            };
+            let ran = crate::ask::sys::mem0(self.mem0_lib.as_deref(), &["add", "--", &arg], &o);
+            return if ran.ok() {
+                Ok(trim_nl(&format!("{}mem0 {}", ran.err, trim_nl(&ran.out))).to_string())
+            } else {
+                Err(trim_nl(&ran.err).to_string())
             };
         }
         let Some(argv) = argv(r) else {
