@@ -4,11 +4,12 @@
 //!
 //! The markers a line carries: `(with N)` joins phase N's item, `(independent)` waits on --after alone
 //! as an unmarked line does, `(after N[, M]; needs <result>)` waits on the items of those phases, wherever their lines sit, `(at <date> <HH:MM>)`
-//! holds it to a time, `(urgent)` asks for its item to file at urgent (additem::may_mark_urgent). A phase's key is its words without those markers and the PR ticks a landing
+//! holds it to a time, `(urgent)` asks for its item to file at urgent (additem::may_mark_urgent), and its `#needs/` and `#at/` tags reach its item (plantags). A phase's key is its words without those markers and the PR ticks a landing
 //! appends, so it is found again when lines move or are reworded around it (ar-3190, ar-7789).
 
 use super::planafter::unread_after;
 use super::planscan::same_plan;
+use super::plantags::line_tags;
 use crate::ere::word_char;
 use crate::json::{self, Value};
 use agent_core::lines::one_line;
@@ -424,6 +425,8 @@ struct Line<'a> {
     indep: bool,
     after: Vec<u64>,
     at: Option<String>,
+    /// The `needs:<x>` tags of its `#needs/` tags (plantags).
+    needs: Vec<String>,
     urgent: bool,
 }
 
@@ -441,6 +444,8 @@ pub struct Group {
     pub at: String,
     /// A line of it carries `(urgent)`.
     pub urgent: bool,
+    /// The `needs:` tags of its lines, each once.
+    pub needs: Vec<String>,
     pub names: Vec<String>,
 }
 
@@ -510,6 +515,7 @@ impl Group {
             ),
             ("at", Value::Str(self.at.clone())),
             ("urgent", Value::Bool(self.urgent)),
+            ("needs", strs(self.needs.clone())),
             ("names", strs(self.names.clone())),
             ("titles", strs(self.titles())),
             ("full", Value::Str(self.full())),
@@ -571,6 +577,15 @@ pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
             phases: ls.iter().filter_map(|l| n_num(&l.p.n)).collect(),
             at: ls[0].at.clone().unwrap_or_default(),
             urgent: ls.iter().any(|l| l.urgent),
+            needs: ls
+                .iter()
+                .flat_map(|l| &l.needs)
+                .fold(Vec::new(), |mut v, t| {
+                    if !v.contains(t) {
+                        v.push(t.clone());
+                    }
+                    v
+                }),
             names: ls.iter().map(|l| bare_name(&l.p.name)).collect(),
         })
         .collect())
@@ -581,6 +596,17 @@ fn lines_of(list: &[Phase]) -> Result<Vec<Line<'_>>, String> {
     let mut lines = Vec::with_capacity(list.len());
     for (idx, p) in list.iter().enumerate() {
         let open_num = p.state == "open" && n_num(&p.n).is_some();
+        let at = first(&p.name, at_at).map(|(_, t)| t);
+        let tags = match n_num(&p.n).filter(|_| open_num) {
+            Some(n) => line_tags(n, &p.name)?,
+            None => Default::default(),
+        };
+        if let (Some(a), Some(t)) = (&at, &tags.at) {
+            if a != t {
+                let n = n_num(&p.n).unwrap_or_default();
+                return Err(format!("phase {n}: its (at ...) marker and its #at/ tag name two times; hold the phase to one"));
+            }
+        }
         lines.push(Line {
             idx,
             p,
@@ -591,7 +617,8 @@ fn lines_of(list: &[Phase]) -> Result<Vec<Line<'_>>, String> {
             } else {
                 Vec::new()
             },
-            at: first(&p.name, at_at).map(|(_, t)| t),
+            at: at.or(tags.at),
+            needs: tags.needs,
             urgent: first(&p.name, urgent_at).is_some(),
         });
     }
@@ -841,7 +868,8 @@ pub fn goal_check_line(l: &str) -> bool {
 }
 
 /// plan_item_rows: one TSV row per item of plan_groups' output: slug, dep, phases, brief, the full
-/// name, the names joined by ` | `, the at: tag (empty with none), and `urgent` for a marked item.
+/// name, the names joined by ` | `, the at: tag (empty with none), `urgent` for a marked item (empty
+/// with none), and its needs: tags joined by a space.
 pub fn item_rows(prefix: &str, plan: &str, groups: &Value) -> Result<Vec<String>, String> {
     let Value::Arr(gs) = groups else {
         return Err("the groups on stdin are not an array".into());
@@ -875,6 +903,7 @@ pub fn item_rows(prefix: &str, plan: &str, groups: &Value) -> Result<Vec<String>
                     Value::Bool(true) => "urgent".into(),
                     _ => String::new(),
                 }),
+                Value::Str(text(g.at("needs")).join(" ")),
             ];
             Ok(cells
                 .iter()
@@ -1225,7 +1254,7 @@ mod tests {
         assert_eq!(gs[0].full(), "fix the thing. More words here; the other");
         assert_eq!(
             gs[0].to_value().to_json(),
-            r#"{"dep":"base","marked":false,"phases":[1,2],"at":"at:2026-12-01T09:30","urgent":false,"names":["fix the thing. More words here","the other"],"titles":["fix the thing","the other"],"full":"fix the thing. More words here; the other"}"#
+            r#"{"dep":"base","marked":false,"phases":[1,2],"at":"at:2026-12-01T09:30","urgent":false,"needs":[],"names":["fix the thing. More words here","the other"],"titles":["fix the thing","the other"],"full":"fix the thing. More words here; the other"}"#
         );
         assert_eq!(bare_name("3. step three"), "step three");
         assert_eq!(bare_name("3) step three"), "step three");
@@ -1270,6 +1299,36 @@ mod tests {
         assert_eq!(cells[5], "one. detail | two\\tx");
         assert_eq!(cells[6], "");
         assert_eq!(cells[7], "");
+        assert_eq!(cells[8], "");
+    }
+
+    #[test]
+    fn a_lines_needs_and_start_tags_reach_its_item_and_a_second_time_is_refused() {
+        let gs = groups(&list(&[
+            ("open", "P1 one #needs/cluster #at/2026-12-23/0300"),
+            ("open", "P2 two #needs/gpu (with 1)"),
+        ]))
+        .unwrap();
+        assert_eq!(gs[0].at, "at:2026-12-23T03:00");
+        assert_eq!(gs[0].needs, vec!["needs:cluster", "needs:gpu"]);
+        let v = Value::Arr(gs.iter().map(Group::to_value).collect());
+        let rows = item_rows("pre", "/p/plan.md", &v).unwrap();
+        let cells: Vec<&str> = rows[0].split('\t').collect();
+        assert_eq!(
+            (cells[6], cells[8]),
+            ("at:2026-12-23T03:00", "needs:cluster needs:gpu")
+        );
+        let e = groups(&list(&[(
+            "open",
+            "P1 one (at 2026-12-23 03:00) #at/2026-12-24/0300",
+        )]))
+        .unwrap_err();
+        assert_eq!(
+            e,
+            "phase 1: its (at ...) marker and its #at/ tag name two times; hold the phase to one"
+        );
+        // NEGATIVE CONTROL: a done line's gate tag is not read, so a landed phase never refuses the plan.
+        assert!(groups(&list(&[("done", "P1 one #after/ar-7"), ("open", "P2 two")])).is_ok());
     }
 
     #[test]

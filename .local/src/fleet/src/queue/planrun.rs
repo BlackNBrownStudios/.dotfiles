@@ -41,6 +41,8 @@ pub(super) struct Row {
     pub at: String,
     /// A line of it carries `(urgent)`.
     pub urgent: bool,
+    /// The `needs:` tags of its lines, space-separated.
+    pub needs: String,
 }
 
 impl Row {
@@ -57,6 +59,7 @@ impl Row {
             names: next(),
             at: next(),
             urgent: next() == "urgent",
+            needs: next(),
         }
     }
 
@@ -729,15 +732,14 @@ impl<'a> Run<'a> {
         (!row.is_empty()).then(|| (row, hold::head(&f, "profile"), hold::head(&f, "owner")))
     }
 
-    /// The row's priority and tags: the plan's own, the rank's needs, and a time hold.
+    /// The row's priority and tags: the plan's own, the needs of its taken rows and of its lines, and a time hold.
     fn phase_tags(&self, r: &Row) -> (String, String) {
         let s = r.slug.as_str();
         let mut ptags: Vec<String> = takes::word_list(&self.a.tags);
-        if let Some(k) = plantakes::of(&self.ranked, s) {
-            for t in k.needs.split_whitespace() {
-                if !ptags.iter().any(|x| x == t) {
-                    ptags.push(t.to_string());
-                }
+        let taken = plantakes::of(&self.ranked, s).map_or("", |k| k.needs.as_str());
+        for t in taken.split_whitespace().chain(r.needs.split_whitespace()) {
+            if !ptags.iter().any(|x| x == t) {
+                ptags.push(t.to_string());
             }
         }
         plantakes::phase_hold(
@@ -831,8 +833,13 @@ impl<'a> Run<'a> {
         } else {
             format!("\t{} {pprio}", r.at)
         };
+        let needs = if r.needs.is_empty() {
+            String::new()
+        } else {
+            format!("\t{}", r.needs)
+        };
         println!(
-            "would queue {s}\tphases {}\tafter {}{tsuffix}{at}\n  {}",
+            "would queue {s}\tphases {}\tafter {}{tsuffix}{at}{needs}\n  {}",
             r.phases,
             if wait.is_empty() { "-" } else { wait },
             r.text

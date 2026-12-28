@@ -624,6 +624,28 @@ EOF
   assert_output --partial "phase 2: a (with 1) line takes the wait of phase 1's item; mark that line"
 }
 
+@test "add --plan carries a phase line's needs and start tags onto its item, and refuses a gate it cannot carry (ar-11450)" {
+  cat > "$SANDBOX/tagged.md" <<'EOF'
+## Phases
+
+- [ ] P1 Build the thing
+- [ ] P2 Restart the server (independent) #size/s #needs/cluster #at/2099-01-01/2100
+EOF
+  run "$AQ" add --plan "$SANDBOX/tagged.md" --project level --dry-run
+  assert_success
+  assert_line --regexp '^would queue tagged-p2	phases 2	after -	at:2099-01-01T21:00 [a-z]+	needs:cluster$'
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/tagged.md" --project level
+  assert_success
+  assert_equal "$("$AQ" show tagged-p2 --json | jq -r '.tags')" "needs:cluster at:2099-01-01T21:00"
+  [ -n "$("$AQ" show tagged-p2 --json | jq -r '.hold // empty')" ]
+  # NEGATIVE CONTROL: the untagged phase carries neither.
+  [ "$(field "$(item queued tagged-p1)" tags)" = "" ]
+  printf '## Phases\n\n- [ ] 1. One\n- [ ] 2. Two (independent) #after/ar-7\n' > "$SANDBOX/gated.md"
+  run "$AQ" add --plan "$SANDBOX/gated.md" --project level --slug gated --dry-run
+  assert_failure
+  assert_output --partial "phase 2: #after/ar-7 is a board gate add --plan does not carry onto the phase's item"
+}
+
 @test "bump to urgent names an after: hold and the set that lifts it, and never lifts it" {
   "$AQ" add --project game --slug first "first"
   legacy second "after: first" --project game "second"
