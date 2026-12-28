@@ -235,7 +235,7 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   run human b pin b
   assert_success
   assert_line "fleet-lease: pinned the fleet lease to b (was a)"
-  assert_line --partial "renew on a did not run"
+  assert_line --partial "renew on a failed (exit 255: it is down, refused ssh"
   assert_equal "$(holder "$ORIGIN")" b
   assert_equal "$(holder "$BACKUP")" b
   grep -q "pinned by b" <<<"$(git -C "$ORIGIN" log -1 --format=%s lease/fleet)" || fail "the pin commit does not say who pinned"
@@ -413,6 +413,41 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   run -2 on a fleet-dispatch
   run on a held
   assert_success
+}
+
+# 2026-12-22 05:28, razer-laptop: the pinned lease lapsed on its holder and three renew runs ended with no message and no write (ar-11311).
+@test "a renewal no remote takes, or a busy lock, fails the holder's renew with the reason; a non-holder cut off only says so" {
+  systemctl_stub
+  on a renew >/dev/null
+  on b renew >/dev/null
+  export FLEET_LEASE_NOW=$((T0 + 200))
+  # Both remotes answer and refuse the write.
+  printf '#!/bin/sh\nexit 1\n' > "$ORIGIN/hooks/pre-receive"; chmod +x "$ORIGIN/hooks/pre-receive"
+  cp "$ORIGIN/hooks/pre-receive" "$BACKUP/hooks/pre-receive"
+  run -1 on a renew
+  assert_line "fleet-lease: a could not renew or take the fleet lease: origin answered but refused both writes of the lease branch"
+  # Still inside its last write, the holder keeps its singletons.
+  refute_output --partial "stopped agentctl@sentinel.service"
+  rm "$ORIGIN/hooks/pre-receive" "$BACKUP/hooks/pre-receive"
+  # No remote answers.
+  printf 'STORE_PRIMARY_URL="%s"\nSTORE_BACKUP_URL="%s"\n' "$R/gone.git" "$R/gone2.git" > "$STORE_SYNC_CONF"
+  run -1 on a renew
+  assert_line "fleet-lease: a could not renew or take the fleet lease: origin did not answer, nor did backup"
+  # A machine whose record names another holder cannot tell either: it says so, and its unit does not fail.
+  run on b renew
+  assert_success
+  assert_line "fleet-lease: b could not renew or take the fleet lease: origin did not answer, nor did backup"
+  # The negative control: origin answers again and the holder's renew passes, silent.
+  conf "$ORIGIN"
+  run on a renew
+  assert_success
+  refute_output --partial "could not renew"
+  # A lock another run holds: the renew says so and fails, where it used to exit 0 with nothing.
+  exec 9>"$SANDBOX/a/.sync/lease.lock"
+  flock 9
+  FLEET_LEASE_LOCK_WAIT_S=0 run -1 on a renew
+  exec 9>&-
+  assert_output --partial "fleet-lease: the lease lock is busy past 0s"
 }
 
 @test "a machine that is not a peer of the store never takes the lease" {
