@@ -1227,9 +1227,10 @@ cmd_sync() {
     # A remote not yet at HEAD (a refused push, or backup held until origin had it) runs again.
     [ "$again" = 1 ] || for r in "${rs[@]}"; do [ -n "${down[$r]:-}" ] || at_head "$r" || again=1; done
     [ "$again" = 1 ] || break
-    # Past the deadline one last round runs, backup included; before it, only a still origin counts.
+    # Past the deadline one last round runs, backup included; before it, a round counts unless origin
+    # moved to another peer's push (one that took ours leaves only backup, whose tries stay counted).
     if [ "$SECONDS" -ge "$deadline" ]; then stuck=$((stuck < TRIES - 1 ? TRIES - 1 : TRIES))
-    elif [ "$(ref_of origin)" = "$before" ]; then stuck=$((stuck + 1)); fi
+    elif [ "$(ref_of origin)" = "$before" ] || at_head origin; then stuck=$((stuck + 1)); fi
   done
 
   local head bk
