@@ -58,6 +58,28 @@ done_item() {
   assert_output "$CANON"$'\tP2\tar-2\tBNB/x#2'
 }
 
+@test "a close ok ticks the box it landed, whoever closes; a failed or validate close leaves it (ar-10505)" {
+  local slug
+  plan ' ' ' ' ' '
+  rm "$AGENT_QUEUE_DIR"/done/2026-12-08/*
+  for slug in ok failed validate; do
+    printf 'slug: c-%s\nproject: game\nmode: oneshot\nplan: %s\nphases: 1\npr: BNB/x#1\nmerged: 0123abcd\n---\nP1: the reader\n' \
+      "$slug" "$PLAN" > "$AGENT_QUEUE_DIR/running/20261208-100000-c-$slug.md"
+  done
+  sed -i '/^phases:/a tags: validate' "$AGENT_QUEUE_DIR"/running/*-c-validate.md
+  agent-queue move c-failed "done" --status failed --why broke
+  agent-queue move c-validate "done" --status ok
+  run grep -c '^- \[ \]' "$PLAN"
+  assert_output 3
+  run agent-queue move c-ok "done" --status ok
+  assert_success
+  assert_line "c-ok: ticked phase 1 of $CANON"
+  run grep -cxF -- '- [x] P1 the reader (BNB/x#1)' "$PLAN"
+  assert_output 1
+  run agent-queue plan-drift
+  assert_success
+}
+
 @test "a deferred box is no drift, and a plan file gone is none either" {
   printf '%s\n' '# mp' '' '## Phases' '' '- [-] P1 the reader' '- [x] P2 the writer' '- [ ] P3 docs' > "$PLAN"
   run agent-queue plan-drift

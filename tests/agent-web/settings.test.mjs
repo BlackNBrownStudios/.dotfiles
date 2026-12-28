@@ -616,7 +616,7 @@ test("a hold asks for a span and posts the action table's hold-set on the resour
 test("Switches' Stages is one line to Flow, where each stage's switch and hold are; a held stage is named there, not under Holds (ar-7723)", () => {
   const h = showLive(live({ holds: { ...live().holds, rows: [holdRow({ resource: "unity" })], on_flow: ["promote"] } }));
   assert.match(h, /id="sec-settings-stages">Stages<\/h3>/);
-  assert.match(h, /Each stage's switch and its hold are on its connector in <a href="#flow">Flow<\/a>\. Held now: promote\./);
+  assert.match(h, /Stage switches and holds: <a href="#flow">Flow<\/a>\. Held now: promote\./);
   // NEGATIVE CONTROL: no stage row and no stage button is left here, and the held stage is no Holds row.
   assert.doesNotMatch(h, /data-label="stage"|data-lk="stage-/);
   assert.doesNotMatch(h, /data-key="hold:promote"/);
@@ -727,11 +727,6 @@ test("a hold on a stage already held from Flow names it replaced and offers no U
   assert.doesNotMatch(box.innerHTML, /data-undo/);
 });
 
-test("the machine mode row links Infra and CI", () => {
-  const h = showLive(live());
-  assert.match(h, /<a href="#infra\/machines">Infra<\/a> and <a href="#ci">CI<\/a>/);
-});
-
 test("a project's focus on Flow's dispatch panel is a pick on the Projects tab's own route: normal clears it, focus takes a length", async () => {
   const on = { profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", prio: "focus", focus_until: "12-01 14:30" };
   const off = { ...on, name: "calm", prio: "normal", focus_until: "" };
@@ -762,7 +757,7 @@ test("a refused write shows the server's words under its section, and a section 
 const intakePage = (o = {}) => page([item()], {
   groups: [
     { id: "pace", inner: "fleet", title: { role: "title", text: "Pace" }, items: [item()] },
-    { id: "queue", inner: "intake", title: { role: "title", text: "Queue" }, items: [item({ key: "queue.AQ_HELD_DAYS", label: lname("Admission window"), kind: "int", value_text: "7", source: "default", source_text: sub("default"), overridden: false })] },
+    { id: "queue", inner: "intake", title: { role: "title", text: "Queue" }, items: [item({ key: "queue.HANDOFF_KEEP_D", label: lname("Handoff note keep"), kind: "int", value_text: "14", source: "default", source_text: sub("default"), overridden: false })] },
   ],
   projects: { error: null, focus_hours: [], rows: [{ profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", prio: "normal", focus_until: "" }, { profile: "personal", name: "calm", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", prio: "normal", focus_until: "" }] },
   ...o,
@@ -785,8 +780,8 @@ test("Flow's intake panel draws the admission window and each project's intake a
   assert.match(h, /<h3 class="sec">Gates <span class="n">2 boards<\/span><\/h3><div class="panel kb-scroll setrows">/, "the gates are setting rows");
   assert.doesNotMatch(h, /data-intake=|Fleet intake/, "no settings switch for intake: the hold is the one switch");
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "a group outside intake stays on Settings' Fleet");
-  assert.doesNotMatch(show(intakePage()), /id="sec-settings-queue"|data-key="queue\.AQ_HELD_DAYS"/, "Settings draws no intake group");
-  assert.match(h, /<tr class="setrow" data-key="queue\.AQ_HELD_DAYS">.*?data-sf="value" value="7">.*?<td><span class="cchip state">Default<\/span><\/td>/s);
+  assert.doesNotMatch(show(intakePage()), /id="sec-settings-queue"|data-key="queue\.HANDOFF_KEEP_D"/, "Settings draws no intake group");
+  assert.match(h, /<tr class="setrow" data-key="queue\.HANDOFF_KEEP_D">.*?data-sf="value" value="14">.*?<td><span class="cchip state">Default<\/span><\/td>/s);
   assert.match(h, /<tr class="setrow" data-key="p:personal\/demo">.*?data-pf="intake" data-pv="paused"[^>]*>open<\/button>/s);
   assert.match(h, /<tr class="setrow" data-key="p:personal\/calm">.*?data-pf="intake" data-pv="open" title="intake paused: click for open"[^>]*><span class="warn">paused<\/span>.*?data-pf="inbox" data-pv="on"[^>]*><span class="warn">off<\/span>/s);
   assert.doesNotMatch(h, /admitted<\/th><th title="new agent rows its cap|today \d+ admitted/, "today's counts are the intake link's lines, not a second copy here");
@@ -798,7 +793,6 @@ test("Flow's intake panel says per hour what came in, what the gate did, and wha
   const rows = [...h.matchAll(/<tr><td class="n">(\d\d):00<\/td>((?:<td[^>]*>\d+<\/td>){5})<\/tr>/g)].map((m) => [...m[2].matchAll(/>(\d+)</g)].map((n) => Number(n[1])));
   assert.deepEqual(rows, [[3, 2, 1, 1, 0], [0, 0, 0, 0, 2]]);
   assert.match(h, /<td class="n warn">1<\/td>/, "a refused count is amber");
-  assert.match(h, /Every line is in the trace below\./, "every line is the trace under the same panel, no link away");
 });
 
 test("a failed hours read says so and still draws the gates", () => {
@@ -806,7 +800,7 @@ test("a failed hours read says so and still draws the gates", () => {
   assert.match(h, /Reading the intake record/);
   run("st.tab = 'flow'"); run("fin.err = 'notes log: boom'"); run("intakePaint()"); run("st.tab = 'settings'");
   assert.match(gates.innerHTML, /notes log: boom/);
-  assert.match(gates.innerHTML, /data-key="queue\.AQ_HELD_DAYS"/);
+  assert.match(gates.innerHTML, /data-key="queue\.HANDOFF_KEEP_D"/);
   run("fin.err = null");
 });
 

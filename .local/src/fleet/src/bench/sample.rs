@@ -773,7 +773,7 @@ fn session_window(r: Vec<&Value>, cap: f64) -> Result<Value, String> {
 }
 
 /// When a session's open phase started (the first sample at its current phases_done, as near as
-/// the cadence says) and its active_min then, which fleet-sessions' overdue_of subtracts so a
+/// the cadence says) and its active_min then, which fleet-sessions' overdue rule subtracts so a
 /// phase ages by work, not wall clock: `(phase_since_epoch, phase_active_base)`.
 fn phase_start(r: &Value, hist: &[&Value]) -> (Value, Value) {
     let pd = r.at("phases_done");

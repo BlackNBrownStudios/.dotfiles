@@ -880,11 +880,13 @@ notes --profile bnb ptask game --owner agent run gm-9"
   # A partial item hands off awaiting its PR too: reap parks it on that PR (settle_partial awaits_checks). It was
   # refused, and bar-231's session waited 14h on its final landing's checks (ar-7559).
   "$AQ" add --project game --running --slug pt "pt" >/dev/null
-  # Its record is already out of step (two refs, one merge, as a handoff left ar-9096): the --await repairs it (ar-9229).
+  # Its record is already out of step (two refs, one merge, as a handoff left ar-9096): the --await
+  # takes the open one out of pr:, which leaves the merged one beside its merge, and names it in open_pr: (ar-11355).
   "$AQ" set pt partial=yes 'pr=o/game#7 o/game#13' merged=abcdef0123456789abcdef0123456789abcdef01 >/dev/null
   run "$AQ" handoff pt --note "$NOTE" --dir "$WT" --await o/game#13
   assert_success
-  assert_equal "$(jq -r '[.state, .end_reason, .awaiting, .partial, .pr, (.merged // "")] | join("|")' <<<"$("$AQ" show pt --json)")" "review|handoff|o/game#13|yes|o/game#7 o/game#13|"
+  assert_equal "$(jq -r '[.state, .end_reason, .awaiting, .partial, .pr, (.merged // ""), .open_pr] | join("|")' <<<"$("$AQ" show pt --json)")" \
+    "review|handoff|o/game#13|yes|o/game#7|abcdef0123456789abcdef0123456789abcdef01|o/game#13"
   # A plain handoff afterwards forgets the wait.
   AGENT_HANDOFF_MAX=9 run "$AQ" handoff a --note "$NOTE" --dir "$WT"
   assert_success

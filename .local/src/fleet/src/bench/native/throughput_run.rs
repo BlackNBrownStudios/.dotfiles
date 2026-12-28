@@ -9,12 +9,14 @@
 
 use super::io;
 use super::{conf, review};
+use crate::ask::sys::{run, Opt};
 use crate::bench::forecast_verbs;
 use crate::bench::throughput_view::{self, Reads};
 use crate::bench::{board, findings, merges, progress, prom, verbs};
 use crate::call::{whole, Call};
 use crate::json::{self, Value};
-use agent_core::forge::remote;
+use crate::{clock, schedules};
+use agent_core::forge::remote::{self, Hosts};
 use agent_core::merge_proof;
 use agent_core::prom::HOSTED;
 use std::fs;
@@ -44,7 +46,7 @@ pub fn throughput(args: &[String]) -> i32 {
             "--to" => &mut to,
             _ => return usage(),
         };
-        let Some(t) = io::throughput_epoch(value) else {
+        let Some(t) = io::time_arg(value) else {
             return 2;
         };
         *slot = Some(t);
@@ -139,9 +141,31 @@ fn snapshot(t: i64, matched: bool) -> Result<Value, String> {
     prom::snapshot(&rows.join("\n"))
 }
 
-/// The first-parent merges of `path`'s default branch in the time, one epoch a line; None when the
-/// branch cannot be fetched, whose old refs would otherwise read as no merges.
-fn merges_of(path: &str, since: i64, until: i64) -> Option<String> {
+/// The repo's PRs merged since `since`, from the PR store: none for a repo the store does not
+/// list, whose merges are its commits, and None for a store that cannot be read.
+fn merged_prs(path: &str, since: i64) -> Option<Vec<Value>> {
+    let (hosts, state) = (Hosts::from_env(), remote::state_dir());
+    let Some(key) = remote::checkout_store_key(path, &hosts, &state, &review::map_file()) else {
+        return Some(Vec::new());
+    };
+    let (ss, iso) = (schedules::program(), clock::utc_z(since));
+    let got = run(
+        &[&ss, "prs", &key, "--state", "merged", "--since", &iso],
+        &Opt::quiet(),
+    );
+    match got.code {
+        0 => match json::parse(&got.out)? {
+            Value::Arr(prs) => Some(prs),
+            _ => None,
+        },
+        schedules::EX_UNLISTED => Some(Vec::new()),
+        _ => None,
+    }
+}
+
+/// The merges into `path`'s default branch in the time, as epochs (merges::landed); None when the
+/// branch cannot be fetched, whose old refs would otherwise read as no merges, or its PRs cannot be read.
+fn merges_of(path: &str, since: i64, until: i64) -> Option<Vec<i64>> {
     let (remote, branch) = (merge_proof::env_remote(), merge_proof::env_branch());
     let at = merge_proof::merge_proof_ref(path, &remote, &branch)
         .unwrap_or_else(|| "origin/main".into());
@@ -149,15 +173,19 @@ fn merges_of(path: &str, since: i64, until: i64) -> Option<String> {
     io::command_ok(&[
         "timeout", "30", "git", "-C", path, "fetch", "-q", remote, branch,
     ])?;
-    let (since, until) = (format!("--since={since}"), format!("--until={until}"));
-    remote::git(
+    // `--since` stops at the first older commit, and a queue-built head is one; the filter reads past it.
+    let from = format!("--since-as-filter={since}");
+    let commits = remote::git(
         path,
-        &["log", &at, "--first-parent", &since, &until, "--format=%ct"],
-    )
+        &["log", &at, "--first-parent", &from, "--format=%H %ct"],
+    )?;
+    let prs = merged_prs(path, since)?;
+    Some(merges::landed(&prs, branch, &commits, since, until))
 }
 
 /// `<project> <merge epoch>` (tab-separated) for each project sampled since `since`. A project whose
-/// merges cannot be read is `!<project>`: no repo in the map, or a failed fetch. A name the map lacks is an
+/// merges cannot be read is `!<project>`: no repo in the map, a failed fetch, or a PR store
+/// that cannot be read. A name the map lacks is an
 /// app inside a repo (a bnb-platform worktree resolves to its app) or a progress line written before rows
 /// carried their project, a worktree's `<repo>-<slug>`: the longest spelling in the name index it starts
 /// with names it, and its merges count under that name (merges.rs). A progress log or map that cannot
@@ -200,7 +228,7 @@ fn merge_rows(until: i64, since: i64) -> String {
             .flatten()
         {
             Some(epochs) => {
-                for epoch in epochs.lines() {
+                for epoch in epochs {
                     out += &format!("{project}\t{epoch}\n");
                 }
             }
@@ -211,7 +239,7 @@ fn merge_rows(until: i64, since: i64) -> String {
 }
 
 /// The run ledger's rows that ended after `from` and by `to`; None when the ledger cannot be read.
-fn runs_between(from: i64, to: i64) -> Option<String> {
+pub(super) fn runs_between(from: i64, to: i64) -> Option<String> {
     let text = fs::read(conf::get("BENCH_RUNS_TSV")).ok()?;
     let ended = |line: &&str| {
         let first = line.split('\t').next().unwrap_or_default();
@@ -266,19 +294,4 @@ pub fn op(c: &Call) -> Option<i32> {
         io::say(&format!("store: {e}"));
         2
     }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_scorecards_bash_names_the_hosted_pool_the_same() {
-        // Read as the test runs: an include_str! would make it an input of every binary built from here.
-        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../fleet-bench/lib/scorecard.sh");
-        let bash = std::fs::read_to_string(p).unwrap();
-        let line = format!(r#"POOL_HOSTED='"pool", "{HOSTED}", "hosted", "true"'"#);
-        assert!(bash.contains(&line), "scorecard.sh lacks {line}");
-    }
 }

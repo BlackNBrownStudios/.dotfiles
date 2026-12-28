@@ -20,25 +20,35 @@
 //! the registry and nothing else. `session` and `backfill` may query Prometheus.
 
 pub mod backfill;
+pub mod burn;
+mod burn_lanes;
+mod burn_peers;
+mod burn_report;
+mod burn_scan;
+mod burn_sources;
 pub mod changelog;
 mod check;
+mod command_words;
 pub mod export;
 pub mod langfuse;
 pub mod registry;
 pub mod requests;
 pub mod session;
 pub mod spend;
+pub mod tokens;
 pub mod transcript;
 
 use crate::front::Verb;
 
 /// The verbs the front runs here.
 pub const VERBS: &[(&str, Verb)] = &[
+    ("burn", burn::run),
     ("session", session::run),
     ("rows", registry::rows_verb),
     ("rollup", registry::rollup_verb),
     ("changelog", changelog::run),
     ("backfill", backfill::run),
+    ("tokens", tokens::run),
     ("langfuse", langfuse::run),
     ("spend", spend::run),
     ("export", export::run),

@@ -77,7 +77,7 @@ load 'run'
 
 
 # 2026-11-29 (ar-4554): from 00:46 to 03:28 every pass ended on one red item tmux would not take ("command
-# too long") and started nothing, with 21 of 26 runnable, and the queued age p90 read 667m (watch queue-age).
+# too long") and started nothing, with 21 of 26 runnable, and the queued age p90 read 667m.
 @test "every failed launch drops its item and the pass starts the next; a pass where every launch fails ends FAILED" {
   two_items
   agent-queue add --project game --slug fix-game-2 --priority high "fix the game again" >/dev/null

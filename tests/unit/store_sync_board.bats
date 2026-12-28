@@ -337,7 +337,7 @@ consume_vs_append() {
 case "$1" in
   list) printf '%s\n' '{"slug":"a-item","row":"agent-runtime:ar-6819","task":"canary ascii install windows readme"}' \
     '{"slug":"b-item","row":"agent-runtime:ar-6819","task":"land orphaned private pull request\nmore"}' \
-    '{"slug":"other","row":"agent-runtime:ar-6818","task":"base row"}' ;;
+    '{"slug":"other","row":"agent-runtime:ar-6818","after":"zero ar-6819","task":"base row"}' ;;
   rehome) echo "$*" >> "$AQ_LOG"; [ ! -f "$AQ_LOG.fail" ] || exit 1; echo "${10}: row $4:$8" ;;
 esac
 STUB
@@ -354,6 +354,8 @@ STUB
   run cat "$SANDBOX/aq.log"
   assert_output "rehome ar-6819 --from agent-runtime --board agent-runtime --to ar-6820 --slug b-item"
   grep -q "renumber: b-item works agent-runtime:ar-6819, now ar-6820, and rehome failed" "$SANDBOX/home-b/.local/state/notes-sync/sync.log"
+  # An item that waits after the old id is named, not moved: nothing on it says which row it meant.
+  grep -q "renumber: agent-runtime:ar-6819 is now ar-6820, and other waits after ar-6819; .* agent-queue set <slug> after=ar-6820" "$SANDBOX/home-b/.local/state/notes-sync/sync.log"
   rm "$AQ_LOG.fail"
   run sync_on b
   assert_success
@@ -388,11 +390,137 @@ STUB
   assert_output "$(printf '# kblab\n\nepic: ar-6820 (one front command)\n\n```\nepic: ar-6819\n```\n\n## Phases\n\n- [ ] P1 one')"
   run cat "$plans/agent-runtime/telemetry.md"
   assert_line "epic: ar-6819"
-  grep -q "renumber: plan kblab-front follows its epic agent-runtime:ar-6819 to ar-6820" "$SANDBOX/home-b/.local/state/notes-sync/sync.log"
+  grep -q "renumber: plan kblab-front follows its row agent-runtime:ar-6819 to ar-6820" "$SANDBOX/home-b/.local/state/notes-sync/sync.log"
   # Once followed, no merge is read twice.
   run sync_on b
   assert_success
   [ "$(grep -c 'renumber: plan kblab-front' "$SANDBOX/home-b/.local/state/notes-sync/sync.log")" = 1 ]
+}
+
+# ar-11367: a phase line names its board row, so a merge that renumbers the row moves the id on the line of the
+# plan its brief names, and on no other plan's.
+@test "a renumbered phase row's plan names the new id on that phase's line, and another plan on the old id stays" {
+  sync_on b >/dev/null
+  mkdir -p "$SANDBOX/bin"
+  printf '#!/usr/bin/env bash\n:\n' > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  local plans="$SANDBOX/home-b/.agent/plans"
+  mkdir -p "$plans/_live"
+  printf '# front\n\nepic: ar-6810\n\n## Phases\n\n- [ ] P1 one <!-- row:ar-6818 -->\n- [ ] P2 two <!-- row:ar-6819 -->\n' > "$plans/_live/kblab-front.md"
+  printf '# telemetry\n\n## Phases\n\n- [ ] P2 two <!-- row:ar-6819 -->\n' > "$plans/_live/telemetry.md"
+  add_rows a $BOARD '- [ ] fix(telemetry): ablation survives the rollover <!-- id:ar-6819 -->' '  - Phase 2 of the plan /x/.agent/plans/_live/telemetry.md: two.'
+  add_rows b $BOARD '- [ ] feat(views): two (P2) #of/ar-6810 <!-- id:ar-6819 -->' '  - Phase 2 of the plan /x/.agent/plans/_live/kblab-front.md: two.'
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$BOARD"
+  assert_line --partial "two (P2) #of/ar-6810 <!-- id:ar-6820 -->"
+  run cat "$plans/_live/kblab-front.md"
+  assert_line -- "- [ ] P1 one <!-- row:ar-6818 -->"
+  assert_line -- "- [ ] P2 two <!-- row:ar-6820 -->"
+  run cat "$plans/_live/telemetry.md"
+  assert_line -- "- [ ] P2 two <!-- row:ar-6819 -->"
+  grep -q "renumber: plan kblab-front follows its row agent-runtime:ar-6819 to ar-6820" "$SANDBOX/home-b/.local/state/notes-sync/sync.log"
+}
+
+@test "a renumbered phase row's plan follows under an upper-case name, and a brief whose path names no plan file fails no follow" {
+  sync_on b >/dev/null
+  mkdir -p "$SANDBOX/bin"
+  printf '#!/usr/bin/env bash\n:\n' > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  local plans="$SANDBOX/home-b/.agent/plans" log="$SANDBOX/home-b/.local/state/notes-sync/sync.log"
+  mkdir -p "$plans/_live"
+  printf '# wp\n\n## Phases\n\n- [ ] P2 two <!-- row:ar-6819 -->\n' > "$plans/_live/WP1.md"
+  add_rows a $BOARD '- [ ] fix(telemetry): rollover <!-- id:ar-6819 -->' '- [ ] fix(telemetry): lag <!-- id:ar-6820 -->'
+  add_rows b $BOARD '- [ ] feat(views): two (P2) <!-- id:ar-6819 -->' '  - Phase 2 of the plan /x/.agent/plans/_live/WP1.md: two.' '- [ ] docs(views): three <!-- id:ar-6820 -->' '  - Phase 3 of the plan <path>.md: three.'
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run cat "$plans/_live/WP1.md"
+  assert_line -- "- [ ] P2 two <!-- row:ar-6821 -->"
+  run cat "$log"
+  assert_output --partial "renumber: plan WP1 follows its row agent-runtime:ar-6819 to ar-6821"
+  refute_output --partial "could not be rewritten"
+}
+
+# ar-11367: both hosts filed a phase of one plan on one id, and a phase that took a row has no brief on it.
+@test "two hosts' phases of one plan on one id each keep their own row, a phase's taken row follows, and a line like neither row is said" {
+  sync_on b >/dev/null
+  mkdir -p "$SANDBOX/bin"
+  printf '#!/usr/bin/env bash\n:\n' > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  local plans="$SANDBOX/home-b/.agent/plans" log="$SANDBOX/home-b/.local/state/notes-sync/sync.log"
+  mkdir -p "$plans/_live"
+  printf '# front\n\n## Phases\n\n- [ ] P2 two <!-- row:ar-6819 -->\n- [ ] P3 three <!-- row:ar-6819 -->\n' > "$plans/_live/front.md"
+  printf '# host\n\n## Phases\n\n- [ ] P1 fix the clock (takes ar-6820) <!-- row:ar-6820 -->\n' > "$plans/_live/host.md"
+  printf '# vague\n\n## Phases\n\n- [ ] P1 tidy up <!-- row:ar-6821 -->\n' > "$plans/_live/vague.md"
+  # a mac's grep: -Z is --decompress there, so the names it lists come one a line
+  { printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in --*) ;; -*Z*) %q "$@" | tr "\\0" "\\n"; exit ;; esac; done\n' "$(command -v grep)"
+    printf 'exec %q "$@"\n' "$(command -v grep)"; } > "$SANDBOX/bin/grep"
+  chmod +x "$SANDBOX/bin/grep"
+  # b's row has a step above its brief; no line outside a's own row is its brief
+  add_rows a $BOARD '- [ ] feat(views): c (P3) <!-- id:ar-6819 -->' '  - Phase 3 of the plan /x/.agent/plans/_live/front.md: three.' \
+    '- [ ] docs(views): a page <!-- id:ar-6820 -->' '- [ ] docs(views): b page <!-- id:ar-6821 -->'
+  add_rows b $BOARD '- [ ] feat(views): b (P2) <!-- id:ar-6819 -->' '  - [ ] a step' '  - Phase 2 of the plan /x/.agent/plans/_live/front.md: two.' \
+    '- [ ] fix(host): the clock drifts <!-- id:ar-6820 -->' '- [ ] chore(host): sweep logs <!-- id:ar-6821 -->'
+  sync_on a >/dev/null
+  PATH="$SANDBOX/bin:$PATH" run sync_on b
+  assert_success
+  run cat "$plans/_live/front.md"
+  assert_line -- "- [ ] P2 two <!-- row:ar-6822 -->"
+  assert_line -- "- [ ] P3 three <!-- row:ar-6819 -->"
+  run cat "$plans/_live/host.md"
+  assert_line -- "- [ ] P1 fix the clock (takes ar-6820) <!-- row:ar-6823 -->"
+  run cat "$plans/_live/vague.md"
+  assert_line -- "- [ ] P1 tidy up <!-- row:ar-6821 -->"
+  run cat "$log"
+  assert_output --partial "renumber: plan host follows its row agent-runtime:ar-6820 to ar-6823"
+  assert_output --partial "agent-runtime:ar-6821 is now ar-6824, and a phase line of $plans/_live/vague.md names ar-6821 and could be either row's"
+}
+
+# ar-11367: the queue could not be read, so the next sync follows the same merge again; the plan the first run moved
+# still says this side's row has its line, so the line left as unsure stays.
+@test "a renumber followed again moves no line the first run left as unsure" {
+  sync_on b >/dev/null
+  mkdir -p "$SANDBOX/bin"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  local plans="$SANDBOX/home-b/.agent/plans" log="$SANDBOX/home-b/.local/state/notes-sync/sync.log" n
+  mkdir -p "$plans/_live"
+  printf '# host\n\n## Phases\n\n- [ ] P1 fix the clock <!-- row:ar-6819 -->\n' > "$plans/_live/host.md"
+  printf '# other\n\n## Phases\n\n- [ ] P1 fix the wall clock <!-- row:ar-6819 -->\n' > "$plans/_live/other.md"
+  add_rows a $BOARD '- [ ] chore: sweep logs <!-- id:ar-6819 -->'
+  add_rows b $BOARD '- [ ] fix(host): the clock drifts <!-- id:ar-6819 -->' '  - Phase 1 of the plan /x/.agent/plans/_live/host.md: fix the clock.'
+  sync_on a >/dev/null
+  for n in 1 2; do
+    PATH="$SANDBOX/bin:$PATH" run sync_on b
+    assert_success
+    run cat "$plans/_live/host.md"
+    assert_line -- "- [ ] P1 fix the clock <!-- row:ar-6820 -->"
+    run cat "$plans/_live/other.md"
+    assert_line -- "- [ ] P1 fix the wall clock <!-- row:ar-6819 -->"
+    run grep -c "a phase line of $plans/_live/other.md names ar-6819 and could be either row's" "$log"
+    assert_output "$n"
+  done
+}
+
+# ar-11367: a taken row left on the board keeps its own words above the brief of the phase on it (ar-11151).
+@test "a renumbered row a phase took is placed by the brief after its taken line, not one in its own words" {
+  sync_on b >/dev/null
+  local plans="$SANDBOX/home-b/.agent/plans"
+  mkdir -p "$plans/_live"
+  printf '# old\n\n## Phases\n\n- [ ] P4 sweep logs <!-- row:ar-6819 -->\n' > "$plans/_live/old.md"
+  printf '# host\n\n## Phases\n\n- [ ] P1 fix it <!-- row:ar-6819 -->\n' > "$plans/_live/host.md"
+  add_rows a $BOARD '- [ ] chore: sweep logs <!-- id:ar-6819 -->'
+  add_rows b $BOARD '- [ ] fix(host): the clock drifts <!-- id:ar-6819 -->' '  - Phase 4 of the plan /x/.agent/plans/_live/old.md: four.' \
+    '  - taken by a plan phase, which runs on this row:' '  - Phase 1 of the plan /x/.agent/plans/_live/host.md: fix it.'
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run cat "$plans/_live/host.md"
+  assert_line -- "- [ ] P1 fix it <!-- row:ar-6820 -->"
+  run cat "$plans/_live/old.md"
+  assert_line -- "- [ ] P4 sweep logs <!-- row:ar-6819 -->"
 }
 
 # seed <path> <content>: one file both hosts start from, committed on a and pulled on b.

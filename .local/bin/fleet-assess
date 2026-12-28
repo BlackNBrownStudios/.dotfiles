@@ -39,17 +39,15 @@ set -uo pipefail
 : "${FLEET_ROW_TREE_SKIP:=systemd init tmux: kthreadd}"
 : "${FLEET_ROW_CPU:=50}"         # a process at or above this %CPU gets a row
 : "${FLEET_BLOCKED_MIN_AGE:=300}" # a process this old (s) with a thread in D state gets a blocked row
-: "${FLEET_GH_LOW:=1000}"        # GitHub REST calls left under this, with over 20 min to the reset -> LOW
-                                 # (2026-10-29 the fleet spent all 5,000 and every gh call failed 40 min)
 : "${FLEET_GH_PROBE_REPO:=BlackNBrownStudios/.dotfiles}" # any repo the token reads: both buckets are per user
-: "${GH_CALLERS_WINDOW_S:=600}"  # gh_callers counts the call log over this many seconds
+GH_CALLERS_WINDOW_S=600          # gh_callers counts the call log over this many seconds
 : "${FLEET_GH_PROBE_TTL_S:=300}" # the actions/workflows reading is reused this long: fleet-dispatch asks every pass and each ask spent one of that bucket's calls (172 REST an hour, 2026-11-13)
 : "${FLEET_HOST_BUSY_MAX:=90}"  # a host whose CPU busy share (cc:host_cpu_busy_ratio) is at or over this % reads OVER:
                                  # agent work is capped at 87.5% of each agent host (home-config agent-host-budget,
                                  # the human 2026-11-18), so a host past it has work outside its cap. A CI-only
                                  # host is never judged by it (busy_line, ar-8355).
                                  # Provisional: revisit if a capped host reads OVER with every unit inside its cap.
-: "${FLEET_RUN_UNITS_FRESH_MIN:=45}" # a headroom.json (the last dispatch pass's) older than this is no reading; fleet-dispatch's own freshness check on it is HEADROOM's -mmin
+FLEET_RUN_UNITS_FRESH_MIN=45         # a headroom.json (the last dispatch pass's) older than this is no reading; fleet-dispatch's own freshness check on it is HEADROOM's -mmin
 PSI_MEM="${FLEET_PSI_MEM:-/proc/pressure/memory}"
 LOADAVG="${FLEET_LOADAVG:-/proc/loadavg}"
 _fa_lib="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib"
@@ -80,7 +78,7 @@ fleet_verdict() {
       -v ht="$FLEET_HOT_TCTL" -v htx="$FLEET_HOT_LOAD_X" -v ct="$FLEET_CRIT_TCTL" 'BEGIN {
     x = (c > 0) ? l / c : 0
     hot = (t != "-" && t + 0 >= ht && x >= htx)
-    # fleet-dispatch assess_why matches "HOLD tctl ... critical" to name the temperature in its hold: keep the wording.
+    # fleet-dispatch (fleet src/dispatch/load.rs assess_why) matches "HOLD tctl ... critical" to name the temperature in its hold: keep the wording.
     if (t != "-" && t + 0 >= ct) { printf "HOLD tctl %s C >= %s C critical\n", t, ct; exit }
     if (x >= hx)  { printf "HOLD load %.1fx cores >= %sx\n", x, hx; exit }
     if (m < hm)   { printf "HOLD memory %d%% free < %d%%\n", m, hm; exit }
@@ -801,7 +799,7 @@ wf_bucket() {
 # 2026-10-29 that one ran out while rate_limit read 2,964 left. rate_limit is free; reading the
 # second bucket's headers costs one of its calls.
 gh_budget() {
-  local rl remaining limit reset wf wf_reset bucket="" line callers
+  local rl remaining limit reset wf wf_reset bucket="" line callers low
   rl="$(timeout 5 gh api rate_limit --jq '.resources.core | "\(.remaining) \(.limit) \(.reset)"' 2>/dev/null)" \
     || { echo "github: rate limit unreadable"; return; }
   read -r remaining limit reset <<<"$rl"
@@ -810,7 +808,12 @@ gh_budget() {
     remaining="$wf" reset="$wf_reset" bucket=" (actions/workflows)"
   fi
   line="github: $remaining/$limit REST calls left$bucket, resets $(date -d "@$reset" +%H:%M)"
-  if [ "$remaining" -lt "$FLEET_GH_LOW" ] && [ $(( reset - $(date +%s) )) -gt 1200 ]; then
+  # LOW: under the calls the gh wrapper keeps for gates and merges (gh.BUDGET_RESERVE), with over 20 min to the
+  # reset (2026-10-29 the fleet spent all 5,000 and every gh call failed 40 min).
+  low="$(agent-core settings get gh.BUDGET_RESERVE)"
+  if ! [[ "$low" =~ ^[0-9]+$ ]]; then
+    line="$line, gh.BUDGET_RESERVE unreadable so never LOW"
+  elif [ "$remaining" -lt "$low" ] && [ $(( reset - $(date +%s) )) -gt 1200 ]; then
     callers="$(gh_callers)"
     line="$line, LOW${callers:+; last $(( GH_CALLERS_WINDOW_S / 60 )) min on the user token: $callers}"
   fi

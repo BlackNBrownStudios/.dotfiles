@@ -1,7 +1,8 @@
 //! The shared run-mode reader (`DISPATCH_RUN_TYPES`, run-types.json): a
-//! harness's end classifier, the mode an item is, the type a judge owns, and whether a mode lists an
-//! end as outside the model. The readers are lib/run-types.sh's run_type_of_harness,
-//! run_type_item_mode, run_type_by_judge and run_type_item_outside_end; its run_types_check stays the
+//! harness's end classifier and liveness witness, the mode an item is, the type a judge owns, and
+//! whether a mode lists an end as outside the model. lib/run-types.sh reads the same file for the
+//! bash callers (run_type_of_harness and the ready probe), and dispatch's run_liveness and
+//! process_run_live read the witness here; its run_types_check stays the
 //! schema's one check (CI holds the checked-in file to it), and a file these readers cannot use is
 //! refused here as it is there.
 
@@ -40,20 +41,53 @@ impl RunTypes {
             .filter(move |(_, t)| t.at("kind").as_str() == Some(k))
     }
 
+    /// The harness type that lists `h`, the default type for none; None for one no profile takes.
+    pub fn harness_type(&self, h: &str) -> Option<&Value> {
+        self.kind("harness")
+            .find(|(_, t)| {
+                if h.is_empty() {
+                    t.at("default").truthy()
+                } else {
+                    t.at("harnesses")
+                        .items()
+                        .iter()
+                        .any(|x| x.as_str() == Some(h))
+                }
+            })
+            .map(|(_, t)| t)
+    }
+
+    /// The type that watches a run of `agent`: its own (harness_profiled), else its launcher's (a map
+    /// entry like lazer-reserve, launched by claude-lazer, behaves as the launcher's profile).
+    fn watch_type(&self, agent: &str, launcher: &str) -> Option<&Value> {
+        self.harness_type(agent).or_else(|| {
+            (!launcher.is_empty())
+                .then(|| self.harness_type(launcher))
+                .flatten()
+        })
+    }
+
+    /// run_liveness: the witness a run of `agent` is judged gone by (`panel`, `process`, `none`);
+    /// `none` for an agent no profile takes.
+    pub fn liveness(&self, agent: &str, launcher: &str) -> String {
+        self.watch_type(agent, launcher)
+            .and_then(|t| t.at("liveness").as_str())
+            .unwrap_or("none")
+            .to_string()
+    }
+
+    /// The pgrep pattern of the processes a live run of `agent` leaves; None for a type with none.
+    pub fn process_match(&self, agent: &str, launcher: &str) -> Option<String> {
+        self.watch_type(agent, launcher)
+            .and_then(|t| t.at("process_match").as_str())
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+    }
+
     /// run_type_end_classifier: the `end_classifier` of the harness type that lists `h` (the
     /// default type for none), as text; None for `none` or a harness no profile takes.
     pub fn end_classifier(&self, h: &str) -> Option<String> {
-        let (_, t) = self.kind("harness").find(|(_, t)| {
-            if h.is_empty() {
-                t.at("default").truthy()
-            } else {
-                t.at("harnesses")
-                    .items()
-                    .iter()
-                    .any(|x| x.as_str() == Some(h))
-            }
-        })?;
-        let c = match t.at("end_classifier") {
+        let c = match self.harness_type(h)?.at("end_classifier") {
             Value::Str(s) => s.clone(),
             Value::Null => "null".to_string(),
             v => v.to_json(),
@@ -61,7 +95,7 @@ impl RunTypes {
         (c != "none").then_some(c)
     }
 
-    /// run_type_item_mode: the first mode whose `item_match` filter jq finds true of the item, in
+    /// The first mode whose `item_match` filter jq finds true of the item, in
     /// file order; None for an item that is no mode's. The filter runs in parentheses, the position
     /// run_types_check compiled it in.
     pub fn item_mode(&self, item: &str) -> Option<&str> {
@@ -78,22 +112,29 @@ impl RunTypes {
             .map(|(k, _)| k.as_str())
     }
 
-    /// run_type_item_outside_end: the item is a mode's and that mode lists `end` in `outside_ends`.
+    /// The item is a mode's and that mode lists `end` in `outside_ends`.
     pub fn item_outside_end(&self, item: &str, end: &str) -> bool {
         let Some(k) = self.item_mode(item) else {
             return false;
         };
         let end = if end.is_empty() { "none" } else { end };
-        self.types.iter().any(|(n, t)| {
-            n == k
-                && t.at("outside_ends")
-                    .items()
-                    .iter()
-                    .any(|x| x.as_str() == Some(end))
-        })
+        self.outside_ends(k).contains(&end)
     }
 
-    /// run_type_by_judge: the first run type whose `judged_by` is `judge`.
+    /// A run type's `outside_ends`: the ends that say nothing about its model.
+    pub fn outside_ends(&self, run_type: &str) -> Vec<&str> {
+        let t = self.types.iter().find(|(k, _)| k == run_type);
+        t.map(|(_, t)| {
+            t.at("outside_ends")
+                .items()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
+    /// The first run type whose `judged_by` is `judge`.
     pub fn by_judge(&self, judge: &str) -> Option<&str> {
         let mut types = self.types.iter();
         types
@@ -155,9 +196,9 @@ mod tests {
     use super::*;
 
     const RT: &str = r#"{"run_types":{
-      "claude":{"kind":"harness","default":true,"harnesses":["claude","lazer"],"end_classifier":"claude"},
-      "cloud":{"kind":"harness","default":false,"harnesses":["claude-cloud"],"end_classifier":"none"},
-      "codex":{"kind":"harness","default":false,"harnesses":["codex"],"end_classifier":"codex"},
+      "claude":{"kind":"harness","default":true,"harnesses":["claude","lazer"],"end_classifier":"claude","liveness":"panel","process_match":""},
+      "cloud":{"kind":"harness","default":false,"harnesses":["claude-cloud"],"end_classifier":"none","liveness":"none","process_match":""},
+      "codex":{"kind":"harness","default":false,"harnesses":["codex"],"end_classifier":"codex","liveness":"process","process_match":"agent-codex (run|resume)"},
       "canary":{"kind":"mode","item_match":"(.from // \"\") == \"canary\"","outside_ends":["limit","cut"]},
       "trainee":{"kind":"mode","item_match":"(.trainee // \"\") != \"\"","outside_ends":["refused"]}}}"#;
 
@@ -170,6 +211,23 @@ mod tests {
         // NEGATIVE CONTROL: a type that says none, and a harness no profile takes
         assert_eq!(rt.end_classifier("claude-cloud"), None);
         assert_eq!(rt.end_classifier("ocfree"), None);
+    }
+
+    #[test]
+    fn a_run_is_watched_as_its_own_type_or_its_launchers() {
+        let rt = RunTypes::parse("rt", RT).unwrap();
+        assert_eq!(rt.liveness("lazer", "lazer"), "panel");
+        assert_eq!(rt.liveness("", ""), "panel");
+        assert_eq!(rt.liveness("gotrain", "codex"), "process");
+        assert_eq!(rt.liveness("claude-cloud", "claude-cloud"), "none");
+        assert_eq!(
+            rt.process_match("gotrain", "codex").as_deref(),
+            Some("agent-codex (run|resume)")
+        );
+        // NEGATIVE CONTROL: a type watched by no process, and a harness no profile takes
+        assert_eq!(rt.process_match("claude", "claude"), None);
+        assert_eq!(rt.liveness("nobody-h", ""), "none");
+        assert_eq!(rt.process_match("nobody-h", ""), None);
     }
 
     #[test]

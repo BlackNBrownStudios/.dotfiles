@@ -1,8 +1,8 @@
 //! The one Prometheus and VictoriaMetrics reader: the endpoints, the curl call and the success check
 //! every fleet reader shares. `agent-core prom <verb>` is its CLI, which `.local/lib/prom.sh`'s
-//! functions wrap for the waybar chips and the bash fleet tools; hub-core and the shepherd call it in
-//! process. They all draw the cc:* recording rules and runner-exporter series, so one reader keeps them
-//! from disagreeing about how a query is made or a wait is written.
+//! functions wrap for the waybar chips and the bash fleet tools; hub-core, the shepherd and claude-acct
+//! call it in process. They all draw the cc:* recording rules and runner-exporter series, so one reader
+//! keeps them from disagreeing about how a query is made or a wait is written.
 //!
 //! Endpoints stay out of the public repo: each is its environment variable, else its `KEY=value` line
 //! in `~/.config/command-center/env` (stowed from the private overlay; the file agent-web's unit loads
@@ -12,8 +12,8 @@ use std::process::Command;
 
 use serde_json::Value;
 
-/// Seconds one query may take, as the board's `curl -m 10`; `PROM_TIMEOUT` overrides it, so a bar
-/// module whose tick is shorter cannot be stalled by a dead endpoint.
+/// Seconds one query may take when its caller names no default of its own, as the board's
+/// `curl -m 10`; `PROM_TIMEOUT` overrides either ([`timeout`]).
 pub const TIMEOUT_SECS: &str = "10"; // mechanism: a guard on a dead endpoint, unchanged from prom.sh
 
 /// The machine GitHub's own runners are in the CI tables, and their pool in the wait queries: a place a
@@ -58,20 +58,32 @@ pub enum Unread {
     Failed,
 }
 
-/// `curl -sf -m <PROM_TIMEOUT> -G <url> --data-urlencode k=v ...`: the body, Err with why when curl
-/// failed (`did not answer (curl exit status: N)`, for the caller to put its endpoint before) or could
-/// not start. Prometheus and Alertmanager share it.
-pub fn curl_get(url: &str, params: &[(&str, &str)]) -> Result<String, String> {
-    let timeout = std::env::var("PROM_TIMEOUT")
+/// Seconds a query may take: `PROM_TIMEOUT`, else the caller's `default`, so a bar module whose tick
+/// is shorter cannot be stalled by a dead endpoint.
+fn timeout(default: &str) -> String {
+    std::env::var("PROM_TIMEOUT")
         .ok()
         .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| TIMEOUT_SECS.into());
+        .unwrap_or_else(|| default.into())
+}
+
+/// `curl -sf -m <timeout> -G <url> --data-urlencode k=v ...`.
+fn curl(url: &str, params: &[(&str, &str)], timeout: &str) -> Command {
     let mut cmd = Command::new("curl");
-    cmd.args(["-sf", "-m", &timeout, "-G", url]);
+    cmd.args(["-sf", "-m", timeout, "-G", url]);
     for (k, v) in params {
         cmd.arg("--data-urlencode").arg(format!("{k}={v}"));
     }
-    let out = cmd.output().map_err(|e| format!("curl: {e}"))?;
+    cmd
+}
+
+/// The body curl reads in `default` seconds unless `PROM_TIMEOUT` says, Err with why when it failed
+/// (`did not answer (curl exit status: N)`, for the caller to put its endpoint before) or could not
+/// start. Prometheus and Alertmanager share it.
+pub fn curl_get(url: &str, params: &[(&str, &str)], default: &str) -> Result<String, String> {
+    let out = curl(url, params, &timeout(default))
+        .output()
+        .map_err(|e| format!("curl: {e}"))?;
     if !out.status.success() {
         return Err(format!("did not answer (curl {})", out.status));
     }
@@ -82,10 +94,21 @@ pub fn curl_get(url: &str, params: &[(&str, &str)]) -> Result<String, String> {
 /// `"status": "success"`; NoEndpoint for an empty base, Failed when it did not answer or said
 /// anything else.
 pub fn api(base: &str, api: &str, params: &[(&str, &str)]) -> Result<String, Unread> {
+    api_within(base, api, params, TIMEOUT_SECS)
+}
+
+/// `api`, in `default` seconds unless `PROM_TIMEOUT` says.
+fn api_within(
+    base: &str,
+    api: &str,
+    params: &[(&str, &str)],
+    default: &str,
+) -> Result<String, Unread> {
     if base.is_empty() {
         return Err(Unread::NoEndpoint);
     }
-    let body = curl_get(&format!("{base}/api/v1/{api}"), params).map_err(|_| Unread::Failed)?;
+    let url = format!("{base}/api/v1/{api}");
+    let body = curl_get(&url, params, default).map_err(|_| Unread::Failed)?;
     let ok = serde_json::from_str::<Value>(&body).is_ok_and(|v| v["status"] == "success");
     if !ok {
         return Err(Unread::Failed);
@@ -93,29 +116,35 @@ pub fn api(base: &str, api: &str, params: &[(&str, &str)]) -> Result<String, Unr
     Ok(body.trim_end_matches('\n').to_string())
 }
 
-/// `api` on `key`'s endpoint; NoEndpoint when no setting names it.
-fn read(key: &str, path: &str, params: &[(&str, &str)]) -> Result<String, Unread> {
-    api(&config(key).ok_or(Unread::NoEndpoint)?, path, params)
+/// `api_within` on `key`'s endpoint; NoEndpoint when no setting names it.
+fn read(key: &str, path: &str, params: &[(&str, &str)], default: &str) -> Result<String, Unread> {
+    let base = config(key).ok_or(Unread::NoEndpoint)?;
+    api_within(&base, path, params, default)
 }
 
 /// An instant query of `key`'s endpoint, at `at` (epoch seconds) when given.
-fn instant(key: &str, query: &str, at: Option<&str>) -> Result<String, Unread> {
+fn instant(key: &str, query: &str, at: Option<&str>, default: &str) -> Result<String, Unread> {
     match at.filter(|t| !t.is_empty()) {
-        Some(t) => read(key, "query", &[("query", query), ("time", t)]),
-        None => read(key, "query", &[("query", query)]),
+        Some(t) => read(key, "query", &[("query", query), ("time", t)], default),
+        None => read(key, "query", &[("query", query)], default),
     }
 }
 
 /// An instant query's JSON from Prometheus (`CC_PROM_URL`).
 pub fn q(query: &str, at: Option<&str>) -> Result<String, Unread> {
-    instant("CC_PROM_URL", query, at)
+    q_within(query, at, TIMEOUT_SECS)
+}
+
+/// `q` for a caller with its own bound: `default` seconds, unless `PROM_TIMEOUT` says.
+pub fn q_within(query: &str, at: Option<&str>, default: &str) -> Result<String, Unread> {
+    instant("CC_PROM_URL", query, at, default)
 }
 
 /// An instant query's JSON from VictoriaMetrics (`CC_VM_URL`, its tailnet read endpoint, so any fleet
 /// host reads it with no kube context). Prometheus keeps about 52 h (its retentionSize evicts first),
 /// so a read over days goes here: VictoriaMetrics holds every remote-written series for 2 years.
 pub fn vm(query: &str, at: Option<&str>) -> Result<String, Unread> {
-    instant("CC_VM_URL", query, at)
+    instant("CC_VM_URL", query, at, TIMEOUT_SECS)
 }
 
 /// A range query's JSON from Prometheus: `start` and `end` epochs, `step` in seconds.
@@ -126,7 +155,7 @@ pub fn range(query: &str, start: &str, end: &str, step: &str) -> Result<String, 
         ("end", end),
         ("step", step),
     ];
-    read("CC_PROM_URL", "query_range", &params)
+    read("CC_PROM_URL", "query_range", &params, TIMEOUT_SECS)
 }
 
 /// A JSON array (or object, by its values) of label values as one PromQL `=~` alternation, each value
@@ -190,6 +219,19 @@ mod tests {
         // Negative controls: not JSON, and JSON that is not a list.
         assert_eq!(label_re("[unity"), None);
         assert_eq!(label_re(r#""unity""#), None);
+    }
+
+    #[test]
+    fn curl_runs_with_the_timeout_it_was_given() {
+        let args = |timeout| -> Vec<String> {
+            curl("http://p/api/v1/query", &[("query", "up")], timeout)
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect()
+        };
+        let want = "-sf -m 5 -G http://p/api/v1/query --data-urlencode query=up";
+        assert_eq!(args("5").join(" "), want);
+        assert_eq!(args("20").join(" "), want.replace("-m 5", "-m 20"));
     }
 
     #[test]

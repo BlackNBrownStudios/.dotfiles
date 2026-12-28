@@ -2,11 +2,13 @@
 //! sessions it and its subagents recorded.
 
 mod metrics;
+mod subagents;
 #[cfg(test)]
 mod tests;
 
+pub(super) use metrics::Reader;
+
 use super::{pr, print, warn};
-use crate::call::Call;
 use crate::json::{self, Value};
 use agent_core::transcript::{prs::Claim, time_use_at, Commands};
 use std::collections::BTreeSet;
@@ -32,7 +34,7 @@ pub fn commands() -> Commands {
 /// line each, as it is read, so one cut short leaves the lines it finished. `m` is raw: the lease
 /// holder names its claims. A transcript gone here is `m` and `t` null.
 pub fn verb(_: &[String]) -> i32 {
-    let mut reader = metrics::Reader::new(commands());
+    let mut reader = Reader::new(commands());
     for line in std::io::stdin().lock().lines() {
         let Ok(line) = line else {
             warn("transcript-reads: stdin ended early");
@@ -55,14 +57,13 @@ pub fn verb(_: &[String]) -> i32 {
 }
 
 /// One transcript's line. What of it cannot be read is null, and said on stderr.
-fn transcript(reader: &mut metrics::Reader, sid: &str, path: &Path) -> Value {
+pub(super) fn transcript(reader: &mut Reader, sid: &str, path: &Path) -> Value {
     let said = |e: String| warn(&e);
     let (mut m, mut t, mut found) = (Value::Null, Value::Null, BTreeSet::new());
     if path.is_file() {
         m = reader.read(path).map_err(said).unwrap_or(Value::Null);
         t = time_use(path);
-        let subagents = path.with_extension("").join("subagents");
-        found = links(&[path.to_path_buf(), subagents])
+        found = links(&[path.to_path_buf(), subagents_dir(path)])
             .map_err(said)
             .unwrap_or_default();
     }
@@ -75,6 +76,11 @@ fn transcript(reader: &mut metrics::Reader, sid: &str, path: &Path) -> Value {
             Value::Arr(found.into_iter().map(Value::Str).collect()),
         ),
     ])
+}
+
+/// Where Claude Code keeps the transcripts of a session's subagents.
+fn subagents_dir(transcript: &Path) -> PathBuf {
+    transcript.with_extension("").join("subagents")
 }
 
 fn time_use(path: &Path) -> Value {
@@ -113,21 +119,11 @@ pub fn claims_value(claims: &[Claim]) -> Value {
     Value::Arr(all.map(|c| pr(&c.repo, c.number as f64)).collect())
 }
 
-/// `store session-links PATH...`: the ids one a line. A file that could not be read fails it, since a
-/// session whose links are unknown is never a session with none.
-pub fn links_op(c: &Call) -> Result<i32, String> {
-    let paths: Vec<PathBuf> = c.words.iter().map(PathBuf::from).collect();
-    let found = links(&paths)?;
-    if !found.is_empty() {
-        crate::call::emit(found.into_iter().collect::<Vec<_>>().join("\n"));
-    }
-    Ok(0)
-}
-
 /// The claude.ai/code session ids the transcripts under `paths` (files or dirs, subagents/ included)
 /// recorded. A subagent records its own link, and the PRs it opens carry that one, so a session's
-/// links are its transcript's and its subagents'. A missing path is skipped.
-fn links(paths: &[PathBuf]) -> Result<BTreeSet<String>, String> {
+/// links are its transcript's and its subagents'. A missing path is skipped; a file that could not be
+/// read fails it, since a session whose links are unknown is never a session with none.
+pub(super) fn links(paths: &[PathBuf]) -> Result<BTreeSet<String>, String> {
     let mut files = Vec::new();
     for p in paths {
         if p.is_dir() {

@@ -10,8 +10,7 @@ fleet-shepherd - the shepherd as a scheduled runner, over the fleet state docume
                          with only lines FLEET_SHEPHERD_URGENT_RE does not match it waits until
                          FLEET_SHEPHERD_DEBOUNCE_MIN after the last pass started (the check costs
                          no model; a fresh pass does). The pass starts lean (PASS_TOOLS, skills
-                         outside the routing table by name only) and every CANARY_EVERY-th one
-                         runs on CANARY_MODEL: `fleet-bench canary shepherd` compares the lanes
+                         outside the routing table by name only)
   fleet-shepherd passes [n]
                          the pass running now and the last n scored, newest first
   fleet-shepherd stats   one JSON object of shepherd numbers for the feed (agent-mqtt-publish
@@ -22,7 +21,7 @@ fleet-shepherd - the shepherd as a scheduled runner, over the fleet state docume
   fleet-shepherd budget <task text>
                          an item's `<size> <usd>` budget, by its task's #size/ tag, which hub_core::session_page shows
   fleet-shepherd stuck   exit 1 naming why when the shepherd has stopped passing: lines due and
-                         no pass started in FLEET_SHEPHERD_STUCK_MIN, or an unhandled line at
+                         no pass started in 60 minutes, or an unhandled line at
                          two checks in a row that would start a pass; exit 0 otherwise. Sentinel's watch shepherd-stuck
   fleet-shepherd check   refresh the state document and samples as `run` does, take each queue
                          session's budget checkpoint (budget_sample: carry on, or park and
@@ -41,7 +40,7 @@ fleet-shepherd - the shepherd as a scheduled runner, over the fleet state docume
   fleet-shepherd due     print what a pass would move, one line each; exit 0 if anything,
                          1 if nothing. Reads the document and the blocked sample as they
                          are, writes nothing. A session's nudge line waits while the human
-                         typed into it in the last LEASE_MIN or it was nudged in the last NUDGE_GAP_MIN
+                         typed into it in the last LEASE_MIN or it was nudged in the last 60 minutes
   fleet-shepherd say <host>@<server>/%<pane>|<target> [--fact <fact>] "<text>"
                          type a nudge into a session's pane, a fleet worker's over the one ssh path
                          (pane_run, agent-panel send), and only once it was sent claim it

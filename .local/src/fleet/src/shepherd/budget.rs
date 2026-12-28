@@ -9,30 +9,18 @@ use crate::json::{num, Value};
 use crate::{acct, queue};
 use agent_core::forge::pr_ref;
 
-/// A task's size and the `FLEET_SHEPHERD_BUDGET_<key>` its dollars come from: by row_size_set's
-/// one size, and an xl or unsized item gets the unsized budget, having none of its own.
-pub fn size_of(task: &str) -> (&'static str, &'static str) {
+/// A task's size and the dollars one queue item of it may spend before its session is parked: by
+/// row_size_set's one size, and an xl or unsized item gets the unsized budget, having none of its own.
+pub fn size_of(task: &str) -> (&'static str, u32) {
     match crate::row_tags::tag_of(task, "size")
         .to_ascii_lowercase()
         .as_str()
     {
-        "s" => ("s", "S"),
-        "m" => ("m", "M"),
-        "l" => ("l", "L"),
-        _ => ("unsized", "USD"),
+        "s" => ("s", 12),
+        "m" => ("m", 25),
+        "l" => ("l", 50),
+        _ => ("unsized", 25),
     }
-}
-
-/// `<size> <usd>` of a task, from the budgets the entry passed.
-pub fn item_budget<'a>(ctx: &'a Ctx, task: &str) -> (&'static str, &'a str) {
-    let (size, key) = size_of(task);
-    let usd = match key {
-        "S" => &ctx.budget_s,
-        "M" => &ctx.budget_m,
-        "L" => &ctx.budget_l,
-        _ => &ctx.budget_usd,
-    };
-    (size, usd)
 }
 
 fn show(slug: &str) -> Option<Value> {
@@ -119,24 +107,17 @@ fn budget_row(ctx: &Ctx, costs: &Value, r: &Value, dispatch: &str) {
         _ => dispatch,
     };
     let Some(item) = show(slug) else { return };
-    let (size, cap_text) = item_budget(ctx, s(item.at("task")));
-    let Ok(cap) = cap_text.parse::<f64>() else {
-        eprintln!("fleet-shepherd: the {size} budget {cap_text:?} is not a number, so {slug} has no checkpoint (runner.shepherd budget settings)");
-        return;
-    };
-    if cap <= 0.0 {
-        return;
-    }
+    let (size, cap) = size_of(s(item.at("task")));
     let u = item_spend(costs, &item, r);
     let usd = num((u * 100.0).round() / 100.0);
-    let n = (u / cap).floor() as i64;
+    let n = (u / f64::from(cap)).floor() as i64;
     let (had, st) = budget_had(&sys::slurp(&ctx.ledger.join(".budget")), slug);
     let c = Checkpoint {
         slug,
         target: s(r.at("target")),
         bucket: s(r.at("bucket")),
         n,
-        why: format!("{slug} spent ${usd}, {n}x its ${cap_text} {size} budget"),
+        why: format!("{slug} spent ${usd}, {n}x its ${cap} {size} budget"),
         pending: st == "pending",
     };
     let (target, bucket, why) = (c.target, c.bucket, &c.why);

@@ -90,9 +90,11 @@ fn fold_item(exceptions: &[Line], gate: Option<&str>, item: Option<&str>) -> (Ve
 /// pace target with most live dispatch sessions STALLED) rides its own line on the running sessions,
 /// beside the slots pause it explains: only closing those sessions frees the slots. Held (`held`: a queue
 /// item with a board row held over an hour on what that row could carry) rides its own line too: no start
-/// clears it, only reap returning the item to its row.
+/// clears it, only reap returning the item to its row. Checkout (`checkout`: a queue item held over an hour
+/// for a repo no machine that would take it has cloned) rides its own line: only a clone clears it.
 const TRIPS: &[&str] = &[
-    "failing", "stalled", "hold", "item", "twin", "held", "rows", "rowstate", "unjudged", "fill",
+    "failing", "stalled", "hold", "item", "twin", "held", "checkout", "rows", "rowstate",
+    "unjudged", "fill",
 ];
 
 /// A branch whose line rides dispatch's starve sentence; the rest each say their own line. `unnamed`
@@ -139,6 +141,7 @@ fn promote_says(trip: &str, rows: i64) -> String {
         "rowstate" => "The row-state record failed to write on every pass, so no stuck row can be named".into(),
         "fill" => "The fill held pass after pass on a board behind origin, with rows to pick".into(),
         "held" => "Queue items sat held over an hour on a gate their board row could carry".into(),
+        "checkout" => "Queue items sat held over an hour for a repo no machine that takes them has cloned".into(),
         _ => format!("The queue-starved watch tripped on {trip}"),
     }
 }
@@ -164,9 +167,8 @@ fn act(key: &str) -> &'static str {
         "rows" | "rowstate" => "Run fleet-dispatch row-state --dry-run",
         "unjudged" => "Run agentctl logs fleet-dispatch",
         "fill" => "Run store-sync, which says why the store cannot reach origin",
-        "unnamed" | "twin" | "held" => "Run fleet-dispatch starved",
+        "unnamed" | "twin" | "held" | "checkout" => "Run fleet-dispatch starved",
         "machine" => "See the fleet-pace skill",
-        "github" => "Run fleet-assess --github",
         "room" | "usage" => "Run claude-acct status",
         "hold" => "Run agent-hold list",
         "restore" => "Run systemctl --user status fleet-restore.service",
@@ -205,8 +207,8 @@ pub const BACKLOG: &str = "#flow/candidates";
 /// promote did not move, the runner that failed, the shepherd. Content, like `act`.
 fn to(key: &str) -> &'static str {
     match key {
-        "pace" | "units" | "machine" | "room" | "usage" | "github" | "hold" | "restore"
-        | "state" | "cut" | "blocked" | "starved" | "unnamed" | "twin" | "held" => UP_NEXT,
+        "pace" | "units" | "machine" | "room" | "usage" | "hold" | "restore" | "state" | "cut"
+        | "blocked" | "starved" | "unnamed" | "twin" | "held" | "checkout" => UP_NEXT,
         "rows" | "rowstate" | "unjudged" | "fill" => BACKLOG,
         "flapping" | "failed" | "failing" | "stopped" | "late" | "nofeed" => "#sessions/runners",
         "shepherd" | "stalled" => "#sessions/shepherd",
@@ -466,7 +468,6 @@ impl Verdict {
             },
             "room" => "no account has room".into(),
             "usage" => "account usage cannot be read".into(),
-            "github" => "the GitHub API budget is low or unreadable".into(),
             "hold" => "dispatch is held (agent-hold dispatch)".into(),
             "restore" => "a restore walk is reopening sessions".into(),
             "state" => {

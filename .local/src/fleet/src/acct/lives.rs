@@ -3,8 +3,8 @@
 //! and the running and pending queue items each non-Claude source carries. The usage loop
 //! (fetch.rs) counts these into a row's live, working and cost.
 
-use super::accounts::env_set;
 use super::core;
+use crate::env_set;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::queue;
@@ -26,7 +26,7 @@ pub struct Life {
     pub weight: f64,
 }
 
-/// The weights a sonnet and a haiku session cost against an opus one (pace.conf).
+/// The weights a sonnet and a haiku session cost against an opus one.
 #[derive(Clone, Copy)]
 pub struct Weights {
     pub sonnet: f64,
@@ -34,6 +34,12 @@ pub struct Weights {
     /// Minutes a session that names no idle status may stay silent and still read working.
     pub active_min: i64,
 }
+
+pub const WEIGHTS: Weights = Weights {
+    sonnet: 0.6,
+    haiku: 0.2,
+    active_min: 20,
+};
 
 /// A session's state from its registry file (`~/.claude/sessions/<pid>.json`): idle when the file
 /// says idle or waiting, or when its status was last updated more than `active_min` minutes before
@@ -167,16 +173,15 @@ pub fn source_counts(harnesses: Option<&Value>, running: &[String], pending: &[S
 }
 
 /// The harness of each running queue item (the queue's `list --state running`), claude
-/// when an item names none; none when the queue cannot be read.
+/// when an item names none; none when the queue cannot be read. Kept per thread, as fleet-bench
+/// reads the accounts beside its other reads.
 pub fn running_agents() -> Vec<String> {
-    let read = queue::TOOL
-        .call(&["list", "--json", "--state", "running"])
-        .run();
-    if read.rc != 0 {
+    let args = ["list", "--json", "--state", "running"].map(String::from);
+    let Some(Ok(text)) = queue::hub::run(&args) else {
         return Vec::new();
-    }
+    };
     let mut items = Vec::new();
-    for doc in json::stream(&read.out) {
+    for doc in json::stream(&text) {
         let Ok((v, _)) = doc else { return Vec::new() };
         match v {
             Value::Arr(a) => items.extend(a),

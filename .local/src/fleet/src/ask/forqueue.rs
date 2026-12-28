@@ -1,16 +1,17 @@
 //! agent-ask's side of the queue's ask port (queue/asktool.rs), connected by bin/agent-queue.rs.
-//! `said` runs in process. `post` runs agent-ask's own program, since the ask is filed by no session
+//! `said` and `close` run in process. `post` runs agent-ask's own program, since the ask is filed by no session
 //! and posting reads the asker from the environment: the child's has no session, item or window.
 
 use super::relay::human_words;
-use super::sys;
+use crate::clock;
 use crate::queue::asks::is_id;
 use crate::queue::asktool::{AskTool, Post};
 use crate::store::caller::Caller;
 use crate::store::text::oneline;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
-pub const TOOL: AskTool = AskTool { said, post };
+pub const TOOL: AskTool = AskTool { said, post, close };
 
 /// What names the asker in a session's environment.
 const ASKER: [&str; 5] = [
@@ -22,8 +23,16 @@ const ASKER: [&str; 5] = [
 ];
 
 fn said(since: i64, quote: &str) -> Result<(), String> {
-    let since = sys::utc_of(&format!("@{since}")).ok_or("no such time")?;
+    let since = clock::utc_z(since);
     human_words(&Caller::load(), &oneline(quote), &since).map(|_| ())
+}
+
+/// Close an ask the queue posted once what it asked is settled: in process, stamped by agent-queue,
+/// and only while it is still pending (state::cancel_pending), so an answer the human gave wins.
+fn close(root: &Path, id: &str, why: &str) -> Result<(), String> {
+    super::state::cancel_pending(root, (id, "agent-queue"), &[why.to_string()], clock::now())
+        .map(|_| ())
+        .map_err(|(_, e)| e)
 }
 
 /// agent-ask: `$AGENT_ASK`, else this checkout's.

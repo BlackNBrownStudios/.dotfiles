@@ -7,7 +7,7 @@ setup() {
   load '../vendor/bats-assert/load'
   T="$BATS_TEST_TMPDIR/repo"
   mkdir -p "$T/tests/vendor/bats-core/bin" "$T/.local/src/tmux/patched" "$T/bin"
-  cp "$BATS_TEST_DIRNAME/../docker.sh" "$BATS_TEST_DIRNAME/../cpus.sh" "$BATS_TEST_DIRNAME/../cargo-ci.env" "$T/tests/"
+  cp "$BATS_TEST_DIRNAME/../docker.sh" "$BATS_TEST_DIRNAME/../cpus.sh" "$BATS_TEST_DIRNAME/../cargo-ci.env" "$BATS_TEST_DIRNAME/../rust.sh" "$T/tests/"
   echo 'FROM scratch' > "$T/tests/Dockerfile"
   echo 1.99.1 > "$T/tests/rust-toolchain"
   echo 'patch' > "$T/.local/src/tmux/patched/a.patch"
@@ -172,6 +172,14 @@ FAKE
   done
 }
 
+@test "the shard's tree time reaches the container by name" {
+  touch "$BATS_TEST_TMPDIR/present"
+  SHARD_TREE_AT=1 run "$T/tests/docker.sh" --run x
+  assert_success
+  run grep -cE '^run .*--env SHARD_TREE_AT ' "$LOG"
+  assert_output 1
+}
+
 # In a GitHub job the command runs by docker exec in a detached container, so the step never
 # waits on the container's exit and removal (ar-5740); anywhere else, CI set or not, it is one docker run.
 @test "in a GitHub job a command runs by docker exec in a detached container and keeps its exit status" {
@@ -210,8 +218,9 @@ FAKE
 }
 
 # The rust job's pod books 4 cores (LINUX_RUNNER_RUST): every crate's run gates 4 at once with 1
-# rustc each, a pick of fewer crates gives each its share, and a 1-CPU pod gates one (ar-9048).
-@test "on CI the crate gate runs as many crates at once as the pod books CPUs, at most the picked ones" {
+# rustc each, a pick of fewer units gives each its share, and a 1-CPU pod gates one (ar-9048). Two
+# members of one workspace are one unit: they share its target/ (tests/rust.sh --units, ar-10965).
+@test "on CI the crate gate runs as many units at once as the pod books CPUs, at most the picked ones" {
   touch "$BATS_TEST_TMPDIR/present"
   printf '#!/bin/sh\necho 32\n' >"$T/bin/nproc"
   chmod +x "$T/bin/nproc"
@@ -234,6 +243,12 @@ FAKE
   assert_success
   run sort -u "$LOG.jobs"
   assert_output '1/1'
+  rm -f "$LOG.jobs"
+  printf '[workspace]\nmembers = ["a", "b"]\n' >"$T/.local/src/Cargo.toml"
+  PATH="$T/bin:$PATH" CI=true CI_CPU_MILLI=4000 run "$T/tests/docker.sh" test-rust 'CRATES=.local/src/a .local/src/b '
+  assert_success
+  run sort -u "$LOG.jobs"
+  assert_output '4/1'
 }
 
 @test "on CI a caller's positive counts stay, a zero, a leading zero or a word is replaced, and off CI neither is set" {
@@ -316,7 +331,7 @@ FAKE
   assert_output '/'
 }
 
-@test "the repo's tests/cargo-ci.env turns off CI debuginfo and incremental state" {
-  run grep -cxE 'CARGO_PROFILE_DEV_DEBUG=0|CARGO_INCREMENTAL=0' "$BATS_TEST_DIRNAME/../cargo-ci.env"
-  assert_output 2
+@test "the repo's tests/cargo-ci.env turns off CI debuginfo, incremental state and the fronts' optimization" {
+  run grep -cxE 'CARGO_PROFILE_DEV_DEBUG=0|CARGO_INCREMENTAL=0|CARGO_PROFILE_RELEASE_OPT_LEVEL=0' "$BATS_TEST_DIRNAME/../cargo-ci.env"
+  assert_output 3
 }

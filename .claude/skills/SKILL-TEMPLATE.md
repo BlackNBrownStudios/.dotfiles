@@ -12,7 +12,6 @@ metadata:
   replaces:
     - match: '<regex over the hand-typed command>'
       use: <the script or command to run instead>
-      mode: deny
       why: <what the hand form costs>
 ---
 

@@ -268,6 +268,63 @@ JSON
   assert_output --partial "skip dirs"
 }
 
+# sync_commit <host> <path>...: append a line to each path in the live store $S and commit it as <host>'s store-sync.
+sync_commit() {
+  local h="$1" p; shift
+  for p in "$@"; do mkdir -p "$S/$(dirname "$p")"; echo "$h $RANDOM" >>"$S/$p"; done
+  git -C "$S" add -A
+  git -C "$S" -c user.name=t -c user.email=t@example.invalid commit -qm "$h store-sync all 2026-12-21_01:00:00"
+}
+
+@test "--merges fails a file two machines modified with no merge rule, and passes one with a rule, one machine's, an untracked one and a hand commit's (ar-11122)" {
+  S="$BATS_TEST_TMPDIR/store"
+  git init -q "$S"
+  printf 'd/ruled merge=union\nd/person merge=text\n' >"$S/.gitattributes"
+  sync_commit h1 d/bare d/ruled d/person d/one d/gone d/hand "d/a b"
+  # Making a file is not modifying it: h1 made each, and h2 alone has modified it so far.
+  sync_commit h2 d/bare d/ruled d/person d/one d/gone "d/a b"
+  run "$CHECK" check --merges --root "$R" --store "$S"
+  assert_success
+  sync_commit h1 d/bare d/ruled d/person d/gone d/hand "d/a b"
+  # A commit made by hand names no machine, so d/hand has one machine's edits.
+  echo x >>"$S/d/hand"
+  git -C "$S" -c user.name=t -c user.email=t@example.invalid commit -qam "watches: a hand edit"
+  git -C "$S" rm -q --cached d/gone
+  run "$CHECK" check --merges --root "$R" --store "$S"
+  assert_failure 1
+  assert_line --partial "FAIL d/bare: modified by h1, h2 in the last 7 days with no merge rule"
+  assert_line --partial "FAIL d/a b: modified by h1, h2"
+  assert_equal "${#lines[@]}" 2
+  # The rule the failure asks for, in the clone's info/attributes as store-sync writes it, clears it.
+  printf 'd/* merge=lease\n' >>"$S/.git/info/attributes"
+  run "$CHECK" check --merges --root "$R" --store "$S"
+  assert_success
+}
+
+@test "--merges reads 7 days of history, skips a store that is no git clone, and stops on a git that fails (ar-11122)" {
+  S="$BATS_TEST_TMPDIR/store"
+  git init -q "$S"
+  export GIT_COMMITTER_DATE="$(date -d '8 days ago' '+%Y-%m-%dT%H:%M:%S')"
+  sync_commit h1 d/old
+  sync_commit h1 d/old
+  sync_commit h2 d/old
+  unset GIT_COMMITTER_DATE
+  sync_commit h1 d/old
+  run "$CHECK" check --merges --root "$R" --store "$S"
+  assert_success
+  sync_commit h2 d/old
+  run "$CHECK" check --merges --root "$R" --store "$S"
+  assert_failure 1
+  assert_output --partial "FAIL d/old: modified by h1, h2"
+  mkdir "$BATS_TEST_TMPDIR/plain"
+  run "$CHECK" check --merges --root "$R" --store "$BATS_TEST_TMPDIR/plain"
+  assert_success
+  assert_output --partial "skip merges"
+  echo garbage >"$S/.git/HEAD"
+  run "$CHECK" check --merges --root "$R" --store "$S"
+  assert_failure 2
+}
+
 @test "count reads the writers: one, many, none" {
   run "$CHECK" count --root "$R"
   assert_success

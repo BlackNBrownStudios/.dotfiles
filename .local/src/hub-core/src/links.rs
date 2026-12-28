@@ -599,7 +599,7 @@ mod tests {
             )
         );
         assert_eq!(both(Kind::Tab, "home"), ("#home".into(), a("home", "")));
-        // A retired name opens the section it became on both surfaces: Home's Board card.
+        // A retired name opens the section it became on both surfaces: the board is Tasks.
         assert_eq!(both(Kind::Tab, "board"), ("#board".into(), a("tasks", "")));
         assert_eq!(
             both(Kind::Alert, "w-1"),

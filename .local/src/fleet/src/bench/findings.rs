@@ -32,14 +32,6 @@ fn units(x: Option<f64>) -> String {
     x.map_or("?".into(), |x| json::num(round1(x)))
 }
 
-/// `to_entries[]` of `. // {}`: an object's pairs, none for anything else.
-fn entries(v: &Value) -> &[(String, Value)] {
-    match v {
-        Value::Obj(kv) => kv,
-        _ => &[],
-    }
-}
-
 /// jq's comparison of a value with a number (`.epoch > $t` and the like).
 fn vs_num(v: &Value, x: f64) -> Ordering {
     json::cmp(v, &Value::Num(x))
@@ -127,7 +119,7 @@ pub fn kpi_limits(kpi: &str) -> Value {
         .map(|l| format!("{l}\n"))
         .collect();
     let mut out = json::parse(DEFAULTS).expect("DEFAULTS is JSON");
-    for (k, v) in entries(&kv_json(&lines)) {
+    for (k, v) in kv_json(&lines).entries() {
         if *v != Value::Null {
             out.put(k, v.clone());
         }
@@ -373,7 +365,8 @@ fn repos_of(a: &Value, name: &str) -> Value {
 /// `[keys[] | select(startswith(pool + "/")) | ltrimstr(pool + "/")]` of `v // {}`, keys sorted.
 fn pool_keys(v: &Value, pool: &str) -> Vec<String> {
     let lead = format!("{pool}/");
-    let mut ks: Vec<String> = entries(v)
+    let mut ks: Vec<String> = v
+        .entries()
         .iter()
         .filter_map(|(k, _)| k.strip_prefix(&lead).map(str::to_string))
         .collect();
@@ -386,11 +379,13 @@ fn pool_keys(v: &Value, pool: &str) -> Vec<String> {
 /// (ar-1836). The fleet sum counts slots no job of the kind can take (2026-12-01: unity read
 /// 22/640 with 12 slots of its own, hc-1457), so it stands in only for a pool with no slots row.
 fn fleet_slots(a: &Value) -> Slots {
-    let ps = entries(a.at("cc:pool_slots"));
+    let ps = a.at("cc:pool_slots").entries();
     if ps.is_empty() {
         return Slots { u: None, s: None };
     }
-    let busy = entries(a.at("cc:pool_busy"))
+    let busy = a
+        .at("cc:pool_busy")
+        .entries()
         .iter()
         .filter(|(k, _)| k != "gates")
         .filter_map(|(_, v)| num_of(v));
@@ -627,7 +622,7 @@ fn pool_conclusion(p: &Pool, bind: &str, l: &Limits) -> String {
 fn starved(a: &Value, l: &Limits) -> Vec<Value> {
     let fleet = fleet_slots(a);
     let mut out = Vec::new();
-    for (name, wait) in entries(a.at("cc:pool_oldest_wait_seconds")) {
+    for (name, wait) in a.at("cc:pool_oldest_wait_seconds").entries() {
         let Some(p) = pool_of(a, name, wait, fleet, l) else {
             continue;
         };
@@ -653,7 +648,7 @@ fn starved(a: &Value, l: &Limits) -> Vec<Value> {
 /// host-overload: a host whose load per core is over its bar on all three samples.
 fn host_overload(snaps: [&Value; 3], l: &Limits) -> Vec<Value> {
     let mut out = Vec::new();
-    for (h, v) in entries(snaps[0].at("cc:host_load1")) {
+    for (h, v) in snaps[0].at("cc:host_load1").entries() {
         let Some(n) = num_of(snaps[0].at("cc:host_cores").at(h)).filter(|n| *n > 0.0) else {
             continue;
         };
@@ -695,7 +690,7 @@ fn throughput_drop(f: &Value, l: &Limits) -> Vec<Value> {
     let t = num_of(f.at("t")).unwrap_or(0.0);
     let unfetched = f.at("unfetched").items();
     let mut out = Vec::new();
-    for (proj, e) in entries(f.at("merges")) {
+    for (proj, e) in f.at("merges").entries() {
         if unfetched.iter().any(|u| u.as_str() == Some(proj)) {
             continue;
         }
@@ -729,7 +724,7 @@ fn throughput_drop(f: &Value, l: &Limits) -> Vec<Value> {
         let ev = (
             numbers,
             "2h against 24h",
-            "git log --first-parent, progress.jsonl",
+            "PR store merged_at, git log --first-parent, progress.jsonl",
         );
         let (b, l2, l24) = (
             json::num(round1(base)),
@@ -998,8 +993,9 @@ pub fn health_rows(parts: &str, tags: &str) -> String {
 /// with live watches unprobed (2026-12-17, ar-10182). watch-companion-loop writes `.since` beside every
 /// reading, so with no `.since` and no reading in the lines the state has not begun: it began `now`.
 pub fn pending_tags(tags: &str, watches: &str, state: &str, now: i64) -> String {
-    let since =
-        |w: &str| watch::cat(&format!("{state}/{w}.since")).and_then(|s| s.parse::<i64>().ok());
+    let since = |w: &str| {
+        crate::text::cat(format!("{state}/{w}.since")).and_then(|s| s.parse::<i64>().ok())
+    };
     let lines: Vec<Vec<&str>> = tags
         .split_terminator('\n')
         .map(|l| l.split('\t').collect())
@@ -1107,7 +1103,7 @@ mod tests {
         for k in ["finding_a1", "finding_", "other_bar"] {
             assert_eq!(l.at(k), &Value::Null, "{k} is no finding bar");
         }
-        let keys: Vec<&str> = entries(&l).iter().map(|(k, _)| k.as_str()).collect();
+        let keys: Vec<&str> = l.entries().iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(
             keys[8], "finding_clear_min",
             "an override keeps the default's place"

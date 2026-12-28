@@ -202,8 +202,7 @@ fj_runs() {   # <run> <status> posted first, then <run> <status> posted last, fo
 @test "no checks reported while an Actions run is queued: it keeps waiting past the bound" {
   printf "no checks reported on the 'x' branch\n" >"$NOTES_FIXTURE/checks.out"
   printf '1\n1\n1\n' >"$NOTES_FIXTURE/runs.queued"
-  printf '#!/bin/sh\necho "sleep $1" >>"$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/sleep"
-  chmod +x "$SANDBOX/bin/sleep"
+  fake_sleep
   AGENT_LAND_CHECKS_POLL=0 AGENT_LAND_CHECKS_TRIES=2 run "$LAND" 42 --item ship
   assert_success
   # 3 polls see a queued run (the bound never counts), then 2 more see none
@@ -387,7 +386,7 @@ GATE_LISTED='[{"name":"gate guard","bucket":"pass","workflow":"gate guard"},{"na
   fake_sleep
   run "$LAND" 42 --item ship
   assert_success
-  assert_line 'checks: green (cancelled: fast tier (${{ matrix.tier }} ${{ matrix.shard }}), a matrix job of an older run of its workflow on the head)'
+  assert_line 'checks: green (cancelled: fast tier (${{ matrix.tier }} ${{ matrix.shard }}), another run of its workflow on the head passed for it)'
   assert_line 'landed #42'
   run grep -c 'pr checks 42$' "$LOG"
   assert_output 1
@@ -431,6 +430,18 @@ GATE_LISTED='[{"name":"gate guard","bucket":"pass","workflow":"gate guard"},{"na
 
 @test "after a watch timeout, the older twin run's cancelled jobs and failed gate are no verdict (ar-3095)" {
   twin_rollup "$TWIN_TEMPLATE" "$TWIN_OLD_GATE" "$TWIN_NEW_GATE" "$TWIN_NEW_FAST"
+  printf '#!/usr/bin/env bash\nexit 124\n' >"$SANDBOX/bin/timeout"
+  chmod +x "$SANDBOX/bin/timeout"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'checks: green'
+  assert_line 'landed #42'
+}
+
+@test "after a watch timeout, #6713's cancelled gate guard with the higher run id beside its passed twin lands (ar-11108)" {
+  twin_rollup '{"name":"gate guard","workflowName":"gate guard","status":"COMPLETED","conclusion":"CANCELLED","startedAt":"2026-12-21T22:38:49Z","completedAt":"2026-12-21T22:38:50Z","detailsUrl":"https://github.com/o/r/actions/runs/50916521236/job/157174239551"}' \
+    '{"name":"gate guard","workflowName":"gate guard","status":"COMPLETED","conclusion":"SUCCESS","startedAt":"2026-12-21T22:40:00Z","completedAt":"2026-12-21T22:40:10Z","detailsUrl":"https://github.com/o/r/actions/runs/50916519708/job/157174242291"}'
   printf '#!/usr/bin/env bash\nexit 124\n' >"$SANDBOX/bin/timeout"
   chmod +x "$SANDBOX/bin/timeout"
   fake_sleep
@@ -709,7 +720,7 @@ pending_checks() {
   item ship
   handoff_stub 0
   pending_checks
-  printf '%s\n' '- [ ] the phase' >"$PLAN"
+  printf '%s\n' '## Phases' '- [ ] the phase' >"$PLAN"
   cd "$(dirname "$PLAN")"
   AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 run "$LAND" 42 --item ship --plan "$(basename "$PLAN")" --phase 'the phase'
   assert_failure 6
@@ -721,7 +732,7 @@ pending_checks() {
   item ship
   handoff_stub 0
   pending_checks
-  printf '%s\n' '- [ ] the phase' >"$PLAN"
+  printf '%s\n' '## Phases' '- [ ] the phase' >"$PLAN"
   AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 run "$LAND" 42 --item ship --plan "$PLAN" --phase 'the phase'
   assert_failure 6
   assert_output --partial 'ship: handed off (1 of 2) to wait on o/r#42 in review'
@@ -742,7 +753,7 @@ pending_checks() {
   item ship
   handoff_stub 0
   pending_checks
-  printf '%s\n' '- [ ] the phase' >"$PLAN"
+  printf '%s\n' '## Phases' '- [ ] the phase' >"$PLAN"
   mkdir -p "$BATS_TEST_TMPDIR/repo/scripts/test"
   : >"$BATS_TEST_TMPDIR/repo/scripts/test/gate-and-land.sh"
   printf '%s\n' "$BATS_TEST_TMPDIR/repo" >"$NOTES_FIXTURE/toplevel"
@@ -772,7 +783,7 @@ pending_checks() {
   item ship
   handoff_stub 0
   pending_checks
-  printf '%s\n' '- [ ] the phase' >"$PLAN"
+  printf '%s\n' '## Phases' '- [ ] the phase' >"$PLAN"
   mkdir -p "$BATS_TEST_TMPDIR/repo"
   printf '%s\n' "$BATS_TEST_TMPDIR/repo" >"$NOTES_FIXTURE/toplevel"
   AGENT_QUEUE_ITEM=ship AGENT_LAND_HANDOFF_AFTER=1 run "$LAND" 42 --item ship --plan "$PLAN" --phase 'the phase'

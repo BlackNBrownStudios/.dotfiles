@@ -33,10 +33,10 @@ PR_PAGES = int(os.environ.get("SCHEDULES_PR_PAGES", "100"))  # a cold read of a 
 PR_ROW = 3
 PR_STATES = ("open", "merged", "closed", "all")
 PR_OPTS = {"--state", "--since", "--branch"}
-RED = FAILED + ("cancelled", "action_required", "startup_failure")  # pr-ci.sh's red_re
+RED = FAILED + ("cancelled", "action_required", "startup_failure")  # fleet src/pr_ci.rs RED
 # pr_checks' raw-line pick: every sha a ledger line names, nested ones too, so the pick is a superset.
 SHA_RE = re.compile(r'"sha":\s*"([^"]+)"')
-# so_pr_index's revert word: "revert-safe" is not one, and "reverted in #N" names the reverter.
+# A revert word: "revert-safe" is not one, and "reverted in #N" names the reverter.
 REVERT_RE = r"(?i)\brevert(s|ed|ing)?(?![-\w])(?!\s+(in|by)\b)"
 
 
@@ -63,7 +63,7 @@ REVERT_REFS_RE = r'[\s:]*(?:"[^"\n]*"|(?:(?i:prs?)\s+)?[\w./-]*#[0-9]+(?:\s*(?:,
 
 
 def revert_of(title, body):
-    """What a PR's title and body say it reverts, parsed once here for so_pr_index: {title (the
+    """What a PR's title and body say it reverts, parsed once here for session outcomes' PR index: {title (the
     `Revert "<title>"` button's), prs (each `#N` that directly follows a revert word, REVERT_REFS_RE),
     shas ("This reverts commit <sha>")}, or None when no revert word appears."""
     text = f"{title or ''}\n{body or ''}"
@@ -377,7 +377,8 @@ def pr_checks_all(groups):
     for g, (forge, repo, rows) in enumerate(groups):
         newest = newest_attempts(by_repo.get((forge, repo.lower()), []), key=lambda r: (r["sha"], r["id"]))
         by_wf = {}  # sha -> workflow file -> its newest run
-        for r in sorted(newest.values(), key=lambda r: (r.get("created_at") or "", r["id"])):
+        # Concurrency can cancel either of two runs created in one second, so a cancelled one never replaces its twin (ar-11108).
+        for r in sorted(newest.values(), key=lambda r: (r.get("created_at") or "", r.get("conclusion") != "cancelled", r["id"])):
             by_wf.setdefault(r["sha"], {})[r.get("path") or r.get("workflow")] = r
         for i, p in enumerate(rows):
             runs = list(by_wf.get(p.get("head_sha"), {}).values())
@@ -425,12 +426,16 @@ def stored_names(synced, want, listed):
     return [k for k in synced if k.lower().rsplit("/", 1)[-1] == want and (listed is None or k.lower() in listed)]
 
 
-def store_miss(arg, want, names):
-    """Why `names`, what `arg` read from the store, is no answer (exit 3), or None."""
+def store_miss(arg, want, names, synced, listed):
+    """(exit code, why) when `names`, what `arg` read from the store, is no answer, or None. 1, unread: the list has
+    the repo, or neither the list nor the store reads (a fresh machine, a corrupt sync.json). 3: it is known to be off
+    the list, or ambiguous; a missing store read as that let worktree gc reap the tree of an open PR (ar-11305)."""
     if not names:
-        return f"{arg} is not in the PR store (schedules-sync repos)"
+        if want != "all" and (want in listed if listed is not None else not synced):
+            return 1, f"{arg}: no PRs synced yet ({PRS_SYNC})"
+        return 3, f"{arg} is not in the PR store (schedules-sync repos)"
     if want != "all" and len(names) > 1:
-        return f"{arg} is ambiguous in the PR store: {', '.join(sorted(names))}"
+        return 3, f"{arg} is ambiguous in the PR store: {', '.join(sorted(names))}"
 
 
 def read_store(name, entry, t, stale_ok, down):
@@ -486,9 +491,9 @@ def prs(argv, t):
         names = sorted(k for k in synced if listed is None or k.lower() in listed)
     else:
         names = stored_names(synced, want, listed)
-    miss = store_miss(argv[0], want, names)
+    miss = store_miss(argv[0], want, names, synced, listed)
     if miss:
-        return 3, "", miss
+        return miss[0], "", miss[1]
     out, stale, aged, groups = [], [], [], []
     down = pass_down(t) if stale_ok else None
     for name in names:

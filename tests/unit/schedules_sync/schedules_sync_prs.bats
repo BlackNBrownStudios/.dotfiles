@@ -136,12 +136,15 @@ label = "ubuntu-*"'
     "$(gh_pr 8 closed 2025-11-06T10:00:00Z revert-y 'Revert "feat: y (#6)"')" \
     "$(gh_pr 7 closed 2025-11-06T09:00:00Z pair fix $'This reverts PR #3 and o/r#4; see #2 for why.')" \
     "$(gh_pr 5 closed 2025-11-06T08:00:00Z colon 'Revert: pr #1 (#5)')" \
-    "$(gh_pr 4 closed 2025-11-06T07:00:00Z squash 'revert: fix x (#4)')"
+    "$(gh_pr 4 closed 2025-11-06T07:00:00Z squash 'revert: fix x (#4)')" \
+    "$(gh_pr 3 closed 2025-11-06T06:00:00Z safe 'docs: revert-safe parsing' $'Follows #1.\nWe may revert this later.')" \
+    "$(gh_pr 2 closed 2025-11-06T05:00:00Z again 'feat: x again' 'Re-applies #1 (reverted in #3).')"
   run "$SUBJECT"
   assert_success
+  # revert-safe is no revert word, a later line's names no ref, and "reverted in #N" names the reverter.
   # A colon and a lower-case pr read as the revert word's; a squash title's own (#N) is not a ref.
   run jq -sc 'map([.number, .revert.prs])' "$PRS/o__game.jsonl"
-  assert_output '[[9,[1509]],[8,[6]],[7,[3,4]],[5,[1]],[4,[]]]'
+  assert_output '[[9,[1509]],[8,[6]],[7,[3,4]],[5,[1]],[4,[]],[3,[]],[2,null]]'
 }
 
 @test "PR store, forgejo: a merged PR keeps the branch the store had once head.ref reads refs/pull/N/head" {
@@ -295,6 +298,23 @@ label = "ubuntu-*"'
   assert_output --partial 'o/game: no PR store at '
 }
 
+@test "prs: a listed repo the store holds nothing of is unread (exit 1), never not listed (exit 3) (ar-11305)" {
+  prs_page o/game "$(gh_pr 9 open null feat-z)"
+  "$SUBJECT"
+  echo '{broken' > "$PRS/sync.json"
+  run "$SUBJECT" prs o/game --state open --stale-ok
+  assert_failure 1
+  assert_output "o/game: no PRs synced yet ($PRS/sync.json)"
+  rm "$PRS/sync.json"
+  run "$SUBJECT" prs O/Game
+  assert_failure 1
+  run "$SUBJECT" prs o/nope
+  assert_failure 3
+  rm "$XDG_STATE_HOME/ci/sync.json" # no list either: nothing says the repo is off it
+  run "$SUBJECT" prs o/nope
+  assert_failure 1
+}
+
 @test "prs: a bare repo name reads the one listed repo it names; two listed repos with it fail 3 and list both (ar-10114)" {
   prs_page o/game "$(gh_pr 9 open null feat-z)"
   "$SUBJECT"
@@ -372,6 +392,36 @@ label = "ubuntu-*"'
   run "$SUBJECT" prs o/game --checks
   assert_success
   assert_equal "$(jq -c 'map([.number, .ci, .red])' <<<"$output")" '[[9,"PENDING","-"],[8,"FAIL","55"],[7,"PASS","-"],[6,"NONE","-"]]'
+}
+
+@test "prs --checks: a cancelled run never replaces the twin created in the same second, whatever its id (ar-11108)" {
+  game_files
+  prs_page o/game "$(gh_pr 9 open null feat-y 'pr 9' '' abc)"
+  runs "$(gh_run 41 .github/workflows/checks.yml 2025-11-06T11:30:00Z completed success 1 pull_request 9)" \
+       "$(gh_run 42 .github/workflows/checks.yml 2025-11-06T11:30:00Z completed cancelled 1 pull_request 9)" | page1
+  run "$SUBJECT"
+  assert_success
+  run "$SUBJECT" prs o/game --checks
+  assert_success
+  assert_equal "$(jq -r '.[0].ci' <<<"$output")" PASS
+  # NEGATIVE CONTROL: a run cancelled that was created later is the newest one's verdict
+  runs "$(gh_run 43 .github/workflows/checks.yml 2025-11-06T11:40:00Z completed cancelled 1 pull_request 9)" | page1
+  echo '{"jobs":[]}' | serve 'repos/o/game/actions/runs/43/attempts/1/jobs?per_page=30'
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  run "$SUBJECT" prs o/game --checks
+  assert_equal "$(jq -r '.[0].ci' <<<"$output")" FAIL
+}
+
+@test "prs --checks: a pending run beside a passed gate guard reads PENDING, not PASS (ar-11306)" {
+  prs_page o/game "$(gh_pr 9 open null a)"
+  "$SUBJECT"
+  row() { jq -nc --argjson id "$1" --arg s "$2" --arg c "$3" --arg p "$4" '{forge: "github", repo: "o/game", id: $id, attempt: 1,
+    sha: "h9", status: $s, conclusion: (if $c == "" then null else $c end), path: $p, event: "pull_request", created_at: "2025-11-06T11:0\($id):00Z"}'; }
+  { row 1 completed success gate-guard.yml; row 2 pending '' tests.yml; } >> "$LEDGER"
+  run "$SUBJECT" prs o/game --checks
+  assert_success
+  assert_equal "$(jq -c 'map([.number, .ci])' <<<"$output")" '[[9,"PENDING"]]'
 }
 
 @test "prs --checks --by-repo: an object of the repo's PRs under its store name, with the same checks as the array (ar-7952)" {
@@ -1044,6 +1094,8 @@ assert c.setup_only(run, rec(job("Run actions/checkout@v4"), job("Every gating j
 assert c.setup_only(run, rec(job("Upload JUnit", "Post Run actions/checkout@v4"), job("Every gating job passed")))
 assert c.setup_only(run, rec(job("Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1")))
 assert c.setup_only({**run, "conclusion": "timed_out"}, rec(job("Initialize containers")))
+# run 50542367195 (ar-10716): both checkouts of a shard stalled, so the retry step is the one that failed
+assert c.setup_only(run, rec(job("Check out again after a stalled checkout"), job("Every gating job passed")))
 # run 48238134664 job 148084186622 (ar-8530): the bats-vendor cache restore died on the container hook; the steps after it skipped
 vendor = job("Run ./.github/actions/bats-vendor"); vendor["steps"] += [{"name": "Fast tier shard", "conclusion": "skipped"}, {"name": "Upload JUnit", "conclusion": "success"}]
 assert c.setup_only(run, rec(vendor))

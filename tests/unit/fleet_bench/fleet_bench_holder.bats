@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, the chain record read off the lease holder (lib/chain.sh ingest_path, holder_ingest): each reader of BENCH_INGEST reads the holder's record, never this machine's partial one (ar-9017).
+# fleet-bench, the chain record read off the lease holder (fleet src/bench/native/reads.rs ingest_path, holder_ingest): each reader of BENCH_INGEST reads the holder's record, never this machine's partial one (ar-9017).
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash. The holder helpers (off_holder) live here: the fail-before check runs a changed file alone on the merge base, so a helper in common.bash would read as missing there.
 # shard-seconds: 8 (estimated at 0.9 s a test)
 

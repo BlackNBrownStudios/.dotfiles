@@ -1,8 +1,10 @@
 # Every program this crate runs goes through busy_retry (lib.rs), so an exec that races a
-# reinstalled tool or a test's fresh stub (ETXTBSY) is retried, not reported as a failure.
+# reinstalled tool or a test's fresh stub (ETXTBSY) is retried, not reported as a failure. A tool finds itself through front::own_exe,
+# which still works when a rebuild has replaced the running file.
 # A raw call skipped it and flaked a test red on #6183 (ar-10332).
 disallowed-methods = [
     { path = "std::process::Command::output", reason = "use crate::output, which retries ETXTBSY" },
     { path = "std::process::Command::status", reason = "use crate::status, which retries ETXTBSY" },
     { path = "std::process::Command::spawn", reason = "use crate::spawn, which retries ETXTBSY" },
+    { path = "std::env::current_exe", reason = "use crate::front::own_exe: after a rebuild this reads `<path> (deleted)`, which cannot be run" },
 ]

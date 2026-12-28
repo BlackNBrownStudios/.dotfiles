@@ -334,11 +334,11 @@ fn each_card_carries_the_summary_the_tui_prints() {
         cards: vec![c.clone()],
         ..Default::default()
     });
-    assert_eq!(v["cards"][0]["summary"], summary(&c));
-    assert!(v["cards"][0]["summary"]
-        .as_str()
-        .unwrap()
-        .starts_with("v0.1.0 window 1/4 rows, due 11-22 (4 days left)"));
+    assert_eq!(v["cards"][0]["summary"], serde_json::json!(summary(&c)));
+    assert_eq!(
+        v["cards"][0]["summary"][0],
+        "v0.1.0 window 1/4 rows, due 11-22 (4 days left)"
+    );
     assert_eq!(v["cards"][0]["window_says"], "1/4 due 11-22");
     assert_eq!(
         v["cards"][0]["window_share"], 25,
@@ -970,7 +970,7 @@ fn a_card_counts_its_board_slice_and_its_queue_slice() {
 }
 
 #[test]
-fn the_summary_line_says_the_window_or_that_there_is_none() {
+fn the_summary_says_the_window_or_that_there_is_none() {
     let mut c = Card {
         version: Some("v0.0.1".into()),
         progress: prog(276, 314, 239),
@@ -979,16 +979,19 @@ fn the_summary_line_says_the_window_or_that_there_is_none() {
     c.progress.closed_7d = 103;
     assert_eq!(
         summary(&c),
-        "v0.0.1 no window, closed 103 in 7d, 239 in 28d; no target"
+        [
+            "v0.0.1 no window",
+            "closed 103 in 7d, 239 in 28d",
+            "no target"
+        ]
     );
     c.last_window = Some(LastWindow {
         version: "v0.0.0".into(),
         line: Shown::note("delivered 3 of 4"),
     });
     assert_eq!(
-        summary(&c),
-        "v0.0.1 no window (last v0.0.0: delivered 3 of 4), closed 103 in 7d, 239 in 28d; \
-             no target"
+        summary(&c)[0],
+        "v0.0.1 no window (last v0.0.0: delivered 3 of 4)"
     );
     c.window = Some(Window {
         due: Some("2026-11-22".into()),
@@ -998,14 +1001,13 @@ fn the_summary_line_says_the_window_or_that_there_is_none() {
         ..Window::default()
     });
     assert_eq!(
-        summary(&c),
-        "v0.0.1 window 1/84 rows, due 11-22 (1 day left), closed 103 in 7d, 239 in 28d; \
-             no target"
+        summary(&c)[0],
+        "v0.0.1 window 1/84 rows, due 11-22 (1 day left)"
     );
 }
 
 #[test]
-fn the_summary_line_is_cut_at_the_sub_cap() {
+fn the_summary_cuts_a_long_last_cut() {
     let c = Card {
         version: Some("v0.0.1".into()),
         last_window: Some(LastWindow {
@@ -1015,21 +1017,14 @@ fn the_summary_line_is_cut_at_the_sub_cap() {
         progress: prog(276, 314, 239),
         ..Card::default()
     };
-    let cap = crate::display::Role::Sub.caps().chars;
     let s = summary(&c);
-    assert!(s.chars().count() <= cap, "{} chars: {s}", s.chars().count());
-    assert!(s.contains("(last v0.0.0: delivered 3 of 4 rows"), "{s}");
-    assert!(s.contains("..."), "{s}");
-    assert!(
-        s.ends_with("; no target"),
-        "the verdict survives the cut: {s}"
-    );
+    assert_eq!(s[0], "v0.0.1 no window (last v0.0.0: delivered 3 of 4...)");
     assert_eq!(
         to_json(&Projects {
             cards: vec![c],
             ..Projects::default()
         })["cards"][0]["summary"],
-        s
+        serde_json::json!(s)
     );
 }
 

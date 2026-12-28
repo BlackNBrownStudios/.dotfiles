@@ -97,11 +97,6 @@ const GATES: [&str; 8] = [
     "hold/", "ask/", "after/", "at/", "pr/", "rbw/", "nightly/", "outbox/",
 ];
 
-/// `.k // ""` of an object as a string.
-fn field<'v>(v: &'v Value, k: &str) -> &'v str {
-    v.at(k).as_str().unwrap_or("")
-}
-
 /// The ask ids of a row's `ask/<id>/...` gate tags.
 fn tag_asks<'g>(g: &'g [&str]) -> impl Iterator<Item = String> + 'g {
     g.iter()
@@ -110,7 +105,7 @@ fn tag_asks<'g>(g: &'g [&str]) -> impl Iterator<Item = String> + 'g {
 }
 
 fn rank(i: &Value) -> u8 {
-    match field(i, "state") {
+    match i.str_at("state") {
         "running" => 3,
         "review" => 2,
         "queued" => 1,
@@ -121,14 +116,15 @@ fn rank(i: &Value) -> u8 {
 /// The asks an item waits on: its `ask` field, its `merge_ask` (`<id> <head sha>`, the approval
 /// agent-land waits on) and each `ask:<id>` or `ask:<id>=...` tag.
 fn item_asks(i: &Value) -> Vec<String> {
-    let tags = field(i, "tags")
+    let tags = i
+        .str_at("tags")
         .split(' ')
         .filter_map(|t| t.strip_prefix("ask:"));
     let mut v: Vec<String> = tags
         .map(|t| t.split('=').next().unwrap_or("").into())
         .collect();
     v.extend(
-        field(i, "merge_ask")
+        i.str_at("merge_ask")
             .split_whitespace()
             .next()
             .map(String::from),
@@ -211,15 +207,15 @@ impl<'a> Ctx<'a> {
             );
         }
         for i in items {
-            c.all.insert(field(i, "slug"), i);
-            if field(i, "state") == "done" {
+            c.all.insert(i.str_at("slug"), i);
+            if i.str_at("state") == "done" {
                 continue;
             }
-            c.active.insert(field(i, "slug"), i);
-            if field(i, "state") == "queued" {
-                c.queued.push(field(i, "slug"));
+            c.active.insert(i.str_at("slug"), i);
+            if i.str_at("state") == "queued" {
+                c.queued.push(i.str_at("slug"));
             }
-            let row = field(i, "row");
+            let row = i.str_at("row");
             if row.contains(':') && c.on_row.get(row).is_none_or(|o| rank(i) > rank(o)) {
                 c.on_row.insert(row, i);
             }
@@ -297,7 +293,7 @@ impl<'a> Ctx<'a> {
             .filter_map(|t| t.strip_prefix("after/"))
             .find_map(|x| Some((x, self.after_key(p, x)?)));
         let (st, slug, hold) = i.map_or(("", "", ""), |i| {
-            (field(i, "state"), field(i, "slug"), field(i, "hold"))
+            (i.str_at("state"), i.str_at("slug"), i.str_at("hold"))
         });
         let qafter = hold
             .strip_prefix("after ")
@@ -322,7 +318,7 @@ impl<'a> Ctx<'a> {
         } else if let Some(q) = qafter {
             hop(
                 format!("after {q}"),
-                self.active.get(q).map_or("", |x| field(x, "row")),
+                self.active.get(q).map_or("", |x| x.str_at("row")),
             )
         } else if let Some((a, next)) = after {
             hop(format!("after {a}"), &next)
@@ -337,7 +333,7 @@ impl<'a> Ctx<'a> {
         let pr = Some(i.at("pr"))
             .filter(|v| v.truthy())
             .map_or(String::new(), |v| format!(" ({})", v.text()));
-        let head = format!("review {}{pr}", field(i, "slug"));
+        let head = format!("review {}{pr}", i.str_at("slug"));
         let mut v = vec![head];
         v.extend(wait);
         v.extend(self.validate_step(i));
@@ -358,21 +354,21 @@ impl<'a> Ctx<'a> {
     /// live `validate` item filed `after:` it (the link chain_local reads too); a queued one by its
     /// place, since its own hold only points back at the review.
     fn validate_step(&self, review: &Value) -> Option<String> {
-        let slug = field(review, "slug");
+        let slug = review.str_at("slug");
         let linked = |v: &&Value| {
-            field(v, "after") == slug && field(v, "tags").split(' ').any(|t| t == "validate")
+            v.str_at("after") == slug && v.str_at("tags").split(' ').any(|t| t == "validate")
         };
         let by_after = || {
             let vs = self.active.values().copied().filter(linked);
-            vs.min_by(|a, b| field(a, "slug").cmp(field(b, "slug")))
+            vs.min_by(|a, b| a.str_at("slug").cmp(b.str_at("slug")))
         };
         let v = self
             .active
-            .get(field(review, "validate"))
+            .get(review.str_at("validate"))
             .copied()
             .or_else(by_after)?;
-        let vs = field(v, "slug");
-        Some(match field(v, "state") {
+        let vs = v.str_at("slug");
+        Some(match v.str_at("state") {
             "queued" => self.queue_pos(vs),
             st => format!("{st} {vs}"),
         })
@@ -382,7 +378,7 @@ impl<'a> Ctx<'a> {
     /// owner, a gate tag, or no owner.
     fn rest(&self, r: Option<&Value>, i: Option<&Value>, g: &[&str]) -> String {
         let (st, slug, hold) = i.map_or(("", "", ""), |i| {
-            (field(i, "state"), field(i, "slug"), field(i, "hold"))
+            (i.str_at("state"), i.str_at("slug"), i.str_at("hold"))
         });
         let owner = r
             .map(|r| r.at("owner"))
@@ -435,7 +431,7 @@ impl<'a> Ctx<'a> {
         let filed = self
             .rows
             .get(k)
-            .map(|r| field(r, "since"))
+            .map(|r| r.str_at("since"))
             .filter(|d| !d.is_empty());
         let filed = filed.and_then(|d| clock::epoch(&format!("{}T00:00:00", json::head(d, 10))));
         [filed, moves.and_then(|m| m.start)]
@@ -457,32 +453,32 @@ impl<'a> Ctx<'a> {
             .at("rows")
             .items()
             .iter()
-            .filter(|r| field(r, "state") != "done");
+            .filter(|r| r.str_at("state") != "done");
         let agent: Vec<String> = open
             .map(|r| r.at("id").text())
             .filter(|id| {
                 self.rows
                     .get(&key(id))
-                    .is_some_and(|r| field(r, "owner") == "agent")
+                    .is_some_and(|r| r.str_at("owner") == "agent")
             })
             .collect();
         let its: Vec<&Value> = e
             .at("items")
             .items()
             .iter()
-            .filter_map(|x| self.all.get(field(x, "slug")).copied())
+            .filter_map(|x| self.all.get(x.str_at("slug")).copied())
             .collect();
         let last = self.last_moved(p, &rows, &its, moves);
-        let since = |id: &str| self.rows.get(&key(id)).map_or("", |r| field(r, "since"));
+        let since = |id: &str| self.rows.get(&key(id)).map_or("", |r| r.str_at("since"));
         let head = agent.iter().min_by_key(|id| (since(id), id_order(id)));
         let from = last.or_else(|| self.idle_from(&key(&e.at("id").text()), moves));
         let blocked = head.map_or(Vec::new(), |h| self.cause(&key(h), 5));
-        let step = field(e, "step");
-        let counts = field(e, "state") == "open"
+        let step = e.str_at("step");
+        let counts = e.str_at("state") == "open"
             && step != "landed"
             && step != "verified"
             && !agent.is_empty()
-            && !its.iter().any(|i| field(i, "state") == "running")
+            && !its.iter().any(|i| i.str_at("state") == "running")
             && blocked.last().and_then(|l| at_ep(l)).unwrap_or(0) <= self.t;
         let num = |x: Option<i64>| x.map_or(Value::Null, |x| Value::Num(x as f64));
         vec![
@@ -561,7 +557,7 @@ pub fn chain_line(ej: &Value) -> String {
 }
 
 /// `RED epic <project>/<id>: head <row>, blocked by <steps>` for each counted epic idle past
-/// `bound` hours. The line keys a red (chain_check), so it holds no hours, queue position or park
+/// `bound` hours. The line keys a red (chain_verbs.rs check), so it holds no hours, queue position or park
 /// date.
 pub fn reds(ej: &Value, bound: f64) -> String {
     let past = counted(ej).filter(|(_, e)| e.at("idle_h").as_f64().unwrap_or(0.0) > bound);
