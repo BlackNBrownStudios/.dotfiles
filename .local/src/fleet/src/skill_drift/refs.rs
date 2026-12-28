@@ -80,7 +80,8 @@ fn bounded(line: &str, phrase: &str, icase: bool, path_before: bool) -> Vec<(usi
         let b = a + needle.len();
         from = a + hay[a..].chars().next().map_or(1, char::len_utf8);
         let pre = hay[..a].chars().next_back();
-        if pre.is_some_and(|c| word_char(c) || c == '-' || (path_before && (c == '/' || c == '.'))) {
+        if pre.is_some_and(|c| word_char(c) || c == '-' || (path_before && (c == '/' || c == '.')))
+        {
             continue;
         }
         let mut post = hay[b..].chars();
@@ -191,91 +192,9 @@ impl Ctx {
     /// command first, and a line with no flag, path, pipe or bare word is prose (`bump the version`);
     /// a heredoc body or a multi-line '...' string is data; a function the doc defines is not looked up.
     pub(super) fn check_cmds(&mut self, label: &str, text: &str) {
-        let open = Ere::new("^[[:space:]]*```(bash|sh|shell|console)[[:space:]]*$");
-        let close = Ere::new("^[[:space:]]*```");
-        let def = Ere::new(
-            "^[[:space:]]*(function[[:space:]]+[a-z][a-z0-9_-]*|[a-z][a-z0-9_-]*[[:space:]]*\\(\\))",
-        );
-        let def_lead = Ere::new("^[[:space:]]*(function[[:space:]]+)?");
-        let def_tail = Ere::new("[[:space:]]*\\(\\)$");
-        let dq = Ere::new("\"[^\"]*\"");
-        let hash = Ere::new("(^|[[:space:]])#.*$");
-        let hd_re = Ere::new("<<-?[[:space:]]*[\"']?[A-Za-z_][A-Za-z0-9_]*");
-        let hd_lead = Ere::new("^<<-?[[:space:]]*[\"']?");
-        let prompt = Ere::new("^[$][[:space:]]+");
-        let cont_re = Ere::new("(\\\\|\\||&&|\\|\\|)[[:space:]]*$");
-        let flag = Ere::new("(^| )--?[A-Za-z]");
-        let path = Ere::new("(^| )[~/]|[a-z]/");
-        let pipe = Ere::new("\\||>|\\$\\(");
-        let bare = Ere::new("^[a-z][a-z0-9_-]*$");
-        let word = Ere::new("^[a-z][a-z0-9_-]*$");
-
-        let mut defined = HashSet::new();
-        let mut inblock = false;
-        for l in lines(text) {
-            if open.is_match(l) {
-                inblock = true;
-            } else if close.is_match(l) {
-                inblock = false;
-            } else if inblock {
-                if let Some((a, b)) = def.captures(l).and_then(|g| g[0]) {
-                    let d = def_lead.replace(&l[a..b], "", false);
-                    defined.insert(def_tail.replace(&d, "", false));
-                }
-            }
-        }
-
-        let mut cmds = Vec::new();
-        let (mut inblock, mut cont, mut inq, mut hd) = (false, false, false, String::new());
-        for l in lines(text) {
-            if open.is_match(l) {
-                (inblock, cont, inq) = (true, false, false);
-                hd.clear();
-                continue;
-            }
-            if close.is_match(l) {
-                inblock = false;
-                continue;
-            }
-            if !inblock || l.contains(IGNORE) {
-                continue;
-            }
-            let line = l.trim_start_matches([' ', '\t', '\r', '\x0b', '\x0c']);
-            if !hd.is_empty() {
-                if line == hd {
-                    hd.clear();
-                }
-                continue;
-            }
-            let tmp = hash.replace(&dq.replace(line, "", true), "", false);
-            let nq = tmp.matches('\'').count();
-            if inq {
-                if nq % 2 == 1 {
-                    inq = false;
-                }
-                continue;
-            }
-            if line.starts_with('#') {
-                continue;
-            }
-            if nq % 2 == 1 {
-                inq = true;
-            }
-            if let Some((a, b)) = hd_re.captures(&tmp).and_then(|g| g[0]) {
-                hd = hd_lead.replace(&tmp[a..b], "", false);
-            }
-            let line = prompt.replace(line, "", false);
-            let was = cont;
-            cont = cont_re.is_match(&line);
-            if was {
-                continue;
-            }
-            if flag.is_match(&line) || path.is_match(&line) || pipe.is_match(&line) || bare.is_match(&line) {
-                if let Some(c) = line.split_whitespace().next().filter(|c| word.is_match(c)) {
-                    cmds.push(c.to_string());
-                }
-            }
-        }
+        let fences = shell_fences(text);
+        let defined = defined_fns(&fences);
+        let mut cmds: Vec<String> = fences.iter().flat_map(|f| fence_cmds(f)).collect();
         sort_u(&mut cmds);
         for c in cmds {
             if COMMON.contains(&format!(" {c} ")) || defined.contains(&c) || on_path(&c) {
@@ -296,59 +215,7 @@ impl Ctx {
             for pat in ["*/*.sh", "*/lib", "*/[a-z]*"] {
                 roots.extend(expand(&format!("{src}/{pat}")));
             }
-            let mut files = Vec::new();
-            walk(&roots, false, &["target", "node_modules", ".git"], &mut files);
-            let def_re =
-                Ere::new("^[[:space:]]*: \"\\$\\{([A-Z][A-Z0-9_]*):=([0-9]+)\\}\"");
-            let mut vals: HashMap<String, HashSet<String>> = HashMap::new();
-            let mut done = HashSet::new();
-            for f in files {
-                if !done.insert(f.clone()) {
-                    continue;
-                }
-                let Ok(b) = fs::read(&f) else { continue };
-                if is_binary(&b) {
-                    continue;
-                }
-                for l in lines(&String::from_utf8_lossy(&b)) {
-                    if let Some(g) = def_re.captures(l) {
-                        if let (Some((a, b)), Some((c, d))) = (g[1], g[2]) {
-                            vals.entry(l[a..b].to_string())
-                                .or_default()
-                                .insert(l[c..d].to_string());
-                        }
-                    }
-                }
-            }
-            let def = vals
-                .into_iter()
-                .map(|(k, v)| {
-                    let one = if v.len() == 1 { v.into_iter().next().unwrap_or_default() } else { String::new() };
-                    (k, one)
-                })
-                .collect();
-            let mut confs = Vec::new();
-            walk(std::slice::from_ref(&self.agentctl), true, &[], &mut confs);
-            let conf_re = Ere::new(
-                "^[[:space:]]*(export[[:space:]]+)?([A-Z][A-Z0-9_]*)=([0-9]+)([[:space:]#]|$)",
-            );
-            let mut sets: HashMap<String, (usize, String)> = HashMap::new();
-            for f in confs.iter().filter(|f| f.ends_with(".conf")) {
-                for l in lines(&read(f).unwrap_or_default()) {
-                    if let Some(g) = conf_re.captures(l) {
-                        if let (Some((a, b)), Some((c, d))) = (g[2], g[3]) {
-                            let e = sets.entry(l[a..b].to_string()).or_default();
-                            e.0 += 1;
-                            e.1 = l[c..d].to_string();
-                        }
-                    }
-                }
-            }
-            let conf = sets
-                .into_iter()
-                .map(|(k, (n, v))| (k, if n == 1 { v } else { String::new() }))
-                .collect();
-            self.knobs = Some((conf, def));
+            self.knobs = Some((conf_values(&self.agentctl), script_defaults(&roots)));
         }
         self.knobs.get_or_insert_with(Default::default)
     }
@@ -380,12 +247,19 @@ impl Ctx {
                     .find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
                     .unwrap_or(frag.len());
                 let k = &frag[..end];
-                let e = conf.get(k).or_else(|| def.get(k)).cloned().unwrap_or_default();
+                let e = conf
+                    .get(k)
+                    .or_else(|| def.get(k))
+                    .cloned()
+                    .unwrap_or_default();
                 let Some(g) = at.captures(frag) else { continue };
                 if e.is_empty() {
                     continue;
                 }
-                let grp = |i: usize| g[i].map(|(a, b)| frag[a..b].to_string()).unwrap_or_default();
+                let grp = |i: usize| {
+                    g[i].map(|(a, b)| frag[a..b].to_string())
+                        .unwrap_or_default()
+                };
                 let (v, m) = (grp(4), grp(6));
                 let d = def.get(k).cloned().unwrap_or_default();
                 if m.is_empty() {
@@ -400,7 +274,11 @@ impl Ctx {
                 } else {
                     format!("states {v} with the conf at {m}")
                 };
-                let at_n = if docs { format!(" (line {})", n + 1) } else { String::new() };
+                let at_n = if docs {
+                    format!(" (line {})", n + 1)
+                } else {
+                    String::new()
+                };
                 let dflt = if d.is_empty() { "none" } else { d.as_str() };
                 found.push((
                     k.to_string(),
@@ -423,14 +301,18 @@ impl Ctx {
         let mut toks: Vec<String> = kept(text)
             .flat_map(|l| scan.each(l))
             .map(|t| match t.chars().next() {
-                Some(c) if c.is_whitespace() || c == '`' || c == '(' => t[c.len_utf8()..].to_string(),
+                Some(c) if c.is_whitespace() || c == '`' || c == '(' => {
+                    t[c.len_utf8()..].to_string()
+                }
                 _ => t,
             })
             .collect();
         sort_u(&mut toks);
         let mut top: Option<String> = None;
         for tok in toks {
-            let Some((p, n)) = tok.rsplit_once(':') else { continue };
+            let Some((p, n)) = tok.rsplit_once(':') else {
+                continue;
+            };
             let hi = n.split_once('-').map_or(n, |(_, h)| h);
             let file = if p.starts_with("~/") || p.starts_with("$HOME/") {
                 self.expand_home(p)
@@ -507,32 +389,36 @@ impl Ctx {
                 continue;
             };
             let part = |i: usize| g[i].map(|(a, b)| &line[a..b]).unwrap_or("");
-            let (code, nots) = (part(1), part(2));
             self.words_state = WordsState::Ok;
             self.word_line.insert(w.clone(), n);
-            let spans: Vec<String> = span
-                .each(code)
-                .into_iter()
-                .map(|s| s.replace('`', ""))
-                .filter(|s| !s.is_empty())
-                .collect();
-            match self.word_code.iter_mut().find(|(k, _)| *k == w) {
-                Some(e) => e.1 = spans,
-                None => self.word_code.push((w.clone(), spans)),
+            self.add_word(&w, n, part(1), part(2), &span);
+        }
+    }
+
+    /// One enforced Words entry `w` at line `n`: its code spans, and the words its not: spans retire.
+    fn add_word(&mut self, w: &str, n: usize, code: &str, nots: &str, span: &Ere) {
+        let spans: Vec<String> = span
+            .each(code)
+            .into_iter()
+            .map(|s| s.replace('`', ""))
+            .filter(|s| !s.is_empty())
+            .collect();
+        match self.word_code.iter_mut().find(|(k, _)| k == w) {
+            Some(e) => e.1 = spans,
+            None => self.word_code.push((w.to_string(), spans)),
+        }
+        for s in span.each(nots) {
+            let s = s.replace('`', "");
+            if s.is_empty() {
+                continue;
             }
-            for s in span.each(nots) {
-                let s = s.replace('`', "");
-                if s.is_empty() {
-                    continue;
+            if let Some(e) = self.word_not.iter_mut().find(|(k, _)| *k == s) {
+                if !e.1.is_empty() {
+                    self.word_bad.push((w.to_string(), format!("line {n} retires `{s}`, which `{}` already retires, so one replacement is lost", e.1)));
                 }
-                if let Some(e) = self.word_not.iter_mut().find(|(k, _)| *k == s) {
-                    if !e.1.is_empty() {
-                        self.word_bad.push((w.clone(), format!("line {n} retires `{s}`, which `{}` already retires, so one replacement is lost", e.1)));
-                    }
-                    e.1 = w.clone();
-                } else {
-                    self.word_not.push((s, w.clone()));
-                }
+                e.1 = w.to_string();
+            } else {
+                self.word_not.push((s, w.to_string()));
             }
         }
     }
@@ -565,7 +451,11 @@ impl Ctx {
         }
         let path = readlink_m(&found.to_string_lossy());
         let b = fs::read(&path).unwrap_or_default();
-        if is_binary(&b) || !lines(&String::from_utf8_lossy(&b)).iter().any(|l| !l.is_empty()) {
+        if is_binary(&b)
+            || !lines(&String::from_utf8_lossy(&b))
+                .iter()
+                .any(|l| !l.is_empty())
+        {
             return None;
         }
         let mut dir = dirname(&path);
@@ -582,7 +472,10 @@ impl Ctx {
         walk(&[dir], false, &[], &mut files);
         let hit = files.iter().any(|f| {
             fs::read(f).is_ok_and(|b| {
-                !is_binary(&b) && lines(&String::from_utf8_lossy(&b)).iter().any(|l| re.is_match(l))
+                !is_binary(&b)
+                    && lines(&String::from_utf8_lossy(&b))
+                        .iter()
+                        .any(|l| re.is_match(l))
             })
         });
         (!hit).then(|| format!("no subcommand {first} {sub}"))
@@ -668,7 +561,9 @@ impl Ctx {
             return;
         }
         self.names_loaded = true;
-        let Some(text) = read(&self.retired_list) else { return };
+        let Some(text) = read(&self.retired_list) else {
+            return;
+        };
         let form = Ere::new("^[A-Za-z0-9_.-]+( [A-Za-z0-9_.-]+)*$");
         // Only whole lines: a last line with no newline is not read.
         let full = text.rsplit_once('\n').map_or("", |(a, _)| a);
@@ -686,9 +581,13 @@ impl Ctx {
                 let name = parts.next().unwrap_or("").trim_matches(' ').to_string();
                 let say = parts.next().unwrap_or("").trim_matches(' ').to_string();
                 if line.matches('|').count() < 2 || !form.is_match(&name) || say.is_empty() {
-                    self.name_bad.push((format!("line {n}"), "is not `name | say instead | when and why`, so it is not enforced".into()));
+                    self.name_bad.push((
+                        format!("line {n}"),
+                        "is not `name | say instead | when and why`, so it is not enforced".into(),
+                    ));
                 } else if self.name_say.iter().any(|(k, _)| *k == name) {
-                    self.name_bad.push((name, format!("line {n} lists it a second time")));
+                    self.name_bad
+                        .push((name, format!("line {n} lists it a second time")));
                 } else {
                     self.name_say.push((name, say));
                 }
@@ -709,7 +608,11 @@ impl Ctx {
         if self.name_say.is_empty() {
             return;
         }
-        let alts: Vec<String> = self.name_say.iter().map(|(n, _)| format!("\\Q{n}\\E")).collect();
+        let alts: Vec<String> = self
+            .name_say
+            .iter()
+            .map(|(n, _)| format!("\\Q{n}\\E"))
+            .collect();
         let re = format!("(?<![\\w-])(?:{})(?![\\w-])", alts.join("|"));
         let o = crate::output(
             Command::new("git")
@@ -744,8 +647,12 @@ impl Ctx {
             if hit.contains(IGNORE) {
                 continue;
             }
-            let Some((file, rest)) = hit.split_once(':') else { continue };
-            let Some((ln, body)) = rest.split_once(':') else { continue };
+            let Some((file, rest)) = hit.split_once(':') else {
+                continue;
+            };
+            let Some((ln, body)) = rest.split_once(':') else {
+                continue;
+            };
             let mut at = 0;
             loop {
                 // Leftmost first, the longest name at that place.
@@ -784,7 +691,12 @@ impl Ctx {
                 it.next().unwrap_or(""),
                 it.next().unwrap_or(""),
             );
-            let say = self.name_say.iter().find(|(k, _)| k == n).map(|(_, s)| s.as_str()).unwrap_or("");
+            let say = self
+                .name_say
+                .iter()
+                .find(|(k, _)| k == n)
+                .map(|(_, s)| s.as_str())
+                .unwrap_or("");
             let say = if say == "-" {
                 "remove it, nothing replaces it".to_string()
             } else {
@@ -798,6 +710,156 @@ impl Ctx {
             );
         }
     }
+}
+
+/// The lines inside each ```bash, sh, shell or console fence of a doc, one list per fence.
+fn shell_fences(text: &str) -> Vec<Vec<&str>> {
+    let open = Ere::new("^[[:space:]]*```(bash|sh|shell|console)[[:space:]]*$");
+    let close = Ere::new("^[[:space:]]*```");
+    let mut fences: Vec<Vec<&str>> = Vec::new();
+    let mut inblock = false;
+    for l in lines(text) {
+        if open.is_match(l) {
+            inblock = true;
+            fences.push(Vec::new());
+        } else if close.is_match(l) {
+            inblock = false;
+        } else if inblock {
+            if let Some(f) = fences.last_mut() {
+                f.push(l);
+            }
+        }
+    }
+    fences
+}
+
+/// The shell functions the fences define (`name()` or `function name`).
+fn defined_fns(fences: &[Vec<&str>]) -> HashSet<String> {
+    let def = Ere::new(
+        "^[[:space:]]*(function[[:space:]]+[a-z][a-z0-9_-]*|[a-z][a-z0-9_-]*[[:space:]]*\\(\\))",
+    );
+    let def_lead = Ere::new("^[[:space:]]*(function[[:space:]]+)?");
+    let def_tail = Ere::new("[[:space:]]*\\(\\)$");
+    let mut defined = HashSet::new();
+    for l in fences.iter().flatten() {
+        if let Some((a, b)) = def.captures(l).and_then(|g| g[0]) {
+            let d = def_lead.replace(&l[a..b], "", false);
+            defined.insert(def_tail.replace(&d, "", false));
+        }
+    }
+    defined
+}
+
+/// The command word of each command line in one fence, skipping continuations, comments,
+/// heredoc bodies, multi-line '...' strings and prose.
+fn fence_cmds(fence: &[&str]) -> Vec<String> {
+    let dq = Ere::new("\"[^\"]*\"");
+    let hash = Ere::new("(^|[[:space:]])#.*$");
+    let hd_re = Ere::new("<<-?[[:space:]]*[\"']?[A-Za-z_][A-Za-z0-9_]*");
+    let hd_lead = Ere::new("^<<-?[[:space:]]*[\"']?");
+    let prompt = Ere::new("^[$][[:space:]]+");
+    let cont_re = Ere::new("(\\\\|\\||&&|\\|\\|)[[:space:]]*$");
+    let shell = Ere::new("(^| )--?[A-Za-z]|(^| )[~/]|[a-z]/|\\||>|\\$\\(|^[a-z][a-z0-9_-]*$");
+    let word = Ere::new("^[a-z][a-z0-9_-]*$");
+    let (mut cmds, mut cont, mut inq, mut hd) = (Vec::new(), false, false, String::new());
+    for l in fence.iter().filter(|l| !l.contains(IGNORE)) {
+        let line = l.trim_start_matches([' ', '\t', '\r', '\x0b', '\x0c']);
+        if !hd.is_empty() {
+            if line == hd {
+                hd.clear();
+            }
+            continue;
+        }
+        let tmp = hash.replace(&dq.replace(line, "", true), "", false);
+        let nq = tmp.matches('\'').count();
+        if inq {
+            inq = nq % 2 == 0;
+            continue;
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        inq = nq % 2 == 1;
+        if let Some((a, b)) = hd_re.captures(&tmp).and_then(|g| g[0]) {
+            hd = hd_lead.replace(&tmp[a..b], "", false);
+        }
+        let line = prompt.replace(line, "", false);
+        let was = cont;
+        cont = cont_re.is_match(&line);
+        if was || !shell.is_match(&line) {
+            continue;
+        }
+        if let Some(c) = line.split_whitespace().next().filter(|c| word.is_match(c)) {
+            cmds.push(c.to_string());
+        }
+    }
+    cmds
+}
+
+/// Each `: "${NAME:=N}"` default in the text files under `roots`: the value, or "" for a knob
+/// with two.
+fn script_defaults(roots: &[String]) -> HashMap<String, String> {
+    let mut files = Vec::new();
+    walk(
+        roots,
+        false,
+        &["target", "node_modules", ".git"],
+        &mut files,
+    );
+    let def_re = Ere::new("^[[:space:]]*: \"\\$\\{([A-Z][A-Z0-9_]*):=([0-9]+)\\}\"");
+    let mut vals: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut done = HashSet::new();
+    for f in files {
+        if !done.insert(f.clone()) {
+            continue;
+        }
+        let Ok(b) = fs::read(&f) else { continue };
+        if is_binary(&b) {
+            continue;
+        }
+        for l in lines(&String::from_utf8_lossy(&b)) {
+            if let Some(g) = def_re.captures(l) {
+                if let (Some((a, b)), Some((c, d))) = (g[1], g[2]) {
+                    vals.entry(l[a..b].to_string())
+                        .or_default()
+                        .insert(l[c..d].to_string());
+                }
+            }
+        }
+    }
+    vals.into_iter()
+        .map(|(k, v)| {
+            let one = if v.len() == 1 {
+                v.into_iter().next().unwrap_or_default()
+            } else {
+                String::new()
+            };
+            (k, one)
+        })
+        .collect()
+}
+
+/// Each `NAME=N` an agentctl conf sets: the value, or "" for a knob set twice.
+fn conf_values(agentctl: &str) -> HashMap<String, String> {
+    let mut confs = Vec::new();
+    walk(&[agentctl.to_string()], true, &[], &mut confs);
+    let conf_re =
+        Ere::new("^[[:space:]]*(export[[:space:]]+)?([A-Z][A-Z0-9_]*)=([0-9]+)([[:space:]#]|$)");
+    let mut sets: HashMap<String, (usize, String)> = HashMap::new();
+    for f in confs.iter().filter(|f| f.ends_with(".conf")) {
+        for l in lines(&read(f).unwrap_or_default()) {
+            if let Some(g) = conf_re.captures(l) {
+                if let (Some((a, b)), Some((c, d))) = (g[2], g[3]) {
+                    let e = sets.entry(l[a..b].to_string()).or_default();
+                    e.0 += 1;
+                    e.1 = l[c..d].to_string();
+                }
+            }
+        }
+    }
+    sets.into_iter()
+        .map(|(k, (n, v))| (k, if n == 1 { v } else { String::new() }))
+        .collect()
 }
 
 #[cfg(test)]
@@ -822,7 +884,12 @@ mod tests {
         let _ = fs::write(d.join("target/x"), "x");
         let _ = fs::write(d.join("a/y"), "y");
         let mut files = Vec::new();
-        walk(&[d.to_string_lossy().into_owned()], false, &["target"], &mut files);
+        walk(
+            &[d.to_string_lossy().into_owned()],
+            false,
+            &["target"],
+            &mut files,
+        );
         let _ = fs::remove_dir_all(&d);
         assert_eq!(files.len(), 1);
         assert!(files[0].ends_with("/a/y"));

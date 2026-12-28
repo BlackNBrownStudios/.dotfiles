@@ -27,7 +27,10 @@ fn fm_yaml(text: &str) -> Result<Option<Yaml>, String> {
     if docs.len() > 1 {
         return Err("expected a single document in the stream, but found another document".into());
     }
-    Ok(docs.into_iter().next().filter(|d| matches!(d, Yaml::Hash(_))))
+    Ok(docs
+        .into_iter()
+        .next()
+        .filter(|d| matches!(d, Yaml::Hash(_))))
 }
 
 /// Python's truth of a YAML value: null, false, zero and empty read false.
@@ -159,7 +162,10 @@ pub(super) fn check_admit(text: &str) -> Vec<(usize, String)> {
             if v == "human" || v.starts_with(['<', '$', '[', '{']) {
                 continue;
             }
-            hits.push((start, format!("`--from {v}` with no --running is board-only")));
+            hits.push((
+                start,
+                format!("`--from {v}` with no --running is board-only"),
+            ));
         }
     }
     hits
@@ -202,7 +208,12 @@ impl Ctx {
         }
         for k in keys {
             if !fm_has(text, &format!("^{k}:")) {
-                self.add("NOFRONTMATTER", label, item, &format!("frontmatter missing {k}:"));
+                self.add(
+                    "NOFRONTMATTER",
+                    label,
+                    item,
+                    &format!("frontmatter missing {k}:"),
+                );
             }
         }
     }
@@ -234,7 +245,12 @@ impl Ctx {
             self.add("BADNAME", skill, name, "name is not kebab-case");
         }
         if name != skill {
-            self.add("BADNAME", skill, name, "frontmatter name does not match the directory");
+            self.add(
+                "BADNAME",
+                skill,
+                name,
+                "frontmatter name does not match the directory",
+            );
         }
     }
 
@@ -250,14 +266,21 @@ impl Ctx {
             self.add("BADMETA", skill, "category", "missing metadata.category");
         } else {
             if !CATEGORIES.contains(&format!(" {cat} ")) {
-                self.add("BADMETA", skill, &cat, &format!("category is not one of:{CATEGORIES}"));
+                self.add(
+                    "BADMETA",
+                    skill,
+                    &cat,
+                    &format!("category is not one of:{CATEGORIES}"),
+                );
             }
             if parent.is_empty() {
                 self.add(
                     "BADMETA",
                     skill,
                     &cat,
-                    &format!("a skill sits in its category directory, .claude/skills/{cat}/{skill}/"),
+                    &format!(
+                        "a skill sits in its category directory, .claude/skills/{cat}/{skill}/"
+                    ),
                 );
             } else if cat != parent {
                 self.add(
@@ -271,12 +294,22 @@ impl Ctx {
         if tags.is_empty() {
             self.add("BADMETA", skill, "tags", "missing metadata.tags");
         } else if !(tags.len() >= 2 && tags.starts_with('[') && tags.ends_with(']')) {
-            self.add("BADMETA", skill, "tags", "tags must be an inline list, e.g. [a, b]");
+            self.add(
+                "BADMETA",
+                skill,
+                "tags",
+                "tags must be an inline list, e.g. [a, b]",
+            );
         }
         if rev.is_empty() {
             self.add("BADMETA", skill, "reviewed", "missing metadata.reviewed");
         } else if !Ere::new("^[0-9]{4}-[0-9]{2}-[0-9]{2}$").is_match(&rev) {
-            self.add("BADMETA", skill, &rev, "reviewed must be a quoted YYYY-MM-DD date");
+            self.add(
+                "BADMETA",
+                skill,
+                &rev,
+                "reviewed must be a quoted YYYY-MM-DD date",
+            );
         }
     }
 
@@ -361,7 +394,9 @@ impl Ctx {
                 "LONGSKILL",
                 skill,
                 &format!("{n} lines"),
-                &format!("SKILL.md over {SKILL_MAX} lines - move what is read on demand to references/"),
+                &format!(
+                    "SKILL.md over {SKILL_MAX} lines - move what is read on demand to references/"
+                ),
             );
         }
     }

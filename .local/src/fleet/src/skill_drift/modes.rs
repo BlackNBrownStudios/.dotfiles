@@ -1,44 +1,38 @@
-//! The modes: `--overrides`, `--words`, `--docs`, `--systems`, `--ratchet`, and the corpus run
+//! The modes: `--overrides`, `--words`, `--docs`, `--ratchet`, and the corpus run
 //! behind the report, `--json`, `--lint` and `--write-lint-baseline`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use super::drive::{find_agents, find_commands, freezable};
-use super::statics::system_raw;
 use super::usage::{find_skills, pinned};
 use super::{
     basename, dirname, expand, git, is_repo_root, lines, out, out_raw, pad, read, sort_u, split4,
     Ctx, Mode,
 };
-use crate::ere::{self, Ere};
+use crate::ere;
 use crate::json::{self, Value};
 
 /// A JSON array of the strings given.
-fn strs<S: AsRef<str>>(v: &[S]) -> Value {
-    Value::Arr(v.iter().map(|s| Value::Str(s.as_ref().to_string())).collect())
+pub(super) fn strs<S: AsRef<str>>(v: &[S]) -> Value {
+    Value::Arr(
+        v.iter()
+            .map(|s| Value::Str(s.as_ref().to_string()))
+            .collect(),
+    )
 }
 
 /// Every object's keys sorted, as `jq -S` prints them.
 fn sorted(v: &Value) -> Value {
     match v {
         Value::Obj(kv) => {
-            let mut kv: Vec<(String, Value)> = kv.iter().map(|(k, v)| (k.clone(), sorted(v))).collect();
+            let mut kv: Vec<(String, Value)> =
+                kv.iter().map(|(k, v)| (k.clone(), sorted(v))).collect();
             kv.sort_by(|a, b| a.0.cmp(&b.0));
             Value::Obj(kv)
         }
         Value::Arr(a) => Value::Arr(a.iter().map(sorted).collect()),
         o => o.clone(),
-    }
-}
-
-/// The names in a list, "none" when there are none.
-fn list(v: &[String]) -> String {
-    if v.is_empty() {
-        "none".into()
-    } else {
-        v.join(" ")
     }
 }
 
@@ -50,19 +44,14 @@ fn c_sort_u(text: &str) -> Vec<String> {
     v
 }
 
-/// One row the systems report reads: a skill or a watch, the ids it names, and whether it is a pass.
-struct Row {
-    kind: &'static str,
-    name: String,
-    ids: Vec<String>,
-    pass: bool,
-}
-
 impl Ctx {
     /// `--overrides`: which listed skills go name-only and which come back, from the use counts.
     pub(super) fn overrides(&mut self) -> i32 {
         if !Path::new(&self.settings).is_file() {
-            eprintln!("skill-drift --overrides: no settings file {}", self.settings);
+            eprintln!(
+                "skill-drift --overrides: no settings file {}",
+                self.settings
+            );
             return 2;
         }
         let Some(cur) = self.overrides_of() else {
@@ -82,8 +71,20 @@ impl Ctx {
             );
             return 3;
         }
-        // Where a reader or a runner is sent to a skill. Not lessons, anchors or memory: they are
-        // history, and a skill named in prose there is not routed.
+        self.route_docs = self.route_docs_list();
+        let state: HashMap<String, String> = cur
+            .entries()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.text()))
+            .collect();
+        let (hide, restore) = self.toggles(&state);
+        self.print_overrides(&cur, &hide, &restore);
+        0
+    }
+
+    /// Where a reader or a runner is sent to a skill. Not lessons, anchors or memory: they are
+    /// history, and a skill named in prose there is not routed.
+    fn route_docs_list(&self) -> Vec<String> {
         let (h, ac, sk) = (&self.home, &self.agentctl, &self.skills);
         let mut route = vec![
             self.claude_md.clone(),
@@ -98,20 +99,31 @@ impl Ctx {
             format!("{ac}/agents/*.conf"),
             format!("{ac}/roles/*"),
             format!("{ac}/prompts/*"),
-            format!("{}/.config/rulesync-global/.rulesync/rules/*.md", self.priv_),
+            format!(
+                "{}/.config/rulesync-global/.rulesync/rules/*.md",
+                self.priv_
+            ),
         ] {
             route.extend(expand(&pat));
         }
         route.retain(|f| Path::new(f).is_file());
-        self.route_docs = route;
-        let state: HashMap<String, String> =
-            cur.entries().iter().map(|(k, v)| (k.clone(), v.text())).collect();
-        let mut names: Vec<String> = expand(&format!("{sk}/*/SKILL.md"))
+        route
+    }
+
+    /// (hide, restore): the listed skills used too little to keep listed, and the name-only ones
+    /// used enough to list again, from `state` (skill -> its current override).
+    fn toggles(&self, state: &HashMap<String, String>) -> (Vec<String>, Vec<String>) {
+        let mut names: Vec<String> = expand(&format!("{}/*/SKILL.md", self.skills))
             .iter()
             .filter(|f| Path::new(f).exists())
             .map(|f| basename(&dirname(f)).to_string())
             .collect();
-        names.extend(state.iter().filter(|(_, v)| *v == "name-only").map(|(k, _)| k.clone()));
+        names.extend(
+            state
+                .iter()
+                .filter(|(_, v)| *v == "name-only")
+                .map(|(k, _)| k.clone()),
+        );
         sort_u(&mut names);
         // A paths-scoped or model-disabled skill (pinned) has its own listing rule; the toggle
         // leaves it alone.
@@ -125,10 +137,20 @@ impl Ctx {
                 if st == "name-only" && !pinned(&f) {
                     restore.push(s);
                 }
-            } else if n <= max && st == "listed" && Path::new(&f).is_file() && !pinned(&f) && !self.routed(&s) {
+            } else if n <= max
+                && st == "listed"
+                && Path::new(&f).is_file()
+                && !pinned(&f)
+                && !self.routed(&s)
+            {
                 hide.push(s);
             }
         }
+        (hide, restore)
+    }
+
+    fn print_overrides(&self, cur: &Value, hide: &[String], restore: &[String]) {
+        let (days, max) = (self.toggle_days, self.toggle_max);
         if self.json {
             let mut so = Value::Obj(
                 cur.entries()
@@ -137,14 +159,14 @@ impl Ctx {
                     .cloned()
                     .collect(),
             );
-            for s in &hide {
+            for s in hide {
                 so.put(s, Value::Str("name-only".into()));
             }
             let doc = Value::obj(vec![
                 ("days", Value::Num(days as f64)),
                 ("max", Value::Num(max as f64)),
-                ("hide", strs(&hide)),
-                ("restore", strs(&restore)),
+                ("hide", strs(hide)),
+                ("restore", strs(restore)),
                 ("skillOverrides", so),
             ]);
             out(&sorted(&doc).to_json());
@@ -158,7 +180,6 @@ impl Ctx {
                 restore.join(" ")
             ));
         }
-        0
     }
 
     /// `--words DIR`: the retired names in one checkout's tracked files.
@@ -175,7 +196,12 @@ impl Ctx {
         self.check_names(&dir);
         for f in &self.findings {
             let (t, s, p, d) = split4(f);
-            out(&format!("  {} {} {} {d}", pad(t, 6), pad(s, 60), pad(p, 30)));
+            out(&format!(
+                "  {} {} {} {d}",
+                pad(t, 6),
+                pad(s, 60),
+                pad(p, 30)
+            ));
         }
         out(&format!(
             "skill-drift --words: {} finding(s), {} retired name(s), in {dir}",
@@ -206,7 +232,12 @@ impl Ctx {
             self.load_names();
             if self.name_say.is_empty() {
                 let l = self.tilde(&self.retired_list);
-                self.add("WORDS", &l, "list", "no retired name was read, so no name is checked in code");
+                self.add(
+                    "WORDS",
+                    &l,
+                    "list",
+                    "no retired name was read, so no name is checked in code",
+                );
             }
             for r in [self.publ.clone(), self.priv_.clone()] {
                 if is_repo_root(&r) {
@@ -219,7 +250,11 @@ impl Ctx {
             eprintln!("skill-drift --docs: no docs found - refusing to report success");
             return 2;
         }
-        let n = self.findings.len();
+        self.print_docs(ndocs);
+        i32::from(!self.findings.is_empty())
+    }
+
+    fn print_docs(&self, ndocs: usize) {
         if self.json {
             let rows: Vec<Value> = self
                 .findings
@@ -244,211 +279,18 @@ impl Ctx {
         } else {
             for f in &self.findings {
                 let (t, s, p, d) = split4(f);
-                out(&format!("  {} {} {} {d}", pad(t, 9), pad(s, 60), pad(p, 50)));
+                out(&format!(
+                    "  {} {} {} {d}",
+                    pad(t, 9),
+                    pad(s, 60),
+                    pad(p, 50)
+                ));
             }
-            out(&format!("skill-drift --docs: {n} finding(s) across {ndocs} doc(s)"));
+            out(&format!(
+                "skill-drift --docs: {} finding(s) across {ndocs} doc(s)",
+                self.findings.len()
+            ));
         }
-        i32::from(n > 0)
-    }
-
-    /// `--systems [--json]`: each system with the skills, passes, watches and red owner that serve
-    /// it, derived from what each skill and watch declares, never a table of its own.
-    pub(super) fn systems(&mut self) -> i32 {
-        // Only here: --lint runs from a checkout of the tool alone, with no registry beside it.
-        let watches = agent_core::store::env_dir("SKILL_WATCHES", "watches")
-            .to_string_lossy()
-            .into_owned();
-        if self.systems_blank() {
-            eprintln!("skill-drift --systems: no Systems table read from {}", self.systems_doc);
-            return 2;
-        }
-        let ids_of = |raw: &str, cut: &[char]| -> Vec<String> {
-            raw.chars()
-                .filter(|c| !cut.contains(c))
-                .collect::<String>()
-                .split(' ')
-                .filter(|s| !s.is_empty())
-                .map(String::from)
-                .collect()
-        };
-        let mut rows: Vec<Row> = Vec::new();
-        for f in expand(&format!("{}/*/SKILL.md", self.skills)) {
-            if !Path::new(&f).is_file() {
-                continue;
-            }
-            let text = read(&f).unwrap_or_default();
-            rows.push(Row {
-                kind: "skill",
-                name: basename(&dirname(&f)).to_string(),
-                ids: ids_of(&system_raw(&text), &['[', ']', ',']),
-                pass: text.contains("analysis-streams.md"),
-            });
-        }
-        if rows.is_empty() {
-            eprintln!("skill-drift --systems: no skill under {}", self.skills);
-            return 2;
-        }
-        let comment = Ere::new("[[:space:]]*#.*$");
-        let mut keys: Vec<String> = Vec::new();
-        for f in expand(&format!("{watches}/*.yaml")) {
-            if !Path::new(&f).is_file() {
-                continue;
-            }
-            let w = basename(&f).strip_suffix(".yaml").unwrap_or(basename(&f)).to_string();
-            let text = read(&f).unwrap_or_default();
-            let raw = lines(&text)
-                .iter()
-                .find_map(|l| l.strip_prefix("system:"))
-                .map(|v| comment.replace(v.trim_start(), "", false))
-                .unwrap_or_default();
-            let ids = ids_of(&raw, &['[', ']', ',', '"', '\'']);
-            if !ids.is_empty() {
-                keys.push(format!("watch {w}"));
-            }
-            rows.push(Row { kind: "watch", name: w, ids, pass: false });
-        }
-        // The route table has one reader, fleet-triage's; one call answers every watch with a system.
-        let mut skill_of: HashMap<String, String> = HashMap::new();
-        if !keys.is_empty() {
-            let o = crate::output(
-                Command::new(&self.fleet_triage)
-                    .arg("triage")
-                    .arg("--route")
-                    .args(&keys)
-                    .stdin(Stdio::null())
-                    .stderr(Stdio::inherit()),
-            );
-            let Some(o) = o.ok().filter(|o| o.status.success()) else {
-                eprintln!(
-                    "skill-drift --systems: {} triage --route failed, so no red owner was read",
-                    self.fleet_triage
-                );
-                return 2;
-            };
-            for l in String::from_utf8_lossy(&o.stdout).split('\n') {
-                let p: Vec<&str> = l.split('\t').collect();
-                if p.len() >= 3 {
-                    let k = p[0].strip_prefix("watch ").unwrap_or(p[0]);
-                    skill_of.insert(k.to_string(), p[2].to_string());
-                }
-            }
-        }
-        let mut sys: Vec<String> = self
-            .system_ids
-            .iter()
-            .chain(&self.own_ids)
-            .filter(|s| !s.is_empty())
-            .cloned()
-            .collect();
-        sys.sort();
-        sys.dedup();
-        let has = |r: &Row, id: &str| r.ids.iter().any(|x| x == id);
-        let skills: Vec<&Row> = rows.iter().filter(|r| r.kind == "skill").collect();
-        let watch_rows: Vec<&Row> = rows.iter().filter(|r| r.kind == "watch").collect();
-        let names = |rs: &[&Row], f: &dyn Fn(&Row) -> bool| -> Vec<String> {
-            rs.iter().filter(|r| f(r)).map(|r| r.name.clone()).collect()
-        };
-        let mut systems: Vec<(String, [Vec<String>; 4])> = Vec::new();
-        for id in sys.iter().map(String::as_str) {
-            let w = names(&watch_rows, &|r: &Row| has(r, id));
-            let mut owner: Vec<String> = w
-                .iter()
-                .map(|n| match skill_of.get(n).map(String::as_str) {
-                    None | Some("-") => "fix-red".to_string(),
-                    Some(s) => s.to_string(),
-                })
-                .collect();
-            owner.sort();
-            owner.dedup();
-            if owner.is_empty() {
-                owner.push("fix-red".into());
-            }
-            let sk = names(&skills, &|r: &Row| has(r, id));
-            let pass = names(&skills, &|r: &Row| r.pass && has(r, id));
-            systems.push((id.to_string(), [sk, pass, w, owner]));
-        }
-        let any = names(&skills, &|r: &Row| r.ids.len() == 1 && r.ids[0] == "any");
-        let none_sk = names(&skills, &|r: &Row| r.ids.is_empty());
-        let none_wa = names(&watch_rows, &|r: &Row| r.ids.is_empty());
-        let unknown: Vec<(&str, &str, &str)> = rows
-            .iter()
-            .flat_map(|r| {
-                r.ids
-                    .iter()
-                    .filter(|i| *i != "any" && !sys.contains(*i))
-                    .map(move |i| (r.kind, r.name.as_str(), i.as_str()))
-            })
-            .collect();
-        let no_skill: Vec<String> = systems
-            .iter()
-            .filter(|s| s.1[0].is_empty())
-            .map(|s| s.0.clone())
-            .collect();
-        if self.json {
-            let doc = Value::obj(vec![
-                (
-                    "systems",
-                    Value::Arr(
-                        systems
-                            .iter()
-                            .map(|(id, [sk, pass, w, owner])| {
-                                Value::obj(vec![
-                                    ("id", Value::Str(id.clone())),
-                                    ("skills", strs(sk)),
-                                    ("pass", strs(pass)),
-                                    ("watches", strs(w)),
-                                    ("red_owner", strs(owner)),
-                                ])
-                            })
-                            .collect(),
-                    ),
-                ),
-                ("any", strs(&any)),
-                ("no_system", Value::obj(vec![("skills", strs(&none_sk)), ("watches", strs(&none_wa))])),
-                (
-                    "unknown",
-                    Value::Arr(
-                        unknown
-                            .iter()
-                            .map(|(k, n, s)| {
-                                Value::obj(vec![
-                                    ("kind", Value::Str(k.to_string())),
-                                    ("name", Value::Str(n.to_string())),
-                                    ("system", Value::Str(s.to_string())),
-                                ])
-                            })
-                            .collect(),
-                    ),
-                ),
-                ("no_skill", strs(&no_skill)),
-            ]);
-            out(&doc.to_json());
-            return 0;
-        }
-        for (id, [sk, pass, w, owner]) in &systems {
-            out(id);
-            out(&format!("  skills     {}", list(sk)));
-            out(&format!("  pass       {}", list(pass)));
-            out(&format!("  watches    {}", list(w)));
-            out(&format!("  red owner  {}", list(owner)));
-        }
-        out("");
-        out(&format!("every system ([any]): {} skill(s): {}", any.len(), list(&any)));
-        if !none_sk.is_empty() {
-            out(&format!("skills naming no system: {}", list(&none_sk)));
-        }
-        let tail = if none_wa.is_empty() { String::new() } else { format!(": {}", list(&none_wa)) };
-        out(&format!("watches naming no system: {}{tail}", none_wa.len()));
-        for (k, n, s) in &unknown {
-            out(&format!("unknown system id: {k} {n} names {s}"));
-        }
-        out(&format!(
-            "systems with no skill: {} of {}: {}",
-            no_skill.len(),
-            systems.len(),
-            list(&no_skill)
-        ));
-        0
     }
 
     /// `--ratchet [DIR] [BASE]`: the lint baseline is shrink-only. A baseline missing at the merge
@@ -473,7 +315,9 @@ impl Ctx {
             .filter(|l| !l.is_empty() && !old.contains(l))
             .collect();
         if added.is_empty() {
-            out(&format!("skill-ratchet: no baseline line added since {short}"));
+            out(&format!(
+                "skill-ratchet: no baseline line added since {short}"
+            ));
             return 0;
         }
         let raise = git(
@@ -485,7 +329,11 @@ impl Ctx {
             ],
         )
         .unwrap_or_default();
-        let raise = lines(&raise).into_iter().find(|l| !l.is_empty()).unwrap_or("").to_string();
+        let raise = lines(&raise)
+            .into_iter()
+            .find(|l| !l.is_empty())
+            .unwrap_or("")
+            .to_string();
         for l in &added {
             out(&format!("  ADDED  {l}"));
         }
@@ -525,13 +373,19 @@ impl Ctx {
 
     fn report_checks(&mut self) {
         // One namespace: the dotfiles pair feed one flat ~/.claude/skills.
-        let roots = [format!("{}/.claude/skills", self.publ), format!("{}/.claude/skills", self.priv_)];
+        let roots = [
+            format!("{}/.claude/skills", self.publ),
+            format!("{}/.claude/skills", self.priv_),
+        ];
         self.run_static("full", &roots);
         self.run_entries(&[self.publ.clone(), self.priv_.clone()]);
         let days = self.usage_days;
         self.load_usage(days, true);
         if !self.usage_covered() {
-            eprintln!("skill-drift: {}", self.usage_note(days, "UNUSED and RETIRE are not judged"));
+            eprintln!(
+                "skill-drift: {}",
+                self.usage_note(days, "UNUSED and RETIRE are not judged")
+            );
         }
         self.load_replaces();
         self.load_nameonly();
@@ -572,13 +426,21 @@ impl Ctx {
             eprintln!("skill-lint: cannot write {path}: {e}");
             return 1;
         }
-        out(&format!("skill-lint: baselined {} finding(s) -> {path}", rows.len()));
+        out(&format!(
+            "skill-lint: baselined {} finding(s) -> {path}",
+            rows.len()
+        ));
         0
     }
 
     fn lint(&self) -> i32 {
         let base_text = read(&self.lint_baseline);
-        let base: HashSet<&str> = base_text.as_deref().map(lines).unwrap_or_default().into_iter().collect();
+        let base: HashSet<&str> = base_text
+            .as_deref()
+            .map(lines)
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
         let mut errs = 0;
         let mut current: HashSet<String> = HashSet::new();
         for f in &self.findings {
@@ -589,7 +451,12 @@ impl Ctx {
             if known {
                 continue; // known debt, tracked in the baseline
             }
-            out(&format!("  FAIL  {} {} {} {d}", pad(t, 13), pad(s, 24), pad(p, 24)));
+            out(&format!(
+                "  FAIL  {} {} {} {d}",
+                pad(t, 13),
+                pad(s, 24),
+                pad(p, 24)
+            ));
             errs += 1;
         }
         // A line whose debt is gone would let that debt back in unnoticed. A warning, not a
@@ -598,7 +465,9 @@ impl Ctx {
         let warn = if gha { "::warning::" } else { "" };
         for l in base_text.as_deref().map(lines).unwrap_or_default() {
             if !l.is_empty() && !current.contains(l) {
-                out(&format!("{warn}skill-lint: stale baseline line, delete it: {l}"));
+                out(&format!(
+                    "{warn}skill-lint: stale baseline line, delete it: {l}"
+                ));
             }
         }
         // Said on every run, so a pass in the public repo's CI is not read as the whole SYSTEM check.
@@ -624,7 +493,9 @@ impl Ctx {
             out(&format!("\nskill-lint: {errs} error(s) across {scanned} skill(s) and {entries} command or agent file(s). The standard: ~/.local/src/docs/skills.md"));
             return 1;
         }
-        out(&format!("skill-lint: {scanned} skill(s) valid, and {entries} command or agent file(s)"));
+        out(&format!(
+            "skill-lint: {scanned} skill(s) valid, and {entries} command or agent file(s)"
+        ));
         0
     }
 
@@ -641,7 +512,11 @@ impl Ctx {
                 )
             })
             .collect();
-        out(&format!("{{\"drift\":{},\"findings\":[{}]}}", rows.len(), rows.join(",")));
+        out(&format!(
+            "{{\"drift\":{},\"findings\":[{}]}}",
+            rows.len(),
+            rows.join(",")
+        ));
         i32::from(!rows.is_empty())
     }
 
@@ -654,7 +529,12 @@ impl Ctx {
         out(&format!("skill-drift: {n} finding(s)\n"));
         for f in &self.findings {
             let (t, s, p, d) = split4(f);
-            out(&format!("  {} {} {} {d}", pad(t, 13), pad(s, 24), pad(p, 46)));
+            out(&format!(
+                "  {} {} {} {d}",
+                pad(t, 13),
+                pad(s, 24),
+                pad(p, 46)
+            ));
         }
         if let Some(fixes) = read(&self.fixes) {
             let keep: String = lines(&fixes)
@@ -675,7 +555,10 @@ mod tests {
     #[test]
     fn sorted_orders_keys_at_every_depth() {
         let v = json::parse(r#"{"b":{"y":1,"x":2},"a":[{"d":1,"c":2}]}"#).unwrap();
-        assert_eq!(sorted(&v).to_json(), r#"{"a":[{"c":2,"d":1}],"b":{"x":2,"y":1}}"#);
+        assert_eq!(
+            sorted(&v).to_json(),
+            r#"{"a":[{"c":2,"d":1}],"b":{"x":2,"y":1}}"#
+        );
     }
 
     #[test]

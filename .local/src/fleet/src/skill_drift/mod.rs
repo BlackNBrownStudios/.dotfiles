@@ -9,6 +9,7 @@ mod dups;
 mod modes;
 mod refs;
 mod statics;
+mod systems;
 mod usage;
 
 use std::collections::{HashMap, HashSet};
@@ -35,25 +36,93 @@ sh zsh python python3 node npm pnpm yarn make docker kubectl helm gh stow ";
 /// The bash builtins and keywords `command -v` finds with no file on PATH, so a doc naming one is
 /// never NOCMD and a Words `code:` naming one exists.
 const BUILTINS: &[&str] = &[
-    "alias", "bg", "bind", "break", "builtin", "caller", "case", "cd", "command", "compgen",
-    "complete", "compopt", "continue", "coproc", "declare", "dirs", "disown", "do", "done", "echo",
-    "elif", "else", "enable", "esac", "eval", "exec", "exit", "export", "false", "fc", "fg", "fi",
-    "for", "function", "getopts", "hash", "help", "history", "if", "in", "jobs", "kill", "let",
-    "local", "logout", "mapfile", "popd", "printf", "pushd", "pwd", "read", "readarray",
-    "readonly", "return", "select", "set", "shift", "shopt", "source", "suspend", "test", "then",
-    "time", "times", "trap", "true", "type", "typeset", "ulimit", "umask", "unalias", "unset",
-    "until", "wait", "while",
+    "alias",
+    "bg",
+    "bind",
+    "break",
+    "builtin",
+    "caller",
+    "case",
+    "cd",
+    "command",
+    "compgen",
+    "complete",
+    "compopt",
+    "continue",
+    "coproc",
+    "declare",
+    "dirs",
+    "disown",
+    "do",
+    "done",
+    "echo",
+    "elif",
+    "else",
+    "enable",
+    "esac",
+    "eval",
+    "exec",
+    "exit",
+    "export",
+    "false",
+    "fc",
+    "fg",
+    "fi",
+    "for",
+    "function",
+    "getopts",
+    "hash",
+    "help",
+    "history",
+    "if",
+    "in",
+    "jobs",
+    "kill",
+    "let",
+    "local",
+    "logout",
+    "mapfile",
+    "popd",
+    "printf",
+    "pushd",
+    "pwd",
+    "read",
+    "readarray",
+    "readonly",
+    "return",
+    "select",
+    "set",
+    "shift",
+    "shopt",
+    "source",
+    "suspend",
+    "test",
+    "then",
+    "time",
+    "times",
+    "trap",
+    "true",
+    "type",
+    "typeset",
+    "ulimit",
+    "umask",
+    "unalias",
+    "unset",
+    "until",
+    "wait",
+    "while",
 ];
 
 /// The known categories. A skill outside this set is a typo or a taxonomy that grew without anyone
 /// deciding to grow it; either way it should be a review conversation, not a silent new directory.
-const CATEGORIES: &str = " authoring memory messaging monitoring ops reference research tickets workstreams ";
+const CATEGORIES: &str =
+    " authoring memory messaging monitoring ops reference research tickets workstreams ";
 
 /// The per-skill description budget, in bytes. Measured 2026-11-02: the listing shares about 30 KB
 /// across 129 skills and commands, and with descriptions totalling 72 KB, 88 of them arrived as a
 /// bare name. 300 B each keeps the whole corpus inside the listing.
-const DESC_MAX: usize = 300;
-const SKILL_MAX: usize = 500;
+const DESC_MAX: usize = 300; // limit(size): one skill's share of the listing
+const SKILL_MAX: usize = 500; // limit(size): SKILL.md lines
 
 /// The one heading every skill carries (the majority form when the standard was written).
 const HEADING: &str = "## Scope and triggers";
@@ -73,8 +142,9 @@ const KNOB_RE: &str = "[A-Z][A-Z0-9]*_[A-Z0-9_]*`?[[:space:]]*(\\((default[[:spa
 /// and the pointer did not. A ~/ path resolves from $HOME, a relative one from the doc's own repo.
 const LINEREF_RE: &str = "(~/|\\$HOME/|\\.?[A-Za-z0-9_-]+/)[A-Za-z0-9._~/@-]*:[0-9]+(-[0-9]+)?";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Mode {
+    #[default]
     Report,
     Json,
     Lint,
@@ -87,8 +157,9 @@ enum Mode {
     Systems,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum WordsState {
+    #[default]
     Absent,
     Empty,
     Ok,
@@ -96,6 +167,7 @@ enum WordsState {
 
 /// One run: the settings read from the environment and the arguments, the findings, and what the
 /// checks load once on first use.
+#[derive(Default)]
 struct Ctx {
     mode: Mode,
     json: bool,
@@ -351,9 +423,11 @@ fn git(dir: &str, args: &[&str]) -> Option<String> {
             .stderr(Stdio::null()),
     )
     .ok()?;
-    o.status
-        .success()
-        .then(|| String::from_utf8_lossy(&o.stdout).trim_end_matches('\n').to_string())
+    o.status.success().then(|| {
+        String::from_utf8_lossy(&o.stdout)
+            .trim_end_matches('\n')
+            .to_string()
+    })
 }
 
 /// A file grep reads as binary: a NUL, or bytes that are not UTF-8.
@@ -399,130 +473,147 @@ fn split4(f: &str) -> (&str, &str, &str, &str) {
     )
 }
 
-impl Ctx {
-    fn new(args: &[String]) -> Result<Ctx, i32> {
-        let home = crate::var("HOME");
-        let checkout = crate::front::own_path()
-            .ok()
-            .and_then(|p| p.ancestors().nth(5).map(|c| c.to_string_lossy().into_owned()))
-            .unwrap_or_else(|| "/nonexistent".into());
-        let bin = format!("{checkout}/.local/bin");
+/// What the arguments say: the mode and each mode's own options.
+struct Args {
+    mode: Mode,
+    json: bool,
+    lint_dir: String,
+    dups_check: bool,
+    dups_files: Vec<String>,
+    profile: String,
+    ratchet_base: String,
+    allow_empty: bool,
+}
+
+impl Args {
+    fn parse(args: &[String]) -> Result<Args, i32> {
         let a1 = args.first().map(String::as_str).unwrap_or("");
         let a2 = args.get(1).map(String::as_str).unwrap_or("");
-        let mut json = false;
-        let mut lint_dir = String::new();
-        let mode = match a1 {
+        let mut a = Args {
+            mode: Mode::Report,
+            json: false,
+            lint_dir: String::new(),
+            dups_check: false,
+            dups_files: Vec::new(),
+            profile: "full".into(),
+            ratchet_base: "origin/main".into(),
+            allow_empty: false,
+        };
+        a.mode = match a1 {
             "--json" => Mode::Json,
             "--lint" => Mode::Lint,
             "--write-lint-baseline" => Mode::WriteBaseline,
             "--ratchet" => Mode::Ratchet,
-            "--docs" => {
-                json = a2 == "--json";
-                Mode::Docs
-            }
+            "--docs" => Mode::Docs,
             "--words" => {
-                lint_dir = if a2.is_empty() { ".".into() } else { a2.into() };
+                a.lint_dir = if a2.is_empty() { ".".into() } else { a2.into() };
                 Mode::Words
             }
             "--dups" => Mode::Dups,
-            "--overrides" => {
-                json = a2 == "--json";
-                Mode::Overrides
-            }
-            "--systems" => {
-                json = a2 == "--json";
-                Mode::Systems
-            }
+            "--overrides" => Mode::Overrides,
+            "--systems" => Mode::Systems,
             "-h" | "--help" => {
                 out_raw(HELP);
                 return Err(0);
             }
             _ => Mode::Report,
         };
-        let mut dups_check = false;
-        let mut dups_files = Vec::new();
-        if mode == Mode::Dups {
-            let mut i = 1;
-            while i < args.len() {
-                match args[i].as_str() {
-                    "--json" => json = true,
-                    "--check" => dups_check = true,
-                    "--file" => {
-                        let p = args.get(i + 1).map(String::as_str).unwrap_or("");
-                        if p.is_empty() || p.starts_with("--") {
-                            eprintln!("skill-drift --dups --file needs a path");
-                            return Err(2);
-                        }
-                        dups_files.push(p.to_string());
-                        i += 1;
-                    }
-                    other => {
-                        eprintln!("skill-drift --dups: unknown argument {other}");
+        if matches!(a.mode, Mode::Docs | Mode::Overrides | Mode::Systems) {
+            a.json = a2 == "--json";
+        }
+        if a.mode == Mode::Dups {
+            a.parse_dups(&args[1..])?;
+        }
+        if matches!(a.mode, Mode::Lint | Mode::WriteBaseline | Mode::Ratchet) {
+            a.parse_lint(&args[1..])?;
+        }
+        Ok(a)
+    }
+
+    /// `--dups [--json] [--check | --file PATH...]`
+    fn parse_dups(&mut self, args: &[String]) -> Result<(), i32> {
+        let mut i = 0;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--json" => self.json = true,
+                "--check" => self.dups_check = true,
+                "--file" => {
+                    let p = args.get(i + 1).map(String::as_str).unwrap_or("");
+                    if p.is_empty() || p.starts_with("--") {
+                        eprintln!("skill-drift --dups --file needs a path");
                         return Err(2);
                     }
+                    self.dups_files.push(p.to_string());
+                    i += 1;
                 }
-                i += 1;
-            }
-            if dups_check && !dups_files.is_empty() {
-                eprintln!("skill-drift --dups: --check and --file do not combine");
-                return Err(2);
-            }
-        }
-        let mut profile = "full".to_string();
-        let mut ratchet_base = "origin/main".to_string();
-        let mut allow_empty = false;
-        if matches!(mode, Mode::Lint | Mode::WriteBaseline | Mode::Ratchet) {
-            let mut i = 1;
-            while i < args.len() {
-                match args[i].as_str() {
-                    "--profile" => {
-                        profile = args.get(i + 1).cloned().unwrap_or_default();
-                        i += 2;
-                    }
-                    "--allow-empty" => {
-                        allow_empty = true;
-                        i += 1;
-                    }
-                    other => {
-                        if lint_dir.is_empty() {
-                            lint_dir = other.to_string();
-                        } else {
-                            ratchet_base = other.to_string();
-                        }
-                        i += 1;
-                    }
+                other => {
+                    eprintln!("skill-drift --dups: unknown argument {other}");
+                    return Err(2);
                 }
             }
-            if lint_dir.is_empty() {
-                lint_dir = std::env::current_dir()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_else(|_| crate::var("PWD"));
-            }
-            // A typo here would run the wrong contract and report it clean.
-            if profile != "full" && profile != "project" {
-                eprintln!("skill-drift: unknown profile '{profile}' (full|project)");
-                return Err(2);
-            }
-            if allow_empty && mode != Mode::Lint {
-                eprintln!("skill-drift: --allow-empty goes with --lint only");
-                return Err(2);
-            }
+            i += 1;
         }
-        let publ = crate::var_or("DOTFILES", &format!("{home}/.dotfiles"));
-        let priv_ = crate::var_or("DOTFILES_PRIVATE", &format!("{home}/.dotfiles-private"));
-        let systems_doc =
-            crate::var_or("SKILL_SYSTEMS_DOC", &format!("{bin}/../src/docs/systems.md"));
-        let lint_baseline = crate::var_or(
-            "SKILL_LINT_BASELINE",
-            &format!("{lint_dir}/tests/skill-lint.baseline"),
-        );
+        if self.dups_check && !self.dups_files.is_empty() {
+            eprintln!("skill-drift --dups: --check and --file do not combine");
+            return Err(2);
+        }
+        Ok(())
+    }
+
+    /// `--lint|--write-lint-baseline|--ratchet [DIR [BASE]] [--profile P] [--allow-empty]`
+    fn parse_lint(&mut self, args: &[String]) -> Result<(), i32> {
+        let mut i = 0;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--profile" => {
+                    self.profile = args.get(i + 1).cloned().unwrap_or_default();
+                    i += 1;
+                }
+                "--allow-empty" => self.allow_empty = true,
+                other if self.lint_dir.is_empty() => self.lint_dir = other.to_string(),
+                other => self.ratchet_base = other.to_string(),
+            }
+            i += 1;
+        }
+        if self.lint_dir.is_empty() {
+            self.lint_dir = std::env::current_dir()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| crate::var("PWD"));
+        }
+        // A typo here would run the wrong contract and report it clean.
+        if self.profile != "full" && self.profile != "project" {
+            eprintln!(
+                "skill-drift: unknown profile '{}' (full|project)",
+                self.profile
+            );
+            return Err(2);
+        }
+        if self.allow_empty && self.mode != Mode::Lint {
+            eprintln!("skill-drift: --allow-empty goes with --lint only");
+            return Err(2);
+        }
+        Ok(())
+    }
+}
+
+impl Ctx {
+    fn new(args: &[String]) -> Result<Ctx, i32> {
+        let a = Args::parse(args)?;
+        let home = crate::var("HOME");
+        let checkout = crate::front::own_path()
+            .ok()
+            .and_then(|p| {
+                p.ancestors()
+                    .nth(5)
+                    .map(|c| c.to_string_lossy().into_owned())
+            })
+            .unwrap_or_else(|| "/nonexistent".into());
+        let bin = format!("{checkout}/.local/bin");
         let retired = crate::var_or(
             "SKILL_RETIRED",
             &format!("{checkout}/.config/skill-drift/retired"),
         );
         let mut c = Ctx {
-            mode,
-            json,
             agentctl: crate::var_or("AGENTCTL_CONF", &format!("{home}/.config/agentctl")),
             commands: crate::var_or("CLAUDE_COMMANDS", &format!("{home}/.claude/commands")),
             claude_md: crate::var_or("CLAUDE_MD", &format!("{home}/.claude/CLAUDE.md")),
@@ -539,7 +630,10 @@ impl Ctx {
             recall: crate::var_or("CLAUDE_RECALL", &format!("{bin}/claude-recall")),
             // The owner of metadata.replaces (the hand-typed forms a skill retires).
             hand_methods: format!("{checkout}/.claude/hooks/hand_methods.py"),
-            systems_doc,
+            systems_doc: crate::var_or(
+                "SKILL_SYSTEMS_DOC",
+                &format!("{bin}/../src/docs/systems.md"),
+            ),
             fleet_triage: crate::var_or("SKILL_FLEET_TRIAGE", &format!("{bin}/fleet-triage")),
             // What this tree may spend of the shared listing. The listing is about 30 KB, and the
             // harness adds built-in and plugin entries no deployed tree can show (about 3.3 KB,
@@ -550,46 +644,24 @@ impl Ctx {
             fixes: format!("{checkout}/.config/skill-drift/fixes.txt"),
             retired_list: readlink_m(&retired),
             skills: crate::var_or("CLAUDE_SKILLS", &format!("{home}/.claude/skills")),
-            publ,
-            priv_,
+            publ: crate::var_or("DOTFILES", &format!("{home}/.dotfiles")),
+            priv_: crate::var_or("DOTFILES_PRIVATE", &format!("{home}/.dotfiles-private")),
+            lint_baseline: crate::var_or(
+                "SKILL_LINT_BASELINE",
+                &format!("{}/tests/skill-lint.baseline", a.lint_dir),
+            ),
+            drift_docs: crate::var("DRIFT_DOCS"),
             home,
             checkout,
-            lint_dir,
-            profile,
-            ratchet_base,
-            allow_empty,
-            dups_check,
-            dups_files,
-            lint_baseline,
-            system_ids: Vec::new(),
-            own_ids: Vec::new(),
-            map_read: false,
-            map_bad: String::new(),
-            drift_docs: crate::var("DRIFT_DOCS"),
-            findings: Vec::new(),
-            knobs: None,
-            words_loaded: false,
-            words_state: WordsState::Absent,
-            word_not: Vec::new(),
-            word_code: Vec::new(),
-            word_line: HashMap::new(),
-            word_bad: Vec::new(),
-            names_loaded: false,
-            name_say: Vec::new(),
-            name_bad: Vec::new(),
-            name_exempt: Vec::new(),
-            line_count: HashMap::new(),
-            used: HashMap::new(),
-            bypass: HashMap::new(),
-            bypass_covered: HashMap::new(),
-            denied: HashMap::new(),
-            prerow: HashMap::new(),
-            replaces: HashMap::new(),
-            nameonly: HashSet::new(),
-            since: String::new(),
-            covered: String::new(),
-            seen: HashMap::new(),
-            route_docs: Vec::new(),
+            mode: a.mode,
+            json: a.json,
+            lint_dir: a.lint_dir,
+            profile: a.profile,
+            ratchet_base: a.ratchet_base,
+            allow_empty: a.allow_empty,
+            dups_check: a.dups_check,
+            dups_files: a.dups_files,
+            ..Ctx::default()
         };
         c.load_systems();
         Ok(c)
@@ -715,7 +787,10 @@ mod tests {
     #[test]
     fn fm_value_takes_the_first_line_after_its_prefix() {
         let t = "---\nmetadata:\n  category:  ops \n  category: x\n---\n";
-        assert_eq!(fm_value(t, "^  category:[[:space:]]*").as_deref(), Some("ops "));
+        assert_eq!(
+            fm_value(t, "^  category:[[:space:]]*").as_deref(),
+            Some("ops ")
+        );
         assert_eq!(fm_value(t, "^  tags:[[:space:]]*"), None);
     }
 

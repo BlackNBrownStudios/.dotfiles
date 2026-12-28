@@ -9,10 +9,10 @@ use super::{out, readlink_e, readlink_m, Ctx};
 use crate::json::Value;
 
 // Provisional, confidence low: revisit after two weeks of nightly counts (plan arch-instructions-one-home).
-const MIN_CHARS: usize = 90;
-const MIN_TOKENS: usize = 5;
-const N: usize = 4;
-const THRESHOLD: f64 = 0.3;
+const MIN_CHARS: usize = 90; // mechanism: the scorer's shape, ported unchanged from the Python
+const MIN_TOKENS: usize = 5; // mechanism: the scorer's shape, ported unchanged from the Python
+const N: usize = 4; // mechanism: the n of the word n-grams
+const THRESHOLD: f64 = 0.3; // mechanism: the scorer's shape, ported unchanged from the Python
 
 /// The homes file: (kind, rank, globs) in its order.
 type Kinds = Vec<(String, i64, Vec<String>)>;
@@ -21,7 +21,9 @@ fn load_kinds(path: &str) -> Result<Kinds, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let v = crate::json::parse(&text).ok_or("not JSON")?;
     let kinds = v.get("kinds").ok_or("KeyError: 'kinds'")?;
-    let Value::Arr(ks) = kinds else { return Err("kinds is not a list".into()) };
+    let Value::Arr(ks) = kinds else {
+        return Err("kinds is not a list".into());
+    };
     let mut out = Vec::new();
     for k in ks {
         let kind = k.get("kind").ok_or("KeyError: 'kind'")?.text();
@@ -29,7 +31,9 @@ fn load_kinds(path: &str) -> Result<Kinds, String> {
             Value::Str(s) => s.trim().parse::<i64>().map_err(|e| e.to_string())?,
             r => r.as_f64().ok_or("rank is not a number")?.trunc() as i64,
         };
-        let Some(Value::Arr(gs)) = k.get("globs") else { return Err("globs is not a list".into()) };
+        let Some(Value::Arr(gs)) = k.get("globs") else {
+            return Err("globs is not a list".into());
+        };
         let globs = gs.iter().map(Value::text).collect();
         out.push((kind, rank, globs));
     }
@@ -151,7 +155,11 @@ impl Dups<'_> {
     /// matches.
     fn home_of(&self, path: &str) -> (String, i64) {
         if path == self.global {
-            let r = self.kinds.iter().find(|k| k.0 == "global").map_or(0, |k| k.1);
+            let r = self
+                .kinds
+                .iter()
+                .find(|k| k.0 == "global")
+                .map_or(0, |k| k.1);
             return ("global".into(), r);
         }
         for (kind, rank, globs) in &self.kinds {
@@ -177,7 +185,8 @@ fn file_lines(raw: &str) -> Vec<(usize, String)> {
     if let Some(first) = raw.first_mut() {
         *first = first.trim_start_matches('\u{feff}');
     }
-    let mut front = !raw.is_empty() && raw[0].trim() == "---" && raw[1..].iter().any(|t| t.trim() == "---");
+    let mut front =
+        !raw.is_empty() && raw[0].trim() == "---" && raw[1..].iter().any(|t| t.trim() == "---");
     let mut block: Option<usize> = None;
     let mut skip = false;
     let mut out = Vec::new();
@@ -264,75 +273,23 @@ impl Ctx {
                 return 2;
             }
         };
-        let d = Dups { home: &self.home, global: &global, kinds };
+        let d = Dups {
+            home: &self.home,
+            global: &global,
+            kinds,
+        };
         self.dups_run(&d, &corpus, &only)
     }
 
     fn dups_run(&self, d: &Dups, corpus: &[String], only: &HashSet<String>) -> i32 {
-        let mut nread = 0;
-        let mut paths: Vec<String> = Vec::new();
-        let mut lines: Vec<Line> = Vec::new();
-        let mut gram_id: HashMap<String, u32> = HashMap::new();
-        for path in corpus.iter().filter(|p| !p.is_empty()) {
-            let Ok(bytes) = std::fs::read(path) else { continue };
-            nread += 1;
-            let pi = paths.len();
-            paths.push(path.clone());
-            for (lineno, text) in file_lines(&String::from_utf8_lossy(&bytes)) {
-                let tok = tokens(&text);
-                if tok.len() < MIN_TOKENS {
-                    continue;
-                }
-                let mut grams: Vec<u32> = (0..=tok.len() - N)
-                    .map(|k| {
-                        let g = tok[k..k + N].join(" ");
-                        let next = gram_id.len() as u32;
-                        *gram_id.entry(g).or_insert(next)
-                    })
-                    .collect();
-                grams.sort_unstable();
-                grams.dedup();
-                lines.push(Line { path: pi, lineno, text, grams });
-            }
-        }
+        let (paths, lines, ngrams) = read_corpus(corpus);
+        let nread = paths.len();
         if nread == 0 {
             eprintln!("skill-drift --dups: no readable docs - refusing to report success");
             return 2;
         }
-        let mut index: Vec<Vec<usize>> = vec![Vec::new(); gram_id.len()];
-        for (n, l) in lines.iter().enumerate() {
-            for &g in &l.grams {
-                index[g as usize].push(n);
-            }
-        }
         let homes: Vec<(String, i64)> = paths.iter().map(|p| d.home_of(p)).collect();
-        let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
-        let mut shared = vec![0usize; lines.len()];
-        let mut touched: Vec<usize> = Vec::new();
-        for (a, la) in lines.iter().enumerate() {
-            for &g in &la.grams {
-                for &b in &index[g as usize] {
-                    if b > a && lines[b].path != la.path {
-                        if shared[b] == 0 {
-                            touched.push(b);
-                        }
-                        shared[b] += 1;
-                    }
-                }
-            }
-            for &b in &touched {
-                let c = shared[b];
-                shared[b] = 0;
-                let score = c as f64 / (la.grams.len() + lines[b].grams.len() - c) as f64;
-                // Every anchor is one generated template, so two anchors always share its lines.
-                let both_anchor = homes[la.path].0 == "anchor" && homes[lines[b].path].0 == "anchor";
-                if score >= THRESHOLD && !both_anchor {
-                    pairs.push((score, a, b));
-                }
-            }
-            touched.clear();
-        }
-        pairs.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)).then(x.2.cmp(&y.2)));
+        let pairs = score_pairs(&lines, &homes, ngrams);
         let side = |n: usize| {
             let l = &lines[n];
             let (home, rank) = homes[l.path].clone();
@@ -346,84 +303,188 @@ impl Ctx {
         };
         let mut items: Vec<Item> = pairs
             .iter()
-            .map(|&(score, a, b)| {
-                let (x, y) = (side(a), side(b));
-                let winner = if x.rank == y.rank {
-                    "pick".to_string()
-                } else if x.rank > y.rank {
-                    x.home.clone()
-                } else {
-                    y.home.clone()
-                };
-                Item { score: round2(score), a: x, b: y, winner }
-            })
+            .map(|&(score, a, b)| item(score, side(a), side(b)))
             .collect();
         if !only.is_empty() {
             let real = |s: &Side| readlink_m(&s.file.replacen('~', d.home, 1));
             items.retain(|i| only.contains(&real(&i.a)) || only.contains(&real(&i.b)));
         }
-        let involved: HashSet<(&str, usize)> = items
+        let involved = items
             .iter()
             .flat_map(|i| [(i.a.file.as_str(), i.a.line), (i.b.file.as_str(), i.b.line)])
-            .collect();
-        // Counter.most_common: by count, ties in first-seen order.
-        let mut by_home: Vec<(String, usize)> = Vec::new();
-        for i in &items {
-            let mut hs = [i.a.home.as_str(), i.b.home.as_str()];
-            hs.sort_unstable();
-            let k = hs.join("/");
-            match by_home.iter_mut().find(|e| e.0 == k) {
-                Some(e) => e.1 += 1,
-                None => by_home.push((k, 1)),
-            }
-        }
-        by_home.sort_by(|x, y| y.1.cmp(&x.1));
+            .collect::<HashSet<(&str, usize)>>()
+            .len();
+        let by_home = by_home(&items);
         if self.json {
-            let bh: Vec<String> = by_home.iter().map(|(k, v)| format!("{}: {v}", py_quote(k))).collect();
-            let it: Vec<String> = items
-                .iter()
-                .map(|i| {
-                    format!(
-                        "{{\"score\": {}, \"a\": {}, \"b\": {}, \"winner\": {}}}",
-                        py_float(i.score),
-                        i.a.json(),
-                        i.b.json(),
-                        py_quote(&i.winner)
-                    )
-                })
-                .collect();
-            out(&format!(
-                "{{\"files\": {nread}, \"pairs\": {}, \"lines\": {}, \"threshold\": {}, \"by_home\": {{{}}}, \"items\": [{}]}}",
-                items.len(),
-                involved.len(),
-                py_float(THRESHOLD),
-                bh.join(", "),
-                it.join(", ")
-            ));
+            print_json(&items, &by_home, nread, involved);
         } else {
-            for i in &items {
-                let (a, b) = (&i.a, &i.b);
-                out(&format!(
-                    "  {:.2}  {} {}:{}  <->  {} {}:{}  winner: {}",
-                    i.score, a.home, a.file, a.line, b.home, b.file, b.line, i.winner
-                ));
-                out(&format!("        {}", a.text.chars().take(100).collect::<String>()));
-                out(&format!("        {}", b.text.chars().take(100).collect::<String>()));
-            }
-            for (k, v) in &by_home {
-                out(&format!("  {v:3}  {k}"));
-            }
-            out(&format!(
-                "skill-drift --dups: {} pair(s), {} line(s) across {nread} file(s)",
-                items.len(),
-                involved.len()
-            ));
+            print_text(&items, &by_home, nread, involved);
             if self.dups_check && !items.is_empty() {
                 out("skill-drift --dups --check: remove each restated line, keep the winning copy");
             }
         }
         i32::from(!items.is_empty() && (self.dups_check || !only.is_empty()))
     }
+}
+
+/// The readable corpus files, their comparable lines with interned n-grams, and the gram count.
+fn read_corpus(corpus: &[String]) -> (Vec<String>, Vec<Line>, usize) {
+    let mut paths: Vec<String> = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
+    let mut gram_id: HashMap<String, u32> = HashMap::new();
+    for path in corpus.iter().filter(|p| !p.is_empty()) {
+        let Ok(bytes) = std::fs::read(path) else {
+            continue;
+        };
+        let pi = paths.len();
+        paths.push(path.clone());
+        for (lineno, text) in file_lines(&String::from_utf8_lossy(&bytes)) {
+            let tok = tokens(&text);
+            if tok.len() < MIN_TOKENS {
+                continue;
+            }
+            let mut grams: Vec<u32> = (0..=tok.len() - N)
+                .map(|k| {
+                    let next = gram_id.len() as u32;
+                    *gram_id.entry(tok[k..k + N].join(" ")).or_insert(next)
+                })
+                .collect();
+            grams.sort_unstable();
+            grams.dedup();
+            lines.push(Line {
+                path: pi,
+                lineno,
+                text,
+                grams,
+            });
+        }
+    }
+    let n = gram_id.len();
+    (paths, lines, n)
+}
+
+/// (score, a, b) for each pair of lines in two files whose gram Jaccard reaches THRESHOLD, best
+/// first, through an inverted index so only lines sharing a gram are scored.
+fn score_pairs(lines: &[Line], homes: &[(String, i64)], ngrams: usize) -> Vec<(f64, usize, usize)> {
+    let mut index: Vec<Vec<usize>> = vec![Vec::new(); ngrams];
+    for (n, l) in lines.iter().enumerate() {
+        for &g in &l.grams {
+            index[g as usize].push(n);
+        }
+    }
+    let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
+    let mut shared = vec![0usize; lines.len()];
+    let mut touched: Vec<usize> = Vec::new();
+    for (a, la) in lines.iter().enumerate() {
+        for &g in &la.grams {
+            for &b in &index[g as usize] {
+                if b > a && lines[b].path != la.path {
+                    if shared[b] == 0 {
+                        touched.push(b);
+                    }
+                    shared[b] += 1;
+                }
+            }
+        }
+        for &b in &touched {
+            let c = shared[b];
+            shared[b] = 0;
+            let score = c as f64 / (la.grams.len() + lines[b].grams.len() - c) as f64;
+            // Every anchor is one generated template, so two anchors always share its lines.
+            let both_anchor = homes[la.path].0 == "anchor" && homes[lines[b].path].0 == "anchor";
+            if score >= THRESHOLD && !both_anchor {
+                pairs.push((score, a, b));
+            }
+        }
+        touched.clear();
+    }
+    pairs.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)).then(x.2.cmp(&y.2)));
+    pairs
+}
+
+/// One pair, its winner the higher-ranked home ("pick" on a tie).
+fn item(score: f64, a: Side, b: Side) -> Item {
+    let winner = if a.rank == b.rank {
+        "pick".to_string()
+    } else if a.rank > b.rank {
+        a.home.clone()
+    } else {
+        b.home.clone()
+    };
+    Item {
+        score: round2(score),
+        a,
+        b,
+        winner,
+    }
+}
+
+/// Pairs per sorted home pair, as Counter.most_common: by count, ties in first-seen order.
+fn by_home(items: &[Item]) -> Vec<(String, usize)> {
+    let mut by_home: Vec<(String, usize)> = Vec::new();
+    for i in items {
+        let mut hs = [i.a.home.as_str(), i.b.home.as_str()];
+        hs.sort_unstable();
+        let k = hs.join("/");
+        match by_home.iter_mut().find(|e| e.0 == k) {
+            Some(e) => e.1 += 1,
+            None => by_home.push((k, 1)),
+        }
+    }
+    by_home.sort_by(|x, y| y.1.cmp(&x.1));
+    by_home
+}
+
+/// The report as the Python's json.dumps wrote it.
+fn print_json(items: &[Item], by_home: &[(String, usize)], nread: usize, involved: usize) {
+    let bh: Vec<String> = by_home
+        .iter()
+        .map(|(k, v)| format!("{}: {v}", py_quote(k)))
+        .collect();
+    let it: Vec<String> = items
+        .iter()
+        .map(|i| {
+            format!(
+                "{{\"score\": {}, \"a\": {}, \"b\": {}, \"winner\": {}}}",
+                py_float(i.score),
+                i.a.json(),
+                i.b.json(),
+                py_quote(&i.winner)
+            )
+        })
+        .collect();
+    out(&format!(
+        "{{\"files\": {nread}, \"pairs\": {}, \"lines\": {involved}, \"threshold\": {}, \"by_home\": {{{}}}, \"items\": [{}]}}",
+        items.len(),
+        py_float(THRESHOLD),
+        bh.join(", "),
+        it.join(", ")
+    ));
+}
+
+fn print_text(items: &[Item], by_home: &[(String, usize)], nread: usize, involved: usize) {
+    for i in items {
+        let (a, b) = (&i.a, &i.b);
+        out(&format!(
+            "  {:.2}  {} {}:{}  <->  {} {}:{}  winner: {}",
+            i.score, a.home, a.file, a.line, b.home, b.file, b.line, i.winner
+        ));
+        out(&format!(
+            "        {}",
+            a.text.chars().take(100).collect::<String>()
+        ));
+        out(&format!(
+            "        {}",
+            b.text.chars().take(100).collect::<String>()
+        ));
+    }
+    for (k, v) in by_home {
+        out(&format!("  {v:3}  {k}"));
+    }
+    out(&format!(
+        "skill-drift --dups: {} pair(s), {involved} line(s) across {nread} file(s)",
+        items.len()
+    ));
 }
 
 #[cfg(test)]
@@ -452,13 +513,17 @@ mod tests {
         assert_eq!(pattern_key("where:"), Some(6));
         assert_eq!(pattern_key("matcher: x"), None);
         let long = "y".repeat(100);
-        let doc = format!("---\nreplaces:\n  - match: |\n      {long}\n    why: {long}\n---\n{long}\n");
+        let doc =
+            format!("---\nreplaces:\n  - match: |\n      {long}\n    why: {long}\n---\n{long}\n");
         let kept: Vec<usize> = file_lines(&doc).into_iter().map(|l| l.0).collect();
         assert_eq!(kept, vec![5, 7]);
     }
 
     #[test]
     fn tokens_keep_ascii_alnum_runs() {
-        assert_eq!(tokens("Run `fleet-bench kpi` NOW!"), vec!["run", "fleet", "bench", "kpi", "now"]);
+        assert_eq!(
+            tokens("Run `fleet-bench kpi` NOW!"),
+            vec!["run", "fleet", "bench", "kpi", "now"]
+        );
     }
 }

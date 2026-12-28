@@ -14,7 +14,9 @@ fn find_md(dir: &str, deep: bool) -> Vec<String> {
         let Ok(rd) = fs::read_dir(dir) else { return };
         for e in rd.filter_map(|e| e.ok()) {
             let p = format!("{dir}/{}", e.file_name().to_string_lossy());
-            let Ok(md) = fs::symlink_metadata(&p) else { continue };
+            let Ok(md) = fs::symlink_metadata(&p) else {
+                continue;
+            };
             if md.is_file() && p.ends_with(".md") {
                 out.push(p);
             } else if md.is_dir() && deep {
@@ -88,34 +90,54 @@ impl Ctx {
                         self.seen.insert(s.clone(), d.clone());
                     }
                 }
-                let text = read(&m).unwrap_or_default();
-                self.check_frontmatter(&s, &m, &text, &["name", "description"]);
-                self.check_yaml(&s, &m, &text);
-                self.check_name(&s, &text);
-                if full {
-                    self.check_meta(&s, &text, &parent);
-                    self.check_system(&s, &text);
-                }
-                self.check_desc_len(&s, &text);
-                self.check_skill_len(&s, &text);
-                self.check_ascii(&s, &m, &text);
-                self.check_heading(&s, &text);
-                self.check_argsub(&s, &text);
-                self.check_gh_watch(&s, &text);
-                self.admit(&s, &m, &text);
-                self.check_replaces(&s, &m, &text);
+                self.check_skill(&s, &m, &parent, full);
             }
         }
-        if !full {
-            return;
+        if full {
+            self.check_registry(roots);
         }
+    }
+
+    /// Every static check of one SKILL.md `m`, named `s`, under the category `parent`.
+    fn check_skill(&mut self, s: &str, m: &str, parent: &str, full: bool) {
+        let text = read(m).unwrap_or_default();
+        self.check_frontmatter(s, m, &text, &["name", "description"]);
+        self.check_yaml(s, m, &text);
+        self.check_name(s, &text);
+        if full {
+            self.check_meta(s, &text, parent);
+            self.check_system(s, &text);
+        }
+        self.check_desc_len(s, &text);
+        self.check_skill_len(s, &text);
+        self.check_ascii(s, m, &text);
+        self.check_heading(s, &text);
+        self.check_argsub(s, &text);
+        self.check_gh_watch(s, &text);
+        self.admit(s, m, &text);
+        self.check_replaces(s, m, &text);
+    }
+
+    /// The full contract's corpus-wide findings: an unread system registry or project map, and a
+    /// category folder that shares a skill's name.
+    fn check_registry(&mut self, roots: &[String]) {
         if self.systems_blank() {
             let doc = self.systems_doc.clone();
-            self.add("SYSTEM", "registry", &doc, "no Systems table read, so no metadata.system id was checked");
+            self.add(
+                "SYSTEM",
+                "registry",
+                &doc,
+                "no Systems table read, so no metadata.system id was checked",
+            );
         }
         if !self.map_bad.is_empty() {
             let m = self.map_bad.clone();
-            self.add("SYSTEM", "registry", &m, "the project map does not parse, so no own system id was checked");
+            self.add(
+                "SYSTEM",
+                "registry",
+                &m,
+                "the project map does not parse, so no own system id was checked",
+            );
         }
         for root in roots {
             for d in subdirs(root) {
@@ -124,7 +146,12 @@ impl Ctx {
                 }
                 let c = basename(&d).to_string();
                 if self.seen.contains_key(&c) {
-                    self.add("CATCOLLIDE", &c, &format!("{root}/{c}"), "a category cannot share a name with a skill");
+                    self.add(
+                        "CATCOLLIDE",
+                        &c,
+                        &format!("{root}/{c}"),
+                        "a category cannot share a name with a skill",
+                    );
                 }
             }
         }
@@ -165,8 +192,12 @@ impl Ctx {
             self.drift_docs.split('\n').map(String::from).collect()
         } else {
             let (p, h, ac) = (&self.publ, &self.home, &self.agentctl);
-            let anchors = agent_core::store::path("anchors").to_string_lossy().into_owned();
-            let lessons = agent_core::store::path("lessons").to_string_lossy().into_owned();
+            let anchors = agent_core::store::path("anchors")
+                .to_string_lossy()
+                .into_owned();
+            let lessons = agent_core::store::path("lessons")
+                .to_string_lossy()
+                .into_owned();
             let mut v = vec![
                 self.claude_md.clone(),
                 format!("{p}/CLAUDE.md"),
@@ -213,10 +244,11 @@ impl Ctx {
             "(^|[^[:alnum:]_-]){}([^[:alnum:]_-]|$)",
             crate::ere::re_quote(s)
         ));
-        self.route_docs
-            .iter()
-            .filter(|f| **f != own)
-            .any(|f| super::lines(&read(f).unwrap_or_default()).iter().any(|l| re.is_match(l)))
+        self.route_docs.iter().filter(|f| **f != own).any(|f| {
+            super::lines(&read(f).unwrap_or_default())
+                .iter()
+                .any(|l| re.is_match(l))
+        })
     }
 }
 
@@ -225,8 +257,13 @@ impl Ctx {
 pub(super) fn dup_twin(file: &str) -> Option<(String, String)> {
     let dir = file.rsplit_once('/').map_or(file, |(a, _)| a);
     let top = git(dir, &["rev-parse", "--show-toplevel"])?;
-    let common = git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
-    if git(dir, &["rev-parse", "--path-format=absolute", "--git-dir"]).as_deref() == Some(common.as_str()) {
+    let common = git(
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?;
+    if git(dir, &["rev-parse", "--path-format=absolute", "--git-dir"]).as_deref()
+        == Some(common.as_str())
+    {
         return None;
     }
     if basename(&common) != ".git" || !common.ends_with("/.git") {

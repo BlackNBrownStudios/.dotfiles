@@ -21,7 +21,9 @@ pub(super) fn find_skills(root: &str) -> Vec<String> {
         let Ok(rd) = fs::read_dir(dir) else { return };
         for e in rd.filter_map(|e| e.ok()) {
             let p = format!("{dir}/{}", e.file_name().to_string_lossy());
-            let Ok(md) = fs::symlink_metadata(&p) else { continue };
+            let Ok(md) = fs::symlink_metadata(&p) else {
+                continue;
+            };
             if md.is_file() && depth >= 2 && e.file_name() == "SKILL.md" {
                 out.push(p);
             } else if md.is_dir() && depth < 3 {
@@ -58,11 +60,22 @@ impl Ctx {
         }
         let o = crate::output(
             Command::new(&self.recall)
-                .args(["stats", "--days", &days.to_string(), "--kind", &kinds, "--top", "0", "--json"])
+                .args([
+                    "stats",
+                    "--days",
+                    &days.to_string(),
+                    "--kind",
+                    &kinds,
+                    "--top",
+                    "0",
+                    "--json",
+                ])
                 .stdin(Stdio::null())
                 .stderr(Stdio::null()),
         );
-        let text = o.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        let text = o
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
         let Some(v) = crate::json::parse(&text) else {
             self.since.clear();
             self.covered.clear();
@@ -84,7 +97,8 @@ impl Ctx {
             match r.str_at("kind") {
                 "bypass" => {
                     self.bypass.insert(key.clone(), n);
-                    self.bypass_covered.insert(key, count(r.at("covered_sessions")));
+                    self.bypass_covered
+                        .insert(key, count(r.at("covered_sessions")));
                 }
                 "denied" => {
                     self.denied.insert(key, n);
@@ -103,8 +117,16 @@ impl Ctx {
     }
 
     pub(super) fn usage_note(&self, days: i64, what: &str) -> String {
-        let cov = if self.covered.is_empty() { "nothing" } else { &self.covered };
-        let since = if self.since.is_empty() { "an unknown start" } else { &self.since };
+        let cov = if self.covered.is_empty() {
+            "nothing"
+        } else {
+            &self.covered
+        };
+        let since = if self.since.is_empty() {
+            "an unknown start"
+        } else {
+            &self.since
+        };
         format!("the transcripts are covered from {cov}, not the {days}d window from {since}, so {what}")
     }
 
@@ -139,7 +161,9 @@ impl Ctx {
                 .stdin(Stdio::null())
                 .stderr(Stdio::null()),
         );
-        let text = o.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        let text = o
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
         for l in lines(&text) {
             let id = l.split('\t').next().unwrap_or("");
             if id.is_empty() {
@@ -192,16 +216,23 @@ impl Ctx {
         if self.used.get(skill).copied().unwrap_or(0) > 0 {
             return;
         }
-        let zero = |m: &std::collections::HashMap<String, i64>| m.get(skill).copied().unwrap_or(0) == 0;
+        let zero =
+            |m: &std::collections::HashMap<String, i64>| m.get(skill).copied().unwrap_or(0) == 0;
         let u = self.usage_days;
-        if self.replaces.contains_key(skill) && zero(&self.bypass) && zero(&self.denied) && zero(&self.prerow) {
+        if self.replaces.contains_key(skill)
+            && zero(&self.bypass)
+            && zero(&self.denied)
+            && zero(&self.prerow)
+        {
             self.add(
                 "RETIRE",
                 skill,
                 &format!("{u}d"),
                 &format!("no use and no hand-typed form of its work in the last {u}d"),
             );
-        } else if !pinned(&format!("{}/{skill}/SKILL.md", self.skills)) && !self.nameonly.contains(skill) {
+        } else if !pinned(&format!("{}/{skill}/SKILL.md", self.skills))
+            && !self.nameonly.contains(skill)
+        {
             self.add(
                 "UNUSED",
                 skill,
@@ -217,7 +248,10 @@ impl Ctx {
         for d in expand(&format!("{}/*", self.skills)) {
             let f = format!("{d}/SKILL.md");
             if Path::new(&f).exists()
-                && fm_has(&read(&f).unwrap_or_default(), "^status:[[:space:]]*draft[[:space:]]*$")
+                && fm_has(
+                    &read(&f).unwrap_or_default(),
+                    "^status:[[:space:]]*draft[[:space:]]*$",
+                )
             {
                 drafts.push(basename(&d).to_string());
             }
@@ -260,7 +294,8 @@ impl Ctx {
 
     /// A skill CLAUDE.md bullets (outside its Retired list) is on disk.
     pub(super) fn check_registration(&mut self) {
-        let Some(text) = read(&self.claude_md).filter(|_| Path::new(&self.claude_md).is_file()) else {
+        let Some(text) = read(&self.claude_md).filter(|_| Path::new(&self.claude_md).is_file())
+        else {
             let item = self.tilde(&self.claude_md);
             self.add("DEADPATH", "CLAUDE.md", &item, "CLAUDE.md not found");
             return;
@@ -289,7 +324,12 @@ impl Ctx {
         sort_u(&mut names);
         for n in names {
             if fs::metadata(format!("{}/{n}", self.skills)).is_err() {
-                self.add("GHOST", &n, "CLAUDE.md", "bulleted in CLAUDE.md but not on disk");
+                self.add(
+                    "GHOST",
+                    &n,
+                    "CLAUDE.md",
+                    "bulleted in CLAUDE.md but not on disk",
+                );
             }
         }
     }
