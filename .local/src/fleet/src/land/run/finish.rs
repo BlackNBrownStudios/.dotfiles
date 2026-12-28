@@ -91,8 +91,9 @@ impl Land {
                 ("--sha", &self.oid),
             ],
         );
-        self.deploy_steps();
-        self.after_merge_steps();
+        // After-merge first: a deploy job waits (--after) on the items it files (hc-2345).
+        let applies = self.after_merge_steps();
+        self.deploy_steps(&applies);
         if !self.outage.line.is_empty() {
             self.outage_record();
         }

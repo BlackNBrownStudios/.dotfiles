@@ -702,8 +702,12 @@ impl WatchReds {
     }
 
     /// The first red an open quarantine on `n` does not cover, with the quarantine's owner; `Some(None)`
-    /// when no quarantine is open, `None` when one covers every red (no row).
+    /// when no quarantine is open, `None` when one covers every red or a hold blinds the watch's
+    /// source (no row: the hold's end moves it, ar-11648).
     fn uncovered(&self, n: &str, now: i64) -> Option<Option<(String, String)>> {
+        if watch::held(&self.ctx.state, n) {
+            return None;
+        }
         if !watch::quarantine_open(&self.quarantine, n, now) {
             return Some(None);
         }
