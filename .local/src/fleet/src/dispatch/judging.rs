@@ -26,7 +26,9 @@ use std::path::{Path, PathBuf};
 
 /// Rows one model call carries: a size, not a limit, since every row is asked; a pass's rest is
 /// fleet-promote's (judge_once).
+// mechanism: a prompt's size, and every row is asked; no operator choice
 pub(super) const BATCH: usize = 40;
+// mechanism: agentctl-run's exit for a budget stop
 const EX_BUDGET: i32 = crate::EX_TEMPFAIL;
 /// The decision classes of the ask policy (.config/agent-ask/policy.md "The human's") a human-rule
 /// skip may name besides the capabilities.md keys, unless DISPATCH_HUMAN_CLASSES sets its own.

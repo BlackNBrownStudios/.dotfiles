@@ -1,9 +1,9 @@
 # shellcheck shell=bash
 # Sourced, never executed (SC2148).
 #
-# judge.sh - what every judge lane shares: the rule ids its policy defines and the id that links a
-# verdict to its call line. The logic is `agent-core judge` (.local/src/fleet/src/judge.rs); the lists
-# below are its data, read there too.
+# judge.sh - what every judge lane's bash shares: the criteria and level lists, and judge_ask_docs for
+# judge-eval. The logic is `agent-core judge` (.local/src/fleet/src/judge.rs; `agent-core judge rules
+# <policy>` lists a policy's rule ids); the lists below are its data, read there too.
 #
 # A policy defines its rules as bullets that open with the id in parentheses, `- (gate) ...`;
 # the policy file (the agent conf's PROMPT) is the one list, so a rule added there is valid
@@ -44,12 +44,6 @@ _judge_core() {
   }
   AGENTCTL_CONF_DIR="${AGENTCTL_CONF_DIR-}" agent-core judge "$@"
 }
-
-# judge_rules <policy>: its rule ids, one per line.
-judge_rules() { _judge_core rules "$1"; }
-
-# judge_call_id: a fresh call id, in the form agentctl-run gives its own.
-judge_call_id() { _calls_core id; }
 
 # judge_ask_docs <asks root>: every ask file under <root>/<project>/ as one JSON object a line of
 # its `key: value` fields, the first line of a key winning (agent-ask's `field`).

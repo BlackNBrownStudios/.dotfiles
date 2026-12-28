@@ -82,7 +82,8 @@ const SHEET_OPTS: &str = "recs=take each line's recommendation, in brackets afte
 /// What a sheet's terms mean, ahead of its first line.
 pub(crate) const SHEET_CTX: &str = "Decision sheet terms: a line is one agent-board row only you can decide; start = an agent starts it as it reads, your answer the approval; sheet = it moves to your human sheet; leave = it stays on the agent board and no sheet asks about it again. Pick one option for every line, or name lines first, like \"gm-4 sheet, gm-9 leave, rest recs\"; a line your answer does not name goes on the next sheet. Only you drop a row: \"gm-4 drop\", or notes ptask drop. A project line (a project name, then \"project\" and its recommendation) is every row of a project dispatch does not list, has switched off or runs core work only on: \"<project> start\" = you start the project (its lab stage, its checkout, or its switch back on) and dispatch takes its rows; \"<project> inbox\" = its rows leave the agent board for the project Inbox, each \"reopen <id>\" to take it back; leave and sheet act on each of its rows, and recs takes its recommendation. Lines:";
 
-/// How many row ids one project line names (mechanism: how long one sheet line reads, no dispatch policy).
+/// How many row ids one project line names.
+// mechanism: how long one sheet line reads, no dispatch policy
 const PROJECT_LINE_IDS: usize = 12;
 
 /// A board: its profile (empty for notes' own default) and project.
