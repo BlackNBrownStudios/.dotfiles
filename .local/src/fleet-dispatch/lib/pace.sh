@@ -98,7 +98,6 @@ held_mark() {
 outside_mark() {
   local line
   while IFS= read -r line; do say "$line"; done < <(dispatch_store outside-mark --projects "$DISPATCH_CLUSTER_PROJECTS" --cluster "$(cluster_words)")
-  return 0
 }
 
 # active_items -> the active queue items, one JSON object a line; rc the read's. Every read of them in fleet-dispatch
@@ -136,7 +135,6 @@ sync_sprint_tags() {
   [ "$DRY" = 0 ] || return 0
   b=$(promote_feed) || return 0
   while IFS= read -r line; do say "$line"; unset NEXT_QUEUED; done < <(dispatch_store sprint-tags <<<"$b")
-  return 0
 }
 
 # human_floor_open -- HUMAN_PASS says the start is the human's urgent item or fresh ask (human_floor_start): an account
@@ -266,16 +264,16 @@ record_read() { dispatch_store chain-record --scratch "${SCRATCH:-}" --ingest "$
 # recent starts (record_read; one it cannot read is `unread`, which the op fails closed on).
 load_read() {
   local log='' record=ok
-  [ "$1" = pace-load ] || [ "$DISPATCH_START_LOAD" = 0 ] || log=$(record_read) || record=unread
+  [ "$1" = pace-load ] || log=$(record_read) || record=unread
   # --fresh: the starts no event records yet, a dry run's would-starts and `pend`.
   local pend=${START_PENDING:-0}   # mechanism: the picks of a start_items round not yet launched, a count
   pend=$(( pend + ${LAUNCHING_N:-0} ))   # mechanism: a kick serve's launches still running (kick_serve), a count
-  dispatch_store "$1" --cores "$2" --record "$record" --max "$MAX_LOAD" --start-load "$DISPATCH_START_LOAD" \
+  dispatch_store "$1" --cores "$2" --record "$record" --max "$MAX_LOAD" \
     --settle-min "$WAKE_SETTLE_MIN" --loadavg "$DISPATCH_LOADAVG" --proc-stat "$DISPATCH_PROC_STAT" \
     --cpus "$DISPATCH_CPUS_ALLOWED" --all-cpus "$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc --all)" --samples "$DISPATCH_CPU_SAMPLES" \
     --fresh "$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + pend ))" <<<"$log"
 }
-pending_load() { load_read pending-load "${1:-$(pace_cores)}"; }   # [<cores>] -> "<starts> <load>" not yet on the reading
+pending_load() { load_read pending-load "${1:-$(pace_cores)}"; }   # [<cores>] -> "<starts> <cores>" the reading does not show yet
 pace_load() { load_read pace-load "$1"; }   # <cores> -> "<load> <load1> <busy> <load15>", the load this machine's pace judges
 # held_on <cmd> <op> [args] -- run a store read a start is held on, and say a hold when it fails: new bash over an old
 # binary exits 64 with no output (the store path skips the build check), which every caller would read as open.
@@ -305,7 +303,6 @@ machine_here_why() {
 floor_gate() {
   FLOOR_WHY=$(gate)
   [ -n "$FLOOR_WHY" ] || { load_gateway_down; FLOOR_WHY=$GATEWAY_DOWN; }
-  return 0
 }
 
 # cluster_words -> why cluster work waits (`fleet-shepherd infra`): nothing while the k3s cluster reads green.
@@ -333,7 +330,6 @@ load_gateway_down() {
   GATEWAY_READ=1 GATEWAY_DOWN=''
   infra=$(cluster_words); [ -n "$infra" ] || return 0
   GATEWAY_DOWN=$(held_on dispatch_store gateway-why --harnesses "$HARNESSES"); [ -z "$GATEWAY_DOWN" ] || GATEWAY_DOWN="$infra, and $GATEWAY_DOWN"
-  return 0
 }
 
 # gate -> why this pass must not start anything, or nothing when it may (fleet src/dispatch/gate.rs: a hold or a

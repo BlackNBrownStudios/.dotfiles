@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 /// One settled session, kB, before any was measured on the fleet: 1 GiB.
 const SESSION_KB: i64 = 1_048_576; // mechanism: the guess a machine with no settled session is divided by
 
-/// What a machine keeps free and what a start is charged, from the conf the bash entry read.
+/// What a machine keeps free, from the conf the bash entry read.
 #[derive(Clone, Debug)]
 pub(crate) struct Knobs {
     /// Percent of memory kept free, as the conf writes it (the why names it).
@@ -25,9 +25,8 @@ pub(crate) struct Knobs {
     /// of a start, when it is more than the settled mean; 0 charges the mean alone.
     pub young_mib: f64,
     pub settle_s: f64,
-    /// Load per core the pace holds, and what one start adds to the load.
+    /// Load per core the pace holds.
     pub max_load: String,
-    pub start_load: String,
 }
 
 impl Knobs {
@@ -46,7 +45,6 @@ impl Knobs {
             young_mib: of("DISPATCH_YOUNG_SESSION_MIB")?,
             settle_s: of("WAKE_SETTLE_MIN")? * 60.0,
             max_load: figure("MAX_LOAD")?,
-            start_load: figure("DISPATCH_START_LOAD")?,
         })
     }
 }
@@ -199,6 +197,8 @@ pub(crate) struct Room {
     pub slots: i64,
     /// How many of its sessions are young (started within the settle window).
     pub young: i64,
+    /// The cores its newest sessions hold until its 1-min load shows them (load.rs `unseen`).
+    pub unseen: f64,
     /// The room left, percent of its bound's capacity above the floor.
     pub share: i64,
     pub why: String,
@@ -338,6 +338,7 @@ pub(crate) fn mem_room(mem: &str, booked: f64, fleet: Option<i64>, k: &Knobs) ->
         return Room {
             slots: 0,
             young: 0,
+            unseen: 0.0,
             share: 0,
             why: "reported no memory (fleet-dispatch mem; an older fleet-dispatch there: pull its ~/.dotfiles)".into(),
         };
@@ -373,18 +374,31 @@ pub(crate) fn mem_room(mem: &str, booked: f64, fleet: Option<i64>, k: &Knobs) ->
     Room {
         slots,
         young,
+        unseen: unseen_cores(mem),
         share,
         why,
     }
 }
 
-/// The sessions the pace holds on a machine now, each start charged the start load and each young
-/// session counted as one not yet in its load. None when a start is charged nothing, so memory alone
-/// bounds it: nothing else bounds a burst onto one worker.
-pub(crate) fn cpu_slots(load: f64, cores: f64, booked: f64, young: f64, k: &Knobs) -> Option<i64> {
-    let start = super::pace::num(&k.start_load);
-    let room = super::pace::num(&k.max_load) * cores - load - booked - young * start;
-    (start > 0.0).then(|| ((room / start) as i64).max(0))
+/// The cores a section's sessions hold until the machine's 1-min load shows them.
+fn unseen_cores(mem: &str) -> f64 {
+    mem.lines()
+        .filter_map(|l| {
+            l.strip_prefix("s ")?
+                .split_whitespace()
+                .nth(1)?
+                .parse()
+                .ok()
+        })
+        // from 0.0: the empty f64 sum is -0.0, which the room's text would print
+        .fold(0.0, |held, age: f64| held + super::load::unseen(age, None))
+}
+
+/// The sessions the pace holds on a machine now: a start for each core left under it, less the load,
+/// the cores its pods book and those its newest sessions hold unseen.
+pub(crate) fn cpu_slots(load: f64, cores: f64, booked: f64, unseen: f64, k: &Knobs) -> i64 {
+    let room = super::pace::num(&k.max_load) * cores - load - booked - unseen;
+    (room as i64).max(0)
 }
 
 #[cfg(test)]
@@ -399,7 +413,6 @@ mod tests {
             young_mib: 0.0,    // the settled mean alone; the young case sets its own
             settle_s: 300.0,
             max_load: "0.7".into(),
-            start_load: "2".into(),
         }
     }
 
@@ -547,16 +560,16 @@ mod tests {
     }
 
     #[test]
-    fn the_pace_holds_the_starts_its_load_leaves_each_young_one_counted() {
+    fn the_pace_holds_a_start_for_each_core_its_load_and_unseen_sessions_leave() {
         let k = knobs();
-        assert_eq!(cpu_slots(2.0, 20.0, 0.0, 0.0, &k), Some(6));
-        assert_eq!(cpu_slots(2.0, 20.0, 4.0, 2.0, &k), Some(2));
-        assert_eq!(cpu_slots(30.0, 20.0, 0.0, 0.0, &k), Some(0));
-        let free = Knobs {
-            start_load: "0".into(),
-            ..k
-        };
-        assert_eq!(cpu_slots(2.0, 20.0, 0.0, 0.0, &free), None);
+        assert_eq!(cpu_slots(2.0, 20.0, 0.0, 0.0, &k), 12);
+        assert_eq!(cpu_slots(2.0, 20.0, 4.0, 2.0, &k), 6);
+        assert_eq!(cpu_slots(30.0, 20.0, 0.0, 0.0, &k), 0);
+        // A session is unseen by its age: a new one holds a core, one 5 min old is in the load.
+        let at = |ages: &str| room(&format!("mem 10485760 8388608 - - - 0{ages}"), 0.0).unseen;
+        assert_eq!(at("\ns 1024 0\ns 1024 0"), 2.0);
+        assert!(at("\ns 1024 300\ns 1024 3600") < 0.01);
+        assert_eq!(format!("{:.1}", at("")), "0.0");
     }
 
     const MEMINFO: &str =

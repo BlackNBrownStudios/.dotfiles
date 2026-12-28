@@ -143,13 +143,7 @@ impl Land {
 
     /// Whether HEAD merges with the base cleanly.
     fn merges(&self) -> bool {
-        git_ok(&[
-            "merge-tree",
-            "--write-tree",
-            "--quiet",
-            "HEAD",
-            &self.c.onto(),
-        ])
+        trial_merge(".", "HEAD", &self.c.onto()).0 == 0
     }
 
     /// On a queue base, a head whose merge with the base conflicts stops with exit 3, nothing merged or pushed: GitHub
@@ -162,8 +156,7 @@ impl Land {
             return Ok(());
         }
         let onto = self.c.onto();
-        let args = ["merge-tree", "--write-tree", "--quiet", "HEAD", &onto];
-        let (rc, out, err) = run(std::process::Command::new("git").args(args));
+        let (rc, out, err) = trial_merge(".", "HEAD", &onto);
         match rc {
             0 => {
                 println!("fetch: {onto} moved on by {behind}; {}'s merge queue tests the head merged with it, so no merge-up", self.c.base);
@@ -500,9 +493,49 @@ impl Land {
     }
 }
 
+/// `git merge-tree --write-tree HEAD ONTO` in DIR (HEAD the head given), as [`run`] answers it: 0 clean, 1 a conflict (or a ref git cannot read), else a failure.
+/// Never `--quiet`: git 2.56.1 exits 0 with it on a real content conflict (ar-11547).
+fn trial_merge(dir: &str, head: &str, onto: &str) -> (i32, String, String) {
+    run(std::process::Command::new("git").args([
+        "-C",
+        dir,
+        "merge-tree",
+        "--write-tree",
+        head,
+        onto,
+    ]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::Scratch;
+
+    #[test]
+    fn a_trial_merge_is_1_on_a_content_conflict_and_0_when_clean() {
+        let s = Scratch::new("land-trial-merge");
+        let d = s.0.to_string_lossy().to_string();
+        let g = |args: &[&str]| {
+            let mut all = vec!["-C", &d, "-c", "user.name=t", "-c", "user.email=t@t"];
+            all.extend(args);
+            git(&all).unwrap()
+        };
+        g(&["init", "-q", "-b", "main"]);
+        let commit = |text: &str, file: &str| {
+            std::fs::write(format!("{d}/{file}"), text).unwrap();
+            g(&["add", file]);
+            g(&["commit", "-q", "-m", text]);
+        };
+        commit("base\n", "f");
+        g(&["checkout", "-q", "-b", "side"]);
+        commit("side\n", "f");
+        g(&["checkout", "-q", "main"]);
+        commit("main\n", "f");
+        assert_eq!(trial_merge(&d, "side", "main").0, 1);
+        g(&["checkout", "-q", "-b", "other", "main~1"]);
+        commit("other\n", "g");
+        assert_eq!(trial_merge(&d, "other", "main").0, 0);
+    }
 
     #[test]
     fn a_policy_not_read_is_strict_and_requires_nothing() {

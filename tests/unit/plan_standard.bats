@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # plan-standard.sh: the gate reads planning.md, so these run against the real doc. It checks the
-# Epic, Phases, Chain, Owners and Removes rules only; a plan with thin or missing sections passes.
+# Epic, Phases, Chain, Owners, Removes and Rejected rules only; a plan with thin or missing sections passes.
 
 load '../vendor/bats-support/load'
 load '../vendor/bats-assert/load'
@@ -515,6 +515,39 @@ owned() {
   assert_output ''
   run gate untyped "$(owned '`.local/bin/foo`.' '' ; printf '\n```\nOwners: kinds\n```\n')"
   assert_output --partial 'has no Owners: line'
+}
+
+# rejected <changes> <line> -> a base plan with <changes> on Adds: and <line> for its Rejected: line.
+rejected() { base | sed "s|^Adds: .*|Adds: $1|" | L="$2" awk '/^Rejected: / { if (ENVIRON["L"] != "") print ENVIRON["L"]; next } 1'; }
+
+@test "a plan changing code needs a filled Rejected: line under ## Approach (the Rejected rule)" {
+  local l
+  for l in '' 'Rejected:' 'Rejected: none' 'Rejected: none: this is the only way' 'Rejected: n/a'; do
+    run gate untyped "$(rejected '`src/foo.ts` (20 lines).' "$l")"
+    assert_output --partial 'plan-standard: 1 gap'
+    assert_output --partial '## Changes names src/foo.ts but ## Approach has no filled Rejected: line'
+  done
+  run gate untyped "$(rejected '`src/foo.ts`.' 'Rejected: a null guard at the caller, which leaves the bad write.')"
+  assert_output ''
+  run gate untyped "$(rejected '`src/foo.ts`.' "$(printf 'Rejected:\n\n- a retry, which hides the race')")"
+  assert_output ''
+  # Code by its extension, or by its place when it has none.
+  for l in .zshrc.d/x.zsh game/Player.gd web/App.vue src/main.cpp .githooks/pre-commit scripts/release/deploy; do
+    run gate untyped "$(rejected "a guard in \`$l\`." '')"
+    assert_output --partial "## Changes names $l but ## Approach has no filled Rejected: line"
+  done
+  # A plan that changes only docs or data needs none.
+  for l in docs/foo.md scripts/README.md .githooks/sensitive-tokens.txt app/config.json '~/.claude/transcripts/archive'; do
+    run gate untyped "$(rejected "\`$l\` (4 lines)." '')"
+    assert_output ''
+  done
+  # Nor does docs or data in the script tree (the Owners rule still reads it), but code beside it does.
+  for l in .local/src/agent-queue/docs/contract.md .local/src/hub-core/prose-fields.txt; do
+    run gate untyped "$(rejected "\`$l\` (4 lines)." '')"
+    refute_output --partial 'no filled Rejected: line'
+    run gate untyped "$(rejected "\`$l\`, \`.local/bin/foo\`." '')"
+    assert_output --partial '## Changes names .local/bin/foo but ## Approach has no filled Rejected: line'
+  done
 }
 
 @test "the Owners rule reads a bare directory, a wrapped line and a private writer path" {

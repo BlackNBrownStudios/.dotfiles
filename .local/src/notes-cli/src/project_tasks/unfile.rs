@@ -62,11 +62,11 @@ pub fn unfile(
     }
     let mut block = vec![inbox_line(row, id)];
     block.extend(md::detail_lines("", &md::row_details(&lines, n - 1)));
-    inbox_put(p, &dir, name, &block)?;
+    let (_, held) = inbox_put(p, &dir, name, &block)?;
     let moved = format!("moved: inbox ({why}); reopen {id} to take it back");
     let code = drop(p, log, name, pick, Some(&moved), None, lane, None)?;
     if code == 0 {
-        println!("  -> {name} inbox\n  line: {}", block[0]);
+        println!("  -> {name} inbox\n  line: {held}");
     }
     Ok(code)
 }
