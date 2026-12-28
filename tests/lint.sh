@@ -77,7 +77,7 @@ esac
 # ── the pool ─────────────────────────────────────────────────────────────────
 # Every rule and every shellcheck batch is one job, as many at once as this run has CPUs (tests/cpus.sh). A job's
 # output is held and printed whole, in the order the jobs are listed at the end of this file, so two runs over one
-# tree print the same report. A rule is a function that sets rc=1 on a finding, or calls skip; its scratch goes under $T.
+# tree print the same report. A rule is a function that sets rc=1 on a finding, or calls unchecked; its scratch goes under $T.
 JOBS=$(tests/cpus.sh) || { echo "lint: tests/cpus.sh did not say how many jobs to run" >&2; exit 1; }
 T=$(mktemp -d) || exit 1
 trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$T"' EXIT
@@ -96,8 +96,8 @@ clock() {
 clock_s=$((${LINT_DEADLINE:-0} - $(date +%s)))
 [ "$clock_s" -le 0 ] || clock "$clock_s" &
 
-# skip <why>: the rule could not check; the summary names it, since a skipped gate is not a passing one.
-skip() { echo "$name: $1 (skipped)"; : >"$T/$name.skip"; }
+# unchecked <why>: the rule could not check; the summary names it, since a skipped gate is not a passing one.
+unchecked() { echo "$name: $1 (skipped)"; : >"$T/$name.skip"; }
 
 # job <name> <command...>: run it in the background once a slot is free. Its .rc file is written last, so a job
 # that was killed has none and fails the run.
@@ -106,6 +106,8 @@ job() {
   shift
   names+=("$name")
   if [ "$busy" -ge "$JOBS" ]; then wait -n; busy=$((busy - 1)); fi
+  # Past the deadline nothing ends a rule, so it does not start: it reads "did not finish" like one the clock ended.
+  if [ "$clock_s" -gt 0 ] && [ "$(date +%s)" -ge "$LINT_DEADLINE" ]; then : >"$T/$name.out" 2>"$T/$name.err"; return; fi
   busy=$((busy + 1))
   (rc=0; case $name in shellcheck-*) ;; *) echo "$BASHPID" >"$T/$name.pid" ;; esac; "$@"; echo "$rc" >"$T/$name.rc") >"$T/$name.out" 2>"$T/$name.err" &
   pids+=($!)
@@ -121,7 +123,7 @@ rules() {
 py_rules() {
   local r
   if command -v python3 >/dev/null 2>&1; then rules "$@"; return; fi
-  for r; do job "$r" skip "python3 NOT INSTALLED"; done
+  for r; do job "$r" unchecked "python3 NOT INSTALLED"; done
 }
 
 # The base the counting rules read: LINT_BASE, else a pull request's merge commit's first parent (CI), else the
@@ -310,7 +312,7 @@ rule_argjson() {
     echo "house-rules: FAILED - the argjson lint missed its planted site or refused its marked one (tests/lint-argjson.py is broken)" >&2
     rc=1
   elif [ -z "$pd_base" ]; then
-    skip "no base to read the added lines against"
+    unchecked "no base to read the added lines against"
   elif ! tests/lint-argjson.py --base "$pd_base" "${FILES[@]}"; then
     rc=1
   fi
@@ -532,7 +534,7 @@ rule_port_ratchet() {
     echo "house-rules: FAILED - the port ratchet's controls (tests/lint-port-ratchet.py is broken)" >&2
     rc=1
   elif [ -z "$pd_base" ]; then
-    skip "no base to count against (its controls ran)"
+    unchecked "no base to count against (its controls ran)"
   elif ! tests/lint-port-ratchet.py --base "$pd_base" ${LINT_PR_TITLE:+--title "$LINT_PR_TITLE"}; then
     rc=1
   fi
@@ -547,7 +549,7 @@ rule_old_names() {
     echo "house-rules: FAILED - the old-name ratchet's controls (tests/lint-old-names.py is broken)" >&2
     rc=1
   elif [ -z "$pd_base" ]; then
-    skip "no base to count against (its controls ran)"
+    unchecked "no base to count against (its controls ran)"
   elif ! tests/lint-old-names.py --base "$pd_base"; then
     rc=1
   fi
