@@ -81,9 +81,14 @@ docker exec "${user_ctl[@]}" --failed --no-legend --plain | sed 's/^/smoke: fail
 docker exec -u kblack0610 "$run" test -e /home/kblack0610/.agent/.sync/no-lease ||
   { echo "smoke: a fresh container has no no-lease marker, so its fleet-lease.timer may take the lease" >&2; exit 1; }
 
+# shellcheck source=../.local/lib/fleet-hosts.sh
+. "$repo/.local/lib/fleet-hosts.sh"
+# The node's login shell is zsh, so each argument goes over single-quoted (_fh_sq); the runner has no agent-core,
+# so this is plain ssh and not _fh_ssh.
 on_node() {
   ssh -n kblack0610@127.0.0.1 -p "$port" -i "$work/key" -o StrictHostKeyChecking=no \
-    -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -- "$@"
+    -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+    "PATH=\"\$HOME/.local/bin:\$PATH\" LANG=\"\${LANG:-C.UTF-8}\" exec env $(_fh_sq "$@")"
 }
 
 # check_probe <label> <ready 0|1> <claude in kit: yes|no> -- run the probe once and hold it to both:
