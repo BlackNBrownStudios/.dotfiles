@@ -61,6 +61,7 @@ impl Ctx {
 }
 
 /// Print `msg` on stderr and give `code`, for `return Err(die(..))`.
+// gate: none
 fn die(code: i32, msg: impl std::fmt::Display) -> i32 {
     eprintln!("{msg}");
     code
@@ -76,7 +77,10 @@ fn field(f: &Path, key: &str) -> String {
 
 /// The file's name, which is its resource.
 fn name_of(f: &Path) -> String {
-    f.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    f.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// load, resource or claim; a hold set before kinds existed gets its default.
@@ -101,6 +105,7 @@ fn bad_resource(r: &str) -> Option<String> {
 }
 
 fn need_resource(r: &str) -> Result<(), i32> {
+    // gate: none
     bad_resource(r).map_or(Ok(()), |m| Err(die(2, m)))
 }
 
@@ -114,17 +119,21 @@ fn fm_set(f: &Path, pairs: &[(&str, &str)]) -> Result<(), i32> {
         .iter()
         .map(|(k, v)| crate::store::set::pair(k, v))
         .collect();
+    // gate: none
     crate::store::set::set_fields(f, &pairs, false)
         .map_err(|e| die(1, format!("fm_set: cannot rewrite {}: {e}", f.display())))
 }
 
 /// The basename of the working directory, as `${PWD##*/}`.
 fn pwd_base() -> String {
-    let pwd = std::env::var("PWD").ok().filter(|p| !p.is_empty()).or_else(|| {
-        std::env::current_dir()
-            .ok()
-            .map(|d| d.to_string_lossy().into_owned())
-    });
+    let pwd = std::env::var("PWD")
+        .ok()
+        .filter(|p| !p.is_empty())
+        .or_else(|| {
+            std::env::current_dir()
+                .ok()
+                .map(|d| d.to_string_lossy().into_owned())
+        });
     pwd.unwrap_or_default()
         .rsplit('/')
         .next()
@@ -165,7 +174,11 @@ fn tmux_names() -> Vec<String> {
     };
     let n: Vec<&str> = f.collect();
     let server = tmux.split(',').next().unwrap_or("");
-    let server = server.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+    let server = server
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or("");
     let mut names = vec![format!("{server}/{s}:{w}"), format!("{s}:{w}")];
     if n.join("\t") == "1" {
         names.push(s.to_string());
@@ -226,7 +239,9 @@ fn audit(actor: &str, action: &str, target: &str, to: &str) {
     if agent_core::audit::caller_records() {
         return;
     }
-    agent_core::audit::record(&agent_core::audit::Entry::new(actor, action, target, "cli").to_text(to));
+    agent_core::audit::record(
+        &agent_core::audit::Entry::new(actor, action, target, "cli").to_text(to),
+    );
 }
 
 /// The holds directory: AGENT_HOLD_DIR, else the store this file writes.
@@ -238,13 +253,16 @@ fn hold_root() -> Result<PathBuf, String> {
 }
 
 pub fn main(args: &[String]) -> i32 {
-    let (verb, rest) = args.split_first().map_or(("", &[][..]), |(v, r)| (v.as_str(), r));
+    let (verb, rest) = args
+        .split_first()
+        .map_or(("", &[][..]), |(v, r)| (v.as_str(), r));
     if matches!(verb, "-h" | "--help" | "help") {
         print!("{}", text::USAGE);
         return 0;
     }
     let root = match hold_root() {
         Ok(r) => r,
+        // gate: none
         Err(e) => return die(2, e),
     };
     let ctx = Ctx {

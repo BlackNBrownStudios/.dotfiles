@@ -49,7 +49,10 @@ enum NoUnit {
 /// one (a run started with `systemd-run --scope` from a pane sits in a scope nested inside the
 /// pane's), else the innermost .scope or .service.
 fn unit_in(cgroup: &str, uid: u32) -> Result<String, NoUnit> {
-    let path: Vec<&str> = cgroup.lines().filter_map(|l| l.strip_prefix("0::")).collect();
+    let path: Vec<&str> = cgroup
+        .lines()
+        .filter_map(|l| l.strip_prefix("0::"))
+        .collect();
     let path = path.join("\n");
     if path.is_empty() {
         return Err(NoUnit::Gone);
@@ -82,7 +85,10 @@ fn unit_of(proc_root: &Path, pid: &str) -> Result<String, NoUnit> {
 
 /// Every pid under `pid`, breadth first, from the kernel's children lists.
 fn descendants(proc_root: &Path, pid: &str) -> Vec<String> {
-    let (mut todo, mut all) = (std::collections::VecDeque::from([pid.to_string()]), Vec::new());
+    let (mut todo, mut all) = (
+        std::collections::VecDeque::from([pid.to_string()]),
+        Vec::new(),
+    );
     while let Some(p) = todo.pop_front() {
         let Ok(rd) = std::fs::read_dir(proc_root.join(&p).join("task")) else {
             continue;
@@ -112,11 +118,19 @@ fn descendants(proc_root: &Path, pid: &str) -> Vec<String> {
 /// re-run tries it rather than reading "already". Whether it was lowered.
 fn lower_unit(f: &Path, lowered: &mut String, unit: &str, what: &str) -> Result<bool, i32> {
     let before = lowered.clone();
-    *lowered = if lowered.is_empty() { unit.to_string() } else { format!("{lowered},{unit}") };
+    *lowered = if lowered.is_empty() {
+        unit.to_string()
+    } else {
+        format!("{lowered},{unit}")
+    };
     fm_set(f, &[("lowered", lowered)])?;
-    let set = crate::status(
-        Command::new("systemctl").args(["--user", "set-property", "--runtime", unit, LOW_CPU_WEIGHT]),
-    )
+    let set = crate::status(Command::new("systemctl").args([
+        "--user",
+        "set-property",
+        "--runtime",
+        unit,
+        LOW_CPU_WEIGHT,
+    ]))
     .is_ok_and(|s| s.success());
     if set {
         println!("lowered: {unit} ({what})");
@@ -133,6 +147,7 @@ pub(super) fn lower(ctx: &Ctx, args: &[String]) -> Run {
     need_resource(resource)?;
     let pids = args.get(1..).unwrap_or(&[]);
     if pids.is_empty() {
+        // gate: none
         return Err(die(2, "agent-hold lower: name at least one pid"));
     }
     let f = ctx.file(resource);
@@ -142,7 +157,11 @@ pub(super) fn lower(ctx: &Ctx, args: &[String]) -> Run {
     // A claim is one session's use of a desktop, not a load hold, and its refresh rewrites the
     // file whole, so nothing recorded on it would survive to the release.
     if field(&f, "kind") == "claim" {
-        return Err(die(2, format!("agent-hold lower: {resource} is a claim, not a load hold")));
+        // gate: none
+        return Err(die(
+            2,
+            format!("agent-hold lower: {resource} is a claim, not a load hold"),
+        ));
     }
     let mut lowered = field(&f, "lowered");
     let me = unit_of(&ctx.proc_root, "self").ok();
@@ -175,7 +194,10 @@ pub(super) fn lower(ctx: &Ctx, args: &[String]) -> Run {
             continue;
         }
         if me.as_deref() == Some(unit.as_str()) {
-            left(&mut rc, format!("agent-hold lower: pid {pid} is in this pane ({unit}); left alone"));
+            left(
+                &mut rc,
+                format!("agent-hold lower: pid {pid} is in this pane ({unit}); left alone"),
+            );
             continue;
         }
         if in_list(&unit, &lowered) {
@@ -196,8 +218,13 @@ pub(super) fn lower(ctx: &Ctx, args: &[String]) -> Run {
             if cg.is_empty() || !seen.insert(cg) {
                 continue;
             }
-            let Ok(unit) = unit_of(&ctx.proc_root, &kid) else { continue };
-            if !batch_unit(&unit) || me.as_deref() == Some(unit.as_str()) || in_list(&unit, &lowered) {
+            let Ok(unit) = unit_of(&ctx.proc_root, &kid) else {
+                continue;
+            };
+            if !batch_unit(&unit)
+                || me.as_deref() == Some(unit.as_str())
+                || in_list(&unit, &lowered)
+            {
                 continue;
             }
             if !lower_unit(&f, &mut lowered, &unit, &format!("pid {kid}, under {pid}"))? {
@@ -218,16 +245,29 @@ mod tests {
         assert_eq!(unit_in(cg, 1000).unwrap(), "tmux-spawn-1.scope");
         let cg = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/foot.service\n";
         assert_eq!(unit_in(cg, 1000).unwrap(), "foot.service");
-        assert_eq!(unit_in("0::/system.slice/x.service", 1000), Err(NoUnit::NotUser));
+        assert_eq!(
+            unit_in("0::/system.slice/x.service", 1000),
+            Err(NoUnit::NotUser)
+        );
         assert_eq!(unit_in("", 1000), Err(NoUnit::Gone));
     }
 
     #[test]
     fn batch_units_are_panes_agent_scopes_and_agentctl_units() {
-        for u in ["tmux-spawn-9.scope", "agent-x.scope", "agentctl@a.service", "agent-.scope"] {
+        for u in [
+            "tmux-spawn-9.scope",
+            "agent-x.scope",
+            "agentctl@a.service",
+            "agent-.scope",
+        ] {
             assert!(batch_unit(u), "{u}");
         }
-        for u in ["foot.service", "agent-x.service", "agentctl@a.scope", "agent.scope"] {
+        for u in [
+            "foot.service",
+            "agent-x.service",
+            "agentctl@a.scope",
+            "agent.scope",
+        ] {
             assert!(!batch_unit(u), "{u}");
         }
     }

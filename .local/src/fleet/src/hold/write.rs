@@ -21,8 +21,13 @@ fn set_lines(pairs: &[(&str, String)]) -> String {
 }
 
 fn mkdir(ctx: &Ctx) -> Result<(), i32> {
-    fs::create_dir_all(&ctx.root)
-        .map_err(|_| die(1, format!("agent-hold: cannot mkdir {}", ctx.root.display())))
+    // gate: none
+    fs::create_dir_all(&ctx.root).map_err(|_| {
+        die(
+            1,
+            format!("agent-hold: cannot mkdir {}", ctx.root.display()),
+        )
+    })
 }
 
 /// The flags of `set`, read in order as the bash read them (a bad --scope stops the read).
@@ -41,6 +46,7 @@ struct SetArgs {
 fn set_args(args: &[String]) -> Result<SetArgs, i32> {
     let mut a = SetArgs::default();
     let mut i = 0;
+    // gate: none
     while i < args.len() {
         let flag = args[i].as_str();
         match flag {
@@ -53,6 +59,7 @@ fn set_args(args: &[String]) -> Result<SetArgs, i32> {
                     "--by" => a.by = v.clone(),
                     "--kind" => a.kind = v.clone(),
                     "--until" => a.until = v.clone(),
+                    // gate: none
                     "--scope" => a.scope = text::scope_norm(v).map_err(|e| die(2, e))?,
                     _ => (a.quote, a.quoted) = (oneline(v), true),
                 }
@@ -63,6 +70,7 @@ fn set_args(args: &[String]) -> Result<SetArgs, i32> {
                 break;
             }
             f if f.starts_with('-') => {
+                // gate: none
                 return Err(die(2, format!("agent-hold set: unknown flag {f}")));
             }
             _ => {
@@ -79,10 +87,16 @@ fn set_args(args: &[String]) -> Result<SetArgs, i32> {
 /// ar-8461). A load hold is the shepherd's to lift, a claim is released by its holder, and the
 /// human's own hold has its rule in `set`; --by agent-ask is no exemption, since agent-ask sets no
 /// hold (ar-8575) and a hold set in its name aged into hold-age (ar-4665).
-fn need_until_in_session(in_agent: bool, kind: &str, until: Option<i64>, by: &str) -> Result<(), i32> {
+fn need_until_in_session(
+    in_agent: bool,
+    kind: &str,
+    until: Option<i64>,
+    by: &str,
+) -> Result<(), i32> {
     if !in_agent || kind != "resource" || until.is_some() || by == "human" {
         return Ok(());
     }
+    // gate: none
     Err(die(2, "agent-hold set: a resource hold set from a Claude session needs --until <time>, at most 24h ahead ('released' is refused too: a hold nobody lifts outlives its session); set it again to extend it, which drops its grants, so repeat --scope and --roster"))
 }
 
@@ -96,10 +110,21 @@ pub(super) fn set(ctx: &Ctx, args: &[String]) -> Run {
         a.kind = text::default_kind(resource).into();
     }
     if !matches!(a.kind.as_str(), "load" | "resource") {
-        return Err(die(2, format!("agent-hold set: --kind is load or resource, not '{}'", a.kind)));
+        // gate: none
+        return Err(die(
+            2,
+            format!(
+                "agent-hold set: --kind is load or resource, not '{}'",
+                a.kind
+            ),
+        ));
     }
     if a.reason.is_empty() {
-        return Err(die(2, "agent-hold set: say why (the reason is what every reader sees)"));
+        // gate: none
+        return Err(die(
+            2,
+            "agent-hold set: say why (the reason is what every reader sees)",
+        ));
     }
     if a.by.is_empty() {
         a.by = default_by();
@@ -108,17 +133,32 @@ pub(super) fn set(ctx: &Ctx, args: &[String]) -> Run {
     let mut u = None;
     if !released && !a.until.is_empty() {
         u = Some(clock::epoch_of(&a.until).ok_or_else(|| {
-            die(2, format!("agent-hold set: --until '{}' does not read as a time", a.until))
+            // gate: none
+            die(
+                2,
+                format!(
+                    "agent-hold set: --until '{}' does not read as a time",
+                    a.until
+                ),
+            )
         })?);
     }
     // now is read after u, so a relative until of exactly 24h never reads one second over it.
     let now = clock::now();
     if let Some(u) = u {
         if u <= now {
-            return Err(die(2, format!("agent-hold set: --until {} has already passed", a.until)));
+            // gate: none
+            return Err(die(
+                2,
+                format!("agent-hold set: --until {} has already passed", a.until),
+            ));
         }
         if u > now + HOLD_UNTIL_MAX_SECS {
-            return Err(die(2, "agent-hold set: --until is at most 24h ahead; set it again when it ends"));
+            // gate: none
+            return Err(die(
+                2,
+                "agent-hold set: --until is at most 24h ahead; set it again when it ends",
+            ));
         }
     }
     let by = oneline(&a.by);
@@ -129,10 +169,12 @@ pub(super) fn set(ctx: &Ctx, args: &[String]) -> Run {
     let in_agent = ctx.in_session();
     need_until_in_session(in_agent, &a.kind, u, &by)?;
     if a.quoted && (by != "human" || !in_agent || a.quote.is_empty()) {
+        // gate: none
         return Err(die(2, "agent-hold set: --quote is the human's words an attended session relays, with --by human, from inside a session"));
     }
     if by == "human" {
         if u.is_none() && !released {
+            // gate: none
             return Err(die(2, "agent-hold set: a hold by the human says when it ends: give --until <time>, at most 24h ahead, or --until released when they asked to hold it until they say so"));
         }
         human_word(ctx, "set", resource, &a.quote, now)?;
@@ -173,7 +215,9 @@ pub(super) fn set(ctx: &Ctx, args: &[String]) -> Run {
     );
     // Re-setting an existing hold replaces it (new reason, new roster, no grants, the same since),
     // atomically, so a reader never sees half a file.
-    replace(&f, &body).map_err(|e| die(1, format!("agent-hold: cannot write {}: {e}", f.display())))?;
+    // gate: none
+    replace(&f, &body)
+        .map_err(|e| die(1, format!("agent-hold: cannot write {}: {e}", f.display())))?;
     // Low on set and on release: fleet-pace sets and lifts holds itself, so a hold is the fleet
     // pacing itself, not something the human acts on. At high it was 10 of the phone's 270 pages
     // in 48h (2026-10-28). -i hold:<resource>: one card per hold, so a re-set replaces it.
@@ -222,9 +266,14 @@ pub(super) fn claim(ctx: &Ctx, args: &[String]) -> Run {
         match flag {
             "--by" | "--class" => {
                 let Some(v) = rest.get(i + 1) else {
+                    // gate: none
                     return Err(die(2, format!("agent-hold claim: {flag} needs a value")));
                 };
-                if flag == "--by" { by = v.clone() } else { class = v.clone() }
+                if flag == "--by" {
+                    by = v.clone()
+                } else {
+                    class = v.clone()
+                }
                 i += 2;
             }
             "--" => {
@@ -232,6 +281,7 @@ pub(super) fn claim(ctx: &Ctx, args: &[String]) -> Run {
                 break;
             }
             f if f.starts_with('-') => {
+                // gate: none
                 return Err(die(2, format!("agent-hold claim: unknown flag {f}")));
             }
             _ => {
@@ -241,10 +291,15 @@ pub(super) fn claim(ctx: &Ctx, args: &[String]) -> Run {
         }
     }
     if reason.is_empty() {
+        // gate: none
         return Err(die(2, "agent-hold claim: say what you are doing with it"));
     }
     if !class.is_empty() && text::class_rank(&class).is_none() {
-        return Err(die(2, format!("agent-hold claim: unknown class '{class}' (agent-hold classes)")));
+        // gate: none
+        return Err(die(
+            2,
+            format!("agent-hold claim: unknown class '{class}' (agent-hold classes)"),
+        ));
     }
     // A claim taken as this session also records its Claude session id: renumber-windows moves a
     // window's index, and so its target, while the claim is held, and the id keeps it the owner.
@@ -277,7 +332,9 @@ pub(super) fn claim(ctx: &Ctx, args: &[String]) -> Run {
         oneline(&reason)
     );
     if own {
-        fs::write(&f, &body).map_err(|e| die(1, format!("agent-hold: cannot write {}: {e}", f.display())))?;
+        // gate: none
+        fs::write(&f, &body)
+            .map_err(|e| die(1, format!("agent-hold: cannot write {}: {e}", f.display())))?;
         println!("claimed: {resource} (refreshed)");
         return Ok(0);
     }
@@ -308,7 +365,9 @@ pub(super) fn claim(ctx: &Ctx, args: &[String]) -> Run {
     }
     msg.push_str(&format!(": {}", field(&f, "reason")));
     if !held.is_empty() && text::class_rank(&class).is_some_and(|r| r < hr) {
-        msg.push_str(&format!(" (you outrank it: requeue with --class {class}, it starts next)"));
+        msg.push_str(&format!(
+            " (you outrank it: requeue with --class {class}, it starts next)"
+        ));
     }
     Err(die(1, msg))
 }
@@ -328,6 +387,7 @@ pub(super) fn grant(ctx: &Ctx, args: &[String]) -> Run {
         if rest[i] == "--ask" {
             match rest.get(i + 1).filter(|v| !v.is_empty()) {
                 Some(v) => id = v.clone(),
+                // gate: none
                 None => return Err(die(2, "agent-hold grant: --ask needs an ask id")),
             }
             i += 2;
@@ -336,13 +396,23 @@ pub(super) fn grant(ctx: &Ctx, args: &[String]) -> Run {
             i += 1;
         }
     }
-    let none = || die(2, "agent-hold grant: name at least one session, row, epic or plan");
+    // gate: none
+    let none = || {
+        die(
+            2,
+            "agent-hold grant: name at least one session, row, epic or plan",
+        )
+    };
     if names.is_empty() {
         return Err(none());
     }
     let f = ctx.file(resource);
     if !f.is_file() {
-        return Err(die(1, format!("agent-hold: {resource} is not held, nothing to grant")));
+        // gate: none
+        return Err(die(
+            1,
+            format!("agent-hold: {resource} is not held, nothing to grant"),
+        ));
     }
     let mut clean = Vec::new();
     for n in names {
@@ -351,6 +421,7 @@ pub(super) fn grant(ctx: &Ctx, args: &[String]) -> Run {
             continue;
         }
         if n.contains([',', ' ', '=']) {
+            // gate: none
             return Err(die(2, format!("agent-hold grant: bad name '{n}' (one session, row, epic or plan id, no comma, space or =)")));
         }
         clean.push(n);
@@ -368,7 +439,11 @@ pub(super) fn grant(ctx: &Ctx, args: &[String]) -> Run {
     // A name granted again under an ask takes that ask, so every granted name shows whose words let it run.
     for n in &clean {
         if !text::in_list(n, &granted) {
-            granted = if granted.is_empty() { n.clone() } else { format!("{granted},{n}") };
+            granted = if granted.is_empty() {
+                n.clone()
+            } else {
+                format!("{granted},{n}")
+            };
         }
         if id.is_empty() {
             continue;
@@ -382,7 +457,11 @@ pub(super) fn grant(ctx: &Ctx, args: &[String]) -> Run {
         asks = kept.join(",");
     }
     super::fm_set(&f, &[("granted", &granted), ("granted_ask", &asks)])?;
-    let via = if id.is_empty() { String::new() } else { format!(" (ask {id})") };
+    let via = if id.is_empty() {
+        String::new()
+    } else {
+        format!(" (ask {id})")
+    };
     notify(&[
         "-p",
         "normal",
@@ -390,7 +469,12 @@ pub(super) fn grant(ctx: &Ctx, args: &[String]) -> Run {
         &format!("go: {resource}"),
         &format!("granted {listed}{via}; the rest stay held"),
     ]);
-    audit(&default_by(), "hold.granted", resource, &format!("{listed}{via}"));
+    audit(
+        &default_by(),
+        "hold.granted",
+        resource,
+        &format!("{listed}{via}"),
+    );
     println!("granted: {resource} for {granted}{via}");
     Ok(0)
 }

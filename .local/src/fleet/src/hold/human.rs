@@ -39,11 +39,20 @@ fn quote_is_human(verb: &str, res: &str, quote: &str, now: i64) -> Result<(), i3
                 |o| {
                     let mut b = o.stdout;
                     b.extend_from_slice(&o.stderr);
-                    String::from_utf8_lossy(&b).trim_end_matches('\n').to_string()
+                    String::from_utf8_lossy(&b)
+                        .trim_end_matches('\n')
+                        .to_string()
                 },
             );
-            let why = if why.is_empty() { "agent-ask said failed".into() } else { why };
-            Err(die(1, format!("agent-hold {verb}: cannot {verb} {res} as the human's: {why}")))
+            let why = if why.is_empty() {
+                "agent-ask said failed".into()
+            } else {
+                why
+            };
+            Err(die(
+                1,
+                format!("agent-hold {verb}: cannot {verb} {res} as the human's: {why}"),
+            ))
         }
     }
 }
@@ -51,7 +60,13 @@ fn quote_is_human(verb: &str, res: &str, quote: &str, now: i64) -> Result<(), i3
 /// `--by human` is the human's word. Outside a session the caller must be the human: an unknown
 /// one may be an agent whose ancestors a sandbox hides (ar-11252), and a timer's unit is nobody's
 /// hand. Exits 1 or 2 with why on stderr when it is refused.
-pub(super) fn human_word(ctx: &Ctx, verb: &str, res: &str, quote: &str, now: i64) -> Result<(), i32> {
+pub(super) fn human_word(
+    ctx: &Ctx,
+    verb: &str,
+    res: &str,
+    quote: &str,
+    now: i64,
+) -> Result<(), i32> {
     if !ctx.in_session() {
         if !ctx.caller().human() {
             return Err(die(
@@ -77,7 +92,13 @@ pub(super) fn human_word(ctx: &Ctx, verb: &str, res: &str, quote: &str, now: i64
 /// the resource and each name as a word in its question or context; else why on stderr, exit 1.
 /// The ask is the proof, not the caller's word: an empty answered_by is refused, and the names are
 /// a text match (asks carry no hold field).
-pub(super) fn human_answer(verb: &str, res: &str, id: &str, f: &Path, names: &[String]) -> Result<String, i32> {
+pub(super) fn human_answer(
+    verb: &str,
+    res: &str,
+    id: &str,
+    f: &Path,
+    names: &[String],
+) -> Result<String, i32> {
     let out = crate::output(
         Command::new(agent_ask())
             .args(["show", id])
@@ -90,25 +111,40 @@ pub(super) fn human_answer(verb: &str, res: &str, id: &str, f: &Path, names: &[S
     };
     let askf = |k: &str| text::field_of(&ask, k);
     if askf("answer") != verb || askf("answered_by") != "human" {
-        return Err(die(1, format!("agent-hold {verb}: ask {id} is not answered {verb} by the human")));
+        return Err(die(
+            1,
+            format!("agent-hold {verb}: ask {id} is not answered {verb} by the human"),
+        ));
     }
     let said = format!("{} {}", askf("question"), askf("context"));
     for w in std::iter::once(res).chain(names.iter().map(String::as_str)) {
         if !text::names_word(w, &said) {
-            return Err(die(1, format!("agent-hold {verb}: ask {id} does not name {w}")));
+            return Err(die(
+                1,
+                format!("agent-hold {verb}: ask {id} does not name {w}"),
+            ));
         }
     }
     let at = askf("answered_at");
     let Some(t) = crate::clock::epoch_of(&at).filter(|_| !at.is_empty()) else {
-        return Err(die(1, format!("agent-hold {verb}: ask {id} has no readable answered_at")));
+        return Err(die(
+            1,
+            format!("agent-hold {verb}: ask {id} has no readable answered_at"),
+        ));
     };
     // An empty since is no time: `date -d ""` alone reads as today's midnight.
     let since = field(f, "since");
-    let s = if since.is_empty() { None } else { crate::clock::epoch_of(&since) };
+    let s = if since.is_empty() {
+        None
+    } else {
+        crate::clock::epoch_of(&since)
+    };
     if t <= s.unwrap_or(0) {
         return Err(die(
             1,
-            format!("agent-hold {verb}: ask {id} was answered before the hold's since, nothing changed"),
+            format!(
+                "agent-hold {verb}: ask {id} was answered before the hold's since, nothing changed"
+            ),
         ));
     }
     Ok(at)

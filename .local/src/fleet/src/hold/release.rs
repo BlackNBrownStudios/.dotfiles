@@ -1,7 +1,10 @@
 //! release: end a hold, restoring what `lower` slowed. It touches no ask.
 
 use super::human::human_word;
-use super::{audit, callers, default_by, die, expired, field, need_resource, notify, oneline, owns_claim, Ctx, Run};
+use super::{
+    audit, callers, default_by, die, expired, field, need_resource, notify, oneline, owns_claim,
+    Ctx, Run,
+};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -10,8 +13,15 @@ use std::process::{Command, Stdio};
 /// shell and agent-web's Flow switch are no session, so --by human is their word; a session relays
 /// it with --quote, checked as set checks it. A hold past its until is over, so anyone ends it.
 /// The note for the audit line when the human's word released it.
-fn human_release(ctx: &Ctx, f: &Path, resource: &str, by: &str, quote: Option<&str>) -> Result<Option<String>, i32> {
+fn human_release(
+    ctx: &Ctx,
+    f: &Path,
+    resource: &str,
+    by: &str,
+    quote: Option<&str>,
+) -> Result<Option<String>, i32> {
     if quote.is_some() && (by != "human" || quote == Some("") || !ctx.in_session()) {
+        // gate: none
         return Err(die(2, "agent-hold release: --quote is the human's words a session relays, with --by human, from inside a session"));
     }
     if !(field(f, "by") == "human" && field(f, "kind") != "claim" && !expired(f)) {
@@ -25,7 +35,10 @@ fn human_release(ctx: &Ctx, f: &Path, resource: &str, by: &str, quote: Option<&s
     // The note is written before the audit cuts the line at 200 chars: a long reason cut the
     // human's words off, and a session set the hold again (ar-7393).
     Ok(Some(if ctx.in_session() {
-        format!(" (on the human's words: {})", crate::store::text::cut(quote, 200))
+        format!(
+            " (on the human's words: {})",
+            crate::store::text::cut(quote, 200)
+        )
     } else {
         " (--by human, outside any session)".to_string()
     }))
@@ -51,6 +64,7 @@ pub(super) fn release(ctx: &Ctx, args: &[String], quiet: bool) -> Run {
             "--by" => {
                 by = value();
                 if by.is_empty() {
+                    // gate: none
                     return Err(die(2, "agent-hold release: --by needs a value"));
                 }
                 i += 2;
@@ -58,6 +72,7 @@ pub(super) fn release(ctx: &Ctx, args: &[String], quiet: bool) -> Run {
             "--quote" => {
                 let q = value();
                 if q.is_empty() {
+                    // gate: none
                     return Err(die(2, "agent-hold release: --quote needs a value"));
                 }
                 quote = Some(q);
@@ -67,6 +82,7 @@ pub(super) fn release(ctx: &Ctx, args: &[String], quiet: bool) -> Run {
                 force = true;
                 i += 1;
             }
+            // gate: none
             a => return Err(die(2, format!("agent-hold release: unknown argument {a}"))),
         }
     }
@@ -77,6 +93,7 @@ pub(super) fn release(ctx: &Ctx, args: &[String], quiet: bool) -> Run {
     };
     let f = ctx.file(resource);
     if !f.is_file() {
+        // gate: none
         return Err(die(1, format!("agent-hold: {resource} is not held")));
     }
     let (reason, roster) = (field(&f, "reason"), field(&f, "roster"));
@@ -90,7 +107,11 @@ pub(super) fn release(ctx: &Ctx, args: &[String], quiet: bool) -> Run {
         if force {
             note = format!(" (forced over {holder}'s claim)");
         } else {
-            let names = if by.is_empty() { callers() } else { vec![by.clone()] };
+            let names = if by.is_empty() {
+                callers()
+            } else {
+                vec![by.clone()]
+            };
             if !owns_claim(&f, &names) {
                 return Err(die(1, format!("agent-hold release: {resource} is claimed by {holder} since {}: {reason}. Only its holder releases it, from its own session; --force (audited) only when that session is gone.", field(&f, "since"))));
             }
@@ -106,8 +127,13 @@ pub(super) fn release(ctx: &Ctx, args: &[String], quiet: bool) -> Run {
     let mut failed: Vec<&str> = Vec::new();
     for unit in lowered.split([',', ' ', '\t']).filter(|u| !u.is_empty()) {
         // An empty CPUWeight= drops the runtime setting. A pane closed since has no scope left.
-        let restored = crate::status(&mut systemctl(&["set-property", "--runtime", unit, "CPUWeight="]))
-            .is_ok_and(|s| s.success());
+        let restored = crate::status(&mut systemctl(&[
+            "set-property",
+            "--runtime",
+            unit,
+            "CPUWeight=",
+        ]))
+        .is_ok_and(|s| s.success());
         if restored {
             say(format!("restored: {unit}"));
             continue;
@@ -117,7 +143,11 @@ pub(super) fn release(ctx: &Ctx, args: &[String], quiet: bool) -> Run {
                 .stdin(Stdio::null())
                 .stderr(Stdio::null()),
         )
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim_end_matches('\n').to_string());
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim_end_matches('\n')
+                .to_string()
+        });
         if state.is_ok_and(|s| s == "not-found") {
             say(format!("gone: {unit}"));
         } else {
@@ -139,7 +169,13 @@ pub(super) fn release(ctx: &Ctx, args: &[String], quiet: bool) -> Run {
     // A lifted hold is what held starts back: wake a kick rather than wait for the timer.
     crate::ask::sys::dispatch_wake(&format!("agent-hold release {resource}"));
     notify(&["clear", "-i", &format!("hold:{resource}")]);
-    notify(&["-p", "low", "-t", &format!("go: {resource}"), &format!("released (was: {reason})")]);
+    notify(&[
+        "-p",
+        "low",
+        "-t",
+        &format!("go: {resource}"),
+        &format!("released (was: {reason})"),
+    ]);
     let to = match note.strip_prefix(' ').unwrap_or(&note) {
         "" => format!("was: {reason}"),
         n => format!("{n}; was: {reason}"),

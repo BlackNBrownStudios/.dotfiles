@@ -137,16 +137,25 @@ mod tests {
     #[test]
     fn scope_norm_refuses_each_bad_entry_by_name() {
         let e = scope_norm("home-config:").unwrap_err();
-        assert!(e.contains("'home-config:' names no path after the colon"), "{e}");
+        assert!(
+            e.contains("'home-config:' names no path after the colon"),
+            "{e}"
+        );
         let e = scope_norm(":apps").unwrap_err();
         assert!(e.contains("':apps' names no repo"), "{e}");
         let e = scope_norm("..").unwrap_err();
         assert!(e.contains("names no repo"), "{e}");
         let e = scope_norm("r:a/../b").unwrap_err();
-        assert!(e.contains("path 'a/../b' has an empty, . or .. segment"), "{e}");
+        assert!(
+            e.contains("path 'a/../b' has an empty, . or .. segment"),
+            "{e}"
+        );
         let e = scope_norm("r:a//b").unwrap_err();
         assert!(e.contains("has an empty"), "{e}");
-        assert_eq!(scope_norm(" , ").unwrap_err(), "agent-hold set: --scope names nothing");
+        assert_eq!(
+            scope_norm(" , ").unwrap_err(),
+            "agent-hold set: --scope names nothing"
+        );
     }
 
     #[test]

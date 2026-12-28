@@ -1,6 +1,9 @@
 //! The verbs that read the holds: check, grants, list, aged, scopes, covers and show.
 
-use super::{bad_resource, callers, die, expired, field, hold_kind, in_names, name_of, need_resource, owns_claim, Ctx, Run};
+use super::{
+    bad_resource, callers, die, expired, field, hold_kind, in_names, name_of, need_resource,
+    owns_claim, Ctx, Run,
+};
 use std::collections::HashSet;
 use std::io::Read;
 
@@ -12,7 +15,11 @@ struct Checked {
 }
 
 fn told(rc: i32, err: String) -> Checked {
-    Checked { rc, out: None, err: Some(err) }
+    Checked {
+        rc,
+        out: None,
+        err: Some(err),
+    }
 }
 
 /// check: exit 1 (and print the hold) while held; 0 when free, past its until, or when the caller
@@ -46,11 +53,20 @@ fn check(ctx: &Ctx, args: &[String]) -> Checked {
     }
     let f = ctx.file(resource);
     if !f.is_file() {
-        return Checked { rc: 0, out: None, err: None };
+        return Checked {
+            rc: 0,
+            out: None,
+            err: None,
+        };
     }
     if expired(&f) {
         let until = field(&f, "until");
-        return told(0, format!("expired: {resource} at {until}, released once agent-hold release {resource} runs"));
+        return told(
+            0,
+            format!(
+                "expired: {resource} at {until}, released once agent-hold release {resource} runs"
+            ),
+        );
     }
     let me = if nocaller { Vec::new() } else { callers() };
     if field(&f, "kind") == "claim" && owns_claim(&f, &me) {
@@ -77,7 +93,11 @@ fn check(ctx: &Ctx, args: &[String]) -> Checked {
         field(&f, "by"),
         field(&f, "reason")
     );
-    Checked { rc: 1, out: Some(held), err: None }
+    Checked {
+        rc: 1,
+        out: Some(held),
+        err: None,
+    }
 }
 
 pub(super) fn check_verb(ctx: &Ctx, args: &[String]) -> i32 {
@@ -96,6 +116,7 @@ pub(super) fn check_verb(ctx: &Ctx, args: &[String]) -> i32 {
 /// grants nothing asks no check --for (ar-7706).
 pub(super) fn grants(ctx: &Ctx, args: &[String]) -> Run {
     if args.len() != 1 {
+        // gate: none
         return Err(die(2, "agent-hold grants: takes one resource"));
     }
     need_resource(&args[0])?;
@@ -114,19 +135,26 @@ pub(super) fn list(ctx: &Ctx, args: &[String]) -> Run {
         None | Some("") => {}
         Some("--expired") => {
             if args.len() != 1 {
+                // gate: none
                 return Err(die(2, "agent-hold list: --expired takes no value"));
             }
             ended = true;
         }
         Some("--kind") => {
             if args.len() != 2 {
+                // gate: none
                 return Err(die(2, "agent-hold list: --kind takes one value"));
             }
             want = &args[1];
             if !matches!(want, "load" | "resource" | "claim") {
-                return Err(die(2, format!("agent-hold list: --kind is load, resource or claim, not '{want}'")));
+                // gate: none
+                return Err(die(
+                    2,
+                    format!("agent-hold list: --kind is load, resource or claim, not '{want}'"),
+                ));
             }
         }
+        // gate: none
         Some(a) => return Err(die(2, format!("agent-hold list: unknown argument {a}"))),
     }
     for f in ctx.holds() {
@@ -134,8 +162,16 @@ pub(super) fn list(ctx: &Ctx, args: &[String]) -> Run {
             continue;
         }
         let (g, c) = (field(&f, "granted"), field(&f, "class"));
-        let class = if c.is_empty() { String::new() } else { format!("[{c}] ") };
-        let granted = if g.is_empty() { String::new() } else { format!(" (granted: {g})") };
+        let class = if c.is_empty() {
+            String::new()
+        } else {
+            format!("[{c}] ")
+        };
+        let granted = if g.is_empty() {
+            String::new()
+        } else {
+            format!(" (granted: {g})")
+        };
         println!(
             "{}\t{}\t{}\t{class}{}{granted}",
             name_of(&f),
@@ -168,10 +204,12 @@ pub(super) fn aged(ctx: &Ctx, args: &[String]) -> Run {
         Some("--days") => {
             let d = args.get(1).map_or("", String::as_str);
             if d.is_empty() || !d.bytes().all(|b| b.is_ascii_digit()) {
+                // gate: none
                 return Err(die(2, "agent-hold aged: --days takes a whole number"));
             }
             (days, hdays) = (d.to_string(), d.to_string());
         }
+        // gate: none
         Some(a) => return Err(die(2, format!("agent-hold aged: unknown argument {a}"))),
     }
     // A day count `test -ge` cannot read leaves every hold out, as it did in the bash.
@@ -180,20 +218,34 @@ pub(super) fn aged(ctx: &Ctx, args: &[String]) -> Run {
     let mut n = 0;
     for f in ctx.holds() {
         let (kind, by) = (hold_kind(&f), field(&f, "by"));
-        if !(kind == "resource" || (kind != "claim" && by == "human")) || !field(&f, "until").is_empty() {
+        if !(kind == "resource" || (kind != "claim" && by == "human"))
+            || !field(&f, "until").is_empty()
+        {
             continue;
         }
         // A since no date reads is a hold nobody can age: it shows, since it is as old as anything.
         let since = field(&f, "since");
-        let s = if since.is_empty() { None } else { crate::clock::epoch_of(&since) };
+        let s = if since.is_empty() {
+            None
+        } else {
+            crate::clock::epoch_of(&since)
+        };
         let age = (now - s.unwrap_or(0)) / 86_400;
         let floor = if by == "human" { hmin } else { min };
         if floor.is_none_or(|d| age < d) {
             continue;
         }
         n += 1;
-        let since = if since.is_empty() { "an unreadable time" } else { &since };
-        println!("{}: held {age}d, since {since} by {by}: {}", name_of(&f), field(&f, "reason"));
+        let since = if since.is_empty() {
+            "an unreadable time"
+        } else {
+            &since
+        };
+        println!(
+            "{}: held {age}d, since {since} by {by}: {}",
+            name_of(&f),
+            field(&f, "reason")
+        );
     }
     if n == 0 {
         return Ok(0);
@@ -238,6 +290,7 @@ fn scope_rows(ctx: &Ctx) -> Vec<Scope> {
 /// scopes: resource, repo, path and granted, tab-separated, for each --scope entry of each hold in
 /// force. A whole repo's path is -, since read with IFS=tab folds an empty field into the next one.
 pub(super) fn scopes(ctx: &Ctx, args: &[String]) -> Run {
+    // gate: none
     if !args.is_empty() {
         return Err(die(2, "agent-hold scopes: takes no argument"));
     }
@@ -254,12 +307,14 @@ pub(super) fn scopes(ctx: &Ctx, args: &[String]) -> Run {
 /// name. Else 0.
 pub(super) fn covers(ctx: &Ctx, args: &[String]) -> Run {
     let repo = args.first().map_or("", String::as_str);
+    // gate: none
     if repo.is_empty() {
         return Err(die(2, "agent-hold covers: name the repo"));
     }
     let fors: Vec<String> = match args.get(1).map(String::as_str) {
         None | Some("") => Vec::new(),
         Some("--for") => args[1..].to_vec(),
+        // gate: none
         Some(a) => return Err(die(2, format!("agent-hold covers: unknown argument {a}"))),
     };
     let mut files = String::new();
@@ -283,7 +338,9 @@ pub(super) fn covers(ctx: &Ctx, args: &[String]) -> Run {
                 l == p || l.starts_with(&format!("{p}/"))
             })
         };
-        let Some(hit) = hit.filter(|h| !h.is_empty()) else { continue };
+        let Some(hit) = hit.filter(|h| !h.is_empty()) else {
+            continue;
+        };
         seen.insert(s.resource.clone());
         let mut ask = vec![s.resource.clone()];
         ask.extend(fors.iter().cloned());
@@ -291,8 +348,16 @@ pub(super) fn covers(ctx: &Ctx, args: &[String]) -> Run {
         if c.rc == 0 {
             continue;
         }
-        let at = if path.is_empty() { String::new() } else { format!(":{path}") };
-        println!("{} (scope {}{at} covers {hit})", c.out.unwrap_or_default(), s.repo);
+        let at = if path.is_empty() {
+            String::new()
+        } else {
+            format!(":{path}")
+        };
+        println!(
+            "{} (scope {}{at} covers {hit})",
+            c.out.unwrap_or_default(),
+            s.repo
+        );
         rc = 1;
     }
     Ok(rc)
@@ -307,6 +372,7 @@ pub(super) fn show(ctx: &Ctx, args: &[String]) -> Run {
             let _ = std::io::stdout().write_all(&b);
             Ok(0)
         }
+        // gate: none
         Err(_) => Err(die(1, format!("agent-hold: {resource} is not held"))),
     }
 }

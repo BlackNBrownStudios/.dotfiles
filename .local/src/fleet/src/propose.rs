@@ -297,6 +297,7 @@ impl Store {
         if stream.is_empty() || project.is_empty() || title.is_empty() {
             return Err("add needs --stream, --project and a title".into());
         }
+        // gate: none
         match verb.as_str() {
             "queue" | "mem0" if arg.is_empty() => return Err(format!("add: --verb {verb} needs --arg")),
             "queue" | "mem0" | "none" => {}
@@ -707,6 +708,7 @@ impl Store {
                 .filter(|o| o.status.success())
                 .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
         };
+        // gate: ap-ruling
         let names = ask_out("answer-names")
             .ok_or_else(|| format!("cannot read the answer to ask {ask}"))?;
         let shown = ask_out("show").ok_or_else(|| format!("cannot read ask {ask}"))?;

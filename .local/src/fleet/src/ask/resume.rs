@@ -17,14 +17,15 @@
 
 use crate::ask::sys::{run, with, Env, Opt, Ran};
 use crate::ere::Ere;
+use crate::json::{self, Value};
 /// A model resume not run while the runner is off: it runs once the runner is on.
 use crate::EX_TEMPFAIL;
-use crate::json::{self, Value};
 use std::fs::OpenOptions;
 use std::process::{Command, Stdio};
 
 const TOOL: &str = "ask-resume";
-const HELP: &str = "ask-resume - run the `resume` command of an answered ask. The producer half of the
+const HELP: &str =
+    "ask-resume - run the `resume` command of an answered ask. The producer half of the
 human<->agent loop, and the piece that was missing.
 
   ask-resume <id>          resume one ask (what `agent-ask answer` calls)
@@ -158,7 +159,9 @@ fn run_resume(env: &Env, dry: bool, id: &str, project: &str, cmd: &str) -> i32 {
     if dry {
         match &shell {
             Some(s) => println!("would run: {s} {id}   (ask {id})"),
-            None => println!("would run: agentctl-run --agent {TOOL} -p '{cmd}'   (ask {id}, item {slug})"),
+            None => println!(
+                "would run: agentctl-run --agent {TOOL} -p '{cmd}'   (ask {id}, item {slug})"
+            ),
         }
         return 0;
     }
@@ -187,7 +190,14 @@ fn run_resume(env: &Env, dry: bool, id: &str, project: &str, cmd: &str) -> i32 {
     let log = dir.join(format!("{project}.log"));
     // Under a systemd unit, its own scope: the unit's stop would kill a child left in its cgroup.
     let detacher: &[&str] = if std::env::var("INVOCATION_ID").is_ok_and(|v| !v.is_empty()) {
-        &["systemd-run", "--user", "--scope", "--quiet", "setsid", "-f"]
+        &[
+            "systemd-run",
+            "--user",
+            "--scope",
+            "--quiet",
+            "setsid",
+            "-f",
+        ]
     } else {
         &["setsid", "-f"]
     };
@@ -237,7 +247,9 @@ fn model_resume_off(env: &Env, id: &str) -> bool {
     if !env.runner_off(TOOL) {
         return false;
     }
-    eprintln!("{TOOL}: {id}: runner.{TOOL}.ENABLED is not yes; nothing resumed (agentctl enable {TOOL})");
+    eprintln!(
+        "{TOOL}: {id}: runner.{TOOL}.ENABLED is not yes; nothing resumed (agentctl enable {TOOL})"
+    );
     true
 }
 
@@ -324,7 +336,10 @@ fn asking_row(q: &str, id: &str) -> Vec<String> {
     let mut it = if task.is_empty() {
         String::new()
     } else {
-        Some(show(&task)).filter(|r| r.ok()).map(|r| r.out).unwrap_or_default()
+        Some(show(&task))
+            .filter(|r| r.ok())
+            .map(|r| r.out)
+            .unwrap_or_default()
     };
     if it.is_empty() {
         let sid = line_field(&ask.out, "claude_session");
@@ -429,11 +444,7 @@ fn live_start_item(cmd: &str, q: &dyn Queue) -> Live {
     if live.is_empty() {
         return Live::Gone;
     }
-    Live::Cmd(cmd.replacen(
-        &format!("--item {slug}"),
-        &format!("--item {live}"),
-        1,
-    ))
+    Live::Cmd(cmd.replacen(&format!("--item {slug}"), &format!("--item {live}"), 1))
 }
 
 /// Run `words` detached (`setsid -f`, in its own scope under systemd), stdin /dev/null, stdout and
@@ -499,7 +510,13 @@ fn close_out(args: &[String]) -> i32 {
         close(
             q,
             item,
-            &["done", "--status", "ok", "--why", "ask answered, the session ended clean with no PR"],
+            &[
+                "done",
+                "--status",
+                "ok",
+                "--why",
+                "ask answered, the session ended clean with no PR",
+            ],
         );
     } else {
         let why = format!("ask-resume run exited {rc} with the item still running");
@@ -570,7 +587,10 @@ mod tests {
         );
         assert_eq!(start_slug("run: mkt answer"), None);
         // A flag past a shell separator belongs to another command.
-        assert_eq!(start_slug("run: fleet-dispatch start ; other --item ar-1"), None);
+        assert_eq!(
+            start_slug("run: fleet-dispatch start ; other --item ar-1"),
+            None
+        );
     }
 
     #[test]
@@ -598,8 +618,14 @@ mod tests {
             let q = Fake { show, queued: None };
             assert_eq!(live_start_item(CMD, &q), Live::Cmd(CMD.into()));
         }
-        let q = Fake { show: None, queued: None };
-        assert_eq!(live_start_item("run: mkt answer", &q), Live::Cmd("run: mkt answer".into()));
+        let q = Fake {
+            show: None,
+            queued: None,
+        };
+        assert_eq!(
+            live_start_item("run: mkt answer", &q),
+            Live::Cmd("run: mkt answer".into())
+        );
     }
 
     #[test]
