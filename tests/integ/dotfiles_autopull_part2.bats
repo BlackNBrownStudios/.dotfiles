@@ -211,9 +211,9 @@ load 'dotfiles_autopull'
   # The held pass built nothing at the old head, which would undo the partial build the next one resumes.
   run cat "$PUB/.local/src/target/release/agent-queue"
   assert_output --partial 'built from f=v2 '
+  # The one build is the incoming head's, before the move; the pass's own build of the new head has nothing to compile and runs no cargo (ar-11118).
   run grep '^built agent-queue' "$NOTES_FIXTURE/calls.log"
-  assert_line --index 0 'built agent-queue with the checkout at f=v1'
-  assert_equal "${#lines[@]}" 2
+  assert_output 'built agent-queue with the checkout at f=v1'
 }
 
 @test "a toolchain update asks for a build's room where PATH lacks rustup's dir, as a unit's does (ar-11029)" {
