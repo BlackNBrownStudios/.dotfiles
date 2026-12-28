@@ -28,6 +28,7 @@
 
 use crate::clock;
 use crate::json::{self, Value};
+use crate::read_text as read;
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
@@ -86,12 +87,6 @@ fn valid_sid(sid: &str) -> Result<(), Refused> {
     } else {
         Ok(())
     }
-}
-
-fn read(p: &Path) -> Option<String> {
-    fs::read(p)
-        .ok()
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
 /// The lines of `text` as `grep`, `sed` and `paste` read them: a last line with no newline counts.

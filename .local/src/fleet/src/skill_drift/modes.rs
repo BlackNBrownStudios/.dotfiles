@@ -434,6 +434,43 @@ impl Ctx {
     }
 
     fn lint(&self) -> i32 {
+        let errs = self.lint_fails();
+        // Said on every run, so a pass in the public repo's CI is not read as the whole SYSTEM check.
+        if self.profile == "full" && !self.map_read && self.map_bad.is_empty() {
+            let notice = if crate::env_set("GITHUB_ACTIONS").is_some() {
+                "::notice::"
+            } else {
+                ""
+            };
+            out(&format!("{notice}skill-lint: no project map readable, so a metadata.system id outside the systems.md table was checked for form only"));
+        }
+        let dir = &self.lint_dir;
+        let scanned = find_skills(&format!("{dir}/.claude/skills")).len();
+        let entries = find_commands(dir).len() + find_agents(dir).len();
+        // An empty input list is a FAILURE, not a clean run: a lint that scans nothing and says
+        // "all good" is a silent success. --allow-empty is the caller saying so in advance: a game
+        // repo whose only skills are generated and untracked.
+        if scanned + entries == 0 {
+            if self.allow_empty && errs == 0 {
+                out(&format!("skill-lint: no skills, commands or agents under {dir}/.claude, as --allow-empty expects"));
+                return 0;
+            }
+            out(&format!("skill-lint: found NO skills, commands or agents under {dir}/.claude - refusing to report success"));
+            return 2;
+        }
+        if errs > 0 {
+            out(&format!("\nskill-lint: {errs} error(s) across {scanned} skill(s) and {entries} command or agent file(s). The standard: ~/.local/src/docs/skills.md"));
+            return 1;
+        }
+        out(&format!(
+            "skill-lint: {scanned} skill(s) valid, and {entries} command or agent file(s)"
+        ));
+        0
+    }
+
+    /// Print each finding the baseline does not freeze, and warn on each stale baseline line;
+    /// the count of failures.
+    fn lint_fails(&self) -> usize {
         let base_text = read(&self.lint_baseline);
         let base: HashSet<&str> = base_text
             .as_deref()
@@ -461,8 +498,11 @@ impl Ctx {
         }
         // A line whose debt is gone would let that debt back in unnoticed. A warning, not a
         // failure: the fix is one deleted line, and it should not hold up unrelated work.
-        let gha = crate::env_set("GITHUB_ACTIONS").is_some();
-        let warn = if gha { "::warning::" } else { "" };
+        let warn = if crate::env_set("GITHUB_ACTIONS").is_some() {
+            "::warning::"
+        } else {
+            ""
+        };
         for l in base_text.as_deref().map(lines).unwrap_or_default() {
             if !l.is_empty() && !current.contains(l) {
                 out(&format!(
@@ -470,33 +510,7 @@ impl Ctx {
                 ));
             }
         }
-        // Said on every run, so a pass in the public repo's CI is not read as the whole SYSTEM check.
-        if self.profile == "full" && !self.map_read && self.map_bad.is_empty() {
-            let notice = if gha { "::notice::" } else { "" };
-            out(&format!("{notice}skill-lint: no project map readable, so a metadata.system id outside the systems.md table was checked for form only"));
-        }
-        let dir = &self.lint_dir;
-        let scanned = find_skills(&format!("{dir}/.claude/skills")).len();
-        let entries = find_commands(dir).len() + find_agents(dir).len();
-        // An empty input list is a FAILURE, not a clean run: a lint that scans nothing and says
-        // "all good" is a silent success. --allow-empty is the caller saying so in advance: a game
-        // repo whose only skills are generated and untracked.
-        if scanned + entries == 0 {
-            if self.allow_empty && errs == 0 {
-                out(&format!("skill-lint: no skills, commands or agents under {dir}/.claude, as --allow-empty expects"));
-                return 0;
-            }
-            out(&format!("skill-lint: found NO skills, commands or agents under {dir}/.claude - refusing to report success"));
-            return 2;
-        }
-        if errs > 0 {
-            out(&format!("\nskill-lint: {errs} error(s) across {scanned} skill(s) and {entries} command or agent file(s). The standard: ~/.local/src/docs/skills.md"));
-            return 1;
-        }
-        out(&format!(
-            "skill-lint: {scanned} skill(s) valid, and {entries} command or agent file(s)"
-        ));
-        0
+        errs
     }
 
     fn json_out(&self) -> i32 {

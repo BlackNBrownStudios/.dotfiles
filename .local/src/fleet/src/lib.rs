@@ -122,6 +122,13 @@ pub(crate) fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {
     }
 }
 
+/// A file as text, invalid UTF-8 replaced; None when it cannot be read.
+pub(crate) fn read_text(p: impl AsRef<std::path::Path>) -> Option<String> {
+    std::fs::read(p)
+        .ok()
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+}
+
 /// All of stdin as text for a verb that takes no [`Call`]: an unreadable stdin reads as empty, as `$(cat)`
 /// over a closed one did, and a byte that is not UTF-8 reads as a replacement character, which no word
 /// match takes for a letter.

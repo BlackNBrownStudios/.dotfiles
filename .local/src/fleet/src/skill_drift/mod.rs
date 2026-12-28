@@ -19,6 +19,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use crate::ere::{self, Ere};
+use crate::read_text as read;
+use agent_core::names::basename;
 
 const HELP: &str = include_str!("help.txt");
 
@@ -268,13 +270,6 @@ fn out_raw(s: &str) {
     let _ = std::io::stdout().write_all(s.as_bytes());
 }
 
-/// A file as text, invalid UTF-8 replaced; None when it cannot be read.
-fn read(p: &str) -> Option<String> {
-    fs::read(p)
-        .ok()
-        .map(|b| String::from_utf8_lossy(&b).into_owned())
-}
-
 /// The lines as grep and awk read them: split on newline, a final newline ending the last line.
 fn lines(text: &str) -> Vec<&str> {
     let mut v: Vec<&str> = text.split('\n').collect();
@@ -313,12 +308,6 @@ fn fm_value(text: &str, prefix: &str) -> Option<String> {
             .filter(|(a, _)| *a == 0)
             .map(|(_, b)| l[b..].to_string())
     })
-}
-
-/// A file's name, as basename prints it.
-fn basename(p: &str) -> &str {
-    let t = p.trim_end_matches('/');
-    t.rsplit('/').next().unwrap_or(t)
 }
 
 /// A path's directory, as dirname prints it.
@@ -617,14 +606,6 @@ impl Ctx {
             agentctl: crate::var_or("AGENTCTL_CONF", &format!("{home}/.config/agentctl")),
             commands: crate::var_or("CLAUDE_COMMANDS", &format!("{home}/.claude/commands")),
             claude_md: crate::var_or("CLAUDE_MD", &format!("{home}/.claude/CLAUDE.md")),
-            stale_days: num_env("SKILL_STALE_DAYS", 180),
-            usage_days: num_env("SKILL_USAGE_DAYS", 90),
-            toggle_days: num_env("SKILL_TOGGLE_DAYS", 30),
-            // A listed skill used in this many sessions or fewer in TOGGLE_DAYS goes name-only, and a
-            // name-only one is listed again past twice it. One audit session reading a SKILL.md is a
-            // use, so a bar of 0 brought 19 of 35 name-only skills back on 2026-11-08 (about 4.5K
-            // chars on every request) for one to four sessions each.
-            toggle_max: num_env("SKILL_TOGGLE_MAX_SESSIONS", 5),
             settings: crate::var_or("SKILL_SETTINGS", &format!("{home}/.claude/settings.json")),
             // The one usage counter, beside this checkout: a worktree run uses the worktree's copy.
             recall: crate::var_or("CLAUDE_RECALL", &format!("{bin}/claude-recall")),
@@ -635,12 +616,6 @@ impl Ctx {
                 &format!("{bin}/../src/docs/systems.md"),
             ),
             fleet_triage: crate::var_or("SKILL_FLEET_TRIAGE", &format!("{bin}/fleet-triage")),
-            // What this tree may spend of the shared listing. The listing is about 30 KB, and the
-            // harness adds built-in and plugin entries no deployed tree can show (about 3.3 KB,
-            // measured 2026-12-07), so 24 KB was the most before entries went bare. 18 KB is the
-            // context budget: the listing is paid on every session's first turn (23.2 KB median,
-            // 2026-12-04..06, ar-8004), so adding a listed skill means cutting another.
-            listing_max: num_env("SKILL_LISTING_MAX", 18432),
             fixes: format!("{checkout}/.config/skill-drift/fixes.txt"),
             retired_list: readlink_m(&retired),
             skills: crate::var_or("CLAUDE_SKILLS", &format!("{home}/.claude/skills")),
@@ -663,8 +638,27 @@ impl Ctx {
             dups_files: a.dups_files,
             ..Ctx::default()
         };
+        c.read_numbers();
         c.load_systems();
         Ok(c)
+    }
+
+    /// The day spans and limits, each from its environment variable.
+    fn read_numbers(&mut self) {
+        self.stale_days = num_env("SKILL_STALE_DAYS", 180);
+        self.usage_days = num_env("SKILL_USAGE_DAYS", 90);
+        self.toggle_days = num_env("SKILL_TOGGLE_DAYS", 30);
+        // A listed skill used in this many sessions or fewer in TOGGLE_DAYS goes name-only, and a
+        // name-only one is listed again past twice it. One audit session reading a SKILL.md is a
+        // use, so a bar of 0 brought 19 of 35 name-only skills back on 2026-11-08 (about 4.5K
+        // chars on every request) for one to four sessions each.
+        self.toggle_max = num_env("SKILL_TOGGLE_MAX_SESSIONS", 5);
+        // What this tree may spend of the shared listing. The listing is about 30 KB, and the
+        // harness adds built-in and plugin entries no deployed tree can show (about 3.3 KB,
+        // measured 2026-12-07), so 24 KB was the most before entries went bare. 18 KB is the
+        // context budget: the listing is paid on every session's first turn (23.2 KB median,
+        // 2026-12-04..06, ar-8004), so adding a listed skill means cutting another.
+        self.listing_max = num_env("SKILL_LISTING_MAX", 18432);
     }
 
     /// The system vocabulary: the Systems table of systems.md, plus the own ids of the first project

@@ -243,47 +243,14 @@ impl Ctx {
                     Some(c) if !c.is_ascii_uppercase() => &hit[c.len_utf8()..],
                     _ => hit.as_str(),
                 };
-                let end = frag
-                    .find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
-                    .unwrap_or(frag.len());
-                let k = &frag[..end];
-                let e = conf
-                    .get(k)
-                    .or_else(|| def.get(k))
-                    .cloned()
-                    .unwrap_or_default();
-                let Some(g) = at.captures(frag) else { continue };
-                if e.is_empty() {
-                    continue;
+                if let Some((k, msg)) = knob_finding(frag, &at, &conf, &def) {
+                    let at_n = if docs {
+                        format!(" (line {})", n + 1)
+                    } else {
+                        String::new()
+                    };
+                    found.push((k, format!("{msg}{at_n}")));
                 }
-                let grp = |i: usize| {
-                    g[i].map(|(a, b)| frag[a..b].to_string())
-                        .unwrap_or_default()
-                };
-                let (v, m) = (grp(4), grp(6));
-                let d = def.get(k).cloned().unwrap_or_default();
-                if m.is_empty() {
-                    if v == e {
-                        continue;
-                    }
-                } else if v == d && m == e {
-                    continue;
-                }
-                let msg = if m.is_empty() {
-                    format!("states {v}")
-                } else {
-                    format!("states {v} with the conf at {m}")
-                };
-                let at_n = if docs {
-                    format!(" (line {})", n + 1)
-                } else {
-                    String::new()
-                };
-                let dflt = if d.is_empty() { "none" } else { d.as_str() };
-                found.push((
-                    k.to_string(),
-                    format!("{msg}, the effective value is {e} (default {dflt}){at_n}"),
-                ));
             }
         }
         for (k, d) in found {
@@ -614,70 +581,15 @@ impl Ctx {
             .map(|(n, _)| format!("\\Q{n}\\E"))
             .collect();
         let re = format!("(?<![\\w-])(?:{})(?![\\w-])", alts.join("|"));
-        let o = crate::output(
-            Command::new("git")
-                .arg("-C")
-                .arg(dir)
-                .args(["grep", "-nIP", "-e", &re, "--", "."])
-                .args(&self.name_exempt)
-                .stdin(Stdio::null()),
-        );
-        let (rc, stdout, stderr) = match o {
-            Ok(o) => (
-                o.status.code().unwrap_or(128),
-                String::from_utf8_lossy(&o.stdout).into_owned(),
-                String::from_utf8_lossy(&o.stderr).into_owned(),
-            ),
-            Err(e) => (127, String::new(), e.to_string()),
+        let stdout = match names_grep(dir, &re, &self.name_exempt) {
+            Ok(o) => o,
+            Err(why) => {
+                self.add("WORDS", &label, "git grep", &why);
+                return;
+            }
         };
-        if rc > 1 {
-            let err = stderr.lines().next().unwrap_or("");
-            self.add(
-                "WORDS",
-                &label,
-                "git grep",
-                &format!("the retired-name scan did not run (status {rc}): {err}"),
-            );
-            return;
-        }
-        // (file, name) -> (lines, first line, last line seen)
-        let mut by: HashMap<(String, String), (usize, String, String)> = HashMap::new();
         let names: Vec<&str> = self.name_say.iter().map(|(n, _)| n.as_str()).collect();
-        for hit in lines(&stdout) {
-            if hit.contains(IGNORE) {
-                continue;
-            }
-            let Some((file, rest)) = hit.split_once(':') else {
-                continue;
-            };
-            let Some((ln, body)) = rest.split_once(':') else {
-                continue;
-            };
-            let mut at = 0;
-            loop {
-                // Leftmost first, the longest name at that place.
-                let Some(best) = names
-                    .iter()
-                    .filter_map(|n| {
-                        bounded(body, n, false, false)
-                            .into_iter()
-                            .find(|(a, _)| *a >= at)
-                            .map(|(a, b)| (a, b, *n))
-                    })
-                    .min_by_key(|(a, b, _)| (*a, std::cmp::Reverse(*b)))
-                else {
-                    break;
-                };
-                let e = by
-                    .entry((file.to_string(), best.2.to_string()))
-                    .or_insert_with(|| (0, ln.to_string(), String::new()));
-                if e.2 != ln {
-                    e.0 += 1;
-                }
-                e.2 = ln.to_string();
-                at = best.1;
-            }
-        }
+        let by = name_hits(&stdout, &names);
         let mut rows: Vec<String> = by
             .into_iter()
             .map(|((f, n), (c, first, _))| format!("{f}\t{n}\t{c}\t{first}"))
@@ -710,6 +622,114 @@ impl Ctx {
             );
         }
     }
+}
+
+/// The finding for one knob statement `frag` (it starts at the knob's name): (name, message),
+/// None when the knob has no effective value or the doc states it.
+fn knob_finding(
+    frag: &str,
+    at: &Ere,
+    conf: &HashMap<String, String>,
+    def: &HashMap<String, String>,
+) -> Option<(String, String)> {
+    let end = frag
+        .find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
+        .unwrap_or(frag.len());
+    let k = &frag[..end];
+    let e = conf
+        .get(k)
+        .or_else(|| def.get(k))
+        .cloned()
+        .unwrap_or_default();
+    let g = at.captures(frag)?;
+    if e.is_empty() {
+        return None;
+    }
+    let grp = |i: usize| {
+        g[i].map(|(a, b)| frag[a..b].to_string())
+            .unwrap_or_default()
+    };
+    let (v, m) = (grp(4), grp(6));
+    let d = def.get(k).cloned().unwrap_or_default();
+    if (m.is_empty() && v == e) || (!m.is_empty() && v == d && m == e) {
+        return None;
+    }
+    let msg = if m.is_empty() {
+        format!("states {v}")
+    } else {
+        format!("states {v} with the conf at {m}")
+    };
+    let dflt = if d.is_empty() { "none" } else { d.as_str() };
+    Some((
+        k.to_string(),
+        format!("{msg}, the effective value is {e} (default {dflt})"),
+    ))
+}
+
+/// `git grep -nIP` of the retired-name pattern over `dir`'s tracked files, minus the exempt
+/// pathspecs; Err with the finding's detail when the scan did not run.
+fn names_grep(dir: &str, re: &str, exempt: &[String]) -> Result<String, String> {
+    let o = crate::output(
+        Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["grep", "-nIP", "-e", re, "--", "."])
+            .args(exempt)
+            .stdin(Stdio::null()),
+    );
+    let (rc, stdout, stderr) = match o {
+        Ok(o) => (
+            o.status.code().unwrap_or(128),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+        ),
+        Err(e) => (127, String::new(), e.to_string()),
+    };
+    if rc > 1 {
+        let err = stderr.lines().next().unwrap_or("");
+        return Err(format!(
+            "the retired-name scan did not run (status {rc}): {err}"
+        ));
+    }
+    Ok(stdout)
+}
+
+/// (file, name) -> (lines, first line, last line seen), from git grep's `file:line:text` hits.
+fn name_hits(stdout: &str, names: &[&str]) -> HashMap<(String, String), (usize, String, String)> {
+    let mut by: HashMap<(String, String), (usize, String, String)> = HashMap::new();
+    for hit in lines(stdout) {
+        if hit.contains(IGNORE) {
+            continue;
+        }
+        let Some((file, rest)) = hit.split_once(':') else {
+            continue;
+        };
+        let Some((ln, body)) = rest.split_once(':') else {
+            continue;
+        };
+        let mut at = 0;
+        // Leftmost first, the longest name at that place.
+        while let Some(best) = names
+            .iter()
+            .filter_map(|n| {
+                bounded(body, n, false, false)
+                    .into_iter()
+                    .find(|(a, _)| *a >= at)
+                    .map(|(a, b)| (a, b, *n))
+            })
+            .min_by_key(|(a, b, _)| (*a, std::cmp::Reverse(*b)))
+        {
+            let e = by
+                .entry((file.to_string(), best.2.to_string()))
+                .or_insert_with(|| (0, ln.to_string(), String::new()));
+            if e.2 != ln {
+                e.0 += 1;
+            }
+            e.2 = ln.to_string();
+            at = best.1;
+        }
+    }
+    by
 }
 
 /// The lines inside each ```bash, sh, shell or console fence of a doc, one list per fence.
