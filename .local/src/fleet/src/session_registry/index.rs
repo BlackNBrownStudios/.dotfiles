@@ -175,7 +175,7 @@ fn filter(env: &Env, cached: bool, all: bool, q: &str) -> Vec<(String, String)> 
             id.to_string(),
             format!(
                 "{id:<8.8}  {:<5}  {mark:<6}  {:<20.20}  {what}",
-                reg::since(f(3)),
+                reg::ago(f(3)),
                 f(1)
             ),
         ));
@@ -334,7 +334,7 @@ pub(crate) fn pick_id(env: &Env) -> Result<String, ()> {
                 "{}\t{:<8}  {:<5}  {:<6}  {:<20.20}  {}\n",
                 r.id,
                 chars(&r.id, 8),
-                reg::since(&r.updated),
+                reg::ago(&r.updated),
                 reg::marker(&r.id),
                 r.project,
                 what_of(r)

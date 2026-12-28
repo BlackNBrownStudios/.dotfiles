@@ -9,7 +9,7 @@
 //! lives in ~/.cache, never the synced ~/.agent store: committed there, two hosts rebuilt it and
 //! the text merge stopped a store sync for an hour (ar-3439).
 
-use super::reg::{chars, since, tilde};
+use super::reg::{ago, chars, tilde};
 use super::Env;
 use crate::plans;
 use std::collections::HashSet;
@@ -225,7 +225,7 @@ pub(crate) fn plans(env: &Env, args: &[String]) -> i32 {
         if !Path::new(path).is_file() {
             continue;
         }
-        println!("{}", line(path, title, &since(mt), brief));
+        println!("{}", line(path, title, &ago(mt), brief));
     }
     0
 }

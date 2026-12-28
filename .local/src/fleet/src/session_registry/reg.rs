@@ -308,7 +308,7 @@ pub(crate) fn session_cwd(env: &Env, id: &str) -> String {
 }
 
 /// How long ago the epoch `then` was, as [`agent_core::fmt::age_weeks`]. Not a number reads as 0.
-pub(crate) fn since(then: &str) -> String {
+pub(crate) fn ago(then: &str) -> String {
     let then: i64 = if !then.is_empty() && then.bytes().all(|b| b.is_ascii_digit()) {
         then.parse().unwrap_or(0)
     } else {
@@ -338,9 +338,9 @@ mod tests {
     #[test]
     fn age_buckets_and_a_non_number() {
         let now = crate::clock::now();
-        assert_eq!(since(&now.to_string()), "now");
-        assert_eq!(since(&(now - 120).to_string()), "2m");
-        assert_eq!(since(&(now - 2 * 86_400).to_string()), "2d");
-        assert!(since("null").ends_with('w'));
+        assert_eq!(ago(&now.to_string()), "now");
+        assert_eq!(ago(&(now - 120).to_string()), "2m");
+        assert_eq!(ago(&(now - 2 * 86_400).to_string()), "2d");
+        assert!(ago("null").ends_with('w'));
     }
 }
