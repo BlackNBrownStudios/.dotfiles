@@ -32,6 +32,22 @@ fn open_children(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// File the Inbox line holding `words` of the vault `v` as `how` says; its exit code.
+fn file_line(v: &Vault, words: &str, how: &Filing) -> i32 {
+    let pick = Pick::new(words, false).unwrap();
+    file(&v.p, &v.log, "scratch", &pick, how).unwrap()
+}
+
+/// The detail lines under the row `id` of the sheet `s`, one string.
+fn details_of(s: &str, id: &str) -> String {
+    let lines: Vec<&str> = s.lines().collect();
+    let at = lines
+        .iter()
+        .position(|l| md::row_id(l).as_deref() == Some(id))
+        .unwrap_or_else(|| panic!("no {id} in {s}"));
+    md::row_details(&lines, at).join("\n")
+}
+
 #[test]
 fn the_ar_11414_trio_files_one_row_with_the_other_two_as_detail_lines() {
     let inbox: String = std::iter::once(FIRST)
@@ -40,65 +56,43 @@ fn the_ar_11414_trio_files_one_row_with_the_other_two_as_detail_lines() {
         .map(|t| format!("- {t}\n"))
         .collect();
     let v = vault("fault-fold", &inbox, TASKS);
-    let pick = |w: &str| Pick::new(w, false).unwrap();
-    assert_eq!(
-        file(
-            &v.p,
-            &v.log,
-            "scratch",
-            &pick("for about 7 minutes"),
-            &rows(&[ROWS[0]])
-        )
-        .unwrap(),
-        0
-    );
+    assert_eq!(file_line(&v, "for about 7 minutes", &rows(&[ROWS[0]])), 0);
     let s = v.read();
-    let row = open_children(&s)
-        .into_iter()
+    let id = open_children(&s)
+        .iter()
         .find(|l| l.contains("reload keeps the timer"))
+        .and_then(|l| md::row_id(l))
         .unwrap_or_else(|| panic!("no row filed:\n{s}"));
-    let id = md::row_id(&row).unwrap();
     // The joins triage's model made that day (`--dup`): the row as it read when ar-11416 came.
+    let dup = Filing {
+        how: How::Dup(id.clone()),
+        ..rows(&[])
+    };
     for w in [
         "reload --if-stale",
         "agentctl:1336",
         "could not read, exits",
     ] {
-        let dup = Filing {
-            how: How::Dup(id.clone()),
-            ..rows(&[])
-        };
-        assert_eq!(file(&v.p, &v.log, "scratch", &pick(w), &dup).unwrap(), 0);
+        assert_eq!(file_line(&v, w, &dup), 0);
     }
     // ar-11416 and ar-11419 in turn, each as its own row: both fold into the one row.
-    for (w, row) in [
-        ("unreadable agent-core", ROWS[1]),
-        ("configured_oneshots", ROWS[2]),
-    ] {
-        assert_eq!(
-            file(&v.p, &v.log, "scratch", &pick(w), &rows(&[row])).unwrap(),
-            0
-        );
-    }
+    assert_eq!(file_line(&v, "unreadable agent-core", &rows(&[ROWS[1]])), 0);
+    assert_eq!(file_line(&v, "configured_oneshots", &rows(&[ROWS[2]])), 0);
     let s = v.read();
-    let kids = open_children(&s);
-    assert_eq!(kids.len(), 3, "sc-2, sc-3 and the one fault row:\n{s}");
-    let lines: Vec<&str> = s.lines().collect();
-    let at = lines
-        .iter()
-        .position(|l| md::row_id(l).as_deref() == Some(id.as_str()))
-        .unwrap();
-    let under = md::row_details(&lines, at).join("\n");
+    assert_eq!(
+        open_children(&s).len(),
+        3,
+        "sc-2, sc-3 and the one fault row:\n{s}"
+    );
+    let under = details_of(&s, &id);
     for w in [
         "unreadable agent-core removes no timer",
         "configured_oneshots",
     ] {
         assert!(under.contains(w), "{w} is a detail line of {id}:\n{s}");
     }
-    assert!(
-        !s.split("## Tasks").next().unwrap().contains("#from/"),
-        "{s}"
-    );
+    let inbox = s.split("## Tasks").next().unwrap();
+    assert!(!inbox.contains("#from/"), "{s}");
 }
 
 /// An Inbox line of `text`.
