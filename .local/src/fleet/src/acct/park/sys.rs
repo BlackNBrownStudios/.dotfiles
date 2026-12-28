@@ -9,7 +9,7 @@ use crate::acct::accounts::{stdout_of, Ctx};
 use crate::acct::{core, launch};
 use crate::dispatch_conf::{fleet_started, Conf};
 use crate::env_set;
-use crate::json::{self, Value};
+use crate::json::{self, or_empty as field, Value};
 use crate::procs::ppid_of;
 use crate::queue;
 use crate::store::text::cut;
@@ -288,13 +288,6 @@ pub struct Reg {
     pub sid: String,
     pub status: String,
     pub cwd: String,
-}
-
-fn field(v: &Value, key: &str) -> String {
-    match v.get(key) {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => String::new(),
-        Some(x) => x.text(),
-    }
 }
 
 impl Reg {

@@ -17,7 +17,7 @@
 
 use crate::ask::sys::{run, with, Env, Opt, Ran};
 use crate::ere::Ere;
-use crate::json::{self, Value};
+use crate::json::{self, or_empty as field, Value};
 /// A model resume not run while the runner is off: it runs once the runner is on.
 use crate::EX_TEMPFAIL;
 use std::fs::OpenOptions;
@@ -51,25 +51,10 @@ pub fn main(args: &[String]) -> i32 {
     let path = std::env::var("PATH").unwrap_or_default();
     std::env::set_var("PATH", format!("{home}/.local/bin:{path}"));
 
-    let (mut dry, mut target) = (false, String::new());
-    for a in args {
-        match a.as_str() {
-            "--all" => target = "--all".into(),
-            "--dry-run" => dry = true,
-            "-h" | "--help" => {
-                println!("{HELP}");
-                return 0;
-            }
-            f if f.starts_with('-') => {
-                eprintln!("{TOOL}: unknown flag '{f}'");
-                return 2;
-            }
-            t => target = t.into(),
-        }
-    }
-    if target.is_empty() {
-        target = "--all".into();
-    }
+    let (dry, target) = match parse(args) {
+        Ok(p) => p,
+        Err(rc) => return rc,
+    };
     if crate::which("agent-ask").is_none() {
         eprintln!("{TOOL}: agent-ask not on PATH");
         return 1;
@@ -92,13 +77,43 @@ pub fn main(args: &[String]) -> i32 {
         let (id, project, cmd) = fields(line);
         return run_resume(&env, dry, &id, &project, &cmd);
     }
+    resume_all(&env, dry, &list)
+}
+
+/// The flags: --dry-run and the target, an ask id or --all (the default). Err is the exit for -h
+/// (0, after the help) or an unknown flag (2).
+fn parse(args: &[String]) -> Result<(bool, String), i32> {
+    let (mut dry, mut target) = (false, String::new());
+    for a in args {
+        match a.as_str() {
+            "--all" => target = "--all".into(),
+            "--dry-run" => dry = true,
+            "-h" | "--help" => {
+                println!("{HELP}");
+                return Err(0);
+            }
+            f if f.starts_with('-') => {
+                eprintln!("{TOOL}: unknown flag '{f}'");
+                return Err(2);
+            }
+            t => target = t.into(),
+        }
+    }
+    if target.is_empty() {
+        target = "--all".into();
+    }
+    Ok((dry, target))
+}
+
+/// Resume every line of `resumable --all`, counting the ones a switched-off runner did not hold.
+fn resume_all(env: &Env, dry: bool, list: &str) -> i32 {
     let mut n = 0;
     for line in list.lines() {
         let (id, project, cmd) = fields(line);
         if id.is_empty() {
             continue;
         }
-        if run_resume(&env, dry, &id, &project, &cmd) != EX_TEMPFAIL {
+        if run_resume(env, dry, &id, &project, &cmd) != EX_TEMPFAIL {
             n += 1;
         }
     }
@@ -114,14 +129,6 @@ fn fields(line: &str) -> (String, String, String) {
     let mut f = line.split('\t').filter(|s| !s.is_empty());
     let mut next = || f.next().unwrap_or_default().to_string();
     (next(), next(), next())
-}
-
-/// A JSON field as `jq -r '.k // empty'` prints it: empty for a missing, null or false value.
-fn field(v: &Value, k: &str) -> String {
-    match v.get(k) {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => String::new(),
-        Some(x) => x.text(),
-    }
 }
 
 /// The first line of `text` that starts `key:`, after the colon and its spaces (sed's `/^key: */`).
@@ -167,20 +174,9 @@ fn run_resume(env: &Env, dry: bool, id: &str, project: &str, cmd: &str) -> i32 {
     }
     let mut sid = String::new();
     if shell.is_none() {
-        if crate::which("agentctl-run").is_none() {
-            eprintln!("{TOOL}: agentctl-run not on PATH");
-            return 1;
-        }
-        match file_item(q, id, project, &slug, &cmd) {
-            Some(s) => slug = s,
-            None => {
-                eprintln!("{TOOL}: {id} not resumed: agent-queue did not file its item (above); ask-resume --all retries it");
-                return 1;
-            }
-        }
-        sid = new_sid();
-        if !aq(q, &["claim", &slug, "--sid", &sid], &mute()).ok() {
-            eprintln!("{TOOL}: {slug} has no session: agent-queue claim {slug} --sid {sid}");
+        match model_item(q, id, project, &slug, &cmd) {
+            Ok((s, i)) => (slug, sid) = (s, i),
+            Err(rc) => return rc,
         }
     }
     run(&["agent-ask", "mark-resumed", id], &Opt::silent());
@@ -188,6 +184,25 @@ fn run_resume(env: &Env, dry: bool, id: &str, project: &str, cmd: &str) -> i32 {
     let dir = crate::proof::Env::from_env().state_dir.join(TOOL);
     let _ = std::fs::create_dir_all(&dir);
     let log = dir.join(format!("{project}.log"));
+    let words = detach_words(shell, start, id, &cmd, &slug, &sid);
+    let rc = detach(&words, &log);
+    if cmd.starts_with("run:") {
+        0
+    } else {
+        rc
+    }
+}
+
+/// The detached child's argv: a `run:` command under bash (a start command alone, any other with
+/// the ask id as its $1), or this binary's close-out verb around the model run.
+fn detach_words(
+    shell: Option<String>,
+    start: bool,
+    id: &str,
+    cmd: &str,
+    slug: &str,
+    sid: &str,
+) -> Vec<String> {
     // Under a systemd unit, its own scope: the unit's stop would kill a child left in its cgroup.
     let detacher: &[&str] = if std::env::var("INVOCATION_ID").is_ok_and(|v| !v.is_empty()) {
         &[
@@ -226,19 +241,38 @@ fn run_resume(env: &Env, dry: bool, id: &str, project: &str, cmd: &str) -> i32 {
                 "CLAUDE_CODE_SESSION_ID=".into(),
                 exe,
                 CLOSE_VERB.into(),
-                cmd.clone(),
+                cmd.to_string(),
                 turns,
-                slug.clone(),
-                sid.clone(),
+                slug.to_string(),
+                sid.to_string(),
             ]);
         }
     }
-    let rc = detach(&words, &log);
-    if cmd.starts_with("run:") {
-        0
-    } else {
-        rc
+    words
+}
+
+/// The queue item a model resume runs as, filed and claimed: its slug and session id, or the exit
+/// after saying why it cannot run.
+fn model_item(
+    q: &str,
+    id: &str,
+    project: &str,
+    slug: &str,
+    cmd: &str,
+) -> Result<(String, String), i32> {
+    if crate::which("agentctl-run").is_none() {
+        eprintln!("{TOOL}: agentctl-run not on PATH");
+        return Err(1);
     }
+    let Some(slug) = file_item(q, id, project, slug, cmd) else {
+        eprintln!("{TOOL}: {id} not resumed: agent-queue did not file its item (above); ask-resume --all retries it");
+        return Err(1);
+    };
+    let sid = new_sid();
+    if !aq(q, &["claim", &slug, "--sid", &sid], &mute()).ok() {
+        eprintln!("{TOOL}: {slug} has no session: agent-queue claim {slug} --sid {sid}");
+    }
+    Ok((slug, sid))
 }
 
 /// A switched-off runner starts no MODEL resume and marks none resumed: agentctl-run would refuse the

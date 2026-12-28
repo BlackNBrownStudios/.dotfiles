@@ -392,6 +392,16 @@ pub fn text(s: &str) -> Value {
     Value::Str(s.to_string())
 }
 
+/// `.k // empty` as `jq -r` prints it: empty for a missing, null or false value.
+pub fn or_empty(v: &Value, k: &str) -> String {
+    let x = v.at(k);
+    if x.truthy() {
+        x.text()
+    } else {
+        String::new()
+    }
+}
+
 /// `v // "-"` as text: the value unless it is null or false.
 pub fn or_dash(v: &Value) -> String {
     if v.truthy() {

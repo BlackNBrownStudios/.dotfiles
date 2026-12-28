@@ -131,33 +131,7 @@ fn cmd_run(dir: PathBuf, args: &[String]) -> i32 {
             return 2;
         }
     }
-    let home = agent_core::session::home();
-    let mut s = Sweep {
-        dir,
-        transcripts: PathBuf::from(env_or(
-            "ASK_SWEEP_TRANSCRIPTS",
-            &home.join(".claude/projects").to_string_lossy(),
-        )),
-        max: env_num("ASK_SWEEP_MAX", 15),
-        msg_bytes: env_num("ASK_SWEEP_MSG_BYTES", 70000),
-        quiet_min: env_num("ASK_SWEEP_QUIET_MIN", 60),
-        cmd: env_or("ASK_SWEEP_CMD", "agentctl-run --agent ask-sweep")
-            .split_whitespace()
-            .map(String::from)
-            .collect(),
-        dry,
-        filed: 0,
-        over: 0,
-        asked: 0,
-        fault: false,
-        stopped: false,
-        read: 0,
-        unread: 0,
-        msgs: 0,
-        no_board: BTreeSet::new(),
-        whys: Vec::new(),
-        types: None,
-    };
+    let mut s = Sweep::new(dir, dry);
     let name = env_or("AGENTCTL_NAME", "ask-sweep");
     let _ = fs::create_dir_all(&s.dir);
     let mut rc = if s.sweep_asks() { 0 } else { 1 };
@@ -171,7 +145,7 @@ fn cmd_run(dir: PathBuf, args: &[String]) -> i32 {
     if s.fault {
         rc = 1;
     }
-    let mut summary = format!(
+    let summary = format!(
         "read {} transcripts ({} unreadable, {} new messages), asked {} boards, filed {}, over the cap {}, {} projects with no board",
         s.read, s.unread, s.msgs, s.asked, s.filed, s.over, s.no_board.len()
     );
@@ -179,6 +153,13 @@ fn cmd_run(dir: PathBuf, args: &[String]) -> i32 {
     if s.dry {
         return rc;
     }
+    let (verdict, rc, summary) = verdict_of(&s, rc, summary);
+    proof::report(&proof::Env::from_env(), &name, verdict, &summary, &s.whys);
+    rc
+}
+
+/// The outcome verdict, exit and summary line of a run that exited `rc` so far.
+fn verdict_of(s: &Sweep, rc: i32, summary: String) -> (&'static str, i32, String) {
     let mut verdict = if s.filed > 0 { "WORKED" } else { "NOOP" };
     // A budget stop alone is the cap holding, not a fault; the watermarks resume it next run.
     if rc != 0 {
@@ -189,11 +170,42 @@ fn cmd_run(dir: PathBuf, args: &[String]) -> i32 {
     }
     // "budget: " is what agentctl-briefing reads on the last outcome line.
     if verdict == "BLOCKED" && s.stopped {
-        rc = EX_BUDGET;
-        summary = format!("budget: {summary}");
+        return (verdict, EX_BUDGET, format!("budget: {summary}"));
     }
-    proof::report(&proof::Env::from_env(), &name, verdict, &summary, &s.whys);
-    rc
+    (verdict, rc, summary)
+}
+
+impl Sweep {
+    /// A run's settings, read from the environment, and its counts at zero.
+    fn new(dir: PathBuf, dry: bool) -> Sweep {
+        let home = agent_core::session::home();
+        Sweep {
+            dir,
+            transcripts: PathBuf::from(env_or(
+                "ASK_SWEEP_TRANSCRIPTS",
+                &home.join(".claude/projects").to_string_lossy(),
+            )),
+            max: env_num("ASK_SWEEP_MAX", 15),
+            msg_bytes: env_num("ASK_SWEEP_MSG_BYTES", 70000),
+            quiet_min: env_num("ASK_SWEEP_QUIET_MIN", 60),
+            cmd: env_or("ASK_SWEEP_CMD", "agentctl-run --agent ask-sweep")
+                .split_whitespace()
+                .map(String::from)
+                .collect(),
+            dry,
+            filed: 0,
+            over: 0,
+            asked: 0,
+            fault: false,
+            stopped: false,
+            read: 0,
+            unread: 0,
+            msgs: 0,
+            no_board: BTreeSet::new(),
+            whys: Vec::new(),
+            types: None,
+        }
+    }
 }
 
 impl Sweep {
@@ -306,20 +318,8 @@ impl Sweep {
             );
             return false;
         }
-        let now = clock::now_f64() as i64;
-        let floor = lookback_floor(now);
         let marks = fs::read_to_string(&since).unwrap_or_default();
-        let mut all = Vec::new();
-        for f in files {
-            let from = from_of(&marks, f, &floor);
-            let body = fs::read(f).unwrap_or_default();
-            all.extend(human_messages(
-                f,
-                &String::from_utf8_lossy(&body),
-                &from,
-                hp,
-            ));
-        }
+        let all = new_messages(files, &marks, hp);
         // Oldest first up to ASK_SWEEP_MSG_BYTES: what does not fit is past the watermarks this
         // call moves, so the next run reads it.
         let (msgs, cut) = cap(all, self.msg_bytes);
@@ -330,46 +330,11 @@ impl Sweep {
             return true;
         }
         self.msgs += msgs.len();
-        // The grammar's one home names the types, once a run; with none the model would file any word.
-        if self.types.is_none() {
-            let got = run(&["notes", "row", "types"], &Opt::quiet());
-            let t = got.out.trim_end_matches('\n').to_string();
-            if got.ok() && !t.is_empty() {
-                self.types = Some(t);
-            }
-        }
-        let Some(types) = self.types.clone() else {
-            self.fail(
-                &format!(
-                    "{board}: notes row types failed (an old notes? notes-bootstrap --build-only)"
-                ),
-                &format!("{board}: notes row types failed"),
-            );
+        let Some(types) = self.row_types(board) else {
             return false;
         };
         self.asked += 1;
-        let mut seen = BTreeSet::new();
-        let text: Vec<&str> = msgs
-            .iter()
-            .map(|m| m.text.as_str())
-            .filter(|t| seen.insert(*t))
-            .collect();
-        let mut rows = String::new();
-        for words in [
-            &["notes", "ptask", board, "--owner", "agent", "list"][..],
-            &["notes", "ptask", board, "list"],
-            &["notes", "ptask", board, "epics"],
-        ] {
-            rows.push_str(&run(words, &Opt::quiet()).out);
-        }
-        let open_rows = open_rows(&rows);
-        let oldest: String = msgs[0].ts.chars().take(10).collect();
-        let prs = merged_titles(repos, &format!("{oldest}T00:00:00Z"));
-        let prompt = format!(
-            "## Messages ({board})\n{}\n\n## Open rows\n{open_rows}\n\n## Merged PRs\n{prs}\n\n## Row types\n{types}\n\n## Systems\n{}",
-            text.join("\n"),
-            systems_of(board)
-        );
+        let prompt = prompt_of(board, &msgs, repos, &types);
         let Some(out) = self.ask_model(board, &prompt) else {
             return false;
         };
@@ -384,18 +349,30 @@ impl Sweep {
         if self.dry {
             return true;
         }
-        // The newest message read is each file's watermark; one older than the lookback is dropped.
         let _ = fs::create_dir_all(self.dir.join("since"));
-        let new: Vec<(&str, &str)> = msgs
-            .iter()
-            .map(|m| (m.file.as_str(), m.ts.as_str()))
-            .collect();
-        let merged = merge_marks(&marks, &new, &lookback_floor(clock::now_f64() as i64));
-        let tmp = PathBuf::from(format!("{}.tmp", since.display()));
-        if fs::write(&tmp, merged).is_ok() {
-            let _ = fs::rename(&tmp, &since);
-        }
+        save_marks(&since, &marks, &msgs);
         true
+    }
+
+    /// The row types the grammar's one home names, read once a run; None after saying why, since
+    /// with none the model would file any word.
+    fn row_types(&mut self, board: &str) -> Option<String> {
+        if self.types.is_none() {
+            let got = run(&["notes", "row", "types"], &Opt::quiet());
+            let t = got.out.trim_end_matches('\n').to_string();
+            if got.ok() && !t.is_empty() {
+                self.types = Some(t);
+            }
+        }
+        if self.types.is_none() {
+            self.fail(
+                &format!(
+                    "{board}: notes row types failed (an old notes? notes-bootstrap --build-only)"
+                ),
+                &format!("{board}: notes row types failed"),
+            );
+        }
+        self.types.clone()
     }
 
     /// The model's reply, run in an empty directory with the prompt on stdin (a board's open rows
@@ -530,6 +507,63 @@ fn lookback_floor(now: i64) -> String {
 
 /// Where `file`'s messages are read from: its last watermark in `marks` when that is inside the
 /// lookback, else the lookback's start.
+/// Every human message in `files` newer than its watermark in `marks`, or than the lookback.
+fn new_messages(files: &[String], marks: &str, hp: &[String]) -> Vec<Msg> {
+    let floor = lookback_floor(clock::now_f64() as i64);
+    let mut all = Vec::new();
+    for f in files {
+        let from = from_of(marks, f, &floor);
+        let body = fs::read(f).unwrap_or_default();
+        all.extend(human_messages(
+            f,
+            &String::from_utf8_lossy(&body),
+            &from,
+            hp,
+        ));
+    }
+    all
+}
+
+/// The model's prompt for one board: its messages once each, its open rows, the PRs merged since
+/// the oldest message, the row types and the board's systems.
+fn prompt_of(board: &str, msgs: &[Msg], repos: &[String], types: &str) -> String {
+    let mut seen = BTreeSet::new();
+    let text: Vec<&str> = msgs
+        .iter()
+        .map(|m| m.text.as_str())
+        .filter(|t| seen.insert(*t))
+        .collect();
+    let mut rows = String::new();
+    for words in [
+        &["notes", "ptask", board, "--owner", "agent", "list"][..],
+        &["notes", "ptask", board, "list"],
+        &["notes", "ptask", board, "epics"],
+    ] {
+        rows.push_str(&run(words, &Opt::quiet()).out);
+    }
+    let open_rows = open_rows(&rows);
+    let oldest: String = msgs[0].ts.chars().take(10).collect();
+    let prs = merged_titles(repos, &format!("{oldest}T00:00:00Z"));
+    format!(
+        "## Messages ({board})\n{}\n\n## Open rows\n{open_rows}\n\n## Merged PRs\n{prs}\n\n## Row types\n{types}\n\n## Systems\n{}",
+        text.join("\n"),
+        systems_of(board)
+    )
+}
+
+/// The newest message read is each file's watermark; one older than the lookback is dropped.
+fn save_marks(since: &Path, marks: &str, msgs: &[Msg]) {
+    let new: Vec<(&str, &str)> = msgs
+        .iter()
+        .map(|m| (m.file.as_str(), m.ts.as_str()))
+        .collect();
+    let merged = merge_marks(marks, &new, &lookback_floor(clock::now_f64() as i64));
+    let tmp = PathBuf::from(format!("{}.tmp", since.display()));
+    if fs::write(&tmp, merged).is_ok() {
+        let _ = fs::rename(&tmp, since);
+    }
+}
+
 fn from_of(marks: &str, file: &str, floor: &str) -> String {
     let t = marks
         .lines()
