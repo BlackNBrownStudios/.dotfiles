@@ -374,13 +374,14 @@ fn live_stop_holds() -> Vec<&'static str> {
     STOP_HOLDS
         .into_iter()
         .filter(|h| {
-            Command::new("agent-hold")
-                .args(["check", h, "--no-caller"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|st| st.code() == Some(1))
+            crate::status(
+                Command::new("agent-hold")
+                    .args(["check", h, "--no-caller"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null()),
+            )
+            .is_ok_and(|st| st.code() == Some(1))
         })
         .collect()
 }
