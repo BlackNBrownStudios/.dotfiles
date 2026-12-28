@@ -13,6 +13,9 @@
 # A CI job-wait alert (ForgejoJobQueuedTooLong, one per job) is named by its runner label set, not
 # its job_name: triage keys a cause on the line, so one full pool is one red, not one per waiting
 # job (9 items for one docker pool on 2026-12-22, ar-11295). Alerts on separate hosts stay separate.
+# A silenced fleet=fix alert never trips the watch (no page, no red), but its name is written to
+# <state dir>/alertmanager-fleet.silenced, a file the loop keeps on OK (it deletes .out): alerts-held
+# (reds/settle.rs) reads it, so a silenced blind alert still holds the open check(alert) rows (ar-11354).
 set -uo pipefail
 
 url=
@@ -38,6 +41,14 @@ alerts() {
 # Silenced and inhibited count here: a Watchdog that is active at all proves Prometheus sends.
 dog=$(alerts 'active=true&filter=alertname%3D%22Watchdog%22') || { echo "$dog"; exit 2; }
 [ "$(printf '%s' "$dog" | jq length)" -gt 0 ] || { echo "unreadable: no Watchdog alert on $host, so Prometheus is not evaluating rules"; exit 2; }
+
+# Record the silenced names; a failed read leaves the last record as it was.
+sdir=${SENTINEL_STATE:-$HOME/.local/state/watch-companion}
+if [ -d "$sdir" ] && sil=$(alerts 'active=true&silenced=true&inhibited=false&filter=fleet%3D%22fix%22'); then
+  names=$(printf '%s' "$sil" | jq -r '.[] | select((.status.silencedBy // []) | length > 0) | .labels.alertname' | sort -u)
+  if [ -n "$names" ]; then printf '%s\n' "$names" > "$sdir/alertmanager-fleet.silenced.tmp" && mv -f "$sdir/alertmanager-fleet.silenced.tmp" "$sdir/alertmanager-fleet.silenced"
+  else rm -f "$sdir/alertmanager-fleet.silenced"; fi
+fi
 
 out=$(alerts 'active=true&silenced=false&inhibited=false&filter=fleet%3D%22fix%22&filter=severity!%3D%22none%22') || { echo "$out"; exit 2; }
 r=$(printf '%s' "$out" | jq -r '.[] | "\(.labels.alertname) \((.labels.host // .labels.nodename // .labels.labels // .labels.job_name // .labels.cronjob // .labels.owner_name // .labels.litellm_model_name // .labels.requested_model // (if .labels.job == "node-exporter" then .labels.instance else null end) // .labels.bot // (.labels.pod | strings | sub("-[bcdfghjklmnpqrstvwxz2456789]{6,10}-[bcdfghjklmnpqrstvwxz2456789]{5}$"; "")) // .labels.service // .labels.instance // .labels.app_id // .labels.node // .labels.source // .labels.job // .labels.workload // "-") | gsub("[[:space:]]+"; "_"))\(if .labels.kind then " " + .labels.kind else "" end)\t\((.startsAt // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch "")"') || { echo "unreadable: $host sent an alert list jq could not read"; exit 2; }

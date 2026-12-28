@@ -289,6 +289,22 @@ alert_rows() { assert_equal "$(grep -c -- "$2" "$BOARD")" "$1"; }
   alert_rows 0 'ForgejoJobQueuedTooLong build'
 }
 
+@test "triage: an alert row stays while a silenced HomeMetricsMissing is on, with the watch OK and no red filed (ar-11354)" {
+  alert_setup
+  board_row ' ' 'check(alert): ForgejoJobQueuedTooLong lint firing, x #high'
+  alert_seen 'check(alert): forgejojobqueuedtoolong lint firing'
+  # the probe reads OK (a silenced alert never trips it) and leaves the silenced name beside the state
+  alert_list
+  printf 'HomeMetricsMissing\n' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.silenced"
+  for m in 0 15 30; do alert_pass "$m"; alert_rows 1 'ForgejoJobQueuedTooLong lint'; done
+  alert_rows 0 'HomeMetricsMissing'
+  assert_equal "$(cat "$TRIAGE_WATCH_STATE/alertmanager-fleet.state")" OK
+  # the silence ends: three clear readings close the row, as without it
+  rm "$TRIAGE_WATCH_STATE/alertmanager-fleet.silenced"; alert_seen
+  alert_pass 45
+  alert_rows 0 'ForgejoJobQueuedTooLong lint'
+}
+
 @test "triage: a cause group's row led by a cleared unit stays while its alert member's series are gone (ar-11297)" {
   alert_setup
   board_row ' ' 'fix(unit): agentctl@gc.service failed: exit-code <!-- id:ar-7001 -->'

@@ -19,6 +19,7 @@ cat "$STUB_DIR/$q.json"
 EOF
   chmod +x "$BATS_TEST_TMPDIR/bin/curl"
   export PATH="$BATS_TEST_TMPDIR/bin:$PATH" STUB_DIR="$BATS_TEST_TMPDIR" STUB_URLS="$BATS_TEST_TMPDIR/urls"
+  export SENTINEL_STATE="$BATS_TEST_TMPDIR/state"; mkdir -p "$SENTINEL_STATE"
   echo '[]' > "$STUB_DIR/dog.json"
   echo '[]' > "$STUB_DIR/fleet.json"
 }
@@ -143,4 +144,17 @@ EOF
   assert_failure 64
   assert_output --partial "--url needs a value"
   [ ! -e "$STUB_URLS" ]
+}
+
+@test "only a silenced fleet=fix alert is named in the state-side record, and the record goes when none is (ar-11354)" {
+  watchdog
+  echo '[{"labels":{"alertname":"HomeMetricsMissing","fleet":"fix"},"status":{"silencedBy":["s1"]}},{"labels":{"alertname":"Other","fleet":"fix"},"status":{"silencedBy":[]}}]' > "$STUB_DIR/fleet.json"
+  run "$BIN" --url https://am.example
+  assert_failure 1
+  assert_equal "$(cat "$SENTINEL_STATE/alertmanager-fleet.silenced")" "HomeMetricsMissing"
+  # nothing silenced any more: the record goes
+  echo '[]' > "$STUB_DIR/fleet.json"
+  run "$BIN" --url https://am.example
+  assert_success
+  [ ! -e "$SENTINEL_STATE/alertmanager-fleet.silenced" ]
 }
