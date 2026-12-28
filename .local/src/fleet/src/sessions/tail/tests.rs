@@ -204,7 +204,11 @@ fn the_panels_asks_human_reaches_the_bucket() {
         bucket_step(&Cells::parse(&w).unwrap(), "", &tail(&r), &f).bucket
     };
     assert!(b("0").starts_with("STALLED "), "{}", b("0"));
-    assert_eq!(b("1"), "NEEDS its last turn hands you a question or a step");
+    let needs = b("1");
+    assert!(
+        needs.starts_with("NEEDS its last turn hands you a question or a step ("),
+        "{needs}"
+    );
 }
 
 #[test]

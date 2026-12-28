@@ -526,12 +526,6 @@ pub fn session_bucket(f: &Facts, rule: &Rule) -> String {
     if gt(f.asks(), 0) {
         return ask_bucket(f, rule);
     }
-    // A turn that ended handing the human a question or a step waits on them, filed as an ask or
-    // not: hub %1014 slippi (2026-12-22) handed the human a sudo install step, filed no ask and
-    // read STALLED for 14h, drawing nudges the busy prompt refused and tripping fleet-bottleneck.
-    if st == "idle" && f.asked() == "1" {
-        return "NEEDS its last turn hands you a question or a step".into();
-    }
     let cn = match conflicts(f, rule) {
         Break(b) => return b,
         Continue(cn) => cn,
@@ -544,9 +538,25 @@ pub fn session_bucket(f: &Facts, rule: &Rule) -> String {
         "shell" => shell_note(f, rule, cn),
         _ => Continue(String::new()),
     };
-    match note {
+    let b = match note {
         Break(b) => b,
         Continue(note) => format!("{}{cn}{note}", bucket_facts(f, rule)),
+    };
+    asked_bucket(f, b)
+}
+
+/// A stall whose last turn handed the human a question or a step waits on them, filed as an ask or
+/// not: hub %1014 slippi (2026-12-22) handed the human a sudo install step, filed no ask and read
+/// STALLED for 14h, drawing nudges its busy prompt refused and tripping fleet-bottleneck. Only a
+/// stall turns, and only with no subagent or detached job running: working, finished and conflict
+/// facts stay what they were, and the stall's reason rides along.
+fn asked_bucket(f: &Facts, b: String) -> String {
+    let running = f.job() == "agent" || f.or_dash(25) != "-";
+    match b.strip_prefix("STALLED ") {
+        Some(why) if f.status() == "idle" && f.asked() == "1" && !running => {
+            format!("NEEDS its last turn hands you a question or a step ({why})")
+        }
+        _ => b,
     }
 }
 
@@ -1234,7 +1244,7 @@ mod tests {
         let asked = slippi.with(27, "1");
         assert_eq!(
             session_bucket(&asked, &r),
-            "NEEDS its last turn hands you a question or a step"
+            "NEEDS its last turn hands you a question or a step (clean, nothing on the branch, no plan file, its item set-up-slippi-melee-online-and-the-gamec is running here)"
         );
         // A filed ask still says so; a busy turn is still working; the work half is unchanged.
         assert_eq!(
@@ -1243,6 +1253,19 @@ mod tests {
         );
         assert_eq!(session_bucket(&asked.with(1, "busy"), &r), "WORKING busy");
         assert_eq!(session_finished(&asked, &r), session_finished(&slippi, &r));
+        // Only a stall turns: a running subagent, a detached gate or a chat session keeps its
+        // bucket, and an ask carrying on past one keeps its suffix.
+        let sub = asked.with(5, "30").with(17, "agent");
+        assert!(session_bucket(&sub, &r).starts_with("WORKING subagent"));
+        // Past FLEET_SHELL_STALE_MIN a subagent or detached gate still running stalls, and stays one.
+        assert!(session_bucket(&asked.with(17, "agent"), &r).starts_with("STALLED "));
+        assert!(session_bucket(&asked.with(25, "none"), &r).starts_with("STALLED "));
+        let chat = at("idle 0 0 0 252 1 0 0 - - - 1", &[(27, "1")]);
+        assert!(session_bucket(&chat, &r).starts_with("CHAT "));
+        assert_eq!(
+            session_bucket(&sub.with(3, "1"), &r),
+            "NEEDS 1 pending ask(s), carrying on"
+        );
     }
 
     #[test]

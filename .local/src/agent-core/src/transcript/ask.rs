@@ -188,18 +188,22 @@ fn text_asks(msg: &str) -> bool {
 
 /// Phrases that hand the next step to the human ("when that's done, I'll re-run it"), matched in
 /// the lowercased closing paragraph with curly apostrophes folded.
-const ACTION_CUES: [&str; 5] = [
+const ACTION_CUES: [&str; 9] = [
     "when that's done",
     "once that's done",
     "when you've",
     "once you've",
+    "let me know when",
+    "let me know once",
+    "tell me when",
+    "tell me once",
     "once you have",
 ];
 
-/// Phrases that ask the human outright to report back, matched in either of the last two prose
-/// paragraphs: a closing note after one ("I'll check the PR when you're back") does not hide it.
-/// hub %1014 slippi, 2026-12-22: "Tell me once the install finishes" sat one paragraph before
-/// such a note, so the turn read as handed back and the session STALLED for 14h.
+/// Requests to report back that count one paragraph before the closing one too, but only as a
+/// sentence's opening words ("Tell me once the install finishes"), so a closing note after one
+/// ("I'll check the PR when you're back") does not hide it and a reported one ("you said to tell
+/// me when") does not count. hub %1014 slippi, 2026-12-22, read STALLED for 14h on such a turn.
 const DIRECT_CUES: [&str; 4] = [
     "let me know when",
     "let me know once",
@@ -223,7 +227,8 @@ const HANDOFF_CUES: [&str; 7] = [
 /// The message ends by asking the human to act rather than asking a question: one of its last
 /// two blocks is a fenced `! <command>` line (only the human's prompt runs those), or is a fence
 /// beside a prose block that hands it over (`HANDOFF_CUES`), or its closing prose paragraph
-/// carries an `ACTION_CUES` phrase, or one of its last two prose paragraphs a `DIRECT_CUES` one.
+/// carries an `ACTION_CUES` phrase, or the prose paragraph before it opens a sentence with a
+/// `DIRECT_CUES` one.
 /// 2026-10-28 a session ended on a `! ssh ...`
 /// block and "When that's done, I'll re-run the job." with no `?`, and waited unflagged.
 fn text_requests_action(msg: &str) -> bool {
@@ -262,9 +267,14 @@ fn text_requests_action(msg: &str) -> bool {
         .iter()
         .rev()
         .filter(|(f, _)| !*f)
-        .take(2)
-        .map(|(_, b)| prose(b))
-        .any(|p| DIRECT_CUES.iter().any(|c| p.contains(c)));
+        .nth(1)
+        .is_some_and(|(_, b)| {
+            prose(b).split(['.', '!', '?', ':']).any(|s| {
+                let s = s.trim_start_matches(|c: char| c.is_whitespace() || c == '*' || c == '_');
+                let s = s.strip_prefix("please ").unwrap_or(s);
+                DIRECT_CUES.iter().any(|c| s.starts_with(c))
+            })
+        });
     command || handed || cue || direct
 }
 
@@ -424,6 +434,9 @@ mod tests {
             "I'll run this through the gate:\n\n```\nbats tests/unit/x.bats\n```",
             // A direct request further back than the closing two paragraphs is history.
             "Tell me once it is set.\n\nYou set it.\n\nThe deploy ran and is green.",
+            // One paragraph back, a request only reported or negated is no request.
+            "You said to tell me when it was ready.\n\nIt is ready and merged.",
+            "I did not need to ask you to let me know when the deploy ran; it is green.\n\nDone, PR merged.",
         ] {
             assert!(!asks_human(&said(msg)), "should not ask: {msg}");
         }
