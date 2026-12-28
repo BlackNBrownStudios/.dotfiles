@@ -220,7 +220,10 @@ fn class_pr(
     );
     let state = p.at("owner").at("state").as_str().unwrap_or("");
     let enqueued = p.at("merge_queue").truthy();
-    let orphan = !enqueued && (*p.at("owner") == Value::Null || state == "review");
+    let human_merges = *p.at("owner").at("human_merges") == Value::Bool(true);
+    // A review item the human merges waits on their approval ask, not on an agent (ar-11823: #6855,
+    // auth-pr, read stranded 9 days while its ask sat parked with them).
+    let orphan = !enqueued && (*p.at("owner") == Value::Null || state == "review" && !human_merges);
     let worked = worked(&p);
     let checks = p.at("checks").as_str();
     // A green PR whose running item has not landed it past blocked_h is stuck too: a live item is no
@@ -228,7 +231,7 @@ fn class_pr(
     // watch read their running item as the owner at work. One the human merges waits on them.
     let unlanded = checks == Some("SUCCESS")
         && state == "running"
-        && *p.at("owner").at("human_merges") != Value::Bool(true)
+        && !human_merges
         && json::cmp(&ran_h(&p, t), b.at("blocked_h")) != Ordering::Less;
     // A PR in GitHub's merge queue is landing with no session, whatever its item or head's rollup
     // reads: #6074 sat at queue position 1 with its running item's session ended and was classed
@@ -464,6 +467,41 @@ mod tests {
                 r#"{"slug":"i","state":"running","pr":"o/a#1","pr_owner":"fix","tags":"agent auth-pr"}"#,
                 1_796_688_000
             ),
+            Value::Str("none".into())
+        );
+    }
+
+    #[test]
+    fn a_review_item_strands_its_pr_unless_the_human_merges_it() {
+        // idle 48h at as_of, green: past idle_h
+        let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#;
+        let class = |items: &str| {
+            let r = PrsIn {
+                prs: vals(pr),
+                items: vals(items),
+                branches: Vec::new(),
+                lim: one("{}"),
+                off: Vec::new(),
+                forgejo: Vec::new(),
+                mergeable: Vec::new(),
+            };
+            prs(1_796_688_000, &r).unwrap().at("prs").items()[0]
+                .at("class")
+                .clone()
+        };
+        assert_eq!(
+            class(r#"{"slug":"i","state":"review","pr":"o/a#1"}"#),
+            Value::Str("stranded".into())
+        );
+        // NEGATIVE CONTROLS (ar-11823): an auth-pr item, or one stamped pr_owner human, waits on the human's merge ask
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"review","pr":"o/a#1","pr_owner":"human","tags":"tier3 auth-pr"}"#
+            ),
+            Value::Str("none".into())
+        );
+        assert_eq!(
+            class(r#"{"slug":"i","state":"review","pr":"o/a#1","pr_owner":"human"}"#),
             Value::Str("none".into())
         );
     }
