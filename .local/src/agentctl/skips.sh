@@ -77,6 +77,30 @@ _skip_aged() {
     fmt_dur $(($2 - s))
 }
 
+# Every start skipped on exec-condition for this long (skip_since) is a liveness fault whatever skipped it, a
+# runners hold included: 2 days, as ar-11646 asked.
+LIVENESS_SKIP_AGE_S=172800
+
+# _skip_aged_fault NAME NOW STOPPED: cmd_liveness's check of _skip_aged. 0 with NAME's fault line printed; 3 when
+# it is aged but pages nothing on its own line (under a runners hold, STOPPED=1, it joins cmd_liveness's `aged`
+# for _held_skips_fault; or its streak is short); 1 when it is not aged.
+_skip_aged_fault() {
+    local age
+    age=$(_skip_aged "$1" "$2") || return 1
+    [ "$3" = 0 ] || { aged+=("$1 ($age)"); return 3; }
+    _fault "$1" skip-aged "$2" '%s: every start skipped on exec-condition for %s (%s; its start checks: %s)' \
+        "$1" "$age" "$(status_get "$1" detail)" "$STATE_DIR/$1.stderr.log" || return 3
+}
+
+# _held_skips_fault NOW: the one fleet line (key .liveness/held-skips) naming the runners hold (cmd_liveness's
+# LIVENESS_HELD) and every runner in `aged`; 0 with it printed, 1 when none or its streak is short.
+_held_skips_fault() {
+    _fault_load .liveness/held-skips
+    [ "${#aged[@]}" -gt 0 ] || return 1
+    _fault .liveness/held-skips held-skips "$1" 'fleet: %s runner(s) skipped every start for 2 days or more under a runners hold (%s): %s' \
+        "${#aged[@]}" "$LIVENESS_HELD" "$(IFS=,; printf '%s' "${aged[*]}" | sed 's/,/, /g')"
+}
+
 # _outcome_standing NAME - NAME's FAILED or STALLED has held for LIVENESS_BAD_STREAK passes in a
 # row (proof_report's bad_streak). A bad verdict with no count on file came from a writer other
 # than proof_report, so it stands: liveness fails closed. A bad verdict that does not stand is

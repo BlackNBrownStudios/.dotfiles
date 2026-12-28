@@ -63,10 +63,6 @@ LIVENESS_BAD_STREAK=2
 # lease holder whose gate kept failing ran no singleton lane and paged nothing (ar-7124).
 LIVENESS_SKIP_STREAK=3
 
-# Every start skipped on exec-condition for this long (skip_since, the stop hook's stamp of the first skip
-# since a start) is a liveness fault whatever skipped it, a runners hold included: 2 days, as ar-11646 asked.
-LIVENESS_SKIP_AGE_S=172800
-
 # A lease_skip stamp excuses the timer fire it follows by at most this much: the gate's network read of
 # the lease, not a later hand start that the lease also skipped (_lease_skipped).
 LIVENESS_LEASE_SKIP_S=300
@@ -1076,10 +1072,8 @@ _liveness_fleet() {
 cmd_liveness() {
     case "$*" in --peek) LIVENESS_PEEK=1 ;; "") ;; *) die "usage: agentctl liveness [--peek]" ;; esac
     local now n conf f kind sched auto timer fired armed ran rc=0 roster=0 reported=0
-    local running skipped stopped=0 seed lease outcome skip age LIVENESS_HELD=""
-    local -a aged=()
+    local running skipped stopped=0 seed lease outcome skip LIVENESS_HELD="" aged=() FAULT_KEY FAULT_N FAULT_T
     now=$(date +%s)
-    local FAULT_KEY FAULT_N FAULT_T
     _liveness_hold "$now" && stopped=1 || { [ $? = 2 ] && rc=1; } || :
     # A singleton lane runs only on its lease's holder (fleet, or tools), so on any other machine its
     # skipped fires and stopped units are the lease working. With no holder known, no machine may be
@@ -1113,14 +1107,8 @@ cmd_liveness() {
             fi
             seed=$(timer_seed "$timer") || fired=$(unit_epoch "$timer" LastTriggerUSec) || fired=""
         fi
-        if [ "${held[${lease:-fleet}]}" = 1 ] && [ "$stopped" = 0 ] && skip=$(_skip_standing "$n"); then
-            _fault "$n" skip-streak "$now" '%s' "$skip" && rc=1; continue
-        fi
-        if age=$(_skip_aged "$n" "$now"); then
-            [ "$stopped" = 0 ] || { aged+=("$n ($age)"); continue; }
-            _fault "$n" skip-aged "$now" '%s: every start skipped on exec-condition for %s (%s; its start checks: %s)' \
-                "$n" "$age" "$(status_get "$n" detail)" "$STATE_DIR/$n.stderr.log" && rc=1; continue
-        fi
+        if [ "${held[${lease:-fleet}]}" = 1 ] && [ "$stopped" = 0 ] && skip=$(_skip_standing "$n"); then _fault "$n" skip-streak "$now" '%s' "$skip" && rc=1; continue; fi
+        _skip_aged_fault "$n" "$now" "$stopped" && { rc=1; continue; } || [ $? != 3 ] || continue
         skipped=0
         if [ "$(unit_result "$n")" = exec-condition ] \
            && { [ "$stopped" = 1 ] || _stage_held "$n" >/dev/null || [ -z "$fired" ] || [ $((now - fired)) -lt "$LIVENESS_HELD_SKIP_S" ]; }; then skipped=1; fi
@@ -1159,11 +1147,7 @@ cmd_liveness() {
             fi
         fi
     done
-    _fault_load .liveness/held-skips
-    if [ "${#aged[@]}" -gt 0 ]; then
-        _fault .liveness/held-skips held-skips "$now" 'fleet: %s runner(s) skipped every start for 2 days or more under a runners hold (%s): %s' \
-            "${#aged[@]}" "$LIVENESS_HELD" "$(IFS=,; printf '%s' "${aged[*]}" | sed 's/,/, /g')" && rc=1
-    fi
+    _held_skips_fault "$now" && rc=1
     _liveness_fleet "$roster" "$reported" "$now" || return 1
     return "$rc"
 }
