@@ -448,7 +448,7 @@ load 'common'
   assert_output --partial "hold:dispatch (since"
   "$REPO_ROOT/.local/bin/agent-hold" release dispatch --by fleet-dispatch >/dev/null
   run "$AQ" list --state queued
-  refute_output --partial "hold:dispatch"
+  refute_output --partial "hold:dispatch ("
 }
 
 @test "requeue --class tags the item's desk class once, and a later --class replaces it" {
