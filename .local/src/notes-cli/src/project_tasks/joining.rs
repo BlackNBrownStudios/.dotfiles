@@ -30,17 +30,13 @@ pub(super) fn dup_target(
             (!as_is).then(|| joined_twin(&base, texts, line)).flatten()
         })
     };
-    let own = [md::before_marker(&line.text).to_string()];
-    let rows = match linked {
-        Some(rows) => rows,
-        None if as_is => &own[..],
-        None => &texts[..],
-    };
+    // A line filed as written joins with no `was:` line, so a fold would drop its words.
+    let rows = linked.unwrap_or(texts);
     linked
         .is_none()
         .then(twin)
         .flatten()
-        .or_else(|| fault_fold(base, rows, line))
+        .or_else(|| (!as_is).then(|| fault_fold(base, rows, line)).flatten())
 }
 
 /// The least [`closest_where`] percent at which a session's follow-up folds into an open fault
@@ -94,10 +90,22 @@ fn is_fault(line: &str) -> bool {
 }
 
 /// The files and code names `text` names, lower-cased: a word led by a letter, 4 or more long,
-/// with `/`, `_`, `.` or `::` inside (`.local/bin/agentctl:1336`, `cmd_reload's`, `queue.rs`),
-/// trimmed of edge punctuation, a `'s` and a `:<line>`, and a path's last part too, so
-/// `agentctl:1336` and `.local/bin/agentctl` name one file. Tags and the marker are out.
+/// that is an identifier (`_` or `::` inside: `cmd_reload's`, `agent_core::caller`), a file with
+/// an extension (`queue.rs`) or a path of three or more parts (`.local/bin/agentctl:1336`),
+/// trimmed of edge punctuation, a `'s` and a `:<line>`, and such a path's last part too. A prose
+/// pair (`read/write`, `and/or`) is no name, so two faults are not one by sharing it.
+/// Tags and the marker are out.
 pub(super) fn code_names(text: &str) -> Words {
+    let lead =
+        |w: &str| w.chars().count() >= 4 && w.chars().next().is_some_and(char::is_alphabetic);
+    let file = |w: &str| {
+        w.rsplit_once('.').is_some_and(|(stem, ext)| {
+            stem.len() >= 2
+                && (1..=4).contains(&ext.len())
+                && ext.starts_with(|c: char| c.is_ascii_alphabetic())
+                && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        })
+    };
     let mut out = Words::new();
     for w in crate::propose::bare_words(text).split_whitespace() {
         let w = w.trim_matches(|c: char| !(c.is_alphanumeric() || c == '_'));
@@ -106,16 +114,12 @@ pub(super) fn code_names(text: &str) -> Words {
             Some((head, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => head,
             _ => &w,
         };
-        let named = |w: &str| {
-            w.chars().count() >= 4
-                && w.chars().next().is_some_and(char::is_alphabetic)
-                && (w.contains(['/', '_', '.']) || w.contains("::"))
-        };
-        if named(w) {
+        let path = w.matches('/').count() >= 2 || (w.contains('/') && file(w));
+        if lead(w) && (w.contains('_') || w.contains("::") || file(w) || path) {
             out.insert(w.to_string());
         }
-        if let Some((_, last)) = w.rsplit_once('/') {
-            if last.chars().count() >= 4 && last.chars().next().is_some_and(char::is_alphabetic) {
+        if let Some((_, last)) = w.rsplit_once('/').filter(|_| path) {
+            if lead(last) {
                 out.insert(last.to_string());
             }
         }

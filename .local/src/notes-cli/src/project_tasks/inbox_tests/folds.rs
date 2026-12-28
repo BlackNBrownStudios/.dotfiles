@@ -175,11 +175,34 @@ fn a_fold_needs_a_session_line_a_fault_row_its_parent_and_a_shared_name() {
 #[test]
 fn code_names_are_the_files_and_identifiers_a_line_names() {
     let names = code_names(
-        "cmd_reload's sweep (.local/bin/agentctl:1336) in queue.rs, not e.g. agent-core #of/sc-1",
+        "cmd_reload's sweep (.local/bin/agentctl:1336) in queue.rs, not e.g. agent-core, read/write, and/or, v0.5.1 #of/sc-1",
     );
     let want: Words = ["cmd_reload", "local/bin/agentctl", "agentctl", "queue.rs"]
         .into_iter()
         .map(str::to_string)
         .collect();
     assert_eq!(names, want);
+}
+
+#[test]
+fn a_line_filed_as_written_never_folds() {
+    let b = board();
+    // NEGATIVE CONTROL: a line filed as written joins with no `was:` line, so it never folds.
+    let typed = format!("{SECOND} #of/sc-1");
+    let as_is = How::Rows {
+        texts: Vec::new(),
+        to: None,
+        details: Vec::new(),
+    };
+    assert_eq!(dup_target(&as_is, true, None, &b, &line(&typed)), None);
+    let as_rows = How::Rows {
+        texts: vec![ROWS[1].to_string()],
+        to: None,
+        details: Vec::new(),
+    };
+    assert_eq!(
+        dup_target(&as_rows, false, None, &b, &line(&typed)).as_deref(),
+        Some("sc-4"),
+        "the same line given a title folds"
+    );
 }
