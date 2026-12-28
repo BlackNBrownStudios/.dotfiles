@@ -57,12 +57,16 @@ fn the_ar_11414_trio_files_one_row_with_the_other_two_as_detail_lines() {
         .collect();
     let v = vault("fault-fold", &inbox, TASKS);
     assert_eq!(file_line(&v, "for about 7 minutes", &rows(&[ROWS[0]])), 0);
+    // The vault's project has no id code, so the row takes the id it would have on a board.
     let s = v.read();
-    let id = open_children(&s)
-        .iter()
+    let row = open_children(&s)
+        .into_iter()
         .find(|l| l.contains("reload keeps the timer"))
-        .and_then(|l| md::row_id(l))
         .unwrap_or_else(|| panic!("no row filed:\n{s}"));
+    let tagged = row.replacen("<!-- ", "<!-- id:sc-4 ", 1);
+    assert_ne!(tagged, row, "the filed row carries a marker comment:\n{s}");
+    fs::write(v.sheet(), s.replace(&row, &tagged)).unwrap();
+    let id = "sc-4".to_string();
     // The joins triage's model made that day (`--dup`): the row as it read when ar-11416 came.
     let dup = Filing {
         how: How::Dup(id.clone()),
