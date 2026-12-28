@@ -444,6 +444,48 @@ fn merged_at(reference: &str) -> Result<i64, i32> {
         .ok_or(1)
 }
 
+/// One token snapshot cut to the token KPIs' inputs.
+fn token_row(v: &Value) -> Value {
+    let sessions: Vec<f64> = v
+        .at("by_kind")
+        .entries()
+        .iter()
+        .map(|(_, k)| k)
+        .chain(v.at("by_kind").items())
+        .filter_map(|k| k.at("sessions").as_f64())
+        .collect();
+    let sessions = if sessions.is_empty() {
+        Value::Null
+    } else {
+        Value::Num(sessions.iter().sum())
+    };
+    let totals = match v.at("totals") {
+        t if t.truthy() => t.clone(),
+        _ => Value::Obj(vec![]),
+    };
+    let row = Value::obj(vec![
+        ("date", v.at("date").clone()),
+        ("merged_prs", v.at("merged_prs").clone()),
+        ("compactions", v.at("compactions").clone()),
+        ("hand_to_compact", v.at("hand_to_compact").clone()),
+        ("context_split", v.at("context_split").clone()),
+        ("reads", v.at("reads").clone()),
+        ("start_context_median", v.at("start_context_median").clone()),
+        ("sessions", sessions),
+        (
+            "totals",
+            totals.fields(&[
+                "responses",
+                "context",
+                "cache_write",
+                "tool_chars",
+                "tool_calls",
+            ]),
+        ),
+    ]);
+    row
+}
+
 /// The nightly token-usage snapshots cut to the token KPIs' inputs, one a line (core kpi_tokens).
 pub(super) fn kpi_tokens() -> String {
     let Ok(dir) = conf::tokens_dir() else {
@@ -466,43 +508,7 @@ pub(super) fn kpi_tokens() -> String {
         let Some(v) = fs::read_to_string(&f).ok().and_then(|t| json::parse(&t)) else {
             continue;
         };
-        let sessions: Vec<f64> = v
-            .at("by_kind")
-            .entries()
-            .iter()
-            .map(|(_, k)| k)
-            .chain(v.at("by_kind").items())
-            .filter_map(|k| k.at("sessions").as_f64())
-            .collect();
-        let sessions = if sessions.is_empty() {
-            Value::Null
-        } else {
-            Value::Num(sessions.iter().sum())
-        };
-        let totals = match v.at("totals") {
-            t if t.truthy() => t.clone(),
-            _ => Value::Obj(vec![]),
-        };
-        let row = Value::obj(vec![
-            ("date", v.at("date").clone()),
-            ("merged_prs", v.at("merged_prs").clone()),
-            ("compactions", v.at("compactions").clone()),
-            ("hand_to_compact", v.at("hand_to_compact").clone()),
-            ("context_split", v.at("context_split").clone()),
-            ("reads", v.at("reads").clone()),
-            ("start_context_median", v.at("start_context_median").clone()),
-            ("sessions", sessions),
-            (
-                "totals",
-                totals.fields(&[
-                    "responses",
-                    "context",
-                    "cache_write",
-                    "tool_chars",
-                    "tool_calls",
-                ]),
-            ),
-        ]);
+        let row = token_row(&v);
         out.push_str(&(row.to_json() + "\n"));
     }
     out
