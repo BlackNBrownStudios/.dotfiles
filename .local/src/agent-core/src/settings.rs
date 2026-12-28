@@ -3,16 +3,18 @@
 //! setting's metadata is a row of the registry (`SETTINGS_REGISTRY`), its default the conf line,
 //! json or yaml path, opts token or row `default` the registry names, and an override from
 //! `SETTINGS_OVERRIDES` (`key|value|from|until|by`, a set `until` a window) lays over it: a window in
-//! force now, else the standing override, else the default. The writer of the overrides file is the
-//! `settings` CLI (its filter is jq); the format and the rules are in
-//! `.local/src/docs/settings.md`.
+//! force now, else the standing override, else the default. The `settings` CLI (fleet's
+//! `settings_cli`) is its human face; the format and the rules are in `.local/src/docs/settings.md`.
 //!
 //! An error comes back as its words; the caller adds its own name ([`say`]). The rest of the
-//! readers, and the writer of the history, are in `ops`.
+//! readers, and the writer of the history, are in `ops`; the writer of the overrides file in
+//! `write`, and the file edits `settings promote` makes in `promote`.
 
 mod ops;
 mod ordered;
-pub use ops::{agent_session, live_rows, log, path_of_file, stale, AGENT_ENV};
+pub mod promote;
+pub mod write;
+pub use ops::{agent_session, live_rows, log, stale, AGENT_ENV};
 
 use crate::{digits, truthy};
 use serde_json::Value;

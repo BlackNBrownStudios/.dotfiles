@@ -1,22 +1,20 @@
-//! `agent-core settings [--as NAME] <verb> ARGS`: the settings layer ([`agent_core::settings`]) for
-//! bash, which calls it by name on PATH (`agent-core settings get KEY`). Each verb prints its answer
-//! and exits with its code; an error line goes to stderr
-//! behind NAME, else `agent-core`. A missing argument is empty, as a bash function reads one. Past the
-//! readers: `shell` (shell lines a caller evals: the paths, the conf env names a read must see,
-//! SETTINGS_AGENT_ENV), `lines [GROUP] [--why]` (every list line in one call), `meta KEY FIELD`,
-//! `conf-meta CONF FIELD` and `path-of FILE DOTPATH`, for the `settings` CLI.
+//! `agent-core settings <verb> ARGS`: the settings layer ([`agent_core::settings`]) for bash, which
+//! calls it by name on PATH (`agent-core settings get KEY`). Each verb prints its answer and exits
+//! with its code; an error line goes to stderr behind `agent-core`. A missing argument is empty, as a
+//! bash function reads one. Past the readers: `shell` (shell lines a caller evals: the paths, the
+//! conf env names a read must see, SETTINGS_AGENT_ENV). The `settings` CLI is fleet's `settings_cli`,
+//! on the layer itself.
 
 use super::usage;
-use crate::stdin;
 use agent_core::settings::{self, Paths, Settings};
 use std::io::Write;
 use std::path::Path;
 
 /// Days after which a standing override reads as stale; SETTINGS_STALE_DAYS (a test's) overrides it.
-const STALE_DAYS: f64 = 14.0; // mechanism: the store judging its own overrides, moved from settings.sh unchanged
+pub(crate) const STALE_DAYS: f64 = 14.0; // mechanism: the store judging its own overrides, moved from settings.sh unchanged
 
 /// SETTINGS_STALE_DAYS when set, else STALE_DAYS; Err when it is set and not a number.
-fn stale_days() -> Result<f64, &'static str> {
+pub(crate) fn stale_days() -> Result<f64, &'static str> {
     std::env::var("SETTINGS_STALE_DAYS").map_or(Ok(STALE_DAYS), |v| {
         v.parse().map_err(|_| "SETTINGS_STALE_DAYS is not a number")
     })
@@ -102,20 +100,8 @@ fn env_name(s: &str) -> bool {
         && b.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
 }
 
-/// A clock argument as awk's `-v now=` reads one: the number it starts with, 0 when none.
-fn clock(a: &str, paths: &Paths) -> f64 {
-    if a.is_empty() {
-        return paths.now as f64;
-    }
-    a.trim().parse().unwrap_or(0.0)
-}
-
 pub fn run(args: &[String]) -> i32 {
-    let (tool, args) = match args {
-        [flag, name, rest @ ..] if flag == "--as" => (name.as_str(), rest),
-        _ => ("agent-core", args),
-    };
-    let Some((verb, rest)) = args.split_first() else {
+        let Some((verb, rest)) = args.split_first() else {
         return usage("settings: no verb");
     };
     let repo = crate::front::local()
@@ -126,22 +112,20 @@ pub fn run(args: &[String]) -> i32 {
     // answer from an empty registry
     let load = || Settings::load(paths.clone());
     let a = match verb.as_str() {
-        "keys" | "has-row" | "covers" | "window-max-days" | "needs-end" | "overrides"
-        | "orphans" | "json-overlay" | "kpi-lines" | "lines" => match load() {
-            Ok(s) => ready(&s, verb, rest, &paths, tool),
+        "keys" | "has-row" | "covers" | "overrides" | "json-overlay" | "kpi-lines" => match load() {
+            Ok(s) => ready(&s, verb, rest),
             Err(e) => Answer::fail(e),
         },
-        "ready" | "get" | "require" => loaded(load(), verb, rest),
-        v => quiet(v, rest, &paths).unwrap_or_else(|| plain(v, rest, &paths)),
+        "get" | "require" => loaded(load(), verb, rest),
+        v => quiet(v, rest, &paths).unwrap_or_else(|| plain(v, rest)),
     };
-    emit(a, tool)
+    emit(a, "agent-core")
 }
 
-/// `ready`, `get` and `require`: the registry read or the error it gives.
+/// `get` and `require`: the registry read or the error it gives.
 fn loaded(s: Result<Settings, String>, verb: &str, rest: &[String]) -> Answer {
     let key = arg(rest, 0);
     match verb {
-        "ready" => s.map_or_else(Answer::fail, |_| Answer::code(true)),
         // get says its error and still exits 0, as the bash reader did
         "get" => match s.and_then(|s| s.get(key)) {
             Ok(v) => Answer::text(v),
@@ -183,13 +167,10 @@ fn quiet(verb: &str, rest: &[String], paths: &Paths) -> Option<Answer> {
         }
         "has" => Answer::code(s().has(a(0))),
         "locked" => Answer::code(s().locked(a(0))),
-        "refusal" => Answer::refused(s().refusal(a(0), a(1))),
         "check" => Answer::refused(s().check(a(0), a(1)).err()),
         "row-ok" => Answer::code(s().row_ok(a(0), a(1), a(2), a(3))),
         "conf-file" => Answer::text(s().conf_file(a(0)).unwrap_or_default()),
-        "conf-path" => Answer::text(s().conf_path(a(0), a(1))),
         "conf-name" => Answer::text(s().conf_name(a(0))),
-        "conf-key" => Answer::text(s().conf_key(a(0), a(1))),
         "default" => Answer::text(s().default_text(a(0))),
         "source" => Answer::text(
             s().source(a(0))
@@ -202,52 +183,25 @@ fn quiet(verb: &str, rest: &[String], paths: &Paths) -> Option<Answer> {
             Answer::text(s().runner_enabled(a(0), Path::new(conf)))
         }
         "hook-mode" => Answer::text(format!("{}\n", s().hook_mode(a(0)))),
-        "meta" => Answer::some(s().meta(a(0), a(1))),
-        "conf-meta" => match s().conf_meta(a(0), a(1)) {
-            Some(v) => Answer::text(v),
-            None => {
-                Answer::usage("settings conf-meta: FIELD is form, dir, env, path, file or prefix")
-            }
-        },
         _ => return None,
     })
 }
 
 /// A verb that does not read the registry.
-fn plain(verb: &str, rest: &[String], paths: &Paths) -> Answer {
+fn plain(verb: &str, rest: &[String]) -> Answer {
     let a = |i| arg(rest, i);
     let line = |v: String| format!("{v}\n");
     match verb {
-        "now" => Answer::text(paths.now.to_string()),
-        "paths" => Answer::text(format!(
-            "{}\n{}\n",
-            paths.overrides.display(),
-            paths.history().display()
-        )),
         "agent-session" => Answer::some(settings::agent_session()),
-        "stale" => {
-            let Ok(text) = std::fs::read_to_string(&paths.overrides) else {
-                return Answer::text("");
-            };
-            match stale_days() {
-                Ok(max) => Answer::text(settings::stale(&text, clock(a(0), paths), max)),
-                Err(e) => Answer::fail(e),
-            }
-        }
         "conf-enabled" => Answer::text(
             settings::conf_enabled_line(Path::new(a(0))).map_or_else(String::new, line),
         ),
-        "live-rows" => Answer::text(settings::live_rows(&stdin(), clock(a(0), paths))),
-        "log" => Answer::printed(
-            settings::log(paths, a(0), a(1), a(2), a(3), a(4), a(5)).map(|()| String::new()),
-        ),
-        "path-of" => Answer::printed(settings::path_of_file(Path::new(a(0)), a(1)).map(line)),
         v => Answer::usage(&format!("settings: unknown verb '{v}'")),
     }
 }
 
 /// A verb that needs the registry read.
-fn ready(s: &Settings, verb: &str, rest: &[String], paths: &Paths, tool: &str) -> Answer {
+fn ready(s: &Settings, verb: &str, rest: &[String]) -> Answer {
     let a = |i| arg(rest, i);
     match verb {
         "keys" => Answer::text(
@@ -258,39 +212,12 @@ fn ready(s: &Settings, verb: &str, rest: &[String], paths: &Paths, tool: &str) -
         ),
         "has-row" => Answer::code(s.has_row(a(0))),
         "covers" => Answer::code(s.covers(a(0))),
-        "window-max-days" => Answer::text(s.window_max_days()),
-        // needs-end KEY VALUE: why a standing set is refused, or nothing
-        "needs-end" => Answer::text(s.needs_end(a(0), a(1)).unwrap_or_default()),
         "overrides" => Answer::printed(
             s.overrides(a(0))
                 .map(|rows| rows.iter().map(|(k, v)| format!("{k}\t{v}\n")).collect()),
         ),
-        "orphans" => Answer::text(std::fs::read_to_string(&paths.overrides).map_or_else(
-            |_| String::new(),
-            |text| s.orphans(&text, clock(a(0), paths)),
-        )),
         "json-overlay" => Answer::printed(s.json_overlay(a(0), Path::new(a(1)))),
-        "kpi-lines" => Answer::printed(s.kpi_lines(Path::new(a(0)))),
-        // lines [GROUP] [--why]: every list line of GROUP, exit 1 when a value is unreadable
-        _ => {
-            let why = rest.iter().any(|a| a == "--why");
-            let group = rest
-                .iter()
-                .find(|a| *a != "--why")
-                .map_or("", String::as_str);
-            let mut all = true;
-            let mut text = String::new();
-            for k in s.keys(group) {
-                let (line, ok) = s.list_line(k, why, tool);
-                all &= ok;
-                text.push_str(&line);
-                text.push('\n');
-            }
-            Answer {
-                rc: i32::from(!all),
-                ..Answer::text(text)
-            }
-        }
+        _ => Answer::printed(s.kpi_lines(Path::new(a(0)))),
     }
 }
 
@@ -303,7 +230,6 @@ mod tests {
     #[test]
     fn a_bad_call_is_the_usage_error() {
         assert_eq!(code(&[]), crate::EX_USAGE);
-        assert_eq!(code(&["--as", "x"]), crate::EX_USAGE);
         assert_eq!(code(&["set", "a"]), crate::EX_USAGE);
     }
 

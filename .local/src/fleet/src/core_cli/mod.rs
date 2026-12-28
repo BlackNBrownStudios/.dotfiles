@@ -17,7 +17,7 @@ mod prom;
 mod proof;
 mod sandbox;
 mod session;
-mod settings;
+pub(crate) mod settings;
 pub mod state;
 mod telemetry;
 mod wake;

@@ -1,5 +1,4 @@
-//! `kblab setting set` and `end` on a `who: human` key: the real kblab, `settings` script and
-//! agent-core CLI, on a registry and a store in a temp dir (ar-11144).
+//! `kblab setting set` and `end` on a `who: human` key: the real kblab and `settings` CLI, on a registry and a store in a temp dir (ar-11144).
 
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -24,17 +23,15 @@ impl Sandbox {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         std::fs::write(dir.join("registry.json"), REGISTRY).unwrap();
-        let settings = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/bin/settings");
-        symlink(settings, dir.join("bin/settings")).unwrap();
-        let core = Path::new(env!("CARGO_BIN_EXE_kblab"))
+        let settings = Path::new(env!("CARGO_BIN_EXE_kblab"))
             .with_file_name("examples")
-            .join("agent-core");
+            .join("settings");
         assert!(
-            core.exists(),
+            settings.exists(),
             "{} is not built: run cargo test with no --test, which builds the examples",
-            core.display()
+            settings.display()
         );
-        symlink(core, dir.join("bin/agent-core")).unwrap();
+        symlink(settings, dir.join("bin/settings")).unwrap();
         Sandbox(dir)
     }
 

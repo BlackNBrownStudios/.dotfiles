@@ -146,13 +146,6 @@ pub fn log(
     append(&paths.history(), &line)
 }
 
-/// The path array of dot path `p` in the JSON file, compact (`null` when a step before the last is
-/// not in it): what `settings promote` edits. Err when the file is not JSON.
-pub fn path_of_file(file: &Path, p: &str) -> Result<String, String> {
-    let (_, doc) = read_json(file)?;
-    Ok(path_of(&doc, p).map_or_else(|| "null".into(), |q| Value::from(q).to_string()))
-}
-
 /// The file's text, read once (a FILE may be a pipe), and its JSON.
 fn read_json(file: &Path) -> Result<(String, Value), String> {
     let t = std::fs::read_to_string(file)
@@ -163,7 +156,7 @@ fn read_json(file: &Path) -> Result<(String, Value), String> {
 }
 
 /// Set `v` at path `q` of `doc`, as jq's setpath does for a path `path_of` found.
-fn set_path(doc: &mut Value, q: &[Value], v: Value) {
+pub(super) fn set_path(doc: &mut Value, q: &[Value], v: Value) {
     let Some((last, head)) = q.split_last() else {
         *doc = v;
         return;

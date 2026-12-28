@@ -289,7 +289,7 @@ cmd_merge_derived() {
   return "$rc"
 }
 
-# cmd_merge_overrides <base> <ours> <theirs> <path>: the driver for the settings overrides (key|value|from|until|by, bin/settings)
+# cmd_merge_overrides <base> <ours> <theirs> <path>: the driver for the settings overrides (key|value|from|until|by, agent_core::settings::write)
 # merged by row, never as text, leaving the result in <ours>. A row is a key's standing override (one a
 # key) or one of its windows (by its start). A row on one side only stays unless the base holds it as it
 # is (the other side ended it); a row both sides hold differently is the side that changed it from the
@@ -592,7 +592,7 @@ cmd_merge_lease() {
   cat -- "$3" > "$2"
 }
 
-# cmd_merge_mode <base> <ours> <theirs> <path>: the driver for machine-mode.env (bin/machine-mode), leaving the result
+# cmd_merge_mode <base> <ours> <theirs> <path>: the driver for machine-mode.env (the machine-mode bin), leaving the result
 # in <ours>. A mode the human set (no `MODE_BY=clock` line) stands over a clock's write from another machine, which
 # read the mode before that switch reached it (ar-11122). Two clocks, or two hand switches, go by the lease rule.
 cmd_merge_mode() {
@@ -949,7 +949,7 @@ rollback_head() {
 # This machine's own state in the store's tree: written here, read here, never shared. A shared copy
 # is rewritten by every wake, so two peers' commits of it conflict and stop the sync (the panes file,
 # ar-3327). They go in this clone's info/exclude, as the merge attributes go in info/attributes.
-# settings/overrides.*, bench/chain.*.lock and .tmp, holds/.*.??????, unit-exits/.*.?????? and queue/events/.* are a writer's lock or the temp file it renames (bin/settings, fleet bench/orphans.rs, agent-hold, fm_set, agent-web-exit and fleet queue/events.rs).
+# settings/overrides.*, bench/chain.*.lock and .tmp, holds/.*.??????, unit-exits/.*.?????? and queue/events/.* are a writer's lock or the temp file it renames (agent_core::settings::write, fleet bench/orphans.rs, agent-hold, fm_set, agent-web-exit and fleet queue/events.rs).
 LOCAL_ONLY=(dispatch/.wake dispatch/.wake-read dispatch/.kick dispatch/.beside-open dispatch/.pass-wait dispatch/.beside dispatch/.reap dispatch/after-pending
   'settings/overrides.*' 'bench/chain.*.lock' 'bench/chain.*.tmp' 'holds/.*.??????' 'unit-exits/.*.??????' 'queue/events/.*')
 apply_local_excludes() {

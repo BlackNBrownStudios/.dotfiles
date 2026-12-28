@@ -1,16 +1,15 @@
-//! The machine mode in force and the level it sets, for the readers that scale their start limits
-//! by it: claude-acct's room in process, and fleet-dispatch through `agent-core machine-mode
-//! scale`, which `.local/lib/machine-mode.sh`'s level_scale calls. The lib keeps its own mode and
-//! level read for hosts with no fleet build, pinned to `mode` and `level` here by
-//! `tests/unit/machine_level.bats`. Both read
-//! `.config/machine-mode/{modes,levels}`, here built in (`MACHINE_MODE_MODES` and
-//! `MACHINE_MODE_LEVELS` name another file, as they do for the lib). The mode is the state file's
+//! The machine mode in force, the level it sets and the clock hours, for every reader: the
+//! `machine-mode` CLI (fleet's `machine_mode_cli`, the one writer of the mode), claude-acct's room
+//! in process, and fleet-dispatch through `agent-core machine-mode level` and `scale`. All read
+//! `.config/machine-mode/{modes,levels,hours}`, here built in (`MACHINE_MODE_MODES`,
+//! `MACHINE_MODE_LEVELS` and `MACHINE_MODE_HOURS` name another file). The mode is the state file's
 //! `MACHINE_MODE` (`MACHINE_MODE_STATE`, else the store's `machine-mode.env`), or the modes
 //! file's last row when none is set or the one set is no longer listed. Usage:
 //! `.local/src/docs/machine-mode.md`.
 
 const MODES: &str = include_str!("../../../../.config/machine-mode/modes");
 const LEVELS: &str = include_str!("../../../../.config/machine-mode/levels");
+const HOURS: &str = include_str!("../../../../.config/machine-mode/hours");
 
 /// The table at `$var` when it is set, else the built-in one, with the name a warning prints.
 fn table(var: &str, built_in: &'static str, name: &str) -> (String, String) {
@@ -23,23 +22,60 @@ fn table(var: &str, built_in: &'static str, name: &str) -> (String, String) {
     }
 }
 
+/// The modes table (`part|level`) and the name a message gives it.
+pub fn modes() -> (String, String) {
+    table("MACHINE_MODE_MODES", MODES, "modes")
+}
+
+/// The clock hours (`part|HH:MM-HH:MM|mode|for`) and the name a message gives them.
+pub fn hours() -> (String, String) {
+    table("MACHINE_MODE_HOURS", HOURS, "hours")
+}
+
 /// The lines that are not blank or a comment.
-fn rows(text: &str) -> impl Iterator<Item = &str> {
+pub fn rows(text: &str) -> impl Iterator<Item = &str> {
     text.lines().filter(|l| {
         let t = l.trim_start();
         !t.is_empty() && !t.starts_with('#')
     })
 }
 
+/// The state file: `MACHINE_MODE_STATE`, else the store's `machine-mode.env`.
+pub fn state_file() -> std::path::PathBuf {
+    crate::paths::env_path("MACHINE_MODE_STATE")
+        .unwrap_or_else(|| crate::store::path("machine-mode.env"))
+}
+
+/// The value of `NAME=` in the state file's text, empty when it has none.
+pub fn state_value(text: &str, name: &str) -> String {
+    let head = format!("{name}=");
+    text.lines()
+        .find_map(|l| l.strip_prefix(&head).map(str::to_string))
+        .unwrap_or_default()
+}
+
 /// The state file's `MACHINE_MODE`, empty when none is set.
 fn state_mode() -> String {
-    let file = crate::paths::env_path("MACHINE_MODE_STATE")
-        .unwrap_or_else(|| crate::store::path("machine-mode.env"));
-    std::fs::read_to_string(file)
-        .unwrap_or_default()
-        .lines()
-        .find_map(|l| l.strip_prefix("MACHINE_MODE=").map(str::to_string))
-        .unwrap_or_default()
+    let text = std::fs::read_to_string(state_file()).unwrap_or_default();
+    state_value(&text, "MACHINE_MODE")
+}
+
+/// The hours row whose window holds `now` (`HH:MM`); none when no row does.
+pub fn clock_part<'a>(hours: &'a str, now: &str) -> Option<&'a str> {
+    rows(hours).find(|r| r.split('|').nth(1).is_some_and(|w| hhmm_in(now, w)))
+}
+
+/// True when `HH:MM` is inside the window `HH:MM-HH:MM`, start inclusive and end exclusive, which may
+/// wrap midnight.
+fn hhmm_in(t: &str, window: &str) -> bool {
+    let n = |s: &str| s.trim().replacen(':', "", 1).parse::<u32>().unwrap_or(0);
+    let (a, b) = window.split_once('-').unwrap_or((window, window));
+    let (t, a, b) = (n(t), n(a), n(b));
+    if a <= b {
+        t >= a && t < b
+    } else {
+        t >= a || t < b
+    }
 }
 
 /// The modes table's row for `set`, else its last row when `set` is not listed; none when the
@@ -53,7 +89,7 @@ fn row_of<'a>(modes: &'a str, set: &str) -> Option<&'a str> {
 }
 
 /// The mode in force for `set`: its row's name; empty when the table has no row.
-fn mode_of(modes: &str, set: &str) -> String {
+pub fn mode_of(modes: &str, set: &str) -> String {
     row_of(modes, set)
         .and_then(|r| r.split('|').next())
         .unwrap_or("")
@@ -62,7 +98,7 @@ fn mode_of(modes: &str, set: &str) -> String {
 
 /// The level of `set` in the modes table: its row's second column, the last row's when `set` is
 /// not listed, and mid when that row names none.
-fn level_of(modes: &str, set: &str) -> String {
+pub fn level_of(modes: &str, set: &str) -> String {
     row_of(modes, set)
         .and_then(|r| r.split('|').nth(1))
         .filter(|l| !l.is_empty())
@@ -213,6 +249,28 @@ mod tests {
         assert_eq!(mode_of(modes, ""), "b");
         assert_eq!(mode_of("# only a comment\n", "a"), "");
         assert_eq!(mode_of("old\n", ""), "old");
+    }
+
+    #[test]
+    fn the_shipped_hours_cover_every_minute_once_with_listed_modes() {
+        for r in rows(HOURS) {
+            let mode = r.split('|').nth(2).unwrap_or("");
+            assert!(row_of(MODES, mode).is_some_and(|m| m.split('|').next() == Some(mode)), "{r}");
+        }
+        for m in 0..24 * 60 {
+            let t = format!("{:02}:{:02}", m / 60, m % 60);
+            let n = rows(HOURS).filter(|r| hhmm_in(&t, r.split('|').nth(1).unwrap())).count();
+            assert_eq!(n, 1, "{t} is in {n} parts");
+        }
+    }
+
+    #[test]
+    fn a_window_may_wrap_midnight() {
+        let h = "day|06:00-01:00|open|x\nnight|01:00-06:00|full|y\n";
+        assert_eq!(clock_part(h, "00:59").unwrap(), "day|06:00-01:00|open|x");
+        assert_eq!(clock_part(h, "01:00").unwrap(), "night|01:00-06:00|full|y");
+        assert_eq!(clock_part(h, "06:00").unwrap(), "day|06:00-01:00|open|x");
+        assert_eq!(clock_part("a|01:00-02:00|x|y\n", "03:00"), None);
     }
 
     #[test]

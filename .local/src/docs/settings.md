@@ -32,7 +32,7 @@ settings overrides model                                  # a group's live overr
 
 A key whose row has `raise_needs_end` takes a value above its default only with `--for` or `--until`: a raised pace slack stood at 50 with no end on 2026-12-22, and every account started work past its weekly pace. `kblab acct list` names the slack in force on its fleet line.
 
-Times are anything `date -d` reads. A window lasts at most the registry's `window_max_days` (7), so a forgotten one ends by itself, and two windows of one key may not overlap. Ending a window in force ends it now, and ending one that has not started removes it.
+Times are what the fleet's one time reader takes (`crate::clock::epoch_of`, `.local/src/fleet/src/clock.rs`): `@N`, `YYYY-MM-DD` alone or with a clock, `now`, `today`, `yesterday` or `tomorrow` with or without a clock, a clock alone (today's), or `[+-]N <unit> [ago]` with a unit of sec, min, hour, day or week; a weekday such as `friday 18:00` is refused by name. A window lasts at most the registry's `window_max_days` (7), so a forgotten one ends by itself, and two windows of one key may not overlap. Ending a window in force ends it now, and ending one that has not started removes it.
 
 ## The registry
 
@@ -145,7 +145,7 @@ A conf line's default carries its reason in the comment block directly above it,
 
 ## Where the overrides live
 
-`~/.agent/settings/overrides` holds one `key|value|from|until|by` row each (epoch seconds; an empty `until` is a standing override). `by` is `agent-web` when the hub's audited route ran the command (`AGENT_AUDITED` is its pid, the test `lib/audit.sh` makes, and none of `SETTINGS_AGENT_ENV` is set) and `hand` otherwise. Only `settings_write` writes the file, under a lock, replacing it whole, and dropping ended windows as it writes. Each set and end also appends a line to `history.jsonl` beside it.
+`~/.agent/settings/overrides` holds one `key|value|from|until|by` row each (epoch seconds; an empty `until` is a standing override). `by` is `agent-web` when the hub's audited route ran the command (`AGENT_AUDITED` is its pid, the test `lib/audit.sh` makes, and none of `SETTINGS_AGENT_ENV` is set) and `hand` otherwise. Only `agent_core::settings::write` writes the file (the `settings` CLI, `.local/src/fleet/src/settings_cli/`, calls it), under a lock, replacing it whole, and dropping ended windows as it writes. Each set and end also appends a line to `history.jsonl` beside it.
 
 The file syncs across hosts with the rest of the store (`store-sync`), so a set on one host reaches every host's readers. Its merge goes row by row: a set on each host keeps both, a row one host ended stays ended, and a row both hosts changed differently keeps the one that moved from the last common copy. The lock and temp files stay on each host.
 

@@ -14,6 +14,6 @@ project-map = { path = "../project-map" }
 serde_json = "1"
 
 [dev-dependencies]
-# The agent-core CLI the real `settings` script calls (examples/agent-core.rs, for tests/setting_human.rs);
+# The `settings` CLI `kblab setting` calls (examples/settings.rs, for tests/setting_human.rs);
 # renamed, as this crate has its own `fleet` module, and without `front`, as hub-core takes it.
 fleet-tools = { package = "fleet", path = "../fleet", default-features = false }

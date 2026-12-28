@@ -372,6 +372,13 @@ pub fn local_day_hm(t: i64) -> String {
     format!("{day} {mon} {} {:02}:{:02}", tm.mday, tm.hour, tm.min)
 }
 
+/// `date -d @t '+%a %d %H:%M'` in the local zone, English names as `local_hm`: `Mon 07 13:00`.
+pub fn local_wd_hm(t: i64) -> String {
+    let tm = broken_down(t, true);
+    let day = weekday(tm.wday);
+    format!("{day} {:02} {:02}:{:02}", tm.mday, tm.hour, tm.min)
+}
+
 /// `date -d @t '+%m-%d %H:%M'` (and jq's `strflocaltime("%m-%d %H:%M")`) in the local zone.
 pub fn local_md_hm(t: i64) -> String {
     let tm = broken_down(t, true);

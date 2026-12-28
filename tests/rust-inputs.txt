@@ -11,6 +11,7 @@
 .local/src/agent-core  .config/agent-stores/stores.json
 .local/src/agent-core  .config/machine-mode/modes
 .local/src/agent-core  .config/machine-mode/levels
+.local/src/agent-core  .config/machine-mode/hours
 .local/src/agent-core  .local/src/docs/capabilities.md
 .local/src/agent-panel .local/src/tmux/
 .local/src/agent-web   .local/src/web-kit/
@@ -86,7 +87,6 @@
 .local/src/project-map tests/fixtures/project-visibility.tsv
 .local/src/notes-cli   .config/priority/priorities.json
 .local/src/kblab       .local/bin/agentctl
-.local/src/kblab       .local/bin/settings
 .local/src/kblab       tests/fixtures/kblab-routes.tsv
 .local/src/kblab       tests/fixtures/kblab-verbs.tsv
 # The workspace's manifest and lock (ar-10965): every member builds from them.
