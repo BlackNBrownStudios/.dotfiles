@@ -22,8 +22,7 @@ use crate::json::{self, Value};
 const USAGE: &str = "wakes [--since 24h] [--project SUBSTR] [--json]";
 const FAIL: &str =
     "FAIL|(^|[^0-9])[1-9][0-9]* failed|(exit(ed)?|rc)[ =:]*(with )?(code )?[ =:]*[1-9]";
-const PASS: &str =
-    "passed, 0 failed|(exit(ed)?|rc)[ =:]*(with )?(code )?[ =:]*0([^0-9]|$)|green";
+const PASS: &str = "passed, 0 failed|(exit(ed)?|rc)[ =:]*(with )?(code )?[ =:]*0([^0-9]|$)|green";
 
 /// One wake: what woke the agent, a background task's verdict, its calls and their cache reads.
 #[derive(Debug, PartialEq)]
@@ -136,6 +135,53 @@ impl Verdicts {
     }
 }
 
+/// What one transcript line means to a wake.
+enum Line {
+    Skip,
+    /// An assistant reply: its message id and the cache it read.
+    Call(String, f64),
+    /// A tool result's text.
+    Result(String),
+    /// A user turn that wakes the session: its text.
+    Prompt(String),
+}
+
+fn classify(d: &Value) -> Line {
+    let kind = d.at("type").as_str().unwrap_or("");
+    if !matches!(kind, "user" | "assistant") || d.at("isSidechain") == &Value::Bool(true) {
+        return Line::Skip;
+    }
+    let m = d.at("message");
+    if kind == "assistant" {
+        return match m.at("id") {
+            Value::Null => Line::Skip,
+            id => Line::Call(
+                id.text(),
+                m.at("usage")
+                    .at("cache_read_input_tokens")
+                    .as_f64()
+                    .unwrap_or(0.0),
+            ),
+        };
+    }
+    if m.at("content")
+        .items()
+        .iter()
+        .any(|b| b.at("type").as_str() == Some("tool_result"))
+    {
+        return Line::Result(result_text(d));
+    }
+    let t = text(d);
+    if without_reminders(&t).trim().is_empty()
+        || t.strip_prefix('\n')
+            .unwrap_or(&t)
+            .starts_with("Base directory for this skill")
+    {
+        return Line::Skip;
+    }
+    Line::Prompt(t)
+}
+
 /// The wakes one transcript stamped at or after `since` (a UTC `...T..:..:...000Z` stamp, compared
 /// as a string as the transcripts write theirs).
 fn wakes<R: BufRead>(lines: R, since: &str, verdicts: &Verdicts, out: &mut Vec<Wake>) {
@@ -154,58 +200,29 @@ fn wakes<R: BufRead>(lines: R, since: &str, verdicts: &Verdicts, out: &mut Vec<W
         let Some(d) = json::parse(&String::from_utf8_lossy(&line)) else {
             continue;
         };
-        let kind = d.at("type").as_str().unwrap_or("");
-        if !matches!(kind, "user" | "assistant") || d.at("isSidechain") == &Value::Bool(true) {
-            continue;
-        }
-        if kind == "assistant" {
-            let id = d.at("message").at("id");
-            if id == &Value::Null {
-                continue;
-            }
-            if let Some(w) = open.as_mut() {
-                if seen.insert(id.text()) {
+        match (classify(&d), open.as_mut()) {
+            (Line::Call(id, cache), Some(w)) => {
+                if seen.insert(id) {
                     w.calls += 1.0;
-                    w.cache_read += d
-                        .at("message")
-                        .at("usage")
-                        .at("cache_read_input_tokens")
-                        .as_f64()
-                        .unwrap_or(0.0);
+                    w.cache_read += cache;
                 }
             }
-            continue;
-        }
-        let content = d.at("message").at("content");
-        if content
-            .items()
-            .iter()
-            .any(|b| b.at("type").as_str() == Some("tool_result"))
-        {
-            if let Some(w) = open.as_mut() {
-                if w.trigger == "background-task" && w.verdict.is_none() {
-                    w.verdict = Some(verdicts.of(&result_text(&d)).into());
+            (Line::Result(t), Some(w)) if w.trigger == "background-task" && w.verdict.is_none() => {
+                w.verdict = Some(verdicts.of(&t).into());
+            }
+            (Line::Prompt(t), _) => {
+                close(&mut open, &mut seen);
+                if d.at("timestamp").as_str().is_some_and(|s| s >= since) {
+                    let trigger = trigger(&d, &t);
+                    open = Some(Wake {
+                        verdict: None,
+                        trigger,
+                        calls: 0.0,
+                        cache_read: 0.0,
+                    });
                 }
             }
-            continue;
-        }
-        let t = text(&d);
-        if without_reminders(&t).trim().is_empty()
-            || t.strip_prefix('\n')
-                .unwrap_or(&t)
-                .starts_with("Base directory for this skill")
-        {
-            continue;
-        }
-        close(&mut open, &mut seen);
-        if d.at("timestamp").as_str().is_some_and(|s| s >= since) {
-            let trigger = trigger(&d, &t);
-            open = Some(Wake {
-                verdict: None,
-                trigger,
-                calls: 0.0,
-                cache_read: 0.0,
-            });
+            _ => {}
         }
     }
     close(&mut open, &mut seen);
@@ -214,27 +231,7 @@ fn wakes<R: BufRead>(lines: R, since: &str, verdicts: &Verdicts, out: &mut Vec<W
 /// The main transcripts under `root` modified after `start`, in a project dir whose name holds
 /// `project`, in byte order.
 fn transcripts(root: &Path, start: i64, project: &str) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for dir in std::fs::read_dir(root).into_iter().flatten().flatten() {
-        if !dir.file_name().to_string_lossy().contains(project) {
-            continue;
-        }
-        for f in std::fs::read_dir(dir.path()).into_iter().flatten().flatten() {
-            let p = f.path();
-            let newer = f
-                .metadata()
-                .ok()
-                .filter(|m| m.is_file())
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .is_some_and(|d| d.as_secs_f64() > start as f64);
-            if newer && p.extension().is_some_and(|e| e == "jsonl") {
-                out.push(p);
-            }
-        }
-    }
-    out.sort();
-    out
+    super::jsonl_under(root, |d| d.contains(project), |m| m > start as f64)
 }
 
 fn median(c: &[f64]) -> Value {
@@ -259,7 +256,10 @@ fn stat(w: &[&Wake]) -> Vec<(&'static str, Value)> {
         ("calls", Value::Num(c.iter().fold(0.0, |a, b| a + b))),
         ("median", median(&c)),
         ("p90", p90),
-        ("cache_read_m", Value::Num((cache / 10000.0).round() / 100.0)),
+        (
+            "cache_read_m",
+            Value::Num((cache / 10000.0).round() / 100.0),
+        ),
     ]
 }
 
@@ -293,34 +293,27 @@ fn report(since: &str, files: usize, w: &[Wake]) -> Value {
 }
 
 fn render(r: &Value) -> String {
-    let mut table = vec![[
+    const KEYS: [&str; 7] = [
         "trigger",
         "verdict",
         "wakes",
         "calls",
         "median",
         "p90",
-        "cache_read_M",
-    ]
-    .map(String::from)
-    .to_vec()];
+        "cache_read_m",
+    ];
+    let header = KEYS.map(|k| {
+        if k == "cache_read_m" {
+            "cache_read_M"
+        } else {
+            k
+        }
+    });
+    let mut table = vec![header.map(String::from).to_vec()];
     let mut all = r.at("all").clone();
     all.put("trigger", json::text("all"));
     for row in r.at("rows").items().iter().chain([&all]) {
-        table.push(
-            [
-                "trigger",
-                "verdict",
-                "wakes",
-                "calls",
-                "median",
-                "p90",
-                "cache_read_m",
-            ]
-            .iter()
-            .map(|k| json::or_dash(row.at(k)))
-            .collect(),
-        );
+        table.push(KEYS.iter().map(|k| json::or_dash(row.at(k))).collect());
     }
     let mut out = format!(
         "wakes in the last {} ({} transcripts; subagent transcripts not read)\n\n",
@@ -371,7 +364,12 @@ mod tests {
 
     fn scan(lines: &[&str], since: &str) -> Vec<Wake> {
         let mut out = Vec::new();
-        wakes(lines.join("\n").as_bytes(), since, &Verdicts::new(), &mut out);
+        wakes(
+            lines.join("\n").as_bytes(),
+            since,
+            &Verdicts::new(),
+            &mut out,
+        );
         out
     }
 
@@ -381,7 +379,9 @@ mod tests {
         format!(r#"{{"type":"user","timestamp":"{T}","message":{{"content":{content}}}}}"#)
     }
     fn reply(id: &str, read: u32) -> String {
-        format!(r#"{{"type":"assistant","message":{{"id":"{id}","usage":{{"cache_read_input_tokens":{read}}}}}}}"#)
+        format!(
+            r#"{{"type":"assistant","message":{{"id":"{id}","usage":{{"cache_read_input_tokens":{read}}}}}}}"#
+        )
     }
 
     #[test]
@@ -470,7 +470,11 @@ mod tests {
             calls,
             cache_read: 1e6,
         };
-        let r = report("24h", 1, &[w("human", 1.0), w("human", 4.0), w("peer-message", 9.0)]);
+        let r = report(
+            "24h",
+            1,
+            &[w("human", 1.0), w("human", 4.0), w("peer-message", 9.0)],
+        );
         assert_eq!(
             r.at("rows").to_json(),
             r#"[{"trigger":"peer-message","verdict":null,"wakes":1,"calls":9,"median":9,"p90":9,"cache_read_m":1},{"trigger":"human","verdict":null,"wakes":2,"calls":5,"median":2.5,"p90":4,"cache_read_m":2}]"#
@@ -482,6 +486,8 @@ mod tests {
         let text = render(&r);
         let last: Vec<&str> = text.lines().last().unwrap().split_whitespace().collect();
         assert_eq!(last, ["all", "-", "3", "14", "4", "9", "3"]);
-        assert!(text.starts_with("wakes in the last 24h (1 transcripts; subagent transcripts not read)\n\ntrigger"));
+        assert!(text.starts_with(
+            "wakes in the last 24h (1 transcripts; subagent transcripts not read)\n\ntrigger"
+        ));
     }
 }

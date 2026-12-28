@@ -63,7 +63,10 @@ pub(super) fn window(a: &super::Args, default_days: &str) -> Result<(f64, f64), 
     } else {
         now
     };
-    let days: f64 = a.value("--days", default_days).parse().map_err(|_| "bad --days")?;
+    let days: f64 = a
+        .value("--days", default_days)
+        .parse()
+        .map_err(|_| "bad --days")?;
     if !days.is_finite() {
         return Err("bad --days".into());
     }

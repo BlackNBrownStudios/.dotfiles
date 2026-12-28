@@ -14,7 +14,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::hash::Hash;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::burn_report::grouped;
 use super::burn_sources::{self as src, Item};
@@ -397,7 +397,10 @@ fn price_samples(prom: &mut Prom, at: f64) -> Result<Samples, String> {
     }
     let mut out = Samples::default();
     for ((sid, model), usd) in cost.items {
-        if let Some(t) = toks.get(&(sid.clone(), model.clone())).filter(|_| usd > 0.0) {
+        if let Some(t) = toks
+            .get(&(sid.clone(), model.clone()))
+            .filter(|_| usd > 0.0)
+        {
             out.entry(&model).push((sid, *t, usd));
         }
     }
@@ -452,26 +455,23 @@ fn measured_in_window(prom: &mut Prom, start: f64, end: f64) -> Result<Measured,
 
 /// {session: (runner, account)} from agentctl's call records.
 fn runner_calls(dir: &Path) -> HashMap<String, (Option<String>, String)> {
-    let mut files: Vec<_> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("calls.jsonl") && !n.ends_with(".gz"))
-        })
-        .collect();
-    files.sort();
+    let files = agent_core::paths::files_named(dir, |n| {
+        n.starts_with("calls.jsonl") && !n.ends_with(".gz")
+    });
     let mut out = HashMap::new();
     for f in files {
         for r in src::lines(&f) {
             let Some(sid) = r.at("session_id").as_str().filter(|s| !s.is_empty()) else {
                 continue;
             };
-            let agent = r.at("agent").as_str().filter(|s| !s.is_empty()).map(String::from);
-            let account = base(src::text(r.at("account"))).trim_start_matches('.').to_string();
+            let agent = r
+                .at("agent")
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(String::from);
+            let account = base(src::text(r.at("account")))
+                .trim_start_matches('.')
+                .to_string();
             out.insert(sid.to_string(), (agent, account));
         }
     }
@@ -573,6 +573,40 @@ struct Harness {
     sources: BTreeSet<String>,
 }
 
+/// Each non-Claude, non-gateway session's newest outcomes row before `end`: (those in the window,
+/// those before it).
+fn latest_rows(
+    files: &[PathBuf],
+    start: f64,
+    end: f64,
+) -> (Ordered<String, Value>, Ordered<String, Value>) {
+    let mut newest: Ordered<String, Value> = Ordered::default();
+    let mut before: Ordered<String, Value> = Ordered::default();
+    for f in files {
+        for r in src::lines(f) {
+            let at = r.at("updated_epoch").f();
+            let harness = src::text(r.at("harness"));
+            let gateway = GATEWAY_PROVIDERS.contains(&src::text(r.at("provider")));
+            if harness.is_empty() || harness.starts_with("claude") || gateway || at >= end {
+                continue;
+            }
+            let seen = if at >= start {
+                &mut newest
+            } else {
+                &mut before
+            };
+            let sid = r.at("session_id").to_json();
+            if seen
+                .get(&sid)
+                .is_none_or(|old| at >= old.at("updated_epoch").f())
+            {
+                seen.insert(sid, r);
+            }
+        }
+    }
+    (newest, before)
+}
+
 /// Every non-Claude harness from its session outcomes, tagged by its price source. An outcomes row
 /// is its session's running total, so a session books what it spent in [start, end): its newest row
 /// in the window less its newest row before it, never the whole total again on each day it updates.
@@ -586,39 +620,8 @@ fn other_harnesses(
     end: f64,
     root: &Path,
 ) -> (Ordered<String, Harness>, Vec<Row>, Vec<Value>) {
-    let mut files = Vec::new();
-    for dir in std::fs::read_dir(root).into_iter().flatten().flatten() {
-        for f in std::fs::read_dir(dir.path()).into_iter().flatten().flatten() {
-            let p = f.path();
-            let fresh = f
-                .metadata()
-                .ok()
-                .and_then(|m| m.modified().ok())
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .is_some_and(|d| d.as_secs_f64() >= start - BASELINE_LOOKBACK);
-            if fresh && p.extension().is_some_and(|e| e == "jsonl") {
-                files.push(p);
-            }
-        }
-    }
-    files.sort();
-    let mut newest: Ordered<String, Value> = Ordered::default();
-    let mut before: Ordered<String, Value> = Ordered::default();
-    for f in files {
-        for r in src::lines(&f) {
-            let at = r.at("updated_epoch").f();
-            let harness = src::text(r.at("harness"));
-            let gateway = GATEWAY_PROVIDERS.contains(&src::text(r.at("provider")));
-            if harness.is_empty() || harness.starts_with("claude") || gateway || at >= end {
-                continue;
-            }
-            let seen = if at >= start { &mut newest } else { &mut before };
-            let sid = r.at("session_id").to_json();
-            if seen.get(&sid).is_none_or(|old| at >= old.at("updated_epoch").f()) {
-                seen.insert(sid, r);
-            }
-        }
-    }
+    let files = super::jsonl_under(root, |_| true, |m| m >= start - BASELINE_LOOKBACK);
+    let (newest, before) = latest_rows(&files, start, end);
     let mut out: Ordered<String, Harness> = Ordered::default();
     let (mut rows, mut unpriced) = (Vec::new(), Vec::new());
     for (key, r) in &newest.items {
@@ -648,7 +651,12 @@ fn other_harnesses(
                 sid: sid.clone(),
                 measured: 0.0,
                 estimated: d,
-                origin: if truthy(r.at("runner")) { "runner" } else { "interactive" }.into(),
+                origin: if truthy(r.at("runner")) {
+                    "runner"
+                } else {
+                    "interactive"
+                }
+                .into(),
                 harness: json::text(&harness),
                 agent: r.at("agent").clone(),
                 account: Value::Null,
@@ -658,9 +666,9 @@ fn other_harnesses(
                 models: outcome_models(r, d),
                 tokens: match total {
                     Value::Null => Value::Null,
-                    t => Value::Num(
-                        (t.f() - was.map_or(0.0, |b| b.at("tokens_total").f())).max(0.0),
-                    ),
+                    t => {
+                        Value::Num((t.f() - was.map_or(0.0, |b| b.at("tokens_total").f())).max(0.0))
+                    }
                 },
                 provider: r.at("provider").clone(),
             });
@@ -733,156 +741,246 @@ fn cut_rows(cut: &Ordered<String, Bucket>, tokens: bool) -> Value {
     )
 }
 
-/// The fleet's cost over [start, end) for the transcript shard `acc` (burn_scan's): billed sessions
-/// keep their billed cost, the rest are priced from their tokens. An error names the store that did
-/// not answer.
-pub(super) fn price(acc: &Value, start: f64, end: f64) -> Result<Value, String> {
-    let mut prom = Prom::default();
-    let (fitted, unfit) = fit_rates(price_samples(&mut prom, end)?);
-    // only a model the window had too little to fit is carried; a fit tried and rejected stays unpriced
-    let mut carried = carried_rates(&agent_core::store::env_dir("TOKENS_DIR", "token-usage"));
-    carried.items.retain(|(m, _)| {
-        fitted.get(m).is_none() && unfit.get(m).is_none_or(|u| u == CARRY_UNFIT)
-    });
-    let mut rates = Ordered::default();
-    for (m, r) in fitted.items.iter().chain(&carried.items) {
-        rates.insert(m.clone(), r.clone());
-    }
-    let measured = measured_in_window(&mut prom, start, end)?;
-    let calls = runner_calls(&agent_core::paths::state_dir("AGENTCTL_STATE_DIR", "agentctl"));
-    let items = src::items(&agent_core::store::env_dir("AGENT_QUEUE_DIR", "queue"));
-    let passes = src::passes(&agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd"));
-    let mut registry: HashMap<String, Value> = HashMap::new();
-    for last in src::registry_files(&agent_core::store::env_dir("SESS_ROOT", "sessions")) {
-        registry.extend(last);
+/// The rates a window prices with: the fitted ones, then each carried one the window could not fit.
+struct Rates {
+    fitted: Ordered<String, Value>,
+    carried: Ordered<String, Value>,
+    unfit: HashMap<String, String>,
+    all: Ordered<String, Value>,
+}
+
+impl Rates {
+    fn read(prom: &mut Prom, end: f64) -> Result<Rates, String> {
+        let (fitted, unfit) = fit_rates(price_samples(prom, end)?);
+        // only a model the window had too little to fit is carried; a fit tried and rejected stays unpriced
+        let mut carried = carried_rates(&agent_core::store::env_dir("TOKENS_DIR", "token-usage"));
+        carried.items.retain(|(m, _)| {
+            fitted.get(m).is_none() && unfit.get(m).is_none_or(|u| u == CARRY_UNFIT)
+        });
+        let mut all = Ordered::default();
+        for (m, r) in fitted.items.iter().chain(&carried.items) {
+            all.insert(m.clone(), r.clone());
+        }
+        Ok(Rates {
+            fitted,
+            carried,
+            unfit,
+            all,
+        })
     }
 
-    let mut by_origin: Ordered<String, Bucket> = Ordered::default();
-    let mut by_runner: Ordered<String, Bucket> = Ordered::default();
-    let mut by_account: Ordered<String, Bucket> = Ordered::default();
-    let mut by_model: Ordered<String, Bucket> = Ordered::default();
-    let mut sess: Ordered<String, Session> = Ordered::default();
-    // a name the direct bills also fit is direct traffic, whatever the gateway calls its own routes
-    let gateway_models: BTreeSet<String> = prom
+    /// `tokens` (a {type: n} row) at `model`'s rate, None when it has none.
+    fn usd(&self, model: &str, tokens: &Value) -> Option<f64> {
+        let r = self.all.get(&model.to_string())?;
+        Some(
+            TOKEN_TYPES
+                .iter()
+                .map(|k| r.at(k).f() * tokens.at(k).f() / 1e6)
+                .sum(),
+        )
+    }
+}
+
+/// The models the gateway bills: a name the direct bills also fit is direct traffic, whatever the
+/// gateway calls its own routes.
+fn gateway_models(
+    prom: &mut Prom,
+    end: f64,
+    fitted: &Ordered<String, Value>,
+) -> Result<BTreeSet<String>, String> {
+    Ok(prom
         .query("sum by (model)(litellm_spend_metric_total)", end, end)?
         .iter()
         .filter_map(|s| label(s, "model"))
         .filter(|m| fitted.get(&m.to_string()).is_none())
         .map(String::from)
-        .collect();
-    for ((sid, model), (usd, runner)) in &measured.items {
-        if *usd > 0.0 && !gateway_models.contains(model) {
-            let s = sess.entry(sid);
-            s.measured += usd;
-            *s.models.entry(model) += usd;
-            if s.runner.is_none() {
-                s.runner.clone_from(runner);
-            }
-            by_model.entry(model).measured += usd;
-        }
-    }
-    let (mut tokens_all, mut tokens_est) = (0.0, 0.0);
-    let mut unpriced: Ordered<String, (f64, BTreeSet<String>)> = Ordered::default();
-    let mut gateway_sessions = BTreeSet::new();
-    let mut tok: Ordered<(String, String), &Value> = Ordered::default();
-    for t in acc.at("tok").items() {
-        let t = t.items();
-        if let [sid, model, counts, ..] = t {
-            tok.insert((sid.text(), src::text(model).to_string()), counts);
-        }
-    }
-    for ((sid, raw), t) in &tok.items {
-        let model = clean_model(Some(raw));
-        let n: f64 = TOKEN_TYPES.iter().map(|k| t.at(k).f()).sum();
-        tokens_all += n;
-        let s = sess.entry(sid);
-        if gateway_models.contains(&model) {
-            // metered: its dollars are the gateway line below
-            gateway_sessions.insert(sid.clone());
-            continue;
-        }
-        let usd = rates.get(&model).map(|r| {
-            TOKEN_TYPES
-                .iter()
-                .map(|k| r.at(k).f() * t.at(k).f() / 1e6)
-                .sum::<f64>()
-        });
-        s.priced += usd.unwrap_or(0.0);
-        s.partial |= usd.is_none();
-        s.tokens += n;
-        if s.measured > 0.0 {
-            continue;
-        }
-        tokens_est += n;
-        match usd {
-            None => {
-                let u = unpriced.entry(&model);
-                u.0 += n;
-                u.1.insert(sid.clone());
-            }
-            Some(usd) => {
-                s.estimated += usd;
-                *s.models.entry(&model) += usd;
-                by_model.entry(&model).estimated += usd;
+        .collect())
+}
+
+/// The Claude sessions of the window: billed dollars from the bills, estimated ones from the
+/// transcript tokens of the sessions with no bill.
+#[derive(Default)]
+struct Tally {
+    sess: Ordered<String, Session>,
+    by_model: Ordered<String, Bucket>,
+    unpriced: Ordered<String, (f64, BTreeSet<String>)>,
+    gateway_sessions: BTreeSet<String>,
+    tokens_all: f64,
+    tokens_est: f64,
+}
+
+impl Tally {
+    fn billed(&mut self, measured: &Measured, gateway: &BTreeSet<String>) {
+        for ((sid, model), (usd, runner)) in &measured.items {
+            if *usd > 0.0 && !gateway.contains(model) {
+                let s = self.sess.entry(sid);
+                s.measured += usd;
+                *s.models.entry(model) += usd;
+                if s.runner.is_none() {
+                    s.runner.clone_from(runner);
+                }
+                self.by_model.entry(model).measured += usd;
             }
         }
     }
 
-    // Calls a transcript never records (helper Haiku, compaction) show as billed sessions costing
-    // more than their transcript tokens price to. Unbilled sessions get that share as its own line,
-    // with the range the origins' mix allows.
-    let mut billed: Ordered<String, f64> = Ordered::default();
-    let mut priced_by: Ordered<String, f64> = Ordered::default();
-    let mut by_session = Vec::new();
-    let meta = acc.at("meta");
+    fn tokens(&mut self, acc: &Value, rates: &Rates, gateway: &BTreeSet<String>) {
+        let mut tok: Ordered<(String, String), &Value> = Ordered::default();
+        for t in acc.at("tok").items() {
+            if let [sid, model, counts, ..] = t.items() {
+                tok.insert((sid.text(), src::text(model).to_string()), counts);
+            }
+        }
+        for ((sid, raw), t) in &tok.items {
+            let model = clean_model(Some(raw));
+            let n: f64 = TOKEN_TYPES.iter().map(|k| t.at(k).f()).sum();
+            self.tokens_all += n;
+            let s = self.sess.entry(sid);
+            if gateway.contains(&model) {
+                // metered: its dollars are the gateway line
+                self.gateway_sessions.insert(sid.clone());
+                continue;
+            }
+            let usd = rates.usd(&model, t);
+            s.priced += usd.unwrap_or(0.0);
+            s.partial |= usd.is_none();
+            s.tokens += n;
+            if s.measured > 0.0 {
+                continue;
+            }
+            self.tokens_est += n;
+            match usd {
+                None => {
+                    let u = self.unpriced.entry(&model);
+                    u.0 += n;
+                    u.1.insert(sid.clone());
+                }
+                Some(usd) => {
+                    s.estimated += usd;
+                    *s.models.entry(&model) += usd;
+                    self.by_model.entry(&model).estimated += usd;
+                }
+            }
+        }
+    }
+}
+
+/// What names a session: its runner's call records, the queue items, the shepherd's passes and
+/// the session registry.
+struct Lookup {
+    calls: HashMap<String, (Option<String>, String)>,
+    items: Vec<Item>,
+    passes: BTreeSet<String>,
+    registry: HashMap<String, Value>,
+}
+
+impl Lookup {
+    fn read() -> Lookup {
+        let mut registry = HashMap::new();
+        for last in src::registry_files(&agent_core::store::env_dir("SESS_ROOT", "sessions")) {
+            registry.extend(last);
+        }
+        Lookup {
+            calls: runner_calls(&agent_core::paths::state_dir(
+                "AGENTCTL_STATE_DIR",
+                "agentctl",
+            )),
+            items: src::items(&agent_core::store::env_dir("AGENT_QUEUE_DIR", "queue")),
+            passes: src::passes(&agent_core::store::env_dir(
+                "FLEET_SHEPHERD_DIR",
+                "shepherd",
+            )),
+            registry,
+        }
+    }
+}
+
+/// The cuts of the Claude sessions, their rows, and per origin the billed dollars and what their
+/// tokens price to, for the helper share.
+#[derive(Default)]
+struct Cuts {
+    by_origin: Ordered<String, Bucket>,
+    by_runner: Ordered<String, Bucket>,
+    by_account: Ordered<String, Bucket>,
+    by_session: Vec<Row>,
+    billed: Ordered<String, f64>,
+    priced_by: Ordered<String, f64>,
+}
+
+/// One session's origin, the item it ran for, its runner name and its account.
+fn attribution<'a>(
+    sid: &str,
+    s: &Session,
+    meta: &Value,
+    look: &'a Lookup,
+) -> (String, Option<&'a Item>, String, String) {
+    let named = look
+        .items
+        .iter()
+        .any(|i| i.sessions.iter().any(|x| x == sid));
+    let (origin, it) = if meta.get(sid).is_some() || named {
+        src::origin(sid, meta, &look.items, &look.passes)
+    } else {
+        (
+            if s.runner.is_some() {
+                "runner"
+            } else {
+                "interactive"
+            }
+            .to_string(),
+            None,
+        )
+    };
+    let call = look.calls.get(sid);
+    let name = if look.passes.contains(sid) {
+        "shepherd".to_string()
+    } else {
+        call.and_then(|c| c.0.clone())
+            .or_else(|| s.runner.clone())
+            .unwrap_or_else(|| "unattributed".into())
+    };
+    let reg = look.registry.get(sid).unwrap_or(&Value::Null);
+    let account = login(src::text(reg.at("transcript")))
+        .map(String::from)
+        .or_else(|| call.map(|c| c.1.clone()).filter(|a| !a.is_empty()))
+        .unwrap_or_else(|| "unknown".into());
+    (origin, it, name, account)
+}
+
+fn cuts(tally: &Tally, meta: &Value, look: &Lookup) -> Cuts {
+    let mut c = Cuts::default();
     let no_item = Item::default();
-    for (sid, s) in &sess.items {
-        let named = items.iter().any(|i| i.sessions.iter().any(|x| x == sid));
-        let (origin, it) = if meta.get(sid).is_some() || named {
-            src::origin(sid, meta, &items, &passes)
-        } else {
-            (
-                if s.runner.is_some() { "runner" } else { "interactive" }.to_string(),
-                None,
-            )
-        };
-        let call = calls.get(sid);
-        let name = if passes.contains(sid) {
-            "shepherd".to_string()
-        } else {
-            call.and_then(|c| c.0.clone())
-                .or_else(|| s.runner.clone())
-                .unwrap_or_else(|| "unattributed".into())
-        };
-        let reg = registry.get(sid).unwrap_or(&Value::Null);
-        let account = login(src::text(reg.at("transcript")))
-            .map(String::from)
-            .or_else(|| call.map(|c| c.1.clone()).filter(|a| !a.is_empty()))
-            .unwrap_or_else(|| "unknown".into());
+    for (sid, s) in &tally.sess.items {
+        let (origin, it, name, account) = attribution(sid, s, meta, look);
         let attended = matches!(origin.as_str(), "runner" | "shepherd");
-        by_origin.entry(&origin).add(s.measured, s.estimated);
-        by_account.entry(&account).add(s.measured, s.estimated);
+        c.by_origin.entry(&origin).add(s.measured, s.estimated);
+        c.by_account.entry(&account).add(s.measured, s.estimated);
         if attended {
-            by_runner.entry(&name).add(s.measured, s.estimated);
+            c.by_runner.entry(&name).add(s.measured, s.estimated);
         }
         // a session that cost nothing has no row, never a $0 one
         if s.measured + s.estimated > 0.0 {
             let i = it.unwrap_or(&no_item);
             let cwd = meta.at(sid).items().get(1).map_or("", src::text);
             let agent = if attended {
-                name.clone()
+                name
             } else if !i.tmux.is_empty() {
                 i.tmux.clone()
             } else {
                 base(cwd).to_string()
             };
+            let reg = look.registry.get(sid).unwrap_or(&Value::Null);
             let harness = reg.at("harness");
-            by_session.push(Row {
+            c.by_session.push(Row {
                 sid: json::text(sid),
                 measured: s.measured,
                 estimated: s.estimated,
                 origin: origin.clone(),
-                harness: if truthy(harness) { harness.clone() } else { json::text("claude") },
+                harness: if truthy(harness) {
+                    harness.clone()
+                } else {
+                    json::text("claude")
+                },
                 agent: json::str_or_null(&agent),
                 account: json::text(&account),
                 project: if i.project.is_empty() {
@@ -898,48 +996,44 @@ pub(super) fn price(acc: &Value, start: f64, end: f64) -> Result<Value, String> 
             });
         }
         if s.measured > 0.0 && s.priced > 0.0 && !s.partial {
-            *billed.entry(&origin) += s.measured;
-            *priced_by.entry(&origin) += s.priced;
+            *c.billed.entry(&origin) += s.measured;
+            *c.priced_by.entry(&origin) += s.priced;
         }
     }
-    let measured_usd: f64 = sess.values().map(|s| s.measured).sum();
-    let estimated_usd: f64 = sess.values().map(|s| s.estimated).sum();
-    let share = if priced_by.items.is_empty() {
+    c
+}
+
+/// Calls a transcript never records (helper Haiku, compaction) show as billed sessions costing
+/// more than their transcript tokens price to. Unbilled sessions get that share as its own line,
+/// with the range the origins' mix allows: (the share, the top of its range).
+fn helper_share(c: &Cuts) -> (f64, f64) {
+    let share = if c.priced_by.items.is_empty() {
         0.0
     } else {
-        (billed.values().sum::<f64>() / priced_by.values().sum::<f64>() - 1.0).max(0.0)
+        (c.billed.values().sum::<f64>() / c.priced_by.values().sum::<f64>() - 1.0).max(0.0)
     };
-    let top = billed
+    let top = c
+        .billed
         .items
         .iter()
         .filter(|(_, b)| *b >= HELPER_MIN_BILLED)
-        .map(|(o, b)| b / priced_by.get(o).copied().unwrap_or(0.0) - 1.0)
+        .map(|(o, b)| b / c.priced_by.get(o).copied().unwrap_or(0.0) - 1.0)
         .fold(0.0, f64::max);
+    (share, top)
+}
 
-    let gateway: f64 = prom
-        .query(
-            &format!(
-                "sum(increase(litellm_spend_metric_total[{}s]))",
-                (end - start) as i64
-            ),
-            end,
-            start,
-        )?
-        .iter()
-        .map(value)
-        .sum();
-    let (harnesses, other_rows, other_unpriced) = other_harnesses(
-        start,
-        end,
-        &agent_core::store::env_dir("OUTCOMES_ROOT", "outcomes"),
-    );
-    by_session.extend(other_rows);
+/// The non-Claude harness lines and the gateway's metered one, and the harness lines' dollars.
+fn other_cut(
+    harnesses: &Ordered<String, Harness>,
+    gateway: f64,
+    gateway_sessions: usize,
+) -> (Value, f64) {
     let mut other = Value::Obj(Vec::new());
-    let mut priced_other = 0.0;
+    let mut priced = 0.0;
     for (k, h) in &harnesses.items {
         let usd = rounded(h.usd, 2);
         // a price table or the harness's own sum, never a bill
-        priced_other += usd.f();
+        priced += usd.f();
         let sources: Vec<&str> = h.sources.iter().map(String::as_str).collect();
         other.put(
             k,
@@ -955,33 +1049,171 @@ pub(super) fn price(acc: &Value, start: f64, end: f64) -> Result<Value, String> 
         "gateway",
         Value::obj(vec![
             ("usd", rounded(gateway, 2)),
-            ("sessions", json::count(gateway_sessions.len())),
-            ("priced", json::count(gateway_sessions.len())),
+            ("sessions", json::count(gateway_sessions)),
+            ("priced", json::count(gateway_sessions)),
             ("source", json::text("metered")),
         ]),
     );
-    let helper_usd = estimated_usd * share;
-    // By project: the session rows grouped, so a project row is the sum of its sessions' rows.
-    let mut by_project: Ordered<String, Bucket> = Ordered::default();
-    for r in &by_session {
-        let key = if truthy(&r.project) { r.project.text() } else { "?".into() };
-        let b = by_project.entry(&key);
+    (other, priced)
+}
+
+/// By project: the session rows grouped, so a project row is the sum of its sessions' rows.
+fn by_project(rows: &[Row]) -> Ordered<String, Bucket> {
+    let mut out: Ordered<String, Bucket> = Ordered::default();
+    for r in rows {
+        let key = if truthy(&r.project) {
+            r.project.text()
+        } else {
+            "?".into()
+        };
+        let b = out.entry(&key);
         b.add(r.measured, r.estimated);
         b.tokens += r.tokens.f();
     }
-    let total_usd = measured_usd + gateway + estimated_usd + helper_usd + priced_other;
-    let session_usd: f64 = by_session.iter().map(Row::usd).sum();
-    let session_tokens: f64 = by_session.iter().map(|r| r.tokens.f()).sum();
-    by_session.sort_by(|a, b| {
+    out
+}
+
+fn unpriced_value(tally: &Tally, rates: &Rates) -> Value {
+    Value::Obj(
+        tally
+            .unpriced
+            .items
+            .iter()
+            .map(|(m, (n, sids))| {
+                let why = rates
+                    .unfit
+                    .get(m)
+                    .map_or("no billed sessions", String::as_str);
+                (
+                    m.clone(),
+                    Value::obj(vec![
+                        ("tokens", Value::Num(*n)),
+                        ("sessions", json::count(sids.len())),
+                        ("why", json::text(why)),
+                    ]),
+                )
+            })
+            .collect(),
+    )
+}
+
+fn coverage_value(tally: &Tally) -> Value {
+    let billed: Vec<&Session> = tally.sess.values().filter(|s| s.measured > 0.0).collect();
+    let n = tally.sess.items.len();
+    Value::obj(vec![
+        ("tokens", Value::Num(tally.tokens_all)),
+        ("tokens_estimated", Value::Num(tally.tokens_est)),
+        (
+            "estimated_token_share",
+            if tally.tokens_all != 0.0 {
+                rounded(tally.tokens_est / tally.tokens_all, 4)
+            } else {
+                Value::Null
+            },
+        ),
+        ("sessions", json::count(n)),
+        ("sessions_estimated", json::count(n - billed.len())),
+        ("sessions_billed", json::count(billed.len())),
+        (
+            "sessions_billed_no_transcript",
+            json::count(billed.iter().filter(|s| s.tokens == 0.0).count()),
+        ),
+    ])
+}
+
+/// The window's dollars, each to the cent: billed Claude, the gateway, estimated Claude, its helper
+/// share and the other harnesses.
+struct Totals {
+    measured: f64,
+    gateway: f64,
+    estimated: f64,
+    helper: f64,
+    helper_top: f64,
+    other: f64,
+}
+
+fn total_value(t: &Totals, rows: &[Row]) -> Value {
+    let usd = t.measured + t.gateway + t.estimated + t.helper + t.other;
+    let session_usd: f64 = rows.iter().map(Row::usd).sum();
+    Value::obj(vec![
+        ("usd", rounded(usd, 2)),
+        ("measured", rounded(t.measured + t.gateway, 2)),
+        ("claude_measured", rounded(t.measured, 2)),
+        ("estimated", rounded(t.estimated + t.helper + t.other, 2)),
+        ("helper_usd", rounded(t.helper, 2)),
+        (
+            "helper_range",
+            Value::Arr(vec![
+                Value::Num(0.0),
+                rounded(t.estimated * t.helper_top, 2),
+            ]),
+        ),
+        // Who bills it: API cash is the gateway's metered line, the only dollars a meter bills
+        // (whose allowance pays it is the budget ledger's paid_by). Subscription burn is the rest,
+        // the list-price value of work on the Claude logins and the flat-plan harnesses.
+        ("cash", rounded(t.gateway, 2)),
+        (
+            "burn",
+            rounded(rounded(usd, 2).f() - rounded(t.gateway, 2).f(), 2),
+        ),
+        // The session rows' count and tokens, and the dollars no row carries (the gateway's
+        // metered line, the helper estimate, a harness line with no session id).
+        ("sessions", json::count(rows.len())),
+        (
+            "tokens",
+            Value::Num(rows.iter().map(|r| r.tokens.f()).sum()),
+        ),
+        ("unattributed", rounded(usd - session_usd, 2)),
+    ])
+}
+
+/// The fleet's cost over [start, end) for the transcript shard `acc` (burn_scan's): billed sessions
+/// keep their billed cost, the rest are priced from their tokens. An error names the store that did
+/// not answer.
+pub(super) fn price(acc: &Value, start: f64, end: f64) -> Result<Value, String> {
+    let mut prom = Prom::default();
+    let rates = Rates::read(&mut prom, end)?;
+    let measured = measured_in_window(&mut prom, start, end)?;
+    let gateway_models = gateway_models(&mut prom, end, &rates.fitted)?;
+    let mut tally = Tally::default();
+    tally.billed(&measured, &gateway_models);
+    tally.tokens(acc, &rates, &gateway_models);
+    let mut c = cuts(&tally, acc.at("meta"), &Lookup::read());
+    let (share, helper_top) = helper_share(&c);
+    let window = format!(
+        "sum(increase(litellm_spend_metric_total[{}s]))",
+        (end - start) as i64
+    );
+    let gateway: f64 = prom.query(&window, end, start)?.iter().map(value).sum();
+    let outcomes = agent_core::store::env_dir("OUTCOMES_ROOT", "outcomes");
+    let (harnesses, other_rows, mut other_unpriced) = other_harnesses(start, end, &outcomes);
+    c.by_session.extend(other_rows);
+    let (other, priced_other) = other_cut(&harnesses, gateway, tally.gateway_sessions.len());
+    let estimated: f64 = tally.sess.values().map(|s| s.estimated).sum();
+    let totals = Totals {
+        measured: tally.sess.values().map(|s| s.measured).sum(),
+        gateway,
+        estimated,
+        helper: estimated * share,
+        helper_top,
+        other: priced_other,
+    };
+    let by_project = by_project(&c.by_session);
+    let total = total_value(&totals, &c.by_session);
+    c.by_session.sort_by(|a, b| {
         b.usd()
             .total_cmp(&a.usd())
             .then_with(|| a.sid.text().cmp(&b.sid.text()))
     });
-    let mut other_unpriced = other_unpriced;
     other_unpriced.sort_by_key(|r| r.at("sid").text());
-
-    let billed_sessions: Vec<&Session> = sess.values().filter(|s| s.measured > 0.0).collect();
     let now = crate::clock::now();
+    let rates_from = rates
+        .carried
+        .items
+        .iter()
+        .filter(|(m, _)| tally.by_model.get(m).is_some_and(|b| b.estimated > 0.0))
+        .map(|(m, r)| (m.clone(), r.at("from").clone()))
+        .collect();
     Ok(Value::obj(vec![
         ("schema", Value::Num(1.0)),
         (
@@ -993,95 +1225,15 @@ pub(super) fn price(acc: &Value, start: f64, end: f64) -> Result<Value, String> 
         ),
         ("as_of", json::text(&crate::clock::local_is(now))),
         ("as_of_epoch", Value::Num(now as f64)),
-        ("rates", Value::Obj(rates.items.clone())),
-        (
-            "rates_from",
-            Value::Obj(
-                carried
-                    .items
-                    .iter()
-                    .filter(|(m, _)| by_model.get(m).is_some_and(|b| b.estimated > 0.0))
-                    .map(|(m, r)| (m.clone(), r.at("from").clone()))
-                    .collect(),
-            ),
-        ),
-        (
-            "unpriced",
-            Value::Obj(
-                unpriced
-                    .items
-                    .iter()
-                    .map(|(m, (n, sids))| {
-                        let why = unfit.get(m).map_or("no billed sessions", String::as_str);
-                        (
-                            m.clone(),
-                            Value::obj(vec![
-                                ("tokens", Value::Num(*n)),
-                                ("sessions", json::count(sids.len())),
-                                ("why", json::text(why)),
-                            ]),
-                        )
-                    })
-                    .collect(),
-            ),
-        ),
-        (
-            "coverage",
-            Value::obj(vec![
-                ("tokens", Value::Num(tokens_all)),
-                ("tokens_estimated", Value::Num(tokens_est)),
-                (
-                    "estimated_token_share",
-                    if tokens_all != 0.0 {
-                        rounded(tokens_est / tokens_all, 4)
-                    } else {
-                        Value::Null
-                    },
-                ),
-                ("sessions", json::count(sess.items.len())),
-                (
-                    "sessions_estimated",
-                    json::count(sess.items.len() - billed_sessions.len()),
-                ),
-                ("sessions_billed", json::count(billed_sessions.len())),
-                (
-                    "sessions_billed_no_transcript",
-                    json::count(billed_sessions.iter().filter(|s| s.tokens == 0.0).count()),
-                ),
-            ]),
-        ),
-        (
-            "total",
-            Value::obj(vec![
-                ("usd", rounded(total_usd, 2)),
-                ("measured", rounded(measured_usd + gateway, 2)),
-                ("claude_measured", rounded(measured_usd, 2)),
-                ("estimated", rounded(estimated_usd + helper_usd + priced_other, 2)),
-                ("helper_usd", rounded(helper_usd, 2)),
-                (
-                    "helper_range",
-                    Value::Arr(vec![Value::Num(0.0), rounded(estimated_usd * top, 2)]),
-                ),
-                // Who bills it: API cash is the gateway's metered line, the only dollars a meter
-                // bills (whose allowance pays it is the budget ledger's paid_by). Subscription burn
-                // is the rest, the list-price value of work on the Claude logins and the flat-plan
-                // harnesses.
-                ("cash", rounded(gateway, 2)),
-                (
-                    "burn",
-                    rounded(rounded(total_usd, 2).f() - rounded(gateway, 2).f(), 2),
-                ),
-                // The session rows' count and tokens, and the dollars no row carries (the gateway's
-                // metered line, the helper estimate, a harness line with no session id).
-                ("sessions", json::count(by_session.len())),
-                ("tokens", Value::Num(session_tokens)),
-                ("unattributed", rounded(total_usd - session_usd, 2)),
-            ]),
-        ),
-        ("by_origin", cut_rows(&by_origin, false)),
-        ("by_runner", cut_rows(&by_runner, false)),
-        ("by_account", cut_rows(&by_account, false)),
-        ("by_model", cut_rows(&by_model, false)),
+        ("rates", Value::Obj(rates.all.items.clone())),
+        ("rates_from", Value::Obj(rates_from)),
+        ("unpriced", unpriced_value(&tally, &rates)),
+        ("coverage", coverage_value(&tally)),
+        ("total", total),
+        ("by_origin", cut_rows(&c.by_origin, false)),
+        ("by_runner", cut_rows(&c.by_runner, false)),
+        ("by_account", cut_rows(&c.by_account, false)),
+        ("by_model", cut_rows(&tally.by_model, false)),
         ("by_project", cut_rows(&by_project, true)),
         ("other_harness", other),
         // Every session the window priced, dearest first, to the tenth of a cent so short calls
@@ -1089,11 +1241,36 @@ pub(super) fn price(acc: &Value, start: f64, end: f64) -> Result<Value, String> 
         // estimate, which no session can be charged with.
         (
             "by_session",
-            Value::Arr(by_session.iter().map(Row::value).collect()),
+            Value::Arr(c.by_session.iter().map(Row::value).collect()),
         ),
         // Non-Claude sessions with tokens and no price: spend unknown, never $0.
         ("unpriced_sessions", Value::Arr(other_unpriced)),
     ]))
+}
+
+/// Which fleet peers' transcripts the scan read, and why each other one is unread.
+fn peers_line(peers: &Value) -> String {
+    let read: Vec<&str> = peers.at("read").items().iter().map(src::text).collect();
+    let mut unread: Vec<_> = peers.at("unread").entries().iter().collect();
+    unread.sort_by(|a, b| a.0.cmp(&b.0));
+    let unread: Vec<String> = unread
+        .iter()
+        .map(|(h, why)| format!("{h}: {}", why.text()))
+        .collect();
+    let read = if read.is_empty() {
+        "none".into()
+    } else {
+        read.join(", ")
+    };
+    let mut out = format!("peers read: {read}");
+    if !unread.is_empty() {
+        let _ = write!(
+            out,
+            "  (unread, their sessions count by bill only: {})",
+            unread.join("; ")
+        );
+    }
+    out
 }
 
 fn render(d: &Value) -> String {
@@ -1127,23 +1304,7 @@ fn render(d: &Value) -> String {
         c.at("sessions_billed_no_transcript").text(),
         c.at("sessions_billed").text()
     );
-    let peers = d.at("peers");
-    let read: Vec<&str> = peers.at("read").items().iter().map(src::text).collect();
-    let mut unread: Vec<_> = peers.at("unread").entries().iter().collect();
-    unread.sort_by(|a, b| a.0.cmp(&b.0));
-    let unread: Vec<String> = unread
-        .iter()
-        .map(|(h, why)| format!("{h}: {}", why.text()))
-        .collect();
-    let read = if read.is_empty() { "none".into() } else { read.join(", ") };
-    let _ = write!(out, "peers read: {read}");
-    if !unread.is_empty() {
-        let _ = write!(
-            out,
-            "  (unread, their sessions count by bill only: {})",
-            unread.join("; ")
-        );
-    }
+    out.push_str(&peers_line(d.at("peers")));
     out.push('\n');
     for (k, v) in d.at("by_origin").entries() {
         let _ = writeln!(
@@ -1163,7 +1324,12 @@ fn render(d: &Value) -> String {
         "  {:<14} ${:>9}  estimated, range $0 to ${}",
         "helper calls",
         g2(t.at("helper_usd")),
-        g2(&t.at("helper_range").items().get(1).cloned().unwrap_or(Value::Null))
+        g2(&t
+            .at("helper_range")
+            .items()
+            .get(1)
+            .cloned()
+            .unwrap_or(Value::Null))
     );
     for (m, day) in d.at("rates_from").entries() {
         let _ = writeln!(
@@ -1286,8 +1452,8 @@ mod tests {
 
     #[test]
     fn outcome_models_scale_the_split_or_join_the_names() {
-        let r = json::parse(r#"{"cost_by_model":{"a":3,"<synthetic>":5,"b":1},"cost_usd":4}"#)
-            .unwrap();
+        let r =
+            json::parse(r#"{"cost_by_model":{"a":3,"<synthetic>":5,"b":1},"cost_usd":4}"#).unwrap();
         assert_eq!(
             outcome_models(&r, 2.0),
             vec![("a".into(), 1.5), ("b".into(), 0.5)]

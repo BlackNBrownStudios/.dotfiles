@@ -40,6 +40,8 @@ pub mod tokens;
 pub mod transcript;
 mod wakes;
 
+use std::path::{Path, PathBuf};
+
 use crate::front::Verb;
 
 /// The verbs the front runs here.
@@ -123,11 +125,41 @@ fn put(text: &str) -> i32 {
     }
 }
 
+/// The `*.jsonl` files one level under the folders of `root` whose name `dir` passes and whose mtime
+/// (epoch seconds) `fresh` passes, in byte order.
+fn jsonl_under(
+    root: &Path,
+    dir: impl Fn(&str) -> bool,
+    fresh: impl Fn(f64) -> bool,
+) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for d in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        if !dir(&d.file_name().to_string_lossy()) {
+            continue;
+        }
+        for f in std::fs::read_dir(d.path()).into_iter().flatten().flatten() {
+            let p = f.path();
+            let new = f
+                .metadata()
+                .ok()
+                .filter(|m| m.is_file())
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .is_some_and(|t| fresh(t.as_secs_f64()));
+            if new && p.extension().is_some_and(|e| e == "jsonl") {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 /// Where Claude Code keeps its transcripts: `$PROJECTS_ROOT`, else `~/.claude/projects`.
-fn projects_root() -> std::path::PathBuf {
+fn projects_root() -> PathBuf {
     std::env::var_os("PROJECTS_ROOT")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(crate::var("HOME")).join(".claude/projects"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(crate::var("HOME")).join(".claude/projects"))
 }
 
 /// A verb called without its positional: its usage line, exit 2.
