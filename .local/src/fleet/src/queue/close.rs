@@ -245,34 +245,39 @@ fn verify_epic(f: &Path) -> Option<String> {
     Some(id.to_lowercase())
 }
 
-/// Whether `s` carries `#of/<epic>` (`of/<epic>` for a row's tag) as a whole tag: `of/gm-5` is not
-/// `of/gm-50`.
+/// Whether `s` carries `#of/<epic>` (`of/<epic>` for a row's tag) as a whole tag: `of/gm-5` is neither
+/// `of/gm-50` nor `of/gm-5_b`, and `prof/gm-5` is none; a tab, bracket or sentence mark around it is no part of it.
 fn names_epic(s: &str, epic: &str) -> bool {
     let (s, want) = (s.to_lowercase(), format!("of/{epic}"));
+    let id_char = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '/');
     s.match_indices(&want).any(|(i, _)| {
         let tail = s[i + want.len()..].chars().next();
-        (i == 0 || s[..i].ends_with(['#', ' ']))
-            && !tail.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-')
+        !s[..i].chars().next_back().is_some_and(id_char) && !tail.is_some_and(id_char)
     })
 }
 
 /// Whether the feed (`notes board --json --waiting`) carries a gap of `epic`: an open or waiting row
-/// tagged `#of/<epic>` that is no verify of it, or a line in the outbox or an Inbox naming it, where the
+/// tagged `#of/<epic>` that is no verify of it, or such a line in the outbox or an Inbox, where the
 /// brief's `notes ptask --owner agent add` puts a gap row until inbox-triage files it.
 fn epic_gap_filed(feed: &board::Board, epic: &str) -> bool {
     let row = |r: &board::Row| {
         r.open() && !r.title.starts_with(VERIFY_TITLE) && r.tags.iter().any(|t| names_epic(t, epic))
     };
-    feed.rows.iter().chain(&feed.waiting).any(row) || feed.inbox.iter().any(|l| names_epic(l, epic))
+    feed.rows.iter().chain(&feed.waiting).any(row)
+        || feed
+            .inbox
+            .iter()
+            .any(|l| !l.contains(VERIFY_TITLE) && names_epic(l, epic))
 }
 
 /// The refusal of a verify item closed ok while its epic is still open and no gap row of it was filed: the
 /// run closes the epic on its proof or files a row per gap, else no landing queues the epic's next verify
 /// and it sits in landed_unverified (20 verify items closed ok in 3 days while it stayed at 8, ar-11555).
-/// A board that cannot be read, or an epic it does not find, is no refusal.
-fn verify_open(f: &Path, slug: &str) -> Option<String> {
+/// A board that cannot be read, or an epic it does not find, is no refusal. `notes` is the board's
+/// reader ([`board::NOTES`]).
+fn verify_open(notes: &str, f: &Path, slug: &str) -> Option<String> {
     let epic = verify_epic(f)?;
-    let st = board::read(board::NOTES, "", &[epic.clone()])?;
+    let st = board::read(notes, "", &[epic.clone()])?;
     if !st.rows.iter().any(|r| {
         r.open()
             && r.id
@@ -281,7 +286,7 @@ fn verify_open(f: &Path, slug: &str) -> Option<String> {
     }) {
         return None;
     }
-    let feed = board::read_live(board::NOTES, "")?;
+    let feed = board::read_live(notes, "")?;
     (!epic_gap_filed(&feed, &epic)).then(|| format!(
         "{slug} verifies epic {epic}, which is still open, and no open row, outbox or Inbox line carries #of/{epic}, so done ok would leave the epic landed and unverified with nothing to check it again. Close the epic on its proof (notes ptask <project> done {epic} --proof \"<evidence>\"), or file one gap row per gap (notes ptask <project> --owner agent add --detail \"goal: ...\" --detail \"check: ...\" -- \"fix(<area>): <gap> #of/{epic}\"), then close; when only the human can judge it, agent-ask post --task {slug} holds the item on their answer"
     ))
@@ -308,7 +313,7 @@ fn close_check(c: &Call, who: &str) -> Result<i32, String> {
             "{slug} is phase {open} of {plan}, still \"- [ ]\" there, and has no pr:, so done ok would close it with nothing left to run that phase. A phase split into rows (notes ptask split <its row>) closes ok while one of them is open. A stopped phase is held: agent-ask post --task {slug}, which reap holds the item on once its session is gone, or an after: hold on the item that unblocks it (one-shot references/landing.md \"Blocked on another queue item\"). A phase that needed no change ticks its box \"(no PR: <why>)\" first; work no longer wanted closes done --status cancelled --why \"<why>\""
         ), EX_PHASE_OPEN));
     }
-    if let Some(m) = verify_open(f, &slug) {
+    if let Some(m) = verify_open(board::NOTES, f, &slug) {
         return Ok(refuse(&m, EX_NO));
     }
     let lbo = end == "landed_by_other";
@@ -764,6 +769,73 @@ mod tests {
             !names_epic("#prof/gm-5", "gm-5"),
             "the tag must start at of/"
         );
+        assert!(
+            names_epic("fix: x\t(#of/gm-5).", "gm-5"),
+            "a tab, bracket or stop is no part of the tag"
+        );
+        assert!(!names_epic("#of/gm-5_b", "gm-5"));
+        assert!(
+            !epic_gap_filed(
+                &feed(
+                    "",
+                    r#"{"raw":"- [ ] check(epics): verify gm-5 x #of/gm-5"}"#
+                ),
+                "gm-5"
+            ),
+            "the verify's own story row waiting in an Inbox is no gap"
+        );
+    }
+
+    #[test]
+    fn verify_open_refuses_only_an_open_epic_with_no_gap_filed() {
+        let w = world("close-verify-open");
+        let notes = w.s.0.join("bin/notes");
+        write(
+            &notes,
+            "#!/bin/sh\ncase \"$*\" in *--id*) cat \"$0.id\" ;; *) cat \"$0.feed\" ;; esac\n",
+        );
+        fs::set_permissions(&notes, fs::Permissions::from_mode(0o755)).unwrap();
+        let (n, ns) = (notes.display().to_string(), |e: &str| {
+            format!("{}.{e}", notes.display())
+        });
+        let epic =
+            |st: &str| format!(r#"{{"rows":[{{"id":"gm-5","type":"epic","state":"{st}"}}]}}"#);
+        let f = w.item(
+            "running",
+            "v",
+            "title: check(epics): verify gm-5 ranked\n",
+            "t",
+        );
+        let f = Path::new(&f);
+        write(Path::new(&ns("id")), &epic("open"));
+        write(
+            Path::new(&ns("feed")),
+            r#"{"rows":[],"inbox":{"lines":[]}}"#,
+        );
+        let m = verify_open(&n, f, "v").expect("an open epic with no gap is refused");
+        assert!(m.contains("epic gm-5, which is still open"), "{m}");
+        write(
+            Path::new(&ns("feed")),
+            r#"{"rows":[],"inbox":{"lines":[{"raw":"- [ ] fix(ui): lobby #of/gm-5"}]}}"#,
+        );
+        assert_eq!(
+            verify_open(&n, f, "v"),
+            None,
+            "a gap in the outbox lets it close"
+        );
+        // NEGATIVE CONTROLS: a closed epic, an unreadable board, another item
+        write(Path::new(&ns("feed")), r#"{"rows":[]}"#);
+        write(Path::new(&ns("id")), &epic("done"));
+        assert_eq!(verify_open(&n, f, "v"), None, "a closed epic is verified");
+        write(Path::new(&ns("id")), "not json");
+        assert_eq!(
+            verify_open(&n, f, "v"),
+            None,
+            "an unreadable board judges nothing"
+        );
+        let g = w.item("running", "x", "title: fix(ui): verify gm-5\n", "t");
+        write(Path::new(&ns("id")), &epic("open"));
+        assert_eq!(verify_open(&n, Path::new(&g), "x"), None);
     }
 
     #[test]
