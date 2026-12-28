@@ -26,6 +26,7 @@ key arm_key
 key artifact
 key artifacts
 key as_of
+key ask # the id of an ask that holds an idle epic (epics.rs IdleAsk)
 key ask_id
 key assignee
 key assignee_href
@@ -35,6 +36,7 @@ key at
 key attach
 key audit_of
 key author
+key blocked_by # the steps holding an epic (ids and states), read for `ask <id>`, never shown (epics.rs)
 key bar_label # a chart bar's axis word, a day or a month (spend_history.rs)
 key base
 key before_version
