@@ -151,7 +151,8 @@ EOF
   assert_line 'fast computed'
 }
 
-# shard_files <event> <shard>: the files the fast job's step gives that shard, run in the current directory
+# shard_files <event> <shard>: the files the fast job's step gives that shard, run in the current directory. Each is
+# named from tests/, where make runs: named from the root, all 30 shards of run 52372271891 found no file (#7129).
 shard_files() {
   python3 -I -c 'import sys, yaml
 steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"]["steps"]
@@ -165,7 +166,7 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   shards=$(sed -nE "s/^        shard: .*\|\| '(.*)'\) \}\}$/\1/p" "$WF" | jq -r '.[]')
   [ "$(grep -c . <<<"$shards")" -eq 30 ] || fail "not the 30 shards: $shards"
   while read -r s; do shard_files merge_group "$s"; done <<<"$shards" | sort >"$BATS_TEST_TMPDIR/dealt"
-  run diff "$BATS_TEST_TMPDIR/dealt" <(git ls-files 'tests/unit/*.bats' 'tests/integ/*.bats' | sort)
+  run diff "$BATS_TEST_TMPDIR/dealt" <(git ls-files 'tests/unit/*.bats' 'tests/integ/*.bats' | sed 's#^tests/##' | sort)
   assert_success
   # A pull request, in a repo of its own: one file edited, one deleted, one left alone.
   git init -q "$BATS_TEST_TMPDIR/r" && cd "$BATS_TEST_TMPDIR/r"
@@ -177,9 +178,9 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   echo 2 >tests/unit/sub/edited.bats && git rm -q tests/unit/gone.bats && git commit -qam change
   run shard_files pull_request 'unit 1/1'
   assert_success
-  assert_output "$(printf '%s\n' tests/unit/broad.bats tests/unit/sub/edited.bats)"
+  assert_output "$(printf '%s\n' unit/broad.bats unit/sub/edited.bats)"
   run shard_files pull_request 'integ 1/1'
-  assert_output tests/integ/tree.bats
+  assert_output integ/tree.bats
 }
 
 # rust_parts <wf> <event>: what each part of the rust job does on <event>, one a line: "<part>: <what its Rust gate

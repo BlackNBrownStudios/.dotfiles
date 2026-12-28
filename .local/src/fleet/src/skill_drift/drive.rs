@@ -114,6 +114,7 @@ impl Ctx {
         self.check_heading(s, &text);
         self.check_argsub(s, &text);
         self.check_gh_watch(s, &text);
+        self.check_bare_claude(s, &text);
         self.admit(s, m, &text);
         self.check_replaces(s, m, &text);
     }

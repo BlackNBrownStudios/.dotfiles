@@ -115,6 +115,18 @@ fn argsub(line: &str) -> bool {
     false
 }
 
+/// The body lines that start `~/.local/bin/claude -p`; a line that says never to run it is not a
+/// lesson in running it.
+fn bare_claude_lines(text: &str) -> Vec<String> {
+    let never = Ere::new("[Nn]ever `[^`]*`");
+    let bare = Ere::new("\\.local/bin/claude\"?( [^`|;]*)? (-p|--print)([^a-z-]|$)");
+    body_lines(text)
+        .iter()
+        .map(|l| never.replace(l, "", true))
+        .filter(|l| bare.is_match(l))
+        .collect()
+}
+
 /// ADMIT: an `agent-queue add --from <who>` with no `--running` (or `--plan`) is board-only: it
 /// exits 5 and queues nothing. Each hit is (the line it starts on, what it says); a line under an
 /// "Admission" or "exits 5" lead, or saying so itself, is the doc explaining that, and `--from human`
@@ -453,6 +465,21 @@ impl Ctx {
         }
     }
 
+    /// Claude Code keeps its account token out of the shells it opens, so a child started as the
+    /// bare binary finds only an old login and fails "Run `claude auth login`"; `claude-acct run`
+    /// hands it one.
+    pub(super) fn check_bare_claude(&mut self, skill: &str, text: &str) {
+        let hits = bare_claude_lines(text);
+        if !hits.is_empty() {
+            self.add(
+                "BARECLAUDE",
+                skill,
+                &format!("SKILL.md:{}", nums(&hits.iter().collect::<Vec<_>>())),
+                "starts the claude binary with no account token - start it through claude-acct run",
+            );
+        }
+    }
+
     pub(super) fn check_heading(&mut self, skill: &str, text: &str) {
         let re = Ere::new(&format!("^{HEADING}[[:space:]]*$"));
         if !lines(text).iter().any(|l| re.is_match(l)) {
@@ -565,6 +592,16 @@ mod tests {
         assert_eq!(system_ids("a,,b"), vec!["a", "", "b"]);
         assert_eq!(system_ids("a,"), vec!["a"]);
         assert!(system_ids("  ").is_empty());
+    }
+
+    #[test]
+    fn bare_claude_is_the_binary_with_print_only() {
+        let t = "x\n`~/.local/bin/claude -p \"hi\"`\n`claude-acct run -- claude -p`\nnever `~/.local/bin/claude -p x`\n\"$HOME/.local/bin/claude\" --model m --print\n`~/.local/bin/claude --print-config`\n";
+        let got: Vec<String> = bare_claude_lines(t)
+            .iter()
+            .map(|l| l.split(':').next().unwrap().to_string())
+            .collect();
+        assert_eq!(got, vec!["2", "5"]);
     }
 
     #[test]
