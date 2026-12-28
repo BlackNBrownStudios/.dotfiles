@@ -1,8 +1,8 @@
 //! Provenance (docs/operations/release-state.md, Provenance): whether a tag, a Deployment or what a
 //! channel serves came through the release flow. A project's line has two facts: the registry's
-//! `releaseFrom` (where its line starts; absent, all of its history is legacy) and its repo's cut
-//! workflow in the release-cut lane's registry (`RELEASE_CUT_CONF`, `cut_workflow` per repo key),
-//! read here, never copied. The one home of the rule: refresh, release-legacy-archive and every
+//! `releaseFrom` (where its line starts; absent, all of its history is legacy) and its cut workflow
+//! in the release-cut lane's registry (`RELEASE_CUT_CONF`, `cut_workflow` on the project's own key,
+//! else on its repo's), read here, never copied. The one home of the rule: refresh, release-legacy-archive and every
 //! other reader ask `release-state provenance`.
 
 use super::scope::{self, Scope};
@@ -61,12 +61,18 @@ impl Line {
     pub fn load(reg: &Registry, proj: &str) -> Line {
         let from = scope::field(reg, proj, "releaseFrom");
         let repo = scope::repo_name(reg, proj);
-        let cutter = match scope::cut_rows().get(&repo).map(|r| r.at("cut_workflow")) {
-            Some(w) if w.truthy() => w.text(),
-            _ => String::new(),
-        };
+        // The lane keys its rows by project (cut-bnb-studios.yml cuts bnb-studios in bnb-platform);
+        // a game with no row of its own is cut by its repo's (unity-core-playground's cut.yml).
+        let rows = scope::cut_rows();
+        let cutter = [proj, repo.as_str()]
+            .iter()
+            .filter_map(|k| rows.get(k).map(|r| r.at("cut_workflow")))
+            .find(|w| w.truthy())
+            .map(|w| w.text())
+            .unwrap_or_default();
         let note = if !from.is_empty() && cutter.is_empty() {
-            format!("no cut_workflow for {repo} in {}", scope::cut_conf())
+            let keys = if repo == proj { repo.clone() } else { format!("{proj} or its repo {repo}") };
+            format!("no cut_workflow for {keys} in {}", scope::cut_conf())
         } else {
             String::new()
         };

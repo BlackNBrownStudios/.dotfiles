@@ -252,6 +252,22 @@ while IFS= read -r msg; do
 done < <(jq -r '(.trackers // {}) | to_entries[] | select(.value | type == "object") | select(.value.releaseFrom != null)
   | .key as $p | .value.releaseFrom | select(type != "string" or (test("^v[0-9]+\\.[0-9]+\\.[0-9]+$") | not))
   | "trackers.\($p).releaseFrom is \(tojson): give the version the line starts at, vX.Y.Z"' "$MAP_FILE" 2>/dev/null)
+# A project the release-cut lane cuts has a line, so it needs a releaseFrom: with none, every tag its
+# cut workflow makes reads legacy and the line is never held (bnb-studios, black-dev, portfolio,
+# binks and trader cut for weeks that way, ar-11678). The lane's registry is keyed by project.
+cut_conf="${RELEASE_CUT_CONF:-$HOME/.config/release-cut/projects.json}"
+if [ ! -f "$cut_conf" ]; then
+  skip "no release-cut registry at $cut_conf; cannot check that each cut project has a releaseFrom"
+else
+  cut_missing=0
+  while IFS= read -r msg; do
+    [ -n "$msg" ] && { fail "$msg"; cut_missing=$((cut_missing + 1)); }
+  done < <(jq -r --slurpfile t <(jq '.trackers // {}' "$MAP_FILE") 'to_entries[] | select(.key | startswith("_") | not)
+    | select(.value | type == "object") | select(.value.cut_workflow != null)
+    | select(($t[0][.key] | objects | .releaseFrom) == null)
+    | "trackers.\(.key) has no releaseFrom, yet \(.value.cut_workflow) cuts it (release-cut): every tag it cuts reads legacy; set the version of its first cut tag"' "$cut_conf" 2>/dev/null)
+  [ "$cut_missing" -eq 0 ] && pass "every project the release-cut lane cuts has a releaseFrom"
+fi
 # testWorkflows and buildWorkflows: the workflow files whose junit-* artifacts are the repo's test
 # results (Infra CI Tests, hub_core::junit, which fetches them with gh), and whose runs build what a
 # person or a deploy takes (the run page's Artifacts, hub_core::run_page). Each is a path in the

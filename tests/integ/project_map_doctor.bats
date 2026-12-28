@@ -192,6 +192,28 @@ SH
   refute_output --partial 'code "'
 }
 
+@test "releaseFrom: a project the release-cut lane cuts with no releaseFrom fails and names it (ar-11678)" {
+  clean_map
+  export RELEASE_CUT_CONF="$HOME/release-cut.json"
+  printf '{"_doc": "d", "alpha": {"cut_workflow": "cut-alpha.yml"}}' > "$RELEASE_CUT_CONF"
+  run "$DOCTOR" "$MAP"
+  assert_failure
+  assert_output --partial 'trackers.alpha has no releaseFrom, yet cut-alpha.yml cuts it'
+  # Negative control: with the line's start set, the check passes and names nothing.
+  jq '.trackers.alpha.releaseFrom = "v1.0.0"' "$MAP" > "$MAP.t" && mv "$MAP.t" "$MAP"
+  run "$DOCTOR" "$MAP"
+  assert_output --partial 'PASS  every project the release-cut lane cuts has a releaseFrom'
+  refute_output --partial 'has no releaseFrom'
+}
+
+@test "releaseFrom: no release-cut registry is a SKIP, never a PASS" {
+  clean_map
+  export RELEASE_CUT_CONF="$HOME/no-such.json"
+  run "$DOCTOR" "$MAP"
+  assert_output --partial 'SKIP  no release-cut registry at'
+  refute_output --partial 'every project the release-cut lane cuts'
+}
+
 @test "a names that is not a list of names, or a slug that is not owner/repo, fails" {
   clean_map
   jq '.trackers["mono-canon"].names = "mono" | .trackers.alpha.forgejo = "alpha"' "$MAP" > "$MAP.t" && mv "$MAP.t" "$MAP"
