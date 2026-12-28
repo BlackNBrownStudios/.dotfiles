@@ -419,6 +419,18 @@ fn side_facts(f: &Facts, cut: i64) -> (Side, i32) {
     (e, unread)
 }
 
+/// Whether a full fleet is all that holds the starved items, said when it is. An urgent, red or ask item
+/// goes ahead of room, so any of those starves regardless.
+fn held_by_full(f: &Facts, r: &mut Run, starved: &str) -> bool {
+    let first = ["(urgent, ", ", red, ", ", ask, "];
+    let Some(n) = f.full() else { return false };
+    if starved.is_empty() || first.iter().any(|w| starved.contains(w)) {
+        return false;
+    }
+    r.say(format!("held by a full fleet ({n} live dispatch sessions, no run unit free), so no queued item is starved"));
+    true
+}
+
 /// cmd_starved: the probe's lines and its exit.
 fn cmd_starved(f: &Facts, r: &mut Run) -> i32 {
     let cut = f.now - f.min * 60;
@@ -468,11 +480,7 @@ fn cmd_starved(f: &Facts, r: &mut Run) -> i32 {
     if stopped.is_empty() && starved.is_empty() && board.is_empty() {
         return side(f, r, &e, unread);
     }
-    let urgent_or_ask = starved
-        .lines()
-        .any(|l| l.contains("(urgent, ") || l.contains(", red, ") || l.contains(", ask, "));
-    if let (Some(n), false, false) = (f.full(), starved.is_empty(), urgent_or_ask) {
-        r.say(format!("held by a full fleet ({n} live dispatch sessions, no run unit free), so no queued item is starved"));
+    if held_by_full(f, r, &starved) {
         starved.clear();
         if stopped.is_empty() && board.is_empty() {
             return side(f, r, &e, unread);
