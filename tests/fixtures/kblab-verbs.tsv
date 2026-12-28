@@ -50,6 +50,9 @@ dispatch restore	row
 dispatch run	tool
 dispatch verdicts	tool
 due skip	row
+factory check	tool
+factory diff	tool
+factory show	tool
 flag set	row
 fleet spin-down	row
 fleet spin-up	row

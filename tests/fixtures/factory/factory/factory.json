@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "about": "The factory definition every project starts from: stages, routes, workers and merge gates. The fields, the merge and the checks are in ~/.local/src/docs/factory.md. projects/<project>.json holds only what a project changes.",
+  "entry": [
+    {"stage": "plan", "when": {"size": ["l", "xl"]}, "why": "an L or XL row is planned before it is built"},
+    {"stage": "plan", "when": {"kind": ["plan"]}, "why": "the row asks for a plan"},
+    {"stage": "build"}
+  ],
+  "stages": {
+    "plan": {
+      "worker": "planner",
+      "prompt": "plan",
+      "outputs": ["planned"],
+      "to": [{"stage": "build"}]
+    },
+    "build": {
+      "worker": "builder",
+      "prompt": "item",
+      "outputs": ["pr", "no-pr"],
+      "to": [
+        {"stage": "land", "when": {"verdict": ["pr"]}},
+        {"stage": "done", "when": {"verdict": ["no-pr"]}}
+      ],
+      "max_runs": 5
+    },
+    "review": {
+      "worker": "reviewer",
+      "prompt": "review",
+      "outputs": ["pass", "fail"],
+      "to": [
+        {"stage": "land", "when": {"verdict": ["pass"]}},
+        {"stage": "build", "when": {"verdict": ["fail"]}}
+      ],
+      "max_runs": 5
+    },
+    "land": {
+      "outputs": ["ready", "red"],
+      "to": [
+        {"stage": "build", "when": {"verdict": ["red"]}, "why": "a check or a gate failed"},
+        {"stage": "review", "when": {"work_level": ["critical"]}, "why": "it is critical work"},
+        {"stage": "review", "when": {"forge": ["github"], "paths": [".github/workflows/"]}, "why": "it changes .github/workflows; check it for a leaked secret, a widened permissions grant or a pull_request_target checkout of the PR head"},
+        {"stage": "review", "when": {"gate_label": true}, "why": "the human's label says it loosens a gate"},
+        {"stage": "review", "when": {"tier": [3], "sample": "land.REVIEW_SHARE"}, "why": "a tier-3 item sampled for a fresh review"},
+        {"stage": "done"}
+      ]
+    }
+  },
+  "workers": {
+    "planner": {"role": "build", "harness": "auto", "model": "auto", "floor": "sonnet", "effort": "auto"},
+    "builder": {"role": "build", "harness": "auto", "model": "auto", "floor": "sonnet", "effort": "auto"},
+    "reviewer": {"role": "build", "harness": "auto", "model": "auto", "floor": "sonnet", "effort": "auto"}
+  },
+  "gates": {
+    "order": [
+      "split", "review-line", "hold", "loose", "base", "workflow", "pin", "quarantine", "shape", "subtract", "dups",
+      "checks",
+      "overlay", "hold", "pin", "quarantine", "protected", "second-review", "redmain"
+    ],
+    "when": {
+      "review-line": {"tier": [3]}
+    }
+  }
+}

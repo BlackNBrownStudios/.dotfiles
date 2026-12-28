@@ -36,7 +36,7 @@ inputs() {
     .local/lib/test-pick.sh .local/lib/triage-routes.sh .local/lib/fleet-hosts.sh .local/lib/main-state.sh .local/lib/fleet-worker-panel.sh \
     .local/lib/dotfiles-repos.sh .local/lib/pr-ci.sh .local/lib/scratch.sh \
     .config/agent-panel .config/machine-mode/modes .config/machine-mode/levels .local/src/docs/capabilities.md \
-    .config/priority/priorities.json tests/fixtures/flow/flow.json .config/fleet-bench/canary-harvest.json \
+    .config/priority/priorities.json tests/fixtures/flow/flow.json tests/fixtures/factory/factory/factory.json .config/fleet-bench/canary-harvest.json \
     tests/fixtures/time-use-commands.tsv tests/fixtures/typed-prompts.tsv
 }
 
