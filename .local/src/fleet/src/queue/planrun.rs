@@ -143,12 +143,23 @@ impl std::fmt::Display for By {
 
 /// plan_groups: the plan's open phases as one list and the groups the items are cut from.
 pub(super) fn groups(planf: &str) -> R<(Vec<plan::Phase>, Vec<Group>)> {
-    let text = Value::Arr(plans::phase_list(planf)).to_json();
+    let vals = plans::phase_list(planf);
+    let text = Value::Arr(vals.clone()).to_json();
     let list = plan::phases(&text).map_err(|e| {
         addops::die(format!(
             "--plan {planf}: could not read its Phases checklist: {e}"
         ))
     })?;
+    // A line kept on its board row leaves its gate tags to the row (ar-11450).
+    let refused = list
+        .iter()
+        .zip(&vals)
+        .find_map(|(p, v)| plan::tag_refusal(p, v.at("row").truthy()));
+    if let Some(e) = refused {
+        return Err(addops::die(format!(
+            "--plan {planf}: could not read its Phases checklist: {e}"
+        )));
+    }
     let gs = plan::groups(&list).map_err(|e| {
         addops::die(format!(
             "--plan {planf}: could not read its Phases checklist: {e}"

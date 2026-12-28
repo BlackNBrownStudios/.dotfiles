@@ -9,7 +9,7 @@
 
 use super::planafter::unread_after;
 use super::planscan::same_plan;
-use super::plantags::line_tags;
+use super::plantags::{self, line_tags};
 use crate::ere::word_char;
 use crate::json::{self, Value};
 use agent_core::lines::one_line;
@@ -591,22 +591,21 @@ pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
         .collect())
 }
 
+/// Why add --plan refuses an open numbered phase line's tags (plantags::refusal); `has_row` when
+/// the line is kept on a board row. None for any other line.
+pub fn tag_refusal(p: &Phase, has_row: bool) -> Option<String> {
+    let n = n_num(&p.n).filter(|_| p.state == "open")?;
+    let marker = first(&p.name, at_at).map(|(_, t)| t);
+    plantags::refusal(n, &p.name, marker.as_deref(), has_row)
+}
+
 /// Each checklist line with its markers read; an open numbered line's bad after-marker is the error.
 fn lines_of(list: &[Phase]) -> Result<Vec<Line<'_>>, String> {
     let mut lines = Vec::with_capacity(list.len());
     for (idx, p) in list.iter().enumerate() {
         let open_num = p.state == "open" && n_num(&p.n).is_some();
         let at = first(&p.name, at_at).map(|(_, t)| t);
-        let tags = match n_num(&p.n).filter(|_| open_num) {
-            Some(n) => line_tags(n, &p.name)?,
-            None => Default::default(),
-        };
-        if let (Some(a), Some(t)) = (&at, &tags.at) {
-            if a != t {
-                let n = n_num(&p.n).unwrap_or_default();
-                return Err(format!("phase {n}: its (at ...) marker and its #at/ tag name two times; hold the phase to one"));
-            }
-        }
+        let tags = line_tags(&p.name);
         lines.push(Line {
             idx,
             p,
@@ -1318,17 +1317,21 @@ mod tests {
             (cells[6], cells[8]),
             ("at:2026-12-23T03:00", "needs:cluster needs:gpu")
         );
-        let e = groups(&list(&[(
-            "open",
-            "P1 one (at 2026-12-23 03:00) #at/2026-12-24/0300",
-        )]))
-        .unwrap_err();
+        let two = list(&[("open", "P1 one (at 2026-12-23 03:00) #at/2026-12-24/0300")]);
         assert_eq!(
-            e,
-            "phase 1: its (at ...) marker and its #at/ tag name two times; hold the phase to one"
+            tag_refusal(&two[0], false).as_deref(),
+            Some("phase 1: its line names two start times; hold the phase to one")
         );
-        // NEGATIVE CONTROL: a done line's gate tag is not read, so a landed phase never refuses the plan.
-        assert!(groups(&list(&[("done", "P1 one #after/ar-7"), ("open", "P2 two")])).is_ok());
+        // A gate tag never fails the groups, which phaseresolve reads too: only add --plan refuses it.
+        let gated = list(&[
+            ("done", "P1 one #after/ar-7"),
+            ("open", "P2 two #after/ar-7"),
+        ]);
+        assert!(groups(&gated).is_ok());
+        assert!(tag_refusal(&gated[1], false).is_some());
+        // NEGATIVE CONTROL: a done line or a line kept on its row is never refused.
+        assert_eq!(tag_refusal(&gated[0], false), None);
+        assert_eq!(tag_refusal(&gated[1], true), None);
     }
 
     #[test]
