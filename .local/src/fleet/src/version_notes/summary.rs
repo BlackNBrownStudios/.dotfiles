@@ -237,8 +237,7 @@ fn process_file(
 /// The user message: the note's body (or "(none)") and the version's commit subjects.
 fn prompt(project: &str, ver: &str, body: &str, subjects: &str) -> String {
     let body = if body.is_empty() { "(none)" } else { body };
-    let mut usr =
-        format!("Project: {project}   Version: {ver}\n\nVersion notes / tasks:\n{body}");
+    let mut usr = format!("Project: {project}   Version: {ver}\n\nVersion notes / tasks:\n{body}");
     if !subjects.is_empty() {
         usr.push_str(&format!("\n\nCommits in this version:\n{subjects}"));
     }
