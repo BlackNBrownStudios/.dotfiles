@@ -96,15 +96,6 @@ fn parked(dir: &Path, sess: &str, sids: &str) -> bool {
 fn live_held(c: &Call) -> Result<i32, String> {
     let me = crate::hosts::this_host();
     let snap = c.flag("--snap").unwrap_or_default();
-    let asked = |key: &str| {
-        snap.lines().find_map(|l| {
-            l.strip_prefix(key)?
-                .strip_prefix(' ')?
-                .trim()
-                .parse::<i32>()
-                .ok()
-        })
-    };
     lines(
         held_rows(c)?
             .into_iter()
