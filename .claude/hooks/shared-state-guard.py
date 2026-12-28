@@ -9,6 +9,11 @@ which may be another session's (2026-11-18: a pop reached another session's
 `branch <name>`, and a push (`git stash`, `push`, `save`) with no message to find it by. Allowed:
 `list`, `show`, `create`, `store`, a named push, and an apply, drop or branch that names its entry.
 
+A linked worktree shares its clone's config, so a `git config user.name` typed in a scratch worktree
+makes every later commit of the clone author as it (2026-12-12: a probe's `v <v@x>` authored ten
+days of playground commits). Denied: setting a `user.*` key in a repo's config (not `--global`,
+`--system` or `--file`), naming `git -c`. A read and an unset pass.
+
 An agentctl runner is switched off in its conf: `systemctl --user stop`, `kill`, `disable` or `mask`
 of an `agentctl-*` timer, an `agentctl@*` service or an `agentctl*` pattern is undone by the next `agentctl reload` from any
 session (2026-11-10: a stopped comms timer was re-armed and work mail reached a non-work-safe
@@ -38,6 +43,12 @@ UNIT_MSG = (
     "any session. Switch a runner off with `agentctl disable <name>` (undo: "
     "`agentctl enable <name>`), end one run with `agentctl stop <name>`, or hold the fleet with "
     "`agent-hold set runners --until \"+4 hours\" \"<why>\"` (a session's hold needs --until)."
+)
+
+IDENTITY_MSG = (
+    "shared-state-guard: `git config {key}` writes an identity into the clone's config, which every "
+    "worktree and session of that clone then commits as. Pass it to the one command instead: "
+    "`git -c user.name=... -c user.email=... commit`."
 )
 
 
@@ -102,6 +113,15 @@ def systemctl_refusal(argv):
     return None
 
 
+def identity_key(args):
+    """The `user.*` key `git config <args>` sets in a repo's config, or None."""
+    w = hooklib.config_write(args)
+    if not w or w[1] != "set" or not w[0].startswith("user."):
+        return None
+    elsewhere = any(a in ("--global", "--system", "-f", "--file") or a.startswith("--file=") for a in args)
+    return None if elsewhere else w[0]
+
+
 def check(head, argv, env, cwd):
     if head == "git":
         _, i = FORGE.git_verb(cwd, argv)
@@ -109,6 +129,10 @@ def check(head, argv, env, cwd):
             r = stash_refusal(argv[i + 1 :])
             if r:
                 return STASH_MSG.format(what=r[0], why=r[1])
+        if i < len(argv) and argv[i] == "config":
+            key = identity_key(argv[i + 1 :])
+            if key:
+                return IDENTITY_MSG.format(key=key)
         return None
     if head == "systemctl":
         r = systemctl_refusal(argv)
@@ -120,6 +144,9 @@ def check(head, argv, env, cwd):
 # gate: hook-shared-state-guard
 def decide(data):
     """The deny reason for one PreToolUse payload, or None. walker-guards.py calls this."""
-    cmd = hooklib.bash_command(data, ("stash", "agentctl"))
-    return None if cmd is None else hooklib.forge_reason(globals(), cmd, data)
+    cmd = hooklib.bash_command(data)
+    # git reads a key in any case (User.Name is user.name), so the prefilter does too
+    if cmd is None or not any(w in cmd.lower() for w in ("stash", "agentctl", "user.")):
+        return None
+    return hooklib.forge_reason(globals(), cmd, data)
 

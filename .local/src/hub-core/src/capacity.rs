@@ -1,4 +1,4 @@
-//! The header over Sessions on both surfaces: how many sessions are live and who started them,
+//! The header over Sessions on both surfaces: who started the live sessions,
 //! the run units `fleet-dispatch` has used, and whether the two timers that move work are on.
 //! The session counts come from the state document (`fleet-sessions`), the run units from
 //! the last dispatch pass's `headroom.json`, the timers from `jobs::timer_starts`, and the shepherd's
@@ -28,8 +28,8 @@ const RELOAD: &str = "runners-reload";
 /// One piece of the header: `text` is its line, on the web and in the hub alike. `warn` is amber,
 /// `action` names the action-table row this part's button runs, and `confirm` is what its confirm
 /// says. `quiet` is a part with nothing to act on, which the web leaves out (a number said twice is
-/// noise, dashboards.md): the live count is the session table's own chip, and a timer that is on and
-/// holds nothing says nothing. The hub still prints every part's `text`.
+/// noise, dashboards.md): the live split asks for nothing, and a timer that is on and holds
+/// nothing says nothing. The hub still prints every part's `text`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Part {
     pub text: Shown,
@@ -40,10 +40,10 @@ pub struct Part {
 }
 
 impl Part {
-    /// The live sessions: their count, and who started them.
-    fn live(count: usize, sub: String) -> Part {
+    /// Who started the live sessions. No total: the session table's `live` chip is the one.
+    fn live(split: String) -> Part {
         Part {
-            text: Shown::note(&format!("{count} live: {sub}")),
+            text: Shown::note(&split),
             quiet: true,
             ..Part::default()
         }
@@ -75,7 +75,6 @@ impl Part {
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Capacity {
     pub parts: Vec<Part>,
-    pub live: usize,
     pub unlinked: usize,
     /// `<source>: <why>` for each source that could not be read.
     pub errors: Vec<Shown>,
@@ -89,7 +88,7 @@ pub struct Capacity {
 #[derive(Debug, Default)]
 pub struct Sources {
     pub headroom: Option<Value>,
-    /// Next start by the unit a timer starts, as `jobs::timer_starts` gives it.
+    /// The active timers' next starts by the unit each starts, as `jobs::timer_starts` gives them.
     pub timers: Option<HashMap<String, i64>>,
     pub shepherd: Option<Value>,
     pub errors: Vec<Shown>,
@@ -105,7 +104,7 @@ pub fn clock(epoch: i64) -> String {
 
 /// The live sessions by who started them (fleet-sessions' `by`): dispatch's runs; the shepherd and
 /// the NIGHTLY and SHARED rows are the fleet's own; every other one (hand, resume) is by hand.
-fn live_part(sessions: &[Value], h: Option<&Value>) -> (Part, usize, usize) {
+fn live_part(sessions: &[Value], h: Option<&Value>) -> (Part, usize) {
     let live: Vec<&Value> = sessions.iter().filter(|s| is_live(s)).collect();
     let other = live.iter().filter(|s| is_machine(s)).count();
     let run = live
@@ -125,10 +124,12 @@ fn live_part(sessions: &[Value], h: Option<&Value>) -> (Part, usize, usize) {
     });
     let unlinked = live.iter().filter(|s| is_unlinked(s)).count();
     let sub = format!("{hand} hand, {run} dispatched ({units}), {other} other");
-    (Part::live(live.len(), sub), live.len(), unlinked)
+    (Part::live(sub), unlinked)
 }
 
-/// `<name> on, <last>, next HH:MM`, or amber with a Reload when its timer has no next start.
+/// `<name> on, <last>, next HH:MM`, or amber with a Reload when its timer is stopped (`timers`
+/// does not list it). Both [`TIMERS`] recur (`OnCalendar`), so an active one with no next start is
+/// running its service now: on, with no `next`.
 fn timer_part(
     (name, service): (&'static str, &str),
     timers: Option<&HashMap<String, i64>>,
@@ -138,12 +139,11 @@ fn timer_part(
     let Some(timers) = timers else {
         return Part::timer(name, NOT_READ, last);
     };
-    match timers.get(service).filter(|n| **n > 0) {
-        Some(next) => Part::timer(
-            name,
-            "on",
-            [last, vec![format!("next {}", clock(*next))]].concat(),
-        ),
+    match timers.get(service) {
+        Some(&next) => {
+            let next = (next > 0).then(|| format!("next {}", clock(next)));
+            Part::timer(name, "on", last.into_iter().chain(next).collect())
+        }
         None => Part {
             warn: true,
             action: Some(RELOAD),
@@ -168,7 +168,7 @@ fn last_pass(stats: Option<&Value>) -> Option<String> {
 
 /// The header from what was read. A stuck shepherd is amber.
 pub fn build(sessions: &[Value], src: Sources) -> Capacity {
-    let (live_p, live, unlinked) = live_part(sessions, src.headroom.as_ref());
+    let (live_p, unlinked) = live_part(sessions, src.headroom.as_ref());
     let timers = src.timers.as_ref();
     let mut dispatch = timer_part(TIMERS[0], timers, None);
     if let Some(h) = src.headroom.as_ref().and_then(|h| h["held"].as_str()) {
@@ -183,7 +183,6 @@ pub fn build(sessions: &[Value], src: Sources) -> Capacity {
     }
     Capacity {
         parts: vec![live_p, dispatch, shepherd],
-        live,
         unlinked,
         errors: src.errors,
         headroom: src.headroom,
@@ -294,11 +293,10 @@ mod tests {
                 ..Sources::default()
             },
         );
-        assert_eq!(c.live, 4);
         assert_eq!(c.unlinked, 1);
         assert_eq!(
             c.parts[0].text,
-            "4 live: 2 hand, 1 dispatched (2/40 run units), 1 other"
+            "2 hand, 1 dispatched (2/40 run units), 1 other"
         );
         assert!(c.parts.iter().all(|p| !p.warn && p.action.is_none()));
         // Nothing to act on: the web leaves every part out.
@@ -314,7 +312,7 @@ mod tests {
         );
         assert_eq!(
             c.parts[0].text,
-            "4 live: 2 hand, 1 dispatched (2/6 run units), 1 other"
+            "2 hand, 1 dispatched (2/6 run units), 1 other"
         );
     }
 
@@ -330,9 +328,9 @@ mod tests {
         );
         assert_eq!(
             c.parts[0].text,
-            "4 live: 2 hand, 1 dispatched (2/40 run units), 1 other"
+            "2 hand, 1 dispatched (2/40 run units), 1 other"
         );
-        assert!(c.parts[0].quiet, "the live count is the table's own chip");
+        assert!(c.parts[0].quiet, "the split asks for nothing");
         let dispatch = c.parts[1].text.full();
         assert!(dispatch.starts_with("dispatch on, next ") && dispatch.ends_with(", held: HOLD"));
         assert!(!c.parts[1].quiet, "a hold is something to read");
@@ -345,7 +343,7 @@ mod tests {
     #[test]
     fn a_stopped_timer_is_amber_and_offers_the_reload_row() {
         let mut timers = on();
-        timers.insert("agentctl@shepherd.service".into(), 0);
+        timers.remove("agentctl@shepherd.service");
         let c = build(
             &sessions(),
             Sources {
@@ -367,16 +365,19 @@ mod tests {
     }
 
     #[test]
-    fn a_timer_systemd_does_not_list_is_stopped_too() {
+    fn a_timer_with_no_next_start_is_on_while_its_service_runs() {
+        let mut timers = on();
+        timers.insert("agentctl@fleet-dispatch.service".into(), 0);
         let c = build(
             &[],
             Sources {
-                timers: Some(HashMap::new()),
+                timers: Some(timers),
                 ..Sources::default()
             },
         );
-        assert_eq!(c.parts[1].action, Some(RELOAD));
-        assert_eq!(c.parts[2].action, Some(RELOAD));
+        assert_eq!(c.parts[1].text, "dispatch on");
+        assert!(c.parts[1].quiet && !c.parts[1].warn);
+        assert_eq!(c.parts[1].action, None);
     }
 
     #[test]

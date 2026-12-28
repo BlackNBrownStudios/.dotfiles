@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions git facts (lib/core.sh, src/sessions/gitfacts.rs): ahead, dirty, behind, submodule pins, edited worktrees and the default branch,
+# fleet-sessions git facts (src/sessions/gitfacts.rs): ahead, dirty, behind, submodule pins, edited worktrees and the default branch,
 # the facts that decide whether a branch has anything left to land.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 63 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
@@ -442,7 +442,7 @@ SH
   [ "$(jq -r .target <<<"$row")" = dots ]
   [ "$(jq -r .escalated <<<"$row")" = true ]
   [ "$(jq -r .fact <<<"$row")" = "CHECKOUT dots @$(git -C "$DOTFILES" rev-parse --short=12 HEAD)" ]
-  jq -r .reason <<<"$row" | grep -q "dots checkout on origin/fix/x since .*, moved by session abcdef01 git<-claude: stowed scripts run it, git -C $DOTFILES switch main"
+  grep -q "dots checkout on origin/fix/x since .*, moved by session abcdef01 git<-claude: stowed scripts run it, git -C $DOTFILES switch main" <<<"$(jq -r .reason <<<"$row")"
   [ "$(jq -r .ahead <<<"$session")" = 0 ]
   [[ "$(jq -r .reason <<<"$session")" != *"not on the default branch"* ]]
 
@@ -1003,11 +1003,11 @@ SS
   printf 'agent-22\t11\tOPEN\tFAIL\t%s\t-\nagent-15\t10\tOPEN\tFAIL\t%s\t-\n' "$one" "$two" > "$LEDGER_DIR/prs_o_c.tsv"
   q="$(printf '%s\n' '{"slug":"s1","pr":"O/C#11"}' '{"slug":"s2","open_pr":"o/c#10","pr":"other/r#11"}' '{"slug":"x","pr":"o/c#12"}')"
   # own-prs: the clone's repo only, case-blind, from the session's own items and its transcript
-  run sess_store own-prs --dir "$SANDBOX/c" --prs '[]' -- s1 <<<"$q"
+  run fs store own-prs --dir "$SANDBOX/c" --prs '[]' -- s1 <<<"$q"
   assert_output '11'
-  run sess_store own-prs --dir "$SANDBOX/c" --prs '[{"repo":"o/c","number":13},{"repo":"other/r","number":14}]' -- s2 <<<"$q"
+  run fs store own-prs --dir "$SANDBOX/c" --prs '[{"repo":"o/c","number":13},{"repo":"other/r","number":14}]' -- s2 <<<"$q"
   assert_output '10 13'
-  run sess_store own-prs --dir "$SANDBOX/c" --prs '[]' -- - <<<"$q"
+  run fs store own-prs --dir "$SANDBOX/c" --prs '[]' -- - <<<"$q"
   assert_output ''
   # each session reads its own PR, and its STALLED verdict names that PR
   run pr_for_head "$SANDBOX/c" agent-20 1 "$shared" '' 11

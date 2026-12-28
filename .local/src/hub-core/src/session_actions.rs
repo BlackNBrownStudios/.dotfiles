@@ -525,6 +525,11 @@ pub trait Runner {
         None
     }
 
+    /// Whether the commands run as an agent session; false: they are the human's.
+    fn as_session(&self) -> bool {
+        false
+    }
+
     /// This runner when it can run on two threads at once, so the queue memo reads its two lists
     /// side by side (`Memo::items`). None (a test fake on a `RefCell`): they run one after the other.
     fn shared(&self) -> Option<&(dyn Runner + Sync)> {
@@ -535,11 +540,27 @@ pub trait Runner {
 /// The real runner: the command with no shell, marked as audited by its caller
 /// (`crate::audit::AUDITED_ENV`), answered at the `answer_within` limit when one is set. A hub action is the human's, so it drops
 /// the session and item ids a hub started from a Claude session inherits: with them, agent-queue
-/// read the Queue tab's cancel as a session's and refused it for want of --why (ar-2717). A
-/// Claude session that runs a row (`kblab item cancel`) still has its claude above it, which is what
-/// agent-queue's cancel guards read (agent_core::caller, ar-11243), and so has a hub that is a
-/// claude's own child: its Cancel is refused as that session's.
+/// read the Queue tab's cancel as a session's and refused it for want of --why (ar-2717). A CLI is
+/// its caller's instead (`run_as_caller`).
 pub struct System;
+
+/// Set by `run_as_caller`; unset, `System` runs for a hub, whose actions are the human's.
+static AS_CALLER: OnceLock<()> = OnceLock::new();
+
+/// This process is a command its caller ran, not a hub the human clicks: `System` leaves the
+/// session and item ids on each command, so a session's `kblab` call is recorded and guarded as
+/// that session's (ar-11240). `kblab` calls it; agent-web and the hub TUI never do.
+pub fn run_as_caller() {
+    let _ = AS_CALLER.set(());
+}
+
+/// Every variable that marks an agent session off `command`, for a hub's action: `settings` takes
+/// an audited run with one of them for a session's `kblab` call, not the human's click (ar-11144).
+fn drop_session_ids(command: &mut Command) {
+    for v in agent_core::settings::AGENT_ENV {
+        command.env_remove(v);
+    }
+}
 
 impl System {
     /// Run `argv` with `input` on its stdin (none: stdin is empty), for its whole output whatever
@@ -570,7 +591,7 @@ fn exec_capped(
     if let Some(bytes) = data {
         limit_data(&mut command, bytes);
     }
-    let mut child = command
+    let child = command
         .args(args)
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -579,11 +600,11 @@ fn exec_capped(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .env(crate::audit::AUDITED_ENV, std::process::id().to_string())
-        .env_remove("CLAUDE_CODE_SESSION_ID")
-        .env_remove("AGENT_QUEUE_ITEM")
-        .spawn()
-        .map_err(not_run)?;
+        .env(crate::audit::AUDITED_ENV, std::process::id().to_string());
+    if AS_CALLER.get().is_none() {
+        drop_session_ids(child);
+    }
+    let mut child = child.spawn().map_err(not_run)?;
     // Written beside the wait, so input larger than the pipe never blocks the read of the
     // output. A command that exits before it reads all of it (a refusal) breaks the pipe; its
     // exit and what it said are the answer, so that error is dropped.
@@ -626,6 +647,10 @@ impl Runner for System {
 
     fn shared(&self) -> Option<&(dyn Runner + Sync)> {
         Some(self)
+    }
+
+    fn as_session(&self) -> bool {
+        AS_CALLER.get().is_some() && !agent_core::caller::who().is_empty()
     }
 
     fn run(&self, argv: &[String]) -> Result<String, String> {
@@ -707,6 +732,10 @@ impl<'a> Watched<'a> {
 }
 
 impl Runner for Watched<'_> {
+    fn as_session(&self) -> bool {
+        self.runner.as_session()
+    }
+
     fn run(&self, argv: &[String]) -> Result<String, String> {
         self.run_ok(argv, &[])
     }
@@ -863,6 +892,20 @@ mod tests {
     }
 
     #[test]
+    fn a_hubs_command_loses_the_session_ids() {
+        let mut command = Command::new("true");
+        drop_session_ids(&mut command);
+        let removed: Vec<_> = command
+            .get_envs()
+            .filter(|(_, v)| v.is_none())
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        let mut ids = agent_core::settings::AGENT_ENV.to_vec();
+        ids.sort_unstable();
+        assert_eq!(removed, ids);
+    }
+
+    #[test]
     #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
     fn a_capped_command_starts_with_its_data_limit_lowered() {
         // `ulimit -d` prints KiB; the shell reads the limit the child started with.
@@ -906,7 +949,7 @@ mod tests {
         }
     }
 
-    // ar-11243: the runner clears the ids, so what holds a session's cancel is that its claude is
+    // ar-11243: a hub's runner clears the ids, so what holds a session's cancel is that its claude is
     // still found above the command (fleet store/caller.rs, agent_queue_settle.bats).
     #[test]
     #[cfg(target_os = "linux")]

@@ -29,9 +29,10 @@
 #
 # Built and run by tests/docker.sh; `make -C tests test-ui` is the entry point.
 #
-# THE STAGES: lean -> editors -> rust -> full. A pool pod has its own docker daemon, so every CI job loads its
-# image from the Actions cache, and with dozens of pods at once that is a few MB/s each (2026-11-25:
-# 943 MB, every fast shard cancelled in the restore, ar-5632). A job loads the smallest stage that
+# THE STAGES: lean -> editors -> rust -> full. A CI job takes its image from the LAN registry as its job
+# container, so a node unpacks it once for all its pods; loaded inside each pod's own docker it was
+# one copy a pod, and a full one ran out the pull budget on a slow disk (ar-11381). A job takes the
+# smallest stage that
 # has what it runs (TEST_IMAGE_KIND, tests/docker.sh): lean for most fast shards and lint, editors
 # for the fast shards whose files run bun or nvim (tests/editors.txt, 65 MB more), rust for the
 # notes job, full for the ui and rust jobs and a local run. A tool goes in the earliest stage whose
@@ -97,10 +98,12 @@ RUN shellcheck --version | grep version:
 COPY --from=gitleaks /usr/bin/gitleaks /usr/local/bin/gitleaks
 RUN gitleaks version
 
-# THE MARKER. tmux_harness.bash's require_disposable_host() checks for this together with
-# /.dockerenv, and hard-fails the test otherwise. Both are needed: the env var alone could
-# be exported on a real host, and /.dockerenv alone would green-light any container.
+# THE MARKERS. tmux_harness.bash's require_disposable_host() checks for this variable together
+# with this file, and hard-fails the test otherwise. Both are needed: the variable alone could be
+# exported on a real host, and the file is in this image alone, so no other container passes. It
+# is not /.dockerenv: a job pod, which containerd starts from this image, has none.
 ENV COCKPIT_TEST_DISPOSABLE=1
+RUN touch /etc/cockpit-test-image
 
 # Deterministic terminal env, matching what the harness expects. Repeated in sandbox_init
 # so the cheaper tiers get it too; set here so an interactive `docker run ... bash` debug

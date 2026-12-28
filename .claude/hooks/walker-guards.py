@@ -2,7 +2,7 @@
 """PreToolUse(Bash): the Bash guards, in one process.
 
 forge-guard, checkout-guard, release-guard, scratch-rm-guard, empty-var-guard, gh-login-guard, host-power-guard,
-shared-state-guard, block-pip, block-poll, python-write-guard and skip-guard each keep their logic and their own file; this reads
+remote-build-guard, shared-state-guard, block-pip, block-poll, python-write-guard and skip-guard each keep their logic and their own file; this reads
 the payload once and asks each one's decide(data). One Python start per Bash call instead of nine,
 and forge-guard's walker is loaded once and shared. Every guard that refuses is named in the one deny, as when they
 ran as separate hooks. A guard that raises is skipped, the others still run: each one fails open on
@@ -14,7 +14,7 @@ import sys
 import hooklib
 
 GUARDS = ("forge-guard", "checkout-guard", "release-guard", "scratch-rm-guard", "empty-var-guard", "gh-login-guard", "host-power-guard",
-          "shared-state-guard", "block-pip", "block-poll", "python-write-guard", "skip-guard")
+          "remote-build-guard", "shared-state-guard", "block-pip", "block-poll", "python-write-guard", "skip-guard")
 
 
 def reasons(data):

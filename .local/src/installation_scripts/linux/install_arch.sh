@@ -595,6 +595,65 @@ setup_battlenet() {
     fi
 }
 
+# Slippi (Melee online): the official AppImage, its app menu entry and the GameCube adapter
+# rule. The launcher updates itself and downloads its own Dolphin, so an installed one is
+# left alone. Runbook: docs/operations/slippi.md
+setup_slippi() {
+    log_section "Setting up Slippi (Super Smash Bros. Melee online)"
+
+    local pkg
+    for pkg in fuse2 jq; do
+        install_pacman_package "$pkg"
+        # The helper only warns, and without fuse2 the launcher installs but cannot start.
+        pacman -Q "$pkg" &>/dev/null || { log_warn "Slippi not set up, missing: $pkg"; return 1; }
+    done
+
+    # The repo copy, so a run before stow (a fresh clone) still finds it.
+    local rule="$SCRIPT_DIR/../../../../etc/udev/rules.d/51-gcadapter.rules"
+    if $SUDO install -Dm644 "$rule" /etc/udev/rules.d/51-gcadapter.rules &&
+        $SUDO udevadm control --reload-rules &&
+        $SUDO udevadm trigger --subsystem-match=usb --attr-match=idVendor=057e --attr-match=idProduct=0337; then
+        log_info "GameCube adapter rule installed"
+    else
+        log_warn "Could not install the GameCube adapter rule"
+        return 1
+    fi
+
+    local app="$HOME/Applications/Slippi-Launcher.AppImage"
+    if [[ -x "$app" ]]; then
+        log_info "Slippi Launcher already installed (it updates itself)"
+    else
+        install_slippi_appimage "$app" || { log_warn "Slippi Launcher not installed"; return 1; }
+        log_info "Slippi Launcher installed: open it from the app menu"
+    fi
+}
+
+# Download the newest release to $1, checked against the digest GitHub publishes, then make
+# the menu entry and icon from the ones inside it. The entry drops --no-sandbox: AppRun adds
+# that flag itself on a host that needs it.
+install_slippi_appimage() (
+    app=$1
+    tmp=$(mktemp -d) || exit 1
+    trap 'rm -rf "$tmp"' EXIT
+
+    asset=$(curl -fsSL https://api.github.com/repos/project-slippi/slippi-launcher/releases/latest |
+        jq -r 'first(.assets[] | select(.name | endswith("x86_64.AppImage"))) | "\(.browser_download_url) \(.digest)"')
+    read -r url digest <<<"$asset"
+    [[ "$digest" == sha256:* ]] || { echo "no Slippi AppImage with a sha256 digest in the latest release"; exit 1; }
+
+    curl -fsSL -o "$tmp/slippi.AppImage" "$url" &&
+        echo "${digest#sha256:}  $tmp/slippi.AppImage" | sha256sum --check --quiet || exit 1
+    chmod +x "$tmp/slippi.AppImage"
+
+    cd "$tmp" || exit 1
+    ./slippi.AppImage --appimage-extract >/dev/null || exit 1
+    icon=usr/share/icons/hicolor/256x256/apps/slippi-launcher.png
+    install -Dm644 "squashfs-root/$icon" "$HOME/.local/share/icons/hicolor/256x256/apps/slippi-launcher.png" &&
+        sed -i "s|^Exec=AppRun --no-sandbox|Exec=$app|" squashfs-root/slippi-launcher.desktop &&
+        install -Dm644 squashfs-root/slippi-launcher.desktop "$HOME/.local/share/applications/slippi-launcher.desktop" &&
+        install -Dm755 slippi.AppImage "$app"
+)
+
 # Install Tailscale VPN
 install_tailscale() {
     log_section "Installing Tailscale VPN"
@@ -966,6 +1025,9 @@ install_all() {
 
     # Mail credentials (aerc refuses to start on a lax accounts.conf)
     step mail        setup_aerc
+
+    # Last: it downloads from GitHub, and a failed step ends the run
+    step slippi      setup_slippi
 }
 
 # Run if executed directly

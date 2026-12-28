@@ -1,13 +1,10 @@
 //! Starting a pass in its tmux pane: the launcher the pane runs (the runner's environment, the
-//! account, the canary lane, the lean flags and the prompt), the pass session made from its world,
+//! account, the lean flags and the prompt), the pass session made from its world,
 //! the pane taken or opened, and the one pass left on the pass server.
 
 use super::{ledger, routes, sys, Ctx};
-use crate::acct::{
-    self,
-    accounts::{env_set, which},
-};
 use crate::json::Value;
+use crate::{acct, env_set, which};
 use agent_core::conf::shell_quote;
 use agent_core::session::home;
 use std::collections::HashSet;
@@ -88,21 +85,6 @@ fn pass_account(ctx: &Ctx) -> String {
         sys::page(&["-p", "normal", "-t", title, &body]);
     }
     sys::tool(acct::TOOL.call(&["pick"])).out
-}
-
-/// The model this pass runs on: CANARY_MODEL on every CANARY_EVERY-th pass (counted by
-/// passes.tsv), MODEL otherwise. `fleet-bench canary shepherd` compares the lanes.
-fn pass_model(ctx: &Ctx) -> String {
-    let every = env_set("CANARY_EVERY").unwrap_or_default();
-    let whole = !every.starts_with('0') && every.bytes().all(|b| b.is_ascii_digit());
-    if let (Some(canary), Ok(every)) = (env_set("CANARY_MODEL"), every.parse::<u64>()) {
-        let passes = sys::slurp(&ctx.ledger.join("passes.tsv"));
-        let n = passes.lines().filter(|l| !l.is_empty()).count() as u64;
-        if whole && (n + 1).is_multiple_of(every) {
-            return canary;
-        }
-    }
-    env_set("MODEL").unwrap_or_default()
 }
 
 fn tool_list(v: &str) -> bool {
@@ -188,7 +170,8 @@ fn lean_flags(ctx: &Ctx) -> String {
 
 /// The script the pass pane runs: the runner's environment, its live ssh agent (a worker takes
 /// only an agent key over BatchMode ssh, and a hub pane holds whatever the last client to attach
-/// brought, ar-5878), the lane's model, the account, then agentctl-run.
+/// brought, ar-5878), the conf's MODEL, the account, then `tail`, the agentctl-run command line, under
+/// claude-telemetry.sh's environment.
 fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String {
     let z = crate::clock::utc_z(sys::now());
     let mut s = format!(
@@ -221,8 +204,15 @@ fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String 
     // agentctl-run spends from AGENTCTL_ACCOUNT ("default" is main) and ignores CLAUDE_CONFIG_DIR.
     let acct = if acct.is_empty() { "default" } else { acct };
     s += &format!("export AGENTCTL_ACCOUNT={}\n", shell_quote(acct));
-    s += ". \"$HOME/.config/shared-hooks/claude-telemetry.sh\" 2>/dev/null || true\n";
-    s + tail
+    let home = home();
+    // Tried here first: a telemetry file that runs nothing would end the pane with no pass started.
+    let telemetry = if acct::launch::telemetry_env(&home, "exec").is_empty() {
+        String::new()
+    } else {
+        let f = acct::launch::telemetry(&home);
+        format!("bash {} exec ", shell_quote(&f.to_string_lossy()))
+    };
+    s + "exec " + &telemetry + tail
 }
 
 /// The pass session, made from its world's manifest as tmx makes every world. With no server, one
@@ -408,9 +398,9 @@ pub fn launch_pass(
 ) -> bool {
     let n = due.lines().filter(|l| !l.is_empty()).count();
     let acct = pass_account(ctx);
-    let model = pass_model(ctx);
+    let model = env_set("MODEL").unwrap_or_default();
     let tail = format!(
-        "exec agentctl-run --role observe --session-id {}{} {}\n",
+        "agentctl-run --role observe --session-id {}{} {}\n",
         shell_quote(id),
         lean_flags(ctx),
         shell_quote(&prompt(ctx, skill, due, hand))
@@ -419,8 +409,6 @@ pub fn launch_pass(
     if std::fs::write(&script, launcher(ctx, id, &model, &acct, &tail)).is_err() {
         return false;
     }
-    let lane = if model.is_empty() { "-" } else { &model };
-    let _ = std::fs::write(ctx.ledger.join(format!(".lane-{id}")), format!("{lane}\n"));
     let proof_mark = ctx.ledger.join(format!(".proof-{id}"));
     let log = ctx.ledger.join("log.md");
     let _ = crate::proof::Watch::new(&[&log]).mark(&proof_mark);

@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# harness-projects.sh -- the one reader of a harness's project allowlist (harnesses.json `projects`) and of where a sandboxed harness keeps its runs,
-# sourced by fleet-dispatch (route, gateway_launch) and fleet-bench (canary queue).
+# harness-projects.sh -- the bash reader of a harness's project allowlist (harnesses.json `projects`),
+# sourced by fleet-bench for fleet-triage's canary queue. A dispatch start reads it in Rust (source_gate.rs project_why).
 #
 # A harness whose provider may train on prompts (ocfree, OpenCode's free models) or review them (agy) carries public
 # input only, so its `projects` names the public projects it may read; a harness with no `projects`
@@ -28,20 +28,4 @@ harness_project_why() {
   esac
   echo "it takes only ${v#out } work (projects in $1), and this is ${3:-an item with no project}"
   return 1
-}
-
-# harness_has_allowlist <map> <harness> -> rc 0 when the harness carries a `projects` key at all, so it is
-# public-only (a malformed or empty list counts: harness_project_why refuses it). The one place that asks,
-# so gateway_launch does not read the key itself. rc 1 also covers a map that cannot be read or a harness it
-# lacks, so a caller runs harness_project_why first, which refuses those (rc 2).
-harness_has_allowlist() {
-  jq -e --arg h "$2" '.harnesses[$h] | type == "object" and has("projects")' "$1" >/dev/null 2>&1
-}
-
-# harness_run_dir <map> <harness> -> where a sandboxed opencode harness keeps its runs' data
-# (XDG_DATA_HOME, <dir>/data), cache, state and tmp: <config_dir>/run, inside the config_dir its
-# sandbox leaves writable, so the shared opencode.db stays masked. Its sessions are in <dir>/data/opencode/opencode.db, which
-# agentctl-session-outcomes reads beside the shared one (fleet src/dispatch/ladder.rs harness_run_dbs).
-harness_run_dir() {
-  jq -r --arg h "$2" '.harnesses[$h].config_dir // empty | sub("^~"; env.HOME) | sub("/+$"; "") + "/run"' "$1"
 }

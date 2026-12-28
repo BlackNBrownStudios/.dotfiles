@@ -64,6 +64,9 @@
 #      mid-rebase, merge or checkout, detached or off its default branch holds it (HELD). A
 #      link into a tracked crate link that is not built yet (crate_links: agent-queue) is no
 #      STALE link: it resolves once the crate builds, and pruned, a failed build lost the command.
+#      The tracked crate link itself reads UNBUILT: its tool does not run. This script builds nothing,
+#      so --apply says so and does not converge; --missing, which runs before a pass's builds, skips it.
+#      A directory whose last tracked file was deleted is looked in too (load_retired).
 #   8. A RUNTIME directory (a link to a checkout directory no repo tracks) moves out of the
 #      checkout whole, under a full --apply only.
 #
@@ -120,6 +123,8 @@ fi
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"
 # shellcheck source=../lib/crate-links.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/crate-links.sh"
+# shellcheck source=../lib/gone-units.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/gone-units.sh"
 # Anchored to $HOME, deliberately NOT to $XDG_STATE_HOME. This tool's whole subject is one
 # particular $HOME, so its backups have to land in the same one it is rewriting. Honouring
 # XDG_STATE_HOME would let a run pointed at $HOME=X drop the only surviving copy of X's
@@ -261,9 +266,9 @@ declare -A OWNER_OF=()
 declare -A HOLDS_IGNORED=()
 # REPO_NAME maps each repo dir that enumerated to its name (public, private).
 declare -A REPO_NAME=()
-# UNBUILT maps each tracked crate link (lib/crate-links.sh) that dangles until its crate is built, and
-# whose crate is there to build, to its repo dir: no deploy path, and the home link into it is kept,
-# not pruned as STALE (ar-8362).
+# UNBUILT maps each tracked crate link (lib/crate-links.sh) that dangles until its crate is built to its
+# repo dir: no deploy path, and the home link into it is kept, not pruned as STALE (ar-8362), while the
+# checkout holds the crate that builds it (crate_link_builds).
 declare -A UNBUILT=()
 MANIFEST=()
 CONFLICTS=()
@@ -271,7 +276,7 @@ SKIPPED_REPOS=()
 
 # add_repo <name> <dir>
 add_repo() {
-  local name="$1" dir="$2" mode rest path up crate n=0
+  local name="$1" dir="$2" mode rest path up n=0
   if ! is_repo_root "$dir"; then
     SKIPPED_REPOS+=("$name${SEP}$dir")
     return 0
@@ -294,10 +299,7 @@ add_repo() {
     # A tracked symlink that dangles in its own repo (a submodule not checked out, a crate not
     # built yet) has nothing to attach, so it is no deploy path.
     if [ "$mode" = 120000 ] && [ ! -e "$dir/$path" ]; then
-      if is_crate_link "$dir" "$path"; then
-        crate="$(readlink -- "$dir/$path")"; crate="${crate#../src/}"
-        [ -f "$dir/.local/src/${crate%%/*}/Cargo.toml" ] && UNBUILT["$path"]="$dir"
-      fi
+      ! is_crate_link "$dir" "$path" || UNBUILT["$path"]="$dir"
       continue
     fi
     if [ -n "${OWNER_OF[$path]:-}" ]; then
@@ -366,10 +368,12 @@ EOF
 #            other repo's files attached as links) lands in the checkout. Paths under it are
 #            not classified one by one; the unfold lays every one of them out.
 #   STALE    a dangling link in a real directory of $HOME that points into a repo: the file
-#            it served was deleted or moved. A folded directory dropped such a file with it;
-#            a per-file link stays behind, and a hook runner or systemd meets a dead entry.
+#            it served was deleted or moved, alone or with its whole directory. A folded
+#            directory dropped such a file with it; a per-file link stays behind, and a hook
+#            runner or systemd meets a dead entry.
 #   RUNTIME  a link in a real directory of $HOME to the same directory in a repo that tracks
 #            nothing there (a tool's state dir that was once folded with tracked files).
+#   UNBUILT  a tracked link into a crate's build that dangles (UNBUILT): the tool does not run.
 #
 # The comparison is on the RESOLVED path, not on whether $HOME/<path> is itself a symlink.
 # A folded directory link serves its files correctly, so OK does not assert per-file links;
@@ -550,14 +554,58 @@ unsettled() {
   [ "$branch" = "$def" ] || printf 'on %s, not %s\n' "$branch" "$def"
 }
 
-# link_findings - the links in each real directory of $HOME that holds a deploy path, which no
-# deploy path accounts for: a STALE finding per dangling one into a repo, and a RUNTIME finding
-# per directory link to the same path in a repo that tracks nothing there. A directory a repo
-# deleted whole is not looked in: its parent is.
+# load_retired - fill RETIRED, keyed "/<dir>": each directory a repo's history deleted a file from,
+# and its parents. No deploy path names a directory whose last tracked file is gone, and the history
+# is the one record of it short of a walk of all of $HOME. Read once a run: a repair changes no commit.
+# A walk of the whole history costs seconds, so --apply keeps each repo's list with the commit it was
+# read at (RETIRED_ROOT), and a later run reads only the commits since. A list from another branch
+# only adds directories to look in. --check writes nothing.
+declare -A RETIRED=()
+RETIRED_READ=0
+RETIRED_ROOT="$HOME/.local/state/dotfiles-deploy/retired"
+load_retired() {
+  local r d head since memo
+  [ "$RETIRED_READ" = 0 ] || return 0
+  RETIRED_READ=1
+  for r in "${!REPO_NAME[@]}"; do
+    head="$(git -C "$r" rev-parse -q --verify HEAD 2>/dev/null)" || continue   # no commit yet, no history
+    local -A mine=()
+    since=""; memo="$RETIRED_ROOT/${REPO_NAME[$r]}"
+    if [ -r "$memo" ]; then
+      { IFS= read -r -d '' since; while IFS= read -r -d '' d; do mine["$d"]=1; done; } < "$memo"
+      # A commit this repo no longer has: read the whole history again.
+      git -C "$r" rev-parse -q --verify "$since^{commit}" >/dev/null 2>&1 || { since=""; mine=(); }
+    fi
+    if [ "$since" != "$head" ]; then
+      while IFS= read -r -d '' d; do
+        while [ "$d" != "${d%/*}" ]; do
+          d="${d%/*}"
+          [ -z "${mine[/$d]:-}" ] || break
+          mine["/$d"]=1
+        done
+      # --no-renames: a file moved to another directory is a deletion in the one it left.
+      done < <(git -C "$r" log --no-renames --diff-filter=D --name-only --format= -z "${since:+$since..}$head" 2>/dev/null)
+      if ! wait "$!"; then
+        printf 'dotfiles-deploy: NOT CHECKED - the history of %s cannot be read, so links in its retired directories may be missed\n' \
+          "${r/#"$HOME"/\~}" >&2
+      elif [ "$MODE" = apply ]; then
+        mkdir -p -- "$RETIRED_ROOT" &&
+          printf '%s\0' "$head" ${mine[@]+"${!mine[@]}"} > "$memo.$$" && mv -f -- "$memo.$$" "$memo" ||
+          rm -f -- "$memo.$$"
+      fi
+    fi
+    for d in "${!mine[@]}"; do RETIRED["$d"]=1; done
+  done
+  return 0
+}
+
+# link_findings - the links in each real directory of $HOME that holds a deploy path, or held one
+# (load_retired), which no deploy path accounts for: a STALE finding per dangling one into a repo,
+# and a RUNTIME finding per directory link to the same path in a repo that tracks nothing there.
 link_findings() {
   local rec path d l r rel real
   declare -A dirs=() deploys=() why=() held=()
-  local -a starts=()
+  local -a starts=() retired=()
   HELD=()
   for rec in "${MANIFEST[@]}"; do
     IFS="$SEP" read -r path _ _ _ <<< "$rec"
@@ -569,8 +617,10 @@ link_findings() {
       if [ "$d" != "${d%/*}" ]; then d="${d%/*}"; else d=""; fi
     done
   done
+  load_retired
+  for d in "${!RETIRED[@]}"; do [ -n "${dirs[$d]:-}" ] || retired+=("$d"); done
   # Keyed "/<dir>", so $HOME itself is "/": bash refuses an empty key.
-  for d in "${!dirs[@]}"; do
+  for d in "${!dirs[@]}" ${retired[@]+"${retired[@]}"}; do
     d="${d#/}"
     [ -z "$d" ] || { [ -d "$HOME/$d" ] && first_link "$d" && [ -z "$FIRST_LINK" ]; } || continue
     starts+=("$HOME${d:+/$d}")
@@ -595,7 +645,8 @@ link_findings() {
     # A deploy path that dangles is MISSING, and its repair replaces the link. One into a crate
     # link not built yet resolves when the build lands, so it stays.
     [ -n "${deploys[$rel]:-}" ] && continue
-    [ -n "${UNBUILT[$rel]:-}" ] && links_to "$l" "${UNBUILT[$rel]}/$rel" && continue
+    [ -n "${UNBUILT[$rel]:-}" ] && links_to "$l" "${UNBUILT[$rel]}/$rel" &&
+      crate_link_builds "${UNBUILT[$rel]}" "$rel" && continue
     r="$(repo_of_target "$l")"
     [ -n "$r" ] || continue
     [ -n "${why[$r]+set}" ] || why["$r"]="$(unsettled "$r")"
@@ -607,6 +658,18 @@ link_findings() {
       "${held[$r]}" "${REPO_NAME[$r]}" "${r/#"$HOME"/\~}" "${why[$r]}")")
   done
   return 0
+}
+
+# unbuilt_findings - an UNBUILT finding per tracked crate link with no binary. Nothing else sees one: it is
+# no deploy path while it dangles, so --check read clean while every fleet tool was gone (ar-11431).
+unbuilt_findings() {
+  local path dir detail
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    dir="${UNBUILT[$path]}" detail='the crate it links into is not built, so the tool does not run'
+    crate_link_builds "$dir" "$path" || detail='no crate in the checkout builds the binary it links to'
+    FINDINGS+=("UNBUILT${SEP}${REPO_NAME[$dir]}${SEP}$path${SEP}$dir/$path${SEP}$detail")
+  done < <(printf '%s\n' "${!UNBUILT[@]}" | sort)
 }
 
 # mirror_detail <tracked-source> <copy> - the MIRROR line's detail: what serves the path instead.
@@ -633,6 +696,7 @@ classify_all() {
   # Before the per-path findings: a pruned dangling directory link lets a MISSING path under it
   # attach per file in the same run.
   link_findings
+  [ "$ONLY_MISSING" = 1 ] || unbuilt_findings
   for rec in "${MANIFEST[@]}"; do
     IFS="$SEP" read -r path owner dir mode <<< "$rec"
     under_folded "$path" && continue
@@ -945,9 +1009,11 @@ unfold() {
   APPLIED=$((APPLIED + 1)); return 0
 }
 
-# prune <link> <path> - the STALE case: a dangling link into a checkout serves nothing.
+# prune <link> <path> - the STALE case: a dangling link into a checkout serves nothing. A timer or path
+# unit is stopped first, so the reload that follows the prune does not fail it.
 prune() {
   [ -L "$1" ] && [ ! -e "$1" ] || return 0
+  stop_gone_unit "$2" | sed 's/^/  /'
   if rm -f -- "$1"; then
     printf '  pruned    ~/%s (dangling)\n' "$2"
     APPLIED=$((APPLIED + 1)); return 0
@@ -1002,6 +1068,7 @@ apply_all() {
       ABSLINK) relink  "$phys" "$dir/$path" "$path" ;;
       STALE)   prune   "$phys" "$path" ;;
       RUNTIME) move_runtime "$path" "$dir" ;;
+      UNBUILT) printf '  unbuilt   ~/%s: only a build makes it run (dotfiles-autopull --now)\n' "$path" ;;
     esac
   done
   return 0
@@ -1068,6 +1135,9 @@ report_text() {
              lives there first, or use --only.
   STALE   -> --apply (and --missing) removes the dangling link, once its checkout is settled.
   RUNTIME -> --apply moves the directory out of the checkout to where its link stood.
+  UNBUILT -> `dotfiles-autopull --now ~/.dotfiles` builds it; a build that fails is reported in
+             ~/.cache/dotfiles-autopull/autopull.log. --apply builds nothing. One no crate
+             builds is a dead tracked link: fix or delete it in the repo.
 
   A path listed here that SHOULD NOT deploy at all belongs in the owning repo's
   .stow-local-ignore. Do not add a skip list to this script - a second place that decides

@@ -157,11 +157,9 @@ traced_ask() {
   assert_failure
 }
 
-# The real agentctl-session-outcomes, reading its lib from the repo and its rows from the sandbox.
+# The real agentctl-session-outcomes, reading its rows from the sandbox.
 outcomes_cli() {
-  printf '#!/bin/sh\nSO_LIB_DIR="%s/.local/lib" exec "%s/.local/bin/agentctl-session-outcomes" "$@"\n' \
-    "$REPO_ROOT" "$REPO_ROOT" > "$SANDBOX/bin/agentctl-session-outcomes"
-  chmod +x "$SANDBOX/bin/agentctl-session-outcomes"
+  ln -s "$REPO_ROOT/.local/bin/agentctl-session-outcomes" "$SANDBOX/bin/agentctl-session-outcomes"
 }
 
 # The story under the card: where the ask came from, the request, the asking turn's prompt and
@@ -287,7 +285,7 @@ outcomes_cli() {
   post demo 'ship it?' >/dev/null
   run bash -c '"$AGENT_ASK" list demo | awk -F"\t" "{print NF; exit}"'
   assert_output '34'
-  local f; f="$(ls "$HOME"/.agent/asks/demo/*.md | head -1)"
+  local f; f="$(ls "$HOME"/.agent/asks/demo/*.md | awk 'NR<=1')"
   printf 'assume_at: 2026-11-06T14:30:00-0800\n' >> "$f"
   run bash -c '"$AGENT_ASK" list demo | awk -F"\t" "{print \$25; exit}"'
   assert_output '2026-11-06T14:30:00-0800'

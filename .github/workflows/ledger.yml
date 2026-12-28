@@ -61,7 +61,7 @@ jobs:
             !*.pb
       # ledger --check reads the baseline in the fleet-bench binary (P59), which this light pod
       # cannot build in 5 minutes: the prebuilt fronts for public main come from the LAN registry,
-      # where queue-bin saved them before that tree landed (ar-9054). The caller passes its
+      # where queue-bin-save put them before that tree landed (ar-9054). The caller passes its
       # secrets with `secrets: inherit`.
       - name: Fleet fronts (prebuilt fleet-bench)
         uses: ./public/.github/actions/fleet-bin

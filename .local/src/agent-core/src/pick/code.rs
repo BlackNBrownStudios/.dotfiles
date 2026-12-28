@@ -32,7 +32,7 @@ fn is_name(w: &[u8]) -> bool {
 }
 
 /// The line without a trailing comment: a `#` after a blank or separator outside quotes. A word
-/// in one is prose (`. session-outcomes.sh   # forge_canonical, so_forgejo_*`).
+/// in one is prose (`. forge-pr.sh   # forge_canonical, so_forgejo_*`).
 pub fn nocomment(s: &[u8]) -> &[u8] {
     let mut q = 0u8;
     let mut i = 0;

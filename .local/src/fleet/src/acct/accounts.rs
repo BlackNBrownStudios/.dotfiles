@@ -1,13 +1,9 @@
 //! The accounts file as agent-core's account.rs reads it, and the paths a launch verb works from:
 //! the environment, resolved once.
 
+use crate::env_set;
 use agent_core::account::{self, norm_dir};
 use std::path::{Path, PathBuf};
-
-/// A variable as bash's `${NAME:-}` reads it: empty is unset.
-pub fn env_set(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
-}
 
 /// Where a launch verb reads and writes, from the environment and the checkout this binary is in.
 pub struct Ctx {
@@ -114,17 +110,6 @@ pub fn write_new(path: &Path, body: &[u8], mode: u32) -> std::io::Result<()> {
         .mode(mode)
         .open(path)
         .and_then(|mut f| f.write_all(body))
-}
-
-/// The first executable `name` on PATH, as `command -v` finds it.
-pub fn which(name: &str) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|d| d.join(name))
-        .find(|p| {
-            std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        })
 }
 
 #[cfg(test)]

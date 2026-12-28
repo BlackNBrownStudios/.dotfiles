@@ -76,9 +76,11 @@ fn a_source_that_cannot_be_read_is_a_note_and_the_others_keep_their_rows() {
     write(&dir.0.join("runs/agy_1.jsonl"), AGY);
     let from = Sources {
         map: Value::Null,
-        opencode: db.display().to_string(),
-        codex: dir.0.join("no-codex"),
-        agy: dir.0.join("runs"),
+        stores: Stores {
+            opencode: vec![db.display().to_string()],
+            codex: dir.0.join("no-codex"),
+            agy: dir.0.join("runs"),
+        },
         commands: commands(),
     };
     let mut notes = Vec::new();
@@ -87,6 +89,35 @@ fn a_source_that_cannot_be_read_is_a_note_and_the_others_keep_their_rows() {
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert!(notes[0].starts_with(&want), "{notes:?}");
     assert_eq!(opencode::rows(&lane.display().to_string()), Ok(vec![]));
+}
+
+#[test]
+fn a_rollout_is_found_by_its_whole_thread_id() {
+    let dir = Scratch::new("headless-rollout");
+    let file = dir
+        .0
+        .join("2026/10/19/rollout-2026-10-19T00-00-00-01a-2b.jsonl");
+    write(&file, "{}\n");
+    let stores = |codex: &str| Stores {
+        opencode: vec![],
+        codex: dir.0.join(codex),
+        agy: dir.0.join("runs"),
+    };
+    assert_eq!(stores("2026").rollout("01a-2b"), Ok(Some(file)));
+    assert_eq!(stores("2026").rollout("1a-2b"), Ok(None));
+    assert_eq!(stores("gone").rollout("01a-2b"), Ok(None));
+}
+
+#[test]
+fn a_session_id_that_is_not_plain_reaches_no_query() {
+    let dir = Scratch::new("headless-messages");
+    let db = dir.0.join("opencode.db");
+    write(&db, "not a database, and long enough to have a header");
+    let db = db.display().to_string();
+    assert_eq!(opencode::messages(&db, "x' OR '1'='1"), Ok(vec![]));
+    assert!(opencode::messages(&db, "ses_1").is_err());
+    let gone = dir.0.join("gone.db").display().to_string();
+    assert_eq!(opencode::messages(&gone, "ses_1"), Ok(vec![]));
 }
 
 #[test]

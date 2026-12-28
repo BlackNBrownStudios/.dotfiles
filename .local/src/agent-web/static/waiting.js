@@ -32,6 +32,8 @@ const waitQ = queryTab("waiting", {
   draw() {
     renderBadge();
     if (st.tab === "flow") qst.render();
+    // Log Day's waiting tile takes its link from this read.
+    if (logShows("day")) renderLog();
   },
 });
 // Resolves when the read has landed.

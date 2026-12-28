@@ -14,8 +14,8 @@ use std::path::Path;
 
 /// Publish `state`. The metrics and the workers' copies are the fleet-lease holder's alone: a hand
 /// --write on another host, or a pass that outlived its lease, would write the copy `fleet-lease
-/// renew` just removed there (ar-4375).
-pub fn all(state: &Path) {
+/// renew` just removed there (ar-4375). `roster` is the pass's (hosts::roster_text).
+pub fn all(state: &Path, roster: &str) {
     let doc = json::parse(&text_of(state));
     let held = lease_held();
     if held {
@@ -27,19 +27,19 @@ pub fn all(state: &Path) {
     tmux(&doc);
     // A signal ends the publish before the slow pushes.
     if held && signals::caught().is_none() {
-        workers(state, &doc);
+        workers(state, &doc, roster);
     }
 }
 
 /// Write fleet_sessions.prom where this machine has a collector; a document that cannot be read
 /// leaves the last good file.
 fn metrics(doc: Option<&Value>) {
-    let Some(dir) = crate::acct::cli::textfile_dir() else {
+    let Some(dir) = crate::promtext::textfile_dir() else {
         return;
     };
     let wrote = doc.is_some_and(|d| {
         let file = Path::new(&dir).join("fleet_sessions.prom");
-        crate::acct::cli::replace(&file, prom(d).as_bytes(), 0o644).is_ok()
+        agent_core::files::replace_mode(&file, prom(d).as_bytes(), 0o644).is_ok()
     });
     if !wrote {
         eprintln!("fleet-sessions: could not write fleet_sessions.prom");
@@ -320,9 +320,9 @@ fn reached(roster: &[Value], doc: &Value, me: &str) -> Vec<String> {
 /// gain them, `host` names the worker and `written_by` the holder (views.rs worker_view). A worker's
 /// own pass is blind, so this is how its views (tmx pick, the hub Sessions tab, list_view) and close
 /// --self read the fleet. A worker that does not answer keeps its last file, which ages out.
-fn workers(state: &Path, doc: &Value) {
+fn workers(state: &Path, doc: &Value, roster: &str) {
     let me = crate::hosts::this_host();
-    let names = reached(&crate::hosts::roster(), doc, &me);
+    let names = reached(&json::values(roster), doc, &me);
     std::thread::scope(|s| {
         for name in &names {
             let me = me.as_str();
@@ -332,11 +332,12 @@ fn workers(state: &Path, doc: &Value) {
                     eprintln!("{line}");
                 }
                 let text: String = view.out.iter().map(|l| format!("{l}\n")).collect();
-                sys::fleet_hosts(
-                    "fleet_put \"$1\" fleet/state.json fleet/holder-state.json",
-                    &[name],
+                sys::shared(
+                    "lib/fleet-hosts.sh",
+                    &["put", name, "fleet/state.json", "fleet/holder-state.json"],
                     &Opt {
                         stdin: Some(&text),
+                        env: &[("FLEET_HOSTS_JSON", roster)],
                         ..Opt::silent()
                     },
                 );

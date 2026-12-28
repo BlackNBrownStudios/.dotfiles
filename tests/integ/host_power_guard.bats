@@ -27,7 +27,8 @@ allowed() { assert_success; assert_output ''; }
     "ssh h 'sudo systemctl reboot'" "ssh h 'sudo systemctl --force reboot'" "ssh h loginctl poweroff" \
     "ssh h 'sudo init 0'" "ssh h telinit 6" "ssh h 'uptime; sudo reboot'" "ssh h 'true && sudo poweroff'" \
     "ssh h \"bash -c 'sudo reboot'\"" "ssh -t h sudo systemctl kexec" "cd /tmp && ssh h sudo reboot" \
-    "ssh a 'ssh b sudo reboot'" "ssh -l root h reboot" "ssh -4t h reboot"; do
+    "ssh a 'ssh b sudo reboot'" "ssh -l root h reboot" "ssh -4t h reboot" \
+    "ssh h -- sudo reboot" "ssh h -p 22 sudo reboot" "if ssh h sudo reboot; then :; fi"; do
     run at "$c"
     denied
   done
@@ -41,7 +42,7 @@ allowed() { assert_success; assert_output ''; }
 
 @test "reads, a cancelled shutdown, a login shell and local power commands pass (negative control)" {
   local c
-  for c in "ssh h systemctl status reboot.target" "ssh h uptime" "ssh h 'sudo shutdown -c'" "ssh h" "ssh -p 22 h" \
+  for c in "ssh h systemctl status reboot.target" "ssh h uptime" "ssh h 'sudo shutdown -c'" "ssh h" "ssh -p 22 h" "ssh h -p 22" \
     "ssh h journalctl -b -1 | rg reboot" "ssh h 'cat /var/run/reboot-required'" "ssh h 'echo reboot'" \
     "sudo reboot" "rg 'ssh h reboot' docs" "git commit -m 'ssh h reboot'" "ssh h 'systemctl restart nginx'" \
     "scripts/hosts/host-power.py pi5-worker2 reboot --why test"; do

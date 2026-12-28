@@ -1,7 +1,7 @@
 //! Flow's Stats table: one typed row per main state, what came in and left in 24h, how long its
 //! items have waited, the work it held and its share of the in-flight work, and the top reason
 //! work stops there (a land failure is said whole in on a PR's sublines instead). All of it is
-//! the snapshot's step (fleet-bench `pipeline_json`); a number it lacks is None, never a 0.
+//! the snapshot's step (fleet-bench `store pipeline-json`); a number it lacks is None, never a 0.
 //! agent-web serves it on the shared table (`/api/flow/stats`).
 
 use crate::display::Shown;

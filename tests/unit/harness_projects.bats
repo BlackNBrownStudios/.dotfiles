@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# harness-projects.sh: the one reader of a harness's `projects` allowlist (harnesses.json). The risk is
+# harness-projects.sh: the bash reader of a harness's `projects` allowlist (harnesses.json). The risk is
 # a list that reads as "no list" and lets every project through, so most cases are the ones that must
 # refuse: an empty list, a malformed one, a missing harness, an unreadable map.
 
@@ -54,31 +54,6 @@ setup() {
   echo '{not json' > "$MAP"
   run harness_project_why "$MAP" codex dotfiles
   assert_failure 2
-}
-
-@test "a sandboxed harness keeps its runs under <config_dir>/run, and one with no config_dir has none" {
-  jq -n '{harnesses: {ocfree: {sandbox: "ocfree", config_dir: "~/.local/state/agentctl/opencode-ocfree/"},
-    "opencode-go": {config_dir: "/x/go"}, nodir: {sandbox: "ocfree"}}}' > "$MAP"
-  run harness_run_dir "$MAP" ocfree
-  assert_output "$HOME/.local/state/agentctl/opencode-ocfree/run"
-  run harness_run_dir "$MAP" nodir
-  assert_output ''
-}
-
-@test "harness_has_allowlist is true for any harness that names a projects key, even an empty or malformed one" {
-  run harness_has_allowlist "$MAP" ocfree
-  assert_success
-  run harness_has_allowlist "$MAP" shut
-  assert_success
-  run harness_has_allowlist "$MAP" bare
-  assert_success
-  run harness_has_allowlist "$MAP" codex
-  assert_failure
-  # a harness the map lacks and a map that cannot be read are no allowlist here: harness_project_why refuses them (rc 2)
-  run harness_has_allowlist "$MAP" ghost
-  assert_failure
-  run harness_has_allowlist "$BATS_TEST_TMPDIR/nope.json" ocfree
-  assert_failure
 }
 
 @test "no script outside harness-projects.sh reads a harness's projects key" {

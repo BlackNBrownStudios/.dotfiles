@@ -97,7 +97,7 @@ pub(super) fn admission_log(log: &Path, words: [&str; 5]) -> Result<i32, String>
 }
 
 /// Where the agentctl runner confs live: AGENTCTL_CONF_DIR, else the stowed ones.
-pub(super) fn conf_dir() -> PathBuf {
+pub(crate) fn conf_dir() -> PathBuf {
     match std::env::var_os("AGENTCTL_CONF_DIR") {
         Some(d) if !d.is_empty() => d.into(),
         _ => PathBuf::from(std::env::var_os("HOME").unwrap_or_default())

@@ -17,7 +17,7 @@ legal-pr	human	land	green	a1 abc	approve	def	yes	a push after the approval needs
 auth-pr	fix	land	green	-	none	abc	yes	an auth-pr PR whose pr_owner reads fix after a fix-ci run is still the human's
 legal-pr	fix	land	-	a1 abc	approve	abc	yes	no lander resolves its conflict, approved or not: fix-ci merges the base in
 legal-pr	fix	fix	red	-	none	abc	no	a red one still gets fix-ci, which merges nothing
--	human	land	green	-	none	abc	yes	pr_owner human with no tag (agent-land workflow_gate): no merge ask applies
+-	human	land	green	-	none	abc	yes	pr_owner human with no tag (agent-land workflow gate): no merge ask applies
 -	human	land	green	a1 abc	approve	abc	yes	an approve on an item with no tag lifts nothing
 -	fix	land	green	-	none	abc	no	no tag and no human owner: a lander as for any PR
 -	human	fix	red	-	none	abc	no	a red one stamped pr_owner human still gets fix-ci
