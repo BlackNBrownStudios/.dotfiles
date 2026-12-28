@@ -13,7 +13,7 @@ load 'pick'
   assert_success
   # agent-ask, day-log, judge-eval and release-state too: queue adds methods to call::Call, which they use (crate_bins, impl_edges).
   # agent-usage and agent-core: burn reads queue items (usage/burn_sources.rs), and agent-core reaches usage.
-  [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/agent-usage .local/bin/agentctl-session-outcomes .local/bin/claude-acct .local/bin/day-log .local/bin/fleet-bench .local/bin/fleet-dispatch .local/bin/fleet-sessions .local/bin/fleet-shepherd .local/bin/judge-eval .local/bin/release-state,"* ]] || fail "stderr: $stderr"
+  [[ "$stderr" == *"rebuilds .local/bin/agent-ask .local/bin/agent-core .local/bin/agent-land .local/bin/agent-queue .local/bin/agent-usage .local/bin/agentctl-session-outcomes .local/bin/claude-acct .local/bin/day-log .local/bin/dotfiles-deploy .local/bin/dotfiles-drift .local/bin/fleet-bench .local/bin/fleet-dispatch .local/bin/fleet-sessions .local/bin/fleet-shepherd .local/bin/judge-eval .local/bin/release-state .local/bin/skill-deploy,"* ]] || fail "stderr: $stderr"
   [[ "$stderr" == *"for 1 changed"* ]]
   for f in "$BATS_TEST_DIRNAME"/../integ/agent_queue/*.bats; do assert_line "integ/agent_queue/${f##*/}"; done
   # A path dependency (agent-core), an input fleet's build.rs embeds (board-keys.sh) and one its
