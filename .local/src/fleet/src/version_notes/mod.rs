@@ -7,6 +7,7 @@
 pub mod roll;
 pub mod summary;
 
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// A text's lines as awk reads its records: split on `\n`, a final newline ending the last
@@ -34,4 +35,11 @@ fn capture(prog: &str, args: &[&str]) -> (bool, String) {
 /// `notes --profile <p> projects`: one `name<TAB>summary path<TAB>...` row a project.
 fn projects(profile: &str) -> String {
     capture("notes", &["--profile", profile, "projects"]).1
+}
+
+/// A path's last component, the path itself when it has none.
+fn basename(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
 }

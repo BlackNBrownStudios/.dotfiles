@@ -5,7 +5,7 @@
 //! markers and is regenerable; the note's own body is never touched. Best-effort: on any model or
 //! config failure it exits non-zero WITHOUT writing, so a roll still succeeds.
 
-use super::{capture, projects, records};
+use super::{basename, capture, projects, records};
 use crate::release_state::{scope, tags};
 use project_map::Registry;
 use std::io::Write;
@@ -194,9 +194,7 @@ fn process_file(
         eprintln!("no such file: {file}");
         return false;
     };
-    let base = Path::new(file)
-        .file_name()
-        .map_or_else(|| file.to_string(), |n| n.to_string_lossy().into_owned());
+    let base = basename(file);
     if !o.force && text.contains(OPEN) {
         println!("skip (has summary): {base}");
         return true;

@@ -11,7 +11,7 @@
 //! version (agentctl-wave-roll): the guard checks that tag is in the project's family, and notes
 //! names the frozen note from it. Exit: 0 rolled, 1 refused or the roll failed, 2 bad arguments.
 
-use super::{capture, records};
+use super::{basename, capture, records};
 use crate::ere::{glob, Ere};
 use crate::release_state::{scope, tags, version};
 use project_map::Registry;
@@ -81,6 +81,10 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 /// `vX.Y.Z` exactly, the shape a release tag names.
+fn release(v: &str) -> bool {
+    Ere::new(r"^v[0-9]+\.[0-9]+\.[0-9]+$").is_match(v)
+}
+
 /// A renumber freezes a version no tag will ever ship: what can be checked is that the sheet ran
 /// ahead of the newest tag, and the version it lands on is still above it. Says why when not.
 fn renumber_ok(target: &str, to: &str, shipped: &str) -> bool {
@@ -117,9 +121,6 @@ fn refuse_untagged(target: &str, sheet: &str, shipped: &str) {
     }
     eprintln!("  newest shipped tag: {shipped}");
     eprintln!("  push the release tag first, then roll.");
-}
-fn release(v: &str) -> bool {
-    Ere::new(r"^v[0-9]+\.[0-9]+\.[0-9]+$").is_match(v)
 }
 
 /// The roll the arguments ask for, or the message that refuses them.
@@ -411,12 +412,6 @@ fn froze(out: &str) -> Option<String> {
             .filter(|p| !p.is_empty())
             .map(String::from)
     })
-}
-
-fn basename(path: &str) -> String {
-    Path::new(path)
-        .file_name()
-        .map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
 }
 
 /// The newest other note beside `frozen` by version order that holds planned rows: the version
