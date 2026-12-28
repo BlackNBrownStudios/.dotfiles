@@ -52,8 +52,5 @@ prom_q() { _prom_core q "$@"; }
 # remote-written series for 2y where Prometheus keeps about 52 h; rc 1 with none set.
 vm_q() { _prom_core vm "$@"; }
 
-# prom_range <promql> <start> <end> <step> -> a range query's JSON (epochs, step in seconds).
-prom_range() { _prom_core range "$@"; }
-
 # prom_dur <seconds> -> 45s, 36m, 2h28m, 3d4h; - for anything that is not a number.
 prom_dur() { _prom_core dur "$1"; }

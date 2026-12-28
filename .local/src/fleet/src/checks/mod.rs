@@ -30,7 +30,10 @@ pub const CHECKS: &[(&str, crate::front::Verb)] = &[
 
 /// The check a call names: by the file name it ran under (`arg0`), or under [`BIN`] by its first
 /// argument, which is then not the check's. `Err` is the usage line.
-pub fn pick(arg0: &str, args: &[String]) -> Result<(&'static str, crate::front::Verb, usize), String> {
+pub fn pick(
+    arg0: &str,
+    args: &[String],
+) -> Result<(&'static str, crate::front::Verb, usize), String> {
     let name = std::path::Path::new(arg0)
         .file_name()
         .and_then(|n| n.to_str())
@@ -46,7 +49,10 @@ pub fn pick(arg0: &str, args: &[String]) -> Result<(&'static str, crate::front::
         .map(|(n, f)| (*n, *f, skip))
         .ok_or_else(|| {
             let names: Vec<_> = CHECKS.iter().map(|(n, _)| *n).collect();
-            format!("usage: {BIN} <check> [args...], or run it as the check; checks: {}", names.join(" "))
+            format!(
+                "usage: {BIN} <check> [args...], or run it as the check; checks: {}",
+                names.join(" ")
+            )
         })
 }
 
@@ -57,13 +63,20 @@ pub fn main() -> ! {
     let mut args: Vec<String> = std::env::args_os()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    let arg0 = if args.is_empty() { String::new() } else { args.remove(0) };
+    let arg0 = if args.is_empty() {
+        String::new()
+    } else {
+        args.remove(0)
+    };
     if args.len() == 1 && args[0] == "--version" {
         let name = std::path::Path::new(&arg0)
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or(BIN);
-        let name = CHECKS.iter().find(|(n, _)| *n == name).map_or(BIN, |(n, _)| *n);
+        let name = CHECKS
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map_or(BIN, |(n, _)| *n);
         println!("{}", crate::front::version_line(name));
         std::process::exit(0);
     }

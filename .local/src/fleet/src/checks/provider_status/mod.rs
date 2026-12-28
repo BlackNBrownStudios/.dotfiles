@@ -103,7 +103,14 @@ impl Row {
         self.incidents
             .items()
             .iter()
-            .map(|i| format!("{}: {} ({})", self.name, i.at("name").text(), i.at("impact").text()))
+            .map(|i| {
+                format!(
+                    "{}: {} ({})",
+                    self.name,
+                    i.at("name").text(),
+                    i.at("impact").text()
+                )
+            })
             .collect()
     }
 }
@@ -129,7 +136,10 @@ impl Verdicts {
             kind: kind.into(),
             page: page.into(),
             state,
-            incidents: json::values(incidents).into_iter().next().unwrap_or_default(),
+            incidents: json::values(incidents)
+                .into_iter()
+                .next()
+                .unwrap_or_default(),
         });
     }
 
@@ -138,7 +148,10 @@ impl Verdicts {
         match self.rc {
             1 => page_line(&self.rows).into_iter().collect(),
             2 if !self.broken.is_empty() => vec![
-                format!("reason: status feed or roster row to repair: {}", self.broken.join(",")),
+                format!(
+                    "reason: status feed or roster row to repair: {}",
+                    self.broken.join(",")
+                ),
                 "page: normal".into(),
             ],
             2 => {
@@ -352,13 +365,19 @@ mod tests {
     fn a_row_reads_as_bash_read_splits_on_tabs() {
         assert_eq!(read_fields("a\tb\tc\td e\tf", 4), ["a", "b", "c", "d e\tf"]);
         // a run of tabs is one break, so a doubled tab leaves the last field empty
-        assert_eq!(read_fields("Two\t\tstatuspage\thttps://x/z", 4), ["Two", "statuspage", "https://x/z", ""]);
+        assert_eq!(
+            read_fields("Two\t\tstatuspage\thttps://x/z", 4),
+            ["Two", "statuspage", "https://x/z", ""]
+        );
         assert_eq!(read_fields("\tA\tB\t", 4), ["A", "B", "", ""]);
     }
 
     #[test]
     fn a_feed_host_drops_the_scheme_and_the_path() {
-        assert_eq!(host_of("https://www.githubstatus.com/api/v2/x.json"), "www.githubstatus.com");
+        assert_eq!(
+            host_of("https://www.githubstatus.com/api/v2/x.json"),
+            "www.githubstatus.com"
+        );
         assert_eq!(host_of("https://status.hetzner.com/"), "status.hetzner.com");
         assert_eq!(host_of("/api/healthz"), "");
     }
@@ -375,7 +394,11 @@ mod tests {
 
     #[test]
     fn the_text_lines_name_each_incident_or_the_unread_page() {
-        let r = row("GitHub", "incident", r#"[{"name":"Actions delayed","impact":"minor","url":null,"components":[]}]"#);
+        let r = row(
+            "GitHub",
+            "incident",
+            r#"[{"name":"Actions delayed","impact":"minor","url":null,"components":[]}]"#,
+        );
         assert_eq!(r.lines(), ["GitHub: Actions delayed (minor)"]);
         let r = row("Claude", "unreachable", "[]");
         assert_eq!(r.lines(), ["UNREACHABLE Claude: claude.test"]);
@@ -388,9 +411,15 @@ mod tests {
             row("B", "ok", "[]"),
         ];
         assert_eq!(page_line(&rows).as_deref(), Some("page: normal"));
-        let rows = [row("A", "incident", r#"[{"impact":"major"}]"#), row("B", "incident", r#"[{"impact":"critical"}]"#)];
+        let rows = [
+            row("A", "incident", r#"[{"impact":"major"}]"#),
+            row("B", "incident", r#"[{"impact":"critical"}]"#),
+        ];
         assert_eq!(page_line(&rows).as_deref(), Some("page: urgent"));
-        assert_eq!(page_line(&[row("A", "incident", r#"[{"impact":null}]"#)]), None);
+        assert_eq!(
+            page_line(&[row("A", "incident", r#"[{"impact":null}]"#)]),
+            None
+        );
     }
 
     #[test]
@@ -401,8 +430,20 @@ mod tests {
         assert_eq!(v.rc, 2);
         assert_eq!(v.tail(), ["unreadable: status of SambaNova"]);
         v.broken.push("Odd".into());
-        assert_eq!(v.tail(), ["reason: status feed or roster row to repair: Odd", "page: normal"]);
-        v.add("Claude", "statuspage", "https://c", "incident", r#"[{"impact":"major"}]"#);
+        assert_eq!(
+            v.tail(),
+            [
+                "reason: status feed or roster row to repair: Odd",
+                "page: normal"
+            ]
+        );
+        v.add(
+            "Claude",
+            "statuspage",
+            "https://c",
+            "incident",
+            r#"[{"impact":"major"}]"#,
+        );
         assert_eq!((v.rc, v.tail()), (1, vec!["page: high".to_string()]));
     }
 

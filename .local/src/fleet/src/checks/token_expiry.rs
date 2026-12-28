@@ -175,7 +175,12 @@ fn rbw_list() -> Result<String, String> {
         let mut b = Vec::new();
         r.read_to_end(&mut b)?;
         let ok = child.wait()?.success();
-        Ok((ok, String::from_utf8_lossy(&b).trim_end_matches('\n').to_string()))
+        Ok((
+            ok,
+            String::from_utf8_lossy(&b)
+                .trim_end_matches('\n')
+                .to_string(),
+        ))
     };
     match run() {
         Ok((true, out)) => Ok(out),
@@ -233,10 +238,13 @@ fn never(v: &str) -> bool {
 /// The `YYYY-MM-DD` the value opens with.
 fn date_prefix(v: &str) -> Option<&str> {
     let d = v.get(..10)?;
-    let shape = d
-        .bytes()
-        .enumerate()
-        .all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() });
+    let shape = d.bytes().enumerate().all(|(i, b)| {
+        if i == 4 || i == 7 {
+            b == b'-'
+        } else {
+            b.is_ascii_digit()
+        }
+    });
     shape.then_some(d)
 }
 
@@ -318,7 +326,10 @@ mod tests {
     #[test]
     fn a_renew_row_takes_the_rest_of_the_name_and_a_last_line_with_no_newline_is_no_row() {
         let rows = "# comment\nclaude-oauth- claude-acct setup-token --renew\ntok- renew-tok";
-        assert_eq!(renew_of(rows, "claude-oauth-alt"), "claude-acct setup-token --renew alt");
+        assert_eq!(
+            renew_of(rows, "claude-oauth-alt"),
+            "claude-acct setup-token --renew alt"
+        );
         assert_eq!(
             renew_of(rows, "tok-a"),
             "renew it at its vendor and update the rbw entry tok-a"

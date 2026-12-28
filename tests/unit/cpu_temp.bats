@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# cpu-temp.sh: read_tctl, the one CPU temperature reader fleet-assess and boot-cause source. Fake
+# cpu-temp.sh: read_tctl, the CPU temperature reader fleet-assess sources (boot-cause has a Rust twin in fleet checks::boot_cause). Fake
 # hwmon and thermal trees under CPU_TEMP_HWMON and CPU_TEMP_THERMAL, never the real sysfs.
 
 setup() {

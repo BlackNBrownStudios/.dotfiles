@@ -147,17 +147,6 @@ pub fn vm(query: &str, at: Option<&str>) -> Result<String, Unread> {
     instant("CC_VM_URL", query, at, TIMEOUT_SECS)
 }
 
-/// A range query's JSON from Prometheus: `start` and `end` epochs, `step` in seconds.
-pub fn range(query: &str, start: &str, end: &str, step: &str) -> Result<String, Unread> {
-    let params = [
-        ("query", query),
-        ("start", start),
-        ("end", end),
-        ("step", step),
-    ];
-    read("CC_PROM_URL", "query_range", &params, TIMEOUT_SECS)
-}
-
 /// A JSON array (or object, by its values) of label values as one PromQL `=~` alternation, each value
 /// cut to `[A-Za-z0-9_-]` so config text cannot break out of the matcher, the empty ones dropped.
 /// Blank text is no values; None for text that is not JSON or not a list.

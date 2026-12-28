@@ -13,7 +13,7 @@ pub struct Ctx {
     pub accounts_file: PathBuf,
     /// The 0600 copies `token push` writes for a machine with no unlocked rbw.
     pub token_dir: PathBuf,
-    /// `<checkout>/.local`: its `bin/` (token-expiry, fleet-lease) and `lib/`.
+    /// `<checkout>/.local`: its `bin/` (fleet-lease) and `lib/`.
     pub local: PathBuf,
 }
 

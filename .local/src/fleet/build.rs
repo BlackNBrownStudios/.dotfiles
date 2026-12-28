@@ -3,7 +3,7 @@
 // compares its own tool's to the checkout's at run time). Paths are relative to the crate, so a
 // build anywhere hashes the same. TOOLS is the one list: front::bash_hash names the same tools.
 // Without `front` (hub-core's lib) none are embedded or watched, so a bash edit leaves that build
-// alone. Always embeds the settings Rust shares with a bash lib (bash_vals): BOARD_KEYS, TEST_PICK and PR_CI.
+// alone. Always embeds the settings Rust shares with a bash lib (bash_vals): BOARD_KEYS, TEST_PICK, PR_CI and CPU_TEMP.
 
 #[path = "src/hash.rs"]
 mod hash;
@@ -93,12 +93,15 @@ const PR_CI: [(&str, &str); 3] = [
     ("REVIEW_CONTEXT", "REVIEW_CONTEXT"),
     ("PR_CI_HOOK_CUT_S", "PR_CI_HOOK_CUT_S"),
 ];
+/// cpu-temp.sh's throttle point (checks::boot_cause): boot-cause has no bash to source it.
+const CPU_TEMP: [(&str, &str); 1] = [("FLEET_HOT_TCTL", "HOT_TCTL")];
 
 fn main() {
     let crate_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     bash_vals(&crate_dir.join("../../lib/board-keys.sh"), &BOARD_KEYS);
     bash_vals(&crate_dir.join("../../lib/test-pick.sh"), &TEST_PICK);
     bash_vals(&crate_dir.join("../../lib/pr-ci.sh"), &PR_CI);
+    bash_vals(&crate_dir.join("../../lib/cpu-temp.sh"), &CPU_TEMP);
     if std::env::var_os("CARGO_FEATURE_FRONT").is_some() {
         front_hashes(&crate_dir);
     }

@@ -36,7 +36,7 @@ const TOOL: &str = "pool-test-failures";
 const RUNS: usize = 20; // mechanism: red runs listed per sync; a new one is read once, so this only bounds a backfill
 const GH_SECS: u64 = 30; // mechanism: guard on each gh call
 const SYNC_SECS: u64 = 60; // mechanism: guard on the whole sync: the unit's TimeoutStartSec of 120 must leave the tick its time
-const MAX_AGE_H: u64 = 24; // mechanism: a red run older than this is not read: SHARED looks at 2h, so a backfill past a day is waste
+const MAX_AGE_H: u64 = 24; // limit(size): a red run older than this is not read: SHARED looks at 2h, so a backfill past a day is waste
 const TRIES: usize = 3; // mechanism: a run whose artifacts fail to read this many times is given up as read
 const KEEP_DAYS: i64 = 7; // mechanism: ledger lines older than this are dropped when a sync writes
 const DAY_SECS: i64 = 86400; // mechanism: seconds in a day
@@ -117,7 +117,8 @@ impl Sync {
             return None;
         }
         let mut c = Command::new("timeout");
-        c.arg(left.min(GH_SECS).to_string()).current_dir(&self.checkout);
+        c.arg(left.min(GH_SECS).to_string())
+            .current_dir(&self.checkout);
         Some(c)
     }
 
@@ -143,8 +144,12 @@ impl Sync {
     /// with `dir` empty when the run has no summary (the plan failed, a runner died before reporting).
     fn fetch_summaries(&self, id: &str, dir: &Path) -> Result<(), ()> {
         // only the two name prefixes read, so the listing skips the logs, plans and test-runs objects
-        let play = self.store(&["ls", "playmode-", "--run", id], true).ok_or(())?;
-        let edit = self.store(&["ls", "editmode-", "--run", id], true).ok_or(())?;
+        let play = self
+            .store(&["ls", "playmode-", "--run", id], true)
+            .ok_or(())?;
+        let edit = self
+            .store(&["ls", "editmode-", "--run", id], true)
+            .ok_or(())?;
         let names: BTreeSet<&str> = play
             .lines()
             .chain(edit.lines())
@@ -164,7 +169,13 @@ impl Sync {
 
     /// Append the run's failed cases to the ledger; false when its artifacts could not be read, so
     /// the next sync tries it again.
-    fn read_run(&self, run: &Run, wts: &[(String, String)], scratch: &Scratch, ledger: &Path) -> bool {
+    fn read_run(
+        &self,
+        run: &Run,
+        wts: &[(String, String)],
+        scratch: &Scratch,
+        ledger: &Path,
+    ) -> bool {
         let Some(dir) = scratch.dir() else {
             return false;
         };
@@ -377,7 +388,10 @@ fn sync() -> i32 {
     // artifactStore: the lister's path in the clone, the one place the summaries live.
     let store = scope::field(&reg, &project, "artifactStore");
     if store.is_empty() {
-        return die(&format!("{project} declares no artifactStore in project-map.json"), 2);
+        return die(
+            &format!("{project} declares no artifactStore in project-map.json"),
+            2,
+        );
     }
     let repo = scope::field(&reg, &project, "github");
     if repo.is_empty() {
@@ -407,11 +421,17 @@ fn sync() -> i32 {
         start,
     };
     let listed = s.guarded().and_then(|mut c| {
-        c.args(["gh", "run", "list", "-w", &workflow, "--status", "failure", "-L"])
-            .arg(RUNS.to_string())
-            .args(["--json", "databaseId,attempt,event,headBranch,updatedAt", "--jq"])
-            .arg(jq_filter())
-            .stderr(Stdio::inherit());
+        c.args([
+            "gh", "run", "list", "-w", &workflow, "--status", "failure", "-L",
+        ])
+        .arg(RUNS.to_string())
+        .args([
+            "--json",
+            "databaseId,attempt,event,headBranch,updatedAt",
+            "--jq",
+        ])
+        .arg(jq_filter())
+        .stderr(Stdio::inherit());
         let o = crate::output(&mut c).ok()?;
         o.status
             .success()
@@ -578,7 +598,12 @@ mod tests {
         for n in ["playmode-summary", "playmode-shard-12", "editmode-summary"] {
             assert!(summary_artifact(n), "{n}");
         }
-        for n in ["playmode-shard-", "playmode-shard-1x", "playmode-plan", "test-runs-playmode-1"] {
+        for n in [
+            "playmode-shard-",
+            "playmode-shard-1x",
+            "playmode-plan",
+            "test-runs-playmode-1",
+        ] {
             assert!(!summary_artifact(n), "{n}");
         }
     }

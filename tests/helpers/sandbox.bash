@@ -74,8 +74,8 @@ export FLEET NOTES_ROLL STATUS_SH EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LA
 export STORE_SYNC_FG=1
 unset AGENT_STORE_HOOK
 
-# The settings registry is private (~/.config/agentctl/settings.json, absent in CI), and claude-acct,
-# fleet-dispatch and token-expiry stop without it: every suite reads the public fixture copy, which
+# The settings registry is private (~/.config/agentctl/settings.json, absent in CI), and claude-acct
+# and fleet-dispatch stop without it: every suite reads the public fixture copy, which
 # settings_registry.bats keeps equal to the private file. Overrides and history default under HOME,
 # so a suite that calls sandbox_home writes them inside $SANDBOX.
 export SETTINGS_REGISTRY="$TESTS_DIR/fixtures/settings/settings.json"

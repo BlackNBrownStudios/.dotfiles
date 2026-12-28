@@ -138,10 +138,22 @@ mod tests {
     #[test]
     fn a_health_answer_is_judged_by_its_status_then_its_code() {
         assert_eq!(judge("200", r#"{"status":"ok"}"#), Heard::Clear);
-        assert_eq!(judge("200", r#"{"status":"warn"}"#), Heard::Hit("warn".into(), "minor"));
-        assert_eq!(judge("424", r#"{"status":"fail"}"#), Heard::Hit("fail".into(), "critical"));
-        assert_eq!(judge("502", "<html>Bad Gateway</html>"), Heard::Hit("HTTP 502".into(), "critical"));
-        assert_eq!(judge("503", r#"{"status":"down"}"#), Heard::Hit("HTTP 503 down".into(), "critical"));
+        assert_eq!(
+            judge("200", r#"{"status":"warn"}"#),
+            Heard::Hit("warn".into(), "minor")
+        );
+        assert_eq!(
+            judge("424", r#"{"status":"fail"}"#),
+            Heard::Hit("fail".into(), "critical")
+        );
+        assert_eq!(
+            judge("502", "<html>Bad Gateway</html>"),
+            Heard::Hit("HTTP 502".into(), "critical")
+        );
+        assert_eq!(
+            judge("503", r#"{"status":"down"}"#),
+            Heard::Hit("HTTP 503 down".into(), "critical")
+        );
         for code in ["200", "302", "403", "404", "429"] {
             assert_eq!(judge(code, "<html>Sign in</html>"), Heard::Unread);
         }
@@ -151,7 +163,10 @@ mod tests {
     #[test]
     fn a_silent_host_is_major_alone_and_minor_beside_one_that_answers() {
         let (hits, unread) = collect(&["a.test", "b.test"], &[Heard::Silent, Heard::Clear], "/h");
-        assert_eq!(hits, r#"[{"name":"a.test health: no answer, another name answers","impact":"minor","components":[],"shortlink":"https://a.test/h"}]"#);
+        assert_eq!(
+            hits,
+            r#"[{"name":"a.test health: no answer, another name answers","impact":"minor","components":[],"shortlink":"https://a.test/h"}]"#
+        );
         assert!(!unread);
         let (hits, _) = collect(&["a.test", "b.test"], &[Heard::Silent, Heard::Silent], "/h");
         assert!(hits.contains("a.test health: no answer\",\"impact\":\"major"));

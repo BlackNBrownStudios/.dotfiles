@@ -173,7 +173,10 @@ fn hetzner(html: &str) -> Option<String> {
     if docs.is_empty() {
         return None;
     }
-    let out: Option<Vec<String>> = docs.iter().map(|d| hetzner_doc(d).map(|v| v.to_json())).collect();
+    let out: Option<Vec<String>> = docs
+        .iter()
+        .map(|d| hetzner_doc(d).map(|v| v.to_json()))
+        .collect();
     Some(out?.join("\n"))
 }
 
@@ -209,7 +212,9 @@ fn hetzner_doc(doc: &Value) -> Option<Value> {
         let is = |v: &Value, s: &str| v.as_str() == Some(s);
         let outage = is(kind, "outage");
         let open = if outage {
-            !["resolved", "planned", "scheduled"].iter().any(|s| is(state, s))
+            !["resolved", "planned", "scheduled"]
+                .iter()
+                .any(|s| is(state, s))
         } else {
             !is(kind, "maintenance") && is(state, "in_progress")
         };
@@ -221,9 +226,17 @@ fn hetzner_doc(doc: &Value) -> Option<Value> {
             .into_iter()
             .map(|n| Value::obj(vec![("name", n)]))
             .collect();
-        let link = format!("https://status.hetzner.com/incident/{}", idx(i, "uuid")?.text());
+        let link = format!(
+            "https://status.hetzner.com/incident/{}",
+            idx(i, "uuid")?.text()
+        );
         let impact = if outage { "major" } else { "minor" };
-        out.push(incident(idx(i, "titleEn")?.clone(), impact, comps, Value::Str(link)));
+        out.push(incident(
+            idx(i, "titleEn")?.clone(),
+            impact,
+            comps,
+            Value::Str(link),
+        ));
     }
     Some(Value::Arr(out))
 }
@@ -256,7 +269,9 @@ fn utf16(b: &[u8]) -> Option<String> {
             u16::from_le_bytes([c[0], c[1]])
         }
     });
-    char::decode_utf16(units).collect::<Result<String, _>>().ok()
+    char::decode_utf16(units)
+        .collect::<Result<String, _>>()
+        .ok()
 }
 
 /// health.aws.amazon.com/public/currentevents: UTF-16 with a byte order mark when it has events;
@@ -319,8 +334,13 @@ mod tests {
 
     #[test]
     fn statuspage_passes_its_incidents_through_and_refuses_another_shape() {
-        let s = statuspage(r#"{"incidents":[{"name":"x","components":[{"name":"API","group_id":null}]}]}"#);
-        assert_eq!(s.as_deref(), Some(r#"[{"name":"x","components":[{"name":"API","group_id":null}]}]"#));
+        let s = statuspage(
+            r#"{"incidents":[{"name":"x","components":[{"name":"API","group_id":null}]}]}"#,
+        );
+        assert_eq!(
+            s.as_deref(),
+            Some(r#"[{"name":"x","components":[{"name":"API","group_id":null}]}]"#)
+        );
         assert_eq!(statuspage("not json"), None);
         assert_eq!(statuspage("[]"), None);
         assert_eq!(statuspage("{}"), None);
@@ -328,12 +348,19 @@ mod tests {
 
     #[test]
     fn incidentio_maps_its_impacts_onto_statuspage_words() {
-        let s = incidentio(r#"{"ongoing_incidents":[{"name":"a","current_worst_impact":"full_outage","url":"u","affected_components":[{"name":"DERP relay servers","id":1}]},{"name":"b","current_worst_impact":"degraded_performance","affected_components":[]},{"name":"c","current_worst_impact":null}]}"#);
+        let s = incidentio(
+            r#"{"ongoing_incidents":[{"name":"a","current_worst_impact":"full_outage","url":"u","affected_components":[{"name":"DERP relay servers","id":1}]},{"name":"b","current_worst_impact":"degraded_performance","affected_components":[]},{"name":"c","current_worst_impact":null}]}"#,
+        );
         assert_eq!(
             s.as_deref(),
-            Some(r#"[{"name":"a","impact":"critical","components":[{"name":"DERP relay servers"}],"shortlink":"u"},{"name":"b","impact":"minor","components":[],"shortlink":null},{"name":"c","impact":"minor","components":[],"shortlink":null}]"#)
+            Some(
+                r#"[{"name":"a","impact":"critical","components":[{"name":"DERP relay servers"}],"shortlink":"u"},{"name":"b","impact":"minor","components":[],"shortlink":null},{"name":"c","impact":"minor","components":[],"shortlink":null}]"#
+            )
         );
-        assert_eq!(incidentio(r#"{"ongoing_incidents":[{"name":"a","current_worst_impact":3}]}"#), None);
+        assert_eq!(
+            incidentio(r#"{"ongoing_incidents":[{"name":"a","current_worst_impact":3}]}"#),
+            None
+        );
     }
 
     const SYS: &str = r#"[{"@id":"/systems/13","titleEn":"Locations","parent":null},{"@id":"/systems/17","titleEn":"HEL1","parent":"/systems/13"},{"@id":"/systems/73","titleEn":"HEL1-DC2","parent":"/systems/17"}]"#;

@@ -192,8 +192,11 @@ fn run(o: &Opts) -> Result<i32, String> {
     // Deployments: each one's version (its description, else its ref) held to the provenance of
     // the project whose target it records; a job environment no target names (`steam`, `cut`)
     // goes to the project owning the version's tag, else the repo's own project.
-    let deploys_raw = gh_pages(&format!("repos/{slug}/deployments?per_page={GH_PAGE}"), DEPLOY_JQ)
-        .ok_or_else(|| format!("could not list the Deployments of {slug}"))?;
+    let deploys_raw = gh_pages(
+        &format!("repos/{slug}/deployments?per_page={GH_PAGE}"),
+        DEPLOY_JQ,
+    )
+    .ok_or_else(|| format!("could not list the Deployments of {slug}"))?;
     let own = owners(&raw);
     let deploys: Vec<Value> = deploys_raw
         .into_iter()
@@ -248,7 +251,10 @@ fn run(o: &Opts) -> Result<i32, String> {
         .count();
 
     // Copy each legacy run's log zip once. A 404 or 410 is a log GitHub no longer keeps.
-    let dest = format!("{}/{proj}", crate::var_or("RELEASE_ARCHIVE_DIR", ARCHIVE_DIR));
+    let dest = format!(
+        "{}/{proj}",
+        crate::var_or("RELEASE_ARCHIVE_DIR", ARCHIVE_DIR)
+    );
     if o.logs && !o.dry && (std::fs::create_dir_all(&dest).is_err() || !writable(&dest)) {
         return Err(format!("cannot write {dest}"));
     }
@@ -381,7 +387,10 @@ fn deploy_state(slug: &str, id: &str) -> String {
 /// `[ -w dir ]`: access(2) with W_OK, so it answers for this user as the shell's test does.
 fn writable(dir: &str) -> bool {
     extern "C" {
-        fn access(path: *const std::os::raw::c_char, mode: std::os::raw::c_int) -> std::os::raw::c_int;
+        fn access(
+            path: *const std::os::raw::c_char,
+            mode: std::os::raw::c_int,
+        ) -> std::os::raw::c_int;
     }
     const W_OK: std::os::raw::c_int = 2; // mechanism: POSIX unistd.h's write-permission bit
     let Ok(p) = std::ffi::CString::new(dir) else {
@@ -401,7 +410,14 @@ struct Counts {
 
 /// One legacy run's log: its word in the ledger, counted in `n`. A zip already there is kept, an
 /// unfinished run has none yet, and a download is kept only when it is a zip (`PK`).
-fn log_copy(o: &Opts, slug: &str, dest: &str, id: &str, status: &str, n: &mut Counts) -> &'static str {
+fn log_copy(
+    o: &Opts,
+    slug: &str,
+    dest: &str,
+    id: &str,
+    status: &str,
+    n: &mut Counts,
+) -> &'static str {
     let f = format!("{dest}/{id}.zip");
     if status != "completed" {
         return "not finished";
@@ -428,7 +444,10 @@ fn log_copy(o: &Opts, slug: &str, dest: &str, id: &str, status: &str, n: &mut Co
     }
     n.failed += 1;
     let head = String::from_utf8_lossy(&err.as_bytes()[..err.len().min(200)]).into_owned();
-    eprintln!("{TOOL}: run {id}: log not copied: {}", head.trim_end_matches('\n'));
+    eprintln!(
+        "{TOOL}: run {id}: log not copied: {}",
+        head.trim_end_matches('\n')
+    );
     "copy failed"
 }
 
@@ -692,7 +711,11 @@ impl Ledger<'_> {
                 None => "-".into(),
             };
             let sha = t.at("sha");
-            let sha = if sha.truthy() { first10(sha) } else { String::new() };
+            let sha = if sha.truthy() {
+                first10(sha)
+            } else {
+                String::new()
+            };
             out.push(format!(
                 "| {} | {} | {} | {day} | {sha} |",
                 t.at("tag").text(),
@@ -794,7 +817,10 @@ mod tests {
     #[test]
     fn release_workflows_are_the_builds_and_the_store_uploads_of_covered_projects() {
         let covered = args(&["game", "kart"]);
-        assert_eq!(workflows(&map(), "game", &covered), ["release.yml", "steam.yml"]);
+        assert_eq!(
+            workflows(&map(), "game", &covered),
+            ["release.yml", "steam.yml"]
+        );
         // With kart not covered, its store upload is not a release of this ledger.
         assert_eq!(workflows(&map(), "game", &args(&["game"])), ["release.yml"]);
     }
@@ -811,23 +837,46 @@ mod tests {
             ))
         };
         let pv = |r: Option<Value>| r.map(|r| r.at("provenance").text());
-        let tagged = classify(&run("v1.0.0", "2026-01-01T00:00:00Z"), &tagmap, Some(5.0), &never);
+        let tagged = classify(
+            &run("v1.0.0", "2026-01-01T00:00:00Z"),
+            &tagmap,
+            Some(5.0),
+            &never,
+        );
         assert_eq!(pv(tagged), Some("flow".into()));
         assert_eq!(
-            pv(classify(&run("main", "1970-01-01T00:00:01Z"), &tagmap, Some(5.0), &never)),
+            pv(classify(
+                &run("main", "1970-01-01T00:00:01Z"),
+                &tagmap,
+                Some(5.0),
+                &never
+            )),
             Some("legacy".into())
         );
         assert_eq!(
-            pv(classify(&run("main", "1970-01-01T00:00:09Z"), &tagmap, Some(5.0), &never)),
+            pv(classify(
+                &run("main", "1970-01-01T00:00:09Z"),
+                &tagmap,
+                Some(5.0),
+                &never
+            )),
             Some("after the line start".into())
         );
         assert_eq!(
-            pv(classify(&run("main", "2030-01-01T00:00:00Z"), &tagmap, None, &never)),
+            pv(classify(
+                &run("main", "2030-01-01T00:00:00Z"),
+                &tagmap,
+                None,
+                &never
+            )),
             Some("legacy".into())
         );
         // Another product's tag leaves the run out.
         let any = |_: &str| true;
-        assert_eq!(pv(classify(&run("other-v2", "x"), &tagmap, None, &any)), None);
+        assert_eq!(
+            pv(classify(&run("other-v2", "x"), &tagmap, None, &any)),
+            None
+        );
     }
 
     #[test]
@@ -836,11 +885,17 @@ mod tests {
         let tagmap = tag_map(&[v(r#"{"tag":"v1.1.0-puzzle1","project":"puzzle"}"#)]);
         let row = |s: &str| deploy_row(v(s), &own, &tagmap, "game");
         let d = row(r#"{"environment":"kart-steam-beta","ref":"abc","description":""}"#);
-        assert_eq!((d.at("version").text(), d.at("project").text()), ("abc".into(), "kart".into()));
+        assert_eq!(
+            (d.at("version").text(), d.at("project").text()),
+            ("abc".into(), "kart".into())
+        );
         let d = row(r#"{"environment":"steam","ref":"r","description":"v1.1.0-puzzle1"}"#);
         assert_eq!(d.at("project").text(), "puzzle");
         let d = row(r#"{"environment":"cut","ref":"v9","description":null}"#);
-        assert_eq!((d.at("version").text(), d.at("project").text()), ("v9".into(), "game".into()));
+        assert_eq!(
+            (d.at("version").text(), d.at("project").text()),
+            ("v9".into(), "game".into())
+        );
     }
 
     #[test]
@@ -852,24 +907,31 @@ mod tests {
             v(r#"{"project":"kart","version":"x\ty"}"#),
             v(r#"{"project":"game","version":"c"}"#),
         ];
-        assert_eq!(dated_pairs(&ds, &[2, 1, 2, 3, 4], "kart"), ["a", "1", "b", "2"]);
+        assert_eq!(
+            dated_pairs(&ds, &[2, 1, 2, 3, 4], "kart"),
+            ["a", "1", "b", "2"]
+        );
         assert_eq!(deploy_key(&ds[0], 2), "kart\tb\t2");
     }
 
     #[test]
     fn the_ledger_renders_each_table_as_the_bash_did() {
         let tags = vec![
-            v(r#"{"tag":"v0.9.0","project":"game","tagger":"Kenneth","at":1761991200,"sha":"0123456789abcdef","provenance":"legacy"}"#),
-            v(r#"{"tag":"v0.8.0","project":"game","tagger":null,"at":null,"sha":null,"provenance":"legacy"}"#),
+            v(
+                r#"{"tag":"v0.9.0","project":"game","tagger":"Kenneth","at":1761991200,"sha":"0123456789abcdef","provenance":"legacy"}"#,
+            ),
+            v(
+                r#"{"tag":"v0.8.0","project":"game","tagger":null,"at":null,"sha":null,"provenance":"legacy"}"#,
+            ),
             v(r#"{"tag":"v1.0.0","project":"game","at":1762768800,"provenance":"flow"}"#),
         ];
-        let runs = vec![
-            v(r#"{"id":13,"workflow":"release.yml","branch":"main","event":"push","status":"completed","conclusion":null,"created_at":"2026-11-05T10:00:00Z","url":"https://x/13","tag":null}"#),
-        ];
+        let runs = vec![v(
+            r#"{"id":13,"workflow":"release.yml","branch":"main","event":"push","status":"completed","conclusion":null,"created_at":"2026-11-05T10:00:00Z","url":"https://x/13","tag":null}"#,
+        )];
         let logs = vec![("13".to_string(), "expired".to_string())];
-        let deploys = vec![
-            v(r#"{"environment":"steam","version":"v0.9.0","creator":null,"created_at":"2026-11-04T10:00:00Z","state":"SUCCESS","build":null}"#),
-        ];
+        let deploys = vec![v(
+            r#"{"environment":"steam","version":"v0.9.0","creator":null,"created_at":"2026-11-04T10:00:00Z","state":"SUCCESS","build":null}"#,
+        )];
         let l = Ledger {
             proj: "game",
             dest: "/nas/game",

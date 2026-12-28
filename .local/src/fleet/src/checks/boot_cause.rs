@@ -41,30 +41,30 @@ const EX_USAGE: i32 = 2; // mechanism: the exit contract the bash gave a bad ver
 // The last samples kept. One a minute is the one timer cadence (boot-cause-sample.timer): no event
 // says "the power is about to go", so the sample before death is the only record of the state it died in.
 const SAMPLE_KEEP: usize = 10; // mechanism: ten minutes of the one-a-minute timer
-// Other hosts booting inside +-CO_WINDOW seconds of this boot, at CO_MIN or more: one cause for all of them.
+                               // Other hosts booting inside +-CO_WINDOW seconds of this boot, at CO_MIN or more: one cause for all of them.
 const CO_WINDOW: i64 = 600; // mechanism: a house power event brings hosts back within minutes of each other
 const CO_MIN: usize = 3; // mechanism: two hosts rebooting together is still a coincidence
-// Lines of the previous boot's log the record reads, the last SHUT_LINES of which decide whether it
-// shut down (a shutdown's target lines sit within the last 10), and the ones the record keeps.
+                         // Lines of the previous boot's log the record reads, the last SHUT_LINES of which decide whether it
+                         // shut down (a shutdown's target lines sit within the last 10), and the ones the record keeps.
 const TAIL_LINES: &str = "60"; // mechanism: covers the shutdown lines plus the record's own keep
 const SHUT_LINES: usize = 20; // mechanism: twice the 10 lines a shutdown's targets sit in
 const KEEP_LINES: usize = 15; // mechanism: enough of the end to read what it was doing
-// A UPS query that hangs must not cost the whole sample (the unit's TimeoutStartSec is 20).
+                              // A UPS query that hangs must not cost the whole sample (the unit's TimeoutStartSec is 20).
 const UPS_TIMEOUT: &str = "5"; // mechanism: under the unit's 20 s start timeout
-// Kernel lines before the end that count as the cause: an OOM kill hours earlier is not why it died.
+                               // Kernel lines before the end that count as the cause: an OOM kill hours earlier is not why it died.
 const KERN_LINES: &str = "40"; // mechanism: the kernel's last minutes on a busy box
-// A sample older than this before the log stopped says nothing about the death (the timer had stopped).
+                               // A sample older than this before the log stopped says nothing about the death (the timer had stopped).
 const SAMPLE_FRESH: f64 = 300.0; // mechanism: five missed ticks of the one-a-minute timer
-// A pstore dump this long before the log stopped is still this death's.
+                                 // A pstore dump this long before the log stopped is still this death's.
 const PSTORE_SLACK: i64 = 300; // mechanism: the journal can stop flushing minutes before the panic
-// A last sample on battery at or under this percent is battery-exhausted.
+                               // A last sample on battery at or under this percent is battery-exhausted.
 const BATTERY_LOW: i64 = 5; // mechanism: where laptops cut power on their own
-// The Prometheus endpoint prom.sh falls back to when CC_PROM_URL is set nowhere: it never answers, so
-// the check is a named gap, and a test's curl stub answers for it.
+                            // The Prometheus endpoint prom.sh falls back to when CC_PROM_URL is set nowhere: it never answers, so
+                            // the check is a named gap, and a test's curl stub answers for it.
 const PROM_FALLBACK: &str = "https://prometheus.example.com";
 
-/// cpu-temp.sh, the one home of FLEET_HOT_TCTL's default (fleet-assess holds at it in bash).
-const CPU_TEMP_LIB: &str = include_str!("../../../../lib/cpu-temp.sh");
+/// FLEET_HOT_TCTL's default, embedded by build.rs from cpu-temp.sh, its one home (fleet-assess holds at it in bash).
+const HOT_DEFAULT: &str = env!("FLEET_HOT_TCTL");
 
 /// A shutdown the system finished ends its log on these; a boot that merely contained a journald
 /// restart has "Journal stopped" far from the end, which is why only the last lines count.
@@ -159,7 +159,9 @@ pub fn cli(args: &[String]) -> i32 {
 /// `$(cat file)`: its text with the trailing newlines cut, empty when it cannot be read.
 fn cat(p: &Path) -> String {
     let b = fs::read(p).unwrap_or_default();
-    String::from_utf8_lossy(&b).trim_end_matches('\n').to_string()
+    String::from_utf8_lossy(&b)
+        .trim_end_matches('\n')
+        .to_string()
 }
 
 /// `[ -r file ]`: it opens, even if a read would then fail (a sysfs file that answers EINVAL).
@@ -244,20 +246,6 @@ fn read_tctl(hwmon: &Path, thermal: &Path) -> String {
     max.map_or_else(|| "-".to_string(), |m| tenth(m as f64))
 }
 
-/// FLEET_HOT_TCTL as cpu-temp.sh sets it with none in the environment: its `${FLEET_HOT_TCTL:=N}`.
-fn hot_default() -> &'static str {
-    const KEY: &str = "${FLEET_HOT_TCTL:=";
-    CPU_TEMP_LIB
-        .lines()
-        .filter(|l| !l.trim_start().starts_with('#'))
-        .find_map(|l| {
-            let at = l.find(KEY)? + KEY.len();
-            let rest = &l[at..];
-            Some(&rest[..rest.find('}')?])
-        })
-        .unwrap_or("")
-}
-
 /// The bash's `^[0-9]+([.][0-9]+)?$`: a number of degrees.
 fn degrees(s: &str) -> bool {
     match s.split_once('.') {
@@ -331,14 +319,9 @@ fn ups_on_battery(status: &str) -> bool {
         .any(|w| matches!(w, "OB" | "LB" | "ONBATT" | "LOWBATT"))
 }
 
-/// `uname -r`.
+/// `uname -r`, as the kernel gives it.
 fn kernel_release() -> String {
-    let k = cat(Path::new("/proc/sys/kernel/osrelease"));
-    if k.is_empty() {
-        run(Command::new("uname").arg("-r")).1
-    } else {
-        k
-    }
+    cat(Path::new("/proc/sys/kernel/osrelease"))
 }
 
 /// AC online (true, false, or null with no mains supply), battery percent text, battery status:
@@ -375,9 +358,18 @@ fn cmd_sample(c: &Cfg) -> Result<(), String> {
     fs::create_dir_all(&c.state).map_err(|_| format!("cannot create {}", c.state.display()))?;
     let (ac, pct, bat_status) = power(&c.power);
     let temp = read_tctl(&c.hwmon, &c.thermal);
-    let ups = ups_state().map_or_else(|| (String::new(), String::new(), String::new()), |u| read3(&u));
+    let ups = ups_state().map_or_else(
+        || (String::new(), String::new(), String::new()),
+        |u| read3(&u),
+    );
     let load = fs::read_to_string("/proc/loadavg").unwrap_or_default();
-    let load = load.lines().next().unwrap_or("").split(' ').next().unwrap_or("");
+    let load = load
+        .lines()
+        .next()
+        .unwrap_or("")
+        .split(' ')
+        .next()
+        .unwrap_or("");
     let failed = || "sample failed".to_string();
     let bat = match pct {
         Some(p) => json::parse(&p).ok_or_else(failed)?,
@@ -553,11 +545,10 @@ fn fault_cause(fault: &str) -> &'static str {
 
 /// jq's `max`: the last of the greatest.
 fn jq_max(vals: &[Value]) -> Option<&Value> {
-    vals.iter()
-        .fold(None, |m: Option<&Value>, v| match m {
-            Some(m) if json::cmp(v, m) == Ordering::Less => Some(m),
-            _ => Some(v),
-        })
+    vals.iter().fold(None, |m: Option<&Value>, v| match m {
+        Some(m) if json::cmp(v, m) == Ordering::Less => Some(m),
+        _ => Some(v),
+    })
 }
 
 /// "peak over the last N samples: load L, CPU T C" over the samples from before this boot, `None`
@@ -575,7 +566,12 @@ fn peak(log: &str, boot: i64) -> Option<String> {
     }
     let loads: Vec<Value> = before
         .iter()
-        .map(|s| Some(s.at("load1")).filter(|v| v.truthy()).cloned().unwrap_or(Value::Num(0.0)))
+        .map(|s| {
+            Some(s.at("load1"))
+                .filter(|v| v.truthy())
+                .cloned()
+                .unwrap_or(Value::Num(0.0))
+        })
         .collect();
     let temps: Vec<Value> = before
         .iter()
@@ -611,11 +607,6 @@ fn kernel_runs(rec: &str, kernel: &str) -> String {
     format!("{} of {}", u + 1, n + 1)
 }
 
-/// `date -d @t '+%F %T %Z'`: local, with the zone's name, which no clock helper prints.
-fn local_stamp(t: i64) -> String {
-    run(Command::new("date").args(["-d", &format!("@{t}"), "+%F %T %Z"])).1
-}
-
 /// What the classifier found, for write_record.
 struct Found {
     cause: &'static str,
@@ -636,7 +627,7 @@ fn cmd_record(c: &Cfg) -> Result<(), String> {
         return Err("journalctl not found".into());
     }
     // Checked here, not at the top: a bad threshold must not stop the sample timer too.
-    let hot = crate::env_set("FLEET_HOT_TCTL").unwrap_or_else(|| hot_default().to_string());
+    let hot = crate::env_set("FLEET_HOT_TCTL").unwrap_or_else(|| HOT_DEFAULT.to_string());
     if !degrees(&hot) {
         return Err(format!(
             "FLEET_HOT_TCTL must be a number of degrees C, not '{hot}'"
@@ -683,7 +674,11 @@ fn cmd_record(c: &Cfg) -> Result<(), String> {
     }
     let last_line = tail_unix.rsplit('\n').next().unwrap_or("");
     let stamp = last_line.split('.').next().unwrap_or("");
-    f.last_epoch = if digits(stamp) { stamp.parse().unwrap_or(0) } else { 0 };
+    f.last_epoch = if digits(stamp) {
+        stamp.parse().unwrap_or(0)
+    } else {
+        0
+    };
     f.gap_s = boot - f.last_epoch;
     f.body = journal(&["-n", TAIL_LINES, "-o", "cat"]).1;
 
@@ -701,7 +696,9 @@ fn cmd_record(c: &Cfg) -> Result<(), String> {
     }
 
     let log = fs::read_to_string(c.state.join("samples.log")).ok();
-    f.sample = log.as_deref().and_then(|l| fresh_sample(l, boot, f.last_epoch));
+    f.sample = log
+        .as_deref()
+        .and_then(|l| fresh_sample(l, boot, f.last_epoch));
     let sample = f.sample.clone().unwrap_or(Value::Null);
     // The kernel it ran, on every record, so a run of deaths on one kernel shows (2026-11-19: every boot on
     // 7.3.5 died, the 7.3.4 boot before it ran 40 h clean).
@@ -718,20 +715,24 @@ fn cmd_record(c: &Cfg) -> Result<(), String> {
     }
 
     if f.shutdown != "unclean" {
-        f.evidence.push("the previous boot ended on a shutdown target".into());
+        f.evidence
+            .push("the previous boot ended on a shutdown target".into());
         return write_record(c, &rec, now, &boot_text, &f);
     }
 
     f.evidence.push(format!(
         "journal stopped at {} with no shutdown target; {} min before this boot",
-        local_stamp(f.last_epoch),
+        crate::clock::local_zoned(f.last_epoch),
         f.gap_s / 60
     ));
     let kern = journal(&["-k", "-n", KERN_LINES, "-o", "cat"]).1;
     let mut pst = Vec::new();
     pstore_since(&c.pstore, f.last_epoch - PSTORE_SLACK, &mut pst);
     let fault_re = Ere::icase(FAULT_RE);
-    let fault = lines(&kern).into_iter().rev().find(|l| fault_re.is_match(l));
+    let fault = lines(&kern)
+        .into_iter()
+        .rev()
+        .find(|l| fault_re.is_match(l));
     // not `// empty`: false is the on-battery reading
     let sample_ac = match sample.at("ac_online") {
         Value::Null => String::new(),
@@ -754,16 +755,20 @@ fn cmd_record(c: &Cfg) -> Result<(), String> {
         .unwrap_or(Value::Num(0.0));
     if !pst.is_empty() {
         (f.cause, f.confidence) = ("kernel-panic", "high");
-        f.evidence.push(format!("pstore dump saved at this boot: {}", pst.join(" ")));
+        f.evidence
+            .push(format!("pstore dump saved at this boot: {}", pst.join(" ")));
     } else if !sample_ups.is_empty() && ups_on_battery(&sample_ups) {
         (f.cause, f.confidence) = ("ups-on-battery", "high");
-        f.evidence.push(format!("last UPS sample read status {sample_ups}"));
+        f.evidence
+            .push(format!("last UPS sample read status {sample_ups}"));
     } else if sample_ac == "false" && sample_pct.parse::<i64>().is_ok_and(|p| p <= BATTERY_LOW) {
         (f.cause, f.confidence) = ("battery-exhausted", "high");
-        f.evidence.push(format!("last sample: on battery at {sample_pct}%"));
+        f.evidence
+            .push(format!("last sample: on battery at {sample_pct}%"));
     } else if let Some(fault) = fault {
         (f.cause, f.confidence) = (fault_cause(fault), "medium");
-        f.evidence.push(format!("kernel log before the end: {fault}"));
+        f.evidence
+            .push(format!("kernel log before the end: {fault}"));
     } else if f.co.is_some_and(|n| n >= CO_MIN) {
         (f.cause, f.confidence) = ("house-power-event", "medium");
         f.evidence.push(format!(
@@ -793,7 +798,8 @@ fn cmd_record(c: &Cfg) -> Result<(), String> {
                 .filter(|(k, _)| k != "boot_id" && k != "host")
                 .cloned()
                 .collect();
-            f.evidence.push(format!("last sample: {}", Value::Obj(kept).to_json()));
+            f.evidence
+                .push(format!("last sample: {}", Value::Obj(kept).to_json()));
         }
     }
     if let (Some(p), Some(_)) = (log.as_deref().and_then(|l| peak(l, boot)), &f.sample) {
@@ -846,7 +852,12 @@ fn record_line(c: &Cfg, now: i64, boot: Value, f: &Found) -> String {
         ("last_sample", f.sample.clone().unwrap_or(Value::Null)),
         (
             "last_log",
-            Value::Arr(last_lines(&f.body, KEEP_LINES).into_iter().map(json::text).collect()),
+            Value::Arr(
+                last_lines(&f.body, KEEP_LINES)
+                    .into_iter()
+                    .map(json::text)
+                    .collect(),
+            ),
         ),
     ])
     .to_json()
@@ -904,7 +915,10 @@ fn each(v: &Value) -> Result<Vec<&Value>, String> {
 
 /// The lines `last` prints for one record, pushed as they come so an error keeps what came before it.
 fn render(v: &Value, out: &mut Vec<String>) -> Result<(), String> {
-    let mut l = plus("boot ", &Value::Str(utc_stamp(json::index(v, "boot_epoch")?)?))?;
+    let mut l = plus(
+        "boot ",
+        &Value::Str(utc_stamp(json::index(v, "boot_epoch")?)?),
+    )?;
     l = plus(&l, &Value::Str(" UTC: the boot before it ended ".into()))?;
     l = plus(&l, json::index(v, "cause")?)?;
     l = plus(&l, &Value::Str(" (".into()))?;
@@ -972,7 +986,7 @@ mod tests {
 
     #[test]
     fn the_throttle_point_default_comes_from_cpu_temp_sh() {
-        assert!(degrees(hot_default()), "{:?}", hot_default());
+        assert!(degrees(HOT_DEFAULT), "{HOT_DEFAULT:?}");
     }
 
     #[test]
@@ -998,7 +1012,10 @@ mod tests {
             ("myups".into(), "OB DISCHRG".into(), "61".into())
         );
         // An empty status lets the charge slide into its place, as `read` did.
-        assert_eq!(read3("myups\t\t61"), ("myups".into(), "61".into(), String::new()));
+        assert_eq!(
+            read3("myups\t\t61"),
+            ("myups".into(), "61".into(), String::new())
+        );
     }
 
     #[test]
@@ -1023,15 +1040,24 @@ mod tests {
             {"metric":{"instance":"c:9100"},"value":[0,"1795001200"]},
             {"metric":{"instance":"d:9100"},"value":[0,"1790000000"]}]}}"#;
         assert_eq!(co_count(body, 1795000600), Some(2));
-        assert_eq!(co_count(r#"{"data":{"result":[{"value":[0,"x"]}]}}"#, 1), None);
+        assert_eq!(
+            co_count(r#"{"data":{"result":[{"value":[0,"x"]}]}}"#, 1),
+            None
+        );
         assert_eq!(co_count(r#"{"data":null}"#, 1), None);
     }
 
     #[test]
     fn fault_lines_name_their_cause() {
-        assert_eq!(fault_cause("Out of memory: Killed process 1 (x)"), "out-of-memory");
+        assert_eq!(
+            fault_cause("Out of memory: Killed process 1 (x)"),
+            "out-of-memory"
+        );
         assert_eq!(fault_cause("NVRM: Xid (PCI:0000:01:00): 79"), "gpu-fault");
-        assert_eq!(fault_cause("thermal thermal_zone0: critical temperature reached"), "thermal-shutdown");
+        assert_eq!(
+            fault_cause("thermal thermal_zone0: critical temperature reached"),
+            "thermal-shutdown"
+        );
         assert_eq!(fault_cause("Kernel panic - not syncing"), "kernel-fault");
         assert!(Ere::icase(FAULT_RE).is_match("amdgpu: ring gfx timeout, signaled seq=1"));
         assert!(!Ere::icase(FAULT_RE).is_match("app: working"));

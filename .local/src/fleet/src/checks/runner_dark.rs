@@ -17,7 +17,7 @@
 //! as offline, and the window must hold readings from its first minute. --at replays a past moment.
 //!
 //! Prometheus is read in process through `agent_core::prom` (what `.local/lib/prom.sh`'s prom_q and
-//! prom_range ran as `agent-core prom`), which runs curl.
+//! the retired prom_range ran as `agent-core prom`), which runs curl.
 
 use crate::json::{self, Value};
 use agent_core::prom;
@@ -35,7 +35,9 @@ pub const EPHEMERAL_HOSTS: &str = "unknown|arc|arc-.+";
 const PROM_FALLBACK: &str = "https://prometheus.example.com";
 
 fn runners() -> String {
-    format!("github_runner_state{{forge=\"github\",state!=\"missing\",host!~\"{EPHEMERAL_HOSTS}\"}}")
+    format!(
+        "github_runner_state{{forge=\"github\",state!=\"missing\",host!~\"{EPHEMERAL_HOSTS}\"}}"
+    )
 }
 
 fn online() -> String {
@@ -130,7 +132,12 @@ pub fn cli(args: &[String]) -> i32 {
         runners()
     );
     let (s, e, st) = (start.to_string(), end.to_string(), STEP.to_string());
-    let params = [("query", q_online.as_str()), ("start", &s), ("end", &e), ("step", &st)];
+    let params = [
+        ("query", q_online.as_str()),
+        ("start", &s),
+        ("end", &e),
+        ("step", &st),
+    ];
     let Some(up) = api("query_range", &params) else {
         println!("unreadable: Prometheus did not answer the runner exporter's runner states");
         return 1;
@@ -217,9 +224,15 @@ fn judge(up: &Value, reg: &Value, start: i64, end: i64, win: &str) -> Option<Vec
     let last = ts.iter().max_by(|a, b| json::cmp(a, b)).cloned();
     let stale = Value::Num((end - STEP) as f64);
     let Some(last) = last.filter(|l| json::cmp(l, &stale).is_ge()) else {
-        return Some(vec!["unreadable: the runner exporter gave no runner state (github_runner_state) now".into()]);
+        return Some(vec![
+            "unreadable: the runner exporter gave no runner state (github_runner_state) now".into(),
+        ]);
     };
-    let first = ts.iter().min_by(|a, b| json::cmp(a, b)).cloned().unwrap_or_default();
+    let first = ts
+        .iter()
+        .min_by(|a, b| json::cmp(a, b))
+        .cloned()
+        .unwrap_or_default();
     let mut regd: BTreeMap<String, Value> = BTreeMap::new();
     for s in series(reg)? {
         let n = tonumber(nth(idx(s, "value")?, 1)?)?;
@@ -249,9 +262,13 @@ fn judge(up: &Value, reg: &Value, start: i64, end: i64, win: &str) -> Option<Vec
                 lines.push(format!("ok: {h} all {n} offline, for under {win}"));
             }
         } else if starts_late {
-            lines.push(format!("ok: {h} all {n} offline, but the exporter readings start inside the window"));
+            lines.push(format!(
+                "ok: {h} all {n} offline, but the exporter readings start inside the window"
+            ));
         } else {
-            lines.push(format!("dark: {h} all {n} runners offline for {win} or more"));
+            lines.push(format!(
+                "dark: {h} all {n} runners offline for {win} or more"
+            ));
             dark.push(format!("{h} ({n} runners)"));
         }
     }
@@ -259,7 +276,10 @@ fn judge(up: &Value, reg: &Value, start: i64, end: i64, win: &str) -> Option<Vec
         return Some(vec!["ok: no self-hosted runner host is registered".into()]);
     }
     if !dark.is_empty() {
-        lines.push(format!("reason: {} offline for {win} or more", dark.join(", ")));
+        lines.push(format!(
+            "reason: {} offline for {win} or more",
+            dark.join(", ")
+        ));
     }
     Some(lines)
 }
@@ -273,10 +293,17 @@ mod tests {
             .iter()
             .map(|(h, vs)| {
                 let vs: Vec<String> = vs.iter().map(|(t, v)| format!("[{t},\"{v}\"]")).collect();
-                format!(r#"{{"metric":{{"host":"{h}"}},"values":[{}]}}"#, vs.join(","))
+                format!(
+                    r#"{{"metric":{{"host":"{h}"}},"values":[{}]}}"#,
+                    vs.join(",")
+                )
             })
             .collect();
-        json::parse(&format!(r#"{{"status":"success","data":{{"result":[{}]}}}}"#, result.join(","))).unwrap()
+        json::parse(&format!(
+            r#"{{"status":"success","data":{{"result":[{}]}}}}"#,
+            result.join(",")
+        ))
+        .unwrap()
     }
 
     fn inst(rows: &[(&str, &str)]) -> Value {
@@ -284,7 +311,11 @@ mod tests {
             .iter()
             .map(|(h, n)| format!(r#"{{"metric":{{"host":"{h}"}},"value":[0,"{n}"]}}"#))
             .collect();
-        json::parse(&format!(r#"{{"status":"success","data":{{"result":[{}]}}}}"#, result.join(","))).unwrap()
+        json::parse(&format!(
+            r#"{{"status":"success","data":{{"result":[{}]}}}}"#,
+            result.join(",")
+        ))
+        .unwrap()
     }
 
     const END: i64 = 1_795_000_000;
@@ -329,7 +360,10 @@ mod tests {
         mini.extend(every(END - 480, END, "0"));
         let up = range(&[("mac-mini", &mini)]);
         let reg = inst(&[("mac-mini", "2")]);
-        assert_eq!(judge(&up, &reg, END - 600, END, "10m").unwrap(), ["ok: mac-mini all 2 offline, for under 10m"]);
+        assert_eq!(
+            judge(&up, &reg, END - 600, END, "10m").unwrap(),
+            ["ok: mac-mini all 2 offline, for under 10m"]
+        );
         let up = range(&[("mac-mini", &every(END - 420, END, "0"))]);
         assert_eq!(
             judge(&up, &reg, END - 600, END, "10m").unwrap(),
@@ -346,8 +380,14 @@ mod tests {
             ["unreadable: the runner exporter gave no runner state (github_runner_state) now"]
         );
         let up = range(&[("ms-a2", &every(END - 600, END, "3"))]);
-        assert_eq!(judge(&up, &inst(&[]), END - 600, END, "10m").unwrap(), ["ok: no self-hosted runner host is registered"]);
+        assert_eq!(
+            judge(&up, &inst(&[]), END - 600, END, "10m").unwrap(),
+            ["ok: no self-hosted runner host is registered"]
+        );
         // a count that is no number cannot be judged
-        assert_eq!(judge(&up, &inst(&[("mac-mini", "two")]), END - 600, END, "10m"), None);
+        assert_eq!(
+            judge(&up, &inst(&[("mac-mini", "two")]), END - 600, END, "10m"),
+            None
+        );
     }
 }
