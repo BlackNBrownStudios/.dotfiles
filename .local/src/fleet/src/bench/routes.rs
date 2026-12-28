@@ -631,7 +631,9 @@ impl Ctx {
             let pass = l.route == "agent" && l.tags.split(is_ifs).any(|t| t == "pass");
             let sev = super::watch::severity(&format!("{}/{n}.yaml", self.watches));
             if pass && !matches!(sev.as_str(), "high" | "urgent") {
-                out += &format!("{key} below high: severity {sev} files no row, so its pass never starts\n");
+                out += &format!(
+                    "{key} below high: severity {sev} files no row, so its pass never starts\n"
+                );
             }
         }
         out + &owned
@@ -1293,8 +1295,14 @@ mod tests {
         );
         // a pass route's watch below high is listed (ar-11667); at high, or with no pass tag, it is not
         let p = Scratch::new("routes-cov-pass");
-        write(&p.0.join("watches/due.yaml"), "severity: normal\nexpiry: null\n");
-        write(&p.0.join("watches/hot.yaml"), "severity: high\nexpiry: null\n");
+        write(
+            &p.0.join("watches/due.yaml"),
+            "severity: normal\nexpiry: null\n",
+        );
+        write(
+            &p.0.join("watches/hot.yaml"),
+            "severity: high\nexpiry: null\n",
+        );
         write(&p.0.join("watches/plain.yaml"), "expiry: null\n");
         routes(
             &p,
