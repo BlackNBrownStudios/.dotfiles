@@ -30,6 +30,9 @@
 #                                   mac-desktop); --class says why it needs it (`classes`)
 #   agent-hold classes              class<TAB>rank<TAB>meaning, best first: who takes a
 #                                   claimed resource next (agent-queue desk:<class>)
+#   agent-hold desks                the resources ever claimed, one a line: agent-queue gives
+#                                   only these a desk turn, so a set hold's waiters all start
+#                                   on its release (ar-11679)
 #   agent-hold grant <resource> [--ask <id>] <name>...   GO for those names while the hold stays, keeping since:
 #                                   a session by its Claude session id (stable), or its fleet-sessions
 #                                   target (hub/dotfiles:3, or dotfiles:3) until windows renumber (a
@@ -128,6 +131,11 @@ legal	2	partner and developer program sign-ups, agreements, tax, bank, content r
 release	3	console steps a release waits on: first upload, app record, depot or branch, review submit
 listing	4	store text, art, screenshots
 other	5	setup, exploration, anything else (the default)'
+
+# The resources a claim has ever taken, one a line: a desk, which agent-queue hands to one waiter per
+# release. A set hold is a pause, so its waiters are no desk's: 38 items requeued behind the dispatch
+# pause on 2026-12-24 started one per turn behind a head dispatch never started (ar-11679).
+DESKS_FILE="$HOLD_ROOT/.desks"
 
 # class_rank <class> -> its rank, nothing for an unknown class
 class_rank() { awk -F'\t' -v c="$1" '$1 == c { print $2 }' <<<"$DESK_CLASSES"; }
@@ -403,6 +411,7 @@ cmd_claim() {
   # A hold past its until is over: its release, which restores what it lowered, makes way for the claim.
   if [ -f "$f" ] && expired "$f"; then cmd_release "$resource" >/dev/null || return 1; fi
   if ( set -o noclobber; printf '%s\n' "$body" > "$f" ) 2>/dev/null; then
+    grep -qxF -- "$resource" "$DESKS_FILE" 2>/dev/null || printf '%s\n' "$resource" >> "$DESKS_FILE"
     echo "claimed: $resource"; return 0
   fi
   # The holder keeps it; a better class is told it starts next, not that it may take over.
@@ -872,6 +881,7 @@ cmd_show() {
 }
 
 cmd_classes() { printf '%s\n' "$DESK_CLASSES"; }
+cmd_desks() { [ ! -f "$DESKS_FILE" ] || cat "$DESKS_FILE"; }
 
 # usage: the header up to its second blank comment line, the summary and the verbs (a line count went stale).
 usage() { awk 'NR == 1 { next } $0 == "#" && ++b == 2 { exit } { sub(/^# ?/, ""); print }' "$0"; }
@@ -898,6 +908,7 @@ case "$verb" in
   list)    cmd_list "$@" ;;
   aged)    cmd_aged "$@" ;;
   classes) cmd_classes ;;
+  desks)   cmd_desks ;;
   show)    cmd_show "$@" ;;
   scopes)  cmd_scopes "$@" ;;
   covers)  cmd_covers "$@" ;;

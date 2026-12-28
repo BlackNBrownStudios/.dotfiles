@@ -806,6 +806,20 @@ STUB
   assert_success
 }
 
+@test "desks lists each resource a claim took, once and after its release, never a set hold (ar-11679)" {
+  run "$HOLD" desks
+  assert_success; assert_output ''
+  "$HOLD" set forgejo --kind resource --by fleet-dispatch "pause"
+  "$HOLD" claim mac-desktop --by agent-6 "store form"
+  "$HOLD" release mac-desktop --by agent-6
+  "$HOLD" claim mac-desktop --by agent-6 "store form again"
+  run "$HOLD" desks
+  assert_success; assert_output 'mac-desktop'
+  # A dot file, so list and the readers of the holds directory never read it as a hold.
+  run "$HOLD" list
+  refute_output --partial '.desks'
+}
+
 @test "release frees a claim only for its holder; --force frees one whose holder is gone (ar-751)" {
   "$HOLD" claim mac-desktop --by agent-42 "store form"
   # another session, by its own names or another --by, is refused and the claim stays

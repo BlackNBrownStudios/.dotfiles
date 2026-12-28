@@ -711,10 +711,21 @@ impl<'a> Eval<'a> {
             .unwrap_or_default()
     }
 
+    /// is_desk: whether a claim ever took that resource (`agent-hold desks`). A set hold is a pause, so its
+    /// waiters take no desk turn: 38 items requeued behind the dispatch pause started one per turn behind a
+    /// head dispatch never started (ar-11679). An unreadable list keeps the turn, as before it was read.
+    fn is_desk(&mut self, res: &str) -> bool {
+        let desks = self.memo("desks", |e| match run(&e.w.hold_bin, &["desks"], &[]) {
+            (0, out) => out,
+            _ => "?".into(),
+        });
+        desks == "?" || desks.lines().any(|l| l.trim() == res)
+    }
+
     /// desk_wait: the hold while that free resource goes to another waiter first, one start per
-    /// release; a desk:auth item waits while the human is away.
+    /// release; a desk:auth item waits while the human is away. Only a claimed resource is a desk.
     fn desk_wait(&mut self, res: &str, tags: &str, file: &str) -> String {
-        if file.is_empty() {
+        if file.is_empty() || !self.is_desk(res) {
             return String::new();
         }
         if desk_class(tags) == "auth" && self.human_away() {
@@ -1377,7 +1388,7 @@ pub(super) mod tests {
         w.hold_bin = script(
             &s.0.join("bin/agent-hold2"),
             &format!(
-                "case $1 in check) exit 0;; classes) echo classes >> {}; printf 'other\\t5\\tx\\nauth\\t1\\ty\\n';; esac",
+                "case $1 in check) exit 0;; desks) echo desk;; classes) echo classes >> {}; printf 'other\\t5\\tx\\nauth\\t1\\ty\\n';; esac",
                 log.display()
             ),
         );
@@ -1413,6 +1424,7 @@ pub(super) mod tests {
             r#"case $1 in
   check) for a; do [ "$a" = ar-9 ] && exit 0; done; [ "$2" = busy ] && { echo "held: busy by s1: why"; exit 1; }; exit 0;;
   grants) echo ar-9;;
+  desks) echo desk;;
   classes) printf 'other\t5\tthe default\nauth\t1\ta 2FA code\n';;
 esac"#,
         );
@@ -1438,6 +1450,37 @@ esac"#,
         assert_eq!(
             e.hold("", "hold:desk", &other, "", false).why,
             "hold:desk (behind u, auth)"
+        );
+    }
+
+    #[test]
+    fn a_free_resource_no_claim_ever_took_is_no_desk_so_its_waiters_all_start() {
+        // ar-11679: 38 items requeued behind the dispatch pause waited one desk turn each after its release.
+        let s = Scratch::new("hold-no-desk");
+        let mut w = world(&s);
+        w.hold_bin = script(
+            &s.0.join("bin/agent-hold2"),
+            "case $1 in check) exit 0;; desks) echo mac-desktop;; esac",
+        );
+        item(&w, "queued", "a", "tags: hold:dispatch\n");
+        let b = item(&w, "queued", "b", "tags: hold:dispatch\n");
+        item(&w, "queued", "c", "tags: hold:mac-desktop\n");
+        let d = item(&w, "queued", "d", "tags: hold:mac-desktop\n");
+        let mut e = Eval::new(&w);
+        assert_eq!(e.hold("", "hold:dispatch", &b, "", false).why, "");
+        // Control: a claimed resource still goes to one waiter per release.
+        assert_eq!(
+            e.hold("", "hold:mac-desktop", &d, "", false).why,
+            "hold:mac-desktop (behind c, other)"
+        );
+        // A desks list that cannot be read keeps the turn.
+        w.hold_bin = script(
+            &s.0.join("bin/agent-hold3"),
+            "case $1 in check) exit 0;; desks) exit 2;; esac",
+        );
+        assert_eq!(
+            Eval::new(&w).hold("", "hold:dispatch", &b, "", false).why,
+            "hold:dispatch (behind a, other)"
         );
     }
 
