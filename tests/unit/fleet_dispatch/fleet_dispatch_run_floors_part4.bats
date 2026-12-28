@@ -12,10 +12,13 @@ load 'fleet_dispatch_run_floors'
   verify_item() { agent-queue add --project game --slug "$1" --tags "verify needs:lease" --priority high --from auto:epics "check(epics): verify $1" </dev/null >/dev/null; }
   verify_item verify-gm-5-3
   agent-queue add --project game --slug plain-hi --priority high "a plain item" >/dev/null
+  # An epic's plan chain phase (take_epic.rs) is from auto:epics too, but no verify: the floor leaves it queued.
+  agent-queue add --project game --slug chain-p1 --priority high --from auto:epics "an epic chain phase" </dev/null >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started queue item verify-gm-5-3 on the verify floor, past the pace target: the check of a landed epic'
   refute_output --partial 'started queue item plain-hi'
+  refute_output --partial 'started queue item chain-p1'
   [ -n "$(qitem running verify-gm-5-3)" ] || fail "the verify item did not start: $output"
   [ -n "$(qitem queued plain-hi)" ] || fail "the plain item left the queue past a full target"
   # While it runs, a second verify waits for it.
