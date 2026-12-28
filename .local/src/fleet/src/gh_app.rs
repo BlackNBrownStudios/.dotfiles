@@ -106,7 +106,7 @@ fn conf_value(text: &str, key: &str) -> Option<String> {
 }
 
 /// Seconds since `p` was last written; None when it cannot be read.
-fn age(p: &Path) -> Option<i64> {
+fn written_ago(p: &Path) -> Option<i64> {
     let m = std::fs::metadata(p).ok()?.modified().ok()?;
     let t = m.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
     Some(now() - t)
@@ -219,7 +219,8 @@ impl App {
     /// `(login lowercased, installation id)` of each installation, from the cache when fresh.
     fn installs(&self) -> Result<Vec<(String, String)>, No> {
         let f = self.cache.join("installations");
-        let fresh = agent_core::files::nonempty(&f) && age(&f).is_some_and(|a| a < INSTALLS_TTL_S);
+        let fresh =
+            agent_core::files::nonempty(&f) && written_ago(&f).is_some_and(|a| a < INSTALLS_TTL_S);
         let text = if fresh {
             std::fs::read_to_string(&f).unwrap_or_default()
         } else {
@@ -262,13 +263,13 @@ impl App {
         let owner = owner.to_lowercase();
         self.load_config()?;
         let failed = self.cache.join("failed");
-        if failed.is_file() && age(&failed).is_some_and(|a| a < FAIL_BACKOFF_S) {
+        if failed.is_file() && written_ago(&failed).is_some_and(|a| a < FAIL_BACKOFF_S) {
             return Err(No::Fail(format!(
                 "a mint failed under {FAIL_BACKOFF_S}s ago; gh-app status retries now"
             )));
         }
         let f = self.cache.join(format!("token-{owner}"));
-        if agent_core::files::nonempty(&f) && age(&f).is_some_and(|a| a < TOKEN_REUSE_S) {
+        if agent_core::files::nonempty(&f) && written_ago(&f).is_some_and(|a| a < TOKEN_REUSE_S) {
             let text = std::fs::read_to_string(&f).unwrap_or_default();
             let mut w = text.split_whitespace();
             let (sel, tok) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
