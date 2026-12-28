@@ -1,5 +1,6 @@
 mod causes;
 mod closest;
+mod folds;
 mod edits;
 mod file_steps;
 mod overlaps;
