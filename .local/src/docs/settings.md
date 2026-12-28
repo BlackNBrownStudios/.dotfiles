@@ -78,7 +78,7 @@ On the start path (fleet-dispatch, `.local/lib/fleet-hosts.sh` and `wt`) a time 
 
 ## Hooks
 
-Hooks, guards and stop scripts have no settings rows: each always runs, and changing or stopping one is a PR to its file. ar-11682 deleted the 32 `hook.*.MODE` rows, `hooklib.hook_mode` and `agent-core settings hook-mode`. An old `hook.*.MODE` override row is read by nothing; `agent-core settings orphans` lists it with any other override that has no row.
+Hooks, guards and stop scripts have no settings rows: each always runs, and changing or stopping one is a PR to its file. ar-11682 deleted the 33 `hook.*.MODE` rows, `hooklib.hook_mode` and `agent-core settings hook-mode`. An old `hook.*.MODE` override row is read by nothing; `agent-core settings orphans` lists it with any other override that has no row.
 
 ## Readers
 
