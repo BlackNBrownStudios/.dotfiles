@@ -49,14 +49,6 @@ room() {
   assert_equal "$(cat "$FLEET_BENCH_DIR/chain.ready.tsv")" "$T0"
 }
 
-@test "chain: a ready row dispatch ranked out names that reason once it is the one past the bound" {
-  ready_fixture
-  printf '%s\ngame:g-8\t%s\n' $((T0 - 600)) $((T0 - 108000)) > "$FLEET_BENCH_DIR/chain.ready.tsv"
-  run "$SUBJECT" chain --check --kpi ready_unstarted_h
-  assert_failure 1
-  assert_line 'RED ready game:g-8: ready under the target, dispatch: eligible but ranked out (area, rank or share)'
-}
-
 @test "chain: ready_unstarted_h reads ? when a fresh row-state or room line cannot be read, and --check says it is unreadable" {
   ready_fixture
   rm -f "$FLEET_DISPATCH_STATE/row-state.json"

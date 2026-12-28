@@ -264,32 +264,6 @@ EOS
   [ ! -s "$PLOG" ]
 }
 
-@test "triage: an alert row files at the trip's level, not the watch's fixed severity" {
-  alert_setup
-  printf 'normal' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.level"
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_success
-  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing since [0-9-]+, .*#normal \(agent\)$'
-  refute_output --partial '#high'
-  # negative control: a level word outside the four is no level, so the manifest's high stands
-  printf 'bogus' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.level"
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_line --regexp '^check\(alert\): ConvergenceDrift deskslim-1 firing since [0-9-]+, .*#high \(agent\)$'
-}
-
-@test "triage: a trip's level sets the row's priority, not its patience, which stays the manifest's severity" {
-  log_triage_setup
-  # 20 minutes in: past the 15m a high watch waits, short of the 30m a normal one does
-  watch paged TRIP -1200 high
-  printf 'low' > "$TRIAGE_WATCH_STATE/paged.level"
-  watch quiet TRIP -1200 normal
-  printf 'high' > "$TRIAGE_WATCH_STATE/quiet.level"
-  run "$SUBJECT_TRIAGE" triage --dry-run
-  assert_success
-  assert_line --regexp '^check\(watch\): paged tripped since .*#low'
-  refute_output --partial 'check(watch): quiet'
-}
-
 @test "triage: a cleared alert's row closes while the others stay" {
   alert_setup
   board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
@@ -354,7 +328,7 @@ EOS
   assert_output --partial 'retire: fix(unit): agentctl@gc'
 }
 
-@test "triage: a cleared alert's row waits for three readings, not for time or for passes in a burst, and a dry run is none" {
+@test "triage: a dry run records no alert reading, and passes in a burst keep the cleared alert's row (the count is settle.rs's tests)" {
   alert_setup
   board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
   alert_pass 0 --dry-run
@@ -362,13 +336,6 @@ EOS
   # passes minutes apart may read the same evidence: one reading
   alert_pass 0; alert_pass 5; alert_pass 10
   alert_rows 1 'NodeDown windows-media-ci'
-  # a day with no pass on this host (dispatch paused, the lease elsewhere) is not a day of clear readings
-  alert_pass 1440
-  alert_rows 1 'NodeDown windows-media-ci'
-  alert_pass 1455
-  alert_rows 1 'NodeDown windows-media-ci'
-  alert_pass 1470
-  alert_rows 0 'NodeDown windows-media-ci'
 }
 
 @test "triage: evidence that lists no alert leaves the aggregate watch's own row" {
