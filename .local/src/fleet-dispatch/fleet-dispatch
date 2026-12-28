@@ -564,7 +564,7 @@ FLOOR_SHUT=10
 # host in it, this machine's row among them (host_takers); the counts over workers leave it out (probed_workers). With no
 # worker, every pass runs as it does with no workers.
 
-# probe_hosts [worker] -- one ssh to each placed worker (fleet_place), and the same probe run here for the lease holder's own row, for its load, its cores,
+# probe_hosts -- one ssh to each placed worker (fleet_place), and the same probe run here for the lease holder's own row, for its load, its cores,
 # whether wt is on its PATH and its agent-queue forwards (an older one would write the queue on the
 # worker), its MemAvailable as a whole percent of MemTotal (-1 when it cannot say, so no later field shifts
 # into its place), whether its store is in a merge conflict with origin (.sync/conflict: a session
