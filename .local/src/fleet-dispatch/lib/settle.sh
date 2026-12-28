@@ -468,12 +468,16 @@ settle_partial() {
 # PR no longer open gets the run's usual requeue or park.
 awaits_checks() { jq -e '.end_reason == "handoff" and (.awaiting // "") != ""' <<<"$1" >/dev/null; }
 
-# handed_off <item json> -- its landing went to agent-land, not its session: handed off awaiting its PR's checks
+# handed_off <item json> <pr> -- its landing went to agent-land, not its session: handed off awaiting its PR's checks
 # (awaits_checks), or given a headless agent-land (`headless_land:`, adopt.sh headless_land; a PR in the merge queue
 # always is, merge_queue_parked). agent-land's finish closes the item once it filed the steps, so settle_item reading
 # one open on a merged PR means none were filed. MERGE_UNRECORDED is that hold's reap_stuck title, which land_wait
 # reads, so a merged PR read each pass keeps the hold rather than ending it as it ends any other wait.
-handed_off() { awaits_checks "$1" || [ -n "$(jq -r '.headless_land // ""' <<<"$1")" ]; }
+# A PR headless_land never takes (Forgejo, a bare number, a forge pr_fj cannot read) is not one: its item closes as before.
+handed_off() {
+  local fj
+  { awaits_checks "$1" || [ -n "$(jq -r '.headless_land // ""' <<<"$1")" ]; } && [[ "$2" == */*#* ]] && fj=$(pr_fj "$1" "$2") && [ -z "$fj" ]
+}
 MERGE_UNRECORDED='agent-land never recorded its merge'
 land_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == *"$MERGE_UNRECORDED"* ]]; }
 
@@ -639,8 +643,9 @@ settle_item() {
       # A handed-off item (handed_off) is still open here only because agent-land's finish, which files its After deploy:
       # and after-merge steps and then closes it, never ran: a headless agent-land at the merge commit records it, and
       # one that ended without that holds it on an ask (land_wait), never a close that drops those steps (ar-11665).
-      if handed_off "$it"; then
-        headless_land "$1" "$it" "$(jq -r 'if (.awaiting // "") != "" then .awaiting else .pr end' <<<"$it")" "${oid##* }" ||
+      local apr; apr=$(jq -r 'if (.awaiting // "") != "" then .awaiting else .pr end' <<<"$it")
+      if handed_off "$it" "$apr"; then
+        headless_land "$1" "$it" "$apr" "${oid##* }" ||
           reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 held, not closed: PR $pr merged and $MERGE_UNRECORDED" \
             "chore(land): PR $pr merged and $MERGE_UNRECORDED, so its After deploy: and .agent-land/after-merge steps are not filed; run agent-land ${pr##*#} --repo ${pr%#*} --item $1 to record them, or close the item" stay
         return 0
