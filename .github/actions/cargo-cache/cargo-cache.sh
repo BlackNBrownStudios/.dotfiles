@@ -23,6 +23,11 @@
 # tags and any pulled in 7 days (home-config apps/ci-registry).
 # A restore or lookup that cannot reach the registry, or a layer whose digest does not match, is a
 # miss with a warning: the job compiles cold, as on any cache miss. A failed save fails the step.
+# One request a run is tried again, when its answer was transient (twice): a job that needs a handed-over
+# binary has no cold path, so one reset connection must not fail it (ar-11057). Every try ends within 30 s
+# of a stall, so a run that loses one still ends inside a 1-minute step limit, and one that loses two
+# inside 2 minutes. measured: 131 whole saves of the 45 MB fleet fronts p99 14 s, 1008 whole restores
+# p99 21 s, 2026-12-21 and 22.
 # Why: actions/cache on a pool pod fetched the ~500 MB cache from Azure blob storage over the
 # WAN, and its SDK gives each 4 MiB GET 100 s with no retry: 4 of 31 light-pod restores failed on
 # one stalled GET ("The operation cannot be completed in timeout.", ar-5867).
@@ -91,6 +96,21 @@ auth() {
 }
 reg() { curl -q -fsS --connect-timeout 10 -K <(auth) "$@"; }
 
+# twice <cmd...>: run it with its stderr in $tmp/err, and once more, once a run, when that names a transient
+# answer: a timeout or stall (curl 28), a connection cut short (18, 52, 55, 56) or a 5xx (ci.md, Red
+# handling 4). The warning goes to fd 3, the script's own stdout, since callers capture the rest.
+TRANSIENT='curl: \((18|28|52|55|56)\)|returned error: 5[0-9][0-9]|^HTTP 5[0-9][0-9]'
+exec 3>&1
+last_err() { tail -n 1 "$tmp/err"; }
+twice() {
+  "$@" 2>"$tmp/err" && return 0
+  # A file, not a variable: a caller may run this in a subshell.
+  if [ -e "$tmp/retried" ] || ! grep -qE "$TRANSIENT" "$tmp/err"; then return 1; fi
+  : >"$tmp/retried"
+  echo "::warning::cargo cache: a registry request ($1) failed, trying once more: $(last_err)" >&3
+  "$@" 2>"$tmp/err"
+}
+
 # miss <why>: a restore or lookup that got nothing, with a warning on the run's annotations and the
 # why in cache-miss, so a caller that cannot go cold (fleet-bin) tells a dead registry from no copy.
 miss() {
@@ -113,7 +133,7 @@ tags() {
 # cache_fetch: lookup or restore the tag pick_tag takes.
 cache_fetch() {
   local list tag how start digest size
-  list=$(tags 2>"$tmp/err") || miss "listing $base failed: $(tail -n 1 "$tmp/err")"
+  list=$(twice tags) || miss "listing $base failed: $(last_err)"
   read -r tag how <<<"$(pick_tag "$KEY" "$RESTORE_KEYS" <<<"$list")" || true
   if [ -z "${tag-}" ]; then
     echo "cargo cache: registry miss, no tag for $KEY or under $RESTORE_KEYS"
@@ -125,29 +145,28 @@ cache_fetch() {
     exit 0
   fi
   start=$SECONDS
-  reg --max-time 30 -H 'Accept: application/vnd.oci.image.manifest.v1+json' -o "$tmp/manifest.json" "$base/manifests/$tag" 2>"$tmp/err" ||
-    miss "reading the manifest of $tag failed: $(tail -n 1 "$tmp/err")"
+  twice reg --max-time 30 -H 'Accept: application/vnd.oci.image.manifest.v1+json' -o "$tmp/manifest.json" "$base/manifests/$tag" ||
+    miss "reading the manifest of $tag failed: $(last_err)"
   digest=$(jq -r '.layers[0].digest // empty' "$tmp/manifest.json" 2>/dev/null) || digest=
   [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || miss "the manifest of $tag is not JSON naming a layer"
   # A stall below 1 MB/s for 30 s ends the transfer; the LAN moves the layer in seconds.
-  reg -L --max-time 300 --speed-limit 1000000 --speed-time 30 -o "$tmp/layer.tgz" "$base/blobs/$digest" 2>"$tmp/err" ||
-    miss "fetching $tag failed after $((SECONDS - start)) s: $(tail -n 1 "$tmp/err")"
+  twice reg -L --max-time 300 --speed-limit 1000000 --speed-time 30 -o "$tmp/layer.tgz" "$base/blobs/$digest" ||
+    miss "fetching $tag failed after $((SECONDS - start)) s: $(last_err)"
   [ "sha256:$(sha256sum "$tmp/layer.tgz" | cut -d' ' -f1)" = "$digest" ] || miss "the layer of $tag does not match its digest $digest"
   size=$(stat -c %s "$tmp/layer.tgz")
-  tar -xzf "$tmp/layer.tgz" -C "$DIR" 2>"$tmp/err" || miss "unpacking $tag failed: $(tail -n 1 "$tmp/err")"
+  tar -xzf "$tmp/layer.tgz" -C "$DIR" 2>"$tmp/err" || miss "unpacking $tag failed: $(last_err)"
   [ "$how" != exact ] || hit=true
   echo "cargo cache: registry hit ($how match) $tag, $size B in $((SECONDS - start)) s"
 }
 
-# upload <file> <digest>: one blob, unless the repo holds it already.
+# upload <file> <digest>: one blob. The registry takes one it already holds.
 upload() {
   local loc sep
-  reg --head -o /dev/null "$base/blobs/$2" 2>/dev/null && return 0
-  loc=$(reg -X POST -o /dev/null -D - "$base/blobs/uploads/" | tr -d '\r' | sed -n 's/^[Ll]ocation: *//p')
-  [ -n "$loc" ] || { echo "::error::the registry started no upload at $base/blobs/uploads/"; exit 1; }
+  loc=$(reg --max-time 30 -X POST -o /dev/null -D - "$base/blobs/uploads/" | tr -d '\r' | sed -n 's/^[Ll]ocation: *//p') || return 1
+  [ -n "$loc" ] || { echo "the registry started no upload at $base/blobs/uploads/" >&2; return 1; }
   case $loc in /*) loc="http://$REGISTRY$loc" ;; esac
   case $loc in *\?*) sep='&' ;; *) sep='?' ;; esac
-  reg --max-time 600 -X PUT -H 'Content-Type: application/octet-stream' -T "$1" -o /dev/null "$loc${sep}digest=$2"
+  reg --max-time 600 --speed-limit 1000000 --speed-time 30 -X PUT -H 'Content-Type: application/octet-stream' -T "$1" -o /dev/null "$loc${sep}digest=$2"
 }
 
 # cache_save: the paths that exist, as one gzip -1 layer (hashed as it is written) under a new tag.
@@ -171,11 +190,11 @@ cache_save() {
     config: {mediaType: "application/vnd.oci.empty.v1+json", digest: $e, size: 2},
     layers: [{mediaType: "application/vnd.oci.image.layer.v1.tar+gzip", digest: $d, size: $s[0]}]
   }' >"$tmp/manifest.json"
-  if upload "$tmp/config" "$EMPTY" && upload "$tmp/layer.tgz" "$digest" &&
-    reg --max-time 60 -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary @"$tmp/manifest.json" -o /dev/null "$base/manifests/$tag"; then
+  if twice upload "$tmp/config" "$EMPTY" && twice upload "$tmp/layer.tgz" "$digest" &&
+    twice reg --max-time 30 -X PUT -H 'Content-Type: application/vnd.oci.image.manifest.v1+json' --data-binary @"$tmp/manifest.json" -o /dev/null "$base/manifests/$tag"; then
     echo "cargo cache: pushed $tag for $KEY, $size B in $((SECONDS - start)) s"
   else
-    echo "::error::cargo cache: pushing $tag to $base failed after $((SECONDS - start)) s"
+    echo "::error::cargo cache: pushing $tag to $base failed after $((SECONDS - start)) s: $(last_err)"
     exit 1
   fi
 }
