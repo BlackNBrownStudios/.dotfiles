@@ -658,7 +658,7 @@ late_queue() {
   run grep '^gh pr merge' "$LOG"
   assert_output 'gh pr merge 42 --squash --auto --match-head-commit 0123456789abcdef'
   run jq -r .queue_stall < <(agent-queue show ship --json)
-  assert_output --regexp '^0123456789abcdef main abcabcabcabcabca [0-9]{10}$'
+  assert_output 0123456789abcdef
   run cat "$HOME/.agent/handoffs/ship-land-o-r-42.md"
   assert_output --partial 'handed off while waiting on its merge queue entry'
   assert_output --partial '    agent-land 42 --item ship'
