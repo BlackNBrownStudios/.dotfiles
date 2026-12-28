@@ -460,8 +460,8 @@ load 'common'
   # the process is the event: wait until /proc shows the wrapper's exec, not for a delay
   until grep -q gate-test-run "/proc/$pid/cmdline" 2>/dev/null; do kill -0 "$pid" || fail "the wrapper exited before it started"; done
   run live_wait "$SANDBOX/wt"
-  assert_output 'queue'
-  run b shell 0 0 0 400 1 0 0 2710 OPEN PASS 1 - 2/3 x - queue
+  assert_output 'marked'
+  run b shell 0 0 0 400 1 0 0 2710 OPEN PASS 1 - 2/3 x - marked
   assert_output 'WORKING shell'
   pkill -P "$pid"; wait "$pid" 2>/dev/null || true
   # negative control: the same command unmarked is a plain job, and the same 400 minutes read STALLED
@@ -481,6 +481,11 @@ load 'common'
   run "$REPO_ROOT/.local/bin/gate-test-run" 1m bash -c 'exit 3'
   assert_failure 3
   run "$REPO_ROOT/.local/bin/gate-test-run" soon true
+  assert_failure 2
+  # timeout 0 is no limit, so a zero cap is refused
+  run "$REPO_ROOT/.local/bin/gate-test-run" 0m true
+  assert_failure 2
+  run "$REPO_ROOT/.local/bin/gate-test-run" 0.0 true
   assert_failure 2
   run "$REPO_ROOT/.local/bin/gate-test-run" 1m
   assert_failure 2

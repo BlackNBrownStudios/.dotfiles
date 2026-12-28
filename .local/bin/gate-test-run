@@ -7,9 +7,10 @@
 # completion notice: `gate-test-run 6h ssh asus sudo restore-drill`. <cap> is timeout(1)'s duration (30m, 6h,
 # 1d) and should be the gate's own limit: the run is killed at it, so a marked shell can never outlive its cap.
 #
-# How it is read: FLEET_QUEUE_GATES (fleet-sessions defaults.conf) names this script, so a live process of it
-# under the session's claude or in its worktree is a gate that ends itself, and the row reads WORKING shell
-# past FLEET_SHELL_STALE_MIN. The command runs as a child, never by exec, so this script's argv stays in /proc
+# How it is read: fleet-sessions' live_wait (src/sessions/waits.rs MARKED_RUN) names this script, so a live
+# process of it under the session's claude or in its worktree is the open job `marked`, and the row reads
+# WORKING shell past FLEET_SHELL_STALE_MIN. It is not a landing-queue gate: the shepherd's landing line and
+# the pace count read it as the work it is. The command runs as a child, never by exec, so this script's argv stays in /proc
 # for the whole run. Do not add it to agent-panel's time-use.conf: a `test` line there makes the shell a test
 # job, which goes stale at FLEET_SHELL_STALE_MIN like any other.
 #
@@ -24,7 +25,8 @@ usage() {
 [ $# -ge 2 ] || usage
 cap=$1
 shift
-[[ $cap =~ ^[0-9]+(\.[0-9]+)?[smhd]?$ ]] || { echo "gate-test-run: cap '$cap' is not a timeout duration (30m, 6h, 1d)" >&2; exit 2; }
+# timeout(1) reads a zero duration as no limit, which would leave the mark trusted for ever.
+[[ $cap =~ ^[0-9]+(\.[0-9]+)?[smhd]?$ && $cap =~ [1-9] ]] || { echo "gate-test-run: cap '$cap' is not a non-zero timeout duration (30m, 6h, 1d)" >&2; exit 2; }
 
 # A plain call, not exec, and not the last command: bash may exec a script's final simple command, which would
 # drop this argv from /proc and with it the mark.
