@@ -418,33 +418,27 @@ impl Land {
 
     // gate: none
     fn merge(&mut self) -> Gate {
-        let queue = self.queue_base();
-        let (c, k) = (&self.c, &self.k);
-        let (wait, poll, tries) = (
-            k.wait_timeout.to_string(),
-            k.queue_poll.to_string(),
-            k.queue_tries.to_string(),
-        );
-        let busy = crate::EX_TEMPFAIL.to_string();
-        let mut flags = vec![
-            "--base", &c.base, "--method", &c.method, "--wait", &wait, "--poll", &poll,
-        ];
-        flags.extend(["--item", &c.item, "--busy", &busy, "--tries", &tries]);
-        flags.extend(
-            [
-                ("--queue", queue),
-                ("--cross", c.cross),
-                ("--admin", self.admin),
-            ]
-            .iter()
-            .filter(|(_, on)| *on)
-            .map(|(f, _)| *f),
-        );
-        let r = c.op_live("pr-merge", &flags, &[&c.head]);
+        // The queue wait is one op, so wait_handoff cannot run on its polls: the op exits 6 at --handoff, still queued.
+        // A refused handoff is tried once, so the second run has no --handoff: queued already, it waits for the merge, a
+        // removal or the cap, reading its entry from the first run's --since. A --partial landing waits on: handed off,
+        // its PR would merge with partial: unset (mark_partial), and reap would close the item (ar-11411).
+        let since = (crate::clock::now_f64() as i64).to_string();
+        let r = loop {
+            let handoff = (!self.c.partial && self.handoff_armed())
+                .then(|| self.waited())
+                .transpose()?
+                .map(|w| (self.k.handoff_after as i64 - w as i64).to_string());
+            let r = self.merge_op(&since, handoff.as_deref());
+            if r.rc != super::handoff::HANDED_OFF {
+                break r;
+            }
+            self.wait_handoff("merge queue entry")?;
+            self.handoff_off = true; // tried once: the next run waits on
+        };
         match r.rc {
             0 => {}
-            CONFLICTED => return handoff::conflicted(c, &last(&r)),
-            _ => return handoff::failed(c, &last(&r)),
+            CONFLICTED => return handoff::conflicted(&self.c, &last(&r)),
+            _ => return handoff::failed(&self.c, &last(&r)),
         }
         self.mark_partial()?;
         match self.c.op("pr-view", &[], &["state", ".state"]) {
@@ -457,6 +451,38 @@ impl Land {
         self.c.landed = true;
         println!("merge: #{} MERGED at {}", self.c.pr, cut(&self.c.head));
         self.rerun_if_moved()
+    }
+
+    /// One `pr-merge` op: the enqueue (or the direct merge) and the queue's wait, handed off at HANDOFF seconds.
+    fn merge_op(&mut self, since: &str, handoff: Option<&str>) -> crate::kept::Ran {
+        let queue = self.queue_base();
+        let (c, k) = (&self.c, &self.k);
+        let (wait, poll, tries) = (
+            k.wait_timeout.to_string(),
+            k.queue_poll.to_string(),
+            k.queue_tries.to_string(),
+        );
+        let busy = crate::EX_TEMPFAIL.to_string();
+        let mut flags = vec![
+            "--base", &c.base, "--method", &c.method, "--wait", &wait, "--poll", &poll,
+        ];
+        flags.extend([
+            "--item", &c.item, "--busy", &busy, "--tries", &tries, "--since", since,
+        ]);
+        flags.extend(
+            [
+                ("--queue", queue),
+                ("--cross", c.cross),
+                ("--admin", self.admin),
+            ]
+            .iter()
+            .filter(|(_, on)| *on)
+            .map(|(f, _)| *f),
+        );
+        if let Some(at) = handoff {
+            flags.extend(["--handoff", at]);
+        }
+        c.op_live("pr-merge", &flags, &[&c.head])
     }
 
     /// A run that ends with its PR unmerged takes the auto-merge off, so GitHub never merges a later push no run gated.

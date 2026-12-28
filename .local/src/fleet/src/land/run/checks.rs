@@ -87,7 +87,7 @@ impl Land {
         self.unlisted = 0;
         loop {
             w.tries += 1;
-            self.wait_handoff()?;
+            self.wait_handoff("checks")?;
             if self.secs() >= w.deadline {
                 // gate: none
                 return fail(
