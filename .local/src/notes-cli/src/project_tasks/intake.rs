@@ -267,7 +267,11 @@ fn inbox_block(
     }
     let mut block = vec![line];
     block.extend(md::detail_lines("", details));
-    let path = inbox_put(p, proj_dir, name, &block)?;
+    let (path, held) = inbox_put(p, proj_dir, name, &block)?;
+    // A twin kept by its cause is the line the inbox holds, so it is what is printed and recorded.
+    if held != block[0].trim_end() {
+        block = vec![held];
+    }
     log.info(
         "ptask",
         &format!("inboxed in {} ({name}){note}", path.display()),

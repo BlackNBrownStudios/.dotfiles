@@ -235,6 +235,16 @@ check_gh_watch() {
   return 0
 }
 
+# Claude Code keeps its account token out of the shells it opens, so a child started as the bare
+# binary finds only an old login and fails "Run `claude auth login`"; `claude-acct run` hands it one.
+check_bare_claude() {
+  local lines
+  lines=$(body_lines "$2" | sed -E 's/[Nn]ever `[^`]*`//g' \
+    | grep -E '\.local/bin/claude"?( [^`|;]*)? (-p|--print)([^a-z-]|$)' | cut -d: -f1 | paste -sd, -)
+  [ -n "$lines" ] && add BARECLAUDE "$1" "SKILL.md:$lines" "starts the claude binary with no account token - start it through claude-acct run"
+  return 0
+}
+
 check_heading() {
   grep -qE "^${HEADING}[[:space:]]*$" "$2" || add NOHEADING "$1" SKILL.md "no '$HEADING' heading"
   return 0
