@@ -320,7 +320,7 @@ fn prune(deliv: &Path, cutoff: &str) {
         .into_iter()
         .filter(|m| {
             m.file_stem()
-                .is_some_and(|s| s.as_bytes() < cutoff[..7].as_bytes())
+                .is_some_and(|s| s.as_bytes() < &cutoff.as_bytes()[..7])
         })
         .collect();
     for m in before.iter().rev().skip(1) {
@@ -398,7 +398,7 @@ fn replaced_by(first: &[u8]) -> Vec<u8> {
 /// Which lessons a supersedes chain retires: the gone flags, each target's "replaced by" text, and
 /// the supersedes keys to strip from each chain head.
 #[allow(clippy::type_complexity)]
-fn targets(
+fn retired(
     doc: &Doc,
 ) -> (
     Vec<bool>,
