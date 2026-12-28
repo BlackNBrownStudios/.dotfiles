@@ -5,8 +5,9 @@
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
-  # crate_bins and its helpers, without running pick.sh's top level.
-  eval "$(sed -nE '/^(crate_bins|crate_refs|impl_edges)\(\) \{/,/^\}/p' "$BATS_TEST_DIRNAME/../pick.sh")"
+  load '../helpers/sandbox'
+  # pick.sh's functions; its source guard returns before the pick runs.
+  source_untraced "$TESTS_DIR/pick.sh" unit
   ROOT=$BATS_TEST_TMPDIR
   local c=$ROOT/kit
   mkdir -p "$c/src/bin"

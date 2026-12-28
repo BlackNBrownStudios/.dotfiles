@@ -314,6 +314,9 @@ impl_edges() {
     } }' "$@" | sort -u
 }
 
+# Sourced (tests/unit/pick_crate_bins.bats), the functions above are all it brings.
+[[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
+
 [ -n "$base" ] || full "not a pull request"
 # Seam: PICK_CHANGED (newline list of repo-relative paths) replaces the git read.
 if [ -n "${PICK_CHANGED+x}" ]; then
