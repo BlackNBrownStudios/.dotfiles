@@ -740,20 +740,16 @@ mod tests {
     #[test]
     fn an_item_naming_only_the_class_or_low_priority_or_a_longer_method_is_no_owner() {
         let ctx = crate::shepherd::cli::tests::ctx(std::path::Path::new("/nonexistent"));
-        let sh = shared_over(
-            &ctx,
-            r#"{"project":"unity-core-playground","slug":"cls-only","task":"fix FooTests on the nightly"}
-            {"project":"unity-core-playground","slug":"gate-spread","priority":"low","task":"the watch lumps FooTests.Bar per-branch reds"}
-            {"project":"unity-core-playground","slug":"longer","task":"fix FooTests.BarBaz"}
-            {"project":"unity-core-playground","slug":"full-longer","task":"P.Tests.FooTests.BarBaz red"}"#,
-            None,
-        );
-        assert_eq!(sh.owners(RED), Vec::<String>::new());
-        assert_eq!(
-            sh.class_owner(class(RED)),
-            None,
-            "none of them is a fix item"
-        );
+        for item in [
+            r#"{"project":"unity-core-playground","slug":"cls-only","task":"fix FooTests on the nightly"}"#,
+            r#"{"project":"unity-core-playground","slug":"gate-spread","priority":"low","task":"the watch lumps FooTests.Bar per-branch reds"}"#,
+            r#"{"project":"unity-core-playground","slug":"longer","task":"fix FooTests.BarBaz"}"#,
+            r#"{"project":"unity-core-playground","slug":"full-longer","task":"P.Tests.FooTests.BarBaz red"}"#,
+        ] {
+            let sh = shared_over(&ctx, item, None);
+            assert_eq!(sh.owners(RED), Vec::<String>::new(), "{item}");
+            assert_eq!(sh.class_owner(class(RED)), None, "no fix item: {item}");
+        }
         let named = shared_over(
             &ctx,
             r#"{"project":"unity-core-playground","slug":"exact","task":"fix FooTests.Bar"}"#,
