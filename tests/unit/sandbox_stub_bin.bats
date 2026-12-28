@@ -8,9 +8,9 @@ setup() {
   sandbox_init basic
 }
 
-@test "every shared stub is executable in the checkout, so the sandbox copies them with no chmod" {
+@test "every shared stub and repo bin the sandbox copies is executable in the checkout, so the copy needs no chmod" {
   local f
-  for f in "$TESTS_DIR"/helpers/stubs/*; do [ -x "$f" ] || fail "$f is not executable: git update-index --chmod=+x"; done
+  for f in "$REPO_ROOT"/tests/helpers/stubs/* "${SANDBOX_REPO_BINS[@]/#/$REPO_ROOT/.local/bin/}"; do [ -x "$f" ] || fail "$f is not executable: git update-index --chmod=+x"; done
 }
 
 @test "stub_bin replaces a link and never writes through it" {

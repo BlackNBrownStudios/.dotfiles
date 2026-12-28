@@ -210,7 +210,7 @@ sandbox_real_tools() {
 # nothing in a sandbox, and bats keeps every test's directory in the 1g /tmp until the run ends (ar-10898 follow-up).
 sandbox_split_tool() {
   local front="target/release/$1"
-  [ -d "$SANDBOX/src" ] || mkdir -p "$SANDBOX/src"
+  [ -d "$SANDBOX/src" ] && [ -d "$SANDBOX/bin" ] || mkdir -p "$SANDBOX/src" "$SANDBOX/bin"
   [ ! -e "$SANDBOX/src/$1" ] || rm -rf "${SANDBOX:?}/src/$1"
   if [ -f "$REPO_ROOT/.local/src/$1/$1" ]; then
     # Without the crate's cargo build dir: agent-core's target/ (about 240 MB) went into every test's sandbox and
@@ -348,6 +348,9 @@ sandbox_detach_env() {
   unset SANDBOX_PROFILE GH_TOKEN_FILE AGENTCTL_SANDBOX_DIR GH_TOKEN GITHUB_TOKEN
 }
 
+# The repo's own bins every sandbox gets on PATH (sandbox_stubs says why).
+SANDBOX_REPO_BINS=(ask-resume settings forge-pr fleet-host-run fleet-host-panel)
+
 # sandbox_stubs -> stubs and the repo bins first on PATH
 sandbox_stubs() {
   # Stub dir wins over anything real.
@@ -370,7 +373,7 @@ sandbox_stubs() {
   # that overrides one of these with `cat > "$SANDBOX/bin/<x>"` (wave_start.bats does,
   # legitimately) writes straight THROUGH the link and truncates the real script in the
   # repo. That is a test suite silently editing its own subject.
-  for b in ask-resume settings forge-pr fleet-host-run fleet-host-panel; do
+  for b in "${SANDBOX_REPO_BINS[@]}"; do
     [ ! -f "$REPO_ROOT/.local/bin/$b" ] || bins+=("$REPO_ROOT/.local/bin/$b")
   done
   cp "${bins[@]}" "$SANDBOX/bin/"

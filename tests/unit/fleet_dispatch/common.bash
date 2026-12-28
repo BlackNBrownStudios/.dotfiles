@@ -13,10 +13,10 @@
 # Its `sources` are the rows srcs wrote, none by default. Every other verb exits 0. The same accounts,
 # `<name> <dir>` a line, are the accounts file (CLAUDE_ACCT_CONFIG) the account= a start records is read from.
 acct() {
-  local -a out
+  local text; local -a out
   # The answer on the first line, then the accounts file's lines.
   # bounded: a test fixture value
-  mapfile -t out < <(jq -rn '
+  text=$(jq -rn '
     {pace: "1 point over its weekly pace", reserve: "90% of its week used, inside the last 15% kept for the human",
      five_hour: "its 5h window at 90%", committed: "its 2 working sessions use the rest of its week before the reset",
      capped: "out of its week", unread: "its usage cannot be read"} as $stock
@@ -31,7 +31,8 @@ acct() {
         why: (if $p then null elif any(.[]; .state == "unread") then "no account has room and one cannot be read"
               elif $c == null then "no account has room under its weekly pace and after its live sessions"
               else "no account has room; \($c.name) is the closest, \($c.room.why)" end)} | tojson),
-      (.[] | "\(.name) \(if .dir == "" then "-" else .dir end)")' --args "$@")
+      (.[] | "\(.name) \(if .dir == "" then "-" else .dir end)")' --args "$@") || return
+  mapfile -t out <<<"$text"
   printf '%s\n' "${out[0]}" > "$NOTES_FIXTURE/acct.json"
   { [ "${#out[@]}" -lt 2 ] || printf '%s\n' "${out[@]:1}"; } > "$CLAUDE_ACCT_CONFIG"
   rm -f "$NOTES_FIXTURE/room.n"
@@ -121,8 +122,10 @@ while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l";
   export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
   export DISPATCH_GATES="$REPO_ROOT/.config/fleet-dispatch/gates.tsv"
   # The tier-3 regexes the repo ships, held in the environment so a case that points DISPATCH_CLASSES at its own file keeps them.
-  eval "$(jq -r '.tier3 | "DISPATCH_T3_SKIP=\(.skip | @sh) DISPATCH_T3_SKIP_WORDS=\(.skip_words // "" | @sh) DISPATCH_T3_OBSERVER=\(.observer | @sh)
-    DISPATCH_CLEANUP_NOT=\(.cleanup_not | @sh) DISPATCH_T3_AUTHPR=\(.authpr | @sh)"' "$REPO_ROOT/.config/fleet-dispatch/classes.json")"
+  local t3
+  t3=$(jq -r '.tier3 | "DISPATCH_T3_SKIP=\(.skip | @sh) DISPATCH_T3_SKIP_WORDS=\(.skip_words // "" | @sh) DISPATCH_T3_OBSERVER=\(.observer | @sh)
+    DISPATCH_CLEANUP_NOT=\(.cleanup_not | @sh) DISPATCH_T3_AUTHPR=\(.authpr | @sh)"' "$REPO_ROOT/.config/fleet-dispatch/classes.json") || return
+  eval "$t3"
   export DISPATCH_T3_SKIP DISPATCH_T3_SKIP_WORDS DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT DISPATCH_T3_AUTHPR
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_LOADAVG="$SANDBOX/loadavg"
