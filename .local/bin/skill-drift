@@ -51,6 +51,7 @@
 #              "costs $0" turn into argument text. It has no escape for `$N`.
 #   GHWATCH    a `gh run watch <id>` or `gh pr checks --watch` a skill tells a session to run,
 #              which the gh-workflows deny row refuses.
+#   BARECLAUDE a child started as `~/.local/bin/claude -p`, which has no account token.
 #   ADMIT      an `agent-queue add` example with a concrete --from other than human and
 #              no --running: agent-queue's pull_ok makes it board-only
 #              (exit 5, nothing queued), so the reader is shown a queue item that never

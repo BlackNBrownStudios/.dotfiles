@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# plan-standard.sh - holds plans to five rules of ~/.local/src/docs/planning.md (Epic and its one board, Phases,
-# Chain, Owners, Removes), read at the two moments a plan forms, and its phase markers at every later edit:
+# plan-standard.sh - holds plans to six rules of ~/.local/src/docs/planning.md (Epic and its one board, Phases,
+# Chain, Owners, Removes, Rejected), read at the two moments a plan forms, and its phase markers at every later edit:
 #   UserPromptSubmit in plan mode: inject those rules.
 #   PreToolUse on ExitPlanMode: deny, naming each gap, before the human sees the plan.
 #   PreToolUse on Edit, Write or MultiEdit of a plan file: deny an edit that breaks its Phases checklist,
 #   or that leaves open a phase a done item landed there (a new plan on a used path gets a fresh name).
 # The doc's Sections table is the written standard and is not checked here (the human released
 # that gate, 2026-11-22). A rule that must be recalled at a trigger does not hold, which is why
-# these five are a check. Fails open: a missing doc or an empty plan passes. "plan-standard:"
+# these six are a check. Fails open: a missing doc or an empty plan passes. "plan-standard:"
 # opens every deny; session outcomes count on it.
 
 DOC="$HOME/.local/src/docs/planning.md"
@@ -119,7 +119,7 @@ if [ "$event" = UserPromptSubmit ]; then
   tp=$(jq -r '.transcript_path // empty' <<<"$INPUT")
   [ -n "$tp" ] && [ -r "$tp" ] && grep -qF "Plan standard for $label." "$tp" && exit 0
   # A rule's "Why:" history is for editing the doc; the deny below names any gap.
-  rules=$(grep -E '^(Chain|Phases|Owners|Removes): ' "$DOC")
+  rules=$(grep -E '^(Chain|Phases|Owners|Removes|Rejected): ' "$DOC")
   ! epic_checked || rules+=$'\n'$(grep -E '^Epic: ' "$DOC")
   rules=$(sed -E 's/ Why: .*//' <<<"$rules")
   # The Overlap: shortlist the ExitPlanMode check holds an `epic: new` plan to, as far as the prompt
@@ -227,15 +227,19 @@ fi
 # code fence, or itself inside backticks, is prose about the rule, not the line. A backticked span in the
 # value is a named item (`foo.sh`), and a bare label takes the bullet on the next line as its value.
 # Each value prints as "R:<value>", so a label with no value still counts as a line.
-removes=$(awk '/^```/ { f = !f; next } !f && /^## / { on = ($0 ~ /^## Changes[[:space:]]*$/); next } !f && on' <<<"$plan" |
-  sed -E 's/`[^`]*`/x/g' | awk '
+plan_section() { awk -v h="$1" '/^```/ { f = !f; next } !f && /^## / { sub(/[[:space:]]+$/, ""); on = ($0 == "## " h); next } !f && on'; }
+labelled() { # labelled <label>: the "R:<value>" lines of a section on stdin
+  sed -E 's/`[^`]*`/x/g' | awk -v label="$1" '
     pend && /^[[:space:]]*$/ { next }
     pend { pend = 0; if (sub(/^[[:space:]]*[-*+][[:space:]]+/, "")) { print "R:" $0; next } print "R:" }
-    match($0, /(^[[:space:]]*([-*+][[:space:]]+)?|[.;][[:space:]]+)[*_]*Removes[*_]*:/) {
+    match($0, "(^[[:space:]]*([-*+][[:space:]]+)?|[.;][[:space:]]+)[*_]*" label "[*_]*:") {
       v = substr($0, RSTART + RLENGTH); sub(/^[*_]*[[:space:]]*/, "", v); sub(/[[:space:]]+$/, "", v)
       if (v == "") pend = 1; else print "R:" v
     }
-    END { if (pend) print "R:" }')
+    END { if (pend) print "R:" }'
+}
+changes=$(plan_section Changes <<<"$plan")
+removes=$(labelled Removes <<<"$changes")
 removes_gap() {
   local r why
   [ -n "$removes" ] || { echo "## Changes has no Removes: line: name what this plan deletes (the files, functions or paths it replaces), or write Removes: none: <why nothing goes>"; return; }
@@ -259,6 +263,23 @@ removes_gap() {
 }
 rm_gap=$(removes_gap)
 [ -z "$rm_gap" ] || gaps+=("$rm_gap")
+
+# The script-tree paths ## Changes names (its docs excepted): the Owners: rule reads the first, the Rejected: rule
+# the first that is no docs or data file.
+touched_all=$(grep -oE '(^|[^[:alnum:]_.-])\.local/(bin|lib|src)(/[^[:space:]`,;:)]*)?([^[:alnum:]_/-]|$)' <<<"$changes" |
+  sed -E 's/[^[:alnum:]_\/]*$//; s/^[^.]*//' | grep -vE "^\.local/src/docs(/|$)")
+touched=$(head -n1 <<<"$touched_all")
+
+# The doc's Rejected: rule: a plan that changes code names, under ## Approach, the easier option it turned
+# down, so the human sees a shortcut before approving it. A few words, never `none`.
+code=$(grep -vE '/docs(/|$)|\.(md|txt|json|jsonl|toml|conf|ya?ml|lock|list|svg)$' <<<"$touched_all" | head -n1)
+code_ext='sh|bash|zsh|fish|bats|ps1|py|rs|tsx?|jsx?|[cm]js|[cm]ts|vue|svelte|cs|c|cc|cpp|h|hpp|java|kt|swift|go|rb|php|gd|lua|sql'
+# Else a file with a code extension, or a script with none, by its place: under a scripts or .githooks directory.
+code=${code:-$(grep -oE "[[:alnum:]_./~*-]+\.($code_ext)([^[:alnum:]_]|\$)|(^|[^[:alnum:]_-])(\.githooks|scripts)/[[:alnum:]_/-]*[[:alnum:]_]([^[:alnum:]_./-]|\.[[:space:]]|\.?\$)" <<<"$changes" | sed -E 's/[^[:alnum:]_]+$//; s/^[^[:alnum:]_.~*\/-]+//' | head -n1)}
+if [ -n "$code" ] && ! plan_section Approach <<<"$plan" | labelled Rejected | sed 's/^R://' |
+  grep -viE '^(none|nothing|n/a|-+)([^[:alnum:]]|$)' | awk 'NF >= 3 { ok = 1 } END { exit !ok }'; then
+  gaps+=("## Changes names $code but ## Approach has no filled Rejected: line: name the easiest fix and what it leaves broken, or, when this plan is the smaller option, the fuller design and why not")
+fi
 
 # The doc's Phases rule, a phase that replaces something deletes what it replaces: an open phase that
 # keeps an old path alive (a wrapper, shim, compat layer, fallback, "keep the old", "for now", a depth
@@ -312,8 +333,6 @@ fo="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.local/bin/fact-owners"
 owners_doc="$HOME/.local/src/docs/fleet-states.md"
 if declare -F plan_owners_line >/dev/null && [ -x "$fo" ] && [ -r "$owners_doc" ] &&
   known=$("$fo" names --doc "$owners_doc" 2>/dev/null) && [ -n "$known" ]; then
-  touched=$(awk '/^```/ { f = !f; next } !f && /^## / { on = ($0 ~ /^## Changes[[:space:]]*$/); next } !f && on' <<<"$plan" |
-    grep -oE '(^|[^[:alnum:]_.-])\.local/(bin|lib|src)(/[^[:space:]`,;:)]*)?([^[:alnum:]_/-]|$)' | sed -E 's/[^[:alnum:]_\/]*$//' | sed -E 's/^[^.]*//' | grep -vE "^\.local/src/docs(/|$)" | head -n1)
   if owners=$(plan_owners_line <<<"$plan"); then
     if [[ "$owners" == none:* ]]; then
       grep -qE '^none:[[:space:]]+rg[[:space:]]+[^[:space:]]' <<<"$owners" ||
