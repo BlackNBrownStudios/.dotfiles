@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # claude-recall tool-calls hub opens: a work session (hand or dispatched) that read a compiled
 # knowledge page or ran its show verb counts once in hub_open_sessions, out of work_sessions (the
-# fleet-bench KPI hub_open_share). Negative controls: a search is no open, a failed show is no
-# open, a subagent's read is no work session, and a session with no reply in the window is none.
+# fleet-bench KPI hub_open_share). Negative controls: a search, a grep for the verb's words and a
+# failed show are no open, a subagent's read is no work session, and a session with no reply in the window is none.
 # Each session has its own message ids: claude-recall counts a reply id once across files.
 
 setup() {
@@ -24,10 +24,11 @@ setup() {
   { P $day 'fix ci'; A $day a1 01 "$(T t1 "$page")"; R $day t1 false; A $day a2 02 "$(T t2 "$page")"; R $day t2 false; A $day a3 03 ''; } > "$D/projects/p/s1.jsonl"
   # opens by the show verb, chained after a cd
   { P $day 'look up the queue'; A $day b1 01 "$(B t1 'cd /tmp && kblab knowledge show core/agents/queue-and-dispatch')"; R $day t1 false; A $day b2 02 ''; } > "$D/projects/p/s2.jsonl"
-  # a search, a failed show and a read of another note: no open
+  # a search, a failed show, a read of another note and a grep for the verb's words: no open
   { P $day 'search'; A $day c1 01 "$(B t1 'kblab knowledge search queue')"; R $day t1 false
     A $day c2 02 "$(B t2 'kblab knowledge show core/nowhere')"; R $day t2 true
-    A $day c3 03 "$(T t3 "$HOME/.notes/lab/x.md")"; R $day t3 false; A $day c4 04 ''; } > "$D/projects/p/s3.jsonl"
+    A $day c3 03 "$(T t3 "$HOME/.notes/lab/x.md")"; R $day t3 false
+    A $day c4 04 "$(B t4 "rg -n 'kblab knowledge show' docs")"; R $day t4 false; A $day c5 05 ''; } > "$D/projects/p/s3.jsonl"
   # a subagent that reads a page is not a work session
   { P $day 'brief'; A $day d1 01 "$(T t1 "$page")"; R $day t1 false; A $day d2 02 ''; } > "$D/projects/p/s6/subagents/agent-a.jsonl"
 }

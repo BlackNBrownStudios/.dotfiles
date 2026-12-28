@@ -14,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from .base import BOLD, c, days_ago, DIM, HOME, iter_files, parse_line, project_of, result_text, window_bound
-from .commands import bash_head, EXT_CLASS, HEREDOC_RE, READ_HEADS, seg_words, SEGMENTS, USAGE_FIELDS
+from .commands import bash_commands, bash_head, EXT_CLASS, HEREDOC_RE, READ_HEADS, seg_words, SEGMENTS, USAGE_FIELDS
 from .classify import BODY_RE, edit_tools, hook_module, human_prompt, session_kind, stats_repo, user_text
 
 
@@ -151,14 +151,15 @@ RULE_DOC = re.compile(os.environ.get("RECALL_RULE_DOC_RE",
 # (hand or dispatched; a subagent or runner is not deciding what to read), the fleet-bench KPI
 # hub_open_share.
 KNOWLEDGE_DIR = str(HOME / ".notes" / "knowledge") + "/"
-HUB_SHOW = re.compile(r"\b(?:kblab|notes) knowledge show\b")
+HUB_HEADS = ("kblab", "notes")
 WORK_KINDS = ("hand", "dispatched")
 
 
 def hub_open(name, inp, cwd):
     """Whether a call opened a knowledge hub page."""
-    if name == "Bash" and HUB_SHOW.search(inp.get("command") or ""):
-        return True
+    if name == "Bash" and any(os.path.basename(w[0]) in HUB_HEADS and w[1:3] == ["knowledge", "show"]
+                              for w in bash_commands(inp.get("command") or "")):
+        return True  # the verb run as a command; a grep or echo of its words opens nothing
     return any(p.startswith(KNOWLEDGE_DIR) for p, _, _ in read_spans(name, inp, cwd))
 
 
