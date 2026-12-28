@@ -1207,6 +1207,34 @@ hold() {
   git -C "$SANDBOX/a" cat-file -e 'HEAD:new.md'
 }
 
+# 2026-12-28: a pause lifted on the workstation reached the lease holder's store and woke nothing there. `fresh` is
+# what the release runs on the holder (dispatch_release_holder), whose clone has nothing of its own to push.
+@test "a pull of a peer's hold release wakes dispatch and promote on the lease holder only; a pull of a new hold wakes nothing" {
+  export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
+  local flag="$HOME/.local/state/notes/board.changed"
+  printf '#!/bin/sh\nexit "${LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"; chmod +x "$SANDBOX/bin/fleet-lease"
+  peer a; peer b
+  mkdir -p "$SANDBOX/b/holds"
+  echo 'by: human' > "$SANDBOX/b/holds/dispatch"; echo 'by: human' > "$SANDBOX/b/holds/runners"
+  run on b
+  run on a fresh
+  assert_success
+  [ -e "$SANDBOX/a/holds/dispatch" ] || fail "the pull did not bring the hold in"
+  [ ! -e "$FLEET_DISPATCH_DIR/.wake" ] || fail "a new hold wrote a wake"
+  rm "$SANDBOX/b/holds/runners"
+  run on b
+  LEASE_RC=1 run on a fresh
+  [ ! -e "$SANDBOX/a/holds/runners" ] || fail "the pull did not lift the hold"
+  [ ! -e "$FLEET_DISPATCH_DIR/.wake" ] || fail "a peer without the lease wrote a wake"
+  rm "$SANDBOX/b/holds/dispatch"
+  run on b
+  run on a fresh
+  assert_success
+  [ ! -e "$SANDBOX/a/holds/dispatch" ] || fail "the pull did not lift the hold"
+  grep -q 'pulled a hold release: holds/dispatch' "$FLEET_DISPATCH_DIR/.wake" || fail "the holder's pull of a release wrote no wake"
+  [ -e "$flag" ] || fail "the holder's pull of a release woke no promote"
+}
+
 # plan dispatch-event-wake, step 5: an add or close made in a worker's clone reaches the lease holder only
 # through its pull, so the holder's sync is what wakes the kick; the holder's own writers touch .wake.
 @test "a pull that brings in a queued or done item wakes a dispatch kick on the lease holder only (dispatch-event-wake)" {

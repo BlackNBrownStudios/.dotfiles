@@ -37,6 +37,7 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("asks", super::asks::verb),
     ("room", super::room::verb),
     ("gates", super::gate_rows::gates),
+    ("board", super::board_run::verb),
 ];
 
 /// The run's read cache, or the refusal that ends the verb.
@@ -77,7 +78,7 @@ fn queue(args: &[String]) -> i32 {
 
 /// The newest rundown's mtime, else the last BENCH_WINDOW_H hours: where `requests` starts when no `--since` says.
 fn since_default(now: i64) -> Result<i64, i32> {
-    let window = conf::whole("BENCH_WINDOW_H").map_err(|e| {
+    let window = crate::queue::requests::window_h().map_err(|e| {
         io::say(&e);
         1
     })?;

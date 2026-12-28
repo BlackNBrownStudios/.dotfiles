@@ -21,26 +21,28 @@ use std::time::Instant;
 const USAGE: &str =
     "usage: fleet-bench prs [--json | --check stranded|blocked|queued|aged|branches]";
 
-/// The open PRs the fleet authored, 100 a page: the last commit's check rollup and GitHub's
+/// The open PRs the fleet authored, 50 a page (100 a page drew GitHub 504s, ar-11533): the last commit's check rollup and GitHub's
 /// mergeable verdict ride along, so a check costs one request, not one per PR. The search never
 /// makes GitHub compute mergeable, so it reads UNKNOWN for hours; prs_json reads each UNKNOWN PR
 /// that would be blocked on a conflict on its own (`mergeable`).
 const GRAPHQL: &str = "query($q: String!, $endCursor: String) {
-  search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
+  search(query: $q, type: ISSUE, first: 50, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
-    nodes { ... on PullRequest { number title isDraft createdAt updatedAt mergeable isInMergeQueue mergeQueueEntry { enqueuedAt } url headRefName headRefOid
+    nodes { ... on PullRequest { number title body isDraft createdAt updatedAt mergeable isInMergeQueue mergeQueueEntry { enqueuedAt } url headRefName headRefOid
       repository { nameWithOwner } commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state contexts(first: 100) { totalCount nodes { ... on StatusContext { context state description } ... on CheckRun { name status conclusion checkSuite { workflowRun { databaseId event workflow { databaseId } } } } } } } } } } } }
   }
 }";
 
-/// One {ref, branch, head, title, draft, created, updated, commit, mergeable, merge_queue, enqueued, url,
+/// One {ref, branch, head, title, items, draft, created, updated, commit, mergeable, merge_queue, enqueued, url,
 /// checks, contexts} per open PR; head is the head sha checks and mergeable were read at, which
-/// adopt-prs holds the PR to; enqueued is when its merge queue entry was made (null out of the
+/// adopt-prs holds the PR to; items is the slugs its body's `Item: <slug>` lines name, read as the PR
+/// store reads them (schedules_sync/prs.py pr_row); enqueued is when its merge queue entry was made (null out of the
 /// queue); commit is the last commit's date, which idle is measured from (updated
 /// moves on a comment, a label or CI churn); checks is the rollup state (SUCCESS, FAILURE, ERROR,
 /// PENDING, EXPECTED) or NONE, and contexts its first 100 checks and statuses (lane.rs reads the
 /// Landing lane and each check's newest run from them).
 const SEARCH_JQ: &str = r#".data.search.nodes[] | select(.number) | {ref: "\(.repository.nameWithOwner)#\(.number)", branch: .headRefName, head: .headRefOid, title, draft: .isDraft,
+      items: [(.body // "") | scan("(?m)^Item: *([A-Za-z0-9][A-Za-z0-9._-]*)\\s*$") | .[0]],
       created: .createdAt, updated: .updatedAt, commit: .commits.nodes[0].commit.committedDate, mergeable, merge_queue: .isInMergeQueue, enqueued: .mergeQueueEntry.enqueuedAt, url,
       checks: (.commits.nodes[0].commit.statusCheckRollup.state // "NONE"), contexts: .commits.nodes[0].commit.statusCheckRollup.contexts}"#;
 
@@ -439,6 +441,18 @@ fn check_out(j: &Value, class: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pr_search_asks_for_at_most_50_a_page() {
+        // 100 a page timed out at GitHub with a 504 (4 of 4, 2026-12-23); 50 read in 7.4s.
+        let page: u32 = GRAPHQL
+            .split("type: ISSUE, first: ")
+            .nth(1)
+            .and_then(|rest| rest.split(',').next())
+            .and_then(|n| n.trim().parse().ok())
+            .expect("the search names its page size");
+        assert!(page <= 50, "page size {page} is over 50");
+    }
 
     #[test]
     fn a_branch_an_open_pr_names_or_a_merged_head_is_owned() {

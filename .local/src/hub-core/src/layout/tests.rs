@@ -827,7 +827,7 @@ fn intakes_gates_are_flows_and_settings_has_no_intake() {
 fn dispatchs_controls_are_flows_and_settings_has_no_projects() {
     let set = resolve("settings").unwrap();
     let ids: Vec<&str> = set.inner.iter().map(|i| i.id).collect();
-    assert_eq!(ids, ["fleet", "bars", "switches"]);
+    assert_eq!(ids, ["fleet", "switches"]);
     assert!(
         !set.sections.contains(&"set-projects"),
         "{:?}",
@@ -848,11 +848,14 @@ fn dispatchs_controls_are_flows_and_settings_has_no_projects() {
             "{old}"
         );
     }
-    // the KPI bars have Settings' own Bars tab
-    assert_eq!(
-        moved("settings", "settings-kpi").map(|(t, s)| (t.id, s)),
-        Some(("settings", "bars"))
-    );
+    // the KPI bars are no settings (ar-11681): their old addresses open the vitals
+    for old in ["settings-kpi", "bars"] {
+        assert_eq!(
+            moved("settings", old).map(|(t, s)| (t.id, s)),
+            Some(("kblab", "agents")),
+            "{old}"
+        );
+    }
     // the control: Fleet's other groups stay on Settings
     assert_eq!(moved("settings", "settings-pace"), None);
     assert_eq!(moved("settings", "settings-ci"), None);

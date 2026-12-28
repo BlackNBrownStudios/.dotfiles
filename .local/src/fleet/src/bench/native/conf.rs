@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 /// `KEY`, its default as the entry writes it (`$HOME`, `$PUB`, `$PRIV` and `$BOARD_SHIP_DAYS` expand in [`get`]).
 pub const DEFAULTS: &[(&str, &str)] = &[
-    ("BENCH_WINDOW_H", "24"),
+    ("BENCH_WINDOW_H", crate::queue::requests::WINDOW_H),
     ("BENCH_GAP_CAP_MIN", "20"),
     ("BENCH_QUEUE_DAYS", "7"),
     ("BENCH_POINTS_STEP_MIN", "15"),
@@ -22,10 +22,14 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ),
     ("BENCH_SOURCES_CMD", "acct_status"),
     ("BENCH_HOLDS_CMD", "dispatch_holds"),
-    ("BENCH_ITEMS_CMD", "queue_view --state active"),
+    (
+        "BENCH_ITEMS_CMD",
+        concat!("queue_view ", crate::queue::requests::active_cut!()),
+    ),
+    ("BENCH_HOLD_CHECK_CMD", "agent-hold check"),
     (
         "BENCH_DONE_ITEMS_CMD",
-        "queue_view --state done --brief",
+        concat!("queue_view ", crate::queue::requests::done_cut!()),
     ),
     ("INFLOW_DAYS", "14"),
     (
@@ -39,6 +43,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
         "notes board --json --done-days $BOARD_SHIP_DAYS",
     ),
     ("BENCH_ROADMAP_CMD", "notes projects --roadmap"),
+    ("BENCH_DOCTOR_PROJECTS_CMD", "notes doctor --projects"),
+    ("BOARD_OLDEST", "5"),
     ("BENCH_REVIEW_MAX_DAYS", "7"),
     ("BENCH_CI_MATCH_CMD", "hub ci --pool-match"),
     (

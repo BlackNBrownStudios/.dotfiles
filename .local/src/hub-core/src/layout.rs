@@ -367,8 +367,7 @@ pub const TABS: [Tab; 15] = [
     // default, where it came from and until when, set live with no PR (`hub_core::settings_page`,
     // the `settings` CLI is the one writer). Fleet is one shared table of every key whose
     // `settings_page::inner_of` is `fleet` (`settings_rows::SettingRow`, its section a column and a
-    // facet); Bars is the KPI bars the same way; intake's and dispatch's are Flow's link
-    // panels (`gates`, `controls`), and home-config's app flags are Releases' Flags. Switches is
+    // facet); intake's and dispatch's are Flow's link panels (`gates`, `controls`), and home-config's app flags are Releases' Flags. Switches is
     // the live state that has a writer of its own (holds, the machine mode:
     // `hub_core::settings_live`), which the page reads and calls; a Sentinel watch's pause and
     // quarantine are on Alerts' Watches.
@@ -378,17 +377,12 @@ pub const TABS: [Tab; 15] = [
         group: "Setup",
         title: "Settings",
         question: "What can I change on the fleet, and what is changed from its default?",
-        sections: &["settings", "bars", "switches"],
+        sections: &["settings", "switches"],
         inner: &[
             Inner {
                 id: "fleet",
                 title: "Fleet",
                 sections: &["settings"],
-            },
-            Inner {
-                id: "bars",
-                title: "Bars",
-                sections: &["bars"],
             },
             Inner {
                 id: "switches",
@@ -686,9 +680,11 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     ("settings", "settings-classes", "flow", "controls"),
     ("settings", "settings-kinds", "flow", "controls"),
     ("settings", "settings-apps", "releases", "flags"),
-    // Fleet's KPI section: the scorecard's bars are targets, not controls, so they have their own
-    // inner tab and Fleet reads as its systems (2026-12-08, the human: "seems like giant list").
-    ("settings", "settings-kpi", "settings", "bars"),
+    // Fleet's KPI section, then Settings' Bars inner tab (2026-12-08): the bars are no settings
+    // since ar-11681 (kpi-thresholds is their one home, changed by a PR), so both open the vitals,
+    // where each KPI shows against its bar.
+    ("settings", "settings-kpi", "kblab", "agents"),
+    ("settings", "bars", "kblab", "agents"),
     // Settings' Watches inner tab: one Watches table, Alerts', with each watch's pause and
     // quarantine on its row (2026-12-18, P3 of after-teh-kblab-refafotdc-cached-teacup.md).
     ("settings", "watches", "alerts", "watches"),
@@ -789,7 +785,8 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("#settings/settings-classes", "#flow/controls"),
     ("#settings/settings-kinds", "#flow/controls"),
     ("#settings/settings-apps", "#releases/flags"),
-    ("#settings/settings-kpi", "#settings/bars"),
+    ("#settings/settings-kpi", "#kblab/agents"),
+    ("#settings/bars", "#kblab/agents"),
     ("#settings/watches", "#alerts/watches"),
     ("#settings/settings-watches", "#alerts/watches"),
     ("#settings/set-apps", "#releases/flags"),

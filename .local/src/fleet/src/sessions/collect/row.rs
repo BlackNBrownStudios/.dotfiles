@@ -167,7 +167,7 @@ impl<'a> Row<'a> {
         self.set_all(
             &[
                 "target", "pane", "status", "plan", "sid", "cwd", "since", "ctx", "planf",
-                "started", "cpid", "host", "cwin", "shown", "mman", "wwait", "wend",
+                "started", "cpid", "host", "cwin", "shown", "mman", "wwait", "wend", "asked",
             ],
             vec![
                 s(v.at("target")),
@@ -187,6 +187,7 @@ impl<'a> Row<'a> {
                 bit(v.at("manual_mode").truthy()),
                 wwait,
                 wend,
+                bit(v.at("asks_human").truthy()),
             ],
         );
         self.set("edited", edited_of(v));

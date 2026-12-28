@@ -234,17 +234,17 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
   assert_output 'said: razer-laptop@lab/dotfiles-agent-12:1'
   grep -q '^razer-laptop tmux -L lab copy-mode -q -t %12$' "$HOME/ssh.calls"
   grep -q 'copy-mode -q -t %12' "$HOME/tmux.calls"
-  grep -qx 'mark 12 STALLED f-12' "$HOME/sessions.calls"
+  assert_equal "$(claims)" 'nudge 12 STALLED f-12'
   grep -q 'mode-left: razer-laptop@lab/%12: left its tmux mode on an unwatched pane' "$FLEET_SHEPHERD_DIR/log.md"
   # Negative controls: a pane a client shows keeps its mode, and one that will not leave is typed nothing.
-  rm -f "$HOME/.mode-left"; : > "$HOME/tmux.calls"; : > "$HOME/sessions.calls"; : > "$HOME/panel.calls"
+  rm -f "$HOME/.mode-left" "$FLEET_SHEPHERD_DIR/nudges.jsonl" "$FLEET_SHEPHERD_DIR/12"; : > "$HOME/tmux.calls"; : > "$HOME/panel.calls"
   STUB_SHOWN="1 1" STUB_IN_MODE=1 STUB_PANE="$IDLE" run "$SH" say razer-laptop@lab/%12 "Open the PR."
   assert_equal "$status" 75
   run grep -c 'copy-mode' "$HOME/tmux.calls"; assert_output 0
   STUB_MODE_STICKY=1 STUB_IN_MODE=1 STUB_PANE="$IDLE" run "$SH" say razer-laptop@lab/%12 "Open the PR."
   assert_equal "$status" 75
   [ ! -s "$HOME/panel.calls" ]
-  run grep -q '^mark' "$HOME/sessions.calls"; assert_failure
+  assert_equal "$(claims)" ''
 }
 
 @test "say sends nothing and marks nothing to a prompt that takes no keys, a held pane, a nudged row or the placeholder (ar-3987)" {

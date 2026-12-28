@@ -6,18 +6,14 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table). Each reads the settings
 //! trainee.sh exports (trainee_store) and answers 0 for a row a run takes, else 1 with the reason:
 //! trainee-why [--harness H]            why no trainee takes the item on stdin, with H none on that harness, or no ladder slot open on it
-//!
-//! `fleet-dispatch trainee-files <repo>`: of the files on stdin, those a sandbox run may change. A
-//! verb, not a store op: another tool asks it (lint-scout).
 
 use super::ladder::{harness_map, project_why};
 use super::op::{answer, item, Ops};
 use super::routing::is_canary;
 use super::source_gate::Sources;
-use super::sys::{self, TOOL};
+use super::sys;
 use super::walkload::{row_kinds, Kinds};
 use crate::ask::sys::{run, Opt};
-use crate::call::{emit, say};
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::kinds::{kind_ok, read_kinds};
@@ -610,27 +606,6 @@ pub(crate) const OPS: &Ops = &[("trainee-why", &["--harness"], 0, |c| {
         None => gate.why(&it, None),
     }))
 })];
-
-pub fn files_verb(args: &[String]) -> i32 {
-    let Some(repo) = args.first().filter(|r| !r.is_empty()) else {
-        say(TOOL, "trainee-files: no repo");
-        return 2;
-    };
-    let files = match std::io::read_to_string(std::io::stdin()) {
-        Ok(files) => files,
-        Err(e) => {
-            say(TOOL, &format!("trainee-files: cannot read stdin: {e}"));
-            return 2;
-        }
-    };
-    let manifests = manifests(repo);
-    for f in files.lines().filter(|f| !f.is_empty()) {
-        if file_ok(repo, f, &manifests) {
-            emit(f);
-        }
-    }
-    0
-}
 
 #[cfg(test)]
 impl Gate {

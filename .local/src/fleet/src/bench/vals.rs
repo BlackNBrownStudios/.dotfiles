@@ -2,7 +2,7 @@
 //! libs spelled inline. A reader imports what it uses from here and defines none of them again.
 //! An object literal and `. + {k: v}` are `Value::obj` and `Value::put` (json.rs).
 
-pub(crate) use crate::bench_store::kv_json;
+pub(crate) use crate::bench_store::{bars, kv_json};
 use crate::clock;
 use crate::json::Value;
 
