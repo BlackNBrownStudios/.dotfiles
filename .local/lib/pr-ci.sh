@@ -48,7 +48,7 @@ export PR_CI_HOOK_CUT_S="${PR_CI_HOOK_CUT_S-600}"
 # PR_CI_EXEC_CUT: an ERE over a red job's failure annotations, the container hook's line when its exec POST to the node's
 # kubelet got no answer, so the step's script never started. With nothing but PR_CI_HOOK_CUT's line beside it the job is
 # a cut (pullCut true) at any length: a script that ran and failed says "command terminated with non-zero exit code".
-# tests.yml's stalled job reads the same line on a merge queue run (ar-11446). Empty: off.
+# Empty: off.
 export PR_CI_EXEC_CUT="${PR_CI_EXEC_CUT-^Error: failed to run script step: Internal error occurred: error sending request: Post \"https?://[^ \"/]+:10250/exec/}"
 # PR_CI_HOOK_CUT_SLACK: how many seconds past a whole minute the failed step of a hook-only job may have run and still
 # read as cut at its own timeout-minutes, whatever the job's length (ar-11188: a checkout, a registry save).
