@@ -16,7 +16,8 @@ permissions:
   contents: read
   actions: write   # gh workflow run
 
-# Only main's newest tip matters: a later push supersedes an older one's check.
+# Only main's newest tip matters, as the private jobs read main's tip: a later push supersedes an older
+# one's check.
 concurrency:
   group: main-fronts
   cancel-in-progress: true
@@ -44,8 +45,10 @@ jobs:
           filter: blob:none
           sparse-checkout: .github
           persist-credentials: false
-      # held lists the registry's tags once: measured p99 21 s for a whole restore (cargo-cache.sh),
-      # and a stalled request is cut at 30 s and tried once more.
+      # held lists the registry's tags, then restores the copy into scratch: measured p99 21 s for a whole
+      # restore (cargo-cache.sh), and a stalled request is cut at 30 s and tried once more. The run it
+      # starts builds main's tip when it starts, which may be newer than this push: right, since the
+      # private jobs check out main's tip too (ledger.yml, gate-guard.yml).
       - name: Start tests.yml on main when the registry holds no fronts for this tip
         timeout-minutes: 2
         env:

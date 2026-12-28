@@ -12,7 +12,7 @@
 #                                    env REGISTRY, PASSWORD: restore the checkout HEAD's fronts from
 #                                    the registry and check each named front's --version against it
 #   fleet-bin.sh held <checkout>     env REGISTRY, PASSWORD: exit 0 when the registry holds the checkout
-#                                    HEAD's fronts, 1 when it holds none, 3 when it cannot be read
+#                                    HEAD's fronts whole, 1 when it holds none, 3 when it cannot be read
 #
 # The key hashes the git ids of the inputs, not their bytes, so a blob:none sparse checkout (the
 # private jobs' view of this repo) computes the same key as queue-bin-save's text-only one. That job saves
@@ -112,18 +112,29 @@ fetch_fronts() {
   done
 }
 
-# held <checkout>: whether the registry holds the checkout HEAD's fronts, fetching nothing; exit 0 yes,
-# 1 no, 3 it could not be read. main-fronts.yml asks it of main's new tip (ar-11871).
+# held <checkout>: whether the registry holds the checkout HEAD's fronts whole. Exit 0 yes, 1 no, 3 it could
+# not be read (an empty REGISTRY or PASSWORD too: a 1 there would start a run that cannot save). A lookup
+# that answers tells a readable registry from a dead one; a restore into scratch follows it, since a tag
+# whose layer does not unpack fails fetch too, so that is a 1, which queue-bin-save then saves again.
+# main-fronts.yml asks it of main's new tip (ar-11871).
 held_fronts() {
-  local dir=$1 k sha rc=0
-  : "${REGISTRY:?}" "${PASSWORD:?}"
-  k=$(cd "$dir" && fronts_key HEAD)
+  local dir=$1 k sha scratch rc=0
   sha=$(git -C "$dir" rev-parse --short HEAD)
-  registry lookup "$dir" "$k" || rc=$?
+  if [ -z "${REGISTRY-}" ] || [ -z "${PASSWORD-}" ]; then
+    echo "::error::fleet-bin: REGISTRY and PASSWORD must both be set to ask the LAN registry for the fronts of $sha"
+    return 3
+  fi
+  k=$(cd "$dir" && fronts_key HEAD)
+  scratch=$(mktemp -d "${RUNNER_TEMP:-/tmp}/fleet-bin-held.XXXXXX")
+  registry lookup "$scratch" "$k" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    registry restore "$scratch" "$k" || { rc=1; echo "fleet-bin: the copy for $k did not restore: $miss_why"; }
+  fi
+  rm -rf "$scratch"
   case $rc in
     0) echo "fleet-bin: the registry holds the fronts for $sha ($k)" ;;
     1) echo "fleet-bin: the registry holds no fronts for $sha ($k)" ;;
-    *) echo "::error::fleet-bin: runner ${RUNNER_NAME:-?} could not ask the LAN registry $REGISTRY for the fronts of $sha: $miss_why" ;;
+    *) echo "::error::fleet-bin: runner ${RUNNER_NAME:-?} could not read the fronts of $sha from the LAN registry $REGISTRY: $miss_why" ;;
   esac
   return "$rc"
 }

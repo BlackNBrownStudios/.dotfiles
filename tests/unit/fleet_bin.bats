@@ -113,13 +113,19 @@ base_key() { (cd "$REPO" && "$SUBJECT" base-key "$@"); }
 }
 
 # registry_stub <tag>...: a curl that answers tags/list with these tags (none: a 404, a registry with no
-# repo yet) and fails any other request, since held must fetch nothing.
+# repo yet), the manifest of any tag with $LAYER's digest, and its blob with $LAYER, or with $SERVE when
+# set (a corrupt copy).
 registry_stub() {
   mkdir -p "$BATS_TEST_TMPDIR/bin"
   {
     echo '#!/usr/bin/env bash'
     echo 'out= url=; while [ $# -gt 0 ]; do case $1 in -o) out=$2; shift ;; http*) url=$1 ;; esac; shift; done'
-    echo 'case $url in */tags/list) ;; *) echo "curl: (22) unexpected $url" >&2; exit 22 ;; esac'
+    echo 'case $url in'
+    echo '  */manifests/*) printf "{\"layers\":[{\"digest\":\"sha256:%s\"}]}" "$(sha256sum "$LAYER" | cut -d" " -f1)" >"$out"; exit 0 ;;'
+    echo '  */blobs/*) cp "${SERVE:-$LAYER}" "$out"; exit 0 ;;'
+    echo '  */tags/list) ;;'
+    echo '  *) echo "curl: (22) unexpected $url" >&2; exit 22 ;;'
+    echo 'esac'
     if [ $# -eq 0 ]; then
       echo 'printf 404'
     else
@@ -127,19 +133,29 @@ registry_stub() {
     fi
   } >"$BATS_TEST_TMPDIR/bin/curl"
   chmod +x "$BATS_TEST_TMPDIR/bin/curl"
+  mkdir -p "$BATS_TEST_TMPDIR/layer/.local/src/target/release"
+  echo front >"$BATS_TEST_TMPDIR/layer/.local/src/target/release/fleet-bench"
+  tar -C "$BATS_TEST_TMPDIR/layer" -czf "$BATS_TEST_TMPDIR/layer.tgz" .local
+  export LAYER="$BATS_TEST_TMPDIR/layer.tgz"
   export REGISTRY=registry.test:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR" PATH="$BATS_TEST_TMPDIR/bin:$PATH"
 }
 
 # tag_of <key>: the tag cargo-cache.sh saves a key with no restore-keys under (its h16 of each).
 tag_of() { echo "$(printf '' | sha256sum | cut -c1-16)-20261228T153600Z-$(printf '%s' "$1" | sha256sum | cut -c1-16)"; }
 
-@test "held says whether the registry holds HEAD's fronts, without fetching them (ar-11871)" {
+@test "held says whether the registry holds HEAD's fronts whole, leaving the checkout as it was (ar-11871)" {
   local k other
   k=$(key)
   registry_stub "$(tag_of "$k")"
   run "$SUBJECT" held "$REPO"
   assert_success
   assert_output --partial "the registry holds the fronts for $(git -C "$REPO" rev-parse --short HEAD) ($k)"
+  [ ! -e "$REPO/.local/src/target" ] || fail "held unpacked the fronts into the checkout"
+  # A tag whose layer does not match its digest is no copy: fetch would fail on it too.
+  echo corrupt >"$BATS_TEST_TMPDIR/corrupt"
+  SERVE="$BATS_TEST_TMPDIR/corrupt" run "$SUBJECT" held "$REPO"
+  assert_failure 1
+  assert_output --partial "the copy for $k did not restore"
   # The tip a merge around the queue pushed: a crate edit moves the key past the stored copy.
   echo '// around the queue' >>"$REPO/.local/src/fleet/src/main.rs"
   commit around
@@ -153,16 +169,23 @@ tag_of() { echo "$(printf '' | sha256sum | cut -c1-16)-20261228T153600Z-$(printf
   assert_output --partial 'holds no fronts'
   run git -C "$REPO" status --porcelain
   assert_output ''
+  run find "$RUNNER_TEMP" -maxdepth 1 -name 'fleet-bin-held.*'
+  assert_output ''
 }
 
 @test "held tells a registry it cannot read from one with no copy, and a bad call is a usage error" {
   export REGISTRY=127.0.0.1:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR" RUNNER_NAME=seat-1
   run "$SUBJECT" held "$REPO"
   assert_failure 3
-  assert_output --partial '::error::fleet-bin: runner seat-1 could not ask the LAN registry 127.0.0.1:1'
+  assert_output --partial '::error::fleet-bin: runner seat-1 could not read the fronts of'
+  assert_output --partial 'from the LAN registry 127.0.0.1:1'
   assert_output --partial 'curl: (7)'
   run find "$RUNNER_TEMP" -maxdepth 1 \( -name 'fleet-bin.*' -o -name 'cargo-cache.*' \)
   assert_output ''
+  # An empty password is no answer either: a 1 would start a run that cannot save.
+  PASSWORD='' run "$SUBJECT" held "$REPO"
+  assert_failure 3
+  assert_output --partial 'REGISTRY and PASSWORD must both be set'
   run "$SUBJECT" held
   assert_failure 2
   run "$SUBJECT" held "$REPO" extra
