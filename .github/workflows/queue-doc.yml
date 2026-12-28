@@ -32,7 +32,7 @@ jobs:
     # measured: p90 75 s over 13 runs before the agent-core dev build; that build took about a minute in notes-cli (2026-12-19)
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           path: private
           persist-credentials: false
@@ -40,7 +40,7 @@ jobs:
           filter: blob:none
       # The test and the code it reads come from the public repo at main, where this is called from.
       # The public dotfiles repo: BlackNBrownStudios/.dotfiles on GitHub; its Forgejo mirror, where the private overlay calls this workflow, keeps the old name.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: ${{ github.server_url == 'https://github.com' && 'BlackNBrownStudios/.dotfiles' || 'Kblack0610/.dotfiles' }}
           ref: main

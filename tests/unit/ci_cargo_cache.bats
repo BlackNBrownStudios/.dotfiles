@@ -138,12 +138,12 @@ for s in yaml.safe_load(open(sys.argv[1]))["runs"]["steps"]:
   CC="$BATS_TEST_DIRNAME/../../.github/actions/cargo-cache/action.yml"
   run hosted_save "$CC"
   assert_success
-  assert_output "$(printf '%s\n' 'actions/cache/save@v4 ${{ steps.paths.outputs.root }}${{ inputs.key }} False False every key' 'actions/cache/restore@v4 ${{ steps.paths.outputs.root }}${{ inputs.key }} True True  && contains(inputs.key, github.run_id)')"
+  assert_output "$(printf '%s\n' 'actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 ${{ steps.paths.outputs.root }}${{ inputs.key }} False False every key' 'actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 ${{ steps.paths.outputs.root }}${{ inputs.key }} True True  && contains(inputs.key, github.run_id)')"
   # Negative controls: a lookup that lets a missing key pass, and one that runs for a shared key.
   sed '/fail-on-cache-miss: true/d' "$CC" >"$BATS_TEST_TMPDIR/warns.yml"
   run hosted_save "$BATS_TEST_TMPDIR/warns.yml"
-  assert_line --partial 'actions/cache/restore@v4 ${{ steps.paths.outputs.root }}${{ inputs.key }} True False'
+  assert_line --partial 'actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 ${{ steps.paths.outputs.root }}${{ inputs.key }} True False'
   sed 's/ && contains(inputs.key, github.run_id)//' "$CC" >"$BATS_TEST_TMPDIR/shared.yml"
   run hosted_save "$BATS_TEST_TMPDIR/shared.yml"
-  assert_line 'actions/cache/restore@v4 ${{ steps.paths.outputs.root }}${{ inputs.key }} True True every key'
+  assert_line 'actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 ${{ steps.paths.outputs.root }}${{ inputs.key }} True True every key'
 }
