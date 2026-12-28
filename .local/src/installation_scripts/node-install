@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# node-install: make this machine a fleet node, unattended: install.sh with the base, fleet and dotfiles
+# groups. `fleet-node install` runs it, and a fresh machine or image runs it before any Rust binary exists
+# (containers/fleet-agent/Containerfile, the README here), which is why it is bash and not in the fleet crate.
+set -euo pipefail
+
+exec bash "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/install.sh" --yes --only base,fleet,dotfiles "$@"

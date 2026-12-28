@@ -65,7 +65,7 @@ echo yes
 EOF
   mkdir -p "$HOME/.local/bin" "$HOME/.config/agent-web" "$HOME/.config/systemd/user"
   # One can-i per KUBE_NEEDS entry, counted from fleet-node itself.
-  N_NEEDS=$(sed -n '/^KUBE_NEEDS=(/,/^)/p' "$FLEET_NODE" | grep -c '^  "')
+  N_NEEDS=$(sed -n '/^pub const KUBE_NEEDS/,/^];/p' "$REPO_ROOT/.local/src/fleet/src/node/needs.rs" | grep -c '^    "')
   printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/agent-web"
   chmod +x "$SANDBOX/bin/kubectl" "$HOME/.local/bin/agent-web"
   echo '{}' >"$HOME/.config/agent-web/oauth.json"
@@ -84,7 +84,7 @@ owners_all() {
     chmod +x "$HOME/.local/bin/$name"
   done
   # The tracked links into the fleet crate's build: fronts whose --version passes (agent-usage: lease_keys_all).
-  for name in agent-queue agent-land claude-acct agent-ask day-log fleet-bench fleet-dispatch fleet-sessions judge-eval fleet-forge fleet-shepherd agent-core agentctl-session-outcomes release-state; do
+  for name in agent-queue agent-land claude-acct agent-ask day-log fleet-bench fleet-dispatch fleet-sessions judge-eval fleet-forge fleet-shepherd agent-core agentctl-session-outcomes release-state fleet-node; do
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done

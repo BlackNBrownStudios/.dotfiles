@@ -535,13 +535,13 @@ prune_member_targets() {
 # kblab to that list, and with no link nothing built it on any home, so every lease home read not ready
 # (ar-10550).
 unlinked_tools() {
-  local f="${REPOS[0]}/.local/src/installation_scripts/base_functions.sh" entry name
+  local f="${REPOS[0]}/.local/src/installation_scripts/local-rust-tools.list" entry name
   [ -r "$f" ] || return 0
-  bash -c '. "$1" >/dev/null 2>&1; local_rust_tools' _ "$f" | while IFS= read -r entry; do
+  while IFS= read -r entry; do
     name=${entry%%:*}
     [ "$name" != agent-web ] || continue
     [ -e "$BIN_DIR/$name" ] || [ -L "$BIN_DIR/$name" ] || printf '%s\t%s\n' "$name" "$(bin_path "${REPOS[0]}" "${entry#*:}" "$name")"
-  done
+  done <"$f"
 }
 
 # link_unlinked -> one line per tool of unlinked_tools it linked into ~/.local/bin, as build_local_rust_tools

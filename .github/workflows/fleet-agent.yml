@@ -2,7 +2,7 @@ name: fleet-agent image
 
 # Builds the fleet-agent image (containers/fleet-agent) and proves it is a worker: fleet-agent up
 # starts it on throwaway volumes, then probe_hosts' own readiness probe runs in it over ssh
-# (tests/fleet-agent-smoke.sh). A PR runs it only for the image, what its build runs (fleet-node install ->
+# (tests/fleet-agent-smoke.sh). A PR runs it only for the image, what its build runs (node-install ->
 # installation_scripts) and the scripts the smoke drives (fleet-node, fleet-hosts.sh); a push to main also
 # runs it for three crate paths (claude-acct's source in fleet, agent-web, agent-panel), fleet-dispatch's
 # bash tree, skill-deploy and wt, so a break there shows on main and never reaches :latest, and costs no PR run
@@ -35,6 +35,7 @@ on:
       - containers/fleet-agent/**
       - .local/bin/fleet-agent
       - .local/bin/fleet-node
+      - .local/src/fleet/src/node/**
       - .local/bin/fleet-dispatch
       - .local/src/fleet-dispatch/**
       - .local/bin/claude-acct

@@ -25,7 +25,7 @@
     "handoffs": {"writer": ".local/src/fleet/src/land/run/handoff.rs", "holds": "agent-land's land-wait handoff notes"},
     "holds": {"writer": ".local/bin/agent-hold", "holds": "one file per hold on a shared resource"},
     "intake": {"writers": [".local/src/notes-cli/src/gate.rs", ".local/src/notes-cli/src/config.rs"], "holds": "each host's daily intake cap ledger"},
-    "lease-ready": {"writer": ".local/bin/fleet-node", "holds": "each host's lease-readiness record"},
+    "lease-ready": {"writers": [".local/src/fleet/src/node/peers.rs"], "holds": "each host's lease-readiness record"},
     "lessons": {"writers": [".local/bin/lessons", "private:.local/bin/agentctl-dream"], "holds": "each project's correction lessons"},
     "machine-mode.env": {"writer": ".local/bin/machine-mode", "holds": "the machine mode (full, reserved, open)"},
     "maintenance": {"writer": ".local/bin/session-snapshot", "holds": "the reboot maintenance marker, made on use", "lazy": true},
