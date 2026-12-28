@@ -16,10 +16,10 @@ setup() {
   declare -F _tmux_rename_window >/dev/null || fail "window-name.sh did not define _tmux_rename_window"
   export TMUX=/tmp/fake,1,0 TMUX_PANE=%42
   CALLS="$BATS_TEST_TMPDIR/tmux.calls"; : > "$CALLS"
-  DECLARED=""
+  KEEP=""
   tmux() {
     echo "$*" >> "$CALLS"
-    [ "$1" = show-options ] && printf '%s' "$DECLARED"
+    [ "$1" = display-message ] && printf '%s' "$KEEP"
     return 0
   }
   git() { [ "$1 $2" = "rev-parse --is-inside-work-tree" ] && return 0; echo feat/x; }
@@ -27,11 +27,11 @@ setup() {
 
 @test "renames its own window, by pane, not the session's active one" {
   _tmux_rename_window
-  assert_equal "$(grep rename-window "$CALLS")" 'rename-window -t %42 feat/x'
+  assert_equal "$(grep rename-window "$CALLS")" 'rename-window -t %42 feat/x ; set-option -wF -t %42 @auto_name #{window_name}'
 }
 
-@test "leaves a window tmx declared alone" {
-  DECLARED=infra
+@test "leaves a window tmx declared, or one named by hand, alone" {
+  KEEP=keep
   _tmux_rename_window
   run grep -c rename-window "$CALLS"
   assert_output 0

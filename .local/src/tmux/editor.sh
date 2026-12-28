@@ -31,7 +31,7 @@
 # window is also the only thing that can still be there when you toggle back.
 #
 # THE EDITOR WINDOW IS FOUND BY A WINDOW OPTION AND NEVER BY NAME. .zshrc's precmd hook
-# rewrites every window's name to the git branch on each prompt, and `automatic-rename off`
+# rewrites a window's automatic name to the git branch on each prompt, and `automatic-rename off`
 # does not stop it - so the moment you quit the editor and land in its shell, a name-based
 # marker is gone. tags.sh reached the same conclusion for the same reason (.tmux.conf:220).
 
