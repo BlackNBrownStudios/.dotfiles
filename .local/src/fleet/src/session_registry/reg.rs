@@ -333,10 +333,7 @@ pub(crate) fn tilde(s: &str) -> String {
     }
 }
 
-/// The first `n` characters of `s`.
-pub(crate) fn chars(s: &str, n: usize) -> String {
-    s.chars().take(n).collect()
-}
+pub(crate) use crate::calls::chars;
 
 #[cfg(test)]
 mod tests {

@@ -447,7 +447,7 @@ impl Pr {
 }
 
 /// `-` for an empty cell.
-pub(super) fn dash(s: &str) -> &str {
+pub(crate) fn dash(s: &str) -> &str {
     if s.is_empty() {
         "-"
     } else {

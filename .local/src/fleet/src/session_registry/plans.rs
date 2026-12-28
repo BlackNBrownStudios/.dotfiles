@@ -29,9 +29,7 @@ fn dir() -> PathBuf {
     agent_core::paths::cache_home().join("sessions")
 }
 
-fn mtime(p: &Path) -> Option<SystemTime> {
-    std::fs::metadata(p).and_then(|m| m.modified()).ok()
-}
+use crate::mtime;
 
 /// The plan files two levels under `store` and its plan dirs, as `find -maxdepth 2` walks them.
 fn walk(store: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {

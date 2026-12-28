@@ -218,10 +218,6 @@ fn from_tag(text: &str, w: &str) -> bool {
     })
 }
 
-fn head(s: &str, n: usize) -> &str {
-    s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i])
-}
-
 /// What one event is to this watch: None for a line that is no JSON object or is older than the
 /// since cut; Some((ts, None)) for an event read and skipped; Some((ts, Some(line))) for a match.
 fn judge(
@@ -276,9 +272,9 @@ fn judge(
         parts.push(format!("to={to}"));
     }
     if !why.is_empty() {
-        parts.push(format!("why={}", head(&why, 300)));
+        parts.push(format!("why={}", crate::json::head(&why, 300)));
     }
-    parts.push(format!("| {}", head(&text, 160)));
+    parts.push(format!("| {}", crate::json::head(&text, 160)));
     Some((ts, Some(parts.join(" ").replace(['\n', '\x1f'], " "))))
 }
 
@@ -313,7 +309,7 @@ fn filter(plan: &Path, o: &Opts, rx: mpsc::Receiver<String>) -> Result<i32, Fail
         writers.push(item);
     }
     if let Some(sid) = crate::env_set("CLAUDE_CODE_SESSION_ID") {
-        writers.push(head(&sid, 8).to_string());
+        writers.push(crate::json::head(&sid, 8).to_string());
     }
     writers.extend(o.from.iter().cloned());
     let mut last = String::new();

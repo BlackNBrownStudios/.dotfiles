@@ -20,12 +20,9 @@ pub(crate) struct Row {
     pub prompt: String,
 }
 
-fn dash(s: String) -> String {
-    if s.is_empty() {
-        "-".into()
-    } else {
-        s
-    }
+/// A cell as the table prints it, `-` when empty.
+fn cell(s: String) -> String {
+    crate::sessions::gitfacts::dash(&s).to_string()
 }
 
 /// What a jq `tostring` of a field gives: a string as it is, `null` for none.
@@ -95,12 +92,12 @@ pub(crate) fn rows_of(env: &Env, key: &str) -> Vec<Row> {
     let mut rows: Vec<Row> = scope(env, key)
         .iter()
         .map(|v| Row {
-            id: dash(tostring(v.at("session_id"))),
-            updated: dash(tostring(v.at("updated"))),
-            edits: dash(tostring(v.at("edits"))),
-            project: dash(v.str_at("project").to_string()),
-            transcript: dash(v.str_at("transcript").to_string()),
-            prompt: dash(one_line(v.str_at("first_prompt"))),
+            id: cell(tostring(v.at("session_id"))),
+            updated: cell(tostring(v.at("updated"))),
+            edits: cell(tostring(v.at("edits"))),
+            project: cell(v.str_at("project").to_string()),
+            transcript: cell(v.str_at("transcript").to_string()),
+            prompt: cell(one_line(v.str_at("first_prompt"))),
         })
         .collect();
     rows.sort_by_key(|r| std::cmp::Reverse(num(&r.updated)));
@@ -252,9 +249,9 @@ fn add_unregistered(rows: &mut Vec<Row>) {
         };
         rows.push(Row {
             id: l.id.clone(),
-            updated: dash(l.start.clone()),
+            updated: cell(l.start.clone()),
             edits: "-".into(),
-            project: dash(project_map::project_for_path(&cwd)),
+            project: cell(project_map::project_for_path(&cwd)),
             transcript: "-".into(),
             prompt: "(running, not registered yet)".into(),
         });
@@ -367,13 +364,13 @@ fn row_line(env: &Env, l: &Live, proj: &str) -> String {
     } else {
         "headless"
     };
-    let what = chars(&dash(what).replace(['\n', '\t'], " "), 72);
+    let what = chars(&cell(what).replace(['\n', '\t'], " "), 72);
     format!(
         "{}\t{}\t{}\t{}\t{}\t{what}\t{kind}",
         l.id,
         l.status,
-        dash(proj.to_string()),
-        dash(branch),
+        cell(proj.to_string()),
+        cell(branch),
         if l.start.is_empty() { "0" } else { &l.start }
     )
 }

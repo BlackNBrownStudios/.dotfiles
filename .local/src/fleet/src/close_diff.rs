@@ -26,7 +26,7 @@ Every close-flow PR runs it against origin/main and explains each line it prints
 ";
 
 /// The exit for a usage, read or build error.
-const BAD: i32 = 2; // mechanism: the tool's exit contract
+const ERROR: i32 = 2; // mechanism: the tool's exit contract
 /// The exit when some verdict changed.
 const CHANGED: i32 = 1; // mechanism: the tool's exit contract
 
@@ -41,7 +41,7 @@ pub fn main(args: &[String]) -> i32 {
             if !msg.is_empty() {
                 eprintln!("{msg}");
             }
-            BAD
+            ERROR
         }
     }
 }
@@ -83,7 +83,7 @@ fn run(args: &[String]) -> Result<i32, String> {
     };
     if args.len() != 2 {
         eprint!("{USAGE}");
-        return Ok(BAD);
+        return Ok(ERROR);
     }
     let live = agent_core::paths::env_path("FLEET_STATE_FILE")
         .unwrap_or_else(|| agent_core::paths::state_home().join("fleet/state.json"));

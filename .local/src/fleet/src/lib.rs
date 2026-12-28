@@ -124,6 +124,11 @@ pub(crate) fn code_and_out(cmd: &mut std::process::Command) -> (i32, String) {
     }
 }
 
+/// When `p` last changed, None when it cannot be read.
+pub(crate) fn mtime(p: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(p).and_then(|m| m.modified()).ok()
+}
+
 /// All of stdin as text for a verb that takes no [`Call`]: an unreadable stdin reads as empty, as `$(cat)`
 /// over a closed one did, and a byte that is not UTF-8 reads as a replacement character, which no word
 /// match takes for a letter.
