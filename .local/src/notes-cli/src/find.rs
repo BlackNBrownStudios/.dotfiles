@@ -898,11 +898,10 @@ pub fn eval(p: &Profile, file: &Path) -> Result<EvalScore> {
     let mut misses = Vec::new();
     let t1 = std::time::Instant::now();
     for c in &cases {
-        let query = parse_query(&c.query);
-        let hits = rank(&docs, &query, &aliases, EVAL_DEPTH);
+        let hits = rank(&docs, &parse_query(&c.query), &aliases, EVAL_DEPTH);
         if c.expect.is_empty() {
             neg += 1;
-            match negative_match(&docs, &query, &aliases, &hits) {
+            match negative_match(&docs, &c.query, &aliases, &hits) {
                 None => neg_ok += 1,
                 Some(h) => misses.push(format!(
                     "NEG  {}  matched {}",
@@ -967,11 +966,12 @@ pub fn eval(p: &Profile, file: &Path) -> Result<EvalScore> {
 /// The hit that fails a negative case: one holding every query word inside one paragraph.
 fn negative_match<'a>(
     docs: &[Doc],
-    query: &Query,
+    query: &str,
     aliases: &HashMap<String, Vec<String>>,
     hits: &'a [Hit],
 ) -> Option<&'a Hit> {
-    let terms = expand(&query.words, &query.joins, docs, aliases);
+    let q = parse_query(query);
+    let terms = expand(&q.words, &q.joins, docs, aliases);
     hits.iter()
         .find(|h| h.coverage >= 1.0 && stated_together(docs, &h.path, &terms))
 }
