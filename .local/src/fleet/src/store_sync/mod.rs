@@ -25,7 +25,9 @@ pub struct Ctx {
 impl Ctx {
     /// The engine's state from the environment; an error naming what is unset.
     pub fn from_env() -> Result<Ctx, String> {
-        let need = |k: &str| crate::env_set(k).ok_or_else(|| format!("{k} is not set (store-sync's rs passes it)"));
+        let need = |k: &str| {
+            crate::env_set(k).ok_or_else(|| format!("{k} is not set (store-sync's rs passes it)"))
+        };
         Ok(Ctx {
             store: need("STORE")?.into(),
             sync_dir: need("SYNC_DIR")?.into(),
@@ -38,7 +40,10 @@ impl Ctx {
     /// is not needed here.
     fn git(&self) -> Command {
         let mut c = Command::new("git");
-        c.arg("-C").arg(&self.store).stdin(Stdio::null()).stderr(Stdio::null());
+        c.arg("-C")
+            .arg(&self.store)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null());
         c
     }
 
@@ -72,7 +77,12 @@ impl Ctx {
 
     /// Every file path under `path` in `rev`, in git's order.
     fn paths(&self, rev: &str, path: &str) -> Vec<String> {
-        let out = self.run(&["ls-tree", "-r", "-z", "--name-only", rev, "--", path], None).unwrap_or_default();
+        let out = self
+            .run(
+                &["ls-tree", "-r", "-z", "--name-only", rev, "--", path],
+                None,
+            )
+            .unwrap_or_default();
         out.split(|b| *b == 0)
             .filter(|p| !p.is_empty())
             .map(|p| String::from_utf8_lossy(p).into_owned())
@@ -100,7 +110,11 @@ impl Ctx {
         let at = crate::clock::local_is(crate::clock::now());
         let at = at.get(..19).unwrap_or(&at).replacen('T', " ", 1);
         let _ = std::fs::create_dir_all(&self.sync_dir);
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(self.sync_dir.join("sync.log")) {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.sync_dir.join("sync.log"))
+        {
             let _ = writeln!(f, "[{at}] [{}] {msg}", self.host);
         }
         if loud {
@@ -122,7 +136,11 @@ impl Drop for Scratch {
 /// `git hash-object` of a file in the working directory (a driver's temp file), as git would store it.
 fn hash_file(f: &Path) -> Option<String> {
     let mut c = Command::new("git");
-    c.arg("hash-object").arg("--").arg(f).stdin(Stdio::null()).stderr(Stdio::null());
+    c.arg("hash-object")
+        .arg("--")
+        .arg(f)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
     let o = crate::output(&mut c).ok()?;
     let h = String::from_utf8_lossy(&o.stdout).trim().to_string();
     (o.status.success() && !h.is_empty()).then_some(h)
@@ -131,7 +149,12 @@ fn hash_file(f: &Path) -> Option<String> {
 /// `git merge-file -q -p <ours> <base> <theirs>`: the merged text when it merges clean.
 fn merge_file(base: &Path, ours: &Path, theirs: &Path) -> Option<Vec<u8>> {
     let mut c = Command::new("git");
-    c.args(["merge-file", "-q", "-p"]).arg(ours).arg(base).arg(theirs).stdin(Stdio::null()).stderr(Stdio::null());
+    c.args(["merge-file", "-q", "-p"])
+        .arg(ours)
+        .arg(base)
+        .arg(theirs)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
     let o = crate::output(&mut c).ok()?;
     o.status.success().then_some(o.stdout)
 }
@@ -140,18 +163,15 @@ fn merge_file(base: &Path, ours: &Path, theirs: &Path) -> Option<Vec<u8>> {
 /// there is none.
 fn field(text: &str, key: &str) -> String {
     let pre = format!("{key}: ");
-    text.split('\n').find_map(|l| l.strip_prefix(pre.as_str())).unwrap_or("").to_string()
+    text.split('\n')
+        .find_map(|l| l.strip_prefix(pre.as_str()))
+        .unwrap_or("")
+        .to_string()
 }
 
 /// A file's text, empty when it cannot be read (a driver's missing base).
 fn read(f: &Path) -> String {
     String::from_utf8_lossy(&std::fs::read(f).unwrap_or_default()).into_owned()
-}
-
-/// A text's records as awk reads them: split on newlines, a last newline ending a record, not starting one.
-fn records(text: &str) -> impl Iterator<Item = &str> {
-    let t = text.strip_suffix('\n').unwrap_or(text);
-    t.split('\n').filter(move |_| !text.is_empty())
 }
 
 /// Lines as awk prints them: each ends in a newline, a last one without included.
@@ -173,14 +193,18 @@ fn lines_of(lines: &[&str]) -> Vec<u8> {
 /// human resolved it, with no record of which side lost (35 minutes on 2026-11-21, ar-3439, ar-4471).
 pub fn keep_ours(ctx: &Ctx, theirs: &Path, path: &str, keys: &str) -> i32 {
     let Some(h) = hash_file(theirs) else { return 1 };
-    let lost = ctx
-        .sync_dir
-        .join("lost")
-        .join(format!("{}.lost-{}", path.replace('/', "__"), h.get(..12).unwrap_or(&h)));
+    let lost = ctx.sync_dir.join("lost").join(format!(
+        "{}.lost-{}",
+        path.replace('/', "__"),
+        h.get(..12).unwrap_or(&h)
+    ));
     if lost.exists() {
         return 0;
     }
-    let made = lost.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::copy(theirs, &lost).is_ok();
+    let made = lost
+        .parent()
+        .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+        && std::fs::copy(theirs, &lost).is_ok();
     if !made {
         return 1;
     }
@@ -190,7 +214,11 @@ pub fn keep_ours(ctx: &Ctx, theirs: &Path, path: &str, keys: &str) -> i32 {
         Some(rest) if !home.is_empty() => format!("~{rest}"),
         _ => shown,
     };
-    let (alone, of) = if keys.is_empty() { (String::new(), "") } else { (format!(", in{keys} alone"), " of that") };
+    let (alone, of) = if keys.is_empty() {
+        (String::new(), "")
+    } else {
+        (format!(", in{keys} alone"), " of that")
+    };
     ctx.log(
         false,
         &format!("merge-item: {path} differs on both sides past what merges{alone}; kept this side's copy{of}, the other is in {shown}"),

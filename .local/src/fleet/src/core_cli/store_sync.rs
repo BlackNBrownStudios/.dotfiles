@@ -19,7 +19,9 @@ const EX_DIE: i32 = 2; // mechanism: store-sync's die code, the exit its drivers
 
 pub fn run(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    let Some((&verb, rest)) = a.split_first() else { return usage("store-sync: no verb") };
+    let Some((&verb, rest)) = a.split_first() else {
+        return usage("store-sync: no verb");
+    };
     let ctx = match Ctx::from_env() {
         Ok(c) => c,
         Err(e) => {

@@ -22,7 +22,8 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use super::{field, keep_ours, lines_of, merge_file, read, records, Ctx};
+use super::{field, keep_ours, lines_of, merge_file, read, Ctx};
+use crate::plans::records;
 
 /// The driver: 0 with the merge in `ours`, 1 a conflict.
 pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> i32 {
@@ -30,12 +31,24 @@ pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> 
         return i32::from(std::fs::write(ours, m).is_err());
     }
     let (bt, ot, tt) = (read(base), read(ours), read(theirs));
-    let (b, o, t) = (field(&bt, "status"), field(&ot, "status"), field(&tt, "status"));
-    let take_theirs = || i32::from(std::fs::read(theirs).and_then(|t| std::fs::write(ours, t)).is_err());
+    let (b, o, t) = (
+        field(&bt, "status"),
+        field(&ot, "status"),
+        field(&tt, "status"),
+    );
+    let take_theirs = || {
+        i32::from(
+            std::fs::read(theirs)
+                .and_then(|t| std::fs::write(ours, t))
+                .is_err(),
+        )
+    };
     match (o.as_str(), t.as_str()) {
         ("answered" | "cancelled", "pending") => return 0,
         ("pending", "answered" | "cancelled") => return take_theirs(),
-        ("answered", "cancelled") | ("cancelled", "answered") if b != "answered" && b != "cancelled" => {
+        ("answered", "cancelled") | ("cancelled", "answered")
+            if b != "answered" && b != "cancelled" =>
+        {
             let rc = if o == "answered" { 0 } else { take_theirs() };
             ctx.log(false, &format!("merge-ask: {path} answered on one host and cancelled on the other; kept the answer whole"));
             return rc;
@@ -74,10 +87,15 @@ fn by_key(base: &str, ours: &str, theirs: &str) -> Option<(Vec<u8>, Option<&'sta
             }
         }
     }
-    let stamp = |s: usize| v[s].get("judged_at").map_or("", |l| l.get(10..).unwrap_or(""));
+    let stamp = |s: usize| {
+        v[s].get("judged_at")
+            .map_or("", |l| l.get(10..).unwrap_or(""))
+    };
     let (jo, jt) = (stamp(1), stamp(2));
     let won = match (zone(jo), zone(jt)) {
-        (Some(zo), Some(zt)) if zo == zt && jo != jt && jo.len() == jt.len() => Some(if jo > jt { 1 } else { 2 }),
+        (Some(zo), Some(zt)) if zo == zt && jo != jt && jo.len() == jt.len() => {
+            Some(if jo > jt { 1 } else { 2 })
+        }
         _ => None,
     };
     let mut out = Vec::new();
@@ -100,7 +118,10 @@ fn by_key(base: &str, ours: &str, theirs: &str) -> Option<(Vec<u8>, Option<&'sta
             out.push(*r);
         }
     }
-    Some((lines_of(&out), won.map(|e| if e == 1 { "here" } else { "there" })))
+    Some((
+        lines_of(&out),
+        won.map(|e| if e == 1 { "here" } else { "there" }),
+    ))
 }
 
 /// A stamp's offset: `Z` or a trailing `[+-]HHMM`.
@@ -126,7 +147,10 @@ mod tests {
         let b = "id: x\nstatus: pending\n";
         let o = "id: x\nstatus: pending\nresume: 1\n";
         let t = "id: x\nstatus: pending\njudge: y\n";
-        assert_eq!(merged(b, o, t), Some(("id: x\nstatus: pending\nresume: 1\njudge: y\n".into(), None)));
+        assert_eq!(
+            merged(b, o, t),
+            Some(("id: x\nstatus: pending\nresume: 1\njudge: y\n".into(), None))
+        );
     }
 
     #[test]
@@ -136,7 +160,10 @@ mod tests {
         let t = "status: answered\njudged_at: 2026-12-09T10:01:00Z\nverdict: b\n";
         assert_eq!(
             merged(b, o, t),
-            Some(("status: answered\njudged_at: 2026-12-09T10:01:00Z\nverdict: b\n".into(), Some("there")))
+            Some((
+                "status: answered\njudged_at: 2026-12-09T10:01:00Z\nverdict: b\n".into(),
+                Some("there")
+            ))
         );
     }
 

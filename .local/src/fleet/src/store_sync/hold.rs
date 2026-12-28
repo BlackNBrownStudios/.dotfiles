@@ -22,7 +22,8 @@
 
 use std::path::Path;
 
-use super::{field, hash_file, lines_of, merge_file, read, records, Ctx};
+use super::{field, hash_file, lines_of, merge_file, read, Ctx};
+use crate::plans::records;
 
 /// The lists, merged as both sides' entries.
 const LISTS: [&str; 5] = ["granted", "granted_ask", "roster", "scope", "lowered"]; // mechanism: agent-hold's list keys, its file format
@@ -36,12 +37,25 @@ pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> 
     if !mergeable(&ot, &tt) {
         return 1;
     }
-    let (w, l) = if wins(&tt, &ot, theirs, ours) { (&tt, &ot) } else { (&ot, &tt) };
+    let (w, l) = if wins(&tt, &ot, theirs, ours) {
+        (&tt, &ot)
+    } else {
+        (&ot, &tt)
+    };
     let f = |t: &str, k: &str| field(t, k);
     let human = f(w, "by") == "human" && f(l, "by") != "human";
     let mut val: Vec<(&str, String)> = LISTS
         .iter()
-        .map(|&k| (k, if human && k != "lowered" { f(w, k) } else { union(&f(w, k), &f(l, k)) }))
+        .map(|&k| {
+            (
+                k,
+                if human && k != "lowered" {
+                    f(w, k)
+                } else {
+                    union(&f(w, k), &f(l, k))
+                },
+            )
+        })
         .collect();
     let (wu, lu) = (f(w, "until"), f(l, "until"));
     let until = if human {
@@ -59,14 +73,26 @@ pub fn merge(ctx: &Ctx, base: &Path, ours: &Path, theirs: &Path, path: &str) -> 
     if kind == "claim" && f(w, "by") != f(l, "by") {
         ctx.log(
             false,
-            &format!("merge-hold: {path} claimed on two machines; kept {}'s, {}'s claim lost", f(w, "by"), f(l, "by")),
+            &format!(
+                "merge-hold: {path} claimed on two machines; kept {}'s, {}'s claim lost",
+                f(w, "by"),
+                f(l, "by")
+            ),
         );
     }
     let reason = if lr.is_empty() || wr.contains(lr.as_str()) || kind == "claim" {
         wr
     } else {
-        let lead = if wr.is_empty() { String::new() } else { format!("{wr}; ") };
-        format!("{lead}also set by {} since {}: {lr}", f(l, "by"), f(l, "since"))
+        let lead = if wr.is_empty() {
+            String::new()
+        } else {
+            format!("{wr}; ")
+        };
+        format!(
+            "{lead}also set by {} since {}: {lr}",
+            f(l, "by"),
+            f(l, "since")
+        )
     };
     val.push(("reason", reason));
     i32::from(std::fs::write(ours, render(w, &val)).is_err())
@@ -100,8 +126,13 @@ fn render(w: &str, val: &[(&str, String)]) -> Vec<u8> {
 
 /// Both are holds of one resource and one kind, each with a since a date reads.
 fn mergeable(a: &str, b: &str) -> bool {
-    let hold = |t: &str| !field(t, "resource").is_empty() && crate::clock::epoch_of(&field(t, "since")).is_some();
-    hold(a) && hold(b) && field(a, "resource") == field(b, "resource") && field(a, "kind") == field(b, "kind")
+    let hold = |t: &str| {
+        !field(t, "resource").is_empty() && crate::clock::epoch_of(&field(t, "since")).is_some()
+    };
+    hold(a)
+        && hold(b)
+        && field(a, "resource") == field(b, "resource")
+        && field(a, "kind") == field(b, "kind")
 }
 
 /// `a` wins over `b`: the human's, else the earlier since, else the lower by, else the lower blob. Byte order, so
@@ -111,7 +142,10 @@ fn wins(a: &str, b: &str, af: &Path, bf: &Path) -> bool {
     if (ah == "human") != (bh == "human") {
         return ah == "human";
     }
-    let (asn, bsn) = (crate::clock::epoch_of(&field(a, "since")), crate::clock::epoch_of(&field(b, "since")));
+    let (asn, bsn) = (
+        crate::clock::epoch_of(&field(a, "since")),
+        crate::clock::epoch_of(&field(b, "since")),
+    );
     if asn != bsn {
         return asn < bsn;
     }
@@ -124,7 +158,11 @@ fn wins(a: &str, b: &str, af: &Path, bf: &Path) -> bool {
 /// Both comma lists, each entry once, trimmed of spaces, in first-seen order.
 fn union(a: &str, b: &str) -> String {
     let mut out: Vec<&str> = Vec::new();
-    for e in a.split(',').chain(b.split(',')).map(|e| e.trim_matches(' ')) {
+    for e in a
+        .split(',')
+        .chain(b.split(','))
+        .map(|e| e.trim_matches(' '))
+    {
         if !e.is_empty() && !out.contains(&e) {
             out.push(e);
         }
@@ -145,7 +183,12 @@ mod tests {
     #[test]
     fn render_sets_each_value_once_drops_an_empty_until_and_adds_what_is_missing() {
         let w = "resource: promote\nroster: \nuntil: x\ngranted: s1\ngranted: s9\nby: a\n";
-        let val = [("granted", "s1,s2".to_string()), ("roster", String::new()), ("until", String::new()), ("scope", "k".into())];
+        let val = [
+            ("granted", "s1,s2".to_string()),
+            ("roster", String::new()),
+            ("until", String::new()),
+            ("scope", "k".into()),
+        ];
         assert_eq!(
             String::from_utf8(render(w, &val)).unwrap(),
             "resource: promote\nroster: \ngranted: s1,s2\nby: a\nscope: k\n"
@@ -157,6 +200,9 @@ mod tests {
         let a = "resource: promote\nsince: 2026-12-06T14:12:11-0800\n";
         assert!(mergeable(a, a));
         assert!(!mergeable(a, "resource: promote\nsince: not a time\n"));
-        assert!(!mergeable(a, "resource: other\nsince: 2026-12-06T14:12:11-0800\n"));
+        assert!(!mergeable(
+            a,
+            "resource: other\nsince: 2026-12-06T14:12:11-0800\n"
+        ));
     }
 }

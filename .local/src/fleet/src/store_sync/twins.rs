@@ -6,7 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::process::{Command, Stdio};
 
-use super::{lines_of, records, Ctx};
+use super::{lines_of, Ctx};
+use crate::plans::records;
 
 /// What a merge left to fast-forward to after its twins and requeues (`None`: a requeue it could not keep, so no
 /// merge), and the open copies it dropped, for record_kept_closes.
@@ -15,15 +16,30 @@ use super::{lines_of, records, Ctx};
 /// the run it ended (keep_requeues), then less its twins. Twins go from a settled merge too: a close conflict in the
 /// sync gap two hosts each added one slug in kept both copies, and agent-queue refused the slug, so dispatch never
 /// started it (ar-8392).
-pub fn settle(ctx: &Ctx, rf: &str, base: &str, merged: &str, msg: &str) -> (Option<String>, Vec<String>) {
+pub fn settle(
+    ctx: &Ctx,
+    rf: &str,
+    base: &str,
+    merged: &str,
+    msg: &str,
+) -> (Option<String>, Vec<String>) {
     let (mut base, mut merged, mut msg) = (base.to_string(), merged.to_string(), msg.to_string());
-    let mb = ctx.text(&["merge-base", "HEAD", rf], None).unwrap_or_default();
+    let mb = ctx
+        .text(&["merge-base", "HEAD", rf], None)
+        .unwrap_or_default();
     let runs = requeued_runs(ctx, &base, rf, &mb);
     if !runs.is_empty() {
         let names: Vec<&str> = runs.iter().map(|(_, n)| n.as_str()).collect();
         msg = format!("{msg}, a requeue kept: {}", names.join(" "));
-        let kept = keep_requeues(ctx, &base, rf, &mb, &runs)
-            .and_then(|lt| Some((ctx.text(&["commit-tree", &lt, "-p", "HEAD", "-p", rf, "-m", &msg], None)?, lt)));
+        let kept = keep_requeues(ctx, &base, rf, &mb, &runs).and_then(|lt| {
+            Some((
+                ctx.text(
+                    &["commit-tree", &lt, "-p", "HEAD", "-p", rf, "-m", &msg],
+                    None,
+                )?,
+                lt,
+            ))
+        });
         match kept {
             Some((dt, lt)) if !dt.is_empty() => (base, merged) = (lt, dt),
             _ => {
@@ -33,7 +49,10 @@ pub fn settle(ctx: &Ctx, rf: &str, base: &str, merged: &str, msg: &str) -> (Opti
             }
         }
     }
-    let moved: Vec<String> = moved_twins(ctx, &base, rf, &mb).into_iter().map(|(p, _, _)| p).collect();
+    let moved: Vec<String> = moved_twins(ctx, &base, rf, &mb)
+        .into_iter()
+        .map(|(p, _, _)| p)
+        .collect();
     let mut twins: BTreeSet<String> = open_twins(ctx, &base).into_iter().collect();
     twins.extend(slug_twins(ctx, &base, rf, &moved));
     twins.extend(moved);
@@ -85,8 +104,10 @@ fn base_name(p: &str) -> &str {
 fn stamped(p: &str) -> Option<&str> {
     let n = base_name(p).strip_suffix(".md")?;
     let b = n.as_bytes();
-    let digits = |r: std::ops::Range<usize>| b.get(r).is_some_and(|d| d.iter().all(u8::is_ascii_digit));
-    (b.len() > 16 && digits(0..8) && b[8] == b'-' && digits(9..15) && b[15] == b'-').then(|| &n[16..])
+    let digits =
+        |r: std::ops::Range<usize>| b.get(r).is_some_and(|d| d.iter().all(u8::is_ascii_digit));
+    (b.len() > 16 && digits(0..8) && b[8] == b'-' && digits(9..15) && b[15] == b'-')
+        .then(|| &n[16..])
 }
 
 /// The paths in `tree` of an item open (queued, running, review) that queue/done/ also holds. A close on one side
@@ -95,9 +116,15 @@ fn stamped(p: &str) -> Option<&str> {
 /// /code-review high, ar-4262).
 fn open_twins(ctx: &Ctx, tree: &str) -> Vec<String> {
     let all = ctx.paths(tree, "queue");
-    let closed: BTreeSet<&str> =
-        all.iter().filter(|p| parts(p).is_some_and(|(s, _)| s.starts_with("done/"))).map(|p| base_name(p)).collect();
-    all.iter().filter(|p| is_open(p) && closed.contains(base_name(p))).cloned().collect()
+    let closed: BTreeSet<&str> = all
+        .iter()
+        .filter(|p| parts(p).is_some_and(|(s, _)| s.starts_with("done/")))
+        .map(|p| base_name(p))
+        .collect();
+    all.iter()
+        .filter(|p| is_open(p) && closed.contains(base_name(p)))
+        .cloned()
+        .collect()
 }
 
 /// The paths in `tree` to drop of a queue item two hosts each added: one slug in two or more active files under
@@ -111,7 +138,11 @@ fn open_twins(ctx: &Ctx, tree: &str) -> Vec<String> {
 /// on it for 4h, so dispatch never started it (fix-queue-twin-item-write).
 fn slug_twins(ctx: &Ctx, tree: &str, rf: &str, skip: &[String]) -> Vec<String> {
     let mut by: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for p in ctx.paths(tree, "queue").into_iter().filter(|p| is_open(p) && !skip.contains(p)) {
+    for p in ctx
+        .paths(tree, "queue")
+        .into_iter()
+        .filter(|p| is_open(p) && !skip.contains(p))
+    {
         let n = base_name(&p).strip_suffix(".md").unwrap_or_default();
         let key = stamped(&p).unwrap_or(n).to_string();
         by.entry(key).or_default().push(p);
@@ -123,7 +154,12 @@ fn slug_twins(ctx: &Ctx, tree: &str, rf: &str, skip: &[String]) -> Vec<String> {
         }
         paths.sort();
         for side in ["HEAD", rf] {
-            if paths.iter().filter(|p| ctx.exists(&format!("{side}:{p}"))).count() > 1 {
+            if paths
+                .iter()
+                .filter(|p| ctx.exists(&format!("{side}:{p}")))
+                .count()
+                > 1
+            {
                 continue 'slug;
             }
         }
@@ -136,13 +172,21 @@ fn slug_twins(ctx: &Ctx, tree: &str, rf: &str, skip: &[String]) -> Vec<String> {
             }
             slug = s;
         }
-        let past: Vec<&String> = paths.iter().filter(|p| !p.starts_with("queue/queued/")).collect();
+        let past: Vec<&String> = paths
+            .iter()
+            .filter(|p| !p.starts_with("queue/queued/"))
+            .collect();
         if past.len() > 1 {
             continue;
         }
         let keep = past.first().copied().unwrap_or(&paths[0]).clone();
         for p in paths.into_iter().filter(|p| *p != keep) {
-            ctx.log(false, &format!("merge: {slug} was added on both hosts; keeping {keep}, dropping its twin {p}"));
+            ctx.log(
+                false,
+                &format!(
+                    "merge: {slug} was added on both hosts; keeping {keep}, dropping its twin {p}"
+                ),
+            );
             out.push(p);
         }
     }
@@ -160,32 +204,26 @@ fn moved_twins(ctx: &Ctx, tree: &str, rf: &str, mb: &str) -> Vec<(String, String
     if mb.is_empty() {
         return Vec::new();
     }
-    let queued = |rev: &str| -> Vec<String> {
-        ctx.paths(rev, "queue/queued").into_iter().filter(|p| parts(p).is_some_and(|(s, _)| s == "queued")).collect()
-    };
     let mut open: HashMap<String, Vec<String>> = HashMap::new();
-    for p in queued(tree) {
+    for p in queued(ctx, tree) {
         if let Some(s) = stamped(&p) {
             open.entry(s.to_string()).or_default().push(p);
         }
     }
     // A candidate: a queued copy in the base whose slug has another queued file in the tree.
-    let cand: Vec<String> = queued(mb)
+    let cand: Vec<String> = queued(ctx, mb)
         .into_iter()
-        .filter(|bp| stamped(bp).and_then(|s| open.get(s)).is_some_and(|o| !o.is_empty() && *o != [bp.clone()]))
+        .filter(|bp| {
+            stamped(bp)
+                .and_then(|s| open.get(s))
+                .is_some_and(|o| !o.is_empty() && *o != [bp.clone()])
+        })
         .collect();
     if cand.is_empty() {
         return Vec::new();
     }
     // Each rev's queue paths by file name, read once: a store holds thousands of closes.
-    let at = |rev: &str| -> HashMap<String, Vec<String>> {
-        let mut m: HashMap<String, Vec<String>> = HashMap::new();
-        for p in ctx.paths(rev, "queue").into_iter().filter(|p| parts(p).is_some()) {
-            m.entry(base_name(&p).to_string()).or_default().push(p);
-        }
-        m
-    };
-    let (at_tree, at_head, at_ref) = (at(tree), at("HEAD"), at(rf));
+    let (at_tree, at_head, at_ref) = (by_name(ctx, tree), by_name(ctx, "HEAD"), by_name(ctx, rf));
     let none = Vec::new();
     let mut out = Vec::new();
     for bp in &cand {
@@ -195,7 +233,10 @@ fn moved_twins(ctx: &Ctx, tree: &str, rf: &str, mb: &str) -> Vec<(String, String
             continue;
         }
         let key = stamped(bp).unwrap_or_default();
-        for (side, other, sn, on) in [("HEAD", rf, &at_head, &at_ref), (rf, "HEAD", &at_ref, &at_head)] {
+        for (side, other, sn, on) in [
+            ("HEAD", rf, &at_head, &at_ref),
+            (rf, "HEAD", &at_ref, &at_head),
+        ] {
             // <side> dropped the base's copy, and <other> moved its one copy past queued.
             let moved = match on.get(n).map(Vec::as_slice) {
                 Some([w]) if !w.starts_with("queue/queued/") => w,
@@ -204,25 +245,64 @@ fn moved_twins(ctx: &Ctx, tree: &str, rf: &str, mb: &str) -> Vec<(String, String
             if sn.get(n).is_some_and(|v| !v.is_empty()) || !ctx.exists(&format!("{tree}:{moved}")) {
                 continue;
             }
-            let s = item_slug(ctx, &format!("{other}:{moved}"));
-            for p in open.get(key).unwrap_or(&none) {
-                if s.is_empty()
-                    || !ctx.exists(&format!("{side}:{p}"))
-                    || ctx.exists(&format!("{other}:{p}"))
-                    || ctx.exists(&format!("{mb}:{p}"))
-                    || item_slug(ctx, &format!("{side}:{p}")) != s
-                {
-                    continue;
-                }
-                ctx.log(
-                    false,
-                    &format!(
-                        "merge: {s} was added on both hosts and {other} moved the copy {side} dropped; keeping {moved}, dropping its twin {p}"
-                    ),
-                );
-                out.push((p.clone(), other.to_string(), moved.clone()));
-            }
+            out.extend(twins_of_move(
+                ctx,
+                (side, other, mb),
+                moved,
+                open.get(key).unwrap_or(&none),
+            ));
         }
+    }
+    out
+}
+
+/// The queued copies at `rev` (none under a started or closed dir).
+fn queued(ctx: &Ctx, rev: &str) -> Vec<String> {
+    ctx.paths(rev, "queue/queued")
+        .into_iter()
+        .filter(|p| parts(p).is_some_and(|(s, _)| s == "queued"))
+        .collect()
+}
+
+/// `rev`'s queue paths by file name.
+fn by_name(ctx: &Ctx, rev: &str) -> HashMap<String, Vec<String>> {
+    let mut m: HashMap<String, Vec<String>> = HashMap::new();
+    for p in ctx
+        .paths(rev, "queue")
+        .into_iter()
+        .filter(|p| parts(p).is_some())
+    {
+        m.entry(base_name(&p).to_string()).or_default().push(p);
+    }
+    m
+}
+
+/// moved_twins' lines for one move: each open copy of the slug that `side` alone added, of the item `other` moved
+/// to `moved`.
+fn twins_of_move(
+    ctx: &Ctx,
+    (side, other, mb): (&str, &str, &str),
+    moved: &str,
+    open: &[String],
+) -> Vec<(String, String, String)> {
+    let s = item_slug(ctx, &format!("{other}:{moved}"));
+    if s.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for p in open {
+        if !ctx.exists(&format!("{side}:{p}"))
+            || ctx.exists(&format!("{other}:{p}"))
+            || ctx.exists(&format!("{mb}:{p}"))
+            || item_slug(ctx, &format!("{side}:{p}")) != s
+        {
+            continue;
+        }
+        ctx.log(
+            false,
+            &format!("merge: {s} was added on both hosts and {other} moved the copy {side} dropped; keeping {moved}, dropping its twin {p}"),
+        );
+        out.push((p.clone(), other.to_string(), moved.to_string()));
     }
     out
 }
@@ -230,7 +310,9 @@ fn moved_twins(ctx: &Ctx, tree: &str, rf: &str, mb: &str) -> Vec<(String, String
 /// moved_twins' lines whose twin is among the conflict `paths`, for settle_closes, which drops each twin and keeps
 /// its moved copy whole. Nothing on a criss-cross merge base.
 pub fn conflict_twins(ctx: &Ctx, rf: &str, tree: &str, paths: &[String]) -> Vec<String> {
-    let Some(mb) = ctx.text(&["merge-base", "--all", "HEAD", rf], None) else { return Vec::new() };
+    let Some(mb) = ctx.text(&["merge-base", "--all", "HEAD", rf], None) else {
+        return Vec::new();
+    };
     if mb.is_empty() || mb.contains('\n') {
         return Vec::new();
     }
@@ -249,7 +331,10 @@ fn item_slug(ctx: &Ctx, spec: &str) -> String {
             break;
         }
         if let Some(v) = l.strip_prefix("slug:") {
-            return v.trim_start_matches(' ').trim_end_matches([' ', '\t', '\r']).to_string();
+            return v
+                .trim_start_matches(' ')
+                .trim_end_matches([' ', '\t', '\r'])
+                .to_string();
         }
     }
     String::new()
@@ -267,7 +352,8 @@ fn drop_twins(ctx: &Ctx, rf: &str, tree: &str, twins: &[String], msg: &str) -> O
     let t = ctx.text(&["write-tree"], i)?;
     let names: Vec<&str> = twins.iter().map(|p| base_name(p)).collect();
     let m = format!("{msg}, a twin dropped: {}", names.join(" "));
-    ctx.text(&["commit-tree", &t, "-p", "HEAD", "-p", rf, "-m", &m], None).filter(|c| !c.is_empty())
+    ctx.text(&["commit-tree", &t, "-p", "HEAD", "-p", rf, "-m", &m], None)
+        .filter(|c| !c.is_empty())
 }
 
 /// `(side, file name)` for each item `tree` holds in running/ that one side (HEAD or `rf`) requeued after the other
@@ -299,7 +385,11 @@ fn item_names(ctx: &Ctx, rev: &str, state: &str) -> BTreeSet<String> {
     let pre = format!("queue/{state}/");
     ctx.paths(rev, &format!("queue/{state}"))
         .into_iter()
-        .filter_map(|p| p.strip_prefix(&pre).filter(|n| !n.contains('/') && n.ends_with(".md")).map(str::to_string))
+        .filter_map(|p| {
+            p.strip_prefix(&pre)
+                .filter(|n| !n.contains('/') && n.ends_with(".md"))
+                .map(str::to_string)
+        })
         .collect()
 }
 
@@ -310,7 +400,9 @@ fn item_stamp(ctx: &Ctx, spec: &str, key: &str) -> String {
     let pre = format!("{key}:");
     let mut out = Vec::new();
     for l in records(&text).take_while(|l| *l != "---") {
-        let Some(v) = l.strip_prefix(pre.as_str()) else { continue };
+        let Some(v) = l.strip_prefix(pre.as_str()) else {
+            continue;
+        };
         let v = v.trim_start_matches(' ').trim_end_matches(' ');
         if utc_stamp(v) {
             out.push(v);
@@ -322,7 +414,14 @@ fn item_stamp(ctx: &Ctx, spec: &str, key: &str) -> String {
 /// `YYYY-MM-DDTHH:MM:SSZ`, digit by digit.
 fn utc_stamp(v: &str) -> bool {
     let shape = b"dddd-dd-ddTdd:dd:ddZ";
-    v.len() == shape.len() && v.bytes().zip(shape).all(|(c, &s)| if s == b'd' { c.is_ascii_digit() } else { c == s })
+    v.len() == shape.len()
+        && v.bytes().zip(shape).all(|(c, &s)| {
+            if s == b'd' {
+                c.is_ascii_digit()
+            } else {
+                c == s
+            }
+        })
 }
 
 /// Lines from the first `---` on, as `sed -n '/^---$/,$p'` prints them.
@@ -356,11 +455,15 @@ fn requeued_item(ctx: &Ctx, q: &str, r: &str, mb: &str, n: &str) -> Option<Strin
         write("qb", &from_body(&q))?;
         write("rb", &from_body(&r))?;
         let mut c = Command::new("diff");
-        c.args(["--old-line-format=", "--new-line-format=", "--unchanged-line-format=%L"])
-            .arg(f("qb"))
-            .arg(f("rb"))
-            .stdin(Stdio::null())
-            .stderr(Stdio::null());
+        c.args([
+            "--old-line-format=",
+            "--new-line-format=",
+            "--unchanged-line-format=%L",
+        ])
+        .arg(f("qb"))
+        .arg(f("rb"))
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
         b = crate::output(&mut c).ok()?.stdout;
     }
     write("q", &q)?;
@@ -369,20 +472,30 @@ fn requeued_item(ctx: &Ctx, q: &str, r: &str, mb: &str, n: &str) -> Option<Strin
     write("out", &q)?;
     // merge-item's answer is the engine's to log, not this verb's stdout.
     let mut c = Command::new(&ctx.bin);
-    c.arg("merge-item").arg(f("b")).arg(f("out")).arg(f("r")).arg(format!("queue/queued/{n}"));
-    c.stdin(Stdio::null()).stdout(Stdio::from(std::io::stderr()));
+    c.arg("merge-item")
+        .arg(f("b"))
+        .arg(f("out"))
+        .arg(f("r"))
+        .arg(format!("queue/queued/{n}"));
+    c.stdin(Stdio::null())
+        .stdout(Stdio::from(std::io::stderr()));
     if !crate::status(&mut c).ok()?.success() {
         return None;
     }
     let out = std::fs::read(f("out")).ok()?;
     write("kept", &drop_headers(&q, &out))?;
     let kept = f("kept");
-    ctx.text(&["hash-object", "-w", "--", &kept.to_string_lossy()], None).filter(|h| !h.is_empty())
+    ctx.text(&["hash-object", "-w", "--", &kept.to_string_lossy()], None)
+        .filter(|h| !h.is_empty())
 }
 
 /// `out`'s lines less each header (before the first `---`) a requeue drops that `q`'s header does not hold.
 fn drop_headers(q: &[u8], out: &[u8]) -> Vec<u8> {
-    let key = |l: &[u8]| l.iter().position(|c| *c == b':').map_or(Vec::new(), |i| l[..i].to_vec());
+    let key = |l: &[u8]| {
+        l.iter()
+            .position(|c| *c == b':')
+            .map_or(Vec::new(), |i| l[..i].to_vec())
+    };
     let lines = |b: &[u8]| -> Vec<Vec<u8>> {
         let t = b.strip_suffix(b"\n").unwrap_or(b);
         if b.is_empty() {
@@ -390,9 +503,16 @@ fn drop_headers(q: &[u8], out: &[u8]) -> Vec<u8> {
         }
         t.split(|c| *c == b'\n').map(<[u8]>::to_vec).collect()
     };
-    let own: BTreeSet<Vec<u8>> =
-        lines(q).into_iter().take_while(|l| l != b"---").map(|l| key(&l)).filter(|k| !k.is_empty()).collect();
-    let drops: BTreeSet<&[u8]> = crate::queue::moveverbs::REQUEUE_DROPS.iter().map(|k| k.as_bytes()).collect();
+    let own: BTreeSet<Vec<u8>> = lines(q)
+        .into_iter()
+        .take_while(|l| l != b"---")
+        .map(|l| key(&l))
+        .filter(|k| !k.is_empty())
+        .collect();
+    let drops: BTreeSet<&[u8]> = crate::queue::moveverbs::REQUEUE_DROPS
+        .iter()
+        .map(|k| k.as_bytes())
+        .collect();
     let mut body = false;
     let mut kept = Vec::new();
     for l in lines(out) {
@@ -416,18 +536,46 @@ fn drop_headers(q: &[u8], out: &[u8]) -> Vec<u8> {
 /// ar-11240's run on hp-victus, razer-laptop requeued it, and hp-victus, which had never synced the item, kept its
 /// own running copy as the one past queued. The item then sat in running/ with no session, so nothing could start
 /// or settle it (2026-12-22, ar-11302).
-fn keep_requeues(ctx: &Ctx, tree: &str, rf: &str, mb: &str, runs: &[(String, String)]) -> Option<String> {
+fn keep_requeues(
+    ctx: &Ctx,
+    tree: &str,
+    rf: &str,
+    mb: &str,
+    runs: &[(String, String)],
+) -> Option<String> {
     let idx = ctx.scratch(false)?;
     let i = Some(idx.0.as_path());
     ctx.run(&["read-tree", tree], i)?;
     for (side, n) in runs {
         let other = if side == "HEAD" { rf } else { "HEAD" };
-        let ok = requeued_item(ctx, &format!("{side}:queue/queued/{n}"), &format!("{other}:queue/running/{n}"), mb, n)
-            .and_then(|blob| {
-                ctx.run(&["update-index", "--force-remove", "--", &format!("queue/running/{n}")], i)?;
-                ctx.run(&["update-index", "--add", "--cacheinfo", &format!("100644,{blob},queue/queued/{n}")], i)
-            })
-            .is_some();
+        let ok = requeued_item(
+            ctx,
+            &format!("{side}:queue/queued/{n}"),
+            &format!("{other}:queue/running/{n}"),
+            mb,
+            n,
+        )
+        .and_then(|blob| {
+            ctx.run(
+                &[
+                    "update-index",
+                    "--force-remove",
+                    "--",
+                    &format!("queue/running/{n}"),
+                ],
+                i,
+            )?;
+            ctx.run(
+                &[
+                    "update-index",
+                    "--add",
+                    "--cacheinfo",
+                    &format!("100644,{blob},queue/queued/{n}"),
+                ],
+                i,
+            )
+        })
+        .is_some();
         ctx.log(false, &format!("merge: {n} was requeued after its run started; keeping the queued copy over the running one"));
         if !ok {
             return None;
@@ -450,7 +598,10 @@ mod tests {
     #[test]
     fn queue_paths_parse_by_state_and_name() {
         assert_eq!(parts("queue/queued/a.md"), Some(("queued".into(), "a.md")));
-        assert_eq!(parts("queue/done/2026-12-22/a.md"), Some(("done/2026-12-22".into(), "a.md")));
+        assert_eq!(
+            parts("queue/done/2026-12-22/a.md"),
+            Some(("done/2026-12-22".into(), "a.md"))
+        );
         assert_eq!(parts("queue/done/a.md"), None);
         assert_eq!(parts("queue/queued/.md"), None);
         assert_eq!(parts("queue/queued/x/a.md"), None);
@@ -459,7 +610,10 @@ mod tests {
 
     #[test]
     fn a_stamped_name_gives_its_slug() {
-        assert_eq!(stamped("queue/queued/20261222-052757-validate-x.md"), Some("validate-x"));
+        assert_eq!(
+            stamped("queue/queued/20261222-052757-validate-x.md"),
+            Some("validate-x")
+        );
         assert_eq!(stamped("queue/queued/validate-x.md"), None);
         assert_eq!(stamped("20261222-05275-x.md"), None);
     }
