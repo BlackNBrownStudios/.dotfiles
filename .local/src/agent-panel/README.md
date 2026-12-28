@@ -14,7 +14,7 @@ Every session fact the panel shows (what a session is, the ask mark, `asks_human
 Bound in `~/.tmux.conf`:
 
 - `Prefix + g` - the panel, full screen
-- `Prefix + y` - the questions panel: every pending question, its card, answered in place (`.local/src/tmux/questions.sh`)
+- `Prefix + y` - the questions panel: every pending question, its card, answered in place (`questions`, `.local/src/fleet/src/questions/`)
 
 The chooser's status line says `needs you` (amber) for a session with a pending ask; its card is in Prefix+y.
 

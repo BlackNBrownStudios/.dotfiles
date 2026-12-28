@@ -55,7 +55,7 @@ C_ERR=$'\033[1;31m'  # tripped / failed (bold red)
 C_DIM=$'\033[90m'    # dim
 C_OFF=$'\033[0m'
 
-# Glyph vocabulary shared with claude-status.sh, pr-viewer.sh and agent-panel:
+# Glyph vocabulary shared with claude-status, pr-viewer.sh and agent-panel:
 #   ! needs you   ~ working   ✓ healthy   · idle
 G_ATTN='!'; G_BUSY='~'; G_OK='✓'; G_IDLE='·'
 

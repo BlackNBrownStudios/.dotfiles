@@ -149,7 +149,7 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `.local/src/tmux` | `worktree.sh` | Bash: glue, runs outside programs or our tools as programs, with no store logic | stays | dispatch |
 | `.local/src/tmux` | `projects.sh` | Bash: glue, runs outside programs or our tools as programs, with no store logic | stays | notes |
 | `.local/src/tmux` | `close.sh`, `scratch.sh`, `servers.sh`, `wind-down.sh`, `worlds.sh` | Bash: glue, runs outside programs or our tools as programs, with no store logic | stays | sessions |
-| `.local/src/tmux` | `_skeleton.sh`, `claude-status.sh`, `fleet.sh`, `panel-layout.sh`, `panel-lib.sh`, `panel-palette.sh`, `pr-viewer.sh`, `questions.sh` | Bash: glue, runs outside programs or our tools as programs, with no store logic | stays | views |
+| `.local/src/tmux` | `_skeleton.sh`, `fleet.sh`, `panel-layout.sh`, `panel-lib.sh`, `panel-palette.sh`, `pr-viewer.sh` | Bash: glue, runs outside programs or our tools as programs, with no store logic | stays | views |
 | `.local/src/tmux` | `editor.sh`, `notes-find.sh`, `recent.sh`, `refs.sh`, `sessionizer.sh`, `status-autohide.sh`, `tags.sh`, `window-name.sh` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/bin` | `agentctl` | Rust: kblab fronts the runners and agentctl is retired | ar-10162 | dispatch |
 | `.local/bin` | `agentctl-release-cut` | Rust: plans, routes and cuts over the board lines notes-cli owns | outbox: the inbox runners, wave-roll and release-cut in Rust | dispatch |

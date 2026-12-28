@@ -9,7 +9,7 @@ tap "felixkratz/formulae"
 # The shell scripts and the bats suite in this repo are written against GNU semantics
 # (`sed -i` with no arg, `touch -d`, unpadded `wc`) and several scripts need associative
 # arrays, which the system bash 3.2 does not have. Without these, 51 of the shell tests
-# fail on macOS and claude-status.sh errors into the tmux status bar. .commonrc puts the
+# fail on macOS and the shell panels error into tmux. .commonrc puts the
 # gnubin dirs ahead of /usr/bin on Darwin.
 brew "bash"
 brew "coreutils"

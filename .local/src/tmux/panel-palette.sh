@@ -36,7 +36,7 @@ else
   C_OFF=$'\033[0m'
 fi
 
-# Glyph vocabulary, shared with claude-status.sh and agent-panel/src/fzf.rs so every surface
+# Glyph vocabulary, shared with claude-status (fleet claude_status.rs) and agent-panel/src/fzf.rs so every surface
 # reports agent state the same way: ! needs you · ~ working · ✓ healthy · · idle
 G_ATTN='!'
 G_BUSY='~'

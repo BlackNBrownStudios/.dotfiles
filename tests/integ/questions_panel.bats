@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# questions.sh (Prefix y): the rows it lists and what each key does. The keys are one
-# transform handler that prints fzf actions and keeps the armed choice in a state file, so
-# driving `questions.sh key ...` in sequence is the panel minus fzf. The real fzf and tmux
+# questions (Prefix y, the fleet crate's front, .local/src/fleet/src/questions): the rows it lists and
+# what each key does. The keys are one transform handler that prints fzf actions and keeps the armed
+# choice in a state file, so driving `questions key ...` in sequence is the panel minus fzf. The real fzf and tmux
 # run in tests/ui/questions_panel.bats.
 
 setup() {
@@ -10,7 +10,8 @@ setup() {
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
   sandbox_init basic
-  Q="$REPO_ROOT/.local/src/tmux/questions.sh"
+  # The front's canonical path: the panel binds its keys to its own path, resolved.
+  Q="$(cd "$REPO_ROOT/.local/src/target/release" && pwd -P)/questions"
   export QUESTIONS_KBLAB="$SANDBOX/bin/kblab"
   export QUESTIONS_STATE="$BATS_TEST_TMPDIR/state"
   : >"$QUESTIONS_STATE"
@@ -202,12 +203,11 @@ live_agent() {
   assert_line --index 2 --partial 'demo:4'
   assert_line --index 2 --partial 'question waiting for an answer'
   assert_line --index 3 --partial 'prompt waiting in its terminal: Bash'
-  # The header counts each kind, and leaves out a kind with none.
-  . "$Q"
-  assert_equal "$(waiting $("$Q" rows | rows_count))" '1 ask . 1 plan . 1 question . 1 prompt waiting'
-  assert_equal "$(waiting 3 11 2 0)" '3 asks . 11 plans . 2 questions waiting'
-  assert_equal "$(waiting 0 1 0 0)" '1 plan waiting'
-  assert_equal "$(waiting 0 0 0 0)" 'no questions waiting'
+  # The header counts each kind of the rows it saved, and leaves out a kind with none
+  # (the wording of every count: rows.rs waiting_names_each_kind_and_the_tail).
+  "$Q" rows >/dev/null
+  run "$Q" key loaded
+  assert_output 'change-header~1 ask . 1 plan . 1 question . 1 prompt waiting~'
 }
 
 @test "count is Home's Needs you count, not the panel's rows, so the bar reads what every surface reads" {
@@ -221,12 +221,11 @@ live_agent() {
   # agent-panel list prints a `!` glyph for a waiting status; the fixture serves both forms.
   printf 'lab/demo-agent-4:1\t!\tdemo\tx\nhub/demo:2\t!\tdemo\tx\nlab/demo-agent-6:1\t~\tdemo\tx\n' >"$NOTES_FIXTURE/agent-panel.list"
   printf '%s\n' 9 >"$NOTES_FIXTURE/hub-figure"
-  . "$Q"
   run "$Q" count
   assert_success
   assert_output 9
   # The panel lists only the part of those it answers: the two asks and the two dialogs.
-  assert_equal "$("$Q" rows | rows_count | awk '{ print $1 + $2 + $3 + $4 }')" 4
+  assert_equal "$("$Q" rows | tr -cd '\0' | wc -c)" 4
 }
 
 @test "count is ? when Home's count cannot be read, never a 0 (negative control)" {
@@ -487,9 +486,9 @@ plan_dialog() {
   echo "delivery_note: its session is in a dialog, so the answer was not typed into it" >>"$(ask_file "$id")"
   run rows
   assert_line --index 0 --regexp $'\tfailed demo:1 +[0-9]+m  run the sweep[?]~ +not delivered: its session is in a dialog'
-  . "$Q"
-  assert_equal "$("$Q" rows | rows_count)" '0 0 0 0 0 0 1'
-  assert_equal "$(waiting 0 0 0 0 0 0 1)" 'no questions waiting . 1 not delivered'
+  "$Q" rows >/dev/null
+  run "$Q" key loaded
+  assert_output 'change-header~no questions waiting . 1 not delivered~'
   run "$Q" key 1 "$id"
   assert_output --partial 'answered, not delivered: its session is in a dialog'
   # d then esc keeps it (negative control); d then enter clears it.
@@ -703,9 +702,9 @@ transcript() {
   # Its age column says how long until it is back, as wide as an age, so the question lines up.
   assert_line --index 1 --partial 'park demo:2  3d  wear the headset?'
   assert_equal "$(cut -f2 <<<"${lines[1]}" | grep -bo 'wear' | cut -d: -f1)" "$(cut -f2 <<<"${lines[0]}" | grep -bo 'live' | cut -d: -f1)"
-  . "$Q"
-  assert_equal "$("$Q" rows | rows_count)" '1 0 0 0 1 0 0'
-  assert_equal "$(waiting 1 0 0 0 1)" '1 ask waiting . 1 parked'
+  "$Q" rows >/dev/null
+  run "$Q" key loaded
+  assert_output 'change-header~1 ask waiting . 1 parked~'
   # The pending list, which the panel's rows are built from, leaves the parked ask out.
   assert_equal "$("$AGENT_ASK" list --all --pending | grep -c .)" 1
   # Negative control: unparked, it is pending again.
@@ -722,8 +721,9 @@ transcript() {
   : >"$QUESTIONS_PARKED"
   run rows
   assert_equal "$(cut -f1 <<<"$output" | tr '\n' ' ')" "$live "
-  . "$Q"
-  assert_equal "$(waiting 1 0 0 0 1)" '1 ask waiting . 1 parked (P shows)'
+  "$Q" rows >/dev/null
+  run "$Q" key loaded
+  assert_output 'change-header~1 ask waiting . 1 parked (P shows)~'
   run "$Q" key P "$live"
   # The reload last, or fzf's --track drops the header and footer after it.
   assert_output --regexp 'reload\([^)]* saved\)$'
