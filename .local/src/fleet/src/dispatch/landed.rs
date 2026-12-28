@@ -71,80 +71,21 @@ fn settle_landed(items: &[Value], fields: &str) {
         if plan.is_empty() || phases.is_empty() || key_text(it, "mode") == "job" {
             continue;
         }
-        let (slug, st, project) = (
-            key_text(it, "slug"),
-            key_text(it, "state"),
-            key_text(it, "project"),
-        );
         let list = lists
             .entry(plan.clone())
             .or_insert_with(|| crate::plans::phase_list(&plan));
         let Some(refs) = landed_refs(list, &phases) else {
             continue;
         };
-        let mut own: Vec<String> = ["pr", "open_pr"]
-            .iter()
-            .map(|k| key_text(it, k))
-            .filter(|p| !p.is_empty())
-            .collect();
-        own.sort();
-        own.dedup();
-        let (mut prs, mut oids): (Vec<String>, Vec<String>) = (vec![], vec![]);
-        let mut soft = false;
-        let mut why = match own.is_empty() {
-            true => String::new(),
-            false => format!(
-                "it records a PR of its own, {}, which settles it",
-                own.join(" ")
-            ),
-        };
-        for r in &refs {
-            if !why.is_empty() {
-                break;
+        let (slug, st) = (key_text(it, "slug"), key_text(it, "state"));
+        match merged_refs(it, &refs, &map, fields) {
+            Ok((prs, oids)) => landed(&slug, &st, &prs.join(" "), &oids.join(" ")),
+            Err((why, soft)) => {
+                let why = format!("queue item {slug}: its phases are ticked as landed by other work, but {why}, so it stays {st}");
+                stamp_wait(&waits_dir.join(&slug), &why, soft);
+                waits.insert(slug);
             }
-            let full = match r.starts_with('#') {
-                true => match origin_repo(&repo_path(&map, &project)) {
-                    repo if repo.is_empty() => {
-                        why = format!("no origin repo for project {project} to read {r} in");
-                        break;
-                    }
-                    repo => format!("{repo}{r}"),
-                },
-                false => r.clone(),
-            };
-            if prs.iter().any(|p| p.eq_ignore_ascii_case(&full)) {
-                continue;
-            }
-            prs.push(full.clone());
-            let info = pr_line(&full, &project, fields, ".").unwrap_or_default();
-            let mut w = info.split(' ');
-            let (state, oid) = (w.next().unwrap_or(""), w.next().unwrap_or(""));
-            soft |= state.is_empty();
-            if state != "MERGED" || oid.is_empty() || oid == "-" {
-                why = match state {
-                    "" => format!("PR {full} could not be read"),
-                    s => format!("PR {full} {s}, not merged"),
-                };
-                break;
-            }
-            oids.push(oid.to_string());
         }
-        if !why.is_empty() {
-            let why = format!("queue item {slug}: its phases are ticked as landed by other work, but {why}, so it stays {st}");
-            let f = waits_dir.join(&slug);
-            let was = std::fs::read_to_string(&f).unwrap_or_default();
-            if was.trim_end_matches('\n') != why && (!soft || !f.exists()) {
-                let wrote = std::fs::create_dir_all(&waits_dir)
-                    .and_then(|_| std::fs::write(&f, format!("{why}\n")));
-                if wrote.is_ok() {
-                    sys::logline(&why);
-                }
-            }
-            waits.insert(slug);
-            continue;
-        }
-        let prs = prs.join(" ");
-        landed(&slug, &st, &prs, &oids.join(" "));
     }
     // A stamp whose item no longer waits goes, so it is said again should the item wait once more.
     for e in std::fs::read_dir(&waits_dir)
@@ -152,10 +93,76 @@ fn settle_landed(items: &[Value], fields: &str) {
         .flatten()
         .flatten()
     {
-        let name = e.file_name().to_string_lossy().into_owned();
-        if !waits.contains(&name) {
+        if !waits.contains(&*e.file_name().to_string_lossy()) {
             let _ = std::fs::remove_file(e.path());
         }
+    }
+}
+
+/// The ticked `refs` as full PR refs, each once, and their merge commits, read live; else why they do
+/// not settle the item, and whether that is a PR that could not be read (soft). An item that records
+/// a PR of its own is settled by that PR. A bare `#N` is the project's origin repo.
+fn merged_refs(
+    it: &Value,
+    refs: &[String],
+    map: &Value,
+    fields: &str,
+) -> Result<(Vec<String>, Vec<String>), (String, bool)> {
+    let mut own: Vec<String> = ["pr", "open_pr"]
+        .iter()
+        .map(|k| key_text(it, k))
+        .filter(|p| !p.is_empty())
+        .collect();
+    own.sort();
+    own.dedup();
+    if !own.is_empty() {
+        let own = own.join(" ");
+        return Err((
+            format!("it records a PR of its own, {own}, which settles it"),
+            false,
+        ));
+    }
+    let project = key_text(it, "project");
+    let (mut prs, mut oids): (Vec<String>, Vec<String>) = (vec![], vec![]);
+    for r in refs {
+        let full = match r.starts_with('#') {
+            true => match origin_repo(&repo_path(map, &project)) {
+                repo if repo.is_empty() => {
+                    let why = format!("no origin repo for project {project} to read {r} in");
+                    return Err((why, false));
+                }
+                repo => format!("{repo}{r}"),
+            },
+            false => r.clone(),
+        };
+        if prs.iter().any(|p| p.eq_ignore_ascii_case(&full)) {
+            continue;
+        }
+        let info = pr_line(&full, &project, fields, ".").unwrap_or_default();
+        let mut w = info.split(' ');
+        match (w.next().unwrap_or(""), w.next().unwrap_or("")) {
+            ("", _) => return Err((format!("PR {full} could not be read"), true)),
+            ("MERGED", oid) if !oid.is_empty() && oid != "-" => oids.push(oid.to_string()),
+            (s, _) => return Err((format!("PR {full} {s}, not merged"), false)),
+        }
+        prs.push(full);
+    }
+    Ok((prs, oids))
+}
+
+/// Say `why` once in the journal, stamped in `f`: a new verdict rewrites the stamp, but an unread PR
+/// (soft) does not rewrite one already there.
+fn stamp_wait(f: &std::path::Path, why: &str, soft: bool) {
+    let was = std::fs::read_to_string(f).unwrap_or_default();
+    if was.trim_end_matches('\n') == why || soft && f.exists() {
+        return;
+    }
+    let wrote = f
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|_| std::fs::write(f, format!("{why}\n")));
+    if wrote.is_ok() {
+        sys::logline(why);
     }
 }
 
