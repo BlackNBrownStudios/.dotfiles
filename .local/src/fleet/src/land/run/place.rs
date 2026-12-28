@@ -11,7 +11,7 @@ use agent_core::forge::remote::{url_repo, Hosts};
 use super::{Gate, Land};
 use crate::json::{self, Value};
 use crate::land::gate::ctx::{git, git_ok, run, Ctx};
-use crate::land::gate::{die, fail};
+use crate::land::gate::{die, fail, Stop};
 use crate::land::plumb::{head_worktree, lastline};
 
 const CLONE_KEEP: Duration = Duration::from_secs(8 * 86400); // mechanism: `find -mtime +7`, a cache's sweep
@@ -396,16 +396,37 @@ impl Land {
     /// autopull moves the checkout and rebuilds the tools beside it while a landing waits: #6158 renamed a notes flag
     /// while #6163 was queued, and its record steps failed on clap's usage error (ar-10322). Once per landing.
     pub(super) fn rerun_if_moved(&self) -> Gate {
-        if !crate::var("AGENT_LAND_RERUN").is_empty() || code_sum() == self.code {
+        if !self.code_moved() {
             return Ok(());
         }
         let pr = &self.c.pr;
         println!("merge: agent-land's code changed on disk during this run, so a fresh run records #{pr}");
+        self.fresh_run(self.record_args())
+    }
+
+    /// A gate failed before the merge while the tools were rebuilt under this run: the failure may be the old code
+    /// calling a verb the new build dropped ("judge conf" after #6760, run of #6968), so a fresh run takes the whole
+    /// landing again. Nothing is merged yet, so the restart repeats no effect. Once per landing.
+    pub(super) fn rerun_on_stop(&self, stop: Stop) -> Gate {
+        if !restarts(&stop, self.c.landed) || !self.code_moved() {
+            return Err(stop);
+        }
+        let pr = &self.c.pr;
+        println!("agent-land: its code changed on disk during this run and a step failed, so a fresh run lands #{pr}");
+        self.fresh_run(self.argv.clone())
+    }
+
+    fn code_moved(&self) -> bool {
+        crate::var("AGENT_LAND_RERUN").is_empty() && code_sum() != self.code
+    }
+
+    /// A fresh agent-land with ARGS, marked so it never restarts itself; its exit is this run's.
+    fn fresh_run(&self, args: Vec<String>) -> Gate {
         let bin = crate::front::local()
             .map(|l| l.join("bin/agent-land"))
             .unwrap_or_else(|_| "agent-land".into());
         let mut cmd = Command::new(bin);
-        cmd.args(self.record_args())
+        cmd.args(args)
             .env("AGENT_LAND_RERUN", "1")
             .env("AGENT_LAND_PRIOR_OPEN", &self.prior_open);
         // Outside a tree this run cut, which goes when it ends.
@@ -421,7 +442,7 @@ impl Land {
             // gate: none
             return fail("rerun", "the fresh run of the merged path stopped before its record (exit 2, the line above)");
         }
-        Err(crate::land::gate::Stop::Exit(rc))
+        Err(Stop::Exit(rc))
     }
 
     /// This run's words without the ones that only merge, and its item and repo pinned.
@@ -445,9 +466,24 @@ impl Land {
     }
 }
 
+/// Only a failed step of a landing not yet merged is worth a fresh run: a refusal (Die) changed nothing and says why,
+/// and an Exit was said by a step that already ran to its end.
+fn restarts(stop: &Stop, landed: bool) -> bool {
+    matches!(stop, Stop::Fail(..)) && !landed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_step_before_the_merge_restarts_on_moved_code_only() {
+        let failed = Stop::Fail("validate", "judge conf: unknown verb".into());
+        assert!(restarts(&failed, false));
+        assert!(!restarts(&failed, true));
+        assert!(!restarts(&Stop::Die("refused".into()), false));
+        assert!(!restarts(&Stop::Exit(3), false));
+    }
     use crate::test_util::Scratch;
 
     /// A repo and a worktree of it, as `wt` cuts one.
