@@ -114,3 +114,25 @@ load 'fleet_dispatch_run_trainee'
   grep -q '## Queue item w-2' <<<"$b" && grep -q '## Queue item w-3' <<<"$b" || fail "the batch does not review w-2 and w-3"
   ! grep -q '## Queue item w-1' <<<"$b" || fail "the batch still reviews the dropped w-1"
 }
+
+@test "trainee floor: a queued pick route refuses gives way to the next row the harness can start, and a queued row with an open PR is never offered (ar-11528)" {
+  trainee_ready
+  export ACCT_FLEET_CAP=6
+  # One trainee pair, held from the menu class: route refuses it a menu row, as it refused nim ar-10762 46 times in 27 hours.
+  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"reviewer":"opus","reviewer_model":"opus"}'
+  export LANE_HELD=gotrain:glm LANE_HELD_WHEN=menu
+  fleet_state 8
+  # A land retry (its PR open) and the held row lead the queue; f-ok, last, is one the pair takes.
+  agent-queue add --project game --slug f-pr --priority urgent --tags tier1 "Fix the save label #pts/1" >/dev/null
+  agent-queue set f-pr "pr=o/game#9" pr_owner=land mode=oneshot >/dev/null
+  agent-queue add --project game --slug f-held --priority urgent --tags tier1 "Fix the menu title #pts/1" >/dev/null
+  agent-queue add --project game --slug f-ok --priority low --tags tier1 "Fix the save border #pts/1" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --regexp 'started queue item f-ok on gotrain \(glm\), a trainee run .*, on the trainee floor'
+  refute_output --partial 'started queue item f-pr'
+  refute_output --partial 'started queue item f-held'
+  # The harness started a row, so the floor names neither row as a cause: no slug heads its line pass after pass.
+  ! grep -qE 'f-(pr|held)' "$FLEET_DISPATCH_DIR/trainee-floor.jsonl" 2>/dev/null || fail "the floor still names a row it passed over: $(cat "$FLEET_DISPATCH_DIR/trainee-floor.jsonl")"
+  assert_equal "$(agent-queue show f-held --json | jq -r .state) $(agent-queue show f-pr --json | jq -r .state)" "queued queued"
+}
