@@ -44,7 +44,7 @@ fleet-lead\twatch: home-k3s-node-disk tripped (urgent)'
 
 # skill_file <skill> -> its SKILL.md in this repo, empty when none. The fleet family lives here, so CI
 # and a laptop with the private overlay agree.
-skill_file() { ls "$REPO_ROOT"/.claude/skills/*/"$1"/SKILL.md 2>/dev/null | head -n 1; }
+skill_file() { ls "$REPO_ROOT"/.claude/skills/*/"$1"/SKILL.md 2>/dev/null | awk 'NR<=1'; }
 
 # rows <table> -> function, skill, section, one per line, split by \037
 rows() { awk -F'\t' '!/^#/ && NF { print $1 "\037" $2 "\037" $4 }' "$1"; }
@@ -54,7 +54,7 @@ check_rows() { # <table>
   while IFS=$'\037' read -r fn skill section; do
     f="$(skill_file "$skill")"
     [ -n "$f" ] || { echo "$fn: no skill $skill"; bad=1; continue; }
-    grep -E '^#+ ' "$f" | tr -d '`' | grep -qE "^#+ ${section}" || { echo "$fn: no heading '$section' in $skill"; bad=1; }
+    grep -qE "^#+ ${section}" <<<"$(grep -E '^#+ ' "$f" | tr -d '`')" || { echo "$fn: no heading '$section' in $skill"; bad=1; }
   done < <(rows "$1")
   return "$bad"
 }
@@ -63,7 +63,7 @@ check_family() { # <table>: every monitoring/fleet-* skill has a row
   local d bad=0 name
   for d in "$REPO_ROOT"/.claude/skills/monitoring/fleet-*/; do
     name="$(basename "$d")"
-    cut -f2 "$1" | grep -qxF "$name" || { echo "no row for $name"; bad=1; }
+    grep -qxF "$name" <<<"$(cut -f2 "$1")" || { echo "no row for $name"; bad=1; }
   done
   return "$bad"
 }

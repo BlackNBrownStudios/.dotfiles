@@ -12,6 +12,14 @@ pub(crate) const CAUSE: &str = "cause:";
 /// The marker key of the writer that filed a caused row: the one `ptask retire --origin` reads.
 pub(crate) const ORIGIN: &str = "origin:";
 
+/// The origin fleet-triage files a red's row under (`TRIAGE_WRITER` in its `lib/improve.sh`).
+/// Its triage_retire closes the row once the red clears.
+const ORIGIN_RED: &str = "fleet-bench";
+
+/// The causes the retro files under the same origin: work to do once, no red, and its
+/// `retire` skips a started row, so these rows close with their last child.
+const RETRO_CAUSES: [&str; 2] = ["check.lesson:", "kpi:"];
+
 /// The origins whose rows another record owns, so they carry no cause: each passes the cause door
 /// only while its admission row is active. The ask's name is agent-ask's own `--origin`; a landed
 /// PR's record row is its item's, and agent-land closes it in the same landing.
@@ -41,6 +49,11 @@ impl Cause {
             id: md::marker_token(line, CAUSE)?.to_string(),
             origin: md::marker_token(line, ORIGIN)?.to_string(),
         })
+    }
+
+    /// Is this the row of a red: open until triage reads the red clear.
+    pub(crate) fn is_red(&self) -> bool {
+        self.origin == ORIGIN_RED && !RETRO_CAUSES.iter().any(|c| self.id.starts_with(c))
     }
 
     /// The marker tokens this cause stamps.
@@ -165,6 +178,19 @@ pub(super) fn stamp_first_row(mut block: Vec<String>, cause: Option<&Cause>) -> 
         *row = c.stamp(row);
     }
     block
+}
+
+/// The line of `have` (a sheet's Inbox) that `first` would repeat: the same text, or for a caused
+/// line the one with its cause, whatever its title says (a watch's since-date moves daily).
+pub(super) fn inbox_twin(have: &[sheet::InboxLine], first: &str) -> Option<String> {
+    let cause = Cause::of(first);
+    let twin = have
+        .iter()
+        .find(|l| l.raw == first || (cause.is_some() && Cause::of(&l.raw) == cause))?;
+    if twin.raw != first {
+        eprintln!("already in the inbox by cause: {}", twin.raw.trim());
+    }
+    Some(twin.raw.clone())
 }
 
 /// The id of the open row of `base` with the cause `line` carries, whatever either title says.

@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # tmux-pane.sh - what every script that types keys into an existing tmux pane runs first.
-# Sourced by claude-acct, servers.sh (tmx) and editor.sh.
+# Sourced by servers.sh (tmx) and editor.sh; run as a program (`bash tmux-pane.sh leave-mode <server>
+# <pane>`) by claude-acct; fleet-shepherd asks tmux itself.
 
 # leave_mode <server> <pane> -- take the pane out of any tmux mode before keys are typed into
 # it; fails if it is still in one. Copy and view mode read typed keys as mode commands (`:` opens
@@ -14,3 +15,11 @@ leave_mode() {
   tmux ${1:+-L "$1"} copy-mode -q -t "$2" 2>/dev/null
   [[ "$(tmux ${1:+-L "$1"} display-message -p -t "$2" '#{pane_in_mode}' 2>/dev/null)" == 0 ]]
 }
+
+# Run as a program, not sourced.
+if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
+  case "${1:-}:$#" in
+    leave-mode:3) leave_mode "$2" "$3" ;;
+    *) echo "usage: tmux-pane.sh leave-mode <server> <pane>" >&2; exit 2 ;;
+  esac
+fi

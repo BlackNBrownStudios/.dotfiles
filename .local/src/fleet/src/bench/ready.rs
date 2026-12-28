@@ -115,7 +115,7 @@ fn reason(i: &Inputs, row: &str) -> String {
 }
 
 /// `RED ready <project>:<key>: ready under the target, dispatch: <reason>` for each ready row past
-/// `bound` hours, oldest first. The line keys a red (chain_check), so it holds no hours or counts.
+/// `bound` hours, oldest first. The line keys a red (chain_verbs.rs check), so it holds no hours or counts.
 pub fn reds(i: &Inputs, bound: f64) -> Result<String, String> {
     let Some(rows) = aged(i, None)? else {
         return Ok(String::new());

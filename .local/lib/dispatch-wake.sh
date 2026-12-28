@@ -3,7 +3,7 @@
 #
 #   . dispatch-wake.sh; dispatch_wake <why>
 #   dispatch-wake.sh wake|holder <why> run as a program (bash <path> ...): dispatch_wake or dispatch_wake_holder, for
-#                                      a caller that is no shell (agent-queue, fleet src/queue/itemevent.rs)
+#                                      a caller that is no shell (agent-queue, fleet src/queue/itemevent.rs; agent-ask, fleet-sessions)
 #   dispatch-wake.sh worker <worker> <ns> <why>   dispatch_wake_worker, for the minute record (fleet src/dispatch/record.rs)
 #   dispatch_wake_note <dir> <mtime>   a kick round's note of the .wake it reads (cmd_kick)
 #   dispatch_rewake                    the kick unit's ExecStopPost: start it again for a wake it did not read
@@ -12,6 +12,8 @@
 #   dispatch_wake_mtime <dir>          the .wake mtime a read notes and compares (stat %y)
 #   dispatch_wake_holder <why>         a close on a worker wakes the lease holder's kick now (agent-queue item_event)
 #   dispatch_wake_worker <worker> <ns> <why>   on the holder: wake for a worker's event once (worker_wake, the above)
+#   dispatch_release_wake <why>        a lifted hold: wake a kick, and a promote of the ready board rows
+#   dispatch_release_holder            a hold lifted off the lease holder: the holder pulls the release, which wakes it
 #   dispatch_worker_dir                where the holder keeps each worker's record cursor and woke mark
 #
 # Rewrites ~/.agent/dispatch/.wake, which fleet-dispatch-kick.path watches: each write starts one
@@ -20,7 +22,7 @@
 # dispatch_rewake starts it again for a write it never read. The kick names the words written here,
 # `<epoch> <why>`, on each outcome line it logs (cmd_kick, kick_wake). A writer is anything that frees a slot
 # or adds something to start: agent-queue (an add, an item closed, a start or pull it asks for: fleet src/queue/events.rs), agent-hold (a release),
-# agent-ask (an answer that releases held items), store-sync (a pull that changed queue/ on the lease holder),
+# agent-ask (an answer that releases held items), store-sync (a pull that changed queue/ or lifted a hold on the lease holder),
 # a worker's close (dispatch_wake_holder, at once over ssh; the holder's minute fleet-dispatch record wakes for
 # one that did not reach it, and for a worker's add: worker_wake), a fleet-sessions
 # write of the state document (its live count dropped: a session that just finished is live in it until a
@@ -35,6 +37,14 @@ dispatch_wake() {
   d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write 2>/dev/null)}" || return 0
   [ -d "$d" ] || mkdir -p "$d" 2>/dev/null || return 0
   printf '%(%s)T %s\n' -1 "$*" > "$d/.wake" 2>/dev/null || true
+}
+
+# dispatch_release_wake <why> -- a lifted hold starts back what it held: the kick starts queued items, and a touch
+# of the board flag starts `fleet-dispatch fill --wake` (fleet-promote.path), since a kick reads no board row.
+dispatch_release_wake() {
+  local f="${DISPATCH_PROMOTE_WAKE:-${XDG_STATE_HOME:-$HOME/.local/state}/notes/board.changed}"
+  dispatch_wake "$1"
+  { mkdir -p "${f%/*}" && touch "$f"; } 2>/dev/null || true
 }
 
 # dispatch_wake_note <dir> <mtime> -- each kick round (cmd_kick), and a pass shutting its window for its starts
@@ -106,17 +116,61 @@ dispatch_wake_worker() {
 # held through item_event) and its pipes are not held for the ssh; a holder that refuses this machine's key
 # fails the unit, said in its journal, and the import still wakes for the close.
 dispatch_wake_holder() {
-  local rc h me at
-  fleet-lease held >/dev/null 2>&1; rc=$?
-  [ "$rc" = 1 ] || return 0   # 0: this machine's .wake is the holder's; 2: no holder known
-  me=${FLEET_HOST:-${HOSTNAME%%.*}}   # the roster's name for this machine, by fleet-hosts.sh's own rule
-  h=$(fleet-lease holder 2>/dev/null) && [ -n "$h" ] && [ "$h" != "$me" ] || return 0
+  local h me at
+  me=$(_dispatch_me); h=$(_dispatch_other_holder) || return 0
   at=$(date +%s%N 2>/dev/null); [[ "$at" =~ ^[0-9]+$ ]] || return 0
   # shellcheck disable=SC2016 # the holder's shell expands these
-  # Bounded: a user bus that does not answer would hold the caller's queue lock.
-  timeout 5 systemd-run --user --quiet --collect --no-block -p RuntimeMaxSec=60 \
-    "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-host-run" "$h" bash -c '. "$HOME/.local/lib/dispatch-wake.sh" && dispatch_wake_worker "$@"' \
-    dispatch-wake "$me" "$at" "$me: $*" </dev/null >/dev/null 2>&1 || true
+  _dispatch_unit 60 "$(_dispatch_bin)/fleet-host-run" "$h" bash -c '. "$HOME/.local/lib/dispatch-wake.sh" && dispatch_wake_worker "$@"' \
+    dispatch-wake "$me" "$at" "$me: $*"
+}
+
+# dispatch_release_holder -- a hold lifted on a machine another holds the fleet lease from: push the release, then
+# have the holder pull it, whose wake_on_pull (store-sync) wakes its dispatch. The pull comes first because a kick
+# that still reads the hold starts nothing. Without it an unpause on the workstation (2026-12-28 08:46) reached the
+# holder on that store's next sync, and nothing woke dispatch for it: the first session started 3 minutes later.
+dispatch_release_holder() {
+  local h
+  h=$(_dispatch_other_holder) || return 0
+  # shellcheck disable=SC2016 # the unit's shell expands these
+  _dispatch_unit 900 bash -c '. "$1" && dispatch_release_push "$2" "$3"' \
+    dispatch-release "$(readlink -f "${BASH_SOURCE[0]}")" "$h" "$(store_root)"
+}
+
+# dispatch_release_push <holder> <store> -- dispatch_release_holder's unit: push the store, and once origin's holds/
+# match it, have <holder> pull. rc 1, said in the unit's journal, when either did not happen.
+# A full sync, never `--now`: one that finds another waiting on the lock leaves its write to that one and exits 0 at
+# once, and a release starts one of its own (agent-hold's exit sync). The compare is the verdict, since a sync also
+# exits 0 on a SKIP. On the holder `fresh`, not `--now`, which with nothing to commit exits before it fetches; it gives
+# up on a running sync after 30 s, so it is asked up to 3 times. The unit's limit covers both syncs' lock waits (300 s).
+dispatch_release_push() {
+  local h=$1 store=$2 try
+  for try in 1 2; do
+    store-sync --store agent --no-backup
+    git -C "$store" diff --quiet '@{u}' -- holds && break
+    [ "$try" = 1 ] || { echo "dispatch-release: origin does not hold this store's holds/; $h was not asked to pull" >&2; return 1; }
+  done
+  fleet-host-run "$h" bash -c 'for _ in 1 2 3; do store-sync --store agent fresh && exit 0; done; exit 1' ||
+    { echo "dispatch-release: $h did not pull the release; its next sync does" >&2; return 1; }
+}
+
+# _dispatch_me -> the roster's name for this machine, by fleet-hosts.sh's own rule.
+_dispatch_me() { printf '%s' "${FLEET_HOST:-${HOSTNAME%%.*}}"; }
+
+# _dispatch_other_holder -> the machine that holds the fleet lease; rc 1 when it is this one or none is known.
+_dispatch_other_holder() {
+  local rc h
+  fleet-lease held >/dev/null 2>&1; rc=$?
+  [ "$rc" = 1 ] || return 1   # 0: this machine's .wake is the holder's; 2: no holder known
+  h=$(fleet-lease holder 2>/dev/null) && [ -n "$h" ] && [ "$h" != "$(_dispatch_me)" ] || return 1
+  printf '%s' "$h"
+}
+
+_dispatch_bin() { printf '%s' "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin"; }
+
+# _dispatch_unit <max secs> <command...> -- run it as a transient user unit, so the caller waits on no ssh and lends
+# it no lock. Bounded: a user bus that does not answer would hold the caller's queue lock.
+_dispatch_unit() {
+  timeout 5 systemd-run --user --quiet --collect --no-block -p RuntimeMaxSec="$1" "${@:2}" </dev/null >/dev/null 2>&1 || true
 }
 
 # Run as a program, not sourced.

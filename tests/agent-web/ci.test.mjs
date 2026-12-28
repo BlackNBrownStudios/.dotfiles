@@ -484,7 +484,7 @@ test("a pick in one lane keeps the runs another lane was pinned to, and a lane l
 });
 
 test("a lane with no finished run keeps its name and says why, with no picker and no table", () => {
-  showTests(tdata({ lanes: [lane(), lane({ workflow: "soak.yml", run: null, runs: [], rows: [], totals: { ...TOTALS, suites: 0, tests: 0, failed: 0, failed_suites: 0 }, says: "", note: "soak.yml: no finished run in the ledger (a cancelled or skipped run is not listed)", table: ttable({ total: 0, shown: 0 }) })] }));
+  showTests(tdata({ lanes: [lane(), lane({ workflow: "soak.yml", run: null, runs: [], rows: [], totals: { ...TOTALS, suites: 0, tests: 0, failed: 0, failed_suites: 0 }, says: "", note: "soak.yml: no finished run in the ledger", table: ttable({ total: 0, shown: 0 }) })] }));
   const b = tests_.innerHTML;
   assert.match(b, /<h3 class="sec" id="sec-tests-1">soak<\/h3><div class="panel muted">soak.yml: no finished run in the ledger/);
   assert.equal((b.match(/<select data-twin="run"/g) || []).length, 1, "only the lane with a run has a picker");

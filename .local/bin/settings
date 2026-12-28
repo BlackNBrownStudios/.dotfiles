@@ -34,9 +34,6 @@
 #   settings env GROUP.ID                         shell `export NAME=value` lines for each GROUP.ID.NAME
 #                                                 key with an override or window in force: how a runner
 #                                                 started by its unit takes a live budget or tunable
-#   settings kpi FILE                             FILE's kpi-thresholds bars as name=value lines, each with
-#                                                 its live kpi.<name> override laid over: for a reader
-#                                                 that is not shell (comms-lint)
 #   settings overrides GROUP                      one key, value, conf name, type line (tab separated) for each
 #                                                 GROUP.* key with an override or window in force: how a reader
 #                                                 that holds the defaults itself (model-lane, over lanes.yaml)
@@ -109,8 +106,14 @@ live_rows() {
 }
 
 # actor -> who runs this: agent-web for a run by the hub's audited routes (AGENT_AUDITED is the
-# runner's pid, this tool's parent, the same test as audit_append in lib/audit.sh), else hand
-actor() { if [[ "${AGENT_AUDITED:-}" == "$PPID" ]]; then echo agent-web; else echo hand; fi; }
+# runner's pid, this tool's parent, the same test as audit_append in lib/audit.sh), else hand. kblab uses
+# that runner too, and leaves its caller's session ids on, which a hub's run never has (hub_core's System).
+# Exit 1 alone says no session: a check that could not run is not agent-web's
+actor() {
+    local rc=0
+    [[ "${AGENT_AUDITED:-}" != "$PPID" ]] || core agent-session > /dev/null || rc=$?
+    if ((rc == 1)); then echo agent-web; else echo hand; fi
+}
 
 # log_or_warn OP KEY VALUE FROM UNTIL BY -> `core log`, warning when the history was not written
 log_or_warn() { core log "$@" || echo "settings: the $1 is in force but $SETTINGS_HISTORY was not written" >&2; }
@@ -301,6 +304,8 @@ cmd_set() {
     [[ -z "$until" || -z "$for" ]] || die "--for and --until both end a window; give one"
     if [[ -z "$until$for" ]]; then
         [[ -z "$from" ]] || die "--from needs --until or --for: a standing override starts now"
+        why=$(core needs-end "$key" "$value") || exit 1
+        [[ -z "$why" ]] || die "$why" # gate: settings-raise-needs-end
         settings_write put_standing "$key" "$value" "$by" || exit 1
         log_or_warn set "$key" "$value" "$NOW" "" "$by"
         echo "$key: $value, standing, until settings end $key"
@@ -534,8 +539,8 @@ cmd_promote() {
     slug=$(tr 'A-Z._' 'a-z--' <<< "$key")
     branch="settings-promote-$slug"
     title="feat(settings): $key $val, was $cur (settings promote)"
-    # shellcheck source=../lib/session-outcomes.sh
-    . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/session-outcomes.sh"   # so_forge_remote, so_forgejo_auth, so_forgejo_get
+    # shellcheck source=../lib/forge-pr.sh
+    . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/forge-pr.sh"   # so_forge_remote, so_forgejo_auth, so_forgejo_get
     local -A FJ=() REMOTE=() BASE=()
     promote_forges "$dry"
     if ((dry)); then promote_dry_run; return 0; fi
@@ -732,7 +737,6 @@ case "${1:-}" in
     why) shift; cmd_why "$@" ;;
     promote) shift; cmd_promote "$@" ;;
     env) shift; cmd_env "$@" ;;
-    kpi) shift; [[ $# == 1 ]] || usage; core kpi-lines "$1" ;;
     overrides) shift; cmd_overrides "$@" ;;
     *) usage ;;
 esac

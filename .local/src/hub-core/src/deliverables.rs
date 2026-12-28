@@ -13,7 +13,7 @@ use crate::epics::{self, Chain, Epic};
 use crate::session_actions::Runner;
 use crate::table::{Row, Val};
 
-/// How many projects with no feature epic the coverage line names before it says `+N more`.
+/// How many projects with no feature epic the no-epic line names before it says `+N more`.
 pub const NAMED: usize = 6;
 
 /// What the percent and the done cell mean, printed under the table on both surfaces.
@@ -156,6 +156,8 @@ pub struct Deliverables {
     /// coverage line: every surface prints them word for word.
     pub says: crate::display::Shown,
     pub coverage_says: Shown,
+    /// The projects with open rows and no feature epic; None when every one has an epic.
+    pub no_epic_says: Option<Shown>,
     pub legend: &'static str,
 }
 
@@ -273,6 +275,7 @@ pub fn build(chains: &[Chain], zone: chrono::FixedOffset) -> Deliverables {
         rows.len()
     );
     let coverage_says = Shown::note(&coverage_line(&cov));
+    let no_epic_says = no_epic_line(&cov).map(|l| Shown::note(&l));
     Deliverables {
         rows,
         verify,
@@ -281,11 +284,12 @@ pub fn build(chains: &[Chain], zone: chrono::FixedOffset) -> Deliverables {
         coverage: cov,
         says: Shown::note(&says),
         coverage_says,
+        no_epic_says,
         legend: LEGEND,
     }
 }
 
-/// `Coverage: 1,013 linked / 2,600 open rows (39%); no feature epic: a, b (+2 more)`.
+/// `Coverage: 1,013 linked / 2,600 open rows (39%)`.
 pub fn coverage_line(c: &Coverage) -> String {
     let pct = if c.open_rows == 0 {
         String::new()
@@ -295,25 +299,21 @@ pub fn coverage_line(c: &Coverage) -> String {
             (f64::from(c.linked) * 100.0 / f64::from(c.open_rows)).round() as u32
         )
     };
-    let mut s = format!(
+    format!(
         "Coverage: {} linked / {} open rows{pct}",
         grouped(c.linked),
         grouped(c.open_rows)
-    );
-    if !c.none.is_empty() {
-        let named = c
-            .none
-            .iter()
-            .take(NAMED)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(", ");
-        s += &format!("; no feature epic: {named}");
-        if c.none.len() > NAMED {
-            s += &format!(" (+{} more)", c.none.len() - NAMED);
-        }
-    }
-    s
+    )
+}
+
+/// `no feature epic: a, b (+2 more)`; None when no project lacks one.
+pub fn no_epic_line(c: &Coverage) -> Option<String> {
+    let named = c.none.iter().take(NAMED).cloned().collect::<Vec<_>>();
+    let more = match c.none.len().saturating_sub(NAMED) {
+        0 => String::new(),
+        n => format!(" (+{n} more)"),
+    };
+    (!named.is_empty()).then(|| format!("no feature epic: {}{more}", named.join(", ")))
 }
 
 #[cfg(test)]
@@ -443,8 +443,9 @@ mod tests {
         );
         assert_eq!(
             got().coverage_says,
-            "Coverage: 74 linked / 79 open rows (94%); no feature epic: home-config"
+            "Coverage: 74 linked / 79 open rows (94%)"
         );
+        assert_eq!(got().no_epic_says.unwrap(), "no feature epic: home-config");
     }
 
     #[test]
@@ -456,8 +457,13 @@ mod tests {
         };
         assert_eq!(
             coverage_line(&c),
-            "Coverage: 1,013 linked / 2,600 open rows (39%); no feature epic: p1, p2, p3, p4, p5, p6 (+2 more)"
+            "Coverage: 1,013 linked / 2,600 open rows (39%)"
         );
+        assert_eq!(
+            no_epic_line(&c).as_deref(),
+            Some("no feature epic: p1, p2, p3, p4, p5, p6 (+2 more)")
+        );
+        assert_eq!(no_epic_line(&Coverage::default()), None);
         assert_eq!(
             coverage_line(&Coverage::default()),
             "Coverage: 0 linked / 0 open rows"

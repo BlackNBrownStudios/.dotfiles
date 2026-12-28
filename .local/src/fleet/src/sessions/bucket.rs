@@ -4,13 +4,13 @@
 //! (git, PRs, the queue, the transcript) are gathered by the pass before it.
 //!
 //! The arguments keep the bash positions, so the pass passes the same list it passed the bash
-//! function (`lib/core.sh` session_bucket documents each position): `Facts` names them. A position read as a
+//! function: `Facts` documents each. A position read as a
 //! number that is not one compares false both ways, as `[ x -gt 0 ]` does in bash.
 
 use crate::ere::Ere;
 use std::ops::ControlFlow::{self, Break, Continue};
 
-/// The settings the classifier reads: the entry's FLEET_IDLE_MIN, FLEET_SHELL_STALE_MIN,
+/// The settings the classifier reads (conf.rs): FLEET_IDLE_MIN, FLEET_SHELL_STALE_MIN,
 /// HUNG_REASON, ENDED_REASON and CANARY_SLUG_RE.
 pub struct Rule {
     pub idle_min: i64,
@@ -21,7 +21,47 @@ pub struct Rule {
     pub canary: String,
 }
 
-/// session_bucket's arguments, by their 1-based bash position.
+/// session_bucket's arguments, by their 1-based bash position:
+///
+/// ```text
+/// session_bucket <status> <plan: 1 when status is waiting on an ExitPlanMode approval, else 0> <asks> <heavy 0|1> <idle_min> <git 0|1> \
+///                <dirty> <ahead> <pr#|-> <pr_state|-> <ci PASS|FAIL|NOSTART|PENDING|NONE|-> <head_in_pr 0|1> \
+///                <main_red: workflows this session's merged PR is a suspect for, or -> \
+///                <phases: - (no plan file) | missing (a recorded plan file that is nowhere) | none (no checklist) | done/total> <next phase|-> \
+///                <conflicts: yes|no|- (merging the default branch in would conflict)> \
+///                <open job: gate|queue|test|build|checkout|agent|human|jobs|none|hung|wait|ended|- (agent-panel's open_job, or a live gate/test/build process in the worktree or under its claude: live_wait; hung: self_wait, a shell waiting on itself; wait: self_wait, a tail --pid on another process or a gh event listen; ended: watched_gate, a pgrep loop on a gate that no longer runs; - unknown)> \
+///                <dirty names: the first dirty paths, shown beside the count, or -> \
+///                <landed: this session's own PRs ("#N,#M") when its transcript names a merged one,
+///                 none open and every state known (a closed one was replaced or dropped), else
+///                 the merged PR its done queue item recorded (a landing train's), or -;
+///                 a session in the main checkout lands from worktrees, so its branch never has
+///                 a PR of its own>
+///                <item: the queue item this session worked, by its sessions: or session:, as
+///                 own:<slug>[,<slug>...] while one runs here, moved:<slug> (<where>) once it is done,
+///                 requeued or running in another session,
+///                 review:<slug> pr <n|-> parked here in review (<n>, the item's PR, is handed off),
+///                 handed:<slug> pr <n> when another open item names the open PR in its pr: or open_pr: or is its land step (handed.rs handed_item), handed:row:<id> pr <n>
+///                 when the item was returned to its gated board row and the row names the PR (handed back), or ->
+///                [<landing wait: "train #T", the open landing train the OPEN PR rides (train_of), "the landing queue" (queued_in),
+///                 "slot holder #H", the PR whose slot refused it (slot_refuser), "lapsed train #T" when nothing lands
+///                 that train (landing.rs train_lapse), the item's validate wait or "failed <validate slug>" (landing.rs pr_wait), or ->]
+///                [<cron: yes when a recurring cron the session scheduled is still live (wakes.rs wake_facts), or ->]
+///                [<merged PRs: work_blockers' 23rd, - here>]
+///                [<carried: the live items its own running items filed (carried_by) and the open PRs they record (item_open_prs, "<repo>#<n>"), comma-separated, or ->]
+///                [<detached: an idle session's gate, test or queue process (probes.rs detached_gate) runs detached: the session's next
+///                 wake-up (wakes.rs wake_facts' wake, not tied to the gate's end), none when it has none, or - when no such process runs>]
+///                [<landers: its own running items own_parked_pr stamped pr_owner: land (handoffs.rs item_landers), comma-separated, or ->]
+///                [<asked: 1 when its last turn ended asking the human (the panel's asks_human: a question, a step for them, an open dialog), else 0 or ->]
+///   -> "<bucket> <reason>"
+/// ```
+///
+/// `<git>` is 1 in a repo, 0 outside one, gone when the cwd itself no longer exists (a reaped worktree).
+/// Who must act decides before whether the session is active: an ask waits on the human, and
+/// a PR that is otherwise ready but cannot merge wastes the wait, however busy the session is.
+/// Ready is green checks, or no checks and the session idle. A conflict on a red or running PR
+/// only rides along in the reason of its other bucket: resolving it before the PR is ready
+/// invites the next conflict and a fresh gate. On 2026-11-02 main's submodule pin moved
+/// several times and ~30 open PRs drew 55 conflict nudges in 6h, most of them not ready.
 #[derive(Clone)]
 pub struct Facts(Vec<String>);
 
@@ -144,6 +184,9 @@ impl Facts {
     }
     fn carried(&self) -> &str {
         self.or_dash(24)
+    }
+    fn asked(&self) -> &str {
+        self.raw(27)
     }
     fn landers(&self) -> &str {
         self.or_dash(26)
@@ -495,9 +538,25 @@ pub fn session_bucket(f: &Facts, rule: &Rule) -> String {
         "shell" => shell_note(f, rule, cn),
         _ => Continue(String::new()),
     };
-    match note {
+    let b = match note {
         Break(b) => b,
         Continue(note) => format!("{}{cn}{note}", bucket_facts(f, rule)),
+    };
+    asked_bucket(f, b)
+}
+
+/// A stall whose last turn handed the human a question or a step waits on them, filed as an ask or
+/// not: hub %1014 slippi (2026-12-22) handed the human a sudo install step, filed no ask and read
+/// STALLED for 14h, drawing nudges its busy prompt refused and tripping fleet-bottleneck. Only a
+/// stall turns, and only with no subagent or detached job running: working, finished and conflict
+/// facts stay what they were, and the stall's reason rides along.
+fn asked_bucket(f: &Facts, b: String) -> String {
+    let running = f.job() == "agent" || f.or_dash(25) != "-";
+    match b.strip_prefix("STALLED").and_then(|r| r.strip_prefix(' ')) {
+        Some(why) if f.status() == "idle" && f.asked() == "1" && !running => {
+            format!("NEEDS its last turn hands you a question or a step ({why})")
+        }
+        _ => b,
     }
 }
 
@@ -658,6 +717,15 @@ pub fn work_blockers(ids: &str, f: &Facts, rule: &Rule) -> String {
         out = format!("{out}; {}", rule.hung);
     }
     out
+}
+
+/// The reasons a settled PR alone leaves, `state` MERGED or CLOSED: what `work_blockers` says of a session
+/// with that PR, every phase ticked and nothing else open or unlanded.
+pub fn settled_pr_blockers(pr: &str, state: &str, ci: &str, rule: &Rule) -> String {
+    let words = [
+        "idle", "0", "0", "0", "30", "1", "0", "0", pr, state, ci, "1", "-", "1/1", "-",
+    ];
+    work_blockers("", &Facts::new(&crate::call::strs(&words)), rule)
 }
 
 /// work_blockers' running answer: the reasons so far, whether the work counts as merged, whether
@@ -1158,6 +1226,46 @@ mod tests {
         let carried = run.with(24, "ucp-1");
         assert_eq!(session_bucket(&carried, &r), "WORKING clean, nothing on the branch, no plan file, its item coord is carried by live items: ucp-1");
         assert!(!session_finished(&carried, &r));
+    }
+
+    #[test]
+    fn a_turn_handing_the_human_a_step_reads_needs_not_stalled() {
+        // hub %1014 slippi, 2026-12-23: idle 4.2h, clean, its item running, its last turn handing
+        // the human a sudo install step with no ask filed; the prompt took no keys.
+        let r = rule();
+        let slippi = at(
+            "idle 0 0 0 252 1 0 0 - - - 1",
+            &[
+                (17, "none"),
+                (20, "own:set-up-slippi-melee-online-and-the-gamec"),
+            ],
+        );
+        assert!(session_bucket(&slippi, &r).starts_with("STALLED "));
+        let asked = slippi.with(27, "1");
+        assert_eq!(
+            session_bucket(&asked, &r),
+            "NEEDS its last turn hands you a question or a step (clean, nothing on the branch, no plan file, its item set-up-slippi-melee-online-and-the-gamec is running here)"
+        );
+        // A filed ask still says so; a busy turn is still working; the work half is unchanged.
+        assert_eq!(
+            session_bucket(&asked.with(3, "1"), &r),
+            "NEEDS 1 pending ask(s)"
+        );
+        assert_eq!(session_bucket(&asked.with(1, "busy"), &r), "WORKING busy");
+        assert_eq!(session_finished(&asked, &r), session_finished(&slippi, &r));
+        // Only a stall turns: a running subagent, a detached gate or a chat session keeps its
+        // bucket, and an ask carrying on past one keeps its suffix.
+        let sub = asked.with(5, "30").with(17, "agent");
+        assert!(session_bucket(&sub, &r).starts_with("WORKING subagent"));
+        // Past FLEET_SHELL_STALE_MIN a subagent or detached gate still running stalls, and stays one.
+        assert!(session_bucket(&asked.with(17, "agent"), &r).starts_with("STALLED "));
+        assert!(session_bucket(&asked.with(25, "none"), &r).starts_with("STALLED "));
+        let chat = at("idle 0 0 0 252 1 0 0 - - - 1", &[(27, "1")]);
+        assert!(session_bucket(&chat, &r).starts_with("CHAT "));
+        assert_eq!(
+            session_bucket(&sub.with(3, "1"), &r),
+            "NEEDS 1 pending ask(s), carrying on"
+        );
     }
 
     #[test]

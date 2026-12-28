@@ -4,29 +4,24 @@ use super::*;
 use crate::admission;
 
 /// Put `block` at the end of the human sheet's `## Inbox` (creating the sheet and the section
-/// as needed) and wake the triager. Lines already in the inbox are not written twice, so a
-/// writer that stopped part way can run again. Returns the sheet.
+/// as needed) and wake the triager. A line already in the inbox ([`inbox_twin`]) is not written
+/// twice, so a writer that stopped part way can run again. Returns the sheet and the inbox line
+/// that holds `block`: its first line, or the twin it kept.
 pub(crate) fn inbox_put(
     p: &Profile,
     proj_dir: &Path,
     name: &str,
     block: &[String],
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, String)> {
     let path = ensure_task_sheet(proj_dir, name)?;
     let content = fs::read_to_string(&path)?;
-    let have: Vec<String> = sheet::inbox_lines(&content)
-        .into_iter()
-        .map(|l| l.raw)
-        .collect();
-    if block
-        .first()
-        .is_some_and(|b| have.contains(&b.trim_end().to_string()))
-    {
-        return Ok(path);
+    let first = block.first().map_or("", |b| b.trim_end());
+    if let Some(twin) = inbox_twin(&sheet::inbox_lines(&content), first) {
+        return Ok((path, twin));
     }
     write_sheet(&path, &sheet::put_in_inbox(&content, block))?;
     inbox_changed(p);
-    Ok(path)
+    Ok((path, first.to_string()))
 }
 
 /// The file every inbox writer touches, the event the triager's path unit waits on:
@@ -635,7 +630,7 @@ pub(super) fn inbox_followup(
     details: &[String],
 ) -> Result<i32> {
     overlap(p, name, text, writer);
-    let text = &without_origin(text);
+    let text = &crate::reasons::priced(&without_origin(text))?;
     let board = lane == Lane::Agent && !crate::epics::is_epic(text);
     let agent = if board { "#agent " } else { "" };
     let want = want.map(|w| format!(" #want/{w}")).unwrap_or_default();
@@ -775,6 +770,7 @@ pub(super) fn new_rows(
     let mut block = Vec::new();
     for (k, text) in texts.iter().enumerate() {
         let typed = md::one_priority(&format!("- [ ] {}", text.trim()));
+        let typed = crate::reasons::priced(&typed)?;
         crate::reasons::refuse_bad("", &typed)?;
         crate::at_gate::refuse_unread("", &typed)?;
         let typed = relinked_row(&ix, typed);
@@ -1015,6 +1011,7 @@ pub(super) fn file_via(
     };
     commit_filing(log, name, &src, &rest, &dest, &filed)?;
     report_filing(p, name, how, &line, &dest, &filed);
+    warn_filed(&filed);
     Ok(0)
 }
 
@@ -1260,6 +1257,18 @@ fn commit_filing(
         ),
     );
     Ok(())
+}
+
+/// [`warn_long`] on what the filing leaves: the rows it wrote, or the row it joined, whose brief
+/// took the line's details.
+fn warn_filed(filed: &Filed) {
+    match filed.dup_id.as_deref() {
+        Some(id) => {
+            let joined = |l: &str| md::row_id(l).as_deref() == Some(id);
+            warn_long(edited_agent_row(&filed.new_dest, joined))
+        }
+        None => warn_long(open_rows(&filed.written)),
+    }
 }
 
 /// The `filed` or `dup` ingest event, and what a caller reads on stdout: the line, the twin it

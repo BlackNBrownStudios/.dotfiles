@@ -141,8 +141,7 @@ test("the model cut draws the server's columns, order and sort, with its evaluat
   assert.match(h, /<td class="n">0\.88<\/td>/, "landed rate");
   assert.match(h, /<td class=" warn">mixed<\/td>/, "a joined evaluation is flagged");
   assert.match(h, /<td class="n">9\.0B<\/td>/);
-  assert.match(h, /fleet-bench models over 7d, per family \(opus\), queue items only/);
-  assert.match(h, /2 of 2 rows, \$40\.00\./);
+  assert.match(h, /<div class="muted fold">2 of 2 rows, \$40\.00<\/div><div class="muted fold">landed, redo, rev and \$\/PR over 7d<\/div>/, "a row each: what the columns count is the README's");
   assert.match(h, /<button class="on" data-cv="by" data-cval="model">model<\/button>/);
   assert.match(h, /<button class="on" data-cv="w" data-cval="7d">7d<\/button>/);
   assert.match(h, /href="https:\/\/grafana\.example\/d\/kb-agents-overview"/);
@@ -203,7 +202,6 @@ test("Consumers start open after Burn, green or red, and the reader's fold stays
   assert.match(quiet, /<div id="costs-cons-body" class="tbl-body"><div class="panel kb-scroll"><table class="tbl">/);
   assert.match(quiet, /<tr><td>version-summary<\/td><td>must<\/td><td>raw fast via gateway-fast<\/td><td>lazer-core \(key comms-triage\)<\/td><td>\$0\.02\/\$25\.00 30d<\/td><td>gemini-flash<\/td><td>ok<\/td><\/tr>/);
   assert.match(quiet, /<div>team low lazer-pool \$228\/\$50\.00 AT CAP per 1mo<\/div><div>aliases: fast -&gt; gpt-oss-120b; fallbacks: gpt-oss-120b -&gt; gemini-flash<\/div>/);
-  assert.match(quiet, /pri: the priority its conf declares/);
   const red = consumers({ level: "bad", head: sh("1 MISMATCH | 2 consumers: must 2"), rows: [consumer({ consumer: "nightly-thing", budget: sh("lazer-pool (key claude-reserve)"), status: "MISMATCH: lazer-pool is low priority", mismatch: true, level: "bad" })] });
   red.table = { ...red.table, total: 1, shown: 1, states: [{ name: "all", n: 1 }, { name: "mismatch", n: 1, tone: "warn", means: sh("a runner on a budget of another priority") }] };
   const h = show(board({ consumers: red }));
@@ -265,9 +263,11 @@ test("the tool cut with no allocated dollars prints no dollars", () => {
   const note = "no snapshot in this window allocates dollars to tools yet: calls and tokens only";
   const h = show(board({ by: "tool", columns: ["tool", "calls", "tokens", "cost", "share"], unpriced: note, rows: [line({ tool: "Bash", calls: 40, tokens: 2e6, cost: 0, share: 0 })], table: { ...board().table, columns: LINE_COLS.map((k) => col(k)), sort: "", dir: "desc", total: 1, shown: 1 } }));
   assert.match(h, /<td class="n">-<\/td><td class="n">-<\/td><\/tr>/, "cost and share are unknown, not zero");
-  assert.match(h, new RegExp(`<span class="warn">${note}\\.</span>`));
-  assert.match(h, /1 of 1 rows, -\./);
-  assert.doesNotMatch(h, /fleet-bench/, "the evaluation note is the model and harness cuts' only");
+  assert.match(h, new RegExp(`<div class="warn">${note}</div>`));
+  assert.match(h, /1 of 1 rows, -</, "no dollars, so nothing says they are allocated");
+  const paid = show(board({ by: "tool", columns: ["tool", "calls", "tokens", "cost", "share"], rows: [line({ tool: "Bash", calls: 40, tokens: 2e6, cost: 40, share: 100 })], table: { ...board().table, columns: LINE_COLS.map((k) => col(k)), sort: "", dir: "desc", total: 1, shown: 1 } }));
+  assert.match(paid, /1 of 1 rows, \$40\.00, allocated, not metered</);
+  assert.doesNotMatch(paid, /\$\/PR over/, "only the model and harness cuts have an evaluation window");
 });
 
 test("an empty query result is told apart from an empty window", () => {
@@ -313,7 +313,7 @@ test("the burn section leads the tab: headline, drip with its hold link, pace an
   assert.match(h, /at this burn: main [^;]+; if idle: all by /);
   assert.match(h, /<td>bnb<\/td><td>claude<\/td><td class="n">17<\/td><td>.*?<\/td><td class="n">7%<\/td><td class="n">1%<\/td><td class="n">-<\/td><td class="ok">room, 4 points spare<\/td><td class="n warn">1\.97<\/td><td class="n">0\.56<\/td><td>after reset<\/td>/, "an account over its sustainable rate is amber; burn that never gets there is after the reset");
   assert.doesNotMatch(h, /<td class="n warn">0\.45/, "keeps/h is never amber");
-  assert.match(h, /<div class="muted fold">pts\/h: points of a weekly limit an hour; gone: the share of the week gone<\/div>/, "the terms come from hub-core's one legend");
+  assert.doesNotMatch(h, /points of a weekly limit an hour|the priority its conf declares/, "the terms are the README's (ar-11133)");
 });
 
 test("every term hub-core's burn::LEGEND defines, bar the headline's unit, is a column this page prints", () => {
@@ -366,7 +366,7 @@ const sections = (sort = null) => ({
   days: 7, head: "598 PRs in 7d, 52% first try, 145 gate min per PR, 116 greens lost", columns: SEC_KEYS, headers: ["section", "PRs", "first try", "gate reds/PR", "gate min/PR", "gate h", "greens lost", "cost/PR", "tokens/PR", "work min/PR"],
   all: ["All PRs", "598", "52%", "0.98", "145", "1109", "116", "$7.33", "14M", "34"],
   rows: [["Assets/Playground/Tests", "417", "48%", "1.07", "156", "1035", "107", "$6.96", "13M", "36"], ["docs", "472", "45%", "1.13", "163", "1002", "103", "-", "-", "-"]],
-  notes: [sh("A PR counts in every section it touches, so the rows add up to more than All PRs."), sh("Cost, tokens and work min cover only the PRs a session claims (339 of 598 in All PRs).")],
+  notes: [sh("Cost, tokens and work min cover only the PRs a session claims (339 of 598 in All PRs).")],
   table: { ...board().table, total: 2, shown: 2, columns: SEC_KEYS.map((k) => (k === sort ? col(k, "desc", [k, "asc"]) : col(k, null, [k, "desc"]))) },
 });
 
@@ -381,7 +381,7 @@ test("the Sections block starts open with its window, All PRs on top and both ca
   assert.ok(h.indexOf("All PRs</td>") < h.indexOf("Assets/Playground/Tests</td>"), "All PRs is first");
   assert.ok(h.indexOf("Assets/Playground/Tests</td>") < h.indexOf("docs</td>"), "the server's order is kept");
   assert.match(h, /tr class="allrow"/);
-  assert.match(h, /A PR counts in every section it touches[\s\S]*only the PRs a session claims \(339 of 598/);
+  assert.match(h, /only the PRs a session claims \(339 of 598/);
   assert.match(h, /<td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><\/tr>/, "no claimed session is a dash");
 });
 
@@ -438,7 +438,7 @@ const CPU_KEYS = ["unit", "run", "at", "runs", "cpu_s", "wall_h", "cores", "chan
 const cpu = () => ({
   head: sh("agent-web.service: 0.93 cores at P2 (2026-12-07), 0.10 at P91 (2026-12-21), -89%"), columns: CPU_KEYS, headers: ["service", "run", "at", "runs", "cpu s", "wall h", "cores", "vs base"],
   rows: [["agent-web.service", "P91", "2026-12-21 17:30", "1*", "8640", "24.0", "0.10", "-89%"], ["agent-web.service", "P2", "2026-12-07 11:47", "54", "80564", "-", "0.93", "base"]],
-  notes: [sh("Cores are CPU seconds over the run's window, every run alike.")],
+  notes: [sh("razer: no reading before 12-20")],
   table: { ...board().table, total: 2, shown: 2, columns: CPU_KEYS.map((k) => col(k, null, [k, "desc"])) },
 });
 
@@ -448,6 +448,7 @@ test("the CPU block draws the headline, its own search and one row per run, and 
   assert.match(h, /<div class="panel">agent-web\.service: 0\.93 cores at P2 \(2026-12-07\), 0\.10 at P91 \(2026-12-21\), -89%<\/div>/);
   assert.match(h, /<input id="costs-cpu-q" data-tsearch placeholder="search, or unit:agent-web"/);
   assert.match(h, /<td class="">agent-web\.service<\/td><td class="">P91<\/td><td class="">2026-12-21 17:30<\/td><td class="n">1\*<\/td>[\s\S]*<td class="n">-89%<\/td>/);
+  assert.match(h, /<summary>Notes<\/summary><div class="muted">razer: no reading before 12-20<\/div>/, "a run's note is in the shut Notes fold");
   assert.doesNotMatch(show(board()), /sec-cpu/);
   assert.doesNotMatch(show(board({ cpu: { ...cpu(), rows: [], table: null } })), /sec-cpu/);
 });
@@ -538,7 +539,7 @@ test("the tokens section starts open while fresh, with the week in its body", ()
   const h = tail(tokens());
   assert.match(h, /<details class="csec" data-k="tokens" id="sec-tokens" open><summary><h2 class="sec">Where the tokens go<\/h2><\/summary><div class="panel"><div class="seg fseg">/);
   assert.match(h, /data-tbl="t"><div id="costs-tok-tiles">/, "the tool rows search and sort under their own keys");
-  assert.match(h, /7d: 18\.0B context, [^,]+, tool output carried 15%/);
+  assert.match(h, /7d: 18\.0B context, [^,]+, tools 15%<\/div>/);
   assert.match(h, /by tool/);
   assert.doesNotMatch(h, /by Bash command/, "the commands table moved into the Bash row");
   assert.match(h, /82\.3%/);
@@ -669,6 +670,7 @@ test("open, it draws the slowest tools, the error classes and the dearest models
   f.open = { langfuse: true };
   const h = lsec(tokens({ langfuse: { figures: lfFigures(), why: null } }));
   assert.match(h, /<td><a href="#costs\/tokens\?tok=Bash">Bash<\/a><\/td><td class="n">35,243<\/td><td class="n">99ms<\/td><td class="n">17\.5s<\/td>/, "Bash links to its commands, each with its time");
+  assert.match(h, /<details class="cfold" data-k="langfuse-counts"><summary>Errors by class, and the gateway<\/summary>/, "the classes are a closed fold");
   assert.match(h, /854 of 38,947 executions \(ShellError 781\)/);
   assert.match(h, /194 calls, 26 errors \(invalid_key 16\)/);
   assert.match(h, /claude-sonnet-5\.5 \$3\.45, 14 more/);
@@ -696,32 +698,30 @@ test("a snapshot from before the reader has no langfuse key and still draws the 
 
 test("the fleet figure is Spend's first tile, and its coverage words sit under the spend table; every % is of the fleet", () => {
   const fleet_cost = { why: null, usd: chip("$849"), cash: chip("$310"), burn: chip("$538"), as_of: 1700000000, stale: false,
-    coverage: sh("71% of tokens estimated: 280 of 458 sessions have no cost telemetry"),
+    coverage: sh("71% of tokens estimated, in 280 of 458 sessions"),
     unpriced: [sh("32M tokens of claude-sonnet-4-6 in 3 sessions not in the total, no billed sessions")],
     foot: sh("% is of the whole fleet's figure for the day. \"est.\" is priced from tokens at rates fitted to measured sessions.") };
   const h = show(board({ fleet_cost, day: liveDay() }));
   assert.ok(h.indexOf("fleet 24h") < h.indexOf("spend 7d") && h.indexOf("sec-sessions") < h.indexOf("sec-burn"), "the whole figure is the first answer");
   assert.match(h, /<span class="tl">fleet 24h<\/span><span class="tv">about \$849<\/span><\/div>/, "a shared tile, its figure only while fresh");
-  assert.match(h, /<div class="muted">71% of tokens estimated: 280 of 458 sessions/, "the live day carries the coverage words");
+  assert.match(h, /<div class="muted">71% of tokens estimated, in 280 of 458 sessions/, "the live day carries the coverage words");
   assert.match(h, /not in the total/);
-  assert.match(h, /% is of the whole fleet&#39;s figure for the day/);
+  assert.doesNotMatch(h, /% is of the whole fleet/, "how a figure is made is the README's");
   assert.doesNotMatch(h, /sec-fleet|Who spent the 24h/, "the fleet section is gone: the table is the one place");
   assert.match(show(board({ fleet_cost: { ...fleet_cost, stale: true }, day: liveDay() })), /class="warn">stale, as of /);
-  // a snapshot day is not the live figure: no coverage words, the foot stays
+  // a snapshot day is not the live figure: no coverage words
   const past = show(board({ fleet_cost, day: { ...liveDay(), day: "2026-11-09", live: false } }));
   assert.doesNotMatch(past, /71% of tokens estimated/);
-  assert.match(past, /% is of the whole fleet/);
   // negative control: nothing read says so, never a $0 table
   const none = show(board({ fleet_cost: { why: sh("nothing read: no file") }, day: liveDay() }));
   assert.match(none, /fleet 24h<\/span><span class="tv">-<\/span><span class="ts1"><span class="warn">nothing read: no file/);
-  assert.doesNotMatch(none, /% is of the whole fleet/);
 });
 
 // hub_core::spend_history::DayView as serialized: the live day grouped by who.
 const tot = (name, sessions, cost, share, per_session, est = 0) => ({ name, sessions, cost, share, est, per_session });
 const liveDay = (o = {}) => ({
-  day: "24h", head: sh("last 24h: 4 sessions, $120 of the day's $130"), why: null, group: "who", cuts: ["who", "project", "harness", "account", "sessions"], live: true, has_live: true,
-  in_group: "", open: null, outside: sh("+$10 not in a session row (helper calls and the gateway)"), more: 0, shown_usd: chip("$0.00"), rows: [], table: null, series: null,
+  day: "24h", head: sh("last 24h"), why: null, group: "who", cuts: ["who", "project", "harness", "account", "sessions"], live: true, has_live: true,
+  in_group: "", open: null, outside: sh("+$10 not in a session row"), more: 0, shown_usd: chip("$0.00"), rows: [], table: null, series: null,
   total: tot("total", 4, 120, 92.3, 30, 25),
   groups: [tot("queue items", 2, 90, 69.2, 45, 30), tot("dream", 1, 10, 7.7, 10)], ...o,
 });
@@ -730,13 +730,16 @@ test("the spend table opens grouped with the total row on top; a group row opens
   const h = show(board({ day: liveDay() }));
   const t = h.slice(h.indexOf('id="sec-sessions"'), h.indexOf('id="sec-table"'));
   assert.match(t, /<h2 class="sec">Spend table <span class="n">2<\/span><\/h2>/, "a count of the groups");
-  assert.match(t, /<span class="muted">Day<\/span> last 24h: 4 sessions, \$120 of the day&#39;s \$130/);
+  assert.doesNotMatch(t, /of the day&#39;s|of the day's|\$130/, "the day's figure is the FLEET 24H tile's alone");
+  assert.equal(t.match(/not in a session row/g)?.length, 1, "one line says why the tile and the total row differ");
+  assert.match(t, /<div class="muted">\+\$10 not in a session row<\/div>/);
+  assert.equal(t.match(/last 24h/g)?.length, 1, "the switch alone names the day");
+  assert.doesNotMatch(show(board({ day: liveDay({ outside: sh("") }) })), /not in a session row/, "no gap, no line");
   assert.match(t, /<div class="seg fseg"><span class="muted">group<\/span><button class="on" data-cv="g" data-cval="who">who<\/button><button class="" data-cv="g" data-cval="project">project<\/button>/);
   assert.match(t, /<button class="on" data-cv="day" data-cval="">last 24h<\/button>/, "the live day is the one on");
   assert.ok(t.indexOf("<td>total</td>") < t.indexOf("<td>queue items</td>"), "the total row is on top");
   assert.match(t, /<tr class="allrow"><td>total<\/td><td class="n">4<\/td><td class="n">\$120<\/td><td class="n">92%<\/td><td class="n">\$30\.00<\/td><td class="n">25%<\/td><\/tr>/);
   assert.match(t, /<tr data-grp="queue items" class=""><td>queue items<\/td>/, "a group row opens it");
-  assert.doesNotMatch(t, /not in a session row/, "the total row says the day's sum; the gap's caption is the README's");
   assert.doesNotMatch(t, /data-sid/, "groups, not sessions");
   assert.match(t, /<div data-tbl="gr"><div id="costs-grp-tiles"><\/div><div class="tqbar"><input id="costs-grp-q" data-tsearch/, "the groups search and sort under their own keys");
   assert.doesNotMatch(t, /data-grp=""/, "nowhere to go back to from the groups");
@@ -776,7 +779,9 @@ test("the spend table opens grouped with the total row on top; a group row opens
   const past = show(board({ day: liveDay({ day: "2026-11-09", live: false }) }));
   assert.match(past, /<button class="" data-cv="day" data-cval="">last 24h<\/button><button class="on" data-cv="day" data-cval="2026-11-09">2026-11-09<\/button>/);
   // no live file: no live button, only the snapshot
-  assert.doesNotMatch(show(board({ day: liveDay({ has_live: false, live: false }) })), /data-cv="day"/);
+  const only = show(board({ day: liveDay({ day: "2026-11-09", head: sh("2026-11-09"), has_live: false, live: false }) }));
+  assert.doesNotMatch(only, /data-cv="day"/);
+  assert.match(only, /<span class="muted">day<\/span> 2026-11-09<\/div>/, "with no switch the day is still named");
   // negative control: no day says why
   assert.match(show(board({ day: { day: "", why: sh("no snapshot keeps session rows yet"), head: sh("") } })), /no snapshot keeps session rows yet/);
 });
@@ -791,7 +796,7 @@ test("spend: the 30-day chart and month bars, period rows with $/session, then t
     older: 3, missing: 2, stale: false, note: sh("est. is the share priced from tokens"), chart, months: [bar("2026-11", 130, 80, 50)],
     table: { q: "", state: "", sort: "", dir: "desc", total: 3, shown: 3, states: [], columns: ["period", "total", "days", "per_day", "per_session", "vs_prev", "est", "landed", "per_pr", "fleet"].map((k) => col(k)), facets: [] } };
   const srow = (sid, session, cost) => ({ sid, session, who: "dream", project: "dotfiles", harness: "claude", cost, share: cost, est: 0, days: 2 });
-  const day = { ...liveDay({ day: "2026-11-09", live: false, group: "sessions", head: sh("2026-11-09: 2 sessions, $95 of the day's $100"), outside: sh(""), groups: [], in_group: "" }),
+  const day = { ...liveDay({ day: "2026-11-09", live: false, group: "sessions", head: sh("2026-11-09"), outside: sh("+$5 not in a session row"), groups: [], in_group: "" }),
     rows: [srow("c", "big run", 90), srow("b", "shepherd", 5)], shown_usd: chip("$95"),
     table: { q: "", state: "", sort: "", dir: "desc", total: 2, shown: 2, states: [], columns: ["session", "who", "project", "harness", "cost", "share", "est", "days"].map((k) => col(k)), facets: [] },
     series: { sid: "b", session: "shepherd", total: "$15", bars: [bar("2026-11-07", 10, 10, 0), bar("2026-11-08", null, 0, 0), bar("2026-11-09", 5, 5, 0)] } };
@@ -805,8 +810,9 @@ test("spend: the 30-day chart and month bars, period rows with $/session, then t
   assert.match(days, /height:60%;background:var\(--c1\)"><\/i><i style="height:40%;background:var\(--c-other\)/, "billed under estimated");
   assert.match(h, /By month<\/h3>.*data-key="2026-11"/s);
   assert.match(h, /id="sec-sessions" open><summary><h2 class="sec">Spend table <span class="n">2<\/span><\/h2><\/summary>/);
-  assert.match(h, /<div><span class="muted">Day<\/span> 2026-11-09: 2 sessions, \$95 of the day&#39;s \$100<\/div>/, "the day's figure is a fact under its head");
   const sess = h.slice(h.indexOf('id="sec-sessions"'), h.indexOf('id="sec-spend"'));
+  assert.doesNotMatch(sess, /of the day&#39;s|of the day's/, "a snapshot day's sum is the total row's alone");
+  assert.equal(sess.match(/\+\$5 not in a session row/g)?.length, 1, "one line for what the rows miss");
   assert.doesNotMatch(sess, /spend-dq|data-dq|tfacet|<select/, "no search box, no dropdowns over the sessions");
   assert.match(sess, /<th[^>]*data-label="who"/, "who is a column of the sessions");
   assert.doesNotMatch(sess, /data-label="origin"|data-label="agent"/, "origin and agent are who now");
@@ -817,7 +823,6 @@ test("spend: the 30-day chart and month bars, period rows with $/session, then t
   assert.ok(h.indexOf("Year, month and day rows") > h.indexOf("big run"), "the spend table comes before the period rows");
   const per = h.slice(h.indexOf('data-tbl="h"'));
   assert.equal(per.match(/data-label="\$\/session"/g)?.length, 1, "one $/session column");
-  assert.match(per, /\$\/session: what one session cost on an average day/);
   assert.match(h, /<tr class="allrow"><td>2026-11<\/td><td class="n">\$14,210<\/td><td class="n">9<\/td><td class="n">\$1,579<\/td><td class="n">\$2\.51<\/td><td class="n">\+43%<\/td><td class="n">21%<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><\/tr>/);
   assert.match(h, /<tr class=""><td>11-09<\/td>.*?<td class="n">21%<\/td><td class="n">8<\/td><td class="n">\$164<\/td><td class="n">35%<\/td><\/tr>/, "a day row carries its landed items, $ per PR and fleet share");
   for (const label of ["landed", "$/PR", "fleet"]) assert.ok(per.includes(`data-label="${label}"`), `the ${label} column`);
@@ -1000,9 +1005,9 @@ test("Allowance draws what is in force and what it lets through, and links to Se
   assert.match(h, /400% \(window to Tue 22:00\), default 200%/);
   assert.match(h, /<span class="burn warn">4\.52\/h now<\/span> against 1\.37\/h sustainable and 5\.50\/h allowed, 3 spare sessions/, "over sustainable and within the allowance is amber");
   assert.match(show(board({ pace: pace({ allowance: { ...pace().allowance, level: "bad" } }) })), /<span class="burn bad">4\.52\/h now/, "the view's verdict hues the figure, as the hub's does");
-  assert.match(show(board({ pace: pace({ allowance: { ...pace().allowance, lagging: true } }) })), /<span class="warn">claude-acct's figures are for the allowance before this one/, "a figure from before the change says so");
+  assert.match(show(board({ pace: pace({ allowance: { ...pace().allowance, lagging: true } }) })), /<span class="warn">figures from [^<]*, before this allowance<\/span>/, "a figure from before the change says so");
   const again = show(board());
-  assert.match(again, /claude-acct wrote the figures .*a change shows there on its next run\. Loosens only committed/);
+  assert.match(again, /<div class="muted fold">figures from [^<]*, change it in <a /);
   assert.match(again, /<a href="#settings">Settings<\/a>/, "the edit lives on Settings");
 });
 

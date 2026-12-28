@@ -108,7 +108,7 @@ windows_of() { "${REAL_TMUX}" -L "$1" list-windows -t "=$2" -F '#{window_name}' 
   run "$TMX" ensure "$SRV_A"
   assert_success
   assert_equal "$(sessions_of "$SRV_A" | tr '\n' ' ')" 'main '
-  assert_equal "$(windows_of "$SRV_A" main | tr '\n' ' ')" "$(windows_of "$SRV_A" main | head -1) board "
+  assert_equal "$(windows_of "$SRV_A" main | tr '\n' ' ')" "$(windows_of "$SRV_A" main | awk 'NR<=1') board "
 }
 
 @test "a window line is idempotent and rebuilds only a missing window" {
@@ -591,7 +591,7 @@ fleet_state() {
 
   # Read the real indices back: base-index differs between configs.
   local first last
-  first="$("${REAL_TMUX}" -L "$SRV_A" list-windows -t '=one' -F '#{window_index}' | head -1)"
+  first="$("${REAL_TMUX}" -L "$SRV_A" list-windows -t '=one' -F '#{window_index}' | awk 'NR<=1')"
   last="$("${REAL_TMUX}" -L "$SRV_A" list-windows -t '=one' -F '#{window_index}' | tail -1)"
   [ "$first" != "$last" ]                       # the fixture must actually have two
   "${REAL_TMUX}" -L "$SRV_A" select-window -t "one:$first" 2>/dev/null

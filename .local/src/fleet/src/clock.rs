@@ -396,6 +396,16 @@ pub fn day_shape(s: &str) -> bool {
         })
 }
 
+/// Today's local date as a day number.
+pub fn today_num() -> i64 {
+    day_num(&local_day(now())).unwrap_or_default()
+}
+
+/// The `YYYY-MM-DD` of a day number.
+pub fn day_of(n: i64) -> String {
+    utc_z(n * 86400)[..10].to_string()
+}
+
 /// Days since 1970-01-01 of a `YYYY-MM-DD` (strptime's `%Y-%m-%d`, then timegm, which carries a
 /// day past its month into the next).
 pub fn day_num(s: &str) -> Option<i64> {

@@ -29,7 +29,7 @@ fn stamp(v: &Value, key: &str) -> Result<String, String> {
 }
 
 /// `(.key // alt)` as the text a jq string join shows.
-fn or_text(v: &Value, key: &str, alt: &str) -> String {
+pub(super) fn or_text(v: &Value, key: &str, alt: &str) -> String {
     let x = v.at(key);
     if x.truthy() {
         x.text()

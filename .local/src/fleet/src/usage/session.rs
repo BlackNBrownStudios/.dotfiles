@@ -31,13 +31,6 @@ const PROM_TIMEOUT: &str = "3"; // mechanism: a guard on an unreachable Promethe
 /// How far back a session's counters are read: Prometheus keeps a week.
 const RANGE: &str = "7d"; // mechanism: the store's own retention
 
-/// `prom::q`'s wait set for this process, unless the caller set one.
-pub fn bound_queries() {
-    if crate::var("PROM_TIMEOUT").is_empty() {
-        std::env::set_var("PROM_TIMEOUT", PROM_TIMEOUT);
-    }
-}
-
 /// `sum by (label)` of a counter's peak for this session. The peak, not the instant value: an ended
 /// session's series go stale after 5 minutes and read 0, and `increase()` drops each series' first
 /// sample. A counter reset (27 of 4,238 series in a week) loses what came before it, about 0.35% of
@@ -47,7 +40,7 @@ fn peaks(label: &str, metric: &str, id: &str) -> Vec<(String, f64)> {
     let range = range.as_deref().unwrap_or(RANGE);
     let query =
         format!("sum by ({label}) (max_over_time({metric}{{session_id=\"{id}\"}}[{range}]))");
-    let answer = agent_core::prom::q(&query, None).unwrap_or_default();
+    let answer = agent_core::prom::q_within(&query, None, PROM_TIMEOUT).unwrap_or_default();
     series(&json::parse(&answer).unwrap_or(Value::Null), label)
 }
 
@@ -238,7 +231,6 @@ pub fn run(argv: &[String]) -> i32 {
     if a.what.is_empty() {
         return super::usage("session <id> [--json]");
     }
-    bound_queries();
     let file = transcript::path_of(&agent_core::store::path("sessions"), &a.what);
     let u = Usage::of(&a.what, file);
     super::put(&match a.has("--json") {

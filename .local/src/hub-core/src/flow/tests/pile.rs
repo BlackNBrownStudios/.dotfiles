@@ -159,7 +159,7 @@ fn a_pile_in_running_names_no_owner() {
         (h.text.full(), h.key.as_str()),
         ("Bottleneck: running, 24h in 6, out 1.", "running")
     );
-    // NEGATIVE CONTROL: a hold on a link still heads the rail over any pile, red.
+    // NEGATIVE CONTROL: a hold on a link still heads the rail over any pile, neutral when a human set it.
     let hold = crate::settings_live::HoldRow {
         resource: "land".into(),
         by: "human".into(),
@@ -174,6 +174,6 @@ fn a_pile_in_running_names_no_owner() {
     let h = r.head.as_ref().unwrap();
     assert_eq!(
         (h.text.full(), h.tone),
-        ("Bottleneck: land held.", Level::Bad)
+        ("Bottleneck: land held.", Level::Neutral)
     );
 }

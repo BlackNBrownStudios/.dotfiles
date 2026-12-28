@@ -2,7 +2,7 @@
 # fleet-dispatch, what holds a pass: headroom, the load pace, the conf and the tier3 gate.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 51 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 53 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -17,7 +17,7 @@ load 'main'
   assert_failure
   queued_item old high "$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%SZ)"
   acct main:pace
-  run cmd_starved
+  run starved_run
   assert_failure
   assert_equal "$(cat "$NOTES_FIXTURE/room.n")" 1
 }
@@ -32,8 +32,8 @@ load 'main'
   row game agent gm-9 "- [ ] feat(game): waits on the human $T #ask/live1 <!-- id:gm-9 -->"
   # A machine held by load still names the dead gate, as the pass's row-state record reads it, and fails.
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  kpi_bar 99; run row_state_write; assert_success
-  run cmd_starved
+  run row_state_write; assert_success
+  run starved_run
   assert_failure
   assert_output --partial 'board rows gated on what can never clear, or that route did not move on two passes in a row:'
   assert_output --partial 'gm-8 (game, human): #ask/dead1 never clears: '
@@ -48,13 +48,13 @@ load 'main'
   row game agent gm-5 "- [x] feat(game): a row that was dropped $T <!-- id:gm-5 dropped: stale -->"
   row game agent gm-4 "- [ ] feat(game): waits on a dropped row $T #after/gm-5 <!-- id:gm-4 -->"
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  kpi_bar 99; run row_state_write; assert_success
+  run row_state_write; assert_success
   run cmd_route --dry-run
   assert_line --regexp $'^ungate\tgame\tgm-3\t#after/gm-404 waits on a row dropped or never filed: '
   assert_line --regexp $'^ungate\tgame\tgm-4\t#after/gm-5 waits on a row dropped or never filed: '
   refute_output --partial 'gm-2'
   # route has a move for them, so starved does not page them on the first record
-  run cmd_starved
+  run starved_run
   assert_success
   refute_output --partial 'gm-3 ('
   refute_output --partial 'gm-4 ('
@@ -70,15 +70,15 @@ load 'main'
   # Held by load, the pass prints its held line too; triage files a red under the evidence's last
   # line (fleet-bench's watch red lines), so that line is the dead row, not the held or the dry line.
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  kpi_bar 99; run row_state_write; assert_success
-  run cmd_starved
+  run row_state_write; assert_success
+  run starved_run
   assert_failure
   assert_output --partial 'trainee pool dry since '
   assert_equal "${lines[-1]}" '  gm-3 (game, waits): #after/2026-11-23 never clears: after 2026-11-23: no board row has that id; a date is an at gate: #at/2026-11-23/HHMM'
   # Negative control: with the gate gone (and the next pass's record), the dry pool alone trips nothing.
   notes ptask game --owner agent tag --remove after/2026-11-23 gm-3
   run row_state_write; assert_success
-  run cmd_starved
+  run starved_run
   assert_success
   refute_output --partial 'can never clear'
 }
@@ -101,30 +101,56 @@ load 'main'
 @test "headroom counts what could start now against each limit" {
   two_items
   export ACCT_FLEET_CAP=6 DISPATCH_STARVED_MIN=45
+  printf 'DISPATCH_STARVED_MIN=45\n' >> "$DISPATCH_CONF"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_success
   assert_equal "$(jq -r '[.could_start, .runnable, .slots_free, .held] | @tsv' <<<"$output")" $'2\t2\t6\t'
-  # The dispatch step's bound in the pipeline snapshot; the hold's start is read live from `stopped`, never here
-  assert_equal "$(jq -c '[.starved_min, has("held_since")]' <<<"$output")" '[45,false]'
+  # The fixed bound ignores an obsolete environment or conf value; the hold's start is read by stopped.
+  assert_equal "$(jq -c '[.starved_min, has("held_since")]' <<<"$output")" '[60,false]'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
   assert_output --partial 'could start now: 2 of 2 runnable (a pass starts what the gates allow, level mid)'
   assert_not_called 'wt new'
 }
 
-@test "headroom counts what the last pass held by its own gate id and cause, and could_start is what it would start (ar-10156)" {
+# The pass's own snapshot does count its holds: fleet_dispatch_run_gates_part5.bats, "a real pass leaves its headroom".
+@test "headroom --live judges the room now: a stale pass-held.tsv holds no item (ar-11150)" {
   two_items
   export ACCT_FLEET_CAP=6
   mkdir -p "$HOME/.local/state/agentctl/dispatch"
-  # the pass held fix-game on memory, a kick later on hold (the last record wins); a gone item counts for nothing
-  printf 'fix-game\tunits\tmemory on razer-laptop\nfix-game\thold\t\ngone-item\tunits\trun units\n' > "$HOME/.local/state/agentctl/dispatch/pass-held.tsv"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
+  # The last pass held both for room, which is free now.
+  printf 'fix-game\tunits\tmemory on razer-laptop\nfix-app\tpace\tpace\n' > "$HOME/.local/state/agentctl/dispatch/pass-held.tsv"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
   assert_success
-  assert_equal "$(jq -r '[.could_start, .runnable] | @tsv' <<<"$output")" $'1\t2'
-  assert_equal "$(jq -c .held_by <<<"$output")" '[{"kind":"hold","cause":"hold","n":1}]'
-  # NEGATIVE CONTROL: no record, nothing held by cause, both could start
-  rm "$HOME/.local/state/agentctl/dispatch/pass-held.tsv"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
-  assert_equal "$(jq -c '[.could_start, .held_by]' <<<"$output")" '[2,[]]'
+  assert_equal "$(jq -c '[.could_start, .runnable, .held, .held_by]' <<<"$output")" '[2,2,null,[]]'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --live
+  assert_output --partial 'could start now: 2 of 2 runnable'
+  # NEGATIVE CONTROL: a gate shut now still holds both, under its own id.
+  acct main:pace
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
+  assert_equal "$(jq -c '[.could_start, ([.held_by[].n] | add)]' <<<"$output")" '[0,2]'
+}
+
+# The one per-item hold a live read judges: another source's room leaves the gate open past an item claude alone may run.
+@test "headroom --live holds for room what claude alone may run, only while no account has room now (ar-11150)" {
+  route_ready
+  srcs reserve:ok:20
+  export ACCT_FLEET_CAP=6
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  printf '%s\tfix-menu\t{"claude_only":true}\n' "$(date +%F)" > "$FLEET_DISPATCH_DIR/lane-cache"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
+  assert_success
+  assert_equal "$(jq -c '[.could_start, .runnable, .held, .held_by]' <<<"$output")" '[0,1,null,[{"kind":"room","cause":"room","n":1}]]'
+  # A class under its min_live starts past a weekly pace, so its item is free on a pace refusal and held on a reserve one.
+  class_floors 0 0 1
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
+  assert_equal "$(jq -c '[.could_start, .runnable, .held_by]' <<<"$output")" '[1,1,[]]'
+  acct alt:reserve,pace:/home/u/.claude-personal
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
+  assert_equal "$(jq -c '[.could_start, .runnable, .held_by]' <<<"$output")" '[0,1,[{"kind":"room","cause":"room","n":1}]]'
+  # NEGATIVE CONTROL: an account has room again.
+  acct alt:ok:/home/u/.claude-personal
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json --live
+  assert_equal "$(jq -c '[.could_start, .runnable, .held, .held_by]' <<<"$output")" '[1,1,null,[]]'
 }
 
 @test "this machine's own run units are what its measured memory holds under the pace target, less room for the lease singletons to double (ar-7433)" {
@@ -203,23 +229,16 @@ load 'main'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
   assert_equal "$(jq -r .agent_cores <<<"$output")" 12
   assert_output --partial 'razer-laptop: load 9.0 on 12 agent cores is over the'
-  # room_share takes the same booking out: 2 + 4 of 11.2 leaves 46.
-  export MAX_LOAD=0.7
-  run room_share 100 2 16 4
-  assert_output 46
-  run dispatch_store cpuset-count 0-5,8-13
-  assert_output 12
-  run dispatch_store cpuset-count 'x'
-  assert_output ''
 }
 
-@test "headroom counts sessions started in the last few minutes against the load room, though the load has not moved" {
+@test "headroom counts a session just started against the load room by the part the 1-min load does not show yet" {
   two_items
-  export DISPATCH_START_LOAD=1
-  dispatch_started '-1 min' a; dispatch_started '-2 min' b; dispatch_started '-30 min' c
+  dispatch_started now a; dispatch_started '-4 min' b; dispatch_started '-30 min' c
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_success
-  assert_equal "$(jq -r '[.starting, .load_pending, .load_room] | @tsv' <<<"$output")" "$(printf '2\t2.0\t%s' "$(awk -v c="$(nproc)" 'BEGIN { printf "%g", c * 0.7 - 0.1 - 2 }')")"
+  # two in the window: the new one holds about a core, the one 4 min old about nothing (counted whole they held two)
+  jq -e '.starting == 2 and .load_pending >= 0.7 and .load_pending <= 1.1 and ((.load_room + .load_pending - 27.9) | fabs) < 0.11' <<<"$output" >/dev/null ||
+    fail "the starts held other than their unseen part: $output"
 }
 
 @test "a settle window that is not whole minutes stops dispatch with 78 before it counts a start (ar-3653)" {
@@ -236,16 +255,17 @@ load 'main'
 
 @test "a loop of hand starts is held once the starts not yet in the load fill the room, and an older start no longer counts" {
   two_items
-  export DISPATCH_START_LOAD="$(nproc)"
+  echo '27.90 27.90 27.90 1/1 1' > "$DISPATCH_LOADAVG"   # a tenth of a core under the pace: one start fills it
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.could_start, .starting] | @tsv' <<<"$output")" $'2\t0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
   assert_success
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.could_start, .starting] | @tsv' <<<"$output")" $'0\t1'
-  assert_equal "$(jq -r .held <<<"$output")" "load 0.10 plus $(nproc).0 for 1 started in the last 5 min on $(nproc) cores is over the 0.7 pace"
+  [[ "$(jq -r .held <<<"$output")" =~ ^load\ 27\.90?\ plus\ (1\.0|0\.[0-9])\ it\ does\ not\ show\ yet\ of\ the\ 1\ started\ in\ the\ last\ 5\ min\ on\ 40\ cores\ is\ over\ the\ 0\.7\ pace$ ]] ||
+    fail "the hold does not name the start the load lacks: $output"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom
-  assert_output --partial "plus $(nproc).0 for 1 started in the last 5 min"
+  assert_output --partial 'it does not show yet of the 1 started in the last 5 min'
   # the start ages out of the window: the load average has had its minutes
   jq -c --arg ts "$(date -d '-6 min' --iso-8601=seconds)" 'if .stage == "dispatch" and .action == "started" then .ts = $ts else . end' \
     "$NOTES_FIXTURE/log.jsonl" > "$SANDBOX/log.new" && mv "$SANDBOX/log.new" "$NOTES_FIXTURE/log.jsonl"
@@ -283,7 +303,7 @@ load 'main'
   # the load the gate judged: the pace reading plus the recent starts, never the reading alone
   assert_equal "$(jq -r '[.load_at_hold == ((.load + .load_pending) * 100 | round / 100), .load_at_hold > .load_cap] | @tsv' <<<"$output")" $'true\ttrue'
   echo '0.1 0.1 0.1 1/1 1' > "$DISPATCH_LOADAVG"
-  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.held, .held_kind, .load_at_hold] | @tsv' <<<"$output")" $'fleet-assess says HOLD\tmachine\t'
 }
@@ -305,13 +325,9 @@ load 'main'
   run env -u DISPATCH_FIX_TRIES "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_failure 78
   assert_output --partial "$DISPATCH_CONF does not set DISPATCH_FIX_TRIES (each a bare KEY=VALUE line, no trailing comment); that conf is the one home"
-  sed 's/^DISPATCH_SKIP_TTL_HOURS=/DISPATCH_SKIP_TTL_HOUR=/' "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf" > "$DISPATCH_CONF"
-  run env -u DISPATCH_SKIP_TTL_HOURS "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_failure 78
-  assert_output --partial "$DISPATCH_CONF does not set DISPATCH_SKIP_TTL_HOURS (each a bare KEY=VALUE line"
   run env DISPATCH_CONF="$SANDBOX/none.conf" "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_failure 78
-  assert_output --partial "$SANDBOX/none.conf does not set DISPATCH_ORPHAN_HOURS DISPATCH_ORPHAN_ROW_HOURS"
+  assert_output --partial "$SANDBOX/none.conf does not set DISPATCH_HOST_MEM_MIN_PCT"
 }
 
 @test "a worker with no conf still answers the verbs it runs for the dispatcher; restore without --here still exits 78" {
@@ -323,12 +339,12 @@ load 'main'
   assert_output "nim: no harness map at $SANDBOX/none.json"
   run env DISPATCH_CONF="$SANDBOX/none.conf" "$REPO_ROOT/.local/bin/fleet-dispatch" restore --dry-run
   assert_failure 78
-  assert_output --partial "does not set DISPATCH_ORPHAN_HOURS"
+  assert_output --partial "does not set DISPATCH_HOST_MEM_MIN_PCT"
 }
 
-@test "the fixture conf sets exactly DISPATCH_CONF_KEYS, and the code holds no default for any of them" {
-  [ "$(code_keys | wc -l)" -gt 30 ]
-  assert_equal "$(conf_keys "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf")" "$(code_keys)"
+@test "the fixture conf sets exactly DISPATCH_CONF_KEYS and the two optional model pins, and the code holds no default for any of them" {
+  [ "$(code_keys | wc -l)" -gt 0 ]
+  assert_equal "$(conf_keys "$REPO_ROOT/tests/fixtures/fleet-dispatch.conf")" "$({ code_keys; printf '%s\n' DISPATCH_OPUS_MODEL DISPATCH_SONNET_MODEL; } | sort)"
   run grep -nE "^: \"\\\$\\{($(code_keys | paste -sd'|')):?=" "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch" "$REPO_ROOT"/.local/src/fleet-dispatch/lib/*.sh
   assert_output ''
 }
@@ -368,14 +384,13 @@ load 'main'
   assert_not_called 'fleet-bench findings'
 }
 
-@test "run starts nothing while the GitHub budget is low or unreadable" {
+# 2026-12-22: at load 6.7 of 12.6 a reserve of 1000 GitHub calls held all 14 ready items with 909 left.
+@test "run starts while the GitHub budget is low or unreadable" {
   game_ready
-  stub fleet-assess '[ "$1" = --github ] && echo "github: 10/5000 REST calls left, resets 13:00, LOW"; exit 0'
-  refuses 'LOW'
-  stub fleet-assess '[ "$1" = --github ] && echo "github: rate limit unreadable"; exit 0'
-  refuses 'github budget unreadable'
-  stub fleet-assess 'exit 0'
-  refuses 'github budget unreadable'
+  stub fleet-assess '[ "$1" = --github ] && echo "github: 909/5000 REST calls left, resets 13:00, LOW"; exit 0'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started game-agent-1'
 }
 
 @test "preempt: a parked runner session holds no run unit" {
@@ -459,7 +474,7 @@ load 'main'
   pr_lane_verdict 'cut it' release true S unity-core-playground
   pr_lane_verdict 'oauth' runners true S unity-core-playground
 
-  run t3_rows ''
+  run walk_store t3 ''
   assert_equal "$(jq -r '"\(.project) \(.key)"' <<<"$output" | paste -sd,)" 'unity-core-playground retry probe'
   fill
   assert_success
@@ -487,7 +502,7 @@ load 'main'
   row unity-core-playground agent pg-3 '- [ ] feat(tools): then its timeout #tier/3 #after/pg-1 <!-- id:pg-3 -->'
   notes ptask unity-core-playground --owner agent done pg-1
 
-  run t3_rows ''
+  run walk_store t3 ''
   assert_equal "$(jq -r '"\(.key) \(.gated)"' <<<"$output" | sort | paste -sd,)" 'pg-3 true,skill null'
   run off_project finance
   assert_output 'no worker covers finance: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human'

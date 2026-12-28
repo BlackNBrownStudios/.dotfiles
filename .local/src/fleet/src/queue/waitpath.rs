@@ -1,7 +1,7 @@
 //! Whether a wait would close a cycle: the one walk, for an item's `after:` (writers.rs) and for a row's
 //! `after/` gate (returnverbs.rs, returnchain.rs). It follows what each item and board row waits on: an active
-//! item's `after:`, by its slug or by a row it works, a queued item's taken rows, whose gates hold it too
-//! (Eval::taken_wait), and an open row's `after/` gates. A wait on an item can
+//! item's `after:`, by its slug or by a row it works, a queued item's taken rows and its own row's `after/`
+//! gates, which hold it too (Eval::taken_wait), and an open row's `after/` gates. A wait on an item can
 //! lead through the board and back, so neither half alone proves there is no cycle (ar-10810).
 
 use super::board::{self, NOTES};
@@ -40,11 +40,6 @@ pub(crate) fn added(slug: &str, row: &str, from: &str, takes: &str) -> Vec<Strin
         .collect()
 }
 
-/// cycle through the active items alone, for an item not added yet: no row waits on it by its slug.
-pub(crate) fn item_cycle(dir: &Path, from: &str, own: &[String]) -> Option<String> {
-    over(dir, from, own, |_| HashMap::new())
-}
-
 /// The walk; `rows` gives the `after/` gates of the open rows among the ids it is asked for.
 fn over(
     dir: &Path,
@@ -59,33 +54,78 @@ fn over(
         slugged(s) || !row_shaped(s) || store::done_status(dir, s).is_none_or(|d| d.is_empty())
     };
     board::walk(from, own, |level| {
-        let ids: Vec<String> = level.iter().filter(|s| row_shaped(s)).cloned().collect();
-        let mut on = if ids.is_empty() {
-            HashMap::new()
-        } else {
-            rows(&ids)
-        };
-        for s in level {
-            let named = |it: &&Item| match slugged(s) {
-                true => it.slug == *s,
-                false => it.works(s),
-            };
-            for it in items.iter().filter(named) {
-                let after = it.after.split_whitespace().filter(waits);
-                let takes = match it.state.as_str() {
-                    "queued" => it.takes.as_str(),
-                    _ => "",
-                };
-                let takes = takes
-                    .split_whitespace()
-                    .filter_map(|t| t.rsplit(':').next());
-                on.entry(s.clone())
-                    .or_default()
-                    .extend(after.chain(takes).map(String::from));
-            }
-        }
-        on
+        level_waits(level, &items, slugged, waits, &mut rows)
     })
+}
+
+/// A queued item's own row: its gates hold the item, though not what other items on that row wait on.
+fn own_row(it: &Item) -> Option<&str> {
+    let key = it.row.rsplit(':').next().filter(|k| !k.is_empty())?;
+    (it.state == "queued").then_some(key)
+}
+
+/// What each word of `level` waits on: an open row's gates, and what each active item it names waits on.
+fn level_waits(
+    level: &[String],
+    items: &[Item],
+    slugged: impl Fn(&str) -> bool,
+    waits: impl Fn(&&str) -> bool,
+    rows: &mut impl FnMut(&[String]) -> HashMap<String, Vec<String>>,
+) -> HashMap<String, Vec<String>> {
+    let named = |s: &str| -> Vec<&Item> {
+        let by = |it: &&Item| match slugged(s) {
+            true => it.slug == s,
+            false => it.works(s),
+        };
+        items.iter().filter(by).collect()
+    };
+    let named: Vec<(&String, Vec<&Item>)> = level.iter().map(|s| (s, named(s))).collect();
+    let mut ids: Vec<String> = level.iter().filter(|s| row_shaped(s)).cloned().collect();
+    let own = named
+        .iter()
+        .flat_map(|(_, its)| its)
+        .filter_map(|it| own_row(it));
+    ids.extend(own.map(String::from));
+    let gates = if ids.is_empty() {
+        HashMap::new()
+    } else {
+        rows(&ids)
+    };
+    let mut on: HashMap<String, Vec<String>> = HashMap::new();
+    for (s, its) in named {
+        if let Some(g) = gates.get(s) {
+            on.insert(s.clone(), g.clone());
+        }
+        for it in its {
+            on.entry(s.clone())
+                .or_default()
+                .extend(item_waits(it, &waits, &gates));
+        }
+    }
+    on
+}
+
+/// The words the item `it` waits on: its after:, and while queued its taken rows and its own row's gates.
+fn item_waits(
+    it: &Item,
+    waits: impl Fn(&&str) -> bool,
+    gates: &HashMap<String, Vec<String>>,
+) -> Vec<String> {
+    let takes = match it.state.as_str() {
+        "queued" => it.takes.as_str(),
+        _ => "",
+    };
+    let takes = takes
+        .split_whitespace()
+        .filter_map(|t| t.rsplit(':').next());
+    let row_gates = own_row(it).and_then(|r| gates.get(r));
+    let row_gates = row_gates.into_iter().flatten().map(String::as_str);
+    let after = it.after.split_whitespace().filter(waits);
+    after
+        .chain(takes)
+        .chain(row_gates)
+        .map(String::from)
+        .collect()
 }
 
 #[cfg(test)]
@@ -119,8 +159,15 @@ mod tests {
         item(&s, "r5", "row: lv:lv-6\ntakes: lv:lv-5\nafter: r2\n");
         // A queued item waits on the gates of a row it takes.
         item(&s, "r6", "row: lv:lv-7\ntakes: lv:lv-60\n");
+        // And on the gates of its own row, with no takes: (ar-11125).
+        item(&s, "r7", "row: lv:lv-8\n");
         let on = |ids: &[String]| {
-            let all = [("lv-50", "lv-51"), ("lv-51", "lv-1"), ("lv-60", "lv-4")];
+            let all = [
+                ("lv-50", "lv-51"),
+                ("lv-51", "lv-1"),
+                ("lv-60", "lv-4"),
+                ("lv-8", "lv-2"),
+            ];
             all.iter()
                 .filter(|(id, _)| ids.iter().any(|i| i == id))
                 .map(|(id, to)| (id.to_string(), vec![to.to_string()]))
@@ -142,23 +189,47 @@ mod tests {
                 "r6",
                 Some("lv-1 -> r6 -> lv-60 -> lv-4 -> lv-50 -> lv-51 -> lv-1"),
             ),
+            ("r7", Some("lv-1 -> r7 -> lv-2")),
             ("r4", None),
             ("gone", None),
         ] {
             assert_eq!(over(&s.0, from, &r1, on).as_deref(), want, "{from}");
         }
         assert_eq!(over(&s.0, "lv-1", &own(&["r2", "lv-3"]), on), None);
-        assert_eq!(item_cycle(&s.0, "r3", &r1), None, "no board, no path");
         // An add that will take the row r3 waits on closes a cycle, by --takes, --row or --from alike.
         for add in [
             added("n", "", "", "lv:lv-49,lv-50"),
             added("n", "lv:lv-50", "", ""),
             added("n", "", "board:lv:lv-50", ""),
         ] {
-            let path = item_cycle(&s.0, "r3", &add);
+            let path = over(&s.0, "r3", &add, on);
             assert_eq!(path.as_deref(), Some("n -> r3 -> lv-50"), "{add:?}");
         }
-        assert_eq!(item_cycle(&s.0, "r3", &added("n", "", "human", "")), None);
+        assert_eq!(over(&s.0, "r3", &added("n", "", "human", ""), on), None);
+    }
+
+    #[test]
+    fn an_add_closes_a_cycle_only_the_boards_gates_show() {
+        let s = Scratch::new("waitpath-add");
+        item(&s, "r3", "from: board:lv:lv-4\nafter: lv-50\n");
+        item(&s, "r7", "row: lv:lv-8\n");
+        let on = |ids: &[String]| {
+            let all = [("lv-50", "lv-51"), ("lv-8", "lv-2")];
+            all.iter()
+                .filter(|(id, _)| ids.iter().any(|i| i == id))
+                .map(|(id, to)| (id.to_string(), vec![to.to_string()]))
+                .collect()
+        };
+        // An add that takes a row the item it waits on is held by, through its own row's after/ gate (r7: lv-8
+        // waits on lv-2) or a row its after: names (r3: lv-50 waits on lv-51), is refused (ar-11569).
+        for (from, takes, want) in [
+            ("r7", "lv:lv-2", "n -> r7 -> lv-2"),
+            ("r3", "lv:lv-51", "n -> r3 -> lv-50 -> lv-51"),
+        ] {
+            let add = added("n", "", "", takes);
+            assert_eq!(over(&s.0, from, &add, on).as_deref(), Some(want), "{from}");
+            assert_eq!(over(&s.0, from, &add, |_| HashMap::new()), None, "{from}");
+        }
     }
 
     #[test]
@@ -166,13 +237,13 @@ mod tests {
         let s = Scratch::new("waitpath-done");
         item(&s, "a", "after: lv-7\n");
         item(&s, "again", "row: lv:lv-7\nafter: own\n");
-        assert!(item_cycle(&s.0, "a", &own(&["own"])).is_some());
+        assert!(over(&s.0, "a", &own(&["own"]), |_| HashMap::new()).is_some());
         fs::create_dir_all(s.0.join("done/2026-12-20")).unwrap();
         fs::write(
             s.0.join("done/2026-12-20/lv-7.md"),
             "slug: lv-7\nstatus: ok\nfinished: 2026-12-20T01:00:00Z\n---\nt\n",
         )
         .unwrap();
-        assert_eq!(item_cycle(&s.0, "a", &own(&["own"])), None);
+        assert_eq!(over(&s.0, "a", &own(&["own"]), |_| HashMap::new()), None);
     }
 }

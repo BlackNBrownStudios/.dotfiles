@@ -19,10 +19,11 @@ setup() {
   run jq -r '
     . as $reg | .settings[] | . as $r
     | [ (if (.key | test("^[a-z][a-z0-9_-]*\\.[A-Za-z0-9_.-]+$")) then empty else "key is not <group>.<NAME>" end),
-        (if (.type | IN("int", "float", "bool", "enum", "list", "locked")) then empty else "type \(.type) is not int, float, bool, enum, list or locked" end),
+        (if (.type | IN("int", "float", "bool", "enum", "list", "model", "locked")) then empty else "type \(.type) is not int, float, bool, enum, list, model or locked" end),
         (["label", "scope", "reader", "description"][] | select(($r[.] // "") == "") | "no \(.)"),
         (if (.description // "") | (length > 80 or test("\n")) then "description is over 80 characters or has a newline: the longer text goes in detail" else empty end),
         (if has("detail") and (.detail // "") == "" then "detail is present but empty" else empty end),
+        (if has("raise_needs_end") and (.raise_needs_end != true or (.type | IN("int", "float") | not)) then "raise_needs_end is only true, on an int or float" else empty end),
         (if (.scope | IN("fleet", "host")) then empty else "scope \(.scope) is not fleet or host" end),
         (if .type == "enum" and ((.values // []) | length) == 0 then "an enum with no values" else empty end),
         (if .min != null and .max != null and .min > .max then "min \(.min) over max \(.max)" else empty end),
@@ -188,13 +189,14 @@ classes_keys() {
   assert_success
 }
 
-# The private half of settings_coverage.bats (which checks the public surfaces): every runner conf line and every
-# KPI bar has a registry row, settable or locked, or an entry in the registry's `pending` list, and each pending
-# runner or kpi entry still matches a line with no row, so the list only shrinks.
+# The private half of settings_coverage.bats (which checks the public surfaces): every runner conf line has a
+# registry row, settable or locked, or an entry in the registry's `pending` list, and each pending runner or
+# dispatch entry still matches a line with no row, so the list only shrinks. The KPI bars are no surface: their
+# one home is kpi-thresholds, changed by a PR (ar-11681).
 
 # private_surfaces -> one line per private switch, `<key> <file>:<name>`: each agents/*.conf line as
-# runner.<id>.<NAME> (a fleet-dispatch DISPATCH_ line as dispatch.<NAME>) and each kpi-thresholds bar as
-# kpi.<name>. The key is what a pending entry names; the file:name is what a row's conf resolves to.
+# runner.<id>.<NAME> (a fleet-dispatch DISPATCH_ line as dispatch.<NAME>). The key is what a pending entry
+# names; the file:name is what a row's conf resolves to.
 private_surfaces() {
   local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl" c id k pre
   pre=$(jq -r '.confs.dispatch.prefix' "$REG")
@@ -205,16 +207,15 @@ private_surfaces() {
       else echo "runner.$id.$k $c:$k"; fi
     done
   done
-  for k in $(grep -oE '^[a-z][a-z0-9_]*=' "$dir/kpi-thresholds" | tr -d =); do echo "kpi.$k $dir/kpi-thresholds:$k"; done
 }
 
-@test "every runner conf line and KPI bar has a row or a pending entry, and no pending runner or kpi entry is stale" {
+@test "every runner conf line has a row or a pending entry, and no pending runner or dispatch entry is stale" {
   [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
   export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" AGENTCTL_KPI_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl" DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
   local s at k n p bad="" uncovered=""
   local -A rows=()
-  # a row covers the conf line its default resolves to, whatever its group (notify.buzzes_per_day_max
-  # is the kpi bar buzzes_per_day_max); a runner ENABLED row with a registry default covers by its key.
+  # a row covers the conf line its default resolves to, whatever its group; a runner ENABLED row with a
+  # registry default covers by its key.
   # A set, looked up once per surface: under bats each shell command is costly.
   while IFS= read -r k; do
     n=$(agent-core settings conf-name "$k")
@@ -228,7 +229,7 @@ private_surfaces() {
   [[ -z "$bad" ]] || fail "$bad(add the row, or while its phase is open a pending entry, in the registry)"
   while IFS= read -r p; do
     grep -qx -- "$(sed 's/[.]/\\./g; s/\*/.*/g' <<<"$p")" <<<"$uncovered" || bad+="pending $p matches no conf line without a row: delete it"$'\n'
-  done < <(jq -r '.pending[] | select(startswith("runner.") or startswith("kpi.") or startswith("dispatch."))' "$REG")
+  done < <(jq -r '.pending[] | select(startswith("runner.") or startswith("dispatch."))' "$REG")
   [[ -z "$bad" ]] || fail "$bad"
 }
 

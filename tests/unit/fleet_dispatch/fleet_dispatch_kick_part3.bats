@@ -119,6 +119,8 @@ echo \"game-agent-\$k\""
   assert_output --regexp "kick: run units: h3 \(heavy needs 2 run units, 0 free\).* beside the 2 launching, the next round reads it with them done"
   # Round one's two started, each named once: the serve started none of its own.
   assert_equal "$(grep -c 'kick: started queue item h[12]' <<<"$output")" 2
+  # ar-11042: it had room and readied nothing beside them, so its read is room null, never a 0 that ends round one's closes.
+  assert_equal "$(jq -sc '[.[0:2][].room]' "$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl")" '[2,null]'
 }
 
 
@@ -278,7 +280,7 @@ echo \"game-agent-\$k\""
   assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep 'FLEET_PROBE_REPOS' | grep -cF "'kept'")" 1
   # One ssh for both sessions (one a session made it 2), and none in round 2: both answered live in round 1, and a kick does not ask a live session again (ar-10364).
   assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'has-session')" 1
-  grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep 'has-session' | grep -q 'lab:game-agent-1 lab:game-agent-2' ||
+  grep -q 'lab:game-agent-1 lab:game-agent-2' <<<"$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep 'has-session')" ||
     fail "the room's ssh did not ask about both sessions of razer-laptop"
   # Negative control: a timed pass keeps nothing from a kick, so every probe it makes asks the kit.
   : > "$NOTES_FIXTURE/calls.log"

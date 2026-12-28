@@ -440,3 +440,37 @@ fn the_cause_door_refuses_a_vouched_machine_origin_with_no_cause() {
     assert!(session.cause_door(Some("fleet-bench")).is_ok());
     assert!(runner("fleet-bench").cause_door(None).is_ok());
 }
+
+/// A watch's line carries its since-date in the title, so each day's trip is a new text with the
+/// same cause: the board inbox kept one line per day (playground-train-stuck and queue-starved,
+/// 2026-12-23 and 12-24, ar-11672). The second move keeps the line already there.
+#[test]
+fn a_caused_line_moved_to_the_board_inbox_twice_is_one_line_whatever_its_since_date() {
+    let v = vault("cause-inbox-twin", "", "");
+    let trip =
+        |day: &str| format!("check(watch): q tripped since {day} #size/s #normal #why/fault");
+    let move_out = |v: &Vault| {
+        let raw = crate::outbox::lines(&v.p).unwrap().remove(0).raw;
+        assert_eq!(
+            crate::outbox::move_line(&v.p, &v.log, "scratch", None, &raw).unwrap(),
+            0
+        );
+    };
+    let watch = || bench("check.watch:q+tripped+since", Triage::On);
+    assert_eq!(add(&v, &watch(), &trip("2026-12-23")), EXIT_INBOXED);
+    move_out(&v);
+    assert_eq!(add(&v, &watch(), &trip("2026-12-24")), EXIT_INBOXED);
+    move_out(&v);
+    let held = sheet::inbox_lines(&board(&v));
+    assert_eq!(held.len(), 1, "{}", board(&v));
+    assert!(held[0].raw.contains("since 2026-12-23"), "{}", held[0].raw);
+    assert!(
+        crate::outbox::lines(&v.p).unwrap().is_empty(),
+        "the repeat left the outbox"
+    );
+    // NEGATIVE CONTROL: another cause with the same words is another fault and gets its line.
+    let other = bench("check.watch:r+tripped+since", Triage::On);
+    assert_eq!(add(&v, &other, &trip("2026-12-24")), EXIT_INBOXED);
+    move_out(&v);
+    assert_eq!(sheet::inbox_lines(&board(&v)).len(), 2, "{}", board(&v));
+}

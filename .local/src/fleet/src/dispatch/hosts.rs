@@ -3,12 +3,11 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! hosts-text                             host_rows' JSON lines -> one line a machine (hosts.sh)
-//! host-fails --days N [--me H --ten E]   `agent-queue list --json --state done` -> each worker's failure rate; `{}` for a list that does not read (hosts.sh)
-//! holder-row --name N --machine W --open 1|'' --read E --boot E --alerts A --fails F < headroom   the lease holder's snapshot figures (hosts.sh)
-//! mem-figure --settle S [--default KB] < mem   the kB one settled session is charged: the mean of the `s <kB> <age>` lines of a cmd_mem section at least S seconds old, else KB, else nothing (hosts.sh)
-//! cpuset-count LIST                      how many CPUs a cpuset list ("1-7,9-15") names; nothing for an empty or malformed one (hosts.sh)
+//! host-fails --days N [--me H]   `agent-queue list --json --state done` -> each worker's failure rate, and the lease holder's since its tenure began; `{}` for a list that does not read (hosts.sh)
+//! holder-row --name N --machine W --open 1|'' --read E --boot E --fails F < headroom   the lease holder's snapshot figures (hosts.sh)
 
 use super::op::{int, item, Ops};
+use crate::ask::sys::{run, Opt};
 use crate::call::{emit, need, Call};
 use crate::clock;
 use crate::json::{self, Value};
@@ -216,10 +215,15 @@ fn full_why(hr: &Value) -> Option<String> {
 }
 
 /// The memory, kB, one settled session is charged: the mean of the `s <kB> <age>` lines of a
-/// `cmd_mem` section whose age is at least `settle` seconds, whole kB, when that is a kB or more
-/// (`mem_figure`).
+/// `mem` section whose age is at least `settle` seconds, whole kB, when that is a kB or more
+/// (`mem_figure`). With two or more settled, the largest is set apart: what it holds is already in
+/// what the machine holds, and one build in it is no size for a session. A plain mean of two read
+/// 82 -> 797 -> 1214 MiB on razer-laptop on 2026-12-28 as one session's build grew to 2.3 GB, and
+/// with every young session charged that, its room went from 97 sessions to 0 (ar-11669). The
+/// median was not taken: razer's 29 settled sessions that day read 134 MiB by it, 437 by the mean,
+/// with builds in a third of them.
 pub fn mem_figure(mem: &str, settle: f64) -> Option<i64> {
-    let (mut total, mut n) = (0.0, 0u32);
+    let (mut total, mut n, mut top) = (0.0, 0u32, 0.0f64);
     for l in mem.lines() {
         let f: Vec<&str> = l.split_whitespace().collect();
         if let ["s", kb, age, ..] = f[..] {
@@ -227,15 +231,20 @@ pub fn mem_figure(mem: &str, settle: f64) -> Option<i64> {
                 if age >= settle {
                     total += kb;
                     n += 1;
+                    top = top.max(kb);
                 }
             }
         }
+    }
+    if n > 1 {
+        total -= top;
+        n -= 1;
     }
     let mean = total / f64::from(n);
     (n > 0 && mean >= 1.0).then_some(mean as i64)
 }
 
-/// How many CPUs a cpuset list ("1-7,9-15") names (`cpuset_count`); `None` for an empty or
+/// How many CPUs a cpuset list ("1-7,9-15") names; `None` for an empty or
 /// malformed one.
 pub fn cpuset_count(list: &str) -> Option<i64> {
     let num = |s: &str| {
@@ -256,7 +265,7 @@ pub(crate) const OPS: &Ops = &[
         print!("{}", hosts_text(&json::values(&c.stdin_text()?)));
         Ok(0)
     }),
-    ("host-fails", &["--days", "--me", "--ten"], 0, host_fails_op),
+    ("host-fails", &["--days", "--me"], 0, host_fails_op),
     (
         "holder-row",
         &[
@@ -265,7 +274,6 @@ pub(crate) const OPS: &Ops = &[
             "--open",
             "--read",
             "--boot",
-            "--alerts",
             "--fails",
         ],
         0,
@@ -280,38 +288,29 @@ pub(crate) const OPS: &Ops = &[
                 num("--read"),
                 now,
             );
-            let alerts = flag("--alerts").lines().map(|l| Value::Str(l.into()));
+            let alerts = super::hostrows::alerts(flag("--name"));
             let fails = json::parse(flag("--fails")).ok_or("holder-row: --fails is no JSON")?;
             row.put("name", Value::Str(need(c, "--name")?.into()));
             row.put("boot", num("--boot"));
-            row.put("alerts", Value::Arr(alerts.collect()));
+            row.put(
+                "alerts",
+                Value::Arr(alerts.into_iter().map(Value::Str).collect()),
+            );
             row.put("fails", fails.at(flag("--name")).clone());
             emit(row.to_json());
             Ok(0)
         },
     ),
-    ("mem-figure", &["--settle", "--default"], 0, |c| {
-        let settle = need(c, "--settle")?
-            .parse()
-            .map_err(|_| "mem-figure: --settle is no number".to_string())?;
-        match (mem_figure(&c.stdin_text()?, settle), c.flag("--default")) {
-            (Some(kb), _) => emit(kb.to_string()),
-            (None, Some(d)) => emit(d),
-            (None, None) => {}
-        }
-        Ok(0)
-    }),
-    ("cpuset-count", &[], 1, |c| {
-        if let Some(n) = cpuset_count(c.word(0, "a cpuset list")?) {
-            emit(n.to_string());
-        }
-        Ok(0)
-    }),
 ];
 
 fn host_fails_op(c: &Call) -> Result<i32, String> {
     let since = clock::utc_z(clock::now_f64() as i64 - int(c, "--days")? * 86_400);
-    let ten = c.flag("--ten").and_then(json::tonumber);
+    // The epoch this machine's tenure of the fleet lease began. None when it does not hold it, or the
+    // record is unread, so the holder's rate is unread too, never a guess.
+    let ten = run(&["fleet-lease", "tenure"], &Opt::quiet());
+    let ten = Some(ten.out.trim())
+        .filter(|t| ten.code == 0 && !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(json::tonumber);
     let items: Result<Vec<Value>, usize> = json::stream(&c.stdin_text()?)
         .map(|v| v.map(|v| v.0))
         .collect();
@@ -552,17 +551,37 @@ mod tests {
     }
 
     #[test]
-    fn a_session_is_charged_the_mean_of_the_settled_ones() {
-        let mem = "mem 100 50 - - - 0 0\ns 3000 600\ns 1000 900\ns 9000 10\nx 5 5\n";
-        assert_eq!(mem_figure(mem, 300.0), Some(2000));
+    fn a_session_is_charged_the_mean_of_the_settled_ones_but_the_largest() {
+        let mem = "mem 100 50 - - - 0 0\ns 3000 600\ns 1000 900\ns 2000 400\ns 9000 10\nx 5 5\n";
+        // 9000 is young, 3000 the largest settled one, set apart
+        assert_eq!(mem_figure(mem, 300.0), Some(1500));
+        // one settled is its own figure: nothing to set apart
         assert_eq!(mem_figure(mem, 700.0), Some(1000));
         // the mean truncates to whole kB
-        assert_eq!(mem_figure("s 1 9\ns 2 9\n", 5.0), Some(1));
+        assert_eq!(mem_figure("s 1 9\ns 2 9\ns 9 9\n", 5.0), Some(1));
         // NEGATIVE CONTROL: none settled, a mean under 1 kB, and a section with no session line
         assert_eq!(mem_figure(mem, 1000.0), None);
         assert_eq!(mem_figure("s 0 900\n", 300.0), None);
         assert_eq!(mem_figure("mem 1 1 - - - 0 0\n", 0.0), None);
         assert_eq!(mem_figure("", 0.0), None);
+    }
+
+    #[test]
+    fn one_build_does_not_move_the_figure_razer_2026_12_28() {
+        // Replay, MiB: two settled sessions at 82 while one of them grew to 1500 then 2346 for a
+        // build. The mean read 82 -> 791 -> 1214 and razer-laptop's room went 97 -> 0 (ar-11669).
+        let at = |build: i64| format!("s {} 3600\ns {} 3600\n", 82 * 1024, build * 1024);
+        for build in [82, 1500, 2346] {
+            assert_eq!(
+                mem_figure(&at(build), 300.0),
+                Some(82 * 1024),
+                "build at {build} MiB"
+            );
+        }
+        // NEGATIVE CONTROL: a second build does move it (to 791 MiB), so a host where builds are
+        // the usual size is charged for them.
+        let most = "s 83968 3600\ns 1536000 3600\ns 2402304 3600\n";
+        assert_eq!(mem_figure(most, 300.0), Some(809984));
     }
 
     #[test]

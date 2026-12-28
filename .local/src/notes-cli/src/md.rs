@@ -434,6 +434,12 @@ pub fn add_tag(line: &str, tag: &str) -> String {
     if tag.is_empty() || line.split_whitespace().any(|w| w == tag) {
         return line.to_string();
     }
+    append_tag(line, tag)
+}
+
+/// [`add_tag`] for a caller that knows the line has no such tag: the word may still be there,
+/// quoted in a code span.
+pub(crate) fn append_tag(line: &str, tag: &str) -> String {
     let trimmed = line.trim_end();
     match (trimmed.rfind("<!--"), trimmed.ends_with("-->")) {
         (Some(i), true) => format!("{} {tag} {}", trimmed[..i].trim_end(), &trimmed[i..]),

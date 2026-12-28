@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# A part of fleet_dispatch_reap_settle.bats (see its header): the reap steps and the starved branch of lib/held-rows.sh, which keep a held item out of the queue (ar-10197), and settle_queued_merged, which closes a held item whose PR merged (ar-10522).
-# shard-seconds: 40 (estimated from part3's per-test times for its after-rows test, plus one reap test for ar-10522; tests/shard.sh reads it until main's table lists this file)
+# A part of fleet_dispatch_reap_settle.bats (see its header): the reap steps and the starved branch of dispatch/heldrows.rs, which keep a held item out of the queue (ar-10197), and settle_queued_merged, which closes a held item whose PR merged (ar-10522).
+# shard-seconds: 45 (estimated from part3's per-test times for its after-rows test, plus one reap test for ar-10522 and one starved test for ar-11157; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -39,32 +39,6 @@ load 'common'
 }
 
 
-# ar-10554: two writers still left a held item in queued/ after add: auto:plans' phase item held `takes <row>, whose gate
-# ... waits` (its hold has no `after <slugs>` form, so deps read null), and a session requeue held `rbw:<f>/<n> (not in rbw yet)`.
-# The reap's selection is HELD_JQ, so the case reads it on the hold strings agent-queue prints (hold.rs taken_wait, rbw_pending).
-# NEGATIVE CONTROLS: a gate that never clears, one that cannot be read, an rbw listing that could not be read, no row, a
-# PR of its own, and a row another item shares stay queued.
-@test "reap: held-rows selects a takes-gate hold and an rbw entry not yet added, and no other hold (ar-10554)" {
-  items=$(jq -nc '
-    def it($s; $hold; $o): {slug: $s, state: "queued", row: "ar:\($s)", tags: "needs:cluster", from: "auto:plans", hold: $hold} + $o;
-    [ it("takes"; "takes ar-1, whose gate #after/ar-2 waits: after ar-2 (open)"; {}),
-      it("rbw"; "rbw:infra/hetzner_forge_s3 (not in rbw yet)"; {from: "board:ar:rbw"}),
-      it("dead"; "takes ar-3, whose gate #after/ar-4 never clears: after ar-4: that row was dropped"; {}),
-      it("unread"; "takes ar-5, whose gates cannot be read (notes board --json failed)"; {}),
-      it("locked"; "rbw:infra/k (rbw locked or missing)"; {}),
-      it("norow"; "takes ar-6, whose gate #after/ar-7 waits: after ar-7 (open)"; {row: ""}),
-      it("owned"; "rbw:infra/k (not in rbw yet)"; {open_pr: "o/r#4"}),
-      it("shared"; "rbw:infra/k (not in rbw yet)"; {row: "ar:sh"}),
-      it("sharer"; ""; {row: "ar:sh"}) ] | .[]')
-  run jq -rs --argjson h "$HELD_AT_NEAR_H" "$HELD_JQ"'
-    gates as $g | shared as $sh | map(select(.state == "queued")) as $q
-    | $q[] | select(returnable($g; $sh)) | [.slug, returnable_why] | @tsv' <<<"$items"
-  assert_success
-  assert_line "takes	takes ar-1, whose gate #after/ar-2 waits: after ar-2 (open)"
-  assert_line "rbw	rbw:infra/hetzner_forge_s3 (not in rbw yet)"
-  assert_equal "${#lines[@]}" 2
-}
-
 # ar-10197: the queue holds only work that can start now, so starved trips on a held item a row could carry.
 @test "starved: a queued item with a row held over the window trips the held branch; a near at:, a wait on a PR or no row does not (ar-10197)" {
   project game beta "$SANDBOX/repos/game"
@@ -85,25 +59,44 @@ load 'common'
   q asked gm-6 "ask:$ask=a+b"
   agent-queue set asked open_pr=o/game#6 >/dev/null
   cut=$(date +%s)
-  run held_queued "$cut"
+  run dispatch_store held-queued --cut "$cut"
   assert_success
   assert_output ''
   q later gm-2 "at:2099-01-01T09:00"
-  run held_queued "$cut"
+  run dispatch_store held-queued --cut "$cut"
   assert_output 'later (at:2099-01-01T09:00, queued 2026-11-01T10:00:00Z)'
   # One whose row can carry the ask is what reap_ask_held returns, so it trips once over the window.
   agent-queue set asked open_pr= >/dev/null
-  run held_queued "$cut"
+  run dispatch_store held-queued --cut "$cut"
   assert_output --partial "asked (ask:$ask=a+b (pending)"
-  starve_marks="$SANDBOX/marks"; : > "$starve_marks"
-  run starved_side ''
+  run starved_run
   assert_failure
+  assert_line --index 0 --partial 'queue items held over'
   assert_output --partial '  later (at:2099-01-01T09:00'
-  grep -qx held "$starve_marks" || fail "the held branch was not marked"
-  run starve_reason "$starve_marks"
-  assert_output --partial 'queue items held over'
+  assert_equal "$(jq .starve_held "$STARVED_REC")" 1
 }
 
+
+# ar-11157: validate-ar-9908-b1ba450f, stacked on Kblack0610/freelance#1, sat 139 passes over 4 days on the `checkout` gate on
+# razer-laptop with no page, as any run start inside the window read healthy. NEGATIVE CONTROL: a stamp 59 minutes old does not trip.
+@test "starved: an item held on checkout over the window trips with its repo named, even while other items start (ar-11157)" {
+  project game beta "$SANDBOX/repos/nogame"
+  rm -rf "$SANDBOX/repos/nogame"
+  agent-queue add --project game --slug held1 --priority low "work held1" >/dev/null
+  dispatch_event started game "other work" --item other --why "origin=run"
+  mkdir -p "${ITEM_SKIPS%/*}"
+  printf 'held1\tcheckout\t%s\n' "$(( $(date +%s) - 61 * 60 ))" > "$ITEM_SKIPS"
+  run starved_run
+  assert_failure
+  assert_line --index 0 --partial 'queue items held over 60 min for a missing checkout'
+  assert_output --partial "  held1 (held since "
+  assert_output --partial "this machine has no checkout of $SANDBOX/repos/nogame)"
+  assert_equal "$(jq .starve_checkout "$STARVED_REC")" 1
+  printf 'held1\tcheckout\t%s\n' "$(( $(date +%s) - 59 * 60 ))" > "$ITEM_SKIPS"
+  run starved_run
+  assert_success
+  assert_equal "$(jq .starve_checkout "$STARVED_REC")" 0
+}
 
 # ucp-4534: requeued to land unity-core-playground#3821 (open_pr: and pr:), then held queued by a start gate, it sat 6 days
 # after the PR merged, since the reap read the PR of no queued item (ar-10522). NEGATIVE CONTROLS: an open PR, a split
@@ -141,7 +134,7 @@ load 'common'
 
 # #6372 and #6632 left main's merge queue after their lander sessions ended, dispatch closed both items itself, and
 # both plan boxes stayed open (ar-10505). Both of its closes tick: a gone session's (settle_item), and a queued item's
-# (start_merged), whose plan its task brief alone names, so that plan's rows: close must find it too.
+# (store start-merged), whose plan its task brief alone names, so that plan's rows: close must find it too.
 @test "reap: an item dispatch closes on its merged PR ticks its plan's phase box and closes a finished plan's row (ar-10505)" {
   pr_item MERGED
   q="$AGENT_QUEUE_DIR/queued"; mkdir -p "$q"

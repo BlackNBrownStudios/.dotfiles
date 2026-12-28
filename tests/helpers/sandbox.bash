@@ -216,16 +216,6 @@ sandbox_split_tool() {
     # Without the crate's cargo build dir: agent-core's target/ (about 240 MB) went into every test's sandbox and
     # filled the 8 GB /tmp tmpfs in one bats run (2026-12-20, ar-10898). The front is laid out from the workspace's target below.
     tar -C "$REPO_ROOT/.local/src" --exclude="$1/target" -cf - "$1" | tar -C "$SANDBOX/src" -xf -
-    # A traced run (tests/run-bats.sh FN_TRACE) records a frame of the copy as the repo file it copies
-    # (PICK_TRACE_COPIES, tests/helpers/fn-trace/hook.bash): without it a test that runs the copy reached no function in the map.
-    if [ -n "${PICK_TRACE_DIR-}" ]; then
-      local copy repo
-      copy="$(cd "$SANDBOX/src/$1" && pwd -P)/" repo="$(cd "$REPO_ROOT/.local/src/$1" && pwd -P)/"
-      case $'\n'"${PICK_TRACE_COPIES-}" in
-        *$'\n'"$copy"$'\t'*) ;;
-        *) export PICK_TRACE_COPIES="${PICK_TRACE_COPIES-}$copy"$'\t'"$repo"$'\n' ;;
-      esac
-    fi
   fi
   if [ "$(readlink "$REPO_ROOT/.local/bin/$1" 2>/dev/null)" = "../src/$front" ]; then
     mkdir -p "$SANDBOX/src/${front%/*}"
@@ -343,7 +333,7 @@ sandbox_detach_env() {
   # the human's shell, say), so a subject sees the clean environment CI gives it.
   # shellcheck disable=SC2046
   unset $(awk '/^\[/ { s = ($0 == "[scrub]") } s && /^[A-Z_]+([[:space:]]|$)/ { print $1 }' "$REPO_ROOT/.local/src/agent-run/lib/scrub.list")
-  # Detach from a sandboxed runner's lane keys (lib/sandbox.sh): a suite run inside one would
+  # Detach from a sandboxed runner's lane keys (fleet/src/sandbox.rs): a suite run inside one would
   # otherwise sandbox, or hand a real token to, every agentctl-run it tests.
   unset SANDBOX_PROFILE GH_TOKEN_FILE AGENTCTL_SANDBOX_DIR GH_TOKEN GITHUB_TOKEN
 }
@@ -360,7 +350,8 @@ sandbox_stubs() {
   # (`ASKS_ROOT="$HOME/.agent/asks"`), which is already sandboxed. There is nothing to fake.
   # `settings` too: the real notes binary runs `settings get` by name (doctor's urgent bars), on the fixture
   # registry (SETTINGS_REGISTRY above) and the sandbox HOME's overrides. `forge-pr` and `fleet-host-run` too: the
-  # agent-queue front runs them from its own checkout's bin (src/queue/glue.rs), here $SANDBOX/bin.
+  # agent-queue front runs them from its own checkout's bin (src/queue/glue.rs), here $SANDBOX/bin, and
+  # agent-ask runs `fleet-host-panel` the same way (src/ask/session.rs): without it every ended session reads as unseen.
   #
   # Without this a developer's own `~/.local/bin` supplies `agent-ask` on a laptop and
   # nothing does on a clean runner: a false pass locally, a silent gap in CI.
@@ -370,7 +361,7 @@ sandbox_stubs() {
   # legitimately) writes straight THROUGH the link and truncates the real script in the
   # repo. That is a test suite silently editing its own subject.
   local b
-  for b in ask-resume settings forge-pr fleet-host-run; do
+  for b in ask-resume settings forge-pr fleet-host-run fleet-host-panel; do
     [ -f "$REPO_ROOT/.local/bin/$b" ] || continue
     cp "$REPO_ROOT/.local/bin/$b" "$SANDBOX/bin/$b"
     chmod +x "$SANDBOX/bin/$b"
@@ -442,8 +433,6 @@ agent_conf_seed() {
   while read -r a k v; do
     grep -q "^$k=" "$AGENTCTL_CONF_DIR/$a.conf" 2>/dev/null || printf '%s=%s\n' "$k" "$v" >> "$AGENTCTL_CONF_DIR/$a.conf"
   done <<'SEED'
-inbox-plan INBOX_PLAN_MAX 3
-inbox-plan INBOX_PLAN_REVIEW_MAX 3
 inbox-triage INBOX_SWEEP_QUIET 30
 inbox-triage INBOX_TRIAGE_MAX 40
 inbox-triage INBOX_VAGUE_ASK_DAYS 3
@@ -593,6 +582,7 @@ fleet_field() {
 # <body> (or stdin, for a heredoc) in place of its canned answers. One stub on PATH, the behaviour a test
 # needs is data in the fixture dir; never write a second gh or tmux into $SANDBOX/bin. A later call replaces
 # the earlier body; `gh_script 'exit 1'` is "gh cannot answer". The body logs what its test asserts on.
+# fleet-dispatch's PR state read may be answered with its PR_STATE line (`OPEN - <head> FAIL`): the stub makes the JSON.
 # A body that sets STUB_FALLTHROUGH=1 runs first and the canned answers follow; it must not change shell state.
 _stub_script() { local f="$1/$2.script"; shift 2; if [ $# -gt 0 ]; then printf '%s\n' "$1" > "$f"; else cat > "$f"; fi; chmod +x "$f"; }
 gh_script() { _stub_script "${GH_FIXTURE:-$NOTES_FIXTURE}" gh "$@"; }

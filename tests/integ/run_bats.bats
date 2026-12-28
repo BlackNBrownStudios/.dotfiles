@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # tests/run-bats.sh owns the bats run dir: however a run ends, killed mid-test included, it leaves
-# no bats-run-* dir and no process of its session behind (ar-1819), and its tests dump no core (ar-9326).
+# no bats-run-* dir and no process of its session behind (ar-1819), its tests dump no core (ar-9326),
+# and each run caps file size so runaway output cannot fill /tmp (ar-11286, ar-11393).
 
 setup() {
   load '../vendor/bats-support/load'
@@ -183,6 +184,47 @@ EOT
   no_leftovers
 }
 
+@test "a run caps file size so a test that prints without end fails on the cap while an ordinary test passes (ar-11286, ar-11393)" {
+  local h
+  h=$(ulimit -H -f)
+  # A hard limit already at or below the 64 MiB cap leaves nothing for run-bats.sh to lower.
+  [ "$h" = unlimited ] || [ "$h" -gt 65536 ] || skip "the hard file-size limit is already <= 64 MiB"
+  ulimit -S -f "$h"
+  # An ordinary test file still passes and sees the 64 MiB soft cap.
+  fixture ordinary '[ "$(ulimit -S -f)" = 65536 ] && echo "ordinary output"'
+  run inner "$BATS_TEST_TMPDIR/ordinary.bats"
+  assert_success
+  no_leftovers
+  # A test that prints without end (a debugging `set -x` feeding bats' 1.out, ar-11286) fails on
+  # the cap instead of filling TMPDIR, even when the caller ignored SIGXFSZ.
+  fixture runaway 'p=$(printf "%065536d" 0); set -x; while true; do : "$p"; done'
+  inner_xfsz_ign() { trap '' XFSZ; inner "$@"; }
+  run inner_xfsz_ign "$BATS_TEST_TMPDIR/runaway.bats"
+  assert_failure
+  assert_output --partial "File size limit exceeded"
+  no_leftovers
+  # So does a child process that prints without end. Its status is not checked: bash 5.2 (the CI
+  # image) cannot write its own notice to the full output file, so bats reads 1 there, not 153.
+  fixture runaway_child 'dd if=/dev/zero bs=65536 2>/dev/null'
+  run inner "$BATS_TEST_TMPDIR/runaway_child.bats"
+  assert_failure
+  assert_output --partial "not ok 1 runaway_child"
+  assert_output --partial "File size limit exceeded"
+  no_leftovers
+  # A caller's tighter soft cap is kept rather than raised, and a tighter hard cap causes no error.
+  tighter_soft() { ulimit -S -f 2048; inner "$@"; }
+  fixture tighter_soft '[ "$(ulimit -S -f)" = 2048 ]'
+  run tighter_soft "$BATS_TEST_TMPDIR/tighter_soft.bats"
+  assert_success
+  no_leftovers
+  tighter_hard() { ulimit -f 1024; inner "$@"; }
+  fixture tighter_hard '[ "$(ulimit -S -f)" = 1024 ]'
+  run tighter_hard "$BATS_TEST_TMPDIR/tighter_hard.bats"
+  assert_success
+  refute_output --partial "Operation not permitted"
+  no_leftovers
+}
+
 @test "a failing run is a fail row, and a CI run writes no row (ar-3291)" {
   fixture red "false"
   ledger="$BATS_TEST_TMPDIR/state/local-tests/runs.tsv"
@@ -234,12 +276,11 @@ EOT
 }
 
 # tests/Makefile test-files with SHARD_DEADLINE (tests.yml on main): one INT at the deadline stops
-# the run as a Ctrl-C would, bats still writes the JUnit of the file that finished, and
-# shard.sh --unfinished reports the other as cut, so the gate's table times it (ar-7879). bats
-# --jobs writes a file's suite only once it finishes, the case the cut report covers; with no GNU
+# the run as a Ctrl-C would, and bats still writes the JUnit of the file that finished (ar-7879). bats
+# --jobs writes a file's suite only once it finishes; with no GNU
 # parallel the run is serial and keeps a partial suite instead. The timeout bounds a stop that
 # never comes.
-@test "test-files stops at SHARD_DEADLINE, keeps the finished file's JUnit and reports the other as cut" {
+@test "test-files stops at SHARD_DEADLINE, keeps the finished file's JUnit" {
   command -v parallel >/dev/null || { [ -z "${CI:-}" ] || fail "no GNU parallel on CI"; skip "no GNU parallel"; }
   fixture quick "true"
   fixture slow "sleep 600"
@@ -255,11 +296,41 @@ EOT
   run grep '^<testsuite ' "$art/junit/files/report.xml"
   assert_output --partial 'quick.bats"'
   refute_output --partial 'slow.bats"'
-  run grep '^<testsuite ' "$art/junit/cut/report.xml"
-  assert_output --regexp 'slow\.bats" .* cut="true"'
-  refute_output --partial 'quick.bats"'
-  run "$BATS_TEST_DIRNAME/../shard.sh" --junit integ "$art/junit"
-  assert_line --regexp $'^[0-9.]+\tinteg/quick\\.bats$'
-  assert_line --regexp $'^[0-9.]+\tinteg/slow\\.bats\tcut$'
+  no_leftovers
+}
+
+# A PR shard that hung was cut at its step's guard with nothing in its log past the first unfinished file, so no
+# cut named what hung (ar-11461). Nothing here waits on the clock: the run's nap is a stub that ends once the
+# fixture's test has started, and the test stays blocked until the tree has been printed.
+@test "a run still going at SHARD_TREE_AT prints its process tree, with the hung test in it, and goes on to its end (ar-11461)" {
+  local go="$BATS_TEST_TMPDIR/go" hold="$BATS_TEST_TMPDIR/hold" bin="$BATS_TEST_TMPDIR/bin" real
+  mkfifo "$go" "$hold" && mkdir "$bin"
+  real=$(command -v sleep)
+  # 600 is the fixture's straggler; the one other sleep is the nap
+  printf '#!/bin/sh\n[ "$1" != 600 ] || exec %q 600\nread -r _ <%q\n' "$real" "$go" >"$bin/sleep"
+  chmod +x "$bin/sleep"
+  fixture hang "echo started >$(printf %q "$go"); read -r _ <$(printf %q "$hold")"
+  tree_run() {
+    timeout 60 env -i PATH="$bin:$PATH" HOME="$HOME" TMPDIR="$TMPDIR" XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR" XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" \
+      SHARD_TREE_AT=$(($(date +%s) + 3600)) "$RUN" "${JOBS[@]}" "$BATS_TEST_TMPDIR/hang.bats" 2>&1 |
+      while IFS= read -r line; do
+        printf '%s\n' "$line"
+        case $line in *"the pipes each process holds"*) echo printed >"$hold" ;; esac
+      done
+    return "${PIPESTATUS[0]}"
+  }
+  run tree_run
+  assert_output --partial "still running at SHARD_TREE_AT, the shard's process tree:"
+  assert_line --regexp '^ *[0-9]+ .*bats-exec-test .*hang\.bats'
+  assert_line --regexp '^  [0-9]+: [0-9]+=pipe:\[[0-9]+\]'
+  assert_line --partial "ok 1 hang"
+  assert_success
+  no_leftovers
+  # Negative control: a run that ends before its tree time prints none.
+  fixture quick "true"
+  run env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR" XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" \
+    SHARD_TREE_AT=$(($(date +%s) + 3600)) "$RUN" "${JOBS[@]}" "$BATS_TEST_TMPDIR/quick.bats"
+  assert_success
+  refute_output --partial "process tree"
   no_leftovers
 }

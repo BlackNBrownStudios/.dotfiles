@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 type Verdict = (i32, String);
-const FLAGS: [&str; 3] = ["--drift", "--langfuse", "--gateway-errors"];
+const FLAGS: [&str; 4] = ["--drift", "--cost", "--langfuse", "--gateway-errors"];
 
 pub(super) fn run(dir: &Path, args: &[String]) -> Result<i32, String> {
     if let Some(arg) = args.iter().find(|a| !FLAGS.contains(&a.as_str())) {
@@ -39,7 +39,8 @@ pub(super) fn run(dir: &Path, args: &[String]) -> Result<i32, String> {
         }
         results.push(match i {
             0 => drift(&files, &newest, &settings),
-            1 => langfuse(&files, &newest),
+            1 => cost(&files, &newest, &settings),
+            2 => langfuse(&files, &newest),
             _ => gateway(&newest, &settings),
         });
     }
@@ -68,6 +69,7 @@ struct Settings {
     origin_min: f64,
     trip: Vec<String>,
     gateway_min: f64,
+    cost: super::cost::Bands,
 }
 impl Settings {
     fn read() -> Result<Self, String> {
@@ -89,6 +91,15 @@ impl Settings {
                 .map(String::from)
                 .collect(),
             gateway_min: env_int("TOKENS_GATEWAY_MIN", 1)?.max(1) as f64,
+            cost: super::cost::Bands {
+                reply: env_num("TOKENS_DRIFT_PCT", 25.0)?,
+                task: env_num("TOKENS_TASK_DRIFT_PCT", 40.0)?,
+                rewrite: env_num("TOKENS_REWRITE_PCT", 10.0)?,
+                replies: env_int("TOKENS_REPLIES_MIN", 300)? as f64,
+                tasks: env_int("TOKENS_TASKS_MIN", 15)? as f64,
+                days: env_int("TOKENS_BASELINE_DAYS", 7)?.max(1) as usize,
+                from: crate::var("TOKENS_BASELINE_FROM"),
+            },
         })
     }
 }
@@ -148,13 +159,31 @@ fn langfuse_pair(prev: Option<&Value>, newest: &Value) -> Verdict {
         ),
     )
 }
+/// The watch's fix time, when it is later than the start of `date`: that day still holds what the fix removed.
+fn fixed_after(date: &str) -> Option<i64> {
+    let since = crate::var("SENTINEL_SINCE");
+    let since = agent_core::whole(since.trim()).and_then(|n| i64::try_from(n).ok())?;
+    day_window(date)
+        .is_some_and(|(start, _)| since > start)
+        .then_some(since)
+}
+/// A finding on a day the fix did not cover in full is no verdict on the fix, so it waits for the next whole day.
+fn cost(files: &[PathBuf], newest: &Value, settings: &Settings) -> Verdict {
+    let (rc, said) = super::cost::check(files, newest, &settings.cost);
+    match fixed_after(&newest.at("date").text()) {
+        Some(since) if rc == 1 => {
+            let fix = clock::local_minute(since).replace('T', " ");
+            (
+                0,
+                format!("no whole day since the fix at {fix} yet; before it, {said}"),
+            )
+        }
+        _ => (rc, said),
+    }
+}
 fn gateway(newest: &Value, settings: &Settings) -> Verdict {
     let date = newest.at("date").text();
-    let since = crate::var("SENTINEL_SINCE");
-    let since = agent_core::whole(since.trim())
-        .and_then(|n| i64::try_from(n).ok())
-        .unwrap_or(0);
-    if day_window(&date).is_some_and(|(start, _)| since > start) {
+    if let Some(since) = fixed_after(&date) {
         return live_gateway(since, settings);
     }
     let gw = newest.at("langfuse").at("gateway");
@@ -445,6 +474,7 @@ mod tests {
             origin_min: 20.0,
             trip: vec!["BadRequestError".into()],
             gateway_min: 1.0,
+            cost: Default::default(),
         }
     }
     #[test]

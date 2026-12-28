@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-sessions bucket (src/sessions/bucket.rs, wrapped by lib/core.sh): session_bucket decides which sessions the shepherd messages, so each
+# fleet-sessions bucket (src/sessions/bucket.rs): session_bucket decides which sessions the shepherd messages, so each
 # bucket is pinned from facts, and the close verdict that reads the bucket and its blockers.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 63 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
@@ -615,8 +615,8 @@ SH
   [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["next phase: 3", "its item x-1 is running here"]}')" = "keep: work left here: its item x-1 is running here" ]
   [ "$(verdict '{bucket: "STALLED", finished: false, item: {slug: "s", is: "own", origin: "run"}, blockers: ["its item s is still open with every phase done or queued"]}')" = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok --why <why no PR> when it opened none; the shepherd moves it done once quiet): every phase is done or queued" ]
   # A red item whose watch still trips (watch_wait_text) is parked in review, the move agent-land and move done do not refuse (ar-7901).
-  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-age reads OK, every phase done or queued"]}')" = "after: park its item s in review (agent-queue move s review; the shepherd parks it once quiet): its watch queue-age still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK: every phase is done or queued" ]
-  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-age reads OK, every phase done or queued"]}' | grep -c "move <slug> done")" = 0 ]
+  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-starved reads OK, every phase done or queued"]}')" = "after: park its item s in review (agent-queue move s review; the shepherd parks it once quiet): its watch queue-starved still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK: every phase is done or queued" ]
+  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-starved reads OK, every phase done or queued"]}' | grep -c "move <slug> done")" = 0 ]
   # The timer: everything else closes once quiet 60 minutes.
   [ "$(verdict '{}')" = "now: quiet 90m, nothing to land" ]
   [ "$(verdict '{idle_min: 59}')" = "after: quiet 59m of 60m" ]
@@ -735,9 +735,9 @@ SH
     [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"], blockers: [\"PR #9 open\"]}")" = "keep: land it: PR #9 open" ]
     [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\", \"manual\"]}")" = "keep: manual: the human keeps it" ]
   done
-  # Without the flag (the setting unreadable) the switch reads as its default, off: a DONE label closes (ar-8545).
+  # With no env the setting answers, its registry default off: a DONE label closes (ar-8545).
   [[ "$(jq -nc '{bucket: "DONE", idle_min: 90, age_min: 300, own_asks: 0, blockers: [], labels: ["stay"]}' |
-    sess_store close-verdict --idle-close 60 --chat-close-h 24 | jq -r .close.verdict)" == now ]]
+    fs close --judge | jq -r .close.verdict)" == now ]]
 }
 
 @test "close verdict: one chain whoever started the session" {
@@ -765,30 +765,6 @@ SH
   [ "$(SELF=s1 verdict '{bucket: "WORKING", session_id: "s1", labels: ["stay"]}')" = "keep: stay: kept open as the human asked, quiet 90m of 24h" ]
   [ "$(SELF=s1 verdict '{bucket: "WORKING", session_id: "s1", in_plan_mode: true}')" = "keep: plan mode: the human approves or ends it" ]
   [ "$(SELF=s1 verdict '{bucket: "WORKING", session_id: "s1", blockers: ["PR #9 open"]}')" = "keep: land it: PR #9 open" ]
-}
-
-@test "close --self: its verdict and blockers from a fresh pass, exit 0 only on now" {
-  bats_require_minimum_version 1.5.0
-  CLOSE_SELF=sid-45
-  pass_run() { echo '{"session_id": "sid-45", "close": {"verdict": "now", "why": "only its own ask is open"}, "blockers": ["open ask Ab12"]}'; }
-  run close_self
-  assert_success
-  assert_line --index 0 "now: only its own ask is open"
-  assert_line --index 1 "blocker: open ask Ab12"
-  pass_run() { echo '{"session_id": "sid-45", "close": {"verdict": "keep", "why": "land it: PR #9 open"}, "blockers": ["PR #9 open"]}'; }
-  run close_self
-  assert_failure 1
-  assert_line --index 0 "keep: land it: PR #9 open"
-  assert_line --index 1 "blocker: PR #9 open"
-  # a pass with no row to judge: what it said is passed on, with its status
-  pass_run() { echo 'after: this pass could not read agent-queue; ask again once it reads'; return 1; }
-  run close_self
-  assert_failure 1
-  assert_output 'after: this pass could not read agent-queue; ask again once it reads'
-  pass_run() { echo 'fleet-sessions: no live session sid-45' >&2; return 2; }
-  run --separate-stderr close_self
-  assert_failure 2
-  [ -z "$output" ]
 }
 
 @test "close --self on a fleet worker: the lease holder's pushed row answers it (ar-3356)" {
@@ -1087,10 +1063,10 @@ SH
   gh_script 'echo "[]"'
   chmod +x "$SANDBOX/bin/agent-panel"
   bats_require_minimum_version 1.5.0
-  run --separate-stderr pass_run rows
+  run --separate-stderr rows
   assert_success
   [ "$(cut -f3 <<<"$output" | grep -c '^sid-')" = 2 ]
-  CLOSE_SELF=sid-2 run --separate-stderr pass_run rows
+  CLOSE_SELF=sid-2 run --separate-stderr rows
   assert_success
   assert_equal "$(cut -f3 <<<"$output")" sid-2
 }
@@ -1104,15 +1080,15 @@ SH
   chmod +x "$SANDBOX/bin/agent-panel"
   gh_script 'echo "[]"'
   bats_require_minimum_version 1.5.0
-  CLOSE_SELF=sid-2 run --separate-stderr pass_run rows
+  CLOSE_SELF=sid-2 run --separate-stderr rows
   assert_success
   assert_equal "$(cut -f57 <<<"$output")" none
   # Negative controls: any other pass keeps the transcript's class, and a subagent (no Bash call, so never the asking one) stays.
-  run --separate-stderr pass_run rows
+  run --separate-stderr rows
   assert_success
   assert_equal "$(cut -f57 <<<"$output")" gate
   printf '#!/usr/bin/env bash\necho %q\n' "$(row 2 8 agent)" > "$SANDBOX/bin/agent-panel"
-  CLOSE_SELF=sid-2 run --separate-stderr pass_run rows
+  CLOSE_SELF=sid-2 run --separate-stderr rows
   assert_success
   assert_equal "$(cut -f57 <<<"$output")" agent
 }
@@ -1125,13 +1101,12 @@ SH
 
 @test "close: lists the state document by verdict, close-now first, oldest quiet first" {
   export FLEET_STATE_FILE="$SANDBOX/state.json"
-  STATE_FILE="$FLEET_STATE_FILE"
   jq -n --argjson t "$(date +%s)" '{generated_epoch: $t, sessions: [
     {target: "lab/a:1", bucket: "WORKING", idle_min: 1, close: {verdict: "keep", why: "working"}},
     {target: "lab/b:1", bucket: "DONE", idle_min: 30, phases_done: 1, phases_total: 2, pct: 50, close: {verdict: "now", why: "w1"}},
     {target: "lab/c:1", bucket: "DONE", idle_min: 90, close: {verdict: "now", why: "w2"}},
     {target: "hub/hub:4", bucket: "WORKING", labels: ["shepherd"], close: {verdict: "keep", why: "working"}},
-    {target: "lab/d:1", bucket: "LANDED", idle_min: 5, close: {verdict: "after", why: "w3"}}]}' > "$STATE_FILE"
+    {target: "lab/d:1", bucket: "LANDED", idle_min: 5, close: {verdict: "after", why: "w3"}}]}' > "$FLEET_STATE_FILE"
   run close_view
   assert_success
   assert_line --index 0 "now 2, after 1, keep 1"
@@ -1147,12 +1122,11 @@ SH
 @test "close: the stale age is FLEET_STATE_STALE_SECS in state.conf, a conf without it reads stale and says so" {
   bats_require_minimum_version 1.5.0
   export FLEET_STATE_FILE="$SANDBOX/state.json"
-  STATE_FILE="$FLEET_STATE_FILE"
   # the shipped conf: 4m old is fresh, 6m old is named
-  jq -n --argjson t "$(( $(date +%s) - 240 ))" '{generated_epoch: $t, sessions: [{target: "lab/a:1", bucket: "DONE", idle_min: 1, close: {verdict: "now"}}]}' > "$STATE_FILE"
+  jq -n --argjson t "$(( $(date +%s) - 240 ))" '{generated_epoch: $t, sessions: [{target: "lab/a:1", bucket: "DONE", idle_min: 1, close: {verdict: "now"}}]}' > "$FLEET_STATE_FILE"
   run --separate-stderr close_view
   [[ "$stderr" != *"is fleet-state.timer running"* ]]
-  jq -n --argjson t "$(( $(date +%s) - 360 ))" '{generated_epoch: $t, sessions: [{target: "lab/a:1", bucket: "DONE", idle_min: 1, close: {verdict: "now"}}]}' > "$STATE_FILE"
+  jq -n --argjson t "$(( $(date +%s) - 360 ))" '{generated_epoch: $t, sessions: [{target: "lab/a:1", bucket: "DONE", idle_min: 1, close: {verdict: "now"}}]}' > "$FLEET_STATE_FILE"
   run --separate-stderr close_view
   [[ "$stderr" == *"the state document is 6m old: is fleet-state.timer running?"* ]]
   # the number is the conf's: 600 makes 6m fresh
@@ -1165,7 +1139,7 @@ SH
   [[ "$stderr" == *"FLEET_STATE_STALE_SECS is not set to a number in $SANDBOX/state.conf"* ]]
   [[ "$stderr" == *"is fleet-state.timer running?"* ]]
   # even a document written this second
-  jq -n --argjson t "$(date +%s)" '{generated_epoch: $t, sessions: [{target: "lab/a:1", bucket: "DONE", idle_min: 1, close: {verdict: "now"}}]}' > "$STATE_FILE"
+  jq -n --argjson t "$(date +%s)" '{generated_epoch: $t, sessions: [{target: "lab/a:1", bucket: "DONE", idle_min: 1, close: {verdict: "now"}}]}' > "$FLEET_STATE_FILE"
   FLEET_STATE_CONF="$SANDBOX/state.conf" run --separate-stderr close_view
   [[ "$stderr" == *"is fleet-state.timer running?"* ]]
 }
@@ -1173,8 +1147,7 @@ SH
 @test "close: a stale document or one without verdicts is named on stderr" {
   bats_require_minimum_version 1.5.0
   export FLEET_STATE_FILE="$SANDBOX/state.json"
-  STATE_FILE="$FLEET_STATE_FILE"
-  jq -n '{generated_epoch: 1, sessions: [{target: "lab/a:1", bucket: "DONE", idle_min: 1}]}' > "$STATE_FILE"
+  jq -n '{generated_epoch: 1, sessions: [{target: "lab/a:1", bucket: "DONE", idle_min: 1}]}' > "$FLEET_STATE_FILE"
   run --separate-stderr close_view
   assert_success
   [[ "$stderr" == *"m old: is fleet-state.timer running?"* ]]

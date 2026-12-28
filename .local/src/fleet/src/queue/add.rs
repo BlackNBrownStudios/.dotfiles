@@ -313,8 +313,8 @@ pub(super) fn prio_list() -> String {
 }
 
 /// The plan context of a phase add, which add --plan (planadd.rs) hands each add it runs in this
-/// process: the plan, the phases the item holds, their keys, the rows filed so far and the rows the
-/// phase takes.
+/// process: the plan, the phases the item holds, their keys, the rows filed so far, the rows the
+/// phase takes and the gates holding one of those in Waiting.
 #[derive(Default)]
 pub(super) struct Phase {
     pub(super) plan: String,
@@ -322,6 +322,7 @@ pub(super) struct Phase {
     pub(super) keys: String,
     pub(super) rows: String,
     pub(super) takes: String,
+    pub(super) held: String,
 }
 
 /// The environment add --plan sets for the notes calls a phase's add makes (filing.rs reads it).
@@ -348,24 +349,29 @@ fn drop_phase_env() {
 }
 
 /// The agent-queue program of this binary's checkout, and the checkout's `.local/bin`: this binary
-/// when it is agent-queue, else the one in that bin, for a verb run inside another tool (crate::kept,
-/// hub.rs). Both are found from the binary, never from a path baked in at build time.
+/// when it is agent-queue and its file is still there, else the one in that bin, for a verb run inside
+/// another tool (crate::kept, hub.rs) or after a deploy removed this file. Both are found from the binary, never from a path baked in at build time.
 pub(super) fn own_entry() -> Result<(PathBuf, PathBuf), String> {
-    let exe = front::own_exe().map_err(|e| format!("cannot resolve its own path: {e}"))?;
+    let exe = front::own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?;
     let bin = front::local_of(&exe)?.join("bin");
     let name = super::TOOL.name;
-    if exe.file_name().is_some_and(|f| f == name) {
+    if exe.file_name().is_some_and(|f| f == name) && exe.is_file() {
         return Ok((exe, bin));
     }
     Ok((bin.join(name), bin))
 }
 
+/// The queue's directory: AGENT_QUEUE_DIR, else the store's.
+pub(crate) fn queue_dir() -> Result<PathBuf, String> {
+    match env("AGENT_QUEUE_DIR") {
+        Some(d) => Ok(PathBuf::from(d)),
+        None => agent_core::store_write_dir!("queue").map_err(|e| e.to_string()),
+    }
+}
+
 /// The queue's settings, from the environment, its defaults and [`own_entry`].
 pub(super) fn settings() -> Result<Setting, String> {
-    let dir = match env("AGENT_QUEUE_DIR") {
-        Some(d) => PathBuf::from(d),
-        None => agent_core::store_write_dir!("queue").map_err(|e| e.to_string())?,
-    };
+    let dir = queue_dir()?;
     let (entry, bin) = own_entry()?;
     let map = env("AGENT_QUEUE_PROJECT_MAP").map_or_else(project_map::map_path, PathBuf::from);
     Ok(Setting {
@@ -440,6 +446,8 @@ pub(super) fn hold_world(s: &Setting) -> Vec<String> {
             env("AGENT_QUEUE_PRESENCE").unwrap_or_else(|| "fleet-presence".into()),
         ),
         ("--schedules", path(s.bin.join("schedules-sync"))),
+        // Built from hub-core and linked in ~/.local/bin alone, so it is on the PATH, never in the checkout's bin.
+        ("--cases", "hub-cases".into()),
         ("--pr-cache", path(pr_cache())),
         ("--pr-ttl", pr_ttl()),
         ("--desk-start-min", DESK_START_MIN.into()),
@@ -828,6 +836,7 @@ fn run_flags(a: &Args, caller: &Caller, phase: &Phase, x: &Ctx, s: &Setting) -> 
         ("--phases", phase.phases.clone()),
         ("--phase-keys", phase.keys.clone()),
         ("--item-takes", phase.takes.clone()),
+        ("--item-held", phase.held.clone()),
         ("--why", a.why.clone()),
         ("--rows-filed", phase.rows.clone()),
         (

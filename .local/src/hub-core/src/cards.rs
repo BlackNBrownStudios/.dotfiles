@@ -1,7 +1,8 @@
-//! Home's status grid: one card per tab, each the tab's own reader worded as a tile (docs/
+//! The status grid: one card per tab, each the tab's own reader worded as a tile (docs/
 //! dashboards.md, Tile pattern). A card counts nothing itself: each `fn` here maps what its tab's
 //! reader already counted, so the card and the tab cannot disagree (rule 8), and every number
-//! links to the tab that owns it (rule 2). Both surfaces draw `Card` as it is sent.
+//! links to the tab that owns it (rule 2). The Overview draws it on both surfaces, each `Card` as
+//! it is sent.
 
 use std::collections::HashSet;
 
@@ -22,6 +23,7 @@ mod trader_card;
 pub use bar_card::{bar, with_bar};
 pub use flow_card::{flow, inbox};
 pub use health::health;
+use health::with_fleet;
 pub use need_card::needs;
 pub use trader_card::trader;
 
@@ -129,8 +131,8 @@ impl Card {
     /// says nothing is there, and only the headline (`big`) stays when it is zero; its lists keep
     /// `ROWS_SHOWN` rows (`cap::cap`) and `more` counts the rest. Every reader that looks a part
     /// up by its label or wants every row (the widget, the phone, the waybar chips) takes the
-    /// whole card, so this is applied only where a grid is drawn: Home, the Overview and the site
-    /// roots, each card's tab listing the rest.
+    /// whole card, so this is applied only where the grid is drawn, the Overview, each card's
+    /// tab listing the rest.
     pub fn drawn(mut self) -> Card {
         self.parts.retain(|p| !p.is_zero());
         self.more = cap::cap(&mut self.lists, ROWS_SHOWN);
@@ -686,7 +688,7 @@ pub fn alerts(a: &crate::alerts::Alerts) -> Card {
 }
 
 /// Done today: the queue items shipped since local midnight, the one done (`queue::done_today`),
-/// with the checks closed, the PRs merged and the deploys made as its detail, by project, from the
+/// with the PRs merged, the checks closed and the deploys made as its detail, by project, from the
 /// one count the phone's Done section shows (`phone::Done`). `deploys` is each app's deploys today
 /// (`Releases::deploys_today`), None while the releases are unread. A source that could not be read
 /// is a dash and its reason, never a zero.
@@ -695,8 +697,8 @@ pub fn done(
     deploys: Option<Result<Vec<(String, usize)>, &str>>,
 ) -> Card {
     const COUNTED: &str = "agent-queue items shipped since local midnight (closed ok with a \
-         merge, one per slug); the detail is the checks closed with none, the PRs merged (the \
-         day-log record) and the deploys made (release-state)";
+         merge, one per slug); the detail is the PRs merged (the day-log record), the checks \
+         closed with no merge and the deploys made (release-state)";
     let Some(d) = d else {
         return Card::failed(
             "done",
@@ -708,19 +710,31 @@ pub fn done(
     let mut c = Card::new("done", "Done today", COUNTED);
     c.unit = "shipped".into();
     let mut unread = vec![];
-    c = done_items(c, d.items, &mut unread);
-    c = match d.prs {
-        Some(n) => c.part("PRs merged", n, Level::Ok),
+    let dash = || crate::reading::NOT_READ.to_string();
+    let (big, checks, level) = match d.items {
+        Some(t) => (t.shipped.to_string(), t.checks.to_string(), Level::Ok),
         None => {
-            unread.push("no day-log record for today yet");
-            if c.level == Level::Ok {
-                c.level = Level::Warn;
-            }
-            c.part("PRs merged", crate::reading::NOT_READ, Level::Nodata)
+            unread.push("agent-queue list could not be read");
+            ("-".to_string(), dash(), Level::Nodata)
         }
     };
-    let (c, deployed) = done_deploys(c, deploys);
-    let mut c = c;
+    let (prs, prs_level) = match d.prs {
+        Some(n) => (n.to_string(), Level::Ok),
+        None => {
+            unread.push("no day-log record for today yet");
+            (dash(), Level::Nodata)
+        }
+    };
+    c.big = Shown::note(&big);
+    c.level = match (level, prs_level) {
+        (Level::Ok, Level::Nodata) => Level::Warn,
+        (l, _) => l,
+    };
+    // PRs merged leads: a small widget has room for one part, and the headline is already shipped.
+    c = c
+        .part("PRs merged", prs, prs_level)
+        .part("Checks", checks, level);
+    let (mut c, deployed) = done_deploys(c, deploys);
     if !unread.is_empty() {
         c.error = Some(Shown::note(&unread.join("; ")));
     }
@@ -734,38 +748,6 @@ pub fn done(
     });
     c.list("By project", by.collect::<Vec<_>>())
         .list("Deploys today", deployed)
-}
-
-/// The Done card's big number and its Shipped and Checks parts: the queue's `done_today`, or a
-/// dash and a Nodata level when the list was unread.
-fn done_items(
-    mut c: Card,
-    items: Option<crate::queue::DoneToday>,
-    unread: &mut Vec<&'static str>,
-) -> Card {
-    c.level = Level::Ok;
-    let (big, shipped, checks, level) = match items {
-        Some(t) => (
-            t.shipped.to_string(),
-            t.shipped.to_string(),
-            t.checks.to_string(),
-            Level::Ok,
-        ),
-        None => {
-            unread.push("agent-queue list could not be read");
-            c.level = Level::Nodata;
-            let dash = crate::reading::NOT_READ;
-            (
-                "-".to_string(),
-                dash.to_string(),
-                dash.to_string(),
-                Level::Nodata,
-            )
-        }
-    };
-    c.big = Shown::note(&big);
-    c.part("Shipped", shipped, level)
-        .part("Checks", checks, level)
 }
 
 /// The Deploys part and the "Deploys today" rows. A failed releases read is a dash on its own
@@ -1141,9 +1123,13 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
     )
 }
 
-/// Board: every open row on the boards, held ones left out, the feed's `totals` (`tasks::Totals`,
-/// the waybar hover's `all lanes` count too), the rows the Tasks table lists. Late rows (past their `#due`) and rows the human
-/// asked for that nothing has started come first.
+/// The `board` card's title: the tab it counts and opens.
+const BOARD_TITLE: &str = "Tasks";
+
+/// Tasks: every open row on the boards, held ones left out, the feed's `totals.open`
+/// (`tasks::Totals`), the rows the Tasks table lists. Its id stays `board`, which saved `?cards=`
+/// lists name; Board is the chain's word for the agent backlog (`totals.backlog`). Late rows (past
+/// their `#due`) and rows the human asked for that nothing has started come first.
 pub fn board(f: &crate::tasks::Feed) -> Card {
     use crate::tasks::Row;
     let today = f.day.as_str();
@@ -1169,7 +1155,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     let Some(t) = &f.totals else {
         return Card::failed(
             "board",
-            "Board",
+            BOARD_TITLE,
             "",
             "notes board --json has no totals: rebuild notes",
         );
@@ -1178,8 +1164,8 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     let (n_late, n_asked) = (at(Level::Red), at(Level::Warn));
     let mut c = Card::new(
         "board",
-        "Board",
-        "open tasks on every sheet, human and agent (notes board), never an epic, a parked agent row or a row held to a later date, so it is the bar's A + H; requested is asked \
+        BOARD_TITLE,
+        "open tasks on every sheet, human and agent (notes board), never an epic, a parked agent row or a row held to a later date; the chain's Board is a smaller count, only the agent rows no queue item has picked up; requested is asked \
          for and not started, late is past its due day; sprint is the \
          release windows' rows still open of the rows they hold, left out when none is recorded",
     )
@@ -1263,6 +1249,8 @@ pub struct Reads<'a> {
     pub pipeline: Option<&'a Result<Option<crate::pipeline::Pipeline>, String>>,
     pub alerts: Got<'a, crate::alerts::Alerts>,
     pub infra: Got<'a, crate::infra::Infra>,
+    /// Whether the fleet is on (`fleet_switch`), the Health card's Fleet part; None leaves it out.
+    pub fleet: Option<&'a crate::fleet_switch::FleetSwitch>,
     pub costs: Got<'a, crate::costs::Costs>,
     pub releases: Got<'a, crate::releases::Releases>,
     pub schedules: Got<'a, crate::schedules::Schedules>,
@@ -1299,11 +1287,10 @@ pub fn main_red(home: &crate::home::Home) -> Card {
     )
 }
 
-/// The card order on every surface. Needs you and Main red lead the widgets; Home draws only its
-/// site's cards of it (`home`): Needs you, Board and Projects on the web, Board and Projects in
-/// the TUI, whose Needs you is its list. After Needs you and Health, Flow sums the work chain on
-/// one card and the cards follow it, inbox to done (`chain.rs`, the Home head's order); Trader
-/// sits beside Costs, money in beside money out.
+/// The card order on every surface: the widgets take it whole, the Overview by section. Needs you
+/// and Main red lead; after Health, Flow sums the work chain on one card and the cards follow it,
+/// inbox to done (`chain.rs`, the Home head's order); Trader sits beside Costs, money in beside
+/// money out.
 pub const ORDER: &[&str] = &[
     "needs",
     "red",
@@ -1392,10 +1379,8 @@ pub fn overview(all: Vec<Card>) -> Vec<Section> {
 
 /// The headline cards of the site `id` from `all` (every card, any order): its Overview section's
 /// cards (`SECTION`), red first, then amber and no data, then green (dashboards rule 4), `ORDER`
-/// within a level. Home draws the work site's and the Overview draws each as that site's section,
-/// so the two hold the same cards in the same order. A card `all` lacks is left out, never drawn
-/// empty.
-pub fn site(all: &[Card], id: &str) -> Vec<Card> {
+/// within a level. A card `all` lacks is left out, never drawn empty.
+fn site(all: &[Card], id: &str) -> Vec<Card> {
     let rank = |l: &Level| match l {
         Level::Red => 0,
         Level::Warn | Level::Nodata => 1,
@@ -1461,7 +1446,9 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         ),
     };
     vec![
-        one(r.infra, "health", "Health", health),
+        one(r.infra, "health", "Health", |i| {
+            with_fleet(health(i), r.fleet)
+        }),
         match r.rail {
             None => Card::reading("flow", "Flow"),
             Some(rail) => flow(rail, r.needs),
@@ -1470,7 +1457,7 @@ pub fn grid(r: &Reads) -> Vec<Card> {
             None => Card::reading("inbox", "Inbox"),
             Some(rail) => inbox(rail),
         },
-        one(r.board, "board", "Board", board),
+        one(r.board, "board", BOARD_TITLE, board),
         one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),
         one(r.sessions, "sessions", "Sessions", |s| {
             let waits = r.waits.unwrap_or(Err("Home not read"));

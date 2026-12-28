@@ -11,7 +11,7 @@ metadata:
       use: "a PR: `agent-land <N>` waits for its checks (foreground with `timeout: 600000` when the gate and checks run under 10 minutes; a long gate such as unity-core-playground's: run_in_background). Any other run, or a PR you are not landing (its run ids: `gh run list --commit <full head sha>`): `gh-run-wait <run-id> [label]`, for another repo with `GH_REPO=<owner>/<repo>` before it (foreground with `timeout: 600000` when it runs under 10 minutes, else run_in_background); do not write your own waiter"
       why: "a watch polls the GitHub API for the whole wait on the human's own budget and blocks the turn (337 playground sessions tried gh run watch in 30 days to 2026-11-09; gh pr checks --watch, not denied then, ran 475 times in the 14 days to 2026-12-21)"
     - match: '(?:^|[;&|(){}\s/])gh\s+(?:run\s+rerun(?![\w-])|api\s(?:[^;&|\n]*actions/(?:runs|jobs)/[^/\s]+/rerun(?:-failed-jobs)?(?![\w-])|\s*Q\s[^;&|\n]*(?:-X\s+|--method[\s=]+)(?i:POST)(?![\w-])|[^;&|\n]*(?:-X\s+|--method[\s=]+)(?i:POST)\s+Q\s))'
-      use: "diagnose the red first (`fix-ci`; a runner slot fault across runs: `ci-cleanup`). Rerun only for an infra fault the log names (runner lost, registry 5xx, rate limit), once per PR tip, and name it on the command: `gh run rerun <id> --failed  # infra: <fault>`"
+      use: "diagnose the red first (`fix-ci`; a runner slot fault across runs: `ci-cleanup`). Rerun only for an infra fault the log names (runner lost, registry 5xx, rate limit), once per PR tip, and name it on the command: `gh run rerun <id> --failed  # infra: <fault>`, then wait with `gh-run-wait --attempt <n> <id>`, <n> one more than the attempt before the rerun"
       unless: '#\s*infra:\s*[A-Za-z]'
       why: "a blind rerun hides a real red or a broken runner slot (PR #2095 reran twice on a slot missing its job-end hook, 2026-11-18)"
     - match: '(?:^|[;&|(){}\s/])gh(?:\s+(?:-R|--repo)[\s=]\S+)*\s+(?:run\s+cancel(?![\w-])|api\s(?:[^;&|\n]*actions/runs/[^/\s]+/(?:force-)?cancel(?![\w-])))'
@@ -85,6 +85,7 @@ gh run list --workflow=ci.yml --branch=main
 gh run view <run-id>
 gh run view <run-id> --log-failed
 gh-run-wait <run-id> [label]          # wait on the run (foreground with timeout: 600000 under 10 min, else in the background); exit code is its result (gh run watch is denied: this skill's metadata.replaces)
+gh-run-wait --attempt 2 <run-id>      # wait on a rerun: 2 after the first one, else one more than `gh run view <run-id> --json attempt` printed before it
 gh pr checks <number>                 # one read; to wait on a PR's checks, gh-run-wait its run, or agent-land when landing (its --watch is denied too: never routed to the App, it spends the human's budget)
 gh run cancel <run-id>  # own: #<N> superseded   (only your own PR's run, or `# stuck: <live step>`; another PR's run never)
 
@@ -92,7 +93,7 @@ gh workflow list
 gh workflow run <workflow.yml> -f key=value
 ```
 
-Wait on a run with `gh-run-wait`, never a `--watch` and never a sleep loop. A red check is diagnosed, not rerun: diff `--log-failed` against the last green run of the same workflow. `gh run rerun <run-id> --failed` (or `gh api .../rerun`) is only for an infra fault the log names (runner lost, registry 5xx, rate limit), once per PR tip, and the command carries `# infra: <fault>` or the hook denies it; a test failure is never rerun. Fixing reds: `fix-ci`; red patterns across many runs: `ci-cleanup`. Landing a gated PR and recording it: `agent-land`.
+Wait on a run with `gh-run-wait`, never a `--watch` and never a sleep loop. A red check is diagnosed, not rerun: diff `--log-failed` against the last green run of the same workflow. `gh run rerun <run-id> --failed` (or `gh api .../rerun`) is only for an infra fault the log names (runner lost, registry 5xx, rate limit), once per PR tip, and the command carries `# infra: <fault>` or the hook denies it; a test failure is never rerun. Wait on the rerun with `--attempt`: right after it GitHub can still answer with the old attempt's failure, and a plain `gh-run-wait` exits 1 on that. Fixing reds: `fix-ci`; red patterns across many runs: `ci-cleanup`. Landing a gated PR and recording it: `agent-land`.
 
 ## Search
 

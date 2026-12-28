@@ -13,6 +13,7 @@ use super::sys::{self, EndPaths, TOOL};
 use crate::call::{need, say, Call};
 use crate::json::{self, Value};
 use crate::runtypes::RunTypes;
+use crate::session_outcomes::headless::opencode;
 use agent_core::paths::readable;
 use std::path::{Path, PathBuf};
 
@@ -134,7 +135,8 @@ fn jq_end(words: &[&str], stdin: Option<&str>) -> Option<String> {
 
 /// item_oc_end: the end of the newest opencode session the item claimed that an opencode.db holds:
 /// the shared one, then each lane-sandboxed harness's own (ocfree's runs never reach the shared
-/// one). The id goes into SQL, so only `ses_<alnum>` passes.
+/// one). The id goes into SQL, so only `ses_<alnum>` passes. A DB that cannot be read is logged
+/// and passed over.
 fn oc_end(ids: &[String], t: &str, p: &EndPaths, map: &Value) -> Option<String> {
     let dbs: Vec<String> = std::iter::once(p.oc_db.clone())
         .chain(harness_run_dbs(map))
@@ -145,11 +147,14 @@ fn oc_end(ids: &[String], t: &str, p: &EndPaths, map: &Value) -> Option<String> 
     }) {
         let sql = format!("SELECT type, time_created, time_updated, json_extract(data, '$.finish') AS finish,\n        json_extract(data, '$.error.type') AS etype FROM session_message WHERE session_id = '{id}' ORDER BY seq");
         for db in dbs.iter().filter(|d| readable(Path::new(d))) {
-            let rows = sys::read(&["sqlite3", "-readonly", "-json", db, &sql], None);
-            if !rows.ok() || rows.out.is_empty() {
-                continue;
-            }
-            let rows = format!("{}\n", rows.out);
+            let rows = match opencode::read(db, &sql) {
+                Ok(rows) if rows.is_empty() => continue,
+                Ok(rows) => rows,
+                Err(e) => {
+                    sys::logline(&format!("item-end: {id} unread from {db}: {e}"));
+                    continue;
+                }
+            };
             let jq = ["jq", "-r", "--argjson", "timeout_s", t, "-f", &p.oc_jq];
             if let Some(why) = jq_end(&jq, Some(&rows)) {
                 return Some(why);
@@ -185,9 +190,10 @@ fn agy_end(ids: &[String], t: &str, p: &EndPaths) -> Option<String> {
 }
 
 /// item_claude_end: the end of the newest Claude session the item claimed whose transcript is on
-/// disk (any account's): provider or limit when it ends on the CLI's own error line, stopped for one
-/// with an assistant message that ends any other way, as the other classifiers say of a run that
-/// ended with no error; nothing when no transcript is found or the newest has no assistant message.
+/// disk (any account's): provider or limit when it ends on the CLI's own error line, cut for one with
+/// an assistant message that stops mid-turn, stopped for one that ends any other way, as the other
+/// classifiers say of a run that ended with no error; nothing when no transcript is found or the newest
+/// has no assistant message.
 /// The newest transcript found decides. Only an id of one word of [A-Za-z0-9_-] passes: it names a file.
 fn claude_end(ids: &[String], projects: &str) -> Option<String> {
     let t = ids
@@ -200,8 +206,28 @@ fn claude_end(ids: &[String], projects: &str) -> Option<String> {
         Some(e) => Some(e.reason.to_string()),
         None => text
             .contains("\"type\":\"assistant\"")
-            .then(|| "stopped".to_string()),
+            .then(|| if mid_turn(&text) { "cut" } else { "stopped" }.to_string()),
     }
+}
+
+/// Whether the turn was still going where transcript `tx` stops: its last user or assistant record is
+/// a tool's result, or an assistant record that stopped to call a tool, so something outside the model
+/// ended the run. Record types and stop_reason only.
+fn mid_turn(tx: &str) -> bool {
+    tx.lines()
+        .rev()
+        .filter_map(json::parse)
+        .find(|r| matches!(r.at("type").as_str(), Some("assistant" | "user")))
+        .is_some_and(|r| {
+            let m = r.at("message");
+            if r.at("type").as_str() == Some("assistant") {
+                return m.at("stop_reason").as_str() == Some("tool_use");
+            }
+            m.at("content")
+                .items()
+                .iter()
+                .any(|c| c.at("type").as_str() == Some("tool_result"))
+        })
 }
 
 /// `compgen -G pat` for a pattern whose only wildcard is `*`: the paths it names, sorted, a `*`
@@ -409,6 +435,41 @@ mod tests {
         assert_eq!(claude_end(&ids(&["user", "old"]), &p), None);
         assert_eq!(claude_end(&ids(&["gone"]), &p), None);
         assert_eq!(claude_end(&ids(&["../g/old"]), &p), None);
+    }
+
+    #[test]
+    fn a_claude_transcript_that_stops_mid_turn_is_cut() {
+        let s = Scratch::new("runend-cut");
+        let d = s.0.join("projects/-g");
+        std::fs::create_dir_all(&d).unwrap();
+        let call = r#"{"type":"assistant","message":{"stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{}}]}}"#;
+        let result = r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"#;
+        let done = r#"{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"done"}]}}"#;
+        // the CLI's own records after the last message are no part of the turn
+        let after = r#"{"type":"system","subtype":"turn_duration"}"#;
+        let p = s.0.join("projects").display().to_string();
+        let end = |id: &str, lines: &[&str]| {
+            std::fs::write(d.join(format!("{id}.jsonl")), lines.join("\n")).unwrap();
+            claude_end(&[id.to_string()], &p)
+        };
+        assert_eq!(
+            end("result", &[call, result, after]).as_deref(),
+            Some("cut")
+        );
+        assert_eq!(end("call", &[call, after]).as_deref(), Some("cut"));
+        // a tail cut mid-write leaves a last line that is no JSON
+        assert_eq!(
+            end("partial", &[call, result, "{\"type\":\"assi"]).as_deref(),
+            Some("cut")
+        );
+        // NEGATIVE CONTROL: a turn the model finished
+        assert_eq!(
+            end("done", &[call, result, done, after]).as_deref(),
+            Some("stopped")
+        );
+        // NEGATIVE CONTROL: the CLI's notice for a background task it killed as the session closed
+        let notice = r#"{"type":"user","origin":{"kind":"task-notification"},"message":{"content":"<task-notification><status>killed</status></task-notification>"}}"#;
+        assert_eq!(end("closed", &[done, notice]).as_deref(), Some("stopped"));
     }
 
     #[test]
