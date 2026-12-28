@@ -82,7 +82,6 @@ cmd_new() {
   # old tip is landed on the new one.
   def=$(wt_default_branch "$main") || panel_die "cannot resolve the default branch of $main"
   wt_base_ref "$main" "$def" >/dev/null || panel_die "no $def in $main to branch from"
-  # The slow scan runs before the lock, so the lock holds only the pick (ar-11782).
   cands=$(wt_slot_candidates "$repo" "$main")
   wt_repo_lock "$repo"
   slot=$(wt_next_slot "$repo" "$main" "$cands") || return
