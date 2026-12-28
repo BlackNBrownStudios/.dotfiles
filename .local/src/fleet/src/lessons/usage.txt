@@ -1,0 +1,37 @@
+lessons - hand a session the lessons that fit its work, and archive the ones nothing uses.
+
+  lessons pick [-n N] [--matched] [--min-terms K] FILE [TEXT...]
+      N lessons (default 5) from FILE: the ones sharing the most distinctive words with TEXT
+      first, then the newest, each cut to 200 chars (at a sentence end when one falls past 100). --matched: no newest, nothing if none match.
+      A match shares two of TEXT's distinct terms (one for a one-term TEXT; a term is a word of
+      4+ chars, not a stopword); --min-terms K raises that to K for a TEXT of more than K terms.
+      A lesson a supersedes marker names (see chains) is never handed out.
+  lessons dup MEMORY_FILE FILE
+      "<cosine> <line> <first line>" of the bullet or heading in FILE the memory file restates most
+      (TF-IDF cosine over its bullets and headings); agentctl-dream refuses a new memory file at 0.38.
+  lessons chains [FILE|DIR...]
+      "<file>:<line>\t<target line>\t<first line>" per correction chain: a lesson whose
+      <!-- supersedes:KEY --> marker names another; target "-" when no lesson carries KEY any more
+      (reworded or archived). docs-cleanup counts each as drift. DIR defaults to ~/.agent/lessons.
+  lessons key FILE LINE      the key of the lesson whose first line is LINE, for a supersedes marker
+  lessons log PROJECT FILE < DIGEST      record the digest lines pick matched to the work
+  lessons archive [--days N] [--dry-run] [DIR]
+      Move dated lessons older than N days (90) that no pick matched to a session and no session
+      repeated (sig hit) to DIR/_archive/<project>-stale.md; DIR defaults to ~/.agent/lessons.
+      Moves nothing until the delivery log covers the window.
+  lessons supersede [--dry-run] [DIR]
+      For each chain whose target is still in the file: move the target verbatim to
+      DIR/_archive/<project>-superseded.md under "replaced by: <corrector's first line>" and drop
+      the corrector's marker (when it sat on the first line, that line's key changes). A dangling
+      marker (target "-") is left for a session to read.
+  lessons seen [--min N] [FILE|DIR...]
+      "<file>:<line>\t<N>\t<enforced_by>\t<first line>" per lesson the dream sweep corroborated N times
+      (its `<!-- seen:N DATE -->` marker, the highest in the lesson) at least --min times (1);
+      enforced_by is its `<!-- enforced_by:test:PATH -->` marker, "-" when it has none.
+  lessons fat [--max N] [--json] [FILE|DIR...]
+      "<file>:<line>\t<bytes>\t<first line>" per lesson over N bytes (LESSON_MAX_BYTES, 1500):
+      the ones to rewrite as rule, why and one pointer. --json: one count line per file.
+  lessons compact --dump FILE DIR      DIR/<key>.orig per lesson in FILE over the cap
+  lessons compact [--dry-run] FILE DIR
+      Replace each lesson that has a DIR/<key>.md with that text plus a pointer to its
+      evidence, and move the old text verbatim to _archive/<project>-evidence.md. Refuses a

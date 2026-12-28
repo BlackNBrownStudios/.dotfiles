@@ -5,9 +5,7 @@ pub mod effect;
 #[cfg(test)]
 mod tests;
 
-use crate::ask::sys::{run, with, Opt};
 use crate::clock::day_shape;
-use crate::dispatch::sys::var;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use std::collections::BTreeMap;
@@ -133,25 +131,15 @@ fn seen(dir: &Path) -> Result<Vec<Value>, String> {
         .collect())
 }
 
-/// The line each lesson of a file starts on and its title. The `lessons` CLI is the one parser of that
-/// (`fat --max 0` lists every lesson); `SO_LESSONS_CMD` names another.
+/// The line each lesson of a file starts on and its title, as the one lessons parser reads them
+/// ([`crate::lessons::starts`]).
 fn starts(file: &Path) -> Result<Vec<(usize, String)>, String> {
-    let command = var("SO_LESSONS_CMD").unwrap_or_else(|| "lessons".into());
-    let path = file.to_string_lossy();
-    let got = run(
-        &with(&command, &["fat", "--max", "0", &path]),
-        &Opt::default(),
-    );
-    if !got.ok() {
-        return Err(format!("{command} fat {path} exited {}", got.code));
-    }
+    let src = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let inline = Ere::new(" *<!--[^>]*-->");
-    let start = |row: &str| {
-        let mut cells = row.split('\t');
-        let at = cells.next()?.rsplit(':').next()?.parse().ok()?;
-        Some((at, inline.replace(cells.nth(1)?, "", true)))
-    };
-    Ok(got.out.lines().filter_map(start).collect())
+    Ok(crate::lessons::starts(&src)
+        .into_iter()
+        .map(|(at, t)| (at, inline.replace(&t, "", true)))
+        .collect())
 }
 
 /// One row per marked lesson of a file, a mark belonging to the last lesson that starts at or above it.

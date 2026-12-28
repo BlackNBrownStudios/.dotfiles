@@ -78,7 +78,7 @@ pub fn raise(env: &Env, name: &str) -> (String, String) {
 }
 
 /// awk's number of a string: its leading decimal, 0 for none.
-fn awk_num(s: &str) -> f64 {
+pub(crate) fn awk_num(s: &str) -> f64 {
     let s = s.trim_start();
     let end = s
         .char_indices()
