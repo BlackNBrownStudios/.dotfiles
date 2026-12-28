@@ -212,14 +212,20 @@ pub fn trainee(log: &str, since: &str, stamps: &Value) -> Result<Vec<String>, St
 }
 
 /// The non-landings among the done items `items` (agent-queue's JSON lines): a failed or no-pr one,
-/// finished since `since`, by the end it ended on. A `mode: job` item ran a script with no model, so it
-/// is no model's run: a failed job opens its own session (jobs.rs file_session), ar-11268.
-pub fn ends(items: &str, since: &str, stamps: &Value) -> Result<Vec<String>, String> {
+/// finished since `since`, by the end it ended on. A `mode: job` item `own_session` says filed its own
+/// session when it failed (its runner sets JOB_FAIL=session, jobs.rs fails_to_session) is left out: it ran
+/// a script with no model, and that session is its follow-up (ar-11268). A job with none still counts.
+pub fn ends(
+    items: &str,
+    since: &str,
+    stamps: &Value,
+    own_session: impl Fn(&Value) -> bool,
+) -> Result<Vec<String>, String> {
     let mut runs = Vec::new();
     for it in json::values(items) {
         let outcome = it.at("outcome").as_str().unwrap_or("");
         if !(outcome == "failed" || outcome == "no-pr")
-            || it.at("mode").as_str() == Some("job")
+            || (it.at("mode").as_str() == Some("job") && own_session(&it))
             || stamp(&it, "finished")?.as_str() < since
         {
             continue;
@@ -498,10 +504,11 @@ mod tests {
             "\n",
             r#"{"slug":"d","outcome":"failed","finished":"2026-11-02T02:00:00"}"#,
             "\n",
-            r#"{"slug":"e","outcome":"failed","finished":"2026-12-02T03:00:00","mode":"job","end_reason":"failed"}"#,
+            r#"{"slug":"e","outcome":"failed","finished":"2026-12-02T03:00:00","mode":"job","run":"deploy-step x","end_reason":"failed"}"#,
             "\n",
         );
-        let got = ends(items, "2026-12-01T00:00:00", &stamps("{}")).unwrap();
+        let deploy = |it: &Value| it.at("run").as_str() == Some("deploy-step x");
+        let got = ends(items, "2026-12-01T00:00:00", &stamps("{}"), deploy).unwrap();
         assert_eq!(got.len(), 2);
         let a: Vec<&str> = got
             .iter()
@@ -522,8 +529,12 @@ mod tests {
         assert!(got.iter().any(|l| l.contains("close with no PR")
             && l.contains("claude:- 1")
             && l.contains("b no-pr on no account")));
-        // NEGATIVE CONTROL: the failed job e is no model's run, so no row names it.
+        // The failed job e filed its own session, so no row names it; a job that filed none still counts.
         assert!(!got.iter().any(|l| l.contains("end on failed")));
+        let got = ends(items, "2026-12-01T00:00:00", &stamps("{}"), |_| false).unwrap();
+        assert!(got
+            .iter()
+            .any(|l| l.contains("end on failed") && l.contains("e failed on no account")));
     }
 
     #[test]

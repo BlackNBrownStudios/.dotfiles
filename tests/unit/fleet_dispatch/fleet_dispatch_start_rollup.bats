@@ -394,12 +394,15 @@ lane_event() {
 }
 
 # ar-11268: three script jobs (deploy steps, a release cut) closed failed by fleet-dispatch's job reap, with no
-# --end, filed "runs end on stopped" for claude:-. A job runs no model; a failed one opens its own session.
-@test "rollup: three failed job items file no fix(runs) row; three failed sessions still do" {
+# --end, filed "runs end on stopped" for claude:-. A job runs no model, and one whose runner sets JOB_FAIL=session
+# opens its own session when it fails; a job whose runner does not still counts.
+@test "rollup: three failed jobs of a JOB_FAIL=session runner file no fix(runs) row; three of another runner, or three failed sessions, do" {
   rollup_setup
+  mkdir -p "$SANDBOX/agents"
+  printf 'NAME=deploy-step\nKIND=oneshot\nEFFECT=none\nJOB_FAIL=session\n' > "$SANDBOX/agents/deploy-step.conf"
+  export AGENTCTL_CONF_DIR="$SANDBOX/agents"
   for i in 1 2 3; do
-    agent-queue add --project agent-runtime --slug job-$i "job $i" >/dev/null
-    sed -i 's/^mode: oneshot$/mode: job/' "$AGENT_QUEUE_DIR"/*/*-job-$i.md
+    agent-queue add --project agent-runtime --mode job --run "deploy-step job-$i" --slug job-$i >/dev/null
     agent-queue move job-$i done --status failed --why "runner deploy-step ended FAILED" >/dev/null
   done
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
@@ -407,7 +410,13 @@ lane_event() {
   refute_output --partial 'fix(runs)'
   run grep -F 'fix(runs): ' "$NOTES_FIXTURE/calls.log"
   assert_failure
-  # NEGATIVE CONTROL: the same three closes from model sessions are a cause.
+  # NEGATIVE CONTROL: the same jobs once their runner files no session are a cause.
+  sed -i '/^JOB_FAIL=/d' "$SANDBOX/agents/deploy-step.conf"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup --dry
+  assert_success
+  assert_output --partial 'runs end on failed (3 since'
+  # NEGATIVE CONTROL: three failed closes from model sessions are a cause.
+  printf 'JOB_FAIL=session\n' >> "$SANDBOX/agents/deploy-step.conf"
   for i in 1 2 3; do
     agent-queue add --project agent-runtime --slug s-$i "session $i" >/dev/null
     agent-queue move s-$i done --status failed --why "the gate stayed red" >/dev/null

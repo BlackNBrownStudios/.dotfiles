@@ -257,8 +257,7 @@ fn run_output(dir: &Path, runner: &str, r: &Run) -> String {
 /// fails again after its earlier -fix closed ok is a new fault, and a refused add would leave it with
 /// no owner (ar-10948).
 fn file_session(it: &Value, runner: &str, ended: &str, output: impl FnOnce() -> String) {
-    let conf = std::fs::read_to_string(runner_conf(runner)).unwrap_or_default();
-    if !conf.lines().any(opens_session) {
+    if !runner_opens_session(runner) {
         return;
     }
     let JobFix {
@@ -292,6 +291,20 @@ fn file_session(it: &Value, runner: &str, ended: &str, output: impl FnOnce() -> 
 }
 
 /// The conf line `JOB_FAIL=session`, quoted or bare, with nothing after it.
+/// Whether a failed job of `runner` files its own session: its conf sets JOB_FAIL=session (file_session).
+fn runner_opens_session(runner: &str) -> bool {
+    runner_name(runner)
+        && std::fs::read_to_string(runner_conf(runner)).is_ok_and(|c| c.lines().any(opens_session))
+}
+
+/// Whether job item `it` failing files its own session, by the runner its `run:` names: the rollup
+/// leaves such a job out, since that session is its follow-up (rollup.rs ends, ar-11268).
+pub(super) fn fails_to_session(it: &Value) -> bool {
+    run_words(it)
+        .first()
+        .is_some_and(|name| runner_opens_session(name))
+}
+
 fn opens_session(line: &str) -> bool {
     line.strip_prefix("JOB_FAIL=").is_some_and(|v| {
         let v = v.strip_prefix(['"', '\'']).unwrap_or(v);
