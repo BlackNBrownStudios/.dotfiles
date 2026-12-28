@@ -808,9 +808,11 @@ notes ptask game --owner agent done gm-20 --proof item:p2'
 # ar-11834: with triage off (the runners hold) the intake refuses every new row, and a review that queued nothing left the author's PR unlandable.
 @test "a second agent's review whose story row the intake refuses still queues, with no row" {
   story_notes
+  # The author item the review is after:, filed while the intake still takes rows.
+  "$AQ" add --project level --slug x "feat(menu): the author's work" >/dev/null
   echo 6 > "$NOTES_FIXTURE/story.rc"
   echo 'agent-runtime: triage is off, so the evidence gate holds new rows' > "$NOTES_FIXTURE/story.out"
-  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 "$AQ" add --project level --slug validate-x --tags validate --from auto:validate "check(validate): x, PR 7"
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 "$AQ" add --project level --slug validate-x --after x --tags validate --from auto:validate "check(validate): x, PR 7"
   assert_success
   assert_output --partial "no story row filed on level: agent-runtime: triage is off"
   assert_output --partial "validate-x queues with no board row of its own"
