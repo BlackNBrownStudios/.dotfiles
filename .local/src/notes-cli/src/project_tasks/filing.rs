@@ -5,28 +5,34 @@ use crate::admission;
 
 /// Put `block` at the end of the human sheet's `## Inbox` (creating the sheet and the section
 /// as needed) and wake the triager. Lines already in the inbox are not written twice, so a
-/// writer that stopped part way can run again. Returns the sheet.
+/// writer that stopped part way can run again, and a caused line whose cause an inbox line
+/// already carries is that line, whatever its title says (a watch's since-date moves daily).
+/// Returns the sheet and the inbox line that holds `block`: its first line, or the twin it kept.
 pub(crate) fn inbox_put(
     p: &Profile,
     proj_dir: &Path,
     name: &str,
     block: &[String],
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, String)> {
     let path = ensure_task_sheet(proj_dir, name)?;
     let content = fs::read_to_string(&path)?;
-    let have: Vec<String> = sheet::inbox_lines(&content)
-        .into_iter()
-        .map(|l| l.raw)
-        .collect();
-    if block
-        .first()
-        .is_some_and(|b| have.contains(&b.trim_end().to_string()))
+    let have = sheet::inbox_lines(&content);
+    let Some(first) = block.first().map(|b| b.trim_end()) else {
+        return Ok((path, String::new()));
+    };
+    let cause = Cause::of(first);
+    if let Some(twin) = have
+        .iter()
+        .find(|l| l.raw == first || (cause.is_some() && Cause::of(&l.raw) == cause))
     {
-        return Ok(path);
+        if twin.raw != first {
+            eprintln!("already in the inbox by cause: {}", twin.raw.trim());
+        }
+        return Ok((path, twin.raw.clone()));
     }
     write_sheet(&path, &sheet::put_in_inbox(&content, block))?;
     inbox_changed(p);
-    Ok(path)
+    Ok((path, first.to_string()))
 }
 
 /// The file every inbox writer touches, the event the triager's path unit waits on:

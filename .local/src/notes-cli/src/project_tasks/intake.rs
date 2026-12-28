@@ -267,7 +267,7 @@ fn inbox_block(
     }
     let mut block = vec![line];
     block.extend(md::detail_lines("", details));
-    let path = inbox_put(p, proj_dir, name, &block)?;
+    let (path, _) = inbox_put(p, proj_dir, name, &block)?;
     log.info(
         "ptask",
         &format!("inboxed in {} ({name}){note}", path.display()),
