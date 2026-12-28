@@ -709,7 +709,7 @@ build_crate() {
   else
     need=$BUILD_NEED_MB
     # The mark first, then the stop: an after build that writes its pid after this read sees the mark (staged_waits).
-    [ "$3" != staged ] || { write_stamp "$STAGED_WAIT" "$BASHPID" && after_give_way; }
+    [ "$3" != staged ] || { write_stamp "$STAGED_WAIT" "${BASHPID:-$$}" && after_give_way; }
   fi
   [ "$3" != staged ] || left=$(($4 - $(date +%s)))
   build_slot "$left" "$need"
@@ -726,8 +726,9 @@ build_crate() {
     build_argv "$BUILD_JOBS" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" || return
     timeout "$left" "${BUILD_ARGV[@]}" 2>&1 7>&- &
     write_stamp "$AFTER_PID" "$!"
-    # A staged build that began its wait before that pid was written found nothing to stop, so this build stops itself.
-    ! staged_waits || after_give_way
+    # A staged build that began its wait before that pid was written found nothing to stop, so this build stops itself:
+    # by its own child's pid, since that child may not have exec'd timeout yet for after_give_way's args check to see.
+    ! staged_waits || stop_after "$!"
     wait "$!"
     rc=$?
     rm -f "$AFTER_PID"
@@ -756,8 +757,13 @@ after_give_way() {
   local pid
   pid=$(cat "$AFTER_PID" 2>/dev/null) && [[ "$pid" =~ ^[0-9]+$ ]] || return 0
   grep -qF "CARGO_TARGET_DIR=$BUILD_DIR/after/" <<<"$(ps -o args= -p "$pid" 2>/dev/null)" || return 0
+  stop_after "$pid"
+}
+
+# stop_after <pid> -> marks the after build's stop as giving way and sends TERM to <pid>, its timeout.
+stop_after() {
   : >"$AFTER_YIELD"
-  if kill -TERM "$pid" 2>/dev/null; then log "~: the after build gave way to a staged build"; else rm -f "$AFTER_YIELD"; fi
+  if kill -TERM "$1" 2>/dev/null; then log "~: the after build gave way to a staged build"; else rm -f "$AFTER_YIELD"; fi
 }
 
 # install_built [new] -> one line per tool whose binary it put in place, setting REBUILT; with new,
