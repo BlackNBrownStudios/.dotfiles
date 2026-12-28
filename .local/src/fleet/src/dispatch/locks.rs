@@ -654,7 +654,9 @@ fn pass_queue_op(c: &Call) -> Result<i32, String> {
         }
     };
     let active = match c.flag("--active") {
-        Some(f) => json::slurp(&c.read_file("active items", f)?, "--active").ok(),
+        Some(f) => std::fs::read_to_string(f)
+            .ok()
+            .and_then(|t| json::slurp(&t, "--active").ok()),
         None => {
             let (rc, text) = super::snap::active(c.flag("--scratch").unwrap_or(""));
             json::slurp(&text, "active items").ok().filter(|_| rc == 0)

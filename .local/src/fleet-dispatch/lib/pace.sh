@@ -45,7 +45,7 @@ fill_own_row() { HOST_ROOM[$FLEET_HOST]=${1:-$(holder_room)}; }
 # UNITS_FREE, never its row's memory, which each start here takes from (start_units, host_why).
 own_room() {
   fill_own_row "${3:-}"; HOST_TAKEN[$FLEET_HOST]=0
-  UNITS_FREE=$(dispatch_store own-free --target "$TARGET" --live "$1" --gap "${2:-1}" --mem "$(host_free "$FLEET_HOST")")
+  UNITS_FREE=$(dispatch_store own-free --target "$TARGET" --live "${1:-0}" --gap "${2:-1}" --mem "$(host_free "$FLEET_HOST")")
 }
 
 # live_counts -> the counts of the fleet state document ({live, needs, working, dispatch, stalled}; fleet

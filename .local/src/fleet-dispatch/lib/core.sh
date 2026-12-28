@@ -521,9 +521,12 @@ runnable() { runnable_read kept "$@"; }
 runnable_held() { runnable_read held; }
 # runnable_read kept|held [--points] -- runnable's rule, once: kept lists what runnable lists, held the rest with why.
 runnable_read() {
-  local active=()
-  [ -z "${ACTIVE_SNAP+x}" ] || active=(--active <(printf '%s' "$ACTIVE_SNAP"))
-  dispatch_store pass-queue --want "$1" ${2:+--points 1} --scratch "${SCRATCH:-}" "${active[@]}"
+  # The snapshot is a process substitution in the command's own words: one held in an array is closed by then.
+  if [ -n "${ACTIVE_SNAP+x}" ]; then
+    dispatch_store pass-queue --want "$1" ${2:+--points 1} --scratch "${SCRATCH:-}" --active <(printf '%s' "$ACTIVE_SNAP")
+  else
+    dispatch_store pass-queue --want "$1" ${2:+--points 1} --scratch "${SCRATCH:-}"
+  fi
 }
 
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
