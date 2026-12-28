@@ -262,7 +262,7 @@ fn print_rows(rows: &[Row], o: &Opts, proj_w: usize, what_w: usize) -> (usize, u
         } else {
             what
         };
-        let (id, age) = (chars(&r.id, 8), reg::age(&r.updated));
+        let (id, age) = (chars(&r.id, 8), reg::since(&r.updated));
         if proj_w > 0 {
             println!(
                 "{id:<8}  {age:<6}  {:>5}  {mark:<6}  {:<proj_w$}  {what}",

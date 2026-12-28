@@ -307,21 +307,14 @@ pub(crate) fn session_cwd(env: &Env, id: &str) -> String {
         .unwrap_or_default()
 }
 
-/// An epoch as a compact age: now, 9m, 3h, 2d, 5w. Not a number reads as 0.
-pub(crate) fn age(then: &str) -> String {
+/// How long ago the epoch `then` was, as [`agent_core::fmt::age_weeks`]. Not a number reads as 0.
+pub(crate) fn since(then: &str) -> String {
     let then: i64 = if !then.is_empty() && then.bytes().all(|b| b.is_ascii_digit()) {
         then.parse().unwrap_or(0)
     } else {
         0
     };
-    let d = (crate::clock::now() - then).max(0);
-    match d {
-        d if d < 60 => "now".into(),
-        d if d < 3600 => format!("{}m", d / 60),
-        d if d < 86_400 => format!("{}h", d / 3600),
-        d if d < 604_800 => format!("{}d", d / 86_400),
-        d => format!("{}w", d / 604_800),
-    }
+    agent_core::fmt::age_weeks(crate::clock::now() - then)
 }
 
 /// `s` with a leading home directory shown as `~`.
@@ -345,9 +338,9 @@ mod tests {
     #[test]
     fn age_buckets_and_a_non_number() {
         let now = crate::clock::now();
-        assert_eq!(age(&now.to_string()), "now");
-        assert_eq!(age(&(now - 120).to_string()), "2m");
-        assert_eq!(age(&(now - 2 * 86_400).to_string()), "2d");
-        assert!(age("null").ends_with('w'));
+        assert_eq!(since(&now.to_string()), "now");
+        assert_eq!(since(&(now - 120).to_string()), "2m");
+        assert_eq!(since(&(now - 2 * 86_400).to_string()), "2d");
+        assert!(since("null").ends_with('w'));
     }
 }
