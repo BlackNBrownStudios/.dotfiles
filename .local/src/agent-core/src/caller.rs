@@ -37,6 +37,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::account::env_of;
 use crate::procmap::HARNESSES;
+use crate::settings::AGENT_ENV;
 
 /// Units that carry the human's own action: agent-web's Start, Answer and Add buttons.
 pub const HUMAN_UNITS: &[&str] = &["agent-web.service"];
@@ -131,14 +132,35 @@ fn argv_of(proc_root: &Path, pid: u32) -> Vec<String> {
         .collect()
 }
 
+/// The [`AGENT_ENV`] markers that carry no name (`1`): the CLI's name stands for the session.
+const MARKERS: &[(&str, &str)] = &[
+    ("CLAUDECODE", "claude"),
+    ("GEMINI_CLI", "gemini"),
+    ("OPENCODE", "opencode"),
+];
+
 /// The name a session's own record carries (a queue comment's author, a close's `cancelled_by:`):
-/// the calling session's id, else the item it works; empty at a terminal. It reads the caller's
+/// the first [`AGENT_ENV`] variable set, so the calling session's id, else the item it works, else a
+/// Codex thread, else the CLI a bare marker names; empty at a terminal. Every agent CLI counts, so a
+/// hand-started Codex, Gemini or opencode is no human (ar-11224). A bare `CLAUDECODE` counts too: the
+/// hub drops every AGENT_ENV variable from a click's command (ar-11240). It reads the caller's
 /// environment, so it names an author and never decides a [`Kind`].
 pub fn who() -> String {
-    ["CLAUDE_CODE_SESSION_ID", "AGENT_QUEUE_ITEM"]
+    who_in(|k| std::env::var(k).ok())
+}
+
+fn who_in(var: impl Fn(&str) -> Option<String>) -> String {
+    AGENT_ENV
         .iter()
-        .filter_map(|k| std::env::var(k).ok())
-        .find(|v| !v.is_empty())
+        .find_map(|k| {
+            let v = var(k).filter(|v| !v.is_empty())?;
+            Some(
+                MARKERS
+                    .iter()
+                    .find(|(m, _)| m == k)
+                    .map_or(v, |(_, n)| (*n).into()),
+            )
+        })
         .unwrap_or_default()
 }
 
@@ -476,6 +498,48 @@ mod tests {
 
     const SCOPE: &str = "/user.slice/user-1000.slice/user@1000.service/app.slice/agent-x-1.scope";
     const SVC: &str = "/user.slice/user-1000.slice/user@1000.service/app.slice/agentctl@x.service";
+
+    fn who_with(env: &[(&str, &str)]) -> String {
+        who_in(|k| env.iter().find(|(n, _)| *n == k).map(|(_, v)| (*v).into()))
+    }
+
+    #[test]
+    fn who_reads_every_agent_cli_as_an_agent() {
+        assert_eq!(who_with(&[]), "", "a terminal is the human");
+        assert_eq!(
+            who_with(&[("OPENCODE", "")]),
+            "",
+            "an empty variable is unset"
+        );
+        for (var, val, name) in [
+            ("CODEX_THREAD_ID", "019b-thread", "019b-thread"),
+            ("GEMINI_CLI", "1", "gemini"),
+            ("OPENCODE", "1", "opencode"),
+            ("CLAUDECODE", "1", "claude"),
+        ] {
+            assert_eq!(who_with(&[(var, val)]), name, "{var}");
+        }
+        // A dispatched run keeps its item's name over its CLI's.
+        for var in ["CODEX_THREAD_ID", "GEMINI_CLI", "OPENCODE", "CLAUDECODE"] {
+            assert_eq!(
+                who_with(&[(var, "1"), ("AGENT_QUEUE_ITEM", "ar-1")]),
+                "ar-1",
+                "{var}"
+            );
+        }
+        assert_eq!(
+            who_with(&[
+                ("CLAUDECODE", "1"),
+                ("CLAUDE_CODE_SESSION_ID", "s-1"),
+                ("AGENT_QUEUE_ITEM", "ar-1")
+            ]),
+            "s-1"
+        );
+        // Every AGENT_ENV variable names some caller, so none reads as the human.
+        for var in AGENT_ENV {
+            assert_ne!(who_with(&[(var, "1")]), "", "{var}");
+        }
+    }
 
     #[test]
     fn a_terminal_with_no_claude_is_the_human() {

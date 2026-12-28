@@ -9,14 +9,16 @@ use std::path::{Path, PathBuf};
 
 /// The env a session's harness sets in its shell, one place for every CLI: Claude Code, Codex,
 /// Gemini, opencode, and a dispatched queue item. Any one of them set makes the run an agent
-/// session's (`agent-core settings shell` prints it as SETTINGS_AGENT_ENV).
+/// session's (`agent-core settings shell` prints it as SETTINGS_AGENT_ENV). The order is
+/// `caller::who`'s: the ids that name a session or item first, then the markers that only say a CLI
+/// runs (`1`).
 pub const AGENT_ENV: &[&str] = &[
     "CLAUDE_CODE_SESSION_ID",
-    "CLAUDECODE",
+    "AGENT_QUEUE_ITEM",
     "CODEX_THREAD_ID",
+    "CLAUDECODE",
     "GEMINI_CLI",
     "OPENCODE",
-    "AGENT_QUEUE_ITEM",
 ];
 
 /// `NAME=value` of the first AGENT_ENV variable set in this run; None for a hand run, or a unit's.
