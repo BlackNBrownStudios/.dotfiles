@@ -968,11 +968,15 @@ apply_local_excludes() {
 # what came in differs from it. A close arrives as a move into queue/done and a release of a held item as
 # an edit of a queued file, so renames are off and an edit counts with an add. No pipe into grep -q: its
 # early exit would SIGPIPE a long diff, and pipefail would read the match as none.
+# A hold a peer lifted arrives as a deleted file under holds/, and wakes dispatch as a release here does.
 wake_on_pull() {
   [ "$STORE_NAME" = agent ] && [ -n "${SYNC_BASE:-}" ] || return 0
-  [ -n "$(g diff --no-renames --diff-filter=AM --name-only "$SYNC_BASE" HEAD -- queue/queued queue/done queue/events 2>/dev/null)" ] || return 0
+  local lifted
+  lifted=$(g diff --no-renames --diff-filter=D --name-only "$SYNC_BASE" HEAD -- holds 2>/dev/null)
+  [ -n "$lifted" ] || [ -n "$(g diff --no-renames --diff-filter=AM --name-only "$SYNC_BASE" HEAD -- queue/queued queue/done queue/events 2>/dev/null)" ] || return 0
   fleet-lease held >/dev/null 2>&1 || return 0
-  dispatch_wake "store-sync pulled a change in queue/"
+  if [ -n "$lifted" ]; then dispatch_release_wake "store-sync pulled a hold release: ${lifted//$'\n'/ }"
+  else dispatch_wake "store-sync pulled a change in queue/"; fi
 }
 
 # reload_on_pull -- a sync that pulled a change to settings/overrides re-arms the timers: a runner switched
