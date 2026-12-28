@@ -116,7 +116,7 @@ fn a_renumber_refuses_a_taken_number_a_folded_row_and_a_gated_release() {
     // a closed or dropped row aimed between them folds nothing, so the open-rows gate refuses
     held(
         "- [x] fix(ui): done long ago #v0.4.4 <!-- id:db-12 -->\n\
-         - [x] fix(ui): dropped #v0.4.4 <!-- id:db-13 dropped:2026-11-01 -->\n\
+         - [x] fix(ui): dropped #v0.4.4 <!-- id:db-13 dropped: superseded -->\n\
          - [ ] fix(ui): still open <!-- id:db-11 -->\n",
     );
     let e = cut(&s, None).unwrap_err().to_string();
