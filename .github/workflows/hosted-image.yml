@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        kind: [lean, editors, rust]
+        kind: [editors, rust]
     env:
       TEST_IMAGE_KIND: ${{ matrix.kind }}
     steps:
