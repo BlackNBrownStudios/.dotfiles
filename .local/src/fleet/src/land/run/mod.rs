@@ -147,6 +147,8 @@ struct Land {
     /// The base's last merged PRs, read once (dead_required).
     dead_seen: Option<Value>,
     stale_done: bool,
+    /// When each base commit stale_workflow_run read landed, by sha, so a poll reads a commit's PR once.
+    landed_at: std::collections::HashMap<String, i64>,
     /// Connections lost in a row.
     net: u32,
     policy: Option<base::Policy>,

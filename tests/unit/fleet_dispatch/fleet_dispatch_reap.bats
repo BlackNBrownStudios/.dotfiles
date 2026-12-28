@@ -2,7 +2,7 @@
 # fleet-dispatch, reap: parked sessions, the plans a gone session leaves, the verify items of landed epics, and the end-to-end board join.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 68 (estimated at 2 s a test; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 70 (estimated at 2 s a test; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -489,6 +489,39 @@ esac; exit 0'
   grep -q -- "--plan $SANDBOX/old.md " "$NOTES_FIXTURE/aq-adds"
 }
 
+# ar-11546: an old plan only the human files still has the phases its taken rows closed ticked, so plans_unqueued
+# counts only the plans with work left.
+@test "reconcile_plans ticks each open phase of an orphan whose every taken row closed done, an old plan too (ar-11546)" {
+  unset AGENT_CALLER_FAKE
+  stub agent-ask 'echo other-session'
+  approved_plan orphan gone-session '- [ ] P1 one, takes gm-5\n- [ ] P2 two (takes gm-6)\n- [ ] P3 three (takes gm-7)\n- [ ] P4 four (takes gm-5) (takes gm-8)\n- [ ] P5 five'
+  export PLAN_CUTOVER_EPOCH=$(( $(date +%s) + 3600 ))
+  row() { jq -cn --arg i "$1" --arg s "$2" --arg c "$3" --arg m "$4" --argjson p "$5" \
+    '{project: "game", owner: "agent", id: $i, state: $s, closed: (if $c == "" then null else $c end), dup: null, marker: $m, prs: $p, text: "fix: x", tags: []}'; }
+  { row gm-5 done 2026-12-20 'id:gm-5 done:2026-12-20 pr:o/r#12' '["o/r#12"]'
+    row gm-6 done 2026-12-19 'id:gm-6 done:2026-12-19 children: gm-9' '[]'
+    row gm-7 done '' 'id:gm-7 dropped: human: not wanted' '[]'
+    row gm-8 open '' 'id:gm-8' '[]'; } > "$NOTES_FIXTURE/board.rows"
+  # NEGATIVE CONTROL: a board that cannot be read ticks nothing
+  echo 'locked' > "$NOTES_FIXTURE/board.id.fail"
+  run reconcile_plans
+  assert_success
+  run grep -c '^- \[ \]' "$SANDBOX/orphan.md"
+  assert_output 5
+  rm "$NOTES_FIXTURE/board.id.fail"
+  run reconcile_plans
+  assert_success
+  grep -qxF -- '- [x] P1 one, takes gm-5 (o/r#12)' "$SANDBOX/orphan.md" || fail "a phase whose row landed a PR stayed open: $(cat "$SANDBOX/orphan.md")"
+  grep -qxF -- '- [x] P2 two (takes gm-6) (no PR: row gm-6)' "$SANDBOX/orphan.md" || fail "a phase whose row closed done with no PR stayed open"
+  # a dropped row, a row still open beside a closed one, and a phase that takes no row stay open
+  grep -qxF -- '- [ ] P3 three (takes gm-7)' "$SANDBOX/orphan.md" || fail "a phase whose row was dropped was ticked"
+  grep -qxF -- '- [ ] P4 four (takes gm-5) (takes gm-8)' "$SANDBOX/orphan.md" || fail "a phase with a row still open was ticked"
+  grep -qxF -- '- [ ] P5 five' "$SANDBOX/orphan.md" || fail "a phase that takes no row was ticked"
+  grep -q 'ticked phase 1 of orphan.md: the rows it takes (gm-5) closed (o/r#12)' "$FLEET_DISPATCH_JOURNAL"
+  # the old plan itself is still never filed
+  [ -z "$(agent-queue list --json --state queued)" ] || fail "a plan approved before the cutover was filed"
+}
+
 @test "plans_orphaned keys a plan by its file name: one approved from two account dirs is one line (ar-6523)" {
   stub agent-ask 'echo other-session'
   stub agent-queue 'true'
@@ -789,6 +822,59 @@ died() {
   stub agent-ask 'true'
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | paste -sd,)" 'verify-gm-6-2-t2,verify-gm-7-4-t2,verify-gm-8-1-t2'
+}
+
+# spent_asks -- the asks epic-spent-ask posted (dispatch/epicask.rs), one `<id> <status> <kind> <epic> <question>` line each.
+spent_asks() { agent-ask list --all | awk -F'\t' 'index($6, "Epic gm-") == 1 && $6 ~ /has no check left/ { split($6, w, " "); print $1, $4, $5, w[2], $6 }'; }
+
+@test "reap asks the human once about a landed epic whose checks are spent and whose gaps are gone (ar-11579)" {
+  project game beta "$SANDBOX/repos/game"
+  jq '.trackers.game += {code: "gm", lab: "bnb"}' "$DISPATCH_PROJECT_MAP" >"$SANDBOX/map.new" && mv "$SANDBOX/map.new" "$DISPATCH_PROJECT_MAP"
+  epics_fixture '[{"name": "game", "profile": "bnb", "epics": [
+      {"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3},
+      {"id": "gm-6", "title": "lobby", "system": "ui", "open": 0, "done": 2},
+      {"id": "gm-7", "title": "rank cards", "system": "ui", "open": 0, "done": 4},
+      {"id": "gm-8", "title": "replays", "system": "ui", "open": 0, "done": 1}]}]'
+  reconcile_epics
+  # NEGATIVE CONTROL: a check still queued is no spent one
+  assert_equal "$(spent_asks)" ''
+  # gm-5's check was cancelled; gm-6's closed ok with its gap live in the outbox; gm-7's was returned to its row by hand;
+  # gm-8's ran DISPATCH_FIX_TRIES (2) times, each closed ok with no gap live
+  agent-queue drop verify-gm-5-3 >/dev/null
+  agent-queue move verify-gm-6-2 done --status ok >/dev/null
+  printf '7\tfix(ui): lobby join button #p:game #of/gm-6\n' > "$NOTES_FIXTURE/outbox"
+  agent-queue return verify-gm-7-4 --why 'not now' >/dev/null
+  agent-queue move verify-gm-8-1 done --status ok >/dev/null
+  run reconcile_epics
+  assert_success
+  refute_output --partial 'could not ask'
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-8-1-t2'
+  # only the cancelled gm-5 is spent with nothing live: gm-6's gap waits, gm-7's row holds it, gm-8 has a try left
+  assert_equal "$(spent_asks | awk '{ print $4 }')" 'gm-5'
+  agent-queue move verify-gm-8-1-t2 done --status ok >/dev/null
+  run reconcile_epics
+  assert_success
+  refute_output --partial 'could not ask'
+  run spent_asks
+  assert_equal "$(cut -d' ' -f2-4 <<<"$output" | sort | paste -sd,)" 'pending approval gm-5,pending approval gm-8'
+  assert_equal "$(grep -c 'Epic gm-5 (3 leaves landed) has no check left' <<<"$output")" 1
+  assert_equal "$(grep -c 'Epic gm-8 (1 leaves landed) has no check left' <<<"$output")" 1
+  # its resume carries each answer out, and its context names the last check
+  id=$(awk '/gm-8/ { print $1 }' <<<"$output")
+  run agent-ask show "$id"
+  assert_output --partial 'notes --profile bnb ptask game done gm-8 --proof'
+  assert_output --partial 'notes --profile bnb ptask game drop gm-8 --why'
+  assert_output --partial 'agent-queue show verify-gm-8-1-t2 --json'
+  # once: a pass with the ask open adds none, nor one after it closed, until the done count moves
+  reconcile_epics
+  agent-ask drop "$id" 'answered elsewhere' >/dev/null
+  reconcile_epics
+  assert_equal "$(spent_asks | wc -l)" 2
+  # a gap landing raises the done count: its check is queued, and no ask
+  epics_fixture '[{"name": "game", "profile": "bnb", "epics": [{"id": "gm-8", "title": "replays", "system": "ui", "open": 0, "done": 2}]}]'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-8-2'
+  assert_equal "$(spent_asks | wc -l)" 2
 }
 
 @test "epic_gaps_live finds a gap early in a large outbox with SIGPIPE ignored and logs nothing (ar-9637)" {

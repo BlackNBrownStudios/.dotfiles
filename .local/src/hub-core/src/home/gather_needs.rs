@@ -158,13 +158,17 @@ pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<
             .or(by_task)
             .or_else(|| held_item(&ctx.items, a, &claimed.asked));
         claimed.asked.extend(item.map(|i| i.slug.clone()));
-        let score = Score::new(
+        let mut score = Score::new(
             !machine_can_answer(str_of(a, "kind"), str_of(a, "judge")),
             target.is_some(),
             ctx.left(target.as_deref()),
             ctx.dependents(item.map(|i| i.slug.as_str())),
             ctx.age_min(since),
         );
+        let mut idle = state["epic_holds"].as_array().into_iter().flatten();
+        if let Some(h) = idle.find(|h| str_of(h, "ask") == str_of(a, "id")) {
+            score.holding_epic(str_of(h, "epic"), h["idle_h"].as_u64().unwrap_or(0));
+        }
         out.extend(has_decision(a).then(|| ask_need(a, item, target, since, score)));
     }
     out
