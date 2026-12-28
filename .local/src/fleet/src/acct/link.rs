@@ -592,11 +592,11 @@ mod tests {
             .set_modified(old)
             .unwrap();
         write(&root.join("q/b.md"), "newer b");
-        write(&live.join("c.md"), "live c");
-        write(&root.join("_unscoped/c.md"), "copy c");
+        write(&live.join("d.md"), "live d");
+        write(&root.join("_unscoped/d.md"), "copy d");
         fs::File::options()
             .write(true)
-            .open(root.join("_unscoped/c.md"))
+            .open(root.join("_unscoped/d.md"))
             .unwrap()
             .set_modified(old)
             .unwrap();
@@ -612,8 +612,8 @@ mod tests {
             Path::new("../_live/b.md")
         );
         assert_eq!(
-            fs::read_link(root.join("_unscoped/c.md")).unwrap(),
-            Path::new("../_live/c.md"),
+            fs::read_link(root.join("_unscoped/d.md")).unwrap(),
+            Path::new("../_live/d.md"),
             "a reserved project key is a project (ar-3294)"
         );
         assert!(!is_link(&root.join("p/c.md")));
