@@ -114,13 +114,13 @@ start_items() {
     [ -z "${KICK_SERVING:-}" ] || return 0
   done
   # No item it tried had a source with room it may run on: held, so BLOCKED, naming what it tried.
-  if [ "$n" -eq 0 ] && [ "$taken" -eq 0 ] && [ "$unrouted" = 1 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}${VERIFY_PASS:-0}" = 0000 ]; then
+  if [ "$n" -eq 0 ] && [ "$taken" -eq 0 ] && [ "$unrouted" = 1 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}${VERIFY_PASS:-}" = 000 ]; then
     settle BLOCKED "${NO_ROOM:+$NO_ROOM, and }no queue item has a source with room it may run on: $(no_route_list)"
     return 0
   fi
   # Every item this pass picked was started by someone else, or held after the pick (late_held, slot_held, start_item_done):
   # the work moved or waits, nothing failed.
-  if [ "$n" -eq 0 ] && [ "$taken" -gt 0 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}${VERIFY_PASS:-0}" = 0000 ]; then
+  if [ "$n" -eq 0 ] && [ "$taken" -gt 0 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}${VERIFY_PASS:-}" = 000 ]; then
     local other=$(( taken - late_held - slot_held ))
     why=''
     [ "$late_held" -eq 0 ] || why="$late_held queue item(s) this pass picked wait on a hold set after the pick"
@@ -847,7 +847,7 @@ prep_floor() {
     if [ "${BATCH_PASS:-0}" = 1 ]; then
       floor=" on the trainee floor: a batch review of the waiting trainee diffs"
       [ -z "$(jq -r '.pr_owner // ""' <<<"$it")" ] || floor=" on the trainee floor: the $(jq -r .pr_owner <<<"$it") session of a trainee's PR"
-    elif [ "${VERIFY_PASS:-0}" = 1 ]; then floor=" on the verify floor, past the pace target: the check of a landed epic"
+    elif [ "${VERIFY_PASS:-}" = 1 ]; then floor=" on the verify floor, past the pace target: the check of a landed epic"
     elif human_floor_open; then
       floor=" on the human floor, past the weekly pace: $([ "$(runs_now_label "$it")" = urgent ] && echo "urgent from the human" || echo "the human's ask")"
       [ -z "$(jq -r '.plan // ""' <<<"$it")" ] || floor=" on the human floor, past the weekly pace: a ready phase of a plan the human approved"
