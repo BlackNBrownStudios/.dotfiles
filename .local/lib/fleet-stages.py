@@ -38,7 +38,7 @@ PR = re.compile(r"^#(\d+) (open|merged)$")
 # Why a session waits, first match wins: the reasons fleet-sessions writes (fleet_stages.bats pins each one),
 # grouped by what clears them. A retired wording stays while watch.log still holds it.
 NEEDS = (("plan_approval", ("plan awaiting approval",)), ("ask", ("pending ask",)),
-         ("question", ("question to the human",)), ("prompt", ("prompt or permission",)))
+         ("question", ("hands you a question",)), ("prompt", ("prompt or permission",)))
 STALLED = (("main_red", ("nightly red after", "main red after")), ("plan_missing", ("plan file is missing",)),
            ("merged_dirty", ("merged, ",)),
            ("after_merge", ("commits after merged PR",)), ("ci_red", ("CI red",)), ("ci_unknown", ("CI unknown",)),
