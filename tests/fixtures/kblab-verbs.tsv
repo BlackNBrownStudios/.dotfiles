@@ -54,6 +54,9 @@ factory check	tool
 factory diff	tool
 factory show	tool
 flag set	row
+fleet hold	row
+fleet release	row
+fleet show	tool
 fleet spin-down	row
 fleet spin-up	row
 hold claim	tool

@@ -59,7 +59,7 @@ const settle = () => new Promise((r) => setImmediate(r));
 const sh = (role, text) => ({ role, text });
 const node = (key, label, o = {}) => ({ key, label: sh("name", label), count: "4", subs: [], hot: false, stopped: false, to: null, table: null, stop: null, facts: [], problems_n: 0, problems: [], moves: [], said: [], ...o });
 const link = (key, from, to, o = {}) => ({ key, label: sh("name", key), from, to, path: `${from} -> ${to}`, owner: "", count: 5, state: "on", hold: key, switch: "hold", stop: null, held: null, hot: false, facts: [], problems_n: 0, problems: [], said: [], ...o });
-const HELD = "held by human since Dec 01 10:00 until Dec 01 14:00: verify (agent-hold release dispatch --by human)";
+const HELD = "held by human since Dec 01 10:00 until Dec 01 14:00: verify (kblab hold release dispatch)";
 const state = (chip) => ({ tab: "flow", state: chip, section: "state" });
 const nodes = (over = {}) => [
   node("inbox", "inbox", { count: "1", table: { tab: "flow", state: "", section: "inbox" } }),
@@ -109,7 +109,7 @@ test("the rail draws its entries in the order hub-core sends, and the head's ent
   assert.match(open, /class="rnode arrow stopped sel" data-rail="dispatch"/, "the head's link starts open");
   assert.match(open, /<div id="sec-state" class="spanel kb-card"><div class="fhead rhead"><div class="ftitle"><h3 class="sec bad">dispatch <span class="n">660<\/span><\/h3><span class="cchip state bad">Held<\/span><\/div><div class="ract"><span class="abar" data-abar="dispatch">/, "the panel is a card on the Stack flow head: title, count, pill, then one row of its controls");
   const figs = drawStats(rail(), null, null);
-  assert.match(figs, /<\/div><div class="rstop">Held by human since Dec 01 10:00 until Dec 01 14:00: verify \(agent-hold release dispatch --by human\)<\/div><div class="rfacts"><dl><dt>Path<\/dt><dd>queued -&gt; running<\/dd><dt>Owner<\/dt><dd>fleet-dispatch<\/dd><dt>Passes, last hour<\/dt><dd>14 held by slots<\/dd><\/dl><\/div>/, "why it stopped, then its facts as a name and value grid, on Stats");
+  assert.match(figs, /<\/div><div class="rstop">Held by human since Dec 01 10:00 until Dec 01 14:00: verify \(kblab hold release dispatch\)<\/div><div class="rfacts"><dl><dt>Path<\/dt><dd>queued -&gt; running<\/dd><dt>Owner<\/dt><dd>fleet-dispatch<\/dd><dt>Passes, last hour<\/dt><dd>14 held by slots<\/dd><\/dl><\/div>/, "why it stopped, then its facts as a name and value grid, on Stats");
   assert.doesNotMatch(open, /class="rstop"|class="rfacts"/, "Work's panel is its head and controls, no figures");
   assert.doesNotMatch(figs, /id="sec-state"|data-abar="dispatch"/, "Stats has no panel head or controls");
   assert.doesNotMatch(figs, /<div>[^<]*: [^<]*<\/div>/, "no fact is a loose line");
@@ -197,7 +197,7 @@ test("a running link's panel says what gets through its hold and holds it until 
   posted = []; prompts = []; yes = true;
   fire("click", { target: { id: "", dataset: {}, closest: (q) => (q === "[data-switch]" ? { dataset: { switch: "promote", until: "released" } } : null) } });
   await settle(); await settle();
-  assert.match(prompts[0], /^Hold promote until you release it\? .*agent-hold release promote --by human; the hold-age watch reminds you after 7 days\.$/);
+  assert.match(prompts[0], /^Hold promote until you release it\? .*kblab hold release promote; the hold-age watch reminds you after 7 days\.$/);
   assert.deepEqual(posted, [`/api/action/hold-set ${JSON.stringify({ target: "promote", hours: "released", reason: "held from Flow", confirm: true })}`]);
   assert.match(drawStrip(on), /promote held until released \(was on\)\./);
   run("rsw.toast = null");
@@ -337,7 +337,7 @@ test("Flow is said once: the rail's head is Stats' first line in its tone, and a
     assert.equal((h.match(/id="sec-flow"/g) || []).length, 1, "one anchor for the page, the head's");
     // The head names the held link; the hold's sentence is said once, in the figures the head opens.
     const open = drawStats(rail(), null, null);
-    assert.equal((open.match(/verify \(agent-hold release dispatch/g) || []).length, 1, "the hold once");
+    assert.equal((open.match(/verify \(kblab hold release dispatch/g) || []).length, 1, "the hold once");
     assert.match(open, /<div class="rstop">Held by human since Dec 01 10:00/, "in the open figures");
     const hot = drawStats(rail({ head: { text: sh("note", "Bottleneck: up next, 272 items."), tone: "warn", key: "queued" } }));
     assert.match(hot, /<div class="cline warn">Bottleneck: up next, 272 items\.<\/div>/, "an amber head");
