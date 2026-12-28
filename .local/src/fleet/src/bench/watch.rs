@@ -261,12 +261,15 @@ pub fn quarantine_open(quarantine: &str, name: &str, now: i64) -> bool {
 /// runners hold (ar-11648). Not agent-hold's own `held: ` prefix, which hold-age's red prints.
 pub const SOURCE_HELD: &str = "source held: ";
 
-/// Whether the watch's newest reading (`<state>/<name>.out`) says a hold blinds its source: it reads
-/// held, a warning as a quarantine is, until the next poll finds the hold released (ar-11648).
+/// Whether the watch's newest reading (`<state>/<name>.out`) says a hold blinds its source and names
+/// no `RED` stage beside it: it reads held, a warning as a quarantine is, until the next poll finds the
+/// hold released (ar-11648). A red stage in the same reading is a fault the hold does not explain.
 pub fn held(state: &str, name: &str) -> bool {
-    lines_of(&format!("{state}/{name}.out"))
+    let lines = lines_of(&format!("{state}/{name}.out"));
+    lines
         .iter()
         .any(|l| l.len() > SOURCE_HELD.len() && l.starts_with(SOURCE_HELD))
+        && !lines.iter().any(|l| is_stage_red(l))
 }
 
 /// watch_quarantined: a quarantine holds, open and covering every red line the watch names now
@@ -495,6 +498,14 @@ mod tests {
         assert!(
             !held(&st, "w"),
             "agent-hold's own held: line or an empty one is no hold on the source"
+        );
+        write(
+            &s.0.join("st/w.out"),
+            "TRIP exit 2\nsource held: held: runners since 2026-12-23T22:48\nRED queue 3 rows stuck\n",
+        );
+        assert!(
+            !quarantined(&q, &st, "w", 100),
+            "a red stage beside the held source is still red"
         );
     }
 }

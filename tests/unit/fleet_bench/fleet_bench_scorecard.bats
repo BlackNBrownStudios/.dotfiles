@@ -160,27 +160,35 @@ STUB
 @test "bottleneck --check stalled: a sampler stale under a runners hold reads held, not red; with no hold it stays a red (ar-11648)" {
   stalled_fixture
   printf '%s\n' stalled_session_hours_max=2 > "$KPI_THRESHOLDS"
-  # agent-hold check <resource> --no-caller: 1 and its held: line while $SANDBOX/held/<resource> exists
+  # agent-hold check <resource> --no-caller: 1 and its held: line, since the time in $SANDBOX/held/<resource>, while that file exists
   cat > "$SANDBOX/bin/hold-stub" <<STUB
 #!/usr/bin/env bash
 echo "\$*" >> "$SANDBOX/hold.args"
 [ -e "$SANDBOX/held/\$1" ] || exit 0
-echo "held: \$1 since 2026-12-23T22:48:00-0800 by human: full pause"
+echo "held: \$1 since \$(cat "$SANDBOX/held/\$1") by human: full pause"
 exit 1
 STUB
   chmod +x "$SANDBOX/bin/hold-stub"
   export BENCH_HOLD_CHECK_CMD=hold-stub   # on PATH: the sandbox path has a space
-  mkdir -p "$SANDBOX/held" "$SANDBOX/wstate" "$SANDBOX/wq"; : > "$SANDBOX/held/runners"
+  # the hold began 10 minutes after the newest sample (T0 + 2400), while the sampler was still fresh
+  local since; since="$(date -d "@$((T0 + 3000))" +%FT%T%z)"
+  mkdir -p "$SANDBOX/held" "$SANDBOX/wstate" "$SANDBOX/wq"; echo "$since" > "$SANDBOX/held/runners"
   BENCH_NOW=$((T0 + 2400 + 1500)) run --separate-stderr "$SUBJECT" bottleneck --check stalled
   assert_failure 2
   [[ "$stderr" == *'older than 20 minutes, while a runners hold stops the sampler'* ]]
-  [[ "$stderr" == *$'\nsource held: held: runners since 2026-12-23T22:48:00-0800 by human: full pause\npage: low'* ]]
+  [[ "$stderr" == *$'\nsource held: held: runners since '"$since"$' by human: full pause\npage: low'* ]]
   grep -qxF 'runners --no-caller' "$SANDBOX/hold.args"
   # the reading as watch-companion-loop records it (the TRIP line, then the probe's output): it reads held
   printf TRIP > "$SANDBOX/wstate/fleet-bottleneck.state"
   printf 'TRIP exit 2 (want 0)\n%s\n' "$stderr" > "$SANDBOX/wstate/fleet-bottleneck.out"
   run bash -c '. "$1/sentinel-watch.sh"; SENTINEL_QUARANTINE="$2" watch_quarantined "$3" fleet-bottleneck' _ "$BENCH_LIB_DIR" "$SANDBOX/wq" "$SANDBOX/wstate"
   assert_success
+  # NEGATIVE CONTROL: a hold set after the sampler had already gone stale (past the newest sample plus 20
+  # minutes) did not stop it, so the dead sampler stays a red
+  date -d "@$((T0 + 3700))" +%FT%T%z > "$SANDBOX/held/runners"
+  BENCH_NOW=$((T0 + 2400 + 1500)) run --separate-stderr "$SUBJECT" bottleneck --check stalled
+  assert_failure 2
+  [[ "$stderr" != *'source held:'* ]]
   # NEGATIVE CONTROL: the hold released, the same stale sampler is a red again
   rm "$SANDBOX/held/runners"
   BENCH_NOW=$((T0 + 2400 + 1500)) run --separate-stderr "$SUBJECT" bottleneck --check stalled
