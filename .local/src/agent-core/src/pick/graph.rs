@@ -461,8 +461,9 @@ fn name_tails(t: &[u8], names: &BTreeSet<&[u8]>) -> Vec<Vec<u8>> {
     out
 }
 
-/// The first index of `n` in `s`.
-pub(crate) fn find(s: &[u8], n: &[u8]) -> Option<usize> {
+/// The first index of `n` in `s`, as `str::find` reads it: an empty needle at 0. The one copy, fleet's
+/// judge_eval and dispatch ladder call it too.
+pub fn find(s: &[u8], n: &[u8]) -> Option<usize> {
     if n.is_empty() {
         return Some(0);
     }
@@ -637,6 +638,13 @@ mod tests {
 
     fn repo() -> Repo<'static> {
         Repo::new(&fixture::git, &fixture::read)
+    }
+
+    #[test]
+    fn find_reads_as_str_find() {
+        assert_eq!(find(b"a run=1", b" run="), Some(1));
+        assert_eq!(find(b"ab", b"abc"), None);
+        assert_eq!(find(b"ab", b""), Some(0));
     }
 
     /// `<sourcer>\t<file>` pairs, one a line.
