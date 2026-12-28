@@ -36,7 +36,7 @@ pub mod handoffprune;
 pub mod handverbs;
 pub mod hold;
 #[cfg(test)]
-mod holdtest;
+mod hold_tests;
 pub mod hub;
 pub mod humanwork;
 pub mod itemevent;

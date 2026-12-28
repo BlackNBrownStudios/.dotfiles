@@ -7,7 +7,7 @@ use std::fs;
 
 #[test]
 fn a_live_slug_holds_its_after_past_an_old_done_record_and_a_failed_close_is_dead() {
-    let s = Scratch::new("holdtest-after");
+    let s = Scratch::new("hold-tests-after");
     let w = world(&s);
     let done = |status: &str| {
         write(
@@ -39,7 +39,7 @@ fn a_live_slug_holds_its_after_past_an_old_done_record_and_a_failed_close_is_dea
 
 #[test]
 fn an_at_tag_holds_to_its_moment_and_any_other_tag_is_a_label() {
-    let s = Scratch::new("holdtest-at");
+    let s = Scratch::new("hold-tests-at");
     let mut w = world(&s);
     for now in ["02:00", "03:59", "12:00"] {
         w.now = Some(now.into());
@@ -61,7 +61,7 @@ fn an_at_tag_holds_to_its_moment_and_any_other_tag_is_a_label() {
 // ar-2474
 #[test]
 fn a_folderless_rbw_entry_is_not_released_by_a_foldered_twin() {
-    let s = Scratch::new("holdtest-rbw");
+    let s = Scratch::new("hold-tests-rbw");
     let w = world(&s);
     // The world's listing holds f/k alone.
     assert_eq!(
@@ -73,7 +73,7 @@ fn a_folderless_rbw_entry_is_not_released_by_a_foldered_twin() {
 
 #[test]
 fn a_pr_closed_unmerged_says_it_never_releases() {
-    let s = Scratch::new("holdtest-pr");
+    let s = Scratch::new("hold-tests-pr");
     let w = world(&s);
     write(&w.pr_cache.join("o_r_8"), "CLOSED\n");
     let h = Eval::new(&w).hold("", "pr:o/r#8", "", "", false);
