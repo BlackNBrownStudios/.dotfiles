@@ -474,7 +474,8 @@ EOF
   run grep -c 'check(watch): drift tripped since' "$BOARD"
   assert_output 1
   BENCH_NOW=$((T0 + 1799)) run "$SUBJECT_TRIAGE" triage --dry-run
-  refute_line 'retire: check(watch): drift tripped since'
+  assert_success
+  refute_output --partial 'retire: check(watch): drift tripped since'
   # OK for the whole hold: it closes
   BENCH_NOW=$((T0 + 1800)) run "$SUBJECT_TRIAGE" triage
   assert_success
