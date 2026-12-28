@@ -577,15 +577,7 @@ pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
             phases: ls.iter().filter_map(|l| n_num(&l.p.n)).collect(),
             at: ls[0].at.clone().unwrap_or_default(),
             urgent: ls.iter().any(|l| l.urgent),
-            needs: ls
-                .iter()
-                .flat_map(|l| &l.needs)
-                .fold(Vec::new(), |mut v, t| {
-                    if !v.contains(t) {
-                        v.push(t.clone());
-                    }
-                    v
-                }),
+            needs: needs_of(&ls),
             names: ls.iter().map(|l| bare_name(&l.p.name)).collect(),
         })
         .collect())
@@ -597,6 +589,17 @@ pub fn tag_refusal(p: &Phase, has_row: bool) -> Option<String> {
     let n = n_num(&p.n).filter(|_| p.state == "open")?;
     let marker = first(&p.name, at_at).map(|(_, t)| t);
     plantags::refusal(n, &p.name, marker.as_deref(), has_row)
+}
+
+/// The `needs:` tags of an item's lines, in line order, each once.
+fn needs_of(ls: &[&Line]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in ls.iter().flat_map(|l| &l.needs) {
+        if !out.contains(t) {
+            out.push(t.clone());
+        }
+    }
+    out
 }
 
 /// Each checklist line with its markers read; an open numbered line's bad after-marker is the error.
