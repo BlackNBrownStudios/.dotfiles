@@ -2,8 +2,8 @@
 # tests/pick.sh crate_bins: which [[bin]]s of a crate a change to its own files reaches. A real
 # #[path] attribute line forces every bin ('*'); the words #[path] in a comment or a string do not,
 # since that is what made every fleet module change rebuild every fleet bin (ar-11813, from ar-11679).
-# The functions are read out of pick.sh and run against a fixture crate: the whole script needs the
-# repo's crates and a built agent-core.
+# pick.sh is sourced (its guard returns before the pick runs) and crate_bins runs against a fixture
+# crate: the whole script needs the repo's crates and a built agent-core.
 
 bats_require_minimum_version 1.5.0
 
@@ -11,11 +11,7 @@ load '../vendor/bats-support/load'
 load '../vendor/bats-assert/load'
 
 setup() {
-  local f
-  for f in crate_bins crate_refs impl_edges; do
-    eval "$(sed -n "/^$f() {\$/,/^}\$/p" "$BATS_TEST_DIRNAME/../pick.sh")"
-    declare -F "$f" >/dev/null || fail "pick.sh has no $f()"
-  done
+  source "$BATS_TEST_DIRNAME/../pick.sh"
   ROOT=$BATS_TEST_TMPDIR
   C="$ROOT/k"
   mkdir -p "$C/src/bin"
