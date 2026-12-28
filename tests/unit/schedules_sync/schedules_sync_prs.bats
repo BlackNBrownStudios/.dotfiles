@@ -424,8 +424,8 @@ label = "ubuntu-*"'
   run "$SUBJECT" prs o/game --checks
   assert_success
   assert_equal "$(jq -r '.[0].ci' <<<"$output")" PASS
-  # NEGATIVE CONTROL: its next rerun, cancelled once the pass had ended, is the verdict
-  runs "$(gh_run 47916470594 .github/workflows/checks.yml 2025-11-06T11:30:55Z completed cancelled 5 pull_request 9 '' 2025-11-06T15:08:04Z 2025-11-06T15:16:46Z)" | page1
+  # NEGATIVE CONTROL: its next rerun, cancelled once the pass had ended, is the verdict, though it never started
+  runs "$(gh_run 47916470594 .github/workflows/checks.yml 2025-11-06T11:30:55Z completed cancelled 5 pull_request 9 '' '' 2025-11-06T15:16:46Z | jq -c '.run_started_at = null')" | page1
   echo '{"jobs":[]}' | serve 'repos/o/game/actions/runs/47916470594/attempts/5/jobs?per_page=30'
   SCHEDULES_NOW=1762442400 run "$SUBJECT"
   assert_success

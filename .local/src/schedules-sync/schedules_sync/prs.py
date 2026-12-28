@@ -365,7 +365,7 @@ def cancel_gives_way(r, twin):
         return False
     if twin.get("status") != "completed":
         return True
-    began, ended = r.get("started_at"), twin.get("ended_at")
+    began, ended = r.get("started_at") or r.get("ended_at"), twin.get("ended_at")  # one cancelled while queued never started
     return bool(began and ended and began <= ended)
 
 
