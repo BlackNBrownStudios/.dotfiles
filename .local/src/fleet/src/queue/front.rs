@@ -12,9 +12,9 @@ use super::add::{self, Setting};
 use super::addops::die;
 use super::moveverbs::{fatal, kinds, Ends};
 use super::{
-    add as addverb, cancelverbs, cli, glue, handverbs, humanwork, lists, moveverbs, plandrift,
-    planstamp, plantick, reads, reopen, restore, returnverbs, rowverbs, setlink, settleafter,
-    setverbs, stats, tallies,
+    add as addverb, cancelverbs, cli, glue, handoffprune, handverbs, humanwork, lists, moveverbs,
+    plandrift, planstamp, plantick, reads, reopen, restore, returnverbs, rowverbs, setlink,
+    settleafter, setverbs, stats, tallies,
 };
 use crate::front::Verb;
 
@@ -57,6 +57,7 @@ const VERBS: &[(&str, Verb)] = &[
     ("claim", handverbs::claim),
     ("requeue", handverbs::requeue),
     ("handoff", handverbs::handoff),
+    ("handoff-prune", handoffprune::verb),
     ("set", setlink::set),
     ("link", setlink::link),
     ("reopen", reopen::reopen),
