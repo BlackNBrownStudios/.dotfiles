@@ -393,6 +393,16 @@ impl Tmux<'_> {
     }
 }
 
+/// Whether the tmux session is alive (core.sh session_live): false only on evidence it is gone.
+pub(super) fn session_live(server: &str, session: &str, host: &str) -> bool {
+    Tmux {
+        server,
+        session,
+        host,
+    }
+    .live()
+}
+
 /// What a worker's `has-session` says of a session: gone on tmux's own 1, or off the roster.
 fn gone(r: &Ran) -> bool {
     r.code == 1 || (r.code == NO_ANSWER && r.err.contains(OFF_ROSTER))

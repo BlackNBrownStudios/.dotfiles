@@ -153,6 +153,53 @@ STUB
   assert_output --partial 'usage'
 }
 
+# 2026-12-28 (ar-11648): the 2026-12-23 full pause (agent-hold runners) held the shepherd 4.4 days, and
+# fleet-bottleneck sat TRIP on its stale sampler with no fault. A sampler stale under a runners hold reads
+# held: the probe still exits 2, but its reading says the hold blinds it, which every watch reader takes as
+# a warning (watch_quarantined, as a quarantine is) and triage files no red for.
+@test "bottleneck --check stalled: a sampler stale under a runners hold reads held, not red; with no hold it stays a red (ar-11648)" {
+  stalled_fixture
+  printf '%s\n' stalled_session_hours_max=2 > "$KPI_THRESHOLDS"
+  # agent-hold check <resource> --no-caller: 1 and its held: line, since the time in $SANDBOX/held/<resource>, while that file exists
+  cat > "$SANDBOX/bin/hold-stub" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >> "$SANDBOX/hold.args"
+[ -e "$SANDBOX/held/\$1" ] || exit 0
+echo "held: \$1 since \$(cat "$SANDBOX/held/\$1") by human: full pause"
+exit 1
+STUB
+  chmod +x "$SANDBOX/bin/hold-stub"
+  export BENCH_HOLD_CHECK_CMD=hold-stub   # on PATH: the sandbox path has a space
+  # the hold began 10 minutes after the newest sample (T0 + 2400), while the sampler was still fresh
+  local since; since="$(date -d "@$((T0 + 3000))" +%FT%T%z)"
+  mkdir -p "$SANDBOX/held" "$SANDBOX/wstate" "$SANDBOX/wq"; echo "$since" > "$SANDBOX/held/runners"
+  BENCH_NOW=$((T0 + 2400 + 1500)) run --separate-stderr "$SUBJECT" bottleneck --check stalled
+  assert_failure 2
+  [[ "$stderr" == *'older than 20 minutes, while a runners hold stops the sampler'* ]]
+  [[ "$stderr" == *$'\nsource held: held: runners since '"$since"$' by human: full pause\npage: low'* ]]
+  grep -qxF 'runners --no-caller' "$SANDBOX/hold.args"
+  # the reading as watch-companion-loop records it (the TRIP line, then the probe's output): it reads held
+  printf TRIP > "$SANDBOX/wstate/fleet-bottleneck.state"
+  printf 'TRIP exit 2 (want 0)\n%s\n' "$stderr" > "$SANDBOX/wstate/fleet-bottleneck.out"
+  run bash -c '. "$1/sentinel-watch.sh"; SENTINEL_QUARANTINE="$2" watch_quarantined "$3" fleet-bottleneck' _ "$BENCH_LIB_DIR" "$SANDBOX/wq" "$SANDBOX/wstate"
+  assert_success
+  # NEGATIVE CONTROL: a hold set after the sampler had already gone stale (past the newest sample plus 20
+  # minutes) did not stop it, so the dead sampler stays a red
+  date -d "@$((T0 + 3700))" +%FT%T%z > "$SANDBOX/held/runners"
+  BENCH_NOW=$((T0 + 2400 + 1500)) run --separate-stderr "$SUBJECT" bottleneck --check stalled
+  assert_failure 2
+  [[ "$stderr" != *'source held:'* ]]
+  # NEGATIVE CONTROL: the hold released, the same stale sampler is a red again
+  rm "$SANDBOX/held/runners"
+  BENCH_NOW=$((T0 + 2400 + 1500)) run --separate-stderr "$SUBJECT" bottleneck --check stalled
+  assert_failure 2
+  [[ "$stderr" == *'older than 20 minutes' ]]
+  [[ "$stderr" != *'source held:'* ]]
+  printf 'TRIP exit 2 (want 0)\n%s\n' "$stderr" > "$SANDBOX/wstate/fleet-bottleneck.out"
+  run bash -c '. "$1/sentinel-watch.sh"; SENTINEL_QUARANTINE="$2" watch_quarantined "$3" fleet-bottleneck' _ "$BENCH_LIB_DIR" "$SANDBOX/wq" "$SANDBOX/wstate"
+  assert_failure 1
+}
+
 # 2026-12-12 (ar-9452): Sessions waiting on you read 483.7 session-hours over 24h with no bound, check or watch.
 # waiting_fixture: seven samples 10 minutes apart: t/w waits on the human (NEEDS) in all of them, t/x only in
 # the last two, t/h (held open by the human) throughout, and t/s is STALLED throughout, which is no wait.
@@ -787,6 +834,29 @@ scorecard_with_data() {
   BENCH_DONE_ITEMS_CMD=false BENCH_NOW=$T0 "$SUBJECT" scorecard
   run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
   assert_output --partial "- Last 7 days: ? (the queue's done items unreadable)"
+}
+
+@test "scorecard Trainee section: the oldest of the 7 days counts an item filed under the day before that finished on it (ar-11531)" {
+  kpi_setup; kpi_fixture
+  export BENCH_SCORECARD_DIR="$HOME/lab/bench"
+  export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl" BENCH_TRAINEE_FLOOR_LOG="$SANDBOX/trainee-floor.jsonl"
+  export BENCH_DONE_ITEMS_CMD=done-stub BENCH_TRAINEE_CMD=false BENCH_PROMOTE_CMD=true
+  # the stub reads --since as the queue does: by the done/<date> an item is filed under
+  printf '#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do [ "$1" = --since ] && s=$2; shift; done\njq -c --arg s "$s" %s "%s"\n' "'select(.filed >= \$s)'" "$ITEMS" > "$SANDBOX/bin/done-stub"
+  chmod +x "$SANDBOX/bin/done-stub"
+  d6=$(date -u -d "@$(( T0 - 6 * 86400 ))" +%F) d7=$(date -u -d "@$(( T0 - 7 * 86400 ))" +%F)
+  {
+    echo "{\"slug\":\"a\",\"filed\":\"$d7\",\"outcome\":\"landed\",\"finished\":\"${d6}T03:00:00Z\",\"agent\":\"nim\",\"lane_run\":\"r1\"}"
+    echo "{\"slug\":\"b\",\"filed\":\"$d6\",\"outcome\":\"landed\",\"finished\":\"${d6}T09:00:00Z\",\"agent\":\"nim\",\"lane_run\":\"r1\"}"
+    echo "{\"slug\":\"c\",\"filed\":\"$d7\",\"outcome\":\"landed\",\"finished\":\"${d7}T22:00:00Z\",\"agent\":\"nim\",\"lane_run\":\"r1\"}"
+  } > "$ITEMS"
+  echo '{"id":"r1","lane":"trainee"}' > "$BENCH_LANE_LOG"
+  : > "$BENCH_TRAINEE_FLOOR_LOG"
+  rowj 'phases_done: 1' > "$SNAP"; sample_at 0
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_line "  - $d6: 2 landed"
+  refute_output --partial "$d7"
 }
 
 @test "scorecard: the nearest pair to promotion skips a class whose kind no trainee is offered" {

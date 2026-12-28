@@ -603,13 +603,11 @@ const FLEET_SETTINGS = [
   ...rows(10, (i) => setItem(`runner.${pick(SLUGS, i)}.ENABLED`, `${pick(SLUGS, i)} on`, "enum", "yes", "yes", "default", { values: ["yes", "no"], section: { role: "title", text: "Runners" } })),
   setItem("hook.release-guard.MODE", "Release guard", "locked", "-", "-", "locked", { section: "Hooks", schedule: [], reason: shown("note", "A pushed tag cannot be taken back."), file: ".claude/hooks/release-guard.py", rule: "hook-release-guard" }),
 ];
-const BARS_SETTINGS = [setItem("kpi.judge_precision_min", "Judge precision", "int", 90, 90, "default", { section: { role: "title", text: "KPI bars" } })];
 const settingTable = (items) => ({ rows: items, table: table(items.length, SETTING_COLS, SETTING_STATES, { section: [...new Set(items.map((it) => it.section))], source: ["default", "override", "window"] }) });
 const settings = {
   error: null,
   tally: { total: 15, overridden: 2, windows: 1, next_end: NOW + 7200, next_end_text: shown("sub", "Tue 22:00"), stale: 1, unreadable: 0, stale_days: 14, window_max_days: 7 },
   fleet: settingTable(FLEET_SETTINGS),
-  bars: settingTable(BARS_SETTINGS),
   // Only Flow's sections ride as groups: Fleet's and Bars' keys are the two tables above.
   groups: [
     { id: "dispatch", inner: "dispatch", title: shown("title", "Dispatch"), items: [
@@ -736,7 +734,7 @@ const tests = {
   flake,
 };
 
-// Every card in hub_core::cards::ORDER (Needs you, Main red, then the grid), one per tab, a link as its href; /api/home/cards sends the work site's (cards::site).
+// Every card in hub_core::cards::ORDER (Needs you, Main red, then the grid), one per tab, a link as its href; /api/overview sends them by section (cards::overview).
 const kcard = (tab, title, big, unit, tone, bar, parts, first = [], { first_head = "Where to look first", ...o } = {}) => ({ tab, title, big: { role: "note", text: big }, unit, tone,
   bar: bar.map(([t, n]) => ({ tone: t, n })), parts: parts.map(([label, value, t = "ok"]) => ({ label: { role: "name", text: label }, value: { role: "note", text: value }, tone: t })),
   lists: [{ head: { role: "name", text: first_head }, rows: first.map(([text, sub, t = "warn"]) => ({ text: { role: "name", text }, sub: { role: "sub", text: sub ?? "" }, tone: t, link: null })) }],
@@ -745,6 +743,7 @@ const GRID_CARDS = [
   kcard("needs", "Needs you", "5", "waiting on you", "warn", [["warn", 5]], [["Asks", "4", "warn"], ["Sessions", "1", "warn"]],
     [], { lists: [] }),
   kcard("red", "Main red", "2", "repos red on main", "bad", [["bad", 2]], [], [["unity-core-playground", "nightly", "bad"], ["trader", "nightly", "bad"]], { first_head: "Red" }),
+  kcard("flow", "Flow", "4", "merged today", "warn", [["ok", 4], ["warn", 1]], [["Inbox", "6"], ["On a PR", "5", "warn"], ["Merged", "4"]], [["review", "5 waiting 2h"]], { first_head: "Bottleneck" }),
   kcard("sessions", "Sessions", "39", "live sessions", "warn", [["ok", 34], ["warn", 3], ["bad", 2]], [["Working", "34"], ["Need you", "3", "warn"], ["Stalled", "2", "bad"]], [["trader-x", "stalled 3h", "bad"], ["binks", "ask 40m"]]),
   kcard("board", "Tasks", "4115", "open rows, 277 doing", "bad", [["ok", 3882], ["warn", 232], ["bad", 1]], [["Doing", "277"], ["Requested", "232", "warn"], ["Late", "1", "bad"]], [["submit Shape City", "shape-city - backlog, due 11-17", "bad"], ["one tag table for intake lines", "agent-runtime - next up"]]),
   kcard("queue", "Queue", "12", "queued, 7 running", "warn", [["ok", 7], ["warn", 5]], [["Ready", "9"], ["Held", "3", "warn"], ["Done 24h", "41"]], [["review", "5 waiting 2h"]], { first_head: "Bottleneck" }),
@@ -791,13 +790,17 @@ const reportsArchiveList = reportList(reportArchive, ["all", "unread", "read"]);
 const CARDS_RS = readFileSync(new URL("../../../.local/src/hub-core/src/cards.rs", import.meta.url), "utf8");
 const ids = (name) => [...CARDS_RS.match(new RegExp(`pub const ${name}: &\\[&str\\] = &\\[([^\\]]*)\\]`))[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
 const byTab = (tab) => GRID_CARDS.find((c) => c.tab === tab) ?? (() => { throw new Error(`hub_core::cards has a card "${tab}" that fixtures.mjs GRID_CARDS lacks`); })();
-export const CARD_ORDER = ids("ORDER");
-// cards::site("work"): the cards of Home's site's Overview section (cards::SECTION), here in ORDER.
+const CARD_ORDER = ids("ORDER");
+// The Overview (hub_core::cards::overview): each section's cards by cards::SECTION, here in ORDER, over the vitals and a Directory of two systems.
 const SECTION = new Map([...CARDS_RS.match(/pub const SECTION: &\[\(&str, &str\)\] = &\[([^\]]*)\]/)[1].matchAll(/\("(\w+)", "(\w+)"\)/g)].map((m) => [m[1], m[2]]));
-const homeCards = CARD_ORDER.filter((t) => SECTION.get(t) === "work").map(byTab);
+const overview = [["work", "Work"], ["agents", "Agents"], ["ops", "Ops"]].map(([site, title]) => ({ site, title, cards: CARD_ORDER.filter((t) => SECTION.get(t) === site).map(byTab) }));
+const vital = (question, tone, part) => ({ question: shown("title", question), tone, parts: [shown("note", part)] });
+const vitals = { grafana: "", vitals: { head: shown("sub", "1 of 2 off target"), line: shown("note", "1 of 2 off target: Outcome"), all_ok: false, rows: [vital("Cost", "ok", "$12.54 per merged item"), vital("Outcome", "warn", "Oldest request 340h, limit 72h")] } };
+const systems = ["Photos", "Grafana"].map((name) => ({ name: shown("title", name), section: shown("title", "Ops"), host: `${name.toLowerCase()}.example`, url: `https://${name.toLowerCase()}.example` }));
+const directory = { rows: systems, skipped: [], unlisted: [], table: { ...table(systems.length, ["system", "section", "host"], ["all"], { section: ["Ops"] }), links: systems.map((s) => ({ system: s.url })) } };
 export const FIXTURES = {
   "/api/agents": [], "/api/asks/parked": { rows: [], table: { total: 0, shown: 0, state: "all", states: [], facets: [], columns: [], sort: "back", dir: "asc", page: 1, pages: 1, from: 0 } }, "/api/home/waiting": { count: home.needs.length, sessions: 0, href: "#home" }, "/api/session-options": { accounts: [] },
-  "/api/home": home, "/api/home/cards": homeCards, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
+  "/api/home": home, "/api/overview": overview, "/api/vitals": vitals, "/api/directory": directory, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
   "/api/tasks/queued": queue, "/api/flow": flow, "/api/flow/lanes": flowLanes, "/api/flow/stats": flowStats, "/api/tasks/backlog": candidates, "/api/queue/projects": PROJECTS.slice(0, 5),
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/tasks": tasks, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage, ...Object.fromEntries(Object.entries(projectLists).map(([k, v]) => [`/api/projects/${BIG_PROJECT.name}/lists/${k}`, v])),
   "/api/lanes": agentLanes, "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/sessions/snapshot": { down: false, text: shown("note", "up: nothing spun down") }, "/api/watch": watch, "/api/shepherd": shepherd,

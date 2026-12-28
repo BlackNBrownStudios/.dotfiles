@@ -49,6 +49,7 @@ pub mod flake_read;
 pub mod flake_watch;
 pub mod fleet;
 pub mod fleet_cost;
+pub mod fleet_switch;
 pub mod flow;
 pub mod focus;
 pub mod gateway;

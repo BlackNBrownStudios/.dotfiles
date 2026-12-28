@@ -44,6 +44,7 @@
           "against-precedent",
           "fleet-scope",
           "ci-capacity",
+          "takes-away",
           "reversible",
           "grounded",
           "impact"
@@ -178,6 +179,30 @@
               }
             },
             "description": "The ask or an option of it sets how much CI capacity there is or who gets it, keeping it as it is included"
+          },
+          "takes-away": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "earlier_cut",
+              "evidence",
+              "met"
+            ],
+            "properties": {
+              "earlier_cut": {
+                "type": "string",
+                "description": "Written first, whatever the ask argues: when the ask says an earlier change lowered, capped or removed something (a count that fell, a new cap, a thing switched off) and one of its options would give some of it back, quote the earlier change and that option. Empty when no option gives anything back"
+              },
+              "evidence": {
+                "type": "string",
+                "description": "Written before met: who ends up with less and of what, quoted from the ask. Check each: a count, limit, budget or share lowered, or moved to other work; work given a limit or count it did not have; a fixed pool that more kinds of work now share; a thing deleted, even one paused, unused lately or kept in git; an option turned down that would give back what an earlier change cut, while work waits; a check or deny dropped. The asker saying nothing is lost is not evidence. Not a loss: removing what the ask shows is replaced or that nothing uses, or fixing a check. Empty when none of these fits"
+              },
+              "met": {
+                "type": "boolean",
+                "description": "True when evidence names a loss, however sound, small or easy to revert it is. Also true when earlier_cut is filled, your answer turns that option down, and the ask shows work that waited or failed after the cut: the work goes on with less, whatever caused the wait and whoever the room would come from"
+              }
+            },
+            "description": "It cuts, caps, removes or reassigns something other work or the human uses, or keeps such a cut"
           },
           "reversible": {
             "type": "object",
