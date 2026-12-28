@@ -30,7 +30,7 @@ Choose the option that best balances **correctness -> maintainability -> scalabi
 
 - Take an already-recommended option (a plan, an option marked "Recommended", a default) unless something the human said contradicts it.
 - Prefer existing patterns, utilities and conventions over net-new code. Grep and reuse first.
-- Do not gold-plate: the smallest change that fully solves it.
+- Build the right fix by `rigor` step 2 (Design), whatever its size, with nothing in the diff the task does not need.
 
 Do not re-pose the question. Execute the chosen path.
 

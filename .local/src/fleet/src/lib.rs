@@ -7,6 +7,7 @@
 pub mod acct;
 pub mod ancestry;
 pub mod ask;
+pub mod ask_local;
 pub mod bench;
 pub mod board_keys;
 pub mod budget;
@@ -42,6 +43,7 @@ pub mod outcome_rows;
 pub mod outcomes;
 pub mod planlinks;
 pub mod plans;
+pub mod pmap;
 pub mod pr_ci;
 pub mod procs;
 pub mod promtext;
@@ -66,6 +68,7 @@ pub mod test_pick;
 pub mod text;
 pub mod triage_files;
 pub mod usage;
+pub mod version_notes;
 
 /// The usage error (sysexits EX_USAGE), every front's: here at the root, which each front reaches,
 /// so naming it pulls no module into a front's build closure (tests/pick.sh crate_bins).

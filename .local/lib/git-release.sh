@@ -37,7 +37,6 @@
 # Public API:
 #   git_latest_tag    <repo> <name> [glob]                          -> one tag, or ""
 #   git_product_tag   <repo> <product> [glob]                       -> one tag, or ""
-#   git_tag_for_version <repo> <product> <version> [glob]          -> the tag that shipped it, or ""
 #   git_shipping_next <repo> <tag> <branch> [pathfilter] [limit]     -> N subject lines
 #   git_tags          <repo> <name> <scoped> [glob]                  -> every tag, newest first
 #   git_prev_tag      <repo> <name> <scoped> <glob> <tag>            -> the release before <tag>
@@ -262,41 +261,6 @@ git_product_tag() {
   g=$(_gr_glob "$repo" "$product" 1 "$glob")
   [ -n "$g" ] && _gr_highest "$repo" "$g"
   return 0
-}
-
-# git_tag_for_version <repo> <product> <version> [glob] -> the tag that SHIPPED this exact
-# version, or "" if none did. `version` is the bare `v1.13.0`. A <glob> (the registry's
-# `tagGlob`) is authoritative, as in _gr_glob: the tag is the one of that family whose
-# git_tag_version is the version, so the portfolio's `portfolio-v1.6.4` ships v1.6.4.
-#
-# The asymmetry with git_product_tag is the point: that one answers "what is the
-# newest thing shipped", this one answers "was THIS number shipped". A roll needs
-# the second, and `newest == v1.12.2` tells you nothing about whether v1.13.0 exists.
-#
-# Shares git_product_tag's glob ladder on purpose - a second list would drift from
-# it silently, and that failure refuses a version that really did ship. Exact match
-# only: `v1.13.0-rc1` is not `v1.13.0` shipping.
-git_tag_for_version() {
-  local repo="$1" product="$2" version="$3" glob t
-  [ -n "$repo" ] && [ -n "$product" ] && [ -n "$version" ] && [ -d "$repo/.git" ] \
-    && command -v git >/dev/null 2>&1 || return 0
-  if [ -n "${4:-}" ]; then
-    _gr_pats "$4"
-    while IFS= read -r t; do
-      [ "$(git_tag_version "$t")" = "${version#v}" ] && { printf '%s' "$t"; return 0; }
-    done < <(_gr_tags "$repo")
-    return 0
-  fi
-  for glob in "${product}-${version}" "${product}-web-${version}" "${version}"; do
-    if git -C "$repo" rev-parse -q --verify "refs/tags/${glob}" >/dev/null 2>&1; then
-      printf '%s' "$glob"
-      return 0
-    fi
-  done
-  # `<product>-*-v*` is a pattern, not a literal, so it needs a listing rather than
-  # a ref lookup -- an anchored grep so `-v1.13.0` cannot match `-v1.13.0-rc1`.
-  git -C "$repo" tag --list "${product}-*-${version}" 2>/dev/null \
-    | grep -m1 -xE ".*-${version//./\\.}" || true
 }
 
 # git_shipping_next <repo> <tag> <branch> [pathfilter] [limit] — merged since the
