@@ -50,9 +50,21 @@ fn each_stdin_line(mut f: impl FnMut(&str) -> std::io::Result<()>) -> Result<()>
     Ok(())
 }
 
+/// Days one per line, or as a JSON array of strings.
+fn print_days(days: &[chrono::NaiveDate], json: bool) -> Result<()> {
+    let days: Vec<String> = days.iter().map(|d| d.to_string()).collect();
+    if json {
+        println!("{}", serde_json::to_string(&days)?);
+    } else {
+        days.iter().for_each(|d| println!("{d}"));
+    }
+    Ok(())
+}
+
 /// `notes knowledge ...`.
 pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> Result<i32> {
     Ok(match sub {
+        KnowledgeCmd::Read(cmd) => knowledge_read::run(prof, cmd)?,
         KnowledgeCmd::Init { force } => {
             knowledge::init(prof, log, force)?;
             0
@@ -90,14 +102,7 @@ pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> 
             } else {
                 knowledge::pending(prof, today)
             };
-            if json {
-                let days: Vec<String> = days.iter().map(|d| d.to_string()).collect();
-                println!("{}", serde_json::to_string(&days)?);
-            } else {
-                for d in days {
-                    println!("{d}");
-                }
-            }
+            print_days(&days, json)?;
             0
         }
         KnowledgeCmd::RepoPending { limit } => {
@@ -150,6 +155,24 @@ pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> 
             0
         }
     })
+}
+
+/// `ptask reopen`, and with `--drop-hold` the reopened row's `#at/` gates off.
+pub(super) fn ptask_reopen(
+    prof: &config::Profile,
+    log: &Logger,
+    name: &str,
+    cmd: PtaskCmd,
+    lane: Lane,
+) -> Result<i32> {
+    let PtaskCmd::Reopen { why, drop_hold, id } = cmd else {
+        unreachable!("ptask_reopen takes a reopen");
+    };
+    let code = project_tasks::reopen(prof, log, name, &id, &why, lane)?;
+    if drop_hold && code == 0 {
+        project_tasks::drop_holds(prof, log, name, &id, &why)?;
+    }
+    Ok(code)
 }
 
 /// `ptask done` and `ptask drop`: close the row the query names, settling its open children

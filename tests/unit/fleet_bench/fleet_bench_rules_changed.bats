@@ -10,7 +10,7 @@ setup() {
   load '../../helpers/sandbox'
   sandbox_init basic
   SUBJECT="$REPO_ROOT/.local/bin/fleet-bench"
-  export BENCH_LIB_DIR="$REPO_ROOT/.local/lib" BENCH_SO_LIB="$REPO_ROOT/.local/lib/session-outcomes.sh"
+  export BENCH_LIB_DIR="$REPO_ROOT/.local/lib" BENCH_SO_LIB="$REPO_ROOT/.local/lib/forge-pr.sh"
   # The public repo lands on GitHub; the private one on Forgejo (git.example.test), with the GitHub
   # mirror as a second remote, as ~/.dotfiles-private does.
   pub="$SANDBOX/pub" priv="$SANDBOX/priv"

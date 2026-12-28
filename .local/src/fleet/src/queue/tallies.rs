@@ -67,10 +67,18 @@ pub fn mix(args: &[String]) -> i32 {
         Some("--json") => true,
         Some(a) => return die(format!("unknown option: {a}")),
     };
-    let s = match setting() {
-        Ok(s) => s,
+    match mix_now() {
+        Ok(v) if json_out => println!("{}", v.to_json()),
+        Ok(v) => print(&mix_lines(&v)),
         Err(rc) => return rc,
-    };
+    }
+    0
+}
+
+/// What `agent-queue mix --json` prints, for a tool that reads it in-process; `Err` is the exit of
+/// the refusal it printed.
+pub fn mix_now() -> Result<Value, i32> {
+    let s = setting()?;
     let Some(cfg) = super::glue::class_cfg(true) else {
         let file = add::env("AGENT_QUEUE_CLASSES").unwrap_or_else(|| {
             format!(
@@ -78,16 +86,11 @@ pub fn mix(args: &[String]) -> i32 {
                 add::env("HOME").unwrap_or_default()
             )
         });
-        return die(format!("{file} has no class list, a window_days that is not whole days of 3 or more, or a class min_live that is not a whole number of 0 or more"));
+        return Err(die(format!("{file} has no class list, a window_days that is not whole days of 3 or more, or a class min_live that is not a whole number of 0 or more")));
     };
-    let queued = match runnable(&s) {
-        Ok(v) => v,
-        Err(_) => return die("the queue could not be read"),
-    };
-    let q = match queued_by_class(&cfg, &queued) {
-        Ok(q) => q,
-        Err(_) => return die("the queue could not be read"),
-    };
+    let unread = || die("the queue could not be read");
+    let queued = runnable(&s).map_err(|_| unread())?;
+    let q = queued_by_class(&cfg, &queued).map_err(|_| unread())?;
     let started = order::window_day(&cfg, clock::now()).and_then(|since| {
         let states = ["done", "running", "review"].map(String::from);
         let files = items::files_in(&s.dir, &states, None, Some(&since));
@@ -96,15 +99,9 @@ pub fn mix(args: &[String]) -> i32 {
         order::started_counts(&cfg, listed.iter()).ok()
     });
     let Some(started) = started else {
-        return die("the started items could not be read");
+        return Err(die("the started items could not be read"));
     };
-    let v = mix_value(&cfg, &q, &started);
-    if json_out {
-        println!("{}", v.to_json());
-    } else {
-        print(&mix_lines(&v));
-    }
-    0
+    Ok(mix_value(&cfg, &q, &started))
 }
 
 /// The runnable items by class.

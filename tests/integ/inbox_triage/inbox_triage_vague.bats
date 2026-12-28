@@ -35,7 +35,7 @@ vague_setup() {
   for w in 'do the stuff' 'fix it' 'the thing with the other thing'; do grep -q "$w" "$(the_ask)" || fail "no $w in the ask"; done
   [ "$(held | wc -l)" = 3 ] || fail "$(held)"
   # the lines stay where they were, waiting on the ask, and the model is not asked about them again
-  notes outbox list | grep -q 'do the stuff' || fail "a vague line left before its answer"
+  grep -q 'do the stuff' <<<"$(notes outbox list)" || fail "a vague line left before its answer"
   run "$TRIAGE"
   assert_success
   [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "the model read a line again"
@@ -53,7 +53,7 @@ vague_setup() {
   assert_output --partial 'maybe the boss is too easy?'
   assert_output --partial 'remember the milk'
   [ "$(held | wc -l)" = 0 ] || fail "a line was asked"
-  record left | grep -q 'a thought' || fail "not left with why: $(record left)"
+  grep -q 'a thought' <<<"$(record left)" || fail "not left with why: $(record left)"
 }
 
 @test "vague: an answer with words edits the line in place and the next sweep files it; drop for an entry drops that line" {
@@ -71,10 +71,10 @@ vague_setup() {
   run inbox
   assert_output --partial 'the menu flickers after a match'
   refute_output --partial 'the thing with the other thing'
-  record dropped | grep -q "fix it" || fail "entry 2 not dropped: $(record dropped)"
-  record dropped | grep -q "vague (ask $id answered drop)" || fail "no drop why: $(record dropped)"
-  record dropped | grep -q "do the stuff" || fail "entry 1 not closed: $(record dropped)"
-  record dropped | grep -q "the thing with the other thing" || fail "entry 3 not closed: $(record dropped)"
+  grep -q "fix it" <<<"$(record dropped)" || fail "entry 2 not dropped: $(record dropped)"
+  grep -q "vague (ask $id answered drop)" <<<"$(record dropped)" || fail "no drop why: $(record dropped)"
+  grep -q "do the stuff" <<<"$(record dropped)" || fail "entry 1 not closed: $(record dropped)"
+  grep -q "the thing with the other thing" <<<"$(record dropped)" || fail "entry 3 not closed: $(record dropped)"
   # the edited lines are new words: the next sweep routes them
   answer '{"n": 1, "action": "skip", "class": "note", "why": "stub"}' '{"n": 2, "action": "skip", "class": "note", "why": "stub"}'
   run "$TRIAGE"
@@ -106,7 +106,7 @@ vague_setup() {
   now="$(date +%s)"
   INBOX_NOW=$((now + 3 * 86400 - 3600)) run "$TRIAGE"
   assert_success
-  notes outbox list | grep -q 'do the stuff' || fail "dropped before its days ran out"
+  grep -q 'do the stuff' <<<"$(notes outbox list)" || fail "dropped before its days ran out"
   [ -z "$(record dropped)" ] || fail "$(record dropped)"
   INBOX_NOW=$((now + 3 * 86400 + 3600)) run "$TRIAGE"
   assert_success

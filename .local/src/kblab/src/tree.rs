@@ -574,7 +574,7 @@ mod tests {
         ("agent-propose", &["../../bin/agent-propose"]),
         ("agent-request", &["../../bin/agent-request"]),
         ("agent-hold", &["../../bin/agent-hold"]),
-        ("fleet-sessions", &["../fleet-sessions/fleet-sessions"]),
+        ("fleet-sessions", &["../fleet/src/sessions/usage.txt"]),
         ("sessions", &["../../bin/sessions"]),
         ("fleet-dispatch", &["../fleet-dispatch/fleet-dispatch"]),
         ("fleet-shepherd", &["../fleet/src/shepherd/usage.txt"]),
@@ -582,16 +582,17 @@ mod tests {
         ("fleet-bench", &["../fleet-bench/fleet-bench"]),
         ("agent-usage", &["../agent-usage/agent-usage"]),
         ("claude-acct", &["../fleet/src/acct/usage.txt"]),
-        ("agent-land", &["../agent-land/agent-land"]),
+        ("agent-land", &["../fleet/src/land/usage.txt"]),
         ("fleet-lease", &["../../bin/fleet-lease"]),
         ("watch-companion-loop", &[]),
         ("agent-notify", &[]),
-        ("release-state", &["../../bin/release-state"]),
+        ("release-state", &["../release-state/release-state"]),
         ("settings", &["../../bin/settings"]),
         ("machine-mode", &["../../bin/machine-mode"]),
         ("lessons", &["../../bin/lessons"]),
+        ("mem0", &["../../lib/mem0.sh"]),
         ("claude-recall", &["../claude-recall/claude-recall"]),
-        ("day-log", &["../day-log/day-log"]),
+        ("day-log", &["../fleet/src/day_log/verbs.rs"]),
         (
             "notes",
             &["../notes-cli/src/main.rs", "../notes-cli/src/outbox_cmd.rs"],
@@ -811,7 +812,7 @@ mod tests {
     #[test]
     fn the_lab_nouns_are_the_plans() {
         let t = Tree::build();
-        for noun in ["board", "inbox", "work", "ops", "site"] {
+        for noun in ["board", "inbox", "knowledge", "work", "ops", "site"] {
             assert!(t.noun(noun).is_some(), "kblab {noun}: {:?}", t.words());
         }
         let power = t.noun("ops").unwrap().verb("power").unwrap();
@@ -853,8 +854,8 @@ mod tests {
         let t = Tree::build();
         for noun in [
             "item", "ask", "hold", "session", "dispatch", "shepherd", "triage", "bench", "usage",
-            "acct", "land", "lease", "watch", "notify", "release", "setting", "lessons", "recall",
-            "day",
+            "acct", "land", "lease", "watch", "notify", "release", "setting", "lessons", "memory",
+            "recall", "day",
         ] {
             assert!(t.noun(noun).is_some(), "kblab {noun}: {:?}", t.words());
         }

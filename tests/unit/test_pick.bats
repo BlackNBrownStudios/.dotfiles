@@ -129,9 +129,9 @@ setup() {
   done
   run _test_pick_files .local/bin/fleet-dispatch tests/unit/agent_land/agent_land_plan_rows.bats <"$REPO_ROOT/tests/unit/agent_land/agent_land_plan_rows.bats"
   assert_success
-  # fleet_agent.bats asserts a sentence naming it, but runs tests/fleet-agent-smoke.sh, which greps
-  # probe_hosts out of the script: the one-level hop reads a top-level tests/<name>.sh for that.
-  run _test_pick_files .local/src/fleet-dispatch/lib/hosts.sh tests/unit/fleet_agent.bats <"$REPO_ROOT/tests/unit/fleet_agent.bats"
+  # fleet_agent.bats asserts a sentence naming it, but runs tests/fleet-agent-smoke.sh, which reads
+  # the probe out of probe.rs: the one-level hop reads a top-level tests/<name>.sh for that.
+  run _test_pick_files .local/src/fleet/src/dispatch/probe.rs tests/unit/fleet_agent.bats <"$REPO_ROOT/tests/unit/fleet_agent.bats"
   assert_success
 }
 

@@ -197,7 +197,7 @@ load 'common'
   run "$SH" due
   assert_success
   refute_output --partial 'ses_eval1'
-  # Negative control: an interactive opencode session (an id gateway_launch never mints) is nudged as before.
+  # Negative control: an interactive opencode session (an id gateway.rs never mints) is nudged as before.
   assert_output 'nudge STALLED: b f-b'
 }
 

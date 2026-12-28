@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 # fleet-close-diff [--self] <rev-a> <rev-b|path>: every live session whose close verdict differs
-# between two versions of the close flow (the fleet crate's src/sessions/close.rs and the
-# FLEET_IDLE_CLOSE_MIN and FLEET_CHAT_CLOSE_H defaults of fleet-sessions), read over the same facts:
-# the fleet state document's sessions. Each side runs its own fleet-sessions lib/state.sh
-# close_verdicts, so it is passed the flags that version passes. A revision is any git rev of this repo;
-# a path is a checkout or worktree, built as it is on disk. Each side is compiled (cargo), so a run takes
-# about a minute.
+# between two versions of the close flow (the fleet crate's src/sessions/close.rs and the thresholds it
+# reads), read over the same facts: the fleet state document's sessions. Each side is its own
+# `fleet-sessions close --judge`, judging by the settings that version reads. A revision is any git
+# rev of this repo since the entry was ported (P268); a path is a checkout or worktree, built as it is on
+# disk. Each side is compiled (cargo), so a run takes about a minute.
 # --self reads each row as that session asking about itself (close --self, what /wind-down auto
 # runs). Prints one tab-separated line per changed session: target, bucket, verdict a -> verdict b,
 # why a -> why b; exit 0 when nothing changed, 1 when something did, 2 on a usage, read or build error.
 # Every close-flow PR runs it against origin/main and explains each line it prints (fleet-states.md,
-# "Changing the close flow"). A threshold set in the environment overrides both versions' default.
+# "Changing the close flow"). A threshold set in the environment overrides both versions'.
 # Why: bats feeds hand-made rows; this is the same change read over the real fleet.
 set -euo pipefail
 
@@ -19,7 +18,7 @@ state="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.jso
 
 self=0
 [ "${1:-}" = --self ] && { self=1; shift; }
-[ $# -eq 2 ] || { sed -n '2,14s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+[ $# -eq 2 ] || { sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 [ -r "$state" ] || { echo "fleet-close-diff: no state document at $state" >&2; exit 2; }
 
 mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/fleet-close-diff"
@@ -32,25 +31,11 @@ state="$tmp/state.json"
 # shellcheck source=../lib/build-scope.sh
 . "$(dirname "$(readlink -f "$0")")/../lib/build-scope.sh"
 
-# read_at <rev|path> <file>: that version's file under .local/src/fleet-sessions.
-read_at() {
-  local f=".local/src/fleet-sessions/$2"
-  if [ -d "$1" ]; then cat "$1/$f" 2>/dev/null
-  else git -C "$repo" show "$1:$f" 2>/dev/null; fi
-}
-
-# default <src> <name>: the threshold's value in that source, `: "${NAME:=N}"` or
-# `: "${NAME:=$(agent-core settings get <key>)}"` (the setting in force now), unless the environment
-# sets it.
-default() {
-  local v="${!2:-}" key
-  [ -n "$v" ] || v="$(sed -n "/^: \"\${$2:=[0-9]/{s/^: \"\${$2:=\([0-9][0-9]*\)}\".*/\1/p;q;}" <<<"$1")"
-  if [ -z "$v" ]; then
-    key="$(sed -n "/^: \"\${$2:=\$(agent-core settings get /{s/^: \"\${$2:=\$(agent-core settings get \([A-Za-z0-9_.]*\))}\".*/\1/p;q;}" <<<"$1")"
-    [ -z "$key" ] || v="$("$(dirname "$(readlink -f "$0")")/settings" get "$key" 2>/dev/null)"
-  fi
-  [ -n "$v" ] || { echo "fleet-close-diff: no $2 default" >&2; return 1; }
-  echo "$v"
+# judges_alone <rev|path>: true for a version whose binary reads its own thresholds, which its
+# defaults.conf marks. One before it took them as flags from the bash beside it.
+judges_alone() {
+  local f=.local/src/fleet/src/sessions/defaults.conf
+  if [ -d "$1" ]; then [ -f "$1/$f" ]; else git -C "$repo" cat-file -e "$1:$f" 2>/dev/null; fi
 }
 
 # build_side <rev|path> <slot>: that version's fleet-sessions binary. A path builds in its own target
@@ -62,36 +47,26 @@ build_side() {
     tree="$tmp/$2"
     mkdir -p "$tree" && git -C "$repo" archive "$1" | tar -x -C "$tree" || return 2
   fi
-  build_argv "" "${CARGO:-cargo}" build --quiet --locked --manifest-path "$tree/.local/src/fleet/Cargo.toml" \
-    --bin fleet-sessions --target-dir "$tree/.local/src/target"
   # in the host's one build slot and a memory-capped scope, as every build on a shared host runs
-  (build_slot && CARGO_PROFILE_DEV_DEBUG=0 "${BUILD_ARGV[@]}" 7>&-) >&2 ||
+  CARGO_PROFILE_DEV_DEBUG=0 build_run '' '' "${CARGO:-cargo}" build --quiet --locked --manifest-path "$tree/.local/src/fleet/Cargo.toml" \
+    --bin fleet-sessions --target-dir "$tree/.local/src/target" >&2 ||
     { echo "fleet-close-diff: cannot build $1" >&2; return 2; }
   echo "$tree/.local/src/target/debug/fleet-sessions"
 }
 
-# verdicts <rev|path> <slot>: one {id, target, bucket, v, why} per session in the document. It runs in
-# a command substitution of its own, so one side's lib and settings never reach the other's.
+# verdicts <rev|path> <slot>: one {id, target, bucket, v, why} per session in the document.
 verdicts() {
-  local src lib bin idle chat keep sid
+  local bin sid
   local out='{id: (.session_id // .target), target, bucket, v: (.close.verdict // "-"), why: (.close.why // "-")}'
-  src="$(read_at "$1" fleet-sessions)" && lib="$(read_at "$1" lib/state.sh)" ||
-    { echo "fleet-close-diff: cannot read fleet-sessions at $1" >&2; return 2; }
-  grep -q '^close_verdicts() {' <<<"$lib" ||
-    { echo "fleet-close-diff: no close_verdicts in lib/state.sh at $1" >&2; return 2; }
-  idle="$(default "$src" FLEET_IDLE_CLOSE_MIN)" || return 2
-  chat="$(default "$src" FLEET_CHAT_CLOSE_H)" || return 2
-  # session.KEEP_HAND_OPEN, the setting in force now; unset is the program's own default, false.
-  keep="${FLEET_KEEP_HAND_OPEN:-$("$(dirname "$(readlink -f "$0")")/settings" get session.KEEP_HAND_OPEN 2>/dev/null || true)}"
+  judges_alone "$1" ||
+    { echo "fleet-close-diff: cannot read fleet-sessions at $1, or it is older than P268" >&2; return 2; }
   bin="$(build_side "$1" "$2")" || return 2
-  eval "$lib" || return 2
-  SESSIONS_BIN="$(dirname "$bin")" FLEET_IDLE_CLOSE_MIN="$idle" FLEET_CHAT_CLOSE_H="$chat" FLEET_KEEP_HAND_OPEN="${keep:-false}" CLOSE_SELF=
   if [ "$self" = 0 ]; then
-    jq -c '.sessions[] | .close = null' "$state" | close_verdicts | jq -c "$out" || return 2
+    jq -c '.sessions[] | .close = null' "$state" | "$bin" close --judge | jq -c "$out" || return 2
   else
     jq -r '.sessions[].session_id // empty' "$state" | while read -r sid; do
       jq -c --arg sid "$sid" '.sessions[] | select(.session_id == $sid) | .close = null' "$state" |
-        CLOSE_SELF="$sid" close_verdicts | jq -c "$out" || exit 2
+        "$bin" close --judge "$sid" | jq -c "$out" || exit 2
     done
   fi
 }

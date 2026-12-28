@@ -479,12 +479,25 @@ pub fn done(root: &Path, run: &PickRun) -> bool {
 
 /// The ledger's row files of a repo, oldest name first.
 pub fn files(root: &Path, repo: &str) -> Vec<PathBuf> {
+    with_ext(root, repo, &["gz"])
+}
+
+/// The marks of a repo's runs that left no rows, oldest name first.
+pub fn lost(root: &Path, repo: &str) -> Vec<PathBuf> {
+    with_ext(root, repo, &MARKS[1..])
+}
+
+fn with_ext(root: &Path, repo: &str, exts: &[&str]) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(repo_dir(root, repo))
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "gz"))
+        .filter(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| exts.contains(&e))
+        })
         .collect();
     v.sort();
     v

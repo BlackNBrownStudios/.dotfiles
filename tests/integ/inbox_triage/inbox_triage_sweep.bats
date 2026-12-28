@@ -55,7 +55,7 @@ load 'common'
   grep -qx FAILED "$st/last-outcome"
   grep -q 'outcome=FAILED .*model call failed: You have hit your weekly limit - resets 7pm' "$st/activity.log"
   grep -q '"action":"sweep-stopped".*"why":"model call failed: You have hit your weekly limit - resets 7pm"' "$HOME/.local/state/notes/ingest.jsonl" || fail "$(cat "$HOME/.local/state/notes/ingest.jsonl")"
-  inbox | grep -q 'the gun sound is off'
+  grep -q 'the gun sound is off' <<<"$(inbox)"
 }
 
 @test "a failed board read names notes' own error in the log and the outcome" {
@@ -69,7 +69,7 @@ load 'common'
   assert_failure
   assert_output --partial 'notes board --json failed (exit 2): error: sheet other: bad heading'
   grep -q 'outcome=FAILED .*notes board --json failed (exit 2): error: sheet other: bad heading' "$HOME/.local/state/agentctl/inbox-triage/activity.log"
-  inbox | grep -q 'the gun sound is off'
+  grep -q 'the gun sound is off' <<<"$(inbox)"
 }
 
 @test "a budget stop ends the sweep BLOCKED with exit 75: one call, no refusal, the lines wait" {
@@ -85,7 +85,7 @@ load 'common'
   grep -qx BLOCKED "$st/last-outcome"
   grep -q 'outcome=BLOCKED budget: .*why: stopped at its budget' "$st/activity.log" || fail "$(cat "$st/activity.log")"
   grep -q '"action":"sweep-stopped"' "$HOME/.local/state/notes/ingest.jsonl" || fail "the stopped sweep was not recorded"
-  inbox | grep -q 'the gun sound is off'
+  grep -q 'the gun sound is off' <<<"$(inbox)"
 }
 
 @test "a reply with no answer block names that reason in the outcome" {
@@ -531,6 +531,51 @@ load 'common'
   refute_line --regexp '^- \[ \] feat\(ui\): the stage cells on /book .*id:'
 }
 
+@test "a line the model calls a dup of the row its own #after/ waits on is not joined to it (negative control: a gate on another row joins)" {
+  # ar-11238: ucp-4757's follow-up, gated on ucp-4757, was joined to it and went when it closed.
+  sheet '- [ ] chore(ci): lift the story load quarantine #after/sc-3 #size/s #normal #agent #from/sc-3\n- [ ] chore(ci): lift the boot quarantine #after/sc-4 #size/s #normal #agent #from/sc-3\n' \
+    '- [ ] fix(ci): pin the budgets job to one host #size/s #high <!-- id:sc-3 -->\n- [ ] fix(ci): a boot fix #size/s #high <!-- id:sc-4 -->\n'
+  answer '{"n": 1, "action": "dup", "id": "sc-3", "why": "sc-3 already covers lifting it"}' \
+    '{"n": 2, "action": "dup", "id": "sc-3", "why": "same"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'line 1 waits on sc-3: filed as its own row, not as its dup'
+  refute_output --partial 'line 2 waits on'
+  run cat "$SHEET"
+  assert_line --regexp '^- \[ \] chore\(ci\): lift the story load quarantine .*#after/sc-3'
+  refute_line --regexp '^ +was: .*story load quarantine'
+  assert_line --regexp '^ +was: .*lift the boot quarantine'
+}
+
+@test "a person's line waiting on an agent row stays theirs (negative control: #agent sends it to the agent lane)" {
+  sheet '- check the menu by hand #after/sc-7\n- sweep the menu shots #after/sc-7 #agent\n' ''
+  agent_board '- [ ] fix(ui): redraw the menu #size/s #high <!-- id:sc-7 -->\n'
+  answer '{"n": 1, "action": "dup", "id": "sc-7"}' '{"n": 2, "action": "dup", "id": "sc-7"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'line 1 waits on sc-7: filed as its own row, not as its dup'
+  assert_output --partial 'line 2 waits on sc-7: filed as its own row, not as its dup'
+  run cat "$HOME/.local/state/notes/ingest.jsonl"
+  assert_line --regexp 'check the menu by hand.*plan: lane human|plan: lane human.*check the menu by hand'
+  assert_line --regexp 'sweep the menu shots.*plan: lane agent|plan: lane agent.*sweep the menu shots'
+}
+
+@test "a line whose own words cannot be a row is left for the planner, not filed untyped or cut" {
+  # Line 1 has no type, which the writer refuses. Line 2's gate would be cut at 150 characters to `#at/2026-1`;
+  # it is a session's, since a person's typed line is filed as written and never reaches the model.
+  local long='fix(ui): check the menu by hand on the phone, the tablet and the wall panel, then on the desktop with a second screen beside it #after/sc-3 #at/2026-12-26/0900 #size/s #normal #agent #from/ar-5404'
+  sheet "- look at the menu again once it lands #after/sc-3\\n- [ ] $long\\n" \
+    '- [ ] fix(ui): redraw the menu #size/s #high <!-- id:sc-3 -->\n'
+  answer '{"n": 1, "action": "dup", "id": "sc-3"}' '{"n": 2, "action": "dup", "id": "sc-3"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'left in the inbox for the planner: look at the menu again once it lands'
+  assert_output --partial 'left in the inbox for the planner: fix(ui): check the menu by hand on the phone'
+  assert_output --partial 'filed 0, left 2, refused 0'
+  run inbox
+  assert_output --partial '#at/2026-12-26/0900'
+}
+
 @test "a split line's own #of/ files no new epic and never turns an empty row into a bare tag" {
   sheet '- [ ] feat(ui): the stage cells on /book #of/sc-3 #size/m #normal #agent #from/ar-5404\n- [ ] feat(ui): the odds legend on /book #of/sc-3 #size/s #normal #agent #from/ar-5404\n' \
     '- [ ] feat(ui): odds per stage on /book #pts/8 #size/l #normal <!-- id:sc-3 -->\n'
@@ -605,7 +650,7 @@ load 'common'
   refute_output --partial 'old cache'
   assert_output --partial '- [ ] stays for the model'
   grep -qx '1. \[outbox\] stays for the model' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
-  page="$(find "$HOME/.notes" -path '*status/inbox.md' | head -1)"
+  page="$(find "$HOME/.notes" -path '*status/inbox.md' | awk 'NR<=1')"
   [ -n "$page" ] || fail "no inbox page"
   run cat "$page"
   # Handled today is one count line; each line and where it went is `notes log`'s.

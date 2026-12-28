@@ -110,7 +110,7 @@ card_col() { screen | sed 's/│/|/g' | awk '/\| asking you/ { print index($0, "
   screen_has 'pgup/pgdn scroll card'
   keep_screen rows_144x33
   # The selected row is the oldest, delta:4: its name is drawn in bright white (97).
-  _tm capture-pane -e -p -t "$TM_TARGET" | grep -o $'\033\\[[0-9;]*m[^\033]*delta:4' | grep -q $'^\033\\[97m' ||
+  grep -q $'^\033\\[97m' <<<"$(_tm capture-pane -e -p -t "$TM_TARGET" | grep -o $'\033\\[[0-9;]*m[^\033]*delta:4')" ||
     { _tm capture-pane -e -p -t "$TM_TARGET" | grep 'delta:4' | cat -v; false; }
   screen_has 'asking you'
   tmux_keys NPage

@@ -24,7 +24,7 @@ setup() {
 
 teardown() { ui_teardown; }
 
-notes_shows() { _tm capture-pane -p -t '=notes:' 2>/dev/null | grep -q "$1"; }
+notes_shows() { grep -q "$1" <<<"$(_tm capture-pane -p -t '=notes:' 2>/dev/null)"; }
 
 @test "a tap after the day turns shows today's note, and the previous tap's session exits 0" {
   printf '%s' "$SANDBOX/day1.md" >"$SANDBOX/today"
@@ -95,7 +95,7 @@ STUB
   printf '%s' "$SANDBOX/day1.md" >"$SANDBOX/today"
 }
 
-hub_shows() { _tm capture-pane -p -t '=notes-hub:' 2>/dev/null | grep -q "$1"; }
+hub_shows() { grep -q "$1" <<<"$(_tm capture-pane -p -t '=notes-hub:' 2>/dev/null)"; }
 
 @test "with a hub PC named, a tap opens that PC's hub with every key passed through, and no phone copy" {
   ssh_stub 0

@@ -352,7 +352,7 @@ pub struct Department {
 /// The `Filer` line of a live snapshot: when the nightly pass ran and what it did.
 fn filer_says(f: &Filed, when: &str) -> String {
     let mut says = format!(
-        "nightly, last {when}: {} filed, {} met and closed, {} epics opened",
+        "last {when}: {} filed, {} met, {} epics",
         f.filed, f.met, f.epics
     );
     if f.errors > 0 {
@@ -672,10 +672,7 @@ mod tests {
         .worded(&[]);
         assert_eq!((&*bare.state, bare.met_says.text()), (MET, ""));
         assert_eq!(l.failing, 2);
-        assert_eq!(
-            l.filer_says,
-            "nightly, last 09:00 today: 4 filed, 1 met and closed, 0 epics opened"
-        );
+        assert_eq!(l.filer_says, "last 09:00 today: 4 filed, 1 met, 0 epics");
         assert_eq!(l.kinds_says, "on fix feat; off legal");
         assert_eq!(
             l.gate_says,

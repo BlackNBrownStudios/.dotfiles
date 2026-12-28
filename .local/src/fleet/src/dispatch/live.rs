@@ -1,13 +1,124 @@
 //! The `fleet-dispatch store` ops over the live-session rule (crate::live_sessions); `--since` drops a
 //! document generated before that epoch second:
 //! live-counts --file F [--since T]   `{live, needs, working, dispatch, stalled}`; nothing for a missing, unreadable or stale document (pace.sh)
-//! freed-items --file F [--since T]   one slug a line: the items whose session holds no slot and no run unit (pace.sh)
+//! live-items --runner dispatch|other --parked DIR --profiles P --run-types F --harnesses F --file F [--since T] < item_sessions
+//!                                     `<session>\x1f<server>\x1f<host>\x1f<line>` for each row that runner holds units or load
+//!                                     for, `<line>` being `<project>/<area> <weight>[ <host>]`; the caller keeps the ones whose
+//!                                     session is alive (pace.sh live_runs, live_hand)
 
+use super::ladder::{harness_map, launcher_of};
+use super::ledgers::ledger_value;
 use super::op::{int, lines, Ops};
 use crate::call::{need, Call};
 use crate::json::Value;
 use crate::live_sessions::{counts, document, freed_items};
+use crate::runtypes::RunTypes;
 use std::path::Path;
+
+/// What decides which of the queue's running items hold this runner's units or load.
+struct Held<'a> {
+    /// The runner's own starts (live_runs), else every other one (live_hand).
+    dispatch: bool,
+    parked: &'a Path,
+    /// None when the profile file fails its check: no run is then a panel run.
+    types: Option<RunTypes>,
+    harnesses: Value,
+    freed: Vec<String>,
+}
+
+impl Held<'_> {
+    /// Whether the agent's sessions are on the panel (panel_lists), as its own harness or its
+    /// launcher profiles it.
+    fn on_panel(&self, agent: &str) -> bool {
+        let Some(types) = &self.types else {
+            return false;
+        };
+        types.liveness(agent, &launcher_of(&self.harnesses, agent)) == "panel"
+    }
+
+    /// The row of one item_sessions line that holds units or load, or nothing. A hand launch or a
+    /// restore holds no run unit of the runner's: a dozen restored sessions must not stop dispatch
+    /// for the day. A parked session holds none either, its claude has exited. The target is
+    /// Claude's, so a codex or gateway run holds its own source's room. A session here waiting on
+    /// the human or its landing turn is freed (a worker's row is a pass behind: it keeps its unit).
+    fn row(&self, line: &str) -> Option<String> {
+        let f: Vec<&str> = line.split('\x1f').collect();
+        let at = |i: usize| f.get(i).copied().unwrap_or_default();
+        let (slug, server, sess, by) = (at(0), at(1), at(2), at(3));
+        let (project, area, weight, agent) = (at(4), at(5), at(7), at(8));
+        let (sids, host) = (at(10), at(11));
+        if sess.is_empty() || (by == "dispatch") != self.dispatch {
+            return None;
+        }
+        if self.dispatch && !self.on_panel(agent) {
+            return None;
+        }
+        if host.is_empty() {
+            if parked(self.parked, sess, sids) {
+                return None;
+            }
+            if self.dispatch && self.freed.iter().any(|s| s == slug) {
+                return None;
+            }
+        }
+        let on = if host.is_empty() {
+            String::new()
+        } else {
+            format!(" {host}")
+        };
+        Some(format!(
+            "{sess}\x1f{server}\x1f{host}\x1f{project}/{area} {weight}{on}"
+        ))
+    }
+}
+
+/// parked: a ledger of this tmux session, or of one of its windows (`<session>:<n>`), that names one
+/// of the item's session ids, or no id to tell them apart (core.sh's park_ledger).
+fn parked(dir: &Path, sess: &str, sids: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    let window = format!("{sess}:");
+    entries.flatten().any(|e| {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if name != sess && !name.starts_with(&window) || !e.path().is_file() {
+            return false;
+        }
+        let text = std::fs::read_to_string(e.path()).unwrap_or_default();
+        let id = ledger_value(&text, "session_id").unwrap_or_default();
+        sids.is_empty() || id.is_empty() || format!(" {sids} ").contains(&format!(" {id} "))
+    })
+}
+
+fn live_items(c: &Call) -> Result<i32, String> {
+    let dispatch = match need(c, "--runner")? {
+        "dispatch" => true,
+        "other" => false,
+        r => return Err(format!("{}: --runner {r} is not dispatch or other", c.op)),
+    };
+    let mut held = Held {
+        dispatch,
+        parked: Path::new(need(c, "--parked")?),
+        types: None,
+        harnesses: Value::Null,
+        freed: Vec::new(),
+    };
+    // A hand session holds load whether or not it is on the panel or freed: only live_runs asks.
+    if dispatch {
+        if need(c, "--profiles")? == "ok" {
+            held.types = Some(RunTypes::load(need(c, "--run-types")?)?);
+        }
+        held.harnesses = harness_map(need(c, "--harnesses")?);
+        held.freed = read(c)?.map(|d| freed_items(&d)).unwrap_or_default();
+    }
+    lines(
+        c.stdin_text()?
+            .lines()
+            .filter_map(|l| held.row(l))
+            .collect(),
+    )
+}
 
 pub(super) const OPS: &Ops = &[
     ("live-counts", &["--file", "--since"], 0, |c| {
@@ -19,13 +130,88 @@ pub(super) const OPS: &Ops = &[
                 .collect(),
         )
     }),
-    ("freed-items", &["--file", "--since"], 0, |c| {
-        lines(read(c)?.map(|d| freed_items(&d)).unwrap_or_default())
-    }),
+    (
+        "live-items",
+        &[
+            "--runner",
+            "--parked",
+            "--profiles",
+            "--run-types",
+            "--harnesses",
+            "--file",
+            "--since",
+        ],
+        0,
+        live_items,
+    ),
 ];
 
 /// The document a call names, unless it is older than the call's `--since`.
 fn read(c: &Call) -> Result<Option<Value>, String> {
     let since = c.flag("--since").map(|_| int(c, "--since")).transpose()?;
     Ok(document(Path::new(need(c, "--file")?), since))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TYPES: &str = r#"{"run_types":{"claude":{"kind":"harness","default":true,"harnesses":["claude"],"liveness":"panel"},"codex":{"kind":"harness","harnesses":["codex"],"liveness":"process"}}}"#;
+
+    fn held(dir: &Path, dispatch: bool) -> Held<'_> {
+        Held {
+            dispatch,
+            parked: dir,
+            types: RunTypes::parse("t", TYPES),
+            harnesses: crate::json::parse(r#"{"harnesses":{"lazer":{"launcher":"claude"}}}"#)
+                .unwrap(),
+            freed: vec!["freed".into()],
+        }
+    }
+
+    fn row(slug: &str, sess: &str, by: &str, agent: &str, sids: &str, host: &str) -> String {
+        [
+            slug, "srv", sess, by, "p", "a", "running", "heavy", agent, "0", sids, host,
+        ]
+        .join("\x1f")
+    }
+
+    #[test]
+    fn a_row_holds_units_unless_it_is_parked_freed_or_off_the_panel() {
+        let dir = std::env::temp_dir().join(format!("live-items-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("parked:1"), "session_id=abc\n").unwrap();
+        let d = held(&dir, true);
+        assert_eq!(
+            d.row(&row("i", "s", "dispatch", "", "", "")).unwrap(),
+            "s\x1fsrv\x1f\x1fp/a heavy"
+        );
+        assert!(d
+            .row(&row("i", "s", "dispatch", "lazer", "", "razer"))
+            .unwrap()
+            .ends_with("p/a heavy razer"));
+        for (slug, sess, by, agent, sids) in [
+            ("i", "", "dispatch", "claude", ""),
+            ("i", "s", "resume", "claude", ""),
+            ("i", "s", "dispatch", "codex", ""),
+            ("freed", "s", "dispatch", "claude", ""),
+            ("i", "parked", "dispatch", "claude", "xyz abc"),
+        ] {
+            assert_eq!(d.row(&row(slug, sess, by, agent, sids, "")), None, "{sess}");
+        }
+        // The ledger is another conversation's, and a worker's row is a pass behind.
+        assert!(d
+            .row(&row("i", "parked", "dispatch", "claude", "xyz", ""))
+            .is_some());
+        assert!(d
+            .row(&row("freed", "s", "dispatch", "claude", "", "razer"))
+            .is_some());
+        // A hand start adds load whatever runs it.
+        let h = held(&dir, false);
+        assert!(h
+            .row(&row("freed", "s", "resume", "codex", "", ""))
+            .is_some());
+        assert_eq!(h.row(&row("i", "s", "dispatch", "claude", "", "")), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

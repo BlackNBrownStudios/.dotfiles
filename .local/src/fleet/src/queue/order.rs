@@ -15,7 +15,7 @@
 //! An item that works an open board row ranks by that row's priority (row_prio, from
 //! storyprio::row_prios), so a retag re-ranks it and the item's own line is only the fallback when
 //! notes cannot answer (ar-3011). Two keep their own: a red, whose priority its filer set, and a
-//! cleanup item on a #low row, which dispatch promotes at high (fleet-dispatch row_priority) and so
+//! cleanup item on a #low row, which dispatch promotes at high (dispatch/promote.rs) and so
 //! still ranks high. The board read runs while the mix counts: each took about 0.15 s of a queued
 //! listing on hp-victus, one after the other (ar-9524). `--feed <file>` gets that board read for the
 //! listing's sizes (sizing_join) to reuse; a failed write costs only that reuse.
@@ -36,7 +36,7 @@
 //! unasked one; an ask of any priority outranks an aged or chain item that is not one. `--age-now`
 //! (AGENT_QUEUE_NOW as epoch seconds) is the clock it ages by, else the wall clock. Why: strict tiers
 //! let highs that arrive all day hold a low item without bound (2026-11-25: 8 low items queued 13-15h,
-//! queued age p90 765m against step_age_p90_queued_max 420m, while the queue moved 594 items in 24h
+//! queued age p90 765m, while the queue moved 594 items in 24h
 //! with a dwell p50 of 7m).
 //!
 //! The class mix (`--classes <cfg>`, class_cfg's JSON; only a listing with queued items mixes, so a
@@ -207,6 +207,11 @@ pub(crate) fn str_or_empty<'a>(it: &'a Value, k: &str) -> Result<&'a str, String
 /// jq's `$` at a test's end: the end, or just before a final newline.
 fn strip_nl(s: &str) -> &str {
     s.strip_suffix('\n').unwrap_or(s)
+}
+
+/// `from` is the human, which is also the default of an item with none.
+pub(crate) fn human_from(it: &Value) -> bool {
+    it.or("from", &Value::Str("human".into())).as_str() == Some("human")
 }
 
 /// lib/human-ask.sh `human_ask`: a #requested item whose asker is not an agent.

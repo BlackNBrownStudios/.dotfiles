@@ -1,5 +1,4 @@
-//! day-log's front: `store` holds the gather its bash entry calls (day_log), and every other call is
-//! the bash entry's, exec'd with the same arguments.
+//! day-log's entry: every verb is native (day_log::verbs).
 fn main() {
-    fleet::front::main("day-log", fleet::day_log::store)
+    fleet::front::main_native("day-log", fleet::day_log::cli)
 }

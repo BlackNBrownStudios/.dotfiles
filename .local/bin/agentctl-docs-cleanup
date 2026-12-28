@@ -77,8 +77,8 @@ if grep -q '^fixed' "$dir/renames.tsv"; then
     snap skills --json
     snap docs --docs --json
 fi
-# --check exits 1 over the dup_pairs_max baseline in kpi-thresholds and still prints the JSON; with no
-# such row it exits 2 with no JSON, so a lost baseline reads FAILED, never "no drift".
+# --check exits 1 on any pair and still prints the JSON; one that cannot count exits 2 with no JSON, so
+# it reads FAILED, never "no drift".
 snap dups --dups --check --json
 # The copy stock of each repo in copy-stock-repos (`<name> <url>` lines) against copy-stock-baseline:
 # `over` lines are the copy_stock_over KPI and `<repo>_fn_over_cap` lines the fn_over_cap one, not drift a pass fixes.
@@ -165,10 +165,8 @@ knowledge_n="$(jq '.total' "$dir/knowledge.json")"
 skills_n="$(jq '[.findings[] | select(.type != "UNUSED" and .type != "STALE" and .type != "PROMOTE")] | length' "$dir/skills.json")"
 docs_n="$(jq '.drift' "$dir/docs.json")"
 dups_n="$(jq '.pairs' "$dir/dups.json")"
-dups_over="$(jq '.over' "$dir/dups.json")"
-dups_max="$(jq '.max' "$dir/dups.json")"
 lessons_kb="$(awk '{s += $1} END {printf "%d", s / 1024}' "$dir/lessons.tsv")"
-summary="skills $skills_n, global docs $docs_n, restated pairs $dups_n (baseline $dups_max), lessons ${lessons_kb} KB, correction chains $chains_n, knowledge $knowledge_n"
+summary="skills $skills_n, global docs $docs_n, restated pairs $dups_n, lessons ${lessons_kb} KB, correction chains $chains_n, knowledge $knowledge_n"
 printf '%s\n' "$summary" > "$dir/summary.txt"
 # A count that cannot be published must not stop the pass it records: the summary says so, so the outcome carries it.
 if [ "$DRY" != 1 ]; then
@@ -185,7 +183,7 @@ fi
 declare -A said=()
 [ "$skills_n" = 0 ] || said[skills]="skills $skills_n"
 [ "$docs_n" = 0 ] || said[docs]="global docs $docs_n"
-[ "$dups_over" = 0 ] || said[dups]="restated pairs $dups_n (baseline $dups_max)"
+[ "$dups_n" = 0 ] || said[dups]="restated pairs $dups_n"
 [ "$chains_n" = 0 ] || said[chains]="correction chains $chains_n, lessons ${lessons_kb} KB"
 [ "$knowledge_n" = 0 ] || said[knowledge]="knowledge $knowledge_n"
 AREAS="skills docs dups chains knowledge"

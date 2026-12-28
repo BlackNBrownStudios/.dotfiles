@@ -23,7 +23,9 @@ total partial and are never counted as $0. Subscription fees count whole in the 
 
 Options after the price: ref= (above), paid_by= (someone else pays this bill: `show` lists it, and it is left out
 of our totals, the split, `check` and the hub's Budget tab; the hub shows the Lazer pool in Limits), project= and lane= (where a metered bill's cash goes in the split;
-by default project `unattributed` and lane the kind; github splits by repo, through the project-map name index).
+by default project `unattributed` and lane the kind; github splits by repo, through the project-map name index),
+renews= (the day of the month a subscription charges, from its receipt; `renews_on` is the next such date, today included,
+the last day of a shorter month, and `show` prints `?` for a fee of ours with no day).
 
 The split: each subscription's fee goes to projects and lanes by its account's share of this month's
 list-price work (the snapshots' fleet_cost.by_session: account, project, origin as the lane); a session
@@ -124,10 +126,25 @@ def parse_ledger(path):
             for k, v in opts.items():
                 if not re.fullmatch(r"[A-Za-z0-9_.-]+", v):
                     sys.exit(f"agent-usage budget: {path}:{n}: {k}={v!r}: letters, digits, _ . - only")
+            day = opts.get("renews")
+            if day is not None:
+                if line[1] != "subscription":
+                    sys.exit(f"agent-usage budget: {path}:{n}: renews= is a subscription's charge day; a {line[1]} bill has none")
+                if not re.fullmatch(r"[1-9]|[12][0-9]|3[01]", day):
+                    sys.exit(f"agent-usage budget: {path}:{n}: renews={day}: want a day of the month, 1 to 31")
             bills.append({"name": line[0], "kind": line[1], "usd_month": usd, "ref": opts.get("ref", line[0]),
                           "paid_by": opts.get("paid_by"), "project": opts.get("project"), "lane": opts.get("lane"),
-                          "account": opts.get("account"), "budget": opts.get("budget")})
+                          "account": opts.get("account"), "budget": opts.get("budget"),
+                          "renews": int(day) if day else None})
     return bills
+
+
+def next_renewal(day, today):
+    """The first charge date on or after today for a plan charged on this day of the month."""
+    def charge(year, month):
+        return dt.date(year, month, min(day, calendar.monthrange(year, month)[1]))
+    due = charge(today.year, today.month)
+    return due if due >= today else charge(today.year + today.month // 12, today.month % 12 + 1)
 
 
 def payer_key(b):
@@ -356,6 +373,8 @@ def budget(now):
     by = split(lines, cells, work)
     for x in lines:
         x.pop("by_repo", None)
+        day = x.pop("renews")
+        x["renews_on"] = next_renewal(day, now.date()).isoformat() if day else None
     d = {
         "schema": SCHEMA,
         "month": f"{month[0]:04d}-{month[1]:02d}",
@@ -444,7 +463,7 @@ def print_budget(d):
     if d["partial"]:
         print(f"  partial, not counted: {', '.join(d['partial'])}")
     lc = d["list_days"]
-    print(f"  {'bill':<12} {'kind':<13} {'fee/cap':>8} {'so far':>8} {'month':>8}  list-price work, {lc['covered']} of {lc['due']} days")
+    print(f"  {'bill':<12} {'kind':<13} {'fee/cap':>8} {'so far':>8} {'month':>8}  {'renews':<10}  list-price work, {lc['covered']} of {lc['due']} days")
     for x in d["lines"]:
         tail = x["note"]
         if x["list_usd"] is not None:
@@ -453,7 +472,9 @@ def print_budget(d):
             tail = f"paid by {x['paid_by']}; {tail}" if tail else f"paid by {x['paid_by']}"
         if x["status"] != "ok":
             tail = f"{x['status']}: {tail}" if tail else x["status"]
-        print(f"  {x['name']:<12} {x['kind']:<13} {money(x['cap']):>8} {money(x['spent']):>8} {money(x['projected']):>8}  {tail}")
+        unknown = x["kind"] == "subscription" and x["usd_month"] != 0 and not x.get("paid_by")
+        renews = x["renews_on"] or ("?" if unknown else "")
+        print(f"  {x['name']:<12} {x['kind']:<13} {money(x['cap']):>8} {money(x['spent']):>8} {money(x['projected']):>8}  {renews:<10}  {tail}")
     for o in d.get("others_pay") or []:
         print(f"  {o['name']} is paid by {o['paid_by']}: shown, not in our total")
     for axis in ("by_project", "by_lane"):

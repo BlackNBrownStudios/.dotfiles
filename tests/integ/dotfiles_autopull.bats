@@ -775,7 +775,7 @@ git_spy() {
   assert_success
 }
 
-@test "an autopull build runs in its own scope with a MemoryMax of half of MemTotal, at most that many jobs of BUILD_JOB_MB, and the oom killer's first pick (hc-2246)" {
+@test "an autopull build runs in its own scope with a MemoryMax of its budget, at most that many jobs of BUILD_JOB_MB, and the oom killer's first pick (hc-2246)" {
   rust_tool fleet agent-queue 500
   printf '#!/bin/sh\nprintf "jobs=%%s\\n" "$CARGO_BUILD_JOBS" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
   printf '#!/bin/sh\necho 8\n' >"$SANDBOX/bin/nproc"
@@ -1267,16 +1267,6 @@ notes_install() {
   assert_equal "$(cat "$HOME/.local/lib/notes/notes")" old
 }
 
-# hold_lock -> this test shell holds the pass lock on fd $held until `exec {held}>&-` (or the test's
-# process ends); skips where flock is not installed, as the script then runs unlocked
-hold_lock() {
-  command -v flock >/dev/null 2>&1 || skip 'no flock here'
-  local lock="$XDG_CACHE_HOME/dotfiles-autopull/pass.lock"
-  mkdir -p "${lock%/*}"
-  exec {held}>"$lock"
-  flock "$held"
-}
-
 @test "a --now pass that cannot take the pass lock moves, builds and restarts nothing, and says so (ar-7)" {
   rust_tool agent-web agent-web 2000
   unit agent-web active 1000
@@ -1360,16 +1350,13 @@ NESTED
 @test "an autopull build waits for the build slot an install holds, and builds nothing once the wait runs out (ar-10550)" {
   command -v flock >/dev/null 2>&1 || skip 'no flock here'
   rust_tool agent-web agent-web 500
-  local slot="$XDG_CACHE_HOME/dotfiles-autopull/build/build.lock"
-  mkdir -p "${slot%/*}"
-  exec {held}>>"$slot"
-  flock "$held"
+  hold_lock "$XDG_CACHE_HOME/dotfiles-autopull/build/build.lock"
   merge pub v2
   DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
   exec {held}>&-
   assert_success
   assert_line --partial "waiting for the host's build slot"
-  assert_line '~: another build held the build slot past 1s, agent-web not rebuilt'
+  assert_line '~: another build held the build slot past 1s, agent-web not rebuilt and the round ends'
   assert_not_called 'cargo build'
 }
 

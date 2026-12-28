@@ -68,11 +68,13 @@ pages() {
 @test "each loop's feed that fails fails the sweep, naming what did not read" {
   local -A feeds=(
     ['.look, ']='the outbox questions'
+    ['"outbox\t" + (.value.text']='the outbox validate lines'
     ['.project, "\u001f"']='the #p: tagged outbox lines'
     ['test($session)']='the outbox lines naming asks'
     ['capture($re).id), "\u001f"']='the outbox answers'
     ['.inbox > 0']="the board's inbox counts"
     ['select(.from != "outbox"']='the lines naming a row'
+    ['.value.from, "\u001f", .value.raw']='the validate lines'
     ['select(.typed and']='the typed lines'
   )
   local part

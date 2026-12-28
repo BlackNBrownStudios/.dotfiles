@@ -71,7 +71,7 @@ EOF
   # The key the refusal names is a human-only key, so agent-ask post files the ask for the drill (ar-10100).
   assert_output --partial 'capability: fleet-lease-pin'
   . "$REPO_ROOT/.local/lib/capabilities.sh"
-  capability_keys "$REPO_ROOT/.local/src/docs/capabilities.md" | grep -qx fleet-lease-pin
+  grep -qx fleet-lease-pin <<<"$(capability_keys "$REPO_ROOT/.local/src/docs/capabilities.md")"
   # A verb that cannot answer (no agent-core on PATH) is no proof of a hand run: refused the same way.
   mkdir -p "$SANDBOX/noagent"; printf '#!/bin/sh\nexit 127\n' >"$SANDBOX/noagent/agent-core"; chmod +x "$SANDBOX/noagent/agent-core"
   PATH="$SANDBOX/noagent:$PATH" run "$DRILL"

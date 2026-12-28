@@ -1,5 +1,5 @@
 //! `## Waiting` (plan ar-10439 P1): a row held there keeps its id, its brief and its twin check,
-//! stays off the board's rows, and goes back to Tasks once it is started or closed.
+//! stays off the board's rows, lists with `--all`, and goes back to Tasks once it is started or closed.
 
 use super::{agent, ok, Home, CHECK, GOAL};
 use serde_json::Value;
@@ -176,6 +176,21 @@ fn held_kin(tag: &str) -> Home {
     )
     .unwrap();
     h
+}
+
+/// ar-11433: `--all` left a waiting row out while the add's twin check read it, so triage found no
+/// row under its key, added one, was refused as its twin, and every pass read "board write failed".
+#[test]
+fn list_all_holds_a_waiting_row_and_the_bare_list_does_not() {
+    let h = parked("waiting-list");
+    let listed = |verb: &[&str]| {
+        let o = agent(&h, verb);
+        ok(&o);
+        let out = String::from_utf8_lossy(&o.stdout).into_owned();
+        ["dm-1", "dm-2"].map(|id| out.contains(&format!("id:{id} ")))
+    };
+    assert_eq!(listed(&["list", "--all"]), [true, true], "{}", h.sheet());
+    assert_eq!(listed(&["list"]), [false, true], "{}", h.sheet());
 }
 
 #[test]

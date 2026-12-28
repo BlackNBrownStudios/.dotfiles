@@ -1,6 +1,6 @@
 //! The one scope -> group map (`.config/areas/groups`): the `type(scope):` prefix of a row or a PR
 //! title says its scope, and this says which group of work that scope is, so a sprint page's By
-//! area table and day-log's board group the same work the same way. day-log (jq) reads the file
+//! area table and day-log's board group the same work the same way. day-log reads the file
 //! too; the format is its header's.
 
 use std::collections::HashMap;

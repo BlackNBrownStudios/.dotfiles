@@ -44,7 +44,7 @@ load 'common'
 }
 
 @test "reap: an orphan whose promote was cut before its add is un-started past the reap grace with no verdict; an item event since its open, a start by anyone else, or a record it cannot read leaves it to the timer (ar-6517)" {
-  NOTES_INGEST="$SANDBOX/ingest.jsonl"
+  export DISPATCH_NOTES_INGEST="$SANDBOX/ingest.jsonl"; NOTES_INGEST=$DISPATCH_NOTES_INGEST
   project game beta "$SANDBOX/repos/game"
   row game agent gm-8 '- [/] fix z <!-- id:gm-8 -->'
   ev() { jq -cn --arg a "$1" --arg b "$2" --arg s "$3" '{action: $a, from: "game", id: "gm-8", by: $b, stage: $s}' >> "$NOTES_INGEST"; }
@@ -161,11 +161,7 @@ load 'common'
 @test "reap: orphan sweep reads every board profile and routes unstart to the row's profile" {
   project game beta "$SANDBOX/repos/game"
   row game agent gm-4 '- [/] outside dispatch <!-- id:gm-4 -->'
-  jq -cn '{rows: [{profile: "extra", project: "game", owner: "agent", id: "gm-4", state: "doing"}]}' > "$SANDBOX/board.json"
-  notes() {
-    if [ "$*" = 'board --json' ]; then cat "$SANDBOX/board.json"
-    else command notes "$@"; fi
-  }
+  jq -cn '{profile: "extra", project: "game", owner: "agent", id: "gm-4", state: "doing"}' > "$NOTES_FIXTURE/board.rows"
   run unstart_orphans
   assert_success
   grep -qP '^extra\tgame\tgm-4\t[0-9]+$' "$FLEET_DISPATCH_DIR/orphans.tsv" || fail "profile outside dispatch unseen"
@@ -180,11 +176,7 @@ load 'common'
 @test "reap: a started legacy row without an id keeps its text key" {
   row game agent 'legacy fix' '- [/] Legacy fix'
   orphan_seen game 'legacy fix' 73
-  notes() {
-    if [ "$*" = 'board --json' ]; then
-      echo '{"rows":[{"profile":"bnb","project":"game","owner":"agent","id":null,"text":"Legacy fix","state":"doing"}]}'
-    else command notes "$@"; fi
-  }
+  echo '{"profile":"bnb","project":"game","owner":"agent","id":null,"text":"Legacy fix","state":"doing"}' > "$NOTES_FIXTURE/board.rows"
   run unstart_orphans
   assert_success
   assert_output --partial 'un-started game: legacy fix'
@@ -194,15 +186,15 @@ load 'common'
 @test "reap: unreadable or malformed board preserves orphan sightings and changes no rows" {
   orphan_seen game gm-5 96
   cp "$FLEET_DISPATCH_DIR/orphans.tsv" "$SANDBOX/seen"
-  notes() { return 1; }
+  stub notes 'exit 1'
   run unstart_orphans
   assert_success
   cmp "$SANDBOX/seen" "$FLEET_DISPATCH_DIR/orphans.tsv"
-  notes() { echo '{"rows": []}'; return 1; }
+  stub notes 'echo "{\"rows\": []}"; exit 1'
   run unstart_orphans
   assert_success
   cmp "$SANDBOX/seen" "$FLEET_DISPATCH_DIR/orphans.tsv"
-  notes() { echo '{"rows": null}'; }
+  stub notes 'printf "notes %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"rows\": null}"'
   run unstart_orphans
   assert_success
   cmp "$SANDBOX/seen" "$FLEET_DISPATCH_DIR/orphans.tsv"

@@ -38,37 +38,30 @@ improve_live_closes() {
 }
 
 # improve_pick <kpi json> -> the KPI furthest past its threshold that no live claim owns, as
-# {kpi, value, threshold, bound, last}; nothing when none is, or BENCH_IMPROVE_MAX claims are live
-# on rows or items still open (open_live).
+# {kpi, value, threshold, bound, last}; nothing when none is.
 # board_days and board_open are never picked: a session whose job is shrinking the board would
 # delete rows the human filled on purpose. Nor is
 # systems_no_skill: it is report-only, since a system with no skill yet is a gap to read, not a red.
 # The churn_* rows are report-only too: a row filed to bring runtime merges down is itself runtime churn,
 # and the runtime-churn watch is what reports them.
 improve_pick() {
-  # bounded: a numeric setting
-  jq -c --slurpfile e <(effect_lines) --slurpfile c <(improve_live_closes) --argjson max "$BENCH_IMPROVE_MAX" "$IMPROVE_JQ"'
-    ($e | live) as $live | ($live | map(.kpi)) as $owned
-    | if ($e | open_live($c) | length) >= $max then empty else
-        [to_entries[] | select(.value.status == "past" and (.key | IN("board_days", "board_open", "systems_no_skill") | not) and (.key | startswith("churn_") | not) and (.key | IN($owned[]) | not))
-         | {kpi: .key, value: .value["7d"], threshold: .value.threshold, bound: .value.bound, gap: (.value | gap)}]
-        | sort_by(-.gap) | first // empty
-        | del(.gap) | . + {last: (.kpi as $k | $e | last_verdict($k))} end' <<<"$1"
+  jq -c --slurpfile e <(effect_lines) "$IMPROVE_JQ"'
+    ($e | live | map(.kpi)) as $owned
+    | [to_entries[] | select(.value.status == "past" and (.key | IN("board_days", "board_open", "systems_no_skill") | not) and (.key | startswith("churn_") | not) and (.key | IN($owned[]) | not))
+       | {kpi: .key, value: .value["7d"], threshold: .value.threshold, bound: .value.bound, gap: (.value | gap)}]
+    | sort_by(-.gap) | first // empty
+    | del(.gap) | . + {last: (.kpi as $k | $e | last_verdict($k))}' <<<"$1"
 }
 
-# improve_target <kpi json> <kpi> [subject] -> the KPI as {kpi, value, threshold, bound}, or a why
-# and a failure: it must be past its threshold and unclaimed, and with no subject (file: new work)
-# under the cap. A subject (claim) records a row or item that already exists, so the cap does not
-# hold it, and one subject may claim each KPI its lever moves.
+# improve_target <kpi json> <kpi> -> the KPI as {kpi, value, threshold, bound}, or a why and a failure:
+# it must be past its threshold and unclaimed. One subject may claim each KPI its lever moves.
 improve_target() {
   local why
-  # bounded: a numeric setting
-  why=$(jq -r --arg k "$2" --arg s "${3:-}" --slurpfile e <(effect_lines) --slurpfile c <(improve_live_closes) --argjson max "$BENCH_IMPROVE_MAX" "$IMPROVE_JQ"'
-    ($e | live) as $live | ($e | open_live($c)) as $open | .[$k] as $v
+  why=$(jq -r --arg k "$2" --slurpfile e <(effect_lines) "$IMPROVE_JQ"'
+    ($e | live) as $live | .[$k] as $v
     | if $v == null then "no KPI named \($k)"
       elif $v.status != "past" then "\($k) is not past its threshold (\($v.status))"
       elif ($live | any(.kpi == $k)) then "\($k) is already claimed by \([$live[] | select(.kpi == $k) | .subject] | first)"
-      elif $s == "" and ($open | length) >= $max then "\($open | length) claims on open work are live (BENCH_IMPROVE_MAX \($max)); one must end first"
       else empty end' <<<"$1") || return 1
   [ -z "$why" ] || { say "improve: $why"; return 1; }
   jq -c --arg k "$2" '.[$k] | {kpi: $k, value: .["7d"], threshold, bound}' <<<"$1"
@@ -137,7 +130,7 @@ improve_claim() {
   local json t
   [[ "$2" =~ ^([a-z]+-[0-9]+|item:[a-z0-9][a-z0-9-]*)$ ]] || { say "improve: claim takes a row id (ar-N) or item:<slug>, not $2"; return 2; }
   json=$(improve_kpis) || return 2
-  t=$(improve_target "$json" "$1" "$2") || return 1
+  t=$(improve_target "$json" "$1") || return 1
   improve_claim_write "$2" "$t"
   printf '%s claims %s from %s\n' "$2" "$1" "$(jq -r .value <<<"$t")"
 }
@@ -151,8 +144,7 @@ improve_list() {
     | {live: (live | map(. + {age_d: (($now - .at) / 86400 | floor), open: (.subject | IN($open[]))})), open_n: ($open | length),
      verdicts: (map(select(.type == "verdict")) | sort_by(.at) | reverse | .[:20])}') || return 1
   if [ "$1" = --json ]; then printf '%s\n' "$rows"; return 0; fi
-  # bounded: a numeric setting
-  jq -r --argjson max "$BENCH_IMPROVE_MAX" '"live claims: \(.live | length), \(.open_n) on open work of \($max)",
+  jq -r '"live claims: \(.live | length), \(.open_n) on open work",
     (.live[] | "  \(.subject) \(.kpi) from \(.from) (\(.bound) \(.threshold)), \(.age_d)d\(if .open then "" else ", closed: waits for its verdict" end)"),
     "verdicts:", (.verdicts[] | "  \(.subject) \(.kpi) \(.verdict) \(.from) -> \(.after // "-")\(if .pr then " (pr:\(.pr))" else "" end)")' <<<"$rows"
 }
@@ -235,21 +227,19 @@ cmd_improve() {
 }
 
 # retro_guard_rows -> one "check(lesson): guard <hash>:<TAB>text<TAB>priority" line per lesson whose sig
-# (so_lesson_sigs) hit in BENCH_GUARD_RECUR or more sessions after it was written, or that the dream
-# sweep found again in BENCH_GUARD_SEEN or more sweeps (so_lesson_seen, keyed by its file and title; a
+# hit in BENCH_GUARD_RECUR or more sessions after it was written, or that the dream
+# sweep found again in BENCH_GUARD_SEEN or more sweeps (its seen marker, keyed by its file and title; a
 # lesson with a sig is measured by its sig alone, so one lesson never has two rows):
 # a lesson the fleet keeps relearning wants a hook, test or lint, and the lesson goes once that lands.
+# Both kinds come from BENCH_LESSONS_CMD --seen, which exits non-zero when the lessons cannot be parsed.
 # The text up to its first ", " is the row's title, the rest its detail line (upsert_split), so a
 # ", " in the claim is written "; " to keep the claim and its count in the title.
 retro_guard_rows() {
-  local sigs seen sig claim since file n h key title last
-  # shellcheck source=/dev/null
-  . "$BENCH_SO_LIB" || return 1
-  sigs=$(so_lesson_sigs) || return 1
-  seen=$(so_lesson_seen) || return 1
+  local doc sig claim since file n h key title last
+  doc=$($BENCH_LESSONS_CMD --seen) && jq -e '.lessons and .seen' <<<"$doc" >/dev/null || return 1
   # bounded: a numeric setting
-  jq -r --argjson min "$BENCH_GUARD_SEEN" --slurpfile sigs <(printf '%s\n' "$sigs") '.[] | select(.seen >= $min)
-    | select(.claim as $c | all($sigs[0][]; .claim != $c)) | [.title, .claim, .file, .last, .seen] | @tsv' <<<"$seen" |
+  jq -r --argjson min "$BENCH_GUARD_SEEN" '.lessons as $sigs | .seen[] | select(.seen >= $min)
+    | select(.claim as $c | all($sigs[]; .claim != $c)) | [.title, .claim, .file, .last, .seen] | @tsv' <<<"$doc" |
   while IFS=$'\t' read -r title claim file last n; do
     h=$(printf '%s %s' "$file" "$title" | sha1sum | cut -c1-8)
     key="check(lesson): guard $h:"
@@ -258,8 +248,8 @@ retro_guard_rows() {
   done
   # bounded: a numeric setting
   jq -r --argjson min "$BENCH_GUARD_RECUR" --slurpfile o <(outcomes_newest) '
-    .[] as $s | ([$o[] | select(((.lesson_hits // {})[$s.sig] // 0) > 0)] | length) as $n
-    | select($n >= $min) | [$s.sig, $s.claim, $s.since, $s.file, $n] | @tsv' <<<"$sigs" |
+    .lessons[] as $s | ([$o[] | select(((.lesson_hits // {})[$s.sig] // 0) > 0)] | length) as $n
+    | select($n >= $min) | [$s.sig, $s.claim, $s.since, "\($s.project).md", $n] | @tsv' <<<"$doc" |
   while IFS=$'\t' read -r sig claim since file n; do
     h=$(printf '%s' "$sig" | sha1sum | cut -c1-8)
     key="check(lesson): guard $h:"

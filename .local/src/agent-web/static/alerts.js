@@ -85,14 +85,15 @@ function alertsHead(d) {
 const alertsPulse = (d) => (d.pulse || []).map((l) =>
   `<div class="cline" data-pulse="${esc(l.name)}">${cchip(toneClass(l.tone), `${esc(l.name)} ${TONE_WORD[l.tone] || NO_DATA}`)} <span class="muted" title="${esc(shownFull(l.why))}">${esc(l.why?.text || "")}</span></div>`).join("");
 
-// The pulse lines, then every domain with its hue, the not-green ones first, on one line: it says
-// what is not green, so no row per component repeats it.
+// The pulse lines, then every domain they do not name with its hue, the not-green ones first, on one
+// line: a second chip for agents or ci could read a level its own line has raised.
 function alertsHealthChips(d) {
   const chips = d.health || [], read = `<div class="cline"><b>read</b> ${d.at ? clock(d.at * 1e3) : "-"}</div>`;
   if (!chips.length) return `<div class="panel">${alertsPulse(d)}<div class="cline muted">No health: Prometheus did not answer.</div>${read}</div>`;
   const rank = { bad: 0, warn: 1, neutral: 2, ok: 3 };
-  const line = [...chips].sort((a, b) => rank[a.tone] - rank[b.tone]).map((c) => cchip(toneClass(c.tone), `${esc(c.name)} ${TONE_WORD[c.tone]}`)).join(" ");
-  return `<div class="panel">${alertsPulse(d)}<div class="cline">${line}</div>${read}</div>`;
+  const named = new Set((d.pulse || []).map((l) => l.name));
+  const line = chips.filter((c) => !named.has(c.name)).sort((a, b) => rank[a.tone] - rank[b.tone]).map((c) => cchip(toneClass(c.tone), `${esc(c.name)} ${TONE_WORD[c.tone]}`)).join(" ");
+  return `<div class="panel">${alertsPulse(d)}${line && `<div class="cline">${line}</div>`}${read}</div>`;
 }
 
 function alertRow(a) {
@@ -259,8 +260,9 @@ function watchesBody(d) {
 function alertsWatches(d, html) {
   const c = d.counts, look = d.strip?.watches || 0;
   // The head counts every watch; the tab's badge counts the ones that need a look (the strip's count).
-  const held = [c.watches_paused ? `${c.watches_paused} paused` : "", c.watches_quarantined ? `${c.watches_quarantined} quarantined` : ""].filter(Boolean).join(", ");
-  const said = (look ? `<div class="muted">${look} of ${c.watches} need a look: tripped, failing or new (the tab's badge)</div>` : "") + (held ? `<div class="muted">${held}</div>` : "");
+  const words = [look ? `${look} of ${c.watches} need a look` : "", c.watches_paused ? `${c.watches_paused} paused` : "",
+    c.watches_quarantined ? `${c.watches_quarantined} quarantined` : ""].filter(Boolean).join(", ");
+  const said = words ? `<div class="muted">${words}</div>` : "";
   return innerWrap("alerts", "watches", alertsFold("watches", "Watches", c.watches, c.watches_tripped || c.watches_error ? "warn" : "", said + alertsSentinel() + `<div data-tbl="${WATCH_PRE}">${html}</div>`));
 }
 
@@ -315,9 +317,7 @@ function alWatchForm(name) {
 function alertsSentinel() {
   if (!abRow("sentinel-run")) return "";
   return `<div class="panel"><div class="set-row"><b>Sentinel</b> ${alActButton("recheck", "", "Recheck tripped")} ${alActButton("sentinel-run", "")}</div>` +
-    alActMsg("recheck", "") + alActMsg("sentinel-run", "") +
-    `<div class="muted fold">The same verbs as <code>watch-companion-loop recheck</code>, <code>resolve NAME --pr OWNER/REPO#N</code> and <code>run</code>. Only the machine holding the fleet lease runs Sentinel.</div>` +
-    `<div class="muted fold">A paused watch stays in its file and is skipped until it is resumed; it keeps the state it stopped at, so a tripped watch shows red again on resume if it still trips (<code>watch-companion-loop pause NAME</code>). A quarantine parks a red its owner has taken on: it counts as a warning, not red, until it ends or the watch reads OK, and covers only the reds it was taken on (<code>watch-companion-loop quarantine</code>, <code>unquarantine</code>).</div></div>`;
+    alActMsg("recheck", "") + alActMsg("sentinel-run", "") + "</div>";
 }
 
 // ---- A watch's pause and quarantine: POST /api/alerts/{watch,quarantine,unquarantine} (hub_core::settings_live's checks) ----

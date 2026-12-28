@@ -28,13 +28,13 @@ load 'fleet_dispatch_run_holds'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   assert_success
   local f
-  f=$(grep -rl 'tidy the hook' "$AGENT_QUEUE_DIR" 2>/dev/null | head -n1)
+  f=$(grep -rl 'tidy the hook' "$AGENT_QUEUE_DIR" 2>/dev/null | awk 'NR<=1')
   [ -n "$f" ] || fail "the agent's #requested row was left out of the fill: $output"
   grep -q '^asker: agent$' "$f" || fail "promote did not stamp the agent's row as the agent's: $(cat "$f")"
-  f=$(grep -rl 'retry the probe' "$AGENT_QUEUE_DIR" 2>/dev/null | head -n1)
+  f=$(grep -rl 'retry the probe' "$AGENT_QUEUE_DIR" 2>/dev/null | awk 'NR<=1')
   [ -n "$f" ] || fail "the script's #requested row was left out of the fill: $output"
   ! grep -q '^asker: human$' "$f" || fail "a script's sessionless #requested row was read as the human's: $(cat "$f")"
-  f=$(grep -rl 'fix crash on load' "$AGENT_QUEUE_DIR" 2>/dev/null | head -n1)
+  f=$(grep -rl 'fix crash on load' "$AGENT_QUEUE_DIR" 2>/dev/null | awk 'NR<=1')
   [ -n "$f" ] || fail "the human's #requested row was left out of the fill: $output"
   grep -q '^asker: human$' "$f" || fail "promote did not stamp the row's asker: $(cat "$f")"
 }
