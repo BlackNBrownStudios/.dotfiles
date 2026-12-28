@@ -374,7 +374,7 @@ impl Land {
         let log = git(&args).ok()?;
         let fix = log
             .lines()
-            .find(|l| word(l, 1).parse::<i64>().is_ok_and(|t| t > made))?;
+            .find(|l| self.landed(repo, l).is_some_and(|t| t > made))?;
         let (sha, subject) = (json::head(fix, 10), fix.splitn(3, ' ').nth(2).unwrap_or(""));
         let or = if calls.is_empty() {
             ""
@@ -387,6 +387,37 @@ impl Land {
             line,
             workflow: wf,
         })
+    }
+
+    /// When the base commit on LINE (`%H %ct %s`) landed: its merged PR's merged_at, since a merge queue builds the
+    /// commit before the run and merges it after (ar-11462). A commit with no merged PR is dated by its commit time,
+    /// said so; a failed read is named and counts as none.
+    fn landed(&self, repo: &str, line: &str) -> Option<i64> {
+        let sha = word(line, 0);
+        let pulls = format!("repos/{repo}/commits/{sha}/pulls");
+        let got = self.gh(&[
+            "api",
+            &pulls,
+            "--jq",
+            "[.[].merged_at | strings] | .[0] // empty",
+        ]);
+        let short = json::head(sha, 10);
+        if !got.ok {
+            println!(
+                "checks: reading the PR of base commit {short} for a stale workflow failed: {}",
+                lastline(&got.err)
+            );
+            return None;
+        }
+        match got.out.trim() {
+            "" => {
+                println!(
+                    "checks: base commit {short} has no merged PR; dating it by its commit time"
+                );
+                word(line, 1).parse().ok()
+            }
+            at => epoch_of(at),
+        }
     }
 
     /// Why a head whose checks read `none`, or failed or cancelled (`stale`), still has its run coming: an open run on
