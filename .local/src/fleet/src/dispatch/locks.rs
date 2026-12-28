@@ -7,7 +7,7 @@
 //! item once held 11 queued items and about 72 rows (ar-10103).
 //!
 //! The one `fleet-dispatch store` op (cli.rs routes each call to this table):
-//! runnable --want kept|held|holders --active F < queued   kept: the queued items a pass may start; held: those a gate holds back, each with `held: {gate, by}`; holders: `<slug> TAB <key>` of each lock held (core.sh runnable_read)
+//! runnable --want kept|held|holders --active F < queued   kept: the queued items a pass may start; held: those a gate holds back, each with `held: {gate, by}` (live and merge-queue add `say`, the clause held_mark logs); holders: `<slug> TAB <key>` of each lock held (core.sh runnable_read)
 
 use super::op::{lines, Ops};
 use super::sys;
@@ -570,9 +570,18 @@ pub(super) fn split(
         let text = |s: &str| Value::Str(s.to_string());
         let mut held = None;
         if let Some(sid) = words(it, "sessions").into_iter().find(|s| live.contains(s)) {
-            held = Some(vec![("gate", text("live")), ("by", Value::Str(sid))]);
+            let say = format!("session {sid} is still live");
+            held = Some(vec![
+                ("gate", text("live")),
+                ("by", Value::Str(sid)),
+                ("say", Value::Str(say)),
+            ]);
         } else if let Some(why) = queued_pr(it) {
-            held = Some(vec![("gate", text("merge-queue")), ("by", Value::Str(why))]);
+            held = Some(vec![
+                ("gate", text("merge-queue")),
+                ("by", text(&why)),
+                ("say", Value::Str(why)),
+            ]);
         } else if !in_flight(it) && !tagged(it, "red") {
             let keys = lock_keys(it);
             let other = |k: &&String| taken.get(*k).is_some_and(|by| *by != slug);
@@ -777,8 +786,8 @@ mod tests {
             [
                 r#"{"gate":"files","by":"a","lock":"p:x/a.sh"}"#,
                 r#"{"gate":"files","by":"z","lock":"p:x/held.sh"}"#,
-                r#"{"gate":"live","by":"s1"}"#,
-                r#"{"gate":"merge-queue","by":"PR o/r#7 is in its merge queue"}"#,
+                r#"{"gate":"live","by":"s1","say":"session s1 is still live"}"#,
+                r#"{"gate":"merge-queue","by":"PR o/r#7 is in its merge queue","say":"PR o/r#7 is in its merge queue"}"#,
             ]
         );
     }

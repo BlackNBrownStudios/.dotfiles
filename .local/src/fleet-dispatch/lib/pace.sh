@@ -91,8 +91,7 @@ held_mark() {
     by=$(jq -r '.held.by // ""' <<<"$it")
     case $(jq -r '.held.gate // ""' <<<"$it") in
       files) item_skip "$it" files "$(item_headline "$it") (lock $(jq -r '.held.lock // ""' <<<"$it") is held by $by)" ;;
-      live) item_skip "$it" live "$(item_headline "$it") (session $by is still live)" ;;
-      merge-queue) item_skip "$it" merge-queue "$(item_headline "$it") ($by)" ;;
+      live | merge-queue) item_skip "$it" "$(jq -r .held.gate <<<"$it")" "$(item_headline "$it") ($(jq -r .held.say <<<"$it"))" ;;
     esac
   done <<<"$held"
   return 0
