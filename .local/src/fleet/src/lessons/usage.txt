@@ -12,12 +12,12 @@ lessons - hand a session the lessons that fit its work, and archive the ones not
   lessons chains [FILE|DIR...]
       "<file>:<line>\t<target line>\t<first line>" per correction chain: a lesson whose
       <!-- supersedes:KEY --> marker names another; target "-" when no lesson carries KEY any more
-      (reworded or archived). docs-cleanup counts each as drift. DIR defaults to ~/.agent/lessons.
+      (reworded or archived). docs-cleanup counts each as drift. DIR defaults to the lessons store.
   lessons key FILE LINE      the key of the lesson whose first line is LINE, for a supersedes marker
   lessons log PROJECT FILE < DIGEST      record the digest lines pick matched to the work
   lessons archive [--days N] [--dry-run] [DIR]
       Move dated lessons older than N days (90) that no pick matched to a session and no session
-      repeated (sig hit) to DIR/_archive/<project>-stale.md; DIR defaults to ~/.agent/lessons.
+      repeated (sig hit) to DIR/_archive/<project>-stale.md; DIR defaults to the lessons store.
       Moves nothing until the delivery log covers the window.
   lessons supersede [--dry-run] [DIR]
       For each chain whose target is still in the file: move the target verbatim to
