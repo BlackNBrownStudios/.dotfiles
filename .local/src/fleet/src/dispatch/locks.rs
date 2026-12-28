@@ -568,21 +568,8 @@ pub(super) fn split(
         let slug = it.at("slug").text();
         let mut row = it.clone();
         let text = |s: &str| Value::Str(s.to_string());
-        let mut held = None;
-        if let Some(sid) = words(it, "sessions").into_iter().find(|s| live.contains(s)) {
-            let say = format!("session {sid} is still live");
-            held = Some(vec![
-                ("gate", text("live")),
-                ("by", Value::Str(sid)),
-                ("say", Value::Str(say)),
-            ]);
-        } else if let Some(why) = queued_pr(it) {
-            held = Some(vec![
-                ("gate", text("merge-queue")),
-                ("by", text(&why)),
-                ("say", Value::Str(why)),
-            ]);
-        } else if !in_flight(it) && !tagged(it, "red") {
+        let mut held = run_held(it, live, &mut queued_pr);
+        if held.is_none() && !in_flight(it) && !tagged(it, "red") {
             let keys = lock_keys(it);
             let other = |k: &&String| taken.get(*k).is_some_and(|by| *by != slug);
             if let Some(k) = keys.iter().find(other) {
@@ -610,6 +597,28 @@ pub(super) fn split(
         list.push(row);
     }
     out
+}
+
+/// The gates ahead of the file locks, as `held:` fields: `live` while a session of the item's own is live,
+/// else `merge-queue` when `queued_pr` gives a reason. `say` is the clause held_mark logs.
+fn run_held(
+    it: &Value,
+    live: &HashSet<String>,
+    queued_pr: &mut impl FnMut(&Value) -> Option<String>,
+) -> Option<Vec<(&'static str, Value)>> {
+    let sid = words(it, "sessions").into_iter().find(|s| live.contains(s));
+    let (gate, by, say) = match sid {
+        Some(sid) => ("live", sid.clone(), format!("session {sid} is still live")),
+        None => {
+            let why = queued_pr(it)?;
+            ("merge-queue", why.clone(), why)
+        }
+    };
+    Some(vec![
+        ("gate", Value::Str(gate.to_string())),
+        ("by", Value::Str(by)),
+        ("say", Value::Str(say)),
+    ])
 }
 
 /// `split` over what this machine reads now: the active items' locks and its live Claude sessions, with
