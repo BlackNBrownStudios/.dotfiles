@@ -815,12 +815,10 @@ pub fn move_(args: &[String]) -> i32 {
         if let Err(e) = close_flags(&m, &who()) {
             return die(e);
         }
-        if m.to == "done" && m.status == "ok" {
-            match close_ok_unlocked(s, &m) {
-                Ok(at) => m.proves_run = at,
-                Err(rc) => return rc,
-            }
-        }
+        m.proves_run = match close_ok_unlocked(s, &m) {
+            Ok(at) => at,
+            Err(rc) => return rc,
+        };
         if m.to == "running" {
             m.judged = match judge_start(s, &m.slug) {
                 Ok(r) => r,
@@ -901,8 +899,11 @@ pub(super) fn judge_start(s: &Setting, slug: &str) -> Result<Option<Judged>, i32
 
 /// A close ok's reads before the lock: the --if compare, the landed_by_other PR's merge (the forge), and
 /// red-close-check (a probe can take a while), then the CronJob run an alert's fix proves at (Prometheus; empty for
-/// any other item). Err is the verb's exit.
+/// any other item, and nothing read for a move that is no close ok). Err is the verb's exit.
 fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<String, i32> {
+    if m.to != "done" || m.status != "ok" {
+        return Ok(String::new());
+    }
     let f = read_item(s, &m.slug)?;
     if let Some(f) = f.as_ref().filter(|_| !m.expect.is_empty()) {
         let st = store::state_of(&s.dir, &f.to_string_lossy());
