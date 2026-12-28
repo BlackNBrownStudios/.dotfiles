@@ -368,10 +368,10 @@ impl Calc {
     /// Lower is better: the account whose remainder would otherwise be lost at its reset first; a
     /// 5h window near full last. `reserve` is the row's own, not the machine-mode level's. The
     /// `first` account (pace.FIRST_ACCOUNT) goes ahead of every other, whose rank is above 0, until
-    /// its week or 5h window reaches the reserve.
+    /// its week or 5h window reaches the reserve, or its plan refuses calls.
     fn rank(&self, reserve: f64, first: bool) -> f64 {
         let u = self.used.unwrap_or(0.0);
-        if first && u.max(self.five.unwrap_or(0.0)) < 100.0 - reserve {
+        if first && !self.reached && u.max(self.five.unwrap_or(0.0)) < 100.0 - reserve {
             return 0.0;
         }
         let carry = self.sustain();
@@ -787,6 +787,13 @@ mod tests {
         i.first = true;
         i.reserve = 95.0;
         assert!(row(&i).at("rank").f() > 0.0);
+        i.reserve = 10.0;
+        i.usage = usage(
+            &week(20.0, 112)
+                .to_json()
+                .replace("\"reached\":false", "\"reached\":true"),
+        );
+        assert!(row(&i).at("rank").f() > 0.0, "a plan that refuses calls");
     }
 
     #[test]
