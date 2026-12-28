@@ -479,3 +479,45 @@ STUB
   run grep '^at the switch' "$NOTES_FIXTURE/calls.log"
   assert_output 'at the switch: new q'
 }
+
+@test "a dead HEAD.lock a killed git left is removed, and the fast-forward lands (ar-11758)" {
+  # razer-laptop, 2026-12-28: every pass said only "not fast-forwarded: Fast-forward" behind one.
+  command -v fuser >/dev/null || skip 'no fuser'
+  merge pub v2
+  : >"$PUB/.git/HEAD.lock"
+  touch -d '20 minutes ago' "$PUB/.git/HEAD.lock"
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --partial "removed $PUB/.git/HEAD.lock, left at "
+  assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
+  [ ! -e "$PUB/.git/HEAD.lock" ]
+  assert_equal "$(cat "$PUB/f")" v2
+}
+
+@test "negative control: a held or young git lock stays, is named, and the merge writes nothing (ar-11758)" {
+  command -v fuser >/dev/null || skip 'no fuser'
+  local lk="$PUB/.git/HEAD.lock" fd
+  merge pub v2
+  exec {fd}>"$lk"
+  touch -d '20 minutes ago' "$lk"
+  run "$PULL" --now "$PUB"
+  exec {fd}>&-
+  assert_line --regexp "^~/\.dotfiles: not fast-forwarded, main stays at [0-9a-f]{8}: .*HEAD\.lock is held by a running process"
+  [ -e "$lk" ]
+  touch "$lk"
+  run "$PULL" --now "$PUB"
+  assert_line --regexp 'HEAD\.lock is under 10m old, so it stays$'
+  [ -e "$lk" ]
+  assert_equal "$(git -C "$PUB" status --porcelain)" ''
+  assert_equal "$(cat "$PUB/f")" v1
+}
+
+@test "a fast-forward git refuses for another reason names git's error, not its last progress line (ar-11758)" {
+  local real
+  real=$(command -v git)
+  printf '#!/bin/sh\n[ "$3" = merge ] && printf "Updating a..b\\nfatal: boom\\nFast-forward\\n" >&2 && exit 128\nexec "%s" "$@"\n' "$real" >"$SANDBOX/bin/git"
+  chmod +x "$SANDBOX/bin/git"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_line --regexp '^~/\.dotfiles: not fast-forwarded, main stays at [0-9a-f]{8}: fatal: boom$'
+}
