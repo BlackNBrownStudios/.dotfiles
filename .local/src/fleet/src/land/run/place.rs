@@ -392,20 +392,51 @@ impl Land {
         }
     }
 
+    /// The code this run came from changed before the merge, so a fresh run lands the PR from its first step: the
+    /// old process would go on reading data the new code reshaped and calling the tools rebuilt beside it, as #6798's
+    /// run did twice ('pr-disarm: no flag --pr', and 'could not read the ask policy' after #6760 moved it, ar-11565).
+    /// PRE is the steps before the merge: a wait or handoff they ended in (an exit) stands, a failed step may be the
+    /// old code's, so the fresh run takes it again. The fresh run owns the disarm from here.
+    pub(super) fn restart_if_moved(&mut self, pre: &Gate) -> Gate {
+        if matches!(pre, Err(crate::land::gate::Stop::Exit(_))) || !self.moved() {
+            return Ok(());
+        }
+        let pr = &self.c.pr;
+        println!("land: agent-land's code changed on disk before #{pr} merged, so a fresh run lands it on the new code");
+        self.armed = false;
+        let mut args = self.argv.clone();
+        args.extend(["--item".into(), self.c.item.clone()]);
+        Err(crate::land::gate::Stop::Exit(self.fresh_run(args)))
+    }
+
     /// The code this run came from changed since it began, so the record is a fresh run's of the merged path. An
     /// autopull moves the checkout and rebuilds the tools beside it while a landing waits: #6158 renamed a notes flag
     /// while #6163 was queued, and its record steps failed on clap's usage error (ar-10322). Once per landing.
     pub(super) fn rerun_if_moved(&self) -> Gate {
-        if !crate::var("AGENT_LAND_RERUN").is_empty() || code_sum() == self.code {
+        if !self.moved() {
             return Ok(());
         }
         let pr = &self.c.pr;
         println!("merge: agent-land's code changed on disk during this run, so a fresh run records #{pr}");
+        match self.fresh_run(self.record_args()) {
+            // gate: none
+            2 => fail("rerun", "the fresh run of the merged path stopped before its record (exit 2, the line above)"),
+            rc => Err(crate::land::gate::Stop::Exit(rc)),
+        }
+    }
+
+    /// Whether the code changed since this run began, in a run that is not already the fresh one.
+    fn moved(&self) -> bool {
+        crate::var("AGENT_LAND_RERUN").is_empty() && code_sum() != self.code
+    }
+
+    /// A fresh agent-land, the one on disk now, run with ARGS; its exit.
+    fn fresh_run(&self, args: Vec<String>) -> i32 {
         let bin = crate::front::local()
             .map(|l| l.join("bin/agent-land"))
             .unwrap_or_else(|_| "agent-land".into());
         let mut cmd = Command::new(bin);
-        cmd.args(self.record_args())
+        cmd.args(args)
             .env("AGENT_LAND_RERUN", "1")
             .env("AGENT_LAND_PRIOR_OPEN", &self.prior_open);
         // Outside a tree this run cut, which goes when it ends.
@@ -417,11 +448,7 @@ impl Land {
         if rc == 0 {
             self.clone_reap(); // the fresh run began inside it, so it is not that run's own
         }
-        if rc == 2 {
-            // gate: none
-            return fail("rerun", "the fresh run of the merged path stopped before its record (exit 2, the line above)");
-        }
-        Err(crate::land::gate::Stop::Exit(rc))
+        rc
     }
 
     /// This run's words without the ones that only merge, and its item and repo pinned.
