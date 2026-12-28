@@ -889,6 +889,27 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_equal "$(jq -r .note <<<"$output")" 'validation failed on #42 at 01234567 (validate-crit-01234567): judge_conf drops an empty override'
 }
 
+# ar-11516: ar-11167 and the item adopt-prs filed for its PR .dotfiles#6832 each had a validate fail at b8afbd92, and each
+# fail sent its own author back, so the PR had two authors again.
+@test "validate: --verdict fail on an adopted item sends the findings to the item that owns its PR, and only that one goes back" {
+  mkdir -p "$AGENT_QUEUE_DIR/review"
+  item pr-o-r-42 auto:adopt
+  fm pr-o-r-42 'sessions: s-author' 'validate: validate-pr-o-r-42-01234567' 'pr: o/r#42'
+  mv "$AGENT_QUEUE_DIR"/running/*-pr-o-r-42.md "$AGENT_QUEUE_DIR/review/"
+  item ar-1
+  fm ar-1 'open_pr: o/r#42'
+  mv "$AGENT_QUEUE_DIR"/running/*-ar-1.md "$AGENT_QUEUE_DIR/review/"
+  vitem validate-pr-o-r-42-01234567 pr-o-r-42 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-pr-o-r-42-01234567 run "$LAND" 42 --item pr-o-r-42 --verdict fail --note 'a stale cap'
+  assert_failure 1
+  assert_output --partial 'ar-1 is back in the queue with its findings (it owns #42 over pr-o-r-42, which stays as it is)'
+  assert_equal "$(agent-queue show pr-o-r-42 --json | jq -r .state)" review
+  run agent-queue show ar-1 --json
+  assert_equal "$(jq -r .state <<<"$output")" queued
+  assert_equal "$(jq -r .note <<<"$output")" 'validation failed on #42 at 01234567 (validate-pr-o-r-42-01234567): a stale cap'
+}
+
 @test "validate: a requeued item whose validate: names the old head's item is pointed at the new head's, and its verdict posts (ar-8632)" {
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
