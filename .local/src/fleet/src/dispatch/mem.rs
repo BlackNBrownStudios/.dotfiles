@@ -381,8 +381,8 @@ fn unseen_cores(mem: &str) -> f64 {
                 .parse()
                 .ok()
         })
-        .map(|age: f64| super::load::unseen(age, None))
-        .sum()
+        // from 0.0: the empty f64 sum is -0.0, which the room's text would print
+        .fold(0.0, |held, age: f64| held + super::load::unseen(age, None))
 }
 
 /// The sessions the pace holds on a machine now: a start for each core left under it, less the load,
@@ -522,7 +522,7 @@ mod tests {
         let at = |ages: &str| room(&format!("mem 10485760 8388608 - - - 0{ages}"), 0.0).unseen;
         assert_eq!(at("\ns 1024 0\ns 1024 0"), 2.0);
         assert!(at("\ns 1024 300\ns 1024 3600") < 0.01);
-        assert_eq!(at(""), 0.0);
+        assert_eq!(format!("{:.1}", at("")), "0.0");
     }
 
     const MEMINFO: &str =
