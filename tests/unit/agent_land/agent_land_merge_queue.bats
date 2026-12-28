@@ -804,6 +804,7 @@ GIT
   printf 'status: answered\nanswer: hold\nanswered_by: human\n' >>"$ask"
   printf '%s\n' "$QUEUED_READ" "$QUEUED_READ" >"$NOTES_FIXTURE/queue.seq"
   : >"$LOG"
+  echo "$GATE_LISTED" >"$NOTES_FIXTURE/checks.cancelled" # the first run's read popped it
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial 'with "hold"'
