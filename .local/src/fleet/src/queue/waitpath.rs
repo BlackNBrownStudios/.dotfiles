@@ -206,9 +206,22 @@ mod tests {
             assert_eq!(path.as_deref(), Some("n -> r3 -> lv-50"), "{add:?}");
         }
         assert_eq!(over(&s.0, "r3", &added("n", "", "human", ""), on), None);
-        // An add that takes a row the item it waits on is held by through its own row's after/ gate (r7: lv-8
-        // waits on lv-2), or through a row its after: names (r3: lv-50 waits on lv-51), closes a cycle that
-        // only the board's gates show (ar-11569).
+    }
+
+    #[test]
+    fn an_add_closes_a_cycle_only_the_boards_gates_show() {
+        let s = Scratch::new("waitpath-add");
+        item(&s, "r3", "from: board:lv:lv-4\nafter: lv-50\n");
+        item(&s, "r7", "row: lv:lv-8\n");
+        let on = |ids: &[String]| {
+            let all = [("lv-50", "lv-51"), ("lv-8", "lv-2")];
+            all.iter()
+                .filter(|(id, _)| ids.iter().any(|i| i == id))
+                .map(|(id, to)| (id.to_string(), vec![to.to_string()]))
+                .collect()
+        };
+        // An add that takes a row the item it waits on is held by, through its own row's after/ gate (r7: lv-8
+        // waits on lv-2) or a row its after: names (r3: lv-50 waits on lv-51), is refused (ar-11569).
         for (from, takes, want) in [
             ("r7", "lv:lv-2", "n -> r7 -> lv-2"),
             ("r3", "lv:lv-51", "n -> r3 -> lv-50 -> lv-51"),
