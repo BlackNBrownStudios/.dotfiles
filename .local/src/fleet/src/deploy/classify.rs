@@ -1,0 +1,794 @@
+//! dotfiles-deploy's classify: the manifest of what the two repos deploy, and one finding per path
+//! that does not resolve to its tracked source (FOLDED, STALE, RUNTIME, UNBUILT, MISSING, ABSLINK,
+//! MIRROR), in the order the bash tool reported them.
+
+use super::ignore::Ignore;
+use super::stow::{crate_link_builds, is_crate_link, link_text_for};
+use super::{
+    dirname, git, git_text, home, is_link, is_repo_root, link_text, nul_records, phys_dir, real,
+    same_content, sorted, tilde,
+};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+/// One path that does not resolve to its tracked source.
+#[derive(Clone, Debug)]
+pub struct Finding {
+    pub status: &'static str,
+    /// The owning repo's name: public or private.
+    pub owner: String,
+    /// The deploy path, relative to $HOME.
+    pub path: String,
+    /// Where the path is served from now.
+    pub phys: String,
+    pub detail: String,
+}
+
+/// One tracked path a repo deploys.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub path: String,
+    pub owner: String,
+    pub dir: String,
+    pub mode: String,
+}
+
+/// What a run knows: the manifest, the findings, and what the repair counts.
+pub struct State {
+    pub home: String,
+    pub pub_dir: String,
+    pub priv_dir: String,
+    /// (dir, name) of each checkout found, public first.
+    pub repos: Vec<(String, String)>,
+    pub skipped: Vec<(String, String)>,
+    pub manifest: Vec<Entry>,
+    holds_ignored: HashSet<String>,
+    /// A crate link whose build is absent, by path: the checkout it is in.
+    pub unbuilt: HashMap<String, String>,
+    pub fold_repo: HashMap<String, String>,
+    fold_other: HashMap<String, usize>,
+    folded_at: HashSet<String>,
+    retired: Option<HashSet<String>>,
+    pub held: Vec<String>,
+    pub only_missing: bool,
+    pub only_paths: Vec<String>,
+    pub apply: bool,
+    pub findings: Vec<Finding>,
+    pub applied: usize,
+    pub failed: usize,
+    pub stamp: String,
+}
+
+/// `${rest%/*}`: everything before the last `/`, the whole when there is none.
+pub fn strip_last(p: &str) -> &str {
+    p.rfind('/').map_or(p, |i| &p[..i])
+}
+
+/// Each prefix of a relative path, shortest first, the whole path last.
+fn prefixes(path: &str) -> Vec<&str> {
+    let mut v: Vec<&str> = path.match_indices('/').map(|(i, _)| &path[..i]).collect();
+    v.push(path);
+    v
+}
+
+impl State {
+    /// The manifest of both repos, or the exit code of a refusal it already reported.
+    pub fn build(only_missing: bool, only_paths: Vec<String>, apply: bool) -> Result<State, i32> {
+        let mut s = State {
+            home: home(),
+            pub_dir: super::pub_repo(),
+            priv_dir: super::priv_repo(),
+            repos: Vec::new(),
+            skipped: Vec::new(),
+            manifest: Vec::new(),
+            holds_ignored: HashSet::new(),
+            unbuilt: HashMap::new(),
+            fold_repo: HashMap::new(),
+            fold_other: HashMap::new(),
+            folded_at: HashSet::new(),
+            retired: None,
+            held: Vec::new(),
+            only_missing,
+            only_paths,
+            apply,
+            findings: Vec::new(),
+            applied: 0,
+            failed: 0,
+            stamp: stamp(),
+        };
+        let mut conflicts = Vec::new();
+        let mut owner_of: HashMap<String, String> = HashMap::new();
+        for (name, dir) in [
+            ("public", s.pub_dir.clone()),
+            ("private", s.priv_dir.clone()),
+        ] {
+            s.add_repo(name, &dir, &mut owner_of, &mut conflicts)?;
+        }
+        if !conflicts.is_empty() {
+            eprint!(
+                "dotfiles-deploy: refusing to run - {} path(s) are deployed by BOTH repos.\n\n",
+                conflicts.len()
+            );
+            for (p, a, b) in &conflicts {
+                eprintln!("  CONFLICT  {p:<52} claimed by {a} and {b}");
+            }
+            eprint!(
+                "  Which repo owns a path has to be a fact, not a coin toss. Deleting the loser's copy\n  makes it one; adding the path to the loser's .stow-local-ignore makes it one too.\n  This script will not choose for you - picking a winner silently is the whole bug.\n"
+            );
+            return Err(2);
+        }
+        if s.manifest.is_empty() {
+            eprintln!("dotfiles-deploy: refusing to run - the manifest is EMPTY (no repo enumerated a deploy path).");
+            eprintln!(
+                "                 Looked for: {} and {}",
+                s.pub_dir, s.priv_dir
+            );
+            return Err(2);
+        }
+        Ok(s)
+    }
+
+    fn add_repo(
+        &mut self,
+        name: &str,
+        dir: &str,
+        owner_of: &mut HashMap<String, String>,
+        conflicts: &mut Vec<(String, String, String)>,
+    ) -> Result<(), i32> {
+        if !is_repo_root(dir) {
+            self.skipped.push((name.into(), dir.into()));
+            return Ok(());
+        }
+        self.repos.push((dir.into(), name.into()));
+        let mut ign = Ignore::load(dir);
+        let mut n = 0;
+        for rec in nul_records(git(dir, &["ls-files", "-sz"])) {
+            let mode = rec.split(' ').next().unwrap_or("").to_string();
+            let path = rec.split_once('\t').map_or("", |(_, p)| p).to_string();
+            if path.is_empty() {
+                continue;
+            }
+            n += 1;
+            if ign.ignored(&path) {
+                let mut up = path.as_str();
+                while up.contains('/') {
+                    up = strip_last(up);
+                    self.holds_ignored.insert(format!("{dir}/{up}"));
+                }
+                continue;
+            }
+            if mode == "120000" && !Path::new(&format!("{dir}/{path}")).exists() {
+                if is_crate_link(dir, &path) {
+                    self.unbuilt.insert(path, dir.into());
+                }
+                continue;
+            }
+            if let Some(first) = owner_of.get(&path) {
+                conflicts.push((path, first.clone(), name.into()));
+                continue;
+            }
+            owner_of.insert(path.clone(), name.into());
+            self.manifest.push(Entry {
+                path,
+                owner: name.into(),
+                dir: dir.into(),
+                mode,
+            });
+        }
+        if n == 0 {
+            eprintln!(
+                "dotfiles-deploy: refusing to run - {name} ({dir}) enumerated ZERO tracked files."
+            );
+            eprintln!("                 That is a broken `git ls-files`, not a clean repo.");
+            return Err(2);
+        }
+        Ok(())
+    }
+
+    /// The repo's name by its dir.
+    pub fn name_of(&self, dir: &str) -> String {
+        self.repos
+            .iter()
+            .find(|(d, _)| d == dir)
+            .map(|(_, n)| n.clone())
+            .unwrap_or_default()
+    }
+
+    /// The repo dir a finding's owner names.
+    pub fn dir_of(&self, owner: &str) -> String {
+        if owner == "private" {
+            self.priv_dir.clone()
+        } else {
+            self.pub_dir.clone()
+        }
+    }
+
+    fn at(&self, rel: &str) -> String {
+        format!("{}/{rel}", self.home)
+    }
+
+    /// `abs` sits inside one of the two checkouts.
+    fn in_repo_tree(&self, abs: &str) -> bool {
+        let abs = format!("{abs}/");
+        [&self.pub_dir, &self.priv_dir]
+            .iter()
+            .any(|r| abs.starts_with(&format!("{}/", real(r.as_str()))))
+    }
+
+    /// The directory a stow run would fold `path` at: the first missing ancestor in $HOME that
+    /// is a directory in the repo holding nothing stow ignores, when it is a dangling link or its
+    /// parent is inside a checkout.
+    fn fold_point(&self, path: &str, repo: &str) -> Option<String> {
+        let all = prefixes(path);
+        for prefix in &all[..all.len() - 1] {
+            let at = self.at(prefix);
+            if Path::new(&at).exists() {
+                continue;
+            }
+            let rp = format!("{repo}/{prefix}");
+            if !Path::new(&rp).is_dir() || self.holds_ignored.contains(&rp) {
+                return None;
+            }
+            if is_link(&at) || self.in_repo_tree(&real(dirname(&at))) {
+                return Some(prefix.to_string());
+            }
+            return None;
+        }
+        None
+    }
+
+    /// The shortest prefix of `path` that is a link in $HOME.
+    pub fn first_link(&self, path: &str) -> Option<String> {
+        prefixes(path)
+            .into_iter()
+            .find(|p| is_link(self.at(p)))
+            .map(str::to_string)
+    }
+
+    fn find_folds(&mut self) {
+        self.fold_repo.clear();
+        self.fold_other.clear();
+        let mut seen = HashSet::new();
+        let mut under = Vec::new();
+        for e in &self.manifest {
+            let Some(lp) = self.first_link(&e.path) else {
+                continue;
+            };
+            if lp == e.path {
+                continue;
+            }
+            under.push((lp.clone(), e.dir.clone()));
+            if !seen.insert(lp.clone()) {
+                continue;
+            }
+            let r = real(self.at(&lp));
+            if !Path::new(&r).is_dir() {
+                continue;
+            }
+            for (dir, _) in &self.repos {
+                if r == real(format!("{dir}/{lp}")) {
+                    self.fold_repo.insert(lp.clone(), dir.clone());
+                }
+            }
+        }
+        for (lp, dir) in under {
+            if self.fold_repo.get(&lp).is_some_and(|r| *r != dir) {
+                *self.fold_other.entry(lp).or_insert(0) += 1;
+            }
+        }
+    }
+
+    fn fold_findings(&mut self) {
+        self.folded_at.clear();
+        for lp in sorted(self.fold_repo.keys().cloned().collect()) {
+            let repo = self.fold_repo[&lp].clone();
+            let n = untracked_under(&repo, &lp).len();
+            let o = self.fold_other.get(&lp).copied().unwrap_or(0);
+            if n == 0 && o == 0 {
+                continue;
+            }
+            self.folded_at.insert(lp.clone());
+            self.findings.push(Finding {
+                status: "FOLDED",
+                owner: self.name_of(&repo),
+                path: lp.clone(),
+                phys: self.at(&lp),
+                detail: format!("directory link: {n} untracked and {o} other-repo path(s) under it sit in the checkout"),
+            });
+        }
+    }
+
+    fn under_folded(&self, path: &str) -> bool {
+        let all = prefixes(path);
+        all[..all.len() - 1]
+            .iter()
+            .any(|p| self.folded_at.contains(*p))
+    }
+
+    /// The checkout a dangling link points into: its target's deepest dir that exists, physically.
+    fn repo_of_target(&self, link: &str) -> Option<String> {
+        let text = link_text(link)?;
+        let d = if text.starts_with('/') {
+            text
+        } else {
+            format!("{}/{text}", dirname(link))
+        };
+        let mut d = strip_last(&d).to_string();
+        let phys = loop {
+            if d.is_empty() {
+                return None;
+            }
+            if let Some(p) = phys_dir(&d) {
+                break p;
+            }
+            let up = strip_last(&d).to_string();
+            if up == d {
+                return None;
+            }
+            d = up;
+        };
+        self.repos
+            .iter()
+            .find(|(r, _)| format!("{phys}/").starts_with(&format!("{}/", real(r))))
+            .map(|(r, _)| r.clone())
+    }
+
+    fn tracked_anywhere(&self, rel: &str) -> bool {
+        let spec = format!(":(literal){rel}");
+        self.repos
+            .iter()
+            .any(|(r, _)| git(r, &["ls-files", "--", &spec]).is_some_and(|o| !o.is_empty()))
+    }
+
+    /// The directories each repo's history deleted files from, "/<dir>" each, memoized per repo
+    /// at its head under ~/.local/state/dotfiles-deploy/retired (written by --apply only).
+    fn load_retired(&mut self) -> HashSet<String> {
+        if let Some(r) = &self.retired {
+            return r.clone();
+        }
+        let root = format!("{}/.local/state/dotfiles-deploy/retired", self.home);
+        let mut all = HashSet::new();
+        for (r, name) in self.repos.clone() {
+            let Some(head) = git_text(&r, &["rev-parse", "-q", "--verify", "HEAD"]) else {
+                continue;
+            };
+            let memo = format!("{root}/{name}");
+            let mut since = String::new();
+            let mut mine: HashSet<String> = HashSet::new();
+            if let Ok(b) = std::fs::read(&memo) {
+                let mut recs = b
+                    .split(|c| *c == 0)
+                    .map(|x| String::from_utf8_lossy(x).into_owned());
+                since = recs.next().unwrap_or_default();
+                mine.extend(recs.filter(|x| !x.is_empty()));
+                if git(
+                    &r,
+                    &[
+                        "rev-parse",
+                        "-q",
+                        "--verify",
+                        &format!("{since}^{{commit}}"),
+                    ],
+                )
+                .is_none()
+                {
+                    since.clear();
+                    mine.clear();
+                }
+            }
+            if since != head {
+                let range = if since.is_empty() {
+                    head.clone()
+                } else {
+                    format!("{since}..{head}")
+                };
+                match git(
+                    &r,
+                    &["log", "--no-renames", "--diff-filter=D", "--name-only", "--format=", "-z", &range],
+                ) {
+                    None => eprintln!(
+                        "dotfiles-deploy: NOT CHECKED - the history of {} cannot be read, so links in its retired directories may be missed",
+                        tilde(&r)
+                    ),
+                    Some(out) => {
+                        for d in nul_records(Some(out)) {
+                            let mut d = d.as_str();
+                            while d.contains('/') {
+                                d = strip_last(d);
+                                if !mine.insert(format!("/{d}")) {
+                                    break;
+                                }
+                            }
+                        }
+                        if self.apply {
+                            write_memo(&root, &memo, &head, &mine);
+                        }
+                    }
+                }
+            }
+            all.extend(mine);
+        }
+        self.retired = Some(all.clone());
+        all
+    }
+
+    fn link_findings(&mut self) {
+        self.held.clear();
+        let mut dirs: HashSet<String> = HashSet::new();
+        let mut deploys: HashSet<String> = HashSet::new();
+        for e in &self.manifest {
+            deploys.insert(e.path.clone());
+            let mut d = if e.path.contains('/') {
+                strip_last(&e.path)
+            } else {
+                ""
+            };
+            loop {
+                dirs.insert(format!("/{d}"));
+                if d.is_empty() {
+                    break;
+                }
+                d = if d.contains('/') { strip_last(d) } else { "" };
+            }
+        }
+        let retired = self.load_retired();
+        let mut starts = Vec::new();
+        for d in dirs
+            .iter()
+            .chain(retired.iter().filter(|d| !dirs.contains(*d)))
+        {
+            let d = d.strip_prefix('/').unwrap_or(d);
+            if d.is_empty() {
+                starts.push(self.home.clone());
+            } else if Path::new(&self.at(d)).is_dir() && self.first_link(d).is_none() {
+                starts.push(self.at(d));
+            }
+        }
+        let mut links = Vec::new();
+        for st in &starts {
+            let Ok(rd) = std::fs::read_dir(st) else {
+                continue;
+            };
+            for ent in rd.flatten() {
+                if ent.file_type().is_ok_and(|t| t.is_symlink()) {
+                    links.push(format!("{st}/{}", ent.file_name().to_string_lossy()));
+                }
+            }
+        }
+        let mut why: HashMap<String, String> = HashMap::new();
+        let mut held: HashMap<String, usize> = HashMap::new();
+        let hp = format!("{}/", self.home);
+        for l in sorted(links) {
+            let rel = l.strip_prefix(&hp).unwrap_or(&l).to_string();
+            if Path::new(&l).exists() {
+                if self.only_missing || !Path::new(&l).is_dir() || dirs.contains(&format!("/{rel}"))
+                {
+                    continue;
+                }
+                let rl = real(&l);
+                for (r, name) in self.repos.clone() {
+                    if rl != real(format!("{r}/{rel}")) {
+                        continue;
+                    }
+                    if Path::new(&format!("{r}/{rel}/.git")).exists() || self.tracked_anywhere(&rel)
+                    {
+                        continue;
+                    }
+                    self.findings.push(Finding {
+                        status: "RUNTIME",
+                        owner: name,
+                        path: rel.clone(),
+                        phys: l.clone(),
+                        detail: "directory link to a checkout directory no repo tracks: all of it is runtime".into(),
+                    });
+                }
+                continue;
+            }
+            if deploys.contains(&rel) {
+                continue;
+            }
+            if let Some(dir) = self.unbuilt.get(&rel) {
+                if links_to(&l, &format!("{dir}/{rel}")) && crate_link_builds(dir, &rel) {
+                    continue;
+                }
+            }
+            let Some(r) = self.repo_of_target(&l) else {
+                continue;
+            };
+            let w = why
+                .entry(r.clone())
+                .or_insert_with(|| unsettled(&r))
+                .clone();
+            if !w.is_empty() {
+                *held.entry(r).or_insert(0) += 1;
+                continue;
+            }
+            self.findings.push(Finding {
+                status: "STALE",
+                owner: self.name_of(&r),
+                path: rel,
+                phys: l.clone(),
+                detail: "dangling link into the checkout: the file it served was deleted or moved"
+                    .into(),
+            });
+        }
+        for (r, name) in &self.repos {
+            if let Some(n) = held.get(r) {
+                self.held.push(format!(
+                    "  HELD  {n} dangling link(s) into {name} left in place: {} is {}; removed once it settles",
+                    tilde(r),
+                    why[r]
+                ));
+            }
+        }
+    }
+
+    fn unbuilt_findings(&mut self) {
+        for path in sorted(self.unbuilt.keys().cloned().collect()) {
+            let dir = self.unbuilt[&path].clone();
+            let detail = if crate_link_builds(&dir, &path) {
+                "the crate it links into is not built, so the tool does not run"
+            } else {
+                "no crate in the checkout builds the binary it links to"
+            };
+            self.findings.push(Finding {
+                status: "UNBUILT",
+                owner: self.name_of(&dir),
+                phys: format!("{dir}/{path}"),
+                path,
+                detail: detail.into(),
+            });
+        }
+    }
+
+    fn classify_all(&mut self) {
+        self.findings.clear();
+        if self.only_missing {
+            self.folded_at.clear();
+        } else {
+            self.find_folds();
+            self.fold_findings();
+        }
+        self.link_findings();
+        if !self.only_missing {
+            self.unbuilt_findings();
+        }
+        let mut seen_abs = HashSet::new();
+        let mut seen_fold = HashSet::new();
+        for e in self.manifest.clone() {
+            if self.under_folded(&e.path) {
+                continue;
+            }
+            let src = format!("{}/{}", e.dir, e.path);
+            let tgt = self.at(&e.path);
+            if !Path::new(&tgt).exists() {
+                if let Some(fold) = self.fold_point(&e.path, &e.dir) {
+                    if seen_fold.insert(fold.clone()) {
+                        self.findings.push(Finding {
+                            status: "MISSING",
+                            owner: e.owner.clone(),
+                            phys: self.at(&fold),
+                            path: fold,
+                            detail: "directory, one link serves every path under it".into(),
+                        });
+                    }
+                } else {
+                    let detail = if is_link(&tgt) {
+                        "symlink dangles (target missing)"
+                    } else {
+                        "not linked into $HOME (stow has not run)"
+                    };
+                    self.findings.push(Finding {
+                        status: "MISSING",
+                        owner: e.owner.clone(),
+                        path: e.path.clone(),
+                        phys: tgt,
+                        detail: detail.into(),
+                    });
+                }
+                continue;
+            }
+            if self.only_missing || e.mode == "120000" {
+                continue;
+            }
+            let real_src = real(&src);
+            let real_tgt = real(&tgt);
+            if !real_src.is_empty() && real_tgt == real_src {
+                if let Some(lp) = self.first_link(&e.path) {
+                    if !seen_abs.contains(&lp)
+                        && link_text(self.at(&lp)).is_some_and(|t| t.starts_with('/'))
+                        && real(self.at(&lp)) == real(format!("{}/{lp}", e.dir))
+                    {
+                        seen_abs.insert(lp.clone());
+                        self.findings.push(Finding {
+                            status: "ABSLINK",
+                            owner: e.owner.clone(),
+                            phys: self.at(&lp),
+                            path: lp,
+                            detail: "absolute link, stow does not own it, so `stow .` aborts"
+                                .into(),
+                        });
+                    }
+                }
+                continue;
+            }
+            self.findings.push(Finding {
+                status: "MIRROR",
+                owner: e.owner.clone(),
+                path: e.path.clone(),
+                detail: mirror_detail(&src, &real_tgt),
+                phys: real_tgt,
+            });
+        }
+    }
+
+    /// Every finding, then only those --missing and --only keep.
+    pub fn classify(&mut self) {
+        self.classify_all();
+        let only = self.only_paths.clone();
+        let only_missing = self.only_missing;
+        self.findings.retain(|f| {
+            if only_missing && f.status != "MISSING" && f.status != "STALE" {
+                return false;
+            }
+            only.is_empty()
+                || only.iter().any(|p| {
+                    f.path == *p
+                        || f.path.starts_with(&format!("{p}/"))
+                        || p.starts_with(&format!("{}/", f.path))
+                })
+        });
+    }
+}
+
+/// `date +%Y%m%dT%H%M%S`, once a run: every backup of a run sits under one stamp.
+fn stamp() -> String {
+    let mut cmd = std::process::Command::new("date");
+    cmd.arg("+%Y%m%dT%H%M%S");
+    crate::code_and_out(&mut cmd).1.trim().to_string()
+}
+
+fn write_memo(root: &str, memo: &str, head: &str, mine: &HashSet<String>) {
+    let tmp = format!("{memo}.{}", std::process::id());
+    let mut body = Vec::new();
+    body.extend_from_slice(head.as_bytes());
+    body.push(0);
+    for d in mine {
+        body.extend_from_slice(d.as_bytes());
+        body.push(0);
+    }
+    let ok = std::fs::create_dir_all(root).is_ok()
+        && std::fs::write(&tmp, &body).is_ok()
+        && std::fs::rename(&tmp, memo).is_ok();
+    if !ok {
+        let _ = std::fs::remove_file(&tmp);
+    }
+}
+
+/// The untracked entries under `d` in `repo`, a directory git does not track whole as one.
+pub fn untracked_under(repo: &str, d: &str) -> Vec<String> {
+    nul_records(git(
+        repo,
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--directory",
+            "--",
+            &format!(":(literal){d}"),
+        ],
+    ))
+}
+
+/// A build cache: a real dir holding a regular CACHEDIR.TAG with the standard signature.
+pub fn is_cache(d: &str) -> bool {
+    let tag = format!("{d}/CACHEDIR.TAG");
+    let p = Path::new(d);
+    if !p.is_dir() || is_link(p) || !Path::new(&tag).is_file() || is_link(&tag) {
+        return false;
+    }
+    std::fs::read(&tag).is_ok_and(|b| b.starts_with(b"Signature: 8a477f597d28d172789f06886806bc55"))
+}
+
+/// The dangling link at `link` names `path`: same file name, same physical parent dir.
+fn links_to(link: &str, path: &str) -> bool {
+    let Some(text) = link_text(link) else {
+        return false;
+    };
+    let d = if text.starts_with('/') {
+        text
+    } else {
+        format!("{}/{text}", dirname(link))
+    };
+    super::basename(&d) == super::basename(path)
+        && phys_dir(strip_last(&d)) == phys_dir(strip_last(path))
+}
+
+/// Why the checkout at `dir` is mid-operation or off its default branch, empty when settled.
+pub fn unsettled(dir: &str) -> String {
+    for (m, why) in [
+        ("MERGE_HEAD", "mid-merge"),
+        ("rebase-merge", "mid-rebase"),
+        ("rebase-apply", "mid-rebase"),
+        ("CHERRY_PICK_HEAD", "mid-cherry-pick"),
+        ("REVERT_HEAD", "mid-revert"),
+        ("BISECT_LOG", "mid-bisect"),
+        ("sequencer", "mid-sequence"),
+        ("index.lock", "mid-checkout"),
+    ] {
+        let Some(p) = git_text(dir, &["rev-parse", "--git-path", m]) else {
+            continue;
+        };
+        let p = if p.starts_with('/') {
+            p
+        } else {
+            format!("{dir}/{p}")
+        };
+        if Path::new(&p).exists() {
+            return why.into();
+        }
+    }
+    let Some(branch) = git_text(dir, &["symbolic-ref", "-q", "--short", "HEAD"]) else {
+        return "on a detached HEAD".into();
+    };
+    use agent_core::merge_proof::{env_branch, env_remote, merge_proof_branch};
+    match merge_proof_branch(dir, &env_remote(), &env_branch()) {
+        Some(def) if def != branch => format!("on {branch}, not {def}"),
+        _ => String::new(),
+    }
+}
+
+/// Every entry under `d`, never following a link: (path, is_dir, is_link).
+pub fn walk(d: &str) -> Vec<(String, bool, bool)> {
+    let mut out = Vec::new();
+    let mut stack = vec![d.to_string()];
+    while let Some(dir) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for ent in rd.flatten() {
+            let p = format!("{dir}/{}", ent.file_name().to_string_lossy());
+            let Ok(t) = ent.file_type() else { continue };
+            if t.is_dir() {
+                stack.push(p.clone());
+            }
+            out.push((p, t.is_dir(), t.is_symlink()));
+        }
+    }
+    out
+}
+
+/// `d` is the layout stow writes for a submodule whose `.git` link broke: a real dir holding only
+/// dirs and links, each link the relative path to the same file under `src`.
+pub fn stow_unfold(d: &str, src: &str) -> bool {
+    let p = Path::new(d);
+    if !(p.is_dir() && !is_link(p) && Path::new(src).is_dir()) {
+        return false;
+    }
+    let entries = walk(d);
+    if entries.iter().any(|(_, dir, link)| !dir && !link) {
+        return false;
+    }
+    let Some(base) = link_text_for(d, src) else {
+        return false;
+    };
+    entries
+        .iter()
+        .filter(|(_, _, link)| *link)
+        .all(|(l, _, _)| {
+            let rel = &l[d.len() + 1..];
+            let up = "../".repeat(1 + rel.matches('/').count());
+            link_text(l).is_some_and(|t| t == format!("{up}{base}/{rel}"))
+        })
+}
+
+fn mirror_detail(src: &str, copy: &str) -> String {
+    let at = tilde(copy);
+    if stow_unfold(copy, src) {
+        format!("served by {at}, a directory of per-file links to it, as stow lays out a submodule (its .git link is broken)")
+    } else if same_content(src, copy) {
+        format!("served by a copy at {at} (same content, will drift on the next edit)")
+    } else {
+        format!("served by a copy at {at} (CONTENT DIFFERS from the tracked source)")
+    }
+}

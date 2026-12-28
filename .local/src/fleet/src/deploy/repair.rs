@@ -1,0 +1,523 @@
+//! dotfiles-deploy --apply: the repair for each finding, and unfold, which turns a directory link
+//! into the checkout into a directory of per-file links with its runtime entries moved out.
+
+use super::classify::{is_cache, stow_unfold, untracked_under, walk, State};
+use super::ignore::Ignore;
+use super::stow::link;
+use super::{
+    basename, dev_of, dirname, git, home, is_link, is_repo_root, link_text, mkdir_parent, mode_of,
+    nul_records, present, real, same_content, sorted, tilde,
+};
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+
+/// `cp -p from to`.
+fn cp_p(from: &str, to: &str) -> bool {
+    let mut cmd = std::process::Command::new("cp");
+    cmd.args(["-p", "--", from, to]);
+    crate::status(&mut cmd).is_ok_and(|s| s.success())
+}
+
+/// `ln -sfn target at`, the link text as given.
+fn ln_sfn(target: &str, at: &str) -> bool {
+    if is_link(at) || Path::new(at).is_file() {
+        let _ = fs::remove_file(at);
+    }
+    std::os::unix::fs::symlink(target, at).is_ok()
+}
+
+/// `find d -depth \( -type l -o -type d -empty \) -delete`, `d` itself last.
+fn clear_links(d: &str) {
+    let mut entries = walk(d);
+    entries.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
+    for (p, dir, l) in entries {
+        if l {
+            let _ = fs::remove_file(&p);
+        } else if dir {
+            let _ = fs::remove_dir(&p);
+        }
+    }
+    let _ = fs::remove_dir(d);
+}
+
+impl State {
+    fn backup_root(&self) -> String {
+        format!("{}/.local/state/dotfiles-deploy/backup", self.home)
+    }
+
+    /// `abs` is a path one of the two checkouts tracks.
+    fn tracked_somewhere(&self, abs: &str) -> bool {
+        [self.pub_dir.clone(), self.priv_dir.clone()]
+            .iter()
+            .any(|r| {
+                is_repo_root(r)
+                    && abs.strip_prefix(&format!("{r}/")).is_some_and(|rel| {
+                        git(r, &["ls-files", "--error-unmatch", "--", rel]).is_some()
+                    })
+            })
+    }
+
+    fn ok(&mut self) -> bool {
+        self.applied += 1;
+        true
+    }
+
+    fn fail(&mut self) -> bool {
+        self.failed += 1;
+        false
+    }
+
+    /// A stow-unfolded submodule dir becomes one directory link; the per-file links go.
+    fn collapse_unfold(&mut self, d: &str, src: &str, path: &str) -> bool {
+        if !stow_unfold(d, src) {
+            eprintln!(
+                "  SKIP  {path} - the deployed thing is a DIRECTORY holding files of its own"
+            );
+            return false;
+        }
+        let aside = format!("{d}.dotfiles-deploy.{}", std::process::id());
+        if fs::rename(d, &aside).is_err() {
+            return false;
+        }
+        if stow_unfold(&aside, src) && link(d, src) {
+            clear_links(&aside);
+            if present(&aside) {
+                eprintln!("  left      {} (not empty after the swap)", tilde(&aside));
+            }
+            println!(
+                "  linked    {} -> {} (was a link per file)",
+                tilde(d),
+                tilde(src)
+            );
+            return true;
+        }
+        if is_link(d) {
+            let _ = fs::remove_file(d);
+        }
+        let _ = fs::rename(&aside, d);
+        eprintln!("  SKIP  {path} - the directory changed during the swap; put back");
+        false
+    }
+
+    /// MIRROR: the copy becomes a link to the tracked source, backed up first when it differs.
+    fn convert(&mut self, phys: &str, src: &str, path: &str) -> bool {
+        if Path::new(phys).is_dir() {
+            return if self.collapse_unfold(phys, src, path) {
+                self.ok()
+            } else {
+                self.fail()
+            };
+        }
+        if self.tracked_somewhere(phys) {
+            eprintln!("  SKIP  {path} - the deployed copy at {phys} is TRACKED; refusing to delete repo source");
+            return self.fail();
+        }
+        if !same_content(src, phys) {
+            let backup = format!("{}/{}/{path}", self.backup_root(), self.stamp);
+            if !mkdir_parent(&backup) || !cp_p(phys, &backup) {
+                return self.fail();
+            }
+            println!("  backed up {path} -> {backup}");
+        }
+        if link(phys, src) {
+            println!("  linked    {} -> {}", tilde(phys), tilde(src));
+            return self.ok();
+        }
+        self.fail()
+    }
+
+    /// MISSING: the link stow would write.
+    fn attach(&mut self, tgt: &str, src: &str, path: &str) -> bool {
+        let parent = dirname(tgt);
+        if fs::create_dir_all(&parent).is_err() {
+            return self.fail();
+        }
+        if self.tracked_somewhere(&format!("{}/{}", real(&parent), basename(tgt))) {
+            eprintln!("  SKIP  {path} - would overwrite a TRACKED path");
+            return self.fail();
+        }
+        if link(tgt, src) {
+            println!("  linked    {} -> {}", tilde(tgt), tilde(src));
+            return self.ok();
+        }
+        self.fail()
+    }
+
+    /// FOLDED: the directory link at ~/<lp> becomes a directory of per-file links; runtime
+    /// entries move out of the checkout, a build cache stays, twins of the other repo go.
+    fn unfold(&mut self, lp: &str, repo: &str) -> bool {
+        let h = home();
+        let new = format!("{h}/{lp}.unfold-{}", self.stamp);
+        let old = format!("{h}/{lp}.folded-{}", self.stamp);
+        let under = format!("{lp}/");
+        let mut links = Vec::new();
+        let mut other: HashMap<String, String> = HashMap::new();
+        for e in &self.manifest {
+            if !e.path.starts_with(&under) {
+                continue;
+            }
+            links.push((e.path.clone(), e.dir.clone()));
+            if e.dir != repo {
+                other.insert(e.path.clone(), e.dir.clone());
+            }
+        }
+        let other_under = |e: &str| {
+            let p = format!("{e}/");
+            other.keys().any(|k| k.starts_with(&p))
+        };
+        let mut queue: std::collections::VecDeque<String> = untracked_under(repo, lp)
+            .into_iter()
+            .map(|e| e.trim_end_matches('/').to_string())
+            .collect();
+        let (mut twins, mut moves, mut blockers, mut expanded, mut caches) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        while let Some(e) = queue.pop_front() {
+            let re = format!("{repo}/{e}");
+            let real_dir = Path::new(&re).is_dir() && !is_link(&re);
+            if other.contains_key(&e) || (is_link(&re) && other_under(&e)) {
+                twins.push(e);
+            } else if Path::new(&format!("{re}/.git")).exists() {
+                blockers.push(format!("{e}/ (a clone)"));
+            } else if e == lp || (real_dir && other_under(&e)) {
+                let kids = fs::read_dir(&re)
+                    .map(|rd| {
+                        rd.flatten()
+                            .map(|k| format!("{re}/{}", k.file_name().to_string_lossy()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for k in sorted(kids) {
+                    queue.push_back(k[repo.len() + 1..].to_string());
+                }
+                expanded.push(e);
+            } else if real_dir {
+                let spec = format!(":(literal){e}/");
+                if git(
+                    repo,
+                    &["ls-files", "--others", "--exclude-standard", "--", &spec],
+                )
+                .is_some_and(|o| !o.is_empty())
+                {
+                    blockers.push(format!("{e}/"));
+                } else if is_cache(&re) {
+                    caches.push(e);
+                } else {
+                    moves.push(e);
+                }
+            } else if git(repo, &["check-ignore", "-q", "--", &e]).is_some() {
+                moves.push(e);
+            } else {
+                blockers.push(e);
+            }
+        }
+        if !blockers.is_empty() {
+            eprintln!(
+                "  SKIP  {lp} - {} untracked path(s) git does not ignore, maybe work in progress: {}",
+                blockers.len(),
+                blockers.iter().take(5).cloned().collect::<Vec<_>>().join(" ")
+            );
+            return self.fail();
+        }
+        let mut ign = Ignore::load(repo);
+        let mut keeps = Vec::new();
+        for e in nul_records(git(
+            repo,
+            &["ls-files", "-z", "--", &format!(":(literal){lp}")],
+        )) {
+            if !ign.ignored(&e) {
+                continue;
+            }
+            let re = format!("{repo}/{e}");
+            if is_link(&re) && link_text(&re).is_some_and(|t| t.starts_with('/')) {
+                keeps.push(e);
+            } else {
+                blockers.push(e);
+            }
+        }
+        if !blockers.is_empty() {
+            eprintln!(
+                "  SKIP  {lp} - {} tracked path(s) stow ignores would leave $HOME: {}",
+                blockers.len(),
+                blockers
+                    .iter()
+                    .take(5)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            );
+            return self.fail();
+        }
+        if present(&new) || present(&old) {
+            eprintln!("  SKIP  {lp} - {new} or {old} already exists");
+            return self.fail();
+        }
+        let at = format!("{h}/{lp}");
+        if dev_of(format!("{repo}/{lp}")) != dev_of(dirname(&at)) {
+            eprintln!("  SKIP  {lp} - the checkout and $HOME are on different filesystems");
+            return self.fail();
+        }
+        let Some(mode) = mode_of(format!("{repo}/{lp}")) else {
+            return self.fail();
+        };
+        if fs::create_dir(&new).is_err() {
+            return self.fail();
+        }
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&new, fs::Permissions::from_mode(mode));
+        }
+        let rest = |p: &str| p[lp.len() + 1..].to_string();
+        let mut done = true;
+        for (path, dir) in &links {
+            let c = format!("{new}/{}", rest(path));
+            if !(mkdir_parent(&c) && link(&c, &format!("{dir}/{path}"))) {
+                done = false;
+                break;
+            }
+        }
+        for e in &keeps {
+            if !done {
+                break;
+            }
+            let c = format!("{new}/{}", rest(e));
+            let t = link_text(format!("{repo}/{e}")).unwrap_or_default();
+            if !(mkdir_parent(&c) && std::os::unix::fs::symlink(&t, &c).is_ok()) {
+                done = false;
+            }
+        }
+        let mut moved = Vec::new();
+        if done {
+            for e in &moves {
+                if !move_entry(&format!("{repo}/{e}"), &format!("{new}/{}", rest(e))) {
+                    done = false;
+                    break;
+                }
+                moved.push(e.clone());
+            }
+        }
+        if done && fs::rename(&at, &old).is_ok() {
+            if fs::rename(&new, &at).is_ok() {
+                let _ = fs::remove_file(&old);
+            } else {
+                let _ = fs::rename(&old, &at);
+                done = false;
+            }
+        } else {
+            done = false;
+        }
+        if !done {
+            for e in &moved {
+                let _ = fs::rename(format!("{new}/{}", rest(e)), format!("{repo}/{e}"));
+            }
+            clear_links(&new);
+            eprintln!("  FAIL  {lp} - unfold rolled back, the directory link is unchanged");
+            return self.fail();
+        }
+        for e in &twins {
+            let re = format!("{repo}/{e}");
+            if let Some(src) = other.get(e) {
+                if Path::new(&re).is_file()
+                    && !is_link(&re)
+                    && !same_content(format!("{src}/{e}"), &re)
+                {
+                    let backup = format!("{}/{}/{e}", self.backup_root(), self.stamp);
+                    if !(mkdir_parent(&backup) && cp_p(&re, &backup)) {
+                        self.failed += 1;
+                        continue;
+                    }
+                    println!("  backed up {e} -> {backup}");
+                }
+            }
+            let _ = fs::remove_file(&re);
+        }
+        for e in expanded.iter().rev() {
+            let _ = fs::remove_dir(format!("{repo}/{e}"));
+        }
+        for e in untracked_under(repo, lp) {
+            let e = e.trim_end_matches('/').to_string();
+            let re = format!("{repo}/{e}");
+            if !other.contains_key(&e)
+                && !is_cache(&re)
+                && git(repo, &["check-ignore", "-q", "--", &e]).is_some()
+                && move_entry(&re, &format!("{h}/{e}"))
+            {
+                moved.push(e);
+            }
+        }
+        print!(
+            "  unfolded  ~/{lp}: {} link(s), {} runtime entr(ies) moved out of the checkout, {} twin(s) removed",
+            links.len() + keeps.len(),
+            moved.len(),
+            twins.len()
+        );
+        if !caches.is_empty() {
+            print!(", {} build cache(s) kept in the checkout", caches.len());
+        }
+        println!();
+        self.ok()
+    }
+
+    /// STALE: the dangling link goes, and a unit it served that still runs is stopped first.
+    fn prune(&mut self, l: &str, path: &str) -> bool {
+        if !is_link(l) || Path::new(l).exists() {
+            return true;
+        }
+        stop_gone_unit(path);
+        if fs::remove_file(l).is_ok() || !present(l) {
+            println!("  pruned    ~/{path} (dangling)");
+            return self.ok();
+        }
+        self.fail()
+    }
+
+    /// RUNTIME: a directory link to an untracked checkout dir; the dir moves to where the link stood.
+    fn move_runtime(&mut self, lp: &str, repo: &str) -> bool {
+        let rd = format!("{repo}/{lp}");
+        let spec = format!(":(literal){lp}");
+        let untracked = git(
+            repo,
+            &["ls-files", "--others", "--exclude-standard", "--", &spec],
+        )
+        .is_some_and(|o| !o.is_empty());
+        let clone =
+            basename(&rd) == ".git" || walk(&rd).iter().any(|(p, _, _)| basename(p) == ".git");
+        if untracked || clone {
+            eprintln!("  SKIP  {lp} - it holds an untracked path git does not ignore, or a clone");
+            return self.fail();
+        }
+        let at = format!("{}/{lp}", home());
+        if dev_of(&rd) != dev_of(dirname(&at)) {
+            eprintln!("  SKIP  {lp} - the checkout and $HOME are on different filesystems");
+            return self.fail();
+        }
+        let Some(text) = link_text(&at) else {
+            return self.fail();
+        };
+        if fs::remove_file(&at).is_ok() && fs::rename(&rd, &at).is_ok() {
+            println!("  moved     ~/{lp} out of the checkout (runtime only)");
+            return self.ok();
+        }
+        if !present(&at) {
+            let _ = std::os::unix::fs::symlink(&text, &at);
+        }
+        eprintln!("  FAIL  {lp} - not moved, the directory link is restored");
+        self.fail()
+    }
+
+    /// ABSLINK: the absolute link becomes the relative one stow writes.
+    fn relink(&mut self, tgt: &str, src: &str, path: &str) -> bool {
+        if link(tgt, src) {
+            println!(
+                "  relinked  ~/{path} -> {}",
+                link_text(tgt).unwrap_or_default()
+            );
+            return self.ok();
+        }
+        self.fail()
+    }
+
+    /// The repair of every finding, in order.
+    pub fn apply_all(&mut self) {
+        for f in self.findings.clone() {
+            let dir = self.dir_of(&f.owner);
+            let src = format!("{dir}/{}", f.path);
+            match f.status {
+                "FOLDED" => {
+                    let repo = self.fold_repo.get(&f.path).cloned().unwrap_or_default();
+                    self.unfold(&f.path, &repo);
+                }
+                "MIRROR" => {
+                    self.convert(&f.phys, &src, &f.path);
+                }
+                "MISSING" => {
+                    self.attach(&f.phys, &src, &f.path);
+                }
+                "ABSLINK" => {
+                    self.relink(&f.phys, &src, &f.path);
+                }
+                "STALE" => {
+                    self.prune(&f.phys, &f.path);
+                }
+                "RUNTIME" => {
+                    self.move_runtime(&f.path, &dir);
+                }
+                "UNBUILT" => println!(
+                    "  unbuilt   ~/{}: only a build makes it run (dotfiles-autopull --now)",
+                    f.path
+                ),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// `mv from to` onto nothing; a relative link that would break on the move is pointed at its
+/// target absolutely.
+fn move_entry(from: &str, to: &str) -> bool {
+    if present(to) || !mkdir_parent(to) {
+        return false;
+    }
+    let t = if is_link(from) && link_text(from).is_some_and(|t| !t.starts_with('/')) {
+        real(from)
+    } else {
+        String::new()
+    };
+    if fs::rename(from, to).is_err() {
+        return false;
+    }
+    if !t.is_empty() && Path::new(&t).exists() && real(to) != t {
+        ln_sfn(&t, to);
+    }
+    true
+}
+
+/// A systemd user timer or path unit whose file the prune removes is stopped while it still runs,
+/// and noted so autopull starts it when the file is back (gone-units.sh).
+fn stop_gone_unit(path: &str) {
+    let unit = basename(path);
+    if path != format!(".config/systemd/user/{unit}")
+        || !(unit.ends_with(".timer") || unit.ends_with(".path"))
+    {
+        return;
+    }
+    let at = format!("{}/{path}", home());
+    if Path::new(&at).exists() || crate::which("systemctl").is_none() {
+        return;
+    }
+    let show = |prop: &str| {
+        let mut cmd = std::process::Command::new("systemctl");
+        cmd.args(["--user", "show", &unit, "-p", prop, "--value"])
+            .stderr(std::process::Stdio::null());
+        crate::code_and_out(&mut cmd)
+            .1
+            .trim_end_matches('\n')
+            .to_string()
+    };
+    if show("FragmentPath") != at || show("ActiveState") != "active" {
+        return;
+    }
+    let mut stop = std::process::Command::new("systemctl");
+    stop.args(["--user", "stop", &unit])
+        .stderr(std::process::Stdio::null());
+    if crate::status(&mut stop).is_ok_and(|s| s.success()) {
+        let dir = format!("{}/gone-units", runtime_dir());
+        if fs::create_dir_all(&dir).is_ok() {
+            let _ = fs::write(format!("{dir}/{unit}"), "");
+        }
+        println!("  stopped {unit}, its unit file is gone");
+    } else {
+        eprintln!(
+            "{unit} lost its unit file and could not be stopped: systemctl --user stop {unit}"
+        );
+    }
+}
+
+/// `${XDG_RUNTIME_DIR:-/run/user/$(id -u)}`.
+fn runtime_dir() -> String {
+    crate::env_set("XDG_RUNTIME_DIR").unwrap_or_else(|| {
+        use std::os::unix::fs::MetadataExt;
+        let uid = fs::metadata("/proc/self").map(|m| m.uid()).unwrap_or(0);
+        format!("/run/user/{uid}")
+    })
+}

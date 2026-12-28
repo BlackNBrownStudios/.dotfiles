@@ -18,6 +18,7 @@ pub mod columns;
 pub mod core_cli;
 pub mod day_log;
 pub mod defaults;
+pub mod deploy;
 pub mod dispatch;
 pub mod dispatch_conf;
 pub mod dispatch_constants;
