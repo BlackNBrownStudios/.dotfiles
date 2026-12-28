@@ -131,8 +131,9 @@ load 'fleet_dispatch_run_trainee'
   assert_success
   assert_output --regexp 'started queue item f-ok on gotrain \(glm\), a trainee run .*, on the trainee floor'
   refute_output --partial 'started queue item f-pr'
-  refute_output --partial 'started queue item f-held'
+  # The other-source pass may start a held row on codex; the trainee takes none of them.
+  refute_output --regexp 'started queue item f-held[0-9]* on gotrain'
   # The harness started a row, so the floor names neither row as a cause: no slug heads its line pass after pass.
   ! grep -qE 'f-(pr|held[0-9]*)' "$FLEET_DISPATCH_DIR/trainee-floor.jsonl" 2>/dev/null || fail "the floor still names a row it passed over: $(cat "$FLEET_DISPATCH_DIR/trainee-floor.jsonl")"
-  assert_equal "$(agent-queue show f-held --json | jq -r .state) $(agent-queue show f-pr --json | jq -r .state)" "queued queued"
+  assert_equal "$(agent-queue show f-pr --json | jq -r .state)" queued
 }
