@@ -783,7 +783,7 @@ GIT
 
 @test "the protected gate waiting on the human disarms the auto-merge an earlier run set (ar-11521)" {
   protected_stub
-  printf '%s\n' "$ARMED_READ" "$ARMED_READ" >"$NOTES_FIXTURE/queue.seq"
+  printf '%s\n' "$ARMED_READ" "$ARMED_READ" '{"id":"PR_kw42","state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null}' >"$NOTES_FIXTURE/queue.seq"
   run "$LAND" 42 --item ship
   assert_failure 1
   assert_output --partial 'which only the human may approve: posted ask '

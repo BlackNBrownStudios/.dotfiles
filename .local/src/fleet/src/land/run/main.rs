@@ -408,7 +408,7 @@ impl Land {
         pin::gate(&self.c)?;
         quarantine::gate(&self.c)?;
         if let Err(stop) = validate::gate(&mut self.c) {
-            if matches!(&stop, Stop::Fail(step, _) if step.starts_with("protected")) {
+            if matches!(&stop, Stop::Fail(step, _) if *step == "protected") {
                 self.unarm();
             }
             return Err(stop);
@@ -470,9 +470,12 @@ impl Land {
         if self.c.pr_ref.is_empty() || !self.may_queue() {
             return;
         }
+        // Out of the queue first: pr-disarm leaves a queued PR alone.
+        if !self.dequeue() {
+            eprintln!("agent-land: #{} may still be in the merge queue (ar-11521)", self.c.pr);
+        }
         let r = self.queue_op("pr-disarm", &[]);
         print!("{}", r.out);
-        self.dequeue();
     }
 
     /// A run that ends with its PR unmerged takes the auto-merge off, so GitHub never merges a later push no run gated.
