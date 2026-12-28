@@ -397,19 +397,29 @@ fn patch_at_in(top: &str, c: &str, mb: &str, p: &str, want: &str, d: &Path) -> b
     if !wrote {
         return false;
     }
-    if !want.is_empty() {
-        let mut m = isolated(d);
-        m.args(["merge-file", "-p"]).args([&fp, &fm, &fh]);
-        if let Ok(o) = crate::output(m.stdin(Stdio::null()).stderr(Stdio::null())) {
-            let merged = d.join("merged");
-            if o.status.success()
-                && std::fs::write(&merged, &o.stdout).is_ok()
-                && hash_of(top, &merged) == want
-            {
-                return true;
-            }
-        }
+    if !want.is_empty() && merged_to(top, d, [&fp, &fm, &fh], want) {
+        return true;
     }
+    applied_to(top, mb, p, want, d)
+}
+
+/// The 3-way merge-file of the parent, merge base and HEAD sides in `d` hashes to `want`.
+fn merged_to(top: &str, d: &Path, sides: [&PathBuf; 3], want: &str) -> bool {
+    let mut m = isolated(d);
+    m.args(["merge-file", "-p"]).args(sides);
+    let Ok(o) = crate::output(m.stdin(Stdio::null()).stderr(Stdio::null())) else {
+        return false;
+    };
+    let merged = d.join("merged");
+    o.status.success()
+        && std::fs::write(&merged, &o.stdout).is_ok()
+        && hash_of(top, &merged) == want
+}
+
+/// The branch's -U0 patch to `p`, applied by git apply to the parent's file under `d`/t, gives `want`
+/// (empty: the file is gone).
+fn applied_to(top: &str, mb: &str, p: &str, want: &str, d: &Path) -> bool {
+    let (t, target) = (d.join("t"), d.join("t").join(p));
     let mut diff = lgit(top);
     diff.arg("diff").args(DIFF0).args([mb, "HEAD", "--", p]);
     let Ok(patch) = crate::output(diff.stdin(Stdio::null()).stderr(Stdio::null())) else {
