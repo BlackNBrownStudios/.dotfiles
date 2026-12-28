@@ -52,48 +52,34 @@ fn ulog(since: i64, units: &[String]) -> String {
     if let Some(f) = crate::env_set("FLEET_NODE_ULOG") {
         return std::fs::read_to_string(f).unwrap_or_default();
     }
-    let at = format!("@{since}");
-    let j = go(
-        &[
-            "journalctl",
-            "--user",
-            "-q",
-            "--no-pager",
-            "-o",
-            "short-unix",
-            "--since",
-            &at,
-            "SYSLOG_IDENTIFIER=systemd",
-        ],
-        60,
-        false,
-        &[],
-    );
-    let mut out: String = j
-        .out
-        .lines()
-        .filter(|l| l.contains(" CPU time"))
-        .map(|l| format!("{l}\n"))
-        .collect();
+    let mut out = journal_runs(since);
     if units.is_empty() {
         return out;
     }
-    let mut w = vec![
-        "systemctl",
-        "--user",
-        "show",
-        "-p",
-        "Id",
-        "-p",
-        "ActiveState",
-        "-p",
-        "SubState",
-        "-p",
-        "CPUUsageNSec",
-        "-p",
-        "InactiveExitTimestamp",
-        "--timestamp=unix",
-    ];
+    live_runs(units, &mut out);
+    out
+}
+
+/// The closed runs: systemd's own `Consumed ... CPU time` journal lines since `since`.
+fn journal_runs(since: i64) -> String {
+    let at = format!("@{since}");
+    let mut w: Vec<&str> = "journalctl --user -q --no-pager -o short-unix --since"
+        .split(' ')
+        .collect();
+    w.extend([at.as_str(), "SYSLOG_IDENTIFIER=systemd"]);
+    let j = go(&w, 60, false, &[]);
+    j.out
+        .lines()
+        .filter(|l| l.contains(" CPU time"))
+        .map(|l| format!("{l}\n"))
+        .collect()
+}
+
+/// A run still going, as a `Consumed` line of its own so it counts like a closed one.
+fn live_runs(units: &[String], out: &mut String) {
+    let mut w: Vec<&str> = "systemctl --user show -p Id -p ActiveState -p SubState -p CPUUsageNSec -p InactiveExitTimestamp --timestamp=unix"
+        .split(' ')
+        .collect();
     w.extend(units.iter().map(String::as_str));
     let s = go(&w, 30, false, &[]);
     let now = crate::clock::now();
@@ -130,7 +116,6 @@ fn ulog(since: i64, units: &[String]) -> String {
         }
     }
     live(&block);
-    out
 }
 
 /// systemd's span text ("1h 5min 3.2s", "850ms") in seconds.
@@ -225,6 +210,16 @@ fn buckets(want: &[String], log: &str, since: i64) -> LeaseCpu {
             k += 1;
         }
     }
+    peak_of(&b, &bu, &win, total)
+}
+
+/// The busiest bucket, and each unit's CPU in it and over the window, most window CPU first.
+fn peak_of(
+    b: &HashMap<i64, f64>,
+    bu: &HashMap<(i64, String), f64>,
+    win: &HashMap<String, f64>,
+    total: f64,
+) -> LeaseCpu {
     let mut pk: Option<i64> = None;
     let mut m = 0.0;
     let mut ks: Vec<_> = b.keys().copied().collect();
@@ -384,21 +379,10 @@ pub(crate) fn home_cores() -> Result<u64, i32> {
         None
     }
     .ok_or(1)?;
-    let show = go(
-        &[
-            "systemctl",
-            "--user",
-            "show",
-            "-p",
-            "EffectiveCPUs",
-            "-p",
-            "AllowedCPUs",
-            "app-agentctl.slice",
-        ],
-        10,
-        false,
-        &[],
-    );
+    let w: Vec<&str> = "systemctl --user show -p EffectiveCPUs -p AllowedCPUs app-agentctl.slice"
+        .split(' ')
+        .collect();
+    let show = go(&w, 10, false, &[]);
     if show.code != 0 {
         return Err(2);
     }
@@ -425,28 +409,30 @@ pub(crate) fn home_cores() -> Result<u64, i32> {
     } else {
         return Ok(all);
     };
-    // bounded: a cpu list such as 2-3 or 2-11 18-27
+    let n = cpuset_len(&set).ok_or(2)?;
+    Ok(if n > 0 && n < all { n } else { all })
+}
+
+/// How many CPUs a cpu list such as 2-3 or 2-11 18-27 names, None when it is not shaped like one.
+fn cpuset_len(set: &str) -> Option<u64> {
     let shaped = set.starts_with(|c: char| c.is_ascii_digit())
         && set
             .chars()
             .all(|c| c.is_ascii_digit() || matches!(c, ',' | ' ' | '-'));
-    if !shaped {
-        return Err(2);
-    }
-    let n: u64 = set
-        .split([',', ' '])
-        .filter(|t| !t.is_empty())
-        .map(|t| match t.split_once('-') {
-            None => 1,
-            Some((a, b)) => {
-                b.parse::<u64>()
-                    .unwrap_or(0)
-                    .saturating_sub(a.parse::<u64>().unwrap_or(0))
-                    + 1
-            }
-        })
-        .sum();
-    Ok(if n > 0 && n < all { n } else { all })
+    shaped.then(|| {
+        set.split([',', ' '])
+            .filter(|t| !t.is_empty())
+            .map(|t| match t.split_once('-') {
+                None => 1,
+                Some((a, b)) => {
+                    b.parse::<u64>()
+                        .unwrap_or(0)
+                        .saturating_sub(a.parse::<u64>().unwrap_or(0))
+                        + 1
+                }
+            })
+            .sum()
+    })
 }
 
 /// What a caller says when home_cores gives Err(2).
@@ -496,27 +482,7 @@ pub(crate) fn holder_size(c: &Ctx) -> i32 {
         match lease_cpu(c, lease) {
             Ok(m) => {
                 (peak, at) = (m.peak, m.at);
-                let h = window_s().unwrap_or(86400) / 3600;
-                let avg = if h == 0 {
-                    0.0
-                } else {
-                    m.total as f64 / (h * 3600) as f64
-                };
-                let mut s = format!(
-                    "{lease} lease, measured on {} over {h} h: {} CPU-s, {avg:.1} cores on average",
-                    c.me, m.total
-                );
-                if peak > 0 {
-                    s.push_str(&format!(
-                        "; the busiest 15 min from {} used {peak} CPU-s, {:.1} cores busy",
-                        if at == 0 { String::new() } else { md_hm(at) },
-                        peak as f64 / BUCKET
-                    ));
-                }
-                println!("{s}\n  {:>10} {:>12}  unit", "CPU-s", "in the peak");
-                for (inpeak, w, u) in &m.units {
-                    println!("  {w:>10} {inpeak:>12}  {u}");
-                }
+                print_lease_cpu(c, lease, &m);
             }
             Err((_, msg)) => eprintln!("{msg}"),
         }
@@ -532,26 +498,59 @@ pub(crate) fn holder_size(c: &Ctx) -> i32 {
             continue;
         }
         for h in super::needs::lease_homes(c) {
-            let p: Result<u64, &str> = if h == c.me {
-                match home_cores() {
-                    Ok(p) => Ok(p),
-                    Err(2) => Err("unknown"),
-                    Err(_) => Ok(0),
-                }
-            } else {
-                Ok(record(&h)
-                    .and_then(|r| r.at("cores").as_f64())
-                    .unwrap_or(0.0) as u64)
-            };
-            match p {
-                Err(_) => println!("  {h}: {HOME_CORES_UNKNOWN}"),
-                Ok(0) => println!("  {h}: has published no core count (fleet-node publish there)"),
-                Ok(p) if p < n.cores => {
-                    println!("  {h}: {p} cores, under it: not ready to hold the lease")
-                }
-                Ok(p) => println!("  {h}: {p} cores"),
-            }
+            println!("{}", home_line(c, &h, n.cores));
         }
     }
     0
+}
+
+/// One lease's measured CPU here, and its units' share of the peak.
+fn print_lease_cpu(c: &Ctx, lease: &str, m: &LeaseCpu) {
+    let h = window_s().unwrap_or(86400) / 3600;
+    let avg = if h == 0 {
+        0.0
+    } else {
+        m.total as f64 / (h * 3600) as f64
+    };
+    let mut s = format!(
+        "{lease} lease, measured on {} over {h} h: {} CPU-s, {avg:.1} cores on average",
+        c.me, m.total
+    );
+    if m.peak > 0 {
+        s.push_str(&format!(
+            "; the busiest 15 min from {} used {} CPU-s, {:.1} cores busy",
+            if m.at == 0 {
+                String::new()
+            } else {
+                md_hm(m.at)
+            },
+            m.peak,
+            m.peak as f64 / BUCKET
+        ));
+    }
+    println!("{s}\n  {:>10} {:>12}  unit", "CPU-s", "in the peak");
+    for (inpeak, w, u) in &m.units {
+        println!("  {w:>10} {inpeak:>12}  {u}");
+    }
+}
+
+/// One home's line under the fleet lease: its cores against what the holder's peak needs.
+fn home_line(c: &Ctx, h: &str, need: u64) -> String {
+    let p: Result<u64, &str> = if h == c.me {
+        match home_cores() {
+            Ok(p) => Ok(p),
+            Err(2) => Err("unknown"),
+            Err(_) => Ok(0),
+        }
+    } else {
+        Ok(record(h)
+            .and_then(|r| r.at("cores").as_f64())
+            .unwrap_or(0.0) as u64)
+    };
+    match p {
+        Err(_) => format!("  {h}: {HOME_CORES_UNKNOWN}"),
+        Ok(0) => format!("  {h}: has published no core count (fleet-node publish there)"),
+        Ok(p) if p < need => format!("  {h}: {p} cores, under it: not ready to hold the lease"),
+        Ok(p) => format!("  {h}: {p} cores"),
+    }
 }

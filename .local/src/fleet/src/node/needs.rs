@@ -745,6 +745,28 @@ fn slice_needs() -> Vec<String> {
     v
 }
 
+/// One line when project `p` has no git checkout at its project-map path (project_checkout_missing).
+fn no_checkout(reg: Option<&project_map::Registry>, p: &str, why: &str) -> Option<String> {
+    let d = reg
+        .map(|r| crate::release_state::scope::repo_path(r, p))
+        .unwrap_or_default();
+    if !d.is_empty() && Path::new(&d).join(".git").exists() {
+        return None;
+    }
+    if d.is_empty() {
+        return Some(format!(
+            "{p}: project-map names no checkout for it{why} (paths in project-map.json)"
+        ));
+    }
+    let repo = reg.map_or_else(
+        || p.to_string(),
+        |r| crate::release_state::scope::repo_name(r, p),
+    );
+    Some(format!(
+        "{p}: no git checkout at {d}{why}: clone {repo} there"
+    ))
+}
+
 /// One line per project-map repo (every `paths` value) and per project the release-window lane cuts
 /// (agentctl-release-cut's config) with no git checkout at the path project-map names for it
 /// (project_checkout_missing, project-name.sh), a client's project apart unless release-window cuts it (its
@@ -788,31 +810,12 @@ fn checkout_needs(c: &Ctx) -> Vec<String> {
     projects.sort();
     projects.dedup();
     for p in projects.into_iter().filter(|p| !p.is_empty()) {
-        let d = reg
-            .as_ref()
-            .map(|r| crate::release_state::scope::repo_path(r, &p))
-            .unwrap_or_default();
-        if !d.is_empty() && Path::new(&d).join(".git").exists() {
-            continue;
-        }
         let why = if cuts.contains(&p.as_str()) {
             ", so release-window cannot cut it or read its tags here"
         } else {
             ""
         };
-        if d.is_empty() {
-            v.push(format!(
-                "{p}: project-map names no checkout for it{why} (paths in project-map.json)"
-            ));
-        } else {
-            let repo = reg
-                .as_ref()
-                .map(|r| crate::release_state::scope::repo_name(r, &p))
-                .unwrap_or_else(|| p.clone());
-            v.push(format!(
-                "{p}: no git checkout at {d}{why}: clone {repo} there"
-            ));
-        }
+        v.extend(no_checkout(reg.as_ref(), &p, why));
     }
     v
 }
@@ -1016,6 +1019,25 @@ pub(crate) fn tools_needs(c: &Ctx) -> Vec<String> {
     if std::fs::File::open(&age).is_err() {
         v.push(format!("the sops age key is missing at {age} (nightly-sync decrypts the mem0 key with it): home-config docs/host-access.md"));
     }
+    v.extend(context_needs(c));
+    v.extend(mount_needs(c));
+    v
+}
+
+/// The non-blank, non-comment lines of the file a setting names (default under the agent config).
+fn listed(c: &Ctx, var: &str, file: &str) -> Vec<String> {
+    std::fs::read_to_string(crate::var_or(var, &c.config(file)))
+        .map(|t| {
+            t.lines()
+                .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// One line per kubeconfig context the tools lanes call that this kubeconfig lacks.
+fn context_needs(c: &Ctx) -> Vec<String> {
     let kube = crate::var_or("KUBECONFIG", &c.under_home(".kube/config"));
     let have = go(
         &["kubectl", "config", "get-contexts", "-o", "name"],
@@ -1028,50 +1050,37 @@ pub(crate) fn tools_needs(c: &Ctx) -> Vec<String> {
     } else {
         Vec::new()
     };
-    let listed = |var: &str, file: &str| -> Vec<String> {
-        std::fs::read_to_string(crate::var_or(var, &c.config(file)))
-            .map(|t| {
-                t.lines()
-                    .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
-                    .map(String::from)
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let mut contexts = listed("FLEET_TOOLS_CONTEXTS_FILE", "fleet/tools-contexts");
+    let mut contexts = listed(c, "FLEET_TOOLS_CONTEXTS_FILE", "fleet/tools-contexts");
     if contexts.is_empty() {
         contexts.push("home-k3s".into());
     }
-    for ctx in contexts.iter().filter(|x| !have.contains(&x.as_str())) {
-        v.push(format!("no admin kubeconfig context {ctx} in {kube}: home-config docs/host-access.md, Cluster admin from another machine"));
-    }
-    let mounts = listed("FLEET_TOOLS_MOUNTS_FILE", "fleet/tools-mounts");
+    contexts
+        .iter()
+        .filter(|x| !have.contains(&x.as_str()))
+        .map(|ctx| format!("no admin kubeconfig context {ctx} in {kube}: home-config docs/host-access.md, Cluster admin from another machine"))
+        .collect()
+}
+
+/// One line per mount a `lease: tools` watch reads that is not mounted here.
+fn mount_needs(c: &Ctx) -> Vec<String> {
+    let mounts = listed(c, "FLEET_TOOLS_MOUNTS_FILE", "fleet/tools-mounts");
     let mounts_file = crate::var_or("FLEET_TOOLS_MOUNTS_FILE", &c.config("fleet/tools-mounts"));
-    if !mounts.is_empty() {
-        if crate::which("findmnt").is_none() {
-            v.push(format!(
-                "findmnt is not installed, so the tools mounts in {mounts_file} cannot be checked"
-            ));
-        } else {
-            // findmnt reads the mount table only, so an autofs mount counts without being woken over the network.
-            for m in mounts
-                .iter()
-                .filter(|m| !ok(&["findmnt", "-rn", "--mountpoint", m], 0))
-            {
-                let esc = go(
-                    &["systemd-escape", "-p", "--suffix=automount", m],
-                    0,
-                    false,
-                    &[],
-                );
-                let unit = if esc.code == 0 && !esc.out.trim().is_empty() {
-                    esc.out.trim().to_string()
-                } else {
-                    m.clone()
-                };
-                v.push(format!("{m} is not mounted (a lease: tools watch reads it): on the workstation it is the {unit} unit"));
-            }
-        }
+    if mounts.is_empty() {
+        return Vec::new();
     }
-    v
+    if crate::which("findmnt").is_none() {
+        return vec![format!(
+            "findmnt is not installed, so the tools mounts in {mounts_file} cannot be checked"
+        )];
+    }
+    // findmnt reads the mount table only, so an autofs mount counts without being woken over the network.
+    mounts
+        .iter()
+        .filter(|m| !ok(&["findmnt", "-rn", "--mountpoint", m], 0))
+        .map(|m| {
+            let esc = go(&["systemd-escape", "-p", "--suffix=automount", m], 0, false, &[]);
+            let unit = if esc.code == 0 && !esc.out.trim().is_empty() { esc.out.trim().to_string() } else { m.clone() };
+            format!("{m} is not mounted (a lease: tools watch reads it): on the workstation it is the {unit} unit")
+        })
+        .collect()
 }

@@ -116,16 +116,20 @@ fn unchanged(f: &Path, rec: &Value, now: i64) -> bool {
     })
 }
 
+/// True when `host` can name a record file: alphanumeric first, then alphanumerics and _ . -.
+fn record_name_ok(host: &str) -> bool {
+    host.starts_with(|ch: char| ch.is_ascii_alphanumeric())
+        && host
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'))
+}
+
 /// This machine's record in `lease-ready/<host>`: whether it may hold the lease (no no-lease marker) and what
 /// `ready` found lacking. Written whole, and only when it differs from the last or the last is
 /// FLEET_READY_REFRESH_S old.
 pub(crate) fn publish(c: &Ctx) -> i32 {
     let host = &c.me;
-    let name_ok = host.starts_with(|ch: char| ch.is_ascii_alphanumeric())
-        && host
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'));
-    if !name_ok {
+    if !record_name_ok(host) {
         eprintln!("fleet-node: this machine's name {host} cannot name a record");
         return 2;
     }
@@ -242,6 +246,68 @@ fn first_or(v: &[String], none: &str) -> String {
     v.first().cloned().unwrap_or_else(|| none.to_string())
 }
 
+/// One peer's record read as a verdict: (host, counts as ready, its line).
+fn judge(r: &Value, tools: bool, now: i64, since: i64) -> (String, bool, String) {
+    let h = r
+        .at("host")
+        .as_str()
+        .map_or_else(|| "?".to_string(), String::from);
+    let age = (now as f64 - r.at("at").as_f64().unwrap_or(0.0)).max(0.0);
+    let needs = live_needs(r, since);
+    let unready =
+        !r.at("ready").truthy() && (r.at("needs").items().is_empty() || !needs.is_empty());
+    // measured: three refreshes (FLEET_READY_REFRESH_S 1800) of silence is a peer that stopped publishing
+    if age > 5400.0 {
+        (
+            h.clone(),
+            false,
+            format!(
+                "{h}: no report for {} minutes, so it is not counted",
+                (age / 60.0).floor()
+            ),
+        )
+    } else if !r.at("candidate").truthy() {
+        (
+            h.clone(),
+            false,
+            format!("{h}: never holds the lease (its no-lease marker)"),
+        )
+    } else if unready {
+        let more = if needs.len() > 1 {
+            format!(" (+{} more)", needs.len() - 1)
+        } else {
+            String::new()
+        };
+        (
+            h.clone(),
+            false,
+            format!(
+                "{h}: not ready: {}{more}",
+                first_or(&needs, "no reason given")
+            ),
+        )
+    } else if tools && !r.at("tools_ready").truthy() {
+        let tn: Vec<String> = r
+            .at("tools_needs")
+            .items()
+            .iter()
+            .map(Value::text)
+            .collect();
+        (
+            h.clone(),
+            false,
+            format!(
+                "{h}: lease-ready, not tools-ready: {}",
+                first_or(&tn, "no reason given")
+            ),
+        )
+    } else if tools {
+        (h.clone(), true, format!("{h}: lease-ready and tools-ready"))
+    } else {
+        (h.clone(), true, format!("{h}: lease-ready"))
+    }
+}
+
 fn read_peers(tools: bool) -> Option<Peers> {
     let files = files()?;
     let (now, since) = (crate::clock::now(), fix_since());
@@ -258,66 +324,7 @@ fn read_peers(tools: bool) -> Option<Peers> {
                 false,
                 format!("{file}: its record does not parse"),
             ),
-            Some(r) => {
-                let h = r
-                    .at("host")
-                    .as_str()
-                    .map_or_else(|| "?".to_string(), String::from);
-                let age = (now as f64 - r.at("at").as_f64().unwrap_or(0.0)).max(0.0);
-                let needs = live_needs(&r, since);
-                let unready = !r.at("ready").truthy()
-                    && (r.at("needs").items().is_empty() || !needs.is_empty());
-                // measured: three refreshes (FLEET_READY_REFRESH_S 1800) of silence is a peer that stopped publishing
-                if age > 5400.0 {
-                    (
-                        h.clone(),
-                        false,
-                        format!(
-                            "{h}: no report for {} minutes, so it is not counted",
-                            (age / 60.0).floor()
-                        ),
-                    )
-                } else if !r.at("candidate").truthy() {
-                    (
-                        h.clone(),
-                        false,
-                        format!("{h}: never holds the lease (its no-lease marker)"),
-                    )
-                } else if unready {
-                    let more = if needs.len() > 1 {
-                        format!(" (+{} more)", needs.len() - 1)
-                    } else {
-                        String::new()
-                    };
-                    (
-                        h.clone(),
-                        false,
-                        format!(
-                            "{h}: not ready: {}{more}",
-                            first_or(&needs, "no reason given")
-                        ),
-                    )
-                } else if tools && !r.at("tools_ready").truthy() {
-                    let tn: Vec<String> = r
-                        .at("tools_needs")
-                        .items()
-                        .iter()
-                        .map(Value::text)
-                        .collect();
-                    (
-                        h.clone(),
-                        false,
-                        format!(
-                            "{h}: lease-ready, not tools-ready: {}",
-                            first_or(&tn, "no reason given")
-                        ),
-                    )
-                } else if tools {
-                    (h.clone(), true, format!("{h}: lease-ready and tools-ready"))
-                } else {
-                    (h.clone(), true, format!("{h}: lease-ready"))
-                }
-            }
+            Some(r) => judge(&r, tools, now, since),
         };
         if yes {
             p.ready += 1;
