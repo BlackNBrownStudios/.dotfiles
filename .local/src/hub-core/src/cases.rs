@@ -465,14 +465,14 @@ fn stem(run: &PickRun) -> String {
     format!("{}-{}", run.id, run.attempt)
 }
 
-const MARKS: [&str; 4] = ["tsv.gz", "infra", "refused", NONE];
+const MARKS: [&str; 4] = ["tsv.gz", "infra", "refused", NONE_EXT];
 
 /// Whether `run` has been read: it has rows or one of the three marks.
 pub fn done(root: &Path, run: &PickRun) -> bool {
     let d = repo_dir(root, &run.repo);
     MARKS.iter().any(|m| {
         let p = d.join(format!("{}.{m}", stem(run)));
-        if *m != NONE {
+        if *m != NONE_EXT {
             return p.exists();
         }
         // a mark from before the globs were in it stands
@@ -480,7 +480,7 @@ pub fn done(root: &Path, run: &PickRun) -> bool {
     })
 }
 
-const NONE: &str = "none";
+const NONE_EXT: &str = "none";
 const NONE_OF: &str = "no results artifact of ";
 
 /// What a none mark says: the globs asked for, so a run is read again once its repo's
@@ -688,6 +688,63 @@ impl Report {
     }
 }
 
+/// Drops a run's none mark: its repo's globs were corrected and it has results.
+fn drop_none(root: &Path, run: &PickRun) {
+    let mark = format!("{}.{NONE_EXT}", stem(run));
+    let _ = std::fs::remove_file(repo_dir(root, &run.repo).join(mark));
+}
+
+/// Whether a pass asks for its next run.
+#[derive(PartialEq)]
+enum Turn {
+    Ask,
+    /// Its owner's budget is spent.
+    Skip,
+    Capped,
+    OutOfTime,
+}
+
+/// What a pass has spent so far, against its limits.
+struct Turns {
+    cap: usize,
+    until: Option<std::time::Instant>,
+    asked: usize,
+    spent: Vec<String>,
+}
+
+impl Turns {
+    fn new(opts: &Opts) -> Turns {
+        Turns {
+            cap: opts.cap,
+            until: opts.until,
+            asked: 0,
+            spent: vec![],
+        }
+    }
+
+    fn owner(run: &PickRun) -> &str {
+        run.repo.split('/').next().unwrap_or_default()
+    }
+
+    fn next(&mut self, run: &PickRun) -> Turn {
+        if run.store.is_none() && self.spent.iter().any(|o| o == Self::owner(run)) {
+            return Turn::Skip;
+        }
+        if self.asked == self.cap {
+            return Turn::Capped;
+        }
+        if self.until.is_some_and(|t| std::time::Instant::now() >= t) {
+            return Turn::OutOfTime;
+        }
+        self.asked += 1;
+        Turn::Ask
+    }
+
+    fn deferred(&mut self, run: &PickRun) {
+        self.spent.push(Self::owner(run).to_string());
+    }
+}
+
 /// Reads each of `runs` not yet in the ledger under `root`, newest first, at most `opts.cap` of them.
 /// `fetch` gives a run's artifacts on disk, None when it has none. A fetch that fails leaves the
 /// run unmarked, so the next pass asks again. A deferred read leaves the rest of that owner's GitHub
@@ -708,24 +765,20 @@ pub fn ingest(
             && !done(root, r)
     });
     runs.sort_by(|a, b| b.started.cmp(&a.started).then(b.id.cmp(&a.id)));
-    let owner = |r: &PickRun| r.repo.split('/').next().unwrap_or_default().to_string();
-    let mut spent: Vec<String> = vec![];
-    let mut asked = 0;
+    let mut turns = Turns::new(opts);
     for (n, run) in runs.iter().enumerate() {
-        if run.store.is_none() && spent.contains(&owner(run)) {
-            rep.pending += 1;
-            continue;
+        match turns.next(run) {
+            Turn::Ask => {}
+            Turn::Skip => {
+                rep.pending += 1;
+                continue;
+            }
+            stop => {
+                rep.timed_out = stop == Turn::OutOfTime;
+                rep.pending += runs.len() - n;
+                break;
+            }
         }
-        if asked == opts.cap {
-            rep.pending += runs.len() - n;
-            break;
-        }
-        if opts.until.is_some_and(|t| std::time::Instant::now() >= t) {
-            rep.timed_out = true;
-            rep.pending += runs.len() - n;
-            break;
-        }
-        asked += 1;
         let run = run.clone();
         let tag = format!("{} run {}", run.repo, run.id);
         let mut bundle = false;
@@ -743,7 +796,7 @@ pub fn ingest(
             Err(e) if e.starts_with(junit::DEFERRED) => {
                 rep.deferred = true;
                 rep.pending += 1;
-                spent.push(owner(&run));
+                turns.deferred(&run);
                 continue;
             }
             Err(e) => {
@@ -755,10 +808,7 @@ pub fn ingest(
             .as_deref()
             .map_or(Outcome::None, |d| load_run(d, &run, bundle));
         if !matches!(outcome, Outcome::None) {
-            // a none mark whose globs were corrected
-            let _ = std::fs::remove_file(
-                repo_dir(root, &run.repo).join(format!("{}.{NONE}", stem(&run))),
-            );
+            drop_none(root, &run);
         }
         let wrote = match outcome {
             Outcome::Rows(rows, left) => {
@@ -778,7 +828,7 @@ pub fn ingest(
             }
             Outcome::None if run.store.is_none() || now - run.started >= NONE_SETTLE_SECS => {
                 rep.none += 1;
-                write_mark(root, &run, NONE, &none_why(&run))
+                write_mark(root, &run, NONE_EXT, &none_why(&run))
             }
             Outcome::None => Ok(()),
         };
