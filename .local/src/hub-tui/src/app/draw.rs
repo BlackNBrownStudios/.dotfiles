@@ -479,7 +479,7 @@ impl App {
         let (lines, sections) = match (self.tab, &self.boards, &self.infra) {
             // What needs you; the machinery is Infra's.
             (Tab::Overview, _, i) => self.root_page(i.as_ref(), w),
-            (Tab::Home, _, i) => self.home_page(i.as_ref(), now, w),
+            (Tab::Home, ..) => self.home_page(now, w),
             (Tab::Projects, ..) if !self.pv.open => self.projects_page(w),
             // One project's card stays on top of its rows. Only Rows reads the board, so the
             // other inner tabs draw while it is read or failed.
@@ -570,13 +570,8 @@ impl App {
         (crate::overviewtab::page(i, cards, self.p, w), vec![])
     }
 
-    /// Home: the cards, the night shift and the open proposals on one page.
-    fn home_page(
-        &self,
-        i: Option<&Infra>,
-        now: i64,
-        w: usize,
-    ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
+    /// Home: what needs you, the night shift and the open proposals on one page.
+    fn home_page(&self, now: i64, w: usize) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
         let mut home = self.home_build();
         match &self.proposals {
             Some(open) => home.set_proposals(open),
@@ -586,21 +581,11 @@ impl App {
             night: self.night.as_ref(),
             fixes: &self.fixes,
         };
-        // Only the work site's cards; the rest are the Overview's (`cards::site`).
-        let grid = hub_core::cards::site(&self.home_cards(&home, i), "work");
         let chain = self
             .queue
             .as_ref()
             .map(|q| hub_core::chain::Chain::strip(&self.rail(q, now), &self.line.stages, q, now));
-        let l = hometab::page(
-            &home,
-            (chain.as_ref(), &grid),
-            &self.hv,
-            &night,
-            self.p,
-            now,
-            w,
-        );
+        let l = hometab::page(&home, chain.as_ref(), &self.hv, &night, self.p, now, w);
         (l, vec![])
     }
 

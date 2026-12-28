@@ -8,10 +8,13 @@
 //! gate-id WHY                            the gates.tsv id of a gate's hold text: hold, restore, room, usage or machine (pace.sh)
 //! last-run-start < record                the epoch of the newest dispatch start whose why opens `origin=run `, nothing with none (headroom.sh)
 //! units-on --host H < live_runs          the run units the `<item> <weight> [host]` lines hold on H, empty for this machine (pace.sh)
+//! acct-rows                               `claude-acct room --json`'s answer, empty when it gave none (pace.sh acct_rows)
+//! own-free --target T --live L --gap G --mem M   the run units this machine's own starts may take: T less L, at most M, none when G is 0 (pace.sh own_room)
 //! acct-pick [--floor NAME] < rows        the account a start spends from `claude-acct room --json`: `<past pace 0|1> <dir>`, else rc 1 and `<unread>\x1f<why>`, rc 2 when the rows have no accounts (pace.sh)
 
 use super::key_text;
-use super::op::{item_is, verdict, Ops};
+use super::op::{item_is, text_out, verdict, Ops};
+use super::sys;
 use crate::call::{emit, need, Call};
 use crate::clock;
 use crate::ere::Ere;
@@ -270,6 +273,16 @@ pub fn acct_pick(rows: &Value, floor: &str) -> Pick {
     Pick::None(unread, why)
 }
 
+/// The run units this machine's own starts may take: the pace target less the live units, at most what its
+/// memory holds, and none when the pace target's room for any session (`gap`) is 0.
+fn own_free(target: i64, live: i64, gap: i64, mem: i64) -> i64 {
+    if gap > 0 {
+        (target - live).min(mem)
+    } else {
+        0
+    }
+}
+
 pub(crate) const OPS: &Ops = &[
     ("item-tag", &[], 1, |c| {
         let tag = c.word(0, "a tag")?;
@@ -298,6 +311,25 @@ pub(crate) const OPS: &Ops = &[
         Ok(0)
     }),
     ("acct-pick", &["--floor"], 0, acct_pick_op),
+    // The rows are whatever claude-acct printed: an unreadable answer is the empty text acct-pick rc 2 reads.
+    ("acct-rows", &[], 0, |_| {
+        let r = sys::acct(&["room", "--json"]);
+        Ok(text_out(r.out.trim_end_matches('\n')))
+    }),
+    (
+        "own-free",
+        &["--target", "--live", "--gap", "--mem"],
+        0,
+        |c| {
+            let n = |f| {
+                need(c, f)?
+                    .parse::<i64>()
+                    .map_err(|_| format!("own-free {f} is not a number"))
+            };
+            emit(own_free(n("--target")?, n("--live")?, n("--gap")?, n("--mem")?).to_string());
+            Ok(0)
+        },
+    ),
 ];
 
 fn acct_pick_op(c: &Call) -> Result<i32, String> {
@@ -318,6 +350,15 @@ fn acct_pick_op(c: &Call) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_free_is_target_room_clamped_by_memory() {
+        assert_eq!(own_free(9, 4, 1, 10), 5);
+        assert_eq!(own_free(9, 4, 1, 2), 2);
+        // NEGATIVE CONTROL: no gap is no room, and a full target is negative as the bash arithmetic was
+        assert_eq!(own_free(9, 4, 0, 10), 0);
+        assert_eq!(own_free(9, 12, 1, 10), -3);
+    }
     use crate::json::parse;
 
     fn v(s: &str) -> Value {
