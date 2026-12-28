@@ -197,6 +197,28 @@ make_unfillable_submodule() {
   [ ! -s "$SANDBOX/work.log" ] || fail "git work check ran on a live slot: $(cat "$SANDBOX/work.log")"
 }
 
+@test "the slot scan runs before the repo lock; under it only the occupied check runs (ar-11782)" {
+  # The scan took 34s on dotfiles at load 20 under the lock, and queued starts failed past
+  # WT_LOCK_WAIT. Under the lock the listed slot is checked again for a session, claim or pane only.
+  make_repo
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main
+  git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-2" -b agent-2 origin/main
+  cands=$(wt_slot_candidates platform "$MAIN")
+  assert_equal "$cands" $'1\n2'
+  wt_work_reason() { echo "$1" >>"$SANDBOX/work.log"; }
+  # agent-1's session opened between the scan and the lock: the pick moves to agent-2.
+  rm -f "$NOTES_FIXTURE/tmux.no-session"
+  printf 'platform-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions"
+  run wt_next_slot platform "$MAIN" "$cands"
+  assert_success
+  assert_output "2${PANEL_TAB}recycle"
+  [ ! -s "$SANDBOX/work.log" ] || fail "the git work check ran under the lock: $(cat "$SANDBOX/work.log")"
+  # NEGATIVE CONTROL: an empty list goes straight to a fresh slot.
+  run wt_next_slot platform "$MAIN" ''
+  assert_success
+  assert_output "3${PANEL_TAB}fresh"
+}
+
 @test "a pane on ANOTHER tmux server inside a worktree keeps it from being recycled" {
   make_repo
   git -C "$MAIN" worktree add --quiet "$WT_ROOT/platform-agent-1" -b agent-1 origin/main

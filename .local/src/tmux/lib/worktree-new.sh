@@ -65,13 +65,11 @@ cmd_new() {
   esac
   [ -d "$dir" ] || panel_die "not a directory: $dir"
 
-  local main repo def slot n kind path name start
+  local main repo def slot n kind path name start cands
   main=$(wt_main_repo "$dir") || panel_die "not inside a git repository: $dir"
   repo=$(wt_repo_name "$main")
 
   wt_to_agent_world
-
-  wt_repo_lock "$repo"
 
   # Prefix+F runs this with its output thrown away, so until the session exists the status
   # line is the only place to say anything.
@@ -84,7 +82,10 @@ cmd_new() {
   # old tip is landed on the new one.
   def=$(wt_default_branch "$main") || panel_die "cannot resolve the default branch of $main"
   wt_base_ref "$main" "$def" >/dev/null || panel_die "no $def in $main to branch from"
-  slot=$(wt_next_slot "$repo" "$main") || return
+  # The slow scan runs before the lock, so the lock holds only the pick (ar-11782).
+  cands=$(wt_slot_candidates "$repo" "$main")
+  wt_repo_lock "$repo"
+  slot=$(wt_next_slot "$repo" "$main" "$cands") || return
   n="${slot%%$PANEL_TAB*}"
   kind="${slot#*$PANEL_TAB}"
   path="$WT_ROOT/$repo-agent-$n"
