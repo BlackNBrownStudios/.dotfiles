@@ -28,7 +28,7 @@ mod burn_scan;
 mod burn_sources;
 pub mod changelog;
 mod check;
-mod command_words;
+pub(crate) mod command_words;
 pub mod export;
 pub mod langfuse;
 pub mod registry;

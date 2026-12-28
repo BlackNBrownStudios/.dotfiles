@@ -6,19 +6,6 @@
 
 load 'common'
 
-@test "a dirty reason names its files, so the nudge says what to land or restore" {
-  # 2026-11-04: agent-18 read "1 dirty file(s) left" and guessed; the file was a re-imported submodule.
-  run b idle 0 0 0 30 1 1 0 875 MERGED PASS 1 - 3/3 - no - External/asset-library
-  assert_output 'STALLED PR #875 merged, 1 dirty file(s) left (External/asset-library)'
-  run b idle 0 0 0 30 1 5 0 - - - 1 - - - no jobs 'a b.txt, c, d, +2 more'
-  assert_output 'STALLED 5 dirty file(s) (a b.txt, c, d, +2 more), no PR'
-  run work_blockers '' busy 0 0 0 0 1 1 0 875 MERGED PASS 1 - 3/3 - no - External/asset-library
-  assert_output '1 dirty file(s) (External/asset-library)'
-  # a session that checks its own row reads the same verdict with names as without
-  run session_finished busy 0 0 0 0 1 1 0 875 MERGED PASS 1 - 3/3 - no - External/asset-library
-  assert_failure
-}
-
 @test "dirty_names lists up to 3 paths, then a count; - when clean" {
   run dirty_names ''
   [ "$output" = - ] # assert_output - would read the expected text from stdin

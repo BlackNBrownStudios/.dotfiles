@@ -1,95 +1,11 @@
 #!/usr/bin/env bats
-# fleet-sessions bucket (src/sessions/bucket.rs): session_bucket decides which sessions the shepherd messages, so each
-# bucket is pinned from facts, and the close verdict that reads the bucket and its blockers.
+# fleet-sessions bucket (src/sessions/bucket.rs): end-to-end rows and the close verdict that reads the bucket and its blockers.
+# The classifier itself (session_bucket, work_blockers, session_finished from facts alone) is pinned in Rust:
+# src/sessions/bucket.rs tests and src/sessions/bucket/classifier_tests.rs, the same for every fleet_sessions_*.bats (ar-11827).
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 63 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
-
-@test "a finished plan waits 20m idle before DONE: all phases, removed worktree, plan-less merge (ar-167)" {
-  FLEET_IDLE_MIN=20
-  run b idle 0 0 0 19 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output 'WORKING idle 19m'
-  run b idle 0 0 0 20 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output 'DONE PR #875 merged, tree clean, all 3 phases done'
-  # the removed worktree and the plan-less merged PR are DONE paths too
-  run b idle 0 0 0 19 gone 0 0 - - - 1
-  assert_output 'WORKING idle 19m'
-  run b idle 0 0 0 20 gone 0 0 - - - 1
-  assert_output 'DONE its worktree was removed'
-  run b idle 0 0 0 19 1 0 0 875 MERGED PASS 1 - -
-  assert_output 'WORKING idle 19m'
-  run b idle 0 0 0 20 1 0 0 875 MERGED PASS 1 - -
-  assert_output 'DONE PR #875 merged, tree clean, no plan file, its PR landed'
-  # a background shell does not make a finished plan DONE early either
-  run b shell 0 0 0 19 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output 'WORKING shell'
-}
-
-@test "waiting and busy win over the session's own work facts" {
-  run b waiting 0 2 1 99 1 0 0 875 MERGED PASS 1
-  assert_output --partial 'NEEDS waiting'
-  run b busy 0 0 0 99 1 0 0 875 MERGED PASS 1
-  assert_output 'WORKING busy'
-  run b shell 0 0 0 99 1 0 0 875 MERGED PASS 1 - 1/2 x
-  assert_output 'WORKING shell'
-  run b busy 0 0 0 99 1 4 0 9 OPEN FAIL 1 - 1/3 x no
-  assert_output 'WORKING busy'
-}
-
-@test "an idle session with a heavy child is still WORKING" {
-  run b idle 0 0 1 99 1 3 0 - - - 1
-  assert_output 'WORKING heavy child process'
-}
-
-@test "idle under FLEET_IDLE_MIN is WORKING, at it the facts decide" {
-  run b idle 0 0 0 19 1 0 0 875 MERGED PASS 1
-  assert_output 'WORKING idle 19m'
-  run b idle 0 0 0 20 1 0 0 875 MERGED PASS 1 - 1/2 'ship it'
-  assert_output 'LANDED PR #875 merged, tree clean, next phase: ship it'
-}
-
-@test "no PR: dirty or ahead is STALLED, clean is CHAT, a closed PR is STALLED unless one of its own merged" {
-  run b idle 0 0 0 30 1 4 0 - - - 1
-  assert_output 'STALLED 4 dirty file(s), no PR'
-  run b idle 0 0 0 30 1 0 2 - - - 1
-  assert_output 'STALLED 2 file(s) not on the default branch, no PR'
-  run b idle 0 0 0 30 1 0 0 - - - 1
-  assert_output "CHAT clean, nothing on the branch, no plan file, no queue item: the human's conversation"
-  run b idle 0 0 0 30 1 0 0 7 CLOSED PASS 1
-  assert_output 'STALLED PR #7 closed without merging'
-  run work_blockers '' idle 0 0 0 30 1 0 0 7 CLOSED PASS 1
-  assert_output 'PR #7 closed without merging; no plan file and nothing merged'
-  # closed beside a merged PR of its own: replaced, so the plan decides as for a merge
-  run b idle 0 0 0 30 1 0 0 7 CLOSED PASS 1 - - - - - - '#8'
-  assert_output 'DONE PR #7 closed, its PRs #8 merged, no plan file, its PR landed'
-  run b idle 0 0 0 30 1 0 0 7 CLOSED PASS 1 - 1/2 'Phase 2' - - - '#8'
-  assert_output 'LANDED PR #7 closed, its PRs #8 merged, next phase: Phase 2'
-  [ -z "$(work_blockers '' idle 0 0 0 30 1 0 0 7 CLOSED PASS 1 - - - - - - '#8')" ]
-  run b idle 0 0 0 30 0 0 0 - - - 1
-  assert_output 'CHAT not in a git repo'
-}
-
-@test "work_blockers names every reason finished is false, and nothing when it is true" {
-  wb() { work_blockers "$@"; }
-  run wb '' busy 0 0 0 0 1 0 0 875 MERGED PASS 1 - 3/3 - no
-  assert_output ''
-  run wb 'aB12cd,Xy34zw' busy 0 2 0 0 1 3 0 875 MERGED PASS 0 'Tests' 1/3 'Phase 2' no
-  assert_output 'open ask aB12cd; open ask Xy34zw; nightly red after PR #875: Tests; 3 dirty file(s); commits after merged PR #875; next phase: Phase 2'
-  run wb '' busy 0 0 0 0 1 0 0 9 OPEN FAIL 1 - - - no
-  assert_output 'PR #9 open, CI FAIL; no plan file and nothing merged'
-  run wb '' busy 0 0 0 0 0 0 0 - - - 1 - - -
-  assert_output 'not in a git repo'
-  # finished and an empty blocker list are one fact: every session_finished vector agrees
-  local v
-  for v in '0 0 875 MERGED PASS 1 - 3/3 -' '0 0 875 MERGED PASS 1 - 2/3 x' '1 0 875 MERGED PASS 1 - 3/3 -' \
-           '0 2 - - - 1 - 3/3 -' '0 0 875 MERGED PASS 0 - 3/3 -' '0 0 875 MERGED PASS 1 Tests 3/3 -' \
-           '0 0 9 OPEN PASS 1 - 3/3 -' '0 0 875 MERGED PASS 1 - none -' '0 0 - - - 1 - none -' '0 0 875 MERGED PASS 1 - - -'; do
-    # shellcheck disable=SC2086
-    if session_finished busy 0 0 0 0 1 $v; then [ -z "$(work_blockers '' busy 0 0 0 0 1 $v)" ]
-    else [ -n "$(work_blockers '' busy 0 0 0 0 1 $v)" ]; fi
-  done
-}
 
 @test "repo_slug: one answer per directory a pass, a letter-or-digit key, and no two directories share a file (ar-2304)" {
   git init -q "$SANDBOX/a_b"; git -C "$SANDBOX/a_b" remote add origin 'git@github.com:o/r-1.git'
@@ -331,16 +247,6 @@ SH
   touch "$SANDBOX/doc.md"; rm -r "$HOME/.agent/queue/running"; research_item running fix
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
-}
-
-@test "a parked session is PARKED whatever its facts, so it is never nudged" {
-  run b parked 0 2 1 99 1 4 0 9 OPEN PASS 1 - 1/3 x yes
-  assert_output 'PARKED claude exited to save usage; claude-acct unpark resumes it'
-}
-
-@test "a headless run's replay (agent-core status done) is DONE whatever its facts, until reap closes it" {
-  run b done 0 2 1 99 1 4 0 9 OPEN PASS 1 - 1/3 x yes
-  assert_output 'DONE headless run ended; its window shows the transcript until fleet-dispatch reap closes it'
 }
 
 @test "end to end: a park ledger with no live claude is a PARKED row with its git facts; a live claude wins" {

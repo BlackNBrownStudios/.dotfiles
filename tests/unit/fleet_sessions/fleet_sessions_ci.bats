@@ -6,34 +6,6 @@
 
 load 'common'
 
-@test "a green PR that conflicts with the default branch is STALLED whatever the status" {
-  # 2026-10-28: five PRs conflicted on the unity-core pin while reading "WORKING shell".
-  run b shell 0 0 0 5 1 0 0 1092 OPEN PASS 1 - 1/3 x yes
-  assert_output 'STALLED PR #1092 conflicts with the default branch'
-  run b busy 0 0 1 0 1 2 0 1099 OPEN PASS 1 - - - yes
-  assert_output 'STALLED PR #1099 conflicts with the default branch'
-  # an ask still outranks it: the human is needed first
-  run b busy 0 1 0 0 1 0 0 1099 OPEN PASS 1 - - - yes
-  assert_output 'NEEDS 1 pending ask(s)'
-  # unknown or clean sync, or a conflict with no open PR, changes nothing
-  run b shell 0 0 0 5 1 0 0 1092 OPEN PASS 1 - 1/3 x -
-  assert_output 'WORKING shell'
-  run b shell 0 0 0 5 1 0 0 1092 OPEN PASS 1 - 1/3 x no
-  assert_output 'WORKING shell'
-  run b busy 0 0 0 0 1 3 0 - - - 1 - - - yes
-  assert_output 'WORKING busy'
-}
-
-@test "a merged PR suspected of turning a nightly red is STALLED, not LANDED" {
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 'Tests @f1602292 (#875)'
-  assert_output 'STALLED nightly red after PR #875: Tests @f1602292 (#875)'
-  # a nightly red wins over a dirty tree: fixing it comes first
-  run b idle 0 0 0 30 1 2 0 875 MERGED PASS 1 'Tests'
-  assert_output --partial 'STALLED nightly red'
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 1/2 'ship it'
-  assert_output --partial 'LANDED PR #875 merged, tree clean'
-}
-
 @test "main_state names each workflow whose latest decided run failed, with its last green" {
   run main_state <<<"[$(r Tests success g1 1),$(r Tests failure r1 2),$(r Checks success c1 3)]"
   assert_output "$(printf 'Tests\tr1\tg1\t-')"
@@ -138,15 +110,6 @@ load 'common'
   assert_output "$(printf 'Multi (named)\tr1\tg1\t-')"
 }
 
-@test "an open PR is STALLED when red or green-unmerged, WORKING while CI runs" {
-  run b idle 0 0 0 30 1 0 1 9 OPEN FAIL 1
-  assert_output 'STALLED PR #9 CI red'
-  run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1
-  assert_output 'STALLED PR #9 green, not merged'
-  run b idle 0 0 0 30 1 0 1 9 OPEN PENDING 1
-  assert_output 'WORKING PR #9 CI running'
-}
-
 @test "an open PR whose item closed without landing it is the item's: DONE, never green-unmerged (ar-5878)" {
   # db-527 closed cancelled with unity-core #1271 left open for a later run; agent-20 read STALLED 9.6h
   run b idle 0 0 0 30 1 0 1 1271 OPEN PASS 1 - 1/1 - - - - - 'moved:db-527 moved on (cancelled)'
@@ -177,17 +140,6 @@ load 'common'
   # a wait the facts name outranks it
   run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - 'moved:s moved on (cancelled)' 'train #12'
   assert_output 'WORKING PR #9 waiting on train #12'
-}
-
-@test "a green PR a second agent failed is never green-unmerged: DONE once its item moved on, else the fix is here (ar-5286)" {
-  run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - 'moved:s moved on (queued)' 'failed validate-s-abc'
-  assert_output 'DONE PR #9 failed validation (validate-s-abc), its item went back to the queue with the findings'
-  run b idle 0 0 0 30 1 2 1 9 OPEN PASS 1 - - - - - - - 'moved:s moved on (queued)' 'failed validate-s-abc'
-  assert_output 'STALLED PR #9 failed validation (validate-s-abc), its item went back to the queue, and work here is outside the PR'
-  run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - 'own:s,t' 'failed validate-s-abc'
-  assert_output 'STALLED PR #9 failed validation (validate-s-abc): fix its findings (agent-queue show s) and push'
-  run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - 'own:s' "validate-s-abc, a second agent's review"
-  assert_output "WORKING PR #9 waiting on validate-s-abc, a second agent's review"
 }
 
 @test "end to end: a red that failed only in a checkout fetch raises no NIGHTLY row and no nightly red stall (ar-8046)" {

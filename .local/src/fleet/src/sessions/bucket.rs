@@ -838,7 +838,7 @@ fn plan_blockers(f: &Facts, w: &mut Blockers) {
 mod tests {
     use super::*;
 
-    fn rule() -> Rule {
+    pub(super) fn rule() -> Rule {
         Rule {
             idle_min: 10,
             stale_min: 120,
@@ -1265,3 +1265,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod classifier_tests;

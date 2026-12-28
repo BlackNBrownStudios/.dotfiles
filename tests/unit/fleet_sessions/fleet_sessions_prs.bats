@@ -5,35 +5,6 @@
 
 load 'common'
 
-@test "a conflict on a red or running PR stays in its other bucket, named in the reason" {
-  # 2026-11-02: ~30 PRs drew 55 conflict nudges in 6h, most of them red or still gating.
-  run b idle 0 0 0 30 1 0 0 1092 OPEN FAIL 1 - 1/3 x yes
-  assert_output 'STALLED PR #1092 CI red, conflicts with the default branch'
-  run b idle 0 0 0 30 1 0 0 1092 OPEN PENDING 1 - 1/3 x yes
-  assert_output 'WORKING PR #1092 CI running, conflicts with the default branch'
-  run b busy 0 0 0 0 1 0 0 1092 OPEN FAIL 1 - 1/3 x yes
-  assert_output 'WORKING busy, conflicts with the default branch'
-  run b shell 0 0 0 5 1 0 0 1092 OPEN PENDING 1 - 1/3 x yes
-  assert_output 'WORKING shell, conflicts with the default branch'
-  # no checks: ready once the session is idle past FLEET_IDLE_MIN, not before
-  run b busy 0 0 0 0 1 0 0 1092 OPEN NONE 1 - 1/3 x yes
-  assert_output 'WORKING busy, conflicts with the default branch'
-  run b idle 0 0 0 19 1 0 0 1092 OPEN NONE 1 - 1/3 x yes
-  assert_output 'WORKING idle 19m, conflicts with the default branch'
-  run b idle 0 0 0 20 1 0 0 1092 OPEN NONE 1 - 1/3 x yes
-  assert_output 'STALLED PR #1092 conflicts with the default branch'
-}
-
-@test "merged is LANDED only with a clean tree and nothing after the PR" {
-  run b idle 0 0 0 30 1 2 0 875 MERGED PASS 1
-  assert_output 'STALLED PR #875 merged, 2 dirty file(s) left'
-  run b idle 0 0 0 30 1 0 3 875 MERGED PASS 0
-  assert_output 'STALLED commits after merged PR #875'
-  # ahead of main after a squash merge is normal and does not block LANDED
-  run b idle 0 0 0 30 1 0 3 875 MERGED PASS 1 - 1/2 'ship it'
-  assert_output --partial LANDED
-}
-
 @test "pr_of_head: the PR holding HEAD wins, then the branch's or upstream's; no PRs or no match is nothing (ar-2304)" {
   git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:o/c.git'
   git -C "$SANDBOX/c" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
