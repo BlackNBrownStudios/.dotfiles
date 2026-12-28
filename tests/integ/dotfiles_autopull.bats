@@ -1163,10 +1163,9 @@ STUB
   assert_success
   assert_line --index 0 '~: rebuilt q (cargo build --release)'
   assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
-  # The incoming head's build ran before the move; the pass's own build of the new head is a no-op.
+  # The incoming head's build ran before the move; the pass's own build of the new head has nothing to compile and runs no cargo.
   run grep '^cargo' "$NOTES_FIXTURE/calls.log"
-  assert_output "$(printf '%s\n' "cargo in $(build_dir)/src/.local/src/fleet into $(build_dir)/target/.local/src, checkout unmoved" \
-    "cargo in $(build_dir)/src/.local/src/fleet into $(build_dir)/target/.local/src, checkout moved")"
+  assert_output "cargo in $(build_dir)/src/.local/src/fleet into $(build_dir)/target/.local/src, checkout unmoved"
   ! compgen -G "$PUB/.local/src/target/release/q.new.*" >/dev/null || fail 'the copy was left beside the binary'
   run "$HOME/.local/bin/q"
   assert_success
@@ -1178,7 +1177,7 @@ STUB
   assert_success
   refute_output --partial 'rebuilt'
   run grep -c '^cargo' "$NOTES_FIXTURE/calls.log"
-  assert_output 2
+  assert_output 1
 }
 
 @test "negative control: a merge a local file will refuse builds no incoming head and puts nothing in the checkout (ar-8495, ar-9873)" {
@@ -1296,15 +1295,15 @@ notes_install() {
   assert_equal "$(cat "$PUB/f")" v2
 }
 
-@test "a staged build runs under the pass lock and any other after it, under the after lock, each holding the one build slot, and the shell pass skips silently while another holds the pass lock, stamp unwritten (ar-7, ar-10369)" {
+@test "a staged build runs under the pass lock and any other after it, under the after lock, each holding the one build slot, the staged one under the deploy's claim on the slot that it does not inherit, and the shell pass skips silently while another holds the pass lock, stamp unwritten (ar-7, ar-10369, ar-11632)" {
   command -v flock >/dev/null 2>&1 || skip 'no flock here'
   rust_tool fleet agent-queue 500 front
   rust_tool agent-web agent-web 500
-  sed -i '2i c="$XDG_CACHE_HOME/dotfiles-autopull"; flock -n "$c/pass.lock" true && p=free || p=held; flock -n "$c/after.lock" true && a=free || a=held; flock -n "$c/build/build.lock" true && b=free || b=held; for l; do :; done; echo "cargo of $l: pass lock $p, after lock $a, build slot $b" >>"$NOTES_FIXTURE/calls.log"' "$SANDBOX/bin/cargo"
+  sed -i '2i c="$XDG_CACHE_HOME/dotfiles-autopull"; flock -n "$c/pass.lock" true && p=free || p=held; flock -n "$c/after.lock" true && a=free || a=held; flock -n "$c/build/build.lock" true && b=free || b=held; flock -n "$c/build/build.first" true && f=free || f=held; ls -l /proc/$$/fd 2>/dev/null | grep -q build.first && i=inherited || i=closed; for l; do :; done; echo "cargo of $l: pass lock $p, after lock $a, build slot $b, deploy claim $f ($i)" >>"$NOTES_FIXTURE/calls.log"' "$SANDBOX/bin/cargo"
   run "$PULL" --now "$PUB"
   assert_success
-  assert_called 'cargo of agent-queue: pass lock held, after lock free, build slot held'
-  assert_called 'cargo of agent-web: pass lock free, after lock held, build slot held'
+  assert_called 'cargo of agent-queue: pass lock held, after lock free, build slot held, deploy claim held (closed)'
+  assert_called 'cargo of agent-web: pass lock free, after lock held, build slot held, deploy claim free (closed)'
   assert_not_called 'cargo of agent-web: pass lock held'
   run grep -E '\] --now .+: the pass held the pass lock [0-9]+s$' "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
   assert_success

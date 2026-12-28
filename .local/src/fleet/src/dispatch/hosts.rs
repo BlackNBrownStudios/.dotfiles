@@ -210,9 +210,14 @@ fn full_why(hr: &Value) -> Option<String> {
 
 /// The memory, kB, one settled session is charged: the mean of the `s <kB> <age>` lines of a
 /// `mem` section whose age is at least `settle` seconds, whole kB, when that is a kB or more
-/// (`mem_figure`).
+/// (`mem_figure`). With two or more settled, the largest is set apart: what it holds is already in
+/// what the machine holds, and one build in it is no size for a session. A plain mean of two read
+/// 82 -> 797 -> 1214 MiB on razer-laptop on 2026-12-28 as one session's build grew to 2.3 GB, and
+/// with every young session charged that, its room went from 97 sessions to 0 (ar-11669). The
+/// median was not taken: razer's 29 settled sessions that day read 134 MiB by it, 437 by the mean,
+/// with builds in a third of them.
 pub fn mem_figure(mem: &str, settle: f64) -> Option<i64> {
-    let (mut total, mut n) = (0.0, 0u32);
+    let (mut total, mut n, mut top) = (0.0, 0u32, 0.0f64);
     for l in mem.lines() {
         let f: Vec<&str> = l.split_whitespace().collect();
         if let ["s", kb, age, ..] = f[..] {
@@ -220,9 +225,14 @@ pub fn mem_figure(mem: &str, settle: f64) -> Option<i64> {
                 if age >= settle {
                     total += kb;
                     n += 1;
+                    top = top.max(kb);
                 }
             }
         }
+    }
+    if n > 1 {
+        total -= top;
+        n -= 1;
     }
     let mean = total / f64::from(n);
     (n > 0 && mean >= 1.0).then_some(mean as i64)
@@ -538,17 +548,37 @@ mod tests {
     }
 
     #[test]
-    fn a_session_is_charged_the_mean_of_the_settled_ones() {
-        let mem = "mem 100 50 - - - 0 0\ns 3000 600\ns 1000 900\ns 9000 10\nx 5 5\n";
-        assert_eq!(mem_figure(mem, 300.0), Some(2000));
+    fn a_session_is_charged_the_mean_of_the_settled_ones_but_the_largest() {
+        let mem = "mem 100 50 - - - 0 0\ns 3000 600\ns 1000 900\ns 2000 400\ns 9000 10\nx 5 5\n";
+        // 9000 is young, 3000 the largest settled one, set apart
+        assert_eq!(mem_figure(mem, 300.0), Some(1500));
+        // one settled is its own figure: nothing to set apart
         assert_eq!(mem_figure(mem, 700.0), Some(1000));
         // the mean truncates to whole kB
-        assert_eq!(mem_figure("s 1 9\ns 2 9\n", 5.0), Some(1));
+        assert_eq!(mem_figure("s 1 9\ns 2 9\ns 9 9\n", 5.0), Some(1));
         // NEGATIVE CONTROL: none settled, a mean under 1 kB, and a section with no session line
         assert_eq!(mem_figure(mem, 1000.0), None);
         assert_eq!(mem_figure("s 0 900\n", 300.0), None);
         assert_eq!(mem_figure("mem 1 1 - - - 0 0\n", 0.0), None);
         assert_eq!(mem_figure("", 0.0), None);
+    }
+
+    #[test]
+    fn one_build_does_not_move_the_figure_razer_2026_12_28() {
+        // Replay, MiB: two settled sessions at 82 while one of them grew to 1500 then 2346 for a
+        // build. The mean read 82 -> 791 -> 1214 and razer-laptop's room went 97 -> 0 (ar-11669).
+        let at = |build: i64| format!("s {} 3600\ns {} 3600\n", 82 * 1024, build * 1024);
+        for build in [82, 1500, 2346] {
+            assert_eq!(
+                mem_figure(&at(build), 300.0),
+                Some(82 * 1024),
+                "build at {build} MiB"
+            );
+        }
+        // NEGATIVE CONTROL: a second build does move it (to 791 MiB), so a host where builds are
+        // the usual size is charged for them.
+        let most = "s 83968 3600\ns 1536000 3600\ns 2402304 3600\n";
+        assert_eq!(mem_figure(most, 300.0), Some(809984));
     }
 
     #[test]
