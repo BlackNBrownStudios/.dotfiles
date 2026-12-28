@@ -112,10 +112,16 @@ fn cut_items(c: &Call) -> Result<Vec<Value>, Fail> {
 }
 
 /// outcomes_latest's rows as `{session_id: row}`, kept to the sessions `items` name and, given
-/// `runners`, to the runner rows updated since it. The rows are
+/// `subagents`, to those with a subagent run since it, and given `runners`, to the runner rows
+/// updated since it. The rows are
 /// read a line at a time and any other row is dropped as it is parsed, as the jq read them
 /// with `inputs`, so memory follows the window and not the store (ar-9434).
-fn named_outcomes(c: &Call, items: &[Value], runners: Option<i64>) -> Result<Value, Fail> {
+fn named_outcomes(
+    c: &Call,
+    items: &[Value],
+    subagents: Option<i64>,
+    runners: Option<i64>,
+) -> Result<Value, Fail> {
     let named: HashSet<&str> = items.iter().flat_map(crate::bench::items::sids).collect();
     let f = need(c, "--outcomes")?;
     let file = std::fs::File::open(f).map_err(|e| Fail::Read(format!("{f}: {e}")))?;
@@ -132,10 +138,11 @@ fn named_outcomes(c: &Call, items: &[Value], runners: Option<i64>) -> Result<Val
                         .and_then(epoch)
                         .is_some_and(|e| e >= since)
             });
+            let ran = subagents.is_some_and(|t| models::subagent_runs(&r, t).next().is_some());
             let Some(s) = r
                 .at("session_id")
                 .as_str()
-                .filter(|s| runner || named.contains(s))
+                .filter(|s| runner || ran || named.contains(s))
             else {
                 continue;
             };
@@ -191,7 +198,7 @@ fn json_op(c: &Call) -> Result<(), Fail> {
     let by = c.flag("--by").unwrap_or("");
     let now: i64 = whole(c, "--now")?;
     let (since, calls) = runners(c, by, now, &days);
-    let outcomes = named_outcomes(c, &items, since)?;
+    let outcomes = named_outcomes(c, &items, models::subagents_since(by, now, &days), since)?;
     let sessions = first_or_empty(c, "--sessions")?;
     let (lane_log, voids) = (
         text_or_empty(c, "--lane-log")?,
