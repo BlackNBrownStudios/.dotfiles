@@ -32,12 +32,16 @@ pub(super) struct Gate<'a> {
 fn plan_ask(root: &Path, plan: &str, keep: impl Fn(&Ask) -> bool) -> Option<String> {
     files(root, Scope::All).into_iter().find_map(|f| {
         let ask = Ask::read(&f)?;
-        let resume = ask.get("resume");
-        let mut words = resume.split_whitespace();
-        let mine = words.any(|w| w == "plan-epic-answer")
-            && words.next().is_some_and(|p| same_plan(p, plan));
+        let mine = resume_plan(ask.get("resume")).is_some_and(|p| same_plan(p, plan));
         (mine && keep(&ask)).then(|| ask.id_or(&f).to_string())
     })
+}
+
+/// The plan a `run: plan-epic-answer <plan> <project>` resume names: everything up to its last word, so a
+/// path with a space in it stays whole (a project name has none).
+fn resume_plan(resume: &str) -> Option<&str> {
+    let (_, rest) = resume.split_once("plan-epic-answer ")?;
+    rest.trim_end().rsplit_once(' ').map(|(p, _)| p)
 }
 
 /// One plan at `a` and `b`: the same path, or the same file name with either in a `_live/` mirror.
@@ -199,7 +203,16 @@ pub(super) fn gate(n: &dyn Notes, g: &Gate, plan: &str) -> Result<(), i32> {
 
 #[cfg(test)]
 mod tests {
-    use super::same_plan;
+    use super::{resume_plan, same_plan};
+
+    #[test]
+    fn a_resume_names_its_plan_whole_though_its_path_has_a_space() {
+        assert_eq!(
+            resume_plan("run: plan-epic-answer /t/sb space/my-plan.md level"),
+            Some("/t/sb space/my-plan.md")
+        );
+        assert_eq!(resume_plan("run: other /p.md level"), None);
+    }
 
     #[test]
     fn a_plan_is_its_path_or_its_live_mirror_never_another_projects_plan_of_one_name() {
