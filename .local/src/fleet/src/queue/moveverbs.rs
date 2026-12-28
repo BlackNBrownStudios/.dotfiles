@@ -823,12 +823,7 @@ pub fn move_(args: &[String]) -> i32 {
                 Err(rc) => return rc,
             };
             match move_locked(s, &m, &ends) {
-                Ok(Some(mv)) => {
-                    if m.to == "done" && m.status == "ok" && m.plan.is_empty() {
-                        handplan::stamp(&mv.dest);
-                    }
-                    mv
-                }
+                Ok(Some(mv)) => handplan::on_close(&m, mv),
                 Ok(None) => return 0,
                 Err(rc) => return rc,
             }

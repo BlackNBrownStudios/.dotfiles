@@ -4,6 +4,7 @@
 //! queue merged with no session included. agent-land alone did this at its own landing, so 25 of 49
 //! items reap closed on a merged PR left their box open (2026-12-22, ar-11443).
 
+use super::moveverbs::{Move, Moved};
 use super::owners;
 use super::plan;
 use super::planscan::record;
@@ -13,9 +14,18 @@ use crate::store::set::{pair, write_header, Pair};
 use std::fs;
 use std::path::Path;
 
+/// A move to done ok whose caller names no plan (`--plan`) first writes the item's hand plan on it, for
+/// plantick to tick; any other move passes through.
+pub(super) fn on_close(m: &Move, mv: Moved) -> Moved {
+    if m.to == "done" && m.status == "ok" && m.plan.is_empty() {
+        stamp(&mv.dest);
+    }
+    mv
+}
+
 /// Writes its hand plan on `item`, a done item file, when it landed a PR, names no plan and has one. A
 /// header that cannot be written is a warning, never a failed close: the box stays open, as it was.
-pub(super) fn stamp(item: &Path) {
+fn stamp(item: &Path) {
     let Ok(text) = fs::read(item) else { return };
     let pairs = header(
         &String::from_utf8_lossy(&text),
