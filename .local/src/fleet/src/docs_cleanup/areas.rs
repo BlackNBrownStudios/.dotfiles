@@ -199,7 +199,7 @@ fn area(n: &Night, a: &str, words: &str, skill: &str, row: Option<&Row>, t: &mut
     if n.dry {
         return println!("docs-cleanup: would queue {slug}: {task}");
     }
-    add(n, a, &slug, &task, t);
+    add(a, &slug, &task, t);
 }
 
 /// `${dir/#$HOME/\~}`.
@@ -217,7 +217,7 @@ fn tilde(dir: &std::path::Path) -> String {
 /// orders the fleet's own housekeeping (agent-queue's order, item-list --order); a row the add files
 /// keeps the priority, not the tag, and an open twin row it lands on takes both, with this brief
 /// (agent-queue file_story).
-fn add(n: &Night, a: &str, slug: &str, task: &str, t: &mut Tally) {
+fn add(a: &str, slug: &str, task: &str, t: &mut Tally) {
     let ran = QUEUE
         .call(&[
             "add",
@@ -239,7 +239,7 @@ fn add(n: &Night, a: &str, slug: &str, task: &str, t: &mut Tally) {
     eprintln!("{out}");
     match ran.rc {
         0 => t.filed.push(format!("queued {slug}")),
-        5 => held_line(n, a, slug, out, t),
+        5 => held_line(a, slug, out, t),
         // Exit 6 is the board's intake gate or the board's own refusal (QUEUE.md "Admission"), told
         // apart by the gate's notes-cli gate.rs wording. The gate says the board takes a session's
         // row only as an evidenced fault: that is the human's standing policy since 11-29
@@ -259,7 +259,7 @@ fn add(n: &Night, a: &str, slug: &str, task: &str, t: &mut Tally) {
 }
 
 /// Exit 5: the board took the pass, and its `held <slug> -> <board>:<id>` line names the row.
-fn held_line(n: &Night, a: &str, slug: &str, out: &str, t: &mut Tally) {
+fn held_line(a: &str, slug: &str, out: &str, t: &mut Tally) {
     let target = out.lines().find_map(|l| {
         let (_, rest) = l.strip_prefix("held ")?.split_once(' ')?;
         let to = rest.strip_prefix("-> ")?.split(' ').next()?;
