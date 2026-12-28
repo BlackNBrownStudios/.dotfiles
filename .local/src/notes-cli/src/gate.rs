@@ -53,7 +53,7 @@ const ASKED: &str = "requested";
 const RANKED: &str = "quick-fault";
 
 /// The words every gate refusal carries. The shell tells a gate refusal from a pause (both
-/// exit 6) by them: inbox-triage `route.sh` `file_routed`, `scout-row.sh`, `agentctl-docs-cleanup`
+/// exit 6) by them: inbox-triage `route.sh` `file_routed`, `agentctl-docs-cleanup`
 /// and `agentctl-inbox-plan`. Change them only with those readers.
 pub(crate) const GATE_MARK: &str = "takes a session's row only as an evidenced fault";
 

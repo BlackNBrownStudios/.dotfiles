@@ -282,7 +282,7 @@ pub fn admit(w: &World, a: &Admit, land_pull: impl FnOnce() -> bool) -> Result<A
         ..Admitted::default()
     };
     if a.running && !a.after.is_empty() {
-        writers::check_after(&w.dir, a.after, a.slug)?;
+        writers::check_after(&w.dir, "", a.after, a.slug)?;
         writers::start_gate(
             w,
             a.slug,

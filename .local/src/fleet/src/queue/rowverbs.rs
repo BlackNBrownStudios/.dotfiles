@@ -10,6 +10,7 @@ use super::addsteps::project_resolve;
 use super::setverbs::{exclusive, find, item_set, set_header, synced};
 use super::story::{self, Notes};
 use super::{gate, hold, lists, owners, setops, store};
+use crate::stdin;
 use crate::store::set::{rewrite, write_header};
 use project_map::Registry;
 use std::io::IsTerminal;
@@ -241,7 +242,7 @@ pub fn edit(args: &[String]) -> i32 {
     } else if std::io::stdin().is_terminal() {
         String::new()
     } else {
-        setops::stdin().trim_end_matches('\n').to_string()
+        stdin().trim_end_matches('\n').to_string()
     };
     if task.trim().is_empty() {
         return die("no task: pass it as arguments or on stdin");

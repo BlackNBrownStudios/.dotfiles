@@ -92,6 +92,8 @@ BRANCH=master
 # and SSH_KEY set above; its own defaults are the agent store's.
 # shellcheck source=../lib/store-remote.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-remote.sh"
+# shellcheck source=../lib/git-locks.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/git-locks.sh"
 # shellcheck source=../lib/dispatch-wake.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/dispatch-wake.sh"
 # shellcheck source=../lib/frontmatter.sh
@@ -109,9 +111,6 @@ SYNC_NO_BACKUP=0 # mechanism: a flag a caller sets for one sync, not an operator
 # How long backup may go without taking HEAD while origin answers, before the page: an hour of a
 # dead backup rather than one bad Wi-Fi moment. Time, not a run count: write hooks run many syncs.
 BACKUP_ALERT_AFTER_S=3600
-# A git killed mid-write leaves .git/index.lock, and every commit after it fails. One older than
-# this that no process holds open is that leftover: a live git holds its lock for seconds.
-STALE_LOCK_MIN=10
 # A sync that could not commit exits this, outside the unit's SuccessExitStatus=1, so the unit
 # fails: on 2026-11-18 a stale index.lock failed every ~/.agent commit for two hours as clean runs.
 EXIT_NO_COMMIT=3
@@ -668,12 +667,13 @@ remotes() { local r; for r in origin backup; do [ "$r$SYNC_NO_BACKUP" = backup1 
 #   A move back toward queued, or two copies in one state, still conflict. Why: the fleet home moved hc-1428 to
 #   running while razer-laptop ran it to done, and the rename/delete stopped the store (2026-11-30, ar-7188); and the
 #   review copy of ar-9215 won whole over dispatch's running one, so it sat in review with no session (ar-9075).
+# - a queued twin one side kept as slug_twins' oldest name, whose dropped copy the other side then started or closed
+#   (conflict_twins): the twin goes and the moved copy stays whole (ar-11323).
 # Prints the merge commit; rc 1, and nothing written but objects and merge-item's lost/ copy (named by
 # content, so a retry finds it), when any conflict is another kind.
 settle_closes() {
-  local ref="$1" tree p side other base at idx t rc=0 paths=() keep=() mb="" bp win lose how
-  local tmp blob mode
-  declare -A done_at=() move_from=()
+  local ref="$1" tree p side other base at idx t rc=0 paths=() keep=() mb="" bp win lose how tmp blob mode twins=()
+  declare -A done_at=() move_from=() twin_of=()
   tree=$(head -n 1 <<<"$2")
   mapfile -t paths < <(tail -n +2 <<<"$2" | sed '/^$/d')
   [ "${#paths[@]}" -gt 0 ] || return 1
@@ -687,9 +687,10 @@ settle_closes() {
       done_at[${p##*/}]="$side $p"
     done
   done
+  while read -r p side at; do twin_of[${p##*/}]=1 twins+=("${p##*/}") done_at[${at##*/}]=${done_at[${at##*/}]:-"$side $at"}; done < <(conflict_twins "$ref" "$tree" "${paths[@]}")
   for p in "${paths[@]}"; do
     base=${p##*/}
-    [ -z "${done_at[$base]:-}" ] && [ -z "${move_from[$base]:-}" ] || continue
+    [ -z "${done_at[$base]:-}" ] && [ -z "${move_from[$base]:-}" ] && [ -z "${twin_of[$base]:-}" ] || continue
     # One merge base only: merge-tree merges a criss-cross against a virtual base this cannot read.
     [ -n "$mb" ] || { mb=$(g merge-base --all HEAD "$ref") && [ "$(wc -l <<<"$mb")" = 1 ]; } || return 1
     move_from[$base]=$(move_winner "$ref" "$mb" "$base" "${paths[@]}") || return 1
@@ -731,8 +732,8 @@ settle_closes() {
   rm -f "$idx"
   [ "$rc" = 0 ] || return 1
   how="the close kept for"
-  [ "${#move_from[@]}" -eq 0 ] || how=settled
-  g commit-tree "$t" -p HEAD -p "$ref" -m "$3, $how ${keep[*]}"
+  [ "${#move_from[@]}" -eq 0 ] && [ "${#twins[@]}" -eq 0 ] || how=settled
+  g commit-tree "$t" -p HEAD -p "$ref" -m "$3, $how ${keep[*]}${twins[*]:+, a twin dropped: ${twins[*]}}"
 }
 
 # move_winner <ref> <merge base> <file name> <conflict path>... -> `<merge|whole> <winning side> <its
@@ -832,21 +833,18 @@ commit_paths() {
 # clear_stale_lock: remove the index.lock or ref lock a killed git left; a crash mid-commit leaves
 # HEAD.lock or the branch's, mid-fetch a remote branch's, and every commit or fetch after it fails
 # on "cannot lock ref" (~/.notes, 2026-11-20, ar-2940). Run under the sync lock, so no other
-# store-sync is in git here; a lock younger than STALE_LOCK_MIN or held open stays, and so does
-# every lock on a machine with no fuser to ask. git closes a ref lock before renaming it, so for
-# those the age is the guard. A killed gc leaves objects/maintenance.lock, and every auto gc after it
+# store-sync is in git here; which lock is dead is git_lock_clear's rule (lib/git-locks.sh).
+# A killed gc leaves objects/maintenance.lock, and every auto gc after it
 # exits 0 having done nothing: hp-victus's store grew from about 2G to 72G in a week (ar-10933).
 clear_stale_lock() {
-  local lk at r locks=("$STORE/.git/index.lock" "$STORE/.git/HEAD.lock" "$STORE/.git/refs/heads/$BRANCH.lock"
+  local lk r out rc locks=("$STORE/.git/index.lock" "$STORE/.git/HEAD.lock" "$STORE/.git/refs/heads/$BRANCH.lock"
     "$STORE/.git/objects/maintenance.lock")
   for r in $(remotes); do locks+=("$STORE/.git/refs/remotes/$r/$BRANCH.lock"); done
   for lk in "${locks[@]}"; do
-    [ -e "$lk" ] && [ -n "$(find "$lk" -maxdepth 0 -mmin +"$STALE_LOCK_MIN" 2>/dev/null)" ] || continue
-    command -v fuser >/dev/null 2>&1 \
-      || { log "WARN: $lk is over ${STALE_LOCK_MIN}m old, and with no fuser to check for a holder it stays"; continue; }
-    [ -z "$(fuser "$lk" 2>/dev/null)" ] || continue
-    at=$(date -r "$lk" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo 'an unknown time')
-    rm -f "$lk" && log "WARN: removed $lk, left at $at by a git that no longer holds it"
+    [ -e "$lk" ] || continue
+    rc=0
+    out=$(git_lock_clear "$lk") || rc=$?
+    [ "$rc" = 1 ] || log "WARN: $out"
   done
   return 0
 }
@@ -966,11 +964,15 @@ apply_local_excludes() {
 # what came in differs from it. A close arrives as a move into queue/done and a release of a held item as
 # an edit of a queued file, so renames are off and an edit counts with an add. No pipe into grep -q: its
 # early exit would SIGPIPE a long diff, and pipefail would read the match as none.
+# A hold a peer lifted arrives as a deleted file under holds/, and wakes dispatch as a release here does.
 wake_on_pull() {
   [ "$STORE_NAME" = agent ] && [ -n "${SYNC_BASE:-}" ] || return 0
-  [ -n "$(g diff --no-renames --diff-filter=AM --name-only "$SYNC_BASE" HEAD -- queue/queued queue/done queue/events 2>/dev/null)" ] || return 0
+  local lifted
+  lifted=$(g diff --no-renames --diff-filter=D --name-only "$SYNC_BASE" HEAD -- holds 2>/dev/null)
+  [ -n "$lifted" ] || [ -n "$(g diff --no-renames --diff-filter=AM --name-only "$SYNC_BASE" HEAD -- queue/queued queue/done queue/events 2>/dev/null)" ] || return 0
   fleet-lease held >/dev/null 2>&1 || return 0
-  dispatch_wake "store-sync pulled a change in queue/"
+  if [ -n "$lifted" ]; then dispatch_release_wake "store-sync pulled a hold release: ${lifted//$'\n'/ }"
+  else dispatch_wake "store-sync pulled a change in queue/"; fi
 }
 
 # reload_on_pull -- a sync that pulled a change to settings/overrides re-arms the timers: a runner switched

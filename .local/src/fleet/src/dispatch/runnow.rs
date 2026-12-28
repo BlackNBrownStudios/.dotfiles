@@ -6,7 +6,7 @@
 //! items as JSON on stdin, as `jq -s` did, and refuses a stdin that does not parse, as jq failed:
 //! pass-order --now N --fresh-h H            the items in the order a pass tries them, one JSON line each (queue.sh pass_order)
 //! preempt-victims --now N --fresh-h H --me HOST --units U   `<slug> <server> <session> <sessions>` of each runner session a run-now item of U units may park (queue.sh)
-//! starved-items --now N --fresh-h H --cut EPOCH             `<slug> (<priority>[, red][, ask], queued <time>)` of each urgent, high or run-now item queued (`t`) before EPOCH (status.sh starved_items)
+//! starved-items --now N --fresh-h H --cut EPOCH             `<slug> (<priority>[, red][, ask], queued <time>)` of each urgent, high or run-now item queued (`t`) before EPOCH (`starved`, starved.rs)
 
 use super::op::{lines, Ops};
 use crate::call::{need, whole, Call};
@@ -185,7 +185,7 @@ pub fn preempt_victims(
         .collect())
 }
 
-/// status.sh `starved_items`: the urgent, high and run-now items whose `t` is before `cut`, oldest
+/// The former bash `starved_items`: the urgent, high and run-now items whose `t` is before `cut`, oldest
 /// first, each as its slug, priority, the red or ask mark and its queued time.
 pub fn starved_items(
     items: &[Value],

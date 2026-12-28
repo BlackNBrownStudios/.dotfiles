@@ -96,14 +96,8 @@ setup_rows() {
 }
 
 # ar-10975: a failed read counted as a queued row, and a failed walk as a board with no row to take.
-@test "fill: a promote that cannot read its rules fails the fill and counts no row; a refusal does not fail it" {
+@test "fill: a fill queues every ready row and counts each" {
   setup_rows
-  promote_exits() { FAIL_RC=$1 store_fails promote-row fill_day; echo "rc=$? filled=$FILLED drained=[$FILL_DRAINED]"; }
-  DRY=0 JUDGE_RC='' run promote_exits 78   # promote.rs Rules::load, EX_CONFIG
-  assert_line 'rc=1 filled=0 drained=[]'
-  DRY=0 JUDGE_RC='' run promote_exits 1   # refused
-  assert_line 'rc=0 filled=0 drained=[1]'
-  assert_equal "$(queued_slugs)" ''
   DRY=0 JUDGE_RC='' run fill_day
   assert_success
   assert_equal "$(queued_slugs)" 'ga-1 ga-2'
@@ -122,14 +116,42 @@ setup_rows() {
   assert_failure 1
   assert_output --partial 'the open rows could not all be read'
   refute_output --partial 'no open row to promote'
-  # The judge's read answered and the picks' read failed: the pass walks the board again.
-  picks_unread() { store_fails day-picks fill_day; echo "rc=$? drained=[$FILL_DRAINED]"; }
+}
+
+@test "fill: picks that could not be read fail the fill and leave the board undrained; a failed judge fails it too, and the judged picks are still queued" {
+  setup_rows
+  filled() { fill_day; echo "rc=$? filled=$FILLED drained=[$FILL_DRAINED]"; }
+  # The judge's read answers and the picks' read fails: the pass walks the board again.
+  picks_unread() { settings_unread; filled; }
   DRY=0 JUDGE_RC='' run picks_unread
-  assert_line 'rc=1 drained=[]'
+  assert_line 'rc=1 filled=0 drained=[]'
   assert_output --partial 'fill: the open rows could not all be read'
-  # The judge's read failed and the picks' read answered: the fill fails, and the picks are still queued.
-  DRY=0 JUDGE_RC='' run store_fails unjudged fill_day
-  assert_failure 1
+  assert_equal "$(queued_slugs)" ''
+  # The judge fails on a row no verdict covers: the fill fails, and the picks are still queued.
+  row game agent ga-9 "- [ ] fix(game): the bots miss <!-- id:ga-9 -->"
+  stub judge-stub 'echo "rate limited" >&2; exit 7'
+  DRY=0 JUDGE_RC='' run filled
+  assert_line 'rc=1 filled=2 drained=[1]'
+  assert_equal "$(queued_slugs)" 'ga-1 ga-2'
+}
+
+@test "fill: a promote that cannot read its rules fails the fill and counts no row; a refusal does not fail it" {
+  setup_rows
+  filled() { fill_day; echo "rc=$? filled=$FILLED drained=[$FILL_DRAINED]"; }
+  echo '{}' > "$SANDBOX/no-tier3.json"
+  DISPATCH_CLEANUP_NOT='' DISPATCH_CLASSES="$SANDBOX/no-tier3.json" DRY=0 JUDGE_RC='' run filled
+  assert_line 'rc=1 filled=0 drained=[]'
+  assert_output --partial 'tier3 cleanup_not is not set'
+  assert_equal "$(queued_slugs)" ''
+  # The queue refuses each add: every read was made, so the board is drained and the fill is no failure.
+  stub agent-queue "[ \"\$1\" != add ] || { echo refused >&2; exit 1; }; exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\""
+  DRY=0 JUDGE_RC='' run filled
+  assert_line 'rc=0 filled=0 drained=[1]'
+  # NEGATIVE CONTROL: the queue takes them again, and both rows are queued.
+  stub agent-queue "exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\""
+  assert_equal "$(queued_slugs)" ''
+  DRY=0 JUDGE_RC='' run filled
+  assert_line 'rc=0 filled=2 drained=[1]'
   assert_equal "$(queued_slugs)" 'ga-1 ga-2'
 }
 
@@ -216,15 +238,22 @@ setup_rows() {
   assert_output --partial 'fill --wake: promote: 2 row(s) queued on a board save'
   assert_equal "$(queued_slugs)" 'ga-1 ga-2'
   assert_not_called 'wt new'
-  # A save during the round (the stub touches the flag in its first round) gets one more round, DISPATCH_PROMOTE_ROUNDS at most.
+  # A save during the round (the first queue write saves a third row) gets one more round, DISPATCH_PROMOTE_ROUNDS at most.
+  printf -v ga3 '%s\t%s' ga-3 "- [ ] fix(game): wire the keys ga-3 $T #rbw/infra/x <!-- id:ga-3 -->"
+  export ga3
+  stub agent-queue "[ \"\$1\" != add ] || [ -e \"$BATS_TEST_TMPDIR/saved\" ] || { : > \"$BATS_TEST_TMPDIR/saved\"; printf '%s\\n' \"\$ga3\" >> \"$NOTES_FIXTURE/rows.game.agent\"; touch -d '+1 min' \"$DISPATCH_PROMOTE_WAKE\"; }
+exec '$REPO_ROOT/.local/bin/agent-queue' \"\$@\""
+  local rounds
+  for rounds in 2 1; do
+    rm -f "$AGENT_QUEUE_DIR"/queued/*.md "$BATS_TEST_TMPDIR/saved"
+    touch "$DISPATCH_PROMOTE_WAKE"
+    : > "$NOTES_FIXTURE/rows.game.agent"; a_ready_row ga-1; a_ready_row ga-2
+    DISPATCH_PROMOTE_ROUNDS=$rounds run cmd_fill --wake
+    [ -e "$BATS_TEST_TMPDIR/saved" ] || fail "the stub never saw a queue write"
+    # NEGATIVE CONTROL: with one round allowed, the row saved mid-round waits.
+    if [ "$rounds" = 2 ]; then assert_equal "$(queued_slugs)" 'ga-1 ga-2 ga-3'; else assert_equal "$(queued_slugs)" 'ga-1 ga-2'; fi
+  done
   rm "$AGENT_QUEUE_DIR"/queued/*.md
-  export DISPATCH_PROMOTE_ROUNDS=2
-  saved_mid_round() {   # in run's subshell, so the stub leaves the real promote_ready to the rest of the test
-    promote_ready() { echo round >> "$BATS_TEST_TMPDIR/rounds"; [ -e "$BATS_TEST_TMPDIR/saved" ] || { : > "$BATS_TEST_TMPDIR/saved"; touch -d '+1 min' "$DISPATCH_PROMOTE_WAKE"; }; }
-    cmd_fill --wake
-  }
-  run saved_mid_round
-  assert_equal "$(wc -l < "$BATS_TEST_TMPDIR/rounds")" 2
   # The rows go back on the board, so each control below has rows a save would queue.
   : > "$NOTES_FIXTURE/rows.game.agent"; a_ready_row ga-1; a_ready_row ga-2
   # NEGATIVE CONTROL: another promote holds .promote, so this one queues nothing.

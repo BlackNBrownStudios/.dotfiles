@@ -284,6 +284,31 @@ $(idjob lint SUCCESS 50461303789 12 2026-12-18T10:00:00Z 2026-12-18T10:01:00Z)")
   assert_output 'FAIL false 3,3,-'
 }
 
+# ar-11446: 3 PR shards from 2026-12-16 to 12-18 (run 50243487040 job 154963206770) failed in seconds on an exec
+# the node's kubelet never answered, so the script of that step never started.
+@test "pr_ci_steps: a job whose pod exec got no answer is a rerunnable infra cut at any length" {
+  local pr exec hook='Executing the custom container implementation failed. Please contact your self hosted runner administrator.'
+  exec=$(sed -n '/^.*##\[error\]Error: failed to run script step: /{s/^.*##\[error\]//p;q;}' "$BATS_TEST_DIRNAME/../fixtures/ci-failures-kubelet-exec/log.txt")
+  [[ "$exec" == *': EOF' ]] || fail "no exec line read from the fixture: $exec"
+  pr=$(jq -sc '{statusCheckRollup: .}' <<<"$(idjob 'fast tier (integ 6/8)' FAILURE 7 16 2026-12-18T07:03:10Z 2026-12-18T07:03:54Z)")
+  steps 16 success failure skipped
+  ann 16 "$hook" "$exec"
+  run stepped <<<"$pr"
+  assert_output 'FAIL true 3'
+  # NEGATIVE CONTROL: with either reading off, one of its lines names no cut
+  PR_CI_HOOK_CUT='' run stepped <<<"$pr"
+  assert_output 'FAIL false 3'
+  PR_CI_EXEC_CUT='' run stepped <<<"$pr"
+  assert_output 'FAIL false 3'
+  # NEGATIVE CONTROL: a script that ran and failed, alone or beside the cut, is the code's
+  ann 16 "$hook" 'Error: failed to run script step: command terminated with non-zero exit code: command terminated with exit code 1'
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 3'
+  ann 16 "$hook" "$exec" 'not ok 3 a pane keeps its title'
+  run stepped <<<"$pr"
+  assert_output 'FAIL false 3'
+}
+
 # ar-11188: a step with its own timeout-minutes cut in a short pool job ends with the hook's line alone too (the
 # ContainerHookManager wraps the timeout, no "has timed out" line), so the failed step's run of whole minutes is the cut.
 @test "pr_ci_steps: a hook-only job under the shard guard whose failed step ran its whole timeout is a cut" {
@@ -317,16 +342,18 @@ $(idjob lint SUCCESS 50461303789 12 2026-12-18T10:00:00Z 2026-12-18T10:01:00Z)")
   assert_output 'FAIL false 2'
 }
 
-# The cut line is the runner's for a test step of tests.yml's fast and notes jobs, or the build or upload step of a
+# The cut line is the runner's for a test step of tests.yml's fast and notes jobs, or the build, upload or save step of a
 # binary job, at its guard, and no other step's (ar-10263, ar-11427, ar-11447). The names come from the workflow, so a renamed step reds here.
-@test "PR_CI_PULL_CUT names the test, build and upload steps cut at their own timeout-minutes, and no other step" {
+# A continue-on-error step is left out: its cut never reds the job (the JUnit upload, ar-11057).
+@test "PR_CI_PULL_CUT names the test, build, upload and save steps cut at their own timeout-minutes, and no other step" {
   local lines line
   lines=$(python3 -I -c 'import sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 for j in ("fast", "notes", "queue-bin", "queue-bin-base", "notes-bin"):
     for s in jobs[j]["steps"]:
         does = s.get("run", "") + s.get("uses", "")
-        if any(w in does for w in ("test-files", "cargo build", "actions/notes-bin", "upload-artifact")) and "timeout-minutes" in s:
+        saves = s.get("with", {}).get("mode") == "save"
+        if (saves or any(w in does for w in ("test-files", "cargo build", "actions/notes-bin", "upload-artifact"))) and "timeout-minutes" in s and not s.get("continue-on-error"):
             # the runner names no step when the cut lands inside a composite action (CompositeActionHandler.cs)
             print("The action has timed out." if s.get("uses", "").startswith("./") else "The action \x27%s\x27 has timed out after %d minutes." % (s["name"], s["timeout-minutes"]))' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml")
   assert_equal "$(wc -l <<<"$lines")" 8   # queue-bin's upload alone: its build has the job's guard, hosted (ar-11145)

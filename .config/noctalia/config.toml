@@ -41,7 +41,7 @@ widget_spacing = 6
 
 [[bar.default.capsule_group]]
 id = "work"
-members = ["health", "providers", "needs", "chain-inbox", "projects", "chain-queued", "chain-running", "ci", "chain-done"]
+members = ["fleet-switch", "health", "providers", "needs", "chain-inbox", "projects", "chain-queued", "chain-running", "ci", "chain-done"]
 fill = "surface_container_high"
 border = "on_surface_variant"
 padding = 8.0
@@ -109,6 +109,11 @@ divider = "after"
 [widget.timebox]
 type = "dotfiles/chips:chip"
 module = "custom/timebox"
+
+[widget.fleet-switch]
+type = "dotfiles/chips:chip"
+module = "custom/fleet-switch"
+divider = "after"
 
 [widget.health]
 type = "dotfiles/chips:chip"
