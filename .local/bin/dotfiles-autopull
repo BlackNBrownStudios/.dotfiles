@@ -615,6 +615,17 @@ sync_tree() {
 # after build gets AFTER_SECS of its own. A crate that failed at <rev> earlier in this pass (pull's
 # build, then attach_rust's) is not built or said again ($BUILD_TREE/failed).
 build_at() {
+  local rc=0
+  # The pass builds ahead of every other build waiting for the slot (agent-land's overlay builds), and keeps the
+  # slot between its crates (ar-11632).
+  build_first || log "the deploy's claim on the build slot was not taken, its builds wait their turn"
+  # 8>&-: the shell keeps the claim on a close-on-exec copy, so no child it starts (cargo, sccache, git) holds it.
+  build_tools_at "$@" 8>&- || rc=$?
+  build_first_end
+  return "$rc"
+}
+
+build_tools_at() {
   local rev crate bins member b rel out rc left deadline how key new
   BUILT=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0

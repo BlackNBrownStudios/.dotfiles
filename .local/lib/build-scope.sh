@@ -119,15 +119,56 @@ build_cpus() {
 # user@1000 slice, and the kernel killed at the slice, not in a scope (ar-10550).
 BUILD_SLOT="${DOTFILES_AUTOPULL_BUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-autopull/build}/build.lock"
 
+# The deploy's claim on the slot's next turn: dotfiles-autopull holds it (build_first) while its pass builds, and any
+# other build that gets the slot while it is held lets the slot go and waits on the claim, so the deploy builds next and
+# keeps the slot between its crates. flock wakes its waiters in no order, so without it each landing's overlay builds
+# (agent-land, two cold agent-core builds each) took the slot ahead of the deploy: razer-laptop, 2026-12-23 21:53 and
+# 22:08, two passes spent their 900s budget waiting behind four landings and left main undeployed (ar-11632).
+BUILD_FIRST="${BUILD_SLOT%/*}/build.first"
+BUILD_FIRST_HELD='' # set by build_first in the shell that holds the claim on fd 8; build_slot there takes the slot as its own
+
+# build_first: take the deploy's claim on fd 8, held until build_first_end or the shell exits. Run the work under it as
+# `<fn> 8>&-`: bash keeps fd 8 on a close-on-exec copy meanwhile, so no child left behind (an sccache server) holds the
+# claim. Shared: a pass and its after round
+# (another process) both hold it and take the slot in turn between them. A build that waits on the claim holds it
+# exclusive only for an instant, so the take waits at most that; past the guard the deploy goes on without its turn.
+# No flock (macOS): no claim.
+build_first() {
+  command -v flock >/dev/null 2>&1 || return 0
+  mkdir -p "${BUILD_FIRST%/*}" && exec 8>>"$BUILD_FIRST" || return 0
+  # mechanism: a guard on a stuck holder, against exclusive holds of an instant
+  flock -w 10 -s 8 && BUILD_FIRST_HELD=1 || { exec 8>&- && return 1; }
+}
+
+# build_first_end: let the deploy's claim go.
+build_first_end() {
+  [ -z "$BUILD_FIRST_HELD" ] || { BUILD_FIRST_HELD='' && exec 8>&-; }
+}
+
+# build_first_wait <secs|''>: in a build_slot that holds the slot, 0 when the deploy holds no claim; else the slot goes
+# and this waits on the claim (at most <secs>), then 1 to take the slot again, or 75 past <secs>.
+build_first_wait() {
+  [ -z "$BUILD_FIRST_HELD" ] && [ -e "$BUILD_FIRST" ] || return 0
+  local rc=0
+  { flock -n 9 || {
+    flock -u 7
+    echo "waiting for the deploy's build (${BUILD_FIRST/#"$HOME"/\~}), it goes next" >&2
+    if [ -z "$1" ]; then flock 9; else flock -w "$(($1 > 0 ? $1 : 0))" 9 || rc=75; fi
+    [ "$rc" -ne 0 ] || rc=1
+  }; } 9<"$BUILD_FIRST"
+  return "$rc"
+}
+
 # build_slot [secs] [MiB]: hold the host's one build slot on fd 7, with room for <MiB> (build_room), until the calling
 # (sub)shell exits. The room is read while holding the slot, so no two builds count the same room, and the slot is let
 # go while there is none, so a build that waits for memory never blocks one that fits. Call it in the subshell that runs
 # the build, and run the build itself with 7>&- so a child it leaves behind (an sccache server) cannot hold the slot
 # after it. Says on stderr when it waits, then waits at most <secs> for both (with none: as long as the slot is held,
 # and BUILD_ROOM_SECS for both from the first reading with no room); rc 75 when the slot stayed held, 76 when no room came
-# (build_slot_why). No flock (macOS): no wait for the slot.
+# (build_slot_why). While the deploy holds its claim (build_first), the slot goes to it first. No flock (macOS): no wait
+# for the slot.
 build_slot() {
-  local secs=${1:-} start=$SECONDS left said_slot='' said_room=''
+  local secs=${1:-} start=$SECONDS left rc said_slot='' said_room=''
   mkdir -p "${BUILD_SLOT%/*}" && exec 7>>"$BUILD_SLOT" || return 1
   while :; do
     if command -v flock >/dev/null 2>&1 && ! flock -n 7; then
@@ -135,6 +176,10 @@ build_slot() {
       said_slot=1
       left=$((${secs:-0} - SECONDS + start))
       if [ -z "$secs" ]; then flock 7 || return 1; else flock -w "$((left > 0 ? left : 0))" 7 || return 75; fi
+    fi
+    if command -v flock >/dev/null 2>&1; then
+      left=${secs:+$((secs - SECONDS + start))}
+      build_first_wait "$left" || { rc=$? && [ "$rc" -eq 1 ] && continue; return "$rc"; }
     fi
     build_room "${2:-}" && { BUILD_SLOT_HELD=1; return 0; }
     ! command -v flock >/dev/null 2>&1 || flock -u 7
