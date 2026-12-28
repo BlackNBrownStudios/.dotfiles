@@ -6,13 +6,13 @@
 state_since() { echo "$(($(date +%s) - $("$HERE/agent-core" state stale-secs)))"; }
 
 # live_held <dispatch|other> -> "<project>/<area> <weight>[ <host>]" for each running queue item whose session is
-# alive and that holds units or load (fleet src/dispatch/live.rs, which says which).
+# alive and that holds units or load (fleet src/dispatch/live.rs, which says which). The sessions a pass asked already
+# (SESSION_SNAP) go along, so a worker's is asked once; outside a pass there are none and each worker row costs one ssh.
 live_held() {
-  local sess server host line
-  while IFS=$'\x1f' read -r sess server host line; do
-    session_live "$sess" "$server" "$host" && printf '%s\n' "$line"
-  done < <(item_sessions | dispatch_store live-items --runner "$1" --parked "$PARKED_DIR" --profiles "$(run_types_ok && echo ok)" \
-    --run-types "$DISPATCH_RUN_TYPES" --harnesses "$HARNESSES" --file "$FLEET_STATE_FILE" --since "$(state_since)")
+  local key snap=''
+  for key in "${!SESSION_SNAP[@]}"; do snap+="$key ${SESSION_SNAP[$key]}"$'\n'; done
+  item_sessions | with_roster dispatch_store live-held --runner "$1" --parked "$PARKED_DIR" --profiles "$(run_types_ok && echo ok)" \
+    --run-types "$DISPATCH_RUN_TYPES" --harnesses "$HARNESSES" --file "$FLEET_STATE_FILE" --since "$(state_since)" --snap "$snap"
   return 0
 }
 
