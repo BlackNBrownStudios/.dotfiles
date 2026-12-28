@@ -268,7 +268,7 @@ fn refusal<'a>(paths: impl Iterator<Item = &'a Path>) -> Refusal {
 fn name(w: &Value) -> Option<&'static str> {
     match w.at("window_minutes").as_f64()? {
         m if m <= 360.0 => Some("five_hour"),
-        m if (10000.0..=10080.0).contains(&m) => Some("seven_day"),
+        m if (10000.0..=10200.0).contains(&m) => Some("seven_day"),
         _ => None,
     }
 }
@@ -302,7 +302,7 @@ fn win(w: Option<&Value>, now: f64) -> Value {
 fn after(w: &Value, t: f64) -> f64 {
     match w.at("resets_at").f() {
         reset if reset > t => reset,
-        _ => t,
+        _ => t + w.at("window_minutes").f() * 60.0,
     }
 }
 
