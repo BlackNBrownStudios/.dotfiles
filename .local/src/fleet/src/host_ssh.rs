@@ -9,7 +9,7 @@
 //!   skipped by every later call of the run (hp-victus, out of memory, kept the link up while its
 //!   command never returned, and held calls 2 to 50 min, 2026-12-10, ar-646)
 
-use crate::hosts;
+use crate::{hosts, rc_of, var};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -36,10 +36,6 @@ pub struct Env {
     pub lang: String,
     pub queue_session: String,
     pub queue_item: String,
-}
-
-fn var(k: &str) -> String {
-    std::env::var(k).unwrap_or_default()
 }
 
 impl Env {
@@ -176,10 +172,9 @@ pub fn here_argv(cmd: &[String], e: &Env) -> Vec<String> {
 
 /// Run `argv` with the call's stdin and stdout, and its exit as bash reports it (128 plus the signal).
 fn spawn(argv: &[String], keep_stdin: bool) -> i32 {
-    use std::os::unix::process::ExitStatusExt;
     let stdin = if keep_stdin { Stdio::inherit() } else { Stdio::null() };
     match Command::new(&argv[0]).args(&argv[1..]).stdin(stdin).status() {
-        Ok(s) => s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0)),
+        Ok(s) => rc_of(s),
         Err(e) => {
             eprintln!("fleet-hosts: {}: {e}", argv[0]);
             127
