@@ -92,6 +92,7 @@ mod storytest;
 /// agent-queue, for a tool of this crate to call in its own process.
 pub const TOOL: crate::kept::Tool = crate::kept::Tool::new("agent-queue", front::main);
 pub mod tags;
+pub mod tagverb;
 pub mod takes;
 pub mod takesops;
 pub mod tallies;
