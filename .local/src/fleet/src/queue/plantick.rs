@@ -291,6 +291,46 @@ mod tests {
         }
     }
 
+    /// The board feed the tick test reads: gm-5 done with a PR, gm-6 a rollup done with none, gm-7
+    /// dropped, gm-8 open, gm-10 reopened (an open copy beside its old done one).
+    fn taken_feed() -> String {
+        let rows = [
+            (
+                "gm-5",
+                "\"2026-12-20\"",
+                "id:gm-5 done:2026-12-20",
+                r#"["o/r#12"]"#,
+            ),
+            (
+                "gm-6",
+                "\"2026-12-19\"",
+                "id:gm-6 done:2026-12-19 children: gm-9",
+                "[]",
+            ),
+            (
+                "gm-7",
+                "\"2026-12-19\"",
+                "id:gm-7 dropped: human: not wanted",
+                "[]",
+            ),
+            ("gm-8", "null", "id:gm-8", "[]"),
+            (
+                "gm-10",
+                "\"2026-12-18\"",
+                "id:gm-10 done:2026-12-18",
+                r#"["o/r#9"]"#,
+            ),
+            ("gm-10", "null", "id:gm-10", "[]"),
+        ];
+        let rows: Vec<String> = rows
+            .iter()
+            .map(|(id, closed, marker, prs)| {
+                format!(r#"{{"id":"{id}","closed":{closed},"dup":null,"marker":"{marker}","prs":{prs}}}"#)
+            })
+            .collect();
+        format!(r#"{{"rows":[{}]}}"#, rows.join(","))
+    }
+
     // ar-11546: a phase is ticked only when every row it takes closed done.
     #[test]
     fn a_phase_whose_taken_rows_all_closed_done_is_ticked_with_their_proof() {
@@ -300,40 +340,7 @@ mod tests {
             &plan,
             "## Phases\n- [ ] P1 one, takes gm-5\n- [ ] P2 two (takes gm-6)\n- [ ] P3 three (takes gm-7)\n- [ ] P4 four (takes gm-5) (takes gm-8)\n- [ ] P5 five\n- [ ] P6 six, takes gm-10\n",
         );
-        let row = |id: &str, closed: &str, marker: &str, prs: &str| {
-            format!(
-                r#"{{"id":"{id}","closed":{closed},"dup":null,"marker":"{marker}","prs":{prs}}}"#
-            )
-        };
-        let feed = format!(
-            r#"{{"rows":[{},{},{},{},{},{}]}}"#,
-            row(
-                "gm-5",
-                "\"2026-12-20\"",
-                "id:gm-5 done:2026-12-20",
-                r#"["o/r#12"]"#
-            ),
-            row(
-                "gm-6",
-                "\"2026-12-19\"",
-                "id:gm-6 done:2026-12-19 children: gm-9",
-                "[]"
-            ),
-            row(
-                "gm-7",
-                "\"2026-12-19\"",
-                "id:gm-7 dropped: human: not wanted",
-                "[]"
-            ),
-            row("gm-8", "null", "id:gm-8", "[]"),
-            row(
-                "gm-10",
-                "\"2026-12-18\"",
-                "id:gm-10 done:2026-12-18",
-                r#"["o/r#9"]"#
-            ),
-            row("gm-10", "null", "id:gm-10", "[]")
-        );
+        let feed = taken_feed();
         let plans = vec![plan.to_string_lossy().into_owned()];
         // NEGATIVE CONTROL: a board that cannot be read ticks nothing
         assert_eq!(tick_taken(&plans, &Board(None)), None);
