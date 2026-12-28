@@ -116,7 +116,7 @@ fn pr_output(part: &Value) -> Option<String> {
 }
 
 /// `provider` is the session model's providerID: `litellm` and `go` reach the gateway
-/// (GATEWAY_PROVIDERS in agent-usage-burn.py; a new one goes there too), and `lazer` went to Lazer
+/// (GATEWAY_PROVIDERS in fleet/src/usage/fleet_cost.rs; a new one goes there too), and `lazer` went to Lazer
 /// direct, which the gateway's lazer-pool never sees.
 fn row(s: &Value, prs: Value) -> Result<Value, String> {
     let model = match s.at("model").as_str() {

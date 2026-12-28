@@ -1,13 +1,6 @@
-//! The burn command. Pricing stays in the fleet-cost provider until P16; it consumes this scan.
+//! The burn command: where the window's tokens went, priced by fleet-cost from this scan.
 
-use std::io::Write;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
-
-use crate::{
-    clock,
-    json::{self, Value},
-};
+use crate::{clock, json::Value};
 
 struct Options {
     start: f64,
@@ -17,7 +10,6 @@ struct Options {
     json: bool,
     transcripts: bool,
     scan: bool,
-    cost: bool,
 }
 
 fn options(args: &[String]) -> Result<Options, String> {
@@ -41,18 +33,13 @@ fn options(args: &[String]) -> Result<Options, String> {
     let a = super::args(
         args,
         &["--days", "--since", "--before", "--top", "--sort"],
-        &[
-            "--json",
-            "--transcripts-json",
-            "--scan-json",
-            "--fleet-cost",
-        ],
+        &["--json", "--transcripts-json", "--scan-json"],
     )
     .map_err(|_| "invalid arguments".to_string())?;
     if !a.what.is_empty() {
         return Err(format!("unexpected argument {}", a.what));
     }
-    let (start, end) = window(&a)?;
+    let (start, end) = window(&a, "7")?;
     let sort = a.value("--sort", "cost");
     if !["cost", "turns", "context"].contains(&sort) {
         return Err("bad --sort".into());
@@ -65,18 +52,18 @@ fn options(args: &[String]) -> Result<Options, String> {
         json: a.has("--json"),
         transcripts: a.has("--transcripts-json"),
         scan: a.has("--scan-json"),
-        cost: a.has("--fleet-cost"),
     })
 }
 
-fn window(a: &super::Args) -> Result<(f64, f64), String> {
+/// The window `--days` (`default_days` unless given), `--since` and `--before` name, as (start, end).
+pub(super) fn window(a: &super::Args, default_days: &str) -> Result<(f64, f64), String> {
     let now = clock::now_f64();
     let end = if a.has("--before") {
         super::burn_scan::timestamp(a.value("--before", "")).ok_or("bad --before")?
     } else {
         now
     };
-    let days: f64 = a.value("--days", "7").parse().map_err(|_| "bad --days")?;
+    let days: f64 = a.value("--days", default_days).parse().map_err(|_| "bad --days")?;
     if !days.is_finite() {
         return Err("bad --days".into());
     }
@@ -102,62 +89,8 @@ fn window(a: &super::Args) -> Result<(f64, f64), String> {
     Ok((start, end))
 }
 
-fn pricing(acc: &Value, start: f64, end: f64) -> Result<Value, String> {
-    let script = crate::front::local()?.join("lib/agent-usage-burn.py");
-    let mut command = Command::new("python3");
-    command
-        .arg(script)
-        .args([
-            "--fleet-cost",
-            "--scan-stdin",
-            "--json",
-            "--since",
-            &clock::utc_iso(start as i64),
-            "--before",
-            &clock::utc_iso(end as i64),
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = crate::spawn(&mut command).map_err(|e| e.to_string())?;
-    let write = child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(acc.to_json().as_bytes());
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-    }
-    write.map_err(|e| e.to_string())?;
-    json::parse(&String::from_utf8_lossy(&out.stdout))
-        .ok_or_else(|| "fleet-cost: invalid JSON".into())
-}
-
 fn execute(o: Options) -> Result<String, String> {
-    if o.cost && !o.scan && !o.transcripts {
-        let mut command = Command::new("python3");
-        command
-            .arg(crate::front::local()?.join("lib/agent-usage-burn.py"))
-            .args([
-                "--fleet-cost",
-                "--since",
-                &clock::utc_iso(o.start as i64),
-                "--before",
-                &clock::utc_iso(o.end as i64),
-            ]);
-        if o.json {
-            command.arg("--json");
-        }
-        let out = crate::output(&mut command).map_err(|e| e.to_string())?;
-        if !out.status.success() {
-            return Err(String::from_utf8_lossy(&out.stderr).trim().into());
-        }
-        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
-    }
-    let root = std::env::var_os("PROJECTS_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(crate::var("HOME")).join(".claude/projects"));
+    let root = super::projects_root();
     let peers = if o.transcripts {
         None
     } else {
@@ -170,7 +103,7 @@ fn execute(o: Options) -> Result<String, String> {
     if o.transcripts || o.scan {
         return Ok(acc.to_json() + "\n");
     }
-    let (cost, error) = match pricing(&acc, o.start, o.end) {
+    let (cost, error) = match super::fleet_cost::price(&acc, o.start, o.end) {
         Ok(c) => (c, None),
         Err(e) => (Value::Null, Some(e)),
     };

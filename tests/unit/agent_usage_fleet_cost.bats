@@ -6,7 +6,9 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/prom_lib_curl'
   sandbox_init basic
+  prom_lib_curl
   export BURN_PEERS=true
   export AU="$REPO_ROOT/.local/bin/agent-usage"
   export PROJECTS_ROOT="$HOME/.claude/projects" SESS_ROOT="$HOME/sess" OUTCOMES_ROOT="$HOME/outcomes" AGENT_QUEUE_DIR="$HOME/queue"

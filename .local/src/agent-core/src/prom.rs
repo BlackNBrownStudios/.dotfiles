@@ -144,7 +144,12 @@ pub fn q_within(query: &str, at: Option<&str>, default: &str) -> Result<String, 
 /// host reads it with no kube context). Prometheus keeps about 52 h (its retentionSize evicts first),
 /// so a read over days goes here: VictoriaMetrics holds every remote-written series for 2 years.
 pub fn vm(query: &str, at: Option<&str>) -> Result<String, Unread> {
-    instant("CC_VM_URL", query, at, TIMEOUT_SECS)
+    vm_within(query, at, TIMEOUT_SECS)
+}
+
+/// `vm` for a caller with its own bound: `default` seconds, unless `PROM_TIMEOUT` says.
+pub fn vm_within(query: &str, at: Option<&str>, default: &str) -> Result<String, Unread> {
+    instant("CC_VM_URL", query, at, default)
 }
 
 /// A range query's JSON from Prometheus: `start` and `end` epochs, `step` in seconds.

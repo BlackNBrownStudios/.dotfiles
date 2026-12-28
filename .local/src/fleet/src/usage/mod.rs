@@ -30,6 +30,7 @@ pub mod changelog;
 mod check;
 mod command_words;
 pub mod export;
+mod fleet_cost;
 pub mod langfuse;
 pub mod registry;
 pub mod requests;
@@ -37,6 +38,7 @@ pub mod session;
 pub mod spend;
 pub mod tokens;
 pub mod transcript;
+mod wakes;
 
 use crate::front::Verb;
 
@@ -52,6 +54,8 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("langfuse", langfuse::run),
     ("spend", spend::run),
     ("export", export::run),
+    ("fleet-cost", fleet_cost::run),
+    ("wakes", wakes::run),
 ];
 
 /// agent-usage has no store ops: `store` is a usage error, as any other unknown verb is.
@@ -117,6 +121,13 @@ fn put(text: &str) -> i32 {
         }
         _ => 0,
     }
+}
+
+/// Where Claude Code keeps its transcripts: `$PROJECTS_ROOT`, else `~/.claude/projects`.
+fn projects_root() -> std::path::PathBuf {
+    std::env::var_os("PROJECTS_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(crate::var("HOME")).join(".claude/projects"))
 }
 
 /// A verb called without its positional: its usage line, exit 2.
