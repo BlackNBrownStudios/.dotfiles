@@ -246,14 +246,8 @@ pr_open_at_filing() {
 # filed is dropped as that owner's duplicate instead, so the PR keeps one live item: .dotfiles#6832's adopted item and
 # ar-11167 each got an author, a validator and a requeue on one failed head (ar-11516).
 parked_twin() {
-  local twin
-  twin=$(pr_twin_owner "$1" "$2")
-  [ -n "$twin" ] || return 1
-  if [ "$(jq -r '.from // ""' <<<"$2")" = auto:adopt ] &&
-    agent-queue drop "$1" --dup-of "$twin" --why "PR $3 is worked by queue item $twin" >/dev/null 2>&1; then
-    logline "queue item $1: PR $3 $5 at ${6:0:12} is worked by queue item $twin, so its adopted item is dropped as a duplicate"
-    return 0
-  fi
+  local twin; twin=$(pr_twin_owner "$1" "$2") && [ -n "$twin" ] || return 1
+  [ "$(jq -r '.from // ""' <<<"$2")" != auto:adopt ] || ! agent-queue drop "$1" --dup-of "$twin" --why "PR $3 is worked by queue item $twin" >/dev/null 2>&1 || { logline "queue item $1: PR $3 $5 at ${6:0:12} is worked by queue item $twin, so its adopted item is dropped as a duplicate"; return 0; }
   [ "$4" = "PR $3 is worked by queue item $twin" ] || {
     agent-queue set "$1" "note=PR $3 is worked by queue item $twin" >/dev/null
     logline "queue item $1: PR $3 $5 at ${6:0:12}, left to queue item $twin, which owns it"
