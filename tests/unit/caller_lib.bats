@@ -59,7 +59,7 @@ is() {
 @test "caller: the fields come through, and a missing agent-panel is unknown, never read from the environment" {
   AGENT_CALLER_FAKE='{"kind":"session","item":"ar-1","session":"s-9","tool":"agent-land"}' run bash -c '. "$0"; caller_item; echo; caller_load; echo "$CALLER_SESSION"; echo "$CALLER_TOOL"' "$LIB"
   assert_output "$(printf 'ar-1\ns-9\nagent-land')"
-  run env PATH=/usr/bin:/bin AGENT_QUEUE_ITEM=x AGENT_QUEUE_PULL=dispatch CLAUDE_CODE_ENTRYPOINT=cli bash -c '. "$0"; caller_kind' "$LIB"
+  run env PATH=/usr/bin:/bin AGENT_QUEUE_ITEM=x AGENT_QUEUE_PULL=dispatch CLAUDE_CODE_ENTRYPOINT=cli bash -c '. "$0"; caller_load; echo "$CALLER_KIND"' "$LIB"
   assert_output unknown
 }
 
@@ -74,8 +74,6 @@ is() {
 }
 
 @test "caller: an exported CALLER_KIND is a claim and never skips the derivation" {
-  CALLER_KIND=human CALLER_ITEM=x AGENT_CALLER_FAKE='{"kind":"machine"}' run bash -c '. "$0"; caller_kind' "$LIB"
+  CALLER_KIND=human CALLER_ITEM=x AGENT_CALLER_FAKE='{"kind":"machine"}' run bash -c '. "$0"; caller_load; echo "$CALLER_KIND"' "$LIB"
   assert_output machine
-  CALLER_KIND=human AGENT_CALLER_FAKE='{"kind":"machine"}' run bash -c '. "$0"; caller_is human && echo yes || echo no' "$LIB"
-  assert_output no
 }

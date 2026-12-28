@@ -64,7 +64,7 @@ writer() {
   printf '. "%s"\nstore_dir holds --write\n' "$LIB" >"$BATS_TEST_TMPDIR/sneaky.sh"
   run bash "$BATS_TEST_TMPDIR/sneaky.sh"
   assert_failure 3
-  assert_output --partial "its writer is .local/bin/agent-hold"
+  assert_output --partial "its writer is .local/src/fleet/src/hold/mod.rs"
 }
 
 @test "agent-store-check passes the fixture: one file spells the home, pinned 1" {

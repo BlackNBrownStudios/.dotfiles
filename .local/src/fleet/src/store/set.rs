@@ -39,9 +39,8 @@ pub fn locked<T>(file: &Path, held: bool, f: impl FnOnce() -> io::Result<T>) -> 
 /// The caller holds the lock. A missing file is an error and leaves nothing behind.
 pub fn rewrite(file: &Path, edit: impl FnOnce(&[u8]) -> Vec<u8>) -> io::Result<()> {
     let text = fs::read(file)?;
-    let mut tmp = file.as_os_str().to_owned();
-    tmp.push(format!(".{}.tmp", std::process::id()));
-    let tmp = Path::new(&tmp);
+    // A hidden name, so a reader that lists the directory (agent-hold list) never takes it for a file.
+    let tmp = &agent_core::files::temp_beside(file);
     let written = (|| {
         let mut f = File::create(tmp)?;
         f.write_all(&edit(&text))?;

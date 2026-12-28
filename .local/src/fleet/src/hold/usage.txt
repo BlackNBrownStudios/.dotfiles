@@ -1,0 +1,71 @@
+agent-hold - a fleet-wide pause on a shared resource, held as state instead of sent as
+a message.
+
+  agent-hold set <resource> [--roster a,b,c] [--by name] [--kind load|resource]
+                 [--until <time>] [--quote '<words>'] [--scope <repo>[:<path>],...] "<reason>"
+                                  --scope: the repos or paths the hold locks for every project's
+                                  work, not only rows tagged #hold/<resource>: dispatch skips a row
+                                  that lands there (fleet-dispatch, rowfacts.rs scope_off) and agent-land
+                                  refuses a PR whose changed files are under it (covers). <repo> is
+                                  the forge repo name (home-config), <path> a file or directory in it
+                                  --kind: load (the default) is the fleet pacing itself, which
+                                  the shepherd lifts once the machine reads CLEAR; resource is
+                                  anything else (bad RAM, a maintenance pause), released by hand
+                                  (the default for dispatch, runners, the hold that stops every machine's
+                                  oneshot runners, and runners.<host>, one machine's: agentctl@.service). A re-set writes the kind, scope,
+                                  roster and reason afresh, drops the grants and keeps since;
+                                  a hold by: human is re-set only --by human. A resource hold set from
+                                  an agent session (not --by human) needs --until, so
+                                  it cannot outlive its setter by more than a day; a live setter
+                                  sets it again to extend (ar-8461). --until (any time
+                                  date -d reads, at most 24h ahead) ends the hold on its own:
+                                  check and list read it released once it passes; --until released
+                                  writes no end. --by human needs --until (a time or released), and
+                                  from an agent session --quote, the human's words typed in this
+                                  session in the last hour (agent-ask said)
+  agent-hold claim <resource> [--by name] [--class c] "<what>"   one session's exclusive
+                                  use: fails while another session holds it, and the
+                                  holder's own `check` passes (the agent machine's desktop:
+                                  mac-desktop); --class says why it needs it (`classes`)
+  agent-hold classes              class<TAB>rank<TAB>meaning, best first: who takes a
+                                  claimed resource next (agent-queue desk:<class>)
+  agent-hold grant <resource> [--ask <id>] <name>...   GO for those names while the hold stays, keeping since:
+                                  a session by its Claude session id (stable), or its fleet-sessions
+                                  target (hub/dotfiles:3, or dotfiles:3) until windows renumber (a
+                                  bare tmux session name matches only a one-window session); or a
+                                  board row, epic or plan id (hc-952, ar-4938, a plan's slug), which
+                                  check --for reads: agent-queue lets a granted #hold/ row and its
+                                  item start. A human's narrowing of its own hold is a grant, not
+                                  reason text. On a hold by: human it needs --ask: an ask the human
+                                  answered grant after since, naming the resource and each name;
+                                  the id is kept beside each name on granted_ask:
+  agent-hold lower <resource> <pid>...   CPUWeight=1 on each pid's tmux pane scope or
+                                  agentctl unit and each agent scope under it, recorded on
+                                  the hold; release restores it
+  agent-hold release <resource> [--by name] [--quote '<words>'] [--force]   ends the hold,
+                                  restoring what lower slowed; it touches no ask. A claim in force
+                                  is released only by its holder (one of its names or its session id, from the caller
+                                  or given as --by, audited); --force frees one whose holder is gone.
+                                  A hold by: human in force is released only --by human, and from an
+                                  agent session with --quote, checked as set checks it
+  agent-hold check <resource> [--no-caller] [--for <id>...]   exit 1 (and print the hold) while
+                                  held, 0 when free, past its until, or when the caller is
+                                  granted or holds the claim; --no-caller asks as no session, so neither counts; --for
+                                  names the work asked about (its row, epic and plan ids), and a
+                                  grant naming any passes, every granted one named on stderr
+  agent-hold grants <resource>    the names the hold in force grants (what check --for matches), one a
+                                  line; nothing when free, past its until, or granting none
+  agent-hold list [--kind k | --expired]   resource<TAB>since<TAB>by<TAB>reason, one per hold
+                                  still in force; --kind load|resource|claim keeps that kind (a
+                                  hold with no kind line reads as the kind set would give it);
+                                  --expired lists only the holds past their until, which
+                                  release ends (the shepherd's pace line names them)
+  agent-hold show <resource>      print the hold file
+  agent-hold scopes               resource<TAB>repo<TAB>path<TAB>granted, one line per --scope entry of
+                                  each hold in force (path - for a whole repo, granted comma-separated)
+  agent-hold covers <repo> [--for <id>...] < changed paths   exit 1, one held: line each, while a hold
+                                  in force scopes a path given (a whole-repo scope: any path) and grants
+                                  neither the caller nor a --for name (check decides that); else 0
+  agent-hold aged [--days N]      each resource or human-set hold with no until, set N days ago
+                                  or longer (1; a hold by: human until released, 7), then
+                                  `page: high`, exit 1 when any; never releases
