@@ -69,7 +69,10 @@ fn cache(store: &Path) -> PathBuf {
     let stale = match mtime(&file) {
         Some(at) if have => {
             let (files, dirs) = walk(store);
-            files.iter().chain(&dirs).any(|p| mtime(p).is_some_and(|m| m > at))
+            files
+                .iter()
+                .chain(&dirs)
+                .any(|p| mtime(p).is_some_and(|m| m > at))
         }
         _ => true,
     };
@@ -93,21 +96,39 @@ fn build(store: &Path, file: &Path) {
     // The stamp is taken before the walk, so a plan written during it is newer than the cache.
     let stamp = SystemTime::now();
     let (files, _) = walk(store);
-    let base = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let in_live = |p: &Path| p.parent().and_then(Path::file_name).is_some_and(|n| n == "_live");
-    let live: HashSet<String> = files.iter().filter(|p| in_live(p)).map(|p| base(p)).collect();
+    let base = |p: &Path| {
+        p.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    let in_live = |p: &Path| {
+        p.parent()
+            .and_then(Path::file_name)
+            .is_some_and(|n| n == "_live")
+    };
+    let live: HashSet<String> = files
+        .iter()
+        .filter(|p| in_live(p))
+        .map(|p| base(p))
+        .collect();
     let mut rows: Vec<(i64, String, String)> = files
         .iter()
         .filter(|p| in_live(p) || !live.contains(&base(p)))
         .filter_map(|p| {
             let path = p.display().to_string();
             let title = plans::heading(&plans::read(&path)?)?;
-            let mt = mtime(p)?.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs() as i64;
+            let mt = mtime(p)?
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .ok()?
+                .as_secs() as i64;
             Some((mt, path, title))
         })
         .collect();
     rows.sort();
-    let text: String = rows.iter().map(|(m, p, t)| format!("{m}\t{p}\t{t}\n")).collect();
+    let text: String = rows
+        .iter()
+        .map(|(m, p, t)| format!("{m}\t{p}\t{t}\n"))
+        .collect();
     let tmp = dir().join(format!(".plans.{}", std::process::id()));
     let done = std::fs::write(&tmp, text).is_ok()
         && std::fs::File::options()
@@ -160,7 +181,11 @@ pub(crate) fn plans(env: &Env, args: &[String]) -> i32 {
         return 0;
     }
     let days: i64 = days.parse().unwrap_or(0);
-    let since = if days == 0 { 0 } else { crate::clock::now() - days * 86_400 };
+    let since = if days == 0 {
+        0
+    } else {
+        crate::clock::now() - days * 86_400
+    };
     let rows: Vec<&str> = text.lines().collect();
     // Each title a `## ` lesson for the scorer, tagged with its cache line; the number is no word to it.
     let doc_text: String = rows
@@ -184,7 +209,11 @@ pub(crate) fn plans(env: &Env, args: &[String]) -> i32 {
     let picks: Vec<usize> = out.lines().filter_map(pick_nr).collect();
     if picks.is_empty() {
         if !brief {
-            let window = if days == 0 { "all".to_string() } else { days.to_string() };
+            let window = if days == 0 {
+                "all".to_string()
+            } else {
+                days.to_string()
+            };
             eprintln!(
                 "No plan title in the last {window} days matched '{q}'.\nTry other words, --days 0 for every plan, or the transcripts: {} search '{q}'",
                 Env::recall()
@@ -193,10 +222,15 @@ pub(crate) fn plans(env: &Env, args: &[String]) -> i32 {
         return 0;
     }
     if !brief {
-        println!("{:<5}  {:<6}  {:<7}  {:<8}  TITLE", "AGE", "PHASES", "RESULTS", "EPIC");
+        println!(
+            "{:<5}  {:<6}  {:<7}  {:<8}  TITLE",
+            "AGE", "PHASES", "RESULTS", "EPIC"
+        );
     }
     for nr in picks {
-        let Some(l) = nr.checked_sub(1).and_then(|i| rows.get(i)) else { continue };
+        let Some(l) = nr.checked_sub(1).and_then(|i| rows.get(i)) else {
+            continue;
+        };
         let (mt, path, title) = (crate::field(l, 0), crate::field(l, 1), crate::field(l, 2));
         if !Path::new(path).is_file() {
             continue;
@@ -210,9 +244,17 @@ pub(crate) fn plans(env: &Env, args: &[String]) -> i32 {
 /// epic read asks notes about an `epic: new` plan, too slow for a hook.
 fn line(path: &str, title: &str, age: &str, brief: bool) -> String {
     let [d, t, _] = plans::counts(path);
-    let ph = if t == "-" { "-".to_string() } else { format!("{d}/{t}") };
+    let ph = if t == "-" {
+        "-".to_string()
+    } else {
+        format!("{d}/{t}")
+    };
     let text = plans::read(path).unwrap_or_default();
-    let res = if text.lines().any(|l| l.starts_with("## Results")) { "yes" } else { "-" };
+    let res = if text.lines().any(|l| l.starts_with("## Results")) {
+        "yes"
+    } else {
+        "-"
+    };
     let epic = if brief {
         plans::epic_id(&text)
     } else {
@@ -221,11 +263,22 @@ fn line(path: &str, title: &str, age: &str, brief: bool) -> String {
     }
     .unwrap_or_default();
     if brief {
-        let epic = if epic.is_empty() { String::new() } else { format!(", epic {epic}") };
-        format!("- {title} ({age} old, phases {ph}, results {res}{epic}): {}", tilde(path))
+        let epic = if epic.is_empty() {
+            String::new()
+        } else {
+            format!(", epic {epic}")
+        };
+        format!(
+            "- {title} ({age} old, phases {ph}, results {res}{epic}): {}",
+            tilde(path)
+        )
     } else {
         let epic = if epic.is_empty() { "-" } else { &epic };
-        format!("{age:<5}  {ph:<6}  {res:<7}  {epic:<8}  {title}\n{:>35}{}", "", tilde(path))
+        format!(
+            "{age:<5}  {ph:<6}  {res:<7}  {epic:<8}  {title}\n{:>35}{}",
+            "",
+            tilde(path)
+        )
     }
 }
 

@@ -43,10 +43,14 @@ fn typed(v: &Value, harness: &[String]) -> Option<String> {
         let name = between(&t, "<command-name>", "</command-name>").unwrap_or("");
         let args = between(&t, "<command-args>", "</command-args>").unwrap_or("");
         format!("{name} {args}")
-    } else if lead.starts_with("<bash-std") || harness.iter().any(|h| lead.starts_with(h.as_str())) {
+    } else if lead.starts_with("<bash-std") || harness.iter().any(|h| lead.starts_with(h.as_str()))
+    {
         String::new()
     } else if lead.starts_with("<bash-input>") {
-        format!("! {}", t.replace("<bash-input>", "").replace("</bash-input>", ""))
+        format!(
+            "! {}",
+            t.replace("<bash-input>", "").replace("</bash-input>", "")
+        )
     } else {
         strip_paste_tags(&t)
     };
@@ -102,9 +106,15 @@ fn collapse(s: &str) -> String {
 /// The needle: the prompt's first line cut to 40 characters, trailing `;` and space dropped (tmux
 /// reads a trailing `;` as a command separator). A pane narrower than it wraps it and misses.
 fn needle(p: &str) -> String {
-    let first = p.trim_start().split('\n').next().unwrap_or("").replace('\t', " ");
+    let first = p
+        .trim_start()
+        .split('\n')
+        .next()
+        .unwrap_or("")
+        .replace('\t', " ");
     let cut = reg::chars(&first, 40); // mechanism: fits one row of any pane wide enough to read
-    cut.trim_end_matches(|c: char| c == ';' || c.is_whitespace()).to_string()
+    cut.trim_end_matches(|c: char| c == ';' || c.is_whitespace())
+        .to_string()
 }
 
 /// The prompts the human typed in transcript `text`, in order.
@@ -115,7 +125,8 @@ fn rows(text: &str, harness: &[String]) -> Vec<Prompt> {
             let p = typed(&v, harness)?;
             let ts = v.str_at("timestamp");
             let head = ts.get(..19).unwrap_or(ts);
-            let when = crate::clock::iso_epoch(&format!("{head}Z")).map(crate::clock::local_md_hm)?;
+            let when =
+                crate::clock::iso_epoch(&format!("{head}Z")).map(crate::clock::local_md_hm)?;
             Some(Prompt {
                 utc: head.replacen('T', " ", 1),
                 row: format!("{when}  {}", reg::chars(&collapse(&p), 160)),
@@ -217,7 +228,11 @@ pub(crate) fn jump(env: &Env, args: &[String]) -> i32 {
     let arg = |i: usize| args.get(i).map_or("", String::as_str);
     let (id, utc, needle) = (arg(0), arg(1), arg(2));
     let at = super::resume::session_pane(id);
-    let Some((win, pane)) = at.as_deref().and_then(|a| a.split_once(' ')).filter(|_| !needle.is_empty()) else {
+    let Some((win, pane)) = at
+        .as_deref()
+        .and_then(|a| a.split_once(' '))
+        .filter(|_| !needle.is_empty())
+    else {
         return read(id, utc);
     };
     let later = prompt_rows(env, id).map_or(0, |rows| {
@@ -231,18 +246,44 @@ pub(crate) fn jump(env: &Env, args: &[String]) -> i32 {
     // @tsv doubled each backslash in the needle; the screen has one.
     let text = needle.replace("\\\\", "\\");
     let mut cmd = Command::new("tmux");
-    cmd.args(["select-window", "-t", win, ";", "select-pane", "-t", pane, ";"])
-        .args(["switch-client", "-t", session, ";", "copy-mode", "-t", pane, ";"])
-        .args(["send-keys", "-t", pane, "-X", "history-bottom", ";"])
-        .args(["send-keys", "-t", pane, "-X", "search-backward-text", &text])
-        .stderr(Stdio::null());
+    cmd.args([
+        "select-window",
+        "-t",
+        win,
+        ";",
+        "select-pane",
+        "-t",
+        pane,
+        ";",
+    ])
+    .args([
+        "switch-client",
+        "-t",
+        session,
+        ";",
+        "copy-mode",
+        "-t",
+        pane,
+        ";",
+    ])
+    .args(["send-keys", "-t", pane, "-X", "history-bottom", ";"])
+    .args(["send-keys", "-t", pane, "-X", "search-backward-text", &text])
+    .stderr(Stdio::null());
     if !crate::status(&mut cmd).is_ok_and(|s| s.success()) {
         return read(id, utc);
     }
     if later > 0 {
         let mut again = Command::new("tmux");
         again
-            .args(["send-keys", "-t", pane, "-N", &later.to_string(), "-X", "search-again"])
+            .args([
+                "send-keys",
+                "-t",
+                pane,
+                "-N",
+                &later.to_string(),
+                "-X",
+                "search-again",
+            ])
             .stderr(Stdio::null());
         let _ = crate::status(&mut again);
     }
@@ -258,13 +299,19 @@ mod tests {
     use super::*;
 
     fn h() -> Vec<String> {
-        vec!["<local-command-stdout>".into(), "<task-notification>".into()]
+        vec![
+            "<local-command-stdout>".into(),
+            "<task-notification>".into(),
+        ]
     }
 
     #[test]
     fn a_slash_command_shows_as_its_name_and_args() {
         let v = json::parse(r#"{"type":"user","timestamp":"2026-11-20T10:40:00.000Z","message":{"content":"<command-message>fix-ci</command-message>\n<command-name>/fix-ci</command-name>\n<command-args>2861 <b>red</b>\nnow</command-args>"}}"#).unwrap();
-        assert_eq!(collapse(&typed(&v, &h()).unwrap()), "/fix-ci 2861 <b>red</b> now");
+        assert_eq!(
+            collapse(&typed(&v, &h()).unwrap()),
+            "/fix-ci 2861 <b>red</b> now"
+        );
     }
 
     #[test]
@@ -283,7 +330,10 @@ mod tests {
 
     #[test]
     fn paste_tags_go_and_the_needle_is_the_first_line() {
-        assert_eq!(strip_paste_tags("a <pasted_content id=\"1\">b</pasted_content> c"), "a b c");
+        assert_eq!(
+            strip_paste_tags("a <pasted_content id=\"1\">b</pasted_content> c"),
+            "a b c"
+        );
         assert_eq!(needle("  make the labels;\nshow"), "make the labels");
     }
 }

@@ -190,7 +190,10 @@ impl Opts {
 fn relay(input: impl BufRead, tx: mpsc::Sender<String>) {
     for line in input.split(b'\n') {
         let Ok(line) = line else { return };
-        if tx.send(String::from_utf8_lossy(&line).into_owned()).is_err() {
+        if tx
+            .send(String::from_utf8_lossy(&line).into_owned())
+            .is_err()
+        {
             return;
         }
     }
@@ -569,14 +572,13 @@ fn follow(args: &[String]) -> Result<i32, Fail> {
     let _mark = match &sid {
         Some(sid) => {
             let mark = state.join(format!("session-{sid}.pid"));
-            let _ = std::fs::write(
-                &mark,
-                format!("{} {}\n", std::process::id(), abs.display()),
-            );
+            let _ = std::fs::write(&mark, format!("{} {}\n", std::process::id(), abs.display()));
             Mark(Some(mark))
         }
         None => {
-            eprintln!("coord-watch: no CLAUDE_CODE_SESSION_ID, so no armed mark for the Stop check");
+            eprintln!(
+                "coord-watch: no CLAUDE_CODE_SESSION_ID, so no armed mark for the Stop check"
+            );
             Mark(None)
         }
     };
@@ -608,8 +610,8 @@ fn follow(args: &[String]) -> Result<i32, Fail> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .process_group(0);
-    let mut tail = crate::spawn(&mut cmd)
-        .map_err(|e| (BAD, format!("coord-watch: cannot run tail: {e}")))?;
+    let mut tail =
+        crate::spawn(&mut cmd).map_err(|e| (BAD, format!("coord-watch: cannot run tail: {e}")))?;
     signals::end_on_signal(tail.id() as i32);
     let (tx, rx) = mpsc::channel();
     if let Some(out) = tail.stdout.take() {
@@ -652,7 +654,10 @@ mod tests {
         );
         let noise = judge(r#"{"ts":"2","action":"tagged","id":"ar-10"}"#, &t, &w, "");
         assert_eq!(noise, Some(("2".into(), None)));
-        assert_eq!(judge(r#"{"ts":"0","action":"merged","id":"ar-10"}"#, &t, &w, "1"), None);
+        assert_eq!(
+            judge(r#"{"ts":"0","action":"merged","id":"ar-10"}"#, &t, &w, "1"),
+            None
+        );
         assert_eq!(judge("123", &t, &w, ""), None);
     }
 
@@ -666,6 +671,9 @@ mod tests {
 
     #[test]
     fn absolute_folds_dots_and_keeps_an_absolute_path() {
-        assert_eq!(absolute(Path::new("/a/b/../c/./p.md")), PathBuf::from("/a/c/p.md"));
+        assert_eq!(
+            absolute(Path::new("/a/b/../c/./p.md")),
+            PathBuf::from("/a/c/p.md")
+        );
     }
 }

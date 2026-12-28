@@ -64,7 +64,10 @@ pub(crate) fn index(env: &Env, rebuild: bool, quiet: bool) -> i32 {
             return 1;
         }
         if !quiet {
-            let n = std::fs::read_to_string(&file).unwrap_or_default().lines().count();
+            let n = std::fs::read_to_string(&file)
+                .unwrap_or_default()
+                .lines()
+                .count();
             eprintln!("indexed {n} sessions (full build)");
         }
         return 0;
@@ -121,7 +124,10 @@ fn index_rows(env: &Env, cached: bool) -> Option<Vec<String>> {
     let text = std::fs::read_to_string(&file).unwrap_or_default();
     let mut rows: Vec<String> = text.lines().map(str::to_string).collect();
     let mtime = |l: &str| -> i64 {
-        let d: String = crate::field(l, 3).chars().take_while(char::is_ascii_digit).collect();
+        let d: String = crate::field(l, 3)
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
         d.parse().unwrap_or(0)
     };
     rows.sort_by_key(|l| std::cmp::Reverse(mtime(l)));
@@ -145,17 +151,27 @@ fn filter(env: &Env, cached: bool, all: bool, q: &str) -> Vec<(String, String)> 
         if !all && !kind.is_empty() && kind != "hand" {
             continue;
         }
-        let hay = [f(0), f(1), f(5), f(7), f(8), f(9), f(10)].join(" ").to_lowercase();
+        let hay = [f(0), f(1), f(5), f(7), f(8), f(9), f(10)]
+            .join(" ")
+            .to_lowercase();
         if !terms.iter().all(|t| hay.contains(t)) {
             continue;
         }
         // A title shows whole; the fallback prompt is capped so it stays one row.
-        let what = if f(6) != "-" && !f(6).is_empty() { f(6).to_string() } else { chars(f(8), 80) };
+        let what = if f(6) != "-" && !f(6).is_empty() {
+            f(6).to_string()
+        } else {
+            chars(f(8), 80)
+        };
         let mark = if live.contains(f(0)) { "o live" } else { "" };
         let id = f(0);
         out.push((
             id.to_string(),
-            format!("{id:<8.8}  {:<5}  {mark:<6}  {:<20.20}  {what}", reg::age(f(3)), f(1)),
+            format!(
+                "{id:<8.8}  {:<5}  {mark:<6}  {:<20.20}  {what}",
+                reg::age(f(3)),
+                f(1)
+            ),
         ));
     }
     out
@@ -209,7 +225,10 @@ pub(crate) fn search(env: &Env, args: &[String]) -> i32 {
             );
             return 0;
         }
-        println!("{:<8}  {:<5}  {:<6}  {:<20}  WHAT", "ID", "AGE", "LIVE", "PROJECT");
+        println!(
+            "{:<8}  {:<5}  {:<6}  {:<20}  WHAT",
+            "ID", "AGE", "LIVE", "PROJECT"
+        );
         for (_, r) in rows {
             println!("{r}");
         }
@@ -247,7 +266,9 @@ pub(crate) fn search(env: &Env, args: &[String]) -> i32 {
     fzf_args.extend(super::layout::args(&me_q));
     fzf_args.push(format!("--preview={me_q} show {{1}}"));
     fzf_args.push("--prompt=session> ".into());
-    fzf_args.push(format!("--header=enter resume | ctrl-t prompts | ctrl-g full-text{hint}"));
+    fzf_args.push(format!(
+        "--header=enter resume | ctrl-t prompts | ctrl-g full-text{hint}"
+    ));
     let body: String = rows.iter().map(|(id, r)| format!("{id}\t{r}\n")).collect();
     let id = pick(&fzf_args, &body);
     if id.is_empty() {
@@ -275,7 +296,10 @@ fn pick(args: &[String], body: &str) -> String {
             let _ = stdin.write_all(body.as_bytes());
         });
     }
-    let out = child.wait_with_output().map(|o| o.stdout).unwrap_or_default();
+    let out = child
+        .wait_with_output()
+        .map(|o| o.stdout)
+        .unwrap_or_default();
     let out = String::from_utf8_lossy(&out);
     crate::field(out.lines().next().unwrap_or(""), 0).to_string()
 }
@@ -301,6 +325,12 @@ pub(crate) fn pick_id(env: &Env) -> Result<String, ()> {
             )
         })
         .collect();
-    let args = ["--with-nth=2..", "--delimiter=\t", "--wrap", "--prompt=session> "].map(String::from);
+    let args = [
+        "--with-nth=2..",
+        "--delimiter=\t",
+        "--wrap",
+        "--prompt=session> ",
+    ]
+    .map(String::from);
     Ok(pick(&args, &body))
 }

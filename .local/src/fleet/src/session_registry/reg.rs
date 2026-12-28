@@ -26,7 +26,9 @@ pub(crate) fn live() -> &'static [Live] {
     L.get_or_init(|| match agent_core::live::rows() {
         Ok(rows) => rows.iter().filter_map(live_of).collect(),
         Err(e) => {
-            eprintln!("sessions: the live session read failed ({e}), so running sessions are not shown");
+            eprintln!(
+                "sessions: the live session read failed ({e}), so running sessions are not shown"
+            );
             Vec::new()
         }
     })
@@ -42,8 +44,15 @@ fn live_of(row: &agent_core::live::Row) -> Option<Live> {
         Value::Null | Value::Bool(false) => String::new(),
         x => x.text(),
     };
-    let name = if v.str_at("nameSource") == "derived" { String::new() } else { text("name") };
-    let start = v.at("startedAt").as_f64().map_or(0, |ms| (ms / 1000.0).floor() as i64);
+    let name = if v.str_at("nameSource") == "derived" {
+        String::new()
+    } else {
+        text("name")
+    };
+    let start = v
+        .at("startedAt")
+        .as_f64()
+        .map_or(0, |ms| (ms / 1000.0).floor() as i64);
     let pid = match text("pid") {
         p if p.is_empty() => row.pid.clone(),
         p => p,
@@ -198,7 +207,14 @@ fn resolve(env: &Env, want: &str, say: bool) -> Result<String, ()> {
     if m.is_empty() {
         m = transcripts(env, &|n| n.starts_with(want) && n.ends_with(".jsonl"))
             .iter()
-            .filter_map(|f| Some(f.file_name()?.to_string_lossy().strip_suffix(".jsonl")?.to_string()))
+            .filter_map(|f| {
+                Some(
+                    f.file_name()?
+                        .to_string_lossy()
+                        .strip_suffix(".jsonl")?
+                        .to_string(),
+                )
+            })
             .collect();
     }
     match m.len() {
@@ -282,7 +298,11 @@ pub(crate) fn session_cwd(env: &Env, id: &str) -> String {
     text.lines()
         .take(40) // mechanism: the records a transcript opens with carry its cwd
         .filter_map(json::parse)
-        .find_map(|v| v.get("cwd").filter(|c| !matches!(c, Value::Null)).map(Value::text))
+        .find_map(|v| {
+            v.get("cwd")
+                .filter(|c| !matches!(c, Value::Null))
+                .map(Value::text)
+        })
         .filter(|c| Path::new(c).is_dir())
         .unwrap_or_default()
 }

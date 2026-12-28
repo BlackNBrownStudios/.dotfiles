@@ -21,7 +21,11 @@ pub(crate) struct Row {
 }
 
 fn dash(s: String) -> String {
-    if s.is_empty() { "-".into() } else { s }
+    if s.is_empty() {
+        "-".into()
+    } else {
+        s
+    }
 }
 
 /// What a jq `tostring` of a field gives: a string as it is, `null` for none.
@@ -37,13 +41,25 @@ fn tostring(v: &Value) -> String {
 fn credited(project: &str) -> BTreeSet<String> {
     let (_, out) = crate::code_and_out(
         std::process::Command::new("agent-queue")
-            .args(["list", "--json", "--state", "all", "--since", &format!("{CREDIT_DAYS}d")])
+            .args([
+                "list",
+                "--json",
+                "--state",
+                "all",
+                "--since",
+                &format!("{CREDIT_DAYS}d"),
+            ])
             .stderr(std::process::Stdio::null()),
     );
     json::values(&out)
         .iter()
         .filter(|v| v.str_at("project") == project)
-        .flat_map(|v| v.str_at("sessions").split(' ').map(str::to_string).collect::<Vec<_>>())
+        .flat_map(|v| {
+            v.str_at("sessions")
+                .split(' ')
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        })
         .filter(|s| !s.is_empty())
         .collect()
 }
@@ -95,7 +111,11 @@ pub(crate) fn rows_of(env: &Env, key: &str) -> Vec<Row> {
 fn one_line(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars() {
-        let c = if matches!(c, '\n' | '\t' | '\r') { ' ' } else { c };
+        let c = if matches!(c, '\n' | '\t' | '\r') {
+            ' '
+        } else {
+            c
+        };
         if !(c == ' ' && out.ends_with(' ')) {
             out.push(c);
         }
@@ -114,7 +134,9 @@ fn term_width() -> usize {
     let mut w = crate::var("COLUMNS");
     if w.is_empty() {
         w = crate::code_and_out(
-            std::process::Command::new("tput").arg("cols").stderr(std::process::Stdio::null()),
+            std::process::Command::new("tput")
+                .arg("cols")
+                .stderr(std::process::Stdio::null()),
         )
         .1
         .trim()
@@ -131,7 +153,12 @@ pub(crate) fn list(env: &Env, args: &[String]) -> i32 {
         match a.as_str() {
             "--all" => showall = true,
             "--live" => liveonly = true,
-            "-n" => limit = it.next().cloned().unwrap_or_else(|| DEFAULT_LIMIT.to_string()),
+            "-n" => {
+                limit = it
+                    .next()
+                    .cloned()
+                    .unwrap_or_else(|| DEFAULT_LIMIT.to_string())
+            }
             s if s.starts_with("--limit=") => limit = s["--limit=".len()..].to_string(),
             s if s.starts_with("-n") => limit = s[2..].to_string(),
             s => scope_name = s.to_string(),
@@ -156,16 +183,22 @@ pub(crate) fn list(env: &Env, args: &[String]) -> i32 {
     }
     let width = term_width();
     let proj_w = if showall { 14 } else { 0 }; // mechanism: a project name's column
-    // 8 id + 2 + 6 age + 2 + 5 edits + 2 + 6 live + 2 + 1, then the project's column and its gap
+                                               // 8 id + 2 + 6 age + 2 + 5 edits + 2 + 6 live + 2 + 1, then the project's column and its gap
     let mut what_w = width.saturating_sub(34);
     if proj_w > 0 {
         what_w = what_w.saturating_sub(proj_w + 2);
     }
     let what_w = what_w.max(20); // mechanism: the narrowest WHAT still says something
     if proj_w > 0 {
-        println!("{:<8}  {:<6}  {:>5}  {:<6}  {:<proj_w$}  WHAT", "ID", "AGE", "EDITS", "LIVE", "PROJECT");
+        println!(
+            "{:<8}  {:<6}  {:>5}  {:<6}  {:<proj_w$}  WHAT",
+            "ID", "AGE", "EDITS", "LIVE", "PROJECT"
+        );
     } else {
-        println!("{:<8}  {:<6}  {:>5}  {:<6}  WHAT", "ID", "AGE", "EDITS", "LIVE");
+        println!(
+            "{:<8}  {:<6}  {:>5}  {:<6}  WHAT",
+            "ID", "AGE", "EDITS", "LIVE"
+        );
     }
     // A session registers when it Stops, so one started this minute runs unregistered: for the
     // live view that is the row that matters, so it is made from the live state.
@@ -174,7 +207,11 @@ pub(crate) fn list(env: &Env, args: &[String]) -> i32 {
             if rows.iter().any(|r| r.id == l.id) {
                 continue;
             }
-            let cwd = if l.cwd.is_empty() { pwd() } else { l.cwd.clone() };
+            let cwd = if l.cwd.is_empty() {
+                pwd()
+            } else {
+                l.cwd.clone()
+            };
             rows.push(Row {
                 id: l.id.clone(),
                 updated: dash(l.start.clone()),
@@ -205,21 +242,33 @@ pub(crate) fn list(env: &Env, args: &[String]) -> i32 {
         };
         let (id, age) = (chars(&r.id, 8), reg::age(&r.updated));
         if proj_w > 0 {
-            println!("{id:<8}  {age:<6}  {:>5}  {mark:<6}  {:<proj_w$}  {what}", r.edits, r.project);
+            println!(
+                "{id:<8}  {age:<6}  {:>5}  {mark:<6}  {:<proj_w$}  {what}",
+                r.edits, r.project
+            );
         } else {
             println!("{id:<8}  {age:<6}  {:>5}  {mark:<6}  {what}", r.edits);
         }
     }
     if !liveonly && total > shown {
-        let hint = if showall { "" } else { " or --all for every project" };
-        eprintln!("\n  {} more - `sessions list -n {total}`{hint}", total - shown);
+        let hint = if showall {
+            ""
+        } else {
+            " or --all for every project"
+        };
+        eprintln!(
+            "\n  {} more - `sessions list -n {total}`{hint}",
+            total - shown
+        );
     }
     0
 }
 
 /// What a session was about, best name first: the name it set itself, its AI title, its prompt.
 pub(crate) fn what_of(r: &Row) -> String {
-    let name = reg::live_of_id(&r.id).map(|l| l.name.clone()).unwrap_or_default();
+    let name = reg::live_of_id(&r.id)
+        .map(|l| l.name.clone())
+        .unwrap_or_default();
     if !name.is_empty() {
         return name;
     }
@@ -228,12 +277,18 @@ pub(crate) fn what_of(r: &Row) -> String {
     if !title.is_empty() {
         return title;
     }
-    if r.prompt.is_empty() { "(no prompt recorded)".into() } else { r.prompt.clone() }
+    if r.prompt.is_empty() {
+        "(no prompt recorded)".into()
+    } else {
+        r.prompt.clone()
+    }
 }
 
 fn pwd() -> String {
     crate::env_set("PWD").unwrap_or_else(|| {
-        std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default()
+        std::env::current_dir()
+            .map(|d| d.display().to_string())
+            .unwrap_or_default()
     })
 }
 
@@ -251,7 +306,11 @@ pub(crate) fn rows(env: &Env, args: &[String]) -> i32 {
         want = "";
     }
     for l in reg::live() {
-        let proj = if l.cwd.is_empty() { String::new() } else { project_map::project_for_path(&l.cwd) };
+        let proj = if l.cwd.is_empty() {
+            String::new()
+        } else {
+            project_map::project_for_path(&l.cwd)
+        };
         if !want.is_empty() && proj != want {
             continue;
         }
@@ -269,8 +328,15 @@ fn row_line(env: &Env, l: &Live, proj: &str) -> String {
     if what.is_empty() {
         what = reg::lookup(env, &l.id, "first_prompt");
     }
-    let branch = t.as_deref().and_then(|t| reg::last_branch(t, false)).unwrap_or_default();
-    let kind = if matches!(l.entry.as_str(), "cli" | "") { "interactive" } else { "headless" };
+    let branch = t
+        .as_deref()
+        .and_then(|t| reg::last_branch(t, false))
+        .unwrap_or_default();
+    let kind = if matches!(l.entry.as_str(), "cli" | "") {
+        "interactive"
+    } else {
+        "headless"
+    };
     let what = chars(&dash(what).replace(['\n', '\t'], " "), 72);
     format!(
         "{}\t{}\t{}\t{}\t{}\t{what}\t{kind}",
@@ -295,7 +361,9 @@ pub(crate) fn show(env: &Env, want: &str) -> i32 {
     let mut proj = reg::lookup(env, &id, "project");
     let mut edits = reg::lookup(env, &id, "edits");
     let head = reg::lookup(env, &id, "head_commit");
-    let mut title = reg::live_of_id(&id).map(|l| l.name.clone()).unwrap_or_default();
+    let mut title = reg::live_of_id(&id)
+        .map(|l| l.name.clone())
+        .unwrap_or_default();
     if title.is_empty() {
         title = reg::ai_title(t.as_deref());
     }
@@ -311,7 +379,14 @@ pub(crate) fn show(env: &Env, want: &str) -> i32 {
         edits = "? (never registered)".into();
     }
     let mark = marker(&id);
-    println!("{}", if title.is_empty() { "(untitled)" } else { &title });
+    println!(
+        "{}",
+        if title.is_empty() {
+            "(untitled)"
+        } else {
+            &title
+        }
+    );
     println!(
         "{}  {}  {}",
         chars(&id, 8),

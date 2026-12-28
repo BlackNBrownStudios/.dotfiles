@@ -25,8 +25,13 @@ pub(crate) fn session_pane(id: &str) -> Option<String> {
     crate::env_set("TMUX")?;
     let pid = reg::live_of_id(id)?.pid.clone();
     let mut cmd = Command::new("tmux");
-    cmd.args(["list-panes", "-a", "-F", "#{pane_pid} #{session_name}:#{window_index} #{pane_id}"])
-        .stderr(Stdio::null());
+    cmd.args([
+        "list-panes",
+        "-a",
+        "-F",
+        "#{pane_pid} #{session_name}:#{window_index} #{pane_id}",
+    ])
+    .stderr(Stdio::null());
     let (rc, panes) = crate::code_and_out(&mut cmd);
     if rc != 0 {
         return None;
@@ -71,7 +76,10 @@ fn open_window(id: &str, dir: &str) -> bool {
     }
     let sock = crate::var("TMUX");
     let sock = sock.split(',').next().unwrap_or("");
-    let here = std::path::Path::new(sock).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let here = std::path::Path::new(sock)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     if world.is_empty() || world == "here" {
         let mut a = vec!["new-window"];
         if !dir.is_empty() {
@@ -82,7 +90,16 @@ fn open_window(id: &str, dir: &str) -> bool {
     }
     let target = format!("={name}");
     let opened = if tmux(&["-L", &world, "has-session", "-t", &target]) {
-        tmux(&["-L", &world, "new-window", "-t", &format!("{target}:"), "-c", dir, &run])
+        tmux(&[
+            "-L",
+            &world,
+            "new-window",
+            "-t",
+            &format!("{target}:"),
+            "-c",
+            dir,
+            &run,
+        ])
     } else {
         tmux(&["-L", &world, "new-session", "-ds", &name, "-c", dir, &run])
     };
@@ -126,7 +143,10 @@ pub(crate) fn resume(env: &Env, args: &[String]) -> i32 {
             eprintln!("sessions: {id} is already open - switched to {win}");
             return 0;
         }
-        eprintln!("sessions: {id} is already open ({}) but I can't find its pane.", l.status);
+        eprintln!(
+            "sessions: {id} is already open ({}) but I can't find its pane.",
+            l.status
+        );
         eprintln!("          'cl -r {id} --fork-session' branches a new session from it.");
         return 1;
     }

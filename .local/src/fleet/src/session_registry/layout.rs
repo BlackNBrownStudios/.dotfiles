@@ -34,7 +34,10 @@ pub(crate) fn args(me_q: &str) -> Vec<String> {
         .find(|s| !s.is_empty())
         .unwrap_or_else(|| "stacked".into());
     let Some(window) = spec(&first) else {
-        eprintln!("sessions: unknown layout: {first} (stacked, side or hidden; saved in {}?)", file().display());
+        eprintln!(
+            "sessions: unknown layout: {first} (stacked, side or hidden; saved in {}?)",
+            file().display()
+        );
         return Vec::new();
     };
     vec![

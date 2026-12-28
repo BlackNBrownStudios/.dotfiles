@@ -119,10 +119,7 @@ fn run(args: &[String]) -> Result<i32, String> {
     for l in &lines {
         let _ = writeln!(out, "{l}");
     }
-    eprintln!(
-        "fleet-close-diff: {} of {n} sessions change",
-        lines.len()
-    );
+    eprintln!("fleet-close-diff: {} of {n} sessions change", lines.len());
     Ok(CHANGED)
 }
 
@@ -276,7 +273,11 @@ impl Run {
             let input: String = sessions.iter().map(|s| unclosed(s) + "\n").collect();
             out.extend(judge(&bin, None, &input, side)?);
         } else {
-            for sid in sessions.iter().map(|s| s.at("session_id")).filter(|v| v.truthy()) {
+            for sid in sessions
+                .iter()
+                .map(|s| s.at("session_id"))
+                .filter(|v| v.truthy())
+            {
                 let sid = sid.text();
                 let input: String = sessions
                     .iter()
@@ -292,7 +293,8 @@ impl Run {
 
 /// `bin close --judge [sid]` over `input`, each line it prints as a row.
 fn judge(bin: &Path, sid: Option<&str>, input: &str, side: &str) -> Result<Vec<Value>, String> {
-    let failed = |why: String| format!("fleet-close-diff: the judge built from {side} failed: {why}");
+    let failed =
+        |why: String| format!("fleet-close-diff: the judge built from {side} failed: {why}");
     let mut cmd = Command::new(bin);
     cmd.args(["close", "--judge"]);
     if let Some(sid) = sid {
@@ -306,7 +308,9 @@ fn judge(bin: &Path, sid: Option<&str>, input: &str, side: &str) -> Result<Vec<V
             let _ = stdin.write_all(body.as_bytes());
         });
     }
-    let done = child.wait_with_output().map_err(|e| failed(e.to_string()))?;
+    let done = child
+        .wait_with_output()
+        .map_err(|e| failed(e.to_string()))?;
     if !done.status.success() {
         return Err(failed(format!("exit {}", crate::rc_of(done.status))));
     }
@@ -330,7 +334,10 @@ mod tests {
             row(&json::parse(r#"{"session_id":null,"target":"t1","bucket":"DONE","close":{"verdict":"now","why":"done"}}"#).unwrap()),
             row(&json::parse(r#"{"session_id":"s2","target":"t2","bucket":"DONE","close":{"verdict":"now","why":"done"}}"#).unwrap()),
         ];
-        assert_eq!(diff(&a, &b), vec!["t1\tDONE\tkeep -> now\tquiet -> done".to_string()]);
+        assert_eq!(
+            diff(&a, &b),
+            vec!["t1\tDONE\tkeep -> now\tquiet -> done".to_string()]
+        );
         assert!(diff(&a, &a).is_empty());
     }
 }

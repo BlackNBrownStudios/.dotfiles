@@ -71,8 +71,10 @@ pub(crate) struct Env {
 
 impl Env {
     fn new() -> Result<Env, String> {
-        let root = agent_core::store_write_dir!("sessions").map_err(|e| format!("sessions: {e}"))?;
-        let me = crate::front::own_exe().map_err(|e| format!("sessions: cannot find itself: {e}"))?;
+        let root =
+            agent_core::store_write_dir!("sessions").map_err(|e| format!("sessions: {e}"))?;
+        let me =
+            crate::front::own_exe().map_err(|e| format!("sessions: cannot find itself: {e}"))?;
         let local = crate::front::local().map_err(|e| format!("sessions: {e}"))?;
         Ok(Env { root, me, local })
     }
@@ -103,12 +105,18 @@ pub fn main(args: &[String]) -> i32 {
         }
         "rows" => list::rows(&env, rest),
         "search" => index::search(&env, rest),
-        "index" => index::index(&env, rest.iter().any(|a| a == "--rebuild" || a == "-r"), false),
+        "index" => index::index(
+            &env,
+            rest.iter().any(|a| a == "--rebuild" || a == "-r"),
+            false,
+        ),
         "plans" => plans::plans(&env, rest),
         "_filter" => index::filter_cmd(&env, rest),
         "_branch" => {
             // the branch a conversation last ran on (fleet-dispatch restore)
-            if let Some(b) = reg::transcript_path(&env, arg1).and_then(|t| reg::last_branch(&t, false)) {
+            if let Some(b) =
+                reg::transcript_path(&env, arg1).and_then(|t| reg::last_branch(&t, false))
+            {
                 println!("{b}");
             }
             0
