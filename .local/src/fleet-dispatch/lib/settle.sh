@@ -470,13 +470,13 @@ awaits_checks() { jq -e '.end_reason == "handoff" and (.awaiting // "") != ""' <
 
 # merged_handoff <slug> <session> <item json> <pr> <merge commit> -- settle_item's merged item whose landing went to agent-land,
 # not its session: handed off awaiting its PR's checks (awaits_checks), or given a headless agent-land (`headless_land:`;
-# a PR in the merge queue always is, merge_queue_parked). agent-land's finish files its After deploy: and after-merge steps,
+# a PR in the merge queue always is, merge_queue_parked) at a head no lander then took (land_tries: that head is the lander's). agent-land's finish files its After deploy: and after-merge steps,
 # then closes the item, so one read open here has none filed: a headless agent-land at the merge commit records it, and one
 # that ended without that holds it on an ask (reap_stuck, titled MERGE_UNRECORDED, which a merged PR read each pass keeps:
 # settle_item's unstuck case). 1 for any other item, and for a PR headless_land never takes (Forgejo, a bare number, a forge pr_fj cannot
 # read): it closes as before.
 merged_handoff() { local apr fj; apr=$(jq -r 'if (.awaiting // "") != "" then .awaiting else .pr end' <<<"$3")
-  { awaits_checks "$3" || [ -n "$(jq -r '.headless_land // ""' <<<"$3")" ]; } && [[ "$apr" == */*#* ]] && fj=$(pr_fj "$3" "$apr") && [ -z "$fj" ] || return 1
+  { awaits_checks "$3" || jq -e '(.headless_land // "" | split(" ")[0] // "") as $h | $h != "" and $h != (.land_tries // "" | split(" ")[1] // "")' <<<"$3" >/dev/null; } && [[ "$apr" == */*#* ]] && fj=$(pr_fj "$3" "$apr") && [ -z "$fj" ] || return 1
   headless_land "$1" "$3" "$apr" "$5" || reap_stuck "$1" "$3" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 held, not closed: PR $4 merged and $MERGE_UNRECORDED" "chore(land): PR $4 merged and $MERGE_UNRECORDED, so its After deploy: and .agent-land/after-merge steps are not filed; run agent-land ${4##*#} --repo ${4%#*} --item $1 to record them, or close the item" stay; }
 MERGE_UNRECORDED='agent-land never recorded its merge'
 
