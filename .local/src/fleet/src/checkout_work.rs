@@ -1,0 +1,687 @@
+//! A checkout's work that has not landed: the files its branch holds ahead of a base whose content
+//! the base has not kept (`ahead_paths`, `unlanded`), and the dirty files that are the session's own
+//! (`dirty_paths`). One home for the rule: fleet-sessions reads it in process (sessions/gitfacts.rs,
+//! handed.rs, held.rs), and a fleet worker's panel (`wp_git` in `.local/lib/fleet-worker-panel.sh`)
+//! asks `agent-core checkout` (core_cli/checkout.rs), the binary every worker builds.
+
+use crate::queue::planscan::realpath_m;
+use agent_core::cmd::stdout_of;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// The all-zero entry a tree that lacks a path reads as, which git log --raw gives a deletion.
+const ABSENT: &str = "000000 0000000000000000000000000000000000000000";
+
+/// The diff patch_landed and patch_at take: no context, binary in full, no renames, no user diff
+/// driver or color.
+const DIFF0: [&str; 6] = [
+    "-U0",
+    "--binary",
+    "--no-renames",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+];
+
+/// A status read that stays serial: recursive status across many worktrees multiplies index reader
+/// and preload threads, and a read takes no optional index.lock (a pass killed mid-scan would leave
+/// one and fail the repo's next commit). The repo config is not changed and no submodule dirt hidden.
+const SERIAL: [&str; 5] = [
+    "--no-optional-locks",
+    "-c",
+    "index.threads=1",
+    "-c",
+    "core.preloadIndex=false",
+];
+
+fn git(dir: &str) -> Command {
+    let mut c = Command::new("git");
+    c.arg("-C").arg(dir);
+    c
+}
+
+/// git in `dir` with literal pathspecs, so an odd name matches as git printed it.
+fn lgit(dir: &str) -> Command {
+    let mut c = git(dir);
+    c.arg("--literal-pathspecs");
+    c
+}
+
+/// `args`' stdout, its trailing newline cut; None when git failed.
+fn out(dir: &str, args: &[&str]) -> Option<String> {
+    stdout_of(git(dir).args(args))
+}
+
+/// `$(git ...)`: the stdout, empty when git failed.
+fn text(dir: &str, args: &[&str]) -> String {
+    out(dir, args).unwrap_or_default()
+}
+
+fn ok(mut c: Command) -> bool {
+    crate::status(c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()))
+        .is_ok_and(|s| s.success())
+}
+
+/// `a` is an ancestor of `b` in `dir`, with no lazy fetch of a missing commit.
+fn is_ancestor(dir: &str, a: &str, b: &str) -> bool {
+    let mut c = git(dir);
+    c.env("GIT_NO_LAZY_FETCH", "1")
+        .args(["merge-base", "--is-ancestor", a, b]);
+    ok(c)
+}
+
+/// A command's raw stdout, whatever its exit (a pipe's left side).
+fn bytes(c: &mut Command) -> Vec<u8> {
+    crate::output(c.stdin(Stdio::null()).stderr(Stdio::null()))
+        .map(|o| o.stdout)
+        .unwrap_or_default()
+}
+
+/// `input | git -C dir patch-id --stable`: "<patch id> <commit>" lines.
+fn patch_ids(dir: &str, input: Vec<u8>) -> String {
+    if input.is_empty() {
+        return String::new();
+    }
+    let Ok(mut child) = crate::spawn(
+        git(dir)
+            .args(["patch-id", "--stable"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    ) else {
+        return String::new();
+    };
+    // Written on its own thread: patch-id answers as it reads, so a long log would fill both pipes.
+    let feeder = child.stdin.take().map(|mut stdin| {
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+        })
+    });
+    let mut got = Vec::new();
+    if let Some(mut o) = child.stdout.take() {
+        let _ = o.read_to_end(&mut got);
+    }
+    let _ = child.wait();
+    if let Some(f) = feeder {
+        let _ = f.join();
+    }
+    String::from_utf8_lossy(&got).into_owned()
+}
+
+/// The first patch id of a diff, empty for none.
+fn patch_id(dir: &str, diff: Vec<u8>) -> String {
+    patch_ids(dir, diff)
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn lines(s: &str) -> impl Iterator<Item = &str> {
+    s.lines().filter(|l| !l.is_empty())
+}
+
+/// The files `dir`'s branch changed since the merge base whose content in HEAD `base` has not had,
+/// one repo-relative path each, sorted. A squash-merged branch, or a local merge commit whose content
+/// is already on the base, changed files the base now has, so they do not count. A branch that merged
+/// the base while the base merged it has two merge bases (a criss-cross); a file the branch only took
+/// in from the base differs from one of them, so it must differ from all. A file the base took and then
+/// changed again is landed too (`not_landed`), as is a submodule pin the base has moved past (ar-89: ucp
+/// agent-2 and agent-57 read STALLED after squash #1521 and #1580). None when HEAD and `base` share
+/// no history.
+pub fn ahead_paths(dir: &str, base: &str) -> Vec<String> {
+    let mbs = text(dir, &["merge-base", "--all", base, "HEAD"]);
+    let mbs: Vec<&str> = lines(&mbs).collect();
+    if mbs.is_empty() {
+        return Vec::new();
+    }
+    let names = |from: &str| -> BTreeSet<String> {
+        lines(&text(dir, &["diff", "--name-only", from, "HEAD"]))
+            .map(str::to_string)
+            .collect()
+    };
+    let mut changed = names(base);
+    for mb in &mbs {
+        if changed.is_empty() {
+            break;
+        }
+        let since = names(mb);
+        changed.retain(|p| since.contains(p));
+    }
+    if changed.is_empty() {
+        return Vec::new();
+    }
+    not_landed(dir, base, &mbs, changed.into_iter().collect())
+}
+
+/// `(mode, sha)` of each of `ps` in the tree of `rev`, by path.
+fn tree_entries(top: &str, rev: &str, ps: &[String]) -> HashMap<String, String> {
+    let mut c = lgit(top);
+    c.args(["ls-tree", "-r", rev, "--"]).args(ps);
+    let got = bytes(&mut c);
+    String::from_utf8_lossy(&got)
+        .lines()
+        .filter_map(|l| {
+            let (meta, path) = l.split_once('\t')?;
+            let f: Vec<&str> = meta.split(' ').collect();
+            Some((path.to_string(), format!("{} {}", f.first()?, f.get(2)?)))
+        })
+        .collect()
+}
+
+fn sha(entry: Option<&String>) -> &str {
+    entry
+        .map_or(ABSENT, String::as_str)
+        .split(' ')
+        .nth(1)
+        .unwrap_or_default()
+}
+
+/// The paths of `ps` whose HEAD content `base` has not kept, in `ps`' order. A path is landed when the
+/// base tip differs from every merge base there (a base that reverted the path holds none of the
+/// branch's work) and one of these holds:
+///   - a base commit the branch lacks (HEAD..base, a merge by its first-parent diff) gave it HEAD's
+///     mode and blob or pin, so a squash the base then moved past counts 0;
+///   - a submodule pin: HEAD moved it forward from every merge base's to a commit the base's pin
+///     descends from (checked only where the submodule is checked out);
+///   - a file: a base commit carries the branch's change to it, at the same place (`patch_landed`).
+///
+/// Only the paths that differ from the base tip and every merge base get here, so the walk is
+/// bounded by them. A path git quotes (core.quotePath) matches no pathspec and still counts, as diff
+/// --name-only named it.
+fn not_landed(dir: &str, base: &str, mbs: &[&str], ps: Vec<String>) -> Vec<String> {
+    let Some(top) = out(dir, &["rev-parse", "--show-toplevel"]) else {
+        return ps;
+    };
+    let mut log = lgit(&top);
+    log.args([
+        "log",
+        "--no-renames",
+        "--diff-merges=first-parent",
+        "--format=",
+        "--raw",
+        "--no-abbrev",
+        &format!("HEAD..{base}"),
+        "--",
+    ])
+    .args(&ps);
+    // "<path>\t<mode> <sha>" each base commit gave a path.
+    let log = bytes(&mut log);
+    let seen: HashSet<String> = String::from_utf8_lossy(&log)
+        .lines()
+        .filter(|l| l.starts_with(':'))
+        .filter_map(|l| {
+            let (meta, path) = l.split_once('\t')?;
+            let f: Vec<&str> = meta.split(' ').collect();
+            Some(format!("{path}\t{} {}", f.get(1)?, f.get(3)?))
+        })
+        .collect();
+    let head = tree_entries(&top, "HEAD", &ps);
+    let tip = tree_entries(&top, base, &ps);
+    let mut reverted: HashSet<&str> = HashSet::new();
+    for mb in mbs {
+        let at = tree_entries(&top, mb, &ps);
+        for p in &ps {
+            if sha(tip.get(p)) == sha(at.get(p)) {
+                reverted.insert(p);
+            }
+        }
+    }
+    let mut left = Vec::new();
+    for p in &ps {
+        let h = head.get(p);
+        let back = reverted.contains(p.as_str());
+        if !back && seen.contains(&format!("{p}\t{}", h.map_or(ABSENT, String::as_str))) {
+            continue;
+        }
+        let pin = h.is_some_and(|e| e.starts_with("160000 "));
+        if !back && pin && pin_moved_past(&top, base, mbs, p, sha(h)) {
+            continue;
+        }
+        if !back && !pin && patch_landed(&top, base, mbs, p) {
+            continue;
+        }
+        left.push(p.clone());
+    }
+    left
+}
+
+/// HEAD's pin `pin` of the submodule `p` is one the base's pin descends from, moved forward from every
+/// merge base's: a pin moved back to an older commit is the branch's change, though the base
+/// descends from it. Read only where the submodule is checked out.
+fn pin_moved_past(top: &str, base: &str, mbs: &[&str], p: &str, pin: &str) -> bool {
+    let sub = format!("{top}/{p}");
+    if !Path::new(&sub).join(".git").exists() {
+        return false;
+    }
+    let Some(bpin) = out(top, &["rev-parse", "-q", "--verify", &format!("{base}:{p}")]) else {
+        return false;
+    };
+    if !is_ancestor(&sub, pin, &bpin) {
+        return false;
+    }
+    !mbs.iter().any(|mb| {
+        let at = text(top, &["rev-parse", "-q", "--verify", &format!("{mb}:{p}")]);
+        is_ancestor(&sub, pin, &at)
+    })
+}
+
+/// A first-parent commit in HEAD..`base` carries the branch's own change to `p` (its diff from a
+/// merge base) and no newer one there carries it reversed. A squash whose base had changed the file
+/// since the branch point gave it no blob HEAD has (2026-11-28 agent-7 and agent-16: #3887 moved
+/// .local/bin/fleet-bench before squash #3895, ar-7881). Diffs have no context (-U0), so a base edit
+/// next to the branch's hunk still matches; a -U0 patch-id ignores where a hunk sits, so each match
+/// must also pass `patch_at`. The commit list is read whole before any decision.
+fn patch_landed(top: &str, base: &str, mbs: &[&str], p: &str) -> bool {
+    let mut log = lgit(top);
+    log.args(["log", "-p"])
+        .args(DIFF0)
+        .args([
+            "--first-parent",
+            "--topo-order",
+            "--diff-merges=first-parent",
+            "--format=commit %H",
+            &format!("HEAD..{base}"),
+            "--",
+            p,
+        ]);
+    let ids = patch_ids(top, bytes(&mut log));
+    if ids.trim().is_empty() {
+        return false;
+    }
+    let diff = |from: &str, to: &str| {
+        let mut c = lgit(top);
+        c.arg("diff").args(DIFF0).args([from, to, "--", p]);
+        bytes(&mut c)
+    };
+    for mb in mbs {
+        let fwd = patch_id(top, diff(mb, "HEAD"));
+        if fwd.is_empty() {
+            continue;
+        }
+        let rev = patch_id(top, diff("HEAD", mb));
+        // Newest first: a reversal met before a match means the base took the change back out.
+        for l in lines(&ids) {
+            let (id, c) = l.split_once(' ').unwrap_or((l, ""));
+            if id == rev {
+                break;
+            }
+            if id == fwd && patch_at(top, c, mb, p) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The mode of `p` in `rev`'s tree, empty when it has none.
+fn mode_at(top: &str, rev: &str, p: &str) -> String {
+    let mut c = lgit(top);
+    c.args(["ls-tree", rev, "--", p]);
+    let got = bytes(&mut c);
+    String::from_utf8_lossy(&got)
+        .split(' ')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('\n')
+        .to_string()
+}
+
+/// git with no repo and no user or system config (apply.whitespace, autocrlf) around it.
+fn isolated(cwd: &Path) -> Command {
+    let mut c = Command::new("git");
+    c.current_dir(cwd)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null");
+    c
+}
+
+/// The blob `top` hashes `file` to (the repo's own hash, so a sha256 repo compares like for like).
+fn hash_of(top: &str, file: &Path) -> String {
+    let mut c = git(top);
+    c.args(["hash-object", "--no-filters", "--"]).arg(file);
+    stdout_of(&mut c).unwrap_or_default()
+}
+
+/// The branch's change to `p` (merge base `mb` to HEAD), put on `c`'s first parent, gives exactly
+/// `c`'s `p`, and `c` has HEAD's mode there when the branch changed it. A base commit that made the
+/// same text change on another line fails, as that line on the base still holds the old text. Two
+/// ways to put it, either one enough: a 3-way merge-file, which places a pure insertion the base has
+/// shifted, and the -U0 patch through git apply, which takes an edit next to one the base made
+/// (merge-file conflicts). Both run outside any repo and any config, in a scratch dir.
+fn patch_at(top: &str, c: &str, mb: &str, p: &str) -> bool {
+    let m_head = mode_at(top, "HEAD", p);
+    if mode_at(top, mb, p) != m_head && mode_at(top, c, p) != m_head {
+        return false;
+    }
+    let want = text(top, &["rev-parse", "-q", "--verify", &format!("{c}:{p}")]);
+    let Ok(d) = scratch_dir() else {
+        return false;
+    };
+    let landed = patch_at_in(top, c, mb, p, &want, &d);
+    let _ = std::fs::remove_dir_all(&d);
+    landed
+}
+
+fn patch_at_in(top: &str, c: &str, mb: &str, p: &str, want: &str, d: &Path) -> bool {
+    let t = d.join("t");
+    let target = t.join(p);
+    if let Some(parent) = target.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let blob = |rev: &str| out_bytes(top, &["cat-file", "blob", &format!("{rev}:{p}")]);
+    // A side that lacks the path is an empty file to merge-file; to git apply the parent's file is
+    // simply absent.
+    let parent = blob(&format!("{c}^"));
+    if let Some(b) = &parent {
+        let _ = std::fs::write(&target, b);
+    }
+    let (fp, fm, fh) = (d.join("parent"), d.join("mb"), d.join("head"));
+    let wrote = [
+        (&fp, parent.unwrap_or_default()),
+        (&fm, blob(mb).unwrap_or_default()),
+        (&fh, blob("HEAD").unwrap_or_default()),
+    ]
+    .iter()
+    .all(|(f, b)| std::fs::write(f, b).is_ok());
+    if !wrote {
+        return false;
+    }
+    if !want.is_empty() {
+        let mut m = isolated(d);
+        m.args(["merge-file", "-p"]).args([&fp, &fm, &fh]);
+        if let Ok(o) = crate::output(m.stdin(Stdio::null()).stderr(Stdio::null())) {
+            let merged = d.join("merged");
+            if o.status.success()
+                && std::fs::write(&merged, &o.stdout).is_ok()
+                && hash_of(top, &merged) == want
+            {
+                return true;
+            }
+        }
+    }
+    let mut diff = lgit(top);
+    diff.arg("diff").args(DIFF0).args([mb, "HEAD", "--", p]);
+    let Ok(patch) = crate::output(diff.stdin(Stdio::null()).stderr(Stdio::null())) else {
+        return false;
+    };
+    if !patch.status.success() || std::fs::write(d.join("patch"), &patch.stdout).is_err() {
+        return false;
+    }
+    let mut apply = isolated(&t);
+    apply
+        .env("GIT_CEILING_DIRECTORIES", d)
+        .args(["apply", "--unidiff-zero", "--whitespace=nowarn", "../patch"]);
+    if !ok(apply) {
+        return false;
+    }
+    let got = if target.is_file() {
+        hash_of(top, &target)
+    } else {
+        String::new()
+    };
+    got == want
+}
+
+fn out_bytes(dir: &str, args: &[&str]) -> Option<Vec<u8>> {
+    let o = crate::output(git(dir).args(args).stdin(Stdio::null()).stderr(Stdio::null())).ok()?;
+    o.status.success().then_some(o.stdout)
+}
+
+/// A private empty dir under the temp dir.
+fn scratch_dir() -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let mut b = std::fs::DirBuilder::new();
+    b.mode(0o700);
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let d = std::env::temp_dir().join(format!("patch-at.{}.{n}", std::process::id()));
+        match b.create(&d) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            r => return r.map(|()| d),
+        }
+    }
+}
+
+/// The commit the superproject's default branch pins for `dir` when `dir` is a submodule and this
+/// clone has that commit. `base_of` names that branch for the superproject (a pass's fetch then
+/// default base; a worker's `wp_base`). A submodule's own default branch says nothing about what
+/// landed: the pin may sit on a pin-merge commit another session owns, off master by design
+/// (2026-11-16 unity-core-playground-agent-20 read STALLED "3 file(s) not on the default branch"
+/// with a clean tree and HEAD the pin on origin/main).
+pub fn submodule_pin(dir: &str, base_of: impl FnOnce(&str) -> String) -> Option<String> {
+    let sup = text(dir, &["rev-parse", "--show-superproject-working-tree"]);
+    if sup.is_empty() {
+        return None;
+    }
+    let top = text(dir, &["rev-parse", "--show-toplevel"]);
+    let rel = top
+        .strip_prefix(&format!("{sup}/"))
+        .unwrap_or(&top)
+        .to_string();
+    let base = base_of(&sup);
+    if base.is_empty() {
+        return None;
+    }
+    let tree = text(&sup, &["ls-tree", &base, "--", &rel]);
+    let pin = tree.lines().find_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        (f.get(1) == Some(&"commit")).then(|| f.get(2).map(|s| s.to_string()))?
+    })?;
+    let mut c = git(dir);
+    c.env("GIT_NO_LAZY_FETCH", "1")
+        .args(["cat-file", "-e", &format!("{pin}^{{commit}}")]);
+    ok(c).then_some(pin)
+}
+
+/// How many files `dir` holds off `base`: `ahead_paths`' count, except that in a submodule work is
+/// landed once it is on `base` or pinned by the superproject's default branch (`submodule_pin`, with
+/// `base_of`): the files off both. The one count every reader of "not on the default branch" takes.
+pub fn unlanded(dir: &str, base: &str, base_of: impl FnOnce(&str) -> String) -> usize {
+    unlanded_of(dir, ahead_paths(dir, base).len(), base_of)
+}
+
+/// `unlanded` from the count `ahead` against the base, already read.
+fn unlanded_of(dir: &str, ahead: usize, base_of: impl FnOnce(&str) -> String) -> usize {
+    if ahead == 0 {
+        return 0;
+    }
+    match submodule_pin(dir, base_of) {
+        Some(pin) => ahead.min(ahead_paths(dir, &pin).len()),
+        None => ahead,
+    }
+}
+
+/// What a worker's panel row carries of one checkout: the unlanded count, the paths ahead of the base
+/// (only up to `cap` of them, else none: a stale clone far behind its base would ship thousands per
+/// row, and superseded_here reads an empty list as one that holds the branch) and the dirty paths.
+pub struct Work {
+    pub ahead: usize,
+    pub ahead_paths: Vec<String>,
+    pub dirty: Vec<String>,
+}
+
+pub fn work(
+    dir: &str,
+    base: &str,
+    base_of: impl FnOnce(&str) -> String,
+    edited: &str,
+    foreign: bool,
+    cap: usize,
+) -> Work {
+    let paths = ahead_paths(dir, base);
+    let ahead = unlanded_of(dir, paths.len(), base_of);
+    Work {
+        ahead,
+        ahead_paths: if ahead > 0 && ahead <= cap {
+            paths
+        } else {
+            Vec::new()
+        },
+        dirty: dirty_paths(&worktrees(), dir, edited, foreign),
+    }
+}
+
+/// Where session worktrees live: `$HOME/.worktrees`.
+pub fn worktrees() -> String {
+    format!("{}/.worktrees", agent_core::session::home().display())
+}
+
+/// The session's dirty files in `dir`, one repo-relative path each. In its own worktree (under
+/// `worktrees`) every dirty file is its own. A repo's main checkout is shared with the human and
+/// other sessions, so there only the files this session edited (`edited`, one absolute path a line)
+/// count: the human's half-done config is not this session's to land. `foreign` marks a worktree the
+/// session edited that is not its own cwd (edited_work_blockers): there a submodule pointer is
+/// another writer's (`foreign_pin`). Status -z: no quoting of odd names; --no-renames: one record a
+/// path.
+pub fn dirty_paths(worktrees: &str, dir: &str, edited: &str, foreign: bool) -> Vec<String> {
+    let entries = |at: &str, extra: &[&str]| -> Vec<String> {
+        let mut c = Command::new("git");
+        c.args(SERIAL)
+            .arg("-C")
+            .arg(at)
+            .args(["status", "--porcelain", "-z", "--no-renames"])
+            .args(extra);
+        let got = bytes(&mut c);
+        got.split(|b| *b == 0)
+            .filter(|e| e.len() > 3)
+            .map(|e| String::from_utf8_lossy(e).into_owned())
+            .collect()
+    };
+    if !worktrees.is_empty() && format!("{dir}/").starts_with(&format!("{worktrees}/")) {
+        return entries(dir, &[])
+            .into_iter()
+            .filter(|e| !submodule_noise(dir, e) && !(foreign && foreign_pin(dir, &e[3..], edited)))
+            .map(|e| e[3..].to_string())
+            .collect();
+    }
+    if edited.is_empty() {
+        return Vec::new();
+    }
+    let Some(top) = out(dir, &["rev-parse", "--show-toplevel"]) else {
+        return Vec::new();
+    };
+    let mine: HashSet<String> = lines(edited).map(realpath_m).collect();
+    // -uall: an untracked file inside a new dir is listed by name, as edited_files names it.
+    entries(dir, &["-uall"])
+        .into_iter()
+        .filter(|e| !submodule_noise(&top, e))
+        .filter(|e| mine.contains(&format!("{top}/{}", &e[3..])))
+        .map(|e| e[3..].to_string())
+        .collect()
+}
+
+/// A submodule entry (a status record) that is not the session's work, by `empty_submodule` or
+/// `moved_pin`. Never a plain file.
+fn submodule_noise(dir: &str, e: &str) -> bool {
+    let path = &e[3..];
+    empty_submodule(dir, path) || (e.starts_with(" M") && moved_pin(dir, path))
+}
+
+/// The submodule at `sub` has no commit no remote ref holds and a clean tree (any working or
+/// untracked file inside it is work).
+fn pushed_and_clean(sub: &str) -> bool {
+    if !text(sub, &["rev-list", "-1", "HEAD", "--not", "--remotes"]).is_empty() {
+        return false;
+    }
+    let mut c = Command::new("git");
+    c.args(SERIAL)
+        .arg("-C")
+        .arg(sub)
+        .args(["status", "--porcelain", "--ignore-submodules=none"]);
+    stdout_of(&mut c).unwrap_or_default().is_empty()
+}
+
+/// A submodule pointer in a worktree the session edited but does not sit in, with no edited path at
+/// or inside that submodule. The session that owns that tree, or a canary cut at an old commit, moved
+/// or staged the pin (a staged pin moved_pin keeps), so it is not this session's to land (ar-5937).
+/// Only a bare pointer: a working or untracked file inside the submodule, or a commit there no remote
+/// ref holds, is work a Bash edit (not in edited_files) may have made, so it stays dirt.
+fn foreign_pin(dir: &str, path: &str, edited: &str) -> bool {
+    if !Path::new(dir).join(path).join(".git").exists() {
+        return false;
+    }
+    let mut c = lgit(dir);
+    c.args(["ls-files", "-s", "-z", "--", path]);
+    let staged = bytes(&mut c);
+    if !staged.starts_with(b"160000 ") {
+        return false;
+    }
+    let sub = realpath_m(&format!("{dir}/{path}"));
+    let inside = format!("{sub}/");
+    if lines(edited)
+        .map(realpath_m)
+        .any(|f| f == sub || f.starts_with(&inside))
+    {
+        return false;
+    }
+    pushed_and_clean(&format!("{dir}/{path}"))
+}
+
+/// A submodule whose checkout sits at another commit than the index pin (` M`, nothing staged) with
+/// its own tree clean. A canary worktree cut at an old commit reads it for the pointers the stow and
+/// the shared clones moved on (.local/src/android-suite, gungan: ar-4016, razer dotfiles-agent-17 and
+/// -18 read STALLED). A staged pin, a commit no remote ref holds, or any working or untracked file
+/// inside the submodule is still the session's work.
+fn moved_pin(dir: &str, path: &str) -> bool {
+    let Some(entry) = out(dir, &["ls-tree", "HEAD", "--", path]) else {
+        return false;
+    };
+    entry.starts_with("160000 ")
+        && Path::new(dir).join(path).join(".git").exists()
+        && pushed_and_clean(&format!("{dir}/{path}"))
+}
+
+/// A submodule cloned with --no-checkout has HEAD but no index entries or working files, so status
+/// reports every file as a staged deletion though nothing was touched (ar-1057: finished sessions
+/// read STALLED). Only at the unchanged pin; a populated index, a working file or a staged or
+/// content-dirty moved pin is still dirt (an unstaged clean one is moved_pin's).
+fn empty_submodule(dir: &str, path: &str) -> bool {
+    let sub = format!("{dir}/{path}");
+    if !Path::new(&sub).join(".git").exists() {
+        return false;
+    }
+    let (Some(pin), Some(staged), Some(head)) = (
+        out(dir, &["rev-parse", &format!("HEAD:{path}")]),
+        out(dir, &["rev-parse", &format!(":{path}")]),
+        out(&sub, &["rev-parse", "HEAD"]),
+    ) else {
+        return false;
+    };
+    if pin != head || staged != head {
+        return false;
+    }
+    // No index file at all: a `git rm -r .` leaves an empty one, and that deletion is real dirt.
+    let Some(gitdir) = out(&sub, &["rev-parse", "--absolute-git-dir"]) else {
+        return false;
+    };
+    if Path::new(&gitdir).join("index").exists() || holds_a_file(Path::new(&sub)) != Some(false) {
+        return false;
+    }
+    out(&sub, &["ls-files"]).is_some_and(|f| f.is_empty())
+}
+
+/// Whether `dir` holds anything but directories below it, `.git` entries not read; None when a
+/// directory could not be read.
+fn holds_a_file(dir: &Path) -> Option<bool> {
+    for e in std::fs::read_dir(dir).ok()? {
+        let e = e.ok()?;
+        if e.file_name() == ".git" {
+            continue;
+        }
+        if !e.file_type().ok()?.is_dir() {
+            return Some(true);
+        }
+        if holds_a_file(&e.path())? {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
