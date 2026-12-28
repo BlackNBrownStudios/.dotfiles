@@ -2,11 +2,26 @@
 
 use std::fs::{self, File};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
+
+/// A new empty directory under the temp dir, mode 0700, named `<prefix>.<pid>.<n>`.
+pub fn private_temp_dir(prefix: &str) -> std::io::Result<PathBuf> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let mut d = fs::DirBuilder::new();
+    d.mode(0o700);
+    loop {
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("{prefix}.{}.{n}", std::process::id()));
+        match d.create(&dir) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            r => return r.map(|()| dir),
+        }
+    }
+}
 
 /// `text` added to the end of `path`, which is created when it is not there.
 pub fn append(path: &Path, text: &str) -> std::io::Result<()> {

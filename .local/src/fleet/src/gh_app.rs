@@ -17,6 +17,8 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::clock::now;
+
 const TOKEN_REUSE_S: i64 = 3000; // mechanism: a token lives 3600 s; leave 10 min for the call that takes it
 const INSTALLS_TTL_S: i64 = 3600; // mechanism: installs change by hand, rarely; an hour-old list costs one refused mint
 const FAIL_BACKOFF_S: i64 = 300; // mechanism: after a failed mint, reads go straight to the user instead of waiting on curl
@@ -101,10 +103,6 @@ fn conf_value(text: &str, key: &str) -> Option<String> {
             })
         })
         .next_back()
-}
-
-fn now() -> i64 {
-    crate::clock::now()
 }
 
 /// Seconds since `p` was last written; None when it cannot be read.

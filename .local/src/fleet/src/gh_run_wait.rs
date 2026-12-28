@@ -28,6 +28,7 @@
 //! App's budget is spent), so the caller waits for its reset instead of spending reads on refusals
 //! (ar-7445).
 
+use agent_core::digits;
 use agent_core::forge::api::{Client, Curl};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
 use std::process::{Command, Stdio};
@@ -42,10 +43,6 @@ const USAGE: &str = "usage: [GH_REPO=<owner>/<repo>|<host>/<owner>/<repo>] gh-ru
 fn die(code: i32, msg: &str) -> i32 {
     eprintln!("gh-run-wait: {msg}");
     code
-}
-
-fn digits(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// A Forgejo run's own status is its result once it is done, so it reads as completed with it.
@@ -156,8 +153,16 @@ fn pause(secs: u64) {
     crate::gh_wrap::pause(secs as i64);
 }
 
-pub fn main(argv: &[String]) -> i32 {
-    // Flags go before or after the id, as gh takes them: one read as the label would be ignored unseen.
+/// The command line: the run id, its label, and the two flags.
+struct Opts {
+    id: String,
+    label: String,
+    started: bool,
+    attempt: u64,
+}
+
+/// Flags go before or after the id, as gh takes them: one read as the label would be ignored unseen.
+fn opts(argv: &[String]) -> Result<Opts, i32> {
     let (mut started, mut attempt, mut args) = (false, 1u64, Vec::<String>::new());
     let mut i = 0;
     while i < argv.len() {
@@ -167,10 +172,10 @@ pub fn main(argv: &[String]) -> i32 {
             "--attempt" => {
                 let n = argv.get(i + 1).map(String::as_str).unwrap_or("");
                 if !digits(n) || n.starts_with('0') {
-                    return die(
+                    return Err(die(
                         2,
                         &format!("--attempt takes the attempt's number, got '{n}'"),
-                    );
+                    ));
                 }
                 attempt = n.parse().unwrap_or(u64::MAX);
                 i += 1;
@@ -179,21 +184,30 @@ pub fn main(argv: &[String]) -> i32 {
                 args.clear();
                 break;
             }
-            s if s.starts_with('-') => return die(2, &format!("unknown option '{s}'")),
+            s if s.starts_with('-') => return Err(die(2, &format!("unknown option '{s}'"))),
             _ => args.push(a.clone()),
         }
         i += 1;
     }
     let Some(id) = args.first().filter(|a| !a.is_empty()).cloned() else {
         eprintln!("{USAGE}");
-        return 2;
+        return Err(2);
     };
     if !digits(&id) {
-        return die(2, &format!("run id must be a number, got '{id}'"));
+        return Err(die(2, &format!("run id must be a number, got '{id}'")));
     }
     let label = args.get(1).cloned().unwrap_or_else(|| format!("run {id}"));
+    Ok(Opts {
+        id,
+        label,
+        started,
+        attempt,
+    })
+}
 
-    // A HOST/OWNER/REPO on a listed Forgejo host is read there; any other GH_REPO is gh's.
+/// The Forgejo repo the run is read on, or None for GitHub: a HOST/OWNER/REPO on a listed Forgejo host is read
+/// there, any other GH_REPO is gh's, and with none the checkout's remote decides.
+fn forgejo_for(attempt: u64) -> Result<Option<Forgejo>, i32> {
     let gh_repo = crate::var("GH_REPO");
     let hosts = Hosts::from_env();
     let mut fj_repo = String::new();
@@ -208,110 +222,146 @@ pub fn main(argv: &[String]) -> i32 {
         match remote::forge_remote(&pwd, &hosts, &remote::state_dir()) {
             Ok((_, r)) => fj_repo = r,
             Err(NotForgejo::GitHub) => {}
-            Err(NotForgejo::Unlisted) => return die(3, "this checkout lands on Forgejo but has no remote on a Forgejo host; set GH_REPO=<host>/<owner>/<repo>"),
+            Err(NotForgejo::Unlisted) => return Err(die(3, "this checkout lands on Forgejo but has no remote on a Forgejo host; set GH_REPO=<host>/<owner>/<repo>")),
         }
     }
-    let mut forgejo = None;
-    if !fj_repo.is_empty() {
-        if attempt != 1 {
-            return die(
-                2,
-                &format!("--attempt reads GitHub's run attempts, and {fj_repo} is on Forgejo"),
-            );
-        }
-        match crate::forge::client_for(&fj_repo, "") {
-            Ok(client) => {
-                forgejo = Some(Forgejo {
-                    repo: fj_repo,
-                    client,
-                    mode: "",
-                })
-            }
-            Err(f) => return die(3, f.err.trim_end()),
-        }
+    if fj_repo.is_empty() {
+        return Ok(None);
     }
+    if attempt != 1 {
+        return Err(die(
+            2,
+            &format!("--attempt reads GitHub's run attempts, and {fj_repo} is on Forgejo"),
+        ));
+    }
+    match crate::forge::client_for(&fj_repo, "") {
+        Ok(client) => Ok(Some(Forgejo {
+            repo: fj_repo,
+            client,
+            mode: "",
+        })),
+        Err(f) => Err(die(3, f.err.trim_end())),
+    }
+}
 
+/// What the wait has read so far.
+struct Seen {
+    errors: u32,
+    status: String,
+    read_ok: bool,
+    old: String,
+}
+
+/// One good read's line, `<status> <url> <conclusion>`: Some(exit) when the wait is over.
+fn on_line(o: &Opts, from: &str, seen: &mut Seen, out: &str) -> Option<i32> {
+    let (id, label) = (&o.id, &o.label);
+    seen.errors = 0;
+    seen.read_ok = true;
+    // an open run's conclusion is "", so it goes last
+    let line = out.trim_matches(|c| c == ' ' || c == '\t' || c == '\n');
+    let mut parts = line.splitn(3, [' ', '\t']);
+    seen.status = parts.next().unwrap_or("").to_string();
+    let url = parts.next().unwrap_or("");
+    let conclusion = parts.next().unwrap_or("").trim_start();
+    let status = seen.status.as_str();
+    // Say once which attempt is there, so a wrong --attempt or a rerun GitHub refused shows before the guard.
+    if status == "requested" && !conclusion.is_empty() {
+        if seen.old.is_empty() {
+            println!("{label}: run {id} is still at {conclusion}; waiting for{from}");
+        }
+        seen.old = conclusion.to_string();
+    } else {
+        seen.old.clear();
+    }
+    // Still queued: GitHub's queued, waiting, pending and requested, Forgejo's waiting and blocked. Any
+    // other status has started, so one the forge adds starts the caller's budget, not an endless queue.
+    let queued = matches!(
+        status,
+        "queued" | "waiting" | "pending" | "requested" | "blocked"
+    );
+    if o.started && !queued {
+        println!("{label}: run {id} started ({status}) {url}");
+        return Some(0);
+    }
+    if status == "completed" {
+        println!("{label}: run {id} {conclusion} {url}");
+        return Some(i32::from(!matches!(
+            conclusion,
+            "success" | "neutral" | "skipped"
+        )));
+    }
+    None
+}
+
+/// A failed read: Some(exit) once too many failed, before the first good read or in a row after one.
+fn on_failed(id: &str, seen: &mut Seen) -> Option<i32> {
+    seen.errors += 1;
+    if !seen.read_ok && seen.errors >= FIRST_READS {
+        return Some(die(3, &format!("cannot read run {id} (the forge's error above; another repo, or a GitHub run of a Forgejo checkout, needs GH_REPO=<owner>/<repo>; a Forgejo repo's HOST/OWNER/REPO; the run id is its page number or API id)")));
+    }
+    if seen.errors >= MAX_ERRORS {
+        return Some(die(
+            3,
+            &format!("{MAX_ERRORS} reads of run {id} failed in a row (the forge's errors above)"),
+        ));
+    }
+    None
+}
+
+pub fn main(argv: &[String]) -> i32 {
+    let o = match opts(argv) {
+        Ok(o) => o,
+        Err(rc) => return rc,
+    };
+    let mut forgejo = match forgejo_for(o.attempt) {
+        Ok(f) => f,
+        Err(rc) => return rc,
+    };
+    let (id, attempt) = (&o.id, o.attempt);
     let from = if attempt == 1 {
         String::new()
     } else {
         format!(" attempt {attempt}")
     };
-    let to_start = if started { " to start" } else { "" };
-    println!("{label}: waiting on run {id}{from}{to_start}, one read every {POLL_SECS}s");
+    let to_start = if o.started { " to start" } else { "" };
+    println!(
+        "{}: waiting on run {id}{from}{to_start}, one read every {POLL_SECS}s",
+        o.label
+    );
     let clock = std::time::Instant::now();
     let before = seconds_before();
-    let (mut errors, mut status, mut read_ok, mut old) =
-        (0u32, "unread".to_string(), false, String::new());
+    let mut seen = Seen {
+        errors: 0,
+        status: "unread".to_string(),
+        read_ok: false,
+        old: String::new(),
+    };
     loop {
         let read = match forgejo.as_mut() {
-            Some(f) => f.read(&id).map_or(Read::Failed, Read::Line),
-            None => gh_read(&id, attempt),
+            Some(f) => f.read(id).map_or(Read::Failed, Read::Line),
+            None => gh_read(id, attempt),
         };
-        match read {
-            Read::Line(out) => {
-                errors = 0;
-                read_ok = true;
-                // an open run's conclusion is "", so it goes last
-                let line = out.trim_matches(|c| c == ' ' || c == '\t' || c == '\n');
-                let mut parts = line.splitn(3, [' ', '\t']);
-                status = parts.next().unwrap_or("").to_string();
-                let url = parts.next().unwrap_or("").to_string();
-                let conclusion = parts.next().unwrap_or("").trim_start().to_string();
-                // Say once which attempt is there, so a wrong --attempt or a rerun GitHub refused shows before the guard.
-                if status == "requested" && !conclusion.is_empty() {
-                    if old.is_empty() {
-                        println!("{label}: run {id} is still at {conclusion}; waiting for{from}");
-                    }
-                    old = conclusion.clone();
-                } else {
-                    old.clear();
-                }
-                // Still queued: GitHub's queued, waiting, pending and requested, Forgejo's waiting and blocked. Any
-                // other status has started, so one the forge adds starts the caller's budget, not an endless queue.
-                let queued = matches!(
-                    status.as_str(),
-                    "queued" | "waiting" | "pending" | "requested" | "blocked"
-                );
-                if started && !queued {
-                    println!("{label}: run {id} started ({status}) {url}");
-                    return 0;
-                }
-                if status == "completed" {
-                    println!("{label}: run {id} {conclusion} {url}");
-                    return i32::from(!matches!(
-                        conclusion.as_str(),
-                        "success" | "neutral" | "skipped"
-                    ));
-                }
-            }
-            Read::Deferred => {
-                return die(
-                    crate::EX_TEMPFAIL,
-                    &format!("gh deferred the read of run {id} (exit 75, its message above)"),
-                );
-            }
-            Read::Failed => {
-                errors += 1;
-                if !read_ok && errors >= FIRST_READS {
-                    return die(3, &format!("cannot read run {id} (the forge's error above; another repo, or a GitHub run of a Forgejo checkout, needs GH_REPO=<owner>/<repo>; a Forgejo repo's HOST/OWNER/REPO; the run id is its page number or API id)"));
-                }
-                if errors >= MAX_ERRORS {
-                    return die(3, &format!("{MAX_ERRORS} reads of run {id} failed in a row (the forge's errors above)"));
-                }
-            }
+        let end = match read {
+            Read::Line(out) => on_line(&o, &from, &mut seen, &out),
+            Read::Deferred => Some(die(
+                crate::EX_TEMPFAIL,
+                &format!("gh deferred the read of run {id} (exit 75, its message above)"),
+            )),
+            Read::Failed => on_failed(id, &mut seen),
+        };
+        if let Some(rc) = end {
+            return rc;
         }
         if before + clock.elapsed().as_secs() >= MAX_SECS {
-            let at = if old.is_empty() {
+            let at = if seen.old.is_empty() {
                 String::new()
             } else {
-                format!(" (the run is at {old})")
+                format!(" (the run is at {})", seen.old)
             };
+            let hours = MAX_SECS / 3600;
             return die(
                 4,
-                &format!(
-                    "run {id}{from} still {status} after {}h{at}",
-                    MAX_SECS / 3600
-                ),
+                &format!("run {id}{from} still {} after {hours}h{at}", seen.status),
             );
         }
         pause(POLL_SECS);

@@ -55,6 +55,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::clock::now;
 use crate::ere::{Ere, Grep};
 
 /// gh's stderr on a 5xx, on an empty or cut-off reply, or on a request that got no reply for a
@@ -117,10 +118,6 @@ impl Knobs {
             reserve_callers: crate::var_or("GH_RESERVE_CALLERS", RESERVE_CALLERS),
         }
     }
-}
-
-fn now() -> i64 {
-    crate::clock::now()
 }
 
 /// A number below `n + 1`, for jitter: no two waiters draw the same one.
@@ -282,39 +279,85 @@ fn origin_owner() -> Option<String> {
 }
 
 /// The owner whose installation token this read-only call can use.
-fn route_owner(args: &[String]) -> Option<String> {
-    let (grp, sub) = (arg(args, 0), arg(args, 1));
+/// Whether the call is a kind an App token can answer: a read on github.com, no `@me`, no `--watch`.
+fn app_kind(args: &[String]) -> bool {
     if crate::var_or("GH_HOST", "github.com") != "github.com" {
-        return None;
+        return false;
     }
     let mut json = false;
     for a in args {
         // --watch: a watch can outlive the token's hour and die with a 401 partway through.
         if a.contains("@me") || a == "--watch" {
-            return None;
+            return false;
         }
         json |= a == "--json" || a.starts_with("--json=");
     }
-    match (grp, sub) {
+    match (arg(args, 0), arg(args, 1)) {
         ("run", "list" | "view" | "download")
         | ("pr", "checks" | "diff")
         | ("workflow", "list" | "view")
         | ("release", "list" | "view" | "download")
-        | ("api", _) => {}
+        | ("api", _) => true,
         // the text view reads project fields an App may not see
-        ("pr" | "issue", "list" | "view") if json => {}
-        _ => return None,
+        ("pr" | "issue", "list" | "view") => json,
+        _ => false,
     }
-    let mut repo = crate::var("GH_REPO");
-    let (mut path, mut method, mut fields) = (String::new(), String::new(), false);
-    let mut rest = args.iter().skip(if grp == "api" { 1 } else { 2 });
+}
+
+/// What the call's flags name: its repo, an api call's path and method, and whether it sends fields.
+#[derive(Default)]
+struct Named {
+    repo: String,
+    path: String,
+    method: String,
+    fields: bool,
+}
+
+/// One joined flag (`--repo=x`, `-Rx`, `-Xx`, `-fx`) or positional `a` into `n`; false for a host not github.com.
+fn name_one(n: &mut Named, a: &str) -> bool {
+    if let Some(v) = a.strip_prefix("--repo=") {
+        n.repo = v.into();
+    } else if let Some(v) = a.strip_prefix("-R").filter(|v| !v.is_empty()) {
+        n.repo = v.into();
+    } else if let Some(v) = a.strip_prefix("--method=") {
+        n.method = v.into();
+    } else if let Some(v) = a.strip_prefix("-X").filter(|v| !v.is_empty()) {
+        n.method = v.into();
+    } else if ["-f", "-F"].iter().any(|p| a.len() > 2 && a.starts_with(p))
+        || ["--field=", "--raw-field=", "--input="]
+            .iter()
+            .any(|p| a.starts_with(p))
+    {
+        n.fields = true;
+    } else if let Some(v) = a.strip_prefix("--hostname=") {
+        return v == "github.com";
+    } else if a.starts_with('-') {
+    } else if let Some(u) = a
+        .strip_prefix("https://github.com/")
+        .filter(|u| u.contains('/'))
+    {
+        // a PR or run URL names its repo
+        n.repo = format!("{}/x", u.split('/').next().unwrap_or(""));
+    } else if n.path.is_empty() {
+        n.path = a.into();
+    }
+    true
+}
+
+/// The call's flags after its verb, read as gh reads them; None for a host not github.com.
+fn named(args: &[String], skip: usize) -> Option<Named> {
+    let mut n = Named {
+        repo: crate::var("GH_REPO"),
+        ..Named::default()
+    };
+    let mut rest = args.iter().skip(skip);
     while let Some(a) = rest.next() {
         let mut next = || rest.next().cloned().unwrap_or_default();
         match a.as_str() {
-            "-R" | "--repo" => repo = next(),
-            "-X" | "--method" => method = next(),
+            "-R" | "--repo" => n.repo = next(),
+            "-X" | "--method" => n.method = next(),
             "-f" | "-F" | "--field" | "--raw-field" | "--input" => {
-                fields = true;
+                n.fields = true;
                 next();
             }
             "--hostname" => {
@@ -327,53 +370,43 @@ fn route_owner(args: &[String]) -> Option<String> {
                 next();
             }
             _ => {
-                if let Some(v) = a.strip_prefix("--repo=") {
-                    repo = v.into();
-                } else if let Some(v) = a.strip_prefix("-R").filter(|v| !v.is_empty()) {
-                    repo = v.into();
-                } else if let Some(v) = a.strip_prefix("--method=") {
-                    method = v.into();
-                } else if let Some(v) = a.strip_prefix("-X").filter(|v| !v.is_empty()) {
-                    method = v.into();
-                } else if ["-f", "-F"].iter().any(|p| a.len() > 2 && a.starts_with(p))
-                    || ["--field=", "--raw-field=", "--input="]
-                        .iter()
-                        .any(|p| a.starts_with(p))
-                {
-                    fields = true;
-                } else if let Some(v) = a.strip_prefix("--hostname=") {
-                    if v != "github.com" {
-                        return None;
-                    }
-                } else if a.starts_with('-') {
-                } else if let Some(u) = a
-                    .strip_prefix("https://github.com/")
-                    .filter(|u| u.contains('/'))
-                {
-                    // a PR or run URL names its repo
-                    repo = format!("{}/x", u.split('/').next().unwrap_or(""));
-                } else if path.is_empty() {
-                    path = a.clone();
+                if !name_one(&mut n, a) {
+                    return None;
                 }
             }
         }
     }
-    if grp == "api" {
-        if method.is_empty() {
-            method = if fields { "POST" } else { "GET" }.into();
-        }
-        if method.to_uppercase() != "GET" {
-            return None;
-        }
-        let path = path.strip_prefix('/').unwrap_or(&path);
-        if path.starts_with("repos/{owner}/") || path.starts_with("repos/:owner/") {
-            // gh fills these from GH_REPO, else the directory
-        } else if let Some(r) = path.strip_prefix("repos/").filter(|r| r.contains('/')) {
-            repo = format!("{}/x", r.split('/').next().unwrap_or(""));
-        } else {
-            return None;
-        }
+    Some(n)
+}
+
+/// An api call's repo: Some("") for a GET on `repos/{owner}/`, which gh fills, the path's own, or None for a
+/// write or a path outside `repos/`.
+fn api_repo(n: &Named) -> Option<String> {
+    let method = match n.method.as_str() {
+        "" if n.fields => "POST",
+        "" => "GET",
+        m => m,
+    };
+    if method.to_uppercase() != "GET" {
+        return None;
     }
+    let path = n.path.strip_prefix('/').unwrap_or(&n.path);
+    if path.starts_with("repos/{owner}/") || path.starts_with("repos/:owner/") {
+        // gh fills these from GH_REPO, else the directory
+        Some(n.repo.clone())
+    } else {
+        let r = path.strip_prefix("repos/").filter(|r| r.contains('/'))?;
+        Some(format!("{}/x", r.split('/').next().unwrap_or("")))
+    }
+}
+
+fn route_owner(args: &[String]) -> Option<String> {
+    if !app_kind(args) {
+        return None;
+    }
+    let api = arg(args, 0) == "api";
+    let n = named(args, if api { 1 } else { 2 })?;
+    let repo = if api { api_repo(&n)? } else { n.repo };
     if repo.is_empty() {
         origin_owner()
     } else {
@@ -548,22 +581,6 @@ fn is_read(args: &[String]) -> bool {
 fn remove(p: &Option<PathBuf>) {
     if let Some(p) = p {
         let _ = std::fs::remove_dir_all(p);
-    }
-}
-
-/// A new private directory under TMPDIR.
-fn temp_dir(prefix: &str) -> Option<PathBuf> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let mut d = std::fs::DirBuilder::new();
-    d.mode(0o700);
-    loop {
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("{prefix}.{}.{n}", std::process::id()));
-        match d.create(&dir) {
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            r => return r.ok().map(|()| dir),
-        }
     }
 }
 
@@ -938,34 +955,7 @@ impl Gh {
             wait = (wait * 2).min(self.k.retry_cap_s);
             n += 1;
         }
-        let mut err = r.err.take().unwrap_or_default();
-        // said only when it still failed: a notice on a recovered read would break `gh api ... 2>&1 | jq`
-        if !why.is_empty() {
-            if self.k.rate_tries > 1 {
-                err.extend_from_slice(format!("gh: a read {why}\n").as_bytes());
-            }
-        } else if n > 1 && r.rc != 0 {
-            err.extend_from_slice(
-                format!("gh: a read still failing after {n} runs (a 5xx, a network error or an unparseable reply)\n")
-                    .as_bytes(),
-            );
-        }
-        let out = r.out.take().unwrap_or_default();
-        Ran {
-            rc: r.rc,
-            out: if cap_out {
-                Some(out)
-            } else {
-                emit_out(&out);
-                None
-            },
-            err: if cap_err {
-                Some(err)
-            } else {
-                emit_err(&err);
-                None
-            },
-        }
+        settle(r, &why, n, self.k.rate_tries, cap_out, cap_err)
     }
 
     fn spent_file(&self, okey: &str, bkt: &str) -> PathBuf {
@@ -1117,10 +1107,62 @@ impl Gh {
         self.exit(75);
     }
 
+    /// An App token for `owner` from gh-app: on exit 2 (no install) the call stays the user's.
+    fn mint(&mut self, owner: &str) {
+        let o = crate::output(
+            Command::new("gh-app")
+                .args(["token", owner])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null()),
+        );
+        match o {
+            Ok(o) if o.status.success() => {
+                self.tok = String::from_utf8_lossy(&o.stdout)
+                    .trim_end_matches('\n')
+                    .to_string();
+                self.bucket = format!("app:{owner}");
+            }
+            Ok(o) if o.status.code() == Some(2) => {}
+            _ => self.bucket = "user:app-error".into(),
+        }
+    }
+
     fn exit(&self, rc: i32) -> ! {
         self.log_call(rc);
         remove(&self.lcache);
         std::process::exit(rc)
+    }
+}
+
+/// A retried run's result as the caller asked for it: each stream held or passed on, with one notice on stderr
+/// when it still failed. Said only then: a notice on a recovered read would break `gh api ... 2>&1 | jq`.
+fn settle(mut r: Ran, why: &str, n: i64, rate_tries: i64, cap_out: bool, cap_err: bool) -> Ran {
+    let mut err = r.err.take().unwrap_or_default();
+    if !why.is_empty() {
+        if rate_tries > 1 {
+            err.extend_from_slice(format!("gh: a read {why}\n").as_bytes());
+        }
+    } else if n > 1 && r.rc != 0 {
+        err.extend_from_slice(
+            format!("gh: a read still failing after {n} runs (a 5xx, a network error or an unparseable reply)\n")
+                .as_bytes(),
+        );
+    }
+    let out = r.out.take().unwrap_or_default();
+    Ran {
+        rc: r.rc,
+        out: if cap_out {
+            Some(out)
+        } else {
+            emit_out(&out);
+            None
+        },
+        err: if cap_err {
+            Some(err)
+        } else {
+            emit_err(&err);
+            None
+        },
     }
 }
 
@@ -1151,6 +1193,40 @@ fn sweep(dir: &Path) {
     }
 }
 
+/// A sandboxed HOME (a test's temp home) never reaches GitHub. A test that forgot to put its gh stub
+/// first on PATH acts on the real repos with the real token otherwise: tests/playground-night.sh
+/// started hd.yml and soak.yml on unity-core-playground main on 2026-11-12.
+fn sandboxed(home: &str) -> bool {
+    let acct = account_home();
+    if acct.is_empty() || canon(if home.is_empty() { "/" } else { home }) == canon(&acct) {
+        return false;
+    }
+    let shown = if home.is_empty() { "unset" } else { home };
+    eprintln!("gh: HOME is {shown}, not {acct}: a sandboxed caller never reaches GitHub");
+    true
+}
+
+/// The real gh: GH_REAL, refused when it is this wrapper, else the first gh on PATH that is not a copy of it.
+fn real_gh(me: &Me) -> Option<String> {
+    if let Some(r) = crate::env_set("GH_REAL") {
+        me.refuse(&r);
+        return Some(r);
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let found = std::env::split_paths(&path)
+        .map(|d| d.join("gh"))
+        .find(|p| p.is_file() && agent_core::paths::executable(p) && !me.copy(p));
+    if found.is_none() {
+        let shown = me
+            .path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        eprintln!("gh: no gh on PATH besides this wrapper ({shown})");
+    }
+    found.map(|p| p.to_string_lossy().into_owned())
+}
+
 /// gh's `main`: every argument is the real gh's.
 pub fn main() -> i32 {
     let args: Vec<String> = std::env::args_os()
@@ -1171,39 +1247,12 @@ pub fn main() -> i32 {
         eprintln!("gh: {real}: {e}");
         return 126;
     }
-    // A sandboxed HOME (a test's temp home) never reaches GitHub. A test that forgot to put its gh stub
-    // first on PATH acts on the real repos with the real token otherwise: tests/playground-night.sh
-    // started hd.yml and soak.yml on unity-core-playground main on 2026-11-12.
-    let acct = account_home();
     let home = crate::var("HOME");
-    if !acct.is_empty() && canon(if home.is_empty() { "/" } else { &home }) != canon(&acct) {
-        let shown = if home.is_empty() { "unset" } else { &home };
-        eprintln!("gh: HOME is {shown}, not {acct}: a sandboxed caller never reaches GitHub");
+    if sandboxed(&home) {
         return 3;
     }
-    let real = match crate::env_set("GH_REAL") {
-        Some(r) => {
-            me.refuse(&r);
-            r
-        }
-        None => {
-            let path = std::env::var_os("PATH").unwrap_or_default();
-            let found = std::env::split_paths(&path)
-                .map(|d| d.join("gh"))
-                .find(|p| p.is_file() && agent_core::paths::executable(p) && !me.copy(p));
-            match found {
-                Some(p) => p.to_string_lossy().into_owned(),
-                None => {
-                    let shown = me
-                        .path
-                        .as_ref()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_default();
-                    eprintln!("gh: no gh on PATH besides this wrapper ({shown})");
-                    return 127;
-                }
-            }
-        }
+    let Some(real) = real_gh(&me) else {
+        return 127;
     };
     let calls_dir = crate::env_set("GH_CALLS_DIR")
         .map(PathBuf::from)
@@ -1245,22 +1294,7 @@ fn run(gh: &mut Gh) -> i32 {
         if gh.app_spent(&okey, &abkt) {
             gh.app_overflow(&owner);
         } else {
-            let o = crate::output(
-                Command::new("gh-app")
-                    .args(["token", &owner])
-                    .stdin(Stdio::null())
-                    .stderr(Stdio::null()),
-            );
-            match o {
-                Ok(o) if o.status.success() => {
-                    gh.tok = String::from_utf8_lossy(&o.stdout)
-                        .trim_end_matches('\n')
-                        .to_string();
-                    gh.bucket = format!("app:{owner}");
-                }
-                Ok(o) if o.status.code() == Some(2) => {}
-                _ => gh.bucket = "user:app-error".into(),
-            }
+            gh.mint(&owner);
         }
     }
     if gh.tok.is_empty() && gh.bucket != "env" && gh.defer_read() {
@@ -1276,41 +1310,46 @@ fn run(gh: &mut Gh) -> i32 {
         && arg(&gh.args, 1) == "view"
         && gh.args.iter().any(|a| a == "--log" || a == "--log-failed")
     {
-        gh.lcache = temp_dir("gh-cache");
+        gh.lcache = agent_core::files::private_temp_dir("gh-cache").ok();
     }
     let rc = if !gh.tok.is_empty() {
-        // A refused App token (uninstalled, revoked, a missing permission) must not fail the read: rerun
-        // it on the user. Its own budget spent is app_overflow's to decide, checked first, as GitHub
-        // sends that as a 403 too. stderr is held so only the answer that counts shows, and so is the
-        // stdout of `gh api`, which prints the refusal's JSON body there; a routed `gh api` read
-        // therefore arrives whole once gh exits, never streamed. Other commands print errors on stderr
-        // only, so their stdout streams, except a retryable read, which exec_retry buffers.
-        let tok = gh.tok.clone();
-        let r = gh.exec_retry(&tok, arg(&gh.args, 0) == "api", true);
-        if r.rc != 0 && has(&gh.k.rate_err, r.err()) {
-            if contains(r.err(), "GraphQL:") {
-                abkt = "graphql".into();
-            }
-            gh.mark_app_refused(&okey, &abkt, &tok, r.err());
-            gh.app_overflow(&owner);
-            gh.exec_retry("", false, false).rc
-        } else if r.rc != 0 && has(DENIED_ERR, r.err()) {
-            gh.bucket = "user:app-denied".into();
-            gh.exec_retry("", false, false).rc
-        } else {
-            if r.rc == 0 {
-                gh.app_answered(&okey, &abkt);
-            }
-            if let Some(o) = &r.out {
-                emit_out(o);
-            }
-            emit_err(r.err());
-            r.rc
-        }
+        via_app(gh, &owner, &okey, abkt)
     } else {
         gh.exec_retry("", false, false).rc
     };
     gh.exit(rc)
+}
+
+/// The call on the App token, falling back to the user when GitHub refuses it.
+fn via_app(gh: &mut Gh, owner: &str, okey: &str, mut abkt: String) -> i32 {
+    // A refused App token (uninstalled, revoked, a missing permission) must not fail the read: rerun
+    // it on the user. Its own budget spent is app_overflow's to decide, checked first, as GitHub
+    // sends that as a 403 too. stderr is held so only the answer that counts shows, and so is the
+    // stdout of `gh api`, which prints the refusal's JSON body there; a routed `gh api` read
+    // therefore arrives whole once gh exits, never streamed. Other commands print errors on stderr
+    // only, so their stdout streams, except a retryable read, which exec_retry buffers.
+    let tok = gh.tok.clone();
+    let r = gh.exec_retry(&tok, arg(&gh.args, 0) == "api", true);
+    if r.rc != 0 && has(&gh.k.rate_err, r.err()) {
+        if contains(r.err(), "GraphQL:") {
+            abkt = "graphql".into();
+        }
+        gh.mark_app_refused(okey, &abkt, &tok, r.err());
+        gh.app_overflow(owner);
+        gh.exec_retry("", false, false).rc
+    } else if r.rc != 0 && has(DENIED_ERR, r.err()) {
+        gh.bucket = "user:app-denied".into();
+        gh.exec_retry("", false, false).rc
+    } else {
+        if r.rc == 0 {
+            gh.app_answered(okey, &abkt);
+        }
+        if let Some(o) = &r.out {
+            emit_out(o);
+        }
+        emit_err(r.err());
+        r.rc
+    }
 }
 
 /// The App bucket a routed read spends: pr and issue reads go through GraphQL.
