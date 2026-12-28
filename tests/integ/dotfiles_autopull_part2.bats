@@ -359,8 +359,10 @@ load 'dotfiles_autopull'
   assert_line '~: rebuilt agent-queue (cargo build --release)'
   assert_line --partial '~: cargo build of kblab failed (exit 101)'
   assert_called 'agent-queue in place'
-  # kblab's front still has no binary, so the round that built agent-queue runs no reload.
-  assert_not_called 'agentctl reload --if-stale'
+  # kblab's front has no binary, but its build failed at this head, so it does not hold the reload.
+  assert_called 'agentctl reload --if-stale'
+  run cat "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
+  refute_output --partial 'the front kblab has no binary yet'
 }
 
 @test "a pane on a binary of a member's deleted old target is respawned on the workspace build (ar-10965)" {

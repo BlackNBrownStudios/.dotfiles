@@ -856,7 +856,7 @@ attach_runners() {
 # mkt-drafts and store-sales merged and never fired (2026-11-17). `reload --if-stale` owns the rule
 # of which timer lags and is silent when none does. Runs after attach_missing, which links a conf
 # the pull added. Its whole report goes to the log. It waits while a tracked front has no binary
-# (dangling_front): agentctl runs on the fleet fronts, so the after round that builds the front reloads.
+# still to be built (dangling_front): agentctl runs on the fleet fronts, so the after round that builds it reloads.
 attach_timers() {
   local out rc front
   command -v agentctl >/dev/null 2>&1 || return 0
@@ -876,11 +876,19 @@ attach_timers() {
 }
 
 # dangling_front -> the first tracked .local/bin front (crate_links_at, at the public checkout's HEAD) whose binary is
-# missing; fails when every one has its binary.
+# missing and still to be built; fails when none is. A front whose build failed at HEAD (a staged or after round's
+# failed file) or a host with no cargo builds nothing to wait for, so it never holds the reload.
 dangling_front() {
-  local bin t
+  local bin t rev
+  rev=$(git -C "${REPOS[0]}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || return 1
+  command -v cargo >/dev/null 2>&1 || [ -x "$HOME/.cargo/bin/cargo" ] || return 1
   while IFS=$'\t' read -r bin t; do
-    [ -e "$t" ] || { printf '%s\n' "$bin"; return 0; }
+    [ ! -e "$t" ] || continue
+    # Either failed file may be missing, and pipefail would read that as no match.
+    { cat "$BUILD_DIR/failed" "$BUILD_DIR/after/failed" 2>/dev/null || :; } |
+      awk -v r="$rev" -v b="${t##*/}" '$1 == r { for (i = 3; i <= NF; i++) if ($i == b) f = 1 } END { exit !f }' && continue
+    printf '%s\n' "$bin"
+    return 0
   done < <(crate_links_at "${REPOS[0]}" HEAD)
   return 1
 }
