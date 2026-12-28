@@ -57,7 +57,9 @@ cmd_catch_up() {
         case "$d" in "held: "*) d=${d#held: } ;; *) continue ;; esac
         case " ${RUNNERS_HOLDS[*]} " in *" $d "*) ;; *) continue ;; esac
         n=${f%/status}; n=${n##*/}
-        [ -f "$CONFIG_DIR/$n.conf" ] || continue
+        # Only a timer's fire: a called or path-started runner's start carried its caller's arguments or
+        # event, which a replay would not (agent-hold release wakes fleet-dispatch-kick itself).
+        [ -n "$(load_agent "$n" 2>/dev/null | kv_get SCHEDULE)" ] || continue
         fleet-lease "$n" >/dev/null 2>&1 || continue
         if systemctl --user start --no-block "agentctl@$n.service"; then
             echo "catch-up: started $n, its last start skipped by $d"; started=$((started + 1))

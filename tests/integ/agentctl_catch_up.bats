@@ -37,6 +37,14 @@ starts() { grep -c "start --no-block agentctl@$1.service" "$NOTES_FIXTURE/calls.
   assert_equal "$(starts swept)" 0
 }
 
+@test "a held start of a runner with no SCHEDULE (a called or path-started one) is not replayed" {
+  sed -i '/^SCHEDULE=/d' "$AGENTCTL_CONF_DIR/swept.conf"
+  run "$AGENTCTL_BIN" catch-up
+  assert_success
+  assert_line 'catch-up: 0 started'
+  assert_equal "$(starts swept)" 0
+}
+
 @test "a skip by a stage hold, or a singleton another machine holds the lease of, is not caught up" {
   printf 'state=idle\ndetail=held: intake since today by test: x\n' > "$AGENTCTL_STATE_DIR/other/status"
   run "$AGENTCTL_BIN" catch-up
