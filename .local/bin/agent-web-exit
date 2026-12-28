@@ -15,6 +15,11 @@
 # exec-condition is a start the unit's ExecCondition skipped (a machine without the lease) and is not
 # recorded; it removes the reason file, since the planned stop it names never reached a running unit and
 # would otherwise label the next crash within REASON_SECS.
+# A stop whose ExecStopPost never ran leaves this host's last line a start: systemd-oomd's cgroup.kill
+# (2026-12-28, ar-11780: both kills went from the main exit to the unit's failure in about 10 ms, the hook
+# dead at birth). The next start reads the unit's journal since that start and, when systemd logged the
+# stop, writes it before its own line with via "journal" and oomd_killed, the processes oomd named. A
+# host or user-manager crash logs no stop, so it stays a start after a start: the record's missed stop.
 # A restart loop (Restart=on-failure never trips the start limit at RestartSec=5s) is folded: a failed
 # stop (a result other than success) whose record ends in the same stop and then a start, on this host,
 # replaces those two lines with that stop plus {count: N, last: <now>}; its at stays the first failure,
@@ -43,8 +48,44 @@ LOG="${AGENT_WEB_EXITS:-$(store_dir unit-exits --write)/$UNIT.jsonl}" || unrecor
 host=$(uname -n | cut -d. -f1)
 now=$(date +%s)
 at=$(date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$now" +%Y-%m-%dT%H:%M:%SZ)
+# journal_stop <epoch>: the stop line systemd's journal holds for the unit since <epoch>, or nothing.
+# The last stop wins; its code and status are the last main exit and its oomd_killed the last oomd kill
+# before it. status is the signal name for a kill and the number for an exit, as $EXIT_STATUS gives them.
+journal_stop() {
+  command -v journalctl >/dev/null || return 0
+  # bounded: the unit's own lines since its last start, one run of a unit that restarts at least daily
+  journalctl --user -u "$UNIT" --since "@$1" -o json --output-fields=MESSAGE --no-pager -q 2>/dev/null |
+    jq -Rsc --arg host "$host" '
+      [split("\n")[] | fromjson? | select(.MESSAGE | type == "string")
+       | {m: .MESSAGE, t: ((.__REALTIME_TIMESTAMP // "0") | tonumber / 1000000 | floor)}]
+      | reduce .[] as $e ({cur: {}, done: null};
+          $e.m as $m
+          | if ($m | test("systemd-oomd killed [0-9]+ process")) then
+              .cur.oomd_killed = ($m | capture("killed (?<n>[0-9]+) process").n | tonumber)
+            elif ($m | test("Main process exited, code=")) then
+              .cur += ($m | capture("code=(?<c>[a-z]+), status=(?<n>[0-9]+)(/(?<s>[A-Za-z0-9_+-]+))?")
+                | {code: .c, status: (if .c == "exited" then .n else (.s // .n) end)})
+            elif ($m | test("Failed with result ")) then
+              .done = .cur + {at: $e.t, result: ($m | capture("Failed with result .(?<r>[a-z-]+)").r)} | .cur = {}
+            elif ($m | test("Deactivated successfully")) then
+              .done = .cur + {at: $e.t, result: "success"} | .cur = {}
+            else . end)
+      | .done // empty
+      | {at: (.at | todate), host: $host, event: "stop", result, code, status, reason: null}
+        + (if .oomd_killed then {oomd_killed} else {} end) + {via: "journal"}' 2>/dev/null
+}
+
 case "$verb" in
-  start) line=$(jq -nc --arg at "$at" --arg host "$host" '{at: $at, host: $host, event: "start"}') ;;
+  start)
+    line=$(jq -nc --arg at "$at" --arg host "$host" '{at: $at, host: $host, event: "start"}')
+    # This host's last line: a start means its stop went unrecorded.
+    prev=$( { [ -s "$LOG" ] && jq -Rr --arg host "$host" 'fromjson? | select(.host? == $host)
+      | "\(.event) \(try (.at | fromdate) catch "")"' "$LOG" 2>/dev/null; } | tail -n 1)
+    if [[ "$prev" =~ ^start\ ([0-9]+)$ ]]; then
+      missed=$(journal_stop "${BASH_REMATCH[1]}")
+      [ -z "$missed" ] || line="$missed"$'\n'"$line"
+    fi
+    ;;
   stop)
     f=$(stop_reason_file "$UNIT") reason=""
     [ "${SERVICE_RESULT:-}" != exec-condition ] || { rm -f "$f"; exit 0; }

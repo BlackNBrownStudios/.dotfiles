@@ -18,6 +18,19 @@ setup() {
 # last <jq filter> -> the filter applied to the record's last line
 last() { tail -n 1 "$LOG" | jq -c "$1"; }
 
+# journal <message>...: a journalctl stub that prints each message as one `-o json` entry a second apart
+# from 2026-12-28T18:21:28Z, and logs its arguments to $SANDBOX/journal.args.
+journal() {
+  local t=1798482088 m
+  : >"$SANDBOX/journal.out"
+  for m in "$@"; do
+    jq -nc --arg m "$m" --arg t "${t}000000" '{__REALTIME_TIMESTAMP: $t, MESSAGE: $m}' >>"$SANDBOX/journal.out"
+    t=$((t + 1))
+  done
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>"%s/journal.args"\ncat "%s/journal.out"\n' "$SANDBOX" "$SANDBOX" >"$SANDBOX/bin/journalctl"
+  chmod +x "$SANDBOX/bin/journalctl"
+}
+
 @test "start appends one start line" {
   run "$BIN" start
   assert_success
@@ -83,6 +96,48 @@ last() { tail -n 1 "$LOG" | jq -c "$1"; }
   assert [ ! -e "$REASON" ]
   SERVICE_RESULT=signal EXIT_CODE=killed EXIT_STATUS=KILL run "$BIN" stop
   assert_equal "$(last '[.result, .reason]')" '["signal",null]'
+}
+
+@test "a stop oomd killed before its ExecStopPost ran is written by the next start, from the journal" {
+  journal 'agent-web: board refresh slow: 2526ms' \
+    'agent-web.service: systemd-oomd killed 77 process(es) in this unit.' \
+    'agent-web.service: Main process exited, code=killed, status=9/KILL' \
+    "agent-web.service: Failed with result 'signal'."
+  "$BIN" start
+  run "$BIN" start
+  assert_success
+  assert_equal "$(jq -c '.event' "$LOG" | tr '\n' ' ')" '"start" "stop" "start" '
+  assert_equal "$(jq -c 'select(.event == "stop") | [.at, .result, .code, .status, .reason, .oomd_killed, .via]' "$LOG")" \
+    '["2026-12-28T18:21:31Z","signal","killed","KILL",null,77,"journal"]'
+  first=$(jq -r 'select(.event == "start") | .at' "$LOG" | head -n 1)
+  assert_equal "$(cat "$SANDBOX/journal.args")" "--user -u agent-web.service --since @$(jq -rn --arg a "$first" '$a | fromdate') -o json --output-fields=MESSAGE --no-pager -q"
+}
+
+@test "a stop that exited is read with its number, and only the last stop since the start is written" {
+  journal 'agent-web.service: Main process exited, code=killed, status=9/KILL' \
+    "agent-web.service: Failed with result 'signal'." \
+    'agent-web.service: Main process exited, code=exited, status=1/FAILURE' \
+    "agent-web.service: Failed with result 'exit-code'."
+  "$BIN" start
+  "$BIN" start
+  assert_equal "$(jq -c 'select(.event == "stop") | [.result, .code, .status, .oomd_killed]' "$LOG")" '["exit-code","exited","1",null]'
+}
+
+@test "a crash the journal holds no stop for stays a start after a start, the record's missed stop" {
+  journal 'agent-web: listening on 0.0.0.0:8790'
+  "$BIN" start
+  "$BIN" start
+  assert_equal "$(jq -c '.event' "$LOG" | tr '\n' ' ')" '"start" "start" '
+}
+
+@test "a recorded stop leaves the journal unread, and another host's start is not this host's" {
+  journal "agent-web.service: Failed with result 'signal'."
+  "$BIN" start
+  SERVICE_RESULT=success EXIT_CODE=exited EXIT_STATUS=0 "$BIN" stop
+  printf '%s\n' '{"at":"2026-12-28T18:00:00Z","host":"other","event":"start"}' >>"$LOG"
+  "$BIN" start
+  assert [ ! -e "$SANDBOX/journal.args" ]
+  assert_equal "$(jq -c 'select(.via)' "$LOG")" ''
 }
 
 @test "a restart loop of 20 identical failures is one stop line with a count, dated from the first" {

@@ -17,8 +17,8 @@
 
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
-use std::sync::{mpsc, OnceLock};
-use std::time::Duration;
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// The agent row a `Snapshot` carries, so a caller needs no agent-panel dependency of its own.
 pub use agent_core::agent::Agent;
@@ -380,6 +380,71 @@ pub fn cap_children(bytes: u64) {
     let _ = CHILD_DATA.set(bytes);
 }
 
+/// How many commands `System` has running, capped once by `limit_children`.
+static CHILDREN: OnceLock<Arc<Slots>> = OnceLock::new();
+
+/// agent-web calls this once at start: from then on at most `max` commands `System` started are
+/// alive at once, server-wide. A command past `answer_within` is left running and keeps its slot
+/// until it ends, so reads retried under load wait for one instead of starting another beside it:
+/// unbounded, every timed-out read, refresh and warm step ran on behind the next, and agent-web
+/// reached 77 processes and 3.1 GB until systemd-oomd killed it (2026-12-28, ar-11780). A command
+/// that gets no slot within its limit is not run, and says so.
+pub fn limit_children(max: usize) {
+    let _ = CHILDREN.set(Slots::new(max));
+}
+
+/// A count of live children, at most `max`.
+struct Slots {
+    max: usize,
+    running: Mutex<usize>,
+    freed: Condvar,
+}
+
+/// One child's place in `Slots`, given back when it drops: after the child is reaped.
+struct Slot(Arc<Slots>);
+
+impl Slots {
+    fn new(max: usize) -> Arc<Self> {
+        Arc::new(Self {
+            max: max.max(1),
+            running: Mutex::new(0),
+            freed: Condvar::new(),
+        })
+    }
+
+    /// A slot, waiting for one at most `within` (none: until one frees).
+    fn take(self: &Arc<Self>, within: Option<Duration>) -> Option<Slot> {
+        let full = |n: &mut usize| *n >= self.max;
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        let mut running = match within {
+            None => self
+                .freed
+                .wait_while(running, full)
+                .unwrap_or_else(|e| e.into_inner()),
+            Some(t) => {
+                let (g, _) = self
+                    .freed
+                    .wait_timeout_while(running, t, full)
+                    .unwrap_or_else(|e| e.into_inner());
+                g
+            }
+        };
+        if *running >= self.max {
+            return None;
+        }
+        *running += 1;
+        Some(Slot(Arc::clone(self)))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut running = self.0.running.lock().unwrap_or_else(|e| e.into_inner());
+        *running -= 1;
+        self.0.freed.notify_one();
+    }
+}
+
 /// `command` set to start with its soft `RLIMIT_DATA` at `bytes`.
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 fn limit_data(command: &mut Command, bytes: u64) {
@@ -571,21 +636,39 @@ impl System {
             input,
             ANSWER_WITHIN.get().copied(),
             CHILD_DATA.get().copied(),
+            CHILDREN.get(),
         )
     }
 }
 
-/// The command with no shell, answered within `limit` (none: it waits for the command to end), and
-/// its data limit capped at `data` bytes when given.
+/// The command with no shell, answered within `limit` (none: it waits for the command to end), its
+/// data limit capped at `data` bytes and its start held for a slot in `slots`, when given. The
+/// wait for a slot counts against `limit`.
 fn exec_capped(
     argv: &[String],
     input: Option<&str>,
     limit: Option<Duration>,
     data: Option<u64>,
+    slots: Option<&Arc<Slots>>,
 ) -> Result<Output, Failure> {
     let (cmd, args) = argv
         .split_first()
         .ok_or_else(|| Failure::new(Fail::Refused, "empty command"))?;
+    let asked = Instant::now();
+    let slot = match slots {
+        None => None,
+        Some(s) => Some(s.take(limit).ok_or_else(|| {
+            Failure::new(
+                Fail::NotRun,
+                format!(
+                    "{cmd}: not run: {} commands were still running after {} s; read again",
+                    s.max,
+                    limit.unwrap_or_default().as_secs()
+                ),
+            )
+        })?),
+    };
+    let limit = limit.map(|l| l.saturating_sub(asked.elapsed()));
     let not_run = |e: std::io::Error| Failure::new(Fail::NotRun, format!("{cmd}: {e}"));
     let mut command = Command::new(cmd);
     if let Some(bytes) = data {
@@ -617,10 +700,13 @@ fn exec_capped(
     let Some(limit) = limit else {
         return child.wait_with_output().map_err(not_run);
     };
-    // The waiter owns the child, so one still running at the limit is reaped when it ends.
+    // The waiter owns the child and its slot, so one still running at the limit is reaped when it
+    // ends and holds its slot till then.
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
+        let out = child.wait_with_output();
+        drop(slot);
+        let _ = tx.send(out);
     });
     match rx.recv_timeout(limit) {
         Ok(out) => out.map_err(not_run),
@@ -875,9 +961,10 @@ mod tests {
 
     #[test]
     fn a_command_still_running_at_the_limit_is_answered_and_without_one_is_waited_for() {
-        let t = std::time::Instant::now();
+        let t = Instant::now();
         let slow = argv(&["sh", "-c", "sleep 3"]);
-        let e = exec_capped(&slow, None, Some(Duration::from_millis(300)), None).unwrap_err();
+        let limit = Some(Duration::from_millis(300));
+        let e = exec_capped(&slow, None, limit, None, None).unwrap_err();
         assert_eq!(e.kind, Fail::TimedOut, "{e:?}");
         assert!(e.words.contains("left running"), "{e:?}");
         assert!(
@@ -887,8 +974,60 @@ mod tests {
         );
         // The CLI and the TUI set no limit: the command's own end is the answer.
         let quick = argv(&["sh", "-c", "echo ok"]);
-        let out = exec_capped(&quick, None, None, None).unwrap();
+        let out = exec_capped(&quick, None, None, None, None).unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "ok\n");
+    }
+
+    #[test]
+    fn a_command_past_its_limit_keeps_its_slot_until_it_ends_and_no_more_run_at_once() {
+        let slots = Slots::new(2);
+        let limit = Some(Duration::from_millis(300));
+        // Two left running at the limit fill both slots, so a third is not run.
+        let slow = argv(&["sh", "-c", "sleep 2"]);
+        for _ in 0..2 {
+            let e = exec_capped(&slow, None, limit, None, Some(&slots)).unwrap_err();
+            assert_eq!(e.kind, Fail::TimedOut, "{e:?}");
+        }
+        let quick = argv(&["sh", "-c", "echo ok"]);
+        let e = exec_capped(&quick, None, limit, None, Some(&slots)).unwrap_err();
+        assert_eq!(e.kind, Fail::NotRun, "{e:?}");
+        assert!(e.words.contains("2 commands were still running"), "{e:?}");
+        // Once they end, their slots are free again.
+        let out = exec_capped(
+            &quick,
+            None,
+            Some(Duration::from_secs(10)),
+            None,
+            Some(&slots),
+        );
+        assert_eq!(String::from_utf8_lossy(&out.unwrap().stdout), "ok\n");
+        // Many at once never run more than the cap: each counts the live ones as it starts.
+        let dir = std::env::temp_dir().join(format!("slots-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let count = "d=$(mktemp -d -p \"$1\"); ls \"$1\" | wc -l; sleep 0.2; rmdir \"$d\"";
+        let live = argv(&["sh", "-c", count, "sh", dir.to_str().unwrap()]);
+        let seen: Vec<usize> = std::thread::scope(|s| {
+            let runs: Vec<_> = (0..6)
+                .map(|_| {
+                    s.spawn(|| {
+                        let out = exec_capped(
+                            &live,
+                            None,
+                            Some(Duration::from_secs(30)),
+                            None,
+                            Some(&slots),
+                        );
+                        String::from_utf8_lossy(&out.unwrap().stdout)
+                            .trim()
+                            .parse::<usize>()
+                            .unwrap()
+                    })
+                })
+                .collect();
+            runs.into_iter().map(|r| r.join().unwrap()).collect()
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(seen.iter().all(|n| (1..=2).contains(n)), "{seen:?}");
     }
 
     #[test]
@@ -910,13 +1049,13 @@ mod tests {
     fn a_capped_command_starts_with_its_data_limit_lowered() {
         // `ulimit -d` prints KiB; the shell reads the limit the child started with.
         let ask = argv(&["sh", "-c", "ulimit -d"]);
-        let out = exec_capped(&ask, None, None, Some(3 << 30)).unwrap();
+        let out = exec_capped(&ask, None, None, Some(3 << 30), None).unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "3145728");
-        let out = exec_capped(&ask, None, None, None).unwrap();
+        let out = exec_capped(&ask, None, None, None, None).unwrap();
         assert_ne!(String::from_utf8_lossy(&out.stdout).trim(), "3145728");
         // Its own soft limit is raisable up to the hard one, which the cap leaves alone.
         let raise = argv(&["sh", "-c", "ulimit -S -d unlimited 2>&1 || echo refused"]);
-        let out = exec_capped(&raise, None, None, Some(3 << 30)).unwrap();
+        let out = exec_capped(&raise, None, None, Some(3 << 30), None).unwrap();
         assert!(!String::from_utf8_lossy(&out.stdout).contains("refused"));
     }
 
