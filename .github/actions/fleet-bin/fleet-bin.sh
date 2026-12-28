@@ -14,8 +14,8 @@
 #
 # The key hashes the git ids of the inputs, not their bytes, so a blob:none sparse checkout (the
 # private jobs' view of this repo) computes the same key as queue-bin-save's text-only one. That job saves
-# under it on every run that is not a pull request, merge_group included, so the tree that lands on
-# main is in the registry before the Forgejo mirror shows it. A fetch takes the exact key or fails:
+# under it on the schedule and a manual run, and main-fronts.yml on each merge, a minute or so after the
+# commit is on main. A fetch takes the exact key or fails:
 # a nearby build would carry other bash than the checkout's, and the front's --version refuses that.
 # Callers: tests.yml (queue-bin's paths, queue-bin-save's key and save, picks' fail-before-base, the pick jobs' base-key) and action.yml beside this.
 set -euo pipefail
@@ -81,7 +81,7 @@ fetch_fronts() {
       echo "::error::fleet-bin: runner ${RUNNER_NAME:-?} could not read the fronts for $(git -C "$dir" rev-parse --short HEAD) from the LAN registry $REGISTRY: $why. A runner that cannot reach the registry cannot run this job (ar-10617)."
       exit 1
     fi
-    echo "::error::fleet-bin: the registry holds no fronts for $(git -C "$dir" rev-parse --short HEAD) ($k). queue-bin-save puts them there on every tests.yml run that is not a pull request (merge_group, the schedule); a workflow_dispatch run on main does it now."
+    echo "::error::fleet-bin: the registry holds no fronts for $(git -C "$dir" rev-parse --short HEAD) ($k). main-fronts.yml puts them there after each merge: read its run for that commit, and rerun this job once it is green. A forced merge has none to copy; a workflow_dispatch run of tests.yml on main saves them."
     exit 1
   fi
   rm -f "$out"

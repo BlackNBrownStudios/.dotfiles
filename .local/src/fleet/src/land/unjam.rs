@@ -29,6 +29,9 @@ const ON: &str =
 const OFF: &str = r#"{"bypass_actors":[]}"#;
 const ADMIN_ROLE: f64 = 5.0; // mechanism: GitHub's id of the repository admin role, the actor in ON
 /// The most commits GitHub lists for a PR; a longer list is cut, so it does not say what the head merged in.
+/// What tests every PR: a red change here is never merged past its check.
+const CI_PATHS: [&str; 3] = [".github/workflows/", ".github/actions/", "tests/"]; // mechanism: the repo layout
+const LISTED_FILES: usize = 3000; // mechanism: GitHub's cap on pulls/<n>/files
 const LISTED_COMMITS: usize = 250; // mechanism: GitHub's cap on pulls/<n>/commits
 
 /// GitHub answers 405 while it works a PR's mergeable state out again after another merge, and sends no event when it
@@ -423,6 +426,8 @@ struct Facts {
     lacks: Vec<String>,
     /// Its head has no review status at all.
     unruled: bool,
+    /// A check the base requires has not passed on its head.
+    ungated: bool,
 }
 
 impl Facts {
@@ -445,6 +450,12 @@ impl Facts {
         let each = ".[] | {sha, parents: [.parents[].sha]}";
         let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
         f.never.extend(unsquashable(&f.head, &ans, &at.base));
+        if f.ungated {
+            let path = format!("repos/{}/pulls/{n}/files?per_page=100", at.repo);
+            let each = ".[] | .filename, (.previous_filename // empty)";
+            let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
+            f.never.extend(untested_ci(&ans));
+        }
         Ok(f)
     }
 
@@ -475,6 +486,7 @@ impl Facts {
             f.never
                 .push(format!("it merges into {}", text("baseRefName")));
         }
+        f.ungated = !at.required.iter().all(|r| passed(&v, r));
         match Checks::read(&v, set)?.ci() {
             "PASS" => {
                 let mut need = at.required.iter();
@@ -522,6 +534,19 @@ fn passed(pr: &Value, name: &str) -> bool {
         c.or("name", c.at("context")).as_str() == Some(name)
             && c.or("conclusion", c.at("state")).as_str() == Some("SUCCESS")
     })
+}
+
+/// Why a PR whose required check has not passed stays out whatever the human says: one of its FILES, one path a line,
+/// is what tests every other PR, so merging it red stops the queue for all of them (#7129, 2026-12-28).
+fn untested_ci(files: &str) -> Option<String> {
+    let f = files
+        .lines()
+        .find(|f| CI_PATHS.iter().any(|p| f.starts_with(p)));
+    if f.is_none() && files.lines().count() < LISTED_FILES {
+        return None;
+    }
+    let what = f.unwrap_or("more files than GitHub lists");
+    Some(format!("it changes CI ({what}) and its required check has not passed, so land it green or revert what broke CI"))
 }
 
 /// Why a squash would lose history, as the landing's merge-method step reads it (gate/tree.rs foreign): on the head's
@@ -895,6 +920,25 @@ mod tests {
                 "{gate}"
             );
         }
+    }
+
+    #[test]
+    fn a_ci_change_without_its_required_check_is_never_merged() {
+        assert!(facts("OPEN", "FAILURE", "").ungated);
+        assert!(!facts("OPEN", "SUCCESS", "").ungated);
+        assert_eq!(untested_ci("docs/a.md\n.local/src/tests/a.rs\n"), None);
+        for f in [
+            ".github/workflows/tests.yml",
+            ".github/actions/queue-bin/action.yml",
+            "tests/unit/a.bats",
+        ] {
+            let why = untested_ci(&format!("docs/a.md\n{f}\n")).unwrap();
+            assert!(why.contains(f), "{why}");
+        }
+        assert!(
+            untested_ci(&"a\n".repeat(LISTED_FILES)).is_some(),
+            "a cut list"
+        );
     }
 
     #[test]

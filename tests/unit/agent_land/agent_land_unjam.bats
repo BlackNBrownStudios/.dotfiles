@@ -6,7 +6,7 @@
 load 'common'
 
 # unjam_repo: o/r with a merge queue and PRs 7 and 8, open, green and reviewed. pr.<n> is gh pr view's answer, queued.<n>
-# marks one in the queue, commits.<n> its own commits, bypass and actors the ruleset's bypass count and list, jobs the front build's check runs. A script on_merge runs inside
+# marks one in the queue, commits.<n> its own commits, files.<n> the files it changes, bypass and actors the ruleset's bypass count and list, jobs the front build's check runs. A script on_merge runs inside
 # the merge call; merge.err is the errors merge calls fail with, one a line, popped as read; close.err makes a close fail.
 unjam_repo() {
   export AGENT_CALLER_FAKE='{"kind":"human"}'
@@ -36,6 +36,7 @@ case "$*" in
   esac ;;
 *rules/branches/main*) echo '[{"type":"merge_queue"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"gate"}]}}]' ;;
 *pulls/*/commits*) n=${3#*pulls/}; cat "$F/commits.${n%%/*}" ;;
+*pulls/*/files*) n=${3#*pulls/}; cat "$F/files.${n%%/*}" ;;
 *check-runs*) cat "$F/jobs" ;;
 'pr view '*) cat "$F/pr.$3" ;;
 *pulls/*/merge*)
@@ -56,6 +57,7 @@ pr_is() {
       {name: "gate", workflowName: "tests", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://x/actions/runs/1/job/2"},
       {context: "review", state: "SUCCESS"}]}' | jq -c "${2:-.}" >"$NOTES_FIXTURE/pr.$1"
   echo "{\"sha\":\"head$1\",\"parents\":[\"base1\"]}" >"$NOTES_FIXTURE/commits.$1"
+  echo docs/a.md >"$NOTES_FIXTURE/files.$1"
 }
 
 unjam() { run "$LAND" unjam "$@" --repo o/r; }
@@ -138,6 +140,21 @@ bypass off"
   assert_failure 1
   assert_line '#7: merged'
   refute_line '#8: merged'
+}
+
+@test "a red PR that changes CI stays out even with --anyway, and goes once its gate is green" {
+  unjam_repo
+  pr_is 7 '.statusCheckRollup[0].conclusion = "FAILURE"'
+  printf 'docs/a.md\n.github/workflows/tests.yml\n' | tee "$NOTES_FIXTURE/files.7" >"$NOTES_FIXTURE/files.8"
+  unjam --anyway 7 <<<y
+  assert_failure 1
+  assert_line --partial '#7 pr 7: skipped, it changes CI (.github/workflows/tests.yml) and its required check has not passed'
+  refute_output --partial 'to merge it all the same'
+  run steps
+  assert_output ''
+  unjam 8 <<<y
+  assert_success
+  assert_line '#8: merged'
 }
 
 @test "a queued PR with no review status is ready, its landing settled the review; a failed review is not" {
