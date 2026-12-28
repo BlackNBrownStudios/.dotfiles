@@ -938,6 +938,10 @@ ROWS
   assert_failure 1
   [[ "$stderr" == *"who: human"* ]] || fail "$stderr"
   grep -q "^$K|300|$SETTINGS_NOW|$((SETTINGS_NOW + 3600))|" "$SETTINGS_OVERRIDES" || fail "the window was dropped"
+  # control: the session may still drop the malformed row alone, and the window stays
+  CLAUDECODE=1 "$ST" end $K
+  ! grep -q "|nope|" "$SETTINGS_OVERRIDES" || fail "the malformed row stayed"
+  grep -q "^$K|300|$SETTINGS_NOW|$((SETTINGS_NOW + 3600))|" "$SETTINGS_OVERRIDES" || fail "the window was dropped"
   : > "$SETTINGS_OVERRIDES"
   # negative control: a who: any key sets from the agent session
   CLAUDECODE=1 run "$ST" set runner.ask-judge.ENABLED no
