@@ -246,7 +246,7 @@ trainee_floor_start() {
     while it=$(trainee_queued_pick "$h" "$hq"); [ -n "$it" ] || { [ "$promoted" = 0 ] && promoted=1 && trainee_floor_promote "$h"; }; do
       slug=$(jq -r .slug <<<"$it") sb=${STARTED:-0}   # mechanism: an unset STARTED is no start yet
       trainee_start_one "$h" "$it" || { rc=$?; rm -f "$refused"; return "$rc"; }
-      [ "${STARTED:-0}" -gt "$sb" ] || [ "$DRY" = 1 ] || { hq=$(jq -c --arg s "$slug" 'select(.slug != $s)' <<<"$hq"); continue; }
+      [ "${STARTED:-0}" -gt "$sb" ] || [ "$DRY" = 1 ] || { hq=$(jq -c --arg s "$slug" 'select(.slug != $s)' <<<"$hq"); continue; }   # mechanism: an unset STARTED is no start yet
       queued=$(jq -c --arg s "$slug" 'select(.slug != $s)' <<<"$queued"); shut=("${shut[@]:0:$hs0}"); break
     done
   done
@@ -265,8 +265,7 @@ trainee_floor_start() {
 # starts: no row (the harness marked dry unless a refusal this pass said why), a failed promote, or a dry run.
 trainee_floor_promote() {
   [ "$bread" = 1 ] || { board=$(trainee_rows) || { trainee_floor_log "the board read failed"; bfail=1; }; bread=1; }
-  : >"$refused"
-  c=$(trainee_board_pick "$1" "$board" "$refused")
+  : >"$refused"; c=$(trainee_board_pick "$1" "$board" "$refused")
   if [ -s "$refused" ]; then
     # a failed filter keeps the board as read: an empty one would mark every later harness dry
     if nb=$(jq -c --rawfile r "$refused" '($r | split("\n") | map(select(. != "") | {(.): true}) | add // {}) as $x
@@ -274,13 +273,10 @@ trainee_floor_promote() {
     else say "trainee floor: the refused-row filter failed; the board stays as read"; fi
   fi
   [ -n "$c" ] || { [ "${#shut[@]}" -gt "$hs0" ] || { shut+=("$1 has a slot, and no queued or board row is one it takes"); dry+=("$1"); }; return 1; }
-  key=$(jq -r .key <<<"$c")
-  board=$(jq -c --arg k "$key" --arg p "$(jq -r .project <<<"$c")" 'select(.key != $k or .project != $p)' <<<"$board")
+  key=$(jq -r .key <<<"$c"); board=$(jq -c --arg k "$key" --arg p "$(jq -r .project <<<"$c")" 'select(.key != $k or .project != $p)' <<<"$board")
   if [ "$DRY" = 1 ]; then say "trainee floor: would promote $(jq -r .project <<<"$c") row $key and start it on $1"; return 1; fi
-  PROMOTED=''
-  promote "$c" "$(jq -r '[if .cleanup == 0 then "cleanup" else empty end, if .tier then "tier\(.tier)" else empty end] | join(" ")' <<<"$c")" >/dev/null && [ -n "$PROMOTED" ] || { shut+=("$1: could not promote row $key"); return 1; }
-  it=$(agent-queue show "$PROMOTED" --json --points)
-  say "trainee floor: promoted row $key to queue item $PROMOTED for $1"
+  PROMOTED=''; promote "$c" "$(jq -r '[if .cleanup == 0 then "cleanup" else empty end, if .tier then "tier\(.tier)" else empty end] | join(" ")' <<<"$c")" >/dev/null && [ -n "$PROMOTED" ] || { shut+=("$1: could not promote row $key"); return 1; }
+  it=$(agent-queue show "$PROMOTED" --json --points); say "trainee floor: promoted row $key to queue item $PROMOTED for $1"
 }
 
 # trainee_start_one <harness> <item json> -- start the harness's pick (start_items); a pick that did not start adds
