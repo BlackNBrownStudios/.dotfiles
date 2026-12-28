@@ -6,7 +6,7 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! reap-held-rows          the reap step: each held item its row can stand in for returned to it, logged (settle.sh)
-//! held-queued --cut EPOCH a line an item a reap step returns, queued before EPOCH; nothing when the queue is unreadable (headroom.sh)
+//! held-queued --cut EPOCH a line an item a reap step returns, or one held on its own row's dead gate with unmerged work, queued before EPOCH; nothing when the queue is unreadable (headroom.sh)
 
 use super::op::{int, lines, Ops};
 use super::{key_text, sys};
@@ -31,8 +31,8 @@ pub(super) const OPS: &Ops = &[
     }),
 ];
 
-/// The lines of the items a reap step returns that were already held at `cut` (the unreadable
-/// queue lists none).
+/// The lines of the items of `Queue::held` that were already held at `cut` (the unreadable queue
+/// lists none).
 pub fn held_queued(cut: i64) -> Vec<String> {
     let items = json::values(&active().out);
     Queue::of(&items, clock::now()).overdue(cut)
@@ -59,6 +59,14 @@ fn has_pr(it: &Value) -> bool {
 /// Unmerged work, which a return would not carry to the row: a pushed branch or a salvage pointer.
 fn has_work(it: &Value) -> bool {
     has(it, &["branch", "salvage"])
+}
+
+/// Whether the hold is a gate that never clears on the item's own row (`row`, empty for none).
+fn dead_own_gate(row: &str, hold: &str) -> bool {
+    let own = row.rsplit(':').next().unwrap_or("");
+    !own.is_empty()
+        && hold.starts_with(&format!("takes {own}, whose gate #"))
+        && hold.contains(" never clears: ")
 }
 
 /// A queued item a board row can stand in for: it has a row, no PR and no unmerged work of its own
@@ -150,10 +158,15 @@ impl<'a> Queue<'a> {
         if at > self.near {
             return Some(format!("held until {at}"));
         }
-        let own = row.rsplit(':').next().unwrap_or("");
-        let dead = hold.starts_with(&format!("takes {own}, whose gate #"))
-            && hold.contains(" never clears: ");
+        let dead = dead_own_gate(&row, &hold);
         (dead || self.row_gate(&hold) || self.rbw.is_match(&hold)).then_some(hold)
+    }
+
+    /// Held on its own row's gate that never clears with a branch or salvage and no PR: no reap step
+    /// returns it, since a return strands that work (has_work), and the board's dead-gate steps never
+    /// reach the row while it names it, so it waits on a person (ar-11570).
+    fn stranded(&self, it: &Value) -> bool {
+        has_work(it) && !has_pr(it) && dead_own_gate(&key_text(it, "row"), &key_text(it, "hold"))
     }
 
     /// Whether the hold is a row's waiting gate that lasts: not an `at` within AT_NEAR_H, nor an rbw
@@ -215,15 +228,20 @@ impl<'a> Queue<'a> {
             && !self.followed(&key_text(it, "slug"), &HashSet::new())
     }
 
-    /// Every queued item a reap step returns to its row.
+    /// Every queued item a reap step returns to its row, then each `stranded` one, which none does.
     pub fn held(&self) -> Vec<&'a Value> {
         let asks = self.queued.iter().filter(|it| self.ask_carried(it));
+        let stranded = self.queued.iter().filter(|it| self.stranded(it));
         let returned = self.returned().into_iter().map(|(it, _)| it);
-        returned.chain(asks.copied()).collect()
+        returned
+            .chain(asks.copied())
+            .chain(stranded.copied())
+            .collect()
     }
 
-    /// A line an item of `held` queued before `cut`: a reap step that failed (its log says why), or a
-    /// path that queued a held item. A hold no reap step moves is none, since nothing would clear it.
+    /// A line an item of `held` queued before `cut`: a reap step that failed (its log says why), a
+    /// path that queued a held item, or a `stranded` one, whose line says it needs a person. Any other
+    /// hold no reap step moves is none, since nothing would clear it.
     fn overdue(&self, cut: i64) -> Vec<String> {
         let since = |it: &Value| {
             ["queued", "requeued"]
@@ -236,7 +254,12 @@ impl<'a> Queue<'a> {
                 at if at.is_empty() => key_text(it, "queued"),
                 at => at,
             };
-            format!("{} ({}, queued {at})", key_text(it, "slug"), why(it))
+            let slug = key_text(it, "slug");
+            if self.stranded(it) {
+                format!("{slug} ({}, queued {at}): it has unmerged work (branch or salvage), so no reap returns it; a person lands, drops or ungates it", why(it))
+            } else {
+                format!("{slug} ({}, queued {at})", why(it))
+            }
         };
         let held = self.held().into_iter();
         held.filter(|it| since(it).is_some_and(|t| t < cut))
@@ -369,6 +392,41 @@ mod tests {
         ];
         assert_eq!(roots(&items), ["takes", "rbw", "ar-8"]);
         assert_eq!(held(&items), ["takes", "rbw", "ar-8"]);
+    }
+
+    /// Unmerged work on its own row's dead gate is named but never returned (ar-11570).
+    #[test]
+    fn a_branch_or_salvage_on_its_own_rows_dead_gate_is_held_but_never_returned() {
+        let own = |slug: &str| {
+            format!("takes {slug}, whose gate #after/ar-9 never clears: after ar-9: that row was dropped")
+        };
+        let items = [
+            it("ar-1", &own("ar-1"), r#"{"branch":"b"}"#),
+            it("ar-2", &own("ar-2"), r#"{"salvage":"s"}"#),
+            // none of these: a dead gate on another row, its own PR, a waiting gate, no row
+            it("ar-3", &own("ar-7"), r#"{"branch":"b"}"#),
+            it(
+                "ar-4",
+                &own("ar-4"),
+                r##"{"branch":"b","open_pr":"o/r#4"}"##,
+            ),
+            it(
+                "ar-5",
+                "takes ar-5, whose gate #after/ar-2 waits: after ar-2 (open)",
+                r#"{"branch":"b"}"#,
+            ),
+            it("ar-6", &own(""), r#"{"row":"","branch":"b"}"#),
+        ];
+        assert!(roots(&items).is_empty());
+        assert_eq!(held(&items), ["ar-1", "ar-2"]);
+        let cut = clock::from_utc_iso("2026-12-02T10:00:00Z").unwrap();
+        let lines = Queue::of(&items, 0).overdue(cut);
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].starts_with(&format!(
+            "ar-1 ({}, queued 2026-12-01T10:00:00Z): it has unmerged work",
+            own("ar-1")
+        )));
+        assert!(lines[1].contains("a person lands, drops or ungates it"));
     }
 
     #[test]
