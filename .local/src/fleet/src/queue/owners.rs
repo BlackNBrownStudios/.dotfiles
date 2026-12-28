@@ -30,7 +30,6 @@ pub struct Item {
     pub after: String,
     pub pr: String,
     pub open_pr: String,
-    pub after: String,
     /// The PRs whose merge a queued land step waits for: those its `after:` validate items review, its
     /// own aside (`awaits`, which `active_items` and the item JSON's `awaits` give; empty for any other).
     pub awaits: Vec<String>,
@@ -82,7 +81,6 @@ impl Item {
                 "after" => it.after = v,
                 "pr" => it.pr = v,
                 "open_pr" => it.open_pr = v,
-                "after" => it.after = v,
                 "plan" => it.plan = v,
                 "phases" => it.phases = v,
                 "from" => it.from = v,
@@ -165,7 +163,6 @@ impl Item {
             after: f("after"),
             pr: f("pr"),
             open_pr: f("open_pr"),
-            after: f("after"),
             awaits: words(&f("awaits")),
             plan: f("plan"),
             phases: f("phases"),
