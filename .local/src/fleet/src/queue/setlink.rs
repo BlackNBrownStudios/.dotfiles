@@ -1400,7 +1400,10 @@ mod tests {
         assert_eq!(get("pr"), Some("o/r#7 o/r#8"));
         assert_eq!(get("session"), Some("w:x"));
         let pairs = writes(&words("phases=3,4 takes=x"), "ar:ar-1", &[], true);
-        assert!(!pairs.iter().any(|(k, _)| k == "after_by_hand"), "no after=, no mark");
+        assert!(
+            !pairs.iter().any(|(k, _)| k == "after_by_hand"),
+            "no after=, no mark"
+        );
         // NEGATIVE CONTROL: a hand after= on an item add --plan did not file is no plan order to keep.
         let plain = writes(&words("after=a"), "", &[], false);
         assert!(!plain.iter().any(|(k, _)| k == "after_by_hand"));

@@ -41,8 +41,11 @@ impl Row {
     /// the plan reworded them, none for a brief of another plan. Both rows had the id, so the lines that carry
     /// it cannot say whose they are: the brief's titles do, else its numbers.
     fn phases(&self, file: &str, list: &[plan::Phase]) -> Option<String> {
-        let r = planscan::phase_rows(&self.board, file, "").into_iter().next()?;
-        let titled = planscan::brief_at(&self.brief).and_then(|(_, rest)| plan::titled_lines(list, rest));
+        let r = planscan::phase_rows(&self.board, file, "")
+            .into_iter()
+            .next()?;
+        let titled =
+            planscan::brief_at(&self.brief).and_then(|(_, rest)| plan::titled_lines(list, rest));
         Some(titled.unwrap_or(r.filed))
     }
 

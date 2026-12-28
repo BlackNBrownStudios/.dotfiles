@@ -531,7 +531,11 @@ mod tests {
         let f = w.item("queued", "mp-p4", "4", P4_OLD, "mp-p3");
         w.lines(&["P3: the return path", "P4: wire the inbox (independent)"]);
         let f = f.to_str().unwrap();
-        assert_eq!(w.exit(&[f, "keep-after", "--held"]), super::EX_NO, "its row's line is still P4");
+        assert_eq!(
+            w.exit(&[f, "keep-after", "--held"]),
+            super::EX_NO,
+            "its row's line is still P4"
+        );
         assert_eq!(w.field("queued", "mp-p4", "after"), "mp-p3");
         assert_eq!(w.exit(&[f, "--held", "--quiet"]), 0);
         let text = fs::read_to_string(f).unwrap();

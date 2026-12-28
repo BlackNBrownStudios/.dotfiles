@@ -554,7 +554,12 @@ fn is_gated(tags: &[String]) -> bool {
 pub(super) fn phase_rows(board: &Value, plan: &str, epic: &str) -> Vec<PhaseRow> {
     let live = |r: &&Value| matches!(r.at("state").as_str(), Some("open" | "doing"));
     let list = plan::phases(&Value::Arr(plans::phase_list(plan)).to_json()).unwrap_or_default();
-    rows_for(board.at("rows").items().iter().filter(live), plan, epic, &list)
+    rows_for(
+        board.at("rows").items().iter().filter(live),
+        plan,
+        epic,
+        &list,
+    )
 }
 
 /// `(phase, row id)` of each phase a done board row landed on `plan`, whatever its item says: a peer's
@@ -574,7 +579,12 @@ pub(super) fn rows_landed(
         r.at("state").as_str() == Some("done")
             && (!r.at("prs").items().is_empty() || !on_items_word)
     };
-    for r in rows_for(board.at("done").items().iter().filter(landed), plan, epic, list) {
+    for r in rows_for(
+        board.at("done").items().iter().filter(landed),
+        plan,
+        epic,
+        list,
+    ) {
         for n in r.phases.split_whitespace().filter(|_| r.placed) {
             out.push((n.to_string(), r.id.clone()));
         }
@@ -704,9 +714,17 @@ mod tests {
         // Its line moved and reworded is still its line: the id finds it.
         let moved = "- [ ] Port all of it: takes ar-5 <!-- row:ar-9 -->\n";
         assert_eq!(closes(&format!("{moved}- [x] Draw it\n{flip}")), "ar-5");
-        assert_eq!(closes("- [x] Draw it\n- [ ] Port the writer <!-- row:ar-9 -->\n"), "");
+        assert_eq!(
+            closes("- [x] Draw it\n- [ ] Port the writer <!-- row:ar-9 -->\n"),
+            ""
+        );
         // NEGATIVE CONTROL: with no line carrying its row, or no plan, every row of the mark stands.
-        assert_eq!(closes(&format!("- [x] Draw it\n- [ ] Port the writer: takes ar-5\n{flip}")), "ar-5 ar-6");
+        assert_eq!(
+            closes(&format!(
+                "- [x] Draw it\n- [ ] Port the writer: takes ar-5\n{flip}"
+            )),
+            "ar-5 ar-6"
+        );
         std::fs::remove_file(&f).unwrap();
         assert_eq!(closes_now(&task, "p:ar-9"), "ar-5 ar-6");
     }
@@ -795,13 +813,21 @@ mod tests {
         list[2].row = None;
         assert_eq!(at(&list, "done", &brief("1", "the reader")), vec![]);
         assert_eq!(
-            at(&list, "done", "found in Phase 2 of the plan /x/p.md: a log line"),
+            at(
+                &list,
+                "done",
+                "found in Phase 2 of the plan /x/p.md: a log line"
+            ),
             vec![]
         );
         list[0].row = Some("ar-1".into());
         // A plan of the same name that is gone from its path is not this one.
         assert_eq!(
-            at(&list, "done", &brief("1", "the reader").replace("/x/", "/gone/")),
+            at(
+                &list,
+                "done",
+                &brief("1", "the reader").replace("/x/", "/gone/")
+            ),
             vec![]
         );
         // A row a phase took lands the phase its mark brings, not the one its own words name (ar-11151).
