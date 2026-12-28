@@ -341,15 +341,30 @@ load 'common'
   grep -qx 'closed_by: agent-queue' "$AGENT_ASK_ROOT/level/Pend01.md"
   grep -qx 'status: answered' "$AGENT_ASK_ROOT/level/Answ01.md"
   grep -qx 'status: pending' "$AGENT_ASK_ROOT/level/Othr01.md"
-  # settled on the plan (the four asks of 2026-12-23): the add closes the ask and queues the chain
+  # settled on the plan (the four asks of 2026-12-23): the add closes the ask and queues the chain. The ask
+  # names the plan's _live/ mirror and the add its account path: one plan
   sed -i 's/^epic: new .*/epic: lv-50/' "$SANDBOX/my-plan.md"
-  ask_file Pend02 pending "$SANDBOX/my-plan.md"
+  ask_file Pend02 pending "$SANDBOX/_live/my-plan.md"
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
   assert_success
   assert_output --partial 'ask Pend02 closed: the plan was approved and its epic is lv-50'
   grep -qx 'status: cancelled' "$AGENT_ASK_ROOT/level/Pend02.md"
   grep -qx 'status: pending' "$AGENT_ASK_ROOT/level/Othr01.md"
   [ "$(ls "$AGENT_QUEUE_DIR/queued" | wc -l)" -eq 1 ]
+  # its epic: new line rewritten to none (4QiDWm): the gate passes the plan, so the ask is moot too
+  sed -i 's/^epic: lv-50/epic: none, one item/' "$SANDBOX/my-plan.md"
+  ask_file Pend03 pending "$SANDBOX/my-plan.md"
+  # (the chain is queued already, so the add refuses after its gate closed the ask)
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
+  assert_failure
+  assert_output --partial 'ask Pend03 closed: the plan was approved and its epic is no new one'
+  grep -qx 'status: cancelled' "$AGENT_ASK_ROOT/level/Pend03.md"
+  grep -qx 'status: pending' "$AGENT_ASK_ROOT/level/Othr01.md"
+  # NEGATIVE CONTROL: another project's plan of the same file name is another plan; its ask stays
+  sed -i 's/^epic: none, one item/epic: lv-50/' "$SANDBOX/my-plan.md"
+  ask_file Same01 pending "$SANDBOX/elsewhere/my-plan.md"
+  AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
+  grep -qx 'status: pending' "$AGENT_ASK_ROOT/level/Same01.md"
 }
 
 @test "add --plan: the epic a board row names on a was: line is the verdict, though this machine's log still reads pending (ar-8334)" {
