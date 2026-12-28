@@ -6,8 +6,9 @@
 //! is late or reads nothing only puts the close off.
 
 use super::{live, set, state};
-use crate::bench::{reds_ops, watch};
+use crate::bench::{reds_ops, triage, watch};
 use std::collections::BTreeSet;
+use std::path::Path;
 
 /// The first reading without an alert may precede the one that reports the loss, which may fire and clear before
 /// the second; by the third every alert it hid is back.
@@ -67,7 +68,10 @@ fn held(
         add(now, k, settle);
     }
     // the readings reach back to one at least `clear` old, so a key cleared under `clear` ago is still on one
-    let span = reads.iter().rposition(|(t, _)| now - t >= clear).unwrap_or(0);
+    let span = reads
+        .iter()
+        .rposition(|(t, _)| now - t >= clear)
+        .unwrap_or(0);
     let last = &reads[span.min(reads.len().saturating_sub(READINGS))..];
     // the last blind reading outlives the three, so its hold does
     let blind = blind.filter(|t| (0..hold).contains(&(now - t)));
@@ -145,9 +149,62 @@ pub fn alerts_held(watches: &str, now: i64, keep: bool) -> Result<String, String
     Ok(keys.map_or("*\n".into(), |k| k.into_iter().map(|k| k + "\n").collect()))
 }
 
+/// Whether triage keeps the row of watch `n` open this pass (triage_retire), read from Sentinel's `<n>.state` and
+/// `<n>.since`: a watch still red (TRIP, ERROR) with no readable since has no key to keep its row by, and one back
+/// at OK (its since the OK's start, stamp_since) stays until it has read OK for `clear` seconds, so a single clear
+/// pass no longer closes a row that reopens within the hour (ar-11671). An OK with no since, or any other state,
+/// closes as before.
+pub fn watch_stays(state: &Path, n: &str, now: i64, clear: i64) -> bool {
+    let since = triage::watch_since(state, n).ok().flatten();
+    let since = since.and_then(|s| s.parse::<i64>().ok());
+    let read = std::fs::read_to_string(state.join(format!("{n}.state"))).unwrap_or_default();
+    match read.trim() {
+        "TRIP" | "ERROR" => since.is_none(),
+        "OK" => since.is_some_and(|t| now - t < clear),
+        _ => false,
+    }
+}
+
+/// `watch-cleared --watch N --now T`: exit 0 when the row of watch N may close this pass, 1 when it stays
+/// (watch_stays); a hold that is no number is an error, which exits 1 too, so an unread setting closes nothing.
+pub fn watch_cleared_op(n: &str, now: i64) -> Result<i32, String> {
+    let v = set("TRIAGE_CLEAR_HOLD");
+    let clear = v
+        .parse::<i64>()
+        .map_err(|_| format!("TRIAGE_CLEAR_HOLD: {v} is no number of seconds"))?;
+    Ok(i32::from(watch_stays(&state(), n, now, clear)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::{write, Scratch};
+
+    #[test]
+    fn a_watch_row_stays_until_its_watch_reads_ok_past_the_hold() {
+        let d = Scratch::new("settle-watch-stays");
+        let at = |n: &str, state: &str, since: &str| {
+            write(&d.0.join(format!("{n}.state")), state);
+            write(&d.0.join(format!("{n}.since")), since);
+        };
+        let now = 1_000_000;
+        at("ok", "OK", &(now - 1800).to_string());
+        // a clear pass under the hold keeps the row; one past it closes it
+        assert!(watch_stays(&d.0, "ok", now, 3600));
+        assert!(watch_stays(&d.0, "ok", now + 1799, 3600));
+        assert!(!watch_stays(&d.0, "ok", now + 1800, 3600));
+        // negative control: no hold closes it on the clear pass
+        assert!(!watch_stays(&d.0, "ok", now, 0));
+        // red with no readable since stays; red with one is left to the live keys
+        at("red", "TRIP", "");
+        assert!(watch_stays(&d.0, "red", now, 3600));
+        at("red", "ERROR", &now.to_string());
+        assert!(!watch_stays(&d.0, "red", now, 3600));
+        // OK with no since, or no state at all, closes as before
+        at("bare", "OK", "");
+        assert!(!watch_stays(&d.0, "bare", now, 3600));
+        assert!(!watch_stays(&d.0, "gone", now, 3600));
+    }
 
     const MIN: i64 = 60;
     const SETTLE: i64 = 12 * MIN;

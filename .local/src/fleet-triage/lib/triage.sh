@@ -894,7 +894,7 @@ group_live() {
 # (ar-9808), on the human sheet as on the agent board. Leaves the count in
 # TRIAGE_RETIRED.
 triage_retire() {
-  local dry=$1 scope t=$TRIAGE_T items=$TRIAGE_ITEMS live keys slugs raw cause origin row key recent logs_read=$TRIAGE_LOG_READ runner units_read=1 held n since
+  local dry=$1 scope t=$TRIAGE_T items=$TRIAGE_ITEMS live keys slugs raw cause origin row key recent logs_read=$TRIAGE_LOG_READ runner units_read=1 held n
   local sd verdicts=''
   local merge='after cleanup merges? ([^ ]+) \('
   local marker_id='<!-- id:([^ ]+)'
@@ -922,15 +922,8 @@ triage_retire() {
     [ "$scope" != - ] || scope=
     ! grep -qxF -- "$key" <<<"$live" || continue
     ! group_live "$row" "$live" || continue
-    if n=$(key_watch "$key"); then
-      since=$(watch_since "$n") || since=
-      case $(cat "$TRIAGE_WATCH_STATE/$n.state" 2>/dev/null) in
-        # a row: watch still red with no readable since has no key to keep its row by: it stays
-        TRIP|ERROR) [ -n "$since" ] || continue ;;
-        # back at OK (its since the OK's start), it stays until the watch reads OK past the hold (ar-11671)
-        OK) [ -z "$since" ] || [ $((t - since)) -ge "$TRIAGE_CLEAR_HOLD" ] || continue ;;
-      esac
-    fi
+    # a watch row stays while red with no since, or until its watch reads OK past TRIAGE_CLEAR_HOLD (settle.rs watch_stays)
+    ! { n=$(key_watch "$key") && ! bench_store watch-cleared --watch "$n" --now "$t"; } || continue
     # A started sheet row is the human's (or a hand session's), which no queue item tracks: it stays.
     [[ $raw == '- [ ]'* ]] || { [ -n "$scope" ] && [[ $raw == '- [/]'* ]] && ! row_in_hand "$items" "$raw"; } || continue
     [[ $key == 'check(alert): '* ]] && [ "$held" = '*' ] && continue
