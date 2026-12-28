@@ -258,13 +258,15 @@ done < <(jq -r '(.trackers // {}) | to_entries[] | select(.value | type == "obje
 cut_conf="${RELEASE_CUT_CONF:-$HOME/.config/release-cut/projects.json}"
 if [ ! -f "$cut_conf" ]; then
   skip "no release-cut registry at $cut_conf; cannot check that each cut project has a releaseFrom"
+elif ! jq -e 'type == "object"' "$cut_conf" >/dev/null 2>&1; then
+  fail "the release-cut registry $cut_conf is not a JSON object; cannot check that each cut project has a releaseFrom"
 else
   cut_missing=0
   while IFS= read -r msg; do
     [ -n "$msg" ] && { fail "$msg"; cut_missing=$((cut_missing + 1)); }
   done < <(jq -r --slurpfile t <(jq '.trackers // {}' "$MAP_FILE") 'to_entries[] | select(.key | startswith("_") | not)
     | select(.value | type == "object") | select(.value.cut_workflow != null)
-    | select(($t[0][.key] | objects | .releaseFrom) == null)
+    | select((($t[0][.key] | objects | .releaseFrom) // null) == null)
     | "trackers.\(.key) has no releaseFrom, yet \(.value.cut_workflow) cuts it (release-cut): every tag it cuts reads legacy; set the version of its first cut tag"' "$cut_conf" 2>/dev/null)
   [ "$cut_missing" -eq 0 ] && pass "every project the release-cut lane cuts has a releaseFrom"
 fi

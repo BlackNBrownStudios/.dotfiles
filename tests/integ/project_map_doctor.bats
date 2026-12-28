@@ -204,14 +204,25 @@ SH
   run "$DOCTOR" "$MAP"
   assert_output --partial 'PASS  every project the release-cut lane cuts has a releaseFrom'
   refute_output --partial 'has no releaseFrom'
+  # A cut project with no tracker at all fails too, never passes for want of a field to read.
+  printf '{"ghost": {"cut_workflow": "cut-ghost.yml"}}' > "$RELEASE_CUT_CONF"
+  run "$DOCTOR" "$MAP"
+  assert_failure
+  assert_output --partial 'trackers.ghost has no releaseFrom, yet cut-ghost.yml cuts it'
 }
 
-@test "releaseFrom: no release-cut registry is a SKIP, never a PASS" {
+@test "releaseFrom: no release-cut registry is a SKIP and a broken one a FAIL, never a PASS" {
   clean_map
   export RELEASE_CUT_CONF="$HOME/no-such.json"
   run "$DOCTOR" "$MAP"
   assert_output --partial 'SKIP  no release-cut registry at'
   refute_output --partial 'every project the release-cut lane cuts'
+  # A registry that does not parse fails, never reads as a registry with nothing to check.
+  printf '{"alpha": {' > "$HOME/no-such.json"
+  run "$DOCTOR" "$MAP"
+  assert_failure
+  assert_output --partial 'is not a JSON object'
+  refute_output --partial 'PASS  every project the release-cut lane cuts'
 }
 
 @test "a names that is not a list of names, or a slug that is not owner/repo, fails" {
