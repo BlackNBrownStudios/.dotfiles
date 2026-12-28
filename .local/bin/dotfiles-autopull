@@ -24,7 +24,7 @@
 # is never replaced. Stow ignores .claude/skills, so `skill-deploy --quiet` runs beside it (one more
 # line when it changed a link or failed). A merged Rust change is live only once its binary is rebuilt,
 # so every pass also builds each Rust tool linked into ~/.local/bin or by a link the checkout tracks
-# (agent-queue), and each the installer lists that has no link here yet, which it then links (link_unlinked), in a build tree under the cache, never in the checkout, and copies each changed
+# (agent-queue), and each the installer lists that has no link here yet, which it then links (`agent-core autopull relink`), in a build tree under the cache, never in the checkout, and copies each changed
 # binary into the checkout's .local/src/target/release, the Cargo workspace's (build_at, install_built). The crates bash is pinned to
 # (a tracked link's, the fleet fronts, and notes) are staged: a pass that moves the public checkout
 # builds them at the incoming head first, under the pass lock, and installs them right after the
@@ -36,9 +36,9 @@
 # deploys once more when a build changed a binary, which links a crate link the pull added (the deploy
 # keeps a home link into one that dangles until its crate is built, so a failed build loses no
 # command). A build restarts a running unit named after one whose binary is newer than the unit
-# (agent-web), then runs the crate's deploy-check when it ships one (deploy_check: agent-web times
+# (agent-web), then runs the crate's deploy-check when it ships one (agent-web times
 # every tab), and respawns a tmux pane whose own process runs a binary a build replaced (hub:board,
-# restart_panes); notes, a published copy, goes over that copy (notes_live). A persistent agentctl runner is one long-lived process that
+# `agent-core autopull restart`); notes, a published copy, goes over that copy (notes_live). A persistent agentctl runner is one long-lived process that
 # keeps the code it parsed at start, so every pass also restarts a running one whose script is newer than its unit (inbox-triage). A
 # scheduled runner fires only once `agentctl reload` writes its timer, so every pass runs one when a
 # timer lags its conf (missing, older, or left with no scheduled conf).
@@ -51,6 +51,9 @@
 # (restore_no_work). One pass at a time owns the pull and the staged builds (run_locked), and one round
 # at a time owns the other builds and their restarts (after_build), so agent-web is restarted once per
 # landing.
+# The deploy, skill, unit, runner, timer, link and restart steps run in `agent-core autopull` (steps); the pull,
+# the builds and their installs stay here, so a host whose binaries a bad merge broke, agent-core included, still
+# pulls, builds and installs the fix, and the steps resume once agent-core is built.
 # Fail-soft: every path exits 0, so no network or repo state can break a shell start or a landing.
 
 set -uo pipefail
@@ -77,17 +80,11 @@ THROTTLE_SECS="${DOTFILES_AUTOPULL_INTERVAL:-21600}" # 6h
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles-autopull"
 STAMP="$CACHE_DIR/last-pull"
 LOG="$CACHE_DIR/autopull.log"
-# The public checkout's own copy, so a pull that changed it runs the new one.
-DEPLOY="${DOTFILES_DEPLOY:-${REPOS[0]}/.local/bin/dotfiles-deploy}"
-SKILL_DEPLOY="${DOTFILES_SKILL_DEPLOY:-${REPOS[0]}/.local/bin/skill-deploy}"
-DEPLOY_SECS="${DOTFILES_AUTOPULL_DEPLOY_SECS:-120}" # mechanism: a guard on a hung deploy
 RECALL="${DOTFILES_RECALL:-${REPOS[0]}/.local/src/claude-recall/claude-recall}"
 RECALL_SECS="${DOTFILES_AUTOPULL_RECALL_SECS:-300}" # mechanism: a guard on a hung scan; a full rebuild measured 4.7 to 9.2s on razer-laptop
 BENCH="${DOTFILES_BENCH:-${REPOS[0]}/.local/bin/fleet-bench}"
 BENCH_SECS="${DOTFILES_AUTOPULL_BENCH_SECS:-300}" # mechanism: a guard on a hung read; rules --json measured 18s cold off the holder
 FETCH_SECS="${DOTFILES_AUTOPULL_FETCH_SECS:-60}" # mechanism: a guard on a hung fetch
-MANAGER_SECS="${DOTFILES_AUTOPULL_MANAGER_SECS:-30}" # mechanism: a guard on a hung user bus; `show '*'` measured 0.4s
-TMUX_SECS="${DOTFILES_AUTOPULL_TMUX_SECS:-10}" # mechanism: a guard on a wedged tmux server, which holds its socket and never answers
 BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # the staged builds of one pass, which hold the pass lock and the fast-forward
 # A guard on one hung crate build after the pass, never a budget: a build's finished units are kept, so a cut one resumes.
 # On ctl-hel1 (4 cores, 1 job) hub-core's lib alone took 7.5 min after a fleet change, 2026-12-18 (ar-10369).
@@ -100,7 +97,6 @@ BUILD_DEADLINE=''
 STAGING=''
 # Set once a pull of this pass fast-forwards a checkout, so a later staged build links its files first (pull).
 PASS_MOVED=''
-CHECK_SECS="${DOTFILES_AUTOPULL_CHECK_SECS:-600}" # mechanism: a guard on a hung deploy check
 BIN_DIR="${DOTFILES_AUTOPULL_BIN:-$HOME/.local/bin}"
 # Where every Rust tool is built (build_at): the public checkout's sources at the head being built and
 # each build root's target dir (the workspace's, timebox's), kept between passes so a build is incremental.
@@ -110,11 +106,11 @@ BUILD_DIR="${DOTFILES_AUTOPULL_BUILD_DIR:-$CACHE_DIR/build}"
 # with its own target dirs), so a pass that syncs the next head never rewrites a source an after build is
 # reading, and the staged and after builds of the one workspace never share a target from two source paths.
 BUILD_TREE=$BUILD_DIR
-: "${AGENTCTL_CONF_DIR:=$HOME/.config/agentctl/agents}"   # the runner confs; the env names a test's
-# shellcheck source=../lib/unit-stop-reason.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/unit-stop-reason.sh"   # restart_stale's reason
-# shellcheck source=../lib/gone-units.sh
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/gone-units.sh"   # start_back_units, for attach_manager
+# The attach, relink and restart steps (`agent-core autopull`, .local/src/fleet/src/core_cli/autopull): the public
+# checkout's own build, which the staged round builds and installs, so they move with this bash. They read
+# DOTFILES and these three; the deploy tools, guards and runner confs they read are named there.
+AGENT_CORE="${DOTFILES_AGENT_CORE:-${REPOS[0]}/.local/bin/agent-core}"
+export DOTFILES_AUTOPULL_BIN="$BIN_DIR" DOTFILES_AUTOPULL_BUILD_DIR="$BUILD_DIR" DOTFILES_AUTOPULL_LOG="$LOG"
 # shellcheck source=../lib/build-scope.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/build-scope.sh"   # building's scope, jobs and nice; the deploy's nice
 LOCK_SECS="${DOTFILES_AUTOPULL_LOCK_SECS:-1500}" # a --now pass waits this long for the one before it
@@ -178,132 +174,31 @@ log_report() {
   printf '%s\n' "$3" | tail -n 40 | sed 's/^/    /' >>"$LOG" 2>/dev/null
 }
 
-# attach_missing -> one line when it linked or pruned anything or failed, nothing otherwise. A move can add a
-# tracked file and stow never runs on pull, so link every deploy path (both checkouts) that resolves
-# to nothing. Runs every pass, moved or not, before the builds, and again after them when they
-# changed a binary (attach_all). It runs at a build's priority (idle_argv), so it yields to sessions.
-# A failure's report goes to the log.
-attach_missing() {
-  local out rc n m what
-  # The manager check needs no deploy, so a host without one still reloads a stale unit.
-  [ -x "$DEPLOY" ] || { attach_manager ''; return 0; }
-  idle_argv "$DEPLOY" --apply --missing
-  out=$(capped "$DEPLOY_SECS" "${IDLE_ARGV[@]}" 2>&1)
-  rc=$?
-  n=$(printf '%s\n' "$out" | grep -c '^  linked ')
-  m=$(printf '%s\n' "$out" | grep -c '^  pruned ')
-  what=""
-  [ "$n" -gt 0 ] && what="linked $n missing file(s) into \$HOME"
-  [ "$m" -gt 0 ] && what="${what:+$what, }pruned $m dangling link(s)"
-  if [ "$rc" -ne 0 ]; then
-    log_report 'dotfiles-deploy --apply --missing' "$rc" "$out"
-    announce "~: linked $n missing file(s), then dotfiles-deploy --apply --missing failed (exit $rc); report in ${LOG/#"$HOME"/\~}"
-  elif [ "$n" -gt 0 ] || [ "$m" -gt 0 ]; then
-    announce "~: $what (dotfiles-deploy --apply --missing)"
-  fi
-  attach_manager "$out"
-  # After the reload: a unit a pull stopped, its file back since (it moved between the checkouts).
-  while IFS= read -r n; do announce "~: $n"; done < <(start_back_units)
-}
-
-# attach_manager <deploy report> -> one line when it reloaded systemd --user or failed to. Runs every
-# pass, moved or not. It reloads when this pass linked a user unit or environment.d file: a file the
-# pull added is linked only by attach_missing, after the merge hook's reload, so it stayed unread until
-# the next boot (ar-5878). It also reloads when a loaded unit's file changed since systemd read it: the
-# merge hook is the public checkout's alone, so a pulled edit to a private unit was never loaded
-# (agentctl@.service's OOMScoreAdjust=500 read NeedDaemonReload=yes on razer-laptop hours after the
-# pull, ar-10034), and this heals a stale load whatever pulled it.
-attach_manager() {
-  local why stale
-  command -v systemctl >/dev/null 2>&1 || return 0
-  if grep -qE '^  linked +~/\.config/(systemd/user|environment\.d)/' <<<"$1"; then
-    why="linked a user unit or environment.d file"
-  else
-    stale=$(stale_units)
-    [ -n "$stale" ] || return 0
-    why="a loaded user unit changed on disk ($stale)"
-  fi
-  if capped "$MANAGER_SECS" systemctl --user daemon-reload 2>/dev/null; then
-    announce "~: $why, reloaded systemd --user"
-  else
-    announce "~: $why, and systemctl --user daemon-reload failed; run it by hand"
-  fi
-}
-
-# stale_units -> the loaded user units whose file or drop-in changed since systemd read it: the first
-# three, space separated, then "and N more" (a template edit marks every instance); nothing when none
-# did or there is no user manager. One `show` call over every loaded unit, read per blank-line block
-# so the order systemctl prints the two properties in does not matter.
-stale_units() {
-  capped "$MANAGER_SECS" systemctl --user show '*' -p Id -p NeedDaemonReload 2>/dev/null | awk -F= '
-    function end_unit() { if (s && id != "") { n++; if (n <= 3) out = out (out == "" ? "" : " ") id } id = ""; s = 0 }
-    /^$/ { end_unit(); next }
-    $1 == "Id" { id = $2 }
-    $1 == "NeedDaemonReload" && $2 == "yes" { s = 1 }
-    END { end_unit(); if (n > 3) out = out " and " n - 3 " more"; printf "%s", out }'
-}
-
-# attach_wanted <target> <glob> -> one line when it started a unit or failed to. The stow enables a timer by a
-# link in timers.target.wants and a path unit by one in default.target.wants, but systemd starts a wanted
-# unit only when its target starts, at boot: a unit linked after that stays inactive until the next boot.
-# ctl-hel1 was stowed 80 minutes after it booted and its fleet-node-publish.timer never ran, so
-# fleet-homes-ready read it as a home that never published (ar-10035); fleet-promote.path stayed inactive
-# on razer-laptop after #6298, so a board save promoted nothing. It starts only a wanted unit that never left
-# inactive since this user manager came up: one never tried (no condition check), or one whose start
-# condition failed, which systemd checks only on a start. The agent-store timers wait on ~/.agent/.sync/peer
-# and fleet-pulse on its token (ar-10533), so a machine that joins the store or gets its token after boot is
-# started here. A unit stopped on purpose had left inactive, so it stays stopped until the next boot, as it
-# would without this. A start whose condition still fails is skipped again, quietly: the line names only the
-# units now active. Path units only from default.target.wants: a wanted service there (llama-server) is
-# heavy and may be down on purpose.
-attach_wanted() {
-  local target=$1 glob=$2 dir="$HOME/.config/systemd/user/$1.wants" units todo up
-  command -v systemctl >/dev/null 2>&1 || return 0
-  [ -d "$dir" ] || return 0
-  capped "$MANAGER_SECS" systemctl --user is-active --quiet "$target" 2>/dev/null || return 0
-  mapfile -t units < <(find "$dir" -maxdepth 1 -name "$glob" -printf '%f\n' | sort)
-  [ "${#units[@]}" -gt 0 ] || return 0
-  todo=$(capped "$MANAGER_SECS" systemctl --user show -p Id -p LoadState -p ActiveState \
-    -p InactiveExitTimestampMonotonic -p ConditionTimestampMonotonic -p ConditionResult -- "${units[@]}" 2>/dev/null | awk -F= '
-    function end_unit() { if (id != "" && p["LoadState"] == "loaded" && p["ActiveState"] == "inactive" && p["InactiveExitTimestampMonotonic"] == "0" && (p["ConditionTimestampMonotonic"] == "0" || p["ConditionResult"] == "no")) print id; id = ""; split("", p) }
-    /^$/ { end_unit(); next }
-    $1 == "Id" { id = $2; next }
-    { p[$1] = $2 }
-    END { end_unit() }' | paste -sd ' ' -)
-  [ -n "$todo" ] || return 0
-  # shellcheck disable=SC2086 # unit names carry no spaces; one start for all of them
-  if ! capped "$MANAGER_SECS" systemctl --user start -- $todo 2>/dev/null; then
-    announce "~: $todo wanted by $target never started, and starting them failed: systemctl --user start $todo"
+# steps [--idle] <verb> <args...>: `agent-core autopull <verb>`, the attach, relink and restart steps, each one line
+# when it changed something or failed; --idle runs it at a build's priority (idle_argv), so a deploy yields to
+# sessions. With no agent-core yet (a fresh host before its first build, or a build that failed) the pull, the
+# builds and their installs still run, and the steps wait for a pass once it is built: attach_all runs
+# `attach missing` again after a rebuild, so a pass that builds it links and restarts in the same pass.
+steps() {
+  local idle=''
+  [ "$1" != --idle ] || { idle=1; shift; }
+  if [ ! -x "$AGENT_CORE" ]; then
+    log "agent-core autopull $*: skipped, ${AGENT_CORE/#"$HOME"/\~} is not built yet"
     return 0
   fi
-  # shellcheck disable=SC2086
-  up=$(capped "$MANAGER_SECS" systemctl --user show -p Id -p ActiveState -- $todo 2>/dev/null | awk -F= '
-    function end_unit() { if (id != "" && st != "inactive" && st != "") print id; id = ""; st = "" }
-    /^$/ { end_unit(); next }
-    $1 == "Id" { id = $2 }
-    $1 == "ActiveState" { st = $2 }
-    END { end_unit() }' | paste -sd ' ' -)
-  [ -z "$up" ] || announce "~: started $up, wanted by $target but not started since this user manager came up"
-}
-
-# attach_skills -> one line when it changed a link or failed, nothing otherwise. Idempotent and quiet,
-# so it needs no check of what the move touched, and a skill a hand pull left unlinked heals too. A
-# failure names its skills on the line, a CONFLICT skill-deploy will not resolve for us, and its report
-# goes to the log.
-attach_skills() {
-  local out rc n names
-  [ -x "$SKILL_DEPLOY" ] || return 0
-  out=$(capped "$DEPLOY_SECS" "$SKILL_DEPLOY" --quiet 2>&1)
-  rc=$?
-  n=$(printf '%s\n' "$out" | grep -cE '^(LINKED|RELINKED|REMOVED) ')
-  if [ "$rc" -ne 0 ]; then
-    log_report 'skill-deploy --quiet' "$rc" "$out"
-    names=$(printf '%s\n' "$out" | awk '$1 == "CONFLICT" || $1 == "FAILED" { print $2 }' | paste -sd ' ' -)
-    announce "~: updated $n skill link(s), then skill-deploy failed (exit $rc)${names:+ on: $names}; report in ${LOG/#"$HOME"/\~}"
-  elif [ "$n" -gt 0 ]; then
-    announce "~: updated $n skill link(s) in ~/.claude/skills (skill-deploy)"
+  if [ -n "$idle" ]; then
+    idle_argv "$AGENT_CORE" autopull "$@"
+    "${IDLE_ARGV[@]}"
+  else
+    "$AGENT_CORE" autopull "$@"
   fi
 }
+
+# attach_missing -> one line when it linked or pruned anything or failed, nothing otherwise. A move can add a
+# tracked file and stow never runs on pull, so link every deploy path (both checkouts) that resolves
+# to nothing, then reload the user manager when that or a pull left a unit stale. Runs every pass, moved
+# or not, before the builds, and again after them when they changed a binary (attach_all).
+attach_missing() { steps --idle attach missing; }
 
 # attach_recall -> one line when the warm-up failed, nothing otherwise. A pull that changed claude-recall's
 # code or the prefix confs it reads gives `claude-recall stats` a new event cache, and the first read
@@ -335,103 +230,10 @@ attach_bench() {
   announce "~: fleet-bench kept-step failed (exit $rc), the next ledger or rules read may run now; report in ${LOG/#"$HOME"/\~}"
 }
 
-# shellcheck source=../lib/stat.sh
-# The pull still runs when it fails to load: it is what repairs a broken checkout. Rebuild and restart
-# checks then read no mtime and do nothing, so the line says so.
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/stat.sh" || announce "~: cannot load .local/lib/stat.sh: no rebuild or stale-unit restart this run"
-
 # shellcheck source=../lib/origin-repo.sh
 # main_checkout, for --now: which of REPOS a path belongs to. Without it --now names no repo and pulls nothing,
 # and the shell pass fetches over the checkout's own remote, without host_creds.
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/origin-repo.sh" || announce "~: cannot load .local/lib/origin-repo.sh: --now pulls nothing"
-
-# shellcheck source=../lib/tmux-servers.sh
-# tmux_servers_all, for restart_panes. Without it no tmux pane is restarted, and the line says so.
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/tmux-servers.sh" || announce "~: cannot load .local/lib/tmux-servers.sh: no tmux pane restart this run"
-
-# restart_stale <unit> <file> <what>: a running user <unit> that started before <file> last changed
-# still runs the old <what>, so restart it. One line when it restarted or failed; succeeds only when
-# it restarted the unit. The unit's stop-reason file says why, for its stop hook (agent-web-exit).
-restart_stale() {
-  local unit="$1" state started built
-  command -v systemctl >/dev/null 2>&1 || return 1
-  state=$(systemctl --user show "$unit" -p ActiveState --value 2>/dev/null)
-  [ "$state" = active ] || return 1
-  started=$(systemctl --user show "$unit" -p ActiveEnterTimestamp --value --timestamp=unix 2>/dev/null)
-  started=${started#@}
-  built=$(stat_mtime "$2")
-  [[ "$started" =~ ^[0-9]+$ && "$built" =~ ^[0-9]+$ ]] && [ "$built" -gt "$started" ] || return 1
-  note_stop_reason "$unit" "autopull: new $3"
-  if systemctl --user restart "$unit" 2>/dev/null; then
-    announce "~: restarted $unit on the new $3"
-  else
-    announce "~: $unit runs an old $3 and its restart failed: systemctl --user restart $unit"
-    return 1
-  fi
-}
-
-# restart_panes <binary>... -> one line per tmux pane it respawned. A window whose own process is a
-# Rust tool (hub.conf's hub:board runs `exec ~/.local/bin/hub`) keeps running the file install_built
-# renamed over, which only a restart replaces: hub:board ran a Dec 11 build on 2026-12-17 (ar-10237).
-# On every live tmux server, a pane whose root process runs one of <binary> that is gone from disk
-# ("<path> (deleted)" in /proc) is rebuilt as `tmx ensure` built it: a fresh shell in its directory,
-# then `exec` of the argv it started with typed in, so the tool gets the shell's rc environment (a
-# respawn with the argv as its command would get only the tmux server's) and quitting it still closes
-# the window. The window, its @tmx_window and its place stay. A tool started from a shell prompt is a
-# child, never the root, so it is the human's to restart. A binary gone with nothing in its place (a
-# cargo clean) leaves the pane running, and says so. One in a workspace member's own old target, which
-# prune_member_targets deleted, is replaced by the workspace's build (moved_target). Each tmux call is capped (TMUX_SECS), so a wedged
-# server is skipped instead of holding the pass lock. A host with no /proc (macOS) restarts none.
-restart_panes() {
-  local proc=${DOTFILES_AUTOPULL_PROC:-/proc} want='' co t live srv pane pid where exe cwd argv cmd
-  [ -d "$proc" ] && command -v tmux >/dev/null 2>&1 && declare -F tmux_servers_all >/dev/null || return 0
-  for t in "$@"; do
-    [ "$t" != "$NOTES_TARGET" ] || ! live=$(notes_live) || t=$live
-    t=$(readlink -f "$t") && want+="$t"$'\n'
-  done
-  [ -n "$want" ] || return 0
-  co=$(phys "${REPOS[0]}")
-  while IFS= read -r srv; do
-    while read -r pane pid where; do
-      exe=$(readlink "$proc/$pid/exe" 2>/dev/null) && [[ "$exe" == *' (deleted)' ]] || continue
-      exe=${exe%' (deleted)'}
-      case $exe in
-        "$co"/.local/src/target/*) ;;
-        "$co"/.local/src/*/target/release/*) exe=$(readlink -f "$(moved_target "$exe")") || continue ;;
-      esac
-      grep -qxF -- "$exe" <<<"$want" || continue
-      [ -f "$exe" ] || { announce "~: tmux pane $srv/$where runs a ${exe##*/} that is gone and nothing replaced it, left running"; continue; }
-      mapfile -d '' -t argv 2>/dev/null <"$proc/$pid/cmdline" && [ "${#argv[@]}" -gt 0 ] || continue
-      cwd=$(readlink "$proc/$pid/cwd" 2>/dev/null) && [ -d "$cwd" ] || cwd=$HOME
-      printf -v cmd ' %q' "${argv[@]}"
-      if capped "$TMUX_SECS" tmux -L "$srv" respawn-pane -k -t "$pane" -c "$cwd" </dev/null 2>/dev/null &&
-        capped "$TMUX_SECS" tmux -L "$srv" send-keys -t "$pane" "exec$cmd" Enter </dev/null 2>/dev/null; then
-        announce "~: restarted tmux pane $srv/$where on the new ${exe##*/}"
-      else
-        announce "~: tmux pane $srv/$where runs an old ${exe##*/} and its respawn failed: tmux -L $srv respawn-pane -k -t $pane"
-      fi
-    done < <(capped "$TMUX_SECS" tmux -L "$srv" list-panes -a -F '#{pane_id} #{pane_pid} #{session_name}:#{?@tmx_window,#{@tmx_window},#{window_name}}' </dev/null 2>/dev/null)
-  done < <(tmux_servers_all)
-}
-
-# deploy_check <crate> -> one line when the crate ships an executable deploy-check, run once
-# its unit restarted on the new binary: the check proves the new build live (agent-web: every tab
-# of the site drawn within its budget, .local/src/agent-web/deploy-check). Its last line says what
-# it found; a failed check's report goes to the log. It never fails the pass. It runs under the lock
-# of the build that restarted the unit on purpose (agent-web's: after.lock): a restart by the next
-# round mid-check would time a server that just started.
-deploy_check() {
-  local check="$1/deploy-check" out rc
-  [ -x "$check" ] || return 0
-  out=$(capped "$CHECK_SECS" "$check" 2>&1)
-  rc=$?
-  if [ "$rc" -eq 0 ]; then
-    announce "~: $(printf '%s\n' "$out" | tail -n 1)"
-  else
-    log_report "$check" "$rc" "$out"
-    announce "~: ${1##*/} deploy check failed (exit $rc): $(printf '%s\n' "$out" | tail -n 1); report in ${LOG/#"$HOME"/\~}"
-  fi
-}
 
 # rust_targets <rev> [staged|after] -> the built binary path of each Rust tool at <rev>, once: each
 # crate link <rev> tracks (agent-queue) first, since it dangles until its crate is built and the build
@@ -474,7 +276,7 @@ rust_targets() {
 # target (<checkout>/.local/src/hub-tui/target/release/hub, the layout before the one workspace, ar-10965)
 # builds at <checkout>/.local/src/target/release/<bin>; one in a crate outside the workspace (timebox's
 # own) stays; one in a member's target whose bin no member declares any more (agent-action, a bin
-# hub-core dropped) is nothing to build, so it prints nothing. relink_moved moves the home link once
+# hub-core dropped) is nothing to build, so it prints nothing. `agent-core autopull relink` moves the home link once
 # that build is in place.
 moved_target() {
   local bin=${1##*/} dir=${1%/target/release/*}
@@ -485,53 +287,11 @@ moved_target() {
   fi
 }
 
-# relink_moved -> one line per link in ~/.local/bin it moved from a workspace member's old target to the
-# workspace's built binary (moved_target), once that binary is in place; then prune_member_targets.
-relink_moved() {
-  local link target new
-  for link in "$BIN_DIR"/*; do
-    [ -L "$link" ] || continue
-    target=$(readlink "$link")
-    case $target in "${REPOS[0]}"/.local/src/target/*) continue ;; "${REPOS[0]}"/.local/src/*/target/release/*) ;; *) continue ;; esac
-    new=$(moved_target "$target")
-    [ "$new" != "$target" ] && [ -x "$new" ] || continue
-    if ln -sfn "$new" "$link"; then
-      announce "~: ${link##*/} now runs the workspace build (.local/src/target/release)"
-    else
-      announce "~: ${link##*/} could not be moved to the workspace build, it stays on ${target/#"$HOME"/\~}"
-    fi
-  done
-  prune_member_targets
-}
-
-# prune_member_targets -> one line per workspace member's own target/ it deleted from the public checkout
-# and from both build trees' caches (staged and after): build output from before the one workspace (ar-10965), 52 GB across 8 crates
-# on the workstation. A checkout's is deleted only once every tracked link's build is in place
-# and no link, tracked or in ~/.local/bin, points into it, so no command loses its binary.
-prune_member_targets() {
-  local name t m dir link used=$'\n'
-  while IFS=$'\t' read -r name t; do
-    [ -x "$t" ] || return 0
-    used+=$t$'\n'
-  done < <(crate_links "${REPOS[0]}")
-  for link in "$BIN_DIR"/*; do
-    [ ! -L "$link" ] || used+=$(readlink "$link")$'\n'
-  done
-  for m in "${REPOS[0]}"/.local/src/*/Cargo.toml; do
-    dir=${m%/Cargo.toml}
-    [ -d "$dir/target" ] || [ -d "$BUILD_DIR/target/.local/src/${dir##*/}" ] || [ -d "$BUILD_DIR/after/target/.local/src/${dir##*/}" ] || continue
-    ws_member "${REPOS[0]}" "${dir##*/}" || continue
-    case $used in *$'\n'"$dir"/target/*) continue ;; esac
-    rm -rf "${dir:?}/target" "$BUILD_DIR/target/.local/src/${dir##*/}" "$BUILD_DIR/after/target/.local/src/${dir##*/}" &&
-      announce "~: deleted ${dir##*/}'s own target/, built output from before the one Cargo workspace"
-  done
-}
-
 # unlinked_tools -> "<name><TAB><its built binary path in the public checkout>" per tool the installer builds
 # (its local_rust_tools, the list fleet-node ready reads) that has nothing at ~/.local/bin/<name> here, but
 # agent-web: as in fleet-node's tool_needs, only the holder serves it and the fleet-worker play installs it
 # (web_needs), so a home without it builds none.
-# rust_targets lists each, so the after round builds it, and link_unlinked links it once built: #6321 added
+# rust_targets lists each, so the after round builds it, and `agent-core autopull relink` links it once built: #6321 added
 # kblab to that list, and with no link nothing built it on any home, so every lease home read not ready
 # (ar-10550).
 unlinked_tools() {
@@ -542,20 +302,6 @@ unlinked_tools() {
     [ "$name" != agent-web ] || continue
     [ -e "$BIN_DIR/$name" ] || [ -L "$BIN_DIR/$name" ] || printf '%s\t%s\n' "$name" "$(bin_path "${REPOS[0]}" "${entry#*:}" "$name")"
   done
-}
-
-# link_unlinked -> one line per tool of unlinked_tools it linked into ~/.local/bin, as build_local_rust_tools
-# links it, or could not; one with no built binary yet (a failed or cut build) waits for a later pass.
-link_unlinked() {
-  local name target
-  while IFS=$'\t' read -r name target; do
-    [ -x "$target" ] || continue
-    if mkdir -p "$BIN_DIR" && ln -s "$target" "$BIN_DIR/$name"; then
-      announce "~: linked $name into ~/.local/bin, a tool the installer builds (local_rust_tools)"
-    else
-      announce "~: $name is built but could not be linked into ~/.local/bin"
-    fi
-  done < <(unlinked_tools)
 }
 
 # notes_live -> the published copy ~/.local/bin/notes links (~/.local/lib/notes/notes, notes-bootstrap's
@@ -760,40 +506,37 @@ attach_rust() {
 }
 
 # restart_built -> one line per unit it restarted and per tmux pane it respawned, for the binary paths on
-# stdin. A failed build leaves the binary on disk in place; a unit older than that binary is restarted
-# either way (restart_stale), and a restarted unit's crate deploy-check runs at once, so its cold pass
-# is cold (deploy_check). Then each pane running a replaced binary is respawned (restart_panes).
+# stdin (`agent-core autopull restart`: a unit older than its binary is restarted and its crate's deploy-check
+# run, then each pane running a replaced binary is respawned). notes runs its published copy, so its line
+# names that copy too (notes_live).
 restart_built() {
-  local target crate bin m targets=()
+  local target live
   while IFS= read -r target; do
-    targets+=("$target")
-    crate=${target%/target/release/*}
-    bin=${target##*/}
-    [ -f "$crate/Cargo.toml" ] || continue
-    # The deploy-check sits in the binary's own crate, a workspace member (agent-web), not the build root.
-    m=$(bin_crate "${REPOS[0]}" "$bin") && crate=${REPOS[0]}/$m
-    ! restart_stale "$bin.service" "$target" "$bin" || deploy_check "$crate"
-  done
-  restart_panes ${targets[@]+"${targets[@]}"}
+    if [ "$target" = "$NOTES_TARGET" ] && live=$(notes_live); then
+      printf '%s\t%s\n' "$target" "$live"
+    else
+      printf '%s\n' "$target"
+    fi
+  done | steps restart
 }
 
-# after_round -> what build_at (which installs each build as it ends), link_unlinked, relink_moved, restart_built and
-# attach_timers say for the after tools (rust_targets) at the
+# after_round -> what build_at (which installs each build as it ends), `agent-core autopull relink` (link the
+# installer's unlinked tools, move links off a member's old target, prune those), restart_built and the timers
+# step say for the after tools (rust_targets) at the
 # public checkout's HEAD, in a build tree of their own ($BUILD_DIR/after): after_build runs it once a
 # pass let the pass lock go. Each build gets AFTER_SECS, a guard on a hung one, so a slow host finishes
 # the build a fleet change needs instead of cutting it at the pass's budget and starting it over. A build
 # the pass's own staged round failed at this head ($BUILD_DIR/failed) is not tried or said again. A round that put
-# a binary in place runs the agentctl reload a pass skips while a front has none (attach_timers).
+# a binary in place runs the agentctl reload a pass skips while a front has none (the timers step).
 after_round() {
   local rev BUILT='' REBUILT='' BUILD_TREE="$BUILD_DIR/after"
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || return 0
   rm -f "$BUILD_TREE/failed"
   [ ! -f "$BUILD_DIR/failed" ] || { mkdir -p "$BUILD_TREE" && cp "$BUILD_DIR/failed" "$BUILD_TREE/failed"; }
   build_at "$rev" after
-  link_unlinked
-  relink_moved
+  unlinked_tools | steps relink
   restart_built < <(rust_targets "$rev" after)
-  [ -z "$REBUILT" ] || attach_timers
+  [ -z "$REBUILT" ] || steps attach timers
 }
 
 # after_build -> what after_round says, run as a child under after.lock once the pass let the pass lock
@@ -826,73 +569,6 @@ after_pass() {
   if [ "${1:-}" = --now ] || [ -t 1 ]; then after_build; else after_build >/dev/null; fi
 }
 
-# attach_runners -> one line per persistent agentctl runner it restarted. A KIND=persistent conf's
-# unit is agentctl@<name>.service, and the first word of its COMMAND is the script it runs ($HOME
-# expanded, links followed). A pull that changes that script leaves the running process on the old
-# functions, so a merged fix to the runner is not live until its restart: the route prompt of #1815
-# filed with the old one for hours (ar-1633). Like a Rust unit, one that is not running stays down.
-# Only the script itself is compared: a change to a library it sources reaches a runner that checks
-# its own files (.local/src/inbox-triage/lib/self-reload.sh, agentctl-inbox-triage watch_fresh) at its next pass, and
-# any other at its next start (`agentctl restart <name>`). The conf is read as text, not sourced: the last KIND and COMMAND win,
-# as `source` would have them.
-attach_runners() {
-  local conf cmd script
-  for conf in "$AGENTCTL_CONF_DIR"/*.conf; do
-    [ -f "$conf" ] || continue
-    grep -qE '^["'\'']?persistent["'\'']?([[:space:]]|$)' <<<"$(sed -n 's/^KIND=//p' "$conf" | tail -n 1)" || continue
-    cmd=$(sed -n 's/^COMMAND=//p' "$conf" | tail -n 1)
-    # The first word before $HOME is expanded, so a $HOME with a space in it stays one path.
-    cmd=${cmd#[\"\']}
-    cmd=${cmd%%[ \"\']*}
-    cmd=${cmd/#'${HOME}'/"$HOME"}
-    cmd=${cmd/#'$HOME'/"$HOME"}
-    script=$(readlink -f "$cmd" 2>/dev/null) && [ -f "$script" ] || continue
-    restart_stale "agentctl@$(basename "$conf" .conf).service" "$script" "${script##*/}"
-  done
-}
-
-# attach_timers -> one line when agentctl armed a lagging timer or failed to. A conf that lands is
-# not armed until `agentctl reload` writes its timer, and nothing else in a landing runs one:
-# mkt-drafts and store-sales merged and never fired (2026-11-17). `reload --if-stale` owns the rule
-# of which timer lags and is silent when none does. Runs after attach_missing, which links a conf
-# the pull added. Its whole report goes to the log. It waits while a tracked front has no binary
-# still to be built (dangling_front): agentctl runs on the fleet fronts, so the after round that builds it reloads.
-attach_timers() {
-  local out rc front
-  command -v agentctl >/dev/null 2>&1 || return 0
-  if front=$(dangling_front); then
-    log "agentctl reload --if-stale waits: the front $front has no binary yet, the after round that builds it reloads"
-    return 0
-  fi
-  out=$(capped "$DEPLOY_SECS" agentctl reload --if-stale 2>&1)
-  rc=$?
-  [ "$rc" -ne 0 ] || [ -n "$out" ] || return 0
-  log_report "agentctl reload --if-stale" "$rc" "$out"
-  if [ "$rc" -eq 0 ]; then
-    announce "~: $(printf '%s\n' "$out" | sed -n '1s/^agentctl: //p'), reloaded"
-  else
-    announce "~: agentctl reload --if-stale failed (exit $rc), a timer may lag its conf; report in ${LOG/#"$HOME"/\~}"
-  fi
-}
-
-# dangling_front -> the first tracked .local/bin front (crate_links_at, at the public checkout's HEAD) whose binary is
-# missing and still to be built; fails when none is. A front whose build failed at HEAD (a staged or after round's
-# failed file) or a host with no cargo builds nothing to wait for, so it never holds the reload.
-dangling_front() {
-  local bin t rev
-  rev=$(git -C "${REPOS[0]}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || return 1
-  command -v cargo >/dev/null 2>&1 || [ -x "$HOME/.cargo/bin/cargo" ] || return 1
-  while IFS=$'\t' read -r bin t; do
-    [ ! -e "$t" ] || continue
-    # Either failed file may be missing, and pipefail would read that as no match.
-    { cat "$BUILD_DIR/failed" "$BUILD_DIR/after/failed" 2>/dev/null || :; } |
-      awk -v r="$rev" -v b="${t##*/}" '$1 == r { for (i = 3; i <= NF; i++) if ($i == b) f = 1 } END { exit !f }' && continue
-    printf '%s\n' "$bin"
-    return 0
-  done < <(crate_links_at "${REPOS[0]}" HEAD)
-  return 1
-}
-
 # attach_all: what every pass runs once, moved or not. The deploy comes before the builds, which take
 # minutes: built after, a pulled file stayed unlinked through every build, and the 6h dotfiles-deploy
 # probe read that gap as a red (ar-6981, #5123's files unlinked 18:22 to 18:34 on 2026-12-08).
@@ -906,20 +582,17 @@ attach_all() {
   attach_recall
   attach_rust
   [ -z "$REBUILT" ] || attach_missing
-  attach_wanted timers.target '*.timer'
-  attach_wanted default.target '*.path'
-  attach_skills
-  attach_runners
-  attach_timers
+  steps attach wanted skills runners timers
   attach_bench
   backstop
 }
 
 # attach_work -> what work-deploy --apply --quiet printed: nothing unless it changed a link, met a
-# conflict or failed. A failure's report goes to the log.
+# conflict or failed. A failure's report goes to the log. In bash, not agent-core: a work machine builds
+# no Rust (docs/operations/work-machine.md).
 attach_work() {
   local out rc
-  out=$(capped "$DEPLOY_SECS" "${REPOS[0]}/.local/bin/work-deploy" --apply --quiet 2>&1)
+  out=$(capped "${DOTFILES_AUTOPULL_DEPLOY_SECS:-120}" "${REPOS[0]}/.local/bin/work-deploy" --apply --quiet 2>&1) # mechanism: a guard on a hung deploy
   rc=$?
   [ "$rc" -eq 0 ] || log_report 'work-deploy --apply --quiet' "$rc" "$out"
   [ -z "$out" ] || announce "~: $(printf '%s\n' "$out" | tail -n 1)"
