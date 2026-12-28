@@ -586,14 +586,17 @@ fn a_background_shell_is_working_until_fleet_shell_stale_min_then_the_facts_deci
     );
 }
 
+/// A detached-gate row: its words up to the open job (17th), the seven after it, and what it reads with no wake-up (25th: none).
+const RED: &str = "idle 0 0 0 25 1 0 0 9 OPEN FAIL 1 - 1/2 x -";
+const TAIL: &str = "- - - - - - -";
+const NOTHING_WAKES: &str = "WORKING gate running detached, nothing wakes the session when it ends";
+
 #[test]
 fn an_idle_session_whose_gate_runs_detached_waits_as_a_gate_shell_does() {
     // ar-1085, unity-core-playground-agent-3 (run 42525454189): ci-gate.sh ran on with & after its Bash call
     // returned, so Claude read idle and the row read STALLED. The 25th word is the next wake-up, none when none.
     let r = conf();
-    let red = "idle 0 0 0 25 1 0 0 9 OPEN FAIL 1 - 1/2 x -";
-    let tail = "- - - - - - -";
-    let nothing = "WORKING gate running detached, nothing wakes the session when it ends";
+    let (red, tail, nothing) = (RED, TAIL, NOTHING_WAKES);
     assert_eq!(b(&r, &format!("{red} gate {tail} none")), nothing);
     assert_eq!(
         b(&r, &format!("{red} test {tail} none")),
@@ -614,6 +617,13 @@ fn an_idle_session_whose_gate_runs_detached_waits_as_a_gate_shell_does() {
         ),
         "WORKING PR #9 CI running"
     );
+}
+
+#[test]
+fn a_detached_gate_goes_stale_past_fleet_shell_stale_min_unless_it_waits_in_the_landing_queue() {
+    // ar-1085, the same rows: past the stale minutes, beside an ask or a finished plan, and with no detached process.
+    let r = conf();
+    let (red, tail, nothing) = (RED, TAIL, NOTHING_WAKES);
     // a landing-queue gate outlasts FLEET_SHELL_STALE_MIN by design; any other is stale past it
     assert_eq!(
         b(
