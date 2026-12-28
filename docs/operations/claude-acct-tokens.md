@@ -24,9 +24,9 @@ Each Claude account in `~/.config/claude-acct/accounts` holds one long-lived tok
 
 ## Expiry
 
-`token-expiry` is the one reader of expiry: it walks every rbw entry, takes the `expires: YYYY-MM-DD` line of its notes, and prints one line per token that is expired or within `TOKEN_WARN_DAYS` (`.config/claude-acct/pace.conf`, 30), naming the token, its date and the renew command, then exits 1. It exits 2 (`unreadable:`) when rbw cannot be read, and `expires: never` is skipped. The renew command per entry-name prefix is the data file `.config/token-expiry/renew`.
+`token-expiry` is the one reader of expiry: it walks every rbw entry, takes the `expires: YYYY-MM-DD` line of its notes, and prints one line per token that is expired or within 30 days (`TOKEN_WARN_DAYS` in `.local/src/fleet/src/checks/token_expiry.rs`), naming the token, its date and the renew command, then exits 1. It exits 2 (`unreadable:`) when rbw cannot be read, and `expires: never` is skipped. The renew command per entry-name prefix is the data file `.config/token-expiry/renew`.
 
-`claude-acct check tokens` runs it and adds the Claude fact it cannot know: every account in the accounts file must hold a token (`no token: claude-oauth-<account>`), since the token is the account's only sign-in. The `claude-acct-tokens` Sentinel watch runs that hourly, so one watch covers every tracked token. Renew a Claude account with `claude-acct setup-token --renew <account>`.
+`claude-acct check tokens` calls the same check in-process and adds the Claude fact it cannot know: every account in the accounts file must hold a token (`no token: claude-oauth-<account>`), since the token is the account's only sign-in. The `claude-acct-tokens` Sentinel watch runs that hourly, so one watch covers every tracked token. Renew a Claude account with `claude-acct setup-token --renew <account>`.
 
 Tracked today: the four Claude setup tokens, the only entries whose rbw notes carry a date. The gh PATs and the Forgejo token carry none and no vendor read gives their date, so they are not covered until an expiry source exists (ar-3936, 2026-11-30). To track another token, put `expires: YYYY-MM-DD` in its notes and add a row to the renew file.
 

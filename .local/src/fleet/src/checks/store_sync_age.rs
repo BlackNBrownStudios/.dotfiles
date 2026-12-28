@@ -1,0 +1,501 @@
+//! store-sync-age - is the ~/.agent store sync current, and with --notes the ~/.notes one?
+//!
+//!   store-sync-age [--max-min N] [--origin] [--peers] [--notes] [--if-peer] [sync.log]
+//!
+//! store-sync logs a COMPLETE line each time origin (Forgejo) took HEAD, pushed or already up to
+//! date; BACKUP, SKIP and ERROR lines mean it did not reach Forgejo. Exit 0 when the newest COMPLETE
+//! line is at most N minutes old (default 30), 1 when it is older. A missing log or no COMPLETE
+//! line prints `unreadable: ...`, which the Sentinel companion reads as "could not check". A merge
+//! conflict with origin (the `conflict` file beside the log) is stuck, exit 1, whatever the COMPLETE
+//! line says, and so is a losing side store-sync kept in lost/ beside it. --peers also asks each
+//! worker that joined the store (fleet_peers) about its own, so the watch sees a stuck worker; one
+//! that does not answer is fleet-liveness's. --notes also judges this machine's notes store
+//! (store-sync --store notes keeps its log outside the vault) the same way: on 2026-11-20 a
+//! zero-byte object stopped every notes sync for a day while this read ~/.agent only. With --peers it
+//! asks each worker for its notes store too: razer-laptop's notes sat in a merge conflict from
+//! 2026-11-25 with no red, since only this machine's notes were read (ar-7897).
+//! --if-peer judges only the stores a machine has: it skips the agent store, saying nothing, on a
+//! machine that never joined it (no `peer` beside the log), and the notes store on one with no notes
+//! sync.log (or conflict file) yet. It applies to each store on its own. That is what --peers asks
+//! each worker, whose stores only it can resolve.
+//! --origin asks only whether this store reaches origin, so a lost side (the sync goes on) is not
+//! red: fleet-dispatch reads it before placing on a worker and before counting a worker miss
+//! (ar-7271).
+//!
+//! A worker runs this by name over ssh (`fleet-host-run <worker> store-sync-age ...`), so its flags,
+//! lines and exit codes are an interface every machine's copy shares.
+
+use crate::hosts;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+const ME: &str = "store-sync-age";
+/// mechanism: the bash default limit, in minutes, the store-sync-fresh watch reads.
+const MAX_MIN: &str = "30";
+/// mechanism: `cut -c1-200` on the last problem line, so one long error does not flood the verdict.
+const WHY_BYTES: usize = 200;
+/// mechanism: the bash tool's usage exit, which callers and the bats tests read (not EX_USAGE's 64).
+const USAGE: i32 = 2;
+
+struct Opts {
+    max_min: String,
+    origin: bool,
+    peers: bool,
+    notes: bool,
+    if_peer: bool,
+    log: String,
+    notes_log: String,
+}
+
+pub fn cli(args: &[String]) -> i32 {
+    let home = crate::var("HOME");
+    let root = crate::var_or("AGENT_STORE_DIR", &format!("{home}/.agent"));
+    let mut o = Opts {
+        max_min: MAX_MIN.to_string(),
+        origin: false,
+        peers: false,
+        notes: false,
+        if_peer: false,
+        log: crate::var_or("AGENT_SYNC_LOG", &format!("{root}/.sync/sync.log")),
+        notes_log: crate::var_or(
+            "NOTES_SYNC_LOG",
+            &format!("{home}/.local/state/notes-sync/sync.log"),
+        ),
+    };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--max-min" => match it.next() {
+                Some(v) => o.max_min = v.clone(),
+                None => return usage("--max-min needs a number"),
+            },
+            "--origin" => o.origin = true,
+            "--peers" => o.peers = true,
+            "--notes" => o.notes = true,
+            "--if-peer" => o.if_peer = true,
+            f if f.starts_with('-') => return usage(&format!("unknown flag {f}")),
+            _ => o.log = a.clone(),
+        }
+    }
+    if o.max_min.is_empty() || !o.max_min.bytes().all(|b| b.is_ascii_digit()) {
+        return usage("--max-min wants whole minutes");
+    }
+    let (mut agent_skip, mut notes_skip) = (false, false);
+    if o.if_peer {
+        agent_skip = !Path::new(&format!("{}/peer", dirname(&o.log))).is_file();
+        notes_skip = !(o.notes
+            && (Path::new(&o.notes_log).is_file()
+                || Path::new(&format!("{}/conflict", dirname(&o.notes_log))).exists()));
+        if agent_skip && notes_skip {
+            return 0;
+        }
+    }
+
+    let (mut out, rc) = if agent_skip {
+        (Vec::new(), 0)
+    } else {
+        agent_verdict(&o, &home)
+    };
+    if !(o.notes && !notes_skip) {
+        print_lines(&out);
+        return rc;
+    }
+
+    // The notes store's line goes after the agent store's. A real red on one side must not hide
+    // behind the other side's unreadable line (the companion reads any `unreadable:` line as
+    // could-not-check), so that line is labelled with its store.
+    let (mut nline, nok) = local_age(&o, &o.notes_log, "notes ", &home);
+    if !nok && !nline.starts_with("unreadable:") {
+        out = out
+            .into_iter()
+            .map(|l| match l.strip_prefix("unreadable: ") {
+                Some(rest) => format!("agent store: unreadable: {rest}"),
+                None => l,
+            })
+            .collect();
+    }
+    if rc != 0
+        && !out.iter().any(|l| l.starts_with("unreadable: "))
+        && nline.starts_with("unreadable:")
+    {
+        nline = format!("notes store: {nline}");
+    }
+    out.push(nline);
+    print_lines(&out);
+    if rc != 0 {
+        rc
+    } else {
+        i32::from(!nok)
+    }
+}
+
+fn usage(why: &str) -> i32 {
+    eprintln!("{ME}: {why}");
+    USAGE
+}
+
+fn print_lines(lines: &[String]) {
+    for l in lines {
+        println!("{l}");
+    }
+}
+
+/// `dirname`, as coreutils reads a path: `.` for a bare name, `/` for the root.
+fn dirname(p: &str) -> String {
+    let t = p.trim_end_matches('/');
+    if t.is_empty() {
+        return if p.is_empty() { ".".into() } else { "/".into() };
+    }
+    match t.rfind('/') {
+        None => ".".into(),
+        Some(i) => match t[..i].trim_end_matches('/') {
+            "" => "/".into(),
+            d => d.into(),
+        },
+    }
+}
+
+/// bash's `${p%/*}`: the path up to its last slash, the whole of it when it has none.
+fn strip_last(p: &str) -> &str {
+    p.rfind('/').map_or(p, |i| &p[..i])
+}
+
+/// bash's `${p/#"$HOME"/\~}`: a leading home as `~` (an empty home prefixes `~`, as bash's does).
+fn tilde(p: &str, home: &str) -> String {
+    p.strip_prefix(home)
+        .map_or_else(|| p.to_string(), |rest| format!("~{rest}"))
+}
+
+/// A COMPLETE line as `grep -E '^\[[0-9-]+ [0-9:]+\] \[[^]]*\] COMPLETE:'` matches it.
+fn is_complete(l: &str) -> bool {
+    fn run(s: &str, ok: fn(u8) -> bool) -> usize {
+        s.bytes().take_while(|b| ok(*b)).count()
+    }
+    let Some(s) = l.strip_prefix('[') else {
+        return false;
+    };
+    let n = run(s, |b| b.is_ascii_digit() || b == b'-');
+    let Some(s) = s
+        .get(n..)
+        .filter(|_| n > 0)
+        .and_then(|s| s.strip_prefix(' '))
+    else {
+        return false;
+    };
+    let n = run(s, |b| b.is_ascii_digit() || b == b':');
+    let Some(s) = s
+        .get(n..)
+        .filter(|_| n > 0)
+        .and_then(|s| s.strip_prefix("] ["))
+    else {
+        return false;
+    };
+    s.find(']')
+        .is_some_and(|i| s[i..].starts_with("] COMPLETE:"))
+}
+
+/// A line naming why a sync did not finish: `grep -E '\] (SKIP|ERROR|BACKUP|WARN):'`.
+fn is_problem(l: &str) -> bool {
+    ["SKIP", "ERROR", "BACKUP", "WARN"]
+        .iter()
+        .any(|w| l.contains(&format!("] {w}:")))
+}
+
+/// The first `n` bytes of `s`, as `cut -c1-n` keeps them, ending on a whole character.
+fn head_bytes(s: &str, n: usize) -> &str {
+    let mut end = n.min(s.len());
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// The newest COMPLETE line's stamp, and the newest problem line cut short, of a log's text.
+/// tr: an unclean shutdown can leave a run of NUL bytes in the log (razer-laptop, 2026-11-28), and
+/// grep then called it binary and printed no line after it, so a current sync read as stale.
+fn newest(text: &str) -> (Option<&str>, Option<&str>) {
+    let lines = || text.split('\n');
+    let complete = lines().rfind(|l| is_complete(l));
+    let stamp = complete.map(|l| {
+        let s = &l[1..];
+        s.find(']').map_or(s, |i| &s[..i])
+    });
+    let why = lines()
+        .rfind(|l| is_problem(l))
+        .map(|l| head_bytes(l, WHY_BYTES));
+    (stamp, why)
+}
+
+/// The verdict, from a COMPLETE stamp's age in minutes against the limit.
+fn age_line(
+    what: &str,
+    stamp: &str,
+    age_min: i64,
+    max_min: &str,
+    why: Option<&str>,
+) -> (String, bool) {
+    // `[ age -le max ]` errors, and so reads stale, on a limit past a shell integer.
+    if max_min.parse::<i64>().is_ok_and(|m| age_min <= m) {
+        return (
+            format!("{what}store sync current: last COMPLETE {age_min} min ago (limit {max_min})"),
+            true,
+        );
+    }
+    let why = why.map_or(String::new(), |w| format!("; last problem: {w}"));
+    (
+        format!("{what}store sync stale: last COMPLETE {age_min} min ago at {stamp} (limit {max_min}){why}"),
+        false,
+    )
+}
+
+/// This machine's verdict line on `log`, and whether it is current (else stuck, stale or
+/// unreadable). `what` ("notes ") leads a verdict so two stores' lines tell apart; an unreadable
+/// line names its log already.
+fn local_age(o: &Opts, log: &str, what: &str, home: &str) -> (String, bool) {
+    let cf = format!("{}/conflict", dirname(log));
+    if Path::new(&cf).exists() {
+        let since = std::fs::metadata(&cf)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(String::new(), |d| {
+                crate::clock::local_minute(d.as_secs() as i64).replacen('T', " ", 1)
+            });
+        return (
+            format!("{what}store sync stuck: a merge conflict with origin has stopped every sync since {since}; resolve it by hand (QUEUE.md, Troubleshooting)"),
+            false,
+        );
+    }
+    // A merge-item last resort kept this side's copy of an item and the other side's as a file
+    // here (store-sync keep_ours): the sync goes on, but a write one host made is lost until settled.
+    if !o.origin {
+        let lost = lost_files(strip_last(log));
+        if let Some(first) = lost.first().filter(|f| Path::new(f).exists()) {
+            return (
+                format!(
+                    "{what}store sync lost a side: {} item copy(s) the merge could not keep, first {}; diff each against the live item, re-apply what it should keep (agent-queue set), then delete the file (QUEUE.md, Troubleshooting)",
+                    lost.len(),
+                    tilde(first, home)
+                ),
+                false,
+            );
+        }
+    }
+    let Ok(bytes) = std::fs::read(log) else {
+        return (format!("unreadable: {log} is missing"), false);
+    };
+    let bytes: Vec<u8> = bytes.into_iter().filter(|b| *b != 0).collect();
+    let text = String::from_utf8_lossy(&bytes);
+    let (stamp, why) = newest(&text);
+    let Some(stamp) = stamp else {
+        return (format!("unreadable: no COMPLETE line in {log}"), false);
+    };
+    let Some(then) = crate::clock::epoch_of(stamp) else {
+        return (
+            format!("unreadable: cannot parse '{stamp}' in {log}"),
+            false,
+        );
+    };
+    let now = crate::env_set("STORE_SYNC_NOW")
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or_else(crate::clock::now);
+    let age_min = (now - then) / 60;
+    if age_min < 0 {
+        return (
+            format!("unreadable: newest COMPLETE stamp '{stamp}' is in the future in {log}"),
+            false,
+        );
+    }
+    age_line(what, stamp, age_min, &o.max_min, why)
+}
+
+/// The glob `<dir>/lost/*` as bash expands it: the names not starting with a dot, sorted.
+fn lost_files(dir: &str) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(format!("{dir}/lost"))
+        .map(|rd| {
+            rd.filter_map(Result::ok)
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| !n.starts_with('.'))
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+        .into_iter()
+        .map(|n| format!("{dir}/lost/{n}"))
+        .collect()
+}
+
+/// The agent store's lines, here and with --peers on every joined worker; its exit code.
+fn agent_verdict(o: &Opts, home: &str) -> (Vec<String>, i32) {
+    let (mut mine, ok) = local_age(o, &o.log, "", home);
+    let mut rc = i32::from(!ok);
+    if !o.peers {
+        return (vec![mine], rc);
+    }
+    let roster = hosts::roster_text();
+    if roster.trim_end_matches('\n').is_empty() {
+        // No roster (no home-config checkout, no inventory, no group) checks no worker: say so
+        // rather than pass green. A red here stays red; a green one reads as could-not-check.
+        let group = crate::var_or(
+            "FLEET_HOSTS_GROUP",
+            hosts::default_of("FLEET_HOSTS_GROUP").unwrap_or_default(),
+        );
+        let why = format!("no fleet roster ({group} in the home-config inventory), so no worker's store was checked");
+        if rc == 0 {
+            return (vec![mine, format!("unreadable: {why}")], 1);
+        }
+        return (vec![mine, format!("also: {why}")], rc);
+    }
+    let peers = hosts::but(&crate::json::values(&roster), &hosts::this_host());
+    let host_run = hosts::host_run();
+    let (mut red, mut quiet) = (Vec::new(), Vec::new());
+    for name in peers {
+        // A worker that never joined the store (no .sync/peer) has no sync to judge; one that joined
+        // and cannot be read is as stuck as a stale one. Its last line, stderr too, says why.
+        // --notes rides along: the worker's notes store is judged beside its agent store (ar-7897).
+        let mut argv = vec![
+            host_run.as_str(),
+            name.as_str(),
+            ME,
+            "--if-peer",
+            "--max-min",
+            o.max_min.as_str(),
+        ];
+        if o.notes {
+            argv.push("--notes");
+        }
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", r#"exec "$@" 2>&1"#, "sh"])
+            .args(&argv)
+            .env("FLEET_HOSTS_JSON", &roster)
+            .stdin(Stdio::null());
+        let (code, out) = crate::code_and_out(&mut cmd);
+        match code {
+            0 => {}
+            hosts::SSH_LOST => quiet.push(name),
+            _ => red.push(format!("{name}: {}", red_text(&out))),
+        }
+    }
+    let mut lines: Vec<String> = red
+        .iter()
+        .map(|r| format!("store sync red on {r}"))
+        .collect();
+    if !red.is_empty() {
+        // The Sentinel companion reads any line starting `unreadable:` as "could not check", which
+        // would hide the red peer behind this machine's own unreadable log.
+        mine = format!("this machine: {mine}");
+        rc = 1;
+    }
+    lines.push(mine);
+    if !quiet.is_empty() {
+        lines.push(format!(
+            "did not answer (fleet-liveness reports it): {}",
+            quiet.join(" ")
+        ));
+    }
+    (lines, rc)
+}
+
+/// What a red worker said: every verdict line that is not a current one, joined by `; `, else its
+/// last line. Only verdict lines count: an ssh warning on stderr is not one.
+fn red_text(out: &str) -> String {
+    let out = out.trim_end_matches('\n');
+    let verdict = |l: &str| {
+        ["store sync", "notes store", "agent store", "unreadable:"]
+            .iter()
+            .any(|p| l.starts_with(p) || l.contains(&format!(": {p}")))
+    };
+    let bad: Vec<&str> = out
+        .split('\n')
+        .filter(|l| verdict(l) && !l.contains(" current: "))
+        .collect();
+    let bad = if bad.is_empty() {
+        out.rsplit('\n').next().unwrap_or("").to_string()
+    } else {
+        bad.join("; ")
+    };
+    if bad.is_empty() {
+        "store-sync-age failed there".into()
+    } else {
+        bad
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_complete_line_matches_as_grep_reads_it() {
+        assert!(is_complete(
+            "[2026-11-17 11:50:00] [h] COMPLETE: Sync finished"
+        ));
+        assert!(is_complete("[2026-11-17 11:50:00] [] COMPLETE:"));
+        assert!(!is_complete("[2026-11-17 11:50:00] [h] ERROR: x COMPLETE:"));
+        assert!(!is_complete("x[2026-11-17 11:50:00] [h] COMPLETE: y"));
+        assert!(!is_complete("[2026-11-17T11:50:00] [h] COMPLETE: y"));
+        assert!(!is_complete("[ 11:50:00] [h] COMPLETE: y"));
+    }
+
+    #[test]
+    fn the_newest_complete_and_problem_lines_win() {
+        let log = "[2026-11-17 08:00:00] [h] COMPLETE: a\n[2026-11-17 09:00:00] [h] SKIP: b\n[2026-11-17 10:00:00] [h] COMPLETE: c\n[2026-11-17 11:00:00] [h] ERROR: d\n";
+        let (stamp, why) = newest(log);
+        assert_eq!(stamp, Some("2026-11-17 10:00:00"));
+        assert_eq!(why, Some("[2026-11-17 11:00:00] [h] ERROR: d"));
+        assert_eq!(newest("nothing here\n"), (None, None));
+    }
+
+    #[test]
+    fn a_problem_line_is_cut_to_200_bytes_on_a_character() {
+        let long = format!("[t] [h] ERROR: {}", "e".repeat(300));
+        assert_eq!(newest(&long).1.map(str::len), Some(200));
+        assert_eq!(head_bytes("aé", 2), "a");
+    }
+
+    #[test]
+    fn paths_split_as_dirname_and_bash_expansions_do() {
+        assert_eq!(dirname("/a/b/sync.log"), "/a/b");
+        assert_eq!(dirname("sync.log"), ".");
+        assert_eq!(dirname("/sync.log"), "/");
+        assert_eq!(dirname("a//b/"), "a");
+        assert_eq!(strip_last("/a/b/sync.log"), "/a/b");
+        assert_eq!(strip_last("sync.log"), "sync.log");
+        assert_eq!(tilde("/h/x/lost/y", "/h"), "~/x/lost/y");
+        assert_eq!(tilde("/o/y", "/h"), "/o/y");
+    }
+
+    #[test]
+    fn the_age_line_says_current_or_stale_with_the_last_problem() {
+        let (l, ok) = age_line("", "s", 10, "30", None);
+        assert!(ok);
+        assert_eq!(l, "store sync current: last COMPLETE 10 min ago (limit 30)");
+        let (l, ok) = age_line(
+            "notes ",
+            "2026-11-17 10:00:00",
+            120,
+            "30",
+            Some("[x] [h] ERROR: y"),
+        );
+        assert!(!ok);
+        assert_eq!(l, "notes store sync stale: last COMPLETE 120 min ago at 2026-11-17 10:00:00 (limit 30); last problem: [x] [h] ERROR: y");
+        assert!(age_line("", "s", 7, "007", None).1);
+        assert!(!age_line("", "s", 7, "99999999999999999999", None).1);
+    }
+
+    #[test]
+    fn a_red_worker_is_named_by_its_verdict_lines_not_an_ssh_warning() {
+        let out = "Warning: Permanently added razer.\nstore sync stuck: a\nnotes store sync current: b\nnotes store sync stuck: c\n";
+        assert_eq!(
+            red_text(out),
+            "store sync stuck: a; notes store sync stuck: c"
+        );
+        assert_eq!(
+            red_text("store-sync-age: broken here\n"),
+            "store-sync-age: broken here"
+        );
+        assert_eq!(red_text(""), "store-sync-age failed there");
+        assert_eq!(red_text("x: unreadable: y"), "x: unreadable: y");
+    }
+}

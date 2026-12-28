@@ -232,23 +232,18 @@ fn push_host(host: &str, have: &[(String, String, String)]) -> bool {
 }
 
 /// `check tokens`: exit 1 when a token is expired, near expiry or missing, 2 when rbw cannot be
-/// read. The reader of the `expires:` notes is token-expiry (every rbw entry that carries one); this
-/// adds the one Claude fact it cannot know, that every account in the accounts file must hold a
-/// token: it is the account's only sign-in, so a session on it stops on "Not logged in". The
-/// claude-acct-tokens Sentinel watch runs this hourly. A locked rbw says `unreadable:`, which the
-/// watch reads as UNKNOWN, not a token trip (ar-3611).
+/// read. The reader of the `expires:` notes is token-expiry (`checks::token_expiry::check`, called
+/// in-process; every rbw entry that carries one); this adds the one Claude fact it cannot know, that
+/// every account in the accounts file must hold a token: it is the account's only sign-in, so a
+/// session on it stops on "Not logged in". The claude-acct-tokens Sentinel watch runs this hourly. A
+/// locked rbw says `unreadable:`, which the watch reads as UNKNOWN, not a token trip (ar-3611).
 pub fn check_tokens(c: &Ctx) -> i32 {
-    let mut cmd = Command::new(c.local.join("bin/token-expiry"));
-    for (n, _) in c.accounts() {
-        cmd.arg("--require").arg(format!("{TOKEN_ENTRY}{n}"));
-    }
-    match crate::status(&mut cmd) {
-        Ok(s) => s.code().unwrap_or(1),
-        Err(e) => {
-            eprintln!("claude-acct check tokens: token-expiry: {e}");
-            2
-        }
-    }
+    let require: Vec<String> = c
+        .accounts()
+        .into_iter()
+        .map(|(n, _)| format!("{TOKEN_ENTRY}{n}"))
+        .collect();
+    crate::checks::token_expiry::check(&require, Some(&c.local))
 }
 
 #[cfg(test)]
