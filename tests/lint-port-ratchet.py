@@ -304,6 +304,32 @@ def moved_controls(d, put, against, commit):
     return checks
 
 
+def glue_cases(d, put, run, against, commit, checks):
+    """self_test's cases for rule 4, essentials."""
+    def glue(n, verdict):
+        return "#!/usr/bin/env bash\n" + "x=1\n" * n + f"# Rust or bash: {verdict} | carried by: x | system: dispatch\n"
+
+    put(".local/bin/g", glue(GLUE_MAX, "Rust: soon"))
+    checks.append(("a new bash file at the glue limit passes", against() == 0))
+    put(".local/bin/g", glue(GLUE_MAX + 1, "Rust: soon"))
+    rc, out = run("--base", "HEAD", "--title", "fix: x")
+    checks.append(("a new bash file over the glue limit fails, a fix too", rc == 1 and "essentials: 0 -> 1" in out))
+    put(".local/bin/g", glue(GLUE_MAX + 1, "Rust: soon").rstrip("\n"))
+    checks.append(("a new long file whose verdict line has no final newline fails", against() == 1))
+    put(".local/bin/g", glue(GLUE_MAX + 1, "Bash: bootstrap, x"))
+    checks.append(("a new bootstrap file over the limit passes", against() == 0))
+    put(".local/bin/g", glue(GLUE_MAX + 1, "Rust: soon"))
+    commit("owed")
+    put(".local/bin/h", glue(GLUE_MAX + 1, "Rust: soon"))
+    os.remove(os.path.join(d, ".local/bin/g"))
+    ratchet_git(d, "add", "-A")
+    checks.append(("a renamed oversize file passes", against() == 0))
+    put(".local/bin/i", "#!/usr/bin/env bash\n" + "x=1\n" * (GLUE_MAX + 1))
+    commit("unlabelled")
+    put(".local/bin/i", glue(GLUE_MAX + 1, "Rust: soon"))
+    checks.append(("an old long file that only gains its verdict line passes", against() == 0))
+
+
 def self_test():
     """The negative controls, in a scratch repo, each against its last commit: a planted bridge and
     store-op call, a count over its base, a site re-added after a shrink and a second store-op call on a
@@ -430,29 +456,7 @@ def self_test():
         commit("bad conf")
         rc, out = run("--base", "HEAD")
         checks.append(("a bad ratio conf at the base skips rule 3, saying so", rc == 0 and "the ratio rule skipped" in out))
-
-        def glue(n, verdict):
-            return "#!/usr/bin/env bash\n" + "x=1\n" * n + f"# Rust or bash: {verdict} | carried by: x | system: dispatch\n"
-
-        put(".local/bin/g", glue(GLUE_MAX, "Rust: soon"))
-        checks.append(("a new bash file at the glue limit passes", against() == 0))
-        put(".local/bin/g", glue(GLUE_MAX + 1, "Rust: soon"))
-        rc, out = run("--base", "HEAD", "--title", "fix: x")
-        checks.append(("a new bash file over the glue limit fails, a fix too", rc == 1 and "essentials: 0 -> 1" in out))
-        put(".local/bin/g", glue(GLUE_MAX + 1, "Rust: soon").rstrip("\n"))
-        checks.append(("a new long file whose verdict line has no final newline fails", against() == 1))
-        put(".local/bin/g", glue(GLUE_MAX + 1, "Bash: bootstrap, x"))
-        checks.append(("a new bootstrap file over the limit passes", against() == 0))
-        put(".local/bin/g", glue(GLUE_MAX + 1, "Rust: soon"))
-        commit("owed")
-        put(".local/bin/h", glue(GLUE_MAX + 1, "Rust: soon"))
-        os.remove(os.path.join(d, ".local/bin/g"))
-        ratchet_git(d, "add", "-A")
-        checks.append(("a renamed oversize file passes", against() == 0))
-        put(".local/bin/i", "#!/usr/bin/env bash\n" + "x=1\n" * (GLUE_MAX + 1))
-        commit("unlabelled")
-        put(".local/bin/i", glue(GLUE_MAX + 1, "Rust: soon"))
-        checks.append(("an old long file that only gains its verdict line passes", against() == 0))
+        glue_cases(d, put, run, against, commit, checks)
     finally:
         shutil.rmtree(d, ignore_errors=True)
     bad = [name for name, ok in checks if not ok]
