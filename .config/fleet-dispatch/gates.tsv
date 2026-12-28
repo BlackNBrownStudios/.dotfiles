@@ -17,6 +17,7 @@ usage	item	cost	account usage is unreadable
 machine	item	load	this machine's load or pace holds starts here, and no fleet worker takes the item
 units	item	cost	the item needs more run units than are free
 login	item	fact	the item needs a cluster login where it would be placed
+merge-queue	item	fact	the item is a green PR's lander and the PR is in its merge queue, which merges it with no session
 scope	item	fact	the item's PR changes .github/workflows and no host whose gh token holds the workflow scope takes it
 cluster	item	fact	cluster work waits while the cluster is red or unreadable
 files	item	order	another queue item holds a repo file the item's task names, or an earlier queued item naming it goes first (an item that names no path starts)

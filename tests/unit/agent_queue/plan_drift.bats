@@ -80,6 +80,35 @@ done_item() {
   assert_success
 }
 
+# The plan a session kept for its item under the item's name or its board row's id, which no field names (ar-8335, ar-11443).
+@test "a close ok ticks the one approved plan kept for the item's row when the item names none; two open phases tick nothing (ar-11443)" {
+  local live="$HOME/.agent/plans/_live"
+  mkdir -p "$live"
+  rm "$AGENT_QUEUE_DIR"/done/2026-12-08/*
+  hand_close() {
+    printf 'slug: %s\nproject: game\nmode: oneshot\nfrom: board:game:%s\npr: BNB/x#1\nmerged: 0123abcd\n---\nfix it\n' \
+      "$1" "$2" > "$AGENT_QUEUE_DIR/running/20261208-100000-$1.md"
+    agent-queue move "$1" "done" --status ok "${@:3}"
+  }
+  printf '%s\n' '# work' '' '## Phases' '' '- [ ] 1. only phase' > "$live/ar-7074.md"
+  run hand_close c-one ar-7074
+  assert_success
+  run cat "$live/ar-7074.md"
+  assert_line '- [x] 1. only phase (BNB/x#1)'
+  # NEGATIVE CONTROL: with two open phases the PR may be either.
+  printf '%s\n' '# work' '' '## Phases' '' '- [ ] 1. a' '- [ ] 2. b' > "$live/ar-7075.md"
+  run hand_close c-two ar-7075
+  assert_success
+  run grep -c '^- \[ \]' "$live/ar-7075.md"
+  assert_output 2
+  # A close whose caller ticks another plan (agent-land --plan) leaves the row's own plan alone.
+  printf '%s\n' '# later work' '' '## Phases' '' '- [ ] 1. later' > "$live/ar-7076.md"
+  run hand_close c-three ar-7076 --plan "$live/ar-7074.md"
+  assert_success
+  run cat "$live/ar-7076.md"
+  assert_line '- [ ] 1. later'
+}
+
 @test "a deferred box is no drift, and a plan file gone is none either" {
   printf '%s\n' '# mp' '' '## Phases' '' '- [-] P1 the reader' '- [x] P2 the writer' '- [ ] P3 docs' > "$PLAN"
   run agent-queue plan-drift

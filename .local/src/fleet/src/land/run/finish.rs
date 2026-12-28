@@ -285,13 +285,12 @@ impl Land {
             // The rows the item takes close before the move: it pulls the rows gated #after/ the item's own row, as
             // add --plan gates a phase's other rows, so one still open could start as a session of its own (ar-11160).
             self.close_rows(&self.taken_rows());
-            self.set_item(&crate::call::strs(&[
-                "move",
-                &self.c.item,
-                "done",
-                "--status",
-                "ok",
-            ]))?;
+            // A plan this landing ticks itself (--plan) is named, so the close looks for no hand plan.
+            let mut close = crate::call::strs(&["move", &self.c.item, "done", "--status", "ok"]);
+            if !self.c.plan.is_empty() {
+                close.extend(crate::call::strs(&["--plan", &self.c.plan]));
+            }
+            self.set_item(&close)?;
         }
         Ok(credited)
     }

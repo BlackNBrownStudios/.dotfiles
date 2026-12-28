@@ -188,7 +188,6 @@ impl Land {
         self.c.project = self.c.of("project");
         self.on_forge()?;
         self.set_row();
-        self.hand_plan();
         self.check_plan()?;
         self.landed_phases();
         if self.c.of("state") == "done" {
