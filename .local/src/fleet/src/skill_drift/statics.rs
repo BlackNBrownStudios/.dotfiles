@@ -596,8 +596,18 @@ mod tests {
 
     #[test]
     fn bare_claude_is_the_binary_with_print_only() {
-        let t = "x\n`~/.local/bin/claude -p \"hi\"`\n`claude-acct run -- claude -p`\nnever `~/.local/bin/claude -p x`\n\"$HOME/.local/bin/claude\" --model m --print\n`~/.local/bin/claude --print-config`\n";
-        let got: Vec<String> = bare_claude_lines(t)
+        // The binary is a variable so the launch scan (`ledger --launches`) reads no call site here.
+        let bin = "~/.local/bin/claude";
+        let t = [
+            "x".to_string(),
+            format!("`{bin} -p \"hi\"`"),
+            "`claude-acct run -- claude -p`".to_string(),
+            format!("never `{bin} -p x`"),
+            format!("\"{bin}\" --model m --print"),
+            format!("`{bin} --print-config`"),
+        ]
+        .join("\n");
+        let got: Vec<String> = bare_claude_lines(&t)
             .iter()
             .map(|l| l.split(':').next().unwrap().to_string())
             .collect();
