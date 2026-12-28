@@ -531,7 +531,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   [ -z "$(field "$(item queued rb)" dead_ask)" ]
   # It failed again after the retry: the next ask recommends drop and says so.
   "$AQ" move ra done --status failed >/dev/null
-  a2="$(grep -rl "failed again after the retry ask $id" "$HOME/.agent/asks" | head -n1)"
+  a2="$(grep -rl "failed again after the retry ask $id" "$HOME/.agent/asks" | awk 'NR<=1')"
   [ -n "$a2" ]
   grep -q "^recommend: drop" "$a2"
   [ "$(field "$(item queued rb)" dead_ask)" = "$(basename "$a2" .md)" ]
@@ -541,7 +541,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   legacy zb "after: za" --project game --from shepherd "b"
   "$AQ" set za row=game:gm-5
   "$AQ" move za done --status failed >/dev/null
-  z="$(grep -rl "za (a) closed failed" "$HOME/.agent/asks" | head -n1)"
+  z="$(grep -rl "za (a) closed failed" "$HOME/.agent/asks" | awk 'NR<=1')"
   grep -q "^recommend: drop" "$z"
   grep -qx "options: retry|drop" "$z"
   # An ask filed before ar-10081 and answered keep leaves the waits and takes the stamp off, so the next settle asks again.
@@ -549,7 +549,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   "$AQ" add --project game --from shepherd --slug ko "other"
   legacy kb "after: ka ko" --project game --from shepherd "b"
   "$AQ" move ka done --status failed >/dev/null
-  k="$(grep -rl "ka failed" "$HOME/.agent/asks" | head -n1)"; kid="$(basename "$k" .md)"
+  k="$(grep -rl "ka failed" "$HOME/.agent/asks" | awk 'NR<=1')"; kid="$(basename "$k" .md)"
   sed -i 's/^status: .*/status: answered/; s/^answer: .*/answer: keep/' "$k"
   grep -q "^answer: keep" "$k" || printf 'answer: keep\n' >> "$k"
   run "$AQ" settle-after ka "$kid"
@@ -565,7 +565,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   "$AQ" add --project game --from shepherd --slug xa "a"
   legacy xb "after: xa" --project game --from shepherd "b"
   "$AQ" move xa done --status failed >/dev/null
-  x="$(grep -rl "xa failed" "$HOME/.agent/asks" | head -n1)"; xid="$(basename "$x" .md)"
+  x="$(grep -rl "xa failed" "$HOME/.agent/asks" | awk 'NR<=1')"; xid="$(basename "$x" .md)"
   sed -i 's/^status: .*/status: answered/; s/^answer: .*/answer: maybe/' "$x"
   grep -q "^answer: maybe" "$x" || printf 'answer: maybe\n' >> "$x"
   run "$AQ" settle-after xa "$xid"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # tests/hosted-busy.sh: the GitHub-hosted job slots this repo's other runs hold, the number the
-# weights job takes from CI_HOSTED_CAP. curl is a stub that serves a fixture per API path.
+# queue-bin job takes from CI_HOSTED_CAP. curl is a stub that serves a fixture per API path.
 
 bats_require_minimum_version 1.5.0
 
@@ -18,6 +18,8 @@ setup() {
   mkdir -p "$API/flaky"
   cat >"$BATS_TEST_TMPDIR/bin/curl" <<EOF
 #!/usr/bin/env bash
+# Without a leading -q the test image's ~/.curlrc retries inside the call, past the count's deadline.
+[ "\$1" = -q ] || { echo "curl: called without -q first" >&2; exit 2; }
 url=\${!#}
 out=/dev/stdout
 while [ \$# -gt 1 ]; do
@@ -255,80 +257,64 @@ fixture_page() {
   fixture_runs 1
   fixture_jobs 1 in_progress:ubuntu-24.04
   flaky actions_workflows_tests.yml_runs_per_page_100 502
-  HOSTED_BUSY_DEADLINE_S=1 run --separate-stderr "$SUBJECT"
+  SECONDS=89 run --separate-stderr "$SUBJECT"
   assert_failure
   [ ! -e "$BATS_TEST_TMPDIR/sleeps" ]
 }
 
-# tests.yml passes what the weights job's guard leaves, which a slow pick can spend (ar-8947).
-@test "a deadline already spent makes no call and fails the count" {
+# A down API holds the queue-bin job, and every shard behind it, at most 90 s. Bash takes SECONDS from
+# the environment, so the time already spent is set, not slept.
+@test "the count gives up by 90 s, and past that makes no call" {
   fixture_runs 1
   fixture_jobs 1 in_progress:ubuntu-24.04
-  for d in 0 -20; do
-    rm -f "$BATS_TEST_TMPDIR/calls"
-    HOSTED_BUSY_DEADLINE_S=$d run --separate-stderr "$SUBJECT"
-    assert_failure
-    [ ! -e "$BATS_TEST_TMPDIR/calls" ]
-    [[ $stderr == *"deadline has passed"* ]]
-  done
-}
-
-# A down API holds the weights job, and every shard behind it, at most 90 s, however much the guard
-# leaves. Bash takes SECONDS from the environment, so the time already spent is set, not slept.
-@test "the count gives up by 90 s even when the caller leaves more" {
-  fixture_runs 1
-  fixture_jobs 1 in_progress:ubuntu-24.04
-  SECONDS=91 HOSTED_BUSY_DEADLINE_S=270 run --separate-stderr "$SUBJECT"
+  SECONDS=91 run --separate-stderr "$SUBJECT"
   assert_failure
   [ ! -e "$BATS_TEST_TMPDIR/calls" ]
   [[ $stderr == *"the 90s deadline has passed"* ]]
-  SECONDS=80 HOSTED_BUSY_DEADLINE_S=270 run --separate-stderr "$SUBJECT"
+  SECONDS=80 run --separate-stderr "$SUBJECT"
   assert_success
 }
 
 # fixture_named <run id> <name:status:conclusion:id>...: that run's jobs by name, each on the runner
-# tests.yml gives it: queue-bin (fleet front binaries) on $FRONTS_ON, hosted unless a test says
-# otherwise, the rest on the pool
+# tests.yml gives it: queue-bin (fleet front binaries) hosted, the rest on the pool
 fixture_named() {
   local r=$1
   shift
-  jq -cn '{jobs: [$ARGS.positional[] | split(":") | {name: .[0], status: .[1], conclusion: (.[2] | if . == "" then null else . end), id: (.[3] | tonumber), labels: [if .[0] == "fleet front binaries" then (env.FRONTS_ON // "ubuntu-24.04") else "self-hosted" end]}]}' --args "$@" >"$API/actions_runs_${r}_jobs_filter_latest_per_page_100"
+  jq -cn '{jobs: [$ARGS.positional[] | split(":") | {name: .[0], status: .[1], conclusion: (.[2] | if . == "" then null else . end), id: (.[3] | tonumber), labels: [if .[0] == "fleet front binaries" then "ubuntu-24.04" else "self-hosted" end]}]}' --args "$@" >"$API/actions_runs_${r}_jobs_filter_latest_per_page_100"
 }
 
-# fixture_notice <job id> <hosted count>: that weights job's "hosted shards" annotation
+# fixture_notice <job id> <hosted count>: that queue-bin job's "hosted shards" annotation
 fixture_notice() {
   jq -cn --arg n "$2" '[{annotation_level: "notice", title: "a warning"}, {annotation_level: "notice", title: "hosted shards", message: $n}]' >"$API/check-runs_${1}_annotations_per_page_100"
 }
 
-@test "a run whose weights job planned its shards but whose fast jobs do not exist yet counts its hosted shards notice" {
-  # Run 48212092763 (2026-12-09) counted 16 free while 48212213827's 33 hosted shards waited behind
-  # queue-bin, unlisted, and 9 of its own waited over two minutes.
+@test "a run whose queue-bin job planned its shards but whose fast jobs do not exist yet counts its hosted shards notice" {
   fixture_runs 1 2 3 4 5 6
-  fixture_named 1 "shard weights:completed:success:11" "fleet front binaries:in_progress::12"
+  fixture_named 1 "shard weights:completed:success:12" "fleet front binaries:completed:success:11"
   fixture_notice 11 33
   # Run 2's fast jobs exist: its shards are counted by their labels, never its notice too.
   fixture_jobs 2 queued:ubuntu-24.04 in_progress:ubuntu-24.04
-  jq '.jobs += [{name: "shard weights", status: "completed", conclusion: "success", id: 21, labels: ["self-hosted"]}, {name: "fast tier (unit 1/2)", status: "queued", labels: ["self-hosted"]}]' \
+  jq '.jobs += [{name: "fleet front binaries", status: "completed", conclusion: "success", id: 21, labels: ["self-hosted"]}, {name: "fast tier (unit 1/2)", status: "queued", labels: ["self-hosted"]}]' \
     "$API/actions_runs_2_jobs_filter_latest_per_page_100" >"$BATS_TEST_TMPDIR/j" && mv "$BATS_TEST_TMPDIR/j" "$API/actions_runs_2_jobs_filter_latest_per_page_100"
-  # Run 3's weights still runs with its notice out, run 6's before its notice (0), and run 4's fast
+  # Run 3's queue-bin still runs with its notice out, run 6's before its notice (0), and run 4's fast
   # was skipped (its template name).
-  fixture_named 3 "shard weights:in_progress::31"
+  fixture_named 3 "fleet front binaries:in_progress::31"
   fixture_notice 31 5
-  fixture_named 6 "shard weights:in_progress::61"
+  fixture_named 6 "fleet front binaries:in_progress::61"
   jq -cn '[]' >"$API/check-runs_61_annotations_per_page_100"
-  fixture_named 4 "shard weights:completed:success:41" 'fast tier (${{ matrix.tier }} ${{ matrix.shard }}):completed:skipped:42'
+  fixture_named 4 "fleet front binaries:completed:success:41" 'fast tier (${{ matrix.tier }} ${{ matrix.shard }}):completed:skipped:42'
   # Run 5's list is cut at 100 jobs, so its fast jobs are past the page: its notice is not read.
-  fixture_named 5 "shard weights:completed:success:51"
+  fixture_named 5 "fleet front binaries:completed:success:51"
   jq '.total_count = 101' "$API/actions_runs_5_jobs_filter_latest_per_page_100" >"$BATS_TEST_TMPDIR/j" && mv "$BATS_TEST_TMPDIR/j" "$API/actions_runs_5_jobs_filter_latest_per_page_100"
-  # Run 1's 33 and its queue-bin, run 2's two, run 3's five.
+  # Run 1's 33, run 2's two, run 3's five and its queue-bin, run 6's queue-bin.
   run --separate-stderr "$SUBJECT"
   assert_success
-  assert_hosted 41
+  assert_hosted 42
   # Negative control: before the notice (a workflow from before it), the run plans unseen.
   jq -cn '[]' >"$API/check-runs_11_annotations_per_page_100"
   run --separate-stderr "$SUBJECT"
   assert_success
-  assert_hosted 8
+  assert_hosted 9
   # A failed annotations read fails the count, as any call does.
   rm "$API/check-runs_11_annotations_per_page_100"
   run --separate-stderr "$SUBJECT"
@@ -336,16 +322,15 @@ fixture_notice() {
 }
 
 @test "a run GitHub lists as queued between jobs counts its planned hosted shards" {
-  # Run 48226349678 (2026-12-09 04:11Z) read 0 busy while 48226006039, its weights done and its
-  # next jobs waiting on the pool, was listed as queued with 39 hosted shards planned.
+  # Run 48226349678 (2026-12-09 04:11Z) read 0 busy while 48226006039, between jobs, was listed as queued with 39 hosted shards planned.
   fixture_runs 1
   fixture_jobs 1 in_progress:ubuntu-24.04
   fixture_queued 2@60 3 1 4@90000
   # Run 4 has not moved in 25 hours, past what GitHub lets a job wait: stuck, so its notice is not read.
-  fixture_named 4 "shard weights:completed:success:41" "fleet front binaries:completed:success:42"
+  fixture_named 4 "fleet front binaries:completed:success:41"
   fixture_notice 41 30
   # Run 2 is between queue-bin, done, and its fast jobs, not created yet.
-  fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:completed:success:22"
+  fixture_named 2 "fleet front binaries:completed:success:21"
   fixture_notice 21 39
   # Run 3 has started no job: it holds nothing.
   jq -cn '{jobs: []}' >"$API/actions_runs_3_jobs_filter_latest_per_page_100"
@@ -369,68 +354,35 @@ fixture_notice() {
   assert_failure
 }
 
-@test "a run whose queue-bin job waits for a hosted runner counts its planned shards, which wait for the same slots" {
-  # queue-bin runs hosted alone, so it waits only when hosted is full. On the pool, where it ran
-  # before ar-11145, it waited hours with hosted idle, and the count left these runs out (run
-  # 48911605901 read 222 busy of the cap 60 with no hosted job queued or running, ar-9179).
+@test "a run whose queue-bin job is not done planning holds only that job's hosted slot and no place in the home line" {
+  # A plan made minutes before the shards exist is not load: run 51228814002 (2026-12-23 02:32Z) read 186
+  # busy of the cap 60 from other runs' plans and sent all 59 shards home while hosted emptied; run
+  # 48911605901 (2026-12-12) read 222 the same way (ar-9179).
   fixture_runs 1
   fixture_jobs 1 in_progress:ubuntu-24.04
-  fixture_queued 2@4620 3@60
-  fixture_named 3 "shard weights:completed:success:31" "fleet front binaries:queued::32"
-  fixture_notice 31 37
-  fixture_notice 21 39
-  # Run 1's job, run 3's queue-bin and 37 shards, run 2's queue-bin and 39, whatever status GitHub
-  # gives a job not yet running, and the same once it runs.
-  for s in queued waiting pending requested blocked in_progress; do
-    fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:$s::22"
+  fixture_queued 2@4620
+  fixture_notices 21 39 20   # notices of a weights job, as a workflow from before queue-bin planned leaves them
+  jq -cn '[]' >"$API/check-runs_22_annotations_per_page_100"
+  local s
+  for s in "" queued::22 waiting::22 pending::22 blocked::22 in_progress::22 completed:failure:22 completed:skipped:22; do
+    fixture_named 2 "shard weights:completed:success:21" ${s:+"fleet front binaries:$s"}
     run --separate-stderr "$SUBJECT"
     assert_success
-    assert_hosted 79
+    case $s in "" | completed:*) assert_hosted 1 ;; *) assert_hosted 2 ;; esac
+    [[ $output == *" 0" || $s == *::22 ]] || fail "$s: a home shard is planned: $output"
   done
-  # Whatever status GitHub gives the run itself while it waits (waiting, pending, requested).
-  for s in waiting pending requested; do
-    STATUS=$s fixture_queued 2@4620 3@60
+  # Negative control: once queue-bin planned, both of its counts are read, while it ends and when it is done.
+  fixture_notices 22 39 20
+  for s in in_progress::22 completed:success:22; do
+    fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:$s"
     run --separate-stderr "$SUBJECT"
     assert_success
-    assert_hosted 79
-  done
-  # Done, or not created yet (image still building on the light pool), queue-bin holds no slot of its
-  # own and the planned shards still count.
-  for s in completed:success: completed:skipped:; do
-    fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:${s}22"
-    run --separate-stderr "$SUBJECT"
-    assert_success
-    assert_hosted 78
-  done
-  fixture_named 2 "shard weights:completed:success:21"
-  run --separate-stderr "$SUBJECT"
-  assert_success
-  assert_hosted 78
-}
-
-@test "a run whose queue-bin job waits at home holds no hosted slot until queue-bin runs" {
-  # A run planned before ar-11145 moved the job. At 2026-12-23 00:25Z seven such runs had planned 175
-  # hosted shards that held none of the cap's 60 slots.
-  fixture_runs 1
-  fixture_jobs 1 in_progress:ubuntu-24.04
-  fixture_queued 2@60
-  fixture_notice 21 39
-  for s in queued waiting pending requested blocked; do
-    FRONTS_ON=job-pod fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:$s::22"
-    run --separate-stderr "$SUBJECT"
-    assert_success
-    assert_hosted 1
-  done
-  # Negative control: once it runs, or is done, its run's planned shards count.
-  for s in in_progress:: completed:success:; do
-    FRONTS_ON=job-pod fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:${s}22"
-    run --separate-stderr "$SUBJECT"
-    assert_success
-    assert_hosted 40
+    case $s in completed:*) assert_hosted 40 ;; *) assert_hosted 41 ;; esac
+    [[ $output == *" 20" ]] || fail "$s: want 20 planned at home, got $output"
   done
 }
 
-# fixture_notices <job id> <hosted count> <pool count> [<home set>]: that weights job's shard notices
+# fixture_notices <job id> <hosted count> <pool count> [<home set>]: that queue-bin job's shard notices
 fixture_notices() {
   jq -cn --arg h "$2" --arg p "$3" --arg s "${4-}" '[{title: "hosted shards", message: $h}, {title: "pool shards", message: $p}, (select($s != "") | {title: "home set", message: $s})] | map(. + {annotation_level: "notice"})' >"$API/check-runs_${1}_annotations_per_page_100"
 }
@@ -438,21 +390,15 @@ fixture_notices() {
 @test "the home line: jobs waiting and jobs running on any runner but hosted, planned pool shards apart" {
   fixture_runs 1 2 3
   fixture_jobs 1 in_progress:ubuntu-24.04 queued:ubuntu-24.04 completed:self-hosted,light in_progress:self-hosted,light queued:self-hosted,light
-  export FRONTS_ON=self-hosted
-  # Run 2 planned 30 hosted and 18 pool shards, none created yet, with its queue-bin queued: its 18
-  # pool shards wait at home and its 30 hosted ones hold no slot (ar-9179).
-  fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:queued::22"
+  # Run 2 planned 30 hosted and 18 pool shards, none created yet.
+  fixture_named 2 "shard weights:completed:success:22" "fleet front binaries:completed:success:21"
   fixture_notices 21 30 18
   # Run 3's fast jobs exist: their labels count, its notices are not read.
-  fixture_named 3 "shard weights:completed:success:31" "fast tier (unit 1/2):queued::32" "fast tier (unit 2/2):in_progress::33"
+  fixture_named 3 "fleet front binaries:completed:success:31" "fast tier (unit 1/2):queued::32" "fast tier (unit 2/2):in_progress::33"
   fixture_notices 31 99 99
   run --separate-stderr "$SUBJECT"
   assert_success
-  assert_output "2 3 2 18"
-  # Queue-bin running: run 2's hosted shards hold slots, and queue-bin itself runs instead of waiting.
-  fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:in_progress::22"
-  run --separate-stderr "$SUBJECT"
-  assert_output "32 2 3 18"
+  assert_output "32 2 2 18"
   # The skipped run is skipped on both sides.
   run --separate-stderr "$SUBJECT" 2
   assert_output "2 2 2 0"
@@ -490,7 +436,7 @@ fixture_notices() {
   export HOME_LABELS='["self-hosted","job-pod"]'
   fixture_runs 1 2
   jq -cn '{jobs: [{status: "queued", created_at: (now - 30 | todate), labels: ["self-hosted", "job-pod"]}]}' >"$API/actions_runs_1_jobs_filter_latest_per_page_100"
-  fixture_named 2 "shard weights:completed:success:21"
+  fixture_named 2 "fleet front binaries:completed:success:21"
   fixture_notices 21 4 51
   run --separate-stderr "$SUBJECT"
   assert_success
@@ -505,9 +451,9 @@ fixture_notices() {
 @test "a run's planned home shards are counted only for the runner set they will take" {
   local pr='["self-hosted","job-pod"]' queue='["self-hosted","job-pod-queue"]'
   fixture_runs 1 2 3
-  fixture_named 1 "shard weights:completed:success:11"
-  fixture_named 2 "shard weights:completed:success:21"
-  fixture_named 3 "shard weights:completed:success:31"
+  fixture_named 1 "fleet front binaries:completed:success:11"
+  fixture_named 2 "fleet front binaries:completed:success:21"
+  fixture_named 3 "fleet front binaries:completed:success:31"
   fixture_notices 11 1 40 "$pr"
   fixture_notices 21 2 7 "$queue"
   # Run 3 names no set (a workflow from before the notice): it counts toward both.
@@ -523,13 +469,13 @@ fixture_notices() {
 
 @test "a run is read from one list, so one that moves between queued and in_progress is never missed" {
   # Run 48630138495 (2026-12-10 19:38Z) read 31 of 68 and missed 48630299067's 37 planned shards:
-  # its queue-bin job started 8 s before, so the run left the queued list between the two status
+  # one of its jobs started 8 s before, so the run left the queued list between the two status
   # lists the count then read (one list per status). One unfiltered list is one snapshot: a run is in it whatever its
   # status, and a completed run (id 900 in the fixture) holds nothing.
   fixture_runs 1
   fixture_jobs 1 in_progress:ubuntu-24.04
   fixture_queued 2@5
-  fixture_named 2 "shard weights:completed:success:21" "fleet front binaries:in_progress::22"
+  fixture_named 2 "fleet front binaries:in_progress::21"
   fixture_notice 21 37
   run --separate-stderr "$SUBJECT"
   assert_success
@@ -554,11 +500,9 @@ fixture_notices() {
 
 @test "the job names and notice title the count reads are tests.yml's" {
   local wf="$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
-  grep -qxF '    name: shard weights' "$wf" || fail "the weights job is not named 'shard weights'"
   grep -qF '    name: fast tier (${{ matrix.tier }} ${{ matrix.shard }})' "$wf" || fail "the fast job's name does not start 'fast tier ('"
   grep -qxF '    name: fleet front binaries' "$wf" || fail "the queue-bin job is not named 'fleet front binaries'"
-  grep -qF '::notice title=hosted shards::' "$wf" || fail "the weights job puts no 'hosted shards' notice"
-  grep -qF '::notice title=pool shards::' "$wf" || fail "the weights job puts no 'pool shards' notice"
-  grep -qF '::notice title=home set::' "$wf" || fail "the weights job puts no 'home set' notice"
-  grep -qE '^ +checks: read' "$wf" || fail "the weights job cannot read check-run annotations"
+  grep -qF '::notice title=hosted shards::' "$wf" || fail "the queue-bin job puts no 'hosted shards' notice"
+  grep -qF '::notice title=pool shards::' "$wf" || fail "the queue-bin job puts no 'pool shards' notice"
+  grep -qF '::notice title=home set::' "$wf" || fail "the queue-bin job puts no 'home set' notice"
 }

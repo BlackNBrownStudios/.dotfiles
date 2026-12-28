@@ -50,7 +50,7 @@ import hooklib
 MARKERS = (".forgejo/workflows/mirror-to-github.yaml", ".forgejo/workflows/mirror-to-github.yml")
 SEPARATORS = set(";&|()")
 NL = "\x1e"  # newline sentinel: a separator that also ends a comment
-PREFIXES = {"env", "command", "builtin", "exec", "time", "nohup", "sudo", "then", "do", "else", "elif", "{", "!"}
+PREFIXES = {"env", "command", "builtin", "exec", "time", "nohup", "sudo", "if", "while", "until", "then", "do", "else", "elif", "{", "!"}
 SHELLS = {"bash", "sh", "zsh", "dash"}
 GIT_OPT_ARG = {"-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"}
 PUSH_OPT_ARG = {"-o", "--push-option", "--receive-pack", "--exec"}

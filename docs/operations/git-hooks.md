@@ -12,6 +12,7 @@ One `core.hooksPath` for the whole machine, so a repo's committed hook runs in e
   4. nothing.
 - A repo with its own local `core.hooksPath` (dotfiles, dotfiles-private) overrides the global one and the dispatcher never runs there. Platform sets none: it runs through the dispatcher, by `owners.private`.
 - A new hook name goes in as one more stub; a new owner is one line in `owners` (public name) or the private repo's `owners.private`.
+- Before any of those, a `pre-commit` or `pre-merge-commit` in a clone whose owner is listed runs `local-identity`: a commit is refused while the clone's own config (or a worktree's) sets `user.*`. Every linked worktree shares that config, so one `git config user.name` in a scratch worktree authors all of the clone's later commits. dotfiles and dotfiles-private call it from their own `.githooks/pre-commit`. It passes in CI (`GITHUB_ACTIONS=true`), where a workflow sets a bot identity in a throwaway checkout. A rebase or a cherry-pick runs neither hook. `shared-state-guard.py` denies a session the write itself.
 - Scripts that must skip hooks keep passing `-c core.hooksPath=/dev/null`, which beats the global value.
 
 ## Troubleshooting
@@ -19,6 +20,7 @@ One `core.hooksPath` for the whole machine, so a repo's committed hook runs in e
 | Symptom | Cause and fix |
 | --- | --- |
 | A repo's `.githooks/pre-push` does not run | Its `origin` owner (or its `forgejo` owner, when there is no `origin`) is not in `owners` or `owners.private`, it has neither remote, the file is not executable, or the repo sets its own `core.hooksPath`. Check `git config --show-origin core.hooksPath`. |
+| "commit refused: this clone's own config sets a git identity" | Run the `git config ... --unset-all` lines it prints, then commit again; the identity belongs in the global config or a file it includes. `git log --author=<name>` lists what was already authored as it. |
 | A clone of someone else's repo runs nothing from `.githooks/` | By design. Add the owner to the list only for a repo we own. |
 | `git lfs install --local` exits 2, "Hook already exists: pre-push" | With a global `core.hooksPath` git-lfs writes into the dispatcher dir, where the stubs already are, and refuses to overwrite them. An existing clone's lfs hooks in `.git/hooks` keep running through the dispatcher's fallback, and a fresh clone gets `git lfs pre-push` from step 3, with no install. Use `git lfs install --skip-repo`; never `git lfs update --force`, which would write through the stow links into this repo. |
 | A hook in `.git/hooks` outside the ten stubs does not run | Git runs only `$core.hooksPath/<name>`. Add a stub for that name. |
@@ -27,4 +29,4 @@ One `core.hooksPath` for the whole machine, so a repo's committed hook runs in e
 
 ## Tests
 
-`tests/integ/git_hook_dispatch.bats`: our origin runs `.githooks/`, a third-party origin does not, a repo with only lfs-style hooks, or only an lfs `.gitattributes`, still gets its `pre-push`, a local `core.hooksPath` wins, stdin and exit status reach the hook.
+`tests/integ/git_hook_dispatch.bats`: our origin runs `.githooks/`, a third-party origin does not, a repo with only lfs-style hooks, or only an lfs `.gitattributes`, still gets its `pre-push`, a local `core.hooksPath` wins, stdin and exit status reach the hook, a local identity is refused.

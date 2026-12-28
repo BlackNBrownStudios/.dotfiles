@@ -273,6 +273,18 @@ load 'common'
   [ -n "$(item running later)" ] || fail "a claim on a held area was refused"
 }
 
+# A session a refused claim recorded reads as the item's live one, and dispatch would never start it (ar-11125).
+@test "a session's own claim of a held item is refused and leaves no session on it" {
+  "$AQ" add --project game --slug base "fix(menu): the back button"
+  "$AQ" add --project game --slug waits --after base "fix(save): slots"
+  CLAUDE_CODE_SESSION_ID=sid-r run "$AQ" claim waits
+  assert_failure
+  assert_output --partial 'after base'
+  run cat "$(item queued waits)"
+  assert_success
+  refute_output --partial 'sid-r'
+}
+
 @test "a session's own claim records host: on any fleet worker, the lease holder too (ar-5957)" {
   "$AQ" add --project game --slug onworker "queued for a worker"
   printf 'dotfiles-agent-9\n' > "$NOTES_FIXTURE/tmux.session"
@@ -530,7 +542,7 @@ load 'common'
 }
 
 @test "a start at add sets, moves, claims and records its run on one file in running, the new session's show between (plan cheerful-stardust P12)" {
-  # fleet-dispatch start's queue writes in its order (start_record's set and move, the claim, lane_log's
+  # fleet-dispatch start's queue writes in its order (start_record's set and move, the claim, store log-lane's
   # lane_run), the launched session's preflight show first, as wt new starts it before the record.
   run "$AQ" add --project game --mode plan --slug p1 "plan this"
   assert_success

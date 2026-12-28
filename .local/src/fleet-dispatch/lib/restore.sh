@@ -70,7 +70,7 @@ restore_world() {
     gone=''; [ -d "$cwd" ] || gone=1
     item=$(agent-queue mine --sid "$id" --newest 2>/dev/null) || item=''
     it=''; [ -z "$item" ] || it=$(agent-queue show "$item" --json 2>/dev/null) || it=''
-    mode=$(resume_mode "$id" "$(jq -r '.mode // empty' <<<"$it" 2>/dev/null)")
+    mode=$(dispatch_store resume-mode -- "$id" "$(jq -r '.mode // empty' <<<"$it" 2>/dev/null)")
     it=$(dispatch_store newest-owner -- "$id" <<<"$it"); [ -n "$it" ] || item=''; prompt='' said='' START_PANE=''
     if [ "$(jq -r '[.state, .agent // "claude"] | join(" ")' <<<"$it" 2>/dev/null)" = 'running claude' ]; then
       prompt=${RESTORE_PROMPT//\%s/$item}; said=', prompted to carry on'
@@ -204,11 +204,11 @@ restore_pace() {
     if [ -z "$hold" ] || { [ "$(sed -n 's/^by: //p' <<<"$hold")" = "$RESTORE_BY" ] &&
                            [ "$(sed -n 's/^roster: //p' <<<"$hold")" != "$roster" ]; }; then
       agent-hold set restore --kind load --by "$RESTORE_BY" --roster "$roster" \
-        "a restore wakes its reopened sessions $WAKE_BUDGET at a time, on CLEAR; $owed wait for a batch" >/dev/null ||
+        "a restore wakes its reopened sessions within the wake budget, on CLEAR; $owed wait for a batch" >/dev/null ||
         say "restore: could not set the restore hold"
     fi
     printf '%s\n' "$owed" > "$RESTORE_OWED_FILE"
-    echo "restore: $owed wait for a wake batch of at most $WAKE_BUDGET; the minute record wakes the next on CLEAR"
+    echo "restore: $owed wait for the wake budget; the minute record wakes the next on CLEAR"
   elif [ -z "${1:-}" ] && unwalked_lost; then
     # A lost record this walk never read (restore_defer handed it over while the walk ran) is still owed.
     printf '%s\n' 0 > "$RESTORE_OWED_FILE"

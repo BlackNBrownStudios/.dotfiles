@@ -91,6 +91,7 @@ IN_CRATE = {'sleep': 'std::thread::sleep', 'date': 'crate::clock', 'uname': 'cra
 # a file under SRC that runs jq -> the data its filter is, so jq is the filter's own interpreter
 JQ_DATA = {'runtypes.rs': "a run type's item_match, from the profile",
            'session_outcomes/reads/metrics.rs': "a lesson's sig regexes, which jq's test() reads",
+           'session_outcomes/lessons/effect.rs': "a lesson's sig regex, which jq's test() reads",
            'dispatch/runend.rs': 'the .local/lib/*.jq files bash runs too'}
 KEYS_AT = re.compile(r'\.(?:join\s*\(|(?:fields|dig)\s*\(\s*&\s*\[)$')  # a file's name, or the first key of a record
 SPAWN_AT = re.compile(r'(?:Command\s*::\s*new\s*\(|\[|\.join\s*\()$')

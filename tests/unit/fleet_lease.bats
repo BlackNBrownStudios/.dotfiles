@@ -238,7 +238,7 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   assert_line --partial "renew on a did not run"
   assert_equal "$(holder "$ORIGIN")" b
   assert_equal "$(holder "$BACKUP")" b
-  git -C "$ORIGIN" log -1 --format=%s lease/fleet | grep -q "pinned by b" || fail "the pin commit does not say who pinned"
+  grep -q "pinned by b" <<<"$(git -C "$ORIGIN" log -1 --format=%s lease/fleet)" || fail "the pin commit does not say who pinned"
   # a's own record still says a, its lease far from expiry: its renew reads origin and stops.
   export FLEET_LEASE_NOW=$((T0 + 30))
   run on a renew
@@ -298,7 +298,7 @@ notified() { sed -n "s/^$1 //p" "$SANDBOX/notify.log" 2>/dev/null; }
   # The key the refusal names is a human-only key, so agent-ask post files the pin ask (ar-10100).
   assert_output --partial "capability: fleet-lease-pin"
   . "$REPO_ROOT/.local/lib/capabilities.sh"
-  capability_keys "$REPO_ROOT/.local/src/docs/capabilities.md" | grep -qx fleet-lease-pin
+  grep -qx fleet-lease-pin <<<"$(capability_keys "$REPO_ROOT/.local/src/docs/capabilities.md")"
   run -1 agent AGENT_QUEUE_ITEM=x b pin b
   assert_equal "$(holder "$ORIGIN")" a
   run -2 human b pin

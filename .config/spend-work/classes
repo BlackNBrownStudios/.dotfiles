@@ -3,7 +3,7 @@
 #   <match>[,<match>...]  <class>   a comma is OR
 #   a match is <cond>[+<cond>...]   a plus is AND
 # Conditions:
-#   origin:<o>   the session's origin (agent-usage-burn.py): interactive, runner, shepherd, run,
+#   origin:<o>   the session's origin (agent-usage burn): interactive, runner, shepherd, run,
 #                hand, resume, ask, plan, queue
 #   tag:<t>      a tag of its queue item (`agent-queue add --tags`)
 #   row:<ns/v>   a row tag in its item's words, before any `<!--` (#why/runtime-fault -> row:why/runtime-fault)

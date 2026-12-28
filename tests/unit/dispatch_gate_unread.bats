@@ -13,7 +13,7 @@ setup() {
 @test "a failed store read holds a start: the hold, load, lease and gateway gates each say so" {
   run bash -c '. "$1/.local/src/fleet-dispatch/lib/pace.sh"
     dispatch_store() { return 64; }
-    record_read() { :; }; bot_read_item() { return 1; }; cluster_words() { echo "the cluster is red"; }
+    record_read() { :; }; cluster_words() { echo "the cluster is red"; }
     DISPATCH_START_LOAD=0 DISPATCH_CPUS_ALLOWED="" DISPATCH_CPU_SAMPLES=""
     echo "gate: $(gate)"
     echo "load: $(load_why)"

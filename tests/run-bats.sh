@@ -8,7 +8,8 @@
 # every job parallel starts in one session, so the reap below reaches them all, along with any
 # background process a test left behind. Two paths reap that session: this script's EXIT trap,
 # and, for a KILL that skips every trap, the session leader's parent-death TERM (--lead below).
-# It also sets the run's soft core limit to 0 and puts this checkout's agent-core first on PATH (below).
+# It also sets the run's soft core limit to 0, caps the size of each file the run writes (--lead below)
+# and puts this checkout's agent-core first on PATH (below).
 # In CI it also says how full the run left /tmp and fails one past the limit (tmp_room below).
 set -uo pipefail
 # A run writes no core dump unless a test raises the limit itself: a test that crashes a process
@@ -101,7 +102,19 @@ if [ "${1:-}" = --lead ]; then
   [ "$PPID" = "$2" ] || lead_reap   # the wrapper died before the parent-death signal was set
   shift 2
   trap '' INT                       # the wrapper's Ctrl-C is for bats, which reports it
-  env --default-signal=INT "$bats" "$@" <&0 &
+  # Each file the run writes is capped at 64 MiB (ulimit counts 1024-byte blocks), unless the caller
+  # set a tighter limit: a debugging `set -x` in a test fed bats' own output until its 1.out held
+  # 4.6 GB of a 5 GB /tmp, and other sessions lost their command output (ar-11286, ar-11393).
+  # measured: the largest file a sandbox copies is the unoptimized fleet-bench CI builds, 39 MiB (2026-12-23).
+  # Soft only, so a test that needs more raises it, and set here so the wrapper's own ledger append is
+  # not capped. XFSZ goes back to its default for bats: under a caller that ignored it (Python does) a
+  # runaway test would spin on EFBIG instead of dying.
+  fsize_cap=65536
+  cur_fsize=$(ulimit -S -f)
+  if [ "$cur_fsize" = unlimited ] || [ "$cur_fsize" -gt "$fsize_cap" ]; then
+    ulimit -S -f "$fsize_cap"
+  fi
+  env --default-signal=INT,XFSZ "$bats" "$@" <&0 &
   wait $!
   exit
 fi

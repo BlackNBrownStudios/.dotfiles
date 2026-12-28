@@ -7,7 +7,8 @@
 # Why: a build in the caller's session scope shares the slice's MemoryMax with every session, and the
 # kernel kills by score, not by who filled it: agent-web's rustc at 2.8 GB and 1.9 GB filled ctl-hel1's
 # 6 GB user@1000 and the kernel killed hub (2026-12-17 21:15, hc-2246, ar-10035).
-# Sourcing it has no side effects; bash only (BUILD_ARGV and IDLE_ARGV are arrays).
+# Sourcing it has no side effects; bash only (BUILD_ARGV and IDLE_ARGV are arrays). `.local/bin/build-scope`
+# is build_run as a program, for a caller that is not bash.
 
 # What one parallel job of a build holds at its peak, which caps the jobs by the build's memory budget
 # (build_mem_mb). measured: agent-web's rustc held 2.8 GB RSS at the 2026-12-17 21:15 OOM on ctl-hel1 (hc-2246).

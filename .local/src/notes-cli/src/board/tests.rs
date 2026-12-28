@@ -366,7 +366,7 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
 }
 
 // `open` is `agent + human`: a parked agent row and an agent epic are in the feed and in neither
-// count, so the bar's A + H and Home's Board card read the same rows (ar-7922: 333 vs 253 + 71).
+// count, so Home's Tasks card (`open`) is the two owners' rows summed (ar-7922: 333 vs 253 + 71).
 #[test]
 fn open_is_agent_plus_human_with_a_parked_row_and_an_epic_left_out_of_both() {
     let dir = sheet(

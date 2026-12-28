@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-land: the subtract gate (subtract_gate, the store's body-removed op): a PR body's one Removed: line names
+# agent-land: the subtract gate (land/body.rs removed): a PR body's one Removed: line names
 # in backticks what the diff deletes, or says why nothing could go, with a Cleanup: line when it adds code. gh,
 # git and notes are stubbed (common.bash); hunks.head is what `git diff -U0 <merge-base> HEAD -- :/` prints, head.files what `git diff --summary` does.
 

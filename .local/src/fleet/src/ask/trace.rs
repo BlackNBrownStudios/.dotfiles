@@ -138,18 +138,26 @@ fn events(a: &Ask, judge: &str) -> Vec<Value> {
     .collect()
 }
 
-/// The judge's call `cid` from the call log, the first line that is it.
+/// The judge's call `cid` from the call log, the first line that is it. One not found in a log that
+/// does not read whole is said on stderr, since it may be in the part that did not.
 fn call_of(calls: &str, cid: &str) -> Option<Value> {
     if cid.is_empty() {
         return None;
     }
-    let (ledger, _) = crate::calls::text(calls);
     let needle = format!("\"id\":\"{cid}\"");
-    ledger
+    let (text, unread) = crate::calls::text(Path::new(calls));
+    let call = text
         .lines()
         .filter(|l| l.contains(&needle))
         .filter_map(json::parse)
-        .find(|v| v.at("id").as_str() == Some(cid))
+        .find(|v| v.at("id").as_str() == Some(cid));
+    if let (None, Some(why)) = (&call, unread) {
+        crate::call::say(
+            "agent-ask",
+            &format!("call {cid} was not found, and the call log does not read whole: {why}"),
+        );
+    }
+    call
 }
 
 /// The Langfuse sessions URL a session id is appended to: AGENT_ASK_LANGFUSE_SESSIONS when set

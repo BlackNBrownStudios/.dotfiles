@@ -4,7 +4,7 @@
 use crate::ere::Ere;
 use crate::json::Value;
 
-/// pass.sh `held_short`: a pass's reason without the notes ahead of its gate (tier-3 and plan counts,
+/// A pass's reason without the notes ahead of its gate (tier-3 and plan counts,
 /// a judge that could not judge), the item that waits, the run-out forecast and the parentheses.
 pub fn held_short(why: &str) -> String {
     let sed = |re: &str, with: &str, all: bool, t: String| Ere::new(re).substitute(&t, with, all);
@@ -30,7 +30,7 @@ pub fn held_short(why: &str) -> String {
     sed(r" \([^)]*\)", "", true, t)
 }
 
-/// status.sh `held_clears`: what ends the hold, in the words of the gate that holds.
+/// headroom.sh `held_clears`: what ends the hold, in the words of the gate that holds.
 pub fn held_clears(why: &str) -> &'static str {
     let at = |p: &str| why.starts_with(p);
     if at("held") {
@@ -50,7 +50,7 @@ pub fn held_clears(why: &str) -> &'static str {
     }
 }
 
-/// status.sh `stopped_line`: the Stopped line (or its JSON) for a standing hold (`held`, the
+/// headroom.sh `stopped_line`: the Stopped line (or its JSON) for a standing hold (`held`, the
 /// `<since> <why>` of held-state) that has stood `min` minutes or more at `now`; None for no hold or a
 /// younger one. The line is one of at most 160 characters: the reason is cut at the last clause that
 /// fits, and the JSON carries the whole of it.
@@ -122,6 +122,13 @@ mod tests {
             "held"
         );
         assert_eq!(held_short("a, runs out in 3h at this rate, b"), "a, b");
+        // a project-scoped hold keeps its projects in the lead (ar-7280)
+        for (why, want) in [
+            ("cluster for home-config: hc-1 (infra: k3s nodes red, and this is cluster work), no item waits on run units or machine pace", "cluster for home-config: hc-1"),
+            ("cluster for game: fix-game (x), 1 other item waits on run units or machine pace", "cluster for game: fix-game"),
+        ] {
+            assert_eq!(held_short(why), want);
+        }
         // NEGATIVE CONTROL: a reason with none of them is as it was
         assert_eq!(held_short("no account has room"), "no account has room");
     }

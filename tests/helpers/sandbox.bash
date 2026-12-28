@@ -343,7 +343,7 @@ sandbox_detach_env() {
   # the human's shell, say), so a subject sees the clean environment CI gives it.
   # shellcheck disable=SC2046
   unset $(awk '/^\[/ { s = ($0 == "[scrub]") } s && /^[A-Z_]+([[:space:]]|$)/ { print $1 }' "$REPO_ROOT/.local/src/agent-run/lib/scrub.list")
-  # Detach from a sandboxed runner's lane keys (lib/sandbox.sh): a suite run inside one would
+  # Detach from a sandboxed runner's lane keys (fleet/src/sandbox.rs): a suite run inside one would
   # otherwise sandbox, or hand a real token to, every agentctl-run it tests.
   unset SANDBOX_PROFILE GH_TOKEN_FILE AGENTCTL_SANDBOX_DIR GH_TOKEN GITHUB_TOKEN
 }
@@ -592,6 +592,7 @@ fleet_field() {
 # <body> (or stdin, for a heredoc) in place of its canned answers. One stub on PATH, the behaviour a test
 # needs is data in the fixture dir; never write a second gh or tmux into $SANDBOX/bin. A later call replaces
 # the earlier body; `gh_script 'exit 1'` is "gh cannot answer". The body logs what its test asserts on.
+# fleet-dispatch's PR state read may be answered with its PR_STATE line (`OPEN - <head> FAIL`): the stub makes the JSON.
 # A body that sets STUB_FALLTHROUGH=1 runs first and the canned answers follow; it must not change shell state.
 _stub_script() { local f="$1/$2.script"; shift 2; if [ $# -gt 0 ]; then printf '%s\n' "$1" > "$f"; else cat > "$f"; fi; chmod +x "$f"; }
 gh_script() { _stub_script "${GH_FIXTURE:-$NOTES_FIXTURE}" gh "$@"; }

@@ -1,5 +1,5 @@
 // One home per figure (docs/dashboards.md rules 2 and 8): a waybar chip, agent-mqtt-publish, a tmux
-// script under .local/src/tmux and the CLIs that page or summarise figures (day-log, fleet-bench and its gates.sh, prio-defaults.sh and upsert-rows.sh,
+// script under .local/src/tmux and the CLIs that page or summarise figures (day-log, fleet-bench and its upsert-rows.sh,
 // fleet-shepherd, agent-ask) lay out what hub-core counted (`hub <verb> --json`, the publisher's
 // summary/cards `figures`), never a count of their own. This sweep fails when one of them counts
 // records: jq `group_by`, `add`, a `select(...) | length` or `[...] | length`, a shell
@@ -21,7 +21,7 @@ import { homedir } from "node:os";
 const root = new URL("../../", import.meta.url);
 const WAYBAR = ".config/waybar/";
 const TMUX = ".local/src/tmux/";
-const BINS = [".local/bin/agent-mqtt-publish", ".local/src/fleet-bench/fleet-bench", ".local/src/fleet-bench/gates.sh", ".local/src/fleet-bench/prio-defaults.sh", ".local/src/fleet-bench/upsert-rows.sh"];
+const BINS = [".local/bin/agent-mqtt-publish", ".local/src/fleet-bench/fleet-bench", ".local/src/fleet-bench/upsert-rows.sh"];
 // A split tool's entry is .local/src/<tool>/<tool>, which its .local/bin link (or its Rust front) runs; its functions live in its lib/ folder.
 const LIBS = [".local/src/fleet-bench/lib/", ".local/src/fleet-triage/lib/"];
 const BOARD = process.env.AGENT_BOARD_FILE || `${homedir()}/.notes/lab/projects/current/agent-runtime/README.md`;

@@ -1132,7 +1132,7 @@ systemctl_calls() { grep '^systemctl ' "$NOTES_FIXTURE/calls.log" 2>/dev/null | 
   grep -q 'agent-hold release dispatch' "$FLEET_DISPATCH_DIR/.wake"
 }
 
-# A session a hold stops requeues its item behind it (agent-land hold_park) and posts no grant ask, so release has none
+# A session a hold stops requeues its item behind it (agent-land's hold gate) and posts no grant ask, so release has none
 # to settle: settle_grant_asks went with plan pasted-content-id-d0ae-no-rustling-anchor P4. Before it, release answered
 # or cancelled every grant-shaped ask naming the hold (ar-6045, ar-10142).
 @test "release calls no agent-ask: a hold's end answers and cancels no ask" {

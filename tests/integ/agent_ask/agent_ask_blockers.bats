@@ -43,7 +43,7 @@ blocked() { # <sid> <project> <blocker> [more post flags...]
   # Once per session, and the asker stays first.
   blocked sid-2 other kblack0610/.dotfiles-private:billing >/dev/null 2>&1
   assert_equal "$(grep -c '^claude_session: sid-2$' "$(ask_file "$first")")" 1
-  assert_equal "$("$AGENT_ASK" show "$first" | sed -n 's/^claude_session: //p' | head -1)" sid-1
+  assert_equal "$("$AGENT_ASK" show "$first" | sed -n 's/^claude_session: //p' | awk 'NR<=1')" sid-1
   # A blocker ask is not the session's own question: it can still ask one.
   run env CLAUDE_CODE_SESSION_ID=sid-2 "$AGENT_ASK" post --project other 'ship it?'
   assert_success
@@ -229,7 +229,7 @@ SH
   "$AGENT_ASK" settle-session sid-1 answered "not now" >/dev/null
   run "$AGENT_ASK" show "$id"
   assert_line 'status: pending'
-  assert_equal "$(sed -n "s/^claude_session: //p" "$(ask_file "$id")" | head -1)" sid-3
+  assert_equal "$(sed -n "s/^claude_session: //p" "$(ask_file "$id")" | awk 'NR<=1')" sid-3
   # A mention of an option is no pick: sid-3 still comes off the shared ask, as on any other reply.
   blocked sid-4 other kblack0610/.dotfiles-private:billing >/dev/null 2>&1
   "$AGENT_ASK" settle-session sid-4 answered "still no reason to wait on billing" >/dev/null

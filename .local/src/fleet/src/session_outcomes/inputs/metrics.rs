@@ -15,44 +15,6 @@ const HOST_CHARS: usize = 120; // mechanism: as ROSTER_CHARS
 /// The harnesses whose registry row carries its own metrics.
 const CARRIED: [&str; 2] = ["codex", "agy"];
 
-/// The lessons that carry a sig, `{sig, since}` each, as a transcript read takes them. A lesson opts in
-/// by ending with `<!-- sig:YYYY-MM-DD <regex> -->`: the regex matches the mistake as a Bash command, and
-/// a read counts a hit only on a later day than the date. The same sig in several files is one lesson,
-/// dated by its first writing. Bash's so_lesson_sigs reads the same line, with its claim and file, for
-/// `lessons` and fleet-triage.
-pub fn lesson_sigs(dir: &Path) -> Vec<Value> {
-    let mut first = BTreeMap::<String, String>::new();
-    for file in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let name = file.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with('.') || !name.ends_with(".md") {
-            continue;
-        }
-        let text = std::fs::read(file.path()).unwrap_or_default();
-        let text = String::from_utf8_lossy(&text);
-        for (since, sig) in text.lines().filter_map(marker) {
-            let kept = first.entry(sig.to_string()).or_insert(since.to_string());
-            if since < kept.as_str() {
-                *kept = since.to_string();
-            }
-        }
-    }
-    let row =
-        |(sig, since)| Value::obj(vec![("sig", Value::Str(sig)), ("since", Value::Str(since))]);
-    first.into_iter().map(row).collect()
-}
-
-/// A line's last well-formed sig marker: its date and its regex.
-fn marker(line: &str) -> Option<(&str, &str)> {
-    line.rmatch_indices("<!-- sig:").find_map(|(at, open)| {
-        let (since, rest) = line[at + open.len()..].split_once(' ')?;
-        let (sig, _) = rest.split_once(" -->")?;
-        let shape = |b: u8| if b.is_ascii_digit() { b'0' } else { b };
-        let dated = since.bytes().map(shape).eq(*b"0000-00-00");
-        (dated && !sig.is_empty()).then_some((since, sig))
-    })
-}
-
 /// The transcripts another host holds, `(session, path)`, by host.
 type Elsewhere = BTreeMap<String, Vec<(String, String)>>;
 

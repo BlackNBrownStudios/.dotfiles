@@ -178,6 +178,19 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   assert_output 6000
 }
 
+@test "the build-scope program runs the command, and says why on stdout when the slice has no room for it" {
+  # A slot of its own: a wait of 0s fails on the suite's, which another file's build may hold.
+  export DOTFILES_AUTOPULL_BUILD_DIR="$BATS_TEST_TMPDIR/build"
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 8156
+  PATH="$BIN:$PATH" run --separate-stderr "$REPO_ROOT/.local/bin/build-scope" 0 '' echo built
+  assert_failure 76
+  assert_output 'the user slice had no room for a build past 0s'
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 1000
+  PATH="$BIN:$PATH" run --separate-stderr "$REPO_ROOT/.local/bin/build-scope" 0 '' echo built
+  assert_success
+  assert_output built
+}
+
 @test "an install on a full slice waits for room once, then names the tools it did not build and goes on (ar-11029)" {
   slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 8156
   # The wait's sleep moves the clock past its bound, so the test waits on none.
@@ -244,4 +257,15 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
     n=$((n + 1))
   done < <(local_rust_tools)
   [ "$n" -gt 0 ]
+}
+
+@test "crate_target takes any crate's release build under .local, and nothing else (ar-11431)" {
+  source "$REPO_ROOT/.local/lib/crate-links.sh"
+  local t
+  for t in ../src/target/release/q ../src/fleet/target/release/q ../rust/target/release/q; do
+    crate_target "$t" || fail "$t is no crate link"
+  done
+  for t in ../src/tmux/tags.sh ../../elsewhere/target/release/q ../src/target/debug/q /x/src/target/release/q; do
+    ! crate_target "$t" || fail "$t is a crate link"
+  done
 }

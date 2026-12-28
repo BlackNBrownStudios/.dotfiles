@@ -1,15 +1,14 @@
-//! A GitHub base's merge queue, as agent-land's bash used to do it: the merge that enqueues
+//! A GitHub base's merge queue: the merge that enqueues
 //! a PR and waits for the queue to merge or remove it, the dequeue before a push to a queued head,
-//! and the stamp a timed-out wait leaves on the item. Each op keeps the bash function's exit (0, 1,
-//! and 3 for a conflict) and its words. Progress lines go to stdout (bash's fd 3, which the caller
-//! sends to its stderr); a verdict, a refusal and a failed write go to stderr, where the caller reads
+//! and the stamp a timed-out wait leaves on the item. Each op exits 0, 1
+//! or 3 (a conflict). Progress lines go to stdout, which the caller sends to its stderr; a verdict, a refusal and a failed write go to stderr, where the caller reads
 //! its last line.
 //! - `pr-merge [--queue] [--cross] [--admin] --method M -- HEAD`: merge pinned to HEAD, the full sha
 //!   (Forgejo answers 409 to a short one). With `--queue` (a GitHub base with a merge queue, which the
-//!   bash's queue_base decides) it enqueues the PR (`gh pr merge --auto`, pinned the same way) and
+//!   landing's branch policy says) it enqueues the PR (`gh pr merge --auto`, pinned the same way) and
 //!   returns once the queue merged it (pr-queue-wait); a human's `--admin` landing bypasses the queue,
-//!   as GitHub lets it, so the bash never passes `--queue` with it. A fork head is never enqueued, nor
-//!   a `--merge` (foreign_merge's, or a train's): the queue squashes by its rule and would flatten the
+//!   as GitHub lets it, so a landing never passes `--queue` with it. A fork head is never enqueued, nor
+//!   a `--merge` (gate_op merge-method's, or a train's): the queue squashes by its rule and would flatten the
 //!   parent that `--merge` keeps. A failed enqueue is 1 whatever gh exits; only the wait's conflict is 3.
 //! - `pr-queue-wait -- HEAD SINCE`: the enqueued PR's wait (`wait`, whose doc keeps the verdicts).
 //! - `pr-dequeue`: a PR in its base's merge queue taken out of it (`dequeue`).
@@ -19,9 +18,8 @@
 //!
 //! Each takes the landing's PR as `--pr --repo --fj --pr-ref` and its base as `--base`; the wait
 //! takes `--wait` (CHECKS_WAIT_TIMEOUT) and `--poll` (QUEUE_POLL), and the stamp `--item`, `--busy`
-//! (QUEUE_BUSY) and `--tries` (QUEUE_TRIES), the agent-queue retry the bash's aq_retry did.
+//! (QUEUE_BUSY) and `--tries` (QUEUE_TRIES), the agent-queue retry on a busy lock.
 
-use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use super::cli::{words, NO_ANSWER};
@@ -31,7 +29,7 @@ use crate::call::strs;
 use crate::call::{emit, need, whole, Call};
 use crate::json::{self, Value};
 
-/// A conflict with the base: agent-land exits 3 on it as queue_conflict's exit (merge_conflicted).
+/// A conflict with the base: agent-land exits 3 on it as queue_conflict's exit (gate_op merge-conflicted).
 const CONFLICT: i32 = 3; // mechanism: agent-land's exit for a conflict with the base
 
 /// The ops this module answers, each with the words it takes.
@@ -59,7 +57,7 @@ pub(super) fn takes(op: &str, k: &str) -> bool {
     }
 }
 
-/// `OWNER/REPO` the GraphQL reads name: the PR's URL's, else `--repo` (bash's `${pr_ref%#*}`, `$repo`
+/// `OWNER/REPO` the GraphQL reads name: the PR's URL's, else `--repo` (`--pr-ref`'s, `--repo`
 /// when pr_ref has no `#`), split as `${nwo%/*}` and `${nwo#*/}`.
 fn nwo(pr: &Pr) -> (String, String) {
     let nwo = match pr.pr_ref.rsplit_once('#') {
@@ -107,9 +105,9 @@ const ENTRY_QUERY: &str = "query($o: String!, $r: String!, $n: Int!) { repositor
 /// What GitHub may merge of the PR with no agent-land run: a queue entry, or an armed auto-merge,
 /// which queues it once its checks pass. Neither for a PR not OPEN.
 #[derive(Debug, Default, PartialEq)]
-struct Entry {
-    id: String,
-    queued: bool,
+pub(super) struct Entry {
+    pub(super) id: String,
+    pub(super) queued: bool,
     armed: bool,
 }
 
@@ -133,13 +131,13 @@ fn entry_verdict(out: &str) -> Option<Entry> {
 }
 
 /// The PR's entry now; a failed read is Err with gh's error or the answer.
-fn entry(pr: &Pr) -> Result<Entry, String> {
+pub(super) fn entry(pr: &Pr) -> Result<Entry, String> {
     let out = graphql(pr, ENTRY_QUERY)?;
     entry_verdict(&out).ok_or(out)
 }
 
 /// A GraphQL mutation on the PR's node ID.
-fn mutate(pr: &Pr, id: &str, mutation: &str) -> Result<String, String> {
+pub(super) fn mutate(pr: &Pr, id: &str, mutation: &str) -> Result<String, String> {
     let args = strs(&[
         "api",
         "graphql",
@@ -181,13 +179,28 @@ fn disarm(pr: &Pr, base: &str) -> i32 {
     NO_ANSWER
 }
 
+/// Whether the GitHub PR `<owner>/<repo>#<n>` waits in its base's merge queue, for dispatch's reap
+/// (`fleet-dispatch store pr-queued`); a failed read is Err with its last line.
+pub(crate) fn in_queue(pr_ref: &str) -> Result<bool, String> {
+    let (repo, n) = pr_ref.rsplit_once('#').ok_or("no <owner>/<repo>#<n>")?;
+    let pr = Pr {
+        n: n.into(),
+        repo: repo.into(),
+        fj: String::new(),
+        pr_ref: pr_ref.into(),
+    };
+    entry(&pr)
+        .map(|e| e.queued)
+        .map_err(|out| lastline(&out).to_string())
+}
+
 /// pr-dequeue: a PR in its GitHub base's merge queue (an earlier run's enqueue) is taken out of it
 /// (dequeuePullRequest) before catch_up merges the base into its head, and on queue_conflict's exit 3:
 /// GitHub refuses any push to a queued PR's branch (GH006), both catch_up's own push and the lander's
 /// push of a resolved conflict (#5689, ar-9376). A conflicting head is dequeued too: it needs that
 /// push, and cannot merge from the queue. Exit 1 only when the PR is still queued after a failed
 /// dequeue, naming the hand step; a failed read says the hand step and exits 0, as the PR may not be
-/// queued at all. The bash calls it only on a GitHub base with a merge queue (queue_on).
+/// queued at all. Called only on a GitHub base with a merge queue.
 fn dequeue(pr: &Pr, base: &str) -> i32 {
     let n = &pr.n;
     let hand = format!("gh api graphql -f query='mutation {{ dequeuePullRequest(input: {{id: \"<node-id>\"}}) {{ clientMutationId }} }}' (<node-id>: gh pr view {n} --json id -q .id)");
@@ -552,37 +565,12 @@ struct Stamp<'a> {
     tries: u32,
 }
 
-/// The base's tip on origin, or why there is none.
-fn remote_tip(base: &str) -> Result<String, String> {
-    let r = format!("refs/heads/{base}");
-    let mut cmd = Command::new("timeout");
-    cmd.args(["30", "git", "ls-remote", "origin", &r])
-        .stdin(Stdio::null());
-    let o = crate::output(&mut cmd).map_err(|e| format!("git ls-remote could not start: {e}"))?;
-    String::from_utf8_lossy(&o.stdout)
-        .lines()
-        .find_map(|l| {
-            let mut f = l.split_whitespace();
-            let sha = f.next()?;
-            (f.next() == Some(r.as_str())).then(|| sha.to_string())
-        })
-        .ok_or_else(|| {
-            let err = String::from_utf8_lossy(&o.stderr);
-            format!(
-                "git ls-remote read no tip of {base}, {}: {}",
-                o.status,
-                lastline(&err)
-            )
-        })
-}
-
 /// queue-stall-stamp HEAD: a wait that timed out with the PR still queued is the queue's stall, not
 /// the PR's fault (ar-9179: 12 green PRs each spent 2 land tries at position 59 and got their own
-/// board row). The item gets `queue_stall: <head> <base> <base tip> <epoch>`, which fleet-dispatch
-/// own_parked_pr reads (queue_stall_held): the item stays parked while the base tip has not moved,
-/// and its try is given back once per head when it does. No item stamps nothing. A busy queue store
-/// is tried again, as aq_retry did. A stamp that could not be written is a progress line, never the
-/// exit or the verdict, which are the wait's: with no stamp the try counts.
+/// board row). The item gets `queue_stall: <head>`, on which fleet-dispatch own_parked_pr gives the
+/// land try back once per head. No item stamps nothing. A busy queue store is tried again, as
+/// aq_retry did. A stamp that could not be written is a progress line, never the exit or the
+/// verdict, which are the wait's: with no stamp the try counts.
 fn stall_stamp(s: &Stamp, head: &str) {
     if s.item.is_empty() {
         return;
@@ -592,11 +580,9 @@ fn stall_stamp(s: &Stamp, head: &str) {
     }
 }
 
-/// stall_stamp's tip read and set, or why the item has no stamp.
+/// stall_stamp's set, or why the item has no stamp.
 fn write_stamp(s: &Stamp, head: &str) -> Result<(), String> {
-    let tip = remote_tip(s.base)?;
-    let now = crate::clock::now_f64() as i64;
-    let field = format!("queue_stall={head} {} {tip} {now}", s.base);
+    let field = format!("queue_stall={head}");
     let mut why = String::new();
     for _ in 0..s.tries.max(1) {
         let set = crate::queue::TOOL.call(&["set", s.item, &field]).run();

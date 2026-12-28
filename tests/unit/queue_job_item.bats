@@ -11,6 +11,7 @@ job_fixture() {
   printf 'NAME=game-build\nKIND=oneshot\nEFFECT=none\n' > "$SANDBOX/agents/game-build.conf"
   export AGENTCTL_CONF_DIR="$SANDBOX/agents" AGENT_QUEUE_NOW=12:00 DISPATCH_REAP_GRACE=60
   project game beta "$SANDBOX/repos/game"
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # start-jobs lists the queue in its own process, whose holds must read this file's agent-hold
   stub agentctl 'echo "agentctl $*" >> "$NOTES_FIXTURE/calls.log"; [ ! -e "$NOTES_FIXTURE/agentctl.refuse" ] || { echo "game-build: already running" >&2; exit 1; }'
   stub claude 'echo "claude $*" >> "$NOTES_FIXTURE/calls.log"'
   stub systemctl 'cat "$NOTES_FIXTURE/unit.state" 2>/dev/null || echo inactive'
@@ -184,10 +185,10 @@ job_running() {
   assert_success
   [ "$(jq -r .mode <<<"$output")" != job ] || fail "the session item is a job: $output"
   [ "$(jq -r .run <<<"$output")" = null ] || [ -z "$(jq -r '.run // ""' <<<"$output")" ] || fail "the session item carries run:"
-  jq -r .task <<<"$output" | grep -qF 'step one ran' || fail "no stdout in the task: $output"
-  jq -r .task <<<"$output" | grep -qF 'boom: exit 3' || fail "no stderr in the task"
-  ! jq -r .task <<<"$output" | grep -qF 'an earlier run' || fail "an earlier run's output leaked in"
-  jq -r '.tags // ""' <<<"$output" | grep -qF 'at:' && fail "the job's at: hold carried over"
+  grep -qF 'step one ran' <<<"$(jq -r .task <<<"$output")" || fail "no stdout in the task: $output"
+  grep -qF 'boom: exit 3' <<<"$(jq -r .task <<<"$output")" || fail "no stderr in the task"
+  ! grep -qF 'an earlier run' <<<"$(jq -r .task <<<"$output")" || fail "an earlier run's output leaked in"
+  grep -qF 'at:' <<<"$(jq -r '.tags // ""' <<<"$output")" && fail "the job's at: hold carried over"
   # A second reap of the closed item files no second session.
   : > "$NOTES_FIXTURE/calls.log"
   reap_jobs
@@ -278,13 +279,15 @@ job_running() {
   [ "$(agent-queue show ghost --json | jq -r '.state + " " + .status')" = "done failed" ]
 }
 
-@test "a running job item is no project session: project_gaps counts the plain item and not the job one" {
+@test "a running job item is no project session: the floor shortfall counts the plain item and not the job one" {
   job_fixture
   class_floors 0 0 2
   job_add gapjob; job_running gapjob 60
-  [ "$(project_gaps)" = "2 game" ] || fail "a running job item filled the project floor: $(project_gaps)"
+  DRY=1 JUDGE_RC='' run fill_day
+  assert_output --partial 'game still 2 under its min_live' || fail "a running job item filled the project floor: $output"
   # Negative control: a plain running item of the project counts.
   agent-queue add --project game --slug plain "feat(menu): plain" >/dev/null
   agent-queue move plain running >/dev/null
-  [ "$(project_gaps)" = "1 game" ] || fail "the plain item did not count: $(project_gaps)"
+  DRY=1 JUDGE_RC='' run fill_day
+  assert_output --partial 'game still 1 under its min_live' || fail "the plain item did not count: $output"
 }

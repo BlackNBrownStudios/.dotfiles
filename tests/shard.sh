@@ -258,27 +258,27 @@ readonly POOL_AT_ONCE=65
 # pool_seats <run> -> how many of the pick's <run> shards go to the pool; a fork's run has none. Hosted's
 # free slots ($SHARD_HOSTED_FREE) fill first. Each shard past them goes to the side with the shorter line,
 # the jobs waiting there over the jobs that side runs at once ($SHARD_LINES), hosted on a tie.
+# This pick's own shards count on both sides.
 # - Pool jobs waiting: its line is those, the shards other runs planned for it and this pick's own, over the
 #   jobs it runs. With none running it is not moving, so it gets none.
-# - None waiting: the pool starts what it is given, so this pick's own shards are no line, and the planned ones are
-#   only past what it runs at once. No job says how many that is until one waits, so it is $POOL_AT_ONCE, or the
-#   jobs running there when more. A pool within that has no line and wins a tie.
+# - None waiting: its line is only what is past the jobs it runs at once. No job says how many that is until one
+#   waits, so it is $POOL_AT_ONCE, or the jobs running there when more. A pool within that has no line and wins a tie.
 # Without $SHARD_LINES they all go to the pool. A shard takes about as long on either side (median 106 s hosted,
 # 99 s pool, 2026-12-22), so the lines need no speed factor.
 pool_seats() {
-  local run=$1 free=$((10#${SHARD_HOSTED_FREE:-0})) over hosted_waiting hosted_slots waiting running planned line rate own h=0 k=0
+  local run=$1 free=$((10#${SHARD_HOSTED_FREE:-0})) over hosted_waiting hosted_slots waiting running planned line rate h=0 k=0
   if [ -n "${SHARD_FORK-}" ] || ((free >= run)); then echo 0; return; fi
   over=$((run - free))
   if [ -z "${SHARD_LINES-}" ]; then echo "$over"; return; fi
   read -r hosted_waiting hosted_slots waiting running planned <<<"$SHARD_LINES"
   if ((waiting > 0)); then
-    line=$((waiting + planned)) rate=$running own=1
+    line=$((waiting + planned)) rate=$running
   else
-    rate=$((running > POOL_AT_ONCE ? running : POOL_AT_ONCE)) own=0
+    rate=$((running > POOL_AT_ONCE ? running : POOL_AT_ONCE))
     line=$((running + planned - rate))
   fi
   while ((h + k < over)); do
-    if ((line > 0 && (hosted_waiting + h + 1) * rate <= (line + own * (k + 1)) * hosted_slots)); then
+    if ((line + k + 1 > 0 && (hosted_waiting + h + 1) * rate <= (line + k + 1) * hosted_slots)); then
       h=$((h + 1))
     else
       k=$((k + 1))
@@ -342,7 +342,7 @@ matrix() {
     tiers+=("$tier") ns+=("$n") ks+=(0) kinds+=("$kind") totals+=("$total") maxes+=("$max") heavies+=("$heavy") run=$((run + n))
   done
   # The pool seats (pool_seats): the shards past the hosted room that the pool starts sooner. The room is the hosted slots free
-  # right now when the weights job read them (SHARD_HOSTED_FREE). Why: GitHub's hosted cap is one
+  # right now when the queue-bin job read them (SHARD_HOSTED_FREE). Why: GitHub's hosted cap is one
   # for the whole account, and a room fixed per run gave every run 36 hosted
   # seats as if it ran alone; on 2026-12-07 at 18:47Z that queued 227 jobs for hosted (a one-shard
   # pick waited 16 minutes) while the home pool sat 84% free. No count caps the pool,

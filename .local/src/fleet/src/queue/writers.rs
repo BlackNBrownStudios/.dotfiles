@@ -15,14 +15,7 @@ use std::process::{Command, Stdio};
 
 /// Whether `prog` is on the PATH, as `command -v` finds it.
 pub(crate) fn on_path(prog: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|p| {
-        std::env::split_paths(&p).any(|d| {
-            std::fs::metadata(d.join(prog)).is_ok_and(|m| {
-                m.is_file()
-                    && std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0
-            })
-        })
-    })
+    crate::which(prog).is_some()
 }
 
 /// A hashtag's characters: letters, digits and `_ . / -`, at least one.
@@ -47,8 +40,8 @@ pub struct Pending<'a> {
     pub own_pr_set: &'a str,
 }
 
-/// The board row id an `after:` item's row names: what follows its first `:`.
-fn row_id(row: &str) -> &str {
+/// The board row id a `<board>:<id>` reference names: what follows its first `:`.
+pub(crate) fn row_id(row: &str) -> &str {
     row.split_once(':').map_or(row, |(_, r)| r)
 }
 

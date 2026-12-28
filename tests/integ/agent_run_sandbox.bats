@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agentctl-run: a lane's SANDBOX_PROFILE becomes the harness's OS sandbox (lib/sandbox.sh).
+# agentctl-run: a lane's SANDBOX_PROFILE becomes the harness's OS sandbox (`agent-core sandbox`).
 # claude and codex are stubs that record their argv and the GitHub token they were handed; the
 # profile is a fixture, because the real one lives in the private overlay. What the sandbox
 # itself denies is proven against the real runtime by tests/container/sandbox-proof.sh.
@@ -11,6 +11,7 @@ setup() {
   sandbox_init basic
 
   RUN="$REPO_ROOT/.local/src/agent-run/agentctl-run"
+  CORE="$REPO_ROOT/.local/bin/agent-core"
   mkdir -p "$HOME/.config/agentctl/roles" "$HOME/.config/agentctl/mcp" "$HOME/.config/agentctl/sandbox"
   printf '{"mcpServers":{}}\n' > "$HOME/.config/agentctl/mcp/none.json"
   cat > "$HOME/.config/agentctl/roles/build.role" <<'ROLE'
@@ -124,7 +125,7 @@ settings() { awk 'f { print; exit } $0 == "--settings" { f = 1 }' "$SANDBOX/clau
   refute_line "Edit(/$common/worktrees/wt/**)"
 }
 
-# lane_to_end <args...> -- a lane run that returns once sandbox-hold's watcher is gone too. The watcher
+# lane_to_end <args...> -- a lane run that returns once the watcher of `sandbox hold` is gone too. The watcher
 # inherits fd 9, a pipe whose reader sees EOF only when every holder has exited, so the wait is that
 # event, never a timer.
 lane_to_end() { SANDBOX_PROFILE=lane "$RUN" --role build --data-class public "$@" 9>&1 >/dev/null 2>&1 | cat; }
@@ -200,19 +201,6 @@ lane_to_end() { SANDBOX_PROFILE=lane "$RUN" --role build --data-class public "$@
   assert_output "$common"
   run jq -r '.sandbox.filesystem.denyWrite[]' <<<"$(settings)"
   assert_line "$common/commondir"
-}
-
-@test "a symlink an earlier lane planted at a plain clone's commondir is never followed: the launcher, outside the sandbox, writes nothing through it" {
-  # Called directly: a dangling commondir already stops git (it dies reading it), so a lane start
-  # never gets this far, and the writer must still be safe on its own.
-  git init -q "$SANDBOX/repo"
-  common="$(cd "$SANDBOX/repo/.git" && pwd -P)"
-  ln -s "$SANDBOX/clobbered" "$common/commondir"
-  source "$REPO_ROOT/.local/src/agent-run/lib/sandbox.sh"
-  sandbox_git_self_commondir "$common"
-  [ ! -e "$SANDBOX/clobbered" ] || fail "the launcher wrote through a planted symlink"
-  sandbox_commondir_release "$common" "$SANDBOX/lock"
-  [ -L "$common/commondir" ]
 }
 
 @test "a profile's own denyWrite paths are Edit() denies too, so Edit and Write cannot reach what Bash cannot" {
@@ -323,6 +311,24 @@ lane_to_end() { SANDBOX_PROFILE=lane "$RUN" --role build --data-class public "$@
   GH_TOKEN_FILE="$SANDBOX/missing" lane -p x
   assert_failure 78
   assert_output --partial 'GH_TOKEN_FILE'
+}
+
+# A role file is sourced, so what it sets is a shell variable, not env.
+@test "SANDBOX_PROFILE and GH_TOKEN_FILE set without export still sandbox the lane and hand it its token" {
+  printf 'scoped-token\n' > "$SANDBOX/token"
+  cp "$HOME/.config/agentctl/roles/build.role" "$HOME/.config/agentctl/roles/held.role"
+  printf 'SANDBOX_PROFILE=lane\nGH_TOKEN_FILE=%q\n' "$SANDBOX/token" >> "$HOME/.config/agentctl/roles/held.role"
+  GH_TOKEN=broad run "$RUN" --role held --data-class public -p x
+  assert_success
+  grep -qx -- '--settings' "$SANDBOX/claude-argv.txt" || fail "the lane started unsandboxed"
+  assert_equal "$(head -1 "$SANDBOX/claude-token.txt")" scoped-token
+  # The shell reads the token itself, so only the refusal shows the loader was handed the file.
+  rm "$SANDBOX/claude-argv.txt"
+  : > "$SANDBOX/token"
+  run "$RUN" --role held --data-class public -p x
+  assert_failure 78
+  assert_output --partial 'GH_TOKEN_FILE'
+  [ ! -e "$SANDBOX/claude-argv.txt" ] || fail "claude ran on an empty token file"
 }
 
 # codex_fs -> the filesystem entries of the permission profile codex got, one "<path>"="<mode>" per line
@@ -445,9 +451,8 @@ codex_fs() { grep -m1 '^permissions=' "$SANDBOX/codex-argv.txt" | grep -oE '"[^"
   [ ! -s "$calls" ] || fail "a refusal wrote a calls.jsonl line, which every reader counts as a call"
 }
 
-@test "srt: the cleared env keeps SANDBOX_ENV_KEEP alone, drops the master key, and an unset one reads empty under set -u" {
-  source "$REPO_ROOT/.local/src/agent-run/lib/sandbox.sh"
-  printf 'unset LC_ALL; export LITELLM_MASTER_KEY=sk-master GH_TOKEN=gh-x\n%s env\n' "$(sandbox_env_clear)" > "$SANDBOX/line.sh"
+@test "srt: the cleared env keeps its allowlist alone, drops the master key, and an unset one reads empty under set -u" {
+  printf 'unset LC_ALL; export LITELLM_MASTER_KEY=sk-master GH_TOKEN=gh-x\n%s env\n' "$("$CORE" sandbox env-clear)" > "$SANDBOX/line.sh"
   run bash -u "$SANDBOX/line.sh"
   assert_success
   refute_output --partial 'LITELLM_MASTER_KEY'
@@ -459,41 +464,39 @@ codex_fs() { grep -m1 '^permissions=' "$SANDBOX/codex-argv.txt" | grep -oE '"[^"
 }
 
 @test "srt: a missing tool it needs is the refusal, and its own package is readable inside so its seccomp helper runs" {
-  source "$REPO_ROOT/.local/src/agent-run/lib/sandbox.sh"
-  SANDBOX_FILE="$HOME/.config/agentctl/sandbox/lane.json"
+  profile="$HOME/.config/agentctl/sandbox/lane.json"
+  settings_of() { "$CORE" sandbox srt-settings "$profile" "$@"; }
   cd "$SANDBOX"   # outside any repo, so no git common dir joins the lists
-  # An empty PATH, so a host with srt installed still sees it missing; command -v is a builtin.
-  PATH="" SANDBOX_SRT_NEEDS="srt" run sandbox_srt_refusal
+  # An empty PATH, so a host with srt installed still sees it missing.
+  run env PATH= SANDBOX_SRT_NEEDS=srt "$CORE" sandbox srt-settings "$profile"
+  assert_failure 1
   assert_output 'srt is not on PATH'
-  # Outside a repo the git lookups fail, and a caller under set -e still gets its settings.
-  run bash -ec "source '$REPO_ROOT/.local/src/agent-run/lib/sandbox.sh'; SANDBOX_FILE='$SANDBOX_FILE'; sandbox_srt_settings >/dev/null; echo survived"
-  assert_output 'survived'
   # An npm install: the bin is a link to <package>/dist/cli.js. Not under $SANDBOX/lib, a link into the repo.
   mkdir -p "$SANDBOX/npm/srt/dist"
   printf '#!/bin/sh\n' > "$SANDBOX/npm/srt/dist/cli.js"; chmod +x "$SANDBOX/npm/srt/dist/cli.js"
   ln -s "$SANDBOX/npm/srt/dist/cli.js" "$SANDBOX/bin/srt"
-  SANDBOX_SRT_NEEDS="srt" run sandbox_srt_refusal
-  assert_output ''
-  run sandbox_srt_settings --ro /etc/x --rw /var/y
+  export SANDBOX_SRT_NEEDS=srt
+  run settings_of --ro /etc/x --rw /var/y
   assert_success
   assert_equal "$(jq -c '.filesystem.allowRead' <<<"$output")" "[\".\",\"/etc/x\",\"/var/y\",\"~/.agent\",\"$SANDBOX/npm/srt\"]"
   assert_equal "$(jq -c '[.filesystem.allowWrite, .network.strictAllowlist]' <<<"$output")" '[[".","/var/y","~/.agent"],true]'
-  run sandbox_srt_settings --bogus x
-  assert_failure 2
+  run settings_of --bogus x
+  assert_failure 64
   # The profile's allowRead is readable; in a repo, its git common dir is readable and never writable.
-  jq '.sandbox.filesystem.allowRead = ["/opt/vendor"]' "$SANDBOX_FILE" > "$SANDBOX/p.json"; SANDBOX_FILE="$SANDBOX/p.json"
+  jq '.sandbox.filesystem.allowRead = ["/opt/vendor"]' "$profile" > "$SANDBOX/p.json"; profile="$SANDBOX/p.json"
   git init -q "$SANDBOX/r" && cd "$SANDBOX/r"
-  run sandbox_srt_settings
+  run settings_of
   assert_equal "$(jq -c '.filesystem.allowRead' <<<"$output")" "[\".\",\"$SANDBOX/r/.git\",\"/opt/vendor\",\"~/.agent\",\"$SANDBOX/npm/srt\"]"
   # A plain clone's git dir sits in the writable cwd, so it is denied whole.
   assert_equal "$(jq -c '[.filesystem.allowWrite, .filesystem.denyWrite]' <<<"$output")" "[[\".\",\"~/.agent\"],[\"$(pwd -P)/.git\"]]"
   # From a linked worktree its .git file, in the writable cwd, is denied: it points git at a git dir.
   git -C "$SANDBOX/r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
   git -C "$SANDBOX/r" worktree add -q "$SANDBOX/rw" -b lane && cd "$SANDBOX/rw"
-  run sandbox_srt_settings
+  run settings_of
   assert_equal "$(jq -c '.filesystem.denyWrite' <<<"$output")" "[\"$(pwd -P)/.git\"]"
-  jq -e "$SANDBOX_SHAPE" "$SANDBOX_FILE" >/dev/null
-  jq '.sandbox.filesystem.allowRead = ["rel/path"]' "$SANDBOX_FILE" > "$SANDBOX/bad.json"
-  run jq -e "$SANDBOX_SHAPE" "$SANDBOX/bad.json"
-  assert_failure
+  # A relative path is no profile.
+  jq '.sandbox.filesystem.allowRead = ["rel/path"]' "$profile" > "$SANDBOX/bad.json"; profile="$SANDBOX/bad.json"
+  run settings_of
+  assert_failure 1
+  assert_output "$profile is not a valid sandbox profile"
 }

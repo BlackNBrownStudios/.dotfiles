@@ -35,8 +35,8 @@ pub fn is_ancestor(dir: &str, oid: &str, head: &str) -> bool {
 }
 
 /// `head` descends from `sha` and adds to it outside the base nothing but merges, so a verdict on
-/// `sha` still reads its diff (agent-land's catch_up merges the base in before validate_gate reads
-/// it, through `agent-land store covers`). `base` is read only for a descendant.
+/// `sha` still reads its diff (agent-land's catch_up merges the base in before its validate gate reads
+/// it). `base` is read only for a descendant.
 pub fn adds_only_merges(clone: &str, head: &str, sha: &str, base: impl FnOnce() -> String) -> bool {
     if !is_ancestor(clone, sha, head) {
         return false;
@@ -55,8 +55,7 @@ pub fn adds_only_merges(clone: &str, head: &str, sha: &str, base: impl FnOnce() 
 
 /// Every merge `head` adds to `sha` outside `base` is git's own merge of its two parents (the tree
 /// `git merge-tree --write-tree` makes): a fail verdict holds across such merges, and a merge that
-/// resolved a conflict gets a new validate item. agent-land's validate_gate asks through `agent-land
-/// store fail-holds`.
+/// resolved a conflict gets a new validate item.
 pub fn merges_clean(clone: &str, head: &str, sha: &str, base: &str) -> bool {
     let (not_sha, not_base) = (format!("^{sha}"), format!("^{base}"));
     let args = [

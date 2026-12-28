@@ -554,11 +554,12 @@ pub fn run_as_caller() {
     let _ = AS_CALLER.set(());
 }
 
-/// The session and item ids off `command`, for a hub's action.
+/// Every variable that marks an agent session off `command`, for a hub's action: `settings` takes
+/// an audited run with one of them for a session's `kblab` call, not the human's click (ar-11144).
 fn drop_session_ids(command: &mut Command) {
-    command
-        .env_remove("CLAUDE_CODE_SESSION_ID")
-        .env_remove("AGENT_QUEUE_ITEM");
+    for v in agent_core::settings::AGENT_ENV {
+        command.env_remove(v);
+    }
 }
 
 impl System {
@@ -899,7 +900,9 @@ mod tests {
             .filter(|(_, v)| v.is_none())
             .map(|(k, _)| k.to_string_lossy().into_owned())
             .collect();
-        assert_eq!(removed, ["AGENT_QUEUE_ITEM", "CLAUDE_CODE_SESSION_ID"]);
+        let mut ids = agent_core::settings::AGENT_ENV.to_vec();
+        ids.sort_unstable();
+        assert_eq!(removed, ids);
     }
 
     #[test]

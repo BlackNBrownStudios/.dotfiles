@@ -4,7 +4,7 @@
 # promotion) are in `~/.local/src/docs/stages.md` "Release windows", Cut; the projects in
 # release-cut/projects.json.
 # The forge is the one the project's checkout lands on (so_forgejo_repo, agent-land's rule): GitHub
-# through gh, or Forgejo through the one Forgejo client (session-outcomes.sh so_forgejo_get), where
+# through gh, or Forgejo through the one Forgejo client (forge-pr.sh so_forgejo_get), where
 # each read below has its own branch; Forgejo has no deployments API, so promote is GitHub's alone.
 # A timer, not an event: a sheet edit and a clock reaching the cut time have no event to wait on.
 # It waits on the cut run it dispatches, so the wave-roll step after it in the same release-window
@@ -57,8 +57,8 @@ NOW="${RELEASE_CUT_NOW:-$(date +%Y-%m-%dT%H:%M)}"
 
 # shellcheck source=/dev/null
 . "$HOOKS" || { echo "release-cut: cannot source $HOOKS" >&2; exit 1; }
-# shellcheck source=../lib/session-outcomes.sh
-. "$(dirname "$(readlink -f "$0")")/../lib/session-outcomes.sh"   # origin-repo.sh, so_forgejo_*
+# shellcheck source=../lib/forge-pr.sh
+. "$(dirname "$(readlink -f "$0")")/../lib/forge-pr.sh"   # origin-repo.sh, so_forgejo_*
 # shellcheck source=../lib/dispatch-conf.sh
 . "$(dirname "$(readlink -f "$0")")/../lib/dispatch-conf.sh"   # dispatch_off_list, dispatch_off_project
 # shellcheck source=/dev/null

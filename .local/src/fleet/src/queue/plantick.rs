@@ -9,16 +9,13 @@
 //! is given by `--plan --phase`, or a taken row's brief names.
 
 use super::addops::die;
+use super::planfile;
 use super::planscan::{self, Landed};
 use super::setverbs;
 use crate::plans::{self, Pick};
-use agent_core::files::{flock_within, Mode};
 use std::fs;
 use std::io;
 use std::path::Path;
-
-/// The wait for the plan file's lock, the one plan_phase_append takes.
-const LOCK_S: u64 = 10; // mechanism: as long as plan_phase_append's flock -w
 
 /// Ticks each box `item`, a done item file, landed. A plan that cannot be locked or written is a
 /// warning, never a failed close: plan-drift still reads the open box.
@@ -58,16 +55,10 @@ fn rewrite<T>(
     proof: &str,
     pick: impl FnOnce(&str) -> (T, Option<usize>),
 ) -> io::Result<T> {
-    let Some(_held) = flock_within(fs::File::open(plan)?, Mode::Exclusive, LOCK_S)? else {
-        return Err(io::Error::other("its lock is busy"));
-    };
-    let text = fs::read(plan)?;
-    let (out, row) = pick(&String::from_utf8_lossy(&text));
-    // Written in place: a renamed copy would leave the next writer's lock on the old inode.
-    if let Some(row) = row {
-        fs::write(plan, plans::ticked(&text, row, proof))?;
-    }
-    Ok(out)
+    planfile::rewrite_bytes(plan, false, |text| {
+        let (out, row) = pick(&String::from_utf8_lossy(text));
+        Ok((out, row.map(|row| plans::ticked(text, row, proof))))
+    })
 }
 
 /// What `plan-tick` found for the box it was asked for.
@@ -199,6 +190,25 @@ mod tests {
         assert_eq!(find(PLAN, &Pick::Named("P1 a"), "#42"), Found::Shut);
         assert!(!names_pr("a (o/r#42)", "o/r#4"));
         assert_eq!(find(PLAN, &Pick::Named("d"), "#4"), Found::Shut);
+    }
+
+    // ar-11367: the mark is no part of the words, wherever it sits, and a tick puts its proof after it.
+    #[test]
+    fn a_box_is_named_past_its_row_mark() {
+        let t = "## Phases\n- [ ] port <!-- row:ab-1 --> (after 2)\n- [x] read <!-- row:ab-2 --> (o/r#42)\n";
+        assert_eq!(
+            find(t, &Pick::Named("port (after 2)"), "#42"),
+            Found::Open(1)
+        );
+        let own = "port <!-- row:ab-1 --> (after 2)";
+        assert_eq!(find(t, &Pick::Named(own), "#42"), Found::Open(1));
+        assert_eq!(find(t, &Pick::Named("read (o/r#42)"), "#42"), Found::Ours);
+        // NEGATIVE CONTROL: another PR's tick is not this one's, and other words name no line
+        assert_eq!(find(t, &Pick::Named("read"), "#43"), Found::Shut);
+        assert_eq!(
+            find(t, &Pick::Named("port (after 3)"), "#42"),
+            Found::Unnamed(0)
+        );
     }
 
     #[test]

@@ -1,0 +1,48 @@
+fleet-sessions - where is each live Claude session in its delivery, and does it need anyone?
+
+  fleet-sessions                    one row per session, grouped by bucket, from the state document
+                                    (under a second); its age is the first line, and one older than
+                                    FLEET_STATE_STALE_SECS exits 1 naming --fresh. On a fleet worker
+                                    it reads the document the lease holder pushed
+  fleet-sessions --fresh            the same table from a full pass (about a minute)
+  fleet-sessions --json             the same, one JSON object per line (for the shepherd)
+  fleet-sessions --write            --json, and the fleet state document every view renders
+                                    ($FLEET_STATE_FILE; schema and vocabulary in
+                                    .local/src/docs/fleet-states.md), each session with its
+                                    eta from `fleet-bench eta`, and fleet_sessions.prom (lease holder only)
+  fleet-sessions mark <sid> <fact>  record that <fact> was nudged, so it is nudged once
+  fleet-sessions mark --close <sid>  record that the session was typed its close, once for good
+  fleet-sessions mark --release <sid>  give back a close claim nothing was typed into
+                                    (each claim or release is also appended to nudges.jsonl)
+  fleet-sessions nudged <sid> <fact>  exit 0 when <fact> is already marked for <sid> (the check
+                                    mark makes), for fleet-shepherd say, which marks after it sends
+  fleet-sessions escalate <sid> <fact>  record that <fact> went to the human, so it pages once
+                                    (a NEEDS fact the row no longer reads is refused, exit 1)
+                                    (both refuse, exit 3, outside the pass holding the
+                                    shepherd lease: fleet-shepherd holds)
+  fleet-sessions label <who> [+name|-name|^name ...]  set, clear, flip or (no ops) print a
+                                    session's labels; each change also lands on its tmux window
+                                    (a gone session, by its full id: -name only, ar-10529)
+  fleet-sessions tick               --write after a fetch, plus the stage changes since the
+                                    last tick appended to watch.log (fleet-state.service, every
+                                    minute and on each ask change); the hub Sessions tab. Only
+                                    the fleet lease holder ticks; elsewhere it skips, exit 0.
+                                    A write that lowers the live count wakes a fleet-dispatch kick.
+                                    It then closes the agent's Playwright browsers idle over 1h and
+                                    any beyond the 4 most recent (src/sessions/browsers.rs)
+  fleet-sessions explain <who>      one session from the state document: its task, plan, PRs,
+                                    where its time went, and what it is doing
+  fleet-sessions close [--json]     the close analysis from the state document: each session's
+                                    verdict (now, after <step>, keep), progress, eta and why,
+                                    close-now first (src/sessions/close.rs; the shepherd skill's triage verb)
+  fleet-sessions close --self [<sid>]  this session's verdict from a fresh pass, as at the end of
+                                    its turn, then its blockers; exit 0 on now (/wind-down auto). On a
+                                    fleet worker it reads the lease holder's pushed document, not a pass,
+                                    with an open PR read again from this worker's refreshed PR store
+  fleet-sessions close --judge [<sid>]  each session row on stdin (one JSON object per line, as in the
+                                    state document) with its verdict judged again, as <sid> asking
+                                    about itself when named (fleet-close-diff)
+  fleet-sessions stages [--from EPOCH] [--to EPOCH] [--json]  watch.log replayed over a window
+                                    (default the last 24h): minutes and episodes per stage and
+                                    reason, CI runs and reruns, PR open to merged, conflicts,
+                                    phase ticks, per project (.local/lib/fleet-stages.py)

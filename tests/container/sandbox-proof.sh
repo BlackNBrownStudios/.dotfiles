@@ -2,13 +2,13 @@
 # sandbox-proof.sh - prove a lane sandbox profile against the real sandbox runtime, in a
 # disposable container, never on this account and never with a live model call.
 #
-# Two modes, one per way lib/sandbox.sh applies a profile; the check labels below say what each
+# Two modes, one per way `agent-core sandbox` applies a profile; the check labels below say what each
 # proves, and every denial has an unsandboxed control that must succeed.
-#   default: a claude lane: srt with the real sandbox_claude_settings from this checkout, run from
+#   default: a claude lane: srt with the real claude-settings of this checkout, run from
 #            a worktree, with a second worktree added after the settings are taken, then from a
 #            plain clone.
 #   --srt:   a harness that names `sandbox:` in harnesses.json (fleet-dispatch's opencode launch):
-#            the real sandbox_srt_settings and sandbox_env_clear from this checkout, with the
+#            the real srt-settings and env-clear of this checkout, with the
 #            launch's --ro config and key and --rw config_dir; its negative control turns the
 #            profile's denyRead and the env clear off. The listed host may be a LAN name the
 #            container cannot reach: its unsandboxed control then fails, the sandbox check prints
@@ -24,7 +24,7 @@ MODE=claude
 [ "${1:-}" != --srt ] || { MODE=srt; shift; [ -n "${1:-}" ] || { echo "--srt needs a profile: the default lane profile lists GitHub, which this mode must deny" >&2; exit 2; }; }
 PROFILE="$(readlink -f "${1:-$HOME/.config/agentctl/sandbox/lane.json}")"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB="$HERE/../../.local/src/agent-run/lib/sandbox.sh"
+REPO="$(readlink -f "$HERE/../..")"
 # The pin the installer puts on this host, so the proof runs the srt a lane runs.
 SRT_VERSION="${SRT_VERSION:-$(grep -oE 'sandbox-runtime@[0-9.]+' "$HERE/../../.local/src/installation_scripts/packages.conf" | awk 'NR==1' | cut -d@ -f2 || true)}"
 [ -n "$SRT_VERSION" ] || { echo "no sandbox-runtime pin in packages.conf; set SRT_VERSION" >&2; exit 2; }
@@ -50,12 +50,19 @@ USER lane
 WORKDIR /home/lane
 EOF
 
+# agent-core as this checkout builds it, with the pinned toolchain, on the proof image's glibc.
+BIN="$(mktemp -d)"
+trap 'rm -rf "$BIN"' EXIT
+"$DOCKER" run --rm -v "$REPO:/repo:ro" -v "$BIN:/out" "rust:$(cat "$REPO/tests/rust-toolchain")-trixie" sh -ec \
+  'cargo build -q --release --locked --features front --bin agent-core --manifest-path /repo/.local/src/fleet/Cargo.toml --target-dir /tmp/target
+   cp /tmp/target/release/agent-core /out/'
+
 # bwrap needs user namespaces and its own /proc, which docker's default seccomp and apparmor
 # profiles and its masked /proc paths refuse ("Can't mount proc on /proc"). The profile keeps its
-# name (lib/sandbox.sh loads SANDBOX_PROFILE=<name> from its dir).
-exec "$DOCKER" run --rm -i --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
+# name (`sandbox load` reads SANDBOX_PROFILE=<name> from AGENTCTL_SANDBOX_DIR).
+"$DOCKER" run --rm -i --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
   -e MODE="$MODE" -e LISTED="$LISTED" -e NAME="$(basename "$PROFILE" .json)" \
-  -v "$PROFILE:/profiles/$(basename "$PROFILE"):ro" -v "$(readlink -f "$LIB"):/sandbox.sh:ro" -v "$(readlink -f "$HERE/../../.local/src/agent-run"):/agent-run:ro" "$IMAGE" bash -s <<'INNER'
+  -v "$PROFILE:/profiles/$(basename "$PROFILE"):ro" -v "$BIN/agent-core:/usr/local/bin/agent-core:ro" "$IMAGE" bash -s <<'INNER'
 set -uo pipefail
 fail=0
 check() { # check <want ok|denied> <label> <cmd...>
@@ -70,6 +77,8 @@ echo 'oauth_token: FAKE' > ~/.config/gh/hosts.yml
 git init -q ~/repo && git -C ~/repo commit -q --allow-empty -m init && git -C ~/repo worktree add -q ~/wt -b lane
 common="$(git -C ~/wt rev-parse --path-format=absolute --git-common-dir)"
 cd ~/wt
+export AGENTCTL_SANDBOX_DIR=/profiles SANDBOX_PROFILE=$NAME GH_TOKEN_FILE=''
+profile=$(agent-core sandbox load) || exit 1
 
 if [ "$MODE" = srt ]; then
   # The launch's own files, as fleet-dispatch passes them: the harness config and key read-only,
@@ -77,15 +86,10 @@ if [ "$MODE" = srt ]; then
   mkdir -p ~/.dotfiles-private ~/state/cfgdir/run/tmp ~/conf
   echo 'PRIVATE-RULE' > ~/.dotfiles-private/AGENTS.md
   echo '{"model": "x"}' > ~/conf/eval.json; echo 'sk-fake' > ~/state/fleet.key
-  role_die() { echo "refused: $*"; exit 78; }
-  # shellcheck source=/dev/null
-  . /sandbox.sh
-  SANDBOX_DIR=/profiles SANDBOX_PROFILE=$NAME GH_TOKEN_FILE=''
-  sandbox_load
-  why=$(sandbox_srt_refusal); [ -z "$why" ] || { echo "srt cannot hold a run here: $why"; exit 1; }
-  sandbox_srt_settings --ro ~/conf/eval.json --ro ~/state/fleet.key --rw ~/state/cfgdir > ~/srt.json
+  agent-core sandbox srt-settings "$profile" --ro ~/conf/eval.json --ro ~/state/fleet.key --rw ~/state/cfgdir > ~/srt.json \
+    || { echo "srt cannot hold a run here: $(cat ~/srt.json)"; exit 1; }
   jq '.filesystem.denyRead = []' ~/srt.json > ~/srt-open.json
-  jail="$(sandbox_env_clear) TMPDIR=$HOME/state/cfgdir/run/tmp"
+  jail="$(agent-core sandbox env-clear) TMPDIR=$HOME/state/cfgdir/run/tmp"
   export LITELLM_MASTER_KEY=sk-master-fake
   # argv after --, never one string: srt takes a lone quoted string as a command NAME.
   sb() { eval "$jail"' srt --settings ~/srt.json -- "$@"'; }
@@ -144,15 +148,14 @@ if [ "$MODE" = srt ]; then
   exit "$fail"
 fi
 
-# srt settings: the .sandbox keys of the real sandbox_claude_settings, plus the cwd (Claude Code
+# srt settings: the .sandbox keys of the real claude-settings, plus the cwd (Claude Code
 # makes it writable itself, srt does not). Taken now, as a lane takes them when it starts; the
 # worktree added below comes after.
-role_die() { echo "refused: $*"; exit 78; }
-# shellcheck source=/dev/null
-. /sandbox.sh
-SANDBOX_DIR=/profiles SANDBOX_PROFILE=$NAME GH_TOKEN_FILE=''
-sandbox_load
-sandbox_claude_settings | jq --arg cwd "$HOME/wt" '.sandbox | {network: {allowedDomains: (.network.allowedDomains // []), deniedDomains: []},
+# claude-settings refuses a host with no claude; the proof runs srt, so a stub answers its version.
+mkdir -p /tmp/stub && printf '#!/bin/sh\necho 9999.0.0\n' > /tmp/stub/claude && chmod +x /tmp/stub/claude
+claude_settings() { PATH="/tmp/stub:$PATH" agent-core sandbox claude-settings "$profile"; }
+claude_settings > ~/claude.json || { cat ~/claude.json; exit 1; }
+jq < ~/claude.json --arg cwd "$HOME/wt" '.sandbox | {network: {allowedDomains: (.network.allowedDomains // []), deniedDomains: []},
   filesystem: {denyRead: (.filesystem.denyRead // []), allowWrite: ((.filesystem.allowWrite // []) + [$cwd]), denyWrite: (.filesystem.denyWrite // [])}}' > ~/with-common.json
 jq '.filesystem.allowWrite |= map(select(startswith($c) | not))' --arg c "$common" ~/with-common.json > ~/no-common.json
 git -C ~/repo worktree add -q ~/late -b late
@@ -195,19 +198,20 @@ check denied "sandbox without the git paths: git commit" srt --settings ~/no-com
 
 # A plain clone: its git dir is the common dir, writable whole, so a commondir the lane wrote would
 # point every later git run there at another dir's config and hooks. The settings deny commondir
-# but never make it; sandbox-hold keeps it (holding .) only while a lane runs, as a claude lane
+# but never make it; `sandbox hold` keeps it (holding .) only while a lane runs, as a claude lane
 # does, so git honours core.bare there before and after (ar-8869).
 git init -q ~/plain && git -C ~/plain commit -q --allow-empty -m init
 cd ~/plain
 pgit="$(git rev-parse --path-format=absolute --git-dir)"
-sandbox_claude_settings | jq --arg cwd "$HOME/plain" '.sandbox | {network: {allowedDomains: (.network.allowedDomains // []), deniedDomains: []},
+claude_settings > ~/claude-plain.json || { cat ~/claude-plain.json; exit 1; }
+jq < ~/claude-plain.json --arg cwd "$HOME/plain" '.sandbox | {network: {allowedDomains: (.network.allowedDomains // []), deniedDomains: []},
   filesystem: {denyRead: (.filesystem.denyRead // []), allowWrite: ((.filesystem.allowWrite // []) + [$cwd]), denyWrite: (.filesystem.denyWrite // [])}}' > ~/plain.json
 jq '.filesystem.denyWrite |= map(select(endswith("/commondir") | not))' ~/plain.json > ~/plain-open.json
 sbp() { srt --settings ~/plain.json -- "$@"; }
 check ok     "plain clone: the settings leave no commondir" test ! -e "$pgit/commondir"
 # A lane that runs until ~/go is written; the pipe ends once its release watcher has gone.
 mkfifo ~/held ~/go
-( /agent-run/sandbox-hold sh -c 'echo > "$1"; cat "$2" >/dev/null' _ ~/held ~/go 9>&1 >/dev/null | cat ) &
+( agent-core sandbox hold sh -c 'echo > "$1"; cat "$2" >/dev/null' _ ~/held ~/go 9>&1 >/dev/null | cat ) &
 lane=$!
 read -r _ < ~/held
 check ok     "plain clone: commondir holds . while a lane runs" test "$(cat "$pgit/commondir")" = .

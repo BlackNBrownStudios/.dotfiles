@@ -319,7 +319,7 @@ pub struct Workflows {
 }
 
 /// One workflow file, and whether its name or a step says it ships something (`DEPLOY_NAMES`,
-/// `DEPLOY_MARKERS` in release-state).
+/// `DEPLOY_MARKERS` in the fleet crate's release_state::links).
 #[derive(Deserialize, Debug, Default, Clone, PartialEq)]
 #[serde(default)]
 pub struct Workflow {

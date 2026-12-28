@@ -234,7 +234,7 @@ fn the_spend_table_opens_on_the_live_day_by_who_and_g_v_and_the_day_keys_drive_i
     };
     let s = page(&v);
     assert!(
-        s.contains("SPEND TABLE  last 24h: 3 sessions"),
+        s.contains("SPEND TABLE  last 24h\n"),
         "the live last 24h is the default: {s}"
     );
     assert!(s.lines().all(|l| l.chars().count() <= 80), "{s}");
@@ -276,10 +276,10 @@ fn the_spend_table_opens_on_the_live_day_by_who_and_g_v_and_the_day_keys_drive_i
     // , leaves the live day for the newest snapshot, and . returns.
     v.fold(KeyCode::Char(','), None, None);
     let s = page(&v);
-    assert!(s.contains("SPEND TABLE  2026-11-09: 1 sessions"), "{s}");
+    assert!(s.contains("SPEND TABLE  2026-11-09\n"), "{s}");
     v.fold(KeyCode::Char('.'), None, None);
     let s = page(&v);
-    assert!(s.contains("SPEND TABLE  last 24h: 3 sessions"), "{s}");
+    assert!(s.contains("SPEND TABLE  last 24h\n"), "{s}");
 }
 
 #[test]
@@ -635,7 +635,7 @@ fn spend_charts_the_days_and_ranks_the_picked_days_sessions_by_session_within_80
     );
     v.fold(KeyCode::Char(','), None, None);
     let s = page(&v);
-    assert!(s.contains("SPEND TABLE  2026-11-07: 2 sessions"), "{s}");
+    assert!(s.contains("SPEND TABLE  2026-11-07\n"), "{s}");
     v.fold(KeyCode::Char('v'), None, None);
     v.fold(KeyCode::Char('v'), None, None);
     let s = page(&v);

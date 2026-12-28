@@ -19,7 +19,9 @@
 
 # The policy's criteria by what they do to an ask: a human one that holds sends it to the human,
 # and so does a needed one that fails. Named here so the derive and the hard stops read one list.
-JUDGE_HUMAN_CRITERIA='knowledge external taste unclear-ask against-precedent fleet-scope ci-capacity'
+# The first one met is the ask's `judge_rule`; takes-away leads, since the daily batch reads that
+# rule to leave such an ask to the pager.
+JUDGE_HUMAN_CRITERIA='takes-away knowledge external taste unclear-ask against-precedent fleet-scope ci-capacity'
 JUDGE_NEEDED_CRITERIA='reversible'
 # JUDGE_HARD_STOPS: what a DELAY_RULES row can never name, so no wait ever answers it: every rule
 # the policy defines (tests/integ/agent_ask/agent_ask_judge.bats holds this list to it), `other`, which no type
@@ -45,21 +47,6 @@ _judge_core() {
 
 # judge_rules <policy>: its rule ids, one per line.
 judge_rules() { _judge_core rules "$1"; }
-
-# judge_conf <key> <default>: AGENT_ASK_<key> when set (empty too), else ask-judge.conf's <key>,
-# else the default. The set check stays here: the caller's AGENT_ASK_* need not be exported.
-judge_conf() {
-  local env="AGENT_ASK_$1"
-  if [ -n "${!env+x}" ]; then printf '%s' "${!env}"; return 0; fi
-  _judge_core conf "$1" "$2"
-}
-
-# judge_work_level <policy> <asks root> <item json>: a queue item's work, its PR's changed paths on
-# stdin, rated on the ask levels, out one line "<level><TAB><evidence>": critical (a Judge
-# authority name, or an ask the judge flagged human-only), fleet (a Fleet floor name) or repo.
-# rc 2 when the policy cannot be read: a failed read must not open the door (JUDGE_HARD_STOPS).
-# agent-land holds a critical landing for a second agent's verdict (validate_gate).
-judge_work_level() { _judge_core work-level "$1" "$2" "$3"; }
 
 # judge_call_id: a fresh call id, in the form agentctl-run gives its own.
 judge_call_id() { _calls_core id; }

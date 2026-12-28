@@ -65,6 +65,27 @@ allowed() { assert_success; assert_output ''; }
   done
 }
 
+@test "setting a user.* key in a repo's config is denied, naming git -c" {
+  local c
+  for c in 'git config user.name v' 'git config user.email v@x; git config user.name v' 'git config --local user.email v@x' \
+    'git -C /w config user.name v' 'cd /w && git config set user.name v' 'git config --worktree user.signingkey k' \
+    'git config --replace-all user.name v' 'git config User.Email v@x' "bash -c 'git config user.email v@x'"; do
+    run at "$c"
+    denied
+  done
+  assert_output --partial 'git -c user.name='
+}
+
+@test "reading or unsetting an identity, one command's -c and a global or file write pass" {
+  local c
+  for c in 'git config user.name' 'git config --get user.email' "git config --get-regexp '^user\\.'" \
+    'git config --local --unset-all user.name' 'git config unset user.email' 'git -c user.name=v -c user.email=v@x commit -m y' \
+    'git config --global user.name Kenneth' 'git config --file /tmp/c user.name v' 'git config core.editor vim'; do
+    run at "$c"
+    allowed
+  done
+}
+
 @test "a payload for another tool is allowed" {
   run bash -c "jq -nc '{tool_name:\"Read\", tool_input:{file_path:\"/x\"}}' | python3 '$WALKER'"
   allowed

@@ -955,7 +955,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
 }
 
 @test "validate: --verdict pass posts the review status while the item records another open PR, which settle_prior still waits on (ar-8229)" {
-  # NEGATIVE CONTROL: before ar-8229 settle_prior died on the open code PR before review_verdict ran, so the doc
+  # NEGATIVE CONTROL: before ar-8229 settle_prior died on the open code PR before the verdict gate ran, so the doc
   # PR got no review status (.dotfiles-private#246 beside open .dotfiles#4799, 2026-12-06).
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
@@ -993,7 +993,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   CLAUDE_CODE_SESSION_ID=s-author AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note ok
   assert_failure 2
   assert_output --partial 'session s-author also worked crit: the verdict must come from another agent'
-  # no session id: validate_gate could not tell the verdict's session from the author's
+  # no session id: validate gate could not tell the verdict's session from the author's
   CLAUDE_CODE_SESSION_ID='' AGENT_QUEUE_ITEM=validate-crit-01234567 run "$LAND" 42 --item crit --verdict pass --note ok
   assert_failure 2
   assert_output --partial '--verdict needs CLAUDE_CODE_SESSION_ID'
@@ -1228,7 +1228,7 @@ ask_answer() { sed -i -E '/^(status|answer|answered_by): ?/d' "$1"; printf 'stat
   assert_equal "$(jq -r '[.status, .cancel_as] | join(" ")' <<<"$output")" "cancelled duplicate"
 }
 
-@test "files that cannot be read on an open PR refuse the merge (workflow_gate, before the checks)" {
+@test "files that cannot be read on an open PR refuse the merge (workflow gate, before the checks)" {
   touch "$NOTES_FIXTURE/files.fail"
   run "$LAND" 42 --item ship
   assert_failure 1

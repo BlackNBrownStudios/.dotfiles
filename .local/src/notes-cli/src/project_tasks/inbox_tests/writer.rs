@@ -270,7 +270,7 @@ fn a_watch_red_from_fleet_benchs_own_shell_waits_in_the_outbox_and_is_paused_lik
     let s = |v: &str| Some(v.to_string());
     for key in [
         "check(watch): intake-stuck tripped since",
-        "check(watch): chain-chain_inbox_drift",
+        "check(watch): chain-chain_drift",
         "check(watch): fleet-liveness tripped since",
     ] {
         let red = Writer::of(None, None, s("fleet-bench"), None, &[], false).keyed(s(key));
@@ -459,6 +459,26 @@ fn a_key_dropped_more_than_a_week_ago_is_proposed_again() {
     // ar-9640: the key's next trip is another line, which the drop does not hold.
     let next = format!("{key} 2026-11-03");
     assert!(!proposed_earlier(&v.p, "scratch", key, &next).unwrap());
+}
+
+/// A watch shelved at normal that escalates in the same trip still gets its row: the drop of a
+/// line that was not critical holds no critical one (ar-10988).
+#[test]
+fn a_shelved_normal_row_does_not_hold_the_same_trip_at_high() {
+    let v = vault("keyed-escalates", "", "");
+    let key = "check(watch): bench-stale tripped since";
+    let normal = format!("#from/x {key} 2026-12-08 #normal #why/fault");
+    let high = format!("#from/x {key} 2026-12-08 #high #why/runtime-fault");
+    let drop = |text: &str| {
+        let e = crate::ingest::Event::new("dropped", "outbox", "", text);
+        crate::ingest::record(&v.p, &e);
+    };
+    drop(&normal);
+    assert!(proposed_earlier(&v.p, "scratch", key, &normal).unwrap());
+    assert!(!proposed_earlier(&v.p, "scratch", key, &high).unwrap());
+    // NEGATIVE CONTROL: a critical line triage turned away holds the next one.
+    drop(&high);
+    assert!(proposed_earlier(&v.p, "scratch", key, &high).unwrap());
 }
 
 /// A key with no incident marker after it (`fix(unit): u failed: <result>`, a `fix(logs)` key

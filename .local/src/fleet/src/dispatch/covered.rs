@@ -63,6 +63,32 @@ fn page_stage<'a>(page: &str, ladder: &[&'a str]) -> Option<&'a str> {
     head_tag(&String::from_utf8_lossy(&text), ladder)
 }
 
+/// The stage ladder's words, `notes projects --stages`; None, said, when notes printed none.
+pub(super) fn ladder(who: &str) -> Option<String> {
+    let stages = sys::var("LAB_STAGES")
+        .unwrap_or_else(|| sys::read(&["notes", "projects", "--stages"], None).out);
+    if stages.split_whitespace().next().is_none() {
+        say(
+            sys::TOOL,
+            &format!("{who}notes projects --stages printed nothing: no project stage can be read"),
+        );
+        return None;
+    }
+    Some(stages)
+}
+
+/// A profile's projects, `(name, sheet)` each.
+pub(super) fn projects(profile: &str) -> Vec<(String, String)> {
+    let list = super::candidates::notes(profile, &["projects"]);
+    list.lines()
+        .filter_map(|l| {
+            let mut f = l.split('\t');
+            let name = f.next().filter(|n| !n.is_empty())?;
+            Some((name.to_string(), f.next().unwrap_or("").to_string()))
+        })
+        .collect()
+}
+
 pub fn verb(_: &[String]) -> i32 {
     let conf = Conf::load().and_then(|c| Ok((c.need("DISPATCH_PROFILES")?, switches::off_list()?)));
     let (profiles, off) = match conf {
@@ -85,31 +111,22 @@ pub fn verb(_: &[String]) -> i32 {
             return 1;
         }
     }
-    let stages = sys::var("LAB_STAGES")
-        .unwrap_or_else(|| sys::read(&["notes", "projects", "--stages"], None).out);
-    let ladder: Vec<&str> = stages.split_whitespace().collect();
-    if ladder.is_empty() {
-        say(
-            sys::TOOL,
-            "covered: notes projects --stages printed nothing: no project stage can be read",
-        );
+    let Some(stages) = ladder("covered: ") else {
         return 1;
-    }
+    };
+    let ladder: Vec<&str> = stages.split_whitespace().collect();
     let map = project_map::Registry::from_path(&sys::map_path());
     let mut out = BTreeSet::new();
     for profile in profiles.split_whitespace() {
-        let list = sys::read(&["notes", "--profile", profile, "projects"], None).out;
-        for l in list.lines() {
-            let mut f = l.split('\t');
-            let (name, sheet) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
-            if name.is_empty() || turned_off(&off, name) {
+        for (name, sheet) in projects(profile) {
+            if turned_off(&off, &name) {
                 continue;
             }
-            let repo = map.as_ref().and_then(|m| m.repo_path(name));
+            let repo = map.as_ref().and_then(|m| m.repo_path(&name));
             if repo.is_some_and(|r| Path::new(r).is_dir())
-                && stage(sheet, &ladder).is_some_and(|s| dispatchable(s, &ladder))
+                && stage(&sheet, &ladder).is_some_and(|s| dispatchable(s, &ladder))
             {
-                out.insert(name.to_string());
+                out.insert(name);
             }
         }
     }

@@ -14,6 +14,8 @@ use std::io::{BufRead, IsTerminal, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitCode};
 
+#[cfg(test)]
+use fleet_tools as _; // examples/agent-core.rs
 use hub_core::action_table::{self, Args, Confirm, Ctx, Def};
 use hub_core::audit;
 use hub_core::session_actions::{self as sa, System};

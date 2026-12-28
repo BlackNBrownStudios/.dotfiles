@@ -193,6 +193,28 @@ faulted() { ranked "$@"; sed -i '$s/}$/,"fault":true}/' "$NOTES_FIXTURE/board.ro
   assert_equal "$(wc -l < "$SANDBOX/prfiles.calls")" 2
 }
 
+# 2026-12-21 (ar-11164): 8 of 15 false waits were on a path the holder's task named and its PR never changed.
+@test "runnable: an item in review or with a PR open holds what it changes, not a path its task only names, so work on that path starts (ar-11164)" {
+  stub_pr_files "printf 'lib/pr%s.sh\n' \"\$2\""
+  task_item inreview '' review agent-runtime 'fix lib/pr1.sh, seen in docs/one.md'
+  sed -i '/^---$/i pr: o/x#1' "$AGENT_QUEUE_DIR"/review/*-inreview.md
+  worktree_changing pushed-wt lib/unpushed.sh
+  task_item pushed lab:pushed-wt running agent-runtime 'fix lib/pr2.sh, seen in docs/two.md'
+  sed -i '/^---$/i open_pr: o/x#2' "$AGENT_QUEUE_DIR"/running/*-pushed.md
+  worktree_changing nopr-wt lib/own.sh
+  task_item nopr lab:nopr-wt review agent-runtime 'look at docs/three.md'
+  # NEGATIVE CONTROL: a running item with no PR yet holds what its task names.
+  task_item early '' running agent-runtime 'fix docs/four.md'
+  run lock_holders
+  assert_success
+  assert_equal "$(cut -d: -f2 <<<"$output" | sort | paste -sd' ')" 'docs/four.md lib/own.sh lib/pr1.sh lib/pr2.sh lib/unpushed.sh'
+  local n
+  for n in one two three four; do task_item "$n" '' queued agent-runtime "edit docs/$n.md"; done
+  run runnable
+  assert_success
+  assert_equal "$(jq -r .slug <<<"$output" | sort | paste -sd,)" 'one,three,two'
+}
+
 # 2026-12-21 (ar-11166): forge-pr files asked GitHub for every PR, a 404 for home-config's, so its items locked by task text.
 @test "lock_holders: a Forgejo PR's files are read from its own forge, a GitHub PR's from gh, for one checkout with both remotes (ar-11166)" {
   git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
@@ -226,7 +248,7 @@ case "${*: -1}" in */api/v1/repos/o/game/pulls/12/files\?*) echo "[{\"filename\"
   assert_equal "$(sort <<<"$output" | paste -sd' ')" "$(printf 'live\tagent-runtime:lib/a.sh prlive\tagent-runtime:lib/pr.sh')"
   assert_equal "$(find "$FLEET_DISPATCH_DIR" -type f 2>/dev/null)" ''
   # NEGATIVE CONTROL: both lists were kept, in the machine's own state.
-  assert_equal "$(find "$HOME/.local/state/agentctl/dispatch/lock-files" -type f -printf '%f\n' | sort | paste -sd' ')" 'pr-o_x_4 wt-live-wt'
+  assert_equal "$(find "$HOME/.local/state/agentctl/dispatch/lock-files" -type f -printf '%f\n' | sort | paste -sd' ')" 'pr-o_x_4 wt-live-wt-1793491200'
 }
 
 @test "runnable: a PR whose file list is past the 128 KB argv cap still lists the queue, and a failed read fails next_items (2026-12-18)" {
@@ -339,6 +361,7 @@ holders() { lock_holders | cut -f1 | sort -u | paste -sd' '; }
   pr_files_stub
   # parked <slug> <pr> <open_pr> <landed_by> [marker title] [state] [marker date] -- the marker is reap's $DIR/stuck/<slug>
   parked() {
+    [ -z "$2" ] || worktree_changing "game-$1" "src/$1.c"   # a landed PR locks nothing, so each holds by its own diff
     started_item "$1" "lab:game-$1" run '' '' "${6:-review}"
     sed -i -e "/^---\$/i pr: $2" -e "/^---\$/i open_pr: $3" -e "/^---\$/i landed_by: $4" -e "/^---\$/i partial: yes" \
       "$AGENT_QUEUE_DIR/${6:-review}"/*-"$1".md
@@ -541,14 +564,6 @@ man   unjudged  app app row  [#high, alpha]  blocked: no worker covers app: it i
   # Empty scope turns it off: back to the feed rank.
   DISPATCH_CLEANUP_PROJECTS="" run cmd_suggest --json
   assert_equal "$(jq -r .key <<<"$output" | paste -sd' ')" 'game fix app feat app docs app split app fix app stale app delete'
-}
-
-@test "row_priority: a cleanup row of an AI system promotes as high whatever its #low; a feature there stays low" {
-  export DISPATCH_CLEANUP_PROJECTS="app"
-  assert_equal "$(row_priority '- [ ] chore(app): prune the cache #low' app)" high
-  assert_equal "$(row_priority '- [ ] feat(app): a new page #low' app)" low
-  assert_equal "$(row_priority '- [ ] chore(app): prune the cache #low' game)" low
-  assert_equal "$(row_priority '- [ ] chore(app): prune the cache #low')" low
 }
 
 @test "rank: a #requested row goes first, then cleanup, then the feed rank; why names due and #requested, and a lookalike tag is not #requested" {
@@ -823,10 +838,26 @@ not json'
   assert_output ''
 }
 
+# ar-10975: a failed walk-facts call recorded the verdict under an empty signature, which no row matches.
+@test "size_back: a signature that cannot be read records no verdict, so the row is judged again" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 "- [ ] unsized $T <!-- id:gm-1 -->"
+  mkdir -p "$FLEET_DISPATCH_DIR"; : > "$VERDICTS"
+  local cands v='{"project":"game","owner":"agent","key":"gm-1","size":"S","verdict":"dispatch","rule":"fits"}'
+  cands=$(cmd_candidates)
+  run store_fails walk-facts size_back "$cands" "$v"
+  assert_output --partial 'the store could not read the facts of this row: - [ ] unsized'
+  [ ! -s "$VERDICTS" ] || fail "a verdict was recorded: $(cat "$VERDICTS")"
+  # Control: the same call with the store answering records it under the row's signature.
+  run size_back "$cands" "$v"
+  assert_success
+  run jq -r '.key + " " + .line' "$VERDICTS"
+  assert_output --regexp '^gm-1 [0-9a-f]{12}$'
+}
+
 @test "item_brief: an item held on an ask is told the human's answer, in the cloud brief too" {
   export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
   printf 'id: d1\nquestion: which label?\nstatus: answered\nanswer: a\nanswered_by: human\noptions: a|b\noption_notes: accept it|write by hand\n' > "$AGENT_ASK_ROOT/game/d1.md"
-  agent-ask() { "$REPO_ROOT/.local/bin/agent-ask" "$@"; }
   it() { jq -cn --arg t "$1" '{slug: "s", mode: "oneshot", title: "plain task", task: "plain task", tags: $t}'; }
   local line='The human already decided this in ask d1, so follow it: which label? Answer: a (accept it)'
   run item_brief "$(it 'ask:d1=a+b')"
@@ -838,8 +869,14 @@ not json'
   refute_output --partial 'already decided'
 }
 
-@test "item_brief and resume_brief: the item's comments since its last run start reach turn 1, five at most" {
-  agent-ask() { :; }
+# resumable: codex resumes, and thread th-1 has its rollout here, so a codex item naming it gets the resume brief.
+resumable() {
+  echo '{"harnesses": {"codex": {"headless": true, "resume": true}}}' > "$SANDBOX/resume.json"; HARNESSES=$SANDBOX/resume.json
+  CODEX_SESSIONS=$SANDBOX/threads; mkdir -p "$CODEX_SESSIONS"; : > "$CODEX_SESSIONS/rollout-1-th-1.jsonl"
+}
+
+@test "item_brief, fresh and resumed: the item's comments since its last run start reach turn 1, five at most" {
+  resumable
   local c='[{"at":"2026-12-10T01:00:00Z","by":"human","text":"old"},{"at":"2026-12-10T03:00:00Z","by":"human","text":"keep the old flag"}]'
   it() { jq -cn --argjson c "$c" --arg x "$1" '{slug: "s", mode: "oneshot", title: "t", task: "plain task", tags: "", comments: $c} + ($x | fromjson)'; }
   # Never run: every comment.
@@ -852,14 +889,17 @@ not json'
   refute_output --partial 'human: old'
   run item_brief "$(it '{"first_started":"2026-12-10T02:00:00Z"}')" claude-cloud
   assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
-  run resume_brief "$(it '{"started":"2026-12-10T02:00:00Z"}')"
+  run item_brief "$(it '{"started":"2026-12-10T02:00:00Z","agent":"codex","sessions":"th-1"}')" codex
+  assert_line --index 0 --partial 'Your last run on it'
   assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
   refute_output --partial 'human: old'
   # A comment filed in the second the run started is kept (the cutoff is inclusive: a repeat beats a lost direction).
-  run resume_brief "$(it '{"started":"2026-12-10T03:00:00.500Z"}')"
+  run item_brief "$(it '{"started":"2026-12-10T03:00:00.500Z","agent":"codex","sessions":"th-1"}')" codex
+  assert_line --index 0 --partial 'Your last run on it'
   assert_line '  2026-12-10T03:00:00Z human: keep the old flag'
   # Negative control: no comment after the start, or none at all, prints no heading.
-  run resume_brief "$(it '{"started":"2026-12-10T04:00:00Z"}')"
+  run item_brief "$(it '{"started":"2026-12-10T04:00:00Z","agent":"codex","sessions":"th-1"}')" codex
+  assert_line --index 0 --partial 'Your last run on it'
   refute_output --partial 'Comments left'
   run item_brief "$(jq -c 'del(.comments)' <<<"$(it '{}')")"
   refute_output --partial 'Comments left'
@@ -921,8 +961,11 @@ not json'
     '{"slug": "rel", "mode": "oneshot", "project": "game", "title": "ship the games", "task": "ship the games", "type": "release"}'; do
     marked "$(item_brief "$b")"
   done
-  marked "$(resume_brief '{"slug": "s", "end_reason": "limit"}')"
-  marked "$(resume_brief '{"slug": "s"}')"
+  resumable
+  b=$(item_brief '{"slug": "s", "agent": "codex", "sessions": "th-1", "end_reason": "limit"}' codex)
+  [[ "$b" == *'Your last run on it'* ]] || fail "not the resume brief: $b"
+  marked "$b"
+  marked "$(item_brief '{"slug": "s", "agent": "codex", "sessions": "th-1"}' codex)"
   marked "$(trainee_batch_task trainee-batch-1 '{"slug": "s", "task": "x", "trainee": "trn"}')"
   # Negative control: the raw task alone is the human's words, unmarked.
   run marked "plain task"
@@ -974,12 +1017,8 @@ not json'
   refute_output --partial 'wind-down'
   refute_output --partial 'only that step is blocked'
   # a release board row dispatches by default (ar-7792: /release never cuts, so CD ships it with no ask)
-  load_kinds
-  assert_equal "$(kind_off release game beta)" ''
-  # the switch still holds one when the human turns it off (negative control), in a subshell so the
-  # registry the rest of this test reads is untouched
-  jq '.release.enabled = false' "$DISPATCH_KINDS" > "$SANDBOX/kinds-off.json"
-  (DISPATCH_KINDS="$SANDBOX/kinds-off.json"; KINDS_LOADED=0; load_kinds; assert_equal "$(kind_off release game beta)" 'kind release is off')
+  # (switched off, it stays on the board: fleet_dispatch_run_gates_part2.bats "a kind that is off")
+  assert_equal "$(jq -r .release.enabled "$DISPATCH_KINDS")" true
   # a trainee never takes one: a release ends on live proof its sandbox cannot reach
   assert_equal "$(jq -r .release.trainee "$DISPATCH_KINDS")" false
   # a feat item still starts /one-shot and lands a PR (negative control)

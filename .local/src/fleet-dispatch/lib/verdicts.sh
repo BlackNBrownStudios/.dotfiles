@@ -165,14 +165,15 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
 # size_back <candidates> <verdicts> -- tag each unsized row (with an id) the judge sized with that
 # `#size/`, so the row is the one size store (the human's choice, ask Q0lKDF). The verdict is then
 # recorded again for the row's new text, which differs only by that tag, so it is not judged twice.
+# A signature that did not read records nothing, since no row matches an empty one: the row is judged again.
 size_back() {
-  local prof p lane key s raw flag
+  local prof p lane key s raw flag sig
   while IFS=$'\t' read -r prof p lane key s; do
     flag=(); [ "$lane" = agent ] && flag=(--owner agent)
     np "$prof" ptask "$p" "${flag[@]}" tag --add "size/$s" "$key" >/dev/null 2>&1 || { say "size_back: could not tag $p $key size/$s"; continue; }
     raw=$(row_line "$prof" "$p" "$lane" "$key")
-    [ -n "$raw" ] || continue
-    jq -c --arg p "$p" --arg l "$lane" --arg k "$key" --arg line "$(row_sig "$raw")" \
+    [ -n "$raw" ] && sig=$(row_sig "$raw") || continue
+    jq -c --arg p "$p" --arg l "$lane" --arg k "$key" --arg line "$sig" \
       'select(.project == $p and .owner == $l and .key == $k) | . + {line: $line}' <<<"$2" >> "$VERDICTS"
   done < <(jq -r --slurpfile c <(printf '%s\n' "$1") '
     ($c | map({key: ([.project, .owner, .key] | tostring), value: .}) | from_entries) as $by
@@ -180,19 +181,6 @@ size_back() {
     | select($r != null and ($r.row_size // "") == "" and .verdict != "error"
         and ((.size // "") | IN("S", "M", "L")) and (.key | test("^[a-z]{2,4}-[0-9]+$")))
     | [$r.profile, .project, .owner, .key, (.size | ascii_downcase)] | @tsv' <<<"$2")
-}
-
-# exits_eligible -> JSON array of the projects the judge covers (cmd_candidates: a stage from dev on; a draft is left out on purpose, so its plain rows keep their rows and its rollup row, sized m, takes no size exit; not on
-# DISPATCH_OFF_PROJECTS), which take_approved_rows keeps to.
-exits_eligible() {
-  local elig='' ep es ec
-  for ec in $DISPATCH_PROFILES; do
-    while IFS=$'\t' read -r ep es _; do
-      [ -n "$ep" ] || continue
-      dispatchable "$(stage_of "$es")" && [ -z "$(off_project "$ep")" ] && elig+="$ep"$'\n'
-    done < <(notes --profile "$ec" projects 2>/dev/null)
-  done
-  jq -Rsc 'split("\n") | map(select(length > 0))' <<<"$elig"
 }
 
 # sheet_row <profile> <project> <row id> <row body> [detail line]... -- hand the agent row to the human: `ptask owner`
@@ -371,7 +359,7 @@ exits_pass() {
 # `rec` says: the human sheet with the capability the judge named kept on its line, leave for a kind off or a
 # human-merge row with no key, ar-7830), `gate` tags it with the gate its waits skip named, `ungate` takes off
 # each #after/ on a row dropped or never filed, so the judge reads the row again, or, where the dropped row's work moved
-# to open rows, gates it on those instead, as reap's follow_moved_gates does (moved_copy; plan mighty-dawn P13, ar-7842), and each dead
+# to open rows, gates it on those instead, as reap's follow_moved_gates does (fleet src/dispatch/movedgates.rs; plan mighty-dawn P13, ar-7842), and each dead
 # #outbox/<slug>, gating it on the open rows filed #from/<slug> (outbox_copy, ar-8441), and each #pr/ on a PR closed
 # unmerged, which no merge can clear and no copy carries (ar-8776),
 # `link` links an open item's story row to that item (agent-queue link, ar-7563), `settle` runs reap's settle on the
@@ -382,7 +370,7 @@ exits_pass() {
 # project gather in proj_ids and go on one line once the loop has them all (project_lines). --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
 # moves nothing.
 route_rows() {
-  local dry='' board rows mv prof p id gate rec item gated why raw g c to end dead_json copy_json out moved=0 linked=0 settle=''
+  local dry='' board rows mv prof p id gate rec item gated why raw g c to out moved=0 linked=0 settle=''
   local -a untag dead_ids
   local -A sheet_of=() copy_of=() proj_ids=() proj_why=() proj_rec=()
   [ "${2:-}" != --dry-run ] || dry=1
@@ -406,14 +394,18 @@ route_rows() {
       gate)
         np "$prof" ptask "$p" --owner agent tag --add "$gate" "$id" </dev/null >/dev/null 2>&1 || { say "route: could not gate $p $id #$gate"; continue; } ;;
       ungate)
-        untag=() copy_of=() dead_json='' copy_json='' dead_ids=()
+        untag=() copy_of=() dead_ids=()
         for g in $gate; do [[ $g != after/* ]] || dead_ids+=("${g#after/}"); done
-        [ ${#dead_ids[@]} = 0 ] || moved_copies_load "${dead_ids[@]}" || { say "route: could not read where the rows $p $id waits on went"; continue; }
+        if [ ${#dead_ids[@]} -gt 0 ]; then
+          out=$(dispatch_store moved-copies --self "$id" -- "${dead_ids[@]}" <<<"$board") ||
+            { say "route: could not read where the rows $p $id waits on went"; continue; }
+          while IFS=$'\t' read -r g to; do copy_of[$g]=$to; done <<<"$out"
+        fi
         for g in $gate; do
           case "$g" in
             outbox/*) outbox_copy "${g#outbox/}" "$id" "$prof" ;;
             pr/*) to='' ;;
-            *) moved_copy "${g#after/}" "$id" ;;
+            *) to=${copy_of[${g#after/}]:-} ;;
           esac
           untag+=(--remove "$g")
           for c in $to; do untag+=(--add "after/$c"); done
@@ -532,7 +524,7 @@ candidates_write() { cmd_suggest --write "$CANDIDATES"; }
 # a judge call wrote none, and the bar hid the candidates rows past SNAPSHOT_STALE_SECS (2026-12-10, ar-8872). The tail
 # reads the boards again (26 s on 170 rows, 2026-12-10) only when the early write did not land (no snapshot, or one older
 # than this pass: SECONDS is its age) or the judge wrote verdicts since (the verdicts file is newer). A start leaves the
-# snapshot as it is, as candidates_drop took its row out; what the post-pass steps change shows from the next pass.
+# snapshot as it is, as promote took its row out (feed.rs); what the post-pass steps change shows from the next pass.
 candidates_end_write() {
   local now; now=$(date +%s)
   [ ! -e "$CANDIDATES" ] || [ "$VERDICTS" -nt "$CANDIDATES" ] || (( now - $(stat -c %Y "$CANDIDATES") > SECONDS )) || return 0
@@ -549,24 +541,21 @@ latest_verdicts() {
   dispatch_store latest-verdicts --file "$VERDICTS" --tries "$DISPATCH_FIX_TRIES" --skip-cut "$(skip_cut)" 2>/dev/null
 }
 
-# pr_rule_verdict <rule> <project> <lane> <key> -- rc 0 when the row's latest verdict is a dispatch under one of
-# policy.md's PR-only rules (legal-pr, auth-pr), or its earlier item (a restart after a `failed` verdict finds none in
-# force) carries the rule as a tag. promote tags its item with the rule, item_brief runs that PR-only and parks the PR
-# for the human: legal-pr a privacy or terms draft whose text the human approves (ask VrW5JU, ar-7194), auth-pr an
-# auth row of the human-merge list (candidates.rs authpr, hc-2205).
-pr_rule_verdict() {
-  agent-queue show "$4" --json 2>/dev/null | jq -e --arg r " $1 " '(" " + (.tags // "") + " ") | contains($r)' >/dev/null 2>&1 ||
-    latest_verdicts | jq -e --arg r "$1" --arg p "$2" --arg l "$3" --arg k "$4" \
-      'select(.project == $p and .owner == $l and .key == $k and .verdict == "dispatch" and .rule == $r)' >/dev/null
-}
-
-# pr_rule_tags <project> <lane> <key> <tags> -> the tags plus each PR-only rule (legal-pr, auth-pr) the row's
-# verdict names (pr_rule_verdict), each once: promote's tags for the item.
-pr_rule_tags() {
-  local r t="$4"
-  for r in legal-pr auth-pr; do ! pr_rule_verdict "$r" "$1" "$2" "$3" || [[ " $t " == *" $r "* ]] || t="${t:+$t }$r"; done
-  printf '%s' "$t"
+# cmd_judge_batch --why-file <file> [--nowait] -- judge the rows on stdin, for fill.rs (judge_once): the rows go to `judge`,
+# which stays here (P229), and its reason (JUDGE_WHY) lands in <file>. A pass's JUDGE_NOWAIT is no exported variable, so --nowait
+# carries it. The status is judge's.
+cmd_judge_batch() {
+  local why_file='' rc
+  while [ $# -gt 0 ]; do
+    case "$1" in --why-file) why_file=$2; shift ;; --nowait) JUDGE_NOWAIT=1 ;; esac
+    shift
+  done
+  load_gates; load_pool_idle
+  judge "$(cat)"; rc=$?
+  [ -z "$why_file" ] || printf %s "${JUDGE_WHY:-}" >"$why_file"
+  return "$rc"
 }
 
 # judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.
-judge_failed() { printf 'could not judge the new rows%s' "${JUDGE_WHY:+ ($JUDGE_WHY)}"; }
+# With none, a read around it failed, which the log names.
+judge_failed() { printf 'could not judge the new rows (%s)' "${JUDGE_WHY:-the open rows could not all be read: agentctl logs fleet-dispatch}"; }

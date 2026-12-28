@@ -213,7 +213,7 @@ mod tests {
 
     const BASE: &str = "d72bc04c8e9d8f960d77018ed9896c1abae34750";
     const NEWER: &str = "5e0ca85605181871e7c8ba7b42dfff1e1f196b34";
-    const KPI: &str = "kpi: off the lease holder close_to_start_p90_s reads null";
+    const KPI: &str = "kpi: a dark host leaves worktrees_held unreadable";
 
     /// A queue run's row of PR `pr` on base `sha`, started at `t`, the class given as `class`.
     fn queue(pr: u64, sha: &str, t: i64, class: &str, name: &str, result: &str) -> Row {

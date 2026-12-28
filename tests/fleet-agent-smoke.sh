@@ -13,13 +13,9 @@ set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 
-# The probe is the one probe_hosts runs, read from fleet-dispatch, so this cannot drift from it: the
-# single-quoted word after `sh -c` on its fleet_host_run line (the `env FLEET_PROBE_REPOS=` words before it carry the roster's clones), unquoted by the shell itself.
-probe_line=$(grep -m1 "fleet_host_run \"\$name\" env [^ ]* sh -c '.*\.sync/peer" "$repo/.local/src/fleet-dispatch/lib/hosts.sh") ||
-  { echo "smoke: no readiness probe found in fleet-dispatch probe_hosts" >&2; exit 1; }
-probe_word=${probe_line#*sh -c }
-probe_word=${probe_word%% \"\$mode\" \$listed*}
-eval "probe=$probe_word"
+# The probe is the one probe_hosts runs, read from its source (PROBE, a raw string on one line), so this cannot drift from it.
+probe=$(sed -n 's/^.*r#"\(st=.*\)"#;.*$/\1/p' "$repo/.local/src/fleet/src/dispatch/probe.rs")
+[ -n "$probe" ] || { echo "smoke: no readiness probe found in fleet's dispatch/probe.rs" >&2; exit 1; }
 [ "${1:-}" != --probe ] || { printf '%s\n' "$probe"; exit 0; }
 
 # The Rust tools the image must carry, read from their own lists and never copied here: the installer's

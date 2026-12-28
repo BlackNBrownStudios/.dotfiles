@@ -22,8 +22,9 @@
 //! starts by dropping those three reasons: the features above, a nan stand-in, and its own diff
 //! against the jq outputs the ports' tests pin.
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub enum Value {
+    #[default]
     Null,
     Bool(bool),
     Num(f64),
@@ -231,6 +232,11 @@ impl Value {
     pub fn f(&self) -> f64 {
         self.as_f64().unwrap_or(0.0)
     }
+}
+
+/// `.key // ""` of a string field: "" when it is missing, null or no string.
+pub fn field<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.at(key).as_str().unwrap_or("")
 }
 
 /// jq's `sort_by(f)`: a stable sort by jq's order of each item's key.

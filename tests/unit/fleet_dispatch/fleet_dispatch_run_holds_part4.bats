@@ -12,7 +12,7 @@ load 'fleet_dispatch_run_holds'
   HOST_PROBE=()
   place_host() { return 1; }
   fleet-shepherd() { echo "infra: k3s nodes red"; }
-  here_clone_why() { [ "$(jq -r .project <<<"$1")" != game ] || echo "this machine has no checkout of x"; }
+  own_checkout_why() { [ "$(jq -r .project <<<"$1")" != game ] || echo "this machine has no checkout of x"; }
   TARGET=4 DRY=0 UNITS_FREE=4
   # No checkout holds the first item, the cluster the next two: the cluster leads, counts first.
   pick_item "$db"$'\n'"$hc1"$'\n'"$hc2" && fail "an item was picked"
@@ -28,11 +28,12 @@ load 'fleet_dispatch_run_holds'
 # ar-9741: can-we-right-merry-moler-p2 was OOM-killed twice on hp-victus (oom_killed, ar-9026) and needed a hand start
 # elsewhere. An item settle_item marked `oom:` goes to another worker with room, or to none.
 @test "placement skips the worker an item's run was OOM-killed on, not one it was lost on to a reboot" {
-  export FLEET_HOSTS_JSON=$'{"name":"hp-victus","place":true,"local":false}\n{"name":"razer-laptop","place":true,"local":false}'
+  export FLEET_HOSTS_JSON=$'{"name":"hp-victus","place":true,"local":false,"repos":["REPO"]}\n{"name":"razer-laptop","place":true,"local":false,"repos":["REPO"]}'
+  FLEET_HOSTS_JSON=${FLEET_HOSTS_JSON//REPO/$SANDBOX/repos/game}
+  project game beta "$SANDBOX/repos/game"
   HOST_PROBE=([hp-victus]="0.5 16 1 50" [razer-laptop]="0.5 16 1 50")
-  host_takers() { echo hp-victus; echo razer-laptop; }
-  host_why() { :; }
-  host_share() { [ "$1" = hp-victus ] && echo 50 || echo 30; }
+  HOST_KIT=([hp-victus]=claude [razer-laptop]=claude) HOST_ROOM=([hp-victus]='9 0 50 1 room' [razer-laptop]='5 0 30 1 room') HOST_TAKEN=()
+  ACCT_RC=0 ACCT_ROWS='{"accounts":[],"sources":[]}'
   run place_host '{"slug":"fix-crash","project":"game","lost":"hp-victus sid-a","oom":"hp-victus"}'
   assert_success
   assert_output razer-laptop
@@ -43,17 +44,16 @@ load 'fleet_dispatch_run_holds'
   # oom: is a list (one host each OOM kill): a run killed on both workers is placed on neither
   run place_host '{"slug":"fix-crash","project":"game","oom":"razer-laptop hp-victus"}'
   assert_failure
-  host_takers() { echo hp-victus; }
+  HOST_KIT[razer-laptop]=''
   run place_host '{"slug":"fix-crash","project":"game","oom":"hp-victus"}'
   assert_failure
 }
 
-# ar-9741 review of #5894: the lease holder's own start (pick_item, holder_takes) took an item OOM-killed on this machine,
+# ar-9741 review of #5894: the lease holder's own start (pick_item) took an item OOM-killed on this machine,
 # for the worker it was killed on can hold the lease later.
 @test "the lease holder does not start here an item OOM-killed on this machine, and a worker with room takes it" {
   export FLEET_HOST=hp-victus
   HOST_PROBE=()
-  holder_takes() { :; }
   place_host() { return 1; }
   TARGET=4 DRY=0 UNITS_FREE=4
   pick_item '{"slug":"fix-crash","project":"game","lost":"hp-victus sid-a","oom":"hp-victus"}' && fail "it started here, where its run was OOM-killed"

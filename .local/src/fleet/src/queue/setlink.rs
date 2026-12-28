@@ -9,7 +9,7 @@
 
 use super::add::{self, Setting};
 use super::addcheck::{self, Checks};
-use super::additem::{self, Machine};
+use super::additem;
 use super::addops::{self, die};
 use super::cancelverbs::{stranded, unlanded};
 use super::moveverbs::{fatal, stamp_outcome, world, Ends};
@@ -19,6 +19,7 @@ use super::{
     addsteps, admit, admitops, closerows, gate, hold, setops, setrows, store, story, storyprio,
     takes, writers,
 };
+use crate::machine::Machine;
 use crate::store::set::{pair, write_header};
 use crate::store::text::oneline;
 use project_map::Registry;
@@ -376,31 +377,32 @@ fn drops_merged(new_pr: &str, old_pr: &str, old_merged: &str, done_ok: bool) -> 
     new_pr != old_pr && !(done_ok && (n == 0 || n == old_merged.split_whitespace().count()))
 }
 
+/// A ref as two spellings of one PR compare: lower case, its owner cut, since agent-land writes a
+/// renamed repo's refs under the new owner.
+pub(crate) fn ref_id(r: &str) -> String {
+    let (repo, n) = r.rsplit_once('#').unwrap_or((r, ""));
+    let name = repo.rsplit('/').next().unwrap_or(repo);
+    format!("{}#{n}", name.to_lowercase())
+}
+
 /// The PRs a set's new pr: drops from the old pr: that landed_by says landed on the item: on an open item they are
 /// its partial landings, and the set would erase them. ar-10626's session ran `set pr=<its open Forgejo PR>` after landing
 /// BlackNBrownStudios/.dotfiles#6428 --partial, so pr: lost #6428 and reap's brief called the open PR merged
 /// (ar-10646). A ref counts as kept by its repo name and number, so agent-land's write of refs under a renamed
 /// repo (canon_item_refs) still matches the old name landed_by keeps.
 fn drops_landed(old_pr: &str, new_pr: &str, landed_by: &str) -> Vec<String> {
-    let id = |r: &str| {
-        let (repo, n) = r.rsplit_once('#').unwrap_or((r, ""));
-        format!(
-            "{}#{n}",
-            repo.rsplit('/').next().unwrap_or(repo).to_lowercase()
-        )
-    };
-    let kept: Vec<String> = new_pr.split_whitespace().map(id).collect();
-    let held: Vec<String> = old_pr.split_whitespace().map(id).collect();
+    let kept: Vec<String> = new_pr.split_whitespace().map(ref_id).collect();
+    let held: Vec<String> = old_pr.split_whitespace().map(ref_id).collect();
     let mut gone: Vec<String> = Vec::new();
     for r in landed_by
         .split_whitespace()
         .map(|w| w.split_once('=').map_or(w, |(_, r)| r))
     {
-        let i = id(r);
+        let i = ref_id(r);
         if !r.is_empty()
             && held.contains(&i)
             && !kept.contains(&i)
-            && !gone.iter().any(|g| id(g) == i)
+            && !gone.iter().any(|g| ref_id(g) == i)
         {
             gone.push(r.to_string());
         }

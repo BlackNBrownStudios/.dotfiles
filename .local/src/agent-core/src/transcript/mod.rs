@@ -24,7 +24,7 @@ pub use human::{human_said_at, HumanSaid};
 pub use read::{clip, iso_epoch, str_of, tool_input};
 pub use said::{said_around_at, Said};
 pub use time_use::{time_use_at, Commands, TimeUse};
-pub use usage::{context_window, is_edit_tool, uses, Uses};
+pub use usage::{context_window, edit_tools_re, is_edit_tool, uses, Uses};
 
 use crate::lines::one_line;
 use crate::prefixes::conf_lines;

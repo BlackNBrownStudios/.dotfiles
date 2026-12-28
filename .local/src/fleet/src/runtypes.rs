@@ -42,7 +42,7 @@ impl RunTypes {
     }
 
     /// The harness type that lists `h`, the default type for none; None for one no profile takes.
-    fn harness_type(&self, h: &str) -> Option<&Value> {
+    pub fn harness_type(&self, h: &str) -> Option<&Value> {
         self.kind("harness")
             .find(|(_, t)| {
                 if h.is_empty() {

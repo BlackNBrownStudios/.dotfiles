@@ -23,7 +23,8 @@ use super::suggest::word;
 use super::walk::Workers;
 use super::{candidates, covered, rowfacts, sys, verbs};
 use crate::call::{emit, need, say};
-use crate::dispatch_conf::{dir, Conf};
+use crate::dispatch_conf::dir;
+use crate::dispatch_constants::DISPATCH_STARVED_MIN;
 use crate::json::{self, Value};
 use crate::var;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -274,7 +275,7 @@ fn report_sprint(stalled: &[(&Value, i64)], min: i64) {
     for ((row, age), id) in stalled.iter().zip(&ids) {
         emit(sprint_line(row, *age, &plan, last.get(id)));
     }
-    if let Ok(Some(line)) = verbs::stopped_line(false) {
+    if let Some(line) = verbs::stopped_line(false) {
         emit(line);
     }
     let keys: Vec<&str> = stalled.iter().map(|(r, _)| word(r, "key")).collect();
@@ -299,16 +300,21 @@ fn sprint_stalled(input: &str) -> Result<i32, String> {
     if reads.board.get("sprints").is_none() {
         return Err("notes board --json failed or has no sprints".into());
     }
-    let min = Conf::load().and_then(|c| c.whole("DISPATCH_STARVED_MIN"))?;
     let open = sprint_open(&reads.board_text, input)?;
     let before = std::fs::read_to_string(&seen_file).unwrap_or_default();
-    let s = sight(&open, &reads.linked, &before, crate::clock::now(), min);
+    let s = sight(
+        &open,
+        &reads.linked,
+        &before,
+        crate::clock::now(),
+        DISPATCH_STARVED_MIN,
+    );
     agent_core::files::replace_private(&seen_file, s.seen.as_bytes()).map_err(cannot)?;
     if s.stalled.is_empty() {
-        emit(format!("no open sprint row has gone {min} min with no queue item, session or gate ({} unowned for less)", s.seen.lines().count()));
+        emit(format!("no open sprint row has gone {DISPATCH_STARVED_MIN} min with no queue item, session or gate ({} unowned for less)", s.seen.lines().count()));
         return Ok(0);
     }
-    report_sprint(&s.stalled, min);
+    report_sprint(&s.stalled, DISPATCH_STARVED_MIN);
     Ok(1)
 }
 

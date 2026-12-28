@@ -100,7 +100,7 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
   run "$PLAN"
   assert_success
   assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 1
-  inbox | grep -q 'brand kit' || fail "the new line left the Inbox"
+  grep -q 'brand kit' <<<"$(inbox)" || fail "the new line left the Inbox"
 }
 
 @test "the line's own #after/ gate and #pts/ ride on the row the model wrote without them" {
@@ -181,7 +181,7 @@ gated() {
   run record
   refute_output --partial '"action":"refused"'
   assert_output --partial 'paused: scratch: '
-  inbox | grep -q 'brand kit' || fail "the line left the Inbox"
+  grep -q 'brand kit' <<<"$(inbox)" || fail "the line left the Inbox"
 }
 
 @test "a line the intake gate's own rule refuses is kept as an improvement and leaves the Inbox, as triage keeps it (board work improve refuses is refused, BLOCKED, and dropped, ar-10738)" {
@@ -381,7 +381,7 @@ agent_sheet() {
   run "$PLAN"
   assert_output --partial 'notes row types failed'
   [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "the model was asked with no type list"
-  inbox | grep -q 'brand kit' || fail "the line left the Inbox"
+  grep -q 'brand kit' <<<"$(inbox)" || fail "the line left the Inbox"
 }
 
 @test "a size l plan with no split is refused to the person, stays in the Inbox and is not asked for again (ar-7214)" {
@@ -392,7 +392,7 @@ agent_sheet() {
   assert_failure
   assert_output --partial 'planned 0'
   assert_output --partial 'refused 1'
-  inbox | grep -q 'brand kit' || fail "the line left the Inbox"
+  grep -q 'brand kit' <<<"$(inbox)" || fail "the line left the Inbox"
   grep -q 'feat(brand)' "$SHEET" && fail "a refused plan was filed"
   run record
   assert_output --regexp '"action":"refused".*size l with no split'
@@ -410,7 +410,7 @@ agent_sheet() {
   assert_output --partial 'refused 1'
   run record
   assert_output --regexp '"action":"refused".*split has a size l row'
-  grep -q 'brand' "$SHEET" && ! inbox | grep -q 'brand kit' && fail "a refused plan was filed"
+  grep -q 'brand' "$SHEET" && ! grep -q 'brand kit' <<<"$(inbox)" && fail "a refused plan was filed"
 
   : >"$HOME/.local/state/notes/ingest.jsonl"
   leave 'brand kit'
@@ -419,7 +419,7 @@ agent_sheet() {
   assert_failure
   run record
   assert_output --regexp '"action":"refused".*size l with no split of 2 to 6'
-  inbox | grep -q 'brand kit' || fail "the line left the Inbox"
+  grep -q 'brand kit' <<<"$(inbox)" || fail "the line left the Inbox"
 }
 
 @test "a plan that names no size, or an L plan with only blank split rows, is refused, not filed unsplit (ar-7214)" {
@@ -432,7 +432,7 @@ agent_sheet() {
     assert_failure
     assert_output --partial 'refused 1'
   done
-  inbox | grep -q 'brand kit' || fail "the line left the Inbox"
+  grep -q 'brand kit' <<<"$(inbox)" || fail "the line left the Inbox"
 }
 
 @test "a size l plan that rewrites the row to s or m, and an m plan with no split, are accepted (ar-7214)" {
@@ -468,7 +468,7 @@ agent_sheet() {
   assert_failure
   run record
   assert_output --regexp '"action":"refused".*the plan named no row'
-  inbox | grep -q 'menu flickers' || fail "the line left the Inbox"
+  grep -q 'menu flickers' <<<"$(inbox)" || fail "the line left the Inbox"
 }
 
 @test "a plan the model refuses as needs info is recorded and BLOCKED, not FAILED, and not asked for again (ar-7443)" {
@@ -481,7 +481,7 @@ agent_sheet() {
   assert_output --partial 'refused 1'
   assert_equal "$(cat "$HOME/.local/state/agentctl/inbox-plan/last-outcome")" BLOCKED
   grep -q 'outcome=BLOCKED .*why: scratch: needs info: no fault named$' "$HOME/.local/state/agentctl/inbox-plan/activity.log"
-  inbox | grep -q 'bot routing' || fail "the line left the Inbox"
+  grep -q 'bot routing' <<<"$(inbox)" || fail "the line left the Inbox"
   run record
   assert_output --regexp '"action":"refused".*needs info: no fault named'
   run "$PLAN"

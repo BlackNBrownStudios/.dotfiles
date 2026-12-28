@@ -24,7 +24,7 @@ pub(crate) fn open_rows(board: &Value) -> impl Iterator<Item = &Value> {
         .filter(|r| r.at("state").as_str() == Some("open"))
 }
 
-/// plan-phases.sh plan_gated_rows: each open board row with a gate tag (`gated_re`, BOARD_GATED_RE),
+/// The gated rows of a board: each open board row with a gate tag (`gated_re`, BOARD_GATED_RE),
 /// shaped as a queue item (`{slug: <row id>, task: <its brief>}`). agent-queue add --plan files a
 /// phase whose wait is not met on its row, its brief naming the plan, so the row holds that phase as
 /// a queued item did (ar-3121).
@@ -59,7 +59,7 @@ pub fn row_plan(details: &str) -> Option<&str> {
     })
 }
 
-fn details(row: &Value) -> String {
+fn details(row: &Value, sep: &str) -> String {
     match row.or("details", &Value::Null) {
         Value::Arr(a) => a
             .iter()
@@ -71,7 +71,7 @@ fn details(row: &Value) -> String {
                 }
             })
             .collect::<Vec<_>>()
-            .join(" "),
+            .join(sep),
         Value::Null => String::new(),
         v => v.text(),
     }
@@ -91,7 +91,7 @@ pub fn row_key(row: &Value) -> String {
 /// An item's owner must match for its row, but its takes and whole-plan ownership span owners.
 pub fn row_owned(row: &Value, items: &[Value]) -> bool {
     let key = row_key(row);
-    let brief = details(row);
+    let brief = details(row, " ");
     let plan = row_plan(&brief);
     items.iter().any(|item| {
         let named = if item.at("row").truthy() {
@@ -238,7 +238,7 @@ fn owners_op(c: &Call) -> Result<i32, String> {
         .transpose()?
         .unwrap_or_default();
     let form = need(c, "--form")?;
-    if !["unowned", "orphan-ids", "owned-indices"].contains(&form) {
+    if !["orphan-ids", "owned-indices"].contains(&form) {
         return Err(format!("row-owners: unknown form {form}"));
     }
     let board = stdin(c)?;
@@ -252,14 +252,13 @@ fn owners_op(c: &Call) -> Result<i32, String> {
         let agent = row.at("owner").as_str() == Some("agent");
         let owned = row_owned(row, &all);
         match form {
-            "unowned" if !owned => result.push(row.clone()),
             "orphan-ids" if doing && agent && !owned => result.push(Value::Str(format!(
                 "{}:{}",
                 row.at("project").text(),
                 row.at("id").text()
             ))),
             "owned-indices" if doing && owned => result.push(Value::Num(n as f64)),
-            "unowned" | "orphan-ids" | "owned-indices" => (),
+            "orphan-ids" | "owned-indices" => (),
             _ => return Err(format!("row-owners: unknown form {form}")),
         }
     }

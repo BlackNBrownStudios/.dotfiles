@@ -11,6 +11,7 @@ use super::itemevent::{self, Event};
 use super::reads::setting;
 use super::{cli, gate, hold, setops, story, storyprio, writers};
 use crate::clock;
+use crate::stdin;
 use crate::store::set::{pair, rewrite, write_header};
 use crate::store::text::oneline;
 pub(crate) use agent_core::caller::who;
@@ -93,7 +94,7 @@ fn words_or_stdin(words: &[String]) -> String {
     } else if std::io::stdin().is_terminal() {
         String::new()
     } else {
-        setops::stdin()
+        stdin()
     }
 }
 
@@ -302,7 +303,7 @@ pub fn attribute(args: &[String]) -> i32 {
         if !s.map.is_file() {
             return 0;
         }
-        let paths = setops::stdin();
+        let paths = stdin();
         match attribute_write(s, slug, &paths) {
             Ok(Some(said)) => {
                 println!("{said}");
@@ -347,7 +348,7 @@ pub fn credit_of(args: &[String]) -> i32 {
         Ok(r) => r,
         Err(rc) => return rc,
     };
-    if let Some((win, touches)) = setops::credit_of(&reg, project, &setops::stdin()) {
+    if let Some((win, touches)) = setops::credit_of(&reg, project, &stdin()) {
         println!("{win}\t{touches}");
     }
     0

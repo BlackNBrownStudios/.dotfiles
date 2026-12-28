@@ -189,7 +189,7 @@ load 'common'
 
 @test "a dotfiles landing that cannot read its pair under the forgejo hold requeues its item behind it and exits 6, else refuses (ar-9614)" {
   # NEGATIVE CONTROL: before ar-9614 a failed pair read under the forgejo hold died "re-run", so a dispatched session kept
-  # its green PR open for hours and tripped fleet-bottleneck (#5759, #5760, #5770 on 2026-12-13).
+  # its green PR open for hours (#5759, #5760, #5770 on 2026-12-13).
   export AGENT_HOLD_DIR="$HOME/.agent/holds"
   echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"
   echo https://github.com/me/.dotfiles-private/pull/42 >"$NOTES_FIXTURE/url"
@@ -245,7 +245,7 @@ load 'common'
 }
 
 @test "a private dotfiles landing's plan naming an open public PR in the pair's GitHub owner refuses a full landing (ar-8465)" {
-  # NEGATIVE CONTROL: before ar-8465 pr_open_listed listed only the PR's own owner, so the plan gate never saw
+  # NEGATIVE CONTROL: before ar-8465 the plan's search listed only the PR's own owner, so the plan gate never saw
   # org/.dotfiles#5212, named in the plan with no Item: line, and the private landing closed the item (ar-8414 review).
   forgejo
   echo git@github.com:org/.dotfiles.git >"$NOTES_FIXTURE/origin.of.pub"

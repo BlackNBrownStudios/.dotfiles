@@ -108,7 +108,7 @@ checkouts() {
   [ "$(grep -c 'uses: actions/checkout@' <<<"$img")" -eq 2 ] || fail "the image job has a checkout outside its capped pair"
   [ "$(grep -c 'with: \*text-only$' <<<"$img")" -eq 2 ] || fail "the image job's pair is not both &text-only"
   # The tag hashes tests/docker.sh's CONTEXT, so that directory must hold no file the list excludes.
-  ! git -C "$BATS_TEST_DIRNAME/../.." ls-files .local/src/tmux/patched | grep -qE '\.(ttf|jpe?g|png|woff2|webp|wav|pb)$' || fail "a binary type sits in the image's build context, which the text-only checkout drops"
+  ! grep -qE '\.(ttf|jpe?g|png|woff2|webp|wav|pb)$' <<<"$(git -C "$BATS_TEST_DIRNAME/../.." ls-files .local/src/tmux/patched)" || fail "a binary type sits in the image's build context, which the text-only checkout drops"
 }
 
 @test "queue-bin-save's checkout is a capped, retried text-only pair (ar-11145)" {
@@ -141,7 +141,7 @@ workflow_env() {
   # action's fetch retry never ran. The action fetches up to 3 times with waits of up to 20 s, so
   # three silent attempts must end inside tests.yml's shortest checkout guard.
   local f limit time guard n=0
-  guard=$(sed -nE '/^      - id: checkout$/,/^      - /s/^ {8}timeout-minutes: ([0-9]+)$/\1/p' "$WF/tests.yml" | sort -n | head -1)
+  guard=$(sed -nE '/^      - id: checkout$/,/^      - /s/^ {8}timeout-minutes: ([0-9]+)$/\1/p' "$WF/tests.yml" | sort -n | awk 'NR<=1')
   [ -n "$guard" ] || fail "tests.yml has no id: checkout step with a timeout-minutes: the guard moved"
   for f in "$WF"/*.yml; do
     grep -qE '^ +filter: blob:none$' "$f" || continue

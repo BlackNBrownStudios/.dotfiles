@@ -14,10 +14,6 @@ load 'fleet_dispatch_run_trainee'
   stub fleet-shepherd 'echo "infra: k3s nodes red"'
   gateway_up
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
-  HARNESSES=$DISPATCH_HARNESSES   # the sourced copy read the map's path before harness_ready set it
-  run harness_spends_gateway gotrain; assert_success
-  run harness_spends_gateway codex; assert_failure
-  run harness_spends_gateway lazer-reserve; assert_success
   harness_set '.harnesses.gotrain.launcher = "codex"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   # The floor and route let t-one through to the start; what refuses it there is the launcher's own allowlist guard.
@@ -75,7 +71,7 @@ load 'fleet_dispatch_run_trainee'
   pub 'scripts/setup and its unit@<name>.service.d/x.conf'; assert_success
   # A row that names no file reaches a trainee, so its brief names the files the diff review takes,
   # with the repo's cargo and npm trees, and the way out when the task needs another (ar-5117).
-  run trainee_brief '{"project":"game","task":"fix the menu"}'
+  HARNESSES=$DISPATCH_HARNESSES run item_brief '{"project":"game","task":"fix the menu"}' gotrain
   assert_success
   assert_line --index 0 'fix the menu'
   assert_output --partial 'in no directory holding a Cargo.toml or package.json (crate, web), and leave no scratch file'
