@@ -17,7 +17,7 @@
 # (_test_pick_helpers: a helper the files that load it, a stub the files that run, stub or name it and
 # the tests of the code that runs it; ar-10251). Two harness changes are narrower
 # on the fast tiers (unit, integ): shard.sh picks the tests that name it, and tests.yml runs the
-# whole tier only when the change reaches its weights, image or fast job or what sits outside every
+# whole tier only when the change reaches its weights, image, queue-bin or fast job or what sits outside every
 # job (plan ar-7175 P4; a diff that cannot be read runs the whole tier). For rust it is the crates the
 # change touches (its directory and its tests/rust-inputs.txt lines), plus every crate that names
 # one of them as a path dependency, at any depth; only the rust gate's own files count as harness.
@@ -89,11 +89,11 @@ fi
 
 # workflow_reaches_tier: status 0 when the change from base to HEAD touches tests.yml outside the
 # jobs that cannot reach a unit or integ file's result: its lines before `jobs:`, a job added or
-# removed, or any line of weights (the pick and the shard table), image (the environment the
+# removed, or any line of weights (the pick), queue-bin (the shard split), image (the environment the
 # files run in) and fast (the run). picks (the rust, notes, ui and fail-before picks) is outside on
 # purpose: it reaches no unit or integ result, and ci_gate.bats and fail_before.bats, which pin it, name
 # tests.yml, so they are picked. Seam: PICK_WORKFLOW_DIFF, the `git diff -U0` text, replaces the read.
-PICK_GATE_JOBS='weights|image|fast'
+PICK_GATE_JOBS='weights|image|queue-bin|fast'
 workflow_reaches_tier() {
   local wf=.github/workflows/tests.yml diff
   if [ -n "${PICK_WORKFLOW_DIFF+x}" ]; then
@@ -155,7 +155,7 @@ dependents() {
 }
 
 # fronts <changed>: the .local/bin link of each built binary a test runs (crate_links, crate-links.sh:
-# .local/src/<crate>/target/, today the fleet fronts tests.yml's queue-bin job builds for every
+# .local/src/target/, its crate the member that declares the bin, bin_crate; today the fleet fronts tests.yml's queue-bin job builds for every
 # bats job) whose binary the change rebuilds: a path in its crate's directory or in one the crate
 # names as a path dependency, at any depth, or a file line of rust-inputs.txt of any of those crates
 # (board-keys.sh, whose EREs fleet's build.rs embeds; priorities.json, which agent-core embeds). A
@@ -172,8 +172,8 @@ fronts() {
   . "$ROOT/.local/lib/crate-links.sh"
   links=$(
     crate_links "$ROOT" | while IFS=$'\t' read -r name t; do
-      t=${t#"$ROOT/"}
-      printf '%s %s .local/bin/%s\n' "${t%%/target/*}" "${t##*/}" "$name"
+      c=$(bin_crate "$ROOT" "${t##*/}") || continue
+      printf '%s %s .local/bin/%s\n' "$c" "${t##*/}" "$name"
     done
   )
   [ -n "$links" ] || return 0
@@ -422,7 +422,7 @@ _test_pick_helpers "$changed"
 # notes tiers keep the whole tier for all of them.
 workflow=.github/workflows/tests.yml
 if [ "$tier" = unit ] || [ "$tier" = integ ]; then
-  # A tests.yml change reaches the tier only through the weights, image and fast jobs or what sits
+  # A tests.yml change reaches the tier only through the weights, image, queue-bin and fast jobs or what sits
   # outside every job (its triggers, env, defaults); the jobs that run the other tiers and the
   # lint cannot change what a unit or integ file does. A diff that cannot be read counts as reaching,
   # and so does a change list given by PICK_CHANGED without its diff (the Makefile's local gate,

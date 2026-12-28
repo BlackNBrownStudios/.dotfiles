@@ -156,6 +156,28 @@ shipped_at() { # $1=tag the app shipped; the sheet's open version is the same, s
   assert_output --partial 'would roll personal/demoapp: v1.0.0 -> v1.0.1 (tag v1.0.0'
 }
 
+@test "stats that cannot be read roll nothing and publish STALLED, never NOOP (ar-11373)" {
+  shipped_at v1.0.0
+  touch "$NOTES_FIXTURE/stats.fail"
+  run "$WAVE_ROLL"
+  run cat "$OUTCOME"
+  assert_output STALLED
+  run cat "$AGENTCTL_INBOX/activity.log"
+  assert_output --partial 'FAILED demoapp: cannot read its stats, so it is not rolled'
+  refute_output --partial 'released demoapp'
+}
+
+@test "stats past a pipe's size are read with no temp file: a full disk hides no automation = false (ar-11373)" {
+  shipped_at v1.0.0
+  jq -nc '[{profile: "personal", name: "demoapp", automation: false}, {profile: "x", name: "pad", pad: ("x" * 200000)}]' > "$NOTES_FIXTURE/stats.json"
+  # A full /tmp: with SIGXFSZ ignored, a file past 40 KB fails its write, as bash's here-string file did.
+  run bash -c 'trap "" XFSZ; ulimit -f 40; exec "$1"' _ "$WAVE_ROLL"
+  assert_success
+  refute_output --partial 'cannot create temp file'
+  run cat "$OUTCOME"
+  assert_output NOOP
+}
+
 @test "a tag that is not vX.Y.Z rolls nothing" {
   shipped_at v0.0.1-dev-baseline
   printf 'Version: v0.0.1 #draft\n' > "$LAB/README.md"

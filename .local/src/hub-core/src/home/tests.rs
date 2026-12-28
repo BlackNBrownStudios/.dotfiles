@@ -76,7 +76,7 @@ fn state() -> Value {
              "phases_total": 4, "next_phase": "three"},
         ],
         "asks": [
-            {"id": "a1", "project": "repo", "question": "Which one?\nmore", "session": "repo-agent-1",
+            {"id": "a1", "project": "repo", "question": {"role": "note", "text": "Which one?"}, "session": "repo-agent-1",
              "claude_session": "sid-1", "created": 1793894400},
         ],
         "main": [{"repo": "repo", "reason": "repo red: Tests"}],

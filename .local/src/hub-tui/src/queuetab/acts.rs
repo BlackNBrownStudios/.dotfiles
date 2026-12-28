@@ -579,6 +579,7 @@ mod tests {
             resource: "dispatch".into(),
             switch: Toggle::Hold,
             stop: None,
+            calm: false,
             held: None,
             hot: false,
             question: None,

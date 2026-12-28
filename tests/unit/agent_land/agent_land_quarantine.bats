@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# quarantine_gate (ar-8975): ucp-4132 closed done on #3782 while config/ci/quarantine.txt still named it as
+# quarantine gate (ar-8975): ucp-4132 closed done on #3782 while config/ci/quarantine.txt still named it as
 # owner of 7 entries, and quarantine-expiry tripped on the closed owner, the fifth time for that family.
 # A full landing whose head still names a row it closes is stopped; re-pointed or lifted entries pass.
 
@@ -43,11 +43,7 @@ EOF
 # land_gate <item json> [partial] [done_as]: the shipped gate against HEAD of the current checkout, the open
 # queue the sandbox store (common's `item`; none by default).
 land_gate() {
-  . "$REPO_ROOT/.local/lib/scratch.sh"   # scratch_mktemp, which the entry sources; no SCRATCH, so the system temp dir
-  source_untraced "$REPO_ROOT/.local/src/agent-land/agent-land"
-  it=$1 partial=${2:-0} done_as=${3:-} item=ar-x
-  fail() { printf 'agent-land: %s failed: %s\n' "$1" "$2" >&2; exit 1; }
-  quarantine_gate
+  gate_alone "$(jq -nc --argjson it "$1" --arg partial "${2:-0}" --arg as "${3:-}" '{it: $it, partial: ($partial == "1"), done_as: $as, item: "ar-x"}')" quarantine
 }
 
 OWNED=(
@@ -161,7 +157,9 @@ OWNED=(
 }
 
 @test "quarantine: the reader and list paths are the ones schedules-sync reads (QUARANTINE_FILES)" {
-  . "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
-  run grep -Fx "QUARANTINE_FILES = (\"$QUARANTINE_READER\", \"$QUARANTINE_LIST\")" "$REPO_ROOT/.local/src/schedules-sync/schedules_sync/config.py"
+  # The gate's READER and LIST, each a [dir, file] pair.
+  run sed -n 's/^const \(READER\|LIST\): \[&str; 2\] = \["\(.*\)", "\(.*\)"\];$/"\2\/\3"/p' "$REPO_ROOT/.local/src/fleet/src/land/gate/quarantine.rs"
+  assert_equal "${#lines[@]}" 2
+  run grep -Fx "QUARANTINE_FILES = (${lines[0]}, ${lines[1]})" "$REPO_ROOT/.local/src/schedules-sync/schedules_sync/config.py"
   assert_success
 }

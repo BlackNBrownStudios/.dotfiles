@@ -90,25 +90,32 @@ impl Call {
 
     /// Run it, its stdout and its stderr apart.
     pub fn run(self) -> Ran {
-        self.ran(Stderr::Kept).unwrap_or_else(unstarted)
+        self.ran(false, Stderr::Kept).unwrap_or_else(unstarted)
     }
 
     /// Run it, both streams in `out` in the order written: `$(cmd 2>&1)`.
     pub fn run_both(self) -> Ran {
-        self.ran(Stderr::Joined).unwrap_or_else(unstarted)
+        self.ran(false, Stderr::Joined).unwrap_or_else(unstarted)
     }
 
     /// Run it, its stdout kept and its stderr written to this process's as the verb goes, so a
     /// call cut short still leaves its lines in the journal: `$(cmd)`.
     pub fn run_shown(self) -> Ran {
-        self.ran(Stderr::Shown).unwrap_or_else(|e| {
+        self.ran(false, Stderr::Shown).unwrap_or_else(|e| {
             let r = unstarted(e);
             eprint!("{}", r.err);
             r
         })
     }
 
-    fn ran(self, to: Stderr) -> io::Result<Ran> {
+    /// Run it, its stderr kept and its stdout written to this process's as the verb goes: a wait that says where
+    /// it is, whose last word is why it failed.
+    pub fn run_live(self) -> Ran {
+        self.ran(true, Stderr::Kept).unwrap_or_else(unstarted)
+    }
+
+    /// LIVE: stdout is this process's own, and `Ran.out` is empty.
+    fn ran(self, live: bool, to: Stderr) -> io::Result<Ran> {
         let stdin = match &self.stdin {
             None => File::open("/dev/null")?,
             Some(t) => {
@@ -118,7 +125,12 @@ impl Call {
                 f
             }
         };
-        let out = scratch()?;
+        let out: File = if live {
+            io::stdout().flush()?;
+            io::stdout().as_fd().try_clone_to_owned()?.into()
+        } else {
+            scratch()?
+        };
         // One open file for both keeps one offset, so the streams interleave as they were written.
         let err = match to {
             Stderr::Kept => scratch()?,
@@ -144,7 +156,7 @@ impl Call {
         };
         Ok(Ran {
             rc,
-            out: text(out)?,
+            out: if live { String::new() } else { text(out)? },
             err: match to {
                 Stderr::Kept => text(err)?,
                 Stderr::Joined | Stderr::Shown => String::new(),
@@ -295,6 +307,10 @@ mod tests {
         assert_eq!((r.rc, r.err.as_str()), (5, ""));
         assert_eq!(r.out, "own shown\nchild\nno newline");
 
+        let r = TOOL.call(&["6"]).env("KEPT_ONE", "live").run_live();
+        assert_eq!((r.rc, r.out.as_str()), (6, ""));
+        assert_eq!(r.err, "own err\nchild err\n");
+
         println!("the process's own stdout");
         eprintln!("the process's own stderr");
     }
@@ -314,7 +330,13 @@ mod tests {
         assert!(out.contains("1 passed"), "it ran: {out}");
         assert!(out.contains("the process's own stdout"), "{out}");
         assert!(err.contains("the process's own stderr"), "{err}");
-        assert!(!out.contains("child"), "{out}");
+        // run_live's one call wrote its stdout here; the kept ones did not.
+        assert_eq!(
+            out.matches("own live\nchild\nno newline").count(),
+            1,
+            "{out}"
+        );
+        assert_eq!(out.matches("child").count(), 1, "{out}");
         // run_shown's one call wrote its stderr here; the kept ones did not.
         assert_eq!(err.matches("own err\nchild err\n").count(), 1, "{err}");
         assert_eq!(err.matches("child").count(), 1, "{err}");

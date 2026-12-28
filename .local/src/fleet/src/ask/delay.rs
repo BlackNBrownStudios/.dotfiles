@@ -230,7 +230,7 @@ pub fn told_at_post(env: &Env, file: &Path, line: &str) {
 
 /// Whether the asker posted with --file-answer: delivery files the answer even when the judge gave
 /// it at post.
-fn files_answer(ask: &Ask) -> bool {
+pub(super) fn files_answer(ask: &Ask) -> bool {
     ask.get("file_answer") == "yes"
 }
 

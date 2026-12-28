@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# local-identity: refuse a commit in a clone whose own config sets user.*. Every linked worktree
+# shares that config, so one `git config user.name` in a scratch worktree makes every later commit of
+# the clone author as it (2026-12-12 to 12-22: `v <v@x>` in unity-core-playground). The identity
+# lives in the global config or a file it includes. A local key is refused even under `git -c`.
+# dispatch runs it for our clones, .githooks/pre-commit for the clones with their own core.hooksPath.
+# CI sets a bot identity in its own throwaway checkout, so it passes there.
+set -u
+[ "${GITHUB_ACTIONS:-}" = true ] && exit 0
+found=$(git config --show-scope --show-origin --get-regexp '^user\.' | grep -E '^(local|worktree)[[:space:]]') || exit 0
+
+echo "commit refused: this clone's own config sets a git identity, so every worktree of it commits as that:" >&2
+sed 's/^/    /' <<<"$found" >&2
+echo "  Remove it (a key from an included file: edit the file named above):" >&2
+while IFS=$'\t' read -r scope _ kv; do
+  echo "    git config --$scope --unset-all ${kv%% *}"
+done <<<"$found" | sort -u >&2
+exit 1

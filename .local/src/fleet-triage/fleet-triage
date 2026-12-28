@@ -4,9 +4,9 @@
 #
 #   fleet-triage improve [--json] | file <kpi> <text> | claim <kpi> <ar-N|item:slug> | list [--json]
 #                                the KPI furthest past its threshold that no live claim owns (exit 1
-#                                when none, or BENCH_IMPROVE_MAX are live); file adds its row with a
+#                                when none); file adds its row with a
 #                                check and claims it, claim records a row or item that owns it (a
-#                                row may claim each KPI its lever moves; the cap holds pick and file)
+#                                row may claim each KPI its lever moves)
 #   fleet-triage retro            a verdict on each claim whose PR landed BENCH_EFFECT_DAYS ago (a
 #                                regression files a find-the-cause row), and one agent-board row per lesson
 #                                that recurred in BENCH_GUARD_RECUR sessions or that dream found

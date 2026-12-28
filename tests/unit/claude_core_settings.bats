@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # .claude/core/settings.json, the work machine's Claude settings, holds the same env and a subset of
-# the deny list of .claude/settings.json, and no hook but large-read-guard and the wind-down pair, so
+# the deny list of .claude/settings.json, and no hook but large-read-guard, failed-output-note and the wind-down pair, so
 # the two cannot drift and no fleet hook reaches a work machine (docs/operations/work-machine.md).
 
 setup() {
@@ -16,11 +16,27 @@ setup() {
   assert_output true
 }
 
+# Opus 5.6 prints about six times what 5.5 does per command, and each later turn re-reads it. The env
+# name BASH_MAX_OUTPUT_LENGTH is ignored while bashOutputMaxChars is set, so it must not come back as the cap.
+@test "both settings cap a command's output in the context, and neither sets the env name that does not" {
+  run jq -r '[.bashOutputMaxChars, (.env | has("BASH_MAX_OUTPUT_LENGTH"))] | join(" ")' "$CORE" "$FULL"
+  assert_success
+  assert_output $'12000 false\n12000 false'
+}
+
 # A context edit that drops old history rewrites the cached conversation from that point on each
 # new turn: clear_thinking keep 3 made messages_changed cache misses ten times as frequent and
 # raised cost_per_pr (ar-10996).
 @test "neither settings env overrides context_management" {
   run jq -r 'select(.env.CLAUDE_CODE_EXTRA_BODY // "" | contains("context_management")) | input_filename' "$CORE" "$FULL"
+  assert_success
+  assert_output ''
+}
+
+# The personal file is also this repo's project settings: the user-level key is ignored by Opus and Sonnet 5.5 and
+# newer, the project-level one is not, so a top-level effort applied to dotfiles sessions alone.
+@test "neither settings file sets a top-level effortLevel" {
+  run jq -r 'select(has("effortLevel")) | input_filename' "$CORE" "$FULL"
   assert_success
   assert_output ''
 }
@@ -37,9 +53,10 @@ setup() {
   assert_line 'Read(**/.env)'
 }
 
-@test "the core hooks are large-read-guard and the wind-down disarm and fire, nothing else" {
+@test "the core hooks are large-read-guard, failed-output-note and the wind-down disarm and fire, nothing else" {
   run jq -r '[.hooks | to_entries[] | .key as $e | .value[].hooks[] | "\($e) \(.command)"] | sort | join("\n")' "$CORE"
   assert_output "$(printf '%s\n' \
+    'PostToolUseFailure python3 ~/.claude/hooks/failed-output-note.py || true' \
     'PreToolUse python3 ~/.claude/hooks/large-read-guard.py || true' \
     'Stop bash ~/.claude/hooks/stop-post.d/95-wind-down.sh' \
     'UserPromptSubmit bash ~/.dotfiles/.local/src/tmux/wind-down.sh disarm')"

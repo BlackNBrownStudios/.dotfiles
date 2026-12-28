@@ -298,18 +298,9 @@ fn session_def(a: Action) -> Def {
     }
 }
 
-/// Plan the session action against the sessions as they are now, so the target and the account
-/// are checked against now and not the list on the page.
 fn build_session(def: &Def, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
     let action = Action::parse(def.name).ok_or_else(|| format!("no action {}", def.name))?;
-    let snap = (ctx.gather)(ctx.runner);
-    sa::plan(
-        action,
-        &args["target"],
-        args.get("account").map(String::as_str),
-        &snap.sessions(),
-        &snap.accounts,
-    )
+    sessions::planned(action, args, ctx)
 }
 
 /// A command that stops the action when it fails.
