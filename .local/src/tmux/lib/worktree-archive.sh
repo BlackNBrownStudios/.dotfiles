@@ -94,22 +94,26 @@ wt_unsaved_gitlinks() {
 
 # wt_archive_tree <path> <main> <repo> -- cmd_archive's bundle-verify-remove, under its lock.
 wt_archive_tree() {
-  local path="$1" main="$2" repo="$3" name branch head ref tree gidx idx snap dir file out rc
+  local path="$1" main="$2" repo="$3" name branch head ref tree gidx idx prev snap dir file out rc
   name=${path##*/}
   branch=$(wt_branch_of "$path")
   head=$(git -C "$path" rev-parse HEAD) || { panel_fail "kept $name: no HEAD"; return 2; }
   if [ -n "$branch" ]; then ref="$WT_ARCHIVE_REFS/branch/$branch"; else ref="$WT_ARCHIVE_REFS/detached"; fi
   gidx=$(git -C "$path" rev-parse --path-format=absolute --git-path index) || return 2
-  # Made in the tree's git dir, beside its own index, which the archive's worktree remove deletes.
-  idx=$(mktemp "${gidx%/*}/wt-archive-index.XXXXXX") || return 2
+  idx=$(mktemp) || return 2
+  # A kill during add -A (minutes on a large tree) still removes the index copy; the caller's
+  # EXIT trap, if any, is put back once the index is gone.
+  prev=$(trap -p EXIT)
+  # shellcheck disable=SC2064 # the path is fixed now
+  trap "rm -f $(printf '%q' "$idx")" EXIT
   # A copy of the tree's own index keeps its stat cache, so add -A hashes only what changed (a
   # Unity tree is 15-20 GB); a tree with no index starts from HEAD.
   if { cp "$gidx" "$idx" 2>/dev/null ||
     GIT_INDEX_FILE=$idx git -C "$path" read-tree HEAD; } && out=$(GIT_INDEX_FILE=$idx git -C "$path" add -A 2>&1) &&
     tree=$(GIT_INDEX_FILE=$idx git -C "$path" write-tree); then
-    rm -f "$idx"
+    rm -f "$idx"; eval "${prev:-trap - EXIT}"
   else
-    rm -f "$idx"
+    rm -f "$idx"; eval "${prev:-trap - EXIT}"
     # A nested repo with no commit fails add -A ("does not have a commit checked out"); name it.
     out=$(grep -m1 -e '^error:' -e '^fatal:' <<<"$out")
     panel_fail "kept $name: could not snapshot its uncommitted work${out:+: $out}"
