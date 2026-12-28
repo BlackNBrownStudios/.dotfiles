@@ -451,3 +451,13 @@ PASS_LOW=(SUCCESS 50916519708 2026-12-21T22:40:00Z 2026-12-21T22:40:10Z)
     "$(job 'gate guard' '' 50916519708 0001-01-01T00:00:00Z 0001-01-01T00:00:00Z)"
   assert_output 'PENDING false -'
 }
+
+@test "twins: a higher id's job cancelled while the lower id's ran and failed leaves that failure a code red (ar-11519)" {
+  run verdict "$(job lint FAILURE 7 2026-12-21T22:00:00Z 2026-12-21T22:05:00Z)" \
+    "$(job lint CANCELLED 8 2026-12-21T22:00:01Z 2026-12-21T22:00:02Z)"
+  assert_output 'FAIL false 7'
+  # NEGATIVE CONTROL: a cancel begun once the failure had ended is the newest run's verdict
+  run verdict "$(job lint FAILURE 7 2026-12-21T22:00:00Z 2026-12-21T22:05:00Z)" \
+    "$(job lint CANCELLED 8 2026-12-21T22:10:00Z 2026-12-21T22:10:01Z)"
+  assert_output 'FAIL true 8'
+}

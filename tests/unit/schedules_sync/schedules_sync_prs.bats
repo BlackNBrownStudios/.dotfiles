@@ -413,6 +413,26 @@ label = "ubuntu-*"'
   assert_equal "$(jq -r '.[0].ci' <<<"$output")" FAIL
 }
 
+@test "prs --checks: a rerun cancelled before its twin's rerun passed is no verdict, though its run was created later (ar-11519)" {
+  # ucp runs 47916461713 (attempt 5 passed) and 47916470594 (created 3 s later, attempt 4 cancelled while 5 ran)
+  game_files
+  prs_page o/game "$(gh_pr 9 open null feat-y 'pr 9' '' abc)"
+  runs "$(gh_run 47916461713 .github/workflows/checks.yml 2025-11-06T11:30:52Z completed success 5 pull_request 9 '' 2025-11-06T13:58:31Z 2025-11-06T14:28:46Z)" \
+       "$(gh_run 47916470594 .github/workflows/checks.yml 2025-11-06T11:30:55Z completed cancelled 4 pull_request 9 '' 2025-11-06T13:41:56Z 2025-11-06T14:05:21Z)" | page1
+  run "$SUBJECT"
+  assert_success
+  run "$SUBJECT" prs o/game --checks
+  assert_success
+  assert_equal "$(jq -r '.[0].ci' <<<"$output")" PASS
+  # NEGATIVE CONTROL: its next rerun, cancelled once the pass had ended, is the verdict
+  runs "$(gh_run 47916470594 .github/workflows/checks.yml 2025-11-06T11:30:55Z completed cancelled 5 pull_request 9 '' 2025-11-06T15:08:04Z 2025-11-06T15:16:46Z)" | page1
+  echo '{"jobs":[]}' | serve 'repos/o/game/actions/runs/47916470594/attempts/5/jobs?per_page=30'
+  SCHEDULES_NOW=1762442400 run "$SUBJECT"
+  assert_success
+  run "$SUBJECT" prs o/game --checks
+  assert_equal "$(jq -r '.[0].ci' <<<"$output")" FAIL
+}
+
 @test "prs --checks: a pending run beside a passed gate guard reads PENDING, not PASS (ar-11306)" {
   prs_page o/game "$(gh_pr 9 open null a)"
   "$SUBJECT"
