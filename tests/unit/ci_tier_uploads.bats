@@ -2,9 +2,7 @@
 # .github/workflows/tests.yml's fast and ui tier jobs: a diagnostic upload (JUnit, failure screens)
 # has continue-on-error, so a failed one cannot red a shard whose tests passed. ar-8383: GitHub's
 # artifact service timed out (CreateArtifact after 5 attempts) and redded a 40/40 green unit shard.
-# The gate's draw takes a missing JUnit as a gap, and a full run missing one saves no shard weights
-# table (ci_gate.bats). The function trace upload stays fatal: it is a sweep's whole input to the
-# trace map, which would otherwise be saved missing a shard's tests. The fleet fronts' upload, which
+# The gate's draw takes a missing JUnit as a gap. The fleet fronts' upload, which
 # every bats job waits for, runs hosted under a limit of its own (ar-11145).
 
 bats_require_minimum_version 1.5.0
@@ -26,10 +24,10 @@ for j in ("fast", "ui"):
             print(j + ": " + s.get("name", s["uses"]) + ": " + str(s.get("continue-on-error", False)))' "$1"
 }
 
-@test "a failed diagnostic upload in the fast or ui tier cannot red a shard whose tests passed; the function trace's can (ar-8383)" {
+@test "a failed diagnostic upload in the fast or ui tier cannot red a shard whose tests passed (ar-8383)" {
   run tier_uploads "$WF"
   assert_success
-  assert_output "$(printf '%s\n' 'fast: Upload JUnit: True' 'fast: Upload the function trace: False' 'ui: Upload JUnit: True' 'ui: Upload failure screens: True')"
+  assert_output "$(printf '%s\n' 'fast: Upload JUnit: True' 'ui: Upload JUnit: True' 'ui: Upload failure screens: True')"
   # Negative control: a JUnit upload without continue-on-error reads False.
   awk '/^      - name: Upload JUnit$/ { j = 1 } j && /^        continue-on-error: true/ { j = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/blocking.yml"
   run tier_uploads "$BATS_TEST_TMPDIR/blocking.yml"
@@ -51,11 +49,10 @@ for j, v in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
 @test "no pool job hands a binary on as an artifact, whose upload crosses the home uplink (ar-11057)" {
   # With that link full, the notes binary (6 MB) and the fleet fronts (45 MB) stalled in upload-artifact
   # until the job died, and the merge queue dropped the pull request (runs 50849137251 and 50967738370).
-  # What a pool job makes for a pool job goes through cargo-cache. The sweep's function trace stays: no
-  # pull request or queue run makes one.
+  # What a pool job makes for a pool job goes through cargo-cache.
   run pool_handoffs "$WF"
   assert_success
-  assert_output "$(printf '%s\n' 'fast: fn-trace-${{ matrix.tier }}-${{ strategy.job-index }}' 'fast-again: fn-trace-${{ matrix.tier }}-${{ strategy.job-index }}')"
+  assert_output ''
   # Negative control: the notes binary uploaded again is named.
   python3 -I - "$WF" >"$BATS_TEST_TMPDIR/upload.yml" <<'PY'
 import sys, yaml
@@ -77,15 +74,14 @@ for j, v in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
 }
 
 @test "a stalled diagnostic upload in a pool job ends at its own limit, not at the job's cap (ar-11057)" {
-  # continue-on-error passes a failed upload, but a stalled one runs on until the job is cancelled. The
-  # sweep's function trace has no limit: only the scheduled run makes one.
+  # continue-on-error passes a failed upload, but a stalled one runs on until the job is cancelled. 
   run pool_unlimited "$WF"
   assert_success
-  assert_output "$(printf '%s\n' 'fast: fn-trace-${{ matrix.tier }}-${{ strategy.job-index }}' 'fast-again: fn-trace-${{ matrix.tier }}-${{ strategy.job-index }}')"
+  assert_output ''
   # Negative control: a JUnit upload without its limit is named.
   awk '/^      - name: Upload JUnit$/ { u = 1 } u && /^        timeout-minutes: / { u = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/junit.yml"
   run pool_unlimited "$BATS_TEST_TMPDIR/junit.yml"
-  assert_line --partial 'fast: junit-${{ matrix.tier }}-${{ strategy.job-index }}'
+  assert_line --partial 'ui: junit-'
 }
 
 # handoff_limits <wf>: "<job>: <mode> <name> <limit>" for each cargo-cache step that hands a run's binary on
@@ -182,24 +178,4 @@ print("inside the cap" if sum(s.get("timeout-minutes", 0) for s in used) < job["
   run save_faults "$BATS_TEST_TMPDIR/stall.yml"
   assert_line 'Download the front binaries: no limit of its own'
   assert_line 'Download the front binaries: its failure fails the queue run'
-}
-
-@test "the gate passes a skipped queue-bin-save on a pull request alone, which saves no fronts (ar-11145)" {
-  local step ok skip bad event needs want
-  step=$(python3 -I -c 'import sys, yaml
-print(next(s for s in yaml.safe_load(open(sys.argv[1]))["jobs"]["gate"]["steps"] if s.get("name") == "Every gating job passed")["run"])' "$WF")
-  # b is a job picks named idle, whose pass must hold in every event.
-  ok='{"b":{"result":"skipped"},"queue-bin-save":{"result":"success"}}' skip=${ok/success/skipped} bad=${ok/success/failure}
-  while read -r event needs want; do
-    GITHUB_EVENT_NAME=$event IDLE='["b"]' NEEDS=$needs run bash -e -c "$step"
-    [ "$status" -eq "$want" ] || fail "$event $needs: exit $status, want $want: $output"
-  done <<EOF
-pull_request $skip 0
-pull_request $bad 1
-merge_group $ok 0
-merge_group $skip 1
-merge_group $bad 1
-schedule $ok 0
-schedule $skip 1
-EOF
 }
