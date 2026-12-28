@@ -607,6 +607,34 @@ fn latest_rows(
     (newest, before)
 }
 
+/// A harness session's row: `d` dollars, estimated, and the tokens since its row `was` before the
+/// window.
+fn harness_row(r: &Value, was: Option<&Value>, harness: &str, d: f64) -> Row {
+    Row {
+        sid: r.at("session_id").clone(),
+        measured: 0.0,
+        estimated: d,
+        origin: if truthy(r.at("runner")) {
+            "runner"
+        } else {
+            "interactive"
+        }
+        .into(),
+        harness: json::text(harness),
+        agent: r.at("agent").clone(),
+        account: Value::Null,
+        project: r.at("project").clone(),
+        title: r.at("title").clone(),
+        item: Value::Null,
+        models: outcome_models(r, d),
+        tokens: match r.at("tokens_total") {
+            Value::Null => Value::Null,
+            t => Value::Num((t.f() - was.map_or(0.0, |b| b.at("tokens_total").f())).max(0.0)),
+        },
+        provider: r.at("provider").clone(),
+    }
+}
+
 /// Every non-Claude harness from its session outcomes, tagged by its price source. An outcomes row
 /// is its session's running total, so a session books what it spent in [start, end): its newest row
 /// in the window less its newest row before it, never the whole total again on each day it updates.
@@ -647,31 +675,7 @@ fn other_harnesses(
         if truthy(sid) && delta.unwrap_or(0.0) > 0.0 {
             // priced from a table or the harness's own sum: estimated, as in total
             let d = delta.unwrap_or(0.0);
-            rows.push(Row {
-                sid: sid.clone(),
-                measured: 0.0,
-                estimated: d,
-                origin: if truthy(r.at("runner")) {
-                    "runner"
-                } else {
-                    "interactive"
-                }
-                .into(),
-                harness: json::text(&harness),
-                agent: r.at("agent").clone(),
-                account: Value::Null,
-                project: r.at("project").clone(),
-                title: r.at("title").clone(),
-                item: Value::Null,
-                models: outcome_models(r, d),
-                tokens: match total {
-                    Value::Null => Value::Null,
-                    t => {
-                        Value::Num((t.f() - was.map_or(0.0, |b| b.at("tokens_total").f())).max(0.0))
-                    }
-                },
-                provider: r.at("provider").clone(),
-            });
+            rows.push(harness_row(r, was, &harness, d));
         } else if truthy(sid) && base <= 0.0 && r.at("cost_usd").f() <= 0.0 && total.f() > 0.0 {
             unpriced.push(Value::obj(vec![
                 ("sid", sid.clone()),
@@ -1167,6 +1171,32 @@ fn total_value(t: &Totals, rows: &[Row]) -> Value {
     ])
 }
 
+/// The result's head: its window, when it was read, and the rates it priced at.
+fn header(start: f64, end: f64, rates: &Rates, tally: &Tally) -> Vec<(&'static str, Value)> {
+    let now = crate::clock::now();
+    let rates_from = rates
+        .carried
+        .items
+        .iter()
+        .filter(|(m, _)| tally.by_model.get(m).is_some_and(|b| b.estimated > 0.0))
+        .map(|(m, r)| (m.clone(), r.at("from").clone()))
+        .collect();
+    vec![
+        ("schema", Value::Num(1.0)),
+        (
+            "window",
+            Value::obj(vec![
+                ("start", json::text(&crate::clock::local_is(start as i64))),
+                ("end", json::text(&crate::clock::local_is(end as i64))),
+            ]),
+        ),
+        ("as_of", json::text(&crate::clock::local_is(now))),
+        ("as_of_epoch", Value::Num(now as f64)),
+        ("rates", Value::Obj(rates.all.items.clone())),
+        ("rates_from", Value::Obj(rates_from)),
+    ]
+}
+
 /// The fleet's cost over [start, end) for the transcript shard `acc` (burn_scan's): billed sessions
 /// keep their billed cost, the rest are priced from their tokens. An error names the store that did
 /// not answer.
@@ -1206,27 +1236,8 @@ pub(super) fn price(acc: &Value, start: f64, end: f64) -> Result<Value, String> 
             .then_with(|| a.sid.text().cmp(&b.sid.text()))
     });
     other_unpriced.sort_by_key(|r| r.at("sid").text());
-    let now = crate::clock::now();
-    let rates_from = rates
-        .carried
-        .items
-        .iter()
-        .filter(|(m, _)| tally.by_model.get(m).is_some_and(|b| b.estimated > 0.0))
-        .map(|(m, r)| (m.clone(), r.at("from").clone()))
-        .collect();
-    Ok(Value::obj(vec![
-        ("schema", Value::Num(1.0)),
-        (
-            "window",
-            Value::obj(vec![
-                ("start", json::text(&crate::clock::local_is(start as i64))),
-                ("end", json::text(&crate::clock::local_is(end as i64))),
-            ]),
-        ),
-        ("as_of", json::text(&crate::clock::local_is(now))),
-        ("as_of_epoch", Value::Num(now as f64)),
-        ("rates", Value::Obj(rates.all.items.clone())),
-        ("rates_from", Value::Obj(rates_from)),
+    let mut out = header(start, end, &rates, &tally);
+    out.extend(vec![
         ("unpriced", unpriced_value(&tally, &rates)),
         ("coverage", coverage_value(&tally)),
         ("total", total),
@@ -1245,7 +1256,8 @@ pub(super) fn price(acc: &Value, start: f64, end: f64) -> Result<Value, String> 
         ),
         // Non-Claude sessions with tokens and no price: spend unknown, never $0.
         ("unpriced_sessions", Value::Arr(other_unpriced)),
-    ]))
+    ]);
+    Ok(Value::obj(out))
 }
 
 /// Which fleet peers' transcripts the scan read, and why each other one is unread.
@@ -1268,6 +1280,43 @@ fn peers_line(peers: &Value) -> String {
             out,
             "  (unread, their sessions count by bill only: {})",
             unread.join("; ")
+        );
+    }
+    out
+}
+
+/// The render's tail: the helper estimate, each carried rate, and each model with no price.
+fn notes(d: &Value) -> String {
+    let t = d.at("total");
+    let g0 = |v: &Value| grouped(v.f(), 0);
+    let g2 = |v: &Value| grouped(v.f(), 2);
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "  {:<14} ${:>9}  estimated, range $0 to ${}",
+        "helper calls",
+        g2(t.at("helper_usd")),
+        g2(&t
+            .at("helper_range")
+            .items()
+            .get(1)
+            .cloned()
+            .unwrap_or(Value::Null))
+    );
+    for (m, day) in d.at("rates_from").entries() {
+        let _ = writeln!(
+            out,
+            "  {m} priced at the rate fitted on {} (none fitted in this window)",
+            day.text()
+        );
+    }
+    for (m, u) in d.at("unpriced").entries() {
+        let _ = writeln!(
+            out,
+            "  unpriced {m}: {} tokens in {} sessions ({})",
+            g0(u.at("tokens")),
+            u.at("sessions").text(),
+            u.at("why").text()
         );
     }
     out
@@ -1319,34 +1368,7 @@ fn render(d: &Value) -> String {
         let source = v.at("source").as_str().unwrap_or("unpriced");
         let _ = writeln!(out, "  {k:<14} ${:>9}  {source}", g2(v.at("usd")));
     }
-    let _ = writeln!(
-        out,
-        "  {:<14} ${:>9}  estimated, range $0 to ${}",
-        "helper calls",
-        g2(t.at("helper_usd")),
-        g2(&t
-            .at("helper_range")
-            .items()
-            .get(1)
-            .cloned()
-            .unwrap_or(Value::Null))
-    );
-    for (m, day) in d.at("rates_from").entries() {
-        let _ = writeln!(
-            out,
-            "  {m} priced at the rate fitted on {} (none fitted in this window)",
-            day.text()
-        );
-    }
-    for (m, u) in d.at("unpriced").entries() {
-        let _ = writeln!(
-            out,
-            "  unpriced {m}: {} tokens in {} sessions ({})",
-            g0(u.at("tokens")),
-            u.at("sessions").text(),
-            u.at("why").text()
-        );
-    }
+    out.push_str(&notes(d));
     out
 }
 
