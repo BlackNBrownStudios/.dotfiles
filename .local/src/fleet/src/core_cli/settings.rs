@@ -201,7 +201,6 @@ fn quiet(verb: &str, rest: &[String], paths: &Paths) -> Option<Answer> {
             let conf = if a(1).is_empty() { "/dev/null" } else { a(1) };
             Answer::text(s().runner_enabled(a(0), Path::new(conf)))
         }
-        "hook-mode" => Answer::text(format!("{}\n", s().hook_mode(a(0)))),
         "meta" => Answer::some(s().meta(a(0), a(1))),
         "conf-meta" => match s().conf_meta(a(0), a(1)) {
             Some(v) => Answer::text(v),
