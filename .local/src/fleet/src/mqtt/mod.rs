@@ -15,6 +15,7 @@
 
 use crate::clock;
 use crate::json::{self, Value};
+use agent_core::digits;
 use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
@@ -107,12 +108,7 @@ fn positive(s: &str) -> bool {
     s.as_bytes()
         .first()
         .is_some_and(|b| (b'1'..=b'9').contains(b))
-        && s.bytes().all(|b| b.is_ascii_digit())
-}
-
-/// `[[ $s =~ ^[0-9]+$ ]]`.
-fn digits(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+        && digits(s)
 }
 
 /// Topic-safe id: lowercase, [a-z0-9_] only, as `tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n' '_'`.
@@ -203,9 +199,128 @@ fn conf_file() -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+/// `$var`, else `$HOME/<rel>`.
+fn home_path(var: &str, home: &Path, rel: &str) -> PathBuf {
+    crate::env_set(var).map_or_else(|| home.join(rel), PathBuf::from)
+}
+
+/// `v` as a number when `ok(v)`, else `d`.
+fn num_or<T: std::str::FromStr>(v: &str, ok: fn(&str) -> bool, d: T) -> T {
+    if ok(v) {
+        v.parse().unwrap_or(d)
+    } else {
+        d
+    }
+}
+
+/// The watch manifests and their state dir: WATCH_DIR or SENTINEL_WATCHES, else the watches store;
+/// WATCH_STATE_DIR or SENTINEL_STATE, else watch-companion's.
+fn watch_dirs(home: &Path) -> Result<(String, String), String> {
+    let env2 = |a: &str, b: &str| crate::env_set(a).or_else(|| crate::env_set(b));
+    let watches = match env2("WATCH_DIR", "SENTINEL_WATCHES") {
+        Some(w) => w,
+        None => agent_core::store::dir("watches")
+            .map_err(|e| e.to_string())?
+            .display()
+            .to_string(),
+    };
+    let wstate = env2("WATCH_STATE_DIR", "SENTINEL_STATE").unwrap_or_else(|| {
+        home.join(".local/state/watch-companion")
+            .display()
+            .to_string()
+    });
+    Ok((watches, wstate))
+}
+
+/// The value of `key=` in a runner's status file, empty when it has none.
+fn status_kv(status: &str, key: &str) -> String {
+    status
+        .lines()
+        .find_map(|l| l.split_once('=').filter(|(k, _)| *k == key).map(|(_, v)| v))
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// A last-outcome's class (bad, wait, ok; None for no verdict) and its code for Prometheus: 0 ok,
+/// 1 wait or PENDING, 2 bad, null for none.
+fn verdict_class(outcome: &str) -> (Option<&'static str>, Value) {
+    use agent_core::verdicts::{is_bad, is_verdict, is_wait};
+    let class = if is_bad(outcome) {
+        Some("bad")
+    } else if is_wait(outcome) {
+        Some("wait")
+    } else if is_verdict(outcome) {
+        Some("ok")
+    } else {
+        None
+    };
+    let code = match (outcome, class) {
+        ("PENDING", _) | (_, Some("wait")) => Value::Num(1.0),
+        (_, Some("ok")) => Value::Num(0.0),
+        (_, Some("bad")) => Value::Num(2.0),
+        _ => Value::Null,
+    };
+    (class, code)
+}
+
+/// A level's rank, because mqtt2prom drops text: low 1, normal 2, high 3, urgent 4, else null.
+fn severity_rank(level: &str) -> Value {
+    match level {
+        "low" => Value::Num(1.0),
+        "normal" => Value::Num(2.0),
+        "high" => Value::Num(3.0),
+        "urgent" => Value::Num(4.0),
+        _ => Value::Null,
+    }
+}
+
+/// A watch's manifest labels on its payload: `system`, `bookkeeping` and, since mqtt2prom drops text,
+/// each system id again as a `system_<id>` boolean. A watch the labels do not name is no system.
+fn put_labels(payload: &mut Value, labels: &[(String, String, String)], name: &str) {
+    let (b, s) = labels
+        .iter()
+        .find(|(n, _, _)| n == name)
+        .map(|(_, b, s)| (b.as_str(), s.as_str()))
+        .unwrap_or(("false", ""));
+    payload.put("system", Value::Str(s.to_string()));
+    payload.put("bookkeeping", json::parse(b).unwrap_or(Value::Bool(false)));
+    for id in s.split(',').filter(|i| !i.is_empty()) {
+        let key: String = id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        payload.put(&format!("system_{key}"), Value::Bool(true));
+    }
+}
+
+/// The slow readers one snapshot started, each None where this host does not run it.
+struct Readers {
+    dispatch: Option<Pending>,
+    overview: Option<Pending>,
+    bar: Option<Pending>,
+    projects: Option<Pending>,
+    cards: Option<Pending>,
+}
+
+/// `<tool> stats` as JSON when the tool is here, it answers, and `key` is a number in it.
+fn tool_stats(tool: &str, key: &str) -> Option<Value> {
+    crate::which(tool)?;
+    match read_cmd(Command::new(tool).arg("stats")) {
+        (true, s) => json::parse(&s).filter(|d| is_num(d.at(key))),
+        _ => None,
+    }
+}
+
 impl Ctx {
     fn new(mode: Mode, quiet: bool, runner: String) -> Result<Ctx, String> {
         let file = conf_file();
+        // The conf file wins over the environment, as the bash sourced it after.
         let get = |k: &str| -> String {
             file.iter()
                 .rev()
@@ -214,77 +329,35 @@ impl Ctx {
                 .unwrap_or_else(|| crate::var(k))
         };
         let or = |k: &str, d: &str| {
-            let v = get(k);
-            if v.is_empty() {
-                d.to_string()
-            } else {
-                v
-            }
+            Some(get(k))
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| d.to_string())
         };
         let home = agent_core::session::home();
-        let watches =
-            match crate::env_set("WATCH_DIR").or_else(|| crate::env_set("SENTINEL_WATCHES")) {
-                Some(w) => w,
-                None => agent_core::store::dir("watches")
-                    .map_err(|e| e.to_string())?
-                    .display()
-                    .to_string(),
-            };
-        let wstate = crate::env_set("WATCH_STATE_DIR")
-            .or_else(|| crate::env_set("SENTINEL_STATE"))
-            .unwrap_or_else(|| {
-                home.join(".local/state/watch-companion")
-                    .display()
-                    .to_string()
-            });
+        let (watches, wstate) = watch_dirs(&home)?;
         let manifest_reader = match crate::env_set("SENTINEL_MANIFEST") {
             Some(m) => PathBuf::from(m),
             None => crate::front::local()?.join("bin/sentinel-manifest"),
         };
-        let rt = or("AGENT_MQTT_READER_TIMEOUT", "");
-        let retries = or("AGENT_MQTT_RETRIES", "2");
-        let backoff = or("AGENT_MQTT_BACKOFF", "1");
-        let host_name = match get("AGENT_MQTT_HOST_ID") {
-            h if !h.is_empty() => h,
-            _ => crate::hosts::short_name(),
-        };
+        let host_name = Some(get("AGENT_MQTT_HOST_ID"))
+            .filter(|h| !h.is_empty())
+            .unwrap_or_else(crate::hosts::short_name);
         Ok(Ctx {
             mode,
             quiet,
             runner,
-            conf_dir: PathBuf::from(crate::var_or(
-                "AGENTCTL_CONF_DIR",
-                &home.join(".config/agentctl/agents").display().to_string(),
-            )),
-            state_dir: PathBuf::from(crate::var_or(
-                "AGENTCTL_STATE_DIR",
-                &home.join(".local/state/agentctl").display().to_string(),
-            )),
+            conf_dir: home_path("AGENTCTL_CONF_DIR", &home, ".config/agentctl/agents"),
+            state_dir: home_path("AGENTCTL_STATE_DIR", &home, ".local/state/agentctl"),
             watches,
             wstate,
-            cache: PathBuf::from(crate::var_or(
-                "AGENT_MQTT_CACHE",
-                &home.join(".local/state/agent-mqtt").display().to_string(),
-            )),
+            cache: home_path("AGENT_MQTT_CACHE", &home, ".local/state/agent-mqtt"),
             manifest_reader,
-            reader_timeout: if positive(&rt) {
-                rt.parse().unwrap_or(READER_TIMEOUT)
-            } else {
-                READER_TIMEOUT
-            },
+            reader_timeout: num_or(&get("AGENT_MQTT_READER_TIMEOUT"), positive, READER_TIMEOUT),
             host: get("AGENT_MQTT_HOST"),
             port: or("AGENT_MQTT_PORT", "1883"),
             pub_timeout: or("AGENT_MQTT_TIMEOUT", "3"),
-            retries: if digits(&retries) {
-                retries.parse().unwrap_or(2)
-            } else {
-                2
-            },
-            backoff: if digits(&backoff) {
-                backoff.parse().unwrap_or(1)
-            } else {
-                1
-            },
+            retries: num_or(&or("AGENT_MQTT_RETRIES", "2"), digits, 2),
+            backoff: num_or(&or("AGENT_MQTT_BACKOFF", "1"), digits, 1),
             host_id: slug(&host_name),
             host_name,
             web: crate::var_or("AGENT_WEB_URL", "http://127.0.0.1:8790"),
@@ -434,39 +507,14 @@ impl Ctx {
         let name = name.strip_suffix(".conf").unwrap_or(name);
         let dir = self.state_dir.join(name);
         let status = fs::read_to_string(dir.join("status")).unwrap_or_default();
-        let kv = |k: &str| -> String {
-            status
-                .lines()
-                .find_map(|l| {
-                    l.split_once('=')
-                        .filter(|(key, _)| *key == k)
-                        .map(|(_, v)| v)
-                })
-                .unwrap_or_default()
-                .to_string()
-        };
+        let kv = |k: &str| status_kv(&status, k);
         let state = kv("state");
         let updated = kv("updated");
         let unit = format!("agentctl@{name}.service");
         let active = self.unit_prop(&unit, "ActiveState");
         let next = self.unit_stamp(&format!("agentctl-{name}.timer"), "NextElapseUSecRealtime");
         let outcome = cat(dir.join("last-outcome"));
-        let class = if agent_core::verdicts::is_bad(&outcome) {
-            Some("bad")
-        } else if agent_core::verdicts::is_wait(&outcome) {
-            Some("wait")
-        } else if agent_core::verdicts::is_verdict(&outcome) {
-            Some("ok")
-        } else {
-            None
-        };
-        let outcome_code = match (outcome.as_str(), class) {
-            ("PENDING", _) => Value::Num(1.0),
-            (_, Some("ok")) => Value::Num(0.0),
-            (_, Some("wait")) => Value::Num(1.0),
-            (_, Some("bad")) => Value::Num(2.0),
-            _ => Value::Null,
-        };
+        let (class, outcome_code) = verdict_class(&outcome);
         let s = |v: &str| Value::Str(v.to_string());
         let payload = Value::obj(vec![
             (
@@ -576,13 +624,6 @@ impl Ctx {
             // A paused watch is not polled on purpose, so it is never stale.
             let stale = !paused && crate::bench::watch::is_stale(&f, &lr, now);
             let severity = crate::bench::watch::trip_level(&f, &self.wstate);
-            let rank = match severity.as_str() {
-                "low" => Value::Num(1.0),
-                "normal" => Value::Num(2.0),
-                "high" => Value::Num(3.0),
-                "urgent" => Value::Num(4.0),
-                _ => Value::Null,
-            };
             let mut payload = Value::obj(vec![
                 (
                     "state",
@@ -597,32 +638,12 @@ impl Ctx {
                 // The level of the trip on (a probe page: line) else the manifest severity, ranked
                 // because mqtt2prom drops text: the command-center catch-all warns on a low one.
                 ("severity", json::str_or_null(&severity)),
-                ("severity_rank", rank),
+                ("severity_rank", severity_rank(&severity)),
                 // A red its owner took on with an expiry: the rollup counts it a warning, not down.
                 ("quarantined", quarantined),
             ]);
             if let Some(labels) = &labels {
-                let (b, s) = labels
-                    .iter()
-                    .find(|(n, _, _)| n == name)
-                    .map(|(_, b, s)| (b.as_str(), s.as_str()))
-                    .unwrap_or(("false", ""));
-                payload.put("system", Value::Str(s.to_string()));
-                payload.put("bookkeeping", json::parse(b).unwrap_or(Value::Bool(false)));
-                // mqtt2prom drops text, so each id also rides as a system_<id> boolean.
-                for id in s.split(',').filter(|i| !i.is_empty()) {
-                    let key: String = id
-                        .chars()
-                        .map(|c| {
-                            if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' {
-                                c
-                            } else {
-                                '_'
-                            }
-                        })
-                        .collect();
-                    payload.put(&format!("system_{key}"), Value::Bool(true));
-                }
+                put_labels(&mut payload, labels, name);
             }
             out.extend(self.emit(
                 "watch",
@@ -746,7 +767,8 @@ impl Ctx {
 
     /// The whole snapshot. The slow readers start first and run while the runner and watch loops
     /// do, so a run costs the slowest, not the sum (ar-1753).
-    fn snapshot(&self, watch_rc: i32) -> Vec<Line> {
+    /// Starts every slow reader this host runs, so they overlap the runner and watch reads.
+    fn start_readers(&self) -> Readers {
         let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let dispatch = self
             .dispatch_here()
@@ -783,7 +805,17 @@ impl Ctx {
             c.push(format!("{}/widget.json?figures=true", self.web));
             self.slow_reader("cards", READER_TTL, c)
         });
+        Readers {
+            dispatch,
+            overview,
+            bar,
+            projects,
+            cards,
+        }
+    }
 
+    fn snapshot(&self, watch_rc: i32) -> Vec<Line> {
+        let r = self.start_readers();
         // Runners: the roster is the conf dir, so a retired runner drops out of HA with its conf.
         let mut out = Vec::new();
         for conf in sorted_files(&self.conf_dir, |n| n.ends_with(".conf")) {
@@ -794,7 +826,7 @@ impl Ctx {
         let measure = || Value::obj(vec![("state_class", Value::Str("measurement".into()))]);
         // Dispatch: as fleet-dispatch itself counts it; a queue it cannot read publishes nothing, so
         // the sensor goes unavailable at expire_after.
-        if let Some(p) = dispatch {
+        if let Some(p) = r.dispatch {
             if let Some(d) = json::parse(&self.resolve(p)).filter(|d| is_num(d.at("runnable"))) {
                 out.extend(self.emit(
                     "summary",
@@ -806,57 +838,45 @@ impl Ctx {
             }
         }
         // Shepherd: as `fleet-shepherd stats` reads its ledgers; the state is the open due lines.
-        if crate::which("fleet-shepherd").is_some() {
-            if let (true, s) = read_cmd(Command::new("fleet-shepherd").arg("stats")) {
-                if let Some(d) = json::parse(&s).filter(|d| is_num(d.at("due"))) {
-                    out.extend(self.emit(
-                        "summary",
-                        "shepherd",
-                        "mdi:sheep",
-                        d.to_json(),
-                        measure(),
-                    ));
-                }
-            }
+        if let Some(d) = tool_stats("fleet-shepherd", "due") {
+            out.extend(self.emit("summary", "shepherd", "mdi:sheep", d.to_json(), measure()));
         }
         // Pager: what agent-notify raised in 24h; the state is undelivered_24h, pages that reached
         // nobody. Output with no count publishes nothing rather than a zero.
-        if crate::which("agent-notify").is_some() {
-            if let (true, s) = read_cmd(Command::new("agent-notify").arg("stats")) {
-                if let Some(d) = json::parse(&s).filter(|d| is_num(d.at("undelivered_24h"))) {
-                    let mut p = Value::obj(vec![("state", d.at("undelivered_24h").clone())]);
-                    for (k, v) in d.entries() {
-                        p.put(k, v.clone());
-                    }
-                    out.extend(self.emit(
-                        "summary",
-                        "pager",
-                        "mdi:bell-alert",
-                        p.to_json(),
-                        measure(),
-                    ));
-                }
+        if let Some(d) = tool_stats("agent-notify", "undelivered_24h") {
+            let mut p = Value::obj(vec![("state", d.at("undelivered_24h").clone())]);
+            for (k, v) in d.entries() {
+                p.put(k, v.clone());
             }
+            out.extend(self.emit("summary", "pager", "mdi:bell-alert", p.to_json(), measure()));
         }
+        out.extend(self.hub_lines(r));
+        out
+    }
+
+    /// The hub's documents and agent-web's cards, from their slow readers.
+    fn hub_lines(&self, r: Readers) -> Vec<Line> {
+        let mut out = Vec::new();
+        let no_attrs = || Value::Obj(Vec::new());
         // Overview: `hub phone --json`'s rows ride as attributes, since HA rejects a state over 255
         // chars; the state is the worst row.
-        if let Some(p) = overview {
+        if let Some(p) = r.overview {
             if let Some(d) = json::parse(&self.resolve(p)).filter(|d| is_arr(d.at("rows"))) {
                 out.extend(self.emit(
                     "summary",
                     "overview",
                     "mdi:view-dashboard",
                     d.to_json(),
-                    Value::Obj(Vec::new()),
+                    no_attrs(),
                 ));
             }
         }
-        if let Some(p) = bar {
+        if let Some(p) = r.bar {
             out.extend(self.bar_line(self.resolve(p)));
         }
         // Projects: retained with no HA discovery, like summary/bar. hub stamps no time, so the line
         // adds `as_of` when it read the document; a repeat of the last send keeps that send's.
-        if let Some(p) = projects {
+        if let Some(p) = r.projects {
             if let Some(mut d) = json::parse(&self.resolve(p)).filter(|d| is_arr(d.at("cards"))) {
                 if !d.at("as_of").truthy() {
                     d.put("as_of", Value::Num(clock::now() as f64));
@@ -866,19 +886,13 @@ impl Ctx {
         }
         // Cards: agent-web's widget document plus `figures`; a stopped agent-web sends none, so the
         // last send stands until EXPIRE_AFTER and then the topic drops.
-        if let Some(p) = cards {
+        if let Some(p) = r.cards {
             let text = self.resolve(p);
             if text.is_empty() {
                 eprintln!("agent-mqtt-publish: agent-web cards gave nothing");
             }
             if let Some(d) = json::parse(&text).filter(|d| is_arr(d.at("sections"))) {
-                out.extend(self.emit(
-                    "summary",
-                    "cards",
-                    "mdi:view-grid",
-                    d.to_json(),
-                    Value::Obj(Vec::new()),
-                ));
+                out.extend(self.emit("summary", "cards", "mdi:view-grid", d.to_json(), no_attrs()));
             }
         }
         out
@@ -1015,20 +1029,23 @@ impl Ctx {
         Ok(())
     }
 
+    /// The watch states' sender: this machine holds Sentinel's lease, so its watch-companion state is
+    /// live. Only 1 (another machine holds it) retracts the states sent here; any other rc keeps them
+    /// as sent and sends no new ones (razer-laptop, 64 live reds, 2026-12-02).
+    fn sentinel_rc(&self) -> i32 {
+        if !self.runner.is_empty() || self.mode == Mode::Bar {
+            return 0;
+        }
+        let mut c = Command::new("fleet-lease");
+        c.args(["held", "--lane", "sentinel"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        crate::status(&mut c).map_or(127, crate::rc_of)
+    }
+
     fn main(&self) -> i32 {
-        // The watch states' sender: this machine holds Sentinel's lease, so its watch-companion
-        // state is live. Only 1 (another machine holds it) retracts the states sent here; any other
-        // rc keeps them as sent and sends no new ones (razer-laptop, 64 live reds, 2026-12-02).
-        let watch_rc = if !self.runner.is_empty() || self.mode == Mode::Bar {
-            0
-        } else {
-            let mut c = Command::new("fleet-lease");
-            c.args(["held", "--lane", "sentinel"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            crate::status(&mut c).map_or(127, crate::rc_of)
-        };
+        let watch_rc = self.sentinel_rc();
         if self.mode == Mode::Dry {
             for (t, p) in self.snapshot_lines(watch_rc) {
                 println!("{t}\t{p}");
@@ -1067,57 +1084,71 @@ impl Ctx {
             self.say(&format!("cannot resolve broker {}", self.host));
             return 1;
         };
-        let lines = self.snapshot_lines(watch_rc);
         let mut want = HashSet::new();
         let mut sent = 0;
-        if self.send_lines(&addr, lines, &mut want, &mut sent).is_err() {
+        let lines = self.snapshot_lines(watch_rc);
+        let sends = self.send_lines(&addr, lines, &mut want, &mut sent);
+        if sends
+            .and_then(|_| self.delete_gone(&addr, &want, watch_rc, &mut sent))
+            .and_then(|_| self.send_pending(&addr, &mut want, &mut sent))
+            .is_err()
+        {
             return 1;
         }
+        self.say(&format!("{}: {sent} message(s) sent", self.mode.word()));
+        0
+    }
 
-        // Deletions: an empty retained payload removes both the HA entity (config topic) and the
-        // broker's retained state. A --runner or --bar run saw one part, so no other topic is gone.
-        if self.runner.is_empty() && self.mode != Mode::Bar {
-            let watch = format!("agents/{}/watch/", self.host_id);
-            let watch_config = format!("homeassistant/sensor/agent_{}_watch_", self.host_id);
-            for f in sorted_files(&self.cache.join("sent"), |_| true) {
-                let name = f.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-                let topic = name.replace('%', "/");
-                if want.contains(&topic) {
-                    continue;
-                }
-                let a_watch = topic.starts_with(&watch)
-                    || (topic.starts_with(&watch_config) && topic.ends_with("/config"));
-                if watch_rc != 1 && a_watch {
-                    continue;
-                }
-                if !self.publish(&addr, &topic, "") {
-                    self.say(&format!("publish failed ({}:{})", self.host, self.port));
-                    return 1;
-                }
-                let _ = fs::remove_file(&f);
-                sent += 1;
-            }
+    /// Deletions: an empty retained payload removes both the HA entity (config topic) and the
+    /// broker's retained state. A --runner or --bar run saw one part, so no other topic is gone.
+    fn delete_gone(
+        &self,
+        addr: &str,
+        want: &HashSet<String>,
+        watch_rc: i32,
+        sent: &mut usize,
+    ) -> Result<(), ()> {
+        if !self.runner.is_empty() || self.mode == Mode::Bar {
+            return Ok(());
         }
+        let watch = format!("agents/{}/watch/", self.host_id);
+        let watch_config = format!("homeassistant/sensor/agent_{}_watch_", self.host_id);
+        for f in sorted_files(&self.cache.join("sent"), |_| true) {
+            let name = f.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            let topic = name.replace('%', "/");
+            let a_watch = topic.starts_with(&watch)
+                || (topic.starts_with(&watch_config) && topic.ends_with("/config"));
+            if want.contains(&topic) || (watch_rc != 1 && a_watch) {
+                continue;
+            }
+            if !self.publish(addr, &topic, "") {
+                self.say(&format!("publish failed ({}:{})", self.host, self.port));
+                return Err(());
+            }
+            let _ = fs::remove_file(&f);
+            *sent += 1;
+        }
+        Ok(())
+    }
 
-        // The runners a --runner run left in pending/: sent after this run's snapshot, which may
-        // have read their status before the write. A name left after this loop waits for the next
-        // run that holds the lock (agent-mqtt-bar.timer, every minute).
+    /// The runners a --runner run left in pending/: sent after this run's snapshot, which may have
+    /// read their status before the write. A name left after this loop waits for the next run that
+    /// holds the lock (agent-mqtt-bar.timer, every minute).
+    fn send_pending(
+        &self,
+        addr: &str,
+        want: &mut HashSet<String>,
+        sent: &mut usize,
+    ) -> Result<(), ()> {
         for f in sorted_files(&self.cache.join("pending"), |_| true) {
             let _ = fs::remove_file(&f);
             let name = f.file_name().and_then(|n| n.to_str()).unwrap_or_default();
             let conf = self.conf_dir.join(format!("{name}.conf"));
-            if !conf.is_file() {
-                continue;
-            }
-            if self
-                .send_lines(&addr, self.runner_lines(&conf), &mut want, &mut sent)
-                .is_err()
-            {
-                return 1;
+            if conf.is_file() {
+                self.send_lines(addr, self.runner_lines(&conf), want, sent)?;
             }
         }
-        self.say(&format!("{}: {sent} message(s) sent", self.mode.word()));
-        0
+        Ok(())
     }
 }
 
@@ -1263,46 +1294,64 @@ fn manifests(watches: &str) -> Vec<String> {
     v.into_iter().map(|p| p.display().to_string()).collect()
 }
 
-pub fn run(args: &[String]) -> i32 {
-    if args.first().map(String::as_str) == Some(LAND_READ) {
-        return land_read(&args[1..]);
-    }
+/// The command line as (mode, quiet, runner), or the exit: 0 for --help (printed), 2 for a bad arg.
+fn parse_args(args: &[String]) -> Result<(Mode, bool, String), i32> {
     let (mut mode, mut quiet, mut runner) = (Mode::Diff, false, String::new());
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
             "--full" => mode = Mode::Full,
             "--bar" => mode = Mode::Bar,
             "--dry-run" => mode = Mode::Dry,
             "--quiet" => quiet = true,
             "--runner" => {
-                i += 1;
-                runner = args.get(i).cloned().unwrap_or_default();
+                runner = it.next().cloned().unwrap_or_default();
                 if runner.is_empty() || runner.contains('/') {
                     eprintln!("agent-mqtt-publish: --runner needs a runner name");
-                    return 2;
+                    return Err(2);
                 }
             }
             "-h" | "--help" => {
                 println!("{HELP}");
-                return 0;
+                return Err(0);
             }
             a => {
                 eprintln!("agent-mqtt-publish: unknown arg {a}");
-                return 2;
+                return Err(2);
             }
         }
-        i += 1;
     }
     // --full refreshes and prunes every topic, which a --runner run does not read.
-    if !runner.is_empty() && mode == Mode::Full {
-        eprintln!("agent-mqtt-publish: --runner and --full do not combine");
-        return 2;
+    for (m, word) in [(Mode::Full, "--full"), (Mode::Bar, "--bar")] {
+        if !runner.is_empty() && mode == m {
+            eprintln!("agent-mqtt-publish: --runner and {word} do not combine");
+            return Err(2);
+        }
     }
-    if !runner.is_empty() && mode == Mode::Bar {
-        eprintln!("agent-mqtt-publish: --runner and --bar do not combine");
-        return 2;
+    Ok((mode, quiet, runner))
+}
+
+/// Tilecast push: a poke to agent-web, which pushes "fetch now" to the phone widget when what it
+/// draws changed. In the background with a short timeout, so a stopped agent-web never slows a hook.
+fn poke_web(ctx: &Ctx) {
+    let mut c = Command::new("curl");
+    c.args(["-sS", "-o", "/dev/null", "-m", "2", "-X", "POST"])
+        .args(&ctx.web_auth)
+        .arg(format!("{}/widget/push-send", ctx.web))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let _ = crate::spawn(&mut c);
+}
+
+pub fn run(args: &[String]) -> i32 {
+    if args.first().map(String::as_str) == Some(LAND_READ) {
+        return land_read(&args[1..]);
     }
+    let (mode, quiet, runner) = match parse_args(args) {
+        Ok(a) => a,
+        Err(rc) => return rc,
+    };
     let ctx = match Ctx::new(mode, quiet, runner) {
         Ok(c) => c,
         Err(e) => {
@@ -1310,18 +1359,9 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
     };
-    // Tilecast push: a poke to agent-web, which pushes "fetch now" to the phone widget when what it
-    // draws changed. It goes before the broker check, since it needs no broker, and in the
-    // background with a short timeout, so a stopped agent-web never slows a hook. No key, no poke.
+    // The poke goes before the broker check, since it needs no broker. No key, no poke.
     if mode != Mode::Dry && !ctx.web_auth.is_empty() {
-        let mut c = Command::new("curl");
-        c.args(["-sS", "-o", "/dev/null", "-m", "2", "-X", "POST"])
-            .args(&ctx.web_auth)
-            .arg(format!("{}/widget/push-send", ctx.web))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let _ = crate::spawn(&mut c);
+        poke_web(&ctx);
     }
     if mode != Mode::Dry && ctx.host.is_empty() {
         return 0;

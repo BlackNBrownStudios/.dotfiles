@@ -332,8 +332,17 @@ fn in_flight(ctx: &Ctx) -> Result<Vec<String>, ()> {
     let Ok(text) = std::fs::read_to_string(&ctx.picks) else {
         return Ok(lines);
     };
+    let rows = picked_rows(&text)?;
+    if !rows.is_empty() {
+        lines.extend(board_lines(&rows)?);
+    }
+    Ok(lines)
+}
+
+/// The picks log's last facet per board row (`project:id`); Err for a pick with a row and no facet.
+fn picked_rows(text: &str) -> Result<Vec<(String, Value)>, ()> {
     let mut rows: Vec<(String, Value)> = Vec::new();
-    for p in json::slurp(&text, "picks").map_err(|_| ())? {
+    for p in json::slurp(text, "picks").map_err(|_| ())? {
         let row = p.str_at("row");
         if !row.contains(':') {
             continue;
@@ -344,9 +353,12 @@ fn in_flight(ctx: &Ctx) -> Result<Vec<String>, ()> {
         rows.retain(|(r, _)| r != row);
         rows.push((row.to_string(), p.at("facet").clone()));
     }
-    if rows.is_empty() {
-        return Ok(lines);
-    }
+    Ok(rows)
+}
+
+/// Each picked row as the board has it: `open<TAB><facet>` while open, else the line that says it
+/// is in flight. Err when the board cannot be read.
+fn board_lines(rows: &[(String, Value)]) -> Result<Vec<String>, ()> {
     let (rc, out) = crate::code_and_out(
         Command::new("notes")
             .args(["board", "--json"])
@@ -357,6 +369,7 @@ fn in_flight(ctx: &Ctx) -> Result<Vec<String>, ()> {
         return Err(());
     }
     let board = json::parse(&out).unwrap_or(Value::Null);
+    let mut lines = Vec::new();
     for r in board.at("rows").items() {
         let key = format!("{}:{}", r.at("project").text(), r.at("id").text());
         let Some((_, facet)) = rows.iter().find(|(k, _)| *k == key) else {
@@ -365,12 +378,12 @@ fn in_flight(ctx: &Ctx) -> Result<Vec<String>, ()> {
         if r.at("state").as_str() == Some("open") {
             lines.push(format!("open\t{}", facet.text()));
         } else {
-            lines.push(format!(
-                "{} board row on {}, {}",
+            let (id, proj, state) = (
                 r.at("id").text(),
                 r.at("project").text(),
-                r.at("state").text()
-            ));
+                r.at("state").text(),
+            );
+            lines.push(format!("{id} board row on {proj}, {state}"));
         }
     }
     Ok(lines)
@@ -466,7 +479,6 @@ fn cmd_run(ctx: &mut Ctx, args: &[String]) -> i32 {
 
 /// Tonight's pick: the best-ranked facet no open picked row holds, unless research is in flight.
 fn pick(ctx: &Ctx, roster: &Value) {
-    let today = crate::clock::now() / 86400;
     let Ok(flight) = in_flight(ctx) else {
         say(&format!(
             "the queue, the board holding the last pick's row, or {} could not be read, nothing queued",
@@ -509,19 +521,21 @@ fn pick(ctx: &Ctx, roster: &Value) {
             "{id}: filed on its board as {r}, nothing queued: only the board fills the queue, and dispatch pulls it"
         )),
     }
-    if ctx.dry {
-        return;
+    if !ctx.dry {
+        record_pick(ctx, id, &row);
     }
+}
+
+/// One line on the picks log: the facet, today, and the board row it was filed as, when it has one.
+fn record_pick(ctx: &Ctx, id: &str, row: &str) {
+    let now = crate::clock::now();
     let mut rec = Value::obj(vec![
         ("facet", json::text(id)),
-        ("day", Value::Num(today as f64)),
-        (
-            "date",
-            json::text(&crate::clock::utc_z(crate::clock::now())[..10]),
-        ),
+        ("day", Value::Num((now / 86400) as f64)),
+        ("date", json::text(&crate::clock::utc_z(now)[..10])),
     ]);
     if row.contains(':') {
-        rec.put("row", json::text(&row));
+        rec.put("row", json::text(row));
     }
     if let Err(e) = append(&ctx.picks, &rec.to_json()) {
         say(&format!("{}: {e}", ctx.picks.display()));
