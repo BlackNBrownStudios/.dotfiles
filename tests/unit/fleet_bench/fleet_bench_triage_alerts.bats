@@ -299,9 +299,10 @@ alert_rows() { assert_equal "$(grep -c -- "$2" "$BOARD")" "$1"; }
   for m in 0 15 30; do alert_pass "$m"; alert_rows 1 'ForgejoJobQueuedTooLong lint'; done
   alert_rows 0 'HomeMetricsMissing'
   assert_equal "$(cat "$TRIAGE_WATCH_STATE/alertmanager-fleet.state")" OK
-  # the silence ends: three clear readings close the row, as without it
-  rm "$TRIAGE_WATCH_STATE/alertmanager-fleet.silenced"; alert_seen
-  alert_pass 45
+  # the silence ends: the last blind reading (30) holds the row for TRIAGE_ALERT_BLIND_HOLD (90m), then it closes
+  rm "$TRIAGE_WATCH_STATE/alertmanager-fleet.silenced"
+  for m in 45 60 75 90 105; do alert_pass "$m"; alert_rows 1 'ForgejoJobQueuedTooLong lint'; done
+  alert_pass 125
   alert_rows 0 'ForgejoJobQueuedTooLong lint'
 }
 
