@@ -69,12 +69,22 @@ pub fn floor_hit(policy: &str, text: &str, headings: &[&str]) -> Option<String> 
 /// AGENT_ASK_<key> when set (empty too), else ask-judge.conf's `<key>` when not empty, else
 /// `default`. The conf's lines are read as it is sourced: quotes dropped, `$HOME` filled.
 pub fn conf(key: &str, default: &str) -> String {
-    if let Ok(v) = std::env::var(format!("AGENT_ASK_{key}")) {
+    let var = |k: &str| std::env::var(k).ok();
+    conf_from(key, default, &var, &agent_core::session::home())
+}
+
+/// [`conf`] with the environment read through `var` and `home` as HOME, so a test can give it the
+/// lander's environment (ar-11556).
+fn conf_from(
+    key: &str,
+    default: &str,
+    var: &dyn Fn(&str) -> Option<String>,
+    home: &Path,
+) -> String {
+    if let Some(v) = var(&format!("AGENT_ASK_{key}")) {
         return v;
     }
-    let home = agent_core::session::home();
-    let dir = std::env::var("AGENTCTL_CONF_DIR")
-        .ok()
+    let dir = var("AGENTCTL_CONF_DIR")
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config/agentctl/agents"));
@@ -508,6 +518,40 @@ mod tests {
     }
 
     const POLICY: &str = "# p\n- (gate) a rule\n- (Bad) no\n- (fleet-scope) x\n- (x)y\n\n### Judge authority\n- `capabilities.sh`\n- `Policy.md`\n### Fleet floor\n- `fleet-dispatch`\n## other\n- `not-a-floor`\n";
+
+    /// The lander's environment: no AGENT_ASK_PROMPT, so PROMPT comes from ask-judge.conf as
+    /// razer's sets it (`"$HOME/..."`, quoted), under HOME or AGENTCTL_CONF_DIR, and the validate
+    /// gate's work_level reads that policy (ar-11556).
+    #[test]
+    fn the_lander_env_reads_prompt_from_the_conf() {
+        let home = tmp("lander");
+        let policy = home.join(".config/agent-ask/policy.md");
+        std::fs::create_dir_all(policy.parent().unwrap()).unwrap();
+        std::fs::write(&policy, POLICY).unwrap();
+        let agents = home.join(".config/agentctl/agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(
+            agents.join("ask-judge.conf"),
+            "# the judge\nPROMPT=\"$HOME/.config/agent-ask/policy.md\"\n",
+        )
+        .unwrap();
+        let want = policy.to_str().unwrap();
+        let none = |_: &str| -> Option<String> { None };
+        assert_eq!(conf_from("PROMPT", "dflt", &none, &home), want);
+        let dir = agents.to_string_lossy().into_owned();
+        let named = move |k: &str| (k == "AGENTCTL_CONF_DIR").then(|| dir.clone());
+        assert_eq!(
+            conf_from("PROMPT", "dflt", &named, Path::new("/nowhere")),
+            "/nowhere/.config/agent-ask/policy.md"
+        );
+        assert_eq!(
+            conf_from("PROMPT", "dflt", &none, Path::new("/nowhere")),
+            "dflt"
+        );
+        let asks = home.join("asks");
+        let (l, _) = work_level(want, &asks, "{}", "a.sh").expect("the policy reads");
+        assert_eq!(l, "repo");
+    }
 
     #[test]
     fn rules_and_floors_read_the_policy() {
