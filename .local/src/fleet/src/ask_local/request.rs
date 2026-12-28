@@ -70,11 +70,6 @@ pub fn agentctl_run() -> String {
     crate::var_or("AGENTCTL_RUN", "agentctl-run")
 }
 
-/// stderr as one line, for a message that stops the tool.
-pub fn one_line(err: &str) -> String {
-    err.replace('\n', " ")
-}
-
 impl Request<'_> {
     /// Prints the answer (or the whole response with `raw`).
     pub fn ask(
@@ -143,7 +138,7 @@ impl Request<'_> {
         let code = std::fs::read_to_string(&status.0).unwrap_or_default();
         let code = code.trim_end_matches('\n');
         if rc == 69 || rc == 78 || (rc != 0 && err.contains("route sent no key")) {
-            eprintln!("ask-local: {}", one_line(&err));
+            eprintln!("ask-local: {}", err.replace('\n', " "));
             return Err(Failed::Cannot);
         }
         if rc == 0 {

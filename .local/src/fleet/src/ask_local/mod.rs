@@ -12,7 +12,7 @@ use crate::json::{self, Value};
 use request::{Failed, Request};
 
 /// `--help`: the usage the bash tool printed from its header.
-const USAGE: &str = include_str!("usage.txt");
+const HELP: &str = include_str!("usage.txt");
 
 /// The route a call goes to when no --route is given, and the one --free falls back from.
 const LOCAL_ROUTE: &str = "gateway-local";
@@ -157,7 +157,7 @@ pub fn run(argv: &[String]) -> i32 {
     let o = match parse(argv) {
         Ok(Some(o)) => o,
         Ok(None) => {
-            print!("{USAGE}");
+            print!("{HELP}");
             return 0;
         }
         Err(e) => return die(&e),
@@ -188,7 +188,7 @@ pub fn run(argv: &[String]) -> i32 {
         return chat(&call, &o.system);
     }
     let Some(text) = prompt_text(&o.prompt.join(" ")) else {
-        eprint!("{USAGE}");
+        eprint!("{HELP}");
         return CANNOT;
     };
     let mut messages = opening(&o.system);

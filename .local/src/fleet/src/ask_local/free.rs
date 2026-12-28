@@ -11,7 +11,7 @@ use std::fs::{self, File, OpenOptions};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use super::request::{agentctl_run, one_line, Request};
+use super::request::{agentctl_run, Request};
 use super::{die, done};
 use crate::json::Value;
 
@@ -56,7 +56,7 @@ pub fn fallback(call: &Request, messages: &[Value], max_tokens: u64, raw: bool) 
     );
     match explain {
         Ok(o) if o.status.success() => {}
-        Ok(o) => return die(&one_line(&String::from_utf8_lossy(&o.stderr))),
+        Ok(o) => return die(&String::from_utf8_lossy(&o.stderr).replace('\n', " ")),
         Err(e) => return die(&format!("cannot run {bin}: {e}")),
     }
     // Prose runs three or four bytes to a token, dense JSON or code about two, so bytes/2 plus the
