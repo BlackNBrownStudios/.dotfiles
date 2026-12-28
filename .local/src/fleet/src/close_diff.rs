@@ -7,6 +7,7 @@
 //! Why: bats feeds hand-made rows; this is the same change read over the real fleet.
 
 use crate::json::{self, Value};
+use crate::signals;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -35,7 +36,14 @@ const CHANGED: i32 = 1; // mechanism: the tool's exit contract
 const DEFAULTS: &str = ".local/src/fleet/src/sessions/defaults.conf";
 
 pub fn main(args: &[String]) -> i32 {
-    match run(args) {
+    // A signal is only recorded, so the run stops at its next step and Tmp's drop removes the
+    // scratch tree, as the bash's EXIT trap did.
+    signals::catch(&[signals::SIGHUP, signals::SIGINT, signals::SIGTERM]);
+    let rc = run(args);
+    if let Some(n) = signals::caught() {
+        return 128 + n;
+    }
+    match rc {
         Ok(rc) => rc,
         Err(msg) => {
             if !msg.is_empty() {
@@ -43,6 +51,14 @@ pub fn main(args: &[String]) -> i32 {
             }
             ERROR
         }
+    }
+}
+
+/// Err once a signal was caught, so the run unwinds through its drops.
+fn go_on() -> Result<(), String> {
+    match signals::caught() {
+        Some(_) => Err(String::new()),
+        None => Ok(()),
     }
 }
 
@@ -196,6 +212,7 @@ impl Run {
             let tree = self.tmp.join(slot);
             std::fs::create_dir_all(&tree).map_err(|_| cannot())?;
             self.extract(side, &tree).map_err(|_| cannot())?;
+            go_on()?;
             tree
         };
         let target = tree.join(".local/src/target");
@@ -213,6 +230,7 @@ impl Run {
                 .stdout(std::io::stderr()),
         )
         .is_ok_and(|s| s.success());
+        go_on()?;
         if !built {
             return Err(cannot());
         }
@@ -272,6 +290,7 @@ impl Run {
                     .map(|s| unclosed(s) + "\n")
                     .collect();
                 out.extend(judge(&bin, Some(&sid), &input, side)?);
+                go_on()?;
             }
         }
         Ok(out)
