@@ -26,6 +26,7 @@ use project_map::Registry;
 use std::path::{Path, PathBuf};
 
 const SET_USAGE: &str = "usage: agent-queue set <slug> [--file <done item file>] <key=value>...";
+const TAG_USAGE: &str = "usage: agent-queue tag <slug> +<tag>|-<tag>...";
 const LINK_USAGE: &str =
     "usage: agent-queue link <slug> <board>:<id> [profile=<p>] [owner=<o>] [--free]";
 /// The exit of a forge read that found no such PR or repo (so_pr_view's 3, gh's answer).
@@ -126,12 +127,64 @@ const FILE_REFUSED: [&str; 9] = [
     "pr", "open_pr", "tags", "after", "plan", "phases", "takes", "row", "from",
 ];
 
-/// One `set` call: its slug, the --file it names (empty for none) and its key=value words.
+/// One `set` call: its slug, the --file it names (empty for none) and its key=value words. A `tag` call
+/// has `edits` instead (+tag, -tag), and its one tags= word is made from the item's tags as they read.
 #[derive(Debug, PartialEq)]
 struct SetCall {
     slug: String,
     file: String,
     kvs: Vec<String>,
+    edits: Vec<String>,
+}
+
+impl SetCall {
+    /// This tag call as a set of tags=: `old` with its edits applied.
+    fn tagged(&self, old: &str) -> SetCall {
+        SetCall {
+            slug: self.slug.clone(),
+            file: String::new(),
+            kvs: vec![format!("tags={}", edit_tags(old, &self.edits))],
+            edits: self.edits.clone(),
+        }
+    }
+}
+
+/// One `tag` call: its slug and its words, each +<tag> or -<tag>, one tag with no blank in it.
+fn tag_call(args: &[String]) -> Result<SetCall, String> {
+    let Some((slug, edits)) = args
+        .split_first()
+        .filter(|(s, e)| !s.is_empty() && !e.is_empty())
+    else {
+        return Err(TAG_USAGE.into());
+    };
+    let edit = |e: &str| {
+        e.len() > 1
+            && (e.starts_with('+') || e.starts_with('-'))
+            && !e.contains(char::is_whitespace)
+    };
+    if let Some(bad) = edits.iter().find(|e| !edit(e.as_str())) {
+        return Err(format!("{bad}: each word is +<tag> or -<tag>; {TAG_USAGE}"));
+    }
+    Ok(SetCall {
+        slug: slug.clone(),
+        file: String::new(),
+        kvs: Vec::new(),
+        edits: edits.to_vec(),
+    })
+}
+
+/// The tag string `old` with each +tag added after the rest (once) and each -tag taken off, in order.
+fn edit_tags(old: &str, edits: &[String]) -> String {
+    let mut tags: Vec<&str> = old.split_whitespace().collect();
+    for e in edits {
+        let (op, t) = e.split_at(1);
+        if op == "-" {
+            tags.retain(|w| *w != t);
+        } else if !tags.contains(&t) {
+            tags.push(t);
+        }
+    }
+    tags.join(" ")
 }
 
 fn set_call(args: &[String]) -> Result<SetCall, String> {
@@ -156,6 +209,7 @@ fn set_call(args: &[String]) -> Result<SetCall, String> {
         slug,
         file,
         kvs: rest.to_vec(),
+        edits: Vec::new(),
     })
 }
 
@@ -789,6 +843,14 @@ fn set_locked(s: &Setting, c: &SetCall, p: &Pre, ends: &Ends) -> Result<(PathBuf
     let _lock = exclusive(s)?;
     let f = target_item(s, &c.slug, &c.file)?;
     let fs = f.to_string_lossy().into_owned();
+    // A tag call reads the tags it edits here, under the lock, so a concurrent tag's add is kept (ar-11809).
+    let fresh;
+    let c = if c.edits.is_empty() {
+        c
+    } else {
+        fresh = c.tagged(&hold::head(&fs, "tags"));
+        &fresh
+    };
     let done = |f: &str| !c.file.is_empty() || store::state_of(&s.dir, f) == "done";
     if !done(&fs) {
         live_owners(s, &f, c, &p.takes_set)?;
@@ -858,6 +920,15 @@ fn row_op(s: &Setting, op: &str, more: Vec<String>) -> Result<i32, i32> {
 /// the row's priority, a moved row and the rows taken or let go. Its exit.
 fn set_run(s: &Setting, c: &SetCall) -> Result<(), i32> {
     let ends = Ends::read(s)?;
+    // A tag call's checks see the whole string as it reads now; set_locked makes it again under the lock.
+    let early;
+    let c = if c.edits.is_empty() {
+        c
+    } else {
+        let f = target_item(s, &c.slug, "")?;
+        early = c.tagged(&hold::head(&f.to_string_lossy(), "tags"));
+        &early
+    };
     let p = pre(s, c, &ends)?;
     let (mut f, before) = set_locked(s, c, &p, &ends)?;
     if c.file.is_empty() {
@@ -865,8 +936,12 @@ fn set_run(s: &Setting, c: &SetCall) -> Result<(), i32> {
             f = cur;
         }
     }
-    println!("{}: {}", c.slug, c.kvs.join(" "));
     let fs = f.to_string_lossy().into_owned();
+    if c.edits.is_empty() {
+        println!("{}: {}", c.slug, c.kvs.join(" "));
+    } else {
+        println!("{}: tags={}", c.slug, hold::head(&fs, "tags"));
+    }
     let done = !c.file.is_empty() || store::state_of(&s.dir, &fs) == "done";
     // priority= goes on the row too, as bump writes it: the order reads the row (item-list --order).
     for kv in c.kvs.iter().filter(|kv| key(kv) == "priority" && !done) {
@@ -932,6 +1007,17 @@ pub fn set(args: &[String]) -> i32 {
             Err(e) => return die(e),
         };
         set_run(s, &c).map_or_else(|rc| rc, |()| 0)
+    })
+}
+
+/// `agent-queue tag <slug> +<tag>|-<tag>...`: add or take off single tags under the queue lock. The item's
+/// tags are read under the lock and written whole in the same rename, so two tags at once both land, where
+/// two `set tags="<read> <new>"` each wrote over the other's (14 hand-overs to hc-2121 on 2026-12-28, ar-11809).
+/// It checks and refuses as set tags= does: a cause: another live item owns, a hold tag that is not clear.
+pub fn tag(args: &[String]) -> i32 {
+    synced(|s| match tag_call(args) {
+        Ok(c) => set_run(s, &c).map_or_else(|rc| rc, |()| 0),
+        Err(e) => die(e),
     })
 }
 
@@ -1026,6 +1112,7 @@ fn link_run(s: &Setting, l: &LinkCall) -> Result<(), i32> {
         slug: l.slug.clone(),
         file: String::new(),
         kvs: l.kvs.clone(),
+        edits: Vec::new(),
     };
     set_run(s, &c)?;
     let Some(f) = find(s, &l.slug, true)? else {
@@ -1412,6 +1499,22 @@ mod tests {
         );
         assert!(pairs.contains(&pair("takes", "ar:ar-1")));
         assert!(pairs.contains(&pair("phases", "3 4")));
+    }
+
+    #[test]
+    fn tag_adds_once_and_takes_off_each_word_in_order() {
+        let e = |old: &str, w: &str| edit_tags(old, &words(w));
+        assert_eq!(e("red cause:a", "+cause:b"), "red cause:a cause:b");
+        assert_eq!(e("red cause:a", "+cause:a"), "red cause:a", "added once");
+        assert_eq!(e("red cause:a", "-red +x"), "cause:a x");
+        assert_eq!(e("", "+cause:b"), "cause:b");
+        assert_eq!(e("a", "+b -b"), "a", "in order");
+        let c = tag_call(&words("ar-1 +cause:b -red")).unwrap();
+        assert_eq!(c.tagged("red cause:a").kvs, words("tags=cause:a cause:b"));
+        // Negative controls: no words, a bare tag, a lone sign, a key=value.
+        for bad in ["ar-1", "ar-1 cause:b", "ar-1 +", "ar-1 tags=x"] {
+            assert!(tag_call(&words(bad)).is_err(), "{bad}");
+        }
     }
 
     #[test]

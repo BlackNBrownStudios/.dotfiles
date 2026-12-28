@@ -58,6 +58,7 @@ const VERBS: &[(&str, Verb)] = &[
     ("requeue", handverbs::requeue),
     ("handoff", handverbs::handoff),
     ("set", setlink::set),
+    ("tag", setlink::tag),
     ("link", setlink::link),
     ("reopen", reopen::reopen),
     ("restore", restore::restore),
