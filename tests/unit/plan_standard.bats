@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # plan-standard.sh: the gate reads planning.md, so these run against the real doc. It checks the
-# Epic, Phases, Chain, Owners and Removes rules only; a plan with thin or missing sections passes.
+# Epic, Phases, Chain, Owners, Removes and Rejected rules only; a plan with thin or missing sections passes.
 
 load '../vendor/bats-support/load'
 load '../vendor/bats-assert/load'
@@ -515,6 +515,25 @@ owned() {
   assert_output ''
   run gate untyped "$(owned '`.local/bin/foo`.' '' ; printf '\n```\nOwners: kinds\n```\n')"
   assert_output --partial 'has no Owners: line'
+}
+
+# rejected <changes> <line> -> a base plan with <changes> on Adds: and <line> for its Rejected: line.
+rejected() { base | sed "s|^Adds: .*|Adds: $1|" | L="$2" awk '/^Rejected: / { if (ENVIRON["L"] != "") print ENVIRON["L"]; next } 1'; }
+
+@test "a plan changing code needs a filled Rejected: line under ## Approach (the Rejected rule)" {
+  local l
+  for l in '' 'Rejected:' 'Rejected: none' 'Rejected: none: this is the only way' 'Rejected: n/a'; do
+    run gate untyped "$(rejected '`src/foo.ts` (20 lines).' "$l")"
+    assert_output --partial 'plan-standard: 1 gap'
+    assert_output --partial '## Changes names src/foo.ts but ## Approach has no filled Rejected: line'
+  done
+  run gate untyped "$(rejected '`src/foo.ts`.' 'Rejected: a null guard at the caller, which leaves the bad write.')"
+  assert_output ''
+  run gate untyped "$(rejected '`src/foo.ts`.' "$(printf 'Rejected:\n\n- a retry, which hides the race')")"
+  assert_output ''
+  # A docs-only plan needs none.
+  run gate untyped "$(rejected '`docs/foo.md` (4 lines).' '')"
+  assert_output ''
 }
 
 @test "the Owners rule reads a bare directory, a wrapped line and a private writer path" {
