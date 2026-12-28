@@ -60,8 +60,12 @@ fn text(dir: &str, args: &[&str]) -> String {
 }
 
 fn ok(mut c: Command) -> bool {
-    crate::status(c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()))
-        .is_ok_and(|s| s.success())
+    crate::status(
+        c.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .is_ok_and(|s| s.success())
 }
 
 /// `a` is an ancestor of `b` in `dir`, with no lazy fetch of a missing commit.
@@ -256,7 +260,10 @@ fn pin_moved_past(top: &str, base: &str, mbs: &[&str], p: &str, pin: &str) -> bo
     if !Path::new(&sub).join(".git").exists() {
         return false;
     }
-    let Some(bpin) = out(top, &["rev-parse", "-q", "--verify", &format!("{base}:{p}")]) else {
+    let Some(bpin) = out(
+        top,
+        &["rev-parse", "-q", "--verify", &format!("{base}:{p}")],
+    ) else {
         return false;
     };
     if !is_ancestor(&sub, pin, &bpin) {
@@ -276,17 +283,15 @@ fn pin_moved_past(top: &str, base: &str, mbs: &[&str], p: &str, pin: &str) -> bo
 /// must also pass `patch_at`. The commit list is read whole before any decision.
 fn patch_landed(top: &str, base: &str, mbs: &[&str], p: &str) -> bool {
     let mut log = lgit(top);
-    log.args(["log", "-p"])
-        .args(DIFF0)
-        .args([
-            "--first-parent",
-            "--topo-order",
-            "--diff-merges=first-parent",
-            "--format=commit %H",
-            &format!("HEAD..{base}"),
-            "--",
-            p,
-        ]);
+    log.args(["log", "-p"]).args(DIFF0).args([
+        "--first-parent",
+        "--topo-order",
+        "--diff-merges=first-parent",
+        "--format=commit %H",
+        &format!("HEAD..{base}"),
+        "--",
+        p,
+    ]);
     let ids = patch_ids(top, bytes(&mut log));
     if ids.trim().is_empty() {
         return false;
@@ -414,9 +419,12 @@ fn patch_at_in(top: &str, c: &str, mb: &str, p: &str, want: &str, d: &Path) -> b
         return false;
     }
     let mut apply = isolated(&t);
-    apply
-        .env("GIT_CEILING_DIRECTORIES", d)
-        .args(["apply", "--unidiff-zero", "--whitespace=nowarn", "../patch"]);
+    apply.env("GIT_CEILING_DIRECTORIES", d).args([
+        "apply",
+        "--unidiff-zero",
+        "--whitespace=nowarn",
+        "../patch",
+    ]);
     if !ok(apply) {
         return false;
     }
@@ -429,7 +437,13 @@ fn patch_at_in(top: &str, c: &str, mb: &str, p: &str, want: &str, d: &Path) -> b
 }
 
 fn out_bytes(dir: &str, args: &[&str]) -> Option<Vec<u8>> {
-    let o = crate::output(git(dir).args(args).stdin(Stdio::null()).stderr(Stdio::null())).ok()?;
+    let o = crate::output(
+        git(dir)
+            .args(args)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .ok()?;
     o.status.success().then_some(o.stdout)
 }
 

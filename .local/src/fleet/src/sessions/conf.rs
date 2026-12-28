@@ -361,7 +361,6 @@ impl Conf {
         })
     }
 
-
     pub fn edit_re(&self) -> &str {
         &self.edit_re
     }
