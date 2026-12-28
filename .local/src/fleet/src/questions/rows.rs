@@ -198,18 +198,7 @@ fn ask_row(line: &str, cx: &Ctx) -> Row {
     }
     // What the judge would do rather than defer ($17 judge, $25 the armed deadline), then the
     // session title: a deferral and an unjudged ask carry no mark, the card says which.
-    let j = judge_mark(f(17), f(25));
-    let t = if sid.is_empty() {
-        ""
-    } else {
-        cx.titles.get(sid).map_or("", String::as_str)
-    };
-    let sep = if !j.is_empty() && !t.is_empty() {
-        "  "
-    } else {
-        ""
-    };
-    row.under = format!("{j}{sep}{t}");
+    row.under = judged_title(judge_mark(f(17), f(25)), sid, cx);
     // An answered ask is here only while its answer is on its way ($28) or failed ($29 why);
     // $31 is a human answer given beside the judge's ($30), the one being sent.
     if f(4) == "answered" {
@@ -224,6 +213,21 @@ fn ask_row(line: &str, cx: &Ctx) -> Row {
     }
     row.mode = mode;
     row
+}
+
+/// The judge's mark then the session's title, two spaces between when both are there.
+fn judged_title(j: String, sid: &str, cx: &Ctx) -> String {
+    let t = if sid.is_empty() {
+        ""
+    } else {
+        cx.titles.get(sid).map_or("", String::as_str)
+    };
+    let sep = if !j.is_empty() && !t.is_empty() {
+        "  "
+    } else {
+        ""
+    };
+    format!("{j}{sep}{t}")
 }
 
 /// The judge's mark under an ask: what it would do rather than defer, and when when it is armed.
@@ -525,16 +529,9 @@ mod tests {
         );
     }
 
-    /// Five asks (dead, live with a judge, here, sending, parked) and one dialog, as rows.
-    fn sample_rows() -> String {
-        let now = 1_000_000;
-        let cx = Ctx {
-            now,
-            here: "me-agent-3".into(),
-            live: ["sid-live".to_string()].into(),
-            titles: [("sid-live".to_string(), "live-work".to_string())].into(),
-        };
-        let list = [
+    /// Five asks as list lines: dead, live with a judge, here, sending, parked.
+    fn sample_asks() -> String {
+        [
             tsv_row(&[
                 (1, "dead1"),
                 (2, "demo"),
@@ -580,7 +577,19 @@ mod tests {
                 (27, "@1003600"),
             ]),
         ]
-        .join("\n");
+        .join("\n")
+    }
+
+    /// Five asks (dead, live with a judge, here, sending, parked) and one dialog, as rows.
+    fn sample_rows() -> String {
+        let now = 1_000_000;
+        let cx = Ctx {
+            now,
+            here: "me-agent-3".into(),
+            live: ["sid-live".to_string()].into(),
+            titles: [("sid-live".to_string(), "live-work".to_string())].into(),
+        };
+        let list = sample_asks();
         let prompts = [Prompt {
             target: "main/demo-agent-7:1".into(),
             project: "demo".into(),
