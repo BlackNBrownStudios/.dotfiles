@@ -1028,8 +1028,8 @@ for name, j in jobs.items():
   run home_in_queue "$WF"
   assert_success
   assert_output ''
-  run grep -c "if: runner.environment == 'self-hosted' && " "$BATS_TEST_DIRNAME/../../.github/actions/test-image/action.yml"
-  refute_output 0
+  run grep -cE "^ +if: .*runner\.environment == 'self-hosted' && inputs\.registry != ''" "$BATS_TEST_DIRNAME/../../.github/actions/test-image/action.yml"
+  assert_output 1
   # Negative control: the pool choice as it was sends the gate and each job on the anchor home again.
   sed "s/github.event_name != 'merge_group' && (github.event_name != 'pull_request' ||/(github.event_name != 'pull_request' ||/" "$WF" >"$BATS_TEST_TMPDIR/home.yml"
   run home_in_queue "$BATS_TEST_TMPDIR/home.yml"
