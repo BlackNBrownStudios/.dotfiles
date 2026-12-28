@@ -98,7 +98,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     match args.first().map(String::as_str) {
-        Some("run") => cmd_run(&mut ctx, &args[1..]),
+        Some("run") => nightly_run(&mut ctx, &args[1..]),
         Some("rank") => {
             println!("score\tfacet\tstale\tchurn");
             let roster = ctx.roster().unwrap_or(Value::Null);
@@ -449,7 +449,7 @@ fn uncovered(ctx: &Ctx, roster: &Value) -> Result<Vec<(String, String)>, ()> {
         .collect())
 }
 
-fn cmd_run(ctx: &mut Ctx, args: &[String]) -> i32 {
+fn nightly_run(ctx: &mut Ctx, args: &[String]) -> i32 {
     for a in args {
         match a.as_str() {
             "--dry-run" => ctx.dry = true,
