@@ -1013,7 +1013,7 @@ mod tests {
         // Printed in that order too, so a line reads as it did when `json!` built it.
         let line = serde_json::to_string(&row).unwrap();
         assert!(
-            line.starts_with(r#"{"account":"","ask":null,"attached":false,"#),
+            line.starts_with(r#"{"account":"","ask":null,"asks_human":false,"attached":false,"#),
             "{line}"
         );
     }

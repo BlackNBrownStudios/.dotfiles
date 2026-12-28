@@ -552,7 +552,7 @@ pub fn session_bucket(f: &Facts, rule: &Rule) -> String {
 /// facts stay what they were, and the stall's reason rides along.
 fn asked_bucket(f: &Facts, b: String) -> String {
     let running = f.job() == "agent" || f.or_dash(25) != "-";
-    match b.strip_prefix("STALLED ") {
+    match b.strip_prefix("STALLED").and_then(|r| r.strip_prefix(' ')) {
         Some(why) if f.status() == "idle" && f.asked() == "1" && !running => {
             format!("NEEDS its last turn hands you a question or a step ({why})")
         }
