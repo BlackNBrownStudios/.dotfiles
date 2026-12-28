@@ -165,7 +165,7 @@ pub(super) fn ask_needs(ctx: &Ctx, state: &Value, claimed: &mut Claimed) -> Vec<
             ctx.dependents(item.map(|i| i.slug.as_str())),
             ctx.age_min(since),
         );
-        let idle = state["epic_holds"].as_array().into_iter().flatten();
+        let mut idle = state["epic_holds"].as_array().into_iter().flatten();
         if let Some(h) = idle.find(|h| str_of(h, "ask") == str_of(a, "id")) {
             score.holding_epic(str_of(h, "epic"), h["idle_h"].as_u64().unwrap_or(0));
         }

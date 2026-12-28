@@ -191,7 +191,10 @@ pub struct IdleAsk {
 /// needs pager pages it instead of leaving it in the daily Decisions batch (ar-11606).
 pub fn idle_asks(chains: &[Chain], max: f64) -> Vec<IdleAsk> {
     let mut by_ask: std::collections::BTreeMap<String, IdleAsk> = Default::default();
-    let idle = chains.iter().flat_map(|c| &c.epics).filter(|e| e.idle_counts);
+    let idle = chains
+        .iter()
+        .flat_map(|c| &c.epics)
+        .filter(|e| e.idle_counts);
     for e in idle.filter(|e| e.idle_h.is_some_and(|h| h > max)) {
         let h = e.idle_h.unwrap_or_default() as u64;
         let asks = e.blocked_by.iter().filter_map(|s| s.strip_prefix("ask "));
