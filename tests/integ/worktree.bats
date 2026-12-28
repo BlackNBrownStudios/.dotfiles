@@ -658,6 +658,24 @@ EOS
   assert_equal "$(readlink "$st/slot-repo-agent-1.claim")" "$$"
 }
 
+@test "a dead claim is taken over by one taker at a time, and a guard a killed taker left goes after a minute (ar-11282)" {
+  make_repo
+  add_wt repo-agent-1
+  local st="$HOME/.local/state/wt" dead
+  mkdir -p "$st/slot-repo-agent-1.claim.take"
+  sh -c 'exit 0' & dead=$!; wait "$dead"
+  ln -s "$dead" "$st/slot-repo-agent-1.claim"
+  # Another taker is inside its takeover: this one keeps out, so the two never both hold the slot.
+  run "$WT" reap "$WT_ROOT/repo-agent-1"
+  assert_failure
+  [ -d "$WT_ROOT/repo-agent-1" ] || fail "took over a claim another taker was taking over"
+  touch -d '2 minutes ago' "$st/slot-repo-agent-1.claim.take"
+  run "$WT" reap "$WT_ROOT/repo-agent-1"
+  assert_success
+  [ ! -d "$WT_ROOT/repo-agent-1" ] || fail "a stale guard pinned the slot"
+  [ ! -e "$st/slot-repo-agent-1.claim" ] && [ ! -e "$st/slot-repo-agent-1.claim.take" ] || fail "the takeover left its claim or guard"
+}
+
 # ── gc ───────────────────────────────────────────────────────────────────────
 
 @test "gc reaps the eligible and NAMES the ones it kept, with the reason" {

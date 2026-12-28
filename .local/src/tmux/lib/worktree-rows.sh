@@ -302,17 +302,29 @@ wt_slot_claim() {
   rm -f "$WT_LOCK_DIR/new-$2.lock"
 }
 # wt_slot_take <name> -- take the claim on slot <name> for this process: rc 1 while another live process
-# holds it. `ln -s` without -f is the atomic step, so of two takers one gets it.
+# holds it, or another taker is taking over a dead one. `ln -s` without -f is the atomic step, so of two
+# takers one gets it. Taking over a dead claim is a read, a remove and a link, so it runs inside a
+# `mkdir` guard: without one, two takers that both read the dead pid could each remove and link, and the
+# second's remove dropped the first's new claim, leaving both holding it. A guard older than a minute was
+# left by a taker killed inside those three steps, and goes.
 wt_slot_take() {
-  local claim pid
+  local claim pid guard rc=1
   claim=$(wt_slot_claim_path "$1")
+  guard="$claim.take"
   mkdir -p "${claim%/*}" 2>/dev/null
   ln -s "$$" "$claim" 2>/dev/null && return 0
   pid=$(readlink "$claim" 2>/dev/null)
   [ "$pid" != "$$" ] || return 0
   [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null || return 1
-  rm -f "$claim"
-  ln -s "$$" "$claim" 2>/dev/null
+  [ -z "$(find "$guard" -maxdepth 0 -mmin +1 2>/dev/null)" ] || rmdir "$guard" 2>/dev/null
+  mkdir "$guard" 2>/dev/null || return 1
+  pid=$(readlink "$claim" 2>/dev/null)
+  if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+    rm -f "$claim"
+    ln -s "$$" "$claim" 2>/dev/null && rc=0
+  fi
+  rmdir "$guard" 2>/dev/null
+  return "$rc"
 }
 # wt_slot_drop <name> -- let go of this process's claim on <name>; another's stays.
 wt_slot_drop() {
