@@ -356,18 +356,17 @@ pub(super) fn claim(ctx: &Ctx, args: &[String]) -> Run {
     // One made for a name given by --by is that name's alone.
     let f = ctx.file(resource);
     let mut sidline = String::new();
-    let own;
-    if !by.is_empty() {
+    let own = if !by.is_empty() {
         by = oneline(&by);
-        own = f.is_file() && field(&f, "by") == by;
+        f.is_file() && field(&f, "by") == by
     } else {
         by = oneline(&default_by());
         let sid = crate::var("CLAUDE_CODE_SESSION_ID");
         if !sid.is_empty() {
             sidline = format!("sid: {}\n", oneline(&sid));
         }
-        own = f.is_file() && owns_claim(&f, &callers());
-    }
+        f.is_file() && owns_claim(&f, &callers())
+    };
     mkdir(ctx)?;
     // A refresh with no --class keeps the class the claim had.
     if class.is_empty() && own {
