@@ -364,34 +364,6 @@ impl Settings {
             .map_err(|e| e.to_string())
     }
 
-    /// FILE's bare `name=value` lines (the KPI bars), each value replaced by the live override of
-    /// its kpi.<name> row; nothing for an unreadable FILE.
-    pub fn kpi_lines(&self, file: &Path) -> Result<String, String> {
-        let ov = self.overrides("kpi")?;
-        let Ok(text) = std::fs::read_to_string(file) else {
-            return Ok(String::new());
-        };
-        let mut out = String::new();
-        for l in records(&text) {
-            let Some((k, v)) = l.split_once('=') else {
-                continue;
-            };
-            if k.is_empty()
-                || !k
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-            {
-                continue;
-            }
-            let o = ov
-                .iter()
-                .find(|(key, _)| key.strip_prefix("kpi.") == Some(k));
-            let v = o.map_or(v, |(_, val)| val.as_str());
-            out.push_str(&format!("{k}={v}\n"));
-        }
-        Ok(out)
-    }
-
     /// One `key|value|from|until` line for each live override row whose key is no setting (`has`).
     pub fn orphans(&self, text: &str, now: f64) -> String {
         let mut out = String::new();
