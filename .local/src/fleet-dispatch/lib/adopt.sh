@@ -257,7 +257,7 @@ parked_twin() {
 # PRs took 41 s of a 159 s reap sessions step on razer-laptop (2026-12-14, ar-9642).
 : "${REAP_PR_JOBS:=8}"   # mechanism: enough reads at once to take a reap's PRs in seconds, few enough for one gh token
 
-# reap_prs <queue list> -> "<ref>	<PR_STATE line>" for each PR of each review item that names one (owner/repo#N, no
+# reap_prs <queue list> -> "<ref>\t<PR_STATE line>" for each PR of each review item that names one (owner/repo#N, no
 # merged:), each ref read once, REAP_PR_JOBS at a time; reap_once keeps them in PR_SNAP for settle_item and own_first_open
 # alone (pr_snap_line). A read that fails or reads an open PR's mergeable UNKNOWN prints nothing, so its item reads live (ar-9893).
 reap_prs() { dispatch_store pr-snap --jobs "$REAP_PR_JOBS" --fields "$PR_STATE_JSON" <<<"$1"; }
