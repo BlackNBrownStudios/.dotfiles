@@ -290,7 +290,7 @@ jobs:
       # The nights of 12-20 and 12-21 ran the same 01:00Z freqtrade-walkforward cron with no pool
       # checkout over 25 s, so the cron was not the fault.
       - id: checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 2
         continue-on-error: true
         with: &text-only
@@ -312,7 +312,7 @@ jobs:
         run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
       - name: Check out again after a stalled checkout
         if: steps.checkout.outcome != 'success'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 2
         with: *text-only
       # Smallest stage first: the later stages build on its layers in this pod's docker.
@@ -506,7 +506,7 @@ jobs:
           [ "$rc" != 2 ] || { echo "::error::$HEAD_REF is gone (the queue dropped or merged this group), so this run tests nothing it will merge"; exit 1; }
           [ "$rc" = 0 ] || echo "::warning::git ls-remote exited $rc reading $HEAD_REF; running the job"
       - id: checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 2
         continue-on-error: true
         with: *text-only
@@ -515,7 +515,7 @@ jobs:
         run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
       - name: Check out again after a stalled checkout
         if: steps.checkout.outcome != 'success'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 2
         with: *text-only
       - uses: ./.github/actions/bats-vendor
@@ -556,7 +556,7 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true  # a diagnostic, never the verdict (ar-8383)
         timeout-minutes: 2
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: junit-${{ env.TIER }}-${{ strategy.job-index }}
           path: tests/artifacts/junit/
@@ -595,7 +595,7 @@ jobs:
     steps:
       - *group-alive
       # A stalled checkout fails here. measured: 29 ui checkouts in 40 green runs, 2026-12-22: p99 and max 23 s.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 2
       # tests/ui/muxpoon_pins.bats loads the plugin at the commit this repo pins; checkout fetches
       # no submodule, and a `docker run` of the tier (a fork, a local run) has no network to fetch it.
@@ -633,7 +633,7 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: true  # a diagnostic, as in the fast job (ar-8383), and its time limit
         timeout-minutes: 2
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: junit-ui-tmux-${{ matrix.tmux }}
           path: tests/artifacts/junit/
@@ -643,7 +643,7 @@ jobs:
         if: failure()
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: screens-tmux-${{ matrix.tmux }}
           path: tests/artifacts/*.screen
@@ -679,12 +679,12 @@ jobs:
     env:
       DRAW: ${{ needs.fast.result != 'skipped' || needs.ui.result != 'skipped' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         id: checkout
         if: ${{ env.DRAW == 'true' }}
         timeout-minutes: 1
         continue-on-error: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         id: junit
         if: ${{ env.DRAW == 'true' }}
         timeout-minutes: 1
@@ -776,7 +776,7 @@ jobs:
       # plus the last line: agent-web compiles in web-kit's fonts (include_bytes!), so every file
       # under .local/src stays (about 100 KB of binaries). text_only_checkout.bats checks both.
       - id: checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 2
         continue-on-error: true
         with: &rust-checkout
@@ -799,7 +799,7 @@ jobs:
         run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
       - name: Check out again after a stalled checkout
         if: steps.checkout.outcome != 'success'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 2
         with: *rust-checkout
       - name: Every tracked crate
@@ -864,7 +864,7 @@ jobs:
       - name: Phone screenshots
         if: ${{ failure() }}
         timeout-minutes: 2
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: agent-web-phone
           path: tests/artifacts/phone
@@ -914,7 +914,7 @@ jobs:
       # a red is never retried (ci.md). measured: 4, 6 and 7 s hosted (runs 51005500843, 50994397115,
       # 50990222800); 212 checkouts of the job-pod jobs outside fast (this one then, the merge base's
       # fronts, notes binary, notes bats, lint) in 50 runs, 2026-12-18: p99 17 s, max 32 s.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 2
       # The rust stage from the Actions cache, which hosted-image.yml keeps on main, else a build: cold it
       # took 100 s, and the whole job 163 s (run 50990222800).
@@ -951,7 +951,7 @@ jobs:
       # A stalled upload fails here in 2 minutes, not at the job's cap. measured: 6 s hosted (run
       # 50990222800); 68 uploads from the pool, where it ran before, in 70 runs, 2026-12-22: p99 58 s.
       - name: Upload the fronts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         timeout-minutes: 2
         with:
           name: fleet-bin
@@ -988,7 +988,7 @@ jobs:
       # full checkout on this pool has taken 325 to 1496 s when the home WAN was slow (ar-10597,
       # ar-10713). The key reads git ids, which blob:none keeps, so the files left out do not move it.
       - id: checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 2
         continue-on-error: true
         with: *text-only
@@ -997,7 +997,7 @@ jobs:
         run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
       - name: Check out again after a stalled checkout
         if: steps.checkout.outcome != 'success'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 2
         with: *text-only
       # Keyed by fleet-bin.sh on the git ids of the crates, the toolchain and each file outside them
@@ -1075,7 +1075,7 @@ jobs:
       paths: ${{ steps.match.outputs.paths }}
     steps:
       # A stalled checkout fails here, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 2
         with:
           # The merge commit and its first parent, the base tip fail-before runs against.
@@ -1176,7 +1176,7 @@ jobs:
     steps:
       - *group-alive
       # A stalled checkout fails here, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 2
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
@@ -1256,7 +1256,7 @@ jobs:
     steps:
       - *group-alive
       # A stalled checkout fails here, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 2
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
@@ -1344,7 +1344,7 @@ jobs:
       # custom container implementation failed", which read as a second fault in the pod's container hook
       # and hid the checkout (run 50422650350, ar-10595; ci_gate.bats checks every such step).
       - id: checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 2
         with:
           # The copy and shape step diffs the PR merge commit against its first parent, the base tip.
@@ -1449,7 +1449,7 @@ jobs:
       TEST_IMAGE_KIND: ${{ (needs.image.outputs.fail-before-notes == 'true' || needs.image.outputs.fail-before-toolchain == 'true') && 'rust' || 'editors' }}
     steps:
       # A stalled checkout fails here. measured: 16 checkouts of this job in 40 green runs, 2026-12-22: p99 and max 17 s.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 2
         with:
           # The merge commit and its first parent, the base tip; the script makes a worktree of that.
