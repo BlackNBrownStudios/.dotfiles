@@ -1,6 +1,7 @@
 //! fleet-bench models (lib/kpi.sh models_json): the queue items finished in the window, the
-//! model-lane runs and (split by role) the runner calls, joined to the sessions' outcomes, as one row per model, run type and (by
-//! --by) class, role or lane; and the tables the scorecard cuts from those rows (models_section,
+//! model-lane runs and (split by role) the sessions' subagent runs and the runner calls, joined to the
+//! sessions' outcomes, as one row per model, run type and (by --by) class, role or lane; and the tables
+//! the scorecard cuts from those rows (models_section,
 //! trainee_section). Each prints what the jq it replaced printed, byte for byte.
 //!
 //! The run-type profiles (run-types.json) provide the harness keys and lists used here.
@@ -16,6 +17,10 @@ use crate::lane_runs::lane_runs;
 use agent_core::transcript::model_alias as alias;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
+
+mod subagents;
+use subagents::subagent_pairs;
+pub use subagents::{subagent_runs, subagents_since};
 
 fn opt(s: &Option<String>) -> Value {
     s.as_deref().map_or(Value::Null, text)
@@ -608,14 +613,16 @@ fn first_rated<'b, 'a>(rs: &'b [Run<'a>]) -> Vec<&'b Run<'a>> {
     firsts
 }
 
-/// Every pair that has an item, and with no class split every pair that has a run.
+/// Every pair that has an item, a subagent run or a runner call, and with no class split every pair that has a run.
 fn pair_set(
     ctx: &Ctx,
     items: &[&It],
     rs: &[Run],
+    subagents: &BTreeMap<Pair, usize>,
     runners: &BTreeMap<Pair, Runner>,
 ) -> BTreeSet<Pair> {
     let mut pairs: BTreeSet<Pair> = items.iter().map(|x| x.key.clone()).collect();
+    pairs.extend(subagents.keys().cloned());
     if !ctx.cl {
         pairs.extend(rs.iter().map(|x| {
             (
@@ -690,8 +697,10 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
     let rs = run_rows(i, &runs, &voided(i.voids), &irole, since);
     let firsts = first_rated(&rs);
     let both: Vec<&It> = done.iter().chain(&ret).copied().collect();
+    let subagents = subagent_pairs(&ctx, i);
     let runners = runner_calls(&ctx, i, since);
     let cells = Cells {
+        subagents: &subagents,
         runners: &runners,
         done: &done,
         ret: &ret,
@@ -699,14 +708,12 @@ pub fn models_json(i: &Inputs) -> Result<Value, String> {
         rs: &rs,
         firsts: &firsts,
     };
-    let mut models = Vec::new();
-    for p in &pair_set(&ctx, &both, &rs, &runners) {
-        models.push(row(&ctx, p, &cells)?);
-    }
+    let pairs = pair_set(&ctx, &both, &rs, &subagents, &runners);
+    let models: Result<Vec<_>, _> = pairs.iter().map(|p| row(&ctx, p, &cells)).collect();
     Ok(Value::Obj(vec![
         ("days".into(), i.days.clone()),
         ("escape_days".into(), i.escape_days.clone()),
-        ("models".into(), Value::Arr(models)),
+        ("models".into(), Value::Arr(models?)),
     ]))
 }
 
@@ -716,6 +723,7 @@ struct Cells<'a, 'b> {
     elanded: &'b [&'a It<'a>],
     rs: &'b [Run<'a>],
     firsts: &'b [&'b Run<'a>],
+    subagents: &'b BTreeMap<Pair, usize>,
     runners: &'b BTreeMap<Pair, Runner>,
 }
 
@@ -731,7 +739,15 @@ fn row(ctx: &Ctx, p: &Pair, c: &Cells) -> Result<Value, String> {
     let li: Vec<&It> = it.iter().filter(|x| is_landed(x.v)).copied().collect();
     let mut o = item_fields(ctx, p, c, &ia, &it, &li);
     o.extend(run_fields(ctx, p, c));
-    o.extend(cost_fields(ctx, h, &ia, &it, c.runners.get(p))?);
+    let subagents_only = ia.is_empty() && c.subagents.contains_key(p);
+    o.extend(cost_fields(
+        ctx,
+        h,
+        &ia,
+        &it,
+        subagents_only,
+        c.runners.get(p),
+    )?);
     o.extend(ci_fields(ctx, &li));
     o.extend(points_fields(ctx, h, &li));
     escape_fields(&mut o, ctx, p, c);
@@ -774,7 +790,7 @@ fn item_fields(ctx: &Ctx, p: &Pair, c: &Cells, ia: &[&It], it: &[&It], li: &[&It
     ]
 }
 
-/// The pair's model-lane runs, `runs` to `first_attempt_ci`; `runs` also counts its runner calls.
+/// The pair's model-lane runs, `runs` to `first_attempt_ci`; `runs` also counts its subagent runs and runner calls.
 fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
     let mine = |x: &&Run| {
         !ctx.cl
@@ -784,6 +800,9 @@ fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
             && (!ctx.ln || p.4.as_deref() == Some(x.lane.as_str()))
     };
     let r: Vec<&Run> = c.rs.iter().filter(mine).collect();
+    // on a pair with transcribed subagent runs, a log line naming an agent type only rates one
+    let transcribed = |x: &&&Run| x.v.at("role").as_str().is_some() && c.subagents.contains_key(p);
+    let logged = r.iter().filter(|x| !transcribed(x)).count();
     let rated = r.iter().filter(|x| x.v.at("outcome").truthy()).count();
     let redo = r
         .iter()
@@ -797,7 +816,11 @@ fn run_fields(ctx: &Ctx, p: &Pair, c: &Cells) -> Obj {
     vec![
         (
             "runs".into(),
-            count(r.len() + c.runners.get(p).map_or(0, |x| x.runs)),
+            count(
+                logged
+                    + c.subagents.get(p).copied().unwrap_or(0)
+                    + c.runners.get(p).map_or(0, |x| x.runs),
+            ),
         ),
         (
             "approved".into(),
@@ -836,12 +859,14 @@ fn price_source(ctx: &Ctx, h: &str, x: &It) -> Option<&'static str> {
 }
 
 /// Cost with canaries and without, how many landed items it prices and where the prices come from.
-/// Runner calls add to the first cost only, never to the work's or the per-PR one.
+/// Runner calls add to the first cost only, never to the work's or the per-PR one. A subagent run's
+/// cost is in its session's, so a row of only those has none.
 fn cost_fields(
     ctx: &Ctx,
     h: &str,
     ia: &[&It],
     it: &[&It],
+    subagents_only: bool,
     runner: Option<&Runner>,
 ) -> Result<Obj, String> {
     let priced_items: Vec<(bool, bool, Option<&str>)> = ia
@@ -860,8 +885,8 @@ fn cost_fields(
         .iter()
         .filter(|x| x.0 && x.2.is_some() && !x.1)
         .count();
-    // no price at all reads null, not $0: another run type's, or a row of runner calls alone
-    let nullable = h != ctx.rt.default || (runner.is_some() && ia.is_empty());
+    // no price at all reads null, not $0: another run type's, or a row of runner calls or subagent runs alone
+    let nullable = h != ctx.rt.default || (runner.is_some() && ia.is_empty()) || subagents_only;
     let usd = |x: f64, unpriced: bool| {
         if nullable && unpriced {
             Value::Null
@@ -1197,7 +1222,7 @@ pub fn trainee_pairs(j: &Value) -> Result<Option<String>, String> {
 mod tests {
     use super::*;
 
-    fn v(s: &str) -> Value {
+    pub(super) fn v(s: &str) -> Value {
         json::parse(s).unwrap()
     }
 
@@ -1280,7 +1305,7 @@ mod tests {
         );
     }
 
-    fn rt() -> RunTypes {
+    pub(super) fn rt() -> RunTypes {
         let j = r#"{"run_types":{
             "claude":{"kind":"harness","harnesses":["claude","lazer"],"default":true},
             "codex":{"kind":"harness","harnesses":["codex"],"default":false},
@@ -1301,7 +1326,7 @@ mod tests {
         assert_eq!(rt.harnesses("canary").to_json(), "[]");
     }
 
-    fn inputs<'a>(
+    pub(super) fn inputs<'a>(
         rt: &'a RunTypes,
         items: &'a [Value],
         o: &'a Value,
