@@ -348,33 +348,9 @@ restoring() {
   fi
 }
 
-# item_ask <slug> <item json> [open asks] -> the ask tag (`<id>[=<option>[+<option>]]`, ask_home) of the pending ask the item
-# waits on: the newest one filed for it (`agent-ask post --task <slug>`, by created), else the one its
-# `ask:` names, else the newest one with no task that one of its runs asked (the ask's first
-# `claude_session:` is in the item's `sessions:`); nothing when no such ask is pending. An untagged ask
-# counts because a run that posts without --task is still blocked on it: ar-4229's green PR was given
-# a lander while ask yaEAMh, which an earlier run of it posted, still held the merge (2026-11-23,
-# ar-4892). The ask's project is not compared: a run files under its cwd's project (yaEAMh is
-# home-config) while a dotfiles item is agent-runtime. The tag names every option the ask offers, since any answer the human gives
-# is the decision the run stopped for, so an item held on it wakes on any of them (hold included, to hear it). The row it goes
-# back to is gated on the releasing options only: agent-queue board_tag drops a wait option like hold, so a row never
-# restarts on an answer of hold (ar-9073). Fails when the asks cannot be read, so the caller moves nothing
-# on a guess. A caller that has read open_asks for many items passes that read as [open asks].
-item_ask() {
-  local own sids asks
-  IFS=$'\x1f' read -r own sids < <(jq -r '[.ask // "", .sessions // ""] | join("\u001f")' <<<"$2")
-  if [ $# -ge 3 ]; then asks=$3; else asks=$(open_asks) || return 1; fi
-  awk -F'\t' -v s="$1" -v own="$own" -v sids=" $sids " '
-    function tag(   n, o, i, t) {
-      n = split($7, o, "|"); t = ""
-      for (i = 1; i <= n; i++) { sub(/ .*/, "", o[i]); if (o[i] != "") t = t (t == "" ? "" : "+") o[i] }
-      return $1 (t == "" ? "" : "=" t)
-    }
-    $8 == s && $12 >= at { id = tag(); at = $12 }
-    $8 == "" && $16 != "" && index(sids, " " $16 " ") && $12 >= rat { run = tag(); rat = $12 }
-    $1 == own { mine = tag() }
-    END { print (id != "" ? id : (mine != "" ? mine : run)) }' <<<"$asks"
-}
+# item_ask <slug> <item json> [open asks] -> the tag of the pending ask the item waits on (board::item_ask). Fails when the
+# asks cannot be read, so the caller moves nothing on a guess; one that has read open_asks passes that read as [open asks].
+item_ask() { local asks=${3-}; [ $# -ge 3 ] || asks=$(open_asks) || return 1; dispatch_store item-ask "$1" --item "$2" <<<"$asks"; }
 
 # settled <store op and words> -- a native settler (fleet src/dispatch/closers.rs `tell`), its stdin the op's and what it
 # did shown. A row it could not settle prints as \x1f<slug>\x1f<reason>\x1f<title>\x1f<item json>: reap_stuck's.
