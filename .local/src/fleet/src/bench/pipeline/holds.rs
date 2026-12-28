@@ -31,7 +31,7 @@ pub fn held(items: &[Value], now: i64) -> Option<String> {
     let hits = held
         .iter()
         .map(|it| format!("{} ({})", key_text(it, "slug"), heldrows::why(it)));
-    line(hits.collect(), "queued on its board row's gate")
+    line(hits.collect(), "queued on the gate of its board row")
 }
 
 /// `ask-hold`: each queued item a pending ask (a row of `agent-ask list --all`, by
