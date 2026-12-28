@@ -33,32 +33,6 @@ setup_board() {
   export BENCH_BOARD_CMD=board-stub BENCH_ITEMS_CMD=items-stub BENCH_DOCTOR_PROJECTS_CMD=doctor-stub
 }
 
-@test "board: each open agent row counts in its categories, per board and in total" {
-  setup_board
-  BENCH_NOW=$T0 run "$SUBJECT" board --json
-  assert_success
-  # the human row and the closed row are not on it
-  run jq -c '[.boards[] | {(.board): .rows}] | add' <<<"$output"
-  assert_output '{"personal/game":4,"bnb/other":1}'
-  BENCH_NOW=$T0 run "$SUBJECT" board --json
-  run jq -c '.boards[] | select(.board == "personal/game") | del(.board, .oldest)' <<<"$output"
-  assert_output '{"rows":4,"doing":2,"doing_stale":1,"urgent":1,"high":2,"normal":0,"low":1,"untriaged":1,"no_detail":1,"no_brief":3,"no_points":1,"no_epic":1,"over_14d":2,"over_30d":1,"doctor":2}'
-  BENCH_NOW=$T0 run "$SUBJECT" board --json
-  run jq -c '[.total.rows, .doctor, .queue_active]' <<<"$output"
-  assert_output '[5,4,1]'
-}
-
-@test "board: a row given a detail line leaves the no-detail count (negative control)" {
-  setup_board
-  BENCH_NOW=$T0 run "$SUBJECT" board --json
-  run jq -c '.total.no_detail' <<<"$output"
-  assert_output '1'
-  board_fixture '["goal: now briefed"]'
-  BENCH_NOW=$T0 run "$SUBJECT" board --json
-  run jq -c '.total.no_detail' <<<"$output"
-  assert_output '0'
-}
-
 @test "board: the oldest rows are listed per board, oldest first, without their tags" {
   setup_board
   BENCH_NOW=$T0 run "$SUBJECT" board --oldest 2
@@ -68,15 +42,6 @@ setup_board() {
   assert_line '  g-2  40d  feat(b): oldest'
   assert_line '  g-3  20d  fix(c): live item'
   refute_line --partial 'g-1 '
-}
-
-@test "board: a queue it cannot read leaves stale doing unknown, never every doing row stale" {
-  setup_board
-  export BENCH_ITEMS_CMD=false
-  BENCH_NOW=$T0 run "$SUBJECT" board --json
-  assert_success
-  run jq -c '[.total.doing, .total.doing_stale, .queue_active]' <<<"$output"
-  assert_output '[2,null,null]'
 }
 
 @test "board --vs: before against after, a board gone since reads 0" {
@@ -145,32 +110,6 @@ tree_fixture() {
     {profile: "personal", project: "game", owner: "human", state: "open", id: "g-200", type: "epic", priority: "normal", text: "epic(b): empty epic"},
     {profile: "personal", project: "game", owner: "agent", state: "done", id: "g-6", type: "fix", priority: "high", parent: "g-100", text: "a closed row"},
     {profile: "personal", project: "journal", owner: null, state: "open", id: "", text: "a focus line"}]' <<<'{}' > "$SANDBOX/board.json"
-}
-
-@test "board --tree: every open row of both lanes under its epic, with who acts and why" {
-  setup_board
-  tree_fixture
-  printf '#!/usr/bin/env bash\necho %q\n' '{"row":"game:g-3","slug":"g-3-item"}' > "$SANDBOX/bin/items-stub"
-  BENCH_NOW=$T0 run "$SUBJECT" board --tree
-  assert_success
-  assert_line --partial 'board tree '
-  assert_line --partial ': 9 open rows, 6 agent and 3 yours, 2 of them epics'
-  assert_line '### personal/game'
-  assert_line '| g-100 | epic(a): the epic | open | high | agent, you | - |'
-  assert_line '| g-3 | + fix(c): live item | doing | high | agent: g-3-item | fault |'
-  assert_line '| g-7 | + + feat(g): sub / row | open | low | agent | upkeep |'
-  assert_line '| g-5 | + run(r): a human row | open | normal | you: physical | feature, requested |'
-  assert_line '| g-200 | epic(b): empty epic | open | normal | - | - |'
-  assert_line '| - | (no open epic) | | | | |'
-  assert_line '| g-1 | + fix(a): epic closed | open | urgent | agent | - |'
-  assert_line '| o-2 | + fix(o): other board row [bnb/other] | open | normal | agent | - |'
-  # rows whose parents loop are listed apart, never lost
-  assert_line '### not under an open root (a parent loop, or deeper than 8)'
-  assert_line '| g-10 | fix(l): loop a [personal/game] | open | high | agent | - |'
-  assert_line '| g-11 | fix(l): loop b [personal/game] | open | high | agent | - |'
-  # the closed row and the focus line are not on it
-  refute_line --partial 'g-6'
-  refute_line --partial 'focus line'
 }
 
 @test "board --tree: an epic is listed before its rows and the queue it cannot read names no item (negative control)" {

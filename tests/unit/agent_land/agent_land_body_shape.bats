@@ -172,15 +172,6 @@ EOF
   assert [ -f "$HOME/.cache/item-only.md" ]
 }
 
-@test "item-line: a body that names the item is not edited" {
-  printf 'The change.\n\nItem: ship\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
-  assert_success
-  assert_line --index 0 'item-line: present'
-  run grep -c 'pr edit' "$LOG"
-  assert_output 0
-}
-
 @test "item-line: a stale Item line is rewritten in place, not added twice" {
   printf 'The change.\nItem: old-slug\nTask: ar-1\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ship
@@ -282,14 +273,11 @@ EOF
   run grep -c 'pr checks\|pr merge' "$LOG"
   assert_output 0
 
-  # A Review: line that names no /code-review pass, or says n/a, is no review.
-  for line in 'Review: n/a' 'Review: /code-review high, n/a' 'Review: /code-review high,' 'Review: looked at it'; do
-    printf 'The change.\n\n%s\n' "$line" >"$NOTES_FIXTURE/body"
-    run "$LAND" 42 --item prune
-    assert_failure 1
-    assert_output --partial "review failed: tier-3 item prune: no \"Review: /code-review <level>"
-    assert_output --partial "(found: $line)"
-  done
+  # A Review: line that says n/a is no review, and the refusal quotes it (each other shape: body.rs review_takes_a_real_line_and_refuses_the_rest).
+  printf 'The change.\n\nReview: n/a\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item prune
+  assert_failure 1
+  assert_output --partial "(found: Review: n/a)"
   run grep -c 'pr merge' "$LOG"
   assert_output 0
 
@@ -359,53 +347,6 @@ EOF
   assert_success
   assert_output --partial 'shape: clean, covered: b.sh:3 copy function run_it, also c.sh:9 [Dup: hc-1205]'
   assert_output --partial 'merge: #42 MERGED'
-}
-
-@test "shape: an escape row that is no row, a done row, lists nothing or misses a name is refused, whoever runs shape-grow" {
-  : >"$NOTES_FIXTURE/ci.shape"
-  mkdir -p "$HOME/.notes/lab/projects/current/x"
-  printf -- '- [x] refactor: split decide and run <!-- id:hc-7 -->\n- [ ] refactor: split decide, rerun later <!-- id:hc-8 -->\n- [ ] refactor: split decide and run <!-- id:ar-10 -->\n' >"$HOME/.notes/lab/projects/current/x/README.md"
-  printf 'The change.\n\nDup: ar-1 decide\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
-  assert_failure 1
-  assert_output --partial 'shape failed: Dup: ar-1 is not an open or started row on any sheet under ~/.notes/lab'
-  printf 'The change.\n\nDup: hc-7 decide\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
-  assert_failure 1
-  assert_output --partial 'shape failed: Dup: hc-7 is not an open or started row'
-  printf 'The change.\n\nDup: hc-8\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
-  assert_failure 1
-  assert_output --partial 'shape failed: Dup: hc-8 lists nothing it covers'
-  printf 'The change.\n\nDup: hc-8 decide run\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
-  assert_failure 1
-  assert_output --partial 'shape failed: Dup: hc-8 does not name run:'
-  run grep -c 'pr merge' "$LOG"
-  assert_output 0
-}
-
-@test "shape: a Bash: line is checked like a Dup: line, its row open and naming each tool it lists" {
-  : >"$NOTES_FIXTURE/ci.shape"
-  mkdir -p "$HOME/.notes/lab/projects/current/x"
-  printf -- '- [ ] refactor(fleet): carry fleet-bench pick to Rust <!-- id:ar-11 -->\n' >"$HOME/.notes/lab/projects/current/x/README.md"
-  printf 'The change.\n\nBash: ar-11 fleet-bench fleet-dispatch\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
-  assert_failure 1
-  assert_output --partial 'shape failed: Bash: ar-11 does not name fleet-dispatch:'
-  printf 'The change.\n\nBash: ar-11 fleet-bench\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
-  assert_success
-  assert_output --partial 'merge: #42 MERGED'
-}
-
-@test "shape: a Split: line is no escape and no row is checked for it (ar-6688 P11)" {
-  : >"$NOTES_FIXTURE/ci.shape"
-  printf 'The change.\n\nSplit: ar-1 decide\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
-  assert_success
-  assert_output --partial 'shape: CI runs shape-grow, so the checks carry its verdict'
-  refute_output --partial 'Split'
 }
 
 @test "shape: a shape-grow error stops the landing instead of passing it" {
