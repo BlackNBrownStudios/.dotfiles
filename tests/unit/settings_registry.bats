@@ -108,69 +108,32 @@ classes_keys() {
   assert_failure
 }
 
-# The runner group: its confs are the private agents/*.conf, which this repo's CI cannot see, so the
-# cases that read them need SETTINGS_PRIVATE_REPO. The registry-only shape is checked everywhere.
-@test "every runner row names a runner and a conf key of its type," {
-  run jq -r '.settings[] | select(.key | startswith("runner.")) | . as $r
-    | [ (if (.key | test("^runner\\.[a-z0-9-]+\\.[A-Z][A-Z0-9_]*$")) then empty else "not runner.<id>.<NAME>" end),
-        (if (.key | endswith(".ENABLED")) and .type != "enum" then "ENABLED is not an enum" else empty end),
-        (if (.key | test("BUDGET|MAX_CALLS")) and (.max == null or .min == null) then "a budget with no bounds" else empty end)
-      ][] | "\($r.key): \(.)"' "$REG"
+# The runner group has no rows (ar-11759): a runner's budget and tunables are lines of its conf, read by
+# `agent-core conf get` and changed by a PR, and its ENABLED is the implicit row every runner has.
+@test "no runner row: a runner's lines are its conf's, and its switch answers and sets with no row" {
+  run jq -r '.settings[] | select(.key | startswith("runner.")) | .key' "$REG"
   assert_success
   assert_output ''
-}
-
-# A runner's ENABLED needs no row (any runner with a conf has the switch): a row is one the Settings page lists.
-@test "a runner.<id>.ENABLED row is of a runner with a conf, and names the conf iff the conf has the line" {
-  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
-  local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" id conf bad=""
-  while read -r id conf; do
-    if [[ ! -f "$dir/$id.conf" ]]; then bad+="$id has an ENABLED row and no conf"$'\n'
-    elif grep -q '^ENABLED=' "$dir/$id.conf"; then
-      [[ "$conf" == runner ]] || bad+="$id has an ENABLED line but its row has no conf"$'\n'
-    else
-      [[ -z "$conf" ]] || bad+="$id has no ENABLED line but its row names the conf"$'\n'
-    fi
-  done < <(jq -r '.settings[] | select(.key | test("^runner\\.[^.]+\\.ENABLED$")) | "\(.key | split(".")[1]) \(.conf // "")"' "$REG")
-  [[ -z "$bad" ]] || fail "$bad"
-}
-
-@test "every budget line of a runner conf has its row, and the row's default is that conf line" {
-  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
-  local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" c id k bad=""
-  for c in "$dir"/*.conf; do
-    id=$(basename "$c" .conf)
-    for k in BUDGET_CALL_USD BUDGET_DAY_USD MAX_CALLS_HOUR; do
-      grep -q "^$k=" "$c" || continue
-      jq -e --arg k "runner.$id.$k" '.settings[] | select(.key == $k and .conf == "runner")' "$REG" >/dev/null || bad+="$id.$k has no conf-backed row"$'\n'
-    done
-  done
-  [[ -z "$bad" ]] || fail "$bad"
-}
-
-@test "every runner row that is not a budget or ENABLED row names a line its conf has" {
-  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
-  local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" k id name bad=""
-  while IFS= read -r k; do
-    id=${k#runner.}; id=${id%%.*}; name=${k##*.}
-    grep -q "^$name=" "$dir/$id.conf" 2>/dev/null || bad+="$k: $id.conf has no $name line"$'\n'
-  done < <(jq -r '.settings[] | select(.conf == "runner" and (.key | test("\\.(ENABLED|BUDGET_CALL_USD|BUDGET_DAY_USD|MAX_CALLS_HOUR)$") | not)) | .key' "$REG")
-  [[ -z "$bad" ]] || fail "$bad"
+  export SETTINGS_REGISTRY="$REG" SETTINGS_OVERRIDES="$SANDBOX/overrides"
+  assert_equal "$(agent-core settings get runner.inbox-triage.ENABLED)" yes
+  "$REPO_ROOT/.local/bin/settings" set runner.inbox-triage.ENABLED no >/dev/null
+  assert_equal "$(agent-core settings get runner.inbox-triage.ENABLED)" no
+  # negative control: a runner's tunable has no row, so the registry refuses to set one
+  run "$REPO_ROOT/.local/bin/settings" set runner.inbox-triage.INBOX_TRIAGE_MAX 5
+  assert_failure
 }
 
 @test "each row's default is of its type and inside its bounds" {
-  local k why bad="" runner_confs=1
-  # a runner row's default is its runner's conf line, and those confs are private: without the checkout
-  # the rows are checked for shape only (above)
+  local k why bad="" private=1
+  # the model conf (model-lane's lanes.yaml) is private: without the checkout its rows are skipped
   if [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]]; then
-    export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" AGENTCTL_KPI_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl" DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
+    export DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
     export MODEL_LANE_YAML="$SETTINGS_PRIVATE_REPO/.claude/skills/ops/model-lane/lanes.yaml"
-  else runner_confs=0; fi
+  else private=0; fi
   # classes.* reads the repo's own file, not the sandbox's tier3-only classes copy
   export DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json"
   while IFS= read -r k; do
-    # the kpi conf (the KPI thresholds file) and the model conf (model-lane's lanes.yaml) are private too
-    [[ "$runner_confs" == 1 || ( "$k" != runner.* && ! "$(jq -r --arg k "$k" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" =~ ^(kpi|model)$ ) ]] || continue
+    [[ "$private" == 1 || ! "$(jq -r --arg k "$k" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" == model ]] || continue
     # a locked row has no default: it is never set
     ! agent-core settings locked "$k" || continue
     why=$(agent-core settings check "$k" "$(agent-core settings default "$k")") || bad+="$k: $why"$'\n'
@@ -189,33 +152,25 @@ classes_keys() {
   assert_success
 }
 
-# The private half of settings_coverage.bats (which checks the public surfaces): every runner conf line has a
-# registry row, settable or locked, or an entry in the registry's `pending` list, and each pending runner or
-# dispatch entry still matches a line with no row, so the list only shrinks. The KPI bars are no surface: their
-# one home is kpi-thresholds, changed by a PR (ar-11681).
+# The private half of settings_coverage.bats (which checks the public surfaces): every fleet-dispatch DISPATCH_ line has
+# a registry row, settable or locked, or an entry in the registry's `pending` list, and each pending dispatch entry
+# still matches a line with no row, so the list only shrinks. A runner's own lines are no surface: its conf is their
+# one home (ar-11759), as kpi-thresholds is the KPI bars' (ar-11681).
 
-# private_surfaces -> one line per private switch, `<key> <file>:<name>`: each agents/*.conf line as
-# runner.<id>.<NAME> (a fleet-dispatch DISPATCH_ line as dispatch.<NAME>). The key is what a pending entry
-# names; the file:name is what a row's conf resolves to.
+# private_surfaces -> one line per DISPATCH_ line of fleet-dispatch.conf, `dispatch.<NAME> <file>:<line name>`. The key
+# is what a pending entry names; the file:name is what a row's conf resolves to.
 private_surfaces() {
-  local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl" c id k pre
+  local c="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf" k pre
   pre=$(jq -r '.confs.dispatch.prefix' "$REG")
-  for c in "$dir"/agents/*.conf; do
-    id=$(basename "$c" .conf)
-    for k in $(grep -oE '^[A-Z_][A-Z0-9_]*=' "$c" | tr -d =); do
-      if [[ "$id" == fleet-dispatch && "$k" == "$pre"* ]]; then echo "dispatch.${k#"$pre"} $c:$k"
-      else echo "runner.$id.$k $c:$k"; fi
-    done
-  done
+  for k in $(grep -oE "^${pre}[A-Z0-9_]*=" "$c" | tr -d =); do echo "dispatch.${k#"$pre"} $c:$k"; done
 }
 
-@test "every runner conf line has a row or a pending entry, and no pending runner or dispatch entry is stale" {
+@test "every dispatch conf line has a row or a pending entry, and no pending dispatch entry is stale" {
   [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
-  export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" AGENTCTL_KPI_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl" DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
+  export DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
   local s at k n p bad="" uncovered=""
   local -A rows=()
-  # a row covers the conf line its default resolves to, whatever its group; a runner ENABLED row with a
-  # registry default covers by its key.
+  # a row covers the conf line its default resolves to, whatever its group.
   # A set, looked up once per surface: under bats each shell command is costly.
   while IFS= read -r k; do
     n=$(agent-core settings conf-name "$k")
@@ -229,7 +184,7 @@ private_surfaces() {
   [[ -z "$bad" ]] || fail "$bad(add the row, or while its phase is open a pending entry, in the registry)"
   while IFS= read -r p; do
     grep -qx -- "$(sed 's/[.]/\\./g; s/\*/.*/g' <<<"$p")" <<<"$uncovered" || bad+="pending $p matches no conf line without a row: delete it"$'\n'
-  done < <(jq -r '.pending[] | select(startswith("runner.") or startswith("dispatch."))' "$REG")
+  done < <(jq -r '.pending[] | select(startswith("dispatch."))' "$REG")
   [[ -z "$bad" ]] || fail "$bad"
 }
 

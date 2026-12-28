@@ -19,7 +19,7 @@ setup() {
   # a suite run from an agent session would be one to `agent-core settings refusal`: each case sets the env it tests
   eval "$(agent-core settings shell)"
   unset $SETTINGS_AGENT_ENV
-  seed_runner_confs
+  seed_private_confs
 }
 
 H=3600

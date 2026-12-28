@@ -101,9 +101,7 @@ pub fn last_working(ctx: &Ctx) -> bool {
     if id.is_empty() {
         return false;
     }
-    let st = crate::front::local()
-        .map(|l| stats::Reader::new(l, ctx.ledger.clone()).status(&id))
-        .unwrap_or_default();
+    let st = stats::Reader::new(ctx.ledger.clone()).status(&id);
     st != "idle" && st != "gone"
 }
 

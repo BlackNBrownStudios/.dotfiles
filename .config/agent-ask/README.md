@@ -199,7 +199,7 @@ One rule is code, not the model's score: after the verdict, `person_option_note`
 
 Every decision also carries an `impact` level, `self`, `repo` or `fleet`, and the bundle takes its widest. `derive` flags the ask `judge_human_only: true` beside its level when `external` or `takes-away` is met or `reversible` is not, and an ask naming a name under "Judge authority" or "Fleet floor" in the policy (such as `CLAUDE.md`) is `fleet` at least; `judge_level_raised` marks a level above the judge's own rating. The level never decides the call: it is the second axis `judge-eval cells` scores by, beside the type.
 
-The input also carries the human's latest disagreements (`agent-ask precedents <before>`): asks they answered with another option than the recommendation, and live answers they overrode, all decided before this ask was posted and capped by the setting `runner.ask-judge.PRECEDENTS` (its `PRECEDENTS` conf line is the default; an unreadable value is an `error` verdict, never a judge run without them). One that covers the same decision meets `against-precedent`, so a disagreement changes the next verdict with no rule written. They are computed from the ask files.
+The input also carries the human's latest disagreements (`agent-ask precedents <before>`): asks they answered with another option than the recommendation, and live answers they overrode, all decided before this ask was posted and capped by the `PRECEDENTS` line of `ask-judge.conf`, its one home (an unreadable value is an `error` verdict, never a judge run without them). One that covers the same decision meets `against-precedent`, so a disagreement changes the next verdict with no rule written. They are computed from the ask files.
 
 ### Standing orders
 

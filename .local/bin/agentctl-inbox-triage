@@ -71,12 +71,14 @@ LIB="$HERE/../lib"
 . "$HERE/../src/agent-run/lib/budget.sh"
 # shellcheck source=/dev/null
 . "$LIB/md-render.sh"
-# --watch: seconds with no save before a sweep runs; a setting, its conf line the default (settings.md)
-INBOX_SWEEP_QUIET="$(agent-core settings require runner.inbox-triage.INBOX_SWEEP_QUIET)" || exit 1
-# the most lines one model call carries (every pass); budget_batch sizes each call under it. A setting too.
-INBOX_TRIAGE_MAX="$(agent-core settings require runner.inbox-triage.INBOX_TRIAGE_MAX)" || exit 1
-# the days a batched vague-line ask waits before its lines are dropped (vague.sh). A setting too.
-INBOX_VAGUE_ASK_DAYS="$(agent-core settings require runner.inbox-triage.INBOX_VAGUE_ASK_DAYS)" || exit 1
+# The tunables are lines of the runner's own conf (inbox-triage.conf), read from the file so a hand run
+# reads what the timer run reads; a missing line stops the run.
+# --watch: seconds with no save before a sweep runs
+INBOX_SWEEP_QUIET="$(agent-core conf get inbox-triage INBOX_SWEEP_QUIET)" || exit 1
+# the most lines one model call carries (every pass); budget_batch sizes each call under it
+INBOX_TRIAGE_MAX="$(agent-core conf get inbox-triage INBOX_TRIAGE_MAX)" || exit 1
+# the days a batched vague-line ask waits before its lines are dropped (vague.sh)
+INBOX_VAGUE_ASK_DAYS="$(agent-core conf get inbox-triage INBOX_VAGUE_ASK_DAYS)" || exit 1
 # shellcheck source=/dev/null
 . "$LIB/inbox-epics.sh"
 # shellcheck source=/dev/null

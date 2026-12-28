@@ -70,7 +70,7 @@ fleet-shepherd - the shepherd as a scheduled runner, over the fleet state docume
                          judge each GitHub run the runner exporter lists as stuck (queued, no jobs)
                          for FLEET_SHEPHERD_GHOST_AGE_H or more, as GitHub reads it now: still
                          queued, made that long ago and with no job is a ghost. Each verdict is a
-                         line of $LEDGER/ghost-runs.tsv. Only with runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL at 1 a
+                         line of $LEDGER/ghost-runs.tsv. Only with FLEET_SHEPHERD_GHOST_CANCEL=1 in its conf a
                          ghost is cancelled, force-cancelled when cancel answers HTTP 409, and
                          deleted when force-cancel answers 409 too and GitHub still reads it as a
                          ghost; a delete GitHub answers 403 "Could not delete the workflow run" is undeletable, asked again
@@ -100,7 +100,7 @@ last in the same pane (respawn-pane). On 2026-11-05 a replaced pass kept a windo
 read as a second shepherd, so one run at a time holds a lock, and each closes every other pane a
 pass ran in on the pass server and renames any other window called shepherd.
 A pass's fresh start is most of its cost, so a run with nothing due starts none and a non-urgent
-line waits for the debounce (the setting runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN; shepherd.conf has the numbers).
+line waits for the debounce (FLEET_SHEPHERD_DEBOUNCE_MIN in shepherd.conf, which has the numbers).
 Talking holds a run only while the pass is answering or young: on 2026-11-04 the human talked
 to a pass for 70 minutes and no sweep ran. What they said goes to the next pass as a handover.
 Lease, orders and routing: the fleet-lead skill, "Verb: pass".

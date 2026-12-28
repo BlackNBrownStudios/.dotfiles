@@ -1,5 +1,5 @@
 //! The context a verb runs on, read once at its start: the environment defaults (defaults.conf,
-//! each with its why), the pass debounce (a setting, runner.shepherd.*), the
+//! each with its why), the pass debounce (a line of the shepherd's runner conf), the
 //! stores, and the pass's tmux place. The env wins over a default whenever it is set and not
 //! empty, as the bash entry's `: "${KEY:=default}"` had it, so a test or a hand run sets any of them.
 
@@ -11,24 +11,26 @@ use std::path::PathBuf;
 
 const ENV_DEFAULTS: Defaults = Defaults(include_str!("defaults.conf"));
 
+/// The pass debounce's line in the shepherd's runner conf (shepherd.conf), its one home.
+pub const DEBOUNCE: &str = "FLEET_SHEPHERD_DEBOUNCE_MIN";
+
 /// `key` from the env when set and not empty, else from defaults.conf.
 pub fn value(key: &str) -> String {
     ENV_DEFAULTS.value(key)
 }
 
-/// The debounce setting and the idle close minutes, read in process (agent_core::settings): the
-/// env's FLEET_IDLE_CLOSE_MIN wins over the setting session.FLEET_IDLE_CLOSE_MIN, for a test. Err is
-/// the exit code once the settings layer has said why on stderr.
+/// The debounce, the FLEET_SHEPHERD_DEBOUNCE_MIN line of the shepherd's runner conf, and the idle
+/// close minutes, read in process (agent_core::settings): the env's FLEET_IDLE_CLOSE_MIN wins over
+/// the setting session.FLEET_IDLE_CLOSE_MIN, for a test. Err is the exit code once it has said why
+/// on stderr.
 fn settings(local: &std::path::Path) -> Result<(String, String), i32> {
     use agent_core::settings::{say, Settings};
     let fail = |e: String| {
         say("fleet-shepherd", &e);
         1
     };
+    let debounce = agent_core::conf::runner_value("shepherd", DEBOUNCE).map_err(fail)?;
     let s = Settings::from_env(&agent_core::settings::checkout(local)).map_err(fail)?;
-    let debounce = s
-        .require("runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN")
-        .map_err(fail)?;
     let idle = env_set("FLEET_IDLE_CLOSE_MIN").unwrap_or_else(|| {
         s.get("session.FLEET_IDLE_CLOSE_MIN").unwrap_or_else(|e| {
             say("fleet-shepherd", &e);
@@ -74,7 +76,7 @@ impl Ctx {
         let idle_close_min = idle_min(&idle)?;
         let debounce_min = debounce.parse().map_err(|_| {
             ledger::die(&format!(
-                "runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN is {debounce:?}, not whole minutes"
+                "{DEBOUNCE} in the shepherd's conf is {debounce:?}, not whole minutes"
             ))
         })?;
         let w = |k: &str| whole(k, &value(k)).map_err(|e| ledger::die(&e));
