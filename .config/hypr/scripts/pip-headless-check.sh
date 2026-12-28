@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# pip-headless-check.sh [config-dir]: press the picture-in-picture chord (Super+Shift+P) on a
+# floating, maximized stand-in window in a throwaway Hyprland that shows on no screen, then switch
+# workspace with Super+2, and print `hyprctl clients` for the window before and after. Exit 0 when
+# it is pinned in the top-right corner both times.
+#
+# Hyprland 0.57 needs a DRM node (aquamarine builds its allocator on one), and nesting fails on
+# weston 16 and cage 0.3 (both offer xdg_wm_base 5, its Wayland backend asks for 6). So it runs on
+# a GPU with no display connected (PIP_DRM_CARD, else the first such card), through libseat's noop
+# backend, inside bwrap with /dev/input an empty tmpfs: it reads no key or mouse of the desktop,
+# draws on a headless output only, and has its own XDG_RUNTIME_DIR, so hyprctl here never reaches
+# the desktop's session. It loads only look-and-feel and keybindings from config-dir (default:
+# the main checkout), never autostart. Each bind's action is recorded as it is made, so
+# `hyprctl eval` runs the exact closure the chord runs; a real key press is not driven.
+# Needs Hyprland, bwrap, kitty (the stand-in) and jq.
+set -euo pipefail
+
+conf=${1:-$HOME/.dotfiles/.config/hypr}
+[[ -f $conf/conf/keybindings.lua ]] || { echo "pip-headless-check: no conf/keybindings.lua under $conf" >&2; exit 2; }
+for bin in Hyprland hyprctl bwrap kitty jq; do
+  command -v "$bin" >/dev/null || { echo "pip-headless-check: $bin not on PATH" >&2; exit 2; }
+done
+
+# A card with any connector "connected" drives a screen of the desktop: never use it.
+dark_card() {
+  local c
+  for c in /sys/class/drm/card[0-9]*; do
+    [[ $c == *-* ]] && continue
+    grep -qx connected "$c"-*/status 2>/dev/null || { echo "/dev/dri/${c##*/}"; return 0; }
+  done
+  return 1
+}
+card=${PIP_DRM_CARD:-$(dark_card)} || { echo "pip-headless-check: every GPU drives a display; set PIP_DRM_CARD to one that does not" >&2; exit 2; }
+c=/sys/class/drm/${card##*/}
+[[ -e $c ]] || { echo "pip-headless-check: no such card: $card" >&2; exit 2; }
+if grep -qx connected "$c"-*/status 2>/dev/null; then
+  echo "pip-headless-check: $card drives a display; refusing" >&2; exit 2
+fi
+
+run=$(mktemp -d "${TMPDIR:-/tmp}/pip-check.XXXXXX")
+mkdir -m 700 "$run/rt" "$run/cfg"
+hypr_pid='' inner_pid='' kitty_pid=''
+# shellcheck disable=SC2329 # run by the EXIT trap
+cleanup() {
+  local pid
+  # Killing bwrap leaves the Hyprland inside running, so it is killed by its own pid first.
+  [[ -n $inner_pid ]] && kill "$inner_pid" 2>/dev/null || true
+  for pid in "$kitty_pid" "$hypr_pid"; do
+    [[ -n $pid ]] && { kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; } || true
+  done
+  rm -rf "$run"
+}
+trap cleanup EXIT
+
+ln -s "$conf/conf" "$run/cfg/conf"
+cat >"$run/cfg/hyprland.lua" <<'EOF'
+BOUND = {}
+local bind = hl.bind
+hl.bind = function(keys, action, opts)
+    BOUND[keys] = action
+    return bind(keys, action, opts)
+end
+-- PRESS(keys): run the action bound to keys as a key press would.
+function PRESS(keys)
+    local a = assert(BOUND[keys], "nothing bound to " .. keys)
+    if type(a) == "function" then a() else hl.dispatch(a) end
+    return "pressed " .. keys
+end
+require("conf.look-and-feel")
+require("conf.keybindings")
+hl.config({ animations = { enabled = false } })
+EOF
+
+export XDG_RUNTIME_DIR=$run/rt
+unset WAYLAND_DISPLAY DISPLAY HYPRLAND_INSTANCE_SIGNATURE
+LIBSEAT_BACKEND=noop AQ_DRM_DEVICES=$card \
+  HYPRLAND_NO_SD_NOTIFY=1 HYPRLAND_NO_SD_VARS=1 HYPRLAND_NO_CRASHREPORTER=1 \
+  bwrap --die-with-parent --dev-bind / / --tmpfs /dev/input Hyprland -c "$run/cfg/hyprland.lua" >"$run/hyprland.log" 2>&1 &
+hypr_pid=$!
+
+# A started Hyprland or a mapped window sends no event this script can wait on before its
+# socket exists, so poll: one cadence, bounded at POLL_TRIES.
+POLL_S=0.2 POLL_TRIES=50
+until_ok() {
+  local i
+  for ((i = 0; i < POLL_TRIES; i++)); do
+    "$@" >/dev/null 2>&1 && return 0
+    kill -0 "$hypr_pid" 2>/dev/null || { echo "pip-headless-check: Hyprland exited" >&2; tail -n 20 "$run/hyprland.log" >&2; exit 1; }
+    sleep "$POLL_S"
+  done
+  echo "pip-headless-check: timed out on: $*" >&2; tail -n 20 "$run/hyprland.log" >&2; exit 1
+}
+hc() { hyprctl --instance 0 "$@"; }
+
+until_ok hc version
+inner_pid=$(hc -j instances | jq -r '.[0].pid')
+errors=$(hc configerrors)
+inputs=$(hc -j devices | jq '(.keyboards | length) + (.mice | length)')
+((inputs == 0)) || { echo "pip-headless-check: the instance sees $inputs input devices; stopping" >&2; exit 1; }
+hc output create headless PIP-1 >/dev/null
+until_ok sh -c 'hyprctl --instance 0 -j monitors | jq -e "length > 0"'
+socket=$(hc -j instances | jq -r '.[0].wl_socket')
+
+WAYLAND_DISPLAY=$socket kitty --class pip-standin -o linux_display_server=wayland sh -c 'sleep 600' >"$run/kitty.log" 2>&1 &
+kitty_pid=$!
+until_ok sh -c 'hyprctl --instance 0 -j clients | jq -e "any(.[]; .class == \"pip-standin\")"'
+
+client() { hc -j clients | jq -c '.[] | select(.class == "pip-standin") | {floating, fullscreen, pinned, at, size, workspace: .workspace.id}'; }
+ev() { hc eval "$1" >/dev/null; }
+
+# Put the stand-in in World of Warcraft's state: floating and maximized (fullscreen 1).
+ev 'hl.dispatch(hl.dsp.window.float({ action = "enable" }))'
+ev 'hl.dispatch(hl.dsp.window.fullscreen_state({ internal = 1, client = 0 }))'
+echo "config errors: ${errors:-none}"
+echo "stand-in:      $(client)"
+# Control: Hyprland refuses a bare pin on a maximized window, as it did on the game.
+ev 'hl.dispatch(hl.dsp.window.pin({ action = "enable" }))'
+control=$(client)
+echo "bare pin:      $control"
+ev 'PRESS("SUPER + SHIFT + P")'
+before=$(client)
+echo "after chord:   $before"
+ev 'PRESS("SUPER + 2")'
+after=$(client)
+echo "workspace:     $(hc -j activeworkspace | jq -c '{id}')"
+echo "after switch:  $after"
+
+# hyprctl reports at and size in layout units, the monitor in pixels: divide by its scale.
+mon=$(hc -j monitors | jq -c '.[0] | {x, y, scale, width: (.width / .scale), height: (.height / .scale)}')
+echo "monitor:       $mon"
+ok=0
+jq -e -n --argjson c "$control" '$c.pinned == false and $c.fullscreen == 1' >/dev/null || { echo "control: the stand-in is not in the game's state"; ok=1; }
+for c in "$before" "$after"; do
+  jq -e -n --argjson c "$c" --argjson m "$mon" '
+    $c.pinned and $c.floating and $c.fullscreen == 0 and $c.size == [640, 360]
+    and ($m.x + $m.width - $c.at[0] - $c.size[0]) <= 50 and ($c.at[1] - $m.y) <= 50' >/dev/null || ok=1
+done
+if ((ok == 0)); then echo "PASS: pinned in the top-right corner before and after the switch"; else echo "FAIL"; fi
+exit "$ok"

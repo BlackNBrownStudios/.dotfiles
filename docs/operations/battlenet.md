@@ -45,7 +45,7 @@ The workstation has three GPUs: the RX 7700 XT drives the display, the RTX 4060 
 | doctor: `no Vulkan device matches GPU_FILTER` | `vulkaninfo --summary \| grep deviceName` and set `GPU_FILTER` to part of the 7700 XT's name |
 | The game runs on the NVIDIA card (`nvidia-smi` lists `Wow.exe`) | Start it with `battlenet run` so the filter env is set, then check with `battlenet doctor` |
 | The launcher window is black or blank | In the launcher, Settings -> App -> turn off "Use browser hardware acceleration", then restart it with `battlenet run` |
-| WoW will not pin in a corner | Focus it and press Super+Shift+P (right) or Super+Shift+O (left); again to undo. Hyprland refuses to pin a maximized window, so the chord un-maximizes it first (`pip()` in `.config/hypr/conf/keybindings.lua`) |
+| WoW will not pin in a corner | Focus it and press Super+Shift+P (right) or Super+Shift+O (left); again to undo. Hyprland refuses to pin a maximized window, so the chord un-maximizes it first (`pip()` in `.config/hypr/conf/keybindings.lua`). To check the chord with no game and no screen, run `~/.config/hypr/scripts/pip-headless-check.sh` on the workstation: it starts a hidden Hyprland on the GPU with no display (the RTX 4060 Ti) with no access to the keyboard or mouse, puts a kitty window in WoW's state (floating, maximized), presses the chord, switches to workspace 2, and prints PASS when the window stays pinned top right. It does not show how the game redraws at 640x360 or a real key press reaching the bind |
 | Where WoW is installed | Inside the prefix: `~/Games/battlenet/drive_c/Program Files (x86)/World of Warcraft` |
 | `battlenet install` fails or Battle.net crashes on start | `battlenet logs`; the Wine or Proton error is in `run.log` |
 
