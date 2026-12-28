@@ -102,7 +102,7 @@ impl Limits {
     }
 }
 
-/// finding_limits: DEFAULTS with each `finding_<a-z_>=<number>` line of `kpi` (kpi_lines' text of
+/// finding_limits: DEFAULTS with each `finding_<a-z_>=<number>` line of `kpi` (vals::bars' text of
 /// kpi-thresholds) over it, in the default's place or after them; a value that is no number (null in
 /// kv_json) keeps the default.
 pub fn kpi_limits(kpi: &str) -> Value {
