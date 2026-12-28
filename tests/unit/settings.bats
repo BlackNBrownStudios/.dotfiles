@@ -981,33 +981,12 @@ ROWS
   SETTINGS_REGISTRY=$reg run ! agent-core settings covers runner.dream.COMMAND
 }
 
-@test "settings kpi FILE: the file's name=value lines with each live kpi override laid over its line; a locked bar, a comment and a line of no row stay as written" {
-  printf '# a comment\ncost_per_pr_max=4.0\nchain_drift_max=32\nno_such_bar_max=3\n' > "$SANDBOX/kpi"
-  run "$ST" kpi "$SANDBOX/kpi"
-  assert_success
-  assert_output "$(printf 'cost_per_pr_max=4.0\nchain_drift_max=32\nno_such_bar_max=3')"
-  printf 'kpi.cost_per_pr_max|9|0||t\nkpi.chain_drift_max|99|0||t\n' > "$SETTINGS_OVERRIDES"
-  run "$ST" kpi "$SANDBOX/kpi"
-  assert_success
-  assert_output "$(printf 'cost_per_pr_max=9\nchain_drift_max=32\nno_such_bar_max=3')"
-  assert_equal "$(agent-core settings kpi-lines "$SANDBOX/kpi" | awk 'NR<=1')" cost_per_pr_max=9
-  # an override that is not of its type stops the read, naming the row
-  printf 'kpi.cost_per_pr_max|banana|0||t\n' > "$SETTINGS_OVERRIDES"
-  run --separate-stderr "$ST" kpi "$SANDBOX/kpi"
-  assert_failure 1
-  [[ "$stderr" == *"a kpi.cost_per_pr_max row in $SETTINGS_OVERRIDES"* ]] || fail "$stderr"
-}
-
-@test "the ratchet bar and the checks wait cap are locked rows: no value, and a set is refused" {
-  local k
-  for k in kpi.chain_drift_max land.CHECKS_WAIT_TIMEOUT; do
-    run "$ST" set "$k" 99
-    assert_failure
-    assert_equal "$(agent-core settings get "$k")" ''
-  done
-  run "$ST" set kpi.cost_per_pr_max 9
-  assert_success
-  assert_equal "$(agent-core settings get kpi.cost_per_pr_max)" 9
+@test "a KPI bar is no setting and the checks wait cap is a locked row: a set of either is refused" {
+  run "$ST" set kpi.chain_drift_max 99
+  assert_failure
+  run "$ST" set land.CHECKS_WAIT_TIMEOUT 99
+  assert_failure
+  assert_equal "$(agent-core settings get land.CHECKS_WAIT_TIMEOUT)" ''
 }
 
 @test "the session, land, queue and gh rows read their registry default when nothing overrides them" {

@@ -5,9 +5,8 @@
 
 # reconcile_epics -- queue one verify item for each open epic whose every leaf has landed (fleet src/links_rules.rs,
 # the reading fleet-bench's landed_unverified counts): its session gathers proof of the outcome and closes the epic
-# on it (epic_verify_task), asking the human only when the proof is their word. Nothing else closes a
-# landed epic (lifecycle.md, "Merged is not done"). Its slug carries the epic's done count, so a check
-# that found gaps waits for the gap rows to land, which raises the count and queues the next one; which
+# on it (epic_verify_task), asking the human only when the proof is their word. Nothing else closes a landed epic (lifecycle.md, "Merged is not done"); once its checks are spent and no gap is live, the human gets one ask (epic-spent-ask, dispatch/epicask.rs, ar-11579).
+# Its slug carries the epic's done count, so a check that found gaps waits for the gap rows to land, which raises the count and queues the next one; which
 # held slugs stay spent, and when a gap that closed unlanded re-runs it, is epic_verify_slug's comment. A profile with board
 # automation off gets none. Admission never holds its add (`from: auto:epics`, agent-queue admit),
 # however deep the queue: one item per landed epic. Its story row carries `#of/<epic>` (--epic), so
@@ -32,7 +31,7 @@ reconcile_epics() {
   # the evidence store each brief names, made here so a session can save into it (epic_verify_task, ar-9787)
   ev=$(store_dir evidence --write) && mkdir -p "$ev" || { say "the evidence store did not resolve: no verify item is queued"; return 1; }
   while IFS=$'\x1f' read -r prof project id done_ title; do
-    epic_verify_slug "$prof" "$id" "$done_" || continue
+    epic_verify_slug "$prof" "$id" "$done_" || { epic_gaps_live "$prof" "$id" || agent-queue show "$slug" --json 2>/dev/null </dev/null | dispatch_store epic-spent-ask --project "$project" --profile "$prof" --id "$id" --done "$done_" --title "$title"; continue; }
     out=$({ epic_verify_task "$prof" "$project" "$id" "$title" "$ev"; epic_again_note "$again" "$id"; } \
 | AGENT_QUEUE_START=0 agent-queue add --project "$project" --slug "$slug" --epic "$id" \
       --title "check(epics): verify $id $title" --priority high --tags "verify needs:lease" --from auto:epics 2>&1); rc=$?
@@ -95,7 +94,7 @@ epic_gaps_live() {
 #    unlanded (dropped at intake, refused, returned to an Inbox and gone), so no landing raises the count
 #    and nothing else would check the epic again (ar-6520: 16 epics sat in landed_unverified so).
 # A hand return or cancel, any other close, an active item, or a show that answers but does not parse
-# keeps the slug spent.
+# keeps the slug spent. It fails 1 with `slug` the last try's, which epic-spent-ask reads.
 epic_verify_slug() {
   local try=1 it st
   slug="verify-$2-$3"; again=

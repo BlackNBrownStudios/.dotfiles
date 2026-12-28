@@ -1,11 +1,10 @@
 //! The Settings tab: every operator-tunable value the fleet reads at run time
 //! (`hub_core::settings_page`, the one read agent-web draws too) and the live switches
-//! (`hub_core::settings_live`), under the same four inner tabs as agent-web's Settings
+//! (`hub_core::settings_live`), under the same inner tabs as agent-web's Settings
 //! (`hub_core::layout`), one shown at a time and stepped with Left and Right. Fleet: the tally and
 //! every registry key on one shared table (`hub_core::settings_rows::SettingRow`, its section a
-//! column; `datatable`: `/` query, `f` chip, `s`/`S` sort, `x` clear), but the KPI bars, which
-//! Bars draws on the same table, and intake's and dispatch's, which the Flow tab's link panels draw
-//! (`flowgates`, with each project's switches).
+//! column; `datatable`: `/` query, `f` chip, `s`/`S` sort, `x` clear), but intake's and dispatch's,
+//! which the Flow tab's link panels draw (`flowgates`, with each project's switches).
 //! Switches: the machine mode and the holds (the `runners` hold stops the runners); each stage's switch is on the Flow tab, which this names. A Sentinel watch's pause and quarantine are on the Alerts tab's Watches.
 //! Read-only here: a value is set, ended and its history read in agent-web's Settings or with the
 //! `settings` CLI (the one writer); a switch is changed in agent-web or by its own CLI.
@@ -22,20 +21,18 @@ use crate::fit::{cell, clip_line, wrap, Cell, Table};
 use crate::fmt::Palette;
 use crate::innertabs;
 
-/// One read of the tab: the registry and the live switches, and Fleet's and Bars' rows built from
-/// the registry once per read, not once per frame.
+/// One read of the tab: the registry and the live switches, and Fleet's rows built from the
+/// registry once per read, not once per frame.
 pub struct Read {
     pub page: Page,
     pub live: Live,
     fleet: Vec<SettingRow>,
-    bars: Vec<SettingRow>,
 }
 
 impl Read {
     pub fn of(page: Page, live: Live) -> Read {
         Read {
             fleet: setting_rows(&page.groups, "fleet"),
-            bars: setting_rows(&page.groups, "bars"),
             page,
             live,
         }
@@ -49,26 +46,23 @@ pub fn read(runner: &dyn hub_core::session_actions::Runner) -> Read {
     )
 }
 
-/// Fleet's and Bars' views, each its own query, chip and sort, as agent-web keeps them under the
-/// view keys `f` and `k`. The page scrolls as before: the tables keep no selection, since nothing
+/// Fleet's view, its own query, chip and sort, as agent-web keeps it under the view keys `f`. The page scrolls as before: the tables keep no selection, since nothing
 /// is set from the hub.
 #[derive(Debug, Default)]
 pub struct Tables {
     pub fleet: DataTable,
-    pub bars: DataTable,
 }
 
 impl Tables {
     fn of(&self, on: &str) -> Option<&DataTable> {
         match shown(on) {
             "fleet" => Some(&self.fleet),
-            "bars" => Some(&self.bars),
             _ => None,
         }
     }
 
     /// The footer on inner tab `on`: the query's keys while one is typed, the table's keys on
-    /// Fleet and Bars, the page's on Switches and Watches; `tabs` names the tab keys.
+    /// Fleet, the page's on Switches and Watches; `tabs` names the tab keys.
     pub fn footer(&self, on: &str, tabs: &str) -> String {
         let table = match self.of(on) {
             Some(t) if t.typing.is_some() => return crate::app::QUERY_HINT.into(),
@@ -85,7 +79,6 @@ impl Tables {
     pub fn key(&mut self, on: &str, k: KeyEvent, read: Option<&Read>) -> Took {
         let (t, rows) = match shown(on) {
             "fleet" => (&mut self.fleet, read.map(|r| &r.fleet)),
-            "bars" => (&mut self.bars, read.map(|r| &r.bars)),
             _ => return Took::No,
         };
         // A Ctrl or Alt chord is never one of the table's letters, nor text for its query.
@@ -180,8 +173,8 @@ fn row(i: &Item, p: Palette) -> Vec<Cell> {
     ]
 }
 
-/// The body: the strip, then only the open inner tab (`on`; an unknown one is Fleet), Fleet and
-/// Bars through the view `tables` holds for them.
+/// The body: the strip, then only the open inner tab (`on`; an unknown one is Fleet), Fleet
+/// through the view `tables` holds for it.
 pub fn lines(
     read: Option<&Read>,
     on: &str,
@@ -197,7 +190,6 @@ pub fn lines(
     };
     out.extend(match on {
         "switches" => switches(&read.live, p, w),
-        "bars" => bars(read, &tables.bars, p, w),
         _ => registry(read, &tables.fleet, p, w),
     });
     out
@@ -213,20 +205,6 @@ fn registry(read: &Read, t: &DataTable, p: Palette, w: usize) -> Vec<Line<'stati
     out.extend(table(&read.fleet, t, p, w));
     out.extend(hint(
         "Set or end a value in agent-web's Settings, or with `settings set KEY` and `settings end KEY`.",
-        p,
-        w,
-    ));
-    out
-}
-
-/// Bars: the scorecard's bars, the registry's KPI section, on the same table as Fleet's rows.
-fn bars(read: &Read, t: &DataTable, p: Palette, w: usize) -> Vec<Line<'static>> {
-    if let Some(why) = &read.page.error {
-        return vec![failed(why.full(), p, w)];
-    }
-    let mut out = table(&read.bars, t, p, w);
-    out.extend(hint(
-        "Only the human moves a bar: in agent-web's Settings, or with `settings set`.",
         p,
         w,
     ));
@@ -537,7 +515,6 @@ mod tests {
                     ],
                 ),
                 group("dispatch", "Dispatch", "dispatch", vec![item("dispatch.FILL_MAX", "4", false, "", "ok")]),
-                group("kpi", "KPI bars", "bars", vec![item("kpi.judge_precision_min", "90", false, "", "ok")]),
             ],
             projects: ProjectsGroup {
                 error: None,
@@ -628,7 +605,7 @@ mod tests {
     }
 
     #[test]
-    fn fleet_takes_the_shared_table_keys_and_keeps_its_view_apart_from_bars() {
+    fn fleet_takes_the_shared_table_keys() {
         let r = read_of(page());
         let draw = |t: &Tables, on: &str| text(&lines(Some(&r), on, t, Palette::default(), 120));
         let mut t = Tables::default();
@@ -662,8 +639,7 @@ mod tests {
         typed(&mut t, "fleet", "section:hooks");
         let s = draw(&t, "fleet");
         assert!(s.contains("nothing matches") && s.contains("0 of 2"), "{s}");
-        // Bars keeps its own view, and Switches has no table
-        assert!(t.bars.is_default() && draw(&t, "bars").contains("1 of 1"));
+        // Switches has no table
         assert_eq!(t.key("switches", key('/'), Some(&r)), Took::No);
         assert!(t.of("switches").is_none());
         assert!(
@@ -671,7 +647,7 @@ mod tests {
             "no table, no table keys"
         );
         assert!(t
-            .footer("bars", "0-9")
+            .footer("fleet", "0-9")
             .contains("<-/-> part  / query  f state"));
         // Esc clears a view not the table's own, then gives the key back
         assert_eq!(
@@ -814,38 +790,13 @@ mod tests {
     }
 
     #[test]
-    fn bars_draws_the_kpi_bars_and_fleet_does_not() {
-        let fleet = text(&lines(
-            Some(&read_of(page())),
-            "",
-            &Tables::default(),
-            Palette::default(),
-            100,
-        ));
-        assert!(!fleet.contains("kpi.judge_precision_min"), "{fleet}");
-        let bars = text(&lines(
-            Some(&read_of(page())),
-            "bars",
-            &Tables::default(),
-            Palette::default(),
-            100,
-        ));
-        assert!(bars.lines().next().unwrap().contains("[Bars]"), "{bars}");
-        assert!(
-            bars.contains("KPI BARS") || bars.contains("KPI bars"),
-            "{bars}"
-        );
-        assert!(bars.contains("kpi.judge_precision_min"), "{bars}");
-        assert!(
-            !bars.contains("pace.RESERVE_PCT"),
-            "Bars draws only the bars: {bars}"
-        );
-    }
-
-    #[test]
     fn a_word_names_its_inner_tab_and_anything_else_is_fleet() {
         assert_eq!(shown("watches"), "fleet", "Watches is Alerts' now");
-        assert_eq!(shown("bars"), "bars");
+        assert_eq!(
+            shown("bars"),
+            "fleet",
+            "the KPI bars are no settings (ar-11681)"
+        );
         assert_eq!(shown("set-apps"), "fleet", "Apps is Releases' Flags now");
         assert_eq!(shown("apps"), "fleet");
         assert_eq!(

@@ -127,7 +127,7 @@ impl Table {
             .then(|| format!("the cluster's pod bookings are unread ({b})"))
     }
 
-    /// The room after a probe, `<slots> <young> <memory share %> <sessions|-> <why>`: the lesser of
+    /// The room after a probe, `<slots> <unseen cores> <memory share %> <sessions|-> <why>`: the lesser of
     /// what the machine's memory and its pace hold, the sessions it holds (`-` when it reported no
     /// memory) and what bounds them. Measured, not counted: a set number held razer-laptop at 15
     /// sessions with 18 GB free, load 3.5 on 16 threads (2026-12-08).
@@ -143,14 +143,13 @@ impl Table {
         let cores = self
             .agent_cores(name)
             .map_or(cores.to_string(), |n| n.to_string());
-        let (k, y) = (&self.knobs, r.young);
-        if let Some(slots) =
-            cpu_slots(num(load), num(&cores), cpu.f(), y as f64, k).filter(|slots| *slots < r.slots)
-        {
+        let k = &self.knobs;
+        let slots = cpu_slots(num(load), num(&cores), cpu.f(), r.unseen, k);
+        if slots < r.slots {
             r.slots = slots;
             r.why = format!(
-                "load {load}, {} cores its k3s pods book and {y} young {} at {} each, under the {} pace on {cores} cores: {slots} {}",
-                cpu.text(), session_noun(y), k.start_load, k.max_load, session_noun(slots)
+                "load {load}, {} cores its k3s pods book and {:.1} for new sessions it does not show yet, under the {} pace on {cores} cores: {slots} {}",
+                cpu.text(), r.unseen, k.max_load, session_noun(slots)
             );
         }
         let held = (!mem.is_empty()).then(|| sessions(mem));
@@ -252,7 +251,7 @@ impl Table {
     ///
     /// This machine's row is held by its own pace where the caller read it (SELF_PACE), and takes
     /// the run units its memory has free (UNITS_FREE). A worker's pace
-    /// is this runner's over its own load plus the CPU its pods book and its young sessions' starts,
+    /// is this runner's over its own load plus the CPU its pods book and its new sessions' unseen cores,
     /// on its agent cores; its room is the sessions its measured memory and pace hold.
     pub fn why(&self, name: &str, need: i64) -> Option<String> {
         if name == self.me {
@@ -348,20 +347,20 @@ impl Table {
     }
 
     fn over_pace(&self, name: &str, load: &str, cores: &str) -> Option<String> {
-        let (start, max) = (&self.knobs.start_load, &self.knobs.max_load);
-        let young: i64 = self.room_word(name, 1).parse().unwrap_or(0);
+        let max = &self.knobs.max_load;
+        let unseen = num(self.room_word(name, 1));
         let (cpu, _) = self.booking(name);
         let (count, kind) = match self.agent_cores(name) {
             Some(n) => (n.to_string(), "agent cores"),
             None => (cores.to_string(), "cores"),
         };
         let on = format!("{count} {kind}");
-        let pending = (cpu.f() + young as f64 * num(start)).to_string();
+        let pending = (cpu.f() + unseen).to_string();
         over_pace(load, &count, &pending, max).then(|| {
             if cpu.f() > 0.0 {
                 format!("{name}: load {load} plus the {} cores its k3s pods book (hub booked), on {on}, is over the {max} pace", cpu.text())
-            } else if young > 0 {
-                format!("{name}: load {load} plus {young} young {} at {start} each, on {on}, is over the {max} pace", session_noun(young))
+            } else if unseen > 0.0 {
+                format!("{name}: load {load} plus {unseen} for new sessions it does not show yet, on {on}, is over the {max} pace")
             } else {
                 format!("{name}: load {load} on {on} is over the {max} pace")
             }
@@ -402,10 +401,10 @@ impl Table {
     }
 }
 
-/// `<slots> <young> <memory share %> <sessions|-> <why>`, as room_word and room_why read it.
+/// `<slots> <unseen cores> <memory share %> <sessions|-> <why>`, as room_word and room_why read it.
 fn room_text(r: &Room, held: Option<usize>) -> String {
     let held = held.map_or("-".into(), |n| n.to_string());
-    format!("{} {} {} {held} {}", r.slots, r.young, r.share, r.why)
+    format!("{} {:.1} {} {held} {}", r.slots, r.unseen, r.share, r.why)
 }
 
 fn sessions(mem: &str) -> usize {
@@ -503,7 +502,6 @@ pub(crate) mod tests {
                 burst_mib: 1024.0,
                 settle_s: 300.0,
                 max_load: "0.7".into(),
-                start_load: "2".into(),
             },
             crit: "100".into(),
             sandbox: String::new(),
@@ -564,7 +562,7 @@ pub(crate) mod tests {
             ("kit", "srt ghwf ", "w1 reports no harness it runs"),
             ("room", "0 0 0 - ", "w1 did not report its memory"),
             ("room", "0 0 0 2 no room", "w1 has room for 0 more sessions (no room)"),
-            ("room", "4 5 50 2 x", "w1: load 2.0 plus 5 young sessions at 2 each, on 16 agent cores, is over the 0.7 pace"),
+            ("room", "4 9.5 50 2 x", "w1: load 2.0 plus 9.5 for new sessions it does not show yet, on 16 agent cores, is over the 0.7 pace"),
         ] {
             let got = with(map, value);
             assert!(got.starts_with(want), "{map} {value}: {got}");
@@ -683,13 +681,13 @@ pub(crate) mod tests {
         t.set("mem", "w1", "mem 33554432 29360128 - - - 0\ns 1048576 3600");
         t.set("mem", "w2", "");
         let got = rooms(&t, false);
-        assert_eq!(got[0].1, "4 0 84 1 load 2.0, 0 cores its k3s pods book and 0 young sessions at 2 each, under the 0.7 pace on 16 cores: 4 sessions");
-        assert!(got[1].1.starts_with("0 0 0 - reported no memory"));
+        assert_eq!(got[0].1, "9 0.0 84 1 load 2.0, 0 cores its k3s pods book and 0.0 for new sessions it does not show yet, under the 0.7 pace on 16 cores: 9 sessions");
+        assert!(got[1].1.starts_with("0 0.0 0 - reported no memory"));
         t.set("probe", "w1", "0 64 1 60 0 1");
         t.roster[1].put("agent_cpus", Value::Null);
         assert!(rooms(&t, false)[0]
             .1
-            .starts_with("21 0 84 1 28.0 GiB available"));
+            .starts_with("21 0.0 84 1 28.0 GiB available"));
         t.set("probe", "w1", UNREACHABLE);
         assert_eq!(rooms(&t, false)[0].1, "0 0 0 -");
     }
