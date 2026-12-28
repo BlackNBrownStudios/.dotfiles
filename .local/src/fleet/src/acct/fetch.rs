@@ -767,7 +767,7 @@ fn object_of(name: &str, text: &str) -> Option<Value> {
 }
 
 /// The file's mtime in epoch seconds, empty when it is not there.
-fn mtime(p: &Path) -> String {
+pub(crate) fn mtime(p: &Path) -> String {
     fs::metadata(p)
         .and_then(|m| m.modified())
         .ok()

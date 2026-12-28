@@ -263,8 +263,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/kpi.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/board.sh"
 # <<< tool libs
 
 set -uo pipefail

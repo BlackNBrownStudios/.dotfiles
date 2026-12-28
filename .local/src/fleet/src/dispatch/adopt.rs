@@ -1,5 +1,5 @@
 //! `fleet-dispatch adopt-prs [--dry-run]`, native: give each stranded or blocked PR that no queue
-//! item names the owner own_parked_pr gives a parked one: a queued oneshot item stamped pr:,
+//! item names (bench/prs.rs owners, which reads the PR's body too, ar-11358) the owner own_parked_pr gives a parked one: a queued oneshot item stamped pr:,
 //! pr_owner and `<owner>_tries: 1 <head>[ conflict]`, so its brief (brief.rs) is land
 //! (green, or in conflict with its base) or fix_ci (red), and once that session parks it in
 //! review/, own_parked_pr's tries and escalation carry it. On 2026-11-28 34 of the 43 stranded PRs

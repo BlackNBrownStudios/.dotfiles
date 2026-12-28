@@ -42,6 +42,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet/src/dispatch/route.rs` | `takers` | branch | classes a host takes: canary and trainee | item_match | keep |
 | `.local/src/fleet/src/dispatch/place.rs` | `unfit` | name | the sentence lists the kit: claude, codex | host_tool | keep |
 | `.local/src/fleet/src/dispatch/route.rs` | `route_place` | branch | a trainee pass keeps its place, as its route reads only the floor's harness; any other start goes on the first harness route allows that its place runs, else moves to a worker that runs it (ar-10376, ar-11070) | harnesses | keep |
+| `.local/src/fleet-dispatch/lib/headroom.sh` | `starved_run` | name | exports the trainee dry record for the starved probe (starved.rs), which reads it; no run type is chosen | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `probe_hosts` | name | calls trainee_load once a probe, for the per-item routes that follow it (place_store) | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `place_routed` | name | loads the trainee conf for the store ops that route an item (host_agent, host_takers, place_host, unplaced), which decide | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `route_place` | name | loads the trainee conf for its store op, which decides | item_match | keep |
@@ -111,7 +112,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet/src/dispatch/lanepick.rs` | `pick` | branch | the model lane picks only for a queued claude item | default | keep |
 | `.local/src/fleet/src/dispatch/stack.rs` | `host_why` | branch | a harness other than claude must be in the worker's list | host_tool | keep |
 | `.local/src/fleet/src/dispatch/startload.rs` | `live_why` | branch | an item is live while a Claude conversation its sessions: lists runs, or, for a run type whose liveness is `process` (run_liveness), while its process holds it (ar-8533) | liveness | keep |
-| `.local/src/fleet-dispatch/lib/status.sh` | `cmd_starved` | branch | reads the trainee dry marks | item_match | keep |
+| `.local/src/fleet/src/dispatch/starved.rs` | `starved_op` | branch | reads the trainee dry marks | item_match | keep |
 | `.local/src/fleet-dispatch/lib/trainee.sh` | `*` | owner | the trainee run type, every function of the file: its floor, pool picks and batch review, for items a free provider ran in a sandbox | item_match | ar-3981 |
 | `.local/src/fleet-dispatch/lib/trainee.sh` | `direct_why` | name | asks `store direct-why` (source_gate.rs) why the pair cannot run the item directly | item_match | keep |
 | `.local/src/fleet-dispatch/lib/trainee.sh` | `ladder_counts` | branch | counts a harness's trainee and direct runs | item_match | keep |

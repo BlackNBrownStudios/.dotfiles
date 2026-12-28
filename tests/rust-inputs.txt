@@ -17,6 +17,7 @@
 .local/src/agent-web   tests/agent-web/phone/
 .local/src/agent-web   .local/bin/agent-web-shot
 .local/src/fleet       .config/agent-panel/time-use.conf
+.local/src/fleet       .config/agent-panel/edit-tools.conf
 .local/src/fleet       .local/src/tmux/lib/worktree-repo.sh
 .local/src/hub-core    .config/fleet-sessions/state.conf
 .local/src/hub-core    .config/fleet-dispatch/kinds.json

@@ -136,7 +136,7 @@
     // runtime: while a module is off the gate prints nothing and waybar drops it.
     // "signal": 10 is the shared re-run signal every gated module listens on.
     // See modules.registry and PIN.md.
-    // The status cluster: the heart, Needs, then the work chain in flow.json order (Noctalia's
+    // The status cluster: the fleet switch, the heart, Needs, then the work chain in flow.json order (Noctalia's
     // `work` pod), one divider line between each VISIBLE member (layout.css). A member added here
     // gets its divider for free, and one that is hidden (toggled off, or shown on the pin) takes
     // its line with it. Timebox, fleet and printer sit in config.desktop and config.laptop beside
@@ -144,6 +144,7 @@
     "group/status": {
         "orientation": "horizontal",
         "modules": [
+            "custom/fleet-switch",
             "custom/health",
             "custom/providers",
             "custom/needs",
@@ -347,6 +348,18 @@
         "hide-empty-text": true,
         "on-click": "sh -c '. $HOME/.config/command-center/env 2>/dev/null; xdg-open ${CC_PRINTER_URL:-https://homeassistant.example.com}'",
         "on-click-right": "sh -c '. $HOME/.config/command-center/env 2>/dev/null; xdg-open ${CC_SLICER_URL:-https://slicer.example.com}'",
+        "tooltip": true
+    },
+    // Is the fleet on: ON, PARTLY or PAUSED, hub-core's word for the agent-hold holds (fleet_switch.sh, from
+    // the retained summary/bar). 30s: the publisher resends the document every minute. Click opens the hub on Flow, which has the hold switches.
+    "custom/fleet-switch": {
+        "format": "{}",
+        "return-type": "json",
+        "interval": 30,
+        "exec": "$HOME/.config/waybar/modules.sh gate custom/fleet-switch $HOME/.config/waybar/fleet_switch.sh",
+        "signal": 10,
+        "hide-empty-text": true,
+        "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab flow",
         "tooltip": true
     },
     // System health: the heart in the overall colour; the hover leads with one dot per system,

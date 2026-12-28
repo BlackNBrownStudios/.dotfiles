@@ -11,6 +11,7 @@ use super::moveverbs::{
     event, fatal, flag_values, judge_start, move_locked, report, start_held, world, write, Ends,
     Judged, Move, Moved,
 };
+use super::ownstamps::add_session;
 use super::setverbs::{env, exclusive, find, item_set, transition};
 use super::{gate, hold, owners, ownstamps, store};
 use crate::store::set::{pair, Pair};
@@ -153,13 +154,7 @@ fn claim_locked(
     if store::names_sid(&f, sid) {
         println!("{slug}: {sid} already claimed");
     } else {
-        let cur = store::field(&f, "sessions");
-        let all = if cur.is_empty() {
-            sid.to_string()
-        } else {
-            format!("{cur} {sid}")
-        };
-        write(&f, &[pair("sessions", &all)], &[])?;
+        add_session(&f, sid)?;
         event(s, "item-claimed", &f, "", sid);
         println!("{slug}: claimed by {sid}");
     }

@@ -32,6 +32,10 @@ cat "$FX/reasons.json"
 STUB
   chmod +x "$FX/hub"
   export HUB="$FX/hub"
+  # The fleet state: summary/bar off the stub broker, no document unless a test sends one.
+  export AGENT_MQTT_CONF=/nonexistent AGENT_MQTT_HOST=broker.test MQTT_SUB_FIXTURE="$FX/msgs"
+  export CHAIN_NOW=100000 CHAIN_CACHE="$FX/cache"
+  : > "$FX/msgs"
 }
 
 # reasons [<watch>=<reason>]...: what the hub's alerts model holds, a watch by its `_` name.
@@ -216,4 +220,21 @@ pulse() { printf "<span color='%s'>%s</span>" "$1" "$ICON"; }
   run "$MODULE"
   assert_equal "$(text)" "<span color='$Y'>$ICON ?</span>"
   assert_equal "$(class)" warn
+}
+
+@test "held runners open the hover with it and keep the heart's colour; any other hold adds no line" {
+  feed d:hosts=2 o=2
+  for held in '' '{"resource":"dispatch"}' '{"resource":"promote"}'; do
+    printf 'agents/main/summary/bar {"as_of":99990,"fleet":{"state":"partly","held":[%s]}}\n' "$held" > "$FX/msgs"
+    rm -f "$CHAIN_CACHE"
+    run "$MODULE"
+    refute_output --partial "Runners held"
+  done
+  for key in held paced; do
+    printf 'agents/main/summary/bar {"as_of":99990,"fleet":{"state":"partly","%s":[{"resource":"runners"}]}}\n' "$key" > "$FX/msgs"
+    rm -f "$CHAIN_CACHE"
+    run "$MODULE"
+    assert_equal "$(jq -r .text <<< "$output")" "<span color='$R'>$ICON</span>"
+    assert_equal "$(jq -r '.tooltip | split("\n")[0]' <<< "$output")" "<span color='#6cb6ff'>Runners held: watch results may be old</span>"
+  done
 }

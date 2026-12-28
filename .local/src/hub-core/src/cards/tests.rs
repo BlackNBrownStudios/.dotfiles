@@ -516,6 +516,22 @@ fn health_that_did_not_answer_is_no_data_with_why() {
     );
 }
 
+/// A paused fleet is said on the card and leaves its level alone: a pause is no fault.
+#[test]
+fn health_says_the_fleet_is_paused_and_keeps_its_level() {
+    let hold = |r: &str| crate::holds::Hold::parse(r, "kind: resource\nby: human\n");
+    let f = crate::fleet_switch::FleetSwitch::of(Ok(vec![hold("dispatch"), hold("runners")]), 0);
+    let i = crate::infra::Infra {
+        ok: true,
+        ..Default::default()
+    };
+    let plain = health(&i);
+    let c = super::health::with_fleet(health(&i), Some(&f));
+    let part = c.parts.iter().find(|p| p.label == "Fleet").unwrap();
+    assert_eq!((part.value.full(), part.level), ("PAUSED", Level::Nodata));
+    assert_eq!(c.level, plain.level);
+}
+
 /// The fleet chip's hover reads the Health card's "N of M machines up" as two figures, since the
 /// big itself is no figure: they are the same N and M the card shows.
 #[test]
