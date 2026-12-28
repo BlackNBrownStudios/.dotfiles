@@ -218,9 +218,14 @@ pub fn pr_of_head(
 
 /// The row git_facts reads: `pr_of_head`'s, unless HEAD has files the base lacks and that PR is
 /// missing, or finished without holding HEAD; then the open PR whose head holds HEAD
-/// (`pr_holding_head`) when there is one. Work that went out on another head branch is found by
-/// HEAD, not by the slot name's old PR (ar-1582). A finished PR whose head this clone lacks stays:
-/// nothing says it does not hold HEAD. A HEAD this clone lacks (a worker's unpushed one) is held
+/// (`pr_holding_head`) when there is one, else the merged one. Work that went out on another head
+/// branch is found by HEAD, not by the slot name's old PR (ar-1582). A review session's slot sits
+/// on the PR head it reviewed; once the PR takes more commits and squash-merges, no head is HEAD
+/// and the reviewed files differ from the base, so only the merged holder says it landed
+/// (ar-11559: agent-28 on #6760 read STALLED "files not on the default branch"); the merged scan
+/// walks every squashed branch, measured: 0.27 s CPU on dotfiles' 6145 merged heads, and runs only
+/// for a HEAD with files ahead that no open PR holds. A finished PR whose head this clone lacks
+/// stays: nothing says it does not hold HEAD. A HEAD this clone lacks (a worker's unpushed one) is held
 /// by no PR here, so it scans none. A worker's checkout passes its `head` and `up`stream.
 pub fn pr_for_head(
     p: &Pass,
@@ -242,7 +247,9 @@ pub fn pr_for_head(
         return row;
     }
     if row.is_none() || (s != "OPEN" && has_commit(dir, o) && !is_ancestor(dir, at, o)) {
-        if let Some(held) = pr_holding_head(p, dir, at) {
+        if let Some(held) =
+            holding_head(p, dir, at, "OPEN").or_else(|| holding_head(p, dir, at, "MERGED"))
+        {
             return Some(held);
         }
     }
@@ -258,17 +265,22 @@ pub fn pr_for_head(
 /// from HEAD (rev-list --ancestry-path lists a tip only when HEAD is its ancestor), where a
 /// merge-base call per PR cost 230 ms on dotfiles' 57 open PRs (ar-8333).
 pub fn pr_holding_head(p: &Pass, dir: &str, head: &str) -> Option<String> {
+    holding_head(p, dir, head, "OPEN")
+}
+
+/// `pr_holding_head` over the PRs in `state` (OPEN or MERGED).
+fn holding_head(p: &Pass, dir: &str, head: &str, state: &str) -> Option<String> {
     let head = no_lazy_out(
         dir,
         &["rev-parse", "-q", "--verify", &format!("{head}^{{commit}}")],
     )?;
     let rows = store_rows(p, dir)?;
-    let open: Vec<&str> = rows
+    let tips: Vec<&str> = rows
         .iter()
-        .filter(|r| is_open(r))
+        .filter(|r| field(r, 2) == state)
         .map(|r| field(r, 4))
         .collect();
-    let heads = commits_among(dir, &open);
+    let heads = commits_among(dir, &tips);
     if heads.is_empty() {
         return None;
     }
@@ -285,7 +297,7 @@ pub fn pr_holding_head(p: &Pass, dir: &str, head: &str) -> Option<String> {
     // Rows are newest first, so the last hit is the oldest.
     rows.iter()
         .rev()
-        .find(|r| is_open(r) && held.contains(&field(r, 4)))
+        .find(|r| field(r, 2) == state && held.contains(&field(r, 4)))
         .cloned()
 }
 
@@ -1009,6 +1021,24 @@ mod tests {
         assert_eq!(pr_for_head(&p, &s.dir, "slot", "5", &gone, "", ""), None);
     }
 
+    #[test]
+    fn pr_for_head_falls_back_to_the_merged_pr_whose_head_holds_head() {
+        let s = stack("gf-for-merged", |shas, _| {
+            format!("feat-top\t3\tMERGED\t-\t{}\t-\n", shas[2])
+        });
+        let p = pass(&s);
+        let n = |head: &str| {
+            pr_for_head(&p, &s.dir, "slot", "1", head, "", "").map(|r| field(&r, 1).to_string())
+        };
+        // No open PR holds HEAD: the merged one whose head descends from it does.
+        assert_eq!(n(&s.shas[0]).as_deref(), Some("3"));
+        assert_eq!(n(&s.shas[2]).as_deref(), Some("3"));
+        // A HEAD no merged head holds has no PR.
+        assert_eq!(n(&s.other), None);
+        // The open scan alone still skips it.
+        assert_eq!(pr_holding_head(&p, &s.dir, &s.shas[0]), None);
+    }
+
     /// The folder of fleet-worker-panel.sh, whose dirty_paths and unlanded_files git_facts sources.
     fn lib_dir() -> &'static str {
         const PANEL: &str = concat!(
@@ -1242,6 +1272,64 @@ mod tests {
         assert_eq!(f[2..4], ["1", "-"], "{f:?}");
         let why = edited(&p, elsewhere, &format!("{wt}/site.yml"));
         assert!(why.contains("not on the default branch, no PR"), "{why}");
+    }
+
+    /// ar-11559: agent-28 reviewed #6760 at e95d7169ec on its slot branch; the PR took a conflict
+    /// fix in lib.rs and squash-merged, and the slot read STALLED "files not on the default branch".
+    #[test]
+    fn a_review_slot_on_a_squash_merged_pr_is_not_ahead_until_it_has_commits_of_its_own() {
+        let s = Scratch::new("gf-review-squash");
+        let root = s.0.to_str().unwrap();
+        git(root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+        git(root, &["clone", "-q", &format!("{root}/origin.git"), "wt"]);
+        let wt = format!("{root}/wt");
+        git(&wt, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+        commit(&wt, "a");
+        git(&wt, &["push", "-q", "origin", "main"]);
+        let put = |body: &str| {
+            std::fs::write(format!("{wt}/lib.rs"), body).unwrap();
+            git(&wt, &["add", "lib.rs"]);
+            git(&wt, &["commit", "-qm", body]);
+            git_out(&wt, &["rev-parse", "HEAD"]).unwrap()
+        };
+        // The PR head the reviewer saw, then the head that merged.
+        git(&wt, &["checkout", "-qb", "agent-5"]);
+        let reviewed = put("v1");
+        let merged = put("v2");
+        git(&wt, &["checkout", "-q", "main"]);
+        put("v2");
+        git(&wt, &["push", "-q", "origin", "main"]);
+        git(&wt, &["fetch", "-q", "origin"]);
+        git(&wt, &["remote", "set-head", "origin", "main"]);
+        git(&wt, &["checkout", "-qb", "agent-28", &reviewed]);
+        let (pass_dir, main) = (s.0.join("pass"), s.0.join("main"));
+        std::fs::create_dir_all(&pass_dir).unwrap();
+        let (cache, main) = (pass_dir.to_str().unwrap(), main.to_str().unwrap());
+        let sync = super::super::fills::tests::sync(&s.0, "exit 3");
+        let p = Pass {
+            main_cache: main,
+            lib_dir: lib_dir(),
+            ..super::super::fills::tests::pass(cache, &sync)
+        };
+        std::fs::write(
+            runs::prs_key(&wt, cache).unwrap(),
+            format!("agent-5\t9\tMERGED\tPASS\t{merged}\t-\n"),
+        )
+        .unwrap();
+        // lib.rs differs from main, but the merged PR holds HEAD: landed, not ahead with no PR.
+        let f = facts_of(&p, &wt);
+        assert_eq!(f[2..5], ["1", "9", "MERGED"], "{f:?}");
+        assert_eq!(f[6], "1", "{f:?}");
+        assert_eq!(edited(&p, root, &format!("{wt}/lib.rs")), "");
+        // NEGATIVE CONTROL: a commit of its own is held by no PR, so the slot is ahead again.
+        commit(&wt, "mine");
+        let f = facts_of(&p, &wt);
+        assert_eq!(f[2..4], ["2", "-"], "{f:?}");
+        let why = edited(&p, root, &format!("{wt}/mine"));
+        assert!(
+            why.contains("2 file(s) not on the default branch, no PR"),
+            "{why}"
+        );
     }
 
     /// 2026-11 (ar-2606, ar-2518): ucp agent-14 sat on a pin-merge commit off its submodule's
