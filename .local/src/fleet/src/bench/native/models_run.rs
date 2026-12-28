@@ -169,7 +169,13 @@ fn ci_path() -> Result<std::path::PathBuf, String> {
 
 /// models_json's object for the last `days` days, one line. `sessions` is the cache to read the
 /// sources' sessions through; None reads none, for a caller that counts items only.
-fn models_json(now: i64, days: i64, by: &str, sessions: Option<&Cache>, cache: &Cache) -> Result<String, String> {
+fn models_json(
+    now: i64,
+    days: i64,
+    by: &str,
+    sessions: Option<&Cache>,
+    cache: &Cache,
+) -> Result<String, String> {
     let rt = run_types_file();
     crate::runtypes::RunTypes::load(&rt)?;
     let esc = conf::escape_days();
@@ -182,7 +188,8 @@ fn models_json(now: i64, days: i64, by: &str, sessions: Option<&Cache>, cache: &
     let ci = Temp::new(ci_claimed(&ci_path()?).as_bytes())?;
     let sess = match sessions {
         Some(c) => {
-            let attr = json::parse(&reads::source_attr(now, c)?).ok_or("the sources are unreadable")?;
+            let attr =
+                json::parse(&reads::source_attr(now, c)?).ok_or("the sources are unreadable")?;
             attr.at("sessions").to_json() + "\n"
         }
         None => "{}\n".to_string(),
@@ -243,7 +250,10 @@ fn unrecorded(now: i64, cache: &Cache) -> String {
     let Ok(f) = Temp::new(wide.as_bytes()) else {
         return "{}\n".into();
     };
-    match io::store_quiet(&strs(&["unrecorded-kpi", "--wide", &f.arg()]), narrow.as_bytes()) {
+    match io::store_quiet(
+        &strs(&["unrecorded-kpi", "--wide", &f.arg()]),
+        narrow.as_bytes(),
+    ) {
         (0, j) => j,
         _ => "{}\n".into(),
     }
@@ -309,13 +319,15 @@ pub fn models_verb(args: &[String]) -> i32 {
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" => json = true,
-            "--by" => match by_dims(it.next().map_or("", String::as_str)) {
-                Some(b) => by = b,
-                None => {
-                    io::say("models: --by takes class, role, lane or a comma list of them, each once");
-                    return 2;
+            "--by" => {
+                match by_dims(it.next().map_or("", String::as_str)) {
+                    Some(b) => by = b,
+                    None => {
+                        io::say("models: --by takes class, role, lane or a comma list of them, each once");
+                        return 2;
+                    }
                 }
-            },
+            }
             _ => {
                 io::say("usage: fleet-bench models [--by class,role,lane] [--json]");
                 return 2;
@@ -364,7 +376,14 @@ fn merged_at(reference: &str) -> Result<i64, i32> {
     );
     let dir = dir.out.trim_end_matches('\n').to_string();
     let view = run(
-        &[&forge, "view", reference, &dir, "mergedAt", ".mergedAt // \"\""],
+        &[
+            &forge,
+            "view",
+            reference,
+            &dir,
+            "mergedAt",
+            ".mergedAt // \"\"",
+        ],
         &Opt {
             capture_err: true,
             ..Opt::default()
@@ -379,7 +398,9 @@ fn merged_at(reference: &str) -> Result<i64, i32> {
         io::say(&format!("effect: {reference} is not merged"));
         return Err(1);
     }
-    clock::epoch(info).or_else(|| clock::epoch_of(info)).ok_or(1)
+    clock::epoch(info)
+        .or_else(|| clock::epoch_of(info))
+        .ok_or(1)
 }
 
 /// The nightly token-usage snapshots cut to the token KPIs' inputs, one a line (core kpi_tokens).
@@ -393,9 +414,9 @@ pub(super) fn kpi_tokens() -> String {
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.len() == 15 && n.ends_with(".json") && clock::day_shape(&n[..10]))
+            p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                n.len() == 15 && n.ends_with(".json") && clock::day_shape(&n[..10])
+            })
         })
         .collect();
     files.sort();
@@ -430,7 +451,13 @@ pub(super) fn kpi_tokens() -> String {
             ("sessions", sessions),
             (
                 "totals",
-                totals.fields(&["responses", "context", "cache_write", "tool_chars", "tool_calls"]),
+                totals.fields(&[
+                    "responses",
+                    "context",
+                    "cache_write",
+                    "tool_chars",
+                    "tool_calls",
+                ]),
             ),
         ]);
         out.push_str(&(row.to_json() + "\n"));
@@ -471,17 +498,30 @@ pub fn effect_verb(args: &[String]) -> i32 {
         io::say(use_);
         return 2;
     }
-    let Some(days) = days.parse::<i64>().ok().filter(|d| *d > 0 && !days.starts_with('+')) else {
+    let Some(days) = days
+        .parse::<i64>()
+        .ok()
+        .filter(|d| *d > 0 && !days.starts_with('+'))
+    else {
         io::say("effect: --days takes a day count");
         return 2;
     };
-    let t = if reference.contains('/') && reference.split_once('/').is_some_and(|(_, r)| r.contains('#')) {
+    let t = if reference.contains('/')
+        && reference
+            .split_once('/')
+            .is_some_and(|(_, r)| r.contains('#'))
+    {
         match merged_at(&reference) {
             Ok(t) => t,
             Err(rc) => return rc,
         }
-    } else if reference.len() <= 9 && !reference.is_empty() && reference.bytes().all(|b| b.is_ascii_digit()) {
-        io::say(&format!("effect: {reference} reads as a PR number; give it as owner/repo#{reference}"));
+    } else if reference.len() <= 9
+        && !reference.is_empty()
+        && reference.bytes().all(|b| b.is_ascii_digit())
+    {
+        io::say(&format!(
+            "effect: {reference} reads as a PR number; give it as owner/repo#{reference}"
+        ));
         return 2;
     } else {
         match io::epoch(&reference) {
@@ -500,12 +540,18 @@ pub fn effect_verb(args: &[String]) -> i32 {
     let Some(cmp) = io::epoch(&want) else {
         io::say(&format!(
             "effect: cannot read the compare time {}",
-            if compare.is_empty() { format!("T - {days} days") } else { compare }
+            if compare.is_empty() {
+                format!("T - {days} days")
+            } else {
+                compare
+            }
         ));
         return 2;
     };
     if (cmp - t).abs() < days * 86400 {
-        io::say(&format!("effect: --compare must be {days} days or more from the change"));
+        io::say(&format!(
+            "effect: --compare must be {days} days or more from the change"
+        ));
         return 2;
     }
     let (Ok(outcomes), Ok(ci), Ok(tokens)) = (

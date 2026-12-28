@@ -3,7 +3,10 @@
 //! passed in, so the text never drifts from the setting.
 
 pub(super) fn intro(days: i64) -> String {
-    format!(r#"Queue items finished in the last {days} days by the model and run type they started on (the run-type profile of the item's harness, in `.config/fleet-dispatch/run-types.json`; unprofiled is a harness no profile takes), joined to their sessions' outcomes; redo is model-lane's runs on that pairing that were put back in the queue (`model-lane report`), less the runs `model-lane void` voided. Each item is counted by the `outcome` agent-queue stamped at its close: Landed is done ok with a PR; No PR is done ok with no PR on a kind whose exit is a PR; Unrated is an item whose verdict says nothing of the model (a check or doc kind that opened no PR, an end outside the model); Rate is Landed over Landed, No PR and Failed; Returned are items sent back to their board row to wait on an ask, a hold or a gate (cancelled, `end_reason: returned`): a workflow wait, in no Done, Rate or Failed. Source says what a cost is: list is an estimate at list price, not money paid; gateway is dollars metered at the LiteLLM gateway; mixed holds both. Per PR counts only PRs with a known cost. CI red is red CI runs per landed PR with a `pr-ci` row, first pass the share of those green first time. Points are percent points of the pairing's sources' weekly windows its landed items' sessions used (`fleet-bench sources`), per PR with a known share. Counts, not a winner: pairings ran different tasks."#, days = days)
+    format!(
+        r#"Queue items finished in the last {days} days by the model and run type they started on (the run-type profile of the item's harness, in `.config/fleet-dispatch/run-types.json`; unprofiled is a harness no profile takes), joined to their sessions' outcomes; redo is model-lane's runs on that pairing that were put back in the queue (`model-lane report`), less the runs `model-lane void` voided. Each item is counted by the `outcome` agent-queue stamped at its close: Landed is done ok with a PR; No PR is done ok with no PR on a kind whose exit is a PR; Unrated is an item whose verdict says nothing of the model (a check or doc kind that opened no PR, an end outside the model); Rate is Landed over Landed, No PR and Failed; Returned are items sent back to their board row to wait on an ask, a hold or a gate (cancelled, `end_reason: returned`): a workflow wait, in no Done, Rate or Failed. Source says what a cost is: list is an estimate at list price, not money paid; gateway is dollars metered at the LiteLLM gateway; mixed holds both. Per PR counts only PRs with a known cost. CI red is red CI runs per landed PR with a `pr-ci` row, first pass the share of those green first time. Points are percent points of the pairing's sources' weekly windows its landed items' sessions used (`fleet-bench sources`), per PR with a known share. Counts, not a winner: pairings ran different tasks."#,
+        days = days
+    )
 }
 
 pub(super) fn class_note() -> String {
@@ -19,7 +22,10 @@ pub(super) fn lane_note() -> String {
 }
 
 pub(super) fn unrated_note(unrated: &str) -> String {
-    format!(r#"An item that ended for a cause outside the model (`end_reason` {unrated}: a quota end, a provider failure, a kill) is Unrated: in Done, not in Rate or Failed. A canary item (`from: canary`) is an eval, not work: it is in the Canary column and in no other count of the row but Cost, so Done, Landed and Rate are real work only. First attempt is the share of items whose first rated run, on any pairing, was this one's and approved (a trainee diff the review rejected is a miss for its harness, and no first success for the Claude run that lands the row after); runs in lane eval are left out. Redo counts model-lane runs, not items, so a canary run outside lane eval still shows there. Cost and Points count only the sessions the pairing ran itself, never the Claude reviewer's or lander's, and Cost reads - when none of them has a price (agy publishes none)."#, unrated = unrated)
+    format!(
+        r#"An item that ended for a cause outside the model (`end_reason` {unrated}: a quota end, a provider failure, a kill) is Unrated: in Done, not in Rate or Failed. A canary item (`from: canary`) is an eval, not work: it is in the Canary column and in no other count of the row but Cost, so Done, Landed and Rate are real work only. First attempt is the share of items whose first rated run, on any pairing, was this one's and approved (a trainee diff the review rejected is a miss for its harness, and no first success for the Claude run that lands the row after); runs in lane eval are left out. Redo counts model-lane runs, not items, so a canary run outside lane eval still shows there. Cost and Points count only the sessions the pairing ran itself, never the Claude reviewer's or lander's, and Cost reads - when none of them has a price (agy publishes none)."#,
+        unrated = unrated
+    )
 }
 
 pub(super) fn interval_note() -> String {
@@ -27,6 +33,8 @@ pub(super) fn interval_note() -> String {
 }
 
 pub(super) fn escaped_note(esc: i64) -> String {
-    format!(r#"Escaped per landed is the quality after merge, charged to the pairing that wrote the PR, over the landed items of the last {esc} days: of those one of whose PRs a session-outcomes row read merged once its revert window had passed (n), the share with a PR later reverted, or rewritten by a fix that names it (session-outcomes' verified `rework`), with its Wilson 95% interval. It is a floor: a fix that names no PR, a revert pushed without a PR, or a repo with no clone is unseen, an item landed in the last week is not judged yet, and a fix named after the first week shows once session-outcomes re-reads the row at 30 days."#, esc = esc)
+    format!(
+        r#"Escaped per landed is the quality after merge, charged to the pairing that wrote the PR, over the landed items of the last {esc} days: of those one of whose PRs a session-outcomes row read merged once its revert window had passed (n), the share with a PR later reverted, or rewritten by a fix that names it (session-outcomes' verified `rework`), with its Wilson 95% interval. It is a floor: a fix that names no PR, a revert pushed without a PR, or a repo with no clone is unseen, an item landed in the last week is not judged yet, and a fix named after the first week shows once session-outcomes re-reads the row at 30 days."#,
+        esc = esc
+    )
 }
-
