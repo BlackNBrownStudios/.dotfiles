@@ -468,15 +468,17 @@ settle_partial() {
 # PR no longer open gets the run's usual requeue or park.
 awaits_checks() { jq -e '.end_reason == "handoff" and (.awaiting // "") != ""' <<<"$1" >/dev/null; }
 
-# handed_off <item json> <pr> -- its landing went to agent-land, not its session: handed off awaiting its PR's checks
-# (awaits_checks), or given a headless agent-land (`headless_land:`, adopt.sh headless_land; a PR in the merge queue
-# always is, merge_queue_parked). agent-land's finish closes the item once it filed the steps, so settle_item reading
-# one open on a merged PR means none were filed. MERGE_UNRECORDED is that hold's reap_stuck title, which land_wait
-# reads, so a merged PR read each pass keeps the hold rather than ending it as it ends any other wait.
-# A PR headless_land never takes (Forgejo, a bare number, a forge pr_fj cannot read) is not one: its item closes as before.
-handed_off() {
-  local fj
-  { awaits_checks "$1" || [ -n "$(jq -r '.headless_land // ""' <<<"$1")" ]; } && [[ "$2" == */*#* ]] && fj=$(pr_fj "$1" "$2") && [ -z "$fj" ]
+# merged_handoff <slug> <session> <item json> <pr> <merge commit> -- settle_item's merged item whose landing went to agent-land,
+# not its session: handed off awaiting its PR's checks (awaits_checks), or given a headless agent-land (`headless_land:`;
+# a PR in the merge queue always is, merge_queue_parked). agent-land's finish files its After deploy: and after-merge steps,
+# then closes the item, so one read open here has none filed: a headless agent-land at the merge commit records it, and one
+# that ended without that holds it on an ask (reap_stuck, titled MERGE_UNRECORDED, which a merged PR read each pass keeps,
+# land_wait). 1 for any other item, and for a PR headless_land never takes (Forgejo, a bare number, a forge pr_fj cannot
+# read): it closes as before.
+merged_handoff() {
+  local apr fj; apr=$(jq -r 'if (.awaiting // "") != "" then .awaiting else .pr end' <<<"$3")
+  { awaits_checks "$3" || [ -n "$(jq -r '.headless_land // ""' <<<"$3")" ]; } && [[ "$apr" == */*#* ]] && fj=$(pr_fj "$3" "$apr") && [ -z "$fj" ] || return 1
+  headless_land "$1" "$3" "$apr" "$5" || reap_stuck "$1" "$3" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 held, not closed: PR $4 merged and $MERGE_UNRECORDED" "chore(land): PR $4 merged and $MERGE_UNRECORDED, so its After deploy: and .agent-land/after-merge steps are not filed; run agent-land ${4##*#} --repo ${4%#*} --item $1 to record them, or close the item" stay
 }
 MERGE_UNRECORDED='agent-land never recorded its merge'
 land_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == *"$MERGE_UNRECORDED"* ]]; }
@@ -527,7 +529,7 @@ lost_ladder() { jq -r 'select((.trainee // "") + (.direct // "") != "") | "agent
 
 # settle_item <slug> <session> [lost host] [why host_down gave] [item json] -- its session is gone. The item json, when given,
 # is the caller's read of it (reap_settle, settle_sessionless), so the state and fields come from that one read. Closed by the session: nothing to do.
-# Still open, it goes by its PR's state (merged: when the item has one, else item_pr_state): MERGED records merged: and is done ok, unless agent-land holds its landing (handed_off) (and
+# Still open, it goes by its PR's state (merged: when the item has one, else item_pr_state): MERGED records merged: and is done ok, unless agent-land holds its landing (merged_handoff) (and
 # a board row still started closes on merge proof, close_row), OPEN waits in review/ for the merge
 # (where a --pr-only run leaves it), CLOSED is failed; a state its forge cannot read (so_pr_view), or a bare pr: whose PR
 # lacks the item's stamp, leaves it for the next pass. No PR but a `report` (a doc+ask kind's
@@ -640,17 +642,8 @@ settle_item() {
         return 0
       }
       [ "$(jq -r '.merged // ""' <<<"$it")" = "$oid" ] || { agent-queue set "$1" "merged=$oid" >/dev/null && it=$(jq -c --arg m "$oid" '.merged = $m' <<<"$it"); } || return 0
-      # A handed-off item (handed_off) is still open here only because agent-land's finish, which files its After deploy:
-      # and after-merge steps and then closes it, never ran: a headless agent-land at the merge commit records it, and
-      # one that ended without that holds it on an ask (land_wait), never a close that drops those steps (ar-11665).
-      local apr; apr=$(jq -r 'if (.awaiting // "") != "" then .awaiting else .pr end' <<<"$it")
-      if handed_off "$it" "$apr"; then
-        headless_land "$1" "$it" "$apr" "${oid##* }" ||
-          reap_stuck "$1" "$it" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 held, not closed: PR $pr merged and $MERGE_UNRECORDED" \
-            "chore(land): PR $pr merged and $MERGE_UNRECORDED, so its After deploy: and .agent-land/after-merge steps are not filed; run agent-land ${pr##*#} --repo ${pr%#*} --item $1 to record them, or close the item" stay
-        return 0
-      fi
-      reap_close_ok "$1" "$it" "$2" "$st" "PR $pr merged" || return 0
+      # A handed-off item still open here has no landing recorded: merged_handoff records it or holds it, never a close (ar-11665).
+      ! merged_handoff "$1" "$2" "$it" "$pr" "${oid##* }" && reap_close_ok "$1" "$it" "$2" "$st" "PR $pr merged" || return 0
       logline "reaped $2: session gone, queue item $1 done, PR $pr merged"
       close_row "$1" ;;
     OPEN)
