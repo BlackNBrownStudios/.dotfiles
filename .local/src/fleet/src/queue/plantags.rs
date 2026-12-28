@@ -70,14 +70,16 @@ pub(super) fn line_tags(name: &str) -> LineTags {
             lt.at = at_of(t);
         }
     }
-    lt.at = lt.at.or_else(|| prose_at(name));
+    lt.at = lt.at.or_else(|| prose_at(name).ok().flatten());
     lt
 }
 
 /// The `at:` hold a line's words give: a [`HOLD_WORDS`] phrase outside a code span, then
-/// `YYYY-MM-DD HH:MM` (or `T` between them) in local time, or the same ending in `Z` in UTC, read as
-/// the local minute the hold tags compare against. None for a phrase with no time that reads.
-pub(super) fn prose_at(name: &str) -> Option<String> {
+/// `YYYY-MM-DD HH:MM` (or `T` between them) in local time, or the same ending in `Z` or ` UTC` in
+/// UTC, read as the local minute the hold tags compare against. Ok(None) with no such phrase or
+/// one that names no date ("not before the deploy"); Err with the words after a phrase that names a
+/// date in no form read here ("not before 2026-12-29", "9:00"), which add --plan refuses.
+pub(super) fn prose_at(name: &str) -> Result<Option<String>, String> {
     let lower = name.to_ascii_lowercase();
     let b = lower.as_bytes();
     let mut ticks = 0;
@@ -91,11 +93,21 @@ pub(super) fn prose_at(name: &str) -> Option<String> {
         let Some(w) = HOLD_WORDS.iter().find(|w| b[i..].starts_with(w.as_bytes())) else {
             continue;
         };
-        if let Some(at) = time_at(&name[i + w.len()..]) {
-            return Some(at);
+        let rest = &name[i + w.len()..];
+        if let Some(at) = time_at(rest) {
+            return Ok(Some(at));
+        }
+        let rb = rest.as_bytes();
+        if rb.len() >= 5 && rb[..4].iter().all(u8::is_ascii_digit) && rb[4] == b'-' {
+            let shown: String = rest
+                .chars()
+                .take_while(|c| !matches!(c, ',' | ';' | ')'))
+                .take(20)
+                .collect();
+            return Err(format!("{}{}", w, shown.trim_end()));
         }
     }
-    None
+    Ok(None)
 }
 
 /// The `at:YYYY-MM-DDTHH:MM` (local) that `s` opens with, as [`prose_at`] reads it.
@@ -107,7 +119,10 @@ fn time_at(s: &str) -> Option<String> {
     }
     let local = format!("at:{}T{}", &t[..10], &t[11..]);
     time_tag(&local).then_some(())?;
-    if s.as_bytes().get(16) != Some(&b'Z') {
+    let utc = s.as_bytes().get(16) == Some(&b'Z')
+        || s.get(16..20)
+            .is_some_and(|u| u.eq_ignore_ascii_case(" utc"));
+    if !utc {
         return Some(local);
     }
     let e = clock::from_utc_iso(&format!("{}T{}:00Z", &t[..10], &t[11..])).ok()?;
@@ -124,11 +139,11 @@ pub(super) fn refusal(n: u64, name: &str, marker: Option<&str>, has_row: bool) -
         ))
     };
     let mut at = marker.map(str::to_string);
-    if let Some(p) = prose_at(name) {
-        if at.as_ref().is_some_and(|o| *o != p) {
-            return two();
-        }
-        at = Some(p);
+    match prose_at(name) {
+        Err(words) => return Some(format!("phase {n}: its line says \"{words}\", a time the queue does not read; write YYYY-MM-DD HH:MM (local), the same with Z for UTC, or (at YYYY-MM-DD HH:MM)")),
+        Ok(Some(p)) if at.as_ref().is_some_and(|o| *o != p) => return two(),
+        Ok(Some(p)) => at = Some(p),
+        Ok(None) => {}
     }
     for t in hashtags(name) {
         if t.starts_with("at/") {
@@ -170,13 +185,15 @@ mod tests {
         // ar-11861: P2's line, the time only in prose; Z is UTC, no Z local.
         let p2 = "P2 chore(ci): delete the picker (after 1; needs a day of merge queue runs on it: merge nothing before 2026-12-29 22:00Z, and only if the Results check passes) #size/m";
         assert_eq!(line_tags(p2).at, Some(local_of("2026-12-29T22:00")));
+        let utc = "P2 b nothing before 2026-12-29 22:00 UTC";
+        assert_eq!(line_tags(utc).at, Some(local_of("2026-12-29T22:00")));
         assert_eq!(
             prose_at("P3 b, Not before 2026-12-30T09:15."),
-            Some("at:2026-12-30T09:15".into())
+            Ok(Some("at:2026-12-30T09:15".into()))
         );
         assert_eq!(
             prose_at("P3 b no earlier than 2026-12-30 09:15"),
-            Some("at:2026-12-30T09:15".into())
+            Ok(Some("at:2026-12-30T09:15".into()))
         );
         // A tag still wins over the words when both name the same time; two times are refused.
         let both = "P2 b #at/2026-12-30/0915 not before 2026-12-30 09:15";
@@ -201,13 +218,37 @@ mod tests {
         for s in [
             "P2 b, land it before 2026-12-29 22:00Z",
             "P2 b says `merge nothing before 2026-12-29 22:00Z`",
-            "P2 b not before 2026-13-29 22:00",
-            "P2 b not before 2026-12-29 25:00",
             "P2 b not before the deploy",
             "P2 b cannot before 2026-12-29 22:00",
         ] {
-            assert_eq!(prose_at(s), None, "{s}");
+            assert_eq!(prose_at(s), Ok(None), "{s}");
             assert_eq!(refusal(2, s, None, false), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn a_hold_phrase_on_a_date_it_cannot_read_is_refused() {
+        // A date with no time, a one-digit hour or a bad month would start the phase at once.
+        for (s, words) in [
+            (
+                "P2 b not before 2026-12-29, then land",
+                "not before 2026-12-29",
+            ),
+            (
+                "P2 b merge nothing before 2026-12-29 9:00Z",
+                "nothing before 2026-12-29 9:00Z",
+            ),
+            (
+                "P2 b not before 2026-13-29 22:00",
+                "not before 2026-13-29 22:00",
+            ),
+        ] {
+            assert_eq!(line_tags(s).at, None, "{s}");
+            let e = refusal(2, s, None, true).unwrap();
+            assert!(
+                e.starts_with(&format!("phase 2: its line says \"{words}\"")),
+                "{e}"
+            );
         }
     }
 
