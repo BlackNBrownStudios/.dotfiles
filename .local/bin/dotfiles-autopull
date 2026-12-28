@@ -175,7 +175,7 @@ log_report() {
 }
 
 # steps [--idle] <verb> <args...>: `agent-core autopull <verb>`, the attach, relink and restart steps, each one line
-# when it changed something or failed; --idle runs it at a build's priority (idle_argv), so a deploy yields to
+# when it changed something or failed, and one when the front itself exits non-zero; --idle runs it at a build's priority (idle_argv), so a deploy yields to
 # sessions. With no agent-core yet (a fresh host before its first build, or a build that failed) the pull, the
 # builds and their installs still run, and the steps wait for a pass once it is built: attach_all runs
 # `attach missing` again after a rebuild, so a pass that builds it links and restarts in the same pass.
@@ -186,12 +186,16 @@ steps() {
     log "agent-core autopull $*: skipped, ${AGENT_CORE/#"$HOME"/\~} is not built yet"
     return 0
   fi
+  local rc=0
   if [ -n "$idle" ]; then
     idle_argv "$AGENT_CORE" autopull "$@"
-    "${IDLE_ARGV[@]}"
+    "${IDLE_ARGV[@]}" || rc=$?
   else
-    "$AGENT_CORE" autopull "$@"
+    "$AGENT_CORE" autopull "$@" || rc=$?
   fi
+  # A step reports its own failures and exits 0, so a non-zero exit is the front itself: an older build
+  # with no autopull group (64), or one that will not run. Say it, or every step stops with no line.
+  [ "$rc" = 0 ] || announce "~: agent-core autopull $1 exited $rc, so its steps did not run: ${AGENT_CORE/#"$HOME"/\~} autopull $*"
 }
 
 # attach_missing -> one line when it linked or pruned anything or failed, nothing otherwise. A move can add a

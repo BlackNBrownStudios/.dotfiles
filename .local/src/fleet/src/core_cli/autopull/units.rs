@@ -241,12 +241,14 @@ pub(super) fn wanted(c: &Ctx, target: &str, suffix: &str) {
     }
 }
 
-/// A file's last change, in seconds since the epoch.
-fn mtime(p: &Path) -> Option<u64> {
-    let t = std::fs::metadata(p).ok()?.modified().ok()?;
-    t.duration_since(std::time::UNIX_EPOCH)
+/// Whether `file` last changed after `started` (seconds since the epoch): a unit started before
+/// then runs the old build.
+fn built_after(file: &Path, started: u64) -> bool {
+    std::fs::metadata(file)
+        .and_then(|m| m.modified())
         .ok()
-        .map(|d| d.as_secs())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .is_some_and(|d| d.as_secs() > started)
 }
 
 /// A running user `unit` that started before `file` last changed still runs the old `what`, so restart
@@ -270,9 +272,8 @@ pub(super) fn restart_stale(c: &Ctx, unit: &str, file: &Path, what: &str) -> boo
     let Ok(started) = started.trim_start_matches('@').parse::<u64>() else {
         return false;
     };
-    match mtime(file) {
-        Some(built) if built > started => {}
-        _ => return false,
+    if !built_after(file, started) {
+        return false;
     }
     note_stop_reason(unit, &format!("autopull: new {what}"));
     let mut cmd = Command::new("systemctl");
@@ -290,7 +291,7 @@ pub(super) fn restart_stale(c: &Ctx, unit: &str, file: &Path, what: &str) -> boo
 
 /// The last `KEY=` value of a runner conf, read as text as `source` would leave it.
 fn last_value<'a>(conf: &'a str, key: &str) -> Option<&'a str> {
-    conf.lines().filter_map(|l| l.strip_prefix(key)).last()
+    conf.lines().filter_map(|l| l.strip_prefix(key)).next_back()
 }
 
 /// A conf whose last KIND is persistent: `persistent`, quoted or not, then a space or the end.

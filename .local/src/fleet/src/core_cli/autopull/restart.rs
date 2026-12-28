@@ -3,7 +3,7 @@
 //! binary is respawned.
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 
 use super::{capped, crates, last_line, merged, resolve, secs, units, Ctx};
 
@@ -156,7 +156,11 @@ fn panes(c: &Ctx, runs: &[String]) {
     let Ok(co) = std::fs::canonicalize(&c.public) else {
         return;
     };
-    let co_s = co.to_string_lossy().into_owned();
+    let scan = Scan {
+        proc_dir,
+        co: co.to_string_lossy().into_owned(),
+        want,
+    };
     let tsecs = tmux_secs();
     let tmux = |srv: &str, args: &[&str]| {
         let mut a = vec!["-L", srv];
@@ -179,89 +183,119 @@ fn panes(c: &Ctx, runs: &[String]) {
             continue;
         }
         for row in list.lines() {
-            let mut f = row.splitn(3, ' ');
-            let (Some(pane), Some(pid), Some(where_)) = (f.next(), f.next(), f.next()) else {
-                continue;
-            };
-            let Ok(exe) = std::fs::read_link(proc_dir.join(pid).join("exe")) else {
-                continue;
-            };
-            let exe = exe.to_string_lossy();
-            let Some(exe) = exe.strip_suffix(" (deleted)") else {
-                continue;
-            };
-            let exe = if exe.starts_with(&format!("{co_s}/.local/src/target/")) {
-                PathBuf::from(exe)
-            } else if crates::in_member_target(&co_s, exe) {
-                match crates::moved_target(&c.public, exe)
-                    .and_then(|m| std::fs::canonicalize(m).ok())
-                {
-                    Some(m) => m,
-                    None => continue,
-                }
-            } else {
-                PathBuf::from(exe)
-            };
-            if !want.contains(&exe) {
-                continue;
-            }
-            let bin = exe
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if !exe.is_file() {
-                c.announce(&format!(
-                    "~: tmux pane {srv}/{where_} runs a {bin} that is gone and nothing replaced it, left running"
-                ));
-                continue;
-            }
-            let Ok(raw) = std::fs::read(proc_dir.join(pid).join("cmdline")) else {
-                continue;
-            };
-            // NUL ends each word, so a word left empty on purpose ('') stays one.
-            let raw = raw.strip_suffix(&[0u8]).unwrap_or(&raw[..]);
-            let argv: Vec<String> = raw
-                .split(|b| *b == 0)
-                .map(|w| String::from_utf8_lossy(w).into_owned())
-                .collect();
-            if raw.is_empty() || argv.is_empty() {
-                continue;
-            }
-            let cwd = std::fs::read_link(proc_dir.join(pid).join("cwd"))
-                .ok()
-                .filter(|d| d.is_dir())
-                .unwrap_or_else(|| c.home.clone());
-            let cmd: String = argv
-                .iter()
-                .map(|w| format!(" {}", shell_quote(w)))
-                .collect();
-            let cwd_s = cwd.to_string_lossy();
-            let done = crate::status(&mut tmux(
-                &srv,
-                &["respawn-pane", "-k", "-t", pane, "-c", &cwd_s],
-            ))
-            .is_ok_and(|s| s.success())
-                && crate::status(&mut tmux(
-                    &srv,
-                    &["send-keys", "-t", pane, &format!("exec{cmd}"), "Enter"],
-                ))
-                .is_ok_and(|s| s.success());
-            if done {
-                c.announce(&format!(
-                    "~: restarted tmux pane {srv}/{where_} on the new {bin}"
-                ));
-            } else {
-                c.announce(&format!(
-                    "~: tmux pane {srv}/{where_} runs an old {bin} and its respawn failed: tmux -L {srv} respawn-pane -k -t {pane}"
-                ));
-            }
+            pane(c, &scan, &tmux, &srv, row);
         }
     }
+}
+
+/// What a pass looks for in each pane: the /proc it reads, the public checkout's physical path, and
+/// the builds that changed.
+struct Scan {
+    proc_dir: PathBuf,
+    co: String,
+    want: Vec<PathBuf>,
+}
+
+/// One `list-panes` row: respawn the pane when its root process runs a build in `scan.want` that
+/// was replaced, and say so in one line.
+fn pane(c: &Ctx, scan: &Scan, tmux: &dyn Fn(&str, &[&str]) -> Command, srv: &str, row: &str) {
+    let mut f = row.splitn(3, ' ');
+    let (Some(pane), Some(pid), Some(where_)) = (f.next(), f.next(), f.next()) else {
+        return;
+    };
+    let proc = scan.proc_dir.join(pid);
+    let Some(exe) = std::fs::read_link(proc.join("exe"))
+        .ok()
+        .and_then(|l| running_exe(&c.public, &scan.co, &l.to_string_lossy()))
+    else {
+        return;
+    };
+    if !scan.want.contains(&exe) {
+        return;
+    }
+    let bin = exe
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if !exe.is_file() {
+        c.announce(&format!(
+            "~: tmux pane {srv}/{where_} runs a {bin} that is gone and nothing replaced it, left running"
+        ));
+        return;
+    }
+    let Some(line) = std::fs::read(proc.join("cmdline"))
+        .ok()
+        .and_then(|raw| exec_line(&raw))
+    else {
+        return;
+    };
+    let cwd = std::fs::read_link(proc.join("cwd"))
+        .ok()
+        .filter(|d| d.is_dir())
+        .unwrap_or_else(|| c.home.clone());
+    if respawn(tmux, srv, pane, &cwd.to_string_lossy(), &line) {
+        c.announce(&format!(
+            "~: restarted tmux pane {srv}/{where_} on the new {bin}"
+        ));
+    } else {
+        c.announce(&format!(
+            "~: tmux pane {srv}/{where_} runs an old {bin} and its respawn failed: tmux -L {srv} respawn-pane -k -t {pane}"
+        ));
+    }
+}
+
+/// The build a pane's root process runs, from its /proc exe link: None unless the file is gone
+/// ("<path> (deleted)"). One in a workspace member's own old target maps to the workspace's build
+/// (moved_target); None when that has none.
+fn running_exe(public: &Path, co: &str, link: &str) -> Option<PathBuf> {
+    let exe = link.strip_suffix(" (deleted)")?;
+    if !exe.starts_with(&format!("{co}/.local/src/target/")) && crates::in_member_target(co, exe) {
+        return crates::moved_target(public, exe).and_then(|m| std::fs::canonicalize(m).ok());
+    }
+    Some(PathBuf::from(exe))
+}
+
+/// The line typed into a respawned pane: `exec` and the argv of a /proc cmdline, each word quoted
+/// as `printf %q` does. NUL ends each word, so a word left empty on purpose ('') stays one. None
+/// for an empty cmdline.
+fn exec_line(raw: &[u8]) -> Option<String> {
+    let raw = raw.strip_suffix(&[0u8]).unwrap_or(raw);
+    if raw.is_empty() {
+        return None;
+    }
+    let words: String = raw
+        .split(|b| *b == 0)
+        .map(|w| format!(" {}", shell_quote(&String::from_utf8_lossy(w))))
+        .collect();
+    Some(format!("exec{words}"))
+}
+
+/// A fresh shell in `cwd` for `pane`, then `line` typed in; true when both tmux calls succeeded.
+fn respawn(
+    tmux: &dyn Fn(&str, &[&str]) -> Command,
+    srv: &str,
+    pane: &str,
+    cwd: &str,
+    line: &str,
+) -> bool {
+    let ok = |args: &[&str]| crate::status(&mut tmux(srv, args)).is_ok_and(|s| s.success());
+    ok(&["respawn-pane", "-k", "-t", pane, "-c", cwd])
+        && ok(&["send-keys", "-t", pane, line, "Enter"])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cmdline_becomes_one_exec_line() {
+        assert_eq!(
+            exec_line(b"/home/a b/hub\0--tab\0\0").as_deref(),
+            Some("exec /home/a\\ b/hub --tab ''")
+        );
+        assert_eq!(exec_line(b""), None);
+        assert_eq!(exec_line(b"\0"), None);
+    }
 
     #[test]
     fn words_quote_as_bash_printf_q_does() {

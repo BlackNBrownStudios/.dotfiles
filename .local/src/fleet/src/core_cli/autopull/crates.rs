@@ -24,12 +24,13 @@ pub(super) fn crate_links(checkout: &Path) -> Vec<(String, PathBuf)> {
         .filter_map(|l| {
             let t = std::fs::read_link(&l).ok()?;
             let t = t.to_string_lossy();
-            crate_target(&t).then(|| {
-                (
-                    l.file_name()?.to_string_lossy().into_owned(),
-                    link_path(checkout, &t),
-                )
-            })?
+            if !crate_target(&t) {
+                return None;
+            }
+            Some((
+                l.file_name()?.to_string_lossy().into_owned(),
+                link_path(checkout, &t),
+            ))
         })
         .collect()
 }
@@ -109,7 +110,10 @@ pub(super) fn moved_target(public: &Path, t: &str) -> Option<String> {
     let bin = t.rsplit('/').next()?;
     let dir = t.rsplit_once("/target/release/").map_or(t, |(d, _)| d);
     if bin_crate(public, bin).is_some() {
-        Some(format!("{}/.local/src/target/release/{bin}", public.display()))
+        Some(format!(
+            "{}/.local/src/target/release/{bin}",
+            public.display()
+        ))
     } else if !ws_member(public, dir.rsplit('/').next().unwrap_or(dir)) {
         Some(t.to_string())
     } else {
@@ -148,17 +152,34 @@ mod tests {
 
     #[test]
     fn a_member_target_is_one_under_the_checkouts_src() {
-        assert!(in_member_target("/h/.dotfiles", "/h/.dotfiles/.local/src/hub-tui/target/release/hub"));
-        assert!(!in_member_target("/h/.dotfiles", "/h/.dotfiles/.local/bin/hub"));
-        assert!(!in_member_target("/h/.dotfiles", "/other/.local/src/x/target/release/y"));
+        assert!(in_member_target(
+            "/h/.dotfiles",
+            "/h/.dotfiles/.local/src/hub-tui/target/release/hub"
+        ));
+        assert!(!in_member_target(
+            "/h/.dotfiles",
+            "/h/.dotfiles/.local/bin/hub"
+        ));
+        assert!(!in_member_target(
+            "/h/.dotfiles",
+            "/other/.local/src/x/target/release/y"
+        ));
     }
 
     #[test]
     fn moved_target_follows_the_workspace() {
         let d = std::env::temp_dir().join(format!("autopull-moved-{}", std::process::id()));
         std::fs::create_dir_all(d.join(".local/src/hub-tui")).unwrap();
-        std::fs::write(d.join(".local/src/Cargo.toml"), "[workspace]\nmembers = [\n    \"hub-tui\",\n    \"hub-core\",\n]\n").unwrap();
-        std::fs::write(d.join(".local/src/hub-tui/Cargo.toml"), "[package]\nname = \"hub-tui\"\n\n[[bin]]\nname = \"hub\"\n").unwrap();
+        std::fs::write(
+            d.join(".local/src/Cargo.toml"),
+            "[workspace]\nmembers = [\n    \"hub-tui\",\n    \"hub-core\",\n]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join(".local/src/hub-tui/Cargo.toml"),
+            "[package]\nname = \"hub-tui\"\n\n[[bin]]\nname = \"hub\"\n",
+        )
+        .unwrap();
         let p = d.display().to_string();
         assert_eq!(
             moved_target(&d, &format!("{p}/.local/src/hub-tui/target/release/hub")),
@@ -166,7 +187,13 @@ mod tests {
         );
         let tb = format!("{p}/.local/src/timebox/target/release/timebox");
         assert_eq!(moved_target(&d, &tb), Some(tb.clone()));
-        assert_eq!(moved_target(&d, &format!("{p}/.local/src/hub-core/target/release/agent-action")), None);
+        assert_eq!(
+            moved_target(
+                &d,
+                &format!("{p}/.local/src/hub-core/target/release/agent-action")
+            ),
+            None
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }
