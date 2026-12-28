@@ -178,7 +178,8 @@ EOF
   date -u -d '-5 min' +%FT%TZ >"$NOTES_FIXTURE/merged_at"
   printf '%s\n' 0 2 >"$NOTES_FIXTURE/behind.seq"
   fake_sleep
-  run "$LAND" 42 --item ship
+  # bounded, so on the base, where the fix reads as before the run, the case fails rather than waits on
+  AGENT_LAND_CHECKS_WAIT_TIMEOUT=30 run "$LAND" 42 --item ship
   assert_success
   assert_output --partial 'and origin/main changed .github/workflows/skill-lint.yml after the run was created (9a07c38c69 fix(ci): skill lint runs on the ubuntu-24.04 label (#6990)): merging origin/main up'
   assert_line 'checks: pushed the merge 0123456789abcdef of origin/main for skill lint run 48000000001, and cancelled it'
