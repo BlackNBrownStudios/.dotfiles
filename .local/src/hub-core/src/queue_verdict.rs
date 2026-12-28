@@ -443,7 +443,6 @@ impl Verdict {
 
     /// The words of the gate `k` (a gates.tsv id) that paused the last pass, with its numbers.
     fn paused_by(&self, k: &str) -> String {
-        let d = |n: &str| self.get(&format!("dispatch.{n}"));
         match k {
             "units" => "every run unit here and on the workers is in use".into(),
             // The load the gate judged on the pass it held (with its recent starts), never
