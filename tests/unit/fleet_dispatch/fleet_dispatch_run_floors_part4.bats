@@ -21,7 +21,8 @@ load 'fleet_dispatch_run_floors'
   refute_output --partial 'started queue item chain-p1'
   [ -n "$(qitem running verify-gm-5-3)" ] || fail "the verify item did not start: $output"
   [ -n "$(qitem queued plain-hi)" ] || fail "the plain item left the queue past a full target"
-  # While it runs, a second verify waits for it.
+  # While it runs (its session live on the lab server, so the reap leaves it), a second verify waits for it.
+  echo game-agent-1 >> "$NOTES_FIXTURE/tmux.sessions.lab"
   verify_item verify-gm-6-2
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'verify floor: 1 epic verify item(s) wait: verify-gm-5-3 runs'
