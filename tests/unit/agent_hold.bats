@@ -1219,6 +1219,7 @@ group_fleet() {
   chmod +x "$SANDBOX/bin/store-sync" "$SANDBOX/bin/ask-resume"
   cat > "$FLEET_HOSTS_LIB" <<'EOF'
 FLEET_HOST=here
+fleet_hosts() { echo roster; }
 fleet_peers() { [ -z "$PEERS" ] || printf '%s\n' $PEERS; }
 fleet_host_run() {
   local h=$1; shift
@@ -1316,20 +1317,21 @@ EOF
 
 @test "set fleet over someone else's hold keeps it under, through a re-set, and release fleet puts it back" {
   group_fleet peer1
-  "$HOLD" set promote --kind resource --by coordinator --scope home-config "a red"
+  "$HOLD" set promote --by coordinator --scope home-config "a red"
   "$HOLD" set dispatch --kind load --by fleet-pace "hot"
   cp "$AGENT_HOLD_DIR/promote" "$SANDBOX/before"
   run "$HOLD" set fleet --by human --until '+1 hour' "pause"
   assert_success
   assert_line --partial 'covered: promote, held by coordinator: a red'
-  refute_line --partial 'covered: dispatch'
+  assert_line --partial 'covered: dispatch, held by fleet-pace: hot'
   "$HOLD" set fleet --by human --until released "longer"
   run "$HOLD" list
   refute_output --partial 'coordinator'
   run "$HOLD" release fleet --by human
   assert_success
   assert_line --partial 'kept: promote, held by coordinator: a red'
-  assert_line --regexp '^peer1 +held: promote$'
+  assert_line --partial 'kept: dispatch, held by fleet-pace: hot'
+  assert_line --regexp '^peer1 +held: dispatch promote$'
   run diff "$SANDBOX/before" "$AGENT_HOLD_DIR/promote"
   assert_success
 }

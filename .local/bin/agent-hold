@@ -277,13 +277,13 @@ need_until_in_session() {
 }
 
 # cover <hold file> -> the under: value of the hold about to replace it. A group set covers another holder's
-# resource hold (it may end first, and that stage would start alone): the covered one is kept whole, and the
+# hold, a claim aside (it may end first, and that stage would start alone): the covered one is kept whole, and the
 # release that ends the cover puts it back (end_hold). A re-set of a cover carries it on.
 cover() {
   local f=$1 under
   under="$(field "$f" under)"
   if [ -z "$under" ] && [ -n "$GROUP" ] && [ -f "$f" ] && [ "$(field "$f" by)" != human ] &&
-    [ "$(hold_kind "$f")" = resource ] && ! expired "$f"; then
+    [ "$(hold_kind "$f")" != claim ] && ! expired "$f"; then
     under="$(sed '/^lowered: /d' "$f" | base64 | tr -d '\n')"
     echo "covered: ${f##*/}, held by $(field "$f" by): $(field "$f" reason); it stands again on release" >&2
   fi
@@ -940,6 +940,7 @@ group_report() {
   want="$(cmd_list | members_held "${MEMBERS[@]}")"
   word="${want:+held: $want}"
   printf '%-20s %s\n' "$FLEET_HOST" "${word:-released}"
+  fleet_hosts >/dev/null   # reads the roster once, here, so the calls below (each in a subshell) reuse it
   readarray -t peers < <(fleet_peers)
   # A roster that did not read is empty too, and rc 0 there would call a pause confirmed that nobody confirmed.
   [ "${#peers[@]}" -gt 0 ] || { echo "agent-hold: the roster names no other machine, so none was asked" >&2; return 1; }
@@ -975,7 +976,7 @@ store_fresh() { timeout "$GROUP_SYNC_SECS" store-sync fresh >/dev/null 2>&1; }
 # release of one runs it, whatever surface released it, so no answer waits on somebody typing --all.
 resume_answers() {
   ask-resume --all && return 0
-  echo "agent-hold: an answer given while held did not resume (above); ask-resume --all tries it again" >&2
+  echo "agent-hold: the release stands, but an answer given while held did not resume (above); ask-resume --all tries it again" >&2
   return 1
 }
 

@@ -44,7 +44,13 @@ fn parse(def: &Def, words: &[String]) -> Result<Call, String> {
             "--json" => c.json = true,
             "--dry-run" => c.dry_run = true,
             _ => {
-                let (k, v) = match (a.split_once('=').filter(|(k, _)| !k.is_empty()), bare) {
+                // A reason is prose and may hold an '=' ("load=9 on razer"), so there only a param's name is a key.
+                let is_key =
+                    |k: &str| bare != Some("reason") || def.params.iter().any(|p| p.name == k);
+                let kv = a
+                    .split_once('=')
+                    .filter(|(k, _)| !k.is_empty() && is_key(k));
+                let (k, v) = match (kv, bare) {
                     (Some(kv), _) => kv,
                     (None, Some(name)) if !a.starts_with(['-', '=']) => (name, a.as_str()),
                     _ => return Err(format!("'{a}' is not key=value")),
@@ -299,6 +305,18 @@ mod tests {
         assert_eq!(
             parse(&hold, &v(&["paused until I confirm"])).unwrap().args,
             Args::from([("reason".into(), "paused until I confirm".into())])
+        );
+        for why in ["disk=95% full", "load=9 on workstation"] {
+            assert_eq!(parse(&hold, &v(&[why])).unwrap().args["reason"], why);
+        }
+        assert_eq!(
+            parse(&hold, &v(&["quote=hold the fleet", "x"]))
+                .unwrap()
+                .args,
+            Args::from([
+                ("quote".into(), "hold the fleet".into()),
+                ("reason".into(), "x".into())
+            ])
         );
         assert!(parse(&hold, &v(&["a", "b"]))
             .unwrap_err()
