@@ -273,7 +273,7 @@ fn counts(active: &[Value]) -> Vec<(&'static str, Value)> {
 fn stats(t: &Tuning) -> Result<Value, String> {
     let now = clock::now();
     let (queued, active) = (items("queued")?, items("active")?);
-    let q = locks::read(&queued, &active)?.kept;
+    let q = locks::read(&queued, &active, |_| None)?.kept;
     let env = crate::proof::Env::from_env();
     let hr = headroom(&sys::dir()).unwrap_or(Value::Null);
     let held = crate::proof::held(&env, sys::TOOL);

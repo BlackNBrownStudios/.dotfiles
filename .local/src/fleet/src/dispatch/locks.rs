@@ -603,13 +603,18 @@ pub(super) fn split(
     out
 }
 
-/// `split` over what this machine reads now: the active items' locks, its live Claude sessions and
-/// whether a lander's PR is in its merge queue. A failed read of those is refused, never taken for none live.
-pub(super) fn read(queued: &[Value], active: &[Value]) -> Result<Runnable, String> {
+/// `split` over what this machine reads now: the active items' locks and its live Claude sessions, with
+/// `queued_pr` as the merge-queue gate (a pass's pick asks the forge, `queued::holds`; a count such as stats
+/// passes one that holds nothing, so a poll makes no forge call). A failed read is refused, never taken for none live.
+pub(super) fn read(
+    queued: &[Value],
+    active: &[Value],
+    queued_pr: impl FnMut(&Value) -> Option<String>,
+) -> Result<Runnable, String> {
     let live = agent_core::live::rows()
         .map_err(|e| format!("this machine's live sessions do not read ({e})"))?;
     let live = agent_core::live::ids(&live).into_iter().collect();
-    Ok(split(queued, &holders(active), &live, super::queued::holds))
+    Ok(split(queued, &holders(active), &live, queued_pr))
 }
 
 fn runnable_op(c: &Call) -> Result<i32, String> {
@@ -623,7 +628,7 @@ fn runnable_op(c: &Call) -> Result<i32, String> {
         return lines(held.iter().map(|(s, k)| format!("{s}\t{k}")).collect());
     }
     let queued = json::slurp(&c.stdin_text()?, "stdin")?;
-    let r = match read(&queued, &active) {
+    let r = match read(&queued, &active, super::queued::holds) {
         Ok(r) => r,
         Err(why) => {
             say(sys::TOOL, &why);

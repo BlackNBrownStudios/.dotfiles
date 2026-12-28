@@ -177,8 +177,8 @@ MD
   done
   # a yes/no op that cannot run says so on stderr and exits above 1: no answer, not a plain "no"
   for aq in /nonexistent; do
-    run bash -c '. "$1"; _PP_AQ=$2 plan_superseded "$3" 2>&1 >/dev/null; echo "rc=$?"' _ "$REPO_ROOT/.local/lib/plan-phases.sh" "$aq" "$SANDBOX/plan.md"
-    assert_output --partial 'the plan op plan-superseded failed'
+    run bash -c '. "$1"; _PP_AQ=$2 plan_open "$3" 2>&1 >/dev/null; echo "rc=$?"' _ "$REPO_ROOT/.local/lib/plan-phases.sh" "$aq" "$SANDBOX/plan.md"
+    assert_output --partial 'the plan op plan-open failed'
     assert_output --partial 'rc=127'
   done
 }
@@ -727,16 +727,6 @@ MD
   stub "Phase 3 of $SANDBOX/plan.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = LANDED ]
-}
-
-@test "plan_pointer: a stub is short, takes a zero-padded N, and ends the path at .md" {
-  . "$REPO_ROOT/.local/lib/plan-phases.sh"
-  printf '# canon\n' > "$SANDBOX/canon.md"
-  printf 'Phase 02 of %s.\n\n## Phases\n\n- [ ] x\n' "$SANDBOX/canon.md" > "$SANDBOX/s.md"
-  [ "$(plan_pointer "$SANDBOX/s.md")" = "$(printf '%s\t2' "$(realpath "$SANDBOX/canon.md")")" ]
-  # a plan with a body of its own that opens the same way is not a stub
-  { cat "$SANDBOX/s.md"; seq 1 60; } > "$SANDBOX/long.md"
-  [ -z "$(plan_pointer "$SANDBOX/long.md")" ]
 }
 
 @test "plan_open and plan_headings read through the store ops with the old exit codes and lines" {

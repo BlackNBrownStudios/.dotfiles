@@ -43,10 +43,6 @@ plan_phases() {
   printf '%s\n' "$o"
 }
 
-# plan_superseded <plan file> -> succeeds when the first line under its `# ` title says `Superseded by`
-# (`~/.local/src/docs/planning.md`, Phases), in any case: its open phases are another plan's now.
-plan_superseded() { _pp_test plan-superseded "$1"; }
-
 # plan_left <plan file> -> how many phases are not done yet (0 once all are, and for a superseded plan), or
 # "-" with no checklist: the one "all phases done" test, `[ "$(plan_left "$f")" = 0 ]`.
 plan_left() {
@@ -57,7 +53,7 @@ plan_left() {
 
 # plan_open <plan file> -> succeeds while the plan is live work: a file, not superseded, and a phase still
 # unchecked, or no checklist and no `## Results` yet (a single-change plan gets one when it lands). A
-# pointer stub is judged as the plan it names (plan_pointer).
+# pointer stub is judged as the plan it names (crate::plans pointer).
 plan_open() { _pp_test plan-open "$1"; }
 
 # A jq def: does this queue item (agent-queue list --json) carry phases of plan $p? By file name,
@@ -76,13 +72,6 @@ PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
 # fleet-sessions' Rust has the same value (src/sessions/defaults.conf), pinned to this line by a test.
 # shellcheck disable=SC2034  # read by the scripts that source this file
 BOARD_GATED_RE='^(after|at|ask|pr|hold|rbw|nightly|outbox)/'
-
-# plan_pointer <plan file> -> "<canonical plan path> TAB <N>" when the file is a pointer stub, whose
-# opening lines say `Phase N of <path>.md` (a phase plan agent-queue wrote into ~/.claude*/plans/),
-# and that plan exists; else nothing (crate::plans pointer). The queue items name the canonical plan, not the stub, and
-# hold its phase numbers, so a stub's open phase is the canonical's phase N. 2026-11-14: three
-# sessions with a stub read LANDED, next phase, while their phases were queue items.
-plan_pointer() { _pp_store plan-pointer -- "$1"; }
 
 # _md_path <text> <ERE> -> the shortest start of <text> that ends in ".md" with <ERE> matching right after it; rc 1
 # with none. Shortest, so a directory with a space in it still reads and a later ".md" in the line is never taken.
