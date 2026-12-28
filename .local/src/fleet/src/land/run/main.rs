@@ -472,7 +472,10 @@ impl Land {
         }
         // Out of the queue first: pr-disarm leaves a queued PR alone.
         if !self.dequeue() {
-            eprintln!("agent-land: #{} may still be in the merge queue (ar-11521)", self.c.pr);
+            eprintln!(
+                "agent-land: #{} may still be in the merge queue (ar-11521)",
+                self.c.pr
+            );
         }
         let r = self.queue_op("pr-disarm", &[]);
         print!("{}", r.out);
