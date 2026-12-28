@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_reap_settle.bats (see its header): the reap steps and the starved branch of dispatch/heldrows.rs, which keep a held item out of the queue (ar-10197), and settle_queued_merged, which closes a held item whose PR merged (ar-10522).
-# shard-seconds: 40 (estimated from part3's per-test times for its after-rows test, plus one reap test for ar-10522; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 45 (estimated from part3's per-test times for its after-rows test, plus one reap test for ar-10522 and one starved test for ar-11157; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -76,6 +76,27 @@ load 'common'
   assert_equal "$(jq .starve_held "$STARVED_REC")" 1
 }
 
+
+# ar-11157: validate-ar-9908-b1ba450f, stacked on Kblack0610/freelance#1, sat 139 passes over 4 days on the `checkout` gate on
+# razer-laptop with no page, as any run start inside the window read healthy. NEGATIVE CONTROL: a stamp 59 minutes old does not trip.
+@test "starved: an item held on checkout over the window trips with its repo named, even while other items start (ar-11157)" {
+  project game beta "$SANDBOX/repos/nogame"
+  rm -rf "$SANDBOX/repos/nogame"
+  agent-queue add --project game --slug held1 --priority low "work held1" >/dev/null
+  dispatch_event started game "other work" --item other --why "origin=run"
+  mkdir -p "${ITEM_SKIPS%/*}"
+  printf 'held1\tcheckout\t%s\n' "$(( $(date +%s) - 61 * 60 ))" > "$ITEM_SKIPS"
+  run starved_run
+  assert_failure
+  assert_line --index 0 --partial 'queue items held over 60 min for a missing checkout'
+  assert_output --partial "  held1 (held since "
+  assert_output --partial "this machine has no checkout of $SANDBOX/repos/nogame)"
+  assert_equal "$(jq .starve_checkout "$STARVED_REC")" 1
+  printf 'held1\tcheckout\t%s\n' "$(( $(date +%s) - 59 * 60 ))" > "$ITEM_SKIPS"
+  run starved_run
+  assert_success
+  assert_equal "$(jq .starve_checkout "$STARVED_REC")" 0
+}
 
 # ucp-4534: requeued to land unity-core-playground#3821 (open_pr: and pr:), then held queued by a start gate, it sat 6 days
 # after the PR merged, since the reap read the PR of no queued item (ar-10522). NEGATIVE CONTROLS: an open PR, a split

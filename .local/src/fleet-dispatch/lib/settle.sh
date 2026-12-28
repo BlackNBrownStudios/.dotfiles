@@ -234,13 +234,14 @@ watch_wait() { [[ "$(sed -n 2p "$DIR/stuck/$1" 2>/dev/null)" == 'fix(red): '* ]]
 # (reap_stuck's first epoch) is a live close refused after the merge, so a red reading taken before the fix merged,
 # as one after a park on the open PR can be, never skips the recheck.
 reap_close_ok() {
-  local rc=0 held _f still
+  local rc=0 held _f still out=''
   if [ "$4" = review ] && watch_wait "$1" && read -r held _f <"$DIR/stuck/$1" && agent-queue store watch-close-held --epoch "$held" <<<"$2"; then
     rc=6
   else
-    RED_CAUSES_FILE=$(reap_red_causes "$2") SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} reap_move "$1" "done" --status ok --if "$4" --why "reaped: ${5//$'\n'/ }" >/dev/null 2>&1 || rc=$?
+    out=$(RED_CAUSES_FILE=$(reap_red_causes "$2") SENTINEL_LOCK_WAIT=${REAP_WATCH_BUSY:-$REAP_WATCH_WAIT_S} reap_move "$1" "done" --status ok --if "$4" --why "reaped: ${5//$'\n'/ }" 2>&1 >/dev/null) || rc=$?
   fi
-  [ "$rc" != 0 ] || { reap_unstuck "$1"; merge_ask_drop "$2" "queue item $1 closed: $5"; return 0; }
+  # A close that goes through still logs its warnings, such as a proves_at it could not set (ar-10954).
+  [ "$rc" != 0 ] || { [ -z "$out" ] || logline "reap: queue item $1 closed: ${out//$'\n'/; }"; reap_unstuck "$1"; merge_ask_drop "$2" "queue item $1 closed: $5"; return 0; }
   if [ "$rc" = "$EX_TEMPFAIL" ]; then
     [ -n "${REAP_WATCH_BUSY:-}" ] || logline "reap: queue item $1 left in $4 for the next pass: its close found a lock busy (exit 75: the queue's, or the Sentinel loop's, which it waits ${REAP_WATCH_WAIT_S}s for)"
     REAP_WATCH_BUSY=0; return 1
@@ -532,6 +533,8 @@ lost_ladder() { jq -r 'select((.trainee // "") + (.direct // "") != "") | "agent
 # or before its `after:` item finished, goes back to queued/ for its next start.
 # A partial goes to settle_partial, unless its rest has nothing left to land: then it settles on its own PRs (partial_void, ar-10147).
 # Each note is added in front of the one the session left (note_add), never over it.
+# An item handed off while its PR sat in the merge queue is merged by the queue with no lander, so agent-land records it
+# (After deploy: and after-merge steps, the plan's phase), headless and once per merge; a try that failed closes here (ar-11411).
 settle_item() {
   local st it pr report info state='' oid head='' ci='' mergeable='' reruns='' redjobs='' end=() why='' ask after; st=$(item_state "$1" ${5+"$5"})
   # set_end -- why this run ended, asked only by the branches that record it.
@@ -625,7 +628,7 @@ settle_item() {
         return 0
       }
       [ "$(jq -r '.merged // ""' <<<"$it")" = "$oid" ] || { agent-queue set "$1" "merged=$oid" >/dev/null && it=$(jq -c --arg m "$oid" '.merged = $m' <<<"$it"); } || return 0
-      reap_close_ok "$1" "$it" "$2" "$st" "PR $pr merged" || return 0
+      ! { awaits_checks "$it" && headless_land "$1" "$it" "$(jq -r .awaiting <<<"$it")" "${oid##* }"; } && reap_close_ok "$1" "$it" "$2" "$st" "PR $pr merged" || return 0
       logline "reaped $2: session gone, queue item $1 done, PR $pr merged"
       close_row "$1" ;;
     OPEN)

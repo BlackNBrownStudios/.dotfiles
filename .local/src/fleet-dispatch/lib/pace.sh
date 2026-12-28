@@ -98,7 +98,6 @@ held_mark() {
 outside_mark() {
   local line
   while IFS= read -r line; do say "$line"; done < <(dispatch_store outside-mark --projects "$DISPATCH_CLUSTER_PROJECTS" --cluster "$(cluster_words)")
-  return 0
 }
 
 # active_items -> the active queue items, one JSON object a line; rc the read's. Every read of them in fleet-dispatch
@@ -136,7 +135,6 @@ sync_sprint_tags() {
   [ "$DRY" = 0 ] || return 0
   b=$(promote_feed) || return 0
   while IFS= read -r line; do say "$line"; unset NEXT_QUEUED; done < <(dispatch_store sprint-tags <<<"$b")
-  return 0
 }
 
 # human_floor_open -- HUMAN_PASS says the start is the human's urgent item or fresh ask (human_floor_start): an account
@@ -305,7 +303,6 @@ machine_here_why() {
 floor_gate() {
   FLOOR_WHY=$(gate)
   [ -n "$FLOOR_WHY" ] || { load_gateway_down; FLOOR_WHY=$GATEWAY_DOWN; }
-  return 0
 }
 
 # cluster_words -> why cluster work waits (`fleet-shepherd infra`): nothing while the k3s cluster reads green.
@@ -333,7 +330,6 @@ load_gateway_down() {
   GATEWAY_READ=1 GATEWAY_DOWN=''
   infra=$(cluster_words); [ -n "$infra" ] || return 0
   GATEWAY_DOWN=$(held_on dispatch_store gateway-why --harnesses "$HARNESSES"); [ -z "$GATEWAY_DOWN" ] || GATEWAY_DOWN="$infra, and $GATEWAY_DOWN"
-  return 0
 }
 
 # gate -> why this pass must not start anything, or nothing when it may (fleet src/dispatch/gate.rs: a hold or a

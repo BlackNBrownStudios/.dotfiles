@@ -283,7 +283,7 @@ EOF2
   assert_line --index 7 --partial 'dups: skill-drift --dups --json --file <each doc the PR adds a line to>, on a .dotfiles .dotfiles-private PR'
   assert_line --index 8 --partial 'checks: gh pr checks 42, every 60s while one is pending'
   assert_line --index 9 --partial 'fetch: git fetch origin'
-  assert_line --index 10 --partial 'overlay: on a BlackNBrownStudios/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head against private main'
+  assert_line --index 10 --partial 'overlay: on a BlackNBrownStudios/.dotfiles PR, the suites .github/workflows/queue-doc.yml names, run with the head (merged with <base>'"'"'s tip when behind it) against private main'
   assert_line --index 11 --partial 'protected: git diff --name-only -z --no-renames --no-relative --ignore-submodules=none origin/<base>...HEAD against .config/agent-ask/protected-files.md'
   assert_line --index 12 --partial 'validate: gh api repos/<owner>/<repo>/pulls/42/files | judge::work_level'
   assert_line --index 13 --partial 'red-main: on a GitHub base with a merge_queue rule and no --admin, its changed files | hub-cases red-main'

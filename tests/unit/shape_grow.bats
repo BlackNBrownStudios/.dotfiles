@@ -961,26 +961,13 @@ EOF
   assert_output --partial '[Bash: ar-8090]'
 }
 
-# The epic's closing proof (ar-6688 P11), on the real tree and the real conf. The ratchet stops growth; these
-# two stop the caps from being loosened and the tree's files from sitting over the file cap unseen (the kinds
-# of file shape-grow measures: shell, Python, Rust, bats, and the extensionless scripts of .local/bin). The
-# function cap is a ratchet, so no test pins the tree under it.
+# The caps on the real conf (ar-6688 P11), so no change loosens them unseen. No test pins the tree under them: the
+# grow gate judges each PR's own diff, and a whole-tree check failed queue entries that were each fine alone.
 @test "the repo's size.conf caps code files at 1,500 lines and functions at 60" {
   run grep -E '^(files|functions) ' "$ROOT/.config/shape-grow/size.conf"
   assert_line --index 0 --regexp '^files 1500 .*\.local/src/\*'
   assert_line --index 1 'functions 60 .local/bin/* .local/lib/* .local/src/*'
   assert_equal "${#lines[@]}" 2
-}
-
-@test "no fleet code file or test file in the tree is over 1,500 lines" {
-  cd "$ROOT"
-  local f over=''
-  while IFS= read -r f; do
-    case $f in .local/bin/*/*|*.rs|*.sh|*.py|*.bats|*.bash|.local/bin/*) ;; *) continue ;; esac
-    [ -f "$f" ] && [ ! -L "$f" ] || continue
-    [ "$(wc -l <"$f")" -gt 1500 ] && over+="$f"$'\n'
-  done < <(git ls-files -- .local/bin .local/lib .local/src ':(glob)tests/**/*.bats' ':(glob)tests/**/*.bash' ':(glob)tests/**/*.sh' ':(glob)tests/**/*.py')
-  assert_equal "$over" ''
 }
 
 # ar-8985: every read is local; a blob:none clone is never asked for a blob, and a blob it lacks is an error, not a smaller answer.

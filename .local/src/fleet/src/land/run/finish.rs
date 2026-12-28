@@ -286,11 +286,18 @@ impl Land {
             // add --plan gates a phase's other rows, so one still open could start as a session of its own (ar-11160).
             self.close_rows(&self.taken_rows());
             // A plan this landing ticks itself (--plan) is named, so the close looks for no hand plan.
-            let mut close = crate::call::strs(&["move", &self.c.item, "done", "--status", "ok"]);
+            let mut close = vec!["move", self.c.item.as_str(), "done", "--status", "ok"];
             if !self.c.plan.is_empty() {
-                close.extend(crate::call::strs(&["--plan", &self.c.plan]));
+                close.extend(["--plan", self.c.plan.as_str()]);
             }
-            self.set_item(&close)?;
+            // A close that goes through still says its warnings, such as a proves_at it could not set (ar-10954).
+            let r = self.c.aq(&close);
+            if r.rc != 0 {
+                return fail("item", crate::land::gate::ctx::last(&r));
+            }
+            if !r.err.trim().is_empty() {
+                eprintln!("{}", r.err.trim_end());
+            }
         }
         Ok(credited)
     }

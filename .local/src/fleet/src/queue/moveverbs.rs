@@ -194,6 +194,8 @@ pub(super) struct Move {
     pub(super) as_: String,
     /// `--plan`: the plan its caller ticks for this close (agent-land --plan), so no hand plan is looked for.
     pub(super) plan: String,
+    /// No flag: the next run of the CronJob an alert item closes on (close_ok_unlocked), for close-stamp's --proves-run.
+    pub(super) proves_run: String,
     /// A start's gates, judged before the lock (judge_start).
     pub(super) judged: Option<Judged>,
 }
@@ -601,7 +603,18 @@ fn state_write(s: &Setting, m: &Move, f: &Path, why: &str) -> Result<String, i32
         // reads the caller's --end.
         _ => {
             let more = owned(&[
-                &fs, "--status", &m.status, "--why", why, "--as", &m.as_, "--end", &m.end, "--held",
+                &fs,
+                "--status",
+                &m.status,
+                "--why",
+                why,
+                "--as",
+                &m.as_,
+                "--end",
+                &m.end,
+                "--proves-run",
+                &m.proves_run,
+                "--held",
             ]);
             match super::close::run(&op_call(s, "close-stamp", more)?) {
                 Ok(0) => {}
@@ -806,11 +819,10 @@ pub fn move_(args: &[String]) -> i32 {
         if let Err(e) = close_flags(&m, &who()) {
             return die(e);
         }
-        if m.to == "done" && m.status == "ok" {
-            if let Err(rc) = close_ok_unlocked(s, &m) {
-                return rc;
-            }
-        }
+        m.proves_run = match close_ok_unlocked(s, &m) {
+            Ok(at) => at,
+            Err(rc) => return rc,
+        };
         if m.to == "running" {
             m.judged = match judge_start(s, &m.slug) {
                 Ok(r) => r,
@@ -890,10 +902,14 @@ pub(super) fn judge_start(s: &Setting, slug: &str) -> Result<Option<Judged>, i32
 }
 
 /// A close ok's reads before the lock: the --if compare, the landed_by_other PR's merge (the forge), and
-/// red-close-check (a probe can take a while). Err is the verb's exit.
-fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<(), i32> {
+/// red-close-check (a probe can take a while), then the CronJob run an alert's fix proves at (Prometheus; empty for
+/// any other item, and nothing read for a move that is no close ok). Err is the verb's exit.
+fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<String, i32> {
+    if m.to != "done" || m.status != "ok" {
+        return Ok(String::new());
+    }
     let f = read_item(s, &m.slug)?;
-    if let Some(f) = f.filter(|_| !m.expect.is_empty()) {
+    if let Some(f) = f.as_ref().filter(|_| !m.expect.is_empty()) {
         let st = store::state_of(&s.dir, &f.to_string_lossy());
         if st != m.expect {
             eprintln!(
@@ -913,7 +929,7 @@ fn close_ok_unlocked(s: &Setting, m: &Move) -> Result<(), i32> {
         }
     }
     match redclose::run(&op_call(s, "red-close-check", owned(&["--slug", &m.slug]))?) {
-        Ok(0) => Ok(()),
+        Ok(0) => Ok(f.map_or(String::new(), |f| redclose::cron_run(&m.slug, &f))),
         Ok(rc) => Err(rc),
         Err(e) => Err(die(e)),
     }
@@ -932,16 +948,16 @@ fn settle_after(s: &Setting, slug: &str) {
 /// events.rs; cmd_pull_after promotes them behind the same gates and room a pass checks and starts the urgent
 /// and high ones), so a row that waits on this one (an add --after its row id, a phase kept on its row) takes
 /// the slot the closing session frees and waits for no timed pass; a phase queued as an item is released by its
-/// own after: instead. An item with no row has nothing waiting on it there. AGENT_QUEUE_START=0 (the shepherd's
-/// idle close) still pulls, queueing the rows and starting none (2026-11-21: ar-4357 sat 10h behind ar-4356,
-/// which the shepherd closed with the pull skipped and a fleet cap kept a pass from filling it). Runs with the
-/// lock gone.
+/// own after: instead. An item with no row, or a hand-written row keyed by its text, which no #after/ tag can name,
+/// has nothing waiting on it there. AGENT_QUEUE_START=0 (the shepherd's idle close) still pulls, queueing the rows
+/// and starting none (2026-11-21: ar-4357 sat 10h behind ar-4356, which the shepherd closed with the pull skipped and
+/// a fleet cap kept a pass from filling it). Runs with the lock gone.
 fn pull_after(s: &Setting, dest: &Path) {
     let row = hold::item_row(&dest.to_string_lossy());
-    if row.is_empty() {
+    let id = row.split_once(':').map_or(row.as_str(), |(_, id)| id);
+    if id.is_empty() || !events::plain(id) {
         return;
     }
-    let id = row.split_once(':').map_or(row.as_str(), |(_, id)| id);
     let queue_only = !matches!(env("AGENT_QUEUE_START").as_str(), "" | "1");
     let pull = Ask::Pull {
         id: id.into(),
