@@ -902,11 +902,7 @@ pub fn eval(p: &Profile, file: &Path) -> Result<EvalScore> {
         let hits = rank(&docs, &query, &aliases, EVAL_DEPTH);
         if c.expect.is_empty() {
             neg += 1;
-            let terms = expand(&query.words, &query.joins, &docs, &aliases);
-            match hits
-                .iter()
-                .find(|h| h.coverage >= 1.0 && stated_together(&docs, &h.path, &terms))
-            {
+            match negative_match(&docs, &query, &aliases, &hits) {
                 None => neg_ok += 1,
                 Some(h) => misses.push(format!(
                     "NEG  {}  matched {}",
@@ -966,6 +962,18 @@ pub fn eval(p: &Profile, file: &Path) -> Result<EvalScore> {
         misses,
         millis_per_query: load_ms + query_ms,
     })
+}
+
+/// The hit that fails a negative case: one holding every query word inside one paragraph.
+fn negative_match<'a>(
+    docs: &[Doc],
+    query: &Query,
+    aliases: &HashMap<String, Vec<String>>,
+    hits: &'a [Hit],
+) -> Option<&'a Hit> {
+    let terms = expand(&query.words, &query.joins, docs, aliases);
+    hits.iter()
+        .find(|h| h.coverage >= 1.0 && stated_together(docs, &h.path, &terms))
 }
 
 /// Whether one paragraph or list item of the page at `path` holds a term of every query word.
