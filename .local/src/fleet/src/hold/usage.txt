@@ -29,6 +29,9 @@ a message.
                                   mac-desktop); --class says why it needs it (`classes`)
   agent-hold classes              class<TAB>rank<TAB>meaning, best first: who takes a
                                   claimed resource next (agent-queue desk:<class>)
+  agent-hold desks                the desks, one a line: resources sessions claim one at a
+                                  time, which agent-queue hands to one waiter per release; a
+                                  set hold's waiters all start on its release (ar-11679)
   agent-hold grant <resource> [--ask <id>] <name>...   GO for those names while the hold stays, keeping since:
                                   a session by its Claude session id (stable), or its fleet-sessions
                                   target (hub/dotfiles:3, or dotfiles:3) until windows renumber (a

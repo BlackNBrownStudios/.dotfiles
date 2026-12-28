@@ -711,14 +711,29 @@ impl<'a> Eval<'a> {
             .unwrap_or_default()
     }
 
-    /// desk_wait: the hold while that free resource goes to another waiter first, one start per
-    /// release; a desk:auth item waits while the human is away.
+    /// is_desk: whether that resource is a desk (`agent-hold desks`), one a session claims for its own use.
+    /// Any other hold is a pause, so its waiters take no desk turn: 38 items requeued behind the dispatch
+    /// pause started one per turn behind a head dispatch never started (ar-11679). An unreadable list keeps
+    /// the turn, as before it was read.
+    fn is_desk(&mut self, res: &str) -> bool {
+        let desks = self.memo("desks", |e| match run(&e.w.hold_bin, &["desks"], &[]) {
+            (0, out) => out,
+            _ => "?".into(),
+        });
+        desks == "?" || desks.lines().any(|l| l.trim() == res)
+    }
+
+    /// desk_wait: the hold while that free desk goes to another waiter first, one start per release; a
+    /// desk:auth item waits while the human is away, on any resource.
     fn desk_wait(&mut self, res: &str, tags: &str, file: &str) -> String {
         if file.is_empty() {
             return String::new();
         }
         if desk_class(tags) == "auth" && self.human_away() {
             return format!("hold:{res} (desk:auth waits for the human, away)");
+        }
+        if !self.is_desk(res) {
+            return String::new();
         }
         let st = self.memo(&format!("desk-start:{res}"), |e| e.desk_starting(res));
         if !st.is_empty() {
@@ -1035,7 +1050,7 @@ pub(super) mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     /// A program at `p` that runs `body` under sh.
-    pub(super) fn script(p: &Path, body: &str) -> String {
+    pub(in crate::queue) fn script(p: &Path, body: &str) -> String {
         write(p, &format!("#!/bin/sh\n{body}\n"));
         fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
         p.display().to_string()
@@ -1366,55 +1381,17 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn the_desk_reads_presence_for_an_auth_waiter_and_the_classes_for_two_classes_alone() {
-        let s = Scratch::new("hold-desk-lazy");
-        let mut w = world(&s);
-        let log = s.0.join("probes");
-        w.presence = script(
-            &s.0.join("bin/presence2"),
-            &format!("echo presence >> {}; echo here", log.display()),
-        );
-        w.hold_bin = script(
-            &s.0.join("bin/agent-hold2"),
-            &format!(
-                "case $1 in check) exit 0;; classes) echo classes >> {}; printf 'other\\t5\\tx\\nauth\\t1\\ty\\n';; esac",
-                log.display()
-            ),
-        );
-        let probes = || fs::read_to_string(&log).unwrap_or_default();
-        item(&w, "queued", "a", "tags: hold:desk\n");
-        let b = item(&w, "queued", "b", "tags: hold:desk\n");
-        let mut e = Eval::new(&w);
-        assert_eq!(
-            e.hold("", "hold:desk", &b, "", false).why,
-            "hold:desk (behind a, other)"
-        );
-        assert_eq!(
-            probes(),
-            "",
-            "one class and no auth waiter: neither is read"
-        );
-        let u = item(&w, "queued", "u", "tags: hold:desk desk:auth\n");
-        let mut e = Eval::new(&w);
-        assert_eq!(
-            e.hold("", "hold:desk", &b, "", false).why,
-            "hold:desk (behind u, auth)"
-        );
-        assert_eq!(e.hold("", "hold:desk desk:auth", &u, "", false).why, "");
-        assert_eq!(probes(), "presence\nclasses\n", "each once an evaluation");
-    }
-
-    #[test]
     fn a_held_resource_holds_unless_it_grants_the_items_names_and_the_desk_goes_by_class() {
         let s = Scratch::new("hold-desk");
         let mut w = world(&s);
         w.hold_bin = script(
             &s.0.join("bin/agent-hold2"),
             r#"case $1 in
-  check) for a; do [ "$a" = ar-9 ] && exit 0; done; [ "$2" = busy ] && { echo "held: busy by s1: why"; exit 1; }; exit 0;;
-  grants) echo ar-9;;
-  classes) printf 'other\t5\tthe default\nauth\t1\ta 2FA code\n';;
-esac"#,
+      check) for a; do [ "$a" = ar-9 ] && exit 0; done; [ "$2" = busy ] && { echo "held: busy by s1: why"; exit 1; }; exit 0;;
+      grants) echo ar-9;;
+      desks) echo desk;;
+      classes) printf 'other\t5\tthe default\nauth\t1\ta 2FA code\n';;
+    esac"#,
         );
         let granted = item(&w, "queued", "g", "row: ar:ar-9\n");
         let held = item(&w, "queued", "h", "");

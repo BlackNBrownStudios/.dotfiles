@@ -284,6 +284,10 @@ pub fn main(args: &[String]) -> i32 {
             print!("{}", text::DESK_CLASSES);
             Ok(0)
         }
+        "desks" => {
+            print!("{}", text::DESK_RESOURCES);
+            Ok(0)
+        }
         "show" => read::show(&ctx, rest),
         "scopes" => read::scopes(&ctx, rest),
         "covers" => read::covers(&ctx, rest),

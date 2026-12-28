@@ -9,6 +9,12 @@
 /// desktop.
 pub const DESK_CLASSES: &str = include_str!("classes.tsv");
 
+/// Desks, one a line: resources a session claims for its own use, one at a time, so agent-queue
+/// hands each to one waiter per release (desk turn, by class above). Any other resource's hold is
+/// a pause, and all its waiters start on release: 38 items requeued behind the dispatch pause on
+/// 2026-12-24 started one per turn behind a head dispatch never started (ar-11679).
+pub const DESK_RESOURCES: &str = "mac-desktop\n";
+
 /// The help: the verbs and the why, printed by `help` and on a bad verb.
 pub const HOLD_USAGE: &str = include_str!("usage.txt");
 
