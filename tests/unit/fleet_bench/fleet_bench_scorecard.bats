@@ -789,6 +789,29 @@ scorecard_with_data() {
   assert_output --partial "- Last 7 days: ? (the queue's done items unreadable)"
 }
 
+@test "scorecard Trainee section: the oldest of the 7 days counts an item filed under the day before that finished on it (ar-11531)" {
+  kpi_setup; kpi_fixture
+  export BENCH_SCORECARD_DIR="$HOME/lab/bench"
+  export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl" BENCH_TRAINEE_FLOOR_LOG="$SANDBOX/trainee-floor.jsonl"
+  export BENCH_DONE_ITEMS_CMD=done-stub BENCH_TRAINEE_CMD=false BENCH_PROMOTE_CMD=true
+  # the stub reads --since as the queue does: by the done/<date> an item is filed under
+  printf '#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do [ "$1" = --since ] && s=$2; shift; done\njq -c --arg s "$s" %s "%s"\n' "'select(.filed >= \$s)'" "$ITEMS" > "$SANDBOX/bin/done-stub"
+  chmod +x "$SANDBOX/bin/done-stub"
+  d6=$(date -u -d "@$(( T0 - 6 * 86400 ))" +%F) d7=$(date -u -d "@$(( T0 - 7 * 86400 ))" +%F)
+  {
+    echo "{\"slug\":\"a\",\"filed\":\"$d7\",\"outcome\":\"landed\",\"finished\":\"${d6}T03:00:00Z\",\"agent\":\"nim\",\"lane_run\":\"r1\"}"
+    echo "{\"slug\":\"b\",\"filed\":\"$d6\",\"outcome\":\"landed\",\"finished\":\"${d6}T09:00:00Z\",\"agent\":\"nim\",\"lane_run\":\"r1\"}"
+    echo "{\"slug\":\"c\",\"filed\":\"$d7\",\"outcome\":\"landed\",\"finished\":\"${d7}T22:00:00Z\",\"agent\":\"nim\",\"lane_run\":\"r1\"}"
+  } > "$ITEMS"
+  echo '{"id":"r1","lane":"trainee"}' > "$BENCH_LANE_LOG"
+  : > "$BENCH_TRAINEE_FLOOR_LOG"
+  rowj 'phases_done: 1' > "$SNAP"; sample_at 0
+  BENCH_NOW=$T0 "$SUBJECT" scorecard
+  run sed -n '/^## Trainee/,/^## Sources/p' "$BENCH_SCORECARD_DIR/latest.md"
+  assert_line "  - $d6: 2 landed"
+  refute_output --partial "$d7"
+}
+
 @test "scorecard: the nearest pair to promotion skips a class whose kind no trainee is offered" {
   kpi_setup; kpi_fixture
   export BENCH_SCORECARD_DIR="$HOME/lab/bench"
