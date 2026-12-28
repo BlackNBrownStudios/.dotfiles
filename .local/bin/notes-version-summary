@@ -150,6 +150,7 @@ build_block() { # $1=summary-body $2=tickets  -> the full marker-wrapped block
 splice() {
   local file="$1" block="$2" tmp fm_end
   tmp="$(mktemp)" || return 1
+  trap 'rm -f "$tmp"' EXIT
   # strip a previous auto block
   awk '
     /<!-- summary:auto -->/   { inblk=1; next }
@@ -170,7 +171,7 @@ splice() {
       sed '/./,$!d' "$tmp"
     fi
   } > "$file"
-  rm -f "$tmp"
+  rm -f "$tmp"; trap - EXIT
 }
 
 # ── one version ─────────────────────────────────────────────────────

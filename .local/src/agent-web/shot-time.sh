@@ -14,8 +14,9 @@ PATH="$_shot_bin:$PATH"
 # their ms, which agent-web-shot names on an `over` line of its stderr; empty when none), SHOT_SLOWEST
 # (`<page> <ms> ms`, the slowest line) and SHOT_LAST (its last stderr line, the why of a failed run).
 shot_time() {
-  local err slow
-  err=$(mktemp) || { SHOT_RC=2 SHOT_OUT='' SHOT_OVER='' SHOT_SLOWEST='' SHOT_LAST='cannot make a temp file'; return; }
+  local err slow own=${TMPDIR:?shot_time needs a TMPDIR its caller removes on exit}
+  # deploy-check and seat-check each set TMPDIR to a dir of their own that their EXIT trap removes.
+  err=$(mktemp -p "$own") || { SHOT_RC=2 SHOT_OUT='' SHOT_OVER='' SHOT_SLOWEST='' SHOT_LAST='cannot make a temp file'; return; }
   SHOT_OUT=$(${2:+timeout "$2"} "$SHOT" --login --kept --time --every-tab --budget "$1" 2>"$err")
   SHOT_RC=$?
   SHOT_OVER=$(sed -n "s/^agent-web-shot: over $1 ms: //p" "$err" | tail -n 1)

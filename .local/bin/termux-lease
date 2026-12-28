@@ -44,16 +44,17 @@ REACHED="" OUT=""
 reach() {
   local h rc err tried=()
   err=$(mktemp "${TMPDIR:-/tmp}/termux-lease.XXXXXX")
+  trap 'rm -f "$err"' EXIT
   while IFS= read -r h; do
     printf 'asking %s ...\n' "$h" >&2
     # shellcheck disable=SC2029 # REMOTE expands remotely; the args are fixed words
     OUT=$(ssh "${SSH_OPTS[@]}" "$h" "$REMOTE $*" </dev/null 2>"$err"); rc=$?
     if [ "$rc" = 255 ]; then tried+=("$h"); continue; fi
     REACHED=$h
-    cat "$err" >&2; rm -f "$err"
+    cat "$err" >&2; rm -f "$err"; trap - EXIT
     return "$rc"
   done < <(hosts)
-  rm -f "$err"
+  rm -f "$err"; trap - EXIT
   printf 'termux-lease: no host answered (%s): is the tailnet up on the phone?\n' "${tried[*]:-none listed}" >&2
   return 1
 }

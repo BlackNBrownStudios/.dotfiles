@@ -58,9 +58,10 @@ park_stashes() {
 snapshot() {
   local idx tree=""
   idx="$(mktemp)" || return 1
+  trap 'rm -f "$idx"' EXIT
   GIT_INDEX_FILE="$idx" g read-tree HEAD && GIT_INDEX_FILE="$idx" g add -A -- "$@" &&
     tree="$(GIT_INDEX_FILE="$idx" g write-tree)"
-  rm -f "$idx"
+  rm -f "$idx"; trap - EXIT
   [ -n "$tree" ] && printf '%s\n' "$tree"
 }
 
