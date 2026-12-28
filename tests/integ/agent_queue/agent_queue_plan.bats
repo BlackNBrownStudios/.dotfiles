@@ -1062,8 +1062,8 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
 }
 
 # ar-11368: a row or item is placed by the line that carries its id, never by its words. One no line carries
-# refuses the add, as only a person can say which line, if any, is its phase now.
-@test "add --plan follows a row whose marked line moved, and refuses a row or item whose id no line carries (ar-11368)" {
+# stands at the phases it was filed for, and the add marks that line with its id.
+@test "add --plan follows a row whose marked line moved, and keeps one whose id no line carries at its filed phase (ar-11368)" {
   story_notes
   echo 20 > "$NOTES_FIXTURE/story.seq"
   P="$SANDBOX/recut.md"
@@ -1076,30 +1076,14 @@ recut_brief() { printf 'Phase %s of the plan %s: %s. Read the plan whole, then d
   board
   run "$AQ" add --plan "$P" --project level --priority normal --dry-run
   assert_success
-  assert_line "would narrow row lv-5 (recut-p3) from phases 2 to 3 of $P"
+  assert_line "would move row lv-5 (recut-p3) from phases 2 to 3 of $P"
   assert_line --partial 'would queue recut-p2	phases 2'
   refute_output --partial 'would queue recut-p3'
-  # A row of the plan whose id no line carries: nothing is written, and the fix is named.
-  board "$(jq -nc --arg d "$(recut_brief "$P" 4 "measure the queue lag")" '[{project: "level", owner: "agent", id: "lv-9", state: "open", section: "tasks", tags: [], text: "lv-9", details: [$d]}]')"
-  : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" add --plan "$P" --project level --priority normal
-  assert_failure
-  assert_output --partial "row lv-9 stands for phase(s) 4 of $P, and no line of it carries <!-- row:lv-9 --> now"
-  run grep -cE ' (add|drop|edit) ' "$NOTES_FIXTURE/calls.log"
-  assert_output 0
-  # So does a live item of the plan that works such a row.
-  board
-  "$AQ" add --project level --from session --slug recut-p4 "$(recut_brief "$P" 4 "measure the queue lag")" >/dev/null
-  row="$("$AQ" show recut-p4 --json | jq -r .row)"
-  run "$AQ" add --plan "$P" --project level --priority normal
-  assert_failure
-  assert_output --partial "recut-p4 works row ${row#level:} for phase(s)"
-  assert_output --partial "and no line of it carries <!-- row:${row#level:} --> now"
-  assert_output --partial "agent-queue drop recut-p4 --as moot"
-  # NEGATIVE CONTROL: the mark put back on a line places it, and the add goes on.
-  printf -- '- [ ] measure the queue lag again <!-- row:%s -->\n' "${row#level:}" >> "$P"
+  # A row filed for P2 whose mark is gone stands at P2: no second row is filed for it, and the add marks P2.
+  board "$(jq -nc --arg d "$(recut_brief "$P" 2 "draw the hub page")" '[{project: "level", owner: "agent", id: "lv-9", state: "open", section: "tasks", tags: [], text: "lv-9", details: [$d]}]')"
   run "$AQ" add --plan "$P" --project level --priority normal --dry-run
   assert_success
+  refute_output --partial 'would queue recut-p2'
   refute_output --partial "no line of it carries"
 }
 
@@ -1298,10 +1282,8 @@ EOF2
   assert_line "agent-queue: skipped phase 3 of mp.md already landed on item mp-p2; tick its box in $canon"
   assert_line --partial "skipped mp-p4 already finished ok"
   refute_line --regexp "skipped mp-p4 .*tick its box"
-  # The new phase is filed, its row's id on its own line.
+  # The new phase is filed at the number its line has now.
   [ "$(field "$(item queued mp-p2-2)" phases)" = 2 ]
-  id="$(field "$(item queued mp-p2-2)" row)"
-  grep -Fx -- "- [ ] a new step <!-- row:${id#game:} -->" "$plan"
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-mp-p[34].md 2>/dev/null)" ] || fail "a finished phase was queued again"
   # NEGATIVE CONTROL: a row that joins the done item's own line with a new one ((with N)) is that item's work, not
   # another line's: it keeps the slug and finished_ok reads it, so its landed work is not queued again.

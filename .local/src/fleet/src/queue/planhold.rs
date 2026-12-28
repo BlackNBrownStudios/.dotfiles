@@ -7,7 +7,6 @@ use super::addops;
 use super::cli;
 use super::gate;
 use super::hold;
-use super::owners;
 use super::plan;
 use super::planfile;
 use super::planrun::{By, Run, R};
@@ -34,39 +33,6 @@ pub(super) fn word_in(list: &str, word: &str) -> bool {
 /// Why an add refuses a started row no item here works, and the ways out.
 pub(super) fn no_item_works(proj: &str, id: &str) -> String {
     format!("but no item in this queue works it: an item promoted on another host is here once store-sync pulls it, so run the same add again then; if no host works it, notes ptask {proj} unstart {id} and run it again (nothing was added)")
-}
-
-/// Why an add refuses a live row or item whose row id no line of the plan carries: the line was deleted or
-/// its mark lost, and only a person can say which line, if any, is its phase now.
-fn unplaced(what: &str, planf: &str, id: &str, drop: &str) -> String {
-    format!("{what} of {planf}, and no line of it carries <!-- row:{id} --> now: put the mark back on the line that is its phase, or {drop} if the plan no longer has that work (nothing was added)")
-}
-
-impl Run<'_> {
-    /// Each live item of the plan works a row that a line of the plan carries; the caller's own item, which
-    /// may be re-cutting the plan, is not checked.
-    pub(super) fn unplaced_items(&self) -> R<()> {
-        let me = add::env("AGENT_QUEUE_ITEM").unwrap_or_default();
-        for it in owners::active_items(&self.s.dir) {
-            if it.replay() || it.slug == me || !it.names_plan(&self.planf) {
-                continue;
-            }
-            if !it.plan.is_empty() && !planscan::same_plan(&it.plan, &self.planf) {
-                continue;
-            }
-            let row = hold::item_row(&it.file);
-            let id = row.rsplit(':').next().unwrap_or_default();
-            if !id.is_empty() && plan::at_row(&self.list, id).is_none() {
-                return Err(addops::die(unplaced(
-                    &format!("{} works row {id} for phase(s) {}", it.slug, it.phases),
-                    &self.planf,
-                    id,
-                    &format!("agent-queue drop {} --as moot --why \"<why>\"", it.slug),
-                )));
-            }
-        }
-        Ok(())
-    }
 }
 
 /// `s` as a literal in an ERE.
@@ -343,7 +309,6 @@ impl Run<'_> {
     /// fresh. Refuses before anything is written.
     pub(super) fn scan(&mut self) -> R<()> {
         let planf = self.planf.clone();
-        self.unplaced_items()?;
         self.taken = self.live_owner(
             "plan",
             &planf,
@@ -396,7 +361,7 @@ impl Run<'_> {
     }
 
     /// The board rows that stand for this plan's phases, sorted into open (`rowof`) and started
-    /// (`rowup`), each at the lines that carry its id. One whose id no line carries refuses the add.
+    /// (`rowup`), each at the lines that carry its id. One whose id no line carries stands at the phases it was filed for.
     fn scan_board(&mut self, pepic: &str) -> R<()> {
         let planf = self.planf.clone();
         self.board = story::board_of_plans(self.n);
@@ -409,14 +374,6 @@ impl Run<'_> {
         for r in found {
             if r.id.is_empty() {
                 continue;
-            }
-            if !r.placed && !r.filed.is_empty() {
-                return Err(addops::die(unplaced(
-                    &format!("row {} stands for phase(s) {}", r.id, r.filed),
-                    &planf,
-                    &r.id,
-                    "drop the row",
-                )));
             }
             if r.filed != r.phases && !r.filed.is_empty() {
                 self.rowfiled.insert(r.id.clone(), r.filed.clone());
