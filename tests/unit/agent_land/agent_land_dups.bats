@@ -77,6 +77,16 @@ pair() {
   assert_output "--dups --json --file $TOP/skills/b/SKILL.md --file $TOP/skills/c.md"
 }
 
+@test "two lines the PR adds that restate each other stop the landing, naming both" {
+  printf 'the same line\n' >>"$T/pub/skills/a/SKILL.md"
+  printf 'the same line\n' >>"$T/pub/skills/b/SKILL.md"
+  git -C "$T/pub" commit -qam twice
+  pair "$TOP/skills/a/SKILL.md" 4 "$TOP/skills/b/SKILL.md" 2
+  run land
+  assert_failure 1
+  assert_output --partial "agent-land: dups failed: $TOP/skills/a/SKILL.md:4 restates $TOP/skills/b/SKILL.md:2. Nothing merged: keep the fact in its one home"
+}
+
 @test "a scorer that cannot run refuses, never passes unchecked" {
   printf 'a line\n' >>"$T/pub/skills/a/SKILL.md" && git -C "$T/pub" commit -qam line
   echo 'skill-drift --dups: no homes file' >"$T/drift.json"

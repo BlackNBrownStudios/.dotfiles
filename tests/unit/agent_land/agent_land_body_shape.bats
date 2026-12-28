@@ -349,6 +349,18 @@ EOF
   assert_output --partial 'merge: #42 MERGED'
 }
 
+@test "shape: an escape naming a done row stops the landing, whoever runs shape-grow (each other refusal: body.rs an_escape_needs_an_open_row_naming_each_name)" {
+  : >"$NOTES_FIXTURE/ci.shape"
+  mkdir -p "$HOME/.notes/lab/projects/current/x"
+  printf -- '- [x] refactor: split decide and run <!-- id:hc-7 -->\n' >"$HOME/.notes/lab/projects/current/x/README.md"
+  printf 'The change.\n\nDup: hc-7 decide\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'shape failed: Dup: hc-7 is not an open or started row'
+  run grep -c 'pr merge' "$LOG"
+  assert_output 0
+}
+
 @test "shape: a shape-grow error stops the landing instead of passing it" {
   printf 'shape-grow: git diff origin/main HEAD: bad revision\n' >"$NOTES_FIXTURE/shape.out"
   printf '2\n' >"$NOTES_FIXTURE/shape.rc"

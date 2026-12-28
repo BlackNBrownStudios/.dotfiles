@@ -69,6 +69,15 @@ setup_board() {
   assert_output --partial 'the board feed cannot be read'
 }
 
+@test "board: a queue it cannot read leaves stale doing unknown, never every doing row stale" {
+  setup_board
+  export BENCH_ITEMS_CMD=false
+  BENCH_NOW=$T0 run "$SUBJECT" board --json
+  assert_success
+  run jq -c '[.total.doing, .total.doing_stale, .queue_active]' <<<"$output"
+  assert_output '[2,null,null]'
+}
+
 @test "board: a doing row an item owns by its takes is not stale (row_owned, the orphan pass's rule)" {
   setup_board
   printf '#!/usr/bin/env bash\necho %q\necho %q\n' '{"row":"game:g-3"}' '{"row":"game:g-9","takes":"game:g-4"}' > "$SANDBOX/bin/items-stub"
