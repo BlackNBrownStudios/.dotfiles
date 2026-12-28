@@ -270,16 +270,16 @@ record_read() { dispatch_store chain-record --scratch "${SCRATCH:-}" --ingest "$
 # recent starts (record_read; one it cannot read is `unread`, which the op fails closed on).
 load_read() {
   local log='' record=ok
-  [ "$1" = pace-load ] || [ "$DISPATCH_START_LOAD" = 0 ] || log=$(record_read) || record=unread
+  [ "$1" = pace-load ] || log=$(record_read) || record=unread
   # --fresh: the starts no event records yet, a dry run's would-starts and `pend`.
   local pend=${START_PENDING:-0}   # mechanism: the picks of a start_items round not yet launched, a count
   pend=$(( pend + ${LAUNCHING_N:-0} ))   # mechanism: a kick serve's launches still running (kick_serve), a count
-  dispatch_store "$1" --cores "$2" --record "$record" --max "$MAX_LOAD" --start-load "$DISPATCH_START_LOAD" \
+  dispatch_store "$1" --cores "$2" --record "$record" --max "$MAX_LOAD" \
     --settle-min "$WAKE_SETTLE_MIN" --loadavg "$DISPATCH_LOADAVG" --proc-stat "$DISPATCH_PROC_STAT" \
     --cpus "$DISPATCH_CPUS_ALLOWED" --all-cpus "$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc --all)" --samples "$DISPATCH_CPU_SAMPLES" \
     --fresh "$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + pend ))" <<<"$log"
 }
-pending_load() { load_read pending-load "${1:-$(pace_cores)}"; }   # [<cores>] -> "<starts> <load>" not yet on the reading
+pending_load() { load_read pending-load "${1:-$(pace_cores)}"; }   # [<cores>] -> "<starts> <cores>" the reading does not show yet
 pace_load() { load_read pace-load "$1"; }   # <cores> -> "<load> <load1> <busy> <load15>", the load this machine's pace judges
 # held_on <cmd> <op> [args] -- run a store read a start is held on, and say a hold when it fails: new bash over an old
 # binary exits 64 with no output (the store path skips the build check), which every caller would read as open.

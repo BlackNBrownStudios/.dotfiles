@@ -70,12 +70,12 @@ struct Placed {
 }
 
 /// The free share of a machine, a whole percent: the lesser of its memory's and the pace's CPU
-/// headroom (the pace on its cores less its load, the cores its pods book and `starts` not yet in
-/// its load) over that capacity. A machine is as full as its fullest resource.
-fn room_share(mem: i64, load: f64, cores: f64, booked: f64, starts: i64, t: &Table) -> i64 {
+/// headroom (the pace on its cores less its load, the cores its pods book and the `unseen` cores
+/// its load does not show yet) over that capacity. A machine is as full as its fullest resource.
+fn room_share(mem: i64, load: f64, cores: f64, booked: f64, unseen: f64, t: &Table) -> i64 {
     let cap = cores * num(&t.knobs.max_load);
     let cpu = if cap > 0.0 {
-        (cap - load - booked - starts as f64 * num(&t.knobs.start_load)) * 100.0 / cap
+        (cap - load - booked - unseen) * 100.0 / cap
     } else {
         0.0
     };
@@ -92,7 +92,8 @@ fn host_share(t: &Table, name: &str) -> i64 {
     let mut f = probe.split_whitespace();
     let (load, cores) = (f.next().unwrap_or("0"), f.next().unwrap_or("1"));
     let word = |n| t.room_word(name, n).parse::<i64>().unwrap_or(0);
-    let (slots, young, free) = (word(0), word(1), t.free(name));
+    let (slots, free) = (word(0), t.free(name));
+    let unseen = num(t.room_word(name, 1)) + (slots - free) as f64;
     let share = if slots > 0 {
         word(2) * free / slots
     } else {
@@ -100,7 +101,7 @@ fn host_share(t: &Table, name: &str) -> i64 {
     };
     let cores = t.agent_cores(name).map_or(num(cores), |n| n as f64);
     let booked = t.booking(name).0.f();
-    room_share(share, num(load), cores, booked, young + slots - free, t)
+    room_share(share, num(load), cores, booked, unseen, t)
 }
 
 impl Placer {
