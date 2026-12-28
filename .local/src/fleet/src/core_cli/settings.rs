@@ -1,6 +1,6 @@
 //! `agent-core settings [--as NAME] <verb> ARGS`: the settings layer ([`agent_core::settings`]) for
-//! bash, which calls it by name on PATH (`agent-core settings get KEY`). Each verb prints the bytes
-//! and exits the code held by tests/fixtures/settings-answers.jsonl; an error line goes to stderr
+//! bash, which calls it by name on PATH (`agent-core settings get KEY`). Each verb prints its
+//! answer and exits its code; an error line goes to stderr
 //! behind NAME, else `agent-core`. A missing argument is empty, as a bash function reads one. Past the
 //! readers: `shell` (shell lines a caller evals: the paths, the conf env names a read must see,
 //! SETTINGS_AGENT_ENV), `lines [GROUP] [--why]` (every list line in one call), `meta KEY FIELD`,

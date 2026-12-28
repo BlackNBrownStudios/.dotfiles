@@ -128,8 +128,8 @@ mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
 
-    const WHY: &str = "settings_answers.bats passes on main since run 9 (5e0ca856)";
-    const RED: &str = "fix(tests): settings_answers.bats is red on main #why/red-main";
+    const WHY: &str = "settings_registry.bats passes on main since run 9 (5e0ca856)";
+    const RED: &str = "fix(tests): settings_registry.bats is red on main #why/red-main";
 
     /// A world whose ledger answers `rc` with WHY, each call's words logged.
     fn ledger(s: &Scratch, rc: i32) -> World {
@@ -176,7 +176,7 @@ mod tests {
             assert_eq!(
                 calls(&s),
                 [format!(
-                    "main-green --project runtime --from {at} --by {at} settings_answers.bats"
+                    "main-green --project runtime --from {at} --by {at} settings_registry.bats"
                 )]
             );
         }
@@ -187,10 +187,10 @@ mod tests {
     fn the_goal_names_the_red_test_when_the_title_does_not() {
         let s = Scratch::new("red-goal");
         let w = ledger(&s, 0);
-        let text = "fix(tests): re-record a fixture #why/red-main\nwas: a.bats\ngoal: unit/settings_answers.bats passes";
+        let text = "fix(tests): re-record a fixture #why/red-main\nwas: a.bats\ngoal: unit/settings_registry.bats passes";
         red_item(&w, "queued", "", text);
         assert_eq!(hold(&w).cleared, format!("after ar-1 (open), but {WHY}"));
-        assert!(calls(&s)[0].ends_with(" settings_answers.bats"));
+        assert!(calls(&s)[0].ends_with(" settings_registry.bats"));
         assert!(!calls(&s)[0].contains(" a.bats"));
     }
 
@@ -217,7 +217,7 @@ mod tests {
     #[test]
     fn work_that_is_no_red_mains_fix_waits_for_its_close_and_asks_no_ledger() {
         for (head, text) in [
-            ("", "fix(tests): settings_answers.bats is slow #why/ci-time"),
+            ("", "fix(tests): settings_registry.bats is slow #why/ci-time"),
             ("", "fix(ci): main is red #why/red-main"),
             ("", "fix(tests): a.bats is slow\ngoal: no #why/red-main row"),
             ("", "fix(tests): flaky TERM test in a.bats #why/red-main"),
@@ -230,7 +230,7 @@ mod tests {
             ("plan: /p.md\n", RED),
             (
                 "",
-                "Phase 2 of the plan /p/x.md: settings_answers.bats #why/red-main",
+                "Phase 2 of the plan /p/x.md: settings_registry.bats #why/red-main",
             ),
         ] {
             let s = Scratch::new("red-not");
@@ -246,7 +246,7 @@ mod tests {
         let row = |filed: &str| board::Row {
             title: RED.into(),
             brief: format!("{RED} was: b.bats passed"),
-            goal: "(tests/unit/settings_answers.bats:40, a_*.bats) pass.".into(),
+            goal: "(tests/unit/settings_registry.bats:40, a_*.bats) pass.".into(),
             project: "runtime".into(),
             filed: filed.into(),
             ..board::Row::default()
@@ -259,7 +259,7 @@ mod tests {
         );
         assert_eq!(
             red.files.into_iter().collect::<Vec<_>>(),
-            ["a_*.bats", "settings_answers.bats"]
+            ["a_*.bats", "settings_registry.bats"]
         );
         assert_eq!(Red::of_row(&row("")), None);
     }

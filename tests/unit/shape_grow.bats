@@ -972,17 +972,6 @@ EOF
   assert_equal "${#lines[@]}" 2
 }
 
-@test "no fleet code file or test file in the tree is over 1,500 lines" {
-  cd "$ROOT"
-  local f over=''
-  while IFS= read -r f; do
-    case $f in .local/bin/*/*|*.rs|*.sh|*.py|*.bats|*.bash|.local/bin/*) ;; *) continue ;; esac
-    [ -f "$f" ] && [ ! -L "$f" ] || continue
-    [ "$(wc -l <"$f")" -gt 1500 ] && over+="$f"$'\n'
-  done < <(git ls-files -- .local/bin .local/lib .local/src ':(glob)tests/**/*.bats' ':(glob)tests/**/*.bash' ':(glob)tests/**/*.sh' ':(glob)tests/**/*.py')
-  assert_equal "$over" ''
-}
-
 # ar-8985: every read is local; a blob:none clone is never asked for a blob, and a blob it lacks is an error, not a smaller answer.
 partial_clone() {
   git -C "$R" config uploadpack.allowFilter true

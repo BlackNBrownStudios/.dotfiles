@@ -4,8 +4,8 @@
 //! json or yaml path, opts token or row `default` the registry names, and an override from
 //! `SETTINGS_OVERRIDES` (`key|value|from|until|by`, a set `until` a window) lays over it: a window in
 //! force now, else the standing override, else the default. The writer of the overrides file is the
-//! `settings` CLI (its filter is jq); the format, the messages and the order of reads are held by
-//! tests/fixtures/settings-answers.jsonl (`.local/src/docs/settings.md`).
+//! `settings` CLI (its filter is jq); the format is in `.local/src/docs/settings.md`, and
+//! tests/unit/settings.bats holds the answers.
 //!
 //! An error comes back as its words; the caller adds its own name ([`say`]). The rest of the
 //! readers, and the writer of the history, are in `ops`.
@@ -1025,6 +1025,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s.runner_enabled("shepherd", &conf), "invalid");
+    }
+
+    #[test]
+    fn a_confs_enabled_line_is_read_bare_and_a_missing_one_is_none() {
+        let (f, _s) = fx("enabled", "");
+        let off = f.dir.join("runners/shepherd.conf");
+        assert_eq!(conf_enabled_line(&off).as_deref(), Some("no"));
+        assert_eq!(conf_enabled_line(&f.dir.join("pace.conf")), None);
+        assert_eq!(conf_enabled(&f.dir.join("none")), "");
     }
 
     #[test]

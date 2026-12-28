@@ -255,7 +255,7 @@ pub fn ask(
 mod tests {
     use super::*;
 
-    const FILE: &str = "settings_answers.bats";
+    const FILE: &str = "settings_registry.bats";
     /// Filed some time from 100 to 200.
     const DAY: Filed = Filed { from: 100, by: 200 };
     /// Filed at 100.
