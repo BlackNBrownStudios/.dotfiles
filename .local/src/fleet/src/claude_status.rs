@@ -25,6 +25,8 @@ const G_OK: &str = "\u{2713}";
 const G_IDLE: &str = "\u{b7}";
 
 pub fn cli(args: &[String]) -> i32 {
+    // tmux runs the bar with its server's PATH, which may lack ~/.local/bin (hub-figure, agent-panel).
+    crate::panel::ensure_local_bin();
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     match a.as_slice() {
         ["-h" | "--help"] => {

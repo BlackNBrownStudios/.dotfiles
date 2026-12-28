@@ -136,20 +136,6 @@ fn needs() -> String {
     }
 }
 
-/// The project a session or panel target is named for: "<world>/", ":<window>" and "-agent-N" off.
-fn session_project(s: &str) -> &str {
-    let s = s.split_once('/').map_or(s, |(_, r)| r);
-    let digits = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
-    let s = match s.rsplit_once(':') {
-        Some((h, n)) if !h.is_empty() && digits(n) => h,
-        _ => s,
-    };
-    match s.rsplit_once("-agent-") {
-        Some((h, n)) if !h.is_empty() && digits(n) => h,
-        _ => s,
-    }
-}
-
 /// The short project name a row has room for: the registry's slug, else the free rule.
 fn project_slug(name: &str) -> String {
     project_map::cached().map_or_else(|| project_map::slug_of(name), |r| r.slug(name))
@@ -158,7 +144,7 @@ fn project_slug(name: &str) -> String {
 /// A row's name: the project's slug, or the session's project's when the asker gave none.
 fn slug(project: &str, session: &str) -> String {
     project_slug(if project.is_empty() {
-        session_project(session)
+        project_map::session_project(session)
     } else {
         project
     })
@@ -998,14 +984,20 @@ fn pick() -> i32 {
         Ok(l) => l,
         Err(e) => return fail(e),
     };
-    let dir = std::env::temp_dir();
-    let tag = format!("questions.{}", std::process::id());
-    let (state, parked) = (
-        dir.join(format!("{tag}.state")),
-        dir.join(format!("{tag}.parked")),
-    );
+    // A directory of our own, made fresh (a planted path fails it), holds every state file, and a
+    // closed popup's HUP is caught so it still goes.
+    let dir = std::env::temp_dir().join(format!("questions.{}", std::process::id()));
+    if let Err(e) =
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700).create(&dir)
+    {
+        return fail(format!("{}: {e}", dir.display()));
+    }
+    use crate::signals::{SIGHUP, SIGINT, SIGTERM};
+    crate::signals::catch(&[SIGHUP, SIGINT, SIGTERM]);
+    let (state, parked) = (dir.join("state"), dir.join("parked"));
     for f in [&state, &parked] {
         if let Err(e) = std::fs::write(f, "") {
+            let _ = std::fs::remove_dir_all(&dir);
             return fail(format!("{}: {e}", f.display()));
         }
     }
@@ -1027,7 +1019,7 @@ fn pick() -> i32 {
         }
         Err(e) => fail(format!("fzf: {e}")),
     };
-    clean_state(&dir, &tag, &parked);
+    let _ = std::fs::remove_dir_all(&dir);
     rc
 }
 
@@ -1070,19 +1062,6 @@ fn fzf_args(st: &State, saved: &str, layout: Vec<String>) -> Vec<String> {
     args
 }
 
-/// The state files go with the panel: the state, its .rows/.jump/.send.* and the toggle.
-fn clean_state(dir: &std::path::Path, tag: &str, parked: &std::path::Path) {
-    let prefix = format!("{tag}.state");
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        for e in entries.flatten() {
-            if e.file_name().to_string_lossy().starts_with(&prefix) {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
-    }
-    let _ = std::fs::remove_file(parked);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1102,15 +1081,5 @@ mod tests {
         );
         assert_eq!(split4("said"), ["said", "", "", ""].map(String::from));
         assert_eq!(split4(""), ["", "", "", ""].map(String::from));
-    }
-
-    #[test]
-    fn session_project_strips_world_window_and_agent() {
-        assert_eq!(session_project("lab/demo-agent-4:1"), "demo");
-        assert_eq!(
-            session_project("unity-core-playground-agent-60"),
-            "unity-core-playground"
-        );
-        assert_eq!(session_project("hub"), "hub");
     }
 }
