@@ -43,40 +43,70 @@ fn has(got: String, part: &str) {
 fn a_finished_plan_waits_20m_idle_before_done() {
     // ar-167: all phases, a removed worktree and a plan-less merge are each DONE only at FLEET_IDLE_MIN.
     let r = conf();
-    assert_eq!(b(&r, "idle 0 0 0 19 1 0 0 875 MERGED PASS 1 - 3/3 -"), "WORKING idle 19m");
+    assert_eq!(
+        b(&r, "idle 0 0 0 19 1 0 0 875 MERGED PASS 1 - 3/3 -"),
+        "WORKING idle 19m"
+    );
     assert_eq!(
         b(&r, "idle 0 0 0 20 1 0 0 875 MERGED PASS 1 - 3/3 -"),
         "DONE PR #875 merged, tree clean, all 3 phases done"
     );
     assert_eq!(b(&r, "idle 0 0 0 19 gone 0 0 - - - 1"), "WORKING idle 19m");
-    assert_eq!(b(&r, "idle 0 0 0 20 gone 0 0 - - - 1"), "DONE its worktree was removed");
-    assert_eq!(b(&r, "idle 0 0 0 19 1 0 0 875 MERGED PASS 1 - -"), "WORKING idle 19m");
+    assert_eq!(
+        b(&r, "idle 0 0 0 20 gone 0 0 - - - 1"),
+        "DONE its worktree was removed"
+    );
+    assert_eq!(
+        b(&r, "idle 0 0 0 19 1 0 0 875 MERGED PASS 1 - -"),
+        "WORKING idle 19m"
+    );
     assert_eq!(
         b(&r, "idle 0 0 0 20 1 0 0 875 MERGED PASS 1 - -"),
         "DONE PR #875 merged, tree clean, no plan file, its PR landed"
     );
     // a background shell does not make a finished plan DONE early either
-    assert_eq!(b(&r, "shell 0 0 0 19 1 0 0 875 MERGED PASS 1 - 3/3 -"), "WORKING shell");
+    assert_eq!(
+        b(&r, "shell 0 0 0 19 1 0 0 875 MERGED PASS 1 - 3/3 -"),
+        "WORKING shell"
+    );
 }
 
 #[test]
 fn waiting_and_busy_win_over_the_sessions_own_work_facts() {
     let r = conf();
-    has(b(&r, "waiting 0 2 1 99 1 0 0 875 MERGED PASS 1"), "NEEDS waiting");
-    assert_eq!(b(&r, "busy 0 0 0 99 1 0 0 875 MERGED PASS 1"), "WORKING busy");
-    assert_eq!(b(&r, "shell 0 0 0 99 1 0 0 875 MERGED PASS 1 - 1/2 x"), "WORKING shell");
-    assert_eq!(b(&r, "busy 0 0 0 99 1 4 0 9 OPEN FAIL 1 - 1/3 x no"), "WORKING busy");
+    has(
+        b(&r, "waiting 0 2 1 99 1 0 0 875 MERGED PASS 1"),
+        "NEEDS waiting",
+    );
+    assert_eq!(
+        b(&r, "busy 0 0 0 99 1 0 0 875 MERGED PASS 1"),
+        "WORKING busy"
+    );
+    assert_eq!(
+        b(&r, "shell 0 0 0 99 1 0 0 875 MERGED PASS 1 - 1/2 x"),
+        "WORKING shell"
+    );
+    assert_eq!(
+        b(&r, "busy 0 0 0 99 1 4 0 9 OPEN FAIL 1 - 1/3 x no"),
+        "WORKING busy"
+    );
 }
 
 #[test]
 fn an_idle_session_with_a_heavy_child_is_still_working() {
-    assert_eq!(b(&conf(), "idle 0 0 1 99 1 3 0 - - - 1"), "WORKING heavy child process");
+    assert_eq!(
+        b(&conf(), "idle 0 0 1 99 1 3 0 - - - 1"),
+        "WORKING heavy child process"
+    );
 }
 
 #[test]
 fn idle_under_fleet_idle_min_is_working_at_it_the_facts_decide() {
     let r = conf();
-    assert_eq!(b(&r, "idle 0 0 0 19 1 0 0 875 MERGED PASS 1"), "WORKING idle 19m");
+    assert_eq!(
+        b(&r, "idle 0 0 0 19 1 0 0 875 MERGED PASS 1"),
+        "WORKING idle 19m"
+    );
     assert_eq!(
         b(&r, "idle 0 0 0 20 1 0 0 875 MERGED PASS 1 - 1/2 'ship it'"),
         "LANDED PR #875 merged, tree clean, next phase: ship it"
@@ -86,7 +116,10 @@ fn idle_under_fleet_idle_min_is_working_at_it_the_facts_decide() {
 #[test]
 fn no_pr_dirty_or_ahead_is_stalled_clean_is_chat_a_closed_pr_is_stalled_unless_its_own_merged() {
     let r = conf();
-    assert_eq!(b(&r, "idle 0 0 0 30 1 4 0 - - - 1"), "STALLED 4 dirty file(s), no PR");
+    assert_eq!(
+        b(&r, "idle 0 0 0 30 1 4 0 - - - 1"),
+        "STALLED 4 dirty file(s), no PR"
+    );
     assert_eq!(
         b(&r, "idle 0 0 0 30 1 0 2 - - - 1"),
         "STALLED 2 file(s) not on the default branch, no PR"
@@ -95,7 +128,10 @@ fn no_pr_dirty_or_ahead_is_stalled_clean_is_chat_a_closed_pr_is_stalled_unless_i
         b(&r, "idle 0 0 0 30 1 0 0 - - - 1"),
         "CHAT clean, nothing on the branch, no plan file, no queue item: the human's conversation"
     );
-    assert_eq!(b(&r, "idle 0 0 0 30 1 0 0 7 CLOSED PASS 1"), "STALLED PR #7 closed without merging");
+    assert_eq!(
+        b(&r, "idle 0 0 0 30 1 0 0 7 CLOSED PASS 1"),
+        "STALLED PR #7 closed without merging"
+    );
     assert_eq!(
         wb(&r, "'' idle 0 0 0 30 1 0 0 7 CLOSED PASS 1"),
         "PR #7 closed without merging; no plan file and nothing merged"
@@ -106,17 +142,32 @@ fn no_pr_dirty_or_ahead_is_stalled_clean_is_chat_a_closed_pr_is_stalled_unless_i
         "DONE PR #7 closed, its PRs #8 merged, no plan file, its PR landed"
     );
     assert_eq!(
-        b(&r, "idle 0 0 0 30 1 0 0 7 CLOSED PASS 1 - 1/2 'Phase 2' - - - '#8'"),
+        b(
+            &r,
+            "idle 0 0 0 30 1 0 0 7 CLOSED PASS 1 - 1/2 'Phase 2' - - - '#8'"
+        ),
         "LANDED PR #7 closed, its PRs #8 merged, next phase: Phase 2"
     );
-    assert_eq!(wb(&r, "'' idle 0 0 0 30 1 0 0 7 CLOSED PASS 1 - - - - - - '#8'"), "");
-    assert_eq!(b(&r, "idle 0 0 0 30 0 0 0 - - - 1"), "CHAT not in a git repo");
+    assert_eq!(
+        wb(
+            &r,
+            "'' idle 0 0 0 30 1 0 0 7 CLOSED PASS 1 - - - - - - '#8'"
+        ),
+        ""
+    );
+    assert_eq!(
+        b(&r, "idle 0 0 0 30 0 0 0 - - - 1"),
+        "CHAT not in a git repo"
+    );
 }
 
 #[test]
 fn work_blockers_names_every_reason_finished_is_false_and_nothing_when_it_is_true() {
     let r = conf();
-    assert_eq!(wb(&r, "'' busy 0 0 0 0 1 0 0 875 MERGED PASS 1 - 3/3 - no"), "");
+    assert_eq!(
+        wb(&r, "'' busy 0 0 0 0 1 0 0 875 MERGED PASS 1 - 3/3 - no"),
+        ""
+    );
     assert_eq!(
         wb(&r, "'aB12cd,Xy34zw' busy 0 2 0 0 1 3 0 875 MERGED PASS 0 'Tests' 1/3 'Phase 2' no"),
         "open ask aB12cd; open ask Xy34zw; nightly red after PR #875: Tests; 3 dirty file(s); commits after merged PR #875; next phase: Phase 2"
@@ -125,7 +176,10 @@ fn work_blockers_names_every_reason_finished_is_false_and_nothing_when_it_is_tru
         wb(&r, "'' busy 0 0 0 0 1 0 0 9 OPEN FAIL 1 - - - no"),
         "PR #9 open, CI FAIL; no plan file and nothing merged"
     );
-    assert_eq!(wb(&r, "'' busy 0 0 0 0 0 0 0 - - - 1 - - -"), "not in a git repo");
+    assert_eq!(
+        wb(&r, "'' busy 0 0 0 0 0 0 0 - - - 1 - - -"),
+        "not in a git repo"
+    );
     // finished and an empty blocker list are one fact: every session_finished vector agrees
     for v in [
         "0 0 875 MERGED PASS 1 - 3/3 -",
@@ -161,22 +215,40 @@ fn a_green_pr_that_conflicts_with_the_default_branch_is_stalled_whatever_the_sta
         "STALLED PR #1099 conflicts with the default branch"
     );
     // an ask still outranks it: the human is needed first
-    assert_eq!(b(&r, "busy 0 1 0 0 1 0 0 1099 OPEN PASS 1 - - - yes"), "NEEDS 1 pending ask(s)");
+    assert_eq!(
+        b(&r, "busy 0 1 0 0 1 0 0 1099 OPEN PASS 1 - - - yes"),
+        "NEEDS 1 pending ask(s)"
+    );
     // unknown or clean sync, or a conflict with no open PR, changes nothing
-    assert_eq!(b(&r, "shell 0 0 0 5 1 0 0 1092 OPEN PASS 1 - 1/3 x -"), "WORKING shell");
-    assert_eq!(b(&r, "shell 0 0 0 5 1 0 0 1092 OPEN PASS 1 - 1/3 x no"), "WORKING shell");
-    assert_eq!(b(&r, "busy 0 0 0 0 1 3 0 - - - 1 - - - yes"), "WORKING busy");
+    assert_eq!(
+        b(&r, "shell 0 0 0 5 1 0 0 1092 OPEN PASS 1 - 1/3 x -"),
+        "WORKING shell"
+    );
+    assert_eq!(
+        b(&r, "shell 0 0 0 5 1 0 0 1092 OPEN PASS 1 - 1/3 x no"),
+        "WORKING shell"
+    );
+    assert_eq!(
+        b(&r, "busy 0 0 0 0 1 3 0 - - - 1 - - - yes"),
+        "WORKING busy"
+    );
 }
 
 #[test]
 fn a_merged_pr_suspected_of_turning_a_nightly_red_is_stalled_not_landed() {
     let r = conf();
     assert_eq!(
-        b(&r, "idle 0 0 0 30 1 0 0 875 MERGED PASS 1 'Tests @f1602292 (#875)'"),
+        b(
+            &r,
+            "idle 0 0 0 30 1 0 0 875 MERGED PASS 1 'Tests @f1602292 (#875)'"
+        ),
         "STALLED nightly red after PR #875: Tests @f1602292 (#875)"
     );
     // a nightly red wins over a dirty tree: fixing it comes first
-    has(b(&r, "idle 0 0 0 30 1 2 0 875 MERGED PASS 1 'Tests'"), "STALLED nightly red");
+    has(
+        b(&r, "idle 0 0 0 30 1 2 0 875 MERGED PASS 1 'Tests'"),
+        "STALLED nightly red",
+    );
     has(
         b(&r, "idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 1/2 'ship it'"),
         "LANDED PR #875 merged, tree clean",
@@ -186,9 +258,18 @@ fn a_merged_pr_suspected_of_turning_a_nightly_red_is_stalled_not_landed() {
 #[test]
 fn an_open_pr_is_stalled_when_red_or_green_unmerged_working_while_ci_runs() {
     let r = conf();
-    assert_eq!(b(&r, "idle 0 0 0 30 1 0 1 9 OPEN FAIL 1"), "STALLED PR #9 CI red");
-    assert_eq!(b(&r, "idle 0 0 0 30 1 0 1 9 OPEN PASS 1"), "STALLED PR #9 green, not merged");
-    assert_eq!(b(&r, "idle 0 0 0 30 1 0 1 9 OPEN PENDING 1"), "WORKING PR #9 CI running");
+    assert_eq!(
+        b(&r, "idle 0 0 0 30 1 0 1 9 OPEN FAIL 1"),
+        "STALLED PR #9 CI red"
+    );
+    assert_eq!(
+        b(&r, "idle 0 0 0 30 1 0 1 9 OPEN PASS 1"),
+        "STALLED PR #9 green, not merged"
+    );
+    assert_eq!(
+        b(&r, "idle 0 0 0 30 1 0 1 9 OPEN PENDING 1"),
+        "WORKING PR #9 CI running"
+    );
 }
 
 #[test]
@@ -212,7 +293,10 @@ fn a_green_pr_a_second_agent_failed_is_never_green_unmerged() {
         "STALLED PR #9 failed validation (validate-s-abc): fix its findings (agent-queue show s) and push"
     );
     assert_eq!(
-        b(&r, &format!("{row} 'own:s' \"validate-s-abc, a second agent's review\"")),
+        b(
+            &r,
+            &format!("{row} 'own:s' \"validate-s-abc, a second agent's review\"")
+        ),
         "WORKING PR #9 waiting on validate-s-abc, a second agent's review"
     );
 }
@@ -222,15 +306,24 @@ fn a_dirty_reason_names_its_files_so_the_nudge_says_what_to_land_or_restore() {
     // 2026-11-04: agent-18 read "1 dirty file(s) left" and guessed; the file was a re-imported submodule.
     let r = conf();
     assert_eq!(
-        b(&r, "idle 0 0 0 30 1 1 0 875 MERGED PASS 1 - 3/3 - no - External/asset-library"),
+        b(
+            &r,
+            "idle 0 0 0 30 1 1 0 875 MERGED PASS 1 - 3/3 - no - External/asset-library"
+        ),
         "STALLED PR #875 merged, 1 dirty file(s) left (External/asset-library)"
     );
     assert_eq!(
-        b(&r, "idle 0 0 0 30 1 5 0 - - - 1 - - - no jobs 'a b.txt, c, d, +2 more'"),
+        b(
+            &r,
+            "idle 0 0 0 30 1 5 0 - - - 1 - - - no jobs 'a b.txt, c, d, +2 more'"
+        ),
         "STALLED 5 dirty file(s) (a b.txt, c, d, +2 more), no PR"
     );
     assert_eq!(
-        wb(&r, "'' busy 0 0 0 0 1 1 0 875 MERGED PASS 1 - 3/3 - no - External/asset-library"),
+        wb(
+            &r,
+            "'' busy 0 0 0 0 1 1 0 875 MERGED PASS 1 - 3/3 - no - External/asset-library"
+        ),
         "1 dirty file(s) (External/asset-library)"
     );
     // a session that checks its own row reads the same verdict with names as without
@@ -246,7 +339,10 @@ fn a_pending_ask_is_needs_whatever_the_status_one_still_working_past_it_reads_ca
     let r = conf();
     let on = "NEEDS 1 pending ask(s), carrying on";
     assert_eq!(b(&r, "busy 0 1 0 0 1 0 0 - - - 1"), on);
-    assert_eq!(b(&r, "shell 0 2 0 5 1 3 0 - - - 1"), "NEEDS 2 pending ask(s), carrying on");
+    assert_eq!(
+        b(&r, "shell 0 2 0 5 1 3 0 - - - 1"),
+        "NEEDS 2 pending ask(s), carrying on"
+    );
     assert_eq!(b(&r, "shell 0 1 0 30 1 0 0 - - - 1 - - - - gate"), on);
     // negative controls: a stale gate shell, a non-gate shell, a heavy child, idle, and a prompt
     let off = "NEEDS 1 pending ask(s)";
@@ -346,7 +442,10 @@ fn a_plan_whose_unchecked_phases_are_queue_items_is_done_once_this_phase_lands()
     assert_eq!(wb(&r, &format!("'' {row}")), "");
     // unlanded work still comes first
     has(
-        b(&r, "idle 0 0 0 30 1 2 0 875 MERGED PASS 1 - 1/3 'queued:x-p2'"),
+        b(
+            &r,
+            "idle 0 0 0 30 1 2 0 875 MERGED PASS 1 - 1/3 'queued:x-p2'",
+        ),
         "STALLED PR #875 merged, 2 dirty file(s) left",
     );
 }
@@ -354,23 +453,44 @@ fn a_plan_whose_unchecked_phases_are_queue_items_is_done_once_this_phase_lands()
 #[test]
 fn nothing_open_is_part_of_done_an_ask_plan_mode_a_prompt_or_unlanded_work_blocks_it() {
     let r = conf();
-    assert_eq!(b(&r, "idle 0 1 0 30 1 0 0 875 MERGED PASS 1 - 3/3 -"), "NEEDS 1 pending ask(s)");
+    assert_eq!(
+        b(&r, "idle 0 1 0 30 1 0 0 875 MERGED PASS 1 - 3/3 -"),
+        "NEEDS 1 pending ask(s)"
+    );
     assert_eq!(
         b(&r, "waiting 1 0 0 30 1 0 0 875 MERGED PASS 1 - 3/3 -"),
         "NEEDS plan awaiting approval"
     );
-    has(b(&r, "waiting 0 0 0 30 1 0 0 875 MERGED PASS 1 - 3/3 -"), "NEEDS waiting");
-    has(b(&r, "idle 0 0 0 30 1 1 0 875 MERGED PASS 1 - 3/3 -"), "STALLED");
-    has(b(&r, "idle 0 0 0 30 1 0 0 875 MERGED PASS 0 - 3/3 -"), "STALLED");
-    has(b(&r, "idle 0 0 0 30 1 0 0 875 MERGED PASS 1 'Tests' 3/3 -"), "STALLED");
-    assert_eq!(b(&r, "idle 0 0 0 19 1 0 0 875 MERGED PASS 1 - 3/3 -"), "WORKING idle 19m");
+    has(
+        b(&r, "waiting 0 0 0 30 1 0 0 875 MERGED PASS 1 - 3/3 -"),
+        "NEEDS waiting",
+    );
+    has(
+        b(&r, "idle 0 0 0 30 1 1 0 875 MERGED PASS 1 - 3/3 -"),
+        "STALLED",
+    );
+    has(
+        b(&r, "idle 0 0 0 30 1 0 0 875 MERGED PASS 0 - 3/3 -"),
+        "STALLED",
+    );
+    has(
+        b(&r, "idle 0 0 0 30 1 0 0 875 MERGED PASS 1 'Tests' 3/3 -"),
+        "STALLED",
+    );
+    assert_eq!(
+        b(&r, "idle 0 0 0 19 1 0 0 875 MERGED PASS 1 - 3/3 -"),
+        "WORKING idle 19m"
+    );
 }
 
 #[test]
 fn session_finished_is_dones_work_half_it_ignores_status_plan_mode_heavy_and_idle() {
     // mid-turn self-check: the row reads WORKING busy, the work is finished all the same
     let r = conf();
-    assert_eq!(b(&r, "busy 0 0 0 0 1 0 0 875 MERGED PASS 1 - 3/3 -"), "WORKING busy");
+    assert_eq!(
+        b(&r, "busy 0 0 0 0 1 0 0 875 MERGED PASS 1 - 3/3 -"),
+        "WORKING busy"
+    );
     assert!(finished(&r, "busy 0 0 0 0 1 0 0 875 MERGED PASS 1 - 3/3 -"));
     assert!(finished(&r, "waiting 1 0 1 0 1 0 0 - - - 1 - 2/2 -"));
     // the work conditions still block it
@@ -386,7 +506,10 @@ fn session_finished_is_dones_work_half_it_ignores_status_plan_mode_heavy_and_idl
     ] {
         assert!(!finished(&r, blocked), "{blocked}");
     }
-    assert!(finished(&r, "busy 0 0 0 0 1 0 0 875 MERGED PASS 1 - none -"));
+    assert!(finished(
+        &r,
+        "busy 0 0 0 0 1 0 0 875 MERGED PASS 1 - none -"
+    ));
 }
 
 #[test]
@@ -436,13 +559,19 @@ fn merged_is_landed_only_with_a_clean_tree_and_nothing_after_the_pr() {
         "STALLED commits after merged PR #875"
     );
     // ahead of main after a squash merge is normal and does not block LANDED
-    has(b(&r, "idle 0 0 0 30 1 0 3 875 MERGED PASS 1 - 1/2 'ship it'"), "LANDED");
+    has(
+        b(&r, "idle 0 0 0 30 1 0 3 875 MERGED PASS 1 - 1/2 'ship it'"),
+        "LANDED",
+    );
 }
 
 #[test]
 fn a_background_shell_is_working_until_fleet_shell_stale_min_then_the_facts_decide() {
     let r = conf();
-    assert_eq!(b(&r, "shell 0 0 0 119 1 0 0 875 MERGED PASS 1 - 2/3 x"), "WORKING shell");
+    assert_eq!(
+        b(&r, "shell 0 0 0 119 1 0 0 875 MERGED PASS 1 - 2/3 x"),
+        "WORKING shell"
+    );
     assert_eq!(
         b(&r, "shell 0 0 0 120 1 0 0 875 MERGED PASS 1 - 2/3 x"),
         "LANDED PR #875 merged, tree clean, next phase: x, background shell idle over 120m"
@@ -471,35 +600,59 @@ fn an_idle_session_whose_gate_runs_detached_waits_as_a_gate_shell_does() {
         "WORKING test running detached, nothing wakes the session when it ends"
     );
     assert_eq!(
-        b(&r, &format!("{red} gate {tail} 'a ScheduleWakeup at Fri 10:00'")),
+        b(
+            &r,
+            &format!("{red} gate {tail} 'a ScheduleWakeup at Fri 10:00'")
+        ),
         "WORKING gate running detached, its next wake-up is a ScheduleWakeup at Fri 10:00"
     );
     // a wait the facts already name reads as that wait
     assert_eq!(
-        b(&r, &format!("idle 0 0 0 25 1 0 0 9 OPEN PENDING 1 - 1/2 x - gate {tail} none")),
+        b(
+            &r,
+            &format!("idle 0 0 0 25 1 0 0 9 OPEN PENDING 1 - 1/2 x - gate {tail} none")
+        ),
         "WORKING PR #9 CI running"
     );
     // a landing-queue gate outlasts FLEET_SHELL_STALE_MIN by design; any other is stale past it
     assert_eq!(
-        b(&r, &format!("idle 0 0 0 300 1 0 0 9 OPEN FAIL 1 - 1/2 x - queue {tail} none")),
+        b(
+            &r,
+            &format!("idle 0 0 0 300 1 0 0 9 OPEN FAIL 1 - 1/2 x - queue {tail} none")
+        ),
         nothing
     );
     assert_eq!(
-        b(&r, &format!("idle 0 0 0 120 1 0 0 9 OPEN FAIL 1 - 1/2 x - gate {tail} none")),
+        b(
+            &r,
+            &format!("idle 0 0 0 120 1 0 0 9 OPEN FAIL 1 - 1/2 x - gate {tail} none")
+        ),
         "STALLED PR #9 CI red, detached gate idle over 120m"
     );
     // an ask still reads carrying on, and a finished plan is not waiting on it
     assert_eq!(
-        b(&r, &format!("idle 0 1 0 25 1 0 0 9 OPEN FAIL 1 - 1/2 x - gate {tail} none")),
+        b(
+            &r,
+            &format!("idle 0 1 0 25 1 0 0 9 OPEN FAIL 1 - 1/2 x - gate {tail} none")
+        ),
         "NEEDS 1 pending ask(s), carrying on"
     );
     assert_eq!(
-        b(&r, &format!("idle 0 0 0 25 1 0 0 875 MERGED PASS 1 - 3/3 - - gate {tail} none")),
+        b(
+            &r,
+            &format!("idle 0 0 0 25 1 0 0 875 MERGED PASS 1 - 3/3 - - gate {tail} none")
+        ),
         "DONE PR #875 merged, tree clean, all 3 phases done, detached gate still running"
     );
     // negative controls: no detached process, and a subagent's own wait
-    assert_eq!(b(&r, &format!("{red} gate {tail} -")), "STALLED PR #9 CI red");
-    assert_eq!(b(&r, &format!("{red} agent {tail} none")), "WORKING subagent running");
+    assert_eq!(
+        b(&r, &format!("{red} gate {tail} -")),
+        "STALLED PR #9 CI red"
+    );
+    assert_eq!(
+        b(&r, &format!("{red} agent {tail} none")),
+        "WORKING subagent running"
+    );
 }
 
 #[test]
@@ -508,7 +661,10 @@ fn a_shell_running_a_unity_authoring_build_reads_working_a_plain_job_stalled() {
     // flock in scripts/authoring/unity-method.sh and read "background shell is not a gate or test".
     let r = conf();
     let row = "875 MERGED PASS 1 - 2/3 x -";
-    assert_eq!(b(&r, &format!("shell 0 0 0 37 1 0 0 {row} build")), "WORKING shell");
+    assert_eq!(
+        b(&r, &format!("shell 0 0 0 37 1 0 0 {row} build")),
+        "WORKING shell"
+    );
     // negative controls: the same minutes on a plain job, and a build past the stale threshold
     has(
         b(&r, &format!("shell 0 0 0 37 1 0 0 {row} jobs")),
@@ -526,7 +682,10 @@ fn a_live_landing_queue_gate_is_working_past_fleet_shell_stale_min() {
     // another PR (checks every 120s, gives up after 280m); the row read idle over 120m.
     let r = conf();
     assert_eq!(
-        b(&r, "shell 0 0 0 200 1 0 0 875 MERGED PASS 1 - 2/3 x - queue"),
+        b(
+            &r,
+            "shell 0 0 0 200 1 0 0 875 MERGED PASS 1 - 2/3 x - queue"
+        ),
         "WORKING shell"
     );
     // negative controls: the same minutes on a plain gate, and a finished plan, still read as before
@@ -535,7 +694,10 @@ fn a_live_landing_queue_gate_is_working_past_fleet_shell_stale_min() {
         "LANDED PR #875 merged, tree clean, next phase: x, background shell idle over 120m"
     );
     assert_eq!(
-        b(&r, "shell 0 0 0 200 1 0 0 875 MERGED PASS 1 - 3/3 - - queue"),
+        b(
+            &r,
+            "shell 0 0 0 200 1 0 0 875 MERGED PASS 1 - 3/3 - - queue"
+        ),
         "DONE PR #875 merged, tree clean, all 3 phases done, background shell still running"
     );
 }
@@ -544,7 +706,10 @@ fn a_live_landing_queue_gate_is_working_past_fleet_shell_stale_min() {
 fn live_checkout_descendants_keep_a_shell_working_while_an_idle_sleep_loop_stays_stalled() {
     // ar-1065. Which processes read checkout: probes.rs a_live_checkout_below_the_claude_reads_checkout_and_a_sleep_loop_reads_nothing.
     let r = conf();
-    assert_eq!(b(&r, "shell 0 0 0 33 1 2 0 - - - 1 - 1/2 x - checkout"), "WORKING shell");
+    assert_eq!(
+        b(&r, "shell 0 0 0 33 1 2 0 - - - 1 - 1/2 x - checkout"),
+        "WORKING shell"
+    );
     // a still-live operation keeps the same stale-shell limit as gates and tests
     assert_eq!(
         b(&r, "shell 0 0 0 120 1 2 0 - - - 1 - 1/2 x - checkout"),
@@ -564,9 +729,15 @@ fn a_finished_plan_is_done_past_fleet_idle_min_even_with_a_background_shell() {
         b(&r, "shell 0 0 0 20 1 0 0 875 MERGED PASS 1 - 3/3 -"),
         "DONE PR #875 merged, tree clean, all 3 phases done, background shell still running"
     );
-    assert_eq!(b(&r, "shell 0 0 0 19 1 0 0 875 MERGED PASS 1 - 3/3 -"), "WORKING shell");
+    assert_eq!(
+        b(&r, "shell 0 0 0 19 1 0 0 875 MERGED PASS 1 - 3/3 -"),
+        "WORKING shell"
+    );
     // an open ask is not finished, and it is the human's, not the shell's
-    assert_eq!(b(&r, "shell 0 1 0 20 1 0 0 875 MERGED PASS 1 - 3/3 -"), "NEEDS 1 pending ask(s)");
+    assert_eq!(
+        b(&r, "shell 0 1 0 20 1 0 0 875 MERGED PASS 1 - 3/3 -"),
+        "NEEDS 1 pending ask(s)"
+    );
 }
 
 #[test]
@@ -584,7 +755,10 @@ fn a_next_phase_a_live_cron_runs_reads_working_not_landed() {
     );
     // the same through a merged PR
     assert_eq!(
-        b(&r, "idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 1/3 'P3 land today' - - - - - - yes"),
+        b(
+            &r,
+            "idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 1/3 'P3 land today' - - - - - - yes"
+        ),
         "WORKING PR #875 merged, tree clean, a live cron runs its next phase: P3 land today"
     );
     // a cron does not hide unlanded work, an open ask or a finished plan
@@ -592,6 +766,12 @@ fn a_next_phase_a_live_cron_runs_reads_working_not_landed() {
         b(&r, "idle 0 0 0 30 1 3 0 - - - 1 - 1/3 'P3' - - - - - - yes"),
         "STALLED 3 dirty file(s), no PR"
     );
-    has(b(&r, "idle 0 1 0 30 1 0 0 - - - 1 - 1/3 'P3' - - - - - - yes"), "NEEDS");
-    has(b(&r, "idle 0 0 0 30 1 0 0 - - - 1 - 3/3 - - - - - - - yes"), "DONE");
+    has(
+        b(&r, "idle 0 1 0 30 1 0 0 - - - 1 - 1/3 'P3' - - - - - - yes"),
+        "NEEDS",
+    );
+    has(
+        b(&r, "idle 0 0 0 30 1 0 0 - - - 1 - 3/3 - - - - - - - yes"),
+        "DONE",
+    );
 }
