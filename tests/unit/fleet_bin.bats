@@ -195,12 +195,13 @@ tag_of() { echo "$(printf '' | sha256sum | cut -c1-16)-20261228T153600Z-$(printf
 # main_fronts_ok <workflow>: main-fronts.yml runs on each push to main, asks held of the pushed tip, and
 # starts tests.yml on main on a miss (exit 1) alone; a registry it cannot read fails the job.
 main_fronts_ok() {
-  local wf=$1 case_body
+  local wf=$1 case_body miss_arm
   { grep -qE '^  push:$' "$wf" && grep -qF 'branches: [main]' "$wf"; } || { echo "no push trigger on main"; return 1; }
   grep -qF '.github/actions/fleet-bin/fleet-bin.sh held . || rc=$?' "$wf" || { echo "does not ask held of the checkout"; return 1; }
   grep -qE '^  actions: write' "$wf" || { echo "no actions: write for the dispatch"; return 1; }
   case_body=$(sed -n '/case \$rc in/,/esac/p' "$wf")
-  grep -A2 -E '^ +1\)$' <<<"$case_body" | grep -qF 'gh workflow run tests.yml --ref main' || { echo "a miss does not start tests.yml on main"; return 1; }
+  miss_arm=$(grep -A2 -E '^ +1\)$' <<<"$case_body")
+  [[ $miss_arm == *'gh workflow run tests.yml --ref main'* ]] || { echo "a miss does not start tests.yml on main"; return 1; }
   grep -qE '^ +\*\) exit 1 ;;$' <<<"$case_body" || { echo "a dead registry does not fail the job"; return 1; }
   [ "$(grep -cE '^ +gh workflow run' "$wf")" -eq 1 ] || { echo "tests.yml is started outside the miss case"; return 1; }
 }

@@ -70,11 +70,11 @@ base_key() {
   return "$rc"
 }
 
-# registry <mode> <dir> <key>: cargo-cache.sh's lookup or restore (into dir) of the fronts under key.
+# registry_fronts <mode> <dir> <key>: cargo-cache.sh's lookup or restore (into dir) of the fronts under key.
 # Exit 0 on the exact copy, 1 when the registry holds none, 3 when it could not be read, the why then in
 # $miss_why.
 miss_why=
-registry() {
+registry_fronts() {
   local mode=$1 dir=$2 k=$3 out rc=0
   out=$(mktemp "${RUNNER_TEMP:-/tmp}/fleet-bin.XXXXXX")
   CACHE_NAME=fleet-bin CACHE_DIR=$dir KEY=$k RESTORE_KEYS='' GITHUB_OUTPUT=$out "$here/../cargo-cache/cargo-cache.sh" "$mode" || rc=$?
@@ -95,7 +95,7 @@ fetch_fronts() {
   [ $# -gt 0 ] || { echo "usage: fleet-bin.sh fetch <checkout> <front>..." >&2; exit 2; }
   : "${REGISTRY:?}" "${PASSWORD:?}"
   k=$(cd "$dir" && fronts_key HEAD)
-  registry restore "$dir" "$k" || rc=$?
+  registry_fronts restore "$dir" "$k" || rc=$?
   case $rc in
     0) ;;
     3)
@@ -126,9 +126,9 @@ held_fronts() {
   fi
   k=$(cd "$dir" && fronts_key HEAD)
   scratch=$(mktemp -d "${RUNNER_TEMP:-/tmp}/fleet-bin-held.XXXXXX")
-  registry lookup "$scratch" "$k" || rc=$?
+  registry_fronts lookup "$scratch" "$k" || rc=$?
   if [ "$rc" -eq 0 ]; then
-    registry restore "$scratch" "$k" || { rc=1; echo "fleet-bin: the copy for $k did not restore: $miss_why"; }
+    registry_fronts restore "$scratch" "$k" || { rc=1; echo "fleet-bin: the copy for $k did not restore: $miss_why"; }
   fi
   rm -rf "$scratch"
   case $rc in
