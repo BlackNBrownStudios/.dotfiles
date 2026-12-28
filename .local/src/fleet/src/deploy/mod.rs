@@ -43,22 +43,32 @@ pub fn skills_dir() -> String {
 }
 
 /// `work` on a work machine: `machine-role` beside this front says so (it reads
-/// `$DOTFILES_MACHINE_ENV`, default `~/.config/dotfiles/machine.env`).
-pub fn is_work() -> bool {
-    let Ok(local) = crate::front::local() else {
-        return false;
-    };
+/// `$DOTFILES_MACHINE_ENV`, default `~/.config/dotfiles/machine.env`). Err when the role cannot
+/// be read: no checkout beside the binary, or machine-role failed.
+pub fn is_work() -> Result<bool, String> {
+    let local = crate::front::local()?;
     let mut cmd = Command::new(local.join("bin/machine-role"));
     cmd.stdin(Stdio::null()).stderr(Stdio::null());
-    crate::code_and_out(&mut cmd).1.trim() == "work"
+    match crate::code_and_out(&mut cmd) {
+        (0, out) => Ok(out.trim() == "work"),
+        (rc, _) => Err(format!("machine-role exited {rc}")),
+    }
 }
 
 /// The refusal a fleet deploy tool gives on a work machine, where work-deploy deploys: Some(exit).
+/// A role it cannot read refuses too: a fleet deploy on a work machine is the harm to avoid.
 pub fn refuse_work(tool: &str) -> Option<i32> {
-    is_work().then(|| {
-        eprintln!("{tool}: this is a work machine; work-deploy deploys it");
-        2
-    })
+    match is_work() {
+        Ok(false) => None,
+        Ok(true) => {
+            eprintln!("{tool}: this is a work machine; work-deploy deploys it");
+            Some(2)
+        }
+        Err(e) => {
+            eprintln!("{tool}: cannot tell whether this is a work machine ({e}); nothing done");
+            Some(2)
+        }
+    }
 }
 
 /// `git -C dir args`: its stdout when it exits 0, stderr dropped.

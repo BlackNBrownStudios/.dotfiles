@@ -144,6 +144,14 @@ work_role() {
   assert_output --partial 'work-deploy deploys it'
 }
 
+@test "a deploy binary that cannot read the machine role refuses rather than deploy" {
+  # Copied out of its checkout it finds no machine-role, so it cannot rule out a work machine.
+  cp "$(readlink -f "$REPO_ROOT/.local/bin/skill-deploy")" "$BATS_TEST_TMPDIR/skill-deploy"
+  run "$BATS_TEST_TMPDIR/skill-deploy" --dry-run
+  assert_failure 2
+  assert_output --partial 'cannot tell whether this is a work machine'
+}
+
 # org_check <org in ~/.claude.json> [claude args] -> _claude_org_ok's exit and message, from .ai-rc
 org_check() {
   local org="$1"
