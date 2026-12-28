@@ -124,6 +124,31 @@ fn record_name_ok(host: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'))
 }
 
+/// This machine's record as of `now`: what ready and tools lack, the newest OOM kill, its cores and each
+/// lease's busiest 15 minutes (which holder_need reads from every machine, fleet-node size).
+fn record_now(c: &Ctx, sync: &Path, now: i64) -> Value {
+    let board = board_needs(c);
+    mark_board(c, &board);
+    // fleet-lease renew takes the lease only on a joined clone (.sync/peer) with no no-lease marker.
+    let cand = sync.join("peer").is_file() && !no_lease().exists();
+    let needs = lease_needs(c, Some(&board));
+    let tneeds = tools_needs(c);
+    // oom_at: the newest kill the OOM need counts, so peers can tell one a fix watermark already answered (live_needs).
+    let oom_at = oom_kills().ok().flatten().map_or(0, |(_, t)| t);
+    Value::obj(vec![
+        ("host", Value::Str(c.me.clone())),
+        ("at", Value::Num(now as f64)),
+        ("candidate", Value::Bool(cand)),
+        ("ready", Value::Bool(needs.is_empty())),
+        ("needs", lines_value(&needs)),
+        ("oom_at", Value::Num(oom_at as f64)),
+        ("tools_ready", Value::Bool(tneeds.is_empty())),
+        ("tools_needs", lines_value(&tneeds)),
+        ("cores", Value::Num(published_cores() as f64)),
+        ("lease_cpu", Value::Obj(lease_cpus(c))),
+    ])
+}
+
 /// This machine's record in `lease-ready/<host>`: whether it may hold the lease (no no-lease marker) and what
 /// `ready` found lacking. Written whole, and only when it differs from the last or the last is
 /// FLEET_READY_REFRESH_S old.
@@ -148,30 +173,8 @@ pub(crate) fn publish(c: &Ctx) -> i32 {
             return 2;
         }
     };
-    let board = board_needs(c);
-    mark_board(c, &board);
-    // fleet-lease renew takes the lease only on a joined clone (.sync/peer) with no no-lease marker.
-    let cand = sync.join("peer").is_file() && !no_lease().exists();
-    let needs = lease_needs(c, Some(&board));
-    let tneeds = tools_needs(c);
-    // oom_at: the newest kill the OOM need counts, so peers can tell one a fix watermark already answered (live_needs).
-    let oom_at = oom_kills().ok().flatten().map_or(0, |(_, t)| t);
-    // lease_cpu: each lease's busiest 15 minutes here, which holder_need reads from every machine (fleet-node size).
-    let leases = lease_cpus(c);
-    let cores = published_cores();
     let now = crate::clock::now();
-    let rec = Value::obj(vec![
-        ("host", Value::Str(host.clone())),
-        ("at", Value::Num(now as f64)),
-        ("candidate", Value::Bool(cand)),
-        ("ready", Value::Bool(needs.is_empty())),
-        ("needs", lines_value(&needs)),
-        ("oom_at", Value::Num(oom_at as f64)),
-        ("tools_ready", Value::Bool(tneeds.is_empty())),
-        ("tools_needs", lines_value(&tneeds)),
-        ("cores", Value::Num(cores as f64)),
-        ("lease_cpu", Value::Obj(leases)),
-    ]);
+    let rec = record_now(c, &sync, now);
     let f = dir.join(host);
     if unchanged(&f, &rec, now) {
         return 0;
