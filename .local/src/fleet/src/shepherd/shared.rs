@@ -173,7 +173,7 @@ impl Shared<'_> {
                     && s(i.at("slug")).starts_with("nightly-fix-")
                     && p.len() > 1
                     && word_in(&text, p[p.len() - 1])
-                    && word_in(&text, p[p.len() - 1]);
+                    && word_in(&text, p[p.len() - 2]);
                 let row = s(i.at("row"));
                 let row_id = row.split_once(':').map_or(row, |(_, id)| id);
                 let quarantined = s(i.at("type")) == "fix" && qrows.iter().any(|r| r == row_id);
