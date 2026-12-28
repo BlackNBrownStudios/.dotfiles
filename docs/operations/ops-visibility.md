@@ -87,7 +87,7 @@ Layout tab `alerts` (`layout.rs:507`): sections health, firing, fixes, watches, 
 
 ## Ops
 
-Layout tab `ops` (`layout.rs:540`): no sections; `hub_core::cards::site(all, "ops")` draws the cards of `cards::SECTION` that map to `ops` (`hub-core/src/cards.rs:1332`), red first. The hub TUI draws them in `tui/overviewtab.rs:28` and the web in `web/overview.js:114`.
+Layout tab `ops` (`layout.rs:540`): no sections; `hub_core::cards::overview` draws, as its Ops section, the cards of `cards::SECTION` that map to `ops` (`hub-core/src/cards.rs:1332`), red first. The hub TUI draws them in `tui/overviewtab.rs:28` and the web in `web/overview.js:114`.
 
 | Fact | hub-core source | Layout | hub TUI | agent-web | Shown |
 |---|---|---|---|---|---|

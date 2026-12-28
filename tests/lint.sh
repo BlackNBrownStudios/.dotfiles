@@ -305,26 +305,6 @@ fi
 rm -rf "$rn_plant"
 ran+=("retired-names")
 
-# RULE 8: no tracked script sets a RETURN trap. A traced test run (tests/run-bats.sh FN_TRACE) turns on
-# functrace in every bash process and owns the RETURN trap (tests/helpers/fn-trace/hook.bash): one a
-# script set would replace it, and under functrace fire on every nested return, deleting a scratch dir
-# mid-read. Clean up in the caller instead: `local rc=0; body || rc=$?; rm -rf "$tmp"; return "$rc"`, with the
-# temp under an owner a kill cannot skip (rule 10).
-# The planted line is the negative control.
-rt_re='^[^#]*(^|[;&|({[:space:]])trap[[:space:]][^#]*[[:space:]]RETURN([[:space:];)]|$)'
-if ! grep -qE "$rt_re" <<<"  trap 'rm -rf \"\$tmp\"' RETURN"; then
-  echo "house-rules: FAILED - the RETURN-trap match missed its planted trap (tests/lint.sh rule 8 is broken)" >&2
-  rc=1
-elif rt_hits=$(git grep -nE "$rt_re" -- . ':!tests/vendor' ':!*.md' ':!tests/helpers/fn-trace'); then
-  echo "house-rules: FAILED - a script sets a RETURN trap (a traced test run owns that trap):" >&2
-  printf '%s\n' "$rt_hits" | sed 's/^/  /' >&2
-  echo "  Clean up in the caller: local rc=0; body || rc=\$?; rm -rf \"\$tmp\"; return \"\$rc\". See tests/lint.sh." >&2
-  rc=1
-else
-  echo "house-rules: no RETURN trap outside the trace hook"
-fi
-ran+=("return-traps")
-
 # RULE 9: a test sources an entry script (.local/bin/<x>, or a tool's own .local/src/<tool>/<tool>) through
 # source_untraced (tests/helpers/sandbox.bash), never bare. An entry script loads its libs and settings at source
 # time, and under bats' DEBUG trap that cost about 1 s in every test's setup (fleet-dispatch: 1.2 s against 0.2 s

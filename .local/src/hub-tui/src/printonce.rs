@@ -97,27 +97,25 @@ fn once_reports(a: &mut App, section: Option<&str>) {
 
 /// Reads what Home and the default pages show that the other tabs do not.
 pub(crate) fn read_home_once(a: &mut App, tab: Option<Tab>) {
-    if tab.is_none_or(Tab::cards) {
+    if tab.is_none_or(Tab::home_reads) {
         a.proposals = Some(hub_core::proposals::read(
             &hub_core::session_actions::System,
         ));
-        // The Queue card's bottleneck is the snapshot's.
+        // The rail and the Queue card's bottleneck are the snapshot's.
         a.line.pipeline = Some(hub_core::pipeline::read());
-        // RUNNING joins each item to its session (phase, ETA, PR, CI) through the fleet state,
-        // which the live app reads in a worker.
+        // NEEDS YOU and the Projects card read the sessions in the fleet state, which the live app
+        // reads in a worker.
         a.boards = Some(app::Boards::read(&a.files, None));
     } else if tab == Some(Tab::Flow) {
         // Done's detail on the rail draws today's merges by hour from the day record.
         a.boards = Some(app::Boards::read(&a.files, None));
     }
-    // Home and the Overview count the queue too, so it is read for them as well.
-    if matches!(tab, None | Some(Tab::Home | Tab::Overview | Tab::Flow)) {
+    // Home's CHAIN strip, Flow's rail and the Overview's Flow card join the queue to the stage
+    // registry and its holds.
+    if tab.is_none_or(|t| t.home_reads() || t == Tab::Flow) {
         a.queue = Some(hub_core::queue::Queue::read(
             &hub_core::session_actions::System,
         ));
-    }
-    // Home's CHAIN strip and Flow's rail join the queue to the stage registry.
-    if matches!(tab, None | Some(Tab::Home | Tab::Flow)) {
         a.line.stages = hub_core::stage_switch::Stages::read();
     }
 }
@@ -239,7 +237,7 @@ fn once_schedules(a: &App, w: usize, out: &mut impl Write) -> i32 {
     i32::from(!s.errors.is_empty())
 }
 
-/// Prints Home, Alerts and Infra (or the one tab named) after reading their sources; 1 when one failed.
+/// Prints the Overview, Home, Alerts and Infra (or the one tab named) after reading their sources; 1 when one failed.
 pub(crate) fn print_default_tabs(a: &mut App, o: Once, out: &mut impl Write) -> i32 {
     let Once { tab, section, w } = o;
     let mut failed = read_infra_once(a, tab);
@@ -252,11 +250,13 @@ pub(crate) fn print_default_tabs(a: &mut App, o: Once, out: &mut impl Write) -> 
             &hub_core::session_actions::System,
         ));
     }
-    // Home's NEEDS YOU joins the human-sheet rows; the Overview's sections are Home's cards.
-    if tab.is_none_or(Tab::cards) {
+    // Home's NEEDS YOU joins the human-sheet rows, and the Overview's Needs you card counts them.
+    if tab.is_none_or(Tab::home_reads) {
         a.tasks = Some(hub_core::tasks::feed(&hub_core::session_actions::System));
-        // The live app reads each card's tab off-thread; a printed page waits for them here.
-        a.read_home_cards_now();
+    }
+    // The live app reads each card's tab off-thread; a printed page waits for them here.
+    if tab.is_none_or(Tab::cards) {
+        a.read_cards_now();
     }
     let tabs = match tab {
         Some(t) => vec![t],
