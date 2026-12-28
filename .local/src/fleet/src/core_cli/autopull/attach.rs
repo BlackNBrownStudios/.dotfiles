@@ -105,7 +105,11 @@ fn skills(c: &Ctx) {
     if !executable(&sd) {
         return;
     }
-    let (rc, out) = merged(&mut capped(deploy_secs(), &sd.to_string_lossy(), &["--quiet"]));
+    let (rc, out) = merged(&mut capped(
+        deploy_secs(),
+        &sd.to_string_lossy(),
+        &["--quiet"],
+    ));
     let n = count(&out, &["LINKED ", "RELINKED ", "REMOVED "]);
     if rc != 0 {
         c.report("skill-deploy --quiet", rc, &out);
@@ -149,7 +153,11 @@ fn timers(c: &Ctx) {
         ));
         return;
     }
-    let (rc, out) = merged(&mut capped(deploy_secs(), "agentctl", &["reload", "--if-stale"]));
+    let (rc, out) = merged(&mut capped(
+        deploy_secs(),
+        "agentctl",
+        &["reload", "--if-stale"],
+    ));
     if rc == 0 && out.is_empty() {
         return;
     }
@@ -193,19 +201,19 @@ fn dangling_front(c: &Ctx) -> Option<String> {
     if crate::which("cargo").is_none() && !executable(&c.home.join(".cargo/bin/cargo")) {
         return None;
     }
-    let rows: String = [
-        c.build_dir.join("failed"),
-        c.build_dir.join("after/failed"),
-    ]
-    .iter()
-    .filter_map(|f| std::fs::read_to_string(f).ok())
-    .collect::<Vec<_>>()
-    .join("\n");
+    let rows: String = [c.build_dir.join("failed"), c.build_dir.join("after/failed")]
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(f).ok())
+        .collect::<Vec<_>>()
+        .join("\n");
     super::crates::crate_links_at(&c.public, rev)
         .into_iter()
         .find(|(_, t)| {
             !t.exists() && {
-                let bin = t.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let bin = t
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
                 !failed_at(&rows, rev, &bin)
             }
         })
@@ -230,7 +238,13 @@ mod tests {
     fn counts_read_line_heads_only() {
         let out = "  linked ~/a\n  linked ~/b\nnot   linked\n  pruned ~/c";
         assert_eq!(count(out, &["  linked "]), 2);
-        assert_eq!(count("LINKED a\nRELINKED b\nREMOVED c\nOK d", &["LINKED ", "RELINKED ", "REMOVED "]), 3);
+        assert_eq!(
+            count(
+                "LINKED a\nRELINKED b\nREMOVED c\nOK d",
+                &["LINKED ", "RELINKED ", "REMOVED "]
+            ),
+            3
+        );
     }
 
     #[test]

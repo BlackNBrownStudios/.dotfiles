@@ -63,7 +63,10 @@ fn deploy_check(c: &Ctx, krate: &Path) {
         c.announce(&format!("~: {}", last_line(&out)));
     } else {
         c.report(&shown, rc, &out);
-        let name = krate.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = krate
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         c.announce(&format!(
             "~: {name} deploy check failed (exit {rc}): {}; {}",
             last_line(&out),
@@ -97,8 +100,27 @@ fn shell_quote(w: &str) -> String {
     for (i, ch) in w.chars().enumerate() {
         let special = matches!(
             ch,
-            ' ' | '!' | '"' | '$' | '&' | '\'' | '(' | ')' | '*' | ',' | ';' | '<' | '>' | '?'
-                | '[' | '\\' | ']' | '^' | '`' | '{' | '|' | '}'
+            ' ' | '!'
+                | '"'
+                | '$'
+                | '&'
+                | '\''
+                | '('
+                | ')'
+                | '*'
+                | ','
+                | ';'
+                | '<'
+                | '>'
+                | '?'
+                | '['
+                | '\\'
+                | ']'
+                | '^'
+                | '`'
+                | '{'
+                | '|'
+                | '}'
         ) || (i == 0 && matches!(ch, '#' | '~'));
         if special {
             s.push('\\');
@@ -183,7 +205,10 @@ fn panes(c: &Ctx, runs: &[String]) {
             if !want.contains(&exe) {
                 continue;
             }
-            let bin = exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let bin = exe
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
             if !exe.is_file() {
                 c.announce(&format!(
                     "~: tmux pane {srv}/{where_} runs a {bin} that is gone and nothing replaced it, left running"
@@ -206,14 +231,25 @@ fn panes(c: &Ctx, runs: &[String]) {
                 .ok()
                 .filter(|d| d.is_dir())
                 .unwrap_or_else(|| c.home.clone());
-            let cmd: String = argv.iter().map(|w| format!(" {}", shell_quote(w))).collect();
+            let cmd: String = argv
+                .iter()
+                .map(|w| format!(" {}", shell_quote(w)))
+                .collect();
             let cwd_s = cwd.to_string_lossy();
-            let done = crate::status(&mut tmux(&srv, &["respawn-pane", "-k", "-t", pane, "-c", &cwd_s]))
-                .is_ok_and(|s| s.success())
-                && crate::status(&mut tmux(&srv, &["send-keys", "-t", pane, &format!("exec{cmd}"), "Enter"]))
-                    .is_ok_and(|s| s.success());
+            let done = crate::status(&mut tmux(
+                &srv,
+                &["respawn-pane", "-k", "-t", pane, "-c", &cwd_s],
+            ))
+            .is_ok_and(|s| s.success())
+                && crate::status(&mut tmux(
+                    &srv,
+                    &["send-keys", "-t", pane, &format!("exec{cmd}"), "Enter"],
+                ))
+                .is_ok_and(|s| s.success());
             if done {
-                c.announce(&format!("~: restarted tmux pane {srv}/{where_} on the new {bin}"));
+                c.announce(&format!(
+                    "~: restarted tmux pane {srv}/{where_} on the new {bin}"
+                ));
             } else {
                 c.announce(&format!(
                     "~: tmux pane {srv}/{where_} runs an old {bin} and its respawn failed: tmux -L {srv} respawn-pane -k -t {pane}"

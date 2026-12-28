@@ -68,7 +68,11 @@ impl Ctx {
         let now = crate::clock::now_f64() as i64;
         let stamp = crate::clock::local_is(now).replacen('T', " ", 1);
         let stamp = stamp.get(..19).unwrap_or(&stamp);
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.log) {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.log)
+        {
             let _ = writeln!(f, "[{stamp}] {line}");
         }
     }
@@ -86,7 +90,11 @@ impl Ctx {
         let tail = &lines[lines.len().saturating_sub(REPORT_LINES)..];
         let body: String = tail.iter().map(|l| format!("    {l}\n")).collect();
         use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&self.log) {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.log)
+        {
             let _ = f.write_all(body.as_bytes());
         }
     }
@@ -261,7 +269,11 @@ mod tests {
         let p = d.join("autopull-resolve-missing-file");
         assert_eq!(
             resolve(&p),
-            Some(std::fs::canonicalize(&d).unwrap().join("autopull-resolve-missing-file"))
+            Some(
+                std::fs::canonicalize(&d)
+                    .unwrap()
+                    .join("autopull-resolve-missing-file")
+            )
         );
         assert_eq!(resolve(Path::new("/nonexistent-dir/x")), None);
     }

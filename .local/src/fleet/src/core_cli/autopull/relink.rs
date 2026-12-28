@@ -32,7 +32,9 @@ fn link_unlinked(c: &Ctx, input: &str) {
                 "~: linked {name} into ~/.local/bin, a tool the installer builds (local_rust_tools)"
             ));
         } else {
-            c.announce(&format!("~: {name} is built but could not be linked into ~/.local/bin"));
+            c.announce(&format!(
+                "~: {name} is built but could not be linked into ~/.local/bin"
+            ));
         }
     }
 }
@@ -50,7 +52,10 @@ fn home_links(c: &Ctx) -> Vec<(PathBuf, String)> {
 
 /// Point `link` at `target`, replacing it in one rename so no read finds it missing.
 fn relink(link: &Path, target: &str) -> std::io::Result<()> {
-    let name = link.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = link
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let tmp = link.with_file_name(format!(".{name}.relink-{}", std::process::id()));
     let _ = std::fs::remove_file(&tmp);
     std::os::unix::fs::symlink(target, &tmp)?;
@@ -75,7 +80,10 @@ fn relink_moved(c: &Ctx) {
         if new == target || !agent_core::paths::executable(Path::new(&new)) {
             continue;
         }
-        let name = link.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = link
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         if relink(&link, &new).is_ok() {
             c.announce(&format!(
                 "~: {name} now runs the workspace build (.local/src/target/release)"

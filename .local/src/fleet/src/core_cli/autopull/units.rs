@@ -104,10 +104,12 @@ pub(super) fn manager(c: &Ctx, report: &str) {
 /// ssh set none), so a writer and its reader always meet, never in a shared /tmp.
 fn runtime_dir() -> Option<PathBuf> {
     use std::os::unix::fs::MetadataExt;
-    crate::env_set("XDG_RUNTIME_DIR").map(PathBuf::from).or_else(|| {
-        let uid = std::fs::metadata("/proc/self").ok()?.uid();
-        Some(PathBuf::from(format!("/run/user/{uid}")))
-    })
+    crate::env_set("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .or_else(|| {
+            let uid = std::fs::metadata("/proc/self").ok()?.uid();
+            Some(PathBuf::from(format!("/run/user/{uid}")))
+        })
 }
 
 /// One line per unit `.local/lib/gone-units.sh` stopped (an empty note file named after it in
@@ -242,7 +244,9 @@ pub(super) fn wanted(c: &Ctx, target: &str, suffix: &str) {
 /// A file's last change, in seconds since the epoch.
 fn mtime(p: &Path) -> Option<u64> {
     let t = std::fs::metadata(p).ok()?.modified().ok()?;
-    t.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs())
+    t.duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs())
 }
 
 /// A running user `unit` that started before `file` last changed still runs the old `what`, so restart
@@ -352,7 +356,10 @@ pub(super) fn runners(c: &Ctx) {
         if !script.is_file() {
             continue;
         }
-        let what = script.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let what = script
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         restart_stale(c, &format!("agentctl@{name}.service"), &script, &what);
     }
 }
@@ -394,7 +401,13 @@ Id=d.timer\nLoadState=loaded\nActiveState=active\nInactiveExitTimestampMonotonic
         assert!(!persistent("KIND=persistent\nKIND=timer\n"));
         assert!(!persistent("COMMAND=x\n"));
         assert_eq!(command_script(conf, "/h o"), Some("/h o/bin/run".into()));
-        assert_eq!(command_script("COMMAND='${HOME}/a' b", "/h"), Some("/h/a".into()));
-        assert_eq!(command_script("COMMAND=/abs/s --flag", "/h"), Some("/abs/s".into()));
+        assert_eq!(
+            command_script("COMMAND='${HOME}/a' b", "/h"),
+            Some("/h/a".into())
+        );
+        assert_eq!(
+            command_script("COMMAND=/abs/s --flag", "/h"),
+            Some("/abs/s".into())
+        );
     }
 }
