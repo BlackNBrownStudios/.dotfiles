@@ -3,7 +3,7 @@
 # registry's `pending` list, the surfaces still waiting on their phase (plan deep-bubbling-barto P11 to
 # P15), which only shrinks. This file checks the public surfaces: each hook wired in .claude/settings.json
 # and .config/codex/hooks.json, each GUARDS entry of walker-guards.py, and each stop-checks.d and
-# stop-post.d script, and each cap token in the claude-acct sources file (a source.<name>.<opt> row). The private ones (agents/*.conf lines, kpi-thresholds bars) and each row's rule in
+# stop-post.d script, and each cap token in the claude-acct sources file (a source.<name>.<opt> row). The private ones (agents/*.conf lines) and each row's rule in
 # rules.jsonl are settings_registry.bats's, which the private repo's CI runs. Usage: settings.md, "Coverage".
 
 bats_require_minimum_version 1.5.0
