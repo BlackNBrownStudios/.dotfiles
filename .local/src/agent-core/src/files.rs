@@ -23,6 +23,15 @@ pub fn private_temp_dir(prefix: &str) -> std::io::Result<PathBuf> {
     }
 }
 
+/// Seconds since `p` was written; `None` when it is not there.
+pub fn written_ago(p: &Path) -> Option<i64> {
+    let m = fs::metadata(p).ok()?.modified().ok()?;
+    let at = m
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    Some(crate::now() - at)
+}
+
 /// `text` added to the end of `path`, which is created when it is not there.
 pub fn append(path: &Path, text: &str) -> std::io::Result<()> {
     fs::OpenOptions::new()

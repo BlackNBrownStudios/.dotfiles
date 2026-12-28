@@ -14,10 +14,11 @@
 use std::fs::DirBuilder;
 use std::io::Write;
 use std::os::unix::fs::DirBuilderExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use crate::clock::now;
+use agent_core::files::written_ago;
 
 const TOKEN_REUSE_S: i64 = 3000; // mechanism: a token lives 3600 s; leave 10 min for the call that takes it
 const INSTALLS_TTL_S: i64 = 3600; // mechanism: installs change by hand, rarely; an hour-old list costs one refused mint
@@ -103,13 +104,6 @@ fn conf_value(text: &str, key: &str) -> Option<String> {
             })
         })
         .next_back()
-}
-
-/// Seconds since `p` was last written; None when it cannot be read.
-fn written_ago(p: &Path) -> Option<i64> {
-    let m = std::fs::metadata(p).ok()?.modified().ok()?;
-    let t = m.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
-    Some(now() - t)
 }
 
 /// Base64url with no padding, as `openssl base64 -A | tr '+/' '-_' | tr -d '='`.
