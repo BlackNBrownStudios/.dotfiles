@@ -327,6 +327,7 @@ EOS
 
 @test "a warning the move to done prints is said on the landing, which still closes the item (ar-10954)" {
   item tidy-loader
+  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the landing calls the queue in process (kept.rs)
   mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
   cat >"$SANDBOX/bin/agent-queue" <<EOS
 #!/usr/bin/env bash
