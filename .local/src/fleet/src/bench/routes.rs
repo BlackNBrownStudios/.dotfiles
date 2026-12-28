@@ -1293,6 +1293,23 @@ mod tests {
             "skill alpha SKILL=x\nwatch other\nrunner alpha\nwatch standing owned:ar-1 unchecked: notes board --json --id cannot be read\n",
             "the SKILL lines, the unrouted keys, then the owned rows off a feed its notes cannot read"
         );
+        let e = Scratch::new("routes-cov-empty");
+        assert_eq!(ctx(&e).triage_coverage("/no/such/dir"), "");
+        assert_eq!(
+            ctx(&e).coverage("/no/such/dir", "false"),
+            "",
+            "exit 1 with nothing said is clean"
+        );
+        assert_eq!(ctx(&e).coverage("/no/such/dir", ""), "");
+        assert_eq!(
+            ctx(&e).coverage("/no/such/dir", "/no/such/cmd"),
+            "skill the SKILL check failed: \n",
+            "a check that cannot run is not a clean one"
+        );
+    }
+
+    #[test]
+    fn coverage_lists_a_pass_routes_watch_below_high() {
         // a pass route's watch below high is listed (ar-11667); at high, or with no pass tag, it is not
         let p = Scratch::new("routes-cov-pass");
         write(
@@ -1314,19 +1331,6 @@ mod tests {
         assert_eq!(
             ctx(&p).triage_coverage("/no/such/dir"),
             "watch due below high: severity normal files no row, so its pass never starts\n"
-        );
-        let e = Scratch::new("routes-cov-empty");
-        assert_eq!(ctx(&e).triage_coverage("/no/such/dir"), "");
-        assert_eq!(
-            ctx(&e).coverage("/no/such/dir", "false"),
-            "",
-            "exit 1 with nothing said is clean"
-        );
-        assert_eq!(ctx(&e).coverage("/no/such/dir", ""), "");
-        assert_eq!(
-            ctx(&e).coverage("/no/such/dir", "/no/such/cmd"),
-            "skill the SKILL check failed: \n",
-            "a check that cannot run is not a clean one"
         );
     }
 }
