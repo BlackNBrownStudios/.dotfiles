@@ -311,7 +311,7 @@ impl Land {
                 self.turn_spent = true;
                 break;
             }
-            self.wait_handoff()?;
+            self.wait_handoff("checks")?;
             self.nap(self.k.poll);
         }
         Ok(!seen.is_empty())

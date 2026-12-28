@@ -7,7 +7,7 @@
 .claude/hooks/skip-guard.py
 .claude/hooks/walker-guards.py
 .githooks/pre-commit
-# The test picker: what it leaves out, CI never runs. Reported like the rest.
+# The test picker: the pre-push hook and `make test-pr` read it.
 tests/pick.sh
 .local/lib/test-pick.sh
 .local/src/fleet/src/test_pick/*
