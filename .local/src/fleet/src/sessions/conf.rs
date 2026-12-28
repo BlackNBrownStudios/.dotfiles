@@ -161,7 +161,10 @@ impl Conf {
             finished: vocab::BUCKET_FINISHED.join(" "),
             progress: vocab::BUCKET_IN_PROGRESS.join(" "),
             idle_min: threshold(&ENV.value("FLEET_IDLE_MIN"), "FLEET_IDLE_MIN")?,
-            idle_close: threshold(&crate::shepherd::conf::value("FLEET_IDLE_CLOSE_MIN"), "FLEET_IDLE_CLOSE_MIN")?,
+            idle_close: threshold(
+                &crate::shepherd::conf::value("FLEET_IDLE_CLOSE_MIN"),
+                "FLEET_IDLE_CLOSE_MIN",
+            )?,
             browser_cap: threshold(&ENV.value("AGENT_BROWSER_CAP"), "AGENT_BROWSER_CAP")?,
             chat_close_h: ENV.value("FLEET_CHAT_CLOSE_H"),
             shell_stale: ENV.value("FLEET_SHELL_STALE_MIN"),

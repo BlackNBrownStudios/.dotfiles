@@ -175,10 +175,7 @@ impl<'a> Facts<'a> {
         // A stay or chat label is released once the row is DONE with no open ask, so the quiet
         // timer closes it; a `coordinator` row never is: its ledger outlives its own item
         // (2026-12-18, the human).
-        let released = done
-            && own_asks == 0.0
-            && !ask_open
-            && !labels.contains(&"coordinator");
+        let released = done && own_asks == 0.0 && !ask_open && !labels.contains(&"coordinator");
         let hand_held = !released && quiet.f() < cfg.chat_close_h.f() * 60.0;
         Facts {
             bucket,
