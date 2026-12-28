@@ -44,7 +44,7 @@ pub(super) fn dup_target(
 /// scored against the other open rows of their parent), the ar-11414 trio scored 55 and 44, every
 /// fix pair at 35 or more was one fault worded twice (ar-11411/ar-11357 50, ar-11257/ar-11256 41,
 /// ar-11225/ar-11253 38), and the next fix pair below scored 34 on two faults (ar-11519/ar-11535).
-pub(super) const FOLD_MIN: usize = 35;
+pub(super) const FOLD_MIN: usize = 35; // mechanism: the measured line between one fault worded twice and two faults, no operator choice
 
 /// The open row a session's follow-up `line` folds into instead of filing `rows`: when it files
 /// one fault row (`fix(...)`, or `#why/fault` or `#why/runtime-fault`) under an `#of/` parent,
