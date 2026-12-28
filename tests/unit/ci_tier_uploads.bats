@@ -37,6 +37,101 @@ for j in ("fast", "ui"):
   assert_line 'ui: Upload JUnit: False'
 }
 
+# pool_handoffs <wf>: "<job>: <artifact>" for each upload that can fail a job off the GitHub-hosted
+# runners: a required one (no continue-on-error, not a failed run's evidence)
+pool_handoffs() {
+  python3 -I -c 'import sys, yaml
+for j, v in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
+    for s in v.get("steps", []):
+        if (s.get("uses", "").startswith("actions/upload-artifact@") and v["runs-on"] != "ubuntu-24.04"
+                and not s.get("continue-on-error") and "failure()" not in str(s.get("if", ""))):
+            print(j + ": " + s["with"]["name"])' "$1"
+}
+
+@test "no pool job hands a binary on as an artifact, whose upload crosses the home uplink (ar-11057)" {
+  # With that link full, the notes binary (6 MB) and the fleet fronts (45 MB) stalled in upload-artifact
+  # until the job died, and the merge queue dropped the pull request (runs 50849137251 and 50967738370).
+  # What a pool job makes for a pool job goes through cargo-cache. The sweep's function trace stays: no
+  # pull request or queue run makes one.
+  run pool_handoffs "$WF"
+  assert_success
+  assert_output "$(printf '%s\n' 'fast: fn-trace-${{ matrix.tier }}-${{ strategy.job-index }}' 'fast-again: fn-trace-${{ matrix.tier }}-${{ strategy.job-index }}')"
+  # Negative control: the notes binary uploaded again is named.
+  python3 -I - "$WF" >"$BATS_TEST_TMPDIR/upload.yml" <<'PY'
+import sys, yaml
+doc = yaml.safe_load(open(sys.argv[1]))
+doc["jobs"]["notes-bin"]["steps"].append({"uses": "actions/upload-artifact@v4", "with": {"name": "notes-bin", "path": "x"}})
+yaml.safe_dump(doc, sys.stdout)
+PY
+  run pool_handoffs "$BATS_TEST_TMPDIR/upload.yml"
+  assert_line 'notes-bin: notes-bin'
+}
+
+# pool_unlimited <wf>: "<job>: <artifact>" for each upload off the GitHub-hosted runners with no time limit
+pool_unlimited() {
+  python3 -I -c 'import sys, yaml
+for j, v in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
+    for s in v.get("steps", []):
+        if s.get("uses", "").startswith("actions/upload-artifact@") and v["runs-on"] != "ubuntu-24.04" and "timeout-minutes" not in s:
+            print(j + ": " + s["with"]["name"])' "$1"
+}
+
+@test "a stalled diagnostic upload in a pool job ends at its own limit, not at the job's cap (ar-11057)" {
+  # continue-on-error passes a failed upload, but a stalled one runs on until the job is cancelled. The
+  # sweep's function trace has no limit: only the scheduled run makes one.
+  run pool_unlimited "$WF"
+  assert_success
+  assert_output "$(printf '%s\n' 'fast: fn-trace-${{ matrix.tier }}-${{ strategy.job-index }}' 'fast-again: fn-trace-${{ matrix.tier }}-${{ strategy.job-index }}')"
+  # Negative control: a JUnit upload without its limit is named.
+  awk '/^      - name: Upload JUnit$/ { u = 1 } u && /^        timeout-minutes: / { u = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/junit.yml"
+  run pool_unlimited "$BATS_TEST_TMPDIR/junit.yml"
+  assert_line --partial 'fast: junit-${{ matrix.tier }}-${{ strategy.job-index }}'
+}
+
+# handoff_limits <wf>: "<job>: <mode> <name> <limit>" for each cargo-cache step that hands a run's binary on
+handoff_limits() {
+  python3 -I -c 'import sys, yaml
+for j, v in yaml.safe_load(open(sys.argv[1]))["jobs"].items():
+    for s in v.get("steps", []):
+        w = s.get("with", {})
+        if s.get("uses") == "./.github/actions/cargo-cache" and w.get("name") in ("notes-bin", "fleet-bin-base"):
+            print(j + ":", w.get("mode", "restore"), w["name"], s.get("timeout-minutes", "none"))' "$1"
+}
+
+@test "a stalled handoff between pool jobs fails its own step in 2 minutes, not at the job's cap (ar-11057)" {
+  run handoff_limits "$WF"
+  assert_success
+  assert_output "$(printf '%s\n' 'queue-bin-base: save fleet-bin-base 2' 'notes-bin: save notes-bin 2' 'notes: restore notes-bin 2' 'fail-before: restore fleet-bin-base 2')"
+  # Negative control: a save with no limit of its own reads none.
+  awk '/^      - name: Save the notes binary$/ { u = 1 } u && /^        timeout-minutes: / { u = 0; next } { print }' "$WF" >"$BATS_TEST_TMPDIR/nolimit.yml"
+  run handoff_limits "$BATS_TEST_TMPDIR/nolimit.yml"
+  assert_line 'notes-bin: save notes-bin none'
+}
+
+# base_fronts_fault <wf>: whether fail-before stops, before it reaches a verdict, on base fronts that were
+# built and not restored
+base_fronts_fault() {
+  python3 -I -c 'import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["fail-before"]["steps"]
+at = lambda f: next((i for i, s in enumerate(steps) if f(s)), None)
+get = at(lambda s: s.get("with", {}).get("name") == "fleet-bin-base")
+want = "needs.queue-bin-base.outputs.paths != \x27\x27 && steps." + str(steps[get].get("id")) + ".outputs.cache-hit != \x27true\x27"
+stop = at(lambda s: s.get("if") == want and "exit 1" in s.get("run", ""))
+verdict = at(lambda s: "tests/fail-before.sh" in s.get("run", ""))
+print("stops" if stop is not None and get < stop < verdict else "goes on to a verdict")' "$1"
+}
+
+@test "base fronts that were built and cannot be restored are a CI fault, not a verdict on the fix (ar-11057)" {
+  # A dangling front reads "fails on base from a missing piece", which blames the pull request.
+  run base_fronts_fault "$WF"
+  assert_success
+  assert_output stops
+  # Negative control: the check without its exit.
+  sed "/^      - name: The merge base's own fronts were there\$/,/exit 1/ s/exit 1/true/" "$WF" >"$BATS_TEST_TMPDIR/verdict.yml"
+  run base_fronts_fault "$BATS_TEST_TMPDIR/verdict.yml"
+  assert_output 'goes on to a verdict'
+}
+
 # front_upload <wf>: "<runner> <step limit>" for the job that uploads the fleet-bin artifact, "none"
 # for a step with no limit
 front_upload() {

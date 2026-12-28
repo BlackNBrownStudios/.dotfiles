@@ -9,6 +9,7 @@ description: >-
   ~500 MB cache failed on one stalled 4 MiB GET after the Azure SDK's 100 s timeout, and the job
   compiled cold (ar-5867; home-config apps/actions-runner-controller README, Troubleshooting).
   Inputs name and paths make it another cache: queue-bin-save keeps the fleet fronts under fleet-bin.
+  notes-bin and queue-bin-base hand their binaries to later jobs of the run that way (ar-11057).
 inputs:
   mode:
     description: restore (the default), lookup (whether the exact key exists, nothing fetched) or save
@@ -78,3 +79,13 @@ runs:
       with:
         path: ${{ steps.paths.outputs.list }}
         key: ${{ steps.paths.outputs.root }}${{ inputs.key }}
+    # actions/cache/save only warns when it fails. For a key of this run alone (a handoff) a failed save
+    # fails the step here, as on the registry, so a failed-jobs rerun runs the job that saves. A shared
+    # key is left out: a second run saving it meanwhile only warns too, and its copy is not there yet.
+    - if: steps.reg.outcome == 'skipped' && inputs.mode == 'save' && contains(inputs.key, github.run_id)
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ steps.paths.outputs.list }}
+        key: ${{ steps.paths.outputs.root }}${{ inputs.key }}
+        lookup-only: true
+        fail-on-cache-miss: true
