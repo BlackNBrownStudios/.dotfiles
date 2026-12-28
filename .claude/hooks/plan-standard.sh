@@ -270,7 +270,9 @@ touched=$(grep -oE '(^|[^[:alnum:]_.-])\.local/(bin|lib|src)(/[^[:space:]`,;:)]*
 
 # The doc's Rejected: rule: a plan that changes code names, under ## Approach, the easier option it turned
 # down, so the human sees a shortcut before approving it. A few words, never `none`.
-code=${touched:-$(grep -oE '[[:alnum:]_./~*-]+\.(sh|bash|bats|py|rs|tsx?|jsx?|mjs|cs|go|lua|swift|kt|sql)([^[:alnum:]_]|$)' <<<"$changes" | sed -E 's/[^[:alnum:]_]$//' | head -n1)}
+code_ext='sh|bash|zsh|fish|bats|ps1|py|rs|tsx?|jsx?|[cm]js|[cm]ts|vue|svelte|cs|c|cc|cpp|h|hpp|java|kt|swift|go|rb|php|gd|lua|sql'
+# Also a script with no extension under a scripts or .githooks directory, by its place.
+code=${touched:-$(grep -oE "[[:alnum:]_./~*-]+\.($code_ext)([^[:alnum:]_]|\$)|(\.githooks|scripts)/[[:alnum:]_/-]*[[:alnum:]_]([^[:alnum:]_./-]|\.[[:space:]]|\.?\$)" <<<"$changes" | sed -E 's/[^[:alnum:]_]+$//' | head -n1)}
 if [ -n "$code" ] && ! plan_section Approach <<<"$plan" | labelled Rejected | sed 's/^R://' |
   grep -viE '^(none|nothing|n/a|-+)([^[:alnum:]]|$)' | awk 'NF >= 3 { ok = 1 } END { exit !ok }'; then
   gaps+=("## Changes names $code but ## Approach has no filled Rejected: line: name the easiest fix and what it leaves broken, or, when this plan is the smaller option, the fuller design and why not")

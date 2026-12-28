@@ -531,9 +531,16 @@ rejected() { base | sed "s|^Adds: .*|Adds: $1|" | L="$2" awk '/^Rejected: / { if
   assert_output ''
   run gate untyped "$(rejected '`src/foo.ts`.' "$(printf 'Rejected:\n\n- a retry, which hides the race')")"
   assert_output ''
-  # A docs-only plan needs none.
-  run gate untyped "$(rejected '`docs/foo.md` (4 lines).' '')"
-  assert_output ''
+  # Code by its extension, or by its place when it has none.
+  for l in .zshrc.d/x.zsh game/Player.gd web/App.vue src/main.cpp .githooks/pre-commit scripts/release/deploy; do
+    run gate untyped "$(rejected "a guard in \`$l\`." '')"
+    assert_output --partial "## Changes names $l but ## Approach has no filled Rejected: line"
+  done
+  # A plan that changes only docs or data needs none.
+  for l in docs/foo.md scripts/README.md .githooks/sensitive-tokens.txt app/config.json; do
+    run gate untyped "$(rejected "\`$l\` (4 lines)." '')"
+    assert_output ''
+  done
 }
 
 @test "the Owners rule reads a bare directory, a wrapped line and a private writer path" {
