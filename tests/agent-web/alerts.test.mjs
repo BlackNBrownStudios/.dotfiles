@@ -242,14 +242,14 @@ test("health names every domain, the red first, and lists no component row", () 
   assert.match(none, read, "the read time stays with no health");
 });
 
-test("health opens on one line each for ntfy, agents and ci, each its level and why, above the chips", () => {
+test("health opens on one line each for ntfy, agents and ci, each its level and why, above the other domains' chips", () => {
   const why = (text) => ({ role: "sub", text });
   const pulse = [
     { name: "ntfy", level: "red", tone: "bad", why: why("2 pages waiting, oldest 20m") },
     { name: "agents", level: "warn", tone: "warn", why: why("7 open, 2 stalled") },
     { name: "ci", level: "ok", tone: "ok", why: why("no red runs") },
   ];
-  const h = show(data({ pulse, health: [{ name: "ci", tone: "ok" }] }));
+  const h = show(data({ pulse, health: [{ name: "ci", tone: "ok" }, { name: "k3s", tone: "ok" }] }));
   const health = h.slice(h.indexOf('id="sec-health"'), h.indexOf('id="sec-firing"'));
   for (const name of ["ntfy", "agents", "ci"]) {
     assert.equal(health.split(`data-pulse="${name}"`).length - 1, 1, `one ${name} line: ${health}`);
@@ -257,12 +257,30 @@ test("health opens on one line each for ntfy, agents and ci, each its level and 
   assert.match(health, /data-pulse="ntfy"><span class="cchip bad">ntfy red<\/span> <span class="muted"[^>]*>2 pages waiting, oldest 20m<\/span>/);
   assert.match(health, /<span class="cchip warn">agents warn<\/span> <span class="muted"[^>]*>7 open, 2 stalled<\/span>/);
   assert.match(health, /<span class="cchip ok">ci ok<\/span> <span class="muted"[^>]*>no red runs<\/span>/);
-  assert.ok(health.indexOf('data-pulse="ci"') < health.indexOf("ci ok</span></div><div class=\"cline\"><b>read"), "the lines come above the chips");
-  assert.match(h, /<h2 class="sec bad">Health <span class="n">1<\/span><\/h2>/, "a red line tones the head though every chip is green");
+  assert.ok(health.indexOf('data-pulse="ci"') < health.indexOf("k3s ok</span></div><div class=\"cline\"><b>read"), "the lines come above the chips");
+  assert.match(h, /<h2 class="sec bad">Health <span class="n">2<\/span><\/h2>/, "a red line tones the head though every chip is green");
   const none = show(data({ pulse: [{ name: "ntfy", level: "nodata", tone: "neutral", why: why("agent-notify pending: timed out") }], health: [] }));
   assert.match(none, /data-pulse="ntfy"><span class="cchip ">ntfy no data<\/span>/, "no data, never ok, even with Prometheus down");
   assert.match(none, /<h2 class="sec">Health<\/h2>/, "a no data line is a fact in the box, not an amber head");
   assert.match(none, /No health: Prometheus did not answer\./);
+});
+
+test("a domain with its own line has no second chip under it, and still counts", () => {
+  const why = { role: "sub", text: "" };
+  const pulse = [{ name: "agents", level: "warn", tone: "warn", why }, { name: "ci", level: "red", tone: "bad", why }];
+  const own = [{ name: "agents", tone: "warn" }, { name: "ci", tone: "warn" }];
+  const box = (health) => {
+    const h = show(data({ pulse, health }));
+    return h.slice(h.indexOf('id="sec-health"'), h.indexOf('id="sec-firing"'));
+  };
+  const times = (h, s) => h.split(s).length - 1;
+  const h = box([...own, { name: "k3s", tone: "ok" }]);
+  assert.equal(times(h, "ci red"), 1, h);
+  assert.equal(times(h, "ci warn"), 0, h);
+  assert.equal(times(h, "agents warn"), 1, h);
+  assert.equal(times(h, "k3s ok"), 1, h);
+  assert.match(h, /<h2 class="sec bad">Health <span class="n">3<\/span><\/h2>/, "the count is every domain, the head the worst tone");
+  assert.ok(!box(own).includes('<div class="cline"></div>'), "no empty row when every domain has a line");
 });
 
 test("a firing row shows its owner as a link to its queue item, and opens what the watch says", async () => {
@@ -340,11 +358,11 @@ test("watches open on their inner tab with nothing tripped, no count on the labe
   // The head is the title and every watch; one line says how many of them the tab's badge counts, and
   // the tiles say how many tripped and failed, so no line repeats those.
   const h0 = show(data());
-  assert.match(h0, /<h2 class="sec warn">Watches <span class="n">3<\/span><\/h2><\/summary><div class="muted">2 of 3 need a look: tripped, failing or new \(the tab's badge\)<\/div>/);
+  assert.match(h0, /<h2 class="sec warn">Watches <span class="n">3<\/span><\/h2><\/summary><div class="muted">2 of 3 need a look<\/div>/);
   assert.doesNotMatch(h0, /1 tripped, 1 error/);
   const quiet = data({ counts: { ...counts, watches_tripped: 0, watches_error: 0 }, strip: { ...strip, watches: 0 } });
   const h = show(quiet, "watches");
-  assert.doesNotMatch(h, /need a look: tripped/, "no badge, no line about it");
+  assert.doesNotMatch(h, /of 3 need a look/, "no badge, no line about it");
   assert.match(h, /data-k="watches" id="sec-watches" open>/);
   assert.match(h, /data-itab="watches"[^>]*>Watches<\/button>/);
   run("alertsOpen.watches = false; alst.render()");

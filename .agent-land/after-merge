@@ -1,0 +1,3 @@
+# Steps agent-land queues as an item after it merges a PR that changes one of these paths, one "<path>[,<path>...] <step>" a line.
+# The light CI runner image holds the Rust this file pins, and private jobs that build a public binary fail until it has the new version.
+tests/rust-toolchain rebuild the light CI runner image on the new Rust pin and bump its tag everywhere, by home-config apps/actions-runner-controller/README.md "Build and push the light image"; private jobs that build a public Rust binary are red until the pods and the mon-hel1 seat run it

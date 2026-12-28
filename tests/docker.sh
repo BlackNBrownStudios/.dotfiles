@@ -43,8 +43,8 @@ DOCKER_NETWORK="${DOCKER_NETWORK:-none}"
 # The image comes in four sizes, the Dockerfile's stages: lean (the tmux-free tiers and lint),
 # editors (lean plus bun and nvim: the fast shards whose files run them, tests/editors.txt), rust
 # (editors plus the toolchain: the notes job) and full (plus chromium, tmux and fzf: the ui and
-# rust jobs, and every local run). A CI job sets TEST_IMAGE_KIND to the smallest stage that has what
-# it runs, because each pool pod loads its image over a link shared with dozens of others
+# rust jobs, and every local run). A CI job takes the smallest stage that has what it runs, as its
+# job container or by TEST_IMAGE_KIND, because a node pulls and unpacks each stage its jobs take
 # (ar-5632). Each kind has its own tag, so its own cache entry and its own present check.
 KIND="${TEST_IMAGE_KIND:-full}"
 case "$KIND" in
@@ -253,7 +253,8 @@ fi
 # the pull request's title rule 16 reads,
 # FN_TRACE=1 the sweep run's function trace (tests/run-bats.sh).
 # UI_FILES is the ui files tests.yml's picks job picked, relative to tests/ (tests/Makefile test-ui-inner).
-# No path goes through: the checkout is /work in here, so a path is passed as /work/...
+# No path goes through: the checkout is /work in here and elsewhere in a CI job container, so a path
+# is passed relative to the checkout's root.
 # Each goes by name alone, so docker reads the value from this environment and a token never
 # sits in the docker command line.
 for v in BATS_FLAGS CI CI_CPU_MILLI FN_TRACE JUNIT RUST_JOBS CARGO_BUILD_JOBS LINT_DEADLINE LINT_PR_TITLE SHARD_DEADLINE TILECAST_READ_TOKEN UI_FILES "${CARGO_CI_VARS[@]}"; do

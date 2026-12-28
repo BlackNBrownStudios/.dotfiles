@@ -1,253 +1,13 @@
-//! The canary verbs that score a log (canary dream, shepherd and ablate,
-//! bash-callgraph band 1, plan P145; the verb itself is `canary_cmd`, P248): the dream sweeps and the shepherd's passes compared by
-//! model, and the context ablation's verdict over the graded scores. The cli arm reads the files
-//! and the words; this module is the jq each verb ran.
+//! What the canary verb computes (bash-callgraph band 1, plan P145; the verb itself is
+//! `canary_cmd`, P248): the context ablation's verdict over the graded scores, the task list and
+//! the lanes. The cli arm reads the files and the words; this module is the jq each verb ran.
 
-use super::forecast::max_of;
 use super::kpi::{self, graded, put, ratio, Canary, Obj};
 use super::models;
 use super::reds::key;
-use super::vals::{add, cnt, entry_key, items, round1, round2, s};
+use super::vals::{cnt, entry_key, items, round1, round2, s};
 use crate::json::{self, or_dash, Value};
 use std::collections::HashMap;
-
-/// `(.by_session // [])[] | {sid, usd}` of one cost document (a token snapshot's fleet_cost, or
-/// the live fleet cost file).
-pub fn cost_rows(doc: &Value) -> Vec<Value> {
-    items(doc.at("by_session"))
-        .unwrap_or_default()
-        .into_iter()
-        .map(|r| {
-            Value::obj(vec![
-                ("sid", r.at("sid").clone()),
-                ("usd", r.at("usd").clone()),
-            ])
-        })
-        .collect()
-}
-
-/// The token snapshots (`YYYY-MM-DD.json`) from `since` on, in name order: their fleet_cost rows,
-/// and the files that would not parse to a value, each costing its own day only.
-pub fn snapshots(dir: &str, since: &str) -> (Vec<Value>, Vec<String>) {
-    let mut names: Vec<String> = std::fs::read_dir(dir)
-        .map(|d| {
-            d.filter_map(|e| e.ok()?.file_name().into_string().ok())
-                .collect()
-        })
-        .unwrap_or_default();
-    names.retain(|n| {
-        let b = n.as_bytes();
-        n.len() == 15
-            && n.ends_with(".json")
-            && [0, 1, 2, 3, 5, 6, 8, 9]
-                .iter()
-                .all(|&i| b[i].is_ascii_digit())
-            && b[4] == b'-'
-            && b[7] == b'-'
-            && n[..10] >= *since
-    });
-    names.sort();
-    let (mut rows, mut bad) = (Vec::new(), Vec::new());
-    for n in names {
-        let f = format!("{dir}/{n}");
-        match crate::outcomes::read(std::path::Path::new(&f))
-            .ok()
-            .and_then(|t| json::parse(&t))
-        {
-            Some(d) if d.truthy() => rows.extend(cost_rows(d.at("fleet_cost"))),
-            _ => bad.push(f),
-        }
-    }
-    (rows, bad)
-}
-
-/// The entry's `by_sid`: each session's dollars added up over its rows.
-fn by_sid(rows: &[Value]) -> HashMap<String, Value> {
-    let mut groups: HashMap<String, Vec<&Value>> = HashMap::new();
-    for r in rows {
-        groups
-            .entry(entry_key(r.at("sid")))
-            .or_default()
-            .push(r.at("usd"));
-    }
-    groups.into_iter().map(|(k, v)| (k, add(v))).collect()
-}
-
-/// canary dream: one row per model over trial.tsv's sweeps on or after `since` (a `%F` day). A
-/// sweep's cost is its session's snapshot days added up, or its live 24h row when that is larger;
-/// trial.tsv's own cost column is not read.
-pub fn dream(trial: &str, since: &str, snap: &[Value], live: &[Value]) -> Vec<Value> {
-    let (snap, live) = (by_sid(snap), by_sid(live));
-    // jq's max: null sorts below any number, so a missing day loses to the other
-    let best = |sid: &str| max_of([snap.get(sid), live.get(sid)].into_iter().flatten());
-    let num_or_0 = |t: &str| json::tonumber(t).unwrap_or(Value::Num(0.0));
-    let sweeps: Vec<[Value; 5]> = trial
-        .split('\n')
-        .map(|l| l.split('\t').collect::<Vec<_>>())
-        .filter(|f| f.len() >= 8 && f[0] >= since)
-        .map(|f| [s(f[2]), best(f[3]), s(f[5]), num_or_0(f[6]), num_or_0(f[7])])
-        .collect();
-    json::group_by(sweeps, |r| r[0].clone())
-        .into_iter()
-        .map(|g| {
-            let len = g.len() as f64;
-            let costs: Vec<&Value> = g
-                .iter()
-                .map(|r| &r[1])
-                .filter(|v| **v != Value::Null)
-                .collect();
-            let costed = costs.len() as f64;
-            let total = add(costs.iter().copied()).as_f64().unwrap_or(0.0);
-            let lessons = add(g.iter().map(|r| &r[3])).as_f64().unwrap_or(0.0);
-            let refused = g
-                .iter()
-                .filter(|r| r[4].as_f64().is_some_and(|x| x > 0.0))
-                .count();
-            let stalled = g
-                .iter()
-                .filter(|r| matches!(r[2].as_str(), Some("FAILED" | "STALLED")))
-                .count();
-            Value::obj(vec![
-                ("model", g[0][0].clone()),
-                ("sweeps", cnt(g.len())),
-                ("costed", cnt(costs.len())),
-                ("cost_per_sweep", ratio(total, costed)),
-                ("lessons_per_sweep", ratio(lessons, len)),
-                ("refused_share", ratio(refused as f64, len)),
-                ("stalled_share", ratio(stalled as f64, len)),
-            ])
-        })
-        .collect()
-}
-
-/// canary dream's text line for one model row.
-pub fn dream_line(r: &Value) -> String {
-    format!(
-        "{}\t{} sweeps\t${}/sweep over {}\tlessons/sweep {}\trefused {}\tfailed or stalled {}\n",
-        r.at("model").text(),
-        r.at("sweeps").text(),
-        or_dash(r.at("cost_per_sweep")),
-        r.at("costed").text(),
-        or_dash(r.at("lessons_per_sweep")),
-        or_dash(r.at("refused_share")),
-        or_dash(r.at("stalled_share")),
-    )
-}
-
-/// One scored shepherd pass that names its lane.
-struct Pass {
-    at: String,
-    model: String,
-    noop: bool,
-    /// nudges, survived, missed, wrong, parks
-    n: [Value; 5],
-}
-
-/// passes.tsv's scored passes at or after `since` that name a lane (a row from before the lane
-/// columns, or with model `-`, is skipped). Err names a count column that is not a number.
-fn passes_since(passes: &str, since: &str) -> Result<Vec<Pass>, String> {
-    let mut rows = Vec::new();
-    for l in passes.split('\n') {
-        let f: Vec<&str> = l.split('\t').collect();
-        if f.len() < 10 || f[0] < since || f[4].is_empty() || f[4] == "-" {
-            continue;
-        }
-        let num = |i: usize| {
-            json::tonumber(f[i]).ok_or_else(|| format!("{}: {:?} is not a number", f[0], f[i]))
-        };
-        rows.push(Pass {
-            at: f[0].into(),
-            model: f[4].into(),
-            noop: f[2] == "NOOP",
-            n: [num(5)?, num(6)?, num(7)?, num(8)?, num(9)?],
-        });
-    }
-    Ok(rows)
-}
-
-/// A lane's first and last pass.
-fn span(p: &[Pass]) -> (&str, &str) {
-    let at = p.iter().map(|p| p.at.as_str());
-    (at.clone().min().unwrap_or(""), at.max().unwrap_or(""))
-}
-
-/// One lane's row over its passes inside the shared span `from` to `to`.
-fn lane_row(l: &[&Pass], from: &str, to: &str) -> Value {
-    let sum = |i: usize| add(l.iter().map(|p| &p.n[i]));
-    let len = l.len() as f64;
-    let nudges = sum(0);
-    let n = nudges.as_f64().unwrap_or(0.0);
-    let survived = sum(1).as_f64().unwrap_or(0.0);
-    let noop = l.iter().filter(|p| p.noop).count() as f64;
-    Value::obj(vec![
-        ("model", s(&l[0].model)),
-        ("from", s(from)),
-        ("to", s(to)),
-        ("passes", cnt(l.len())),
-        ("noop_share", ratio(noop, len)),
-        ("nudges", nudges),
-        ("progress_share", ratio(n - survived, n)),
-        (
-            "missed_per_pass",
-            ratio(sum(2).as_f64().unwrap_or(0.0), len),
-        ),
-        ("wrong_parks", sum(3)),
-        ("parks", sum(4)),
-    ])
-}
-
-/// canary shepherd: one row per model lane over passes.tsv's passes at or after `since` (`%F
-/// %H:%M`), each cut to the span every lane ran, so a lane's counts are not over a longer stretch
-/// than another's; promote the canary model only on equal scores. Err is the line the verb fails on: lanes that never ran together, or a count
-/// column that is not a number.
-pub fn shepherd(passes: &str, since: &str, days: i64) -> Result<Vec<Value>, String> {
-    let lanes = json::group_by(passes_since(passes, since)?, |p| s(&p.model));
-    let spans: Vec<(&str, &str)> = lanes.iter().map(|l| span(l)).collect();
-    let Some(from) = spans.iter().map(|s| s.0).max() else {
-        return Ok(Vec::new());
-    };
-    let to = spans.iter().map(|s| s.1).min().unwrap_or("");
-    if from > to {
-        let each: Vec<String> = lanes
-            .iter()
-            .zip(&spans)
-            .map(|(l, (a, b))| format!("{} {a} to {b}", l[0].model))
-            .collect();
-        return Err(format!(
-            "the lanes share no span ({}): they never ran together in these {days} days",
-            each.join(", ")
-        ));
-    }
-    // A lane with no pass inside the shared span is left out: the jq it replaces failed on one
-    // (null arithmetic), so no output depended on it.
-    Ok(lanes
-        .iter()
-        .map(|l| {
-            l.iter()
-                .filter(|p| p.at.as_str() >= from && p.at.as_str() <= to)
-                .collect::<Vec<_>>()
-        })
-        .filter(|l| !l.is_empty())
-        .map(|l| lane_row(&l, from, to))
-        .collect())
-}
-
-/// canary shepherd's text line for one lane row.
-pub fn shepherd_line(r: &Value) -> String {
-    format!(
-        "{}\t{} passes\tnoop {}\t{} nudges\tprogress {}\tmissed/pass {}\twrong parks {}/{}\t{} to {}\n",
-        r.at("model").text(),
-        r.at("passes").text(),
-        or_dash(r.at("noop_share")),
-        r.at("nudges").text(),
-        or_dash(r.at("progress_share")),
-        or_dash(r.at("missed_per_pass")),
-        r.at("wrong_parks").text(),
-        r.at("parks").text(),
-        r.at("from").text(),
-        r.at("to").text(),
-    )
-}
 
 /// The ablation settings canary ablate needs: a task list, reps of at least 1, the prune gain.
 pub fn ablation_ok(cfg: &Value) -> bool {
@@ -560,8 +320,15 @@ fn vs_ci(a: &Value, b: &Value) -> Value {
 }
 
 /// canary_lanes: one row per harness, model, effort and context over every graded score, joined
-/// to the newest outcome of its session; with `pts` (task id -> size), one per lane and size.
-pub fn lanes(scores: Vec<Value>, outcomes: &[Value], pts: Option<&[Value]>) -> Vec<Value> {
+/// to the newest outcome of its session; with `pts` (task id -> size), one per lane and size; with
+/// `version`, one per lane and the Claude Code version its runs recorded (`cc_version`, null before
+/// score recorded it), so two models compare under one version.
+pub fn lanes(
+    scores: Vec<Value>,
+    outcomes: &[Value],
+    pts: Option<&[Value]>,
+    version: bool,
+) -> Vec<Value> {
     let k = graded(scores);
     let base: Vec<&Canary> = k
         .iter()
@@ -579,6 +346,7 @@ pub fn lanes(scores: Vec<Value>, outcomes: &[Value], pts: Option<&[Value]>) -> V
         }),
         bt: json::unique(base.iter().map(|g| g.row.at("id").clone()).collect()),
         base,
+        version,
     };
     let mut keyed: Vec<(Value, &Canary)> = k.iter().map(|g| (l.key(&g.row), g)).collect();
     keyed.sort_by(|a, b| json::cmp(&a.0, &b.0));
@@ -599,6 +367,7 @@ struct Lanes<'a> {
     size: Option<HashMap<&'a str, &'a Value>>,
     base: Vec<&'a Canary>,
     bt: Vec<Value>,
+    version: bool,
 }
 
 impl Lanes<'_> {
@@ -609,7 +378,8 @@ impl Lanes<'_> {
         Some(m.get(id).map_or(Value::Null, |v| (*v).clone()))
     }
 
-    /// The group_by key: harness, model, effort, a context other than full, then the size.
+    /// The group_by key: harness, model, effort, a context other than full, the Claude Code version
+    /// when by version, then the size.
     fn key(&self, r: &Value) -> Value {
         let none = s("");
         let ctx = match r.or("context", &none) {
@@ -622,6 +392,9 @@ impl Lanes<'_> {
             r.or("effort", &none).clone(),
             ctx,
         ];
+        if self.version {
+            key.push(r.at("cc_version").clone());
+        }
         key.extend(
             self.pts_of(r)
                 .map(|p| if p.truthy() { p } else { Value::Num(0.0) }),
@@ -639,6 +412,9 @@ impl Lanes<'_> {
         put(&mut o, "effort", first.or("effort", &Value::Null).clone());
         if first.at("context").truthy() && first.at("context") != &s("full") {
             put(&mut o, "context", first.at("context").clone());
+        }
+        if self.version {
+            put(&mut o, "cc_version", first.at("cc_version").clone());
         }
         if let Some(p) = self.pts_of(first) {
             put(&mut o, "pts", p);
@@ -755,6 +531,9 @@ pub fn lane_line(r: &Value) -> String {
         if kv.iter().any(|(k, _)| k == "pts") {
             l += &format!("\t{} pts", or_dash(r.at("pts")));
         }
+        if kv.iter().any(|(k, _)| k == "cc_version") {
+            l += &format!("\tcc {}", or_dash(r.at("cc_version")));
+        }
     }
     l += &format!("\t{} runs", r.at("runs").text());
     if n("not_run") > 0.0 {
@@ -823,70 +602,6 @@ mod tests {
 
     fn v(t: &str) -> Value {
         json::parse(t).unwrap()
-    }
-
-    #[test]
-    fn dream_costs_each_sweep_by_its_session_not_the_trial_column() {
-        let trial = "2026-11-18\ta\topus\ts1\t99\tWORKED\t2\t0\n\
-                     2026-11-19\tb\topus\ts2\t99\tSTALLED\t0\t1\n\
-                     2026-11-19\tc\tsonnet\ts3\t99\tWORKED\t1\t0\n\
-                     2026-11-19\td\tsonnet\t-\t-\tFAILED\t-\t-\n\
-                     2026-10-01\te\tsonnet\ts0\t99\tWORKED\t9\t9\n";
-        let snap: Vec<Value> = [r#"{"sid":"s1","usd":1.5}"#, r#"{"sid":"s9","usd":7}"#]
-            .into_iter()
-            .chain([r#"{"sid":"s1","usd":0.5}"#, r#"{"sid":"s2","usd":1.0}"#])
-            .map(v)
-            .collect();
-        let live = cost_rows(&v(
-            r#"{"by_session":[{"sid":"s2","usd":0.4},{"sid":"s1","usd":3.0},{"sid":"s3","usd":0.5}]}"#,
-        ));
-        let got: Vec<String> = dream(trial, "2026-11-06", &snap, &live)
-            .iter()
-            .map(Value::to_json)
-            .collect();
-        assert_eq!(
-            got,
-            [
-                r#"{"model":"opus","sweeps":2,"costed":2,"cost_per_sweep":2,"lessons_per_sweep":1,"refused_share":0.5,"stalled_share":0.5}"#,
-                r#"{"model":"sonnet","sweeps":2,"costed":1,"cost_per_sweep":0.5,"lessons_per_sweep":0.5,"refused_share":0,"stalled_share":0.5}"#
-            ]
-        );
-        let line = dream_line(&dream(trial, "2026-11-06", &snap, &live)[1]);
-        assert_eq!(
-            line,
-            "sonnet\t2 sweeps\t$0.5/sweep over 1\tlessons/sweep 0.5\trefused 0\tfailed or stalled 0.5\n"
-        );
-    }
-
-    #[test]
-    fn shepherd_cuts_each_lane_to_the_shared_span_and_refuses_lanes_apart() {
-        let passes = "2026-11-06 09:50\tp9\tWORKED\tx\tsonnet\t1\t0\t0\t0\t0\n\
-                      2026-11-06 10:00\tp1\tWORKED\tx\topus\t2\t0\t0\t0\t1\n\
-                      2026-11-06 10:15\tp2\tNOOP\tx\topus\t0\t0\t0\t0\t0\n\
-                      2026-11-06 10:30\tp3\tWORKED\tx\tsonnet\t2\t1\t1\t1\t1\n\
-                      2026-11-06 10:45\tp4\tWORKED\tx\n\
-                      2026-11-06 10:50\tp5\tWORKED\tx\t-\t1\t0\t0\t0\t0\n\
-                      2026-11-06 11:30\tp6\tWORKED\tx\topus\t1\t1\t3\t0\t0\n";
-        let got: Vec<String> = shepherd(passes, "2026-10-31 12:00", 7)
-            .unwrap()
-            .iter()
-            .map(Value::to_json)
-            .collect();
-        assert_eq!(
-            got,
-            [
-                r#"{"model":"opus","from":"2026-11-06 10:00","to":"2026-11-06 10:30","passes":2,"noop_share":0.5,"nudges":2,"progress_share":1,"missed_per_pass":0,"wrong_parks":0,"parks":1}"#,
-                r#"{"model":"sonnet","from":"2026-11-06 10:00","to":"2026-11-06 10:30","passes":1,"noop_share":0,"nudges":2,"progress_share":0.5,"missed_per_pass":1,"wrong_parks":1,"parks":1}"#
-            ]
-        );
-        let apart = "2026-11-06 10:00\tp1\tW\tx\topus\t2\t0\t0\t0\t1\n\
-                     2026-11-06 11:00\tp2\tW\tx\tsonnet\t2\t0\t2\t0\t1\n";
-        assert_eq!(
-            shepherd(apart, "", 7).unwrap_err(),
-            "the lanes share no span (opus 2026-11-06 10:00 to 2026-11-06 10:00, sonnet 2026-11-06 11:00 to 2026-11-06 11:00): they never ran together in these 7 days"
-        );
-        assert!(shepherd("", "", 7).unwrap().is_empty());
-        assert!(shepherd("a\tp\tW\tx\topus\tx\t0\t0\t0\t0", "", 7).is_err());
     }
 
     fn run(cond: &str, epoch: u32, pass: bool) -> Value {
@@ -1112,7 +827,7 @@ mod tests {
     #[test]
     fn lanes_match_the_jq_by_lane_and_by_size() {
         let (tasks, scores, outcomes) = canary_fixture();
-        let by_lane = lanes(scores.clone(), &outcomes, None);
+        let by_lane = lanes(scores.clone(), &outcomes, None, false);
         let json: Vec<String> = by_lane.iter().map(Value::to_json).collect();
         assert_eq!(
             json,
@@ -1140,7 +855,7 @@ mod tests {
             lane_table_row(&by_lane[3]),
             "| claude/sonnet@high | 1 | 0 | 0 | 1 | 0 (0-0.79, n 1) | 1 | 0 (0-0.79, n 1) | 1 (0.21-1, n 1) | overlap | 1 | - | $1.3 | 7 |"
         );
-        let by_size = lanes(scores, &outcomes, Some(&tasks));
+        let by_size = lanes(scores.clone(), &outcomes, Some(&tasks), false);
         assert_eq!(by_size.len(), 7);
         assert_eq!(
             by_size[1].to_json(),
@@ -1158,7 +873,36 @@ mod tests {
             lane_line(&by_size[3]),
             "claude/opus\t3 pts\t2 runs\t1 tasks\tpass 0.5 (0.09-0.91, n 2)\t1 joined\t5 min\t4 turns\t$0.3\t501 tokens"
         );
-        assert!(lanes(Vec::new(), &[], None).is_empty());
+        assert!(lanes(Vec::new(), &[], None, false).is_empty());
+    }
+
+    #[test]
+    fn lanes_split_by_the_claude_code_version_each_run_recorded() {
+        let (_, scores, outcomes) = canary_fixture();
+        let by_lane = lanes(scores.clone(), &outcomes, None, false);
+        let mut versioned = scores;
+        for r in versioned.iter_mut() {
+            match r.at("run").as_str() {
+                Some("r1" | "r2") => r.put("cc_version", s("2.1.356")),
+                Some("r3") => r.put("cc_version", s("2.1.357")),
+                _ => {}
+            }
+        }
+        let by_version = lanes(versioned, &outcomes, None, true);
+        let opus: Vec<String> = by_version
+            .iter()
+            .filter(|r| r.at("model") == &s("opus") && !r.at("context").truthy())
+            .map(lane_line)
+            .collect();
+        assert_eq!(
+            opus,
+            [
+                "claude/opus\tcc 2.1.356\t2 runs\t2 tasks\tpass 0.5 (0.09-0.91, n 2)\t1 joined\t10 min\t10 turns\t$0.5\t1000 tokens",
+                "claude/opus\tcc 2.1.357\t1 runs\t1 tasks\tpass 1 (0.21-1, n 1)\t1 joined\t5 min\t4 turns\t$0.3\t501 tokens"
+            ]
+        );
+        assert_eq!(by_version.len(), by_lane.len() + 1);
+        assert_eq!(lane_line(&by_version[0]).split('\t').nth(1), Some("cc -"));
     }
 
     #[test]

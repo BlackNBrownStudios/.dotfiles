@@ -160,7 +160,7 @@ test("Infra's strip leads the page with nothing pinned above it; each section jo
   doc.getElementById = page;
   Object.assign(ist, { open: {} });
   const instant = { cc: [] };
-  ist.data = { ok: true, at: Date.now() / 1e3, instant, kpis: [{ name: "WATCHES", value: { role: "note", text: "0 tripped" }, detail: { role: "note", text: "" }, sub: { role: "sub", text: "" }, tone: "ok", href: "#alerts/watches" }], down: [], ci: { ...ci }, tables: tables(ci) };
+  ist.data = { ok: true, at: Date.now() / 1e3, instant, kpis: [], down: [], ci: { ...ci }, tables: tables(ci) };
   run(`st.tab = "infra"; st.arg = "machines"; renderInfra()`);
   const main = els["infra-main"].innerHTML;
   const at = (s) => main.indexOf(s);
@@ -172,8 +172,7 @@ test("Infra's strip leads the page with nothing pinned above it; each section jo
   assert.match(main, /data-itab="machines" class="on" [^>]*>Machines<\/button>/);
   assert.match(main, /data-itab="jobs" [^>]*>Jobs<\/button>/);
   // The open inner tab shows; another one's sections are in the page, hidden.
-  assert.match(main, /<div data-in="machines"><div class="kb-tiles roomy">[\s\S]*<h2 class="sec" id="sec-machines">/);
-  assert.match(main, /href="#alerts\/watches"/, "the watches tile opens Alerts' Watches");
+  assert.match(main, /<div data-in="machines"><div class="kb-tiles roomy stats">[\s\S]*<h2 class="sec" id="sec-machines">/);
   assert.match(main, /<div data-in="runners" hidden><h2 class="sec bad" id="sec-ci">CI runners /);
   assert.match(main, /<div data-in="runners" hidden><h3 class="sec" id="sec-waiting">Waiting for a runner <span class="n">1 workflow, 1 job<\/span>/, "the head counts workflows and the jobs in them");
   assert.match(main, /<div data-in="runners" hidden><h3 class="sec" id="sec-local">/);
@@ -541,14 +540,16 @@ const glance = { busy: 5, queued: 23, oldest: 1260, done: 759, pass: 0.91,
     line: { role: "note", text: "taken 4.4 of 64 (7%), free 59.6, real use 9.6 (15%)" }, columns: ["TAKEN BY", "PODS", "EACH", "UNITS", "SHARE"],
     rows: [["arc-org-light", "2", "1.69", "3.4", "5%"], ["other", "-", "-", "1.0", "2%"], ["free", "", "", "59.6", "93%"]] }, pending: [{ kind: "arc-org-light", n: 3, cpu: 1.69, mem: 1.3e9 }], alert: "ok", up: 12, expected: 12,
   head: { role: "note", text: "5 running, 23 queued (oldest 21m), taken 4.4/64 units (7%), 12/12 runners up, 759 done 24h, 91% passed" },
+  line: { role: "note", text: "5 running, 23 waiting (oldest 21m), 12/12 runners up" },
+  drain_line: { role: "note", text: "drains in ~17m at 80 jobs/h (light last)" },
   pending_line: { role: "note", text: "waiting for room: arc-org-light x3 (1.69 cpu 1.2G each)" } };
 
 // hub_core::infra::Kpi as /api/infra sends it under kpis (its tone; none for a count with no verdict): the tile's value, lines and hue are
 // judged in Rust (Infra::kpis, tested there against the rollup's rows), so the page only draws.
-const kpi = (name, value, sub, tone, href) => ({ name, value: { role: "note", text: value }, detail: { role: "note", text: "" }, sub: { role: "sub", text: sub }, ...(tone ? { tone } : {}), ...(href ? { href } : {}) });
+const kpi = (name, value, sub, tone) => ({ name, value: { role: "note", text: value }, sub: { role: "sub", text: sub }, ...(tone ? { tone } : {}) });
 const tiles = [kpi("NODES", "13/14", "k3s rollup OK", "ok"), kpi("HEARTBEATS", "22/22", "machines rollup WARN", "warn"),
   kpi("CI RUNNING", "5", "23 queued, 12/12 runners up; ci rollup RED", "bad"), kpi("AGENT RUNNERS", "6 failed", "of 122; agents rollup NO DATA", "neutral"),
-  kpi("WATCHES", "13 tripped", "of 133, 0 stale; watches rollup WARN", "warn", "#alerts/watches"), kpi("SESSIONS", "3/9", "working, 0 need you", null)];
+  kpi("COUNT", "3", "", null)];
 test("the Infra tiles draw hub_core's kpis: its value, its lines and its level's hue", () => {
   const h = run(`kpis(${JSON.stringify(tiles)})`);
   const hue = (name) => h.match(new RegExp(`--c:var\\((--[a-z0-9-]+)\\)"><span class="tl">${name}`))?.[1];
@@ -556,16 +557,15 @@ test("the Infra tiles draw hub_core's kpis: its value, its lines and its level's
   assert.equal(hue("HEARTBEATS"), "--b-stalled");
   assert.equal(hue("CI RUNNING"), "--b-needs");
   assert.equal(hue("AGENT RUNNERS"), "--c-other", "no data is its own hue, never green");
-  assert.equal(hue("SESSIONS"), "--b-working", "a count with no verdict is not red or green");
+  assert.equal(hue("COUNT"), "--b-working", "a count with no verdict is not red or green");
   assert.match(h, /AGENT RUNNERS<\/span><span class="tv">6 failed<\/span><span class="ts1">of 122; agents rollup NO DATA/);
   assert.match(h, /CI RUNNING[\s\S]*?>5<[\s\S]*?23 queued, 12\/12 runners up; ci rollup RED/);
-  assert.match(h, /<a class="kb-tile" href="#alerts\/watches"[^>]*><span class="tl">WATCHES/, "the tile links where the server says");
   assert.doesNotMatch(h, />spend<|on Costs/, "no tile points at another tab: spend is Costs' own");
 });
 
 // tile() escapes the href it is given, as it is drawn into an attribute; a caller passes it raw.
 test("a tile's href is escaped once, so a quote in it cannot open an attribute", () => {
-  const h = run(`kpis(${JSON.stringify([kpi("WATCHES", "1", "", "warn", '#alerts" onmouseover="x')])})`);
+  const h = run(`tile("L", "1", "var(--c1)", "", '#alerts" onmouseover="x')`);
   assert.doesNotMatch(h, /" onmouseover="/);
   assert.match(h, /href="#alerts&quot; onmouseover=&quot;x"/);
   const l = run(`tile("L", "1", "var(--c1)", "", "#a?x=1&y=2")`);
@@ -589,7 +589,7 @@ test("the overall pill keeps the heart's verdict and counts the warn domains bes
 test("the Runners head and the waiting line are hub_core's glance words, drawn as sent", () => {
   Object.assign(ist, { open: {} });
   const s = section({ rows: [], queue: [], red: [], local: LOCAL_OK, glance });
-  assert.match(s, /<div class="cline">5 running, 23 queued \(oldest 21m\), taken 4\.4\/64 units \(7%\), 12\/12 runners up, 759 done 24h, 91% passed<\/div>/);
+  assert.match(s, /<div class="cline" title="5 running, 23 queued \(oldest 21m\), taken 4\.4\/64 units \(7%\), 12\/12 runners up, 759 done 24h, 91% passed">5 running, 23 waiting \(oldest 21m\), 12\/12 runners up<\/div><div class="cline">drains in ~17m at 80 jobs\/h \(light last\)<\/div>/, "a row each, the whole head on hover");
   // The CI POOL block under the head: Rust's head and line beside a bar of the share taken, then
   // TAKEN BY with its cells as sent, a free row last.
   assert.match(s, /<b>CI POOL 64 units \(1 unit = 1 CI core\)<\/b>[\s\S]*?<span style="width:6\.8%;[^"]*"><\/span><\/span> taken 4\.4 of 64 \(7%\), free 59\.6, real use 9\.6 \(15%\)/);
@@ -597,8 +597,8 @@ test("the Runners head and the waiting line are hub_core's glance words, drawn a
   assert.match(s, /<tr><td>arc-org-light<\/td><td class="n">2<\/td><td class="n">1\.69<\/td><td class="n">3\.4<\/td><td class="n">5%<\/td><\/tr><tr><td>other<\/td>/);
   assert.match(s, /<td>free<\/td><td class="n"><\/td><td class="n"><\/td><td class="n">59\.6<\/td><td class="n">93%<\/td>/);
   // No CI node read draws no pool.
-  const bare = section({ rows: [], queue: [], red: [], local: LOCAL_OK, glance: { ...glance, units: null, head: { role: "note", text: "5 running, 23 queued (oldest 21m), -/- runners up, 759 done 24h" } } });
-  assert.match(bare, /5 running, 23 queued \(oldest 21m\), -\/- runners up, 759 done/);
+  const bare = section({ rows: [], queue: [], red: [], local: LOCAL_OK, glance: { ...glance, units: null, line: { role: "note", text: "5 running, 23 waiting (oldest 21m), -/- runners up" } } });
+  assert.match(bare, />5 running, 23 waiting \(oldest 21m\), -\/- runners up</);
   assert.doesNotMatch(bare, /CI POOL/);
   // Pods no CI node has room for: one line under the machines, as Rust says it; none when none wait.
   assert.equal(run(`pendingLine(${JSON.stringify(glance)})`), '<div class="cline warn">waiting for room: arc-org-light x3 (1.69 cpu 1.2G each)</div>');
@@ -607,17 +607,12 @@ test("the Runners head and the waiting line are hub_core's glance words, drawn a
 
 // hub_core::workload::Space as /api/infra sends it under space, and its table's rows (HostSpace)
 // under tables.space.
-// A Space head figure (workload::Stat): its value a note, its unit a sub.
-const stat = (name, value, sub, warn = false) => ({ name, value: sh(value), sub: { role: "sub", text: sub }, warn });
 const SPACE_KEYS = ["machine", "cores", "free", "runaway", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk"];
 const space = {
-  stats: [stat("CORES", "54 of 236", "busy"), stat("MEM", "310 of 640G", ""),
-    stat("DISK", "3.1 of 9.8T", "free"), stat("READ", "17 of 19", "machines"),
-    stat("OTHER", "12%", "of busy", true)],
+  other_line: sh("other 12% of busy"), other_warn: true,
   no_split_note: sh("no split: openwrt-router (no node inventory there)"),
   no_owner_note: sh("no owner reading: mac-mini (other names no process there)"),
   notes: sh("agents: run units 6 of 16"),
-  done: 759, done_link: "#infra",
   labels: { machine: "machine", cores: "cores", free: "free", c1: "ci", c2: "trader", other: "other", mem: "mem free", disk: "disk free", runaway: "runaway" },
   columns: [{ key: "c1", class: "ci", note: "" }, { key: "c2", class: "trader", note: "" }, { key: "other", class: "other", note: "also holds docker" }],
 };
@@ -640,13 +635,9 @@ const spaceOf = (sp, rows) => {
 
 test("Space is one shared table, a row per machine, its class columns the served labels", () => {
   const h = spaceOf(space, spaceRows);
-  assert.match(h, /^<h3 class="sec">Space <span class="n">2<\/span><\/h3>/);
-  assert.match(h, /<div class="kb-tiles roomy stats"><div class="kb-tile" style="--c:var\(--b-working\)"><span class="tl">CORES<\/span><span class="tv">54 of 236<\/span><span class="ts1">busy<\/span><\/div>/);
-  assert.match(h, /<span class="tl">DISK<\/span><span class="tv">3\.1 of 9\.8T<\/span><span class="ts1">free<\/span>/);
-  assert.match(h, /<span class="tl">READ<\/span><span class="tv">17 of 19<\/span><span class="ts1">machines<\/span>/);
-  assert.match(h, /--c:var\(--b-stalled\)"><span class="tl">OTHER<\/span><span class="tv">12%<\/span>/, "other's share is amber past its bound");
-  assert.doesNotMatch(h, /disk 3\.1 of 9\.8T free, 17/, "no run-on head line");
-  assert.match(h, /<div class="muted">done <a class="tl" href="#infra">24h 759<\/a><\/div>/);
+  assert.match(h, /^<h3 class="sec warn">Space <span class="n">2<\/span><\/h3>/);
+  assert.doesNotMatch(h, /kb-tile|done/, "its figures are in the page's one tile row, and jobs done are Job kinds'");
+  assert.match(h, /<\/h3><div class="cline warn">other 12% of busy<\/div>/, "other's share is a line past its bound");
   // The headers come from the read: the classes it names, in its order; an empty slot is not drawn.
   const heads = [...h.matchAll(/data-label="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(heads, ["machine", "cores", "free", "runaway", "ci", "trader", "other", "mem free", "disk free"]);
@@ -665,17 +656,32 @@ test("Space is one shared table, a row per machine, its class columns the served
   assert.match(h, /agents: run units 6 of 16<\/div><div class="muted">no split: openwrt-router \(no node inventory there\)<\/div><div class="muted">no owner reading: mac-mini \(other names no process there\)<\/div>$/);
 });
 
-test("Space's other share is a plain tile under its bound and says no data before the first read", () => {
-  const calm = { ...space, stats: space.stats.map((x) => ({ ...x, warn: false })) };
-  assert.match(spaceOf(calm, spaceRows), /--c:var\(--b-working\)"><span class="tl">OTHER<\/span>/);
+test("Space says nothing of other's share under its bound, and no data before the first read", () => {
+  const calm = spaceOf({ ...space, other_warn: false }, spaceRows);
+  assert.match(calm, /^<h3 class="sec">Space /, "the title is hued only while the line holds");
+  assert.doesNotMatch(calm, /of busy/);
   assert.match(run("spaceSection(null)"), /Space <span class="n">no data<\/span>[\s\S]*<div class="empty">no data<\/div>/);
-  const unread = (name) => stat(name, "no data", "");
-  const bare = spaceOf({ ...space, labels: {}, columns: [], notes: sh(""), stats: [unread("CORES"), unread("MEM"), unread("DISK"), stat("READ", "0 of 0", "machines")], done: 0 }, []);
-  assert.match(bare, /<span class="tl">CORES<\/span><span class="tv">no data<\/span>/);
-  assert.match(bare, /<span class="tv">0 of 0<\/span><span class="ts1">machines<\/span>/);
+  const bare = spaceOf({ ...space, labels: {}, columns: [], notes: sh(""), other_line: sh(""), other_warn: false }, []);
   assert.match(bare, /No machine reports its cores\./);
-  assert.doesNotMatch(bare, /<table/);
-  assert.doesNotMatch(bare, /24h|of busy/, "no jobs done, no badge; no share read, no other");
+  assert.doesNotMatch(bare, /<table|of busy/);
+});
+
+// ar-11132: three mechanisms each drew a tile row here (the kpis, Space's head, a table's states).
+test("Machines has one tile row: the kpis, and its tables' states are chips", () => {
+  const h = run(`kpis(${JSON.stringify([...tiles.slice(0, 4), kpi("CORES", "54 of 236", "busy")])})`);
+  assert.deepEqual([...h.matchAll(/class="tl">([^<]+)/g)].map((m) => m[1]), ["NODES", "HEARTBEATS", "CI RUNNING", "AGENT RUNNERS", "CORES"]);
+  assert.equal(h.match(/kb-tiles/g).length, 1);
+  assert.match(h, /--c:var\(--b-working\)"><span class="tl">CORES<\/span><span class="tv">54 of 236<\/span><span class="ts1">busy<\/span>/);
+  const states = [{ name: "all", n: 25 }, { name: "no split", n: 4 }];
+  ist.data = { ok: true, space, tables: tables({ rows: [], queue: [] }) };
+  for (const name of ["space", "machines", "pools"]) {
+    const t = tbl([], []);
+    t.table.states = states;
+    ist.data.tables[name] = t;
+    const html = run(`INFRA_T.${name}.html()`);
+    assert.match(html, /<div class="seg fseg">.*no split <span class="n">4<\/span>/, name);
+    assert.doesNotMatch(html, /kb-tile/, name);
+  }
 });
 
 test("a machine's BOOKED cell hover is its split by class, and no split has no hover", () => {

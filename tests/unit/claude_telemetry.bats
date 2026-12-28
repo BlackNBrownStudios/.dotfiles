@@ -254,6 +254,53 @@ launch_env() {
   assert_output --partial '-u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_SESSION_ATTENDED'
 }
 
+# The launch line from a pristine env whose getent runs $1, with the home address $2 configured (none when
+# empty). Each lookup is logged to $BATS_TEST_TMPDIR/asked, and $n in $1 is its number.
+launch_env_asking() {
+  local home="$BATS_TEST_TMPDIR/home"
+  mkdir -p "$home/.config/command-center"
+  [ -z "$2" ] || echo "CC_OTLP_ADDR=$2" > "$home/.config/command-center/env"
+  printf '#!/bin/sh\necho asked >> "%s/asked"\nn=$(wc -l < "%s/asked")\n%s\n' "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" "$1" > "$FAKEBIN/getent"
+  chmod +x "$FAKEBIN/getent"
+  env -i HOME="$home" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" bash -c ". '$SNIP' >/dev/null 2>&1; claude_launch_env"
+}
+asked() { wc -l < "$BATS_TEST_TMPDIR/asked" | tr -d ' '; }
+CUT_THEN='[ "$n" -gt 1 ] || exec sleep 60; '
+
+# ar-11353: a lookup cut at 0.3s was read as off the LAN, so the session exported nothing all its life.
+@test "a cut lookup is asked again, and the home address turns the export on" {
+  run launch_env_asking "$CUT_THEN echo '10.0.0.9   hp-victus.lan'" 10.0.0.9
+  assert_success
+  assert_output --partial 'OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus:4318'
+  assert_output --partial 'OTEL_RESOURCE_ATTRIBUTES='
+}
+
+# Another network's resolver can cache the answer it was too slow to give the first time.
+@test "a cut lookup answered with another address, or with none configured, exports NOTHING" {
+  local home
+  for home in 10.0.0.9 10.0.0.99 ''; do
+    rm -rf "$BATS_TEST_TMPDIR/asked" "$BATS_TEST_TMPDIR/home"
+    run launch_env_asking "$CUT_THEN echo '10.0.0.98   hp-victus.example'" "$home"
+    assert_success
+    refute_output --partial 'OTEL_'
+    refute_output --partial 'CLAUDE_CODE_ENABLE_TELEMETRY'
+  done
+}
+
+@test "a lookup cut twice exports NOTHING, and is not asked a third time" {
+  run launch_env_asking 'exec sleep 60' 10.0.0.9
+  assert_success
+  refute_output --partial 'OTEL_'
+  assert_equal "$(asked)" 2
+}
+
+@test "a definite no is not asked again" {
+  run launch_env_asking 'exit 2' 10.0.0.9
+  assert_success
+  refute_output --partial 'OTEL_'
+  assert_equal "$(asked)" 1
+}
+
 @test "claude_launch_env starts with claude-acct scope, so the session gets its own systemd scope" {
   run launch_env 1
   assert_success
@@ -270,4 +317,37 @@ launch_env() {
   refute_output --partial 'CLAUDE_CODE_SESSION_ID='
   refute_output --partial 'CLAUDE_CODE_CHILD_SESSION='
   assert_output --partial 'OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus:4318'
+}
+
+# program <getent rc> <words...>: the file run as a program from a pristine env, in directory $DIR.
+program() {
+  printf '#!/bin/sh\nexit %s\n' "$1" > "$FAKEBIN/getent"; chmod +x "$FAKEBIN/getent"
+  (cd "$DIR" && env -i HOME="$HOME" PATH="$FAKEBIN:$TIMEOUT_DIR:/usr/bin:/bin" AGENT_QUEUE_ITEM=fix-menu bash "$SNIP" "${@:2}")
+}
+
+@test "run as a program, exec gives a command the file's env and launch adds the queue item label" {
+  DIR="$BATS_TEST_TMPDIR"
+  run program 0 exec sh -c 'echo "$CLAUDE_CODE_ARTIFACT $OTEL_RESOURCE_ATTRIBUTES"; exit 7'
+  assert_failure 7
+  assert_output "0 service.name=claude-code,host.name=$(uname -n)"
+  run program 0 launch printenv OTEL_RESOURCE_ATTRIBUTES
+  assert_success
+  assert_output --partial 'queue.item=fix-menu'
+  # Off the LAN the guard holds for a program too: nothing is exported, and the command still runs.
+  run program 1 launch sh -c 'echo "artifact=$CLAUDE_CODE_ARTIFACT otel=${OTEL_EXPORTER_OTLP_ENDPOINT-unset}"'
+  assert_success
+  assert_output 'artifact=0 otel=unset'
+}
+
+@test "run as a program, launch-env prints claude_launch_env's prefix, and a call with no command is a usage error" {
+  DIR="$BATS_TEST_TMPDIR"
+  run program 0 launch-env "$BATS_TEST_TMPDIR/gone/.my-app"
+  assert_success
+  assert_output --regexp '^claude-acct scope env '
+  assert_output --partial 'project=my-app'
+  for bad in '' exec launch nosuch; do
+    run program 0 $bad
+    assert_failure 2
+    assert_output --partial 'usage: claude-telemetry.sh'
+  done
 }

@@ -167,8 +167,8 @@ SH
   assert_line 'judge_reason: call failed (exit 7): rate limited'
 }
 
-@test "judge: the hour-gate rule is in the policy; a repo-level ci_capacity_ops ask is answered, a fleet-level one is not" {
-  export AGENT_ASK_DELAY_RULES=ci_capacity_ops@repo=0
+@test "judge: the hour-gate rule is in the policy; a ci_capacity_ops ask stays with the human even when DELAY_RULES names it" {
+  export AGENT_ASK_DELAY_RULES='ci_capacity_ops@repo=0 engineering_design@repo=0'
   sandbox_runner_on ask-judge
   local policy="$REPO_ROOT/.config/agent-ask/policy.md"
   # the model reads this text, so the test pins only its anchors: the hour, the cause fix, the doc, the young and unstated gate
@@ -178,20 +178,20 @@ SH
   assert_output --partial '~/.local/src/docs/ci.md'
   assert_output --partial 'only minutes old, or one with no age stated, is not this rule'
   refute_output --regexp '[^ -~]'
-  # a gate past an hour, grounded and reversible at repo level: the judge answers the recommendation
+  # the type is a hard stop, so its row is refused: the card says what the judge would do, and the ask waits
   fake_judge "$(SCORE_TYPE=ci_capacity_ops SCORE_LEVEL=repo score ci_capacity_ops)"
   local id; id="$("$AGENT_ASK" post --project demo --options 'wait=leave it open|investigate=find why the gate queued over an hour' --recommend investigate 'PR 12 gate queued over an hour: wait or investigate?' 2>/dev/null)"
   run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  assert_line 'judge: take-recommend'
+  assert_line 'judge_type: ci_capacity_ops'
+  refute_line --partial 'assume_at:'
+  # negative control: the row beside it is live, so the refusal is the type's own
+  fake_judge "$(SCORE_TYPE=engineering_design SCORE_LEVEL=repo score engineering_design)"
+  id="$("$AGENT_ASK" post --project demo --options 'split=split the file|whole=leave it whole' --recommend split 'split the slow test file?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"
   assert_line 'status: answered'
   assert_line 'answered_by: judge'
-  assert_line 'answer: investigate'
-  assert_line 'judge_type: ci_capacity_ops'
-  # negative control: the same gate scored fleet-wide is not answered, since only repo is live
-  fake_judge "$(SCORE_TYPE=ci_capacity_ops SCORE_LEVEL=fleet score ci_capacity_ops)"
-  id="$("$AGENT_ASK" post --project demo --options 'wait=leave it open|investigate=find why the pool queued over an hour' --recommend investigate 'every gate queued over an hour: wait or investigate?' 2>/dev/null)"
-  run "$AGENT_ASK" show "$id"
-  assert_line 'status: pending'
-  assert_line 'judge_type: ci_capacity_ops'
 }
 
 @test "judge: other is never live, even when DELAY_RULES names it" {

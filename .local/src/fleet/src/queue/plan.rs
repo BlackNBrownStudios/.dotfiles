@@ -4,9 +4,10 @@
 //!
 //! The markers a line carries: `(with N)` joins phase N's item, `(independent)` waits on --after alone
 //! as an unmarked line does, `(after N[, M]; needs <result>)` waits on the items of those phases, wherever their lines sit, `(at <date> <HH:MM>)`
-//! holds it to a time. A phase's key is its words without those markers and the PR ticks a landing
+//! holds it to a time, `(urgent)` asks for its item to file at urgent (additem::may_mark_urgent). A phase's key is its words without those markers and the PR ticks a landing
 //! appends, so it is found again when lines move or are reworded around it (ar-3190, ar-7789).
 
+use super::planafter::unread_after;
 use super::planscan::same_plan;
 use crate::ere::word_char;
 use crate::json::{self, Value};
@@ -111,7 +112,7 @@ fn with_at(b: &[u8], i: usize) -> Option<(usize, u64)> {
 }
 
 /// `\(after [Pp]?[0-9][^)]*\)` at `i`: its end.
-fn after_at(b: &[u8], i: usize) -> Option<usize> {
+pub(super) fn after_at(b: &[u8], i: usize) -> Option<usize> {
     if !lit(b, i, "(after ") {
         return None;
     }
@@ -126,11 +127,16 @@ fn after_at(b: &[u8], i: usize) -> Option<usize> {
         .map(|p| j + 1 + p + 1)
 }
 
+/// `<open>([;,][^)]*)?\)` at `i`, a marker with no value of its own: its end.
+fn bare_at(b: &[u8], i: usize, open: &str) -> Option<usize> {
+    lit(b, i, open)
+        .then(|| tail_close(b, i + open.len()))
+        .flatten()
+}
+
 /// `\(independent([;,][^)]*)?\)` at `i`: its end.
 fn indep_at(b: &[u8], i: usize) -> Option<usize> {
-    lit(b, i, "(independent")
-        .then(|| tail_close(b, i + 12))
-        .flatten()
+    bare_at(b, i, "(independent")
 }
 
 /// `\(at YYYY-MM-DD HH:MM([;,][^)]*)?\)` at `i`: its end and the `at:YYYY-MM-DDTHH:MM` tag.
@@ -148,6 +154,12 @@ fn at_at(b: &[u8], i: usize) -> Option<(usize, String)> {
     let end = tail_close(b, i + 4 + shape.len())?;
     let s = String::from_utf8_lossy(s);
     Some((end, format!("at:{}T{}", &s[..10], &s[11..])))
+}
+
+/// `\(urgent([;,][^)]*)?\)` at `i`, outside a code span (a line may name the marker): its end.
+fn urgent_at(b: &[u8], i: usize) -> Option<usize> {
+    let end = bare_at(b, i, "(urgent")?;
+    (b[..i].iter().filter(|&&c| c == b'`').count() % 2 == 0).then_some(end)
 }
 
 /// The first match of a marker anywhere in `s` (jq's `capture`/`test` of it).
@@ -174,11 +186,12 @@ fn strip(s: &str, m: impl Fn(&[u8], usize) -> Option<usize>) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
-/// phase_unmarked: the line without its wait markers, each with the space before it.
+/// phase_unmarked: the line without its markers, each with the space before it.
 pub fn unmarked(s: &str) -> String {
     let s = strip(s, |b, i| with_at(b, i).map(|(e, _)| e));
     let s = strip(&s, after_at);
     let s = strip(&s, indep_at);
+    let s = strip(&s, urgent_at);
     strip(&s, |b, i| at_at(b, i).map(|(e, _)| e))
 }
 
@@ -334,7 +347,7 @@ fn has_word(s: &str, words: &[&str]) -> bool {
 }
 
 /// `sub("; *needs .*$"; "")`: the text before the first `; needs <result>`.
-fn before_needs(s: &str) -> &str {
+pub(super) fn before_needs(s: &str) -> &str {
     let b = s.as_bytes();
     let cut = (0..b.len()).find(|&i| {
         b[i] == b';' && {
@@ -346,7 +359,7 @@ fn before_needs(s: &str) -> &str {
 }
 
 /// `sub(" *;.*$"; "")`: the phase list of a marker, before its first `;` and the spaces before it.
-fn before_semicolon(s: &str) -> &str {
+pub(super) fn before_semicolon(s: &str) -> &str {
     match s.find(';') {
         Some(k) => s[..k].trim_end_matches(' '),
         None => s,
@@ -369,6 +382,9 @@ fn after_marker(p: &Phase) -> Result<Vec<u64>, String> {
         }
     }
     let n = n_text(&p.n);
+    if let Some(body) = unread_after(&p.name) {
+        return Err(format!("phase {n}: (after {body}) names no phase number, so it would hold nothing; for a phase of this plan write (after N; needs <result>); for a PR or a row outside it, take the marker off and queue the phase with its wait: agent-queue add --plan <plan> --phase P{n} --after <its row id or item slug>, or --tags pr:<owner>/<repo>#<N>"));
+    }
     let m = match found.as_slice() {
         [] => return Ok(Vec::new()),
         [m] => *m,
@@ -408,6 +424,7 @@ struct Line<'a> {
     indep: bool,
     after: Vec<u64>,
     at: Option<String>,
+    urgent: bool,
 }
 
 /// One queue item of the plan's open phases: the phases it carries and what it waits on.
@@ -422,6 +439,8 @@ pub struct Group {
     pub phases: Vec<u64>,
     /// Its first phase's `at:` tag, empty with none.
     pub at: String,
+    /// A line of it carries `(urgent)`.
+    pub urgent: bool,
     pub names: Vec<String>,
 }
 
@@ -490,6 +509,7 @@ impl Group {
                 Value::Arr(self.phases.iter().map(|&n| Value::Num(n as f64)).collect()),
             ),
             ("at", Value::Str(self.at.clone())),
+            ("urgent", Value::Bool(self.urgent)),
             ("names", strs(self.names.clone())),
             ("titles", strs(self.titles())),
             ("full", Value::Str(self.full())),
@@ -550,6 +570,7 @@ pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
             marked: ls[0].indep || !ls[0].after.is_empty(),
             phases: ls.iter().filter_map(|l| n_num(&l.p.n)).collect(),
             at: ls[0].at.clone().unwrap_or_default(),
+            urgent: ls.iter().any(|l| l.urgent),
             names: ls.iter().map(|l| bare_name(&l.p.name)).collect(),
         })
         .collect())
@@ -571,6 +592,7 @@ fn lines_of(list: &[Phase]) -> Result<Vec<Line<'_>>, String> {
                 Vec::new()
             },
             at: first(&p.name, at_at).map(|(_, t)| t),
+            urgent: first(&p.name, urgent_at).is_some(),
         });
     }
     Ok(lines)
@@ -711,9 +733,15 @@ const BRIEF_TAIL: &str = ". Read the plan whole, then do ONLY ";
 /// The phase titles in a brief item_rows wrote, from its text after `of the plan `: none for a brief
 /// of another plan than `plan`, or one written by hand (it lacks item_rows' own sentence).
 pub fn brief_titles(rest: &str, plan: &str) -> Option<String> {
+    let (path, titles) = written_titles(rest)?;
+    same_plan(path, plan).then_some(titles)
+}
+
+/// The path and the phase titles of a brief item_rows wrote, whatever plan it names.
+pub(super) fn written_titles(rest: &str) -> Option<(&str, String)> {
     let (path, words) = rest.split_once(": ")?;
     let (titles, _) = words.split_once(BRIEF_TAIL)?;
-    same_plan(path, plan).then(|| one_line(titles))
+    Some((path, one_line(titles)))
 }
 
 /// The titles item_rows gives `p`, with and without what a landing appended to its line (its PR
@@ -762,7 +790,7 @@ const FILLER: [&str; 12] = [
 ];
 
 /// The words of `s` that tell one phase from another: three characters or more, lower case, no [`FILLER`].
-fn words(s: &str) -> HashSet<String> {
+pub(super) fn words(s: &str) -> HashSet<String> {
     s.split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.chars().count() > 2)
         .map(str::to_lowercase)
@@ -813,7 +841,7 @@ pub fn goal_check_line(l: &str) -> bool {
 }
 
 /// plan_item_rows: one TSV row per item of plan_groups' output: slug, dep, phases, brief, the full
-/// name, the names joined by ` | `, and the at: tag (empty with none).
+/// name, the names joined by ` | `, the at: tag (empty with none), and `urgent` for a marked item.
 pub fn item_rows(prefix: &str, plan: &str, groups: &Value) -> Result<Vec<String>, String> {
     let Value::Arr(gs) = groups else {
         return Err("the groups on stdin are not an array".into());
@@ -843,6 +871,10 @@ pub fn item_rows(prefix: &str, plan: &str, groups: &Value) -> Result<Vec<String>
                 g.at("full").clone(),
                 Value::Str(text(g.at("names")).join(" | ")),
                 g.at("at").clone(),
+                Value::Str(match g.at("urgent") {
+                    Value::Bool(true) => "urgent".into(),
+                    _ => String::new(),
+                }),
             ];
             Ok(cells
                 .iter()
@@ -1073,6 +1105,22 @@ mod tests {
     }
 
     #[test]
+    fn a_marker_that_names_no_phase_number_is_refused_and_prose_is_not() {
+        let one = |name: &str| deps(&[("open", name)]);
+        // The line that started while #6784 was still open (ar-11241).
+        assert_eq!(
+            one("P1 build-run (after #6784; needs its `build_run`)").unwrap_err(),
+            "phase 1: (after #6784; needs its `build_run`) names no phase number, so it would hold nothing; for a phase of this plan write (after N; needs <result>); for a PR or a row outside it, take the marker off and queue the phase with its wait: agent-queue add --plan <plan> --phase P1 --after <its row id or item slug>, or --tags pr:<owner>/<repo>#<N>"
+        );
+        assert_eq!(
+            one("P1 a (after the session line)"),
+            Ok(vec![g("base", &[1])])
+        );
+        // A landed line's words hold nothing back.
+        assert!(deps(&[("done", "P1 a (after #5)"), ("open", "P2 b")]).is_ok());
+    }
+
+    #[test]
     fn a_marker_may_name_a_phase_lower_in_the_checklist() {
         // The hamster plan's P94 (after 114, 167) sat above P114 (ar-10699): the walk cuts 114 first.
         let got = deps(&[
@@ -1177,7 +1225,7 @@ mod tests {
         assert_eq!(gs[0].full(), "fix the thing. More words here; the other");
         assert_eq!(
             gs[0].to_value().to_json(),
-            r#"{"dep":"base","marked":false,"phases":[1,2],"at":"at:2026-12-01T09:30","names":["fix the thing. More words here","the other"],"titles":["fix the thing","the other"],"full":"fix the thing. More words here; the other"}"#
+            r#"{"dep":"base","marked":false,"phases":[1,2],"at":"at:2026-12-01T09:30","urgent":false,"names":["fix the thing. More words here","the other"],"titles":["fix the thing","the other"],"full":"fix the thing. More words here; the other"}"#
         );
         assert_eq!(bare_name("3. step three"), "step three");
         assert_eq!(bare_name("3) step three"), "step three");
@@ -1221,6 +1269,36 @@ mod tests {
         assert_eq!(cells[4], "one. detail; two\\tx");
         assert_eq!(cells[5], "one. detail | two\\tx");
         assert_eq!(cells[6], "");
+        assert_eq!(cells[7], "");
+    }
+
+    #[test]
+    fn an_urgent_marker_marks_its_item_and_leaves_no_word_in_it() {
+        let gs = groups(&list(&[
+            (
+                "open",
+                "P1 fix the crash (urgent; a player hit it) (independent)",
+            ),
+            ("open", "P2 release it (after 1; needs the fix)"),
+            ("open", "P3 rank the (urgent seat) row"),
+            ("open", "P4 document the `(urgent)` mark"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            gs.iter().map(|g| g.urgent).collect::<Vec<_>>(),
+            vec![true, false, false, false]
+        );
+        assert_eq!(gs[3].names, vec!["document the `(urgent)` mark"]);
+        assert_eq!(gs[0].names, vec!["fix the crash"]);
+        assert_eq!(gs[2].names, vec!["rank the (urgent seat) row"]);
+        assert_eq!(
+            phase_key("P1 fix (urgent) the crash (#12)"),
+            "P1 fix the crash"
+        );
+        let v = Value::Arr(gs.iter().map(Group::to_value).collect());
+        let rows = item_rows("pre", "/p/plan.md", &v).unwrap();
+        assert_eq!(rows[0].split('\t').nth(7), Some("urgent"));
+        assert_eq!(rows[1].split('\t').nth(7), Some(""));
     }
 
     #[test]

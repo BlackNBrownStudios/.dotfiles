@@ -663,6 +663,8 @@ EOS
   git -C "$MAIN" branch agent-7 origin/main              # merged, checked out nowhere
   git -C "$MAIN" branch worktree-agent-ab12 origin/main  # same, the harness's name
   git -C "$MAIN" branch agent-4-261110-120000 origin/main  # same, a stamped cut
+  git -C "$MAIN" branch agent-104 origin/main            # same, past two digits
+  git -C "$MAIN" branch agent-104-261222-120000 origin/main
   git -C "$MAIN" branch agent-5-hotfix origin/main       # merged, agent-shaped, not a slot
   git -C "$MAIN" branch feature origin/main              # merged, but not a slot branch
   git -C "$MAIN" branch agent-8 origin/main
@@ -680,6 +682,8 @@ EOS
   assert_output --partial 'deleted agent-7'
   assert_output --partial 'deleted worktree-agent-ab12'
   assert_output --partial 'deleted agent-4-261110-120000'
+  assert_line 'repo: deleted agent-104'
+  assert_line 'repo: deleted agent-104-261222-120000'
   refute_output --partial 'agent-5-hotfix'
   refute_output --partial 'agent-3'
   git -C "$MAIN" rev-parse --verify --quiet agent-7 >/dev/null && fail "merged slot branch survived gc"

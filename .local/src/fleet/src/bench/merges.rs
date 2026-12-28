@@ -1,9 +1,10 @@
 //! merge-rows' choice of checkouts (plan P148): which project and path each project the samples since
-//! a time name is read from. native/throughput_run.rs does the reads: the project map, its index, the
-//! samples, and the git fetch and log over each line printed here.
+//! a time name is read from, and when each merge landed. native/throughput_run.rs does the reads: the
+//! project map, its index, the samples, and the git fetch and log and the PR store of each checkout.
 
 use super::reds::key;
 use super::vals::{each, entry_key};
+use crate::clock::iso_epoch;
 use crate::json::{self, Value};
 use std::collections::BTreeSet;
 
@@ -98,9 +99,60 @@ pub fn merge_paths(
     Ok(checkouts.into_iter().collect())
 }
 
+/// When each merge into `branch` landed, in `[since, until]`: a PR's `merged_at` (`prs`, the PR store's
+/// rows), and the commit date only of a commit no PR merged (`commits`, `<sha> <epoch>` a line). A PR's
+/// own commit can be hours older than its merge: a merge queue pushes the one it built and tested, so by
+/// commit date a landing after a long wait read as 0/h (#6702: built 11:14Z, merged 22:14Z).
+pub fn landed(prs: &[Value], branch: &str, commits: &str, since: i64, until: i64) -> Vec<i64> {
+    let by_pr: BTreeSet<&str> = prs
+        .iter()
+        .filter_map(|p| p.at("merge_sha").as_str())
+        .collect();
+    let merged = prs
+        .iter()
+        .filter(|p| p.at("base").as_str() == Some(branch))
+        .filter_map(|p| iso_epoch(p.at("merged_at").as_str()?));
+    let pushed = commits
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .filter(|(sha, _)| !by_pr.contains(sha))
+        .filter_map(|(_, at)| at.parse().ok());
+    merged
+        .chain(pushed)
+        .filter(|at| (since..=until).contains(at))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pr_lands_at_its_merged_at_and_a_push_at_its_commit_date() {
+        let at = |s: &str| iso_epoch(s).unwrap();
+        let (built, merged) = (at("2026-12-22T11:14:48Z"), at("2026-12-22T22:14:10Z"));
+        let (since, until) = (at("2026-12-22T21:00:00Z"), at("2026-12-22T23:00:00Z"));
+        let prs = json::parse(
+            r#"[{"base":"main","merged_at":"2026-12-22T22:14:10Z","merge_sha":"aa"},
+                {"base":"side","merged_at":"2026-12-22T22:20:00Z","merge_sha":"bb"},
+                {"base":"main","merged_at":"2026-12-22T23:30:00Z","merge_sha":"cc"}]"#,
+        )
+        .unwrap();
+        let prs = prs.items();
+        // The queue's old commit is outside the window; cc's is inside, but its PR merged after it.
+        let pushed = until - 60;
+        let commits = format!("cc {}\ndd {pushed}\naa {built}\n", until - 30);
+        assert_eq!(
+            landed(prs, "main", &commits, since, until),
+            [merged, pushed]
+        );
+        // NEGATIVE CONTROL: at its commit's own hour the PR had not merged
+        let early = landed(prs, "main", &commits, built - 60, built + 3600);
+        assert!(early.is_empty(), "{early:?}");
+        // a repo the store does not list counts its commits
+        let commits = format!("aa {built}");
+        assert_eq!(landed(&[], "main", &commits, built - 60, until), [built]);
+    }
 
     #[test]
     fn merge_paths_reads_direct_then_longest_base_then_none() {

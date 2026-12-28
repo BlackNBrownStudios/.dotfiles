@@ -109,7 +109,7 @@ pub fn ids(f: &Path) -> Result<BTreeSet<String>, String> {
 }
 
 /// The newest value's text for each string session id, by session id: the one seen last, and on a tie
-/// the later one, files in the order given and values in file order (so_newest's rule: a session can
+/// the later one, files in the order given and values in file order (a session can
 /// have rows under two projects, and the path that sorts last may hold the older). With `only`, just those sessions. A
 /// value with a null or no session id is skipped; one that is not JSON or not an object fails it.
 pub fn newest(

@@ -72,8 +72,9 @@ const tblPaged = (t, draw) => tblBodyFirst(t, () => draw() + tblPager(t));
 const tblFacets = (t) => { const d = tblDrawn.get(t.facets); return tblSort(t) + t.facets.filter((f) => !d?.has(f.key)).map((f) => tblFacet(f, t.q)).join(""); };
 // The state chips with their counts, the first the view the table opens on (hub-core
 // `Row::in_default`), what each means on hover. A table whose states its own column already says
-// (Home's kind, Sessions' bucket) draws them as this one row (`chips` on tblTab and tblBar), as
-// does the Sessions side list; any other draws them as tiles (tblTiles). A tap on the chip in force
+// (Home's kind, Sessions' bucket), or whose page already leads with its one tile row (Infra
+// Machines), draws them as this one row (`chips` on tblTab and tblBar), as does the Sessions side
+// list; any other draws them as tiles (tblTiles). A tap on the chip in force
 // clears it back to the first, as a tile's does.
 const tblChips = (t) => t.states.map((c, i) => {
   const on = i ? c.name === t.state : !t.state;

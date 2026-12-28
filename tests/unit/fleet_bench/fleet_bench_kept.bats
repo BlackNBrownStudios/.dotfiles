@@ -7,7 +7,7 @@
 # Off the lease holder, kpi plain or --json is the holder's answer over ssh (kept_hop, ar-10106): holder_remote and
 # fleet_host_run are stubs here, the holder named by $SANDBOX/holder and ssh refused while $SANDBOX/refused exists;
 # fleet-lease held (kept_step) agrees, and says no holder is known while $SANDBOX/lease-unknown exists.
-# shard-seconds: 12 (an estimate: thirteen stub cases, about 1 s a test)
+# shard-seconds: 12 (an estimate: fourteen stub cases, about 1 s a test)
 
 bats_require_minimum_version 1.5.0
 
@@ -26,7 +26,7 @@ BENCH_BIN=\$(dirname "\$0")
 say() { printf '%s\n' "\$*" >&2; }
 . "$REPO_ROOT/.local/src/fleet-bench/kept.sh"
 . "$REPO_ROOT/.local/lib/fleet-hosts.sh"   # fleet_ssh_why, the one reader of ssh's failure text
-holder_remote() { [ -s "$SANDBOX/holder" ] && cat "$SANDBOX/holder"; }
+bench_store() { if [ "\$1" != holder-remote ]; then echo "\$1"; else [ -s "$SANDBOX/holder" ] && cat "$SANDBOX/holder"; fi; }
 fleet_host_run() {
   echo "\$FLEET_SSH_TIMEOUT \$*" >> "$SANDBOX/hop.log"
   [ ! -e "$SANDBOX/refused" ] || { echo "kblack0610@192.0.2.1: Permission denied (publickey)." >&2; return 255; }
@@ -34,8 +34,7 @@ fleet_host_run() {
 }
 set -u
 cmd_kpi() { echo "\$*" >> "\$KEPT_RUNS"; [ ! -e "\$KEPT_FAIL" ] || { echo broken; exit 3; }; cat "\$KEPT_SRC"; }
-cmd_ledger() { echo ledger; }
-cmd_rules() { echo rules; }
+ledger_now() { echo ledger; }
 if [ "\$1" = step ]; then kept_step; else verb=\$1; shift; kept "\$verb" "\$@"; fi
 EOF
   printf '#!/usr/bin/env bash\necho "$*" >> "%s"\n[ "$1" != -f ] || shift\nexec "$@"\n' "$SANDBOX/setsid.log" > "$SANDBOX/bin/setsid"
@@ -269,4 +268,18 @@ hops() { grep -c '' "$SANDBOX/hop.log" 2>/dev/null || echo 0; }
   assert_output ''
   [[ $stderr == *"unreadable: kpi answers on the fleet lease holder"* ]]
   assert_equal "$(runs)" 0
+}
+
+@test "an option of the binary's own goes to a build of this checkout, and never to one that is older" {
+  export SPLIT_BIN="$SANDBOX/split"
+  mkdir -p "$SPLIT_BIN"
+  printf '#!/bin/sh\necho "$*" >> "%s/split.log"\n[ "$1" != --version ] || exit $(cat "%s/skew")\necho "native $*"\n' "$SANDBOX" "$SANDBOX" > "$SPLIT_BIN/fleet-bench"
+  chmod +x "$SPLIT_BIN/fleet-bench"
+  echo 0 > "$SANDBOX/skew"
+  run -0 "$SUBJECT" ledger --check
+  assert_output "native ledger --check"
+  echo 3 > "$SANDBOX/skew"
+  : > "$SANDBOX/split.log"
+  run -3 "$SUBJECT" ledger --check
+  assert_equal "$(cat "$SANDBOX/split.log")" --version
 }

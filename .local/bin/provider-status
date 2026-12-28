@@ -22,11 +22,16 @@
 # not be read.
 # Impact is always Statuspage's word (minor, major, critical: degraded, partial outage, major
 # outage); every other kind maps its feed onto it, so the hub and this page level read one scale.
-# Page level: on a nonzero exit the text form ends with one `page: <level>` line, which Sentinel
-# pages the trip at (~/.config/agentctl/SENTINEL.md, "A trip's level"): urgent when an incident is
-# critical (a major outage), high when one is major (a partial outage), normal for a minor one or
-# one with no impact (frequent degradations, as before), or when a feed or the roster could not
-# be read.
+# Page level: on exit 1 the text form ends with one `page: <level>` line, which Sentinel pages the
+# trip at (~/.config/agentctl/SENTINEL.md, "A trip's level"): urgent when an incident is critical (a
+# major outage), high when one is major (a partial outage), normal for a minor one or one with no
+# impact (frequent degradations, as before).
+# On exit 2 a feed that did not answer (no connection, 403, 408, 429, 5xx) ends it with one
+# `unreadable: <names>` line instead, which Sentinel reads as UNKNOWN: the watch keeps its state, and
+# reads ERROR once that lasts. Such a page once paged as an open incident (SambaNova, 2026-12-23,
+# ar-11574). A feed or roster row that is ours to repair (moved, a new format, malformed) still trips,
+# with a `reason:` line and `page: normal`, since triage gives only a trip an owner. Neither line goes
+# beside an incident: `unreadable:` would hide its trip.
 # Env: PROVIDER_STATUS_ROSTER, the roster file (default under $XDG_CONFIG_HOME).
 set -uo pipefail
 
@@ -125,10 +130,18 @@ hetzner_incidents() {
 }
 
 # incidents <kind> <url>: the feed's open incidents as a Statuspage-shaped JSON array on stdout
-# ({name, impact, components: [{name}], shortlink}); nonzero when it cannot be read.
+# ({name, impact, components: [{name}], shortlink}); 1 when the feed did not answer, 2 when it
+# answered with something this reader cannot use (moved, a new format, an unknown kind).
 incidents() {
   if [ "$1" = forgejo ]; then forgejo_incidents "$2"; return; fi
-  curl -sf -m 10 --retry 1 --retry-all-errors --retry-delay 5 "$2" > "$tmp/raw" || return 1
+  local code
+  code="$(curl -s -m 10 --retry 1 --retry-all-errors --retry-delay 5 -o "$tmp/raw" -w '%{http_code}' "$2")" || return 1
+  case "$code" in 2??) ;; 403|408|429|5??) return 1 ;; *) return 2 ;; esac
+  parse "$1" || return 2
+}
+
+# parse <kind>: $tmp/raw, one feed's body, as that array
+parse() {
   case "$1" in
     statuspage) jq -ce '.incidents | arrays' "$tmp/raw" 2>/dev/null ;;
     incidentio)
@@ -152,6 +165,7 @@ incidents() {
   esac
 }
 
+: > "$tmp/broken"  # the names of the rows that are ours to repair, one a line
 rows=0 lineno=0 forge_hosts=""
 if [ -r "$ROSTER" ]; then
   while IFS= read -r line <&3 || [ -n "$line" ]; do
@@ -170,21 +184,25 @@ if [ -r "$ROSTER" ]; then
     tabs="${line//[^$'\t']/}"
     if [ "${#tabs}" != 3 ] || [ -z "$relevant" ]; then
       echo "provider-status: $ROSTER:$lineno: not four tab-separated fields" >&2
+      echo "$name" >> "$tmp/broken"
       verdict "$name" "$kind" "https://$host" unreachable '[]'
     elif [ "$kind" = forgejo ] && [ -z "$host" ]; then
       echo "provider-status: $name: fleet-forge hosts lists no Forgejo host" >&2
+      echo "$name" >> "$tmp/broken"
       verdict "$name" "$kind" "fleet-forge hosts" unreachable '[]'
     elif all="$(incidents "$kind" "$feed")" \
        && hits="$(jq -ce "map(select($relevant) | {name, impact, url: (.shortlink // null), components: [.components[]?.name]})" <<<"$all" 2>/dev/null)"; then
       if [ "$hits" = '[]' ]; then verdict "$name" "$kind" "https://$host" ok '[]'
       else verdict "$name" "$kind" "https://$host" incident "$hits"; fi
     else
+      [ $? = 1 ] || echo "$name" >> "$tmp/broken"
       verdict "$name" "$kind" "https://$host" unreachable '[]'
     fi
   done 3< "$ROSTER"
 fi
 if [ "$rows" = 0 ]; then
   echo "provider-status: no roster rows${only[*]:+ named ${only[*]}} in $ROSTER" >&2
+  echo roster >> "$tmp/broken"
   verdict roster roster "$ROSTER" unreachable '[]'
 fi
 
@@ -193,9 +211,13 @@ if [ "$json" = 1 ]; then
 else
   jq -r 'if .state == "unreachable" then "UNREACHABLE \(.name): \(.page | ltrimstr("https://"))"
     else .incidents[] as $i | "\(.name): \($i.name) (\($i.impact))" end' "$tmp/rows"
-  [ "$rc" = 0 ] || jq -rs 'map(if .state == "unreachable" then 1
-      elif .state != "incident" then 0
-      else [.incidents[].impact | {critical: 3, major: 2}[.] // 1] | max end)
-    | max | "page: \(["", "normal", "high", "urgent"][.])"' "$tmp/rows"
+  case "$rc" in
+    1) jq -rs '[.[].incidents[].impact | {critical: 3, major: 2}[.] // 1] | max
+         | "page: \(["", "normal", "high", "urgent"][.])"' "$tmp/rows" ;;
+    2) if [ -s "$tmp/broken" ]; then
+         echo "reason: status feed or roster row to repair: $(paste -sd, "$tmp/broken")"
+         echo "page: normal"
+       else jq -rs '"unreadable: status of \(map(select(.state == "unreachable").name) | join(", "))"' "$tmp/rows"; fi ;;
+  esac
 fi
 exit "$rc"

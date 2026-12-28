@@ -2,27 +2,27 @@
 {"call":["eval","eval \"$(agent-core settings shell)\" && printf \"%s\\n\" \"$SETTINGS_OVERRIDES\" \"$SETTINGS_HISTORY\""],"rc":0,"out":"<sandbox>/overrides\n<sandbox>/history.jsonl\n","err":"","files":""}
 {"call":["eval","unset SETTINGS_OVERRIDES SETTINGS_HISTORY; eval \"$(agent-core settings shell)\" && printf \"%s\\n\" \"$SETTINGS_OVERRIDES\" \"$SETTINGS_HISTORY\""],"rc":0,"out":"<home>/.agent/settings/overrides\n<home>/.agent/settings/history.jsonl\n","err":"","files":""}
 {"call":["eval","eval \"$(agent-core settings shell)\" && printf \"%s\\n\" $SETTINGS_AGENT_ENV"],"rc":0,"out":"CLAUDE_CODE_SESSION_ID\nCLAUDECODE\nCODEX_THREAD_ID\nGEMINI_CLI\nOPENCODE\nAGENT_QUEUE_ITEM\n","err":"","files":""}
-{"call":["keys","pace"],"rc":0,"out":"pace.PACE_SLACK_PCT\npace.RESERVE_PCT\npace.SESSION_RATE\npace.CLAUDE_SESSION_RATE\npace.ACTIVE_MIN\npace.MODEL_WEIGHT_SONNET\npace.MODEL_WEIGHT_HAIKU\npace.BURN_OVER_PCT\npace.UNDERUSE_HOURS\npace.UNDERUSE_GAP_PCT\npace.TOKEN_WARN_DAYS\npace.WAKE_BUDGET\npace.WAKE_SETTLE_MIN\n","err":"","files":""}
+{"call":["keys","pace"],"rc":0,"out":"pace.PACE_SLACK_PCT\npace.RESERVE_PCT\npace.BURN_OVER_PCT\npace.WAKE_SETTLE_MIN\n","err":"","files":""}
 {"call":["keys","nope"],"rc":0,"out":"","err":"","files":""}
 {"call":["keys"],"env":{"SETTINGS_REGISTRY":"/nonexistent/settings.json"},"rc":1,"out":"","err":"settings-answers: cannot read the settings registry /nonexistent/settings.json","files":""}
-{"call":["has","pace.WAKE_BUDGET"],"rc":0,"out":"","err":"","files":""}
+{"call":["has","pace.WAKE_SETTLE_MIN"],"rc":0,"out":"","err":"","files":""}
 {"call":["has","nope.x"],"rc":1,"out":"","err":"","files":""}
 {"call":["has",""],"rc":1,"out":"","err":"","files":""}
-{"call":["has","pace.WAKE_BUDGET"],"env":{"SETTINGS_REGISTRY":"/nonexistent/settings.json"},"rc":1,"out":"","err":"","files":""}
+{"call":["has","pace.WAKE_SETTLE_MIN"],"env":{"SETTINGS_REGISTRY":"/nonexistent/settings.json"},"rc":1,"out":"","err":"","files":""}
 {"call":["locked","model.PROMOTE_BARS"],"rc":0,"out":"","err":"","files":""}
-{"call":["locked","pace.WAKE_BUDGET"],"rc":1,"out":"","err":"","files":""}
+{"call":["locked","pace.WAKE_SETTLE_MIN"],"rc":1,"out":"","err":"","files":""}
 {"call":["locked","nope.x"],"rc":1,"out":"","err":"","files":""}
 {"call":["agent-session"],"rc":1,"out":"","err":"","files":""}
 {"call":["agent-session"],"env":{"CODEX_THREAD_ID":"t1"},"rc":0,"out":"CODEX_THREAD_ID=t1","err":"","files":""}
 {"call":["agent-session"],"env":{"AGENT_QUEUE_ITEM":"ar-1","CLAUDECODE":"1"},"rc":0,"out":"CLAUDECODE=1","err":"","files":""}
-{"call":["refusal","pace.WAKE_BUDGET","hand"],"rc":0,"out":"","err":"","files":""}
-{"call":["refusal","pace.WAKE_BUDGET","hand"],"env":{"CLAUDE_CODE_SESSION_ID":"s1"},"rc":1,"out":"pace.WAKE_BUDGET is who: human, and this is an agent session (CLAUDE_CODE_SESSION_ID=s1): the human sets it on agent-web's Settings page; ask with agent-ask post (rule settings-who-human)\n","err":"","files":""}
-{"call":["refusal","pace.WAKE_BUDGET","agent-web"],"env":{"CLAUDE_CODE_SESSION_ID":"s1"},"rc":0,"out":"","err":"","files":""}
+{"call":["refusal","pace.WAKE_SETTLE_MIN","hand"],"rc":0,"out":"","err":"","files":""}
+{"call":["refusal","pace.WAKE_SETTLE_MIN","hand"],"env":{"CLAUDE_CODE_SESSION_ID":"s1"},"rc":1,"out":"pace.WAKE_SETTLE_MIN is who: human, and this is an agent session (CLAUDE_CODE_SESSION_ID=s1): the human sets it on agent-web's Settings page; ask with agent-ask post (rule settings-who-human)\n","err":"","files":""}
+{"call":["refusal","pace.WAKE_SETTLE_MIN","agent-web"],"env":{"CLAUDE_CODE_SESSION_ID":"s1"},"rc":0,"out":"","err":"","files":""}
 {"call":["refusal","model.PROMOTE_BARS","agent-web"],"rc":1,"out":"model.PROMOTE_BARS is locked: Each bar was tuned on a written rationale and a measured sample (rules.jsonl), so a live flip would move promotions without that record; it changes by a PR to lanes.yaml. It changes only by a PR to ~/.dotfiles-private/.claude/skills/ops/model-lane/lanes.yaml (rule model-lane-promote-bars)\n","err":"","files":""}
 {"call":["refusal","nope.x","hand"],"env":{"CLAUDE_CODE_SESSION_ID":"s1"},"rc":0,"out":"","err":"","files":""}
 {"call":["refusal","dispatch.CANARY_KEEP","hand"],"env":{"CLAUDE_CODE_SESSION_ID":"s1"},"rc":0,"out":"","err":"","files":""}
 {"call":["has-row","pace"],"rc":0,"out":"","err":"","files":""}
-{"call":["has-row","pace.WAKE_BUDGET"],"rc":0,"out":"","err":"","files":""}
+{"call":["has-row","pace.WAKE_SETTLE_MIN"],"rc":0,"out":"","err":"","files":""}
 {"call":["has-row","pac"],"rc":1,"out":"","err":"","files":""}
 {"call":["has-row","runner.fleet-dispatch"],"rc":0,"out":"","err":"","files":""}
 {"call":["has-row","runner.fleet-promote.ENABLED.x"],"rc":1,"out":"","err":"","files":""}
@@ -35,149 +35,149 @@
 {"call":["covers","dispatch.PROFILESX"],"rc":1,"out":"","err":"","files":""}
 {"call":["covers","hook.ask-settle.MODE"],"rc":1,"out":"","err":"","files":""}
 {"call":["window-max-days"],"rc":0,"out":"7","err":"","files":""}
-{"call":["conf-file","pace.WAKE_BUDGET"],"rc":0,"out":"<repo>/.config/claude-acct/pace.conf","err":"","files":""}
-{"call":["conf-file","runner.inbox-plan.INBOX_PLAN_MAX"],"rc":0,"out":"<home>/.config/agentctl/agents/inbox-plan.conf","err":"","files":""}
+{"call":["conf-file","pace.WAKE_SETTLE_MIN"],"rc":0,"out":"<repo>/.config/claude-acct/pace.conf","err":"","files":""}
+{"call":["conf-file","runner.inbox-triage.INBOX_TRIAGE_MAX"],"rc":0,"out":"<home>/.config/agentctl/agents/inbox-triage.conf","err":"","files":""}
 {"call":["conf-file","runner.fleet-promote.ENABLED"],"rc":0,"out":"<home>/.config/agentctl/agents/fleet-promote.conf","err":"","files":""}
 {"call":["conf-file","notify.buzzes_per_day_max"],"rc":0,"out":"<home>/.config/agentctl/kpi-thresholds","err":"","files":""}
-{"call":["conf-file","kpi.intake_stopped_max"],"rc":0,"out":"<home>/.config/agentctl/kpi-thresholds","err":"","files":""}
-{"call":["conf-file","dispatch.ORPHAN_HOURS"],"rc":0,"out":"<sandbox>/fleet-dispatch.conf","err":"","files":""}
+{"call":["conf-file","kpi.doctor_fail_max"],"rc":0,"out":"<home>/.config/agentctl/kpi-thresholds","err":"","files":""}
+{"call":["conf-file","dispatch.HOST_MEM_MIN_PCT"],"rc":0,"out":"<sandbox>/fleet-dispatch.conf","err":"","files":""}
 {"call":["conf-file","classes.bug.share"],"rc":0,"out":"<sandbox>/classes.json","err":"","files":""}
 {"call":["conf-file","classes.on"],"rc":0,"out":"<sandbox>/classes.json","err":"","files":""}
 {"call":["conf-file","source.codex.reserve"],"rc":0,"out":"<repo>/.config/claude-acct/sources","err":"","files":""}
 {"call":["conf-file","model.TRIAL_SHARE.opus"],"rc":0,"out":"<home>/.claude/skills/model-lane/lanes.yaml","err":"","files":""}
 {"call":["conf-file","model.LANE_MODE"],"rc":0,"out":"<home>/.claude/skills/model-lane/lanes.yaml","err":"","files":""}
-{"call":["conf-file","propose.max"],"rc":0,"out":"","err":"","files":""}
+{"call":["conf-file","queue.HANDOFF_KEEP_D"],"rc":0,"out":"","err":"","files":""}
 {"call":["conf-file","source.ALERT"],"rc":0,"out":"","err":"","files":""}
 {"call":["conf-file","model.PROMOTE_BARS"],"rc":0,"out":"","err":"","files":""}
 {"call":["conf-file","nope.x"],"rc":0,"out":"","err":"","files":""}
-{"call":["conf-file","pace.WAKE_BUDGET"],"env":{"CLAUDE_ACCT_PACE_CONF":"/x/pace.conf"},"rc":0,"out":"/x/pace.conf","err":"","files":""}
-{"call":["conf-file","runner.inbox-plan.INBOX_PLAN_MAX"],"env":{"AGENTCTL_CONF_DIR":"/x/agents"},"rc":0,"out":"/x/agents/inbox-plan.conf","err":"","files":""}
+{"call":["conf-file","pace.WAKE_SETTLE_MIN"],"env":{"CLAUDE_ACCT_PACE_CONF":"/x/pace.conf"},"rc":0,"out":"/x/pace.conf","err":"","files":""}
+{"call":["conf-file","runner.inbox-triage.INBOX_TRIAGE_MAX"],"env":{"AGENTCTL_CONF_DIR":"/x/agents"},"rc":0,"out":"/x/agents/inbox-triage.conf","err":"","files":""}
 {"call":["conf-path","pace","pace.X"],"rc":0,"out":"<repo>/.config/claude-acct/pace.conf","err":"","files":""}
 {"call":["conf-path","runner","runner.a.b.C"],"rc":0,"out":"<home>/.config/agentctl/agents/a.b.conf","err":"","files":""}
 {"call":["conf-path","kpi","kpi.x"],"rc":0,"out":"<home>/.config/agentctl/kpi-thresholds","err":"","files":""}
 {"call":["conf-path","dispatch","dispatch.X"],"rc":0,"out":"<sandbox>/fleet-dispatch.conf","err":"","files":""}
 {"call":["conf-path","model","model.X"],"rc":0,"out":"<home>/.claude/skills/model-lane/lanes.yaml","err":"","files":""}
 {"call":["conf-path","nope","nope.X"],"rc":0,"out":"<repo>/","err":"","files":""}
-{"call":["conf-name","pace.WAKE_BUDGET"],"rc":0,"out":"WAKE_BUDGET","err":"","files":""}
-{"call":["conf-name","runner.inbox-plan.INBOX_PLAN_MAX"],"rc":0,"out":"INBOX_PLAN_MAX","err":"","files":""}
+{"call":["conf-name","pace.WAKE_SETTLE_MIN"],"rc":0,"out":"WAKE_SETTLE_MIN","err":"","files":""}
+{"call":["conf-name","runner.inbox-triage.INBOX_TRIAGE_MAX"],"rc":0,"out":"INBOX_TRIAGE_MAX","err":"","files":""}
 {"call":["conf-name","runner.fleet-promote.ENABLED"],"rc":0,"out":"ENABLED","err":"","files":""}
 {"call":["conf-name","notify.buzzes_per_day_max"],"rc":0,"out":"buzzes_per_day_max","err":"","files":""}
-{"call":["conf-name","kpi.intake_stopped_max"],"rc":0,"out":"intake_stopped_max","err":"","files":""}
-{"call":["conf-name","dispatch.ORPHAN_HOURS"],"rc":0,"out":"DISPATCH_ORPHAN_HOURS","err":"","files":""}
+{"call":["conf-name","kpi.doctor_fail_max"],"rc":0,"out":"doctor_fail_max","err":"","files":""}
+{"call":["conf-name","dispatch.HOST_MEM_MIN_PCT"],"rc":0,"out":"DISPATCH_HOST_MEM_MIN_PCT","err":"","files":""}
 {"call":["conf-name","classes.bug.share"],"rc":0,"out":"classes.bug.share","err":"","files":""}
 {"call":["conf-name","classes.on"],"rc":0,"out":"on","err":"","files":""}
 {"call":["conf-name","source.codex.reserve"],"rc":0,"out":"codex.reserve","err":"","files":""}
 {"call":["conf-name","model.TRIAL_SHARE.opus"],"rc":0,"out":"lanes.opus.trial_share","err":"","files":""}
 {"call":["conf-name","model.LANE_MODE"],"rc":0,"out":"mode","err":"","files":""}
-{"call":["conf-name","propose.max"],"rc":0,"out":"","err":"","files":""}
+{"call":["conf-name","queue.HANDOFF_KEEP_D"],"rc":0,"out":"","err":"","files":""}
 {"call":["conf-name","source.ALERT"],"rc":0,"out":"","err":"","files":""}
 {"call":["conf-name","model.PROMOTE_BARS"],"rc":0,"out":"","err":"","files":""}
 {"call":["conf-name","nope.x"],"rc":0,"out":"","err":"","files":""}
-{"call":["conf-key","dispatch","dispatch.ORPHAN_HOURS"],"rc":0,"out":"DISPATCH_ORPHAN_HOURS","err":"","files":""}
+{"call":["conf-key","dispatch","dispatch.HOST_MEM_MIN_PCT"],"rc":0,"out":"DISPATCH_HOST_MEM_MIN_PCT","err":"","files":""}
 {"call":["conf-key","runner","runner.a.B"],"rc":0,"out":"B","err":"","files":""}
 {"call":["conf-key","pace","pace.a.B"],"rc":0,"out":"a.B","err":"","files":""}
 {"call":["conf-key","nope","x.y"],"rc":0,"out":"y","err":"","files":""}
-{"call":["default","pace.WAKE_BUDGET"],"rc":0,"out":"3\n","err":"","files":""}
-{"call":["default","runner.inbox-plan.INBOX_PLAN_MAX"],"rc":0,"out":"1\n","err":"","files":""}
+{"call":["default","pace.WAKE_SETTLE_MIN"],"rc":0,"out":"5\n","err":"","files":""}
+{"call":["default","runner.inbox-triage.INBOX_TRIAGE_MAX"],"rc":0,"out":"1\n","err":"","files":""}
 {"call":["default","runner.fleet-promote.ENABLED"],"rc":0,"out":"yes","err":"","files":""}
 {"call":["default","notify.buzzes_per_day_max"],"rc":0,"out":"15\n","err":"","files":""}
-{"call":["default","kpi.intake_stopped_max"],"rc":0,"out":"1\n","err":"","files":""}
-{"call":["default","dispatch.ORPHAN_HOURS"],"rc":0,"out":"72\n","err":"","files":""}
+{"call":["default","kpi.doctor_fail_max"],"rc":0,"out":"1\n","err":"","files":""}
+{"call":["default","dispatch.HOST_MEM_MIN_PCT"],"rc":0,"out":"20\n","err":"","files":""}
 {"call":["default","classes.bug.share"],"rc":0,"out":"15","err":"","files":""}
 {"call":["default","classes.on"],"rc":0,"out":"true","err":"","files":""}
 {"call":["default","source.codex.reserve"],"rc":0,"out":"15","err":"","files":""}
 {"call":["default","model.TRIAL_SHARE.opus"],"rc":0,"out":"3","err":"","files":""}
 {"call":["default","model.LANE_MODE"],"rc":0,"out":"auto","err":"","files":""}
-{"call":["default","propose.max"],"rc":0,"out":"12","err":"","files":""}
+{"call":["default","queue.HANDOFF_KEEP_D"],"rc":0,"out":"14","err":"","files":""}
 {"call":["default","source.ALERT"],"rc":0,"out":"codex,codex-core,core,eval,go,lazer,nim,ocfree,reserve","err":"","files":""}
 {"call":["default","model.PROMOTE_BARS"],"rc":0,"out":"","err":"","files":""}
 {"call":["default","nope.x"],"rc":0,"out":"","err":"","files":""}
 {"call":["default","runner.ask-judge.ENABLED"],"rc":0,"out":"yes","err":"","files":""}
-{"call":["check","pace.WAKE_BUDGET","3"],"rc":0,"out":"","err":"","files":""}
-{"call":["check","pace.WAKE_BUDGET","x"],"rc":1,"out":"pace.WAKE_BUDGET takes a whole number, not 'x'\n","err":"","files":""}
+{"call":["check","pace.WAKE_SETTLE_MIN","3"],"rc":0,"out":"","err":"","files":""}
+{"call":["check","pace.WAKE_SETTLE_MIN","x"],"rc":1,"out":"pace.WAKE_SETTLE_MIN takes a whole number, not 'x'\n","err":"","files":""}
 {"call":["check","pace.RESERVE_PCT","-1"],"rc":1,"out":"-1 is under pace.RESERVE_PCT's min of 0 (its row in <repo>/tests/fixtures/settings/settings.json)\n","err":"","files":""}
 {"call":["check","pace.RESERVE_PCT","51"],"rc":1,"out":"51 is over pace.RESERVE_PCT's max of 50 (its row in <repo>/tests/fixtures/settings/settings.json)\n","err":"","files":""}
-{"call":["check","pace.SESSION_RATE","1.5"],"rc":1,"out":"1.5 is over pace.SESSION_RATE's max of 1 (its row in <repo>/tests/fixtures/settings/settings.json)\n","err":"","files":""}
+{"call":["check","dispatch.MAX_LOAD","4.5"],"rc":1,"out":"4.5 is over dispatch.MAX_LOAD's max of 4 (its row in <repo>/tests/fixtures/settings/settings.json)\n","err":"","files":""}
 {"call":["check","classes.window_days","2"],"rc":1,"out":"2 is under classes.window_days's min of 3 (its row in <repo>/tests/fixtures/settings/settings.json)\n","err":"","files":""}
 {"call":["check","nope.x","1"],"rc":1,"out":"'nope.x' is not a setting in <repo>/tests/fixtures/settings/settings.json (settings lists them)\n","err":"","files":""}
 {"call":["check","model.PROMOTE_BARS","x"],"rc":1,"out":"model.PROMOTE_BARS takes a value its registry row cannot type, not 'x'\n","err":"","files":""}
-{"call":["row-ok","pace.WAKE_BUDGET","3","0",""],"rc":0,"out":"","err":"","files":""}
-{"call":["row-ok","pace.WAKE_BUDGET","x","0",""],"rc":1,"out":"","err":"","files":""}
+{"call":["row-ok","pace.WAKE_SETTLE_MIN","3","0",""],"rc":0,"out":"","err":"","files":""}
+{"call":["row-ok","pace.WAKE_SETTLE_MIN","x","0",""],"rc":1,"out":"","err":"","files":""}
 {"call":["row-ok","nope.x","anything","0","5"],"rc":0,"out":"","err":"","files":""}
 {"call":["row-ok","Bad.key","1","0",""],"rc":1,"out":"","err":"","files":""}
 {"call":["row-ok","nokey","1","0",""],"rc":1,"out":"","err":"","files":""}
-{"call":["row-ok","pace.WAKE_BUDGET","3","x",""],"rc":1,"out":"","err":"","files":""}
-{"call":["row-ok","pace.WAKE_BUDGET","3","0","y"],"rc":1,"out":"","err":"","files":""}
-{"call":["row-ok","pace.WAKE_BUDGET","","0",""],"rc":1,"out":"","err":"","files":""}
-{"call":["overrides","pace"],"rc":0,"out":"pace.BURN_OVER_PCT\t50\npace.WAKE_BUDGET\t5\n","err":"","files":""}
-{"call":["overrides","dispatch"],"rc":1,"out":"","err":"settings-answers: a dispatch.ORPHAN_HOURS row in <sandbox>/overrides is not key|value|from|until|by of its type (settings end dispatch.ORPHAN_HOURS drops it, or delete the line)","files":""}
+{"call":["row-ok","pace.WAKE_SETTLE_MIN","3","x",""],"rc":1,"out":"","err":"","files":""}
+{"call":["row-ok","pace.WAKE_SETTLE_MIN","3","0","y"],"rc":1,"out":"","err":"","files":""}
+{"call":["row-ok","pace.WAKE_SETTLE_MIN","","0",""],"rc":1,"out":"","err":"","files":""}
+{"call":["overrides","pace"],"rc":0,"out":"pace.BURN_OVER_PCT\t50\npace.WAKE_SETTLE_MIN\t5\n","err":"","files":""}
+{"call":["overrides","dispatch"],"rc":1,"out":"","err":"settings-answers: a dispatch.HOST_MEM_MIN_PCT row in <sandbox>/overrides is not key|value|from|until|by of its type (settings end dispatch.HOST_MEM_MIN_PCT drops it, or delete the line)","files":""}
 {"call":["overrides","classes"],"rc":0,"out":"classes.on\tfalse\nclasses.window_days\t30\nclasses.bug.share\t40\n","err":"","files":""}
-{"call":["overrides","runner"],"rc":0,"out":"runner.inbox-plan.INBOX_PLAN_MAX\t3\nrunner.fleet-promote.ENABLED\tno\n","err":"","files":""}
-{"call":["overrides","kpi"],"rc":0,"out":"kpi.intake_stopped_max\t9\n","err":"","files":""}
+{"call":["overrides","runner"],"rc":0,"out":"runner.inbox-triage.INBOX_TRIAGE_MAX\t3\nrunner.fleet-promote.ENABLED\tno\n","err":"","files":""}
+{"call":["overrides","kpi"],"rc":0,"out":"kpi.doctor_fail_max\t9\n","err":"","files":""}
 {"call":["overrides","model"],"rc":0,"out":"model.TRIAL_SHARE.opus\t5\n","err":"","files":""}
 {"call":["overrides","hook"],"rc":0,"out":"","err":"","files":""}
 {"call":["overrides","nope"],"rc":0,"out":"","err":"","files":""}
 {"call":["overrides","pace"],"env":{"SETTINGS_REGISTRY":"/nonexistent/settings.json"},"rc":1,"out":"","err":"settings-answers: cannot read the settings registry /nonexistent/settings.json","files":""}
-{"call":["get","pace.WAKE_BUDGET"],"rc":0,"out":"5","err":"","files":""}
+{"call":["get","pace.WAKE_SETTLE_MIN"],"rc":0,"out":"5","err":"","files":""}
 {"call":["get","pace.BURN_OVER_PCT"],"rc":0,"out":"50","err":"","files":""}
 {"call":["get","pace.RESERVE_PCT"],"rc":0,"out":"7","err":"","files":""}
 {"call":["get","pace.PACE_SLACK_PCT"],"rc":0,"out":"10","err":"","files":""}
-{"call":["get","dispatch.ORPHAN_HOURS"],"rc":0,"out":"","err":"settings-answers: a dispatch.ORPHAN_HOURS row in <sandbox>/overrides is not key|value|from|until|by of its type (settings end dispatch.ORPHAN_HOURS drops it, or delete the line)","files":""}
-{"call":["get","dispatch.CANARY_KEEP"],"rc":0,"out":"0","err":"","files":""}
+{"call":["get","dispatch.HOST_MEM_MIN_PCT"],"rc":0,"out":"","err":"settings-answers: a dispatch.HOST_MEM_MIN_PCT row in <sandbox>/overrides is not key|value|from|until|by of its type (settings end dispatch.HOST_MEM_MIN_PCT drops it, or delete the line)","files":""}
+{"call":["get","dispatch.FIX_TRIES"],"rc":0,"out":"2","err":"","files":""}
 {"call":["get","model.PROMOTE_BARS"],"rc":0,"out":"","err":"settings-answers: model.PROMOTE_BARS is locked: Each bar was tuned on a written rationale and a measured sample (rules.jsonl), so a live flip would move promotions without that record; it changes by a PR to lanes.yaml. It changes only by a PR to ~/.dotfiles-private/.claude/skills/ops/model-lane/lanes.yaml (rule model-lane-promote-bars)","files":""}
 {"call":["get","nope.x"],"rc":0,"out":"","err":"settings-answers: nope.x is not a setting in <repo>/tests/fixtures/settings/settings.json","files":""}
-{"call":["get","propose.max"],"rc":0,"out":"12","err":"","files":""}
+{"call":["get","queue.HANDOFF_KEEP_D"],"rc":0,"out":"14","err":"","files":""}
 {"call":["get","classes.bug.share"],"rc":0,"out":"40","err":"","files":""}
 {"call":["get","classes.on"],"rc":0,"out":"false","err":"","files":""}
 {"call":["get","source.codex.reserve"],"rc":0,"out":"12.5","err":"","files":""}
 {"call":["get","model.TRIAL_SHARE.opus"],"rc":0,"out":"5","err":"","files":""}
 {"call":["get","model.TRIAL_SHARE.sonnet"],"rc":0,"out":"2","err":"","files":""}
 {"call":["get","model.LANE_MODE"],"rc":0,"out":"auto","err":"","files":""}
-{"call":["get","runner.inbox-plan.INBOX_PLAN_MAX"],"rc":0,"out":"3","err":"","files":""}
+{"call":["get","runner.inbox-triage.INBOX_TRIAGE_MAX"],"rc":0,"out":"3","err":"","files":""}
 {"call":["get","runner.fleet-promote.ENABLED"],"rc":0,"out":"no","err":"","files":""}
 {"call":["get","notify.buzzes_per_day_max"],"rc":0,"out":"15","err":"","files":""}
-{"call":["get","kpi.intake_stopped_max"],"rc":0,"out":"9","err":"","files":""}
+{"call":["get","kpi.doctor_fail_max"],"rc":0,"out":"9","err":"","files":""}
 {"call":["get","source.ALERT"],"rc":0,"out":"codex,codex-core,core,eval,go,lazer,nim,ocfree,reserve","err":"","files":""}
 {"call":["get","hook.release-guard.MODE"],"rc":0,"out":"","err":"settings-answers: hook.release-guard.MODE is locked: The system cuts every release, and a pushed tag cannot be taken back. It changes only by a PR to .claude/hooks/release-guard.py (rule hook-release-guard)","files":""}
-{"call":["get","pace.WAKE_BUDGET"],"env":{"SETTINGS_REGISTRY":"/nonexistent/settings.json"},"rc":0,"out":"","err":"settings-answers: cannot read the settings registry /nonexistent/settings.json","files":""}
-{"call":["get","pace.WAKE_BUDGET"],"env":{"SETTINGS_OVERRIDES":"/nonexistent/overrides"},"rc":0,"out":"3","err":"","files":""}
-{"call":["get","pace.WAKE_BUDGET"],"env":{"SETTINGS_NOW":"1800003600"},"rc":0,"out":"4","err":"","files":""}
-{"call":["require","pace.WAKE_BUDGET"],"rc":0,"out":"5","err":"","files":""}
-{"call":["require","dispatch.ORPHAN_HOURS"],"rc":1,"out":"","err":"settings-answers: a dispatch.ORPHAN_HOURS row in <sandbox>/overrides is not key|value|from|until|by of its type (settings end dispatch.ORPHAN_HOURS drops it, or delete the line)\nsettings-answers: no readable value for dispatch.ORPHAN_HOURS","files":""}
+{"call":["get","pace.WAKE_SETTLE_MIN"],"env":{"SETTINGS_REGISTRY":"/nonexistent/settings.json"},"rc":0,"out":"","err":"settings-answers: cannot read the settings registry /nonexistent/settings.json","files":""}
+{"call":["get","pace.WAKE_SETTLE_MIN"],"env":{"SETTINGS_OVERRIDES":"/nonexistent/overrides"},"rc":0,"out":"5","err":"","files":""}
+{"call":["get","pace.WAKE_SETTLE_MIN"],"env":{"SETTINGS_NOW":"1800003600"},"rc":0,"out":"4","err":"","files":""}
+{"call":["require","pace.WAKE_SETTLE_MIN"],"rc":0,"out":"5","err":"","files":""}
+{"call":["require","dispatch.HOST_MEM_MIN_PCT"],"rc":1,"out":"","err":"settings-answers: a dispatch.HOST_MEM_MIN_PCT row in <sandbox>/overrides is not key|value|from|until|by of its type (settings end dispatch.HOST_MEM_MIN_PCT drops it, or delete the line)\nsettings-answers: no readable value for dispatch.HOST_MEM_MIN_PCT","files":""}
 {"call":["require","nope.x"],"rc":1,"out":"","err":"settings-answers: nope.x is not a setting in <repo>/tests/fixtures/settings/settings.json\nsettings-answers: no readable value for nope.x","files":""}
 {"call":["require","model.PROMOTE_BARS"],"rc":1,"out":"","err":"settings-answers: model.PROMOTE_BARS is locked: Each bar was tuned on a written rationale and a measured sample (rules.jsonl), so a live flip would move promotions without that record; it changes by a PR to lanes.yaml. It changes only by a PR to ~/.dotfiles-private/.claude/skills/ops/model-lane/lanes.yaml (rule model-lane-promote-bars)\nsettings-answers: no readable value for model.PROMOTE_BARS","files":""}
-{"call":["source","pace.WAKE_BUDGET"],"rc":0,"out":"window 1800003600\n","err":"","files":""}
+{"call":["source","pace.WAKE_SETTLE_MIN"],"rc":0,"out":"window 1800003600\n","err":"","files":""}
 {"call":["source","pace.BURN_OVER_PCT"],"rc":0,"out":"override\n","err":"","files":""}
 {"call":["source","pace.RESERVE_PCT"],"rc":0,"out":"default\n","err":"","files":""}
-{"call":["source","dispatch.ORPHAN_HOURS"],"rc":0,"out":"","err":"","files":""}
+{"call":["source","dispatch.HOST_MEM_MIN_PCT"],"rc":0,"out":"","err":"","files":""}
 {"call":["source","nope.x"],"rc":0,"out":"","err":"","files":""}
 {"call":["source","model.PROMOTE_BARS"],"rc":0,"out":"default\n","err":"","files":""}
-{"call":["stale"],"rc":0,"out":"pace.BURN_OVER_PCT|50|1700000000|1157\npace.WAKE_BUDGET|4|0|20833\ndispatch.ORPHAN_HOURS|junk|0|20833\ngone.KEY|1|1790000000|115\nkpi.intake_stopped_max|9|0|20833\nrunner.fleet-promote.ENABLED|no|0|20833\nrunner.inbox-plan.INBOX_PLAN_MAX|3|0|20833\nmodel.PROMOTE_BARS|x|0|20833\nclasses.window_days|30|0|20833\nclasses.bug.share|40|0|20833\nclasses.on|false|0|20833\nhook.release-guard.MODE|off|0|20833\nsource.codex.reserve|12.5|0|20833\nmodel.TRIAL_SHARE.opus|5|0|20833\n","err":"","files":""}
-{"call":["stale","1701000000"],"rc":0,"out":"pace.WAKE_BUDGET|4|0|19687\ndispatch.ORPHAN_HOURS|junk|0|19687\nkpi.intake_stopped_max|9|0|19687\nrunner.fleet-promote.ENABLED|no|0|19687\nrunner.inbox-plan.INBOX_PLAN_MAX|3|0|19687\nmodel.PROMOTE_BARS|x|0|19687\nclasses.window_days|30|0|19687\nclasses.bug.share|40|0|19687\nclasses.on|false|0|19687\nhook.release-guard.MODE|off|0|19687\nsource.codex.reserve|12.5|0|19687\nmodel.TRIAL_SHARE.opus|5|0|19687\n","err":"","files":""}
+{"call":["stale"],"rc":0,"out":"pace.BURN_OVER_PCT|50|1700000000|1157\npace.WAKE_SETTLE_MIN|4|0|20833\ndispatch.HOST_MEM_MIN_PCT|junk|0|20833\ngone.KEY|1|1790000000|115\nkpi.doctor_fail_max|9|0|20833\nrunner.fleet-promote.ENABLED|no|0|20833\nrunner.inbox-triage.INBOX_TRIAGE_MAX|3|0|20833\nmodel.PROMOTE_BARS|x|0|20833\nclasses.window_days|30|0|20833\nclasses.bug.share|40|0|20833\nclasses.on|false|0|20833\nhook.release-guard.MODE|off|0|20833\nsource.codex.reserve|12.5|0|20833\nmodel.TRIAL_SHARE.opus|5|0|20833\n","err":"","files":""}
+{"call":["stale","1701000000"],"rc":0,"out":"pace.WAKE_SETTLE_MIN|4|0|19687\ndispatch.HOST_MEM_MIN_PCT|junk|0|19687\nkpi.doctor_fail_max|9|0|19687\nrunner.fleet-promote.ENABLED|no|0|19687\nrunner.inbox-triage.INBOX_TRIAGE_MAX|3|0|19687\nmodel.PROMOTE_BARS|x|0|19687\nclasses.window_days|30|0|19687\nclasses.bug.share|40|0|19687\nclasses.on|false|0|19687\nhook.release-guard.MODE|off|0|19687\nsource.codex.reserve|12.5|0|19687\nmodel.TRIAL_SHARE.opus|5|0|19687\n","err":"","files":""}
 {"call":["stale"],"env":{"SETTINGS_OVERRIDES":"/nonexistent/overrides"},"rc":0,"out":"","err":"","files":""}
 {"call":["orphans"],"rc":0,"out":"gone.KEY|1|1790000000|\n","err":"","files":""}
 {"call":["orphans","1700000000"],"rc":0,"out":"gone.KEY|1|1790000000|\ngone.OLD|2|0|1799990000\n","err":"","files":""}
-{"call":["why","pace.WAKE_BUDGET"],"rc":0,"out":"WAKE_BUDGET             the bulk-wake budget (agent-core wake), wakes per settle window across\n                        restore, unpark of preempted sessions and `claude-acct unpark --all`;\n                        fleet-pace's GO batch (7 at once took load 28.8 to 69 on 24 cores, 2026-10-26);\n                        its registry max is 6 (2026-11-24: a post-reboot restore of 41 sessions at 3\n                        per 5 minutes took over an hour while load sat at 0.2x)\nWAKE_SETTLE_MIN         minutes a start or bulk wake takes to show in the 1-minute load average\n                        (measured 2026-11-07): a wake counts against WAKE_BUDGET, and fleet-dispatch\n                        counts a start's DISPATCH_START_LOAD for this long, less as the cores-busy\n                        reading absorbs it (pending_load)\n","err":"","files":""}
-{"call":["why","pace.BURN_OVER_PCT"],"rc":1,"out":"","err":"","files":""}
-{"call":["why","source.codex.reserve"],"rc":0,"out":"Model sources that are not Claude accounts (claude-acct). One per line:\n  name kind ref [reserve=N] [rpm=N run_rpm=N] [run_usd=N] [rpd=N] [parent=name] [priority=must|low] [host=a,b]\nKinds: codex (ref: the Codex sessions dir), agy (ref: the bucket stem of one AI Pro quota group in\n`agy -p /usage`), litellm-key (ref: the key file; its budget from the\ngateway), litellm-team (ref: a member key file; the team's budget). reserve is the last percent of\nthe window kept for the human (pace.conf RESERVE_PCT when absent). rpm (the provider's published request\nlimit) over run_rpm (the requests a minute one run draws) caps the running queue items on the source:\nevery item on the source counts, canaries too, and a trainee harness's slots are this cap less them\n(fleet-dispatch ladder_open_why). No hand-set count caps a source: its pace, budget and provider limits do\n(the human, 2026-12-08: \"cost and machine load are the only caps\", ar-8419). run_usd is what one\nrun costs: a route with a deployment budget (home-config apps/litellm) takes that budget over run_usd\nstarts a window (route.rs route_paced). rpd is a route's request cap a UTC day: room --source --model refuses a\nstart once the gateway took that many requests on the model since 00:00 UTC (route.rs route_rpd). parent names the pool a key spends inside: it has room only when the pool does.\nThe sources `check pace` (the source-pace watch) calls over pace are the one setting source.ALERT (all, none or a\nlist of names; its default is its registry row): one it leaves out never trips over pace, though an unread one\nstill does; dispatch keeps to its room either way. priority is the consumer class the source serves,\nfor a source the gateway does not label (a gateway team or key carries its own metadata.priority): the\nCosts tab's Consumers calls a priority-must consumer on a priority=low source a MISMATCH.\nPriority split (2026-11-10): `codex` (dispatch sessions) keeps 15% of the Codex plan back (so a filled week can pass 80% used; ask zxI9fj), and\n`codex-core` reads the same rollouts with reserve=5, so priority-must headless work (agentctl-run\nSOURCE=codex-core) runs on to 95%, the last 10 points past where dispatch stops. Both Codex rows alert: codex\ninside its 15% says dispatch stopped there, codex-core that priority-must work is near the end. `core` is the gateway team lazer-core (priority\nmust: home services, comms, knowledge-engine, lazer-eval) and alerts too: a capped team 429s every key\nin it, the classifier and knowledge-engine keys among them, so `check pace` warns once it is inside its\nreserve, before the gateway's hard stop. Its `eval` key alerts on its own budget, which never resets: the key can spend out while the team has room, so `core` would not warn, and the alert stays until the budget is raised; `lazer` is lazer-pool (priority low: cl --lazer and the rest,\nthe test pool); it reads the team through the claude-lazer key, a lazer-pool member the fleet hosts hold; the opencode-paid file is a hand-use key, absent on the workstation and razer. Gateway teams and key priorities: home-config apps/litellm/README.md.\n`go` is the gateway key fleet-go on the OpenCode Go flat plan (no team, its own 5h and week budgets; each\nmodel route its own 5h deployment budget, $2.85 for glm, kimi and haiku). run_usd=0.55: the mean gateway spend of a\ngo run, 2026-11-13 to 11-20 ($12.20 over 23 glm runs, $1.68 over 3 kimi runs; Prometheus litellm_spend_metric_total),\nso a $2.85 route takes 5 starts a 5h window.\n`nim` is the gateway key fleet-nim on the NVIDIA NIM free tier (no team, no budget: its rpm is its cap). rpm=40: the\nkey's limit, shared by every model on it (freellmapi catalog, read 2026-11-16, home-config apps/litellm/config.yaml).\nrun_rpm=13: fleet-nim's busiest minute over the 3 days to 2026-11-20 was 12.6 requests (p90 of busy minutes 4, mean 1.9;\nlitellm_proxy_total_requests_metric_total), so the rpm math allows 3 runs at once.\n`ocfree` is the gateway key fleet-ocfree on OpenCode's free models (no team, a $1 tripwire budget; the routes\nare priced 0; OpenCode publishes no limit for them, but beam-free 429s past about 2,000 requests a UTC day, home-config\napps/litellm/README.md; room --model refuses a route the gateway sheds on a 429, store route-refused). rpd=1800 refuses a start before that: beam-free took\n1,967 requests in the 24h to 2026-11-26 (litellm_proxy_total_requests_metric_total), and 200 under the limit leaves the runs already live room to finish. Those providers may train on prompts, so its harness takes public projects only (harnesses.json `projects`).\nocfree rpd, nim run_rpm and go run_usd: provisional, low confidence, revisit on a 429 or a provider hold (rules.jsonl).\nhost=<hostname,...>: the hosts that read the row (CLAUDE_ACCT_HOST overrides the name), for a source whose login is\non them only; any other host asks the first of them over ssh (claude-acct usage-source), so the fleet lease holder,\nwherever it runs, paces the runs fleet-dispatch places on that host and starts none of them itself (here_harness_why).\nCodex runs on the workstation only (the human, 2026-11-19), so its two rows name it.\n`agy` is the Google AI Pro login the agy harness runs on; ref gemini is the \"Gemini Models\" group (Neon, Hydrogen,\n3.8 Flash), whose weekly and 5h buckets are gemini-weekly and gemini-5h. `agy-3p` is the \"Claude and GPT models\"\ngroup (Claude Opus and Sonnet), buckets 3p-weekly and 3p-5h, the source of the agy-claude harness (ar-3990): a\nrun of a Claude model through agy spends that group, so it is gated on its own week, never on gemini's. The\ngemini-argon-wtu group (Argon, weekly only) is not read until a lane runs a model in it. The human uses agy\nby hand too, so each keeps 30% back like codex. Both are left out of source.ALERT: dispatch rides them\nat their pace line and one run moves a week by up to 20 points, so over pace flips with each run, which pages and asks\nnothing (the counts: ar-8287); unread still trips. Logged in on the workstation only, so host= names it.\nThe Claude accounts are in `accounts`; each source is in exactly one of the two. harnesses.json\nties a harness to its source with `source`. Each cap token (reserve, rpm, rpd, run_usd) is\nthe setting source.<name>.<opt>: the token here is its default, a `settings set` override wins over it\n(claude-acct lays it over the line), and a new token needs its registry row (settings_coverage.bats).\n","err":"","files":""}
+{"call":["why","pace.WAKE_SETTLE_MIN"],"rc":0,"out":"WAKE_SETTLE_MIN: minutes a start or bulk wake takes to show in the 1-minute load average (measured 2026-11-07).\nDispatch charges DISPATCH_START_LOAD over the same window, less as the cores-busy reading absorbs it.\n","err":"","files":""}
+{"call":["why","pace.BURN_OVER_PCT"],"rc":0,"out":"BURN_OVER_PCT: percent past sustainable burn an account's working sessions may run before room calls it committed.\n","err":"","files":""}
+{"call":["why","source.codex.reserve"],"rc":0,"out":"Model sources that are not Claude accounts (claude-acct). One per line:\n  name kind ref [reserve=N] [rpm=N run_rpm=N] [run_usd=N] [rpd=N] [parent=name] [priority=must|low] [host=a,b]\nKinds: codex (ref: the Codex sessions dir), agy (ref: the bucket stem of one AI Pro quota group in\n`agy -p /usage`), litellm-key (ref: the key file; its budget from the\ngateway), litellm-team (ref: a member key file; the team's budget). reserve is the last percent of\nthe window kept for the human (pace.conf RESERVE_PCT when absent). rpm (the provider's published request\nlimit) over run_rpm (the requests a minute one run draws) caps the running queue items on the source:\nevery item on the source counts, canaries too, and a trainee harness's slots are this cap less them\n(fleet-dispatch ladder_open_why). No hand-set count caps a source: its pace, budget and provider limits do\n(the human, 2026-12-08: \"cost and machine load are the only caps\", ar-8419). run_usd is what one\nrun costs: a route with a deployment budget (home-config apps/litellm) takes that budget over run_usd\nstarts a window (route.rs route_paced). rpd is a route's request cap a UTC day: room --source --model refuses a\nstart once the gateway took that many requests on the model since 00:00 UTC (route.rs route_rpd). parent names the pool a key spends inside: it has room only when the pool does.\nThe sources `check pace` (the source-pace watch) calls over pace are the one setting source.ALERT (all, none or a\nlist of names; its default is its registry row): one it leaves out never trips over pace, though an unread one\nstill does; dispatch keeps to its room either way. priority is the consumer class the source serves,\nfor a source the gateway does not label (a gateway team or key carries its own metadata.priority): the\nCosts tab's Consumers calls a priority-must consumer on a priority=low source a MISMATCH.\nPriority split (2026-11-10): `codex` (dispatch sessions) keeps 15% of the Codex plan back (so a filled week can pass 80% used; ask zxI9fj), and\n`codex-core` reads the same rollouts with reserve=5, so priority-must headless work (agentctl-run\nSOURCE=codex-core) runs on to 95%, the last 10 points past where dispatch stops. Both Codex rows alert: codex\ninside its 15% says dispatch stopped there, codex-core that priority-must work is near the end. `core` is the gateway team lazer-core (priority\nmust: home services, comms, knowledge-engine, lazer-eval) and alerts too: a capped team 429s every key\nin it, the classifier and knowledge-engine keys among them, so `check pace` warns once it is inside its\nreserve, before the gateway's hard stop. Its `eval` key alerts on its own budget, which never resets: the key can spend out while the team has room, so `core` would not warn, and the alert stays until the budget is raised; `lazer` is lazer-pool (priority low: cl --lazer and the rest,\nthe test pool); it reads the team through the claude-lazer key, a lazer-pool member the fleet hosts hold; the opencode-paid file is a hand-use key, absent on the workstation and razer. Gateway teams and key priorities: home-config apps/litellm/README.md.\n`go` is the gateway key fleet-go on the OpenCode Go flat plan (no team, its own 5h and week budgets; each\nmodel route its own 5h deployment budget, $2.85 for glm, kimi and haiku). run_usd=0.55: the mean gateway spend of a\ngo run, 2026-11-13 to 11-20 ($12.20 over 23 glm runs, $1.68 over 3 kimi runs; Prometheus litellm_spend_metric_total),\nso a $2.85 route takes 5 starts a 5h window.\n`nim` is the gateway key fleet-nim on the NVIDIA NIM free tier (no team, no budget: its rpm is its cap). rpm=40: the\nkey's limit, shared by every model on it (freellmapi catalog, read 2026-11-16, home-config apps/litellm/config.yaml).\nrun_rpm=13: fleet-nim's busiest minute over the 3 days to 2026-11-20 was 12.6 requests (p90 of busy minutes 4, mean 1.9;\nlitellm_proxy_total_requests_metric_total), so the rpm math allows 3 runs at once.\n`ocfree` is the gateway key fleet-ocfree on OpenCode's free models (no team, a $1 tripwire budget; the routes\nare priced 0; OpenCode publishes no limit for them, but beam-free 429s past about 2,000 requests a UTC day, home-config\napps/litellm/README.md; room --model refuses a route the gateway sheds on a 429, store route-refused). rpd=1800 refuses a start before that: beam-free took\n1,967 requests in the 24h to 2026-11-26 (litellm_proxy_total_requests_metric_total), and 200 under the limit leaves the runs already live room to finish. Those providers may train on prompts, so its harness takes public projects only (harnesses.json `projects`).\nocfree rpd, nim run_rpm and go run_usd: provisional, low confidence, revisit on a 429 or a provider hold (rules.jsonl).\nhost=<hostname,...>: the hosts that read the row (CLAUDE_ACCT_HOST overrides the name), for a source whose login is\non them only; any other host asks the first of them over ssh (claude-acct usage-source), so the fleet lease holder,\nwherever it runs, paces the runs fleet-dispatch places on that host; which machine starts one is read from its own probe (fleet-dispatch hosts).\nCodex runs on the workstation only (the human, 2026-11-19), so its two rows name it.\n`agy` is the Google AI Pro login the agy harness runs on; ref gemini is the \"Gemini Models\" group (Neon, Hydrogen,\n3.8 Flash), whose weekly and 5h buckets are gemini-weekly and gemini-5h. `agy-3p` is the \"Claude and GPT models\"\ngroup (Claude Opus and Sonnet), buckets 3p-weekly and 3p-5h, the source of the agy-claude harness (ar-3990): a\nrun of a Claude model through agy spends that group, so it is gated on its own week, never on gemini's. The\ngemini-argon-wtu group (Argon, weekly only) is not read until a lane runs a model in it. The human uses agy\nby hand too, so each keeps 30% back like codex. Both are left out of source.ALERT: dispatch rides them\nat their pace line and one run moves a week by up to 20 points, so over pace flips with each run, which pages and asks\nnothing (the counts: ar-8287); unread still trips. Logged in on the workstation only, so host= names it.\nThe Claude accounts are in `accounts`; each source is in exactly one of the two. harnesses.json\nties a harness to its source with `source`. Each cap token (reserve, rpm, rpd, run_usd) is\nthe setting source.<name>.<opt>: the token here is its default, a `settings set` override wins over it\n(claude-acct lays it over the line), and a new token needs its registry row (settings_coverage.bats).\n","err":"","files":""}
 {"call":["why","classes.bug.share"],"rc":1,"out":"","err":"","files":""}
-{"call":["why","propose.max"],"rc":1,"out":"","err":"","files":""}
-{"call":["why","runner.inbox-plan.INBOX_PLAN_MAX"],"rc":1,"out":"","err":"","files":""}
+{"call":["why","queue.HANDOFF_KEEP_D"],"rc":1,"out":"","err":"","files":""}
+{"call":["why","runner.inbox-triage.INBOX_TRIAGE_MAX"],"rc":1,"out":"","err":"","files":""}
 {"call":["why","nope.x"],"rc":1,"out":"","err":"","files":""}
 {"call":["why","model.LANE_MODE"],"rc":1,"out":"","err":"","files":""}
 {"call":["why","runner.fleet-promote.ENABLED"],"env":{"AGENTCTL_CONF_DIR":"<sandbox>"},"rc":1,"out":"","err":"","files":""}
-{"call":["override","pace.WAKE_BUDGET"],"rc":0,"out":"5","err":"","files":""}
+{"call":["override","pace.WAKE_SETTLE_MIN"],"rc":0,"out":"5","err":"","files":""}
 {"call":["override","pace.RESERVE_PCT"],"rc":0,"out":"","err":"","files":""}
-{"call":["override","dispatch.ORPHAN_HOURS"],"rc":1,"out":"","err":"settings-answers: a dispatch.ORPHAN_HOURS row in <sandbox>/overrides is not key|value|from|until|by of its type (settings end dispatch.ORPHAN_HOURS drops it, or delete the line)","files":""}
+{"call":["override","dispatch.HOST_MEM_MIN_PCT"],"rc":1,"out":"","err":"settings-answers: a dispatch.HOST_MEM_MIN_PCT row in <sandbox>/overrides is not key|value|from|until|by of its type (settings end dispatch.HOST_MEM_MIN_PCT drops it, or delete the line)","files":""}
 {"call":["override","nope.x"],"rc":0,"out":"","err":"","files":""}
 {"call":["override","model.PROMOTE_BARS"],"rc":0,"out":"","err":"","files":""}
 {"call":["override","runner.fleet-promote.ENABLED"],"rc":0,"out":"no","err":"","files":""}
 {"call":["json-overlay","classes","<repo>/.config/fleet-dispatch/classes.json"],"rc":0,"out":"{\"on\":false,\"window_days\":30,\"tier3\":{\"skip\":\"^#needs/human-merge$\",\"skip_words\":\"\\\\b(device|pads?|headset|playtest)\\\\b|\\\\b(waybar|hypr[a-z]*|ananicy|sysctl|sudo|wi-?fi)\\\\b|\\\\b(secrets?|passwords?|credentials?|rbw|sops|o?auth(entication|enticate|orization|orize|n|z)?[0-9]*|(api|access|signing|ssh|deploy) (keys?|tokens?))\\\\b|\\\\b(bank(ing)?|payments?|billing)\\\\b|\\\\b(prod|production|dns)\\\\b|\\\\b(data|schema|database|db) migrations?\\\\b|\\\\bmigrate (the )?(data|database|db|schema)\\\\b|\\\\brelease cuts?\\\\b|\\\\bcut (a |the )?release\\\\b|would be cool|should i\\\\b|\\\\bmaybe\\\\b|\\\\bideally\\\\b|investigate whether\",\"authpr\":\"^o?auth(entication|enticate|orization|orize|n|z)?[0-9]*$\",\"observer\":\"#kpi/|^[a-z]+\\\\((kpi|lesson|watch|runner|unit|logs)\\\\):\",\"cleanup_not\":\"\\\\b(deps?|dependenc(y|ies)|bump(s|ed)?|pin(s|ned)?|upgrade[sd]?|version|migrat(e|es|ion|ions)|schema|deploy(s|ment)?|release|ci|workflows?)\\\\b\"},\"classes\":[{\"name\":\"bug\",\"share\":40,\"tags\":[\"red\"],\"kinds\":[\"fix\",\"perf\"]},{\"name\":\"requested\",\"share\":60,\"tags\":[\"requested\"],\"from\":[\"human\"],\"min_live\":4},{\"name\":\"cleanup\",\"share\":10,\"tags\":[\"canary\"],\"kinds\":[\"chore\",\"refactor\",\"check\"],\"min_live\":2},{\"name\":\"unity\",\"share\":20,\"projects\":[\"unity-core-playground\"],\"min_live\":6},{\"name\":\"trader\",\"share\":10,\"projects\":[\"trader\"],\"min_live\":2},{\"name\":\"research\",\"share\":5,\"kinds\":[\"research\",\"design\",\"legal\",\"decide\"]},{\"name\":\"feature\",\"share\":10,\"default\":true}],\"idle_pool\":{\"pools\":[\"unity\"],\"busy_below\":0.5}}","err":"","files":""}
-{"call":["json-overlay","dispatch","<repo>/.config/fleet-dispatch/kinds.json"],"rc":1,"out":"","err":"settings-answers: a dispatch.ORPHAN_HOURS row in <sandbox>/overrides is not key|value|from|until|by of its type (settings end dispatch.ORPHAN_HOURS drops it, or delete the line)","files":""}
+{"call":["json-overlay","dispatch","<repo>/.config/fleet-dispatch/kinds.json"],"rc":1,"out":"","err":"settings-answers: a dispatch.HOST_MEM_MIN_PCT row in <sandbox>/overrides is not key|value|from|until|by of its type (settings end dispatch.HOST_MEM_MIN_PCT drops it, or delete the line)","files":""}
 {"call":["json-overlay","classes","<sandbox>/kpi-bars"],"rc":1,"out":"","err":"settings-answers: <sandbox>/kpi-bars is not JSON: expected value at line 1 column 1","files":""}
-{"call":["kpi-lines","<sandbox>/kpi-bars"],"rc":0,"out":"intake_stopped_max=9\nci_red_per_pr_max=0\nbuzzes_per_day_max=15\nchurn_filed_per_closed_max=0\n","err":"","files":""}
+{"call":["kpi-lines","<sandbox>/kpi-bars"],"rc":0,"out":"doctor_fail_max=9\nci_red_per_pr_max=10\nbuzzes_per_day_max=15\n","err":"","files":""}
 {"call":["kpi-lines","<sandbox>/none"],"rc":0,"out":"","err":"","files":""}
-{"call":["kpi-lines","<sandbox>/kpi-bars"],"env":{"SETTINGS_OVERRIDES":"<sandbox>/kpi-bars"},"rc":0,"out":"intake_stopped_max=30\nci_red_per_pr_max=0\nbuzzes_per_day_max=15\nchurn_filed_per_closed_max=0\n","err":"","files":""}
+{"call":["kpi-lines","<sandbox>/kpi-bars"],"env":{"SETTINGS_OVERRIDES":"<sandbox>/kpi-bars"},"rc":0,"out":"doctor_fail_max=30\nci_red_per_pr_max=10\nbuzzes_per_day_max=15\n","err":"","files":""}
 {"call":["conf-enabled","<sandbox>/off.conf"],"rc":0,"out":"no\n","err":"","files":""}
 {"call":["conf-enabled","<sandbox>/none"],"rc":0,"out":"","err":"","files":""}
 {"call":["runner-enabled","fleet-promote","<sandbox>/none"],"rc":0,"out":"no","err":"","files":""}
@@ -186,8 +186,8 @@
 {"call":["runner-enabled","x"],"rc":0,"out":"yes","err":"","files":""}
 {"call":["live-rows"],"stdin":"a.b|1|0||t\n\nc.d|2|0|1799999999|t\nc.e|3|0|1800000001|t\nbad\n","rc":0,"out":"a.b|1|0||t\nc.e|3|0|1800000001|t\nbad\n","err":"","files":""}
 {"call":["live-rows","1700000000"],"stdin":"c.d|2|0|1799999999|t\n","rc":0,"out":"c.d|2|0|1799999999|t\n","err":"","files":""}
-{"call":["log","set","pace.WAKE_BUDGET","3","1800000000","","hand"],"rc":0,"out":"","err":"","files":"history.jsonl: {\"at\":1800000000,\"op\":\"set\",\"key\":\"pace.WAKE_BUDGET\",\"value\":\"3\",\"from\":1800000000,\"until\":null,\"by\":\"hand\"}\n"}
-{"call":["log","end","pace.WAKE_BUDGET","","","1800003600","agent-web"],"rc":0,"out":"","err":"","files":"history.jsonl: {\"at\":1800000000,\"op\":\"end\",\"key\":\"pace.WAKE_BUDGET\",\"value\":null,\"from\":null,\"until\":1800003600,\"by\":\"agent-web\"}\n"}
+{"call":["log","set","pace.WAKE_SETTLE_MIN","3","1800000000","","hand"],"rc":0,"out":"","err":"","files":"history.jsonl: {\"at\":1800000000,\"op\":\"set\",\"key\":\"pace.WAKE_SETTLE_MIN\",\"value\":\"3\",\"from\":1800000000,\"until\":null,\"by\":\"hand\"}\n"}
+{"call":["log","end","pace.WAKE_SETTLE_MIN","","","1800003600","agent-web"],"rc":0,"out":"","err":"","files":"history.jsonl: {\"at\":1800000000,\"op\":\"end\",\"key\":\"pace.WAKE_SETTLE_MIN\",\"value\":null,\"from\":null,\"until\":1800003600,\"by\":\"agent-web\"}\n"}
 {"call":["eval","agent-core settings hook-mode 'release-guard' 2> /dev/null || echo deny"],"rc":0,"out":"deny\n","err":"","files":""}
 {"call":["eval","agent-core settings hook-mode 'nope' 2> /dev/null || echo deny"],"rc":0,"out":"deny\n","err":"","files":""}
 {"call":["eval","agent-core settings hook-mode 'release-guard' 2> /dev/null || echo deny"],"env":{"SETTINGS_REGISTRY":"/nonexistent/settings.json"},"rc":0,"out":"deny\n","err":"","files":""}

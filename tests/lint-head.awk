@@ -1,7 +1,7 @@
-# lint-head.awk FILE -> "<line>:<text>" for each pipeline in FILE where any command (a binary, a
+# lint-head.awk FILE... -> "<file>:<line>:<text>" (no file for stdin) for each pipeline where any command (a binary, a
 # builtin like printf or compgen, a shell function) pipes into head, or into grep with -q, --quiet
-# or --silent: tests/lint.sh house rule 3, which runs this on the scripts that set pipefail and on
-# libraries. The hazard is the reader leaving after its first match or count and closing the pipe,
+# or --silent: tests/lint.sh house rule 3, which runs this on the scripts that set pipefail, on
+# libraries and on the bats files. The hazard is the reader leaving after its first match or count and closing the pipe,
 # not which command writes into it, so there is no producer list (ar-2499). tests/unit/lint_head.bats
 # pins what it flags and what it passes.
 #
@@ -58,10 +58,12 @@ function flush(    arm, nq) {
   # the word after `--` is a pattern, even one that reads as -q
   nq = code; gsub(/[[:space:]]--[[:space:]]+[^[:space:]|;&()]+/, " ", nq)
   if ((code ~ HEAD || nq ~ GREPQ) && !SPANS)
-    print start ":" buf
+    print at start ":" buf
   buf = ""; code = ""; ST = ""
 }
 
+# each file starts clean: a quote or heredoc left open in one never reaches the next
+FNR == 1 { endfile(); at = (FILENAME == "" || FILENAME == "-") ? "" : FILENAME ":" }
 {
   if (hd != "") { if ($0 ~ ("^[[:space:]]*" hd "[[:space:]]*$")) hd = ""; next }
   if (buf == "") start = FNR
@@ -75,8 +77,13 @@ function flush(    arm, nq) {
     hd = substr($0, RSTART, RLENGTH); sub(/^[^<]?<<-?[[:space:]]*['"\\]?/, "", hd)
     flush(); next
   }
-  if (FNR - start >= JOIN_MAX) { if (SPANS) print FILENAME ":" start "-" FNR; flush(); next }
+  if (FNR - start >= JOIN_MAX) { if (SPANS) print at start "-" FNR; flush(); next }
   if (ST != "" || c ~ /\\$|\|[[:space:]]*$/) next
   flush()
 }
-END { if (buf != "") flush(); if (SPANS && hd != "") print FILENAME ": heredoc " hd " never ends" }
+function endfile() {
+  if (buf != "") flush()
+  if (SPANS && hd != "") print at " heredoc " hd " never ends"
+  hd = ""
+}
+END { endfile() }

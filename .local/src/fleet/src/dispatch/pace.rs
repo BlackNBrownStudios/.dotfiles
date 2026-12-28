@@ -1,16 +1,11 @@
 //! pace.sh's depth 0 that reads a row or a number: the item classes that decide where a run may
-//! start (cluster, lease, workflow scope, short), the load pace, and whether another source has room.
+//! start (cluster, lease, workflow scope, short), the pace's arithmetic, and whether another source has room.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! item-tag TAG                           exit 0 when the item's `tags` name TAG (pace.sh: needs:lease, needs:workflow-scope)
 //! cluster-item --projects LIST           exit 0 when the item's project is one of the words of LIST (pace.sh)
 //! short-item                             exit 0 when the item is marked `short` (pace.sh)
-//! over-pace --max M LOAD CORES [PEND]    exit 0 when LOAD plus PEND, per core, is over M (pace.sh)
-//! other-room --harnesses F < rows        exit 0 when a source a harness of F spends has room in the `claude-acct room --json` rows (pace.sh)
-//! gate-id WHY                            the gates.tsv id of a gate's hold text: hold, restore, room, usage, github or machine (pace.sh)
-//! cluster-login --projects L --words RE  exit 0 when the item on stdin needs the cluster login: its tag, a research item of a cluster project, or a title or task RE names (pace.sh)
-//! cpu-jiffies --allow LIST < /proc/stat  `<busy> <total> <set>` since boot over the CPUs of LIST, nothing when none is in the stat (pace.sh)
-//! started-epochs --now N --settle-min M < record   the epoch of each dispatch start in the last M minutes, one a line (pace.sh)
+//! gate-id WHY                            the gates.tsv id of a gate's hold text: hold, restore, room, usage or machine (pace.sh)
 //! last-run-start < record                the epoch of the newest dispatch start whose why opens `origin=run `, nothing with none (headroom.sh)
 //! units-on --host H < live_runs          the run units the `<item> <weight> [host]` lines hold on H, empty for this machine (pace.sh)
 //! acct-pick [--floor NAME] < rows        the account a start spends from `claude-acct room --json`: `<past pace 0|1> <dir>`, else rc 1 and `<unread>\x1f<why>`, rc 2 when the rows have no accounts (pace.sh)
@@ -25,7 +20,7 @@ use std::collections::HashSet;
 
 /// A number as awk's `-v` hands it to arithmetic: its value, 0 for a text that is none (`inf` and
 /// `nan` are text to awk, so 0). Not awk's numeric-prefix read: the callers pass whole numbers.
-fn num(s: &str) -> f64 {
+pub(super) fn num(s: &str) -> f64 {
     s.trim()
         .parse()
         .ok()
@@ -94,23 +89,23 @@ pub fn gate_id(why: &str) -> &'static str {
         "room"
     } else if head.starts_with("account usage unreadable") {
         "usage"
-    } else if head.starts_with("github") {
-        "github"
     } else {
         "machine"
     }
 }
 
-/// Whether the item needs the cluster login (`cluster_login_item`): the `needs:cluster` tag, a
-/// research item of a cluster project, or a title or task `words` (an ERE, case-blind; empty is none,
-/// since an empty ERE matches every title) names.
+/// Whether the item needs the cluster login: the `needs:cluster` tag, a research item of a cluster
+/// project, or a title or task `words` names (kubectl, rbw; a session tags its own item when it finds
+/// out, ar-5944).
 pub fn cluster_login(it: &Value, projects: &str, words: &str) -> bool {
-    if has_tag(it, "needs:cluster") {
-        return true;
-    }
-    if key_text(it, "from").starts_with("research:") && cluster_item(it, projects) {
-        return true;
-    }
+    has_tag(it, "needs:cluster")
+        || (key_text(it, "from").starts_with("research:") && cluster_item(it, projects))
+        || words_name(it, words)
+}
+
+/// Whether the item's title or task names one of `words` (an ERE, case-blind; empty is none, since an
+/// empty ERE matches every title).
+pub(super) fn words_name(it: &Value, words: &str) -> bool {
     if words.is_empty() {
         return false;
     }
@@ -287,31 +282,10 @@ pub(crate) const OPS: &Ops = &[
     ("short-item", &[], 0, |c| {
         Ok(verdict(item_is(c, short_item)?))
     }),
-    ("over-pace", &["--max"], 3, over_pace_op),
-    ("other-room", &["--harnesses"], 0, other_room_op),
     ("gate-id", &[], 1, |c| {
         emit(gate_id(c.word(0, "a hold text")?));
         Ok(0)
     }),
-    ("cluster-login", &["--projects", "--words"], 0, |c| {
-        let (projects, words) = (need(c, "--projects")?, need(c, "--words")?);
-        Ok(verdict(item_is(c, |it| {
-            cluster_login(it, projects, words)
-        })?))
-    }),
-    ("cpu-jiffies", &["--allow"], 0, |c| {
-        let out = cpu_jiffies(&c.stdin_text()?, need(c, "--allow")?);
-        Ok(out.map_or(1, |o| {
-            emit(o);
-            0
-        }))
-    }),
-    (
-        "started-epochs",
-        &["--now", "--settle-min"],
-        0,
-        started_epochs_op,
-    ),
     ("last-run-start", &[], 0, |c| {
         let rows = json::values(&c.stdin_text()?);
         if let Some(e) = last_run_start(&rows) {
@@ -326,32 +300,6 @@ pub(crate) const OPS: &Ops = &[
     ("acct-pick", &["--floor"], 0, acct_pick_op),
 ];
 
-fn started_epochs_op(c: &Call) -> Result<i32, String> {
-    let (now, settle) = (
-        super::op::int(c, "--now")?,
-        super::op::int(c, "--settle-min")?,
-    );
-    let text = c.stdin_text()?;
-    let (mut rows, mut rc) = (Vec::new(), 0);
-    for v in json::stream(&text) {
-        match v {
-            Ok((v, _)) => rows.push(v),
-            Err(_) => {
-                rc = 2;
-                break;
-            }
-        }
-    }
-    let out: Vec<String> = started_epochs(&rows, now, now - settle * 60)
-        .iter()
-        .map(i64::to_string)
-        .collect();
-    if !out.is_empty() {
-        emit(out.join("\n"));
-    }
-    Ok(rc)
-}
-
 fn acct_pick_op(c: &Call) -> Result<i32, String> {
     let rows = json::parse(c.stdin_text()?.trim()).unwrap_or(Value::Null);
     Ok(match acct_pick(&rows, c.flag("--floor").unwrap_or("")) {
@@ -365,23 +313,6 @@ fn acct_pick_op(c: &Call) -> Result<i32, String> {
         }
         Pick::Unread => 2,
     })
-}
-
-fn over_pace_op(c: &Call) -> Result<i32, String> {
-    let (load, cores) = (c.word(0, "a load")?, c.word(1, "cores")?);
-    let pending = c.words.get(2).map_or("0", String::as_str);
-    Ok(verdict(over_pace(load, cores, pending, need(c, "--max")?)))
-}
-
-fn other_room_op(c: &Call) -> Result<i32, String> {
-    // a map that cannot be read, or an empty answer, is no room, as `[ -r ] && [ -n ]` and jq -e read it
-    let Ok(map) = std::fs::read_to_string(need(c, "--harnesses")?) else {
-        return Ok(1);
-    };
-    let (map, rows) = (json::parse(map.trim()), json::parse(c.stdin_text()?.trim()));
-    Ok(verdict(
-        matches!((&rows, &map), (Some(r), Some(m)) if other_room(r, m)),
-    ))
 }
 
 #[cfg(test)]
@@ -481,12 +412,11 @@ mod tests {
             "room"
         );
         assert_eq!(gate_id("account usage unreadable (no answer)"), "usage");
-        assert_eq!(gate_id("github budget 90%"), "github");
         assert_eq!(gate_id("load 9 is over the pace"), "machine");
         // NEGATIVE CONTROL: only the text before the first `; ` counts, and a word inside it is no gate
-        assert_eq!(gate_id("load 9; github budget"), "machine");
+        assert_eq!(gate_id("load 9; no account answered"), "machine");
         assert_eq!(gate_id("load 9, and no other source has room; x"), "room");
-        assert_eq!(gate_id("the github gate"), "machine");
+        assert_eq!(gate_id("the lock is taken"), "machine");
         assert_eq!(gate_id(""), "machine");
     }
 
