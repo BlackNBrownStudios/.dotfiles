@@ -326,7 +326,7 @@ impl Ctx {
         }
         self.words_loaded = true;
         self.words_state = WordsState::Absent;
-        let Some(doc) = read(&format!("{}/ARCHITECTURE.md", self.agentctl)) else {
+        let Some(doc) = read(format!("{}/ARCHITECTURE.md", self.agentctl)) else {
             return;
         };
         let re_word = Ere::new("^- `([^`]+)`:");
@@ -793,7 +793,7 @@ fn fence_cmds(fence: &[&str]) -> Vec<String> {
         let tmp = hash.replace(&dq.replace(line, "", true), "", false);
         let nq = tmp.matches('\'').count();
         if inq {
-            inq = nq % 2 == 0;
+            inq = nq.is_multiple_of(2);
             continue;
         }
         if line.starts_with('#') {

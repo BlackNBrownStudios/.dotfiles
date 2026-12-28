@@ -570,6 +570,6 @@ mod tests {
     #[test]
     fn body_lines_skip_the_frontmatter() {
         assert_eq!(body_lines("---\na: 1\n---\nx\n"), vec!["4: x"]);
-        assert_eq!(body_lines("x\n---\ny\n"), vec!["1: x", "3: y"]);
+        assert_eq!(body_lines("x\n---\ny\n"), vec!["1: x", "2: ---", "3: y"]);
     }
 }

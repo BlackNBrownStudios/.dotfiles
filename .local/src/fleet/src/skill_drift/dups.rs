@@ -428,7 +428,7 @@ fn by_home(items: &[Item]) -> Vec<(String, usize)> {
             None => by_home.push((k, 1)),
         }
     }
-    by_home.sort_by(|x, y| y.1.cmp(&x.1));
+    by_home.sort_by_key(|x| std::cmp::Reverse(x.1));
     by_home
 }
 
