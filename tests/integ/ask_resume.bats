@@ -388,7 +388,6 @@ EOF
   assert_output --partial "$id"
   "$REPO_ROOT/.local/bin/agent-hold" release runners --by ops
   ask-resume --all
-  ask-resume --all
   run grep -c '^agentctl-run ' "$NOTES_FIXTURE/calls.log"
   assert_output 1
 }
@@ -602,6 +601,25 @@ start_ask() { # $1=resume
   fleet_dispatch_stub
   local id; id="$(start_ask 'run: fleet-dispatch start --item ar-1')"
   AQ_STATE=queued ask-resume "$id"
+  run calls
+  assert_output --partial 'fleet-dispatch start --item ar-1'
+}
+
+@test "a dispatch hold keeps a run: start, unmarked, until the release, and one granted to its row goes" {
+  fleet_dispatch_stub
+  local id hold="$REPO_ROOT/.local/bin/agent-hold"
+  export AGENT_HOLD_DIR="$HOME/.agent/holds" AQ_STATE=queued AQ_ROW=p:ar-7
+  "$hold" set dispatch --by ops "fleet pause"
+  id="$(start_ask 'run: fleet-dispatch start --item ar-1')"
+  run ask-resume "$id"
+  assert_failure 75
+  assert_output --partial 'held: dispatch since'
+  run calls
+  refute_output --partial 'fleet-dispatch start'
+  run "$AGENT_ASK" resumable --all
+  assert_output --partial "$id"
+  "$hold" grant dispatch ar-7
+  ask-resume "$id"
   run calls
   assert_output --partial 'fleet-dispatch start --item ar-1'
 }

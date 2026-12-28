@@ -324,7 +324,7 @@ cmd_set() {
   fi
   mkdir -p "$HOLD_ROOT" || { echo "agent-hold: cannot mkdir $HOLD_ROOT" >&2; exit 1; }
 
-  local f="$HOLD_ROOT/$resource" tmp lowered since=""
+  local f="$HOLD_ROOT/$resource" tmp lowered since="" under
   # The human's hold stays theirs while it is in force: a re-set by another name would make its
   # grants need no ask (cmd_grant), so it is refused; the hold ends by release or its until.
   if [ "$(field "$f" by)" = human ] && ! expired "$f" && [ "$(oneline "$by")" != human ]; then
@@ -340,6 +340,14 @@ cmd_set() {
     since="$(field "$f" since)"
     { [ -n "$since" ] && date -d "$since" +%s >/dev/null 2>&1; } || since=""
   fi
+  # A group set covers another holder's resource hold (it may end first, and that stage would start alone): the
+  # covered hold is kept whole on under:, and the release that ends this one puts it back (restore_under).
+  under="$(field "$f" under)"
+  if [ -z "$under" ] && [ -n "$GROUP" ] && [ -f "$f" ] && [ "$(field "$f" by)" != human ] &&
+    [ "$(hold_kind "$f")" = resource ] && ! expired "$f"; then
+    under="$(sed '/^lowered: /d' "$f" | base64 | tr -d '\n')"
+    echo "covered: $resource, held by $(field "$f" by): $(field "$f" reason); it stands again on release"
+  fi
   tmp="$(mktemp "$HOLD_ROOT/.${resource}.XXXXXX")" || exit 1
   {
     printf 'resource: %s\n' "$resource"
@@ -349,7 +357,7 @@ cmd_set() {
     printf 'roster: %s\n'   "$(oneline "$roster")"
     printf 'granted: \n'
     set_lines scope "$scope" lowered "$lowered" until "${u:+$(date -d "@$u" +%Y-%m-%dT%H:%M:%S%z)}" \
-      quote "${quote:+$(cut -c1-300 <<<"$quote")}"
+      quote "${quote:+$(cut -c1-300 <<<"$quote")}" under "$under"
     printf 'reason: %s\n'   "$(oneline "$reason")"
   } > "$tmp"
   # Re-setting an existing hold replaces it (new reason, new roster, no grants, the same since),
@@ -641,6 +649,18 @@ human_release() {
   note=" (on the human's words: $(cut -c1-200 <<<"$quote"))"
 }
 
+# restore_under <file> <resource>: put back the hold a group set covered (under:), in place of the one that is
+# ending; rc 1 when none was covered or its until has passed.
+restore_under() {
+  local f=$1 under tmp
+  under="$(field "$f" under)"
+  [ -n "$under" ] && tmp="$(mktemp "$HOLD_ROOT/.$2.XXXXXX")" || return 1
+  if base64 -d <<<"$under" >"$tmp" 2>/dev/null && [ "$(field "$tmp" resource)" = "$2" ] && ! expired "$tmp"; then
+    hold_locked mv "$tmp" "$f"; return
+  fi
+  rm -f "$tmp"; return 1
+}
+
 cmd_release() {
   local resource="${1:-}"; shift || true
   need_resource "$resource"
@@ -690,6 +710,12 @@ cmd_release() {
     fm_set "$f" lowered "$failed"
     echo "agent-hold release: could not restore $failed; $resource stays held, release it again" >&2
     return 1
+  fi
+  if restore_under "$f" "$resource"; then
+    notify clear -i "hold:$resource"
+    audit_append "$(default_by)" hold.released "$resource" ok "${note:+${note# }; }$(field "$f" by)'s hold stands again; was: $reason"
+    echo "kept: $resource, held by $(field "$f" by): $(field "$f" reason) (kblab hold release $resource)"
+    return 0
   fi
   hold_locked rm -f "$f"
   # A lifted hold is what held starts back: wake a kick (dispatch_wake) rather than wait for the timer.
@@ -907,8 +933,9 @@ group_report() {
   want="$(cmd_list | members_held "${MEMBERS[@]}")"
   word="${want:+held: $want}"
   printf '%-20s %s\n' "$FLEET_HOST" "${word:-released}"
-  fleet_hosts >/dev/null || { echo "agent-hold: the roster did not read, so no other machine was asked" >&2; return 1; }
   readarray -t peers < <(fleet_peers)
+  # A roster that did not read is empty too, and rc 0 there would call a pause confirmed that nobody confirmed.
+  [ "${#peers[@]}" -gt 0 ] || { echo "agent-hold: the roster names no other machine, so none was asked" >&2; return 1; }
   dir="$(mktemp -d)" || return 1
   trap 'rm -rf "$dir"' EXIT
   for p in "${peers[@]}"; do
@@ -934,18 +961,23 @@ group_sync() {
   return 1
 }
 
-# group_resume: start the model resumes the runners hold kept back (ask-resume), once, on the lease holder.
-group_resume() {
-  local h
-  h="$(fleet_lease_host fleet)" || { echo "agent-hold: no lease holder is known; run ask-resume --all to pick up answers given while held" >&2; return 0; }
-  fleet_host_run "${h:-$FLEET_HOST}" ask-resume --all >/dev/null 2>&1 ||
-    echo "agent-hold: ask-resume --all failed on ${h:-$FLEET_HOST}; answers given while held wait for it" >&2
+# store_fresh: bring the other machines' holds and answers here; rc 1 when origin's tip could not be read.
+store_fresh() { timeout "$GROUP_SYNC_SECS" store-sync fresh >/dev/null 2>&1; }
+
+# resume_answers: start what a dispatch or runners hold kept back, the answers given while held (ask-resume). Each
+# release of one runs it, whatever surface released it, so no answer waits on somebody typing --all.
+resume_answers() {
+  ask-resume --all && return 0
+  echo "agent-hold: an answer given while held did not resume (above); ask-resume --all tries it again" >&2
+  return 1
 }
 
 # cmd_group <set|release|show> [args...]: the verb over $GROUP's MEMBERS. Each member runs in a subshell, since
 # cmd_set and cmd_release exit on a refusal.
 cmd_group() {
-  local v=$1 r f rc=0 freed=""; shift
+  local v=$1 r f rc=0; shift
+  # A hold set elsewhere up to a timer ago is not here yet: without this a release says released and leaves it.
+  store_fresh || { rc=1; echo "agent-hold: this machine could not read the newest holds first, so one set elsewhere may be missing here" >&2; }
   for r in "${MEMBERS[@]}"; do
     f="$HOLD_ROOT/$r"
     case "$v" in
@@ -959,13 +991,13 @@ cmd_group() {
         if [ "$(field "$f" by)" != human ] && ! expired "$f"; then
           echo "kept: $r, held by $(field "$f" by): $(field "$f" reason) (kblab hold release $r)"; continue
         fi
-        if ( cmd_release "$r" "$@" ); then freed=1; else rc=1; fi ;;
+        ( cmd_release "$r" "$@" ) || rc=1 ;;
     esac
   done
-  if [ "$v" = show ]; then group_report read; return; fi
+  if [ "$v" = show ]; then group_report read || rc=1; return "$rc"; fi
   group_sync || rc=1
   group_report sync || rc=1
-  [ -z "$freed" ] || group_resume
+  [ "$v" != release ] || resume_answers || rc=1
   return "$rc"
 }
 
@@ -977,24 +1009,33 @@ GROUP="" MEMBERS=()
 case "$verb" in
   set | release | show)
     [[ "${1:-}" =~ ^[a-z]+$ ]] && readarray -t MEMBERS < <(group_members "$1")
-    if [ "${#MEMBERS[@]}" -gt 0 ]; then GROUP=$1; shift; cmd_group "$verb" "$@"; exit; fi ;;
+    if [ "${#MEMBERS[@]}" -gt 0 ]; then
+      GROUP=$1; shift
+      out="$(cmd_group "$verb" "$@" 2>&1)"; rc=$?
+      # A failed run says all of it on stderr: kblab and the Flow tab show a failure's stderr, else one stdout line.
+      if [ "$rc" = 0 ]; then printf '%s\n' "$out"; else printf '%s\n' "$out" >&2; fi
+      exit "$rc"
+    fi ;;
 esac
 # A write here reaches the other machines at once: store-sync pushes the holds as agent-hold exits (it
 # does nothing when they are clean, or when these holds are not the store's). Before this a release sat
 # uncommitted until the bulk pass, which --now traffic starved for an hour on 2026-12-08, so hold-age
 # stayed red on the lease holder (ar-8390). AGENT_STORE_HOOK: as in agent-queue, a write under the hook's
 # own sync starts none.
+pushes=""
 case "$verb" in
   set | claim | grant | lower | release)
-    [[ "$HOLD_ROOT/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
-      trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 2>/dev/null' EXIT ;;
+    if [[ "$HOLD_ROOT/" == "$(store_root)/"* ]] && [ -z "${AGENT_STORE_HOOK:-}" ]; then
+      pushes=1; trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 2>/dev/null' EXIT
+    fi ;;
 esac
 case "$verb" in
   set)     cmd_set "$@" ;;
   claim)   cmd_claim "$@" ;;
   grant)   cmd_grant "$@" ;;
   lower)   cmd_lower "$@" ;;
-  release) cmd_release "$@" ;;
+  release) cmd_release "$@" || exit
+    case "$1" in dispatch | runners | runners.*) [ -z "$pushes" ] || { store_fresh; resume_answers || true; } ;; esac ;;
   check)   cmd_check "$@" ;;
   grants)  cmd_grants "$@" ;;
   list)    cmd_list "$@" ;;
