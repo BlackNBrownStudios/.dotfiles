@@ -15,7 +15,7 @@ A second, smaller model runs beside it on the CPU: Liquid's d1-2B (Q8_0 GGUF, ab
 | Install | `install.sh --with llm` (`setup_local_llm` in `install_arch.sh`) | packages `llama-cpp` + `ggml-cuda`, both model downloads and checksums, the UFW rules, enabling both units |
 | Gateway route | home-config `apps/litellm/config.yaml`, README "Local model key" | the routes `local (qwen3.5-9b)` and `decide (d1-2b)`, their no-fallback rule, the `ask-local` key |
 | Client route | private overlay `.config/agentctl/routes/gateway-local.route` | gateway URL, model name, key file |
-| Terminal client | `.local/bin/ask-local` (this repo) | one-shot, stdin, `--json`, `--schema`, `--chat`, `--free` |
+| Terminal client | `.local/bin/ask-local` (this repo), the fleet crate's `ask-local` front, code in `.local/src/fleet/src/ask_local/` | one-shot, stdin, `--json`, `--schema`, `--chat`, `--free` |
 | Free fallback route | private overlay `.config/agentctl/routes/gateway-free.route` | the gateway's `free-qwen (qwen3.8-27b)` on Groq, on the `fleet-nim` key; used only by `ask-local --free` |
 | Claude Code | skill `local-model` (private overlay) | when an agent hands a job to `ask-local` |
 
