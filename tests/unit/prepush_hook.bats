@@ -98,7 +98,7 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   assert_line "rust CLIPPY=1 RUST_TESTS=0 .local/src/c1"
 }
 
-@test "a load hold leaves fmt and clippy to CI, lint still runs, and with none they run (ar-11753)" {
+@test "a load hold leaves clippy to CI while fmt and lint still run, and with none clippy runs (ar-11753)" {
   mkrepo; stubs
   export STUB_CRATES=.local/src/c1
   mkdir -p "$BATS_TEST_TMPDIR/bin"
@@ -110,10 +110,11 @@ EOS
   PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   STUB_LOAD=cpu PREPUSH_CHANGED=$'.local/src/c1/main.rs\na.sh' run --separate-stderr hook
   assert_success
-  [[ "$stderr" == *"rust fmt+clippy left to CI: load hold in force (cpu)"* ]]
+  [[ "$stderr" == *"rust clippy left to CI: load hold in force (cpu)"* ]]
   run cat "$CALLS"
   assert_line "lint --only a.sh"
-  refute_line --partial "rust "
+  assert_line "rust CLIPPY=0 RUST_TESTS=0 .local/src/c1"
+  refute_line --partial "CLIPPY=1"
   : >"$CALLS"
   STUB_LOAD= PREPUSH_CHANGED=.local/src/c1/main.rs run hook
   assert_success
