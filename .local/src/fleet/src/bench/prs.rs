@@ -203,6 +203,16 @@ fn ran_h(p: &Value, t: i64) -> Value {
     }
 }
 
+/// Whether a PR's owner leaves it with nobody to land it: no item names it, or a review item does. A review
+/// item the human merges, with the merge ask dispatch filed for it (`merge_ask: <id> <head>`, fleet-dispatch
+/// asks.sh), waits on the human, not an agent (ar-11823: #6855, auth-pr, read stranded 9 days while ask
+/// lJByYs sat parked with them); with no ask recorded nobody was asked, so it stays stranded.
+fn orphan(p: &Value) -> bool {
+    let o = p.at("owner");
+    let asked = *o.at("human_merges") == Value::Bool(true) && *o.at("merge_ask") != Value::Null;
+    *o == Value::Null || o.at("state").as_str() == Some("review") && !asked
+}
+
 /// One open PR with its idle hours, owner and class: mirror, off, aged, stranded, blocked or none.
 /// A mirror PR is a GitHub PR of a repo whose canonical forge is Forgejo: no item can name it (a
 /// bare ref names the Forgejo PR), and the fleet never lands one, so it is never stranded or
@@ -224,12 +234,7 @@ fn class_pr(
     );
     let state = p.at("owner").at("state").as_str().unwrap_or("");
     let enqueued = p.at("merge_queue").truthy();
-    let human_merges = *p.at("owner").at("human_merges") == Value::Bool(true);
-    // A review item the human merges, with the merge ask dispatch filed for it, waits on the human, not
-    // an agent (ar-11823: #6855, auth-pr, read stranded 9 days while ask lJByYs sat parked with them).
-    // With no ask recorded nobody was asked, so it stays stranded.
-    let asked = human_merges && *p.at("owner").at("merge_ask") != Value::Null;
-    let orphan = !enqueued && (*p.at("owner") == Value::Null || state == "review" && !asked);
+    let orphan = !enqueued && orphan(&p);
     let worked = worked(&p);
     let checks = p.at("checks").as_str();
     // A green PR whose running item has not landed it past blocked_h is stuck too: a live item is no
@@ -237,7 +242,7 @@ fn class_pr(
     // watch read their running item as the owner at work. One the human merges waits on them.
     let unlanded = checks == Some("SUCCESS")
         && state == "running"
-        && !human_merges
+        && *p.at("owner").at("human_merges") != Value::Bool(true)
         && json::cmp(&ran_h(&p, t), b.at("blocked_h")) != Ordering::Less;
     // A PR in GitHub's merge queue is landing with no session, whatever its item or head's rollup
     // reads: #6074 sat at queue position 1 with its running item's session ended and was classed
