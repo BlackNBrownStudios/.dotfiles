@@ -128,17 +128,15 @@ pub(crate) fn first_line(s: &str, n: usize) -> String {
     s.lines().next().unwrap_or("").chars().take(n).collect()
 }
 
-/// A setting that must be whole digits, as bash's `[[ $v =~ ^[0-9]+$ ]]` reads it.
+/// A setting that must be whole digits, as bash's `[[ $v =~ ^[0-9]+$ ]]` reads it (acct::route's count).
 pub(crate) fn digits(s: &str) -> Option<u64> {
-    (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| s.parse().ok())
-        .flatten()
+    crate::acct::route::digits(s).and_then(|n| u64::try_from(n).ok())
 }
 
 /// `date -d @t '+%m-%d %H:%M'`, local time.
 pub(crate) fn md_hm(t: i64) -> String {
     let m = crate::clock::local_minute(t);
-    format!("{} {}", &m[5..10], &m[11..16])
+    [&m[5..10], &m[11..16]].join(" ")
 }
 
 /// `id -u`.
@@ -190,17 +188,7 @@ pub fn run_cli(args: &[String]) -> i32 {
     };
     let rest: Vec<&str> = args[1..].iter().map(String::as_str).collect();
     match word {
-        "install" => {
-            let script = c
-                .dotfiles
-                .join(".local/src/installation_scripts/node-install")
-                .display()
-                .to_string();
-            // Not exec: the installer's own EXIT traps must run, and its output goes straight through.
-            let mut cmd = std::process::Command::new("bash");
-            cmd.arg(&script).args(&rest);
-            crate::status(&mut cmd).map_or(127, crate::rc_of)
-        }
+        "install" => install(&c, &rest),
         "signin" => report(&needs::missing(&c)),
         "tools" => report(&needs::tools_needs(&c)),
         "files" => {
@@ -220,18 +208,35 @@ pub fn run_cli(args: &[String]) -> i32 {
             cpu::holder_size(&c)
         }
         "peers" => peers::peers_verb(&c, &args[1..]),
-        _ => match rest.as_slice() {
-            ["claude"] => i32::from(!needs::unsigned_accounts(&c).is_empty()),
-            ["tools"] => {
-                let mut all = needs::lease_needs(&c, None);
-                all.extend(needs::tools_needs(&c));
-                report(&all)
-            }
-            [] => report(&needs::lease_needs(&c, None)),
-            _ => {
-                eprintln!("usage: fleet-node ready [claude|tools]");
-                2
-            }
-        },
+        _ => ready(&c, &rest),
+    }
+}
+
+/// `install`: the bootstrap bash, not exec, so the installer's own EXIT traps run and its output goes straight through.
+fn install(c: &Ctx, rest: &[&str]) -> i32 {
+    let script = c
+        .dotfiles
+        .join(".local/src/installation_scripts/node-install")
+        .display()
+        .to_string();
+    let mut cmd = std::process::Command::new("bash");
+    cmd.arg(&script).args(rest);
+    crate::status(&mut cmd).map_or(127, crate::rc_of)
+}
+
+/// `ready [claude|tools]`.
+fn ready(c: &Ctx, rest: &[&str]) -> i32 {
+    match rest {
+        ["claude"] => i32::from(!needs::unsigned_accounts(c).is_empty()),
+        ["tools"] => {
+            let mut all = needs::lease_needs(c, None);
+            all.extend(needs::tools_needs(c));
+            report(&all)
+        }
+        [] => report(&needs::lease_needs(c, None)),
+        _ => {
+            eprintln!("usage: fleet-node ready [claude|tools]");
+            2
+        }
     }
 }

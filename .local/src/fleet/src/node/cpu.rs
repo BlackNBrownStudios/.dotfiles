@@ -32,7 +32,9 @@ fn window_s() -> Option<u64> {
 
 fn margin() -> Option<f64> {
     let m = crate::var_or("FLEET_READY_CPU_MARGIN", "2");
-    let (a, b) = m.split_once('.').map_or((m.as_str(), None), |(a, b)| (a, Some(b)));
+    let (a, b) = m
+        .split_once('.')
+        .map_or((m.as_str(), None), |(a, b)| (a, Some(b)));
     let shaped = digits(a).is_some() && b.is_none_or(|b| digits(b).is_some());
     shaped.then(|| m.parse().ok()).flatten()
 }
@@ -52,18 +54,45 @@ fn ulog(since: i64, units: &[String]) -> String {
     }
     let at = format!("@{since}");
     let j = go(
-        &["journalctl", "--user", "-q", "--no-pager", "-o", "short-unix", "--since", &at, "SYSLOG_IDENTIFIER=systemd"],
+        &[
+            "journalctl",
+            "--user",
+            "-q",
+            "--no-pager",
+            "-o",
+            "short-unix",
+            "--since",
+            &at,
+            "SYSLOG_IDENTIFIER=systemd",
+        ],
         60,
         false,
         &[],
     );
-    let mut out: String = j.out.lines().filter(|l| l.contains(" CPU time")).map(|l| format!("{l}\n")).collect();
+    let mut out: String = j
+        .out
+        .lines()
+        .filter(|l| l.contains(" CPU time"))
+        .map(|l| format!("{l}\n"))
+        .collect();
     if units.is_empty() {
         return out;
     }
     let mut w = vec![
-        "systemctl", "--user", "show", "-p", "Id", "-p", "ActiveState", "-p", "SubState", "-p",
-        "CPUUsageNSec", "-p", "InactiveExitTimestamp", "--timestamp=unix",
+        "systemctl",
+        "--user",
+        "show",
+        "-p",
+        "Id",
+        "-p",
+        "ActiveState",
+        "-p",
+        "SubState",
+        "-p",
+        "CPUUsageNSec",
+        "-p",
+        "InactiveExitTimestamp",
+        "--timestamp=unix",
     ];
     w.extend(units.iter().map(String::as_str));
     let s = go(&w, 30, false, &[]);
@@ -71,8 +100,14 @@ fn ulog(since: i64, units: &[String]) -> String {
     let mut live = |m: &HashMap<&str, &str>| {
         let g = |k: &str| m.get(k).copied().unwrap_or("");
         let ns = g("CPUUsageNSec");
-        let t = g("InactiveExitTimestamp").trim_start_matches('@').parse::<f64>().unwrap_or(0.0) as i64;
-        let on = matches!(g("ActiveState"), "active" | "activating" | "deactivating" | "reloading");
+        let t = g("InactiveExitTimestamp")
+            .trim_start_matches('@')
+            .parse::<f64>()
+            .unwrap_or(0.0) as i64;
+        let on = matches!(
+            g("ActiveState"),
+            "active" | "activating" | "deactivating" | "reloading"
+        );
         if !g("Id").is_empty()
             && on
             && g("SubState") != "exited"
@@ -102,7 +137,9 @@ fn ulog(since: i64, units: &[String]) -> String {
 fn dur(s: &str) -> f64 {
     s.split_whitespace()
         .map(|t| {
-            let cut = t.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(t.len());
+            let cut = t
+                .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+                .unwrap_or(t.len());
             let v: f64 = t[..cut].parse().unwrap_or(0.0);
             match &t[cut..] {
                 "s" => v,
@@ -115,6 +152,35 @@ fn dur(s: &str) -> f64 {
             }
         })
         .sum()
+}
+
+/// One journal line of a wanted unit's `Consumed` report: (line time, unit, CPU seconds, wall seconds).
+fn consumed(l: &str, want: &[String]) -> Option<(f64, String, f64, f64)> {
+    let end = l
+        .split_whitespace()
+        .next()
+        .and_then(|w| w.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    // drop "<time> <host> <ident>: "
+    let mut rest = l;
+    for _ in 0..2 {
+        rest = rest.split_once(' ').map_or("", |x| x.1);
+    }
+    let (_, rest) = rest.split_once(": ")?;
+    let i = rest.find(": Consumed ")?;
+    let u = &rest[..i];
+    if !want.iter().any(|w| w == u) || !rest.contains(" CPU time") {
+        return None;
+    }
+    let c = &rest[rest
+        .rfind(": Consumed ")
+        .map_or(0, |j| j + ": Consumed ".len())..];
+    let cpu = dur(c.split(" CPU time").next().unwrap_or(""));
+    let w = c
+        .split_once(" CPU time over ")
+        .and_then(|(_, r)| r.split_once(" wall clock"))
+        .map_or(0.0, |(w, _)| dur(w));
+    Some((end, u.to_string(), cpu, w))
 }
 
 /// The listed units' Consumed lines in 15-minute buckets: each run's CPU spread evenly over its wall time;
@@ -135,29 +201,14 @@ fn buckets(want: &[String], log: &str, since: i64) -> LeaseCpu {
         total += c;
     };
     for l in log.lines() {
-        let end = l.split_whitespace().next().and_then(|w| w.parse::<f64>().ok()).unwrap_or(0.0);
-        // drop "<time> <host> <ident>: "
-        let mut rest = l;
-        for _ in 0..2 {
-            rest = rest.split_once(' ').map_or("", |x| x.1);
-        }
-        let Some((_, rest)) = rest.split_once(": ") else { continue };
-        let Some(i) = rest.find(": Consumed ") else { continue };
-        let u = &rest[..i];
-        if !want.iter().any(|w| w == u) || !rest.contains(": Consumed ") || !rest.contains(" CPU time") {
+        let Some((end, u, cpu, w)) = consumed(l, want) else {
             continue;
-        }
-        let c = &rest[rest.rfind(": Consumed ").map_or(0, |j| j + ": Consumed ".len())..];
-        let cpu = dur(c.split(" CPU time").next().unwrap_or(""));
-        let w = c
-            .split_once(" CPU time over ")
-            .and_then(|(_, r)| r.split_once(" wall clock"))
-            .map_or(0.0, |(w, _)| dur(w));
+        };
         if cpu <= 0.0 {
             continue;
         }
         if w < 1.0 {
-            add((end / BUCKET) as i64, u, cpu);
+            add((end / BUCKET) as i64, &u, cpu);
             continue;
         }
         let start = end - w;
@@ -169,7 +220,7 @@ fn buckets(want: &[String], log: &str, since: i64) -> LeaseCpu {
             let lo = (k as f64 * BUCKET).max(start);
             let hi = ((k + 1) as f64 * BUCKET).min(end);
             if hi > lo {
-                add(k, u, cpu * (hi - lo) / w);
+                add(k, &u, cpu * (hi - lo) / w);
             }
             k += 1;
         }
@@ -192,20 +243,38 @@ fn buckets(want: &[String], log: &str, since: i64) -> LeaseCpu {
         })
         .collect();
     // sort -k3,3nr: window CPU-s, most first; ties by the whole line
-    units.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| format!("unit {} {} {}", a.0, a.1, a.2).cmp(&format!("unit {} {} {}", b.0, b.1, b.2))));
-    LeaseCpu { peak: m.round() as u64, at: pk.map_or(0, |k| k * 900), total: total.round() as u64, units }
+    units.sort_by(|a, b| {
+        b.1.cmp(&a.1).then_with(|| {
+            format!("unit {} {} {}", a.0, a.1, a.2).cmp(&format!("unit {} {} {}", b.0, b.1, b.2))
+        })
+    });
+    LeaseCpu {
+        peak: m.round() as u64,
+        at: pk.map_or(0, |k| k * 900),
+        total: total.round() as u64,
+        units,
+    }
 }
 
 /// The lease's singletons (fleet-lease singletons) over the last FLEET_SIZE_WINDOW_S of this machine's user
 /// journal. Err(code, message): 1 when fleet-lease lists none, 2 for a window that is no number.
 pub(crate) fn lease_cpu(c: &Ctx, lease: &str) -> Result<LeaseCpu, (i32, String)> {
     let Some(win) = window_s() else {
-        return Err((2, format!("fleet-node: FLEET_SIZE_WINDOW_S is '{}', not a number of seconds", crate::var_or("FLEET_SIZE_WINDOW_S", "86400"))));
+        return Err((
+            2,
+            format!(
+                "fleet-node: FLEET_SIZE_WINDOW_S is '{}', not a number of seconds",
+                crate::var_or("FLEET_SIZE_WINDOW_S", "86400")
+            ),
+        ));
     };
     let r = go(&[&c.lease, "singletons", "--lease", lease], 0, false, &[]);
     let units: Vec<String> = r.out.split_whitespace().map(String::from).collect();
     if r.code != 0 || units.is_empty() {
-        return Err((1, format!("fleet-node: fleet-lease singletons --lease {lease} lists no units")));
+        return Err((
+            1,
+            format!("fleet-node: fleet-lease singletons --lease {lease} lists no units"),
+        ));
     }
     let since = crate::clock::now() - win as i64;
     let log = ulog(since, &units);
@@ -214,8 +283,12 @@ pub(crate) fn lease_cpu(c: &Ctx, lease: &str) -> Result<LeaseCpu, (i32, String)>
 
 /// The lease-ready records, `(file name, parsed)`, dotfiles skipped as the shell glob did.
 fn records() -> Vec<(String, Value)> {
-    let Ok(dir) = agent_core::store::dir("lease-ready") else { return Vec::new() };
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let Ok(dir) = agent_core::store::dir("lease-ready") else {
+        return Vec::new();
+    };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
     let mut v: Vec<(String, Value)> = rd
         .flatten()
         .filter(|e| !e.file_name().to_string_lossy().starts_with('.') && e.path().is_file())
@@ -238,13 +311,25 @@ pub(crate) fn record(host: &str) -> Option<Value> {
 /// FLEET_SIZE_WINDOW_S, or `extra` (peak, bucket start, host) when larger. Only the holder runs the
 /// singletons, so its peak is the largest. None when none was measured: unknown is never a need. Err on a
 /// margin that is no number.
-pub(crate) fn holder_need(lease: &str, extra: Option<(u64, i64, &str)>) -> Result<Option<Need>, ()> {
+pub(crate) fn holder_need(
+    lease: &str,
+    extra: Option<(u64, i64, &str)>,
+) -> Result<Option<Need>, ()> {
     let m = margin().ok_or(())?;
     let since = crate::clock::now() - window_s().unwrap_or(86400) as i64;
     let mut rows: Vec<(f64, String, Need)> = Vec::new();
     let mut push = |peak: f64, at: i64, host: String| {
         let line = format!("{peak} {at} {host}");
-        rows.push((peak, line, Need { cores: 0, peak: peak as u64, host, at }));
+        rows.push((
+            peak,
+            line,
+            Need {
+                cores: 0,
+                peak: peak as u64,
+                host,
+                at,
+            },
+        ));
     };
     for (_, r) in records() {
         if r.at("at").as_f64().unwrap_or(0.0) < since as f64 {
@@ -253,20 +338,33 @@ pub(crate) fn holder_need(lease: &str, extra: Option<(u64, i64, &str)>) -> Resul
         let c = r.at("lease_cpu").at(lease);
         let peak = c.at("peak_cpu_s").as_f64().unwrap_or(0.0);
         if peak > 0.0 {
-            let host = r.at("host").as_str().map_or_else(|| "?".to_string(), String::from);
+            let host = r
+                .at("host")
+                .as_str()
+                .map_or_else(|| "?".to_string(), String::from);
             push(peak, c.at("peak_at").as_f64().unwrap_or(0.0) as i64, host);
         }
     }
     if let Some((p, at, host)) = extra {
         push(p as f64, at, host.to_string());
     }
-    rows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.1.cmp(&b.1)));
-    let Some((peak, _, mut n)) = rows.pop() else { return Ok(None) };
+    rows.sort_by(|a, b| {
+        a.0.partial_cmp(&b.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.1.cmp(&b.1))
+    });
+    let Some((peak, _, mut n)) = rows.pop() else {
+        return Ok(None);
+    };
     if peak <= 0.0 {
         return Ok(None);
     }
     let c = peak / BUCKET * m;
-    n.cores = if c == c.floor() { c as u64 } else { c as u64 + 1 };
+    n.cores = if c == c.floor() {
+        c as u64
+    } else {
+        c as u64 + 1
+    };
     Ok(Some(n))
 }
 
@@ -280,26 +378,58 @@ pub(crate) fn holder_need(lease: &str, extra: Option<(u64, i64, &str)>) -> Resul
 /// unknown, never every CPU in its place. FLEET_NODE_USER_CGROUP moves the user manager's cgroup directory (tests).
 pub(crate) fn home_cores() -> Result<u64, i32> {
     let all = go(&["nproc", "--all"], 0, false, &[]);
-    let all = if all.code == 0 { digits(all.out.trim()) } else { None }.ok_or(1)?;
-    let show = go(&["systemctl", "--user", "show", "-p", "EffectiveCPUs", "-p", "AllowedCPUs", "app-agentctl.slice"], 10, false, &[]);
+    let all = if all.code == 0 {
+        digits(all.out.trim())
+    } else {
+        None
+    }
+    .ok_or(1)?;
+    let show = go(
+        &[
+            "systemctl",
+            "--user",
+            "show",
+            "-p",
+            "EffectiveCPUs",
+            "-p",
+            "AllowedCPUs",
+            "app-agentctl.slice",
+        ],
+        10,
+        false,
+        &[],
+    );
     if show.code != 0 {
         return Err(2);
     }
-    let get = |k: &str| show.out.lines().find_map(|l| l.strip_prefix(k)).unwrap_or("").to_string();
+    let get = |k: &str| {
+        show.out
+            .lines()
+            .find_map(|l| l.strip_prefix(k))
+            .unwrap_or("")
+            .to_string()
+    };
     let (eff, alw) = (get("EffectiveCPUs="), get("AllowedCPUs="));
     let uid = super::uid();
-    let cg = crate::var_or("FLEET_NODE_USER_CGROUP", &format!("/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service"));
+    let cg = crate::var_or(
+        "FLEET_NODE_USER_CGROUP",
+        &format!("/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service"),
+    );
     let set = if !eff.is_empty() {
         eff
     } else if !alw.is_empty()
-        && std::fs::read_to_string(format!("{cg}/cgroup.controllers")).is_ok_and(|t| t.split_whitespace().any(|w| w == "cpuset"))
+        && std::fs::read_to_string(format!("{cg}/cgroup.controllers"))
+            .is_ok_and(|t| t.split_whitespace().any(|w| w == "cpuset"))
     {
         alw
     } else {
         return Ok(all);
     };
     // bounded: a cpu list such as 2-3 or 2-11 18-27
-    let shaped = set.starts_with(|c: char| c.is_ascii_digit()) && set.chars().all(|c| c.is_ascii_digit() || matches!(c, ',' | ' ' | '-'));
+    let shaped = set.starts_with(|c: char| c.is_ascii_digit())
+        && set
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, ',' | ' ' | '-'));
     if !shaped {
         return Err(2);
     }
@@ -308,20 +438,29 @@ pub(crate) fn home_cores() -> Result<u64, i32> {
         .filter(|t| !t.is_empty())
         .map(|t| match t.split_once('-') {
             None => 1,
-            Some((a, b)) => b.parse::<u64>().unwrap_or(0).saturating_sub(a.parse::<u64>().unwrap_or(0)) + 1,
+            Some((a, b)) => {
+                b.parse::<u64>()
+                    .unwrap_or(0)
+                    .saturating_sub(a.parse::<u64>().unwrap_or(0))
+                    + 1
+            }
         })
         .sum();
     Ok(if n > 0 && n < all { n } else { all })
 }
 
 /// What a caller says when home_cores gives Err(2).
-pub(crate) const HOME_CORES_UNKNOWN: &str = "no user manager answers systemctl --user, so the cores the agent units get are unknown here";
+pub(crate) const HOME_CORES_UNKNOWN: &str =
+    "no user manager answers systemctl --user, so the cores the agent units get are unknown here";
 
 /// A line when this machine has fewer cores than the fleet lease's holder needs (holder_need): a home under
 /// it runs the lease's singletons flat out at their busiest quarter hour, Sentinel among them.
 pub(crate) fn cpu_needs(_c: &Ctx) -> Vec<String> {
     let Ok(hn) = holder_need("fleet", None) else {
-        return vec![format!("FLEET_READY_CPU_MARGIN is '{}', not a number", margin_text())];
+        return vec![format!(
+            "FLEET_READY_CPU_MARGIN is '{}', not a number",
+            margin_text()
+        )];
     };
     let Some(n) = hn else { return Vec::new() };
     let have = match home_cores() {
@@ -346,7 +485,10 @@ pub(crate) fn cpu_needs(_c: &Ctx) -> Vec<String> {
 /// cores (fleet-lease homes) beside it.
 pub(crate) fn holder_size(c: &Ctx) -> i32 {
     if holder_need("fleet", None).is_err() {
-        eprintln!("fleet-node: FLEET_READY_CPU_MARGIN is '{}', not a number", margin_text());
+        eprintln!(
+            "fleet-node: FLEET_READY_CPU_MARGIN is '{}', not a number",
+            margin_text()
+        );
         return 2;
     }
     for lease in crate::var_or("FLEET_LEASE_NAMES", "fleet tools").split_whitespace() {
@@ -355,10 +497,21 @@ pub(crate) fn holder_size(c: &Ctx) -> i32 {
             Ok(m) => {
                 (peak, at) = (m.peak, m.at);
                 let h = window_s().unwrap_or(86400) / 3600;
-                let avg = if h == 0 { 0.0 } else { m.total as f64 / (h * 3600) as f64 };
-                let mut s = format!("{lease} lease, measured on {} over {h} h: {} CPU-s, {avg:.1} cores on average", c.me, m.total);
+                let avg = if h == 0 {
+                    0.0
+                } else {
+                    m.total as f64 / (h * 3600) as f64
+                };
+                let mut s = format!(
+                    "{lease} lease, measured on {} over {h} h: {} CPU-s, {avg:.1} cores on average",
+                    c.me, m.total
+                );
                 if peak > 0 {
-                    s.push_str(&format!("; the busiest 15 min from {} used {peak} CPU-s, {:.1} cores busy", if at == 0 { String::new() } else { md_hm(at) }, peak as f64 / BUCKET));
+                    s.push_str(&format!(
+                        "; the busiest 15 min from {} used {peak} CPU-s, {:.1} cores busy",
+                        if at == 0 { String::new() } else { md_hm(at) },
+                        peak as f64 / BUCKET
+                    ));
                 }
                 println!("{s}\n  {:>10} {:>12}  unit", "CPU-s", "in the peak");
                 for (inpeak, w, u) in &m.units {
@@ -386,12 +539,16 @@ pub(crate) fn holder_size(c: &Ctx) -> i32 {
                     Err(_) => Ok(0),
                 }
             } else {
-                Ok(record(&h).and_then(|r| r.at("cores").as_f64()).unwrap_or(0.0) as u64)
+                Ok(record(&h)
+                    .and_then(|r| r.at("cores").as_f64())
+                    .unwrap_or(0.0) as u64)
             };
             match p {
                 Err(_) => println!("  {h}: {HOME_CORES_UNKNOWN}"),
                 Ok(0) => println!("  {h}: has published no core count (fleet-node publish there)"),
-                Ok(p) if p < n.cores => println!("  {h}: {p} cores, under it: not ready to hold the lease"),
+                Ok(p) if p < n.cores => {
+                    println!("  {h}: {p} cores, under it: not ready to hold the lease")
+                }
                 Ok(p) => println!("  {h}: {p} cores"),
             }
         }

@@ -51,7 +51,9 @@ fn is_exec(path: &str) -> bool {
 pub(crate) fn unsigned_accounts(c: &Ctx) -> Vec<String> {
     let accounts = crate::var_or("CLAUDE_ACCT_CONFIG", &c.config("claude-acct/accounts"));
     let Ok(text) = std::fs::read_to_string(&accounts) else {
-        return vec![format!("no claude-acct accounts file at {accounts}: stow the dotfiles")];
+        return vec![format!(
+            "no claude-acct accounts file at {accounts}: stow the dotfiles"
+        )];
     };
     let acct = c.bin("claude-acct");
     text.lines()
@@ -70,9 +72,16 @@ pub(crate) fn unsigned_accounts(c: &Ctx) -> Vec<String> {
 /// This node is not a fleet worker whose inventory leaves codex out: codex runs on the workstation only
 /// (the human, 2026-11-19, ask LCLhHi).
 fn codex_runs_here(c: &Ctx) -> bool {
-    match crate::hosts::roster().into_iter().find(|h| h.at("name").text() == c.me) {
+    match crate::hosts::roster()
+        .into_iter()
+        .find(|h| h.at("name").text() == c.me)
+    {
         None => true,
-        Some(me) => me.at("harnesses").items().iter().any(|h| h.text() == "codex"),
+        Some(me) => me
+            .at("harnesses")
+            .items()
+            .iter()
+            .any(|h| h.text() == "codex"),
     }
 }
 
@@ -81,11 +90,15 @@ fn is_repo_root(dir: &str) -> bool {
     if !Path::new(dir).is_dir() {
         return false;
     }
-    let top = go(&["git", "-C", dir, "rev-parse", "--show-toplevel"], 0, false, &[]);
+    let top = go(
+        &["git", "-C", dir, "rev-parse", "--show-toplevel"],
+        0,
+        false,
+        &[],
+    );
     let top = top.out.trim();
-    top.is_empty().not_then(|| {
-        std::fs::canonicalize(top).ok() == std::fs::canonicalize(dir).ok()
-    })
+    top.is_empty()
+        .not_then(|| std::fs::canonicalize(top).ok() == std::fs::canonicalize(dir).ok())
 }
 
 trait NotThen {
@@ -186,7 +199,11 @@ fn behind(c: &Ctx) -> Vec<String> {
     };
     for f in report.at("findings").items() {
         if f.at("type").text() == "BEHIND" {
-            let p = if f.at("repo").text() == "public" { &c.public } else { &c.private };
+            let p = if f.at("repo").text() == "public" {
+                &c.public
+            } else {
+                &c.private
+            };
             v.push(format!(
                 "{p} is behind origin/main ({}): dotfiles-autopull --now {p}",
                 f.at("detail").text()
@@ -207,7 +224,12 @@ fn clone_shape(c: &Ctx) -> Vec<String> {
     for repo in [&c.public, &c.private] {
         // Not a checkout of its own (missing, or a parent repo's), or no origin to fetch from: what it lacks
         // is another check's line.
-        let top = go(&["git", "-C", repo, "rev-parse", "--show-toplevel"], 0, false, &[]);
+        let top = go(
+            &["git", "-C", repo, "rev-parse", "--show-toplevel"],
+            0,
+            false,
+            &[],
+        );
         let own = std::fs::canonicalize(repo).ok() == std::fs::canonicalize(top.out.trim()).ok()
             && !top.out.trim().is_empty();
         if !Path::new(&format!("{repo}/.git")).exists()
@@ -217,14 +239,32 @@ fn clone_shape(c: &Ctx) -> Vec<String> {
             continue;
         }
         let q = pq(repo);
-        let specs = go(&["git", "-C", repo, "config", "--get-all", "remote.origin.fetch"], 0, false, &[]);
-        let all = specs.out.lines().any(|l| {
-            l.strip_prefix('+').unwrap_or(l) == "refs/heads/*:refs/remotes/origin/*"
-        });
+        let specs = go(
+            &[
+                "git",
+                "-C",
+                repo,
+                "config",
+                "--get-all",
+                "remote.origin.fetch",
+            ],
+            0,
+            false,
+            &[],
+        );
+        let all = specs
+            .out
+            .lines()
+            .any(|l| l.strip_prefix('+').unwrap_or(l) == "refs/heads/*:refs/remotes/origin/*");
         if !all {
             v.push(format!("{repo} fetches only some branches, so a pushed agent branch reads as unpushed: git -C {q} remote set-branches --add origin '*' && git -C {q} fetch origin"));
         }
-        let shallow = go(&["git", "-C", repo, "rev-parse", "--is-shallow-repository"], 0, false, &[]);
+        let shallow = go(
+            &["git", "-C", repo, "rev-parse", "--is-shallow-repository"],
+            0,
+            false,
+            &[],
+        );
         if shallow.out.trim() == "true" {
             v.push(format!("{repo} is a shallow clone, so history stops at its graft: git -C {q} fetch --unshallow origin"));
         }
@@ -235,13 +275,24 @@ fn clone_shape(c: &Ctx) -> Vec<String> {
 /// One line per agent store remote this peer cannot reach the way store-sync and fleet-lease do
 /// (store-remote.sh): a holder renews the lease and syncs through both.
 fn store_unreachable(c: &Ctx) -> Vec<String> {
-    let conf = crate::var_or("CONF", &crate::var_or("STORE_SYNC_CONF", &c.under_home(".config/agentctl/store.env")));
+    let conf = crate::var_or(
+        "CONF",
+        &crate::var_or(
+            "STORE_SYNC_CONF",
+            &c.under_home(".config/agentctl/store.env"),
+        ),
+    );
     let urls = store_urls(&conf);
     let (primary, backup) = (urls.0.as_str(), urls.1.as_str());
     if primary.is_empty() && backup.is_empty() {
-        return vec![format!("no store remotes in {conf}: stow the private overlay")];
+        return vec![format!(
+            "no store remotes in {conf}: stow the private overlay"
+        )];
     }
-    let key = crate::var_or("SSH_KEY", &crate::var_or("STORE_SYNC_SSH_KEY", &c.under_home(".ssh/id_agent_sync")));
+    let key = crate::var_or(
+        "SSH_KEY",
+        &crate::var_or("STORE_SYNC_SSH_KEY", &c.under_home(".ssh/id_agent_sync")),
+    );
     let mut v = Vec::new();
     for (name, url) in [("origin", primary), ("backup", backup)] {
         if url.is_empty() {
@@ -277,7 +328,10 @@ fn unquote(w: &str) -> String {
     let (mut out, mut q, mut esc) = (String::new(), None, false);
     for ch in w.chars() {
         match (esc, q, ch) {
-            (true, _, _) => { out.push(ch); esc = false; }
+            (true, _, _) => {
+                out.push(ch);
+                esc = false;
+            }
             (false, None | Some('"'), '\\') => esc = true,
             (false, None, '"' | '\'') => q = Some(ch),
             (false, Some(c), _) if c == ch => q = None,
@@ -292,16 +346,31 @@ fn unquote(w: &str) -> String {
 /// timeout and git's low-speed limit. The shared ssh connection (ControlMaster) is store-sync's speedup
 /// and is left out: one call here.
 fn store_reach(remote: &str, url: &str, key: &str) -> bool {
-    let mut ssh = String::from("ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new");
+    let mut ssh = String::from(
+        "ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new",
+    );
     if remote == "origin" && Path::new(key).is_file() {
         ssh.push_str(&format!(" -i '{key}' -o IdentitiesOnly=yes"));
     }
     let sshcmd = format!("core.sshCommand={ssh}");
     let r = go(
         &[
-            "git", "-c", "maintenance.reflog-expire.auto=0", "-c", "gc.reflogExpire=never",
-            "-c", "gc.reflogExpireUnreachable=never", "-c", &sshcmd, "-c", "http.lowSpeedLimit=1",
-            "-c", "http.lowSpeedTime=15", "ls-remote", url, "HEAD",
+            "git",
+            "-c",
+            "maintenance.reflog-expire.auto=0",
+            "-c",
+            "gc.reflogExpire=never",
+            "-c",
+            "gc.reflogExpireUnreachable=never",
+            "-c",
+            &sshcmd,
+            "-c",
+            "http.lowSpeedLimit=1",
+            "-c",
+            "http.lowSpeedTime=15",
+            "ls-remote",
+            url,
+            "HEAD",
         ],
         0,
         false,
@@ -337,7 +406,14 @@ fn kube_needs(c: &Ctx) -> Vec<String> {
     let mut v = Vec::new();
     for need in KUBE_NEEDS {
         let (args, who) = need.split_once('|').unwrap_or((need, ""));
-        let mut w = vec!["kubectl", "--context", "home-k3s", "--request-timeout=10s", "auth", "can-i"];
+        let mut w = vec![
+            "kubectl",
+            "--context",
+            "home-k3s",
+            "--request-timeout=10s",
+            "auth",
+            "can-i",
+        ];
         w.extend(args.split_whitespace());
         // can-i answers yes or no on stdout; a warning (a cluster-scoped kind under a namespaced context,
         // with a blank line after it) or the reason it could not ask goes to stderr, so the two stay apart.
@@ -347,15 +423,22 @@ fn kube_needs(c: &Ctx) -> Vec<String> {
             continue;
         }
         if out.starts_with("no") {
-            v.push(format!("the kubeconfig at {kcfg} may not {args}: {who} (home-config fleet-read-rbac.yaml)"));
+            v.push(format!(
+                "the kubeconfig at {kcfg} may not {args}: {who} (home-config fleet-read-rbac.yaml)"
+            ));
             continue;
         }
         let reason = r
             .err
             .lines()
             .find(|l| !l.starts_with("Warning:") && !l.is_empty())
-            .map_or_else(|| format!("no answer (kubectl exit {})", r.code), String::from);
-        v.push(format!("cannot ask home-k3s with the kubeconfig at {kcfg}: {reason}"));
+            .map_or_else(
+                || format!("no answer (kubectl exit {})", r.code),
+                String::from,
+            );
+        v.push(format!(
+            "cannot ask home-k3s with the kubeconfig at {kcfg}: {reason}"
+        ));
         break;
     }
     v
@@ -412,7 +495,11 @@ fn web_needs(c: &Ctx) -> Vec<String> {
 /// tracked link into a crate's build that is unbuilt or refuses --version. agent-web is web_needs' (it
 /// names more).
 fn tool_needs(c: &Ctx) -> Vec<String> {
-    let f = c.dotfiles.join(".local/src/installation_scripts/local-rust-tools.list").display().to_string();
+    let f = c
+        .dotfiles
+        .join(".local/src/installation_scripts/local-rust-tools.list")
+        .display()
+        .to_string();
     let Ok(list) = std::fs::read_to_string(&f) else {
         return vec![format!("cannot read the installer's tool list at {f}")];
     };
@@ -421,7 +508,9 @@ fn tool_needs(c: &Ctx) -> Vec<String> {
         .map(|w| w.split(':').next().unwrap_or(""))
         .collect();
     if names.is_empty() {
-        return vec![format!("the installer's tool list at {f} names no local Rust tool")];
+        return vec![format!(
+            "the installer's tool list at {f} names no local Rust tool"
+        )];
     }
     let mut v = Vec::new();
     for name in names {
@@ -441,7 +530,10 @@ fn tool_needs(c: &Ctx) -> Vec<String> {
         let r = go(&[&bin, "--version"], 0, true, &[]);
         if r.code != 0 {
             let both = format!("{}{}", r.out, r.err);
-            v.push(format!("{name} --version refused: {}", both.trim_end_matches('\n').replace('\n', "; ")));
+            v.push(format!(
+                "{name} --version refused: {}",
+                both.trim_end_matches('\n').replace('\n', "; ")
+            ));
         }
     }
     v
@@ -458,7 +550,10 @@ fn crate_links(dotfiles: &Path) -> Vec<String> {
         .filter_map(|e| {
             let t = std::fs::read_link(e.path()).ok()?.display().to_string();
             let inside = t.strip_prefix("../")?;
-            let ok = !t.starts_with("../../") && inside.split_once("/target/release/").is_some_and(|(d, b)| !d.is_empty() && !b.is_empty());
+            let ok = !t.starts_with("../../")
+                && inside
+                    .split_once("/target/release/")
+                    .is_some_and(|(d, b)| !d.is_empty() && !b.is_empty());
             ok.then(|| e.file_name().to_string_lossy().into_owned())
         })
         .collect();
@@ -469,7 +564,10 @@ fn crate_links(dotfiles: &Path) -> Vec<String> {
 /// One line when Sentinel's dead-man URL file is missing or blank here: with it, a dead Sentinel on the
 /// holder pages; without it nothing watches Sentinel (watch-companion-loop status says OFF).
 fn deadman_needs(c: &Ctx) -> Option<String> {
-    let f = crate::var_or("SENTINEL_DEADMAN_URL_FILE", &c.config("sentinel/deadman-url"));
+    let f = crate::var_or(
+        "SENTINEL_DEADMAN_URL_FILE",
+        &c.config("sentinel/deadman-url"),
+    );
     (!nonblank(&f)).then(|| format!("no Sentinel dead-man URL in {f}: nothing would page if Sentinel died here (home-config fleet-worker play, from SOPS)"))
 }
 
@@ -511,7 +609,9 @@ fn memory_needs(c: &Ctx) -> Option<String> {
     let mut var = "FLEET_READY_MEM_FLOOR_MB";
     let mut floor = set(var, "16384");
     let mut need = "agent-web, the singleton lanes and the sessions";
-    let me = crate::hosts::roster().into_iter().find(|h| h.at("name").text() == c.me);
+    let me = crate::hosts::roster()
+        .into_iter()
+        .find(|h| h.at("name").text() == c.me);
     if me.is_some_and(|m| *m.at("place") == Value::Bool(false)) {
         var = "FLEET_READY_NOPLACE_MEM_FLOOR_MB";
         floor = set(var, "7168");
@@ -526,7 +626,12 @@ fn memory_needs(c: &Ctx) -> Option<String> {
     let Some(f) = digits(&floor) else {
         return Some(format!("{var} is '{floor}', not a number of MiB"));
     };
-    (kb < f * 1024).then(|| format!("this machine has {} MiB of memory, under the {floor} MiB {need} need ({var})", kb / 1024))
+    (kb < f * 1024).then(|| {
+        format!(
+            "this machine has {} MiB of memory, under the {floor} MiB {need} need ({var})",
+            kb / 1024
+        )
+    })
 }
 
 /// "<count> <newest epoch>" of the kernel OOM kills at this user's slice's own MemoryMax in the last
@@ -546,7 +651,21 @@ pub(crate) fn oom_kills() -> Result<Option<(u64, i64)>, ()> {
         None => {
             // A day of kernel log is megabytes of firewall lines on a home (1.7 MB on the workstation, 2026-12-17): keep the kills.
             let at = format!("@{since}");
-            let r = go(&["journalctl", "-k", "-q", "--no-pager", "-o", "short-unix", "--since", &at], 30, false, &[]);
+            let r = go(
+                &[
+                    "journalctl",
+                    "-k",
+                    "-q",
+                    "--no-pager",
+                    "-o",
+                    "short-unix",
+                    "--since",
+                    &at,
+                ],
+                30,
+                false,
+                &[],
+            );
             if r.code != 0 {
                 return Ok(None);
             }
@@ -555,8 +674,15 @@ pub(crate) fn oom_kills() -> Result<Option<(u64, i64)>, ()> {
     };
     let cg = format!("oom_memcg=/user.slice/user-{}.slice,", uid());
     let (mut n, mut t) = (0u64, 0i64);
-    for l in log.lines().filter(|l| l.contains("oom-kill:constraint") && l.contains(&cg)) {
-        let ts = l.split_whitespace().next().and_then(|w| w.parse::<f64>().ok()).unwrap_or(0.0);
+    for l in log
+        .lines()
+        .filter(|l| l.contains("oom-kill:constraint") && l.contains(&cg))
+    {
+        let ts = l
+            .split_whitespace()
+            .next()
+            .and_then(|w| w.parse::<f64>().ok())
+            .unwrap_or(0.0);
         if ts >= since as f64 {
             n += 1;
             t = t.max(ts as i64);
@@ -590,7 +716,10 @@ fn slice_needs() -> Vec<String> {
     };
     let Some(shmem) = std::fs::read_to_string(format!("{slice}/memory.stat"))
         .ok()
-        .and_then(|t| t.lines().find_map(|l| l.strip_prefix("shmem ").map(String::from)))
+        .and_then(|t| {
+            t.lines()
+                .find_map(|l| l.strip_prefix("shmem ").map(String::from))
+        })
         .and_then(|s| digits(s.trim()))
     else {
         return v;
@@ -599,7 +728,9 @@ fn slice_needs() -> Vec<String> {
     // mechanism: a share between a clean slice and the one that was killed, re-measured with them, not an operator choice
     let pct_text = set("FLEET_READY_SHMEM_MAX_PCT", "10");
     let Some(pct) = digits(&pct_text) else {
-        v.push(format!("FLEET_READY_SHMEM_MAX_PCT is '{pct_text}', not a percent"));
+        v.push(format!(
+            "FLEET_READY_SHMEM_MAX_PCT is '{pct_text}', not a percent"
+        ));
         return v;
     };
     if u128::from(shmem) * 100 > u128::from(max) * u128::from(pct) {
@@ -622,9 +753,14 @@ fn slice_needs() -> Vec<String> {
 /// the lease with no playground clone, release-cut FAILED every pass, and v0.6.0 was never cut (2026-12-17,
 /// ar-10536). project-name.sh owns the path; it runs in its own bash so its functions stay out of this one.
 fn checkout_needs(c: &Ctx) -> Vec<String> {
-    let conf = crate::var_or("RELEASE_CUT_CONF", &c.under_home(".config/release-cut/projects.json"));
+    let conf = crate::var_or(
+        "RELEASE_CUT_CONF",
+        &c.under_home(".config/release-cut/projects.json"),
+    );
     let mut v = Vec::new();
-    let cut = std::fs::read_to_string(&conf).ok().and_then(|t| json::parse(&t));
+    let cut = std::fs::read_to_string(&conf)
+        .ok()
+        .and_then(|t| json::parse(&t));
     if std::fs::File::open(&conf).is_err() {
         v.push(format!("no release-cut config at {conf}, so release-window cuts nothing here: stow the dotfiles"));
     }
@@ -642,22 +778,40 @@ fn checkout_needs(c: &Ctx) -> Vec<String> {
         )),
     }
     let cuts: Vec<&str> = cut.as_ref().map_or(Vec::new(), |j| {
-        j.entries().iter().map(|(k, _)| k.as_str()).filter(|k| !k.starts_with('_')).collect()
+        j.entries()
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .filter(|k| !k.starts_with('_'))
+            .collect()
     });
     projects.extend(cuts.iter().map(|k| k.to_string()));
     projects.sort();
     projects.dedup();
     for p in projects.into_iter().filter(|p| !p.is_empty()) {
-        let d = reg.as_ref().map(|r| crate::release_state::scope::repo_path(r, &p)).unwrap_or_default();
+        let d = reg
+            .as_ref()
+            .map(|r| crate::release_state::scope::repo_path(r, &p))
+            .unwrap_or_default();
         if !d.is_empty() && Path::new(&d).join(".git").exists() {
             continue;
         }
-        let why = if cuts.contains(&p.as_str()) { ", so release-window cannot cut it or read its tags here" } else { "" };
-        if d.is_empty() {
-            v.push(format!("{p}: project-map names no checkout for it{why} (paths in project-map.json)"));
+        let why = if cuts.contains(&p.as_str()) {
+            ", so release-window cannot cut it or read its tags here"
         } else {
-            let repo = reg.as_ref().map(|r| crate::release_state::scope::repo_name(r, &p)).unwrap_or_else(|| p.clone());
-            v.push(format!("{p}: no git checkout at {d}{why}: clone {repo} there"));
+            ""
+        };
+        if d.is_empty() {
+            v.push(format!(
+                "{p}: project-map names no checkout for it{why} (paths in project-map.json)"
+            ));
+        } else {
+            let repo = reg
+                .as_ref()
+                .map(|r| crate::release_state::scope::repo_name(r, &p))
+                .unwrap_or_else(|| p.clone());
+            v.push(format!(
+                "{p}: no git checkout at {d}{why}: clone {repo} there"
+            ));
         }
     }
     v
@@ -688,11 +842,21 @@ pub(crate) fn lease_files(c: &Ctx) -> Vec<(String, String)> {
         let found = std::env::split_paths(&path)
             .map(|d| d.join(tool))
             .find(|p| agent_core::paths::executable(p))
-            .map_or_else(|| c.under_home(&format!(".local/bin/{tool}")), |p| p.display().to_string());
+            .map_or_else(
+                || c.under_home(&format!(".local/bin/{tool}")),
+                |p| p.display().to_string(),
+            );
         let mut w = vec![found.as_str()];
         w.extend_from_slice(args);
         let r = go(&w, 0, false, &env);
-        (found, if r.code == 0 { r.out.trim_end_matches('\n').to_string() } else { String::new() })
+        (
+            found,
+            if r.code == 0 {
+                r.out.trim_end_matches('\n').to_string()
+            } else {
+                String::new()
+            },
+        )
     };
     let mut v = Vec::new();
     let (ml, p) = ask("model-lane", &["key-file"]);
@@ -705,7 +869,11 @@ pub(crate) fn lease_files(c: &Ctx) -> Vec<(String, String)> {
     let reader = std::fs::read_to_string(&harn)
         .ok()
         .and_then(|t| json::parse(&t))
-        .and_then(|d| d.dig(&["gateway", "reader_key_file"]).as_str().map(String::from));
+        .and_then(|d| {
+            d.dig(&["gateway", "reader_key_file"])
+                .as_str()
+                .map(String::from)
+        });
     v.push(match reader {
         Some(p) => (
             match p.strip_prefix('~') {
@@ -841,13 +1009,25 @@ pub(crate) fn tools_needs(c: &Ctx) -> Vec<String> {
     if crate::which(&ansible).is_none() {
         v.push("ansible-playbook is not installed: lfs-store runs home-config's play with it, from the workstation's LFS store".into());
     }
-    let age = crate::var_or("SOPS_AGE_KEY_FILE", &c.under_home(".config/sops/age/keys.txt"));
+    let age = crate::var_or(
+        "SOPS_AGE_KEY_FILE",
+        &c.under_home(".config/sops/age/keys.txt"),
+    );
     if std::fs::File::open(&age).is_err() {
         v.push(format!("the sops age key is missing at {age} (nightly-sync decrypts the mem0 key with it): home-config docs/host-access.md"));
     }
     let kube = crate::var_or("KUBECONFIG", &c.under_home(".kube/config"));
-    let have = go(&["kubectl", "config", "get-contexts", "-o", "name"], 0, false, &[("KUBECONFIG", &kube)]);
-    let have: Vec<&str> = if have.code == 0 { have.out.lines().collect() } else { Vec::new() };
+    let have = go(
+        &["kubectl", "config", "get-contexts", "-o", "name"],
+        0,
+        false,
+        &[("KUBECONFIG", &kube)],
+    );
+    let have: Vec<&str> = if have.code == 0 {
+        have.out.lines().collect()
+    } else {
+        Vec::new()
+    };
     let listed = |var: &str, file: &str| -> Vec<String> {
         std::fs::read_to_string(crate::var_or(var, &c.config(file)))
             .map(|t| {
@@ -869,12 +1049,26 @@ pub(crate) fn tools_needs(c: &Ctx) -> Vec<String> {
     let mounts_file = crate::var_or("FLEET_TOOLS_MOUNTS_FILE", &c.config("fleet/tools-mounts"));
     if !mounts.is_empty() {
         if crate::which("findmnt").is_none() {
-            v.push(format!("findmnt is not installed, so the tools mounts in {mounts_file} cannot be checked"));
+            v.push(format!(
+                "findmnt is not installed, so the tools mounts in {mounts_file} cannot be checked"
+            ));
         } else {
             // findmnt reads the mount table only, so an autofs mount counts without being woken over the network.
-            for m in mounts.iter().filter(|m| !ok(&["findmnt", "-rn", "--mountpoint", m], 0)) {
-                let esc = go(&["systemd-escape", "-p", "--suffix=automount", m], 0, false, &[]);
-                let unit = if esc.code == 0 && !esc.out.trim().is_empty() { esc.out.trim().to_string() } else { m.clone() };
+            for m in mounts
+                .iter()
+                .filter(|m| !ok(&["findmnt", "-rn", "--mountpoint", m], 0))
+            {
+                let esc = go(
+                    &["systemd-escape", "-p", "--suffix=automount", m],
+                    0,
+                    false,
+                    &[],
+                );
+                let unit = if esc.code == 0 && !esc.out.trim().is_empty() {
+                    esc.out.trim().to_string()
+                } else {
+                    m.clone()
+                };
                 v.push(format!("{m} is not mounted (a lease: tools watch reads it): on the workstation it is the {unit} unit"));
             }
         }

@@ -1,10 +1,12 @@
 //! What every machine published to `lease-ready/<host>`: `publish` writes this machine's record, `peers`
 //! reads them all as the others see them.
 
-use super::needs::{lease_homes, lease_needs, board_needs, oom_kills, tools_needs, BOARD_MARK, OOM_NEED};
+use super::needs::{
+    board_needs, lease_homes, lease_needs, oom_kills, tools_needs, BOARD_MARK, OOM_NEED,
+};
 use super::{cpu, ok, Ctx};
 use crate::json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const USAGE_PEERS: &str = "usage: fleet-node peers [--names] [--tools] | peers --homes";
 
@@ -39,7 +41,9 @@ fn lines_value(v: &[String]) -> Value {
 /// A record as `publish` compares it: the same but for `at`, and each lease's peak read as whole cores busy,
 /// so a peak that moves by seconds rewrites nothing before the refresh.
 fn same_key(v: &Value) -> String {
-    let Value::Obj(kv) = v else { return String::new() };
+    let Value::Obj(kv) = v else {
+        return String::new();
+    };
     let mut out: Vec<(String, Value)> = Vec::new();
     for (k, x) in kv {
         match k.as_str() {
@@ -48,7 +52,12 @@ fn same_key(v: &Value) -> String {
                 let mut leases: Vec<(String, Value)> = x
                     .entries()
                     .iter()
-                    .map(|(l, c)| (l.clone(), Value::Num((c.at("peak_cpu_s").as_f64().unwrap_or(0.0) / 900.0).ceil())))
+                    .map(|(l, c)| {
+                        (
+                            l.clone(),
+                            Value::Num((c.at("peak_cpu_s").as_f64().unwrap_or(0.0) / 900.0).ceil()),
+                        )
+                    })
                     .collect();
                 leases.sort_by(|a, b| a.0.cmp(&b.0));
                 out.push((k.clone(), Value::Obj(leases)));
@@ -60,20 +69,72 @@ fn same_key(v: &Value) -> String {
     Value::Obj(out).to_json()
 }
 
+/// Each lease's busiest 15 minutes here, which holder_need reads from every machine (fleet-node size).
+fn lease_cpus(c: &Ctx) -> Vec<(String, Value)> {
+    let mut leases = Vec::new();
+    for lease in crate::var_or("FLEET_LEASE_NAMES", "fleet tools").split_whitespace() {
+        if let Ok(m) = cpu::lease_cpu(c, lease) {
+            leases.push((
+                lease.to_string(),
+                Value::obj(vec![
+                    ("peak_cpu_s", Value::Num(m.peak as f64)),
+                    ("peak_at", Value::Num(m.at as f64)),
+                    ("window_cpu_s", Value::Num(m.total as f64)),
+                ]),
+            ));
+        }
+    }
+    leases
+}
+
+/// The cores the agent units get, 0 (said once) when they cannot be read.
+fn published_cores() -> u64 {
+    match cpu::home_cores() {
+        Ok(n) => n,
+        Err(rc) => {
+            if rc == 2 {
+                eprintln!(
+                    "fleet-node: {}, so cores is published as 0",
+                    cpu::HOME_CORES_UNKNOWN
+                );
+            }
+            0
+        }
+    }
+}
+
+/// True when the last record at `f` says the same as `rec` and is younger than FLEET_READY_REFRESH_S.
+fn unchanged(f: &Path, rec: &Value, now: i64) -> bool {
+    let refresh =
+        super::digits(&crate::var_or("FLEET_READY_REFRESH_S", "1800")).unwrap_or(1800) as f64;
+    let last = std::fs::read_to_string(f)
+        .ok()
+        .and_then(|t| crate::json::parse(&t));
+    last.is_some_and(|last| {
+        let age = now as f64 - last.at("at").as_f64().unwrap_or(0.0);
+        same_key(&last) == same_key(rec) && age < refresh
+    })
+}
+
 /// This machine's record in `lease-ready/<host>`: whether it may hold the lease (no no-lease marker) and what
 /// `ready` found lacking. Written whole, and only when it differs from the last or the last is
 /// FLEET_READY_REFRESH_S old.
 pub(crate) fn publish(c: &Ctx) -> i32 {
     let host = &c.me;
     let name_ok = host.starts_with(|ch: char| ch.is_ascii_alphanumeric())
-        && host.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'));
+        && host
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '-'));
     if !name_ok {
         eprintln!("fleet-node: this machine's name {host} cannot name a record");
         return 2;
     }
     let sync = sync_dir();
     if !sync.is_dir() {
-        eprintln!("fleet-node: there is no {}, so this is no store peer and nothing was published", sync.display());
+        eprintln!(
+            "fleet-node: there is no {}, so this is no store peer and nothing was published",
+            sync.display()
+        );
         return 2;
     }
     let dir = match agent_core::store_write_dir!("lease-ready") {
@@ -92,28 +153,8 @@ pub(crate) fn publish(c: &Ctx) -> i32 {
     // oom_at: the newest kill the OOM need counts, so peers can tell one a fix watermark already answered (live_needs).
     let oom_at = oom_kills().ok().flatten().map_or(0, |(_, t)| t);
     // lease_cpu: each lease's busiest 15 minutes here, which holder_need reads from every machine (fleet-node size).
-    let mut leases: Vec<(String, Value)> = Vec::new();
-    for lease in crate::var_or("FLEET_LEASE_NAMES", "fleet tools").split_whitespace() {
-        if let Ok(m) = cpu::lease_cpu(c, lease) {
-            leases.push((
-                lease.to_string(),
-                Value::obj(vec![
-                    ("peak_cpu_s", Value::Num(m.peak as f64)),
-                    ("peak_at", Value::Num(m.at as f64)),
-                    ("window_cpu_s", Value::Num(m.total as f64)),
-                ]),
-            ));
-        }
-    }
-    let cores = match cpu::home_cores() {
-        Ok(n) => n,
-        Err(rc) => {
-            if rc == 2 {
-                eprintln!("fleet-node: {}, so cores is published as 0", cpu::HOME_CORES_UNKNOWN);
-            }
-            0
-        }
-    };
+    let leases = lease_cpus(c);
+    let cores = published_cores();
     let now = crate::clock::now();
     let rec = Value::obj(vec![
         ("host", Value::Str(host.clone())),
@@ -128,17 +169,15 @@ pub(crate) fn publish(c: &Ctx) -> i32 {
         ("lease_cpu", Value::Obj(leases)),
     ]);
     let f = dir.join(host);
-    let refresh = super::digits(&crate::var_or("FLEET_READY_REFRESH_S", "1800")).unwrap_or(1800) as f64;
-    let last = std::fs::read_to_string(&f).ok().and_then(|t| crate::json::parse(&t));
-    if let Some(last) = last {
-        let age = now as f64 - last.at("at").as_f64().unwrap_or(0.0);
-        if same_key(&last) == same_key(&rec) && age < refresh {
-            return 0;
-        }
+    if unchanged(&f, &rec, now) {
+        return 0;
     }
     let _ = std::fs::create_dir_all(&dir);
     let tmp = dir.join(format!(".{host}.tmp"));
-    if std::fs::write(&tmp, format!("{}\n", rec.to_json())).and_then(|()| std::fs::rename(&tmp, &f)).is_err() {
+    if std::fs::write(&tmp, format!("{}\n", rec.to_json()))
+        .and_then(|()| std::fs::rename(&tmp, &f))
+        .is_err()
+    {
         eprintln!("fleet-node: cannot write {}", f.display());
         return 1;
     }
@@ -176,8 +215,13 @@ fn files() -> Option<Vec<(String, Option<Value>)>> {
             rd.flatten()
                 .filter(|e| !e.file_name().to_string_lossy().starts_with('.') && e.path().is_file())
                 .map(|e| {
-                    let parsed = std::fs::read_to_string(e.path()).ok().and_then(|t| crate::json::parse(&t));
-                    (e.file_name().to_string_lossy().into_owned(), parsed.filter(|p| matches!(p, Value::Obj(_))))
+                    let parsed = std::fs::read_to_string(e.path())
+                        .ok()
+                        .and_then(|t| crate::json::parse(&t));
+                    (
+                        e.file_name().to_string_lossy().into_owned(),
+                        parsed.filter(|p| matches!(p, Value::Obj(_))),
+                    )
                 })
                 .collect()
         })
@@ -201,26 +245,73 @@ fn first_or(v: &[String], none: &str) -> String {
 fn read_peers(tools: bool) -> Option<Peers> {
     let files = files()?;
     let (now, since) = (crate::clock::now(), fix_since());
-    let mut p = Peers { lines: Vec::new(), names: Vec::new(), ready: 0, total: files.len() };
+    let mut p = Peers {
+        lines: Vec::new(),
+        names: Vec::new(),
+        ready: 0,
+        total: files.len(),
+    };
     for (file, rec) in files {
         let (host, yes, line) = match rec {
-            None => (file.clone(), false, format!("{file}: its record does not parse")),
+            None => (
+                file.clone(),
+                false,
+                format!("{file}: its record does not parse"),
+            ),
             Some(r) => {
-                let h = r.at("host").as_str().map_or_else(|| "?".to_string(), String::from);
+                let h = r
+                    .at("host")
+                    .as_str()
+                    .map_or_else(|| "?".to_string(), String::from);
                 let age = (now as f64 - r.at("at").as_f64().unwrap_or(0.0)).max(0.0);
                 let needs = live_needs(&r, since);
-                let unready = !r.at("ready").truthy() && (r.at("needs").items().is_empty() || !needs.is_empty());
+                let unready = !r.at("ready").truthy()
+                    && (r.at("needs").items().is_empty() || !needs.is_empty());
                 // measured: three refreshes (FLEET_READY_REFRESH_S 1800) of silence is a peer that stopped publishing
                 if age > 5400.0 {
-                    (h.clone(), false, format!("{h}: no report for {} minutes, so it is not counted", (age / 60.0).floor()))
+                    (
+                        h.clone(),
+                        false,
+                        format!(
+                            "{h}: no report for {} minutes, so it is not counted",
+                            (age / 60.0).floor()
+                        ),
+                    )
                 } else if !r.at("candidate").truthy() {
-                    (h.clone(), false, format!("{h}: never holds the lease (its no-lease marker)"))
+                    (
+                        h.clone(),
+                        false,
+                        format!("{h}: never holds the lease (its no-lease marker)"),
+                    )
                 } else if unready {
-                    let more = if needs.len() > 1 { format!(" (+{} more)", needs.len() - 1) } else { String::new() };
-                    (h.clone(), false, format!("{h}: not ready: {}{more}", first_or(&needs, "no reason given")))
+                    let more = if needs.len() > 1 {
+                        format!(" (+{} more)", needs.len() - 1)
+                    } else {
+                        String::new()
+                    };
+                    (
+                        h.clone(),
+                        false,
+                        format!(
+                            "{h}: not ready: {}{more}",
+                            first_or(&needs, "no reason given")
+                        ),
+                    )
                 } else if tools && !r.at("tools_ready").truthy() {
-                    let tn: Vec<String> = r.at("tools_needs").items().iter().map(Value::text).collect();
-                    (h.clone(), false, format!("{h}: lease-ready, not tools-ready: {}", first_or(&tn, "no reason given")))
+                    let tn: Vec<String> = r
+                        .at("tools_needs")
+                        .items()
+                        .iter()
+                        .map(Value::text)
+                        .collect();
+                    (
+                        h.clone(),
+                        false,
+                        format!(
+                            "{h}: lease-ready, not tools-ready: {}",
+                            first_or(&tn, "no reason given")
+                        ),
+                    )
                 } else if tools {
                     (h.clone(), true, format!("{h}: lease-ready and tools-ready"))
                 } else {
@@ -242,7 +333,11 @@ fn read_peers(tools: bool) -> Option<Peers> {
 fn peers(args: &[String]) -> i32 {
     let names_only = args.iter().any(|a| a == "--names");
     let tools = args.iter().any(|a| a == "--tools");
-    let min = if tools { 1 } else { super::digits(&crate::var_or("FLEET_LEASE_MIN_READY", "2")).unwrap_or(2) as usize };
+    let min = if tools {
+        1
+    } else {
+        super::digits(&crate::var_or("FLEET_LEASE_MIN_READY", "2")).unwrap_or(2) as usize
+    };
     let Some(p) = read_peers(tools) else {
         eprintln!("fleet-node: the lease-ready store is not registered");
         return 2;
@@ -256,12 +351,18 @@ fn peers(args: &[String]) -> i32 {
             println!("{l}");
         }
         if tools {
-            println!("{} tools-ready of {} peers (the tools lease needs at least 1)", p.ready, p.total);
+            println!(
+                "{} tools-ready of {} peers (the tools lease needs at least 1)",
+                p.ready, p.total
+            );
         } else {
             if p.total == 0 {
                 println!("no machine has published lease readiness (fleet-node publish)");
             }
-            println!("{} lease-ready of {} peers (the fleet keeps at least {min})", p.ready, p.total);
+            println!(
+                "{} lease-ready of {} peers (the fleet keeps at least {min})",
+                p.ready, p.total
+            );
         }
     }
     i32::from(p.ready < min)
@@ -293,7 +394,9 @@ fn peers_homes(c: &Ctx) -> i32 {
             .iter()
             .find(|l| l.starts_with(&own))
             .cloned()
-            .unwrap_or_else(|| format!("{h}: has published no lease readiness (fleet-node publish there)"));
+            .unwrap_or_else(|| {
+                format!("{h}: has published no lease readiness (fleet-node publish there)")
+            });
         if line == format!("{h}: lease-ready") {
             println!("OK  {line}");
             continue;
@@ -326,4 +429,3 @@ pub(crate) fn peers_verb(c: &Ctx, rest: &[String]) -> i32 {
     }
     peers(rest)
 }
-
