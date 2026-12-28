@@ -1108,7 +1108,6 @@ cmd_liveness() {
             seed=$(timer_seed "$timer") || fired=$(unit_epoch "$timer" LastTriggerUSec) || fired=""
         fi
         if [ "${held[${lease:-fleet}]}" = 1 ] && [ "$stopped" = 0 ] && skip=$(_skip_standing "$n"); then _fault "$n" skip-streak "$now" '%s' "$skip" && rc=1; continue; fi
-        _skip_aged_fault "$n" "$now" "$stopped" && { rc=1; continue; } || [ $? != 3 ] || continue
         skipped=0
         if [ "$(unit_result "$n")" = exec-condition ] \
            && { [ "$stopped" = 1 ] || _stage_held "$n" >/dev/null || [ -z "$fired" ] || [ $((now - fired)) -lt "$LIVENESS_HELD_SKIP_S" ]; }; then skipped=1; fi
@@ -1127,6 +1126,7 @@ cmd_liveness() {
             _fault "$n" never-reported "$now" '%s: never reported an outcome' "$n" && rc=1; continue
         fi
         reported=$((reported + 1))
+        _skip_aged_fault "$n" "$now" "$stopped" && { rc=1; continue; } || [ $? != 3 ] || continue
         outcome=$(cat "$f")
         case "$outcome" in
             # FAILED is a pass that ran and failed (game-build, playground-night). bad_streak counts runs, so a
