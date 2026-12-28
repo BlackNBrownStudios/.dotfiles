@@ -31,6 +31,8 @@ bats_require_minimum_version 1.5.0
 # alert_setup: the aggregate Alertmanager watch tripped, its evidence one alert a line
 alert_setup() {
   log_triage_setup
+  # these tests count readings; the clear hold has its own test
+  export TRIAGE_CLEAR_HOLD=0
   : > "$TRIAGE_ROUTES"; route '^check\(alert\): ([^ ]+ [^ ]+) firing' agent fix-red 'fix this alert' -
   route '^check\(watch\): alertmanager-fleet tripped' agent fix-red 'fallback' -
   watch alertmanager-fleet TRIP -25200 high
@@ -418,4 +420,18 @@ EOS
   route '^check\(alert\): ([^ ]+ [^ ]+) firing' agent fix-red 'fix this alert' -
   run "$SUBJECT_TRIAGE" triage --coverage
   assert_success
+}
+
+@test "triage: a cleared alert's row stays on clear readings under TRIAGE_CLEAR_HOLD and closes past it (ar-11671)" {
+  alert_setup
+  export TRIAGE_CLEAR_HOLD=3600
+  board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
+  alert_list 'NodeDown windows-media-ci'
+  alert_pass 0
+  alert_list
+  # three clear readings, under the hour since the alert was last listed
+  for m in 15 30 45 60; do alert_pass "$m"; alert_rows 1 'NodeDown windows-media-ci'; done
+  # clear since the reading at 15, past the hold at 75: it closes
+  alert_pass 75
+  alert_rows 0 'NodeDown windows-media-ci'
 }

@@ -878,10 +878,11 @@ group_live() {
 # triage_retire <dry> -> closes each check(watch), fix(hold), fix(logs), fix(unit), fix(runner) or check(red) row nobody works (todo, or an agent-board row started with no live item: row_in_hand) whose
 # key left reds_live and whose cause group has no member left in it (group_live), so a recovered fault stops reading as a red; if it comes back, triage files it
 # again. Only a reading that says "not red" closes a row. These stay open: every row when the queue or the
-# board cannot be read, a watch whose probe could not run (ERROR), a log row log_recent does not read
+# board cannot be read, a watch whose probe could not run (ERROR), a watch row until its watch has read OK
+# for TRIAGE_CLEAR_HOLD seconds (its .since), a log row log_recent does not read
 # as recovered (its error in a newest run, too few runs, no ledger), every hold row when a repo's runs
 # could not be read, every unit row when systemctl cannot list the failed units, every alert row until three
-# readings of the alert watch in a row are without its alert (alerts_held),
+# readings of the alert watch in a row, spanning TRIAGE_CLEAR_HOLD, are without its alert (alerts_held),
 # a runner row unless its runner's last-outcome reads a verdict that is not FAILED or STALLED (runner_cleared: off
 # its lease's holder a runner reads no row, which says nothing of it), every check(red) row when TRIAGE_RED_CMD
 # failed, and a ci- hold whose
@@ -893,7 +894,7 @@ group_live() {
 # (ar-9808), on the human sheet as on the agent board. Leaves the count in
 # TRIAGE_RETIRED.
 triage_retire() {
-  local dry=$1 scope t=$TRIAGE_T items=$TRIAGE_ITEMS live keys slugs raw cause origin row key recent logs_read=$TRIAGE_LOG_READ runner units_read=1 held n
+  local dry=$1 scope t=$TRIAGE_T items=$TRIAGE_ITEMS live keys slugs raw cause origin row key recent logs_read=$TRIAGE_LOG_READ runner units_read=1 held n since
   local sd verdicts=''
   local merge='after cleanup merges? ([^ ]+) \('
   local marker_id='<!-- id:([^ ]+)'
@@ -921,9 +922,14 @@ triage_retire() {
     [ "$scope" != - ] || scope=
     ! grep -qxF -- "$key" <<<"$live" || continue
     ! group_live "$row" "$live" || continue
-    # a row: watch still red with no readable since has no key to keep its row by: it stays
-    if n=$(key_watch "$key") && [ -z "$(watch_since "$n")" ]; then
-      case $(cat "$TRIAGE_WATCH_STATE/$n.state" 2>/dev/null) in TRIP|ERROR) continue ;; esac
+    if n=$(key_watch "$key"); then
+      since=$(watch_since "$n") || since=
+      case $(cat "$TRIAGE_WATCH_STATE/$n.state" 2>/dev/null) in
+        # a row: watch still red with no readable since has no key to keep its row by: it stays
+        TRIP|ERROR) [ -n "$since" ] || continue ;;
+        # back at OK (its since the OK's start), it stays until the watch reads OK past the hold (ar-11671)
+        OK) [ -z "$since" ] || [ $((t - since)) -ge "$TRIAGE_CLEAR_HOLD" ] || continue ;;
+      esac
     fi
     # A started sheet row is the human's (or a hand session's), which no queue item tracks: it stays.
     [[ $raw == '- [ ]'* ]] || { [ -n "$scope" ] && [[ $raw == '- [/]'* ]] && ! row_in_hand "$items" "$raw"; } || continue

@@ -1,8 +1,9 @@
 //! The firing alerts whose rows a triage pass may not close yet (fleet-triage's triage_retire). An alert
 //! that left the aggregate watch's list has recovered, or the series it is built on are gone and it says
 //! nothing: those alerts resolve minutes before the alert that reports the loss fires (ar-11297). So a row
-//! waits for READINGS readings in a row without its alert. They are counted, not timed: a pass that is late or
-//! reads nothing only puts the close off.
+//! waits for READINGS readings in a row without its alert, and for readings that span TRIAGE_CLEAR_HOLD without
+//! it: an alert that refires within the hour reopened the row a single clear pass closed (ar-11671). A pass that
+//! is late or reads nothing only puts the close off.
 
 use super::{live, set, state};
 use crate::bench::{reds_ops, watch};
@@ -29,9 +30,17 @@ type Held = (String, Option<Vec<String>>);
 /// One pass at `now`: `prior` is the file (`<epoch> TAB <row key, pass or blind>` a line, oldest reading first),
 /// `listed` the row keys firing, None when the pass could not tell. A pass within `settle` seconds of the last
 /// reading adds to it, for it may have seen the same moment; one GAP settles past it, or before it, starts the
-/// count again. A key is held while one of the last READINGS lists it, and every key while one of them is blind,
-/// there are fewer, or the last blind reading is under `hold` seconds old.
-fn held(prior: &str, listed: Option<Vec<String>>, now: i64, settle: i64, hold: i64) -> Held {
+/// count again. The readings kept are the last READINGS and every one back to the newest at least `clear` seconds
+/// old. A key is held while a kept reading lists it, and every key while one of them is blind, there are fewer
+/// than READINGS, none is `clear` old, or the last blind reading is under `hold` seconds old.
+fn held(
+    prior: &str,
+    listed: Option<Vec<String>>,
+    now: i64,
+    settle: i64,
+    hold: i64,
+    clear: i64,
+) -> Held {
     let mut reads: Vec<(i64, BTreeSet<String>)> = Vec::new();
     let mut blind = None;
     let mut add = |t: i64, k: String, within: i64| {
@@ -57,7 +66,9 @@ fn held(prior: &str, listed: Option<Vec<String>>, now: i64, settle: i64, hold: i
     for k in std::iter::once(PASS.into()).chain(listed) {
         add(now, k, settle);
     }
-    let last = &reads[reads.len().saturating_sub(READINGS)..];
+    // the readings reach back to one at least `clear` old, so a key cleared under `clear` ago is still on one
+    let span = reads.iter().rposition(|(t, _)| now - t >= clear).unwrap_or(0);
+    let last = &reads[span.min(reads.len().saturating_sub(READINGS))..];
     // the last blind reading outlives the three, so its hold does
     let blind = blind.filter(|t| (0..hold).contains(&(now - t)));
     let old = blind.filter(|t| last.iter().all(|(at, _)| at > t));
@@ -71,7 +82,8 @@ fn held(prior: &str, listed: Option<Vec<String>>, now: i64, settle: i64, hold: i
         .collect();
     let mut keys: BTreeSet<String> = last.iter().flat_map(|(_, k)| k.clone()).collect();
     keys.remove(PASS);
-    let told = last.len() == READINGS && blind.is_none() && !keys.contains(BLIND);
+    let spans = last.first().is_some_and(|(t, _)| now - t >= clear);
+    let told = last.len() >= READINGS && spans && blind.is_none() && !keys.contains(BLIND);
     (text, told.then(|| keys.into_iter().collect()))
 }
 
@@ -114,9 +126,10 @@ pub fn alerts_held(watches: &str, now: i64, keep: bool) -> Result<String, String
         v.parse::<i64>()
             .map_err(|_| format!("{name}: {v} is no number of seconds"))
     };
-    let (settle, hold) = (
+    let (settle, hold, clear) = (
         secs("TRIAGE_ALERT_SETTLE")?,
         secs("TRIAGE_ALERT_BLIND_HOLD")?,
+        secs("TRIAGE_CLEAR_HOLD")?,
     );
     let file = set("TRIAGE_ALERT_SEEN_FILE");
     let prior = match std::fs::read_to_string(&file) {
@@ -124,7 +137,7 @@ pub fn alerts_held(watches: &str, now: i64, keep: bool) -> Result<String, String
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("alerts-held: cannot read {file}: {e}")),
     };
-    let (text, keys) = held(&prior, listed(watches, now), now, settle, hold);
+    let (text, keys) = held(&prior, listed(watches, now), now, settle, hold, clear);
     if keep {
         reds_ops::keep_since(&file, &text)
             .map_err(|e| format!("alerts-held: cannot write {file}: {e}"))?;
@@ -142,14 +155,43 @@ mod tests {
     const A: Option<&[&str]> = Some(&["a"]);
     const NONE: Option<&[&str]> = Some(&[]);
 
-    /// Passes of (minute, what it listed, None when blind) over one file, and the last one's held keys.
+    /// Passes of (minute, what it listed, None when blind) over one file, and the last one's held keys, with no
+    /// clear hold: the reading count alone.
     fn passes(p: &[(i64, Option<&[&str]>)]) -> Option<Vec<String>> {
+        cleared(p, 0)
+    }
+
+    /// passes with a clear hold of `clear` seconds.
+    fn cleared(p: &[(i64, Option<&[&str]>)], clear: i64) -> Option<Vec<String>> {
         let mut out: Held = (String::new(), None);
         for (m, listed) in p {
             let listed = listed.map(|l| l.iter().map(|k| k.to_string()).collect());
-            out = held(&out.0, listed, 1_000_000 + m * MIN, SETTLE, HOLD);
+            out = held(&out.0, listed, 1_000_000 + m * MIN, SETTLE, HOLD, clear);
         }
         out.1
+    }
+
+    #[test]
+    fn an_alert_row_closes_only_once_its_alert_stays_clear_past_the_hold() {
+        const CLEAR: i64 = 60 * MIN;
+        let a = || Some(vec!["a".to_string()]);
+        let mut p = vec![(0, NONE), (15, A), (30, NONE), (45, NONE), (60, NONE)];
+        // negative control: the reading count alone closes it three clear readings on
+        assert_eq!(passes(&p), Some(vec![]));
+        // a clear reading under the hold closes nothing
+        assert_eq!(cleared(&p, CLEAR), a());
+        p.push((75, NONE));
+        assert_eq!(cleared(&p, CLEAR), a());
+        // clear since minute 30: past the hold at 90, it closes
+        p.push((90, NONE));
+        assert_eq!(cleared(&p, CLEAR), Some(vec![]));
+        // back within the hour, it starts the hold again
+        let back = [&p[..], &[(105, A), (120, NONE), (135, NONE), (150, NONE)]].concat();
+        assert_eq!(cleared(&back, CLEAR), a());
+        // no reading old enough to span the hold yet holds every row
+        let young = [(0, NONE), (15, NONE), (30, NONE), (45, NONE)];
+        assert_eq!(cleared(&young, CLEAR), None);
+        assert_eq!(passes(&young), Some(vec![]));
     }
 
     #[test]
