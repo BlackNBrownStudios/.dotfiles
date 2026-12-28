@@ -1,8 +1,8 @@
 # shellcheck shell=bash
 # Sourced, never executed (SC2148).
 #
-# audit.sh - one line on the operator audit log for a change a shell tool makes (agent-hold's
-# holds), written by `agent-core audit record` (agent_core::audit, the log's one writer; Log >
+# audit.sh - one line on the operator audit log for a change a shell tool makes (settings and
+# stage-key.sh), written by `agent-core audit record` (agent_core::audit, the log's one writer; Log >
 # Actions reads it):
 #
 #   audit_append <actor> <noun.verb> <target> <outcome> [to]
