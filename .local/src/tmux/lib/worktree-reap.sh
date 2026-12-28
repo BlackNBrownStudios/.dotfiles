@@ -33,20 +33,22 @@ wt_settle() {
   [ -z "$pids" ] || wt_await_exit $pids
 }
 
-# cmd_reap [--after-kill] <path> -- remove an idle worktree, holding its slot's claim from the check to
-# the removal, so a `wt new` never picks the tree while it goes (ar-11282).
-cmd_reap() {
-  local settle=0 path rc=0
-  [ "${1:-}" = --after-kill ] && settle=1 && shift
-  path="$(realpath "${1:-$PWD}" 2>/dev/null)" || panel_die "no such path: ${1:-$PWD}"
-  wt_slot_take "${path##*/}" || panel_fail "kept $(basename "$path"): a wt new is preparing it" || return 1
-  wt_reap_held "$settle" "$path" || rc=$?
+# wt_reap [--after-kill] <path> -- cmd_reap, holding the slot's claim from its check to the removal, so a
+# `wt new` never picks the tree while it goes (ar-11282). Every reap goes through here.
+wt_reap() {
+  local a=("$@") path rc=0
+  [ "${a[0]:-}" != --after-kill ] || a=("${a[@]:1}")
+  path="$(realpath "${a[0]:-$PWD}" 2>/dev/null)" || panel_die "no such path: ${a[0]:-$PWD}"
+  wt_slot_take "${path##*/}" || panel_fail "kept ${path##*/}: a wt new is preparing it" || return 1
+  cmd_reap "$@" || rc=$?
   wt_slot_drop "${path##*/}"
   return "$rc"
 }
 
-wt_reap_held() {
-  local settle="$1" path="$2" reason main name branch
+cmd_reap() {
+  local settle=0 path reason main name branch
+  [ "${1:-}" = --after-kill ] && settle=1 && shift
+  path="$(realpath "${1:-$PWD}" 2>/dev/null)" || panel_die "no such path: ${1:-$PWD}"
   [ "$settle" -eq 0 ] || wt_settle "$path"
   if reason=$(wt_reap_reason "$path" --fetch); then
     :
