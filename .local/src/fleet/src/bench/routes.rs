@@ -627,21 +627,25 @@ impl Ctx {
                 out += &format!("{key}\n");
                 continue;
             };
-            // An `agent` route files a row, which the intake gate takes from a watch only at high
-            // (ar-10988): below that no item is queued (ar-11757) and a `pass` never starts (ar-11667).
             let l = self.line(i);
             let sev = super::watch::severity(&format!("{}/{n}.yaml", self.watches));
-            if l.route == "agent" && !matches!(sev.as_str(), "high" | "urgent") {
-                if l.tags.split(is_ifs).any(|t| t == "pass") {
-                    out += &format!(
-                        "{key} below high: severity {sev} files no row, so its pass never starts\n"
-                    );
-                } else {
-                    out += &format!("{key} below high\n");
-                }
+            out += &below_high(key, &sev, &l.route, &l.tags);
             }
         }
         out + &owned
+    }
+}
+
+/// An `agent` route files a row, which the intake gate takes from a watch only at high
+/// (ar-10988): below that no item is queued (ar-11757) and a `pass` never starts (ar-11667).
+fn below_high(key: &str, sev: &str, route: &str, tags: &str) -> String {
+    if route != "agent" || matches!(sev, "high" | "urgent") {
+        return String::new();
+    }
+    if tags.split(is_ifs).any(|t| t == "pass") {
+        format!("{key} below high: severity {sev} files no row, so its pass never starts\n")
+    } else {
+        format!("{key} below high\n")
     }
 }
 
