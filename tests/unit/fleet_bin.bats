@@ -24,7 +24,7 @@ commit() { git -C "$REPO" add -A && git -C "$REPO" commit -q -m "$1"; }
 key() { (cd "$REPO" && "$SUBJECT" key "$@"); }
 base_key() { (cd "$REPO" && "$SUBJECT" base-key "$@"); }
 
-@test "inputs and fronts list paths under the repo, the fifteen fronts by name" {
+@test "inputs and fronts list paths under the repo, the nineteen fronts by name" {
   run "$SUBJECT" inputs
   assert_success
   assert_line tests/rust-toolchain
@@ -33,7 +33,7 @@ base_key() { (cd "$REPO" && "$SUBJECT" base-key "$@"); }
   assert_line .local/src/fleet
   run "$SUBJECT" fronts
   assert_success
-  assert_equal "${#lines[@]}" 15
+  assert_equal "${#lines[@]}" 19
   assert_line .local/src/target/release/agent-core
   assert_line .local/src/target/release/agent-land
   assert_line .local/src/target/release/agent-usage
