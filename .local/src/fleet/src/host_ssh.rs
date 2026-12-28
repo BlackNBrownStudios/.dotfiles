@@ -209,14 +209,12 @@ fn spawn(argv: &[String], keep_stdin: bool) -> i32 {
 /// answer; with a wedged dir its dest is marked, and every later call of the run to it is skipped.
 pub fn ssh(dest: &str, opts: &[String], cmd: &[String], e: &Env) -> i32 {
     let mark = e.wedged_dir.as_ref().map(|d| d.join(dest));
-    if e.deadline > 0 {
-        if mark.as_ref().is_some_and(|m| m.exists()) {
-            eprintln!(
-                "fleet-hosts: {dest} skipped: a call to it ran past {}s earlier in this run",
-                e.deadline
-            );
-            return hosts::SSH_LOST;
-        }
+    if e.deadline > 0 && mark.as_ref().is_some_and(|m| m.exists()) {
+        eprintln!(
+            "fleet-hosts: {dest} skipped: a call to it ran past {}s earlier in this run",
+            e.deadline
+        );
+        return hosts::SSH_LOST;
     }
     let start = Instant::now();
     let rc = spawn(&ssh_argv(dest, opts, cmd, e), e.stdin);
