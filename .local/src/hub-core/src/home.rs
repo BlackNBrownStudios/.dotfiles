@@ -1129,7 +1129,11 @@ pub fn gather(with_infra: bool) -> (Value, Queue, Result<Feed, String>, Option<I
 /// state's `epic_holds`. A read that fails holds nothing: the ask stays a decision, as before.
 fn epic_holds(runner: &dyn crate::session_actions::Runner) -> Vec<crate::epics::IdleAsk> {
     let max = runner
-        .run(&["settings".into(), "get".into(), "kpi.epic_idle_h_max".into()])
+        .run(&[
+            "settings".into(),
+            "get".into(),
+            "kpi.epic_idle_h_max".into(),
+        ])
         .ok()
         .and_then(|t| t.trim().parse::<f64>().ok());
     let chains = crate::epics::all(runner);
