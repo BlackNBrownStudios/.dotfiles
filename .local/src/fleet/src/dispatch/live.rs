@@ -110,7 +110,7 @@ fn live_held(c: &Call) -> Result<i32, String> {
             .into_iter()
             .filter(|r| {
                 let key = format!("{}|{}|{}", r.host, r.server, r.sess);
-                match (r.host.is_empty() || r.host == me, asked(&key)) {
+                match (r.host.is_empty() || r.host == me, asked(snap, &key)) {
                     (false, Some(rc)) => rc != 1,
                     _ => super::hostlive::session_live(&r.server, &r.sess, &r.host),
                 }
@@ -118,6 +118,17 @@ fn live_held(c: &Call) -> Result<i32, String> {
             .map(|r| r.line)
             .collect(),
     )
+}
+
+/// The rc a pass already asked for `key` (`<host>|<server>|<session>`), a line of `--snap`.
+fn asked(snap: &str, key: &str) -> Option<i32> {
+    snap.lines().find_map(|l| {
+        l.strip_prefix(key)?
+            .strip_prefix(' ')?
+            .trim()
+            .parse::<i32>()
+            .ok()
+    })
 }
 
 struct Row {
@@ -211,6 +222,15 @@ mod tests {
                 .unwrap(),
             freed: vec!["freed".into()],
         }
+    }
+
+    #[test]
+    fn a_snap_answers_only_its_own_key() {
+        let snap = "h|s|ab 0\nh|s|a 1\n";
+        assert_eq!(asked(snap, "h|s|a"), Some(1));
+        assert_eq!(asked(snap, "h|s|ab"), Some(0));
+        assert_eq!(asked(snap, "h|s|abc"), None);
+        assert_eq!(asked("", "h|s|a"), None);
     }
 
     fn row(slug: &str, sess: &str, by: &str, agent: &str, sids: &str, host: &str) -> String {

@@ -7,7 +7,7 @@ state_since() { echo "$(($(date +%s) - $("$HERE/agent-core" state stale-secs)))"
 
 # live_held <dispatch|other> -> "<project>/<area> <weight>[ <host>]" for each running queue item whose session is
 # alive and that holds units or load (fleet src/dispatch/live.rs, which says which). The sessions a pass asked already
-# (SESSION_SNAP) go along, so a worker's is asked once.
+# (SESSION_SNAP) go along, so a worker's is asked once; outside a pass there are none and each worker row costs one ssh.
 live_held() {
   local key snap=''
   for key in "${!SESSION_SNAP[@]}"; do snap+="$key ${SESSION_SNAP[$key]}"$'\n'; done
