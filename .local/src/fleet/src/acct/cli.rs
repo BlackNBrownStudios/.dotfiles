@@ -42,13 +42,8 @@ const VERBS: [&str; 9] = [
     "cost",
 ];
 
-/// The pace settings, in the order Env reads them; all but the last two must be set.
-const PACE: [&str; 4] = [
-    "pace.PACE_SLACK_PCT",
-    "pace.RESERVE_PCT",
-    "source.ALERT",
-    "pace.FIRST_ACCOUNT",
-];
+/// The pace settings, in the order Env reads them; the first two must be set.
+const PACE: [&str; 3] = ["pace.PACE_SLACK_PCT", "pace.RESERVE_PCT", "source.ALERT"];
 
 /// The settings layer of the checkout whose `.local` is `local`, read in process; None having
 /// said why.
@@ -101,13 +96,13 @@ fn xdg(kind: &str, dot: &str, home: &Path) -> PathBuf {
     env_set(&format!("XDG_{kind}_HOME")).map_or_else(|| home.join(dot), PathBuf::from)
 }
 
-/// The pace settings in PACE's order (each but the last two readable, else exit 1), where
+/// The pace settings in PACE's order (each but the last readable, else exit 1), where
 /// the slack comes from, and the live source.* overrides as key=value lines (sources.rs reads
 /// them so).
 fn pace_settings(local: &Path) -> Result<(Vec<String>, String, String), i32> {
     let s = settings_of(local).ok_or(1)?;
     let v = values(&s, &PACE);
-    if v[..PACE.len() - 2].iter().any(String::is_empty) {
+    if v[..PACE.len() - 1].iter().any(String::is_empty) {
         return Err(1);
     }
     let overrides = s.overrides("source").map_err(|e| {
@@ -212,7 +207,6 @@ impl Env {
             overrides: self.overrides.clone(),
             alert: self.pace("source.ALERT").into(),
             rate_ttl: self.rate_ttl,
-            first: self.pace("pace.FIRST_ACCOUNT").into(),
         }
     }
 
@@ -220,14 +214,7 @@ impl Env {
     /// raised slack let every account start work past its weekly pace, unseen for days (ar-11601).
     fn limits(&self) -> String {
         let points = format!("{} points", self.pace("pace.PACE_SLACK_PCT"));
-        let first = match self.pace("pace.FIRST_ACCOUNT") {
-            "" | "none" => String::new(),
-            name => format!(", {name} first"),
-        };
-        format!(
-            "slack {}{first}",
-            report::setting_text(&self.limit_src, &points)
-        )
+        format!("slack {}", report::setting_text(&self.limit_src, &points))
     }
 
     /// The usage rows, or Err having said why.

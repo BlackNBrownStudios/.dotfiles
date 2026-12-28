@@ -262,24 +262,6 @@ load 'common'
   assert_output "$ALT"
 }
 
-@test "room: pace.FIRST_ACCOUNT is taken first while it has room, and the rest rank as before" {
-  export CLAUDE_ACCT_NOW=$NOW
-  week main 10 84
-  week alt 20 84
-  run --separate-stderr "$ACCT" room
-  assert_output ''   # main, the emptier
-  "$SETTINGS_BIN" set pace.FIRST_ACCOUNT alt --for 2h
-  run --separate-stderr "$ACCT" room
-  assert_success
-  assert_output "$ALT"
-  run --separate-stderr "$ACCT" status
-  assert_output --partial ', alt first'
-  week alt 80 84     # past its pace: the start goes to main
-  run --separate-stderr "$ACCT" room
-  assert_success
-  assert_output ''
-}
-
 @test "room: under pace, the account with spare room after its live sessions wins" {
   export CLAUDE_ACCT_NOW=$NOW
   session_rates 0.1

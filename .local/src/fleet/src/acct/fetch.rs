@@ -42,8 +42,6 @@ pub struct Reader<'a> {
     pub alert: String,
     /// How long a measured session rate is kept, seconds.
     pub rate_ttl: i64,
-    /// pace.FIRST_ACCOUNT in force: the account starts take first, `none` for no such account.
-    pub first: String,
 }
 
 /// The cache file's text when it is nonempty and written less than `ttl` seconds ago.
@@ -704,7 +702,6 @@ impl Reader<'_> {
             room_reserve,
             week: WEEK,
             usage: r.usage.clone().unwrap_or(Value::Obj(Vec::new())),
-            first: s.kind == "claude" && s.name == self.first,
         }))
     }
 
@@ -819,7 +816,6 @@ mod tests {
             overrides: String::new(),
             alert: "all".into(),
             rate_ttl: 3600,
-            first: "none".into(),
         }
     }
 
