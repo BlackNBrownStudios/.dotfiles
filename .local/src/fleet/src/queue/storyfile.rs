@@ -924,6 +924,24 @@ mod tests {
     }
 
     #[test]
+    fn an_open_twin_takes_the_interrupt_tag_and_no_plain_one() {
+        let twin = "row ar-5\nar-5: - [ ] same words";
+        let n = Fake::new(&[
+            ("propose", 0, "Fix the thing"),
+            ("--owner agent add", 3, twin),
+        ]);
+        let f = Filing {
+            tags: "research interrupt",
+            ..filing()
+        };
+        file_story(&n, &reg(), &free, &f);
+        assert_eq!(
+            n.gated.borrow().as_slice(),
+            ["ar:ar-5 home agent interrupt"]
+        );
+    }
+
+    #[test]
     fn an_open_twin_is_started_gated_and_on_a_repeat_brought_up_to_date() {
         let twin = "row ar-5\nar-5: - [ ] same words";
         let n = Fake::new(&[
@@ -940,20 +958,6 @@ mod tests {
         assert!(
             !n.saw("--owner agent edit"),
             "an add that is not a repeat leaves the twin's brief"
-        );
-
-        let n = Fake::new(&[
-            ("propose", 0, "Fix the thing"),
-            ("--owner agent add", 3, twin),
-        ]);
-        let f = Filing {
-            tags: "research interrupt",
-            ..filing()
-        };
-        file_story(&n, &reg(), &free, &f);
-        assert_eq!(
-            n.gated.borrow().as_slice(),
-            ["ar:ar-5 home agent interrupt"]
         );
 
         let n = Fake::new(&[

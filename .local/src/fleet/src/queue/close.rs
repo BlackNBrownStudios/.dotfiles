@@ -603,6 +603,34 @@ mod tests {
             EX_PHASE_OPEN,
             "the brief names the phase"
         );
+        let f = w.item(
+            "running",
+            "p2",
+            &format!("plan: {}\nphases: 2\n", w.plan),
+            "t",
+        );
+        assert_eq!(
+            w.exit("s1", &["close-check", &f]),
+            0,
+            "a no-PR phase owes no why: it closes as a check"
+        );
+        let keyed = format!("plan: {}\nphases: 1\nphase_keys: [\"zzz\"]\n", w.plan);
+        let f = w.item("running", "pk", &keyed, "t");
+        assert_eq!(
+            w.exit("", &["close-check", &f]),
+            0,
+            "keys that find no open line judge nothing"
+        );
+    }
+
+    #[test]
+    fn a_phase_item_is_refused_while_any_of_its_boxes_is_open_and_no_pr_landed() {
+        let w = world("close-phases");
+        w.lines(&[
+            ("open", "P1 build it", 1),
+            ("done", "P2 rows (no PR: board only)", 2),
+        ]);
+        let head1 = format!("plan: {}\nphases: 1\n", w.plan);
         let two = format!("Phases 1 and 2 of the plan {}: build it", w.plan);
         let f = w.item("running", "pt", "", &two);
         assert_eq!(
@@ -623,24 +651,6 @@ mod tests {
             w.exit("", &["close-check", &f]),
             0,
             "a plan that is gone is not judged"
-        );
-        let f = w.item(
-            "running",
-            "p2",
-            &format!("plan: {}\nphases: 2\n", w.plan),
-            "t",
-        );
-        assert_eq!(
-            w.exit("s1", &["close-check", &f]),
-            0,
-            "a no-PR phase owes no why: it closes as a check"
-        );
-        let keyed = format!("plan: {}\nphases: 1\nphase_keys: [\"zzz\"]\n", w.plan);
-        let f = w.item("running", "pk", &keyed, "t");
-        assert_eq!(
-            w.exit("", &["close-check", &f]),
-            0,
-            "keys that find no open line judge nothing"
         );
     }
 
