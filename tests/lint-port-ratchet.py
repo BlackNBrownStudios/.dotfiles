@@ -92,7 +92,9 @@ STORE_SCOPE = (".local/src/", ".local/lib/", ".local/bin/")
 FIX_TITLE = re.compile(r"^fix(?:\([^)]*\))?!?:")
 RATIO_CONF = ".config/port-ratchet/ratio.conf"
 CASE = re.compile(r"^@test ", re.M)
-CASE_FILE = re.compile(r"^tests/[^/]+/(?:(" + "|".join(t.replace("-", "_") for t in TOOLS) + r")(?:/.+|(?:_[^/]*)?)\.bats)$")
+# The suite name of each tool; agentctl-session-outcomes keeps its own under session_outcomes.
+SUITES = {t.removeprefix("agentctl-").replace("-", "_"): t for t in TOOLS}
+CASE_FILE = re.compile(r"^tests/[^/]+/(?:(" + "|".join(SUITES) + r")(?:/.+|(?:_[^/]*)?)\.bats)$")
 
 
 def files_at(root, rev=None):
@@ -204,7 +206,7 @@ def tool_cases(root, files, rev=None):
         m = CASE_FILE.match(path)
         text = read_at(root, path, rev) if m else None
         if text is not None:
-            counts[m.group(1).replace("_", "-")] += len(CASE.findall(text))
+            counts[SUITES[m.group(1)]] += len(CASE.findall(text))
     return counts
 
 
@@ -393,6 +395,10 @@ def self_test():
         put("tests/unit/agent_asker.bats", bats)
         checks.append(("another tool's file passes", against("--title", "feat(x): x") == 0))
         commit("asker")
+        put("tests/unit/session_outcomes/x.bats", bats)
+        rc, out = run("--base", "HEAD")
+        checks.append(("a suite not named for its tool counts under it", rc == 1 and "cases agentctl-session-outcomes: 1 more" in out))
+        commit("outcomes")
         dsh, drs = ".local/src/fleet-dispatch/d.sh", ".local/src/fleet/src/dispatch/m.rs"
 
         def code(n, name="f"):
