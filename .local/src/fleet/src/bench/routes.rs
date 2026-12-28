@@ -578,14 +578,21 @@ impl Ctx {
     }
 
     /// coverage's route half: each standing watch (no expiry) and runner (`<agents>/*.conf`)
-    /// whose row no line resolves, and each watch no line names, one key a line; then each
-    /// `owned:<row>` route as `key TAB row`. Nothing with no watch or runner.
+    /// whose row no line resolves, each watch no line names, and each watch on an `agent` route
+    /// below high (`<key> below high`: the intake gate refuses its row, so its fix never gets an
+    /// item, ar-11757), one key a line; then each `owned:<row>` route as `key TAB row`. Nothing
+    /// with no watch or runner.
     fn triage_coverage(&mut self, agents: &str) -> String {
         let expiry = Ere::new("^expiry: *[^n[:space:]]");
-        let mut rows = String::new();
+        let high = Ere::new("^severity: *[\"']?(high|urgent)([\"'[:space:]#]|$)");
+        let (mut rows, mut low) = (String::new(), Vec::new());
         for (path, n) in listed(&self.watches, ".yaml") {
-            if lines_of(&path).iter().any(|l| expiry.is_match(l)) {
+            let lines = lines_of(&path);
+            if lines.iter().any(|l| expiry.is_match(l)) {
                 continue;
+            }
+            if !lines.iter().any(|l| high.is_match(l)) {
+                low.push(n.clone());
             }
             rows += &format!("watch {n}\t{}\t-\n", self.triage_shape("watch", &n));
             if n == self.alert_watch {
@@ -623,6 +630,8 @@ impl Ctx {
             });
             if !named {
                 out += &format!("{key}\n");
+            } else if route == "agent" && low.contains(&n.to_string()) {
+                out += &format!("{key} below high\n");
             }
         }
         out + &owned
@@ -1258,10 +1267,18 @@ mod tests {
             "expiry: 2026-11-07T00:00:00Z\n",
         );
         write(&s.0.join("watches/other.yaml"), "name: other\n");
+        write(&s.0.join("watches/hi.yaml"), "severity: high # pages\n");
+        write(&s.0.join("watches/quoted.yaml"), "severity: 'urgent'\n");
+        write(&s.0.join("watches/lo.yaml"), "severity: normal\n");
+        write(&s.0.join("watches/bare.yaml"), "name: bare\n");
+        write(&s.0.join("watches/higher.yaml"), "severity: highest\n");
+        write(&s.0.join("watches/al.yaml"), "severity: low\n");
         write(&s.0.join("agents/alpha.conf"), "");
         routes(
             &s,
             &[
+                "^check.watch.: (hi|quoted|lo|bare|higher) tripped\tagent\t-\tfix it\t-",
+                "^check.watch.: al tripped\talert\t-\task\t-",
                 "^check.watch.: standing tripped\towned:ar-1\t-\tpages\t-",
                 "^check.watch.: ([a-z0-9-]+) tripped\tagent\t-\tany\t-",
                 "^fix.hold.: ([a-z0-9-]+) went red\tagent\t-\tfix it\t-",
@@ -1271,7 +1288,8 @@ mod tests {
         let agents = s.0.join("agents").display().to_string();
         assert_eq!(
             c.triage_coverage(&agents),
-            "watch other\nrunner alpha\nwatch standing\tar-1\n"
+            "watch bare below high\nwatch higher below high\nwatch lo below high\nwatch other\nrunner alpha\nwatch standing\tar-1\n",
+            "an agent route below high (no severity is normal) is named; high, urgent and an alert route are not"
         );
         assert_eq!(
             c.triage_lookup(&["watch other".into(), "x".into()]),
@@ -1279,7 +1297,7 @@ mod tests {
         );
         assert_eq!(
             ctx(&s).coverage(&agents, "echo alpha SKILL=x"),
-            "skill alpha SKILL=x\nwatch other\nrunner alpha\nwatch standing owned:ar-1 unchecked: notes board --json --id cannot be read\n",
+            "skill alpha SKILL=x\nwatch bare below high\nwatch higher below high\nwatch lo below high\nwatch other\nrunner alpha\nwatch standing owned:ar-1 unchecked: notes board --json --id cannot be read\n",
             "the SKILL lines, the unrouted keys, then the owned rows off a feed its notes cannot read"
         );
         let e = Scratch::new("routes-cov-empty");
