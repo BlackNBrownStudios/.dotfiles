@@ -53,7 +53,8 @@ build_slice() {
 # limit less an eighth for what sessions grow by during a build, what the slice cannot give back, and the active
 # file cache of its live units: a full slice evicts the binaries sessions run from and re-reads them, and that
 # thrash is the pressure systemd-oomd kills on. Cache a finished build left belongs to no live unit and counts as room:
-# on ctl-hel1 it was 1.4 of 6 GiB, which would hold every build back. An eighth is 1152 MiB of hp-victus's 9 GiB.
+# on ctl-hel1 it was 1.4 of 6 GiB, which would hold every build back. An eighth was 1152 MiB of hp-victus's 9 GiB slice on 2026-12-21;
+# it is 768 MiB of the 6 GiB slice read there on 2026-12-28 (memory.max 6442450944, hc-2392).
 # measured: its sessions' p90 growth over 10 minutes was 1188 MiB in the 7 days to 2026-12-21 (ar-11029).
 build_free_mb() {
   local d max cur live

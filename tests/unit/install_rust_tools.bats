@@ -160,8 +160,11 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   BUILD_SLOT="$BATS_TEST_TMPDIR/build.lock"
   # Half of 6144 is 3072, where rustc was killed seven times on 2026-12-28; the need is never cut to it.
   slice_fixture "$BATS_TEST_TMPDIR/cg" 6144 0
+  local ram half=3072
+  ram=$(awk '/^MemTotal:/ {print int($2 / 2048)}' /proc/meminfo)
+  [ "$ram" -ge "$half" ] || half=$ram
   run build_mem_mb
-  assert_output 3072
+  assert_output "$half"
   [ 3072 -lt "$BUILD_NEED_MB" ] || fail "BUILD_NEED_MB $BUILD_NEED_MB is no longer over half the slice"
   # Room is 6144 - 768 - (used - 1500) - 200 = 6676 - used. One MiB short of the need: no scope starts, and it says why.
   slice_fixture "$BATS_TEST_TMPDIR/cg" 6144 $((6676 - BUILD_NEED_MB + 1))
