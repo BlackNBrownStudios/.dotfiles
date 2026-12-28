@@ -54,14 +54,26 @@ pub struct Request<'a> {
 struct Temp(PathBuf);
 
 impl Temp {
-    fn new(what: &str) -> Temp {
-        Temp(std::env::temp_dir().join(format!("ask-local.{}.{what}", std::process::id())))
+    /// A private (0700) dir under the temp dir, so the history it holds is no other user's to read
+    /// and no name in it is a guessable path another user could plant a symlink at.
+    fn new() -> std::io::Result<Temp> {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut d = std::fs::DirBuilder::new();
+        d.mode(0o700);
+        for n in 0.. {
+            let dir = std::env::temp_dir().join(format!("ask-local.{}.{n}", std::process::id()));
+            match d.create(&dir) {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                r => return r.map(|()| Temp(dir)),
+            }
+        }
+        unreachable!()
     }
 }
 
 impl Drop for Temp {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -123,19 +135,26 @@ impl Request<'_> {
         class: Option<&str>,
         raw: bool,
     ) -> Result<String, Failed> {
-        let (hist, status) = (Temp::new("hist"), Temp::new("status"));
+        let Ok(tmp) = Temp::new() else {
+            eprintln!(
+                "ask-local: cannot make a temp dir in {}",
+                std::env::temp_dir().display()
+            );
+            return Err(Failed::Cannot);
+        };
+        let (hist, status) = (tmp.0.join("hist"), tmp.0.join("status"));
         let (input, before) = messages
             .split_last()
             .map_or(("", &[][..]), |(l, b)| (l.str_at("content"), b));
-        if std::fs::write(&hist.0, Value::Arr(before.to_vec()).to_json())
-            .and_then(|()| std::fs::write(&status.0, ""))
+        if std::fs::write(&hist, Value::Arr(before.to_vec()).to_json())
+            .and_then(|()| std::fs::write(&status, ""))
             .is_err()
         {
-            eprintln!("ask-local: cannot write {}", hist.0.display());
+            eprintln!("ask-local: cannot write {}", hist.display());
             return Err(Failed::Cannot);
         }
-        let (rc, out, err) = self.harness(input, route, class, raw, &hist.0, &status.0);
-        let code = std::fs::read_to_string(&status.0).unwrap_or_default();
+        let (rc, out, err) = self.harness(input, route, class, raw, &hist, &status);
+        let code = std::fs::read_to_string(&status).unwrap_or_default();
         let code = code.trim_end_matches('\n');
         if rc == 69 || rc == 78 || (rc != 0 && err.contains("route sent no key")) {
             eprintln!("ask-local: {}", err.replace('\n', " "));

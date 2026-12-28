@@ -30,16 +30,7 @@ pub fn down(status: &str) -> bool {
 }
 
 fn ledger() -> PathBuf {
-    match crate::var("ASK_LOCAL_FREE_LEDGER") {
-        s if !s.is_empty() => s.into(),
-        _ => {
-            let state = match crate::var("XDG_STATE_HOME") {
-                s if !s.is_empty() => PathBuf::from(s),
-                _ => PathBuf::from(crate::var("HOME")).join(".local/state"),
-            };
-            state.join("ask-local/free-ledger")
-        }
-    }
+    agent_core::paths::state_dir("ASK_LOCAL_FREE_LEDGER", "ask-local/free-ledger")
 }
 
 /// The one call again on the free route, as public input, once the route resolves and the

@@ -93,7 +93,10 @@ fn parse(argv: &[String]) -> Result<Option<Opts>, String> {
     if !digits(&max_tokens) {
         return Err("--max-tokens must be a whole number".into());
     }
-    o.max_tokens = max_tokens.trim_start_matches('0').parse().unwrap_or(0);
+    o.max_tokens = match max_tokens.trim_start_matches('0') {
+        "" => 0,
+        n => n.parse().map_err(|_| "--max-tokens is too large")?,
+    };
     if !digits(&o.timeout) {
         return Err("--timeout must be whole seconds".into());
     }
@@ -247,11 +250,13 @@ fn chat(call: &Request, system: &str) -> i32 {
             eprint!("you> ");
             let _ = std::io::stderr().flush();
         }
-        let mut line = String::new();
-        // A last line with no newline ends the loop unread, as `read` did.
-        if lines.read_line(&mut line).unwrap_or(0) == 0 || !line.ends_with('\n') {
+        let mut raw = Vec::new();
+        // A last line with no newline ends the loop unread, as `read` did. Bytes, not read_line:
+        // a line that is not UTF-8 is sent as read, never taken for end of input.
+        if lines.read_until(b'\n', &mut raw).unwrap_or(0) == 0 || raw.last() != Some(&b'\n') {
             break;
         }
+        let line = String::from_utf8_lossy(&raw);
         let line = line.trim_end_matches('\n');
         if line.is_empty() {
             break;
@@ -291,6 +296,10 @@ mod tests {
             .unwrap();
         assert_eq!((o.max_tokens, o.prompt), (64, args(&["hi"])));
         assert!(parse(&args(&["--max-tokens", "lots"])).is_err());
+        assert_eq!(
+            parse(&args(&["--max-tokens", "99999999999999999999"])).unwrap_err(),
+            "--max-tokens is too large"
+        );
         assert!(parse(&args(&["--bogus"]))
             .unwrap_err()
             .starts_with("unknown option --bogus"));
