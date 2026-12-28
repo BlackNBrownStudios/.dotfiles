@@ -423,8 +423,8 @@ impl<'a> Trees<'a> {
     }
 }
 
-/// Before the merge, the suites `WORKFLOW` names at the head run here with the head against private main, and a case red
-/// there that is green with the base refuses, naming the open private PR for the item, which lands first. A fact checked
+/// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
+/// main, and a case red there that is green with the base tip refuses, naming the open private PR for the item, which lands first. A fact checked
 /// both ways (the private PR is red against the base too, and the head is green against it) cannot land private first, so
 /// the two land back to back and the line says so. A gate that cannot run (no private checkout, no cached main, a clone or
 /// a fetch of the private PR that failed) refuses with nothing recorded and never passes unchecked.
@@ -452,14 +452,15 @@ pub fn gate(c: &Ctx) -> Gate {
     }
     let onto = c.onto();
     // gate: none
-    let mb = git(&["merge-base", "HEAD", &onto])
-        .or_else(|e| fail("overlay", format!("the merge base of HEAD and {onto}: {e}")))?;
+    let base = git(&["rev-parse", "--verify", &format!("{onto}^{{commit}}")])
+        .or_else(|e| fail("overlay", format!("reading {onto}: {e}")))?;
+    let landed = merged(c, &base)?;
     let mut t = Trees::new(c, private, suites)?;
     // Both builds, and any wait for the build slot, come before private main is read, so a row that lands meanwhile counts.
-    t.core(&mb)?;
-    t.core(&c.head)?;
+    t.core(&base)?;
+    t.core(&landed)?;
     let main = t.private_main()?;
-    let new = t.new_in((&mb, &main), (&c.head, &main))?;
+    let new = t.new_in((&base, &main), (&landed, &main))?;
     if new.is_empty() {
         println!(
             "overlay: the queue doc suites pass with #{pr} against private main {}",
@@ -467,11 +468,65 @@ pub fn gate(c: &Ctx) -> Gate {
         );
         return Ok(());
     }
-    private_first(&mut t, &mb, &main, &new)
+    private_first(&mut t, (&base, &landed), &main, &new)
 }
 
-/// The head is red against private MAIN with NEW: whether the item's private PR clears it, and which lands first.
-fn private_first(t: &mut Trees, mb: &str, main: &str, new: &[String]) -> Gate {
+/// The tree that lands: the head when it already holds BASE (the base tip), else the head merged with BASE. Why: a head
+/// behind main read against its merge base compared both sides with a public tree private main had moved past, so a case
+/// red on both hid what the private PR needs and the gate said to land it first (#6823 and dotfiles-private#670, ar-11510).
+fn merged(c: &Ctx, base: &str) -> Gate<String> {
+    if git(&["merge-base", "--is-ancestor", base, &c.head]).is_ok() {
+        return Ok(c.head.clone());
+    }
+    let (rc, out, err) =
+        run(Command::new("git").args(["merge-tree", "--write-tree", &c.head, base]));
+    let onto = c.onto();
+    if rc == 1 {
+        // gate: al-overlay-gate
+        return die(format!("overlay: #{} conflicts with {onto} at {}, so the tree it lands cannot be checked against private main; merge {onto} and re-run", c.pr, cut(base)));
+    }
+    let Some(tree) = out.lines().next().filter(|_| rc == 0) else {
+        let why = lastline(if err.is_empty() { &out } else { &err });
+        // gate: none
+        return fail(
+            "overlay",
+            format!("git merge-tree {} {}: {why}", cut(&c.head), cut(base)),
+        );
+    };
+    let msg = format!("overlay: #{} merged with {}", c.pr, cut(base));
+    let sha = git(&[
+        "-c",
+        "user.name=agent-land",
+        "-c",
+        "user.email=agent-land@localhost",
+        "commit-tree",
+        tree,
+        "-p",
+        &c.head,
+        "-p",
+        base,
+        "-m",
+        &msg,
+    ])
+    // gate: none
+    .or_else(|e| {
+        fail(
+            "overlay",
+            format!("committing #{}'s merge with {}: {e}", c.pr, cut(base)),
+        )
+    })?;
+    println!(
+        "overlay: #{} is behind {onto}, so the gate checks it merged with {} ({})",
+        c.pr,
+        cut(base),
+        cut(&sha)
+    );
+    Ok(sha)
+}
+
+/// The landed tree is red against private MAIN with NEW, BASE being the public base tip: whether the item's private PR
+/// clears it, and which lands first.
+fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[String]) -> Gate {
     let c = t.c;
     let (pr, item, at, reds) = (&c.pr, &c.item, cut(main).to_string(), new.join("; "));
     let found = origin_owner(&t.private, Forge::Any)
@@ -497,12 +552,12 @@ fn private_first(t: &mut Trees, mb: &str, main: &str, new: &[String]) -> Gate {
             "overlay: fetching {ppr}'s head failed, nothing touched: {why}; re-run"
         ))
     })?;
-    let still = t.new_in((mb, main), (&c.head, &theirs))?;
+    let still = t.new_in((base, main), (head, &theirs))?;
     if !still.is_empty() {
         // gate: al-overlay-gate
         return die(format!("overlay: #{pr} is red against private main {at} and still red with {ppr} applied: {}; fix {ppr} or this head so the two pass together, then re-run", still.join("; ")));
     }
-    if !t.new_in((mb, main), (mb, &theirs))?.is_empty() {
+    if !t.new_in((base, main), (base, &theirs))?.is_empty() {
         println!("overlay: #{pr} and {ppr} each need the other (a fact checked both ways), so private main is red from this merge until {ppr} lands: land it next (agent-land {n} --repo {of} --item {item}), once its queue doc check has run again against the new public main (dotfiles-land: sync the mirror, push a new head)");
         return Ok(());
     }
