@@ -214,29 +214,10 @@ fn process_file(
     let subjects = git_subjects(reg, &repo, project, &pf, prev, ver);
     let tickets = extract_tickets(&format!("{body}\n{subjects}"));
 
-    let mut usr = format!(
-        "Project: {project}   Version: {ver}\n\nVersion notes / tasks:\n{}",
-        if body.is_empty() {
-            "(none)"
-        } else {
-            body.as_str()
-        }
-    );
-    if !subjects.is_empty() {
-        usr.push_str(&format!("\n\nCommits in this version:\n{subjects}"));
-    }
-    let Some(reply) = call_agent(&o.run, "version-summary", &usr) else {
+    let usr = prompt(project, ver, &body, &subjects);
+    let Some(sum) = call_agent(&o.run, "version-summary", &usr).and_then(|r| summary_of(&r)) else {
         return false;
     };
-    let mut sum = clean(&reply);
-    if sum.is_empty() {
-        eprintln!("empty summary (the model may have truncated inside <think>)");
-        return false;
-    }
-    // guarantee the header even if the model dropped it
-    if !sum.lines().any(|l| l.starts_with("## Summary")) {
-        sum = format!("## Summary\n{sum}");
-    }
     let block = build_block(&sum, &tickets);
     if o.dry_run {
         println!("=== {project} {ver} ({file}) ===");
@@ -252,6 +233,32 @@ fn process_file(
             eprintln!("notes-version-summary: cannot write {file}: {e}");
             false
         }
+    }
+}
+
+/// The user message: the note's body (or "(none)") and the version's commit subjects.
+fn prompt(project: &str, ver: &str, body: &str, subjects: &str) -> String {
+    let body = if body.is_empty() { "(none)" } else { body };
+    let mut usr =
+        format!("Project: {project}   Version: {ver}\n\nVersion notes / tasks:\n{body}");
+    if !subjects.is_empty() {
+        usr.push_str(&format!("\n\nCommits in this version:\n{subjects}"));
+    }
+    usr
+}
+
+/// The reply cleaned, its `## Summary` header guaranteed even if the model dropped it; None (said
+/// on stderr) when nothing is left.
+fn summary_of(reply: &str) -> Option<String> {
+    let sum = clean(reply);
+    if sum.is_empty() {
+        eprintln!("empty summary (the model may have truncated inside <think>)");
+        return None;
+    }
+    if sum.lines().any(|l| l.starts_with("## Summary")) {
+        Some(sum)
+    } else {
+        Some(format!("## Summary\n{sum}"))
     }
 }
 
