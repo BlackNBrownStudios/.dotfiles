@@ -299,9 +299,9 @@ step_cmds() {
   assert_success
   assert_line "deploy: added $s1: Check the trading attempt."
   run cat "$SANDBOX/aq.add"
-  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at:2027-01-21T00:00 check(deploy): Check the trading attempt. (left by o/.dotfiles#42)"
+  assert_line --index 0 "add --project dotfiles --priority high --from item:ship --slug $s1 --tags needs:cluster at:2099-01-21T00:00 check(deploy): Check the trading attempt. (left by o/.dotfiles#42)"
   # the same check a week later is its own item; the same line twice is one
-  assert_line --index 1 "add --project dotfiles --priority high --from item:ship --slug $s2 --tags needs:cluster at:2027-01-28T00:00 check(deploy): Check the trading attempt. (left by o/.dotfiles#42)"
+  assert_line --index 1 "add --project dotfiles --priority high --from item:ship --slug $s2 --tags needs:cluster at:2099-01-28T00:00 check(deploy): Check the trading attempt. (left by o/.dotfiles#42)"
   assert_equal "${#lines[@]}" 2
 }
 
