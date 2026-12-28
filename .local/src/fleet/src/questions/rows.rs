@@ -468,7 +468,7 @@ pub fn waiting(n: &[u64; 7], hint: &str) -> String {
     let kinds = ["ask", "plan", "question", "prompt"];
     let parts: Vec<String> = (0..4)
         .filter(|&i| n[i] > 0)
-        .map(|i| format!("{} {}{}", n[i], kinds[i], if n[i] == 1 { "" } else { "s" }))
+        .map(|i| agent_core::fmt::counted(n[i] as usize, kinds[i]))
         .collect();
     let mut out = if parts.is_empty() {
         "no questions".to_string()
