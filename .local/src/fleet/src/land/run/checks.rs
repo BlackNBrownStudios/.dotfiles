@@ -155,8 +155,12 @@ impl Land {
         let ci = Ci::of_statuses(&got.out);
         // A red status ends the wait at once, whatever else still runs: a reusable workflow's caller status stays
         // pending ("Blocked by required conditions") after its job fails, so the verdict never leaves PENDING
-        // (private #654 waited 3600 s, ar-11494). A Forgejo status is per head commit, so no newer run replaces it.
-        let verdict = if ci.reds.is_empty() { ci.verdict } else { "FAIL" };
+        // (private #654 waited 3600 s, ar-11494). The reading keeps only the newest run of each context, so a red here is current.
+        let verdict = if ci.reds.is_empty() {
+            ci.verdict
+        } else {
+            "FAIL"
+        };
         Ok(match verdict {
             "PASS" => {
                 println!("checks: green");
