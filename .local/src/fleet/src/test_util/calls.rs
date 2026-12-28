@@ -1,0 +1,160 @@
+//! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
+//! (`land::pr::gh`) and every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op) made on its thread answers
+//! from the script in place of running, and agent-land's waits (`land::pr::pause`) return at once. Each call and each
+//! wait is logged in order, as `<program> <args>` and `sleep <secs>`. A thread with no script runs everything for real,
+//! so tests on other threads are untouched.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+
+/// One scripted answer: the exit, stdout and stderr.
+#[derive(Clone)]
+pub struct Reply {
+    pub rc: i32,
+    pub out: String,
+    pub err: String,
+}
+
+/// The answers to calls whose line holds NEEDLE, in order; the last one repeats.
+struct Rule {
+    needle: String,
+    replies: VecDeque<Reply>,
+}
+
+#[derive(Default)]
+struct State {
+    rules: Vec<Rule>,
+    log: Vec<String>,
+}
+
+thread_local! {
+    static HELD: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+/// The script this thread's calls answer from, until it drops.
+pub struct Script(());
+
+impl Script {
+    pub fn new() -> Script {
+        HELD.with(|h| *h.borrow_mut() = Some(State::default()));
+        Script(())
+    }
+
+    /// A call whose line holds NEEDLE exits RC with OUT and ERR. A second answer for the same NEEDLE answers the call
+    /// after; the last one repeats. The first rule added whose needle matches answers, so a narrower needle goes first.
+    pub fn on(&self, needle: &str, rc: i32, out: &str, err: &str) -> &Script {
+        let reply = Reply {
+            rc,
+            out: out.into(),
+            err: err.into(),
+        };
+        HELD.with(|h| {
+            let mut h = h.borrow_mut();
+            let st = h.as_mut().expect("a held script");
+            match st.rules.iter_mut().find(|r| r.needle == needle) {
+                Some(r) => r.replies.push_back(reply),
+                None => st.rules.push(Rule {
+                    needle: needle.into(),
+                    replies: VecDeque::from([reply]),
+                }),
+            }
+        });
+        self
+    }
+
+    /// A call whose line holds NEEDLE prints OUT and exits 0.
+    pub fn ok(&self, needle: &str, out: &str) -> &Script {
+        self.on(needle, 0, out, "")
+    }
+
+    /// Every call and wait so far, in order.
+    pub fn log(&self) -> Vec<String> {
+        HELD.with(|h| {
+            h.borrow()
+                .as_ref()
+                .map(|s| s.log.clone())
+                .unwrap_or_default()
+        })
+    }
+
+    /// How many logged lines hold NEEDLE.
+    pub fn count(&self, needle: &str) -> usize {
+        self.log().iter().filter(|l| l.contains(needle)).count()
+    }
+
+    /// The waits so far, as `sleep <secs>` lines.
+    pub fn sleeps(&self) -> Vec<String> {
+        let log = self.log();
+        log.into_iter()
+            .filter(|l| l.starts_with("sleep "))
+            .collect()
+    }
+}
+
+impl Drop for Script {
+    fn drop(&mut self) {
+        HELD.with(|h| *h.borrow_mut() = None);
+    }
+}
+
+/// The scripted answer to PROGRAM ARGS, None when this thread holds no script. A call no rule answers panics with
+/// its line, so a test sees every call it did not expect.
+pub fn answer(program: &str, args: &[String]) -> Option<Reply> {
+    HELD.with(|h| {
+        let mut h = h.borrow_mut();
+        let st = h.as_mut()?;
+        let line = std::iter::once(program)
+            .chain(args.iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(" ");
+        st.log.push(line.clone());
+        let Some(rule) = st.rules.iter_mut().find(|r| line.contains(&r.needle)) else {
+            drop(h);
+            panic!("an unscripted call: {line}");
+        };
+        Some(if rule.replies.len() > 1 {
+            rule.replies.pop_front()?
+        } else {
+            rule.replies.front()?.clone()
+        })
+    })
+}
+
+/// Whether this thread's script takes a wait of SECS, logged as `sleep <secs>`, in place of sleeping.
+pub fn napped(secs: u64) -> bool {
+    HELD.with(|h| {
+        h.borrow_mut()
+            .as_mut()
+            .map(|st| st.log.push(format!("sleep {secs}")))
+            .is_some()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_script_answers_in_order_repeats_its_last_and_logs_each_call() {
+        let s = Script::new();
+        s.ok("pr view", "OPEN").ok("pr view", "MERGED");
+        let call = |a: &[&str]| answer("gh", &crate::call::strs(a)).unwrap().out;
+        assert_eq!(call(&["pr", "view", "42"]), "OPEN");
+        assert_eq!(call(&["pr", "view", "42"]), "MERGED");
+        assert_eq!(call(&["pr", "view", "42"]), "MERGED");
+        assert!(napped(60));
+        assert_eq!(s.count("gh pr view 42"), 3);
+        assert_eq!(s.sleeps(), ["sleep 60"]);
+        drop(s);
+        // NEGATIVE CONTROL: with no script held, nothing is answered and no wait is taken.
+        assert!(answer("gh", &[]).is_none() && !napped(1));
+    }
+
+    #[test]
+    #[should_panic(expected = "an unscripted call: gh pr merge 42")]
+    fn a_call_no_rule_answers_panics_naming_it() {
+        let s = Script::new();
+        s.ok("pr view", "OPEN");
+        answer("gh", &crate::call::strs(&["pr", "merge", "42"]));
+    }
+}
