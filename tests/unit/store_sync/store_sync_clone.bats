@@ -739,6 +739,31 @@ EOF
   assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
 }
 
+# ar-10911: at 10 pushes a minute from two busy peers, hp-victus lost all three rounds about one sync
+# in six and went 51 min with no COMPLETE. A push lost because origin moved is a race, not a refusal.
+@test "a push that loses more races than TRIES still lands, as origin moved before each refusal (ar-10911)" {
+  peer a
+  echo 5 > "$R/races"
+  cat > "$ORIGIN/hooks/pre-receive" <<EOF
+#!/bin/sh
+n=\$(cat "$R/races")
+[ "\$n" -gt 0 ] || exit 0
+echo \$((n - 1)) > "$R/races"
+unset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+tip=\$(git rev-parse master)
+git update-ref refs/heads/master "\$(git commit-tree "\$tip^{tree}" -p "\$tip" -m 'another peer')" "\$tip"
+echo 'rejected: another peer pushed first' >&2
+exit 1
+EOF
+  chmod +x "$ORIGIN/hooks/pre-receive"
+  echo 'state: done' > "$SANDBOX/a/queue/item.md"
+  run on a --now
+  assert_success
+  assert_output --partial "COMPLETE"
+  assert_equal "$(cat "$R/races")" 0
+  assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
+}
+
 @test "--now pushes only the coordination paths; the timer's pass takes the rest" {
   peer a
   echo 'state: done' > "$SANDBOX/a/queue/item.md"
