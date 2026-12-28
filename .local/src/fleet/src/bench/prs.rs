@@ -414,6 +414,28 @@ mod tests {
     }
 
     #[test]
+    fn a_held_protected_file_pr_stays_the_humans_after_a_fix_ci_restamp() {
+        let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#;
+        let item =
+            r#"{"slug":"i","state":"running","pr":"o/a#1","pr_owner":"fix","held_prs":"o/a#1"}"#;
+        let r = PrsIn {
+            prs: vals(pr),
+            items: vals(item),
+            branches: Vec::new(),
+            lim: one("{}"),
+            off: Vec::new(),
+            forgejo: Vec::new(),
+            mergeable: Vec::new(),
+        };
+        // ar-11496: held_prs alone says the human merges it, so a green PR idle past blocked_h is no stuck lander
+        let got = prs(1_796_688_000, &r).unwrap();
+        assert_eq!(
+            got.at("prs").items()[0].at("class"),
+            &Value::Str("none".into())
+        );
+    }
+
+    #[test]
     fn a_green_pr_its_running_item_never_lands_is_blocked_unless_the_human_merges_it() {
         let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-07T00:00:00Z","commit":"2026-12-07T19:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#;
         let class = |items: &str, at: i64| {
@@ -456,14 +478,6 @@ mod tests {
         assert_eq!(
             class(
                 r#"{"slug":"i","state":"running","pr":"o/a#1","pr_owner":"fix","tags":"legal-pr agent"}"#,
-                1_796_688_000
-            ),
-            Value::Str("none".into())
-        );
-        // a protected-file PR the human held keeps its held_prs after a fix-ci restamp of pr_owner (ar-11496)
-        assert_eq!(
-            class(
-                r#"{"slug":"i","state":"running","pr":"o/a#1","pr_owner":"fix","held_prs":"o/a#1"}"#,
                 1_796_688_000
             ),
             Value::Str("none".into())
