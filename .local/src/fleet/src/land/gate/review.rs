@@ -400,7 +400,16 @@ pub fn verdict(c: &mut Ctx, poll: u64) -> Gate {
 /// The live item that owns the PR over the author item, by agent-queue's one owner rule (owner-check --twin,
 /// src/queue/owners.rs), and its state; None when the author owns it or the queue cannot say. ar-11167 and the
 /// item adopt-prs filed for its PR .dotfiles#6832 each had a validate item fail the same head, and each fail
-/// sent its own author back, so the PR had two authors again (ar-11516).
+/// sent its own author back, so the PR had two authors again (ar-11516). The bool: whether it goes back to the
+/// queue, which only the author or an owner in review does.
+fn findings_owner(c: &Ctx) -> (String, bool) {
+    match pr_owner_over(c) {
+        Some((owner, state)) => (owner, state == "review"),
+        None => (c.item.clone(), true),
+    }
+}
+
+/// owner-check's OWNED row for the PR: the owning item and its state.
 fn pr_owner_over(c: &Ctx) -> Option<(String, String)> {
     let r = c.aq(&[
         "owner-check",
@@ -418,14 +427,11 @@ fn pr_owner_over(c: &Ctx) -> Option<(String, String)> {
     Some((cells.next()?.to_string(), cells.next()?.to_string()))
 }
 
-/// The PR out of the merge queue, its owner back in the queue with the findings, and the landing stopped: the author
-/// item, else the item that owns the PR over it (pr_owner_over), sent back only from review, so one author works the
-/// findings.
-fn failed(c: &Ctx, vslug: &str, at: &str, poll: u64) -> Gate {
+/// The PR out of the merge queue before the requeue, so the author's next session can push its fix (GH006); the
+/// text is what the author must know when the PR is not out, empty on a forge with no merge queue.
+fn dequeue(c: &Ctx, vslug: &str, poll: u64) -> String {
     let pr = &c.pr;
-    // Before the requeue, so the author's next session can push its fix (GH006); left is what the author must know
-    // when the PR is not out.
-    let left = if c.fj.is_empty() {
+    if c.fj.is_empty() {
         let poll = poll.to_string();
         let flags = [
             "--base",
@@ -444,7 +450,15 @@ fn failed(c: &Ctx, vslug: &str, at: &str, poll: u64) -> Gate {
         }
     } else {
         String::new()
-    };
+    }
+}
+
+/// The PR out of the merge queue, its owner back in the queue with the findings, and the landing stopped: the author
+/// item, else the item that owns the PR over it (pr_owner_over), sent back only from review, so one author works the
+/// findings.
+fn failed(c: &Ctx, vslug: &str, at: &str, poll: u64) -> Gate {
+    let pr = &c.pr;
+    let left = dequeue(c, vslug, poll);
     let left_note = if left.is_empty() {
         String::new()
     } else {
@@ -459,10 +473,7 @@ fn failed(c: &Ctx, vslug: &str, at: &str, poll: u64) -> Gate {
         "note=validation failed on #{pr} at {at} ({vslug}): {}{clears}{left_note}",
         c.vnote
     );
-    let (item, requeue) = match pr_owner_over(c) {
-        Some((owner, state)) => (owner, state == "review"),
-        None => (c.item.clone(), true),
-    };
+    let (item, requeue) = findings_owner(c);
     let item = &item;
     let mut back = c.aq_do(&["set", item, &note]);
     if requeue {
