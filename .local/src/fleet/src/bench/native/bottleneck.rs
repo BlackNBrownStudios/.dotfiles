@@ -160,12 +160,15 @@ fn bound(name: &str) -> Result<Value, String> {
 fn runners_held(newest: f64, cap_s: f64) -> Option<String> {
     let cmd = io::words(&conf::get("BENCH_HOLD_CHECK_CMD"));
     let (prog, args) = cmd.split_first()?;
-    let host = format!("runners.{}", crate::hosts::short_name());
-    ["runners", host.as_str()].into_iter().find_map(|r| {
+    let holds = [
+        "runners".to_string(),
+        format!("runners.{}", crate::hosts::short_name()),
+    ];
+    let held = holds.iter().find_map(|r| {
         let out = crate::output(
             Command::new(prog)
                 .args(args)
-                .args([r, "--no-caller"])
+                .args([r.as_str(), "--no-caller"])
                 .stdin(Stdio::null())
                 .stderr(Stdio::null()),
         )
@@ -180,7 +183,8 @@ fn runners_held(newest: f64, cap_s: f64) -> Option<String> {
             .to_string();
         let since = io::epoch(line[mark.len()..].split_whitespace().next()?)?;
         (since as f64 <= newest + cap_s).then_some(line)
-    })
+    });
+    held
 }
 
 /// `--check stalled` and `--check waiting`: the line naming each session whose unbroken run up to the
