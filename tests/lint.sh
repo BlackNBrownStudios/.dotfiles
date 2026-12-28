@@ -600,7 +600,8 @@ shellcheck_verdict() {
   local i n=0 first='' weight stat bad=0
   for ((i = 0; i < ${#FILES[@]}; i += SHELLCHECK_BATCH)); do
     [ "$(cat "$T/shellcheck-$i.rc" 2>/dev/null)" = 0 ] || bad=1
-    if [ -e "$T/shellcheck-$i.stopped" ]; then first=${first:-${FILES[$i]}}; else n=$((n + SHELLCHECK_BATCH)); fi
+    # No .rc: the batch never started (job, past the deadline) or was killed, so its files are not checked either.
+    if [ -e "$T/shellcheck-$i.stopped" ] || [ ! -e "$T/shellcheck-$i.rc" ]; then first=${first:-${FILES[$i]}}; else n=$((n + SHELLCHECK_BATCH)); fi
   done
   if [ -n "$first" ]; then
     [ "$n" -le "${#FILES[@]}" ] || n=${#FILES[@]}

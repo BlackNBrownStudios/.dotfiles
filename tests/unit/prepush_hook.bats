@@ -404,11 +404,16 @@ realrepo() {
 @test "lint.sh ends a stalled rule at LINT_DEADLINE, names it and prints the others' reports (ar-11787)" {
   realrepo
   cd "$W"
+  stub sc 'exit 0'
+  # one job at a time, so the shellcheck batch is still waiting behind the stalled rule at the deadline
+  printf '#!/bin/sh\necho 1\n' >tests/cpus.sh
   sed -i.orig 's/^rule_layers() {$/&\n  read -rt 120 _ <> <(:)/' tests/lint.sh
-  LINT_DEADLINE=$(($(date +%s) + 10)) run --separate-stderr tests/lint.sh --only tests/cpus.sh
+  LINT_DEADLINE=$(($(date +%s) + 10)) LINT_SHELLCHECK_BIN="$W/sc" run --separate-stderr tests/lint.sh --only tests/cpus.sh
   assert_failure 1
   assert_line 'house-rules: every tmux script has a source guard'
   [[ "$stderr" == *"lint: layers did not finish"* ]] || fail "$stderr"
+  # a batch that never started is not counted as checked
+  [[ "$stderr" == *"shellcheck: STOPPED at the lint deadline, 0 of 1 files checked"* ]] || fail "$stderr"
 }
 
 @test "the lint job's LINT_GUARD is its timeout-minutes in seconds and its clock starts after the queue check (ar-10331)" {
