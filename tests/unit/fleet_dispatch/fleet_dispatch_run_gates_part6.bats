@@ -51,14 +51,15 @@ load 'common'
   old=$(date -d '-7 days' +%Gw%V) week=$(date +%Gw%V)
   for t in a b c d e; do agent-queue add --project game --slug "old-$t" --priority low --from canary --tags canary "check(canary): $t $old" >/dev/null; done
   stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 5 queued for $week'"
+  : > "$SANDBOX/bench.calls"   # an empty log, so a pass that asks nothing fails the assert, not a cat of no file
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 5'
   assert_output --partial 'canary top-up (keep 5, 0 queued, 5 wanted)'
   # Negative control: five of this week's canaries fill the keep, and nothing is asked.
-  rm "$SANDBOX/bench.calls"
+  : > "$SANDBOX/bench.calls"
   for t in a b c d e; do agent-queue drop "old-$t" --why test >/dev/null; agent-queue add --project game --slug "now-$t" --priority low --from canary --tags canary "check(canary): $t $week" >/dev/null; done
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  [ ! -e "$SANDBOX/bench.calls" ] || fail "a keep of this week's canaries asked: $(cat "$SANDBOX/bench.calls")"
+  [ ! -s "$SANDBOX/bench.calls" ] || fail "a keep of this week's canaries asked: $(cat "$SANDBOX/bench.calls")"
 }
