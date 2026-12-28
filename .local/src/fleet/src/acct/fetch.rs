@@ -42,8 +42,6 @@ pub struct Reader<'a> {
     pub rate_ttl: i64,
     /// pace.BURN_OVER_PCT in force (usage::over_factor).
     pub burn_over: String,
-    /// pace.FIRST_ACCOUNT in force: the account starts take first, `none` for no such account.
-    pub first: String,
 }
 
 /// The cache file's text when it is nonempty and written less than `ttl` seconds ago.
@@ -704,7 +702,6 @@ impl Reader<'_> {
             week: WEEK,
             over: p.over,
             usage: r.usage.clone().unwrap_or(Value::Obj(Vec::new())),
-            first: s.kind == "claude" && s.name == self.first,
         }))
     }
 
@@ -819,7 +816,6 @@ mod tests {
             reserve: "10".into(),
             rate_ttl: 3600,
             burn_over: "0".into(),
-            first: "none".into(),
         }
     }
 

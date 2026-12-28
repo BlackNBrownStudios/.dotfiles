@@ -47,8 +47,6 @@ pub struct Inputs {
     pub over: f64,
     /// The reading: the usage endpoint's shape, `{}` when unread.
     pub usage: Value,
-    /// pace.FIRST_ACCOUNT names this account.
-    pub first: bool,
 }
 
 /// How much past what the week sustains the working sessions may burn, as a factor: the one place
@@ -270,7 +268,7 @@ pub fn row(i: &Inputs) -> Value {
         ("run_out", r.run_out().map_or(Value::Null, Value::Num)),
         ("on_pace_idle", num_or_null(r.on_pace(0.0, i.slack))),
         ("on_pace_burn", num_or_null(r.on_pace(r.burn, i.slack))),
-        ("rank", Value::Num(r.rank(i.reserve, i.first))),
+        ("rank", Value::Num(r.rank(i.reserve))),
         ("room", room),
     ])
 }
@@ -366,14 +364,9 @@ impl Calc {
     }
 
     /// Lower is better: the account whose remainder would otherwise be lost at its reset first; a
-    /// 5h window near full last. `reserve` is the row's own, not the machine-mode level's. The
-    /// `first` account (pace.FIRST_ACCOUNT) goes ahead of every other, whose rank is above 0, until
-    /// its week or 5h window reaches the reserve, or its plan refuses calls.
-    fn rank(&self, reserve: f64, first: bool) -> f64 {
+    /// 5h window near full last. `reserve` is the row's own, not the machine-mode level's.
+    fn rank(&self, reserve: f64) -> f64 {
         let u = self.used.unwrap_or(0.0);
-        if first && !self.reached && u.max(self.five.unwrap_or(0.0)) < 100.0 - reserve {
-            return 0.0;
-        }
         let carry = self.sustain();
         let base = if u >= 100.0 {
             1e9
@@ -696,7 +689,6 @@ mod tests {
             week: 604_800,
             over: 1.0,
             usage,
-            first: false,
         }
     }
 
@@ -762,38 +754,6 @@ mod tests {
             week_used week_gone resets read_at live working working_cost burn rate usd_24h \
             sustain run_out on_pace_idle on_pace_burn rank room";
         assert_eq!(keys.join(" "), want);
-    }
-
-    #[test]
-    fn the_first_account_ranks_ahead_of_any_other_until_its_reserve() {
-        let rank = |used, cost, first| {
-            let mut i = inputs(week(used, 112));
-            (i.first, i.cost) = (first, cost);
-            row(&i).at("rank").f()
-        };
-        assert!(rank(0.0, 0.0, false) > 0.0);
-        assert_eq!(rank(20.0, 0.0, true), 0.0);
-        assert_eq!(
-            rank(20.0, 50.0, true),
-            0.0,
-            "past what its week sustains, room judges it"
-        );
-        assert_eq!(
-            rank(90.0, 0.0, true),
-            rank(90.0, 0.0, false),
-            "at its reserve of 10"
-        );
-        let mut i = inputs(week(20.0, 112));
-        i.first = true;
-        i.reserve = 95.0;
-        assert!(row(&i).at("rank").f() > 0.0);
-        i.reserve = 10.0;
-        i.usage = usage(
-            &week(20.0, 112)
-                .to_json()
-                .replace("\"reached\":false", "\"reached\":true"),
-        );
-        assert!(row(&i).at("rank").f() > 0.0, "a plan that refuses calls");
     }
 
     #[test]

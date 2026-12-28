@@ -42,12 +42,11 @@ const VERBS: [&str; 9] = [
     "cost",
 ];
 
-/// The pace settings, in the order Env reads them; all but the last must be set.
-const PACE: [&str; 4] = [
+/// The pace settings, in the order Env reads them; each must be set.
+const PACE: [&str; 3] = [
     "pace.PACE_SLACK_PCT",
     "pace.RESERVE_PCT",
     "pace.BURN_OVER_PCT",
-    "pace.FIRST_ACCOUNT",
 ];
 
 /// The settings layer of the checkout whose `.local` is `local`, read in process; None having
@@ -101,12 +100,12 @@ fn xdg(kind: &str, dot: &str, home: &Path) -> PathBuf {
     env_set(&format!("XDG_{kind}_HOME")).map_or_else(|| home.join(dot), PathBuf::from)
 }
 
-/// The pace settings in PACE's order (each but the last readable, else exit 1), where
-/// BURN_OVER_PCT comes from.
+/// The pace settings in PACE's order (each readable, else exit 1), and where the slack and
+/// BURN_OVER_PCT come from.
 fn pace_settings(local: &Path) -> Result<(Vec<String>, [String; 2]), i32> {
     let s = settings_of(local).ok_or(1)?;
     let v = values(&s, &PACE);
-    if v[..PACE.len() - 1].iter().any(String::is_empty) {
+    if v.iter().any(String::is_empty) {
         return Err(1);
     }
     let src =
@@ -204,7 +203,6 @@ impl Env {
             reserve: self.pace("pace.RESERVE_PCT").into(),
             rate_ttl: self.rate_ttl,
             burn_over: self.pace("pace.BURN_OVER_PCT").into(),
-            first: self.pace("pace.FIRST_ACCOUNT").into(),
         }
     }
 
@@ -218,12 +216,8 @@ impl Env {
         let [slack, over] = &self.limit_srcs;
         let points = format!("{} points", self.pace("pace.PACE_SLACK_PCT"));
         let pct = format!("{}%", self.pace("pace.BURN_OVER_PCT"));
-        let first = match self.pace("pace.FIRST_ACCOUNT") {
-            "" | "none" => String::new(),
-            name => format!(", {name} first"),
-        };
         format!(
-            "slack {}, allowance {}{first}",
+            "slack {}, allowance {}",
             report::setting_text(slack, &points),
             report::setting_text(over, &pct)
         )
