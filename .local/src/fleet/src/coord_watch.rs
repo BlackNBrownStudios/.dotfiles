@@ -23,7 +23,7 @@
 //! Follow mode also writes `session-<CLAUDE_CODE_SESSION_ID>.pid` (its pid and the plan) while it
 //! runs: the armed mark `.claude/hooks/stop-post.d/89-coord-watch.sh` reads.
 
-use crate::json::Value;
+use crate::json::{self, Value};
 use crate::signals;
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
@@ -199,14 +199,6 @@ fn relay(input: impl BufRead, tx: mpsc::Sender<String>) {
     }
 }
 
-/// jq's `if . == null then "" else tostring end`.
-fn s(v: &Value) -> String {
-    match v {
-        Value::Null => String::new(),
-        other => other.text(),
-    }
-}
-
 /// Whether `text` holds `#from/<w>` followed by no word character of a slug.
 fn from_tag(text: &str, w: &str) -> bool {
     let tag = format!("#from/{w}");
@@ -230,16 +222,16 @@ fn judge(
     if !matches!(ev, Value::Obj(_)) {
         return None;
     }
-    let ts = s(ev.at("ts"));
+    let ts = json::join_cell(ev.at("ts"));
     if !since.is_empty() && ts.as_str() <= since {
         return None;
     }
-    let text = s(ev.at("text"));
-    let why = s(ev.at("why"));
-    let pr = s(ev.at("pr"));
-    let action = s(ev.at("action"));
-    let id = s(ev.at("id"));
-    let item = s(ev.at("item"));
+    let text = json::join_cell(ev.at("text"));
+    let why = json::join_cell(ev.at("why"));
+    let pr = json::join_cell(ev.at("pr"));
+    let action = json::join_cell(ev.at("action"));
+    let id = json::join_cell(ev.at("id"));
+    let item = json::join_cell(ev.at("item"));
     let is_tracked = |k: &str| !k.is_empty() && tracked.contains(k);
     let own = is_tracked(&id)
         || pr.split(' ').any(is_tracked)
@@ -248,7 +240,7 @@ fn judge(
     let in_list = |l: &[&str]| l.contains(&action.as_str());
     let child_progress =
         via_item && !own && !id.is_empty() && id != item && in_list(CHILD_PROGRESS);
-    let by = s(ev.at("by"));
+    let by = json::join_cell(ev.at("by"));
     if in_list(NOISE)
         || writers.contains(&by)
         || !(own || via_item || in_list(FLEET_WIDE))
@@ -256,7 +248,7 @@ fn judge(
     {
         return Some((ts, None));
     }
-    let named = s(ev.or("id", ev.at("item")));
+    let named = json::join_cell(ev.or("id", ev.at("item")));
     let mut parts = vec![
         action.clone(),
         if named.is_empty() { "-".into() } else { named },
@@ -267,14 +259,14 @@ fn judge(
     if !pr.is_empty() {
         parts.push(format!("pr={pr}"));
     }
-    let to = s(ev.at("to"));
+    let to = json::join_cell(ev.at("to"));
     if !to.is_empty() {
         parts.push(format!("to={to}"));
     }
     if !why.is_empty() {
-        parts.push(format!("why={}", crate::json::head(&why, 300)));
+        parts.push(format!("why={}", json::head(&why, 300)));
     }
-    parts.push(format!("| {}", crate::json::head(&text, 160)));
+    parts.push(format!("| {}", json::head(&text, 160)));
     Some((ts, Some(parts.join(" ").replace(['\n', '\x1f'], " "))))
 }
 
@@ -309,7 +301,7 @@ fn filter(plan: &Path, o: &Opts, rx: mpsc::Receiver<String>) -> Result<i32, Fail
         writers.push(item);
     }
     if let Some(sid) = crate::env_set("CLAUDE_CODE_SESSION_ID") {
-        writers.push(crate::json::head(&sid, 8).to_string());
+        writers.push(json::head(&sid, 8).to_string());
     }
     writers.extend(o.from.iter().cloned());
     let mut last = String::new();

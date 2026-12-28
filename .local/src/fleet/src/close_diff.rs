@@ -138,10 +138,11 @@ fn row(judged: &Value) -> Value {
 
 /// The tab-separated line of each row of `a` whose id `b` has with another verdict or why.
 fn diff(a: &[Value], b: &[Value]) -> Vec<String> {
+    let by_id: std::collections::HashMap<String, &Value> =
+        b.iter().map(|s| (s.at("id").to_json(), s)).collect();
     let mut out = Vec::new();
     for r in a {
-        let id = r.at("id").to_json();
-        let Some(s) = b.iter().rev().find(|s| s.at("id").to_json() == id) else {
+        let Some(&s) = by_id.get(&r.at("id").to_json()) else {
             continue;
         };
         let differ = |k: &str| json::cmp(r.at(k), s.at(k)) != std::cmp::Ordering::Equal;
@@ -149,8 +150,8 @@ fn diff(a: &[Value], b: &[Value]) -> Vec<String> {
             continue;
         }
         let cells = [
-            r.at("target").text_or_empty(),
-            r.at("bucket").text_or_empty(),
+            json::join_cell(r.at("target")),
+            json::join_cell(r.at("bucket")),
             format!("{} -> {}", r.at("v").text(), s.at("v").text()),
             format!("{} -> {}", r.at("why").text(), s.at("why").text()),
         ];
@@ -163,20 +164,6 @@ fn diff(a: &[Value], b: &[Value]) -> Vec<String> {
         );
     }
     out
-}
-
-trait Cell {
-    fn text_or_empty(&self) -> String;
-}
-
-impl Cell for Value {
-    /// @tsv's cell: null is empty, a string raw, anything else as JSON.
-    fn text_or_empty(&self) -> String {
-        match self {
-            Value::Null => String::new(),
-            other => other.text(),
-        }
-    }
 }
 
 impl Run {

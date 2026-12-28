@@ -324,13 +324,9 @@ pub(crate) fn age(then: &str) -> String {
     }
 }
 
-/// `s` with a leading `$HOME` shown as `~`, as bash's `${s/#$HOME/\~}` shows it.
+/// `s` with a leading home directory shown as `~`.
 pub(crate) fn tilde(s: &str) -> String {
-    let home = agent_core::session::home().display().to_string();
-    match s.strip_prefix(&home) {
-        Some(rest) if !home.is_empty() => format!("~{rest}"),
-        _ => s.to_string(),
-    }
+    agent_core::paths::tilde(std::path::Path::new(s))
 }
 
 pub(crate) use crate::calls::chars;

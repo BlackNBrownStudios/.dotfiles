@@ -97,27 +97,11 @@ pub(crate) fn rows_of(env: &Env, key: &str) -> Vec<Row> {
             edits: cell(tostring(v.at("edits"))),
             project: cell(v.str_at("project").to_string()),
             transcript: cell(v.str_at("transcript").to_string()),
-            prompt: cell(one_line(v.str_at("first_prompt"))),
+            prompt: cell(agent_core::lines::one_line(v.str_at("first_prompt"))),
         })
         .collect();
     rows.sort_by_key(|r| std::cmp::Reverse(num(&r.updated)));
     rows
-}
-
-/// `s` with each run of newlines, tabs and returns one space, then each run of spaces one.
-fn one_line(s: &str) -> String {
-    let mut out = String::new();
-    for c in s.chars() {
-        let c = if matches!(c, '\n' | '\t' | '\r') {
-            ' '
-        } else {
-            c
-        };
-        if !(c == ' ' && out.ends_with(' ')) {
-            out.push(c);
-        }
-    }
-    out
 }
 
 /// The leading number of `s`, as `sort -n` reads it; 0 for none.
@@ -477,11 +461,6 @@ fn show_transcript(text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn one_line_folds_breaks_and_runs_of_spaces() {
-        assert_eq!(one_line("a\n\tb   c\r\nd"), "a b c d");
-    }
 
     #[test]
     fn num_reads_a_leading_number() {

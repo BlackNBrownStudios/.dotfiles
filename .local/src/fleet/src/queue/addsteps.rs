@@ -3,7 +3,7 @@
 //! the ops the bash steps used to call one by one (named_row, slugify, add_gates, board_gates, start_gate,
 //! check_after, land_step, job_keep_gates), with the project, weight and landing-after reads they made in
 //! bash. What add.rs reads from bash before the call and passes in: the caller (lib/caller.sh), the tmux
-//! and host probes of a hand start (glue hand-session), and from add --plan a plan's epic (plan_epic).
+//! and host probes of a hand start (glue hand-session), and from add --plan a plan's epic (planfile::epic).
 
 use super::addcheck::named_row;
 use super::gate::find_item;
@@ -94,7 +94,7 @@ pub struct Resolve<'a> {
     pub project: &'a str,
     pub from: &'a str,
     pub row: &'a str,
-    /// The epic as given, else the plan's (plan_epic, read in bash).
+    /// The epic as given, else the plan's (planfile::epic).
     pub epic: &'a str,
     pub want: &'a str,
     /// AQ_ITEM_PLAN: the add is a phase of this plan.

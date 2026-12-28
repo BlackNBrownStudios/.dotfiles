@@ -97,7 +97,7 @@ pub(crate) fn verdicts(
     out
 }
 
-/// plan_epic: the `<code>-<N>` of the plan's `epic:` line, else the epic its `epic: new` proposal
+/// The `<code>-<N>` of the plan's `epic:` line, else the epic its `epic: new` proposal
 /// was filed as or joined to; nothing while it waits, once dropped, or for no plan.
 pub(crate) fn epic(n: &dyn Notes, file: &str) -> Option<String> {
     if let Some(id) = plans::read(file).and_then(|t| plans::epic_id(&t)) {
@@ -339,7 +339,7 @@ mod tests {
         for t in ["a", "b", "c", "d"] {
             assert!(n.saw(&format!("|log --trace #plan/{t} --json")), "{t}");
         }
-        // plan_epic: the epic: line first, a filed proposal's epic next, nothing while it waits
+        // epic: the epic: line first, a filed proposal's epic next, nothing while it waits
         assert_eq!(epic(&n, &ps[4]).as_deref(), Some("gm-1"));
         assert_eq!(epic(&n, &ps[0]).as_deref(), Some("gm-5"));
         assert_eq!(epic(&n, &ps[1]), None);
