@@ -417,13 +417,7 @@ impl Infra {
                 beats_r,
                 beats_l,
             ),
-            tile(
-                "CI RUNNING",
-                g.busy.to_string(),
-                queue,
-                ci_r,
-                ci_l,
-            ),
+            tile("CI RUNNING", g.busy.to_string(), queue, ci_r, ci_l),
             tile(
                 "AGENT RUNNERS",
                 format!("{} failed", count("cc:runners_failed")),
