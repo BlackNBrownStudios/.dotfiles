@@ -925,10 +925,12 @@ attach_runners() {
 # not armed until `agentctl reload` writes its timer, and nothing else in a landing runs one:
 # mkt-drafts and store-sales merged and never fired (2026-11-17). `reload --if-stale` owns the rule
 # of which timer lags and is silent when none does. Runs after attach_missing, which links a conf
-# the pull added. Its whole report goes to the log. It waits while a tracked front has no binary
-# still to be built (dangling_front): agentctl runs on the fleet fronts, so the after round that builds it reloads.
+# the pull added. Its whole report goes to the log. A host with no systemctl (macOS) has no timer to
+# arm, and the reload there died at its daemon-reload, exit 127, every pass (mac-mini, ar-11534). It waits while a
+# tracked front has no binary still to be built (dangling_front): agentctl runs on the fleet fronts, so the after round that builds it reloads.
 attach_timers() {
   local out rc front
+  command -v systemctl >/dev/null 2>&1 || return 0
   command -v agentctl >/dev/null 2>&1 || return 0
   if front=$(dangling_front); then
     log "agentctl reload --if-stale waits: the front $front has no binary yet, the after round that builds it reloads"
