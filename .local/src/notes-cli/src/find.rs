@@ -976,7 +976,9 @@ fn stated_together(docs: &[Doc], path: &Path, terms: &[Vec<(String, f64)>]) -> b
     docs.iter().filter(|d| d.path == path).any(|d| {
         blocks(&d.content).iter().any(|block| {
             let toks: HashSet<String> = tokenize(block).into_iter().collect();
-            terms.iter().all(|g| g.iter().any(|(t, _)| toks.contains(t)))
+            terms
+                .iter()
+                .all(|g| g.iter().any(|(t, _)| toks.contains(t)))
         })
     })
 }
@@ -990,9 +992,8 @@ fn blocks(content: &str) -> Vec<String> {
         let t = line.trim_start();
         let item = t.starts_with('#')
             || ["- ", "* ", "+ "].iter().any(|m| t.starts_with(m))
-            || t.split_once(". ").is_some_and(|(n, _)| {
-                !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
-            });
+            || t.split_once(". ")
+                .is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
         if t.is_empty() {
             open = false;
             continue;
@@ -1299,7 +1300,10 @@ mod tests {
         assert!(!together("lab/resume.md"), "scattered words are no match");
         assert!(together("knowledge/software/kafka.md"));
         // Each row of a sheet is its own paragraph; a wrapped line stays with its row.
-        assert!(together("lab/sheet.md"), "the last row and its wrapped line hold all three");
+        assert!(
+            together("lab/sheet.md"),
+            "the last row and its wrapped line hold all three"
+        );
         assert!(!together("lab/rows.md"), "three rows, one word each");
     }
 
