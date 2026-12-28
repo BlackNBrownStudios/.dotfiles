@@ -276,6 +276,20 @@ need_until_in_session() {
   exit 2
 }
 
+# cover <hold file> -> the under: value of the hold about to replace it. A group set covers another holder's
+# resource hold (it may end first, and that stage would start alone): the covered one is kept whole, and the
+# release that ends the cover puts it back (end_hold). A re-set of a cover carries it on.
+cover() {
+  local f=$1 under
+  under="$(field "$f" under)"
+  if [ -z "$under" ] && [ -n "$GROUP" ] && [ -f "$f" ] && [ "$(field "$f" by)" != human ] &&
+    [ "$(hold_kind "$f")" = resource ] && ! expired "$f"; then
+    under="$(sed '/^lowered: /d' "$f" | base64 | tr -d '\n')"
+    echo "covered: ${f##*/}, held by $(field "$f" by): $(field "$f" reason); it stands again on release" >&2
+  fi
+  printf '%s' "$under"
+}
+
 cmd_set() {
   local resource="${1:-}"; shift || true
   need_resource "$resource"
@@ -324,7 +338,7 @@ cmd_set() {
   fi
   mkdir -p "$HOLD_ROOT" || { echo "agent-hold: cannot mkdir $HOLD_ROOT" >&2; exit 1; }
 
-  local f="$HOLD_ROOT/$resource" tmp lowered since="" under
+  local f="$HOLD_ROOT/$resource" tmp lowered since=""
   # The human's hold stays theirs while it is in force: a re-set by another name would make its
   # grants need no ask (cmd_grant), so it is refused; the hold ends by release or its until.
   if [ "$(field "$f" by)" = human ] && ! expired "$f" && [ "$(oneline "$by")" != human ]; then
@@ -340,14 +354,6 @@ cmd_set() {
     since="$(field "$f" since)"
     { [ -n "$since" ] && date -d "$since" +%s >/dev/null 2>&1; } || since=""
   fi
-  # A group set covers another holder's resource hold (it may end first, and that stage would start alone): the
-  # covered hold is kept whole on under:, and the release that ends this one puts it back (restore_under).
-  under="$(field "$f" under)"
-  if [ -z "$under" ] && [ -n "$GROUP" ] && [ -f "$f" ] && [ "$(field "$f" by)" != human ] &&
-    [ "$(hold_kind "$f")" = resource ] && ! expired "$f"; then
-    under="$(sed '/^lowered: /d' "$f" | base64 | tr -d '\n')"
-    echo "covered: $resource, held by $(field "$f" by): $(field "$f" reason); it stands again on release"
-  fi
   tmp="$(mktemp "$HOLD_ROOT/.${resource}.XXXXXX")" || exit 1
   {
     printf 'resource: %s\n' "$resource"
@@ -357,7 +363,7 @@ cmd_set() {
     printf 'roster: %s\n'   "$(oneline "$roster")"
     printf 'granted: \n'
     set_lines scope "$scope" lowered "$lowered" until "${u:+$(date -d "@$u" +%Y-%m-%dT%H:%M:%S%z)}" \
-      quote "${quote:+$(cut -c1-300 <<<"$quote")}" under "$under"
+      quote "${quote:+$(cut -c1-300 <<<"$quote")}" under "$(cover "$f")"
     printf 'reason: %s\n'   "$(oneline "$reason")"
   } > "$tmp"
   # Re-setting an existing hold replaces it (new reason, new roster, no grants, the same since),
@@ -649,16 +655,23 @@ human_release() {
   note=" (on the human's words: $(cut -c1-200 <<<"$quote"))"
 }
 
-# restore_under <file> <resource>: put back the hold a group set covered (under:), in place of the one that is
-# ending; rc 1 when none was covered or its until has passed.
-restore_under() {
-  local f=$1 under tmp
-  under="$(field "$f" under)"
-  [ -n "$under" ] && tmp="$(mktemp "$HOLD_ROOT/.$2.XXXXXX")" || return 1
-  if base64 -d <<<"$under" >"$tmp" 2>/dev/null && [ "$(field "$tmp" resource)" = "$2" ] && ! expired "$tmp"; then
-    hold_locked mv "$tmp" "$f"; return
+# end_hold <file> <resource> <audit note>: remove the hold; rc 1 when it covered one still in force (cover), which
+# stands again in its place and is named.
+end_hold() {
+  local f=$1 res=$2 under tmp was
+  under="$(field "$f" under)" was="$(field "$f" reason)"
+  if [ -n "$under" ] && tmp="$(mktemp "$HOLD_ROOT/.$res.XXXXXX")"; then
+    if base64 -d <<<"$under" >"$tmp" 2>/dev/null && [ "$(field "$tmp" resource)" = "$res" ] && ! expired "$tmp"; then
+      hold_locked mv "$tmp" "$f"
+      notify clear -i "hold:$res"
+      audit_append "$(default_by)" hold.released "$res" ok "${3:+${3# }; }$(field "$f" by)'s hold stands again; was: $was"
+      echo "kept: $res, held by $(field "$f" by): $(field "$f" reason) (kblab hold release $res)"
+      return 1
+    fi
+    rm -f "$tmp"
   fi
-  rm -f "$tmp"; return 1
+  hold_locked rm -f "$f"
+  return 0
 }
 
 cmd_release() {
@@ -711,13 +724,7 @@ cmd_release() {
     echo "agent-hold release: could not restore $failed; $resource stays held, release it again" >&2
     return 1
   fi
-  if restore_under "$f" "$resource"; then
-    notify clear -i "hold:$resource"
-    audit_append "$(default_by)" hold.released "$resource" ok "${note:+${note# }; }$(field "$f" by)'s hold stands again; was: $reason"
-    echo "kept: $resource, held by $(field "$f" by): $(field "$f" reason) (kblab hold release $resource)"
-    return 0
-  fi
-  hold_locked rm -f "$f"
+  end_hold "$f" "$resource" "$note" || return 0
   # A lifted hold is what held starts back: wake a kick (dispatch_wake) rather than wait for the timer.
   dispatch_wake "agent-hold release $resource"
   notify clear -i "hold:$resource"

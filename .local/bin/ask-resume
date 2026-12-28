@@ -74,6 +74,9 @@ start_held() {
   echo "ask-resume: $1: $held; nothing started (the release picks it up)" >&2
 }
 
+# resume_off <ask id> <command>: a hold or the runner's switch stops this resume now; why on stderr.
+resume_off() { if [[ "$2" == run:* ]]; then start_held "$@"; else model_resume_off "$1"; fi; }
+
 # Run one resume command, headless as the ask-resume agent (its conf: build role, its own
 # budget, never the answering runner's). agentctl-run
 # scrubs the inherited transport env and applies the route, so a resume never runs on
@@ -95,8 +98,7 @@ run_resume() { # $1=id $2=project $3=command
       *) echo "ask-resume: $id: the queue could not be read for its start target; ask-resume --all retries it" >&2; return 1 ;;
     esac
   fi
-  [ "$start" = 0 ] || ! start_held "$id" "$cmd" || return 75   # EX_TEMPFAIL, as below
-  [[ "$cmd" == run:* ]] || ! model_resume_off "$id" || return 75   # EX_TEMPFAIL: not run, try again once it is on
+  ! resume_off "$id" "$cmd" || return 75   # EX_TEMPFAIL: not run, try again once it is on
   if [ "$DRY" = 1 ]; then
     if [[ "$cmd" == run:* ]]; then echo "would run: ${cmd#run:} $id   (ask $id)"; else echo "would run: agentctl-run --agent ask-resume -p '$cmd'   (ask $id, item $slug)"; fi
     return 0
