@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # store-sync's queue twins, sourced by .local/bin/store-sync at start: the copies of one item a clean or settled merge
-# leaves in two places, found (open_twins, slug_twins) and dropped from the merge commit (drop_twins). sync_one
+# leaves in two places, found (open_twins, slug_twins, moved_twins) and dropped from the merge commit (drop_twins). sync_one
 # calls merge_settle; they use its g, log, settle_lease and settle_closes.
 
 # open_twins <tree> -> the paths in <tree> of an item open (queued, running, review) that
@@ -14,11 +14,12 @@ open_twins() {
     END { for (p in open) if (open[p] in closed) print p }'
 }
 
-# slug_twins <tree> <ref> -> the paths in <tree> to drop of a queue item two hosts each added: one slug
+# slug_twins <tree> <ref> [skip] -> the paths in <tree> to drop of a queue item two hosts each added: one slug
 # in two or more active files under different names (agent-queue add names one <yyyymmdd-hhmmss>-<slug>.md),
 # when neither HEAD nor <ref> held two of them, so this merge made the twin. One copy stays: the one past
 # queued (running or review) when there is exactly one, else, all queued, the oldest name. Two
 # copies past queued are two runs, left for a person: nothing goes, and fleet-dispatch starved names it.
+# The [skip] paths (moved_twins', one a line) are no copy: a re-add beside one is the only active copy left.
 # Each host's add refuses a slug its own queue holds, under its own lock, but the lock is per host: two
 # adds inside one sync gap both pass. Why: validate-ar-8107-225b6ad6 was added on razer-laptop at 07:55:29
 # and on the workstation at 07:56:09 (2026-12-08); the merge kept both, and agent-queue refused every op
@@ -30,7 +31,7 @@ slug_twins() {
     n=${p##*/} n=${n%.md}
     [[ "$n" =~ ^[0-9]{8}-[0-9]{6}-(.+)$ ]] && n=${BASH_REMATCH[1]}
     by[$n]+="$p"$'\n'
-  done < <(g ls-tree -r --name-only "$tree" -- queue | grep -E '^queue/(queued|running|review)/[^/]+\.md$')
+  done < <(g ls-tree -r --name-only "$tree" -- queue | grep -E '^queue/(queued|running|review)/[^/]+\.md$' | grep -vxF -f <(printf '%s\n' "${3:-}"))
   for key in "${!by[@]}"; do
     mapfile -t paths < <(printf '%s' "${by[$key]}" | sort)
     [ "${#paths[@]}" -gt 1 ] || continue
@@ -42,7 +43,7 @@ slug_twins() {
     # The name only narrows it: every copy's header names the one slug.
     slug=''
     for p in "${paths[@]}"; do
-      s=$(g cat-file -p "$tree:$p" 2>/dev/null | awk '/^---$/ { exit } sub(/^slug: */, "") { sub(/[ \t\r]+$/, ""); print; exit }')
+      s=$(item_slug "$tree:$p")
       [ -n "$s" ] && [ "${slug:-$s}" = "$s" ] || continue 2
       slug=$s
     done
@@ -57,6 +58,78 @@ slug_twins() {
     done
   done
 }
+
+# moved_twins <tree> <ref> <merge base> -> `<twin path> <side> <kept path>` for each queued copy in <tree> that one
+# side kept as slug_twins' oldest name, dropping the base's queued copy of the slug, which the other side has since
+# started or closed: <kept path> is that other copy, at <side>. The twin goes and the moved copy stays, as slug_twins
+# keeps the one past queued. Paired by the base's path, not by the slug alone: a slug closed and added again later has
+# no queued copy in the base under the closed name, so the re-add stays. Why: cachyos kept 052757 of
+# validate-dev-lane-steam-3d94993c and dropped razer-laptop's 055506, which razer-laptop then ran to done; settle_closes
+# matched copies by file name, found none for 052757 on origin and refused the merge, so the store stopped (2026-12-22, ar-11323).
+moved_twins() {
+  local tree="$1" ref="$2" mb="$3" p n bp key side other w s cand=()
+  local -A open=() at_tree=() at_HEAD=() at_ref=()
+  [ -n "$mb" ] || return 0
+  while IFS= read -r p; do
+    n=${p##*/} n=${n%.md}
+    [[ "$n" =~ ^[0-9]{8}-[0-9]{6}-(.+)$ ]] && open[${BASH_REMATCH[1]}]+="$p"$'\n'
+  done < <(g ls-tree -r --name-only "$tree" -- queue/queued | grep -E '^queue/queued/[^/]+\.md$')
+  # A candidate: a queued copy in the base whose slug has another queued file in the tree.
+  while IFS= read -r bp; do
+    key=${bp##*/} key=${key%.md}
+    [[ "$key" =~ ^[0-9]{8}-[0-9]{6}-(.+)$ ]] && [[ "${open[${BASH_REMATCH[1]}]:-}" != "$bp"$'\n' ]] &&
+      [ -n "${open[${BASH_REMATCH[1]}]:-}" ] && cand+=("$bp")
+  done < <(g ls-tree -r --name-only "$mb" -- queue/queued | grep -E '^queue/queued/[^/]+\.md$')
+  [ "${#cand[@]}" -gt 0 ] || return 0
+  # Each rev's queue paths by file name, read once: a store holds thousands of closes.
+  for side in tree HEAD ref; do
+    local -n at=at_$side
+    case $side in tree) w=$tree ;; HEAD) w=HEAD ;; ref) w=$ref ;; esac
+    while IFS= read -r p; do at[${p##*/}]+="$p"$'\n'; done < <(g ls-tree -r --name-only "$w" -- queue |
+      grep -E '^queue/(queued|running|review|done/[^/]+)/[^/]+\.md$')
+    unset -n at
+  done
+  for bp in "${cand[@]}"; do
+    n=${bp##*/} key=${n%.md}
+    # The tree still holding the base's copy is no drop.
+    [[ $'\n'"${at_tree[$n]:-}" != *$'\n'"$bp"$'\n'* ]] || continue
+    [[ "$key" =~ ^[0-9]{8}-[0-9]{6}-(.+)$ ]] && key=${BASH_REMATCH[1]}
+    for side in HEAD ref; do
+      other=ref; [ "$side" = HEAD ] || other=HEAD
+      local -n sn=at_$side on=at_$other
+      # <side> dropped the base's copy, and <other> moved its one copy past queued.
+      w=${on[$n]:-} w=${w%$'\n'}
+      if [ -z "${sn[$n]:-}" ] && [ -n "$w" ] && [[ "$w" != *$'\n'* && "$w" != queue/queued/* ]] && g cat-file -e "$tree:$w" 2>/dev/null; then
+        [ "$side" = HEAD ] || side=$ref
+        [ "$other" = HEAD ] || other=$ref
+        s=$(item_slug "$other:$w")
+        while IFS= read -r p; do
+          [ -n "$s" ] && [ -n "$p" ] || continue
+          g cat-file -e "$side:$p" 2>/dev/null && ! g cat-file -e "$other:$p" 2>/dev/null && ! g cat-file -e "$mb:$p" 2>/dev/null || continue
+          [ "$(item_slug "$side:$p")" = "$s" ] || continue
+          QUIET=1 log "merge: $s was added on both hosts and $other moved the copy $side dropped; keeping $w, dropping its twin $p"
+          printf '%s %s %s\n' "$p" "$other" "$w"
+        done <<<"${open[$key]}"
+      fi
+      unset -n sn on
+    done
+  done
+}
+
+# conflict_twins <ref> <merge-tree tree> <conflict path>... -> moved_twins' lines whose twin is among the conflict paths,
+# for settle_closes, which drops each twin and keeps its moved copy whole. Nothing on a criss-cross merge base.
+conflict_twins() {
+  local ref="$1" tree="$2" mb p side at
+  shift 2
+  mb=$(g merge-base --all HEAD "$ref") && [ "$(wc -l <<<"$mb")" = 1 ] || return 0
+  while read -r p side at; do
+    [ -n "$p" ] && grep -qxF -- "$p" <<<"$(printf '%s\n' "$@")" && printf '%s %s %s\n' "$p" "$side" "$at"
+  done < <(moved_twins "$tree" "$ref" "$mb")
+  return 0
+}
+
+# item_slug <rev>:<path> -> the slug: line of that queue item's header.
+item_slug() { g cat-file -p "$1" 2>/dev/null | awk '/^---$/ && NR > 1 { exit } sub(/^slug: */, "") { sub(/[ \t\r]+$/, ""); print; exit }'; }
 
 # drop_twins <ref> <tree> <twins> <message>: the merge commit of HEAD and <ref> with <tree> less the
 # <twins> paths (open_twins, slug_twins): the close or the kept copy wins, as settle_closes keeps a close
@@ -154,7 +227,7 @@ keep_requeues() {
 # merge too: a close conflict in the sync gap two hosts each added one slug in kept both copies, and agent-queue
 # refused the slug, so dispatch never started it (ar-8392).
 merge_settle() {
-  local ref="$1" trc="$2" tree="$3" msg="$4" base='' twins dt lt runs mb
+  local ref="$1" trc="$2" tree="$3" msg="$4" base='' twins dt lt runs mb moved
   MERGED='' DROPPED=''
   # Every conflict on a lease path: the settled tree merges clean. A conflict left: settle_closes takes it.
   if [ "$trc" = 1 ] && lt=$(settle_lease "$ref" "$tree"); then
@@ -182,7 +255,8 @@ merge_settle() {
       return 0
     fi
   fi
-  twins=$({ open_twins "$base"; slug_twins "$base" "$ref"; } | sort -u)
+  moved=$(moved_twins "$base" "$ref" "$mb" | cut -d' ' -f1)
+  twins=$({ open_twins "$base"; slug_twins "$base" "$ref" "$moved"; printf '%s\n' "$moved"; } | sed '/^$/d' | sort -u)
   [ -n "$twins" ] || return 0
   if dt=$(drop_twins "$ref" "$base" "$twins" "$msg"); then
     MERGED=$dt DROPPED=$(printf '%s\n%s\n' "$DROPPED" "$twins" | sed '/^$/d')

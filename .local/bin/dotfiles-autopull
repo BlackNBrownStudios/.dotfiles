@@ -609,13 +609,13 @@ sync_tree() {
 # mid-build (exit 124), or the build killed for memory (build_oom). Every Rust tool builds in a build tree, never in the checkout: the sources at <rev> under
 # $BUILD_TREE/src and each build root's target dir under $BUILD_TREE/target/<root path>, so a build for a head the checkout has not reached yet
 # (pull) never writes a binary the old head's bash refuses ("built against bash X", ar-9873);
-# install_built puts the result in place. cargo follows path dependencies (hub-core), so it rebuilds a
+# install_built puts the result in place: a staged one's once the round ends (pull, attach_rust), an after one's as its build ends. cargo follows path dependencies (hub-core), so it rebuilds a
 # tool whatever crate the move touched, and is a no-op of about 0.1s per crate when nothing changed.
 # The staged builds of a pass share one BUILD_SECS budget, since the fast-forward waits on them; an
 # after build gets AFTER_SECS of its own. A crate that failed at <rev> earlier in this pass (pull's
 # build, then attach_rust's) is not built or said again ($BUILD_TREE/failed).
 build_at() {
-  local rev crate bins member b rel out rc left deadline how key
+  local rev crate bins member b rel out rc left deadline how key new
   BUILT=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
   deadline=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
@@ -645,7 +645,12 @@ build_at() {
     out=$(build_crate "$BUILD_TREE/src/${member:-$rel}" "$BUILD_TREE/target/$rel" "$2" "$deadline" "$key" "$bins")
     rc=$?
     if [ "$rc" -eq 0 ]; then
-      for b in $bins; do BUILT+="$crate/target/release/$b"$'\n'; done
+      new=''
+      for b in $bins; do new+="$crate/target/release/$b"$'\n'; done
+      # An after build goes in place as it ends, so a later crate's slow, failed or killed build holds none of it
+      # back: hp-victus's fleet fronts built at 12:14 waited for a hub build oomd killed at 12:23 (ar-11420).
+      [ "$2" != after ] || BUILT=$new install_built
+      BUILT+=$new
     elif [ "$2" = staged ] && [[ "$rc" =~ ^(75|76|124)$ ]]; then
       how='ran out mid-build'
       [ "$rc" -eq 124 ] || how="spent, $(build_slot_why "$rc")"
@@ -772,21 +777,23 @@ restart_built() {
   restart_panes ${targets[@]+"${targets[@]}"}
 }
 
-# after_round -> what build_at, install_built, link_unlinked, relink_moved and restart_built say for the after tools (rust_targets) at the
+# after_round -> what build_at (which installs each build as it ends), link_unlinked, relink_moved, restart_built and
+# attach_timers say for the after tools (rust_targets) at the
 # public checkout's HEAD, in a build tree of their own ($BUILD_DIR/after): after_build runs it once a
 # pass let the pass lock go. Each build gets AFTER_SECS, a guard on a hung one, so a slow host finishes
 # the build a fleet change needs instead of cutting it at the pass's budget and starting it over. A build
-# the pass's own staged round failed at this head ($BUILD_DIR/failed) is not tried or said again.
+# the pass's own staged round failed at this head ($BUILD_DIR/failed) is not tried or said again. A round that put
+# a binary in place runs the agentctl reload a pass skips while a front has none (attach_timers).
 after_round() {
-  local rev BUILT='' BUILD_TREE="$BUILD_DIR/after"
+  local rev BUILT='' REBUILT='' BUILD_TREE="$BUILD_DIR/after"
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || return 0
   rm -f "$BUILD_TREE/failed"
   [ ! -f "$BUILD_DIR/failed" ] || { mkdir -p "$BUILD_TREE" && cp "$BUILD_DIR/failed" "$BUILD_TREE/failed"; }
   build_at "$rev" after
-  install_built
   link_unlinked
   relink_moved
   restart_built < <(rust_targets "$rev" after)
+  [ -z "$REBUILT" ] || attach_timers
 }
 
 # after_build -> what after_round says, run as a child under after.lock once the pass let the pass lock
@@ -848,10 +855,15 @@ attach_runners() {
 # not armed until `agentctl reload` writes its timer, and nothing else in a landing runs one:
 # mkt-drafts and store-sales merged and never fired (2026-11-17). `reload --if-stale` owns the rule
 # of which timer lags and is silent when none does. Runs after attach_missing, which links a conf
-# the pull added. Its whole report goes to the log.
+# the pull added. Its whole report goes to the log. It waits while a tracked front has no binary
+# still to be built (dangling_front): agentctl runs on the fleet fronts, so the after round that builds it reloads.
 attach_timers() {
-  local out rc
+  local out rc front
   command -v agentctl >/dev/null 2>&1 || return 0
+  if front=$(dangling_front); then
+    log "agentctl reload --if-stale waits: the front $front has no binary yet, the after round that builds it reloads"
+    return 0
+  fi
   out=$(capped "$DEPLOY_SECS" agentctl reload --if-stale 2>&1)
   rc=$?
   [ "$rc" -ne 0 ] || [ -n "$out" ] || return 0
@@ -861,6 +873,24 @@ attach_timers() {
   else
     announce "~: agentctl reload --if-stale failed (exit $rc), a timer may lag its conf; report in ${LOG/#"$HOME"/\~}"
   fi
+}
+
+# dangling_front -> the first tracked .local/bin front (crate_links_at, at the public checkout's HEAD) whose binary is
+# missing and still to be built; fails when none is. A front whose build failed at HEAD (a staged or after round's
+# failed file) or a host with no cargo builds nothing to wait for, so it never holds the reload.
+dangling_front() {
+  local bin t rev
+  rev=$(git -C "${REPOS[0]}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || return 1
+  command -v cargo >/dev/null 2>&1 || [ -x "$HOME/.cargo/bin/cargo" ] || return 1
+  while IFS=$'\t' read -r bin t; do
+    [ ! -e "$t" ] || continue
+    # Either failed file may be missing, and pipefail would read that as no match.
+    { cat "$BUILD_DIR/failed" "$BUILD_DIR/after/failed" 2>/dev/null || :; } |
+      awk -v r="$rev" -v b="${t##*/}" '$1 == r { for (i = 3; i <= NF; i++) if ($i == b) f = 1 } END { exit !f }' && continue
+    printf '%s\n' "$bin"
+    return 0
+  done < <(crate_links_at "${REPOS[0]}" HEAD)
+  return 1
 }
 
 # attach_all: what every pass runs once, moved or not. The deploy comes before the builds, which take

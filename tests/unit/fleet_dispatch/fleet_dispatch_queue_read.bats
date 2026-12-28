@@ -97,3 +97,17 @@ list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
   refute_output --partial 'no queued or board row is one it takes'
   assert_equal "$(outcome)" FAILED
 }
+
+@test "runnable: a pass's active snapshot (ACTIVE_SNAP) is read as the active items, not as a closed descriptor" {
+  project game beta "$SANDBOX/repos/game"
+  agent-queue add --project game --slug fix-menu --priority high --tags requested "Fix the menu" >/dev/null
+  ACTIVE_SNAP=''
+  run runnable
+  assert_success
+  assert_equal "$(grep -c fix-menu <<<"$output")" 1
+  # NEGATIVE CONTROL: with no snapshot the op reads the active items itself and answers the same
+  unset ACTIVE_SNAP
+  run runnable
+  assert_success
+  assert_equal "$(grep -c fix-menu <<<"$output")" 1
+}

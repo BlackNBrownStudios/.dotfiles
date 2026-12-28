@@ -1,7 +1,7 @@
 //! Every cache is warmed after a start or says why its first open may wait (`warm::rest`,
 //! `warm::sidebar`): the lists and the scan that checks them.
 
-/// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (Home's cards
+/// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (the status cards
 /// fill projects, costs, schedules, alerts, the session table and the board).
 const WARMED: [&str; 39] = [
     "actions",

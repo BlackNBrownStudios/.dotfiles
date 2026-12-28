@@ -233,4 +233,4 @@ case "${1:-}" in
   rank) cmd_rank ;;
   *) sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
-# Rust or bash: Rust: scouts that join catalogs and file, dedupe and retire board rows | carried by: outbox: the board scouts in Rust | system: dispatch
+# Rust or bash: Rust: a scout that ranks facets and files board rows | carried by: outbox: the board scouts in Rust | system: dispatch

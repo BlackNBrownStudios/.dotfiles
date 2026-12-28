@@ -52,7 +52,7 @@
 #                   a space in rest is `+`, and any byte notes' cause alphabet lacks (and `=`, `+`, a
 #                   second `-` in a row) is `=XX`. key_cause fails on a cause longer than notes takes
 #                   (CAUSE_MAX); cause_key fails on a cause of no key. cause_esc <text> <bytes kept> is
-#                   the escape, which scout_row (lib/scout-row.sh) uses for its keys too.
+#                   the escape.
 
 : "${KPI_BOARD:=agent-runtime}"
 export KPI_BOARD
