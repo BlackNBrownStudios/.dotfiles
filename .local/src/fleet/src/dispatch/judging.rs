@@ -134,7 +134,8 @@ impl Judge {
         let got = self.ask(rows, &cid);
         // A budget stop is no verdict on any row, so it leaves no error line and they are judged again.
         if got.rc == EX_BUDGET {
-            self.append(&[]);
+            // The file is newer than the candidates snapshot, so the pass tail rewrites it.
+            agent_core::files::touch(&self.file);
             say(sys::TOOL, &format!("judge {}", self.why));
             return got.rc;
         }
@@ -208,7 +209,7 @@ impl Judge {
         }
     }
 
-    /// Lines appended to the cache; none still makes it, so a budget stop leaves the file newer.
+    /// Lines appended to the cache, which it makes when missing.
     fn append(&self, lines: &[String]) {
         let f = std::fs::OpenOptions::new()
             .create(true)

@@ -204,8 +204,7 @@ cat "$NOTES_FIXTURE/hub.booked" 2>/dev/null || echo "{}"'
   # What a start of the fleet carries: the same, then the fixture conf's model pin.
   PINNED_ENV="${LAUNCH_ENV}ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 "
   source_untraced "$REPO_ROOT/.local/src/fleet-dispatch/fleet-dispatch"
-  # the shared readers of the judge policy and capabilities.md (capability_keys), which the entry no longer sources
-  source_untraced "$REPO_ROOT/.local/lib/judge.sh"
+  # capabilities.md's reader (capability_keys), which the entry no longer sources
   source_untraced "$REPO_ROOT/.local/lib/capabilities.sh"
   # A sandboxed launch line runs claude under the built agent-core, named by its real path.
   AGENT_CORE=$(readlink -f "$REPO_ROOT/.local/bin/agent-core")

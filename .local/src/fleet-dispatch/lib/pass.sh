@@ -10,12 +10,13 @@ settle() {
     x:NOOP | x:BLOCKED) set -- FAILED "triage failed ($TRIAGE_FAILED); $2" ;;
     x:*) set -- "$1" "triage failed ($TRIAGE_FAILED); $2" ;;
   esac
+  # The judge's budget stop is agent-run's EX_TEMPFAIL (its EX_BUDGET).
   case "${JUDGE_RC:-}:$1:$2" in
     :* | 0:* | *:"could not judge"*) ;;
-    "$EX_BUDGET":NOOP:*) set -- BLOCKED "budget: $(judge_failed); $2" ;;
+    "$EX_TEMPFAIL":NOOP:*) set -- BLOCKED "budget: $(judge_failed); $2" ;;
     # A gate held the pass, so the gate is its reason and the judge's stop a note before it: as a
     # "budget:" lead it named the judge's daily cap as the stop on every surface (ar-1675).
-    "$EX_BUDGET":BLOCKED:*) set -- BLOCKED "$(judge_failed); $2" ;;
+    "$EX_TEMPFAIL":BLOCKED:*) set -- BLOCKED "$(judge_failed); $2" ;;
     *:NOOP:* | *:BLOCKED:*) set -- FAILED "$(judge_failed); $2" ;;
     *) set -- "$1" "$(judge_failed); $2" ;;
   esac
