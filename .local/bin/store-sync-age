@@ -57,7 +57,7 @@ local_age() {
     return 1
   fi
   # A merge-item last resort kept this side's copy of an item and the other side's as a file here
-  # (store-sync keep_ours): the sync goes on, but a write one host made is lost until settled.
+  # (store-sync's keep-ours, fleet store_sync::keep_ours): the sync goes on, but a write one host made is lost until settled.
   local lost; lost=("${log%/*}"/lost/*)
   if [ "$origin" = 0 ] && [ -e "${lost[0]}" ]; then
     echo "${what}store sync lost a side: ${#lost[@]} item copy(s) the merge could not keep, first ${lost[0]/#"$HOME"/\~}; diff each against the live item, re-apply what it should keep (agent-queue set), then delete the file (QUEUE.md, Troubleshooting)"

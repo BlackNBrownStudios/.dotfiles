@@ -19,6 +19,7 @@ mod sandbox;
 mod session;
 mod settings;
 pub mod state;
+mod store_sync;
 mod telemetry;
 mod wake;
 
@@ -28,7 +29,7 @@ use crate::EX_USAGE;
 
 pub(crate) fn usage(msg: &str) -> i32 {
     eprintln!(
-        "agent-core: {msg} (groups: audit, budget, calls, capabilities, hosts, judge, machine-mode, pick, pr-ci, project, prom, proof, sandbox, live, transcript, state, settings, telemetry, wake)"
+        "agent-core: {msg} (groups: audit, budget, calls, capabilities, hosts, judge, machine-mode, pick, pr-ci, project, prom, proof, sandbox, live, transcript, state, settings, store-sync, telemetry, wake)"
     );
     EX_USAGE
 }
@@ -68,6 +69,7 @@ pub fn run(args: &[String]) -> i32 {
         "transcript" => session::transcript(rest),
         "state" => state::run(rest),
         "settings" => settings::run(rest),
+        "store-sync" => store_sync::run(rest),
         "telemetry" => telemetry::run(rest),
         "wake" => wake::run(rest),
         g => usage(&format!("unknown group '{g}'")),

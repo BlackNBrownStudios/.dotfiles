@@ -58,7 +58,7 @@ lessons/**/*.md merge=lesson
 # A plan (ar-7188): two hosts tick one phase, or append Results, in one sync window.
 plans/**/*.md merge=plan
 # An ask (ar-6756): the human answered six asks here while razer-laptop judged its pending copies of them, and the
-# text merge stopped the store until a person settled it (2026-11-29 19:57). Drivers: merge-ask.sh, merge-hold.sh.
+# text merge stopped the store until a person settled it (2026-11-29 19:57). Drivers: agent-core store-sync merge-ask and merge-hold (fleet store_sync::ask, ::hold).
 asks/*/*.md merge=ask
 holds/* merge=hold
 # The settings overrides, by row (settings-page P1): two hosts each setting a key between syncs must both land, and

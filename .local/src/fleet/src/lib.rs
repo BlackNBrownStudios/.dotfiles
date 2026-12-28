@@ -59,6 +59,7 @@ pub mod shepherd;
 pub mod signals;
 pub mod stopped_line;
 pub mod store;
+pub mod store_sync;
 pub mod streaks;
 pub mod switches;
 pub mod test_pick;
