@@ -31,9 +31,6 @@ place_routed() { trainee_load; load_gateway_down; place_store "$@"; }
 # host_start_why <worker> <item> <harness> -> why `start --host` cannot open the item there, rc 1, or nothing (place.rs start_why).
 host_start_why() { place_store host-start-why "$@"; }
 
-# store_split_why -> why no worker can see what this machine writes to the store now, or nothing (place.rs split_why).
-store_split_why() { held_on place_store store-split-why; }
-
 # table_rows -> the inventory row of each machine in the table probe_hosts fills and host_rows prints: every worker, then
 # this machine, tagged `holder: true`, while it holds the fleet lease and the roster lists it. Off the lease this machine is another holder's worker.
 table_rows() {
