@@ -401,7 +401,14 @@ pub fn verdict(c: &mut Ctx) -> Gate {
 /// item adopt-prs filed for its PR .dotfiles#6832 each had a validate item fail the same head, and each fail
 /// sent its own author back, so the PR had two authors again (ar-11516).
 fn pr_owner_over(c: &Ctx) -> Option<(String, String)> {
-    let r = c.aq(&["owner-check", "--self", &c.item, "--twin", "--pr", &c.pr_ref]);
+    let r = c.aq(&[
+        "owner-check",
+        "--self",
+        &c.item,
+        "--twin",
+        "--pr",
+        &c.pr_ref,
+    ]);
     if r.rc != 3 {
         return None; // mechanism: owner-check's OWNED exit
     }
