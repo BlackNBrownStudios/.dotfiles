@@ -2,7 +2,7 @@
 # fleet-dispatch, reap: parked sessions, the plans a gone session leaves, the verify items of landed epics, and the end-to-end board join.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 68 (estimated at 2 s a test; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 70 (estimated at 2 s a test; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -487,6 +487,39 @@ esac; exit 0'
   run reconcile_plans
   assert_equal "$(adds)" 3
   grep -q -- "--plan $SANDBOX/old.md " "$NOTES_FIXTURE/aq-adds"
+}
+
+# ar-11546: an old plan only the human files still has the phases its taken rows closed ticked, so plans_unqueued
+# counts only the plans with work left.
+@test "reconcile_plans ticks each open phase of an orphan whose every taken row closed done, an old plan too (ar-11546)" {
+  unset AGENT_CALLER_FAKE
+  stub agent-ask 'echo other-session'
+  approved_plan orphan gone-session '- [ ] P1 one, takes gm-5\n- [ ] P2 two (takes gm-6)\n- [ ] P3 three (takes gm-7)\n- [ ] P4 four (takes gm-5) (takes gm-8)\n- [ ] P5 five'
+  export PLAN_CUTOVER_EPOCH=$(( $(date +%s) + 3600 ))
+  row() { jq -cn --arg i "$1" --arg s "$2" --arg c "$3" --arg m "$4" --argjson p "$5" \
+    '{project: "game", owner: "agent", id: $i, state: $s, closed: (if $c == "" then null else $c end), dup: null, marker: $m, prs: $p, text: "fix: x", tags: []}'; }
+  { row gm-5 done 2026-12-20 'id:gm-5 done:2026-12-20 pr:o/r#12' '["o/r#12"]'
+    row gm-6 done 2026-12-19 'id:gm-6 done:2026-12-19 children: gm-9' '[]'
+    row gm-7 done '' 'id:gm-7 dropped: human: not wanted' '[]'
+    row gm-8 open '' 'id:gm-8' '[]'; } > "$NOTES_FIXTURE/board.rows"
+  # NEGATIVE CONTROL: a board that cannot be read ticks nothing
+  echo 'locked' > "$NOTES_FIXTURE/board.id.fail"
+  run reconcile_plans
+  assert_success
+  run grep -c '^- \[ \]' "$SANDBOX/orphan.md"
+  assert_output 5
+  rm "$NOTES_FIXTURE/board.id.fail"
+  run reconcile_plans
+  assert_success
+  grep -qxF -- '- [x] P1 one, takes gm-5 (o/r#12)' "$SANDBOX/orphan.md" || fail "a phase whose row landed a PR stayed open: $(cat "$SANDBOX/orphan.md")"
+  grep -qxF -- '- [x] P2 two (takes gm-6) (no PR: row gm-6)' "$SANDBOX/orphan.md" || fail "a phase whose row closed done with no PR stayed open"
+  # a dropped row, a row still open beside a closed one, and a phase that takes no row stay open
+  grep -qxF -- '- [ ] P3 three (takes gm-7)' "$SANDBOX/orphan.md" || fail "a phase whose row was dropped was ticked"
+  grep -qxF -- '- [ ] P4 four (takes gm-5) (takes gm-8)' "$SANDBOX/orphan.md" || fail "a phase with a row still open was ticked"
+  grep -qxF -- '- [ ] P5 five' "$SANDBOX/orphan.md" || fail "a phase that takes no row was ticked"
+  grep -q 'ticked phase 1 of orphan.md: the rows it takes (gm-5) closed (o/r#12)' "$FLEET_DISPATCH_JOURNAL"
+  # the old plan itself is still never filed
+  [ -z "$(agent-queue list --json --state queued)" ] || fail "a plan approved before the cutover was filed"
 }
 
 @test "plans_orphaned keys a plan by its file name: one approved from two account dirs is one line (ar-6523)" {
