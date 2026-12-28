@@ -90,7 +90,7 @@ pub fn severity(manifest: &str) -> String {
     }
 }
 
-/// watch_trip_level: the level of the trip now on, from `<name>.level` (watch-companion-loop writes
+/// The level of the trip now on, from `<name>.level` (watch-companion-loop writes
 /// it off a probe's `page:` line), read only while the state is TRIP, else watch_severity.
 pub fn trip_level(manifest: &str, state_dir: &str) -> String {
     let base = manifest
@@ -242,6 +242,19 @@ pub fn uncovered(quarantine: &str, state: &str, name: &str) -> Vec<String> {
         .into_iter()
         .filter(|l| !keys.contains(&key.run(l).as_str()))
         .collect()
+}
+
+/// The quarantine store: `SENTINEL_QUARANTINE`, else the store's; None when neither can be read.
+pub fn quarantine_dir() -> Option<String> {
+    match std::env::var("SENTINEL_QUARANTINE")
+        .ok()
+        .filter(|v| !v.is_empty())
+    {
+        Some(d) => Some(d),
+        None => agent_core::store::dir("quarantine")
+            .ok()
+            .map(|p| p.display().to_string()),
+    }
 }
 
 /// watch_quarantine_open: `<name>.quarantine`'s first field (UNTIL, an epoch) is ahead of now,

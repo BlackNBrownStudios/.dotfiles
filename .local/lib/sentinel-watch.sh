@@ -11,8 +11,8 @@
 # this same path and gets the holder's verdicts.
 # A dead sentinel leaves every .state frozen at its last value, so a reader that
 # trusts .state alone shows an unpolled OK as green. Every reader that shows a
-# watch (fleet.sh, fleet-triage triage and health, agent-mqtt-publish ->
-# Prometheus) asks this file instead of keeping its own copy of the rule.
+# watch (fleet.sh, fleet-triage triage and health) asks this file instead of keeping
+# its own copy of the rule; agent-mqtt-publish (Rust) calls src/bench/watch.rs in process.
 
 # The dir every reader reads the verdicts from (above); a test points it at a sandbox.
 WATCH_STATE_DIR="${WATCH_STATE_DIR:-$HOME/.local/state/watch-companion}"
@@ -22,7 +22,7 @@ WATCH_STATE_DIR="${WATCH_STATE_DIR:-$HOME/.local/state/watch-companion}"
 # on any machine runs the one build dotfiles-autopull keeps. A test's false is status 1; a call that
 # failed (no build, or one that predates the op) is status 2, said on stderr, so a reader can tell
 # "not stale" from "could not read". A reader keeps the three apart (ar-8863): 2 is UNKNOWN, never fresh,
-# unquarantined or normal (fleet.sh shows UNKNOWN, agent-mqtt-publish sends null, fleet-bench health reads
+# unquarantined or normal (fleet.sh shows UNKNOWN, fleet-bench health reads
 # UNKNOWN as ERROR), so `watch_x && flag=...` alone is wrong for a reader.
 _WATCH_BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/fleet-bench"
 _watch_store() {
@@ -32,13 +32,6 @@ _watch_store() {
   printf 'sentinel-watch: fleet-bench store %s failed (status %s)\n' "$1" "$rc" >&2
   return 2
 }
-
-# watch_trip_level <manifest> <state dir> -> low|normal|high|urgent: the level of the trip now on, from
-# the `<name>.level` file watch-companion-loop writes off a probe's `page:` line (alertmanager-fleet:
-# the highest level its firing alerts map to), else the manifest's `severity:` (normal when missing or
-# a word `sentinel-manifest validate` refuses). Read only while the state is TRIP (the loop drops the
-# file at any other state), so a reader's priority for a warning-only trip is not the fixed fallback.
-watch_trip_level() { _watch_store watch-level "$1" "$2"; }
 
 # watch_is_stale <manifest> <lastrun-epoch> [now] -> exit 0 when the last poll is older than three
 # poll intervals (`interval:`, watch-companion-loop's grammar and 300s default). A missing or

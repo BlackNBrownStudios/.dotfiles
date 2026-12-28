@@ -7,7 +7,7 @@ Each process whose command line (args joined by spaces) matches <regex> is one r
 
 Limits: the sampler and its own ancestors are never rows. A subshell whose run exited before the sampler saw it is reparented, so it counts as a run of its own under the reaper (systemd). Unprivileged: it reads only /proc, so a process of another user whose cmdline is hidden is skipped.
 
-The check it was written for (ar-7869): `proc-callers '^\S*bash \S*agent-queue list( |$)'` for 20 s; an agent-mqtt-publish reader is a chain through `run_reader`, and one reader start per topic per READER_TTL is the pass.
+The check it was written for (ar-7869): `proc-callers '^\S*bash \S*agent-queue list( |$)'` for 20 s; an agent-mqtt-publish reader is a chain through its `--land-read` process, and one reader start per topic per READER_TTL is the pass.
 """
 import argparse
 import os

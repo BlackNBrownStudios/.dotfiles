@@ -522,21 +522,9 @@ age_reads() {
   assert_equal "$(jq -c '[.tripped, .stale]' <<< "$d")" '[false,true]'
 }
 
-@test "a watch whose lib calls fail publishes stale, quarantined and severity as null, never false (ar-8863)" {
-  local now lib; now="$(date +%s)"
-  lib="$SANDBOX/badlib.sh"   # the real lib with its fleet-bench store call failing (status 3, so the reader sees 2)
-  printf '. %q\n_WATCH_BIN=store_fails\nstore_fails() { return 3; }\n' "$REPO_ROOT/.local/lib/sentinel-watch.sh" > "$lib"
-  printf '%s' "$now" > "$WATCH_STATE_DIR/skill-drift.lastrun"
-  SENTINEL_WATCH_LIB="$lib" run "$PUB" --quiet
-  assert_success
-  assert_equal "$(jq -c '[.state, .stale, .quarantined, .severity, .severity_rank]' <<< "$(payload agents/testhost/watch/skill_drift)")" '["TRIP",null,null,null,null]'
-}
-
-@test "a paused watch with a leftover TRIP state publishes quarantined false even when lib calls fail (ar-8863)" {
-  local lib="$SANDBOX/badlib.sh"   # the real lib with its fleet-bench store call failing (status 3, so the reader sees 2)
-  printf '. %q\n_WATCH_BIN=store_fails\nstore_fails() { return 3; }\n' "$REPO_ROOT/.local/lib/sentinel-watch.sh" > "$lib"
+@test "a paused watch with a leftover TRIP state publishes quarantined false (ar-8863)" {
   mv "$WATCH_DIR/skill-drift.yaml" "$WATCH_DIR/skill-drift.yaml.paused"
-  SENTINEL_WATCH_LIB="$lib" run "$PUB" --quiet
+  run "$PUB" --quiet
   assert_success
   assert_equal "$(jq -c '[.state, .paused, .stale, .quarantined]' <<< "$(payload agents/testhost/watch/skill_drift)")" '["PAUSED",true,false,false]'
 }
