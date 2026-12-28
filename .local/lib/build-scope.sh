@@ -11,13 +11,14 @@
 # is build_run as a program, for a caller that is not bash.
 
 # What one parallel job of a build holds at its peak, which caps the jobs by the build's memory budget
-# (build_mem_mb). measured: agent-web's rustc held 2.8 GB RSS at the 2026-12-17 21:15 OOM on ctl-hel1 (hc-2246).
-BUILD_JOB_MB=2800 # mechanism: a measured peak of agent-web's rustc, not an operator choice
+# (build_mem_mb). measured: one rustc held at most 3111 MiB in a one-job `cargo test --release -p fleet --no-run` on
+# razer-laptop (rustc 1.99.1; a cold release build of each workspace crate peaked at 2548, fleet), 2026-12-28 (hc-2392).
+# Builds held to 3072 MiB on hp-victus died at 3036 MiB anon that day, seven times.
+BUILD_JOB_MB=3111 # mechanism: a measured peak of one rustc, not an operator choice
 
-# The room a build that compiles waits for, and so the least its scope is capped at.
-# measured: a cold one-job release build held at most 2780 MiB it could not give back (agent-web; hub-tui 2029, fleet
-# 1755, kblab 1737) on razer-laptop, 2026-12-21 (ar-11029); the rest is a tenth for file cache.
-BUILD_NEED_MB=3072 # mechanism: a measured peak, not an operator choice
+# The room a build that compiles waits for, and so the least its scope is capped at (build_room, build_mem_mb):
+# one job's peak and a tenth for file cache.
+BUILD_NEED_MB=$((BUILD_JOB_MB + BUILD_JOB_MB / 10))
 
 # What a step that compiles nothing needs: a cargo run with nothing to do, or autopull's cache warm-ups.
 # measured: a cold `fleet-bench kept-step` held 498 MiB RSS on hp-victus, one run, so twice that; `claude-recall stats
@@ -35,6 +36,7 @@ BUILD_ROOM_SECS=3600 # mechanism: past the longest stretch measured
 
 BUILD_ROOM_MB='' # set by build_room: the room the slice had for the build that holds the slot
 BUILD_ROOM_SHORT='' # set by build_room: what the slice lacked, said once by build_slot
+BUILD_ROOM_NEED='' # set by build_room: the need it found room for, the least build_mem_mb gives the build
 BUILD_SLOT_HELD='' # set by build_slot in the (sub)shell that holds the slot, with room found; build_argv refuses without it
 
 # build_slice -> the cgroup whose memory limit every session and build here shares: the login user's slice, or in a
@@ -64,9 +66,11 @@ build_free_mb() {
 }
 
 # build_mem_mb -> the memory a build may hold, in MiB: DOTFILES_AUTOPULL_BUILD_MEM_MB, else half of MemTotal or of
-# build_slice's limit when that is less, and never more than the room build_room found; empty where nothing
-# gives a number (macOS), and the build then runs unbounded. Why the slice: half of hp-victus's 31 GiB let a build hold
-# 15.5 GiB in a 9 GiB slice (ar-11029).
+# build_slice's limit when that is less, raised to the need build_room found room for and never more than that room;
+# empty where nothing gives a number (macOS), and the build then runs unbounded. Why the slice: half of hp-victus's
+# 31 GiB let a build hold 15.5 GiB in a 9 GiB slice (ar-11029). Why the need: half of hp-victus's 6 GiB slice is
+# 3072 MiB, under rustc's peak, and the kernel killed seven builds in that scope on 2026-12-28 (hc-2392); the one
+# build slot, not the half, keeps two builds from filling the slice.
 build_mem_mb() {
   local m=${DOTFILES_AUTOPULL_BUILD_MEM_MB:-} d max
   case $m in '' | *[!0-9]* | 0)
@@ -77,26 +81,26 @@ build_mem_mb() {
     fi ;;
   esac
   case $m in *[!0-9]*) m='' ;; esac
+  [ -z "$m" ] || [ -z "$BUILD_ROOM_NEED" ] || [ "$m" -ge "$BUILD_ROOM_NEED" ] || m=$BUILD_ROOM_NEED
   [ -z "$BUILD_ROOM_MB" ] || [ "$m" -le "$BUILD_ROOM_MB" ] || m=$BUILD_ROOM_MB
   echo "$m"
 }
 
-# build_room [MiB]: build_slice has room now for <MiB> (BUILD_NEED_MB with none; the whole budget when that is less),
-# and the build is held to the room there is (BUILD_ROOM_MB); rc 76 with the shortfall in BUILD_ROOM_SHORT when it has not. No
-# limit on the slice: always room. Why: on 2026-12-21 one build at a time, at 3.5 and 3 GiB, beside 6.3 and 6.5 GiB
-# of sessions filled hp-victus's 9 GiB slice, and systemd-oomd killed two of the sessions. A cap of half the slice
-# alone allows both builds (ar-11029).
+# build_room [MiB]: build_slice has room now for <MiB> (BUILD_NEED_MB with none), and the build is held to at least
+# that (BUILD_ROOM_NEED) and at most the room there is (BUILD_ROOM_MB); rc 76 with the shortfall in BUILD_ROOM_SHORT
+# when it has not. No limit on the slice: always room. Why: on 2026-12-21 one build at a time, at 3.5 and 3 GiB,
+# beside 6.3 and 6.5 GiB of sessions filled hp-victus's 9 GiB slice, and systemd-oomd killed two of the sessions. A
+# cap of half the slice alone allows both builds (ar-11029). The need is never cut to fit a smaller budget: a scope
+# under the peak is a build the kernel kills (hc-2392).
 build_room() {
-  local need=${1:-$BUILD_NEED_MB} mem free
-  BUILD_ROOM_MB=''
-  mem=$(build_mem_mb)
-  [ -z "$mem" ] || [ "$mem" -ge "$need" ] || need=$mem
+  local need=${1:-$BUILD_NEED_MB} free
+  BUILD_ROOM_MB='' BUILD_ROOM_NEED=''
   free=$(build_free_mb)
   if [ -n "$free" ] && [ "$free" -lt "$need" ]; then
     BUILD_ROOM_SHORT="a build needs ${need} MiB and the user slice has ${free} MiB of room"
     return 76
   fi
-  BUILD_ROOM_MB=$free
+  BUILD_ROOM_MB=$free BUILD_ROOM_NEED=$need
 }
 
 # build_cpus -> the CPUs a build may use, as an AllowedCPUs list: DOTFILES_AUTOPULL_BUILD_CPUS, else the host's

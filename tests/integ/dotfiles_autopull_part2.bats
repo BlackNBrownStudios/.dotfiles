@@ -132,9 +132,9 @@ load 'dotfiles_autopull'
   printf '#!/bin/sh\necho "jobs=$CARGO_BUILD_JOBS" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
   printf '#!/bin/sh\necho 8\n' >"$SANDBOX/bin/nproc"
   chmod +x "$SANDBOX/bin/cargo" "$SANDBOX/bin/nproc"
-  # 6000 MiB of budget would give 2 jobs; the 3364 MiB of room gives 1.
-  slice_fixture "$SANDBOX/cg" 9216 6000
-  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run "$PULL" --now "$PUB"
+  # 6400 MiB of budget would give 2 jobs; the 3464 MiB of room gives 1.
+  slice_fixture "$SANDBOX/cg" 9216 5900
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run "$PULL" --now "$PUB"
   assert_success
   assert_equal "$(cat "$SANDBOX/cargo.env")" jobs=1
   rm "$SANDBOX/cargo.env"
@@ -150,16 +150,42 @@ load 'dotfiles_autopull'
   printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
   DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
   assert_success
-  assert_line 'waiting for memory: a build needs 3072 MiB and the user slice has 1208 MiB of room'
+  assert_line 'waiting for memory: a build needs 3422 MiB and the user slice has 1208 MiB of room'
   assert_line '~: the user slice had no room for a build past 1s, agent-web not rebuilt and the round ends'
   [ ! -e "$SANDBOX/cargo.env" ] || fail 'a build ran in a slice with no room'
+}
+
+@test "an autopull build never starts in a scope under its measured peak, on a slice whose half is under it (hc-2392)" {
+  local need
+  need=$(bash -c '. "$1" && echo "$BUILD_NEED_MB"' _ "$BATS_TEST_DIRNAME/../../.local/lib/build-scope.sh")
+  rust_tool agent-web agent-web 500
+  printf '#!/bin/sh\necho "jobs=$CARGO_BUILD_JOBS" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
+  printf '#!/bin/sh\nprintf "systemd-run %%s\\n" "$*" >>"%s/scope.log"\ncase "$1" in true) exit 0;; esac\nwhile :; do case "$1" in -p) shift 2;; --*) shift;; *) break;; esac; done\nexec "$@"\n' "$SANDBOX" >"$SANDBOX/bin/systemd-run"
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep"
+  chmod +x "$SANDBOX/bin/cargo" "$SANDBOX/bin/systemd-run" "$SANDBOX/bin/sleep"
+  python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$XDG_RUNTIME_DIR/bus"
+  # hp-victus's 6 GiB slice: half is 3072, where rustc was killed seven times on 2026-12-28. Its room is
+  # 6144 - 768 - (used - 1500) - 200 = 6676 - used; here one MiB short of the need.
+  slice_fixture "$SANDBOX/cg" 6144 $((6676 - need + 1))
+  DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
+  assert_success
+  assert_line "waiting for memory: a build needs ${need} MiB and the user slice has $((need - 1)) MiB of room"
+  assert_line '~: the user slice had no room for a build past 1s, agent-web not rebuilt and the round ends'
+  [ ! -e "$SANDBOX/cargo.env" ] || fail 'a build ran in a scope under its peak'
+  # Room at the measured peak: the build starts, its scope held to the need, not the 3072 half.
+  slice_fixture "$SANDBOX/cg" 6144 $((6676 - need))
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_equal "$(cat "$SANDBOX/cargo.env")" jobs=1
+  run grep -c -- "-p MemoryMax=${need}M -p MemorySwapMax=0 " "$SANDBOX/scope.log"
+  assert_output 1
 }
 
 @test "a merge that touches no Rust input leaves a built crate built, so a full slice never holds the checkout for it; one that does asks for a build's room (ar-11029)" {
   rust_tool fleet agent-queue 500 front
   add_upstream pub tests/rust-inputs.txt '.local/src/fleet conf/embedded'
   add_upstream pub conf/embedded v1
-  slice_fixture "$SANDBOX/cg" 9216 6000
+  slice_fixture "$SANDBOX/cg" 9216 5900
   run "$PULL" --now "$PUB"
   assert_success
   slice_fixture "$SANDBOX/cg" 9216 8156
@@ -183,7 +209,7 @@ load 'dotfiles_autopull'
   rust_tool fleet agent-queue 500 front
   rust_tool kblab kblab 500 front
   sed -i "2i case \" \$* \" in *' --bin agent-queue '*) echo 'error: stub'; exit 101 ;; esac" "$SANDBOX/bin/cargo"
-  slice_fixture "$SANDBOX/cg" 9216 6000
+  slice_fixture "$SANDBOX/cg" 9216 5900
   run "$PULL" --now "$PUB"
   assert_line --partial '~: cargo build of agent-queue failed (exit 101)'
   refute_line --partial 'cargo build of kblab failed'
@@ -235,7 +261,7 @@ load 'dotfiles_autopull'
   printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
   add_upstream pub tests/rust-inputs.txt '.local/src/agent-web conf/embedded'
   echo 'rustc 1' >"$SANDBOX/rustc.version"
-  slice_fixture "$SANDBOX/cg" 9216 6000
+  slice_fixture "$SANDBOX/cg" 9216 5900
   run "$PULL" --now "$PUB"
   assert_success
   # Negative control: the same toolchain has nothing to compile.
