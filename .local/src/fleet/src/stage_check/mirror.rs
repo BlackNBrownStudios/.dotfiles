@@ -6,9 +6,9 @@ use project_map::Registry;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-/// mechanism: a hang guard on the lock wait and on one fetch; measured: a whole run, its fetch
-/// included, took 1 to 10 s for each of the five uncloned repos, cold and warm (2026-12-18).
-const WAIT_S: u64 = 120;
+/// Measured: a whole run, its fetch included, took 1 to 10 s for each of the five uncloned repos,
+/// cold and warm (2026-12-18).
+const WAIT_S: u64 = 120; // mechanism: a hang guard on the lock wait and on one fetch
 
 /// The shallow bare mirror of an uncloned repo, fetched now: the repo key's `forgejo` slug on
 /// project-map's `forges.forgejo` host, else its `github` slug on github.com, at its `branch` (else
