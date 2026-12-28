@@ -314,4 +314,35 @@ mod tests {
         assert!(super::env_name("CLAUDE_ACCT_PACE_CONF"));
         assert!(!super::env_name("a; rm") && !super::env_name("") && !super::env_name("1A"));
     }
+
+    /// `conf-enabled CONF`, the verb behind `agentctl enable` and `disable`: the ENABLED value it
+    /// reads back, quotes and spaces dropped, empty for a conf with no such line or no file.
+    #[test]
+    fn conf_enabled_reads_back_the_enabled_line() {
+        let d = std::env::temp_dir().join(format!("settings-conf-enabled.{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let paths = agent_core::settings::Paths {
+            registry: d.join("settings.json"),
+            overrides: d.join("overrides"),
+            repo: d.clone(),
+            now: 0,
+        };
+        let read = |body: Option<&str>| {
+            let conf = d.join("runner.conf");
+            let _ = std::fs::remove_file(&conf);
+            if let Some(b) = body {
+                std::fs::write(&conf, b).unwrap();
+            }
+            let rest = [conf.display().to_string()];
+            let a = super::plain("conf-enabled", &rest, &paths);
+            assert_eq!((a.rc, a.err.as_deref()), (0, None));
+            a.text
+        };
+        assert_eq!(read(Some("NAME=x\nENABLED=no\n")), "no\n");
+        assert_eq!(read(Some("ENABLED=\"yes\"\nENABLED=no\n")), "yes\n");
+        assert_eq!(read(Some("ENABLED=' no '\n")), "no\n");
+        assert_eq!(read(Some("NAME=x\n")), "");
+        assert_eq!(read(None), "");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }
