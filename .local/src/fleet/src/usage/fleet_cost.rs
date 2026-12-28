@@ -197,9 +197,9 @@ impl Prom {
 fn read(vm: bool, query: &str, at: f64) -> Result<Vec<Value>, String> {
     let t = (at as i64).to_string();
     let body = if vm {
-        agent_core::prom::vm_within(query, Some(&t), PROM_TIMEOUT)
+        agent_core::prom::vm_for(query, Some(&t), PROM_TIMEOUT)
     } else {
-        agent_core::prom::q_within(query, Some(&t), PROM_TIMEOUT)
+        agent_core::prom::q_for(query, Some(&t), PROM_TIMEOUT)
     };
     body.ok()
         .and_then(|b| json::parse(&b))
