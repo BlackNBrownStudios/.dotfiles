@@ -169,6 +169,10 @@ fn owners(
         {
             who.put("human_merges", Value::Bool(true));
         }
+        // the approval ask dispatch files for it (merge_ask in fleet-dispatch's asks.sh, `<id> <head>`)
+        if !str_or_empty(i, "merge_ask").is_empty() {
+            who.put("merge_ask", i.at("merge_ask").clone());
+        }
         for r in refs {
             if own.get(&r).is_none_or(|(k, _)| rank < *k) {
                 own.insert(r, (rank, who.clone()));
@@ -221,9 +225,11 @@ fn class_pr(
     let state = p.at("owner").at("state").as_str().unwrap_or("");
     let enqueued = p.at("merge_queue").truthy();
     let human_merges = *p.at("owner").at("human_merges") == Value::Bool(true);
-    // A review item the human merges waits on their approval ask, not on an agent (ar-11823: #6855,
-    // auth-pr, read stranded 9 days while its ask sat parked with them).
-    let orphan = !enqueued && (*p.at("owner") == Value::Null || state == "review" && !human_merges);
+    // A review item the human merges, with the merge ask dispatch filed for it, waits on the human, not
+    // an agent (ar-11823: #6855, auth-pr, read stranded 9 days while ask lJByYs sat parked with them).
+    // With no ask recorded nobody was asked, so it stays stranded.
+    let asked = human_merges && *p.at("owner").at("merge_ask") != Value::Null;
+    let orphan = !enqueued && (*p.at("owner") == Value::Null || state == "review" && !asked);
     let worked = worked(&p);
     let checks = p.at("checks").as_str();
     // A green PR whose running item has not landed it past blocked_h is stuck too: a live item is no
@@ -493,15 +499,24 @@ mod tests {
             class(r#"{"slug":"i","state":"review","pr":"o/a#1"}"#),
             Value::Str("stranded".into())
         );
-        // NEGATIVE CONTROLS (ar-11823): an auth-pr item, or one stamped pr_owner human, waits on the human's merge ask
+        // a human-merge item nobody filed the merge ask for has nobody asked
         assert_eq!(
             class(
-                r#"{"slug":"i","state":"review","pr":"o/a#1","pr_owner":"human","tags":"tier3 auth-pr"}"#
+                r#"{"slug":"i","state":"review","pr":"o/a#1","pr_owner":"human","tags":"auth-pr"}"#
+            ),
+            Value::Str("stranded".into())
+        );
+        // NEGATIVE CONTROLS (ar-11823): an auth-pr item, or one stamped pr_owner human, waits on the merge ask it records
+        assert_eq!(
+            class(
+                r#"{"slug":"i","state":"review","pr":"o/a#1","pr_owner":"fix","tags":"tier3 auth-pr","merge_ask":"lJByYs 4324825"}"#
             ),
             Value::Str("none".into())
         );
         assert_eq!(
-            class(r#"{"slug":"i","state":"review","pr":"o/a#1","pr_owner":"human"}"#),
+            class(
+                r#"{"slug":"i","state":"review","pr":"o/a#1","pr_owner":"human","merge_ask":"x h"}"#
+            ),
             Value::Str("none".into())
         );
     }
