@@ -107,6 +107,17 @@ unprice() { jq '.lanes[].usd = null' "$TOKENS_DIR/2026-01-01.json" > "$HOME/u" &
   assert_failure 2
 }
 
+@test "check --cost: a day with no session billed is idle, and one with sessions but no breakdown is not" {
+  clean_week; echo '{"date":"2026-01-01","line":"tokens","lanes":[],"fleet_cost":{"total":{"sessions":0}}}' > "$TOKENS_DIR/2026-01-01.json"
+  run "$AU" tokens check --cost
+  assert_success
+  assert_output '2026-01-01: no session that day, nothing to compare'
+  echo '{"date":"2026-01-01","line":"tokens","lanes":[],"fleet_cost":{"total":{"sessions":4}}}' > "$TOKENS_DIR/2026-01-01.json"
+  run "$AU" tokens check --cost
+  assert_failure 2
+  assert_output '2026-01-01: no cost by model in this snapshot'
+}
+
 @test "check --cost: a snapshot from before the breakdown is quiet" {
   echo '{"date":"2026-01-01","line":"tokens"}' > "$TOKENS_DIR/2026-01-01.json"
   run "$AU" tokens check --cost
