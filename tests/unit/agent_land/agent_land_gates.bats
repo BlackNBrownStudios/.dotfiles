@@ -903,6 +903,7 @@ EOF
 # ar-11516: ar-11167 and the item adopt-prs filed for its PR .dotfiles#6832 each had a validate fail at b8afbd92, and each
 # fail sent its own author back, so the PR had two authors again.
 @test "validate: --verdict fail on an adopted item sends the findings to the item that owns its PR, and only that one goes back" {
+  unqueued
   mkdir -p "$AGENT_QUEUE_DIR/review"
   item pr-o-r-42 auto:adopt
   fm pr-o-r-42 'sessions: s-author' 'validate: validate-pr-o-r-42-01234567' 'pr: o\/r#42'
