@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-bench lib/kpi.sh: KPI values and their breakdowns: the kpi, effect and models subcommands; queue, requests, inflow, churn, sources, sizes, skills and landed are native (src/fleet/src/bench/native).
+# fleet-bench lib/kpi.sh: KPI values and their breakdowns: the kpi subcommand; effect, models, queue, requests, inflow, churn, sources, sizes, skills and landed are native (src/fleet/src/bench/native).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # kpi_live <now> -> the comms, judge, ask, sandbox, pool, close-to-start, churn and owners KPIs and unrecorded_model_share as one
@@ -15,7 +15,7 @@ kpi_live() {
   par_go comms no_stderr $BENCH_COMMS_CMD kpi --json
   par_go judge no_stderr $BENCH_JUDGE_CMD kpi --json
   par_go owners no_stderr timeout 60 $BENCH_OWNERS_CMD count --json
-  par_go unrecorded unrecorded_kpi "$1"
+  par_go unrecorded bench_store unrecorded-read --now "$1" --read-cache "$BENCH_READ_CACHE"
   par_go pool pool_reads "$1"
   churn_go
   par_wait
@@ -77,14 +77,6 @@ kpi_tokens() {
            totals: (.totals // {} | {responses, context, cache_write, tool_chars, tool_calls})}' "${f[@]}" 2>/dev/null || true
 }
 
-# unrecorded_kpi <now> -> {unrecorded_model_share: {7d, 28d, n}}: the `unrecorded` pairing's done and returned items over
-# every pairing's in each window, 7d the models window and 28d the same report over 28 days, held by
-# `unrecorded_model_share_max` (ar-10437).
-unrecorded_kpi() {
-  run_types_ok || { echo '{}'; return 0; }
-  models_json "$1" "" 2>/dev/null | bench_store unrecorded-kpi --wide <(BENCH_QUEUE_DAYS=28 models_json "$1" "" 2>/dev/null) || echo '{}'
-}
-
 # kpi_store <op> <flag>... -> the store kpi op over the outcome, CI, canary and token rows it reads.
 kpi_store() { bench_store "$@" --outcomes <(outcomes_newest) --ci <(ci_claimed) --canary "$(kpi_canary)" --tokens <(kpi_tokens); }
 
@@ -133,112 +125,6 @@ queue_section() {
   bench_store queue-section --days "$BENCH_QUEUE_DAYS" <<<"$s" || echo "- queue ${BENCH_QUEUE_DAYS}d: ? (\`agent-queue stats\` has a table that does not read)"
 }
 
-# models_json <now> [by]: per model and run type (run_type: src/bench/models.rs, the run-type profile of the item's agent; the default when unset, unprofiled for a harness no profile takes), the queue items
-# finished in the last BENCH_QUEUE_DAYS days (the model= fleet-dispatch stamped at start) joined to
-# their sessions' outcomes (cost_usd, escaped PRs), and model-lane's runs in the same days by the model
-# and run type of the harness they ran on (redo). Each item's verdict is the outcome agent-queue stamped on it at close
-# (fleet src/queue/outcome.rs: landed, no-pr, unrated, failed, cancelled); a cancel counts against no pairing.
-# An item started before fleet-dispatch stamped model= takes the model its sessions spent most on
-# (cost_by_model), or with no cost the one their rows name most (models), as the alias an item names
-# (claude-opus-5-5 is opus); unrecorded is an item none of whose sessions has an outcomes row. A hand session's
-# add --running or own claim stamps model= from its transcript (agent-queue store session-model), as dispatch's start
-# does. An item with no model= and no session ran on no model (returned before it started, dropped as done by another
-# PR, worked by a script such as a merge train) and is in no row.
-# An item's gateway_cost_usd beats its sessions' sum: one is metered dollars, the other a list-price
-# estimate. A session counts once per row, however many items of a chain it ran. source says which
-# a row's cost is, and mixed means it holds both. cost_usd counts canaries; work_usd leaves them out, and cost_per_pr is it over priced, the landed items with a known cost: a landed item with none would pass as free and pull
-# the row under pairings that are fully priced. ci_prs are the landed items' PRs (prkeys) that
-# have a pr-ci row: ci_red_per_pr is its red CI runs per PR, first_pass_share the
-# share of those that ran a gate with no red gate run (the KPI of that name). points are the
-# window points (source_attr) of the landed items' sessions, per pointed item: one with a known share.
-# escaped is over the landed items of the last BENCH_ESCAPE_DAYS (escape_days), since a defect shows
-# after the merge: those one of whose PRs a session-outcomes row reads reverted or fixed (a later fix
-# that rewrote its lines and names it), over escaped_n, the ones one of whose PRs a final row (observed
-# once its revert window had passed) read merged. Charged to the item's pairing, the model that wrote
-# it, never to the sessions that reverted or fixed it. A landed item no final row read is in neither, so
-# "not judged yet" never passes as "held". reverts and fixed split escaped by cause. A floor: a fix
-# that names no PR, or a repo with no clone, is unseen, and a row reads fixes named after its first
-# week only once session-outcomes re-reads it at SO_REWORK_VERIFY_DAYS. Rows are the pairings of the
-# 7-day window; one with nothing in it shows no escapes.
-# landed_rate is landed over landed_n, the items a harness could have landed (landed, no_pr, failed);
-# an unrated item (a cause outside the model, a check or doc that opened no PR) is in done only, and a canary (the canary profile's item_match, the shared mode reader) in canary alone. A run model-lane voided
-# (voids.jsonl, `model-lane void`) is left out of runs, rated and redo; it still names its item's lane.
-# by is a comma list of class, role and lane. role is the system a session outcome row carries (`system`:
-# the `(area)` of the item's board row, fix(ci) -> ci, stamped by agentctl-session-outcomes), else the role
-# model-lane logged on the item's run (`model-lane log --role`: a subagent's agent type, a runner's conf);
-# _unscoped is an item with neither, never a role guessed from its title. With role, redo counts the
-# runs of that role: a run of an item in the window takes the item's own role, so an item and its redo
-# never split across two rows; a run of no item in the window takes the role it logged, else _unscoped.
-# lane is the model-lane lane the item's run logged under (the
-# run its lane_run= names; unrouted when it has none), so a lane's trial candidate is scored on its
-# own lane's landings; with lane alone, redo counts the runs of that lane. This is the evidence a
-# lane graduates or demotes on.
-# models_items <now> <by> -> the done items models_json reads, one line each, then {"ok": true} when the
-# cut exited 0, so a cut that died fails the call; a queue read that failed is no items, as it was before the cut. Memory follows the window, not the stores (ar-9434): each item is
-# cut to the fields models_json reads, its canary mode decided first (the shared mode reader may read any field), and one older
-# than the queue window counts only if landed (escaped); with role every item names its role to the runs of the
-# window, so then all are kept. A field models_json starts to read on an item goes in this cut.
-models_items() {
-  local qday eday keep='finished_since($qs) or landed'
-  qday=$(date -d "@$(( $1 - BENCH_QUEUE_DAYS * 86400 ))" +%F) eday=$(date -d "@$(( $1 - BENCH_ESCAPE_DAYS * 86400 ))" +%F)
-  case ",$2," in *,role,*) keep=true ;; esac
-  # bounded: an epoch second
-  { bench_read $BENCH_DONE_ITEMS_CMD --keys "$DONE_KEYS_MODELS" --since "$([[ $qday < $eday ]] && echo "$qday" || echo "$eday")" 2>/dev/null || :; } \
-    | jq -c --argjson qs "$(date -d "$qday" +%s)" "$JQ_LIB"'select('"$keep"')' \
-    | bench_store mode-annotate --run-types "$DISPATCH_RUN_TYPES" --mode canary \
-    | jq -c '{slug, model, harness, agent, outcome, end_reason, finished, sessions, lane_run, gateway_cost_usd, review_fix, pr, prs, canary}' \
-    && echo '{"ok":true}'
-}
-
-# models_json <now> [by]: the counting is the store op models-json (src/bench/models.rs, which also folds
-# model-lane's run log as lib/lane-runs.jq does) over models_items' cut, the runner call ledger, the outcome rows, the run log and its
-# voids, the pr-ci rows, the ci-moved map and source_attr's sessions.
-models_json() {
-  local since qday eday by="${2:-}" mv; since=$(( $1 - BENCH_QUEUE_DAYS * 86400 )) eday=$(date -d "@$(( $1 - BENCH_ESCAPE_DAYS * 86400 ))" +%F); qday=$(date -d "@$since" +%F); run_types_ok || return 1; mv=$(bench_read bench_store ci-moved) || mv='{}'
-  bench_store models-json --now "$1" --days "$BENCH_QUEUE_DAYS" --escape-days "$BENCH_ESCAPE_DAYS" --qday "$(date -d "$qday" +%s)" --eday "$(date -d "$eday" +%s)" \
-    --by "$by" --run-types "$DISPATCH_RUN_TYPES" --items <(models_items "$1" "$by") --outcomes <(outcomes_latest) --calls "$BENCH_CALLS" --moved "$mv" \
-    --lane-log "$BENCH_LANE_LOG" --voids "$BENCH_LANE_VOIDS" --ci "$CI" --sessions <(source_attr "$1" | jq -c '.sessions')
-}
-
-# models_section <now> [by]: the models table, in the scorecard; by (a comma list) splits each pairing
-# by class, the task class stamped on its sessions' outcome rows (kind/size, from the item's roadmap
-# row), by role, the system of that row, and by lane, the model-lane lane its run logged under
-models_section() {
-  local j by="${2:-}" cols=""
-  echo "## Models"
-  echo
-  echo "Queue items finished in the last ${BENCH_QUEUE_DAYS} days by the model and run type they started on (the run-type profile of the item's harness, in \`.config/fleet-dispatch/run-types.json\`; unprofiled is a harness no profile takes), joined to their sessions' outcomes; redo is model-lane's runs on that pairing that were put back in the queue (\`model-lane report\`), less the runs \`model-lane void\` voided. Each item is counted by the \`outcome\` agent-queue stamped at its close: Landed is done ok with a PR; No PR is done ok with no PR on a kind whose exit is a PR; Unrated is an item whose verdict says nothing of the model (a check or doc kind that opened no PR, an end outside the model); Rate is Landed over Landed, No PR and Failed; Returned are items sent back to their board row to wait on an ask, a hold or a gate (cancelled, \`end_reason: returned\`): a workflow wait, in no Done, Rate or Failed. Source says what a cost is: list is an estimate at list price, not money paid; gateway is dollars metered at the LiteLLM gateway; mixed holds both. Per PR counts only PRs with a known cost. CI red is red CI runs per landed PR with a \`pr-ci\` row, first pass the share of those green first time. Points are percent points of the pairing's sources' weekly windows its landed items' sessions used (\`fleet-bench sources\`), per PR with a known share. Counts, not a winner: pairings ran different tasks."
-  echo
-  j=$(models_json "$1" "$by") || { echo "- models: ? (queue, outcomes or run-type profiles unreadable)"; return 0; }
-  case ",$by," in *,class,*)
-    echo "Class is kind/size of the item's roadmap row, stamped on its sessions' outcome rows by \`agentctl-session-outcomes\`; unclassed is an item none of whose sessions carries one (a row written before the stamp, or no row). Redo is model-lane's and has no class, so it is left out."
-    echo
-    cols="Class | " ;;
-  esac
-  case ",$by," in *,role,*)
-    echo "Role is the system the item's board row is scoped to (\`fix(ci)\` is ci), stamped on its sessions' outcome rows by \`agentctl-session-outcomes\`, else the role \`model-lane log --role\` recorded on its run (a subagent's agent type, a runner's conf); _unscoped is an item with neither. Redo counts the runs of that role: a run of an item in the window takes the item's role, any other the role it logged. A runner is a role of its own, its conf name. Runs adds its calls in the window from this machine's ledger, and from other machines' outcome rows, which name a runner only for a headless session the nightly writer's own ledger holds, so some of their calls are missing. Cost adds the priced calls; Per PR leaves them out. A call inside an item's session (ask-resume) is in that item's Cost too, so rows do not add to a total."
-    echo
-    cols="${cols}Role | " ;;
-  esac
-  case ",$by," in *,lane,*)
-    echo "Lane is the model-lane lane the item's run logged under (the run its \`lane_run=\` names); unrouted is an item that started with none."
-    echo
-    cols="${cols}Lane | " ;;
-  esac
-  echo "An item that ended for a cause outside the model (\`end_reason\` ${UNRATED_ENDS// /, }: a quota end, a provider failure, a kill) is Unrated: in Done, not in Rate or Failed. A canary item (\`from: canary\`) is an eval, not work: it is in the Canary column and in no other count of the row but Cost, so Done, Landed and Rate are real work only. First attempt is the share of items whose first rated run, on any pairing, was this one's and approved (a trainee diff the review rejected is a miss for its harness, and no first success for the Claude run that lands the row after); runs in lane eval are left out. Redo counts model-lane runs, not items, so a canary run outside lane eval still shows there. Cost and Points count only the sessions the pairing ran itself, never the Claude reviewer's or lander's, and Cost reads - when none of them has a price (agy publishes none)."
-  echo
-  echo "Rate and First pass show their Wilson 95% interval and n (rated items; PRs whose CI ran a gate), so a rate on a few items reads as the range it is; CI red is a mean count per PR, so it shows its n (PRs with a \`pr-ci\` row) and no interval."
-  echo
-  echo "Escaped per landed is the quality after merge, charged to the pairing that wrote the PR, over the landed items of the last ${BENCH_ESCAPE_DAYS} days: of those one of whose PRs a session-outcomes row read merged once its revert window had passed (n), the share with a PR later reverted, or rewritten by a fix that names it (session-outcomes' verified \`rework\`), with its Wilson 95% interval. It is a floor: a fix that names no PR, a revert pushed without a PR, or a repo with no clone is unseen, an item landed in the last week is not judged yet, and a fix named after the first week shows once session-outcomes re-reads the row at 30 days."
-  echo
-  local redo_h="Redo | " runs_h="" hdr
-  case ",$by," in *,class,*) redo_h="" ;; *,role,*) runs_h="Runs | " ;; esac
-  hdr="${cols}Model | Run type | ${runs_h}Done | Canary | Returned | Landed | No PR | Unrated | Rate | Failed | ${redo_h}First attempt | Escaped per landed | Cost | Per PR | Source | CI red | First pass | Points | Points per PR"
-  echo "| $hdr |"
-  echo "|$(sed 's/[^|][^|]*/---/g' <<<"$hdr")|"
-  bench_store models-table --by "$by" <<<"$j"
-}
-
 # nearest_promotion_line: the one pair and class of `model-lane score --dry` (BENCH_PROMOTE_CMD) that fails the
 # fewest bars, with each bar as that command words it (one `; ` clause is one failed bar); ties go to the class
 # then the pair. The bars live in model-lane, so this reads its trainee lines (`trainee <class> <pair>: stays:
@@ -281,7 +167,7 @@ trainee_section() {
   fi
   nearest_promotion_line
   trainee_days "$1"
-  j=$(models_json "$1" lane) || { echo "- Pairs: ? (queue, outcomes or run-type profiles unreadable)"; return 0; }
+  j=$(bench_store models-read --now "$1" --by lane --read-cache "$BENCH_READ_CACHE") || { echo "- Pairs: ? (queue, outcomes or run-type profiles unreadable)"; return 0; }
   echo
   rows=$(bench_store trainee-pairs <<<"$j" 2>/dev/null) || { echo "- Pairs: no trainee runs in the window"; return 0; }
   echo "| Pair | Runs | Approved | Rejected | Landed | Landed as is | Landed with a small fix |"
@@ -289,43 +175,9 @@ trainee_section() {
   printf '%s\n' "$rows"
 }
 
-# by_dims LIST: a --by comma list of class, role and lane in any order, each at most once, as the one
-# order the table's columns take (class,role,lane); rc 1 on an empty list, an unknown word or a repeat.
-by_dims() {
-  local d out="" w ws
-  IFS=, read -ra ws <<<"$1"
-  [ -n "${ws[*]}" ] || return 1
-  for w in "${ws[@]}"; do case "$w" in class | role | lane) ;; *) return 1 ;; esac; done
-  [ -z "$(printf '%s\n' "${ws[@]}" | sort | uniq -d)" ] || return 1
-  for d in class role lane; do case ",$1," in *,"$d",*) out="${out:+$out,}$d" ;; esac; done
-  printf '%s\n' "$out"
-}
-
-cmd_models() {
-  local j by="" json=0
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --json) json=1; shift ;;
-      --by) by=$(by_dims "${2:-}") || { say "models: --by takes class, role, lane or a comma list of them, each once"; return 2; }
-            shift 2 ;;
-      *) say "usage: fleet-bench models [--by class,role,lane] [--json]"; return 2 ;;
-    esac
-  done
-  j=$(models_json "$(now)" "$by") || { say "the queue, the outcomes or the run-type profiles are unreadable"; return 1; }
-  if [ "$json" = 1 ]; then printf '%s\n' "$j"; else models_section "$(now)" "$by" | sed '1,4d'; fi
-}
-
-# source_attr <now> -> every claude-acct source over the last BENCH_QUEUE_DAYS, and which source each
-# session and landed item spent from: store source-attr takes every read (src/bench/sources_read.rs) and
-# scores them (src/bench/sources.rs). SOURCE_ATTR_JSON is the scorecard's one read of it.
-source_attr() {
-  [ -z "${SOURCE_ATTR_JSON:-}" ] || { printf '%s\n' "$SOURCE_ATTR_JSON"; return 0; }
-  BENCH_QUEUE_DAYS=$BENCH_QUEUE_DAYS bench_store source-read --now "$1" --read-cache "${BENCH_READ_CACHE:-}"
-}
-
-# sources_json <now> -> source_attr without the per-session map; rc 1 when the sources are unreadable
+# sources_json <now> -> source-read without the per-session map; rc 1 when the sources are unreadable
 sources_json() {
-  source_attr "$1" | bench_store sources-brief
+  bench_store source-read --now "$1" --read-cache "${BENCH_READ_CACHE:-}" | bench_store sources-brief
 }
 
 # sources_section <now>: the sources table, in the scorecard
@@ -412,48 +264,4 @@ cmd_kpi() {
   if [ "$vitals" = 1 ]; then
     if [ "$json" = 1 ]; then vitals_json "$t"; else vitals_table "$t"; fi
   elif [ "$json" = 1 ]; then jq -c . <<<"$t"; else kpi_table "$t"; fi
-}
-
-# effect <T | owner/repo#N> [--days N] [--compare C] [--json] -- what changed after a change landed:
-# each windowed KPI over the N days (BENCH_EFFECT_DAYS, 14) up to T against the N days after it. A
-# PR is read as its merge time. Verdict per KPI: improved or regressed when it moved more than
-# BENCH_EFFECT_FLAT (10%) the way better says, flat inside that, pending until the after window has
-# ended, - when either side has no value. control is the same split at C, a time with no such
-# change (default T - N days, the drift just before it), and net is the verdict unless control
-# moved the same way, when it reads "as control": the KPI was moving anyway. A rework KPI reads
-# each side lag days later (src/bench/kpi.rs), so it is pending that much longer. Many changes land in any
-# window, so even net is a lead to look at, never proof one change did it.
-cmd_effect() {
-  local ref='' days="$BENCH_EFFECT_DAYS" json=0 t info compare=''
-  local use="usage: fleet-bench effect <T | owner/repo#N> [--days N] [--compare C] [--json]"
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --days) days="${2:?--days needs a count}"; shift ;;
-      --compare) compare="${2:?--compare needs a time}"; shift ;;
-      --json) json=1 ;;
-      -*) say "$use"; return 2 ;;
-      *) ref="$1" ;;
-    esac
-    shift
-  done
-  [ -n "$ref" ] || { say "$use"; return 2; }
-  [[ "$days" =~ ^[1-9][0-9]*$ ]] || { say "effect: --days takes a day count"; return 2; }
-  if [[ "$ref" == */*#* ]]; then
-    # shellcheck source=/dev/null
-    declare -F so_pr_view >/dev/null || . "$BENCH_SO_LIB" || return 1
-    info=$(so_pr_view "$ref" "$(so_pr_dir "$ref")" mergedAt '.mergedAt // ""' 2>/dev/null) ||
-      { say "effect: cannot read $ref from its forge"; return 1; }
-    [ -n "$info" ] || { say "effect: $ref is not merged"; return 1; }
-    t=$(date -d "$info" +%s)
-  elif [[ "$ref" =~ ^[0-9]{1,9}$ ]]; then
-    say "effect: $ref reads as a PR number; give it as owner/repo#$ref"; return 2
-  else
-    t=$(throughput_epoch "$ref") || { say "effect: cannot read the time $ref"; return 2; }
-  fi
-  local cmp text=1
-  [ "$json" = 0 ] || text=''
-  cmp=$(throughput_epoch "${compare:-$((t - days * 86400))}") || { say "effect: cannot read the compare time ${compare:-T - $days days}"; return 2; }
-  # a control split within N days of T would hold the change it is the control for
-  [ $(( cmp > t ? cmp - t : t - cmp )) -ge $((days * 86400)) ] || { say "effect: --compare must be $days days or more from the change"; return 2; }
-  kpi_store kpi-effect --ref "$ref" --at "$t" --compare "$cmp" --days "$days" --now "$(now)" --flat "$BENCH_EFFECT_FLAT" ${text:+--text}
 }

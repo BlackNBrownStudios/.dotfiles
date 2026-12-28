@@ -40,6 +40,10 @@ pub fn queue_stats(now: i64) -> Option<String> {
 /// kpi.sh `source_attr`: every claude-acct source over the last BENCH_QUEUE_DAYS days and what each
 /// session and landed item spent from, as compact JSON. A BENCH_PROM_TSV run replays: no point is read.
 pub fn source_attr(now: i64, cache: &Cache) -> Result<String, String> {
+    // the scorecard's one read of it, kept for the sections that follow (counts, models, sources)
+    if let Some(held) = std::env::var("SOURCE_ATTR_JSON").ok().filter(|v| !v.is_empty()) {
+        return Ok(held);
+    }
     let (sources_cmd, holds_cmd, items_cmd) = (
         conf::get("BENCH_SOURCES_CMD"),
         conf::get("BENCH_HOLDS_CMD"),
