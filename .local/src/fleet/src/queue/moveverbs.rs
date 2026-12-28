@@ -26,6 +26,7 @@ use super::{
 use crate::call::{Call, EX_TEMPFAIL};
 use crate::clock;
 use crate::ere::Ere;
+use crate::requeue::REQUEUE_DROPS;
 use crate::store::set::{pair, write_header, Pair};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -35,24 +36,6 @@ const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [-
 /// The exit of a move whose `--if` state no longer holds: the caller read the item a moment ago, and it
 /// moved on since.
 const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers read
-/// The headers a move back to queued drops. Back in the queue, the item runs nowhere: the next start
-/// launches a fresh session and records it, and until then a stale `session:` points shepherd and
-/// fleet-sessions at a window that no longer works it. `sessions:` stays: it is the history of who worked
-/// the item. lane_run goes too, as the next start logs a run of its own, and host:, since the next start may
-/// run it here, and pos, a place in the queue (ar-8246). store-sync keeps a requeue over the run it ended with
-/// the same drops (store_sync::twins).
-pub(crate) const REQUEUE_DROPS: [&str; 9] = [
-    "session",
-    "window",
-    "started",
-    "review",
-    "origin",
-    "lane_run",
-    "host",
-    "desk_start",
-    "pos",
-];
-
 /// A store op's exit as the wrapper's store_rc ended the verb: a busy lock keeps its 75, any other is 1.
 pub(super) fn fatal(rc: i32) -> i32 {
     if rc == EX_TEMPFAIL {

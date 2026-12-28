@@ -13,13 +13,14 @@
 use super::add::Setting;
 use super::addops::die;
 use super::board::{self, NOTES};
-use super::moveverbs::{event, mark, owned, queued_stamps, write, REQUEUE_DROPS};
+use super::moveverbs::{event, mark, owned, queued_stamps, write};
 use super::owners::{self, Ask};
 use super::reopen::{colon, owners_free, CLOSE_DROPS, RETURN_DROPS};
 use super::setrows::{agent_lane, split};
 use super::setverbs::{exclusive, find, transition};
 use super::{hold, store, writers};
 use crate::clock;
+use crate::requeue::REQUEUE_DROPS;
 use crate::store::set::{pair, Pair};
 use std::path::{Path, PathBuf};
 

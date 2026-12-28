@@ -47,6 +47,7 @@ pub mod promtext;
 pub mod proof;
 pub mod queue;
 pub mod release_state;
+pub mod requeue;
 pub mod row_tags;
 pub mod runtypes;
 pub mod sandbox;

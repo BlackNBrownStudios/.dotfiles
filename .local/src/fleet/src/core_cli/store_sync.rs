@@ -12,7 +12,7 @@ use std::io::Write;
 use std::path::Path;
 
 use super::{print_lines, usage};
-use crate::store_sync::{ask, hold, keep_ours, twins, Ctx};
+use crate::store_sync::{keep_ours, merge_ask, merge_hold, twins, Ctx};
 
 /// The engine's die: exit 2 and why, under its name.
 const EX_DIE: i32 = 2; // mechanism: store-sync's die code, the exit its drivers' callers read
@@ -31,7 +31,7 @@ pub fn run(args: &[String]) -> i32 {
     };
     match (verb, rest) {
         ("merge-ask" | "merge-hold", [b, o, t, p]) => {
-            let f = if verb == "merge-ask" { ask::merge } else { hold::merge };
+            let f = if verb == "merge-ask" { merge_ask::merge } else { merge_hold::merge };
             f(&ctx, Path::new(b), Path::new(o), Path::new(t), p)
         }
         ("merge-ask" | "merge-hold", _) => {

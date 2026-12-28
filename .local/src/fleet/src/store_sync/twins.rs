@@ -509,7 +509,7 @@ fn drop_headers(q: &[u8], out: &[u8]) -> Vec<u8> {
         .map(|l| key(&l))
         .filter(|k| !k.is_empty())
         .collect();
-    let drops: BTreeSet<&[u8]> = crate::queue::moveverbs::REQUEUE_DROPS
+    let drops: BTreeSet<&[u8]> = crate::requeue::REQUEUE_DROPS
         .iter()
         .map(|k| k.as_bytes())
         .collect();

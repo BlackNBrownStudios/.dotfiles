@@ -1,13 +1,13 @@
 //! store-sync's rules that read and write git objects, for the bash engine (`.local/bin/store-sync`), which calls
-//! them through `agent-core store-sync` (its `rs`): the ask and hold merge drivers ([`ask`], [`hold`]), the lost-copy
+//! them through `agent-core store-sync` (its `rs`): the ask and hold merge drivers ([`merge_ask`], [`merge_hold`]), the lost-copy
 //! last resort of every driver ([`keep_ours`]), and the queue twins and requeues a merge settles ([`twins`]).
 //!
 //! The engine passes its state in the environment: STORE (the clone), SYNC_DIR (its `.sync`, where `sync.log`
 //! and `lost/` live) and HOST_TAG (the log's host), plus STORE_SYNC_BIN (the engine itself, whose merge-item a
 //! requeue runs). Its lock fds are closed for this process (`rs`), so a git here holds none of them.
 
-pub mod ask;
-pub mod hold;
+pub mod merge_ask;
+pub mod merge_hold;
 pub mod twins;
 
 use std::io::Write;

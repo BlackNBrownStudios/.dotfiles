@@ -25,13 +25,14 @@ use super::add::Setting;
 use super::addcheck::{self, Checks};
 use super::addops::die;
 use super::board::{self, Board, NOTES};
-use super::moveverbs::{event, mark, owned, queued_stamps, world, write, REQUEUE_DROPS};
+use super::moveverbs::{event, mark, owned, queued_stamps, world, write};
 use super::owners::{self, Ask, Item};
 use super::reads::locked;
 use super::setrows::{agent_lane, split};
 use super::setverbs::{env, exclusive, find, transition};
 use super::{gate, hold, store, takes, writers};
 use crate::clock;
+use crate::requeue::REQUEUE_DROPS;
 use crate::store::set::{pair, Pair};
 use std::path::{Path, PathBuf};
 
