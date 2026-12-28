@@ -528,7 +528,7 @@ kinds() {
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 img = jobs["image"]
 fix = [s for s in img["steps"] if s.get("id") == "fix"][0]["run"]
-print("archive" if "git archive -o \"$basetree.tar\" HEAD^1 -- tests .local/src/tmux/patched" in fix else "no archive")
+print("archive" if "git archive -o \"$basetree.tar\" HEAD^1 -- \x27:(glob)tests/*\x27 .local/src/tmux/patched" in fix else "no archive")
 print("compare" if "\"$basetree/tests/docker.sh\" --image" in fix and "fiximage=true" in fix else "no compare")
 seed = [s for s in img["steps"] if s.get("id") == "fix-image"]
 print(seed[0]["if"], seed[0]["uses"], seed[0]["with"]["path"], seed[0]["with"]["seed"]) if seed else print("no seed")

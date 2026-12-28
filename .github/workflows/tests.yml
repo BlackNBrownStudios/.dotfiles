@@ -451,13 +451,14 @@ jobs:
             case $rc in 0) ;; 1) fixbase=true ;; *) echo "fail-before: git diff of the fronts' inputs failed ($rc)" >&2; exit 1 ;; esac
             # The stage the check runs in, and whether the base builds that stage under another tag:
             # each tree's own tests/docker.sh --image hashes what its image is built from. The base's
-            # copy is its tests/ and the patch directory, the whole build input (no binary among them,
-            # and the blobs the head shares are already here).
+            # copy is the files at the top of its tests/ (docker.sh and what it reads) and the patch
+            # directory, the whole build input, so a fix that rewrites many test files fetches none of
+            # their base blobs into this partial clone.
             [ -z "$fixnotes$fixtool" ] || fixkind=rust
             if [ -n "$fix" ]; then
               basetree=$RUNNER_TEMP/fail-before-base
               mkdir -p "$basetree"
-              git archive -o "$basetree.tar" HEAD^1 -- tests .local/src/tmux/patched
+              git archive -o "$basetree.tar" HEAD^1 -- ':(glob)tests/*' .local/src/tmux/patched
               tar -xf "$basetree.tar" -C "$basetree"
               headtag=$(TEST_IMAGE_KIND=$fixkind tests/docker.sh --image)
               basetag=$(TEST_IMAGE_KIND=$fixkind "$basetree/tests/docker.sh" --image)
