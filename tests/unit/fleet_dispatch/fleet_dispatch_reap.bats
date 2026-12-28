@@ -780,6 +780,11 @@ died() {
   stub agent-ask 'exit 1'
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+  # an answered ask whose resume has not run yet still holds its epic: a check queued first would own the row
+  # its resume adds to (ar-11605)
+  stub agent-ask '[ "$1" != resumable ] || printf "Ab12Cd\tgame\trun: echo Epic gm-6 on game | agent-queue add --epic gm-6\trefile\n"'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | paste -sd,)" 'verify-gm-7-4-t2,verify-gm-8-1-t2'
   # their gaps gone too, each gets its second check; the cancelled gm-9 stays spent
   stub agent-ask 'true'
   reconcile_epics
