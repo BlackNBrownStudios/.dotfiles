@@ -668,12 +668,13 @@ remotes() { local r; for r in origin backup; do [ "$r$SYNC_NO_BACKUP" = backup1 
 #   A move back toward queued, or two copies in one state, still conflict. Why: the fleet home moved hc-1428 to
 #   running while razer-laptop ran it to done, and the rename/delete stopped the store (2026-11-30, ar-7188); and the
 #   review copy of ar-9215 won whole over dispatch's running one, so it sat in review with no session (ar-9075).
+# - a queued twin one side kept as slug_twins' oldest name, whose dropped copy the other side then started or closed
+#   (conflict_twins): the twin goes and the moved copy stays whole (ar-11323).
 # Prints the merge commit; rc 1, and nothing written but objects and merge-item's lost/ copy (named by
 # content, so a retry finds it), when any conflict is another kind.
 settle_closes() {
-  local ref="$1" tree p side other base at idx t rc=0 paths=() keep=() mb="" bp win lose how
-  local tmp blob mode
-  declare -A done_at=() move_from=()
+  local ref="$1" tree p side other base at idx t rc=0 paths=() keep=() mb="" bp win lose how tmp blob mode twins=()
+  declare -A done_at=() move_from=() twin_of=()
   tree=$(head -n 1 <<<"$2")
   mapfile -t paths < <(tail -n +2 <<<"$2" | sed '/^$/d')
   [ "${#paths[@]}" -gt 0 ] || return 1
@@ -687,9 +688,10 @@ settle_closes() {
       done_at[${p##*/}]="$side $p"
     done
   done
+  while read -r p side at; do twin_of[${p##*/}]=1 twins+=("${p##*/}") done_at[${at##*/}]=${done_at[${at##*/}]:-"$side $at"}; done < <(conflict_twins "$ref" "$tree" "${paths[@]}")
   for p in "${paths[@]}"; do
     base=${p##*/}
-    [ -z "${done_at[$base]:-}" ] && [ -z "${move_from[$base]:-}" ] || continue
+    [ -z "${done_at[$base]:-}" ] && [ -z "${move_from[$base]:-}" ] && [ -z "${twin_of[$base]:-}" ] || continue
     # One merge base only: merge-tree merges a criss-cross against a virtual base this cannot read.
     [ -n "$mb" ] || { mb=$(g merge-base --all HEAD "$ref") && [ "$(wc -l <<<"$mb")" = 1 ]; } || return 1
     move_from[$base]=$(move_winner "$ref" "$mb" "$base" "${paths[@]}") || return 1
@@ -731,8 +733,8 @@ settle_closes() {
   rm -f "$idx"
   [ "$rc" = 0 ] || return 1
   how="the close kept for"
-  [ "${#move_from[@]}" -eq 0 ] || how=settled
-  g commit-tree "$t" -p HEAD -p "$ref" -m "$3, $how ${keep[*]}"
+  [ "${#move_from[@]}" -eq 0 ] && [ "${#twins[@]}" -eq 0 ] || how=settled
+  g commit-tree "$t" -p HEAD -p "$ref" -m "$3, $how ${keep[*]}${twins[*]:+, a twin dropped: ${twins[*]}}"
 }
 
 # move_winner <ref> <merge base> <file name> <conflict path>... -> `<merge|whole> <winning side> <its
