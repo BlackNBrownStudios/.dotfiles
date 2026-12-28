@@ -53,7 +53,11 @@ fn suites(text: &str) -> BTreeSet<String> {
     out
 }
 
-/// The cases of one suite's TAP that failed or skipped (the workflow fails a skip too), or why it did not run.
+/// The cases of one suite's TAP that failed or skipped (the workflow fails a skip too), or why it did not run. A failed
+/// case carries a digest of its `# ` diagnostic lines, so a case red at both the base and the head counts as new when it
+/// fails differently. Why: with private main red on settings_registry's byte-for-byte case while #719 waited, #7048 and
+/// #7102 each added drift under that same case name, both landed, and their three private halves could then only pass
+/// together (ar-11865). Both sides run in the same clones, so the paths in the diagnostics match.
 fn cases(suite: &str, tap: &str) -> Vec<String> {
     let plan = |l: &str| {
         l.strip_prefix("1..")
@@ -75,10 +79,23 @@ fn cases(suite: &str, tap: &str) -> Vec<String> {
             .map(|(case, _)| format!("{case} (skipped)")),
         _ => None,
     };
-    tap.lines()
-        .filter_map(red)
-        .map(|case| format!("{suite}: {case}"))
-        .collect()
+    let lines: Vec<&str> = tap.lines().collect();
+    let mut out = Vec::new();
+    for (i, l) in lines.iter().copied().enumerate() {
+        let Some(case) = red(l) else { continue };
+        if !l.starts_with("not ok ") {
+            out.push(format!("{suite}: {case}"));
+            continue;
+        }
+        let detail: Vec<&str> = lines[i + 1..]
+            .iter()
+            .take_while(|d| d.starts_with('#'))
+            .copied()
+            .collect();
+        let digest = crate::sha256::hex(detail.join("\n").as_bytes());
+        out.push(format!("{suite}: {case} [detail {}]", &digest[..8]));
+    }
+    out
 }
 
 /// The reds of the head that the base does not have. A suite that skips, did not run or is missing at the head is never
@@ -582,11 +599,28 @@ mod tests {
     #[test]
     fn a_tap_gives_its_red_and_skipped_cases() {
         let tap = "1..4\nok 1 fine\nnot ok 2 a row\n# why\nok 3 later # skip no jq\nok 4 x";
-        assert_eq!(cases("s", tap), ["s: a row", "s: later (skipped)"]);
+        assert_eq!(
+            cases("s", tap),
+            ["s: a row [detail 8cdb7d37]", "s: later (skipped)"]
+        );
         assert_eq!(
             cases("s", "bats: no such file"),
             ["s: did not run (bats: no such file)"]
         );
+    }
+
+    #[test]
+    fn a_case_red_on_both_sides_that_fails_differently_is_new() {
+        let tap = |byte: &str| {
+            format!(
+                "1..1\nnot ok 1 the fixture is the private registry\n# differ: byte {byte}\nok 2 x"
+            )
+        };
+        let base: BTreeSet<String> = cases("s", &tap("43909")).into_iter().collect();
+        let same: BTreeSet<String> = cases("s", &tap("43909")).into_iter().collect();
+        let more: BTreeSet<String> = cases("s", &tap("51200")).into_iter().collect();
+        assert!(new_reds(&base, &same).is_empty());
+        assert_eq!(new_reds(&base, &more).len(), 1);
     }
 
     #[test]
