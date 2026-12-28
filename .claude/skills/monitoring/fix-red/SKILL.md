@@ -17,7 +17,7 @@ A red is a watch tripped, a runner failed, a unit failed, or an error signature 
 
 Use it for one red, from evidence to a merged fix or a stated reason there is no fix. Started by a `red` queue item, or by a human asking why something tripped. A session with no red item of its own, asked about many tripped watches at once, coordinates them instead (section 7); a session holding a `red` item fixes that one red.
 
-Out of scope: why CI keeps failing across runs (`ci-cleanup`), a red CI run on a PR or on main, the playground nightly included (`fix-ci`), adding or changing a watch (`sentinel`), and spend or pace trips, which are the human's decision (`alert` route). The human is here and wants to work through several: `fix`.
+Out of scope: why CI keeps failing across runs (`ci-cleanup`), a red CI run on a PR or on main, the playground nightly included (`fix-ci`), adding or changing a watch (`sentinel`), and spend or pace trips, which are the human's decision (`alert` route). The human is here and wants to pick through faults on several systems one at a time: `fix`.
 
 ## 1. Read the evidence
 
