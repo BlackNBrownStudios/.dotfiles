@@ -433,6 +433,39 @@ shard_step() { awk '/^      - name: Fast tier shard$/ { s = 1 } s && /^        r
   assert_output --partial "(shell: not bash)"
 }
 
+# The list step wrote tests/unit/x.bats while make runs in tests/, so all 30 shards of run 52372271891 ended with no
+# such file, and nothing had ever run the step (#7129).
+@test "every shard's file list resolves from tests/, and the shards together hold each file once" {
+  local step="$BATS_TEST_TMPDIR/list.sh" repo="$BATS_TEST_TMPDIR/repo" tier n f shard shards
+  awk '/^      - name: The shard.s files$/ { s = 1 } s && /^        run: \|$/ { r = 1; next } r && !/^          / { exit } r { sub(/^          /, ""); print }' "$WF" >"$step"
+  [ -s "$step" ]
+  # the whole-suite list is the matrix's second one
+  mapfile -t shards < <(sed -n '/^  fast:$/,/^    steps:/p' "$WF" | grep '^        shard: ' | sed 's/.*||//' | grep -oE '(unit|integ) [0-9]+/[0-9]+')
+  [ "${#shards[@]}" -gt 2 ]
+  mkdir -p "$repo/tests/unit/sub" "$repo/tests/integ" && cd "$repo"
+  git init -q . && git config user.name t && git config user.email t@example.invalid
+  for tier in unit integ; do for n in {1..40}; do : >"tests/$tier/f$n.bats"; done; done
+  : >tests/unit/sub/g.bats
+  printf '# the broad set\nunit/f1.bats   # why\ninteg/f2.bats # why\n' >tests/broad.txt
+  git add -A && git commit -qm base
+  echo edited | tee tests/unit/sub/g.bats >tests/integ/f3.bats
+  git commit -qam edit
+  export RUNNER_TEMP="$BATS_TEST_TMPDIR" GITHUB_ENV="$BATS_TEST_TMPDIR/env"
+  for shard in "${shards[@]}"; do
+    GITHUB_EVENT_NAME=merge_group SHARD=$shard bash -e "$step" >/dev/null
+    while IFS= read -r f; do [ -f "tests/$f" ] || fail "$shard names $f, which is not under tests/"; done <"$RUNNER_TEMP/files"
+    cat "$RUNNER_TEMP/files" >>"$BATS_TEST_TMPDIR/all"
+  done
+  run diff <(sort "$BATS_TEST_TMPDIR/all") <(git ls-files 'tests/*.bats' | sed 's#^tests/##' | sort)
+  assert_success
+  GITHUB_EVENT_NAME=pull_request SHARD='unit 1/1' run bash -e "$step"
+  assert_success
+  assert_output $'unit/f1.bats\nunit/sub/g.bats'
+  GITHUB_EVENT_NAME=pull_request SHARD='integ 1/1' run bash -e "$step"
+  assert_success
+  assert_output $'integ/f2.bats\ninteg/f3.bats'
+}
+
 @test "the skills call passes the anchor's runner choice, fork rule included" {
   local cond
   cond=$(sed -nE 's/^    runs-on: &pool \$\{\{ fromJSON\((.*) && vars\.LINUX_RUNNER_LIGHT \|\| .*$/\1/p' "$WF")

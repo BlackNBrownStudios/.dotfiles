@@ -526,7 +526,7 @@ jobs:
             files=$(git ls-files "tests/$tier/*.bats" | sort | awk -v i="${part%/*}" -v n="${part#*/}" 'NR % n == i % n')
           fi
           [ -n "$files" ] || { echo "::error::no $tier file for shard $part"; exit 1; }
-          printf '%s\n' "$files" | tee "$RUNNER_TEMP/files"
+          sed 's#^tests/##' <<<"$files" | tee "$RUNNER_TEMP/files"   # make runs in tests/
       - uses: ./.github/actions/test-image
         with:
           week: ${{ needs.image.outputs.week }}
