@@ -219,43 +219,47 @@ fn mktemp(log: &Path, name: &str) -> std::io::Result<(std::fs::File, std::path::
     Err(std::io::Error::other("no free temp name"))
 }
 
-/// Write the verb's line to the record; Err is why it is not recorded (the caller still exits 0).
-fn record(verb: &str, unit: &str) -> Result<(), String> {
-    let log = match crate::env_set("AGENT_WEB_EXITS") {
-        Some(l) => l,
+/// Where the record lives: `AGENT_WEB_EXITS`, else the unit's file in the unit-exits store.
+fn record_path(unit: &str) -> Result<String, String> {
+    match crate::env_set("AGENT_WEB_EXITS") {
+        Some(l) => Ok(l),
         None => match agent_core::store_write_dir!("unit-exits") {
-            Ok(d) => format!("{}/{unit}.jsonl", d.display()),
+            Ok(d) => Ok(format!("{}/{unit}.jsonl", d.display())),
             Err(e) => {
                 eprintln!("store_dir: {e}");
-                return Err("the unit-exits store has no path".into());
+                Err("the unit-exits store has no path".into())
             }
         },
-    };
-    let log = Path::new(&log);
+    }
+}
+
+/// The line for this verb; None when an exec-condition stop leaves nothing to record.
+fn verb_line(verb: &str, unit: &str, service_result: &str, now: i64) -> Option<Value> {
     let host = crate::hosts::short_name();
-    let now = crate::clock::now();
     let at = crate::clock::utc_z(now);
-    let service_result = crate::var("SERVICE_RESULT");
-    let line = match verb {
+    Some(match verb {
         "start" => start_line(&at, &host),
         _ => {
             let f = reason_file(unit);
             if service_result == "exec-condition" {
                 let _ = std::fs::remove_file(&f);
-                return Ok(());
+                return None;
             }
             let reason = take_reason(&f, now);
             stop_line(
                 &at,
                 &host,
-                &service_result,
+                service_result,
                 &crate::var("EXIT_CODE"),
                 &crate::var("EXIT_STATUS"),
                 &reason,
             )
         }
-    };
+    })
+}
 
+/// Add the line to the record: a failed stop folds into the previous failure, anything else appends.
+fn store_line(log: &Path, verb: &str, service_result: &str, line: &Value) -> Result<(), String> {
     // dirname: a bare file name's directory is `.`.
     let dir = log
         .parent()
@@ -268,7 +272,7 @@ fn record(verb: &str, unit: &str) -> Result<(), String> {
     let folded = if failed && agent_core::files::nonempty(log) {
         std::fs::read(log)
             .ok()
-            .and_then(|b| fold(&String::from_utf8_lossy(&b), &line))
+            .and_then(|b| fold(&String::from_utf8_lossy(&b), line))
     } else {
         None
     };
@@ -282,6 +286,11 @@ fn record(verb: &str, unit: &str) -> Result<(), String> {
         None => agent_core::files::append(log, &format!("{}\n", line.to_json()))
             .map_err(|_| format!("cannot append to {}", log.display()))?,
     }
+    Ok(())
+}
+
+/// Keep the record to its last KEEP lines.
+fn trim_log(log: &Path) {
     if let Ok(b) = std::fs::read(log) {
         if b.iter().filter(|c| **c == b'\n').count() > KEEP {
             let body = trimmed(&String::from_utf8_lossy(&b));
@@ -290,6 +299,19 @@ fn record(verb: &str, unit: &str) -> Result<(), String> {
             }
         }
     }
+}
+
+/// Write the verb's line to the record; Err is why it is not recorded (the caller still exits 0).
+fn record(verb: &str, unit: &str) -> Result<(), String> {
+    let log = record_path(unit)?;
+    let log = Path::new(&log);
+    let now = crate::clock::now();
+    let service_result = crate::var("SERVICE_RESULT");
+    let Some(line) = verb_line(verb, unit, &service_result, now) else {
+        return Ok(());
+    };
+    store_line(log, verb, &service_result, &line)?;
+    trim_log(log);
     Ok(())
 }
 

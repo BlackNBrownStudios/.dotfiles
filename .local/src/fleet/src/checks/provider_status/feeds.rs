@@ -92,15 +92,6 @@ fn alt<'a>(a: &'a Value, b: &'a Value) -> &'a Value {
     }
 }
 
-/// jq's `.[]?`: an array's items, an object's values, nothing for anything else.
-fn each(v: &Value) -> Vec<&Value> {
-    match v {
-        Value::Arr(a) => a.iter().collect(),
-        Value::Obj(kv) => kv.iter().map(|(_, v)| v).collect(),
-        _ => Vec::new(),
-    }
-}
-
 fn incident(name: Value, impact: &str, components: Vec<Value>, shortlink: Value) -> Value {
     Value::obj(vec![
         ("name", name),
@@ -134,7 +125,9 @@ fn incidentio(text: &str) -> Option<String> {
             _ => return None,
         };
         let mut comps = Vec::new();
-        for c in each(idx(i, "affected_components")?) {
+        for c in
+            crate::sessions::prs_store::each(idx(i, "affected_components")?).unwrap_or_default()
+        {
             comps.push(Value::obj(vec![("name", idx(c, "name")?.clone())]));
         }
         let url = alt(idx(i, "url")?, &Value::Null).clone();
@@ -258,7 +251,7 @@ fn chain(sys: &Systems, id: &Value, n: u32) -> Option<Vec<Value>> {
 /// UTF-16 with a byte order mark, as `iconv -f UTF-16` reads it: the mark picks the byte order and
 /// goes; None for an odd length or a lone surrogate.
 fn utf16(b: &[u8]) -> Option<String> {
-    if b.len() % 2 != 0 {
+    if !b.len().is_multiple_of(2) {
         return None;
     }
     let be = b.starts_with(&[0xfe, 0xff]);

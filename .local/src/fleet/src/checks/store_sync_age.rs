@@ -47,8 +47,8 @@ struct Opts {
     notes_log: String,
 }
 
-pub fn cli(args: &[String]) -> i32 {
-    let home = crate::var("HOME");
+/// The flags and log path from the command line; Err is the exit code.
+fn parse_opts(args: &[String], home: &str) -> Result<Opts, i32> {
     let root = crate::var_or("AGENT_STORE_DIR", &format!("{home}/.agent"));
     let mut o = Opts {
         max_min: MAX_MIN.to_string(),
@@ -67,19 +67,58 @@ pub fn cli(args: &[String]) -> i32 {
         match a.as_str() {
             "--max-min" => match it.next() {
                 Some(v) => o.max_min = v.clone(),
-                None => return usage("--max-min needs a number"),
+                None => return Err(usage("--max-min needs a number")),
             },
             "--origin" => o.origin = true,
             "--peers" => o.peers = true,
             "--notes" => o.notes = true,
             "--if-peer" => o.if_peer = true,
-            f if f.starts_with('-') => return usage(&format!("unknown flag {f}")),
+            f if f.starts_with('-') => return Err(usage(&format!("unknown flag {f}"))),
             _ => o.log = a.clone(),
         }
     }
     if o.max_min.is_empty() || !o.max_min.bytes().all(|b| b.is_ascii_digit()) {
-        return usage("--max-min wants whole minutes");
+        return Err(usage("--max-min wants whole minutes"));
     }
+    Ok(o)
+}
+
+/// Appends the notes store's line after the agent store's lines; returns the combined exit code.
+fn add_notes_line(o: &Opts, home: &str, out: &mut Vec<String>, rc: i32) -> i32 {
+    // A real red on one side must not hide behind the other side's unreadable line (the
+    // companion reads any `unreadable:` line as could-not-check), so that line is labelled with
+    // its store.
+    let (mut nline, nok) = local_age(o, &o.notes_log, "notes ", home);
+    if !nok && !nline.starts_with("unreadable:") {
+        *out = std::mem::take(out)
+            .into_iter()
+            .map(|l| match l.strip_prefix("unreadable: ") {
+                Some(rest) => format!("agent store: unreadable: {rest}"),
+                None => l,
+            })
+            .collect();
+    }
+    if rc != 0
+        && !out.iter().any(|l| l.starts_with("unreadable: "))
+        && nline.starts_with("unreadable:")
+    {
+        nline = format!("notes store: {nline}");
+    }
+    out.push(nline);
+    print_lines(out);
+    if rc != 0 {
+        rc
+    } else {
+        i32::from(!nok)
+    }
+}
+
+pub fn cli(args: &[String]) -> i32 {
+    let home = crate::var("HOME");
+    let o = match parse_opts(args, &home) {
+        Ok(o) => o,
+        Err(rc) => return rc,
+    };
     let (mut agent_skip, mut notes_skip) = (false, false);
     if o.if_peer {
         agent_skip = !Path::new(&format!("{}/peer", dirname(&o.log))).is_file();
@@ -100,33 +139,7 @@ pub fn cli(args: &[String]) -> i32 {
         print_lines(&out);
         return rc;
     }
-
-    // The notes store's line goes after the agent store's. A real red on one side must not hide
-    // behind the other side's unreadable line (the companion reads any `unreadable:` line as
-    // could-not-check), so that line is labelled with its store.
-    let (mut nline, nok) = local_age(&o, &o.notes_log, "notes ", &home);
-    if !nok && !nline.starts_with("unreadable:") {
-        out = out
-            .into_iter()
-            .map(|l| match l.strip_prefix("unreadable: ") {
-                Some(rest) => format!("agent store: unreadable: {rest}"),
-                None => l,
-            })
-            .collect();
-    }
-    if rc != 0
-        && !out.iter().any(|l| l.starts_with("unreadable: "))
-        && nline.starts_with("unreadable:")
-    {
-        nline = format!("notes store: {nline}");
-    }
-    out.push(nline);
-    print_lines(&out);
-    if rc != 0 {
-        rc
-    } else {
-        i32::from(!nok)
-    }
+    add_notes_line(&o, &home, &mut out, rc)
 }
 
 fn usage(why: &str) -> i32 {
@@ -326,6 +339,41 @@ fn lost_files(dir: &str) -> Vec<String> {
         .collect()
 }
 
+/// Asks each joined worker for its verdict: (red lines, names that did not answer).
+fn ask_peers(o: &Opts, roster: &str) -> (Vec<String>, Vec<String>) {
+    let peers = hosts::but(&crate::json::values(roster), &hosts::this_host());
+    let host_run = hosts::host_run();
+    let (mut red, mut quiet) = (Vec::new(), Vec::new());
+    for name in peers {
+        // A worker that never joined the store (no .sync/peer) has no sync to judge; one that joined
+        // and cannot be read is as stuck as a stale one. Its last line, stderr too, says why.
+        // --notes rides along: the worker's notes store is judged beside its agent store (ar-7897).
+        let mut argv = vec![
+            host_run.as_str(),
+            name.as_str(),
+            ME,
+            "--if-peer",
+            "--max-min",
+            o.max_min.as_str(),
+        ];
+        if o.notes {
+            argv.push("--notes");
+        }
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", r#"exec "$@" 2>&1"#, "sh"])
+            .args(&argv)
+            .env("FLEET_HOSTS_JSON", roster)
+            .stdin(Stdio::null());
+        let (code, out) = crate::code_and_out(&mut cmd);
+        match code {
+            0 => {}
+            hosts::SSH_LOST => quiet.push(name),
+            _ => red.push(format!("{name}: {}", red_text(&out))),
+        }
+    }
+    (red, quiet)
+}
+
 /// The agent store's lines, here and with --peers on every joined worker; its exit code.
 fn agent_verdict(o: &Opts, home: &str) -> (Vec<String>, i32) {
     let (mut mine, ok) = local_age(o, &o.log, "", home);
@@ -347,36 +395,7 @@ fn agent_verdict(o: &Opts, home: &str) -> (Vec<String>, i32) {
         }
         return (vec![mine, format!("also: {why}")], rc);
     }
-    let peers = hosts::but(&crate::json::values(&roster), &hosts::this_host());
-    let host_run = hosts::host_run();
-    let (mut red, mut quiet) = (Vec::new(), Vec::new());
-    for name in peers {
-        // A worker that never joined the store (no .sync/peer) has no sync to judge; one that joined
-        // and cannot be read is as stuck as a stale one. Its last line, stderr too, says why.
-        // --notes rides along: the worker's notes store is judged beside its agent store (ar-7897).
-        let mut argv = vec![
-            host_run.as_str(),
-            name.as_str(),
-            ME,
-            "--if-peer",
-            "--max-min",
-            o.max_min.as_str(),
-        ];
-        if o.notes {
-            argv.push("--notes");
-        }
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", r#"exec "$@" 2>&1"#, "sh"])
-            .args(&argv)
-            .env("FLEET_HOSTS_JSON", &roster)
-            .stdin(Stdio::null());
-        let (code, out) = crate::code_and_out(&mut cmd);
-        match code {
-            0 => {}
-            hosts::SSH_LOST => quiet.push(name),
-            _ => red.push(format!("{name}: {}", red_text(&out))),
-        }
-    }
+    let (red, quiet) = ask_peers(o, &roster);
     let mut lines: Vec<String> = red
         .iter()
         .map(|r| format!("store sync red on {r}"))
@@ -451,7 +470,7 @@ mod tests {
     fn a_problem_line_is_cut_to_200_bytes_on_a_character() {
         let long = format!("[t] [h] ERROR: {}", "e".repeat(300));
         assert_eq!(newest(&long).1.map(str::len), Some(200));
-        assert_eq!(head_bytes("aé", 2), "a");
+        assert_eq!(head_bytes("a\u{e9}", 2), "a");
     }
 
     #[test]

@@ -76,25 +76,23 @@ fn parse_args(args: &[String]) -> Result<Opts, i32> {
     Ok(o)
 }
 
-fn run(o: &Opts) -> Result<i32, String> {
-    let proj = o.proj.as_str();
-    let map = project_map::map_path();
-    if !map.is_file() {
-        return Err("no project map".into());
-    }
-    let raw = std::fs::read_to_string(&map)
-        .ok()
-        .and_then(|t| json::parse(&t))
-        .unwrap_or(Value::Null);
-    let reg = scope::registry();
+/// The checkout and GitHub facts one run reads and writes against.
+struct Site {
+    repo: String,
+    repo_key: String,
+    slug: String,
+    root: String,
+}
 
-    let repo_key = scope::repo_name(&reg, proj);
-    if repo_key != proj && !scope::field(&reg, &repo_key, "lab").is_empty() {
+/// Resolve the project's checkout, GitHub slug and lab root, or say why it cannot be done.
+fn locate(proj: &str, reg: &project_map::Registry) -> Result<Site, String> {
+    let repo_key = scope::repo_name(reg, proj);
+    if repo_key != proj && !scope::field(reg, &repo_key, "lab").is_empty() {
         return Err(format!(
             "{proj} shares {repo_key}'s checkout; run it for {repo_key}, which covers {proj}"
         ));
     }
-    let repo = scope::repo_path(&reg, proj);
+    let repo = scope::repo_path(reg, proj);
     if repo.is_empty() || !Path::new(&repo).join(".git").is_dir() {
         return Err(format!("{proj} has no checkout"));
     }
@@ -104,7 +102,7 @@ fn run(o: &Opts) -> Result<i32, String> {
             "{proj}'s checkout has no GitHub origin, so no runs or Deployments to read"
         ));
     }
-    let lab = scope::field(&reg, proj, "lab");
+    let lab = scope::field(reg, proj, "lab");
     if lab.is_empty() {
         return Err(format!(
             "{proj} has no lab, so no versions/ to write the ledger in"
@@ -119,11 +117,17 @@ fn run(o: &Opts) -> Result<i32, String> {
         };
         return Err(format!("no lab project dir for {proj} under {under}"));
     }
-    let ledger_path = format!("{root}/{proj}/versions/legacy.md");
-    let rs = release_state()?;
+    Ok(Site {
+        repo,
+        repo_key,
+        slug,
+        root,
+    })
+}
 
-    // The projects covered: <project> and the ones that name it as their repo, or <project> alone
-    // in a repo with no ledger of its own.
+/// The projects covered: <project> and the ones that name it as their repo, or <project> alone
+/// in a repo with no ledger of its own.
+fn covered_projects(reg: &project_map::Registry, proj: &str, repo_key: &str) -> Vec<String> {
     let mut projects: Vec<String> = if repo_key == proj {
         reg.lab_names(proj)
             .into_iter()
@@ -135,9 +139,12 @@ fn run(o: &Opts) -> Result<i32, String> {
     if projects.is_empty() {
         projects.push(proj.to_string());
     }
+    projects
+}
 
-    // Every tag each project owns, with its provenance, tagged with the project. The first call
-    // fetches the remote's tags; its stderr names a fetch that failed.
+/// Every tag each project owns, with its provenance, tagged with the project. The first call
+/// fetches the remote's tags; its stderr names a fetch that failed.
+fn collect_tags(rs: &str, projects: &[String]) -> Result<Vec<Value>, String> {
     let mut tags: Vec<Value> = Vec::new();
     for (i, p) in projects.iter().enumerate() {
         let mut args = vec!["provenance".to_string()];
@@ -145,22 +152,29 @@ fn run(o: &Opts) -> Result<i32, String> {
             args.push("--fetch".into());
         }
         args.push(p.clone());
-        let rows = provenance(&rs, &args, Stdio::inherit())
+        let rows = provenance(rs, &args, Stdio::inherit())
             .ok_or_else(|| format!("release-state provenance {p} failed"))?;
         tags.extend(rows.into_iter().map(|mut r| {
             r.put("project", json::text(p));
             r
         }));
     }
-    let tagmap = tag_map(&tags);
+    Ok(tags)
+}
 
-    // Where the line starts: the oldest flow tag of <project>. A run with no tag before it is
-    // legacy; with no flow tag yet, every run is.
-    let start = line_start(&tags, proj);
-
-    let workflows = workflows(&raw, &repo_key, &projects);
+/// The release runs that are legacy, newest first. A run's tag is its head branch when that is a
+/// tag one of the projects owns; a tag owned by none of them is another product's, and the run is
+/// left out.
+fn legacy_runs_of(
+    site: &Site,
+    raw: &Value,
+    projects: &[String],
+    tagmap: &HashMap<String, Value>,
+    start: Option<f64>,
+) -> Result<Vec<Value>, String> {
+    let (repo, slug) = (&site.repo, &site.slug);
     let mut runs: Vec<Value> = Vec::new();
-    for wf in &workflows {
+    for wf in &workflows(raw, &site.repo_key, projects) {
         let filter = format!(
             ".workflow_runs[] | {{id, workflow: \"{wf}\", branch: .head_branch, event, status, conclusion, created_at, url: .html_url}}"
         );
@@ -171,36 +185,65 @@ fn run(o: &Opts) -> Result<i32, String> {
         .ok_or_else(|| format!("could not list the runs of {wf} in {slug}"))?;
         runs.extend(page);
     }
-
-    // A run's tag is its head branch when that is a tag one of the projects owns; a tag owned by
-    // none of them is another product's, and the run is left out.
     let is_tag = |b: &str| {
         let mut c = Command::new("git");
-        c.args(["-C", &repo, "rev-parse", "-q", "--verify"])
+        c.args(["-C", repo.as_str(), "rev-parse", "-q", "--verify"])
             .arg(format!("refs/tags/{b}"))
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         crate::status(&mut c).is_ok_and(|s| s.success())
     };
-    let legacy_runs = newest_first(
+    Ok(newest_first(
         runs.iter()
-            .filter_map(|r| classify(r, &tagmap, start, &is_tag))
+            .filter_map(|r| classify(r, tagmap, start, &is_tag))
             .filter(|r| r.at("provenance").as_str() == Some("legacy"))
             .collect(),
-    );
+    ))
+}
 
-    // Deployments: each one's version (its description, else its ref) held to the provenance of
-    // the project whose target it records; a job environment no target names (`steam`, `cut`)
-    // goes to the project owning the version's tag, else the repo's own project.
+/// Each (version, recorded) pair's provenance per owning project, keyed `project\tvalue\tat`.
+/// release-state places a version with no x.y.z by its date.
+fn provenance_map(
+    rs: &str,
+    deploys: &[Value],
+    epochs: &[i64],
+) -> Result<HashMap<String, Value>, String> {
+    let owners_seen: BTreeSet<String> = deploys.iter().map(|d| d.at("project").text()).collect();
+    let mut pm: HashMap<String, Value> = HashMap::new();
+    for p in &owners_seen {
+        let mut args = vec!["provenance".to_string(), "--dated".into(), p.clone()];
+        args.extend(dated_pairs(deploys, epochs, p));
+        let rows = provenance(rs, &args, Stdio::null())
+            .ok_or_else(|| format!("release-state provenance {p} failed"))?;
+        for r in rows {
+            let key = format!("{p}\t{}\t{}", r.at("value").text(), r.at("at").text());
+            pm.insert(key, r.at("provenance").clone());
+        }
+    }
+    Ok(pm)
+}
+
+/// Deployments: each one's version (its description, else its ref) held to the provenance of
+/// the project whose target it records; a job environment no target names (`steam`, `cut`)
+/// goes to the project owning the version's tag, else the repo's own project. Keeps the legacy
+/// ones, newest first, each with its newest status (one call each).
+fn legacy_deploys_of(
+    site: &Site,
+    raw: &Value,
+    rs: &str,
+    projects: &[String],
+    tagmap: &HashMap<String, Value>,
+) -> Result<Vec<Value>, String> {
+    let slug = &site.slug;
     let deploys_raw = gh_pages(
         &format!("repos/{slug}/deployments?per_page={GH_PAGE}"),
         DEPLOY_JQ,
     )
     .ok_or_else(|| format!("could not list the Deployments of {slug}"))?;
-    let own = owners(&raw);
+    let own = owners(raw);
     let deploys: Vec<Value> = deploys_raw
         .into_iter()
-        .map(|d| deploy_row(d, &own, &tagmap, &repo_key))
+        .map(|d| deploy_row(d, &own, tagmap, &site.repo_key))
         .collect();
     let hold_err = || format!("could not hold the Deployments of {slug} to their provenance");
     let epochs: Vec<i64> = deploys
@@ -208,20 +251,8 @@ fn run(o: &Opts) -> Result<i32, String> {
         .map(|d| fromdate(d.at("created_at")))
         .collect::<Option<_>>()
         .ok_or_else(hold_err)?;
-    let owners_seen: BTreeSet<String> = deploys.iter().map(|d| d.at("project").text()).collect();
-    let mut pm: HashMap<String, Value> = HashMap::new();
-    for p in &owners_seen {
-        // Each (version, recorded) pair: release-state places a version with no x.y.z by its date.
-        let mut args = vec!["provenance".to_string(), "--dated".into(), p.clone()];
-        args.extend(dated_pairs(&deploys, &epochs, p));
-        let rows = provenance(&rs, &args, Stdio::null())
-            .ok_or_else(|| format!("release-state provenance {p} failed"))?;
-        for r in rows {
-            let key = format!("{p}\t{}\t{}", r.at("value").text(), r.at("at").text());
-            pm.insert(key, r.at("provenance").clone());
-        }
-    }
-    let legacy_deploys = newest_first(
+    let pm = provenance_map(rs, &deploys, &epochs)?;
+    let legacy = newest_first(
         deploys
             .into_iter()
             .zip(&epochs)
@@ -235,45 +266,101 @@ fn run(o: &Opts) -> Result<i32, String> {
             })
             .collect(),
     );
-
-    // Each legacy Deployment's newest status, one call each.
-    let legacy_deploys: Vec<Value> = legacy_deploys
+    Ok(legacy
         .into_iter()
         .map(|mut d| {
-            let st = deploy_state(&slug, &d.at("id").text());
+            let st = deploy_state(slug, &d.at("id").text());
             d.put("state", Value::Str(st));
             d
         })
-        .collect();
+        .collect())
+}
+
+/// Copy each legacy run's log zip once. A 404 or 410 is a log GitHub no longer keeps.
+fn copy_logs(
+    o: &Opts,
+    slug: &str,
+    dest: &str,
+    runs: &[Value],
+) -> Result<(Vec<(String, String)>, Counts), String> {
+    if o.logs && !o.dry && (std::fs::create_dir_all(dest).is_err() || !writable(dest)) {
+        return Err(format!("cannot write {dest}"));
+    }
+    let mut n = Counts::default();
+    let mut logs: Vec<(String, String)> = Vec::new();
+    for r in runs {
+        let id = r.at("id").text();
+        let word = log_copy(o, slug, dest, &id, &r.at("status").text(), &mut n);
+        logs.push((id, word.into()));
+    }
+    Ok((logs, n))
+}
+
+/// Print the ledger on a dry run, else write it to `ledger_path`.
+fn emit_ledger(dry: bool, ledger_path: &str, text: &str) -> Result<(), String> {
+    if dry {
+        print!("{text}");
+        return Ok(());
+    }
+    let wrote = Path::new(ledger_path)
+        .parent()
+        .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
+        && std::fs::write(ledger_path, text).is_ok();
+    if !wrote {
+        return Err(format!("cannot write {ledger_path}"));
+    }
+    println!("wrote {ledger_path}");
+    Ok(())
+}
+
+/// Where each covered project's release line starts, for the ledger header.
+fn line_starts(reg: &project_map::Registry, projects: &[String]) -> String {
+    projects
+        .iter()
+        .map(|p| match scope::field(reg, p, "releaseFrom") {
+            f if f.is_empty() => format!("{p} has no line yet"),
+            f => format!("{p} starts its line at {f}"),
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn run(o: &Opts) -> Result<i32, String> {
+    let proj = o.proj.as_str();
+    let map = project_map::map_path();
+    if !map.is_file() {
+        return Err("no project map".into());
+    }
+    let raw = std::fs::read_to_string(&map)
+        .ok()
+        .and_then(|t| json::parse(&t))
+        .unwrap_or(Value::Null);
+    let reg = scope::registry();
+    let site = locate(proj, &reg)?;
+    let root = &site.root;
+    let ledger_path = format!("{root}/{proj}/versions/legacy.md");
+    let rs = release_state()?;
+    let projects = covered_projects(&reg, proj, &site.repo_key);
+    let tags = collect_tags(&rs, &projects)?;
+    let tagmap = tag_map(&tags);
+
+    // Where the line starts: the oldest flow tag of <project>. A run with no tag before it is
+    // legacy; with no flow tag yet, every run is.
+    let start = line_start(&tags, proj);
+    let legacy_runs = legacy_runs_of(&site, &raw, &projects, &tagmap, start)?;
+    let legacy_deploys = legacy_deploys_of(&site, &raw, &rs, &projects, &tagmap)?;
     let unread = legacy_deploys
         .iter()
         .filter(|d| d.at("state").as_str() == Some("not read"))
         .count();
 
-    // Copy each legacy run's log zip once. A 404 or 410 is a log GitHub no longer keeps.
     let dest = format!(
         "{}/{proj}",
         crate::var_or("RELEASE_ARCHIVE_DIR", ARCHIVE_DIR)
     );
-    if o.logs && !o.dry && (std::fs::create_dir_all(&dest).is_err() || !writable(&dest)) {
-        return Err(format!("cannot write {dest}"));
-    }
-    let mut n = Counts::default();
-    let mut logs: Vec<(String, String)> = Vec::new();
-    for r in &legacy_runs {
-        let id = r.at("id").text();
-        let word = log_copy(o, &slug, &dest, &id, &r.at("status").text(), &mut n);
-        logs.push((id, word.into()));
-    }
+    let (logs, n) = copy_logs(o, &site.slug, &dest, &legacy_runs)?;
 
-    let lines = projects
-        .iter()
-        .map(|p| match scope::field(&reg, p, "releaseFrom") {
-            f if f.is_empty() => format!("{p} has no line yet"),
-            f => format!("{p} starts its line at {f}"),
-        })
-        .collect::<Vec<_>>()
-        .join("; ");
+    let lines = line_starts(&reg, &projects);
     let l = Ledger {
         proj,
         dest: &dest,
@@ -284,19 +371,7 @@ fn run(o: &Opts) -> Result<i32, String> {
         logs: &logs,
         deploys: &legacy_deploys,
     };
-    let text = l.render();
-    if o.dry {
-        print!("{text}");
-    } else {
-        let wrote = Path::new(&ledger_path)
-            .parent()
-            .is_some_and(|d| std::fs::create_dir_all(d).is_ok())
-            && std::fs::write(&ledger_path, &text).is_ok();
-        if !wrote {
-            return Err(format!("cannot write {ledger_path}"));
-        }
-        println!("wrote {ledger_path}");
-    }
+    emit_ledger(o.dry, &ledger_path, &l.render())?;
     let (ntags, nall) = (legacy_count(&tags), tags.len());
     println!(
         "{TOOL} {proj}: tags {ntags} legacy of {nall}, runs {}, logs copied {}, already archived {}, expired {}, failed {}, deployments {}, statuses not read {unread}",
@@ -671,10 +746,21 @@ struct Ledger<'a> {
 }
 
 impl Ledger<'_> {
+    /// The ledger text: header, then the tags, runs and Deployments tables.
     fn render(&self) -> String {
+        let mut out = self.header();
+        self.tags_table(&mut out);
+        self.runs_table(&mut out);
+        self.deploys_table(&mut out);
+        out.push(String::new());
+        out.join("\n")
+    }
+
+    /// The title, provenance note, summary line and the Tags table head.
+    fn header(&self) -> Vec<String> {
         let (proj, dest) = (self.proj, self.dest);
         let nlogs = self.logs.iter().filter(|(_, w)| w == "archived").count();
-        let mut out = vec![
+        vec![
             format!("# Legacy releases: {proj}"),
             String::new(),
             format!("<!-- written by release-legacy-archive {proj}; rerun it, never edit this file by hand -->"),
@@ -693,7 +779,11 @@ impl Ledger<'_> {
             String::new(),
             "| Tag | Project | Tagger | Date | Commit |".into(),
             "|---|---|---|---|---|".into(),
-        ];
+        ]
+    }
+
+    /// One row per legacy tag, newest first.
+    fn tags_table(&self, out: &mut Vec<String>) {
         let legacy: Vec<Value> = self
             .tags
             .iter()
@@ -723,6 +813,10 @@ impl Ledger<'_> {
                 t.or("tagger", &lightweight).text()
             ));
         }
+    }
+
+    /// The Release runs section: heading, table head and one row per legacy run.
+    fn runs_table(&self, out: &mut Vec<String>) {
         out.extend([
             String::new(),
             "## Release runs".into(),
@@ -751,6 +845,10 @@ impl Ledger<'_> {
                 logs.get(id.as_str()).copied().unwrap_or("-")
             ));
         }
+    }
+
+    /// The Deployments section: heading, table head and one row per legacy Deployment.
+    fn deploys_table(&self, out: &mut Vec<String>) {
         out.extend([
             String::new(),
             "## Deployments".into(),
@@ -769,8 +867,6 @@ impl Ledger<'_> {
                 json::or_dash(d.at("build"))
             ));
         }
-        out.push(String::new());
-        out.join("\n")
     }
 }
 

@@ -15,6 +15,10 @@ pub mod token_expiry;
 /// This binary's own name: run under it, the first argument names the check.
 pub const BIN: &str = "fleet-checks";
 
+/// The Prometheus endpoint prom.sh falls back to when CC_PROM_URL is set nowhere: it never answers, so a
+/// check names the gap, and a test's curl stub answers for it (boot-cause, runner-host-dark).
+pub(crate) const PROM_FALLBACK: &str = "https://prometheus.example.com";
+
 /// Each check's name, the `.local/bin` link it runs under, and its entry: the arguments after the
 /// name, and the exit code.
 pub const CHECKS: &[(&str, crate::front::Verb)] = &[

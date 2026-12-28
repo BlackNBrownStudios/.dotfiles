@@ -30,7 +30,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const TOKEN_WARN_DAYS: i64 = 30; // mechanism: the renew lead time a human needs, the doc's window
-const DAY_SECS: i64 = 86400; // mechanism: seconds in a day
 const USAGE: &str = "usage: token-expiry [--require <entry>...]";
 const LOCKED: &str = "unreadable: rbw locked while tokens were read (rbw unlock)";
 
@@ -71,72 +70,106 @@ pub fn check(require: &[String], local: Option<&Path>) -> i32 {
             return 2;
         }
     };
-    let mut ok = 0;
-    let (mut seen, mut have) = (HashSet::new(), HashSet::new());
-    let mut lines = Vec::new();
+    let mut scan = match scan_entries(&list, &renew, now) {
+        Ok(sc) => sc,
+        Err(rc) => return rc,
+    };
+    if !unlocked() {
+        println!("{LOCKED}");
+        return 2;
+    }
+    scan.missing(require, &renew);
+    if !scan.lines.is_empty() {
+        for l in &scan.lines {
+            println!("{l}");
+        }
+        return 1;
+    }
+    println!("{} tokens good", scan.ok);
+    0
+}
+
+/// What reading every rbw entry found: problem lines, the good count, the entry names with a date
+/// (`seen`) and all entry names (`have`).
+struct Scan {
+    ok: u32,
+    seen: HashSet<String>,
+    have: HashSet<String>,
+    lines: Vec<String>,
+}
+
+impl Scan {
+    /// A line for each required name that has no dated entry.
+    fn missing(&mut self, require: &[String], renew: &Path) {
+        for r in require {
+            if self.seen.contains(r) {
+                continue;
+            }
+            if self.have.contains(r) {
+                self.lines.push(format!(
+                    "token: {r} carries no expires date: add expires: YYYY-MM-DD to its notes"
+                ));
+            } else {
+                self.lines
+                    .push(format!("no token: {r} ({})", renew_cmd(renew, r)));
+            }
+        }
+    }
+}
+
+/// Judge one entry's expiry value against `now`, counting it good or adding its problem line.
+fn judge_expiry(scan: &mut Scan, name: &str, val: &str, renew: &Path, now: i64) {
+    match date_prefix(val).and_then(|d| day_epoch(d).map(|e| (d, e))) {
+        Some((exp, end)) => {
+            let days = (end - now) / crate::outcome_rows::DAY;
+            if end < now {
+                scan.lines.push(format!(
+                    "token: {name} expired {exp}: {}",
+                    renew_cmd(renew, name)
+                ));
+            } else if days <= TOKEN_WARN_DAYS {
+                scan.lines.push(format!(
+                    "token: {name} expires {exp}, in {days}d: {}",
+                    renew_cmd(renew, name)
+                ));
+            } else {
+                scan.ok += 1;
+            }
+        }
+        None => scan.lines.push(format!(
+            "token: {name} has an unreadable expiry (expires: {val}): write it as YYYY-MM-DD"
+        )),
+    }
+}
+
+/// Read each listed entry from rbw; Err carries the exit code after its message was printed.
+fn scan_entries(list: &str, renew: &Path, now: i64) -> Result<Scan, i32> {
+    let mut scan = Scan {
+        ok: 0,
+        seen: HashSet::new(),
+        have: HashSet::new(),
+        lines: Vec::new(),
+    };
     for (id, name) in list.lines().filter_map(entry) {
         let raw = match rbw_get(&id) {
             Some(r) => r,
             None if !unlocked() => {
                 println!("{LOCKED}");
-                return 2;
+                return Err(2);
             }
             None => {
                 println!("unreadable: rbw could not read the entry {name}");
-                return 2;
+                return Err(2);
             }
         };
-        have.insert(name.clone());
+        scan.have.insert(name.clone());
         let Some(val) = expires(&raw).filter(|v| !v.is_empty() && !never(v)) else {
             continue;
         };
-        seen.insert(name.clone());
-        match date_prefix(&val).and_then(|d| day_epoch(d).map(|e| (d, e))) {
-            Some((exp, end)) => {
-                let days = (end - now) / DAY_SECS;
-                if end < now {
-                    lines.push(format!(
-                        "token: {name} expired {exp}: {}",
-                        renew_cmd(&renew, &name)
-                    ));
-                } else if days <= TOKEN_WARN_DAYS {
-                    lines.push(format!(
-                        "token: {name} expires {exp}, in {days}d: {}",
-                        renew_cmd(&renew, &name)
-                    ));
-                } else {
-                    ok += 1;
-                }
-            }
-            None => lines.push(format!(
-                "token: {name} has an unreadable expiry (expires: {val}): write it as YYYY-MM-DD"
-            )),
-        }
+        scan.seen.insert(name.clone());
+        judge_expiry(&mut scan, &name, &val, renew, now);
     }
-    if !unlocked() {
-        println!("{LOCKED}");
-        return 2;
-    }
-    for r in require {
-        if seen.contains(r) {
-            continue;
-        }
-        if have.contains(r) {
-            lines.push(format!(
-                "token: {r} carries no expires date: add expires: YYYY-MM-DD to its notes"
-            ));
-        } else {
-            lines.push(format!("no token: {r} ({})", renew_cmd(&renew, r)));
-        }
-    }
-    if !lines.is_empty() {
-        for l in &lines {
-            println!("{l}");
-        }
-        return 1;
-    }
-    println!("{ok} tokens good");
-    0
+    Ok(scan)
 }
 
 fn renew_file(local: Option<&Path>) -> PathBuf {

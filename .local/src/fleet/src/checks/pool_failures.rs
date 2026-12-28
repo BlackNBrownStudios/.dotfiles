@@ -39,7 +39,6 @@ const SYNC_SECS: u64 = 60; // mechanism: guard on the whole sync: the unit's Tim
 const MAX_AGE_H: u64 = 24; // limit(size): a red run older than this is not read: SHARED looks at 2h, so a backfill past a day is waste
 const TRIES: usize = 3; // mechanism: a run whose artifacts fail to read this many times is given up as read
 const KEEP_DAYS: i64 = 7; // mechanism: ledger lines older than this are dropped when a sync writes
-const DAY_SECS: i64 = 86400; // mechanism: seconds in a day
 const SEEN_KEEP: usize = RUNS * 10; // mechanism: the seen lists keep the runs a listing can still return
 const USAGE: &str = "usage: pool-test-failures sync | cases <artifact dir> | drop";
 
@@ -371,6 +370,102 @@ fn kept(text: &str, cut: i64) -> String {
         .collect()
 }
 
+/// The checkout, store lister and github slug `project` declares, or the exit code of the refusal.
+fn target(project: &str) -> Result<(String, String, String), i32> {
+    let reg = scope::registry();
+    let checkout = scope::repo_path(&reg, project);
+    if checkout.is_empty() || !Path::new(&checkout).is_dir() {
+        return Err(die(
+            &format!("no checkout of {project} in project-map.json"),
+            2,
+        ));
+    }
+    // artifactStore: the lister's path in the clone, the one place the summaries live.
+    let store = scope::field(&reg, project, "artifactStore");
+    if store.is_empty() {
+        return Err(die(
+            &format!("{project} declares no artifactStore in project-map.json"),
+            2,
+        ));
+    }
+    let repo = scope::field(&reg, project, "github");
+    if repo.is_empty() {
+        return Err(die(
+            &format!("{project} has an artifactStore but no github slug in project-map.json"),
+            2,
+        ));
+    }
+    let store_cmd = format!("{checkout}/{store}");
+    if !Path::new(&store_cmd).is_file() {
+        return Err(die(&format!("artifact lister {store_cmd} is missing"), 2));
+    }
+    Ok((checkout, store_cmd, repo))
+}
+
+/// The failed runs gh lists for `workflow`, as jq lines; None when gh fails or the sync is spent.
+fn list_failed(s: &Sync, workflow: &str) -> Option<String> {
+    s.guarded().and_then(|mut c| {
+        c.args([
+            "gh", "run", "list", "-w", workflow, "--status", "failure", "-L",
+        ])
+        .arg(RUNS.to_string())
+        .args([
+            "--json",
+            "databaseId,attempt,event,headBranch,updatedAt",
+            "--jq",
+        ])
+        .arg(jq_filter())
+        .stderr(Stdio::inherit());
+        let o = crate::output(&mut c).ok()?;
+        o.status
+            .success()
+            .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+    })
+}
+
+/// Read each listed run not yet seen into the ledger; true when any run was read.
+fn read_new_runs(
+    s: &Sync,
+    listed: &str,
+    (seen, fail): (&Path, &Path),
+    scratch: &Scratch,
+    ledger: &Path,
+) -> bool {
+    let wts = worktrees(&s.checkout);
+    let mut wrote = false;
+    for run in runs(listed) {
+        let key = format!("{}.{}", run.id, run.attempt);
+        if count_lines(seen, &key) > 0 {
+            continue;
+        }
+        if s.left() == 0 {
+            break; // the rest wait for the next sync
+        }
+        if s.read_run(&run, &wts, scratch, ledger) {
+            wrote = true;
+        } else {
+            append_line(fail, &key);
+            if count_lines(fail, &key) < TRIES {
+                continue;
+            }
+            eprintln!("{TOOL}: run {} unreadable {TRIES} times, given up", run.id);
+        }
+        append_line(seen, &key);
+    }
+    wrote
+}
+
+/// Drop ledger rows older than KEEP_DAYS, through a tmp file renamed over it.
+fn trim_ledger(ledger: &Path) {
+    if let Ok(b) = fs::read(ledger) {
+        let cut = crate::clock::now() - KEEP_DAYS * crate::outcome_rows::DAY;
+        let tmp = with(ledger, ".tmp");
+        if fs::write(&tmp, kept(&String::from_utf8_lossy(&b), cut)).is_ok() {
+            let _ = fs::rename(&tmp, ledger);
+        }
+    }
+}
+
 fn sync() -> i32 {
     let start = Instant::now();
     let project = crate::var_or("POOL_FAILURES_PROJECT", "unity-core-playground");
@@ -380,30 +475,10 @@ fn sync() -> i32 {
     let Some(scratch) = Scratch::open(TOOL) else {
         return die("cannot make a scratch dir", 2);
     };
-    let reg = scope::registry();
-    let checkout = scope::repo_path(&reg, &project);
-    if checkout.is_empty() || !Path::new(&checkout).is_dir() {
-        return die(&format!("no checkout of {project} in project-map.json"), 2);
-    }
-    // artifactStore: the lister's path in the clone, the one place the summaries live.
-    let store = scope::field(&reg, &project, "artifactStore");
-    if store.is_empty() {
-        return die(
-            &format!("{project} declares no artifactStore in project-map.json"),
-            2,
-        );
-    }
-    let repo = scope::field(&reg, &project, "github");
-    if repo.is_empty() {
-        return die(
-            &format!("{project} has an artifactStore but no github slug in project-map.json"),
-            2,
-        );
-    }
-    let store_cmd = format!("{checkout}/{store}");
-    if !Path::new(&store_cmd).is_file() {
-        return die(&format!("artifact lister {store_cmd} is missing"), 2);
-    }
+    let (checkout, store_cmd, repo) = match target(&project) {
+        Ok(t) => t,
+        Err(rc) => return rc,
+    };
     if let Some(d) = ledger.parent().filter(|d| !d.as_os_str().is_empty()) {
         let _ = fs::create_dir_all(d);
     }
@@ -420,62 +495,19 @@ fn sync() -> i32 {
         repo,
         start,
     };
-    let listed = s.guarded().and_then(|mut c| {
-        c.args([
-            "gh", "run", "list", "-w", &workflow, "--status", "failure", "-L",
-        ])
-        .arg(RUNS.to_string())
-        .args([
-            "--json",
-            "databaseId,attempt,event,headBranch,updatedAt",
-            "--jq",
-        ])
-        .arg(jq_filter())
-        .stderr(Stdio::inherit());
-        let o = crate::output(&mut c).ok()?;
-        o.status
-            .success()
-            .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
-    });
-    let Some(listed) = listed else {
+    let Some(listed) = list_failed(&s, &workflow) else {
         return die(&format!("gh run list failed in {}", s.checkout), 1);
     };
     let fail = with(&seen, ".fail");
     for f in [&seen, &fail] {
         let _ = OpenOptions::new().create(true).append(true).open(f);
     }
-    let wts = worktrees(&s.checkout);
-    let mut wrote = false;
-    for run in runs(&listed) {
-        let key = format!("{}.{}", run.id, run.attempt);
-        if count_lines(&seen, &key) > 0 {
-            continue;
-        }
-        if s.left() == 0 {
-            break; // the rest wait for the next sync
-        }
-        if s.read_run(&run, &wts, &scratch, &ledger) {
-            wrote = true;
-        } else {
-            append_line(&fail, &key);
-            if count_lines(&fail, &key) < TRIES {
-                continue;
-            }
-            eprintln!("{TOOL}: run {} unreadable {TRIES} times, given up", run.id);
-        }
-        append_line(&seen, &key);
-    }
+    let wrote = read_new_runs(&s, &listed, (&seen, &fail), &scratch, &ledger);
     for f in [&seen, &fail] {
         keep_tail(f, SEEN_KEEP);
     }
     if wrote {
-        if let Ok(b) = fs::read(&ledger) {
-            let cut = crate::clock::now() - KEEP_DAYS * DAY_SECS;
-            let tmp = with(&ledger, ".tmp");
-            if fs::write(&tmp, kept(&String::from_utf8_lossy(&b), cut)).is_ok() {
-                let _ = fs::rename(&tmp, &ledger);
-            }
-        }
+        trim_ledger(&ledger);
     }
     0
 }

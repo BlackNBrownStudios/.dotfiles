@@ -59,9 +59,6 @@ const SAMPLE_FRESH: f64 = 300.0; // mechanism: five missed ticks of the one-a-mi
 const PSTORE_SLACK: i64 = 300; // mechanism: the journal can stop flushing minutes before the panic
                                // A last sample on battery at or under this percent is battery-exhausted.
 const BATTERY_LOW: i64 = 5; // mechanism: where laptops cut power on their own
-                            // The Prometheus endpoint prom.sh falls back to when CC_PROM_URL is set nowhere: it never answers, so
-                            // the check is a named gap, and a test's curl stub answers for it.
-const PROM_FALLBACK: &str = "https://prometheus.example.com";
 
 /// FLEET_HOT_TCTL's default, embedded by build.rs from cpu-temp.sh, its one home (fleet-assess holds at it in bash).
 const HOT_DEFAULT: &str = env!("FLEET_HOT_TCTL");
@@ -164,11 +161,6 @@ fn cat(p: &Path) -> String {
         .to_string()
 }
 
-/// `[ -r file ]`: it opens, even if a read would then fail (a sysfs file that answers EINVAL).
-fn readable(p: &Path) -> bool {
-    fs::File::open(p).is_ok()
-}
-
 /// A program's stdout as `$(...)` keeps it, and its exit code.
 fn run(cmd: &mut Command) -> (i32, String) {
     let (rc, out) = crate::code_and_out(cmd);
@@ -218,10 +210,6 @@ fn glob(dir: &Path, prefix: &str) -> Vec<PathBuf> {
     names.into_iter().map(|n| dir.join(n)).collect()
 }
 
-fn digits(s: &str) -> bool {
-    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
-}
-
 /// cpu-temp.sh's `read_tctl`: Tctl from the k10temp hwmon (AMD), else the hottest thermal zone,
 /// else `-`, in C to one decimal. An AMD desktop has no thermal zones, only hwmon. A zone that answers
 /// a read with EINVAL reads as empty, and some ACPI zones report a negative sentinel: both are skipped.
@@ -232,14 +220,14 @@ fn read_tctl(hwmon: &Path, thermal: &Path) -> String {
             continue;
         }
         let v = cat(&h.join("temp1_input"));
-        if let (true, Ok(n)) = (digits(&v), v.parse::<f64>()) {
+        if let (true, Ok(n)) = (agent_core::digits(&v), v.parse::<f64>()) {
             return tenth(n);
         }
     }
     let max = glob(thermal, "thermal_zone")
         .iter()
         .map(|z| cat(&z.join("temp")))
-        .filter(|v| digits(v))
+        .filter(|v| agent_core::digits(v))
         .filter_map(|v| v.parse::<u64>().ok())
         .filter(|v| *v > 0)
         .max();
@@ -249,8 +237,8 @@ fn read_tctl(hwmon: &Path, thermal: &Path) -> String {
 /// The bash's `^[0-9]+([.][0-9]+)?$`: a number of degrees.
 fn degrees(s: &str) -> bool {
     match s.split_once('.') {
-        Some((a, b)) => digits(a) && digits(b),
-        None => digits(s),
+        Some((a, b)) => agent_core::digits(a) && agent_core::digits(b),
+        None => agent_core::digits(s),
     }
 }
 
@@ -329,11 +317,11 @@ fn kernel_release() -> String {
 fn power(dir: &Path) -> (Value, Option<String>, String) {
     let (mut ac, mut pct, mut status) = (Value::Null, None, String::new());
     for d in glob(dir, "") {
-        if !readable(&d.join("type")) || cat(&d.join("scope")) == "Device" {
+        if !agent_core::paths::readable(&d.join("type")) || cat(&d.join("scope")) == "Device" {
             continue;
         }
         match cat(&d.join("type")).as_str() {
-            "Mains" if readable(&d.join("online")) => {
+            "Mains" if agent_core::paths::readable(&d.join("online")) => {
                 if cat(&d.join("online")) == "1" {
                     ac = Value::Bool(true);
                 } else if ac != Value::Bool(true) {
@@ -341,10 +329,10 @@ fn power(dir: &Path) -> (Value, Option<String>, String) {
                 }
             }
             "Battery" => {
-                if readable(&d.join("capacity")) {
+                if agent_core::paths::readable(&d.join("capacity")) {
                     pct = Some(cat(&d.join("capacity")));
                 }
-                if readable(&d.join("status")) {
+                if agent_core::paths::readable(&d.join("status")) {
                     status = cat(&d.join("status"));
                 }
             }
@@ -504,7 +492,8 @@ fn co_count(body: &str, boot: i64) -> Option<usize> {
 
 /// co_count over Prometheus, as `PROM_TIMEOUT=10 prom_q node_boot_time_seconds` asked it.
 fn co_reboot(boot: i64) -> Option<usize> {
-    let base = agent_core::prom::config("CC_PROM_URL").unwrap_or_else(|| PROM_FALLBACK.into());
+    let base =
+        agent_core::prom::config("CC_PROM_URL").unwrap_or_else(|| super::PROM_FALLBACK.into());
     let body =
         agent_core::prom::api(&base, "query", &[("query", "node_boot_time_seconds")]).ok()?;
     co_count(&body, boot)
@@ -608,6 +597,7 @@ fn kernel_runs(rec: &str, kernel: &str) -> String {
 }
 
 /// What the classifier found, for write_record.
+#[derive(Default)]
 struct Found {
     cause: &'static str,
     confidence: &'static str,
@@ -622,26 +612,21 @@ struct Found {
     co: Option<usize>,
 }
 
-fn cmd_record(c: &Cfg) -> Result<(), String> {
-    if crate::which("journalctl").is_none() {
-        return Err("journalctl not found".into());
-    }
-    // Checked here, not at the top: a bad threshold must not stop the sample timer too.
+/// The FLEET_HOT_TCTL threshold, checked here and not at the top of the run: a bad one must not
+/// stop the sample timer too.
+fn hot_threshold() -> Result<String, String> {
     let hot = crate::env_set("FLEET_HOT_TCTL").unwrap_or_else(|| HOT_DEFAULT.to_string());
     if !degrees(&hot) {
         return Err(format!(
             "FLEET_HOT_TCTL must be a number of degrees C, not '{hot}'"
         ));
     }
-    fs::create_dir_all(&c.dir).map_err(|_| format!("cannot create {}", c.dir))?;
-    let rec = c.rec();
-    // One record per boot: the user manager can restart inside a boot, and this runs again.
-    if recorded(&rec, &c.boot_id) {
-        println!("boot-cause: this boot is already recorded");
-        return Ok(());
-    }
-    let now = crate::clock::now();
-    let boot_text = crate::env_set("BOOT_CAUSE_BOOT_EPOCH").unwrap_or_else(|| {
+    Ok(hot)
+}
+
+/// The boot's epoch as text: the test override, else btime from /proc/stat.
+fn boot_epoch_text() -> String {
+    crate::env_set("BOOT_CAUSE_BOOT_EPOCH").unwrap_or_else(|| {
         fs::read_to_string("/proc/stat")
             .unwrap_or_default()
             .lines()
@@ -650,58 +635,49 @@ fn cmd_record(c: &Cfg) -> Result<(), String> {
                 (w.next() == Some("btime")).then(|| w.next().unwrap_or("").to_string())
             })
             .unwrap_or_default()
-    });
-    let boot: i64 = boot_text.trim().parse().unwrap_or(0);
-    let mut f = Found {
-        cause: "",
-        confidence: "",
-        shutdown: "",
-        last_epoch: 0,
-        gap_s: 0,
-        kernel: String::new(),
-        evidence: Vec::new(),
-        gaps: Vec::new(),
-        sample: None,
-        body: String::new(),
-        co: None,
-    };
+    })
+}
 
+/// Read the dead boot's journal tail into `f`; false (with the verdict set) when there is none.
+fn read_journal_tail(f: &mut Found, boot: i64) -> bool {
     let (rc, tail_unix) = journal(&["-n", TAIL_LINES, "-o", "short-unix"]);
     if rc != 0 || tail_unix.is_empty() {
         f.gaps.push(GAP_NO_JOURNAL.into());
         (f.cause, f.confidence, f.shutdown) = ("previous-boot-not-in-journal", "none", "unknown");
-        return write_record(c, &rec, now, &boot_text, &f);
+        return false;
     }
     let last_line = tail_unix.rsplit('\n').next().unwrap_or("");
     let stamp = last_line.split('.').next().unwrap_or("");
-    f.last_epoch = if digits(stamp) {
+    f.last_epoch = if agent_core::digits(stamp) {
         stamp.parse().unwrap_or(0)
     } else {
         0
     };
     f.gap_s = boot - f.last_epoch;
     f.body = journal(&["-n", TAIL_LINES, "-o", "cat"]).1;
+    true
+}
 
+/// Clean or unclean, from the last lines of the journal.
+fn classify_shutdown(f: &mut Found) {
     let ending = last_lines(&f.body, SHUT_LINES);
     let any = |re: &str| {
         let re = Ere::new(re);
         ending.iter().any(|l| re.is_match(l))
     };
-    if any(REBOOT_RE) {
-        (f.shutdown, f.cause, f.confidence) = ("clean", "clean-reboot", "high");
+    let (shutdown, cause, confidence) = if any(REBOOT_RE) {
+        ("clean", "clean-reboot", "high")
     } else if any(HALT_RE) {
-        (f.shutdown, f.cause, f.confidence) = ("clean", "clean-shutdown", "high");
+        ("clean", "clean-shutdown", "high")
     } else {
-        f.shutdown = "unclean";
-    }
+        ("unclean", f.cause, f.confidence)
+    };
+    (f.shutdown, f.cause, f.confidence) = (shutdown, cause, confidence);
+}
 
-    let log = fs::read_to_string(c.state.join("samples.log")).ok();
-    f.sample = log
-        .as_deref()
-        .and_then(|l| fresh_sample(l, boot, f.last_epoch));
-    let sample = f.sample.clone().unwrap_or(Value::Null);
-    // The kernel it ran, on every record, so a run of deaths on one kernel shows (2026-11-19: every boot on
-    // 7.3.5 died, the 7.3.4 boot before it ran 40 h clean).
+/// The kernel it ran, on every record, so a run of deaths on one kernel shows (2026-11-19: every boot on
+/// 7.3.5 died, the 7.3.4 boot before it ran 40 h clean).
+fn set_kernel(f: &mut Found, sample: &Value) {
     f.kernel = raw(sample.at("kernel"));
     if f.kernel.is_empty() {
         // No fresh sample: the dead boot's own kernel banner, when the journal still holds its start.
@@ -713,42 +689,26 @@ fn cmd_record(c: &Cfg) -> Result<(), String> {
             .unwrap_or("")
             .to_string();
     }
+}
 
-    if f.shutdown != "unclean" {
-        f.evidence
-            .push("the previous boot ended on a shutdown target".into());
-        return write_record(c, &rec, now, &boot_text, &f);
+/// The UPS status in the last sample, empty when it had none.
+fn sample_ups_status(sample: &Value) -> String {
+    match sample.at("ups") {
+        u @ Value::Obj(_) => raw(u.at("status")),
+        _ => String::new(),
     }
+}
 
-    f.evidence.push(format!(
-        "journal stopped at {} with no shutdown target; {} min before this boot",
-        crate::clock::local_zoned(f.last_epoch),
-        f.gap_s / 60
-    ));
-    let kern = journal(&["-k", "-n", KERN_LINES, "-o", "cat"]).1;
-    let mut pst = Vec::new();
-    pstore_since(&c.pstore, f.last_epoch - PSTORE_SLACK, &mut pst);
-    let fault_re = Ere::icase(FAULT_RE);
-    let fault = lines(&kern)
-        .into_iter()
-        .rev()
-        .find(|l| fault_re.is_match(l));
+/// Name the cause of an unclean end, strongest evidence first.
+fn pick_cause(f: &mut Found, sample: &Value, hot: &str, pst: &[String], fault: Option<&str>) {
     // not `// empty`: false is the on-battery reading
     let sample_ac = match sample.at("ac_online") {
         Value::Null => String::new(),
         v => v.text(),
     };
     let sample_pct = raw(sample.at("battery_pct"));
-    let sample_ups = match sample.at("ups") {
-        u @ Value::Obj(_) => raw(u.at("status")),
-        _ => String::new(),
-    };
-    f.co = co_reboot(boot);
-    if f.co.is_none() {
-        f.gaps.push(GAP_NO_PROM.into());
-    }
-
-    let hot_v = json::parse(&hot).unwrap_or(Value::Null);
+    let sample_ups = sample_ups_status(sample);
+    let hot_v = json::parse(hot).unwrap_or(Value::Null);
     let cpu = Some(sample.at("cpu_temp_c"))
         .filter(|v| v.truthy())
         .cloned()
@@ -786,6 +746,10 @@ fn cmd_record(c: &Cfg) -> Result<(), String> {
         (f.cause, f.confidence) = ("silent-death", "low");
         f.evidence.push(SILENT.into());
     }
+}
+
+/// Gaps and supporting evidence added after the cause is named.
+fn add_context(f: &mut Found, rec: &str, log: Option<&str>, boot: i64, sample_ups: &str) {
     if f.sample.is_none() {
         f.gaps.push(GAP_NO_SAMPLE.into());
     } else if sample_ups.is_empty() {
@@ -802,16 +766,76 @@ fn cmd_record(c: &Cfg) -> Result<(), String> {
                 .push(format!("last sample: {}", Value::Obj(kept).to_json()));
         }
     }
-    if let (Some(p), Some(_)) = (log.as_deref().and_then(|l| peak(l, boot)), &f.sample) {
+    if let (Some(p), Some(_)) = (log.and_then(|l| peak(l, boot)), &f.sample) {
         f.evidence.push(p);
     }
     if !f.kernel.is_empty() {
         f.evidence.push(format!(
             "kernel {}: {} recorded boots on it ended unclean",
             f.kernel,
-            kernel_runs(&rec, &f.kernel)
+            kernel_runs(rec, &f.kernel)
         ));
     }
+}
+
+/// Explain an unclean end: gather the kernel log, pstore and co-boots, then name the cause.
+fn diagnose_unclean(c: &Cfg, rec: &str, f: &mut Found, log: Option<&str>, boot: i64, hot: &str) {
+    let sample = f.sample.clone().unwrap_or(Value::Null);
+    f.evidence.push(format!(
+        "journal stopped at {} with no shutdown target; {} min before this boot",
+        crate::clock::local_zoned(f.last_epoch),
+        f.gap_s / 60
+    ));
+    let kern = journal(&["-k", "-n", KERN_LINES, "-o", "cat"]).1;
+    let mut pst = Vec::new();
+    pstore_since(&c.pstore, f.last_epoch - PSTORE_SLACK, &mut pst);
+    let fault_re = Ere::icase(FAULT_RE);
+    let fault = lines(&kern)
+        .into_iter()
+        .rev()
+        .find(|l| fault_re.is_match(l));
+    f.co = co_reboot(boot);
+    if f.co.is_none() {
+        f.gaps.push(GAP_NO_PROM.into());
+    }
+    pick_cause(f, &sample, hot, &pst, fault);
+    add_context(f, rec, log, boot, &sample_ups_status(&sample));
+}
+
+fn cmd_record(c: &Cfg) -> Result<(), String> {
+    if crate::which("journalctl").is_none() {
+        return Err("journalctl not found".into());
+    }
+    let hot = hot_threshold()?;
+    fs::create_dir_all(&c.dir).map_err(|_| format!("cannot create {}", c.dir))?;
+    let rec = c.rec();
+    // One record per boot: the user manager can restart inside a boot, and this runs again.
+    if recorded(&rec, &c.boot_id) {
+        println!("boot-cause: this boot is already recorded");
+        return Ok(());
+    }
+    let now = crate::clock::now();
+    let boot_text = boot_epoch_text();
+    let boot: i64 = boot_text.trim().parse().unwrap_or(0);
+    let mut f = Found::default();
+    if !read_journal_tail(&mut f, boot) {
+        return write_record(c, &rec, now, &boot_text, &f);
+    }
+    classify_shutdown(&mut f);
+
+    let log = fs::read_to_string(c.state.join("samples.log")).ok();
+    f.sample = log
+        .as_deref()
+        .and_then(|l| fresh_sample(l, boot, f.last_epoch));
+    let sample = f.sample.clone().unwrap_or(Value::Null);
+    set_kernel(&mut f, &sample);
+
+    if f.shutdown != "unclean" {
+        f.evidence
+            .push("the previous boot ended on a shutdown target".into());
+        return write_record(c, &rec, now, &boot_text, &f);
+    }
+    diagnose_unclean(c, &rec, &mut f, log.as_deref(), boot, &hot);
     write_record(c, &rec, now, &boot_text, &f)
 }
 
@@ -904,15 +928,6 @@ fn plus(s: &str, v: &Value) -> Result<String, String> {
     }
 }
 
-/// jq's `.[]`: an array's items or an object's values, an error for anything else.
-fn each(v: &Value) -> Result<Vec<&Value>, String> {
-    match v {
-        Value::Arr(a) => Ok(a.iter().collect()),
-        Value::Obj(kv) => Ok(kv.iter().map(|(_, v)| v).collect()),
-        other => Err(format!("Cannot iterate over {}", other.to_json())),
-    }
-}
-
 /// The lines `last` prints for one record, pushed as they come so an error keeps what came before it.
 fn render(v: &Value, out: &mut Vec<String>) -> Result<(), String> {
     let mut l = plus(
@@ -933,15 +948,15 @@ fn render(v: &Value, out: &mut Vec<String>) -> Result<(), String> {
             utc_stamp(last)?
         ));
     }
-    for e in each(json::index(v, "evidence")?)? {
+    for e in crate::sessions::prs_store::each(json::index(v, "evidence")?)? {
         out.push(plus("  evidence: ", e)?);
     }
-    for g in each(json::index(v, "gaps")?)? {
+    for g in crate::sessions::prs_store::each(json::index(v, "gaps")?)? {
         out.push(plus("  gap: ", g)?);
     }
     let log = json::index(v, "last_log")?;
     if log.truthy() {
-        for l in each(log)? {
+        for l in crate::sessions::prs_store::each(log)? {
             out.push(plus("  | ", l)?);
         }
     }
@@ -1067,7 +1082,9 @@ mod tests {
     fn shutdown_targets_match_reboot_and_power_off_lines() {
         assert!(Ere::new(REBOOT_RE).is_match("Reached target System Reboot."));
         assert!(Ere::new(HALT_RE).is_match("Reached target System Power Off."));
-        assert!(Ere::new(HALT_RE).is_match("Reached target Poweroff"));
+        assert!(Ere::new(HALT_RE).is_match("Reached target Power-Off"));
+        // Case sensitive, as the bash grep -E was.
+        assert!(!Ere::new(HALT_RE).is_match("Reached target Poweroff"));
         assert!(!Ere::new(HALT_RE).is_match("Stopped target Basic System."));
     }
 

@@ -299,50 +299,12 @@ fn judge(roster: &str, only: &[&str], tmp: &Path) -> Verdicts {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let f = read_fields(line, 4);
-        let (name, kind, feed, test) = (f[0], f[1], f[2], f[3]);
+        let name = read_fields(line, 4)[0];
         if !only.is_empty() && !wanted.contains(&format!(" {name} ")) {
             continue;
         }
         rows += 1;
-        let mut host = host_of(feed).to_string();
-        let mut hosts = String::new();
-        if kind == "forgejo" {
-            hosts = forge_hosts();
-            // read -r host _: the first word of the first line
-            host = hosts
-                .split('\n')
-                .next()
-                .and_then(|l| l.split_whitespace().next())
-                .unwrap_or("")
-                .to_string();
-        }
-        let page = format!("https://{host}");
-        if line.matches('\t').count() != 3 || test.is_empty() {
-            eprintln!("provider-status: {roster}:{lineno}: not four tab-separated fields");
-            v.broken.push(name.into());
-            v.add(name, kind, &page, "unreachable", "[]");
-        } else if kind == "forgejo" && host.is_empty() {
-            eprintln!("provider-status: {name}: fleet-forge hosts lists no Forgejo host");
-            v.broken.push(name.into());
-            v.add(name, kind, "fleet-forge hosts", "unreachable", "[]");
-        } else {
-            let read = if kind == "forgejo" {
-                forgejo::incidents(feed, &hosts, tmp)
-            } else {
-                feeds::incidents(kind, feed, tmp)
-            };
-            match read.and_then(|all| relevant(&all, test)) {
-                Ok(hits) if hits == "[]" => v.add(name, kind, &page, "ok", "[]"),
-                Ok(hits) => v.add(name, kind, &page, "incident", &hits),
-                Err(rc) => {
-                    if rc != 1 {
-                        v.broken.push(name.into());
-                    }
-                    v.add(name, kind, &page, "unreachable", "[]");
-                }
-            }
-        }
+        judge_row(&mut v, (roster, lineno), line, tmp);
     }
     if rows == 0 {
         let named = if only.is_empty() {
@@ -355,6 +317,57 @@ fn judge(roster: &str, only: &[&str], tmp: &Path) -> Verdicts {
         v.add("roster", "roster", roster, "unreachable", "[]");
     }
     v
+}
+
+/// The host a roster row's page is on, plus the forge host list a forgejo row reads (empty
+/// otherwise).
+fn row_host(kind: &str, feed: &str) -> (String, String) {
+    if kind != "forgejo" {
+        return (host_of(feed).to_string(), String::new());
+    }
+    let hosts = forge_hosts();
+    // read -r host _: the first word of the first line
+    let host = hosts
+        .split('\n')
+        .next()
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap_or("")
+        .to_string();
+    (host, hosts)
+}
+
+/// Judge one roster line (`at` is the roster path and line number) into `v`.
+fn judge_row(v: &mut Verdicts, at: (&str, usize), line: &str, tmp: &Path) {
+    let (roster, lineno) = at;
+    let f = read_fields(line, 4);
+    let (name, kind, feed, test) = (f[0], f[1], f[2], f[3]);
+    let (host, hosts) = row_host(kind, feed);
+    let page = format!("https://{host}");
+    if line.matches('\t').count() != 3 || test.is_empty() {
+        eprintln!("provider-status: {roster}:{lineno}: not four tab-separated fields");
+        v.broken.push(name.into());
+        v.add(name, kind, &page, "unreachable", "[]");
+    } else if kind == "forgejo" && host.is_empty() {
+        eprintln!("provider-status: {name}: fleet-forge hosts lists no Forgejo host");
+        v.broken.push(name.into());
+        v.add(name, kind, "fleet-forge hosts", "unreachable", "[]");
+    } else {
+        let read = if kind == "forgejo" {
+            forgejo::incidents(feed, &hosts, tmp)
+        } else {
+            feeds::incidents(kind, feed, tmp)
+        };
+        match read.and_then(|all| relevant(&all, test)) {
+            Ok(hits) if hits == "[]" => v.add(name, kind, &page, "ok", "[]"),
+            Ok(hits) => v.add(name, kind, &page, "incident", &hits),
+            Err(rc) => {
+                if rc != 1 {
+                    v.broken.push(name.into());
+                }
+                v.add(name, kind, &page, "unreachable", "[]");
+            }
+        }
+    }
 }
 
 #[cfg(test)]
