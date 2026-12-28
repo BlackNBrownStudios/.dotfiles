@@ -117,4 +117,10 @@ fn a_registry_value_that_is_not_an_object_is_skipped_not_fatal() {
     let got = effect::registry(&dir.0).unwrap();
     let ids: Vec<&str> = got.iter().map(|r| r.str_at("session_id")).collect();
     assert_eq!(ids, ["a", "b"]);
+    write(
+        &dir.0.join("p/sessions.jsonl"),
+        "{\"session_id\":\"a\"}\n{\"session_id\":\n",
+    );
+    let torn = effect::registry(&dir.0).unwrap_err();
+    assert!(torn.ends_with("line 2: not JSON"), "{torn}");
 }

@@ -115,8 +115,9 @@ fn scan(env: &Env, lessons: &[Lesson], days: i64) -> Result<usize, String> {
     Ok(due.len())
 }
 
-/// The registry's newest row of each session. A file or value it cannot read is named and skipped, so
-/// one bad line never ends the night's scan.
+/// The registry's newest row of each session. A value that is not an object is named and skipped, so
+/// one bad line never ends the night's scan; text that is not JSON still fails it, since the rows after
+/// it in that file would be lost unseen.
 pub(super) fn registry(sessions: &Path) -> Result<Vec<Value>, String> {
     let mut files = outcomes::files(sessions)?;
     files.retain(|f| f.ends_with("sessions.jsonl"));
