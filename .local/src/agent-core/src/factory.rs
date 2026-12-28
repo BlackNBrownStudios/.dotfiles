@@ -121,6 +121,9 @@ pub struct When {
     /// Whether the PR carries the human-only label gate-guard names.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gate_label: Option<bool>,
+    /// Whether the review passed the head that would merge; merges of the base alone keep a pass.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reviewed: Option<bool>,
     /// What the stage ended on, one of its `outputs`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verdict: Option<Vec<String>>,
@@ -406,6 +409,12 @@ fn routes(f: &Factory, rules: &[Route], outputs: Option<&[String]>) -> Result<()
             ));
         }
     }
+    if let Some(r) = dead(rules, outputs) {
+        return Err(format!(
+            "the rule to {} is never taken: the rules before it match first",
+            r.stage
+        ));
+    }
     let Some(outputs) = outputs else {
         let always = rules.iter().any(|r| r.when.is_empty());
         return always.then_some(()).ok_or_else(|| {
@@ -421,6 +430,26 @@ fn routes(f: &Factory, rules: &[Route], outputs: Option<&[String]>) -> Result<()
         Some(o) => Err(format!("an item that ends on {o:?} can match no rule")),
         None => Ok(()),
     }
+}
+
+/// The first rule no item gets to: the rules before it that read no fact but the verdict take each verdict
+/// it could match.
+fn dead<'a>(rules: &'a [Route], outputs: Option<&[String]>) -> Option<&'a Route> {
+    let mut open: Vec<Option<&String>> = match outputs {
+        Some(o) => o.iter().map(Some).collect(),
+        None => vec![None],
+    };
+    let takes = |r: &Route, o: Option<&String>| {
+        let v = r.when.verdict.as_ref();
+        v.is_none_or(|v| o.is_some_and(|o| v.contains(o)))
+    };
+    rules.iter().find(|r| {
+        let dead = !open.iter().any(|o| takes(r, *o));
+        if r.when.verdict_only() {
+            open.retain(|o| !takes(r, *o));
+        }
+        dead
+    })
 }
 
 /// Each stage is on a path from the entry, and each one reached has a path on to done.

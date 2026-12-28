@@ -37,6 +37,7 @@
       "outputs": ["ready", "red"],
       "to": [
         {"stage": "build", "when": {"verdict": ["red"]}, "why": "a check or a gate failed"},
+        {"stage": "done", "when": {"reviewed": true}, "why": "the review passed this head"},
         {"stage": "review", "when": {"work_level": ["critical"]}, "why": "it is critical work"},
         {"stage": "review", "when": {"forge": ["github"], "paths": [".github/workflows/"]}, "why": "it changes .github/workflows; check it for a leaked secret, a widened permissions grant or a pull_request_target checkout of the PR head"},
         {"stage": "review", "when": {"gate_label": true}, "why": "the human's label says it loosens a gate"},

@@ -35,6 +35,7 @@ Rules are read in order and the first that matches wins. A rule holds when every
 | `work_level` | The landing's level (`repo`, `fleet`, `critical`) is in the list |
 | `paths` | A changed path starts with one of the prefixes |
 | `gate_label` | The PR carries, or does not carry, the human-only label `gate-guard` names |
+| `reviewed` | The review passed the head that would merge, or has not; a later merge of the base alone keeps the pass, any other commit ends it |
 | `verdict` | The stage ended on one of the listed outputs |
 | `sample` | The item is drawn, one in this many: a number, or the settings key that owns the number |
 
@@ -50,7 +51,10 @@ An invalid definition is an error that names the file and the fault, never a def
 - a definition where `hold`, `pin`, `quarantine`, `protected` or `redmain` is missing after `checks`, or has a `when`, or where `checks` is not there exactly once. Why: these gates are safety, so config can add to them and never drop them;
 - a stage nothing reaches, or one that never reaches `done`;
 - a loop with no `max_runs` on any of its stages;
-- an output no rule is sure to match.
+- an output no rule is sure to match;
+- a rule that is never taken, because the rules before it always match first.
+
+The review is not on that list: a project's file can change which work gets a second agent's review, down to none. Why: how much review a project needs is its own policy, and `protected` still holds a change to a protected file for the human.
 
 A new kind of gate is a function in agent-land plus its name in `GATES`.
 

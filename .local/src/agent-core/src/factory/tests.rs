@@ -176,6 +176,37 @@ fn every_verdict_is_routed_and_every_rule_can_hold() {
     );
 }
 
+#[test]
+fn a_rule_the_ones_before_it_always_beat_is_refused() {
+    refused(
+        json!({"entry": [{"stage": "build"}, {"stage": "plan", "when": {"size": ["l"]}}]}),
+        "entry: the rule to plan is never taken",
+    );
+    refused(
+        json!({"stages": {"build": {"to": [{"stage": "build"}, {"stage": "done"}]}}}),
+        "the rule to done is never taken",
+    );
+    let split = json!([
+        {"stage": "land", "when": {"verdict": ["pass"]}},
+        {"stage": "build", "when": {"verdict": ["fail"]}},
+        {"stage": "done", "when": {"verdict": ["pass", "fail"], "tier": [3]}},
+    ]);
+    refused(
+        json!({"stages": {"review": {"to": split}}}),
+        "the rule to done is never taken",
+    );
+}
+
+/// A passed head goes on to done before any rule can send it back to the review it passed.
+#[test]
+fn a_reviewed_head_is_not_reviewed_again() {
+    let to = &with(json!({})).unwrap().stages["land"].to;
+    let at = |f: &dyn Fn(&Route) -> bool| to.iter().position(f).unwrap();
+    let passed = at(&|r| r.stage == DONE && r.when.reviewed == Some(true));
+    assert!(at(&|r| r.stage == "build") < passed);
+    assert!(passed < at(&|r| r.stage == "review"));
+}
+
 /// A factory directory with the fixture as its base and `own` as project p's file.
 fn tree(name: &str, own: &str) -> PathBuf {
     let top = std::env::temp_dir().join(format!("factory-{name}-{}", std::process::id()));
