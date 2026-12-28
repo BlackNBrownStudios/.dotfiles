@@ -49,7 +49,7 @@ struct Opts {
 
 /// The flags and log path from the command line; Err is the exit code.
 fn parse_opts(args: &[String], home: &str) -> Result<Opts, i32> {
-    let root = crate::var_or("AGENT_STORE_DIR", &format!("{home}/.agent"));
+    let root = agent_core::store::root().display().to_string();
     let mut o = Opts {
         max_min: MAX_MIN.to_string(),
         origin: false,
