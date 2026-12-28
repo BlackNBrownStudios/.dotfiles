@@ -354,9 +354,9 @@ load 'common'
   # its epic: new line rewritten to none (4QiDWm): the gate passes the plan, so the ask is moot too
   sed -i 's/^epic: lv-50/epic: none, one item/' "$SANDBOX/my-plan.md"
   ask_file Pend03 pending "$SANDBOX/my-plan.md"
-  # (the chain is queued already, so the add refuses after its gate closed the ask)
+  # (the chain is queued already: the add keeps what it queued)
   AGENT_QUEUE_START=0 run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
-  assert_failure
+  assert_success
   assert_output --partial 'ask Pend03 closed: the plan was approved and its epic is no new one'
   grep -qx 'status: cancelled' "$AGENT_ASK_ROOT/level/Pend03.md"
   grep -qx 'status: pending' "$AGENT_ASK_ROOT/level/Othr01.md"
