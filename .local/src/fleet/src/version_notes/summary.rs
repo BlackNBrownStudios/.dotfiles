@@ -36,7 +36,7 @@ const OPEN: &str = "<!-- summary:auto -->";
 const CLOSE: &str = "<!-- /summary:auto -->";
 
 /// How many ticket IDs the block names before `(+N more)`, so the line stays scannable.
-const TICKET_CAP: usize = 10; // mechanism: a display width
+const TICKET_CAP: usize = 10; // limit(size): the Tickets line stays one scannable line
 
 /// How many commit subjects of a version the model is handed.
 const SUBJECT_CAP: &str = "60"; // mechanism: a prompt size bound, not an operator choice
