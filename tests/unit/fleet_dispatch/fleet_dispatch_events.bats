@@ -83,9 +83,6 @@ no_events() { [ -z "$(ls -A "$AGENT_QUEUE_DIR/events" 2>/dev/null)" ] || fail "a
   # The trigger: a write to the queue's events dir starts the serve-events runner, a unit of its own, so the
   # running kick unit (fleet-dispatch-kick.path stops watching while it is active) does not hold it.
   local u="$REPO_ROOT/.config/systemd/user" pid
-  grep -qxF 'PathChanged=%h/.agent/queue/events' "$u/fleet-dispatch-events.path" || fail "fleet-dispatch-events.path does not watch the queue's events dir"
-  grep -qxF 'Unit=agentctl@fleet-dispatch-events.service' "$u/fleet-dispatch-events.path"
-  [ "$(readlink "$u/default.target.wants/fleet-dispatch-events.path")" = ../fleet-dispatch-events.path ] || fail "the .path is not wanted by default.target"
   game_ready
   run_room 1
   agent-queue add --project game --slug slow "slow" >/dev/null
@@ -111,6 +108,10 @@ no_events() { [ -z "$(ls -A "$AGENT_QUEUE_DIR/events" 2>/dev/null)" ] || fail "a
   assert_success
   [ -e "$AGENT_QUEUE_DIR/events/late.start" ] || fail "the kick took an event the events unit owns"
   [ -n "$(qitem queued late)" ] || fail "the kick started the asked item: $output"
+  # Last, so on a base without the unit the case fails on the kick's serve (the bug), not on a missing file.
+  grep -qxF 'PathChanged=%h/.agent/queue/events' "$u/fleet-dispatch-events.path" || fail "fleet-dispatch-events.path does not watch the queue's events dir"
+  grep -qxF 'Unit=agentctl@fleet-dispatch-events.service' "$u/fleet-dispatch-events.path"
+  [ "$(readlink "$u/default.target.wants/fleet-dispatch-events.path")" = ../fleet-dispatch-events.path ] || fail "the .path is not wanted by default.target"
 }
 
 @test "the events unit's stop starts it again only for an event written after its run began, on a run that exited 0 (ar-11126)" {
