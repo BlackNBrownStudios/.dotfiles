@@ -265,8 +265,7 @@ record_read() { dispatch_store chain-record --scratch "${SCRATCH:-}" --ingest "$
 load_read() {
   local log='' record=ok
   [ "$1" = pace-load ] || log=$(record_read) || record=unread
-  # --fresh: the starts no event records yet, a dry run's would-starts and `pend`. --lands: the headless land units
-  # this reap started (LAND_STARTED, headless_land), counted until systemd lists them (load.rs land_epochs).
+  # --fresh: the starts no event records yet, a dry run's would-starts and `pend`; --lands: this reap's land units (load.rs land_epochs).
   local pend=${START_PENDING:-0}   # mechanism: the picks of a start_items round not yet launched, a count
   pend=$(( pend + ${LAUNCHING_N:-0} ))   # mechanism: a kick serve's launches still running (kick_serve), a count
   dispatch_store "$1" --cores "$2" --record "$record" --max "$MAX_LOAD" \
