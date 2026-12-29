@@ -21,7 +21,7 @@
   {"file":".local/src/tmux/servers.sh","by":"keeps: windows per server on the list it draws, not a fleet figure","fns":{"_all_rows":2}},
   {"file":".local/src/tmux/window-name.sh","by":"keeps: finds the first free number for a new window name, no figure","fns":{"_tmux_new_window_after":1}},
   {"file":".local/src/fleet-bench/fleet-bench","by":"keeps: the bench's JQ_LIB analytics (KPI ratios); no hub-core card figure","fns":{"main":1}},
-  {"file":".local/src/fleet-bench/lib/sample.sh","by":"keeps: the bench's own analytics (per-session and per-plan timings, CI reds per PR, forecasts, triage and rule bookkeeping), no hub-core card figure","fns":{"cmd_sample":1,"cmd_report":2}},
+  {"file":".local/src/fleet-bench/lib/sample.sh","by":"keeps: the bench's own analytics (per-session and per-plan timings, CI reds per PR, triage and rule bookkeeping), no hub-core card figure","fns":{"cmd_sample":1,"cmd_report":1}},
   {"file":".local/src/fleet-triage/lib/improve.sh","by":"keeps: the bench's own analytics (per-session and per-plan timings, CI reds per PR, forecasts, triage and rule bookkeeping), no hub-core card figure","fns":{"improve_check":2,"retro_guard_rows":1,"retro_retire":1}},
   {"file":".local/src/fleet-triage/lib/triage.sh","by":"keeps: the bench's own analytics (per-session and per-plan timings, CI reds per PR, forecasts, triage and rule bookkeeping), no hub-core card figure","fns":{"board_upsert":6,"upsert_report":1,"triage_human":1,"triage_promote":1,"cause_loop":2,"triage_retire":2,"triage_act":1}},
   {"file":".local/bin/agent-mqtt-publish","by":"keeps: the messages it sent, for its own log line","fns":{"main":1,"send_lines":1}}

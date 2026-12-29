@@ -15,7 +15,6 @@ setup() {
   export TRIAGE_ITEMS_CMD=true TRIAGE_WATCH_STATE="$SANDBOX/no-wc" TRIAGE_PROMOTE_CMD=false TRIAGE_ASK_CMD=false   # nor the real queue, watch state, dispatcher or asks for reds
   export BENCH_BASIS_MIN_N=1   # most fixtures measure one phase; the minimum has its own tests
   export BENCH_PROM_TSV=/dev/null BENCH_MERGES_TSV=/dev/null   # no test here reaches Prometheus or a remote
-  export BENCH_QUEUE_CMD=false   # nor the real dispatch queue
   export BENCH_TRAINEE_CMD=false   # nor the real trainee pool and floor
   export BENCH_PROMOTE_CMD=false   # nor the real promotion verdicts of model-lane score
   export DISPATCH_OFF_PROJECTS=   # nor the real project pages' #dispatch/off tags: no project is off unless a test sets one
@@ -26,7 +25,7 @@ setup() {
   export BENCH_BRANCHES_CMD=true   # nor the real clones' branches: none unless a test serves them
   export BENCH_FORGEJO_CMD=true   # nor the real repo list: no Forgejo repo unless a test serves one
   export BENCH_SYNC_CMD=true   # nor the real store syncs: current unless a test serves one behind
-  export BENCH_ITEMS_CMD=true BENCH_QUEUE_SLOTS=3   # nor the real agent queue: empty unless a test serves one
+  export BENCH_ITEMS_CMD=true   # nor the real agent queue: empty unless a test serves one
   export BENCH_GRANT_NAMES_CMD=false BENCH_HOLD_CHECK_CMD=true   # nor the real holds: no session is parked on one unless a test serves it
   export BENCH_NEEDS_CMD='echo {"needs":[],"errors":[]}'   # nor the real hub: no needs unless a test serves them
   export KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
