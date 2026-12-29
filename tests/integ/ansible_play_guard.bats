@@ -6,9 +6,12 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   HOOKS="$BATS_TEST_DIRNAME/../../.claude/hooks"
+  HC="$BATS_TEST_TMPDIR/hc"
+  mkdir -p "$HC/ansible/playbooks" "$BATS_TEST_TMPDIR/other"
+  printf '#!/bin/sh\n' >"$HC/ansible/play"
 }
 
-at() { jq -nc --arg c "$1" '{tool_name:"Bash", cwd:"/tmp", tool_input:{command:$c}}' | python3 "$HOOKS/${2:-ansible-play-guard}.py"; }
+at() { jq -nc --arg c "$1" --arg d "${3:-$HC}" '{tool_name:"Bash", cwd:$d, tool_input:{command:$c}}' | python3 "$HOOKS/${2:-ansible-play-guard}.py"; }
 
 denied() { assert_success; assert_output --partial '"deny"'; assert_output --partial 'ansible-play-guard:'; assert_output --partial 'ansible/play'; }
 allowed() { assert_success; assert_output ''; }
@@ -33,6 +36,17 @@ allowed() { assert_success; assert_output ''; }
     run at "$c"
     allowed
   done
+}
+
+@test "outside a tree with ansible/play it passes, unless a path argument reaches into one" {
+  run at "ansible-playbook site.yml" ansible-play-guard "$BATS_TEST_TMPDIR/other"
+  allowed
+  run at "cd $HC/ansible && ansible-playbook x.yml" ansible-play-guard "$BATS_TEST_TMPDIR/other"
+  denied
+  run at "ansible-playbook -i $HC/ansible/inventory.yml x.yml" ansible-play-guard "$BATS_TEST_TMPDIR/other"
+  denied
+  run at "ansible-playbook --inventory=$HC/ansible/inventory.yml x.yml" ansible-play-guard "$BATS_TEST_TMPDIR/other"
+  denied
 }
 
 @test "walker-guards.py runs it with the others" {

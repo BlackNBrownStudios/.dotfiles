@@ -73,7 +73,8 @@ denied_by() { assert_success; assert_output --partial '"deny"'; assert_output --
   chmod +x "$T/bin/agent-core"
   PATH="$T/bin:$PATH" run at /tmp 'ssh w1 cargo test'
   denied_by remote-build-guard
-  run at /tmp 'ansible-playbook site.yml'
+  mkdir -p "$T/hc/ansible" && : >"$T/hc/ansible/play"
+  run at "$T/hc" 'ansible-playbook site.yml'
   denied_by ansible-play-guard
   run at /tmp 'pip install x'
   denied_by block-pip
