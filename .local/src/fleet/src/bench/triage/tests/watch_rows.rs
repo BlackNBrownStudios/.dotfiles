@@ -179,28 +179,39 @@ fn a_quarantine_covers_only_the_reds_it_was_taken_on_and_ends_at_its_until() {
     );
 }
 
+/// A watch held in ERROR since `since`: its probe could not run.
+fn errored(s: &Scratch, n: &str, since: i64, severity: &str) {
+    tripped(
+        s,
+        n,
+        since,
+        &format!("what: no PR waits.\nseverity: {severity}\n"),
+        "ERROR probe could not run (gh: command not found, exit 127)\nline 2 of 7\n",
+    );
+    write(&s.0.join(format!("state/{n}.state")), "ERROR\n");
+}
+
+const NOW: i64 = 1_000_000;
+
+/// The two that read ERROR on 2026-12-23 with no row, past a high watch's patience, and one short
+/// of a normal watch's.
+fn three_errored(s: &Scratch) -> WatchReds {
+    errored(s, "pr-blocked", NOW - 700, "high");
+    errored(s, "pr-queue-stuck", NOW - 7200, "high");
+    errored(s, "young", NOW - 700, "normal");
+    reds(s)
+}
+
 #[test]
 fn a_watch_held_in_error_past_its_patience_files_one_row_of_its_own() {
     let s = Scratch::new("triage-watch-error");
-    let now = 1_000_000;
-    let errored = |n: &str, since: i64, severity: &str| {
-        tripped(
-            &s,
-            n,
-            since,
-            &format!("what: no PR waits.\nseverity: {severity}\n"),
-            "ERROR probe could not run (gh: command not found, exit 127)\nline 2 of 7\n",
-        );
-        write(&s.0.join(format!("state/{n}.state")), "ERROR\n");
-    };
-    // the two that read ERROR on 2026-12-23 with no row, past a high watch's patience
-    errored("pr-blocked", now - 700, "high");
-    errored("pr-queue-stuck", now - 7200, "high");
-    // short of its patience: no row yet
-    errored("young", now - 700, "normal");
-    let r = reds(&s);
-    let rows = r.rows(now);
-    assert_eq!(rows.lines().count(), 2, "{rows}");
+    let r = three_errored(&s);
+    let rows = r.rows(NOW);
+    assert_eq!(
+        rows.lines().count(),
+        2,
+        "young waits out its patience: {rows}"
+    );
     for n in ["pr-blocked", "pr-queue-stuck"] {
         let row: Vec<&str> = rows
             .lines()
@@ -221,11 +232,16 @@ fn a_watch_held_in_error_past_its_patience_files_one_row_of_its_own() {
         assert_eq!(row[2], "#high");
     }
     assert_eq!(
-        r.tripped_since("pr-blocked", now),
+        r.tripped_since("pr-blocked", NOW),
         None,
         "an ERROR is no trip"
     );
-    // the ERROR keys keep both its rows open; TRIP's know none of the errored ones
+}
+
+#[test]
+fn an_error_keeps_its_own_row_and_the_trips_open_until_the_probe_reads_again() {
+    let s = Scratch::new("triage-watch-error-keys");
+    let r = three_errored(&s);
     let keys = r.keys("ERROR");
     for k in [
         "check(watch): pr-blocked errored since",
@@ -237,7 +253,7 @@ fn a_watch_held_in_error_past_its_patience_files_one_row_of_its_own() {
     assert!(!r.keys("TRIP").contains("errored"));
     // read again, the probe trips: the trip's row is filed and the ERROR row is gone
     write(&s.0.join("state/pr-blocked.state"), "TRIP\n");
-    let rows = r.rows(now);
+    let rows = r.rows(NOW);
     assert!(
         rows.lines()
             .any(|l| l.starts_with("check(watch): pr-blocked tripped since\t")),
@@ -247,7 +263,7 @@ fn a_watch_held_in_error_past_its_patience_files_one_row_of_its_own() {
     // paused, it files nothing
     write(&s.0.join("watches/pr-queue-stuck.yaml.paused"), "");
     assert!(
-        !r.rows(now).contains("pr-queue-stuck"),
+        !r.rows(NOW).contains("pr-queue-stuck"),
         "a paused watch files no ERROR row"
     );
 }
