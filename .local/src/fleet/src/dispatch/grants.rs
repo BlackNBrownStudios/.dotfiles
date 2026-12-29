@@ -142,9 +142,9 @@ fn read(dirs: &[String]) -> Vec<Grant> {
     grants(dirs, |d| repo_of(&map, &hosts, d), ask, &secs)
 }
 
-// mechanism: how long one read of the forge bot's grant on a repo may take (one try); a forge that
-// misses it skips the rest of the probe's reads
-const GRANT_READ_S: u32 = 10;
+/// How long one read of the forge bot's grant on a repo may take (one try); a forge that misses it
+/// skips the rest of the probe's reads.
+const GRANT_READ_S: u32 = 10; // mechanism: one bounded try, the probe's own cut-off, no operator choice
 
 fn cache() -> PathBuf {
     PathBuf::from(sys::grant_cache())
