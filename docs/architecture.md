@@ -120,6 +120,7 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `inbox-triage` | `ask.sh`, `backlog.sh`, `intake.sh`, `priority.sh` | Rust, notes-cli: the router parses and files board lines, which notes-cli owns, and repeats that parse in jq | outbox: inbox-triage asks and backlog passes in Rust | notes |
 | `inbox-triage` | `route.sh`, `rowref.sh`, `seen.sh`, `sizelink.sh`, `self-reload.sh`, `vague.sh` | Rust, notes-cli | outbox: inbox-triage routing in Rust | notes |
 | `agent-run` | `agent.sh`, `budget.sh`, `calls.sh`, `harness.sh`, `role.sh`, `route.sh`, `scrub.sh` | Bash: the launcher builds one environment and execs the harness; role, route and budget turn conf files into that environment and read no store, and harness is glue | stays | dispatch |
+| `dotfiles-autopull` | `build-named.sh` | Bash: glue, the installer's `--build` over autopull's own build rounds and locks, with no store | stays | dispatch |
 | `tmux` | `worktree-archive.sh`, `worktree-done.sh`, `worktree-new.sh`, `worktree-orphans.sh`, `worktree-reap.sh`, `worktree-repo.sh`, `worktree-rows.sh`, `worktree-state.sh` | Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | stays | dispatch |
 | `skill-drift` | `refs.sh`, `run.sh`, `static.sh`, `usage.sh` | Bash: text checks over skill docs | stays | notes |
 | `project-map` | `scaffold.sh` | Bash: git and template copies for the bash `project-map add --scaffold` | stays | notes |

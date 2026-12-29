@@ -31,9 +31,9 @@ Not for reds that recur across many runs or a whole CI cleanup pass - that is `c
 5. Push, then wait on the run: `gh-run-wait <run-id>` on the new head's run (`gh run list --commit <sha>`), in the background past 10 minutes. Never `gh pr checks --watch` (denied: gh-workflows) and never a sleep loop. Landing waits on the checks itself (`agent-land`).
 6. Two fix attempts at most. Still red: file a board row with the run URL and what you tried, and stop.
 
-## A Forgejo repo (home-config, bnb-game-servers)
+## A Forgejo repo (home-config, bnb-game-servers, .dotfiles-private)
 
-`gh` cannot see these repos (`gh pr checks` and `gh run view` fail), so steps 1, 2 and 5 use the Forgejo API; the token, `$API` (the repo-scoped form from its "Pull requests" block) and the PR routes are in `forgejo-ops`. Steps 3, 4 and 6 are unchanged.
+A checkout is Forgejo-canonical when `fleet-forge canonical <checkout>` exits 0; its PR numbers are Forgejo's. `gh` cannot see these repos (`gh pr checks` and `gh run view` fail), and on one with a GitHub mirror (`.dotfiles-private`) `gh pr view -R` reads an unrelated PR under the same number (ar-11678). So steps 1, 2 and 5 use the Forgejo API; the token, `$API` (the repo-scoped form from its "Pull requests" block) and the PR routes are in `forgejo-ops`. Steps 3, 4 and 6 are unchanged.
 
 - Checks: `curl -s -H "Authorization: token $(forgejo-token)" "$API/commits/<head sha>/statuses" | jq '.[] | {context, status, target_url}'` (one row per check; take the newest per `context`). The PR's head sha is `.head.sha` from `$API/pulls/<N>`.
 - Runs: `$API/actions/runs` gives `.workflow_runs[] | {index_in_repo, status, conclusion}`; `$API/actions/tasks` lists recent jobs (status, head sha) and its ids are task ids, not run indexes. There is no `gh run list`.

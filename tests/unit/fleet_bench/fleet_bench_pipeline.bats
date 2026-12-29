@@ -480,7 +480,7 @@ $(r after-up 'after up')
 $(r asked 'ask:k2=a+b (pending)')"
   run "$SUBJECT" pipeline --check held
   assert_failure 1
-  assert_output '3 queued on a gate its board row can carry: far (at:2099-01-01T09:00), after-up (after up), asked (ask:k2=a+b (pending))'
+  assert_output '3 queued on the gate of its board row: far (at:2099-01-01T09:00), after-up (after up), asked (ask:k2=a+b (pending))'
   # the check and the starved branch's held_queued count and name the same items, read from the same queue
   local line=$output slugs
   ln -sf items-stub "$SANDBOX/bin/agent-queue"

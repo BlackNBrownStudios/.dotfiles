@@ -47,7 +47,7 @@ pub struct ChainNode {
     #[serde(serialize_with = "crate::display::as_text_opt")]
     pub why: Option<Shown>,
     /// The lines above the rows that sum the whole stage up, outside the `ROWS_MAX` cap (a surface
-    /// still fits them to its own line cap): the Running node's one line per machine (`razer-laptop 1 running, 14 free (opus 1)`), then `N running with no session` when a running item has none. Empty on every other node.
+    /// still fits them to its own line cap): the Running node's one line per machine (`razer-laptop 1 running, 14 free (opus 1)`). Empty on every other node.
     #[serde(serialize_with = "crate::display::as_texts")]
     pub summary: Vec<Shown>,
     /// The dropdown rows, worst first, at most `ROWS_MAX`.
@@ -118,12 +118,41 @@ pub struct Feeds<'a> {
     pub queue: &'a Queue,
     pub sessions: &'a [BarSession],
     pub hosts: &'a [BarHost],
-    /// `Bar::unheld`: running items no session holds, None when the sessions were not read.
-    pub unheld: Option<usize>,
+    /// What the sessions say of the running items (`Bar::unheld`).
+    pub unheld: Unheld,
     pub ready: &'a Ready,
     pub candidates: &'a [BarCandidate],
     pub merged: Option<&'a [String]>,
     pub now: i64,
+}
+
+/// The running items no live session holds, which the Running count leaves out: a task whose
+/// session ended is not running, and dispatch's reap returns it to the queue (ar-11644).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Unheld {
+    /// The surface reads no sessions (the strip): the queue's running count stands.
+    #[default]
+    Unasked,
+    /// The sessions were asked for and could not be read: the count is unknown, never 0.
+    Unread,
+    /// This many running items have no live session: the count is the rest.
+    Ended(usize),
+}
+
+/// The Running node's count over `Unheld`, or None (unknown) with why; every other node keeps the Rail's.
+fn live_count(key: &str, rail: &Node, unheld: Unheld) -> (Option<String>, Option<String>) {
+    let n = |c: &str| c.parse::<usize>().ok();
+    match (key, unheld, rail.count.as_deref()) {
+        ("running", Unheld::Unread, Some(_)) => (
+            None,
+            Some("the sessions were not read, so the live count is unknown".to_string()),
+        ),
+        ("running", Unheld::Ended(e), Some(c)) => match n(c) {
+            Some(c) => (Some(c.saturating_sub(e).to_string()), None),
+            None => (None, Some(format!("the running count {c} is not a number"))),
+        },
+        _ => (rail.count.clone(), None),
+    }
 }
 
 /// A state's outgoing arrow: the stage whose `from` is the state, and for the first state the one
@@ -252,12 +281,8 @@ fn running_rows(f: &Feeds) -> Rows {
     // Stuck first, as the old Agents dropdown led with them, then a red PR's session.
     let mut live_rows: Vec<&BarSession> = f.sessions.iter().filter(live).collect();
     live_rows.sort_by_key(|s| (s.bucket != "STALLED", !pr_cell(s).ends_with(" fail")));
-    let unheld = f
-        .unheld
-        .filter(|n| *n > 0)
-        .map(|n| format!("{n} running with no session"));
     Rows {
-        summary: f.hosts.iter().map(machine_line).chain(unheld).collect(),
+        summary: f.hosts.iter().map(machine_line).collect(),
         lead: (closing > 0)
             .then(|| format!("ready to close {closing}"))
             .into_iter()
@@ -381,6 +406,9 @@ fn sub_of(key: &str, f: &Feeds) -> Option<String> {
     match key {
         "queued" => f.queue.queued_counts().ready.map(|n| format!("{n} ready")),
         "running" => {
+            if let Unheld::Ended(e @ 1..) = f.unheld {
+                return Some(format!("{e} ended, returning to queue"));
+            }
             let at = chrono::DateTime::from_timestamp(f.now, 0).unwrap_or_default();
             let n = f.queue.stuck_running(at);
             (n > 0).then(|| format!("{n} stuck"))
@@ -406,7 +434,7 @@ impl Chain {
                 queue,
                 sessions: &[],
                 hosts: &[],
-                unheld: None,
+                unheld: Unheld::Unasked,
                 ready: &ready,
                 candidates: &[],
                 merged: None,
@@ -467,7 +495,11 @@ impl Chain {
             let arrow = leaving(stages, &st.id);
             let held = arrow.and_then(|a| stages.stop(a));
             let calm = arrow.is_some_and(|a| stages.calm(a));
-            let (tone, why) = tone_of(r, held.clone(), calm);
+            let (count, unknown) = live_count(&st.id, r, f.unheld);
+            let (tone, why) = match unknown {
+                Some(w) => (Level::Bad, Some(w)),
+                None => tone_of(r, held.clone(), calm),
+            };
             let mut rows = rows_of(&st.id, r, f);
             // The hold leads the dropdown unless the node's why already says it (its own stop is
             // that hold, or it has none and the hold is the why), so a line of why and first row
@@ -480,7 +512,7 @@ impl Chain {
                 key: st.id.clone(),
                 chip: Shown::chip(&st.chip),
                 label: Shown::name(&st.label),
-                count: r.count.clone(),
+                count,
                 sub: sub_of(&st.id, f).map(|s| Shown::sub(&s)),
                 tone,
                 why: why.map(|w| Shown::note_kept(&w)),

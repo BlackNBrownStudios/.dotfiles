@@ -708,6 +708,58 @@ EOF
   [ -n "$(qitem running twice)" ] || fail "the start did not move the item to running"
 }
 
+# 2026-12-22 (ar-11526): ucp-4835 failed validation and went back to the queue while its session dea4a317 still landed
+# the PR on the workstation; razer-laptop held the lease, read only its own Claude, and started 686e076f on it.
+# The requeue keeps the host its run was on as ran_on:, and the start asks that host.
+@test "start --item refuses a requeued item whose Claude still runs on the host it last ran on; once that ends it starts (ar-11526)" {
+  project game beta "$SANDBOX/repos/game"
+  worker '2.0 16 1 50'
+  export WORKER_HOME="$SANDBOX/worker-home"
+  stub wt 'printf "wt %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-2"'
+  started_item far lab:game-agent-1 run
+  sed -i 's/^session: .*/&\nsessions: conv-far\nhost: razer-laptop/' "$(qitem running far)"
+  agent-queue move far queued >/dev/null
+  assert_equal "$(agent-queue show far --json | jq -r '[.state, .host // "", .ran_on // ""] | join("|")')" "queued||razer-laptop"
+  # the ssh stub runs the worker's command here with WORKER_HOME as its home: this registry is the worker's live Claude
+  mkdir -p "$WORKER_HOME/.claude/sessions"
+  printf '{"pid":%s,"sessionId":"conv-far"}' "$$" > "$WORKER_HOME/.claude/sessions/$$.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item far
+  assert_failure 6
+  assert_output --partial 'start: far is still live in a Claude conversation on razer-laptop, where it last ran; it stays queued'
+  assert_not_called 'wt new'
+  grep -q 'host-claude-live' "$NOTES_FIXTURE/calls.log" || fail "razer-laptop was not asked for its Claude"
+  [ -n "$(qitem queued far)" ] || fail "the refused item left the queue"
+  # NEGATIVE CONTROL: once that conversation ends there, the same start goes ahead.
+  rm "$WORKER_HOME/.claude/sessions/$$.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item far
+  assert_success
+  assert_called 'wt new'
+  [ -n "$(qitem running far)" ] || fail "the start did not move the item to running"
+}
+
+# ar-11526: 686e076f's brief said ucp-4835's PR was green at 6e66a0d7, its land try's stamp, while dea4a317 had pushed f2eda43f.
+@test "a restart of a requeued land item names the PR's head as its forge reads it now, not the head its land try stamped (ar-11526)" {
+  local old=6e66a0d7aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa new=f2eda43fbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  pr_item OPEN
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-2"'
+  printf 'OPEN - %s PASS MERGEABLE - -\n' "$new" > "$NOTES_FIXTURE/pr.state"
+  agent-queue add --project game --slug land-v --pr o/game#14 "land the fix" >/dev/null
+  agent-queue set land-v pr_owner=land "land_tries=1 $old" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-v
+  assert_success
+  assert_called "Its PR o/game#14 is open and green at ${old:0:12}"
+  assert_called "Its head has moved since that try was stamped at ${old:0:12}: it is at ${new:0:12} now"
+  # NEGATIVE CONTROL: a PR still at the stamped head gets no such line.
+  printf 'OPEN - %s PASS MERGEABLE - -\n' "$old" > "$NOTES_FIXTURE/pr.state"
+  : > "$NOTES_FIXTURE/calls.log"
+  agent-queue add --project game --slug land-w --pr o/game#15 "land the fix again" >/dev/null
+  agent-queue set land-w pr_owner=land "land_tries=1 $old" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-w
+  assert_success
+  assert_called "Its PR o/game#15 is open and green at ${old:0:12}"
+  assert_not_called 'Its head has moved'
+}
+
 @test "start --resume of one conversation refuses while another conversation of the same item still runs (ar-8533)" {
   project game beta "$SANDBOX/repos/game"
   : > "$NOTES_FIXTURE/tmux.sessions.default"
