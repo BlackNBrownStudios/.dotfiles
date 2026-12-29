@@ -214,6 +214,26 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   [ -z "$bad" ] || fail "stale pins:$bad"
 }
 
+# A new test that names a pinned path (sources forge-pr.sh, runs forge-pr) and is not pinned to it would run
+# only in the merge queue, as agent_land did for #7249 (ar-11991): every fast-tier file naming a pinned
+# path's basename as a word in its code is one of its targets. A test that reaches it only through a helper is listed by hand.
+@test "every fast-tier file that names a pinned path is pinned to it" {
+  local path rest t f re missing=''
+  cd "$BATS_TEST_DIRNAME/../.."
+  while read -r path rest; do
+    [ -n "$path" ] || continue
+    re="^[^#]*(^|[^A-Za-z0-9._-])$(sed 's/[.]/[.]/g' <<<"${path##*/}")(\$|[^A-Za-z0-9._-])"
+    while read -r f; do
+      [ -n "$f" ] || continue
+      for t in $rest; do
+        case "${f#tests/}" in "$t" | "$t"*) continue 2 ;; esac
+      done
+      missing+=" $path:$f"
+    done < <(git grep -lE "$re" -- 'tests/unit/*.bats' 'tests/integ/*.bats')
+  done < <(sed 's/[[:space:]]*#.*//' tests/pins.txt)
+  [ -z "$missing" ] || fail "fast-tier files that name a pinned path, not in tests/pins.txt:$missing"
+}
+
 # rust_parts <wf> <event>: what each part of the rust job does on <event>, one a line: "<part>: <what its Rust gate
 # step hands tests/docker.sh after the crates> [<step that runs in it>...]", with each later step that reads the
 # part. The expressions are the workflow's own, read as Python (&&, || and == mean the same on these strings).
