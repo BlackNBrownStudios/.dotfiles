@@ -16,6 +16,7 @@ mod stores;
 
 use super::prov::Line;
 use super::{facts, scope, tags};
+pub(super) use crate::json::truthy_text as txt;
 use crate::json::{self, Value};
 use crate::machine::Machine;
 use agent_core::files::{flock_within, Mode};
@@ -28,15 +29,6 @@ use std::path::{Path, PathBuf};
 const NAME: &str = "release-state";
 /// How long a refresh waits for another to let go of the snapshot.
 const LOCK_WAIT: u64 = 120; // mechanism: a full refresh's probes, bounded by PROBE_TIMEOUT each
-
-/// `jq -r '.x // empty'`: the value as text, empty for null or false.
-pub(super) fn txt(v: &Value) -> String {
-    if v.truthy() {
-        v.text()
-    } else {
-        String::new()
-    }
-}
 
 /// One refresh's reads, made once: the registry, the store credentials, the provenance line of
 /// each project, and which branches and tags it fetched.

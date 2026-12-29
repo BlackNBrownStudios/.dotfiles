@@ -5,7 +5,7 @@
 //! bench store), `KPI_THRESHOLDS`, `TRIAGE_WATCHES`, `TRIAGE_WATCH_STATE`, `SENTINEL_QUARANTINE`,
 //! `HEALTH_MANIFEST_CMD` and `BENCH_NOW`.
 
-use super::forecast_verbs::{flow_verb, vs_verb, waits_verb};
+use super::flow_verbs::{flow_verb, waits_verb};
 use super::{findings, findings_text, flow, routes, watch};
 use crate::bench_store::{
     bench_dir, findings::limits, is_response, now, respond, RESPONSE_ACTIONS,
@@ -17,14 +17,13 @@ use crate::json::Value;
 use std::path::Path;
 
 /// The verbs the front runs natively.
-pub const VERBS: [(&str, Verb); 8] = [
+pub const VERBS: [(&str, Verb); 7] = [
     ("canary", super::canary_cmd::verb),
     ("findings", findings_verb),
     ("flow", flow_verb),
     ("health", health_verb),
     ("loop", loop_verb),
     ("respond", respond_verb),
-    ("vs", vs_verb),
     ("waits", waits_verb),
 ];
 

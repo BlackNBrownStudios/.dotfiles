@@ -673,7 +673,7 @@ fn checkout_held(
 fn checkout_here(queue: &str, cut: i64) -> Vec<String> {
     let map = super::sys::project_map();
     let queued = slurp(queue).unwrap_or_default();
-    checkout_held(&read(&var("ITEM_SKIPS")), &queued, cut, &|it| {
+    checkout_held(&read(&super::sys::item_skips()), &queued, cut, &|it| {
         here_checkout_why(it, &map)
     })
 }
