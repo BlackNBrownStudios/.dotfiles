@@ -110,6 +110,19 @@ for n in sorted(b["name"] for b in tomllib.load(open(sys.argv[1], "rb"))["bin"])
   assert_equal "$(grep -c . "$BATS_TEST_TMPDIR/slept")" 15
 }
 
+@test "fetch for fail-before's merge base that misses names a whole rerun, not a dispatch on main" {
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/bin/sh\nprintf 404\n' >"$BATS_TEST_TMPDIR/bin/curl"
+  printf '#!/bin/sh\nexit 0\n' >"$BATS_TEST_TMPDIR/bin/sleep"
+  chmod +x "$BATS_TEST_TMPDIR/bin/curl" "$BATS_TEST_TMPDIR/bin/sleep"
+  export REGISTRY=registry.test:1 PASSWORD=x RUNNER_TEMP="$BATS_TEST_TMPDIR" PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  FLEET_BIN_MERGE_BASE=true GITHUB_RUN_ID=4242 run "$SUBJECT" fetch "$REPO" agent-queue
+  assert_failure 1
+  assert_output --partial 'holds no fronts for the merge base'
+  assert_output --partial 'gh run rerun 4242'
+  refute_output --partial 'starts tests.yml on main'
+}
+
 @test "fetch waits for fronts main-fronts.yml is still saving, and takes them once they land" {
   local act="$BATS_TEST_TMPDIR/actions" n="$BATS_TEST_TMPDIR/asked"
   mkdir -p "$BATS_TEST_TMPDIR/bin" "$act/fleet-bin" "$act/cargo-cache" "$REPO/.local/src/target/release"
