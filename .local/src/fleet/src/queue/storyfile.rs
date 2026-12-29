@@ -374,12 +374,15 @@ fn add_args(t: &Target, brief: &str, text: &str) -> Vec<String> {
     args
 }
 
-/// The hashtags a new row carries after its words: its gates, then its needs tags (`needs_tags`).
+/// The hashtags a new row carries after its words: its gates, its needs tags (`needs_tags`), its size
+/// (plantags::size_tag; only a new row takes it: a taken or twin row keeps its own).
 fn row_tags(t: &Target) -> String {
     let needs = needs_tags(t.f.tags);
     t.gate_tags
         .iter()
-        .chain(&needs)
+        .map(String::as_str)
+        .chain(needs.iter().map(String::as_str))
+        .chain(super::plantags::size_tag(t.f.tags))
         .map(|g| format!(" #{g}"))
         .collect()
 }
