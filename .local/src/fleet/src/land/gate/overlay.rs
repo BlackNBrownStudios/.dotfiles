@@ -374,71 +374,6 @@ impl<'a> Trees<'a> {
             })
     }
 
-    /// CMD to its end, in a process group of its own, while the PR is read for a conflict with the base every
-    /// `WATCH_SECS`: a PR that conflicts meanwhile ends the build and the landing exits 3 at once, not after a wait
-    /// for the build slot that ran 87 minutes behind other builds (#7182, ar-11882). The inner Err is a command that
-    /// did not start.
-    fn watched(&self, cmd: &mut Command) -> Gate<std::io::Result<std::process::Output>> {
-        use std::os::unix::process::CommandExt;
-        cmd.stdout(Stdio::piped()).process_group(0);
-        let child = match crate::spawn(cmd) {
-            Ok(child) => child,
-            Err(e) => return Ok(Err(e)),
-        };
-        let group = child.id();
-        crate::signals::end_on_signal(group as i32);
-        let (done, ended) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = done.send(child.wait_with_output());
-        });
-        let tick = Duration::from_secs(
-            crate::var("AGENT_LAND_OVERLAY_WATCH")
-                .parse()
-                .ok()
-                .filter(|s| *s > 0)
-                .unwrap_or(WATCH_SECS),
-        );
-        let out = loop {
-            match ended.recv_timeout(tick) {
-                Ok(out) => break out,
-                Err(RecvTimeoutError::Disconnected) => {
-                    break Err(std::io::Error::other(
-                        "the build's wait ended without an answer",
-                    ))
-                }
-                Err(RecvTimeoutError::Timeout) => {
-                    let Some(why) = self.conflict() else { continue };
-                    let _ = Command::new("kill")
-                        .args(["-TERM", "--", &format!("-{group}")])
-                        .stderr(Stdio::null())
-                        .status();
-                    let _ = ended.recv();
-                    crate::signals::release_group();
-                    return match handoff::conflicted(self.c, &why) {
-                        Err(stop) => Err(stop),
-                        Ok(()) => continue,
-                    };
-                }
-            }
-        };
-        crate::signals::release_group();
-        Ok(out)
-    }
-
-    /// Why the head no longer merges with the base as it stands now, None while it does (or the base cannot be read:
-    /// the checks after the build say so then).
-    fn conflict(&self) -> Option<String> {
-        let (c, onto) = (self.c, self.c.onto());
-        c.fetch(".", &[&c.remote, &c.base]).ok()?;
-        let tip = git(&["rev-parse", "--verify", &format!("{onto}^{{commit}}")]).ok()?;
-        if git(&["merge-base", "--is-ancestor", &tip, &c.head]).is_ok() {
-            return None;
-        }
-        let (rc, _, _) =
-            run(Command::new("git").args(["merge-tree", "--write-tree", &c.head, &tip]));
-        (rc == 1).then(|| format!("#{} conflicts with {onto} at {} while the overlay gate waited for its build, so no build ran; merge {onto}, resolve, push, then re-run agent-land", c.pr, cut(&tip)))
-    }
-
     /// The build, in the host's one build slot and scope (`build-scope`), whose waiting line shows as it waits; cargo's
     /// own output is kept for the failure.
     fn build(&self, rev: &str, manifest: &str) -> Gate {
@@ -463,7 +398,7 @@ impl<'a> Trees<'a> {
         cmd.env("CARGO_TARGET_DIR", self.dir.join("target"))
             .stdin(Stdio::null())
             .stderr(Stdio::inherit());
-        let (rc, out) = match self.watched(&mut cmd)? {
+        let (rc, out) = match watched(self.c, ".", watch_tick(), &mut cmd)? {
             Ok(o) => (
                 crate::rc_of(o.status),
                 String::from_utf8_lossy(&o.stdout).into_owned(),
@@ -492,6 +427,85 @@ impl<'a> Trees<'a> {
             format!("building agent-core at {}: {why}", cut(rev)),
         )
     }
+}
+
+/// The seconds between reads of the PR for a conflict with the base, `AGENT_LAND_OVERLAY_WATCH` or `WATCH_SECS`.
+fn watch_tick() -> Duration {
+    Duration::from_secs(
+        crate::var("AGENT_LAND_OVERLAY_WATCH")
+            .parse()
+            .ok()
+            .filter(|s| *s > 0)
+            .unwrap_or(WATCH_SECS),
+    )
+}
+
+/// CMD to its end, in a process group of its own, while the PR (the checkout DIR) is read for a conflict with the base
+/// every TICK: a PR that conflicts meanwhile ends the command and the landing exits 3 at once, not after a wait for the
+/// build slot that ran 87 minutes behind other builds (#7182, ar-11882). The inner Err is a command that did not start.
+fn watched(
+    c: &Ctx,
+    dir: &str,
+    tick: Duration,
+    cmd: &mut Command,
+) -> Gate<std::io::Result<std::process::Output>> {
+    use std::os::unix::process::CommandExt;
+    cmd.stdout(Stdio::piped()).process_group(0);
+    let child = match crate::spawn(cmd) {
+        Ok(child) => child,
+        Err(e) => return Ok(Err(e)),
+    };
+    let group = child.id();
+    crate::signals::end_on_signal(group as i32);
+    let (done, ended) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = done.send(child.wait_with_output());
+    });
+    let out = loop {
+        match ended.recv_timeout(tick) {
+            Ok(out) => break out,
+            Err(RecvTimeoutError::Disconnected) => {
+                break Err(std::io::Error::other(
+                    "the build's wait ended without an answer",
+                ))
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                let Some(why) = conflict(c, dir) else {
+                    continue;
+                };
+                let _ = Command::new("kill")
+                    .args(["-TERM", "--", &format!("-{group}")])
+                    .stderr(Stdio::null())
+                    .status();
+                let _ = ended.recv();
+                crate::signals::release_group();
+                return handoff::conflicted(c, &why).map(|()| Err(std::io::Error::other(why)));
+            }
+        }
+    };
+    crate::signals::release_group();
+    Ok(out)
+}
+
+/// Why the head no longer merges with the base as it stands now, None while it does (or the base cannot be read: the
+/// checks after the build say so then).
+fn conflict(c: &Ctx, dir: &str) -> Option<String> {
+    let onto = c.onto();
+    c.fetch(dir, &[&c.remote, &c.base]).ok()?;
+    let tip = git(&[
+        "-C",
+        dir,
+        "rev-parse",
+        "--verify",
+        &format!("{onto}^{{commit}}"),
+    ])
+    .ok()?;
+    if git(&["-C", dir, "merge-base", "--is-ancestor", &tip, &c.head]).is_ok() {
+        return None;
+    }
+    let (rc, _, _) =
+        run(Command::new("git").args(["-C", dir, "merge-tree", "--write-tree", &c.head, &tip]));
+    (rc == 1).then(|| format!("#{} conflicts with {onto} at {} while the overlay gate waited for its build, so no build ran; merge {onto}, resolve, push, then re-run agent-land", c.pr, cut(&tip)))
 }
 
 /// Before the merge, the suites `WORKFLOW` names at the head run here with the tree that lands (`merged`) against private
@@ -639,6 +653,7 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::land::gate::Stop;
 
     fn set(lines: &[&str]) -> BTreeSet<String> {
         lines.iter().map(|l| l.to_string()).collect()
@@ -669,5 +684,82 @@ mod tests {
             ["s: later (skipped)", "s: new", "t: missing"]
         );
         assert!(new_reds(&set(&["s: old"]), &set(&["s: old"])).is_empty());
+    }
+
+    fn sh(dir: &str, args: &[&str]) -> String {
+        let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        let mut all = vec!["-C", dir];
+        all.extend(id);
+        all.extend(args);
+        git(&all).unwrap()
+    }
+
+    /// An origin, a clone of it on a PR branch that rewrites the file main has, and a forge-pr that fetches.
+    fn waiting(name: &str) -> (crate::test_util::Scratch, String, Ctx) {
+        use std::os::unix::fs::PermissionsExt;
+        let s = crate::test_util::Scratch::new(name);
+        let top = s.0.to_string_lossy().to_string();
+        let (origin, work) = (format!("{top}/origin"), format!("{top}/work"));
+        git(&["init", "-q", "--bare", "-b", "main", &origin]).unwrap();
+        git(&["clone", "-q", &origin, &work]).unwrap();
+        std::fs::write(format!("{work}/f"), "a\n").unwrap();
+        sh(&work, &["add", "f"]);
+        sh(&work, &["commit", "-qm", "base"]);
+        sh(&work, &["push", "-q", "origin", "HEAD:main"]);
+        sh(&work, &["checkout", "-qb", "pr"]);
+        std::fs::write(format!("{work}/f"), "b\n").unwrap();
+        sh(&work, &["commit", "-qam", "pr"]);
+        let tool = format!("{top}/forge-pr");
+        std::fs::write(&tool, "#!/bin/sh\ngit -C \"$2\" fetch -q \"$4\" \"$5\"\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let c = Ctx {
+            land_bin: top,
+            remote: "origin".into(),
+            base: "main".into(),
+            head: sh(&work, &["rev-parse", "HEAD"]),
+            pr: "42".into(),
+            dry: true,
+            ..Ctx::default()
+        };
+        (s, work, c)
+    }
+
+    /// Main takes another line for the file, pushed from a second clone, as a landing ahead of the PR does.
+    fn main_moves(s: &crate::test_util::Scratch) {
+        let top = s.0.to_string_lossy().to_string();
+        let other = format!("{top}/other");
+        git(&["clone", "-q", &format!("{top}/origin"), &other]).unwrap();
+        std::fs::write(format!("{other}/f"), "x\n").unwrap();
+        sh(&other, &["commit", "-qam", "main moves"]);
+        sh(&other, &["push", "-q", "origin", "HEAD:main"]);
+    }
+
+    const TICK: Duration = Duration::from_millis(50); // mechanism: the test's own cadence, a few ticks inside the first one
+
+    #[test]
+    fn a_pr_that_conflicts_while_its_build_waits_ends_the_wait_with_exit_3() {
+        let (s, work, c) = waiting("overlay-watch-conflict");
+        main_moves(&s);
+        // A build that never gets its slot: the watch is the only thing that ends it.
+        let mut hang = Command::new("sh");
+        hang.args(["-c", "exec tail -f /dev/null"]);
+        let got = watched(&c, &work, TICK, &mut hang);
+        assert_eq!(got.err(), Some(Stop::Exit(3)));
+    }
+
+    #[test]
+    fn a_pr_whose_base_moved_clear_of_it_waits_on_and_gets_its_output() {
+        let (s, work, c) = waiting("overlay-watch-clear");
+        let other = format!("{}/other", s.0.display());
+        git(&["clone", "-q", &format!("{}/origin", s.0.display()), &other]).unwrap();
+        std::fs::write(format!("{other}/g"), "x\n").unwrap();
+        sh(&other, &["add", "g"]);
+        sh(&other, &["commit", "-qm", "an unrelated file"]);
+        sh(&other, &["push", "-q", "origin", "HEAD:main"]);
+        assert_eq!(conflict(&c, &work), None);
+        let mut quick = Command::new("echo");
+        quick.arg("built");
+        let out = watched(&c, &work, TICK, &mut quick).unwrap().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "built\n");
     }
 }
