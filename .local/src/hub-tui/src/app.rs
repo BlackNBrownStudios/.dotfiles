@@ -826,6 +826,7 @@ pub struct App {
 /// The Sessions tab's open detail, as a section `seek` goes to.
 const DETAIL: &str = "detail";
 
+mod changelog;
 mod read;
 
 mod acts;

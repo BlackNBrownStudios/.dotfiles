@@ -27,9 +27,11 @@ use crate::datatable::{DataTable, Took};
 use crate::fit::{cell, clip_line, wrap, Cell, Table};
 use crate::fmt::{dash, rows_beyond, Palette};
 use crate::innertabs;
-use crate::releases::{self as reltab, PaneRead};
+use crate::releases::PaneRead;
 use crate::tasktab::TaskView;
 
+mod changelog;
+pub(crate) use changelog::CHANGELOG;
 mod sprint;
 use sprint::*;
 
@@ -203,12 +205,6 @@ impl ProjView {
         self.show_changelog(None);
     }
 
-    /// Ask for one version's changelog (None is the newest): read when the tab next shows.
-    pub fn show_changelog(&mut self, tag: Option<String>) {
-        self.cl_tag = tag;
-        self.cl = PaneRead::default();
-    }
-
     /// The opened project's inner tabs: the work, then Departments when it has a chip.
     pub fn page_tabs(&self) -> Vec<Inner> {
         layout::project_page(&self.tabs)
@@ -365,17 +361,7 @@ impl ProjView {
                 return true;
             }
         }
-        if let (layout::DEPT_TAB, KeyCode::Char(c @ ('[' | ']'))) = (self.inner, k.code) {
-            self.step_dept(c == '[');
-            return true;
-        }
-        if let (CHANGELOG, KeyCode::Char(c @ ('[' | ']'))) = (self.inner, k.code) {
-            if let Some(tag) = self.cl.neighbour(if c == '[' { 1 } else { -1 }) {
-                self.show_changelog(Some(tag));
-            } else if matches!(self.cl.read, Some(Err(_))) {
-                // A refused version has no place in the picker: back to the newest.
-                self.show_changelog(None);
-            }
+        if self.bracket(k.code) {
             return true;
         }
         let Some(pg) = pg else { return false };
@@ -634,7 +620,6 @@ fn warn_if(b: bool, p: Palette) -> ratatui::style::Style {
 const LIST: &str = "list";
 const SPRINTS: &str = "sprints";
 const SPRINT: &str = "sprint";
-pub(crate) const CHANGELOG: &str = "changelog";
 const DELIVERABLES: &str = "deliverables";
 const LADDER: &str = "ladder";
 
@@ -1022,12 +1007,8 @@ pub fn open_lines(
     if pv.inner == ROWS {
         return (out, None);
     }
-    if let Some(id) = pv.dept() {
-        out.extend(crate::coveragetab::dept(cov, &key, id, p, w));
-        return (out, None);
-    }
-    if pv.inner == CHANGELOG {
-        out.extend(reltab::changelog_lines(pv.cl.read.as_ref(), p, w));
+    if let Some(lines) = changelog::own_read(pv, cov, &key, p, w) {
+        out.extend(lines);
         return (out, None);
     }
     let Some(pg) = page else {
