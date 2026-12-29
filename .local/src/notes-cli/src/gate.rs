@@ -548,11 +548,8 @@ mod tests {
         }
     }
 
-    /// ar-11894: an `add --plan` item's slug is not its row's id, and its session's follow-up names
-    /// the slug in `#from/`: the record's `item-added` ties the two, so the phase's remainder (P1b,
-    /// sent to the outbox to run later) is a plan phase's pass.
-    #[test]
-    fn a_follow_up_from_the_item_that_works_a_plan_filed_row_is_a_plan_phase() {
+    /// The record of an `add --plan` row and the item that works it (ar-11894), and a row no plan filed.
+    fn item_record() -> Vec<Event> {
         let ev = |action: &str, id: &str, item: Option<&str>, origin: Option<&str>| {
             let mut e = Event::new(
                 action,
@@ -565,7 +562,7 @@ mod tests {
             e.origin = origin.map(str::to_string);
             e
         };
-        let events = [
+        vec![
             // The plan add's row, recorded with the adder's own item.
             ev("added", "hc-2406", Some("ask-resume-z3avqi"), Some("plan")),
             ev(
@@ -576,7 +573,15 @@ mod tests {
             ),
             ev("added", "hc-9", Some("x"), None),
             ev("item-added", "hc-9", Some("some-item"), None),
-        ];
+        ]
+    }
+
+    /// ar-11894: an `add --plan` item's slug is not its row's id, and its session's follow-up names
+    /// the slug in `#from/`: the record's `item-added` ties the two, so the phase's remainder (P1b,
+    /// sent to the outbox to run later) is a plan phase's pass.
+    #[test]
+    fn a_follow_up_from_the_item_that_works_a_plan_filed_row_is_a_plan_phase() {
+        let events = item_record();
         assert!(phase_of(&events, "pi5-master-cut-ci-api-load-p1"));
         assert!(phase_of(&events, "hc-2406"), "the row id still ties");
         // NEGATIVE CONTROLS: the item of a row no plan filed, the adder's own item, an unknown slug.
@@ -587,7 +592,11 @@ mod tests {
         ] {
             assert!(!phase_of(&events, from), "{from}");
         }
-        // Through the record on disk, as triage's filing asks it: the timed P1b line becomes a row.
+    }
+
+    #[test]
+    fn a_timed_p1b_line_from_the_phase_item_passes_the_gate_through_the_record() {
+        let events = item_record();
         let root = std::env::temp_dir().join(format!("gate-p1b-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let p = crate::config::test_profile(&root.to_string_lossy());
