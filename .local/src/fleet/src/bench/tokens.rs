@@ -1,6 +1,8 @@
 //! The nightly token-usage snapshots (`YYYY-MM-DD.json`; `agent-usage tokens snapshot` is their one
-//! writer): the days on disk, and each day cut to what the token KPIs read.
+//! writer): the days on disk, each day cut to what the token KPIs read, and those KPIs.
 
+use super::kpi::{median, ratio, tot};
+use super::kpi_why::{read, Reads};
 use super::vals::{add, items};
 use crate::json::{self, Value};
 use std::path::Path;
@@ -68,6 +70,78 @@ fn kpi_row(d: &Value) -> Value {
         ("sessions", add(kinds.into_iter().map(|k| k.at("sessions")))),
         ("totals", d.at("totals").fields(&totals)),
     ])
+}
+
+fn per(rows: &[&Value], a: &[&str], b: &[&str]) -> Value {
+    ratio(tot(rows, a), tot(rows, b))
+}
+
+/// The token KPIs that divide one total of the snapshots by another; a per-PR one, and the start
+/// share, only over the snapshots that carry the field.
+pub(super) fn ratios(tw: &[&Value]) -> Reads {
+    let numeric = |p: &[&str]| -> Vec<&Value> {
+        let has = |r: &&Value| r.dig(p).as_f64().is_some();
+        tw.iter().copied().filter(has).collect()
+    };
+    let (tp, ts) = (
+        numeric(&["merged_prs"]),
+        numeric(&["context_split", "start"]),
+    );
+    let per_pr = |k: &str| per(&tp, &["totals", k], &["merged_prs"]);
+    let ctx = per_pr("context");
+    let ctx = ctx.as_f64().map_or(ctx, |x| Value::Num(x.round()));
+    let total = |a: &str, b: &str| per(tw, &["totals", a], &["totals", b]);
+    let reads = |k: &str| per(tw, &["reads", k], &["reads", "reads"]);
+    let start = per(&ts, &["context_split", "start"], &["totals", "context"]);
+    let hub = per(tw, &["hub_opens", "opened"], &["hub_opens", "sessions"]);
+    let no_pr = "no token-usage snapshot counts a merged PR";
+    let no_call = "the token-usage snapshots count no tool call";
+    let no_read = "the token-usage snapshots count no file read";
+    let no_context = "the token-usage snapshots count no context";
+    let no_hub = "the token-usage snapshots count no session for hub opens";
+    let rows = [
+        ("responses_per_merged_pr", per_pr("responses"), no_pr),
+        ("context_per_merged_pr", ctx, no_pr),
+        (
+            "tool_chars_per_call",
+            total("tool_chars", "tool_calls"),
+            no_call,
+        ),
+        ("locate_read_share", reads("locate_then_read"), no_read),
+        ("reread_share", reads("reread_same_lines"), no_read),
+        ("hub_open_share", hub, no_hub),
+        (
+            "cache_write_share",
+            total("cache_write", "context"),
+            no_context,
+        ),
+        ("start_share", start, no_context),
+    ];
+    rows.map(|(k, v, none)| (k.into(), read(v, none))).into()
+}
+
+/// The token KPIs over the sessions the snapshots list.
+pub(super) fn sessions(tw: &[&Value]) -> Reads {
+    let hand = |k: &str| {
+        let each = tw
+            .iter()
+            .flat_map(|r| r.dig(&["hand_to_compact", k]).items());
+        median(each.collect())
+    };
+    let start_med = (tw.iter().map(|r| r.at("start_context_median")))
+        .filter(|v| v.as_f64().is_some())
+        .collect();
+    let compactions = per(tw, &["compactions"], &["sessions"]);
+    let no_start = "no token-usage snapshot has a first-turn median";
+    let no_session = "the token-usage snapshots count no session";
+    let no_hand = "the token-usage snapshots list no hand-driven session that compacted";
+    let rows = [
+        ("start_context_median", median(start_med), no_start),
+        ("compactions_per_session", compactions, no_session),
+        ("hand_prompts_to_compact", hand("prompts"), no_hand),
+        ("hand_responses_to_compact", hand("responses"), no_hand),
+    ];
+    rows.map(|(k, v, none)| (k.into(), read(v, none))).into()
 }
 
 #[cfg(test)]
