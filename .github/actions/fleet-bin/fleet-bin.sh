@@ -15,13 +15,19 @@
 # The key hashes the git ids of the inputs, not their bytes, so a blob:none sparse checkout (the
 # private jobs' view of this repo) computes the same key as queue-bin-save's text-only one. That job saves
 # under it on the schedule and a manual run, and main-fronts.yml on each merge, a minute or so after the
-# commit is on main. A fetch takes the exact key or fails:
+# commit is on main, so a fetch waits for a missing key (FRONTS_TRIES). It takes the exact key or fails:
 # a nearby build would carry other bash than the checkout's, and the front's --version refuses that.
 # Callers: tests.yml (queue-bin's paths, queue-bin-save's key and save, picks' fail-before-base, the pick jobs' base-key) and action.yml beside this.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REL=.local/src/target/release
+# A fetch of main's newest commit can come before main-fronts.yml has saved it. The registry sends no event when a tag
+# lands and this job may be on another forge, so the fetch asks again: one loop, one cadence.
+# measured: over 25 merge queue runs to 2026-12-28 the save job took at most 95 s from created to done (its p99), so
+# 15 waits of 10 s cover it and leave half of the callers' 5 minutes.
+FRONTS_EVERY_S=10
+FRONTS_TRIES=16
 
 inputs() {
   # The toolchain, image and cargo settings the build runs with, the crates (unit/ci_bin_keys.bats
@@ -67,13 +73,18 @@ base_key() {
 }
 
 fetch_fronts() {
-  local dir=$1 k out f why
+  local dir=$1 k out f why try
   shift
   [ $# -gt 0 ] || { echo "usage: fleet-bin.sh fetch <checkout> <front>..." >&2; exit 2; }
   : "${REGISTRY:?}" "${PASSWORD:?}"
   k=$(cd "$dir" && fronts_key HEAD)
   out=$(mktemp "${RUNNER_TEMP:-/tmp}/fleet-bin.XXXXXX")
-  CACHE_NAME=fleet-bin CACHE_DIR=$dir KEY=$k RESTORE_KEYS='' GITHUB_OUTPUT=$out "$here/../cargo-cache/cargo-cache.sh" restore
+  for ((try = 1; try <= FRONTS_TRIES; try++)); do
+    [ "$try" -eq 1 ] || sleep "$FRONTS_EVERY_S"
+    CACHE_NAME=fleet-bin CACHE_DIR=$dir KEY=$k RESTORE_KEYS='' GITHUB_OUTPUT=$out "$here/../cargo-cache/cargo-cache.sh" restore
+    # Found, or a registry that failed: only a key not there yet is worth another look.
+    ! grep -qE '^cache-(hit=true$|miss=)' "$out" || break
+  done
   if ! grep -qx cache-hit=true "$out"; then
     why=$(sed -n 's/^cache-miss=//p' "$out")
     rm -f "$out"
@@ -81,7 +92,7 @@ fetch_fronts() {
       echo "::error::fleet-bin: runner ${RUNNER_NAME:-?} could not read the fronts for $(git -C "$dir" rev-parse --short HEAD) from the LAN registry $REGISTRY: $why. A runner that cannot reach the registry cannot run this job (ar-10617)."
       exit 1
     fi
-    echo "::error::fleet-bin: the registry holds no fronts for $(git -C "$dir" rev-parse --short HEAD) ($k). main-fronts.yml puts them there after each merge: read its run for that commit, and rerun this job once it is green. A forced merge has none to copy; a workflow_dispatch run of tests.yml on main saves them."
+    echo "::error::fleet-bin: the registry holds no fronts for $(git -C "$dir" rev-parse --short HEAD) ($k) after $(((FRONTS_TRIES - 1) * FRONTS_EVERY_S)) s. main-fronts.yml puts them there after each merge: read its run for that commit, and rerun this job once it is green. A forced merge has none to copy; a workflow_dispatch run of tests.yml on main saves them."
     exit 1
   fi
   rm -f "$out"

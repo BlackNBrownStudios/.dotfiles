@@ -157,6 +157,20 @@ bypass off"
   assert_line '#8: merged'
 }
 
+@test "a CI change whose gate goes back to pending before the merge is refused, --anyway or not" {
+  unjam_repo
+  echo tests/run.sh >"$NOTES_FIXTURE/files.7"
+  fake_sleep
+  # The first merge call meets a moved base, and by the retry the check is running again on the same head.
+  echo 'gh: Base branch was modified. (HTTP 405)' >"$NOTES_FIXTURE/merge.err"
+  echo 'sed -i "s/\"COMPLETED\",\"conclusion\":\"SUCCESS\"/\"IN_PROGRESS\",\"conclusion\":\"\"/" "$F/pr.7"' >"$NOTES_FIXTURE/on_merge"
+  unjam --anyway 7 <<<y
+  assert_failure 1
+  assert_line '#7 pr 7: ready'
+  assert_output --partial 'it changes CI (tests/run.sh) and its required check has not passed'
+  refute_line '#7: merged'
+}
+
 @test "a queued PR with no review status is ready, its landing settled the review; a failed review is not" {
   unjam_repo
   pr_is 7 '.statusCheckRollup |= .[:1]'

@@ -428,6 +428,8 @@ struct Facts {
     unruled: bool,
     /// A check the base requires has not passed on its head.
     ungated: bool,
+    /// The first file its head changes that tests every PR, read at the first look.
+    ci: Option<String>,
 }
 
 impl Facts {
@@ -450,13 +452,20 @@ impl Facts {
         let each = ".[] | {sha, parents: [.parents[].sha]}";
         let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
         f.never.extend(unsquashable(&f.head, &ans, &at.base));
-        if f.ungated {
-            let path = format!("repos/{}/pulls/{n}/files?per_page=100", at.repo);
-            let each = ".[] | .filename, (.previous_filename // empty)";
-            let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
-            f.never.extend(untested_ci(&ans));
-        }
+        let path = format!("repos/{}/pulls/{n}/files?per_page=100", at.repo);
+        let each = ".[] | .filename, (.previous_filename // empty)";
+        let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
+        f.hold_ci(changes_ci(&ans));
         Ok(f)
+    }
+
+    /// Keep what the head changes in CI, and stop the PR for it while its required check has not passed. A check can be
+    /// re-run on the same head, so the re-read before the merge asks this again.
+    fn hold_ci(&mut self, ci: Option<String>) {
+        if let (true, Some(what)) = (self.ungated, &ci) {
+            self.never.push(format!("it changes CI ({what}) and its required check has not passed, so land it green or revert what broke CI"));
+        }
+        self.ci = ci;
     }
 
     fn read(n: &str, at: &Place, ans: &str, set: &Settings) -> Result<Facts, String> {
@@ -536,17 +545,16 @@ fn passed(pr: &Value, name: &str) -> bool {
     })
 }
 
-/// Why a PR whose required check has not passed stays out whatever the human says: one of its FILES, one path a line,
-/// is what tests every other PR, so merging it red stops the queue for all of them (#7129, 2026-12-28).
-fn untested_ci(files: &str) -> Option<String> {
+/// The first of FILES, one path a line, that tests every other PR. Merging one red stops the queue for all of them
+/// (#7129, 2026-12-28), so its PR stays out until its required check passes, whatever the human says.
+fn changes_ci(files: &str) -> Option<String> {
     let f = files
         .lines()
         .find(|f| CI_PATHS.iter().any(|p| f.starts_with(p)));
     if f.is_none() && files.lines().count() < LISTED_FILES {
         return None;
     }
-    let what = f.unwrap_or("more files than GitHub lists");
-    Some(format!("it changes CI ({what}) and its required check has not passed, so land it green or revert what broke CI"))
+    Some(f.unwrap_or("more files than GitHub lists").into())
 }
 
 /// Why a squash would lose history, as the landing's merge-method step reads it (gate/tree.rs foreign): on the head's
@@ -622,7 +630,7 @@ impl Force<'_> {
             if n > 0 {
                 pause(MERGE_WAIT_S);
             }
-            let now = Facts::load(self.at, &shown.n)?;
+            let mut now = Facts::load(self.at, &shown.n)?;
             signals::stop_if_caught();
             if now.state == "MERGED" {
                 return Ok(());
@@ -630,6 +638,7 @@ impl Force<'_> {
             if now.head != shown.head {
                 return Err("its head changed after it was shown".into());
             }
+            now.hold_ci(shown.ci.clone());
             if let Some(stop) = now.stop(self.anyway.contains(&shown.n)) {
                 return Err(stop);
             }
@@ -926,19 +935,27 @@ mod tests {
     fn a_ci_change_without_its_required_check_is_never_merged() {
         assert!(facts("OPEN", "FAILURE", "").ungated);
         assert!(!facts("OPEN", "SUCCESS", "").ungated);
-        assert_eq!(untested_ci("docs/a.md\n.local/src/tests/a.rs\n"), None);
+        assert_eq!(changes_ci("docs/a.md\n.local/src/tests/a.rs\n"), None);
         for f in [
             ".github/workflows/tests.yml",
             ".github/actions/queue-bin/action.yml",
             "tests/unit/a.bats",
         ] {
-            let why = untested_ci(&format!("docs/a.md\n{f}\n")).unwrap();
-            assert!(why.contains(f), "{why}");
+            let ci = changes_ci(&format!("docs/a.md\n{f}\n"));
+            assert_eq!(ci.as_deref(), Some(f));
         }
         assert!(
-            untested_ci(&"a\n".repeat(LISTED_FILES)).is_some(),
+            changes_ci(&"a\n".repeat(LISTED_FILES)).is_some(),
             "a cut list"
         );
+        let mut red = facts("OPEN", "FAILURE", "");
+        red.hold_ci(None);
+        assert_eq!(red.stop(true), None);
+        red.hold_ci(Some("tests/a".into()));
+        assert!(red.stop(true).unwrap().contains("tests/a"));
+        let mut green = facts("OPEN", "SUCCESS", "");
+        green.hold_ci(Some("tests/a".into()));
+        assert_eq!(green.stop(false), None);
     }
 
     #[test]
