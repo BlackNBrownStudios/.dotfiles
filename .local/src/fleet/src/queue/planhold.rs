@@ -72,6 +72,17 @@ pub(super) fn named_phases(body: &str, b: &str) -> Vec<String> {
     out
 }
 
+/// The live item of `items` that works the board row the open line `n` of `list` carries
+/// (`<!-- row:<id> -->`), none when the line carries no row or no item works it.
+fn marked_holder(list: &[plan::Phase], items: &[owners::Item], n: &str) -> Option<String> {
+    let line = list.iter().find(|p| plan::n_text(&p.n) == n)?;
+    let id = line.row.as_deref().filter(|r| !r.is_empty())?;
+    items
+        .iter()
+        .find(|it| it.works(id))
+        .map(|it| it.slug.clone())
+}
+
 impl Run<'_> {
     /// plan_row_where: (project, profile, lane) of a row on the board this add read.
     pub(super) fn row_where(&self, id: &str) -> (String, String, String) {
@@ -108,16 +119,26 @@ impl Run<'_> {
                 .any(|p| self.picked.iter().any(|k| k == p))
     }
 
-    /// phases_holder: the live item that holds every one of `phases`, none when no item does.
+    /// phases_holder: the live item that holds every one of `phases`, none when no item does. A phase no
+    /// item holds by its number is held by the item that works the row its line carries, so a line
+    /// renumbered while its item runs is the same phase (ar-11994).
     fn phases_holder(&self, phases: &str) -> R<String> {
         let mut by = String::new();
         let mut first = true;
+        let mut marked = false;
+        let items = owners::active_items(&self.s.dir);
         for p in phases.split_whitespace() {
-            let own = self
+            let mut own = self
                 .live_owner("plan", &format!("{}#{p}", self.planf), "")?
                 .into_iter()
                 .next()
                 .unwrap_or_default();
+            if own.is_empty() {
+                if let Some(o) = marked_holder(&self.list, &items, p) {
+                    own = o;
+                    marked = true;
+                }
+            }
             if first {
                 by = own;
                 first = false;
@@ -138,7 +159,8 @@ impl Run<'_> {
                 )));
             }
         }
-        if !by.is_empty() {
+        // Held by its row mark, the item's phases: may name the old number; the row is the identity.
+        if !by.is_empty() && !marked {
             if let Ok(Some(f)) = gate::find_item(&self.s.dir, &by) {
                 let held = store::field(&f, "phases");
                 if !store::field(&f, "plan").is_empty() && held != phases {
@@ -691,6 +713,45 @@ const NO_BRIEF_LINE: &str =
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_renumbered_line_is_held_by_the_item_that_works_its_row_mark() {
+        let line = |n: f64, row: Option<&str>| plan::Phase {
+            row: row.map(str::to_string),
+            ..plan::Phase::new(
+                "open".into(),
+                format!("P{n} test(sessions): waits"),
+                Value::Num(n),
+            )
+        };
+        // P4 relabelled P9 while ar-11840, promoted from its row, runs: no item holds plan#9.
+        let list = vec![line(9.0, Some("ar-11840")), line(6.0, None)];
+        let items = vec![owners::Item {
+            slug: "ar-11840".into(),
+            from: "board:agent-runtime:ar-11840".into(),
+            row: "agent-runtime:ar-11840".into(),
+            ..owners::Item::default()
+        }];
+        assert_eq!(
+            marked_holder(&list, &items, "9").as_deref(),
+            Some("ar-11840")
+        );
+        assert_eq!(
+            marked_holder(&list, &items, "6"),
+            None,
+            "a line with no mark"
+        );
+        assert_eq!(
+            marked_holder(&list, &items, "4"),
+            None,
+            "no line has that label"
+        );
+        assert_eq!(
+            marked_holder(&list, &[], "9"),
+            None,
+            "no item works the row"
+        );
+    }
 
     #[test]
     fn a_task_names_the_phases_of_its_plan() {
