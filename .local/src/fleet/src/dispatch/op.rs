@@ -11,6 +11,30 @@ pub(crate) type Op = fn(&Call) -> Result<i32, String>;
 /// Each op: its name, the flags it takes, how many words, and its body.
 pub(crate) type Ops = [(&'static str, &'static [&'static str], usize, Op)];
 
+/// Flag lists as one `&'static [&str]`, built at compile time: an op that takes another table's
+/// flags (headroom takes the load and live-held ones) names that table's list, never a copy of it.
+macro_rules! flags {
+    ($($list:expr),+ $(,)?) => {{
+        const N: usize = 0 $(+ $list.len())+;
+        const ALL: [&str; N] = {
+            let mut all = [""; N];
+            let mut i = 0;
+            $(
+                let list: &[&str] = $list;
+                let mut j = 0;
+                while j < list.len() {
+                    all[i] = list[j];
+                    i += 1;
+                    j += 1;
+                }
+            )+
+            all
+        };
+        &ALL
+    }};
+}
+pub(crate) use flags;
+
 /// None when `ops` lists no op of this call's name, else the op run once its flags and words pass.
 pub(crate) fn route(c: &Call, ops: &Ops) -> Option<Result<i32, String>> {
     let (_, known, words, op) = ops.iter().find(|(name, ..)| *name == c.op)?;

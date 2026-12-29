@@ -20,7 +20,7 @@ use super::gate::{gate_why, hold_why};
 use super::held::{claude_only_of, could_start, pass_held};
 use super::live::live_lines;
 use super::load::{machine_why, pending_load, reading};
-use super::op::{int, Ops};
+use super::op::{flags, int, Ops};
 use super::pace::{acct_pick, gate_id, num, other_room, units_on, Pick};
 use super::place::Table;
 use crate::call::{emit, need, say, Call};
@@ -28,34 +28,23 @@ use crate::clock;
 use crate::json::{self, text, tonumber, Value};
 use std::path::Path;
 
-const FLAGS: &[&str] = &[
-    "--cores",
-    "--max",
-    "--settle-min",
-    "--fresh",
-    "--loadavg",
-    "--proc-stat",
-    "--cpus",
-    "--all-cpus",
-    "--samples",
-    "--parked",
-    "--profiles",
-    "--run-types",
-    "--harnesses",
-    "--file",
-    "--since",
-    "--snap",
-    "--level",
-    "--scratch",
-    "--ingest",
-    "--headroom",
-    "--starved-min",
-    "--cache",
-    "--ttl",
-    "--kept-min",
-    "--held",
-    "--push",
-];
+/// The load ops' flags, live-held's, and headroom's own.
+const FLAGS: &[&str] = flags!(
+    super::load::FLAGS,
+    super::live::FLAGS,
+    &[
+        "--level",
+        "--scratch",
+        "--ingest",
+        "--headroom",
+        "--starved-min",
+        "--cache",
+        "--ttl",
+        "--kept-min",
+        "--held",
+        "--push",
+    ],
+);
 
 pub(crate) const OPS: &Ops = &[
     ("headroom", FLAGS, 2, headroom_op),
@@ -114,41 +103,13 @@ fn doc(r: &Reads) -> Value {
         Some(t) => Value::Num(t + r.own_free.max(0) as f64 + r.workers_free as f64),
         None => Value::Null,
     };
-    let load = if r.load[1] == "-" {
-        Value::Null
-    } else {
-        reading_num(&r.load[0])
-    };
-    let (starts, pend) = match &r.pending {
-        Some((n, p)) => (Value::Num(*n as f64), tonumber(p).unwrap_or_default()),
-        None => (Value::Null, Value::Null),
-    };
+    let (load, starts, pend) = loads(r);
     let load_room = match (load.as_f64(), pend.as_f64()) {
         (Some(l), Some(p)) => round2(r.max * r.cores - l - p),
         _ => Value::Null,
     };
-    let held = if !r.why.is_empty() {
-        r.why.clone()
-    } else if null(&total) {
-        "live sessions unreadable: the fleet state document is missing or stale".into()
-    } else if r.live >= units_max && r.workers_free <= 0 {
-        let mem = if r.room_why.is_empty() {
-            String::new()
-        } else {
-            format!(" (this machine's memory: {})", r.room_why)
-        };
-        format!("run units: every one of the {units_max} is used{mem}, and no worker has one free")
-    } else if r.runnable == 0 {
-        "nothing runnable".into()
-    } else {
-        String::new()
-    };
-    let kind = match gate_id(&r.why) {
-        id if !r.why.is_empty() && !id.is_empty() => id,
-        _ if held.starts_with("live sessions unreadable") => "state",
-        _ if held.starts_with("run units") => "units",
-        _ => "",
-    };
+    let held = held_text(r, units_max, null(&total));
+    let kind = held_kind(&r.why, &held);
     let at_hold = match (load.as_f64(), pend.as_f64()) {
         (Some(l), Some(p)) if kind == "machine" && held.starts_with("load ") => round2(l + p),
         _ => Value::Null,
@@ -189,6 +150,51 @@ fn doc(r: &Reads) -> Value {
         ("load_at_hold", at_hold),
         ("held_by", held_by(&r.held, kind, r.runnable - r.could)),
     ])
+}
+
+/// The load read (null when the 1-min reading is unread), the starts the reading does not show yet
+/// and the load they add (both null when the chain record does not read).
+fn loads(r: &Reads) -> (Value, Value, Value) {
+    let load = if r.load[1] == "-" {
+        Value::Null
+    } else {
+        reading_num(&r.load[0])
+    };
+    let (starts, pend) = match &r.pending {
+        Some((n, p)) => (Value::Num(*n as f64), tonumber(p).unwrap_or_default()),
+        None => (Value::Null, Value::Null),
+    };
+    (load, starts, pend)
+}
+
+/// What holds a start: the gate's why, else unread sessions, full run units or nothing runnable.
+fn held_text(r: &Reads, units_max: i64, unread: bool) -> String {
+    if !r.why.is_empty() {
+        r.why.clone()
+    } else if unread {
+        "live sessions unreadable: the fleet state document is missing or stale".into()
+    } else if r.live >= units_max && r.workers_free <= 0 {
+        let mem = if r.room_why.is_empty() {
+            String::new()
+        } else {
+            format!(" (this machine's memory: {})", r.room_why)
+        };
+        format!("run units: every one of the {units_max} is used{mem}, and no worker has one free")
+    } else if r.runnable == 0 {
+        "nothing runnable".into()
+    } else {
+        String::new()
+    }
+}
+
+/// The gate id of the hold: the gate's own, else `state` or `units` for headroom's holds.
+fn held_kind<'a>(why: &'a str, held: &str) -> &'a str {
+    match gate_id(why) {
+        id if !why.is_empty() && !id.is_empty() => id,
+        _ if held.starts_with("live sessions unreadable") => "state",
+        _ if held.starts_with("run units") => "units",
+        _ => "",
+    }
 }
 
 /// The runnable items held, by gate id and cause, most first: `rec`'s, and those it does not name
@@ -315,6 +321,57 @@ fn room_held(c: &Call, rows: &str, items: &[Value]) -> Result<Value, String> {
     Ok(Value::Arr(if n == 0 { Vec::new() } else { vec![row] }))
 }
 
+/// The run units this runner's own live sessions hold here, and the count started by hand.
+fn sessions(c: &Call, t: &Table, active: &[Value]) -> Result<(i64, i64), String> {
+    let sessions = item_sessions(active, &t.me).join("\n");
+    let live = units_on(&live_lines(c, true, &sessions)?.join("\n"), "");
+    Ok((live, live_lines(c, false, &sessions)?.len() as i64))
+}
+
+/// The run units free here and on the workers, as a pass counts them: the probe filled when the
+/// table holds none, this machine's row at its own room with none taken.
+fn free(t: &mut Table) -> (i64, i64) {
+    if t.probed().next().is_none() {
+        super::probe::fill(t);
+    }
+    let workers_free = t.workers_free();
+    let me = t.me.clone();
+    let room = t.own_room();
+    t.set("room", &me, &room);
+    t.set("taken", &me, "0");
+    (t.free(&me), workers_free)
+}
+
+/// The queue's runnable items, None, said, when the active items or the queue do not read.
+fn runnable(active: Option<Vec<Value>>, scratch: &str) -> Option<Vec<Value>> {
+    let queue = active
+        .ok_or_else(|| "runnable: lock_holders could not read the active items".to_string())
+        .and_then(|a| super::locks::runnable_kept(&a, scratch));
+    match queue {
+        Ok(items) => Some(items),
+        Err(why) => {
+            say("fleet-dispatch", &why);
+            say("headroom", "the queue's runnable items could not be read");
+            None
+        }
+    }
+}
+
+/// The projects on `#prio/focus` (`notes projects --prios`), space-separated, and how many of
+/// `items` are theirs.
+fn focus(items: &[Value]) -> (String, i64) {
+    let focus = super::rowfacts::focus_projects(
+        &super::sys::read(&["notes", "projects", "--prios"], None).out,
+    );
+    let mine = |it: &&Value| {
+        focus
+            .split_whitespace()
+            .any(|p| p == it.at("project").text())
+    };
+    let n = items.iter().filter(mine).count() as i64;
+    (focus, n)
+}
+
 /// The headroom read now; None, said, when the runnable queue does not read. `held` is the pass's
 /// record of the items it held (PASS_HELD), else room_held judges them.
 fn now(c: &Call, held: Option<&str>) -> Result<Option<Value>, String> {
@@ -329,18 +386,9 @@ fn now(c: &Call, held: Option<&str>) -> Result<Option<Value>, String> {
         "ok" => super::live::read(c)?.and_then(|d| crate::live_sessions::counts(&d)),
         _ => None,
     };
-    let sessions = item_sessions(active.as_deref().unwrap_or_default(), &t.me).join("\n");
-    let live = units_on(&live_lines(c, true, &sessions)?.join("\n"), "");
-    if t.probed().next().is_none() {
-        super::probe::fill(&mut t);
-    }
-    let hand = live_lines(c, false, &sessions)?.len() as i64;
-    let workers_free = t.workers_free();
+    let (live, hand) = sessions(c, &t, active.as_deref().unwrap_or_default())?;
+    let (own_free, workers_free) = free(&mut t);
     let me = t.me.clone();
-    let room = t.own_room();
-    t.set("room", &me, &room);
-    t.set("taken", &me, "0");
-    let own_free = t.free(&me);
     let slots = if counts.is_some() {
         own_free.max(0) + workers_free
     } else {
@@ -350,20 +398,13 @@ fn now(c: &Call, held: Option<&str>) -> Result<Option<Value>, String> {
     let (rc, log) = super::snap::record(scratch, need(c, "--ingest")?);
     let record = (rc == 0).then_some(log.as_str());
     let pending = pending_load(c, &r, record)?;
-    let queue = active
-        .ok_or_else(|| "runnable: lock_holders could not read the active items".to_string())
-        .and_then(|a| super::locks::runnable_kept(&a, scratch));
-    let items = match queue {
-        Ok(items) => items,
-        Err(why) => {
-            say("fleet-dispatch", &why);
-            say("headroom", "the queue's runnable items could not be read");
-            return Ok(None);
-        }
+    let Some(items) = runnable(active, scratch) else {
+        return Ok(None);
     };
     let runnable = items.len() as i64;
     let why = gate(c, &t, &rows, record)?;
     let held = match held {
+        // an unreadable record is none, as the bash's `cat 2>/dev/null` read it
         Some(f) => pass_held(
             &String::from_utf8_lossy(&std::fs::read(f).unwrap_or_default()),
             &items,
@@ -375,14 +416,7 @@ fn now(c: &Call, held: Option<&str>) -> Result<Option<Value>, String> {
     } else {
         0
     };
-    let focus = super::rowfacts::focus_projects(
-        &super::sys::read(&["notes", "projects", "--prios"], None).out,
-    );
-    let in_focus = |it: &&Value| {
-        focus
-            .split_whitespace()
-            .any(|p| p == it.at("project").text())
-    };
+    let (focus, focus_runnable) = focus(&items);
     Ok(Some(doc(&Reads {
         level: need(c, "--level")?.into(),
         could,
@@ -404,7 +438,7 @@ fn now(c: &Call, held: Option<&str>) -> Result<Option<Value>, String> {
         ],
         pending,
         why,
-        focus_runnable: items.iter().filter(in_focus).count() as i64,
+        focus_runnable,
         focus,
         starved_min: int(c, "--starved-min")?,
         held,

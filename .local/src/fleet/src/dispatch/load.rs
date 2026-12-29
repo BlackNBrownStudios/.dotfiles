@@ -347,7 +347,7 @@ pub(super) fn machine_why(c: &Call, record: Option<&str>) -> Result<String, Stri
     Ok(whys.into_iter().flatten().collect::<Vec<_>>().join("; "))
 }
 
-const FLAGS: &[&str] = &[
+pub(super) const FLAGS: &[&str] = &[
     "--cores",
     "--record",
     "--max",

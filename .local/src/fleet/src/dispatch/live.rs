@@ -169,6 +169,18 @@ fn held_rows(c: &Call, dispatch: bool, sessions: &str) -> Result<Vec<Row>, Strin
         .collect())
 }
 
+/// live-held's flags, which headroom takes too.
+pub(super) const FLAGS: &[&str] = &[
+    "--runner",
+    "--parked",
+    "--profiles",
+    "--run-types",
+    "--harnesses",
+    "--file",
+    "--since",
+    "--snap",
+];
+
 pub(super) const OPS: &Ops = &[
     ("live-counts", &["--file", "--since"], 0, |c| {
         lines(
@@ -179,21 +191,7 @@ pub(super) const OPS: &Ops = &[
                 .collect(),
         )
     }),
-    (
-        "live-held",
-        &[
-            "--runner",
-            "--parked",
-            "--profiles",
-            "--run-types",
-            "--harnesses",
-            "--file",
-            "--since",
-            "--snap",
-        ],
-        0,
-        live_held,
-    ),
+    ("live-held", FLAGS, 0, live_held),
 ];
 
 /// The document a call names, unless it is older than the call's `--since`.
