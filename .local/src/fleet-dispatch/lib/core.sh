@@ -289,9 +289,6 @@ park_ledger() {
 # run unit and adds no load.
 parked() { park_ledger "$@" >/dev/null; }
 
-# is_red <item json> -- the item carries the red tag.
-is_red() { [[ " $(jq -r '.tags // ""' <<<"$1") " == *" red "* ]]; }
-
 # item_tier <item json> -> the item's tier: its title or task, else its `tier<N>` tag, else 3 on a DISPATCH_CLEANUP_PROJECTS project, else 1 (the item-tier store op, reads.rs).
 # An unreadable tier warns, prints 3 and returns 1, as agent-land's review gate reads it: the store door skips the skew check, so a stale binary prints nothing.
 item_tier() { local t; t=$(dispatch_store item-tier --cleanup "$DISPATCH_CLEANUP_PROJECTS" <<<"$1") && [ -n "$t" ] || { warn "item-tier: store item-tier failed, so the item counts as tier 3"; echo 3; return 1; }; echo "$t"; }

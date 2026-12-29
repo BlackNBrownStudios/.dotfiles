@@ -29,6 +29,36 @@ load 'common'
   [ "$(field "$(item running e)" end_reason)" = limit ]
 }
 
+# ar-11809: fix-red hand-overs ran set tags="<read> cause:<hash>" at once, and each write dropped another's cause.
+# tag reads the tags under the queue lock, so every concurrent add lands.
+@test "concurrent tag adds of different causes on one item all land, and tag takes one off" {
+  "$AQ" add --project game --running --slug own --tags "keep" "own" >/dev/null
+  local pids=() h
+  for h in c8cb0173 1c01785d 0a0a0a01 0b0b0b02; do
+    "$AQ" tag own "+cause:$h" >/dev/null &
+    pids+=("$!")
+  done
+  for h in "${pids[@]}"; do wait "$h"; done
+  local tags
+  tags=" $(field "$(item running own)" tags) "
+  for h in keep cause:c8cb0173 cause:1c01785d cause:0a0a0a01 cause:0b0b0b02; do
+    [[ "$tags" == *" $h "* ]] || fail "no $h in tags:$tags"
+  done
+  # -keep takes it off; +cause:c8cb0173 is there already, so it is not added twice.
+  run "$AQ" tag own -keep +cause:c8cb0173
+  assert_success
+  assert_output --partial 'own: tags=cause:'
+  tags="$(field "$(item running own)" tags)"
+  [ "$(wc -w <<<"$tags")" -eq 4 ] && [[ " $tags " != *" keep "* ]] || fail "tags: $tags"
+  # NEGATIVE CONTROL: a bare word is no edit, and a cause another live item owns is refused as set refuses it.
+  run "$AQ" tag own cause:x
+  assert_failure
+  "$AQ" add --project game --running --slug other "other" >/dev/null
+  run "$AQ" tag other +cause:1c01785d
+  assert_failure
+  [ -z "$(field "$(item running other)" tags)" ]
+}
+
 # ar-8502: a slug reaches only its active or newest finished item, so an older failed run of a reused slug
 # never took its end_reason (a backfill of end_reason skipped 15 on 2026-12-08). --file names that run.
 @test "set --file writes an older failed run of a reused slug and leaves the later runs alone" {
