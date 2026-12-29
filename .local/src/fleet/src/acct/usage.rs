@@ -47,8 +47,6 @@ pub struct Inputs {
     pub over: f64,
     /// The reading: the usage endpoint's shape, `{}` when unread.
     pub usage: Value,
-    /// pace.FIRST_ACCOUNT names this account.
-    pub first: bool,
 }
 
 /// How much past what the week sustains the working sessions may burn, as a factor: the one place
@@ -270,7 +268,7 @@ pub fn row(i: &Inputs) -> Value {
         ("run_out", r.run_out().map_or(Value::Null, Value::Num)),
         ("on_pace_idle", num_or_null(r.on_pace(0.0, i.slack))),
         ("on_pace_burn", num_or_null(r.on_pace(r.burn, i.slack))),
-        ("rank", Value::Num(r.rank(i.reserve, i.first))),
+        ("rank", Value::Num(r.rank(i.reserve))),
         ("room", room),
     ])
 }
@@ -366,14 +364,9 @@ impl Calc {
     }
 
     /// Lower is better: the account whose remainder would otherwise be lost at its reset first; a
-    /// 5h window near full last. `reserve` is the row's own, not the machine-mode level's. The
-    /// `first` account (pace.FIRST_ACCOUNT) goes ahead of every other, whose rank is above 0, until
-    /// its week or 5h window reaches the reserve, or its plan refuses calls.
-    fn rank(&self, reserve: f64, first: bool) -> f64 {
+    /// 5h window near full last. `reserve` is the row's own, not the machine-mode level's.
+    fn rank(&self, reserve: f64) -> f64 {
         let u = self.used.unwrap_or(0.0);
-        if first && !self.reached && u.max(self.five.unwrap_or(0.0)) < 100.0 - reserve {
-            return 0.0;
-        }
         let carry = self.sustain();
         let base = if u >= 100.0 {
             1e9
@@ -696,7 +689,6 @@ mod tests {
             week: 604_800,
             over: 1.0,
             usage,
-            first: false,
         }
     }
 
@@ -765,38 +757,6 @@ mod tests {
     }
 
     #[test]
-    fn the_first_account_ranks_ahead_of_any_other_until_its_reserve() {
-        let rank = |used, cost, first| {
-            let mut i = inputs(week(used, 112));
-            (i.first, i.cost) = (first, cost);
-            row(&i).at("rank").f()
-        };
-        assert!(rank(0.0, 0.0, false) > 0.0);
-        assert_eq!(rank(20.0, 0.0, true), 0.0);
-        assert_eq!(
-            rank(20.0, 50.0, true),
-            0.0,
-            "past what its week sustains, room judges it"
-        );
-        assert_eq!(
-            rank(90.0, 0.0, true),
-            rank(90.0, 0.0, false),
-            "at its reserve of 10"
-        );
-        let mut i = inputs(week(20.0, 112));
-        i.first = true;
-        i.reserve = 95.0;
-        assert!(row(&i).at("rank").f() > 0.0);
-        i.reserve = 10.0;
-        i.usage = usage(
-            &week(20.0, 112)
-                .to_json()
-                .replace("\"reached\":false", "\"reached\":true"),
-        );
-        assert!(row(&i).at("rank").f() > 0.0, "a plan that refuses calls");
-    }
-
-    #[test]
     fn a_week_a_third_gone_and_a_fifth_used_has_room() {
         let r = row(&inputs(week(20.0, 112)));
         // 168 h week, 112 h left: 56 h gone is 33.3333%
@@ -830,6 +790,34 @@ mod tests {
         // idle it is back on pace when the clock gains 21.6667 points at 100/168 an hour
         let t = r.at("on_pace_idle").f();
         assert_eq!(t, (NOW as f64 + 21.6667 / (100.0 / 168.0) * 3600.0).floor());
+    }
+
+    #[test]
+    fn a_week_with_no_five_hour_window_is_still_paced() {
+        // the shape read.rs gives a Pro rollout: the week alone, no 5h window
+        let pro = |used: f64| {
+            usage(&format!(
+                r#"{{"plan":"prolite","five_hour":null,"seven_day":{{"utilization":{},"resets_at":"{}"}},"reached":false}}"#,
+                json::num(used),
+                clock::utc_z(NOW + 84 * 3600)
+            ))
+        };
+        let r = row(&inputs(pro(30.0)));
+        assert_eq!(text(&r, "five_hour"), "null");
+        assert_eq!(text(&r, "week_used"), "30");
+        assert_eq!(text(r.at("room"), "ok"), "true");
+        // past its pace line (90 used, half the week gone) it is refused for pace, not let through
+        let r = row(&inputs(pro(90.0)));
+        assert_eq!(text(r.at("room"), "ok"), "false");
+        assert!(text(r.at("room"), "reasons").contains("\"pace\""));
+        // a 5h window with no week has no week reading
+        let five = usage(&format!(
+            r#"{{"five_hour":{{"utilization":20,"resets_at":"{}"}},"seven_day":null,"reached":false}}"#,
+            clock::utc_z(NOW + 3600)
+        ));
+        let r = row(&inputs(five));
+        assert_eq!(text(&r, "five_hour"), "20");
+        assert_eq!(text(&r, "week_used"), "null");
     }
 
     #[test]
