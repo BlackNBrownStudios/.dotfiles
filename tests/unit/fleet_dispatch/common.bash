@@ -254,8 +254,9 @@ stub() {
     printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$SANDBOX/bin/$1" > "$FLEET_TOOL_STUBS/$1"; chmod +x "$FLEET_TOOL_STUBS/$1" ;;
   esac
 }
-# stub_pr_files '<body>' -- forge-pr's `files <owner/repo> <N>` runs <body> ($1 the repo, $2 the number); every other verb is the repo's own.
-stub_pr_files() { stub forge-pr "[ \"\$1\" = files ] || exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\"; shift
+# stub_pr_files '<body>' -- forge-pr's `files [--lines] <owner/repo> <N>` runs <body> ($1 the repo, $2 the number); every other verb is
+# the repo's own. A path <body> prints with no `<count> TAB` before it reads as no count, so it locks (locks.rs `locked`).
+stub_pr_files() { stub forge-pr "[ \"\$1\" = files ] || exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\"; shift; [ \"\$1\" != --lines ] || shift
 $1"; }
 # mask_sid <log>... -> each launch's random `--session-id <uuid>` becomes `--session-id SID` (and its
 # AGENT_QUEUE_SID=<uuid> export AGENT_QUEUE_SID=SID), so a test can assert the whole command line.

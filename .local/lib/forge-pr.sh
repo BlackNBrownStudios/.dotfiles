@@ -241,7 +241,9 @@ so_gh_pr_files() {
     { echo "$why, and git fetch in $3 failed: $cause"; rm -f "$err"; return 1; }
   # A success keeps its stderr to itself: a huge diff warns about skipped rename detection.
   # --numstat --no-renames lists a rename as its two paths, each counted.
-  diff=$(git -C "$3" diff ${lines:+--numstat --no-renames} ${lines:---name-status -M} "$base...$head" 2>"$err") ||
+  local stat=(--name-status -M)
+  [ -z "$lines" ] || stat=(--numstat --no-renames)
+  diff=$(git -C "$3" diff "${stat[@]}" "$base...$head" 2>"$err") ||
     { echo "$why, and git diff $base...$head in $3 failed: $(tail -n 1 "$err")"; rm -f "$err"; return 1; }
   rm -f "$err"
   [ -z "$diff" ] && return 0
