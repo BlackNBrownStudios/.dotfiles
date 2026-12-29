@@ -60,8 +60,7 @@ function viewRows(t) {
   const has = t.view ? new Map(t.view.columns.map((c) => [c.key, c])) : null;
   const order = t.cols.map((c, i) => (!has || has.has(c.key) ? i : -1)).filter((i) => i >= 0);
   const v = has ? { ...t.view, columns: order.map((i) => has.get(t.cols[i].key)) } : { columns: t.cols };
-  const head = tblHead(v, viewLabels(t), !has);
-  return tblPanel(head, t.rows.map((r) => viewRow(r, t.cols, order)), "", { tail: more, id: has ? "" : t.id });
+  return tblPanel(tblHead(v, viewLabels(t), !has), t.rows.map((r) => viewRow(r, t.cols, order)), "", { tail: more, id: has ? "" : t.id });
 }
 
 // A table: with a view and a search, its own bar and pager (its prefix routes their events); with
@@ -86,21 +85,19 @@ function viewChart(c) {
   return `<div class="panel"><h3>${esc(shownFull(c.name))}${key}</h3><div id="${esc(c.id)}"${go}>${columns(cols, { height: c.height, sel: c.sel, yfmt: usd })}</div></div>`;
 }
 
-// A part, by its kind. Keys are the TUI's alone.
-function viewPart(p, open) {
-  switch (p.kind) {
-    // A line of dim runs is a caption (one row at phone width); one that carries a plain figure
-    // is body text and may wrap.
-    case "line": return `<div class="cline${p.runs.every((r) => r.tone === "dim") ? "" : " cbody"}">${viewRuns(p.runs)}</div>`;
-    case "tiles": return `<div class="kb-tiles roomy">` + p.tiles.map((t) =>
-      tile(esc(shownFull(t.label)), esc(shownFull(t.value)), viewHue(t.hue), viewRuns(t.sub))).join("") + `</div>`;
-    case "switch": return viewSwitch(p);
-    case "table": return viewTable(p);
-    case "chart": return viewChart(p);
-    case "fold": return cfold(p.fold.key, esc(shownFull(p.name)), viewParts(p.parts, open), open);
-    default: return "";
-  }
-}
+// A part's drawer, by its kind. Keys are the TUI's alone.
+const VIEW_PART = {
+  // A line of dim runs is a caption (one row at phone width); one that carries a plain figure
+  // is body text and may wrap.
+  line: (p) => `<div class="cline${p.runs.every((r) => r.tone === "dim") ? "" : " cbody"}">${viewRuns(p.runs)}</div>`,
+  tiles: (p) => `<div class="kb-tiles roomy">` + p.tiles.map((t) =>
+    tile(esc(shownFull(t.label)), esc(shownFull(t.value)), viewHue(t.hue), viewRuns(t.sub))).join("") + `</div>`,
+  switch: viewSwitch,
+  table: viewTable,
+  chart: viewChart,
+  fold: (p, open) => cfold(p.fold.key, esc(shownFull(p.name)), viewParts(p.parts, open), open),
+};
+const viewPart = (p, open) => (Object.hasOwn(VIEW_PART, p.kind) ? VIEW_PART[p.kind](p, open) : "");
 const viewParts = (parts, open) => parts.map((p) => viewPart(p, open)).join("");
 
 // A section: its head (folded when it folds: open until the reader shuts it, a phone fold shut
