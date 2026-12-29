@@ -365,6 +365,37 @@ pub(crate) mod tests {
         assert!(Path::new(&format!("{key}.failed")).exists());
     }
 
+    /// Was fleet_sessions_prs.bats "end to end: a clone whose origin is on neither GitHub nor a
+    /// listed Forgejo host has no PRs, never an unreadable store (~/.agent)".
+    #[test]
+    fn a_clone_whose_origin_is_on_neither_github_nor_a_listed_forgejo_host_has_no_prs_never_an_unreadable_store(
+    ) {
+        let s = Scratch::new("fills-offgh");
+        let ss = sync(&s.0, "exit 3");
+        let c = &s.0.to_string_lossy().into_owned();
+        let p = pass(c, &ss);
+        let key = format!("{c}/k");
+        let wt = s.0.join("wt");
+        std::fs::create_dir_all(&wt).unwrap();
+        let w = wt.to_string_lossy().into_owned();
+        let origin = |url: &str| {
+            assert!(crate::status(Command::new("git").args(["init", "-q", &w])).is_ok());
+            let _ =
+                crate::status(Command::new("git").args(["-C", &w, "remote", "remove", "origin"]));
+            assert!(crate::status(
+                Command::new("git").args(["-C", &w, "remote", "add", "origin", url])
+            )
+            .is_ok());
+        };
+        origin("ssh://git@forge-primary.example.lan:2222/o/.agent.git");
+        assert_eq!(store_fill(&p, "o/.agent", &key, Some(&w)), "");
+        assert!(!Path::new(&format!("{key}.failed")).exists());
+        // NEGATIVE CONTROL: the same repo on github.com the store does not list is named
+        origin("git@github.com:o/.agent.git");
+        store_fill(&p, "o/.agent", &key, Some(&w));
+        assert!(Path::new(&format!("{key}.failed")).exists());
+    }
+
     // Was fleet_sessions_prs.bats "prs_prefetch" (ar-7952), the store op it ran gone (ar-10985).
     #[test]
     fn a_prefetch_is_one_by_repo_read_and_none_on_a_close_self_pass_or_a_stale_store() {
