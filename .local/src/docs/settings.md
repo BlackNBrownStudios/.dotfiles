@@ -116,7 +116,7 @@ The session timers and the retention bounds are not settings (P4, ar-11760): eac
 
 Only `DISPATCH_MAX_LOAD` and `DISPATCH_YOUNG_SESSION_MIB` have rows; every other `DISPATCH_` line is a conf line its reader takes with no row, and no test asks it for one (P4, ar-11760). `settings promote` writes a dispatch key on its line in the private conf. The class mix is no setting: agent-queue reads `.config/fleet-dispatch/classes.json` as it stands, and a share changes there by PR.
 
-Dispatch's fixed values live in `.local/src/fleet/src/dispatch_constants.rs`; shell readers load them through `fleet-dispatch store constants`. They have no settings rows or environment overrides. Preemption and epic verification always run. The orphan timers remain distinct: stuck items use 72 hours and unowned rows use 24 hours. Pace keeps `PACE_SLACK_PCT`, `RESERVE_PCT` and `WAKE_SETTLE_MIN`; session rate estimates, model weights, inactivity, underuse, token warning and wake batch size are constants at their readers.
+Dispatch's fixed values live in `.local/src/fleet/src/dispatch_constants.rs`; shell readers load them through `fleet-dispatch store constants`. They have no settings rows or environment overrides. Epic verification always runs. The orphan timers remain distinct: stuck items use 72 hours and unowned rows use 24 hours. Pace keeps `PACE_SLACK_PCT`, `RESERVE_PCT` and `WAKE_SETTLE_MIN`; session rate estimates, model weights, inactivity, underuse, token warning and wake batch size are constants at their readers.
 
 ## Models
 

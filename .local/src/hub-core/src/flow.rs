@@ -639,7 +639,14 @@ fn sourced(
             target("tasks", "agents", ""),
             target(QUEUE, "", "candidates"),
         ),
-        "queued" => (n(State::Queued), queue_to("ready"), queue_to("ready")),
+        // The items that can start now, the rows its click lists; a held one is the subline's.
+        "queued" => (
+            queue
+                .and_then(|q| q.queued_counts())
+                .map(|c| c.ready.to_string()),
+            queue_to("ready"),
+            queue_to("ready"),
+        ),
         "running" => (n(State::Running), queue_to("running"), queue_to("running")),
         "review" => (n(State::Review), queue_to("on a PR"), queue_to("on a PR")),
         // Today's finished items are the queue table's `done` chip, where Reopen is; Log keeps the
@@ -1112,7 +1119,7 @@ impl Ctx<'_> {
             n.subs.extend(oldest_pr(q, at_time));
         }
         let part = match n.key.as_str() {
-            "queued" => q.queued_counts().ready.map(|r| (r, "ready", false)),
+            "queued" => q.queued_counts().map(|c| (c.held as u64, "held", false)),
             "running" => Some((q.stuck_running(at_time) as u64, "stuck", true)),
             _ => None,
         };

@@ -43,8 +43,6 @@ pub const DISPATCH_REAP_CONFIRM: i64 = 120;
 pub const DISPATCH_HOST_DEAD: i64 = 1800;
 // mechanism: fixed age for treating a requested item as a fresh human ask.
 pub const DISPATCH_ASK_FRESH_H: i64 = 24;
-// mechanism: fixed rest interval before preempting a session again.
-pub const DISPATCH_PREEMPT_REST: i64 = 60;
 pub const DISPATCH_LANE_FLOOR: &str = "sonnet";
 
 const EXPORTS: &[(&str, &dyn std::fmt::Display)] = &[
@@ -82,7 +80,6 @@ const EXPORTS: &[(&str, &dyn std::fmt::Display)] = &[
     (stringify!(DISPATCH_REAP_CONFIRM), &DISPATCH_REAP_CONFIRM),
     (stringify!(DISPATCH_HOST_DEAD), &DISPATCH_HOST_DEAD),
     (stringify!(DISPATCH_ASK_FRESH_H), &DISPATCH_ASK_FRESH_H),
-    (stringify!(DISPATCH_PREEMPT_REST), &DISPATCH_PREEMPT_REST),
     (stringify!(DISPATCH_LANE_FLOOR), &DISPATCH_LANE_FLOOR),
 ];
 

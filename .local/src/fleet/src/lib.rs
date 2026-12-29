@@ -65,6 +65,7 @@ pub mod streaks;
 pub mod switches;
 pub mod test_pick;
 pub mod text;
+pub mod timeline;
 pub mod triage_files;
 pub mod usage;
 

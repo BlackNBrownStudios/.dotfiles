@@ -651,7 +651,8 @@ fn table(rows: &[QueueRow], v: &QueueView, p: Palette, w: usize) -> Vec<Line<'st
         right: vec![0, 7, 8, 9, 14],
         cap: vec![
             (2, 18),
-            (5, 18),
+            // HOLD: room for `after ar-12074`, so an 80-column pane still has the column.
+            (5, 14),
             (6, 8),
             // PR: room for `home-config#875 +2`, an item landed in several repos.
             (10, 20),

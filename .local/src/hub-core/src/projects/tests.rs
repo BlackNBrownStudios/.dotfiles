@@ -810,6 +810,15 @@ fn item(slug: &str, state: State, project: &str, row: Option<&str>) -> Item {
     }
 }
 
+/// A queued item its own tag `gate` holds, as agent-queue lists it.
+fn held(slug: &str, project: &str, row: &str, gate: &str) -> Item {
+    Item {
+        tags: gate.into(),
+        extra: [("hold".to_string(), gate.into())].into_iter().collect(),
+        ..item(slug, State::Queued, project, Some(row))
+    }
+}
+
 #[test]
 fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
     let stats = [
@@ -821,10 +830,7 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         items: vec![
             item("a", State::Running, "dotfiles", Some("agent-runtime:ar-1")),
             item("b", State::Running, "trader", None),
-            Item {
-                tags: "ask:a1".into(),
-                ..item("c", State::Queued, "freqtrade", Some("trader:tr-2"))
-            },
+            held("c", "freqtrade", "trader:tr-2", "ask:a1"),
             item("d", State::Queued, "dotfiles", None),
             item("f", State::Queued, "freqtrade", None),
             item("e", State::Done, "trader", None),
@@ -882,6 +888,25 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         "no row and no lab of that name: unlinked, never guessed from the repo"
     );
     assert!(p.cards[0].in_flight() && !p.cards[2].in_flight());
+}
+
+#[test]
+fn an_item_held_on_a_date_is_said_and_puts_no_project_in_flight() {
+    let q = Queue {
+        items: vec![held(
+            "g",
+            "notes",
+            "notes-cockpit:nc-1",
+            "at:2099-01-02T09:00",
+        )],
+        ..Queue::default()
+    };
+    let stats = [st("notes-cockpit", 0)];
+    let p = build(&stats, None, &json!({}), Some(&q), chrono::Utc::now());
+    let c = &p.cards[0];
+    assert_eq!((c.waiting, c.held, c.queued), (0, 1, 0));
+    assert!(!c.in_flight());
+    assert!(counts(c).starts_with("0 running, 0 waiting, 0 queued, 1 held"));
 }
 
 #[test]
@@ -966,7 +991,7 @@ fn a_card_counts_its_board_slice_and_its_queue_slice() {
     assert_eq!(wait_word(None), "-");
     let j = to_json(&p);
     assert_eq!(j["cards"][0]["oldest"], "30h");
-    assert!(j["cards"][0].get("held").is_none(), "no held count");
+    assert_eq!(j["cards"][0]["held"], 0);
 }
 
 #[test]
