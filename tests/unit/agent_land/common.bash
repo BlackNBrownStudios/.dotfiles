@@ -100,16 +100,13 @@ case "$1 $2" in
 'pr edit') cat >"$NOTES_FIXTURE/body" ;;
 'run list')
   case "$*" in
-  # runs.open: the head's runs as JSON, one answer per read, popped as read; [] once empty.
-  # A line "ERR <text>": that read fails with <text>
+  # runs.open: the head's runs as JSON, one answer per read, popped as read; [] once empty
   *workflowName*) q="$NOTES_FIXTURE/runs.open" r='[]'
     if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; fi
-    case "$r" in 'ERR '*) echo "${r#ERR }" >&2; exit 1 ;; esac
     echo "$r" ;;
-  # runs.queued: one count per poll, popped as read; 0 once empty. A line "ERR <text>": that read fails with <text>
+  # runs.queued: one count per poll, popped as read; 0 once empty
   *) q="$NOTES_FIXTURE/runs.queued" r=0
     if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; fi
-    case "$r" in 'ERR '*) echo "${r#ERR }" >&2; exit 1 ;; esac
     echo "$r" ;;
   esac ;;
 'pr checks')
@@ -120,13 +117,12 @@ case "$1 $2" in
   *'"fail" or'*) cat "$NOTES_FIXTURE/checks.failed" ;;
   # checks.stale: the failed checks as JSON after a failed watch, and head_run_replaces' cancelled and failed ones ([] when absent)
   *'"fail"))'*) cat "$NOTES_FIXTURE/checks.stale" 2>/dev/null || echo '[]' ;;
-  # checks.skipping: whether all checks on the PR are in the skipping bucket (false when absent)
-  *'"skipping"'*) cat "$NOTES_FIXTURE/checks.skipping" 2>/dev/null || echo false ;;
+  # whether all checks on the PR are in the skipping bucket: never, in these cases
+  *'"skipping"'*) echo false ;;
   # checks.cancelled: the checks as JSON after a green watch (agent-land picks the cancelled ones), one
-  # answer per read, popped as read; [] once empty. A line "ERR <text>": that read fails with <text>
+  # answer per read, popped as read; [] once empty
   *--json*) q="$NOTES_FIXTURE/checks.cancelled" r='[]'
     if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; fi
-    case "$r" in 'ERR '*) echo "${r#ERR }" >&2; exit 1 ;; esac
     echo "$r" ;;
   # checks.seq: one plain read's result per call (green, pending: gh's exit 8, or the output of a failed read), popped as read; then checks.out
   *) q="$NOTES_FIXTURE/checks.seq"
