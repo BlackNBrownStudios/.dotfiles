@@ -691,18 +691,11 @@ provider_hold_scan() {
     mv "$PROVIDER_ENDS.tmp" "$PROVIDER_ENDS"
 }
 
-# canary_top_up -- hold DISPATCH_CANARY_KEEP canary items queued or running: the ones missing are
-# queued by `fleet-triage canary queue --max N` as dispatch's own pull (kind dispatch: it runs under fleet-dispatch, so
-# agent-queue takes them), one task a lane a round, so a week's set trickles in as each one finishes
-# instead of sitting in the queue whole (the queue age counts every queued item). They start
-# in queue order like any item, the class mix (classes.json `cleanup`, tag `canary`) keeping their class
-# from falling behind. Skipped in a dry run, at 0, and
-# while floor_gate is shut (a red cluster with the gateway down), dispatch's hold included; a failure is said once, never the end of the pass. A top-up that queued nothing is not asked again in
-# its ISO week for DISPATCH_CANARY_IDLE_MIN (the canary-idle store op).
+# canary_top_up -- hold DISPATCH_CANARY_KEEP canary items queued or running: the ones missing are queued by `fleet-triage canary queue --max N` as dispatch's own pull (kind dispatch: it runs under fleet-dispatch, so agent-queue takes them), one task a lane a round, so a week's set trickles in as each one finishes instead of sitting in the queue whole (the queue age counts every queued item). They start in queue order like any item, the class mix (classes.json `cleanup`, tag `canary`) keeping their class from falling behind. An earlier week's queued canary holds no keep slot (store canary-keep), so the queue call, which retires it, is asked (ar-11649). Skipped in a dry run, at 0, and while floor_gate is shut (a red cluster with the gateway down), dispatch's hold included; a failure is said once, never the end of the pass. A top-up that queued nothing is not asked again in its ISO week for DISPATCH_CANARY_IDLE_MIN (the canary-idle store op).
 canary_top_up() {
   local live have want out rc=0 note='' FLOOR_WHY
   [ "$DRY" = 0 ] && [ "${DISPATCH_CANARY_KEEP}" -gt 0 ] 2>/dev/null || return 0
-  have=$(agent-queue list --json --state queued 2>/dev/null | jq -s "$CANARY_JQ"'[.[] | select(canary_item)] | length') || have=
+  have=$(agent-queue list --json --state queued 2>/dev/null | dispatch_store canary-keep) || have=
   [[ "$have" =~ ^[0-9]+$ ]] || { say "canary top-up: the queue is unreadable, so none is queued"; return 0; }
   live=$(live_canaries | grep -c . || true)
   want=$(( DISPATCH_CANARY_KEEP - have - live ))
