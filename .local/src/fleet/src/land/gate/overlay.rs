@@ -774,14 +774,8 @@ fn merged(dir: &str, (what, onto): (&str, &str), head: &str, base: &str) -> Gate
     if git(&["-C", dir, "merge-base", "--is-ancestor", base, head]).is_ok() {
         return Ok(head.to_string());
     }
-    let (rc, out, err) = run(Command::new("git").args([
-        "-C",
-        dir,
-        "merge-tree",
-        "--write-tree",
-        head,
-        base,
-    ]));
+    let (rc, out, err) =
+        run(Command::new("git").args(["-C", dir, "merge-tree", "--write-tree", head, base]));
     if rc == 1 {
         // gate: al-overlay-gate
         return die(format!("overlay: {what} conflicts with {onto} at {}, so the tree it lands cannot be checked against private main; merge {onto} and re-run", cut(base)));
@@ -1028,6 +1022,9 @@ mod tests {
         assert_eq!(sh(&work, &["show", &format!("{got}:g")]), "fixed");
         assert_eq!(sh(&work, &["show", &format!("{got}:f")]), "b");
         // A head that already holds main is read as it is.
-        assert_eq!(merged(&work, ("p#1", "private main"), &got, &main).unwrap(), got);
+        assert_eq!(
+            merged(&work, ("p#1", "private main"), &got, &main).unwrap(),
+            got
+        );
     }
 }
