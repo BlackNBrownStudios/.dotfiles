@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # .githooks/pre-push: the offline steps of tests.yml, picked by the pushed paths. Three layers:
 # the hook paired with tests.yml's job list; its dispatch, over stub tools; and negative controls
-# through the real lint.sh, rust.sh and pick.sh, each refused by the hook and the clean one let through.
+# through the real lint.sh and rust.sh, each refused by the hook and the clean one let through.
 
 bats_require_minimum_version 1.5.0
 
@@ -58,9 +58,10 @@ deployed() {
 stubs() {
   stub tests/lint-files.sh 'printf "%s\n" a.sh b.sh'
   stub tests/lint.sh 'echo "lint $*" >>"$CALLS"'
-  stub tests/pick.sh 'echo "$STUB_CRATES"; echo "$1: picked" >&2'
+  stub tests/rust-crates.sh 'printf "%s\n" .local/src/c1 .local/src/c2'
+  printf '.local/src/c2  .config/c2.conf\n' >"$W/tests/rust-inputs.txt"
   stub tests/rust.sh 'echo "rust CLIPPY=$CLIPPY RUST_TESTS=$RUST_TESTS $*" >>"$CALLS"'
-  export CALLS STUB_CRATES=
+  export CALLS
 }
 
 hook() { (cd "$W" && .githooks/pre-push </dev/null); }
@@ -78,7 +79,7 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   grep -q 'tests/docker.sh test-rust' "$WF"
   grep -q 'tests/lint.sh --only' "$HOOK"
   grep -q 'tests/rust.sh' "$HOOK"
-  grep -q 'tests/pick.sh rust HEAD' "$HOOK"
+  grep -q 'tests/rust-crates.sh' "$HOOK"
   grep -q '\.local/bin/shape-grow --body ' "$WF"
   grep -q '\.local/bin/shape-grow --body - ' "$HOOK"
 }
@@ -94,7 +95,6 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
 
 @test "a changed crate runs fmt and clippy, never its tests" {
   mkrepo; stubs
-  export STUB_CRATES=.local/src/c1
   PREPUSH_CHANGED=.local/src/c1/main.rs run hook
   assert_success
   run cat "$CALLS"
@@ -104,7 +104,6 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
 @test "the rust step builds in the host's build slot with a job cap, and is left to CI while another build holds it, the slice has no room or its cap killed it (ar-11404)" {
   mkrepo; stubs
   stub tests/rust.sh 'echo "rust jobs=$CARGO_BUILD_JOBS $*" >>"$CALLS"'
-  export STUB_CRATES=.local/src/c1
   PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
   assert_success
   run cat "$CALLS"
@@ -146,7 +145,6 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
 
 @test "a load hold leaves clippy to CI while fmt and lint still run, and with none clippy runs (ar-11753)" {
   mkrepo; stubs
-  export STUB_CRATES=.local/src/c1
   mkdir -p "$BATS_TEST_TMPDIR/bin"
   cat >"$BATS_TEST_TMPDIR/bin/agent-hold" <<'EOS'
 #!/usr/bin/env bash
@@ -168,13 +166,21 @@ EOS
   assert_line "rust CLIPPY=1 RUST_TESTS=0 .local/src/c1"
 }
 
-@test "a pick that says full is left to CI and nothing runs for it" {
+@test "a crate runs for its own files or a tests/rust-inputs.txt input, and a change outside every crate runs none" {
   mkrepo; stubs
-  stub tests/pick.sh 'echo "full: the change touches the rust gate" >&2; echo .local/src/c1'
-  PREPUSH_CHANGED=tests/Makefile run --separate-stderr hook
+  PREPUSH_CHANGED=.config/c2.conf run hook
   assert_success
-  [[ "$stderr" == *"left to CI"* ]]
+  run cat "$CALLS"
+  assert_line "rust CLIPPY=1 RUST_TESTS=0 .local/src/c2"
+  : >"$CALLS"
+  PREPUSH_CHANGED=$'tests/rust.sh\n.local/src/c10/main.rs' run hook
+  assert_success
   ! grep -q "rust " "$CALLS"
+  # A crate list that cannot be read refuses the push.
+  stub tests/rust-crates.sh 'exit 1'
+  PREPUSH_CHANGED=.local/src/c1/main.rs run --separate-stderr hook
+  assert_failure 1
+  [[ "$stderr" == *"the changed crates cannot be listed"* ]]
 }
 
 @test "a red step refuses the push and prints its output" {
@@ -306,17 +312,17 @@ EOS
 # may have the rustup proxy only, or a listed but partial toolchain). A test never installs one.
 have_toolchain() { "$REPO/tests/rust.sh" --toolchain-ready; }
 
-# realrepo: the repo's real lint, rust and pick tools over a one-crate fixture.
+# realrepo: the repo's real lint and rust tools over a one-crate fixture.
 realrepo() {
   mkrepo
   mkdir -p "$W/.local/src/tmux" "$W/.local/src/neg/src"
   mkdir -p "$W/tests/fixtures/settings"
-  for f in lint.sh cpus.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py lint-mktemp.py lint-dead-code.py lint-port-ratchet.py ratchet_git.py lint-old-names.py lint-layers.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json pick.sh rust.sh rust-crates.sh rust-inputs.txt rust-toolchain; do
+  for f in lint.sh cpus.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py lint-mktemp.py lint-dead-code.py lint-port-ratchet.py ratchet_git.py lint-old-names.py lint-layers.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json rust.sh rust-crates.sh rust-inputs.txt rust-toolchain; do
     cp "$REPO/tests/$f" "$W/tests/$f"
   done
   cp "$REPO/.shellcheckrc" "$W/"
-  # the tree files the real lint reads: test-pick's libs, and skill-drift with its retired list (RULE 6)
-  local lib=(.config/fleet-dispatch/gates.tsv .local/lib/test-pick.sh .local/lib/uncomment.sh .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/shape_conf.py .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired .local/bin/repo-layout-check)
+  # the tree files the real lint reads: skill-drift with its retired list (RULE 6)
+  local lib=(.config/fleet-dispatch/gates.tsv .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/lib/rust_tests.py .local/lib/shape_conf.py .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired .local/bin/repo-layout-check)
   for f in "${lib[@]}"; do mkdir -p "$W/$(dirname "$f")"; cp "$REPO/$f" "$W/$f"; done
   : >"$W/tests/broad.txt"
   # the layout table (RULE 19): one glob row for whatever a test puts at the root
@@ -500,10 +506,10 @@ PY
   git -C "$W" add committed.sh && git -C "$W" commit -qm branch
   printf '#!/usr/bin/env bash\necho staged\n' >"$W/staged.sh"
   git -C "$W" add staged.sh
-  printf '# edited\n' >>"$W/.local/lib/uncomment.sh"
+  printf '# edited\n' >>"$W/.local/lib/fmt.sh"
   (cd "$W" && LINT_SHELLCHECK_BIN="$W/sc" tests/lint.sh --changed)
   run bash -c 'grep -v "^-" "$1" | LC_ALL=C sort' _ "$CALLS"
-  assert_output $'.local/lib/uncomment.sh\ncommitted.sh\nstaged.sh'
+  assert_output $'.local/lib/fmt.sh\ncommitted.sh\nstaged.sh'
   : >"$CALLS"
   run --separate-stderr bash -c 'cd "$1" && LINT_SHELLCHECK_BIN="$1/sc" tests/lint.sh committed.sh' _ "$W"
   assert_failure 2

@@ -2,7 +2,6 @@
 # agent-queue list --json --brief and --keys (ar-9435): the two cuts of a listing a reader that reads no body takes.
 # --brief leaves the first line of each task, the lines that order it and its last Blocked heading; --keys leaves the
 # header keys it names, with state and file, and derives `by` and `row` as a full listing does.
-# shard-seconds: 4
 
 load 'common'
 

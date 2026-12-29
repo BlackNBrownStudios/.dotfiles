@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # project-stage-check, the rows: stage selection, doc helpers, systems.md and the doctor section.
 # One of the tests/integ/project_stage_check/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 54 (estimated by test share of the old project_stage_check.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

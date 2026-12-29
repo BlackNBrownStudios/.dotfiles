@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # Checks that read the whole tree, or a whole directory of it, rather than one script: a change
-# to any file can turn one red, so tests/pick.sh cannot judge them and tests/broad.txt runs this
-# file on every pull request. The last test here fails a scan like these written anywhere else.
+# to any file can turn one red, so tests/broad.txt runs this file on every pull request. The last test here fails a scan like these written anywhere else.
 # Why: on 2026-11-12 the env-name scan below lived in agent_run_route.bats, no PR picked it,
 # and main was red for 3.4 hours across 15 pushes.
 

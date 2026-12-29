@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_reap_settle.bats (see its header): the reap steps and the starved branch of dispatch/heldrows.rs, which keep a held item out of the queue (ar-10197), and settle_queued_merged, which closes a held item whose PR merged (ar-10522).
-# shard-seconds: 45 (estimated from part3's per-test times for its after-rows test, plus one reap test for ar-10522 and one starved test for ar-11157; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

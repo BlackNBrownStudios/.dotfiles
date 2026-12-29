@@ -1,7 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_run_floors.bats (see its header), split so CI shards can spread them (ar-5740).
 # The setup and fixtures all use are in fleet_dispatch_run_floors.bash beside it.
-# shard-seconds: 122 (main run 48349454627's per-test JUnit times for these tests, after the ar-8486 split; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_run_floors'
 

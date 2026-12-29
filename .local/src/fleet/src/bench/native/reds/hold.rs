@@ -1,6 +1,6 @@
 //! The cleanup holds: a red now that counts against a merged cleanup. main's red streak counts
-//! against the merges the failed bats files pick (else every merge since the last green), and a
-//! fleet-liveness trip against a merge that changed a file a runner the probe names runs from. The
+//! against every merge since the last green, and a fleet-liveness trip against a merge that changed
+//! a file a runner the probe names runs from. The
 //! math is holds.rs's; this keeps the reads: the run ledger, the run logs, a merge's files and the
 //! liveness probe's reach. A read that fails says so and counts as nothing, and the caller learns
 //! it (unread), so "not red" and "unknown" stay apart.
@@ -10,8 +10,7 @@ use super::live;
 use crate::bench::{holds, triage};
 use crate::ere::Ere;
 use crate::json::{self, Value};
-use crate::test_pick::{Config, Judge};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// `schedules-sync repos`, read once: the one list of watched repos; None when it cannot be read.
@@ -218,52 +217,10 @@ fn paths_of(repo: &str, sha: &str) -> Option<String> {
     })
 }
 
-/// The test picker this checkout's own tests/pick.sh uses (test-pick.sh's settings, embedded at
-/// build), judging the change `paths`.
-fn picks(root: &Path, paths: &str, bodies: &BTreeMap<String, String>) -> bool {
-    let env = |k: &str, d: &str| {
-        std::env::var(k)
-            .ok()
-            .filter(|v| !v.is_empty())
-            .unwrap_or(d.into())
-    };
-    let base = std::env::var("TEST_PICK_BASE").unwrap_or_default();
-    let cfg = Config {
-        base: base.as_bytes(),
-        hot: env("_TEST_PICK_HOT", env!("FLEET_TEST_PICK_HOT"))
-            .trim()
-            .parse()
-            .ok(),
-        hop_max: env("_TEST_PICK_HOP_MAX", env!("FLEET_TEST_PICK_HOP_MAX"))
-            .trim()
-            .parse()
-            .unwrap_or(0),
-        harness: env!("FLEET_TEST_PICK_HARNESS_RE").as_bytes(),
-        entry: env!("FLEET_TEST_PICK_ENTRY_RE").as_bytes(),
-    };
-    let repo = root.display().to_string();
-    crate::core_cli::pick::with_repo(&repo, |r| {
-        let judge = Judge::new(r, root, &cfg, paths.as_bytes());
-        bodies
-            .iter()
-            .any(|(f, body)| judge.picked(f.as_bytes(), body.as_bytes()))
-    })
-}
-
-/// The dotfiles checkout this binary was built in: the picker reads its graph.
-fn checkout() -> PathBuf {
-    crate::front::local()
-        .ok()
-        .and_then(|l| l.parent().map(Path::to_path_buf))
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
 /// The record for main's red streak, if it counts against a merge: one landed at or before the
 /// first red and within HOLD_HOURS of it, each at its own push run (the item finishes after the
-/// push). The failed bats files narrow that to the merges whose area they are, the ones the picker
-/// takes for what each changed; a red that names none (lint, rust, a timeout) leaves the merges
-/// since the last green. Err when the streak's own reads fail; the bool is a merge or file that
-/// could not be read.
+/// push), and since the last green. The failed bats files name the red in the record. Err when the
+/// streak's own reads fail.
 fn streak(
     ledger: &Ledger,
     repo: &str,
@@ -271,57 +228,22 @@ fn streak(
     runs: &Value,
     merges: &[Value],
     hold_s: f64,
-) -> Result<(Option<Value>, bool), String> {
+) -> Result<Option<Value>, String> {
     let near = holds::near_streak(merges, streak, runs, repo, hold_s)?;
     if near.is_empty() {
-        return Ok((None, false));
+        return Ok(None);
     }
     let red = streak.at("red");
-    let (id, sha) = (red.at("id").text(), red.at("headSha").text());
+    let id = red.at("id").text();
     let failed = memo(&format!("failed_{}_{id}", slug_key(repo)), || {
         failed(ledger, repo, &id)
     })
     .ok_or_else(|| format!("hold: cannot read the log of run {id} on {repo}"))?;
-    let mut unread = false;
-    let hits = if failed.is_empty() {
-        holds::since_green(&near, streak)?
-    } else {
-        let sha8 = json::head(&sha, 8);
-        let mut bodies = BTreeMap::new();
-        for f in failed.lines() {
-            let key = format!("test_{}_{sha}_{}", slug_key(repo), slug_key(f));
-            let raw = format!("repos/{repo}/contents/{f}?ref={sha}");
-            let body = memo(&key, || {
-                gh(&["api", "-H", "Accept: application/vnd.github.raw+json", &raw])
-            });
-            if body.is_none() {
-                io::say(&format!("hold: cannot read {f} on {repo} at {sha8}"));
-                unread = true;
-            }
-            bodies.insert(f.to_string(), body.unwrap_or_default());
-        }
-        let root = checkout();
-        let mut hits = Vec::new();
-        for m in near {
-            let msha = m.at("sha").text();
-            let Some(paths) = paths_of(repo, &msha) else {
-                io::say(&format!(
-                    "hold: cannot read the files of {repo} {}",
-                    json::head(&msha, 8)
-                ));
-                unread = true;
-                continue;
-            };
-            if picks(&root, &paths, &bodies) {
-                hits.push(m);
-            }
-        }
-        hits
-    };
+    let hits = holds::since_green(&near, streak)?;
     if hits.is_empty() {
-        return Ok((None, unread));
+        return Ok(None);
     }
-    Ok((Some(holds::streak_record(streak, &failed, hits)?), unread))
+    Ok(Some(holds::streak_record(streak, &failed, hits)?))
 }
 
 /// readlink -f: every link followed, the last part allowed to be missing (a link a merge left
@@ -555,10 +477,7 @@ fn repo_holds(
         .filter(|s| s.at("green").truthy())
     {
         match streak(ledger, repo, s, &all, merges, hold_s) {
-            Ok((rec, u)) => {
-                out.extend(rec);
-                unread |= u;
-            }
+            Ok(rec) => out.extend(rec),
             Err(e) => {
                 io::say(&e);
                 unread = true;

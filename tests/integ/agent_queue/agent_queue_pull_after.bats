@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
 # fleet-dispatch pull-after end to end on the real notes: the rows gated #after/ a closed row, out of ## Waiting.
-# shard-seconds: 3
 
 load 'common'
 load 'real_notes'

@@ -298,8 +298,6 @@ BENCH_BIN=$SPLIT_BIN
 . "$BENCH_BIN/../lib/plan-phases.sh"
 # shellcheck source=/dev/null
 . "$BENCH_BIN/../lib/main-state.sh"
-# shellcheck source=/dev/null
-. "$BENCH_BIN/../lib/test-pick.sh"
 # shellcheck source=../lib/origin-repo.sh
 . "$BENCH_BIN/../lib/origin-repo.sh"   # forge_canonical, for the matrix
 # shellcheck source=../lib/board-keys.sh

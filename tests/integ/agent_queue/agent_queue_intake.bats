@@ -3,7 +3,6 @@
 # report, and the adds that go in from a session (land steps, plans, a session's follow-ups). The queue has no cap
 # (ar-7863). Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in
 # common.bash beside it.
-# shard-seconds: 14 (agent_queue_cap.bats less its cap and trim cases, pro rata)
 
 load 'common'
 

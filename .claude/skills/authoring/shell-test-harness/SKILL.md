@@ -103,7 +103,7 @@ The founding incident: writing the tmux UI tests destroyed every live tmux sessi
                    container-only?                   (not optional)
 ```
 
-**CI is the gate, and the only place an agent session runs a suite.** The PR's CI run is the test run, and the merge queue runs every file before the merge. To iterate, a session may run one named test file here (`tests/run-bats.sh tests/unit/x.bats`, or `make -C tests test-files FILES=unit/x.bats`, unquoted) and the lint of what the branch changes (`tests/lint.sh --changed`, or `--only <file>...`); every suite-level form (`make -C tests test-pr`, `test-fast`, `test-unit`, `test-integ`, `test-rust`, `test-ui`, a bats run over a directory or a glob, `tests/docker.sh`, `tests/rust.sh`, in a dotfiles checkout a whole-tree lint (`make -C tests lint`, a bare `tests/lint.sh`, `tests/docker.sh lint`), `cargo test` with no filter, a whole `vitest`, `jest` or `pytest` run) is one of this skill's `metadata.replaces` rows, which `hand_methods.py` denies in an agent session in any repo but those with no pre-merge CI; a human's own terminal never reaches the hook. Why: on 2026-11-23 agent test runs held the workstation at load 40 on 28 cores (about 500% CPU of bats), which held dispatch, while CI already ran the same files (epic ar-4846); one file takes seconds of one core. A change that can break files it does not edit: `gh workflow run tests.yml --ref <branch>` runs them all in CI before the queue does.
+**CI is the gate, and the only place an agent session runs a suite.** The PR's CI run is the test run, and the merge queue runs every file before the merge. To iterate, a session may run one named test file here (`tests/run-bats.sh tests/unit/x.bats`, or `make -C tests test-files FILES=unit/x.bats`, unquoted) and the lint of what the branch changes (`tests/lint.sh --changed`, or `--only <file>...`); every suite-level form (`make -C tests test-fast`, `test-unit`, `test-integ`, `test-rust`, `test-ui`, a bats run over a directory or a glob, `tests/docker.sh`, `tests/rust.sh`, in a dotfiles checkout a whole-tree lint (`make -C tests lint`, a bare `tests/lint.sh`, `tests/docker.sh lint`), `cargo test` with no filter, a whole `vitest`, `jest` or `pytest` run) is one of this skill's `metadata.replaces` rows, which `hand_methods.py` denies in an agent session in any repo but those with no pre-merge CI; a human's own terminal never reaches the hook. Why: on 2026-11-23 agent test runs held the workstation at load 40 on 28 cores (about 500% CPU of bats), which held dispatch, while CI already ran the same files (epic ar-4846); one file takes seconds of one core. A change that can break files it does not edit: `gh workflow run tests.yml --ref <branch>` runs them all in CI before the queue does.
 
 ## Scope and triggers
 
@@ -163,7 +163,7 @@ Prefer the cheapest tier that can actually fail. The suite caught a real routing
 The suite's entry points, which CI calls and a human may run in their own terminal (an agent session pushes instead):
 
 ```bash
-make -C tests test-pr       # the files tests/pick.sh picks for this change
+make -C tests test-files FILES="$(tests/pr-files.sh unit origin/main)"   # the unit files the PR CI runs for this change
 make -C tests test-fast     # unit + integ, every file: the three-hourly schedule and a manual run run it
 make -C tests test-ui       # delegates to docker.sh; never invokes tmux on the host
 tests/docker.sh test-container   # everything, in the container
