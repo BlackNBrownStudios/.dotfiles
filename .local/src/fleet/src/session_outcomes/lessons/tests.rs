@@ -1,4 +1,5 @@
 use super::*;
+use crate::session_outcomes::env::Env;
 use crate::test_util::{write, Scratch};
 
 /// Each lesson as an object, one a line.
@@ -132,4 +133,80 @@ fn a_registry_value_that_is_not_an_object_is_skipped_not_fatal() {
     );
     let torn = effect::registry(&dir.0).unwrap_err();
     assert!(torn.ends_with("line 2: not JSON"), "{torn}");
+}
+
+/// A corpus of one lesson in proj.md, and its cached 3-day windows for `project`.
+fn held_fixture(project: &str) -> (Scratch, Env) {
+    let dir = Scratch::new("lessons-report");
+    write(
+        &dir.0.join("lessons/proj.md"),
+        "- **Never killall node; name the pid.** (2026-10-10, dream sweep) <!-- sig:2026-10-10 (^|[;&|]\\s*)killall\\s -->\n",
+    );
+    let window = |w: &str, hits: u8| {
+        format!(
+            r#"{{"sig":"(^|[;&|]\\s*)killall\\s","since":"2026-10-10","project":"{project}","days":3,"window":"{w}","sessions":2,"hits":{hits}}}"#
+        )
+    };
+    let cache = format!("{}\n{}\n", window("before", 1), window("after", 0));
+    write(&dir.0.join("out/lesson-effect.jsonl"), &cache);
+    let env = Env {
+        sessions: dir.0.join("sessions"),
+        out: dir.0.join("out"),
+        map: dir.0.join("map.json"),
+        now: 0,
+        final_days: 7,
+        verify_days: 30,
+    };
+    (dir, env)
+}
+
+fn ask(as_json: bool) -> effect::Ask {
+    effect::Ask {
+        days: 3,
+        as_json,
+        with_seen: false,
+        only_cached: true,
+    }
+}
+
+const BAR: effect::Bar = effect::Bar {
+    ratio: 0.5,
+    min: 2.0,
+};
+
+#[test]
+fn a_lesson_file_that_does_not_read_costs_its_own_rows_is_named_and_fails_json() {
+    let (dir, env) = held_fixture("proj");
+    let lessons = dir.0.join("lessons");
+    let table = effect::report_in(&env, &lessons, &BAR, &ask(false)).unwrap();
+    assert!(
+        table.contains("| held | proj | 2026-10-10 | 1/2 50% | 0/2 0% | Never killall node"),
+        "{table}"
+    );
+    assert!(!table.contains(PART), "{table}");
+    assert!(effect::report_in(&env, &lessons, &BAR, &ask(true)).is_ok());
+    std::os::unix::fs::symlink(dir.0.join("gone"), lessons.join("a.md")).unwrap();
+    let table = effect::report_in(&env, &lessons, &BAR, &ask(false)).unwrap();
+    assert!(table.contains("| held | proj |"), "{table}");
+    assert!(
+        table.ends_with(&format!("dream-sweep lessons carry a sig; {PART}")),
+        "{table}"
+    );
+    // --json feeds a share some lessons cannot give, so it fails rather than count the rest
+    let json = effect::report_in(&env, &lessons, &BAR, &ask(true));
+    assert_eq!(json, Err(PART.to_string()));
+}
+
+#[test]
+fn a_cache_that_does_not_read_fails_and_another_projects_window_is_not_this_lessons() {
+    let (dir, env) = held_fixture("a");
+    let lessons = dir.0.join("lessons");
+    // the cached windows are project a's, so proj's lesson of the same sig and date has none
+    let table = effect::report_in(&env, &lessons, &BAR, &ask(false)).unwrap();
+    assert!(table.contains("| early | proj |"), "{table}");
+    let cache = dir.0.join("out/lesson-effect.jsonl");
+    std::fs::remove_file(&cache).unwrap();
+    std::fs::create_dir(&cache).unwrap();
+    let got = effect::report_in(&env, &lessons, &BAR, &ask(true)).unwrap_err();
+    assert!(got.contains("did not read"), "{got}");
 }

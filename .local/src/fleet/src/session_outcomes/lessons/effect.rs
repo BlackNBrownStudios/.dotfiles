@@ -217,24 +217,29 @@ fn commands(transcript: &Path) -> Result<Vec<Value>, String> {
 /// `--json` alone, since it feeds a share some lessons cannot give; the table says it under its rows, and
 /// `--seen` gives it as `unread`, so the retro keeps the rows of the lessons that read and retires none.
 pub fn verb(args: &[String]) -> i32 {
-    let (mut days, mut as_json, mut with_seen, mut only_cached) = (DAYS, false, false, false);
+    let mut ask = Ask {
+        days: DAYS,
+        as_json: false,
+        with_seen: false,
+        only_cached: false,
+    };
     let mut rest = args.iter();
     while let Some(a) = rest.next() {
         match a.as_str() {
-            "--json" => as_json = true,
-            "--seen" => with_seen = true,
-            "--cached" => only_cached = true,
+            "--json" => ask.as_json = true,
+            "--seen" => ask.with_seen = true,
+            "--cached" => ask.only_cached = true,
             "--days" => match rest.next().and_then(|n| whole_days(n)) {
-                Some(n) => days = n,
+                Some(n) => ask.days = n,
                 None => return usage(),
             },
             _ => return usage(),
         }
     }
-    if with_seen && !as_json {
+    if ask.with_seen && !ask.as_json {
         return usage();
     }
-    match report(days, as_json, with_seen, only_cached) {
+    match report(&ask) {
         Ok(text) => {
             call::emit(text);
             0
@@ -251,31 +256,44 @@ fn usage() -> i32 {
     2
 }
 
-fn report(days: i64, as_json: bool, with_seen: bool, only_cached: bool) -> Result<String, String> {
+/// What `lessons` was asked for.
+pub(super) struct Ask {
+    pub days: i64,
+    pub as_json: bool,
+    pub with_seen: bool,
+    pub only_cached: bool,
+}
+
+fn report(ask: &Ask) -> Result<String, String> {
     let env = Env::load()?;
-    let dir = super::dir();
-    let (lessons, part) = sigs(&dir);
-    if part && as_json && !with_seen {
-        return Err(PART.to_string());
-    }
-    if !only_cached {
-        scan(&env, &lessons, days).map_err(|e| format!("scan failed: {e}"))?;
-    }
     let bar = Bar {
         ratio: setting("SO_LESSON_HELD_RATIO", HELD_RATIO)?,
         min: setting("SO_LESSON_MIN_SESSIONS", MIN_SESSIONS)?,
     };
-    let cache = cached(&env, days)?;
-    let rows: Vec<Row> = lessons.iter().map(|l| Row::of(l, &cache, &bar)).collect();
-    let (corpus, _) = super::files(&dir);
+    report_in(&env, &super::dir(), &bar, ask)
+}
+
+/// `report` over a given output folder, lesson corpus and verdict bar.
+pub(super) fn report_in(env: &Env, dir: &Path, bar: &Bar, ask: &Ask) -> Result<String, String> {
+    let (lessons, part) = sigs(dir);
+    if part && ask.as_json && !ask.with_seen {
+        return Err(PART.to_string());
+    }
+    if !ask.only_cached {
+        scan(env, &lessons, ask.days).map_err(|e| format!("scan failed: {e}"))?;
+    }
+    let cache = cached(env, ask.days)?;
+    let rows: Vec<Row> = lessons.iter().map(|l| Row::of(l, &cache, bar)).collect();
+    let (corpus, _) = super::files(dir);
     let lines = corpus.iter().flat_map(|(_, text)| text.lines());
     let dream: Vec<&str> = lines.filter(|l| l.contains("dream sweep")).collect();
     let with_sig = dream.iter().filter(|l| l.contains("<!-- sig:")).count();
-    Ok(match as_json {
+    let days = ask.days;
+    Ok(match ask.as_json {
         true => {
             let mut out = document(&rows, days, dream.len(), with_sig);
-            if with_seen {
-                out.put("seen", Value::Arr(super::seen(&dir)?));
+            if ask.with_seen {
+                out.put("seen", Value::Arr(super::seen(dir)?));
                 if part {
                     out.put("unread", json::text(PART));
                 }
@@ -297,9 +315,9 @@ fn setting(name: &str, default: f64) -> Result<f64, String> {
 }
 
 /// What the verdict words mean.
-struct Bar {
-    ratio: f64,
-    min: f64,
+pub(super) struct Bar {
+    pub ratio: f64,
+    pub min: f64,
 }
 
 /// A window's counts.
