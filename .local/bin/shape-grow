@@ -565,6 +565,18 @@ def consts(lang, text):
 RUST_VISIBILITY = re.compile(r'^pub(\([a-z]+( [\w:]+)?\))? ')
 
 
+def heads_import(lines, i):
+    """Whether `lines[i]` is a Rust attribute whose item is a `use` or `mod x;` line, which a block copy skips: the
+    attribute goes with it, or a run of `#[cfg(test)]` over out-of-line test modules reads as a copy."""
+    if not lines[i].strip().startswith('#['):
+        return False
+    for nxt in lines[i + 1:]:
+        s = RUST_VISIBILITY.sub('', ' '.join(nxt.split()))
+        if s and not s.startswith(('#[', '//')):
+            return bool(IMPORT['rs'].match(s))
+    return False
+
+
 def significant(lang, text):
     """(line number, normalized line) for each line a block copy counts. A Rust file stops at its
     `#[cfg(test)]` module (a `#[cfg(test)]` helper fn does not end it): test cases repeat their setup,
@@ -583,6 +595,8 @@ def significant(lang, text):
         if lang == 'rs':
             s = RUST_VISIBILITY.sub('', s)
         if not s or s.startswith(COMMENT[lang]) or IMPORT[lang].match(s) or s in TRIVIAL_LINES:
+            continue
+        if lang == 'rs' and heads_import(lines, i - 1):
             continue
         if sum(c.isalnum() for c in s) < 3:
             continue
