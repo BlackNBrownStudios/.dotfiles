@@ -23,6 +23,7 @@
 
 use crate::config::{self, Profile};
 use crate::knowledge_gate::{Gate, Item, Kind as GateKind};
+use crate::knowledge_read::PAGE_MAX;
 use crate::knowledge_registry::{self as registry, Domain, Kind, Registry};
 use crate::knowledge_repo::Read;
 use crate::knowledge_retired::List;
@@ -31,6 +32,7 @@ use agent_core::cli::Logger;
 use anyhow::{bail, Context, Result};
 use chrono::{Duration, NaiveDate};
 use serde::Deserialize;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -303,7 +305,9 @@ pub(crate) fn articles(p: &Profile) -> Vec<PathBuf> {
 
 /// The schema: the built-in template with the vault's registry in its `## Domains` section.
 pub fn schema(reg: Option<&Registry>) -> String {
-    SCHEMA_TEMPLATE.replace("{{domains}}", &registry::render(reg))
+    SCHEMA_TEMPLATE
+        .replace("{{domains}}", &registry::render(reg))
+        .replace("{{page_max}}", &PAGE_MAX.to_string())
 }
 
 /// Regenerate `knowledge/SCHEMA.md` from the template and the registry. Returns the file.
@@ -380,25 +384,37 @@ pub fn init(p: &Profile, log: &Logger, force: bool) -> Result<()> {
     Ok(())
 }
 
-/// The `n` articles that most need a whole-article review: oldest `reviewed` first, a missing
-/// one counting as oldest, ties by path. Vault-relative paths.
-pub fn due(p: &Profile, n: usize) -> Vec<String> {
-    let mut rows: Vec<(String, PathBuf)> = articles(p)
+/// The `n` articles that most need a whole-article review. A page over [`PAGE_MAX`] comes first,
+/// so the curate pass splits it (the schema's "Size" rule): core domains before the rest, the
+/// largest first, and its line names its size. Then oldest `reviewed` first, a missing one
+/// counting as oldest, ties by path. Vault-relative paths.
+pub fn due(p: &Profile, n: usize) -> Result<Vec<String>> {
+    let reg = registry::load(p)?;
+    let mut rows: Vec<((bool, bool, Reverse<usize>, String, PathBuf), String)> = articles(p)
         .into_iter()
         .map(|f| {
-            let reviewed = fs::read_to_string(&f)
-                .ok()
-                .and_then(|c| frontmatter(&c))
+            let content = fs::read_to_string(&f).unwrap_or_default();
+            let reviewed = frontmatter(&content)
                 .and_then(|fm| fm.get("reviewed").cloned())
                 .unwrap_or_default();
-            (reviewed, f)
+            let bytes = content.len();
+            let over = bytes > PAGE_MAX;
+            let core = over
+                && reg
+                    .as_ref()
+                    .and_then(|r| r.find(&p.knowledge, &f))
+                    .is_some_and(|d| d.kind() == Kind::Core);
+            let rel = format!("{}.md", config::wikilink(&p.root, &f));
+            let line = match over {
+                true => format!("{rel} ({bytes} bytes, over the {PAGE_MAX}-byte page limit)"),
+                false => rel,
+            };
+            let size = Reverse(if over { bytes } else { 0 });
+            ((!over, !core, size, reviewed, f), line)
         })
         .collect();
     rows.sort();
-    rows.into_iter()
-        .take(n)
-        .map(|(_, f)| format!("{}.md", config::wikilink(&p.root, &f)))
-        .collect()
+    Ok(rows.into_iter().take(n).map(|(_, line)| line).collect())
 }
 
 /// Where an op may write, or why it may not.

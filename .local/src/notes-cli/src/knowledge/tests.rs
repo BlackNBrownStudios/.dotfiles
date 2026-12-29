@@ -632,9 +632,56 @@ fn due_puts_never_reviewed_first_and_skips_logs_and_schema() {
     .unwrap();
     fs::write(k.join("never.md"), "# never\n").unwrap();
     assert_eq!(
-        due(&profile(&root), 5),
+        due(&profile(&root), 5).unwrap(),
         vec!["knowledge/never.md", "knowledge/old.md", "knowledge/new.md"]
     );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn due_lists_oversize_pages_first_core_then_largest_with_their_size() {
+    use crate::knowledge_read::PAGE_MAX;
+    let root = vault("due-oversize");
+    let k = root.join("knowledge");
+    fs::write(
+        k.join("domains.toml"),
+        "[[domain]]\nid = \"core/ops\"\nis = \"how we ship\"\n\n[[domain]]\nid = \"subjects/x\"\nis = \"x\"\n",
+    )
+    .unwrap();
+    for d in ["core/ops", "subjects/x"] {
+        fs::create_dir_all(k.join(d)).unwrap();
+    }
+    let page = |reviewed: &str, extra: usize| {
+        let head = format!("---\ntitle: t\nreviewed: {reviewed}\n---\n");
+        format!("{head}{}", "z".repeat(PAGE_MAX + extra - head.len()))
+    };
+    // Never reviewed, but under the limit: it waits behind every oversize page.
+    fs::write(k.join("never.md"), "# never\n").unwrap();
+    // Exactly at the limit is not oversize (negative control).
+    fs::write(k.join("subjects/x/at.md"), page("2026-01-01", 0)).unwrap();
+    fs::write(k.join("subjects/x/big.md"), page("2026-01-01", 900)).unwrap();
+    fs::write(k.join("core/ops/small.md"), page("2026-10-01", 1)).unwrap();
+    fs::write(k.join("core/ops/large.md"), page("2026-10-01", 500)).unwrap();
+    let got = due(&profile(&root), 5).unwrap();
+    let paths: Vec<&str> = got.iter().map(|l| l.split(' ').next().unwrap()).collect();
+    assert_eq!(
+        paths,
+        vec![
+            "knowledge/core/ops/large.md",
+            "knowledge/core/ops/small.md",
+            "knowledge/subjects/x/big.md",
+            "knowledge/never.md",
+            "knowledge/subjects/x/at.md",
+        ]
+    );
+    assert_eq!(
+        got[0],
+        format!(
+            "knowledge/core/ops/large.md ({} bytes, over the {PAGE_MAX}-byte page limit)",
+            PAGE_MAX + 500
+        )
+    );
+    assert_eq!(got[3], "knowledge/never.md");
     let _ = fs::remove_dir_all(&root);
 }
 
