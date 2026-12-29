@@ -1,0 +1,184 @@
+name: mutants
+
+# The break-the-code check (tests/mutants.sh): cargo-mutants breaks the Rust one piece at a time and
+# lists each break no test noticed. Nightly on the Rust merged to main in the last day, and by hand
+# (gh workflow run mutants.yml --ref <branch>) on a branch's diff against main, or with `file` on every
+# function in a glob. Never on the merge path: no pull_request or merge_group trigger, and
+# .config/ci/run-classes.toml classes it maintenance, so no gate reading counts it. Red only when some
+# function had every break missed; single misses are listed in the run summary (~/.local/src/docs/ci.md).
+on:
+  pull_request:
+  schedule:
+    - cron: '41 5 * * *'   # 05:41 UTC, after the 04:17 full suite
+  workflow_dispatch:
+    inputs:
+      base:
+        description: "diff against this ref's merge base; empty: origin/main off main, the last day's merges on main"
+        default: ''
+      file:
+        description: "instead of a diff, every function in the files this glob matches, relative to .local/src (fleet/src/dispatch/**)"
+        default: ''
+      sample:
+        description: "run 1/N of the scope's mutants, spread over it (1: all of them)"
+        default: '1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutants-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+# git aborts a checkout transfer silent for 20 s (why and the numbers: tests.yml's env, ar-10545).
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1
+  GIT_HTTP_LOW_SPEED_TIME: 20
+  TEST_IMAGE_KIND: rust     # the toolchain and cargo-mutants (tests/Dockerfile)
+  DOCKER_NETWORK: bridge    # cargo fetches the crates a cold registry lacks
+  # Sized by the pilot (PR body, ar-12030): the mutants one job runs inside its step guard, and the
+  # most jobs a run starts; a bigger scope runs an even sample of it, which the plan step says.
+  MUTANTS_PER_JOB: 20
+  MAX_JOBS: 8
+
+jobs:
+  # Counts the scope's mutants and splits them into jobs. GitHub-hosted throughout: hours of cargo a
+  # night would hold the home pool, and hosted minutes are free on this public repo.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      scope: ${{ steps.plan.outputs.scope }}
+      shards: ${{ steps.plan.outputs.shards }}
+      of: ${{ steps.plan.outputs.of }}
+      week: ${{ steps.week.outputs.week }}
+    steps:
+      - id: week
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+      - uses: &checkout actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        timeout-minutes: 5
+        with: &rust-checkout
+          fetch-depth: 0   # the merge base, and main a day ago
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !*.ttf
+            !*.jpeg
+            !*.jpg
+            !*.png
+            !*.woff2
+            !*.webp
+            !*.wav
+            !*.pb
+            /.local/src/**
+      # On a hosted runner the image comes from the Actions cache hosted-image.yml keeps, else a build.
+      - uses: ./.github/actions/test-image
+        with:
+          week: ${{ steps.week.outputs.week }}
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ inputs.base }}
+          FILE: ${{ inputs.file }}
+          SAMPLE: ${{ inputs.sample || '1' }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then FILE='fleet/src/dispatch/**' SAMPLE=100; fi
+          if [ -n "$FILE" ]; then
+            scope=(--file "$FILE")
+          elif [ -n "$BASE" ]; then
+            scope=(--base "$BASE")
+          elif [ "$GITHUB_REF" = refs/heads/main ]; then
+            scope=(--base "$(git rev-list -1 --first-parent --before='24 hours ago' HEAD)")
+          else
+            scope=(--base origin/main)
+          fi
+          [[ "$SAMPLE" =~ ^[1-9][0-9]*$ ]] || { echo "::error::sample is a whole number, not '$SAMPLE'"; exit 1; }
+          count=$(tests/docker.sh --run tests/mutants.sh list "${scope[@]}")
+          [[ "$count" =~ ^[0-9]+$ ]] || { echo "::error::mutants.sh list printed '$count', not a count"; exit 1; }
+          echo "scope=$(printf '%s\n' "${scope[@]}" | jq -Rcs 'split("\n")[:-1]')" >>"$GITHUB_OUTPUT"
+          if [ "$count" -eq 0 ]; then
+            echo 'shards=[]' >>"$GITHUB_OUTPUT"
+            echo "${scope[*]}: no mutants, nothing to run." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          want=$(((count + SAMPLE - 1) / SAMPLE))
+          jobs=$(((want + MUTANTS_PER_JOB - 1) / MUTANTS_PER_JOB))
+          ((jobs <= MAX_JOBS)) || jobs=$MAX_JOBS
+          # jobs shards of (all the jobs the scope would need) x SAMPLE: an even sample of the scope.
+          of=$(((count + MUTANTS_PER_JOB - 1) / MUTANTS_PER_JOB))
+          ((of >= jobs * SAMPLE)) || of=$((jobs * SAMPLE))
+          echo "shards=$(jq -cn --argjson n "$jobs" '[range($n)]')" >>"$GITHUB_OUTPUT"  # bounded: MAX_JOBS
+          echo "of=$of" >>"$GITHUB_OUTPUT"
+          echo "${scope[*]}: $count mutants; $jobs job(s), shards 0 to $((jobs - 1)) of $of ($(((count * jobs + of - 1) / of)) mutants)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  run:
+    needs: plan
+    if: needs.plan.outputs.shards != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: *checkout
+        timeout-minutes: 5
+        with: *rust-checkout
+      - uses: ./.github/actions/test-image
+        with:
+          week: ${{ needs.plan.outputs.week }}
+      # main's cargo cache (tests.yml rust job's key), read only: the dependencies build once there.
+      - uses: ./.github/actions/cargo-cache
+        with:
+          key: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-${{ hashFiles('.local/src/Cargo.lock', '.local/src/*/Cargo.lock', 'tests/rust.sh') }}
+          restore-keys: cargo-target-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/cargo-prune.sh', 'tests/cargo-ci.env') }}-
+      # The step guard leaves the job time to upload what finished, so a slow shard still reports.
+      - name: Break the code
+        timeout-minutes: 300
+        env:
+          SCOPE: ${{ needs.plan.outputs.scope }}
+          SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.of }}
+        run: |
+          mapfile -t scope < <(jq -r '.[]' <<<"$SCOPE")
+          tests/docker.sh --run tests/mutants.sh run "${scope[@]}" --shard "$SHARD" --out tests/artifacts/mutants
+      - if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mutants-${{ matrix.shard }}
+          path: |
+            tests/artifacts/mutants/*/mutants.out/outcomes.json
+            tests/artifacts/mutants/*/mutants.out/*.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Every shard's outcomes in one verdict: a function's breaks are spread over the shards.
+  report:
+    needs: [plan, run]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.shards != '[]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: *checkout
+        timeout-minutes: 2
+        with:
+          sparse-checkout: tests/mutants.sh
+          sparse-checkout-cone-mode: false
+      - continue-on-error: true   # a missing shard is named by the step below
+        timeout-minutes: 5
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: mutants-*
+          path: ${{ runner.temp }}/mutants
+      - env:
+          RUN: ${{ needs.run.result }}
+          SHARDS: ${{ needs.plan.outputs.shards }}
+          DIR: ${{ runner.temp }}/mutants
+        run: |
+          rc=0
+          tests/mutants.sh report "$DIR" | tee -a "$GITHUB_STEP_SUMMARY" || rc=1
+          for s in $(jq -r '.[]' <<<"$SHARDS"); do
+            [ -d "$DIR/mutants-$s" ] || { echo "Shard $s left no results." | tee -a "$GITHUB_STEP_SUMMARY"; rc=1; }
+          done
+          [ "$RUN" = success ] || { echo "A shard's run failed ($RUN): its log says which package." | tee -a "$GITHUB_STEP_SUMMARY"; rc=1; }
+          exit "$rc"
