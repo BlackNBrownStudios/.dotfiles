@@ -1,18 +1,15 @@
-//! What the ladder reads and says with no program of its own: the canary top-up's idle stamp, the
-//! line a headless run's replay shows, a direct run's PR body, the provider holds, the opencode log
+//! What the ladder reads and says with no program of its own: the line a headless run's replay shows, a direct run's PR body, the provider holds, the opencode log
 //! lines of one run and a harness's lane-sandbox run dir. The verbs run-result, run-log and
 //! provider-holds are native (src/bin/fleet-dispatch.rs); the ladder glue the pass still calls
-//! (provider_hold_scan, canary_top_up) stays bash in lib/trainee.sh and lib/pass.sh.
+//! (provider_hold_scan) stays bash in lib/trainee.sh.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! canary-idle --stamp F --min N          exit 0 while stamp F says the last canary top-up queued nothing, this ISO week, under N minutes ago, else 1 (pass.sh)
-//! canary-keep < items                    how many of the queued items hold a canary keep slot: canaries not of an earlier week (pass.sh)
 //! ladder-counts --harness H < items  how many of the items are trainee or direct runs on harness H (trainee.sh)
 
-use super::op::{self, int, text_out, Ops};
+use super::op::{text_out, Ops};
 use super::runnow::slurp;
 use super::sys::{self, TOOL};
-use crate::call::{emit, need, say, Call};
+use crate::call::{emit, need, say};
 use crate::clock;
 use crate::json::{self, Value};
 use agent_core::pick::graph::find;
@@ -20,9 +17,8 @@ use std::path::{Path, PathBuf};
 
 /// canary_superseded: the queued item is a canary of an earlier ISO week than `week` by its title
 /// (`check(canary): <task> <YYYYwWW>`), outside an ablation context, whose cell holds across weeks.
-/// fleet-bench's canary retire cancels these; the canary top-up's keep counts none of them, so an
-/// earlier week's set left queued never fills DISPATCH_CANARY_KEEP and holds the week's pair runs out
-/// (five week-52 items did, ar-11649). The title is the item's `title`, else its `task` (an item
+/// fleet-bench's canary retire cancels these (five week-52 items held the week's pair runs out,
+/// ar-11649). The title is the item's `title`, else its `task` (an item
 /// whose file carries no title line lists only `task`).
 pub fn canary_superseded(v: &Value, week: &str) -> bool {
     let title = crate::ere::Ere::new("^check\\(canary\\): [^ ]+ ([0-9]{4}w[0-9]{2})( |$)");
@@ -32,41 +28,6 @@ pub fn canary_superseded(v: &Value, week: &str) -> bool {
         && matches!(v.or("context", &none), Value::Str(c) if c.is_empty())
         && title.captures(t).is_some()
         && title.group(t, 1).as_str() < week
-}
-
-/// canary_keep: how many of the queued items hold a DISPATCH_CANARY_KEEP slot: the canaries this
-/// week's top-up keeps (none canary_superseded at `week`).
-pub fn canary_keep(items: &[Value], week: &str) -> usize {
-    items
-        .iter()
-        .filter(|v| v.at("from").as_str() == Some("canary") && !canary_superseded(v, week))
-        .count()
-}
-
-/// canary_idle: the stamp `<ISO week> <epoch>` the last top-up that queued nothing wrote is this
-/// week's and under `min` minutes old at `now`. Every lane such a top-up skipped waits on a source's
-/// room, a provider hold, a spent monthly quota or a lane with no source, and its week's set queued
-/// already, none of which sends a signal dispatch could wait on, so the top-up asks again on this
-/// cadence instead of every pass: each ask reads the whole 10-day queue and each lane's room, about
-/// 20s (ar-7459). A new week asks at once, since its set is not queued yet. Bash's `read` refused a
-/// file with no newline (the writer always ends its line), and read the rest of the line as the
-/// epoch, so a third word is no number.
-pub fn canary_idle(stamp: &str, now: i64, min: i64) -> bool {
-    let Some((line, _)) = stamp.split_once('\n') else {
-        return false;
-    };
-    let line = line.trim_matches([' ', '\t']);
-    let (week, at) = line
-        .split_once([' ', '\t'])
-        .map_or((line, ""), |(w, a)| (w, a.trim_matches([' ', '\t'])));
-    if week != clock::local_iso_week(now)
-        || at.is_empty()
-        || !at.bytes().all(|b| b.is_ascii_digit())
-    {
-        return false;
-    }
-    at.parse::<i64>()
-        .is_ok_and(|at| now.saturating_sub(at) < min.saturating_mul(60))
 }
 
 /// The run-result line of a review hand-off's patch: its files and its added and removed lines,
@@ -279,19 +240,11 @@ pub fn ladder_counts(items: &[Value], harness: &str) -> Result<usize, String> {
     Ok(n)
 }
 
-pub(crate) const OPS: &Ops = &[
-    ("canary-idle", &["--stamp", "--min"], 0, canary_idle_op),
-    ("canary-keep", &[], 0, |c| {
-        let week = clock::local_iso_week(clock::now());
-        emit(canary_keep(&slurp(&c.stdin_text()?)?, &week).to_string());
-        Ok(0)
-    }),
-    ("ladder-counts", &["--harness"], 0, |c| {
-        let n = ladder_counts(&slurp(&c.stdin_text()?)?, need(c, "--harness")?)?;
-        emit(n.to_string());
-        Ok(0)
-    }),
-];
+pub(crate) const OPS: &Ops = &[("ladder-counts", &["--harness"], 0, |c| {
+    let n = ladder_counts(&slurp(&c.stdin_text()?)?, need(c, "--harness")?)?;
+    emit(n.to_string());
+    Ok(0)
+})];
 
 /// harness_launcher: the wrapper that runs harness `h`, its `launcher` in the harness map at `path`
 /// when jq reads one as true, else `h` itself (no map, no entry, a map that is no JSON).
@@ -359,14 +312,6 @@ fn first_file(dir: &Path, is: &dyn Fn(&str) -> bool) -> Option<PathBuf> {
 /// A file the bash tested with `[ -r ]`: its text, or None when it cannot be read.
 fn readable(path: &str) -> Option<Vec<u8>> {
     std::fs::read(path).ok()
-}
-
-fn canary_idle_op(c: &Call) -> Result<i32, String> {
-    let min = int(c, "--min")?;
-    // no stamp is no idle top-up, and says nothing (the runner log read the open error each pass, ar-10208)
-    let stamp = readable(need(c, "--stamp")?).unwrap_or_default();
-    let idle = canary_idle(&String::from_utf8_lossy(&stamp), clock::now(), min);
-    Ok(op::verdict(idle))
 }
 
 /// `fleet-dispatch run-result <slug>`: a headless run's replay line, from its trainee patch when
@@ -569,40 +514,35 @@ mod tests {
     }
 
     #[test]
-    fn canary_keep_counts_no_earlier_week_canary() {
-        let q: Vec<Value> = [
-            r#"{"from":"canary","title":"check(canary): a 2026w52"}"#,
-            r#"{"from":"canary","task":"check(canary): b 2026w52 codex/sol@high"}"#,
-            r#"{"from":"canary","title":"check(canary): c 2026w53"}"#,
-            r#"{"from":"canary","title":"check(canary): d 2026w52 claude#domain","context":"domain"}"#,
-            r#"{"from":"canary","title":"check(canary): e"}"#,
-            r#"{"from":"human","title":"check(canary): f 2026w53"}"#,
-        ]
-        .iter()
-        .map(|l| json::parse(l).unwrap())
-        .collect();
-        // five week-52 items held the keep into week 53 (ar-11649): they count for none of it
-        assert_eq!(canary_keep(&q, "2026w53"), 3);
-        assert!(canary_superseded(&q[0], "2026w53") && canary_superseded(&q[1], "2026w53"));
-        // NEGATIVE CONTROL: in their own week every canary holds a slot; an ablation cell and a weekless title always do
-        assert_eq!(canary_keep(&q, "2026w52"), 5);
-        assert!(!canary_superseded(&q[3], "2026w53") && !canary_superseded(&q[4], "2026w53"));
-    }
-
-    #[test]
-    fn canary_idle_holds_this_week_under_the_window_only() {
-        let now = 1_766_000_000;
-        let week = clock::local_iso_week(now);
-        assert!(canary_idle(&format!("{week} {}\n", now - 60), now, 60));
-        // NEGATIVE CONTROL: past the window, another week, no newline, a third word, no epoch
-        assert!(!canary_idle(&format!("{week} {}\n", now - 3600), now, 60));
-        assert!(!canary_idle(&format!("1999w01 {}\n", now - 60), now, 60));
-        assert!(!canary_idle(&format!("{week} {}", now - 60), now, 60));
-        assert!(!canary_idle(&format!("{week} {} x\n", now - 60), now, 60));
-        assert!(!canary_idle(&format!("{week}\n"), now, 60));
-        assert!(!canary_idle("", now, 60));
-        // a window of 0 never holds
-        assert!(!canary_idle(&format!("{week} {now}\n"), now, 0));
+    fn canary_superseded_is_an_earlier_week_canary_outside_an_ablation() {
+        let it = |t: &str| json::parse(t).unwrap();
+        assert!(canary_superseded(
+            &it(r#"{"from":"canary","title":"check(canary): a 2026w52"}"#),
+            "2026w53"
+        ));
+        assert!(canary_superseded(
+            &it(r#"{"from":"canary","task":"check(canary): b 2026w52 codex/sol@high"}"#),
+            "2026w53"
+        ));
+        // NEGATIVE CONTROL: its own week, an ablation cell, a weekless title and an item not from canary
+        assert!(!canary_superseded(
+            &it(r#"{"from":"canary","title":"check(canary): c 2026w53"}"#),
+            "2026w53"
+        ));
+        assert!(!canary_superseded(
+            &it(
+                r#"{"from":"canary","title":"check(canary): d 2026w52 claude#domain","context":"domain"}"#
+            ),
+            "2026w53"
+        ));
+        assert!(!canary_superseded(
+            &it(r#"{"from":"canary","title":"check(canary): e"}"#),
+            "2026w53"
+        ));
+        assert!(!canary_superseded(
+            &it(r#"{"from":"human","title":"check(canary): f 2026w52"}"#),
+            "2026w53"
+        ));
     }
 
     #[test]

@@ -227,6 +227,13 @@ impl Value {
         }
     }
 
+    /// jq's `del(.key)` on an object; a non-object is left as it is.
+    pub fn remove(&mut self, key: &str) {
+        if let Value::Obj(kv) = self {
+            kv.retain(|(k, _)| k != key);
+        }
+    }
+
     /// The number a value holds; anything else reads 0 (jq's arithmetic on the fields read here,
     /// which are always numbers when present).
     pub fn f(&self) -> f64 {

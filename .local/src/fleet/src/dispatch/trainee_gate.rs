@@ -561,7 +561,7 @@ impl Gate {
     /// Why no trainee takes the item, with a harness why none on it does. A trainee (the training
     /// ladder's second rung, lanes.yaml `trainee:`) takes a row row_why lets through at the block's
     /// `tiers` and `tier3_share`, of at most `points`, or with no points, of a size band in its
-    /// `sizes` (model-lane: the trial_admit.size_pts bands whose every count is within points). Its
+    /// `sizes` (model-lane: the lanes.yaml size_pts bands whose every count is within points). Its
     /// kind is one kinds.json lets a trainee take: perf and ci rows need evidence the worktree
     /// sandbox cannot read (a host's load, a runner's CPU) or a file it cannot build (workflow
     /// yaml), and perf, ci and check rows landed 1 of 11 trainee tries to 2026-12-05 (ar-7625).
