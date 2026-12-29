@@ -154,6 +154,8 @@ if [ "$1" = ptask ] && [ "$3" != --owner ]; then   # a human sheet: home-config'
 fi
 # `notes board --json --id ...`: the rows of $B.feed, the closes the feed holds (improve_closes)
 if [ "$1 $2" = "board --json" ]; then cat "$B.feed" 2>/dev/null || echo '{"rows":[]}'; exit 0; fi
+# `notes outbox list`: the lines of $B.outbox waiting for inbox-triage (improve_waiting)
+if [ "$1 $2" = "outbox list" ]; then cat "$B.outbox" 2>/dev/null; exit 0; fi
 [ "$1 $2 $3 $4" = "ptask agent-runtime --owner agent" ] || exit 9
 set -- "$1" "$2" "$3" "${@:5}"   # the owner as one word, so the verb stays $4
 case "$4" in

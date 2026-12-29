@@ -45,8 +45,8 @@ improve_live_closes() {
 # The churn_* rows are report-only too: a row filed to bring runtime merges down is itself runtime churn,
 # and the runtime-churn watch is what reports them.
 improve_pick() {
-  jq -c --slurpfile e <(effect_lines) "$IMPROVE_JQ"'
-    ($e | live | map(.kpi)) as $owned
+  jq -c --slurpfile e <(effect_lines) --slurpfile waiting <(improve_waiting) "$IMPROVE_JQ"'
+    ($e | live | map(.kpi) + $waiting[0]) as $owned
     | [to_entries[] | select(.value.status == "past" and (.key | IN("board_days", "board_open", "systems_no_skill") | not) and (.key | startswith("churn_") | not) and (.key | IN($owned[]) | not))
        | {kpi: .key, value: .value["7d"], threshold: .value.threshold, bound: .value.bound, gap: (.value | gap)}]
     | sort_by(-.gap) | first // empty
@@ -57,11 +57,12 @@ improve_pick() {
 # it must be past its threshold and unclaimed. One subject may claim each KPI its lever moves.
 improve_target() {
   local why
-  why=$(jq -r --arg k "$2" --slurpfile e <(effect_lines) "$IMPROVE_JQ"'
+  why=$(jq -r --arg k "$2" --slurpfile e <(effect_lines) --slurpfile waiting <(improve_waiting) "$IMPROVE_JQ"'
     ($e | live) as $live | .[$k] as $v
     | if $v == null then "no KPI named \($k)"
       elif $v.status != "past" then "\($k) is not past its threshold (\($v.status))"
       elif ($live | any(.kpi == $k)) then "\($k) is already claimed by \([$live[] | select(.kpi == $k) | .subject] | first)"
+      elif ($waiting[0] | index($k)) then "a row tagged #kpi/\($k) waits in the outbox; fleet-triage improve claims it once inbox-triage gives it an id"
       else empty end' <<<"$1") || return 1
   [ -z "$why" ] || { say "improve: $why"; return 1; }
   jq -c --arg k "$2" '.[$k] | {kpi: $k, value: .["7d"], threshold, bound}' <<<"$1"
@@ -90,7 +91,50 @@ improve_add() {
     { say "improve: the row was added but notes printed no id, so nothing claims it"; return 1; }
 }
 
-improve_kpis() { kpi_now "$(now)" || { say "improve: kpi unreadable"; return 2; }; }
+# improve_kpis -> the KPI json, once each row tagged #kpi/<k> is claimed (improve_adopt)
+improve_kpis() {
+  local json
+  json=$(kpi_now "$(now)") || { say "improve: kpi unreadable"; return 2; }
+  improve_adopt "$json"
+  printf '%s\n' "$json"
+}
+
+# improve_waiting -> the KPIs an outbox line waiting for inbox-triage is tagged #kpi/<k> for, as a json
+# array: that line owns its KPI until it has an id and improve_adopt claims it. [] when the outbox
+# cannot be read.
+improve_waiting() {
+  { $BENCH_NOTES_CMD outbox list 2>/dev/null || true; } | grep -oE '#kpi/[a-z0-9_]+' | sed 's|^#kpi/||' | jq -Rnc '[inputs] | unique'
+}
+
+# improve_adopt <kpi json>: claim each KPI past its threshold that no live claim owns, for a row of
+# this fleet's board lane (KPI_BOARD, agent, BENCH_PROFILE) the feed tags #kpi/<k> and no claim has
+# named: an open row before a closed one, then the newest. The tag is the row's claim, so a row
+# `improve file` sent to the outbox (notes add exit 4, no id yet) and a row filed by hand are claimed
+# once they have an id. The baseline is the row's own `check: kpi <k> from <v>` detail, written when it
+# was filed; an open row without one starts from the 7d value now, and a closed one without one, or a
+# dup, is left: its fix already moved the number. Why: ar-11979, three passes each filed a cost_per_pr
+# row to the outbox and none was claimed, so the improve line stayed due and tripped shepherd-stuck.
+# Writes nothing when the feed cannot be read.
+improve_adopt() {
+  local feed c
+  bench_profile || return 0
+  feed=$($BENCH_BOARD_CMD 2>/dev/null) || return 0
+  jq -c --slurpfile e <(effect_lines) --slurpfile k <(printf '%s\n' "$1") --arg p "$KPI_BOARD" --arg prof "$BENCH_PROFILE" "$IMPROVE_JQ"'
+    $k[0] as $k | ($e | map("\(.subject) \(.kpi)")) as $seen | ($e | live | map(.kpi)) as $owned
+    | [((.rows // [])[] | {open: true} + .), ((.done // [])[] | {open: false} + .)
+       | select(.project == $p and .owner == "agent" and .profile == $prof and .dup == null)
+       | select((.id // "") | test("^[a-z]+-[0-9]+$")) | . as $r
+       | (.tags // [])[] | select(startswith("kpi/")) | ltrimstr("kpi/") as $kpi
+       | select($k[$kpi].status == "past" and ($kpi | IN($owned[]) | not) and ("\($r.id) \($kpi)" | IN($seen[]) | not))
+       | ([($r.details // [])[] | capture("^check: kpi \($kpi) from (?<v>-?[0-9.]+) ") | .v | tonumber] | first) as $from
+       | select($from != null or $r.open)
+       | {kpi: $kpi, subject: $r.id, open: $r.open, n: ($r.id | sub("^[a-z]+-"; "") | tonumber), value: ($from // $k[$kpi]["7d"])}]
+    | group_by(.kpi)[] | sort_by(.open, .n) | last
+    | {subject, kpi, value, threshold: $k[.kpi].threshold, bound: $k[.kpi].bound}' <<<"$feed" 2>/dev/null |
+  while IFS= read -r c; do
+    improve_claim_write "$(jq -r .subject <<<"$c")" "$c"
+  done
+}
 
 # improve [--json]: the pick; exit 1 when nothing is due
 improve_show() {
@@ -117,7 +161,7 @@ improve_file() {
   case $rc in
     0) ;;
     3) say "improve: a row with that text is already open; claim it: fleet-triage improve claim $1 <its id>"; return 3 ;;
-    4) say "improve: the row went to the outbox for inbox-triage; claim it once it has an id: fleet-triage improve claim $1 <its id>"; return 0 ;;
+    4) say "improve: the row went to the outbox for inbox-triage; fleet-triage improve claims it by its #kpi/$1 tag once it has an id"; return 0 ;;
     *) say "improve: the add failed ($rc)"; return 1 ;;
   esac
   improve_claim_write "$id" "$t"
