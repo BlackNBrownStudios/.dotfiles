@@ -278,6 +278,7 @@ notes_stub() {
   run cat "$NOTES_FIXTURE/notes.calls"
   assert_output --partial 'agent-runtime --owner agent add fix(runner): aged FAILED on'
   assert_output --partial 'why: cut 0.6.2: red'
+  assert_output --partial '--origin agentctl --cause runner-failed:aged'
   [ "$(wc -l < "$NOTES_FIXTURE/notes.calls")" = 1 ] || fail "filed the same run twice: $(cat "$NOTES_FIXTURE/notes.calls")"
   # a later run's FAILED is a fault again until it ages
   outcome aged FAILED 0

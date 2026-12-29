@@ -165,7 +165,9 @@ LIVENESS_HANDOFF_BOARD=agent-runtime
 
 # _fail_handoff NAME SCHEDULE AUTOSTART NOW - 0 when NAME's FAILED is a board row's: NAME has no SCHEDULE and no
 # AUTOSTART, the run is LIVENESS_UNSCHEDULED_FAIL_S old, and its row is filed. A counting pass (not --peek) files it
-# once per run with `notes ptask add` (0 filed, 3 an open twin, 4 to the outbox, which inbox-triage files) and
+# once per run with `notes ptask add` (0 filed, 3 an open twin, 4 to the outbox, which inbox-triage files) under the
+# vouched origin agentctl (this script's name) and the cause runner-failed:NAME, so a later run's FAILED joins an
+# open row for NAME rather than filing a second, and
 # records the run's epoch in fail_posted; any other exit leaves the fault standing, so it is tried again next pass.
 # A later run rewrites last-outcome, so its FAILED is a fault again until it ages or an item owns it.
 _fail_handoff() {
@@ -179,7 +181,7 @@ _fail_handoff() {
     notes ptask "$LIVENESS_HANDOFF_BOARD" --owner agent add \
         "fix(runner): $1 FAILED on $(date -d "@$at" +%F) and nothing will run it again: rerun it or close the row #high #size/s" \
         --detail "agentctl liveness handed this off after $((LIVENESS_UNSCHEDULED_FAIL_S / 3600))h; last run: ${why:-no activity.log line}; state $STATE_DIR/$1" \
-        --origin agentctl-liveness >/dev/null 2>&1 || rc=$?
+        --origin agentctl --cause "runner-failed:$1" >/dev/null 2>&1 || rc=$?
     case $rc in 0|3|4) printf '%s\n' "$at" > "$STATE_DIR/$1/fail_posted" ;; *) return 1 ;; esac
 }
 
