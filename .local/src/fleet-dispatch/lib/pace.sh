@@ -313,3 +313,4 @@ gate() {
   fi
   held_on dispatch_store gate-why --room "$room" --acct-why "${ACCT_WHY:-}" --harnesses "$HARNESSES" --machine "$mach" <<<"${ACCT_ROWS:-}"
 }
+# Rust or bash: Rust, `src/dispatch/`; the fill (`fill.rs`) and the starved probe (`starved.rs`) already are | carried by: ar-8100 (P26) | system: dispatch

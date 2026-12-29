@@ -89,3 +89,4 @@ prompt_has_vars() {
   _pr_t="$(prompt_expand "$1")" || return 2
   [[ $_pr_t =~ \{\{[#^/]?[a-z][a-z0-9_]*\}\} ]]
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: notes

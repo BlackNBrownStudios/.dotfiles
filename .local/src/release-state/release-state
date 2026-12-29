@@ -100,7 +100,7 @@ now_epoch() { date +%s; }
 command -v jq >/dev/null 2>&1 || die "jq is not installed"
 
 MAP="$(project_map_file)"
-# Who may cut a repo's tags: the release-cut lane's registry (`cut_workflow` per repo key). Read
+# Who may cut a project's tags: the release-cut lane's registry (`cut_workflow` per project key). Read
 # here, never copied: provenance holds a tag to it.
 RELEASE_CUT_CONF="${RELEASE_CUT_CONF:-$HOME/.config/release-cut/projects.json}"
 # The bot a workflow's GITHUB_TOKEN records a Deployment as (GraphQL drops REST's `[bot]`).
@@ -797,3 +797,4 @@ case "${1:-}" in
   -h|--help|help) usage 0 ;;
   *) usage ;;
 esac
+# Rust or bash: Rust, `src/release_state/`: every read verb is native behind the front, and `refresh` and the entry go next | carried by: plan telemetry-rollups-in-rust P3 | system: telemetry

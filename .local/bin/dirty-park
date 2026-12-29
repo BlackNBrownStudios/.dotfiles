@@ -58,9 +58,10 @@ park_stashes() {
 snapshot() {
   local idx tree=""
   idx="$(mktemp)" || return 1
+  trap 'rm -f "$idx"' EXIT
   GIT_INDEX_FILE="$idx" g read-tree HEAD && GIT_INDEX_FILE="$idx" g add -A -- "$@" &&
     tree="$(GIT_INDEX_FILE="$idx" g write-tree)"
-  rm -f "$idx"
+  rm -f "$idx"; trap - EXIT
   [ -n "$tree" ] && printf '%s\n' "$tree"
 }
 
@@ -102,3 +103,4 @@ case "$cmd" in
   paths) park_paths "$@" ;;
   list) g for-each-ref --format='%(refname)  %(creatordate:short)  %(subject)' refs/parked/ ;;
 esac
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

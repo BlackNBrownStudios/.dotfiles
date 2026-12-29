@@ -211,7 +211,7 @@ alias kt=today
 alias kw="nvim ~/.notes/knowledge"
 # Standing backlogs (tidies done items into ## Done on open) + zettel quick-create
 alias backlog='nvim "$(notes backlog)"'
-alias co='nvim "$(notes backlog carryover)"'
+alias co='nvim "$(notes path schedule)"'
 alias zk='notes zettel new'
 alias ndoctor='notes doctor'
 # Tag finder: fzf window over vault tags (#hashtag + frontmatter) → open in nvim

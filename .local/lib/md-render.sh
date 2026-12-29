@@ -23,3 +23,4 @@ md_ascii() {
     -e 's/\xE2\x80\xA2/-/g' -e 's/\xC2\xB7/-/g' -e 's/\xC2\xA0/ /g' |
     { iconv -c -f UTF-8 -t ASCII 2>/dev/null || cat; }
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: notes

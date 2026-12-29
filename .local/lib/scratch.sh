@@ -76,3 +76,4 @@ scratch_mktemp() {
   [ -n "${SCRATCH:-}" ] || { echo "scratch_mktemp: no SCRATCH; the entry point calls scratch_open first (scratch.sh)" >&2; return 1; }
   mktemp "$@" "$SCRATCH/tmp.XXXXXX"
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

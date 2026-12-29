@@ -281,3 +281,4 @@ if [ "$MODE" = publish ]; then
   proof_runner_outcome WORKED "${read_n:-0} of ${total_n:-0} stores read"
 fi
 jq . <<<"$doc"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

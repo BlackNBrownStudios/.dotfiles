@@ -298,6 +298,18 @@ impl Ctx {
         }
     }
 
+    /// The title of a watch's ERROR row (its probe could not run), always the `check(watch)` shape
+    /// whatever its `row:`, as the fault is the probe's, not the watched system's: `check(watch):
+    /// <watch> errored since <day>`. Its key (watch_key) and so its cause differ from the trip's, so
+    /// the row has an owner of its own and retires once the probe reads again (ar-11580).
+    pub fn watch_error_title(&self, watch: &str, since: &str) -> String {
+        let day = since
+            .parse::<i64>()
+            .map(crate::clock::local_day)
+            .unwrap_or_default();
+        format!("check(watch): {watch} {WATCH_ERROR} {day}")
+    }
+
     /// triage_shape: the row a failure of that kind files, its date and cause stand-ins: the shape
     /// the route table matches on. Empty for a kind it does not know.
     fn triage_shape(&self, kind: &str, name: &str) -> String {
@@ -472,6 +484,7 @@ impl Ctx {
         let watch = self.key_watch(key);
         // A declared `fault:` names the signature; else its `RED` or `FAIL` lines do (watch_red_sig).
         let sig = match watch.as_deref() {
+            Some(_) if is_error_key(key) => " error".to_string(),
             Some(n) => match (self.watch_fault(n), self.watch_red_sig(n)) {
                 (f, _) if !f.is_empty() => format!(" fault:{f}"),
                 (_, r) if !r.is_empty() => format!(" red:{r}"),
@@ -717,6 +730,16 @@ fn short_sha(s: &str) -> String {
     crate::sha256::hex(s.as_bytes())[..8].to_string()
 }
 
+/// The words between a watch's name and the day in its ERROR row's title (watch_error_title).
+pub const WATCH_ERROR: &str = "errored since";
+
+/// Whether a row key or title is a watch's ERROR row (watch_error_title).
+pub fn is_error_key(key: &str) -> bool {
+    key.strip_prefix("check(watch): ")
+        .and_then(|r| r.split_once(' '))
+        .is_some_and(|(_, rest)| rest.starts_with(WATCH_ERROR))
+}
+
 /// watch_key: a title's key, `check(watch): <watch> tripped since` without the day; a row title is
 /// its own key.
 pub fn watch_key(title: &str) -> String {
@@ -903,6 +926,26 @@ mod tests {
             "\talert\t{}\t\n",
             short_sha("^check.watch.: spend")
         )));
+    }
+
+    #[test]
+    fn a_watchs_error_row_has_a_cause_of_its_own_beside_its_trips() {
+        let s = Scratch::new("routes-error-cause");
+        routes(
+            &s,
+            &["^check.watch.: spend tripped\tagent\tfix-red\tfix it"],
+        );
+        let mut c = ctx(&s);
+        let out = c.triage_route(
+            "check(watch): spend tripped since\tcheck(watch): spend tripped since d\t#high\ncheck(watch): spend errored since\tcheck(watch): spend errored since d\t#high\n",
+        );
+        let lines: Vec<Vec<&str>> = out.lines().map(|l| l.split('\t').collect()).collect();
+        assert_eq!(
+            lines[1][3], "-",
+            "the trip's route is not the probe's: {out}"
+        );
+        assert_eq!(lines[1][4], short_sha("check(watch):spend error"));
+        assert_ne!(lines[0][4], lines[1][4], "{out}");
     }
 
     #[test]
@@ -1249,6 +1292,15 @@ mod tests {
             "fix(runner): alpha is FAILED: -"
         );
         assert_eq!(c.triage_shape("nope", "x"), "");
+        // an ERROR row is the check(watch) shape whatever the row:, its key its own
+        write(&s.0.join("watches/spend.yaml"), "row: fix(area)\n");
+        let e = c.watch_error_title("spend", "1767268800");
+        assert!(e.starts_with("check(watch): spend errored since 20"), "{e}");
+        assert_eq!(watch_key(&e), "check(watch): spend errored since");
+        assert!(is_error_key(&e) && is_error_key(&watch_key(&e)));
+        assert!(!is_error_key(&t) && !is_error_key("check(watch): errored since x"));
+        assert_eq!(c.key_watch(&e).as_deref(), Some("spend"));
+        std::fs::remove_file(s.0.join("watches/spend.yaml")).unwrap();
         assert_eq!(
             c.key_watch("check(watch): spend tripped").as_deref(),
             Some("spend")

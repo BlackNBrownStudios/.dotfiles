@@ -191,3 +191,4 @@ url="$(echo "$selected" | cut -f1)"
 
 echo "Connecting to: $(mask_url "$url")"
 exec rainfrog --url "$url"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

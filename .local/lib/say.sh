@@ -38,3 +38,4 @@ log_info() { [ "${SAY_QUIET:-0}" = 1 ] || printf '\033[0;34m[INFO]\033[0m %s\n' 
 log_ok() { [ "${SAY_QUIET:-0}" = 1 ] || printf '\033[0;32m[OK]\033[0m %s\n' "$*" >&2; }
 log_warn() { printf '\033[1;33m[WARN]\033[0m %s\n' "$*" >&2; }
 log_error() { printf '\033[0;31m[ERROR]\033[0m %s\n' "$*" >&2; }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

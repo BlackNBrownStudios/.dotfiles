@@ -210,3 +210,4 @@ main() {
     *) usage >&2; return 2 ;;
   esac
 }
+# Rust or bash: Rust, `src/bench/`: the compute is there, and the gathering that stayed bash goes with the entry | carried by: ar-8112 (P38) | system: telemetry
