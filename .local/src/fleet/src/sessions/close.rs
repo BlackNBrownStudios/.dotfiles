@@ -390,75 +390,79 @@ mod tests {
         verdict_as(patch, "")
     }
 
+    const ITEM_WHY: &str = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok --why <why no PR> when it opened none; the shepherd moves it done once quiet): every phase is done or queued";
+    const PARKED: &str = "keep: parked: its claude is gone, work is left here";
+
+    /// The flow's steps in order, (row patch, "<verdict>: <why>").
+    const FLOW: &[(&str, &str)] = &[
+        // Not ours to judge while work is left here; with nothing left it closes like any row, on the park's age.
+        (r#"{"bucket":"PARKED","blockers":["PR #9 open, CI PASS"]}"#, PARKED),
+        (r#"{"bucket":"PARKED","blockers":["open ask Ab12"]}"#, PARKED),
+        (r#"{"bucket":"PARKED","idle_min":9000,"age_min":null}"#, "now: quiet 9000m, nothing to land"),
+        (r#"{"bucket":"PARKED","idle_min":5,"age_min":null}"#, "after: quiet 5m of 60m"),
+        (r#"{"bucket":"PARKED","idle_min":9000,"labels":["manual"]}"#, "keep: manual: the human keeps it"),
+        (r#"{"bucket":"PARKED","idle_min":9000,"labels":["stay"]}"#, "now: quiet 9000m, nothing to land"),
+        (r#"{"bucket":"PARKED","idle_min":100,"labels":["stay"]}"#, "keep: stay: kept open as the human asked, quiet 100m of 24h"),
+        // An open plan phase holds nothing; only the item to close is left: after, for the shepherd.
+        (r#"{"bucket":"PARKED","idle_min":9000,"blockers":["next phase: 3"]}"#, "now: quiet 9000m, nothing to land"),
+        (r#"{"bucket":"PARKED","idle_min":9000,"blockers":["its item s is still open with every phase done or queued"]}"#, ITEM_WHY),
+        (r#"{"bucket":"PARKED","blockers":["its item s is running here"]}"#, PARKED),
+        // A headless run's replay: fleet-dispatch reap closes it.
+        (r#"{"activity":"done","bucket":"DONE","idle_min":600}"#, "keep: headless run: fleet-dispatch reap closes its replay once its item leaves review"),
+        // A pane restore reopened adds the quiet it had before its server died (ar-4141).
+        (r#"{"idle_min":90,"age_min":10}"#, "after: quiet 10m of 60m"),
+        (r#"{"idle_min":90,"age_min":10,"quiet_before_min":70}"#, "now: quiet 80m, nothing to land"),
+        (r#"{"idle_min":90,"age_min":10,"quiet_before_min":20}"#, "after: quiet 30m of 60m"),
+        (r#"{"idle_min":5,"age_min":10,"quiet_before_min":70}"#, "after: quiet 5m of 60m"),
+        // A worker row runs the same chain.
+        (r#"{"host":"ms-a2"}"#, "now: quiet 90m, nothing to land"),
+        (r#"{"host":"ms-a2","idle_min":5}"#, "after: quiet 5m of 60m"),
+        // The human's explicit keep, which never expires (ar-4124), and a prompt in its pane.
+        (r#"{"labels":["manual"]}"#, "keep: manual: the human keeps it"),
+        (r#"{"labels":["manual"],"idle_min":9000,"age_min":9000}"#, "keep: manual: the human keeps it"),
+        // A session's own stay expires like chat (ar-4041).
+        (r#"{"bucket":"CHAT","labels":["stay"],"idle_min":1439,"age_min":2000}"#, "keep: stay: kept open as the human asked, quiet 1439m of 24h"),
+        (r#"{"bucket":"CHAT","labels":["stay"],"idle_min":1440,"age_min":2000}"#, "now: quiet 1440m, nothing to land"),
+        (r#"{"labels":["stay"],"idle_min":1500,"age_min":2000,"blockers":["PR #9 open"]}"#, "keep: land it: PR #9 open"),
+        (r#"{"in_plan_mode":true}"#, "keep: plan mode: the human approves or ends it"),
+        (r#"{"bucket":"CHAT","finished":false,"idle_min":1500,"age_min":2000,"in_plan_mode":true}"#, "keep: plan mode: the human approves or ends it"),
+        (r#"{"bucket":"NEEDS","finished":false,"reason":"waiting on a prompt or permission","own_asks":1,"blockers":["open ask Ab12"]}"#, "keep: a dialog waits on the human"),
+        // A turn under way.
+        (r#"{"bucket":"WORKING"}"#, "keep: working"),
+        (r#"{"bucket":"NEEDS","finished":false,"reason":"1 pending ask(s), carrying on","own_asks":1,"blockers":["open ask Ab12"]}"#, "keep: working"),
+        // Unlanded work.
+        (r#"{"blockers":["2 dirty file(s) (a, b), no PR"]}"#, "keep: land it: 2 dirty file(s) (a, b), no PR"),
+        (r#"{"bucket":"STALLED","blockers":["commits after merged PR #7"]}"#, "keep: land it: commits after merged PR #7"),
+        // An item still running here, or a nightly red it owns, is work left here.
+        (r#"{"bucket":"STALLED","blockers":["its item x-1 is running here"]}"#, "keep: work left here: its item x-1 is running here"),
+        (r#"{"bucket":"STALLED","blockers":["nightly red after PR #7: tests"]}"#, "keep: work left here: nightly red after PR #7: tests"),
+        // Something it set will wake it; the work-left steps before it still name their blocker (ar-3598).
+        (r#"{"wake":"a recurring cron b7b7","blockers":["2 dirty file(s) (a, b), no PR"]}"#, "keep: land it: 2 dirty file(s) (a, b), no PR"),
+        (r#"{"wake":null}"#, "now: quiet 90m, nothing to land"),
+        // Open plan phases are no step: a LANDED row waits the timer like any other.
+        (r#"{"bucket":"LANDED","finished":false,"idle_min":5,"next_phase":"3","item":{"slug":"s","is":"own"},"blockers":["next phase: 3"]}"#, "after: quiet 5m of 60m"),
+        (r#"{"bucket":"LANDED","finished":false,"next_phase":"3","item":{"slug":"s","is":"own"},"blockers":["next phase: 3"]}"#, "now: quiet 90m, nothing to land"),
+        (r#"{"bucket":"STALLED","finished":false,"blockers":["next phase: 3","its item x-1 is running here"]}"#, "keep: work left here: its item x-1 is running here"),
+        (r#"{"bucket":"STALLED","finished":false,"item":{"slug":"s","is":"own","origin":"run"},"blockers":["its item s is still open with every phase done or queued"]}"#, ITEM_WHY),
+        // A red item whose watch still trips is parked in review (ar-7901).
+        (r#"{"bucket":"STALLED","finished":false,"blockers":["its item s waits until watch queue-starved reads OK, every phase done or queued"]}"#, "after: park its item s in review (agent-queue move s review; the shepherd parks it once quiet): its watch queue-starved still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK: every phase is done or queued"),
+        // The timer: everything else closes once quiet 60 minutes.
+        (r#"{}"#, "now: quiet 90m, nothing to land"),
+        (r#"{"idle_min":59}"#, "after: quiet 59m of 60m"),
+        (r#"{"idle_min":60}"#, "now: quiet 60m, nothing to land"),
+        (r#"{"bucket":"NEEDS","finished":false,"reason":"1 pending ask(s)","own_asks":1,"blockers":["open ask Ab12"]}"#, "now: quiet 90m, its ask reopens it on an answer"),
+        (r#"{"bucket":"STALLED","finished":false,"blockers":["PR #9 closed without merging"]}"#, "now: quiet 90m, nothing to land"),
+        (r#"{"bucket":"CHAT","finished":false,"idle_min":300,"blockers":["no plan file and nothing merged"]}"#, "now: quiet 300m, nothing to land"),
+        // An unknown age is quiet 0, so a row with no age never closes on the timer.
+        (r#"{"bucket":"CHAT","finished":false,"idle_min":2000,"age_min":null}"#, "after: quiet 0m of 60m"),
+    ];
+
     /// The close verdict cases fleet_sessions_bucket.bats drove through `fleet-sessions close --judge`,
     /// each named as its case was (ar-11838).
     #[test]
     fn each_step_of_the_fleet_states_md_close_flow_first_match_wins() {
-        let item_why = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok --why <why no PR> when it opened none; the shepherd moves it done once quiet): every phase is done or queued";
-        let parked = "keep: parked: its claude is gone, work is left here";
-        // Not ours to judge while work is left here; with nothing left it closes like any row, on the park's age.
-        for (patch, want) in [
-            (r#"{"bucket":"PARKED","blockers":["PR #9 open, CI PASS"]}"#, parked),
-            (r#"{"bucket":"PARKED","blockers":["open ask Ab12"]}"#, parked),
-            (r#"{"bucket":"PARKED","idle_min":9000,"age_min":null}"#, "now: quiet 9000m, nothing to land"),
-            (r#"{"bucket":"PARKED","idle_min":5,"age_min":null}"#, "after: quiet 5m of 60m"),
-            (r#"{"bucket":"PARKED","idle_min":9000,"labels":["manual"]}"#, "keep: manual: the human keeps it"),
-            (r#"{"bucket":"PARKED","idle_min":9000,"labels":["stay"]}"#, "now: quiet 9000m, nothing to land"),
-            (r#"{"bucket":"PARKED","idle_min":100,"labels":["stay"]}"#, "keep: stay: kept open as the human asked, quiet 100m of 24h"),
-            // An open plan phase holds nothing; only the item to close is left: after, for the shepherd.
-            (r#"{"bucket":"PARKED","idle_min":9000,"blockers":["next phase: 3"]}"#, "now: quiet 9000m, nothing to land"),
-            (r#"{"bucket":"PARKED","idle_min":9000,"blockers":["its item s is still open with every phase done or queued"]}"#, item_why),
-            (r#"{"bucket":"PARKED","blockers":["its item s is running here"]}"#, parked),
-            // A headless run's replay: fleet-dispatch reap closes it.
-            (r#"{"activity":"done","bucket":"DONE","idle_min":600}"#, "keep: headless run: fleet-dispatch reap closes its replay once its item leaves review"),
-            // A pane restore reopened adds the quiet it had before its server died (ar-4141).
-            (r#"{"idle_min":90,"age_min":10}"#, "after: quiet 10m of 60m"),
-            (r#"{"idle_min":90,"age_min":10,"quiet_before_min":70}"#, "now: quiet 80m, nothing to land"),
-            (r#"{"idle_min":90,"age_min":10,"quiet_before_min":20}"#, "after: quiet 30m of 60m"),
-            (r#"{"idle_min":5,"age_min":10,"quiet_before_min":70}"#, "after: quiet 5m of 60m"),
-            // A worker row runs the same chain.
-            (r#"{"host":"ms-a2"}"#, "now: quiet 90m, nothing to land"),
-            (r#"{"host":"ms-a2","idle_min":5}"#, "after: quiet 5m of 60m"),
-            // The human's explicit keep, which never expires (ar-4124), and a prompt in its pane.
-            (r#"{"labels":["manual"]}"#, "keep: manual: the human keeps it"),
-            (r#"{"labels":["manual"],"idle_min":9000,"age_min":9000}"#, "keep: manual: the human keeps it"),
-            // A session's own stay expires like chat (ar-4041).
-            (r#"{"bucket":"CHAT","labels":["stay"],"idle_min":1439,"age_min":2000}"#, "keep: stay: kept open as the human asked, quiet 1439m of 24h"),
-            (r#"{"bucket":"CHAT","labels":["stay"],"idle_min":1440,"age_min":2000}"#, "now: quiet 1440m, nothing to land"),
-            (r#"{"labels":["stay"],"idle_min":1500,"age_min":2000,"blockers":["PR #9 open"]}"#, "keep: land it: PR #9 open"),
-            (r#"{"in_plan_mode":true}"#, "keep: plan mode: the human approves or ends it"),
-            (r#"{"bucket":"CHAT","finished":false,"idle_min":1500,"age_min":2000,"in_plan_mode":true}"#, "keep: plan mode: the human approves or ends it"),
-            (r#"{"bucket":"NEEDS","finished":false,"reason":"waiting on a prompt or permission","own_asks":1,"blockers":["open ask Ab12"]}"#, "keep: a dialog waits on the human"),
-            // A turn under way.
-            (r#"{"bucket":"WORKING"}"#, "keep: working"),
-            (r#"{"bucket":"NEEDS","finished":false,"reason":"1 pending ask(s), carrying on","own_asks":1,"blockers":["open ask Ab12"]}"#, "keep: working"),
-            // Unlanded work.
-            (r#"{"blockers":["2 dirty file(s) (a, b), no PR"]}"#, "keep: land it: 2 dirty file(s) (a, b), no PR"),
-            (r#"{"bucket":"STALLED","blockers":["commits after merged PR #7"]}"#, "keep: land it: commits after merged PR #7"),
-            // An item still running here, or a nightly red it owns, is work left here.
-            (r#"{"bucket":"STALLED","blockers":["its item x-1 is running here"]}"#, "keep: work left here: its item x-1 is running here"),
-            (r#"{"bucket":"STALLED","blockers":["nightly red after PR #7: tests"]}"#, "keep: work left here: nightly red after PR #7: tests"),
-            // Something it set will wake it; the work-left steps before it still name their blocker (ar-3598).
-            (r#"{"wake":"a recurring cron b7b7","blockers":["2 dirty file(s) (a, b), no PR"]}"#, "keep: land it: 2 dirty file(s) (a, b), no PR"),
-            (r#"{"wake":null}"#, "now: quiet 90m, nothing to land"),
-            // Open plan phases are no step: a LANDED row waits the timer like any other.
-            (r#"{"bucket":"LANDED","finished":false,"idle_min":5,"next_phase":"3","item":{"slug":"s","is":"own"},"blockers":["next phase: 3"]}"#, "after: quiet 5m of 60m"),
-            (r#"{"bucket":"LANDED","finished":false,"next_phase":"3","item":{"slug":"s","is":"own"},"blockers":["next phase: 3"]}"#, "now: quiet 90m, nothing to land"),
-            (r#"{"bucket":"STALLED","finished":false,"blockers":["next phase: 3","its item x-1 is running here"]}"#, "keep: work left here: its item x-1 is running here"),
-            (r#"{"bucket":"STALLED","finished":false,"item":{"slug":"s","is":"own","origin":"run"},"blockers":["its item s is still open with every phase done or queued"]}"#, item_why),
-            // A red item whose watch still trips is parked in review (ar-7901).
-            (r#"{"bucket":"STALLED","finished":false,"blockers":["its item s waits until watch queue-starved reads OK, every phase done or queued"]}"#, "after: park its item s in review (agent-queue move s review; the shepherd parks it once quiet): its watch queue-starved still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK: every phase is done or queued"),
-            // The timer: everything else closes once quiet 60 minutes.
-            (r#"{}"#, "now: quiet 90m, nothing to land"),
-            (r#"{"idle_min":59}"#, "after: quiet 59m of 60m"),
-            (r#"{"idle_min":60}"#, "now: quiet 60m, nothing to land"),
-            (r#"{"bucket":"NEEDS","finished":false,"reason":"1 pending ask(s)","own_asks":1,"blockers":["open ask Ab12"]}"#, "now: quiet 90m, its ask reopens it on an answer"),
-            (r#"{"bucket":"STALLED","finished":false,"blockers":["PR #9 closed without merging"]}"#, "now: quiet 90m, nothing to land"),
-            (r#"{"bucket":"CHAT","finished":false,"idle_min":300,"blockers":["no plan file and nothing merged"]}"#, "now: quiet 300m, nothing to land"),
-            // An unknown age is quiet 0, so a row with no age never closes on the timer.
-            (r#"{"bucket":"CHAT","finished":false,"idle_min":2000,"age_min":null}"#, "after: quiet 0m of 60m"),
-        ] {
-            assert_eq!(v(patch), want, "{patch}");
+        for (patch, want) in FLOW {
+            assert_eq!(v(patch), *want, "{patch}");
         }
         let probe = v(
             r#"{"bucket":"STALLED","finished":false,"blockers":["its item s waits until watch queue-starved reads OK, every phase done or queued"]}"#,
@@ -539,16 +543,31 @@ mod tests {
         }
     }
 
+    /// close.left of a row, "-" for none.
+    fn left(patch: &str) -> String {
+        match closed_as(patch, "").at("close").at("left") {
+            Value::Null => "-".to_string(),
+            l => l.text(),
+        }
+    }
+
+    /// close.items of a STALLED row with these blockers, comma-joined.
+    fn items(blockers: &str) -> String {
+        let row = format!(r#"{{"bucket":"STALLED","finished":null,"blockers":{blockers}}}"#);
+        match closed_as(&row, "").at("close").at("items") {
+            Value::Null => String::new(),
+            l => l
+                .items()
+                .iter()
+                .map(Value::text)
+                .collect::<Vec<_>>()
+                .join(","),
+        }
+    }
+
     #[test]
     fn the_work_left_steps_name_the_blocker_that_holds_the_session_as_close_left_no_other_step_does(
     ) {
-        let left = |patch: &str| {
-            let c = closed_as(patch, "");
-            match c.at("close").at("left") {
-                Value::Null => "-".to_string(),
-                l => l.text(),
-            }
-        };
         assert_eq!(
             left(r#"{"blockers":["2 dirty file(s) (a, b), no PR"]}"#),
             "2 dirty file(s) (a, b), no PR"
@@ -573,21 +592,6 @@ mod tests {
             "-"
         );
         // The only-item step also names the slugs the shepherd closes (close.items); no other step does.
-        let items = |blockers: &str| {
-            let c = closed_as(
-                &format!(r#"{{"bucket":"STALLED","finished":null,"blockers":{blockers}}}"#),
-                "",
-            );
-            match c.at("close").at("items") {
-                Value::Null => String::new(),
-                l => l
-                    .items()
-                    .iter()
-                    .map(Value::text)
-                    .collect::<Vec<_>>()
-                    .join(","),
-            }
-        };
         assert_eq!(
             items(
                 r#"["its item a is still open with every phase done or queued","its item b is still open with every phase done or queued"]"#
