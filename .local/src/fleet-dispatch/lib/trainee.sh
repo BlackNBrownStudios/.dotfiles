@@ -457,7 +457,7 @@ trainee_review_live() {
 
 # trainee_land_items -> the queued lander and fix-ci items of trainee PRs, one json line each.
 trainee_land_items() {
-  agent-queue list --json --points --state queued 2>/dev/null | jq -c 'select((.trainee // "") != "" and (.pr_owner // "") != "" and (.pr // "") != "")'
+  agent-queue list --json --points --state active 2>/dev/null | jq -c 'select(.state == "queued") | select((.trainee // "") != "" and (.pr_owner // "") != "" and (.pr // "") != "")'
 }
 
 # trainee_land_start -- start one queued lander or fix-ci session of a trainee's PR, the first nothing

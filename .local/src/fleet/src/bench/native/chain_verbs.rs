@@ -508,7 +508,7 @@ fn probe(kind: &str, cache: &Cache) -> Result<String, Unread> {
         "mix" => joined(mix_lines()),
         "held" => read("BENCH_ITEMS_CMD")
             .and_then(|items| board::values_in(&items, "the queue").ok())
-            .map(|items| holds::held(&items, io::now()).unwrap_or_default())
+            .map(|items| holds::held(items).unwrap_or_default())
             .ok_or(Unread::Source),
         "owner" => chain_run::owned(cache)
             .map(|items| chain_view::ownerless_check(&items))

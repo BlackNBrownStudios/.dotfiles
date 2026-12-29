@@ -263,7 +263,7 @@ pub fn stock_last() -> String {
 /// The last dispatch pass's gate and its standing hold.
 pub fn headroom() -> String {
     env_or("BENCH_HEADROOM", || {
-        crate::dispatch_conf::dir()
+        agent_core::store::dispatch_dir()
             .join("headroom.json")
             .display()
             .to_string()

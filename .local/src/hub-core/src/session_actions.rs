@@ -22,6 +22,7 @@ use std::time::Duration;
 
 /// The agent row a `Snapshot` carries, so a caller needs no agent-panel dependency of its own.
 pub use agent_core::agent::Agent;
+pub use agent_core::cmd::argv;
 use agent_core::{account, agent, dialog, tmux};
 use serde::Serialize;
 
@@ -216,14 +217,6 @@ fn step(argv: &[&str]) -> Step {
 /// How long stop waits for claude to exit after `/exit` before it closes the window anyway.
 pub const STOP_WAIT_SECS: u32 = 10;
 
-/// A name that can sit in an argv without being read as an option or a path.
-pub(crate) fn is_word(s: &str) -> bool {
-    !s.is_empty()
-        && !s.starts_with('-')
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-}
-
 /// `%N` or `@N`.
 fn is_id(s: &str, sigil: char) -> bool {
     s.strip_prefix(sigil)
@@ -251,7 +244,7 @@ pub fn plan(
             _ => format!("{target} is not parked"),
         });
     }
-    if !is_word(&s.tmux_session) || !is_word(&s.server) {
+    if !crate::projects::safe_name(&s.tmux_session) || !crate::projects::safe_name(&s.server) {
         return Err(format!(
             "{target} has a session or server name this will not pass on"
         ));
@@ -332,17 +325,12 @@ pub fn plan(
         }
         Action::Cancel => {
             let slug = s.item_ids.last().map_or("", String::as_str);
-            if !is_word(slug) {
+            if !crate::projects::safe_name(slug) {
                 return Err(format!("{target} has a queue slug this will not pass on"));
             }
             vec![step(&["agent-queue", "drop", slug])]
         }
     })
-}
-
-/// A command as `Runner::run` takes it.
-pub fn argv(args: &[&str]) -> Vec<String> {
-    args.iter().map(|a| a.to_string()).collect()
 }
 
 /// How long agent-web waits on one command before it answers (`answer_within`), so a hung CLI (a
@@ -841,7 +829,7 @@ pub fn gather_unjoined(runner: &dyn Runner) -> Snapshot {
         // Only a session in plan mode can show the dialog, so only those panes are captured.
         if a.mode == agent_core::transcript::Mode::Plan
             && !s.parked
-            && is_word(&s.server)
+            && crate::projects::safe_name(&s.server)
             && is_id(&s.pane, '%')
         {
             let argv = ["tmux", "-L", &s.server, "capture-pane", "-p", "-t", &s.pane];

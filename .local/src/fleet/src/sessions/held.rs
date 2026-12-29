@@ -153,7 +153,7 @@ fn pr_now(conf: &Conf, row: Value, cwd: &str, base: &str) -> Result<Value, Strin
                 .unwrap_or_default();
             let branch = branch.trim().to_string();
             let says_none = blockers(&row).iter().any(|b| b.ends_with(NO_PR));
-            let on_base = gitfacts::after_slash(base) == branch;
+            let on_base = crate::text::after_slash(base) == branch;
             if base.is_empty() || branch.is_empty() || on_base || !says_none {
                 return Ok(row);
             }

@@ -11,7 +11,7 @@
 
 use super::op::{lines, text_out, verdict, Ops};
 use crate::call::{need, Call};
-use crate::json::{self, Value};
+use crate::json::{self, field, Value};
 
 pub(crate) const OPS: &Ops = &[
     ("item-sessions", &["--me"], 0, item_sessions_op),
@@ -98,16 +98,11 @@ pub fn item_sessions(items: &[Value], me: &str) -> Vec<String> {
         .collect()
 }
 
-/// An item's text field, empty when it has none.
-fn text<'a>(it: &'a Value, key: &str) -> &'a str {
-    it.at(key).as_str().unwrap_or("")
-}
-
 /// Whether an item records `session` (server:name) on `host`, which is empty for `me`, as the item's
 /// own `host:` of that name reads.
 fn on_session(it: &Value, me: &str, session: &str, host: &str) -> bool {
-    let h = text(it, "host");
-    text(it, "session") == session && (if h == me { "" } else { h }) == host
+    let h = field(it, "host");
+    field(it, "session") == session && (if h == me { "" } else { h }) == host
 }
 
 /// session_reused: whether an item holds the session for a run other than the one that started at
@@ -130,8 +125,8 @@ pub fn session_reused(
     let mine: Vec<&str> = sessions.split(' ').filter(|s| !s.is_empty()).collect();
     items.iter().any(|it| {
         on_session(it, me, session, host)
-            && text(it, "started") > started
-            && !text(it, "sessions").split(' ').any(|s| mine.contains(&s))
+            && field(it, "started") > started
+            && !field(it, "sessions").split(' ').any(|s| mine.contains(&s))
     })
 }
 
@@ -151,9 +146,10 @@ pub fn session_held(
     started: &str,
 ) -> bool {
     items.iter().any(|it| {
-        text(it, "slug") != slug
+        field(it, "slug") != slug
             && on_session(it, me, session, host)
-            && (matches!(text(it, "state"), "running" | "queued") || text(it, "started") > started)
+            && (matches!(field(it, "state"), "running" | "queued")
+                || field(it, "started") > started)
     })
 }
 
@@ -168,11 +164,11 @@ pub fn slot_holder<'a>(
     items
         .iter()
         .find(|it| {
-            text(it, "slug") != slug
-                && text(it, "state") != "queued"
+            field(it, "slug") != slug
+                && field(it, "state") != "queued"
                 && on_session(it, me, session, host)
         })
-        .map(|it| text(it, "slug"))
+        .map(|it| field(it, "slug"))
 }
 
 /// project_gaps (fill.rs reads it): `<gap> <projects>` for each class of the mix whose min_live its projects' live

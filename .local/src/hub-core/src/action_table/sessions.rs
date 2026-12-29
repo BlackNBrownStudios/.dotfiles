@@ -108,7 +108,7 @@ pub(super) const ROWS: &[Def] = &[
             |_, a, _| {
                 let mut v = vec!["session-snapshot", "down"];
                 v.extend(a.get("reason").map(String::as_str));
-                Ok(vec![checked_step(&v)])
+                Ok(vec![super::cmd(&v)])
             },
         )
     },
@@ -120,7 +120,7 @@ pub(super) const ROWS: &[Def] = &[
             Confirm::Once,
             &[],
             &["session-snapshot up"],
-            |_, _, _| Ok(vec![checked_step(&["session-snapshot", "up"])]),
+            |_, _, _| Ok(vec![super::cmd(&["session-snapshot", "up"])]),
         )
     },
     Def {
@@ -137,7 +137,7 @@ pub(super) const ROWS: &[Def] = &[
                 let mut v = vec!["agent-hold", "set", "fleet", "--by", "human", "--until", "released"];
                 v.extend(quoted(a));
                 v.extend(["--", why]);
-                Ok(vec![checked_step(&v)])
+                Ok(vec![super::cmd(&v)])
             },
         )
     },
@@ -153,7 +153,7 @@ pub(super) const ROWS: &[Def] = &[
             |_, a, _| {
                 let mut v = vec!["agent-hold", "release", "fleet", "--by", "human"];
                 v.extend(quoted(a));
-                Ok(vec![checked_step(&v)])
+                Ok(vec![super::cmd(&v)])
             },
         )
     },
@@ -162,14 +162,6 @@ pub(super) const ROWS: &[Def] = &[
 /// `--quote <words>` when the call gave the human's words.
 fn quoted(a: &Args) -> Vec<&str> {
     a.get("quote").map_or(vec![], |q| vec!["--quote", q])
-}
-
-fn checked_step(argv: &[&str]) -> Step {
-    Step {
-        argv: sa::argv(argv),
-        check: true,
-        ok: &[],
-    }
 }
 
 /// The session at the page's target as it is now, refused when it is gone.
@@ -184,7 +176,7 @@ fn session(args: &Args, ctx: &Ctx) -> Result<Session, String> {
 
 /// The session's id, as the fleet-sessions verbs take it (a target can name two rows over time).
 fn sid_of(s: &Session) -> Result<String, String> {
-    if sa::is_word(&s.session_id) {
+    if crate::projects::safe_name(&s.session_id) {
         Ok(s.session_id.clone())
     } else {
         Err(format!("{} has no session id", s.target))
@@ -194,7 +186,7 @@ fn sid_of(s: &Session) -> Result<String, String> {
 fn label(args: &Args, ctx: &Ctx, op: char) -> Result<Vec<Step>, String> {
     let sid = sid_of(&session(args, ctx)?)?;
     let set = format!("{op}{}", args["label"]);
-    Ok(vec![checked_step(&["fleet-sessions", "label", &sid, &set])])
+    Ok(vec![super::cmd(&["fleet-sessions", "label", &sid, &set])])
 }
 
 /// A nudge or a page recorded on the fact the page showed, refused when the fleet state now says
@@ -215,7 +207,7 @@ fn ledger(args: &Args, ctx: &Ctx, verb: &str) -> Result<Vec<Step>, String> {
             s.target
         ));
     }
-    Ok(vec![checked_step(&["fleet-sessions", verb, &sid, fact])])
+    Ok(vec![super::cmd(&["fleet-sessions", verb, &sid, fact])])
 }
 
 /// Plan the session action against the sessions as they are now, so the target and the account are
@@ -281,7 +273,7 @@ fn resume(_: &Def, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
             route.trim()
         )
     })?;
-    if !sa::is_word(world) || !sa::is_word(name) {
+    if !crate::projects::safe_name(world) || !crate::projects::safe_name(name) {
         return Err(format!(
             "tmux-world route {cwd}: '{}' is not a world and a session",
             route.trim()
@@ -301,7 +293,7 @@ fn resume(_: &Def, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
         argv.extend(["--server", world]);
     }
     argv.extend(["--window", &window, "--cwd", &cwd]);
-    Ok(vec![checked_step(&argv)])
+    Ok(vec![super::cmd(&argv)])
 }
 
 /// Not read as an option: `session-snapshot` globs ` --dry-run ` out of its whole argv, so a

@@ -32,13 +32,6 @@ fn usage(msg: &str) -> i32 {
     EX_USAGE
 }
 
-fn env(k: &str, default: &str) -> String {
-    std::env::var(k)
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| default.to_string())
-}
-
 /// forgejo-token in this binary's checkout: `<checkout>/.local/bin`, from
 /// `<checkout>/.local/src/target/release/fleet-forge`, resolved from the binary itself so a
 /// CI artifact built in one checkout reads the token tool of the one it runs in.
@@ -83,8 +76,8 @@ pub(crate) fn client_for(repo: &str, have: &str) -> Result<Client<Curl>, Fail> {
         &Hosts::from_env(),
         have,
         &token_bin(),
-        &env("SO_RBW", "rbw"),
-        &env("SO_FORGEJO_ENTRY", "forgejo_repo_admin"),
+        &crate::var_or("SO_RBW", "rbw"),
+        &crate::var_or("SO_FORGEJO_ENTRY", "forgejo_repo_admin"),
     )?;
     Ok(Client {
         net: Curl::from_env(),

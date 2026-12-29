@@ -281,11 +281,11 @@ pub(crate) fn repo_path(map: &Value, project: &str) -> String {
 
 impl Gate {
     pub(crate) fn load() -> Result<Gate, String> {
-        let conf = sys::var("TRAINEE_CONF")
+        let conf = crate::env_set("TRAINEE_CONF")
             .and_then(|t| json::parse(&t))
             .filter(|v| matches!(v, Value::Obj(_)))
             .unwrap_or(Value::Obj(Vec::new()));
-        let kinds_file = sys::var("DISPATCH_KINDS").unwrap_or_default();
+        let kinds_file = crate::env_set("DISPATCH_KINDS").unwrap_or_default();
         let harnesses_file = sys::harnesses();
         let projects = sys::project_map();
         // model-lane's run log: an item a trainee ran once is taken by no ladder run again.
@@ -304,9 +304,9 @@ impl Gate {
             harnesses_file,
             kinds: Kinds::load(std::path::Path::new(&kinds_file))?,
             kinds_text: read_kinds(&kinds_file),
-            repos: sys::var("DISPATCH_TRAINEE_REPOS").unwrap_or_default(),
-            cleanup_projects: sys::var("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default(),
-            cleanup_not: sys::var("DISPATCH_CLEANUP_NOT").unwrap_or_default(),
+            repos: crate::env_set("DISPATCH_TRAINEE_REPOS").unwrap_or_default(),
+            cleanup_projects: crate::env_set("DISPATCH_CLEANUP_PROJECTS").unwrap_or_default(),
+            cleanup_not: crate::env_set("DISPATCH_CLEANUP_NOT").unwrap_or_default(),
             projects,
             tried,
             cache: Mutex::default(),

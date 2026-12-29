@@ -498,13 +498,30 @@ impl Queue for RealQueue<'_> {
     }
 
     fn queued(&self) -> Option<String> {
+        // `--state queued` prints only what can start now; an item held, dated or waiting still
+        // holds its row, so the active list is read and its queued items kept (ar-12078).
         let r = aq(
             self.0,
-            &["list", "--json", "--state", "queued"],
+            &["list", "--json", "--state", "active"],
             &Opt::default(),
         );
-        r.ok().then_some(r.out)
+        r.ok().then(|| queued_of(&r.out))
     }
+}
+
+/// The JSON lines of `list` whose state is queued.
+fn queued_of(list: &str) -> String {
+    json::values(list)
+        .iter()
+        .filter(|v| field(v, "state") == "queued")
+        .map(|v| {
+            format!(
+                "{{\"slug\":{},\"row\":{}}}\n",
+                json::quote(&field(v, "slug")),
+                json::quote(&field(v, "row"))
+            )
+        })
+        .collect()
 }
 
 #[derive(Debug, PartialEq)]
@@ -681,6 +698,14 @@ mod tests {
     }
 
     const CMD: &str = "run: fleet-dispatch start --item ar-1";
+
+    #[test]
+    fn queued_of_keeps_the_queued_items_of_the_active_list() {
+        let list = "{\"slug\":\"a\",\"state\":\"running\",\"row\":\"p:1\"}\n{\"slug\":\"b\",\"state\":\"queued\",\"row\":\"p:1\"}\n";
+        assert_eq!(queued_of(list), "{\"slug\":\"b\",\"row\":\"p:1\"}\n");
+        // NEGATIVE CONTROL: nothing queued keeps nothing
+        assert_eq!(queued_of("{\"slug\":\"a\",\"state\":\"held\"}\n"), "");
+    }
 
     #[test]
     fn start_re_takes_the_slug_after_any_flags() {
