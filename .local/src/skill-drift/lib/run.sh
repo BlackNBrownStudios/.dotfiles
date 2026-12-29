@@ -172,3 +172,4 @@ freezable() {
     *) return 1 ;;
   esac
 }
+# Rust or bash: Bash: text checks over skill docs | carried by: stays | system: notes

@@ -607,3 +607,4 @@ partial_void() {
   note_add "$1" "$it" "session $2 ended; $void closed with no change left to land, so it settles on $pr"
   logline "reaped $2: queue item $1: its partial rest $void closed with no change left to land; it settles on $pr"
 }
+# Rust or bash: Rust, `src/dispatch/` | carried by: ar-8103 (P29) | system: dispatch

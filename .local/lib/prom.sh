@@ -57,3 +57,4 @@ prom_range() { _prom_core range "$@"; }
 
 # prom_dur <seconds> -> 45s, 36m, 2h28m, 3d4h; - for anything that is not a number.
 prom_dur() { _prom_core dur "$1"; }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: telemetry

@@ -70,3 +70,4 @@ done
 AQ_PR_PROVEN=1 agent-queue set "$slug" "pr=$repo#$pr" >/dev/null && agent-queue move "$slug" review >/dev/null ||
   { echo "claude-cloud-run: could not record PR $repo#$pr on $slug" >&2; exit 1; }
 echo "claude-cloud-run: $repo#$pr is open; $slug waits for its merge"
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

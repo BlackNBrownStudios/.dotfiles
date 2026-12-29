@@ -6,3 +6,4 @@ set -euo pipefail
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
 export NOTES_BOOTSTRAP_MODE=termux
 exec "$PUB/.local/bin/notes-bootstrap" "$@"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

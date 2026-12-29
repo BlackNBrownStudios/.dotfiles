@@ -139,3 +139,4 @@ follow_merges() {
   fi
   mkdir -p "$SYNC_DIR" && g rev-parse HEAD > "$RENUMBER_SEEN"
 }
+# Rust or bash: Rust: merge and renumber rules over queue item files | carried by: outbox: store-sync's merge and renumber logic in Rust | system: dispatch

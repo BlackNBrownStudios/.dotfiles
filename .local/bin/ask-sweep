@@ -293,3 +293,4 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   scratch_open ask-sweep || say "no scratch dir under ${TMPDIR:-/tmp}"
   main "$@"
 fi
+# Rust or bash: Rust: the hold and proposal stores and the ask resumes decide over store records | carried by: outbox: agent-hold, agent-propose, ask-resume and ask-sweep logic in Rust | system: sessions

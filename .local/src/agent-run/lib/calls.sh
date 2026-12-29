@@ -103,3 +103,4 @@ calls_record() {
 # --json`, the session's measured cost. The model is the one that spent the most. A session with
 # no cost writes nothing, never a $0 line.
 calls_session() { _calls_core session "$1" "$2" "$3" <<<"$4" || true; }
+# Rust or bash: Bash: the launcher builds one environment and execs the harness; role, route and budget turn conf files into that environment and read no store, and harness is glue | carried by: stays | system: dispatch

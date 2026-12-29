@@ -252,3 +252,4 @@ main() {
 
 # Sourced (the tests), it only defines the functions.
 [[ ${BASH_SOURCE[0]} != "$0" ]] || main "$@"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

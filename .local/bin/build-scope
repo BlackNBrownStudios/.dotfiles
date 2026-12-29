@@ -10,3 +10,4 @@ build_run "$@"
 rc=$?
 case $rc in 75 | 76) echo "$(build_slot_why "$rc") past ${1:-$BUILD_ROOM_SECS}s" ;; esac
 exit "$rc"
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

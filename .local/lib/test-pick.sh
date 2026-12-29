@@ -31,3 +31,4 @@ _test_pick_files() {
   pick_core files "$_TEST_PICK_REPO" "${TEST_PICK_BASE-}" "$_TEST_PICK_HOT" "$_TEST_PICK_HOP_MAX" \
     "$TEST_PICK_HARNESS_RE" "$_TEST_PICK_ENTRY_RE" "$@"
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

@@ -127,3 +127,4 @@ pull_closed_after() {
 
 # take_approved_rows -- the human's rows whose #ask/<id>/<option> gate cleared become the agent's (approved.rs), said and logged.
 take_approved_rows() { picks_store take-approved; }
+# Rust or bash: Rust, `src/dispatch/`; the fill (`fill.rs`) and the starved probe (`starved.rs`) already are | carried by: ar-8100 (P26) | system: dispatch

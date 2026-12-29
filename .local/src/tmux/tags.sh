@@ -578,3 +578,4 @@ case "$sub" in
     -h|--help|help) usage ;;
     *)          die "unknown subcommand: $sub (try --help)" ;;
 esac
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
