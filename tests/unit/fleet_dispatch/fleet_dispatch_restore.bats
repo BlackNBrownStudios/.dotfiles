@@ -295,7 +295,8 @@ paced_restore() {
   assert_called "-n working -c $G AGENT_QUEUE_ITEM=hub-work AGENT_QUEUE_SID=conv-item ${LAUNCH_ENV}env -u CLAUDE_CONFIG_DIR claude --disallowedTools Workflow,ScheduleWakeup,Artifact --permission-mode bypassPermissions --resume conv-item fleet-dispatch\\ restore\\ reopened\\ this\\ session"
   assert_called 'Carry\ on\ with\ queue\ item\ hub-work\ from'
   f=$(qitem running hub-work)
-  assert_equal "$(qfield "$f" origin)" resume
+  # The human's own item (no origin) keeps none: origin=resume marks only a fleet item resumed (ar-11643).
+  assert_equal "$(qfield "$f" origin)" ''
   assert_equal "$(qfield "$f" session)" ''
 }
 

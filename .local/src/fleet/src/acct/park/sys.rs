@@ -641,7 +641,9 @@ mod tests {
         for (slug, origin) in [
             ("fleet", "origin: run\n"),
             ("own", ""),
+            // A fleet item resumed once: a human's own resume records no origin (ar-11643).
             ("back", "origin: resume\n"),
+            ("scratch", "origin: scratch\n"),
         ] {
             write(
                 &s.0.join(format!("running/20261223-110302-{slug}.md")),
@@ -653,11 +655,14 @@ mod tests {
             Ok(Conf::from(Path::new("/nonexistent"), live))
         };
         let pin = |slug: &str| model_pin(&s.0, slug, conf).unwrap();
-        assert_eq!(
-            pin("fleet"),
-            "ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 "
-        );
-        for slug in ["own", "back", "gone", ""] {
+        for slug in ["fleet", "back"] {
+            assert_eq!(
+                pin(slug),
+                "ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ",
+                "{slug}"
+            );
+        }
+        for slug in ["own", "scratch", "gone", ""] {
             assert_eq!(pin(slug), "", "{slug}");
         }
     }

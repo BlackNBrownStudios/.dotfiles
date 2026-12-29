@@ -221,8 +221,9 @@ impl Land {
     }
 
     /// `--admin` and `--outage` are the human's. The caller is what the process tree derives, whatever its environment
-    /// claims, and the item's own origin is a second fact: an item dispatch or an ask started never skips a review. A
-    /// dispatched session refused for want of one found `--admin` in the help and merged a client's PR (ar-6083).
+    /// claims, and the item's own origin is a second fact: an item dispatch or an ask started, resumed or not (`resume`),
+    /// never skips a review. A dispatched session refused for want of one found `--admin` in the help and merged a
+    /// client's PR (ar-6083).
     pub(super) fn admin_human(&self) -> Gate {
         if !self.admin {
             return Ok(());
@@ -344,7 +345,7 @@ fn not_human(
     origin: &str,
     caller: &crate::store::caller::Caller,
 ) -> Option<String> {
-    if caller.human() && ["", "hand", "resume"].contains(&origin) {
+    if caller.human() && ["", "hand"].contains(&origin) {
         return None;
     }
     Some(format!(
@@ -433,15 +434,16 @@ mod tests {
         assert!(stop_of(&words).starts_with("--outage merges past the gate"));
     }
 
-    /// Only a session the human opened by hand (or resumed) may skip the gate: a dispatched item, or any caller that is
-    /// not the human, is refused, naming what it was. admin_human checks it at setup, before the checkout or a PR read.
+    /// Only a session the human opened by hand may skip the gate: a dispatched item, resumed or not, or any caller that
+    /// is not the human, is refused, naming what it was. admin_human checks it at setup, before the checkout or a PR read.
     #[test]
     fn admin_and_outage_are_the_humans_alone() {
         let human = crate::store::caller::Caller::parse(r#"{"kind":"human"}"#);
         let agent = crate::store::caller::Caller::parse(r#"{"kind":"agent"}"#);
-        for origin in ["", "hand", "resume"] {
+        for origin in ["", "hand"] {
             assert_eq!(not_human(true, "it", origin, &human), None, "{origin}");
         }
+        assert!(not_human(true, "it", "resume", &human).is_some());
         assert_eq!(
             not_human(true, "it", "dispatch", &human).as_deref(),
             Some("--outage is the human's: queue item it is origin dispatch, caller kind human; only a session the human opened may skip a review, so nothing merged. A PR waiting on a required review waits for the human: agent-ask post, then stop")
