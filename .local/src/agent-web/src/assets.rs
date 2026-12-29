@@ -744,7 +744,7 @@ mod tests {
             .skip(1)
             .filter_map(|v| v.split('"').nth(1))
             .collect();
-        assert_eq!(stages.len(), 5, "five chips: {line}");
+        assert_eq!(stages.len(), 6, "six chips: {line}");
         for s in stages {
             assert!(
                 hub_core::tasks::PRESET_STAGES.contains(&s),
@@ -788,6 +788,7 @@ mod tests {
         use hub_core::table::Row;
         for (sec, key) in [
             ("ready", "ready"),
+            ("held", "held"),
             ("running", "running"),
             ("on a PR", "\"on a PR\""),
             ("done", "done"),

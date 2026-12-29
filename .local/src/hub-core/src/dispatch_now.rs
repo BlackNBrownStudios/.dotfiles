@@ -30,12 +30,11 @@ pub struct Limit {
 }
 
 /// The queue counted once, as the rail counts it: items ready to start, items a gate holds, and
-/// items waiting on the human's answer to an ask. `ready` and `held` are None from an agent-queue
-/// older than the stats field, so the page says `-`, never zero.
+/// of those the ones waiting on the human's answer to an ask.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Counts {
-    pub ready: Option<u64>,
-    pub held: Option<u64>,
+    pub ready: usize,
+    pub held: usize,
     pub asks: usize,
 }
 

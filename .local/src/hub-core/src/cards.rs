@@ -407,10 +407,8 @@ pub fn queue(
 ) -> Card {
     use crate::queue::State;
     let (running, review) = (q.count(State::Running), q.count(State::Review));
-    // On deck is the queued items nothing holds; the rest are held. Waybar's Q: is the two summed.
-    // With no stats read the card says "queued" and counts them all, never a runnable number.
+    // On deck is the queued items nothing holds; the rest are held.
     let crate::queue::Queued {
-        all: queued,
         ready: on_deck,
         held,
     } = q.queued_counts();
@@ -419,19 +417,15 @@ pub fn queue(
         "Queue",
         "agent-queue items by state (agent-queue list)",
     )
-    .bar(
-        running + review + on_deck.map_or(queued, |n| n as usize),
-        0,
-        0,
-    );
+    .bar(running + review + on_deck, 0, 0);
     // Running and On a PR are the Home head's (chain `running` and `review`): the card keeps the
     // rows behind them (the Running and On a PR lists), not the count a second time.
-    // The On deck and Held parts are what waybar's Q: sums, so with no stats they are absent and Q: says -,
-    // never the queued count the headline falls back to.
-    if let (Some(d), Some(h)) = (on_deck, held) {
+    // The On deck and Held parts are what waybar's Q: reads, so for a list that was not read they
+    // are absent and Q: says -, never 0.
+    if q.list_read() {
         c = c
-            .part("On deck", d as usize, Level::Ok)
-            .part("Held", h as usize, Level::Ok);
+            .part("On deck", on_deck, Level::Ok)
+            .part("Held", held, Level::Ok);
     }
     c.big = Shown::note(&running.to_string());
     c.unit = "running".into();
@@ -501,9 +495,7 @@ pub fn queue(
         .rows(
             format!(
                 "Up next: {} ready, {} urgent, {} high",
-                on_deck.map_or(ready.total, |n| n as usize),
-                ready.urgent,
-                ready.high
+                on_deck, ready.urgent, ready.high
             ),
             said(next.take(SHOWN_FIRST).collect(), "Nothing ready"),
         );

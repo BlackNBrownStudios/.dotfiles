@@ -822,7 +822,9 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
             item("a", State::Running, "dotfiles", Some("agent-runtime:ar-1")),
             item("b", State::Running, "trader", None),
             Item {
-                tags: "ask:a1".into(),
+                extra: [("hold".to_string(), "after b".into())]
+                    .into_iter()
+                    .collect(),
                 ..item("c", State::Queued, "freqtrade", Some("trader:tr-2"))
             },
             item("d", State::Queued, "dotfiles", None),

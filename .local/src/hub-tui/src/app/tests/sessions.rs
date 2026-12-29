@@ -999,8 +999,8 @@ fn four_opens_the_queue_tab_and_the_overview_counts_the_queue() {
     assert!(
         s.contains("QUEUE  1 running")
             && !s.contains("On a PR")
-            && !s.contains("Ready")
-            && !s.contains("Held")
+            && s.contains("On deck")
+            && s.contains("Held")
             && s.contains("SESSIONS  - reading"),
         "{s}"
     );
@@ -1016,7 +1016,7 @@ fn four_opens_the_queue_tab_and_the_overview_counts_the_queue() {
     // The done chip is done today, and the fixture's item finished weeks before the clock here.
     assert!(
         s.contains(
-            "active 4  needs you 1  running 1  on a PR 0  ready 2  stuck 0  done 0  cancelled 0  all 5"
+            "active 4  needs you 1  running 1  on a PR 0  ready 1  held 2  stuck 0  done 0  cancelled 0  all 5"
         ),
         "{s}"
     );

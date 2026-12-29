@@ -43,8 +43,11 @@ pub struct Sources<'a> {
     pub done_since: i64,
 }
 
-pub fn stage_of(state: State) -> &'static str {
-    match state {
+/// The stage of a task a queue item works: up next is the items that can start now, and one
+/// something keeps from starting is held (`Item::held_by`).
+pub fn stage_of(i: &Item) -> &'static str {
+    match i.state {
+        State::Queued if i.held_by().is_some() => HELD,
         State::Queued => "queued",
         State::Running => "running",
         State::Review => "review",
@@ -132,7 +135,7 @@ fn join_row(mut r: Row, by: &HashMap<(String, String), &Item>) -> Row {
             put_item(&mut r, i);
         }
         if live {
-            r.stage = stage_of(i.state).into();
+            r.stage = stage_of(i).into();
         }
     }
     r
@@ -182,7 +185,7 @@ fn item_row(i: &Item, profiles: &HashMap<String, String>) -> Row {
         points: i.points,
         id: i.board_row().map(|(_, id)| id.to_string()),
         row_text: i.item_text.clone(),
-        stage: stage_of(i.state).into(),
+        stage: stage_of(i).into(),
         title: Shown::name(&i.title()),
         // The day it finished, local as the feed's `today`: what `done`'s preset matches.
         closed: i.finished_at().filter(|_| i.state == State::Done).map(|t| {
@@ -280,13 +283,16 @@ pub fn finished(items: &[Item]) -> Vec<Row> {
 /// The pipeline states that list tasks, each with a [`preset`], plus `active`, the work in
 /// progress across them ([`ACTIVE`]): Flow's chip for it is no pipeline state, so no rail node
 /// reads its count (ar-8550).
-pub const PRESET_STAGES: [&str; 7] = [
-    "inbox", "backlog", "queued", "running", "review", "done", "active",
+pub const PRESET_STAGES: [&str; 8] = [
+    "inbox", "backlog", "queued", HELD, "running", "review", "done", "active",
 ];
 
-/// The stages that are work in progress: up next, running and on a PR. The `active`
+/// The queued items that cannot start yet, a stage of their own beside `queued`.
+const HELD: &str = "held";
+
+/// The stages that are work in progress: up next, held, running and on a PR. The `active`
 /// preset lists them together, a repeated key being an OR (`table`).
-pub const ACTIVE: [State; 3] = [State::Queued, State::Running, State::Review];
+pub const ACTIVE: [&str; 4] = ["queued", HELD, "running", "review"];
 
 /// The states whose rail count is one figure every surface reads, never their table's total: done
 /// (`Queue::done_today`) and the inbox and the agent backlog (the board feed's two counts,
@@ -303,7 +309,7 @@ pub fn preset(stage: &str, today: &str) -> Option<String> {
         // start yet included; never one a `run:` marker says is doing with no live item behind it.
         "backlog" => "stage:backlog owner:agent -state:doing".to_string(),
         "done" => format!("stage:done closed:{today}"),
-        "active" => ACTIVE.map(|s| format!("stage:{}", stage_of(s))).join(" "),
+        "active" => ACTIVE.map(|s| format!("stage:{s}")).join(" "),
         s if PRESET_STAGES.contains(&s) => format!("stage:{s}"),
         _ => return None,
     })

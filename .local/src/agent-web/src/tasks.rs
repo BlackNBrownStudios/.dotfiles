@@ -271,7 +271,7 @@ fn staged(
         .filter(|s| !s.is_empty())
         .and_then(|s| by_slug.get(s))
         .map(|&(_, x)| x);
-    let (stage, only) = match sel_row.map_or(asked, |x| tasks::stage_of(x.item.state)) {
+    let (stage, only) = match sel_row.map_or(asked, |x| tasks::stage_of(x.item)) {
         s if sel_row.is_some() => (s, ""),
         s => (s, arg("only")),
     };
@@ -418,7 +418,7 @@ async fn review_prs(
 /// Whether a stage's table reads the PR store: an on-a-PR row's `ci` cell is its PR, and `active`
 /// lists those rows too; another stage never waits on the store.
 fn reads_prs(asked: &str) -> bool {
-    [tasks::stage_of(hub_queue::State::Review), "active"].contains(&asked)
+    ["review", "active"].contains(&asked)
 }
 
 /// One stage's table for Flow (`staged`), at its own path so the page keeps each stage's read
@@ -665,7 +665,7 @@ mod tests {
         "\n",
         r#"{"slug":"r1","state":"running","project":"dotfiles","started":"2026-12-07T10:00:00Z","task":"fix(d): run"}"#,
         "\n",
-        r#"{"slug":"w1","state":"queued","tags":"ask:a1","project":"playground","queued":"2026-12-07T11:00:00Z","task":"fix(c): ask"}"#,
+        r#"{"slug":"w1","state":"queued","tags":"ask:a1","hold":"ask:a1 (pending)","project":"playground","queued":"2026-12-07T11:00:00Z","task":"fix(c): ask"}"#,
         "\n",
         r#"{"slug":"p1","state":"review","project":"dotfiles","started":"2026-12-07T08:30:00Z","pr":"o/r#4","task":"fix(e): pr"}"#,
         "\n",
@@ -790,15 +790,20 @@ mod tests {
             (v["stage"].as_str(), v["preset"].as_str()),
             (Some("queued"), Some("stage:queued"))
         );
-        assert_eq!(items(&v), ["w1", "q1"], "the row an ask holds leads");
+        assert_eq!(items(&v), ["q1"], "only what can start is up next");
+        let held = staged_answer("held", &[]);
+        assert_eq!(items(&held), ["w1"], "the row an ask holds is held");
         assert_eq!(
-            v["rows"][1]["detail"]["slug"], "q1",
+            v["rows"][0]["detail"]["slug"], "q1",
             "the item's queue view"
         );
         assert_eq!(v["needs_you"], 1, "w1 is held on ask a1");
-        // NEGATIVE CONTROL: with no ask tag, w1 is plain up next and the badge counts nothing.
-        let bare = STAGED_QUEUE.replace(r#""tags":"ask:a1","#, "");
-        assert_eq!(staged_over(&bare, "queued", &[])["needs_you"], 0);
+        // NEGATIVE CONTROL: once the ask is answered its tag stays and its hold goes, so w1 is
+        // plain up next and the badge counts nothing.
+        let bare = STAGED_QUEUE.replace(r#""hold":"ask:a1 (pending)","#, "");
+        let bare = staged_over(&bare, "queued", &[]);
+        assert_eq!(bare["needs_you"], 0);
+        assert_eq!(items(&bare), ["q1", "w1"]);
         assert_eq!(items(&staged_answer("review", &[])), ["p1"]);
         let done = staged_answer("done", &[]);
         assert_eq!(done["preset"], "stage:done closed:2026-12-07");
@@ -831,11 +836,12 @@ mod tests {
 
     #[test]
     fn active_lists_every_in_progress_row_and_its_total_is_the_stages_sum() {
-        // Flow's active chip (ar-8550): one preset over the list, so its total is up next plus
-        // running plus on a PR, and the backlog, inbox and done stay out.
+        // Flow's active chip (ar-8550): one preset over the list, so its total is up next plus held
+        // plus running plus on a PR, and the backlog, inbox and done stay out.
         let all = |v: &Value| v["all"].as_u64().unwrap();
         let active = staged_answer("active", &[]);
         let sum = all(&staged_answer("queued", &[]))
+            + all(&staged_answer("held", &[]))
             + all(&staged_answer("running", &[]))
             + all(&staged_answer("review", &[]));
         assert_eq!((all(&active), sum), (4, 4), "{active}");
@@ -893,7 +899,7 @@ mod tests {
         let v = staged_answer("running", &[("sel", "w1")]);
         assert_eq!(
             (v["stage"].as_str(), v["only"].as_str()),
-            (Some("queued"), Some(""))
+            (Some("held"), Some(""))
         );
         assert_eq!(v["sel"]["slug"], "w1");
         let old = staged_answer("queued", &[("sel", "old")]);
