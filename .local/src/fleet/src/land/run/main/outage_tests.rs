@@ -44,10 +44,16 @@ fn outage(s: &Script) -> Land {
             "/../../../tests/fixtures/factory/factory"
         ),
     );
+    // The repo's own ask policy, which the validate gate reads to tell a critical change.
+    s.env(
+        "AGENT_ASK_PROMPT",
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../.config/agent-ask/policy.md"
+        ),
+    );
     let mut l = scripted(s, "");
     l.read_definition().unwrap();
-    // The checkout's tools dir, so the validate gate reads the repo's ask policy and protected list.
-    l.c.land_bin = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bin").into();
     (l.c.item, l.c.pr_ref) = ("ship".into(), "o/r#42".into());
     (l.c.outage, l.admin) = (true, true);
     l.c.body = "The change.\n\nRemoved: none, a test body".into();
