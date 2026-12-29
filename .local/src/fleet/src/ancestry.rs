@@ -34,14 +34,16 @@ pub fn is_ancestor(dir: &str, oid: &str, head: &str) -> bool {
     )
 }
 
-/// `head` descends from `sha` and adds to it outside the base nothing but merges, so a verdict on
-/// `sha` still reads its diff (agent-land's catch_up merges the base in before its validate gate reads
-/// it). `base` is read only for a descendant.
+/// `head` descends from `sha` and adds to it outside the base nothing but git's own merges, so a
+/// verdict on `sha` still reads its diff (agent-land's catch_up merges the base in before its validate
+/// gate reads it). A merge the author resolved by hand is their own code, which a new validate item
+/// reviews (ar-11515). `base` is read only for a descendant.
 pub fn adds_only_merges(clone: &str, head: &str, sha: &str, base: impl FnOnce() -> String) -> bool {
     if !is_ancestor(clone, sha, head) {
         return false;
     }
-    let (not_sha, not_base) = (format!("^{sha}"), format!("^{}", base()));
+    let base = base();
+    let (not_sha, not_base) = (format!("^{sha}"), format!("^{base}"));
     let args = [
         "rev-list",
         "--count",
@@ -50,12 +52,11 @@ pub fn adds_only_merges(clone: &str, head: &str, sha: &str, base: impl FnOnce() 
         &not_sha,
         &not_base,
     ];
-    remote::git(clone, &args).as_deref() == Some("0")
+    remote::git(clone, &args).as_deref() == Some("0") && merges_clean(clone, head, sha, &base)
 }
 
 /// Every merge `head` adds to `sha` outside `base` is git's own merge of its two parents (the tree
-/// `git merge-tree --write-tree` makes): a fail verdict holds across such merges, and a merge that
-/// resolved a conflict gets a new validate item.
+/// `git merge-tree --write-tree` makes), not one that resolved a conflict or carries an edit.
 pub fn merges_clean(clone: &str, head: &str, sha: &str, base: &str) -> bool {
     let (not_sha, not_base) = (format!("^{sha}"), format!("^{base}"));
     let args = [

@@ -293,6 +293,31 @@ aged() {
   STUB_PANES='%9\thub\t2\tshepherd\t1\n' run "$SH" run
   grep -qxF -- "-L hub respawn-pane -k -t %9 -c $HOME/.dotfiles bash $(printf %q "$FLEET_SHEPHERD_DIR/.pass.sh")" "$HOME/tmux.calls"
   assert_equal "$(windows)" 0
+  # A registry that cannot be read says nothing of the pane either, so past the limit it is still not touched.
+  : > "$HOME/tmux.calls"; aged 31
+  mkdir -p "$HOME/.claude-x"; ln -s sessions "$HOME/.claude-x/sessions"
+  STUB_PANES='%9\thub\t2\tshepherd\t0\n' run "$SH" run
+  assert_output --partial 'still unknown, replaced'
+  run grep -cE 'kill-pane|respawn-pane' "$HOME/tmux.calls"
+  assert_output 0
+  assert_equal "$(windows)" 1
+}
+
+@test "a pass whose status cannot be read holds its handed lines only under the working limit; past it they are owed and page" {
+  doc "[$(row a STALLED false false)]"
+  "$SH" run
+  mkdir -p "$HOME/.claude-x"; ln -s sessions "$HOME/.claude-x/sessions"
+  aged 1000 .handed
+  aged 29
+  run "$SH" check
+  assert_output --partial 'nudge STALLED: a'
+  refute_output --partial 'unhandled:'
+  run grep -c unhandled "$HOME/pages"
+  refute_output 1
+  aged 31
+  run "$SH" check
+  assert_output --partial 'unhandled: nudge STALLED: a'
+  assert_equal "$(grep -c unhandled "$HOME/pages")" 1
 }
 
 @test "check prints the skill and section under each due line; the prompt gives the path to read" {
@@ -347,6 +372,13 @@ aged() {
   run "$SH" run
   assert_success
   assert_equal "$(starts)" 1
+  # A registry that cannot be read (a sessions path linked to itself) does not make the pass gone.
+  mkdir -p "$HOME/.claude-x"; ln -s sessions "$HOME/.claude-x/sessions"
+  run "$SH" run
+  assert_success
+  assert_output --partial "pass ${id:0:8} is mid-sweep (unknown, 0m)"
+  assert_equal "$(starts)" 1
+  rm "$HOME/.claude-x/sessions"
   # Negative control: past the working limit it is closed STALLED and replaced.
   aged 31
   run "$SH" run

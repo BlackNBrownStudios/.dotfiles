@@ -142,6 +142,7 @@ Media/Music
 !.claude/skills/ops/playground-headless-test/
 !.claude/skills/ops/board-cleanup/
 !.claude/skills/ops/ci-cleanup/
+!.claude/skills/ops/fix/
 !.claude/skills/ops/fix-ci/
 !.claude/skills/ops/context-trim/
 !.claude/skills/ops/docs-cleanup/

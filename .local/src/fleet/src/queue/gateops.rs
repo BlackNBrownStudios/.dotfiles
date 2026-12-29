@@ -7,6 +7,7 @@
 
 use super::board::NOTES;
 use super::cli::{hold_world, only_world as only, EX_NO};
+use super::hold::Eval;
 use super::{gate, waiting, writers};
 use crate::call::Call;
 use std::io::Write;
@@ -60,6 +61,7 @@ fn op_add_gates(c: &Call) -> Result<i32, String> {
         word(c, 1, "after")?,
         word(c, 2, "tags")?,
         c.flag("--rows-filed").unwrap_or(""),
+        "",
     )?;
     out(&format!("{}\x1f{}\x1f{}\x1e", g.items, g.rows, g.hold));
     Ok(0)
@@ -70,7 +72,7 @@ fn op_start_gate(c: &Call) -> Result<i32, String> {
     let w = hold_world(c)?;
     let g = |i, n| word(c, i, n);
     writers::start_gate(
-        &w,
+        Eval::new(&w),
         g(0, "a slug")?,
         g(1, "after")?,
         g(2, "tags")?,

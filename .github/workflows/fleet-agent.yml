@@ -66,9 +66,9 @@ jobs:
   # this run builds one. A light-pool pod books 1 core with no limit, so on a crowded node the tools compile took
   # 2210 s where a quiet one took 343 s, and the job ran out its 45 minutes (runs 52406263792, 52403869407;
   # ar-11876). The 4-core rust set runs job pods with no docker; a hosted runner's 4 cores are the job's own.
-  # A fork PR runs hosted throughout, so a fork's code never runs on the LAN (ar-3017).
+  # A fork PR and a merge queue run go hosted throughout, as tests.yml's &pool does (ar-3017, ar-1304).
   plan:
-    runs-on: ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
+    runs-on: ${{ fromJSON(github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
     timeout-minutes: 5
     permissions:
       contents: read

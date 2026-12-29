@@ -433,7 +433,10 @@ fn file_new(t: &Target, code: &str, said: &mut Said) {
 fn added(t: &Target, rc: i32, out: &str, id: &str, brief: &str, said: &mut Said) -> bool {
     let project = &t.project;
     match rc {
-        4 if t.keep => said.out.push("inbox".into()),
+        4 if t.keep => {
+            said.refused = last_line(out).to_string();
+            said.out.push("inbox".into());
+        }
         4 => {
             t.no_row(said, if t.f.want.is_empty() {
                 "new work from a session or runner goes to the outbox for triage, so the item has no row"
@@ -464,7 +467,9 @@ fn added(t: &Target, rc: i32, out: &str, id: &str, brief: &str, said: &mut Said)
         3 => return open_twin(t, out.contains(": - [ ] "), id, brief, said),
         6 => {
             // The board's intake refused it (notes EXIT_GATED): nothing was written.
-            t.no_row(said, last_line(out));
+            let why = last_line(out);
+            t.no_row(said, why);
+            said.refused = why.to_string();
             said.out.push("gated".into());
         }
         _ => t.no_row(said, last_line(out)),
@@ -852,12 +857,16 @@ mod tests {
             ),
             Said {
                 out: vec!["inbox".into()],
-                err: vec![]
+                err: vec![],
+                refused: "last line".into(),
             }
         );
         let s = run(6, &filing());
         assert_eq!(s.out, ["gated"]);
         assert_eq!(s.err, ["agent-queue: no story row filed on ar: last line"]);
+        // The refusal carries notes' own line, since notes' output is read and never printed.
+        assert_eq!(s.refused, "last line");
+        assert!(run(9, &filing()).refused.is_empty());
         assert_eq!(
             run(9, &filing()).err,
             ["agent-queue: no story row filed on ar: last line"]
