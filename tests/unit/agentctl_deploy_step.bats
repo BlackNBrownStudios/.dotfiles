@@ -177,6 +177,65 @@ EOS
   assert_equal "$(cat "$SANDBOX/applies")" "--limit h-x --check --diff"
 }
 
+# ar-12110 (hc-2423): one unreachable host made the check run exit 4, and nothing was applied to the other 20.
+# recap_stub <recap lines>: apply-stub prints a PLAY RECAP of those lines on its --check run and exits $SANDBOX/check.rc.
+recap_stub() {
+  { echo 'PLAY RECAP *********************************************************************'; printf '%s\n' "$@"; } > "$SANDBOX/recap"
+  cat > "$SANDBOX/bin/apply-stub" <<'EOS'
+#!/usr/bin/env bash
+echo "$*" >> "$SANDBOX/applies"
+case " $* " in *' --check '*) cat "$SANDBOX/recap"; exit "$(cat "$SANDBOX/check.rc" 2>/dev/null || echo 0)" ;; esac
+EOS
+}
+
+@test "a check run that exits 4 for one unreachable host applies the hosts that passed and is FAILED naming only the unreachable one (ar-12110)" {
+  upstream >/dev/null
+  am_task 'apply-stub --tags x'
+  recap_stub 'h-a                        : ok=12   changed=2    unreachable=0    failed=0    skipped=3    rescued=0    ignored=0' \
+    'h-b                        : ok=0    changed=0    unreachable=1    failed=0    skipped=0    rescued=0    ignored=0' \
+    $'\e[0;32mh-c\e[0m                        : \e[0;32mok=4\e[0m    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0'
+  echo 4 > "$SANDBOX/check.rc"
+  run "$STEP_BIN" after-merge-abc-42-x-r
+  assert_failure 1
+  assert_equal "$(cat "$SANDBOX/applies")" "--tags x --check --diff
+--tags x --limit h-a,h-c"
+  assert_output --partial 'deploy-step: FAILED: the check run exited 4 on state for 1 hosts it failed or could not reach, so only the others were applied (apply-stub --tags x --limit h-a,h-c); a session applies them: apply-stub --tags x --limit h-b (recap: h-b changed=0 failed=0 unreachable=1; output: '
+  refute_output --partial 'h-a changed'
+  refute_output --partial 'h-c changed'
+}
+
+@test "a partial check run whose apply on the passing hosts fails is FAILED on that apply (ar-12110)" {
+  upstream >/dev/null
+  am_task 'apply-stub --tags x'
+  recap_stub 'h-a                        : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0' \
+    'h-b                        : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0'
+  echo 2 > "$SANDBOX/check.rc"
+  printf 'exit 3\n' >> "$SANDBOX/bin/apply-stub"
+  run "$STEP_BIN" after-merge-abc-42-x-r
+  assert_failure 1
+  assert_output --partial 'deploy-step: FAILED: exit 3 on state: apply-stub --tags x --limit h-a (output: '
+}
+
+@test "a check run that fails every host, or exits other than 2 or 4, applies nothing (ar-12110)" {
+  upstream >/dev/null
+  am_task 'apply-stub --tags x'
+  recap_stub 'h-a                        : ok=0    changed=0    unreachable=1    failed=0    skipped=0    rescued=0    ignored=0'
+  echo 4 > "$SANDBOX/check.rc"
+  run "$STEP_BIN" after-merge-abc-42-x-r
+  assert_failure 1
+  assert_output --partial 'deploy-step: FAILED: the check run exited 4 on state, so nothing was applied: apply-stub --tags x --check --diff'
+  assert_equal "$(cat "$SANDBOX/applies")" "--tags x --check --diff"
+  # NEGATIVE CONTROL: exit 8, a play broken off, does not trust a recap with a passing host
+  rm "$SANDBOX/applies"
+  recap_stub 'h-a                        : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0' \
+    'h-b                        : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0'
+  echo 8 > "$SANDBOX/check.rc"
+  run "$STEP_BIN" after-merge-abc-42-x-r
+  assert_failure 1
+  assert_output --partial 'deploy-step: FAILED: the check run exited 8 on state, so nothing was applied'
+  assert_equal "$(cat "$SANDBOX/applies")" "--tags x --check --diff"
+}
+
 # ar-12082: an ansible --check --diff prints a templated secret, and step_fail points sessions at both files it went to.
 @test "a check run's diff body reaches neither the inbox log nor stdout, the runner's stdout.log; its headers and other lines do" {
   upstream >/dev/null
