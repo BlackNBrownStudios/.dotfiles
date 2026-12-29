@@ -16,10 +16,8 @@ use crate::call::{say, Call};
 use crate::clock;
 use crate::json::{self, Value};
 use crate::proof;
-use crate::queue::add::queue_dir;
 use crate::queue::admitops::conf_dir;
 use crate::queue::settleafter::job_fix;
-use crate::queue::store::active_copies;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -266,8 +264,10 @@ fn run_output(dir: &Path, runner: &str, r: &Run) -> String {
 /// own title and task, its tags less at:, and the run's output, queued for a session
 /// (AGENT_QUEUE_START=0: the pass starts it under its gates). Reap calls it while the job item is still
 /// running, before the close, so the close's settle-after finds the -fix and hands it the items waiting
-/// --after on the job (settleafter.rs taker, ar-11973); a -fix already live (an earlier pass filed it and
-/// its close did not take) counts as filed, so a later pass files none again. Why: an After deploy: step runs as a job with no session, and
+/// --after on the job (settleafter.rs taker, ar-11973). Two guards stand in for the close that used to come
+/// first: a run whose fail_filed already names this -fix (an earlier pass filed it and its close did not
+/// take) files none again, and a job item no longer running (closed or moved since the list) files none.
+/// Why: an After deploy: step runs as a job with no session, and
 /// only a failed one needs a model to read why (deploy-step, ar-10195). --repeat: a re-queued job that
 /// fails again after its earlier -fix closed ok is a new fault, and a refused add would leave it with
 /// no owner (ar-10948). Once the item is filed, `filed_run` (the runner's fail_filed and the run's finish)
@@ -292,24 +292,47 @@ fn file_session(
         task,
     } = job_fail_item(it, runner, ended, &output());
     let (fix, from) = (job_fix(&slug), format!("item:{slug}"));
-    let live = queue_dir().is_ok_and(|d| !active_copies(&d, &fix).is_empty());
-    if !live && !add_fix(&project, &priority, &from, &fix, &tags, &task) {
+    if filed_run
+        .as_ref()
+        .is_some_and(|(path, at)| filed_for(path, *at, &fix))
+    {
+        sys::logline(&format!(
+            "reaped job {slug}: failed, its run's session item {fix} is already filed"
+        ));
+        return true;
+    }
+    if !still_running(&slug) {
+        sys::logline(&format!(
+            "reaped job {slug}: no longer running, so no session item is filed for it"
+        ));
+        return false;
+    }
+    if !add_fix(&project, &priority, &from, &fix, &tags, &task) {
         sys::logline(&format!(
             "reaped job {slug}: failed, and filing its session item {fix} was refused; file it by hand"
         ));
         return false;
     }
-    sys::logline(&if live {
-        format!("reaped job {slug}: failed, its session item {fix} is already queued")
-    } else {
-        format!("reaped job {slug}: failed, filed {fix} for a session with its output")
-    });
+    sys::logline(&format!(
+        "reaped job {slug}: failed, filed {fix} for a session with its output"
+    ));
     let recorded =
         filed_run.is_some_and(|(path, at)| std::fs::write(path, format!("{at} {fix}\n")).is_ok());
     if !recorded {
         sys::logline(&format!("reaped job {slug}: no fail_filed recorded for {runner}'s run, so fleet-liveness still pages a FAILED"));
     }
     recorded
+}
+
+/// Whether the runner's fail_filed at `path` already gives the run finished at `at` to `fix`.
+fn filed_for(path: &Path, at: i64, fix: &str) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|t| t.trim_end() == format!("{at} {fix}"))
+}
+
+/// Whether the job item `slug` still reads running in the queue: the state reap's list saw may be stale.
+fn still_running(slug: &str) -> bool {
+    let r = sys::queue_read(&["show", slug, "--json"]);
+    r.code == 0 && json::parse(&r.out).is_some_and(|it| key_text(&it, "state") == "running")
 }
 
 /// `agent-queue add` of a failed job's session item, queued for the pass to start; true when it took.
@@ -468,6 +491,18 @@ mod tests {
         std::fs::write(dir.join("m.stdout.log"), &many).unwrap();
         let out = run_output(dir, "m", &run((0, many.len() as u64), (0, 0)));
         assert!(out.starts_with("20\n") && out.ends_with("\n59"), "{out}");
+    }
+
+    #[test]
+    fn filed_for_reads_only_this_run_given_to_this_fix() {
+        let d = Scratch::new("job-filed");
+        let f = d.0.join("fail_filed");
+        std::fs::write(&f, "110 deploy-fix\n").unwrap();
+        assert!(filed_for(&f, 110, "deploy-fix"));
+        // NEGATIVE CONTROL: a later run, another item, or no record is not this run's filing.
+        assert!(!filed_for(&f, 120, "deploy-fix"));
+        assert!(!filed_for(&f, 110, "other-fix"));
+        assert!(!filed_for(&d.0.join("none"), 110, "deploy-fix"));
     }
 
     #[test]
