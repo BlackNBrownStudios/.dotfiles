@@ -31,9 +31,6 @@ place_routed() { trainee_load; load_gateway_down; place_store "$@"; }
 # host_start_why <worker> <item> <harness> -> why `start --host` cannot open the item there, rc 1, or nothing (place.rs start_why).
 host_start_why() { place_store host-start-why "$@"; }
 
-# store_split_why -> why no worker can see what this machine writes to the store now, or nothing (place.rs split_why).
-store_split_why() { held_on place_store store-split-why; }
-
 # table_rows -> the inventory row of each machine in the table probe_hosts fills and host_rows prints: every worker, then
 # this machine, tagged `holder: true`, while it holds the fleet lease and the roster lists it. Off the lease this machine is another holder's worker.
 table_rows() {
@@ -49,9 +46,8 @@ probed_workers() {
   for h in "${!HOST_PROBE[@]}"; do [ "$h" = "${FLEET_HOST:-}" ] || printf '%s\n' "$h"; done
 }
 
-# probe_hosts [worker] -- fill the HOST_* maps from one probe of each placed worker and, on the lease holder, of this
-# machine (table_rows), all at once; with <worker>, only that one, placed or not (hand_host_why: a hand start asks the
-# one worker it names). The probe, its fan-out and its parse: fleet src/dispatch/probe.rs.
+# probe_hosts -- fill the HOST_* maps from one probe of each placed worker and, on the lease holder, of this
+# machine (table_rows), all at once. The probe, its fan-out and its parse: fleet src/dispatch/probe.rs.
 probe_hosts() {
   local map name value out gpid
   # A kick's later rounds keep each worker's kit and harnesses (`--kept`, probe.rs) and the first round's booked read,
@@ -63,17 +59,17 @@ probe_hosts() {
   route_store bot-grants & gpid=$!   # the forge bot's grants, read beside the ssh and kept for this machine (DISPATCH_GRANT_CACHE, grants.rs)
   # The trainee lane and gateway state every item's route reads (host_agent), in this shell while the ssh runs: the per-item loops after
   # a probe (pick_item, unplaced) call host_agent in a subshell, so unread here each ran `model-lane trainee`,
-  # 2 s an item, and held passes at the 30m RuntimeMaxSec from 2026-12-09 (ar-8959). A one-worker probe (hand_host_why) routes nothing.
+  # 2 s an item, and held passes at the 30m RuntimeMaxSec from 2026-12-09 (ar-8959).
   {
-    [ -n "${1:-}" ] || { trainee_load; load_gateway_down; } </dev/null
+    { trainee_load; load_gateway_down; } </dev/null
     while IFS= read -r -d '' map && IFS= read -r -d '' name && IFS= read -r -d '' value; do
       printf -v "${map}[$name]" %s "$value"
     done
-  } < <(if [ -n "${1:-}" ]; then fleet_peer_rows; else table_rows; fi | with_roster dispatch_store probe-hosts --kept "${!HOST_KIT[*]}" ${1:+--worker "$1"})
+  } < <(table_rows | with_roster dispatch_store probe-hosts --kept "${!HOST_KIT[*]}")
   wait "$gpid" || :
   # Each worker's room, and this machine's from its own memory, as a start here reads it, whether the roster lists it or not.
   while IFS= read -r -d '' name && IFS= read -r -d '' out; do HOST_ROOM[$name]=$out
-  done < <(if [ -n "${1:-}" ]; then place_store host-rooms; else place_store host-rooms --own 1; fi)
+  done < <(place_store host-rooms --own 1)
 }
 
 # host_free <name> -> the run units free on a probed worker: its room's slots (HOST_ROOM) less what this pass's starts
@@ -87,14 +83,9 @@ workers_free() { place_store workers-free || echo 0; }
 # host_why <name> [units] -> why the machine takes no session of that many run units (1) now, or nothing (place.rs why).
 host_why() { held_on place_store host-why --need "${2:-1}" "$1"; }
 
-# hand_host_why <host> <item json> -> why a hand start of the item on that worker would overfill it, or nothing:
-# host_why's own answer (its measured memory room, its pace), from a probe of that one worker
-# now, as a pass reads it. A pass's start is placed by host_why already, so only a hand start asks. About 29 hand
-# starts OOM-rebooted razer-laptop 2026-12-05, when only a pass checked its room (ar-8162).
-hand_host_why() {
-  probe_hosts "$1"
-  host_why "$1" "$(dispatch_store item-units <<<"$2")"
-}
+# hand_host_why <host> <item json> -> why a hand start of the item on that worker would overfill it, or nothing (place.rs hand_why,
+# from a probe of that one worker now, as a pass reads it).
+hand_host_why() { held_on place_store hand-host-why "$1" "$2"; }
 
 # remote_open -- some fleet worker takes a session now.
 remote_open() { place_store remote-open; }
@@ -112,13 +103,8 @@ host_agent() {
   )
 }
 
-# host_lacks_clone <name> <dir> -- the worker's probe found no checkout at <dir> though the roster lists it
-# (fleet_repos, fleet_repos_extra): the play that clones it has not run or failed there, and a start would
-# die in the worker's wt ("not a directory"), leaving the item queued for the next pass to try again
-# (razer-laptop, unity-core-playground, 2026-11-24, ar-5245). A worker the probe could not reach lacks nothing.
-host_lacks_clone() {
-  case $'\n'"${HOST_MISSING[$1]:-}"$'\n' in *$'\n'"$2"$'\n'*) return 0 ;; *) return 1 ;; esac
-}
+# host_lacks_clone <name> <dir> -- the worker's probe found no checkout at <dir> though the roster lists it (place.rs lacks_clone).
+host_lacks_clone() { place_store host-lacks-clone "$@"; }
 
 # slot_full_mark <host> <dir>, slot_full [<host> <dir>] -- a start this process found no free worktree slot of the repo at
 # <dir> on <host> ('' is this machine): wt new exited EX_TEMPFAIL (start_fresh's rc 8, start_item_done). For the rest of the

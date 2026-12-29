@@ -11,7 +11,6 @@ set -uo pipefail
 
 item="${AGENT_QUEUE_ITEM:-}"
 [ -n "$item" ] || exit 0
-[ "$(agent-core settings hook-mode codex-item-stop 2>/dev/null)" != off ] || exit 0
 in=$(cat)
 [ "$(jq -r '.stop_hook_active // false' <<<"$in" 2>/dev/null)" = false ] || exit 0
 sid=$(jq -r '.session_id // empty' <<<"$in" 2>/dev/null)
