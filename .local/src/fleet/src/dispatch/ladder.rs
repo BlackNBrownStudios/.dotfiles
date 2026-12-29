@@ -6,6 +6,7 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! canary-idle --stamp F --min N          exit 0 while stamp F says the last canary top-up queued nothing, this ISO week, under N minutes ago, else 1 (pass.sh)
+//! canary-keep < items                    how many of the queued items hold a canary keep slot: canaries not of an earlier week (pass.sh)
 //! ladder-counts --harness H < items  how many of the items are trainee or direct runs on harness H (trainee.sh)
 
 use super::op::{self, int, text_out, Ops};
@@ -16,6 +17,31 @@ use crate::clock;
 use crate::json::{self, Value};
 use agent_core::pick::graph::find;
 use std::path::{Path, PathBuf};
+
+/// canary_superseded: the queued item is a canary of an earlier ISO week than `week` by its title
+/// (`check(canary): <task> <YYYYwWW>`), outside an ablation context, whose cell holds across weeks.
+/// fleet-bench's canary retire cancels these; the canary top-up's keep counts none of them, so an
+/// earlier week's set left queued never fills DISPATCH_CANARY_KEEP and holds the week's pair runs out
+/// (five week-52 items did, ar-11649). The title is the item's `title`, else its `task` (an item
+/// whose file carries no title line lists only `task`).
+pub fn canary_superseded(v: &Value, week: &str) -> bool {
+    let title = crate::ere::Ere::new("^check\\(canary\\): [^ ]+ ([0-9]{4}w[0-9]{2})( |$)");
+    let none = Value::Str(String::new());
+    let t = v.or("title", v.at("task")).as_str().unwrap_or("");
+    v.at("from").as_str() == Some("canary")
+        && matches!(v.or("context", &none), Value::Str(c) if c.is_empty())
+        && title.captures(t).is_some()
+        && title.group(t, 1).as_str() < week
+}
+
+/// canary_keep: how many of the queued items hold a DISPATCH_CANARY_KEEP slot: the canaries this
+/// week's top-up keeps (none canary_superseded at `week`).
+pub fn canary_keep(items: &[Value], week: &str) -> usize {
+    items
+        .iter()
+        .filter(|v| v.at("from").as_str() == Some("canary") && !canary_superseded(v, week))
+        .count()
+}
 
 /// canary_idle: the stamp `<ISO week> <epoch>` the last top-up that queued nothing wrote is this
 /// week's and under `min` minutes old at `now`. Every lane such a top-up skipped waits on a source's
@@ -255,6 +281,11 @@ pub fn ladder_counts(items: &[Value], harness: &str) -> Result<usize, String> {
 
 pub(crate) const OPS: &Ops = &[
     ("canary-idle", &["--stamp", "--min"], 0, canary_idle_op),
+    ("canary-keep", &[], 0, |c| {
+        let week = clock::local_iso_week(clock::now());
+        emit(canary_keep(&slurp(&c.stdin_text()?)?, &week).to_string());
+        Ok(0)
+    }),
     ("ladder-counts", &["--harness"], 0, |c| {
         let n = ladder_counts(&slurp(&c.stdin_text()?)?, need(c, "--harness")?)?;
         emit(n.to_string());
@@ -535,6 +566,27 @@ mod tests {
         assert_eq!(harness_run_dir(&map, "go"), Some("/x/go/run".into()));
         // NEGATIVE CONTROL: no config_dir, no run dir
         assert_eq!(harness_run_dir(&map, "nodir"), None);
+    }
+
+    #[test]
+    fn canary_keep_counts_no_earlier_week_canary() {
+        let q: Vec<Value> = [
+            r#"{"from":"canary","title":"check(canary): a 2026w52"}"#,
+            r#"{"from":"canary","task":"check(canary): b 2026w52 codex/sol@high"}"#,
+            r#"{"from":"canary","title":"check(canary): c 2026w53"}"#,
+            r#"{"from":"canary","title":"check(canary): d 2026w52 claude#domain","context":"domain"}"#,
+            r#"{"from":"canary","title":"check(canary): e"}"#,
+            r#"{"from":"human","title":"check(canary): f 2026w53"}"#,
+        ]
+        .iter()
+        .map(|l| json::parse(l).unwrap())
+        .collect();
+        // five week-52 items held the keep into week 53 (ar-11649): they count for none of it
+        assert_eq!(canary_keep(&q, "2026w53"), 3);
+        assert!(canary_superseded(&q[0], "2026w53") && canary_superseded(&q[1], "2026w53"));
+        // NEGATIVE CONTROL: in their own week every canary holds a slot; an ablation cell and a weekless title always do
+        assert_eq!(canary_keep(&q, "2026w52"), 5);
+        assert!(!canary_superseded(&q[3], "2026w53") && !canary_superseded(&q[4], "2026w53"));
     }
 
     #[test]

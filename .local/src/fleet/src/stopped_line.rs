@@ -34,7 +34,7 @@ pub fn held_short(why: &str) -> String {
 pub fn held_clears(why: &str) -> &'static str {
     let at = |p: &str| why.starts_with(p);
     if at("held") {
-        "Clears with agent-hold release dispatch"
+        "Clears with kblab hold release dispatch"
     } else if at("no account has room") {
         "Clears when an account is back under its pace"
     } else if at("account usage unreadable") {
@@ -137,7 +137,7 @@ mod tests {
     fn held_clears_names_the_gate_that_holds() {
         assert_eq!(
             held_clears("held (agent-hold dispatch)"),
-            "Clears with agent-hold release dispatch"
+            "Clears with kblab hold release dispatch"
         );
         assert_eq!(
             held_clears("load 9"),

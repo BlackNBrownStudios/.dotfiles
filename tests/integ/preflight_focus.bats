@@ -7,36 +7,12 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/preflight'
   sandbox_init basic
-
-  # gh is the one network-reaching call in the hook. Stub it so this test is hermetic and
-  # does not depend on a runner having credentials (or a repo having a remote).
-  gh_script 'exit 1'
+  preflight_fixture
   # The lessons ranker, as stow deploys it onto PATH. CI has no stow.
   ln -s "$REPO_ROOT/.local/bin/lessons" "$SANDBOX/bin/lessons"
 
-  # A disposable repo to be the project dir, so the git section has something to read.
-  REPO="$SANDBOX/repo"
-  mkdir -p "$REPO"
-  git -C "$REPO" init -q .
-  git -C "$REPO" config user.email t@example.com
-  git -C "$REPO" config user.name tester
-  echo hello > "$REPO/a.txt"
-  git -C "$REPO" add -A
-  git -C "$REPO" commit -qm "first commit"
-  export CLAUDE_PROJECT_DIR="$REPO"
-
-  # A deploy dir holding the hook and its required sibling, mirroring the stow layout.
-  DEPLOY="$SANDBOX/shared-hooks"
-  mkdir -p "$DEPLOY"
-  cp "$REPO_ROOT/.config/shared-hooks/session-preflight.sh" "$DEPLOY/"
-  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$DEPLOY/"
-}
-
-# context -- the injected additionalContext string, or empty if the hook produced nothing.
-context() {
-  bash "$DEPLOY/session-preflight.sh" </dev/null 2>/dev/null \
-    | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null
 }
 
 seed_focus() {
@@ -75,6 +51,7 @@ EOF
   git -C "$REPO" commit -qm "shop commit"
   export CLAUDE_PROJECT_DIR="$REPO/apps/shop"
   item_stub 'x P2: repo wide lesson'
+  export AGENT_QUEUE_ITEM=some-plan-p2
   run context
   assert_output --partial 'Recent commits (last 5, apps/shop)'
   assert_output --partial 'shop commit'
@@ -136,6 +113,7 @@ EOF
   echo "- a repo wide ticket-parent lesson" > "$HOME/.agent/lessons/ticket-parent.md"
   export CLAUDE_PROJECT_DIR="$REPO/apps/shop"
   item_stub 'x P2: repo wide lesson'
+  export AGENT_QUEUE_ITEM=some-plan-p2
 
   run context
   assert_success
@@ -176,18 +154,12 @@ seed_anchor_sized() {
   } > "$HOME/.agent/lessons/toolrepo.md"
 }
 
-# item_stub <title>: an agent-queue whose item has that title, so the lessons are matched to it.
-item_stub() {
-  printf '#!/usr/bin/env bash\n[ "$1" = show ] && echo %s\n' "'{\"title\":\"$1\"}'" > "$SANDBOX/bin/agent-queue"
-  chmod +x "$SANDBOX/bin/agent-queue"
-  export AGENT_QUEUE_ITEM=some-plan-p2
-}
-
 @test "a large anchor stays under 9,000 B: the lessons digest is left out and named" {
   cp "$REPO_ROOT/.config/shared-hooks/anchor-lib.sh" "$DEPLOY/"
   seed_tracker_map
   seed_anchor_sized 40 10
   item_stub 'some-plan P2: digest lesson words'
+  export AGENT_QUEUE_ITEM=some-plan-p2
 
   local out n
   out=$(context)
@@ -206,6 +178,7 @@ item_stub() {
   seed_tracker_map
   seed_anchor_sized 1 2
   item_stub 'some-plan P2: digest lesson words'
+  export AGENT_QUEUE_ITEM=some-plan-p2
 
   run context
   assert_success
