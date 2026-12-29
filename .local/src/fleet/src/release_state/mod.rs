@@ -2,9 +2,10 @@
 //! verbs, `show` and `check` in view) runs native behind its front, and the bash entry keeps refresh
 //! alone, which probes the targets and calls the front for the provenance word and the two store ops
 //! below. The registry reads are scope, the git-release.sh rules the verbs need are tags, the
-//! provenance rule is prov, and what refresh adds to its rows is facts and links. version is what a
+//! provenance rule is prov, an untagged project's changelog is board, and what refresh adds to its rows is facts and links. version is what a
 //! project shipped and what owns its version number, which fleet-bench's release link reads.
 
+mod board;
 mod facts;
 mod links;
 pub mod prov;
