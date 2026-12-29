@@ -1276,6 +1276,7 @@ timers_lag() {
 # refuses before touching anything (2026-12-22, #6691: a missing agent-core removed 26 timers).
 cmd_reload() {
     local if_stale=0 lag
+    RELOAD_ERRORS=0
     agent-core --version >/dev/null 2>&1 \
         || die "reload refused: agent-core does not run (not built?), so no conf can be read and no timer is touched"
     if [ "${1:-}" = --if-stale ]; then
@@ -1297,7 +1298,6 @@ cmd_reload() {
     local disabled=()
     local failed=()
     local count=0
-    RELOAD_ERRORS=0
     while IFS= read -r name; do
         [ -n "$name" ] || continue
         if ! load_agent "$name" >/dev/null 2>&1; then
@@ -1487,7 +1487,7 @@ case "${1:-}" in
     catch-up)          shift; cmd_catch_up "$@" ;;
     liveness)          shift; cmd_liveness "$@" ;;
     logs)              shift; cmd_logs "$@" ;;
-    reload)            shift; cmd_reload "$@"; [ "${RELOAD_ERRORS:-0}" = 0 ] || exit 1 ;;
+    reload)            shift; cmd_reload "$@"; [ "$RELOAD_ERRORS" = 0 ] || exit 1 ;;
     help|--help|-h|"") cmd_help ;;
     *)  die "unknown subcommand: $1 (see 'agentctl help'; the action table's rows run as kblab <noun> <verb>, kblab help lists them)" ;;
 esac
