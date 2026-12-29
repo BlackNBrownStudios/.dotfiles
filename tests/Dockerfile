@@ -50,6 +50,30 @@ FROM koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571
 # adds rules. Its official image holds a static binary at /usr/bin (amd64 and arm64).
 FROM zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f AS gitleaks
 
+# bash 5.3 with its upstream patches, the bash every fleet machine runs (5.3.20, 2026-12-28). Trixie
+# ships 5.2.37, which drops a TERM trap that fires between two command substitutions of one command
+# ("unexpected EOF while looking for matching )"), so a test that kills a subject there went red here
+# alone (ar-11808, tests/unit/image_bash.bats). Built in its own stage so lean carries no compiler; the
+# tarball and the concatenated patches are pinned by sha256. A new upstream patch: raise
+# BASH_PATCHES and the patch sum together.
+FROM debian:trixie-slim AS bash
+ARG BASH_PATCHES=20
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      bison ca-certificates curl gcc libc6-dev libncurses-dev make patch \
+    && rm -rf /var/lib/apt/lists/* \
+    && printf 'retry = 8\nretry-delay = 15\nretry-all-errors\n' > /root/.curlrc \
+    && cd /tmp \
+    && curl -fsSL -O https://ftp.gnu.org/gnu/bash/bash-5.3.tar.gz \
+    && echo '0d5cd86965f869a26cf64f4b71be7b96f90a3ba8b3d74e27e8e9d9d5550f31ba  bash-5.3.tar.gz' | sha256sum -c - \
+    && for i in $(seq -w 1 "$BASH_PATCHES"); do curl -fsSL -O "https://ftp.gnu.org/gnu/bash/bash-5.3-patches/bash53-0$i"; done \
+    && echo '67aa3c11559c91dde818a8466a6a0b312de5f42b0c3f6b90cdd61ec4b7c8fd4d  -' > patches.sum \
+    && cat bash53-0* | sha256sum -c patches.sum \
+    && tar xf bash-5.3.tar.gz && cd bash-5.3 \
+    && for p in ../bash53-0*; do patch -p0 -s < "$p"; done \
+    && ./configure --prefix=/usr --without-bash-malloc --disable-nls >/dev/null \
+    && make -j"$(nproc)" >/dev/null \
+    && ./bash -c 'echo "$BASH_VERSION"' | grep -qx "5.3.${BASH_PATCHES}(1)-release"
+
 FROM debian:trixie-slim AS lean
 
 # Pinned so a CI run and a laptop run agree, and so a distro bump cannot silently change
@@ -78,6 +102,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       python3 python3-yaml sqlite3 nodejs npm openssl xxd lua5.4 inotify-tools parallel stow \
       zip psmisc uuid-runtime \
     && rm -rf /var/lib/apt/lists/*
+
+# Over the apt bash, after its install so apt does not put 5.2 back (the bash stage says why).
+COPY --from=bash /tmp/bash-5.3/bash /usr/bin/bash
+RUN bash -c '[ "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" = 5.3 ]'
 
 # The downloads here and in the later stages (bun, neovim, tmux, fzf) go to GitHub's release CDN, which answers a 504
 # now and then, and a cold build (any change to what tests/docker.sh hashes) downloads them
