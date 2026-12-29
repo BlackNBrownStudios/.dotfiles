@@ -1126,8 +1126,9 @@ push_head() {
     return 0
   fi
   # git's own verdict that origin moved: refused before sending (non-fast-forward, fetch first), or a peer's
-  # push landed while ours was in flight (incorrect old value, cannot lock ref).
-  if grep -qE '\[rejected\].*\((non-fast-forward|fetch first)\)|\[remote rejected\].*\((incorrect old value|cannot lock ref)' <<<"$PUSH_ERR"; then
+  # push landed while ours was in flight, which receive-pack reports on its own line as "cannot lock ref
+  # ...: is at X but expected Y" whatever the bracket says (incorrect old value, failed to update ref).
+  if grep -qE '\[rejected\].*\((non-fast-forward|fetch first)\)|\[remote rejected\].*\(incorrect old value|cannot lock ref .*is at [0-9a-f]+ but expected' <<<"$PUSH_ERR"; then
     PUSH_RACE=1
   fi
   PUSH_ERR=$(printf '%s' "$PUSH_ERR" | tail -n 1 | cut -c1-200)
