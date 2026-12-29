@@ -19,6 +19,7 @@ use crate::call::{emit, need, say, Call};
 use crate::dispatch_conf::{fleet_started, Conf, EX_CONFIG};
 use crate::json::{self, Value};
 use agent_core::conf::shell_quote as q;
+use agent_core::store::dispatch_dir;
 
 /// A start's launch line and what its caller records of it.
 #[derive(Default)]
@@ -186,7 +187,7 @@ pub(super) fn mode_flags(mode: &str) -> String {
 /// as before): built here, or on the worker `host`, from its own HOME, repo and token file, since the
 /// session runs there. Refused when the profile cannot be applied (the item stays queued).
 fn lane_sandbox(cwd: &str, host: &str) -> Result<(String, String), i32> {
-    let knob = |k: &str| sys::var(k).unwrap_or_default();
+    let knob = |k: &str| crate::env_set(k).unwrap_or_default();
     let name = knob("DISPATCH_SANDBOX_PROFILE");
     let token = knob("DISPATCH_SANDBOX_GH_TOKEN_FILE");
     if name.is_empty() {
@@ -277,7 +278,7 @@ fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Launch, i32> {
     let of = |k: &str| c.flag(k).unwrap_or_default();
     let (host, resume, brief) = (of("--host"), of("--resume"), of("--brief"));
     let slug = key_text(it, "slug");
-    let sandbox = sys::var("DISPATCH_SANDBOX_PROFILE").unwrap_or_default();
+    let sandbox = crate::env_set("DISPATCH_SANDBOX_PROFILE").unwrap_or_default();
     let said = |why: String| {
         say(TOOL, &why);
         2
@@ -370,7 +371,7 @@ fn replay_record(c: &Call) -> Result<i32, String> {
     if h == "claude" || Sources::load().text(h, "sandbox").is_empty() {
         return Ok(0);
     }
-    let dir = sys::dir().join("replay");
+    let dir = dispatch_dir().join("replay");
     let row = format!(
         "{server}\t{session}\t{}\n",
         c.flag("--host").unwrap_or_default()

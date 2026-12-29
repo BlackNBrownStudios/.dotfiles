@@ -22,10 +22,10 @@ use super::op::Ops;
 use super::walk::Workers;
 use super::{candidates, covered, rowfacts, sys, verbs};
 use crate::call::{emit, need, say};
-use crate::dispatch_conf::dir;
 use crate::dispatch_constants::DISPATCH_STARVED_MIN;
 use crate::json::{self, field, Value};
 use crate::var;
+use agent_core::store::dispatch_dir;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -287,7 +287,7 @@ fn report_sprint(stalled: &[(&Value, i64)], min: i64) {
 }
 
 fn sprint_stalled(input: &str) -> Result<i32, String> {
-    let dir = dir();
+    let dir = dispatch_dir();
     let seen_file = dir.join("sprint-stalled.tsv");
     let cannot = |e: std::io::Error| format!("{}: {e}", seen_file.display());
     std::fs::create_dir_all(&dir).map_err(cannot)?;

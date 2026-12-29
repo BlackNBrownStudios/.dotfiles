@@ -208,10 +208,6 @@ pub struct Page {
     pub chain: Chain,
 }
 
-fn is_hex(s: &str) -> bool {
-    s.len() >= 7 && s.bytes().all(|b| b.is_ascii_hexdigit())
-}
-
 fn clone_of(o: &Env, run: &Run) -> Result<std::path::PathBuf, String> {
     artifact_store::clone_of(o.registry.ok_or("no project map")?, &run.repo)
 }
@@ -629,7 +625,7 @@ fn changes(o: &Env, run: &Run) -> Changes {
             prev.id
         ));
     }
-    if !is_hex(&prev.sha) || !is_hex(&run.sha) {
+    if !agent_core::forge::is_sha(&prev.sha) || !agent_core::forge::is_sha(&run.sha) {
         return none("a run's sha is not a commit id".into());
     }
     let dir = match clone_of(o, run) {
@@ -1142,7 +1138,7 @@ fn workflow_text(o: &Env, run: &Run) -> Result<String, String> {
     if run.path.is_empty() || run.path.starts_with('-') || run.path.contains("..") {
         return Err("the run names no workflow file".into());
     }
-    if !is_hex(&run.sha) {
+    if !agent_core::forge::is_sha(&run.sha) {
         return Err("the run's sha is not a commit id".into());
     }
     let dir = clone_of(o, run)?;

@@ -629,13 +629,9 @@ fn one(argv: Vec<String>) -> Vec<Step> {
     }]
 }
 
-fn strings(v: &[&str]) -> Vec<String> {
-    v.iter().map(|s| s.to_string()).collect()
-}
-
 /// `notes projects <flag> <project> --profile <profile>`, the head every project row's argv shares.
 fn notes_projects(flag: &str, args: &Args) -> Vec<String> {
-    strings(&[
+    sa::argv(&[
         "notes",
         "projects",
         flag,
@@ -699,7 +695,7 @@ fn build_release(_: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
 }
 
 fn build_promote(_: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
-    Ok(one(strings(&["settings", "promote", &args["target"]])))
+    Ok(one(sa::argv(&["settings", "promote", &args["target"]])))
 }
 
 /// Renew (or take) the lease, then say who holds it: the status is a read, so its failure does not
@@ -707,12 +703,12 @@ fn build_promote(_: &Def, args: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
 fn build_renew(_: &Def, _: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     Ok(vec![
         Step {
-            argv: strings(&["fleet-lease", "renew"]),
+            argv: sa::argv(&["fleet-lease", "renew"]),
             check: true,
             ok: &[],
         },
         Step {
-            argv: strings(&["fleet-lease", "status"]),
+            argv: sa::argv(&["fleet-lease", "status"]),
             check: false,
             ok: &[],
         },

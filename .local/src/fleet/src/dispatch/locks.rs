@@ -17,6 +17,7 @@ use crate::call::{need, say, Call};
 use crate::clock;
 use crate::ere::{word_char, Ere};
 use crate::json::{self, Value};
+use agent_core::store::dispatch_dir;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -335,7 +336,7 @@ fn closed_prs() -> HashSet<String> {
 
 /// The file lists a pass keeps, so 20 items are no git or forge call each.
 ///
-/// Machine-local, never under `sys::dir()`: that store is synced, and worktree names repeat across
+/// Machine-local, never under `dispatch_dir()`: that store is synced, and worktree names repeat across
 /// machines, so two hosts rewriting one list stopped hp-victus's sync on a conflict (ar-11100).
 struct Lists(PathBuf);
 
@@ -524,7 +525,7 @@ fn locked(line: &str) -> Option<&str> {
 
 /// Each lock an active item holds, as (slug, key).
 pub(super) fn holders(active: &[Value]) -> Vec<(String, String)> {
-    let dir = sys::dir();
+    let dir = dispatch_dir();
     let marks = Marks::load(&dir);
     let lists = Lists(Path::new(&super::worker::state_dir()).join("lock-files"));
     let root = agent_core::session::home().join(".worktrees");

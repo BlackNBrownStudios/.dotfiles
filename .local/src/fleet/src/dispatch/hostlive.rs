@@ -26,6 +26,7 @@ use crate::json::Value;
 use agent_core::cmd::unit_part;
 use agent_core::files::touch;
 use agent_core::live;
+use agent_core::store::dispatch_dir;
 use agent_core::tmux::has_session;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -78,7 +79,7 @@ pub(crate) const OPS: &Ops = &[
         Ok(text_out(&at.replay_of()))
     }),
     ("reap-replays", &[], 0, |_| {
-        reap_replays(&sys::dir().join("replay"));
+        reap_replays(&dispatch_dir().join("replay"));
         Ok(0)
     }),
 ];
@@ -101,7 +102,7 @@ fn whole(s: &str) -> Option<i64> {
 /// `<dispatch dir>/<kind>/<name>`, its directory made. One that cannot be made is a mark not written,
 /// as the bash's was, and the next reap writes it.
 fn state_file(kind: &str, name: &str) -> PathBuf {
-    let dir = sys::dir().join(kind);
+    let dir = dispatch_dir().join(kind);
     let _ = std::fs::create_dir_all(&dir);
     dir.join(name)
 }
@@ -291,7 +292,7 @@ fn down(run: &Run, answer: &str) -> Option<Down> {
     }
     // A start that is empty or does not parse is no witness of either.
     let started = clock::epoch_of(run.started)?;
-    let seen = mtime(&sys::dir().join("host-live").join(run.slug));
+    let seen = mtime(&dispatch_dir().join("host-live").join(run.slug));
     let boot = if run.host == hosts::this_host() {
         here_btime()
     } else {

@@ -105,7 +105,7 @@ fn capability<'a>(
 /// project before dev or off. On 2026-12-03 nine rows of one app the human answered take-all on 12-01 still sat on
 /// their sheet, and on 12-05 fourteen did, behind a full queue (ar-7495).
 fn take(gates: &Gates) {
-    if sys::var("GATES_FAILED").is_some() || verbs::held("promote") {
+    if crate::env_set("GATES_FAILED").is_some() || verbs::held("promote") {
         return;
     }
     let Some(board) = feed::feed_text().and_then(|t| json::parse(&t)) else {
@@ -129,7 +129,7 @@ fn take(gates: &Gates) {
     let (Some(kinds), Ok(verdicts)) = (kinds, latest()) else {
         return;
     };
-    let doc = sys::var("DISPATCH_CAPABILITIES_DOC").map(Into::into);
+    let doc = crate::env_set("DISPATCH_CAPABILITIES_DOC").map(Into::into);
     let doc = doc.or_else(|| Some(crate::front::local().ok()?.join("src/docs/capabilities.md")));
     let keys = agent_core::capabilities::keys(&doc.unwrap_or_default());
     let (skip, words) = (

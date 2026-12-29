@@ -430,8 +430,8 @@ pub(super) fn lane_sandbox(args: &[String]) -> i32 {
         say(TOOL, "usage: fleet-dispatch lane-sandbox CWD");
         return 2;
     };
-    let name = sys::var("DISPATCH_SANDBOX_PROFILE").unwrap_or_default();
-    let token = sys::var("DISPATCH_SANDBOX_GH_TOKEN_FILE").unwrap_or_default();
+    let name = crate::env_set("DISPATCH_SANDBOX_PROFILE").unwrap_or_default();
+    let token = crate::env_set("DISPATCH_SANDBOX_GH_TOKEN_FILE").unwrap_or_default();
     let built = match name.as_str() {
         "" => Ok((String::new(), String::new())),
         _ => held_lane(&name, &token, cwd),

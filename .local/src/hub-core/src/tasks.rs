@@ -1045,7 +1045,7 @@ pub fn is_row_id(s: &str) -> bool {
 }
 
 /// A value a form left blank is no value.
-fn given(v: &Option<String>) -> Option<&str> {
+pub fn given(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|s| !s.is_empty())
 }
 

@@ -709,13 +709,68 @@ tsx() { { printf 'const own = "%s";\n' "$1"; printf '%s\n' "${@:2}"; } >"$R/$1";
   assert_line 'demo_blocks=0'
 }
 
+# same <file> <name> <param> <literal> -> a Rust fn whose body is the same whatever its name and its parameter's are
+same() { printf 'pub fn %s(%s: &str) -> String {\n    %s.trim().trim_end_matches("%s").to_lowercase()\n}\n' "$2" "$3" "$3" "$4" >"$R/$1"; }
+
+@test "stock: one body under two names is a bodies group, listed by --bodies; another literal or a one-word body is not (ar-12028)" {
+  same a.rs clean s /; same b.rs tidy path /; same c.rs strip s :
+  printf 'fn one(v: u8) -> u8 {\n    v + 1\n}\n' >"$R/d.rs"; printf 'fn next(n: u8) -> u8 {\n    n + 1\n}\n' >"$R/e.rs"
+  commit
+  run "$SG" --stock --name r "$R"
+  assert_success
+  assert_line 'r_bodies=1'
+  assert_line 'r_functions=0'
+  assert_line 'r_sites=0'
+  run "$SG" --bodies "$R"
+  assert_output 'a.rs:1 clean = b.rs:1 tidy'
+}
+
+@test "stock: a bodies count over its baseline line, or with none, fails --check (ar-12028)" {
+  same a.rs clean s /; same b.rs tidy path /; commit
+  printf 'r_functions=0\nr_constants=0\nr_blocks=0\nr_sites=0\n' >"$BATS_TEST_TMPDIR/base"
+  run "$SG" --stock --name r --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
+  assert_failure 1
+  assert_line 'over r_bodies 1 (no baseline line)'
+  echo 'r_bodies=1' >>"$BATS_TEST_TMPDIR/base"
+  run "$SG" --stock --name r --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
+  assert_success
+}
+
+@test "stock: a TypeScript function whose signature holds a multi-line type is read to its own end, so two bodies stay two (ar-12028)" {
+  printf 'export function put({\n  url,\n}: {\n  url: string;\n}) {\n  return send("PUT", url, headers(), timeout);\n}\n' >"$R/a.ts"
+  printf 'export function post({\n  url,\n}: {\n  url: string;\n}) {\n  return send("POST", url, headers(), timeout);\n}\n' >"$R/b.ts"
+  commit
+  run "$SG" --bodies "$R"
+  assert_success
+  assert_output ''
+  printf 'export function push({\n  url,\n}: {\n  url: string;\n}) {\n  return send("PUT", url, headers(), timeout);\n}\n' >"$R/c.ts"
+  commit
+  run "$SG" --bodies "$R"
+  assert_output 'a.ts:1 put = c.ts:1 push'
+}
+
+@test "copy: a function with the body of one under another name is listed, in its own file too; a move or a rename is not (ar-12028)" {
+  cnf 'block-lines 6'; same a.rs clean s /; a=$(commit)
+  same b.rs tidy path /; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'b.rs:1 copy function tidy, the same body as clean at a.rs:1'
+  git -C "$R" rm -q a.rs; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$c"
+  assert_success
+  same t tidy2 path /; { cat "$R/b.rs"; cat "$R/t"; } >"$R/n"; mv "$R/n" "$R/b.rs"; rm "$R/t"; d=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$c" "$d"
+  assert_failure 1
+  assert_output 'b.rs:4 copy function tidy2, the same body as tidy at b.rs:1'
+}
+
 @test "stock: --check holds the counts to the baseline: over fails, under says lower, no line fails" {
   stock_repo
-  printf '# baseline\ndemo_functions=1\ndemo_constants=1\ndemo_blocks=1\ndemo_sites=3\n' >"$BATS_TEST_TMPDIR/base"
+  printf '# baseline\ndemo_functions=1\ndemo_constants=1\ndemo_blocks=1\ndemo_sites=3\ndemo_bodies=0\n' >"$BATS_TEST_TMPDIR/base"
   run --separate-stderr "$SG" --stock --name demo --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
   assert_success
   refute_output --partial 'over '
-  printf 'demo_functions=1\ndemo_constants=1\ndemo_blocks=1\ndemo_sites=5\n' >"$BATS_TEST_TMPDIR/base"
+  printf 'demo_functions=1\ndemo_constants=1\ndemo_blocks=1\ndemo_sites=5\ndemo_bodies=0\n' >"$BATS_TEST_TMPDIR/base"
   run --separate-stderr "$SG" --stock --name demo --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
   assert_success
   assert_line 'lower demo_sites to 3'
@@ -742,7 +797,7 @@ tsx() { { printf 'const own = "%s";\n' "$1"; printf '%s\n' "${@:2}"; } >"$R/$1";
   assert_success
   assert_line 'demo_fn_over_cap=2'
   # no baseline line for it is no `over`: its bar is kpi.rs FN_OVER_CAP
-  printf 'demo_functions=0\ndemo_constants=0\ndemo_blocks=0\ndemo_sites=0\n' >"$BATS_TEST_TMPDIR/base"
+  printf 'demo_functions=0\ndemo_constants=0\ndemo_blocks=0\ndemo_sites=0\ndemo_bodies=0\n' >"$BATS_TEST_TMPDIR/base"
   run --separate-stderr "$SG" --stock --name demo --check --baseline "$BATS_TEST_TMPDIR/base" "$R"
   assert_success
   refute_output --partial 'over demo_fn_over_cap'

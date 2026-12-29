@@ -830,7 +830,7 @@ fn mirror_sync(c: &Call, repo: &str, sha: &str, base: &str) -> Result<i32, Strin
 /// One op of this module.
 pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     let n = super::cli::arity(&OPS, &c.op).unwrap_or(0);
-    super::cli::words(c, n)?;
+    c.takes_words(n)?;
     let w = |i: usize| c.words[i].as_str();
     let pr = Pr::of(c);
     if pr.fj.is_empty() && FORGEJO_ONLY.contains(&c.op.as_str()) {

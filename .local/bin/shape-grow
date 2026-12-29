@@ -3,7 +3,7 @@
 
 Usage: shape-grow [-C <dir>] [--body <file>] [--conf <file>] <base> <head>
        shape-grow --stock [--conf <file>] [--name <repo>] [--ref <ref>] [--check [--baseline <file>]] [<dir>...]
-       shape-grow --long [--ref <ref>] [<dir>]
+       shape-grow --long|--bodies [--ref <ref>] [<dir>]
        shape-grow --coupling [-C <dir>] [<ref>]
 
 Grow: for each Python, shell or Rust file the change touches, measures every function at <base> and
@@ -20,7 +20,8 @@ Copy: only in a repo whose <base> has COPY_CONF, and over the code files of <hea
 languages; a .bats file only as test code, below). Prints `path:line copy <what>, also <path>:<line>` for each copy the
 change adds of code that already exists: a function name it defines that another file of its language defines (in Rust,
 where namesakes in two modules mostly do other jobs, only one whose body is 85% alike, the stock's rule, and
-that was not already that alike at <base>, where a moved one is read in the file it left); an
+that was not already that alike at <base>, where a moved one is read in the file it left); a function it adds or edits
+into the body another name already has (.local/lib/same_body.py: only the name, visibility and parameters' names differ); an
 UPPER_CASE constant it assigns that another file assigns the same value; a run of `block-lines`
 significant lines it adds whole that stands elsewhere, or adds part of that stands in another file the change leaves that run alone in (an edit made alike in two files that shared a block adds no copy; blank, comment, import and keyword-only lines do
 not count; a constant a changed file stops defining was moved, and the constants in the `# >>> tool libs` block each tool entry carries are no copy; a Rust file stops at its `#[cfg(test)]` module, and a `tests.rs` or `tests/` file is that module split out, never indexed, a crate's `tests/` dir aside). A path the conf calls `test` is
@@ -50,8 +51,7 @@ lines of Rust while fleet-dispatch's bash still grew by 3,728, since nothing sto
 --coupling prints each pair's ratcheted call sites (`edge A -> B n`), each tool's writes (`upper
 T n`) and its bash code lines (`bash T n`) at <ref> (HEAD): the debt that only shrinks. Why: the fleet tools call each other up and across layers, dispatch and
 the queue both ways, and fleet-dispatch's functions pass state in global writes, so a change to one
-runs code nobody reviewed with it (plan pasted-content-id-e0d8-92-plan-cheerful-stardust, P1; the
-map and the counts at its base are that plan, "Concern map at 24381e1e9").
+runs code nobody reviewed with it (plan pasted-content-id-e0d8-92-plan-cheerful-stardust, P1).
 
 Escape: only a copy and grown fleet bash have one. --body names a file, or - for stdin (the PR body; pre-push passes the pushed
 commit messages), whose lines "Dup: <row id> <name or path>..." cover the copies they list (a copy's name is
@@ -79,14 +79,14 @@ function or block moved is no copy, unless the move rewrites a Rust one into a c
 grow check, 85% of the dotfiles ones on 10 functions. Why: 2026-11-18 ci-runner-governor's decide()
 grew from 34 to 269 lines across 35 sessions, each PR adding a few lines to one function, and no
 review read the whole function; the 11-18 re-review found 9 new copies hours after a 15-phase
-cleanup (plan everything-should-wondrous-snail). The file cap, 2026-11-29: the function cap never
-stopped a file, so fleet-dispatch grew from 6,353 to 11,016 lines in the 11 days after it shipped,
-each PR adding small functions (plan pasted-content-id-e0d8-92-plan-cheerful-stardust, P0).
+cleanup. The file cap, 2026-11-29: the function cap never stopped a file, so fleet-dispatch grew from
+6,353 to 11,016 lines in the 11 days after it shipped, each PR adding small functions.
 
 Stock: --stock counts the copies already in each repo's HEAD tree (default: the current directory), with
 the same indexes the copy check uses, never a second checker. It prints `<repo>_functions=N`,
 `<repo>_constants=N`, `<repo>_blocks=N` (function names, constant pairs and block clusters that have a copy) and
-`<repo>_sites=N` (the copies to remove so one of each is left, over all three). A copy is: a function
+`<repo>_sites=N` (the copies to remove so one of each is left, over all three), and `<repo>_bodies=N`, the groups of
+functions with one body under two or more names (same_body.py), which --bodies lists. A copy is: a function
 name another file of its language defines with a body 85% alike (2 or more body lines; Rust counts here, where a
 body that differs keeps a namesake out), a constant
 assigned the same value in another file, a run of `block-lines` significant lines that stands in another
@@ -99,8 +99,7 @@ bar is FN_OVER_CAP in kpi.rs, so --check leaves it out. --long lists those funct
 else ~/.config/agentctl/copy-stock-baseline: `key=N` lines, `#` comments, the format of ledger-baseline)
 and prints `over <key> ...` for a count above its line or with none, and `lower <key> to N` for one
 below it; it exits 1 on any `over`. A count may only shrink: lower its baseline line in the PR that
-removes copies. Counts are heuristic (a namesake of a hand-run tool is a hit), so each phase of plan
-ar-5497 verifies a site before it edits it.
+removes copies. Counts are heuristic (a namesake of a hand-run tool is a hit): verify a site before you edit it.
 
 Python is measured with ast. Shell and Rust end a function at the first later line that closes a
 brace at the definition's own indent (rustfmt and this repo's shell style both do that). That is
@@ -117,14 +116,14 @@ from difflib import SequenceMatcher
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', 'lib'))
 from rust_tests import heads_import, heads_test_module, is_rust_test_file  # noqa: E402
-from shape_conf import COPY_CONF, COUPLING_CONF, conf_lines, parse_copy_conf, parse_coupling_conf  # noqa: E402
+from same_body import body_keys, renamed_copies, same_bodies  # noqa: E402
+from shape_conf import COPY_CONF, COUPLING_CONF, SIZE_CONF, cap_for, parse_copy_conf, parse_coupling_conf, parse_size_conf, read_baseline  # noqa: E402
 
 # Every git call below reads the local object store only: in a blob:none partial clone git would otherwise fetch
 # each missing blob on its own, which hung agent-land for 2h+ (ar-8985). A blob it lacks reads as missing or errors.
 os.environ['GIT_NO_LAZY_FETCH'] = '1'
 
 LIMIT = 150
-SIZE_CONF = '.config/shape-grow/size.conf'
 MAX_BLOB = 1 << 20
 
 # Shell: "name() {", "function name {" or "function name() {", the brace on the line or the next.
@@ -290,7 +289,8 @@ def indent_funcs(text, pattern, lang):
         elif g[3] and g[3].rstrip().endswith('}'):
             out.append((name, i + 1, 1, top))  # f() { ...; } on one line
             continue
-        close = re.compile('^' + re.escape(indent) + r'\}')
+        # in TypeScript a type inside a signature closes at the indent too: `}: {`, `}, ctx: X) {`, `}> {`
+        close = re.compile('^' + re.escape(indent) + (r'\}(?!\s*[):,>\]|&])' if lang == 'x' else r'\}'))
         for k in range(i + 1, len(lines)):
             if close.match(lines[k]):
                 length = k - i + 1
@@ -337,22 +337,6 @@ def changed(status):
         else:
             yield parts[i + 1], parts[i + 1]
             i += 2
-
-
-def parse_size_conf(text):
-    """SIZE_CONF -> {'files': [(cap, [glob])], 'functions': [(cap, [glob])]}, in file order."""
-    conf = {'files': [], 'functions': []}
-    for n, raw, line in conf_lines(text):
-        if line[0] in conf and len(line) >= 3 and line[1].isdigit() and int(line[1]) > 0:
-            conf[line[0]].append((int(line[1]), line[2:]))
-        else:
-            raise ValueError(f'{SIZE_CONF}:{n}: not "files <n> <glob>..." or "functions <n> <glob>...": {raw.strip()}')
-    return conf
-
-
-def cap_for(rules, path, default=None):
-    """The cap of the first rule with a glob matching path, else default."""
-    return next((n for n, globs in rules if any(fnmatch.fnmatchcase(path, g) for g in globs)), default)
 
 
 def line_count(text):
@@ -782,6 +766,13 @@ def block_copies(files, tree, added, base, cwd, conf, others=1, read=kind):
     return hits
 
 
+def renamed_hits(files, tree, base, head, cwd, conf):
+    """The functions the change adds or edits into the body of one with another name (same_body.renamed_copies)."""
+    was = {p: (lang, t) for w, p in files + deleted(base, head, cwd) if (lang := kind(w, t := blob(base, w, cwd)))}
+    now = {p: tree[p] for _, p in files if p in tree}
+    return renamed_copies(key_index(was, conf), key_index(now, conf), lambda: key_index(tree, conf))
+
+
 def copy_hits(files, base, head, cwd, conf_text=None):
     text = blob(base, COPY_CONF, cwd) if conf_text is None else conf_text
     if not text:
@@ -802,7 +793,7 @@ def copy_hits(files, base, head, cwd, conf_text=None):
     if not files:
         return hits
     return (func_copies(files, tree, moved, base, cwd, conf) + body_copies(files, tree, moved_rs, base, cwd, conf)
-            + const_copies(files, tree, base, cwd, conf, moved_c)
+            + const_copies(files, tree, base, cwd, conf, moved_c) + renamed_hits(files, tree, base, head, cwd, conf)
             + block_copies(files, tree, added_lines(base, head, cwd), base, cwd, conf) + hits)
 
 
@@ -1209,18 +1200,27 @@ def stock_body(lang, text, line, length):
     return out
 
 
-def top_bodies(path, lang, text, conf):
-    """name -> (first line, body text cut to STOCK_CHARS) per top function whose first definition in the file
-    has a body (stock_body) of 2+ lines, conf names left out: the sites the stock and body_copies compare."""
-    out, seen = {}, set()
+def top_functions(path, lang, text, conf):
+    """(name, line, length) per top function's first definition in the file, conf names left out."""
+    seen = set()
     for name, line, length, top in (indent_funcs(text, TS_DEF, 'x') if lang == 'x' else funcs(path, text, lang)):
-        if not top or name in seen or ignored(name, conf):
-            continue
-        seen.add(name)
-        body = stock_body(lang, text, line, length)
-        if len(body) >= 2:
-            out[name] = (line, '\n'.join(body)[:STOCK_CHARS])
-    return out
+        if top and name not in seen and not ignored(name, conf):
+            seen.add(name)
+            yield name, line, length
+
+
+def top_bodies(path, lang, text, conf):
+    """name -> (first line, body text cut to STOCK_CHARS) per top_functions one whose body (stock_body) has 2+ lines:
+    the sites the stock and body_copies compare."""
+    found = ((name, line, stock_body(lang, text, line, length)) for name, line, length in top_functions(path, lang, text, conf))
+    return {name: (line, '\n'.join(body)[:STOCK_CHARS]) for name, line, body in found if len(body) >= 2}
+
+
+def key_index(tree, conf):
+    """{(lang, path): body_keys} over the files of <tree> whose functions are read."""
+    return {(lang, path): body_keys(lang, ((name, line, stock_body(lang, text, line - 1, length + 1))
+                                           for name, line, length in top_functions(path, lang, text, conf)))
+            for path, (lang, text) in tree.items() if lang != 'x' or not path.endswith('.cs')}
 
 
 def alike(a, b):
@@ -1312,14 +1312,21 @@ def repo_name(cwd):
     return re.sub(r'[^a-z0-9]+', '_', base.lower()).strip('_') or 'repo'
 
 
-def stock_counts(cwd, name, conf_text=None, ref='HEAD'):
-    """[(key, count)] for the tree at <ref> of the repo in cwd: three kinds counted as the audit did (function
-    names, constant pairs, block clusters) and `sites`, every copy to remove, which also falls when a third copy goes."""
+def stock_tree(cwd, conf_text=None, ref='HEAD'):
+    """(code_tree, copy conf) the stock counts at <ref>: the repo's COPY_CONF there, else the defaults."""
     text = conf_text if conf_text is not None else blob(ref, COPY_CONF, cwd)
     conf = parse_copy_conf(text) if text else {'names': [], 'skip': list(STOCK_SKIP), 'block': 6}
-    tree = code_tree(ref, cwd, conf['skip'] + conf.get('test', []), stock=True)
+    return code_tree(ref, cwd, conf['skip'] + conf.get('test', []), stock=True), conf
+
+
+def stock_counts(cwd, name, conf_text=None, ref='HEAD'):
+    """[(key, count)] for the tree at <ref> of the repo in cwd: three kinds counted as the audit did (function
+    names, constant pairs, block clusters), `sites`, every copy to remove, which also falls when a third copy goes,
+    and `bodies`, the groups of functions with one body under two names, outside `sites`."""
+    tree, conf = stock_tree(cwd, conf_text, ref)
     (fn, fx), (cn, cx), (bn, bx) = function_stock(tree, conf), constant_stock(tree, conf), block_stock(tree, conf)
-    return [(f'{name}_functions', fn), (f'{name}_constants', cn), (f'{name}_blocks', bn), (f'{name}_sites', fx + cx + bx)]
+    return [(f'{name}_functions', fn), (f'{name}_constants', cn), (f'{name}_blocks', bn), (f'{name}_sites', fx + cx + bx),
+            (f'{name}_bodies', len(same_bodies(key_index(tree, conf))))]
 
 
 def long_functions(cwd, ref='HEAD'):
@@ -1335,7 +1342,15 @@ def long_functions(cwd, ref='HEAD'):
     return sorted(out, key=lambda o: (-o[0], o[1], o[2]))
 
 
-def long_main(argv):
+def long_lines(cwd, ref):
+    return [f'{length} {path}:{line} {name}' for length, path, line, name in long_functions(cwd, ref)]
+
+
+def body_lines(cwd, ref):
+    return [' = '.join(f'{path}:{line} {name}' for path, line, name in g) for g in same_bodies(key_index(*stock_tree(cwd, None, ref)))]
+
+
+def list_main(argv, lines_of):
     ref, dirs = 'HEAD', []
     while argv:
         if argv[0] == '--ref' and len(argv) > 1:
@@ -1345,19 +1360,9 @@ def long_main(argv):
             return 2
         else:
             dirs, argv = [argv[0]], argv[1:]
-    for length, path, line, name in long_functions(dirs[0] if dirs else '.', ref):
-        print(f'{length} {path}:{line} {name}')
+    for line in lines_of(dirs[0] if dirs else '.', ref):
+        print(line)
     return 0
-
-
-def read_baseline(path):
-    out = {}
-    with open(path, encoding='utf-8') as f:
-        for raw in f:
-            m = re.match(r'^([a-z0-9_]+)=(\d+)\s*$', raw.split('#', 1)[0].strip() + '\n')
-            if m:
-                out[m.group(1)] = int(m.group(2))
-    return out
 
 
 def stock_check(counts, base):
@@ -1439,8 +1444,8 @@ def escapes(body):
 def main(argv):
     if argv and argv[0] == '--stock':
         return stock_main(argv[1:])
-    if argv and argv[0] == '--long':
-        return long_main(argv[1:])
+    if argv and argv[0] in ('--long', '--bodies'):
+        return list_main(argv[1:], long_lines if argv[0] == '--long' else body_lines)
     if argv and argv[0] == '--coupling':
         return coupling_main(argv[1:])
     cwd, body, conf = '.', '', None

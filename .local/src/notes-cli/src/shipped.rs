@@ -70,7 +70,7 @@ impl Family {
                 .filter_map(|l| {
                     let (n, sha) = l.split_once('\t')?;
                     let sha = sha.trim();
-                    if !is_sha(sha) {
+                    if !agent_core::forge::is_sha(sha) {
                         return None;
                     }
                     Some((n.trim().parse().ok()?, sha.to_string()))
@@ -223,12 +223,7 @@ pub(crate) fn commit_of(line: &str) -> Option<String> {
         .split_whitespace()
         .find_map(|t| t.strip_prefix("commit:"))
         .map(|c| c.trim_end_matches([')', ',', ';', ':', '.']).to_string())
-        .filter(|c| is_sha(c))
-}
-
-/// A hex SHA of 7 or more digits: the only value read from a row or a file that reaches git.
-fn is_sha(c: &str) -> bool {
-    c.len() >= 7 && c.bytes().all(|b| b.is_ascii_hexdigit())
+        .filter(|c| agent_core::forge::is_sha(c))
 }
 
 /// The repo of the first `pr:<repo>#<n>` the row's marker names; `None` for a bare `pr:<n>`.

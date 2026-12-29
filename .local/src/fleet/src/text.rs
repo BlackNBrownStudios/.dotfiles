@@ -32,6 +32,20 @@ pub fn dash(s: &str) -> &str {
     }
 }
 
+/// What follows the first `/`: a branch without its remote, a tmux target without its server.
+pub fn after_slash(s: &str) -> &str {
+    s.split_once('/').map_or(s, |(_, rest)| rest)
+}
+
+/// ` (note)` after a line's main text, nothing for an empty note.
+pub fn paren(note: &str) -> String {
+    if note.is_empty() {
+        String::new()
+    } else {
+        format!(" ({note})")
+    }
+}
+
 /// The records of `text` as awk reads them: split on `\n` alone, so a `\r` stays and a blank one is
 /// kept; none of an empty text.
 pub fn records(text: &str) -> impl Iterator<Item = &str> {

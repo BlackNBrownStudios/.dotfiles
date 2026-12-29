@@ -82,16 +82,6 @@ fn last_seg(s: &str) -> Option<&str> {
     (!s.is_empty()).then(|| s.rsplit('/').next().unwrap_or(s))
 }
 
-/// A key as jq's `.key // ""` reads it, as text.
-fn or_empty(v: &Value, k: &str) -> String {
-    let x = v.at(k);
-    if x.truthy() {
-        x.text()
-    } else {
-        String::new()
-    }
-}
-
 /// `match("/([^/]*?\\.md)"; "g") | .captures[0].string`: each `/<name>.md` in `t`, to the first
 /// `.md` after the slash, left to right.
 fn md_names(t: &str) -> Vec<&str> {
@@ -220,7 +210,7 @@ struct Shared<'a> {
 impl<'a> Shared<'a> {
     fn new(i: &Input<'a>) -> Shared<'a> {
         let byrow = keyed_by(i.items, |it| {
-            let r = or_empty(it, "row");
+            let r = json::text_at(it, "row");
             r.contains(':').then_some(r)
         });
         let act: Vec<(&Value, Item)> = i
@@ -285,7 +275,7 @@ impl<'a> Shared<'a> {
             .iter()
             .filter(|(it, _)| it.at("project") == project)
             .filter(|(it, n)| {
-                let p = or_empty(it, "plan");
+                let p = json::text_at(it, "plan");
                 !p.is_empty()
                     && !last_seg(&p).is_some_and(|b| self.pb.contains(b))
                     && self
@@ -415,7 +405,7 @@ fn leaf_epics<'v>(
         for _ in 0..3 {
             let par = by_id
                 .get(&id)
-                .map(|r| or_empty(r, "parent"))
+                .map(|r| json::text_at(r, "parent"))
                 .unwrap_or_default();
             if par.is_empty() {
                 return None;

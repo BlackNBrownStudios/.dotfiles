@@ -29,14 +29,6 @@ pub(super) fn arity(ops: &[(&str, usize)], op: &str) -> Option<usize> {
     ops.iter().find(|(o, _)| *o == op).map(|(_, n)| *n)
 }
 
-pub(super) fn words(c: &Call, n: usize) -> Result<(), String> {
-    if c.words.len() == n {
-        Ok(())
-    } else {
-        Err(format!("{} takes {n} word(s), got {}", c.op, c.words.len()))
-    }
-}
-
 /// The flags OP takes.
 pub(super) fn takes(op: &str, k: &str) -> bool {
     match op {

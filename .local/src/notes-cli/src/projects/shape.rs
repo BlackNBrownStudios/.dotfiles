@@ -13,13 +13,6 @@ pub(super) fn lane_line(p: &Profile, target: &Path, name: &str) -> String {
     format!("- [[{}|{}]]", config::wikilink(&p.root, target), name)
 }
 
-/// The index-lane link target for a project dir: its working sheet if it has one, else
-/// `summary.md` — so the hub `## Current` lane (and thus the daily note) point at the
-/// editable sheet, not the machine cockpit.
-pub(super) fn lane_target(dir: &Path) -> PathBuf {
-    editable_sheet(dir).unwrap_or_else(|| dir.join("summary.md"))
-}
-
 /// Real (non-placeholder) entries in a lane.
 pub(super) fn lane_entries(content: &str, heading: &str) -> Vec<String> {
     md::section_lines(content, heading)
@@ -115,7 +108,7 @@ pub(super) fn add_to_lane(
         for (n, summary) in daily::discover_project_dirs(p) {
             if !n.eq_ignore_ascii_case(name) {
                 let dir = summary.parent().unwrap_or(&summary);
-                lines.push(lane_line(p, &lane_target(dir), &n));
+                lines.push(lane_line(p, &front_page(dir), &n));
             }
         }
     }
@@ -310,7 +303,7 @@ pub fn new_project(p: &Profile, log: &Logger, name: &str, o: &Overlays) -> Resul
     if !existed {
         if let Some(idx) = &p.project_index {
             let content = fs::read_to_string(idx).unwrap_or_default();
-            let content = add_to_lane(p, &content, "Current", &lane_target(&dir), name);
+            let content = add_to_lane(p, &content, "Current", &front_page(&dir), name);
             fs::write(idx, content)?;
         }
     }

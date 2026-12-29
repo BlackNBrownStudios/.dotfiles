@@ -21,6 +21,7 @@ use crate::dispatch_constants::{
     DISPATCH_ROLLUP_BOARD, DISPATCH_ROLLUP_DAYS, DISPATCH_ROLLUP_MIN, DISPATCH_ROLLUP_TAGS,
 };
 use crate::json::{self, Value};
+use agent_core::store::dispatch_dir;
 use std::io::ErrorKind;
 
 struct Pass {
@@ -252,7 +253,7 @@ fn retire(p: &Pass) -> bool {
 }
 
 fn pass(p: &Pass) -> i32 {
-    let f = sys::dir().join("rollup.tsv");
+    let f = dispatch_dir().join("rollup.tsv");
     let mut stamps = stamps_of(&String::from_utf8_lossy(
         &std::fs::read(&f).unwrap_or_default(),
     ));

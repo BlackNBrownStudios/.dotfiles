@@ -195,7 +195,7 @@ impl Rules {
             sys::EX_CONFIG
         };
         let classes = sys::or_home("DISPATCH_CLASSES", ".config/fleet-dispatch/classes.json");
-        let cleanup_not = sys::var("DISPATCH_CLEANUP_NOT").or_else(|| {
+        let cleanup_not = crate::env_set("DISPATCH_CLEANUP_NOT").or_else(|| {
             let v = json::parse(&std::fs::read_to_string(&classes).ok()?)?;
             Some(key_text(v.at("tier3"), "cleanup_not")).filter(|s| !s.is_empty())
         });
@@ -328,7 +328,7 @@ fn read_gates(tags: &[String], pass: &str) -> Result<Gates, String> {
             return Ok(gates);
         }
     }
-    let hold = sys::var("DISPATCH_AGENT_HOLD").or_else(|| {
+    let hold = crate::env_set("DISPATCH_AGENT_HOLD").or_else(|| {
         let bin = crate::front::local().ok()?.join("bin/agent-hold");
         Some(bin.to_string_lossy().into_owned())
     });
@@ -620,7 +620,7 @@ impl Refused<'_> {
             ("hold", Value::Bool(true)),
             ("at", s(&clock::local_is(clock::now()))),
         ]);
-        let file = sys::var("VERDICTS").map_or_else(
+        let file = crate::env_set("VERDICTS").map_or_else(
             crate::dispatch_conf::verdicts_file,
             std::path::PathBuf::from,
         );

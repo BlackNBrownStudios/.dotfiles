@@ -22,6 +22,7 @@ use std::time::Duration;
 
 /// The agent row a `Snapshot` carries, so a caller needs no agent-panel dependency of its own.
 pub use agent_core::agent::Agent;
+pub use agent_core::cmd::argv;
 use agent_core::{account, agent, dialog, tmux};
 use serde::Serialize;
 
@@ -330,11 +331,6 @@ pub fn plan(
             vec![step(&["agent-queue", "drop", slug])]
         }
     })
-}
-
-/// A command as `Runner::run` takes it.
-pub fn argv(args: &[&str]) -> Vec<String> {
-    args.iter().map(|a| a.to_string()).collect()
 }
 
 /// How long agent-web waits on one command before it answers (`answer_within`), so a hung CLI (a

@@ -40,7 +40,6 @@ use super::{probes, tick, verbs, waits};
 use crate::call::{emit, front, need, Call};
 use crate::hosts;
 use crate::json;
-use std::io::Write;
 use std::path::Path;
 
 pub use crate::call::EX_USAGE;
@@ -51,14 +50,6 @@ const NO_ANSWER: i32 = 1; // mechanism: the exit code a caller's `if` reads as n
 /// The flags the op was given, refused when one is outside `allowed`.
 fn only(c: &Call, allowed: &[&str]) -> Result<(), String> {
     c.refuse_unless(|k| allowed.contains(&k))
-}
-
-fn exactly(c: &Call, n: usize) -> Result<(), String> {
-    if c.words.len() == n {
-        Ok(())
-    } else {
-        Err(format!("{} takes {n} word(s), got {}", c.op, c.words.len()))
-    }
 }
 
 fn between(c: &Call, lo: usize, hi: usize) -> Result<(), String> {
@@ -75,7 +66,7 @@ fn between(c: &Call, lo: usize, hi: usize) -> Result<(), String> {
 
 /// Exactly `n` words, as an array.
 fn words<const N: usize>(c: &Call) -> Result<[&str; N], String> {
-    exactly(c, N)?;
+    c.takes_words(N)?;
     Ok(std::array::from_fn(|i| c.words[i].as_str()))
 }
 
@@ -86,11 +77,6 @@ fn yes(b: bool) -> i32 {
     } else {
         NO_ANSWER
     }
-}
-
-/// Output that is already whole lines, each with its newline (none for no answer).
-fn put(text: &str) {
-    let _ = std::io::stdout().lock().write_all(text.as_bytes());
 }
 
 pub fn run(args: &[String]) -> i32 {
@@ -111,7 +97,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         }
         "publish" => {
             only(c, &["--state"])?;
-            exactly(c, 0)?;
+            c.takes_words(0)?;
             driver::publish::all(Path::new(need(c, "--state")?), &hosts::roster_text());
             Ok(0)
         }
@@ -152,7 +138,7 @@ fn pass_of<'a>(c: &'a Call, conf: &'a Conf) -> Result<Pass<'a>, String> {
 
 fn collect_op(c: &Call, conf: &Conf) -> Result<i32, String> {
     only(c, &["--cache", "--close-self"])?;
-    exactly(c, 0)?;
+    c.takes_words(0)?;
     let me = c.flag("--close-self").unwrap_or_default();
     let cfg = conf.collect(need(c, "--cache")?, me)?;
     collect::run(&cfg, &mut std::io::stdout().lock())?;
@@ -241,7 +227,7 @@ fn bucket_op(c: &Call, conf: &Conf) -> Result<i32, String> {
         "finished" => yes(bucket::session_finished(&Facts::new(&c.words), &rule)),
         "blockers" => {
             let (ids, rest) = c.words.split_first().ok_or("blockers needs its words")?;
-            put(&bucket::work_blockers(ids, &Facts::new(rest), &rule));
+            crate::call::put(&bucket::work_blockers(ids, &Facts::new(rest), &rule));
             0
         }
         op => return Err(format!("no op {op}")),
@@ -294,9 +280,9 @@ fn health_op(c: &Call, conf: &Conf) -> Result<i32, String> {
         return Ok(0);
     }
     only(c, &[])?;
-    exactly(c, 0)?;
+    c.takes_words(0)?;
     let (runs, rules) = (c.stdin_text()?, conf.rules()?);
-    put(&match c.op.as_str() {
+    crate::call::put(&match c.op.as_str() {
         "main-state" => health::main_state(&runs, rules.partial, rules.stale_hours)?,
         "pr-stuck" => health::pr_stuck(&runs, rules.stale_hours)?,
         op => return Err(format!("no op {op}")),
@@ -309,7 +295,7 @@ fn runs_op(c: &Call, conf: &Conf) -> Result<i32, String> {
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
     match c.op.as_str() {
         "branch-runs" => {
-            exactly(c, 2)?;
+            c.takes_words(2)?;
             match runs::branch_runs(&p, w(0), w(1)) {
                 Ok(text) => emit(text.trim_end()),
                 Err(rc) => return Ok(rc),

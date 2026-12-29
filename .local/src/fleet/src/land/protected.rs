@@ -45,7 +45,7 @@ fn gate(c: &Call) -> Result<String, Refused> {
 }
 
 pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
-    super::cli::words(c, 0)?;
+    c.takes_words(0)?;
     let (said, rc) = match gate(c) {
         Ok(said) => (said, 0),
         Err(Refused::Human(why)) => (why, HUMANS_TURN),
