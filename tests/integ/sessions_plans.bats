@@ -119,3 +119,11 @@ MD
   run "$SUBJECT" plans --brief runner queueing pool another
   assert_output --partial "dotfiles PRs land in minutes again"
 }
+
+@test "a finished plan the nightly archiver moved to _archive/_live is still found" {
+  mkdir -p "$P/_archive/_live"
+  printf '# Zebra migration ledger that finished\n\n## Phases\n\n- [x] done (#9)\n' > "$P/_archive/_live/zebra-ledger.md"
+  run "$SUBJECT" plans zebra migration
+  assert_success
+  assert_output --partial '_archive/_live/zebra-ledger.md'
+}

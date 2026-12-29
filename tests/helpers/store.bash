@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# Test doubles for the scripts on .local/lib/store-auth.sh: release-state, store-sales and
-# store-reviews. Load it after sandbox_init and call store_stubs in setup.
+# Test doubles for the store probes: the scripts on .local/lib/store-auth.sh (store-sales,
+# store-reviews) and release-state's own client (fleet src/release_state/refresh/stores.rs). Load it after sandbox_init and call store_stubs in setup.
 #
 # rbw is the shared stub (helpers/stubs/rbw): its entries are the files in $SANDBOX/rbw, its calls
 # land in $SANDBOX/rbw/calls.log, and a `locked` file there makes `rbw unlocked`

@@ -313,7 +313,7 @@ fn plan_row_last_done(dir: &Path, key: &str) -> Option<PathBuf> {
             if plan.is_empty() {
                 continue;
             }
-            let p = crate::plans::canon(&plan, &home);
+            let p = agent_core::paths::plan_file(&crate::plans::canon(&plan, &home));
             let names = *has.entry(p.clone()).or_insert_with(|| {
                 crate::plans::read(&p)
                     .is_some_and(|t| crate::plans::rows(&t).iter().any(|r| r == key))

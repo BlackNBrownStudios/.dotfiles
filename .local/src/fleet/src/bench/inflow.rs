@@ -10,7 +10,7 @@
 
 use super::churn::{day, set};
 use super::events::{id_num, row_source, LINE_ID};
-use super::kpi::{median, round_to};
+use super::kpi::round_to;
 use super::vals::cnt;
 use crate::clock;
 use crate::clock::epoch;
@@ -224,7 +224,7 @@ fn sources_of(
             age_max: (ages.iter().filter_map(Value::as_f64))
                 .fold(None, |m: Option<f64>, x| Some(m.map_or(x, |m| m.max(x))))
                 .map_or(Value::Null, Value::Num),
-            age_p50: median(ages.iter().collect()),
+            age_p50: json::median(ages.iter().collect()),
             open: c.iter().flatten().map(|o| o.id.clone()).collect(),
             // a source with no arrivals reads 0 as the jq's `$a.per_day // 0`, also when covered is 0
             per_day: if a.is_empty() {
