@@ -689,17 +689,11 @@ fn names_row(v: &str, id: &str) -> bool {
     v == id || v.strip_suffix(id).is_some_and(|p| p.ends_with(':'))
 }
 
-/// The leading digits of `s` and what follows, at least one digit.
-fn digits(s: &str) -> Option<(&str, &str)> {
-    let e = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
-    (e > 0).then(|| s.split_at(e))
-}
-
 /// task_plan_phase: `(<plan file>, <phase>)` when a task's first line opens "P6 of <plan>" or "Phase
 /// 6 of the plan <plan>", or carries "Plan: <plan> phase P3" (plan_landed reads the same two forms).
 pub fn task_plan_phase(line: &str) -> Option<(String, String)> {
     let first = ["Phase ", "P"].iter().find_map(|lead| {
-        let (n, rest) = digits(line.strip_prefix(lead)?)?;
+        let (n, rest) = super::hold::split_digits(line.strip_prefix(lead)?)?;
         let rest = rest.strip_prefix(" of ")?;
         maybe(rest, "the plan ")
             .find_map(md_path_shortest)
@@ -732,7 +726,7 @@ fn md_path_then(s: &str, ok: impl Fn(&str) -> bool) -> Option<&str> {
 /// The phase number and the rest of `t` when it opens " phase P3" or " phase 3".
 fn phase_after(t: &str) -> Option<(&str, &str)> {
     let t = t.strip_prefix(" phase ")?;
-    digits(t.strip_prefix('P').unwrap_or(t))
+    super::hold::split_digits(t.strip_prefix('P').unwrap_or(t))
 }
 
 /// task_plan_phases: each `(<plan file>, <phases>)` a task or row brief says it runs: its first line's

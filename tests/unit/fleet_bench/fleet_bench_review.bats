@@ -654,7 +654,7 @@ echo "\$1" >> "$SANDBOX/mergeable.log"
 cat "$SANDBOX/mergeable/\${1##*#}"
 STUB
   chmod +x "$SANDBOX/bin/mergeable-stub"
-  export BENCH_PRS_CMD=prs-stub BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0 BENCH_MERGEABLE_CMD=mergeable-stub
+  export BENCH_PRS_CMD=prs-stub BENCH_ITEMS_CMD=items-stub BENCH_DONE_ITEMS_CMD=true BENCH_NOW=$T0 BENCH_MERGEABLE_CMD=mergeable-stub
 }
 
 # lane_fixture: three of the repo's open PRs through prs_search's own jq (a gh stand-in answers the graphql
@@ -676,7 +676,7 @@ lane_fixture() {
   chmod +x "$SANDBOX/bin/gh"
   items_stub '{"slug":"z","state":"done"}'
   ss_answer repos.out '[]'   # the native search reads the Forgejo repos too: none here
-  export BENCH_PRS_CMD= BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0 BENCH_MERGEABLE_CMD=true
+  export BENCH_PRS_CMD= BENCH_ITEMS_CMD=items-stub BENCH_DONE_ITEMS_CMD=true BENCH_NOW=$T0 BENCH_MERGEABLE_CMD=true
 }
 
 @test "prs: a PR pending only on the Landing lane another open PR holds is not blocked as CI that never started; a stuck holder, or a holder no longer open, still is (ar-10620)" {
@@ -761,6 +761,47 @@ lane_fixture() {
   assert_output --partial 'unreadable:'
 }
 
+@test "prs: an item returned to its board row still owns its PR while that row is open; a closed row, or a done queue or board that cannot be read, does not (ar-12038)" {
+  prs_fixture
+  # #7086's shape: its item went back to its row behind an ask, closed done cancelled returned
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s"\necho %q\n' "$SANDBOX/done.log" \
+    '{"slug":"r1","state":"done","status":"cancelled","end_reason":"returned","pr":"o/r#1","row":"agent-runtime:ar-1","profile":"personal"}' > "$SANDBOX/bin/done-stub"
+  # notes --profile P board --json --id K: the row as the board reads it, its state from $SANDBOX/row-state
+  echo open > "$SANDBOX/row-state"
+  cat > "$SANDBOX/bin/notes" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >> "$SANDBOX/notes.log"
+state=\$(cat "$SANDBOX/row-state")
+[ -n "\$state" ] || exit 1
+echo "{\\"rows\\":[{\\"id\\":\\"ar-1\\",\\"project\\":\\"agent-runtime\\",\\"state\\":\\"\$state\\"}]}"
+STUB
+  chmod +x "$SANDBOX/bin/done-stub" "$SANDBOX/bin/notes"
+  export BENCH_DONE_ITEMS_CMD=done-stub
+  run "$SUBJECT" prs --json
+  assert_success
+  assert_equal "$(jq -c '.prs[] | select(.ref == "o/r#1") | [.class, .owner.returned]' <<<"$output")" '["none","agent-runtime:ar-1"]'
+  # it reads the done days of the PR window (30d by default), and the row in the item's profile
+  assert_equal "$(cat "$SANDBOX/done.log")" "--keys slug state status end_reason pr open_pr pr_owner tags merge_ask row profile --since $(date -d "@$((T0 - 30 * 86400))" +%F)"
+  assert_equal "$(cat "$SANDBOX/notes.log")" '--profile personal board --json --id ar-1'
+  run "$SUBJECT" prs
+  assert_success
+  assert_line 'stranded: 1'
+  # NEGATIVE CONTROL: a row closed or dropped since never reopens its item, so its PR strands
+  echo done > "$SANDBOX/row-state"
+  run "$SUBJECT" prs --json
+  assert_success
+  assert_equal "$(jq -c '.prs[] | select(.ref == "o/r#1") | [.class, .owner]' <<<"$output")" '["stranded",null]'
+  # NEGATIVE CONTROL: read as no owner, its PR would go to adopt-prs, so an unreadable board or done queue fails
+  : > "$SANDBOX/row-state"
+  run "$SUBJECT" prs --json
+  assert_failure
+  assert_output --partial 'the board rows of the returned items cannot be read'
+  export BENCH_DONE_ITEMS_CMD=false
+  run "$SUBJECT" prs --json
+  assert_failure
+  assert_output --partial 'the done queue items cannot be read'
+}
+
 @test "prs --check blocked: a GitHub PR nobody works whose search mergeable reads UNKNOWN is read on its own: a conflict is RED, one GitHub is still computing is unreadable, never clear (ar-9893)" {
   prs_fixture
   iso() { date -u -d "@$((T0 - $1 * 3600))" +%Y-%m-%dT%H:%M:%SZ; }
@@ -804,7 +845,7 @@ lane_fixture() {
 
 @test "prs: a Forgejo PR and its GitHub mirror's PR of one owner/repo#N are two refs; the item's bare ref owns only the Forgejo one, and the mirror's is class mirror (ar-9023)" {
   items_stub '{"slug":"w","state":"running","pr":"o/fj#44"}'
-  export BENCH_PRS_CMD= BENCH_FORGEJO_CMD= BENCH_ITEMS_CMD=items-stub BENCH_NOW=$T0
+  export BENCH_PRS_CMD= BENCH_FORGEJO_CMD= BENCH_ITEMS_CMD=items-stub BENCH_DONE_ITEMS_CMD=true BENCH_NOW=$T0
   local c k
   c=$(date -u -d "@$((T0 - 100 * 3600))" +%FT%TZ) k=$(date -u -d "@$((T0 - 30 * 3600))" +%FT%TZ)
   # GitHub's search answers the mirror's own open #44 of the same owner/repo
@@ -896,7 +937,7 @@ lane_fixture() {
 
 @test "prs reads the open PRs of the Forgejo repos in the PR store, with checks mapped and mergeable unknown (ar-4470)" {
   items_stub
-  export BENCH_PRS_CMD= BENCH_NOW=$T0
+  export BENCH_PRS_CMD= BENCH_DONE_ITEMS_CMD=true BENCH_NOW=$T0
   gh_script 'true'   # GitHub's search finds no open PR: only the Forgejo ones count here
   # #7 is the owner's; #8 is a bot's, which is not the fleet's to land and so never listed
   ss_answer repos.out '[{"forge":"github","repo":"o/gh"},{"forge":"forgejo","host":"git.example","repo":"o/fj"}]'
@@ -919,7 +960,7 @@ lane_fixture() {
 
 @test "prs lists a pushed branch no open or merged PR owns, salvage/* marked, and not a merged or owned or fresh one (ar-4470)" {
   items_stub
-  export BENCH_PRS_CMD=true BENCH_NOW=$T0
+  export BENCH_PRS_CMD=true BENCH_DONE_ITEMS_CMD=true BENCH_NOW=$T0
   local origin="$SANDBOX/o.git" clone="$SANDBOX/c" old new
   git init -q --bare -b main "$origin"
   git init -q -b main "$clone"

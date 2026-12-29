@@ -146,8 +146,6 @@ agent_bench_kpi{kpi="interrupts_per_day",window="7d"} 0
 agent_bench_kpi{kpi="interrupts_per_day",window="28d"} 0
 agent_bench_kpi{kpi="ci_red_per_pr",window="7d"} 4.5
 agent_bench_kpi{kpi="ci_red_per_pr",window="28d"} 4.5
-agent_bench_kpi{kpi="canary_runs",window="7d"} 0
-agent_bench_kpi{kpi="canary_runs",window="28d"} 0
 agent_bench_kpi{kpi="human_answered_per_day",window="7d"} 0
 agent_bench_kpi{kpi="human_answered_per_day",window="28d"} 0
 agent_bench_kpi{kpi="runners_bad",window="7d"} 0

@@ -152,7 +152,7 @@ pub fn json(src: &Sources) -> Result<Value, String> {
             _ => None,
         },
         inbox,
-        backlog: Some(feed.at("totals").at("backlog"))
+        backlog: Some(feed.at("totals").at("board").at("not_started"))
             .filter(|v| v.as_f64().is_some())
             .map_or(Value::Null, Value::clone),
         record: first_where(src.record, |v| matches!(v.at("steps"), Value::Arr(_))),

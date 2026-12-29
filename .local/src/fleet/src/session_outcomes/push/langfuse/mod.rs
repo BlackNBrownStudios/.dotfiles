@@ -9,7 +9,7 @@ mod ingest;
 #[cfg(test)]
 mod tests;
 
-use crate::dispatch::sys::var;
+use crate::env_set;
 use crate::json::Value;
 use crate::outcome_rows::DAY;
 use crate::session_outcomes::env::{put, Env};
@@ -47,10 +47,10 @@ pub fn verb(args: &[String]) -> i32 {
 /// Send the newest rows observed after the mark, then the verdicts, and say what went.
 pub fn push(env: &Env, all: bool, newest: &Result<Vec<Value>, String>) -> String {
     // the private runner conf sets both: this repo is public
-    let Some(url) = var("SO_LF_URL") else {
+    let Some(url) = env_set("SO_LF_URL") else {
         return "langfuse: no URL (SO_LF_URL)".into();
     };
-    let file = var("SO_LF_KEY_FILE").map(|f| expand_home(&f));
+    let file = env_set("SO_LF_KEY_FILE").map(|f| expand_home(&f));
     let key = file
         .as_deref()
         .and_then(|f| std::fs::read_to_string(f).ok());
@@ -64,7 +64,7 @@ pub fn push(env: &Env, all: bool, newest: &Result<Vec<Value>, String>) -> String
     };
     let since = env.now - TTL_DAYS * DAY;
     let marks = env.out.join(".langfuse");
-    let set = var("SO_LF_MAX_ROWS").unwrap_or_else(|| MAX_ROWS.into());
+    let set = env_set("SO_LF_MAX_ROWS").unwrap_or_else(|| MAX_ROWS.into());
     let Some(cap) = cap(&set, all) else {
         let judged = push_verdicts(&client, all, since, &marks);
         return format!(
