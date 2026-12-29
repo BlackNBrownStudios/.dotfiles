@@ -203,6 +203,7 @@ job_running() {
   echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
   job_add owned; job_running owned 600
   job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  mkdir -p "$(proof_state_dir)/game-build"   # where fail_filed goes
   stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
   reap_jobs
   assert_called "filed owned-fix for a session"
@@ -215,9 +216,11 @@ job_running() {
   job_add first; job_running first 600
   job_run_line FAILED "$(date -d '-300 seconds' +%s)"
   job_run_line FAILED "$(date -d '-100 seconds' +%s)"
+  mkdir -p "$(proof_state_dir)/game-build"   # where fail_filed goes
   stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
   reap_jobs
   assert_called "filed first-fix for a session"
+  [ -s "$(proof_state_dir)/game-build/fail_filed" ] || fail "the filing was not recorded, so this proves nothing"
   assert_not_called "reset-failed"
 }
 
