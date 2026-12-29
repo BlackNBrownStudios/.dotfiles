@@ -406,7 +406,11 @@ impl Start<'_> {
     /// no switch for its global rules or its subagent tools, so the jail is what holds it: the shell it
     /// gives the model sees the worktree, agy's binary and state and the run's tmp. agent-agy, outside
     /// the jail, keeps the run's log in the masked run dir. Print mode takes the brief as -p's value, so
-    /// every flag goes ahead of it. The viewer is agy's TUI on the run's conversation.
+    /// every flag goes ahead of it. The viewer is agy's TUI on the run's conversation. The TUI asks whether to
+    /// trust a folder its settings do not list, and print mode does not, so a fresh worktree's replay sat on that
+    /// prompt (ar-12005): the viewer trusts the run's own worktree, for its session alone (--settings is never
+    /// saved, and the saved permissions.deny still holds). agy names the conversation itself, once it runs, so
+    /// AGENT_RUN_SID carries the id the item claims to agent-core's row.
     fn agy(&self) -> Result<Launch, i32> {
         let h = self.h;
         if self.text("sandbox").is_empty() {
@@ -418,7 +422,7 @@ impl Start<'_> {
         let jail = Jail::new(&run, &sid);
         let log = q(&format!("{run}/{sid}.jsonl"));
         let env = format!(
-            "{} AGENT_QUEUE_ITEM={} AGENT_RUN_PAIR={}",
+            "{} AGENT_QUEUE_ITEM={} AGENT_RUN_PAIR={} AGENT_RUN_SID={sid}",
             jail.env,
             q(&self.slug),
             self.pair()
@@ -433,7 +437,9 @@ impl Start<'_> {
             q(&self.id),
             q(self.brief)
         );
-        let viewer = format!("agy $(jq -rR 'fromjson? | select(.event == \"init\") | \"--conversation \" + .conversation_id' {log} 2>/dev/null | head -n 1)");
+        // The pane's own directory is the worktree, on whichever host it opened (wt new names it there).
+        let trust = "\"$(jq -nc --arg d \"$PWD\" '{trustedWorkspaces: [$d]}')\"";
+        let viewer = format!("agy --settings {trust} $(jq -rR 'fromjson? | select(.event == \"init\") | \"--conversation \" + .conversation_id' {log} 2>/dev/null | head -n 1)");
         let cmd = self.replay(&cmd, &tail, &env, &viewer, &jail);
         Ok(Launch {
             cmd,

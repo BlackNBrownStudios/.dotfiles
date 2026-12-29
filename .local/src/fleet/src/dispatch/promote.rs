@@ -228,7 +228,6 @@ impl Rules {
         };
         let holds = Holds {
             skip: "",
-            words: "",
             cleanup_not: &self.cleanup_not,
             scopes: "",
             repo: "",

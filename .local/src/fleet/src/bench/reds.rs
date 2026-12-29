@@ -358,12 +358,11 @@ fn p90(reds: &[Value], samples: f64) -> Option<f64> {
         .iter()
         .filter_map(|r| r.at("fix_min").as_f64())
         .collect();
-    m.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
-    let n = m.len() as f64;
-    if m.is_empty() || n < samples {
+    if (m.len() as f64) < samples {
         return None;
     }
-    m.get(((n * 0.9).ceil() - 1.0) as usize).copied()
+    m.sort_by(f64::total_cmp);
+    agent_core::percentile(&m, 90).copied()
 }
 
 /// `(.k | ep) // 0`: an epoch, 0 for no time.
