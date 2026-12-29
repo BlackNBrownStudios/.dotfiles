@@ -132,9 +132,9 @@ export DISPATCH_CPUS_ALLOWED=0-3
     fail "stats did not report the unread record: $output"
   # negative control: the record reads, so the start counts and the reap move is one
   rm "$NOTES_FIXTURE/log.fail"
-  run pending_load 4
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_success
-  assert_output --regexp '^1 (1\.0|0\.[89])$'
+  assert_equal "$(jq -r .starting <<<"$output")" 1
   run dispatch_stats
   assert_equal "$(jq -c '[.record_unreadable, .reaped_1h]' <<<"$output")" '[0,1]'
 }
@@ -150,7 +150,7 @@ export DISPATCH_CPUS_ALLOWED=0-3
   mkdir -p "$FLEET_DISPATCH_DIR"
   reads() { grep -c -- '^notes log --days 2 --json' "$NOTES_FIXTURE/calls.log" || true; }
   : > "$NOTES_FIXTURE/calls.log"
-  # headroom reads pending_load itself and again through the gate's load_why
+  # headroom reads the record once for its own pending count and the gate's load_why
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_success
   assert_equal "$(jq -r .starting <<<"$output")" 1
@@ -163,18 +163,20 @@ export DISPATCH_CPUS_ALLOWED=0-3
   # In one command's share: a start it writes changes the record, so its next gate reads it afresh and counts it.
   : > "$NOTES_FIXTURE/calls.log"
   SCRATCH=$(mktemp -d "$BATS_TEST_TMPDIR/scratch.XXXXXX")
-  run pending_load 4
-  assert_output --regexp '^1 (1\.0|0\.[89])$'
-  run pending_load 4
+  # the starts the shared record holds, as the load gate counts them (record_read is its one reader)
+  starts() { record_read | jq -s 'flatten | map(select(.action == "started")) | length'; }
+  run starts
+  assert_output 1
+  run starts
   assert_equal "$(reads)" 1
   dispatch_event started game b --item b
-  run pending_load 4
-  assert_output --regexp '^2 '
+  run starts
+  assert_output 2
   assert_equal "$(reads)" 2
   # A start another writer adds (a hand start, a worker's import) is read the same way.
   dispatch_started now c
-  run pending_load 4
-  assert_output --regexp '^3 '
+  run starts
+  assert_output 3
   assert_equal "$(reads)" 3
   # Three record changes keep one copy, the newest, and no part file: a long kick never fills tmpfs /tmp.
   run bash -c 'ls "$1" | wc -l' _ "$SCRATCH"
@@ -182,17 +184,17 @@ export DISPATCH_CPUS_ALLOWED=0-3
   # A failed read is not kept: the next reader tries again and counts the starts once it reads.
   dispatch_started now d
   touch "$NOTES_FIXTURE/log.fail"
-  run pending_load 4
+  run record_read
   assert_failure
   rm "$NOTES_FIXTURE/log.fail"
-  run pending_load 4
-  assert_output --regexp '^4 '
+  run starts
+  assert_output 4
   assert_equal "$(reads)" 5
   # A record file it cannot stat shows no change, so each reader reads it live rather than keep a copy.
   NOTES_INGEST=$NOTES_FIXTURE/no-such-record
-  run pending_load 4
-  run pending_load 4
-  assert_output --regexp '^4 '
+  run starts
+  run starts
+  assert_output 4
   assert_equal "$(reads)" 7
 }
 
