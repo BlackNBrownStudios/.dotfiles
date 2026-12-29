@@ -273,14 +273,19 @@ pub(crate) fn in_some_version(line: &str) -> bool {
     !is_epic(line) || sheet::target(line).is_some()
 }
 
-/// Whether the lines under an epic row hold the human's park: one starting `parked <date> (ask `.
-pub(crate) fn is_parked(details: &[String]) -> bool {
+/// Whether the lines under an epic row hold the human's park: a top-level detail line starting
+/// `parked <YYYY-MM-DD> (ask `. Only this text counts; a `#parked` tag or a `#hold/` is another
+/// mechanism and is not read. An indented line (a quote or sub-bullet) is not a park.
+pub(crate) fn has_park_line(details: &[String]) -> bool {
     details.iter().any(|d| {
-        d.trim_start().strip_prefix("parked ").is_some_and(|r| {
-            let (date, rest) = r.split_once(' ').unwrap_or((r, ""));
-            date.len() == 10
-                && date.bytes().all(|b| b.is_ascii_digit() || b == b'-')
-                && rest.starts_with("(ask ")
+        d.strip_prefix("parked ").is_some_and(|r| {
+            let b = r.as_bytes();
+            r.starts_with(|c: char| c.is_ascii_digit())
+                && r.get(10..).is_some_and(|rest| rest.starts_with(" (ask "))
+                && (0..10).all(|i| match i {
+                    4 | 7 => b[i] == b'-',
+                    _ => b[i].is_ascii_digit(),
+                })
         })
     })
 }
@@ -335,7 +340,7 @@ struct Node {
     /// The row carries work of its own beside its children ([`has_own_work`]), so its last
     /// child closing does not close it.
     own_work: bool,
-    /// An open epic row carries a park line ([`is_parked`]).
+    /// An open epic row carries a park line ([`has_park_line`]).
     parked: bool,
     /// What closed the row, empty while open.
     proof: String,
@@ -366,7 +371,7 @@ pub(crate) struct EpicProgress {
     /// Its system's standing epic (`<system> to standard`): upkeep that stays open with every
     /// leaf done, so no reader takes it for a feature landed and waiting on proof.
     pub standing: bool,
-    /// The human parked it: a detail line `parked <date> (ask <id>` ([`is_parked`]). A parked
+    /// The human parked it: a detail line `parked <date> (ask <id>` ([`has_park_line`]). A parked
     /// epic waits on a decision, so no verify item is filed for it and no gap row against the
     /// park. Why: verify-ar-3691-74 filed a supply gap on a parked epic (ar-12001).
     pub parked: bool,
@@ -464,7 +469,7 @@ impl Index {
                     let parked = note.is_none()
                         && is_epic(l)
                         && md::is_open_task(l)
-                        && is_parked(&md::brief_details(&all, n - 1));
+                        && has_park_line(&md::brief_details(&all, n - 1));
                     ix.add(l, v, note.is_none(), format!("{label} line {n}"), (own, parked));
                 }
             }
@@ -1249,7 +1254,7 @@ Version: v1.4.0 #alpha
                  - [ ] epic(spread): waits on the human #size/xl <!-- id:dm-1 -->\n  \
                  parked 2026-12-17 (ask dYWYNu, the human: park): no supply\n\
                  - [ ] epic(soon): keeps going #size/xl <!-- id:dm-2 -->\n  \
-                 parked works fine as a word, not a park\n",
+                 parked works fine as a word, not a park\n    parked 2026-12-17 (ask x) quoted\n",
             )],
         );
         let parked: Vec<(String, bool)> = Index::of(&dir, V14)
