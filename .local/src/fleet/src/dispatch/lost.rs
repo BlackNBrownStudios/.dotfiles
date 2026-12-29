@@ -1,4 +1,4 @@
-//! The lost records of dead tmux servers (`$PANES/<server>.lost.json`, bash-callgraph's depth 1 of
+//! The lost records of dead tmux servers (`$PANES/<server>.lost.json`, the call graph's depth 1 of
 //! settle and restore, plan P128): what a dead server held, and the record kept when one dies.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):

@@ -19,6 +19,6 @@ RUST_RUNNER='${{ fromJSON(needs.image.outputs.rust-pod || '\''"ubuntu-24.04"'\''
 off_pool() {
   runs_on "$1" | awk -v rust="$RUST_RUNNER" '$2 == "*pool" || $2 == "*job-pod" || $2 == "-" { next }
     $2 == "&pool" && !p++ { next } $2 == "&job-pod" && !j++ { next }
-    $0 == "queue-bin ubuntu-24.04" || $0 == "fast ubuntu-24.04" { next }
+    $0 == "queue-bin ubuntu-24.04" || $0 == "fast ubuntu-24.04" || $0 == "lint ubuntu-24.04" { next }
     $1 == "rust" && substr($0, 6) == rust { next } { print $1 }'
 }

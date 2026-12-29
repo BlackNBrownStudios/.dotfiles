@@ -20,23 +20,14 @@ pub fn value(key: &str) -> String {
 }
 
 /// The debounce, the FLEET_SHEPHERD_DEBOUNCE_MIN line of the shepherd's runner conf, and the idle
-/// close minutes, read in process (agent_core::settings): the env's FLEET_IDLE_CLOSE_MIN wins over
-/// the setting session.FLEET_IDLE_CLOSE_MIN, for a test. Err is the exit code once it has said why
-/// on stderr.
-fn settings(local: &std::path::Path) -> Result<(String, String), i32> {
-    use agent_core::settings::{say, Settings};
-    let fail = |e: String| {
-        say("fleet-shepherd", &e);
+/// close minutes (the env, else crate::defaults::IDLE_CLOSE). Err is the exit code once it has
+/// said why on stderr.
+fn settings() -> Result<(String, String), i32> {
+    let debounce = agent_core::conf::runner_value("shepherd", DEBOUNCE).map_err(|e| {
+        agent_core::settings::say("fleet-shepherd", &e);
         1
-    };
-    let debounce = agent_core::conf::runner_value("shepherd", DEBOUNCE).map_err(fail)?;
-    let s = Settings::from_env(&agent_core::settings::checkout(local)).map_err(fail)?;
-    let idle = env_set("FLEET_IDLE_CLOSE_MIN").unwrap_or_else(|| {
-        s.get("session.FLEET_IDLE_CLOSE_MIN").unwrap_or_else(|e| {
-            say("fleet-shepherd", &e);
-            String::new()
-        })
-    });
+    })?;
+    let idle = crate::defaults::IDLE_CLOSE.value("FLEET_IDLE_CLOSE_MIN");
     Ok((debounce, idle))
 }
 
@@ -48,10 +39,10 @@ pub(super) fn server(session: &str) -> String {
     })
 }
 
-/// session.FLEET_IDLE_CLOSE_MIN as whole minutes, else 1 having said why.
+/// FLEET_IDLE_CLOSE_MIN as whole minutes, else 1 having said why.
 fn idle_min(idle: &str) -> Result<i64, i32> {
     idle.parse().ok().filter(|_| idle.bytes().all(|b| b.is_ascii_digit())).ok_or_else(|| {
-        eprintln!("fleet-shepherd: FLEET_IDLE_CLOSE_MIN is not a whole number (the session.FLEET_IDLE_CLOSE_MIN setting, else the env)");
+        eprintln!("fleet-shepherd: FLEET_IDLE_CLOSE_MIN is not a whole number (the env, else crate::defaults::IDLE_CLOSE)");
         1
     })
 }
@@ -72,7 +63,7 @@ impl Ctx {
     pub fn load() -> Result<Ctx, i32> {
         let local = crate::front::local().map_err(|e| ledger::die(&e))?;
         let bin = local.join("bin");
-        let (debounce, idle) = settings(&local)?;
+        let (debounce, idle) = settings()?;
         let idle_close_min = idle_min(&idle)?;
         let debounce_min = debounce.parse().map_err(|_| {
             ledger::die(&format!(

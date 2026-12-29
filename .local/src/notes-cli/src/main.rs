@@ -15,7 +15,6 @@ mod at_gate;
 mod backfill;
 mod backlog;
 mod board;
-mod clickup;
 mod comms;
 mod config;
 mod daily;
@@ -363,12 +362,6 @@ enum Cmd {
         #[command(subcommand)]
         sub: RowCmd,
     },
-    /// Mirror in-progress ClickUp tickets assigned to me into today's `## Focus`.
-    /// Opt-in per profile via `clickup_list`; a no-op where it is unset.
-    Clickup {
-        #[command(subcommand)]
-        sub: ClickupCmd,
-    },
     /// Sweep one sheet file by path into Now / Next up / Backlog / Done (the editor's save hook)
     SheetSweep {
         /// The sheet: a project README.md
@@ -661,15 +654,6 @@ struct ProjectsArgs {
     /// this sprint's page; without it, list every scored window
     #[arg(long, value_name = "VERSION")]
     version: Option<String>,
-}
-
-#[derive(Subcommand)]
-enum ClickupCmd {
-    /// Fetch + reconcile: push status edits up, then pull in-progress tickets into `## Focus`.
-    Sync,
-    /// Push status edits (`[/]`/`[x]`) on cu-linked `## Focus` items up to ClickUp (no fetch;
-    /// the fast on-save path).
-    Push,
 }
 
 #[derive(Subcommand)]

@@ -8,8 +8,8 @@ load 'common'
 # 2026-12-04: every pass asked for canaries no lane could queue (no source, a spent quota, the week queued), about 20s a pass for nothing (ar-7459).
 @test "canary top-up: a top-up that queued nothing is not asked again in its week for DISPATCH_CANARY_IDLE_MIN; a new week or the time passing asks again" {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=6 DISPATCH_CANARY_IDLE_MIN=60
-  fleet_state 8
+  run_room 0
+  export DISPATCH_CANARY_IDLE_MIN=60
   stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: codex/sol not queued, no source'"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -67,8 +67,7 @@ load 'common'
 # queue verb, which alone retires them and reads canary-pair-due; the 12 due pair runs never queued (ar-11649).
 @test "canary top-up: an earlier week's queued canaries hold no keep slot, so the queue verb (its retire and pair runs) is asked" {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 0
   old=$(date -d '-7 days' +%Gw%V) week=$(date +%Gw%V)
   for t in a b c d e; do agent-queue add --project game --slug "old-$t" --priority low --from canary --tags canary "check(canary): $t $old" >/dev/null; done
   stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 5 queued for $week'"

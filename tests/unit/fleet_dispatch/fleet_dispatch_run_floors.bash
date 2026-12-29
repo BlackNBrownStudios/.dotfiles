@@ -11,19 +11,17 @@ plan_queued() {
   agent-queue add --plan "$SANDBOX/$name.md" --project game --priority high "$@" >/dev/null
 }
 
-# A fleet past its pace target, the floors that pass it off (trainee, other sources): only
+# A machine with every run unit held: only
 # urgent items preempt, so a high item waits for room, as the 8 playground phases did from 11-13 (ar-2832).
 full_fleet() {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 0
 }
 
-# pace_shut -- room under the pace target, but the one account is refused for its weekly pace alone:
+# pace_shut -- run units free, but the one account is refused for its weekly pace alone:
 # only the human floor starts.
 pace_shut() {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=6
-  fleet_state 0
+  run_room 6
   acct alt:pace:/home/u/.claude-personal
 }

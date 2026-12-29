@@ -747,7 +747,7 @@ fn resolve_phases(
     let Ok(Some(f)) = cli::find_item(c, dir, slug, false, None)? else {
         return Ok(None);
     };
-    if store::header(&f, "phase_keys").is_none_or(|k| k.is_empty()) {
+    if store::header(&f, "plan").is_none_or(|k| k.is_empty()) {
         return Ok(None);
     }
     let lock = match cli::take_exclusive(c, dir)? {

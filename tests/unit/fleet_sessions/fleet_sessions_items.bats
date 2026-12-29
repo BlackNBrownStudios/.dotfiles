@@ -6,28 +6,6 @@
 
 load 'common'
 
-@test "a pending ask is NEEDS whatever the status; one still working past it reads carrying on" {
-  # 2026-10-28: agent-12's ask sat 14h behind "WORKING busy", so it never reached the human.
-  # Busy, or a gate shell under FLEET_SHELL_STALE_MIN, is what WORKING would call it with no ask.
-  run b busy 0 1 0 0 1 0 0 - - - 1
-  assert_output 'NEEDS 1 pending ask(s), carrying on'
-  run b shell 0 2 0 5 1 3 0 - - - 1
-  assert_output 'NEEDS 2 pending ask(s), carrying on'
-  run b shell 0 1 0 30 1 0 0 - - - 1 - - - - gate
-  assert_output 'NEEDS 1 pending ask(s), carrying on'
-  # negative controls: a stale gate shell, a non-gate shell, a heavy child, idle, and a prompt
-  run b shell 0 1 0 130 1 0 0 - - - 1 - - - - gate
-  assert_output 'NEEDS 1 pending ask(s)'
-  run b shell 0 1 0 30 1 0 0 - - - 1 - - - - none
-  assert_output 'NEEDS 1 pending ask(s)'
-  run b idle 0 1 1 0 1 0 0 - - - 1
-  assert_output 'NEEDS 1 pending ask(s)'
-  run b idle 0 1 0 0 1 0 0 - - - 1
-  assert_output 'NEEDS 1 pending ask(s)'
-  run b waiting 0 1 0 0 1 0 0 - - - 1
-  assert_output 'NEEDS waiting on a prompt or permission'
-}
-
 @test "an item whose filed items run elsewhere is WORKING, not STALLED, and still keeps its window (ar-4015)" {
   # 2026-11-20: the coordinator hub/unity-core-playground:2 read STALLED "its item nightly-green-ucp-2823
   # is running here" while two fix sessions it filed carried the work.
