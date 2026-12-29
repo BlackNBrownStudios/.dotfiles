@@ -229,8 +229,10 @@ start_resumed() {
   origin=${START_ORIGIN:-resume}
   # A resume is an agent's work only when its item came from a start (it has an origin). With no
   # such item it is the human's own conversation: a scratch send (Prefix+F), a reboot restore of a
-  # session they opened, so it gets no @dispatch label. Its item still records origin=resume, which
-  # is `by` resume, so it holds no run slot (live_runs).
+  # session they opened, so it gets no @dispatch label, and its item keeps no origin unless the
+  # caller names one (START_ORIGIN). So origin=resume always means a fleet item resumed, which keeps
+  # its model pin on the next resume or account move (fleet_started, ar-11643); `by` resume holds no
+  # run slot (live_runs).
   [ -n "$(jq -r '.origin // empty' <<<"${it:-null}")" ] || agent_work=''
   if [ -n "$rh" ]; then
     [ -z "$prompt" ] || { say "start: --prompt resumes a claude conversation, not a $rh thread"; return 2; }
@@ -250,9 +252,10 @@ start_resumed() {
   fi
   # A window joined into a live session is one Claude among others there, so the item does not
   # take that session: reap goes by its `sessions:` ids instead (claude_gone).
-  rec=("origin=$origin"); [ -n "$joined" ] || rec+=("session=$server:$session")
+  rec=(); [ -z "$agent_work${START_ORIGIN:-}" ] || rec=("origin=$origin")
+  [ -n "$joined" ] || rec+=("session=$server:$session")
   # --resume keeps the conversation's session id, so that is the one the item claims.
-  [ -z "$item" ] || { agent-queue set "$item" "${rec[@]}" >/dev/null && agent-queue claim "$item" --sid "$resume" >/dev/null; } ||
+  [ -z "$item" ] || { { [ ${#rec[@]} -eq 0 ] || agent-queue set "$item" "${rec[@]}" >/dev/null; } && agent-queue claim "$item" --sid "$resume" >/dev/null; } ||
     say "restored $session, but could not record it on queue item $item"
   # A resume loads the machine like a fresh start, so it is a `started` event too, its why opening origin=resume
   # (pending_load counts it; last_run_start reads only origin=run).
