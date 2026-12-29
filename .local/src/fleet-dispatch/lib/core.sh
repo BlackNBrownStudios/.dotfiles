@@ -486,14 +486,9 @@ item_headline() {
   jq -r '(.title // "" | select(test("\\S"))) // ([(.task // "") | split("\n")[] | select(test("\\S")) | sub("^\\s+"; "")][0] // "")' <<<"$1"
 }
 
-# item_size <item json> -> s, m or l from the `#size/` tag in its task, which promote copies from the
-# board row (size_back tags the row with the judge's size, so the row's tag is the effective size);
-# read by row_size_set; nothing for an unsized or `xl` item, a size model-lane does not take.
-item_size() {
-  local SIZE
-  row_size_set "$(jq -r '.task // ""' <<<"$1")"
-  case "$SIZE" in S | M | L) echo "${SIZE,,}" ;; esac
-}
+# item_size <item json> -> s, m or l, the size the item's lane is picked for (fleet src/dispatch/lanepick.rs
+# size_of: its board row's, else its task's `#size/` tag); nothing for an unsized or `xl` item.
+item_size() { dispatch_store item-size <<<"$1"; }
 
 # item_pinned <item json> -- rc 0 when the human pinned the item to a harness: an `agent:` other than
 # claude (or claude-cloud, which cloud_routed reads) that no route recorded (`routed:`, start_item), so a
