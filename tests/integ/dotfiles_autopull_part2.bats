@@ -646,7 +646,10 @@ BODY
   merge pub v2
   run "$PULL" --now "$PUB"
   assert_success
-  wait "$round"
+  # A round that gave way exits 77, so --build knows its names are not built yet (ar-12040).
+  local rc=0
+  wait "$round" || rc=$?
+  assert_equal "$rc" 77
   assert_line '~: rebuilt agent-queue (cargo build --release)'
   assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
   run cat "$SANDBOX/after.out"
@@ -664,8 +667,7 @@ BODY
   touch "$SANDBOX/cargo.builds"
   # A live pid stands for the staged build waiting on the slot: this test's own shell.
   mkdir -p "$(build_dir)" && printf '%s\n' "$$" >"$(build_dir)/staged-wait.pid"
-  run "$PULL" --after-round
-  assert_success
+  run -77 "$PULL" --after-round
   assert_line '~: the build of agent-web gave way to a staged build, and the next round finishes it'
   refute_output --partial 'failed'
   # Negative control: a mark whose writer is gone stops nothing.
