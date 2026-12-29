@@ -1,11 +1,13 @@
 //! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
 //! (`land::pr::gh`, its stdin logged after `<<< `), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op),
-//! every program run through `crate::output` (git, forge-pr, agent-land's `notes` board reads and closes, the caller
-//! read `agent-panel caller --json`, each logged by its file name) and unjam's y/N (`tty <question>`) made on its thread
-//! answers from the script in place of running, and agent-land's waits (`land::pr::pause`) return at once. Each call
+//! every program run through `crate::output` or `land::gate::ctx::piped` (git, forge-pr, comms-lint, agent-land's
+//! `notes` board reads and closes, the caller read `agent-panel caller --json`, each logged by its file name) and unjam's y/N
+//! (`tty <question>`) made on its thread answers from the script in place of running, and agent-land's waits
+//! (`land::pr::pause`) return at once. Each call
 //! and each wait is logged in order, as `<program> <args>` and `sleep <secs>`, and each line unjam prints as `> <line>`.
 //! A variable the script sets ([`Script::env`]) is what `crate::var` reads on that thread, as a bats `VAR=x run` set it
-//! for one run; agent-land's handoffs store sits under the script's `AGENT_STORE_DIR`. A reply may also run a side
+//! for one run; a clock it sets ([`Script::clock`]) is what `crate::clock::now_f64` reads there, a
+//! second on at each read; agent-land's handoffs store sits under the script's `AGENT_STORE_DIR`. A reply may also run a side
 //! effect, as a stub that writes a file does (`gh run download`). A thread with no script runs everything for real, so
 //! tests on other threads are untouched. A call a [`Script::real`] needle takes runs for real in its place.
 
@@ -38,6 +40,7 @@ struct State {
     env: HashMap<String, String>,
     real: Vec<String>,
     dir: Option<std::path::PathBuf>,
+    clock: Option<i64>,
 }
 
 thread_local! {
@@ -129,6 +132,12 @@ impl Script {
         self
     }
 
+    /// `crate::clock::now_f64` reads SECS on this thread, then a second more at each read after, until the script drops.
+    pub(crate) fn clock(&self, secs: i64) -> &Script {
+        HELD.with(|h| h.borrow_mut().as_mut().expect("a held script").clock = Some(secs));
+        self
+    }
+
     /// Every call and wait so far, in order.
     pub(crate) fn log(&self) -> Vec<String> {
         HELD.with(|h| {
@@ -142,6 +151,14 @@ impl Script {
     /// How many logged lines hold NEEDLE.
     pub(crate) fn count(&self, needle: &str) -> usize {
         self.log().iter().filter(|l| l.contains(needle)).count()
+    }
+
+    /// Where the first logged line holding NEEDLE is and the last, for an order a test asserts; panics on none.
+    pub(crate) fn span(&self, needle: &str) -> (usize, usize) {
+        let log = self.log();
+        let mut hits = log.iter().enumerate().filter(|(_, l)| l.contains(needle));
+        let first = hits.next().map(|(i, _)| i).expect(needle);
+        (first, hits.next_back().map_or(first, |(i, _)| i))
     }
 
     /// The lines printed so far (`said`), in order.
@@ -253,6 +270,27 @@ pub(crate) fn var(k: &str) -> Option<String> {
     HELD.with(|h| h.borrow().as_ref().and_then(|st| st.env.get(k).cloned()))
 }
 
+/// Whether this thread's script takes a move into DIR, logged as `cd <dir>`, in place of the process's: a test thread
+/// never moves the cwd every other test reads.
+pub(crate) fn entered(dir: &str) -> bool {
+    HELD.with(|h| {
+        h.borrow_mut()
+            .as_mut()
+            .map(|st| st.log.push(format!("cd {dir}")))
+            .is_some()
+    })
+}
+
+/// This thread's scripted clock, moved a second on, None when it holds no script or the script set no clock.
+pub(crate) fn tick() -> Option<i64> {
+    HELD.with(|h| {
+        let mut h = h.borrow_mut();
+        let at = h.as_mut()?.clock.as_mut()?;
+        *at += 1;
+        Some(*at - 1)
+    })
+}
+
 /// Whether CMD, as PROGRAM ARGS, runs for real: no rule answers it and a [`Script::real`] needle takes it. If so CMD is
 /// placed in the script's dir with its variables.
 fn real(cmd: &mut std::process::Command, program: &str, args: &[String]) -> bool {
@@ -305,8 +343,14 @@ mod tests {
         assert_eq!(var("NOT_SCRIPTED"), None);
         assert_eq!(s.count("gh pr view 42"), 3);
         assert_eq!(s.sleeps(), ["sleep 60"]);
+        assert_eq!(tick(), None);
+        s.clock(100);
+        assert_eq!(
+            (crate::clock::now_f64(), crate::clock::now_f64()),
+            (100.0, 101.0)
+        );
         drop(s);
-        // NEGATIVE CONTROL: with no script held, nothing is answered and no wait is taken.
+        // NEGATIVE CONTROL: with no script held, nothing is answered, no wait is taken and the clock is the wall's.
         assert!(
             answer("gh", &[]).is_none()
                 && !napped(1)
@@ -314,6 +358,22 @@ mod tests {
                 && !held()
                 && var("AGENT_QUEUE_ITEM").is_none()
         );
+        assert!(tick().is_none() && crate::clock::now_f64() > 1.7e9);
+        assert!(ran(&mut std::process::Command::new("true")).is_none());
+    }
+
+    #[test]
+    fn a_program_run_through_output_answers_by_its_file_name_with_its_exit() {
+        let s = Script::new();
+        s.on("notes ptask game done", 1, "", "board locked\n");
+        let mut cmd = std::process::Command::new("/usr/local/bin/notes");
+        cmd.args(["ptask", "game", "done", "x"]);
+        let o = crate::output(&mut cmd).unwrap();
+        assert_eq!(
+            (o.status.code(), o.stderr),
+            (Some(1), b"board locked\n".to_vec())
+        );
+        assert_eq!(s.log(), ["notes ptask game done x"]);
     }
 
     #[test]

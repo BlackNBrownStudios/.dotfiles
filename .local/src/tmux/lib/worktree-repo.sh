@@ -114,13 +114,17 @@ wt_branch_name() {
   printf '%s\n' "$b"
 }
 
-# wt_dirty_count <path> -- uncommitted changes that are WORK. Two shapes are not counted. An
-# srt placeholder (wt_srt_placeholder) is a mount point a dead sandbox left. The other is a
+# wt_dirty_count <path> -- uncommitted changes that are WORK. Three shapes are not counted. An
+# srt placeholder (wt_srt_placeholder) is a mount point a dead sandbox left. The second is a
 # submodule left on an older commit after its superproject moved (`SC..`: commit changed,
 # nothing modified or untracked inside, nothing staged) whose checkout is already on one of
 # its remotes. That is a stale pointer, not work -- `submodule update` fixes it and loses
 # nothing. Counting it pinned 17 of 29 unity-core-playground slots, every one dirty only
 # because the trunk bumped External/unity-core underneath it, so `new` ratcheted to agent-31.
+# The third is a submodule cloned but never checked out (wt_submodule_unfilled: a recycle whose
+# fill failed), its HEAD on a remote: every file reads as deleted (`S.M.`, `SCM.` once the
+# pointer moved too) and nothing untracked is in it, so there is nothing to lose. Counting it
+# held 3 trees past 7 days on the workstation, 2026-12-29 (ar-12006).
 #
 # A status that FAILS is not a clean tree: rc 1, printing git's first error line. Counting its
 # empty output as 0 let a razer-laptop slot whose submodule .git a canary run had overwritten
@@ -141,6 +145,10 @@ wt_dirty_count() {
       continue
     fi
     if [ "$kind $xy $sub" = '1 .M SC..' ] && wt_submodule_pushed "$1/$p"; then
+      continue
+    fi
+    if [ "$kind $xy" = '1 .M' ] && [[ $sub == S?M. ]] && wt_submodule_unfilled "$1/$p" &&
+      wt_submodule_pushed "$1/$p"; then
       continue
     fi
     n=$((n + 1))
@@ -491,17 +499,21 @@ wt_heal_submodule_urls() {
 }
 
 # wt_empty_submodules <path> -- the submodules git was asked to fill (a URL in the config) that
-# have no checkout in <path>. A module with no index was cloned but never checked out: the
-# clone landed and the pinned commit was not in it.
+# have no checkout in <path>: never cloned, or cloned and never checked out.
 wt_empty_submodules() {
   local name sub
   while IFS=$'\t' read -r name sub; do
     git -C "$1" config --get "submodule.$name.url" >/dev/null 2>&1 || continue
-    # The .git test first: without one, git -C answers for the enclosing worktree.
-    [ -e "$1/$sub/.git" ] &&
-      [ -e "$(git -C "$1/$sub" rev-parse --path-format=absolute --git-path index 2>/dev/null)" ] ||
-      printf '%s\n' "$sub"
+    [ -e "$1/$sub/.git" ] && ! wt_submodule_unfilled "$1/$sub" || printf '%s\n' "$sub"
   done < <(wt_submodule_list "$1")
+}
+
+# wt_submodule_unfilled <dir> -- true when <dir> is a submodule clone with no index: cloned but
+# never checked out (the pinned commit was not in the clone, or the checkout was cut short).
+wt_submodule_unfilled() {
+  # The .git test first: without one, git -C answers for the enclosing worktree.
+  [ -e "$1/.git" ] &&
+    [ ! -e "$(git -C "$1" rev-parse --path-format=absolute --git-path index 2>/dev/null)" ]
 }
 
 # wt_submodule_worktrees <path> -- print the first linked worktree of any initialised

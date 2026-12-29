@@ -34,7 +34,7 @@ const GITHUB_SSH: [&str; 3] = [
 ];
 
 /// The variables that set git's config PAIRS after the N a caller set.
-fn config_env(n: usize, pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+pub(super) fn config_env(n: usize, pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     let of = |(i, (key, value)): (usize, &(&str, &str))| {
         [
             (format!("GIT_CONFIG_KEY_{i}"), key.to_string()),
@@ -58,7 +58,7 @@ fn git_config(pairs: &[(&str, &str)]) {
 
 /// The git config a landing on Forgejo repo FJ (empty: GitHub) runs with: GitHub's ssh urls go over https, and no fetch
 /// recurses into submodules.
-fn forge_config(fj: &str) -> Vec<(&'static str, &'static str)> {
+pub(super) fn forge_config(fj: &str) -> Vec<(&'static str, &'static str)> {
     let mut pairs = Vec::new();
     if fj.is_empty() {
         pairs.extend(GITHUB_SSH.map(|from| ("url.https://github.com/.insteadOf", from)));
@@ -240,7 +240,7 @@ impl Land {
 
     /// Every git step below reads this checkout, so a landing starts in one of the PR's repo, or goes to one.
     // gate: none
-    fn checkout(&mut self) -> Gate {
+    pub(super) fn checkout(&mut self) -> Gate {
         let (rc, _, err) =
             run(std::process::Command::new("git").args(["rev-parse", "--show-toplevel"]));
         if rc == 0 {
@@ -508,6 +508,8 @@ fn pr_ref(url: &str) -> Option<String> {
         .then(|| format!("{repo}#{n}"))
 }
 
+#[cfg(test)]
+mod queue_handoff;
 #[cfg(test)]
 mod queued;
 

@@ -2,7 +2,7 @@
 //! reads, and each wait, read in order. These were agent_land_checks.bats cases, which ran the agent-land binary over
 //! a gh stub on PATH for the same verdicts.
 
-use super::super::tests::scripted;
+use super::super::tests::{checkout, scripted};
 use crate::land::checks::TIMED_OUT;
 use crate::land::gate::Stop;
 use crate::test_util::calls::Script;
@@ -79,7 +79,7 @@ pub(in crate::land::run) fn checks_failed(end: Result<(), Stop>) -> String {
 
 #[test]
 fn no_checks_while_a_run_is_queued_waits_past_the_bound_a_minute_apart() {
-    let s = Script::new();
+    let s = checkout();
     s.on(WATCH, 1, "no checks reported on the 'x' branch\n", "");
     for n in ["1", "1", "1", "0"] {
         s.ok(OPEN_COUNT, n);
@@ -95,7 +95,7 @@ fn no_checks_while_a_run_is_queued_waits_past_the_bound_a_minute_apart() {
 
 #[test]
 fn a_cancelled_check_with_a_newer_run_of_its_workflow_waits_then_reads_its_green() {
-    let s = Script::new();
+    let s = checkout();
     s.ok(WATCH, "").ok(LISTED, CANCELLED).ok(LISTED, "[]");
     s.ok(
         NEWER_RUNS,
@@ -107,7 +107,7 @@ fn a_cancelled_check_with_a_newer_run_of_its_workflow_waits_then_reads_its_green
 
 #[test]
 fn a_cancelled_check_no_run_of_its_workflow_replaces_stops_at_checks_after_the_bounded_reads() {
-    let s = Script::new();
+    let s = checkout();
     s.ok(WATCH, "").ok(LISTED, CANCELLED).ok(ROLLUP, NO_ROLLUP);
     // an open run of another workflow is not the cancelled check's replacement
     s.ok(
@@ -128,7 +128,7 @@ fn a_cancelled_check_no_run_of_its_workflow_replaces_stops_at_checks_after_the_b
 
 #[test]
 fn a_cancelled_check_whose_replacement_registers_during_the_bounded_reads_reads_its_green() {
-    let s = Script::new();
+    let s = checkout();
     s.ok(WATCH, "").ok(LISTED, CANCELLED).ok(LISTED, "[]");
     s.ok(NEWER_RUNS, "[]")
         .ok(ROLLUP, NO_ROLLUP)
@@ -141,7 +141,7 @@ fn a_cancelled_check_whose_replacement_registers_during_the_bounded_reads_reads_
 
 #[test]
 fn a_green_watch_beside_a_rerun_with_no_check_yet_waits_for_it_ar_6084() {
-    let s = Script::new();
+    let s = checkout();
     s.ok(WATCH, "").ok(LISTED, RERUN_GAP);
     s.ok(
         HEAD_RUNS,
@@ -153,7 +153,7 @@ fn a_green_watch_beside_a_rerun_with_no_check_yet_waits_for_it_ar_6084() {
 
 #[test]
 fn a_green_watch_beside_a_pending_run_of_a_workflow_no_check_lists_waits_for_it_ar_6084() {
-    let s = Script::new();
+    let s = checkout();
     s.ok(WATCH, "").ok(LISTED, GATE_GUARD_ONLY);
     s.ok(
         HEAD_RUNS,
@@ -167,7 +167,7 @@ fn a_green_watch_beside_a_pending_run_of_a_workflow_no_check_lists_waits_for_it_
 
 #[test]
 fn a_green_watch_beside_its_own_first_attempt_or_a_run_waiting_on_approval_is_green_at_once() {
-    let s = Script::new();
+    let s = checkout();
     s.ok(WATCH, "").ok(LISTED, RERUN_GAP);
     // a push run of its own held by concurrency, another workflow's run waiting on an environment, its own completed re-run
     s.ok(
@@ -181,7 +181,7 @@ fn a_green_watch_beside_its_own_first_attempt_or_a_run_waiting_on_approval_is_gr
 
 #[test]
 fn a_failed_read_of_the_runs_behind_a_green_watch_is_never_green() {
-    let s = Script::new();
+    let s = checkout();
     s.ok(WATCH, "").ok(LISTED, RERUN_GAP);
     s.on(HEAD_RUNS, 1, "", "gh: API rate limit exceeded (HTTP 403)\n");
     let mut l = scripted(&s, "");
@@ -194,7 +194,7 @@ fn a_failed_read_of_the_runs_behind_a_green_watch_is_never_green() {
 
 #[test]
 fn a_green_watch_that_lists_no_check_the_base_requires_waits_for_it_to_register_ar_6328() {
-    let s = Script::new();
+    let s = checkout();
     s.ok(WATCH, "");
     s.ok(LISTED, GATE_GUARD_ONLY)
         .ok(LISTED, GATE_GUARD_ONLY)
@@ -209,7 +209,7 @@ fn a_green_watch_that_lists_no_check_the_base_requires_waits_for_it_to_register_
 
 #[test]
 fn a_required_check_the_head_never_registers_stops_at_checks_naming_it_ar_6328() {
-    let s = Script::new();
+    let s = checkout();
     s.ok(WATCH, "")
         .ok(LISTED, GATE_GUARD_ONLY)
         .ok(HEAD_RUNS, "[]");
@@ -226,7 +226,7 @@ fn a_required_check_the_head_never_registers_stops_at_checks_naming_it_ar_6328()
 #[test]
 fn a_required_check_unlisted_beside_an_open_run_waits_on_the_run_without_spending_its_tries_ar_6328(
 ) {
-    let s = Script::new();
+    let s = checkout();
     s.ok(WATCH, "");
     s.ok(LISTED, GATE_GUARD_ONLY)
         .ok(LISTED, GATE_GUARD_ONLY)
@@ -244,7 +244,7 @@ fn a_required_check_unlisted_beside_an_open_run_waits_on_the_run_without_spendin
 
 #[test]
 fn a_green_watch_that_lists_every_required_check_is_green_with_no_wait_ar_6328() {
-    let s = Script::new();
+    let s = checkout();
     s.ok(WATCH, "").ok(LISTED, GATE_LISTED).ok(HEAD_RUNS, "[]");
     let mut l = scripted(&s, REQUIRES_GATE);
     assert_eq!(l.wait_checks(), Ok(()));
@@ -254,7 +254,7 @@ fn a_green_watch_that_lists_every_required_check_is_green_with_no_wait_ar_6328()
 
 #[test]
 fn a_check_that_registers_pending_after_a_green_watch_is_watched_again() {
-    let s = Script::new();
+    let s = checkout();
     s.ok(WATCH, "");
     s.ok(
         LISTED,
@@ -268,7 +268,7 @@ fn a_check_that_registers_pending_after_a_green_watch_is_watched_again() {
 
 #[test]
 fn a_cancelled_check_of_an_older_run_of_its_workflow_is_no_verdict_ar_3095() {
-    let s = Script::new();
+    let s = checkout();
     s.ok(WATCH, "")
         .ok(LISTED, TWIN_CANCELLED)
         .ok(NEWER_RUNS, "[]");
@@ -285,7 +285,7 @@ fn a_cancelled_check_of_an_older_run_of_its_workflow_is_no_verdict_ar_3095() {
 
 /// A cancelled matrix template whose rollup does not pass for it stays the verdict once the reads are spent.
 fn cancelled_stays(listed: &str, entries: &[String], named: &str) {
-    let s = Script::new();
+    let s = checkout();
     s.ok(WATCH, "").ok(LISTED, listed).ok(NEWER_RUNS, "[]");
     s.ok(ROLLUP, &rollup(entries));
     let mut l = scripted(&s, "");
@@ -333,11 +333,9 @@ fn a_cancelled_check_the_rollup_does_not_list_is_never_green_on_it_ar_3095() {
 
 /// The end of a watch that timed out over ROLLUP, with no open run on the head.
 fn after_timeout(rollup: &str) -> Result<(), Stop> {
-    let s = Script::new();
+    let s = checkout();
     s.on(WATCH, TIMED_OUT, "", "").ok(ROLLUP, rollup);
-    s.ok(HEAD_RUNS, "[]")
-        .ok(NEWER_RUNS, "[]")
-        .ok(LOST_RUNNER, "");
+    s.ok(HEAD_RUNS, "[]").ok(NEWER_RUNS, "[]");
     scripted(&s, "").wait_checks()
 }
 

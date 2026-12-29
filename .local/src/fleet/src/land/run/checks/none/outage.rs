@@ -3,7 +3,7 @@
 //! itself (components, an unreadable page) is `land::outage`'s, tested in `land/outage/tests.rs`.
 
 use super::super::super::base::catchup::{BEHIND, FETCH};
-use super::super::super::tests::{scripted, TREE};
+use super::super::super::tests::{scripted, HEAD, TREE};
 use super::super::super::Land;
 use super::super::flow::{checks_failed, HEAD_RUNS, LISTED, OPEN_COUNT, WATCH};
 use super::{NONE, OUTAGE, WORKFLOWS};
@@ -134,4 +134,65 @@ fn a_reopen_that_fails_stops_at_checks_with_its_line() {
     let mut l = on_ran_checks(&s, WORKFLOWS);
     assert_eq!(checks_failed(l.wait_checks()), line);
     assert_eq!(s.count(REOPEN), 1);
+}
+
+/// A base that moved on during the outage and merges up: the merge-up push is the re-trigger, with no close and
+/// reopen.
+#[test]
+fn a_base_that_moved_on_during_the_outage_re_triggers_ci_by_the_merge_up_push_with_no_reopen() {
+    let s = Script::new();
+    for _ in 0..3 {
+        s.on(WATCH, 1, NONE, "");
+    }
+    s.ok(WATCH, "")
+        .ok(LISTED, "[]")
+        .ok(HEAD_RUNS, "[]")
+        .ok(OPEN_COUNT, "0");
+    s.ok(FETCH, "").ok(BEHIND, "1");
+    s.ok("pr-open-pending", "");
+    s.ok("git merge -q --no-edit origin/main", "");
+    s.ok("git push -q origin HEAD:refs/heads/", "");
+    // no submodules to follow, and the pushed head reads mergeable at once
+    s.on("git rev-parse --show-toplevel", 1, "", "");
+    s.ok("pr-view", &format!("{HEAD} MERGEABLE"));
+    s.ok(OUTAGE, INCIDENT).ok(OUTAGE, "");
+    let mut l = on_ran_checks(&s, WORKFLOWS);
+    l.c.head_ref = "pr-42".into();
+    assert_eq!(l.wait_checks(), Ok(()));
+    assert_eq!(s.count("git push -q origin HEAD:refs/heads/pr-42"), 1);
+    assert_eq!(s.count(REOPEN), 0);
+    let (push, _) = s.span("git push");
+    let (_, last_watch) = s.span(WATCH);
+    assert!(push < last_watch, "{:?}", s.log());
+}
+
+/// ar-6496: a dispatched session waiting past HANDOFF_AFTER hands its item off, but not while it waits out an outage
+/// (`handoff_armed` is off while `outage.open` names an incident): only the re-triggered run is one a fresh session can
+/// land, so the incident stays open on the landing until its end re-triggers CI.
+#[test]
+fn a_landing_waiting_out_an_outage_holds_the_incident_open_until_ci_is_re_triggered() {
+    let s = Script::new();
+    s.ok(OPEN_COUNT, "0").ok(FETCH, "").ok(BEHIND, "0");
+    s.ok(REOPEN, "")
+        .ok(OUTAGE, INCIDENT)
+        .ok(OUTAGE, INCIDENT)
+        .ok(OUTAGE, "");
+    let mut l = on_ran_checks(&s, WORKFLOWS);
+    s.env("AGENT_QUEUE_ITEM", "it");
+    (l.k.handoff_after, l.c.item) = (3600, "it".into());
+    assert!(l.handoff_armed(), "no outage yet");
+    let mut w = super::super::Wait {
+        tries: 3,
+        deadline: 0,
+    };
+    for _ in 0..2 {
+        assert_eq!(l.outage_wait(&mut w), Ok(true));
+        assert_eq!(l.outage.open, INCIDENT.trim_end());
+        assert!(!l.handoff_armed(), "no handoff while the outage is open");
+        assert_eq!(s.count(REOPEN), 0);
+    }
+    assert_eq!(l.outage_wait(&mut w), Ok(true));
+    assert!(l.outage.open.is_empty());
+    assert!(l.handoff_armed(), "the re-triggered run may be handed off");
+    assert_eq!((s.count(REOPEN), w.tries), (1, 0));
 }

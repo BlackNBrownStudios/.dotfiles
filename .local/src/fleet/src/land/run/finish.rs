@@ -57,6 +57,18 @@ impl Merges {
     }
 }
 
+/// That OID is on REMOTE/BASE in this checkout's graph. A test's held script answers it as `merge-proof <remote> <base>
+/// <oid>` (`test_util::calls`): agent_core runs its git outside `crate::output`.
+fn merge_proof(remote: &str, base: &str, oid: &str) -> Result<String, String> {
+    #[cfg(test)]
+    if let Some(r) =
+        crate::test_util::calls::answer("merge-proof", &crate::call::strs(&[remote, base, oid]))
+    {
+        return if r.rc == 0 { Ok(r.out) } else { Err(r.err) };
+    }
+    evidence_proof(".", remote, base, oid)
+}
+
 impl Land {
     /// This landing closes its item: neither a part of it nor a further PR of a done one.
     fn closes(&self) -> bool {
@@ -129,8 +141,8 @@ impl Land {
             .or_else(|e| fail("proof", format!("{} pr view: {e}", self.api())))?;
         self.c.merged = true;
         // gate: none
-        let proof = evidence_proof(".", &self.c.remote, &self.c.base, &self.oid)
-            .or_else(|e| fail("proof", e))?;
+        let proof =
+            merge_proof(&self.c.remote, &self.c.base, &self.oid).or_else(|e| fail("proof", e))?;
         println!("proof: {proof}");
         Ok(())
     }
@@ -190,7 +202,7 @@ impl Land {
 
     /// The PR on its item, and what the item line says beside it.
     // gate: none
-    fn record_item(&mut self) -> Gate<String> {
+    pub(super) fn record_item(&mut self) -> Gate<String> {
         let sid = crate::var("CLAUDE_CODE_SESSION_ID");
         let item = self.c.item.clone();
         match self.c.done_as.as_str() {
@@ -351,7 +363,7 @@ impl Land {
 
     /// The item's row closes with this PR as proof, unless another open item works it.
     // gate: none
-    fn board_step(&mut self) -> Gate {
+    pub(super) fn board_step(&mut self) -> Gate {
         if self.c.partial {
             println!("board: left open until the final landing");
             return Ok(());

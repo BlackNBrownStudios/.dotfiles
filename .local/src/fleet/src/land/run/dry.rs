@@ -60,7 +60,7 @@ impl Land {
     /// no PR URL; with none of them it cannot tell the PR's repo and skips it. An item with no PR yet has nothing to
     /// gate. It runs on this landing as the real one has it after its first read, and leaves the landing as it found it:
     /// a ref under a moved repo's old name is this repo (ar-8457), and a superseded PR is no second one (ar-8808).
-    fn dry_repo(&mut self) -> Gate<String> {
+    pub(super) fn dry_repo(&mut self) -> Gate<String> {
         if self.c.of("pr").is_empty() && self.c.of("state") != "done" {
             return Ok(String::new());
         }
