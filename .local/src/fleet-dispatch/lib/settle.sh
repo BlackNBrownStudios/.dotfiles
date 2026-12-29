@@ -590,7 +590,7 @@ settle_item() {
     # that answers. `salvage:` takes the branch the run's Stop hook last pushed (`branch:`), unless a PR
     # holds the work (brief.rs pr_line), and `lost:` names the host and the run's Claude sessions: the new brief
     # says where the run was (start.rs lost_line), and a session it names that wakes with its host is told to stop
-    # (10-git-workflow.sh). An OOM kill adds the host to `oom:`, the hosts place_host never sends the item back to (ar-9741). A review item is parked, not running: own_parked_pr owns its PR; one unread goes on below.
+    # (10-git-workflow.sh). An OOM kill adds the host to `oom:`, the hosts a pick never sends the item back to (pick.rs, ar-9741). A review item is parked, not running: own_parked_pr owns its PR; one unread goes on below.
     if [ -n "${3:-}" ] && [ "$st" = running ] && [[ -n $state || -z $pr ]]; then
       local br sids cause said was oom=''; IFS=$'\t' read -r cause said was <<<"${4:-}"; [[ "$cause" != oom-killed* ]] || oom=$(jq -r --arg h "$3" '[(.oom // "") | splits(" +") | select(. != "")] + [$h] | unique | join(" ")' <<<"$it")
       reap_move "$1" queued --cause lost --if "$st" >/dev/null || return 0

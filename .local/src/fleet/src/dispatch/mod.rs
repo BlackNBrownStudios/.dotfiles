@@ -55,6 +55,7 @@ pub mod pace;
 pub mod partial;
 mod pass_lines;
 pub mod pass_log;
+mod pick;
 pub mod picks;
 pub(crate) mod place;
 pub mod probe;

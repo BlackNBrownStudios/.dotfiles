@@ -1,15 +1,11 @@
-//! The machine a start of an item lands on (host_takers, place_host, route_place). Which harnesses may
+//! The machine a start of an item lands on (host_takers, pick_item, route_place). Which harnesses may
 //! take it, cheapest first, is routing.rs's; the machines are place.rs's table. Placement is one rule for every start: cost picks the harness, then
 //! the roomiest machine that runs it takes the start.
 //!
 //! Its `fleet-dispatch store` ops, each with the machine table and the item (`var item`) on stdin and
 //! the pass's settings in the environment (place_store in hosts.sh, route_store in trainee.sh):
-//! host-agent                   the harness a start of the item runs, which a worker must run; nothing when it stays here by design
 //! host-takers [--may may]       the machines provisioned for the item, a line each, in the inventory's order; with
 //!                              --may, also a placed worker the last probe could not reach (oom_ask)
-//! place-host                   the one of them with the most free room that takes it now, one whose `first`
-//!                              names a class of the item ahead of the rest; exit 1 with none
-//! own-checkout-why             why this machine cannot cut the item's worktree, or nothing
 //! workflow-scope-why --host H  why machine H (empty: here) cannot push the item's workflow change, or nothing
 //! route-place [--verdict V] [--host H]
 //!     `<rc> NUL <harness> NUL <model> NUL <host> NUL <why> NUL`: the first candidate a machine runs, on
@@ -42,14 +38,14 @@ const LOCAL_LAST: i64 = 1000; // mechanism: a share is at most 100
 type HoldsPr = Box<dyn Fn(&str, &str, &str) -> bool>;
 
 /// Everything a placement reads.
-struct Placer {
+pub(super) struct Placer {
     router: Router,
     pass: Pass,
-    t: Table,
-    lease: Lease,
-    it: Value,
+    pub(super) t: Table,
+    pub(super) lease: Lease,
+    pub(super) it: Value,
     slug: String,
-    dir: String,
+    pub(super) dir: String,
     /// The day's verdict cached for the item, null for none, and that read by slug (lane_cached).
     cached: Value,
     lanes: Box<dyn Fn(&str) -> Value>,
@@ -105,7 +101,7 @@ fn host_share(t: &Table, name: &str) -> i64 {
 }
 
 impl Placer {
-    fn load(c: &Call) -> Result<Placer, String> {
+    pub(super) fn load(c: &Call) -> Result<Placer, String> {
         let (router, t) = (Router::load()?, Table::load(c)?);
         let it = json::parse(t.var("item").trim()).unwrap_or(Value::Null);
         let mut p = Placer {
@@ -126,7 +122,7 @@ impl Placer {
     }
 
     /// Turn to that item.
-    fn take(&mut self, it: Value) {
+    pub(super) fn take(&mut self, it: Value) {
         self.slug = key_text(&it, "slug");
         self.dir = self.router.gate.repo_path(&project(&it));
         self.cached = (self.lanes)(&self.slug);
@@ -142,12 +138,8 @@ impl Placer {
     /// takes it, by design: a red (its watch state, runner logs and units are here), a cloud-ok or
     /// trainee-batch tag, a stack on an open PR (only a worktree here builds on it), a thread it
     /// resumes here, or an item tied to a lease that this machine holds or no machine is known to.
-    /// A heavy item and a plan item go to a worker too. The caller's own answer, when it read one,
-    /// comes as the variables `agent_read` and `agent`.
-    fn host_agent(&self) -> Option<String> {
-        if self.t.var("agent_read") == "1" {
-            return Some(self.t.var("agent").to_string()).filter(|a| !a.is_empty());
-        }
+    /// A heavy item and a plan item go to a worker too.
+    pub(super) fn host_agent(&self) -> Option<String> {
         let it = &self.it;
         let tied = !self.lease.ties(it).causes.is_empty();
         if tied && self.lease.host(it).unwrap_or_default().is_empty() {
@@ -177,13 +169,13 @@ impl Placer {
     /// none of the open PR's repo it is stacked on. A project that maps none is start_fresh's to
     /// refuse. The disk, not the roster: razer-laptop held the lease with no unity-core clone and
     /// each pass started one there, 60 failed runs in two days (ar-7614).
-    fn own_checkout_why(&self) -> Option<String> {
+    pub(super) fn own_checkout_why(&self) -> Option<String> {
         checkout_why(&self.it, &self.dir, &*self.holds_pr)
     }
 
     /// Why a machine (empty: this one) cannot push the item's change: it is tagged
     /// needs:workflow-scope and the machine's gh token lacks that scope, `ghwf` in a worker's kit.
-    fn workflow_scope_why(&self, host: &str) -> Option<String> {
+    pub(super) fn workflow_scope_why(&self, host: &str) -> Option<String> {
         if !has_tag(&self.it, "needs:workflow-scope") {
             return None;
         }
@@ -307,7 +299,7 @@ impl Placer {
     /// slot on (`slot_full`). A `local` machine (the workstation) ranks below every other, whichever
     /// machine holds the lease, and `first` never names it: it runs the human's sessions, and it was
     /// the roomiest worker and took 211 of 580 starts in three days (ar-7609).
-    fn place(&self, agent: Option<&str>, first: bool) -> Option<String> {
+    pub(super) fn place(&self, agent: Option<&str>, first: bool) -> Option<String> {
         let t = &self.t;
         let need = i64::from(item_units(&self.it));
         let oom = key_text(&self.it, "oom");
@@ -525,25 +517,10 @@ fn project(it: &Value) -> String {
 }
 
 pub(crate) const OPS: &Ops = &[
-    ("host-agent", &[], 0, |c| {
-        Ok(line(Placer::load(c)?.host_agent()))
-    }),
     ("host-takers", &["--may"], 0, |c| {
         let p = Placer::load(c)?;
         let may = c.flag("--may") == Some("may");
         lines(p.takers_with(p.host_agent().as_deref(), false, may))
-    }),
-    ("place-host", &[], 0, |c| {
-        let p = Placer::load(c)?;
-        let agent = p.host_agent();
-        let of = |first| p.place(agent.as_deref(), first);
-        let host = of(true).or_else(|| of(false));
-        let rc = i32::from(host.is_none());
-        line(host);
-        Ok(rc)
-    }),
-    ("own-checkout-why", &[], 0, |c| {
-        Ok(line(Placer::load(c)?.own_checkout_why()))
     }),
     ("workflow-scope-why", &["--host"], 0, |c| {
         let host = c.flag("--host").unwrap_or("");
@@ -586,7 +563,7 @@ pub(crate) const OPS: &Ops = &[
 ];
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::place::tests::table;
     use super::*;
 
@@ -599,7 +576,7 @@ mod tests {
 
     /// A placement of `item` with place.rs's table (this machine `here` runs claude; `w1` and `w2`
     /// run codex too), its project cloned at /r/dot, on a pass with no account room.
-    fn placer(item: &str) -> Placer {
+    pub(in crate::dispatch) fn placer(item: &str) -> Placer {
         let mut t = table();
         for w in ["w1", "w2"] {
             t.set("harn", w, "codex");
@@ -617,6 +594,11 @@ mod tests {
             scope: Box::new(|| true),
             holds_pr: Box::new(|_, _, _| true),
         }
+    }
+
+    /// Maps project `project` to checkout `dir`, the repo path `take` reads.
+    pub(in crate::dispatch) fn repo_at(p: &mut Placer, dir: &str, project: &str) {
+        p.router.gate.projects = v(&format!(r#"{{"paths":{{"{dir}":"{project}"}}}}"#));
     }
 
     fn cands(list: &[(&str, &str, f64)]) -> Value {
@@ -653,12 +635,6 @@ mod tests {
         assert_eq!(p.takers(Some("claude"), false), ["w1"]);
         p.lease = Lease::held_by(None);
         assert_eq!(p.host_agent(), None);
-        // The caller's own answer is not asked again.
-        let mut p = placer("{}");
-        p.t.set("var", "agent_read", "1");
-        assert_eq!(p.host_agent(), None);
-        p.t.set("var", "agent", "codex");
-        assert_eq!(p.host_agent(), Some("codex".into()));
         // The cached verdict routes it.
         let mut p = placer("{}");
         p.cached = cands(&[("codex", "sol", 0.0)]);

@@ -10,14 +10,14 @@ place_map() {
 }
 
 # place_store <store op> [args] -- an op over the machine table: the last probe_hosts, the pass's starts since, and the
-# caller's own locals: SELF_PACE, UNITS_FREE, the item (PLACE_ITEM) with its harness when read once (HOST_AGENT_IT,
-# HOST_AGENT_IS), and host_rows' and unplaced's PLACE_QUEUE, PLACE_OWN and PLACE_FAILS.
+# caller's own locals: SELF_PACE, UNITS_FREE, the item (PLACE_ITEM), host_rows' and unplaced's PLACE_QUEUE, PLACE_OWN and PLACE_FAILS, and pick_item's PICK_ITEMS and the pass's
+# cluster read (CLUSTER_WORDS, load_gateway_down).
 place_store() {
-  local k agent='' agent_read=''
+  local k
   fleet_hosts >/dev/null
-  if [ -n "${PLACE_ITEM:-}" ] && [ "${HOST_AGENT_IT-}" = "$PLACE_ITEM" ]; then agent_read=1 agent=${HOST_AGENT_IS:-}; fi
-  local -A vars=([booked]=$HOST_BOOKED [self_pace]=${SELF_PACE:-} [units_free]=${UNITS_FREE:-} [item]=${PLACE_ITEM:-} [agent]=$agent
-    [agent_read]=$agent_read [queue]=${PLACE_QUEUE:-} [own]=${PLACE_OWN:-} [fails]=${PLACE_FAILS:-})
+  local -A vars=([booked]=$HOST_BOOKED [self_pace]=${SELF_PACE:-} [units_free]=${UNITS_FREE:-} [item]=${PLACE_ITEM:-}
+    [queue]=${PLACE_QUEUE:-} [own]=${PLACE_OWN:-} [fails]=${PLACE_FAILS:-}
+    [items]=${PICK_ITEMS:-} [cluster]=${CLUSTER_WORDS:-})
   {
     for k in probe:HOST_PROBE kit:HOST_KIT harn:HOST_HARN harn_why:HOST_HARN_WHY room:HOST_ROOM taken:HOST_TAKEN \
       missing:HOST_MISSING mem:HOST_MEM slot_full:_slot_full var:vars; do place_map "${k%%:*}" "${k#*:}"; done
@@ -25,7 +25,7 @@ place_store() {
 }
 
 # place_routed <store op> [args] -- place_store for an op that routes the item to know which harness a worker must run
-# (host_agent): the trainee lane and the gateway are read first.
+# (route.rs host_agent): the trainee lane and the gateway are read first.
 place_routed() { trainee_load; load_gateway_down; place_store "$@"; }
 
 # host_start_why <worker> <item> <harness> -> why `start --host` cannot open the item there, rc 1, or nothing (place.rs start_why).
@@ -57,8 +57,8 @@ probe_hosts() {
   fleet_hosts >/dev/null
   [ "${KICK:-0}" = 1 ] && [ -n "$HOST_BOOKED" ] || HOST_BOOKED=$(dispatch_store booked)   # mechanism: KICK is cmd_kick's own mark, never a setting
   route_store bot-grants & gpid=$!   # the forge bot's grants, read beside the ssh and kept for this machine (DISPATCH_GRANT_CACHE, grants.rs)
-  # The trainee lane and gateway state every item's route reads (host_agent), in this shell while the ssh runs: the per-item loops after
-  # a probe (pick_item, unplaced) call host_agent in a subshell, so unread here each ran `model-lane trainee`,
+  # The trainee lane and gateway state every item's route reads (route.rs host_agent), in this shell while the ssh runs: the per-item loops after
+  # a probe (pick_item, unplaced) route each item in a subshell, so unread here each ran `model-lane trainee`,
   # 2 s an item, and held passes at the 30m RuntimeMaxSec from 2026-12-09 (ar-8959).
   {
     { trainee_load; load_gateway_down; } </dev/null
@@ -87,25 +87,12 @@ hand_host_why() { held_on place_store hand-host-why "$1" "$2"; }
 # remote_open -- some fleet worker takes a session now.
 remote_open() { place_store remote-open; }
 
-# host_agent <item json> -> the harness a start of the item runs, which a worker must run, or nothing when the item stays
-# on this machine by design (route.rs host_agent says which do). A caller that asks it for one item several times
-# (pick_item) sets HOST_AGENT_IT to the item and HOST_AGENT_IS to its answer, read once. The account room is
-# the caller's (ACCT_RC), else read now, in this subshell.
-host_agent() {
-  [ "${HOST_AGENT_IT-}" != "$1" ] || { [ -z "${HOST_AGENT_IS:-}" ] || echo "$HOST_AGENT_IS"; return 0; }
-  (
-    local ACCT_RC=${ACCT_RC-}
-    [ -n "${ACCT_RC}" ] || { ACCT_RC=0; acct_room || ACCT_RC=$?; }
-    PLACE_ITEM=$1 place_routed host-agent
-  )
-}
-
 # host_lacks_clone <name> <dir> -- the worker's probe found no checkout at <dir> though the roster lists it (place.rs lacks_clone).
 host_lacks_clone() { place_store host-lacks-clone "$@"; }
 
 # slot_full_mark <host> <dir>, slot_full [<host> <dir>] -- a start this process found no free worktree slot of the repo at
 # <dir> on <host> ('' is this machine): wt new exited EX_TEMPFAIL (start_fresh's rc 8, start_item_done). For the rest of the
-# pass place_host passes that worker over, pick_holds holds a start here and round_slot_hold the round's picks not yet launched, so a full slot pool costs the launches of the
+# pass pick_item passes that worker over and holds a start here, and round_slot_hold the round's picks not yet launched, so a full slot pool costs the launches of the
 # launch wave that found it (start_round_run; start_item_done marks it once they report), not a failed round after round until fail_run ends the pass (ar-9531). A pass or kick is one process, so the next one tries again. With no
 # arguments slot_full says whether any start found a full pool, so a caller skips its lookups in the usual pass.
 # The map is these two functions' own memo, as _liveness_memo is run_liveness's: nothing else reads or writes it.
@@ -117,20 +104,9 @@ slot_full() {
   case $'\n'"${_slot_full[${1:-.}]:-}" in *$'\n'"$2"$'\n'*) return 0 ;; *) return 1 ;; esac
 }
 
-# own_checkout_why <item json> -> why this machine cannot cut the item's worktree, or nothing (route.rs own_checkout_why).
-own_checkout_why() { PLACE_ITEM=$1 held_on place_store own-checkout-why; }
-
-# own_runs <harness> -- this machine runs it: its own probed kit and ready harnesses, as any worker's; true when the
-# roster does not list it, for it has no probed row then (place.rs own_runs).
-own_runs() { place_store own-runs "$1"; }
-
 # host_takers <item json> -> the machines provisioned for the item, one a line, in the inventory's order, this
 # machine last when the roster does not list it (route.rs takers); with "may", also an unreachable one (oom_ask).
 host_takers() { PLACE_ITEM=$1 place_routed host-takers ${2:+--may "$2"}; }
-
-# place_host <item json> -> the machine host_takers names that takes the item now and has the most free room, one whose
-# fleet_first names a class of the item ahead of the rest and a `local` one last; rc 1 with none (route.rs place).
-place_host() { PLACE_ITEM=$1 place_routed place-host; }
 
 # route_place <item json> <verdict json, or empty> -- the one step that puts a start on a machine (route.rs route_place):
 # the first harness the item may take that a machine runs, cheapest first, on the pick's place (PLACE_HOST, '' for here) or
@@ -146,8 +122,8 @@ route_place() {
   return "${r[0]}"
 }
 
-# oom_here <item json> -- an earlier run of the item was OOM-killed on this machine (`oom:` lists $FLEET_HOST): place_host
-# skips that row, and pick_item says why when no other takes it, for the peer it was killed on can hold the lease (ar-9741).
+# oom_here <item json> -- an earlier run of the item was OOM-killed on this machine (`oom:` lists $FLEET_HOST): pick_item
+# (fleet src/dispatch/pick.rs) skips that row and says why when no other takes it, and oom_ask asks once, for the peer it was killed on can hold the lease (ar-9741).
 oom_here() {
   [ -n "${FLEET_HOST:-}" ] && [[ "$1" == *'"oom":"'?* ]] && [[ " $(jq -r '.oom // empty' <<<"$1") " == *" $FLEET_HOST "* ]]
 }
