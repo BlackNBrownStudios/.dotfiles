@@ -37,7 +37,7 @@ summarize() {
   for d; do [ -d "$d" ] || die "report: no such directory '$d'"; done
   mapfile -t files < <(find "$@" -name outcomes.json -path '*mutants.out/*' | sort)
   [ "${#files[@]}" -gt 0 ] || { echo "No mutants ran: the scope changed no Rust function."; return 0; }
-  jq -rs --arg runs "${#files[@]}" --argjson sampled "$sampled" '
+  jq -rs --arg runs "${#files[@]}" --argjson sampled "$sampled" '  # bounded: true or false
     [ .[].outcomes[] | select(.scenario | type == "object") | .scenario.Mutant + { summary } ] as $m
     | ($m | map(select(.summary != "Unviable"))) as $v
     | ($v | group_by([.package, .file, (.function.function_name // "-"), (.function.span.start.line // 0)])
