@@ -28,7 +28,7 @@ function factoryCard(d) {
     : "";
   const stages = tblPanel(`<tr><th data-role="lead">stage</th><th data-role="glance">worker</th><th>outputs</th><th data-role="glance">next</th><th class="n">max runs</th></tr>`,
     d.stages.map((s) => `<tr><td>${esc(s.stage)}</td><td>${esc(s.worker)}</td><td>${esc(s.outputs.join(", "))}</td>` +
-      `<td>${s.routes.map(esc).join("<br>")}</td><td class="n">${s.max_runs ?? "-"}</td></tr>`).join(""));
+      `<td>${s.routes.map((r) => esc(`-> ${r.to}${r.when ? ` when ${r.when}` : ""}`)).join("<br>")}</td><td class="n">${s.max_runs ?? "-"}</td></tr>`).join(""));
   const gates = tblPanel(`<tr><th class="n">#</th><th data-role="lead">gate</th><th data-role="glance">runs when</th></tr>`,
     d.gates.map((g, i) => `<tr><td class="n">${i + 1}</td><td>${esc(g.gate)}</td><td class="${g.when ? "" : "muted"}">${esc(g.when || "always")}</td></tr>`).join(""));
   return `<div class="spanel kb-card">${head}${changes}${stages}${gates}</div>`;
@@ -37,5 +37,5 @@ function factoryCard(d) {
 function factoryHtml() {
   if (!ffac.data) return readPanel(ffac.err, "Reading the factory definition...");
   const d = ffac.data;
-  return `<div id="sec-factory">${stalePanel(ffac.err)}${errPanels(d.faults)}${d.rows.map(factoryCard).join("")}</div>`;
+  return `<div id="sec-factory">${stalePanel(ffac.err)}${errPanels(d.errors)}${d.rows.map(factoryCard).join("")}</div>`;
 }

@@ -241,6 +241,7 @@ key open_key
 key opened
 key order
 key origin
+key outputs # a factory stage's output names, `pr`, `verdict` (factory.rs)
 key outcome # a pass outcome word, WORKED, NOOP, BLOCKED, FAILED (pass_health.rs)
 key oversees
 key owner
@@ -411,6 +412,7 @@ key upstream
 key url
 key urls
 key utm
+key value # a factory setting as its file writes it, JSON text (factory.rs)
 key value_str # a setting value as the store holds it, as text, the editor start value (settings_page.rs)
 key values
 key verb

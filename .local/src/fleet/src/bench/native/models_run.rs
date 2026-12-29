@@ -27,7 +27,6 @@ const OPS: [&str; 3] = ["models-read", "models-section", "unrecorded-read"];
 /// The fields models_json reads of a done item: each item is cut to them before it is held.
 const ITEM_FIELDS: [&str; 15] = [
     "slug",
-    "factory",
     "model",
     "harness",
     "agent",
@@ -41,6 +40,7 @@ const ITEM_FIELDS: [&str; 15] = [
     "pr",
     "prs",
     "canary",
+    "factory",
 ];
 
 fn has_role(by: &str) -> bool {

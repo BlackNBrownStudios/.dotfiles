@@ -7,7 +7,7 @@
 //! stages in flow order with their workers and routes, and its gates in the order a landing runs them.
 //!
 //! The view only reads: the definition's one writer is a PR to the private repo. A file that does not
-//! load is a fault line, never a row read as the base.
+//! load is an error line, never a row read as the base.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
@@ -16,11 +16,13 @@ use agent_core::factory::{self, Effective, Route, Stage, When, Worker};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::display::Shown;
+
 /// Every definition the fleet runs on, and each file that did not load.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Factories {
     pub rows: Vec<Definition>,
-    pub faults: Vec<String>,
+    pub errors: Vec<Shown>,
 }
 
 /// One definition: the base (`project` None) or a project's file merged over it.
@@ -53,9 +55,16 @@ pub struct StageRow {
     /// runs it in the session before.
     pub worker: String,
     pub outputs: Vec<String>,
-    /// Its `to` rules in order, `-> <stage>` with the rule after `when`.
-    pub routes: Vec<String>,
+    /// Its `to` rules in order.
+    pub routes: Vec<RouteRow>,
     pub max_runs: Option<u32>,
+}
+
+/// One `to` rule: the stage work goes to, and the rule it goes under (`""` when always).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RouteRow {
+    pub to: String,
+    pub when: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -76,14 +85,14 @@ pub fn definitions_in(dir: &Path) -> Factories {
     let base = match factory::load(dir, None) {
         Ok(b) => b,
         Err(e) => {
-            out.faults.push(e);
+            out.errors.push(Shown::note(&e));
             return out;
         }
     };
     let projects = match factory::projects(dir) {
         Ok(p) => p,
         Err(e) => {
-            out.faults.push(e);
+            out.errors.push(Shown::note(&e));
             BTreeSet::new()
         }
     };
@@ -91,7 +100,7 @@ pub fn definitions_in(dir: &Path) -> Factories {
     for p in projects {
         match factory::load(dir, Some(&p)) {
             Ok(own) => out.rows.push(definition(Some(p), &own, &base)),
-            Err(e) => out.faults.push(e),
+            Err(e) => out.errors.push(Shown::note(&e)),
         }
     }
     out
@@ -170,9 +179,9 @@ fn stage_row(name: &str, st: &Stage, workers: &BTreeMap<String, Worker>) -> Stag
     let routes = st
         .to
         .iter()
-        .map(|r| match when_text(&r.when) {
-            w if w.is_empty() => format!("-> {}", r.stage),
-            w => format!("-> {} when {w}", r.stage),
+        .map(|r| RouteRow {
+            to: r.stage.clone(),
+            when: when_text(&r.when),
         })
         .collect();
     StageRow {

@@ -11,7 +11,7 @@ use ratatui::text::{Line, Span};
 use crate::fit::clip_line;
 use crate::fmt::{heading, Palette};
 
-/// The lines: the heading, then the read's faults, then a line per definition and one per change.
+/// The lines: the heading, then the read's errors, then a line per definition and one per change.
 pub(super) fn lines(f: Option<&Factories>, p: Palette, w: usize) -> Vec<Line<'static>> {
     let n = f.map_or(String::new(), |f| format!(" ({})", f.rows.len()));
     let mut out = vec![clip_line(
@@ -26,8 +26,8 @@ pub(super) fn lines(f: Option<&Factories>, p: Palette, w: usize) -> Vec<Line<'st
         out.push(Line::styled("reading", p.dim()));
         return out;
     };
-    for e in &f.faults {
-        out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
+    for e in &f.errors {
+        out.push(clip_line(Line::styled(e.text().to_string(), p.warn()), w));
     }
     let name_w = f.rows.iter().map(|d| who(d).len()).max().unwrap_or(0);
     for d in &f.rows {
@@ -102,7 +102,9 @@ mod tests {
                     }],
                 ),
             ],
-            faults: vec!["projects/odd.json: not JSON".into()],
+            errors: vec![hub_core::display::Shown::note(
+                "projects/odd.json: not JSON",
+            )],
         };
         let t: Vec<String> = lines(Some(&f), Palette { no_color: true }, 200)
             .iter()

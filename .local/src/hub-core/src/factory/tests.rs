@@ -26,7 +26,7 @@ fn tree(tag: &str, projects: &[(&str, &str)]) -> PathBuf {
 fn the_base_is_one_row_with_its_stages_in_flow_order_and_its_gates_in_landing_order() {
     let dir = tree("base", &[]);
     let f = definitions_in(&dir);
-    assert_eq!(f.faults, Vec::<String>::new());
+    assert!(f.errors.is_empty(), "{:?}", f.errors);
     assert_eq!(f.rows.len(), 1);
     let b = &f.rows[0];
     assert_eq!(b.project, None);
@@ -39,9 +39,10 @@ fn the_base_is_one_row_with_its_stages_in_flow_order_and_its_gates_in_landing_or
     let build = &b.stages[1];
     assert!(build.worker.starts_with("builder: "), "{}", build.worker);
     assert!(
-        build
-            .routes
-            .contains(&"-> land when verdict pr".to_string()),
+        build.routes.contains(&RouteRow {
+            to: "land".into(),
+            when: "verdict pr".into()
+        }),
         "{:?}",
         build.routes
     );
@@ -56,7 +57,7 @@ fn the_base_is_one_row_with_its_stages_in_flow_order_and_its_gates_in_landing_or
 }
 
 #[test]
-fn a_project_file_is_its_own_row_with_its_changes_and_hash_and_a_bad_one_is_a_fault() {
+fn a_project_file_is_its_own_row_with_its_changes_and_hash_and_a_bad_one_is_an_error() {
     let dir = tree(
         "proj",
         &[
@@ -86,8 +87,8 @@ fn a_project_file_is_its_own_row_with_its_changes_and_hash_and_a_bad_one_is_a_fa
             .max_runs,
         Some(3)
     );
-    assert_eq!(f.faults.len(), 1, "{:?}", f.faults);
-    assert!(f.faults[0].contains("broken"), "{:?}", f.faults);
+    assert_eq!(f.errors.len(), 1, "{:?}", f.errors);
+    assert!(f.errors[0].text().contains("broken"), "{:?}", f.errors);
     let _ = std::fs::remove_dir_all(dir.parent().unwrap());
 }
 
