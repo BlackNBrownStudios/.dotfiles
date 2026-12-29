@@ -12,5 +12,6 @@ Guide: docs/operations/local-llm.md
 Options: --system TEXT, --max-tokens N (1024), --timeout S (120), --route NAME, --raw, --free.
 --free: the input is public (no personal, work or client data), so when the local model is down
 or busy the one call is tried once on route gateway-free (Groq free-qwen, 8K tokens a minute),
-paced by the ledger below. Without it a down model fails here and nothing leaves the LAN.
+paced by a ledger of its own calls (ASK_LOCAL_FREE_LEDGER, default ~/.local/state/ask-local/free-ledger):
+14 calls and 7000 tokens a minute, 100000 tokens a day. Without it a down model fails here and nothing leaves the LAN.
 Exit: 0 answered, 1 the call failed (down, refused, empty or bad JSON), 2 cannot start.

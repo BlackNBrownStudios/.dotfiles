@@ -214,10 +214,13 @@ impl Session<'_> {
                 return Err(Stop::Failed(String::new()));
             }
         };
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(last.1.as_bytes());
-        }
+        // Written from its own thread: the harness may fill its stderr pipe before it has read all of a large input.
+        let feeder = child.stdin.take().map(|mut stdin| {
+            let input = last.1.clone();
+            std::thread::spawn(move || stdin.write_all(input.as_bytes()))
+        });
         let ran = child.wait_with_output().map_err(|e| Stop::Die(format!("cannot wait for agentctl-run: {e}")))?;
+        feeder.map(|f| f.join());
         self.reply(&ran, route, raw, &status_file)
     }
 
@@ -267,7 +270,7 @@ impl Session<'_> {
         }
         let out = String::from_utf8_lossy(&ran.stdout).into_owned();
         if raw {
-            print!("{out}");
+            say(&out);
             return Ok(String::new());
         }
         let content = out.trim_end_matches('\n').to_string();
@@ -320,8 +323,17 @@ impl Session<'_> {
         eprintln!("ask-local chat on route {}. Empty line or Ctrl-D quits, /reset clears the history.", self.o.route);
         let stdin = std::io::stdin();
         let tty = stdin.is_terminal();
-        for line in stdin.lock().lines() {
-            let Ok(line) = line else { break };
+        let mut input = stdin.lock();
+        loop {
+            if tty {
+                eprint!("you> ");
+            }
+            let mut raw_line = Vec::new();
+            if !matches!(input.read_until(b'\n', &mut raw_line), Ok(n) if n > 0) {
+                break;
+            }
+            // A byte that is not UTF-8 reads as a replacement character, as `stdin()` does.
+            let line = String::from_utf8_lossy(&raw_line).trim_end_matches('\n').to_string();
             if line.is_empty() {
                 break;
             }
@@ -334,19 +346,22 @@ impl Session<'_> {
             turn.push(("user", line));
             match self.call(&turn, &self.o.route, None, false) {
                 Ok(answer) => {
-                    println!("{answer}\n");
+                    say(&format!("{answer}\n\n"));
                     turn.push(("assistant", answer));
                     msgs = turn;
                 }
                 Err(Stop::Failed(_)) => {}
                 Err(stop) => return Err(stop),
             }
-            if tty {
-                eprint!("you> ");
-            }
         }
         Ok(())
     }
+}
+
+/// `text` on stdout; a reader that closed early (`| head -1`) ends the write quietly, as SIGPIPE ended the bash.
+fn say(text: &str) {
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
 }
 
 /// Piped or file stdin, read whole with its trailing newlines dropped: an inherited socket or tty
@@ -398,7 +413,7 @@ fn run_with(args: &[String]) -> Result<(), Stop> {
         other => other?,
     };
     if !o.raw {
-        println!("{answer}");
+        say(&format!("{answer}\n"));
     }
     Ok(())
 }
