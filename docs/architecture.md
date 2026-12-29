@@ -212,7 +212,6 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `.local/bin` | `machine-mode` | Rust: lease election, the dispatch gate verdict, the start-rate mode and typed settings | outbox: fleet-lease, fleet-assess, machine-mode and settings logic in Rust | dispatch |
 | `.local/bin` | `machine-role` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | notes |
 | `.local/bin` | `mercury-auth-probe` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
-| `.local/bin` | `notes-clickup-fetch` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/bin` | `notes-mirror-shared` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/bin` | `notes-mobile` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/bin` | `notes-phone-setup` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
