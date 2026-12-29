@@ -64,7 +64,7 @@ fn new_fast() -> String {
 }
 
 /// The cause of a stop at the checks step; it panics on any other end.
-pub(super) fn checks_failed(end: Result<(), Stop>) -> String {
+pub(in crate::land::run) fn checks_failed(end: Result<(), Stop>) -> String {
     match end {
         Err(Stop::Fail("checks", why)) => why,
         other => panic!("not a stop at checks: {other:?}"),
