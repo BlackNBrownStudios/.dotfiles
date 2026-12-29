@@ -360,6 +360,38 @@ def self_test_cases(root, put, commit, run, against):
     return checks
 
 
+def size_controls(put, commit, against, run, code):
+    """self_test's controls on rule 5: bash deleted against Rust added outside the `port` tools."""
+    checks = []
+    osh, ors = ".local/src/other/o.sh", ".local/src/fleet/src/other/o.rs"
+    sh = lambda n: "#!/usr/bin/env bash\n" + "".join(f"o{i}() {{ :; }}\n" for i in range(n))
+    put(RATIO_CONF, "ratio 7.5\nsize 4\nfloor 10\nport fleet-dispatch 10 0 .local/src/fleet/src/dispatch\n")
+    put(osh, sh(20))
+    commit("size base")
+    put(ors, code(60))
+    checks.append(("size: Rust over the floor with no bash deleted is no port and passes", against() == 0))
+    commit("rust only")
+    put(osh, sh(10))
+    put(ors, code(60) + code(50, "h"))
+    rc, out = run("--base", "HEAD")
+    checks.append(("size: a change porting over the bar fails, naming both counts",
+                   rc == 1 and "size: Rust +50 code lines against bash -10, 5.0x here" in out))
+    put(ors, code(60) + code(40, "h"))
+    checks.append(("size: a change porting at the bar passes", against() == 0))
+    put(ors, code(60) + code(9, "h"))
+    put(osh, sh(1))
+    checks.append(("size: Rust under the floor passes", against() == 0))
+    put(ors, code(60) + code(40, "h"))
+    put(".local/src/fleet/src/dispatch/m.rs", code(16) + code(80, "p"))
+    put(".local/src/fleet-dispatch/d.sh", "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(9)))
+    put(osh, sh(10))
+    rc, out = run("--base", "HEAD")
+    checks.append(("size: a port tool's own dirs are left to rule 3", "size:" not in out))
+    put(ors, code(60))
+    put(osh, sh(20))
+    return checks
+
+
 def self_test():
     """The negative controls, in a scratch repo, each against its last commit: a planted bridge and
     store-op call, a count over its base, a site re-added after a shrink and a second store-op call on a
@@ -482,32 +514,7 @@ def self_test():
                        rc == 1 and "this change ports at 12.0x" in out))
         put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(9)))
         put(drs, code(16))
-        osh, ors = ".local/src/other/o.sh", ".local/src/fleet/src/other/o.rs"
-        sh = lambda n: "#!/usr/bin/env bash\n" + "".join(f"o{i}() {{ :; }}\n" for i in range(n))
-        put(RATIO_CONF, "ratio 7.5\nsize 4\nfloor 10\nport fleet-dispatch 10 0 .local/src/fleet/src/dispatch\n")
-        put(osh, sh(20))
-        commit("size base")
-        put(ors, code(60))
-        checks.append(("size: Rust over the floor with no bash deleted is no port and passes", against() == 0))
-        commit("rust only")
-        put(osh, sh(10))
-        put(ors, code(60) + code(50, "h"))
-        rc, out = run("--base", "HEAD")
-        checks.append(("size: a change porting over the bar fails, naming both counts",
-                       rc == 1 and "size: Rust +50 code lines against bash -10, 5.0x here" in out))
-        put(ors, code(60) + code(40, "h"))
-        checks.append(("size: a change porting at the bar passes", against() == 0))
-        put(ors, code(60) + code(9, "h"))
-        put(osh, sh(1))
-        checks.append(("size: Rust under the floor passes", against() == 0))
-        put(ors, code(60) + code(40, "h"))
-        put(".local/src/fleet/src/dispatch/m.rs", code(16) + code(80, "p"))
-        put(".local/src/fleet-dispatch/d.sh", "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(9)))
-        put(osh, sh(10))
-        rc, out = run("--base", "HEAD")
-        checks.append(("size: a port tool's own dirs are left to rule 3", "size:" not in out))
-        put(ors, code(60))
-        put(osh, sh(20))
+        checks += size_controls(put, commit, against, run, code)
         put(RATIO_CONF, "ratio 7.5\nfloor ten\n")
         checks.append(("a change writing a bad ratio conf line fails", against() == 1))
         commit("bad conf")
