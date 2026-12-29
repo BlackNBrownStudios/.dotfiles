@@ -37,10 +37,12 @@ fn store() -> Option<std::path::PathBuf> {
 impl Land {
     /// This landing may hand its item off: the item's own session (no dry run), HANDOFF_AFTER on, not tried yet, no outage wait.
     pub(super) fn handoff_armed(&self) -> bool {
-        self.k.handoff_after > 0
-            && !self.handoff_off
-            && self.c.own_run()
-            && self.outage.open.is_empty()
+        self.armed_for(self.c.own_run())
+    }
+
+    /// [`Land::handoff_armed`] for a run that is the item's own (OWN) or not.
+    pub(super) fn armed_for(&self, own: bool) -> bool {
+        self.k.handoff_after > 0 && !self.handoff_off && own && self.outage.open.is_empty()
     }
 
     /// Hand the item off and exit once this landing has waited past `handoff_after` on WHAT (its checks, or its merge

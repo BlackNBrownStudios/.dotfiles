@@ -452,4 +452,24 @@ mod tests {
             "{why}"
         );
     }
+
+    /// The refusal itself reads nothing: no status page, no worker, no PR, no merge (setup runs it before the checkout).
+    #[test]
+    fn a_dispatched_outage_land_is_refused_before_any_call() {
+        let s = crate::test_util::calls::Script::new();
+        let mut l = super::super::tests::scripted(&s, "");
+        let before = s.log().len();
+        (l.admin, l.c.outage) = (true, true);
+        l.c.item = "it".into();
+        l.c.it = crate::json::parse(r#"{"origin":"dispatch"}"#).unwrap();
+        let why = match l.admin_human() {
+            Err(crate::land::gate::Stop::Die(why)) => why,
+            other => panic!("{other:?}"),
+        };
+        assert!(
+            why.starts_with("--outage is the human's: queue item it is origin dispatch"),
+            "{why}"
+        );
+        assert_eq!(s.log().len(), before, "{:?}", s.log());
+    }
 }
