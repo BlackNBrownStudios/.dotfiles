@@ -748,7 +748,16 @@ pub fn gate(c: &Ctx) -> Gate {
     // gate: none
     let base = git(&["rev-parse", "--verify", &format!("{onto}^{{commit}}")])
         .or_else(|e| fail("overlay", format!("reading {onto}: {e}")))?;
-    let landed = merged(c, &base)?;
+    let landed = merged(
+        ".",
+        (
+            &format!("#{}", c.pr),
+            &onto,
+            &format!("merge {onto} and re-run"),
+        ),
+        &c.head,
+        &base,
+    )?;
     let mut t = Trees::new(c, private, suites)?;
     // Both builds, and any wait for the build slot, come before private main is read, so a row that lands meanwhile counts.
     t.core(&base)?;
@@ -765,30 +774,38 @@ pub fn gate(c: &Ctx) -> Gate {
     private_first(&mut t, (&base, &landed), &main, &new)
 }
 
-/// The tree that lands: the head when it already holds BASE (the base tip), else the head merged with BASE. Why: a head
-/// behind main read against its merge base compared both sides with a public tree private main had moved past, so a case
-/// red on both hid what the private PR needs and the gate said to land it first (#6823 and dotfiles-private#670, ar-11510).
-fn merged(c: &Ctx, base: &str) -> Gate<String> {
-    if git(&["merge-base", "--is-ancestor", base, &c.head]).is_ok() {
-        return Ok(c.head.clone());
+/// The tree that lands: the head when it already holds BASE (the base tip), else the head merged with BASE, in the repo
+/// at DIR. WHAT names the head, ONTO the base and FIX the remedy in a refusal. Why: a head behind main read against its merge base
+/// compared both sides with a tree main had moved past, so a case red on both hid what the private PR needs and the gate
+/// said to land it first (#6823 and dotfiles-private#670, ar-11510); the paired private PR is read the same way, merged
+/// with private main, so one behind main no longer reads red on rows main already fixed (ar-11931).
+fn merged(
+    dir: &str,
+    (what, onto, fix): (&str, &str, &str),
+    head: &str,
+    base: &str,
+) -> Gate<String> {
+    if git(&["-C", dir, "merge-base", "--is-ancestor", base, head]).is_ok() {
+        return Ok(head.to_string());
     }
     let (rc, out, err) =
-        run(Command::new("git").args(["merge-tree", "--write-tree", &c.head, base]));
-    let onto = c.onto();
+        run(Command::new("git").args(["-C", dir, "merge-tree", "--write-tree", head, base]));
     if rc == 1 {
         // gate: al-overlay-gate
-        return die(format!("overlay: #{} conflicts with {onto} at {}, so the tree it lands cannot be checked against private main; merge {onto} and re-run", c.pr, cut(base)));
+        return die(format!("overlay: {what} conflicts with {onto} at {}, so the tree it lands cannot be checked against private main; {fix}", cut(base)));
     }
     let Some(tree) = out.lines().next().filter(|_| rc == 0) else {
         let why = lastline(if err.is_empty() { &out } else { &err });
         // gate: none
         return fail(
             "overlay",
-            format!("git merge-tree {} {}: {why}", cut(&c.head), cut(base)),
+            format!("git merge-tree {} {}: {why}", cut(head), cut(base)),
         );
     };
-    let msg = format!("overlay: #{} merged with {}", c.pr, cut(base));
+    let msg = format!("overlay: {what} merged with {}", cut(base));
     let sha = git(&[
+        "-C",
+        dir,
         "-c",
         "user.name=agent-land",
         "-c",
@@ -796,7 +813,7 @@ fn merged(c: &Ctx, base: &str) -> Gate<String> {
         "commit-tree",
         tree,
         "-p",
-        &c.head,
+        head,
         "-p",
         base,
         "-m",
@@ -806,12 +823,11 @@ fn merged(c: &Ctx, base: &str) -> Gate<String> {
     .or_else(|e| {
         fail(
             "overlay",
-            format!("committing #{}'s merge with {}: {e}", c.pr, cut(base)),
+            format!("committing {what}'s merge with {}: {e}", cut(base)),
         )
     })?;
     println!(
-        "overlay: #{} is behind {onto}, so the gate checks it merged with {} ({})",
-        c.pr,
+        "overlay: {what} is behind {onto}, so the gate checks it merged with {} ({})",
         cut(base),
         cut(&sha)
     );
@@ -846,6 +862,14 @@ fn private_first(t: &mut Trees, (base, head): (&str, &str), main: &str, new: &[S
             "overlay: fetching {ppr}'s head failed, nothing touched: {why}; re-run"
         ))
     })?;
+    // In the gate's own clone, so the shared private checkout gains no objects.
+    let fix = format!("merge private main into {ppr}, push, then re-run this landing");
+    let theirs = merged(
+        &t.path("priv"),
+        (ppr.as_str(), "private main", &fix),
+        &theirs,
+        main,
+    )?;
     let still = t.new_in((base, main), (head, &theirs))?;
     if !still.is_empty() {
         // gate: al-overlay-gate
@@ -1000,5 +1024,37 @@ mod tests {
         quick.arg("built");
         let out = watched(&c, &work, TICK, &mut quick).unwrap().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "built\n");
+    }
+
+    #[test]
+    fn a_private_pr_behind_main_is_read_merged_with_main() {
+        let (s, work, c) = waiting("overlay-private-behind");
+        let top = s.0.display().to_string();
+        let other = format!("{top}/other");
+        git(&["clone", "-q", &format!("{top}/origin"), &other]).unwrap();
+        std::fs::write(format!("{other}/g"), "fixed\n").unwrap();
+        sh(&other, &["add", "g"]);
+        sh(&other, &["commit", "-qm", "main fixes a row"]);
+        sh(&other, &["push", "-q", "origin", "HEAD:main"]);
+        sh(&work, &["fetch", "-q", "origin"]);
+        let main = sh(&work, &["rev-parse", "origin/main"]);
+        let got = merged(&work, ("p#1", "private main", "fix it"), &c.head, &main).unwrap();
+        assert_ne!(got, c.head);
+        assert_eq!(sh(&work, &["show", &format!("{got}:g")]), "fixed");
+        assert_eq!(sh(&work, &["show", &format!("{got}:f")]), "b");
+        // A head that already holds main is read as it is.
+        assert_eq!(
+            merged(&work, ("p#1", "private main", "fix it"), &got, &main).unwrap(),
+            got
+        );
+    }
+
+    #[test]
+    fn a_private_pr_that_conflicts_with_main_is_refused_with_its_remedy() {
+        let (s, work, c) = waiting("overlay-private-conflict");
+        main_moves(&s);
+        sh(&work, &["fetch", "-q", "origin"]);
+        let main = sh(&work, &["rev-parse", "origin/main"]);
+        assert!(merged(&work, ("p#1", "private main", "fix it"), &c.head, &main).is_err());
     }
 }

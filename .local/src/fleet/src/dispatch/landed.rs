@@ -5,7 +5,7 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! settle-landed --fields F < active items   close each plan item whose phases are ticked as landed by merged PRs; what came of each row
 //! queued-merged --jobs N --watch-wait S --fields F   close each queued item whose own PRs all merged; exit 3 when a close found a lock busy
-//! settle-after                    agent-queue phases-resolve, settle-after and plan-drift, each one's lines to the journal
+//! settle-after                    agent-queue phases-resolve and settle-after, each one's lines to the journal
 //!
 //! The first two print what the closer did with each row as `closers::tell` does, so the bash calls them
 //! through settle.sh `settled`.
@@ -377,26 +377,13 @@ fn merged_lines(
 /// reap_settle_after: the guard for queued items a failed close left waiting on it for good (ar-6144);
 /// agent-queue move settles them as it closes, so this finds only a close from before that, or a settle
 /// that did not finish. First phases-resolve moves each queued plan item's `after:` to its plan lines as
-/// they read now (ar-7789), then settle-after, then plan-drift names each landed phase whose box is
-/// still open (ar-10393; the queue-plan-drift watch is its red, this puts it in the pass log). What each
-/// says goes to the journal, a failure as its last line.
+/// they read now (ar-7789), then settle-after. What each says goes to the journal, a failure as its last
+/// line.
 fn settle_after() {
-    for (verb, all) in [
-        ("phases-resolve", true),
-        ("settle-after", true),
-        ("plan-drift", false),
-    ] {
-        let args: &[&str] = if all { &[verb, "--all"] } else { &[verb] };
-        let r = sys::queue(args).run_both();
+    for verb in ["phases-resolve", "settle-after"] {
+        let r = sys::queue(&[verb, "--all"]).run_both();
         let said = r.out.trim_end_matches('\n');
-        let failed = r.rc != 0;
-        if !all {
-            if failed {
-                sys::logline(&format!("reap: {verb}: {}", said.replace('\n', "; ")));
-            }
-            continue;
-        }
-        if failed {
+        if r.rc != 0 {
             let last = said.rsplit('\n').next().unwrap_or("");
             sys::logline(&format!("reap: agent-queue {verb} --all failed: {last}"));
         }

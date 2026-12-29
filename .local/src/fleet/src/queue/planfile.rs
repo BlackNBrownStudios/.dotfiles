@@ -1,8 +1,6 @@
-//! The store ops of a plan file's own lines (plans.rs: its epic, rows, phase titles and taken rows),
-//! what plan-phases.sh's wrappers and add --plan call. A read that would run once a phase reads a line
-//! a phase on stdin, `<key>\t...` a line in and `<key>\t<answer>` a line out, so `add --plan` calls
-//! it once a pass: phase-takes (`<key>\t<phase name>` in, the rows it takes space-separated out, a
-//! line only for a phase that takes one) and plan-phase-title (`<key>\t<phases>\t<name>` in, its title out).
+//! The store ops of a plan file's own lines (plans.rs: its epic and rows),
+//! what plan-phases.sh's wrappers call (add --plan reads phase titles and taken rows from plans.rs in
+//! process).
 //! The checklist reads plan-phases.sh wraps: plan-phases, plan-superseded, plan-pointer, plan-open,
 //! plan-phase-list and plan-headings (NUL-separated paths in, `<path>\t<heading>` out).
 //!
@@ -17,15 +15,13 @@ use crate::json::{self, Value};
 use crate::plans;
 use agent_core::files::{flock_within, Mode};
 
-pub(crate) const OPS: [(&str, &[&str]); 15] = [
+pub(crate) const OPS: [(&str, &[&str]); 13] = [
     ("plan-epic", &[]),
     ("plan-epic-new", &[]),
     ("plan-epic-verdicts", &["--board", "--log"]),
     ("plan-row-follow", &["--epics", "--ours", "--theirs"]),
     ("plan-epic-propose", &["--board", "--title"]),
     ("plan-rows", &[]),
-    ("plan-phase-title", &["--plan"]),
-    ("phase-takes", &[]),
     ("epic-plans", &["--dirs"]),
     ("plan-phases", &[]),
     ("plan-superseded", &[]),
@@ -204,30 +200,6 @@ fn lines(out: impl IntoIterator<Item = String>) -> i32 {
     0
 }
 
-/// phase-takes' answer for one phase name: the rows it takes, space-separated, or none.
-fn takes(name: &str) -> Option<String> {
-    let ids = plans::phase_takes(name);
-    (!ids.is_empty()).then(|| ids.join(" "))
-}
-
-/// plan-phase-title's answer for one `<phases>\t<name>`, under the plan's heading `h`.
-fn title(h: Option<&str>, l: &str) -> Option<String> {
-    let (ph, name) = l.split_once('\t').unwrap_or((l, ""));
-    Some(plans::phase_title(h, ph, name))
-}
-
-/// Each `<key>\t<rest>` line of `text` as `<key>\t<answer>`, a line with no answer or no key left out.
-fn keyed(text: &str, answer: impl Fn(&str) -> Option<String>) -> Vec<String> {
-    text.lines()
-        .filter_map(|l| {
-            let (k, rest) = l.split_once('\t')?;
-            answer(rest)
-                .filter(|_| !k.is_empty())
-                .map(|a| format!("{k}\t{a}"))
-        })
-        .collect()
-}
-
 /// plan-headings' answer: `<path>\t<heading>` for each NUL-separated path on stdin whose plan has a
 /// heading, in order; a path that is not a file is left out.
 fn headings(stdin: &[u8]) -> Vec<String> {
@@ -282,11 +254,6 @@ pub(crate) fn run(c: &Call, n: &dyn Notes) -> Result<i32, String> {
         "plan-rows" => {
             lines(plans::read(w(0, "a plan file")?).map_or(Vec::new(), |t| plans::rows(&t)))
         }
-        "plan-phase-title" => {
-            let h = plans::read(c.need("--plan")?).and_then(|t| plans::heading(&t));
-            lines(keyed(&stdin_text(&c.op)?, |l| title(h.as_deref(), l)))
-        }
-        "phase-takes" => lines(keyed(&stdin_text(&c.op)?, takes)),
         "plan-phases" | "plan-superseded" | "plan-pointer" | "plan-open" | "plan-phase-list"
         | "plan-headings" => checklist(c)?,
         "epic-plans" => lines(
@@ -548,14 +515,5 @@ mod tests {
             plans::pointer(&stub.to_string_lossy(), "/h").map(|(_, n)| n),
             Some(2)
         );
-    }
-
-    #[test]
-    fn keyed_reads_answer_each_keyed_line_and_drops_one_with_none() {
-        let rows = "s-p1\tone takes ar-12\ns-p2\ttwo\n\tlone takes ar-3\nno tab\ns-p3\tthree takes row hc-9, takes ar-12\n";
-        assert_eq!(keyed(rows, takes), ["s-p1\tar-12", "s-p3\thc-9 ar-12"]);
-        let h = plans::heading("# My plan\n");
-        let t = keyed("s-p1\t1\tone\ns-p2\t2 3\ttwo\n", |l| title(h.as_deref(), l));
-        assert_eq!(t, ["s-p1\tone (P1, My plan)", "s-p2\ttwo (P2+3, My plan)"]);
     }
 }

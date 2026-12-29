@@ -35,3 +35,4 @@ while [ "$i" -lt "$COUNT" ]; do
     i=$((i + 1))
     [ "$i" -lt "$COUNT" ] && sleep "$OFF"
 done
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

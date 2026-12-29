@@ -29,3 +29,4 @@ harness_project_why() {
   echo "it takes only ${v#out } work (projects in $1), and this is ${3:-an item with no project}"
   return 1
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

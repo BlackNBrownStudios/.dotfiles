@@ -76,3 +76,4 @@ file_sel="$(printf '%s\n' "$file_input" | fzf \
 path="$(printf '%s' "$file_sel" | cut -f1)"
 
 exec nvim "$path"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

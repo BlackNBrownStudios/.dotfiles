@@ -63,3 +63,4 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   scratch_open fleet-triage || exit 1   # scratch.sh, sourced with fleet-bench
   triage_main "$@"
 fi
+# Rust or bash: Rust, `src/bench/`: fleet-triage's libs and entry | carried by: hamster P23 | system: telemetry

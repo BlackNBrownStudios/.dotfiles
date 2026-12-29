@@ -101,3 +101,4 @@ delete)
 -h | --help | '') usage ;;
 *) die "unknown command '$cmd'" 2 ;;
 esac
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

@@ -35,3 +35,4 @@ web_base() {
     addr="$(fleet_host "$h" | jq -r '.dest // empty | sub("^.*@"; "")')" && [ -n "$addr" ] || return 1
     printf 'http://%s:8790\n' "$addr"
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: views

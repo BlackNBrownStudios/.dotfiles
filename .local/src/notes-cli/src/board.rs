@@ -331,37 +331,10 @@ pub fn write(log: &Logger) -> Result<Option<PathBuf>> {
     let human = board_path(&active);
     if let Some(p) = agent_board_path(&active) {
         write_one(log, &p, Lane::Agent)?;
-        retire_ai_board(log, &p);
     }
     match human {
         Some(p) => write_one(log, &p, Lane::Human).map(Some),
         None => Ok(None),
-    }
-}
-
-/// Delete the pre-rename `ai-board.md` once `agent-board.md` has been written in its place.
-///
-/// Without this the vault keeps a second board that nothing regenerates and nothing links: a
-/// stale copy of the agent lane, frozen at whatever the last old binary wrote, indistinguishable
-/// at a glance from the live one. That is the drift this whole layout exists to avoid.
-///
-/// Guarded on the `id: ai-board` line so it can only ever remove a file THIS code generated.
-/// A best-effort cleanup, never fatal: a board that wrote fine must not fail the run (and
-/// `notes today` calls this) because an old sibling could not be unlinked.
-fn retire_ai_board(log: &Logger, agent_board: &std::path::Path) {
-    let legacy = agent_board.with_file_name("ai-board.md");
-    let Ok(content) = fs::read_to_string(&legacy) else {
-        return;
-    };
-    if !content.lines().any(|l| l.trim() == "id: ai-board") {
-        return;
-    }
-    match fs::remove_file(&legacy) {
-        Ok(()) => log.info("board", &format!("retired {}", legacy.display())),
-        Err(e) => log.info(
-            "board",
-            &format!("could not retire {}: {e}", legacy.display()),
-        ),
     }
 }
 
