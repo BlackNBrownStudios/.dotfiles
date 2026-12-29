@@ -441,8 +441,8 @@ fn the_items_own_pr_ref_names_the_repo_for_a_bare_number_and_makes_a_merged_pr_i
     );
     // the item records it: no body read, no head test
     assert_eq!(l.own_merged(), Ok(()));
-    l.gh_r(&["pr", "view", "42"], &["--json", "state"]);
-    assert_eq!(s.log(), ["gh pr view 42 -R o/p --json state"]);
+    l.gh_r(&["pr", "view", "42"], &["--json", "body"]);
+    assert_eq!(s.log(), ["gh pr view 42 -R o/p --json body"]);
     // From a checkout of the other repo, the item's ref still wins and the run is refused there.
     let mut l = on_item("wait2", r#"{"pr":"o/p#43"}"#);
     (l.c.pr, l.c.pr_ref) = ("43".into(), "o/p#43".into());
