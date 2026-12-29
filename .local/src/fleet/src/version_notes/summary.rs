@@ -5,8 +5,11 @@
 //! markers and is regenerable; the note's own body is never touched. Best-effort: on any model or
 //! config failure it exits non-zero WITHOUT writing, so a roll still succeeds.
 
-use super::{basename, capture, projects, records};
+use super::projects;
+use crate::release_state::facts::quiet;
 use crate::release_state::{scope, tags};
+use crate::text::records;
+use agent_core::names::basename;
 use project_map::Registry;
 use std::io::Write;
 use std::path::Path;
@@ -168,7 +171,7 @@ fn backfill_project(reg: &Registry, o: &Opts, profile: &str, project: &str) -> b
 
 fn backfill_all(reg: &Registry, o: &Opts) -> bool {
     let mut ok = true;
-    for profile in capture("notes", &["config", "--profiles"]).1.lines() {
+    for profile in quiet("notes", &["config", "--profiles"]).1.lines() {
         if profile.is_empty() {
             continue;
         }
@@ -199,7 +202,7 @@ fn process_file(
         println!("skip (has summary): {base}");
         return true;
     }
-    let ver = base.strip_suffix(".md").unwrap_or(&base);
+    let ver = base.strip_suffix(".md").unwrap_or(base);
     let prev = list
         .iter()
         .skip_while(|(v, _)| v != ver)
@@ -285,7 +288,7 @@ fn call_agent(run: &str, agent: &str, input: &str) -> Option<String> {
 fn note_body(text: &str) -> String {
     let (mut in_block, mut in_fm) = (false, false);
     let mut out = Vec::new();
-    for (i, l) in records(text).into_iter().enumerate() {
+    for (i, l) in records(text).enumerate() {
         if l.contains(OPEN) {
             in_block = true;
         } else if l.contains(CLOSE) {
@@ -408,7 +411,6 @@ fn extract_tickets(text: &str) -> String {
 fn clean(reply: &str) -> String {
     let text = sanitize(&strip_think(reply));
     let lines: Vec<&str> = records(&text)
-        .into_iter()
         .map(str::trim_end)
         .skip_while(|l| l.is_empty())
         .collect();
@@ -499,7 +501,6 @@ fn build_block(sum: &str, tickets: &str) -> String {
 fn splice(text: &str, block: &str) -> String {
     let mut in_block = false;
     let kept: Vec<&str> = records(text)
-        .into_iter()
         .filter(|l| {
             if l.contains(OPEN) {
                 in_block = true;

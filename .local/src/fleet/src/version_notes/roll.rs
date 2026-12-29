@@ -11,9 +11,11 @@
 //! version (agentctl-wave-roll): the guard checks that tag is in the project's family, and notes
 //! names the frozen note from it. Exit: 0 rolled, 1 refused or the roll failed, 2 bad arguments.
 
-use super::{basename, capture, records};
 use crate::ere::{glob, Ere};
+use crate::release_state::facts::quiet;
 use crate::release_state::{scope, tags, version};
+use crate::text::records;
+use agent_core::names::basename;
 use project_map::Registry;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -328,7 +330,7 @@ impl Roll<'_> {
             "--version-of",
             self.name,
         ];
-        let sheet = capture("notes", &of).1;
+        let sheet = quiet("notes", &of).1;
         let mut target = if self.tag.is_empty() {
             sheet.clone()
         } else {
@@ -339,8 +341,8 @@ impl Roll<'_> {
             .iter()
             .any(|f| matches!(f.as_str(), "--patch" | "--minor" | "--major" | "--next"));
         if self.tag.is_empty() && !levelled {
-            let (ok, cut) = capture("notes", &[&of[..], &["--cut"][..]].concat());
-            if !ok {
+            let (rc, cut) = quiet("notes", &[&of[..], &["--cut"][..]].concat());
+            if rc != 0 {
                 eprintln!(
                     "roll: refusing - notes cannot say what number it cuts {} as.",
                     self.name
@@ -435,7 +437,7 @@ fn prev_note(frozen: &str) -> Option<String> {
 /// The first `<!-- rolled: N -->` stamp of a note, else its mtime in seconds, else 0.
 fn rolled_at(note: &str) -> String {
     let text = std::fs::read_to_string(note).unwrap_or_default();
-    let stamp = records(&text).into_iter().find_map(|l| {
+    let stamp = records(&text).find_map(|l| {
         let rest = &l[l.rfind("<!--")? + 4..];
         let rest = rest.trim_start_matches(' ').strip_prefix("rolled:")?;
         let digits: String = rest
@@ -461,11 +463,11 @@ fn merges(repo: &str) -> Option<String> {
     use agent_core::forge::remote::{name_url, store_name, url_host, url_repo};
     let url = name_url(repo)?;
     let store = store_name(&url_host(&url), &url_repo(&url));
-    let (ok, out) = capture(
+    let (rc, out) = quiet(
         &crate::schedules::program(),
         &["prs", &store, "--state", "merged"],
     );
-    if !ok {
+    if rc != 0 {
         return None;
     }
     let rows = crate::json::parse(&out)?;
