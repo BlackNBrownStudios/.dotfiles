@@ -169,3 +169,27 @@ main_fronts_ok() {
   assert_failure
   assert_output 'tests.yml is started outside a miss with no queue run'
 }
+
+# sparse_fronts <workflow>: `fleet-bin.sh fronts` run over only the paths the workflow's sparse checkout names.
+sparse_fronts() {
+  local tree p root="$BATS_TEST_DIRNAME/../.."
+  tree=$(mktemp -d "$BATS_TEST_TMPDIR/sparse.XXXXXX")
+  while read -r p; do
+    mkdir -p "$tree/$(dirname "$p")"
+    cp -R "$root/$p" "$tree/$p"
+  done < <(awk '/^ +sparse-checkout: \|$/ { match($0, /[^ ]/); d = RSTART; on = 1; next }
+    on { match($0, /[^ ]/); if (RSTART <= d) exit; print $1 }' "$1")
+  "$tree/.github/actions/fleet-bin/fleet-bin.sh" fronts
+}
+
+@test "main-fronts.yml checks out every file the fronts list is read from (#7212 left Cargo.toml out)" {
+  local wf="$BATS_TEST_DIRNAME/../../.github/workflows/main-fronts.yml" want
+  want=$("$SUBJECT" fronts)
+  run sparse_fronts "$wf"
+  assert_success
+  assert_output "$want"
+  # Negative control: the checkout as #7212 left it.
+  sed '/fleet\/Cargo.toml$/d' "$wf" >"$BATS_TEST_TMPDIR/actions-only.yml"
+  run sparse_fronts "$BATS_TEST_TMPDIR/actions-only.yml"
+  assert_failure
+}
