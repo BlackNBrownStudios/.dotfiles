@@ -308,6 +308,24 @@ write() {
   printf '# old\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P2 two\n- [ ] P3 three\n\n```\n- [x] P9 example\n```\n' > "$plan"
   run edit "$plan" '- [x] P9 example' '- [ ] P9 example'
   assert_output ''
+  # A box with a row mark is matched by it, as dispatch finds it: a step inserted above it passes. One with
+  # none is matched by its number, as plan_landed places it, so the same insert above it is denied.
+  printf '# old\n\n## Phases\n\n- [x] P1 one <!-- row:ar-1 --> (#1)\n- [ ] P2 two <!-- row:ar-2 -->\n' > "$plan"
+  run edit "$plan" '- [x] P1 one' $'- [ ] P0 first <!-- row:ar-9 -->\n- [x] P1 one'
+  assert_output ''
+  printf '# old\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P2 two\n' > "$plan"
+  run edit "$plan" '- [x] P1 one' $'- [ ] P0 first\n- [x] P1 one'
+  assert_output --partial 'has P1 ticked'
+  # A new plan written to a path its plan left (archived) that done items still name is denied; a path no
+  # item names is a new plan like any other.
+  export AGENT_QUEUE_DIR="$HOME/.agent/queue"
+  mkdir -p "$AGENT_QUEUE_DIR/done/2026-12-18"
+  printf 'slug: ar-1\nstatus: ok\nplan: %s\nphases: 1\npr: o/r#1\n---\nP1 one\n' "$live/gone.md" > "$AGENT_QUEUE_DIR/done/2026-12-18/a-ar-1.md"
+  run write "$live/gone.md" $'# new\n\n## Phases\n\n- [ ] P1 other\n'
+  assert_output --partial 'done items still name the plan path'
+  assert_output --partial "Write it to $live/gone-2.md"
+  run write "$live/never.md" $'# new\n\n## Phases\n\n- [ ] P1 other\n'
+  assert_output ''
 }
 
 @test "an open phase sized L or XL is denied, an all S or M plan passes (ar-7752)" {

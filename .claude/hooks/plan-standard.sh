@@ -47,9 +47,21 @@ marker_error() {
 # not apply (the tool refuses it anyway) or a jq error allows.
 if [ -n "$edit_path" ]; then
   [ "$(jq -r '.hook_event_name // "PreToolUse"' <<<"$INPUT" 2>/dev/null)" = PreToolUse ] || exit 0
-  # An edit of a missing file the tool refuses anyway, and a Write that makes one has no box to keep.
+  fresh=${edit_path%.md} n=2
+  while [ -e "$fresh-$n.md" ]; do n=$((n + 1)); done
+  fresh="$fresh-$n.md"
+  how="In plan mode, ExitPlanMode shows only this file, so either add the new work as new phases after the landed ones and keep their boxes ticked, or ask the human to start a fresh session (it gets a new plan file)."
+  # An edit of a missing file the tool refuses anyway. A Write that makes one at a path done items still
+  # name (an archived plan) would have dispatch read the new text's phases by the numbers those items
+  # landed (planscan::plan_landed), so it is denied; any other new file has no box to keep.
+  if [ ! -e "$edit_path" ]; then
+    qdone=${AGENT_QUEUE_DIR:-$HOME/.agent/queue}/done
+    [ "$(jq -r '.tool_name' <<<"$INPUT")" = Write ] && [ -d "$qdone" ] \
+      && grep -rqF -e "$edit_path" -e "~/${edit_path#"$HOME"/}" "$qdone" 2>/dev/null \
+      && deny "plan-standard: done items still name the plan path $edit_path, so dispatch would read a new plan written there as landing their phases (ar-10607). Write it to $fresh."
+    exit 0
+  fi
   cur=$edit_path
-  [ -r "$cur" ] || exit 0
   # The text after the edit: Write's content, or Edit's and MultiEdit's replacements applied in order,
   # matched as literal strings (split/join) as the tools match them.
   after=$(jq -r --rawfile cur "$cur" '
@@ -68,24 +80,25 @@ if [ -n "$edit_path" ]; then
   trap 'rm -rf "$tmpd"' EXIT
   printf '%s\n' "$after" > "$tmpd/after.md"
   # A box is ticked only by the close of the item that landed it (agent-queue move done, plantick.rs), so a
-  # ticked box is a landed phase. A write that leaves one open or gone, by its place in the checklist, would
-  # have dispatch read the new text's phase there as landed: what happened when a session wrote a second
-  # plan to its one plan file (Claude Code keeps one per session, ar-10607). A revision that keeps each
-  # ticked box ticked at its number passes.
+  # ticked box is a landed phase. A write that leaves one open or gone would have dispatch read the new
+  # text's phase there as landed: what happened when a session wrote a second plan to its one plan file
+  # (Claude Code keeps one per session, ar-10607). A box is matched by its `<!-- row:<id> -->`, which
+  # dispatch finds it by, so a step inserted above it passes; one with no row mark by its number, as
+  # plan_landed places it.
   reopened=$(awk '
     FNR == 1 {file++; n = 0; inp = 0; f = 0}
     /^```/ {f = !f; next}
     f {next}
     /^## / {inp = ($0 ~ /^## Phases[ \t]*$/); next}
-    inp && /^[-*] \[[ xX-]\] / {n++; if (substr($0, 4, 1) ~ /[xX]/) box[file, n] = 1; if (n > max) max = n}
-    END {for (i = 1; i <= max; i++) if ((1, i) in box && !((2, i) in box)) printf "%sP%d", (s++ ? ", " : ""), i}
+    inp && /^[-*] \[[ xX-]\] / {
+      n++
+      k = match($0, /<!-- row:[^ ]+ -->/) ? substr($0, RSTART, RLENGTH) : "n" n
+      if (substr($0, 4, 1) !~ /[xX]/) next
+      if (file == 1) {at[++m] = n; key[m] = k} else done[k] = 1
+    }
+    END {for (i = 1; i <= m; i++) if (!(key[i] in done)) printf "%sP%d", (s++ ? ", " : ""), at[i]}
   ' "$cur" "$tmpd/after.md")
-  if [ -n "$reopened" ]; then
-    fresh=${edit_path%.md} n=2
-    while [ -e "$fresh-$n.md" ]; do n=$((n + 1)); done
-    fresh="$fresh-$n.md"
-    deny "plan-standard: the plan at $edit_path has $reopened ticked as landed, and this write leaves those boxes open, so dispatch would read the new text's phases there as landed (ar-10607). If this is a new plan, write it to $fresh. In plan mode, ExitPlanMode shows only this file, so either add the new work as new phases after the landed ones and keep their boxes ticked, or ask the human to start a fresh session (it gets a new plan file). If this is the same plan, keep each landed phase's box ticked and its number."
-  fi
+  [ -z "$reopened" ] || deny "plan-standard: the plan at $edit_path has $reopened ticked as landed, and this write leaves those boxes open, so dispatch would read the new text's phases there as landed (ar-10607). If this is a new plan, write it to $fresh. $how If this is the same plan, keep each landed phase's box ticked, and its number when it has no row mark."
   awk '/^```/ {f = !f} !f && /^## Phases[ \t]*$/ {found = 1} END {exit !found}' <<<"$after" || exit 0
   broke=$(marker_error "$tmpd/after.md")
   [ -n "$broke" ] || exit 0
