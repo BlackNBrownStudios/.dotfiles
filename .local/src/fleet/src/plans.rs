@@ -1114,7 +1114,7 @@ mod tests {
         );
         assert_eq!(
             phase_title(None, "2", "wire it (#size/s) now (#6784)"),
-            "wire it now (#6784) (P2)"
+            "wire it now (6784) (P2)"
         );
         assert_eq!(
             phase_title(None, "2", "drop `#size/s` words"),
