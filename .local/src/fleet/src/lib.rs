@@ -452,6 +452,12 @@ pub(crate) mod test_util {
         }
     }
 
+    /// The shipped time-use.conf, as the panel and fleet-sessions read it.
+    pub const TIME_USE_CONF: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.config/agent-panel/time-use.conf"
+    );
+
     pub fn write(p: &Path, body: &str) {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, body).unwrap();

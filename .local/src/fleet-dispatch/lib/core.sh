@@ -243,7 +243,7 @@ no_inherit() {
       done
       unset RUNTIME_DIRECTORY
     fi
-    [ -z "${INVOCATION_ID:-}" ] || set -- systemd-run --user --scope --quiet --collect "$@"
+    [ -z "${INVOCATION_ID:-}" ] || set -- systemd-run --user --scope --expand-environment=no --quiet --collect "$@"
     # This pass's bound (fleet_ssh_bound) never reaches a local server's sessions. A --host call keeps the deadline
     # its caller set: its server is the worker's, over ssh (which forwards no env), and that ssh is the call a wedged
     # worker hangs. A start sets the measured DISPATCH_START_SSH_S there, never the pass's SSH_DEADLINE (start.sh).

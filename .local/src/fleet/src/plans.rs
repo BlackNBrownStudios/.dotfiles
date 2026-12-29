@@ -267,9 +267,14 @@ pub fn picked<'a>(text: &'a str, pick: &Pick) -> Vec<(usize, u8, &'a str)> {
 /// `text` with the box on line `row` (from `picked` or `open_row`) ticked and `(proof)` after its
 /// line. Bytes, so a plan keeps one that is not UTF-8; its lossy read has the same lines.
 pub fn ticked(text: &[u8], row: usize, proof: &str) -> Vec<u8> {
+    boxed(text, row, b'x', proof)
+}
+
+/// `text` with the box on line `row` marked `mark` (`x` landed, `-` deferred) and `(note)` after its line.
+pub fn boxed(text: &[u8], row: usize, mark: u8, note: &str) -> Vec<u8> {
     let mut lines: Vec<Vec<u8>> = text.split(|&b| b == b'\n').map(<[u8]>::to_vec).collect();
-    lines[row][3] = b'x';
-    lines[row].extend_from_slice(format!(" ({proof})").as_bytes());
+    lines[row][3] = mark;
+    lines[row].extend_from_slice(format!(" ({note})").as_bytes());
     lines.join(&b'\n')
 }
 

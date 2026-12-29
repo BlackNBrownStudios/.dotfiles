@@ -39,6 +39,36 @@ def cwd_of(data):
     return data.get("cwd") or os.getcwd()
 
 
+_SCRATCH = None  # the scratch roots, normalised and resolved, built on first need
+
+
+def scratch(p):
+    """True when path p sits under a scratch root (the global scratch rule): /tmp, /var/tmp, /dev,
+    ~/.cache, $TMPDIR and $XDG_CACHE_HOME, as written or resolved."""
+    global _SCRATCH
+    if _SCRATCH is None:
+        roots = ["/tmp", "/var/tmp", "/dev", os.path.expanduser("~/.cache")]
+        roots += [os.environ[k] for k in ("TMPDIR", "XDG_CACHE_HOME") if os.environ.get(k)]
+        _SCRATCH = {f(r).rstrip("/") + "/" for r in roots for f in (os.path.normpath, os.path.realpath)}
+    return any((c + "/").startswith(r) for c in (p, os.path.realpath(p)) for r in _SCRATCH)
+
+
+def scratch_repo(d):
+    """True when d is in a git repo whose common git dir is scratch. A linked worktree in /tmp of a
+    real clone shares that clone's stash, config and hooks, so it is not; nor is a dir with no repo,
+    or one git cannot answer for (fail closed: the guard keeps its deny)."""
+    if not d or not os.path.isdir(d):
+        return False
+    import subprocess
+    try:
+        r = subprocess.run(["git", "-C", d, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                           capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    common = r.stdout.strip() if r.returncode == 0 else ""
+    return bool(common) and scratch(common)
+
+
 CONFIG_VALUE_OPTS = {"-f", "--file", "--blob", "--type", "--default", "--comment", "--value"}
 CONFIG_READ = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list"}
 

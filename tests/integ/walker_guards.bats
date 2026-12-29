@@ -63,7 +63,8 @@ denied_by() { assert_success; assert_output --partial '"deny"'; assert_output --
   denied_by empty-var-guard
   run at /tmp 'gh auth logout'
   denied_by gh-login-guard
-  run at "$T/game" 'git stash pop'
+  # Not $T/game: a repo under the test dir is scratch, where shared-state passes git stash (ar-11899).
+  run at /srv/walker-guards-fake 'git stash pop'
   denied_by shared-state-guard
   run at /tmp 'ssh h sudo reboot'
   denied_by host-power-guard
@@ -76,7 +77,7 @@ denied_by() { assert_success; assert_output --partial '"deny"'; assert_output --
   denied_by block-pip
   run at /tmp 'until false; do sleep 5; done'
   denied_by block-poll
-  run at /tmp "python3 -c 'open(\"/w/CLAUDE.md\", \"w\").write(\"x\")'"
+  run at /tmp "python3 -c 'open(\"/w/.env\", \"w\").write(\"x\")'"
   denied_by python-write-guard
 }
 
