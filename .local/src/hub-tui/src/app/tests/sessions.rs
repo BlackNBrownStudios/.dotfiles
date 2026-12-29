@@ -508,10 +508,9 @@ fn the_sessions_tab_is_one_row_per_session_with_a_confirm() {
 }
 
 #[test]
-fn enter_opens_the_selected_sessions_detail_and_its_timeline() {
+fn enter_opens_the_selected_sessions_detail() {
     let mut a = app(Tab::Sessions);
     a.handle(Msg::Boards(Box::new(boards())));
-    a.handle(Msg::Forecast(Box::new(forecast::tests::fixture())));
     a.handle(key('j'));
     assert!(!screen(&mut a, 200, 60).contains("DETAIL"));
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
@@ -524,7 +523,7 @@ fn enter_opens_the_selected_sessions_detail_and_its_timeline() {
         assert!(s.contains(want), "{want} missing from\n{s}");
     }
     assert!(!s.contains("3 behind"), "the page's Worktree says it: {s}");
-    assert!(s.contains("TIMELINE"), "{s}");
+    assert!(!s.contains("TIMELINE"), "no forecast draws a timeline: {s}");
     assert!(s.contains("PAGE       reading"), "{s}");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc))));
     assert!(!screen(&mut a, 200, 60).contains("DETAIL"));
@@ -643,14 +642,13 @@ fn the_detail_draws_the_page_for_its_row_and_drops_one_for_a_row_left_since() {
 }
 
 #[test]
-fn the_forecasts_etas_are_the_sessions_rows() {
+fn a_sessions_eta_is_fleet_sessions_own() {
     let mut a = app(Tab::Sessions);
     let mut b = boards();
-    b.watch.state["sessions"][0]["target"] = "hub/dotfiles:8".into();
+    b.watch.state["sessions"][0]["eta"] = "in 3h17m".into();
     a.handle(Msg::Boards(Box::new(b)));
-    a.handle(Msg::Forecast(Box::new(forecast::tests::fixture())));
-    let s = screen(&mut a, 200, 60);
-    assert!(s.contains("late 5h35m"), "the forecast's ETA wins: {s}");
+    let s = screen(&mut a, 240, 60);
+    assert!(s.contains("in 3h17m"), "fleet-sessions' ETA: {s}");
 }
 
 #[test]
