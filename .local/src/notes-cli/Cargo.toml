@@ -10,13 +10,15 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
-chrono = "0.4"
+# The features agent-core's `cli` asks for, so this build and the fleet fronts' resolve one agent-core and one fleet (fleet_unit_is_shared).
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 project-map = { path = "../project-map" }
 agent-core = { path = "../agent-core", features = ["cli"] }
-# The one plan reader (fleet::plans), without the bash tools' fronts: live_plans asks it which plans are open.
-fleet = { path = "../fleet", default-features = false }
+# The one plan reader (fleet::plans): live_plans asks it which plans are open. With its default features, the fronts',
+# so a staged autopull pass compiles the fleet lib once, not again for notes (ctl-hel1 2026-12-29: 5 of a 12.5 min pass, ar-11204).
+fleet = { path = "../fleet" }
 toml = "0.8"
 anyhow = "1"
 sha2 = "0.10"

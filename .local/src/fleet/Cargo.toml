@@ -16,8 +16,9 @@ default = ["front"]
 front = []
 
 [dependencies]
-# The one Ask type (agent-core asks.rs) and the one project lookup every fleet reader shares.
-agent-core = { path = "../agent-core" }
+# The one Ask type (agent-core asks.rs) and the one project lookup every fleet reader shares. With `cli`, the features notes
+# takes, so notes and the fronts build one agent-core and so one fleet (notes-cli Cargo.toml says why).
+agent-core = { path = "../agent-core", features = ["cli"] }
 project-map = { path = "../project-map" }
 # The fleet roster (home-config ansible/inventory.yml) that hosts.rs reads; no default features, no encoding detection.
 yaml-rust2 = { version = "0.13", default-features = false }
