@@ -22,8 +22,8 @@ use super::tokens;
 use super::vals::{cnt, kv_text};
 use crate::clock;
 use crate::ere::Ere;
-use crate::sessions::conf::CANARY_SLUG_RE;
 use crate::json::{self, Value};
+use crate::sessions::conf::CANARY_SLUG_RE;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::path::Path;
@@ -889,11 +889,7 @@ mod tests {
                 "dup_pairs=1\nworktrees_held=40\n",
             )
         };
-        let r = report(
-            &Rows::new(Vec::new(), Vec::new(), Vec::new()),
-            T,
-            &g,
-        );
+        let r = report(&Rows::new(Vec::new(), Vec::new(), Vec::new()), T, &g);
         assert_eq!(r.at("dup_pairs").at("status"), &v(r#""past""#));
         assert_eq!(r.at("worktrees_held").at("threshold").to_json(), "40");
         assert_eq!(r.at("worktrees_held").at("status"), &v(r#""ok""#));

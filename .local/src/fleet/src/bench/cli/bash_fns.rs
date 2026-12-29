@@ -6,8 +6,8 @@
 //! prints.
 
 use super::{
-    flags_only, need, print, print_lines, stdin_value, stdin_values, text_of,
-    values_of, whole, Call, Fail,
+    flags_only, need, print, print_lines, stdin_value, stdin_values, text_of, values_of, whole,
+    Call, Fail,
 };
 use crate::bench::chain_local::{self as chain, Local};
 use crate::bench::kpi_logs;

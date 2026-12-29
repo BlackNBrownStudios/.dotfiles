@@ -407,8 +407,7 @@ impl Start<'_> {
             q(&self.slug),
             self.pair()
         );
-        let (cmd, tail) =
-            self.wrap(&format!("agent-agy run --log {log} -- {env} {}", jail.srt));
+        let (cmd, tail) = self.wrap(&format!("agent-agy run --log {log} -- {env} {}", jail.srt));
         let cmd = format!(
             "{cmd} agy --output-format stream-json --dangerously-skip-permissions --model {} -p {}",
             q(&self.id),
@@ -672,10 +671,7 @@ mod tests {
         );
         assert_eq!(s.wrap("CMD"), trainee);
         s.direct = "go:glm";
-        assert_eq!(
-            s.wrap("CMD").1,
-            "fleet-dispatch direct-land x --rc $rc"
-        );
+        assert_eq!(s.wrap("CMD").1, "fleet-dispatch direct-land x --rc $rc");
     }
 
     #[test]
