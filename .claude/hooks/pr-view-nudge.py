@@ -8,7 +8,6 @@ share of their tool output was 35% on 2026-12-08 (ar-8802). The skills now ask f
 this hook says so when a session types the raw form anyway. The call itself already ran, so it is
 a note to the model, never a block.
 
-hook.pr-view-nudge.MODE: deny (the default) prints the nudge, off skips the hook.
 Fail-open: any error prints nothing.
 """
 import re
@@ -57,4 +56,4 @@ def raw_view_note(data):
 
 
 if __name__ == "__main__":
-    hooklib.run(raw_view_note, "pr-view-nudge", emit=hooklib.context)
+    hooklib.run(raw_view_note, emit=hooklib.context)
