@@ -28,7 +28,7 @@ local lines = {
   "- [ ] legacy (3d) <!-- since:2026-10-23 -->",
   "- [ ] ",
   "- [x] finished thing",
-  "  - [ ] nested step <!-- cu:abc -->",
+  "  - [ ] nested step <!-- id:abc -->",
   "---",
   "Backlogs: [[x]]",
   "## Notes",
@@ -44,7 +44,7 @@ io.stdout:write("changed=" .. table.concat(changed, ",") .. "\n")'
   assert_line --index 5 "- [ ] legacy (3d) <!-- since:2026-10-23 -->"
   assert_line --index 6 "- [ ] "
   assert_line --index 7 "- [x] finished thing"
-  assert_line --index 8 "  - [ ] nested step #c1026 <!-- cu:abc -->"
+  assert_line --index 8 "  - [ ] nested step #c1026 <!-- id:abc -->"
   assert_line --index 12 "- [ ] not in focus"
   assert_line "changed=3,4,9"
 }

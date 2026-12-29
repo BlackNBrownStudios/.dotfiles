@@ -27,7 +27,7 @@ need_real() {
   assert_success
 }
 
-@test "negative control: a definition with no redmain, an unknown stage or an endless review loop fails the check" {
+@test "negative control: a definition with no redmain, an unknown stage, an endless review loop or no pipeline states fails the check" {
   local top="$BATS_TEST_TMPDIR/agentctl" edit says
   while IFS=$'\t' read -r edit says; do
     rm -rf "$top"; cp -r "$TESTS_DIR/fixtures/factory" "$top"
@@ -39,6 +39,7 @@ need_real() {
 .gates.order -= ["redmain"]	redmain is required after checks
 .stages.plan.to[0].stage = "ghost"	"ghost", which is no stage
 del(.stages.review.max_runs)	a loop through land, review has no limit
+.pipeline.states = []	pipeline: it lists no states
 CASES
 }
 

@@ -4,7 +4,7 @@
 
 use super::conf;
 use super::io::{self, Cache, Temp};
-use crate::bench::{sources, sources_read};
+use crate::bench::{sources, sources_read, vals};
 use crate::clock;
 use crate::hosts::lease_tool;
 use crate::json::{self, Value};
@@ -40,6 +40,14 @@ pub fn queue_stats(now: i64) -> Option<String> {
 /// kpi.sh `source_attr`: every claude-acct source over the last BENCH_QUEUE_DAYS days and what each
 /// session and landed item spent from, as compact JSON. A BENCH_PROM_TSV run replays: no point is read.
 pub fn source_attr(now: i64, cache: &Cache) -> Result<String, String> {
+    // the scorecard's one read of it, kept in the run's read cache for the sections that follow (counts,
+    // models, sources): a file keyed by `now`, so no other run's read and no environment string carries it
+    let held = cache.dir.join(format!("source-attr-{now}.json"));
+    if let Ok(text) = std::fs::read_to_string(&held) {
+        if !text.is_empty() {
+            return Ok(text);
+        }
+    }
     let (sources_cmd, holds_cmd, items_cmd) = (
         conf::get("BENCH_SOURCES_CMD"),
         conf::get("BENCH_HOLDS_CMD"),
@@ -61,7 +69,12 @@ pub fn source_attr(now: i64, cache: &Cache) -> Result<String, String> {
         outcomes_dir: &outcomes,
         cache: Some(&cache.dir),
     };
-    Ok(sources_read::attr(&r)?.to_json())
+    let text = sources_read::attr(&r)?.to_json();
+    let part = held.with_extension(format!("json.{}", std::process::id()));
+    if std::fs::write(&part, &text).is_ok() && std::fs::rename(&part, &held).is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    Ok(text)
 }
 
 /// kpi.sh `sources_json`: `source_attr` without the per-session map; none when the sources are unreadable.
@@ -273,6 +286,5 @@ pub fn kpi_limits() -> String {
     if !agent_core::paths::readable(Path::new(&file)) {
         return "{}".into();
     }
-    let lines = crate::bench::vals::bars(Path::new(&file));
-    io::store(&["kv-json".into()], lines.as_bytes()).1
+    vals::kv_json(&vals::bars(Path::new(&file))).to_pretty() + "\n"
 }

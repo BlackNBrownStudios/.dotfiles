@@ -357,8 +357,8 @@ fn held_queue() -> crate::queue::Queue {
             mqtt("summary_dispatch", "room_load", 11.0),
             mqtt("summary_dispatch", "room_load_at_hold", 30.0),
             mqtt("summary_dispatch", "room_load_cap", 25.0),
-            mqtt("summary_dispatch", "room_max_live", 40.0),
-            mqtt("summary_dispatch", "room_total_live", 20.0),
+            mqtt("summary_dispatch", "room_units_max", 40.0),
+            mqtt("summary_dispatch", "room_live_runs", 20.0),
             mqtt("summary_shepherd", "unhandled", 1.0),
             mqtt("watch_queue_starved", "tripped", 1.0),
         ],
@@ -395,7 +395,7 @@ fn the_card_wears_the_verdict_worst_and_its_flow_rows_are_the_headline_then_the_
             .find(|p| p.label == l)
             .map(|p| (p.value.full(), p.level))
     };
-    assert_eq!(part("Sessions"), Some(("20 of 40", Level::Ok)));
+    assert_eq!(part("Run units"), Some(("20 of 40", Level::Ok)));
     assert_eq!(part("Load"), Some(("30 of 25", Level::Red)));
 }
 
@@ -415,25 +415,25 @@ fn the_same_queue_flowing_is_one_green_row_and_an_ok_card() {
         flow(&c).iter().map(|r| r.text.full()).collect::<Vec<_>>(),
         ["Flowing"]
     );
-    assert!(c.parts.iter().all(|p| p.label != "Sessions"));
+    assert!(c.parts.iter().all(|p| p.label != "Run units"));
 }
 
 #[test]
 fn the_load_is_judged_on_its_fractions_and_a_pass_with_no_load_has_no_load_part() {
-    // 24.6 is over a cap of 24.5; a pass that sent no load has a Sessions part and no Load part.
+    // 24.6 is over a cap of 24.5; a pass that sent no load has a Run units part and no Load part.
     let mut held = held_queue();
     let mut room = |load: &[(&str, f64)]| {
         let mut series = vec![
             mqtt("summary_dispatch", "last_pass_epoch", 990.0),
-            mqtt("summary_dispatch", "room_max_live", 40.0),
-            mqtt("summary_dispatch", "room_total_live", 20.0),
+            mqtt("summary_dispatch", "room_units_max", 40.0),
+            mqtt("summary_dispatch", "room_live_runs", 20.0),
         ];
         series.extend(load.iter().map(|(k, v)| mqtt("summary_dispatch", k, *v)));
         held.verdict = Some(crate::queue_verdict::Verdict::from_series(&series, 1000));
         let c = queue(&held, None, 1000);
         let load = c.parts.iter().find(|p| p.label == "Load");
         (
-            c.parts.iter().any(|p| p.label == "Sessions"),
+            c.parts.iter().any(|p| p.label == "Run units"),
             load.map(|p| (p.value.full().to_string(), p.level)),
         )
     };

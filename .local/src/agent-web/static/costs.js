@@ -384,28 +384,6 @@ function costsBurn(d) {
     { k: key, id: "sec-burn", open });
 }
 
-// The Allowance section (hub_core::settings, the TUI's coststab.rs): the burn allowance in force and
-// what it lets through. Reading only: the setting, its schedule and its history are Settings' Fleet
-// tab (#settings), where a window is set or ended. claude-acct recomputes allowed and spare on its
-// timer, so they lag a change (the as-of line).
-const paceErr = (e) => errPanel(e, { card: true });
-const paceRate = (n) => (n == null ? "-" : n.toFixed(2));
-function costsAllowance(d) {
-  const p = d.pace;
-  if (!p) return "";
-  const a = p.allowance;
-  if (!a) return secHead("allowance", "Allowance") + paceErr(errText(p.error) || "no pace config");
-  const lag = a.lagging ? `<span class="warn">figures from ${when(a.as_of)}, before this allowance</span>`
-    : a.as_of ? esc(`figures from ${when(a.as_of)}`) : esc(shownFull(d.burn?.no_data));
-  const over = a.level;
-  const lines = `<div class="panel"><div><span class="muted">Allowance</span> ${esc(a.in_force.text)} (${esc(a.source)})${a.default ? `, default ${esc(a.default.text)}` : ""}</div>` +
-    `<div><span class="muted">Lets through</span> <span class="burn ${over}">${paceRate(a.burn)}/h now</span> against ${paceRate(a.sustain)}/h sustainable and ${paceRate(a.allowed)}/h allowed` +
-    `${a.spare != null ? `, ${a.spare} spare sessions` : ""}</div><div class="muted fold">${lag}, change it in <a href="${hrefTo("tab", "settings")}">Settings</a></div></div>`;
-  const key = isPhone() ? "allowance-phone" : "allowance", open = isPhone() ? !!cost.open[key] : secOpen(cost.open, key);
-  return fold("csec", secHead("", "Allowance", null, over === "ok" ? null : over), (p.error ? paceErr(errText(p.error)) : "") + lines,
-    { k: key, id: "sec-allowance", open });
-}
-
 // The tool table of a tokens window. A row with parts (Bash's commands, a tool's file types, the
 // tools Other holds) opens to every one of them under it, indented, and its click again closes it;
 // The open rows are the view key `tok`, their paths comma-joined ("Bash,Other,Other/Edit", an
@@ -541,7 +519,7 @@ function costsCpu(d) {
 
 // The page is the layout's inner tabs (hub_core::layout, app.js INNER_TABS): the strip first, then
 // each section inside its inner tab's group in the layout's order (Spend: the tile row, the spend table,
-// the history chart and period rows, the outcomes table, the sections table; Limits: burn, allowance,
+// the history chart and period rows, the outcomes table, the sections table; Limits: burn,
 // consumers, cpu; Tokens: tokens, langfuse; Budget).
 function costsHead(d) {
   const asOf = (d.sources || []).map((s) => `<span class="${s.stale ? "warn" : "muted"}">${esc(s.name)} ${s.as_of ? when(s.as_of) : NO_DATA}</span>`).join(" &middot; ");
@@ -563,7 +541,7 @@ function costsTail(d) {
   if (["model", "harness"].includes(d.by) && d.eval_days) says.push(`landed, redo, rev and $/PR over ${d.eval_days}d`);
   const note = (d.unpriced ? `<div class="warn">${esc(d.unpriced)}</div>` : "") + pLines(says, "muted fold");
   // Sections sits under the table on Spend, then the Limits and Tokens sections, as the layout lists them.
-  return innerWrap("costs", "table", note) + innerWrap("costs", "sections", costsSections(d)) + innerWrap("costs", "burn", costsBurn(d)) + innerWrap("costs", "allowance", costsAllowance(d)) + innerWrap("costs", "consumers", costsConsumers(d)) + innerWrap("costs", "cpu", costsCpu(d)) +
+  return innerWrap("costs", "table", note) + innerWrap("costs", "sections", costsSections(d)) + innerWrap("costs", "burn", costsBurn(d)) + innerWrap("costs", "consumers", costsConsumers(d)) + innerWrap("costs", "cpu", costsCpu(d)) +
     innerWrap("costs", "tokens", tokensSection(d)) +
     innerWrap("costs", "langfuse", langfuseSection(d)) +
     innerWrap("costs", "budget", budgetSection(d));
@@ -604,6 +582,5 @@ $("costs").addEventListener("click", (e) => {
   if (sess) { const v = new URLSearchParams(st.views.costs || ""); costsView({ sid: v.get("sid") === sess.dataset.sid ? "" : sess.dataset.sid }); }
 });
 
-// A new token snapshot (watcher.rs `COSTS_EVENT`), or a changed override (`SETTINGS_EVENT`: the
-// allowance line), each sent once the server's kept read is dropped, reads it again.
-TABS.costs = tblReads(cost, { ms: COSTS_REFRESH_MS, kinds: ["costs", "settings"] });
+// A new token snapshot (watcher.rs `COSTS_EVENT`), sent once the server's kept read is dropped, reads it again.
+TABS.costs = tblReads(cost, { ms: COSTS_REFRESH_MS, kinds: ["costs"] });

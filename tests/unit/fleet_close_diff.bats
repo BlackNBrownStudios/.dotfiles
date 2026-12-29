@@ -9,7 +9,7 @@ setup() {
   load '../vendor/bats-assert/load'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   DIFF="$REPO_ROOT/.local/bin/fleet-close-diff"
-  unset FLEET_IDLE_CLOSE_MIN FLEET_CHAT_CLOSE_H FLEET_KEEP_HAND_OPEN
+  unset FLEET_IDLE_CLOSE_MIN FLEET_CHAT_CLOSE_H
   # HEAD's fleet-sessions reads its thresholds from the settings registry
   export SETTINGS_REGISTRY="$REPO_ROOT/tests/fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides"
   export FLEET_STATE_FILE="$BATS_TEST_TMPDIR/state.json" XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"

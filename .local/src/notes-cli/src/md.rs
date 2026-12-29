@@ -118,7 +118,7 @@ pub(crate) fn lock_file(path: &Path) -> Result<FileLock> {
 /// than at each call site.
 pub use agent_core::lines::ROLLUP_START;
 
-/// The daily note's active-task section, which the focus verbs and the ClickUp bridge edit.
+/// The daily note's active-task section, which the focus verbs edit.
 pub const FOCUS: &str = "Focus";
 
 /// 0-based `[start, end)` line indices of the AUTHORED region under `## heading`: the
@@ -242,13 +242,10 @@ pub fn section_lines(content: &str, heading: &str) -> Option<Vec<String>> {
 /// Returns `None` if the result is empty or a bare `-`.
 pub fn section_text(content: &str, heading: &str) -> Option<String> {
     let lines = capture(content, heading)?;
-    // Strip the ClickUp bridge's `<!-- cu:ID -->` marker: it rides on a task line (not a
-    // comment-ONLY line), so it survives the filter and would otherwise leak into the
-    // human-facing continuous-log summary.
     let kept: Vec<String> = lines
         .into_iter()
         .filter(|l| !is_comment_only(l) && !is_empty_unchecked(l))
-        .map(strip_cu_marker)
+        .map(str::to_string)
         .collect();
     let text = kept.join("\n");
     let trimmed = text.trim();
@@ -320,17 +317,8 @@ pub fn is_empty_unchecked(line: &str) -> bool {
     }
 }
 
-/// Parse the ClickUp task id from a trailing `<!-- cu:ID -->` marker, if present. The
-/// ClickUp -> Focus bridge (`notes clickup sync`) tags each mirrored task with this so a
-/// re-sync updates the same line instead of duplicating it. Note the marker is a
-/// same-day signal: `stamp_line` drops any trailing comment on the overnight carry, so the
-/// bridge re-attaches it (matching on `task_key` derived from the ClickUp title) each day.
-pub fn cu_marker(line: &str) -> Option<String> {
-    comment_marker(line, "cu")
-}
-
-/// The id of a `<!-- {name}:ID -->` marker on a line (`cu`, the ClickUp bridge's; `session`, an
-/// inbox line's writer), `None` when the line has none or it is empty.
+/// The id of a `<!-- {name}:ID -->` marker on a line (`session`, an inbox line's writer),
+/// `None` when the line has none or it is empty.
 pub fn comment_marker(line: &str, name: &str) -> Option<String> {
     let after = line
         .match_indices("<!-- ")
@@ -472,28 +460,6 @@ pub fn drop_tag(line: &str, tag: &str) -> String {
         rebuilt
     } else {
         format!("{rebuilt} {marker}")
-    }
-}
-
-/// Remove a `<!-- cu:ID -->` bridge marker from a line, collapsing the space it leaves behind.
-/// No-op when absent. Keeps the ClickUp bridge's machine marker out of human-facing text
-/// (summaries) - it is not a comment-ONLY line, so the section-text filter alone would keep it.
-pub fn strip_cu_marker(line: &str) -> String {
-    let Some(i) = line.find("<!-- cu:") else {
-        return line.to_string();
-    };
-    let rest = &line[i..];
-    match rest.find("-->") {
-        Some(j) => {
-            let head = line[..i].trim_end();
-            let tail = rest[j + 3..].trim_start();
-            if tail.is_empty() {
-                head.to_string()
-            } else {
-                format!("{head} {tail}")
-            }
-        }
-        None => line.to_string(),
     }
 }
 

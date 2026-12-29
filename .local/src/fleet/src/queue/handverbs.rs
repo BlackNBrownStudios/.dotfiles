@@ -668,6 +668,11 @@ mod tests {
             ("x".into(), "gpu".into(), "big".into())
         );
         assert_eq!(requeue_args(&a(&["x"])).unwrap_err(), REQUEUE_USAGE);
+        // ar-7309: a wait on the human is no requeue.
+        assert_eq!(
+            requeue_args(&a(&["x", "--ask", "q9"])).unwrap_err(),
+            REQUEUE_USAGE
+        );
         assert_eq!(
             requeue_args(&a(&["x", "--hold"])).unwrap_err(),
             "--hold needs a resource"

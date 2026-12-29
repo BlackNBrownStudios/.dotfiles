@@ -9,8 +9,8 @@ load 'fleet_dispatch_run_holds'
 @test "room record: a worker's free unit is room only for an item it takes; an item that stays here on full units records room 0 (ar-4935)" {
   local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
   six_of_six_units
-  # the pace has room for more, but this machine's memory holds no session (0 above the 20% floor)
-  export ACCT_FLEET_CAP=10 FLEET_HOST=holder-a
+  # this machine's memory holds no session (0 above the 20% floor)
+  export FLEET_HOST=holder-a
   printf 'MemTotal: 10485760 kB\nMemAvailable: 2621440 kB\n' > "$DISPATCH_MEMINFO"
   WORKER_MEM=$(mem_slots 2) worker '2.0 16 1 50' true
   agent-queue add --project game --slug stays-here --priority high --tags cloud-ok "stays here" >/dev/null
@@ -27,7 +27,7 @@ load 'fleet_dispatch_run_holds'
   local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
   six_of_six_units
   # this machine's memory holds 1 session and the worker 2: free units alone read room 3
-  export ACCT_FLEET_CAP=10 FLEET_HOST=holder-a
+  export FLEET_HOST=holder-a
   printf 'MemTotal: 10485760 kB\nMemAvailable: 3670016 kB\n' > "$DISPATCH_MEMINFO"
   WORKER_MEM=$(mem_slots 2) worker '2.0 16 1 50' true
   agent-queue add --project game --slug stays-a --priority high --tags cloud-ok "stays a" >/dev/null

@@ -11,7 +11,7 @@ use crate::queue::{self, requests};
 pub(super) fn text(ctx: &Ctx, now: i64) -> Result<String, String> {
     let since = match requests::last_rundown(&ctx.ledger) {
         Some(t) => t,
-        None => now - requests::window_h()? * 3600,
+        None => now - requests::WINDOW_H * 3600,
     };
     let mut items = listed(requests::active_cut!(), &[])?;
     // Done items go back to the oldest live chain as well: an earlier phase holds its report.
