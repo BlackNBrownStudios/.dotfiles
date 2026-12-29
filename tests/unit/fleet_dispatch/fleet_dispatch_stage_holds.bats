@@ -57,7 +57,7 @@ setup_rows() {
   assert_output 1
 }
 
-# 2026-12-01: the board -> queue move ran only under the dispatch hold, so a closed gate or a full pace target left rows on the board (the human: block none).
+# 2026-12-01: the board -> queue move ran only under the dispatch hold, so a closed gate or a full fleet left rows on the board (the human: block none).
 @test "promote_ready promotes every row the board offers with no hold and under the dispatch hold, and starts nothing; with promote held it queues nothing" {
   setup_rows
   DRY=0 JUDGE_RC='' run promote_ready

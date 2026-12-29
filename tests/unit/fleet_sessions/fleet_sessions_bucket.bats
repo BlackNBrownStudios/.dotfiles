@@ -285,7 +285,7 @@ SH
   "$S" mark sid-9 'LANDED PR #875 merged, tree clean @feat/x'
   run "$S" --json
   [ "$(jq -r .close_sent <<<"$output")" = false ]
-  "$S" mark --close sid-9
+  "$S" store mark-close -- sid-9
   run "$S" --json
   [ "$(jq -r .close_sent <<<"$output")" = true ]
   [ "$(jq -r .nudged <<<"$output")" = true ]
@@ -583,8 +583,8 @@ SH
   # The human's manual never expires, however long it is quiet (ar-4124).
   [ "$(verdict '{labels: ["manual"], idle_min: 9000, age_min: 9000}')" = "keep: manual: the human keeps it" ]
   # A session's own stay expires like chat: held until quiet FLEET_CHAT_CLOSE_H, then the rest of the chain reads it (ar-4041).
-  [ "$(verdict '{labels: ["stay"], idle_min: 1439, age_min: 2000}')" = "keep: stay: kept open as the human asked, quiet 1439m of 24h" ]
-  [ "$(verdict '{labels: ["stay"], idle_min: 1440, age_min: 2000}')" = "now: quiet 1440m, nothing to land" ]
+  [ "$(verdict '{bucket: "CHAT", labels: ["stay"], idle_min: 1439, age_min: 2000}')" = "keep: stay: kept open as the human asked, quiet 1439m of 24h" ]
+  [ "$(verdict '{bucket: "CHAT", labels: ["stay"], idle_min: 1440, age_min: 2000}')" = "now: quiet 1440m, nothing to land" ]
   [ "$(verdict '{labels: ["stay"], idle_min: 1500, age_min: 2000, blockers: ["PR #9 open"]}')" = "keep: land it: PR #9 open" ]
   [ "$(verdict '{in_plan_mode: true}')" = "keep: plan mode: the human approves or ends it" ]
   [ "$(verdict '{bucket: "CHAT", finished: false, idle_min: 1500, age_min: 2000, in_plan_mode: true}')" = "keep: plan mode: the human approves or ends it" ]
@@ -706,7 +706,7 @@ SH
 
 @test "close verdict: a session labelled chat stays until quiet FLEET_CHAT_CLOSE_H, then closes like any other (2026-11-18)" {
   [ "$(verdict '{bucket: "CHAT", labels: ["chat"]}')" = "keep: chat: quiet 90m of 24h" ]
-  [ "$(verdict '{labels: ["chat"], idle_min: 1439, age_min: 2000}')" = "keep: chat: quiet 1439m of 24h" ]
+  [ "$(verdict '{bucket: "CHAT", labels: ["chat"], idle_min: 1439, age_min: 2000}')" = "keep: chat: quiet 1439m of 24h" ]
   [ "$(verdict '{bucket: "CHAT", labels: ["chat"], idle_min: 1440, age_min: 2000}')" = "now: quiet 1440m, nothing to land" ]
   # Past the chat timer every other keep still holds it.
   [ "$(verdict '{labels: ["chat"], idle_min: 1500, age_min: 2000, blockers: ["PR #9 open"]}')" = "keep: land it: PR #9 open" ]
@@ -717,25 +717,22 @@ SH
   [ "$(verdict '{bucket: "CHAT", labels: ["chatty"]}')" = "now: quiet 90m, nothing to land" ]
 }
 
-@test "close verdict: session.KEEP_HAND_OPEN off (the registry default) releases a stay or chat label once the row is DONE with no ask open, on holds it to the 24h timer (ar-8242, ar-8545)" {
-  local lab want
+@test "close verdict: a stay or chat label is released once the row is DONE with no ask open (ar-8242, ar-8545)" {
+  local lab
   for lab in stay chat; do
-    # On (the default): the label holds to the 24h timer, DONE or not.
-    want="keep: chat: quiet 90m of 24h"; [ "$lab" = stay ] && want="keep: stay: kept open as the human asked, quiet 90m of 24h"
-    [ "$(KEEP_HAND_OPEN=true verdict "{labels: [\"$lab\"]}")" = "$want" ]
-    # Off: a DONE row reads like any session, so it closes on the idle timer, and not before it.
-    [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"]}")" = "now: quiet 90m, nothing to land" ]
-    [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"], idle_min: 5}")" = "after: quiet 5m of 60m" ]
-    # Off, but the work is not queued or landed (LANDED: a phase no item holds; CHAT: nothing yet), or an ask is open: it keeps.
-    [[ "$(KEEP_HAND_OPEN=false verdict "{bucket: \"LANDED\", finished: false, labels: [\"$lab\"]}")" == "keep: $lab:"* ]]
-    [[ "$(KEEP_HAND_OPEN=false verdict "{bucket: \"CHAT\", labels: [\"$lab\"]}")" == "keep: $lab:"* ]]
-    [[ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"], own_asks: 1}")" == "keep: $lab:"* ]]
-    [[ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"], blockers: [\"open ask Ab12\"]}")" == "keep: $lab:"* ]]
-    # Off, released: every later keep still holds it (unlanded work, manual).
-    [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\"], blockers: [\"PR #9 open\"]}")" = "keep: land it: PR #9 open" ]
-    [ "$(KEEP_HAND_OPEN=false verdict "{labels: [\"$lab\", \"manual\"]}")" = "keep: manual: the human keeps it" ]
+    # A DONE row reads like any session, so it closes on the idle timer, and not before it.
+    [ "$(verdict "{labels: [\"$lab\"]}")" = "now: quiet 90m, nothing to land" ]
+    [ "$(verdict "{labels: [\"$lab\"], idle_min: 5}")" = "after: quiet 5m of 60m" ]
+    # The work is not queued or landed (LANDED: a phase no item holds; CHAT: nothing yet), or an ask is open: it keeps.
+    [[ "$(verdict "{bucket: \"LANDED\", finished: false, labels: [\"$lab\"]}")" == "keep: $lab:"* ]]
+    [[ "$(verdict "{bucket: \"CHAT\", labels: [\"$lab\"]}")" == "keep: $lab:"* ]]
+    [[ "$(verdict "{labels: [\"$lab\"], own_asks: 1}")" == "keep: $lab:"* ]]
+    [[ "$(verdict "{labels: [\"$lab\"], blockers: [\"open ask Ab12\"]}")" == "keep: $lab:"* ]]
+    # Released: every later keep still holds it (unlanded work, manual).
+    [ "$(verdict "{labels: [\"$lab\"], blockers: [\"PR #9 open\"]}")" = "keep: land it: PR #9 open" ]
+    [ "$(verdict "{labels: [\"$lab\", \"manual\"]}")" = "keep: manual: the human keeps it" ]
   done
-  # With no env the setting answers, its registry default off: a DONE label closes (ar-8545).
+  # With no env at all: a DONE label closes (ar-8545).
   [[ "$(jq -nc '{bucket: "DONE", idle_min: 90, age_min: 300, own_asks: 0, blockers: [], labels: ["stay"]}' |
     fs close --judge | jq -r .close.verdict)" == now ]]
 }

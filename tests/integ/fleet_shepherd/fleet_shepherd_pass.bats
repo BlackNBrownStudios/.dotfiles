@@ -34,7 +34,6 @@ aged() {
   [ ! -e "$HOME/run.args" ]
   assert_equal "$(outcome)" WORKED
   assert_equal "$(cat "$HOME/refresh.calls")" start
-  [ ! -e "$HOME/sessions.calls" ]   # the one writer refreshes it, never a pass of the shepherd's own (ar-7540)
   [ ! -e "$HOME/pages" ]
   # Negative control: one line due starts the pass, and a pass given nothing to move is NOOP
   doc "[$(row a STALLED false false)]"
@@ -248,13 +247,13 @@ aged() {
   rm "$FLEET_SHEPHERD_DIR/.pass"
   # The server starts on the user manager's environment, not the runner's, so no session it makes
   # reads as the shepherd; a value systemd prints escaped is left out.
-  stub systemctl "printf '%s\n' HOME=/h PATH=/p \"ESC=\\\$'a\\\\nb'\""
+  stub_bin systemctl "printf '%s\n' HOME=/h PATH=/p \"ESC=\\\$'a\\\\nb'\""
   STUB_TMUX_FAIL='has-session|list-sessions' AGENTCTL_NAME=shepherd run "$SH" run
   assert_success
   assert_equal "$(cat "$HOME/systemd-run.calls")" "--user --scope --quiet env -i HOME=/h PATH=/p $SANDBOX/bin/tmx ensure hub hub"
   # With no user manager to read, it says so and starts nothing, never a server on the runner's env
   rm "$HOME/systemd-run.calls" "$FLEET_SHEPHERD_DIR/.pass"
-  stub systemctl 'exit 1'
+  stub_bin systemctl 'exit 1'
   STUB_TMUX_FAIL='has-session|list-sessions' run "$SH" run
   assert_output --partial 'no user manager environment'
   [ ! -e "$HOME/systemd-run.calls" ]
@@ -824,7 +823,9 @@ aged() {
 }
 
 @test "log --rundown keeps each rundown as its own record and points at it from the log" {
-  export FLEET_SHEPHERD_NOW=1793732700 # 2026-11-03 19:05 UTC
+  export FLEET_SHEPHERD_NOW=1793732700 TZ=UTC # 2026-11-03 19:05 UTC
+  stub_bin agent-queue '[ "$1" = list ] || exit 1; [[ "$*" == *"--state active"* ]] || exit 0
+for p in 1 2; do echo "{\"slug\":\"ci-cleanup-p$p\",\"after\":\"ci-cleanup-p$((p - 1))\",\"state\":\"queued\",\"priority\":\"urgent\",\"from\":\"human\",\"queued\":\"2026-11-03T18:00:00Z\"}"; done'
   run "$SH" log --rundown "what is agent-48 doing" <<< "agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
   assert_success
   assert_output "$FLEET_SHEPHERD_DIR/rundowns/2026-11-03T1905Z.md"
@@ -838,7 +839,10 @@ aged() {
 
 ## Your requests
 
-- ci-cleanup, 1 of 3
+- ci-cleanup, 1 of 2, queued, no open PR, no ETA, waits on: a dispatch slot
+
+Finished since Mon 19:05:
+- nothing
 
 agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
   run cat "$FLEET_SHEPHERD_DIR/log.md"
@@ -847,7 +851,7 @@ agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
 }
 
 @test "log --rundown keeps the record and says so when the requests cannot be read" {
-  export STUB_BENCH_FAIL=1
+  stub_bin agent-queue 'exit 1'
   run "$SH" log --rundown "fleet" <<< "3 working."
   assert_success
   run cat "$output"

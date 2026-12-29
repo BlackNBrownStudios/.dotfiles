@@ -132,7 +132,7 @@ runs:
     # then pushes. A pool pod's load never reaches here: the reg step ended it.
     - id: cache
       if: steps.tag.outputs.present != 'true' && steps.reg.outputs.pulled != 'true' && inputs.seed != 'true'
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ${{ runner.temp }}/test-image.tar
         key: test-image-${{ steps.tag.outputs.tag }}-${{ steps.tag.outputs.week }}
@@ -186,7 +186,7 @@ runs:
         TAG: ${{ steps.tag.outputs.tag }}
       run: docker save -o "$RUNNER_TEMP/test-image.tar" "$TAG"
     - if: steps.save.outcome == 'success'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ${{ runner.temp }}/test-image.tar
         key: test-image-${{ steps.tag.outputs.tag }}-${{ steps.tag.outputs.week }}

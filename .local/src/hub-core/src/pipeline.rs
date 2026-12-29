@@ -358,8 +358,8 @@ pub(crate) mod tests {
         let p = parse(
             r#"{"as_of": 7, "steps": [{"step": "queued", "wip": 3}],
                 "stages": [{"stage": "dispatch", "from": "queued", "to": "running", "wip": 21, "score": 1.06, "verdict": "stopped",
-                "measure": 64, "measure_bound": 60, "held": "pace target: 41 live", "held_kind": "pace",
-                "clears": "Clears when a session ends", "why": [{"reason": "held by pace", "n": 14}],
+                "measure": 64, "measure_bound": 60, "held": "run units: every one is used", "held_kind": "units",
+                "clears": "Clears when a session ends", "why": [{"reason": "held by units", "n": 14}],
                 "problems_n": 1,
                 "problems": [{"ts": "t", "subject": "a", "kind": "failed", "why": "", "n": 2}]}]}"#,
         )
@@ -378,7 +378,7 @@ pub(crate) mod tests {
                 d.clears.as_ref().map(Shown::full),
                 d.why[0].n
             ),
-            (Some("pace"), Some("Clears when a session ends"), 14)
+            (Some("units"), Some("Clears when a session ends"), 14)
         );
         assert_eq!(p.step("running"), None);
         // A step from before the fields existed reads None and no reasons, never ok.

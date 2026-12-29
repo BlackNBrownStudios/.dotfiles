@@ -406,11 +406,6 @@ struct RawProfile {
     /// `~/.local/state/watch-companion` when `watches` is set.
     #[serde(default)]
     watches_state: Option<String>,
-    /// ClickUp list id whose in-progress tickets assigned to me are mirrored into the
-    /// daily note's `## Focus` (`notes clickup sync`). Optional — unset means the ClickUp
-    /// bridge is off (opt-in, per-profile: only the work profile sets it). An id, NOT a path.
-    #[serde(default)]
-    clickup_list: Option<String>,
     #[serde(default = "default_summaries")]
     summaries: String,
     #[serde(default = "default_archive")]
@@ -583,9 +578,6 @@ pub struct Profile {
     pub watches: Option<PathBuf>,
     /// Dir of per-watch `<name>.state` files (runtime).
     pub watches_state: PathBuf,
-    /// ClickUp list id whose in-progress tickets are mirrored into `## Focus`. `None`
-    /// disables the ClickUp bridge (`notes clickup sync` is a no-op), opt-in via config.
-    pub clickup_list: Option<String>,
     /// Profile NAMES whose alpha/beta projects this profile's daily note links. Empty = own only.
     ///
     /// Deliberately left unresolved: `resolve()` calling itself for each entry would
@@ -740,7 +732,6 @@ fn builtin_default() -> RawConfig {
             footer_links: None,
             watches: None,
             watches_state: None,
-            clickup_list: None,
             summaries: "journal/summaries".into(),
             archive: "journal/daily_archive".into(),
             zettel: "journal/permanent".into(),
@@ -994,8 +985,6 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
         footer_links,
         watches,
         watches_state,
-        // A list id (not a path) — carried through verbatim; `None` keeps the bridge off.
-        clickup_list: rp.clickup_list.clone(),
         rollup: rp.rollup.clone(),
         index_orgs: rp.index_orgs.clone(),
         continuous: summaries.join("continuous"),
@@ -1242,7 +1231,6 @@ pub(crate) fn test_profile(root: &str) -> Profile {
         ],
         watches: None,
         watches_state: r.join("state/watch-companion"),
-        clickup_list: None,
         rollup: Vec::new(),
         index_orgs: Vec::new(),
         summaries: r.join("journal/summaries"),
@@ -1354,9 +1342,6 @@ pub fn print(p: &Profile) {
     if let Some(w) = &p.watches {
         println!("watches     {}", w.display());
         println!("watch-state {}", p.watches_state.display());
-    }
-    if let Some(cl) = &p.clickup_list {
-        println!("clickup     list {cl}");
     }
     if let Some(pr) = &p.projects {
         println!("projects    {}", pr.display());

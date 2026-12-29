@@ -269,7 +269,10 @@ fn pr_line(it: &Value) -> Option<String> {
     };
     let pr = pr.split(' ').next().filter(|p| !p.is_empty())?;
     if key_text(it, "partial") != "yes" {
-        return Some(format!("An earlier run of this item already opened {pr}: check out its head branch ({}), continue the work there and push to it. Do not open a second PR.", checkout_words(it, pr)));
+        let now = now_head(it, pr).map_or(String::new(), |h| {
+            format!(" Its head is at {} now.", short(&h))
+        });
+        return Some(format!("An earlier run of this item already opened {pr}: check out its head branch ({}), continue the work there and push to it.{now} Do not open a second PR.", checkout_words(it, pr)));
     }
     let (landed, left) = (partial_landed(it), partial_left(it));
     if let Some(first) = left.first() {
@@ -295,6 +298,8 @@ struct Try {
     n: String,
     head: String,
     conflict: bool,
+    /// The head its forge read at this start, when it moved off the stamped one (now_head).
+    moved: Option<String>,
 }
 
 impl Try {
@@ -303,17 +308,44 @@ impl Try {
         let stamp = key_text(it, key);
         let mut w = stamp.split(' ');
         let mut next = || w.next().unwrap_or("").to_string();
+        let (n, head, conflict) = (next(), next(), next() == "conflict");
+        let pr = if own.is_empty() {
+            key_text(it, "pr")
+        } else {
+            own
+        };
+        let moved = now_head(it, &pr).filter(|now| *now != head);
         Try {
-            n: next(),
-            head: next(),
-            conflict: next() == "conflict",
-            pr: if own.is_empty() {
-                key_text(it, "pr")
-            } else {
-                own
-            },
+            pr,
+            n,
+            head,
+            conflict,
+            moved,
         }
     }
+
+    /// The head the PR is at: its forge's at this start, else the stamped one.
+    fn now(&self) -> &str {
+        self.moved.as_deref().unwrap_or(&self.head)
+    }
+
+    /// The sentence that says its head moved since the try was stamped, or nothing.
+    fn moved_line(&self) -> String {
+        self.moved.as_ref().map_or(String::new(), |now| {
+            format!(
+                " Its head has moved since that try was stamped{}: it is at {} now, so read its checks and diff there.",
+                at_head(&self.head),
+                short(now)
+            )
+        })
+    }
+}
+
+/// The head of `pr` its forge read when this start loaded the item (startload.rs pr_head: `<pr> <head>`).
+fn now_head(it: &Value, pr: &str) -> Option<String> {
+    let v = key_text(it, "pr_head");
+    let (of, head) = v.split_once(' ')?;
+    (of == pr && !head.is_empty()).then(|| head.to_string())
 }
 
 /// A `cause` item's brief (fleet-triage triage queues one, the owner, for a red that came back after
@@ -639,7 +671,7 @@ impl Start<'_> {
                 format!("/fix-ci {pr}")
             },
             String::new(),
-            format!("This is agent-queue item {slug}. Its PR {pr} is {state} and the session that opened it has ended, so this session owns the {what}: fix-ci try {n} of {tries}.{first}"),
+            format!("This is agent-queue item {slug}. Its PR {pr} is {state} and the session that opened it has ended, so this session owns the {what}: fix-ci try {n} of {tries}.{}{first}", t.moved_line()),
             format!("Work on the PR's own branch, never a new one: {checkout} (when git says another worktree has the branch, work in that one: git worktree list), fix the red checks at their cause as /fix-ci says, and push to that branch. Never open a second PR."),
             format!("Do not merge, and touch no board or sheet row: when the checks are green, or fix-ci stops on a red it cannot fix and files its row, run agent-queue move {slug} review and end. Once its checks are green, the next pass gives it a lander (own_parked_pr)."),
             if self.headless() { no_human(slug) } else { ask_rule("") },
@@ -652,7 +684,7 @@ impl Start<'_> {
     fn land(&self) -> Vec<String> {
         let (it, slug) = (self.it, &self.slug);
         let t = Try::of(it, "land_tries");
-        let (pr, n, head, tries) = (&t.pr, &t.n, &t.head, self.tries);
+        let (pr, n, head, tries) = (&t.pr, &t.n, t.now(), self.tries);
         let num = number(pr);
         let (repo, land_repo) = (repo_flag(pr, " -R "), repo_flag(pr, " --repo "));
         let (how, checkout, close) = match Forge::of(it, pr) {
@@ -675,17 +707,18 @@ impl Start<'_> {
                 String::new(),
             ),
         };
-        let at = at_head(head);
+        let at = at_head(&t.head);
+        let moved = t.moved_line();
         let mut out = vec![if t.conflict {
-            format!("This is agent-queue item {slug}. Its PR {pr} is open and in conflict with its base{at}, so its checks cannot run, and the session that opened it has ended without merging it, so this session decides it: merge its base into its branch and resolve the conflicts (never a rebase or a force push), then land it, or close it (try {n} of {tries}).")
+            format!("This is agent-queue item {slug}. Its PR {pr} is open and in conflict with its base{at}, so its checks cannot run, and the session that opened it has ended without merging it, so this session decides it: merge its base into its branch and resolve the conflicts (never a rebase or a force push), then land it, or close it (try {n} of {tries}).{moved}")
         } else {
-            format!("This is agent-queue item {slug}. Its PR {pr} is open and green{at}, and the session that opened it has ended without merging it, so this session decides it: land it or close it (try {n} of {tries}).")
+            format!("This is agent-queue item {slug}. Its PR {pr} is open and green{at}, and the session that opened it has ended without merging it, so this session decides it: land it or close it (try {n} of {tries}).{moved}")
         }];
         if human_approves(&self.tags) {
             out.push(if let Some(id) = merge_approved(it, head) {
                 format!("This PR is the human's to approve, and they approved its merge at {} in ask {id}: land it as it stands; a change to it needs their approval again.", short(head))
             } else {
-                format!("This PR is the human's to approve, and they have not approved it{at}: no agent merges it, so fix what blocks it and leave it parked for their approval.")
+                format!("This PR is the human's to approve, and they have not approved it{}: no agent merges it, so fix what blocks it and leave it parked for their approval.", at_head(head))
             });
         }
         out.extend([

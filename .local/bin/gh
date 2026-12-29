@@ -78,6 +78,8 @@ acct_home=$(getent passwd "$(id -un)" | cut -d: -f6)
 [ -z "$acct_home" ] || [ "$(readlink -f "${HOME:-/}")" = "$(readlink -f "$acct_home")" ] \
   || { echo "gh: HOME is ${HOME:-unset}, not $acct_home: a sandboxed caller never reaches GitHub" >&2; exit 3; }
 self=$(readlink -f "${BASH_SOURCE[0]}")
+# shellcheck source=../lib/gh-budget.sh
+. "${self%/*}/../lib/gh-budget.sh" # GH_BUDGET_RESERVE
 real="${GH_REAL:-}"
 [ -z "$real" ] || not_wrapper "$real"
 if [ -z "$real" ]; then
@@ -291,13 +293,9 @@ defer_read() {
   if [ -t 0 ] && [ -t 1 ]; then return 1; fi # the human never waits, so never pays for the reading either
   read -r rem reset <<<"$(budget_left)"
   [[ "$rem" =~ ^[0-9]+$ && "$reset" =~ ^[0-9]+$ ]] || return 1
-  # GH_BUDGET_RESERVE: calls left under which a read waits for the reset. The setting gh.BUDGET_RESERVE, read
-  # here (not at start: `agent-core settings get` is a process, and most gh calls never get this far); the env wins, for a
-  # test. An unreadable value defers nothing, and it has said why on stderr.
-  if [ -z "${GH_BUDGET_RESERVE:-}" ]; then
-    GH_BUDGET_RESERVE="$(agent-core settings get gh.BUDGET_RESERVE)"
-  fi
-  [[ "$GH_BUDGET_RESERVE" =~ ^[0-9]+$ ]] || { echo "gh: gh.BUDGET_RESERVE is not a whole number (GH_BUDGET_RESERVE, else settings get gh.BUDGET_RESERVE); no read waits for the reset" >&2; return 1; }
+  # GH_BUDGET_RESERVE (lib/gh-budget.sh): calls left under which a read waits for the reset. A value that is not a
+  # number defers nothing, and says why on stderr.
+  [[ "$GH_BUDGET_RESERVE" =~ ^[0-9]+$ ]] || { echo "gh: GH_BUDGET_RESERVE is not a whole number; no read waits for the reset" >&2; return 1; }
   [ "$rem" -lt "$GH_BUDGET_RESERVE" ] && [ "$reset" -gt "$now" ] || return 1
   ! reserve_caller || return 1
   who=$(caller)

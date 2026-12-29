@@ -3,7 +3,7 @@
 //!
 //! A close is a done item, not a job, whose run (started to finished) passed 2 min. It owes a start when a
 //! room line (fleet-dispatch room_record) within [`LOOK_S`] after it shows a runnable item and room to
-//! start it (free units under the target); one line owes at most min(runnable, room) closes, the earliest.
+//! start it (run units free); one line owes at most min(runnable, room) closes, the earliest.
 //! The gap runs from when the room opened: the latest of the close, the room line before that one (it
 //! showed none) and the wake that line's kick served. Closes take starts one each, in order (a start is any
 //! item's started or first_started); a close no start serves before a later line shows no room or no work is

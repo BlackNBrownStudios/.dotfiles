@@ -483,7 +483,7 @@ $(r after-up 'after up')
 $(r asked 'ask:k2=a+b (pending)')"
   run "$SUBJECT" pipeline --check held
   assert_failure 1
-  assert_output '3 queued on a gate its board row can carry: far (at:2099-01-01T09:00), after-up (after up), asked (ask:k2=a+b (pending))'
+  assert_output '3 queued on the gate of its board row: far (at:2099-01-01T09:00), after-up (after up), asked (ask:k2=a+b (pending))'
   # the check and the starved branch's held_queued count and name the same items, read from the same queue
   local line=$output slugs
   ln -sf items-stub "$SANDBOX/bin/agent-queue"
@@ -534,19 +534,19 @@ $(r asked 'ask:k2=a+b (pending)')"
 @test "pipeline: a standing hold reads dispatch stopped, from the live hold even with no dispatch record (ar-4985, ar-4387)" {
   pipeline_fixture
   lt() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%S%:z; }
-  stop_stub "$((T0 - 3840))" 'pace target: 41 live sessions, the pace target is 40' 'Clears when a live session ends'
-  jq -cn '{runnable: 50, held: "pace target: 41 live sessions, the pace target is 40", held_kind: "pace", starved_min: 60}' > "$BENCH_HEADROOM"
+  stop_stub "$((T0 - 3840))" 'run units: every one of the 40 is used' 'Clears when a live session ends'
+  jq -cn '{runnable: 50, held: "run units: every one of the 40 is used", held_kind: "units", starved_min: 60}' > "$BENCH_HEADROOM"
   {
     echo "{\"ts\":\"$(lt 5000)\",\"outcome\":\"WORKED\",\"gate\":\"\",\"started\":1,\"floor\":true}"
-    for a in 3000 2400 1800; do echo "{\"ts\":\"$(lt $a)\",\"outcome\":\"BLOCKED\",\"gate\":\"pace target\",\"started\":0,\"floor\":false}"; done
+    for a in 3000 2400 1800; do echo "{\"ts\":\"$(lt $a)\",\"outcome\":\"BLOCKED\",\"gate\":\"run units\",\"started\":0,\"floor\":false}"; done
   } > "$BENCH_PASSES"
   run "$SUBJECT" pipeline --json
   assert_success
   run jq -c '.stages[] | select(.stage == "dispatch") | [.wip, .measure, .measure_bound, .score, .verdict, .held_kind, .clears, .why, has("floor_starts")]' <<<"$output"
-  assert_output '[50,64,60,1.07,"stopped","pace","Clears when a live session ends",[{"reason":"pace target","n":3}],false]'
+  assert_output '[50,64,60,1.07,"stopped","units","Clears when a live session ends",[{"reason":"run units","n":3}],false]'
   run "$SUBJECT" pipeline --json
   run jq -r '.headline.text' <<<"$output"
-  assert_output 'dispatch, stopped 1h04m (107% of 1h00m): pace target: 41 live sessions, the pace target is 40. Clears when a live session ends.'
+  assert_output 'dispatch, stopped 1h04m (107% of 1h00m): run units: every one of the 40 is used. Clears when a live session ends.'
   # The hold is read live from fleet-dispatch, so an unreadable dispatch record still reads stopped
   rm "$BENCH_PASSES"
   run "$SUBJECT" pipeline --json
@@ -619,8 +619,8 @@ $(r asked 'ask:k2=a+b (pending)')"
   run jq -r '.headline.text' <<<"$json"
   assert_output 'intake, stopped 2h36m (43% of 6h00m): inbox-triage is held (stopped at its budget).'
   # Of two stopped stages the headline names the one furthest past its bound: dispatch at 107% over intake at 43%
-  stop_stub "$((T0 - 3840))" 'pace target' 'Clears when a live session ends'
-  jq -cn '{runnable: 5, held: "pace target", held_kind: "pace", starved_min: 60}' > "$BENCH_HEADROOM"
+  stop_stub "$((T0 - 3840))" 'run units' 'Clears when a live session ends'
+  jq -cn '{runnable: 5, held: "run units", held_kind: "units", starved_min: 60}' > "$BENCH_HEADROOM"
   run "$SUBJECT" pipeline --json
   run jq -r '.headline.step' <<<"$output"
   assert_output 'dispatch'

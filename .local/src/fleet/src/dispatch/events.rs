@@ -1,7 +1,7 @@
 //! `fleet-dispatch serve-events`: what the queue asked of dispatch since the last read (queue/events.rs, each
 //! event once), run by a kick and by each timed pass (lib/pass.sh). A start is a queued item (an add the
 //! human waits on), a pull the rows behind a row whose item closed ok. Each runs as its own
-//! fleet-dispatch, as a hand start does: past the pace target, beside the others and beside a pass in its
+//! fleet-dispatch, as a hand start does: beside the others and beside a pass in its
 //! start phase. A failed start leaves its item queued, and a failed pull its rows on the board, for a pass.
 
 use super::sys::logline;

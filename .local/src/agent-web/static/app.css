@@ -282,7 +282,10 @@ a.rprob:hover .rpw { text-decoration: underline; }
 .pgv { font-family: var(--mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .ovsec > summary { cursor: pointer; list-style-position: inside; }
 .ovsec > summary h2.sec { display: inline-flex; gap: var(--sp-3); align-items: baseline; margin: var(--sp-4) 0 var(--sp-2); }
-.capline { font: var(--fs-xs) var(--mono); margin-bottom: var(--sp-2); }
+.capline { display: flex; align-items: center; gap: var(--sp-2); font: var(--fs-xs) var(--mono); margin-bottom: var(--sp-2); }
+/* A header line's words: one row, cut with an ellipsis, the whole words in its title; its action bar keeps its size. */
+.captext { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.capline > .abar { flex: none; max-width: 100%; }
 .capwarn { color: var(--b-stalled); font-weight: 600; }
 .capask { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); align-items: center; }
 /* The Settings toast of a mode, hold or Resume click (settings.js): pinned under the strip while it lasts. */

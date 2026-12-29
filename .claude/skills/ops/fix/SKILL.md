@@ -1,7 +1,7 @@
 ---
 name: fix
 description: >-
-  Fix what is broken, together: check every system, show the worst first, fix and prove one at a time. Use for "/fix", "what's broken", "let's clean this up", "admin merge window", "what should I merge". One bug: debug; one alert: fix-red.
+  Fix what is broken, together: check every system, show the worst first, fix and prove one at a time. Use for "/fix", "what's broken", "admin merge window", "what should I merge". One bug: debug; one alert: fix-red.
 argument-hint: "[thing | merge]"
 metadata:
   category: ops
@@ -16,7 +16,7 @@ The human is here and something is broken. Find everything that is, on every sys
 
 ## Scope and triggers
 
-- `/fix`, "what's broken", "let's clean this up": the whole loop.
+- `/fix`, "what's broken": the whole loop.
 - `/fix <thing>`: skip to that thing (steps 4 to 6).
 - `/fix merge`, "admin merge window", "what should I merge": follow "Merge window" in `~/.dotfiles/docs/operations/merge-queue.md`.
 
