@@ -18,22 +18,23 @@ bats_require_minimum_version 1.5.0
 }
 
 # ar-11873: a green PR waited for the next timed pass, 15 to 30 minutes, for the reap that lands it.
-@test "kick_reap: a wake naming a green PR starts a reap in its own unit; a red, merged or other wake starts none" {
+@test "kick_reap: the .green marker starts a reap in its own unit and is cleared; a failed start keeps it; no marker starts none" {
   stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/reap-unit.rc" 2>/dev/null || echo 0)"'
-  KICK_WAKE='1800000000 pr-event o/game #9 red, #10 green' run kick_reap
+  mkdir -p "$DIR"; : > "$DIR/.green"
+  run kick_reap
   assert_output --partial 'kick: a PR turned green, reap started in unit fleet-dispatch-reap'
   run grep -c -- '--unit fleet-dispatch-reap .*fleet-dispatch reap$' "$NOTES_FIXTURE/calls.log"
   assert_output 1
-  # A reap already running: the start fails, said, and the kick goes on
-  echo 1 > "$NOTES_FIXTURE/reap-unit.rc"
-  KICK_WAKE='1800000000 pr-event o/game #10 green' run kick_reap
+  assert [ ! -e "$DIR/.green" ]
+  # A reap already running: the start fails, said, and the marker stays for the next kick
+  echo 1 > "$NOTES_FIXTURE/reap-unit.rc"; : > "$DIR/.green"
+  run kick_reap
   assert_success
   assert_output --partial 'no reap started (unit fleet-dispatch-reap runs already'
-  # NEGATIVE CONTROL: a red, merged or non-PR wake starts no reap
-  : > "$NOTES_FIXTURE/calls.log"
-  for w in 'pr-event o/game #9 red' 'pr-event o/game #9 merged' 'item-moved greenhouse' ''; do
-    KICK_WAKE="1800000000 $w" run kick_reap
-    assert_output ''
-  done
-  [ ! -s "$NOTES_FIXTURE/calls.log" ] || fail "a reap started on a wake with no green PR: $(cat "$NOTES_FIXTURE/calls.log")"
+  assert [ -e "$DIR/.green" ]
+  # NEGATIVE CONTROL: with no marker, whatever the wake says, no reap starts
+  rm "$DIR/.green"; : > "$NOTES_FIXTURE/calls.log"
+  KICK_WAKE='1800000000 pr-event o/game #9 green' run kick_reap
+  assert_output ''
+  [ ! -s "$NOTES_FIXTURE/calls.log" ] || fail "a reap started with no green marker: $(cat "$NOTES_FIXTURE/calls.log")"
 }

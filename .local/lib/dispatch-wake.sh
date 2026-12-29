@@ -5,6 +5,7 @@
 #   dispatch-wake.sh wake|holder <why> run as a program (bash <path> ...): dispatch_wake or dispatch_wake_holder, for
 #                                      a caller that is no shell (agent-queue, fleet src/queue/itemevent.rs; agent-ask, fleet-sessions)
 #   dispatch-wake.sh worker <worker> <ns> <why>   dispatch_wake_worker, for the minute record (fleet src/dispatch/record.rs)
+#   dispatch_wake_green <why>         dispatch_wake plus the .green marker a kick's reap clears (kick_reap)
 #   dispatch_wake_note <dir> <mtime>   a kick round's note of the .wake it reads (cmd_kick)
 #   dispatch_rewake                    the kick unit's ExecStopPost: start it again for a wake it did not read
 #   dispatch_wake_unread <dir> [id]    rc 0 when .wake moved after the last noted read ([id]'s)
@@ -37,6 +38,17 @@ dispatch_wake() {
   d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write 2>/dev/null)}" || return 0
   [ -d "$d" ] || mkdir -p "$d" 2>/dev/null || return 0
   printf '%(%s)T %s\n' -1 "$*" > "$d/.wake" 2>/dev/null || true
+}
+
+# dispatch_wake_green <why> -- dispatch_wake for a PR whose head turned green (schedules-sync pr_events), after it
+# leaves the marker .green, which the kick clears once it started the reap that lands it (kick_reap): .wake holds only
+# the newest wake, cut to 160 characters, so a later write or a long event list loses the green one.
+dispatch_wake_green() {
+  local d
+  d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write 2>/dev/null)}" || return 0
+  [ -d "$d" ] || mkdir -p "$d" 2>/dev/null || return 0
+  : > "$d/.green" 2>/dev/null || true
+  dispatch_wake "$1"
 }
 
 # dispatch_release_wake <why> -- a lifted hold starts back what it held: the kick starts queued items, and a touch

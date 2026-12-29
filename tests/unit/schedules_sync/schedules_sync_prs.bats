@@ -467,6 +467,7 @@ label = "ubuntu-*"'
   SCHEDULES_NOW=1762431000 run "$SUBJECT"
   run cat "$wake"
   assert_output --regexp '^[0-9]+ pr-event o/game #9 red$'
+  [ ! -e "${wake%/*}/.green" ] || fail "a red head left the green marker"
   rm "$wake"
   SCHEDULES_NOW=1762431600 run "$SUBJECT"
   [ ! -e "$wake" ] || fail "the same red woke dispatch again: $(cat "$wake")"
@@ -477,7 +478,8 @@ label = "ubuntu-*"'
   SCHEDULES_NOW=1762432200 run "$SUBJECT"
   run cat "$wake"
   assert_output --regexp '^[0-9]+ pr-event o/game #9 green$'
-  rm "$wake"
+  assert [ -e "${wake%/*}/.green" ]   # the marker the kick's reap clears (dispatch_wake_green)
+  rm "$wake" "${wake%/*}/.green"
   SCHEDULES_NOW=1762432800 run "$SUBJECT"
   [ ! -e "$wake" ] || fail "the same green woke dispatch again: $(cat "$wake")"
 }

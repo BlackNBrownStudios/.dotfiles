@@ -176,17 +176,22 @@ load 'fleet_dispatch_reap_pr'
   assert_output --partial "landing queue item fix-crash headless (PR o/game#12 green at ${h1:0:12}, unit fleet-land-fix-crash)"
 }
 
-@test "land_starts: the start epoch of each active fleet-land unit, for the load gate" {
-  stub systemctl 'printf "ActiveState=active\nActiveEnterTimestamp=@100\n\nActiveState=inactive\nActiveEnterTimestamp=@200\n\nActiveState=active\nActiveEnterTimestamp=@300\n"'
+@test "land_starts: each active or activating fleet-land unit's start, and this reap's starts systemd does not list yet" {
+  stub systemctl 'printf "Id=fleet-land-a.service\nActiveState=active\nActiveEnterTimestamp=@100\n\nId=fleet-land-b.service\nActiveState=inactive\nActiveEnterTimestamp=@200\n\nId=fleet-land-c.service\nActiveState=activating\nActiveEnterTimestamp=\n"'
+  local -A LAND_STARTED=([fleet-land-c.service]=150 [fleet-land-d.service]=160)
   run land_starts
-  assert_output '100 300'
-  # NEGATIVE CONTROL: an active unit with no start time, or no user manager at all, is no land
-  stub systemctl 'printf "ActiveState=active\nActiveEnterTimestamp=\n"'
-  run land_starts
-  assert_output ''
+  assert_output '100 150 160'
+  # An activating unit no reap of this shell started counts from now.
+  unset LAND_STARTED
+  EPOCHSECONDS=999 run land_starts
+  assert_output '100 999'
+  # NEGATIVE CONTROL: an inactive unit, and a show that fails, count nothing beyond this reap's own starts
   stub systemctl 'exit 1'
   run land_starts
   assert_output ''
+  local -A LAND_STARTED=([fleet-land-d.service]=160)
+  run land_starts
+  assert_output '160'
 }
 
 # The validation of #5882 at cb6368d2: under this machine's load the PR waited with no lander, where a lander could

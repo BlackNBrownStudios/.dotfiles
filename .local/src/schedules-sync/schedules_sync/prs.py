@@ -206,11 +206,13 @@ def newest_prs(name, rows, last):
     return list(out.values())
 
 
-def dispatch_wake(why):
+def dispatch_wake(why, green=False):
     """Wake a fleet-dispatch kick through the one wake signal, dispatch-wake.sh's dispatch_wake (it writes
-    .wake in the dispatch store). Never fails: a wake not written is read by the next timed pass."""
+    .wake in the dispatch store), or with `green` its dispatch_wake_green, which also leaves the marker the
+    kick's reap clears (kick_reap). Never fails: a wake not written is read by the next timed pass."""
+    fn = "dispatch_wake_green" if green else "dispatch_wake"
     try:
-        subprocess.run(["bash", "-c", '. "$1" && dispatch_wake "$2"', "_", WAKE_LIB, why], timeout=10, check=False)
+        subprocess.run(["bash", "-c", f'. "$1" && {fn} "$2"', "_", WAKE_LIB, why], timeout=10, check=False)
     except (OSError, subprocess.TimeoutExpired):
         pass
 
@@ -310,7 +312,7 @@ def sync_prs(forge, repo, host, t, wait=True, finished=()):
         state[name] = entry
         write_json(PRS_SYNC, {"generated_at": iso(t), "repos": state})
     if events:  # once a sync, outside the lock
-        dispatch_wake(f"pr-event {name} " + ", ".join(events))
+        dispatch_wake(f"pr-event {name} " + ", ".join(events), green=any(e.endswith(" green") for e in events))
     return err
 
 

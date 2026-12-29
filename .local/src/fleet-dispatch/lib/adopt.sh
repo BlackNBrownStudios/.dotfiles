@@ -430,6 +430,7 @@ headless_land() {
     logline "queue item $slug: headless agent-land of PR $pr at ${head:0:12} did not start (systemd-run --user --unit $unit), so a lander session takes it"
     return 1
   }
+  ! declare -p LAND_STARTED >/dev/null 2>&1 || LAND_STARTED[$unit.service]=$EPOCHSECONDS
   logline "queue item $slug: PR $pr green at ${head:0:12}, landing headless by agent-land in unit $unit, no lander session"
   echo "landing queue item $slug headless (PR $pr green at ${head:0:12}, unit $unit)"
 }
@@ -446,11 +447,24 @@ dispatch_land() {
   "${run[@]}" agent-land "$@"
 }
 
-# land_starts -> the start epochs of the headless land units (dispatch_land's fleet-land-*) active on this machine,
-# space-separated, for the load gate (load_read --lands): agent-land runs no session, so no start event counts it.
+# land_starts -> the start epochs of the headless land units (dispatch_land's fleet-land-*) on this machine, space-
+# separated, for the load gate (load_read --lands): agent-land runs no session, so no start event counts it. A unit
+# active or still activating counts, at its start time or, before systemd has one, now; a unit this reap started
+# (LAND_STARTED, headless_land) that systemd does not list yet counts at its start, so the bound never waits on
+# systemd's timing. A show that fails counts this reap's own starts alone.
 land_starts() {
-  systemctl --user show 'fleet-land-*' -p ActiveState,ActiveEnterTimestamp --timestamp=unix 2>/dev/null |
-    awk -F'=@?' '$1 == "ActiveState" { a = $2 } $1 == "ActiveEnterTimestamp" && a == "active" && $2 ~ /^[0-9]+$/ { printf "%s%s", s, $2; s = " " }'
+  local u own=''
+  for u in ${LAND_STARTED[@]+"${!LAND_STARTED[@]}"}; do own+="$u=${LAND_STARTED[$u]} "; done
+  { systemctl --user show 'fleet-land-*' -p Id,ActiveState,ActiveEnterTimestamp --timestamp=unix 2>/dev/null; echo; } |
+    awk -F'=@?' -v own="$own" -v now="${EPOCHSECONDS:-$(date +%s)}" '
+      function flush() {
+        if (id != "" && (st == "active" || st == "activating")) { out = out sep (ts ~ /^[0-9]+$/ ? ts : (id in mine ? mine[id] : now)); sep = " "; seen[id] = 1 }
+        id = st = ts = ""
+      }
+      BEGIN { n = split(own, o, " "); for (k = 1; k <= n; k++) { split(o[k], p, "="); mine[p[1]] = p[2] } }
+      $0 == "" { flush(); next }
+      $1 == "Id" { id = $2 } $1 == "ActiveState" { st = $2 } $1 == "ActiveEnterTimestamp" { ts = $2 }
+      END { flush(); for (k in mine) if (!(k in seen)) { out = out sep mine[k]; sep = " " } printf "%s", out }'
 }
 
 # adopt_due -- a watch of ADOPT_WATCHES (agent-queue store adopt-watches, fleet src/queue/redclose.rs) reads TRIP and has probed since the last adoption ($DIR/adopt-prs).

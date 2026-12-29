@@ -411,19 +411,22 @@ fresh_starts() {
   TOTAL_LIVE=$(( TOTAL_LIVE + ${fresh:-0} ))
 }
 
-# kick_reap -- a wake that names a PR's head turned green (schedules-sync pr_events: `pr-event <repo> #N green`) starts
+# kick_reap -- a PR whose head turned green (schedules-sync's dispatch_wake_green left $DIR/.green) starts
 # `fleet-dispatch reap` as the transient unit fleet-dispatch-reap, so a parked green PR starts its headless land
-# (own_parked_pr, headless_land) when it turns green, not at the next timed pass 15 to 30 minutes on (ar-11873). Its
-# own unit: a reap takes seconds to minutes, past a kick's, and outlives the kick's oneshot cgroup. While one runs
-# the start fails and is said: that reap, the next green wake or the timed pass reads the PR. It runs from / with
-# this PATH, as dispatch_land does, so the reap reads the same settings as a timed pass's.
+# (own_parked_pr, headless_land) when it turns green, not at the next timed pass 15 to 30 minutes on (ar-11873). The
+# marker, not the wake's words: .wake holds only the newest wake, cut to 160 characters. It is cleared before the
+# start, so a PR that turns green after it leaves a new one; a start that fails (that unit runs already, or no user
+# manager) puts it back, said, for the next kick. Its own unit: a reap takes seconds to minutes, past a kick's, and
+# outlives the kick's oneshot cgroup. It runs from / with this PATH, as dispatch_land does.
 kick_reap() {
-  [[ " ${KICK_WAKE:-} " == *" pr-event "*" green"[,\ ]* ]] || return 0
+  [ -e "$DIR/.green" ] || return 0
+  rm -f "$DIR/.green"
   if systemd-run --user --unit fleet-dispatch-reap --collect --quiet -p WorkingDirectory=/ "--setenv=PATH=$PATH" -- \
     "$SPLIT_BIN/fleet-dispatch" reap </dev/null 9>&- 2>/dev/null; then
-    say "kick: a PR turned green, reap started in unit fleet-dispatch-reap to land it [wake $KICK_WAKE]"
+    say "kick: a PR turned green, reap started in unit fleet-dispatch-reap to land it"
   else
-    say "kick: a PR turned green, but no reap started (unit fleet-dispatch-reap runs already, or no user manager): that reap or the next pass lands it"
+    : > "$DIR/.green"
+    say "kick: a PR turned green, but no reap started (unit fleet-dispatch-reap runs already, or no user manager): the next kick tries again"
   fi
   pass_mark "${KICK_ROUND:-}green reap"
 }

@@ -871,7 +871,8 @@ reap_replays() { with_roster dispatch_store reap-replays; }
 # ar-4798). A reap that finds one running waits for it, up to REAP_WAIT_S, and then reaps, so it reads
 # what that one settled and what changed since it began; past the wait it stands down and says so.
 cmd_reap() {
-  local fd rc=0
+  # LAND_STARTED: the headless land units this reap started, for the load gate until systemd lists them (land_starts).
+  local fd rc=0; local -A LAND_STARTED=()
   mkdir -p "$DIR" && exec {fd}>"$DIR/.reap" || { say "reap: cannot open $DIR/.reap, so no reap ran"; pass_mark "reap wait"; return 1; }
   flock -w "$REAP_WAIT_S" "$fd" || {
     # Closed first: the holder scan's own processes would inherit it and name themselves.
