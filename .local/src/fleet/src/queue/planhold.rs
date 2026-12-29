@@ -72,14 +72,36 @@ pub(super) fn named_phases(body: &str, b: &str) -> Vec<String> {
     out
 }
 
-/// The live item of `items` that works the board row the open line `n` of `list` carries
-/// (`<!-- row:<id> -->`), none when the line carries no row or no item works it.
-fn marked_holder(list: &[plan::Phase], items: &[owners::Item], n: &str) -> Option<String> {
+/// The live item of `items` that holds phase `n` of `planf`, one of the group `phases`, by the board row its
+/// line carries (`<!-- row:<id> -->`): the row marks exactly the group's lines, so no sibling phase shares
+/// it, and the item works that row, is no ask's resume item, and claims no other plan or group size. None
+/// when the line carries no row or no such item works it.
+fn marked_holder(
+    list: &[plan::Phase],
+    items: &[owners::Item],
+    planf: &str,
+    phases: &str,
+    n: &str,
+) -> Option<String> {
+    let set = |s: &str| {
+        let mut v: Vec<String> = s.split_whitespace().map(str::to_string).collect();
+        v.sort();
+        v
+    };
     let line = list.iter().find(|p| plan::n_text(&p.n) == n)?;
     let id = line.row.as_deref().filter(|r| !r.is_empty())?;
+    if set(&plan::at_row(list, id)?) != set(phases) {
+        return None;
+    }
+    let size = phases.split_whitespace().count();
     items
         .iter()
-        .find(|it| it.works(id))
+        .find(|it| {
+            it.works(id)
+                && !it.from.starts_with("ask:")
+                && (it.plan.is_empty()
+                    || (it.names_plan(planf) && it.phases.split_whitespace().count() == size))
+        })
         .map(|it| it.slug.clone())
 }
 
@@ -125,7 +147,7 @@ impl Run<'_> {
     fn phases_holder(&self, phases: &str) -> R<String> {
         let mut by = String::new();
         let mut first = true;
-        let mut marked = false;
+        let mut marked = 0;
         let items = owners::active_items(&self.s.dir);
         for p in phases.split_whitespace() {
             let mut own = self
@@ -134,9 +156,9 @@ impl Run<'_> {
                 .next()
                 .unwrap_or_default();
             if own.is_empty() {
-                if let Some(o) = marked_holder(&self.list, &items, p) {
+                if let Some(o) = marked_holder(&self.list, &items, &self.planf, phases, p) {
                     own = o;
-                    marked = true;
+                    marked += 1;
                 }
             }
             if first {
@@ -159,8 +181,8 @@ impl Run<'_> {
                 )));
             }
         }
-        // Held by its row mark, the item's phases: may name the old number; the row is the identity.
-        if !by.is_empty() && !marked {
+        // Every phase held by its row mark: the item's phases: may name the old numbers; the row is the identity.
+        if !by.is_empty() && marked < phases.split_whitespace().count() {
             if let Ok(Some(f)) = gate::find_item(&self.s.dir, &by) {
                 let held = store::field(&f, "phases");
                 if !store::field(&f, "plan").is_empty() && held != phases {
@@ -732,25 +754,54 @@ mod tests {
             row: "agent-runtime:ar-11840".into(),
             ..owners::Item::default()
         }];
+        let held = |list: &[plan::Phase], items: &[owners::Item], group: &str, n: &str| {
+            marked_holder(list, items, "/p/plan.md", group, n)
+        };
+        assert_eq!(held(&list, &items, "9", "9").as_deref(), Some("ar-11840"));
+        assert_eq!(held(&list, &items, "6", "6"), None, "a line with no mark");
         assert_eq!(
-            marked_holder(&list, &items, "9").as_deref(),
-            Some("ar-11840")
-        );
-        assert_eq!(
-            marked_holder(&list, &items, "6"),
-            None,
-            "a line with no mark"
-        );
-        assert_eq!(
-            marked_holder(&list, &items, "4"),
+            held(&list, &items, "4", "4"),
             None,
             "no line has that label"
         );
+        assert_eq!(held(&list, &[], "9", "9"), None, "no item works the row");
+        // Two phases share the row: the item of one holds no sibling, and a group the row now widens is
+        // not adopted by an item queued for one phase.
+        let shared = vec![line(4.0, Some("ar-1")), line(5.0, Some("ar-1"))];
+        let p4 = vec![owners::Item {
+            slug: "pl-p4".into(),
+            row: "agent-runtime:ar-1".into(),
+            plan: "/p/plan.md".into(),
+            phases: "4".into(),
+            ..owners::Item::default()
+        }];
         assert_eq!(
-            marked_holder(&list, &[], "9"),
+            held(&shared, &p4, "5", "5"),
             None,
-            "no item works the row"
+            "a sibling on the same row"
         );
+        assert_eq!(held(&shared, &p4, "4 5", "5"), None, "a widened group");
+        let both = vec![owners::Item {
+            phases: "1 2".into(),
+            ..p4[0].clone()
+        }];
+        assert_eq!(held(&shared, &both, "4 5", "4").as_deref(), Some("pl-p4"));
+        assert_eq!(held(&shared, &both, "4 5", "5").as_deref(), Some("pl-p4"));
+        let other = vec![owners::Item {
+            plan: "/p/other.md".into(),
+            ..both[0].clone()
+        }];
+        assert_eq!(
+            held(&shared, &other, "4 5", "4"),
+            None,
+            "another plan's item"
+        );
+        let resume = vec![owners::Item {
+            from: "ask:ar-11840".into(),
+            slug: "resume".into(),
+            ..items[0].clone()
+        }];
+        assert_eq!(held(&list, &resume, "9", "9"), None, "an ask's resume item");
     }
 
     #[test]
