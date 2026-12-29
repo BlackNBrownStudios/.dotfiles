@@ -59,12 +59,8 @@ impl Hosts {
         if let Some(v) = std::env::var_os("SO_FORGEJO_HOSTS") {
             return Hosts(v.to_string_lossy().into_owned());
         }
-        let dir = crate::paths::env_path("AGENTCTL_CONF_DIR").unwrap_or_else(|| {
-            crate::paths::env_path("HOME")
-                .unwrap_or_default()
-                .join(".config/agentctl/agents")
-        });
-        let conf = std::fs::read_to_string(dir.join("nightly-measure.conf")).unwrap_or_default();
+        let conf = std::fs::read_to_string(crate::conf::runner_dir().join("nightly-measure.conf"))
+            .unwrap_or_default();
         Hosts(conf_value(&conf, "SO_FORGEJO_HOSTS").unwrap_or_default())
     }
 
