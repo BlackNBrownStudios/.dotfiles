@@ -750,9 +750,8 @@ build_crate() {
     ! staged_waits || stop_after "$!"
     wait "$!"
     rc=$?
-    rm -f "$AFTER_PID"
-    [ "$rc" -eq 0 ] || [ ! -e "$AFTER_YIELD" ] || { rm -f "$AFTER_YIELD"; mkdir -p "$2" && echo stopped >>"$built.stops"; return 77; }
-    rm -f "$AFTER_YIELD" "$built.stops"
+    [ "$rc" -eq 0 ] || [ ! -e "$AFTER_YIELD" ] || { rm -f "$AFTER_PID" "$AFTER_YIELD"; mkdir -p "$2" && echo stopped >>"$built.stops"; return 77; }
+    rm -f "$AFTER_PID" "$AFTER_YIELD" "$built.stops"
   else
     building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" 2>&1 7>&-
     rc=$?
