@@ -281,7 +281,7 @@ fn stage_held(bin: &str, stage: &str, res: Option<&str>, flags: &[&str]) -> Opti
     let Some(res) = res else {
         return Some(format!(
             "held: {stage} since - by stage-registry: the pipeline of {}/factory.json names no hold for it, so its switch cannot be read",
-            agent_core::factory::dir().display()
+            definition_dir().display()
         ));
     };
     let out = crate::output(
