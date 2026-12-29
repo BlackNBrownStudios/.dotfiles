@@ -4,9 +4,10 @@
 //! three times each at a head the queue had removed, which made most of the day's 55 failed queue runs (ar-12031).
 //! A removal counts when it came after the head reached the forge: its first check suite's createdAt (the push), else
 //! its committedDate. One removal whose merge_group runs (one per workflow) failed or timed out no job, so only
-//! cancelled ones (the runner's fault), gets one more enqueue, as a PR's infra red gets one rerun per head. A read that fails holds nothing, with a line.
+//! cancelled ones or jobs that never got past checkout (a GitHub fetch stall, ar-12081: #7345 run 52595474957, job
+//! 162749126405), both the runner's fault, gets one more enqueue, as a PR's infra red gets one rerun per head. A read that fails holds nothing, with a line.
 
-use super::{graphql_vars, lastline, merge_group_runs, pull, run_jobs, RED_JOBS};
+use super::{graphql_vars, lastline, merge_group_runs, pull, run_jobs};
 use crate::call::emit;
 use crate::json::{self, Value};
 use crate::land::pr::Pr;
@@ -58,7 +59,7 @@ pub(super) fn refusal(pr: &Pr, base: &str, head: &str) -> Option<String> {
     };
     let mut red = Vec::new();
     for run in &runs {
-        match run_jobs(pr, run, RED_JOBS) {
+        match run_jobs(pr, run, ".jobs").map(|jobs| code_red_jobs(&jobs)) {
             Ok(jobs) if jobs.is_empty() => {}
             Ok(jobs) => red.push(format!("run {run}, failed: {jobs}")),
             Err(e) => red.push(format!("run {run}'s jobs unread: {}", lastline(&e))),
@@ -66,10 +67,38 @@ pub(super) fn refusal(pr: &Pr, base: &str, head: &str) -> Option<String> {
     }
     if red.is_empty() {
         let ids = runs.join(", ");
-        emit(format!("merge: #{n}'s one queue removal at this head failed no job in its merge_group runs ({ids}), only cancelled ones, so it is enqueued once more"));
+        emit(format!("merge: #{n}'s one queue removal at this head failed no job past checkout in its merge_group runs ({ids}), only cancelled ones or jobs a fetch stall stopped at checkout, so it is enqueued once more"));
         return None;
     }
     Some(why(format!("removed at {last}; {}", red.join("; "))))
+}
+
+/// The failed or timed-out jobs of a run (`gh run view --json jobs -q .jobs`) that got past checkout, joined by
+/// ", ". A job whose first step that did not succeed is the runner setup or the checkout never ran the code, so it
+/// is no red of it; a failed job with no steps read stays one.
+fn code_red_jobs(jobs: &str) -> String {
+    let Some(Value::Arr(list)) = json::parse(jobs) else {
+        return jobs.to_string();
+    };
+    list.iter()
+        .filter(|j| matches!(j.at("conclusion").as_str(), Some("failure" | "timed_out")))
+        .filter(|j| !stopped_at_checkout(j))
+        .filter_map(|j| j.at("name").as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Whether the first step of JOB that neither succeeded nor was skipped is the runner setup or a checkout.
+fn stopped_at_checkout(job: &Value) -> bool {
+    job.at("steps")
+        .items()
+        .iter()
+        .find(|s| !matches!(s.at("conclusion").as_str(), Some("success" | "skipped")))
+        .and_then(|s| s.at("name").as_str())
+        .is_some_and(|n| {
+            let n = n.to_ascii_lowercase();
+            n == "set up job" || n.contains("checkout")
+        })
 }
 
 /// The ids of the PR's merge_group runs (`gh-readonly-queue/BASE/pr-N-`, every workflow) created at or
