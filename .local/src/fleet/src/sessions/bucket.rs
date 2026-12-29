@@ -566,7 +566,7 @@ fn asked_bucket(f: &Facts, b: String) -> String {
 /// merge, and a PR left conflicting behind an ask stayed blocked past pr_blocked_h_max (.dotfiles#7335, ar-12104).
 fn ask_bucket(f: &Facts, rule: &Rule) -> String {
     let alone = session_bucket(&f.with(3, "0"), rule);
-    if alone.starts_with("STALLED PR #") && alone.ends_with(" conflicts with the default branch") {
+    if alone == format!("STALLED PR #{} conflicts with the default branch", f.pr()) {
         return format!(
             "NEEDS {} pending ask(s), PR #{} conflicts with the default branch",
             f.asks(),
@@ -952,6 +952,11 @@ pub(crate) mod tests {
         // CI running: the conflict is not the blocker yet, the ask reads as before.
         assert_eq!(
             session_bucket(&at(ask, &[(11, "PENDING")]), &r),
+            "NEEDS 1 pending ask(s)"
+        );
+        // CI red: the conflict rides on the red's reason and is no conflict nudge, ask or not.
+        assert_eq!(
+            session_bucket(&at(ask, &[(11, "FAIL")]), &r),
             "NEEDS 1 pending ask(s)"
         );
     }
