@@ -112,10 +112,7 @@ fn lane_synced(cache: &str, key: &str) -> String {
 }
 
 fn lane_cache_sync_op(_: &Call) -> Result<i32, String> {
-    let path = crate::var("LANE_CACHE");
-    if path.is_empty() {
-        return Err("lane-cache-sync: LANE_CACHE is not set".into());
-    }
+    let path = super::sys::lane_cache();
     let cache = String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
     let synced = lane_synced(&cache, &config_key());
     if synced != cache {
@@ -129,11 +126,11 @@ fn lane_cache_sync_op(_: &Call) -> Result<i32, String> {
 
 /// lane_cached over this machine's LANE_CACHE, for today.
 pub(crate) fn lanes() -> impl Fn(&str) -> Value {
-    let cache = std::fs::read(crate::var("LANE_CACHE")).unwrap_or_default();
+    let cache = std::fs::read(super::sys::lane_cache()).unwrap_or_default();
     let cache = lane_body(&String::from_utf8_lossy(&cache), &config_key()).to_string();
     let (now, ttl) = (
         crate::clock::now(),
-        super::pace::num(&crate::var("LANE_FALLBACK_TTL")),
+        super::pace::num(&crate::dispatch_constants::setting("LANE_FALLBACK_TTL")),
     );
     let day = crate::clock::local_day(now);
     move |slug| lane_cached(&cache, slug, (&day, now as f64, ttl))

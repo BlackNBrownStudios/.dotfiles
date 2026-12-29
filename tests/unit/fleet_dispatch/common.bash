@@ -792,7 +792,7 @@ five_of_six_units() {
   printf 'game-agent-h1\ngame-agent-h2\ngame-agent-l1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
 }
 
-# --- preempt: an urgent item takes a runner session's unit (plan urgent-runs-now P2) -----------
+# --- parks: the stub a full-fleet test asserts no park against ---------------------------------
 
 # park_stub -- claude-acct park and unpark log to calls.log; park writes the ledger claude-acct would
 # (session, server, why, for), unpark removes it, and park.refuse makes park refuse as a busy session.

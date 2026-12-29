@@ -217,7 +217,11 @@ fn rows_are_capped_at_eight_and_the_rest_counted() {
     assert_eq!(n.rows.len(), ROWS_MAX);
     // 11 sent rows and the rail's lines beyond the cap of 8, and 9 more the bar never sent.
     assert!(n.more >= 3 + 9, "{}", n.more);
-    assert_eq!(n.rows[0], "high dotfiles: task 0");
+    assert_eq!(
+        (n.rows[0].full(), n.rows[1].full()),
+        ("2 held", "high dotfiles: task 0"),
+        "the held count, then what starts next"
+    );
 }
 
 /// A dotfiles session on opus in `bucket`, with its PR and check state.

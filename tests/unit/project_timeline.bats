@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# project-timeline: one project's commits, PRs, CI runs and tags as JSON facts. The checkout is a
+# agent-core project timeline (fleet timeline.rs): one project's commits, PRs, CI runs and tags as JSON facts. The checkout is a
 # sandbox repo whose origin names acme/mono on GitHub; schedules-sync is a stub that prints
 # $PRS_REPLY for `prs` and $RUNS_<key> for `runs`.
 
@@ -9,9 +9,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
 
-  PT="$REPO_ROOT/.local/bin/project-timeline"
-  export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
-  export GIT_RELEASE_LIB
+  AC="$REPO_ROOT/.local/bin/agent-core"
 
   MONO="$SANDBOX/repos/mono"
   git init -q -b main "$MONO"
@@ -58,7 +56,7 @@ EOF
 teardown() { sandbox_teardown 2>/dev/null || true; }
 
 @test "a product inside a repo keeps its own commits, PRs and tags in the window" {
-  run "$PT" game
+  run "$AC" project timeline game
   assert_success
   assert_equal "$(jq -c '[.commits[] | [.subject, .prs]]' <<<"$output")" '[["feat(game): the menu (#7)",[7]]]'
   # #5 and #9 match the default prFilter (the project's name), #7 is the merge of a listed
@@ -73,57 +71,57 @@ teardown() { sandbox_teardown 2>/dev/null || true; }
 }
 
 @test "runs come from the GitHub key, else the Forgejo one, else a note names both" {
-  run "$PT" game
+  run "$AC" project timeline game
   assert_equal "$(jq -c '.runs' <<<"$output")" '[]'
   assert_equal "$(jq -c '.notes' <<<"$output")" '["runs: github:acme/mono or forgejo:acme/mono not in the run ledger"]'
 
-  RUNS_forgejo_acme_mono='[{"run_id":"1","state":"failure"}]' run "$PT" game
+  RUNS_forgejo_acme_mono='[{"run_id":"1","state":"failure"}]' run "$AC" project timeline game
   assert_equal "$(jq -c '[.runs[].run_id]' <<<"$output")" '["1"]'
   assert_equal "$(jq -c '.notes' <<<"$output")" '[]'
 
-  RUNS_github_acme_mono='[{"run_id":"2"}]' RUNS_forgejo_acme_mono='[{"run_id":"1"}]' run "$PT" game
+  RUNS_github_acme_mono='[{"run_id":"2"}]' RUNS_forgejo_acme_mono='[{"run_id":"1"}]' run "$AC" project timeline game
   assert_equal "$(jq -c '[.runs[].run_id]' <<<"$output")" '["2"]'
 }
 
 @test "a repo project keeps every commit and PR, and a failed source is an error the rest survives" {
-  run env PRS_REPLY=not-json "$PT" mono
+  run env PRS_REPLY=not-json "$AC" project timeline mono
   assert_success
   assert_equal "$(jq -c '[(.commits | length), .scoped]' <<<"$output")" '[2,false]'
   assert_equal "$(jq -c '.prs' <<<"$output")" '[]'
   assert_output --partial '"errors":["schedules-sync prs: '
-  run env PRS_RC=3 PRS_REPLY= "$PT" mono
+  run env PRS_RC=3 PRS_REPLY= "$AC" project timeline mono
   assert_success
   assert_equal "$(jq -c '[.prs, (.notes | map(select(startswith("PRs:"))))]' <<<"$output")" '[[],["PRs: acme/mono not in the PR store"]]'
 }
 
 @test "a project with no checkout here says so and still prints" {
-  run "$PT" ghost
+  run "$AC" project timeline ghost
   assert_success
   assert_equal "$(jq -c '.notes' <<<"$output")" '["no checkout on this machine"]'
   assert_equal "$(jq '.commits + .prs + .runs | length' <<<"$output")" 0
 }
 
-@test "a bad argument prints the usage and exits 2" {
-  run "$PT"
-  assert_failure 2
-  assert_output --partial "project-timeline [--days N] <project>"
-  run "$PT" --days 0 game
-  assert_failure 2
-  run "$PT" --days 31 game
-  assert_failure 2
-  run "$PT" "../x"
-  assert_failure 2
+@test "a bad argument prints the usage and exits 64" {
+  run "$AC" project timeline
+  assert_failure 64
+  assert_output --partial "project timeline [--days N] <project>"
+  run "$AC" project timeline --days 0 game
+  assert_failure 64
+  run "$AC" project timeline --days 31 game
+  assert_failure 64
+  run "$AC" project timeline "../x"
+  assert_failure 64
 }
 
 @test "a prFilter that is not a regex is an error and matched as plain text; a default one is the name, escaped" {
   jq '.trackers.game.prFilter = "game("' "$PROJECT_MAP_FILE" > "$PROJECT_MAP_FILE.new" && mv "$PROJECT_MAP_FILE.new" "$PROJECT_MAP_FILE"
-  run "$PT" game
+  run "$AC" project timeline game
   assert_success
   assert_output --partial "\"prFilter 'game(': "
   assert_equal "$(jq -c '[(.commits | length), (.prs | length)]' <<<"$output")" '[1,1]'
 
   jq 'del(.trackers.game.prFilter) | .trackers["g.me"] = {"repo": "mono", "path": "games/game"}' "$PROJECT_MAP_FILE" > "$PROJECT_MAP_FILE.new" && mv "$PROJECT_MAP_FILE.new" "$PROJECT_MAP_FILE"
-  run "$PT" g.me
+  run "$AC" project timeline g.me
   assert_success
   assert_equal "$(jq -c '[.prs[].number]' <<<"$output")" '[7]'
 }

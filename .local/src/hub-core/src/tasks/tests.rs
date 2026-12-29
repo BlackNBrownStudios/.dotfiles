@@ -70,12 +70,7 @@ fn a_row_its_at_gate_holds_is_held_not_open_and_cannot_be_started() {
         2,
         "the agent board lists every open row, one that cannot start yet too"
     );
-    assert_eq!(
-        shown("all"),
-        1,
-        "every owner's tasks leave a held row to its chip"
-    );
-    assert_eq!(shown("held"), 1);
+    assert_eq!(shown("all"), 2, "every owner's tasks list a held row too");
     // A started or closed row is not held, whatever its tag says.
     let doing = Row {
         state: "doing".into(),
@@ -1297,7 +1292,8 @@ fn board_opens_on_mine_and_agents_and_epics_are_one_chip_each() {
         ids.sort();
         ids
     };
-    assert_eq!(Row::STATES[..5], ["mine", "agents", "epics", "tree", "all"]);
+    let chips = Row::STATES[..8].join(" ");
+    assert_eq!(chips, "mine agents ready blocked scheduled epics tree all");
     // NEGATIVE CONTROL: at HEAD the first chip was `all`, every owner's tasks open and closed.
     assert_eq!(on("", ""), ["ar-2", "ar-3"], "your open tasks, no epic");
     assert_eq!(

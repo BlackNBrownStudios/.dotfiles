@@ -88,6 +88,16 @@ path = "src/bin/agent-land.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "notes-roll"
+path = "src/bin/notes-roll.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "notes-version-summary"
+path = "src/bin/notes-version-summary.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "release-state"
 path = "src/bin/release-state.rs"
 required-features = ["front"]
