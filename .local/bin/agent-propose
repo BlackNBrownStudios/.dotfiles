@@ -272,3 +272,4 @@ case "${1:-}" in
   answered) shift; cmd_answered "$@" ;;
   *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac
+# Rust or bash: Rust: the hold and proposal stores and the ask resumes decide over store records | carried by: outbox: agent-hold, agent-propose, ask-resume and ask-sweep logic in Rust | system: sessions

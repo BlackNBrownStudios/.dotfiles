@@ -29,3 +29,4 @@ row_size_default() { local -n _row_text=$1; local TAG; tag_of "$_row_text" size;
 # that is no owner read as none, else the lane of the sheet the row sits on. Tag and word in any case, as notes-cli lowercases both.
 row_owner_set() { tag_of "${1,,}" owner; OWNER=$TAG; case "$OWNER" in human | agent) ;; *) OWNER=${2:-} ;; esac; }
 
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: notes

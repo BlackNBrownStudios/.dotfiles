@@ -613,6 +613,20 @@ mod tests {
             section(&t.0, MEMINFO, "7", 0, 0),
             "mem 32536540 17162760 - 4194304 2048 0 0\n"
         );
+        // A user slice that reads wins over the root's memory.max.
+        let slice = t.0.join("user.slice/user-7.slice");
+        group(&slice, 3_145_728, "", "9663676416");
+        assert_eq!(
+            section(&t.0, MEMINFO, "7", 0, 0),
+            "mem 32536540 17162760 - 9437184 3072 0 0\n"
+        );
+        fs::remove_dir_all(t.0.join("user.slice")).unwrap();
+        // An unlimited container (memory.max is "max") reads its use and no limit.
+        group(&t.0, 2_097_152, "", "max");
+        assert_eq!(
+            section(&t.0, MEMINFO, "7", 0, 0),
+            "mem 32536540 17162760 - - 2048 0 0\n"
+        );
         // NEGATIVE CONTROL: a root with no memory controller (the host's) reads no slice at all.
         let host = Scratch::new("dispatch-mem-host");
         assert_eq!(

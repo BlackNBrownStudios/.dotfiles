@@ -1,13 +1,16 @@
 //! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
 //! (`land::pr::gh`, its stdin logged after `<<< `), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store`
-//! op), agent-land's git reads (`gate::ctx::git`, its forge-pr calls `Ctx::forge_pr`), the caller read
-//! (`agent-panel caller --json`, `Caller::load`) and unjam's y/N (`tty <question>`) made on its thread answers from the
-//! script in place of running, and agent-land's waits (`land::pr::pause`) return at once. Each call and each wait is
-//! logged in order, as `<program> <args>` and `sleep <secs>`, and each line unjam prints as `> <line>`. A thread with
-//! no script runs everything for real, so tests on other threads are untouched.
+//! op), agent-land's git reads (`gate::ctx::git`; under cargo test the cwd is the crate dir, so a real read would
+//! answer for this repo) and forge-pr calls (`Ctx::forge_pr`), the caller read (`agent-panel caller --json`,
+//! `Caller::load`) and unjam's y/N (`tty <question>`) made on its thread answers from the script in place of running,
+//! and agent-land's waits (`land::pr::pause`) return at once. Each call and each wait is logged in order, as
+//! `<program> <args>` and `sleep <secs>`, and each line unjam prints as `> <line>`. A variable the script sets
+//! ([`Script::env`]) is what `crate::var` reads on that thread, as a bats `VAR=x run` set it for one run; agent-land's
+//! handoffs store sits under the script's `AGENT_STORE_DIR`. A thread with no script runs everything for real, so tests
+//! on other threads are untouched.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 /// One scripted answer: the exit, stdout and stderr.
 #[derive(Clone)]
@@ -29,6 +32,7 @@ struct State {
     /// The answers a fixture gives a call no rule matches (`fallback`), so a test's own rule always wins.
     fallbacks: Vec<Rule>,
     log: Vec<String>,
+    env: HashMap<String, String>,
 }
 
 thread_local! {
@@ -69,6 +73,16 @@ impl Script {
     /// A call whose line holds NEEDLE prints OUT and exits 0.
     pub(crate) fn ok(&self, needle: &str, out: &str) -> &Script {
         self.on(needle, 0, out, "")
+    }
+
+    /// `crate::var(K)` reads V on this thread, "" being set and empty, until the script drops.
+    pub(crate) fn env(&self, k: &str, v: &str) -> &Script {
+        HELD.with(|h| {
+            let mut h = h.borrow_mut();
+            let st = h.as_mut().expect("a held script");
+            st.env.insert(k.into(), v.into());
+        });
+        self
     }
 
     /// Every call and wait so far, in order.
@@ -178,6 +192,11 @@ pub(crate) fn held() -> bool {
     HELD.with(|h| h.borrow().is_some())
 }
 
+/// What this thread's script set K to, None when it holds no script or the script left K alone.
+pub(crate) fn var(k: &str) -> Option<String> {
+    HELD.with(|h| h.borrow().as_ref().and_then(|st| st.env.get(k).cloned()))
+}
+
 /// Whether this thread's script takes a wait of SECS, logged as `sleep <secs>`, in place of sleeping.
 pub(crate) fn napped(secs: u64) -> bool {
     HELD.with(|h| {
@@ -201,11 +220,20 @@ mod tests {
         assert_eq!(call(&["pr", "view", "42"]), "MERGED");
         assert_eq!(call(&["pr", "view", "42"]), "MERGED");
         assert!(napped(60) && held());
+        s.env("AGENT_QUEUE_ITEM", "ship");
+        assert_eq!(var("AGENT_QUEUE_ITEM").as_deref(), Some("ship"));
+        assert_eq!(var("NOT_SCRIPTED"), None);
         assert_eq!(s.count("gh pr view 42"), 3);
         assert_eq!(s.sleeps(), ["sleep 60"]);
         drop(s);
         // NEGATIVE CONTROL: with no script held, nothing is answered and no wait is taken.
-        assert!(answer("gh", &[]).is_none() && !napped(1) && !said("x") && !held());
+        assert!(
+            answer("gh", &[]).is_none()
+                && !napped(1)
+                && !said("x")
+                && !held()
+                && var("AGENT_QUEUE_ITEM").is_none()
+        );
     }
 
     #[test]

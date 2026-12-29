@@ -884,3 +884,4 @@ je_reclaim
 JE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/judge-eval.$$.XXXXXX")" || exit 1
 trap 'rm -rf -- "$JE_TMP"' EXIT
 main "$@"
+# Rust or bash: Rust, `src/judge_eval/`: `prompts`, `calls` and the call reads (`store calls`, `calls-where`, `every-node`, `shas`) are native; the scoring verbs, then the entry, go next | carried by: telemetry-rollups-in-rust P4 to P6 | system: telemetry

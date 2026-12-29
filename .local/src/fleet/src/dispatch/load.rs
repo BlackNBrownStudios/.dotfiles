@@ -389,6 +389,22 @@ mod tests {
         assert_eq!(cpu_busy(samples, "60 100 2-3", 1000, 4.0), None);
         assert_eq!(cpu_busy(samples, "60 200 2-3", 2000, 4.0), None);
         assert_eq!(cpu_busy(samples, "", 1000, 4.0), None);
+        // a line written before samples named their CPU set is no reading of any set
+        assert_eq!(cpu_busy("950 10 100\n", "60 200 2-3", 1000, 4.0), None);
+    }
+
+    #[test]
+    fn the_cpu_set_is_the_one_given_else_this_process_s_allowed_list() {
+        assert_eq!(cpu_set("2-3"), "2-3");
+        let own = std::fs::read_to_string("/proc/self/status").unwrap();
+        let allowed = own
+            .lines()
+            .find_map(|l| l.strip_prefix("Cpus_allowed_list:"))
+            .unwrap()
+            .trim();
+        // NEGATIVE CONTROL: none given is never empty, it is the set nproc counts
+        assert!(!allowed.is_empty());
+        assert_eq!(cpu_set(""), allowed);
     }
 
     #[test]

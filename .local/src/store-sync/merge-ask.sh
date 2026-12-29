@@ -23,7 +23,7 @@
 cmd_merge_ask() {
   [ $# -eq 4 ] || die "merge-ask needs <base> <ours> <theirs> <path>"
   local tmp o t b
-  tmp=$(mktemp) || return 1
+  tmp=$(scratch_mktemp) || return 1
   if git merge-file -q -p "$2" "$1" "$3" > "$tmp"; then
     cat "$tmp" > "$2"; rm -f "$tmp"; return 0
   fi
@@ -63,3 +63,4 @@ cmd_merge_ask() {
   rm -f "$tmp" "$tmp.won"
   keep_ours "$3" "$4"
 }
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: sessions

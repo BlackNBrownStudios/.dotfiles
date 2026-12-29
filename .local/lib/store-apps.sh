@@ -24,3 +24,4 @@ store_apps() {
         {project: $p, store: "app_store", app: .testflight.app})
      | select(.app != null) | .app |= tostring] | unique[]' "$map"
 }
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

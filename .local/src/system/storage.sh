@@ -478,3 +478,4 @@ drives) cmd_drives ;;
 -h | --help | help) panel_usage ;;
 *) panel_die "unknown verb: $1 (see storage --help)" ;;
 esac
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

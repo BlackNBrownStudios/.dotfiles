@@ -127,3 +127,4 @@ esac
 export CLAUDE_CODE_SESSION_ID="${CLAUDE_CODE_SESSION_ID:-$session}"
 tell "$(plan_epic_propose "$plan" "$project" "$title")" # a failed proposal is told too
 exit 0
+# Rust or bash: Rust: plan phase reads and the plan hooks' decisions over the plan store | carried by: outbox: the plan hooks and plan-phases.sh in Rust | system: dispatch
