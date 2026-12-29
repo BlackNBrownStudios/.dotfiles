@@ -491,20 +491,7 @@ fn a_head_that_moves_after_it_was_shown_is_not_merged_and_the_bypass_closes() {
     let s = f.script();
     let (rc, said) = unjam(Term::new(HUMAN, Some("y")), &["7", "8"]);
     assert_eq!(rc, 1, "{said:?}");
-    assert!(has(&said, "#7: merged"), "{said:?}");
-    assert!(
-        has(&said, "#8: NOT merged, its head changed after it was shown"),
-        "{said:?}"
-    );
-    assert!(has(&said, "bypass: off"), "{said:?}");
-    assert_eq!(
-        steps(&s),
-        [
-            "bypass",
-            "pulls/7/merge -f merge_method=squash -f sha=head7",
-            "bypass"
-        ]
-    );
+    only_7_merged(&s, &said, "its head changed after it was shown");
 }
 
 #[test]
@@ -591,20 +578,7 @@ fn ctrl_c_or_a_closed_terminal_in_the_middle_of_a_merge_leaves_the_next_pr_alone
         let term = Term::new(HUMAN, Some("y")).signal_at("7", sig);
         let (got, said) = unjam(term, &["7", "8"]);
         assert_eq!(got, rc, "{said:?}");
-        assert!(has(&said, "#7: merged"), "{said:?}");
-        assert!(
-            has(&said, "#8: NOT merged, the run stopped first"),
-            "{said:?}"
-        );
-        assert!(has(&said, "bypass: off"), "{said:?}");
-        assert_eq!(
-            steps(&s),
-            [
-                "bypass",
-                "pulls/7/merge -f merge_method=squash -f sha=head7",
-                "bypass"
-            ]
-        );
+        only_7_merged(&s, &said, "the run stopped first");
     }
 }
 
@@ -648,4 +622,19 @@ fn a_bypass_that_does_not_close_is_said_loudly_with_the_command_that_closes_it()
     assert_eq!(rc, 0, "{said:?}");
     assert!(has(&said, "bypass: off"), "{said:?}");
     assert_eq!(steps(&s), ["bypass"]);
+}
+
+/// #7 merged and #8 did not, for WHY, between the bypass going on and off.
+fn only_7_merged(s: &Script, said: &[String], why: &str) {
+    assert!(has(said, "#7: merged"), "{said:?}");
+    assert!(has(said, &format!("#8: NOT merged, {why}")), "{said:?}");
+    assert!(has(said, "bypass: off"), "{said:?}");
+    assert_eq!(
+        steps(s),
+        [
+            "bypass",
+            "pulls/7/merge -f merge_method=squash -f sha=head7",
+            "bypass"
+        ]
+    );
 }

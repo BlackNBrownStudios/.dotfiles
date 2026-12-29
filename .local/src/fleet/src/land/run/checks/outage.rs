@@ -7,13 +7,10 @@
 use super::super::tests::{scripted, HEAD};
 use super::super::Land;
 use super::flow::{checks_failed, HEAD_RUNS, LISTED, OPEN_COUNT, WATCH};
+use super::none::{NONE, OUTAGE, TREE};
 use crate::test_util::calls::Script;
 
-const NONE: &str = "no checks reported on the 'x' branch\n";
-/// The status page read (`outage-incident`): the open incident on Actions or Webhooks, "" for none.
-const OUTAGE: &str = "outage-incident";
 const INCIDENT: &str = "Actions delayed (major)";
-const TREE: &str = "git ls-tree";
 const REOPEN: &str = "pr-reopen";
 const FETCH: &str = "forge-pr fetch . 0 origin";
 const BEHIND: &str = "git rev-list --count HEAD..origin/main";

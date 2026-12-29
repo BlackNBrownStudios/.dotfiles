@@ -98,13 +98,6 @@ fn caught() -> Option<i32> {
     signals::caught()
 }
 
-/// Unwind to `force` once a signal was caught.
-fn stop_if_caught() {
-    if let Some(n) = caught() {
-        resume_unwind(Box::new(n));
-    }
-}
-
 #[derive(Debug, Default, PartialEq)]
 struct Args {
     prs: Vec<String>,
@@ -650,17 +643,17 @@ impl Force<'_> {
     /// Open the bypass and merge each PR in order.
     fn run(&mut self, prs: &[Facts]) -> Result<(), String> {
         let put = self.at.put(ON);
-        stop_if_caught();
+        signals::stop_on(caught());
         put?;
         let open = self.at.open();
-        stop_if_caught();
+        signals::stop_on(caught());
         if !open? {
             return Err("it still reads off".into());
         }
         for f in prs {
-            stop_if_caught();
+            signals::stop_on(caught());
             let r = self.merge(f);
-            stop_if_caught();
+            signals::stop_on(caught());
             self.done.push((f.n.clone(), r));
         }
         Ok(())
@@ -673,7 +666,7 @@ impl Force<'_> {
                 pause(MERGE_WAIT_S);
             }
             let mut now = Facts::load(self.at, &shown.n)?;
-            stop_if_caught();
+            signals::stop_on(caught());
             if now.state == "MERGED" {
                 return Ok(());
             }
@@ -689,7 +682,7 @@ impl Force<'_> {
                 Err((true, e)) => why = e,
                 Err((false, e)) => return Err(e),
             }
-            stop_if_caught();
+            signals::stop_on(caught());
         }
         Err(why)
     }
@@ -704,7 +697,7 @@ impl Force<'_> {
                 .map_err(|e| (true, last(e)))?;
             self.taken.push(f.n.clone());
         }
-        stop_if_caught();
+        signals::stop_on(caught());
         let path = format!("repos/{}/pulls/{}/merge", self.at.repo, f.n);
         let sha = format!("sha={}", f.head);
         let a = strs(&[
