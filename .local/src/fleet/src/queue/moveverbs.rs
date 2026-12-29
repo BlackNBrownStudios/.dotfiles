@@ -677,8 +677,9 @@ fn start_write(s: &Setting, f: &Path, now: &str) -> Result<(), i32> {
 /// The hash of the factory definition `project` runs on (`agent_core::factory::hash`), which each start
 /// stamps as `factory:` so fleet-bench splits cost, rework and first pass by definition. A restart
 /// stamps again: the run that lands an item is the one its definition governs. A definition that does
-/// not load leaves the item unstamped, said on stderr, and fleet-bench counts it as such.
-fn factory_stamp(project: &str) -> Result<String, String> {
+/// not load leaves the item unstamped, said on stderr, and fleet-bench counts it as such. A
+/// `--running` add is a start too, so additem stamps through this as well.
+pub(super) fn factory_stamp(project: &str) -> Result<String, String> {
     use agent_core::factory;
     let project = Some(project).filter(|p| !p.is_empty());
     factory::load(&factory::dir(), project).map(|e| e.hash())

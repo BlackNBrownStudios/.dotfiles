@@ -66,12 +66,12 @@ pub struct GateRow {
 }
 
 /// The definitions in the factory directory (`agent_core::factory::dir`).
-pub fn read() -> Factories {
-    read_dir(&factory::dir())
+pub fn definitions() -> Factories {
+    definitions_in(&factory::dir())
 }
 
 /// The definitions in `dir`: the base, then each project file in name order.
-pub fn read_dir(dir: &Path) -> Factories {
+pub fn definitions_in(dir: &Path) -> Factories {
     let mut out = Factories::default();
     let base = match factory::load(dir, None) {
         Ok(b) => b,

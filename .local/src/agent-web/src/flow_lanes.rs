@@ -16,12 +16,13 @@ use serde_json::{json, Value};
 
 use crate::{bad, ApiResult, Shared};
 
-/// Flow's reads: the rail, its lanes and its stages.
+/// Flow's reads: the rail, its lanes and its stages, and Factory's definitions (`crate::factory`).
 pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/api/flow", get(crate::tasks::rail))
         .route("/api/flow/lanes", get(get_lanes))
         .route("/api/flow/stats", get(get_stats))
+        .route("/api/factory", get(crate::factory::get))
 }
 
 /// The view keys' prefixes, the same in the URL and in queue.js.

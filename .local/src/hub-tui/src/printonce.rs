@@ -174,7 +174,7 @@ fn once_flow(a: &mut App, section: Option<String>) {
         a.qv.gates = Some(crate::flowgates::read(&sys, link, hub_core::jobs::now()));
     }
     // The FACTORY lines always show, so they print the read, never `reading`.
-    a.qv.factory = Some(hub_core::factory::read());
+    a.qv.factory = Some(hub_core::factory::definitions());
     // Only the link is needed here: the page's `o graph` hint reads the Grafana base.
     a.infra = Some(hub_core::infra::Infra {
         grafana: hub_core::infra::grafana(),

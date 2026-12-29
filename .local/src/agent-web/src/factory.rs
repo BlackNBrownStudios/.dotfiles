@@ -11,7 +11,7 @@ use crate::cache::off;
 use crate::ApiResult;
 
 pub async fn get() -> ApiResult<Json<Factories>> {
-    off(factory::read)
+    off(factory::definitions)
         .await
         .map(Json)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))

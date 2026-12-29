@@ -165,6 +165,8 @@ function statsPaint() {
 // flowQ reads it only while Stats shows (dashboards rule 10) and qStats paints it in #flow-lanes.
 const LANES_K = "lanes";
 const LANES_API = "/api/flow/lanes";
+// Factory's definitions (flow-factory.js draws them), read while that inner tab shows.
+const FACTORY_API = "/api/factory";
 // The stage columns' labels come with the read (`cols`, in IN_FLIGHT order).
 const LANE_STEPS = ["queued", "running", "review"];
 const laneLabels = (d) => ({

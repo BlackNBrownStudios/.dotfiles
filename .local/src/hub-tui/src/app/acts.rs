@@ -12,13 +12,13 @@ impl App {
         self.read_factory();
     }
 
-    /// The factory definitions (`hub_core::factory::read`), in a worker: on entering the Flow tab
+    /// The factory definitions (`hub_core::factory::definitions`), in a worker: on entering the Flow tab
     /// and on `r` there, as the other folds.
     fn read_factory(&mut self) {
         if self.qv.factory_read.want() {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(Msg::Factory(Box::new(hub_core::factory::read())));
+                let _ = tx.send(Msg::Factory(Box::new(hub_core::factory::definitions())));
             });
         }
     }

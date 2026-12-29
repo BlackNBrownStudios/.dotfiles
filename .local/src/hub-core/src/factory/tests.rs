@@ -25,7 +25,7 @@ fn tree(tag: &str, projects: &[(&str, &str)]) -> PathBuf {
 #[test]
 fn the_base_is_one_row_with_its_stages_in_flow_order_and_its_gates_in_landing_order() {
     let dir = tree("base", &[]);
-    let f = read_dir(&dir);
+    let f = definitions_in(&dir);
     assert_eq!(f.faults, Vec::<String>::new());
     assert_eq!(f.rows.len(), 1);
     let b = &f.rows[0];
@@ -64,7 +64,7 @@ fn a_project_file_is_its_own_row_with_its_changes_and_hash_and_a_bad_one_is_a_fa
             ("broken", "{not json"),
         ],
     );
-    let f = read_dir(&dir);
+    let f = definitions_in(&dir);
     assert_eq!(f.rows.len(), 2, "{:?}", f.rows);
     let a = &f.rows[1];
     assert_eq!(a.project.as_deref(), Some("alpha"));

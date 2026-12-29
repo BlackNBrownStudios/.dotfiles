@@ -731,6 +731,17 @@ impl Add<'_> {
         } else {
             String::new()
         };
+        let factory = if self.running() {
+            super::moveverbs::factory_stamp(&self.r.project).unwrap_or_else(|e| {
+                eprintln!(
+                    "agent-queue: {} starts with no factory: stamp: {e}",
+                    self.r.slug
+                );
+                String::new()
+            })
+        } else {
+            String::new()
+        };
         let f = |k| self.f(k);
         Item {
             slug: &self.r.slug,
@@ -753,6 +764,7 @@ impl Add<'_> {
             agent: f("--agent"),
             now,
             running: f("--running"),
+            factory: &factory,
             session: f("--session"),
             window: f("--window"),
             host: f("--host"),
