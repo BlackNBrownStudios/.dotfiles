@@ -106,7 +106,16 @@ pub(super) const FLAGS: [&str; 41] = [
 pub(super) enum End {
     Exit(i32),
     Fail(String),
-    Reopen(String, String),
+    Reopen(Promoted),
+}
+
+/// A promote's add that reopens its row's returned item (returned_work): the item, its row, and the tags and
+/// priority the add carried, which the item takes (an `ask:<id>=<options>` tag is the human's answer).
+pub(super) struct Promoted {
+    pub slug: String,
+    pub row: String,
+    pub tags: String,
+    pub priority: String,
 }
 
 impl From<String> for End {
@@ -383,8 +392,8 @@ impl Add<'_> {
             let rc = self.board_hold(lock)?;
             return exit(rc);
         }
-        if let Some((slug, row)) = self.returned_work() {
-            return Err(End::Reopen(slug, row));
+        if let Some(p) = self.returned_work() {
+            return Err(End::Reopen(p));
         }
         let takes = format!("{} {}", self.f("--takes"), self.phase_takes());
         let own = waitpath::added(&self.r.slug, self.f("--row"), &self.from, &takes);
@@ -408,7 +417,7 @@ impl Add<'_> {
     /// A promote's row whose newest item went back to it holding work a new item would lose (a PR, a pushed
     /// branch, a salvage): that item, which the add reopens instead (reopen_promoted, ar-11992). `--repeat` asks
     /// for new work, so it files a new one.
-    fn returned_work(&self) -> Option<(String, String)> {
+    fn returned_work(&self) -> Option<Promoted> {
         let row = self.from.strip_prefix("board:")?;
         if on(self.c, "--repeat") {
             return None;
@@ -419,7 +428,12 @@ impl Add<'_> {
             .iter()
             .any(|k| !field(k).is_empty());
         let returned = field("status") == "cancelled" && field("end_reason") == "returned";
-        (returned && work).then(|| (field("slug"), row.to_string()))
+        (returned && work).then(|| Promoted {
+            slug: field("slug"),
+            row: row.to_string(),
+            tags: self.f("--tags").to_string(),
+            priority: self.f("--priority").to_string(),
+        })
     }
 
     /// add_board_hold: an add that is not the queue's to pull, or that waits on a board row, is logged

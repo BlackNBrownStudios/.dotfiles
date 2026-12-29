@@ -129,9 +129,9 @@ load 'fleet_dispatch_reap_ended'
   assert_not_called 'ptask game --owner agent add chore(land)'
   assert_equal "$(grep -c "queued on ask $id: its final landing waits on it" "$FLEET_DISPATCH_JOURNAL")" 1
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" a && agent-ask deliver --all ) >/dev/null 2>&1
-  promote_back
+  promote_back "ask:$id=a+b"
   it=$(agent-queue show fix-crash --json)
-  assert_equal "$(jq -r '[.state, .partial, .merged] | join(" ")' <<<"$it")" "queued yes $OID"
+  assert_equal "$(jq -r '[.state, .partial, .merged, .tags] | join(" ")' <<<"$it")" "queued yes $OID ask:$id=a+b"
   # NEGATIVE CONTROL: with the ask answered, an ended run goes back for its final landing as before.
   agent-queue move fix-crash running >/dev/null
   agent-queue set fix-crash session=lab:game-agent-1 >/dev/null

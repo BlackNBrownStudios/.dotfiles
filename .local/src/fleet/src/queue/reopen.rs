@@ -27,6 +27,7 @@
 use super::add::Setting;
 use super::addcheck::{self, Checks};
 use super::addops::die;
+use super::addrun::{Promoted, Record};
 use super::board::{self, Board, NOTES};
 use super::moveverbs::{event, mark, owned, queued_stamps, world, write, REQUEUE_DROPS};
 use super::owners::{self, Ask, Item};
@@ -61,6 +62,10 @@ struct Reopen {
     queue: bool,
     /// Its row's promote reopens it, which claimed the row past its gates: returned_open is not read again.
     promoted: bool,
+    /// The promote's tags, added to the item's own (an `ask:<id>=<options>` tag carries the human's answer to
+    /// the brief), and its priority, which replaces the item's; empty keeps the item's.
+    tags: String,
+    priority: String,
 }
 
 impl Reopen {
@@ -396,7 +401,24 @@ fn reopen_fields(
         "note",
         &reopen_note(&status, &r.unland, &note, &r.why),
     ));
+    if !r.tags.is_empty() {
+        pairs.push(pair("tags", &tag_union(&field("tags"), &r.tags)));
+    }
+    if !r.priority.is_empty() {
+        pairs.push(pair("priority", &r.priority));
+    }
     Ok((status, pairs, drops))
+}
+
+/// The item's tags with each of `more` it lacks appended, in order.
+fn tag_union(own: &str, more: &str) -> String {
+    let mut tags: Vec<&str> = own.split_whitespace().collect();
+    for t in more.split_whitespace() {
+        if !tags.contains(&t) {
+            tags.push(t);
+        }
+    }
+    tags.join(" ")
 }
 
 /// A reopen under the exclusive lock: the checks, one header write and the move. Ok is the item's new path.
@@ -509,24 +531,30 @@ fn reopen_run(s: &Setting, r: &Reopen) -> Result<(), i32> {
 
 /// The returned item `slug` back in queued/ for its row's promote (addrun's End::Reopen), its work kept: the
 /// promote claimed the row, so only the item's own checks are made. Prints the `queued <slug> -> <file>` line
-/// promote reads its item from.
-pub(super) fn reopen_promoted(s: &Setting, slug: &str, row: &str) -> i32 {
+/// promote reads its item from. Ok is the item as an add's record, for the start at add.
+pub(super) fn reopen_promoted(s: &Setting, p: &Promoted) -> Result<Record, i32> {
     let r = Reopen {
-        slug: slug.to_string(),
-        why: format!("its board row {row} was promoted again, and it carries its work"),
+        slug: p.slug.clone(),
+        why: format!(
+            "its board row {} was promoted again, and it carries its work",
+            p.row
+        ),
         queue: true,
         promoted: true,
+        tags: p.tags.clone(),
+        priority: p.priority.clone(),
         ..Reopen::default()
     };
-    let dest = match reopen_locked(s, &r, true) {
-        Ok(dest) => dest,
-        Err(rc) => return rc,
-    };
-    println!("queued {slug} -> {}", dest.display());
-    match reopen_row(&r, &dest) {
-        Ok(()) => 0,
-        Err(rc) => rc,
-    }
+    let dest = reopen_locked(s, &r, true)?;
+    println!("queued {} -> {}", p.slug, dest.display());
+    reopen_row(&r, &dest)?;
+    Ok(Record {
+        path: dest.to_string_lossy().into_owned(),
+        slug: p.slug.clone(),
+        priority: store::field(&dest, "priority"),
+        from: store::field(&dest, "from"),
+        overlap: String::new(),
+    })
 }
 
 /// `agent-queue start <slug>`: a queued item of the human's started now (writers::start_at_add), which
@@ -670,6 +698,12 @@ mod tests {
     }
 
     /// A returned close reopened to queued keeps its work and loses the return's stamps (ar-11992).
+    #[test]
+    fn a_promote_adds_its_tags_to_the_items_once_each() {
+        assert_eq!(tag_union("x ask:k1=a+b", "ask:k1=a+b y"), "x ask:k1=a+b y");
+        assert_eq!(tag_union("", "ask:k1=a+b"), "ask:k1=a+b");
+    }
+
     #[test]
     fn a_returned_close_reopens_to_queued_with_its_pr_and_branch() {
         let s = crate::test_util::Scratch::new("reopen-returned");
