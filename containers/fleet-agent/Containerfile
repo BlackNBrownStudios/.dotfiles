@@ -43,14 +43,16 @@ ARG OS_CATALOGS="BASIC RUNTIME FLEET TMUX_BUILD"
 # The floor fleet-node install itself needs (sudo, curl, git, stow), plus what the entrypoint
 # uses (rsync, sshd) and the init (systemd, with dbus and pam_systemd for the user manager and
 # each ssh login's session). zsh is the login shell, as on every native host. Then the catalogs,
-# with recommends, as the installer's own apt install takes them.
+# with recommends, as the installer's own apt install takes them. One that will not install fails no
+# build, as install_apt_package only warns: it is tried one at a time, and `base` tries it again.
 RUN --mount=type=bind,source=.local/src/installation_scripts/packages.conf,target=/tmp/packages.conf \
     --mount=type=bind,source=containers/fleet-agent/os-packages.sh,target=/tmp/os-packages.sh \
     apt-get update && apt-get install -y --no-install-recommends \
       sudo ca-certificates curl git stow rsync zsh openssh-server procps less \
       systemd systemd-sysv dbus dbus-user-session libpam-systemd \
     && pkgs=$(bash /tmp/os-packages.sh /tmp/packages.conf $OS_CATALOGS) \
-    && apt-get install -y $pkgs \
+    && { apt-get install -y $pkgs \
+         || for p in $pkgs; do apt-get install -y "$p" || echo "os: $p failed to install, base's installer tries it again"; done; } \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /opt/fleet \
     && useradd -m -d /opt/fleet/home -u 1000 -p '*' -s /bin/zsh kblack0610 \
