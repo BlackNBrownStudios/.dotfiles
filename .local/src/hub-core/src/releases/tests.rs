@@ -963,18 +963,3 @@ fn deploys_today_counts_the_ok_ones_since_midnight_per_app_busiest_first() {
     );
     assert!(Releases::default().deploys_today(0).is_empty());
 }
-
-#[test]
-fn only_release_state_json_reads_run_in_process() {
-    let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert!(runs_in_process(&argv(&["release-state", "show", "--json"])));
-    assert!(runs_in_process(&argv(&[
-        "release-state",
-        "changelog",
-        "--json",
-        "p"
-    ])));
-    assert!(!runs_in_process(&argv(&["release-state", "refresh"])));
-    assert!(!runs_in_process(&argv(&["agent-queue", "show", "--json"])));
-    assert!(in_process(&argv(&["release-state", "check"])).is_none());
-}

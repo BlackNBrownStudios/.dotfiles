@@ -310,13 +310,7 @@ fn derive_row(o: &mut Value) {
     }
     match sv(o, "from").strip_prefix("board:").map(String::from) {
         Some(r) => o.put("row", Value::Str(r)),
-        None => drop_key(o, "row"),
-    }
-}
-
-fn drop_key(o: &mut Value, k: &str) {
-    if let Value::Obj(kv) = o {
-        kv.retain(|(x, _)| x != k);
+        None => o.remove("row"),
     }
 }
 
@@ -440,7 +434,7 @@ fn heads_item(r: &Read1, keys: &[String], need: &[String]) -> Value {
         derive_row(&mut o);
     }
     for k in need {
-        drop_key(&mut o, k);
+        o.remove(k);
     }
     o
 }

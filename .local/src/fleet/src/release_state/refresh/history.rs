@@ -21,82 +21,21 @@ const HISTORY_PRS: usize = 500; // mechanism: a bound on one git log's read, no 
 /// which channel shipped a tag, and each PR's row, are hub_core::release_graph's joins.
 pub fn history(run: &Run, proj: &str) -> Value {
     let Some(sc) = scope::tag_scope(&run.reg, proj) else {
-        return Value::obj(vec![
-            ("line", text("none")),
-            ("glob", Value::Null),
-            ("repo", Value::Null),
-            ("error", text("no checkout")),
-            ("tags", Value::Arr(vec![])),
-        ]);
+        return no_tags("", Value::Null, text("no checkout"));
     };
     let repo = sc.repo.as_str();
     let path = scope::field(&run.reg, proj, "path");
     let name = remote::name_url(repo)
         .map(|u| remote::store_name(&remote::url_host(&u), &remote::url_repo(&u)))
         .unwrap_or_default();
-    let mut line = "release";
-    let mut glob = tags::tag_glob(repo, proj, sc.scoped, &sc.glob);
-    let mut all = if glob.is_empty() {
-        Vec::new()
-    } else {
-        tags::tags(repo, proj, sc.scoped, &glob)
-    };
-    if all.is_empty() && !sc.builds.is_empty() {
-        line = "build";
-        glob = sc.builds.clone();
-        all = tags::tags(repo, proj, sc.scoped, &glob);
-        if !all.is_empty() {
-            // Several build families (barrage, shapecity) have no common version order: newest by
-            // date, then version.
-            let (_, order) = tags::git(
-                repo,
-                &[
-                    "for-each-ref",
-                    "--sort=-v:refname",
-                    "--sort=-creatordate",
-                    "--format=%(refname:short)",
-                    "refs/tags",
-                ],
-            );
-            all = order
-                .lines()
-                .filter(|t| all.iter().any(|a| a == t))
-                .map(String::from)
-                .collect();
-        }
-    }
+    let (line, glob, all) = line_tags(proj, &sc);
     if all.is_empty() {
-        return Value::obj(vec![
-            ("line", text("none")),
-            ("glob", str_or_null(&glob)),
-            ("repo", str_or_null(&name)),
-            ("error", Value::Null),
-            ("tags", Value::Arr(vec![])),
-        ]);
+        return no_tags(&glob, str_or_null(&name), Value::Null);
     }
-    let rows = all.iter().take(HISTORY_TAGS).map(|t| {
-        let at = tags::tag_at(repo, t);
-        let who = tags::tagger(&at);
-        let p = tags::prev_tag(repo, proj, sc.scoped, &glob, t);
-        let prs = tag_prs(repo, &p, t, &path, HISTORY_PRS);
-        Value::obj(vec![
-            ("tag", text(t)),
-            ("version", text(tags::tag_version(t))),
-            ("sha", str_or_null(tags::at_field(&at, 0))),
-            (
-                "at",
-                json::tonumber(tags::at_field(&at, 1)).unwrap_or(Value::Null),
-            ),
-            ("tagger", str_or_null(who)),
-            ("provenance", text(run.prov_tagged(proj, t, who))),
-            ("prev", str_or_null(&p)),
-            (
-                "prs",
-                Value::Arr(prs.iter().filter_map(|n| json::tonumber(n)).collect()),
-            ),
-        ])
-    });
-    let rows: Vec<Value> = rows.collect();
+    let rows = all.iter().take(HISTORY_TAGS);
+    let rows = rows
+        .map(|t| tag_row(run, proj, &sc, &glob, &path, t))
+        .collect();
     let facts = run.prov_facts(proj);
     let ahead = if line == "release" {
         let pf = if sc.scoped { path.as_str() } else { "" };
@@ -122,6 +61,79 @@ pub fn history(run: &Run, proj: &str) -> Value {
         out.put("note", Value::Str(note.join("; ")));
     }
     out
+}
+
+/// A history with no tags: line `none`, its glob (null when empty), repo and error.
+fn no_tags(glob: &str, repo: Value, error: Value) -> Value {
+    Value::obj(vec![
+        ("line", text("none")),
+        ("glob", str_or_null(glob)),
+        ("repo", repo),
+        ("error", error),
+        ("tags", Value::Arr(vec![])),
+    ])
+}
+
+/// The project's line (`release`, else `build` when only its `buildTags` have tags), the glob that
+/// read it and its tags newest first; no tags when neither has one.
+fn line_tags(proj: &str, sc: &scope::Scope) -> (&'static str, String, Vec<String>) {
+    let repo = sc.repo.as_str();
+    let glob = tags::tag_glob(repo, proj, sc.scoped, &sc.glob);
+    let all = if glob.is_empty() {
+        Vec::new()
+    } else {
+        tags::tags(repo, proj, sc.scoped, &glob)
+    };
+    if !all.is_empty() || sc.builds.is_empty() {
+        return ("release", glob, all);
+    }
+    let all = tags::tags(repo, proj, sc.scoped, &sc.builds);
+    if all.is_empty() {
+        return ("build", sc.builds.clone(), all);
+    }
+    // Several build families (barrage, shapecity) have no common version order: newest by date,
+    // then version.
+    let (_, order) = tags::git(
+        repo,
+        &[
+            "for-each-ref",
+            "--sort=-v:refname",
+            "--sort=-creatordate",
+            "--format=%(refname:short)",
+            "refs/tags",
+        ],
+    );
+    let all = order
+        .lines()
+        .filter(|t| all.iter().any(|a| a == t))
+        .map(String::from)
+        .collect();
+    ("build", sc.builds.clone(), all)
+}
+
+/// One tag's `{tag, version, sha, at, tagger, provenance, prev, prs}`.
+fn tag_row(run: &Run, proj: &str, sc: &scope::Scope, glob: &str, path: &str, t: &str) -> Value {
+    let repo = sc.repo.as_str();
+    let at = tags::tag_at(repo, t);
+    let who = tags::tagger(&at);
+    let p = tags::prev_tag(repo, proj, sc.scoped, glob, t);
+    let prs = tag_prs(repo, &p, t, path, HISTORY_PRS);
+    Value::obj(vec![
+        ("tag", text(t)),
+        ("version", text(tags::tag_version(t))),
+        ("sha", str_or_null(tags::at_field(&at, 0))),
+        (
+            "at",
+            json::tonumber(tags::at_field(&at, 1)).unwrap_or(Value::Null),
+        ),
+        ("tagger", str_or_null(who)),
+        ("provenance", text(run.prov_tagged(proj, t, who))),
+        ("prev", str_or_null(&p)),
+        (
+            "prs",
+            Value::Arr(prs.iter().filter_map(|n| json::tonumber(n)).collect()),
+        ),
+    ])
 }
 
 /// The PR numbers a tag shipped, first seen first, at most `limit`: each squash

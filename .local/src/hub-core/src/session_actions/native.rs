@@ -1,4 +1,5 @@
 //! Commands already available in process. Session callers retain the ask CLI's relay guards.
+//! A tool's JSON reads are answered by its fleet reader through [`READERS`], so no read spawns.
 
 use super::{Fail, Failure};
 use agent_core::caller::{Caller, Kind};
@@ -11,11 +12,49 @@ pub(super) enum Native {
     Park(bool),
 }
 
+/// A tool whose reads this process answers: its name, whether it answers these args, the answer
+/// (the stdout the tool would print, Err the words it refuses with).
+struct Reader {
+    cli: &'static str,
+    runs: fn(&[String]) -> bool,
+    run: fn(&[String]) -> Option<Result<String, String>>,
+}
+
+/// Every in-process reader: agent-queue's `list`, `stats` and `show --json`, the outcome rows,
+/// release-state's `show --json` and `changelog --json`.
+const READERS: [Reader; 3] = [
+    Reader {
+        cli: crate::queue::CLI,
+        runs: fleet_tools::queue::hub::runs,
+        run: fleet_tools::queue::hub::run,
+    },
+    Reader {
+        cli: crate::outcomes::CLI,
+        runs: fleet_tools::outcome_rows::runs,
+        run: crate::outcomes::read,
+    },
+    Reader {
+        cli: "release-state",
+        runs: fleet_tools::release_state::hub::runs,
+        run: fleet_tools::release_state::hub::run,
+    },
+];
+
+/// The answer of the reader that takes `argv`; None for any command one does not, which spawns.
+fn in_process(argv: &[String]) -> Option<Result<String, String>> {
+    let (cli, args) = argv.split_first()?;
+    let r = READERS.iter().find(|r| r.cli == cli && (r.runs)(args))?;
+    (r.run)(args)
+}
+
+/// Whether a reader takes `argv`.
+fn runs_in_process(argv: &[String]) -> bool {
+    argv.split_first()
+        .is_some_and(|(cli, args)| READERS.iter().any(|r| r.cli == cli && (r.runs)(args)))
+}
+
 pub(super) fn command(argv: &[String]) -> Option<Native> {
-    if crate::queue::runs_in_process(argv)
-        || crate::outcomes::runs_in_process(argv)
-        || crate::releases::runs_in_process(argv)
-    {
+    if runs_in_process(argv) {
         return Some(Native::Read);
     }
     if argv.first().map(String::as_str) != Some("agent-ask") {
@@ -45,10 +84,9 @@ fn ask_command(argv: &[String], caller: &Caller) -> Option<Native> {
 impl Native {
     fn execute(self, argv: &[String]) -> Result<String, String> {
         match self {
-            Self::Read => crate::queue::in_process(argv)
-                .or_else(|| crate::outcomes::in_process(argv))
-                .or_else(|| crate::releases::in_process(argv))
-                .unwrap_or_else(|| Err(format!("{}: not a read", argv[0]))),
+            Self::Read => {
+                in_process(argv).unwrap_or_else(|| Err(format!("{}: not a read", argv[0])))
+            }
             Self::Answer => crate::boards::ask_answer(&argv[2], &argv[3]),
             Self::Park(unpark) => crate::boards::ask_park(&argv[2], unpark),
         }
@@ -120,6 +158,50 @@ mod tests {
                 assert_eq!(ask_command(&argv, &c), None, "{c:?}");
             }
         }
+    }
+
+    #[test]
+    fn only_each_tools_read_verbs_run_in_process() {
+        let argv = |a: &[&str]| super::super::argv(a);
+        let outcomes = crate::outcomes::CLI;
+        for spawned in [
+            &["agent-queue", "drop", "ar-1", "--why", "x"][..],
+            &["agent-queue", "show", "ar-1"],
+            &["agent-queue", "list"],
+            &["notes", "list", "--json"],
+            &[outcomes, "run"],
+            &[outcomes],
+            &["agent-queue", "ended"],
+            &["release-state", "refresh"],
+            &["release-state", "show"],
+            &["release-state", "check", "--json"],
+            &[],
+        ] {
+            assert!(!runs_in_process(&argv(spawned)), "{spawned:?}");
+            assert!(in_process(&argv(spawned)).is_none(), "{spawned:?}");
+        }
+        for read in [
+            &["agent-queue", "list", "--json"][..],
+            &[outcomes, "ended", "--days", "x"],
+            &["release-state", "show", "--json"],
+            &["release-state", "changelog", "--json", "p"],
+        ] {
+            assert!(runs_in_process(&argv(read)), "{read:?}");
+        }
+        // A refusal comes back as the verb's words, with nothing spawned.
+        let refused = |a: &[&str]| in_process(&argv(a)).expect("a read").unwrap_err();
+        assert_eq!(
+            refused(&["agent-queue", "list", "--json", "--bogus"]),
+            "agent-queue: unknown option: --bogus"
+        );
+        assert_eq!(
+            refused(&[outcomes, "ended", "--days", "x"]),
+            "session-outcomes ended: --days takes a number"
+        );
+        assert_eq!(
+            refused(&["release-state", "show", "--json", "a", "b"]),
+            "release-state: too many arguments"
+        );
     }
 
     #[test]

@@ -80,13 +80,13 @@ pub fn deploys(run: &Run, proj: &str, t: &Value) -> Value {
             let mut h = h.clone();
             let p = provenance(run, proj, &h);
             h.put("provenance", text(p));
-            drop_key(&mut h, "recorded");
+            h.remove("recorded");
             h
         })
         .collect();
     d.put("history", Value::Arr(history));
     let mut last = d.at("last").clone();
-    drop_key(&mut last, "recorded");
+    last.remove("recorded");
     d.put("last", last);
     d
 }
@@ -106,12 +106,6 @@ fn provenance(run: &Run, proj: &str, h: &Value) -> &'static str {
         "outside"
     } else {
         p
-    }
-}
-
-fn drop_key(v: &mut Value, key: &str) {
-    if let Value::Obj(kv) = v {
-        kv.retain(|(k, _)| k != key);
     }
 }
 

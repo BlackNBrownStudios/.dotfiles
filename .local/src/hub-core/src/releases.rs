@@ -1,7 +1,7 @@
 //! The Releases tab, both surfaces: one row per app, what is deployed where it matters most and its
 //! worst status, its channels (what is pinned and what is live on each) opened under it, from
 //! `release-state show --json`, which the real runner answers in this process through fleet's
-//! release_state reader ([`in_process`]) as it does the changelog. The collector owns the probes and the status words; this reader
+//! release_state reader (`session_actions::native`'s table) as it does the changelog. The collector owns the probes and the status words; this reader
 //! adds only what a row needs to draw: the grouping, the levels, the column text and the
 //! exceptions-first order. The Release runs inner tab beside the apps is `builds`' reader, cut by
 //! `Scope::Release`.
@@ -1239,20 +1239,6 @@ fn says(apps: &[App]) -> String {
             counts(apps.iter().map(|a| a.status.as_str()))
         ),
     }
-}
-
-/// The tool whose reads these are.
-const CLI: &str = "release-state";
-
-/// Whether `argv` is a release-state JSON read the real runner answers without a spawn.
-pub(crate) fn runs_in_process(argv: &[String]) -> bool {
-    matches!(argv.split_first(), Some((cli, args)) if cli == CLI && fleet_tools::release_state::hub::runs(args))
-}
-
-/// That read's answer, or the line the tool dies with; `None` for any other command.
-pub(crate) fn in_process(argv: &[String]) -> Option<Result<String, String>> {
-    let args = argv.split_first().filter(|(cli, _)| *cli == CLI)?.1;
-    fleet_tools::release_state::hub::run(args)
 }
 
 /// Every channel's and every project's raw facts, unjoined: what the release graph reads.

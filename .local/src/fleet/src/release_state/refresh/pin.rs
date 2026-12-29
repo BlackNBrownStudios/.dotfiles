@@ -27,20 +27,30 @@ pub fn pinned(run: &Run, proj: &str, t: &Value, d: &Value, tag: &str) -> Value {
         _ => {}
     }
     if txt(pin.at("tag")) == "true" {
-        return if tag.is_empty() {
-            Value::obj(vec![
-                ("value", Value::Null),
-                ("source", text("newest release tag")),
-                ("error", text("no release tag")),
-            ])
-        } else {
-            Value::obj(vec![
-                ("value", text(tag)),
-                ("source", text("newest release tag")),
-                ("provenance", text(run.prov_value(proj, tag, ""))),
-            ])
-        };
+        return tag_pin(run, proj, tag);
     }
+    file_pin(run, proj, pin)
+}
+
+/// A `{"tag": true}` pin: the project's newest release tag.
+fn tag_pin(run: &Run, proj: &str, tag: &str) -> Value {
+    if tag.is_empty() {
+        return Value::obj(vec![
+            ("value", Value::Null),
+            ("source", text("newest release tag")),
+            ("error", text("no release tag")),
+        ]);
+    }
+    Value::obj(vec![
+        ("value", text(tag)),
+        ("source", text("newest release tag")),
+        ("provenance", text(run.prov_value(proj, tag, ""))),
+    ])
+}
+
+/// A `repo` + `path` pin: the value the file holds on the fetched branch, when it took effect and
+/// the value before it.
+fn file_pin(run: &Run, proj: &str, pin: &Value) -> Value {
     let (repo, path) = (txt(pin.at("repo")), txt(pin.at("path")));
     let (key, image) = (txt(pin.at("key")), txt(pin.at("image")));
     if repo.is_empty() || path.is_empty() {
@@ -58,13 +68,14 @@ pub fn pinned(run: &Run, proj: &str, t: &Value, d: &Value, tag: &str) -> Value {
             ("error", Value::Str(format!("no checkout for repo {repo}"))),
         ]);
     }
+    // The pin's own branch, else the repo's registry branch, else the checkout's default.
     let branch = [
         txt(pin.at("branch")),
         scope::field(&run.reg, &repo, "branch"),
-        tags::default_branch(&dir),
     ]
     .into_iter()
     .find(|b| !b.is_empty())
+    .or_else(|| Some(tags::default_branch(&dir)).filter(|b| !b.is_empty()))
     .unwrap_or_else(|| "main".into());
     let rf = tags::branch_ref(&dir, &branch);
     let src = format!("{repo}:{rf}:{path}");

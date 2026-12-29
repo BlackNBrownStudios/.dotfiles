@@ -184,63 +184,9 @@ fn refresh(only: &[String]) -> Result<String, String> {
         .and_then(|t| json::parse(&t))
         .unwrap_or(Value::Obj(Vec::new()));
     let (reg, targets) = targets(&project_map::map_path(), only)?;
-    let kinds: BTreeSet<String> = targets
-        .iter()
-        .flat_map(|(_, t)| t.at("live").entries().iter().map(|(k, _)| k.clone()))
-        .collect();
     let projects: BTreeSet<&str> = targets.iter().map(|(p, _)| p.as_str()).collect();
-    let tags_fetched = fetch_tags(&reg, &projects);
-    let run = Run {
-        creds: stores::load(&kinds),
-        reg,
-        tags_fetched,
-        fetched: RefCell::new(HashMap::new()),
-        lines: RefCell::new(HashMap::new()),
-    };
-    // Each release branch once, before any row reads it, so two projects of one repo fetch once.
-    for p in &projects {
-        let d = scope::repo_path(&run.reg, p);
-        if let Some(b) = tags::has_git(&d)
-            .then(|| history::head_branch(&run, p, &d))
-            .flatten()
-        {
-            run.fetch_branch(&d, &b);
-        }
-    }
-    let mut tag_of: HashMap<&str, String> = HashMap::new();
-    let mut rows = Vec::new();
-    for (p, t) in &targets {
-        // A target with no id cannot be joined across refreshes or named by check.
-        if txt(t.at("id")).is_empty() {
-            eprintln!("release-state: {p} has a target with no id; skipped");
-            continue;
-        }
-        let tag = tag_of.entry(p).or_insert_with(|| release_tag(&run.reg, p));
-        rows.push(row::row(&run, p, t, &prev, tag));
-    }
-    let mut releases = match (only.is_empty(), prev.at("releases")) {
-        (false, r @ Value::Obj(_)) => r.clone(),
-        _ => Value::Obj(Vec::new()),
-    };
-    for p in &projects {
-        releases.put(p, history::history(&run, p));
-    }
-    let mut all: Vec<Value> = if only.is_empty() {
-        Vec::new()
-    } else {
-        let kept = prev.at("rows").items().iter();
-        kept.filter(|r| !only.iter().any(|o| r.at("project").as_str() == Some(o)))
-            .cloned()
-            .collect()
-    };
-    all.extend(rows);
-    let now = crate::clock::now();
-    let snap = Value::obj(vec![
-        ("generated_at", json::text(&crate::clock::utc_z(now))),
-        ("generated_epoch", Value::Num(now as f64)),
-        ("rows", Value::Arr(all)),
-        ("releases", releases),
-    ]);
+    let run = start(reg, &targets, &projects);
+    let snap = snapshot(&run, &targets, &projects, only, &prev);
     // From the merged rows, so a subset refresh still judges every project on all its channels;
     // the branches this run fetched go with them, so none is fetched again.
     let since = crate::env_set("RELEASE_NOTES_SINCE")
@@ -256,6 +202,76 @@ fn refresh(only: &[String]) -> Result<String, String> {
         return Err(format!("cannot replace {}", state.display()));
     }
     Ok(summary)
+}
+
+/// The run's shared reads: the store credentials its live probes need, each checkout's tags, and
+/// each release branch fetched once before any row reads it, so two projects of one repo fetch once.
+fn start(reg: Registry, targets: &[(String, Value)], projects: &BTreeSet<&str>) -> Run {
+    let kinds: BTreeSet<String> = targets
+        .iter()
+        .flat_map(|(_, t)| t.at("live").entries().iter().map(|(k, _)| k.clone()))
+        .collect();
+    let tags_fetched = fetch_tags(&reg, projects);
+    let run = Run {
+        creds: stores::load(&kinds),
+        reg,
+        tags_fetched,
+        fetched: RefCell::new(HashMap::new()),
+        lines: RefCell::new(HashMap::new()),
+    };
+    for p in projects {
+        let d = scope::repo_path(&run.reg, p);
+        if let Some(b) = tags::has_git(&d)
+            .then(|| history::head_branch(&run, p, &d))
+            .flatten()
+        {
+            run.fetch_branch(&d, &b);
+        }
+    }
+    run
+}
+
+/// `{generated_at, generated_epoch, rows, releases}`: a row per target with an id and each
+/// project's history; a subset refresh (`only`) keeps every other project's from `prev`.
+fn snapshot(
+    run: &Run,
+    targets: &[(String, Value)],
+    projects: &BTreeSet<&str>,
+    only: &[String],
+    prev: &Value,
+) -> Value {
+    let mut tag_of: HashMap<&str, String> = HashMap::new();
+    let mut all: Vec<Value> = if only.is_empty() {
+        Vec::new()
+    } else {
+        let kept = prev.at("rows").items().iter();
+        kept.filter(|r| !only.iter().any(|o| r.at("project").as_str() == Some(o)))
+            .cloned()
+            .collect()
+    };
+    for (p, t) in targets {
+        // A target with no id cannot be joined across refreshes or named by check.
+        if txt(t.at("id")).is_empty() {
+            eprintln!("release-state: {p} has a target with no id; skipped");
+            continue;
+        }
+        let tag = tag_of.entry(p).or_insert_with(|| release_tag(&run.reg, p));
+        all.push(row::row(run, p, t, prev, tag));
+    }
+    let mut releases = match (only.is_empty(), prev.at("releases")) {
+        (false, r @ Value::Obj(_)) => r.clone(),
+        _ => Value::Obj(Vec::new()),
+    };
+    for p in projects {
+        releases.put(p, history::history(run, p));
+    }
+    let now = crate::clock::now();
+    Value::obj(vec![
+        ("generated_at", json::text(&crate::clock::utc_z(now))),
+        ("generated_epoch", Value::Num(now as f64)),
+        ("rows", Value::Arr(all)),
+        ("releases", releases),
+    ])
 }
 
 /// The project's newest shipped tag, empty when it has none.
