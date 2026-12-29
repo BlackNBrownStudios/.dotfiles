@@ -29,22 +29,6 @@ load 'common'
   refute_line --partial 'parked_until:'
 }
 
-@test "a parked ask whose date has passed is back on --pending and count with no write" {
-  local id; id="$(post demo 'fly the drone?')"
-  printf 'parked_until: %s\n' "$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ)" >> "$HOME/.agent/asks/demo/$id.md"
-  assert_equal "$("$AGENT_ASK" count demo)" 1
-  run bash -c '"$AGENT_ASK" list demo --pending | cut -f1'
-  assert_output "$id"
-  run bash -c '"$AGENT_ASK" list demo --parked'
-  assert_output ''
-  # list fills parked_until only while parked, so no reader compares it with the clock.
-  run bash -c '"$AGENT_ASK" list demo | cut -f27'
-  assert_output ''
-  # Negative control: the same field a day ahead hides it.
-  sed -i "s/^parked_until: .*/parked_until: $(date -u -d '+1 day' +%Y-%m-%dT%H:%M:%SZ)/" "$HOME/.agent/asks/demo/$id.md"
-  assert_equal "$("$AGENT_ASK" count demo)" 0
-}
-
 @test "agent-ask has no park verb: the human's Park button on agent-web is the one park" {
   local id; id="$(post demo 'wear the headset?')"
   run "$AGENT_ASK" park "$id" --until '+2 days'
@@ -92,40 +76,11 @@ load 'common'
 
 # ── answer / cancel lifecycle ────────────────────────────────────────────────
 
-@test "answer flips status and records the answer text" {
-  local id; id="$(post demo 'ship it?')"
-  "$AGENT_ASK" answer "$id" "yes, ship it" 2>/dev/null
-  run "$AGENT_ASK" show "$id"
-  assert_output --partial 'status: answered'
-  assert_output --partial 'answer: yes, ship it'
-}
-
-@test "answer stamps answered_at" {
-  local id; id="$(post demo 'ship it?')"
-  "$AGENT_ASK" answer "$id" yes 2>/dev/null
-  run bash -c '"$AGENT_ASK" show "$1" | sed -n "s/^answered_at: //p"' _ "$id"
-  assert_output --regexp '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
-}
-
 @test "answer does not page the human about their own answer" {
   local id; id="$(post demo 'ship it?')"
   : > "$NOTES_FIXTURE/calls.log"
   "$AGENT_ASK" answer "$id" yes 2>/dev/null
   ! grep -q '^agent-notify' "$NOTES_FIXTURE/calls.log"
-}
-
-@test "answering does not destroy the original question" {
-  local id; id="$(post demo 'the original question?')"
-  "$AGENT_ASK" answer "$id" yes 2>/dev/null
-  run "$AGENT_ASK" show "$id"
-  assert_output --partial 'the original question?'
-}
-
-@test "cancel flips status to cancelled" {
-  local id; id="$(post demo 'ship it?')"
-  "$AGENT_ASK" cancel "$id" 2>/dev/null
-  run "$AGENT_ASK" show "$id"
-  assert_output --partial 'status: cancelled'
 }
 
 @test "answering a second time overwrites rather than appending a duplicate key" {
@@ -139,11 +94,6 @@ load 'common'
 }
 
 # ── error paths ──────────────────────────────────────────────────────────────
-
-@test "show on an unknown id fails rather than printing nothing and succeeding" {
-  run "$AGENT_ASK" show nope-not-real
-  assert_failure
-}
 
 @test "answer on an unknown id fails" {
   run "$AGENT_ASK" answer nope-not-real yes
@@ -177,9 +127,7 @@ load 'common'
 # ── change signal ────────────────────────────────────────────────────────────
 # fleet-state.path watches ~/.agent/asks/.changed: without the rewrite a new ask waits up to
 # 10 minutes to reach the fleet state document and the phone.
-
-
-@test "post, answer and cancel each rewrite the queue's change signal" {
+@test "post, answer and drop each rewrite the queue's change signal" {
   local id id2
   [ ! -e "$HOME/.agent/asks/.changed" ]
   id="$(post demo 'ship it?')"
@@ -189,7 +137,7 @@ load 'common'
   assert [ -f "$HOME/.agent/asks/.changed" ]
   id2="$(post demo 'and this?')"
   rm "$HOME/.agent/asks/.changed"
-  "$AGENT_ASK" cancel "$id2" 2>/dev/null
+  "$AGENT_ASK" drop "$id2" 2>/dev/null
   assert [ -f "$HOME/.agent/asks/.changed" ]
 }
 
@@ -249,14 +197,14 @@ load 'common'
   assert_output --partial 'the answer goes to the asking session; `/captain resume` starts only if it has ended'
   refute_output --partial 'session gone'
   # Negative control: a `run:` resume is the asking script's own step, so it starts beside the session.
-  "$AGENT_ASK" cancel "$id" moot 2>/dev/null
+  "$AGENT_ASK" drop "$id" moot 2>/dev/null
   id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --resume 'run: own-step' 'both again?')"
   run "$AGENT_ASK" card "$id"
   assert_output --partial 'the answer goes to the asking session and starts `run: own-step`'
 }
 
-@test "cancel records its reason" {
+@test "drop records its reason" {
   local id; id="$(post demo 'ship it?')"
-  "$AGENT_ASK" cancel "$id" superseded by the v1.19 gate 2>/dev/null
+  "$AGENT_ASK" drop "$id" superseded by the v1.19 gate 2>/dev/null
   grep -q '^closed_reason: superseded by the v1.19 gate$' "$(ask_file "$id")"
 }

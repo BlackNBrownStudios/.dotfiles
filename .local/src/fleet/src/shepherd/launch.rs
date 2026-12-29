@@ -1,10 +1,11 @@
 //! Starting a pass in its tmux pane: the launcher the pane runs (the runner's environment, the
-//! account, the canary lane, the lean flags and the prompt), the pass session made from its world,
+//! account, the lean flags and the prompt), the pass session made from its world,
 //! the pane taken or opened, and the one pass left on the pass server.
 
-use super::{ledger, routes, score, sys, Ctx};
-use crate::acct::accounts::{env_set, shell_quote, which};
+use super::{ledger, routes, sys, Ctx};
 use crate::json::Value;
+use crate::{acct, env_set, which};
+use agent_core::conf::shell_quote;
 use agent_core::session::home;
 use std::collections::HashSet;
 use std::path::Path;
@@ -13,11 +14,10 @@ use std::process::{Command, Stdio};
 /// The runner's environment a pass pane carries, since a tmux pane gets the server's, not the
 /// caller's. That includes the conf's caps: agentctl-run checks them again in the pane, and
 /// without them it holds the pass to lib/budget.sh's defaults, not the caps the run read.
-const CARRIED: [&str; 15] = [
+const CARRIED: [&str; 14] = [
     "PATH",
     "AGENTCTL_NAME",
     "AGENTCTL_INBOX",
-    "AGENTCTL_STATE",
     "AGENTCTL_STATE_DIR",
     "CLAUDE_TELEMETRY_SERVICE",
     "HARNESS",
@@ -65,21 +65,14 @@ fn prompt(ctx: &Ctx, skill: &str, due: &str, hand: Option<&Path>) -> String {
 /// once, at normal: room's own last line names that account and how far past its pace it is.
 fn pass_account(ctx: &Ctx) -> String {
     let noroom = ctx.ledger.join(".noroom");
-    let mut c = sys::cmd(&["claude-acct", "room"]);
-    let o = crate::output(&mut c);
-    if let Ok(o) = &o {
-        if o.status.success() {
-            let _ = std::fs::remove_file(&noroom);
-            return String::from_utf8_lossy(&o.stdout)
-                .trim_end_matches('\n')
-                .to_string();
-        }
+    let room = acct::TOOL.call(&["room"]).run();
+    if room.rc == 0 {
+        let _ = std::fs::remove_file(&noroom);
+        return room.out.trim_end_matches('\n').to_string();
     }
     if !noroom.exists() {
         let _ = std::fs::write(&noroom, "");
-        let err = o.map(|o| String::from_utf8_lossy(&o.stderr).into_owned());
-        let err = err.unwrap_or_default();
-        let last = err.trim_end_matches('\n').lines().last().unwrap_or("");
+        let last = room.err.trim_end_matches('\n').lines().last().unwrap_or("");
         let why = last.strip_prefix("claude-acct: ").unwrap_or(last);
         let mut body =
             "Passes keep running on the closest account and dispatch starts nothing new."
@@ -91,22 +84,7 @@ fn pass_account(ctx: &Ctx) -> String {
         let title = "No account has room for new starts";
         sys::page(&["-p", "normal", "-t", title, &body]);
     }
-    sys::run(sys::cmd(&["claude-acct", "pick"])).out
-}
-
-/// The model this pass runs on: CANARY_MODEL on every CANARY_EVERY-th pass (counted by
-/// passes.tsv), MODEL otherwise. `fleet-bench canary shepherd` compares the lanes.
-fn pass_model(ctx: &Ctx) -> String {
-    let every = env_set("CANARY_EVERY").unwrap_or_default();
-    let whole = !every.starts_with('0') && every.bytes().all(|b| b.is_ascii_digit());
-    if let (Some(canary), Ok(every)) = (env_set("CANARY_MODEL"), every.parse::<u64>()) {
-        let passes = sys::slurp(&ctx.ledger.join("passes.tsv"));
-        let n = passes.lines().filter(|l| !l.is_empty()).count() as u64;
-        if whole && (n + 1).is_multiple_of(every) {
-            return canary;
-        }
-    }
-    env_set("MODEL").unwrap_or_default()
+    sys::tool(acct::TOOL.call(&["pick"])).out
 }
 
 fn tool_list(v: &str) -> bool {
@@ -192,7 +170,8 @@ fn lean_flags(ctx: &Ctx) -> String {
 
 /// The script the pass pane runs: the runner's environment, its live ssh agent (a worker takes
 /// only an agent key over BatchMode ssh, and a hub pane holds whatever the last client to attach
-/// brought, ar-5878), the lane's model, the account, then agentctl-run.
+/// brought, ar-5878), the conf's MODEL, the account, then `tail`, the agentctl-run command line, under
+/// claude-telemetry.sh's environment.
 fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String {
     let z = crate::clock::utc_z(sys::now());
     let mut s = format!(
@@ -225,8 +204,15 @@ fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String 
     // agentctl-run spends from AGENTCTL_ACCOUNT ("default" is main) and ignores CLAUDE_CONFIG_DIR.
     let acct = if acct.is_empty() { "default" } else { acct };
     s += &format!("export AGENTCTL_ACCOUNT={}\n", shell_quote(acct));
-    s += ". \"$HOME/.config/shared-hooks/claude-telemetry.sh\" 2>/dev/null || true\n";
-    s + tail
+    let home = home();
+    // Tried here first: a telemetry file that runs nothing would end the pane with no pass started.
+    let telemetry = if acct::launch::telemetry_env(&home, "exec").is_empty() {
+        String::new()
+    } else {
+        let f = acct::launch::telemetry(&home);
+        format!("bash {} exec ", shell_quote(&f.to_string_lossy()))
+    };
+    s + "exec " + &telemetry + tail
 }
 
 /// The pass session, made from its world's manifest as tmx makes every world. With no server, one
@@ -236,8 +222,7 @@ fn launcher(ctx: &Ctx, id: &str, model: &str, acct: &str, tail: &str) -> String 
 /// shepherd (2026-11-20). A value systemd prints escaped (`$'...'`) is left out. False only when
 /// there is no user manager to read.
 fn ensure_session(ctx: &Ctx) -> bool {
-    let has = format!("={}", ctx.session);
-    if sys::quiet(tmux(ctx, &["has-session", "-t", &has])) == 0 {
+    if agent_core::tmux::has_session(&ctx.server, &ctx.session, crate::status) {
         return true;
     }
     let ensure = ["ensure", ctx.server.as_str(), ctx.session.as_str()];
@@ -262,7 +247,15 @@ fn ensure_session(ctx: &Ctx) -> bool {
     let tmx = which("tmx")
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let mut argv = vec!["systemd-run", "--user", "--scope", "--quiet", "env", "-i"];
+    let mut argv = vec![
+        "systemd-run",
+        "--user",
+        "--scope",
+        "--expand-environment=no",
+        "--quiet",
+        "env",
+        "-i",
+    ];
     argv.extend(uenv);
     argv.push(&tmx);
     argv.extend(ensure);
@@ -371,7 +364,7 @@ fn open_pane(ctx: &Ctx, pane: &str, cmd: &str) -> String {
     }
 }
 
-/// Wait for claude's ready line in the pane once bypass is on (launch-ready.sh, claude-acct trust).
+/// Wait for claude's ready line in the pane once bypass is on (agent_core::launch_ready, claude-acct trust).
 fn wait_ready(ctx: &Ctx, pane: &str) {
     let harnesses = env_set("DISPATCH_HARNESSES").unwrap_or_else(|| {
         home()
@@ -379,21 +372,19 @@ fn wait_ready(ctx: &Ctx, pane: &str) {
             .to_string_lossy()
             .into_owned()
     });
-    let lib = ctx.lib("launch-ready.sh");
-    let args = [harnesses.as_str(), "claude", "bypassPermissions"];
-    let ready = match crate::acct::park::sys::bridge_rc_out(&lib, "launch_ready", &args, &[]) {
-        Some((0, text)) => text,
-        r => {
-            let text = r.map(|(_, t)| t).unwrap_or_default();
-            eprintln!(
-                "{}: the pass pane is not waited on, claude's ready is unknown: {text}",
-                ctx.name
-            );
-            return;
-        }
-    };
-    let trust = ["claude-acct", "trust", &ctx.server, pane, &ready];
-    if !ready.is_empty() && sys::quiet(sys::cmd(&trust)) != 0 {
+    let ready =
+        match agent_core::launch_ready::launch_ready(&harnesses, "claude", "bypassPermissions") {
+            Ok(text) => text,
+            Err(why) => {
+                eprintln!(
+                    "{}: the pass pane is not waited on, claude's ready is unknown: {why}",
+                    ctx.name
+                );
+                return;
+            }
+        };
+    let trust = acct::TOOL.call(&["trust", &ctx.server, pane, &ready]);
+    if !ready.is_empty() && trust.run().rc != 0 {
         eprintln!(
             "{}: claude did not show \"{ready}\"; look at the pane: {}",
             ctx.name,
@@ -415,9 +406,9 @@ pub fn launch_pass(
 ) -> bool {
     let n = due.lines().filter(|l| !l.is_empty()).count();
     let acct = pass_account(ctx);
-    let model = pass_model(ctx);
+    let model = env_set("MODEL").unwrap_or_default();
     let tail = format!(
-        "exec agentctl-run --role observe --session-id {}{} {}\n",
+        "agentctl-run --role observe --session-id {}{} {}\n",
         shell_quote(id),
         lean_flags(ctx),
         shell_quote(&prompt(ctx, skill, due, hand))
@@ -426,14 +417,9 @@ pub fn launch_pass(
     if std::fs::write(&script, launcher(ctx, id, &model, &acct, &tail)).is_err() {
         return false;
     }
-    let lane = if model.is_empty() { "-" } else { &model };
-    let _ = std::fs::write(ctx.ledger.join(format!(".lane-{id}")), format!("{lane}\n"));
     let proof_mark = ctx.ledger.join(format!(".proof-{id}"));
     let log = ctx.ledger.join("log.md");
-    score::proof(
-        "proof_watch \"$1\" && proof_mark \"$2\"",
-        &[&log.to_string_lossy(), &proof_mark.to_string_lossy()],
-    );
+    let _ = crate::proof::Watch::new(&[&log]).mark(&proof_mark);
     if !ensure_session(ctx) {
         return false;
     }

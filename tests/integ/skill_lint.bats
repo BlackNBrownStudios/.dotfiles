@@ -289,7 +289,7 @@ lint() { run "$DRIFT" --lint "$REPO"; }
   lint
   assert_failure
   assert_output --partial 'needs a non-empty use'
-  assert_output --partial 'mode must be one of deny/report'
+  assert_output --partial 'unknown keys: mode'
   assert_output --partial 'match is not a valid regex'
   refute_output --partial 'good '
 }
@@ -914,6 +914,40 @@ listing_report() {
   lint
   assert_success
   refute_output --partial "ARGSUB"
+}
+
+@test "BARECLAUDE: a child started as the bare claude binary fails; claude-acct run and prose pass" {
+  d=$(mkskill ops child)
+  printf '%s\n' 'A child runs `~/.local/bin/claude -p --mcp-config x.json`.' \
+    'timeout 1200 "$HOME/.local/bin/claude" --model haiku --print < prompt.md' >> "$d/SKILL.md"
+  lint
+  assert_failure
+  assert_output --partial "BARECLAUDE"
+  assert_output --partial "SKILL.md:14,15"
+  d=$(mkskill ops child)
+  printf '%s\n' 'A child runs `~/.local/bin/claude-acct run -p --mcp-config x.json`.' \
+    'A `claude -p` child has no terminal. The binary is `~/.local/bin/claude`.' \
+    'Never `~/.local/bin/claude -p`: it has no token.' >> "$d/SKILL.md"
+  lint
+  assert_success
+}
+
+@test "GHWATCH: a skill that hands a session a gh watch fails and names the lines; naming the form passes" {
+  d=$(mkskill ops watcher)
+  printf '%s\n' 'Wait on it (`gh run watch <id> --exit-status`).' 'gh run watch "$(gh run list -L 1)"' \
+    'gh pr checks 5 -R o/r --watch' \
+    'Wait on it (`gh run watch <id> --exit-status`). That is the signal. Never use a sleep.' \
+    'gh -R o/r pr checks 5 --watch   # denied elsewhere' >> "$d/SKILL.md"
+  lint
+  assert_failure
+  assert_output --partial "GHWATCH"
+  assert_output --partial "SKILL.md:14,15,16,17,18"
+  d=$(mkskill ops watcher)
+  printf '%s\n' 'Wait without `gh run watch` (a hook bans it): `gh-run-wait <id>`.' 'Never `gh pr checks 5 --watch`.' \
+    'gh pr checks 5   # one read; a --watch is denied' >> "$d/SKILL.md"
+  lint
+  assert_success
+  refute_output --partial "GHWATCH"
 }
 
 @test "ADMIT: a board-only add example fails the lint and names its line" {

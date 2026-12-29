@@ -20,6 +20,17 @@ name=${1:?dispatch: needs a hook name}
 shift
 here=${BASH_SOURCE[0]%/*}
 
+# In a linked worktree git hands a hook GIT_DIR=<main>/.git/worktrees/<wt>, and a `git init` that
+# anything under the hook runs in a scratch dir then re-inits that git dir instead: it writes
+# core.bare=true into the main checkout's shared config, so work-tree commands there fail
+# (playground 2026-11-19, tilecast 2026-12, hc-2397). Git finds the same dir from the hook's cwd,
+# so the variable goes when it does. GIT_INDEX_FILE stays: a commit hook reads the commit's index.
+if [ -n "${GIT_DIR:-}" ] && [ -z "${GIT_WORK_TREE:-}" ]; then
+  found=$(env -u GIT_DIR git rev-parse --absolute-git-dir 2>/dev/null) &&
+    [ "$(cd "$found" 2>/dev/null && pwd -P)" = "$(cd "$GIT_DIR" 2>/dev/null && pwd -P)" ] &&
+    unset GIT_DIR
+fi
+
 common=$(git rev-parse --git-common-dir 2>/dev/null) || exit 0
 common=$(cd "$common" 2>/dev/null && pwd) || exit 0
 top=$(git rev-parse --show-toplevel 2>/dev/null) || top=
@@ -41,6 +52,17 @@ ours() {
   owner=${url##*[/:]}
   [ -n "$owner" ] && cat "$here/owners" "$here/owners.private" 2>/dev/null | grep -qixF -e "$owner"
 }
+
+# A commit in our clone first passes local-identity, found beside the resolved dispatcher: the stow
+# links are per file, so a pull that adds it needs no restow.
+case $name in
+  pre-commit | pre-merge-commit)
+    if ours; then
+      real=$(readlink -f "${BASH_SOURCE[0]}")
+      bash "${real%/*}/local-identity" || exit 1
+    fi
+    ;;
+esac
 
 if [ -n "$top" ] && [ -x "$top/.githooks/$name" ] && ours; then
   exec "$top/.githooks/$name" "$@"

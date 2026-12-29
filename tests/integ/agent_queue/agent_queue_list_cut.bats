@@ -52,3 +52,13 @@ body_item() {
   run "$AQ" list --brief
   assert_failure
 }
+
+@test "show prints the state line, the file line with the item's path, then the file's own lines" {
+  body_item s run
+  f="$(item queued s)"
+  run "$AQ" show s
+  assert_success
+  [ "${lines[0]}" = "state: queued" ]
+  [ "${lines[1]}" = "file: $f" ]
+  [ "${lines[2]}" = "slug: s" ]
+}

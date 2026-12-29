@@ -170,9 +170,8 @@ canary_lane_queue() {
   else tasks=$(canary_tasks) || return 1; fi
   [ -z "${only_pts:-}" ] || tasks=$(jq -c --arg p ",$only_pts," 'select(. as $t | $p | contains("," + ($t.pts | tostring) + ","))' <<<"$tasks")
   [ -z "${only_ids:-}${only_pts:-}" ] || [ -n "$tasks" ] || { say "canary queue: no task matches ${only_ids:+--task $only_ids }${only_pts:+--pts $only_pts}"; return 2; }
-  [ -n "$tasks" ] || return 0   # no set yet: nothing to run, and nothing to say on every retro
   tasks=$(canary_lane_tasks "$tasks" "$harness" "$model" "$effort" "$ctx" "${only_ids:-}") || { say "canary: the scores are unreadable, so nothing is queued${label:+ for $label}"; return 1; }
-  [ -n "$tasks" ] || return 0   # every harvested task already ran on this lane
+  [ -n "$tasks" ] || return 0   # no set yet, or every harvested task already ran on this lane: nothing to run or say
   week=$(canary_week)
   canary_known_load || { say "canary: the queue is unreadable, so nothing is queued${label:+ for $label}"; return 1; }
   # A harness lane replays only the tasks its harness may run: with a project allowlist (ocfree:
@@ -201,7 +200,7 @@ canary_lane_queue() {
       --priority low --weight light ${harness:+--agent "$harness"} --slug "$slug" --title "$title" \
       -- "$(canary_brief "$t" "$slug" "$sbx" "$ctx")" >/dev/null || { say "canary: could not queue $slug"; return 1; }
     [ -z "$model$sbx$ctx" ] || $BENCH_CANARY_QUEUE_CMD set "$slug" ${model:+"model=$model"} ${effort:+"effort=$effort"} ${sbx:+"canary=$id"} ${ctx:+"context=$ctx"} >/dev/null ||
-      { $BENCH_CANARY_QUEUE_CMD cancel "$slug" --why "$CANARY_SET_CANCEL" >/dev/null 2>&1
+      { $BENCH_CANARY_QUEUE_CMD drop "$slug" --why "$CANARY_SET_CANCEL" >/dev/null 2>&1
         say "canary: could not set the model, context and canary id of $slug, so it is cancelled and not queued again in its week"; return 1; }
     CANARY_KNOWN+=$'\n'"$title"$'\n'"$slug"
     added=$((added + 1)); CANARY_ADDED=$added
@@ -220,12 +219,12 @@ canary_lane_queue() {
 # session, no wind-down) and pools into the baseline lane: a full-context run is the baseline condition.
 canary_ablation_due() {
   [ -r "$BENCH_CANARY_ABLATION" ] || return 0
-  jq -nr --slurpfile k "$(kpi_canary)" --slurpfile a "$BENCH_CANARY_ABLATION" --arg q "${CANARY_KNOWN:-}" "$JQ_LIB"'$a[0] as $cfg
+  jq -nr --slurpfile k "$(kpi_canary)" --slurpfile a "$BENCH_CANARY_ABLATION" --rawfile q <(printf '%s' "${CANARY_KNOWN:-}") "$JQ_LIB"'$a[0] as $cfg
     | if ($cfg.tasks | type == "array" and length > 0 and all(type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_-]*$"))) and ($cfg.reps | type == "number" and . >= 1 and . == floor) then . else "" | halt_error(5) end
     | [$k | canary_graded | .[] | select((.harness // "claude") == "claude" and canary_ran)] as $ran
     | [$q | splits("\n") | capture("^check\\(canary\\): (?<t>[^ ]+) [0-9]{4}w[0-9]{2} claude#(?<c>[a-z]+)(~(?<r>[0-9]+))?$") | "\(.t) \(.c) \(.r // "1")"] as $held
     | range(1; $cfg.reps + 1) as $r | ("full", "domain", "minimal") as $c
-    | [$cfg.tasks[] as $t | select(([$ran[] | select(.id == $t and .context == $c)] | length < $r) and ("\($t) \($c) \($r)" | IN($held[]) | not)) | $t] | select(length > 0) | "\($c)|\(if $r == 1 then "" else $r end)\t\(join(","))"' 2>/dev/null || { [ $? = 5 ] && echo "the ablation set $BENCH_CANARY_ABLATION needs tasks (ids) and reps (a whole number)" || echo "the canary scores are unreadable"; return 1; }
+    | [$cfg.tasks[] as $t | select(([$ran[] | select(.id == $t and .context == $c)] | length < $r) and ("\($t) \($c) \($r)" | IN($held[]) | not)) | $t] | select(length > 0) | "\($c)|\(if $r == 1 then "" else $r end)\t\(join(","))"' || { [ $? = 5 ] && echo "the ablation set $BENCH_CANARY_ABLATION needs tasks (ids) and reps (a whole number)" || echo "the canary scores are unreadable"; return 1; }
 }
 
 # canary_ablation_take -> queues a task of the first due ablation cell that has one left, as a claude lane of its condition and
@@ -241,17 +240,16 @@ canary_ablation_take() {
   done
 }
 
-# canary_queue_top_up <max> -> queues at most <max> of this week's missing canary items, one task a lane a round
-# across the claude baseline lane and each lane in BENCH_CANARY_LANES (`harness model [effort]` a line, #
-# comments) that has room, so the few queued at once run across lanes together instead of one lane's whole
-# set first. A lane has room when the source its harness spends from (harnesses.json `source`) does by
+# canary_queue_top_up <max> -> queues at most <max> of this week's missing canary items, one task a lane a round across the claude baseline lane
+# and each lane in BENCH_CANARY_LANES (`harness model [effort]` a line, # comments) that has room, so the few queued at once run across lanes
+# together instead of one lane's whole set first. A lane has room when the source its harness spends from (harnesses.json `source`) does by
 # BENCH_ROOM_CMD and no provider hold holds it (canary_source_why), as a claude lane does when any Claude account does; a lane with none, no source or a
-# repeated slug is said and skipped. fleet-dispatch calls it (canary_top_up) to keep DISPATCH_CANARY_KEEP canaries queued; the
-# weekly retro queues none. The context ablation's due cells (canary_ablation_due) are one lane of it, right after the baseline
-# since its report has a date, taking one cell a round so the other lanes keep their share; only dispatch's pull may add a
-# canary (QUEUE.md "Admission"), so this top-up is the ablation's one door. Says one line a lane that queued (the ablation as one), and returns 1
-# when a lane could not be queued; an ablation set or cell that cannot be queued is said but fails nothing, since a failed top-up
-# is asked again every pass (fleet-dispatch canary_idle) and one bad registered set would hold that for the whole experiment.
+# repeated slug is said and skipped. fleet-dispatch calls it (canary_top_up) to keep DISPATCH_CANARY_KEEP canaries queued; the weekly retro queues none.
+# The context ablation's due cells (canary_ablation_due) are one lane of it, right after the baseline since its report has a date, taking one cell a
+# round so the other lanes keep their share, then each lane the pair sets owe a run (`fleet-bench store canary-pair-due`), a claude lane of its due
+# tasks; only dispatch's pull may add a canary (QUEUE.md "Admission"), so this top-up is their one door. Says one line a lane that queued (the ablation
+# as one), and returns 1 when a lane could not be queued; a registered set or cell that cannot be queued is said but fails nothing, since a failed
+# top-up is asked again every pass (fleet-dispatch canary_idle) and one bad registered set would hold that for the whole experiment.
 canary_queue_top_up() {
   local left=$1 h m e why label lane entry got rc=0 round cell ids
   local -A lanes=() queued=() dead=() due=()
@@ -261,10 +259,11 @@ canary_queue_top_up() {
   # Every title of the week's window in one read, held for the whole pass.
   CANARY_KNOWN='' CANARY_KNOWN_ON=''
   canary_known_load || { say "canary: the queue is unreadable, so no lane is topped up"; return 1; }
-  # bounded: one line a condition and rep of the registered ablation (3 x reps)
+  # bounded: one line a condition and rep of the registered ablation (3 x reps), then one a lane of the pair sets (fleet src/bench/canary_cmd/pairs.rs)
   if ! cell=$(canary_ablation_due); then say "canary: $cell, so no ablation cell is queued"
   elif [ -n "$cell" ] && ! why=$($BENCH_ROOM_CMD 2>&1); then say "canary: the ablation not queued, no Claude account has room${why:+: $why}"
   elif [ -n "$cell" ]; then active+=(ablation); while IFS=$'\t' read -r entry ids; do due[$entry]=$ids; cells+=("$entry"); done <<<"$cell"; fi
+  while IFS=$'\t' read -r entry ids; do due[$entry]=$ids; active+=("$entry"); done < <(bench_store canary-pair-due --canary "$(kpi_canary)" --room "$BENCH_ROOM_CMD")
   if [ -r "$BENCH_CANARY_LANES" ]; then
     CANARY_HOLDS=$($BENCH_HOLDS_CMD 2>/dev/null | jq -ce 'objects' 2>/dev/null) || CANARY_HOLDS=null   # the provider holds canary_source_why reads, once a top-up
     while read -r h m e _ <&3 || [ -n "$h" ]; do
@@ -287,7 +286,7 @@ canary_queue_top_up() {
       [ -z "${dead[$entry]:-}" ] || continue
       IFS='|' read -r h m e <<<"$entry"
       if [ "$entry" = ablation ]; then canary_ablation_take   # one cell a round, as one lane
-      else CANARY_QUIET=1 canary_lane_queue "$h" "$m" "$e" 1 || { dead[$entry]=1; rc=1; continue; }; got=$CANARY_ADDED; fi
+      else only_ids=${due[$entry]:-} CANARY_QUIET=1 canary_lane_queue "$h" "$m" "$e" 1 || { dead[$entry]=1; [ -n "${due[$entry]:-}" ] || rc=1; continue; }; got=$CANARY_ADDED; fi
       [ "$got" -gt 0 ] || { dead[$entry]=1; continue; }   # the lane's week is all queued
       queued[$entry]=$(( ${queued[$entry]:-0} + got )); left=$(( left - got )); round=1
     done
@@ -301,3 +300,4 @@ canary_queue_top_up() {
   CANARY_KNOWN='' CANARY_KNOWN_ON=''
   return "$rc"
 }
+# Rust or bash: Rust, `src/bench/` beside the routes and reds it acts on | carried by: outbox P23 remainder | system: telemetry

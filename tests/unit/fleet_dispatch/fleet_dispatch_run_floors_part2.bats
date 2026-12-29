@@ -39,19 +39,20 @@ load 'fleet_dispatch_run_floors'
 
 @test "starved: an approved plan's ready phase behind a full fleet is held like a plain high one, not starved" {
   full_fleet
+  units_left 0; dispatch_sessions 3
   local old; old=$(date -u -d '-3 hours' +%Y-%m-%dT%H:%M:%SZ)
   queued_item p high "$old"
-  run cmd_starved
+  run starved_run
   assert_success
   assert_output --partial 'held by a full fleet'
   plan_queued pa '- [ ] one'
   sed -i "s/^queued: .*/queued: $old/" "$AGENT_QUEUE_DIR"/queued/*-pa-p1.md
-  run cmd_starved
+  run starved_run
   assert_success
   assert_output --partial 'held by a full fleet'
-  # Negative control: under the target, the same old phase starves at once.
-  fleet_state 0
-  run cmd_starved
+  # Negative control: with a unit free, the same old phase starves at once.
+  units_left 1
+  run starved_run
   assert_failure
   assert_output --partial 'pa-p1 (high'
 }

@@ -1,14 +1,15 @@
 //! Getting back to an ask's session: `target` (where the live asking session runs, for a board
 //! that jumps to it), `reopen-on-answer` (a closing session has the answer reopen it), and `reopen`
 //! (that resume: the ended conversation starts again with the answer, on a queue item that records
-//! the work). `fleet-dispatch start --resume` opens the session; the session readers are session.rs's,
-//! and origin-repo.sh's `is_linked_checkout` is called through the bridge.
+//! the work). fleet-dispatch opens the session (dispatch/resume.rs); the session readers are session.rs's,
+//! and agent-core's `is_linked_checkout` says whether the directory is a linked worktree.
 
 use super::deliver::{answer_row, answer_said, live_row};
 use super::route::{add_reopen, reopen_sessions};
-use super::set;
 use super::sys::{self, Env, Opt};
 use super::{session, EX_BAD_CALL, EX_MISSING};
+use crate::dispatch::resume::Resume;
+use crate::store::set;
 use agent_core::asks::Ask;
 use agent_core::tmux;
 use std::path::Path;
@@ -59,8 +60,8 @@ pub fn target(env: &Env, words: &[String]) -> (String, i32) {
             return (String::new(), EX_MISSING);
         }
         // A running process outside tmux has no pane to go to, and a second resume would fork it.
-        if session::alive(sid).unwrap_or(true) {
-            eprintln!("session {sid} still runs outside tmux; nothing to go to");
+        if let Some((why, _)) = held(sid) {
+            eprintln!("{why}");
             return (String::new(), EX_MISSING);
         }
         return match reopen_session(&ask, sid, "", "") {
@@ -90,16 +91,7 @@ fn session_dir(sid: &str) -> Result<String, String> {
             "session {sid} records no directory; resume with claude --resume {sid}"
         ));
     }
-    let linked = || {
-        sys::bash(
-            &["origin-repo.sh"],
-            "is_linked_checkout \"$1\"",
-            &[&cwd],
-            &Opt::quiet(),
-        )
-        .ok()
-    };
-    if !Path::new(&cwd).is_dir() || linked() {
+    if !Path::new(&cwd).is_dir() || agent_core::forge::remote::is_linked_checkout(&cwd) {
         let branch = session::branch(sid);
         let o = Opt {
             capture_err: true,
@@ -158,8 +150,20 @@ pub(crate) fn reopen_session(
             sess = format!("{sess}-{win}");
         }
     }
-    let at = ["--server", &world, "--session", &sess, "--window", &win];
-    start(ask, &at, &cwd, sid, prompt, item)?;
+    // The item's origin is the ask, so the start records agent work, not the human's own resume.
+    let to = Resume {
+        project: ask.get("project"),
+        server: &world,
+        session: &sess,
+        window: &win,
+        cwd: &cwd,
+        sid,
+        prompt,
+        item,
+        origin: "ask",
+    };
+    to.start()
+        .map_err(|why| format!("could not reopen: {why}"))?;
     Ok(tmux::qualify(&world, &sess, &win))
 }
 
@@ -171,43 +175,6 @@ fn slot(ask: &Ask, sid: &str) -> String {
         win.push_str(&format!("-{}", sid.chars().take(6).collect::<String>()));
     }
     win
-}
-
-/// `fleet-dispatch start --resume` of `sid` in `cwd`, at the server, session and window `at` names.
-fn start(
-    ask: &Ask,
-    at: &[&str],
-    cwd: &str,
-    sid: &str,
-    prompt: &str,
-    item: &str,
-) -> Result<(), String> {
-    let mut w = vec!["fleet-dispatch", "start", "--project", ask.get("project")];
-    w.extend(at);
-    w.extend(["--cwd", cwd, "--resume", sid]);
-    if !prompt.is_empty() {
-        w.extend(["--prompt", prompt]);
-    }
-    if !item.is_empty() {
-        w.extend(["--item", item]);
-    }
-    // The item's origin is the ask, so the start records agent work, not the human's own resume;
-    // with no item it re-attaches the live one.
-    let origin: &[(&str, &str)] = if item.is_empty() {
-        &[]
-    } else {
-        &[("START_ORIGIN", "ask")]
-    };
-    let o = Opt {
-        capture_err: true,
-        env: origin,
-        ..Opt::default()
-    };
-    let r = sys::run(&w, &o);
-    if !r.ok() {
-        return Err(format!("could not reopen: {}", last_line(&r)));
-    }
-    Ok(())
 }
 
 /// `reopen-on-answer <id>`: a session closing over its own pending ask has the answer reopen it, so
@@ -445,7 +412,7 @@ pub fn reopen(env: &Env, words: &[String]) -> (String, i32) {
         why.push(format!("{word} and did not reopen: {}", resumes.join(", ")));
     }
     if !unseen.is_empty() {
-        why.push(format!("agent-panel list failed, so {} went unseen and did not reopen: agent-ask reopen {id} once it reads", unseen.join(" ")));
+        why.push(format!("the live sessions could not be read, so {} went unseen and did not reopen: agent-ask reopen {id} once it reads", unseen.join(" ")));
     }
     let note = why.join("; ");
     if let Err(why) = answer_row(&ask, ask.get("answer"), ask.get("answered_by"), &note) {
@@ -458,8 +425,25 @@ pub fn reopen(env: &Env, words: &[String]) -> (String, i32) {
 enum Missed {
     /// It ended and is left to resume by hand.
     Ended,
-    /// The panel could not show it (live_row), so it is not reopened as a second copy.
+    /// The panel (live_row) or the session registry (session::alive) could not be read, so it is
+    /// not reopened as a second copy.
     Unseen,
+}
+
+/// Why session `sid`, with no pane, is not resumed: a process still holds it, or the session
+/// registry could not be read, so it is unseen, not ended. None when it can be.
+fn held(sid: &str) -> Option<(String, Missed)> {
+    match session::alive(sid) {
+        Ok(false) => None,
+        Ok(true) => Some((
+            format!("session {sid} still runs outside tmux; nothing to go to"),
+            Missed::Ended,
+        )),
+        Err(e) => Some((
+            format!("session {sid} is unseen (the running sessions could not be read: {e}), so not reopened as a second copy"),
+            Missed::Unseen,
+        )),
+    }
 }
 
 /// Reopen session `sid` on the answer: its target when it started, None when nothing was left to
@@ -482,9 +466,9 @@ fn reopen_one(env: &Env, ask: &Ask, sid: &str) -> Result<Option<String>, Missed>
     }
     // A process still holding it outside tmux cannot be reopened, and an item queued for it would
     // start a second worker.
-    if session::alive(sid).unwrap_or(true) {
-        eprintln!("{id}: session {sid} still runs outside tmux; nothing to go to");
-        return Err(Missed::Ended);
+    if let Some((why, missed)) = held(sid) {
+        eprintln!("{id}: {why}");
+        return Err(missed);
     }
     let item = match answer_item(env, ask, sid) {
         Item::Queued(item) => {

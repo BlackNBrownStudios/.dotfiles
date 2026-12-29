@@ -102,6 +102,32 @@ pub fn git(dir: &str, args: &[&str]) -> Option<String> {
     stdout_of(Command::new("git").arg("-C").arg(dir).args(args))
 }
 
+/// The remote that names `dir`'s repo: its only remote, else `origin` (origin-repo.sh's
+/// name_remote). A home-config clone has only `forgejo`, so asking for `origin` there named no repo,
+/// and a session waiting on its open PR read as LANDED (ar-11283).
+pub fn name_remote(dir: &str) -> String {
+    match remotes(dir).as_slice() {
+        [only] => only.clone(),
+        _ => "origin".to_string(),
+    }
+}
+
+/// The URL of [`name_remote`]; None when `dir` has none. `origin` is asked first, so a clone that
+/// has one costs one git call.
+pub fn name_url(dir: &str) -> Option<String> {
+    let url = |remote: &str| git(dir, &["remote", "get-url", remote]).filter(|u| !u.is_empty());
+    url("origin").or_else(|| url(&name_remote(dir)))
+}
+
+/// `owner/repo` of the remote that names `dir`'s repo, empty for no dir or no such remote
+/// (origin-repo.sh's origin_repo).
+pub fn origin_repo(dir: &str) -> String {
+    if dir.is_empty() {
+        return String::new();
+    }
+    name_url(dir).map_or_else(String::new, |url| url_repo(&url))
+}
+
 fn remotes(dir: &str) -> Vec<String> {
     git(dir, &["remote"])
         .map(|s| s.split_whitespace().map(str::to_string).collect())
@@ -141,7 +167,7 @@ pub enum NotForgejo {
 
 /// The forge `dir` lands on, the one rule agent-land and `project-map forges` share:
 /// `(remote, HOST/OWNER/REPO)` when it is Forgejo, by the mirror marker ([`canonical`], any remote
-/// on a listed host) or by an origin on a listed host.
+/// on a listed host) or by a [`name_remote`] on a listed host.
 pub fn forge_remote(
     dir: &str,
     hosts: &Hosts,
@@ -150,8 +176,11 @@ pub fn forge_remote(
     let top = git(dir, &["rev-parse", "--show-toplevel"]).unwrap_or_default();
     if canonical(&top, state) {
         forgejo_remote(dir, &[], hosts).ok_or(NotForgejo::Unlisted)
+    } else if hosts.is_empty() {
+        // no host a remote could match, so git is not asked for its name
+        Err(NotForgejo::GitHub)
     } else {
-        forgejo_remote(dir, &["origin".to_string()], hosts).ok_or(NotForgejo::GitHub)
+        forgejo_remote(dir, &[name_remote(dir)], hosts).ok_or(NotForgejo::GitHub)
     }
 }
 
@@ -224,6 +253,27 @@ pub fn main_checkout(dir: &str) -> Option<PathBuf> {
     top.is_dir().then_some(top)
 }
 
+/// Whether `dir` is inside a LINKED worktree. In a main checkout (a submodule's too) `--git-dir`
+/// and `--git-common-dir` are the same path; in a linked one `--git-dir` is `<common>/worktrees/<name>`.
+/// The guard that stops `reap` ever pointing at a main checkout. False for a directory outside any
+/// repo. origin-repo.sh's `is_linked_checkout` stays for its bash users (tmux/worktree.sh), and
+/// the cases below are origin_repo.bats's, so the two agree.
+pub fn is_linked_checkout(dir: &str) -> bool {
+    let Some(out) = git(
+        dir,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-dir",
+            "--git-common-dir",
+        ],
+    ) else {
+        return false;
+    };
+    let mut lines = out.lines();
+    matches!((lines.next(), lines.next()), (Some(g), Some(c)) if !g.is_empty() && !c.is_empty() && g != c)
+}
+
 /// forge-failover's state directory: `$FORGE_STATE_DIR`, else `~/.local/state/forge`.
 pub fn state_dir() -> PathBuf {
     crate::paths::env_path("FORGE_STATE_DIR").unwrap_or_else(|| {
@@ -251,9 +301,111 @@ pub fn canonical(dir: &str, state: &Path) -> bool {
     marked(dir) && !failover_on(dir, state)
 }
 
+/// The PR store's key of a repo (`schedules-sync repos`): `owner/repo` on GitHub
+/// ([`host_is_github`]), `host/owner/repo` (host lower-cased) anywhere else. origin-repo.sh
+/// store_name is the bash twin its loops read.
+pub fn store_name(host: &str, repo: &str) -> String {
+    if host_is_github(host) {
+        repo.to_string()
+    } else {
+        format!("{}/{repo}", host.to_lowercase())
+    }
+}
+
+/// The host the PR store keys Forgejo repos under: the project map's `forges.forgejo`. Empty when
+/// the map is missing, unreadable or names none, so [`store_key`] maps nothing.
+pub fn store_host(map: &Path) -> String {
+    store_host_read(map).unwrap_or_default()
+}
+
+/// [`store_host`], but None for a map that exists and cannot be read or is no JSON object: a
+/// reader that must not take a broken map for one naming no store host (fleet-sessions'
+/// session_prs marks its row blind, ar-2786). A missing map is no store host.
+pub fn store_host_read(map: &Path) -> Option<String> {
+    if !map.exists() {
+        return Some(String::new());
+    }
+    let v = serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(map).ok()?).ok()?;
+    v.is_object().then(|| {
+        v.pointer("/forges/forgejo")
+            .and_then(|h| h.as_str())
+            .unwrap_or_default()
+            .to_string()
+    })
+}
+
+/// One PR-store key with a Forgejo alias host mapped to the store's: a transcript prints the host that serves html_url, so every host `hosts` lists is
+/// an alias of `store`, and a `host/owner/repo` key on one gets `store` for its host. Any other key,
+/// or no store host, comes back as given. fleet-sessions' session_prs and
+/// agentctl-session-outcomes' run map a transcript's claims by it.
+pub fn store_key(key: &str, store: &str, hosts: &Hosts) -> String {
+    let parts: Vec<&str> = key.split('/').collect();
+    let aliased = parts.len() == 3
+        && parts.iter().all(|p| !p.is_empty())
+        && hosts
+            .0
+            .split_whitespace()
+            .any(|h| h.eq_ignore_ascii_case(parts[0]));
+    if store.is_empty() || !aliased {
+        return key.to_string();
+    }
+    format!("{store}/{}/{}", parts[1], parts[2])
+}
+
+/// The PR-store key of the repo `dir` lands on (origin-repo.sh so_checkout_store_key, a
+/// wrapper over `fleet-forge checkout-key`): its Forgejo repo ([`forge_remote`]) under the store's
+/// host ([`store_key`] over `map`'s [`store_host`]), else [`name_remote`]'s ([`store_name`]). None for
+/// no `dir`, no such remote, or a Forgejo-canonical clone with no remote on a listed host (a mirror-only
+/// clone, whose PRs the store does not hold).
+pub fn checkout_store_key(dir: &str, hosts: &Hosts, state: &Path, map: &Path) -> Option<String> {
+    if dir.is_empty() {
+        return None;
+    }
+    match forge_remote(dir, hosts, state) {
+        Ok((_, repo)) => Some(store_key(&repo, &store_host(map), hosts)),
+        Err(NotForgejo::GitHub) => {
+            let url = name_url(dir)?;
+            Some(store_name(&url_host(&url), &url_repo(&url)))
+        }
+        Err(NotForgejo::Unlisted) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_linked_worktree_is_linked_and_a_main_checkout_or_a_plain_directory_is_not() {
+        let root = std::env::temp_dir().join(format!("linked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let main = root.join("main");
+        let linked = root.join("linked");
+        std::fs::create_dir_all(&main).unwrap();
+        let run = |dir: &Path, args: &[&str]| {
+            let ok = Command::new("git")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_SYSTEM", "/dev/null")
+                .arg("-C")
+                .arg(dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {args:?}");
+        };
+        run(&main, &["init", "-q"]);
+        run(&main, &["commit", "-q", "--allow-empty", "-m", "x"]);
+        run(&main, &["worktree", "add", "-q", linked.to_str().unwrap()]);
+        assert!(is_linked_checkout(linked.to_str().unwrap()));
+        // NEGATIVE CONTROL: the main checkout, a directory outside any repo
+        assert!(!is_linked_checkout(main.to_str().unwrap()));
+        std::fs::create_dir_all(root.join("plain")).unwrap();
+        assert!(!is_linked_checkout(root.join("plain").to_str().unwrap()));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn every_url_form_gives_owner_repo() {
@@ -346,6 +498,165 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join(".hidden"), "").unwrap();
         assert!(!failover_on("", &root), "a dotfile is not a repo's state");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_store_key_maps_an_alias_host_to_the_stores_and_keeps_any_other() {
+        let hosts = Hosts("store.example Alias.example".into());
+        let s = "store.example";
+        assert_eq!(
+            store_key("alias.example/o/r", s, &hosts),
+            "store.example/o/r"
+        );
+        assert_eq!(
+            store_key("ALIAS.example/o/r", s, &hosts),
+            "store.example/o/r"
+        );
+        assert_eq!(
+            store_key("store.example/o/r", s, &hosts),
+            "store.example/o/r"
+        );
+        // NEGATIVE CONTROL: an unlisted host, a GitHub key, a key of other shape, no store host
+        assert_eq!(
+            store_key("other.example/o/r", s, &hosts),
+            "other.example/o/r"
+        );
+        assert_eq!(store_key("o/r", s, &hosts), "o/r");
+        assert_eq!(
+            store_key("alias.example/o/r/x", s, &hosts),
+            "alias.example/o/r/x"
+        );
+        assert_eq!(store_key("alias.example//r", s, &hosts), "alias.example//r");
+        assert_eq!(
+            store_key("alias.example/o/r", "", &hosts),
+            "alias.example/o/r"
+        );
+    }
+
+    #[test]
+    fn a_store_host_read_tells_a_broken_map_from_one_naming_none() {
+        struct Dir(std::path::PathBuf);
+        impl Drop for Dir {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        let dir = Dir(std::env::temp_dir().join(format!("store-host-{}", std::process::id())));
+        let root = &dir.0;
+        std::fs::create_dir_all(root).unwrap();
+        let map = root.join("map.json");
+        std::fs::write(&map, r#"{"forges":{"forgejo":"store.example"}}"#).unwrap();
+        assert_eq!(store_host_read(&map).as_deref(), Some("store.example"));
+        std::fs::write(&map, "{}").unwrap();
+        assert_eq!(store_host_read(&map).as_deref(), Some(""));
+        assert_eq!(
+            store_host_read(&root.join("none.json")).as_deref(),
+            Some("")
+        );
+        // NEGATIVE CONTROL: a map that is no JSON object is unreadable, though store_host reads none
+        for bad in ["{not json", "[1]"] {
+            std::fs::write(&map, bad).unwrap();
+            assert_eq!(store_host_read(&map), None, "{bad}");
+            assert_eq!(store_host(&map), "");
+        }
+    }
+
+    #[test]
+    fn a_store_name_is_owner_repo_on_github_and_host_keyed_elsewhere() {
+        assert_eq!(store_name("github.com", "o/r"), "o/r");
+        assert_eq!(store_name("", "o/r"), "o/r");
+        assert_eq!(store_name("Git.Example", "o/r"), "git.example/o/r");
+    }
+
+    /// A Forgejo-canonical checkout (the mirror marker) with no remote on a listed host is Unlisted
+    /// (agent-land's fj-detect stops at exit 2), never GitHub, so nothing falls back to gh.
+    #[test]
+    fn a_marked_checkout_with_no_remote_on_a_listed_host_is_unlisted_never_github() {
+        let root = std::env::temp_dir().join(format!("unlisted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let c = root.join("hc");
+        std::fs::create_dir_all(c.join(".forgejo/workflows")).unwrap();
+        std::fs::write(c.join(MARKERS[0]), "").unwrap();
+        let (dir, state) = (c.to_str().unwrap(), root.join("state"));
+        let hosts = Hosts("elsewhere.example".into());
+        let git_ok = |args: &[&str]| assert!(git(dir, args).is_some(), "git {args:?}");
+        git_ok(&["init", "-q"]);
+        git_ok(&["remote", "add", "origin", "https://github.com/o/hc.git"]);
+        assert_eq!(forge_remote(dir, &hosts, &state), Err(NotForgejo::Unlisted));
+        // NEGATIVE CONTROL: a remote on the listed host is the one it lands on
+        git_ok(&[
+            "remote",
+            "add",
+            "forgejo",
+            "https://elsewhere.example/o/hc.git",
+        ]);
+        assert_eq!(
+            forge_remote(dir, &hosts, &state),
+            Ok(("forgejo".to_string(), "elsewhere.example/o/hc".to_string()))
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // fleet_sessions_prs.bats "so_checkout_store_key" cases, which now run through this function.
+    #[test]
+    fn a_checkout_store_key_is_the_stores_host_for_an_alias_and_owner_repo_for_github() {
+        let root = std::env::temp_dir().join(format!("store-key-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let c = root.join("clone");
+        std::fs::create_dir_all(&c).unwrap();
+        let map = root.join("map.json");
+        std::fs::write(&map, "{\"forges\":{\"forgejo\":\"store.example\"}}\n").unwrap();
+        let (dir, state) = (c.to_str().unwrap(), root.join("state"));
+        let hosts = Hosts("store.example alias.example".into());
+        let git_ok = |args: &[&str]| assert!(git(dir, args).is_some(), "git {args:?}");
+        git_ok(&["init", "-q"]);
+        git_ok(&["remote", "add", "origin", "https://alias.example/o/r.git"]);
+        let key = || checkout_store_key(dir, &hosts, &state, &map);
+        assert_eq!(key().as_deref(), Some("store.example/o/r"));
+        git_ok(&[
+            "remote",
+            "set-url",
+            "origin",
+            "https://store.example/o/r.git",
+        ]);
+        assert_eq!(key().as_deref(), Some("store.example/o/r"));
+        git_ok(&["remote", "set-url", "origin", "https://github.com/o/r.git"]);
+        assert_eq!(key().as_deref(), Some("o/r"));
+        git_ok(&[
+            "remote",
+            "set-url",
+            "origin",
+            "https://git.other.example/o/r.git",
+        ]);
+        assert_eq!(key().as_deref(), Some("git.other.example/o/r"));
+        // no store host in the map: the Forgejo key is kept as the remote names it
+        git_ok(&[
+            "remote",
+            "set-url",
+            "origin",
+            "https://alias.example/o/r.git",
+        ]);
+        assert_eq!(
+            checkout_store_key(dir, &hosts, &state, &root.join("none.json")).as_deref(),
+            Some("alias.example/o/r")
+        );
+        // NEGATIVE CONTROL: no origin and no dir are no key, so no other repo's PRs are read
+        git_ok(&["remote", "remove", "origin"]);
+        assert_eq!(key(), None);
+        assert_eq!(checkout_store_key("", &hosts, &state, &map), None);
+        // a clone whose only remote is `forgejo` (home-config) is named by it (ar-11283)
+        git_ok(&["remote", "add", "forgejo", "https://store.example/o/r.git"]);
+        assert_eq!(key().as_deref(), Some("store.example/o/r"));
+        assert_eq!(origin_repo(dir), "o/r");
+        assert_eq!(
+            forge_remote(dir, &hosts, &state).ok(),
+            Some(("forgejo".to_string(), "store.example/o/r".to_string()))
+        );
+        // NEGATIVE CONTROL: two remotes and no origin name neither
+        git_ok(&["remote", "add", "other", "https://store.example/o/s.git"]);
+        assert_eq!(key(), None);
+        assert_eq!(origin_repo(dir), "");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

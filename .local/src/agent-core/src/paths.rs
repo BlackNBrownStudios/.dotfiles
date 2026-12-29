@@ -39,6 +39,11 @@ fn state_home_from(xdg: Option<PathBuf>, home: Option<PathBuf>) -> PathBuf {
 }
 
 /// A state directory or file whose writer follows XDG: what `$var` names when it is set, else
+/// The cache home: `$XDG_CACHE_HOME`, else `~/.cache`.
+pub fn cache_home() -> PathBuf {
+    env_path("XDG_CACHE_HOME").unwrap_or_else(|| crate::session::home().join(".cache"))
+}
+
 /// `rel` under `state_home()`. The env override a writer reads goes here as `var`, never as a
 /// second join at the call site.
 pub fn state_dir(var: &str, rel: &str) -> PathBuf {
@@ -87,6 +92,17 @@ pub fn expand_home(s: &str) -> PathBuf {
     }
 }
 
+/// `p` exists and opens for reading (bash `[ -r p ]`).
+pub fn readable(p: &Path) -> bool {
+    std::fs::File::open(p).is_ok()
+}
+
+/// `p` is a file with an exec bit (bash `[ -f p ] && [ -x p ]`).
+pub fn executable(p: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
 /// Whether `p` has the store suffix `ext` (`MD`, `JSON`, `JSONL`).
 pub fn has_suffix(p: &Path, ext: &str) -> bool {
     p.extension().is_some_and(|e| e == ext)
@@ -102,6 +118,12 @@ pub fn stem<'a>(name: &'a str, ext: &str) -> &'a str {
     strip_suffix(name, ext).unwrap_or(name)
 }
 
+/// The path's file name without its last extension, "" for a path with none (`Path::file_stem`).
+pub fn file_stem(p: &Path) -> String {
+    p.file_stem()
+        .map_or(String::new(), |s| s.to_string_lossy().into_owned())
+}
+
 /// The folders directly under `dir`, any name, a symlink to one included; none when it cannot be
 /// read.
 pub fn subdirs(dir: &Path) -> Vec<PathBuf> {
@@ -112,6 +134,20 @@ pub fn subdirs(dir: &Path) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| p.is_dir())
         .collect()
+}
+
+/// The files directly under `dir` whose name `keep` passes, sorted by path; none when it cannot be
+/// read.
+pub fn files_named(dir: &Path, keep: impl Fn(&str) -> bool) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(&keep))
+        .collect();
+    out.sort();
+    out
 }
 
 #[cfg(test)]

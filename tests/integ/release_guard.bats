@@ -162,6 +162,19 @@ allowed() { assert_success; assert_output ''; }
   allowed
 }
 
+@test "a write to a GitHub Actions variable is denied, and says to ask" {
+  local c
+  for c in 'gh variable set CI_POOL_SHARDS --body 2' 'gh variable set CI_POOL_CAP -R o/r --body 19' 'gh variable delete CI_POOL_CAP' \
+           'gh variable set X --org o --body 1' 'gh api -X PATCH repos/o/r/actions/variables/CI_POOL_CAP -f value=19' \
+           'gh api repos/o/r/actions/variables -f name=X -f value=1' 'gh api -X PATCH /repositories/1/actions/variables/X -f value=1' \
+           'gh api -X DELETE /organizations/1/actions/variables/X' 'timeout 9 gh variable set X --body 1' \
+           'curl -X PATCH https://api.github.com/repos/o/r/actions/variables/X -d @v.json'; do
+    run at "$T/game" "$c"
+    denied
+    assert_output --partial 'would change a GitHub Actions variable'
+  done
+}
+
 @test "writes to rulesets, environments and keys are denied; reads pass" {
   local c
   for c in 'gh api -X PUT repos/o/r/rulesets/27685858 --input r.json' 'gh api -X PUT repos/o/unity-core-playground/rulesets/27685858 --input key.json' 'gh api repos/o/r/rulesets -f name=x' \
@@ -174,7 +187,8 @@ allowed() { assert_success; assert_output ''; }
   done
   for c in 'gh api repos/o/r/rulesets' 'gh api repos/o/r/environments/steam' 'gh api repos/o/r/keys' 'gh repo deploy-key list' \
            'gh api -X POST repos/o/r/issues -f title=keys' 'curl -X POST https://example.com/keys' 'gh secret set NPM_TOKEN' \
-           'gh variable list -e cut' 'gh api repos/o/r/git/refs -f ref=refs/heads/fix -f sha=abc' 'gh api repos/o/r/git/refs/tags/v0.5.2'; do
+           'gh variable list -e cut' 'gh variable list' 'gh variable get CI_POOL_CAP' 'gh api repos/o/r/actions/variables' \
+           'gh api repos/o/r/git/refs -f ref=refs/heads/fix -f sha=abc' 'gh api repos/o/r/git/refs/tags/v0.5.2'; do
     run at "$T/game" "$c"
     allowed
   done

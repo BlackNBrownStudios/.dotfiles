@@ -5,12 +5,13 @@
 
 use super::due;
 use super::floor;
-use super::reply::{oneline, picked_option};
+use super::reply::picked_option;
 use super::route;
-use super::set::{pair, Pair};
 use super::state::{self, Said};
 use super::sys::{self, Env};
 use super::{err, Say, EX_BAD_CALL, EX_MISSING, EX_REFUSED};
+use crate::store::set::{pair, Pair};
+use crate::store::text::oneline;
 use agent_core::asks::{named_options, pipe_fields, Ask};
 use std::path::Path;
 
@@ -87,27 +88,15 @@ pub(crate) fn pending_set(ask: &Ask) -> Option<String> {
 /// not judged yet or whose call failed. The one list of who may not answer: `answer` refuses by it
 /// and `return` reopens by it. Why (ar-5156): MVGdCe, a look approval the judge sent to the human,
 /// was answered "merge" by an agent; the asking session rightly refused it, and fleet-sessions read
-/// it as STALLED, its only ask answered. Err when the human floor could not be read: `answer`
-/// refuses on it and `return` reopens nothing on it.
-pub(crate) fn agent_refused(
-    env: &Env,
-    ask: &Ask,
-    file: &Path,
-    answer: &str,
-) -> Result<Option<String>, String> {
+/// it as STALLED, its only ask answered.
+pub(crate) fn agent_refused(env: &Env, ask: &Ask, file: &Path, answer: &str) -> Option<String> {
     if let Some(why) = judges_word(ask) {
-        return Ok(Some(why));
+        return Some(why);
     }
     let text = format!("{} {}", ask.get("question"), ask.get("options"));
-    // A floor that could not be read is an Err, never a no, so a broken bridge never lets an agent
-    // answer for the human.
-    match floor::human_floor(env, &text, Some(file), Some(answer)) {
-        Ok(Some(why)) => Ok(Some(format!("it {why}"))),
-        Ok(None) => Ok(floor::sets_words_of(file).map(|why| format!("it {why}"))),
-        Err(rc) => Err(format!(
-            "it could not be checked against the human floor (exit {rc})"
-        )),
-    }
+    floor::human_floor(env, &text, Some(file), Some(answer))
+        .or_else(|| floor::sets_words_of(file))
+        .map(|why| format!("it {why}"))
 }
 
 /// What the ask itself and the judge's verdict say against an agent's answer: an approval, an ask
@@ -158,8 +147,8 @@ fn record_to(env: &Env, file: &Path, by: &str, answer: &str, extra: &[Pair], say
 
 /// Why an agent may not answer this ask, said whole, with the exit it gives, or None when it may:
 /// only a pending ask, and only one `agent_refused` lets through. A refusal exits EX_REFUSED, so a
-/// caller can tell it from a floor that could not be read (EX_MISSING): a refusal is final for an
-/// agent, a broken check is not (ar-10142).
+/// caller can tell it from an ask that is no longer pending (EX_MISSING): a refusal is final for an
+/// agent (ar-10142).
 fn agent_may_not(env: &Env, ask: &Ask, f: &Path, id: &str, said: &str) -> Option<(i32, String)> {
     let st = ask.get("status");
     if st != "pending" {
@@ -168,11 +157,8 @@ fn agent_may_not(env: &Env, ask: &Ask, f: &Path, id: &str, said: &str) -> Option
             format!("agent-ask: {id} is {st}; an agent answer does not replace one"),
         ));
     }
-    let (rc, mine) = match agent_refused(env, ask, f, said) {
-        Ok(why) => (EX_REFUSED, why?),
-        Err(why) => (EX_MISSING, why),
-    };
-    Some((rc, format!("agent-ask: {id} needs the human ({mine}); it stays pending for them (agent-ask recommend {id} <option> sets your pick; if what it asks for is done already, agent-ask check {id} '<command that exits 0 once it is>' answers it on that proof)")))
+    let mine = agent_refused(env, ask, f, said)?;
+    Some((EX_REFUSED, format!("agent-ask: {id} needs the human ({mine}); it stays pending for them (agent-ask recommend {id} <option> sets your pick; if what it asks for is done already, agent-ask check {id} '<command that exits 0 once it is>' answers it on that proof)")))
 }
 
 /// Queue a human answer beside the judge's or a hold's. One while the judge's own delivery still
@@ -199,6 +185,8 @@ fn beside_blocked(env: &Env, f: &Path, id: &str, say: Say) -> bool {
     true
 }
 
+/// `human_answer` is the lasting copy: delivery clears `delivery_answer`, and `judge_override` holds
+/// only the first option they named, so a later or free-text answer had nowhere to stay (ar-10766).
 fn queue_beside(env: &Env, f: &Path, said: &str) {
     let now = env.now_iso();
     sys::fm_set(
@@ -207,6 +195,7 @@ fn queue_beside(env: &Env, f: &Path, said: &str) {
             ("delivery", "queued"),
             ("delivery_at", &now),
             ("delivery_answer", said),
+            ("human_answer", said),
         ],
     );
     env.changed();
@@ -346,6 +335,12 @@ pub(crate) fn review(env: &Env, file: &Path, text: &str, place: &str) {
                     ("judge_override_at", &now),
                 ],
             );
+            // Newer than any answer they gave before it; kept leaves the judge's standing. On a
+            // pending ask their full words become the ask's own answer, so no copy is made.
+            if !pending {
+                let over = if other { pick.as_str() } else { "" };
+                sys::fm_set(file, &[("human_answer", over)]);
+            }
             env.changed();
             // A standing order's answer is the human's own rule, not a judge cell: nothing to demote.
             if other && ask.get("standing_order").is_empty() {

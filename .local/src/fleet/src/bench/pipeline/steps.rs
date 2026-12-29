@@ -11,7 +11,6 @@ pub(super) struct Reads {
     pub(super) runners: HashSet<String>,
     pub(super) ingest: Option<Ingest>,
     pub(super) intake: Value,
-    pub(super) limits: Value,
     pub(super) stop: Value,
     pub(super) items: Option<Vec<Value>>,
     pub(super) done: Option<Vec<Value>>,
@@ -24,7 +23,6 @@ pub(super) struct Reads {
     /// the dispatch passes of the 24h before t, each with its epoch
     pub(super) passes: Option<Vec<(i64, Value)>>,
     pub(super) profile: String,
-    pub(super) low_water: Value,
     pub(super) holder: String,
 }
 
@@ -54,7 +52,7 @@ fn key2(v: &Value, a: &str, b: &str) -> String {
     format!("{}:{}", v.at(a).text(), v.at(b).text())
 }
 
-/// A dispatch pass in a few words: a start (on a floor or not), else the gate pass_record wrote.
+/// A dispatch pass in a few words: a start (on a floor or not), else the gate dispatch/pass_lines.rs wrote.
 fn pass_why(p: &Value) -> Value {
     if p.at("outcome").as_str() == Some("WORKED") {
         return st(if p.at("floor").truthy() {
@@ -185,8 +183,7 @@ fn backlog_step(r: &Reads) -> Option<Step> {
         .iter()
         .filter(|x| {
             x.at("profile").as_str() == Some(r.profile.as_str())
-                && x.at("owner").as_str() == Some("agent")
-                && x.at("automation") != &Value::Bool(false)
+                && crate::bench::board::agent_row(x)
                 && matches!(x.at("state").as_str(), Some("open" | "doing"))
                 && !live.contains(&key2(x, "project", "id"))
         })

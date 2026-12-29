@@ -28,6 +28,18 @@ elif [[ "$PAYLOAD" == *UserPromptSubmit* ]]; then
   exit 0
 fi
 
+# One size budget, here and nowhere else. Past Claude Code's ~10 KB hook-output cap the
+# whole preflight is saved to a file and the model gets a 2 KB preview, which on
+# 2026-11-02 was the anchor header and one decisions entry: board, focus, lessons,
+# plans, commits and PRs never arrived. So sections go in priority order, and the first
+# one that would take the total past the budget is left out with everything after it,
+# named on a final line with where to read it. The reserve keeps that line inside the
+# budget too. The first prompt's lessons, plans and hub pages keep to it as well. Bytes,
+# not characters: the emoji are 4 bytes each.
+PREFLIGHT_BUDGET=9000
+PREFLIGHT_RESERVE=400
+bytes() { local LC_ALL=C; printf '%s' "${#1}"; }
+
 # Lessons and plans for the first prompt. SessionStart sees only the cwd, branch and queue title, so a hand
 # session on main got lessons matched to none of its work; the first prompt says what the work is.
 # On the first UserPromptSubmit of a session only: the top 3 of `lessons pick --matched` against
@@ -40,8 +52,57 @@ SHOWN_DIR="${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/lessons-shown}"
 valid_sid() { [ -n "$1" ] && [ "${1//[^A-Za-z0-9_-]/}" = "$1" ]; }
 # A queue item's title from its `agent-queue show --json`, less the "<plan> P<n>: " prefix.
 item_title() { jq -r '.title // empty' <<<"$1" 2>/dev/null | sed -E 's/^[a-z0-9-]+ P[0-9]+: //' || true; }
+# Hub pages for the first prompt: the compiled knowledge pages (`kblab knowledge`) the work matches, so a
+# session learns one exists and opens it on demand (3 of 1,522 sessions opened one in a week, the plan's
+# count). Tuning: knowledge-hint.conf beside this hook; without it, no hint. P5 of the plan that file
+# names keeps or deletes this on the hub-opens KPI; the line's prefix marks the sessions shown one.
+KNOWLEDGE_HINT_CONF="${KNOWLEDGE_HINT_CONF:-$(dirname "$0")/knowledge-hint.conf}"
+# knowledge_hint <query> <project> -> one "Hub page for this work:" line per page the query's first
+# QUERY_WORDS distinct words score above MIN_SCORE, at most MAX_PAGES, each with its summary. Only
+# core/ pages and the project's own (projects/<project>/) count: health, finance, other projects' and
+# reference pages never show. A failed or slow kblab call prints nothing and says so on stderr.
+knowledge_hint() {
+  local query k v min="" words="" max="" chars="" secs="" rows names name summary list line out="" rc=0
+  [ -r "$KNOWLEDGE_HINT_CONF" ] && command -v kblab >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1 || return 0
+  # The last line counts with or without its newline.
+  while IFS='=' read -r k v || [ -n "$k" ]; do
+    case "$k" in MIN_SCORE) min=$v ;; QUERY_WORDS) words=$v ;; MAX_PAGES) max=$v ;; SUMMARY_CHARS) chars=$v ;; TIMEOUT_S) secs=$v ;; esac
+  done < "$KNOWLEDGE_HINT_CONF"
+  [[ "$min" =~ ^[0-9]+(\.[0-9]+)?$ && "$secs" =~ ^[0-9]+(\.[0-9]+)?$ && "$words$max$chars" =~ ^[0-9]+$ && -n "$words" && -n "$max" && -n "$chars" ]] ||
+    { echo "session-preflight: $KNOWLEDGE_HINT_CONF lacks a number for one of its keys, so no hub page is named" >&2; return 0; }
+  query=$(tr -s '[:space:]' '\n' <<<"$1" | awk -v n="$words" 'NF && !seen[$0]++ { printf "%s%s", (k++ ? " " : ""), $0; if (k == n) exit }')
+  [ -n "$query" ] || return 0
+  # 20 sections, so pages the filter below drops (other projects', subjects') cannot crowd out a core one.
+  rows=$(timeout "$secs" kblab knowledge search --json -n 20 -- "$query" 2>/dev/null) || rc=$?
+  # bounded: min and max are numbers the conf check above passed
+  names=$(jq -r --argjson min "$min" --argjson max "$max" --arg own "projects/$2/" '
+    [.[] | select(.score > $min and ((.name | startswith("core/")) or (.name | startswith($own)))) | .name]
+    | reduce .[] as $n ([]; if index([$n]) then . else . + [$n] end) | .[:$max][]' <<<"$rows" 2>/dev/null) || { [ "$rc" != 0 ] || rc=1; }
+  if [ "$rc" != 0 ]; then
+    echo "session-preflight: kblab knowledge search failed or took over ${secs} s (exit $rc), so no hub page is named" >&2
+    return 0
+  fi
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    # A page whose summary cannot be read is still named, without it.
+    if ! list=$(timeout "$secs" kblab knowledge list "${name%/*}" --json 2>/dev/null) ||
+       ! summary=$(jq -r --arg n "$name" 'first(.[] | select(.name == $n) | .summary // "") | gsub("\\s+"; " ")' <<<"$list" 2>/dev/null); then
+      echo "session-preflight: kblab knowledge list ${name%/*} failed or took over ${secs} s, so $name is named without its summary" >&2
+      summary=""
+    fi
+    # Cut at the last word end before the limit (a cut that falls on one keeps its last word).
+    if [ "${#summary}" -gt "$chars" ]; then
+      local cut="${summary:0:$chars}"
+      [ "${summary:$chars:1}" = " " ] || [[ "$cut" != *" "* ]] || cut="${cut% *}"
+      summary="${cut% }..."
+    fi
+    line="Hub page for this work: \`kblab knowledge show $name\`${summary:+: $summary}"
+    out+="${out:+$'\n'}$line"
+  done <<<"$names"
+  [ -z "$out" ] || printf '%s\n' "$out"
+}
 first_prompt_lessons() {
-  local sid="$EVENT_SID" prompt project file pick query on="the first prompt"
+  local sid="$EVENT_SID" prompt project file pick query item_json="" hint on="the first prompt"
   [ -n "$SHOWN_DIR" ] || return 0
   valid_sid "$sid" && [ ! -e "$SHOWN_DIR/$sid.done" ] || return 0
   # The ranker reads the first 12 distinct words, so 2000 chars is plenty and keeps a pasted log
@@ -52,7 +113,6 @@ first_prompt_lessons() {
   { mkdir -p "$SHOWN_DIR" && : > "$SHOWN_DIR/$sid.done"; } 2>/dev/null || return 0
   # shellcheck disable=SC2064 # sid is a plain token (valid_sid), fixed now on purpose
   trap "rm -f '$SHOWN_DIR/$sid'" EXIT
-  command -v lessons >/dev/null 2>&1 || return 0
   project=$(resolve_project_name "$PROJECT_DIR")
   file="$(store lessons)/$project.md"
   # A dispatched session's lessons match its item's title, as SessionStart's do: its first prompt is
@@ -63,7 +123,8 @@ first_prompt_lessons() {
   query="$prompt"
   if [ -n "${AGENT_QUEUE_ITEM:-}" ] && command -v agent-queue >/dev/null 2>&1; then
     on="its queue item's title"
-    query=$(item_title "$(AGENT_QUEUE_LOCK_WAIT=1 agent-queue show "$AGENT_QUEUE_ITEM" --json 2>/dev/null || true)")
+    item_json=$(AGENT_QUEUE_LOCK_WAIT=1 agent-queue show "$AGENT_QUEUE_ITEM" --json 2>/dev/null || true)
+    query=$(item_title "$item_json")
     # A missed lookup (the queue lock is busy) leaves this prompt unspent, so the next one tries
     # once more; an item that never resolves (reaped, no title) then gets none, not the brief's.
     if [ -z "$query" ]; then
@@ -74,7 +135,8 @@ first_prompt_lessons() {
       return 0
     fi
   fi
-  pick=$(lessons pick -n 3 --matched "$file" "$query" 2>/dev/null || true)
+  pick=""
+  ! command -v lessons >/dev/null 2>&1 || pick=$(lessons pick -n 3 --matched "$file" "$query" 2>/dev/null || true)
   # `lessons log` counts the lines after the header, so the header says how many are left.
   pick=$(awk -v sf="$SHOWN_DIR/$sid" -v on="$on" 'BEGIN { while ((getline l < sf) > 0) seen[l] = 1 }
     NR == 1 { next }
@@ -93,6 +155,16 @@ first_prompt_lessons() {
   [ -z "$plans" ] ||
     plans="## Plans whose titles match the first prompt (a question about past work: run \`sessions plans <topic>\` and read the Phases and Results first)"$'\n'"$plans"
   pick="$pick${pick:+${plans:+$'\n'}}$plans"
+  # Not for a canary: the context ablation's full condition (fleet-bench canary ablate) scores runs
+  # against the context its first ones had, and the hub pages were not in it (ar-11588).
+  if [ "$(jq -r '.from // empty' <<<"$item_json" 2>/dev/null)" != canary ]; then
+    hint=$(knowledge_hint "$query" "$project")
+    if [ -n "$hint" ] && [ $(( $(bytes "$pick") + $(bytes "$hint") + 1 + PREFLIGHT_RESERVE )) -le "$PREFLIGHT_BUDGET" ]; then
+      pick="$pick${pick:+$'\n'}$hint"
+    elif [ -n "$hint" ]; then
+      echo "session-preflight: the first prompt's lessons and plans leave no room in the ${PREFLIGHT_BUDGET} B budget, so no hub page is named" >&2
+    fi
+  fi
   [ -n "$pick" ] || return 0
   jq -nc --arg c "$pick" '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $c}}'
 }
@@ -110,14 +182,6 @@ ANCHOR_LIB="$(dirname "$0")/anchor-lib.sh"
 if [ -r "$ANCHOR_LIB" ]; then
   # shellcheck source=/dev/null
   . "$ANCHOR_LIB"
-fi
-# Startup timing, guarded the same way; without it the marks are no-ops.
-STARTUP_LIB="$(dirname "$0")/startup-telemetry.sh"
-if [ -r "$STARTUP_LIB" ]; then
-  # shellcheck source=/dev/null
-  . "$STARTUP_LIB"
-else
-  startup_mark() { :; }; startup_record() { :; }
 fi
 PROJECT_NAME=$(resolve_project_name "$PROJECT_DIR")
 LESSONS_STORE="$(store lessons)"
@@ -138,26 +202,44 @@ if [ -f "$PROJECT_MAP" ] && command -v jq >/dev/null 2>&1; then
   PROJECT_PATHFILTER=$(jq -r --arg n "$PROJECT_NAME" '.trackers[$n].path // empty' "$PROJECT_MAP" 2>/dev/null || true)
 fi
 
-# The SessionStart payload's `source`: startup|resume|compact.
+# The SessionStart payload's `source`: startup|resume|compact|clear|fork.
 HOOK_SOURCE="" HOOK_SID=""
 if [ -n "$PAYLOAD" ] && command -v jq >/dev/null 2>&1; then
   read -r HOOK_SOURCE HOOK_SID < <(jq -r '"\(.source // "-") \(.session_id // "")"' <<<"$PAYLOAD" 2>/dev/null) || true
   [ "$HOOK_SOURCE" != - ] || HOOK_SOURCE=""
 fi
+# The session's own cargo runs get this host's build job count (build_jobs in build-scope.sh), written to
+# the file Claude Code sources before each Bash command; a count already set wins, and with no count the
+# session starts all the same. Why: at cargo's default, a job for every CPU, the overlapping builds of
+# about 9 sessions paged NodeLoadHigh on razer-laptop (2026-12-21, ar-11107).
+BUILD_SCOPE_LIB="${BUILD_SCOPE_LIB:-$(dirname "$(realpath "$0")")/../../.local/lib/build-scope.sh}"
+if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -z "${CARGO_BUILD_JOBS:-}" ] && ! grep -qs '^export CARGO_BUILD_JOBS=' "$CLAUDE_ENV_FILE"; then
+  # shellcheck source=../../.local/lib/build-scope.sh
+  if jobs=$(. "$BUILD_SCOPE_LIB" 2>/dev/null && build_jobs) && [ -n "$jobs" ]; then
+    echo "export CARGO_BUILD_JOBS=$jobs" >>"$CLAUDE_ENV_FILE" || true
+  else
+    echo "session-preflight: no build job count from $BUILD_SCOPE_LIB, so cargo runs at its default here" >&2
+  fi
+fi
+# A /clear or a fork starts a new session id, so it needs the count above and nothing more.
+case $HOOK_SOURCE in clear | fork) exit 0 ;; esac
 # Preserve the first snapshot across resume and compaction.
 if [ -n "$HOOK_SID" ]; then
   python3 "$(dirname "$0")/stop-session-changes.py" start "$PROJECT_DIR" "$HOOK_SID" 2>/dev/null || true
 fi
-startup_mark setup
 
-# The fleet state document's reader, for a hold's setter below and the open-session count further
-# down: one staleness rule (state_stale_secs). Guarded as the libs above: without it, said on
-# stderr, neither is shown.
-FLEET_STATE_DOC_LIB="${FLEET_STATE_DOC_LIB:-$(dirname "$(realpath "$0")")/../../.local/lib/fleet-state-doc.sh}"
-FLEET_STATE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
-if [ -f "$FLEET_STATE" ] && command -v jq >/dev/null 2>&1; then
-  # shellcheck source=../../.local/lib/fleet-state-doc.sh
-  . "$FLEET_STATE_DOC_LIB" 2>/dev/null || echo "session-preflight: no $FLEET_STATE_DOC_LIB, so open sessions and a hold's live setter are not shown" >&2
+# The fleet state document, for a hold's setter below and the open-session count further down:
+# one staleness rule, FLEET_STALE from `agent-core state stale-secs`. Guarded as the libs above:
+# without agent-core, said on stderr, neither is shown.
+PREFLIGHT_AGENT_CORE="${PREFLIGHT_AGENT_CORE:-$(dirname "$(realpath "$0")")/../../.local/bin/agent-core}"
+FLEET_STATE="" FLEET_STALE=""
+if ! FLEET_STATE="$("$PREFLIGHT_AGENT_CORE" state file 2>/dev/null)"; then
+  FLEET_STATE=""
+  echo "session-preflight: no $PREFLIGHT_AGENT_CORE, so open sessions and a hold's live setter are not shown" >&2
+elif [ -f "$FLEET_STATE" ] && command -v jq >/dev/null 2>&1; then
+  # -1 (and why, on stderr) when state.conf has no number: shown as no document
+  FLEET_STALE="$("$PREFLIGHT_AGENT_CORE" state stale-secs)"
+  [ "$FLEET_STALE" -ge 0 ] 2>/dev/null || FLEET_STALE=""
 fi
 
 # hold_setter_live <by> -> " (setter live: <target>, message it ...)" when a hold's by: name is a
@@ -165,13 +247,12 @@ fi
 # dotfiles:1 without the server), a Claude session id or a label (coordinator). Rows are read as
 # the open-session count reads them: a finished bucket or PARKED is gone, a row with a host is
 # another machine's, and this session is not its own setter. A document older than
-# state_stale_secs or a missing one says nothing, so a stale row never claims a live setter.
+# FLEET_STALE or a missing one says nothing, so a stale row never claims a live setter.
 hold_setter_live() {
   local by="$1" live
-  { [ -n "$by" ] && [ "$by" != human ] && [ -f "$FLEET_STATE" ] && declare -F state_stale_secs >/dev/null \
-    && command -v jq >/dev/null 2>&1; } || return 0
+  { [ -n "$by" ] && [ "$by" != human ] && [ -n "$FLEET_STALE" ]; } || return 0
   # bounded: an epoch second, a count and one name
-  live="$(jq -r --arg by "$by" --arg me "${HOOK_SID:-}" --argjson now "$(date +%s)" --argjson age "$(state_stale_secs)" '
+  live="$(jq -r --arg by "$by" --arg me "${HOOK_SID:-}" --argjson now "$(date +%s)" --argjson age "$FLEET_STALE" '
     select($now - (.generated_epoch // 0) <= $age)
     | ((.vocab.finished // []) + ["PARKED"]) as $gone
     | [.sessions[]? | select((.harness // "claude") == "claude" and .host == null
@@ -313,7 +394,6 @@ HEADER=$(
     echo
   fi
 )
-startup_mark header
 
 # Everything below HEADER is a SECTION, built into its own variable and then assembled
 # in priority order under one byte budget (see the end of the file). Each one keeps the
@@ -336,7 +416,6 @@ if [ -f "$ANCHOR_FILE" ]; then
     echo "=== end anchor ==="
   )
 fi
-startup_mark facts
 
 # No board block: the backlog is `notes board`, a session never needs a pile of other rows at turn 1,
 # and the ones it printed were other projects' (the dotfiles repo joins to two lab projects).
@@ -350,17 +429,17 @@ startup_mark facts
 # sibling worktree (`dotfiles-agent-7`) counts, not only this checkout (ar-3879); a session in
 # this checkout or below it counts too, for an app whose name differs from its repo's. Only this
 # host's sessions; the document's own `vocab` says which buckets are finished, and PARKED is left
-# out too, as its claude is gone. A state file older than state_stale_secs shows nothing,
+# out too, as its claude is gone. A state file older than FLEET_STALE shows nothing,
 # since a stopped writer would count sessions long closed. The project is the cwd's (a monorepo
 # root resolves by branch, so a sibling on another app's branch is missed: a count, not a lock),
 # and the reserved `_unscoped` matches by checkout only, since its sessions are unrelated. No
 # session id (a manual run): no line, since the session could not leave itself out.
-# Guarded as the libs above: a missing fleet-state-doc.sh skips this block (sourced once, near the top).
+# Guarded as the libs above: no FLEET_STALE (no agent-core, document or jq) skips this block.
 SEC_OPEN=""
-if [ -n "$HOOK_SID" ] && [ -f "$FLEET_STATE" ] && declare -F state_stale_secs >/dev/null; then
+if [ -n "$HOOK_SID" ] && [ -n "$FLEET_STALE" ]; then
   # bounded: an epoch second or a count
   SEC_OPEN=$(jq -r --arg cwd "$(realpath "$PROJECT_DIR" 2>/dev/null || printf '%s' "$PROJECT_DIR")" \
-    --arg proj "$([ "$PROJECT_NAME" = _unscoped ] || printf '%s' "$PROJECT_NAME")" --arg me "$HOOK_SID" --argjson now "$(date +%s)" --argjson age "$(state_stale_secs)" '
+    --arg proj "$([ "$PROJECT_NAME" = _unscoped ] || printf '%s' "$PROJECT_NAME")" --arg me "$HOOK_SID" --argjson now "$(date +%s)" --argjson age "$FLEET_STALE" '
     select($now - (.generated_epoch // 0) <= $age)
     | ((.vocab.finished // []) + ["PARKED"]) as $gone
     | [.sessions[]? | select((.session_id | type) == "string" and .session_id != $me
@@ -375,7 +454,6 @@ if [ -n "$HOOK_SID" ] && [ -f "$FLEET_STATE" ] && declare -F state_stale_secs >/
       + " - `fleet-sessions` lists them."
     ' "$FLEET_STATE" 2>/dev/null) || SEC_OPEN=""
 fi
-startup_mark open
 
 # No Focus block: today's `## Focus` is the human's list, and every session paid about
 # 850 chars of turn 1 (629 of 630 sessions, 2026-11-05) to be told it was not theirs.
@@ -401,7 +479,7 @@ if [ -n "${AGENT_QUEUE_ITEM:-}" ] && command -v agent-queue >/dev/null 2>&1; the
     ITEM_ROW=$(jq -r '.row // empty' <<<"$ITEM_JSON" 2>/dev/null || true)
     SEC_TASK="Your queue item: $AGENT_QUEUE_ITEM${ITEM_ROW:+ (board row $ITEM_ROW)}: $ITEM_TITLE"
     # Its comments (agent-queue comment), the last five: a hand resume or a compaction reads them here, where
-    # the dispatch brief's own copy (item_comments) is gone from the context.
+    # the dispatch brief's own copy (brief.rs) is gone from the context.
     ITEM_COMMENTS=$(jq -r '[(.comments // [])[]] | .[-5:] | .[] | "  \(.at) \(.by): \(.text)"' <<<"$ITEM_JSON" 2>/dev/null || true)
     [ -z "$ITEM_COMMENTS" ] || SEC_TASK+=$'\n'"Comments on it, oldest first (no cutoff here: one you already acted on may be listed; the newest wins); a human comment is a direction to follow:"$'\n'"$ITEM_COMMENTS"
   fi
@@ -421,7 +499,6 @@ SEC_LESSONS="$PICK" PARENT_BODY="${PARENT_PICK#*$'\n'}"
 [ -z "$PARENT_PICK" ] ||
   SEC_LESSONS+="${PICK:+$'\n'}Parent (repo-wide) lessons from $PARENT_LESSONS:"$'\n'"  ${PARENT_BODY//$'\n'/$'\n'  }"
 SEC_PLANS=$(declare -F anchor_section >/dev/null 2>&1 && anchor_section "$ANCHOR_FILE" '^Active plans' || true)
-startup_mark lessons
 
 # Commits only for one app of a monorepo, scoped to its subtree. Claude Code's own
 # gitStatus already lists the repo's last 5 commits in every session that ran this
@@ -438,7 +515,6 @@ if [ -n "$PROJECT_PATHFILTER" ] && git -C "$PROJECT_DIR" rev-parse --git-dir >/d
     git log --oneline -5 -- ":(top)$PROJECT_PATHFILTER" 2>/dev/null | sed 's/^/  /' || true
   )
 fi
-startup_mark git
 
 # Yesterday: on the first hand startup of this project in a local day, the phases the newest
 # earlier day-log record left unfinished here and the count of the project's open PRs, so a morning
@@ -483,18 +559,6 @@ if [ "$HOOK_SOURCE" = startup ] && [ -z "${AGENT_QUEUE_ITEM:-}" ] && [ -n "${XDG
       ' "${earlier[@]}" 2>/dev/null) || SEC_YESTERDAY=""
   fi
 fi
-startup_mark yesterday
-
-# One size budget, here and nowhere else. Past Claude Code's ~10 KB hook-output cap the
-# whole preflight is saved to a file and the model gets a 2 KB preview, which on
-# 2026-11-02 was the anchor header and one decisions entry: board, focus, lessons,
-# plans, commits and PRs never arrived. So sections go in priority order, and the first
-# one that would take the total past the budget is left out with everything after it,
-# named on a final line with where to read it. The reserve keeps that line inside the
-# budget too. Bytes, not characters: the emoji are 4 bytes each.
-PREFLIGHT_BUDGET=9000
-PREFLIGHT_RESERVE=400
-bytes() { local LC_ALL=C; printf '%s' "${#1}"; }
 
 CONTEXT="$HEADER"
 OMITTED=""
@@ -529,7 +593,5 @@ fi
 [ -n "$OMITTED" ] && CONTEXT+=$'\n\n'"+ omitted to fit the ${PREFLIGHT_BUDGET} B turn-1 budget: $OMITTED"
 CONTEXT+=$'\n'"==="
 
-startup_mark render
-startup_record session-preflight "$HOOK_SID" "$HOOK_SOURCE" "$PROJECT_NAME"
-
 jq -n --arg ctx "$CONTEXT" '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:$ctx}}'
+# Rust or bash: Rust: joins over the session registry, its transcripts and the stores a session starts from | carried by: outbox: the session registry readers in Rust | system: sessions

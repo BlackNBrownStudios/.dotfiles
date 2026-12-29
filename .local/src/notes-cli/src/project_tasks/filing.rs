@@ -4,29 +4,24 @@ use super::*;
 use crate::admission;
 
 /// Put `block` at the end of the human sheet's `## Inbox` (creating the sheet and the section
-/// as needed) and wake the triager. Lines already in the inbox are not written twice, so a
-/// writer that stopped part way can run again. Returns the sheet.
+/// as needed) and wake the triager. A line already in the inbox ([`inbox_twin`]) is not written
+/// twice, so a writer that stopped part way can run again. Returns the sheet and the inbox line
+/// that holds `block`: its first line, or the twin it kept.
 pub(crate) fn inbox_put(
     p: &Profile,
     proj_dir: &Path,
     name: &str,
     block: &[String],
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, String)> {
     let path = ensure_task_sheet(proj_dir, name)?;
     let content = fs::read_to_string(&path)?;
-    let have: Vec<String> = sheet::inbox_lines(&content)
-        .into_iter()
-        .map(|l| l.raw)
-        .collect();
-    if block
-        .first()
-        .is_some_and(|b| have.contains(&b.trim_end().to_string()))
-    {
-        return Ok(path);
+    let first = block.first().map_or("", |b| b.trim_end());
+    if let Some(twin) = inbox_twin(&sheet::inbox_lines(&content), first) {
+        return Ok((path, twin));
     }
     write_sheet(&path, &sheet::put_in_inbox(&content, block))?;
     inbox_changed(p);
-    Ok(path)
+    Ok((path, first.to_string()))
 }
 
 /// The file every inbox writer touches, the event the triager's path unit waits on:
@@ -55,6 +50,10 @@ pub const EXIT_INBOXED: i32 = 4;
 
 /// The `--origin` of a plan's phases: a row its plan already approved (`agent-queue add --plan`).
 pub(crate) const ORIGIN_PLAN: &str = "plan";
+
+/// The `--origin` of agent-land's record row: a PR it merged for an item with no board row, filed
+/// and closed in the same landing ([`Writer::landed_row`]).
+pub(crate) const ORIGIN_LANDED: &str = "agent-land";
 
 /// The origins an outbox line carries as `#origin/<name>`: agent-queue's own rows, a plan's phase
 /// and an item's story row, whose `filed` event the plan-phase gate reads once inbox-triage files
@@ -182,6 +181,16 @@ pub struct Writer {
 }
 
 impl Writer {
+    /// The one word a `## Dropped` stamp names this writer by: `human` at a terminal, else the
+    /// vouched runner, else `agent`.
+    pub(crate) fn stamp_name(self) -> String {
+        if self.person {
+            "human".into()
+        } else {
+            self.name.unwrap_or_else(|| "agent".into())
+        }
+    }
+
     /// This process's writer, from its environment and its parent's argv.
     pub fn from_env(origin: Option<&str>) -> Writer {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
@@ -362,9 +371,12 @@ impl Writer {
     /// The writers the evidence gate holds: a writer filing its own row while triage is off, as
     /// triage gates every follow-up (`followup_refusal`), unless the row is a carried origin's (a
     /// plan's phase, a story row) and its `notes-gate-hand-tool` row is on: that pass is keyed on
-    /// the origin alone, on either path. A person is never gated (`--want` is the gate's own row).
+    /// the origin alone, on either path. A person is never gated (`--want` is the gate's own row),
+    /// nor agent-land's record row of a merged PR ([`Writer::landed_row`]).
     pub(super) fn gated(&self) -> bool {
-        self.self_files() && !(self.carried() && admission::exempt(admission::GATE_HAND_TOOL))
+        self.self_files()
+            && !(self.carried() && admission::exempt(admission::GATE_HAND_TOOL))
+            && !self.landed_row()
     }
 
     /// The writers held to triage's grammar before they write ([`session_grammar`], the board's
@@ -378,10 +390,12 @@ impl Writer {
     /// already on the board passes, each by its row of admission.json: the person at a terminal
     /// (`notes-pause-person`), agent-queue's story row of an item already started
     /// (`notes-pause-story`, `ingest::ORIGIN_STORY`) and a plan's phase (`notes-pause-plan`,
-    /// [`ORIGIN_PLAN`]), whose plan is already approved.
+    /// [`ORIGIN_PLAN`]), whose plan is already approved. agent-land's record row of a merged PR is
+    /// no work at all ([`Writer::landed_row`]).
     pub(super) fn held_by_pause(&self) -> bool {
         let skipped = (self.person && admission::exempt(admission::PAUSE_PERSON))
-            || carried_unpaused(self.name.as_deref());
+            || carried_unpaused(self.name.as_deref())
+            || self.landed_row();
         !skipped
     }
 
@@ -616,7 +630,7 @@ pub(super) fn inbox_followup(
     details: &[String],
 ) -> Result<i32> {
     overlap(p, name, text, writer);
-    let text = &without_origin(text);
+    let text = &crate::reasons::priced(&without_origin(text))?;
     let board = lane == Lane::Agent && !crate::epics::is_epic(text);
     let agent = if board { "#agent " } else { "" };
     let want = want.map(|w| format!(" #want/{w}")).unwrap_or_default();
@@ -756,6 +770,7 @@ pub(super) fn new_rows(
     let mut block = Vec::new();
     for (k, text) in texts.iter().enumerate() {
         let typed = md::one_priority(&format!("- [ ] {}", text.trim()));
+        let typed = crate::reasons::priced(&typed)?;
         crate::reasons::refuse_bad("", &typed)?;
         crate::at_gate::refuse_unread("", &typed)?;
         let typed = relinked_row(&ix, typed);
@@ -852,7 +867,8 @@ pub(crate) struct Filing {
     pub how: How,
 }
 
-/// The two ways an inbox line leaves.
+/// The two ways an inbox line becomes board rows. A line that asks for none leaves by
+/// `ptask <name> inbox drop` ([`inbox_drop`]).
 pub(crate) enum How {
     /// File it as these typed rows (more than one splits a pile; none files a typed line as
     /// written), aimed at `to`, each with `details` under it.
@@ -863,20 +879,17 @@ pub(crate) enum How {
     },
     /// It duplicates this open row: its words join that row as a detail line.
     Dup(String),
-    /// It asks for no row: the line leaves the inbox, recorded as `dropped` with the why.
-    Skip,
 }
 
-/// The 1-based sheet line of the inbox line `pick` names: the first whose text holds its words,
-/// or with `--exact` the one [`exact_line`] names.
-fn inbox_line(pick: &Pick, content: &str) -> Result<Option<usize>> {
-    let lines = sheet::lines_in(content, sheet::INBOX);
+/// The 1-based sheet line of the line of `lines` that `pick` names: the first whose text holds
+/// its words, or with `--exact` the one [`exact_line`] names.
+pub(crate) fn picked_line(pick: &Pick, lines: &[sheet::InboxLine]) -> Result<Option<usize>> {
     match pick {
         Pick::Words(q) | Pick::Id(q) => Ok(lines
             .iter()
             .find(|l| l.text.to_lowercase().contains(q.as_str()))
             .map(|l| l.line)),
-        Pick::Exact(whole) => exact_line(&lines, whole),
+        Pick::Exact(whole) => exact_line(lines, whole),
     }
 }
 
@@ -964,19 +977,15 @@ pub(super) fn file_via(
     let Some((src, content)) = sheet_and_content(p, name)? else {
         bail!("'{name}' has no task sheet, so no inbox");
     };
-    let at = inbox_line(pick, &content)?;
+    let at = picked_line(pick, &sheet::inbox_lines(&content))?;
     let Some((rest, line)) = at.and_then(|n| sheet::take_inbox(&content, |l| l.line == n)) else {
         eprintln!("no inbox line matches '{pick}' in {name}");
         return Ok(1);
     };
-    if matches!(how.how, How::Skip) {
-        return drop_line(p, log, name, &src, &rest, &line, how);
-    }
     let as_is = files_as_written(&how.how);
     let details = filing_details(&line, as_is);
     let dest = resolve_dest(p, name, how, &line.text, &src, &rest)?;
-    let linked = pass.linked().is_some();
-    let dup_id = dup_target(&how.how, as_is, linked, &dest.base, &line);
+    let dup_id = dup_target(&how.how, as_is, pass.linked(), &dest.base, &line);
     let spec = RowSpec::of(&how.how, &details, as_is);
     let (new_dest, written) = match (dup_id.as_deref(), spec) {
         (Some(id), _) => join_row(&dest.base, &dest.path, id, &details)?,
@@ -992,7 +1001,7 @@ pub(super) fn file_via(
                 return Ok(EXIT_INBOXED);
             }
         },
-        (None, None) => unreachable!("a dup names its row and a skip returned above"),
+        (None, None) => unreachable!("a dup names its row"),
     };
     let filed = Filed {
         new_dest,
@@ -1001,26 +1010,7 @@ pub(super) fn file_via(
     };
     commit_filing(log, name, &src, &rest, &dest, &filed)?;
     report_filing(p, name, how, &line, &dest, &filed);
-    Ok(0)
-}
-
-/// The skip: `rest` (the sheet without `line`) written in one write, and a `dropped` event with
-/// the sweep's why.
-fn drop_line(
-    p: &Profile,
-    log: &Logger,
-    name: &str,
-    src: &Path,
-    rest: &str,
-    line: &sheet::InboxLine,
-    how: &Filing,
-) -> Result<i32> {
-    write_sheet(src, rest)?;
-    let mut ev = crate::ingest::Event::new("dropped", name, "", &line.text);
-    ev.why = crate::ingest::set(how.why.as_deref());
-    crate::ingest::record(p, &ev);
-    log.info("ptask", &format!("dropped from {name}'s inbox"));
-    println!("dropped {}", line.text);
+    warn_filed(&filed);
     Ok(0)
 }
 
@@ -1101,7 +1091,7 @@ pub(super) struct RowSpec<'a> {
 }
 
 impl<'a> RowSpec<'a> {
-    /// The spec of a Rows filing whose own detail lines are `details`; None for a dup or a skip.
+    /// The spec of a Rows filing whose own detail lines are `details`; None for a dup.
     pub(super) fn of(how: &'a How, details: &[String], as_is: bool) -> Option<Self> {
         let How::Rows {
             texts,
@@ -1266,6 +1256,18 @@ fn commit_filing(
         ),
     );
     Ok(())
+}
+
+/// [`warn_long`] on what the filing leaves: the rows it wrote, or the row it joined, whose brief
+/// took the line's details.
+fn warn_filed(filed: &Filed) {
+    match filed.dup_id.as_deref() {
+        Some(id) => {
+            let joined = |l: &str| md::row_id(l).as_deref() == Some(id);
+            warn_long(edited_agent_row(&filed.new_dest, joined))
+        }
+        None => warn_long(open_rows(&filed.written)),
+    }
 }
 
 /// The `filed` or `dup` ingest event, and what a caller reads on stdout: the line, the twin it

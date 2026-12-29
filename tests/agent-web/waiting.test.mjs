@@ -185,8 +185,8 @@ test("answering an ask locks its card until the server replies, takes no second 
   let posts = 0, release;
   const reads = [];
   const fetch0 = ctx.fetch;
-  ctx.fetch = (path) => (path === "/api/asks/answer"
-    ? (posts++, new Promise((res) => { release = res; }))
+  ctx.fetch = (path, o) => (path === "/api/action/ask-answer"
+    ? (assert.deepEqual(JSON.parse(o.body), { target: "a1", answer: "yes" }), posts++, new Promise((res) => { release = res; }))
     : (reads.push(path), Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/home/waiting" ? { count: 1, href: "#home" } : []) })));
   doc.querySelectorAll = () => [card];
   ctx.card = card; ctx.click = click;
@@ -386,4 +386,24 @@ test("the Parked fold is the shared table over the served rows, each with its Un
   vm.runInContext("pkd.data = input", ctx);
   assert.equal(vm.runInContext("parkedSection()", ctx), "", "none parked: no fold");
   vm.runInContext("pkd.data = null", ctx);
+});
+
+
+test("park and unpark post separate action rows with the ask target", async () => {
+  const original = ctx.fetch, sent = [];
+  ctx.fetch = async (path, o) => {
+    if (o?.method === "POST") {
+      sent.push([path, JSON.parse(o.body)]);
+      return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ output: "ok" }) };
+    }
+    return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ count: 0, href: "#home" }) };
+  };
+  try {
+    await vm.runInContext('parkAsk("a1", false)', ctx);
+    await vm.runInContext('parkAsk("a1", true)', ctx);
+    assert.deepEqual(sent, [
+      ["/api/action/ask-park", { target: "a1" }],
+      ["/api/action/ask-unpark", { target: "a1" }],
+    ]);
+  } finally { ctx.fetch = original; }
 });

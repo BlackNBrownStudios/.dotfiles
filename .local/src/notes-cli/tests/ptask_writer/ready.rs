@@ -1,7 +1,7 @@
 //! The ready check at the agent rows' door (plan mighty-dawn P2, ar-7752): every writer that makes
 //! an agent row refuses one with no brief, sized L or tagged `#plan`, and takes a ready one.
 
-use super::{agent, ok, Home, CHECK, GOAL};
+use super::{agent, err, ok, Home, CHECK, GOAL};
 use std::fs;
 use std::process::Output;
 
@@ -44,10 +44,6 @@ impl Home {
     fn refused(&self) -> usize {
         self.events().iter().filter(|(a, _)| a == "refused").count()
     }
-}
-
-fn err(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stderr).into_owned()
 }
 
 fn refused_as_unready(o: &Output) {

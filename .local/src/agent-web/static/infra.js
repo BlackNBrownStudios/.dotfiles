@@ -40,24 +40,23 @@ const gLink = (uid, text) => grafanaBase() ? `<a class="glink" href="${esc(grafa
 // The head and the waiting line are hub_core::ci::Glance's (`head`, `pending_line`), each a Shown.
 const pendingLine = (g) => (g && g.pending_line ? `<div class="cline warn">${esc(shownFull(g.pending_line))}</div>` : "");
 
-// The tiles are hub_core::infra::Infra::kpis: the value, the lines and the hue, judged once for the
-// hub too. A tile's colour is its tone; a count with no verdict (SESSIONS) has none and is blue, and
-// SPEND, a link to Costs, is fixed.
+// Machines' one tile row is hub_core::infra::Infra::kpis: the value, the line and the hue, judged
+// once for the hub too. A tile's colour is its tone; a count with no verdict (CORES) has none and is
+// blue.
 function kpis(list = []) {
-  const tiles = list.map((k) => tile(esc(k.name), esc(shownFull(k.value)), k.tone ? KPI_TONE[k.tone] : "var(--b-working)", esc(shownFull(k.sub)), k.href));
-  tiles.splice(Math.max(0, list.findIndex((k) => k.name === "SESSIONS")), 0, tile(TILE_WORD.spend, "on Costs", "var(--c2)", "the LAZER pool, Claude 24h and every cut", hrefTo("tab", "costs")));
-  return `<div class="kb-tiles roomy">${tiles.join("")}</div>`;
+  const tiles = list.map((k) => tile(esc(k.name), esc(shownFull(k.value)), k.tone ? KPI_TONE[k.tone] : "var(--b-working)", esc(shownFull(k.sub))));
+  return `<div class="kb-tiles roomy stats">${tiles.join("")}</div>`;
 }
 
-// The Space section (hub_core::workload::Space): the cluster's head, then one row per machine that
-// reports its cores, split by owner class (INFRA_T.space). The words, cells and amber marks are
-// Rust's, so this only lays them out. `sp` is null before the first read, said as no data.
+// The Space section (hub_core::workload::Space): one row per machine that reports its cores, split
+// by owner class (INFRA_T.space). The words, cells and amber marks are Rust's, so this only lays
+// them out. `sp` is null before the first read, said as no data.
 function spaceSection(sp) {
   if (!sp) return `${secHead("", "Space", NO_DATA, "", "h3")}<div class="empty">${NO_DATA}</div>`;
-  const done = sp.done > 0 ? `<div class="muted">done ${tblLink(sp.done_link, `24h ${sp.done}`)}</div>` : "";
   const line = (t) => (shownFull(t) ? `<div class="muted">${esc(shownFull(t))}</div>` : "");
-  // The head is hub_core::workload::Space::stats: other's share is amber at OTHER_HIGH (its `warn`).
-  return `${secHead("", "Space", infraN("space"), "", "h3")}<div class="kb-tiles roomy stats">${sp.stats.map((s) => statTile(s)).join("")}</div>${done}` +
+  // Other's share is a line only while it is past its bound (workload::OTHER_HIGH).
+  const other = sp.other_warn ? `<div class="cline warn">${esc(shownFull(sp.other_line))}</div>` : "";
+  return secHead("", "Space", infraN("space"), sp.other_warn ? "warn" : "", "h3") + other +
     INFRA_T.space.html() + line(sp.notes) + line(sp.no_split_note) + line(sp.no_owner_note);
 }
 
@@ -197,15 +196,16 @@ const QUEUED_CELLS = {
 };
 
 // A table of the tab or of an open page: `read()` is its rows and summary, under the view keys
-// `pre`, read again with `refresh`. `empty` is said when it has no row at all.
-const infraTab = (pre, read, refresh, labels, cells, hint, empty) => tblTab({
-  tab: "infra", id: "infra-" + pre, el: "infra-main", pre, hint, state: { id: "infra-" + pre },
+// `pre`, read again with `refresh`. `empty` is said when it has no row at all. `chips` draws its
+// states as the chip row, not tiles.
+const infraTab = (pre, read, refresh, labels, cells, hint, empty, chips = false) => tblTab({
+  chips, tab: "infra", id: "infra-" + pre, el: "infra-main", pre, hint, state: { id: "infra-" + pre },
   refresh, render: () => renderInfra(), table: () => read()?.table,
   wrap: (h) => `<div data-tbl="${pre}">${h}</div>`,
   body: () => tableRows(read(), labels, cells, empty),
 });
-const infraTable = (name, labels, cells, hint, empty) =>
-  infraTab(INFRA_TABLES[name], () => ist.data?.tables?.[name], () => refreshInfra(), labels, cells, hint, empty);
+const infraTable = (name, labels, cells, hint, empty, chips) =>
+  infraTab(INFRA_TABLES[name], () => ist.data?.tables?.[name], () => refreshInfra(), labels, cells, hint, empty, chips);
 // A table's head count: its rows, or "N of M" while the view hides some.
 const infraN = (name) => { const t = ist.data?.tables?.[name]?.table; return t && tblCount(t); };
 // The Space table's headers: hub_core::workload::Space::labels, a class's name over its slot (c1..c8)
@@ -226,9 +226,10 @@ const SPACE_CELLS = {
   ...Object.fromEntries(["cores", "free", "runaway", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk"].map((k) => [k, spaceCell(k)])),
 };
 const INFRA_T = {
-  space: infraTable("space", spaceCols, SPACE_CELLS, "search, or state:runaway", "No machine reports its cores."),
-  machines: infraTable("machines", MACH_COLS, MACH_CELLS, "search, or -state:up", "No machine reports."),
-  pools: infraTable("pools", POOL_COLS, POOL_CELLS, "search", "No job kind reports."),
+  // The Machines inner tab leads with its one tile row (kpis), so its three tables' states are chips.
+  space: infraTable("space", spaceCols, SPACE_CELLS, "search, or state:runaway", "No machine reports its cores.", true),
+  machines: infraTable("machines", MACH_COLS, MACH_CELLS, "search, or -state:up", "No machine reports.", true),
+  pools: infraTable("pools", POOL_COLS, POOL_CELLS, "search", "No job kind reports.", true),
   runners: infraTable("runners", SLOT_COLS, SLOT_CELLS, "search, or host:razer-laptop pool:unity", "No runner reports."),
   queued: infraTable("queued", QUEUED_COLS, QUEUED_CELLS, "search, or pool:unity can:razer-laptop", "Nothing waiting."),
 };
@@ -246,8 +247,7 @@ function doneToday(ci) {
     tile(TILE_WORD.failed_branch, t.failed_branch, "var(--b-stalled)")}${
     tile(TILE_WORD.cancelled, t.cancelled, "var(--c-other)")}${
     tile(TILE_WORD.local_gates, t.local, "var(--c3)", `${pct(t.local_pass)} pass`, ci.local && ci.local.href)}</div>`;
-  const note = `Tiles count from midnight; CI is read every 10 minutes. Runs per hour and the 24h status lanes are in Grafana ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-command-center", "Command Center")}.`;
-  return `${tiles}<div class="muted fold">${note}</div>`;
+  return `${tiles}<div class="muted fold">Grafana: ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-command-center", "Command Center")}</div>`;
 }
 
 // Runners: the slots of hub_core::ci, the jobs waiting for a runner with what each needs and the
@@ -260,9 +260,9 @@ function failed24h() {
   return n ? `<div class="cline warn"><a href="${withQuery(hrefTo("section", "infra/runs"), "bs=red")}" title="the red runs, newest first">${n} failed in 24h</a></div>` : "";
 }
 function runnersSection(ci) {
-  // The head the TUI and the waybar hover read too (hub_core::ci::Glance): each slot once.
-  const g = ci.glance, head = g ? `<div class="cline">${esc(shownFull(g.head))}</div>` : "";
-  let html = secHead("ci", "Runners", infraN("runners"), ci.red.length ? "bad" : bld.data?.counts?.recent_red ? "warn" : "") + head + poolSection(g && g.units) + failed24h();
+  // hub_core::ci::Glance: its one-row line, on hover the head the TUI and the waybar hover print, then when the queue drains.
+  const g = ci.glance, head = g ? `<div class="cline" title="${esc(shownFull(g.head))}">${esc(shownFull(g.line))}</div>${g.drain_line ? `<div class="cline">${esc(shownFull(g.drain_line))}</div>` : ""}` : "";
+  let html = secHead("ci", "CI runners", infraN("runners"), ci.red.length ? "bad" : bld.data?.counts?.recent_red ? "warn" : "") + head + poolSection(g && g.units) + failed24h();
   // A waiting job no online runner can take: hub_core::ci words the line, once for both surfaces. It
   // is a live fault, a red row, never the look of a failed read.
   if (ci.red.length) html += `<div class="panel">${ci.red.map((r) => `<div class="pr"><span class="chip sm" style="--c:var(--b-needs)">${TONE_WORD.bad}</span><span class="pt">${esc(shownFull(r))}</span></div>`).join("")}</div>`;
@@ -574,16 +574,10 @@ function drawInfra() {
   if (ciRunId()) { $("ci-runs").hidden = true; paint(el, strip + runPage()); return; }
   const head = (action) => pageHead("", "Infra", null, action);
   if (!d) { paint(el, strip + head() + readPanel(ist.err, "Loading...")); return; }
-  const links = `${gLink("kb-command-center", "Command Center")} ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-fleet", "Machines")} ${gLink("kb-agents-overview", "Agents")}`;
   // As the board blanks: a failed read never leaves the last (maybe green) numbers up.
-  const grafana = pfold("infra-links", "Grafana", links);
-  if (!d.ok) { paint(el, strip + head(grafana) + stalePanel(ist.err) + errPanel(shownFull(d.error) || "Prometheus did not answer", { card: true }) + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
+  if (!d.ok) { paint(el, strip + head() + stalePanel(ist.err) + errPanel(shownFull(d.error) || "Prometheus did not answer", { card: true }) + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
   const cc = ccIndex(d.instant.cc), t1 = d.at * 1e3;
-  // Home owns what waits on you; Infra shows its count (Home::waiting, the badge's number) as a link to it.
-  const w = st.waiting;
-  const badge = w === null ? ` <span class="chip sm" style="--c:var(--b-needs)" title="${NOT_READ}">waiting on you: ${NOT_READ}</span>`
-    : w && w.count > 0 ? ` <a href="${esc(w.href)}" class="chip sm" style="--c:var(--b-needs)">${w.count} waiting on you, on Home</a>` : "";
-  let html = strip + head(grafana) + stalePanel(ist.err) + `<div class="cline">${overallPill(cc)}${badge} <span class="muted">read ${clock(t1)}</span></div>`;
+  let html = strip + head() + stalePanel(ist.err) + `<div class="cline">${overallPill(cc)} <span class="muted">read ${clock(t1)}</span></div>`;
   html += innerWrap("infra", "machines", `${kpis(d.kpis)}${spaceSection(d.space)}${secHead("machines", "Machines", infraN("machines"))}${INFRA_T.machines.html()}${pendingLine(d.ci.glance)}`);
   html += innerWrap("infra", "pools", secHead("pools", "Job kinds", infraN("pools")) + INFRA_T.pools.html());
   html += innerWrap("infra", "ci", runnersSection(d.ci)) + innerWrap("infra", "waiting", waitingSection()) +

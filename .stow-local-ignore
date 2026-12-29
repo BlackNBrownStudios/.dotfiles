@@ -6,6 +6,8 @@
 ^/CLAUDE\.md$
 ^/README\.md$
 ^/CHANGELOG\.md$
+# agent-land reads this repo's .agent-land files from git; nothing under $HOME does.
+^/\.agent-land$
 ^/\.local/src/installation_scripts$
 # The work-machine kit: work-deploy reads it from the checkout (docs/operations/work-machine.md).
 ^/work-machine$
@@ -16,7 +18,7 @@
 # thing that physically lands in this working tree has to be named here or the
 # installer's `stow --no-folding .` deploys it. Measured on a real machine: a bare
 # stow wanted to create ~3,700 junk symlinks — 2,351 Rust build artifacts under
-# .local/src/*/target, 1,286 Claude session transcripts, plus paste/image caches and
+# per-crate .local/src/*/target dirs, 1,286 Claude session transcripts, plus paste/image caches and
 # plugin PID files. It also aborted on conflicts with the loose runtime JSON below.
 ^/tests$
 # tests/docker.sh's CARGO_HOME, the crate registry a containerized cargo run fills.

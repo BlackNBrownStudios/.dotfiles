@@ -1,27 +1,31 @@
 name: fleet fronts
 description: >-
-  Put the queue-bin job's binaries (agent-queue, claude-acct, agent-ask, fleet-bench, fleet-sessions, fleet-shepherd, and fleet-forge, the Forgejo client the bash libs call) where the tracked .local/bin links
-  point (.local/src/fleet/target/release), so a bats file that runs one of those paths reaches the
+  Put the queue-bin job's binaries (each [[bin]] of .local/src/fleet/Cargo.toml) where the tracked .local/bin links
+  point (.local/src/target/release), so a bats file that runs one of those paths reaches the
   bash entry through the front, as a node does. Every job that runs bats uses this after the
-  checkout, and its job needs queue-bin. fail-before takes the merge base's build instead
-  (fleet-bin-base) into a directory of its own, which tests/fail-before.sh copies into the base's
-  worktree. The download retries once through .github/actions/artifact-download (ar-9753, ar-10352).
+  checkout, and its job needs queue-bin. fail-before takes them into a directory of its own, which
+  tests/fail-before.sh copies into the base's worktree, when the base's fronts are this checkout's. The download retries once through .github/actions/artifact-download (ar-9753, ar-10352).
   An artifact drops the mode bits, so the step sets them back.
 inputs:
-  name:
-    description: the artifact, fleet-bin (this checkout's build) or fleet-bin-base (the merge base's, a pull request only)
-    default: fleet-bin
   path:
     description: where the binaries go, relative to the checkout
-    default: .local/src/fleet/target/release
+    default: .local/src/target/release
+  run-id:
+    description: the run that built them, read only with github-token; default this run (main-fronts.yml reads the queue's)
+    default: ${{ github.run_id }}
+  github-token:
+    description: a token that reads another run's artifacts; empty reads this run's
+    default: ''
 runs:
   using: composite
   steps:
     - uses: ./.github/actions/artifact-download
       with:
-        name: ${{ inputs.name }}
+        name: fleet-bin
         path: ${{ inputs.path }}
+        run-id: ${{ inputs.run-id }}
+        github-token: ${{ inputs.github-token }}
     - shell: bash
       env:
         DIR: ${{ inputs.path }}
-      run: chmod +x "$DIR/agent-queue" "$DIR/claude-acct" "$DIR/agent-ask" "$DIR/fleet-bench" "$DIR/fleet-sessions" "$DIR/fleet-forge" "$DIR/fleet-shepherd"
+      run: chmod +x "$DIR"/*

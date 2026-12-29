@@ -1,8 +1,6 @@
 {
   "on": true,
   "window_days": 7,
-  "starve_days": 3,
-  "lag_places": 20,
   "tier3": {
     "skip": "^#needs/human-merge$",
     "skip_words": "\\b(device|pads?|headset|playtest)\\b|\\b(waybar|hypr[a-z]*|ananicy|sysctl|sudo|wi-?fi)\\b|\\b(secrets?|passwords?|credentials?|rbw|sops|o?auth(entication|enticate|orization|orize|n|z)?[0-9]*|(api|access|signing|ssh|deploy) (keys?|tokens?))\\b|\\b(bank(ing)?|payments?|billing)\\b|\\b(prod|production|dns)\\b|\\b(data|schema|database|db) migrations?\\b|\\bmigrate (the )?(data|database|db|schema)\\b|\\brelease cuts?\\b|\\bcut (a |the )?release\\b|would be cool|should i\\b|\\bmaybe\\b|\\bideally\\b|investigate whether",
@@ -16,7 +14,7 @@
     {"name": "cleanup", "share": 10, "tags": ["canary"], "kinds": ["chore", "refactor", "check"], "min_live": 2},
     {"name": "unity", "share": 20, "projects": ["unity-core-playground"], "min_live": 6},
     {"name": "trader", "share": 10, "projects": ["trader"], "min_live": 2},
-    {"name": "research", "share": 5, "kinds": ["research", "design", "legal", "market", "decide"]},
+    {"name": "research", "share": 5, "kinds": ["research", "design", "legal", "decide"]},
     {"name": "feature", "share": 10, "default": true}
   ],
   "idle_pool": {"pools": ["unity"], "busy_below": 0.5}

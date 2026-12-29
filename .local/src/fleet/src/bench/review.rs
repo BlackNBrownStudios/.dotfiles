@@ -1,5 +1,5 @@
-//! fleet-bench review (lib/review.sh): the CI history of merged PRs, over what review.sh's reads
-//! gather (gh, Forgejo, the PR store, the run ledger, git); the open PRs are classed in prs.rs.
+//! fleet-bench review: the CI history of merged PRs, over what native/review.rs's reads gather
+//! (gh, Forgejo, the PR store, the run ledger, git); the open PRs are classed in prs.rs.
 //! `merged` picks the PRs a review counts, `keep_newest` keeps one pr-ci.jsonl row per PR, `row`
 //! builds a PR's row, `sections` and `sections_table` cost the sections. Each prints what the jq it replaced printed, byte for byte, except that
 //! `keep_newest` keeps each line as written where `jq -c` re-wrote it: the same bytes for a line
@@ -72,13 +72,6 @@ pub(super) fn split(s: &str, by: char) -> Vec<&str> {
     } else {
         s.split(by).collect()
     }
-}
-
-/// `unique` (or `unique_by`'s first of each group): sorted by `cmp`, one of each equal run.
-fn unique_vals(mut v: Vec<Value>) -> Vec<Value> {
-    v.sort_by(json::cmp);
-    v.dedup_by(|a, b| json::cmp(a, b) == Ordering::Equal);
-    v
 }
 
 fn merge_row(repo: Value, number: Value, sid: Value, merged: i64) -> Value {
@@ -286,13 +279,13 @@ fn gate_part(
         .map(|r| r.at("sha").clone())
         .collect();
     Ok(vec![
-        ("sections", Value::Arr(unique_vals(secs))),
+        ("sections", Value::Arr(json::unique(secs))),
         ("gate_runs", n(g.len() as f64)),
         ("gate_red", n(g.iter().filter(|r| red(r)).count() as f64)),
         ("gate_min", n((mins / 60.0).round())),
         (
             "green_lost",
-            n((unique_vals(greens).len() as f64 - 1.0).max(0.0)),
+            n((json::unique(greens).len() as f64 - 1.0).max(0.0)),
         ),
     ])
 }
@@ -336,7 +329,7 @@ pub fn row(pr: &Value, runs: &Value, id: &RowIn) -> Result<Value, String> {
     Ok(Value::obj(kv))
 }
 
-/// JQ_LIB `ratio`: 3 places, null over none.
+/// `a / b` to 3 places, null over none.
 fn ratio(a: f64, b: f64) -> Value {
     if b == 0.0 {
         Value::Null
@@ -345,7 +338,7 @@ fn ratio(a: f64, b: f64) -> Value {
     }
 }
 
-/// JQ_LIB `total(.k)`: the sum, a missing value 0.
+/// The sum of `k` over the rows, a missing value 0.
 fn total(rows: &[&Value], k: &str) -> Result<f64, String> {
     rows.iter()
         .map(|r| match r.at(k) {
@@ -528,6 +521,31 @@ pub fn sections_table(j: &Value, top: i64) -> String {
     out.iter().map(|l| format!("{l}\n")).collect()
 }
 
+/// The project map's sections config (native/review.rs section_cfg): `[.trackers[] | objects | .sections // empty] | INDEX(.repo)`.
+pub fn section_cfg(map: &Value) -> Result<Value, String> {
+    let trackers = each(map.at("trackers")).map_err(|e| format!("project map: {e}"))?;
+    let mut out = Value::Obj(Vec::new());
+    for s in trackers.into_iter().filter(|t| matches!(t, Value::Obj(_))) {
+        let s = s.at("sections");
+        if s.truthy() {
+            out.put(&s.at("repo").text(), s.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// The review window's start (native/review.rs window): `win` hours back from `t`, or the epoch on the pass file's first line
+/// when that is earlier, but never more than `days` back.
+pub fn review_start(t: i64, win: i64, days: i64, pass: &str) -> i64 {
+    let (s, floor) = (t - win * 3600, t - days * 86400);
+    let first = pass.split('\n').next().unwrap_or_default();
+    let digits = !first.is_empty() && first.bytes().all(|b| b.is_ascii_digit());
+    match first.parse::<i64>() {
+        Ok(c) if digits => c.max(floor).min(s),
+        _ => s,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -547,7 +565,7 @@ mod tests {
         assert_eq!(cell(&one("12.0"), json::num), "12");
     }
 
-    // Each expected output below is what lib/review.sh's jq printed for the same input.
+    // Each expected output below is what the deleted lib/review.sh's jq printed for the same input.
     const OUTCOMES: &str = r#"{"session_id":"s\t2","cost_usd":null,"tokens_total":1000000,"prs":[{"repo":"o/x","number":8,"state":"MERGED","merged_at":"2026-12-05T00:00:00Z"},{"repo":"o/s","number":4,"state":"MERGED","merged_at":"2026-12-02T00:00:00Z"}]}
 {"session_id":"s1","cost_usd":3,"tokens_total":3000000,"time_use":{"work_min":9},"prs":[{"repo":"o/s","number":4,"state":"MERGED","merged_at":"2026-12-02T00:00:00Z"},{"repo":"o/x","number":9,"state":"OPEN","merged_at":null},{"repo":"o/x","number":7,"state":"MERGED","merged_at":"2026-12-04T00:00:00Z"},{"repo":"o/s","number":6,"state":"MERGED","merged_at":"2026-12-04T12:00:00Z"}]}"#;
     const CI: &str = r#"{"repo":"o/s","number":1,"session_id":"old","merged_epoch":1764547200}
@@ -793,5 +811,27 @@ mod tests {
         assert_eq!(epoch(&one(r#""2026-12-07T00:00:00Z""#)), Ok(1_796_601_600));
         assert!(epoch(&Value::Null).is_err());
         assert!(epoch(&one(r#""2026-12-07T00:00:00+00:00""#)).is_err());
+    }
+
+    #[test]
+    fn section_cfg_indexes_sections_by_repo() {
+        let m = one(
+            r#"{"trackers":{"x":{"sections":{"repo":"o/a","gate":"g"}},"y":"skip","z":{"sections":null},"w":{"sections":{"repo":"o/a","gate":"h"}}}}"#,
+        );
+        assert_eq!(
+            section_cfg(&m).ok().map(|v| v.to_json()).as_deref(),
+            Some(r#"{"o/a":{"repo":"o/a","gate":"h"}}"#)
+        );
+        assert!(section_cfg(&one("{}")).is_err());
+    }
+
+    #[test]
+    fn review_start_clamps_the_pass() {
+        let (t, win, days) = (1_000_000, 24, 7);
+        assert_eq!(review_start(t, win, days, ""), t - 86400);
+        assert_eq!(review_start(t, win, days, "900000\n"), 900000);
+        assert_eq!(review_start(t, win, days, "1\n"), t - 7 * 86400);
+        assert_eq!(review_start(t, win, days, "999999\n"), t - 86400);
+        assert_eq!(review_start(t, win, days, "9x\n900000\n"), t - 86400);
     }
 }

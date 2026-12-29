@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 mod lanes;
 pub use lanes::Lane;
 
-/// The chain's steps, in order: the stage registry's states (`flow.json`, [`crate::stages`]). `done` is
+/// The chain's steps, in order: the pipeline's states (the factory definition's, [`crate::stages`]). `done` is
 /// terminal: it counts arrivals, never what sits in it. Empty when the registry is unreadable, which
 /// [`print`] refuses before any replay.
 fn steps() -> &'static [&'static str] {
@@ -75,6 +75,8 @@ fn moves(e: &Event) -> Vec<Move> {
             .unwrap_or_default(),
         // A drop with no row id is triage dropping an intake line, which leaves the inbox.
         "dropped" if id.is_none() => vec![mv(line_key(e), None, Some("inbox"))],
+        // `ptask <p> inbox restore`: a dropped line back in its inbox.
+        "restored" if id.is_none() => vec![mv(line_key(e), Some("inbox"), None)],
         "done" | "dropped" | "archived" => id
             .map(|i| vec![mv(Key::Row(i), None, Some("backlog"))])
             .unwrap_or_default(),
@@ -729,6 +731,45 @@ mod tests {
         let rows = run(&events);
         let inbox = get(&rows, "inbox");
         assert_eq!((inbox.open, inbox.in_24h, inbox.out_24h), (1, 3, 2));
+        assert_eq!(get(&rows, "backlog").open, 1);
+    }
+
+    /// A restored line (`ptask <p> inbox restore`) waits in the inbox again.
+    #[test]
+    fn a_restored_line_is_open_in_the_inbox_again() {
+        let events = vec![
+            ev("11:00", "added", "outbox", "", "tidy the sweep #p:ar"),
+            ev("11:01", "moved", "outbox", "ar", "tidy the sweep"),
+            ev("11:02", "dropped", "ar", "", "tidy the sweep"),
+            ev("11:03", "restored", "ar", "", "tidy the sweep"),
+        ];
+        assert_eq!(get(&run(&events), "inbox").open, 1);
+    }
+
+    /// Intake stamps a cause marker on a fleet-bench line as it moves it to the Inbox; the filed
+    /// line is still the added one (ar-10349: its marker words kept every such line open).
+    #[test]
+    fn a_line_marked_on_its_move_still_closes_the_added_one() {
+        let marked =
+            "#agent check(watch): w tripped since 2026-12-18 #normal <!-- cause:w origin:fb -->";
+        let events = vec![
+            ev(
+                "10:00",
+                "added",
+                "outbox",
+                "",
+                "#agent #p:ar check(watch): w tripped since 2026-12-18",
+            ),
+            ev("10:01", "moved", "outbox", "ar", marked),
+            with(
+                ev("10:02", "filed", "ar", "ar", marked),
+                Some("ar-7"),
+                None,
+                None,
+            ),
+        ];
+        let rows = run(&events);
+        assert_eq!(get(&rows, "inbox").open, 0);
         assert_eq!(get(&rows, "backlog").open, 1);
     }
 

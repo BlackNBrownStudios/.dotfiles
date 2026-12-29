@@ -22,17 +22,6 @@ pub fn rows(f: &Path) -> Result<Vec<Value>, String> {
     }
 }
 
-/// jq's `median` over numbers: the middle one, or the mean of the middle two; none of none.
-pub fn median(mut v: Vec<f64>) -> Option<f64> {
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-    let n = v.len();
-    match n {
-        0 => None,
-        _ if n % 2 == 1 => Some(v[(n - 1) / 2]),
-        _ => Some((v[n / 2 - 1] + v[n / 2]) / 2.0),
-    }
-}
-
 /// `sub(re; "")` for a regex `<lead>.*` or `.*<lead>`: jq's `.` stops at a newline, so the cut
 /// stays inside one line.
 fn line_cut(s: &str, at: usize, upto_line_end: bool) -> String {
@@ -169,7 +158,7 @@ fn accuracy_rows(scores: &[Value], cal: &Cal, errors: bool) -> Result<Vec<Value>
                 .map(Value::f)
                 .collect();
             let n = ratios.len();
-            let mr = median(ratios).map(|m| (m * 100.0).round() / 100.0);
+            let mr = agent_core::median(&ratios).map(|m| (m * 100.0).round() / 100.0);
             let factor =
                 (n as f64 >= cal.min_n).then(|| mr.map_or(cal.lo, |m| m.max(cal.lo)).min(cal.hi));
             let errs = g
@@ -181,15 +170,15 @@ fn accuracy_rows(scores: &[Value], cal: &Cal, errors: bool) -> Result<Vec<Value>
                     })
                 })
                 .collect::<Result<Vec<f64>, String>>()?;
-            let abs = errs.iter().map(|e| e.abs()).collect();
+            let abs: Vec<f64> = errs.iter().map(|e| e.abs()).collect();
             let opt = |v: Option<f64>| v.map_or(Value::Null, Value::Num);
             Ok(Value::obj(vec![
                 ("basis", g[0].0.clone()),
                 ("n", Value::Num(g.len() as f64)),
                 ("n_ratio", Value::Num(n as f64)),
                 ("median_ratio", opt(mr)),
-                ("median_error_min", opt(median(errs))),
-                ("median_abs_error_min", opt(median(abs))),
+                ("median_error_min", opt(agent_core::median(&errs))),
+                ("median_abs_error_min", opt(agent_core::median(&abs))),
                 ("factor", opt(factor)),
             ]))
         })
@@ -226,7 +215,7 @@ pub(crate) fn pace_pick(
 ) -> Result<(f64, String), String> {
     match cands.iter().find(|(_, v)| v.len() as f64 >= min_basis) {
         None => Ok((def, "default".into())),
-        Some((label, v)) => median(v.to_vec())
+        Some((label, v)) => agent_core::median(v)
             .map(|m| (m, format!("{label}({})", v.len())))
             .ok_or_else(|| format!("{label}: no phase measured")),
     }
@@ -773,7 +762,7 @@ fn session_window(r: Vec<&Value>, cap: f64) -> Result<Value, String> {
 }
 
 /// When a session's open phase started (the first sample at its current phases_done, as near as
-/// the cadence says) and its active_min then, which fleet-sessions' overdue_of subtracts so a
+/// the cadence says) and its active_min then, which fleet-sessions' overdue rule subtracts so a
 /// phase ages by work, not wall clock: `(phase_since_epoch, phase_active_base)`.
 fn phase_start(r: &Value, hist: &[&Value]) -> (Value, Value) {
     let pd = r.at("phases_done");
@@ -876,12 +865,126 @@ pub fn live(p: &[Value], e: &[Value], phases: bool) -> Result<Vec<Value>, String
         .collect())
 }
 
+/// The session fields a state row names it by, as a progress line and the forecast copy them.
+pub(super) const SESSION_KEYS: [&str; 6] = [
+    "session_id",
+    "target",
+    "project",
+    "bucket",
+    "phases_done",
+    "phases_total",
+];
+
+/// The fields a live session row keeps in its progress line after epoch, at and SESSION_KEYS.
+const PROGRESS_KEYS: [&str; 10] = [
+    "next_phase",
+    "finished",
+    "idle_min",
+    "active_min",
+    "context_tokens",
+    "nudged",
+    "escalated",
+    "pr",
+    "plan_file",
+    "held",
+];
+
+/// lib/sample.sh sample_rows: the fleet-sessions rows at epoch `t` as progress lines. NIGHTLY,
+/// CHECKOUT and SHARED rows and rows with no session are dropped; a row the human keeps
+/// (shepherd `kept`) or parked on a hold in `holds` (session id -> resource) is held, and a row a
+/// failed source fed or one paged after a failed takeover says so.
+pub fn session_rows(t: i64, holds: &Value, doc: &[Value]) -> Result<Vec<Value>, String> {
+    let mut out = Vec::new();
+    for r in doc {
+        let sid = r.at("session_id");
+        let live = matches!(r, Value::Obj(_))
+            && sid.truthy()
+            && !matches!(sid, Value::Str(x) if x.is_empty())
+            && !matches!(
+                r.at("bucket").as_str(),
+                Some("NIGHTLY" | "CHECKOUT" | "SHARED")
+            );
+        if !live {
+            continue;
+        }
+        let Some(id) = sid.as_str() else {
+            return Err(format!("a session id {} is no string", sid.to_json()));
+        };
+        let hold = holds.at(id);
+        let mut row = Value::obj(vec![
+            ("epoch", Value::Num(t as f64)),
+            ("at", Value::Str(clock::local_iso(t))),
+        ]);
+        for &k in SESSION_KEYS.iter().chain(&PROGRESS_KEYS) {
+            let v = match k {
+                "finished" => r.or(k, &Value::Bool(false)).clone(),
+                "held" => Value::Bool(crate::shepherd::kept(r) || !matches!(hold, Value::Null)),
+                _ => r.at(k).clone(),
+            };
+            row.put(k, v);
+        }
+        if hold.truthy() {
+            row.put("hold", hold.clone());
+        }
+        for (k, out_k) in [("blind", "blind"), ("takeover_paged", "paged")] {
+            if matches!(r.at(k), Value::Bool(true)) {
+                row.put(out_k, Value::Bool(true));
+            }
+        }
+        out.push(row);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn vals(s: &str) -> Vec<Value> {
         json::stream(s).map(|r| r.unwrap().0).collect()
+    }
+
+    #[test]
+    fn session_rows_sample_as_the_jq_did() {
+        let doc = vals(concat!(
+            r#"{"session_id":"s1","target":"t:1","project":"p","bucket":"WORKING","idle_min":3,"labels":["stay"]}"#,
+            r#"{"session_id":"","bucket":"WORKING"}{"session_id":"s2","bucket":"NIGHTLY"}{"bucket":"STALLED"}"#,
+            r##"{"session_id":"s3","bucket":"STALLED","finished":true,"blind":true,"takeover_paged":true,"pr":"#5"}"##,
+            r#"{"session_id":"s4","bucket":"DONE","in_manual_mode":true,"blind":"yes"}[1,2]"#,
+            r#"{"session_id":"s5","bucket":"WAITING"}"#
+        ));
+        let holds = json::parse(r#"{"s3":"forgejo","s4":false}"#).unwrap();
+        let t = 1797720803;
+        let lead = format!(
+            r#"{{"epoch":{t},"at":"{}","session_id":"#,
+            clock::local_iso(t)
+        );
+        let nulls = r#""phases_done":null,"phases_total":null,"next_phase":null"#;
+        let quiet = r#""active_min":null,"context_tokens":null,"nudged":null,"escalated":null"#;
+        let got: Vec<String> = session_rows(t, &holds, &doc)
+            .unwrap()
+            .iter()
+            .map(Value::to_json)
+            .collect();
+        assert_eq!(
+            got,
+            [
+                format!(
+                    r#"{lead}"s1","target":"t:1","project":"p","bucket":"WORKING",{nulls},"finished":false,"idle_min":3,{quiet},"pr":null,"plan_file":null,"held":true}}"#
+                ),
+                format!(
+                    r##"{lead}"s3","target":null,"project":null,"bucket":"STALLED",{nulls},"finished":true,"idle_min":null,{quiet},"pr":"#5","plan_file":null,"held":true,"hold":"forgejo","blind":true,"paged":true}}"##
+                ),
+                format!(
+                    r#"{lead}"s4","target":null,"project":null,"bucket":"DONE",{nulls},"finished":false,"idle_min":null,{quiet},"pr":null,"plan_file":null,"held":true}}"#
+                ),
+                format!(
+                    r#"{lead}"s5","target":null,"project":null,"bucket":"WAITING",{nulls},"finished":false,"idle_min":null,{quiet},"pr":null,"plan_file":null,"held":false}}"#
+                ),
+            ]
+        );
+        let bad = vals(r#"{"session_id":7,"bucket":"WORKING"}"#);
+        assert!(session_rows(t, &holds, &bad).is_err());
     }
 
     #[test]
@@ -899,10 +1002,7 @@ mod tests {
     }
 
     #[test]
-    fn median_and_pace_pick_follow_jq_lib() {
-        assert_eq!(median(vec![3.0, 1.0, 2.0]), Some(2.0));
-        assert_eq!(median(vec![4.0, 1.0]), Some(2.5));
-        assert_eq!(median(vec![]), None);
+    fn pace_pick_follows_jq_lib() {
         let (s, j) = (vec![10.0], vec![20.0, 40.0]);
         let c = [("session-median", &s[..]), ("project-median", &j[..])];
         assert_eq!(
@@ -1044,6 +1144,29 @@ mod tests {
             Ok(Vec::new()),
             "no estimates, nothing keyed"
         );
+    }
+
+    #[test]
+    fn a_finish_after_the_first_sample_scores_error_and_ratio_against_the_sampled_finish() {
+        let e = vals(r#"{"session_id":"s","made_epoch":0,"eta_epoch":7200,"basis":"default"}"#);
+        let late = vals(
+            r#"{"epoch":0,"session_id":"s","finished":false}
+{"epoch":10800,"session_id":"s","finished":true}
+{"epoch":11400,"session_id":"s","finished":true}"#,
+        );
+        let sc = scores(&late, &e, &[]).unwrap();
+        assert_eq!(sc.len(), 1, "scored once, off the first finished sample");
+        assert_eq!(sc[0].at("done_bound").text(), "sampled");
+        assert_eq!(sc[0].at("horizon_min").f(), 120.0);
+        assert_eq!(sc[0].at("error_min").f(), 60.0);
+        assert_eq!(sc[0].at("ratio").f(), 1.5);
+        let right = vals(
+            r#"{"epoch":0,"session_id":"s","finished":false}
+{"epoch":7200,"session_id":"s","finished":true}"#,
+        );
+        let sc = scores(&right, &e, &[]).unwrap();
+        assert_eq!(sc[0].at("error_min").f(), 0.0, "an ETA that was right");
+        assert_eq!(sc[0].at("ratio").f(), 1.0);
     }
 
     #[test]

@@ -42,7 +42,7 @@ all:
           fleet_place: true
 EOF
   # ssh: log the call (with whether stdin was kept), answer from ssh.out, exit ssh.rc (default 0).
-  stub ssh 'stdin=none; [ "$1" = -n ] || stdin=$(cat)
+  stub_bin ssh 'stdin=none; [ "$1" = -n ] || stdin=$(cat)
 echo "ssh $* <<$stdin" >> "$NOTES_FIXTURE/calls.log"
 cat "$NOTES_FIXTURE/ssh.out" 2>/dev/null
 exit "$(cat "$NOTES_FIXTURE/ssh.rc" 2>/dev/null || echo 0)"'
@@ -50,12 +50,11 @@ exit "$(cat "$NOTES_FIXTURE/ssh.rc" 2>/dev/null || echo 0)"'
   source "$FLEET_HOSTS_LIB"
 }
 
-stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "$SANDBOX/bin/$1"; }
 
 @test "the roster is the inventory group, with group, host and all.vars merged and ansible_host from another group" {
   run fleet_hosts
   assert_success
-  assert_line --index 0 "{\"name\": \"razer-laptop\", \"dest\": \"kb@192.0.2.26\", \"port\": 22, \"place\": false, \"repos\": [\"$HOME/.dotfiles\", \"/abs/game\", \"$HOME/big\"], \"first\": [], \"harnesses\": [], \"agent_cpus\": \"\", \"local\": false}"
+  assert_line --index 0 "{\"name\":\"razer-laptop\",\"dest\":\"kb@192.0.2.26\",\"port\":22,\"place\":false,\"repos\":[\"$HOME/.dotfiles\",\"/abs/game\",\"$HOME/big\"],\"first\":[],\"harnesses\":[],\"agent_cpus\":\"\",\"local\":false}"
   assert_equal "$(fleet_host hp-victus | jq -r '"\(.dest) \(.port) \(.place)"')" 'kb@192.0.2.30 2222 true'
   run fleet_host laptop
   assert_failure
@@ -91,25 +90,28 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
   assert_output ''
 }
 
-@test "a project-name.sh that does not load is said on stderr, not read as a machine with no fleet (ar-7882)" {
+@test "a project map that names no home-config checkout is a machine with no fleet: nothing on stderr (ar-7882)" {
   unset FLEET_INVENTORY FLEET_HOSTS_JSON
-  unset -f project_repo_path
-  PROJECT_NAME_LIB="$SANDBOX/gone.sh" run --separate-stderr fleet_hosts
-  assert_success
-  assert_output ''
-  [[ "$stderr" == *"fleet-hosts: cannot load project_repo_path from $SANDBOX/gone.sh, so the fleet roster reads as empty"* ]]
-  # One that loads but defines no project_repo_path is the same fault.
-  : > "$SANDBOX/stale.sh"
-  PROJECT_NAME_LIB="$SANDBOX/stale.sh" run --separate-stderr fleet_hosts
-  assert_output ''
-  [[ "$stderr" == *"cannot load project_repo_path from $SANDBOX/stale.sh"* ]]
-  # A map that names no home-config checkout is a machine with no fleet: nothing on stderr.
-  project_repo_path() { :; }
-  unset FLEET_HOSTS_JSON
-  run --separate-stderr fleet_hosts
+  echo '{"paths": {}}' > "$SANDBOX/project-map.json"
+  AGENT_QUEUE_PROJECT_MAP="$SANDBOX/project-map.json" run --separate-stderr fleet_hosts
   assert_success
   assert_output ''
   assert_equal "$stderr" ''
+}
+
+@test "with no agent-core on PATH a roster read says how to build it and returns 127" {
+  PATH="$SANDBOX/nowhere:/usr/bin:/bin" run -127 --separate-stderr fleet_cap_hosts
+  assert_failure 127
+  [[ "$stderr" == "fleet-hosts: agent-core is not on PATH; build it: cargo build"* ]]
+}
+
+@test "with no agent-core a roster list is not cached as empty, and an ssh failure still reads as a line" {
+  unset FLEET_HOSTS_JSON
+  PATH="$SANDBOX/nowhere:/usr/bin:/bin" fleet_hosts 2>/dev/null
+  [ -z "${FLEET_HOSTS_JSON+x}" ]
+  PATH="$SANDBOX/nowhere:/usr/bin:/bin" run -127 --separate-stderr fleet_ssh_why h 'Connection refused'
+  assert_failure 127
+  assert_output 'h failed over ssh, and with no agent-core here nothing read why'
 }
 
 @test "sourced from a shell that is not bash, the library refuses to load and names fleet-host-run (ar-7882)" {
@@ -159,7 +161,7 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
 @test "a call past FLEET_SSH_DEADLINE reads as a host that did not answer, and the run skips that host after it (ar-646)" {
   # hp-victus out of memory: its sshd kept the link up and the command never returned. The stub's
   # sleep is that hang; the deadline is what ends it.
-  stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"; exec sleep 5'
+  stub_bin ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"; exec sleep 5'
   export FLEET_SSH_DEADLINE=1 FLEET_SSH_WEDGED_DIR="$BATS_TEST_TMPDIR/wedged"
   SECONDS=0
   run -255 fleet_host_run hp-victus fleet-dispatch record --here
@@ -169,23 +171,6 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
   run -255 fleet_host_run hp-victus true
   assert_output --partial 'skipped: a call to it ran past 1s earlier in this run'
   assert_equal "$(grep -c '^ssh ' "$NOTES_FIXTURE/calls.log")" 1
-}
-
-@test "fleet_host_wedged is true for a worker this run's marker names, and false for any other, an empty dir or no deadline (ar-8969)" {
-  export FLEET_SSH_DEADLINE=30 FLEET_SSH_WEDGED_DIR="$BATS_TEST_TMPDIR/wedged"
-  # NEGATIVE CONTROL: no marker yet.
-  run fleet_host_wedged hp-victus
-  assert_failure
-  mkdir -p "$FLEET_SSH_WEDGED_DIR"
-  : > "$FLEET_SSH_WEDGED_DIR/kb@192.0.2.30"
-  run fleet_host_wedged hp-victus
-  assert_success
-  run fleet_host_wedged not-in-the-roster
-  assert_failure
-  FLEET_SSH_DEADLINE=0 run fleet_host_wedged hp-victus
-  assert_failure
-  FLEET_SSH_WEDGED_DIR= run fleet_host_wedged hp-victus
-  assert_failure
 }
 
 @test "under a deadline a worker's own exit, its own timeout's 124 included, comes back as it was and marks nothing" {
@@ -199,7 +184,7 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
 }
 
 @test "an interactive call never gets the deadline, and a call with none set runs ssh bare" {
-  stub timeout 'echo "local-timeout $*" >> "$NOTES_FIXTURE/calls.log"; exit 99'
+  stub_bin timeout 'echo "local-timeout $*" >> "$NOTES_FIXTURE/calls.log"; exit 99'
   FLEET_SSH_DEADLINE=1 FLEET_SSH_TTY=1 run fleet_host_run hp-victus tmux attach
   assert_success
   run fleet_host_run hp-victus true
@@ -226,7 +211,7 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
 }
 
 @test "a worker agent-queue call inherits session and item identity literally in each login shell" {
-  stub ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM "$LOGIN_SH" -c "${*: -2}"'
+  stub_bin ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM "$LOGIN_SH" -c "${*: -2}"'
   mkdir -p "$SANDBOX/remote"
   printf '#!/bin/sh\nprintf "[%%s][%%s]" "$CLAUDE_CODE_SESSION_ID" "$AGENT_QUEUE_ITEM"\n' > "$SANDBOX/remote/agent-queue"
   chmod +x "$SANDBOX/remote/agent-queue"
@@ -242,7 +227,7 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
 }
 
 @test "a worker command other than agent-queue gets no queue identity, so a tmux server it boots keeps none" {
-  stub ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
+  stub_bin ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
   export CLAUDE_CODE_SESSION_ID=caller-session AGENT_QUEUE_ITEM=caller-item
   run fleet_host_run hp-victus sh -c 'printf "[%s][%s]" "${CLAUDE_CODE_SESSION_ID:-}" "${AGENT_QUEUE_ITEM:-}"'
   assert_success
@@ -250,7 +235,7 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
 }
 
 @test "remote running queue records belong to the caller with either identity variable" {
-  stub ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
+  stub_bin ssh 'exec env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM sh -c "${*: -2}"'
   local identity slug
   for identity in CLAUDE_CODE_SESSION_ID AGENT_QUEUE_ITEM; do
     slug=remote-session
@@ -265,7 +250,7 @@ stub() { printf '#!/usr/bin/env bash\n%s\n' "$2" > "$SANDBOX/bin/$1"; chmod +x "
     else
       assert_line 'from: item:remote-owner'
     fi
-    run "$REPO_ROOT/.local/bin/agent-queue" cancel "$slug" --why "Probe complete"
+    run "$REPO_ROOT/.local/bin/agent-queue" drop "$slug" --why "Probe complete"
     assert_success
     unset "$identity"
   done
@@ -313,12 +298,12 @@ EOF
 
 @test "cancel closes a worker's session on that worker, never one here; a requeue forgets the host" {
   local q="$REPO_ROOT/.local/bin/agent-queue"
-  stub tmux-close-here 'echo "here $*" >> "$NOTES_FIXTURE/calls.log"'
+  stub_bin tmux-close-here 'echo "here $*" >> "$NOTES_FIXTURE/calls.log"'
   export TMUX_CLOSE="$SANDBOX/bin/tmux-close-here"
   "$q" add --project game --slug fix-menu "Fix the menu" >/dev/null
   "$q" set fix-menu session=lab:agent-1 origin=run host=hp-victus >/dev/null
   "$q" move fix-menu running >/dev/null
-  run "$q" cancel fix-menu
+  run "$q" drop fix-menu
   assert_success
   assert_called '-p 2222 kb@192.0.2.30 PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" exec env '\''tmux-close'\'' '\''-L'\'' '\''lab'\'' '\''session'\'' '\''agent-1'\'''
   assert_not_called 'here -L'
@@ -326,7 +311,7 @@ EOF
   "$q" add --project game --slug fix-hud "Fix the hud" >/dev/null
   "$q" set fix-hud session=lab:agent-2 origin=run >/dev/null
   "$q" move fix-hud running >/dev/null
-  run "$q" cancel fix-hud
+  run "$q" drop fix-hud
   assert_called 'here -L lab session agent-2'
   "$q" add --project game --slug fix-map "Fix the map" >/dev/null
   "$q" set fix-map session=lab:agent-3 origin=run host=hp-victus >/dev/null
@@ -336,12 +321,11 @@ EOF
   assert_failure
 }
 
-@test "a roster fetched within FLEET_ROSTER_MAX_SECS is read as it is, with no fetch" {
+@test "a roster fetched within ROSTER_FRESH_SECS (hosts.rs) is read as it is, with no fetch" {
   home_config_fixture
-  export -f project_repo_path
   roster_lists old-worker
   git -C "$HC" fetch -q forgejo
-  touch "$(_fh_stamp "$HC")"
+  touch "$(_fh_core stamp "$HC")"
   roster_lists new-worker   # on the forge, not yet fetched
   local before; before=$(git -C "$HC" rev-parse forgejo/master)
   assert_equal "$(fleet_hosts | jq -r .name)" old-worker
@@ -354,34 +338,12 @@ EOF
   run fleet_roster_fetch
   assert_success
   roster_lists new-worker   # merged on the forge while this machine was off
-  touch -d "@$(($(date +%s) - FLEET_ROSTER_MAX_SECS - 1))" "$(_fh_stamp "$HC")"
+  touch -d "@$(($(date +%s) - 900 - 1))" "$(_fh_core stamp "$HC")"   # past hosts.rs ROSTER_FRESH_SECS
   unset FLEET_HOSTS_JSON
   assert_equal "$(fleet_hosts | jq -r .name)" new-worker
 }
 
-@test "a reader that comes while another fetches the stale roster waits for it and reads what it fetched" {
-  home_config_fixture
-  roster_lists old-worker
-  fleet_roster_fetch
-  roster_lists new-worker
-  local stamp; stamp=$(_fh_stamp "$HC")
-  touch -d "@$(($(date +%s) - FLEET_ROSTER_MAX_SECS - 1))" "$stamp"
-  mkfifo "$SANDBOX/held" "$SANDBOX/go" "$SANDBOX/at-lock"
-  local real; real=$(command -v flock)
-  # The first reader holds the lock and fetches only once the second has reached the lock.
-  ( exec 9>>"$stamp.lock"; "$real" 9; echo held > "$SANDBOX/held"; read -r _ < "$SANDBOX/go"; fleet_roster_fetch ) &
-  read -r _ < "$SANDBOX/held"
-  stub flock "echo at-lock > '$SANDBOX/at-lock'; exec '$real' \"\$@\""
-  ( unset FLEET_HOSTS_JSON; fleet_hosts | jq -r .name > "$SANDBOX/second" ) &
-  local second=$!
-  read -r _ < "$SANDBOX/at-lock"
-  echo go > "$SANDBOX/go"
-  wait "$second"
-  wait
-  assert_equal "$(cat "$SANDBOX/second")" new-worker
-}
-
-@test "a stale roster whose fetch fails is read as it is, and fetched again only after FLEET_ROSTER_RETRY_SECS" {
+@test "a stale roster whose fetch fails is read as it is, and fetched again only after the retry window" {
   home_config_fixture
   git -C "$HC" remote set-url forgejo "$SANDBOX/gone.git"
   run --separate-stderr fleet_hosts
@@ -392,7 +354,7 @@ EOF
   assert_success
   assert_equal "$stderr" ''
   git -C "$HC" remote set-url forgejo "$SANDBOX/up.git"
-  touch -d "@$(($(date +%s) - FLEET_ROSTER_RETRY_SECS))" "$(_fh_stamp "$HC").failed"   # the retry window has passed
+  touch -d "@$(($(date +%s) - 60))" "$(_fh_core stamp "$HC").failed"   # the retry window (hosts.rs ROSTER_RETRY_SECS) has passed
   assert_equal "$(fleet_host razer-laptop | jq -r .dest)" 192.0.2.26
 }
 
@@ -406,12 +368,6 @@ EOF
   run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus -c /abs/game
   assert_failure
   assert_output --partial 'could not open a session on hp-victus'
-  # The worker's wt found no free slot: ssh carries its 75 back, and new exits 75 here too (ar-9531).
-  echo 75 > "$NOTES_FIXTURE/ssh.rc"
-  run "$REPO_ROOT/.local/src/tmux/worktree.sh" new --host hp-victus -c /abs/game
-  assert_equal "$status" 75
-  assert_output --partial 'no free slot on hp-victus'
-  refute_output --partial 'could not open a session'
 }
 
 # home_config_fixture: a forge (bare repo) whose master holds a roster with razer-laptop placed, and
@@ -434,8 +390,8 @@ home_config_fixture() {
   git -C "$pusher" "${g[@]}" commit -qam two
   git -C "$pusher" push -q forgejo master
   unset FLEET_INVENTORY FLEET_HOSTS_JSON
-  export HC
-  project_repo_path() { printf '%s' "$HC"; }
+  printf '{"paths": {"%s": "home-config"}}\n' "$HC" > "$SANDBOX/project-map.json"
+  export HC AGENT_QUEUE_PROJECT_MAP="$SANDBOX/project-map.json"
 }
 
 # roster_lists <worker>: push a roster to the fixture's forge that lists that one worker.
@@ -448,7 +404,7 @@ roster_lists() {
 @test "the roster is home-config's mainline as last fetched, never its working tree, whatever branch it is on" {
   home_config_fixture
   git -C "$HC" checkout -q -b feature
-  touch "$(_fh_stamp "$HC")"   # fetched just now, so the read does not fetch
+  touch "$(_fh_core stamp "$HC")"   # fetched just now, so the read does not fetch
   run fleet_hosts
   assert_success
   assert_output ''
@@ -479,7 +435,7 @@ roster_lists() {
   mkdir -p "$HC/.forgejo/workflows" && touch "$HC/.forgejo/workflows/mirror-to-github.yaml"
   git -C "$HC" remote set-url forgejo https://forge.test/o/home-config.git
   export SO_FORGEJO_HOSTS=forge.test FORGE_STATE_DIR="$SANDBOX/forge-state"
-  touch "$(_fh_stamp "$HC")"   # fetched just now, so the read does not fetch
+  touch "$(_fh_core stamp "$HC")"   # fetched just now, so the read does not fetch
   assert_equal "$(fleet_inventory)" "$HC forgejo/master:ansible/inventory.yml"
   assert_equal "$(fleet_host razer-laptop | jq -r .dest)" '192.0.2.26'
 }
@@ -524,7 +480,7 @@ wp_main'"
   echo a > "$w/a.txt"; git -C "$w" add a.txt; "${gitc[@]}" -C "$w" commit -q -m a
   echo b > "$w/b.txt"
   row() { printf '{"target":"lab/%s:1","cwd":"%s"}\n' "$1" "$2"; }
-  stub agent-panel "cat <<'EOF'
+  stub_bin agent-panel "cat <<'EOF'
 $(row wt "$w")
 $(row gone "$SANDBOX/nowhere")
 $(row plain "$SANDBOX")
@@ -566,7 +522,7 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
   source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
   local i
   for i in 1 2 3 4 5 6; do printf '{"target":"lab/s%s:1","cwd":"%s/s%s"}\n' "$i" "$SANDBOX" "$i"; done > "$SANDBOX/panel.jsonl"
-  stub agent-panel "cat '$SANDBOX/panel.jsonl'"
+  stub_bin agent-panel "cat '$SANDBOX/panel.jsonl'"
   mkfifo "$SANDBOX/meet"; : > "$SANDBOX/met"
   wp_git() {
     case "$1" in
@@ -618,6 +574,29 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
   kill "$gate"; wait "$gate" 2>/dev/null || true
 }
 
+@test "wp_git reads a clone whose only remote is forgejo as it reads origin (ar-11283)" {
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/origin-repo.sh"
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/agent-merge-proof.sh"
+  # shellcheck source=/dev/null
+  source "$REPO_ROOT/.local/lib/fleet-worker-panel.sh"
+  local w="$SANDBOX/r" g=(git -C "$SANDBOX/r" -c user.email=t@t -c user.name=t)
+  git init -q --bare "$SANDBOX/fj.git"
+  git clone -q -o forgejo "$SANDBOX/fj.git" "$w" 2>/dev/null
+  "${g[@]}" commit -q --allow-empty -m init
+  "${g[@]}" push -q forgejo HEAD:main 2>/dev/null
+  "${g[@]}" checkout -q -b feat/x
+  echo a > "$w/a.txt"; "${g[@]}" add a.txt; "${g[@]}" commit -q -m a
+  run wp_git "$w" ''
+  assert_output --partial "\"origin\":\"$SANDBOX/fj.git\""
+  assert_output --partial '"ahead":1,"based":true'
+  # NEGATIVE CONTROL: a second remote and no origin name neither
+  "${g[@]}" remote add other "$SANDBOX/fj.git"
+  run wp_git "$w" ''
+  assert_output --partial '"origin":""'
+}
+
 @test "wp_git in a submodule: a pin behind origin/master that the superproject pins counts ahead 0 (ar-2445)" {
   # shellcheck source=/dev/null
   source "$REPO_ROOT/.local/lib/origin-repo.sh"
@@ -643,7 +622,7 @@ exit \"\$(cat \"\$NOTES_FIXTURE/panel.rc\" 2>/dev/null || echo 0)\""
 @test "a session's worker row is the first worker listing it; this machine is never asked, and a down worker is skipped" {
   export FLEET_HOST=razer-laptop
   # hp-victus lists s1; razer-laptop (this machine) would too, but is never asked.
-  stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
+  stub_bin ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
 case "$*" in *192.0.2.30*) [ -f "$NOTES_FIXTURE/hp.down" ] && exit 255; echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}" ;; *) echo "{\"target\":\"lab/r:1\",\"session_id\":\"s1\"}" ;; esac'
   run fleet_panel_row s1
   assert_success
@@ -660,14 +639,19 @@ case "$*" in *192.0.2.30*) [ -f "$NOTES_FIXTURE/hp.down" ] && exit 255; echo "{\
   assert_output ''
 }
 
+# publish <ttl> [<silent worker>...] -- stdin: rows. The panel document the minute record writes
+# (fleet-sessions' pass, collect/remote.rs, hosts.rs panel_doc), where fleet_panel_row reads it.
+publish() {
+  local f="$XDG_STATE_HOME/fleet/worker-panel.json"
+  mkdir -p "${f%/*}"
+  jq -cs --arg at "$(date +%s)" --arg ttl "$1" '{at: ($at | tonumber), ttl: ($ttl | tonumber), rows: ., silent: $ARGS.positional}' --args "${@:2}" > "$f"
+}
+
 @test "a published snapshot answers fleet_panel_row with no ssh; this machine's rows are skipped" {
   export FLEET_HOST=razer-laptop
   printf '%s\n' '{"target":"razer-laptop@lab/r:1","pane":"lab/%1","session_id":"s1","host":"razer-laptop"}' \
     '{"target":"hp-victus@lab/d:1","pane":"lab/%9","session_id":"s1","host":"hp-victus"}' \
-    '{"target":"hp-victus@lab/d:2","pane":"lab/%8","session_id":"s2","host":"hp-victus","wait":{"procs":[]}}' | fleet_panel_publish 180
-  assert_equal "$(jq -c '[.ttl, (.rows | length)]' "$(fleet_panel_file)")" '[180,3]'
-  # A row's wait is the pass's own read, never published (ar-7461).
-  assert_equal "$(jq -c '[.rows[] | has("wait")] | any' "$(fleet_panel_file)")" false
+    '{"target":"hp-victus@lab/d:2","pane":"lab/%8","session_id":"s2","host":"hp-victus"}' | publish 180
   run fleet_panel_row s1
   assert_success
   assert_output '{"target":"hp-victus@lab/d:1","pane":"lab/%9","session_id":"s1","host":"hp-victus"}'
@@ -680,9 +664,8 @@ case "$*" in *192.0.2.30*) [ -f "$NOTES_FIXTURE/hp.down" ] && exit 255; echo "{\
 @test "a worker the snapshot names silent is asked live, so its session is not read as gone" {
   export FLEET_HOST=razer-laptop
   printf '%s\n' '{"target":"razer-laptop@lab/r:1","pane":"lab/%1","session_id":"s1","host":"razer-laptop"}' |
-    fleet_panel_publish 180 hp-victus
-  assert_equal "$(jq -c .silent "$(fleet_panel_file)")" '["hp-victus"]'
-  stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
+    publish 180 hp-victus
+  stub_bin ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
 echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s2\"}"'
   run fleet_panel_row s2
   assert_success
@@ -697,7 +680,7 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s2\"}"'
 }
 
 @test "an empty snapshot is a fresh answer: no worker has the session, and none is asked" {
-  : | fleet_panel_publish 180
+  : | publish 180
   run fleet_panel_row s1
   assert_success
   assert_output ''
@@ -706,15 +689,15 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s2\"}"'
 
 @test "with no snapshot, or one past its ttl, fleet_panel_row asks every peer, not only up to the first that has it" {
   export FLEET_HOST=razer-laptop
-  stub ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
+  stub_bin ssh 'echo "ssh $*" >> "$NOTES_FIXTURE/calls.log"
 echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   run fleet_panel_row s1
   assert_success
   assert_output '{"target":"hp-victus@lab/d:1","pane":"lab/%9","session_id":"s1","host":"hp-victus"}'
   assert_called '192.0.2.30'
   # The snapshot is old by its own ttl: the same walk, not its rows.
-  mkdir -p "$(dirname "$(fleet_panel_file)")"
-  printf '{"at":%s,"ttl":60,"rows":[]}\n' "$(($(date +%s) - 61))" > "$(fleet_panel_file)"
+  : | publish 60
+  jq -c '.at -= 61' "$XDG_STATE_HOME/fleet/worker-panel.json" > "$BATS_TEST_TMPDIR/old" && mv "$BATS_TEST_TMPDIR/old" "$XDG_STATE_HOME/fleet/worker-panel.json"
   : > "$NOTES_FIXTURE/calls.log"
   run fleet_panel_row s1
   assert_output --partial '"host":"hp-victus"'
@@ -726,6 +709,22 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   assert_output --partial '"host":"razer-laptop"'
   assert_called '192.0.2.26'
   assert_called '192.0.2.30'
+}
+
+@test "fleet-host-panel --row prints the session's worker row, nothing for none, and refuses a flag it does not know" {
+  export FLEET_HOST=razer-laptop
+  printf '%s\n' '{"target":"hp-victus@lab/d:1","pane":"lab/%9","session_id":"s1","host":"hp-victus"}' | publish 180
+  run "$REPO_ROOT/.local/bin/fleet-host-panel" --row s1
+  assert_success
+  assert_output --partial '"host":"hp-victus"'
+  run "$REPO_ROOT/.local/bin/fleet-host-panel" --row nobody
+  assert_success
+  assert_output ''
+  for bad in '--row' '--rows s1' ''; do
+    # shellcheck disable=SC2086 # each word is an argument
+    run "$REPO_ROOT/.local/bin/fleet-host-panel" $bad
+    assert_failure 2
+  done
 }
 
 @test "fleet-host-run runs one command on a worker through the one ssh path and exits with its code" {
@@ -741,8 +740,20 @@ echo "{\"target\":\"lab/d:1\",\"pane\":\"lab/%9\",\"session_id\":\"s1\"}"'
   assert_failure 255
 }
 
+@test "fleet-hosts.sh put runs fleet_put as a program: the document goes over stdin, a stale path along, and a short call is refused" {
+  run bash "$FLEET_HOSTS_LIB" put hp-victus
+  assert_failure 2
+  assert_output 'usage: fleet-hosts.sh put <name> <path> [<stale path>...]'
+  run bash "$FLEET_HOSTS_LIB" put hp-victus fleet/state.json fleet/old.json <<<'{"a":1}'
+  assert_success
+  assert_called "'fleet-put' 'fleet/state.json' 'fleet/old.json'"
+  assert_called '<<{"a":1}'
+  run bash "$FLEET_HOSTS_LIB" put nobody fleet/state.json <<<'{}'
+  assert_failure 255
+}
+
 @test "fleet-host-run with one shell-string arg containing = runs it as a command and never prints the worker env (ar-9969)" {
-  stub ssh 'exec env WORKER_SECRET=top-secret-token sh -c "${*: -2}"'
+  stub_bin ssh 'exec env WORKER_SECRET=top-secret-token sh -c "${*: -2}"'
   run "$REPO_ROOT/.local/bin/fleet-host-run" hp-victus 'x=ok; echo "res=$x"'
   assert_success
   assert_output 'res=ok'
@@ -815,7 +826,7 @@ YAML
 @test "fleet_lease_here is false only when another machine holds the lease (fleet-lease held exit 1), and passes --lease on" {
   local rc
   for rc in 0 1 2; do
-    stub fleet-lease "echo \"\$*\" >> \"\$NOTES_FIXTURE/lease.calls\"; echo noise; exit $rc"
+    stub_bin fleet-lease "echo \"\$*\" >> \"\$NOTES_FIXTURE/lease.calls\"; echo noise; exit $rc"
     run fleet_lease_here --lease tools
     if [ "$rc" = 1 ]; then assert_failure 1; else assert_success; fi
     assert_output ''
@@ -829,15 +840,15 @@ YAML
 @test "fleet_ssh_why names a refused login, an unknown host key or an unresolved address with rc 0, and a host down, slow or off the roster with rc 1" {
   # A refused login with no ssh-agent (ssh-add -l rc 2) or an empty one (rc 1) names the agent first, which a
   # passphrase-protected key needs (ar-10105); with a key in the agent (rc 0) it says to authorize the key.
-  stub ssh-add 'exit 2'
+  stub_bin ssh-add 'exit 2'
   run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
   assert_success
   assert_output "hp-victus refuses this machine's ssh login, and this shell reaches no ssh-agent (SSH_AUTH_SOCK), so a passphrase-protected key cannot sign; an unprotected key needs authorizing there: home-config authorized_keys_extra"
-  stub ssh-add 'exit 1'
+  stub_bin ssh-add 'exit 1'
   run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
   assert_success
   assert_output "hp-victus refuses this machine's ssh login, and this shell's ssh-agent holds no key (ssh-add), so a passphrase-protected key cannot sign; an unprotected key needs authorizing there: home-config authorized_keys_extra"
-  stub ssh-add 'exit 0'
+  stub_bin ssh-add 'exit 0'
   run fleet_ssh_why hp-victus 'kb@192.0.2.30: Permission denied (publickey,password).'
   assert_success
   assert_output "hp-victus refuses this machine's ssh login (authorize this machine's key there: home-config authorized_keys_extra)"
@@ -873,4 +884,20 @@ YAML
   run fleet_ssh_why hp-victus ''
   assert_failure 1
   assert_output 'hp-victus failed over ssh, and no ssh line says why'
+}
+
+@test "the roster's settings default in Rust: the lib's two copies equal them, and a name Rust has no default for exits 1" {
+  for name in FLEET_HOSTS_GROUP FLEET_FETCH_SECS; do
+    assert_equal "${!name}" "$(_fh_core default "$name")"
+  done
+  unset FLEET_CI_HOSTS_GROUP   # what only Rust reads: _fh_core passes none, so the Rust default is what runs
+  run _fh_core default FLEET_CI_HOSTS_GROUP
+  assert_success
+  assert_output --regexp '^[a-z0-9_]+$'
+  run _fh_core default FLEET_ROSTER_FRESH_SECS   # a constant in hosts.rs, no setting
+  assert_failure 1
+  run _fh_core default FLEET_NOT_A_SETTING
+  assert_failure 1
+  run _fh_core ci-only   # reads the ci group with no FLEET_CI_HOSTS_GROUP set
+  assert_success
 }

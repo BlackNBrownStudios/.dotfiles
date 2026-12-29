@@ -1,6 +1,5 @@
 use super::*;
 use crate::display::Shown;
-use crate::settings_live::Quarantine;
 use crate::table::View;
 
 fn hold(resource: &str, kind: &str, by: &str, level: &'static str) -> HoldRow {
@@ -57,66 +56,11 @@ fn a_by_term_and_a_bare_word_find_holds() {
     );
 }
 
-fn watch(name: &str, state: &str, system: &str, paused: bool, quarantined: bool) -> WatchRow {
-    WatchRow {
-        watch: name.into(),
-        state: state.into(),
-        severity: if state == "TRIP" { "high" } else { "low" }.into(),
-        system: system.into(),
-        what: Shown::note(&format!("{name} checks the {system} queue")),
-        paused,
-        quarantine: quarantined.then(|| Quarantine {
-            until: "12-08 10:00".into(),
-            owner: "human".into(),
-            why: Shown::note("waits on the runner fix"),
-        }),
-        ..WatchRow::default()
-    }
-}
-
-fn watches() -> Vec<WatchRow> {
-    vec![
-        watch("ci-red", "TRIP", "ci", false, true),
-        watch("disk-full", "ERROR", "infra", false, false),
-        watch("queue-age", "OK", "fleet", false, false),
-        watch("old-probe", "TRIP", "ci", true, false),
-    ]
-}
-
-#[test]
-fn red_is_a_live_watch_that_trips_and_paused_and_quarantined_keep_theirs() {
-    let name = |w: &WatchRow| w.watch.clone();
-    let v = View::new::<WatchRow>("", "red", "", "");
-    assert_eq!(
-        names(&v, &watches(), name),
-        ["ci-red", "disk-full"],
-        "a paused watch is not red"
-    );
-    let v = View::new::<WatchRow>("", "paused", "", "");
-    assert_eq!(names(&v, &watches(), name), ["old-probe"]);
-    let v = View::new::<WatchRow>("", "quarantined", "", "");
-    assert_eq!(names(&v, &watches(), name), ["ci-red"]);
-}
-
-#[test]
-fn a_system_term_and_a_bare_word_find_watches() {
-    let name = |w: &WatchRow| w.watch.clone();
-    let v = View::new::<WatchRow>("system:ci", "", "", "");
-    assert_eq!(names(&v, &watches(), name), ["ci-red", "old-probe"]);
-    let v = View::new::<WatchRow>("runner fix", "", "", "");
-    assert_eq!(
-        names(&v, &watches(), name),
-        ["ci-red"],
-        "a word finds a quarantine's why"
-    );
-}
-
 fn project(
     name: &str,
     intake: &'static str,
     inbox: &'static str,
     dispatch: &'static str,
-    share: Option<u32>,
 ) -> ProjectRow {
     ProjectRow {
         profile: "personal".into(),
@@ -125,7 +69,6 @@ fn project(
         intake: intake.into(),
         inbox: inbox.into(),
         dispatch: dispatch.into(),
-        share,
         prio: if name == "game" {
             "focus".into()
         } else {
@@ -137,10 +80,10 @@ fn project(
 
 fn projects() -> Vec<ProjectRow> {
     vec![
-        project("dotfiles", "open", "on", "on", None),
-        project("game", "paused", "on", "on", Some(40)),
-        project("notes", "open", "off", "off", None),
-        project("unity", "open", "on", "backfill", None),
+        project("dotfiles", "open", "on", "on"),
+        project("game", "paused", "on", "on"),
+        project("notes", "open", "off", "off"),
+        project("unity", "open", "on", "on"),
     ]
 }
 
@@ -163,29 +106,13 @@ fn the_intake_chips_keep_a_paused_board_and_an_inbox_off() {
 }
 
 #[test]
-fn the_dispatch_chips_keep_an_off_a_capped_and_a_focused_project() {
+fn the_dispatch_chips_keep_an_off_and_a_focused_project() {
     let rows: Vec<DispatchSwitches> = projects().into_iter().map(DispatchSwitches).collect();
     let name = |r: &DispatchSwitches| r.0.project.clone();
     let v = View::new::<DispatchSwitches>("", "off", "", "");
     assert_eq!(names(&v, &rows, name), ["notes"]);
-    let v = View::new::<DispatchSwitches>("", "backfill", "", "");
-    assert_eq!(names(&v, &rows, name), ["unity"]);
-    let mut with_core = rows.clone();
-    with_core.push(DispatchSwitches(project(
-        "dodgin", "open", "on", "core", None,
-    )));
-    let v = View::new::<DispatchSwitches>("", "core", "", "");
-    assert_eq!(names(&v, &with_core, name), ["dodgin"]);
-    let v = View::new::<DispatchSwitches>("", "capped", "", "");
-    assert_eq!(names(&v, &rows, name), ["game"]);
     let v = View::new::<DispatchSwitches>("focus:focus", "", "", "");
     assert_eq!(names(&v, &rows, name), ["game"]);
-    let v = View::new::<DispatchSwitches>("", "", "share", "");
-    assert_eq!(
-        names(&v, &rows, name)[0],
-        "game",
-        "share sorts and a project with none goes last"
-    );
 }
 
 #[test]
@@ -296,7 +223,12 @@ fn settings() -> Vec<SettingRow> {
     let mut win = setting("hook.locate-read-nudge.ON", "Hooks", json!(true), "window");
     win.item.since = "Sun 22:00".into();
     win.item.since_at = Some(200);
-    let mut human = setting("human.IN_LOOP", "Human in loop", json!(false), "default");
+    let mut human = setting(
+        "runner.inbox-triage.ENABLED",
+        "Runners",
+        json!(false),
+        "default",
+    );
     human.item.who = "human".into();
     let mut locked = setting("locked.DESTRUCTIVE", "Locked", json!(null), "locked");
     locked.item.kind = "locked".into();
@@ -323,7 +255,7 @@ fn a_setting_chip_keeps_what_it_names() {
     );
     assert_eq!(on("window"), ["hook.locate-read-nudge.ON"]);
     assert_eq!(on("stale"), ["pace.RESERVE_PCT"]);
-    assert_eq!(on("human"), ["human.IN_LOOP"]);
+    assert_eq!(on("human"), ["runner.inbox-triage.ENABLED"]);
     assert_eq!(on("locked"), ["locked.DESTRUCTIVE"]);
     assert_eq!(on("").len(), 5);
 }
@@ -339,7 +271,7 @@ fn a_word_finds_a_setting_by_its_key_description_or_detail_and_section_filters()
     );
     assert_eq!(q("caps").len(), 5, "the description");
     assert_eq!(q("section:hooks"), ["hook.locate-read-nudge.ON"]);
-    assert_eq!(q("section:\"human in loop\""), ["human.IN_LOOP"]);
+    assert_eq!(q("section:runners"), ["runner.inbox-triage.ENABLED"]);
     assert_eq!(q("source:window"), ["hook.locate-read-nudge.ON"]);
     assert!(
         q("nowhere-in-any-row").is_empty(),
@@ -396,7 +328,6 @@ fn setting_rows_keep_only_the_sections_of_one_inner_tab() {
         };
     let groups = [
         group("capacity", "Capacity", "fleet", &["pace.A", "pace.B"]),
-        group("kpi", "KPI bars", "bars", &["kpi.x"]),
         group("hooks", "Hooks", "fleet", &["hook.y"]),
         group("queue", "Queue", "intake", &["queue.z"]),
     ];
@@ -413,5 +344,4 @@ fn setting_rows_keep_only_the_sections_of_one_inner_tab() {
             ("hook.y", "Hooks")
         ]
     );
-    assert_eq!(setting_rows(&groups, "bars").len(), 1);
 }

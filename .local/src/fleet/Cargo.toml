@@ -19,6 +19,13 @@ front = []
 # The one Ask type (agent-core asks.rs) and the one project lookup every fleet reader shares.
 agent-core = { path = "../agent-core" }
 project-map = { path = "../project-map" }
+# The fleet roster (home-config ansible/inventory.yml) that hosts.rs reads; no default features, no encoding detection.
+yaml-rust2 = { version = "0.13", default-features = false }
+
+[[bin]]
+name = "agentctl-session-outcomes"
+path = "src/bin/agentctl-session-outcomes.rs"
+required-features = ["front"]
 
 [[bin]]
 name = "agent-queue"
@@ -28,6 +35,11 @@ required-features = ["front"]
 [[bin]]
 name = "claude-acct"
 path = "src/bin/claude-acct.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "fleet-dispatch"
+path = "src/bin/fleet-dispatch.rs"
 required-features = ["front"]
 
 [[bin]]
@@ -41,6 +53,11 @@ path = "src/bin/fleet-bench.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "judge-eval"
+path = "src/bin/judge-eval.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-sessions"
 path = "src/bin/fleet-sessions.rs"
 required-features = ["front"]
@@ -51,6 +68,31 @@ path = "src/bin/fleet-shepherd.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "agent-usage"
+path = "src/bin/agent-usage.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "day-log"
+path = "src/bin/day-log.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-land"
+path = "src/bin/agent-land.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "release-state"
+path = "src/bin/release-state.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "fleet-forge"
 path = "src/bin/fleet-forge.rs"
+required-features = ["front"]
+
+[[bin]]
+name = "agent-core"
+path = "src/bin/agent-core.rs"
 required-features = ["front"]

@@ -347,18 +347,13 @@ fn the_ledger_feeds_marketing_and_a_review_waiting_a_week_turns_it_amber() {
         );
     write(&(fresh + &stale));
     let m = marketing();
-    assert_eq!(m.cell, Cell::Amber);
-    let says: Vec<&str> = m.needs.iter().map(|n| n.says.full()).collect();
-    assert!(
-        says.contains(&"post \"clip\" on reddit has waited 10 days on your review (ask Ef34Gh)"),
-        "{says:?}"
+    assert_eq!(
+        m.cell,
+        Cell::Ok,
+        "no tool writes the ledger now, so it asks nothing"
     );
-    assert!(
-            says.contains(
-                &"post \"page\" on reddit is approved: post it by hand, then: mkt log 261114-cccccc <url>"
-            ),
-            "{says:?}"
-        );
+    assert!(m.needs.is_empty());
+    assert_eq!(m.outbound.len(), 3);
 
     // negative control: an unreadable ledger is said, never a silent empty list
     std::fs::remove_dir_all(&book).unwrap();

@@ -31,9 +31,12 @@ use crate::fleet_cost::FleetCost;
 use crate::queue;
 use crate::reading;
 use crate::sections::{self, Sections};
-use crate::session_actions::Runner;
+use crate::session_actions::{argv, Runner};
 use crate::spend_work::{Classes, Facts};
 use crate::table::{self, Keys, Row, Summary, Val, View};
+
+mod evals;
+pub use evals::{evals_of, joins, summed, Summed};
 
 /// A day in seconds: the unit the fleet, cost and outbound pages count windows and ages in.
 pub const DAY: i64 = 24 * 3600;
@@ -83,8 +86,9 @@ pub struct Eval {
     pub landed_n: u64,
     pub redo: u64,
     pub reverts: u64,
-    /// None when fleet-bench priced none of the row's items (a run type with no cost source), never $0.
-    pub cost_usd: Option<f64>,
+    /// The real work's dollars, canary spend left out (the row's `cost_usd` holds both). None when
+    /// fleet-bench priced none of the row's work items (a run type with no cost source), never $0.
+    pub work_usd: Option<f64>,
     /// The landed items with a known cost, what cost per PR divides by.
     pub priced: u64,
     /// `list`, `gateway`, `mixed` or `-`.
@@ -96,6 +100,16 @@ pub struct Eval {
 struct Evals {
     days: Option<u32>,
     models: Vec<Eval>,
+}
+
+/// The model evaluation's command: the Costs tab and Sessions > Lanes (`agent_lanes`) both run it.
+pub const MODELS_ARGV: [&str; 3] = ["fleet-bench", "models", "--json"];
+
+/// `fleet-bench models --json` as its rows and its window in days: the one parser of that answer.
+pub fn parse_models(out: &str) -> Result<(Vec<Eval>, Option<u32>), String> {
+    serde_json::from_str::<Evals>(out.trim())
+        .map(|e| (e.models, e.days))
+        .map_err(|e| e.to_string())
 }
 
 /// One runner call from `calls.jsonl`.
@@ -200,7 +214,7 @@ fn month_first(now: i64) -> String {
 }
 
 /// `days` oldest first, as `spend_history::read` gives them. A nightly session row is what the
-/// session spent that day (`agent-usage-burn.py other_harnesses` books the day's delta), so the days
+/// session spent that day (`fleet_cost.rs other_harnesses` books the day's delta), so the days
 /// sum as they are. A session unpriced on some day and priced on none is the unpriced count.
 pub fn direct(days: &[crate::spend_history::Day], now: i64) -> Direct {
     let first = month_first(now);
@@ -253,9 +267,6 @@ pub struct Costs {
     pub live: Option<crate::spend_history::Day>,
     /// The Burn section: claude-acct's pace figures summed, and the dispatch drip.
     pub burn: Burn,
-    /// The Allowance section: the burn allowance in force (`settings`); the numbers themselves are
-    /// the Settings tab's.
-    pub pace: crate::settings::View,
     /// The Consumers section's inputs: the gateway snapshot and the runners' confs.
     pub consumers: crate::gateway::Read,
     /// `fleet-bench sections --json`; empty when it failed (named in `errors`).
@@ -270,6 +281,9 @@ pub struct Costs {
     /// The `work` cut's map, `.config/spend-work/classes` as the read found it.
     #[serde(default)]
     pub classes: Classes,
+    /// The CPU block's runs, `queue-baseline cpu --record` in the perf store, oldest first.
+    #[serde(default)]
+    pub cpu: Vec<crate::service_cpu::Run>,
 }
 
 /// The queue items a read found, by slug.
@@ -290,6 +304,8 @@ pub struct Paths {
     pub budget: PathBuf,
     /// `claude-acct gateway`'s snapshot.
     pub gateway: PathBuf,
+    /// `queue-baseline cpu --record`'s runs.
+    pub cpu: PathBuf,
 }
 
 impl Paths {
@@ -302,6 +318,7 @@ impl Paths {
             fleet_cost: crate::boards::fleet_cost(),
             budget: crate::boards::budget(),
             gateway: crate::boards::gateway_snapshot(),
+            cpu: agent_core::store::path("perf").join("cpu.jsonl"),
         }
     }
 }
@@ -317,15 +334,14 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
         grafana: crate::infra::grafana(),
         ..Costs::default()
     };
-    let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    match runner.run(&argv(&["fleet-bench", "models", "--json"])) {
-        Ok(out) => match serde_json::from_str::<Evals>(out.trim()) {
-            Ok(e) => {
-                c.evals = e.models;
-                c.eval_days = e.days;
-            }
-            Err(e) => c.errors.note(format!("fleet-bench models: {e}")),
-        },
+    match runner
+        .run(&argv(&MODELS_ARGV))
+        .and_then(|out| parse_models(&out))
+    {
+        Ok((evals, days)) => {
+            c.evals = evals;
+            c.eval_days = days;
+        }
         Err(e) => c.errors.note(format!("fleet-bench models: {e}")),
     }
     match runner
@@ -338,11 +354,7 @@ pub fn read(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
     read_files(&mut c, paths, now);
     read_work(&mut c, runner);
     day_work(&mut c);
-    // The one `settings --json` run feeds the Burn headline's allowance and the Limits sections.
-    // A failed read is the view's own `error`, which the two sections show: it is not a read error
-    // of the page, so it neither joins `errors` nor keeps the kept read from being kept.
-    let conf = read_burn_card(&mut c, runner, paths, now);
-    c.pace = crate::settings::view(conf, &c.burn);
+    read_burn_card(&mut c, paths, now);
     c.consumers = crate::gateway::read(runner, &paths.gateway);
     c
 }
@@ -447,26 +459,19 @@ fn older_items(runner: &dyn Runner) -> Result<Arc<Vec<queue::Item>>, String> {
 /// The Costs card's sources alone: the fleet cost, the month's bills and the Burn headline. The
 /// one-shot card builders (`hub cards`, `hub --once`) read this, not `read`, so they run neither
 /// `fleet-bench` nor the calls and token files the tab alone draws.
-pub fn read_card(runner: &dyn Runner, paths: &Paths, now: i64) -> Costs {
+pub fn read_card(paths: &Paths, now: i64) -> Costs {
     let mut c = Costs {
         at: now,
         ..Costs::default()
     };
     read_cash(&mut c, paths, now);
-    // The settings read is the Limits sections' too; the card draws none.
-    let _ = read_burn_card(&mut c, runner, paths, now);
+    read_burn_card(&mut c, paths, now);
     c
 }
 
-/// The Burn headline's sources and the allowance named on it, shared by `read` and `read_card`.
-/// Their errors join `errors` and `card_errors`. Returns the `settings --json` read for the
-/// Limits sections.
-fn read_burn_card(
-    c: &mut Costs,
-    runner: &dyn Runner,
-    paths: &Paths,
-    now: i64,
-) -> Result<crate::settings::Settings, String> {
+/// The Burn headline's sources, shared by `read` and `read_card`. Their errors join `errors` and
+/// `card_errors`.
+fn read_burn_card(c: &mut Costs, paths: &Paths, now: i64) {
     let mut errs = vec![];
     let base = crate::prom::base();
     if let Err(e) = &base {
@@ -476,11 +481,6 @@ fn read_burn_card(
     let errs = Shown::notes(errs);
     c.card_errors.extend(errs.iter().cloned());
     c.errors.extend(errs);
-    let conf = crate::settings::read(runner);
-    if let Some(a) = conf.as_ref().ok().and_then(|c| c.named()) {
-        c.burn.set_allowance(a);
-    }
-    conf
 }
 
 /// The file sources: the calls ledger and the token snapshots, parsed once and summed into
@@ -497,6 +497,9 @@ fn read_files(c: &mut Costs, paths: &Paths, now: i64) {
     let today = local_date(now, "%Y-%m-%d");
     c.spend_days = crate::spend_history::read(&paths.tokens);
     c.history = crate::spend_history::build(&c.spend_days, &today);
+    let (cpu, cpu_err) = crate::service_cpu::read(&paths.cpu);
+    c.cpu = cpu;
+    c.errors.extend(cpu_err.map(|e| Shown::note(&e)));
     read_cash(c, paths, now);
 }
 
@@ -627,18 +630,35 @@ pub fn alias(model: &str) -> String {
         .map_or_else(|| model.to_string(), String::from)
 }
 
-/// Whether a fleet-bench row is this model's: its alias (`opus`), or the name an item gave a
-/// model of another harness (`sol` for `gpt-5.6-sol`). Its `unrecorded` means an item with no
-/// outcomes row, not a session with no model, so it joins nothing.
+/// The key of the model a session ran: `said` is the name its transcript gives, `asked` the one its
+/// item was started on. Another harness's transcript spells the item's model out (`gpt-5.6-sol` for
+/// `sol`), so then the item's name is the key; else what the session ran wins over what was asked.
+pub fn keyed(said: &str, asked: &str) -> String {
+    alias(if said.is_empty() || spells(said, asked) {
+        asked
+    } else {
+        said
+    })
+}
+
+/// Whether `model` is the full name of the model `short` names (`gpt-5.6-sol`, `sol`).
+fn spells(model: &str, short: &str) -> bool {
+    !short.is_empty()
+        && model
+            .strip_suffix(short)
+            .is_some_and(|front| front.ends_with('-'))
+}
+
 /// Whether the row's run type takes the session's harness (`claude-lazer` is the `claude` run type's).
 fn takes(e: &Eval, harness: &str) -> bool {
     e.harnesses.iter().any(|h| h == harness)
 }
 
+/// Whether a fleet-bench row is this model's: its alias (`opus`), or the name an item gave a
+/// model of another harness (`sol` for `gpt-5.6-sol`). Its `unrecorded` means an item with no
+/// outcomes row, not a session with no model, so it joins nothing.
 fn names_eval(e: &Eval, alias: &str, model: &str) -> bool {
-    !alias.is_empty()
-        && e.model != "unrecorded"
-        && (e.model == alias || model.ends_with(&format!("-{}", e.model)))
+    !alias.is_empty() && e.model != "unrecorded" && (e.model == alias || spells(model, &e.model))
 }
 
 /// A session's cost on one model: what every outcomes cut groups, and what the query filters.
@@ -929,34 +949,14 @@ fn by_field(
     .collect()
 }
 
-/// fleet-bench's figures summed over `evals`: counts add, and the rates are the ratio of the sums.
+/// A cut line's evaluation columns from `evals` (`summed`).
 fn evaluate(l: &mut Line, evals: &[&Eval]) {
-    if evals.is_empty() {
-        return;
-    }
-    let sum = |f: fn(&Eval) -> u64| evals.iter().map(|e| f(e)).sum::<u64>();
-    let (rated, landed) = (sum(|e| e.landed_n), sum(|e| e.landed));
-    // Cost and its divisor come from the same rows: one with no cost adds to neither.
-    let priced: u64 = evals
-        .iter()
-        .filter(|e| e.cost_usd.is_some())
-        .map(|e| e.priced)
-        .sum();
-    let cost: f64 = evals.iter().filter_map(|e| e.cost_usd).sum();
-    l.landed = (rated > 0).then(|| landed as f64 / rated as f64);
-    l.redo = Some(sum(|e| e.redo));
-    l.reverts = Some(sum(|e| e.reverts));
-    l.per_pr = (priced > 0).then(|| cost / priced as f64);
-    let srcs: BTreeSet<&str> = evals
-        .iter()
-        .map(|e| e.source.as_str())
-        .filter(|s| !s.is_empty() && *s != "-")
-        .collect();
-    l.src = match srcs.len() {
-        0 => None,
-        1 => srcs.into_iter().next().map(String::from),
-        _ => Some("mixed".into()),
-    };
+    let Some(s) = summed(evals) else { return };
+    l.landed = s.landed;
+    l.redo = Some(s.redo);
+    l.reverts = Some(s.reverts);
+    l.per_pr = s.per_pr;
+    l.src = s.src;
 }
 
 /// A work class's landed rate and $ per PR from the items its slices worked: landed items over
@@ -1043,11 +1043,7 @@ fn outcome_lines(cut: &str, kept: &[&Slice], evals: &[Eval]) -> Vec<Line> {
         .map(|(mut l, ms)| {
             // Every slice in the group has the group's model, so the first one's alias is its.
             let (s0, h) = (ms[0], l.harness.clone().unwrap_or_default());
-            let mine: Vec<&Eval> = evals
-                .iter()
-                .filter(|e| takes(e, &h) && names_eval(e, &s0.alias, &s0.model))
-                .collect();
-            evaluate(&mut l, &mine);
+            evaluate(&mut l, &evals_of(evals, &h, &s0.alias, &s0.model));
             l
         })
         .collect(),
@@ -1250,7 +1246,6 @@ pub struct Board {
     pub totals_note: &'static str,
     pub direct: Direct,
     pub burn: Burn,
-    pub pace: crate::settings::View,
     /// The Consumers section in its own order; a surface re-sorts it with `gateway::build`.
     pub consumers: crate::gateway::Consumers,
     /// The sections that need a look (layout section ids), which an inner tab's label counts so
@@ -1261,6 +1256,8 @@ pub struct Board {
     /// the window (the snapshots are nightly).
     pub tokens: Option<crate::tokens::Tokens>,
     pub sections: sections::Block,
+    /// The CPU block: each recorded service CPU run against the oldest (the P2 baseline).
+    pub cpu: crate::service_cpu::Block,
     pub sources: Vec<Source>,
     pub errors: Vec<Shown>,
     /// This cut's columns, the only ones drawn.
@@ -1324,6 +1321,21 @@ pub fn window(w: &str) -> (&'static str, i64) {
         .unwrap_or(WINDOWS[0])
 }
 
+/// No snapshot in the window carries the allocation yet, so the tool or skill cut has calls
+/// and tokens but no dollars: the surfaces print "-" and say why, never $0.
+fn unpriced(c: &Costs, by: &str, secs: i64) -> bool {
+    match by {
+        "tool" => !in_window(&c.snapshots, c.at, secs).any(|s| {
+            s.unallocated_usd.is_some() || s.tools.iter().any(|t| t.allocated_cost_usd.is_some())
+        }),
+        "skill" => !in_window(&c.snapshots, c.at, secs).any(|s| {
+            s.skill_unallocated_usd.is_some()
+                || s.skills.iter().any(|k| k.allocated_cost_usd.is_some())
+        }),
+        _ => false,
+    }
+}
+
 /// The view `by`/`w`/`q`/`sort`/`dir` over one read.
 ///
 /// `sec` is the Sections block's own view keys, which the main table's do not touch, and
@@ -1377,18 +1389,7 @@ pub fn board(
             (lines, s, n)
         }
     };
-    // No snapshot in the window carries the allocation yet, so the tool or skill cut has calls
-    // and tokens but no dollars: the surfaces print "-" and say why, never $0.
-    let unpriced = match by {
-        "tool" => !in_window(&c.snapshots, c.at, secs).any(|s| {
-            s.unallocated_usd.is_some() || s.tools.iter().any(|t| t.allocated_cost_usd.is_some())
-        }),
-        "skill" => !in_window(&c.snapshots, c.at, secs).any(|s| {
-            s.skill_unallocated_usd.is_some()
-                || s.skills.iter().any(|k| k.allocated_cost_usd.is_some())
-        }),
-        _ => false,
-    };
+    let unpriced = unpriced(c, by, secs);
     let shown_usd: f64 = lines.iter().map(|l| l.cost).sum();
     for l in &mut lines {
         l.share = if shown_usd > 0.0 {
@@ -1443,11 +1444,11 @@ pub fn board(
         totals_note: TOTALS_NOTE,
         direct: direct(&c.spend_days, c.at),
         burn: c.burn.clone(),
-        pace: c.pace.clone(),
         amber: amber(c, &consumers),
         consumers,
         tokens: c.tokens.clone(),
         sections: sections::board(&c.sections, sec),
+        cpu: crate::service_cpu::board(&c.cpu),
         sources: sources(c),
         errors: c.errors.clone(),
         columns: cols,

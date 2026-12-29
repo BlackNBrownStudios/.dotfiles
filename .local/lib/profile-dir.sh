@@ -4,3 +4,4 @@
 
 PROFILE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/profile"
 PROFILES_DIR="$PROFILE_DIR/profiles"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

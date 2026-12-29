@@ -1,6 +1,6 @@
 // The status tabs on static/query.js (tabkit.mjs), run by `node --test` from
-// tests/unit/agent_web_queue.bats: Overview and its Agents and Ops pages, Reports, Settings,
-// Sessions' inner tabs and Log's Changes, Rundowns and Verdicts each draw what this browser kept at
+// tests/unit/agent_web_queue.bats: Overview, Reports, Settings,
+// Sessions' inner tabs, Reports' Rundowns and Log's Changes each draw what this browser kept at
 // once, read each of their paths once on a show, and read nothing on a show again within the stale
 // time.
 import { test } from "node:test";
@@ -21,14 +21,13 @@ const settingsPage = (error) => ({
 const live = (error) => ({
   holds: { error, hours: [1, 4], rows: [], held: [], on_flow: [], table },
   mode: { error: null, mode: "full", level: "high", by: "clock", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: false, modes: [{ name: "full", level: "high" }] },
-  watches: { error, tripped: 0, paused: 0, quarantined: 0, hours: [4, 24], rows: [], table },
 });
 
 // Sessions (sessions.rs): the table, the header's capacity, the spin-down marker, the watch feed.
 const sessTable = (word) => ({ rows: [], errors: [word], table });
-const cap = { parts: [], live: 0, unlinked: 0, errors: [] };
+const cap = { parts: [], unlinked: 0, errors: [] };
 const watch = (word) => ({ state: { sessions: [] }, transitions: [{ ts: new Date().toISOString(), kind: "note", target: "hub/a:1", text: word, fields: [] }], lanes: { t0: 0, until: 1, lanes: [] } });
-// The fleet (fleet.rs) and the shepherd (shepherd.rs) as Runners, Shepherd, Verdicts and Rundowns read them.
+// The fleet (fleet.rs) and the shepherd (shepherd.rs) as Runners, Shepherd and Rundowns read them.
 const fleet = (word) => ({ at: 1793942659, errors: [word], judge: null, workers: [], dispatch: { counts_24h: {}, counts_7d: {}, log_24h: {}, recent: [], partial: false, table } });
 const shep = (word) => ({
   target: word, status: "idle", pass: null, stats: null, ledger: { due: [] },
@@ -37,26 +36,25 @@ const shep = (word) => ({
 
 const CASES = [
   { tab: "kblab", shows: "kblab", key: "/api/overview", kept: secs, reads: ["/api/vitals", "/api/overview", "/api/directory"], fresh: { "/api/vitals": vitals, "/api/directory": { rows: [], skipped: [], unlisted: [], table } } },
-  { tab: "agents", shows: "agents", key: "/api/overview", kept: secs, reads: ["/api/overview", "/api/vitals"], fresh: { "/api/vitals": vitals } },
-  { tab: "ops", shows: "ops", key: "/api/overview", kept: secs, reads: ["/api/overview"] },
   { tab: "settings", arg: "fleet", shows: "settings", key: "/api/settings", kept: settingsPage, reads: ["/api/settings"] },
   { tab: "settings", arg: "switches", shows: "settings", key: "/api/settings/live", kept: live, reads: ["/api/settings/live"] },
-  { tab: "settings", arg: "watches", shows: "settings", key: "/api/settings/live", kept: live, reads: ["/api/settings/live"] },
   { tab: "sessions", arg: "sessions", shows: "ov-sessions", key: "/api/sessions/table", kept: sessTable,
     reads: ["/api/sessions/table", "/api/sessions/capacity", "/api/sessions/snapshot", "/api/watch"],
     fresh: { "/api/sessions/capacity": cap, "/api/sessions/snapshot": { down: false, text: { role: "note", text: "up" } }, "/api/watch": watch("") } },
   { tab: "sessions", arg: "runners", shows: "ov-runners", key: "/api/fleet", kept: fleet, reads: ["/api/fleet"] },
   { tab: "sessions", arg: "shepherd", shows: "ov-shepherd", key: "/api/shepherd", kept: shep, reads: ["/api/shepherd"] },
+  { tab: "sessions", arg: "lanes", shows: "ov-lanes", key: "/api/lanes", kept: (word) => ({ rows: [], errors: [word], work_days: 7, table }), reads: ["/api/lanes"] },
   { tab: "log", arg: "changes", shows: "log-changes", key: "/api/watch", kept: watch, reads: ["/api/watch"] },
-  { tab: "log", arg: "rundowns", shows: "log-rundowns", key: "/api/shepherd", kept: shep, reads: ["/api/shepherd"] },
-  { tab: "log", arg: "verdicts", shows: "log-verdicts", key: "/api/fleet", kept: fleet, reads: ["/api/fleet"] },
+  // Reports draws its inner tabs once its head is kept (the load's read, the test below).
+  { tab: "reports", arg: "rundowns", shows: "reports", key: "/api/shepherd", kept: shep, reads: ["/api/shepherd", "/api/reports/today", "/api/reports/archive"],
+    also: { "/api/reports": { today: "2026-11-12", moved: null, unread: 0 } } },
 ];
 
 for (const c of CASES) {
   const name = c.tab + (c.arg ? "/" + c.arg : "");
   test(`${name} draws the kept answer at once and reads ${c.reads.join(" and ")} once`, async () => {
     const want = `KEPT-${name.replace("/", "-").toUpperCase()}`;
-    await keptAndOnce({ tab: c.tab, arg: c.arg, kept: { [c.key]: c.kept(want) }, shows: c.shows, want, reads: c.reads, fresh: { ...c.fresh, [c.key]: c.kept("fresh") } });
+    await keptAndOnce({ tab: c.tab, arg: c.arg, kept: { ...c.also, [c.key]: c.kept(want) }, shows: c.shows, want, reads: c.reads, fresh: { ...c.fresh, [c.key]: c.kept("fresh") } });
   });
 }
 
@@ -80,4 +78,44 @@ test("reports draws the kept answer and badge at once and the load's read is the
   const back = p.sent.length;
   await p.show("reports");
   assert.deepEqual(p.reads(back), [], "a show again within the stale time reads nothing");
+});
+
+// Sessions' Lanes: the cells and the link are the server's (agent_lanes.rs); the page lays them out
+// and opens the lane's sessions from its model and, off a phone, from anywhere on its row.
+const laneHref = "#sessions/sessions?q=harness%3A%3Dcodex%20model%3A%3Dsol&s=all";
+const laneCells = { harness: "codex", model: "sol", effort: "high", context: "-", runs: "162", pass: "69% (62-76)", claude: "65%", vs_claude: "overlap", min_run: "9.5", items: "-", landed: "-", redo: "-", per_pr: "-" };
+const lanesAnswer = {
+  rows: [{ below: false, cells: laneCells }, { below: true, cells: { ...laneCells, harness: "opencode-go", model: "glm", vs_claude: "below" } }],
+  errors: [], work_days: 7, table: { ...table, total: 2, shown: 2, columns: Object.keys(laneCells).map((key) => ({ key, sort: "", next_sort: key, next_dir: "asc" })), links: [{ model: laneHref }, {}] },
+};
+test("a lane draws the server's cells, and its model links to its sessions", async () => {
+  const p = page();
+  await p.show("sessions", "lanes");
+  await p.answer({ "/api/lanes": lanesAnswer });
+  const html = p.el("ov-lanes").innerHTML;
+  assert.match(html, /Real work over 7d\./);
+  assert.match(html, /69% \(62-76\)/);
+  const rows = html.split("<tr").filter((r) => r.includes("<td"));
+  assert.equal(rows.length, 2);
+  const esc = laneHref.replaceAll("&", "&amp;");
+  assert.ok(rows[0].includes(`data-href="${esc}"`) && rows[0].includes(`href="${esc}"`), rows[0]);
+  assert.equal(rows[0].match(/>-</g).length, 5, "a lane with no real work says -, never 0");
+  assert.doesNotMatch(rows[0], /\bbad\b/);
+  assert.match(rows[1], /class="n bad"/, "a lane below claude is marked");
+  assert.doesNotMatch(rows[1], /data-href/, "a row the server links nowhere opens nothing");
+});
+
+test("a click on a lane's row opens its sessions; a link in it, another tab's row and a phone tap do not", () => {
+  const p = page();
+  const click = (hits) => {
+    p.ctx.location.hash = "";
+    for (const f of p.el("scroll").on.click) f({ target: { dataset: {}, closest: (sel) => hits[sel] || null }, preventDefault() {} });
+    return p.ctx.location.hash;
+  };
+  const lane = { "#ov-lanes tr.lnr": { dataset: { href: laneHref } } };
+  assert.equal(click(lane), laneHref);
+  assert.equal(click({ ...lane, "a, button, select, input, summary": {} }), "", "a link is the browser's");
+  assert.equal(click({}), "", "another tab's row is its own");
+  p.ctx.matchMedia = () => ({ matches: true, addEventListener() {} });
+  assert.equal(click(lane), "", "on a phone the tap shows the hidden columns");
 });

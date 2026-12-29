@@ -34,8 +34,9 @@ park_ask() {
 
 # queue_stub: AGENT_ASK_QUEUE_CMD as a logging agent-queue: no live item records a session (mine
 # fails, unless AQ_MINE names one), an add prints its slug running (AQ_REFUSE: it files nothing), a show
-# prints state AQ_SHOW, tags AQ_TAGS and after AQ_AFTER (no AQ_SHOW: it fails), a move fails under
-# AQ_MOVE_FAIL, and any other call succeeds silent.
+# prints state AQ_SHOW, tags AQ_TAGS, after AQ_AFTER and row AQ_ROW (no AQ_SHOW: it fails), a move fails under
+# AQ_MOVE_FAIL, ask-holds prints AQ_HOLDS (slug TAB ask id TAB options lines), and any other call
+# succeeds silent.
 queue_stub() {
   # agent-ask runs the command unquoted, so the stub lives outside the sandbox (its path has a space).
   cat >"$BATS_TEST_TMPDIR/aq-stub" <<'STUB'
@@ -46,8 +47,10 @@ case "$1" in
   add) [ -z "${AQ_REFUSE:-}" ] || exit 1
        while [ $# -gt 0 ]; do [ "$1" = --slug ] && { echo "running $2 -> running/$2.md"; exit 0; }; shift; done; exit 1 ;;
   list) echo '[]' ;;
-  show) [ -n "${AQ_SHOW:-}" ] || exit 1; printf '{"state":"%s","tags":"%s","after":"%s"}\n' "$AQ_SHOW" "${AQ_TAGS:-}" "${AQ_AFTER:-}" ;;
+  show) [ -n "${AQ_SHOW:-}" ] || exit 1
+        printf '{"state":"%s","tags":"%s","after":"%s"%s}\n' "$AQ_SHOW" "${AQ_TAGS:-}" "${AQ_AFTER:-}" "${AQ_ROW:+,\"row\":\"$AQ_ROW\"}" ;;
   move) [ -z "${AQ_MOVE_FAIL:-}" ] || exit 3 ;;
+  ask-holds) printf '%s' "${AQ_HOLDS:-}" ;;
 esac
 exit 0
 STUB
@@ -83,9 +86,9 @@ registry() {
 # answerable verdict names. SCORE_TYPE sets the type beside a criterion, SCORE_LEVEL the impact (self).
 score() {
   jq -cn --arg c "$1" --arg a "${2:-}" --arg r "${3:-x}" --arg t "${SCORE_TYPE:-ship_deploy}" --arg l "${SCORE_LEVEL:-self}" '
-    ["knowledge", "external", "taste", "unclear-ask", "against-precedent", "fleet-scope", "reversible", "grounded"] as $ids
+    ["knowledge", "external", "taste", "unclear-ask", "against-precedent", "fleet-scope", "ci-capacity", "takes-away", "reversible", "grounded"] as $ids
     | {decision: "d", impact: {evidence: "q impact", level: $l}}
-    + ({knowledge: 0, external: 0, taste: 0, "unclear-ask": 0, "against-precedent": 0, "fleet-scope": 0, reversible: 1, grounded: 1}
+    + ({knowledge: 0, external: 0, taste: 0, "unclear-ask": 0, "against-precedent": 0, "fleet-scope": 0, "ci-capacity": 0, "takes-away": 0, reversible: 1, grounded: 1}
        | with_entries(.value = {evidence: (if .value == 1 then "q \(.key)" else "" end), met: (.value == 1)}))
     | if ($c | startswith("not-")) then .[$c[4:]] = {evidence: "q not", met: false}
       elif ($ids | index($c)) then .[$c] = {evidence: "q \($c)", met: true} else . end
@@ -127,9 +130,3 @@ sheet_row() {
 # close_row <project>: the human ticks every row of the project's sheet.
 close_row() { sed -i 's/^- \[ \]/- [x]/' "$HOME/.notes/lab/projects/current/$1/README.md"; }
 
-# in_loop_stub on|off: AGENT_ASK_SETTINGS_CMD as a settings command whose `get human.in_loop` prints the value.
-in_loop_stub() {
-  printf '#!/usr/bin/env bash\n[ "$1 $2" = "get human.in_loop" ] && { echo %s; exit 0; }\nexit 1\n' "$1" > "$BATS_TEST_TMPDIR/settings-stub"
-  chmod +x "$BATS_TEST_TMPDIR/settings-stub"
-  export AGENT_ASK_SETTINGS_CMD="$BATS_TEST_TMPDIR/settings-stub"
-}

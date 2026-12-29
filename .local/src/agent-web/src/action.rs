@@ -9,11 +9,12 @@
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use hub_core::action_table::{self, Args, Ctx, Def, Record, SnapshotStatus};
 use hub_core::session_actions::{Fail, System};
 use serde::Deserialize;
 
+use crate::audit::Actor;
 use crate::cache::{off, ReadCache};
 use crate::{bad, failed, ApiResult, Shared};
 
@@ -90,24 +91,43 @@ async fn view(
 
 async fn run(
     State(s): State<Shared>,
+    Extension(Actor(actor)): Extension<Actor>,
     UrlPath(name): UrlPath<String>,
     Json(b): Json<Body>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    if action_table::find(&name).is_none() {
+        let f = tokio::task::spawn_blocking(move || {
+            action_table::refuse_unknown(
+                &name,
+                &b.params,
+                &Ctx::new(&System).audited(&actor, "web"),
+            )
+        })
+        .await
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        return Err(failed(f));
+    }
     let def = row(&name, false)?;
     let on = def.on;
     let params = b.params.clone();
+    // The action table writes the row's audit line (`Ctx::audited`), the one writer.
     let out = tokio::task::spawn_blocking(move || {
-        action_table::run(&def, &b.params, b.confirm, &Ctx::new(&System)).map(|o| (def.name, o))
+        let ctx = Ctx::new(&System).audited(&actor, "web");
+        action_table::run(&def, &b.params, b.confirm, &ctx).map(|o| (def.name, o))
     })
     .await
     .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     // An action can change a queue item, and the sidebar joins the Queue cache's items; a reload
     // re-arms a timer the Sessions header reads. A command that failed or ran out of time may
-    // have written part of its change, so only a refusal, which ran nothing, keeps them.
+    // have written part of its change, so only a refusal, which ran nothing, keeps them. A hold
+    // or mode row's refusal can come from switches that moved under the page (an undo whose mode
+    // moved since), so those are read afresh either way.
     if !matches!(&out, Err(f) if f.kind == Fail::Refused) {
         s.queue.clear();
         s.session_table.clear_capacity();
         written(&s, on);
+    } else if matches!(on, Record::Hold) {
+        crate::settings::live_written();
     }
     let (action, output) = out.map_err(failed)?;
     Ok(Json(answer(action, on, &params, output).await))
@@ -115,9 +135,10 @@ async fn run(
 
 /// What a `do` row answers, so the page can put the change into what it holds: the row's name,
 /// what it printed, the kind of record it wrote (`on`) and its `target` param. A row on one queue
-/// item adds the item as agent-queue holds it now (`queue::shown`); a row whose command printed
-/// JSON adds that as `record`. Nothing else is read or made up: a row that prints words gives
-/// those words.
+/// item adds the item as agent-queue holds it now (`queue::shown`), a row on one setting the key's
+/// row as the registry holds it now (`settings::shown`); a row whose command printed
+/// JSON adds that as `record`. A board write adds the tagged raw line as `record.row`, so
+/// another write can address it before the board read catches up. Other stdout stays in `output`.
 async fn answer(
     action: &'static str,
     on: Record,
@@ -125,11 +146,18 @@ async fn answer(
     output: String,
 ) -> serde_json::Value {
     let target = params.get("target").cloned();
-    let record = serde_json::from_str::<serde_json::Value>(output.trim())
-        .ok()
-        .filter(|v| v.is_object() || v.is_array());
+    let record = if action == "board-write" {
+        action_table::board_write(params)
+            .ok()
+            .map(|write| serde_json::json!({ "row": hub_core::tasks::tagged_row(&write, &output) }))
+    } else {
+        serde_json::from_str::<serde_json::Value>(output.trim())
+            .ok()
+            .filter(|v| v.is_object() || v.is_array())
+    };
     let item = match (&on, &target) {
         (Record::Item, Some(slug)) => crate::queue::shown(slug.clone()).await,
+        (Record::Setting, Some(key)) => crate::settings::shown(key).await,
         _ => None,
     };
     serde_json::json!({
@@ -147,6 +175,11 @@ async fn answer(
 /// by `wrote`, and so is Home.
 fn written(s: &Shared, on: Record) {
     match on {
+        Record::Board => {
+            crate::board::clear();
+            crate::projects::GATHERED.clear();
+            crate::projects::written();
+        }
         // agent-hold writes its own dir; Settings' live switches and Alerts' hold rows show it.
         Record::Hold => {
             crate::settings::live_written();
@@ -156,12 +189,21 @@ fn written(s: &Shared, on: Record) {
         Record::Watch | Record::Sentinel => s.alerts.written(),
         // A budget raise or a run writes agentctl's state, which Costs and Settings show.
         Record::Runner | Record::Runners => crate::settings::written(),
-        // A sprint lock, stage, target or version: the Settings page shows the project's stage.
-        Record::Project => crate::settings::written(),
+        // A registry key set or ended: the Settings page.
+        Record::Setting => crate::settings::written(),
+        // An app flag's flip: the flags read, so the flag shows pending at once.
+        Record::Flag => crate::settings::APPS.clear(),
+        // A sprint lock, stage, target or version, or a project switch: the Settings page shows
+        // the project's stage and switches, and the project cards read intake.
+        Record::Project => {
+            crate::projects::GATHERED.clear();
+            crate::settings::written();
+        }
         // A spin-down or back up: the Sessions header's snapshot status.
         Record::Fleet => SNAPSHOT.clear(),
         // A Resend: the pages ntfy took leave the spool.
         Record::Pager => s.alerts.pending_written(),
+        Record::Proposal => crate::proposals::OPEN.outdate(),
         _ => {}
     }
 }
@@ -205,6 +247,24 @@ mod tests {
             serde_json::to_value(action_table::find("inbox-capture").unwrap()).unwrap()["on"],
             "daily"
         );
+    }
+
+    #[tokio::test]
+    async fn a_board_tag_answers_the_new_raw_address_for_the_next_write() {
+        let params = Args::from([
+            ("verb".into(), "priority".into()),
+            ("profile".into(), "home".into()),
+            ("project".into(), "demo".into()),
+            ("owner".into(), "agent".into()),
+            ("raw".into(), "  - [ ] tidy #normal".into()),
+            ("priority".into(), "high".into()),
+        ]);
+        let output = "tagged - [ ] tidy #high\n";
+        let got = answer("board-write", Record::Board, &params, output.into()).await;
+        assert_eq!(got["output"], output);
+        assert_eq!(got["record"]["row"], "  - [ ] tidy #high");
+        let got = answer("board-write", Record::Board, &params, "no row".into()).await;
+        assert!(got["record"]["row"].is_null(), "no fabricated raw address");
     }
 
     #[test]

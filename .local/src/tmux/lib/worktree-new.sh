@@ -65,13 +65,11 @@ cmd_new() {
   esac
   [ -d "$dir" ] || panel_die "not a directory: $dir"
 
-  local main repo def slot n kind path name start
+  local main repo def n kind path name start cands
   main=$(wt_main_repo "$dir") || panel_die "not inside a git repository: $dir"
   repo=$(wt_repo_name "$main")
 
   wt_to_agent_world
-
-  wt_repo_lock "$repo"
 
   # Prefix+F runs this with its output thrown away, so until the session exists the status
   # line is the only place to say anything.
@@ -84,13 +82,12 @@ cmd_new() {
   # old tip is landed on the new one.
   def=$(wt_default_branch "$main") || panel_die "cannot resolve the default branch of $main"
   wt_base_ref "$main" "$def" >/dev/null || panel_die "no $def in $main to branch from"
-  slot=$(wt_next_slot "$repo" "$main") || return   # EX_TEMPFAIL (no free slot) reaches the caller as wt's exit
-  n="${slot%%$PANEL_TAB*}"
-  kind="${slot#*$PANEL_TAB}"
+  cands=$(wt_slot_candidates "$repo" "$main")
+  wt_repo_lock "$repo"
+  # The slot is this run's: the claim holds it and the repo lock goes, so the fetch below holds no other `wt new`.
+  wt_claim_slot "$repo" "$main" "$cands" || return
   path="$WT_ROOT/$repo-agent-$n"
   name="$repo-agent-$n"
-  # The slot is this run's: the claim holds it and the repo lock goes, so the fetch below holds no other `wt new`.
-  wt_slot_claim "$name" "$repo"
 
   # In tmux: create the session now, running the slow half in its first pane, and go there.
   # Doing that work in the background first meant ~20 s of nothing (a whole asset-library
@@ -123,6 +120,21 @@ cmd_new() {
   [ "$detach" = 1 ] || panel_focus_session "$name"
 }
 
+# wt_claim_slot <repo> <main> <candidates> -- pick a slot (wt_next_slot) and claim it, setting the caller's n and kind. In
+# this shell, not a subshell, as the claim's EXIT trap must live as long as `new`. A reap that took the slot's
+# claim after the pick read it (wt_slot_take) keeps it, so pick again: the pick skips a claimed slot, and the
+# reap's tree is gone or kept once it lets go. Bounded, as each lost race is a different reap (ar-11282).
+wt_claim_slot() {
+  local slot _try
+  for _try in 1 2 3; do
+    slot=$(wt_next_slot "$1" "$2" "$3") || return
+    n="${slot%%$PANEL_TAB*}"
+    kind="${slot#*$PANEL_TAB}"
+    wt_slot_claim "$1-agent-$n" "$1" && return 0
+  done
+  panel_die "could not claim a $1 slot: a reap held each one picked"
+}
+
 # wt_new_remote <host> <dir> -- `new` on a fleet worker (fleet-hosts.sh): the same verb runs
 # there over ssh, detached (a remote session has no client here to focus), on the same tmux
 # server, with WT_NEW_CMD passed as its environment. <dir> is a path on the worker. Prints the
@@ -132,12 +144,8 @@ wt_new_remote() {
   # shellcheck source=../../lib/fleet-hosts.sh
   . "${FLEET_HOSTS_LIB:-${SELF%/*}/../../lib/fleet-hosts.sh}" || exit 1
   [ -z "${WT_SERVER:-}" ] || args+=(--server "$WT_SERVER")
-  # ssh exits with the worker's `wt` exit, so a full slot pool there is EX_TEMPFAIL here too.
-  out=$(fleet_host_run "$host" WT_NEW_CMD="${WT_NEW_CMD:-}" wt "${args[@]}") || {
-    local rc=$?
-    [ "$rc" -ne "$EX_TEMPFAIL" ] || { panel_warn "no free slot on $host"; exit "$rc"; }
+  out=$(fleet_host_run "$host" WT_NEW_CMD="${WT_NEW_CMD:-}" wt "${args[@]}") ||
     panel_die "could not open a session on $host"
-  }
   printf '%s\n' "${out##*$'\n'}"
 }
 
@@ -166,7 +174,7 @@ wt_prepare() {
   local main="$1" path="$2" n="$3" kind="$4" pin="${5:-}" def base cause remote branch
   remote=$(wt_trunk_remote "$main") || return 1
   # Best-effort: an offline machine still gets a worktree, just off the last-known trunk.
-  cause=$(wt_fetch "$main" 0 "$remote") || panel_warn "fetch failed${cause:+ ($cause)}; cutting off the local trunk"
+  cause=$(host_creds repo_fetch "$main" 0 "$remote") || panel_warn "fetch failed${cause:+ ($cause)}; cutting off the local trunk"
   if [ -n "$pin" ]; then
     base=$(git -C "$main" rev-parse --verify --quiet "$pin^{commit}") ||
       panel_fail "--base $pin is no commit in $main after the fetch" || return 1
@@ -225,3 +233,4 @@ cmd_prepare() {
   cd "$main" || exit 1
   exec "${SHELL:-/bin/sh}" -l
 }
+# Rust or bash: Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | carried by: stays | system: dispatch

@@ -1,0 +1,134 @@
+//! fleet-dispatch's Rust side. The bash entry stays the tool until its phases land (P124 to P143 of
+//! the port plan); each phase ports the functions of one call-depth band into this module and the
+//! bash reaches them through `fleet-dispatch store <op>` (cli); a verb whose bash is gone runs
+//! native, listed in verbs. Two PR verbs: adopt-prs, the owner item of a stranded or blocked PR
+//! (adopt), and validate, a second agent's review of a PR head (validate), with the workflow-scope
+//! tag a requeue stamps (scope); the ladder's verbs (ladder, canary, runend, rollup_pass, direct).
+//! Reap's row closers are closers, its orphan sweep orphans and its asks' holds askhome; the gates that
+//! follow a dropped row's work are movedgates, and the Inbox lines to shape inboxplan.
+//! Where an item runs: which repos the forge bot may push to (grants), the memory and thread room of a
+//! machine (mem), the table of them the pass probed (place) with the rows made from it (hostrows),
+//! and the machine a start is placed on (route); which harness may take it is routing.
+//! Whether a run on a worker still lives is hostlive, the workers' readiness probe probe.
+//! What the verbs reach outside the crate is sys.
+
+pub mod active;
+pub mod adopt;
+pub mod ahead;
+pub mod approved;
+pub mod askhome;
+pub mod board;
+pub mod brief;
+pub mod canary;
+pub mod candidates;
+pub mod cli;
+pub mod closers;
+pub mod covered;
+pub mod direct;
+pub mod epicask;
+pub mod events;
+pub mod feed;
+pub mod fill;
+pub(crate) mod grants;
+pub(crate) mod greenreap;
+pub mod held;
+pub mod heldrows;
+pub mod hop;
+pub mod hostlive;
+mod hostrows;
+pub mod hosts;
+pub mod inboxplan;
+pub mod jobs;
+pub mod kick;
+pub mod ladder;
+pub mod landed;
+pub mod lanepick;
+pub mod launch;
+pub mod ledgers;
+pub mod live;
+pub mod locks;
+pub mod lost;
+pub mod movedgates;
+pub(crate) mod op;
+pub mod orphans;
+pub mod pace;
+pub mod partial;
+mod pass_lines;
+pub mod pass_log;
+pub mod picks;
+pub(crate) mod place;
+pub mod probe;
+pub mod promote;
+mod promote_tags;
+pub mod queued;
+pub mod rank;
+pub mod reads;
+pub mod ready;
+pub mod record;
+pub mod records;
+pub mod restore;
+pub mod resume;
+pub mod rollup;
+pub mod rollup_pass;
+pub mod roundnext;
+mod route;
+pub mod rowfacts;
+pub mod rowstate;
+mod rowstate_contract;
+mod rowstate_facts;
+pub mod runend;
+pub mod runnow;
+pub mod scope;
+pub mod stack;
+pub mod stalled;
+pub mod start;
+pub mod startload;
+pub mod startrows;
+pub mod starve;
+pub mod starved;
+pub mod stats;
+pub mod status;
+mod stranded;
+pub mod suggest;
+pub mod sys;
+mod take_epic;
+pub mod trainee;
+pub mod trainee_gate;
+pub mod trainee_pool;
+pub mod trainee_verbs;
+pub mod validate;
+pub mod verbs;
+pub mod verdicts;
+pub mod walk;
+pub mod walkload;
+pub mod worker;
+
+// What the pass reads before a start: the gates, the leases, the load, the marks and the board snapshots.
+pub mod claude_start;
+pub mod gate;
+pub mod gateway;
+pub mod lease;
+pub mod load;
+pub mod marks;
+pub(crate) mod mem;
+pub mod routing;
+pub mod snap;
+pub mod source_gate;
+
+use crate::json::Value;
+
+/// A value as `$(jq -r ...)` hands it to bash: a string raw, anything else as compact JSON, with
+/// the trailing newlines command substitution strips.
+pub(crate) fn shell_text(v: &Value) -> String {
+    v.text().trim_end_matches('\n').to_string()
+}
+
+/// `$(jq -r '.key // empty')`: the key's text when jq reads it as true, else nothing.
+pub(crate) fn key_text(it: &Value, key: &str) -> String {
+    let v = it.at(key);
+    if v.truthy() {
+        shell_text(v)
+    } else {
+        String::new()
+    }
+}

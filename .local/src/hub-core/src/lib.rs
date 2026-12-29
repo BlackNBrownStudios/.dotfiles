@@ -2,6 +2,8 @@
 //! hub TUI so the two surfaces cannot disagree. Everything here is synchronous and shells out
 //! to the tools that own the data (curl for Prometheus, systemctl and journalctl, gh,
 //! claude-acct, agent-queue, tmux); an async caller wraps it in `spawn_blocking`.
+// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
+#![warn(unused_crate_dependencies)]
 
 // fleet comes in without its `front` feature, whose build embeds a hash of every fleet bash tool:
 // with it, each bash edit rebuilds this crate, hub-tui and agent-web on every host (ar-10215).
@@ -12,6 +14,7 @@ const _: () = assert!(
 
 pub mod action_table;
 pub mod actions;
+pub mod agent_lanes;
 pub mod alertmanager;
 pub mod alerts;
 pub mod app_flags;
@@ -32,6 +35,7 @@ pub mod cases;
 pub mod chain;
 pub mod ci;
 pub mod class_history;
+pub mod conversation;
 pub mod costs;
 pub mod count_line;
 pub mod deliverables;
@@ -45,6 +49,7 @@ pub mod flake_read;
 pub mod flake_watch;
 pub mod fleet;
 pub mod fleet_cost;
+pub mod fleet_switch;
 pub mod flow;
 pub mod focus;
 pub mod gateway;
@@ -54,6 +59,7 @@ pub mod host_history;
 pub mod host_now;
 pub mod infra;
 pub mod intake;
+pub mod intake_dropped;
 pub mod intake_review;
 pub mod intake_trace;
 pub mod item_history;
@@ -61,6 +67,7 @@ pub mod jobpods;
 pub mod jobs;
 pub mod jsonl;
 pub mod junit;
+pub mod kept;
 pub mod kube_proxy;
 pub mod lanes;
 pub mod layout;
@@ -68,6 +75,7 @@ pub mod links;
 pub mod log_bench;
 pub mod machine_page;
 pub mod machines;
+pub mod main_green;
 pub mod money;
 pub mod outbound;
 pub mod outbox;
@@ -103,6 +111,7 @@ pub mod run_detail;
 pub mod run_page;
 pub mod schedules;
 pub mod sections;
+pub mod service_cpu;
 pub mod session_actions;
 pub mod session_page;
 pub mod session_table;
@@ -118,7 +127,6 @@ pub mod space;
 pub mod spend_history;
 pub mod spend_work;
 pub mod sprint_page;
-pub mod stack;
 pub mod stage_switch;
 pub mod stages;
 pub mod table;

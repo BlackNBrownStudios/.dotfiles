@@ -9,8 +9,8 @@
 # ensure`): hub, dotfiles, lab and the rest the human works in. Automation never kills one.
 # Asked to close one, `session` closes the --window it was given instead, or refuses (exit 3)
 # when it has none. A session an agent made (a `wt` worktree session, a dispatch session) is
-# not declared, so it closes. Every closer calls this: agent-queue cancel, wind-down fire, wt done.
-# Why: 2026-11-04 `agent-queue cancel` of a hand-started item killed hub:dotfiles, every
+# not declared, so it closes. Every closer calls this: agent-queue drop, wind-down fire, wt done.
+# Why: 2026-11-04 `agent-queue drop` of a hand-started item killed hub:dotfiles, every
 # window in it, because the item recorded the session it was started in.
 set -uo pipefail
 
@@ -63,3 +63,4 @@ main() {
 
 [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 main "$@"
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: sessions

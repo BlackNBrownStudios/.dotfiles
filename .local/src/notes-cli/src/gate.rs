@@ -53,7 +53,7 @@ const ASKED: &str = "requested";
 const RANKED: &str = "quick-fault";
 
 /// The words every gate refusal carries. The shell tells a gate refusal from a pause (both
-/// exit 6) by them: inbox-triage `route.sh` `file_routed`, `scout-row.sh`, `agentctl-docs-cleanup`
+/// exit 6) by them: inbox-triage `route.sh` `file_routed`, `agentctl-docs-cleanup`
 /// and `agentctl-inbox-plan`. Change them only with those readers.
 pub(crate) const GATE_MARK: &str = "takes a session's row only as an evidenced fault";
 
@@ -129,9 +129,11 @@ pub(crate) fn evidenced(row: &str) -> Result<bool> {
     Ok(admitting(admission::table(), &reasons::load()?).contains(&s.as_str()))
 }
 
-/// The reasons a plan phase's split is admitted at below high: its passes are the phase's own fault
-/// or epic work, never a feature or polish the session thought of on the way (ar-5824 review).
-const SPLIT: [&str; 2] = ["fault", "epic-turn"];
+/// The reasons a plan phase's split is admitted at below high: its pass is the phase's own epic
+/// work, never a feature or polish the session thought of on the way (ar-5824 review). A normal
+/// fault it finds is a phase of its plan (`agent-queue add --plan --phase`, planning.md "Found
+/// work") or an improvement, so `fault` is not one (ar-10721: 11 such rows reached the board).
+const SPLIT: [&str; 1] = ["epic-turn"];
 
 /// Whether the gate's refusal of `row` is lifted by the pass it comes from: a plan phase's split
 /// ([`split_admits`]) or a verify pass's gap under its epic ([`verify_gap`]). `from` is the queue
@@ -156,19 +158,36 @@ fn split_reason(row: &str) -> bool {
 
 /// Whether item `from` is a plan phase: it names a row a plan filed (`agent-queue add --plan`,
 /// recorded `added` with origin `plan`, or `filed` with it when its line waited in the outbox as
-/// `#origin/plan`). A follow-up from any other item is not. The tie is the record's, not the phase
-/// row's state: the phase's session often lands before the sweep files its split.
+/// `#origin/plan`), or it is the queue item that works such a row. A follow-up from any other item
+/// is not. The tie is the record's, not the phase row's state: the phase's session often lands
+/// before the sweep files its split.
 fn plan_phase(p: &Profile, from: &str) -> bool {
     let mark = format!("\"origin\":\"{}\"", crate::project_tasks::ORIGIN_PLAN);
-    phase_of(&ingest::matching(p, |l| l.contains(&mark)), from)
+    let item = format!("\"item\":\"{from}\"");
+    phase_of(
+        &ingest::matching(p, |l| l.contains(&mark) || l.contains(&item)),
+        from,
+    )
 }
 
-/// Whether `events` hold the `added` or `filed` event of row `id` with origin `plan`.
-fn phase_of(events: &[Event], id: &str) -> bool {
+/// Whether `events` hold the `added` or `filed` event with origin `plan` of row `from`, or of a row
+/// whose `item-added` event names `from` as its item. An `add --plan` item's slug is
+/// `<plan>-p<N>`, never its row's id, and a session's `#from/` is that slug: read as a row id alone,
+/// no phase item's follow-up was ever a plan phase's, and its timed remainder was dropped (ar-11894).
+fn phase_of(events: &[Event], from: &str) -> bool {
+    let is = |i: Option<&str>| i.is_some_and(|i| i.eq_ignore_ascii_case(from));
+    let rows: Vec<&str> = events
+        .iter()
+        .filter(|e| e.action == "item-added" && is(e.item.as_deref()))
+        .filter_map(|e| e.id.as_deref())
+        .chain([from])
+        .collect();
     events.iter().any(|e| {
         (e.action == "added" || e.action == "filed")
             && e.origin.as_deref() == Some(crate::project_tasks::ORIGIN_PLAN)
-            && e.id.as_deref().is_some_and(|i| i.eq_ignore_ascii_case(id))
+            && e.id
+                .as_deref()
+                .is_some_and(|i| rows.iter().any(|r| r.eq_ignore_ascii_case(i)))
     })
 }
 
@@ -515,20 +534,131 @@ mod tests {
             crate::project_tasks::origin_item("fix(rest): focus pass #normal"),
             None
         );
-        // A pass of the phase is its fault or epic work; polish or a feature from it is not.
-        assert!(split_reason(
-            "fix(views): focus pass over the 43 views rows #normal #why/fault"
-        ));
+        // A pass of the phase is its epic work; a normal fault, polish or a feature from it is not.
         assert!(split_reason(
             "feat(x): the next step #normal #why/epic-turn"
         ));
         for row in [
+            "fix(views): focus pass over the 43 views rows #normal #why/fault",
             "chore(ui): a nicer empty state #low #why/upkeep",
             "feat(ui): a new view #normal #why/feature",
             "fix(ui): no reason #normal",
         ] {
             assert!(!split_reason(row), "{row}");
         }
+    }
+
+    /// The record of an `add --plan` row and the item that works it (ar-11894), and a row no plan filed.
+    fn item_record() -> Vec<Event> {
+        let ev = |action: &str, id: &str, item: Option<&str>, origin: Option<&str>| {
+            let mut e = Event::new(
+                action,
+                "home-config",
+                "",
+                "feat(home-config): name the senders (P1)",
+            );
+            e.id = Some(id.into());
+            e.item = item.map(str::to_string);
+            e.origin = origin.map(str::to_string);
+            e
+        };
+        vec![
+            // The plan add's row, recorded with the adder's own item.
+            ev("added", "hc-2406", Some("ask-resume-z3avqi"), Some("plan")),
+            ev(
+                "item-added",
+                "hc-2406",
+                Some("pi5-master-cut-ci-api-load-p1"),
+                None,
+            ),
+            ev("added", "hc-9", Some("x"), None),
+            ev("item-added", "hc-9", Some("some-item"), None),
+        ]
+    }
+
+    /// ar-11894: an `add --plan` item's slug is not its row's id, and its session's follow-up names
+    /// the slug in `#from/`: the record's `item-added` ties the two, so the phase's remainder (P1b,
+    /// sent to the outbox to run later) is a plan phase's pass.
+    #[test]
+    fn a_follow_up_from_the_item_that_works_a_plan_filed_row_is_a_plan_phase() {
+        let events = item_record();
+        assert!(phase_of(&events, "pi5-master-cut-ci-api-load-p1"));
+        assert!(phase_of(&events, "hc-2406"), "the row id still ties");
+        // NEGATIVE CONTROLS: the item of a row no plan filed, the adder's own item, an unknown slug.
+        for from in [
+            "some-item",
+            "ask-resume-z3avqi",
+            "pi5-master-cut-ci-api-load-p2",
+        ] {
+            assert!(!phase_of(&events, from), "{from}");
+        }
+    }
+
+    #[test]
+    fn a_timed_p1b_line_from_the_phase_item_passes_the_gate_through_the_record() {
+        let events = item_record();
+        let root = std::env::temp_dir().join(format!("gate-p1b-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let p = crate::config::test_profile(&root.to_string_lossy());
+        std::fs::create_dir_all(&p.state_dir).unwrap();
+        let record: String = events
+            .iter()
+            .map(|e| format!("{}\n", serde_json::to_string(e).unwrap()))
+            .collect();
+        std::fs::write(ingest::path(&p), record).unwrap();
+        let t = admission::fixture();
+        let p1b = "- [ ] check(k3s): P1b read one CI peak's senders #normal #why/epic-turn #at/2026-12-29/1130";
+        let from = Some("pi5-master-cut-ci-api-load-p1");
+        assert!(refusal_in(&t, &list(), "home-config", p1b, None).is_some());
+        assert!(
+            pass_admits(&p, from, p1b),
+            "the phase's own remainder is filed"
+        );
+        // NEGATIVE CONTROLS: the same line from an item no plan filed, and a fault from the phase.
+        assert!(!pass_admits(&p, Some("some-item"), p1b));
+        assert!(!pass_admits(
+            &p,
+            from,
+            "- [ ] fix(k3s): a flake #normal #why/fault"
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// ar-10721: a plan phase's normal-priority fault follow-up is refused, as `intake_refusal`
+    /// judges it (the gate's refusal, lifted only by `pass_admits`); its epic pass and an evidenced
+    /// fault from the same phase still reach the board.
+    #[test]
+    fn a_plan_phase_fault_follow_up_is_refused_and_its_epic_pass_and_a_runtime_fault_pass() {
+        let root = std::env::temp_dir().join(format!("gate-split-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let p = crate::config::test_profile(&root.to_string_lossy());
+        std::fs::create_dir_all(&p.state_dir).unwrap();
+        let mut phase = Event::new("added", "agent-runtime", "", "feat(x): P2 the phase");
+        phase.id = Some("ar-5604".into());
+        phase.origin = Some(crate::project_tasks::ORIGIN_PLAN.into());
+        std::fs::write(
+            ingest::path(&p),
+            format!("{}\n", serde_json::to_string(&phase).unwrap()),
+        )
+        .unwrap();
+        let t = admission::fixture();
+        let refused = |row: &str| {
+            refusal_in(&t, &list(), "agent-runtime", row, None)
+                .filter(|_| !pass_admits(&p, Some("ar-5604"), row))
+        };
+        let fault = "- [ ] fix(hub): the clock test flakes #normal #why/fault";
+        let why = refused(fault).expect("a plan phase's normal fault is admitted");
+        assert!(why.contains(GATE_MARK), "{why}");
+        // NEGATIVE CONTROLS: the phase's epic pass and an evidenced fault pass, and the epic pass
+        // passes only by its plan phase, not from an item no plan filed.
+        let epic_turn = "- [ ] feat(x): the next step #normal #why/epic-turn";
+        assert_eq!(refused(epic_turn), None);
+        assert!(!pass_admits(&p, Some("ar-9"), epic_turn));
+        assert_eq!(
+            refused("- [ ] fix(hub): the clock stops every night #high #why/runtime-fault"),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

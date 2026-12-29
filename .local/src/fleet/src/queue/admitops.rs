@@ -1,50 +1,12 @@
-//! The store ops of intake admission (admit.rs): what the bash wrappers in lib/holds.sh call. Each
-//! takes its values as flags (a title or a command may start with `-`). An add's land step and job
-//! gates are decided in its admit step (addsteps.rs, its op addstepops).
-//!
-//! Exit: 0 done (the answer on stdout); 1 the op's own no; admit::EX_HELD and admit::EX_GATED an add
-//! the queue does not take; 64 a call or a refusal the op prints as `agent-queue: <why>`.
+//! The shared pieces of intake admission (admit.rs) the add and the store ops use: a call's value
+//! flag, what an admit step said, the admission log write and where the runner confs live. An add's
+//! land step and job gates are decided in its admit step (addsteps.rs).
 
 use super::admit::{self, Said};
 use super::cli::EX_NO;
-use super::writers;
 use crate::call::Call;
 use crate::clock;
 use std::path::{Path, PathBuf};
-
-/// The admission ops: each with whether it reads the hold world, and its own flags.
-const OPS: [(&str, bool, &[&str]); 6] = [
-    (
-        "admission-log",
-        false,
-        &[
-            "--days",
-            "--log",
-            "--from",
-            "--project",
-            "--slug",
-            "--title",
-            "--why",
-        ],
-    ),
-    (
-        "admission",
-        false,
-        &["--days", "--log", "--runnable", "--json"],
-    ),
-    ("job-check", false, &["--run", "--running"]),
-    ("story-refused", false, &["--story", "--slug"]),
-    (
-        "overflow-say",
-        false,
-        &["--kept", "--project", "--name", "--gates"],
-    ),
-    (
-        "board-hold",
-        false,
-        &["--row", "--from", "--slug", "--gates", "--board", "--lab"],
-    ),
-];
 
 /// A value flag the wrapper always passes; unset reads empty.
 pub(super) fn v<'a>(c: &'a Call, name: &str) -> &'a str {
@@ -61,46 +23,10 @@ pub(super) fn say(s: &Said) -> i32 {
     s.rc
 }
 
-/// The held-days window, or None with why on stderr.
-fn days(c: &Call) -> Option<i64> {
-    window(v(c, "--days"))
-}
-
-/// The held-days window of a setting's raw value, or None with why on stderr.
-fn window(raw: &str) -> Option<i64> {
-    match admit::held_days(raw) {
-        Ok(d) => Some(d),
-        Err(why) => {
-            if !why.is_empty() {
-                eprintln!("{why}");
-            }
-            None
-        }
-    }
-}
-
-/// `admission-log --from --project --slug --title --why`: [`admission_log`] over the flags.
-fn op_admission_log(c: &Call) -> Result<i32, String> {
-    admission_log(
-        v(c, "--days"),
-        Path::new(c.need("--log")?),
-        [
-            v(c, "--from"),
-            v(c, "--project"),
-            v(c, "--slug"),
-            v(c, "--title"),
-            v(c, "--why"),
-        ],
-    )
-}
-
-/// One line `[from, project, slug, title, why]` in `log`, which keeps the window of `days` (the
-/// held-days setting) only; exit 1, the log left as it is, when the window or the log cannot be
-/// read. Called under the queue lock: the log is rewritten through a tmp file.
-pub(super) fn admission_log(days: &str, log: &Path, words: [&str; 5]) -> Result<i32, String> {
-    let Some(d) = window(days) else {
-        return Ok(EX_NO);
-    };
+/// One line `[from, project, slug, title, why]` in `log`, which keeps the window of `HELD_DAYS`
+/// only; exit 1, the log left as it is, when the log cannot be read. Called under the queue lock:
+/// the log is rewritten through a tmp file.
+pub(super) fn admission_log(log: &Path, words: [&str; 5]) -> Result<i32, String> {
     let now = clock::now();
     let at = clock::utc_z(now);
     let [from, project, slug, title, why] = words;
@@ -121,7 +47,7 @@ pub(super) fn admission_log(days: &str, log: &Path, words: [&str; 5]) -> Result<
             return Ok(EX_NO);
         }
     };
-    let body = admit::log_rewrite(&old, &admit::since(d, now), &line);
+    let body = admit::log_rewrite(&old, &admit::since(now), &line);
     if let Some(dir) = log.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -132,24 +58,8 @@ pub(super) fn admission_log(days: &str, log: &Path, words: [&str; 5]) -> Result<
     Ok(0)
 }
 
-/// `admission --runnable N [--json]`: the verb's line over `--log`.
-fn op_admission(c: &Call) -> Result<i32, String> {
-    let runnable: u64 = c
-        .need("--runnable")?
-        .parse()
-        .map_err(|_| "admission: --runnable is a whole number".to_string())?;
-    let d = days(c).ok_or("the held-days window could not be read")?;
-    let log = std::fs::read_to_string(c.need("--log")?).unwrap_or_default();
-    let (b, u) = admit::counts(&log, &admit::since(d, clock::now()));
-    println!(
-        "{}",
-        admit::admission_line(runnable, b, u, d, c.flag("--json").is_some())
-    );
-    Ok(0)
-}
-
 /// Where the agentctl runner confs live: AGENTCTL_CONF_DIR, else the stowed ones.
-pub(super) fn conf_dir() -> PathBuf {
+pub(crate) fn conf_dir() -> PathBuf {
     match std::env::var_os("AGENTCTL_CONF_DIR") {
         Some(d) if !d.is_empty() => d.into(),
         _ => PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
@@ -157,156 +67,20 @@ pub(super) fn conf_dir() -> PathBuf {
     }
 }
 
-fn op_board_hold(c: &Call) -> Result<i32, String> {
-    let (row, board) = (v(c, "--row"), v(c, "--board"));
-    let tags: Vec<String> = v(c, "--gates")
-        .split_whitespace()
-        .map(String::from)
-        .collect();
-    let gate = || {
-        let at = format!("{board}:{row}");
-        let (hint, ok) = writers::gate_row(&at, v(c, "--lab"), "agent", &tags);
-        if ok {
-            Ok(at)
-        } else {
-            Err(hint)
-        }
-    };
-    admit::board_hold(row, v(c, "--from"), v(c, "--slug"), v(c, "--gates"), gate).map(|s| say(&s))
-}
-
-/// A refusal message with its exit, or 0 when there is none.
-fn refuse(msg: Option<String>, rc: i32) -> i32 {
-    msg.map_or(0, |m| {
-        eprintln!("{m}");
-        rc
-    })
-}
-
-/// The op `c` names, none when it is not an admission op.
-pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    if let Err(e) = c.owned_world(&OPS)? {
-        return Some(Err(e));
-    }
-    Some(match c.op.as_str() {
-        "admission-log" => op_admission_log(c),
-        "admission" => op_admission(c),
-        "job-check" => admit::job_check(v(c, "--run"), v(c, "--running"), &conf_dir()).map(|()| 0),
-        "story-refused" => Ok(refuse(
-            admit::story_refused(v(c, "--story"), v(c, "--slug")),
-            admit::EX_GATED,
-        )),
-        "overflow-say" => Ok(say(&admit::overflow_said(
-            v(c, "--kept"),
-            v(c, "--project"),
-            v(c, "--name"),
-            v(c, "--gates"),
-        ))),
-        "board-hold" => op_board_hold(c),
-        _ => return None,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn run(args: &[&str]) -> i32 {
-        super::super::cli::run(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>())
-    }
-
     #[test]
-    fn the_log_op_writes_its_line_and_refuses_a_bad_window() {
+    fn the_log_writes_its_line() {
         let s = crate::test_util::Scratch::new("admitops-log");
         let log = s.0.join("q/admission.jsonl");
-        let l = log.display().to_string();
-        let base = [
-            "admission-log",
-            "--log",
-            &l,
-            "--from",
-            "human",
-            "--project",
-            "p",
-            "--slug",
-            "a",
-            "--title",
-            "-t",
-            "--why",
-            "board-only",
-        ];
-        let mut bad = base.to_vec();
-        bad.extend(["--days", "0"]);
-        assert_eq!(run(&bad), EX_NO);
-        assert!(!log.exists(), "a bad window writes nothing");
-        let mut ok = base.to_vec();
-        ok.extend(["--days", "7"]);
-        assert_eq!(run(&ok), 0);
-        assert_eq!(run(&ok), 0);
+        let words = ["human", "p", "a", "-t", "board-only"];
+        assert_eq!(admission_log(&log, words), Ok(0));
+        assert_eq!(admission_log(&log, words), Ok(0));
         let body = std::fs::read_to_string(&log).unwrap();
         assert_eq!(body.lines().count(), 2);
         assert!(body.contains(r#""title":"-t","why":"board-only"}"#));
         assert_eq!(admit::counts(&body, "2000-01-01T00:00:00Z"), (1, 0));
-        assert_eq!(
-            run(&["admission", "--log", &l, "--days", "7", "--runnable", "x"]),
-            64
-        );
-        assert_eq!(
-            run(&["admission", "--log", &l, "--days", "", "--runnable", "1"]),
-            64
-        );
-    }
-
-    /// `op` with each flag given its value.
-    fn call(op: &str, flags: &[(&str, &str)]) -> i32 {
-        let mut a = vec![op];
-        for (k, v) in flags {
-            a.extend([*k, *v]);
-        }
-        run(&a)
-    }
-
-    #[test]
-    fn the_story_keeps_its_exits() {
-        let story = |s| call("story-refused", &[("--story", s), ("--slug", "x")]);
-        assert_eq!(story("gated"), admit::EX_GATED);
-        assert_eq!(story(""), 0);
-    }
-
-    #[test]
-    fn an_unknown_flag_is_refused_with_64() {
-        assert_eq!(run(&["job-check", "--nope", "x"]), 64);
-    }
-
-    #[test]
-    fn an_overflow_and_a_board_hold_keep_their_exits() {
-        let say = |kept| {
-            call(
-                "overflow-say",
-                &[
-                    ("--kept", kept),
-                    ("--project", "p"),
-                    ("--name", "x"),
-                    ("--gates", ""),
-                ],
-            )
-        };
-        assert_eq!(say(""), EX_NO);
-        assert_eq!(say("gated"), admit::EX_GATED);
-        let hold = |from| {
-            call(
-                "board-hold",
-                &[
-                    ("--row", ""),
-                    ("--from", from),
-                    ("--slug", "x"),
-                    ("--gates", ""),
-                    ("--board", ""),
-                    ("--lab", ""),
-                ],
-            )
-        };
-        assert_eq!(hold("board:p:p-1"), admit::EX_HELD);
-        assert_eq!(hold("human"), 0);
     }
 }

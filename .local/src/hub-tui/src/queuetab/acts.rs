@@ -1,5 +1,5 @@
 //! The Flow tab's action menus (`actmenu`), one per record the page lists, each from what
-//! agent-web draws on that record: an item's from flow.json's `actions` for its state (the rail
+//! agent-web draws on that record: an item's from the pipeline's `actions` for its state (the rail
 //! state's `actions`, `queue.js` `qBars`), a candidate's the backlog's Start, Sooner, Later,
 //! Priority and Drop (`candidates.js`), an inbox line's the triage buttons (`triage.js`) with the
 //! inbox's Propose, Apply and `#inbox/off` switches, and a rail stage's its hold switch
@@ -27,12 +27,12 @@ fn args(kv: &[(&str, &str)]) -> Args {
         .collect()
 }
 
-/// A table row by name; None when the table has no such row (flow.json names one it lost).
+/// A table row by name; None when the table has no such row (the pipeline names one it lost).
 fn row(name: &str, kv: &[(&str, &str)]) -> Option<Entry> {
     action_table::find(name).map(|d| Entry::row(&d, args(kv)))
 }
 
-/// The rows flow.json lists for a row in `i`'s state: the rail's `actions` for that state id.
+/// The rows the pipeline lists for a row in `i`'s state: the rail's `actions` for that state id.
 pub fn actions_of(rail: &Rail, i: &Item) -> Vec<String> {
     let key = serde_json::to_value(i.state)
         .ok()
@@ -52,7 +52,7 @@ pub fn session_of(s: &Snapshot, slug: &str) -> Result<String, String> {
         .ok_or_else(|| format!("no live session holds {slug}"))
 }
 
-/// An item's menu: each row flow.json lists for its state, on the record it acts on. An item row
+/// An item's menu: each row the pipeline lists for its state, on the record it acts on. An item row
 /// acts on the slug, a repo hold on the repo its PR is in for `HOLD_HOURS`, a session row on the
 /// live session holding the slug (found when it runs). A done item reopens only from a failed
 /// close, as on the web.
@@ -89,7 +89,7 @@ pub fn item(i: &Item, actions: &[String]) -> Menu {
     Menu::new(format!("item {}", i.slug), out)
 }
 
-/// `c` on an item: its menu at Cancel's confirm. A state whose flow.json row lists no cancel
+/// `c` on an item: its menu at Cancel's confirm. A state whose pipeline row lists no cancel
 /// still gets the table's, so `c` cancels any item it is pressed on (the tab refuses a done one).
 pub fn cancel(i: &Item, actions: &[String]) -> Result<Menu, String> {
     let mut m = item(i, actions);
@@ -131,7 +131,7 @@ fn plain(label: &str, describe: &str, run: Run) -> Entry {
 }
 
 /// A backlog candidate's menu: the board row's Start (`fleet-dispatch promote`), one release
-/// Sooner or Later, its Priority and Drop, the writes agent-web's backlog row makes.
+/// Sooner or Later, its Priority and Drop, the writes agent-web's board row makes.
 pub fn candidate(c: &Candidate) -> Menu {
     let raw = || c.raw_line.clone();
     let mut start = plain(
@@ -233,16 +233,19 @@ pub fn inbox(r: &Review, l: Option<&Line>, approved: &BTreeSet<String>) -> Menu 
         } else {
             ("off", "no sweep reads its lines until it is on")
         };
-        out.push(plain(
-            &format!("{} inbox {to}", b.project),
-            &format!("switch {}'s inbox {to}: {does}", b.project),
-            Run::Switch {
-                profile: b.profile.clone(),
-                project: b.project.clone(),
-                field: "inbox",
-                value: to,
-            },
-        ));
+        if let Some(mut e) = row(
+            "project-switch",
+            &[
+                ("profile", &b.profile),
+                ("target", &b.project),
+                ("field", "inbox"),
+                ("value", to),
+            ],
+        ) {
+            e.label = format!("{} inbox {to}", b.project);
+            e.describe = format!("switch {}'s inbox {to}: {does}", b.project);
+            out.push(e);
+        }
     }
     let title = l.map_or("inbox".into(), |l| format!("inbox {}: {}", l.from, l.text));
     Menu::new(title, out)
@@ -352,11 +355,6 @@ pub fn link(l: &Link) -> Result<Menu, String> {
         Toggle::Locked => {
             return Err(format!(
                 "{name}: a session's claim holds it, and its holder releases it"
-            ))
-        }
-        Toggle::HumanInLoop => {
-            return Err(format!(
-                "{name}: human in loop, which the human sets off in Settings (human.in_loop)"
             ))
         }
         Toggle::None => {
@@ -477,6 +475,7 @@ mod tests {
 
     fn waiting(from: &str, owner: Option<&str>, hash: Option<&str>, off: bool) -> Line {
         Line {
+            profile: "home".into(),
             from: from.into(),
             owner: owner.map(Into::into),
             raw_line: "- a want".into(),
@@ -490,9 +489,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_inbox_lines_menu_is_the_web_triage_and_the_inbox_switches() {
-        let r = Review {
+    fn inbox_review() -> Review {
+        Review {
             projects: vec!["lab".into()],
             inboxes: vec![hub_core::intake_review::Inbox {
                 profile: "home".into(),
@@ -501,7 +499,23 @@ mod tests {
                 off: true,
             }],
             ..Review::default()
-        };
+        }
+    }
+
+    #[test]
+    fn inbox_switch_uses_the_registered_confirmation() {
+        let m = inbox(&inbox_review(), None, &BTreeSet::new());
+        let e = m.entries.last().unwrap();
+        assert_eq!(e.confirm, Confirm::Once);
+        assert!(matches!(
+            &e.run,
+            Run::Table { name: "project-switch", args } if args["value"] == "on"
+        ));
+    }
+
+    #[test]
+    fn an_inbox_lines_menu_is_the_web_triage_and_the_inbox_switches() {
+        let r = inbox_review();
         let l = waiting("outbox", None, Some("abc"), false);
         let m = inbox(&r, Some(&l), &BTreeSet::new());
         assert_eq!(
@@ -565,6 +579,7 @@ mod tests {
             resource: "dispatch".into(),
             switch: Toggle::Hold,
             stop: None,
+            calm: false,
             held: None,
             hot: false,
             question: None,
@@ -583,7 +598,5 @@ mod tests {
         assert_eq!(names(&link(&l).unwrap()), ["Release"]);
         l.switch = Toggle::Locked;
         assert!(link(&l).is_err());
-        l.switch = Toggle::HumanInLoop;
-        assert!(link(&l).unwrap_err().contains("human.in_loop"));
     }
 }

@@ -8,7 +8,7 @@
 //! - a queue item: its state is the stage (`queued`, `running`, `waiting`, `review`, `done`), joined
 //!   onto the board row its `Item::board_row` names, else a row of its own keyed by its slug
 //!
-//! The stage ids are `flow.json`'s state ids (a test reads the fixture); a board row with a live
+//! The stage ids are the pipeline's state ids (a test reads the fixture); a board row with a live
 //! item takes the item's stage, so it is drawn once. The task key is [`Row::key`].
 //! A done item with no board row and no `finished:` stamp has no day to say it finished today, so it
 //! is left out.
@@ -36,7 +36,7 @@ pub struct Sources<'a> {
     pub items: &'a [Item],
     /// The waiting inbox lines.
     pub inbox: &'a [Line],
-    /// The ranked candidates, which give a backlog row its why, verdict and blocks.
+    /// The ranked candidates, which give a board row its why, verdict and blocks.
     pub candidates: &'a [Candidate],
     /// Epoch seconds: a done item with no board row older than this is left out (the Flow tab's
     /// `done today`); a done item that has a closed row in the feed always joins it.
@@ -138,7 +138,7 @@ fn join_row(mut r: Row, by: &HashMap<(String, String), &Item>) -> Row {
     r
 }
 
-/// A backlog row's candidate facts, joined on (project, key) without case; a row a live item
+/// A board row's candidate facts, joined on (project, key) without case; a row a live item
 /// works is no candidate any more, so its stage's facts are the item's.
 fn put_candidate(r: &mut Row, cands: &HashMap<(String, String), &Candidate>) {
     if r.stage != "backlog" {
@@ -202,7 +202,8 @@ fn line_row(l: &Line) -> Row {
         .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
         .map(|t| t.format("%Y-%m-%d").to_string());
     Row {
-        project: Some(l.from.clone()).filter(|p| p != "outbox"),
+        profile: l.profile.clone(),
+        project: l.owner.as_ref().map(|_| l.from.clone()),
         owner: l.owner.clone(),
         state: "open".into(),
         row_text: l.text.full().to_string(),
@@ -276,8 +277,8 @@ pub fn finished(items: &[Item]) -> Vec<Row> {
         .collect()
 }
 
-/// The `flow.json` states that list tasks, each with a [`preset`], plus `active`, the work in
-/// progress across them ([`ACTIVE`]): Flow's chip for it is no `flow.json` state, so no rail node
+/// The pipeline states that list tasks, each with a [`preset`], plus `active`, the work in
+/// progress across them ([`ACTIVE`]): Flow's chip for it is no pipeline state, so no rail node
 /// reads its count (ar-8550).
 pub const PRESET_STAGES: [&str; 7] = [
     "inbox", "backlog", "queued", "running", "review", "done", "active",
@@ -288,12 +289,12 @@ pub const PRESET_STAGES: [&str; 7] = [
 pub const ACTIVE: [State; 3] = [State::Queued, State::Running, State::Review];
 
 /// The states whose rail count is one figure every surface reads, never their table's total: done
-/// (`Queue::done_today`) and the inbox and the agent backlog (fleet-bench's snapshot). Their lists
-/// move after it, so [`stage_counts`] leaves them out (`flow::Ctx::sourced`, ar-8396, ar-8423).
-pub const SNAPSHOT_COUNTED: [&str; 3] = ["inbox", "backlog", "done"];
+/// (`Queue::done_today`) and the inbox and the agent backlog (the board feed's two counts,
+/// `flow::Board`), so [`stage_counts`] leaves them out (`flow::Ctx::sourced`, ar-8396, ar-8423).
+pub const SOURCED: [&str; 3] = ["inbox", "backlog", "done"];
 
 /// The query a stage's list is: Flow's table for that state reads `/api/tasks/<stage>`, the rail
-/// counts it ([`stage_counts`], the [`SNAPSHOT_COUNTED`] states aside), and the same words typed on the Tasks tab list the same rows.
+/// counts it ([`stage_counts`], the [`SOURCED`] states aside), and the same words typed on the Tasks tab list the same rows.
 /// The backlog is the agent board's (dispatch's candidates); done is what closed on `today`, the
 /// feed's local day. None for an id that is no stage.
 pub fn preset(stage: &str, today: &str) -> Option<String> {
@@ -316,7 +317,7 @@ pub fn stage_counts(rows: &[Row], today: &str) -> std::collections::BTreeMap<Str
     use crate::table::View;
     PRESET_STAGES
         .iter()
-        .filter(|s| !SNAPSHOT_COUNTED.contains(s))
+        .filter(|s| !SOURCED.contains(s))
         .filter_map(|s| {
             let q = preset(s, today)?;
             let n = View::new::<Row>(&q, "", "", "").apply(rows).len();
@@ -384,6 +385,7 @@ mod tests {
 
     fn line(raw: &str) -> Line {
         Line {
+            profile: "home".into(),
             from: "outbox".into(),
             owner: None,
             raw_line: raw.into(),
@@ -677,6 +679,7 @@ mod tests {
         let rows = run(&f, &[], &[l, line("- from the outbox")], &[]);
         let a = stage(&rows, "dotfiles:- fix the thing");
         assert_eq!(a.stage, "inbox");
+        assert_eq!(a.profile, "home");
         assert_eq!(a.project.as_deref(), Some("dotfiles"));
         assert_eq!(a.who(), "human");
         assert_eq!(a.source.as_deref(), Some("capture"));
@@ -689,8 +692,10 @@ mod tests {
         let f = feed(vec![], vec![]);
         let mut a = line("- check CI");
         a.from = "dotfiles".into();
+        a.owner = Some("human".into());
         let mut b = line("- check CI");
         b.from = "game".into();
+        b.owner = Some("human".into());
         let rows = run(&f, &[], &[a, b], &[]);
         let keys: std::collections::BTreeSet<String> = rows.iter().map(Row::key).collect();
         assert_eq!(keys.len(), 2);
@@ -743,11 +748,7 @@ mod tests {
 
     #[test]
     fn every_stage_is_a_flow_state_and_every_label_a_query_key() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../tests/fixtures/flow/flow.json"
-        );
-        let reg = agent_core::stages::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let reg = agent_core::stages::fixture();
         let ids: Vec<&str> = reg.states.iter().map(|s| s.id.as_str()).collect();
         let f = feed(
             vec![board("ar-1", "open"), board("ar-2", "open")],

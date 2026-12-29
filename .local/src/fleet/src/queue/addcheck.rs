@@ -1,5 +1,5 @@
-//! The checks an add runs against the queue before it writes (the bash cause_owner,
-//! board_row_owner, pr_twin, plan_phase_owner, story_owner, area_held, finished_ok, row_reopened and
+//! The checks an add runs against the queue before it writes (once the bash cause owner,
+//! board_row_owner, pr_twin, plan phase owner, story_owner, area_held, finished_ok, reopened and
 //! named_row): one live item per red, PR, plan phase and board row, and no second item for work that
 //! already finished ok. set and move ask some of them too. Each answer is the line the bash said,
 //! word for word, and the exit it left with; addops.rs runs them as store ops.
@@ -12,7 +12,7 @@ use std::path::Path;
 /// An add refused for a board row another live item works (AQ_EX_OWNED).
 pub const EX_OWNED: i32 = 8; // mechanism: the exit contract agent-queue add's callers read
 /// die's exit: a refusal the caller reads as a failed command.
-const EX_DIE: i32 = 1; // mechanism: lib/core.sh die
+const EX_DIE: i32 = 1; // mechanism: the exit of a refusal (die), every verb's
 
 /// One call's owner checks; an empty value skips its check.
 #[derive(Debug, Default)]
@@ -73,6 +73,7 @@ impl<'a> Checks<'a> {
     /// --plan, else from --line when no plan is being queued as a whole (add_plan checked that one). A
     /// validate item reviews its author's PR and owns none.
     pub fn steps(&self) -> Vec<Step<'a>> {
+        // gate: aq-cause-owner
         let mut out: Vec<Step> = self
             .tags
             .split_whitespace()
@@ -87,8 +88,7 @@ impl<'a> Checks<'a> {
             }
         }
         let validate = self.tags.split_whitespace().any(|t| t == "validate");
-        // `^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$`: one PR ref.
-        if !validate && !self.pr.contains(char::is_whitespace) && hold::whole_ref(self.pr) {
+        if !validate && agent_core::forge::pr_ref(self.pr) {
             out.push(Step::Pr(self.pr));
         }
         let (file, phases) = if !self.plan.is_empty() {
@@ -226,6 +226,19 @@ fn area_warning(q: &Checks, held: &[&Item]) -> Said {
     )
 }
 
+/// check over `items` with all of `q`'s steps, for a verb run under the lock it holds: the line on stderr,
+/// and Err its exit unless 0.
+pub fn held(items: &[Item], q: &Checks) -> Result<(), i32> {
+    let said = check(items, q, &q.steps()).map_err(super::addops::die)?;
+    if let Some(l) = &said.err {
+        eprintln!("{l}");
+    }
+    match said.rc {
+        0 => Ok(()),
+        rc => Err(rc),
+    }
+}
+
 /// The owner checks of one call (`steps`, from `q.steps()`) over the active items: the first refusal,
 /// with its exit, or the area warning (exit 0). A plan phase the calling session's own item holds is
 /// no refusal.
@@ -237,6 +250,7 @@ pub fn check(items: &[Item], q: &Checks, steps: &[Step]) -> Result<Said, String>
             value: &value,
             me: &me,
             own_plan: q.own_plan,
+            ..Ask::default()
         };
         let held = owners::owners(items, &ask)?;
         if let Step::Area = step {
@@ -273,7 +287,7 @@ fn log_times(out: &str) -> impl Iterator<Item = String> + '_ {
         .filter_map(|l| Some(json::parse(l)?.get("ts")?.as_str()?.to_string()))
 }
 
-/// row_reopened: 0 when the notes log shows `<board>:<key>` reopened at or after `finished`, 1 when it
+/// reopened: 0 when the notes log shows `<board>:<key>` reopened at or after `finished`, 1 when it
 /// shows none, 2 when `finished` is empty or unread or the log cannot be read. `log` runs `notes`
 /// with its args and answers its exit and stdout. A `done` event is no proof of a close (ar-6517);
 /// a row flipped open by hand in nvim writes no event, so it reads 1.
@@ -331,6 +345,7 @@ fn pr_part(f: &Path) -> String {
 /// slug's newest item closed ok (and, when `text` is given, its task opens with the same line), or a
 /// promote's board row (`from` is `board:<board>:<key>`) has a newest item that closed ok; a row
 /// reopened on the notes log since that close (`reopened`) is new work.
+// gate: aq-finished-ok
 pub fn finished(
     dir: &Path,
     slug: &str,

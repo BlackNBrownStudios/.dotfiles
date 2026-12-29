@@ -87,7 +87,7 @@ done < <(jq -r '(.trackers // {}) | to_entries[] | select(.value | type == "obje
 [ "$n" -gt 0 ] && pass "all $n repo relations resolve" || skip "no repo relations to check"
 
 # --- 3b. every `board` names a project with a sheet ---------------------------------
-# A no-sheet repo files its queue rows on the board it names (agent-queue aq_project_board). One
+# A no-sheet repo files its queue rows on the board it names (agent-queue's project_board, fleet src/queue/story.rs). One
 # naming a project with no lab or code files nothing, as silently as having no board at all.
 n=0
 while IFS=$'\t' read -r name board ok; do
@@ -252,6 +252,24 @@ while IFS= read -r msg; do
 done < <(jq -r '(.trackers // {}) | to_entries[] | select(.value | type == "object") | select(.value.releaseFrom != null)
   | .key as $p | .value.releaseFrom | select(type != "string" or (test("^v[0-9]+\\.[0-9]+\\.[0-9]+$") | not))
   | "trackers.\($p).releaseFrom is \(tojson): give the version the line starts at, vX.Y.Z"' "$MAP_FILE" 2>/dev/null)
+# A project the release-cut lane cuts has a line, so it needs a releaseFrom: with none, every tag its
+# cut workflow makes reads legacy and the line is never held (bnb-studios, black-dev, portfolio,
+# binks and trader cut for weeks that way, ar-11678). The lane's registry is keyed by project.
+cut_conf="${RELEASE_CUT_CONF:-$HOME/.config/release-cut/projects.json}"
+if [ ! -f "$cut_conf" ]; then
+  skip "no release-cut registry at $cut_conf; cannot check that each cut project has a releaseFrom"
+elif ! jq -e 'type == "object"' "$cut_conf" >/dev/null 2>&1; then
+  fail "the release-cut registry $cut_conf is not a JSON object; cannot check that each cut project has a releaseFrom"
+else
+  cut_missing=0
+  while IFS= read -r msg; do
+    [ -n "$msg" ] && { fail "$msg"; cut_missing=$((cut_missing + 1)); }
+  done < <(jq -r --slurpfile t <(jq '.trackers // {}' "$MAP_FILE") 'to_entries[] | select(.key | startswith("_") | not)
+    | select(.value | type == "object") | select(.value.cut_workflow != null)
+    | select((($t[0][.key] | objects | .releaseFrom) // null) == null)
+    | "trackers.\(.key) has no releaseFrom, yet \(.value.cut_workflow) cuts it (release-cut): every tag it cuts reads legacy; set the version of its first cut tag"' "$cut_conf" 2>/dev/null)
+  [ "$cut_missing" -eq 0 ] && pass "every project the release-cut lane cuts has a releaseFrom"
+fi
 # testWorkflows and buildWorkflows: the workflow files whose junit-* artifacts are the repo's test
 # results (Infra CI Tests, hub_core::junit, which fetches them with gh), and whose runs build what a
 # person or a deploy takes (the run page's Artifacts, hub_core::run_page). Each is a path in the
@@ -363,7 +381,7 @@ if [ -d "$AGENT_DIR" ]; then
         fail "runtime key \"$name\" ($kinds) under $AGENT_DIR is another spelling of $key; readers look under $key, so move its files there"
         bad=$((bad + 1)); continue
       fi
-      fail "runtime key \"$name\" ($kinds) under $AGENT_DIR names no registered project: register its repo in paths, or move it under $AGENT_DIR/_archive/"
+      fail "runtime key \"$name\" ($kinds) under $AGENT_DIR names no registered project: register its repo in paths, or move it into that store's own _archive/"
       bad=$((bad + 1))
     fi
   done < <(awk -F'\t' '{k[$1] = k[$1] (k[$1] ? " " : "") $2} END {for (x in k) print x "\t" k[x]}' <<<"$strays" | sort)
@@ -726,3 +744,4 @@ if [ "$fails" -gt 0 ]; then
 fi
 printf 'all checks passed\n'
 exit 0
+# Rust or bash: Rust: lessons scoring and the project registry lookups and checks over the sheets and the board | carried by: outbox: lessons, quarantine-expiry and the project registry checks in Rust | system: notes

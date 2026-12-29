@@ -4,17 +4,17 @@
 //! cannot count a state differently, and it rides in `hub bar --json` as `.chain` (MQTT `summary/bar`).
 //! A chip script draws one node and counts nothing (dashboards.md rule 8).
 //!
-//! Which states are on the chain is the registry's: a state with a `chip` in `flow.json` is a node, in
+//! Which states are on the chain is the registry's: a state with a `chip` in the pipeline is a node, in
 //! registry order, so `waiting` (the Needs chip's) has none. A count its source did not give is None
 //! and its node is red, never 0 (dashboards rules 5 and 6). A node is amber past its age bound and red
-//! when its state is stopped or the switch of the arrow leaving it is held. A node's rows are worst
-//! first and at most `ROWS_MAX`; the rest are `more`.
+//! when its state is stopped or the switch of the arrow leaving it cannot be read; a deliberate hold on
+//! that arrow is neutral, off and not broken (`Stages::calm`). A node's rows are worst first and at most `ROWS_MAX`; the rest are `more`.
 
 use serde::Serialize;
 
 use crate::bar::{BarCandidate, BarHost, BarSession, Count, Ready};
 use crate::display::Shown;
-use crate::flow::{Node, Rail, Target};
+use crate::flow::{Board, Node, Rail, Target};
 use crate::queue::{Closed, Queue, State};
 use crate::stage_switch::Stages;
 use crate::vocab::Level;
@@ -30,7 +30,7 @@ const NEXT_SHOWN: usize = 3; // mechanism: the bar sends CANDIDATES_SENT of them
 pub struct ChainNode {
     /// The registry's state id (`backlog`, `running`).
     pub key: String,
-    /// The short bar word, `flow.json` `chip`.
+    /// The short bar word, the pipeline's `chip`.
     #[serde(serialize_with = "crate::display::as_text")]
     pub chip: Shown,
     #[serde(serialize_with = "crate::display::as_text")]
@@ -40,13 +40,14 @@ pub struct ChainNode {
     /// A part of the count in words: `12 ready` under queue, `2 stuck` under session.
     #[serde(serialize_with = "crate::display::as_text_opt")]
     pub sub: Option<Shown>,
-    /// `ok`, `warn` past the age bound, `bad` when stopped or unread.
+    /// `ok`, `warn` past the age bound, `bad` when stopped or unread, `neutral` under a
+    /// deliberate hold.
     pub tone: Level,
     /// Why the tone is not ok, in words.
     #[serde(serialize_with = "crate::display::as_text_opt")]
     pub why: Option<Shown>,
     /// The lines above the rows that sum the whole stage up, outside the `ROWS_MAX` cap (a surface
-    /// still fits them to its own line cap): the Running node's one line per machine (`razer-laptop 1 running, 14 free (opus 1)`), then `N running with no session` when a running item has none. Empty on every other node.
+    /// still fits them to its own line cap): the Running node's one line per machine (`razer-laptop 1 running, 14 free (opus 1)`). Empty on every other node.
     #[serde(serialize_with = "crate::display::as_texts")]
     pub summary: Vec<Shown>,
     /// The dropdown rows, worst first, at most `ROWS_MAX`.
@@ -117,17 +118,46 @@ pub struct Feeds<'a> {
     pub queue: &'a Queue,
     pub sessions: &'a [BarSession],
     pub hosts: &'a [BarHost],
-    /// `Bar::unheld`: running items no session holds, None when the sessions were not read.
-    pub unheld: Option<usize>,
+    /// What the sessions say of the running items (`Bar::unheld`).
+    pub unheld: Unheld,
     pub ready: &'a Ready,
     pub candidates: &'a [BarCandidate],
     pub merged: Option<&'a [String]>,
     pub now: i64,
 }
 
+/// The running items no live session holds, which the Running count leaves out: a task whose
+/// session ended is not running, and dispatch's reap returns it to the queue (ar-11644).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Unheld {
+    /// The surface reads no sessions (the strip): the queue's running count stands.
+    #[default]
+    Unasked,
+    /// The sessions were asked for and could not be read: the count is unknown, never 0.
+    Unread,
+    /// This many running items have no live session: the count is the rest.
+    Ended(usize),
+}
+
+/// The Running node's count over `Unheld`, or None (unknown) with why; every other node keeps the Rail's.
+fn live_count(key: &str, rail: &Node, unheld: Unheld) -> (Option<String>, Option<String>) {
+    let n = |c: &str| c.parse::<usize>().ok();
+    match (key, unheld, rail.count.as_deref()) {
+        ("running", Unheld::Unread, Some(_)) => (
+            None,
+            Some("the sessions were not read, so the live count is unknown".to_string()),
+        ),
+        ("running", Unheld::Ended(e), Some(c)) => match n(c) {
+            Some(c) => (Some(c.saturating_sub(e).to_string()), None),
+            None => (None, Some(format!("the running count {c} is not a number"))),
+        },
+        _ => (rail.count.clone(), None),
+    }
+}
+
 /// A state's outgoing arrow: the stage whose `from` is the state, and for the first state the one
 /// that leaves the point `want`, which is the inbox's intake.
-fn leaving<'a>(stages: &'a Stages, id: &str) -> Option<&'a str> {
+pub(crate) fn leaving<'a>(stages: &'a Stages, id: &str) -> Option<&'a str> {
     let first = stages.states.first().map(|s| s.id.as_str());
     stages
         .rows
@@ -251,12 +281,8 @@ fn running_rows(f: &Feeds) -> Rows {
     // Stuck first, as the old Agents dropdown led with them, then a red PR's session.
     let mut live_rows: Vec<&BarSession> = f.sessions.iter().filter(live).collect();
     live_rows.sort_by_key(|s| (s.bucket != "STALLED", !pr_cell(s).ends_with(" fail")));
-    let unheld = f
-        .unheld
-        .filter(|n| *n > 0)
-        .map(|n| format!("{n} running with no session"));
     Rows {
-        summary: f.hosts.iter().map(machine_line).chain(unheld).collect(),
+        summary: f.hosts.iter().map(machine_line).collect(),
         lead: (closing > 0)
             .then(|| format!("ready to close {closing}"))
             .into_iter()
@@ -380,6 +406,9 @@ fn sub_of(key: &str, f: &Feeds) -> Option<String> {
     match key {
         "queued" => f.queue.queued_counts().ready.map(|n| format!("{n} ready")),
         "running" => {
+            if let Unheld::Ended(e @ 1..) = f.unheld {
+                return Some(format!("{e} ended, returning to queue"));
+            }
             let at = chrono::DateTime::from_timestamp(f.now, 0).unwrap_or_default();
             let n = f.queue.stuck_running(at);
             (n > 0).then(|| format!("{n} stuck"))
@@ -405,7 +434,7 @@ impl Chain {
                 queue,
                 sessions: &[],
                 hosts: &[],
-                unheld: None,
+                unheld: Unheld::Unasked,
                 ready: &ready,
                 candidates: &[],
                 merged: None,
@@ -414,13 +443,13 @@ impl Chain {
         )
     }
 
-    /// The strip over the live registry and fleet-bench's snapshot, for a surface that holds
-    /// neither (agent-web's Home head, `hub phone`). A surface that already holds them (the
-    /// hub's Flow line) builds the Rail once and calls `strip`.
-    pub fn live(queue: &Queue, now: i64) -> Chain {
+    /// The strip over the live registry, fleet-bench's snapshot and the caller's board feed read
+    /// (the inbox and Board counts), for a surface that holds no Rail (`hub phone`). A surface
+    /// that already holds one (the hub's Flow line) builds the Rail once and calls `strip`.
+    pub fn live(queue: &Queue, feed: Option<&crate::tasks::Feed>, now: i64) -> Chain {
         let pipeline = crate::pipeline::read();
         let stages = Stages::read();
-        let rail = Rail::build(Some(queue), Some(&pipeline), &stages, now);
+        let rail = Rail::build(Some(queue), Some(&pipeline), Board::of(feed), &stages, now);
         Chain::strip(&rail, &stages, queue, now)
     }
 
@@ -463,8 +492,14 @@ impl Chain {
             let Some(r) = rail.nodes.iter().find(|n| n.key == st.id) else {
                 continue;
             };
-            let held = leaving(stages, &st.id).and_then(|a| stages.stop(a));
-            let (tone, why) = tone_of(&st.id, r, held.clone(), rail.stale);
+            let arrow = leaving(stages, &st.id);
+            let held = arrow.and_then(|a| stages.stop(a));
+            let calm = arrow.is_some_and(|a| stages.calm(a));
+            let (count, unknown) = live_count(&st.id, r, f.unheld);
+            let (tone, why) = match unknown {
+                Some(w) => (Level::Bad, Some(w)),
+                None => tone_of(r, held.clone(), calm),
+            };
             let mut rows = rows_of(&st.id, r, f);
             // The hold leads the dropdown unless the node's why already says it (its own stop is
             // that hold, or it has none and the hold is the why), so a line of why and first row
@@ -477,7 +512,7 @@ impl Chain {
                 key: st.id.clone(),
                 chip: Shown::chip(&st.chip),
                 label: Shown::name(&st.label),
-                count: r.count.clone(),
+                count,
                 sub: sub_of(&st.id, f).map(|s| Shown::sub(&s)),
                 tone,
                 why: why.map(|w| Shown::note_kept(&w)),
@@ -498,7 +533,7 @@ impl Chain {
             .or_else(|| {
                 nodes
                     .is_empty()
-                    .then(|| "no state in flow.json has a chip".to_string())
+                    .then(|| "no state in the pipeline has a chip".to_string())
             });
         let mut c = Chain {
             nodes,
@@ -512,17 +547,29 @@ impl Chain {
     }
 }
 
-/// A node's tone and why: unread, stopped or held, past its age bound, a stale snapshot (the inbox
-/// and the backlog both count from it), else ok.
-fn tone_of(id: &str, r: &Node, held: Option<String>, stale: bool) -> (Level, Option<String>) {
+/// The hold on the arrow leaving state `id` and whether it is a deliberate one (`Link::calm`), read off the Rail's links (`leaving` over the
+/// registry, for a reader with no `Stages`: the phone's Inbox card).
+pub(crate) fn rail_hold(rail: &Rail, id: &str) -> Option<(String, bool)> {
+    let first = rail.nodes.first().map(|n| n.key.as_str());
+    rail.links
+        .iter()
+        .find(|l| {
+            l.from == id || (Some(id) == first && !rail.nodes.iter().any(|n| n.key == l.from))
+        })
+        .and_then(|l| Some((l.stop.as_ref()?.full().to_string(), l.calm)))
+}
+
+/// A node's tone and why: unread, stopped or held, past its age bound, else ok. `calm` is a
+/// deliberate hold on the arrow leaving it (`Stages::calm`): off, so neutral and never red. No count is the
+/// snapshot's (the inbox and the backlog are the board feed's, `flow::Board`), so its age tints none.
+/// The chain's chips and the phone's Inbox card.
+pub(crate) fn tone_of(r: &Node, held: Option<String>, calm: bool) -> (Level, Option<String>) {
     if r.count.is_none() {
         (Level::Bad, Some(crate::reading::NOT_READ.to_string()))
     } else if let Some(s) = r.stop.as_ref().map(|s| s.full().to_string()).or(held) {
-        (Level::Bad, Some(s))
+        (if calm { Level::Neutral } else { Level::Bad }, Some(s))
     } else if r.hot {
         (Level::Warn, Some("past its age bound".to_string()))
-    } else if matches!(id, "inbox" | "backlog") && stale {
-        (Level::Warn, Some("the snapshot is stale".to_string()))
     } else {
         (Level::Ok, None)
     }

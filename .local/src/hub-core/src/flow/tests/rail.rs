@@ -2,5 +2,11 @@
 use super::*;
 
 pub(crate) fn fixture() -> Rail {
-    Rail::build(Some(&queue()), Some(&Ok(Some(pipe(0.5)))), &stages(), 0)
+    Rail::build(
+        Some(&queue()),
+        Some(&Ok(Some(pipe(0.5)))),
+        fed(),
+        &stages(),
+        0,
+    )
 }

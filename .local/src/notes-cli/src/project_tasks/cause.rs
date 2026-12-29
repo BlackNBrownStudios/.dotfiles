@@ -12,15 +12,24 @@ pub(crate) const CAUSE: &str = "cause:";
 /// The marker key of the writer that filed a caused row: the one `ptask retire --origin` reads.
 pub(crate) const ORIGIN: &str = "origin:";
 
+/// The origin fleet-triage files a red's row under (`TRIAGE_WRITER` in its `lib/improve.sh`).
+/// Its triage_retire closes the row once the red clears.
+const ORIGIN_RED: &str = "fleet-bench";
+
+/// The causes the retro files under the same origin: work to do once, no red, and its
+/// `retire` skips a started row, so these rows close with their last child.
+const RETRO_CAUSES: [&str; 2] = ["check.lesson:", "kpi:"];
+
 /// The origins whose rows another record owns, so they carry no cause: each passes the cause door
-/// only while its admission row is active. The ask's name is agent-ask's own `--origin`.
+/// only while its admission row is active. The ask's name is agent-ask's own `--origin`; a landed
+/// PR's record row is its item's, and agent-land closes it in the same landing.
 const OWNED_ORIGINS: [(&str, &str); 6] = [
     (ORIGIN_PLAN, admission::CAUSE_PLAN),
     (crate::ingest::ORIGIN_STORY, admission::CAUSE_STORY),
     ("agent-ask", admission::CAUSE_ASK),
     ("project-stage-check", admission::CAUSE_STAGE),
-    ("credit-backfill", admission::CAUSE_CREDIT),
     ("comms", admission::CAUSE_MAIL),
+    (ORIGIN_LANDED, admission::ADMIT_LANDED),
 ];
 
 /// The longest cause id taken: a hash, a unit or a watch name fits well inside it.
@@ -40,6 +49,11 @@ impl Cause {
             id: md::marker_token(line, CAUSE)?.to_string(),
             origin: md::marker_token(line, ORIGIN)?.to_string(),
         })
+    }
+
+    /// Is this the row of a red: open until triage reads the red clear.
+    pub(crate) fn is_red(&self) -> bool {
+        self.origin == ORIGIN_RED && !RETRO_CAUSES.iter().any(|c| self.id.starts_with(c))
     }
 
     /// The marker tokens this cause stamps.
@@ -85,7 +99,7 @@ pub(crate) fn refuse_carried_cause(text: &str) -> Result<()> {
 /// The open row of `content` with cause `c`: the same id from the same writer, since two writers'
 /// ids are two namespaces.
 pub(super) fn cause_twin<'a>(content: &'a str, c: &Cause) -> Option<&'a str> {
-    sheet::open_rows(content)
+    sheet::identity_rows(content)
         .into_iter()
         .map(|(_, l)| l)
         .find(|l| Cause::of(l).as_ref() == Some(c))
@@ -133,11 +147,11 @@ impl Writer {
         if !self.automated || self.refused.is_some() || self.cause.is_some() {
             return Ok(self);
         }
-        if OWNED_ORIGINS
-            .iter()
-            .any(|(name, id)| *name == o && admission::exempt(id))
-        {
-            return Ok(self);
+        if let Some((_, id)) = OWNED_ORIGINS.iter().find(|(name, _)| *name == o) {
+            if admission::exempt(id) {
+                return Ok(self);
+            }
+            bail!("admission row {id} is off, and --origin {o} files a row another record owns only while it is on, so nothing was added");
         }
         bail!("--origin {o} files a machine row, and a machine row carries --cause <id> (QUEUE.md \"Admission\"): intake twins it, the queue's owner check refuses it and `ptask retire` closes it by that cause, so nothing was added");
     }
@@ -164,6 +178,19 @@ pub(super) fn stamp_first_row(mut block: Vec<String>, cause: Option<&Cause>) -> 
         *row = c.stamp(row);
     }
     block
+}
+
+/// The line of `have` (a sheet's Inbox) that `first` would repeat: the same text, or for a caused
+/// line the one with its cause, whatever its title says (a watch's since-date moves daily).
+pub(super) fn inbox_twin(have: &[sheet::InboxLine], first: &str) -> Option<String> {
+    let cause = Cause::of(first);
+    let twin = have
+        .iter()
+        .find(|l| l.raw == first || (cause.is_some() && Cause::of(&l.raw) == cause))?;
+    if twin.raw != first {
+        eprintln!("already in the inbox by cause: {}", twin.raw.trim());
+    }
+    Some(twin.raw.clone())
 }
 
 /// The id of the open row of `base` with the cause `line` carries, whatever either title says.
@@ -222,7 +249,7 @@ pub fn retire(
         return Ok(0);
     };
     let keep: HashSet<&str> = r.keep.iter().map(|k| k.trim()).collect();
-    let gone: Vec<(&str, Cause)> = sheet::open_rows(&content)
+    let gone: Vec<(&str, Cause)> = sheet::identity_rows(&content)
         .into_iter()
         .filter(|(_, l)| !md::is_in_progress(l))
         .filter_map(|(_, l)| Cause::of(l).map(|c| (l, c)))
@@ -293,4 +320,17 @@ pub fn stamp_cause(
         had.is_none().then(|| c.stamp(l))
     };
     Ok(edit(p, log, name, pick, "edited", None, lane, stamp)?.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_waiting_row_is_its_causes_twin() {
+        let c = Cause::of("<!-- cause:w1 origin:watch -->").unwrap();
+        let sheet =
+            "## Waiting\n- [ ] fix: w1 trips <!-- id:ar-1 cause:w1 origin:watch -->\n\n## Tasks\n";
+        assert!(cause_twin(sheet, &c).is_some_and(|l| l.contains("id:ar-1")));
+    }
 }

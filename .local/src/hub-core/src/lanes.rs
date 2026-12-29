@@ -1,4 +1,4 @@
-//! Releases > Flow: one project's CI and release runs as swimlanes over a window (24h, 7d, 30d,
+//! Releases > Timeline: one project's CI and release runs as swimlanes over a window (24h, 7d, 30d,
 //! or a from-to day pair, `2026-11-10..2026-11-15`, clipped to the runs ledger's `KEEP_DAYS`),
 //! built once here so the hub TUI's text bars and agent-web's chart draw the same rows.
 //!

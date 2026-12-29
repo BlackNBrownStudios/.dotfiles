@@ -32,7 +32,7 @@ const KINDS: [&str; 1] = ["shepherd"];
 /// A change the stats count that pushes no event shows within this.
 const STATS_SECS: u64 = 30;
 
-/// The kept shepherd stats, which Log's Rundowns and Sessions' Shepherd read. No stats (a source
+/// The kept shepherd stats, which Reports' Rundowns and Sessions' Shepherd read. No stats (a source
 /// they need could not be read) is not kept, so the next request reads them again.
 pub struct Cache(EventCache<Result<Value, String>, STATS_SECS>);
 
@@ -61,7 +61,7 @@ pub struct Shepherd {
     /// Its Claude session id: the page matches transcript events against it.
     session: Option<String>,
     status: Option<String>,
-    /// The page of rundowns Log's Rundowns section is on (`rdpg`), newest first.
+    /// The page of rundowns Reports' Rundowns inner tab is on (`rdpg`), newest first.
     rundowns: Vec<boards::Rundown>,
     /// What the page draws its pager from: every rundown kept, and where this page sits.
     rundowns_table: Paged,
@@ -83,7 +83,7 @@ fn armed(agents: Vec<agent::Agent>, pass: Option<&str>) -> Option<agent::Agent> 
         .cloned()
 }
 
-/// The page of Log's Rundowns section, its `rd` keys (static/table.js `tblParams`).
+/// The page of Reports' Rundowns inner tab, its `rd` keys (static/table.js `tblParams`).
 #[derive(Deserialize, Default)]
 pub struct Q {
     #[serde(default)]

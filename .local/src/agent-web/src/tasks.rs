@@ -3,7 +3,7 @@
 //! stores keep their writers; this reads each through the cache that already holds it (the board
 //! feed, the queue, the inbox review, fleet-dispatch's candidates), so it adds no read of its own.
 //!
-//! Each row carries `actions`: the names `flow.json` gives its stage, the same ones the rail
+//! Each row carries `actions`: the names the pipeline gives its stage, the same ones the rail
 //! serves, so a row shows what its stage allows wherever it is drawn.
 
 use std::collections::{BTreeMap, HashMap};
@@ -49,7 +49,7 @@ struct Read<'a> {
 /// The first chip of a table is the view it opens on. Here that keeps every task, not the Board's
 /// human rows (`Row::in_default`, which a row with a stage widens), so it says so; the chip is
 /// told apart by position, never by its name, so the page's reads do not change.
-use tasks::count::EVERY_TASK as FIRST_CHIP;
+const FIRST_CHIP: &str = "every task";
 
 /// A row as both lists send it: the task, its key, its WHEN words, its owner and its stage's
 /// actions.
@@ -84,10 +84,8 @@ fn shown(r: &Read, q: &TasksQuery) -> Value {
             v
         })
         .collect();
-    let count = tasks::count::words(&q.s, &table.states, table.shown);
     json!({
         "today": r.feed.day,
-        "count": count,
         "rows": rows,
         "errors": r.errors,
         "table": table,
@@ -190,24 +188,30 @@ pub async fn get(State(s): State<Shared>, Query(q): Query<TasksQuery>) -> ApiRes
 }
 
 /// The flow rail (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot, the stage
-/// registry with its holds, and the queue states' list totals (the inbox, backlog and done nodes
-/// read the snapshot and the shipped count instead).
+/// registry with its holds, and the queue states' list totals (the inbox and backlog nodes read
+/// the kept board feed's two counts, done the shipped count).
 pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     // The flow verdict's lines are drawn under the node each names, so the line reads it with the queue.
     // A queue node's count is its stage list's total (`tasks::counts`), the rows its table
-    // lists; done's, the inbox's and the backlog's are the bar's figures (shipped today, the snapshot's).
-    let (mut queue, verdict, counts) =
-        tokio::join!(s.queue.queue(), crate::queue::verdict(), counts(&s));
+    // lists; done's, the inbox's and the backlog's are the bar's figures (shipped today, the feed's).
+    let (mut queue, verdict, counts, feed) = tokio::join!(
+        s.queue.queue(),
+        crate::queue::verdict(),
+        counts(&s),
+        crate::board::kept()
+    );
     queue.verdict = Some(verdict);
     tokio::task::spawn_blocking(move || {
         let read = hub_core::pipeline::read();
         let stages = hub_core::stage_switch::Stages::read();
         let now = chrono::Utc::now().timestamp();
-        // A queue stage with no count reads `-`, never another source's; done, the inbox and
-        // the backlog always count from the queue and the snapshot.
+        // A queue stage with no count reads `-`, never another source's; done counts from the
+        // queue, the inbox and the backlog from the board feed (`-` when it failed).
+        let board = hub_core::flow::Board::of(feed.as_deref().ok().and_then(|f| f.as_ref().ok()));
         let line = hub_core::flow::Rail::build_counted(
             Some(&queue),
             Some(&read),
+            board,
             &stages,
             now,
             Some(&counts),
@@ -220,7 +224,7 @@ pub async fn rail(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>>
 }
 
 /// Each queue stage's count off the list (`tasks::stage_counts`), what the Flow rail draws. Done,
-/// the inbox and the backlog are not here: their nodes read the shipped count and the snapshot's
+/// the inbox and the backlog are not here: their nodes read the shipped count and the board feed's
 /// two, the figures the bar, hub and tmux read.
 pub(crate) async fn counts(s: &Shared) -> BTreeMap<String, u64> {
     let got = Got::read(s, false).await;
@@ -352,8 +356,18 @@ fn rows_out(
     by_slug: &Slugs,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Vec<Value> {
-    let lines: HashMap<(&str, &str), &Line> = (r.inbox.iter())
-        .map(|l| ((l.from.as_str(), l.raw_line.as_str()), l))
+    let lines: HashMap<_, _> = (r.inbox.iter())
+        .map(|l| {
+            (
+                (
+                    l.profile.as_str(),
+                    l.from.as_str(),
+                    l.owner.as_deref(),
+                    l.raw_line.as_str(),
+                ),
+                l,
+            )
+        })
         .collect();
     (kept.iter())
         .map(|t| {
@@ -364,7 +378,12 @@ fn rows_out(
                 v["detail"] = crate::queue::row_view(x, now);
             } else if t.stage == "inbox" {
                 let from = t.project.as_deref().unwrap_or("outbox");
-                if let Some(l) = lines.get(&(from, t.raw_line.as_str())) {
+                if let Some(l) = lines.get(&(
+                    t.profile.as_str(),
+                    from,
+                    t.owner.as_deref(),
+                    t.raw_line.as_str(),
+                )) {
                     v["detail"] = json!(l);
                     // The line as written, tags kept: what the File prompt starts from.
                     v["detail"]["written"] = json!(l.written());
@@ -504,6 +523,7 @@ mod tests {
             ..Item::default()
         }];
         let inbox = [Line {
+            profile: "home".into(),
             from: "outbox".into(),
             owner: None,
             raw_line: "a thought".into(),
@@ -547,6 +567,10 @@ mod tests {
         got.sort();
         assert_eq!(got, ["backlog", "inbox", "running"], "{v}");
         assert_eq!(v["table"]["states"][0]["name"], FIRST_CHIP);
+        assert!(
+            v.get("count").is_none(),
+            "the row count is the lit tile's, no sentence beside it: {v}"
+        );
         assert_eq!(v["table"]["state"], "");
     }
 
@@ -603,6 +627,7 @@ mod tests {
     /// An outbox line with a kept answer.
     fn thought() -> Line {
         Line {
+            profile: "home".into(),
             from: "outbox".into(),
             owner: None,
             raw_line: "- a thought".into(),
@@ -616,8 +641,46 @@ mod tests {
         }
     }
 
+    #[test]
+    fn inbox_details_keep_identical_words_in_their_profile_and_owner() {
+        let scopes = [
+            ("home", None),
+            ("home", Some("human")),
+            ("work", Some("human")),
+            ("work", Some("agent")),
+        ];
+        let inbox: Vec<Line> = scopes
+            .iter()
+            .map(|(profile, owner)| Line {
+                profile: (*profile).into(),
+                owner: owner.map(str::to_string),
+                ..thought()
+            })
+            .collect();
+        let feed = Feed::default();
+        let actions = BTreeMap::new();
+        let r = Read {
+            feed: &feed,
+            items: &[],
+            inbox: &inbox,
+            candidates: &[],
+            actions: &actions,
+            errors: vec![],
+            midnight: 0,
+        };
+        let rows = rows_of(&r);
+        let kept: Vec<&Row> = rows.iter().collect();
+        let shown = rows_out(&r, &kept, &HashMap::new(), at("2026-12-07T12:00:00Z"));
+        assert_eq!(shown.len(), scopes.len());
+        for (shown, (profile, owner)) in shown.iter().zip(scopes) {
+            assert_eq!(shown["detail"]["profile"], profile);
+            assert_eq!(shown["detail"]["owner"], json!(owner));
+            assert_eq!(shown["project"], json!(owner.map(|_| "outbox")));
+        }
+    }
+
     /// One item in each queue state (r1 running two hours with no session: stuck), an old done
-    /// item a link may name, an agent and a human backlog row and an inbox line, served as `asked`.
+    /// item a link may name, an agent and a human board row and an inbox line, served as `asked`.
     fn staged_answer(asked: &str, query: &[(&str, &str)]) -> Value {
         staged_over(STAGED_QUEUE, asked, query)
     }

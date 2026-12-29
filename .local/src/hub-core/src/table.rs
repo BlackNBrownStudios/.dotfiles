@@ -477,7 +477,7 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         .collect()
 }
 
-/// The fleet's tables: Runners, a runner page's lists (an ingest runner's intake steps included) and the judges' verdicts.
+/// The fleet's tables: Runners, a runner page's lists (an intake runner's intake steps included) and the judges' verdicts.
 fn fleet_tables() -> [PhoneTable; 9] {
     use crate::fleet::{runner::Watch, who::Who, AskVerdict, Call, Cell, Outcome, Score, Verdict};
     [
@@ -513,20 +513,16 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::stages::Requirement>(),
         phone_table::<crate::departments::Product>(),
         phone_table::<crate::session_table::SessionRow>(),
+        phone_table::<crate::agent_lanes::Lane>(),
         phone_table::<crate::jobs::Job>(),
         phone_table::<crate::actions::Action>(),
         phone_table::<crate::alerts::Alert>(),
         phone_table::<crate::alerts::Pending>(),
         phone_table::<crate::reds::Red>(),
         phone_table::<crate::sites::DirHost>(),
-        phone_table::<crate::outcomes::Ranked>(),
         phone_table::<crate::schedules::Schedule>(),
-        phone_table::<crate::stack::Flow>(),
         phone_table::<crate::flow::lanes::LaneRow>(),
-        phone_table::<crate::stack::Skill>(),
-        phone_table::<crate::stack::Agent>(),
-        phone_table::<crate::stack::Hook>(),
-        phone_table::<crate::stack::Rule>(),
+        phone_table::<crate::flow::StageRow>(),
         phone_table::<crate::releases::App>(),
         phone_table::<crate::builds::Run>(),
         phone_table::<crate::pipelines::Pipeline>(),
@@ -542,6 +538,7 @@ fn row_tables() -> Vec<PhoneTable> {
         phone_table::<crate::log_bench::BenchSession>(),
         phone_table::<crate::reports::Row>(),
         phone_table::<crate::intake_trace::Line>(),
+        phone_table::<crate::intake_dropped::Line>(),
         phone_table::<crate::machines::Machine>(),
         phone_table::<crate::machines::Pool>(),
         phone_table::<crate::ci::Slot>(),
@@ -557,7 +554,6 @@ fn settings_tables() -> Vec<PhoneTable> {
     vec![
         phone_table::<crate::settings_rows::SettingRow>(),
         phone_table::<crate::settings_live::HoldRow>(),
-        phone_table::<crate::settings_live::WatchRow>(),
         phone_table::<crate::settings_rows::IntakeSwitches>(),
         phone_table::<crate::settings_rows::DispatchSwitches>(),
         phone_table::<crate::settings_page::Event>(),

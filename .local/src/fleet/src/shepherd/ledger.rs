@@ -3,8 +3,9 @@
 
 use super::sys::{self, cmd, now};
 use super::Ctx;
-use crate::acct::accounts::env_set;
+use crate::acct::park::sys::tmux_servers;
 use crate::clock::utc_iso;
+use crate::env_set;
 use std::io::Read;
 use std::process::Stdio;
 
@@ -91,7 +92,7 @@ pub fn log_op(ctx: &Ctx, words: &[String]) -> i32 {
 /// One record per rundown or chat answer. The body is read before anything is written, so an
 /// empty one leaves no file and no log line. The human's requests go in here, not in the body:
 /// the 22:50Z rundown of 2026-11-04 was a narrow answer that left out the CI cleanup they had just
-/// asked for. They are read before the new file exists, because `requests` counts finished ones
+/// asked for. They are read before the new file exists, because requests.rs counts finished ones
 /// from the last rundown.
 fn rundown(ctx: &Ctx, title: &str) -> i32 {
     if title.is_empty() {
@@ -103,15 +104,10 @@ fn rundown(ctx: &Ctx, title: &str) -> i32 {
     if body.chars().all(char::is_whitespace) {
         return die("log --rundown: the body comes on stdin and was empty");
     }
-    let r = sys::run_both(cmd(&["fleet-bench", "requests"]));
-    let requests = if r.rc == 0 {
-        r.out
-    } else {
-        format!(
-            "## Your requests\n\nUnreadable, so this record does not say what the human is waiting on: {}",
-            r.out
-        )
-    };
+    let requests = super::requests::text(ctx, now()).map_or_else(
+        |e| format!("## Your requests\n\nUnreadable, so this record does not say what the human is waiting on: {e}"),
+        |t| t.trim_end_matches('\n').to_string(),
+    );
     let t = now();
     let stamp = day_stamp(t);
     let iso = utc_iso(t);
@@ -188,7 +184,7 @@ fn tmux(server: Option<&str>, args: &[&str]) -> std::process::Command {
 /// argument is a pane on the pass server: the runner tags the pass it starts, so the tag is there
 /// before the pass's own lease call. A lease taken outside tmux has no pane, so it only clears.
 pub fn tag_pane(ctx: &Ctx, expires: i64, pane: Option<&str>) -> i32 {
-    for srv in sys::tmux_servers(ctx) {
+    for srv in tmux_servers(&ctx.libs()) {
         let listed = sys::run(tmux(
             Some(&srv),
             &["list-panes", "-a", "-F", "#{pane_id} #{@shepherd}"],
@@ -252,7 +248,10 @@ pub(super) fn refusal(ctx: &Ctx) -> Option<String> {
     if id.is_empty() || id == "-" || id == me {
         return None;
     }
-    if !sys::live_sids(ctx).iter().any(|s| s == id) {
+    // A registry that cannot be listed cannot say the holder is gone: its lease stands.
+    let holder_alive =
+        agent_core::live::rows().map_or(true, |r| agent_core::live::alive(&r, &[id]));
+    if !holder_alive {
         let pass = sys::slurp(&ctx.ledger.join(".pass"));
         let cur = pass
             .lines()

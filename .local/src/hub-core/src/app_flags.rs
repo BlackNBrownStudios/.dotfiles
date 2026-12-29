@@ -1,8 +1,8 @@
 //! The Apps inner tab of the Settings tab: the feature flags of the apps we run (home-config
 //! `apps/<app>/flags.properties` on Forgejo master) and the one way to flip one from a page. `app-flags
-//! --json` is the read and `app-flags set` the only writer; this module words the read once for the
-//! agent-web tab, and checks a request against it (the app and flag are listed, the value is
-//! true or false, a guarded flag carries its confirmation) before any argv is built. A flag is a
+//! --json` is the read and `app-flags set` the only writer, run by the `flag-set` action row; this
+//! module words the read once for the agent-web tab, and checks a request against it (the app and
+//! flag are listed, the value is true or false) before any argv is built. A flag is a
 //! commit, not a live row: its rollout says whether the cluster already holds master's values.
 //!
 //! The same read cut to one app is that app's flags on its Releases page ([`of_app`]), and its
@@ -78,20 +78,15 @@ pub struct Raw {
     links: Vec<Link>,
 }
 
-/// A request to flip one flag.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// A request to flip one flag, as the `flag-set` action row reads it. The row asks its confirm
+/// before any flip, so a guarded flag (auth, compliance) is passed on confirmed.
+#[derive(Clone, Debug, Default)]
 pub struct Set {
     pub app: String,
     /// The flag's `NAME` in its flags file.
-    #[serde(rename = "name")]
     pub flag: String,
     /// `true` or `false`.
-    #[serde(rename = "value")]
     pub setting: String,
-    /// The page's confirmation, for a flag that guards auth or compliance.
-    #[serde(default)]
-    pub confirm: bool,
 }
 
 pub fn read_raw(runner: &dyn Runner) -> Result<Raw, String> {
@@ -110,9 +105,9 @@ fn flag<'a>(r: &'a Raw, app: &str, name: &str) -> Result<&'a RawFlag, String> {
         .ok_or_else(|| format!("{app} has no flag {name}"))
 }
 
-/// The argv of `app-flags set`, after the flag is one master lists, its value now and the new one are
-/// true or false, and a guarded flag has the confirmation. The CLI checks the same against the file
-/// it commits to; this keeps a bad body from reaching its argv.
+/// The argv of `app-flags set`, after the flag is one master lists and its value now and the new one
+/// are true or false; a guarded flag carries `--confirm`, the row's confirm being asked first. The
+/// CLI checks the same against the file it commits to; this keeps a bad request from reaching its argv.
 pub fn set_argv(r: &Raw, req: &Set) -> Result<Vec<String>, String> {
     let f = flag(r, &req.app, &req.flag)?;
     if !matches!(req.setting.as_str(), "true" | "false") {
@@ -127,23 +122,11 @@ pub fn set_argv(r: &Raw, req: &Set) -> Result<Vec<String>, String> {
             req.flag, f.value
         ));
     }
-    if f.confirm && !req.confirm {
-        return Err(format!(
-            "{}/{} guards auth or compliance: confirm it",
-            req.app, req.flag
-        ));
-    }
     let mut a = argv_of(&[CLI, "set", &req.app, &req.flag, &req.setting]);
     if f.confirm {
         a.push("--confirm".into());
     }
     Ok(a)
-}
-
-/// `app-flags set`: its line, or why it refused.
-pub fn set(runner: &dyn Runner, req: &Set) -> Result<String, String> {
-    let argv = set_argv(&read_raw(runner)?, req)?;
-    runner.run(&argv)
 }
 
 /// One flag as the page draws it.
@@ -396,29 +379,26 @@ mod tests {
         serde_json::from_str(JSON).unwrap()
     }
 
-    fn req(name: &str, value: &str, confirm: bool) -> Set {
+    fn req(name: &str, value: &str) -> Set {
         Set {
             app: "a".into(),
             flag: name.into(),
             setting: value.into(),
-            confirm,
         }
     }
 
     #[test]
     fn a_listed_bool_flag_flips() {
         assert_eq!(
-            set_argv(&raw(), &req("X_ENABLED", "false", false)).unwrap(),
+            set_argv(&raw(), &req("X_ENABLED", "false")).unwrap(),
             ["app-flags", "set", "a", "X_ENABLED", "false"]
         );
     }
 
     #[test]
-    fn a_guarded_flag_needs_its_confirmation_and_passes_it_on() {
-        let e = set_argv(&raw(), &req("AUTH_DISABLED", "true", false)).unwrap_err();
-        assert!(e.contains("confirm"), "{e}");
+    fn a_guarded_flag_passes_the_rows_confirm_on() {
         assert_eq!(
-            set_argv(&raw(), &req("AUTH_DISABLED", "true", true)).unwrap(),
+            set_argv(&raw(), &req("AUTH_DISABLED", "true")).unwrap(),
             [
                 "app-flags",
                 "set",
@@ -438,10 +418,10 @@ mod tests {
             ("X_ENABLED", "true; rm -rf /", "true or false"),
             ("MODE", "true", "change it by a PR"),
         ] {
-            let e = set_argv(&raw(), &req(name, value, true)).unwrap_err();
+            let e = set_argv(&raw(), &req(name, value)).unwrap_err();
             assert!(e.contains(why), "{name}={value}: {e}");
         }
-        let mut other = req("X_ENABLED", "true", false);
+        let mut other = req("X_ENABLED", "true");
         other.app = "b".into();
         assert!(set_argv(&raw(), &other).unwrap_err().contains("no flags"));
     }

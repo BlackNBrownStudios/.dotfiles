@@ -5,25 +5,24 @@
 load 'fleet_dispatch_run_floors'
 
 
-# Review of #2589: the requested floor promotes week-old #requested rows, so a fresh ask is measured
+# Review of #2589: a pass promotes week-old #requested rows, so a fresh ask is measured
 # from the row's own created date (the feed's `since`), which promote stamps as `asked:`, never `queued`.
 @test "human floor: a #requested row promote moves carries its row's date as asked:, which fresh_ask reads" {
-  export DISPATCH_LOW_WATER=1
-  class_floors 5 0
+  local want; want=$(date -d '-7 days' +%F)
   project game beta "$SANDBOX/repos/game"
-  row game human 'the ask' "- [ ] fix(game): the bench is throwable #requested $T <!-- since:$(date -d '-7 days' +%F) -->"
+  row game human 'the ask' "- [ ] fix(game): the bench is throwable #requested $T <!-- since:$want -->"
   verdict game human 'the ask' dispatch S 1 bench
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   local f; f=$(qitem queued gm-1 || qitem running gm-1 || true)
   [ -n "$f" ] || fail "the requested row was not promoted: $output"
-  grep -q "^asked: $(date -d '-7 days' +%F)$" "$f" || fail "the item has no asked: from its row: $(cat "$f")"
+  grep -q "^asked: $want$" "$f" || fail "the item has no asked: from its row: $(cat "$f")"
 }
 
 
-@test "human floor: it lifts the pace reason alone: the reserve, the 5h window and committed burn still refuse, and so does load" {
+@test "human floor: it lifts the pace reason alone: the reserve and the 5h window still refuse, and so does load" {
   project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug hu --priority urgent "human urgent" >/dev/null
-  for r in pace,five_hour pace,committed reserve,pace; do
+  for r in pace,five_hour reserve,pace; do
     acct "alt:$r:/home/u/.claude-personal"
     run "$REPO_ROOT/.local/bin/fleet-dispatch" run
     assert_output --partial 'no account has room; alt is the closest'
@@ -37,16 +36,16 @@ load 'fleet_dispatch_run_floors'
 }
 
 
-# Plan vast-soaring-prism P3: the plan floor that started a ready phase past a full pace target is gone.
-@test "human floor: a ready phase of an approved plan starts past the weekly pace; past a full pace target it waits" {
+# Plan vast-soaring-prism P3: the plan floor that started a ready phase past a full fleet is gone.
+@test "human floor: a ready phase of an approved plan starts past the weekly pace; with every run unit held it waits" {
   full_fleet
   plan_queued pa '- [ ] one'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'at 8 live sessions, the pace target is 6, starting nothing'
+  assert_output --partial 'run units held, none free'
   assert_not_called 'wt new'
-  [ -n "$(qitem queued pa-p1)" ] || fail "pa-p1 left the queue past a full target"
-  # Positive control: room under the target and the weekly pace shut, the human floor takes it.
+  [ -n "$(qitem queued pa-p1)" ] || fail "pa-p1 left the queue with no unit free"
+  # Positive control: a run unit free and the weekly pace shut, the human floor takes it.
   pace_shut
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

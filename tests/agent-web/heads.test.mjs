@@ -61,14 +61,14 @@ test("every tab draws a pageHead", () => {
 // draws one head, its own title, above whichever inner tab shows; every other tab's inner tabs each
 // draw a pageHead titled as the layout names them (Log's Day, Projects' Ladder), so an inner tab
 // added to the layout is refused until its page draws one. The head counts only in a file that names
-// its tab ("releases"), so Flow's on the queue page never stands in for Releases' Flow. Log and
-// Projects drew none on 11 inner pages until ar-9926 (live probe, 2026-12-15), Releases' Flow and
+// its tab ("releases"), so a head of the same title on another tab never stands in for its own. Log and
+// Projects drew none on 11 inner pages until ar-9926 (live probe, 2026-12-15), Releases' Timeline and
 // Flags none until ar-9958 (live probe, 2026-12-16).
 /** True when `src` draws a pageHead whose title is the literal `title`. */
 export const drawsHead = (src, title) =>
   new RegExp(`\\bpageHead\\([^,]*, ${JSON.stringify(title).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[,)]`).test(src);
 
-const ONE_HEAD = { reports: "Reports", sessions: "Sessions", alerts: "Alerts", infra: "Infra", costs: "Costs", stack: "Stack", settings: "Settings" };
+const ONE_HEAD = { flow: "Flow", reports: "Reports", sessions: "Sessions", alerts: "Alerts", infra: "Infra", costs: "Costs", settings: "Settings" };
 
 test("every inner tab draws a pageHead", () => {
   const srcs = readdirSync(dir).filter((f) => f.endsWith(".js")).map((f) => readFileSync(new URL(f, dir), "utf8"));

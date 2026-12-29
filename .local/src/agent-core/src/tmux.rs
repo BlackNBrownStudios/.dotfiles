@@ -7,7 +7,7 @@
 
 use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitStatus, Stdio};
 
 /// One tmux pane, parsed from a tab-separated `list-panes -F` row.
 #[derive(Default)]
@@ -97,6 +97,24 @@ fn answers(server: &str) -> Result<bool, String> {
         .output()
         .map(|o| o.status.success())
         .map_err(|e| format!("tmux -L {server} has-session: {e}"))
+}
+
+/// Does `server` (`$TMUX`'s own, or the default socket, when empty) have a session named exactly
+/// `session` (`has-session -t =<session>`, so `d` does not match `dev`)? False too when `run` could
+/// not run tmux. `run` runs the command, so a caller keeps its own spawn policy (fleet's
+/// `crate::status` retries ETXTBSY, ar-10332). The one copy: claude-acct's park and the shepherd's
+/// pass session call it.
+pub fn has_session(
+    server: &str,
+    session: &str,
+    run: impl FnOnce(&mut Command) -> std::io::Result<ExitStatus>,
+) -> bool {
+    let mut c = tmux((!server.is_empty()).then_some(server));
+    c.args(["has-session", "-t", &format!("={session}")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    run(&mut c).is_ok_and(|s| s.success())
 }
 
 /// Servers with a live process behind their socket, sorted, and one line per thing that
@@ -302,6 +320,32 @@ mod tests {
         // an unqualified target stays usable against the enclosing server
         assert_eq!(split("dotfiles:1"), (None, "dotfiles:1"));
         assert_eq!(split("/dotfiles:1"), (None, "/dotfiles:1"));
+    }
+
+    #[test]
+    fn has_session_asks_tmux_for_the_exact_name_through_the_callers_runner() {
+        use std::os::unix::process::ExitStatusExt;
+        let args = |c: &Command| {
+            c.get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        let mut seen = Vec::new();
+        assert!(has_session("lab", "dev", |c| {
+            seen = args(c);
+            Ok(ExitStatus::from_raw(0))
+        }));
+        assert_eq!(seen, ["-L", "lab", "has-session", "-t", "=dev"]);
+        // the default socket when no server; a non-zero exit is no session
+        assert!(!has_session("", "dev", |c| {
+            seen = args(c);
+            Ok(ExitStatus::from_raw(1 << 8))
+        }));
+        assert_eq!(seen, ["has-session", "-t", "=dev"]);
+        // tmux that could not run says no session
+        assert!(!has_session("lab", "dev", |_| Err(
+            std::io::ErrorKind::ExecutableFileBusy.into()
+        )));
     }
 
     #[test]

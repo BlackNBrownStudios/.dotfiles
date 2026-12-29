@@ -366,7 +366,7 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
 }
 
 // `open` is `agent + human`: a parked agent row and an agent epic are in the feed and in neither
-// count, so the bar's A + H and Home's Board card read the same rows (ar-7922: 333 vs 253 + 71).
+// count, so the bar's A + H and the Overview's Tasks card read the same rows (ar-7922: 333 vs 253 + 71).
 #[test]
 fn open_is_agent_plus_human_with_a_parked_row_and_an_epic_left_out_of_both() {
     let dir = sheet(
@@ -784,7 +784,7 @@ fn urgent_findings_flag_a_pile_or_an_aged_row_per_board() {
         ],
     ));
     assert_eq!(
-        urgent_findings(&all, today, 5, 3),
+        urgent_findings(&all, today),
         [
             "aged 2 urgent (1 older than 3d)",
             "epic 1 urgent (1 older than 3d)",
@@ -1161,52 +1161,6 @@ fn a_single_oversized_word_is_still_shown() {
 }
 
 #[test]
-fn the_pre_rename_board_is_retired_once_its_replacement_exists() {
-    let dir = sheet("retire", "# d\nVersion: v1\n\n## Tasks\n- [ ] x\n");
-    let agent = dir.join("agent-board.md");
-    let legacy = dir.join("ai-board.md");
-    std::fs::write(&agent, "---\nid: agent-board\n---\n").unwrap();
-    std::fs::write(
-        &legacy,
-        "---\nid: ai-board\ntags: [board]\n---\n\n# AI board\n",
-    )
-    .unwrap();
-
-    retire_ai_board(&Logger::new(dir.join("test.log"), false), &agent);
-    assert!(!legacy.exists(), "the stale board is gone");
-    assert!(agent.exists(), "its replacement is untouched");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-// THE NEGATIVE CONTROL. `ai-board.md` is a plausible name for something the human wrote
-// by hand; only a file carrying the generator's own `id:` may be removed.
-#[test]
-fn a_hand_written_file_of_the_same_name_is_never_removed() {
-    let dir = sheet("keep", "# d\nVersion: v1\n\n## Tasks\n- [ ] x\n");
-    let agent = dir.join("agent-board.md");
-    let mine = dir.join("ai-board.md");
-    std::fs::write(&agent, "---\nid: agent-board\n---\n").unwrap();
-    std::fs::write(&mine, "# my notes on the ai board idea\nkeep me\n").unwrap();
-
-    retire_ai_board(&Logger::new(dir.join("test.log"), false), &agent);
-    assert_eq!(
-        std::fs::read_to_string(&mine).unwrap(),
-        "# my notes on the ai board idea\nkeep me\n"
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn retiring_is_a_no_op_when_there_is_nothing_to_retire() {
-    let dir = sheet("noop", "# d\nVersion: v1\n\n## Tasks\n- [ ] x\n");
-    let agent = dir.join("agent-board.md");
-    std::fs::write(&agent, "---\nid: agent-board\n---\n").unwrap();
-    retire_ai_board(&Logger::new(dir.join("test.log"), false), &agent); // must not panic on a missing file
-    assert!(agent.exists());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn a_board_row_keeps_the_case_the_human_typed() {
     // `task_key` lower-cases because it is a de-dup key; a display row must not.
     assert_eq!(
@@ -1376,7 +1330,7 @@ fn a_window_reads_its_build_off_its_cut_row() {
 }
 
 // A blocker ranks at the most urgent open row waiting on it (ar-10390 P1): the open feed and the
-// id lookup agent-queue's order reads (row_prios) print the same lifted priority and rank.
+// id lookup agent-queue's order reads (item-list --order, storyprio::row_prios) print the same lifted priority and rank.
 #[test]
 fn a_blocker_prints_the_priority_of_the_rows_waiting_on_it() {
     let dir = sheet(

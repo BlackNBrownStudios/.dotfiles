@@ -203,24 +203,6 @@ fn before_the_first_answer_it_says_it_is_reading() {
 }
 
 #[test]
-fn a_failed_fleet_bench_draws_the_fallbacks() {
-    let (tx, _rx) = std::sync::mpsc::channel();
-    let mut a = log_app(tx);
-    a.forecast = Some(Forecast::read_with("hub-test-no-such-fleet-bench"));
-    a.runner = Arc::new(Fake::default());
-    a.handle(key('f'));
-    let s = screen(&mut a, 160, 200);
-    assert!(
-        s.contains("No forecast: hub-test-no-such-fleet-bench"),
-        "{s}"
-    );
-    assert!(
-        s.contains("no baseline yet: fleet-bench forecast --baseline <label>"),
-        "{s}"
-    );
-}
-
-#[test]
 fn a_tab_request_switches_the_running_board() {
     let mut a = app(Tab::Home);
     // Entering Runners and Sessions read the fleet and fleet-bench; mark them already reading
@@ -590,52 +572,42 @@ fn d_opens_deliverables_read_or_not_and_p_leaves_its_search_alone() {
 }
 
 #[test]
-fn left_right_walk_the_list_all_rows_deliverables_coverage_and_ladder_and_board_opens_all_rows() {
+fn left_right_walk_the_list_sprints_deliverables_coverage_and_ladder() {
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut a = with_tx(Tab::Projects, tx);
     a.projects_read.busy = true;
     a.handle(Msg::Tasks(Box::new(Ok(crate::tasktab::tests::fixture()))));
     a.handle(Msg::Projects(Box::new(loaded())));
-    let on = |a: &App| a.pv.top(&a.tv);
+    let on = |a: &App| a.pv.top();
     assert_eq!(on(&a), Some("list"));
     a.handle(arrow(KeyCode::Right));
-    assert_eq!(on(&a), Some("all"));
-    let s = screen(&mut a, 140, 30);
-    assert!(
-        s.contains(" Projects [Board 1] Sprints 0  Deliverables "),
-        "{s}"
-    );
-    a.handle(arrow(KeyCode::Right));
     assert_eq!(on(&a), Some("sprints"));
+    let s = screen(&mut a, 140, 30);
+    assert!(s.contains(" Projects [Sprints 0] Deliverables "), "{s}");
     a.handle(arrow(KeyCode::Right));
     assert_eq!(on(&a), Some("deliverables"));
     assert!(!a.coverage_read.busy, "Coverage reads only once it shows");
     a.handle(arrow(KeyCode::Right));
-    assert_eq!(on(&a), Some("coverage"));
-    assert!(a.coverage_read.busy, "showing Coverage did not read it");
-    assert!(screen(&mut a, 140, 30).contains("Coverage  reading the department stores"));
+    assert_eq!(on(&a), Some("ladder"));
+    assert!(a.coverage_read.busy, "the Ladder reads Coverage too");
+    assert!(screen(&mut a, 140, 60).contains("Coverage  reading the department stores"));
     a.handle(arrow(KeyCode::Left));
     a.handle(arrow(KeyCode::Right));
     a.handle(Msg::Coverage(Box::default()));
-    assert!(
-        !a.coverage_read.busy,
-        "showing Coverage again during its read queued a second one"
-    );
-    a.handle(arrow(KeyCode::Right));
-    assert_eq!(on(&a), Some("ladder"));
+    assert!(!a.coverage_read.busy, "a second show queued a 2nd read");
     a.handle(arrow(KeyCode::Left));
+    a.handle(arrow(KeyCode::Right));
     assert!(
         !a.coverage_read.busy,
         "Coverage shown again read a fresh answer"
     );
     a.coverage_at = std::time::Instant::now().checked_sub(COVERAGE_REFRESH);
-    a.handle(arrow(KeyCode::Right));
     a.handle(arrow(KeyCode::Left));
+    a.handle(arrow(KeyCode::Right));
     assert!(
         a.coverage_read.busy,
         "a stale Coverage shown again was not read"
     );
-    a.handle(arrow(KeyCode::Right));
     a.handle(arrow(KeyCode::Right));
     assert_eq!(on(&a), Some("list"));
     a.handle(arrow(KeyCode::Left));
@@ -646,30 +618,92 @@ fn left_right_walk_the_list_all_rows_deliverables_coverage_and_ladder_and_board_
     a.handle(arrow(KeyCode::Left));
     assert_eq!(on(&a), Some("list"));
     a.handle(arrow(KeyCode::Esc));
-    // `hub --tab board` and its search open Board
+}
+
+/// `hub --tab board` and a row's or child list's link open Tasks, every project's rows, and
+/// entering Projects closes them again.
+#[test]
+fn board_and_row_links_open_tasks_and_projects_is_the_list_again() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Projects, tx);
+    a.projects_read.busy = true;
+    a.handle(Msg::Tasks(Box::new(Ok(crate::tasktab::tests::fixture()))));
+    a.handle(Msg::Projects(Box::new(loaded())));
+    let on = |a: &App| a.pv.top();
+    // `hub --tab board` opens Tasks, every project's rows; `tasks <search>` searches them.
+    let rows = |a: &App| (a.tab, a.pv.open, a.tv.project.is_none(), on(a));
     let (t, q) = crate::tabreq::parse("board").unwrap();
     a.handle(Msg::Tab(t, q));
-    assert_eq!(on(&a), Some("all"));
+    assert_eq!(rows(&a), (Tab::Tasks, true, true, None));
     assert!(a.tv.table.view.q.is_empty(), "board is no search");
-    let (t, q) = crate::tabreq::parse("board id:=ar-1").unwrap();
+    let (t, q) = crate::tabreq::parse("tasks id:=ar-1").unwrap();
     a.handle(Msg::Tab(t, q));
     assert_eq!(
-        (on(&a), a.tv.table.view.q.as_str()),
-        (Some("all"), "id:=ar-1")
+        (rows(&a), a.tv.table.view.q.as_str()),
+        ((Tab::Tasks, true, true, None), "id:=ar-1")
     );
-    // A row's link (links::Link::tab_args, `projects all id:=<id>`) is Board searched to it,
-    // on the default chip, which lists an open epic it names (hub-core `Row::PIN`).
+    // A row's link (links::Link::tab_args, `tasks id:=<id>`) is Tasks searched to it, on the
+    // default chip, which lists an open epic it names (hub-core `Row::PIN`).
     a.tv.table.view.state = "epics".into();
     a.go(Tab::Home);
     a.follow(&Link::to(Kind::Row, "ar-2"));
     assert_eq!(
-        (a.tab, on(&a), a.tv.table.view.q.as_str()),
-        (Tab::Projects, Some("all"), "id:=ar-2")
+        (rows(&a), a.tv.table.view.q.as_str()),
+        ((Tab::Tasks, true, true, None), "id:=ar-2")
     );
     assert!(
         a.tv.table.view.state.is_empty(),
         "the link opens the default chip"
     );
+    // A child list's link searches every chip; a flow target's `tasks agents` is a chip.
+    a.follow(&Link::to(Kind::Children, "ar-2"));
+    assert_eq!(
+        (a.tv.table.view.state.as_str(), a.tv.table.view.q.as_str()),
+        ("all", "tag:=of/ar-2")
+    );
+    a.handle(Msg::Tab(Tab::Tasks, Some("agents".into())));
+    assert_eq!(
+        (a.tv.table.view.state.as_str(), a.tv.table.view.q.as_str()),
+        ("agents", "")
+    );
+    // Projects is the list again: every project's rows are Tasks'.
+    a.go(Tab::Projects);
+    assert_eq!(rows(&a), (Tab::Projects, false, true, Some("list")));
+}
+
+#[test]
+fn a_project_page_left_for_tasks_is_there_on_the_way_back() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut a = with_tx(Tab::Projects, tx);
+    a.projects_read.busy = true;
+    a.handle(Msg::Tasks(Box::new(Ok(crate::tasktab::tests::fixture()))));
+    a.handle(Msg::Projects(Box::new(loaded())));
+    a.handle(arrow(KeyCode::Enter));
+    a.handle(arrow(KeyCode::Right));
+    a.tv.table.view.q = "mine".into();
+    let page = |a: &App| (a.tab, a.pv.open, a.tv.project.clone(), a.pv.inner);
+    let was = page(&a);
+    assert!(
+        was.2.is_some() && was.3 != "overview",
+        "a page on its second tab"
+    );
+    // Tasks is every project's rows, from a clean view, and a row's link searches them.
+    a.go(Tab::Tasks);
+    assert_eq!(
+        (a.tv.project.is_none(), a.tv.table.view.q.as_str()),
+        (true, "")
+    );
+    a.follow(&Link::to(Kind::Row, "ar-2"));
+    assert_eq!(a.tv.table.view.q, "id:=ar-2");
+    // Projects is the page it left: the project, its inner tab and its rows' search.
+    a.go(Tab::Projects);
+    assert_eq!(page(&a), (Tab::Projects, true, was.2, was.3));
+    assert_eq!(a.tv.table.view.q, "mine");
+    // The list leaves nothing to come back to.
+    a.handle(arrow(KeyCode::Backspace));
+    a.go(Tab::Tasks);
+    a.go(Tab::Projects);
+    assert_eq!((a.pv.open, a.pv.top()), (false, Some("list")));
 }
 
 #[test]
@@ -694,7 +728,7 @@ fn deliverables_read_only_while_they_show_and_the_tick_rereads_them_there() {
     // A stale answer is left while the list shows, and read again once Deliverables does.
     a.deliverables_at = std::time::Instant::now().checked_sub(DELIVERABLES_REFRESH);
     a.handle(key('d'));
-    assert_eq!(a.pv.top(&a.tv), Some("list"));
+    assert_eq!(a.pv.top(), Some("list"));
     a.handle(Msg::Tick);
     assert!(!a.deliverables_read.busy, "the tick read behind the list");
     a.handle(key('d'));
@@ -771,7 +805,7 @@ fn printed_infra_shows_every_inner_tab_under_the_strip() {
 
 /// Infra's inner-tab strip as it opens, on Machines.
 const INFRA_STRIP_TOP: &str =
-    "[Machines] Runners  Runs  Pipelines  Tests  Jobs  Providers   <- -> switch";
+    "[Machines] CI runners  Runs  Pipelines  Tests  Jobs  Providers   <- -> switch";
 
 #[test]
 fn infra_ends_on_providers_and_right_wraps_to_machines() {
@@ -781,7 +815,7 @@ fn infra_ends_on_providers_and_right_wraps_to_machines() {
     assert_eq!(a.infra_inner, "providers");
     let s = screen(&mut a, 160, 200);
     assert!(
-        top(&s).starts_with(" Machines  Runners  Runs  Pipelines  Tests  Jobs [Providers]"),
+        top(&s).starts_with(" Machines  CI runners  Runs  Pipelines  Tests  Jobs [Providers]"),
         "{s}"
     );
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Right))));
@@ -797,7 +831,7 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
     let s = screen(&mut a, 160, 200);
     let bar = s.lines().next().unwrap();
     assert!(
-        bar.contains("Infra  Alerts") && !bar.contains("Machines"),
+        bar.contains("Alerts  Infra") && !bar.contains("Machines"),
         "{s}"
     );
     assert!(
@@ -818,7 +852,7 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
     let right = || Msg::Input(Event::Key(KeyEvent::from(KeyCode::Right)));
     a.handle(right());
     let s = screen(&mut a, 160, 200);
-    assert!(top(&s).starts_with(" Machines [Runners]"), "{s}");
+    assert!(top(&s).starts_with(" Machines [CI runners]"), "{s}");
     assert!(
         s.contains("CI RUNNERS") && !s.contains("JOB KINDS  all"),
         "{s}"
@@ -837,7 +871,7 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
     a.handle(right());
     let s = screen(&mut a, 160, 200);
     assert!(
-        top(&s).starts_with(" Machines  Runners  Runs  Pipelines  Tests [Jobs]"),
+        top(&s).starts_with(" Machines  CI runners  Runs  Pipelines  Tests [Jobs]"),
         "{s}"
     );
     assert!(
@@ -916,7 +950,7 @@ fn infra_draws_its_strip_first_while_prometheus_is_still_read() {
     a.infra = None;
     let body: Vec<String> = a.body(160, None).0.iter().map(crate::fit::plain).collect();
     assert!(
-        body[0].starts_with("[Machines] Runners  Runs  Pipelines  Tests  Jobs"),
+        body[0].starts_with("[Machines] CI runners  Runs  Pipelines  Tests  Jobs"),
         "{body:?}"
     );
     assert_eq!(body[1], "Reading Prometheus...");
@@ -935,7 +969,7 @@ fn infra_strip_counts_red_ci_lines_on_runners_and_red_pipelines() {
             .unwrap()
     };
     assert!(
-        strip(&a).starts_with("[Machines] Runners  Runs  Pipelines  Tests  Jobs"),
+        strip(&a).starts_with("[Machines] CI runners  Runs  Pipelines  Tests  Jobs"),
         "{}",
         strip(&a)
     );
@@ -943,7 +977,7 @@ fn infra_strip_counts_red_ci_lines_on_runners_and_red_pipelines() {
         i.ci.red = hub_core::display::Shown::notes(["queued job needs gpu"]);
     }
     assert!(
-        strip(&a).starts_with("[Machines] Runners 1  Runs"),
+        strip(&a).starts_with("[Machines] CI runners 1  Runs"),
         "{}",
         strip(&a)
     );
@@ -1076,7 +1110,7 @@ fn a_narrow_tab_bar_keeps_every_digit_and_the_open_tab_s_title() {
         .map(|s| s.content.as_ref())
         .collect();
     assert!(
-        bar.starts_with(" HUB  1  2  3  4  5  6  7  8  9  0  Infra  Alerts  Releases  Schedules "),
+        bar.starts_with(" HUB  1  2  3  4  5  6  7  8  9  0  Infra  Releases  Schedules "),
         "{bar:?}"
     );
     let wide: String = a
@@ -1099,15 +1133,17 @@ fn number_keys_switch_pages_and_q_quits() {
     a.handle(key('7'));
     assert_eq!(a.tab, Tab::Log);
     a.polls.settings.read.busy = true;
+    a.handle(key('9'));
+    assert_eq!(a.tab, Tab::Settings);
     a.handle(key('0'));
-    assert_eq!(a.tab, Tab::Settings, "0 opens the tenth tab");
-    // The ops tabs are past the tenth: Tab reaches them and no digit does.
+    assert_eq!(a.tab, Tab::Alerts, "0 opens the tenth tab");
+    // The ops tabs after Alerts are past the tenth: Tab reaches them and no digit does.
     assert_eq!(
-        (Tab::Alerts.digit(), Tab::by_digit('1')),
+        (Tab::Infra.digit(), Tab::by_digit('1')),
         (' ', Some(Tab::Overview))
     );
-    a.handle(Msg::Tab(Tab::Alerts, None));
-    assert_eq!((a.tab, a.seek), (Tab::Alerts, None));
+    a.handle(Msg::Tab(Tab::Infra, None));
+    assert_eq!((a.tab, a.seek), (Tab::Infra, None));
     a.handle(key('q'));
     assert!(a.quit);
 }
@@ -1290,23 +1326,25 @@ fn an_open_log_shows_its_tail_and_scrolls_back() {
     assert!(!screen(&mut a, 60, 20).contains("stale"));
 }
 
-/// Tab and Shift-Tab step every tab in layout order, so the off-bar roots are a key away: from
-/// Projects, Tab opens Agents; from Alerts, Tab opens Ops.
+/// Tab and Shift-Tab step every tab in layout order but Daily: from Projects, Tab opens Tasks,
+/// then Flow (the Agents root is gone); Alerts leads Ops, so Tab from Settings opens Alerts, then
+/// Infra. The retired `agents` and `ops` names open the Overview, where their cards are now.
 #[test]
-fn tab_reaches_the_off_bar_site_roots() {
+fn tab_steps_the_layout_and_the_retired_roots_open_the_overview() {
     let mut a = app(Tab::Projects);
     a.handle(arrow(KeyCode::Tab));
-    assert_eq!(a.tab, Tab::Agents);
+    assert_eq!(a.tab, Tab::Tasks);
     a.handle(arrow(KeyCode::Tab));
     assert_eq!(a.tab, Tab::Flow);
-    let mut a = app(Tab::Alerts);
-    a.handle(arrow(KeyCode::BackTab));
-    assert_eq!(a.tab, Tab::Infra);
+    let mut a = app(Tab::Settings);
     a.handle(arrow(KeyCode::Tab));
     assert_eq!(a.tab, Tab::Alerts);
     a.handle(arrow(KeyCode::Tab));
-    assert_eq!(a.tab, Tab::Ops);
-    assert!(a.boards_shown(), "a root draws cards over the boards read");
+    assert_eq!(a.tab, Tab::Infra);
+    a.handle(arrow(KeyCode::BackTab));
+    assert_eq!(a.tab, Tab::Alerts);
+    assert_eq!(Tab::parse("agents"), Some(Tab::Overview));
+    assert_eq!(Tab::parse("Ops"), Some(Tab::Overview));
 }
 
 /// The tab bar's clock reads the App's pinned instant, not the wall clock: a test pins it, so

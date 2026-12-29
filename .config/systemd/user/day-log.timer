@@ -1,5 +1,9 @@
 [Unit]
 Description=Snapshot today's day log every 5 minutes (the hub Log tab, the waybar day chip)
+# Only an agent-store peer runs it (store-sync join writes this file; dotfiles-autopull starts a unit
+# skipped here once it exists). A CI-only host never joined, and there each run failed or wrote a stray
+# ~/.agent (ar-10533).
+ConditionPathExists=%h/.agent/.sync/peer
 
 # Merges have no local event to await, so this samples. Each pass is three gh searches; five
 # minutes keeps the day chip inside its 900s stale check.

@@ -1,9 +1,10 @@
-//! What the verbs reach outside the ask files: a child process, a shared bash lib as a library (the
-//! functions that stay bash in `.local/lib`), and agent-ask's settings: each default's one home is
+//! What the verbs reach outside the ask files: a child process, a shared bash file run as a program
+//! (what stays bash in `.local/lib` and `.local/bin`), and agent-ask's settings: each default's one home is
 //! `Ctx::defaults` here, and a lib's own values are read from that lib.
 
-use super::{drop, set, state};
+use super::state;
 use crate::clock;
+use crate::store::{drop, set};
 use agent_core::asks::{find, Ask};
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -13,8 +14,8 @@ use std::process::{Command, Stdio};
 
 /// The exit a child that could not start gives, as a shell does.
 pub const EX_NO_RUN: i32 = 127; // mechanism: sh's command-not-found exit
-/// The lowest exit that says the bridge failed, not that a bridged function answered no.
-const EX_BRIDGE: i32 = 126; // mechanism: sh's found-but-not-executable exit
+/// The lowest exit that says the program did not run, not that it answered no.
+const EX_UNRUN: i32 = 126; // mechanism: sh's found-but-not-executable exit
 
 /// What a child printed on stdout, and how it ended.
 pub struct Ran {
@@ -29,11 +30,11 @@ impl Ran {
         self.code == 0
     }
 
-    /// The bridge itself failed, not the function it called: the shell could not start (127), the
-    /// lib would not load so the function was not found (127), the script was not runnable
-    /// (126), or a signal ended it (128 and up). A bridged function answers 0 or 1.
+    /// The program did not run, so it answered nothing: no shell or no such file (127), a lib it
+    /// sources would not load (127), not runnable (126), or a signal ended it (128 and up). One that
+    /// ran answers below that.
     pub fn failed(&self) -> bool {
-        self.code >= EX_BRIDGE
+        self.code >= EX_UNRUN
     }
 
     /// The stdout as lines, none empty.
@@ -160,74 +161,27 @@ pub fn plain(words: &[&str]) -> Ran {
     run(words, &Opt::default())
 }
 
-/// The shared bash lib `name`: `.local/lib/<name>`, the two that live elsewhere by their own
-/// paths, and the override a test gives fleet-hosts.sh and project-name.sh.
-fn lib_path(name: &str) -> Result<PathBuf, String> {
-    let over = match name {
-        "fleet-hosts.sh" => "FLEET_HOSTS_LIB",
-        "project-name.sh" => "PROJECT_NAME_LIB",
-        _ => "",
-    };
-    if let Some(p) = std::env::var_os(over).filter(|p| !over.is_empty() && !p.is_empty()) {
-        return Ok(PathBuf::from(p));
-    }
-    let l = crate::front::local()?;
-    Ok(match name {
-        "project-name.sh" => l.join("../.config/shared-hooks/project-name.sh"),
-        "panel-palette.sh" => l.join("src/tmux/panel-palette.sh"),
-        _ => l.join("lib").join(name),
-    })
-}
-
-/// Run `script` in a bash that has sourced the shared libs `libs` (`.local/lib` names) and nothing
-/// else, under the `set -uo pipefail` the libs were written for. `args` are `$1`... of the script.
-/// A function that stays bash in a shared lib (the judge's policy reads, settings, the hosts,
-/// project names) is called this way, so it keeps one home.
-pub fn bash(libs: &[&str], script: &str, args: &[&str], o: &Opt) -> Ran {
-    let mut paths = Vec::with_capacity(libs.len());
-    for l in libs {
-        match lib_path(l) {
-            Ok(p) => paths.push(p.to_string_lossy().into_owned()),
-            Err(e) => {
-                eprintln!("agent-ask: {e}");
-                return Ran::none(EX_NO_RUN);
-            }
+/// Run the shared bash file `rel` (`lib/mem0.sh`, `bin/fleet-host-panel`, under this checkout's
+/// `.local`) as a program, so what stays bash keeps one home.
+pub fn shared(rel: &str, args: &[&str], o: &Opt) -> Ran {
+    let file = match crate::front::local() {
+        Ok(l) => l.join(rel).to_string_lossy().into_owned(),
+        Err(e) => {
+            eprintln!("agent-ask: {e}");
+            return Ran::none(EX_NO_RUN);
         }
-    }
-    let body = format!(
-        "set -uo pipefail; {}{script}",
-        ". \"$1\"; shift; ".repeat(paths.len())
-    );
-    let mut words = vec!["bash", "-c", body.as_str(), "bash"];
-    words.extend(paths.iter().map(String::as_str));
+    };
+    let mut words = vec!["bash", file.as_str()];
     words.extend_from_slice(args);
     run(&words, o)
 }
 
-/// What a bridged function printed, trimmed of its trailing newline, when it succeeded.
-pub fn ok(libs: &[&str], script: &str, args: &[&str]) -> Option<String> {
-    let r = bash(libs, script, args, &Opt::default());
-    r.ok().then(|| r.out.trim_end_matches('\n').to_string())
-}
-
-/// What a bridged check said: it printed (`Yes`), it answered no (`No`), or the bridge failed
-/// (`Failed`), which says nothing about the check. A caller that guards the human's work holds on
-/// `Failed`, so a dead bridge never reads as "no floor" or "no live session".
-pub enum Probe {
-    Yes(String),
-    No,
-    Failed,
-}
-
-/// `ok`, with the three outcomes kept apart.
-pub fn probe(libs: &[&str], script: &str, args: &[&str]) -> Probe {
-    let r = bash(libs, script, args, &Opt::default());
-    if r.ok() {
-        Probe::Yes(r.out.trim_end_matches('\n').to_string())
-    } else if r.failed() {
-        Probe::Failed
-    } else {
-        Probe::No
+/// Wake a fleet-dispatch kick (dispatch-wake.sh `wake`), `why` its reason.
+pub fn dispatch_wake(why: &str) {
+    use crate::queue::itemevent::{wake, WAKE_LIB};
+    match crate::front::local() {
+        Ok(l) => wake(&l.join("lib").join(WAKE_LIB).to_string_lossy(), "wake", why),
+        Err(e) => eprintln!("dispatch wake: {e}"),
     }
 }
 
@@ -260,17 +214,12 @@ pub fn fm_drop(file: &Path, keys: &[&str]) -> bool {
     drop::drop_keys(file, &keys, false).is_ok()
 }
 
-/// A date spec as the UTC stamp an ask keeps, `date -u -d SPEC +%Y-%m-%dT%H:%M:%SZ`; None when
-/// `date` cannot read it.
+/// A time as the UTC stamp an ask keeps; None when the clock cannot read it.
 pub fn utc_of(spec: &str) -> Option<String> {
-    let r = run(
-        &["date", "-u", "-d", spec, "+%Y-%m-%dT%H:%M:%SZ"],
-        &Opt::quiet(),
-    );
-    r.ok().then(|| r.out.trim().to_string())
+    clock::epoch_of(spec).map(clock::utc_z)
 }
 
-/// The conf keys the verbs read: ask-judge.conf's, by `judge_conf`.
+/// The conf keys the verbs read: ask-judge.conf's ([`crate::judge::conf`]).
 pub const CONF: &[&str] = &[
     "DELAY_RULES",
     "GRACE_RULES",
@@ -291,33 +240,15 @@ pub fn with<'a>(line: &'a str, more: &[&'a str]) -> Vec<&'a str> {
     w
 }
 
-/// Seconds since the epoch of a stamp an ask holds: an ISO one as the clock reads it, else what
-/// `date -d` makes of it (a hand-written one); None when neither can.
-pub fn epoch_of(s: &str) -> Option<i64> {
-    if let Some(t) = clock::stamp_epoch(s) {
-        return Some(t);
-    }
-    let r = run(&["date", "-d", s, "+%s"], &Opt::quiet());
-    r.ok().then(|| r.out.trim().parse().ok()).flatten()
-}
-
 /// agent-ask's settings: each `AGENT_ASK_*` from the environment when set and not empty, else its
 /// default in `defaults.conf`, the constants the verbs share, and what the shared libs own (the
 /// judge's levels and hard stops, the call ledger, this host, the panel palette, ask-judge.conf's
-/// keys), read from those libs in one bash.
+/// keys), each read where it lives.
 pub struct Ctx {
     vars: HashMap<String, String>,
 }
 
 impl Ctx {
-    /// The shared libs' values, and the conf keys asked for (`judge_conf`, which reads
-    /// AGENT_ASK_<key> in the environment first).
-    const DUMP: &'static str = r#"
-for v in EX_BUDGET JUDGE_HARD_STOPS JUDGE_HUMAN_CRITERIA JUDGE_LEVELS FLEET_HOST AGENTCTL_CALLS C_BOLD C_DIM C_INP C_SEL C_ERR C_OFF; do
-  printf '%s\0%s\0' "$v" "${!v-}"
-done
-for k in "$@"; do printf '%s\0%s\0' "conf:$k" "$(judge_conf "$k" "")"; done"#;
-
     /// Each setting's default, from `defaults.conf` with its `{name}` paths filled in. `bin` is
     /// `.local/bin`.
     fn defaults(bin: &Path) -> Vec<(String, String)> {
@@ -359,27 +290,31 @@ for k in "$@"; do printf '%s\0%s\0' "conf:$k" "$(judge_conf "$k" "")"; done"#;
     /// The settings, and ask-judge.conf's `conf` keys.
     pub fn load(conf: &[&str]) -> Result<Ctx, String> {
         let bin = crate::front::local()?.join("bin");
-        let r = bash(
-            &["judge.sh", "panel-palette.sh", "fleet-hosts.sh"],
-            Self::DUMP,
-            conf,
-            &Opt::quiet(),
-        );
-        if !r.ok() {
-            return Err(format!(
-                "could not read the shared libs' settings (exit {})",
-                r.code
-            ));
-        }
         let mut vars: HashMap<String, String> = Self::defaults(&bin).into_iter().collect();
         for (k, v) in std::env::vars() {
             if k.starts_with("AGENT_ASK_") && (!v.is_empty() || !vars.contains_key(&k)) {
                 vars.insert(k, v);
             }
         }
-        let mut it = r.out.split('\0');
-        while let (Some(k), Some(v)) = (it.next(), it.next()) {
-            vars.insert(k.to_string(), v.to_string());
+        use agent_core::shlib::{colour, judge_words};
+        let shared = [
+            ("EX_BUDGET", crate::EX_TEMPFAIL.to_string()),
+            ("JUDGE_HARD_STOPS", judge_words("HARD_STOPS")),
+            ("JUDGE_HUMAN_CRITERIA", judge_words("HUMAN_CRITERIA")),
+            ("JUDGE_LEVELS", judge_words("LEVELS")),
+            ("FLEET_HOST", crate::hosts::this_host()),
+            (
+                "AGENTCTL_CALLS",
+                crate::calls::path().to_string_lossy().into_owned(),
+            ),
+        ];
+        let palette =
+            ["C_BOLD", "C_DIM", "C_INP", "C_SEL", "C_ERR", "C_OFF"].map(|c| (c, colour(c)));
+        for (k, v) in shared.into_iter().chain(palette) {
+            vars.insert(k.to_string(), v);
+        }
+        for k in conf {
+            vars.insert(format!("conf:{k}"), crate::judge::conf(k, ""));
         }
         Ok(Ctx { vars })
     }
@@ -509,9 +444,11 @@ impl Env {
         state::queue_changed(&self.root);
     }
 
-    /// Close ask `id` as `status` with a reason; whether it closed.
+    /// Close ask `id` as `status` with a reason, stamped as agent-ask's own close; whether it
+    /// closed.
     pub fn closed(&self, status: &str, id: &str, reason: &str) -> bool {
-        state::close_ask(&self.root, status, id, &[reason.to_string()], self.now()).is_ok()
+        let reason = [reason.to_string()];
+        state::close_ask(&self.root, status, (id, "agent-ask"), &reason, self.now()).is_ok()
     }
 
     /// The queue read, once per run.
@@ -531,8 +468,8 @@ impl Env {
     }
 
     /// Whether the runner switch `runner.<id>.ENABLED` is no (agentctl disable <id>).
-    /// A malformed override row counts as off, as agentctl-run refuses the call on one; a bridge
-    /// that could not run says nothing about the switch, so it counts as on and says so.
+    /// A malformed override row counts as off, as agentctl-run refuses the call on one; with no
+    /// readable registry the conf's ENABLED line decides, as `agent-core settings runner-enabled` does.
     pub fn runner_off(&self, id: &str) -> bool {
         let agents = std::env::var("AGENTCTL_CONF_DIR")
             .ok()
@@ -544,20 +481,20 @@ impl Env {
                 )
             });
         let conf = format!("{agents}/{id}.conf");
-        let r = bash(
-            &["settings.sh"],
-            "settings_runner_enabled \"$1\" \"$2\"",
-            &[id, &conf],
-            &Opt::default(),
-        );
-        if r.failed() {
-            eprintln!(
-                "agent-ask: could not read runner.{id}.ENABLED (exit {}), so it counts as on",
-                r.code
-            );
-            return false;
-        }
-        r.out.trim_end_matches('\n') != "yes"
+        let conf = std::path::Path::new(&conf);
+        let on = match crate::front::settings() {
+            Ok(s) => s.runner_enabled(id, conf),
+            Err(e) => {
+                eprintln!(
+                    "agent-ask: the settings registry is unreadable ({e}), so {}'s ENABLED line decides runner.{id}.ENABLED",
+                    conf.display()
+                );
+                Some(agent_core::settings::conf_enabled(conf))
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or_else(|| "yes".into())
+            }
+        };
+        on != "yes"
     }
 
     /// The sessions waiting on the ask, the asker first.
@@ -627,7 +564,7 @@ mod tests {
     }
 
     #[test]
-    fn a_bridge_that_could_not_run_is_not_a_no() {
+    fn a_program_that_could_not_run_is_not_a_no() {
         assert!(Ran::none(EX_NO_RUN).failed());
         assert!(Ran::none(128 + 9).failed());
         assert!(!Ran::none(1).failed());

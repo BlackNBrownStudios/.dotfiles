@@ -93,6 +93,23 @@ load 'release_state/common'
   assert_equal "$(jq -c '[.links.workflows.infra.files[] | [.path, .deploy]]' "$RELEASE_STATE_DIR/state.json")" '[[".github/workflows/bump.yml",true],[".github/workflows/checks.yml",false],[".github/workflows/roll.yml",true]]'
 }
 
+@test "refresh: a front that cannot answer (stale or missing) stops it before any write, never a snapshot read all legacy" {
+  local fix="$SANDBOX/rs" b before
+  mkdir -p "$fix/.local/bin" "$fix/.local/src/release-state"
+  cp -r "$REPO_ROOT/.local/lib" "$fix/.local/"
+  cp "$REPO_ROOT/.local/src/release-state/release-state" "$fix/.local/src/release-state/"
+  for b in "$REPO_ROOT"/.local/bin/*; do [ -e "$fix/.local/bin/${b##*/}" ] || ln -s "$b" "$fix/.local/bin/${b##*/}"; done
+  # NEGATIVE CONTROL: the copy with the real front refreshes
+  run "$fix/.local/src/release-state/release-state" refresh
+  assert_success
+  before="$(cat "$RELEASE_STATE_DIR/state.json")"
+  ln -sfn /bin/false "$fix/.local/bin/release-state"
+  run "$fix/.local/src/release-state/release-state" refresh
+  assert_failure
+  assert_output --partial "the front cannot answer provenance"
+  assert_equal "$(cat "$RELEASE_STATE_DIR/state.json")" "$before"
+}
+
 @test "link facts: a long deploy workflow writes no broken pipe when SIGPIPE is ignored, as some launchers leave it" {
   mkdir -p "$CLONE/.github/workflows"
   { printf 'name: Ship\njobs:\n  t:\n    steps:\n      - run: kubectl apply -f k8s\n'
@@ -147,11 +164,39 @@ EOF2
   # web's line starts at v1.0.0: below it legacy, its own core flow, a later one with no tagger outside.
   assert_equal "$(jq -c '[.links.versions.web.list[] | [.version, .provenance]]' "$RELEASE_STATE_DIR/state.json")" \
     '[["v0.9.0","legacy"],["v1.0.0","flow"],["v1.1.0","outside"]]'
+  # The front reads the map this run read: another map in AGENT_QUEUE_PROJECT_MAP, which the front
+  # alone would take first, changes no word.
+  jq 'del(.trackers.web.releaseFrom)' "$PROJECT_MAP_FILE" > "$SANDBOX/aq-map"
+  run env AGENT_QUEUE_PROJECT_MAP="$SANDBOX/aq-map" "$RS" refresh
+  assert_success
+  assert_equal "$(jq -c '[.links.versions.web.list[] | [.version, .provenance]]' "$RELEASE_STATE_DIR/state.json")" \
+    '[["v0.9.0","legacy"],["v1.0.0","flow"],["v1.1.0","outside"]]'
   # Negative control: with no releaseFrom every lab version is legacy.
   jq 'del(.trackers.web.releaseFrom)' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
   run "$RS" refresh
   assert_success
   assert_equal "$(jq -c '[.links.versions.web.list[].provenance] | unique' "$RELEASE_STATE_DIR/state.json")" '["legacy"]'
+}
+
+@test "link facts: a version note's uncut stamp names where its rows moved, and only a whole-line stamp counts" {
+  mkdir -p "$SANDBOX/lab/current/web/versions"
+  jq '.trackers.web.lab = "bnb"' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
+  printf '# web\n\n<!-- rolled: 1797533580 -->\n<!-- uncut: v1.1.0 -->\n' > "$SANDBOX/lab/current/web/versions/v1.0.0.md"
+  printf '# web\n\nprose naming <!-- uncut: v1.2.0 --> inline\n<!-- rolled: 1797533581 -->\n' > "$SANDBOX/lab/current/web/versions/v1.1.0.md"
+  cat > "$SANDBOX/bin/notes" <<EOF2
+#!/usr/bin/env bash
+case "\$*" in
+  "--profile bnb path projects") echo "$SANDBOX/lab/current/" ;;
+  "--profile bnb projects --roadmap web --json")
+    echo '[{"version":"v1.0.0","state":"shipped"},{"version":"v1.1.0","state":"shipped"},{"version":"v1.2.0","state":"current"}]' ;;
+  *) exit 1 ;;
+esac
+EOF2
+  chmod +x "$SANDBOX/bin/notes"
+  run "$RS" refresh
+  assert_success
+  assert_equal "$(jq -c '[.links.versions.web.list[] | [.version, .rolled, .uncut]]' "$RELEASE_STATE_DIR/state.json")" \
+    '[["v1.0.0",1797533580,"v1.1.0"],["v1.1.0",1797533581,null]]'
 }
 
 @test "drift_since carries across refreshes while the same drift holds" {
@@ -266,6 +311,16 @@ EOF2
   [ "$(jq '.rows | length' "$RELEASE_STATE_DIR/state.json")" = 4 ]
 }
 
+@test "a snapshot that does not parse fails check and show, never reads as no drift" {
+  mkdir -p "$RELEASE_STATE_DIR"
+  echo '{"rows": [' > "$RELEASE_STATE_DIR/state.json"
+  run "$RS" check
+  assert_failure 1
+  assert_output --partial "STALE cannot read the snapshot"
+  run "$RS" show
+  assert_failure 2
+}
+
 @test "an old snapshot fails check as stale" {
   "$RS" refresh >/dev/null
   jq '.generated_epoch -= 7200' "$RELEASE_STATE_DIR/state.json" > "$SANDBOX/s" && mv "$SANDBOX/s" "$RELEASE_STATE_DIR/state.json"
@@ -279,7 +334,20 @@ EOF2
   "$RS" refresh >/dev/null
   run "$RS" show
   assert_success
-  sed -n 3p <<<"$output" | grep -Eq ' drift .*none declared$'
+  grep -Eq ' drift .*none declared$' <<<"$(sed -n 3p <<<"$output")"
+}
+
+@test "a reader that closes the pipe early ends show quietly, never in a panic" {
+  "$RS" refresh >/dev/null
+  # The pipe's one reader is closed before show starts, so its first write always meets a closed pipe.
+  mkfifo "$BATS_TEST_TMPDIR/pipe"
+  exec 7<>"$BATS_TEST_TMPDIR/pipe"
+  exec 8>"$BATS_TEST_TMPDIR/pipe"
+  exec 7>&-
+  run --separate-stderr bash -c 'trap "" PIPE; "$1" show 3>&- >&8 8>&-' _ "$RS"
+  exec 8>&-
+  assert_success
+  [ -z "$stderr" ] || fail "stderr: $stderr"
 }
 
 @test "doctor 4c names a malformed target and a duplicate id" {
@@ -483,6 +551,16 @@ MD
   run "$RS" refresh web
   assert_success
   assert_equal "$(jq -c --arg h "$(git -C "$CLONE" rev-parse HEAD)" '.releases.web.ahead | [.ref, .commits, .cut_workflow, .head == $h]' "$RELEASE_STATE_DIR/state.json")" '["origin/main",2,"cut-web.yml",true]'
+  # A shallow clone grafted past the tag names the clone, not a tag off the branch (the tools host's
+  # platform checkout, 2026-12-18). Removing the graft restores the count.
+  git -C "$CLONE" rev-parse HEAD~1 > "$CLONE/.git/shallow"
+  run "$RS" refresh web
+  assert_success
+  run jq -r '.releases.web.ahead | "\(.commits) \(.error)"' "$RELEASE_STATE_DIR/state.json"
+  assert_output --regexp '^null /.* is a shallow clone$'
+  rm "$CLONE/.git/shallow"
+  "$RS" refresh web >/dev/null 2>&1
+  assert_equal "$(jq -c '.releases.web.ahead.commits' "$RELEASE_STATE_DIR/state.json")" 2
   # A newest tag off the branch (a hotfix line) is an error, not the branch's whole history.
   git -C "$CLONE" checkout -q -b hotfix web-v1.0.0
   ship "hotfix (#4)" web-v1.0.1

@@ -1,8 +1,8 @@
-//! The usage row model: what `usage_json` of the bash lib worked out of one account's or source's
-//! reading (sustain, on_pace, run_out, rank, room and its why), the parent fold `all_json` laid over
+//! The usage row model: what the usage pass (fetch.rs) works out of one account's or source's
+//! reading (sustain, on_pace, run_out, rank, room and its why), the parent fold laid over
 //! the rows, and the Claude fleet sum the fleet line, `room --json`, `check pace` and the textfile
 //! read. The readers that fill an `Inputs` (the usage endpoint, Codex, agy, the gateway, Prometheus)
-//! are still bash (lib/usage.sh); this is the one place the row's numbers and its verdict are written.
+//! are fetch.rs's; this is the one place the row's numbers and its verdict are written.
 //!
 //! Byte parity with the jq it replaced: keys in its order, `week_gone` and the clamp as awk's `%.6g`
 //! printed them, `five_hour_resets` as fmt.sh's `JQ_EPOCH` read it, jq's `//` (null and false are
@@ -43,23 +43,8 @@ pub struct Inputs {
     pub room_reserve: f64,
     /// The window a reading without its own length has, seconds (the week the caller passes).
     pub week: i64,
-    /// BURN_OVER_PCT, the allowance past what the week sustains before an account is committed.
-    pub over: f64,
     /// The reading: the usage endpoint's shape, `{}` when unread.
     pub usage: Value,
-}
-
-/// How much past what the week sustains the working sessions may burn, as a factor: the one place
-/// `CLAUDE_ACCT_BURN_OVER_PCT` becomes it (the entry exports the allowance in force).
-pub fn over_factor() -> Result<f64, String> {
-    let pct = match std::env::var("CLAUDE_ACCT_BURN_OVER_PCT") {
-        Ok(v) if !v.trim().is_empty() => v
-            .trim()
-            .parse::<f64>()
-            .map_err(|_| format!("CLAUDE_ACCT_BURN_OVER_PCT is not a number: {v}"))?,
-        _ => 0.0,
-    };
-    Ok(1.0 + pct / 100.0)
 }
 
 /// A number rounded to the six significant digits awk's `print` shows (`%.6g`), read back. Written for
@@ -205,14 +190,12 @@ fn calc_of(i: &Inputs, max_live: &Value) -> Calc {
         reached: i.usage.at("reached").truthy(),
         burn: i.cost * i.rate,
         live: i.live,
-        working: i.working,
         max_live: number(max_live),
         now: i.now as f64,
-        over: i.over,
     }
 }
 
-/// One row, keys in the order `usage_json` printed them.
+/// One row, keys in the order the readers of the usage rows have always had them.
 pub fn row(i: &Inputs) -> Value {
     let max_live = text_num(&i.max_live);
     let r = calc_of(i, &max_live);
@@ -286,10 +269,8 @@ struct Calc {
     reached: bool,
     burn: f64,
     live: f64,
-    working: f64,
     max_live: Option<f64>,
     now: f64,
-    over: f64,
 }
 
 struct Room {
@@ -384,7 +365,8 @@ impl Calc {
     }
 
     /// The verdict on an automatic start, the one place the rule is written. `reasons` lists every
-    /// refusal in this order: unread, capped, reserve, pace, five_hour, committed, max_live.
+    /// refusal in this order: unread, capped, reserve, pace, five_hour, max_live. All of it is measured: what
+    /// the running sessions may use later refuses nothing.
     fn room(&self, slack: f64, reserve: f64, unread: bool) -> Room {
         let g = self.gone.unwrap_or(0.0);
         let f = self.five.unwrap_or(0.0);
@@ -404,9 +386,6 @@ impl Calc {
             }
             if f >= 100.0 - reserve {
                 no.push("five_hour");
-            }
-            if self.paced && self.sustain() * self.over <= self.burn {
-                no.push("committed");
             }
             if self.max_live.is_some_and(|m| self.live >= m) {
                 no.push("max_live");
@@ -456,10 +435,6 @@ impl Calc {
                     format!("its 5h window at {}%", floor(f))
                 }
             }
-            "committed" => format!(
-                "its {} working sessions use the rest of its week before the reset",
-                json::num(self.working)
-            ),
             "max_live" => format!(
                 "its {} live sessions are all it takes ({basis})",
                 json::num(self.live)
@@ -494,7 +469,7 @@ fn set_why(row: &mut Value, why: String) {
     }
 }
 
-/// `all_json`'s fold: a source whose parent pool is spent, unread or inside its reserve is refused
+/// The parent fold: a source whose parent pool is spent, unread or inside its reserve is refused
 /// for `parent`, so one key of a pool has room only when the pool does. A parent that is no row is
 /// named.
 pub fn fold(rows: Vec<Value>) -> Vec<Value> {
@@ -546,8 +521,8 @@ fn sum(it: impl Iterator<Item = f64>) -> f64 {
 /// then is every account's points left above its reserve, plus a full week (less the reserve) for
 /// each account that reset before it. `keeps` is the steadiest burn the pool carries without going
 /// into the reserve; `runs_out` is when this burn empties it into the reserve, null when it lasts
-/// to the last reset; `spare` is how many more working Opus sessions it carries at the allowance.
-pub fn fleet(rows: &[Value], now: i64, over: f64) -> Value {
+/// to the last reset.
+pub fn fleet(rows: &[Value], now: i64) -> Value {
     let now = now as f64;
     let c: Vec<&Value> = rows
         .iter()
@@ -576,11 +551,6 @@ pub fn fleet(rows: &[Value], now: i64, over: f64) -> Value {
         m
     });
     let rate = c.first().map(|r| kept(r.at("rate")));
-    let rate_n = rate.as_ref().map_or(0.0, Value::f);
-    let spare = match (keeps, burn) {
-        (Some(k), Some(b)) if rate_n > 0.0 => Some(((k * over - b) / rate_n).floor()),
-        _ => None,
-    };
     let runs_out = match burn {
         Some(b) if !p.is_empty() && b > 0.0 => steps
             .iter()
@@ -598,8 +568,6 @@ pub fn fleet(rows: &[Value], now: i64, over: f64) -> Value {
         ("burn", num_or_null(burn)),
         ("keeps", num_or_null(keeps)),
         ("unread", Value::Arr(unread_of(&c))),
-        ("allowed", num_or_null(keeps.map(|k| k * over))),
-        ("spare", num_or_null(spare)),
         ("runs_out", num_or_null(runs_out)),
     ])
 }
@@ -688,7 +656,6 @@ mod tests {
             slack: 5.0,
             room_reserve: 10.0,
             week: 604_800,
-            over: 1.0,
             usage,
         }
     }
@@ -794,7 +761,51 @@ mod tests {
     }
 
     #[test]
-    fn the_reserve_the_week_the_five_hour_and_the_committed_burn_each_refuse_in_order() {
+    fn a_week_with_no_five_hour_window_is_still_paced() {
+        // the shape read.rs gives a Pro rollout: the week alone, no 5h window
+        let pro = |used: f64| {
+            usage(&format!(
+                r#"{{"plan":"prolite","five_hour":null,"seven_day":{{"utilization":{},"resets_at":"{}"}},"reached":false}}"#,
+                json::num(used),
+                clock::utc_z(NOW + 84 * 3600)
+            ))
+        };
+        let r = row(&inputs(pro(30.0)));
+        assert_eq!(text(&r, "five_hour"), "null");
+        assert_eq!(text(&r, "week_used"), "30");
+        assert_eq!(text(r.at("room"), "ok"), "true");
+        // past its pace line (90 used, half the week gone) it is refused for pace, not let through
+        let r = row(&inputs(pro(90.0)));
+        assert_eq!(text(r.at("room"), "ok"), "false");
+        assert!(text(r.at("room"), "reasons").contains("\"pace\""));
+        // a 5h window with no week has no week reading
+        let five = usage(&format!(
+            r#"{{"five_hour":{{"utilization":20,"resets_at":"{}"}},"seven_day":null,"reached":false}}"#,
+            clock::utc_z(NOW + 3600)
+        ));
+        let r = row(&inputs(five));
+        assert_eq!(text(&r, "five_hour"), "20");
+        assert_eq!(text(&r, "week_used"), "null");
+    }
+
+    #[test]
+    fn a_heavy_burn_alone_refuses_no_start() {
+        // twenty working sessions on an account 20% used: what they may use later is no refusal
+        let mut i = inputs(week(20.0, 100));
+        i.cost = 20.0;
+        i.working = 20.0;
+        i.live = 20.0;
+        i.rate = 5.0;
+        let r = row(&i);
+        assert_eq!(text(r.at("room"), "reasons"), "[]");
+        assert_eq!(text(r.at("room"), "ok"), "true");
+        // NEGATIVE CONTROL: the same burn on an account past its weekly pace line is refused
+        i.usage = week(80.0, 100);
+        assert_eq!(text(row(&i).at("room"), "reasons"), "[\"pace\"]");
+    }
+
+    #[test]
+    fn the_reserve_the_week_the_five_hour_and_the_slots_each_refuse_in_order() {
         let mut i = inputs(week(95.0, 100));
         i.cost = 2.0;
         i.working = 2.0;
@@ -804,7 +815,7 @@ mod tests {
         let r = row(&i);
         assert_eq!(
             text(r.at("room"), "reasons"),
-            "[\"reserve\",\"pace\",\"committed\",\"max_live\"]"
+            "[\"reserve\",\"pace\",\"max_live\"]"
         );
         assert_eq!(
             text(r.at("room"), "why"),
@@ -949,7 +960,7 @@ mod tests {
             claude("a", 40.0, 100, 0.3, 1.0, "ok"),
             claude("b", 10.0, 150, 0.2, 1.0, "ok"),
         ];
-        let f = fleet(&cool, NOW, 1.0);
+        let f = fleet(&cool, NOW);
         assert_eq!(text(&f, "live"), "2");
         assert!((f.at("burn").f() - 0.5).abs() < 1e-9);
         // steps: a at 100 h holds 130; b at 150 h holds 130 + 90; the weeks give 90/168 each
@@ -963,17 +974,13 @@ mod tests {
             claude("a", 40.0, 100, 20.0, 1.0, "ok"),
             claude("b", 10.0, 150, 10.0, 1.0, "ok"),
         ];
-        let f = fleet(&hot, NOW, 1.0);
+        let f = fleet(&hot, NOW);
         // 30/h: the 130 points held at a's reset 100 h away last 4.33 h
         assert_eq!(
             f.at("runs_out").f(),
             (NOW as f64 + 130.0 / 30.0 * 3600.0).floor()
         );
         assert_eq!(text(&f, "rate"), "20", "the first account's rate");
-        assert_eq!(
-            f.at("spare").f(),
-            ((f.at("keeps").f() - 30.0) / 20.0).floor()
-        );
     }
 
     #[test]
@@ -988,18 +995,17 @@ mod tests {
         src.kind = "codex".into();
         src.live = 9.0;
         let rows = vec![claude("a", 20.0, 100, 1.0, 1.0, "ok"), row(&un), row(&src)];
-        let f = fleet(&rows, NOW, 1.0);
+        let f = fleet(&rows, NOW);
         assert_eq!(text(&f, "live"), "3");
         assert_eq!(
             text(&f, "unread"),
             "[{\"name\":\"gone\",\"working\":2,\"since\":1799990000}]"
         );
         assert_eq!(f.at("rows").items().len(), 1);
-        let none = fleet(&[], NOW, 1.0);
+        let none = fleet(&[], NOW);
         assert_eq!(text(&none, "burn"), "null");
         assert_eq!(text(&none, "keeps"), "null");
         assert_eq!(text(&none, "rate"), "null");
-        assert_eq!(text(&none, "spare"), "null");
         assert_eq!(text(&none, "live"), "0");
     }
 }

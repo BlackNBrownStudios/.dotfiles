@@ -193,8 +193,8 @@ pub struct BarHost {
     pub models: Vec<Count>,
     /// Its running sessions in the STALLED bucket.
     pub stuck: usize,
-    /// A fleet worker's session cap and its free slots, or the lease holder's pace target and its
-    /// free run units, from the last dispatch pass's snapshot (`fleet-dispatch` `hosts_write`); None
+    /// A fleet worker's session cap and its free slots, or the lease holder's run units and its
+    /// free ones, from the last dispatch pass's snapshot (`fleet-dispatch` `hosts_write`); None
     /// for a machine that is neither, or while the snapshot is stale or unread (named in `errors`).
     pub max_live: Option<i64>,
     pub free: Option<i64>,
@@ -347,13 +347,15 @@ pub struct Bar {
     pub drain: Option<Shown>,
     /// Each machine with a running session or a worker slot, most running first, then by name.
     pub hosts: Vec<BarHost>,
-    /// Running queue items no live session holds, so the Machines lines plus this equal the Running
-    /// count; None when the fleet state was not read, or a host in it was not (its sessions' items
+    /// Running queue items no live session holds, which the chain's Running count leaves out
+    /// (`chain::Unheld`); None when the fleet state was not read, or a host in it was not (its sessions' items
     /// would look unheld while they are worked).
     pub unheld: Option<usize>,
     /// The work chain, one node per stage with its count, tone and dropdown rows (`chain::Chain`):
     /// what the six stage chips, tmux and the phone read.
     pub chain: crate::chain::Chain,
+    /// Whether the fleet is on, paused or partly held: the bar's fleet chip and the heart's hover.
+    pub fleet: crate::fleet_switch::FleetSwitch,
     /// `<source>: <why>` for each source that could not be read or is stale: a reader shows
     /// the rows it has and says what is missing (dashboards.md rule 6). Sent as plain strings:
     /// waybar's chain.sh and a reader of the lease holder's bar read them so.
@@ -364,8 +366,9 @@ pub struct Bar {
 /// The document from what was read. `state` is fleet-sessions' state document (Null when it
 /// could not be read), `items` and `stats` agent-queue's, `candidates` and `workers` the last
 /// dispatch pass's snapshots; a source that failed is named in `errors` and leaves its part empty.
-/// `pipeline` is fleet-bench's snapshot read, `stages` the flow registry with its holds, and `merged`
-/// the project of each PR merged today: the chain's inbox, board and done read them.
+/// `pipeline` is fleet-bench's snapshot read, `board` the board feed's inbox and Board counts,
+/// `stages` the flow registry with its holds, and `merged` the project of each PR merged today:
+/// the chain's inbox, board and done read them.
 pub fn build(
     state: &Value,
     items: Result<Vec<queue::Item>, String>,
@@ -377,6 +380,7 @@ pub fn build(
 ) -> Bar {
     let mut bar = Bar {
         as_of: now,
+        fleet: reads.fleet.clone(),
         ..Bar::default()
     };
     let queue = Queue::from_reads(items, stats);
@@ -481,7 +485,13 @@ fn slots_of(workers: Result<Workers, String>, now: i64, errors: &mut Vec<String>
 
 /// The chain over the Rail of the live queue, with the bar's sessions, ready items and candidates.
 fn chain_of(bar: &Bar, queue: &Queue, reads: &ChainReads, now: i64) -> crate::chain::Chain {
-    let rail = flow::Rail::build(Some(queue), Some(&reads.pipeline), &reads.stages, now);
+    let rail = flow::Rail::build(
+        Some(queue),
+        Some(&reads.pipeline),
+        reads.board,
+        &reads.stages,
+        now,
+    );
     crate::chain::Chain::build(
         &rail,
         &reads.stages,
@@ -489,7 +499,9 @@ fn chain_of(bar: &Bar, queue: &Queue, reads: &ChainReads, now: i64) -> crate::ch
             queue,
             sessions: &bar.sessions,
             hosts: &bar.hosts,
-            unheld: bar.unheld,
+            unheld: bar
+                .unheld
+                .map_or(crate::chain::Unheld::Unread, crate::chain::Unheld::Ended),
             ready: &bar.ready,
             candidates: &bar.candidates,
             merged: reads.merged.as_deref(),
@@ -498,12 +510,14 @@ fn chain_of(bar: &Bar, queue: &Queue, reads: &ChainReads, now: i64) -> crate::ch
     )
 }
 
-/// The reads only the chain needs: fleet-bench's snapshot, the flow registry with its holds, and
-/// the PRs merged today.
+/// The reads the chain needs: fleet-bench's snapshot, the board feed's two counts, the flow
+/// registry with its holds, and the PRs merged today; and the fleet's own holds.
 pub struct ChainReads {
     pub pipeline: Result<Option<crate::pipeline::Pipeline>, String>,
+    pub board: flow::Board,
     pub stages: crate::stage_switch::Stages,
     pub merged: Option<Vec<String>>,
+    pub fleet: crate::fleet_switch::FleetSwitch,
 }
 
 /// The tmux space of a target, `[<host>@]<server>/<session>:<window>`: its server.
@@ -648,10 +662,16 @@ pub fn ready(queue: &Queue, now: i64) -> Ready {
 }
 
 /// Read every source and build the document. The queue reads and the snapshot files are cheap;
-/// the whole run is a few `agent-queue` calls and no Prometheus read.
+/// the whole run is a few `agent-queue` calls, one `notes board` read beside them (about 0.8s,
+/// the inbox and Board counts) and no Prometheus read.
 pub fn gather() -> Bar {
     use crate::session_actions::System;
-    let (items, stats) = queue::list_and_stats(&System);
+    let (items, stats, feed) = std::thread::scope(|s| {
+        let feed = s.spawn(|| crate::tasks::feed(&System).ok());
+        let (items, stats) = queue::list_and_stats(&System);
+        let feed = feed.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
+        (items, stats, feed)
+    });
     let state: Value = std::fs::read_to_string(crate::boards::fleet_state())
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
@@ -664,8 +684,10 @@ pub fn gather() -> Bar {
         workers(&crate::boards::dispatch_hosts_file()),
         &ChainReads {
             pipeline: crate::pipeline::read(),
+            board: flow::Board::of(feed.as_ref()),
             stages: crate::stage_switch::Stages::read(),
             merged: crate::phone::merged_today(),
+            fleet: crate::fleet_switch::FleetSwitch::now(),
         },
         chrono::Utc::now().timestamp(),
     )

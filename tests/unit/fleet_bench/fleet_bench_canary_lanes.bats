@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, canary lanes (lib/canary.sh, canary-lanes.sh): queue, release, retire, lane top-up, per-lane score and the matrix.
+# fleet-bench, canary lanes (src/fleet/src/bench/canary_cmd; the queue and top-up are fleet-triage canary-queue.sh): queue, release, retire, lane top-up, per-lane score and the matrix.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 18 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
@@ -92,7 +92,7 @@ STUB
 case "$1" in
   list) cat "$L.list" ;;
   show) cat "$L.show.$2" 2>/dev/null || exit 1 ;;
-  cancel|add) printf '%s\n' "$*" >> "$L" ;;
+  drop|add) printf '%s\n' "$*" >> "$L" ;;
 esac
 STUB
   chmod +x "$SANDBOX/bin/aq-stub"
@@ -102,7 +102,7 @@ STUB
   run "$SUBJECT" canary release "$slug" --why "held by its source: agy-claude: agy-3p: 4 points over its weekly pace"
   assert_success
   run cat "$QLOG"
-  assert_output "cancel $slug --why canary: back to its lane: held by its source: agy-claude: agy-3p: 4 points over its weekly pace"
+  assert_output "drop $slug --why canary: back to its lane: held by its source: agy-claude: agy-3p: 4 points over its weekly pace"
   # Released twice, past BENCH_CANARY_RETRIES=1: a release spends no retry, so the lane queues it again.
   rel='{"state":"done","status":"cancelled","cancel_why":"canary: back to its lane: held by its source"}'
   jq -nc --arg t "$title" --arg s "$slug" --argjson x "$rel" '{title: $t, slug: $s} + $x, {title: $t, slug: $s} + $x' > "$QLOG.list"
@@ -135,7 +135,7 @@ STUB
   cat >> "$SANDBOX/bin/aq-stub" <<'STUB'
 case "$1" in
   list) cat "$L.list" ;;
-  cancel) printf '%s\n' "$*" >> "$L" ;;
+  drop) printf '%s\n' "$*" >> "$L" ;;
   show) grep -qx "slug $2" "$L.slugs" 2>/dev/null ;;
   add) while [ $# -gt 0 ]; do [ "$1" = --slug ] && echo "slug $2" >> "$L.slugs"; shift; done ;;
 esac
@@ -152,8 +152,8 @@ STUB
   assert_success
   assert_output "fleet-bench: canary: retired 2 queued item(s) of an earlier week than $week"
   run cat "$QLOG"
-  assert_output "cancel c-old --why canary: superseded by the $week set
-cancel c-old-lane --why canary: superseded by the $week set"
+  assert_output "drop c-old --why canary: superseded by the $week set
+drop c-old-lane --why canary: superseded by the $week set"
   # Negative control: with only this week's set queued, nothing is cancelled and nothing said.
   rm "$QLOG"
   jq -nc --arg w "$week" '{slug: "c-now", from: "canary", title: "check(canary): greet \($w)"}' > "$QLOG.list"
@@ -169,7 +169,7 @@ cancel c-old-lane --why canary: superseded by the $week set"
   [ ! -e "$QLOG" ] || fail "retro cancelled: $(cat "$QLOG")"
   run "$SUBJECT_TRIAGE" canary queue --max 1
   assert_output --partial "canary: retired 1 queued item(s) of an earlier week than $week"
-  assert_equal "$(cat "$QLOG")" "cancel c-old --why canary: superseded by the $week set"
+  assert_equal "$(cat "$QLOG")" "drop c-old --why canary: superseded by the $week set"
   # An unreadable queue is said, never read as nothing to retire.
   BENCH_CANARY_QUEUE_CMD=false run "$SUBJECT_TRIAGE" canary retire
   assert_failure
@@ -514,6 +514,17 @@ echo "$2: room"; exit 0
   assert_line --index 2 $'codex/sol\t4 runs\t3 tasks\tpass 0.75 (0.3-0.95, n 4)\tsame 2: pass 0.75 (0.2-0.97, n 2) vs claude 0.5 (0.09-0.91, n 2), overlap\t1 joined\t20 min\t90 turns\t$-\t3000000 tokens'
   run "$SUBJECT" canary list --by model
   assert_failure 2
+  # By version: a lane splits by the Claude Code version each run recorded; a run from before score recorded it is cc -.
+  cp "$FLEET_BENCH_DIR/canary.jsonl" "$SANDBOX/canary.nover"
+  jq -cn --argjson t "$T0" '{epoch: ($t - 86000), run: "v1", id: "greet", session_id: "hv1", harness: "claude", model: "haiku", effort: "max", pass: false, cc_version: "2.1.357"}' >> "$FLEET_BENCH_DIR/canary.jsonl"
+  run "$SUBJECT" canary list --by harness,model,version --json
+  assert_success
+  run jq -sc 'map([.model, .cc_version, .runs])' <<<"$output"
+  assert_output '[[null,null,3],["haiku",null,1],["haiku","2.1.357",1],["sol",null,4]]'
+  run "$SUBJECT" canary list --by harness,model,version
+  assert_line --index 0 --partial $'claude/-\tcc -\t3 runs'
+  assert_line --index 2 --partial $'claude/haiku@max\tcc 2.1.357\t1 runs'
+  mv "$SANDBOX/canary.nover" "$FLEET_BENCH_DIR/canary.jsonl"
   # By size: each lane splits by its tasks' pts, read from the task files; a score whose task file is
   # gone (solo, wk) or that names none has pts null. Same-task stays inside the size: codex at 5 pts shares big with claude.
   jq '.id = "big" | .pts = 5' "$BENCH_CANARY_DIR/greet.json" > "$BENCH_CANARY_DIR/big.json"
@@ -723,7 +734,7 @@ echo "$2: room"; exit 0
   assert_failure 2
   assert_output --partial 'its str entry is no object'
   # A capability of the map's vocabulary that a harness leaves out excludes its mode, and its stack's PR-opening
-  # kinds (a kind whose kinds.json exit is not pr, or that it does not register, stays open), as route()'s harness_needs_why refuses them.
+  # kinds (a kind whose kinds.json exit is not pr, or that it does not register, stays open), as routing.rs needs_why refuses them.
   echo '{"capabilities":{"lane_sandbox":{"mode":"lane-sandbox","why":"no profile"},"rust_gate":{"stack":"rust","why":"needs the gate"}},
     "harnesses":{"bare":{"capabilities":[]},"full":{"capabilities":["lane_sandbox","rust_gate"]}}}' > "$BENCH_HARNESSES"
   echo '{"fix":{"exit":"pr"},"ci":{"exit":"pr"},"perf":{},"docs":{"exit":"report"}}' > "$SANDBOX/kinds.json"; export BENCH_KINDS="$SANDBOX/kinds.json"
@@ -821,6 +832,89 @@ echo "$2: room"; exit 0
   # The queue verb is gone: a session's add would go to the board.
   run "$SUBJECT_TRIAGE" canary ablate
   assert_failure 2
+}
+
+@test "canary pairs: dispatch's top-up queues each model of the pair set on its tasks under the installed Claude Code version, a lane a model; a run under that version (a fail too) owes no more, and a new version owes every model again" {
+  canary_fixture
+  week=$(date -d "@$T0" +%Gw%V)
+  export BENCH_CANARY_PAIRS="$SANDBOX/pairs.json" BENCH_CANARY_LANES="$SANDBOX/no-lanes" BENCH_ROOM_CMD=room-stub BENCH_CLAUDE_VERSION_CMD=version-stub
+  printf '#!/usr/bin/env bash\necho room\n' > "$SANDBOX/bin/room-stub"; chmod +x "$SANDBOX/bin/room-stub"
+  printf '#!/usr/bin/env bash\necho "${CC_V:-2.1.357} (Claude Code)"\n' > "$SANDBOX/bin/version-stub"; chmod +x "$SANDBOX/bin/version-stub"
+  echo '{"sets":[{"effort":"medium","models":["claude-opus-5-5","claude-opus-5-6"],"tasks":["greet"]}]}' > "$BENCH_CANARY_PAIRS"
+  lane() { jq -c --arg t "check(canary): greet $week claude/$1@medium" 'select(.title == $t) | [.model, .effort, .priority]' "$CQ"/*.json; }
+  run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  assert_line "fleet-bench: canary: 1 queued for $week (claude/claude-opus-5-5@medium)"
+  assert_line "fleet-bench: canary: 1 queued for $week (claude/claude-opus-5-6@medium)"
+  assert_equal "$(lane claude-opus-5-6)" '["claude-opus-5-6","medium","low"]'
+  assert_equal "$(ls "$CQ"/*.json | wc -l)" 3
+  run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success; assert_output ''
+  # 5-5 failed under 2.1.357, which is a run; 5-6 ran only under 2.1.356, so it alone still owes one.
+  rm "$CQ"/*.json
+  mkdir -p "$FLEET_BENCH_DIR"
+  jq -cn '{epoch: 300, run: "p1", id: "greet", harness: "claude", model: "claude-opus-5-5", effort: "medium", pass: false, rc: 1, cc_version: "2.1.357"},
+    {epoch: 310, run: "p2", id: "greet", harness: "claude", model: "claude-opus-5-6", effort: "medium", pass: true, rc: 0, cc_version: "2.1.356"}' >> "$FLEET_BENCH_DIR/canary.jsonl"
+  run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  refute_output --partial 'claude-opus-5-5'
+  assert_equal "$(lane claude-opus-5-6)" '["claude-opus-5-6","medium","low"]'
+  assert_equal "$(ls "$CQ"/*.json | wc -l)" 2
+  # A new version owes both models again.
+  rm "$CQ"/*.json
+  CC_V=2.1.358 run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  assert_equal "$(lane claude-opus-5-5)" '["claude-opus-5-5","medium","low"]'
+  assert_equal "$(lane claude-opus-5-6)" '["claude-opus-5-6","medium","low"]'
+  # A run whose version is unknown (no transcript) or later than the installed one owes no more, so neither re-queues
+  # weekly; a row scored before cc_version existed is no run under any version.
+  rm "$CQ"/*.json
+  jq -cn '{epoch: 320, run: "p3", id: "greet", harness: "claude", model: "claude-opus-5-5", effort: "medium", pass: true, rc: 0, cc_version: null},
+    {epoch: 330, run: "p4", id: "greet", harness: "claude", model: "claude-opus-5-6", effort: "medium", pass: true, rc: 0, cc_version: "2.1.360"}' >> "$FLEET_BENCH_DIR/canary.jsonl"
+  CC_V=2.1.358 run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  refute_output --partial 'claude/claude-opus'
+  echo '{"sets":[{"effort":"medium","models":["claude-sonnet-5-5"],"tasks":["greet"]}]}' > "$BENCH_CANARY_PAIRS"
+  jq -cn '{epoch: 340, run: "p5", id: "greet", harness: "claude", model: "claude-sonnet-5-5", effort: "medium", pass: true, rc: 0}' >> "$FLEET_BENCH_DIR/canary.jsonl"
+  run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  assert_equal "$(lane claude-sonnet-5-5)" '["claude-sonnet-5-5","medium","low"]'
+  echo '{"sets":[{"effort":"medium","models":["claude-opus-5-5","claude-opus-5-6"],"tasks":["greet"]}]}' > "$BENCH_CANARY_PAIRS"
+  # An unknown version or a model named by alias is said, queues no pair, and fails no other lane.
+  rm "$CQ"/*.json
+  BENCH_CLAUDE_VERSION_CMD=false run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  assert_line "fleet-bench: canary: the Claude Code version is unknown (false printed none), so no pair run is queued"
+  assert_equal "$(ls "$CQ"/*.json | wc -l)" 1
+  rm "$CQ"/*.json
+  echo '{"sets":[{"effort":"medium","models":["opus"],"tasks":["greet"]}]}' > "$BENCH_CANARY_PAIRS"
+  run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  assert_output --partial 'needs sets, each with models (full Claude ids), tasks (ids) and an effort, so no pair run is queued'
+  assert_equal "$(ls "$CQ"/*.json | wc -l)" 1
+  # A pair lane that cannot be queued (a task with no file) is said and fails no pass, as a bad ablation set does.
+  rm "$CQ"/*.json
+  echo '{"sets":[{"effort":"medium","models":["claude-opus-5-6"],"tasks":["nosuch"]}]}' > "$BENCH_CANARY_PAIRS"
+  run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  assert_output --partial 'nosuch'
+  assert_equal "$(ls "$CQ"/*.json | wc -l)" 1
+}
+
+# The week's titles went to jq as one --arg: past 128 KB it never started, and every top-up from 2026-12-18 to 12-21 queued no cell (ar-9760).
+@test "canary ablate: a week of titles past the 128 KB argument cap still queues the due cells and holds the queued one" {
+  canary_fixture
+  week=$(date -d "@$T0" +%Gw%V)
+  export BENCH_CANARY_ABLATION="$SANDBOX/ablation.json" BENCH_CANARY_LANES="$SANDBOX/no-lanes" BENCH_ROOM_CMD=room-stub
+  printf '#!/usr/bin/env bash\necho room\n' > "$SANDBOX/bin/room-stub"; chmod +x "$SANDBOX/bin/room-stub"
+  echo '{"tasks":["greet"],"reps":1,"min_gain_pts":10}' > "$BENCH_CANARY_ABLATION"
+  jq -nc --arg w "$week" '{slug: "held", title: "check(canary): greet \($w) claude#full"}, (range(3000) | {slug: "other-item-\(.)", title: "fix(other): a queue item of the last ten days, number \(.)"})' > "$CQ/window.json"
+  [ "$(jq -r '.title, .slug' "$CQ/window.json" | wc -c)" -gt 131072 ] || fail "the fixture never passed the argument cap"
+  run "$SUBJECT_TRIAGE" canary queue --max 9
+  assert_success
+  refute_output --partial 'no ablation cell is queued'
+  assert_line "fleet-bench: canary: 2 queued for $week (ablation)"
+  assert_equal "$(cd "$CQ" && ls canary-*.json | LC_ALL=C sort | tr '\n' ' ')" "canary-greet-$week-claude-dom.json canary-greet-$week-claude-min.json canary-greet-$week.json "
 }
 
 @test "canary ablate: a queued cell survives the week rollover and a later week's top-up queues only still-missing cells" {

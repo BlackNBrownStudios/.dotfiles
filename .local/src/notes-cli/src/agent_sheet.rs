@@ -216,17 +216,6 @@ pub struct RepoDocs {
 /// text over a newer one.
 pub(crate) const EXPORT_DIR: &str = ".repos";
 
-/// The refs the exports may read, in order: the remote default branch as the checkout last fetched
-/// it (a clone can sit hundreds of commits behind), found the way `agent-merge-proof.sh`
-/// `merge_proof_ref` finds it (fleet-states.md Owners, "A repo's default branch"): origin/HEAD
-/// while its branch is there, else origin's develop, main or master.
-const DEFAULT_REFS: [&str; 4] = [
-    "refs/remotes/origin/HEAD",
-    "refs/remotes/origin/develop",
-    "refs/remotes/origin/main",
-    "refs/remotes/origin/master",
-];
-
 /// A game's repo docs by the playground convention, as `(slot, file suffix)`: the design doc
 /// `docs/games/<id>.md`, and the optional `<id>-story.md` and `<id>-look.md`.
 const REPO_SLOTS: [(&str, &str); 3] = [("design", ""), ("story", "-story"), ("look", "-look")];
@@ -360,7 +349,8 @@ pub(crate) fn refresh_export(reg: &project_map::Registry, vault: &Path, target: 
             .any(|f| f.is_file())
 }
 
-/// Export one repo path (a file or a directory) of the default branch ([`DEFAULT_REFS`]) to
+/// Export one repo path (a file or a directory) of origin's default branch as the checkout last
+/// fetched it (a clone can sit hundreds of commits behind; `agent_core::merge_proof_ref`) to
 /// `root/<path>`, read-only so an edit there is refused rather than lost on the next export. As
 /// fresh as the checkout's last fetch: a sheet render never touches the network.
 ///
@@ -386,9 +376,9 @@ fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
     };
     // No default branch fetched is a fault to leave visible, not a reason to delete an export.
-    let Some(default_ref) = DEFAULT_REFS
-        .iter()
-        .find(|r| rev(&format!("{r}^{{commit}}")).is_some())
+    let Some(default_ref) =
+        agent_core::merge_proof::merge_proof_ref(&checkout.to_string_lossy(), "origin", "")
+            .map(|r| format!("refs/remotes/{r}"))
     else {
         return false;
     };

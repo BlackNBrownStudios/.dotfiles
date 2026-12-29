@@ -134,6 +134,7 @@ fn style(n: &Node, p: Palette) -> Style {
 
 fn link_style(l: &Link, p: Palette) -> Style {
     match l.state {
+        LinkState::Held if l.calm => Style::default(),
         LinkState::Held => p.bad(),
         LinkState::Paused => p.warn(),
         _ if l.hot => p.warn(),
@@ -176,9 +177,6 @@ fn link_seg(l: &Link, selected: bool) -> String {
 /// snapshot or the registry cannot be trusted.
 fn header(r: &Rail, graph: bool, p: Palette) -> Vec<Line<'static>> {
     let mut spans = vec![Span::styled("FLOW", p.head())];
-    if r.human_in_loop {
-        spans.push(Span::styled("  human in loop: on", p.warn()));
-    }
     if let Some(t) = &r.as_of {
         let (text, st) = if r.stale {
             (format!("  as of {t} (stale)"), p.bad())
@@ -203,10 +201,10 @@ fn header(r: &Rail, graph: bool, p: Palette) -> Vec<Line<'static>> {
         out.push(Line::styled(h.text.full().to_string(), p.hue(h.tone)));
     }
     if let Some(e) = &r.error {
-        out.push(Line::styled(format!("inbox: {}", e.full()), p.bad()));
+        out.push(Line::styled(format!("snapshot: {}", e.full()), p.bad()));
     }
     if r.absent {
-        out.push(Line::styled("inbox: no snapshot", p.bad()));
+        out.push(Line::styled("snapshot: none written", p.bad()));
     }
     // The stage registry or its holds: every link reads held, and this says why.
     if let Some(e) = &r.stages_error {
@@ -307,9 +305,14 @@ fn node_detail(
     out: &mut Vec<Line<'static>>,
 ) {
     if let Some(s) = &n.stop {
+        let (word, st) = if n.calm {
+            ("HELD", Style::default())
+        } else {
+            ("STOPPED", p.bad())
+        };
         out.push(Line::styled(
-            format!("STOPPED {}: {}", n.label.full(), s.full()),
-            p.bad(),
+            format!("{word} {}: {}", n.label.full(), s.full()),
+            st,
         ));
     }
     question(n.question.as_ref(), p, out);
@@ -374,7 +377,6 @@ fn link_detail(l: &Link, v: &LineView, p: Palette, w: usize, out: &mut Vec<Line<
         Toggle::Hold => Some("  H holds it"),
         Toggle::Release => Some("  H releases it"),
         Toggle::Locked => Some("  a session's claim: its holder releases it"),
-        Toggle::HumanInLoop => Some("  human in loop: the human sets human.in_loop off"),
         Toggle::None => None,
     };
     if let Some(s) = switch {
@@ -520,7 +522,11 @@ fn narrow(
     for (i, e) in r.walk().iter().enumerate() {
         match e {
             Pick::Node(n) => {
-                let stopped = if n.stopped { "  STOPPED" } else { "" };
+                let stopped = match (n.stopped, n.calm) {
+                    (true, _) => "  STOPPED",
+                    (_, true) => "  HELD",
+                    _ => "",
+                };
                 out.push(Line::styled(
                     format!(
                         "{:<LABEL_COLS$} {:>5}  {}{stopped}",
@@ -624,6 +630,7 @@ mod tests {
             subs: vec![],
             hot: false,
             stopped: false,
+            calm: false,
             to: Some(Target {
                 tab: "flow",
                 state: "",
@@ -637,7 +644,6 @@ mod tests {
             problems: vec![],
             moves: vec![],
             said: vec![],
-            strip: vec![],
         }
     }
 
@@ -683,6 +689,7 @@ mod tests {
             resource: key.into(),
             switch: Toggle::Hold,
             stop: None,
+            calm: false,
             held: None,
             hot: false,
             question: None,
@@ -748,14 +755,6 @@ mod tests {
             as_of: Some("09:41".into()),
             ..Rail::default()
         }
-    }
-
-    #[test]
-    fn the_head_says_human_in_loop_only_while_it_is_on() {
-        let mut r = rail();
-        assert!(!text(&r, &LineView::default(), 80)[0].contains("human in loop"));
-        r.human_in_loop = true;
-        assert!(text(&r, &LineView::default(), 80)[0].starts_with("FLOW  human in loop: on"));
     }
 
     fn text(r: &Rail, v: &LineView, w: usize) -> Vec<String> {
@@ -1059,13 +1058,13 @@ mod tests {
         assert!(text(&r, &LineView::default(), 80)[0].contains("as of 11-04 12:40 (stale)"));
         (r.stale, r.as_of) = (true, None);
         assert!(text(&r, &LineView::default(), 80)[0].contains("age unknown"));
-        r.error = Some(Shown::note("snapshot cannot be read"));
+        r.error = Some(Shown::note("permission denied"));
         r.absent = true;
         r.nodes[0].count = None;
         r.nodes[1].count = None;
         let t = text(&r, &LineView::default(), 80);
-        assert_eq!(t[1], "inbox: snapshot cannot be read");
-        assert_eq!(t[2], "inbox: no snapshot");
+        assert_eq!(t[1], "snapshot: permission denied");
+        assert_eq!(t[2], "snapshot: none written");
         assert!(t[4].starts_with("-        -  "), "{t:?}");
         r.stages_error = Some(Shown::note("holds: denied"));
         assert_eq!(

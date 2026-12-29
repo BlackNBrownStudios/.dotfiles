@@ -5,11 +5,13 @@
 //! its `.down` mark, `ledger_down`, `job_facts_<id>`, `job_refused_<id>`), so a pass a bash step
 //! started is read here; the pass itself is `pass::Pass`.
 
-use super::git::{self, land, nonempty, pass_fill};
+use super::git::{self, land, pass_fill};
 pub use super::pass::Pass;
 use super::prs;
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::pr_ci::job_unstarted;
+use agent_core::files::nonempty;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -21,7 +23,7 @@ fn base_name(dir: &str) -> &str {
         .unwrap_or(dir)
 }
 
-/// The pass cache file of `dir`'s PRs (lib/core.sh prs_key): it names the forge remote as well as
+/// The pass cache file of `dir`'s PRs : it names the forge remote as well as
 /// origin, since clones of one origin URL may not land on one forge. None for no origin.
 pub fn prs_key(dir: &str, cache: &str) -> Option<String> {
     let slug = git::repo_slug(dir, cache)?;
@@ -33,20 +35,25 @@ pub fn prs_key(dir: &str, cache: &str) -> Option<String> {
 
 /// The run ledger's key of the repo `dir` lands on (forge_of): `forgejo:owner/repo` for a clone on
 /// a Forgejo host or a Forgejo-canonical one (home-config, whose origin is the GitHub mirror, which
-/// has no runs), as forge-pr.sh so_ledger_repo builds it, else origin's owner/repo. None for a
+/// has no runs), as forgejo_ledger builds it, else origin's owner/repo. None for a
 /// Forgejo answer that is not HOST/OWNER/REPO, or no origin.
 pub fn ledger_repo(dir: &str, cache: &str) -> Option<String> {
     let f = git::forge_of(dir, cache);
     if f != "origin" {
-        let hostrepo = f.split_once(' ').map_or("", |(_, r)| r);
-        return (hostrepo.splitn(3, '/').count() == 3).then(|| {
-            format!(
-                "forgejo:{}",
-                hostrepo.split_once('/').map_or("", |(_, r)| r)
-            )
-        });
+        return forgejo_ledger(f.split_once(' ').map_or("", |(_, r)| r));
     }
     Some(git::origin_repo(dir)).filter(|r| !r.is_empty())
+}
+
+/// The run ledger's key of a Forgejo HOST/OWNER/REPO, `forgejo:OWNER/REPO` (`schedules-sync runs`
+/// keys it without its host), the one home of that name; None for any other shape.
+pub fn forgejo_ledger(hostrepo: &str) -> Option<String> {
+    (hostrepo.splitn(3, '/').count() == 3).then(|| {
+        format!(
+            "forgejo:{}",
+            hostrepo.split_once('/').map_or("", |(_, r)| r)
+        )
+    })
 }
 
 /// One ledger row as main-state.sh main_runs maps it, the shape every reader of branch_runs takes.
@@ -69,10 +76,15 @@ fn main_run(r: &Value) -> Value {
 
 /// `schedules-sync runs <repo>` as main_runs reads it: the rows mapped (one JSON line), or its rc:
 /// 3 for a repo the ledger does not sync, 4 for a ledger down for every repo (its exit 5), with
-/// the reader's stderr as the cause, else 1.
-fn main_runs(sync: &str, repo: &str) -> Result<String, (i32, String)> {
-    let out = crate::output(Command::new(sync).args(["runs", repo]).stdin(Stdio::null()))
-        .map_err(|e| (1, e.to_string()))?;
+/// the reader's stderr as the cause, else 1. `branch` keeps that branch's runs only (fleet-bench's
+/// cleanup holds read the base's).
+pub fn main_runs(sync: &str, repo: &str, branch: Option<&str>) -> Result<String, (i32, String)> {
+    let mut cmd = Command::new(sync);
+    cmd.args(["runs", repo]).stdin(Stdio::null());
+    if let Some(b) = branch {
+        cmd.args(["--branch", b]);
+    }
+    let out = crate::output(&mut cmd).map_err(|e| (1, e.to_string()))?;
     let why = String::from_utf8_lossy(&out.stderr).into_owned();
     match out.status.code() {
         Some(0) => {}
@@ -95,17 +107,38 @@ pub fn runs_all(p: &Pass, dir: &str) -> Option<PathBuf> {
         "runs_{slug}_{}",
         git::canonical_remote(dir, p.cache)
     ));
-    pass_fill(&all, || runs_all_fill(p, dir, &all));
+    pass_fill(&all, || {
+        let read = ledger_repo(dir, p.cache)
+            .ok_or((1, String::new()))
+            .and_then(|repo| main_runs(p.sync, &repo, None));
+        ledger_text(p, read, base_name(dir), &all)
+    });
     Some(all)
 }
 
-/// runs_all's one ledger read: the rows, `[]` for a repo the ledger does not sync, nothing for
-/// one it cannot answer for (named unreadable), or for a ledger down for every repo, whose cause
-/// is kept once a pass in `ledger_down` and named unreadable once.
-fn runs_all_fill(p: &Pass, dir: &str, all: &Path) -> String {
-    let read = ledger_repo(dir, p.cache)
-        .ok_or((1, String::new()))
-        .and_then(|repo| main_runs(p.sync, &repo));
+/// Blinds the row when the ledger cannot answer for `repo` (owner/repo), which has no checkout here
+/// for branch_runs to do it: the store's `ci` is then as old as the ledger's last sync. Asked once a
+/// pass, with `branch`'s runs only, since the answer and not the rows is what counts. A repo the
+/// ledger does not sync is an answer.
+pub fn need_ledger(p: &Pass, repo: &str, branch: &str) {
+    let file = Path::new(p.cache).join(format!("ledger_of_{}", repo.replace('/', "%2F")));
+    let text = pass_fill(&file, || {
+        ledger_text(
+            p,
+            main_runs(p.sync, repo, Some(branch)),
+            base_name(repo),
+            &file,
+        )
+    });
+    if text.trim().is_empty() {
+        p.blind_row();
+    }
+}
+
+/// What a pass file keeps of one ledger `read` of the repo `name`: the rows, `[]` for a repo the
+/// ledger does not sync, nothing for one it cannot answer for (named unreadable), or for a ledger
+/// down for every repo, whose cause is kept once a pass in `ledger_down` and named unreadable once.
+fn ledger_text(p: &Pass, read: Result<String, (i32, String)>, name: &str, all: &Path) -> String {
     match read {
         Ok(rows) => format!("{rows}\n"),
         Err((3, _)) => "[]\n".into(),
@@ -127,7 +160,7 @@ fn runs_all_fill(p: &Pass, dir: &str, all: &Path) -> String {
             String::new()
         }
         Err(_) => {
-            p.unreadable(&format!("run ledger ({})", base_name(dir)));
+            p.unreadable(&format!("run ledger ({name})"));
             String::new()
         }
     }
@@ -278,7 +311,7 @@ fn fold_gates(dir: &str, oid: &str, runs: &[GateRun]) -> Gates {
 /// workflow_dispatch run, which never appears in a PR's statusCheckRollup, so a PR whose Checks
 /// passed read green while its gate was queued or red (#1175, #1180). Each FLEET_GATE_WORKFLOWS
 /// workflow's newest dispatched run on a commit the PR head holds (a reused slot branch's old runs
-/// are on commits it does not) counts as a check, by CI_JQ's order: running is PENDING, else a red is
+/// are on commits it does not) counts as a check, by pr_ci.rs's order: running is PENDING, else a red is
 /// FAIL. A run decides by src/streaks.rs's conclusions, so a cancelled, skipped or stale one decides
 /// nothing, as gate-line.py passes over a cancelled one, and so does a red the ledger stamped
 /// setupOnly (a checkout fetch or runner hook failed, no test did: ar-8046). Whether an older gate
@@ -394,28 +427,6 @@ fn job_facts(p: &Pass, dir: &str, id: &str) -> Option<Value> {
     json::parse(&out).or(Some(Value::Null))
 }
 
-/// The job's facts pass pr-ci.sh's `job_unstarted` (failed having run no step): a bridge until
-/// that lib is ported, so the rule stays in its one home, which infra reads too (ar-8513).
-fn job_unstarted(lib: &str, facts: &Value) -> bool {
-    let child = crate::spawn(
-        Command::new("bash")
-            .args([
-                "-c",
-                r#". "$1" && jq -e "$CI_JQ"' job_unstarted' >/dev/null"#,
-                "_",
-                lib,
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null()),
-    );
-    let Ok(mut child) = child else { return false };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(facts.to_json().as_bytes());
-    }
-    child.wait().is_ok_and(|s| s.success())
-}
-
 /// Every red check is an Actions job that failed having run no steps: it never started (an Actions
 /// billing or spending-limit block, a runner outage), so no code of the PR's is red and a fix cannot
 /// exist (2026-11-16 private#945 read STALLED "CI red" with 0 steps on every job). A check that is
@@ -424,8 +435,7 @@ fn jobs_unstarted(p: &Pass, dir: &str, jobs: &str) -> bool {
     if matches!(jobs, "" | "-") {
         return false;
     }
-    job_ids(jobs)
-        .all(|id| id != "-" && job_facts(p, dir, id).is_some_and(|f| job_unstarted(p.ci_lib, &f)))
+    job_ids(jobs).all(|id| id != "-" && job_facts(p, dir, id).is_some_and(|f| job_unstarted(&f)))
 }
 
 /// The failed steps of a job's facts, `-` for none; None when the facts hold no step list.
@@ -564,7 +574,7 @@ pub struct OpenCi<'a> {
 /// branch does not share. A PR queued for the landing slot (queued_in) waits as a queued gate shell
 /// does: a red that is only the gate line is the slot refusing it, and any other red is the PR's own
 /// (ar-1285). A PR whose item waits on an `after:` item that is not done (`chain`, chain_hold) waits
-/// the same way: its gate is not dispatched until that item lands (ar-4314), and so does one the
+/// the same way: the queue holds it until that item lands (ar-4314), and so does one the
 /// slot holder refused (slot_refuser, ar-3596): when that refusal alone turns its FAIL to PENDING
 /// (no gate on its head runs), the holder goes in `<prs_key>.refused` for pr_wait. A red whose jobs
 /// ran no steps is NOSTART. A checkout that lands on Forgejo (forge_of) has Forgejo task ids in
@@ -610,6 +620,54 @@ pub fn open_pr_ci(p: &Pass, o: &OpenCi) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_forgejo_repo_is_keyed_without_its_host_and_no_other_shape_is() {
+        assert_eq!(
+            forgejo_ledger("forge.test/o/r").as_deref(),
+            Some("forgejo:o/r")
+        );
+        assert_eq!(forgejo_ledger("o/r"), None);
+    }
+
+    /// ar-2727: a Forgejo-canonical checkout's branch runs come from the ledger under its Forgejo
+    /// repo, not origin, the GitHub mirror the ledger does not sync. main_health reads the same
+    /// file: health.rs a_forgejo_canonical_main_reads_its_forgejo_run_ledger.
+    #[test]
+    fn branch_runs_reads_a_forgejo_canonical_checkouts_ledger_not_origins() {
+        use super::super::fills::tests::{calls, pass, sync};
+        use super::super::git::tests::{forgejo_clone, seed_forge};
+        use super::super::health::tests::forgejo_red_main;
+        let s = crate::test_util::Scratch::new("runs-fj");
+        let (wt, _) = forgejo_clone(&s);
+        let d = wt.to_str().unwrap();
+        forgejo_red_main(&s, &wt);
+        let ss = sync(
+            &s.0,
+            &format!(
+                "[ \"$1 $2\" = 'runs forgejo:o/r' ] && {{ cat '{}'; exit 0; }}\nexit 3",
+                s.0.join("fj-runs.json").display()
+            ),
+        );
+        let runs = |forge: &str| {
+            let c = crate::test_util::Scratch::new("runs-fj-pass");
+            let cache = c.0.to_str().unwrap();
+            seed_forge(cache, d, forge);
+            let rows = branch_runs(&pass(cache, &ss), d, "master").unwrap();
+            json::parse(&rows).map_or(usize::MAX, |v| v.items().len())
+        };
+        assert_eq!(runs("forgejo fj.example/o/r"), 2);
+        assert!(
+            calls(&s.0).lines().any(|l| l == "runs forgejo:o/r"),
+            "{}",
+            calls(&s.0)
+        );
+        // NEGATIVE CONTROL: landing on origin, whose ledger has no runs, the branch has none.
+        std::fs::write(s.0.join("calls"), "").unwrap();
+        assert_eq!(runs("origin"), 0);
+        assert!(calls(&s.0).starts_with("runs "), "{}", calls(&s.0));
+        assert!(!calls(&s.0).contains("forgejo:"), "{}", calls(&s.0));
+    }
 
     fn run(wf: &str, status: &str, concl: &str, sha: &str, at: &str, event: &str) -> String {
         format!(

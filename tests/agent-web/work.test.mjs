@@ -58,7 +58,7 @@ test("a row reads type, the work, project, PR, status, plan, cost and time, and 
   assert.match(h, /fix &lt;it&gt;/);
   assert.match(h, /<a href="https:\/\/x\/7"[^>]*>notes#7<\/a>/);
   assert.match(h, /<div class="kb-phead"><h2 class="sec" id="sec-work">Work <span class="n">2 of 3<\/span><\/h2>/);
-  assert.match(h, /<a href="#tasks\?q=stage:backlog">Tasks<\/a> tab/);
+  assert.doesNotMatch(h, /Not started yet|stage:backlog/, "no caption under the table: the backlog is the Tasks tab's");
 });
 
 test("an unread source is an error card above the rows, and an empty window says so", () => {

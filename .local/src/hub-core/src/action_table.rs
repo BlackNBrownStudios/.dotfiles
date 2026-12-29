@@ -1,14 +1,14 @@
 //! The one typed action table: every control the human is handed as a CLI command is a row here
 //! (name, label, typed params, confirm, the record it sits on), and both the hub TUI and
-//! agent-web run it through [`run`], so an action has one write path and one set of refusals.
+//! agent-web run it through [`run`], so an action has one write path, one set of refusals and one audit writer ([`run`]).
 //! A row's build is the argv of the command that already owns the verb, never a write of its own
 //! (`session_actions` runs it without a shell). agent-web's `POST /api/action/{name}` is a thin
 //! route over [`run`]; a free "run a command" box is not an option.
 //!
 //! A row is a `do` (it runs the commands that own a verb) or a `view` (a read-only status, no
-//! confirm, composed from the readers that own the data). The `agent-action` bin is the CLI reader
-//! of the same rows (`agentctl <action>` falls through to it), so a row runs the same from a
-//! terminal, the hub TUI and agent-web.
+//! confirm, composed from the readers that own the data). `kblab <noun> <verb>` (the kblab crate)
+//! is the CLI reader of the same rows, placed by each row's audit `noun` and `verb`, so a row runs
+//! the same from a terminal, the hub TUI and agent-web.
 //!
 //! The rows are the session actions (`session_actions::Action`, which words them), the briefing's
 //! batch take, holds (any resource) and a runner's budget raise, then each later
@@ -16,8 +16,8 @@
 //! where a dispatch or shepherd pass is its runner's Run now and has no row of its own; P5:
 //! Sentinel's and the pager's, `watch-companion-loop` and `agent-notify`; P6: the session and fleet
 //! rows of `sessions`; P7: the project, setting and lease rows; P8: the notes capture rows, `notes`;
-//! P10 and P9: the intake view and the intake review's rows, `intake`), each `do` row with the CLI
-//! it replaces in `cli`.
+//! P10 and P9: the intake view and the intake review's rows, `intake`; the kblab plan's P6: agent-web's
+//! queue and settings writes, `write_rows`), each `do` row with the CLI it replaces in `cli`.
 //! `every_hint_that_names_a_cli_has_a_row` fails when a hub-core hint tells the human to
 //! run a CLI command that has no row and is not on its `PENDING` list.
 
@@ -28,8 +28,12 @@ use serde::Serialize;
 use crate::session_actions::{self as sa, Action, Fail, Failure, Runner, Snapshot, Step};
 use crate::settings_live::{self, Holds};
 
+mod audited;
 mod intake;
 mod notes;
+#[cfg(test)]
+use audited::action as audit_action;
+pub use audited::{refuse_unknown, Audit};
 mod sessions;
 pub use sessions::{snapshot_status, SnapshotStatus};
 
@@ -53,6 +57,12 @@ pub enum Record {
     Dispatch,
     /// One queue item, by its slug.
     Item,
+    /// One task on a project board.
+    Board,
+    /// An ask waiting for the human.
+    Ask,
+    /// A proposal awaiting a decision.
+    Proposal,
     /// One line the shepherd says is due.
     Due,
     /// One Sentinel watch.
@@ -65,6 +75,8 @@ pub enum Record {
     Project,
     /// A key of the settings registry: `target` is the key.
     Setting,
+    /// One app's feature flag in the flags repo: `target` is `<app>/<NAME>`.
+    Flag,
     /// The fleet lease (`fleet-lease`): one per fleet, so no target.
     Lease,
     /// The fleet as a whole: the Sessions tab's head (a spin-down and back up).
@@ -119,6 +131,11 @@ pub enum Kind {
     /// One line of free text up to `TEXT_MAX` (a capture, a title, a note's line as the page
     /// read it): no control character but a tab.
     Line,
+    /// Board text without a length cap; the board writer checks which fields accept lines.
+    BoardText,
+    /// Free text over several lines up to `BODY_MAX` (a queue item's task as the human typed
+    /// it): no control character but a newline, a carriage return or a tab.
+    Body,
     /// A switch: present as `1`, else absent.
     Flag,
     /// An intake line's kept answer, as `agentctl-inbox-triage --report` prints it: ten
@@ -135,6 +152,29 @@ pub struct Param {
     pub required: bool,
 }
 
+/// A param the caller may leave out.
+pub(crate) const fn opt(name: &'static str, kind: Kind) -> Param {
+    Param {
+        name,
+        kind,
+        required: false,
+    }
+}
+
+/// A param the caller must give.
+pub(crate) const fn req(name: &'static str, kind: Kind) -> Param {
+    Param {
+        name,
+        kind,
+        required: true,
+    }
+}
+
+/// A param as the request sent it, or empty: the writer words what an empty one means.
+pub(crate) fn arg(a: &Args, name: &str) -> String {
+    a.get(name).cloned().unwrap_or_default()
+}
+
 /// What a row's build reads: the runner, its sessions read, a runner's conf KIND, the clock, the
 /// holds, the fleet state's sessions and a session's cwd (a test, or the hub's fake, swaps each).
 pub struct Ctx<'a> {
@@ -146,6 +186,9 @@ pub struct Ctx<'a> {
     pub holds: fn() -> Holds,
     pub state: fn() -> Vec<serde_json::Value>,
     pub cwd_of: fn(&str) -> Option<String>,
+    /// Who is asking, when the run is to be recorded on the audit log (`Ctx::audited`): the one
+    /// writer of a row's line is [`run`], so no surface builds one.
+    pub audit: Option<Audit<'a>>,
 }
 
 impl<'a> Ctx<'a> {
@@ -158,6 +201,7 @@ impl<'a> Ctx<'a> {
             holds: settings_live::holds_now,
             state: sessions::fleet_state,
             cwd_of: sessions::cwd_of,
+            audit: None,
         }
     }
 }
@@ -196,7 +240,7 @@ pub struct Def {
 }
 
 impl Def {
-    /// `view` or `do`, as `agent-action list` prints it.
+    /// `view` or `do`, as `kblab <noun> <verb> --help` prints it.
     pub fn kind(&self) -> &'static str {
         match self.build {
             Build::Do(_) => "do",
@@ -209,37 +253,18 @@ impl Def {
     }
 }
 
-const TARGET: Param = Param {
-    name: "target",
-    kind: Kind::Target,
-    required: true,
-};
-const ACCOUNT: Param = Param {
-    name: "account",
-    kind: Kind::Word,
-    required: true,
-};
+const TARGET: Param = req("target", Kind::Target);
+const ACCOUNT: Param = req("account", Kind::Word);
 const ON_SESSION: &[Param] = &[TARGET];
 const ON_SESSION_TO_ACCOUNT: &[Param] = &[TARGET, ACCOUNT];
 /// A watch by its file name, which `watch-companion-loop` checks against its registry.
-const WATCH: Param = Param {
-    name: "target",
-    kind: Kind::Word,
-    required: true,
-};
+const WATCH: Param = req("target", Kind::Word);
 /// The watch to recheck, or none for every tripped one.
 const WATCH_OR_TRIPPED: &[Param] = &[Param {
     required: false,
     ..WATCH
 }];
-const WATCH_BY_PR: &[Param] = &[
-    WATCH,
-    Param {
-        name: "pr",
-        kind: Kind::Pr,
-        required: true,
-    },
-];
+const WATCH_BY_PR: &[Param] = &[WATCH, req("pr", Kind::Pr)];
 
 fn session_def(a: Action) -> Def {
     Def {
@@ -266,25 +291,16 @@ fn session_def(a: Action) -> Def {
             Action::Park => &["claude-acct park"],
             Action::Unpark => &["claude-acct unpark"],
             Action::Move => &["claude-acct move"],
-            Action::Cancel => &["agent-queue cancel"],
+            Action::Cancel => &["agent-queue drop"],
             Action::Interrupt | Action::Stop | Action::ApprovePlan => &[],
         },
         build: Build::Do(build_session),
     }
 }
 
-/// Plan the session action against the sessions as they are now, so the target and the account
-/// are checked against now and not the list on the page.
 fn build_session(def: &Def, args: &Args, ctx: &Ctx) -> Result<Vec<Step>, String> {
     let action = Action::parse(def.name).ok_or_else(|| format!("no action {}", def.name))?;
-    let snap = (ctx.gather)(ctx.runner);
-    sa::plan(
-        action,
-        &args["target"],
-        args.get("account").map(String::as_str),
-        &snap.sessions(),
-        &snap.accounts,
-    )
+    sessions::planned(action, args, ctx)
 }
 
 /// A command that stops the action when it fails.
@@ -296,32 +312,12 @@ fn cmd(argv: &[&str]) -> Step {
     }
 }
 
-const NAME: Param = Param {
-    name: "target",
-    kind: Kind::Word,
-    required: true,
-};
+const NAME: Param = req("target", Kind::Word);
 const ON_NAME: &[Param] = &[NAME];
-const SERVER: Param = Param {
-    name: "server",
-    kind: Kind::Word,
-    required: false,
-};
-const LINE: Param = Param {
-    name: "line",
-    kind: Kind::Text,
-    required: true,
-};
-const WHY: Param = Param {
-    name: "why",
-    kind: Kind::Text,
-    required: true,
-};
-const TEXT: Param = Param {
-    name: "text",
-    kind: Kind::Text,
-    required: true,
-};
+const SERVER: Param = opt("server", Kind::Word);
+const LINE: Param = req("line", Kind::Text);
+const WHY: Param = req("why", Kind::Text);
+const TEXT: Param = req("text", Kind::Text);
 
 /// Run now: a oneshot runner's pass starts without waiting for it to end (the page answers at
 /// once and the runner page shows the run); a persistent one is restarted, which is how its next
@@ -605,64 +601,17 @@ fn sentinel_rows() -> [Def; 4] {
 }
 
 /// The project's name and its notes profile, which every `notes projects` row takes.
-const ON_PROJECT: [Param; 2] = [
-    Param {
-        name: "target",
-        kind: Kind::Word,
-        required: true,
-    },
-    Param {
-        name: "profile",
-        kind: Kind::Word,
-        required: true,
-    },
-];
+const ON_PROJECT: [Param; 2] = [req("target", Kind::Word), req("profile", Kind::Word)];
 const SPRINT_LOCK: &[Param] = &[
     ON_PROJECT[0],
     ON_PROJECT[1],
-    Param {
-        name: "hours",
-        kind: Kind::Hours,
-        required: true,
-    },
-    Param {
-        name: "queue",
-        kind: Kind::Word,
-        required: false,
-    },
+    req("hours", Kind::Hours),
+    opt("queue", Kind::Word),
 ];
-const STAGE: &[Param] = &[
-    ON_PROJECT[0],
-    ON_PROJECT[1],
-    Param {
-        name: "stage",
-        kind: Kind::Word,
-        required: true,
-    },
-];
-const TARGET_PROMISE: &[Param] = &[
-    ON_PROJECT[0],
-    ON_PROJECT[1],
-    Param {
-        name: "promise",
-        kind: Kind::Target,
-        required: true,
-    },
-];
-const RELEASE: &[Param] = &[
-    ON_PROJECT[0],
-    ON_PROJECT[1],
-    Param {
-        name: "level",
-        kind: Kind::Word,
-        required: false,
-    },
-];
-const ON_SETTING: &[Param] = &[Param {
-    name: "target",
-    kind: Kind::Word,
-    required: true,
-}];
+const STAGE: &[Param] = &[ON_PROJECT[0], ON_PROJECT[1], req("stage", Kind::Word)];
+const TARGET_PROMISE: &[Param] = &[ON_PROJECT[0], ON_PROJECT[1], req("promise", Kind::Target)];
+const RELEASE: &[Param] = &[ON_PROJECT[0], ON_PROJECT[1], opt("level", Kind::Word)];
+const ON_SETTING: &[Param] = &[req("target", Kind::Word)];
 
 /// The `queue` of a sprint lock that queues the patch after the last sprint queued, rather than
 /// naming a version (`--queue` with no value).
@@ -838,8 +787,12 @@ fn project_and_setting_rows() -> Vec<Def> {
     ]
 }
 
+mod ask_rows;
+mod board_rows;
 mod hold_rows;
 mod item_rows;
+mod write_rows;
+pub use board_rows::board_write;
 
 /// Every action, in the order a page lists them.
 pub fn table() -> Vec<Def> {
@@ -854,6 +807,9 @@ pub fn table() -> Vec<Def> {
     t.extend(project_and_setting_rows());
     t.extend(intake::rows());
     t.extend(notes::rows());
+    t.extend(write_rows::rows());
+    t.extend(board_rows::rows());
+    t.extend(ask_rows::rows());
     t
 }
 
@@ -862,15 +818,13 @@ pub fn find(name: &str) -> Option<Def> {
     table().into_iter().find(|d| d.name == name)
 }
 
-/// The audit action of a run (`session.parked`), for the log both surfaces write.
-pub fn audit_action(def: &Def) -> String {
-    format!("{}.{}", def.noun, crate::audit::past(def.verb))
-}
-
 const VALUE_MAX: usize = 200;
 /// A due line can be long, and `fleet-shepherd skip` refuses one cut short; a Focus row with its
 /// tags and marker comment runs past `VALUE_MAX` too.
 const TEXT_MAX: usize = 2000;
+/// measured: human-filed queue item files under ~/.agent/queue, n=1998: p50 1048 bytes, p99
+/// 2856, max 4912 (2026-12-20); the cap leaves room for a pasted log over three times the max.
+const BODY_MAX: usize = 16000; // mechanism: a bound on one typed task body, kept well above any task the add dialog holds
 
 fn valid(kind: Kind, v: &str) -> bool {
     let line = |max: usize| v.chars().count() <= max && !v.chars().any(char::is_control);
@@ -882,6 +836,15 @@ fn valid(kind: Kind, v: &str) -> bool {
         Kind::Arg => line(VALUE_MAX) && sessions::is_arg(v),
         Kind::Line => {
             v.chars().count() <= TEXT_MAX && !v.chars().any(|c| c.is_control() && c != '\t')
+        }
+        Kind::BoardText => !v
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r')),
+        Kind::Body => {
+            v.chars().count() <= BODY_MAX
+                && !v
+                    .chars()
+                    .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
         }
         Kind::Flag => v == "1",
         Kind::Pr => is_pr(v),
@@ -945,8 +908,24 @@ fn checked(def: &Def, args: &Args) -> Result<Args, String> {
 /// Run one action: check the params, require the confirm, build the commands that own the verb
 /// and run them. The output of the ones that printed, or the first failure. A view row prints its
 /// status. A param, confirm or target refused is `Fail::Refused`; a command's failure keeps its
-/// own kind, and a view's is told apart by the commands it ran (`sa::Watched`).
+/// own kind, and a view's is told apart by the commands it ran (`sa::Watched`). A `do` row run
+/// under a [`Ctx`] that names who asks (`Ctx::audited`) writes its one audit line here, ok or
+/// failed; one refused for want of a confirm writes none.
 pub fn run(def: &Def, args: &Args, confirmed: bool, ctx: &Ctx) -> Result<String, Failure> {
+    let r = run_row(def, args, confirmed, ctx);
+    audited::record(def, args, confirmed, ctx, &r);
+    r
+}
+
+/// [`run`] the row named `name`; a name with no row is refused and recorded (`refuse_unknown`).
+pub fn run_named(name: &str, args: &Args, confirmed: bool, ctx: &Ctx) -> Result<String, Failure> {
+    match find(name) {
+        Some(def) => run(&def, args, confirmed, ctx),
+        None => Err(refuse_unknown(name, args, ctx)),
+    }
+}
+
+fn run_row(def: &Def, args: &Args, confirmed: bool, ctx: &Ctx) -> Result<String, Failure> {
     let refused = |e: String| Failure::new(Fail::Refused, e);
     let args = checked(def, args).map_err(refused)?;
     if def.confirm != Confirm::No && !confirmed {
@@ -968,9 +947,14 @@ pub fn run(def: &Def, args: &Args, confirmed: bool, ctx: &Ctx) -> Result<String,
 
 #[cfg(test)]
 mod tests {
+    mod ask_rows;
+    mod audit_rows;
+    mod board_rows;
     mod hints;
     mod hold_rows;
     mod item_rows;
+    mod notes_rows;
+    mod write_rows;
 
     use super::*;
     use std::cell::RefCell;
@@ -1351,99 +1335,5 @@ mod tests {
         };
         run(&find(name).unwrap(), &args(a), true, &ctx)?;
         Ok(fake.0.into_inner())
-    }
-
-    const DOT: [(&str, &str); 2] = [("target", "dotfiles"), ("profile", "personal")];
-
-    fn on_dot<'a>(more: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
-        DOT.iter().chain(more).copied().collect()
-    }
-
-    #[test]
-    fn a_sprint_lock_runs_notes_projects_commit_with_its_hours_and_queue() {
-        assert_eq!(
-            ran("sprint-lock", &on_dot(&[("hours", "4.5")])).unwrap(),
-            ["notes projects --commit dotfiles --profile personal --hours 4.5"]
-        );
-        assert_eq!(
-            ran(
-                "sprint-lock",
-                &on_dot(&[("hours", "24"), ("queue", "next")])
-            )
-            .unwrap(),
-            ["notes projects --commit dotfiles --profile personal --hours 24 --queue"]
-        );
-        assert_eq!(
-            ran(
-                "sprint-lock",
-                &on_dot(&[("hours", "24"), ("queue", "v0.5.5")])
-            )
-            .unwrap(),
-            ["notes projects --commit dotfiles --profile personal --hours 24 --queue v0.5.5"]
-        );
-        for bad in [
-            ("hours", "0"),
-            ("hours", "-3"),
-            ("hours", "inf"),
-            ("hours", "x"),
-            ("hours", "1e3"),
-            ("hours", "+4"),
-        ] {
-            assert!(ran("sprint-lock", &on_dot(&[bad])).is_err(), "{bad:?}");
-        }
-        assert!(ran("sprint-lock", &on_dot(&[("hours", "4"), ("queue", "soon")])).is_err());
-        assert!(
-            ran("sprint-lock", &[("target", "dotfiles"), ("hours", "4")])
-                .unwrap_err()
-                .contains("needs profile")
-        );
-    }
-
-    #[test]
-    fn stage_target_and_release_run_their_notes_projects_flag() {
-        assert_eq!(
-            ran("stage", &on_dot(&[("stage", "beta")])).unwrap(),
-            ["notes projects --stage dotfiles --profile personal --set beta"]
-        );
-        assert_eq!(
-            ran("target", &on_dot(&[("promise", "v0.6.0 2026-12-20")])).unwrap(),
-            ["notes projects --target dotfiles --profile personal --set v0.6.0 2026-12-20"]
-        );
-        assert_eq!(
-            ran("target", &on_dot(&[("promise", "none")])).unwrap(),
-            ["notes projects --target dotfiles --profile personal --set none"]
-        );
-        for bad in ["v0.6 2026-12-20", "v0.6.0 2026-13-01", "v0.6.0", "--set x"] {
-            assert!(
-                ran("target", &on_dot(&[("promise", bad)])).is_err(),
-                "{bad}"
-            );
-        }
-        assert_eq!(
-            ran("version-release", &DOT).unwrap(),
-            ["notes projects --release dotfiles --profile personal"]
-        );
-        assert_eq!(
-            ran("version-release", &on_dot(&[("level", "minor")])).unwrap(),
-            ["notes projects --release dotfiles --profile personal --minor"]
-        );
-        assert!(ran("version-release", &on_dot(&[("level", "force")])).is_err());
-        assert!(ran("stage", &on_dot(&[("stage", "--force")])).is_err());
-        assert_eq!(find("version-release").unwrap().confirm, Confirm::Twice);
-    }
-
-    #[test]
-    fn promote_and_renew_run_their_one_cli() {
-        assert_eq!(
-            ran("promote", &[("target", "pace.PACE_SLACK_PCT")]).unwrap(),
-            ["settings promote pace.PACE_SLACK_PCT"]
-        );
-        assert!(ran("promote", &[("target", "-x")]).is_err());
-        assert_eq!(
-            ran("renew", &[]).unwrap(),
-            ["fleet-lease renew", "fleet-lease status"]
-        );
-        assert_eq!(find("renew").unwrap().confirm, Confirm::Once);
-        assert!(ran("renew", &[("target", "x")]).is_err());
     }
 }

@@ -363,11 +363,38 @@ EOF2
   assert_output --partial 'declares no stage'
 }
 
-@test "a repo the map names but this machine has not cloned is not judged" {
+@test "a repo the map names but this machine has not cloned is read from a shallow mirror of its forge" {
+  origin_repo
   mv "$REPO" "$HOME/moved"
+  # With no forge slug there is nothing to fetch it from, so it is not judged.
   run "$CHECK" shooter
   assert_failure 2
-  assert_output --partial 'is not checked out here'
+  assert_output --partial 'no forgejo or github slug'
+  jq '.trackers["games-canon"].github = "o/games"' "$PROJECT_MAP_FILE" > "$PROJECT_MAP_FILE.new" && mv "$PROJECT_MAP_FILE.new" "$PROJECT_MAP_FILE"
+  # github.com resolves to the local bare origin, over file:// so --depth applies.
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$HOME/origin.git.insteadOf" GIT_CONFIG_VALUE_0=https://github.com/o/games.git
+  export STAGE_CHECK_MIRRORS="$HOME/mirrors"
+  run "$CHECK" shooter
+  refute_output --partial 'not checked out here'
+  assert_line --regexp '^PASS +dev +A doc on origin$'
+  assert_line --regexp '^PASS +dev +Its text on origin$'
+  assert_line --regexp '^PASS +dev +Its path on origin$'
+  assert_line --regexp '^PASS +dev +A grep on origin$'
+  assert_line --regexp '^FAIL +dev +A doc nowhere$'
+  # NEGATIVE CONTROL: a predicate runs from an empty dir, never the bare mirror, so a working-tree
+  # read of the README that is on origin reads as missing.
+  assert_line --regexp '^FAIL +dev +A README where the project lives$'
+  assert_equal "$(git -C "$HOME/mirrors/games-canon/games" rev-parse --is-shallow-repository)" true
+  # Each run fetches, so a doc removed on origin fails on the next run.
+  git clone -q "$HOME/origin.git" "$HOME/other"
+  git -C "$HOME/other" rm -q Assets/Games/Shooter/docs/x.md && git -C "$HOME/other" -c user.name=t -c user.email=t@t commit -qm rm && git -C "$HOME/other" push -q origin main
+  run "$CHECK" shooter
+  assert_line --regexp '^FAIL +dev +A doc on origin$'
+  # A failed fetch is not judged from the mirror it left.
+  rm -rf "$HOME/origin.git"
+  run "$CHECK" shooter
+  assert_failure 2
+  assert_output --partial 'the fetch of https://github.com/o/games.git'
 }
 
 @test "a missing project folder reports stage gaps without borrowing repo or lab files" {

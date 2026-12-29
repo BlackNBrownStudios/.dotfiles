@@ -242,7 +242,7 @@ fn a_pool_with_no_pod_holds_its_labels_for_its_forge_and_scope() {
         "light/arc-repo-dotfiles,self-hosted | docker | heavy"
     );
     // ar-6935: a pool is no machine, so a job only a pool fits is no machine's next and makes no
-    // machine row (one with no reading read `no data` on Home's Health card).
+    // machine row (one with no reading read `no data` on the Health card).
     i.ci = ci;
     let next = next_by_host(&i);
     let (machines, _) = crate::machines::build(&i);
@@ -537,7 +537,6 @@ fn a_reservation_pod_is_reserved_cpu_on_its_row_and_a_down_node_says_so() {
         vec![
             crate::jobpods::tests::node_state("tuf-b550", "NotReady"),
             crate::jobpods::tests::node_state("tuf-b550", "cordoned"),
-            crate::jobpods::tests::node_state("tuf-b550", "off for CI"),
         ],
     );
     i.derive();
@@ -552,7 +551,7 @@ fn a_reservation_pod_is_reserved_cpu_on_its_row_and_a_down_node_says_so() {
     assert_eq!(ms.booked.unwrap().cell(), "11.7/32 23G/92G");
     assert_eq!((tuf.busy, tuf.work.len()), (0, 0));
     assert_eq!(tuf.booked.unwrap().cell(), "7.4/32 21G/63G");
-    assert_eq!(tuf.state, "NotReady, off for CI, cordoned");
+    assert_eq!(tuf.state, "NotReady, cordoned");
     assert!(!ms.state.contains("NotReady"), "{}", ms.state);
     assert_eq!(
         g.busy, 2,
@@ -686,4 +685,12 @@ fn the_glance_serves_its_head_and_waiting_lines_as_strings() {
     );
     let json = serde_json::to_value(g).unwrap();
     assert_eq!(json["head"]["text"], g.head.text());
+    // agent-web's one row: the jobs and the runners, nothing the page's tables repeat (ar-11133).
+    assert_eq!(
+        json["line"]["text"],
+        format!(
+            "1 running, 2 waiting (oldest 15m), {} runners up",
+            g.up_line()
+        )
+    );
 }

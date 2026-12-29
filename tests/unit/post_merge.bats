@@ -2,7 +2,7 @@
 # .githooks/post-merge restarts noctalia.service when a merge in the stowed checkout changed the
 # Noctalia plugins: Noctalia's hot reload misses a file git replaced, so without the restart a
 # pulled chip.luau never loads. It also reloads systemd --user when a merge changed a user unit,
-# reloads a running sketchybar when a merge changed its config, and re-renders a missing generated theme file, and a merge anywhere else does none of these. Each test merges in a throwaway repo with a stub systemctl.
+# reloads a running sketchybar when a merge changed its config, renders Codex's hooks when a merge changed them, and re-renders a missing generated theme file, and a merge anywhere else does none of these. Each test merges in a throwaway repo with a stub systemctl.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -16,7 +16,8 @@ setup() {
   chmod +x "$SANDBOX/bin/sketchybar"
   REPO="$SANDBOX/repo"
   git init -q -b main "$REPO"
-  git -C "$REPO" config user.email t@t && git -C "$REPO" config user.name t
+  # not in the repo's config: its pre-commit refuses a clone-local identity (local-identity)
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
   git -C "$REPO" config core.hooksPath "$REPO_ROOT/.githooks"
   mkdir -p "$REPO/.local/share/noctalia/plugins/dotfiles-chips" "$REPO/docs" "$REPO/.config/systemd/user" "$REPO/.config/environment.d"
   echo one > "$REPO/.local/share/noctalia/plugins/dotfiles-chips/chip.luau"
@@ -25,6 +26,11 @@ setup() {
   echo one > "$REPO/.config/environment.d/10-path.conf"
   mkdir -p "$REPO/.config/sketchybar"
   echo one > "$REPO/.config/sketchybar/sketchybarrc"
+  mkdir -p "$REPO/.config/codex" "$HOME/.codex"
+  unset CODEX_HOME
+  echo one > "$REPO/.config/codex/hooks.json"
+  printf '#!/bin/sh\necho "codex-sync $(cat "$DOTFILES/.config/codex/hooks.json")" >> "$FX/calls.log"\nexit "${SYNC_RC:-0}"\n' > "$REPO/.config/codex/sync-codex-home.sh"
+  chmod +x "$REPO/.config/codex/sync-codex-home.sh"
   git -C "$REPO" add -A && git -C "$REPO" commit -qm base
   export DOTFILES="$REPO"
 }
@@ -126,6 +132,33 @@ reloads() { grep -c 'systemctl --user daemon-reload' "$FX/calls.log" || true; }
   run merge_change .config/systemd/user/demo.service
   assert_success
   assert_output --partial 'daemon-reload failed; run it by hand'
+}
+
+codex_syncs() { grep -c '^codex-sync' "$FX/calls.log" || true; }
+
+@test "a merge that changes Codex's hooks renders the merged file for it (ar-11360)" {
+  run merge_change .config/codex/hooks.json
+  assert_success
+  grep -qx 'codex-sync two' "$FX/calls.log"
+  [ "$(codex_syncs)" = 1 ]
+}
+
+@test "a merge that leaves Codex's hooks alone, or on a host with no Codex, renders nothing" {
+  run merge_change docs/desk.md
+  assert_success
+  [ "$(codex_syncs)" = 0 ]
+  git -C "$REPO" branch -q -d change
+  rmdir "$HOME/.codex"
+  run merge_change .config/codex/hooks.json
+  assert_success
+  [ "$(codex_syncs)" = 0 ]
+}
+
+@test "a failed Codex sync says so and does not fail the merge" {
+  export SYNC_RC=1
+  run merge_change .config/codex/hooks.json
+  assert_success
+  assert_output --partial 'Codex sync failed'
 }
 
 # theme_switch_stub <root>: a theme-switch under <root> that logs its call instead of rendering.

@@ -5,14 +5,14 @@ use std::fs;
 
 /// The parent each open row of one project dir names in `#of/<id>` (lower-cased), in any
 /// release: the feed's rows hold only the open version, but a row aimed at a
-/// later one still holds its parent open (`settle_children`). An epic's verify names its epic
-/// without being its child ([`crate::epics::is_epic_check`]), so it is left out.
+/// later one, or one in `## Waiting`, still holds its parent open (`settle_children`). An epic's
+/// verify names its epic without being its child ([`crate::epics::is_epic_check`]), so it is left out.
 pub(super) fn open_parents(dir: &std::path::Path) -> Vec<String> {
     project_tasks::task_sheet(dir)
         .and_then(|path| fs::read_to_string(path).ok())
         .into_iter()
         .flat_map(|content| {
-            sheet::open_rows(&content)
+            sheet::identity_rows(&content)
                 .into_iter()
                 .filter(|(_, l)| !crate::epics::is_epic_check(l))
                 .filter_map(|(_, l)| crate::epics::parent_of(l))

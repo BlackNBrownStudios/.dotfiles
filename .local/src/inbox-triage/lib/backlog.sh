@@ -75,7 +75,7 @@ answers_done() {
 
 # The rows board automation may touch: none of a profile with `automation = false`.
 managed_board() { jq -c '.rows |= map(select(.automation != false)) | .projects |= map(select(.automation != false))
-  | .later |= ((. // []) | map(select(.automation != false)))'; }
+  | (.later, .waiting) |= ((. // []) | map(select(.automation != false)))'; }
 
 # lane_batches <batch fn> <rows json>: each project and lane's rows, the most first, go to
 # `<batch fn> <project> <lane> <batch json>` in batches budget_batch sizes; a capped call is retried
@@ -107,3 +107,4 @@ lane_batches() {
   [ "$rc" = 0 ] && [ "$BUDGET_STOP" = 1 ] && rc="$EX_BUDGET"
   return "$rc"
 }
+# Rust or bash: Rust, notes-cli: the router parses and files board lines, which notes-cli owns, and repeats that parse in jq | carried by: outbox: inbox-triage asks and backlog passes in Rust | system: notes

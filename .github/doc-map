@@ -5,7 +5,7 @@
 # The intake gate: its doors, pause and holds are the intake rows of the settings doc.
 .local/src/notes-cli/src/gate.rs .local/src/docs/settings.md
 # The settings registry and its readers.
-.local/lib/settings.sh .local/src/docs/settings.md
+.local/src/agent-core/src/settings.rs .local/src/docs/settings.md
 .local/bin/settings .local/src/docs/settings.md
 # A stage's hold is its one switch (settings.md, Stage switches).
 .local/lib/stage-hold.sh .local/src/docs/settings.md
@@ -14,3 +14,6 @@
 .local/lib/priority.sh .local/src/docs/priority.md
 # gate-guard's own rules are summed up in ci.md, Gate correctness.
 .local/bin/gate-guard .local/src/docs/ci.md
+# The list store verbs: the registry and its check.
+.config/notes/stores.json .local/src/docs/stores.md
+.local/bin/store-verbs-check .local/src/docs/stores.md

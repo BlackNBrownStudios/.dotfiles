@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # lib/human-ask.sh: the one home of "did the human ask for this", read by agent-queue and fleet-dispatch.
-# The item tests are written twice, in jq (dispatch) and in shell (agent-queue's cancel guard), so the first
+# The item tests are written twice, in jq (dispatch) and in shell (agent-queue's drop guard), so the first
 # test holds the two to one truth table; the rest pin each predicate. The caller questions are lib/caller.sh's
 # (tests/unit/caller_lib.bats).
 
@@ -50,21 +50,6 @@ jq_item() { . "$LIB"; jq -c "$HUMAN_ASK_JQ"" $2" <<<"$1"; }
   run jq_item '{"tags":"x requested"}' 'human_ask'
   assert_output true
   run jq_item '{"tags":"x"}' 'human_ask'
-  assert_output false
-}
-
-@test "human_ask: urgent and plan items count only from the human, and a missing from is the human's" {
-  run jq_item '{"priority":"urgent","from":"item:a"}' '[human_urgent_item, human_plan_item]'
-  assert_output '[false,false]'
-  run jq_item '{"priority":"urgent"}' 'human_urgent_item'
-  assert_output true
-  run jq_item '{"priority":"high","from":"human"}' 'human_urgent_item'
-  assert_output false
-  run jq_item '{"plan":"/p.md","from":"human"}' 'human_plan_item'
-  assert_output true
-  run jq_item '{"plan":"/p.md","from":"session"}' 'human_plan_item'
-  assert_output false
-  run jq_item '{"from":"human"}' 'human_plan_item'
   assert_output false
 }
 

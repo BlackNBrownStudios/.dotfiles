@@ -38,7 +38,7 @@ rollup_setup() {
   : > "$NOTES_FIXTURE/rows.agent-runtime.agent"
 }
 
-# rcause <kind> <cause> -- the cause a rollup row of that kind and cause carries, as rollup_cause gives it
+# rcause <kind> <cause> -- the cause a rollup row of that kind and cause carries, as the rollup-trainee, rollup-ends and rollup-events ops give it
 rcause() { printf 'cause:rollup:%s:%s origin:fleet-dispatch' "$1" "$(printf '%s' "$2" | sha1sum | cut -c1-12)"; }
 
 # lane_event <lane> <event> <class> <candidate> [days ago] -- one line of model-lane's demotions.jsonl
@@ -139,7 +139,7 @@ lane_event() {
 @test "start --item of a validate item stacked on another repo's open PR cuts its worktree in that PR's repo (ar-2940)" {
   stacked_pair
   project tools alpha "$SANDBOX/repos/tools"
-  # Real checkouts: stack_base tells repos apart by their git common dir, and moves nothing it cannot read.
+  # Real checkouts: store stack-base tells repos apart by their git common dir, and moves nothing it cannot read.
   mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/tools"
   git init -q "$SANDBOX/repos/game"; git init -q "$SANDBOX/repos/tools"
   git -C "$SANDBOX/repos/tools" remote add origin git@github.com:Org/tools.git
@@ -393,6 +393,39 @@ lane_event() {
   assert_output 'rollup: no new cause since '"$(date -u -d '7 days ago' +%F)"
 }
 
+# ar-11268: three script jobs (deploy steps, a release cut) closed failed by fleet-dispatch's job reap, with no
+# --end, filed "runs end on stopped" for claude:-. A job runs no model, and one whose runner sets JOB_FAIL=session
+# opens its own session when it fails; a job whose runner does not still counts.
+@test "rollup: three failed jobs of a JOB_FAIL=session runner file no fix(runs) row; three of another runner, or three failed sessions, do" {
+  rollup_setup
+  mkdir -p "$SANDBOX/agents"
+  printf 'NAME=deploy-step\nKIND=oneshot\nEFFECT=none\nJOB_FAIL=session\n' > "$SANDBOX/agents/deploy-step.conf"
+  export AGENTCTL_CONF_DIR="$SANDBOX/agents"
+  for i in 1 2 3; do
+    agent-queue add --project agent-runtime --mode job --run "deploy-step job-$i" --slug job-$i >/dev/null
+    agent-queue move job-$i done --status failed --why "runner deploy-step ended FAILED" >/dev/null
+  done
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  refute_output --partial 'fix(runs)'
+  run grep -F 'fix(runs): ' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  # NEGATIVE CONTROL: the same jobs once their runner files no session are a cause.
+  sed -i '/^JOB_FAIL=/d' "$SANDBOX/agents/deploy-step.conf"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup --dry
+  assert_success
+  assert_output --partial 'runs end on failed (3 since'
+  # NEGATIVE CONTROL: three failed closes from model sessions are a cause.
+  printf 'JOB_FAIL=session\n' >> "$SANDBOX/agents/deploy-step.conf"
+  for i in 1 2 3; do
+    agent-queue add --project agent-runtime --slug s-$i "session $i" >/dev/null
+    agent-queue move s-$i done --status failed --why "the gate stayed red" >/dev/null
+  done
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  assert_output --partial 'runs end on failed (3 since'
+}
+
 @test "rollup: a model-lane demote or retire files one row on its first night, joins the open row after, and a promote after it files none" {
   rollup_setup
   lane_event opus demoted fix/m claude:sonnet 1
@@ -454,6 +487,15 @@ lane_event() {
   refute_output --partial 'ended its wait on the checks'
 }
 
+# vbrief [--forgejo <host/owner/repo>] [--partial] -- the brief fleet-dispatch validate files for fix-crash's o/game#12, each
+# call at a head of its own (a live review item for one head is not filed twice)
+vbrief() {
+  echo >> "$SANDBOX/vbrief.n"
+  local h; h=$(printf '%08x0123' "$(wc -l < "$SANDBOX/vbrief.n")")
+  "$REPO_ROOT/.local/bin/fleet-dispatch" validate fix-crash --pr o/game#12 --head "$h" --why critical "$@" 2>/dev/null || return
+  agent-queue show "validate-fix-crash-${h:0:8}" --json | jq -r .task
+}
+
 # ar-5334: ar-5237's validate session landed #3444 with no --plan/--phase, so the author's plan box stayed open.
 @test "a validate brief lands an author holding one open plan phase with that phase's --plan and --phase" {
   started_item fix-crash lab:game-agent-9 run
@@ -467,33 +509,33 @@ lane_event() {
 - [ ] P3 last
 EOF
   agent-queue set fix-crash "plan=$SANDBOX/plan.md" phases=2 >/dev/null
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  run vbrief
   assert_output --partial "agent-land 12 --repo o/game --item fix-crash --plan $SANDBOX/plan.md --phase 'P2 the user'\\''s fix (after 1)'"
   # NEGATIVE CONTROL: an author holding two phases, or none, gets the bare landing.
   agent-queue set fix-crash phases='2 3' >/dev/null
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  run vbrief
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --verdict <pass|fail>'
 }
 
 # ar-8740: a PR of a split item (another open PR names the item) lands --partial, so its validate brief must too.
 @test "a validate brief for a partial PR of a split item lands it with agent-land --partial" {
   started_item fix-crash lab:game-agent-9 run
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical '' partial
+  run vbrief --partial
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --partial --verdict <pass|fail>'
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical git.example/o/game partial
+  run vbrief --forgejo git.example/o/game --partial
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --partial --verdict <pass|fail>'
   # agent-land refuses --partial beside --plan/--phase, so an author holding one open phase gets neither on a partial brief.
   printf '# p\n\n## Phases\n\n- [ ] P1 only\n' > "$SANDBOX/plan.md"
   agent-queue set fix-crash "plan=$SANDBOX/plan.md" phases=1 >/dev/null
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical '' partial
+  run vbrief --partial
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --partial --verdict <pass|fail>'
   refute_output --partial '--phase'
   # NEGATIVE CONTROL: the same author on a full landing keeps its plan and phase.
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  run vbrief
   assert_output --partial "--item fix-crash --plan $SANDBOX/plan.md --phase 'P1 only' --verdict"
   agent-queue set fix-crash plan= phases= >/dev/null
   # NEGATIVE CONTROL: no 7th arg, or any other word, is the full landing.
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  run vbrief
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --verdict <pass|fail>'
   refute_output --partial 'item fix-crash --partial'
 }
@@ -501,7 +543,7 @@ EOF
 # validate-ar-6542-8475223e read .dotfiles-private#5 with gh, which is the GitHub mirror's old #5, and failed a right PR.
 @test "a validate brief for a Forgejo PR reads it with git and the Forgejo API, never gh" {
   started_item fix-crash lab:game-agent-9 run
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical git.example/o/game
+  run vbrief --forgejo git.example/o/game
   assert_output --partial 'This PR is on Forgejo (git.example/o/game), not GitHub'
   assert_output --partial 'git fetch <remote> pull/12/head && git checkout --detach FETCH_HEAD'
   assert_output --partial 'https://git.example/api/v1/repos/o/game/pulls/12'
@@ -512,7 +554,7 @@ EOF
   refute_output --partial 'gh pr '
   assert_output --partial 'agent-land 12 --repo o/game --item fix-crash --verdict <pass|fail>'
   # NEGATIVE CONTROL: a GitHub PR keeps the gh steps.
-  run validate_task validate-fix-crash-01234567 fix-crash o/game#12 0123456789ab critical
+  run vbrief
   assert_output --partial 'gh pr checkout 12 -R o/game --detach'
   refute_output --partial 'Forgejo'
 }
@@ -570,6 +612,60 @@ EOF
   ! compgen -G "$AGENT_QUEUE_DIR/done/*/*-val-1.md" >/dev/null || fail "a validate item was closed by its author's merged PR"
 }
 
+# ar-10647: p158's #6342 merged as a partial at a3f450f1, and two starts briefed a land try "in conflict at 6df3beb69c"
+# from the land_tries stamped while it was open: the partial's close is refused, so the start goes on.
+@test "start on a partial whose PR merged keeps merged:, drops its stale land try and briefs no conflict (ar-10647)" {
+  pr_item MERGED
+  agent-queue add --project game --slug split-1 --pr o/game#13 "land the split" >/dev/null
+  agent-queue set split-1 "merged=$OID" partial=yes pr_owner=land "land_tries=1 6df3beb69cfa4fa6cfd3aa55eba2545393a0ca30 conflict" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item split-1
+  refute_output --partial 'already merged; closed done'
+  it=$(agent-queue show split-1 --json)
+  assert_equal "$(jq -r '[.merged // "", .pr_owner // "", .land_tries // ""] | join("|")' <<<"$it")" "$OID||"
+  run item_brief "$it"
+  refute_output --partial 'in conflict'
+  refute_output --partial '6df3beb69c'
+  grep -qF 'start: queue item split-1: its PR o/game#13 merged but it does not close yet' "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the dropped land try"
+  # A fix try goes the same way; pr_owner: human (a legal-pr or auth-pr item's) stays.
+  agent-queue add --project game --slug split-3 --pr o/game#16 "land the legal split" >/dev/null
+  agent-queue set split-3 "merged=$OID" partial=yes pr_owner=human "fix_tries=1 6df3beb69cfa4fa6cfd3aa55eba2545393a0ca30" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item split-3
+  assert_equal "$(agent-queue show split-3 --json | jq -r '[.merged // "", .pr_owner // "", .fix_tries // ""] | join("|")')" "$OID|human|"
+  # NEGATIVE CONTROL: the same stamp on an open PR is a land try, briefed in conflict at its head.
+  printf 'OPEN -\n' > "$NOTES_FIXTURE/pr.state"
+  agent-queue add --project game --slug split-2 --pr o/game#14 "land the open one" >/dev/null
+  agent-queue set split-2 pr_owner=land "land_tries=1 6df3beb69cfa4fa6cfd3aa55eba2545393a0ca30 conflict" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item split-2
+  assert_equal "$(agent-queue show split-2 --json | jq -r '.pr_owner // ""')" land
+  run item_brief "$(agent-queue show split-2 --json)"
+  assert_output --partial 'in conflict with its base at 6df3beb69cfa'
+}
+
+# ar-11355: a partial handed off --await lists its open PR in open_pr: alone, so pr: reads MERGED while that PR is open.
+@test "start on a partial whose open PR is in open_pr: alone keeps its land try and briefs that PR (ar-11355)" {
+  local head=6df3beb69cfa4fa6cfd3aa55eba2545393a0ca30
+  pr_item MERGED
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ -s "$NOTES_FIXTURE/pr.$3" ] || exit 1; cat "$NOTES_FIXTURE/pr.$3"'
+  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.13"
+  printf 'OPEN - %s FAIL\n' "$head" > "$NOTES_FIXTURE/pr.14"
+  agent-queue add --project game --slug split-4 --pr o/game#13 "land the rest" >/dev/null
+  agent-queue set split-4 "merged=$OID" partial=yes open_pr=o/game#14 own_pr=o/game#14 pr_owner=land "land_tries=1 $head conflict" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item split-4
+  refute_output --partial 'already merged; closed done'
+  it=$(agent-queue show split-4 --json)
+  # NEGATIVE CONTROL: reading pr: alone, start took #13's merge for #14's and this read "||o/game#13|$OID".
+  assert_equal "$(jq -r '[.pr_owner // "", .land_tries // "", .pr, .merged // ""] | join("|")' <<<"$it")" "land|1 $head conflict|o/game#13|$OID"
+  run item_brief "$it"
+  assert_output --partial 'in conflict with its base at 6df3beb69cfa'
+  assert_output --partial 'o/game#14'
+  # With the open_pr: PR merged too, the try is stale and goes, as ar-10647's does.
+  printf 'MERGED %s\n' "$OID" | tee "$NOTES_FIXTURE/pr.15" > "$NOTES_FIXTURE/pr.16"
+  agent-queue add --project game --slug split-5 --pr o/game#15 "land the rest again" >/dev/null
+  agent-queue set split-5 "merged=$OID" partial=yes open_pr=o/game#16 own_pr=o/game#16 pr_owner=land "land_tries=1 $head conflict" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item split-5
+  assert_equal "$(agent-queue show split-5 --json | jq -r '[.pr_owner // "", .land_tries // "", .pr, .merged // ""] | join("|")')" "||o/game#15|$OID"
+}
+
 @test "start: a merged red watch item whose close finds the Sentinel lock busy waits REAP_WATCH_WAIT_S, not 600 s, stays queued and starts no session" {
   pr_item MERGED
   agent-queue add --project game --slug land-12 --pr o/game#13 --tags "red watch" "check(watch): spend tripped since 2026-11-20, expected: spend under cap" >/dev/null
@@ -610,6 +706,58 @@ EOF
   assert_success
   assert_called 'wt new'
   [ -n "$(qitem running twice)" ] || fail "the start did not move the item to running"
+}
+
+# 2026-12-22 (ar-11526): ucp-4835 failed validation and went back to the queue while its session dea4a317 still landed
+# the PR on the workstation; razer-laptop held the lease, read only its own Claude, and started 686e076f on it.
+# The requeue keeps the host its run was on as ran_on:, and the start asks that host.
+@test "start --item refuses a requeued item whose Claude still runs on the host it last ran on; once that ends it starts (ar-11526)" {
+  project game beta "$SANDBOX/repos/game"
+  worker '2.0 16 1 50'
+  export WORKER_HOME="$SANDBOX/worker-home"
+  stub wt 'printf "wt %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-2"'
+  started_item far lab:game-agent-1 run
+  sed -i 's/^session: .*/&\nsessions: conv-far\nhost: razer-laptop/' "$(qitem running far)"
+  agent-queue move far queued >/dev/null
+  assert_equal "$(agent-queue show far --json | jq -r '[.state, .host // "", .ran_on // ""] | join("|")')" "queued||razer-laptop"
+  # the ssh stub runs the worker's command here with WORKER_HOME as its home: this registry is the worker's live Claude
+  mkdir -p "$WORKER_HOME/.claude/sessions"
+  printf '{"pid":%s,"sessionId":"conv-far"}' "$$" > "$WORKER_HOME/.claude/sessions/$$.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item far
+  assert_failure 6
+  assert_output --partial 'start: far is still live in a Claude conversation on razer-laptop, where it last ran; it stays queued'
+  assert_not_called 'wt new'
+  grep -q 'host-claude-live' "$NOTES_FIXTURE/calls.log" || fail "razer-laptop was not asked for its Claude"
+  [ -n "$(qitem queued far)" ] || fail "the refused item left the queue"
+  # NEGATIVE CONTROL: once that conversation ends there, the same start goes ahead.
+  rm "$WORKER_HOME/.claude/sessions/$$.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item far
+  assert_success
+  assert_called 'wt new'
+  [ -n "$(qitem running far)" ] || fail "the start did not move the item to running"
+}
+
+# ar-11526: 686e076f's brief said ucp-4835's PR was green at 6e66a0d7, its land try's stamp, while dea4a317 had pushed f2eda43f.
+@test "a restart of a requeued land item names the PR's head as its forge reads it now, not the head its land try stamped (ar-11526)" {
+  local old=6e66a0d7aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa new=f2eda43fbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  pr_item OPEN
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-2"'
+  printf 'OPEN - %s PASS MERGEABLE - -\n' "$new" > "$NOTES_FIXTURE/pr.state"
+  agent-queue add --project game --slug land-v --pr o/game#14 "land the fix" >/dev/null
+  agent-queue set land-v pr_owner=land "land_tries=1 $old" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-v
+  assert_success
+  assert_called "Its PR o/game#14 is open and green at ${old:0:12}"
+  assert_called "Its head has moved since that try was stamped at ${old:0:12}: it is at ${new:0:12} now"
+  # NEGATIVE CONTROL: a PR still at the stamped head gets no such line.
+  printf 'OPEN - %s PASS MERGEABLE - -\n' "$old" > "$NOTES_FIXTURE/pr.state"
+  : > "$NOTES_FIXTURE/calls.log"
+  agent-queue add --project game --slug land-w --pr o/game#15 "land the fix again" >/dev/null
+  agent-queue set land-w pr_owner=land "land_tries=1 $old" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-w
+  assert_success
+  assert_called "Its PR o/game#15 is open and green at ${old:0:12}"
+  assert_not_called 'Its head has moved'
 }
 
 @test "start --resume of one conversation refuses while another conversation of the same item still runs (ar-8533)" {

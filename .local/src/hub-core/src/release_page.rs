@@ -325,15 +325,21 @@ pub fn run_keys(app: &App, runs: &[Run], version: &str) -> Vec<RunKey> {
         .collect()
 }
 
-/// The job archive's records of `keys`, read from `path` (`builds::Paths::jobs`): only lines that
-/// name one of the runs are parsed. A missing archive is no records, not an error. The test reads
-/// each line's `"run_id":` once (it sits near the line's start), so the archive is one pass however
-/// many runs a version has.
+/// The job archive's records of `keys`, read from `path` (`builds::Paths::jobs`) a line at a
+/// time, since the archive runs to hundreds of MB: only lines that name one of the runs are
+/// parsed, each key kept as its last line wrote it. A missing archive is no records, not an error;
+/// a line that does not parse (a write in progress) is skipped. The test reads each line's
+/// `"run_id":` once (it sits near the line's start), so the archive is one pass however many runs
+/// are asked.
 pub fn records(path: &std::path::Path, keys: &[RunKey]) -> HashMap<RunKey, Record> {
+    use std::io::BufRead;
+    let mut got = HashMap::new();
     if keys.is_empty() {
-        return HashMap::new();
+        return got;
     }
-    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let Ok(file) = std::fs::File::open(path) else {
+        return got;
+    };
     let ids: std::collections::HashSet<u64> = keys.iter().map(|k| k.id).collect();
     let run_id = |l: &str| {
         let at = l.find("\"run_id\":")? + "\"run_id\":".len();
@@ -344,9 +350,16 @@ pub fn records(path: &std::path::Path, keys: &[RunKey]) -> HashMap<RunKey, Recor
             .parse::<u64>()
             .ok()
     };
-    let (mut got, _) =
-        crate::run_detail::archive(&text, |l| run_id(l).is_some_and(|i| ids.contains(&i)));
-    got.retain(|k, _| keys.contains(k));
+    for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
+        if !run_id(&line).is_some_and(|i| ids.contains(&i)) {
+            continue;
+        }
+        if let Ok(r) = serde_json::from_str::<Record>(&line) {
+            if keys.contains(&r.key()) {
+                got.insert(r.key(), r);
+            }
+        }
+    }
     got
 }
 

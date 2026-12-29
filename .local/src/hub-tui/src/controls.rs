@@ -1,6 +1,6 @@
 //! The Sessions tab's header and table. The rows are `hub_core::session_table`'s, the ones
 //! agent-web draws: every live and parked session (`hub_core::session_actions`, the same reader
-//! and the same actions as agent-web's session buttons), then what ended today. The header is
+//! and the same actions as agent-web's session buttons), then what ended this week. The header is
 //! `hub_core::capacity`'s, and each row's ETA comes from `fleet-bench forecast`, by target. One
 //! row is selected, a key per action arms a confirm line before anything runs, and Enter opens
 //! the selected session's detail under the table.
@@ -146,7 +146,7 @@ impl Controls {
             .collect()
     }
 
-    /// Every row before the view, as Home's Sessions card counts them; None until the first
+    /// Every row before the view, as the Overview's Sessions card counts them; None until the first
     /// snapshot, so the card reads as reading and never as no sessions.
     pub fn all(&self) -> Option<&[SessionRow]> {
         self.snap.as_ref().map(|_| self.all.as_slice())
@@ -404,10 +404,12 @@ impl Controls {
             }
             out.extend(c.errors.iter().map(|e| warn(e.text())));
             if c.unlinked > 0 {
-                let t = format!(
-                    "{} of {} live sessions have no queue item (/item:none)",
-                    c.unlinked, c.live
-                );
+                let has = if c.unlinked == 1 {
+                    "session has"
+                } else {
+                    "sessions have"
+                };
+                let t = format!("{} {has} no queue item (/item:none)", c.unlinked);
                 out.push(clip_line(Line::styled(t, p.dim()), w));
             }
         }
@@ -429,7 +431,7 @@ impl Controls {
         self.above.set(out.len() + 1);
         if rows.is_empty() {
             let none = if self.all.is_empty() {
-                "No sessions, live or ended today."
+                "No sessions, live or ended this week."
             } else {
                 "No sessions match."
             };
@@ -438,17 +440,17 @@ impl Controls {
             let cells: Vec<Vec<Cell>> = rows.iter().map(|r| self.row(r, p, now)).collect();
             let mut t = Table {
                 mark: self.table.mark::<SessionRow>(),
-                // The first sixteen are `SessionRow::COLUMNS`, in its order, so the sort mark lands.
+                // The first seventeen are `SessionRow::COLUMNS`, in its order, so the sort mark lands.
                 header: vec![
                     "STAGE", "ACTIVITY", "PROJECT", "TASK", "BY", "PR", "PLAN", "IDLE", "CTX",
-                    "ACCOUNT", "HARNESS", "CLOSE", "ITEM", "SOURCE", "SESSION", "MACHINE", "ETA",
-                    "YOU", "ASK", "WHY",
+                    "ACCOUNT", "HARNESS", "MODEL", "CLOSE", "ITEM", "SOURCE", "SESSION", "MACHINE",
+                    "ETA", "YOU", "ASK", "WHY",
                 ],
                 rows: cells,
                 keep: vec![
-                    0, 3, 5, 6, 7, 14, 2, 9, 18, 17, 8, 4, 1, 16, 15, 10, 11, 12, 13,
+                    0, 3, 5, 6, 7, 15, 2, 9, 19, 18, 8, 4, 1, 17, 16, 10, 11, 12, 13, 14,
                 ],
-                flex: Some(19),
+                flex: Some(20),
                 flexmin: if w >= 100 { 30 } else { 12 },
                 flexkeep: w >= 100,
                 right: vec![7, 8],
@@ -457,10 +459,11 @@ impl Controls {
                     (2, 16),
                     (3, 30),
                     (10, 16),
-                    (12, 22),
-                    (14, fleet::NAME_MAX),
-                    (15, 18),
-                    (16, 22),
+                    (11, 16),
+                    (13, 22),
+                    (15, fleet::NAME_MAX),
+                    (16, 18),
+                    (17, 22),
                 ],
             }
             .fit(w, p.head());
@@ -552,6 +555,8 @@ impl Controls {
             Source::Live => fleet::short(r.target),
             _ => x.session_id.chars().take(8).collect(),
         };
+        let attached = r.live.is_some_and(|(_, s)| s.attached);
+        let here = if attached { "here" } else { "" };
         vec![
             stage,
             dash(x.activity.text()).into(),
@@ -564,20 +569,14 @@ impl Controls {
             x.context_pct.map_or("-".into(), |c| format!("{c}%").into()),
             dash(&x.account).into(),
             dash(&x.harness).into(),
+            dash(&x.model).into(),
             dash(&x.close).into(),
             dash(&x.slug).into(),
             x.source.name().into(),
             session.into(),
             cell(dash(&x.runs_on), p.dim()),
             self.eta(r, p, now),
-            cell(
-                if r.live.is_some_and(|(_, s)| s.attached) {
-                    "here"
-                } else {
-                    ""
-                },
-                p.good(),
-            ),
+            cell(here, p.good()),
             ask,
             why,
         ]
@@ -889,7 +888,6 @@ pub mod tests {
                     ..Part::default()
                 },
             ],
-            live: 2,
             unlinked: 2,
             errors: vec![],
             ..Capacity::default()
@@ -919,6 +917,7 @@ pub mod tests {
         c.set(fixture());
         c.capacity = Some(capacity(true));
         assert!(text(&c, 140).contains("shepherd timer stopped (T reloads the runners)"));
+        assert!(text(&c, 140).contains("\n2 sessions have no queue item (/item:none)"));
 
         press(&mut c, KeyCode::Char('T'));
         assert!(text(&c, 140).contains("Reload the runners?  y/Enter yes"));
@@ -1051,13 +1050,13 @@ pub mod tests {
         c.set(fixture());
         let mut cap = capacity(true);
         cap.parts[0].text = hub_core::display::Shown::note(
-            "38 live: 14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other",
+            "14 hand, 18 dispatched (0/40 run units, 3 per pass), 6 other",
         );
         c.capacity = Some(cap);
         let p = Palette { no_color: true };
         let lines: Vec<String> = c.lines(p, 0, 80).iter().map(crate::fit::plain).collect();
         assert!(
-            lines[0].starts_with("38 live") && !lines[0].contains('|'),
+            lines[0].starts_with("14 hand") && !lines[0].contains('|'),
             "{lines:?}"
         );
         assert!(lines[1].starts_with("shepherd timer stopped"), "{lines:?}");

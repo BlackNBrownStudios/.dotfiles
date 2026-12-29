@@ -33,8 +33,9 @@ fn closed_block(lines: &[&str], r: &std::ops::Range<usize>) -> Vec<String> {
         .collect()
 }
 
-/// The rows of the live sheet whose id `wanted` picks, open then closed, an open one ranked at its
-/// lift over the open version's rows ([`lifted`]): what waits on a wanted row is rarely wanted.
+/// The rows of the live sheet whose id `wanted` picks, open (`## Tasks`, then `## Waiting` with
+/// `section` `waiting`) then closed, an open one ranked at its lift over the open version's rows
+/// ([`lifted`]): what waits on a wanted row is rarely wanted.
 fn sheet_rows_by_id(
     (profile, project): (&str, &str),
     dir: &std::path::Path,
@@ -48,21 +49,26 @@ fn sheet_rows_by_id(
     // Over the open version's rows, as the open feed lifts them (`open_rows_for_dir`).
     let current = crate::sheet::current_rows(&content, cur);
     let lifts = crate::rank::Lifts::of(current.into_iter().map(|(_, l)| l));
-    let open = crate::sheet::open_rows(&content)
+    let feed = |row: Row| {
+        let v = crate::projects::version_or_default(crate::sheet::version_of(row.1, cur));
+        let fed = row_of((profile, project, Lane::Human, &v, &path), row, today);
+        lifted(fed, &lifts, today, None)
+    };
+    let fed_from = |rows: Vec<(usize, &str)>| {
+        let picked = rows.into_iter().filter(|(_, l)| wanted(l));
+        picked
+            .map(|(n, l)| feed((n, l, md::brief_details(&lines, n - 1))))
+            .collect::<Vec<_>>()
+    };
+    let open = fed_from(crate::sheet::open_rows(&content));
+    let waiting = fed_from(crate::sheet::waiting_rows(&content))
         .into_iter()
-        .filter(|(_, l)| wanted(l))
-        .map(|(n, l)| (n, l, md::brief_details(&lines, n - 1)));
+        .map(waits);
     let done = project_tasks::done_rows(&content)
         .into_iter()
         .filter(|r| wanted(lines[r.start]))
-        .map(|r| (r.start + 1, lines[r.start], closed_block(&lines, &r)));
-    open.chain(done)
-        .map(|row| {
-            let v = crate::projects::version_or_default(crate::sheet::version_of(row.1, cur));
-            let fed = row_of((profile, project, Lane::Human, &v, &path), row, today);
-            lifted(fed, &lifts, today, None)
-        })
-        .collect()
+        .map(|r| feed((r.start + 1, lines[r.start], closed_block(&lines, &r))));
+    open.into_iter().chain(waiting).chain(done).collect()
 }
 
 /// The rows of one project dir whose id is in `ids`, wherever they sit: open in any version or
@@ -133,7 +139,7 @@ pub fn print_ids(ids: &[String]) -> Result<i32> {
 /// `notes board --json --epics` - only the epic rows of every project of every profile, as
 /// `{today, rows, done}` in `--json`'s row shape, order and ranking: `rows` the open ones, `done`
 /// each sheet's `### Done` ones, newest close first. READ-ONLY. For a caller that reads epics alone
-/// (`plan_epic_board`): the whole feed ranks, counts and serializes every row, 1.7 s on
+/// (`plan_epic_verdicts`, `board_epics` in the fleet crate's plans.rs): the whole feed ranks, counts and serializes every row, 1.7 s on
 /// hp-victus (ar-9144). It walks the profiles and projects as [`print_json`] does: a profile or
 /// project rule added there belongs here too.
 pub fn print_epics() -> Result<i32> {
@@ -199,12 +205,73 @@ pub(super) fn focus_rows(
         .collect()
 }
 
+/// What a [`print_json`] read thread that panicked leaves: the feed is not printed half-read.
+const JOIN_PANICKED: &str = "a notes board --json read panicked";
+
+/// One project's share of [`print_json`]'s feed: its entry, its rows open, closed, later and
+/// waiting, and the `#of/` parents its closed and open rows count toward.
+struct Part {
+    fp: FeedProject,
+    rows: Vec<FeedRow>,
+    done: Vec<FeedRow>,
+    later: Vec<FeedRow>,
+    waiting: Vec<FeedRow>,
+    closed_of: Vec<String>,
+    open_of: Vec<String>,
+}
+
+/// [`print_json`]'s reads of the project `proj` of profile `name` at `dir`, each sheet and version
+/// read on its own thread: agent-runtime's open rows and its rolled versions took 0.3 s each in
+/// series (ar-11452).
+fn project_part(
+    (name, proj, dir, today): (&str, &str, &std::path::Path, chrono::NaiveDate),
+    done_days: Option<i64>,
+    off: (bool, bool),
+) -> Part {
+    let window = done_days.map_or(Closed::Sheet, Closed::Last);
+    std::thread::scope(|s| {
+        let done = s.spawn(|| done_for_dir(name, proj, dir, today, window));
+        // The count of an epic's closed rows is no window: the sheet's Done (read as `done` when
+        // no window is asked) plus every rolled version note.
+        let sheet = s.spawn(|| match done_days {
+            None => Vec::new(),
+            Some(_) => done_for_dir(name, proj, dir, today, Closed::Sheet),
+        });
+        let rolled = s.spawn(|| done_for_dir(name, proj, dir, today, Closed::Rolled));
+        let off = s.spawn(|| off_board((name, proj, dir, today), off));
+        let open_of = s.spawn(|| open_parents(dir));
+        let (fp, rows) = feed_for_dir(name, proj, dir, today);
+        let done = done.join().expect(JOIN_PANICKED);
+        let (sheet, rolled) = (
+            sheet.join().expect(JOIN_PANICKED),
+            rolled.join().expect(JOIN_PANICKED),
+        );
+        let closed = if done_days.is_none() { &done } else { &sheet };
+        let closed_of = (closed.iter().chain(&rolled))
+            .filter(|r| r.r#type.as_deref() != Some("epic"))
+            .flat_map(|r| r.tags.iter().filter_map(|t| t.strip_prefix("of/")))
+            .map(str::to_lowercase)
+            .collect();
+        let (later, waiting) = off.join().expect(JOIN_PANICKED);
+        Part {
+            fp,
+            rows,
+            done,
+            later,
+            waiting,
+            closed_of,
+            open_of: open_of.join().expect(JOIN_PANICKED),
+        }
+    })
+}
+
 /// `notes board --json` - every project of every profile and every open row, as one JSON
-/// object `{today, projects: [...], rows: [...]}`.
+/// object `{today, projects: [...], rows: [...]}`. Each project is read on its own thread and
+/// joined in order, so the feed is as slow as its slowest project, not their sum (ar-11452).
 ///
 /// READ-ONLY and exit 0 like `--agent`: the web and hub boards poll it. Every profile is
 /// listed in full whatever the board layout folds, because a UI filters for itself.
-pub fn print_json(done_days: Option<i64>, with_later: bool) -> Result<i32> {
+pub fn print_json(done_days: Option<i64>, with_later: bool, with_waiting: bool) -> Result<i32> {
     let today = Local::now().date_naive();
     let mut feed = Feed {
         today: today.format("%Y-%m-%d").to_string(),
@@ -218,49 +285,39 @@ pub fn print_json(done_days: Option<i64>, with_later: bool) -> Result<i32> {
         feed.rows
             .extend(focus_rows(&name, &daily::today_path(&p), today));
         let automation = config::automation(&name);
-        for (proj, summary) in daily::discover_project_dirs(&p) {
-            let Some(dir) = summary.parent() else {
-                continue;
-            };
-            let (mut fp, mut rows) = feed_for_dir(&name, &proj, dir, today);
-            let mut done = done_for_dir(
-                &name,
-                &proj,
-                dir,
-                today,
-                done_days.map_or(Closed::Sheet, Closed::Last),
-            );
-            // The count of an epic's closed rows is no window: the sheet's Done (read above when
-            // no window is asked) plus every rolled version note.
-            let sheet = match done_days {
-                None => Vec::new(),
-                Some(_) => done_for_dir(&name, &proj, dir, today, Closed::Sheet),
-            };
-            let rolled = done_for_dir(&name, &proj, dir, today, Closed::Rolled);
-            let closed = if done_days.is_none() { &done } else { &sheet };
-            for r in closed.iter().chain(&rolled) {
-                if r.r#type.as_deref() == Some("epic") {
-                    continue;
-                }
-                for e in r.tags.iter().filter_map(|t| t.strip_prefix("of/")) {
-                    *feed.closed_of.entry(e.to_lowercase()).or_default() += 1;
-                }
+        let dirs: Vec<(String, std::path::PathBuf)> = daily::discover_project_dirs(&p)
+            .into_iter()
+            .filter_map(|(proj, summary)| Some((proj, summary.parent()?.to_path_buf())))
+            .collect();
+        let parts: Vec<Part> = std::thread::scope(|s| {
+            let off = (with_later, with_waiting);
+            let handles: Vec<_> = (dirs.iter())
+                .map(|(proj, dir)| {
+                    let at = (name.as_str(), proj.as_str(), dir.as_path(), today);
+                    s.spawn(move || project_part(at, done_days, off))
+                })
+                .collect();
+            (handles.into_iter())
+                .map(|h| h.join().expect(JOIN_PANICKED))
+                .collect()
+        });
+        for mut part in parts {
+            for e in part.closed_of {
+                *feed.closed_of.entry(e).or_default() += 1;
             }
-            for e in open_parents(dir) {
+            for e in part.open_of {
                 *feed.open_of.entry(e).or_default() += 1;
             }
-            let mut later = match with_later {
-                true => later_rows(&name, &proj, dir, today),
-                false => Vec::new(),
-            };
-            fp.automation = automation;
-            for r in rows.iter_mut().chain(&mut done).chain(&mut later) {
+            part.fp.automation = automation;
+            let off = part.later.iter_mut().chain(&mut part.waiting);
+            for r in part.rows.iter_mut().chain(&mut part.done).chain(off) {
                 r.automation = automation;
             }
-            feed.projects.push(fp);
-            feed.rows.extend(rows);
-            feed.done.extend(done);
-            feed.later.extend(later);
+            feed.projects.push(part.fp);
+            feed.rows.extend(part.rows);
+            feed.done.extend(part.done);
+            feed.later.extend(part.later);
+            feed.waiting.extend(part.waiting);
         }
     }
     // Newest close first across every project; equal days keep feed order.

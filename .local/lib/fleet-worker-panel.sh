@@ -8,7 +8,7 @@
 #
 # wp_main prints the worker's `agent-panel list --json` rows, each with `git`, its checkout's facts, and
 # `wait`, its live processes (wp_wait), and `end`, how its transcript ended (claude_end), in the same ssh call. fleet-sessions turns them into the row's git
-# facts (worker_git_facts) and live waits (live_wait, detached_gate, gate_log_idle) and looks its PR up in
+# facts (worker_git_facts) and live waits (src/fleet/src/sessions/probes.rs: live_wait, detached_gate, gate_log_idle) and looks its PR up in
 # this machine's PR store. Its exit is agent-panel's: 3 is a read with a gap, whose rows still
 # print; any other failure prints nothing. A row jq cannot read goes through as it came.
 #
@@ -20,14 +20,15 @@
 # ahead_paths names ahead_files' files and head_at is HEAD's committer epoch (superseded_here in fleet-sessions
 # reads both).
 #
-# wp_base needs merge_proof_ref (agent-merge-proof.sh) and wp_git needs main_checkout (origin-repo.sh)
-# defined first: fleet-sessions sources all three files, and fleet_host_panel sends their texts.
+# wp_base needs merge_proof_ref (agent-merge-proof.sh) and name_remote, and wp_git needs main_checkout
+# (both origin-repo.sh) defined first: fleet-sessions sources all three files, and fleet_host_panel sends their texts.
 
-# wp_base <dir> -> origin's default branch as a ref name (merge_proof_ref); nothing when it has none.
-# Thinner than fleet-sessions' default_base, which needs gh and this machine's cache: it reads origin
-# only, so a repo whose canonical remote is not origin (a Forgejo mirror) can read more files ahead.
+# wp_base <dir> -> the default branch of the remote that names <dir>'s repo (name_remote), as a ref name
+# (merge_proof_ref); nothing when it has none. Thinner than fleet-sessions' default_base, which needs gh
+# and this machine's cache: a clone with both an origin and a Forgejo remote reads origin, so a repo
+# whose canonical remote is not origin (a Forgejo mirror) can read more files ahead there.
 wp_base() {
-  MERGE_PROOF_REMOTE=origin merge_proof_ref "$1" && echo
+  MERGE_PROOF_REMOTE="$(name_remote "$1")" merge_proof_ref "$1" && echo
 }
 
 # ahead_files <dir> <base>: files the branch changed since the merge base whose content in
@@ -214,22 +215,47 @@ unlanded_files() {
   echo "$ahead"
 }
 
-# dirty_paths <dir> <edited files, one absolute path per line> [<foreign>]: the session's dirty files,
-# one repo-relative path per line. In its own worktree (under ~/.worktrees/) every dirty file
-# is its own. A repo's main checkout is shared with the human and other sessions, so there
+# base_unignored <dir> [<base>]: the NUL-separated status records on stdin, less each untracked one the
+# .gitignore files on <base> cover. A branch cut before the base ignored a path holds it untracked until
+# it merges the base, and that is build output, not dirt (ar-11625: dotfiles-agent-8 read STALLED on
+# .local/src/target/, ignored on main since #6691). check-ignore runs on a scratch tree holding only the
+# base's .gitignore files, so every level reads as the base has it; info/exclude and the user's still apply.
+base_unignored() {
+  local d="$1" base="${2:-}" t gd e p
+  local -a recs=() untracked=()
+  local -A gone=()
+  mapfile -d '' recs
+  for e in "${recs[@]}"; do [ "${e:0:3}" != '?? ' ] || untracked+=("${e:3}"); done
+  # A branch whose .gitignore files match the base's already reads its rules: no scratch tree per tick.
+  if [ -n "$base" ] && [ "${#untracked[@]}" -gt 0 ] \
+    && ! git -C "$d" diff --quiet HEAD "$base" -- ':(glob)**/.gitignore' 2>/dev/null \
+    && gd="$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null)" && t="$(mktemp -d)"; then
+    while IFS= read -r -d '' p; do
+      mkdir -p "$t/$(dirname -- "$p")" && git -C "$d" cat-file blob "$base:$p" >"$t/$p" 2>/dev/null
+    done < <(git -C "$d" ls-tree -r -z --name-only "$base" 2>/dev/null | grep -zE '(^|/)\.gitignore$')
+    while IFS= read -r -d '' p; do gone["$p"]=1; done \
+      < <(printf '%s\0' "${untracked[@]}" | git --git-dir="$gd" --work-tree="$t" check-ignore --no-index -z --stdin 2>/dev/null)
+    rm -rf -- "$t"
+  fi
+  for e in "${recs[@]}"; do [ "${e:0:3}" = '?? ' ] && [ -n "${gone[${e:3}]:-}" ] || printf '%s\0' "$e"; done
+}
+
+# dirty_paths <dir> <edited files, one absolute path per line> [<foreign>] [<base>]: the session's dirty
+# files, one repo-relative path per line, less the untracked ones <base> ignores (base_unignored). In its
+# own worktree (under ~/.worktrees/) every dirty file is its own. A repo's main checkout is shared with the human and other sessions, so there
 # only the files this session edited count: the human's half-done config is not this
 # session's to land. <foreign> (1) marks a worktree the session edited that is not its own
 # cwd (edited_work_blockers): there a submodule pointer is another writer's (foreign_pin).
 # -z: no quoting of odd names; --no-renames: one record per path.
 dirty_paths() {
-  local d="$1" edited="$2" foreign="${3:-}" top
+  local d="$1" edited="$2" foreign="${3:-}" base="${4:-}" top
   # Recursive status across many worktrees multiplies index reader and preload threads.
   # Keep these scans serial without changing the repo config or hiding submodule dirt. A read takes
   # no optional index.lock: a pass killed mid-scan would leave one and fail the repo's next commit.
   case "$d/" in
     "$HOME/.worktrees/"*)
       git --no-optional-locks -C "$d" -c index.threads=1 -c core.preloadIndex=false status --porcelain -z --no-renames 2>/dev/null \
-        | while IFS= read -r -d '' e; do
+        | base_unignored "$d" "$base" | while IFS= read -r -d '' e; do
             submodule_noise "$d" "$e" || { [ -n "$foreign" ] && foreign_pin "$d" "${e:3}" "$edited"; } || printf '%s\n' "${e:3}"
           done; return ;;
   esac
@@ -237,7 +263,7 @@ dirty_paths() {
   top="$(git -C "$d" rev-parse --show-toplevel 2>/dev/null)" || return 0
   # -uall: an untracked file inside a new dir is listed by name, as edited_files names it.
   git --no-optional-locks -C "$d" -c index.threads=1 -c core.preloadIndex=false status --porcelain -z --no-renames -uall 2>/dev/null \
-    | while IFS= read -r -d '' e; do submodule_noise "$top" "$e" || printf '%s/%s\n' "$top" "${e:3}"; done \
+    | base_unignored "$d" "$base" | while IFS= read -r -d '' e; do submodule_noise "$top" "$e" || printf '%s/%s\n' "$top" "${e:3}"; done \
     | grep -xFf <(printf '%s\n' "$edited" | xargs -r -d '\n' realpath -m -- 2>/dev/null | grep .) \
     | cut -c"$(( ${#top} + 2 ))"-
 }
@@ -309,7 +335,7 @@ wp_git() {
   [ -n "$d" ] && [ -d "$d" ] || { echo '{"in":"gone"}'; return; }
   git -C "$d" rev-parse --git-dir >/dev/null 2>&1 || { echo '{"in":0}'; return; }
   # A credential in an https remote stays on the worker: the rows are published (worker-panel.json).
-  origin="$(git -C "$d" remote get-url origin 2>/dev/null)"
+  origin="$(name_url "$d")"
   [[ "$origin" =~ ^([a-z+]+://)[^/@]+@(.*)$ ]] && origin="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
   main="$(main_checkout "$d")"
   base="$(wp_base "$d")"
@@ -317,8 +343,8 @@ wp_git() {
   ahead="$(unlanded_files "$d" "$base")"
   # The names only for a short list: superseded_here needs them for a draft branch, and a stale clone far
   # behind its base would ship thousands per row. Past the cap the list is empty, which holds the branch.
-  [ "${ahead:-0}" = 0 ] || [ "$ahead" -gt "${WP_AHEAD_PATHS_MAX:-100}" ] || apaths="$(ahead_paths "$d" "$base")"
-  dirty_paths "$d" "$edited" | jq -Rsc \
+  [ "${ahead:-0}" = 0 ] || [ "$ahead" -gt 100 ] || apaths="$(ahead_paths "$d" "$base")"
+  dirty_paths "$d" "$edited" "" "$base" | jq -Rsc \
     --arg main "$main" \
     --arg origin "$origin" \
     --arg branch "$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)" \
@@ -335,11 +361,12 @@ wp_git() {
 }
 
 # Files under a session's worktree a running gate writes to: a write within the transcript's idle minutes is
-# activity (gate_log_idle, ar-42). Here so a worker reads the same list (wp_wait).
+# activity (probes.rs gate_log_idle, ar-42). Here so a worker reads the same list (wp_wait).
 : "${FLEET_GATE_LOGS:=Logs/gate.txt Logs/gate-and-land.out}"
 
 # proc_snapshot <prefix>: every process's "pid<TAB>ppid" in <prefix>.ppid and "pid<TAB>cwd" in <prefix>.cwd, each
-# moved into place whole and .cwd last, so a reader that sees .cwd (wp_procs, in another row shard) sees both.
+# moved into place whole and .cwd last, so a reader that sees .cwd (wp_procs, in another row shard) sees both. Its twin on
+# this machine is probes.rs Snap, which reads and writes the same files: a change here changes both.
 proc_snapshot() {
   local t="$1.$BASHPID"   # expanded here: a pipeline's redirection expands in its own process
   ps -e -o pid=,ppid= 2>/dev/null | awk '{ print $1 "\t" $2 }' > "$t.ppid"
@@ -350,8 +377,8 @@ proc_snapshot() {
 
 # wp_procs <snapshot prefix|""> <cwd> [<claude pid>] -> "pid<TAB>command line" of each process running in <cwd> or
 # below it, or below the claude whatever its cwd, less this shell's ancestors and a process with no argv. The
-# snapshot is proc_snapshot's, taken on first use; with no prefix the call takes and drops its own. fleet-sessions'
-# wait_procs (src/sessions/waits.rs) filters these lines; a worker sends them in its row's `wait` (wp_wait).
+# snapshot is proc_snapshot's, taken on first use; with no prefix the call takes and drops its own. A worker sends
+# these lines in its row's `wait` (wp_wait); fleet-sessions reads local rows with its twin, probes.rs procs_of.
 wp_procs() {
   local snap="$1" cwd root="${3:-0}" own="" kind pid cmd pick
   cwd="$(realpath "$2" 2>/dev/null)" || return 0
@@ -382,6 +409,7 @@ wp_procs() {
 # checkout_alone <cwd> <target> <rows: agent-panel lines> -> exit 0 when <cwd> is in a git checkout other than $HOME that no
 # other row (by its target) has its cwd in, above or below. A gate detached from its claude is tied to a session only by
 # its cwd, so a checkout another live row shares, or $HOME, which holds every worktree, names nobody's gate (detached_gate).
+# Twin: probes.rs checkout_alone, for local rows.
 checkout_alone() {
   local top
   [ -n "$1" ] || return 1   # git -C "" reads the current directory
@@ -392,7 +420,7 @@ checkout_alone() {
 }
 
 # gate_log_min <root> [<file>...] -> the minutes since the newest write to a FLEET_GATE_LOGS file under <root> or to
-# a <file>, or nothing when none exists (a write stamped in the future counts as none).
+# a <file>, or nothing when none exists (a write stamped in the future counts as none). Twin: probes.rs gate_log_min.
 gate_log_min() {
   local root="$1" f m age now min=""; shift
   local -a logs=()
@@ -480,3 +508,4 @@ wp_row() {
   jq -c --slurpfile g <(printf '%s\n' "$g") --slurpfile w <(printf '%s\n' "${w:-null}") --arg e "$e" \
     '. + {git: $g[0], wait: $w[0]} + (if $e != "" then {end: $e} else {} end)' <<<"$row" 2>/dev/null || printf '%s\n' "$row"
 }
+# Rust or bash: Rust, `src/sessions/gitfacts.rs`: the git facts fleet-sessions' Rust sources it for (`dirty_paths`, `unlanded_files`, `ahead_paths`) move there and the panel calls them | carried by: are-we-positivel-all-glittery-sutherland P8 | system: sessions

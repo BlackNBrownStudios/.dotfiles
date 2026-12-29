@@ -5,11 +5,11 @@
 // the project: its header, then its page (/api/projects/{name}/page, hub_core::page, read only
 // then) as inner tabs (PROJECT_PAGE, `#projects/<profile>/<name>/<inner>`): Overview, a product's
 // department tabs (departments.js), its Rows with every row action board.js has, Deliverables
-// (scoped to it), Releases (its versions, apps and Legacy fold), Stage and Activity. Its inner tabs (INNER_TABS.projects) are this list, Board
-// (every project's rows, board.js scoped to all), Deliverables, Coverage (departments.js) and
-// Ladder (ladder.js), each read only while it shows; an opened
+// (scoped to it), Releases (its versions, apps and Legacy fold), Stage and Activity. Its inner tabs (INNER_TABS.projects) are this list,
+// Sprints, Deliverables and
+// Ladder (ladder.js's tables, then Coverage, departments.js), each read only while it shows; an opened
 // project's page sits under the list's. The numbers are counted, never judged: every line is hub_core's, word for
-// word. The list and the rows (Board, or an opened project's) share st.views.projects, one at
+// word. The list and an opened project's rows share st.views.projects, one at
 // a time, so a move between them leaves the view behind.
 
 // page: the opened card's page by project name, {data} or {err}; folds: which of its folds are open;
@@ -75,14 +75,14 @@ async function pFocusGo() {
   if (mutating(P_FOCUS_DLG)) return;
   dialogSay(P_FOCUS_DLG, "");
   try {
-    await mutate({ route: "/api/projects/prio", pending: P_FOCUS_DLG, params: { profile, name, prio: "focus", ...(hours ? { hours: Number(hours) } : {}) }, invalidates: P_WRITES, throws: true });
+    await mutate({ action: "project-focus", pending: P_FOCUS_DLG, params: { profile, target: name, prio: "focus", ...(hours ? { hours: String(hours) } : {}) }, invalidates: P_WRITES, throws: true });
   } catch (e) { dialogSay(P_FOCUS_DLG, e.message); return; }
   pst.pfmsg = "";
   dialogClose(P_FOCUS_DLG);
 }
 async function pFocusClear(key) {
   const [profile, name] = key.split("/");
-  try { await mutate({ route: "/api/projects/prio", params: { profile, name, prio: "normal" }, invalidates: P_WRITES, throws: true }); pst.pfmsg = ""; } catch (e) { pst.pfmsg = e.message; }
+  try { await mutate({ action: "project-focus", params: { profile, target: name, prio: "normal" }, invalidates: P_WRITES, throws: true }); pst.pfmsg = ""; } catch (e) { pst.pfmsg = e.message; }
   renderProjects();
 }
 
@@ -119,13 +119,13 @@ const dLine = (r) => `<tr class="jr" tabindex="0" data-open="${esc(r.profile + "
   `<td class="n" title="PRs on the epic's rows">${esc(r.prs ?? 0)}</td>` +
   `<td class="n">${pDash(r.eta_day)}</td><td${r.track === "behind" ? ` class="warn"` : ""}>${pDash(r.track)}</td></tr>`;
 
-// The rows (or why there are none), then the coverage line.
+// The rows (or why there are none), then the coverage line and the projects with no feature epic.
 function dBody(d) {
-  const t = d.table;
+  const t = d.table, none = shownFull(d.no_epic_says);
   return (d.rows.length
     ? tblPanel(tblHead(t, D_COLS), d.rows.map(dLine))
     : `<div class="kb-card muted">${t.total ? "No deliverable matches." : "No open feature epics."}</div>`) +
-    `<div class="muted qstats">${esc(shownFull(d.coverage_says))}; ${esc(d.legend)}</div>`;
+    `<div class="muted qstats">${esc(shownFull(d.coverage_says))}${none ? `<div class="c1 wide" title="${esc(none)}">${esc(none)}</div>` : ""}</div>`;
 }
 
 // With something open, or a deep link on its way, the URL's view is the rows', so every card is
@@ -135,7 +135,6 @@ function dBody(d) {
 const pPath = () => { const q = (pProj() ? new URLSearchParams() : tblParams(st.views.projects)).toString(); return "/api/projects" + (q ? "?" + q : ""); };
 function pTake(p, path) {
   const d = p.data, cardless = d !== undefined && !Array.isArray(d?.cards);
-  if (d !== undefined && !cardless) pCountSet("all", d.board_open);
   pst.err = p.err || (cardless ? `Projects ${NOT_READ}: the answer has no cards` : null);
   // An answer read under another view is not this one's list (Back drops a filtered one).
   if (path && p.path !== path) return;
@@ -161,15 +160,11 @@ const projQ = queryTab("projects", {
 const P_TABS = INNER_TABS.projects.tabs.map((t) => t[0]);
 const pTab = () => (P_TABS.includes(st.arg) ? st.arg : "list");
 const pProj = () => (P_TABS.includes(st.arg) ? "" : st.arg);
-// Each inner tab's total, its table's once read (Board's is the agent board, `totals.agent`, from any read that carries
-// it): a count, not a flag, so it is never amber.
-const pCount = { all: null, sprints: null, deliverables: null, coverage: null, ladder: null };
-// A count names what it counts where its tab's own page counts something else: Board opens on the
-// human's rows (its MINE tile), and this count is the agent board's.
-const P_COUNT_OF = { all: " agent" };
+// Each inner tab's total, its table's once read: a count, not a flag, so it is never amber.
+const pCount = { sprints: null, deliverables: null, ladder: null };
 function pStrip() {
   const tabs = INNER_TABS.projects.tabs.map(([id, title, secs]) =>
-    [id, title + (pCount[id] == null ? "" : ` <span class="muted">${pCount[id]}${P_COUNT_OF[id] || ""}</span>`), secs]);
+    [id, title + (pCount[id] == null ? "" : ` <span class="muted">${pCount[id]}</span>`), secs]);
   return stripHtml(tabs, pTab(), "itab");
 }
 // The strip's words as last drawn ("" while hidden): it is rebuilt only when a count changes,
@@ -191,7 +186,7 @@ function pCountSet(id, n) {
   pCount[id] = n;
   pStripPaint();
 }
-// Each inner tab's own view (its URL query), kept while another shows, so a filter set on Board
+// Each inner tab's own view (its URL query), kept while another shows, so a filter set on Sprints
 // is still there after a look at Deliverables. pOn is the inner tab last drawn; pOpenQ the
 // opened project's view as last drawn, which closing it drops (pClose).
 const pViews = {};
@@ -229,13 +224,13 @@ const pArg = () => pst.open + (pst.inner === "overview" ? "" : "/" + pst.inner +
 
 // The opened card's top: its name and chips, profile and prio, then the release window (a meter
 // of delivered over committed rows and hub_core's cell; neither with no window, which the summary says), and hub_core's
-// summary word for word under it, every number named.
+// summary under it, a line per fact, every number named.
 const pTop = (c, chips) => cardHead(c.name, chips.filter(Boolean)) +
   cardLine([esc(c.profile)].concat(c.prio ? [`prio ${esc(c.prio)}`] : [])) +
   `<div class="cline">${c.intake === "paused" ? `<span class="warn">intake paused: no new agent rows</span> <span class="muted">(reopen it in Settings, Intake)</span>` : "intake open "}` +
   (pst.pfmsg ? ` <span class="warn">${esc(pst.pfmsg)}</span>` : "") + `</div>` +
   `<div class="pprog">${c.window_share == null ? "" : `${meter(c.window_share / 100)}<span class="ppct">${esc(c.window_cell)}</span>`}</div>` +
-  `<div class="psum">${esc(c.summary)}</div>`;
+  `<div class="psum">${pLines(c.summary)}</div>`;
 
 const P_COLS = { project: ["project"], state: ["state"], profile: ["profile"], stage: ["stage"], version: ["version"], prio: ["prio"], intake: ["intake"], open: ["open", "n"], net7d: ["net7d", "n"], doing: ["doing", "n"], hot: ["hot", "n"], done: ["done", "n"], "7d": ["7d", "n"], pts: ["pts", "n"], pts7d: ["pts7d", "n"], window: ["window", "n"], due: ["due", "n"], pace: ["pace/wk", "n"], run: ["run", "n"], wait: ["wait", "n"], queued: ["queued", "n"], shipped: ["shipped", "n"], oldest: ["oldest", "n"] };
 const pDash = (v) => esc(v == null || v === "" ? "-" : v);
@@ -251,7 +246,6 @@ const pLine = (c, i, t) => `<tr class="jr" tabindex="0" data-open="${esc(pKey(c)
   `<td class="n">${c.waiting}</td><td class="n">${c.queued}</td>` +
   `<td class="n">${c.today.shipped}</td><td class="n">${pDash(c.oldest)}</td></tr>`;
 
-const pLines = (lines, cls) => lines.map((l) => `<div${cls ? ` class="${cls}"` : ""}>${esc(l)}</div>`).join("");
 // The Timeline fold: its notes, then one line per event newest first, colored by its level,
 // linked to its PR, run or deploy when it has one, then how many older ones the cap left out.
 const pTimeline = (t) => pLines(t.notes.map(shownFull), "muted") + t.lines.map((l) => {
@@ -820,26 +814,23 @@ function dMount() {
 // The strip, then the inner tab that shows; an opened project's page replaces all of it.
 function renderProjects() {
   dMount();
-  bMount(pst.open ? "p-board" : "p-all");
+  if (pst.open) bMount("p-board");
   pStripPaint();
   innerHide("projects", "cards", $("p-cards"));
-  innerHide("projects", "board", $("p-all"));
   innerHide("projects", "sprints", $("p-sprints"));
   innerHide("projects", "deliverables", $("p-dtop"));
-  innerHide("projects", "coverage", $("p-cov"));
   innerHide("projects", "stages", $("p-lstages"));
   innerHide("projects", "requirements", $("p-lreqs"));
+  innerHide("projects", "coverage", $("p-cov"));
   $("p-rows").hidden = !pst.open;
   if (!pst.open) {
     const top = pOn = pTab();
-    if (top === "all") renderBoard();
     if (top === "sprints") {
       paint($("p-sprints"), sprData() ? pSprints(sprData()) : readPanel(sprst.err, "Reading the sprints..."), pst.folds);
       sprRender();
     }
     if (top === "list") pst.render(); else if (top === "deliverables") dst.render();
-    else if (top === "coverage") covst.render();
-    else if (top === "ladder") { ladst.render(); reqst.render(); }
+    else if (top === "ladder") { ladst.render(); reqst.render(); covst.render(); }
     return;
   }
   $("p-cards").hidden = true;
@@ -924,8 +915,8 @@ $("projects").addEventListener("toggle", (e) => {
 }, true);
 
 TABS.projects = {
-  // Back on the tab, what was open stays open and the URL names it again; a link to Board or
-  // Deliverables (`#board`) leaves it.
+  // Back on the tab, what was open stays open and the URL names it again; a link to an inner tab
+  // (`#projects/deliverables`) leaves it.
   show() {
     if (pst.open && P_TABS.includes(st.arg)) pClose();
     if (pst.open && !st.arg) st.arg = pArg();
@@ -939,7 +930,7 @@ TABS.projects = {
     setQuery(pViews[id] || "");
     renderProjects(); pRead();
   },
-  // A section on another inner tab of the opened page (an outline click) shows that tab first.
+  // A section on another inner tab of the opened page (a `#tab/section` link) shows that tab first.
   pin: (id) => { if (pst.open) pInner(id); },
   onEvent(ev) {
     projQ.onEvent(ev);

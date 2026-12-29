@@ -12,9 +12,6 @@
 # (manual-mode-investigate.sh), and a dialog call was already a question the human answered in
 # the window. Blocks once per turn with the instruction to file it (stop_hook_active guards the
 # loop), the JSON-on-stdout protocol pre-stop-checks.sh documents.
-#
-# Off or report: hook.ask-filed.MODE (settings set hook.ask-filed.MODE off --for 2h), read by
-# pre-stop-checks.sh, which runs this script. It replaced the CLAUDE_SKIP_ASK_GATE env variable.
 
 set -uo pipefail
 
@@ -52,3 +49,4 @@ ask_held "$SID" && exit 0
 jq -n --arg r "ask-filed: Your turn ended waiting on the human, and no ask is filed, so no board shows it and nothing pages them. If you need their answer or their action before you continue, file it now: agent-ask post --options 'a=what a means|b=what b means' --recommend a --context \"<why, what it blocks>\" \"<one question, ending in ?>\" (it prints the question card and pages them), then end the turn on that card's question and numbered options as written, never on 'filed as ask X'. If it is a human-only action you will not wait on, add a human-sheet row instead (notes ptask <project> add \"... #<priority>\"). If nothing is actually waiting on them, say so in one line and stop." \
   '{decision: "block", reason: $r}'
 exit 0
+# Rust or bash: Bash: glue, a Claude hook that reads its payload and calls our tools as programs | carried by: stays | system: sessions

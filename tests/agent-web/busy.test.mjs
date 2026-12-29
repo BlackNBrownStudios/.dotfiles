@@ -74,7 +74,7 @@ test("Home: a proposal's Accept spins and locks Reject; a hold's Release, a shee
 });
 
 test("Home: Accept stays pending through the read of Home its answer makes, so the decided row is never offered twice", async () => {
-  const h = held({ setup: `st.tab = "home"`, wait: ["/api/home"], reads: { "/api/home": {}, "/api/home/cards": {}, "/api/briefing": {}, "/api/home/chain": {}, "/api/asks/parked": {} } });
+  const h = held({ setup: `st.tab = "home"`, wait: ["/api/home"], reads: { "/api/home": {}, "/api/briefing": {}, "/api/asks/parked": {} } });
   h.p.run(`propDecide("accept", "a1")`);
   await h.p.settle();
   await h.free();
@@ -102,7 +102,7 @@ test("Settings: a project's switch spins and locks the project's others; a setti
     draw: `setSeg("on", ["on", "backfill", "off"], setProj(${DEMO}, "dispatch"), "dispatch") + setToggle("open", ["open", "paused"], setProj(${DEMO}, "intake"), "intake")`,
   });
   await midWrite({
-    id: "set:pace.X:end:", start: `settingsAct("pace.X", "/api/settings/end", { key: "pace.X" }, null, "set:pace.X:end:")`,
+    id: "set:pace.X:end:", start: `settingsAct("pace.X", "setting-end", { target: "pace.X", from: "" }, null, "set:pace.X:end:")`,
     draw: `setrowEnd({ key: "pace.X", source: "override", schedule: [{ value: "4", from: "", until: "", by: "", state: "In force", can_end: true }] })`,
   });
   await midWrite({ id: "live:renew", start: `settingsRenew()`, draw: `settingsLeaseRow()` });

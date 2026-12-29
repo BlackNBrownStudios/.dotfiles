@@ -1,12 +1,14 @@
-//! The reds math reds.sh ran as jq: each red fix's outcome and due time and each cleanup merge's
-//! (reds_json), the KPI lines (reds_counts) and the reds table (cmd_reds). reds.sh keeps the
-//! reads: the queue items, the live reds, the holds, the parsed and routed titles, the watches.
+//! The reds math: each red fix's outcome and due time and each cleanup merge's (reds_json), the
+//! KPI lines (counts) and the reds table (cmd_reds). native/reds makes the reads: the queue
+//! items, the live reds, the holds, the parsed and routed titles, the watches.
 //! A value jq could not have read the same way (a title or tags that are not text, a time that is
 //! not a string) fails the call, as it failed the jq.
 
 use super::kpi::put;
 use super::vals::{self, s};
 use super::R;
+use crate::board_keys::{key_watch, WATCH_KEY_ERE};
+use crate::ere::Ere;
 use crate::json::{self, head, Value};
 use std::cmp::Ordering;
 
@@ -24,13 +26,38 @@ pub struct Facts {
     pub alerted: Value,
     /// Each quarantined watch, with when its quarantine was taken.
     pub quarantined: Value,
+    /// Each merged PR (`owner/repo#N`, lowercase, under its canonical slug) with its merge epoch,
+    /// from the PR ledger.
+    pub merged_at: Value,
+    /// ci_moved's map: lowercase old repo slug -> the slug its repo moved to (items::canon).
+    pub moved: Value,
     /// Each open or started agent-board row: its id and its text lowercased, which opens with its key.
     pub rowed: Vec<(String, String)>,
+    /// What the last triage pass read red; None when no pass finished lately (`seen`).
+    pub seen: Option<Seen>,
+    /// How long a watch stays tripped before triage files it (TRIAGE_WATCH_AFTER).
+    pub patience: f64,
     pub now: f64,
     /// How long a merged cleanup holds before it reads held.
     pub hold_s: f64,
     /// Merged fixes it takes before a fix in hand gets a due time.
     pub samples: f64,
+}
+
+/// TRIAGE_REDS_FILE: when the pass finished, and each key it read red with its row's priority.
+pub struct Seen {
+    pub at: f64,
+    pub keys: Vec<(String, String)>,
+}
+
+/// TRIAGE_REDS_FILE's `key TAB priority` lines, written at `at`.
+pub fn seen(text: &str, at: f64) -> Seen {
+    let keys = text
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(k, pri)| (k.to_string(), pri.to_string()))
+        .collect();
+    Seen { at, keys }
 }
 
 /// jq's `ep` (fleet-bench's JQ_LIB): null and "" are no time, a string its epoch or none, and
@@ -80,6 +107,17 @@ fn text_or_empty<'a>(item: &'a Value, k: &str) -> R<&'a str> {
 /// JQ_LIB's `tagged($t)`: the item's space-separated tags hold `t`.
 pub(super) fn tagged(item: &Value, t: &str) -> R<bool> {
     Ok(format!(" {} ", text_or_empty(item, "tags")?).contains(&format!(" {t} ")))
+}
+
+/// red_cleanup_items' cut (plan P148): the items tagged red or cleanup, in their order.
+pub fn red_cleanup(items: Vec<Value>) -> R<Vec<Value>> {
+    let mut out = Vec::new();
+    for i in items {
+        if tagged(&i, "red")? || tagged(&i, "cleanup")? {
+            out.push(i);
+        }
+    }
+    Ok(out)
 }
 
 /// `.title // .task // ""`, which must be text.
@@ -174,9 +212,29 @@ fn after(x: &Value, fin: f64) -> bool {
     json::cmp(x, &Value::Num(fin)) == Ordering::Greater
 }
 
+/// When an item's fix merged: the latest merge epoch the PR ledger holds for the PRs in its `pr`,
+/// when it holds every one of them, else when the item finished. An item closes after its merge, by
+/// as much as a shepherd close or a wind-down lags, and a quarantine or trip in that gap is after
+/// the merge, not before it (ar-10644: ar-4554 merged 07:23Z, its quarantine was taken 07:28Z, the
+/// item closed 08:33Z, and the finish time read the owner's quarantine as earlier than the fix). A
+/// PR the ledger lacks may be the later one, so a partly known list keeps the finish; a PR recorded
+/// under the slug of a moved repo is read under the one the ledger keeps (items::canon, ar-9451).
+fn merge_epoch(item: &Value, fin: Option<f64>, f: &Facts) -> Option<f64> {
+    let keys = super::items::prkeys(item);
+    let known: Vec<f64> = keys
+        .iter()
+        .filter_map(|k| f.merged_at.at(&super::items::canon(k, &f.moved)).as_f64())
+        .collect();
+    if known.is_empty() || known.len() != keys.len() {
+        return fin;
+    }
+    known.into_iter().reduce(f64::max)
+}
+
 /// A merged fix's outcome: fixed while nothing it was queued for is red; else its route's word
 /// when its title is routed; owned when its watch's live quarantine took its covers after the
-/// merge; came back when its watch tripped after the merge; else still red.
+/// merge; came back when its watch tripped after the merge; else still red. `fin` is the merge
+/// epoch (merge_epoch).
 fn merged_outcome(flat: &str, parsed: &Value, red: bool, fin: Option<f64>, f: &Facts) -> R<Value> {
     if !red {
         return Ok(s("fixed"));
@@ -264,7 +322,15 @@ fn red_row(item: &Value, repeat: bool, f: &Facts) -> R<Value> {
     kv.push(("fix_min".into(), fix_min));
     kv.push((
         "outcome".into(),
-        outcome(item, &flat, parsed, red, fin, repeat, f)?,
+        outcome(
+            item,
+            &flat,
+            parsed,
+            red,
+            merge_epoch(item, fin, f),
+            repeat,
+            f,
+        )?,
     ));
     Ok(Value::Obj(kv))
 }
@@ -326,7 +392,8 @@ fn came_back(reds: &mut [Value]) -> R<()> {
 /// the slug of a later item queued for the same red after it finished (while its red is live, one
 /// on the same live key that is in hand or merged: a cancelled or empty one leaves it red); else,
 /// while its red is live, `row:<id>` of the open or started board row keyed on it (triage
-/// re-queues fix items from that row); null when nothing does, or for a row that is no miss.
+/// re-queues fix items from that row); else what triage does with it (triage_owner); null when
+/// nothing does, or for a row that is no miss.
 fn owners(reds: &mut [Value], titles: &[&str], f: &Facts) -> R<()> {
     let mut who = Vec::with_capacity(reds.len());
     for (n, i) in reds.iter().enumerate() {
@@ -380,17 +447,45 @@ fn owner(n: usize, reds: &[Value], titles: &[&str], f: &Facts) -> R<Value> {
             return Ok(reds[j].at("slug").clone());
         }
     }
-    let Some(k) = key else {
+    let Some(key) = key else {
         return Ok(Value::Null);
     };
-    let k = k.to_lowercase();
-    Ok(f.rowed
-        .iter()
-        .find(|(_, text)| text.starts_with(&k))
-        .map_or(Value::Null, |(id, _)| s(&format!("row:{id}"))))
+    let k = key.to_lowercase();
+    match f.rowed.iter().find(|(_, text)| text.starts_with(&k)) {
+        Some((id, _)) => Ok(s(&format!("row:{id}"))),
+        None => triage_owner(&reds[n], key, f),
+    }
 }
 
-/// `id TAB key` lines (reds.sh's board read, the key off each row's cause) as Facts' rowed, the key lowercased, as a key is
+/// Who holds a live miss no item and no row owns: `triage` while a pass is still due to file it
+/// (ar-11103: three new reds in three hours each read unowned minutes after they tripped);
+/// `improvements` for a watch or alert below #high, which the intake gate keeps in improvements.md
+/// and off the board (ar-10988). Null, so it counts, when no pass finished lately, and when one that
+/// finished after the fix read the red and it still has no row, or left it out: a watch already past
+/// its patience (quarantined, stale or off) or a hold, whose row triage drops once a fix landed.
+fn triage_owner(miss: &Value, red: &str, f: &Facts) -> R<Value> {
+    let Some(seen) = &f.seen else {
+        return Ok(Value::Null);
+    };
+    let watch = key_watch(&Ere::new(WATCH_KEY_ERE), red);
+    let row = seen.keys.iter().find(|(k, _)| k == red);
+    let alarm = watch.is_some() || red.starts_with("check(alert): ");
+    if alarm && row.is_some_and(|(_, pri)| pri != "#high") {
+        return Ok(s("improvements"));
+    }
+    let due = match (row, watch) {
+        (Some(_), _) => true,
+        (None, Some(w)) => f.watches.at(&w).as_f64().unwrap_or(0.0) + f.patience <= seen.at,
+        (None, None) => red.starts_with("fix(hold): "),
+    };
+    Ok(if due && ep0(miss, "finished")? <= seen.at {
+        Value::Null
+    } else {
+        s("triage")
+    })
+}
+
+/// `id TAB key` lines (native/reds/gather.rs's board read, the key off each row's cause) as Facts' rowed, the key lowercased, as a key is
 /// matched; a line with no tab is skipped.
 pub fn rowed(lines: &[String]) -> Vec<(String, String)> {
     lines
@@ -452,9 +547,9 @@ pub fn rows(items: &Value, f: &Facts) -> R<Vec<Value>> {
     Ok(out)
 }
 
-/// reds_counts' KPI lines over `rows`: merged fixes whose red is back or never went and that
+/// The reds KPI lines over `rows`: merged fixes whose red is back or never went and that
 /// nothing owns (owners), finished since `fix` (`?` when `partial`, a hold or the board unread),
-/// and the median minutes from queued to merged.
+/// and the median minutes from queued to merged, `-` when no fix merged.
 pub fn counts(rows: &[Value], fix: f64, partial: bool) -> R<String> {
     let unfixed = if partial {
         "?".to_string()
@@ -481,7 +576,7 @@ pub fn counts(rows: &[Value], fix: f64, partial: bool) -> R<String> {
     m.sort_by(|a, b| json::cmp(a, b));
     let p50 = m
         .get(m.len().saturating_sub(1) / 2)
-        .map_or("?".to_string(), |v| v.text());
+        .map_or("-".to_string(), |v| v.text());
     Ok(format!("reds_unfixed={unfixed}\nred_fix_min_p50={p50}\n"))
 }
 
@@ -658,6 +753,30 @@ pub fn quarantined(lines: &[String]) -> Value {
     })
 }
 
+/// `{<owner/repo#N>: <merge epoch>}` from the PR ledger's lines (pr-ci.jsonl), each key under its
+/// canonical slug (items::canon with `moved`): each PR with a numeric `merged_epoch`; a line that is
+/// not an object with those is left out, a repeated PR keeps its last.
+pub fn merged_at(ledger: &str, moved: &Value) -> Value {
+    let mut by: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
+    for l in ledger.lines() {
+        let Some(row) = json::parse(l) else { continue };
+        let (Some(repo), Some(n), Some(t)) = (
+            row.at("repo").as_str(),
+            row.at("number").as_f64(),
+            row.at("merged_epoch").as_f64(),
+        ) else {
+            continue;
+        };
+        by.insert(
+            super::items::canon(&format!("{repo}#{n}"), moved),
+            t.floor(),
+        );
+    }
+    let mut kv: Vec<(String, Value)> = by.into_iter().map(|(k, t)| (k, Value::Num(t))).collect();
+    kv.sort_by(|a, b| a.0.cmp(&b.0));
+    Value::Obj(kv)
+}
+
 /// An object from `<value> TAB <key>` lines, each value read by `read` (a line it reads as none
 /// is left out); a repeated key keeps its first place and its last value, as jq's `add` does.
 fn pairs(lines: &[String], read: impl Fn(&str) -> Option<Value>) -> Value {
@@ -731,7 +850,11 @@ mod tests {
             parsed: v(parsed),
             alerted: v(r#"{"routed red":"alert route"}"#),
             quarantined: v("{}"),
+            merged_at: v("{}"),
+            moved: v("{}"),
             rowed: vec![],
+            seen: None,
+            patience: 1800.0,
             now: 1_796_741_527.0,
             hold_s: 86_400.0,
             samples: 2.0,
@@ -803,6 +926,61 @@ mod tests {
             Some(1_796_734_800.0 + 7200.0)
         );
         assert_eq!(got.len(), 6);
+    }
+
+    // ar-10644: ar-4554 merged 07:23Z, its watch was quarantined 07:28Z, and the item closed 08:33Z.
+    // The close time read the quarantine as taken before the fix, so the owner's red counted as
+    // unfixed; the merge time reads it as taken after.
+    #[test]
+    fn a_quarantine_taken_after_the_merge_owns_the_red_though_the_item_closed_after_it() {
+        let items = v(r#"[
+          {"slug":"a","tags":"red","title":"watch q","state":"done","pr":"o/r#5","merged":"m","queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z"}]"#);
+        let outcome = |f: &Facts| rows(&items, f).unwrap()[0].at("outcome").text();
+        let mut f = facts(&["watch"], r#"{"watch q":{"area":"watch","name":"w2"}}"#);
+        // taken 10:30Z, between the merge (10:20Z) and the close (11:00Z)
+        f.quarantined = v(r#"{"w2":1796725800}"#);
+        assert_eq!(
+            outcome(&f),
+            "still red",
+            "no merge time: the close stands in"
+        );
+        f.merged_at = v(r#"{"o/r#5":1796725200}"#);
+        assert_eq!(outcome(&f), "owned");
+        // a merge after the quarantine was taken still counts (ar-9156), the close time or not
+        f.merged_at = v(r#"{"o/r#5":1796726400}"#);
+        assert_eq!(outcome(&f), "still red");
+        // the later of several PRs is the merge; one the ledger lacks may be the later, so the close stands
+        f.merged_at = v(r#"{"o/r#5":1796725200,"o/r#6":1796726400}"#);
+        let items2 = v(r#"[
+          {"slug":"a","tags":"red","title":"watch q","state":"done","pr":"o/r#5 o/r#6 o/r#7","merged":"m","queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z"}]"#);
+        assert_eq!(
+            rows(&items2, &f).unwrap()[0].at("outcome").text(),
+            "still red"
+        );
+        let items3 = v(r#"[
+          {"slug":"a","tags":"red","title":"watch q","state":"done","pr":"O/R#5 old/r#6","merged":"m","queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z"}]"#);
+        f.merged_at = v(r#"{"o/r#5":1796725200,"o/r#6":1796725200}"#);
+        f.moved = v(r#"{"old/r":"o/r"}"#);
+        assert_eq!(
+            rows(&items3, &f).unwrap()[0].at("outcome").text(),
+            "owned",
+            "both PRs known through the moved slug"
+        );
+    }
+
+    #[test]
+    fn merged_at_reads_each_ledger_pr_with_a_merge_epoch() {
+        let ledger = "{\"repo\":\"o/r\",\"number\":1,\"merged_epoch\":100}
+not json
+\
+            {\"repo\":\"o/r\",\"number\":2}
+{\"repo\":\"o/r\",\"number\":1,\"merged_epoch\":300.5}
+";
+        let moved = v(r#"{"old/r":"o/r"}"#);
+        assert_eq!(merged_at(ledger, &v("{}")).to_json(), r#"{"o/r#1":300}"#);
+        // a PR under a moved repo's old slug is keyed under the new one, whatever its case
+        let old = "{\"repo\":\"Old/R\",\"number\":4,\"merged_epoch\":7}\n";
+        assert_eq!(merged_at(old, &moved).to_json(), r#"{"o/r#4":7}"#);
     }
 
     #[test]
@@ -894,6 +1072,60 @@ mod tests {
         assert!(counts(&got, 0.0, false)
             .unwrap()
             .starts_with("reds_unfixed=0\n"));
+    }
+
+    // ar-11103 (2026-12-23): fleet-homes-ready, runtime-churn and NodeLoadHigh each tripped 11 to 25
+    // minutes before an hourly probe, inside triage's patience, and held chain-reds_unfixed at TRIP.
+    #[test]
+    fn a_live_miss_counts_once_a_triage_pass_after_its_fix_read_it_and_gave_it_no_row() {
+        const W: &str = "check(watch): w1 tripped since";
+        let mut f = facts(
+            &[W],
+            &format!(r#"{{"{W} 2026-12-08":{{"area":"watch","name":"w1"}}}}"#),
+        );
+        let items = v(&format!(
+            r#"[{{"slug":"a","tags":"red","title":"{W} 2026-12-08","state":"done","merged":"m","queued":"2026-12-08T10:00:00Z","finished":"2026-12-08T11:00:00Z"}}]"#
+        ));
+        let fin = ep(&v(r#""2026-12-08T11:00:00Z""#)).unwrap().unwrap();
+        let read = |f: &Facts| {
+            let got = rows(&items, f).unwrap();
+            assert_eq!(got[0].at("outcome"), &s("came back"));
+            let n = counts(&got, 0.0, false).unwrap();
+            let owner = got[0].at("owner").clone();
+            assert_eq!(n.starts_with("reds_unfixed=0\n"), owner.truthy(), "{n}");
+            owner
+        };
+        // no pass finished lately (triage stopped): nothing is about to file it
+        assert_eq!(read(&f), Value::Null);
+        // the last pass left it out: inside its patience the next one files it, past it none does
+        f.seen = Some(seen(
+            "check(watch): w2 tripped since\t#high\n",
+            fin + 3600.0,
+        ));
+        f.watches = Value::Obj(vec![("w1".into(), Value::Num(fin + 1801.0))]);
+        assert_eq!(read(&f), s("triage"));
+        f.watches = Value::Obj(vec![("w1".into(), Value::Num(fin + 1800.0))]);
+        assert_eq!(read(&f), Value::Null);
+        // the last pass read it before the fix finished
+        f.seen = Some(seen(&format!("{W}\t#high\n"), fin - 60.0));
+        assert_eq!(read(&f), s("triage"));
+        // a pass after the fix read it and it has no row
+        f.seen = Some(seen(&format!("{W}\t#high\n"), fin + 60.0));
+        assert_eq!(read(&f), Value::Null);
+        // triage keeps an alarm below high in improvements.md, never as a row
+        f.seen = Some(seen(&format!("{W}\t#normal\n"), fin + 60.0));
+        assert_eq!(read(&f), s("improvements"));
+        // triage drops the row of a ci hold whose fix landed, so a pass that left it out is no wait;
+        // an alert it left out is new, and the next pass files it
+        for (red, after, owner) in [
+            ("fix(hold): ci-x", 60.0, Value::Null),
+            ("fix(hold): ci-x", -60.0, s("triage")),
+            ("check(alert): Down h1", 60.0, s("triage")),
+        ] {
+            f.seen = Some(seen("", fin + after));
+            let miss = v(r#"{"finished":"2026-12-08T11:00:00Z"}"#);
+            assert_eq!(triage_owner(&miss, red, &f).unwrap(), owner, "{red}");
+        }
     }
 
     // ar-9156's read (2026-12-11): 46 misses, 42 with a later item for the same red and the
@@ -1006,7 +1238,7 @@ mod tests {
         );
         assert_eq!(
             counts(&[], 0.0, false).unwrap(),
-            "reds_unfixed=0\nred_fix_min_p50=?\n"
+            "reds_unfixed=0\nred_fix_min_p50=-\n"
         );
         assert_eq!(
             table(&rows, "7", 2.0).unwrap(),
@@ -1015,6 +1247,33 @@ mod tests {
              | a | r a | still red | 2026-12-08T10:00 | 60 | o/r#1 |\n\
              | b | r b | fixed | - | 10 | - |\n\
              | c | cleanup c | held | - | - | - |\n"
+        );
+    }
+
+    #[test]
+    fn only_a_still_red_or_came_back_fix_unowned_and_finished_since_the_cut_is_unfixed() {
+        let rows = [
+            v(r#"{"slug":"a","outcome":"owned","finished":"2026-12-08T11:00:00Z"}"#),
+            v(r#"{"slug":"b","outcome":"alert route","finished":"2026-12-08T11:00:00Z"}"#),
+            v(r#"{"slug":"c","outcome":"still red","finished":"2026-12-08T11:00:00Z"}"#),
+            v(
+                r#"{"slug":"d","outcome":"came back","finished":"2026-12-08T11:00:00Z","owner":"row:ar-1"}"#,
+            ),
+            v(r#"{"slug":"e","outcome":"came back","finished":"2026-12-08T11:00:00Z"}"#),
+        ];
+        let n = |fix: f64| counts(&rows, fix, false).unwrap();
+        let fin = ep(&v(r#""2026-12-08T11:00:00Z""#)).unwrap().unwrap();
+        assert!(
+            n(0.0).starts_with("reds_unfixed=2\n"),
+            "owned, routed and row-owned fixes are left out"
+        );
+        assert!(
+            n(fin).starts_with("reds_unfixed=2\n"),
+            "finished at the cut still counts"
+        );
+        assert!(
+            n(fin + 1.0).starts_with("reds_unfixed=0\n"),
+            "a cut after every finish counts none"
         );
     }
 

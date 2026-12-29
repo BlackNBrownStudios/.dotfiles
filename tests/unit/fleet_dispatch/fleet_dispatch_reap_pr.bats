@@ -2,7 +2,7 @@
 # fleet-dispatch, reap: settling an item by its PR, the fix-ci and lander owners of a parked PR, and takeovers of pushed work.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# One of five files (fleet_dispatch_reap_pr.bats, then _part2 to _part5): as one file it was a shard by itself (ar-8405, ar-8486).
+# One of six files (fleet_dispatch_reap_pr.bats, then _part2 to _part6): as one file it was a shard by itself (ar-8405, ar-8486).
 # The setup and fixtures all use are in fleet_dispatch_reap_pr.bash beside it.
 
 load 'fleet_dispatch_reap_pr'
@@ -63,10 +63,10 @@ load 'fleet_dispatch_reap_pr'
   run grep -F 'ptask game --owner agent done fix crash' "$NOTES_FIXTURE/calls.log"
   assert_output "notes --profile bnb ptask game --owner agent done fix crash --proof pr:o/game#12 commit:${OID:0:12}"
   # The reap and the settle are on the chain log, as the runner's own writes.
-  # The settle goes under the land stage, where the registry (flow.json) folds it.
+  # The settle goes under the land stage, where the registry (the pipeline) folds it.
   run grep -o 'stage [a-z]* --action [a-z]* --from game --item fix-crash.* -- .*' "$NOTES_FIXTURE/calls.log"
   assert_output - <<OUT
-stage dispatch --action reaped --from game --item fix-crash --why item was running --by fleet-dispatch -- session game-agent-1 gone
+stage dispatch --action reaped --from game --item fix-crash --id fix crash --why item was running --by fleet-dispatch -- session game-agent-1 gone
 stage land --action settled --from game --item fix-crash --id fix crash --pr o/game#12 --sha $OID --by fleet-dispatch -- row closed on merge proof
 OUT
 }
@@ -97,6 +97,26 @@ OUT
 }
 
 
+@test "reap: a merged PR's row stays open while another open item holds it only through takes: (ar-10893)" {
+  pr_item MERGED
+  run cmd_reap
+  assert_success
+  # The same done item on a row with no space in its id, which a takes: list can name.
+  row game agent gm-7 '- [/] ship it'
+  local done_it; done_it=$(agent-queue show fix-crash --json | jq -c '.row = "game:gm-7"')
+  started_item taker lab:game-agent-2 '' '' human queued
+  sed -i '/^---$/i takes: game:GM-7' "$AGENT_QUEUE_DIR"/queued/*-taker.md
+  run close_row fix-crash '' "$done_it"
+  assert_success
+  refute_output --partial 'closed game: gm-7'
+  # Negative control: with the taker gone, the same close takes the row.
+  rm "$AGENT_QUEUE_DIR"/queued/*-taker.md
+  run close_row fix-crash '' "$done_it"
+  assert_success
+  assert_output --partial 'closed game: gm-7'
+}
+
+
 @test "reap: a merged PR whose commit is not on origin/main closes the item but never the row" {
   pr_item MERGED 0123456789abcdef0123456789abcdef01234567
   run cmd_reap
@@ -122,7 +142,7 @@ OUT
   assert_success
   refute_output --partial 'closed game'
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)" status)" ok
-  grep -qF 'closing game row fix crash failed: fix crash: the agent sheet is locked by another writer' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged: $(cat "$FLEET_DISPATCH_JOURNAL")"
+  grep -qF 'closing game row fix crash failed: fix crash not closed (error: fix crash: the agent sheet is locked by another writer)' "$FLEET_DISPATCH_JOURNAL" || fail "no reason logged: $(cat "$FLEET_DISPATCH_JOURNAL")"
   run close_row fix-crash
   run close_row fix-crash
   assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
@@ -173,7 +193,7 @@ OUT
   run close_row fix-crash open "$(agent-queue show fix-crash --json)"
   assert_success
   refute_output --partial 'un-started'
-  grep -qF 'closing game row fix crash failed: fix crash has 2 open child row(s)' "$FLEET_DISPATCH_JOURNAL" || fail "open parent's refusal not logged"
+  grep -qF 'closing game row fix crash failed: it has open child rows (gm-7, gm-8)' "$FLEET_DISPATCH_JOURNAL" || fail "open parent's refusal not logged"
   run close_row fix-crash open "$(agent-queue show fix-crash --json)"
   assert_equal "$(grep -c 'closing game row fix crash failed' "$FLEET_DISPATCH_JOURNAL")" 1
 }

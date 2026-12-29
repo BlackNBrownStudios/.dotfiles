@@ -241,7 +241,6 @@ fn the_queued_state_is_one_count_whole_ready_and_held() {
             held: Some(2)
         }
     );
-    assert_eq!(q.counts_line(), "0 running, 3 on deck");
     // NEGATIVE CONTROL: an agent-queue with no sitting stats has no ready or held count, never 0.
     let old = Queue {
         items: queued(5),
@@ -255,7 +254,6 @@ fn the_queued_state_is_one_count_whole_ready_and_held() {
             held: None
         }
     );
-    assert_eq!(old.counts_line(), "0 running, 5 queued");
 }
 
 #[test]

@@ -27,12 +27,13 @@ use hub_core::actions::Action;
 use hub_core::alerts::Pending;
 use hub_core::alerts::{self, Alert, Alerts};
 use hub_core::display::Shown;
-use hub_core::fleet::runner::Watch;
+use hub_core::fleet::runner::{self, Watch};
 use hub_core::infra::Infra;
 use hub_core::layout;
 use hub_core::reds::Red;
 use hub_core::reds::{self, Reds};
 use hub_core::session_actions::System;
+use hub_core::settings_live::{self, QuarantineReq, UnquarantineReq, WatchReq};
 use hub_core::table::{self, Keys, Summary};
 use hub_core::vocab::Level as Tone;
 use serde::{Deserialize, Serialize};
@@ -86,6 +87,8 @@ struct Body<'a> {
     fixes: Reds,
     history: Vec<&'a Action>,
     watches: Vec<WatchRow<'a>>,
+    /// The lengths a watch's quarantine may take, in hours.
+    quarantine_hours: &'static [u32],
     counts: &'a alerts::Counts,
     strip: &'a std::collections::BTreeMap<&'static str, usize>,
     errors: Vec<Shown>,
@@ -175,6 +178,11 @@ struct WatchRow<'a> {
     since: Option<i64>,
     lastrun: Option<i64>,
     place: &'a str,
+    /// Skipped by Sentinel until resumed; `state` is the one it froze at.
+    paused: bool,
+    quarantine: Option<&'a runner::Quarantine>,
+    /// A live red: the row offers a quarantine (`settings_live::quarantine_argv`).
+    can_quarantine: bool,
 }
 
 impl<'a> WatchRow<'a> {
@@ -189,6 +197,9 @@ impl<'a> WatchRow<'a> {
             since: w.since,
             lastrun: w.lastrun,
             place: w.place.full(),
+            paused: w.paused,
+            quarantine: w.quarantine.as_ref(),
+            can_quarantine: w.can_quarantine(),
         }
     }
 }
@@ -395,11 +406,53 @@ impl RowQuery {
     }
 }
 
-/// The tab's list and an opened row's read.
+/// The tab's list, an opened row's read, and Watches' pause and quarantine (Settings' until
+/// 2026-12-18), each checked by `settings_live` against every watch now.
 pub fn routes() -> axum::Router<Shared> {
     axum::Router::new()
         .route("/api/alerts", axum::routing::get(list))
         .route("/api/alerts/row", axum::routing::get(row))
+        .route("/api/alerts/watch", axum::routing::post(watch))
+        .route("/api/alerts/quarantine", axum::routing::post(quarantine))
+        .route(
+            "/api/alerts/unquarantine",
+            axum::routing::post(unquarantine),
+        )
+}
+
+/// Pause or resume one Sentinel watch.
+async fn watch(
+    State(s): State<Shared>,
+    Json(b): Json<WatchReq>,
+) -> crate::ApiResult<axum::http::StatusCode> {
+    watch_act(&s, move |r| settings_live::watch(r, &b)).await
+}
+
+/// Park a red watch under its owner for a span (`watch-companion-loop quarantine`).
+async fn quarantine(
+    State(s): State<Shared>,
+    Json(b): Json<QuarantineReq>,
+) -> crate::ApiResult<axum::http::StatusCode> {
+    watch_act(&s, move |r| settings_live::quarantine(r, &b)).await
+}
+
+/// End a quarantine early (`watch-companion-loop unquarantine`).
+async fn unquarantine(
+    State(s): State<Shared>,
+    Json(b): Json<UnquarantineReq>,
+) -> crate::ApiResult<axum::http::StatusCode> {
+    watch_act(&s, move |r| settings_live::unquarantine(r, &b)).await
+}
+
+/// A watch control's write; the next read is a new one whether it worked or not, since a pause
+/// renames the manifest and a quarantine writes the store, and no file event covers either.
+async fn watch_act(
+    s: &Shared,
+    f: impl FnOnce(&dyn hub_core::session_actions::Runner) -> Result<String, String> + Send + 'static,
+) -> crate::ApiResult<axum::http::StatusCode> {
+    let r = crate::queue::act(f).await;
+    s.alerts.written();
+    r
 }
 
 /// `/api/alerts`: the tab as the view keys ask for it.
@@ -470,6 +523,7 @@ fn render(
         },
         history,
         watches: watches.into_iter().map(WatchRow::of).collect(),
+        quarantine_hours: &hub_core::settings_live::QUARANTINE_HOURS,
         counts: &a.counts,
         strip: &a.strip,
         errors: [&a.errors[..], &Shown::notes(err)].concat(),

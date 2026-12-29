@@ -1,15 +1,15 @@
 //! `say`: a pass's nudge, typed into the row's pane by agent-panel send (the one typer, under its
-//! pane lock) on the row's machine (pane_run), then claimed with fleet-sessions mark. The mark comes
+//! pane lock) on the row's machine (pane_run), then claimed in the ledger (marks.rs). The mark comes
 //! after the send, not before as for a SendMessage, so a worker that did not answer leaves the row
 //! unmarked for the next pass instead of nudged with nothing delivered (ar-3987).
 
 use super::ledger::{die, note};
+use super::marks::Refused;
 use super::rows::{self, Doc};
 use super::screen::idle_prompt;
-use super::sys::{self, cmd};
+use super::sys;
 use super::Ctx;
 use crate::json::Value;
-use std::process::Stdio;
 
 /// The head of every nudge, its typed-prefixes.conf line: without it the nudge reads as the human,
 /// and agent-ask settle-session took one for the human's answer and dropped the session from its
@@ -19,24 +19,29 @@ use crate::call::EX_TEMPFAIL;
 const USAGE: &str =
     r#"usage: fleet-shepherd say <host>@<server>/%<pane>|<target> [--fact <fact>] "<text>""#;
 
-/// Whether the pane is in no tmux mode at an idle prompt. A pane on this machine in a mode (copy
-/// mode, the choose-tree picker, stacked) that no client shows, its session detached or its window
-/// not the current one, is left first with leave_mode (`copy-mode -q` resets every mode, where
-/// `send-keys -X cancel` does nothing in tree mode; ar-3949: hub/dotfiles:11 sat skipped 4.5h). A
-/// shown pane keeps its mode, and a worker's pane in one is not touched (leave_mode runs tmux
-/// here). The caller has checked the pane quiet.
+/// Whether the pane is in no tmux mode at an idle prompt. A pane in a mode (copy mode, the choose-tree
+/// picker, stacked) that no client shows, its session detached or its window not the current one, is
+/// left first with leave_mode on its own machine (`copy-mode -q` resets every mode, where `send-keys -X
+/// cancel` does nothing in tree mode; ar-3949: hub/dotfiles:11 sat skipped 4.5h). A shown pane keeps its
+/// mode. A worker's pane is left too: the shepherd moves between machines, and one it could not leave
+/// was never nudged, so never taken over (ar-11566: 5h STALLED). The caller has checked the pane quiet.
 pub fn pane_takes_keys(ctx: &Ctx, host: &str, server: &str, pane: &str) -> bool {
     let Some(st) = sys::pane_state(ctx, host, server, pane) else {
         return false;
     };
     if st.in_mode {
-        if host != "-" || st.shown || !sys::leave_mode(ctx, server, pane) {
+        if st.shown || !sys::leave_mode(ctx, host, server, pane) {
             return false;
         }
+        let on = if host == "-" {
+            String::new()
+        } else {
+            format!("{host}@")
+        };
         // Not the verb "takeover": stats.rs counts that verb, and this line is no takeover (ar-4619).
         note(
             ctx,
-            &format!("mode-left: {server}/{pane}: left its tmux mode on an unwatched pane"),
+            &format!("mode-left: {on}{server}/{pane}: left its tmux mode on an unwatched pane"),
         );
     }
     idle_prompt(&sys::capture(ctx, host, server, pane).unwrap_or_default())
@@ -134,7 +139,7 @@ pub fn say_op(ctx: &Ctx, words: &[String]) -> i32 {
         return die(&format!("say: {target} has no tmux pane to type into"));
     }
     if host != "-" && !sys::hosts_ok(ctx) {
-        return die("say: cannot load the fleet hosts library");
+        return die("say: fleet-host-run, the ssh path to a worker, is not here");
     }
     let row = Row {
         sid: &sid,
@@ -176,16 +181,10 @@ struct Row<'a> {
     fact: &'a str,
 }
 
-fn sessions(args: &[&str]) -> i32 {
-    let mut c = cmd(&["fleet-sessions"]);
-    c.args(args).stdout(Stdio::null());
-    crate::status(&mut c).map_or(127, |s| s.code().unwrap_or(1))
-}
-
 /// The send and mark, under say's lock.
 fn send(ctx: &Ctx, r: &Row, text: &str) -> i32 {
     let target = r.target;
-    if sessions(&["nudged", r.sid, r.fact]) == 0 {
+    if ctx.marks(|l| l.nudged(r.sid, r.fact)) {
         eprintln!("fleet-shepherd: {target} was already nudged for this fact; nothing sent");
         return 1;
     }
@@ -215,7 +214,8 @@ fn send(ctx: &Ctx, r: &Row, text: &str) -> i32 {
         &["agent-panel", "send", "--wait", "0", "--pane", &at, text],
     )) {
         0 => {
-            if sessions(&["mark", r.sid, r.fact]) != 0 {
+            if let Err(Refused(_, why)) = ctx.marks(|l| l.mark(r.sid, r.fact, sys::now())) {
+                eprintln!("{why}");
                 eprintln!("fleet-shepherd: {target}: sent, but its mark was not recorded");
                 return 4;
             }

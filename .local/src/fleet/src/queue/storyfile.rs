@@ -1,11 +1,14 @@
 //! file_story, link_row, prior_story and brief_to_row: an add's row filed or linked.
 
+use super::planscan::{is_taken, taken_mark};
 use super::story::{
-    bare_words, board_all, board_feed, call, feed_row, last_line, merged, project_board, row_brief,
-    triple, Extra, Notes, Said,
+    bare_words, board_feed, board_waiting, call, feed_row, in_waiting, last_line, merged,
+    project_board, row_brief, triple, Extra, Notes, Said,
 };
+use super::writers::row_shaped;
 use super::{hold, store};
 use crate::json::Value;
+use agent_core::priority;
 use project_map::Registry;
 use std::path::Path;
 
@@ -70,7 +73,7 @@ fn interrupt_tag(tags: &str) -> bool {
 
 /// The board tag (no `#`) of each `needs:<x>` item tag, `needs/<x>`: a needs tag routes the item, it is no
 /// gate, so it rides on the row. A row that goes to the outbox is filed by triage and promoted as a new item
-/// whose tags come from the row (fleet-dispatch `row_item_tags`), so without it the tag is lost (ar-9651: a
+/// whose tags come from the row (dispatch/promote_tags.rs), so without it the tag is lost (ar-9651: a
 /// needs:workflow-scope row could start on a host whose gh token cannot push workflows).
 fn needs_tags(tags: &str) -> Vec<String> {
     tags.split_whitespace()
@@ -87,31 +90,31 @@ fn hashtag(s: &str) -> bool {
         && cs.all(|c| c.is_ascii_alphanumeric() || "_/-".contains(c))
 }
 
-/// `^[a-z0-9]+-[0-9]+$`
-fn row_id_shaped(s: &str) -> bool {
-    s.split_once('-').is_some_and(|(a, b)| {
-        !a.is_empty()
-            && !b.is_empty()
-            && a.bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-            && b.bytes().all(|c| c.is_ascii_digit())
-    })
-}
-
-/// The rows a phase takes that are open on the board, each with its project, in the order the phase lists them.
-fn open_takes(n: &dyn Notes, takes: &[&str]) -> Vec<(String, String)> {
-    let Some(feed) = board_all(n) else {
+/// The rows a phase takes that are open on the board or in Waiting, each with its project, in the order the
+/// phase lists them, one gated on another of them after the rest: the first is the one the rest wait on. One
+/// another phase left on the board runs on is that phase's.
+fn open_takes(n: &dyn Notes, takes: &str) -> Vec<(String, String)> {
+    let Some(feed) = board_waiting(n) else {
         return Vec::new();
     };
-    takes
-        .iter()
-        .filter(|id| row_id_shaped(id))
+    let mut rows: Vec<(&str, &Value)> = takes
+        .split_whitespace()
+        .filter(|id| row_shaped(id))
         .filter_map(|id| {
             let r = feed.at("rows").items().iter().find(|r| {
                 r.at("id").as_str() == Some(id) && r.at("state").as_str() == Some("open")
             })?;
-            Some((id.to_string(), r.at("project").text()))
+            (!is_taken(r)).then_some((id, r))
         })
+        .collect();
+    let ids: Vec<&str> = rows.iter().map(|(id, _)| *id).collect();
+    rows.sort_by_key(|(_, r)| {
+        let mut tags = r.at("tags").items().iter().filter_map(Value::as_str);
+        let behind = tags.any(|t| t.strip_prefix("after/").is_some_and(|a| ids.contains(&a)));
+        (behind, in_waiting(r))
+    });
+    rows.into_iter()
+        .map(|(id, r)| (id.to_string(), r.at("project").text()))
         .collect()
 }
 
@@ -129,7 +132,7 @@ fn take_rows(
     n: &dyn Notes,
     reg: &Registry,
     owned: &dyn Fn(&str) -> Result<bool, ()>,
-    takes: &[&str],
+    takes: &str,
 ) -> Result<Option<Taken>, ()> {
     let mut take = None;
     let mut rest = Vec::new();
@@ -169,6 +172,32 @@ impl Target<'_> {
         .0 == 0
     }
 
+    /// A held add's new row an `after/`, `at/` or `ask/` gate holds goes off the board into its sheet's
+    /// `## Waiting`, as `gate_row` moves a gated twin, so no open Tasks row is held (ar-10591). A move that fails
+    /// leaves the row open and held on the board, which `agent-queue held-tasks` names; said with the command.
+    fn wait(&self, id: &str, said: &mut Said) {
+        let waits = self
+            .gate_tags
+            .iter()
+            .any(|g| super::waiting::waiting_gate(g.trim_start_matches('#')));
+        if !waits {
+            return;
+        }
+        let (rc, out) = call(
+            self.n,
+            &self.lab,
+            &["ptask", &self.project, "--owner", "agent", "wait", id],
+        );
+        if rc != 0 {
+            said.err.push(format!(
+                "agent-queue: story row {id} on {} stays on the board, held: {}; move it by hand: notes ptask {} --owner agent wait {id}",
+                self.project,
+                last_line(&out),
+                self.project
+            ));
+        }
+    }
+
     fn no_row(&self, said: &mut Said, tail: &str) {
         said.err.push(format!(
             "agent-queue: no story row filed on {}: {tail}",
@@ -188,6 +217,21 @@ fn gate_list(f: &Filing) -> (String, Vec<String>) {
     }
     let tags = gates.split_whitespace().map(String::from).collect();
     (gates, tags)
+}
+
+/// The `--why` of a plan phase's own pass, which notes' intake gate admits from that phase's item
+/// (gate.rs `split_admits`, admission row `notes-gate-split`).
+pub const PHASE_PASS: &str = "epic-turn";
+
+/// Whether an add is the timed remainder of the caller's own plan phase: the calling item has a
+/// plan (`plan`), the add waits on a time (an `at:` tag) and its text names that plan's file. That
+/// is the one-shot "Work that can only run later" add, a phase's part sent to run later (P1b of a
+/// P1): with no reason the gate refused its outbox line and triage dropped it (ar-11894).
+pub fn phase_remainder(plan: &str, tags: &str, text: &str) -> bool {
+    let file = plan.rsplit('/').next().unwrap_or_default();
+    file.ends_with(".md")
+        && tags.split_whitespace().any(|t| t.starts_with("at:"))
+        && text.contains(file)
 }
 
 /// Who files the row, as notes' `--origin` says it: a want names its channel instead, an add by hand none.
@@ -234,9 +278,8 @@ pub fn file_story(
         gates,
         gate_tags,
     };
-    let takes: Vec<&str> = f.takes.split_whitespace().collect();
-    if !takes.is_empty() {
-        match take_rows(n, reg, owned, &takes) {
+    if !f.takes.trim().is_empty() {
+        match take_rows(n, reg, owned, f.takes) {
             Err(()) => said.err.push(
                 "agent-queue: no story row filed: could not check which of the taken rows a live item works"
                     .into(),
@@ -251,11 +294,13 @@ pub fn file_story(
 }
 
 /// The row a phase takes is the item's row: gated and started, and each other taken row made to wait on it.
+/// One left on the board carries the phase's brief, after [`taken_mark`] and the other rows, its priority and
+/// its needs, so its promote runs the phase as the add would have queued it and a later add finds it.
 fn file_taken(t: &Target, taken: &Taken, said: &mut Said) {
     let (tproj, tlab, take) = &taken.take;
+    let row = format!("{tproj}:{take}");
     if !t.gate_tags.is_empty() {
-        let (hint, ok) =
-            t.n.gate(&format!("{tproj}:{take}"), tlab, "agent", &t.gate_tags);
+        let (hint, ok) = t.n.gate(&row, tlab, "agent", &t.gate_tags);
         if !ok {
             said.err.push(format!(
                 "agent-queue: taken row {take} did not take its gates ({}); add them by hand: {hint}",
@@ -264,13 +309,29 @@ fn file_taken(t: &Target, taken: &Taken, said: &mut Said) {
             return;
         }
     }
-    if !t.keep
-        && call(
-            t.n,
-            tlab,
-            &["ptask", tproj, "--owner", "agent", "start", take],
-        )
-        .0 != 0
+    if t.keep {
+        let closes: Vec<&str> = taken.rest.iter().map(|(_, _, r)| r.as_str()).collect();
+        let brief = format!("{}\n{}", taken_mark(&closes), t.f.body);
+        said.err
+            .extend(brief_to_row(t.n, tproj, tlab, take, &brief).err);
+        // Apart from the gates: notes can refuse a priority on a row a sprint holds, and the row waits either way.
+        let mut tags = needs_tags(t.f.tags);
+        tags.extend(priority::is_word(t.f.priority).then(|| t.f.priority.to_string()));
+        if !tags.is_empty() {
+            let (hint, ok) = t.n.gate(&row, tlab, "agent", &tags);
+            if !ok {
+                said.err.push(format!(
+                    "agent-queue: taken row {take} did not take the phase's {}, so it is promoted without: {hint}",
+                    tags.join(" ")
+                ));
+            }
+        }
+    } else if call(
+        t.n,
+        tlab,
+        &["ptask", tproj, "--owner", "agent", "start", take],
+    )
+    .0 != 0
     {
         said.err.push(format!(
             "agent-queue: taken row {take} on {tproj} could not be started"
@@ -313,12 +374,15 @@ fn add_args(t: &Target, brief: &str, text: &str) -> Vec<String> {
     args
 }
 
-/// The hashtags a new row carries after its words: its gates, then its needs tags (`needs_tags`).
+/// The hashtags a new row carries after its words: its gates, its needs tags (`needs_tags`), its size
+/// (plantags::size_tag; only a new row takes it: a taken or twin row keeps its own).
 fn row_tags(t: &Target) -> String {
     let needs = needs_tags(t.f.tags);
     t.gate_tags
         .iter()
-        .chain(&needs)
+        .map(String::as_str)
+        .chain(needs.iter().map(String::as_str))
+        .chain(super::plantags::size_tag(t.f.tags))
         .map(|g| format!(" #{g}"))
         .collect()
 }
@@ -387,7 +451,10 @@ fn file_new(t: &Target, code: &str, said: &mut Said) {
 fn added(t: &Target, rc: i32, out: &str, id: &str, brief: &str, said: &mut Said) -> bool {
     let project = &t.project;
     match rc {
-        4 if t.keep => said.out.push("inbox".into()),
+        4 if t.keep => {
+            said.refused = last_line(out).to_string();
+            said.out.push("inbox".into());
+        }
         4 => {
             t.no_row(said, if t.f.want.is_empty() {
                 "new work from a session or runner goes to the outbox for triage, so the item has no row"
@@ -406,6 +473,9 @@ fn added(t: &Target, rc: i32, out: &str, id: &str, brief: &str, said: &mut Said)
                     "agent-queue: story row {id} on {project} could not be started"
                 ));
             }
+            if t.keep {
+                t.wait(id, said);
+            }
             return true;
         }
         3 if id.is_empty() => said.err.push(format!(
@@ -415,7 +485,9 @@ fn added(t: &Target, rc: i32, out: &str, id: &str, brief: &str, said: &mut Said)
         3 => return open_twin(t, out.contains(": - [ ] "), id, brief, said),
         6 => {
             // The board's intake refused it (notes EXIT_GATED): nothing was written.
-            t.no_row(said, last_line(out));
+            let why = last_line(out);
+            t.no_row(said, why);
+            said.refused = why.to_string();
             said.out.push("gated".into());
         }
         _ => t.no_row(said, last_line(out)),
@@ -555,6 +627,23 @@ pub fn link_row(
     Ok(triple(&project, &lab, id))
 }
 
+/// is_epic_row: whether the open or started row `id` of the board project `project` is an epic. An epic is a bundle of rows,
+/// never one item's row: an add whose title names one files a row of its own, so a `return --drop` of
+/// that item cannot drop the epic (ar-10697). A board that cannot be read says no: link_row then fails
+/// on its own `start` as before.
+pub fn is_epic_row(n: &dyn Notes, project: &str, id: &str) -> bool {
+    board_feed(n, id)
+        .and_then(|f| crate::json::parse(&f))
+        .is_some_and(|v| {
+            v.at("rows").items().iter().any(|r| {
+                r.at("project").as_str() == Some(project)
+                    && r.at("id").as_str() == Some(id)
+                    && r.at("type").as_str() == Some("epic")
+                    && matches!(r.at("state").as_str(), Some("open" | "doing"))
+            })
+        })
+}
+
 /// prior_story: the row this slug's last item recorded, when that row is still open on this project's board
 /// (started now if it was not): `<board>\t<profile>\t<id>`. A re-queue keeps its row by its id, not its words.
 pub fn prior_story(
@@ -671,6 +760,42 @@ mod tests {
         assert!(n.saw("env AQ_OVERLAP_SELF=fix-thing"));
         assert!(n.saw("home|ptask ar --owner agent start ar-9"));
         assert!(!n.saw("--origin"), "no plan, no owed work: no origin");
+        assert!(n.saw("--detail=more words --detail=item: fix-thing"));
+        // Words that are not the body's first line keep the body whole as the brief.
+        let n = Fake::new(&[
+            ("propose", 0, "Short words"),
+            ("--owner agent add", 0, "row ar-9"),
+        ]);
+        file_story(&n, &reg(), &free, &filing());
+        assert!(n.saw("--detail=Fix the thing\nmore words --detail=item: fix-thing"));
+    }
+
+    #[test]
+    fn a_timed_add_naming_the_callers_plan_is_its_phase_pass() {
+        let plan = "/h/.agent/plans/home-config/pi5-master-cut-ci-api-load.md";
+        let text = "P1b read one CI peak's senders from ~/.agent/plans/home-config/pi5-master-cut-ci-api-load.md";
+        let at = "at:2026-12-29T11:30 needs:cluster";
+        assert!(phase_remainder(plan, at, text));
+        // NEGATIVE CONTROLS: no hold, no plan on the caller, another plan's file.
+        assert!(!phase_remainder(plan, "needs:cluster", text));
+        assert!(!phase_remainder("", at, text));
+        assert!(!phase_remainder(
+            "/h/.agent/plans/home-config/other.md",
+            at,
+            text
+        ));
+        let n = Fake::new(&[("--owner agent add", 0, "row ar-9")]);
+        file_story(
+            &n,
+            &reg(),
+            &free,
+            &Filing {
+                why: PHASE_PASS,
+                tags: at,
+                ..filing()
+            },
+        );
+        assert!(n.saw("--why epic-turn"), "{:?}", n.calls);
     }
 
     #[test]
@@ -786,12 +911,16 @@ mod tests {
             ),
             Said {
                 out: vec!["inbox".into()],
-                err: vec![]
+                err: vec![],
+                refused: "last line".into(),
             }
         );
         let s = run(6, &filing());
         assert_eq!(s.out, ["gated"]);
         assert_eq!(s.err, ["agent-queue: no story row filed on ar: last line"]);
+        // The refusal carries notes' own line, since notes' output is read and never printed.
+        assert_eq!(s.refused, "last line");
+        assert!(run(9, &filing()).refused.is_empty());
         assert_eq!(
             run(9, &filing()).err,
             ["agent-queue: no story row filed on ar: last line"]
@@ -846,6 +975,24 @@ mod tests {
         assert_eq!(
             file_story(&n, &reg(), &free, &filing()).out,
             ["ar\thome\tar-9"]
+        );
+    }
+
+    #[test]
+    fn an_open_twin_takes_the_interrupt_tag_and_no_plain_one() {
+        let twin = "row ar-5\nar-5: - [ ] same words";
+        let n = Fake::new(&[
+            ("propose", 0, "Fix the thing"),
+            ("--owner agent add", 3, twin),
+        ]);
+        let f = Filing {
+            tags: "research interrupt",
+            ..filing()
+        };
+        file_story(&n, &reg(), &free, &f);
+        assert_eq!(
+            n.gated.borrow().as_slice(),
+            ["ar:ar-5 home agent interrupt"]
         );
     }
 
@@ -933,6 +1080,49 @@ mod tests {
         );
         assert!(s.out.is_empty());
         assert_eq!(s.err, ["agent-queue: the open row ar-5 on ar did not take its gates, so nothing was filed: notes ptask tag ar:ar-5"]);
+    }
+
+    /// ar-10591: a held add's new row an after/, at/ or ask/ gate holds goes into its sheet's Waiting at once.
+    #[test]
+    fn a_held_add_on_a_waiting_gate_moves_its_row_into_waiting() {
+        let add = |gates: &str, wait_rc: i32| {
+            let n = Fake::new(&[
+                ("--owner agent add", 0, "row ar-9"),
+                ("--owner agent wait", wait_rc, "no open row ar-9"),
+            ]);
+            let s = file_story(
+                &n,
+                &reg(),
+                &free,
+                &Filing {
+                    keep: "1",
+                    gates,
+                    ..filing()
+                },
+            );
+            (n, s)
+        };
+        let (n, s) = add("after/ar-1", 0);
+        assert!(n.saw("home|ptask ar --owner agent wait ar-9"));
+        assert_eq!(s.out, ["ar\thome\tar-9"]);
+        assert!(s.err.is_empty(), "{:?}", s.err);
+        let (_, s) = add("at/2026-12-22/0900", 1);
+        assert_eq!(s.out, ["ar\thome\tar-9"], "the row is still the item's");
+        assert_eq!(s.err, ["agent-queue: story row ar-9 on ar stays on the board, held: no open row ar-9; move it by hand: notes ptask ar --owner agent wait ar-9"]);
+        // NEGATIVE CONTROL: a gate that is no Waiting family, or a row that is started, stays on the board.
+        let (n, _) = add("hold/x", 0);
+        assert!(!n.saw("--owner agent wait"));
+        let n = Fake::new(&[("--owner agent add", 0, "row ar-9")]);
+        file_story(
+            &n,
+            &reg(),
+            &free,
+            &Filing {
+                gates: "after/ar-1",
+                ..filing()
+            },
+        );
+        assert!(!n.saw("--owner agent wait") && n.saw("--owner agent start ar-9"));
     }
 
     /// ar-9798: a held add (the next pass of a stream) whose words notes matched to the pass under way
@@ -1082,6 +1272,86 @@ mod tests {
         );
     }
 
+    /// ar-3 waits on ar-4, ar-5 on ar-3, and ar-6 on other work.
+    const WAITING: &str = r#"{"rows":[{"id":"ar-4","state":"open","project":"ar","text":"Fix x","details":["its own"]}],
+            "waiting":[{"id":"ar-3","state":"open","project":"ar","section":"waiting","text":"Fix y","details":["y"],"tags":["after/ar-4"]},
+                       {"id":"ar-5","state":"open","project":"ar","section":"waiting","text":"Fix z","tags":["after/ar-3","after/ar-8"]},
+                       {"id":"ar-6","state":"open","project":"ar","section":"waiting","text":"Fix w","tags":["after/ar-8"]}]}"#;
+
+    /// A phase that takes `takes` of [`WAITING`] left on the board.
+    fn kept(owned: &dyn Fn(&str) -> Result<bool, ()>, takes: &str) -> (Said, Fake) {
+        let one = r#"{"rows":[{"id":"ar-3","state":"open","project":"ar","section":"waiting","text":"Fix y","details":["y"]}]}"#;
+        let rules = [
+            ("board --json --id ar-3", 0, one),
+            ("board --json", 0, WAITING),
+            ("--owner agent add", 0, "row ar-9"),
+        ];
+        let n = Fake::new(&rules);
+        let f = Filing {
+            keep: "keep",
+            gates: "after/ar-8",
+            priority: "high",
+            tags: "needs:cluster",
+            body: "Phase 2 of the plan /p.md: do y",
+            takes,
+            ..filing()
+        };
+        (file_story(&n, &reg(), owned, &f), n)
+    }
+
+    #[test]
+    fn a_phase_kept_on_a_row_in_waiting_briefs_it_and_the_next_one_to_take_it_files_its_own() {
+        let (s, n) = kept(&free, "ar-3");
+        assert_eq!(s.out, ["ar\thome\tar-3"], "{:?}", s.err);
+        assert!(n.saw(&format!(
+            "edit ar-3 --detail={} --detail=Phase 2 of the plan /p.md: do y",
+            taken_mark(&[])
+        )));
+        assert_eq!(
+            n.gated.borrow().as_slice(),
+            [
+                "ar:ar-3 home agent after/ar-8",
+                "ar:ar-3 home agent needs/cluster,high"
+            ]
+        );
+        // NEGATIVE CONTROL: a row another phase is on, live or left on the board, is not taken twice.
+        let held = WAITING.replace(r#"["y"]"#, &format!(r#"["y","{}"]"#, taken_mark(&[])));
+        let n = Fake::new(&[("board --json", 0, held.as_str())]);
+        let got: Vec<String> = open_takes(&n, "ar-3 ar-6")
+            .into_iter()
+            .map(|t| t.0)
+            .collect();
+        assert_eq!(got, ["ar-6"]);
+        let (s, n) = kept(&|_| Ok(true), "ar-3");
+        assert_eq!(s.out, ["ar\thome\tar-9"], "{:?}", s.err);
+        assert!(!n.saw("edit ar-3"));
+    }
+
+    #[test]
+    fn a_phase_kept_on_the_board_runs_on_the_taken_row_the_others_wait_on() {
+        // The row the others wait on goes first, so no two of them wait on each other: on Tasks or in Waiting.
+        let (s, n) = kept(&free, "ar-5 ar-3 ar-6");
+        assert_eq!(s.out, ["ar\thome\tar-3"], "{:?}", s.err);
+        assert!(!n
+            .gated
+            .borrow()
+            .iter()
+            .any(|g| g == "ar:ar-3 home agent after/ar-5"));
+        // A row on Tasks goes before one a gate of its own holds.
+        let (s, _) = kept(&free, "ar-6 ar-4");
+        assert_eq!(s.out, ["ar\thome\tar-4"], "{:?}", s.err);
+        let (s, n) = kept(&free, "ar-3 ar-4");
+        assert_eq!(s.out, ["ar\thome\tar-4"], "{:?}", s.err);
+        assert_eq!(
+            n.gated.borrow().as_slice(),
+            [
+                "ar:ar-4 home agent after/ar-8",
+                "ar:ar-4 home agent needs/cluster,high",
+                "ar:ar-3 home agent after/ar-4"
+            ]
+        );
+    }
+
     #[test]
     fn a_taken_row_whose_owner_cannot_be_seen_is_not_free_and_files_nothing() {
         let board = r#"{"rows":[{"id":"ar-4","state":"open","project":"ar"}]}"#;
@@ -1099,6 +1369,25 @@ mod tests {
             ["agent-queue: no story row filed: could not check which of the taken rows a live item works"]
         );
         assert!(!n.saw("propose") && !n.saw("start") && n.gated.borrow().is_empty());
+    }
+
+    #[test]
+    fn an_epic_row_is_told_from_an_ordinary_one_by_its_board_type() {
+        let feed = r#"{"rows":[{"project":"ar","id":"ar-1","type":"epic","state":"open"},{"project":"ar","id":"ar-2","type":"fix","state":"open"},{"project":"ar","id":"ar-3","type":"epic","state":"done"},{"project":"ar","id":"ar-5","type":"epic","state":"doing"},{"project":"other","id":"x-5","type":"epic","state":"open"},{"project":"ar","id":"x-5","type":"fix","state":"open"}]}"#;
+        let n = Fake::new(&[("board --json --id", 0, feed)]);
+        assert!(is_epic_row(&n, "ar", "ar-1"));
+        assert!(is_epic_row(&n, "ar", "ar-5"), "a started epic is one");
+        assert!(!is_epic_row(&n, "ar", "ar-2"), "a fix row is a row");
+        assert!(!is_epic_row(&n, "ar", "ar-3"), "a closed epic is not open");
+        assert!(!is_epic_row(&n, "ar", "ar-4"), "no such row");
+        assert!(
+            !is_epic_row(&n, "ar", "x-5"),
+            "the epic of another board is not this board's row"
+        );
+        assert!(
+            !is_epic_row(&Fake::new(&[("board", 1, "")]), "ar", "ar-1"),
+            "an unread board"
+        );
     }
 
     #[test]
@@ -1122,6 +1411,11 @@ mod tests {
         assert_eq!(
             e,
             "--row ar-7: could not check the queue for an item on that row"
+        );
+        assert_eq!(
+            n.count("--owner agent start"),
+            1,
+            "a refused link starts no row"
         );
         let e = link_row(&n, &r, "m.json", &own(None), "x-1", "nolab").unwrap_err();
         assert_eq!(e, "--row x-1: nolab has no agent board (no lab or code in m.json, nor a board key naming one)");

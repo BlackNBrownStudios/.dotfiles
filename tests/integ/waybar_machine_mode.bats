@@ -14,6 +14,9 @@ setup() {
   export FX="$BATS_TEST_TMPDIR" AGENT_HOLD_DIR="$BATS_TEST_TMPDIR/holds"
   ln -s "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"
   mkdir -p "$HOME/.agent"
+  # The module and the click call kblab by its path, as waybar's environment finds it; the stub runs machine-mode.
+  mkdir -p "$HOME/.local/bin"
+  ln -sf "$SANDBOX/bin/kblab" "$HOME/.local/bin/kblab"
 }
 
 mode() { printf 'MACHINE_MODE=%s\n' "$1" > "$HOME/.agent/machine-mode.env"; }
@@ -60,7 +63,7 @@ mode() { printf 'MACHINE_MODE=%s\n' "$1" > "$HOME/.agent/machine-mode.env"; }
   local reg=$output
   run jq -r '.[] | select(.submap == "pinbar-mode") | "\(.key) \(.description)|\(.dispatcher) \(.arg)"' <<<"$reg"
   for m in r:reserved s:shared o:open f:full; do
-    assert_line "${m%:*} ${m#*:}|exec \$HOME/.local/bin/machine-mode ${m#*:}"
+    assert_line "${m%:*} ${m#*:}|exec \$HOME/.local/bin/kblab setting mode ${m#*:}"
   done
   assert_line 'escape back|submap pinbar'
   assert_line 'q exit|submap reset'

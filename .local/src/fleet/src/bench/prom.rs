@@ -7,37 +7,7 @@
 use super::vals::items;
 use crate::clock;
 use crate::json::{self, Value};
-
-/// One series: its labels in order and its value.
-type Series = (Vec<(&'static str, Value)>, Value);
-
-/// prom-textfile.sh `lbl`: a label value as the exposition format escapes it.
-fn lbl(v: &Value) -> String {
-    v.text()
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-}
-
-/// prom-textfile.sh `gauge($name; $help; series)`.
-fn gauge(out: &mut String, name: &str, help: &str, series: Vec<Series>) {
-    out.push_str(&format!("# HELP {name} {help}\n# TYPE {name} gauge\n"));
-    for (labels, v) in series {
-        let v = match v {
-            Value::Null => continue,
-            Value::Bool(b) => (b as u8).to_string(),
-            v => v.text(),
-        };
-        let l: Vec<String> = labels
-            .iter()
-            .map(|(k, x)| format!("{k}=\"{}\"", lbl(x)))
-            .collect();
-        match l.is_empty() {
-            true => out.push_str(&format!("{name} {v}\n")),
-            false => out.push_str(&format!("{name}{{{}}} {v}\n", l.join(","))),
-        }
-    }
-}
+use crate::promtext::{gauge, Series};
 
 /// `vals::each` with the error naming what was iterated.
 fn each_of<'a>(v: &'a Value, what: &str) -> Result<Vec<&'a Value>, String> {
@@ -71,6 +41,60 @@ pub fn vitals(spec: &str) -> Value {
         }
     }
     Value::Arr(out)
+}
+
+/// vitals_json's rows: each BENCH_VITALS row with its KPI's values from `k` (kpi_json) over the
+/// no-value defaults, so a KPI kpi_json does not carry still reads as a row with no value.
+pub fn vital_rows(spec: &str, k: &Value) -> Result<Value, String> {
+    let vit = vitals(spec);
+    let rows = vit.items().iter().map(|r| {
+        let mut row = Value::obj(vec![
+            ("7d", Value::Null),
+            ("28d", Value::Null),
+            ("threshold", Value::Null),
+            ("bound", Value::Null),
+            ("status", Value::Str("-".into())),
+            ("now", Value::Bool(false)),
+        ]);
+        let vals = match field(k, r.at("kpi").as_str().unwrap_or(""))? {
+            Value::Null | Value::Bool(false) => Value::Obj(Vec::new()),
+            v => v,
+        };
+        let Value::Obj(kv) = vals else {
+            return Err(format!("the KPI {} is no object", r.at("kpi").text()));
+        };
+        for (key, v) in kv.into_iter().chain([
+            ("question".to_string(), r.at("question").clone()),
+            ("kpi".to_string(), r.at("kpi").clone()),
+        ]) {
+            row.put(&key, v);
+        }
+        Ok(row)
+    });
+    Ok(Value::Arr(rows.collect::<Result<_, _>>()?))
+}
+
+/// The front page (lib/kpi.sh vitals_table): the vital rows as the scorecard's first table.
+pub fn vitals_table(rows: &Value) -> String {
+    let mut out = String::from(
+        "| Question | KPI | 7d | 28d | threshold | status |\n|---|---|---|---|---|---|\n",
+    );
+    for r in rows.items() {
+        let now = if r.at("now").truthy() { " (now)" } else { "" };
+        let bound = match r.at("bound") {
+            b if b.truthy() => format!("{} {}", b.text(), r.at("threshold").text()),
+            _ => "-".into(),
+        };
+        out += &format!(
+            "| {} | {}{now} | {} | {} | {bound} | {} |\n",
+            r.at("question").text(),
+            r.at("kpi").text(),
+            json::or_dash(r.at("7d")),
+            json::or_dash(r.at("28d")),
+            r.at("status").text()
+        );
+    }
+    out
 }
 
 /// The fleet_bench.prom inputs: the pipeline rollup, `kpi_now`, the window, the oldest requested
@@ -140,7 +164,7 @@ fn kpi_gauges(out: &mut String, k: &Value) -> Result<(), String> {
     gauge(
         out,
         "agent_bench_kpi_limit",
-        "Each KPI's threshold from kpi-thresholds.",
+        "Each KPI's threshold, from kpi-thresholds or its constant (kpi.rs fixed_max).",
         limit,
     );
     gauge(
@@ -218,7 +242,7 @@ fn chain_gauges(out: &mut String, pl: &Value) -> Result<(), String> {
     gauge(
         out,
         "agent_chain_age_ratio",
-        "Each step's age p90 over its bound in kpi-thresholds; past 1 is a bottleneck.",
+        "Each step's age p90 over its bound (step_age_bound: running and review); past 1 is a bottleneck.",
         by(&steps, "step", "ratio"),
     );
     gauge(out, "agent_chain_score", "Each step's or stage's measure over its bound (fleet-bench pipeline): a step's age p90 or the minutes dispatch has been held; 1 or more is over.", both("score"));
@@ -249,8 +273,6 @@ fn chain_gauges(out: &mut String, pl: &Value) -> Result<(), String> {
         "Queue items the record and the queue folders place at different steps.",
         vec![(vec![], drift)],
     );
-    let inbox = field(pl, "inbox_drift")?;
-    gauge(out, "agent_chain_inbox_drift", "Lines the record holds in the inbox step against the lines the outbox and every ## Inbox hold, apart.", vec![(vec![], inbox)]);
     Ok(())
 }
 
@@ -449,9 +471,152 @@ pub fn after_merge(items: &[Value], since: i64) -> Result<String, String> {
     Ok(out)
 }
 
+/// `.value[1] | tonumber`: a sample's value as jq reads it.
+fn sample_value(r: &Value) -> Result<Value, String> {
+    let v = match field(r, "value")? {
+        Value::Arr(a) => a.get(1).cloned().unwrap_or(Value::Null),
+        Value::Null => Value::Null,
+        v => return Err(format!("cannot index {} with number", v.to_json())),
+    };
+    match &v {
+        Value::Num(_) | Value::Lit(..) => Ok(v),
+        Value::Str(s) => json::tonumber(s).ok_or_else(|| format!("cannot parse {s:?} as a number")),
+        v => Err(format!("{} cannot be parsed as a number", v.to_json())),
+    }
+}
+
+/// prom_rows' read of a query answer (plan P148), one tab-separated row per series: `<name> <host,
+/// else pool, else -> <value>`, or with `waiting` `cc:pool_waiting_repo <pool>/<repo> <value>` for
+/// each series that names both.
+pub fn result_rows(ans: &Value, waiting: bool) -> Result<String, String> {
+    let mut out = String::new();
+    for r in each_of(&field(&field(ans, "data")?, "result")?, "result")? {
+        let m = field(r, "metric")?;
+        let (pool, repo) = (field(&m, "pool")?, field(&m, "repo")?);
+        let cells = if waiting {
+            if !(pool.truthy() && repo.truthy()) {
+                continue;
+            }
+            [
+                Value::Str("cc:pool_waiting_repo".into()),
+                Value::Str(format!("{}/{}", pool.text(), repo.text())),
+                sample_value(r)?,
+            ]
+        } else {
+            let host = field(&m, "host")?;
+            let at = [host, pool].into_iter().find(Value::truthy);
+            [
+                field(&m, "__name__")?,
+                at.unwrap_or_else(|| Value::Str("-".into())),
+                sample_value(r)?,
+            ]
+        };
+        let row = cells
+            .iter()
+            .map(json::tsv_cell)
+            .collect::<Result<Vec<_>, _>>()?;
+        out += &(row.join("\t") + "\n");
+    }
+    Ok(out)
+}
+
+/// `reduce ... (.; .[a][b] = v)` over (a, b, v) rows: `{a: {b: v}}`, each key in its first place
+/// and holding its last value.
+pub(crate) fn nest(rows: impl IntoIterator<Item = (String, String, Value)>) -> Value {
+    let mut t: Vec<(String, Vec<(String, Value)>)> = Vec::new();
+    for (a, b, v) in rows {
+        let i = match t.iter().position(|(k, _)| *k == a) {
+            Some(i) => i,
+            None => {
+                t.push((a, Vec::new()));
+                t.len() - 1
+            }
+        };
+        let row = &mut t[i].1;
+        match row.iter_mut().find(|(k, _)| *k == b) {
+            Some(slot) => slot.1 = v,
+            None => row.push((b, v)),
+        }
+    }
+    Value::Obj(t.into_iter().map(|(k, r)| (k, Value::Obj(r))).collect())
+}
+
+/// `store prom-snapshot`'s document: prom_rows' `metric, label, value` lines as `{metric: {label: value}}`.
+/// A line with fewer than three fields, or a value that reads as no number, fails it whole, as
+/// the jq's error did.
+pub fn snapshot(rows: &str) -> Result<Value, String> {
+    let rows = rows.strip_suffix('\n').unwrap_or(rows);
+    let mut out = Vec::new();
+    for line in rows.split('\n') {
+        let f: Vec<&str> = line.split('\t').collect();
+        let [a, b, v, ..] = f[..] else {
+            return Err(format!("prom row {line:?} has no value"));
+        };
+        let n = json::tonumber(v).ok_or_else(|| format!("{v:?} cannot be parsed as a number"))?;
+        out.push((a.to_string(), b.to_string(), n));
+    }
+    Ok(nest(out))
+}
+
+/// A field as awk compares a strnum: its number when the whole field reads as one (blanks around
+/// it allowed); none otherwise, a row this read leaves out.
+fn awk_num(s: &str) -> Option<f64> {
+    s.trim().parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
+/// prom_rows' read of BENCH_PROM_TSV (`<name> <label> <epoch> <value>`): each name and label's last
+/// value sampled in the `old` seconds up to `t`, in the order each was first seen.
+pub fn tsv_window(text: &str, t: f64, old: f64) -> String {
+    let mut seen: Vec<(String, String)> = Vec::new();
+    for line in text.lines() {
+        let f: Vec<&str> = line.split('\t').collect();
+        let at = f.get(2).and_then(|s| awk_num(s));
+        if !at.is_some_and(|e| e <= t && e > t - old) {
+            continue;
+        }
+        let k = format!("{}\t{}", f[0], f.get(1).copied().unwrap_or(""));
+        let v = f.get(3).copied().unwrap_or("").to_string();
+        match seen.iter_mut().find(|(sk, _)| *sk == k) {
+            Some(slot) => slot.1 = v,
+            None => seen.push((k, v)),
+        }
+    }
+    seen.into_iter()
+        .map(|(k, v)| format!("{k}\t{v}\n"))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_nests_rows_and_fails_on_a_short_one() {
+        let s = snapshot("cc:a\tx\t1\ncc:b\ty\t0.50\ncc:a\tz\t2\ncc:a\tx\t3\n").unwrap();
+        assert_eq!(s.to_json(), r#"{"cc:a":{"x":3,"z":2},"cc:b":{"y":0.50}}"#);
+        assert!(snapshot("cc:a\tx\n").is_err());
+        assert!(snapshot("cc:a\tx\tmany\n").is_err());
+        assert!(snapshot("").is_err());
+    }
+
+    #[test]
+    fn vitals_table_reads_as_the_jq_did() {
+        let rows = json::parse(concat!(
+            r#"[{"question":"you","kpi":"a","7d":1.5,"28d":null,"threshold":2,"bound":"max","status":"ok","now":false},"#,
+            r#"{"question":"fleet","kpi":"b","7d":false,"28d":"12m","threshold":null,"bound":null,"status":"-","now":true},"#,
+            r#"{"question":"q","kpi":"c","7d":0,"28d":3,"threshold":0.25,"bound":"min","status":"past","now":null}]"#
+        ))
+        .unwrap();
+        let head =
+            "| Question | KPI | 7d | 28d | threshold | status |\n|---|---|---|---|---|---|\n";
+        assert_eq!(
+            vitals_table(&rows),
+            format!(
+                "{head}| you | a | 1.5 | - | max 2 | ok |\n| fleet | b (now) | - | 12m | - | - |\n| q | c | 0 | 3 | min 0.25 | past |\n"
+            )
+        );
+        assert_eq!(vitals_table(&Value::Arr(vec![])), head);
+    }
 
     #[test]
     fn vitals_keep_each_question_kpi_word_in_order() {
@@ -462,24 +627,6 @@ mod tests {
             .map(|x| format!("{}:{}", x.at("question").text(), x.at("kpi").text()))
             .collect();
         assert_eq!(got, ["q1:a", "q1:b", "q4:e", "q4:"]);
-    }
-
-    #[test]
-    fn a_gauge_drops_null_writes_booleans_as_bits_and_escapes_labels() {
-        let mut out = String::new();
-        let s: Vec<Series> = vec![
-            (
-                vec![("a", Value::Str("x\"y\\\nz".into()))],
-                Value::Bool(true),
-            ),
-            (vec![("a", Value::Num(2.0))], Value::Null),
-            (vec![], Value::Num(1.5)),
-        ];
-        gauge(&mut out, "g", "Help.", s);
-        assert_eq!(
-            out,
-            "# HELP g Help.\n# TYPE g gauge\ng{a=\"x\\\"y\\\\\\nz\"} 1\ng 1.5\n"
-        );
     }
 
     #[test]
@@ -494,5 +641,25 @@ mod tests {
         assert_eq!(applies(&it("x\nRoles: r")), Ok(true));
         assert_eq!(applies(&it("x Roles: r")), Ok(false));
         assert!(applies(&Value::obj(vec![("task", Value::Num(1.0))])).is_err());
+    }
+    #[test]
+    fn result_rows_follow_prom_rows_jq() {
+        let ans = json::parse(r#"{"data":{"result":[{"metric":{"__name__":"up","host":"h1"},"value":[1,"1"]},{"metric":{"__name__":"cc:w","pool":"p"},"value":[1,"2.50"]},{"metric":{"__name__":"x"},"value":[1,"0"]},{"metric":{"pool":"p","repo":"o/r"},"value":[1,"3"]}]}}"#).unwrap();
+        assert_eq!(
+            result_rows(&ans, false).unwrap(),
+            "up\th1\t1\ncc:w\tp\t2.50\nx\t-\t0\n\tp\t3\n"
+        );
+        assert_eq!(
+            result_rows(&ans, true).unwrap(),
+            "cc:pool_waiting_repo\tp/o/r\t3\n"
+        );
+        let bad = json::parse(r#"{"data":{"result":[{"metric":{},"value":[1,"x"]}]}}"#).unwrap();
+        assert!(result_rows(&bad, false).is_err());
+    }
+
+    #[test]
+    fn tsv_window_keeps_each_series_last_value_in_the_window() {
+        let tsv = "a\th\t90\t1\na\th\t100\t2\nb\t-\t50\t9\nc\t-\t101\t7\nb\t-\t95\t3\n";
+        assert_eq!(tsv_window(tsv, 100.0, 20.0), "a\th\t2\nb\t-\t3\n");
     }
 }

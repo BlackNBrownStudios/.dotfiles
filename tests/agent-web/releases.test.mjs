@@ -52,7 +52,7 @@ const ctx = vm.createContext({
   fetch: async (url, o) => {
     asked.push(url);
     if (o?.method === "POST") posted.push({ url, body: JSON.parse(o.body) });
-    if (url === "/api/settings/apps/set" && refuseSet) return { ok: false, status: 400, headers: { get: () => "text/plain" }, text: async () => refuseSet };
+    if (url === "/api/action/flag-set" && refuseSet) return { ok: false, status: 400, headers: { get: () => "text/plain" }, text: async () => refuseSet };
     const text = url.startsWith("/api/builds/log");
     const json = url.startsWith("/api/builds/detail") ? detail : url.startsWith("/api/builds") ? builds : url.startsWith("/api/releases/changelog") ? cl : url.startsWith("/api/releases/app") ? status : url.startsWith("/api/releases/lanes") ? lanes : url.startsWith("/api/releases/release") ? relpage : url.startsWith("/api/releases/version") ? verpage : url === "/api/settings/apps" ? appsNow : url.startsWith("/api/settings/apps?app=") ? appFlagsNow : body;
     return { ok: true, status: 200, headers: { get: () => (text ? "text/plain" : "application/json") }, json: async () => json, text: async () => "FAIL: step 3 exited 1" };
@@ -500,7 +500,7 @@ test("showing the tab reads the view in the URL, which a Projects badge links to
 });
 
 
-// Inner tabs: Apps (the table and an opened app) and Flow, over hub_core::layout's groups.
+// Inner tabs: Apps (the table and an opened app) and Timeline (id flow), over hub_core::layout's groups.
 const shownIn = (h, id) => !new RegExp(`data-in="${id}" hidden`).test(h) && new RegExp(`data-in="${id}"`).test(h);
 const relOn = (arg) => { run(`st.arg = ${JSON.stringify(arg)}; st.section = null`); show(); return box.innerHTML; };
 
@@ -588,7 +588,7 @@ test("Flow reads /api/releases/lanes only while it shows, draws CI and Release l
   assert.ok(asked.includes("/api/releases/lanes?project=&window="), asked.join(" "));
   let h = box.innerHTML;
   assert.ok(shownIn(h, "flow") && !shownIn(h, "apps"));
-  assert.match(h, /<div class="kb-phead"><h2 class="sec">Flow<\/h2><\/div><div class="cline"><select class="rel-flow"/, "Flow's page head, then its pickers (ui.md rule 7)");
+  assert.match(h, /<div class="kb-phead"><h2 class="sec">Timeline<\/h2><\/div><div class="cline"><select class="rel-flow"/, "Timeline's page head, then its pickers (ui.md rule 7)");
   assert.match(h, /<option selected>unity-core-playground<\/option>/);
   assert.match(h, /<button class="on" data-flow-win="7d">7d<\/button>/);
   assert.match(h, /<input type="date" class="tdate" data-flow-from value="" min="\d{4}-\d\d-\d\d" max=/, "no day pair is picked on a named window");
@@ -705,8 +705,8 @@ test("a version's page draws its status, the rows bar and table, then each app's
     bar: { done: 1, doing: 1, open: 0, dropped: 0 }, rows_note: { role: "note", text: "" }, errors: ["notes: slow"], project_href: "#projects/ucp",
   } };
   const rows = [
-      { id: "ucp-3", title: { role: "title", text: "wip" }, priority: "low", state: "doing", level: "ok", assignee: "agent-28", assignee_state: "running", assignee_href: "#flow/ar-10", prs: [], href: "#projects/all?q=id:=ucp-3" },
-      { id: "ucp-1", title: { role: "title", text: "ship menu" }, priority: "high", state: "done", level: "ok", assignee: "", assignee_state: "", assignee_href: "", prs: [{ text: "#12", state: "merged", url: "https://github.com/o/ucp/pull/12" }], href: "#projects/all?q=id:=ucp-1" },
+      { id: "ucp-3", title: { role: "title", text: "wip" }, priority: "low", state: "doing", level: "ok", assignee: "agent-28", assignee_state: "running", assignee_href: "#flow/ar-10", prs: [], href: "#tasks?q=id:=ucp-3" },
+      { id: "ucp-1", title: { role: "title", text: "ship menu" }, priority: "high", state: "done", level: "ok", assignee: "", assignee_state: "", assignee_href: "", prs: [{ text: "#12", state: "merged", url: "https://github.com/o/ucp/pull/12" }], href: "#tasks?q=id:=ucp-1" },
   ];
   verpage.page.apps = [
       { app: "ucp", state: "no cut", level: "neutral", tag: "", reached_text: { role: "note", text: "" }, fixing: "", href: "", page: null },
@@ -775,7 +775,7 @@ test("a cut queues a job item that runs game-build with the holds the queue know
   typed("version", "0.5.6"); typed("sha", "abc1234"); typed("at", "21:00");
   posted.length = 0;
   await queueBuild();
-  assert.deepEqual(posted, [{ url: "/api/queue", body: { project: "unity-core-playground", mode: "job", priority: "normal", tags: "at:21:00 hold:unity", run: "game-build cut 0.5.6 abc1234" } }]);
+  assert.deepEqual(posted, [{ url: "/api/action/item-add", body: { project: "unity-core-playground", mode: "job", priority: "normal", tags: "at:21:00 hold:unity", run: "game-build cut 0.5.6 abc1234" } }]);
   // Queued: the fields start over, so a second click cannot queue the same build twice.
   assert.match(run("relBuild.done"), /^Queued: /);
   assert.deepEqual(JSON.parse(run("JSON.stringify([relBuild.version, relBuild.sha, relBuild.msg])")), ["", "", ""]);
@@ -842,12 +842,12 @@ test("a Flags read that failed says so, and one not yet answered says it is read
   assert.match(box.innerHTML, /<div class="kb-phead"><h2 class="sec" id="sec-flags">Flags<\/h2><\/div>.*Reading the app flags\.\.\./s, "the head shows while the read is out");
 });
 
-test("Turn off commits the flip, and a guarded flag asks first: declined, nothing is posted", async () => {
+test("Turn off runs the flag-set row confirmed by its click, and a guarded flag asks first: declined, nothing is posted", async () => {
   await showFlags(flagData([flag(), flag({ name: "AUTH_DISABLED", value: "false", on: false, confirm: true })]));
   posted.length = 0;
   flip("a/X_ENABLED", "false");
   await settled(); await settled();
-  assert.deepEqual(posted[0], { url: "/api/settings/apps/set", body: { app: "a", name: "X_ENABLED", value: "false", confirm: false } });
+  assert.deepEqual(posted[0], { url: "/api/action/flag-set", body: { target: "a/X_ENABLED", value: "false", confirm: true } });
   assert.equal(prompts.length, 0, "an ordinary flag is not asked about");
   asked.length = 0; posted.length = 0; yes = false;
   flip("a/AUTH_DISABLED", "true");
@@ -858,7 +858,7 @@ test("Turn off commits the flip, and a guarded flag asks first: declined, nothin
   yes = true;
   flip("a/AUTH_DISABLED", "true");
   await settled(); await settled();
-  assert.deepEqual(posted[0], { url: "/api/settings/apps/set", body: { app: "a", name: "AUTH_DISABLED", value: "true", confirm: true } });
+  assert.deepEqual(posted[0], { url: "/api/action/flag-set", body: { target: "a/AUTH_DISABLED", value: "true", confirm: true } });
   assert.ok(asked.includes("/api/settings/apps"), "the page reads the flags again");
 });
 
@@ -887,7 +887,7 @@ test("an app's page lists its own flags from /api/settings/apps?app=, and a flip
   asked.length = 0; posted.length = 0; yes = true;
   flip("a/X_ENABLED", "false");
   await settled(); await settled();
-  assert.deepEqual(posted[0], { url: "/api/settings/apps/set", body: { app: "a", name: "X_ENABLED", value: "false", confirm: false } });
+  assert.deepEqual(posted[0], { url: "/api/action/flag-set", body: { target: "a/X_ENABLED", value: "false", confirm: true } });
   assert.ok(asked.includes("/api/settings/apps?app=binks"), asked.join(" "));
   // NEGATIVE CONTROL: an app with no flag file says where every app's are, never a bare empty section.
   Object.assign(run("afst"), { data: noFlags, err: null });

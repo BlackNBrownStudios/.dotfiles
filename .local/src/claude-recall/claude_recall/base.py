@@ -73,13 +73,30 @@ def c(code, s):
 DIM, BOLD, CYAN, YEL, GRN, MAG = "2", "1", "36", "33", "32", "35"
 
 
+def root_index(path):
+    """(index in ROOTS, the path under that root) of a transcript, by its string: a stats run asks
+    this of every transcript on disk (tens of thousands), where Path.is_relative_to cost 1.5 s.
+    (len(ROOTS), the path) when no root holds it."""
+    s = os.fspath(path)
+    for i, r in enumerate(ROOTS):
+        pre = os.fspath(r).rstrip("/") + "/"
+        if s.startswith(pre):
+            return i, s[len(pre):]
+    return len(ROOTS), s
+
+
+def transcript_root(path):
+    """The root in ROOTS that holds a transcript, or None."""
+    i = root_index(path)[0]
+    return ROOTS[i] if i < len(ROOTS) else None
+
+
 def first_copies(paths):
     """Drop a transcript whose path under its root an earlier root already has: a session left in
     a parked .pre-share copy as well as in main's dir is read once, from the earlier root."""
     seen = set()
     for f in paths:
-        root = next((r for r in ROOTS if f.is_relative_to(r)), None)
-        rel = f.relative_to(root) if root else f
+        rel = root_index(f)[1]
         if rel not in seen:
             seen.add(rel)
             yield f
@@ -157,15 +174,21 @@ def _flatten(s, limit=None):
     return s[:limit] if limit else s
 
 
-def session_meta_project(path):
-    """The project label of a transcript from its first record that carries a cwd."""
+def cwd_project(path):
+    """The project label of a transcript from its first record that carries a cwd, or None
+    while it has none."""
     with path.open(errors="replace") as fh:
         for line in fh:
             if '"cwd":"' in line:
                 rec = parse_line(line)
                 if rec and rec.get("cwd"):
                     return project_of(rec, path)
-    return path.parent.name.lstrip("-").split("-")[-1]
+    return None
+
+
+def session_meta_project(path):
+    """cwd_project, or the last dash-part of the transcript's dir while it has no cwd."""
+    return cwd_project(path) or path.parent.name.lstrip("-").split("-")[-1]
 
 
 def window_bound(s):

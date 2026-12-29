@@ -118,12 +118,12 @@ pub struct Row {
     /// The PRs its marker names.
     pub prs: Vec<String>,
     /// `YYYY-MM-DD` the row should close at the project's net weight rate, after every row
-    /// ranked ahead of it (`projects::forecast`). Never in the sheet.
+    /// ranked ahead of it (`sheet_view::forecast`, over fleet-bench's `throughput::row_days`). Never in the sheet.
     pub forecast: Option<String>,
     /// The state of the queue item whose `row:` names it (`queued`, `running`, `waiting`,
     /// `review`), set by `queue_states`.
     pub queue: Option<String>,
-    /// Where the task sits in the flow: a `flow.json` state id (`inbox`, `backlog`, `queued`,
+    /// Where the task sits in the flow: a pipeline state id (`inbox`, `backlog`, `queued`,
     /// `running`, `waiting`, `review`, `done`). Set by [`all`], empty on a row read straight from
     /// the feed.
     pub stage: String,
@@ -155,7 +155,7 @@ pub struct Row {
     pub pr_ref: Option<String>,
     #[serde(skip_deserializing)]
     pub unproven: bool,
-    /// A backlog row's candidate facts (fleet-dispatch's ranking): why it ranks where it does, the
+    /// A board row's candidate facts (fleet-dispatch's ranking): why it ranks where it does, the
     /// judge's verdict, and each reason no worker would start it; set by [`all`].
     #[serde(deserialize_with = "crate::display::read::note_opt")]
     pub why: Option<Shown>,
@@ -164,9 +164,9 @@ pub struct Row {
     pub blocked: Vec<Shown>,
     /// The cells Flow's stage tables sort and filter on, set by [`with_queue`] from the item's
     /// queue row and by [`all`] from a candidate or an inbox line: the start order (a queued item's
-    /// place, a backlog row's rank), the minutes in its state and running, what it waits on (an
+    /// place, a board row's rank), the minutes in its state and running, what it waits on (an
     /// item's hold, an inbox line's reason), its PR's CI word, the stuck word on a stuck item, a
-    /// done item's close status, how a backlog row would start, and a line's kept answer.
+    /// done item's close status, how a board row would start, and a line's kept answer.
     #[serde(skip_deserializing)]
     pub order: Option<u64>,
     #[serde(skip_deserializing)]
@@ -321,7 +321,7 @@ impl Row {
 
     /// Counted in the feed's `totals.open` (notes-cli `FeedRow::on_board`): a human row open or
     /// started, never an epic nor held, or an agent row on the agent board.
-    /// The Board card ranks its late and requested rows over these, so its parts sum to `open`.
+    /// The Tasks card ranks its late and requested rows over these, so its parts sum to `open`.
     pub fn on_board(&self) -> bool {
         match self.who() {
             "human" => self.state != "done" && !self.is_epic() && !self.held(),
@@ -696,7 +696,7 @@ impl Feed {
         })
     }
 
-    /// The rows `totals.open` counts ([`Row::on_board`]), in `open_rows`' order: the Board card ranks these.
+    /// The rows `totals.open` counts ([`Row::on_board`]), in `open_rows`' order: the Tasks card ranks these.
     pub fn counted_rows(&self) -> Vec<&Row> {
         let mut rows = self.open_rows(None);
         rows.retain(|r| r.on_board());
@@ -1285,79 +1285,14 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
     Ok(a)
 }
 
-impl Write {
-    /// The audit line this write records (`crate::audit`): `board.<verb in the past tense>`, the
-    /// project and row as the target, and the verb's own fields as what was asked.
-    pub fn audit_entry(&self, actor: &str, via: &str) -> crate::audit::Entry {
-        use serde_json::{json, Value};
-        let (verb, raw, to) = match &self.verb {
-            Verb::Add { text, priority, to } => (
-                "add",
-                "",
-                json!({"text": text, "priority": priority, "to": to}),
-            ),
-            Verb::Done {
-                raw,
-                proof,
-                unverified,
-            } => (
-                "done",
-                raw.as_str(),
-                json!({"proof": proof, "unverified": unverified}),
-            ),
-            Verb::Start { raw } => ("start", raw.as_str(), Value::Null),
-            Verb::Drop { raw, why, dup } => ("drop", raw.as_str(), json!({"why": why, "dup": dup})),
-            Verb::Move {
-                raw,
-                project,
-                to,
-                children,
-            } => (
-                "move",
-                raw.as_str(),
-                json!({"project": project, "to": to, "children": children}),
-            ),
-            Verb::Promote { raw } => ("promote", raw.as_str(), Value::Null),
-            Verb::Demote { raw } => ("demote", raw.as_str(), Value::Null),
-            Verb::Edit {
-                raw,
-                text,
-                append,
-                detail,
-            } => (
-                "edit",
-                raw.as_str(),
-                json!({"text": given(text), "append": given(append), "detail": detail.iter().map(|d| d.trim()).filter(|d| !d.is_empty()).collect::<Vec<_>>()}),
-            ),
-            Verb::Reopen { id, why } => ("reopen", id.as_str(), json!({ "why": why })),
-            Verb::Lane { id } => ("lane", id.as_str(), json!({ "to": "agent" })),
-            Verb::Tag { raw, add, remove } => {
-                ("tag", raw.as_str(), json!({"add": add, "remove": remove}))
-            }
-        };
-        let target = format!("{} {raw}", self.project);
-        crate::audit::Entry::new(
-            actor,
-            &format!("board.{}", crate::audit::past(verb)),
-            target.trim(),
-            via,
-        )
-        .to(to)
-    }
-}
-
-/// Run one write: its output, or its stderr (a stale row says nothing matched).
-pub fn apply(runner: &dyn Runner, w: &Write) -> Result<String, String> {
-    runner.run(&argv(w)?)
-}
-
+mod action;
 pub mod count;
 mod join;
 #[cfg(test)]
 mod one_type;
 pub use join::{
     all, finished, preset, stage_counts, stage_of, with_queue, Sources, ACTIVE, LABELS,
-    PRESET_STAGES, SNAPSHOT_COUNTED,
+    PRESET_STAGES, SOURCED,
 };
 mod sprints;
 pub use sprints::*;

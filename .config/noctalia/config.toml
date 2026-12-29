@@ -9,7 +9,7 @@
 # built-ins. Noctalia clips the start side where the end side begins, so both sides together
 # must fit the screen; the work and host pods stay in start, since with every chip in end,
 # timebox through ci fell off a 1920 px screen. The work pod is the heart, Needs, then the work
-# chain in flow.json order (plan jsut-vectorized-crown); the fleet dots sit in sys beside load. The clock is last in end, clear of the left pods.
+# chain in pipeline order (plan jsut-vectorized-crown); the fleet dots sit in sys beside load. The clock is last in end, clear of the left pods.
 # The bar itself is clear and each group of chips sits in its own pod (a capsule group),
 # as on the CachyOS default. A group does not inherit the bar's capsule_* style, so each
 # one repeats fill, border and padding; desk.bats checks they all match.
@@ -41,7 +41,7 @@ widget_spacing = 6
 
 [[bar.default.capsule_group]]
 id = "work"
-members = ["health", "providers", "needs", "chain-inbox", "projects", "chain-queued", "chain-running", "ci", "chain-done"]
+members = ["fleet-switch", "health", "providers", "needs", "chain-inbox", "projects", "chain-queued", "chain-running", "ci", "chain-done"]
 fill = "surface_container_high"
 border = "on_surface_variant"
 padding = 8.0
@@ -109,6 +109,11 @@ divider = "after"
 [widget.timebox]
 type = "dotfiles/chips:chip"
 module = "custom/timebox"
+
+[widget.fleet-switch]
+type = "dotfiles/chips:chip"
+module = "custom/fleet-switch"
+divider = "after"
 
 [widget.health]
 type = "dotfiles/chips:chip"

@@ -17,7 +17,7 @@ const shownFull = (x) => (x ? x.full || x.text : "");
 // hub_core::links::WEB_KINDS: the address of each kind a page links to without a server round trip,
 // `{}` where its id goes and `{/}` where a slash in it stays one. Written by agent-web's
 // `the_mirrored_declarations_are_what_hub_core_writes` (AGENT_WEB_REGEN=1 rewrites it).
-const LINK_KINDS = { "tab": "#{}", "section": "#{/}", "project": "#projects/{}", "queue": "#flow/{}", "session": "#sessions/sessions/{}", "runner": "#sessions/runners/{}", "pool": "#infra/pools/{}", "app": "#releases/apps/{}", "note": "#daily/{/}", "cost_by": "#costs?by={}", "skill_cost": "#costs?by=skill&q={}", "source_rules": "#stack/rules?rs=mechanisms&rq=source%3A%3D{}", "project_releases": "#releases?q=project:{}", "project_alerts": "#alerts?q=project:{}" };
+const LINK_KINDS = { "tab": "#{}", "section": "#{/}", "project": "#projects/{}", "queue": "#flow/{}", "session": "#sessions/sessions/{}", "runner": "#sessions/runners/{}", "pool": "#infra/pools/{}", "app": "#releases/apps/{}", "note": "#daily/{/}", "cost_by": "#costs?by={}", "skill_cost": "#costs?by=skill&q={}", "project_releases": "#releases?q=project:{}", "project_alerts": "#alerts?q=project:{}" };
 // hub_core::home::Level::word by tone, in lower case: the word a health pill or chip says (Infra's overall pill,
 // its red CI chip, Alerts' health chips). Written by the same test as LINK_KINDS.
 const TONE_WORD = { "ok": "ok", "warn": "warn", "bad": "red", "neutral": NO_DATA };
@@ -50,6 +50,15 @@ async function reach(path, opts) {
     console.warn(path, e);
     throw new Error(`agent-web did not answer ${path.split("?")[0]} (${(e && e.message) || e}). It may be restarting: retry in a few seconds.`);
   }
+}
+// One open of a tab or inner tab, to the tab-open counter (src/tab_hits.rs, README "Tab opens").
+// Not a query(): it is read by no tab and must not be cached or deduped as one. A lost hit costs
+// one count, so it is sent once, unawaited, and its answer ignored. A driven browser (agent-web-shot,
+// the deploy check, Playwright) says so in navigator.webdriver and is not counted: the file counts
+// what a person opens. Only the page can tell; such a browser's requests look like anyone's.
+function countOpen(tab, inner) {
+  if (globalThis.navigator?.webdriver) return;
+  reach(`/api/tab-hit?tab=${encodeURIComponent(tab)}&inner=${encodeURIComponent(inner)}`, { cache: "no-store" }).catch(() => {});
 }
 
 // How a sheet row closes (`notes ptask done` or `drop`), shared by the board's form and Home's sheet
@@ -107,7 +116,8 @@ const answerOf = async (r) => (r.status === 204 ? null : (r.headers.get("content
 async function refusal(path, r, verb) {
   const what = path.replace(/^\/api\//, "").split(/[/?]/)[0] || "the page";
   const said = ((await r.text()) || r.statusText).trim().slice(0, 300);
-  return new Error(`Could not ${verb} ${what} (HTTP ${r.status})${said ? ": " + said : ""}. Retry, or check the agent-web log.`);
+  const words = `Could not ${verb} ${what} (HTTP ${r.status})${said ? ": " + said : ""}. Retry, or check the agent-web log.`;
+  return Object.assign(new Error(words), { status: r.status });
 }
 
 // An action row's required params the write leaves blank, from the table's own rows (actbar.js
@@ -125,7 +135,7 @@ const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 // The one write layer, TanStack Query's useMutation in plain JS: every POST, PUT and DELETE in
 // static/ goes through mutate (text.test.mjs refuses one anywhere else). o:
 //   action       an action-table row (POST /api/action/<name>, hub_core::action_table), or
-//   route        a write route ("/api/board"), sent as o.method (POST unless named)
+//   route        a write route ("/api/focus"), sent as o.method (POST unless named)
 //   params       the body (an action row's required params left blank are refused here, with no
 //                request: missingParams), or an async fn giving it for a write that reads first (Home's sheet
 //                close reads its row): the control is pending through that read, and a throw in
@@ -364,13 +374,6 @@ const tile = (l, v, c, sub, href) => {
 
 // A tile's colour by tone (hub_core Level's ok, warn, bad, neutral); a count with no verdict is blue.
 const KPI_TONE = { ok: "var(--b-done)", warn: "var(--b-stalled)", bad: "var(--b-needs)", neutral: "var(--c-other)" };
-// A typed figure with no Kpi shape (the Space head's Stat, the Sessions header's Part): its name (a plain
-// label), value and unit line (each a Shown) as a tile, amber when `warn`, grey when unread, else the no-verdict
-// blue; `more` is trusted HTML beside the unit line (a part's action button).
-const statTile = (s, more = "") => {
-  const v = shownFull(s.value);
-  return tile(esc(s.name), esc(v), s.warn ? KPI_TONE.warn : v === NO_DATA || v === NOT_READ ? KPI_TONE.neutral : "var(--b-working)", esc(shownFull(s.sub)) + more);
-};
 // Card pieces for the tabs whose rows are cards (Queue, Waiting): a title row with chips, one
 // quiet line, then folds for what the human rarely needs. Every argument named html is already
 // escaped; text arguments are escaped here.
@@ -408,6 +411,8 @@ const cfold = (k, summary, inner, open, section) =>
 const readPanel = (err, wait) => (err ? errPanel(err, { card: true }) : `<div class="empty">${esc(wait)}</div>`);
 // One error's words: a display::Shown's full words, or a plain string from a source still sending one.
 const errText = (e) => (typeof e === "string" ? e : shownFull(e));
+// Plain text lines, one block each, every one in the class `cls`.
+const pLines = (lines, cls) => lines.map((l) => `<div${cls ? ` class="${cls}"` : ""}>${esc(l)}</div>`).join("");
 // The errors an answer carries (its `errors`, a source that was not read), one error card each.
 const errCard = (e) => errPanel(e, { card: true });
 const errPanels = (errs) => (errs || []).map(errText).filter(Boolean).map(errCard).join("");
@@ -522,10 +527,11 @@ if (typeof document !== "undefined" && document.addEventListener) {
     for (const [el, p] of [...PAINT_HELD]) if (el.contains(e.target)) { PAINT_HELD.delete(el); paint(el, p.html, p.open); }
   }, true);
 }
-// A phone shows a few of an inner tab strip's tabs (Infra has six), so a repaint scrolls the open
-// one into its strip; the strip is new html each paint and starts scrolled to its left end.
+// A phone or a narrow window shows a few of an inner tab strip's tabs (Infra has six) or a table's
+// state tiles (Tasks has eleven), so a repaint scrolls the open tab or the lit tile, which holds the
+// row count, into its strip; the strip is new html each paint and starts scrolled to its left end.
 function stripInView(el) {
-  for (const s of el.querySelectorAll ? el.querySelectorAll(".istrip") : []) {
+  for (const s of el.querySelectorAll ? el.querySelectorAll(".istrip, .stiles") : []) {
     const b = s.querySelector?.("button.on");
     if (!b?.getBoundingClientRect) continue;
     const r = s.getBoundingClientRect(), o = b.getBoundingClientRect();

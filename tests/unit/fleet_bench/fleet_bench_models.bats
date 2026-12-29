@@ -4,6 +4,7 @@
 # shard-seconds: 23 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
+load '../../helpers/pin_zone'
 bats_require_minimum_version 1.5.0
 
 @test "skills: each skill's items are scored on landed, held, CI, fix-ci and reds held, with the counts behind each ratio" {
@@ -143,7 +144,7 @@ bats_require_minimum_version 1.5.0
     '["r","build","unrecorded","requested",null,false,null]' '["s","revert","human","requested",null,false,null]' \
     '["t","docs","unrecorded","requested",null,false,null]' '["u","bench","unrecorded","requested",null,false,null]' '["v","deploy","from: item or session","why/runtime-fault",null,false,null]')"
   run "$SUBJECT" landed --json
-  assert_equal "$(jq -c '.by_kind[] | [.kind, .landed, .share, .cost_usd, .cost_share, .held]' <<<"$output" | head -1)" '["fix",2,0.111,3.5,0.467,1]'
+  assert_equal "$(jq -c '.by_kind[] | [.kind, .landed, .share, .cost_usd, .cost_share, .held]' <<<"$output" | awk 'NR<=1')" '["fix",2,0.111,3.5,0.467,1]'
   assert_equal "$(jq -c '.by_target[] | select(.target == "kpi") | [.kpi_claims, .kpi_pending]' <<<"$output")" '[1,1]'
   assert_equal "$(jq -c '.by_target[] | select(.target == "red") | [.reds, .reds_fixed, .reds_back]' <<<"$output")" '[1,1,0]'
   run "$SUBJECT" landed
@@ -154,7 +155,7 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" landed --project home-config --json
   assert_equal "$(jq -c '[.landed, .rows[0].slug, .rows[0].source]' <<<"$output")" '[1,"i","unrecorded"]'
   # an unreadable reds read leaves the reds null, never 0, and the rest still scores
-  # (reds_json says why on stderr, kept apart so the JSON still parses)
+  # (the native reds read says why on stderr, kept apart so the JSON still parses)
   printf '#!/usr/bin/env bash\nexit 3\n' > "$SANDBOX/bin/notes"
   bats_require_minimum_version 1.5.0
   run --separate-stderr "$SUBJECT" landed --json
@@ -203,17 +204,6 @@ bats_require_minimum_version 1.5.0
   assert_line "- landed on no source: 5 (1 whose sessions' outcome rows name no account, 1 whose sessions have no outcome row yet (a hand session's lands when it ends), 2 name no session, 1 whose account is no source's)"
   run "$SUBJECT" sources --bogus
   assert_failure 2
-}
-
-@test "sources: an account: name_of left as a full config dir (a host with no accounts file) or \`default\` lands on that dir's source" {
-  sources_fixture
-  {
-    echo '{"slug":"a","account":"default","status":"ok","pr":"o/r#1","outcome":"landed"}'
-    echo '{"slug":"b","account":"/h/.claude-bnb/","status":"ok","pr":"o/r#2","outcome":"landed"}'
-  } > "$ITEMS"
-  run "$SUBJECT" sources --json
-  assert_success
-  assert_equal "$(jq -c '[.unattributed, [.sources[] | select(.name == "main" or .name == "bnb") | .landed]]' <<<"$output")" '[0,[1,1]]'
 }
 
 @test "sources: a points series younger than the window reads points_days and points_short, and the table marks its points and ratios; a full series is unmarked" {
@@ -296,7 +286,7 @@ esac'
   sources_fixture
   sed -i 's/^ {"name":"reserve"/ {"name":"agy","kind":"agy","dir":"gemini","email":"","week_used":7,"usd_max":null,"parent":null},\n&/' "$SANDBOX/bin/status-stub"
   echo '{"harnesses":{"agy":{"source":"agy"}}}' > "$BENCH_HARNESSES"
-  # so_agy_rows leaves cost_usd null today: agy reports no cost and harnesses.json has no agy prices
+  # an agy row leaves cost_usd null today: agy reports no cost and harnesses.json has no agy prices
   out_row game '{session_id: "a1", harness: "agy", updated_epoch: ($t - 3600), tokens_total: 40, cost_usd: null}'
   echo '{"slug":"m","agent":"agy","status":"ok","pr":"o/r#11","outcome":"landed"}' > "$ITEMS"
   run "$SUBJECT" sources --json
@@ -318,12 +308,12 @@ esac'
   assert_success
   assert_line '- points: ? (VictoriaMetrics unreadable)'
   assert_line --partial '| main | claude | 40% | - |'
-  # a host with no VM service set (no kubeconfig there) reads the same and asks no cluster
+  # a host with no CC_VM_URL set reads the same and asks no endpoint
   stub_vm 'exit 0'
-  : > "$SANDBOX/kubectl.log"
-  CC_VM_SERVICE= run "$SUBJECT" sources
+  : > "$SANDBOX/vm.log"
+  CC_VM_URL= run "$SUBJECT" sources
   assert_line '- points: ? (VictoriaMetrics unreadable)'
-  assert_equal "$(wc -l < "$SANDBOX/kubectl.log")" 0
+  assert_equal "$(wc -l < "$SANDBOX/vm.log")" 0
   BENCH_SOURCES_CMD=false run "$SUBJECT" sources
   assert_failure 1
 }
@@ -392,41 +382,6 @@ esac'
   run "$SUBJECT" models --json
   assert_success
   assert_equal "$(jq -c '.models[] | [.model, .landed, .ci_prs, .ci_red_per_pr]' <<<"$output")" '["opus",1,1,4]'
-}
-
-@test "models: each item counts by its stamped outcome: no-pr and failed are in Rate, unrated and returned are not" {
-  export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl"
-  export BENCH_DONE_ITEMS_CMD=done-stub
-  printf '#!/usr/bin/env bash\ncat "%s"\n' "$ITEMS" > "$SANDBOX/bin/done-stub"
-  chmod +x "$SANDBOX/bin/done-stub"
-  : > "$BENCH_LANE_LOG"
-  {
-    echo '{"slug":"a","model":"sol","agent":"codex","type":"fix","status":"ok","pr":"o/r#1","outcome":"landed"}'
-    echo '{"slug":"b","model":"sol","agent":"codex","type":"feat","status":"failed","outcome":"failed"}'
-    echo '{"slug":"c1","model":"sol","agent":"codex","type":"check","status":"ok","outcome":"unrated"}'
-    echo '{"slug":"c2","model":"sol","agent":"codex","type":"check","status":"failed","outcome":"failed"}'
-    echo '{"slug":"c3","model":"sol","agent":"codex","type":"research","status":"ok","outcome":"unrated"}'
-    echo '{"slug":"c4","model":"sol","agent":"codex","type":"check","status":"ok","pr":"o/r#2","outcome":"landed"}'
-    echo '{"slug":"l1","model":"sol","agent":"codex","type":"legal","status":"ok","outcome":"unrated"}'
-    echo '{"slug":"n1","model":"sol","agent":"codex","type":"fix","status":"ok","outcome":"no-pr"}'
-    echo '{"slug":"r1","model":"sol","agent":"codex","type":"fix","status":"cancelled","end_reason":"returned","outcome":"cancelled"}'
-    echo '{"slug":"r2","model":"sol","agent":"codex","type":"fix","status":"cancelled","outcome":"cancelled"}'
-    echo '{"slug":"r3","model":"kimi","agent":"opencode-go","type":"fix","status":"cancelled","end_reason":"returned","outcome":"cancelled"}'
-  } > "$ITEMS"
-  run env BENCH_NOW=$T0 "$SUBJECT" models --json
-  assert_success
-  # done 8 (a, b, c1-c4, l1, n1); Rate is landed over landed + no-pr + failed (a, c4 / a, c4, n1, b, c2); c1, c3 and l1 are unrated;
-  # r1 is returned, r2 a plain cancel; r3 is returned on a pairing with no done item, which still gets a row
-  assert_equal "$(jq -c '.models[] | [.model, .done, .returned, .landed, .no_pr, .unrated, .landed_n, .landed_rate, .failed]' <<<"$output")" \
-    '["kimi",0,1,0,0,0,0,null,0]
-["sol",8,1,2,1,3,5,0.4,2]'
-  run env BENCH_NOW=$T0 "$SUBJECT" models
-  assert_line '| sol | codex | 8 | 0 | 1 | 2 | 1 | 3 | 0.4 (0.12-0.77, n 5) | 2 | 0 | - | - | - | - | - | - | - | - | - |'
-  assert_line '| kimi | opencode | 0 | 0 | 1 | 0 | 0 | 0 | - | 0 | 0 | - | - | - | - | - | - | - | - | - |'
-  # the type, the kind and the PR are not read: the stamp alone decides
-  echo '{"slug":"x","model":"sol","agent":"codex","type":"fix","status":"ok","pr":"o/r#3","outcome":"unrated"}' >> "$ITEMS"
-  run env BENCH_NOW=$T0 "$SUBJECT" models --json
-  assert_equal "$(jq -c '.models[] | select(.model == "sol") | [.done, .landed, .unrated]' <<<"$output")" '[9,2,4]'
 }
 
 @test "models: one model on two run types is two rows, gateway cost beats the sessions' sum per item, a row with both reads mixed, an unpriced PR does not cheapen Per PR, a chained session counts once" {
@@ -555,33 +510,29 @@ esac'
   assert_equal "$(jq -c '[.models[] | [.class, .run_type, .done]] | sort' <<<"$output")" '[["fix/s","codex",1],["unclassed","codex",1]]'
 }
 
-@test "kpi: one parity_bad_gap line per non-claude pair, its non-landing share less claude's, null below parity_min_n, and --check trips over the bound (ar-5362)" {
+@test "kpi: unrecorded_model_share is the unrecorded row's share of the models window, an item no model ran is in no row, and --check trips over the bound (ar-10437)" {
   kpi_setup
   export BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl" BENCH_DONE_ITEMS_CMD=done-stub
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$ITEMS" > "$SANDBOX/bin/done-stub"
   chmod +x "$SANDBOX/bin/done-stub"
   : > "$BENCH_LANE_LOG"
-  printf '%s\n' parity_bad_gap_max=0.2 parity_min_n=4 >> "$KPI_THRESHOLDS"
+  printf '%s\n' unrecorded_model_share_max=0.02 >> "$KPI_THRESHOLDS"
   {
-    for i in 1 2 3 4; do echo "{\"slug\":\"c$i\",\"model\":\"sonnet\",\"status\":\"ok\",\"pr\":\"o/r#$i\",\"outcome\":\"landed\"}"; done
-    # codex:sol lands 1 of 4, the claude baseline lands 4 of 4: gap 0.75
-    echo '{"slug":"x1","model":"sol","agent":"codex","status":"ok","pr":"o/r#11","outcome":"landed"}'
-    for i in 2 3 4; do echo "{\"slug\":\"x$i\",\"model\":\"sol\",\"agent\":\"codex\",\"status\":\"failed\",\"outcome\":\"failed\"}"; done
-    # agy:gemini has 2 done items, under the minimum n: no gap
-    echo '{"slug":"y1","model":"gemini","agent":"agy","status":"failed","outcome":"failed"}'
-    echo '{"slug":"y2","model":"gemini","agent":"agy","status":"failed","outcome":"failed"}'
+    echo '{"slug":"a","model":"sonnet","status":"ok","pr":"o/r#1","sessions":"s1","outcome":"landed"}'
+    # a session with no outcome row and no model=: the model is lost
+    echo '{"slug":"b","status":"ok","pr":"o/r#2","sessions":"s2","outcome":"landed"}'
+    # no model= and no session: no model ran it, so it counts on neither side
+    echo '{"slug":"c","status":"cancelled","end_reason":"returned","outcome":"cancelled"}'
   } > "$ITEMS"
   run "$SUBJECT" kpi --json
   assert_success
-  assert_equal "$(jq -c 'to_entries | map(select(.key | startswith("parity_bad_gap_")) | {kpi: .key, v: .value["7d"], n: .value.n, bad_rate: .value.bad_rate, claude_rate: .value.claude_rate, max: .value.threshold}) | sort_by(.kpi)' <<<"$output")" \
-    '[{"kpi":"parity_bad_gap_agy_gemini","v":null,"n":2,"bad_rate":1,"claude_rate":0,"max":0.2},{"kpi":"parity_bad_gap_codex_sol","v":0.75,"n":4,"bad_rate":0.75,"claude_rate":0,"max":0.2}]'
-  run "$SUBJECT" kpi --check '^parity_bad_gap_'
+  assert_equal "$(jq -c '.unrecorded_model_share | [.["7d"], .n, .threshold]' <<<"$output")" '[0.5,2,0.02]'
+  run "$SUBJECT" kpi --check '^unrecorded_model_share'
   assert_failure 1
-  assert_line 'parity_bad_gap_codex_sol 0.75 (max 0.2)'
-  refute_line --partial parity_bad_gap_agy_gemini
-  # negative control: the pair lands as often as claude and the same scope is quiet
-  sed -i 's/"slug":"x\([234]\)".*/"slug":"x\1","model":"sol","agent":"codex","status":"ok","pr":"o\/r#2\1","outcome":"landed"}/' "$ITEMS"
-  run "$SUBJECT" kpi --check '^parity_bad_gap_'
+  assert_line 'unrecorded_model_share 0.5 (max 0.02)'
+  # negative control: b's add stamped its model, and the same check is quiet
+  sed -i 's/"slug":"b",/"slug":"b","model":"opus",/' "$ITEMS"
+  run "$SUBJECT" kpi --check '^unrecorded_model_share'
   assert_success
 }
 
@@ -665,8 +616,8 @@ esac'
     '[["_unscoped",2,2,2,1,1],["ci",2,1,10,2,2],["deploy",1,1,8,1,0]]'
   run env BENCH_NOW=$T0 "$SUBJECT" models --by role
   assert_success
-  assert_line --partial '| Role | Model | Run type | Done |'
-  assert_line --partial '| ci | sonnet | claude | 2 |'
+  assert_line --partial '| Role | Model | Run type | Runs | Done |'
+  assert_line --partial '| ci | sonnet | claude | 2 | 2 |'
   # role with class: redo is left out as for class alone; with lane the pairings split by lane too
   run env BENCH_NOW=$T0 "$SUBJECT" models --by lane,role,class --json
   assert_success
@@ -700,6 +651,56 @@ esac'
   assert_equal "$(jq -c '[.models[] | [.model, .done, .failed, .redo]]' <<<"$output")" '[["sonnet",0,0,1]]'
 }
 
+@test "models --by role: a session's subagent runs are rows under their agent type, with no item and nothing logged by hand (ar-11085)" {
+  # NEGATIVE CONTROL: a run from before the window, and the default view, count none.
+  export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" BENCH_DONE_ITEMS_CMD=true
+  : > "$BENCH_LANE_LOG"
+  mkdir -p "$BENCH_OUTCOMES_DIR/game"
+  sub() { printf '{"type":"%s","model":"%s","at":"%s"}' "$1" "$2" "$(date -u -d "@$3" +%FT%T.123Z)"; }
+  {
+    echo "{\"session_id\":\"s1\",\"cost_usd\":4,\"subagent_runs\":[$(sub Explore claude-sonnet-5-5 "$T0"),$(sub general-purpose claude-opus-4-1 "$T0")]}"
+    echo "{\"session_id\":\"s2\",\"subagent_runs\":[$(sub Explore claude-sonnet-5-5 "$T0")]}"
+    echo "{\"session_id\":\"s3\",\"subagent_runs\":[$(sub Plan claude-opus-4-1 "$((T0 - 20 * 86400))")]}"
+  } > "$BENCH_OUTCOMES_DIR/game/2026-10.jsonl"
+  run env BENCH_NOW=$T0 "$SUBJECT" models --by role --json
+  assert_success
+  assert_equal "$(jq -c '[.models[] | [.role, .model, .runs, .cost_usd]] | sort' <<<"$output")" \
+    '[["Explore","sonnet",2,null],["general-purpose","opus",1,null]]'
+  run env BENCH_NOW=$T0 "$SUBJECT" models --by role
+  assert_success
+  assert_line --partial '| Explore | sonnet | claude | 2 | 0 |'
+  run env BENCH_NOW=$T0 "$SUBJECT" models --json
+  assert_success
+  assert_equal "$(jq -c .models <<<"$output")" '[]'
+}
+
+@test "models --by role: each runner's calls are a row under its conf name, from the ledger, its rotations and other machines' outcome rows (ar-11084)" {
+  export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" BENCH_CALLS="$SANDBOX/calls.jsonl"
+  export BENCH_DONE_ITEMS_CMD=true
+  : > "$BENCH_LANE_LOG"
+  at=$(date -u -d "@$T0" +%FT%T+00:00) up=$(date -u -d "@$T0" +%FT%TZ)
+  call() { echo "{\"agent\":\"$1\",\"harness\":\"claude\",\"at\":\"$at\",\"session_id\":\"$2\",\"cost_usd\":$3,\"gen_ai.response.model\":\"claude-sonnet-5-5\"}"; }
+  { call dispatch-judge c1 0.25; echo 'torn {'; } > "$BENCH_CALLS"
+  call dispatch-judge c2 0.5 | gzip > "$BENCH_CALLS.1.gz"
+  mkdir -p "$BENCH_OUTCOMES_DIR/_runner"
+  # c1 is in the ledger, so its row is not counted again; far is a call made on another machine
+  {
+    echo "{\"session_id\":\"c1\",\"agent\":\"dispatch-judge\",\"updated\":\"$up\",\"cost_usd\":0.25}"
+    echo "{\"session_id\":\"far\",\"agent\":\"inbox-plan\",\"harness\":\"claude\",\"updated\":\"$up\",\"cost_usd\":2,\"models\":[\"claude-opus-4-1\"]}"
+  } > "$BENCH_OUTCOMES_DIR/_runner/2026-10.jsonl"
+  run env BENCH_NOW=$T0 "$SUBJECT" models --by role --json
+  assert_success
+  assert_equal "$(jq -c '[.models[] | [.role, .model, .runs, .cost_usd, .work_usd]] | sort' <<<"$output")" \
+    '[["dispatch-judge","sonnet",2,0.75,null],["inbox-plan","opus",1,2,null]]'
+  run env BENCH_NOW=$T0 "$SUBJECT" models --by role
+  assert_success
+  assert_line --partial '| Role | Model | Run type | Runs | Done |'
+  assert_line --partial '| dispatch-judge | sonnet | claude | 2 | 0 |'
+  # the default view counts no runner call
+  run env BENCH_NOW=$T0 "$SUBJECT" models --json
+  assert_equal "$(jq -c '.models' <<<"$output")" '[]'
+}
+
 @test "models: an item with no model= takes the model its sessions spent most on, then the one their rows name; no row is unrecorded" {
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl"
   export BENCH_DONE_ITEMS_CMD=done-stub
@@ -725,9 +726,10 @@ esac'
   run env BENCH_NOW=$T0 "$SUBJECT" models --json
   assert_success
   # a: sonnet $2.9 beats opus $1 over its two sessions; b: no cost, its row names opus;
-  # c and d: no outcomes row, so unrecorded (negative control); e: a stamped model= wins;
+  # c: no outcomes row, so unrecorded; d: no model= and no session, so no model ran it and it is in no row
+  # (ar-10437, negative control); e: a stamped model= wins;
   # f: a stamped full id is the same opus row; g: zero costs and <synthetic> are skipped, so sonnet
-  assert_equal "$(jq -c '[.models[] | select(.done > 0) | [.model, .done]]' <<<"$output")" '[["haiku",1],["opus",2],["sonnet",2],["unrecorded",2]]'
+  assert_equal "$(jq -c '[.models[] | select(.done > 0) | [.model, .done]]' <<<"$output")" '[["haiku",1],["opus",2],["sonnet",2],["unrecorded",1]]'
 }
 
 @test "models: a run model-lane voided is not rated, a line that does not parse voids nothing, and its item keeps the lane it logged under" {
@@ -771,7 +773,9 @@ esac'
     echo '{"slug":"b","model":"sonnet","status":"ok","pr":"o/r#2","sessions":"s2 s3","outcome":"landed"}'
     echo '{"slug":"c","model":"sonnet","status":"failed","sessions":"s4","outcome":"failed"}'
     echo '{"slug":"d","model":"sonnet","status":"cancelled","outcome":"cancelled"}'
-    echo '{"slug":"e","status":"ok","pr":"o/r#3","outcome":"landed"}'
+    echo '{"slug":"e","status":"ok","pr":"o/r#3","sessions":"s9","outcome":"landed"}'
+    # no model= and no session: no model ran it, so it is in no row, unrecorded included (ar-10437)
+    echo '{"slug":"f","status":"ok","pr":"o/r#4","outcome":"landed"}'
   } > "$ITEMS"
   now_iso=$(date -u -d "@$T0" +%FT%T+00:00); old_iso=$(date -u -d "@$((T0 - 8 * 86400))" +%FT%T+00:00)
   {
@@ -785,7 +789,7 @@ esac'
   # one models read covers both windows, the 30 days escaped looks back over and the 7 the rest counts (other readers, run beside it, log their own)
   grep -qx "$(date -d "@$((T0 - 30 * 86400))" +%F)" "$ITEMS.since"
   row() { jq -c ".models[] | select(.model == \"$1\" and .run_type == \"${2:-claude}\") | $3" <<<"$output"; }
-  assert_equal "$(row sonnet claude .)" '{"model":"sonnet","run_type":"claude","harnesses":["claude","claude-lazer","lazer-reserve"],"done":2,"canary":0,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":0,"fix_small":0,"runs":3,"approved":1,"rated":2,"redo":1,"redo_rate":0.5,"first_attempt_ok":1,"first_attempt_n":2,"first_attempt_rate":0.5,"first_attempt_ci":{"lo":0.09,"hi":0.91},"cost_usd":8,"priced":1,"cost_per_pr":8,"source":"list","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":null,"points_per_pr":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}'
+  assert_equal "$(row sonnet claude .)" '{"model":"sonnet","run_type":"claude","harnesses":["claude","claude-lazer","lazer-reserve"],"done":2,"canary":0,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":0,"fix_small":0,"runs":3,"approved":1,"rated":2,"redo":1,"redo_rate":0.5,"first_attempt_ok":1,"first_attempt_n":2,"first_attempt_rate":0.5,"first_attempt_ci":{"lo":0.09,"hi":0.91},"cost_usd":8,"work_usd":8,"priced":1,"cost_per_pr":8,"source":"list","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":null,"points_per_pr":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}'
   assert_equal "$(row opus claude '[.landed_rate, .cost_per_pr, .redo_rate]')" '[1,3,null]'
   assert_equal "$(row unrecorded claude '[.done, .landed, .priced, .cost_per_pr, .source]')" '[1,1,0,null,"-"]'
   run env BENCH_NOW=$T0 "$SUBJECT" models
@@ -811,8 +815,11 @@ esac'
       [ "$4" = - ] || printf 'pr: %s\nmerged: 0123456789abcdef0123456789abcdef01234567\n' "$4"
       printf -- '---\n%s\n' "$1"
     } > "$AGENT_QUEUE_DIR/running/20261103-100000-$1.md"
-    if [ "$3" = cancelled ]; then "$aq" cancel "$1" >/dev/null; else "$aq" move "$1" done --status "$3" ${6:+--end "$6"} >/dev/null; fi
+    if [ "$3" = cancelled ]; then "$aq" drop "$1" >/dev/null; else "$aq" move "$1" done --status "$3" ${6:+--end "$6"} >/dev/null; fi
   }
+  # shipped_today counts what finished since local midnight: a midnight between the closes and the
+  # stats read split the fixture (2026-12-19T00:00Z: dotfiles#6393 read short of 2)
+  pin_west_zone
   close fixed fix ok o/r#1               # landed
   close checked check ok o/r#2           # landed: a check that opened a PR
   close clean check ok -                 # unrated: a check's exit is a report
@@ -857,20 +864,6 @@ models_fixture() {
   printf '%s\n' "$3" > "$BENCH_LANE_LOG"
 }
 
-@test "models: a canary item is in its own column and in no Done, Landed, Rate or Failed count; a real item beside it is unchanged" {
-  models_fixture '{"slug":"real","model":"sonnet","status":"ok","pr":"o/r#1","sessions":"s1","outcome":"landed"}
-{"slug":"canary-a","model":"sonnet","from":"canary","status":"failed","sessions":"s2","outcome":"unrated"}
-{"slug":"canary-b","model":"sonnet","from":"canary","tags":"eval","status":"ok","pr":"o/r#2","gateway_cost_usd":"2","outcome":"unrated"}' \
-    '{"session_id":"s1","cost_usd":3}
-{"session_id":"s2","cost_usd":1}' ''
-  run env BENCH_NOW=$T0 "$SUBJECT" models --json
-  assert_success
-  assert_equal "$(jq -c '.models[] | select(.model == "sonnet") | [.done, .canary, .landed, .landed_rate, .failed, .cost_usd, .cost_per_pr]' <<<"$output")" '[1,2,1,1,0,6,3]'
-  run env BENCH_NOW=$T0 "$SUBJECT" models
-  assert_success
-  assert_line '| sonnet | claude | 1 | 2 | 0 | 1 | 0 | 0 | 1 (0.21-1, n 1) | 0 | 0 | - | - | $6 | $3 | mixed | - | - | - | - |'
-}
-
 @test "models: each run keys to exactly one run-type profile by its harness, the default with none, unprofiled for a harness no profile takes; a bad profile file fails loudly (ar-3982)" {
   export DISPATCH_RUN_TYPES="$SANDBOX/run-types.json"
   jq '.run_types = {
@@ -891,26 +884,6 @@ models_fixture() {
   run env BENCH_NOW=$T0 "$SUBJECT" models --json
   assert_failure
   assert_output --partial 'run-types:'
-}
-
-@test "models: first attempt is the share of items whose first rated run was approved, so a rejected run counts against its harness; eval runs and unrated runs are left out" {
-  models_fixture '' '' "$(
-    t() { date -u -d "@$((T0 - $1))" +%FT%T+00:00; }
-    # x: rejected, then approved (a miss on the first attempt); y: approved at once; z: unrated; e: an eval run
-    jq -nc --arg t "$(t 300)" '{id:"r1",ts:$t,lane:"trainee",harness:"agy",ran:"flash",item:"x",outcome:"redo"}'
-    jq -nc --arg t "$(t 200)" '{id:"r2",ts:$t,lane:"trainee",harness:"agy",ran:"flash",item:"x",outcome:"ok"}'
-    jq -nc --arg t "$(t 100)" '{id:"r3",ts:$t,lane:"trainee",harness:"agy",ran:"flash",item:"y",outcome:"ok"}'
-    jq -nc --arg t "$(t 90)" '{id:"r4",ts:$t,lane:"trainee",harness:"agy",ran:"flash",item:"z",outcome:null,cause:"already-fixed"}'
-    jq -nc --arg t "$(t 80)" '{id:"r5",ts:$t,lane:"eval",harness:"agy",ran:"flash",item:"c",outcome:"redo"}'
-    # x went back to claude after the trainee miss, and w is claude's own first run
-    jq -nc --arg t "$(t 70)" '{id:"r6",ts:$t,lane:"sonnet",ran:"sonnet",item:"x",outcome:"ok"}'
-    jq -nc --arg t "$(t 60)" '{id:"r7",ts:$t,lane:"sonnet",ran:"sonnet",item:"w",outcome:"ok"}'
-  )"
-  run env BENCH_NOW=$T0 "$SUBJECT" models --json
-  assert_success
-  assert_equal "$(jq -c '.models[] | select(.model == "flash" and .run_type == "agy") | [.first_attempt_ok, .first_attempt_n, .first_attempt_rate]' <<<"$output")" '[1,2,0.5]'
-  # claude:sonnet landed x only after the trainee's miss, so x is no first success of its own
-  assert_equal "$(jq -c '.models[] | select(.model == "sonnet" and .run_type == "claude") | [.first_attempt_ok, .first_attempt_n]' <<<"$output")" '[1,1]'
 }
 
 @test "models: a non-claude pair's cost and points are its own sessions, never the Claude reviewer's; with none priced the cost is null and prints -" {

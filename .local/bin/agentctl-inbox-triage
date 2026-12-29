@@ -53,7 +53,7 @@ NAME="${AGENTCTL_NAME:-inbox-triage}"
 : "${INBOX_INVESTIGATE_CMD:=agentctl-run --agent inbox-triage --role observe --context full --max-turns 25}"  # a #investigate look: more turns, the same per-call cap
 : "${INBOX_TRIAGE_PASSES:=3}"
 : "${INBOX_RETRY_S:=900}"      # --watch: wait before a failed sweep runs again by itself; doubles each failure
-: "${INBOX_RETRY_MAX_S:=7200}" # --watch: the longest that wait grows to
+INBOX_RETRY_MAX_S=7200         # --watch: the longest that wait grows to
 : "${INBOX_ASK_PROJECT_MAX:=5}" # the most "which project?" asks one sweep posts; provisional, revisit when a paste leaves lines over it
 
 EX_NO_PROJECT=3   # `notes outbox move`: the name matches no current project
@@ -66,15 +66,17 @@ LIB="$HERE/../lib"
 # shellcheck source=/dev/null
 . "$LIB/agent-proof.sh"
 # shellcheck source=/dev/null
+. "$LIB/ask-store.sh" # ask_file, for lib/ask.sh's ask_project_of
+# shellcheck source=/dev/null
 . "$HERE/../src/agent-run/lib/budget.sh"
 # shellcheck source=/dev/null
 . "$LIB/md-render.sh"
-# shellcheck source=../lib/settings.sh
-. "$LIB/settings.sh"
 # --watch: seconds with no save before a sweep runs; a setting, its conf line the default (settings.md)
-INBOX_SWEEP_QUIET="$(settings_require runner.inbox-triage.INBOX_SWEEP_QUIET)" || exit 1
+INBOX_SWEEP_QUIET="$(agent-core settings require runner.inbox-triage.INBOX_SWEEP_QUIET)" || exit 1
 # the most lines one model call carries (every pass); budget_batch sizes each call under it. A setting too.
-INBOX_TRIAGE_MAX="$(settings_require runner.inbox-triage.INBOX_TRIAGE_MAX)" || exit 1
+INBOX_TRIAGE_MAX="$(agent-core settings require runner.inbox-triage.INBOX_TRIAGE_MAX)" || exit 1
+# the days a batched vague-line ask waits before its lines are dropped (vague.sh). A setting too.
+INBOX_VAGUE_ASK_DAYS="$(agent-core settings require runner.inbox-triage.INBOX_VAGUE_ASK_DAYS)" || exit 1
 # shellcheck source=/dev/null
 . "$LIB/inbox-epics.sh"
 # shellcheck source=/dev/null
@@ -86,7 +88,7 @@ INBOX_TRIAGE_MAX="$(settings_require runner.inbox-triage.INBOX_TRIAGE_MAX)" || e
 # shellcheck source=../lib/fmt.sh
 . "$LIB/fmt.sh"   # JQ_EPOCH: seen.sh record_seen reads a record time with its offset
 # shellcheck source=../src/inbox-triage/lib/seen.sh
-. "$HERE/../src/inbox-triage/lib/seen.sh"   # intake_paused, dispatch_core_off, record_seen: what a later sweep skips
+. "$HERE/../src/inbox-triage/lib/seen.sh"   # intake_paused, dispatch_off, record_seen: what a later sweep skips
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../lib/scratch.sh
@@ -106,6 +108,8 @@ TRIAGE_LIB="$HERE/../src/inbox-triage/lib"
 . "$TRIAGE_LIB/sizelink.sh" || exit 2
 # shellcheck source=../src/inbox-triage/lib/intake.sh
 . "$TRIAGE_LIB/intake.sh" || exit 2
+# shellcheck source=../src/inbox-triage/lib/vague.sh
+. "$TRIAGE_LIB/vague.sh" || exit 2   # vague_*: the one ask for a sweep's lines nobody can read, its answer and its expiry
 
 # Each call's instructions: a template its agent's conf names as PROMPT (judges.md), found beside
 # this script in its repo (the conf's path resolves to the same file once stowed). The rubrics the
@@ -131,23 +135,28 @@ INBOX_STATE="$(proof_state_dir)"   # triage_cache and the intake records live un
 # No intake hold stops the sweep (the human, 2026-12-07: "there should be no intake hold"): stopping
 # intake everywhere is this runner's ENABLED, and one board's is its #intake/paused or #inbox/off.
 HOLD_WAKE=""   # epoch the runners hold's until ends it, which no save announces
+ASK_WAKE=""    # epoch the earliest open vague ask runs out, which no save announces either
+VAGUE_LINES=() # the sweep's vague lines, from US text US why each, put to the person in one ask after its passes
+INBOX_VAGUE_ASK_PROJECT=agent-runtime  # the project of a vague ask whose lines are all the outbox's: this runner's own
 SAY_PREFIX='inbox-triage'; . "$HERE/../lib/say.sh"   # say
 
 # One model answer line -> n, action, id, line, project, lane, plan (1 or empty), why, epic, own,
 # rows (joined by RS), projects (an ask's, joined by commas), by (model, or human for an answer
-# `--change` set), split by US.
+# `--change` set), goal, check, class (a skip's: vague or note), split by US.
 # shellcheck disable=SC2016 # jq source, not shell
 ANSWER_JQ='def s: (. // "") | tostring | gsub("[[:cntrl:]]"; " ");
   fromjson? | select(type == "object" and (.n | type) == "number")
   | [(.n | floor | tostring), (.action | s), (.id | s),
      (.line | if type == "number" then floor | tostring else "" end), (.project | s), (.lane | s),
      (if .plan == true then "1" else "" end), (.why | s), (.epic | s), (.own | s),
-     ([.rows[]? | strings | s] | join("\u001e")), ([.projects[]? | strings | s] | join(",")), (if .by == "human" then "human" else "model" end), (.goal | s), (.check | s)] | join("\u001f")'
+     ([.rows[]? | strings | s] | join("\u001e")), ([.projects[]? | strings | s] | join(",")), (if .by == "human" then "human" else "model" end), (.goal | s), (.check | s), (.class | s)] | join("\u001f")'
 
 # The exit file_line returns for the intake gate (see file_line in .local/src/inbox-triage/lib/ask.sh).
 GATE_RC=6
 # The exit `ptask file` gives when the board's door left the line in the Inbox (notes EXIT_INBOXED).
 DOOR_RC=4
+# The longest row text route files, in characters.
+ROW_CHARS=150
 
 # An outbox line that answers an open row: `<id>: <words>`.
 # shellcheck disable=SC2016 # jq source, not shell
@@ -166,7 +175,7 @@ SESSION_RE='(^|[[:space:]])#from/[^[:space:]]'
 KEYED_JQ='sub("^(#[^[:space:]]+[[:space:]]+)+"; "") | test($key)'
 
 # INBOX_SIMILAR_TOP: how many of the closest open rows an inbox line is shown (`notes ptask similar`).
-: "${INBOX_SIMILAR_TOP:=10}"
+INBOX_SIMILAR_TOP=10
 
 # shellcheck source=../src/inbox-triage/lib/priority.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/inbox-triage/lib/priority.sh"   # priority_pass, priority_batch, PRIORITY_JQ
@@ -180,7 +189,7 @@ LINK_JQ='def s: (. // "") | tostring | gsub("[[:cntrl:]]"; " ");
 # stop_word <runner>: why a call that exited 75 was not made, for the summary: "off" when the runner's
 # switch (runner.<id>.ENABLED, agentctl-run's refusal) is not yes, else "budget".
 stop_word() {
-  if [ "$(settings_runner_enabled "$1" "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/$1.conf")" = yes ]; then echo budget
+  if [ "$(agent-core settings runner-enabled "$1" "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/$1.conf")" = yes ]; then echo budget
   else echo off; fi
 }
 
@@ -250,7 +259,7 @@ feed_failed() { say "$1 did not read"; proof_why "$1 did not read"; FAILED=$((FA
 # seen and fresh, narrows its ob and adds to its missed (pass declares both): 0, 1 when a line failed
 # (the pass goes on), 2 when a jq failed (the pass stops).
 outbox_direct() {
-  local feed look raw question text details p mrc rc=0
+  local feed look raw question text details p mrc vrc=0 rc=0
   # A `#ask` or `#investigate` line is a question, not work: it is answered and leaves the outbox, and goes no further.
   feed="$(jq_feed -j --slurpfile seen <(printf '%s' "$seen") --arg only "$ONLY" "\$seen[0] as \$seen | .[] | select(.look and \$only == \"\") | {from: \"outbox\", look, raw, question, text, details} | $fresh
     | .look, \"\u001f\", .raw, \"\u001f\", .question, \"\u001f\", .text, \"\u001f\", ((.details // []) | map(\"  \" + .) | join(\"\\n\")), \"\u0000\"" <<<"$ob")" \
@@ -262,6 +271,11 @@ outbox_direct() {
   done <"$feed"
   rm -f -- "$feed"
   ob="$(jq -c '[.[] | select(.look | not)]' <<<"$ob")" || { feed_failed "the outbox lines"; return 2; }
+  # A `check(validate): ...` line whose validate item is already live or done in agent-queue (by
+  # review_pr) is dropped here before `#p:` moves it onto a project's sheet (lib/rowref.sh).
+  drop_validate_lines "$ob" outbox "$seen" || vrc=$?
+  case $vrc in 0) ;; 1) rc=1 ;; *) return 2 ;; esac
+  ob="$VALIDATE_REST"
   # A `#p:` line that names a project exactly moves with no model and is triaged from that inbox.
   # One that names none (a typo, a short name) is not refused: it goes to the model with the word
   # as a hint, like a line with no tag.
@@ -285,7 +299,7 @@ pass() {
   split_waiting || rc=1
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
   # What the record says was left or refused, and the neighbours of a left outbox line (seen.sh).
-  PAUSED="$(intake_paused)"; HELD="$(dispatch_core_off)" || return 1; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$LIB/board-keys.sh" "$LIB/inbox-epics.sh" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
+  PAUSED="$(intake_paused)"; HELD="$(dispatch_off)" || return 1; local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$LIB/board-keys.sh" "$LIB/inbox-epics.sh" "$TRIAGE_LIB"/{ask,route,rowref,backlog,sizelink,intake}.sh)"
   seen="$(jq -ce .seen <<<"$rec")" && near="$(jq -ce .near <<<"$rec")" || { say "the record's seen map did not read"; proof_why "the record's seen map did not read"; return 1; }
   local fresh='select($seen[.from + "\t" + .text] | not)'
   # An outbox line the human was asked about waits for the answer while `asked` is its newest
@@ -331,7 +345,7 @@ pass() {
     joined="$(json_join "$all" "$lines")" && all=$joined || { say "$p: cannot add its inbox to the sweep"; proof_why "$p: cannot add its inbox to the sweep"; rc=1; }
   done < <(sort -u <<<"$inboxes")
   all="$(jq -c --slurpfile seen <(printf '%s' "$seen") --arg re "$SESSION_RE" --arg key "$BOARD_KEY_ERE" "\$seen[0] as \$seen | [.[] | $fresh | .session = ((.text | test(\$re)) and (.text | $KEYED_JQ | not)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")" || { say "cannot mark the sweep's lines"; proof_why "cannot mark the sweep's lines"; return 1; }
-  leave_row_refs "$all" || return 1; all="$ROWREF_REST"   # a line naming a row on a board (lib/rowref.sh)
+  orc=0; known_lines "$all" || orc=$?; [ "$orc" -lt 2 ] || return 1; [ "$orc" = 0 ] || rc=1; all="$ROWREF_REST"   # a line naming a row on a board or a validate item (lib/rowref.sh)
   # Typed already (the CLI reads the row grammar, so this script holds no copy of it): `file` with no
   # --as files it as written. The model takes a session's follow-up instead (the typed path skips the
   # twin check) and a line the person typed #plan on (it waits in the Inbox for the planner).
@@ -373,7 +387,7 @@ pass() {
 sweep() {
   local k before rc=0 verdict
   FILED=0; KEPT=0; FAILED=0; ROUTED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; DEFERRED='[]'; LINES_DROPPED=0; IMPROVED=0
-  HOLD_WAKE=""
+  HOLD_WAKE=""; ASK_WAKE=""; VAGUE_LINES=(); VAGUE_SWEPT=0
   if [ "$WATCH" = 1 ]; then
     # Only check's exit 1 is a hold; a check that could not run is said, and the sweep goes on.
     local held=0 until
@@ -387,12 +401,16 @@ sweep() {
       say "the $res hold is set; the sweep waits for its release${HOLD_WAKE:+ or its until}"; return 0
     fi
   fi
+  # An ask nobody answered in time drops its lines before this sweep reads them again.
+  [ "$APPLY" = 1 ] || vague_expire || rc=1
   for ((k = 1; k <= INBOX_TRIAGE_PASSES; k++)); do
     before="$(flag_state)"; OVER=0
     if [ "$APPLY" = 1 ]; then intake_apply_pass; else pass; fi || rc=1
     [ "$DRY$APPLY" != 00 ] || [ "$BUDGET_STOP" = 1 ] && break
     [ "$OVER" = 0 ] && [ "$(flag_state)" = "$before" ] && break
   done
+  vague_post || rc=1
+  ASK_WAKE="$(vague_wake)"
   [ "$CAPPED" = 0 ] || rc=1
   [ "$rc" = 0 ] && [ "$BUDGET_STOP" = 1 ] && rc="$EX_BUDGET"
   SUMMARY="moved $ROUTED from the outbox, filed $FILED, left $KEPT, refused $FAILED, answered $ANSWERED, asked you $ASKED, dropped $LINES_DROPPED, improvements $IMPROVED, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"
@@ -426,6 +444,8 @@ sweep() {
 # runner); `drop` takes it out of the outbox. Any other answer leaves it, with why.
 answer_ask() {
   local id="$1" ans text raw p
+  # A batched vague-line ask answers per line (vague.sh).
+  if vague_ask_known "$id"; then vague_answer "$id"; return; fi
   ans="$(agent-ask show "$id" 2>/dev/null | sed -n 's/^answer: //p' | awk 'NR==1')"
   # The first word, as a slug: `Scratch.` and `scratch, the menu one` both answer scratch.
   ans="$(awk '{print tolower($1)}' <<<"$ans" | tr -cd 'a-z0-9_-')"
@@ -436,7 +456,7 @@ answer_ask() {
   [ -n "$raw" ] || { say "ask $id: the line is no longer in the outbox: $text"; return 0; }
   if [ "$ans" = drop ]; then
     [ "$DRY" = 1 ] && { printf 'would drop [outbox] %s\n' "$raw"; return 0; }
-    notes outbox drop -- "$raw" >/dev/null || { left outbox "$text" "the answer drop could not be applied (notes outbox drop failed)"; return 1; }
+    notes outbox drop --exact --why "not-work, ask $id" -- "$raw" >/dev/null || { left outbox "$text" "the answer drop could not be applied (notes outbox drop failed)"; return 1; }
     say "ask $id: dropped $text"; return 0
   fi
   p="$(notes board --json 2>/dev/null | managed_board | jq -r --arg p "$ans" 'first(.projects[] | select(.project == $p) | .project) // ""')"
@@ -472,7 +492,10 @@ watch_sweep() {
   sweep; rc=$?
   if [ "$rc" = 0 ]; then
     WAIT=0
-    [ -z "$HOLD_WAKE" ] || { WAIT=$((HOLD_WAKE - $(date +%s))); [ "$WAIT" -ge 1 ] || WAIT=1; }
+    # The sooner of the two deadlines; neither is announced by a save.
+    local wake="$HOLD_WAKE"
+    if [ -n "$ASK_WAKE" ] && { [ -z "$wake" ] || [ "$ASK_WAKE" -lt "$wake" ]; }; then wake="$ASK_WAKE"; fi
+    [ -z "$wake" ] || { WAIT=$((wake - $(date +%s))); [ "$WAIT" -ge 1 ] || WAIT=1; }
     return 0
   fi
   if [ "$WAIT" = 0 ]; then WAIT=$INBOX_RETRY_S; else WAIT=$((WAIT * 2)); fi
@@ -630,3 +653,4 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   scratch_open inbox-triage || say "no scratch dir under ${TMPDIR:-/tmp}"
   main "$@"
 fi
+# Rust or bash: Rust: plans, routes and cuts over the board lines notes-cli owns | carried by: outbox: the inbox runners, wave-roll and release-cut in Rust | system: notes

@@ -78,6 +78,8 @@ GEMINI_API_KEY                    # agy and gemini-cli: a Gemini API key, billed
 GOOGLE_API_KEY                    # the same, under Google's other name for it
 GOOGLE_GENAI_USE_VERTEXAI         # moves a Google client onto Vertex AI, billed to a GCP project
 GOOGLE_GENAI_USE_GCA              # picks a Google client's Code Assist login over the one the route names
+# --- request body --------------------------------------------------------
+CLAUDE_CODE_EXTRA_BODY            # arbitrary JSON merged into every request; no settings env sets it, so a value here is left over (ar-10996)
 
 [not-transport]
 # Kept deliberately. Each line says why, because an unexplained exclusion is how
@@ -89,16 +91,15 @@ CLAUDE_CODE_CHILD_SESSION         # 1 in a child of another session; claude_laun
 CLAUDE_CODE_BRIDGE_SESSION_ID     # the remote-control bridge's session id; claude_launch_env (claude-telemetry.sh) drops it on launch, no routing effect
 CLAUDE_CODE_MESSAGING_SOCKET      # the local inter-session message socket, not a model endpoint; claude_launch_env drops it
 CLAUDE_CODE_MESSAGING_TOKEN       # auth for that local socket only, not a model credential; claude_launch_env drops it
-CLAUDE_CODE_ENTRYPOINT            # how claude was started (cli, sdk); startup-telemetry.sh records it, no routing effect
-CLAUDE_CODE_EXECPATH              # the running claude binary; startup-telemetry.sh reads its version from it, no routing effect
+CLAUDE_CODE_ENTRYPOINT            # how claude was started (cli, sdk); caller.rs tells a headless run by it, no routing effect
+CLAUDE_CODE_EXECPATH              # the running claude binary, no routing effect
 CLAUDE_CODE_ENABLE_TELEMETRY      # observability only
 CLAUDE_CODE_ENHANCED_TELEMETRY_BETA
 CLAUDE_CODE_ARTIFACT              # Artifact tool on/off (claude-telemetry.sh defaults it to 0); a tool toggle, no routing effect
 CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY
-CLAUDE_CODE_EXTRA_BODY            # JSON merged into each request body; settings.json env sets context_management clear_thinking keep 3 (ar-9035), no endpoint, credential or model
 CLAUDE_CODE_DISABLE_CLAUDE_MDS    # 1 skips loading CLAUDE.md files; a CALL_CONTEXT=lean agent call sets it (harnesses/claude.sh), no routing effect
 CLAUDE_CODE_TMPDIR                # where claude writes temp files; fleet-dispatch points it at a run's tmp inside the srt sandbox (ocfree), no routing effect
-CLAUDE_CODE_AUTO_COMPACT_WINDOW   # tokens at which claude auto-compacts; fleet-dispatch compact_arm sets it on the treated arm, no routing effect
+CLAUDE_CODE_AUTO_COMPACT_WINDOW   # tokens at which claude auto-compacts; no fleet code sets it, so every session runs on the autoCompactWindow setting
 OPENCODE_DISABLE_CLAUDE_CODE      # 1 stops OpenCode reading ~/.claude rules and skills; fleet-dispatch sets it for a public-only harness (ocfree), no routing effect
 OPENCODE_DISABLE_PROJECT_CONFIG   # 1 skips a repo's opencode.json; it only removes a config source, never names a provider (fleet-dispatch, ocfree)
 CLAUDE_CODE_ENABLE                # not a variable: a prefix fragment inside a regex

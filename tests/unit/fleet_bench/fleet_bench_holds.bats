@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, cleanup holds (lib/reds.sh hold_*): the merge blamed when main goes red, fleet-liveness holds, and the hold rows triage keeps.
+# fleet-bench, cleanup holds (src/fleet/src/bench/native/reds/hold.rs): the merge blamed when main goes red, fleet-liveness holds, and the hold rows triage keeps.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 26 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
@@ -56,7 +56,7 @@ hold_setup() {
   export SS_FIXTURE="$GHD"
   ss_script <<'SS'
 D=$_dir
-[ "$1" = repos ] && { cat "$D/repos"; exit; }   # the watched list; none: hold_ledger falls back to the repo and main
+[ "$1" = repos ] && { cat "$D/repos"; exit; }   # the watched list; none: the hold ledger falls back to the repo and main
 [ -e "$D/down" ] && exit 1
 [ -e "$D/unsynced" ] && exit 3
 [ "$1 $3 $4" = "runs --branch main" ] || exit 2

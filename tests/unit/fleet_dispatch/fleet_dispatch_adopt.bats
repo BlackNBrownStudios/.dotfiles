@@ -6,16 +6,25 @@
 
 load 'common'
 
-# stranded <ref> <checks> <mergeable> [url] [class] -- one PR fleet-bench prs lists as stranded (or class) with no owner
+# stranded <ref> <checks> <mergeable> [url] [class] -- one PR fleet-bench prs lists as stranded (or class) with no
+# owner, read at head PR_HEAD (the sha gh_head answers)
 stranded() {
   local url=${4:-https://github.com/${1%#*}/pull/${1##*#}}
   jq -nc --arg r "$1" --arg c "$2" --arg m "$3" --arg u "$url" --arg k "${5:-stranded}" \
-    '{ref: $r, url: $u, checks: $c, mergeable: $m, title: "fix(x): work", class: $k, owner: null}' >> "$SANDBOX/prs.jsonl"
+    --arg h "${PR_HEAD:-0123456789abcdef0123456789abcdef01234567}" \
+    '{ref: $r, url: $u, head: $h, checks: $c, mergeable: $m, title: "fix(x): work", class: $k, owner: null}' >> "$SANDBOX/prs.jsonl"
 }
 
-# prs_stub -- fleet-bench prs --json answers with the PRs stranded() wrote
-prs_stub() {
-  stub fleet-bench "[ \"\$1 \$2\" = 'prs --json' ] || exit 0; jq -sc '{prs: .}' '$SANDBOX/prs.jsonl'"
+# adopt_prs [--dry-run] -- the native verb, as the pass runs it, over the report the watch's probe left in the bench
+# store: the PRs stranded() wrote, PRS_AGE_H hours old (0)
+adopt_prs() {
+  mkdir -p "$HOME/.agent/bench"
+  jq -sc --argjson h "${PRS_AGE_H:-0}" '{as_of: (now - $h * 3600 | floor), prs: .}' "$SANDBOX/prs.jsonl" > "$HOME/.agent/bench/prs.json"
+  "$REPO_ROOT/.local/bin/fleet-dispatch" adopt-prs "$@"
+}
+
+# gh_head -- gh answers any read with one head sha
+gh_head() {
   stub gh 'echo "gh $*" >> "$NOTES_FIXTURE/calls.log"; echo 0123456789abcdef0123456789abcdef01234567'
 }
 
@@ -25,8 +34,8 @@ prs_stub() {
   stranded o/game#1 SUCCESS MERGEABLE
   stranded o/game#2 FAILURE MERGEABLE
   stranded o/game#3 FAILURE CONFLICTING
-  prs_stub
-  run cmd_adopt_prs
+  gh_head
+  run adopt_prs
   assert_success
   assert_output --partial 'adopted o/game#1 as pr-o-game-1 (land)'
   local h=0123456789abcdef0123456789abcdef01234567
@@ -58,15 +67,19 @@ prs_stub() {
   stranded o/game#21 SUCCESS MERGEABLE
   stranded o/game#22 SUCCESS MERGEABLE
   stranded o/game#23 SUCCESS MERGEABLE
-  prs_stub
+  gh_head
   stub gh 'case "$*" in "api repos/o/game/pulls/21/files "*) printf "src/a.rs\n.github/workflows/ci.yml\n" ;; "api repos/o/game/pulls/22/files "*) echo src/b.rs ;;
     "api repos/o/game/pulls/23/files "*) echo "{\"errors\":[{\"code\":\"not_available\"}],\"status\":\"422\"}"; exit 1 ;;
     "pr view 23 -R o/game --json baseRefOid,headRefOid "*) echo "'"$base $head"'" ;; *) echo 0123456789abcdef0123456789abcdef01234567 ;; esac'
-  run cmd_adopt_prs
+  run adopt_prs
   assert_success
   assert_equal "$(agent-queue show pr-o-game-21 --json | jq -r .tags)" "adopt needs:workflow-scope"
   assert_equal "$(agent-queue show pr-o-game-22 --json | jq -r .tags)" "adopt"
   assert_equal "$(agent-queue show pr-o-game-23 --json | jq -r .tags)" "adopt needs:workflow-scope"
+  # --lines reads the same diff with each file's count of lines added and deleted (fleet-dispatch's file locks)
+  run so_gh_pr_files --lines o/game 23 "$SANDBOX/repos/game"
+  assert_success
+  assert_output "$(printf '0\t.github/workflows/ci.yml')"
 }
 
 @test "so_gh_pr_files: each failure with nothing to list says why on stdout: a too-big diff with no checkout, no base and head, an unreadable checkout, an empty error body (ar-9057)" {
@@ -91,20 +104,65 @@ prs_stub() {
   assert_output --partial 'no error body on stdout'
 }
 
+@test "workflow-scope: a Forgejo PR recorded as a bare number is not stamped, the scope is a gh token's (ar-11166)" {
+  git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
+  git -C "$SANDBOX/repos/game" remote add origin https://git.example.test/o/game.git
+  project game beta "$SANDBOX/repos/game"
+  export SO_CURL=curl-fj SO_FORGEJO_HOSTS=git.example.test
+  printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
+  stub curl-fj 'cat >/dev/null; echo "[{\"filename\":\".github/workflows/ci.yml\"}]"'
+  stub gh 'case "$*" in "api repos/o/game/pulls/12/files "*) echo .github/workflows/ci.yml ;; *) exit 1 ;; esac'
+  run dispatch_store workflow-scope --pr 12 <<<'{"slug":"fj","project":"game","tags":"docs"}'
+  assert_success
+  assert_output ''
+  # NEGATIVE CONTROL: the same number and files on GitHub are stamped
+  git -C "$SANDBOX/repos/game" remote set-url origin https://github.com/o/game.git
+  run dispatch_store workflow-scope --pr 12 <<<'{"slug":"gh","project":"game","tags":"docs"}'
+  assert_success
+  assert_output 'docs needs:workflow-scope'
+}
+
 @test "adopt-prs: a workflow-scope stamp that cannot read a too-big PR's files logs why, not an empty ()  (ar-9057)" {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"
   stranded o/game#24 SUCCESS MERGEABLE
-  prs_stub
+  gh_head
   stub gh 'case "$*" in "api repos/o/game/pulls/24/files "*) echo "{\"errors\":[{\"code\":\"not_available\"}],\"status\":\"422\"}"; exit 1 ;; *) echo 0123456789abcdef0123456789abcdef01234567 ;; esac'
-  run cmd_adopt_prs
+  run adopt_prs
   assert_success
   assert_equal "$(agent-queue show pr-o-game-24 --json | jq -r .tags)" "adopt"
   run cat "$FLEET_DISPATCH_JOURNAL"
   assert_output --partial 'the files of PR o/game#24 could not be read (the diff of o/game#24 is too big for GitHub to list and no checkout was given to read it from)'
 }
 
-@test "adopt-prs: pending checks, a non-GitHub PR, an unmapped repo and a PR whose item closed are left alone" {
+@test "adopt-prs: a stranded Forgejo PR (host/owner/repo#N) gets an owner item recorded as the bare owner/repo#N, its head read by so_pr_view, never gh pr view; one whose bare ref resolves to no Forgejo repo is left alone (ar-9902)" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"
+  local h=fedcba9876543210fedcba9876543210fedcba98
+  PR_HEAD=$h stranded git.example/o/game#9 SUCCESS UNKNOWN https://git.example/o/game/pulls/9
+  PR_HEAD=$h stranded git.example/o/game#10 FAILURE UNKNOWN https://git.example/o/game/pulls/10
+  # #11's bare ref resolves to no Forgejo repo (no remote or map names it), so it would be read on the GitHub mirror.
+  stranded git.example/o/game#11 SUCCESS UNKNOWN https://git.example/o/game/pulls/11
+  gh_head
+  # forge-pr's ref-forge and view answer for the Forgejo host; every other verb is the repo's own.
+  stub forge-pr "case \"\$1\" in
+    ref-forge) r=\$2; [ \"\${r##*#}\" = 11 ] || echo \"git.example/\${r%#*}\" ;;
+    view) echo \"so_pr_view \$2 \$4 \$5\" >> '$NOTES_FIXTURE/calls.log'; echo fedcba9876543210fedcba9876543210fedcba98 ;;
+    *) exec '$REPO_ROOT/.local/bin/forge-pr' \"\$@\" ;;
+  esac"
+  run adopt_prs
+  assert_success
+  assert_output "$(printf '%s\n' 'adopted o/game#9 as pr-o-game-9 (land)' 'adopted o/game#10 as pr-o-game-10 (fix-ci)')"
+  [ -z "$(agent-queue show pr-o-game-11 --json 2>/dev/null)" ] || fail "pr-o-game-11 was adopted on a ref that reads another forge"
+  run cat "$FLEET_DISPATCH_JOURNAL"
+  assert_output --partial 'adopt-prs: PR git.example/o/game#11 is stranded, but neither a remote of'
+  assert_equal "$(agent-queue show pr-o-game-9 --json | jq -r '[.state, .mode, .pr, .pr_owner, .land_tries, .tags] | join("|")')" "queued|oneshot|o/game#9|land|1 $h|adopt"
+  assert_equal "$(agent-queue show pr-o-game-10 --json | jq -r '[.state, .pr, .pr_owner, .fix_tries] | join("|")')" "queued|o/game#10|fix|1 $h"
+  assert_called 'so_pr_view o/game#9 state,headRefOid '
+  assert_not_called 'gh pr view'
+}
+
+@test "adopt-prs: pending checks, a PR on neither forge, an unmapped repo and a PR whose item closed are left alone" {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"
   stranded o/game#4 PENDING MERGEABLE
@@ -113,8 +171,8 @@ prs_stub() {
   stranded o/game#7 SUCCESS MERGEABLE
   agent-queue add --project game --slug pr-o-game-7 "chore(review): land or close stranded PR o/game#7" >/dev/null
   agent-queue move pr-o-game-7 done --status failed >/dev/null
-  prs_stub
-  run cmd_adopt_prs
+  gh_head
+  run adopt_prs
   assert_success
   refute_output --partial adopted
   for s in pr-o-game-4 pr-o-game-5 pr-o-nowhere-6; do [ -z "$(agent-queue show "$s" --json 2>/dev/null)" ] || fail "$s was adopted"; done
@@ -126,12 +184,71 @@ prs_stub() {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"
   stranded o/game#8 FAILURE MERGEABLE
-  prs_stub
-  run cmd_adopt_prs --dry-run
+  gh_head
+  run adopt_prs --dry-run
   assert_success
   assert_output 'would adopt o/game#8 as pr-o-game-8 (fix-ci)'
   [ -z "$(agent-queue show pr-o-game-8 --json 2>/dev/null)" ] || fail "the dry run queued pr-o-game-8"
   assert [ ! -e "$FLEET_DISPATCH_DIR/adopt-prs" ]
+}
+
+@test "adopt-prs: a report over two hours old, or none, adopts nothing and says so; a fresh one with a PR closed since adopts only the open one (ar-11090)" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"
+  stranded o/game#51 SUCCESS MERGEABLE
+  stranded o/game#52 SUCCESS MERGEABLE
+  gh_head
+  PRS_AGE_H=3 run adopt_prs
+  assert_failure 1
+  assert_output --partial 'no PR was adopted (prs.json: last written 3h ago)'
+  rm "$HOME/.agent/bench/prs.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" adopt-prs
+  assert_failure 1
+  assert_output --partial 'no PR was adopted (prs.json: '
+  # gh's own -q filter runs over the PR's state, as the real one does.
+  stub gh 'case "$*" in "pr view 51 "*) s=MERGED ;; *) s=OPEN ;; esac
+while [ $# -gt 0 ]; do case "$1" in -q|--jq) q=$2 ;; esac; shift; done
+jq -nr --arg s "$s" "{state: \$s, headRefOid: \"0123456789abcdef0123456789abcdef01234567\"} | ${q:-.}"'
+  run adopt_prs
+  assert_success
+  assert_output --partial 'adopted o/game#52 as pr-o-game-52 (land)'
+  refute_output --partial 'o/game#51'
+  run cat "$FLEET_DISPATCH_JOURNAL"
+  assert_output --partial 'PR o/game#51 is stranded, but it is no longer open'
+}
+
+@test "adopt-prs: a PR pushed to since the report, or one a report without heads lists, is not adopted on the old head's checks; its neighbour at the report's head is (ar-11090)" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"
+  # The report read #55 red at a head its author has since pushed past.
+  PR_HEAD=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa stranded o/game#55 FAILURE MERGEABLE
+  stranded o/game#56 FAILURE MERGEABLE
+  stranded o/game#57 FAILURE MERGEABLE
+  jq -c 'if .ref == "o/game#57" then del(.head) else . end' "$SANDBOX/prs.jsonl" > "$SANDBOX/p2" && mv "$SANDBOX/p2" "$SANDBOX/prs.jsonl"
+  gh_head
+  run adopt_prs
+  assert_success
+  assert_output 'adopted o/game#56 as pr-o-game-56 (fix-ci)'
+  run cat "$FLEET_DISPATCH_JOURNAL"
+  assert_output --partial 'PR o/game#55 is stranded, but its head is not the one the report read'
+  assert_output --partial 'PR o/game#57 is stranded, but its head is not the one the report read'
+}
+
+@test "adopt-prs: a PR another item came to own after the report was written gets no second owner; its neighbour is still adopted (ar-11090)" {
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"
+  stranded o/game#53 SUCCESS MERGEABLE
+  stranded o/game#54 SUCCESS MERGEABLE
+  agent-queue add --project game --slug taken-by-hand "fix(x): work" >/dev/null
+  AQ_PR_PROVEN=1 agent-queue set taken-by-hand pr=o/game#53 >/dev/null
+  gh_head
+  run adopt_prs
+  assert_success
+  assert_output --partial 'adopted o/game#54 as pr-o-game-54 (land)'
+  refute_output --partial 'o/game#53'
+  [ -z "$(agent-queue show pr-o-game-53 --json 2>/dev/null)" ] || fail "o/game#53 got a second owner"
+  run cat "$FLEET_DISPATCH_JOURNAL"
+  assert_output --partial 'PR o/game#53 is stranded, but taken-by-hand owns it since the report'
 }
 
 @test "adopt-prs: due once for each probe while the stranded-PR watch reads TRIP" {
@@ -143,13 +260,37 @@ prs_stub() {
   echo TRIP > "$ADOPT_WATCH_DIR/pr-stranded.state"
   run adopt_due
   assert_success
-  : > "$SANDBOX/prs.jsonl"; prs_stub
-  cmd_adopt_prs >/dev/null
+  : > "$SANDBOX/prs.jsonl"; gh_head
+  adopt_prs >/dev/null
   run adopt_due
   assert_failure
   touch -d '+1 min' "$ADOPT_WATCH_DIR/pr-stranded.lastrun"
   run adopt_due
   assert_success
+}
+
+@test "adopt-prs: once it queues an owner it rechecks each adopt watch in its own unit, outside the pass, and that recheck is no new probe for adopt_due; with none queued it rechecks nothing (ar-10386)" {
+  export ADOPT_WATCH_DIR="$SANDBOX/watch"
+  mkdir -p "$ADOPT_WATCH_DIR" "$FLEET_DISPATCH_DIR"
+  echo TRIP > "$ADOPT_WATCH_DIR/pr-stranded.state"; touch "$ADOPT_WATCH_DIR/pr-stranded.lastrun"
+  # The loop's recheck writes a fresh lastrun and, with a PR still unowned elsewhere, keeps TRIP.
+  stub watch-companion-loop "echo \"\$*\" >> '$NOTES_FIXTURE/watch.calls'; touch '$ADOPT_WATCH_DIR/'\"\$2\".lastrun; echo TRIP; exit 1"
+  stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; while [ "${1#-}" != "$1" ]; do [ "$1" != -- ] || { shift; break; }; shift; done; exec "$@"'
+  project game beta "$SANDBOX/repos/game"
+  : > "$SANDBOX/prs.jsonl"; gh_head
+  : > "$NOTES_FIXTURE/watch.calls"
+  adopt_prs >/dev/null
+  assert [ ! -s "$NOTES_FIXTURE/watch.calls" ]
+  stranded o/game#41 SUCCESS MERGEABLE
+  run adopt_prs
+  assert_success
+  assert_output 'adopted o/game#41 as pr-o-game-41 (land)'
+  assert_equal "$(cat "$NOTES_FIXTURE/watch.calls")" "$(printf '%s\n' 'recheck pr-stranded' 'recheck pr-blocked')"
+  # The stub runs the unit's command in place; the pass itself only starts the unit, by its one name.
+  run grep -c -- '--unit=fleet-dispatch-adopt-recheck' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  run adopt_due
+  assert_failure
 }
 
 @test "adopt-prs: due on a probe of the blocked-PR watch too, and it adopts a blocked PR nobody owns, never a blocked PR with an item or one only aged (ar-9893)" {
@@ -168,8 +309,8 @@ prs_stub() {
   stranded o/game#32 FAILURE MERGEABLE '' blocked
   stranded o/game#33 FAILURE MERGEABLE '' aged
   jq -c '.ref = "o/game#34" | .class = "blocked" | .owner = {slug: "x", state: "review"}' <<<"$(tail -n 1 "$SANDBOX/prs.jsonl")" >> "$SANDBOX/prs.jsonl"
-  prs_stub
-  run cmd_adopt_prs
+  gh_head
+  run adopt_prs
   assert_success
   assert_output "$(printf '%s\n' 'adopted o/game#31 as pr-o-game-31 (land)' 'adopted o/game#32 as pr-o-game-32 (fix-ci)')"
   assert_equal "$(agent-queue show pr-o-game-31 --json | jq -r '[.state, .pr_owner, .land_tries] | join("|")')" "queued|land|1 0123456789abcdef0123456789abcdef01234567 conflict"
@@ -180,6 +321,35 @@ prs_stub() {
   assert_failure
 }
 
+@test "adopt-prs: a blocked PR whose body names a running item stays that item's, though the item has not recorded it; one whose named item is gone is adopted (ar-11358)" {
+  project game beta "$SANDBOX/repos/game"
+  # ar-11238's shape: running, its pr: only the PR it already landed
+  started_item ar-11238 lab:game-agent-31
+  sed -i 's|^slug: ar-11238$|&\npr: o/other#4081|' "$(grep -rl '^slug: ar-11238$' "$AGENT_QUEUE_DIR/running")"
+  # the real fleet-bench over a canned GitHub search: both PRs red, their last commit 5h old
+  stub fleet-bench "exec '$REPO_ROOT/.local/bin/fleet-bench' \"\$@\""
+  stub schedules-sync 'echo "[]"'
+  export SCHEDULES_SYNC="$SANDBOX/bin/schedules-sync" BENCH_BRANCHES_CMD=true
+  local c; c=$(date -u -d '5 hours ago' +%FT%TZ)
+  jq -cn --arg c "$c" '
+    def node($n; $body): {number: $n, title: "fix(x): work", body: $body, isDraft: false, createdAt: $c, updatedAt: $c, mergeable: "MERGEABLE",
+      isInMergeQueue: false, url: "https://github.com/o/game/pull/\($n)", headRefName: "b\($n)", headRefOid: "0123456789abcdef0123456789abcdef01234567", repository: {nameWithOwner: "o/game"},
+      commits: {nodes: [{commit: {committedDate: $c, statusCheckRollup: {state: "FAILURE", contexts: {totalCount: 0, nodes: []}}}}]}};
+    {data: {search: {pageInfo: {hasNextPage: false}, nodes: [
+      node(51; "Why.\r\n\r\nItem: ar-11238\r\nTask: ar-11238\r\n"), node(52; "Why.\n\nItem: ar-gone\n")]}}}' > "$SANDBOX/search.json"
+  stub gh 'case "$*" in "api graphql "*) while [ $# -gt 0 ]; do [ "$1" = --jq ] && q=$2; shift; done; jq -c "$q" "'"$SANDBOX"'/search.json" ;;
+    *) echo 0123456789abcdef0123456789abcdef01234567 ;; esac'
+  run fleet-bench prs --json
+  assert_success
+  assert_equal "$(jq -c '[.prs[] | [.ref, .owner.slug, .class]]' <<<"$output")" '[["o/game#51","ar-11238","none"],["o/game#52",null,"blocked"]]'
+  # adopt-prs reads the report that read left in the bench store, not one written by stranded()
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" adopt-prs
+  assert_success
+  assert_output 'adopted o/game#52 as pr-o-game-52 (fix-ci)'
+  run agent-queue show pr-o-game-51
+  assert_failure
+}
+
 @test "adopt-prs: one PR number in two repos gets two items, and a title with a newline stays one record" {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"
@@ -187,8 +357,8 @@ prs_stub() {
   stranded p/game#9 SUCCESS MERGEABLE
   jq -c '.title = "fix(x): two\nlines"' <<<"$(tail -n 1 "$SANDBOX/prs.jsonl")" > "$SANDBOX/last" &&
     { sed -i '$d' "$SANDBOX/prs.jsonl"; cat "$SANDBOX/last" >> "$SANDBOX/prs.jsonl"; }
-  prs_stub
-  run cmd_adopt_prs
+  gh_head
+  run adopt_prs
   assert_success
   assert_output --partial 'adopted o/game#9 as pr-o-game-9'
   assert_output --partial 'adopted p/game#9 as pr-p-game-9'
@@ -200,8 +370,8 @@ prs_stub() {
   : > "$SANDBOX/prs.jsonl"
   stranded someorganization/a-long-game-repository#3501 SUCCESS MERGEABLE
   stranded someorganization/a-long-game-repository#3502 FAILURE MERGEABLE
-  prs_stub
-  run cmd_adopt_prs
+  gh_head
+  run adopt_prs
   assert_success
   refute_output --partial 'could not queue'
   local s1 s2
@@ -210,13 +380,13 @@ prs_stub() {
   [ -n "$s1" ] && [ -n "$s2" ] && [ "$s1" != "$s2" ] || fail "one item each was not filed: '$s1' '$s2'"
   [ "${#s1}" -le 40 ] && [[ $s1 == *-3501 ]] || fail "slug $s1 does not fit 40 or lost its PR number"
   # A second probe finds both by slug and adopts neither again.
-  run cmd_adopt_prs
+  run adopt_prs
   refute_output --partial adopted
 }
 
 @test "adopt-prs: an argument it does not know is refused before anything is read or written" {
-  : > "$SANDBOX/prs.jsonl"; prs_stub
-  run cmd_adopt_prs --dry
+  : > "$SANDBOX/prs.jsonl"; gh_head
+  run adopt_prs --dry
   assert_failure 2
   assert_output --partial 'usage: fleet-dispatch adopt-prs [--dry-run]'
   assert [ ! -e "$FLEET_DISPATCH_DIR/adopt-prs" ]
@@ -228,18 +398,18 @@ prs_stub() {
   stranded o/game#13 SUCCESS MERGEABLE
   stranded o/game#14 SUCCESS MERGEABLE
   stranded o/game#15 SUCCESS MERGEABLE
-  prs_stub
+  gh_head
   # o/game#13's board refuses its row (exit 6); the PRs after it are still adopted.
-  agent-queue() {
-    if [ "$1" = add ] && [[ " $* " == *" pr-o-game-13 "* ]]; then echo "agent-queue: game's board refused pr-o-game-13 (the reason is above): nothing was filed or kept" >&2; return 6; fi
-    command agent-queue "$@"
-  }
-  run cmd_adopt_prs
+  local real; real=$(command -v agent-queue)
+  mkdir -p "$SANDBOX/wrap"
+  printf '#!/usr/bin/env bash\nif [ "$1" = add ] && [[ " $* " == *" pr-o-game-13 "* ]]; then echo "agent-queue: game'"'"'s board refused pr-o-game-13 (the reason is above): nothing was filed or kept" >&2; exit 6; fi\nexec %q "$@"\n' "$real" > "$SANDBOX/wrap/agent-queue"
+  chmod +x "$SANDBOX/wrap/agent-queue"
+  FLEET_TOOL_STUBS="$SANDBOX/wrap" PATH="$SANDBOX/wrap:$PATH" run adopt_prs
   assert_success
   assert_output --partial 'could not queue pr-o-game-13'
   assert_output --partial 'adopted o/game#14 as pr-o-game-14 (land)'
   assert_output --partial 'adopted o/game#15 as pr-o-game-15 (land)'
-  [ -z "$(command agent-queue show pr-o-game-13 --json 2>/dev/null)" ] || fail "pr-o-game-13 was queued"
+  [ -z "$(agent-queue show pr-o-game-13 --json 2>/dev/null)" ] || fail "pr-o-game-13 was queued"
 }
 
 @test "adopt-prs: --dry-run lists every PR the real pass would adopt" {
@@ -247,8 +417,8 @@ prs_stub() {
   : > "$SANDBOX/prs.jsonl"
   stranded o/game#16 SUCCESS MERGEABLE
   stranded o/game#17 FAILURE MERGEABLE
-  prs_stub
-  run cmd_adopt_prs --dry-run
+  gh_head
+  run adopt_prs --dry-run
   assert_success
   assert_output "$(printf '%s\n' 'would adopt o/game#16 as pr-o-game-16 (land)' 'would adopt o/game#17 as pr-o-game-17 (fix-ci)')"
 }
@@ -257,15 +427,15 @@ prs_stub() {
   project game beta "$SANDBOX/repos/game"
   : > "$SANDBOX/prs.jsonl"
   stranded o/game#1 SUCCESS MERGEABLE
-  prs_stub
-  DISPATCH_OFF_PROJECTS=game run cmd_adopt_prs
+  gh_head
+  DISPATCH_OFF_PROJECTS=game run adopt_prs
   assert_success
   refute_output --partial 'adopted'
   [ -z "$(item_state pr-o-game-1)" ]
   run grep -c 'adopt-prs: PR o/game#1 is stranded, but no worker covers game' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
   # Negative control: back on, the same PR is adopted.
-  DISPATCH_OFF_PROJECTS='' run cmd_adopt_prs
+  DISPATCH_OFF_PROJECTS='' run adopt_prs
   assert_output --partial 'adopted o/game#1 as pr-o-game-1 (land)'
 }
 
@@ -384,11 +554,42 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
   refute_output --partial 'dropped'
 }
 
-@test "reap: an adopt PR read with no closedAt and no comments (so_forgejo_pr's shape) fails as before, never held as unread" {
+@test "reap: an adopt PR read with no closedAt and no comments fails as before, never held as unread" {
   adopt_closed adopt "Superseded by #3608."
   printf '{"state": "CLOSED"}\n' > "$NOTES_FIXTURE/pr.close.json"
   run cmd_reap
   assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
+  refute_output --partial 'could not read the close comment'
+}
+
+# fj_adopt_closed <comment> -- adopt_closed's item and comments, its PR o/game#12 on Forgejo (fj_checkout): the API
+# answers it closed at adopt_closed's closedAt, its comments in the API's own shape (created_at), all in one reply as Forgejo sends them.
+fj_adopt_closed() {
+  adopt_closed adopt "$1"
+  fj_checkout
+  fj_pr closed
+  jq -c '.closed_at = "2026-11-28T14:25:05Z"' "$NOTES_FIXTURE/fj.pr" > "$SANDBOX/p.json" && mv "$SANDBOX/p.json" "$NOTES_FIXTURE/fj.pr"
+  echo '[]' > "$NOTES_FIXTURE/fj.status"
+  jq -c '[.comments[] | {id: 1, body, created_at: .createdAt, user: {login: "kb"}}]' "$NOTES_FIXTURE/pr.close.json" > "$NOTES_FIXTURE/fj.comments"
+}
+
+# ar-10706: so_pr_view read a Forgejo PR with no closedAt and no comments, so a Forgejo close by decision failed its item.
+@test "reap: an adopt item whose Forgejo PR closed citing a superseding PR is cancelled as done and its row dropped, read from the API (ar-10706)" {
+  fj_adopt_closed "Superseded by #3608, which runs fast shards as job pods."
+  run cmd_reap
+  assert_success
+  assert_output --partial 'cancelled queue item fix-crash as done (PR o/game#12 closed unmerged by decision)'
+  assert_output --partial 'dropped game: gm-7 (queue item fix-crash cancelled: PR o/game#12 closed unmerged by decision: Superseded by #3608'
+  grep -qx 'https://git.example.test/api/v1/repos/o/game/issues/12/comments' "$NOTES_FIXTURE/fj.urls" || fail "comments not read from the API: $(cat "$NOTES_FIXTURE/fj.urls")"
+  assert_not_called 'closedAt,comments'
+}
+
+@test "reap: an adopt item whose Forgejo PR closed citing no decision still fails and un-starts its row (ar-10706)" {
+  # NEGATIVE CONTROL: the same Forgejo read, a close comment with no decision; the older and later comments cite one.
+  fj_adopt_closed "closing, this went stale"
+  run cmd_reap
+  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
+  refute_output --partial 'dropped'
   refute_output --partial 'could not read the close comment'
 }
 

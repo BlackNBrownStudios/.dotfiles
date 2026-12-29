@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench waits (lib/forecast.sh): per run and runner kind, how long a burst's jobs waited for a runner.
+# fleet-bench waits (the native verb, bench/forecast_verbs.rs): per run and runner kind, how long a burst's jobs waited for a runner.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 6 (estimated at 1.5 s a test: each runs the entry once)
 

@@ -3,9 +3,9 @@
 //! is kept (`Cache`) and handed in, waited on cold at most `COLD_WAIT`. A runner's page
 //! (`/api/fleet/runner?name=`) is read only when it is opened, from the same judge-eval read. The accounts, tokens and Langfuse are the Costs tab's (costs.rs).
 //! The answer judge's verdicts are a table of their own under the `v` key prefix (`vq`, `vs`,
-//! `vsort`, `vdir`), on Log's Judges section and on the ask-judge runner page alike.
+//! `vsort`, `vdir`), on the ask-judge runner page.
 
-use hub_core::fleet::{self, who::Who, AskVerdict, Fleet, Paths, Verdict};
+use hub_core::fleet::{self, who::Who, AskVerdict, Fleet, Paths};
 use hub_core::table::View;
 use serde::Deserialize;
 use serde_json::Value;
@@ -29,8 +29,7 @@ const READ_FOR_SECS: u64 = 60;
 // mechanism: a bound on how often a costly read reruns, no operator choice
 const READ_EVERY: Duration = Duration::from_secs(45);
 
-/// The one kept `judge-eval --all --json`, which Runners, Log's Judges and a judge's runner page
-/// read. A failed run is not kept, so the next request runs it again. It is kept across a restart
+/// The one kept `judge-eval --all --json`, which Runners and a judge's runner page read. A failed run is not kept, so the next request runs it again. It is kept across a restart
 /// too (`warm::kept`): cold, Runners waited the whole 35 s run and never drew within the deploy
 /// check's 20 s (plan why-are-load-times-jiggly-breeze, P7d).
 pub struct Cache(EventCache<Result<String, String>, READ_FOR_SECS>);
@@ -62,28 +61,6 @@ pub struct FleetQuery {
     pub rs: String,
     pub rsort: String,
     pub rdir: String,
-    #[serde(flatten)]
-    pub dispatch: DispatchQuery,
-    #[serde(flatten)]
-    pub verdicts: VerdictQuery,
-}
-
-/// The dispatch judge's verdicts' view, under the `d` prefix (`dq`, `ds`, `dsort`, `ddir`, `dpg`).
-#[derive(Deserialize, Default)]
-#[serde(default)]
-pub struct DispatchQuery {
-    pub dq: String,
-    pub ds: String,
-    pub dsort: String,
-    pub ddir: String,
-    /// The page Log's list is on; a runner page lists the first.
-    pub dpg: String,
-}
-
-impl DispatchQuery {
-    fn view(&self) -> View {
-        View::new::<Verdict>(&self.dq, &self.ds, &self.dsort, &self.ddir)
-    }
 }
 
 /// The answer judge's verdicts' view, under the `v` prefix.
@@ -94,8 +71,6 @@ pub struct VerdictQuery {
     pub vs: String,
     pub vsort: String,
     pub vdir: String,
-    /// The page Log's list is on; a runner page lists the first.
-    pub vpg: String,
 }
 
 impl VerdictQuery {
@@ -167,15 +142,11 @@ pub async fn get(s: Shared, q: FleetQuery) -> String {
     render(f, &q)
 }
 
-/// The Fleet with its `who` rows cut to the view, the controls that drew them (`table`), and the
-/// page of each verdict list Log lists, Judges' `layout::page_rows` a page, each with its own
-/// summary (`judge.table`, `dispatch.table`).
+/// The Fleet with its `who` rows cut to the view and the controls that drew them (`table`). The
+/// verdict lists are the judges' runner pages' (`runner`), so they go out empty here.
 fn render(mut f: Fleet, q: &FleetQuery) -> String {
-    let per = hub_core::layout::page_rows("verdicts");
-    f.judge
-        .view(&q.verdicts.view(), q.verdicts.vpg.parse().unwrap_or(1), per);
-    f.dispatch
-        .view(&q.dispatch.view(), q.dispatch.dpg.parse().unwrap_or(1), per);
+    f.judge.verdicts.clear();
+    f.dispatch.recent.clear();
     let view = View::new::<Who>(&q.rq, &q.rs, &q.rsort, &q.rdir);
     let all = std::mem::take(&mut f.who);
     let (rows, table) = view.summary(&all);
@@ -191,8 +162,8 @@ fn render(mut f: Fleet, q: &FleetQuery) -> String {
 /// How many rows a page of each list on a runner's page holds: a glance at the runner's record,
 /// not a long list. The runs, the activity, the calls, the per-rule eval and the answer judge's
 /// cells and the intake steps are tables (`RUNNER_TABLES`) paged at this; the conf draws the rest
-/// in place on its "+N more". The judges' verdicts list in Log, so that glance ends in a link
-/// there instead; the answer judge's verdicts are its first page, cut here. Holds a runner
+/// in place on its "+N more". The judges' verdicts are their first page, cut here: the
+/// full lists are `judge-eval` and `~/.agent/dispatch/verdicts.jsonl`. Holds a runner
 /// page under three screens at 1400x900 (tests/agent-web/phone/fixtures.mjs reads this line).
 /// Live data, 2026-11-15, every list drawn: inbox-triage 4,955 px, shepherd 3,310; at 3 the
 /// fixtures read ask-judge 2,380 (the tallest), at 4 it was 2,606, too close to 2,700. Revisit
@@ -327,7 +298,6 @@ mod tests {
         let v = read(&FleetQuery::default());
         assert_eq!(v["who"].as_array().unwrap().len(), 2);
         assert_eq!(v["table"]["shown"], 2);
-        assert_eq!(v["dispatch"]["table"]["total"], 0);
         assert_eq!(
             v["table"]["links"],
             serde_json::json!([{"who": "#sessions/runners/shepherd"}, {"who": "#sessions/runners/briefing"}])
@@ -335,83 +305,13 @@ mod tests {
     }
 
     #[test]
-    fn the_verdicts_view_rides_the_fleet_read_and_counts_every_verdict() {
-        let uri = "/api/fleet?rq=lab&vs=wrong&vq=ship".parse().unwrap();
-        let axum::extract::Query(q) =
-            axum::extract::Query::<FleetQuery>::try_from_uri(&uri).unwrap();
-        assert_eq!((q.rq.as_str(), q.verdicts.vs.as_str()), ("lab", "wrong"));
-        let wrong = |question: &str| AskVerdict {
-            question: Shown::note(question),
-            score: "wrong".into(),
-            ..Default::default()
-        };
-        let per = hub_core::layout::page_rows("verdicts");
+    fn the_runners_read_carries_no_verdict_list() {
         let mut f = fleet();
-        f.judge.verdicts = (0..per + 5).map(|_| wrong("ship it?")).collect();
-        f.judge.verdicts.push(wrong("which login?"));
-        let v = who_of(&render(f.clone(), &q));
-        assert_eq!(
-            v["judge"]["verdicts"].as_array().unwrap().len(),
-            per,
-            "Log's first page"
-        );
-        assert_eq!(v["judge"]["table"]["shown"], per + 5);
-        assert_eq!(v["judge"]["table"]["total"], per + 6);
-        assert_eq!(v["judge"]["table"]["pager"]["pages"], 2);
-        let uri = "/api/fleet?vs=wrong&vq=ship&vpg=2".parse().unwrap();
-        let axum::extract::Query(two) =
-            axum::extract::Query::<FleetQuery>::try_from_uri(&uri).unwrap();
-        let v = who_of(&render(f, &two));
-        assert_eq!(
-            v["judge"]["verdicts"].as_array().unwrap().len(),
-            5,
-            "vpg=2 answers page 2"
-        );
-        assert_eq!(v["judge"]["table"]["pager"]["page"], 2);
-    }
-
-    #[test]
-    fn the_dispatch_view_rides_the_fleet_read_and_counts_every_verdict() {
-        let per = hub_core::layout::page_rows("verdicts");
-        let mut f = fleet();
-        f.dispatch.recent = (0..per + 3)
-            .map(|i| fleet::Verdict {
-                key: format!("row {i}"),
-                ..Default::default()
-            })
-            .collect();
-        let v = who_of(&render(f.clone(), &FleetQuery::default()));
-        assert_eq!(v["dispatch"]["recent"].as_array().unwrap().len(), per);
-        assert_eq!(v["dispatch"]["table"]["shown"], per + 3);
-        assert_eq!(v["dispatch"]["table"]["pager"]["pages"], 2);
-        let uri = "/api/fleet?dpg=2".parse().unwrap();
-        let axum::extract::Query(two) =
-            axum::extract::Query::<FleetQuery>::try_from_uri(&uri).unwrap();
-        let v = who_of(&render(f, &two));
-        assert_eq!(v["dispatch"]["recent"][0]["key"], format!("row {per}"));
-        let uri = "/api/fleet?dq=project:game&ds=skip".parse().unwrap();
-        let axum::extract::Query(game) =
-            axum::extract::Query::<FleetQuery>::try_from_uri(&uri).unwrap();
-        let mut f = fleet();
-        f.dispatch.recent = [("dotfiles", "skip"), ("game", "skip"), ("game", "dispatch")]
-            .map(|(project, verdict)| fleet::Verdict {
-                project: project.into(),
-                verdict: verdict.into(),
-                ..Default::default()
-            })
-            .to_vec();
-        let v = who_of(&render(f, &game));
-        let rows = v["dispatch"]["recent"].as_array().unwrap();
-        assert_eq!(
-            rows.len(),
-            1,
-            "a facet term and a chip keep only their rows"
-        );
-        assert_eq!(rows[0]["project"], "game");
-        assert_eq!(
-            v["dispatch"]["table"]["total"], 3,
-            "the summary counts every verdict"
-        );
+        f.judge.verdicts = vec![AskVerdict::default(); 4];
+        f.dispatch.recent = vec![fleet::Verdict::default(); 3];
+        let v = who_of(&render(f, &FleetQuery::default()));
+        assert_eq!(v["judge"]["verdicts"], serde_json::json!([]));
+        assert_eq!(v["dispatch"]["recent"], serde_json::json!([]));
     }
 
     #[test]

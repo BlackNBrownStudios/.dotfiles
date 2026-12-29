@@ -38,7 +38,7 @@ load 'fleet_dispatch_run_holds'
 
 @test "the workstation as a worker takes a plain item when this machine's pace holds it (ar-7609)" {
   project game beta "$SANDBOX/repos/game"
-  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; exit 0'
   WORKER_LOCAL=1 worker '2.0 16 1 50'
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -75,9 +75,8 @@ load 'fleet_dispatch_run_holds'
   done
   stub claude-acct 'echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"'
   preempt_items() { :; }
-  live_units() { echo 0; }
   item_sessions() { :; }
-  TARGET=10 DRY=0
+  DRY=0
   run unpark_preempted
   assert_success
   assert_equal "$(grep -c 'claude-acct unpark' "$NOTES_FIXTURE/calls.log")" 3
@@ -89,7 +88,7 @@ load 'fleet_dispatch_run_holds'
 # 2026-12-18 (ar-4935, the human): load and cost are the only limits on how many start; the project share cap went.
 # A project that took most of the day's starts still starts its next item when the room is free.
 @test "a project over its old share still starts when room is free" {
-  export ACCT_FLEET_CAP=1
+  run_room 1
   two_items
   share_history 3 1
   # game's page still carries the old #dispatch/share/30 tag; it caps nothing now.

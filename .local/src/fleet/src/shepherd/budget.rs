@@ -3,55 +3,28 @@
 
 use super::ledger::note;
 use super::rows::{clean, kept, s, tostring, Doc};
-use super::sys::{self, cmd, last_reason};
+use super::sys::{self, last_reason};
 use super::Ctx;
 use crate::json::{num, Value};
+use crate::{acct, queue};
+use agent_core::forge::pr_ref;
 
-/// The first `#size/` tag of a row's text, as row-tags.sh `tag_of` reads it: before any `<!--`,
-/// after whitespace, its last character no dot.
-pub fn size_tag(text: &str) -> &str {
-    let body = text.split("<!--").next().unwrap_or("");
-    let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-');
-    let mut prev_space = true; // tag_of reads " " + the text
-    for (i, c) in body.char_indices() {
-        if prev_space && body[i..].starts_with("#size/") {
-            let rest = &body[i + 6..];
-            let run = &rest[..rest.find(|c: char| !ok(c)).unwrap_or(rest.len())];
-            let tag = run.trim_end_matches('.');
-            if !tag.is_empty() {
-                return tag;
-            }
-        }
-        prev_space = matches!(c, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r');
+/// A task's size and the dollars one queue item of it may spend before its session is parked: by
+/// row_size_set's one size, and an xl or unsized item gets the unsized budget, having none of its own.
+pub fn size_of(task: &str) -> (&'static str, u32) {
+    match crate::row_tags::tag_of(task, "size")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "s" => ("s", 12),
+        "m" => ("m", 25),
+        "l" => ("l", 50),
+        _ => ("unsized", 25),
     }
-    ""
-}
-
-/// A task's size and the `FLEET_SHEPHERD_BUDGET_<key>` its dollars come from: by row_size_set's
-/// one size, and an xl or unsized item gets the unsized budget, having none of its own.
-pub fn size_of(task: &str) -> (&'static str, &'static str) {
-    match size_tag(task).to_ascii_lowercase().as_str() {
-        "s" => ("s", "S"),
-        "m" => ("m", "M"),
-        "l" => ("l", "L"),
-        _ => ("unsized", "USD"),
-    }
-}
-
-/// `<size> <usd>` of a task, from the budgets the entry passed.
-pub fn item_budget<'a>(ctx: &'a Ctx, task: &str) -> (&'static str, &'a str) {
-    let (size, key) = size_of(task);
-    let usd = match key {
-        "S" => &ctx.budget_s,
-        "M" => &ctx.budget_m,
-        "L" => &ctx.budget_l,
-        _ => &ctx.budget_usd,
-    };
-    (size, usd)
 }
 
 fn show(slug: &str) -> Option<Value> {
-    let r = sys::run(cmd(&["agent-queue", "show", slug, "--json"]));
+    let r = sys::tool(queue::TOOL.call(&["show", slug, "--json"]));
     (r.rc == 0).then(|| crate::json::parse(&r.out)).flatten()
 }
 
@@ -67,7 +40,7 @@ fn busy(out: &str) -> bool {
 /// human, or finished, costs nothing more, so it is only logged. An unpark buys one more budget
 /// before the next checkpoint. No cost read means no checkpoint.
 pub fn budget_sample(ctx: &Ctx) -> i32 {
-    let costs = sys::run(cmd(&["claude-acct", "cost"]));
+    let costs = sys::tool(acct::TOOL.call(&["cost"]));
     if costs.rc != 0 || costs.out.is_empty() {
         return 0;
     }
@@ -134,24 +107,17 @@ fn budget_row(ctx: &Ctx, costs: &Value, r: &Value, dispatch: &str) {
         _ => dispatch,
     };
     let Some(item) = show(slug) else { return };
-    let (size, cap_text) = item_budget(ctx, s(item.at("task")));
-    let Ok(cap) = cap_text.parse::<f64>() else {
-        eprintln!("fleet-shepherd: the {size} budget {cap_text:?} is not a number, so {slug} has no checkpoint (runner.shepherd budget settings)");
-        return;
-    };
-    if cap <= 0.0 {
-        return;
-    }
+    let (size, cap) = size_of(s(item.at("task")));
     let u = item_spend(costs, &item, r);
     let usd = num((u * 100.0).round() / 100.0);
-    let n = (u / cap).floor() as i64;
+    let n = (u / f64::from(cap)).floor() as i64;
     let (had, st) = budget_had(&sys::slurp(&ctx.ledger.join(".budget")), slug);
     let c = Checkpoint {
         slug,
         target: s(r.at("target")),
         bucket: s(r.at("bucket")),
         n,
-        why: format!("{slug} spent ${usd}, {n}x its ${cap_text} {size} budget"),
+        why: format!("{slug} spent ${usd}, {n}x its ${cap} {size} budget"),
         pending: st == "pending",
     };
     let (target, bucket, why) = (c.target, c.bucket, &c.why);
@@ -181,7 +147,7 @@ fn budget_row(ctx: &Ctx, costs: &Value, r: &Value, dispatch: &str) {
 /// Park the session at its checkpoint, paging once; a busy turn leaves it pending.
 fn budget_park(ctx: &Ctx, c: &Checkpoint) {
     let (slug, target, bucket, n, why) = (c.slug, c.target, c.bucket, c.n, &c.why);
-    let out = sys::run_both(cmd(&["claude-acct", "park", target, "--why", "budget"]));
+    let out = sys::tool_both(acct::TOOL.call(&["park", target, "--why", "budget"]));
     if out.rc == 0 {
         budget_mark(
             ctx,
@@ -231,22 +197,6 @@ fn budget_mark(ctx: &Ctx, slug: &str, n: i64, state: &str, line: &str) {
 fn budget_page(ctx: &Ctx, title: &str, msg: &str) {
     let r = format!("file:{}", ctx.ledger.join("log.md").display());
     sys::page(&["-p", "high", "-t", title, "-r", &r, msg]);
-}
-
-/// `owner/repo#N`.
-fn pr_ref(t: &str) -> bool {
-    let name = |p: &str| {
-        !p.is_empty()
-            && p.chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
-    };
-    let Some((repo, n)) = t.split_once('#') else {
-        return false;
-    };
-    let Some((owner, name_part)) = repo.split_once('/') else {
-        return false;
-    };
-    name(owner) && name(name_part) && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())
 }
 
 /// The rows PR park reads: a dispatched session of this machine on its own item, with an open PR
@@ -313,16 +263,8 @@ pub fn pr_park_sample(ctx: &Ctx) -> i32 {
             continue;
         }
         let st = pr_park_state(&sys::slurp(&file), &sid, &reff);
-        let out = sys::run_both(cmd(&[
-            "claude-acct",
-            "park",
-            &target,
-            "--why",
-            "pr",
-            "--for",
-            &slug,
-            "--pr",
-            &reff,
+        let out = sys::tool_both(acct::TOOL.call(&[
+            "park", &target, "--why", "pr", "--for", &slug, "--pr", &reff,
         ]));
         if out.rc == 0 {
             pr_park_mark(ctx, &sid, &reff, "-", &format!("pr park: parked {target} on {reff}, waiting on its checks or its landing turn ({slug})"));
@@ -398,32 +340,6 @@ fn pr_park_mark(ctx: &Ctx, sid: &str, reff: &str, state: &str, line: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn size_tag_reads_the_first_tag_before_any_comment() {
-        assert_eq!(size_tag("fix it #size/m #size/l"), "m");
-        assert_eq!(size_tag("#size/S. trailing dot"), "S");
-        assert_eq!(size_tag("fix it <!-- #size/l -->"), "");
-        assert_eq!(
-            size_tag("fix#size/m glued"),
-            "",
-            "a tag after no space is none"
-        );
-        assert_eq!(
-            size_tag("x #size/... #size/xl"),
-            "xl",
-            "a dots-only tag is skipped"
-        );
-    }
-
-    #[test]
-    fn pr_ref_is_owner_repo_number() {
-        assert!(pr_ref("kb/dotfiles#12"));
-        assert!(!pr_ref("dotfiles#12"));
-        assert!(!pr_ref("kb/dotfiles#"));
-        assert!(!pr_ref("kb/dot files#1"));
-        assert!(!pr_ref("kb/dotfiles#1a"));
-    }
 
     #[test]
     fn pr_park_rows_take_a_quiet_own_session_on_a_pending_pr() {

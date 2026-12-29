@@ -26,6 +26,33 @@ load 'main'
   assert_failure
 }
 
+@test "store reads fail closed: a stale binary without the op makes the tier 3, the judge refuse, and the Stopped read warn" {
+  dispatch_store() { echo "fleet-dispatch store: unknown op $1" >&2; return 2; }
+  assert_equal "$(item_tier '{"project": "game", "title": "fix: x"}')" 3
+  run policy_sig
+  assert_failure
+  run stopped_line
+  assert_equal "$status" 2
+  assert_output --partial 'a standing hold is unknown'
+}
+
+@test "report: a policy path only the conf sets is the one its sig hashes, as the judge's bash stamps it" {
+  local other="$SANDBOX/other-policy.md"
+  printf '%s\n' 'policy' '- (fits) another file' > "$other"
+  unset DISPATCH_POLICY
+  dispatch_conf "DISPATCH_POLICY=$other"
+  row game agent 'conf policy' "- [ ] conf policy $T"
+  DISPATCH_POLICY="$other" verdict game agent 'conf policy' dispatch
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" report
+  assert_success
+  assert_output --partial 'conf policy'
+  refute_output --partial 'stale: policy changed'
+  # NEGATIVE CONTROL: the same verdict under an edited policy file reads stale
+  echo 'policy v2' >> "$other"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" report
+  assert_output --partial 'stale: policy changed'
+}
+
 @test "tier3 gate: only rows tier 3 alone holds back; a requested row goes, decisions, devices, the human's machine and lower tiers stay out" {
   pr_lane_ready
   row agent-runtime agent 'requested row' '- [ ] fix the requested row #requested #tier/3'
@@ -40,7 +67,7 @@ load 'main'
   for k in 'requested row' 'decide(app): fold it' 'typed decide' 'pad run' 'waybar row' 'tier two' 'started' 'untagged'; do pr_lane_verdict "$k"; done
   pr_lane_verdict unclear unclear false
 
-  run t3_rows ''
+  run walk_store t3 ''
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'requested row,unclear,untagged'
   fill
   assert_success
@@ -56,7 +83,7 @@ load 'main'
   assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | paste -sd,)" 'route the reds,retire the hook'
 }
 
-@test "tier3 gate: one row an area, as a day row (two share timers, the second waits), up to the pass limit: observer rows first, then #high, newest first" {
+@test "tier3 gate: one row an area, as a day row (two share timers, the second waits): observer rows first, then #high, newest first" {
   pr_lane_ready
   row agent-runtime agent 'add a panel' '- [ ] add a panel for y #high'
   row agent-runtime agent 'shorter briefs' '- [ ] shorter briefs for tier3 items #kpi/board_open #high'
@@ -73,8 +100,9 @@ load 'main'
   [ "$(state_of 'shorter briefs')" = '- [ ]' ] || fail "fill --dry-run started a row"
   fill
   assert_success
-  assert_equal "$(pr_lane_keys)" 'add a column,add a panel,shorter briefs'
-  [ "$(state_of 'retire the hook')" = '- [ ]' ] || fail "a fourth row was started"
+  # A real fill queues every pick the dry run named; the second timers row still waits.
+  assert_equal "$(pr_lane_keys)" 'add a column,add a panel,add w,retire the hook,shorter briefs'
+  [ "$(state_of 'retire the timer')" = '- [ ]' ] || fail "the second row of one area was started"
 }
 
 @test "tier3 gate: a typed finding and a #kpi/ row rank as observer rows, the word kpi in a body does not" {
@@ -87,7 +115,7 @@ load 'main'
   fill --dry-run --json
   # Both observer rows rank ahead of the #high row that only names kpi in its body.
   assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | tail -1)" 'add a kpi chip'
-  assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | head -2 | sort | paste -sd,)" 'check kpi,tagged'
+  assert_equal "$(jq -r 'select(.state == "ready" and .worker == "tier3") | .key' <<<"$output" | awk 'NR<=2' | sort | paste -sd,)" 'check kpi,tagged'
 }
 
 @test "tier3 gate: a row agent-queue will not take is un-started again" {
@@ -120,7 +148,7 @@ load 'main'
   [ "$(state_of 'fix it')" = '- [/]' ] || fail "row not started"
   # Every tier-3 item names its profile now; drop the line to prove the default-profile hand-back still holds.
   sed -i "/^profile: /d" "$(qitem queued gm-1)"
-  agent-queue cancel gm-1
+  agent-queue drop gm-1
   run cmd_reap
   assert_output --partial 'un-started agent-runtime: gm-1 (queue item gm-1 ended cancelled)'
   [ "$(state_of 'fix it')" = '- [ ]' ] || fail "row left started"
@@ -139,7 +167,7 @@ J
   assert_success
   # an untagged agent-runtime row goes to the judge as its tier-3 copy, so tier 3 is the highest it may dispatch at
   grep -qF '"key":"fix it"' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
-  grep -F '"key":"fix it"' "$NOTES_FIXTURE/prompt" | grep -qF '"tier":3' || fail "$(cat "$NOTES_FIXTURE/prompt")"
+  grep -qF '"tier":3' <<<"$(grep -F '"key":"fix it"' "$NOTES_FIXTURE/prompt")" || fail "$(cat "$NOTES_FIXTURE/prompt")"
   assert_equal "$(pr_lane_keys)" 'fix it'
 }
 
@@ -199,9 +227,6 @@ J
     '{project: "game", owner: "human", key: "sheet", verdict: "skip", rule: "needs-person", reason: "a person signs", at: $at}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   DISPATCH_SKIP_TTL_HOURS=12 run latest_verdicts
   assert_equal "$(jq -r '"\(.owner)/\(.key)"' <<<"$output" | sort | paste -sd,)" 'agent/fresh,human/sheet'
-  # 0 is off: both skips hold
-  DISPATCH_SKIP_TTL_HOURS=0 run cmd_candidates
-  assert_equal "$output" ''
 }
 
 @test "judge: a reply that names no rule is an error record, and the verdict from an older policy stays in force" {
@@ -215,45 +240,45 @@ J
   assert_equal "$(latest_verdicts | jq -r 'select(.key == "olddisp") | .verdict')" dispatch
 }
 
-@test "judge shares a capped batch across projects: each project's best row, then each one's next" {
+@test "judge asks across projects: each project's best row, then each one's next" {
   # the first call's prompt: the rows it leaves out are asked for again in a second one
   stub judge-stub '[ -e "$NOTES_FIXTURE/prompt" ] || printf "%s" "$2" > "$NOTES_FIXTURE/prompt"
     printf "%s\n" "{\"verdicts\":[{\"project\":\"p\",\"owner\":\"human\",\"key\":\"p1\",\"verdict\":\"skip\",\"rule\":\"unclear\"}]}"'
-  DISPATCH_JUDGE_MAX=3 run judge '{"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","prio":1}
+  run judge '{"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","prio":1}
 {"project":"p","stage":"prod","owner":"human","key":"p2","text":"- [ ] p2","prio":1}
 {"project":"p","stage":"prod","owner":"human","key":"p3","text":"- [ ] p3","prio":1}
 {"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","prio":2}'
   assert_success
-  # Rank alone would send p1, p2, p3 and never a1.
-  assert_equal "$(grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -)" 'p1,a1,p2'
+  # Rank alone would send p1, p2, p3 and a1 last.
+  assert_equal "$(grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -)" 'p1,a1,p2,p3'
 }
 
-@test "judge: a cleanup row goes first within a round, never ahead of it; a project with no cleanup row still gets its slot" {
+@test "judge: a cleanup row goes first within a round, never ahead of it" {
   # the first call's prompt: the rows it leaves out are asked for again in a second one
   stub judge-stub '[ -e "$NOTES_FIXTURE/prompt" ] || printf "%s" "$2" > "$NOTES_FIXTURE/prompt"
     printf "%s\n" "{\"verdicts\":[{\"project\":\"p\",\"owner\":\"human\",\"key\":\"p1\",\"verdict\":\"skip\",\"rule\":\"unclear\"}]}"'
-  DISPATCH_JUDGE_MAX=3 run judge '{"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","prio":1,"cleanup":0}
+  run judge '{"project":"p","stage":"prod","owner":"human","key":"p1","text":"- [ ] p1","prio":1,"cleanup":0}
 {"project":"p","stage":"prod","owner":"human","key":"p2","text":"- [ ] p2","prio":1,"cleanup":0}
 {"project":"p","stage":"prod","owner":"human","key":"p3","text":"- [ ] p3","prio":1,"cleanup":0}
 {"project":"a","stage":"alpha","owner":"human","key":"a1","text":"- [ ] a1","prio":0}'
   assert_success
-  # Cleanup ahead of the rounds sent p1, p2, p3 and never a1.
-  assert_equal "$(grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -)" 'p1,a1,p2'
+  # Cleanup ahead of the rounds sent p1, p2, p3 and a1 last.
+  assert_equal "$(grep -o '"key":"[a-z0-9]*"' "$NOTES_FIXTURE/prompt" | cut -d'"' -f4 | paste -sd, -)" 'p1,a1,p2,p3'
 }
 
 @test "gate names every closed gate, room's own reason included; a dispatch hold is the only answer when it holds" {
   acct
   echo '99.00 99.00 99.00 1/1 1' > "$DISPATCH_LOADAVG"
   run gate
-  assert_output --regexp '^no account has room under its weekly pace and after its live sessions, and no other source has room; load 99.00 on [0-9]+ cores is over the [0-9.]+ pace$'
+  assert_output --regexp '^no account has room under its weekly pace, and no other source has room; load 99.00 on [0-9]+ cores is over the [0-9.]+ pace$'
   stub claude-acct 'exit 2'
   run gate
   assert_output --partial 'account usage unreadable (claude-acct room --json gave no answer); load 99.00'
   # A check that prints no hold line (the real one always prints it on exit 1) is a switch nobody can read.
-  stub agent-hold 'exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; exit 1'
   run gate
   assert_output 'held (agent-hold dispatch) by agent-hold: agent-hold check dispatch failed, so the switch cannot be read'
-  stub agent-hold 'echo "held: dispatch since 2026-11-12T09:04:57-0800 by binks: load 72.9; no new sessions"; exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; echo "held: dispatch since 2026-11-12T09:04:57-0800 by binks: load 72.9; no new sessions"; exit 1'
   run gate
   assert_output 'held (agent-hold dispatch) by binks: load 72.9; no new sessions'
 }
@@ -355,11 +380,15 @@ J
 
 @test "legal-pr: a restart with no verdict in force still reads the row's earlier item's tag" {
   project game beta "$SANDBOX/repos/game"
-  run pr_rule_verdict legal-pr game agent gm-22
-  assert_failure
-  agent-queue add --project game --slug gm-22 --tags 'legal-pr' "docs(docs): privacy pages" >/dev/null
-  run pr_rule_verdict legal-pr game agent gm-22
-  assert_success
+  local k
+  for k in 'gm-22 legal-pr' 'gm-23 docs'; do   # gm-23, whose earlier item has no such tag, is the negative control
+    agent-queue add --project game --slug "${k% *}" --from "board:game:${k% *}" --tags "${k#* }" "docs(docs): privacy pages" >/dev/null
+    agent-queue move "${k% *}" done --status ok >/dev/null 2>&1
+    row game agent "${k% *}" "- [/] docs(docs): privacy pages <!-- id:${k% *} -->"
+    run cmd_promote --agent --project game --profile bnb --restart --raw "- [/] docs(docs): privacy pages <!-- id:${k% *} -->"
+    assert_success
+  done
+  assert_equal "$(agent-queue list --state queued --json | jq -r '"\(.slug) \(.tags // "")"' | sort | paste -sd,)" 'gm-22 legal-pr,gm-23 '
 }
 
 @test "legal-pr: the brief runs --pr-only with compliance-counsel and parks the PR with pr_owner human" {
@@ -393,24 +422,23 @@ J
   pr_lane_verdict 'auth judged' web; pr_lane_verdict 'auth fits' web2; pr_lane_verdict 'auth secret' web3
   jq -c 'if .key == "auth judged" or .key == "auth secret" then .rule = "auth-pr" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
 
-  run t3_rows ''
+  run walk_store t3 ''
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'auth judged'
   # The judge's walk sees the unjudged auth row too, so it can name auth-pr; a secret word beside auth keeps it out.
-  run t3_rows '' judging
+  run walk_store t3 '' judging
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth fits,auth judged,auth unjudged'
   # NEGATIVE CONTROL: the row with no auth-pr verdict still reads as the human's to merge
-  nobody_why_set '' agent '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3' agent-runtime 'auth judged'
-  assert_equal "$NOBODY" 'tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
-  nobody_why_set '' agent '- [ ] feat(web): show the user name after auth #tier/3' agent-runtime 'auth unjudged'
-  assert_equal "$NOBODY" 'tier3 skip: auth'
+  # (the walk names the auth-pr line for a row a word holds; the t3 walk above takes it only under the verdict)
+  assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3')" '|tier3 skip: auth|tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
+  assert_equal "$(walk_of '- [ ] feat(web): show the user name after auth #tier/3')" '|tier3 skip: auth|tier3 only: the tier-3 gate takes it under auth-pr, as a PR the human merges'
   # auth-pr lets through words alone: the same auth-pr row tagged #needs/human-merge stays the human's (P5, ar-10077)
-  nobody_why_set '' agent '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3 #needs/human-merge' agent-runtime 'auth judged'
-  assert_equal "$NOBODY" 'tier3 skip: #needs/human-merge'
-  run t3_held agent-runtime 'auth judged' 'feat(web): a read-only login page in src/auth.rs #tier/3 #needs/human-merge'
+  assert_equal "$(walk_of '- [ ] feat(web): a read-only login page in src/auth.rs #tier/3 #needs/human-merge')" '|tier3 skip: #needs/human-merge|'
+  sed -i 's|src/auth.rs #tier/3$|& #needs/human-merge|' "$NOTES_FIXTURE/rows.agent-runtime.agent"
+  run walk_store t3 ''
   assert_success
-  run t3_held agent-runtime 'auth judged' 'feat(web): a read-only login page in src/auth.rs #tier/3'
-  assert_failure
+  assert_output ''
+  sed -i 's| #needs/human-merge$||' "$NOTES_FIXTURE/rows.agent-runtime.agent"
 
   # The unjudged auth row reaches the judge, which here skips it, so it stays off the queue.
   stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; cat "$NOTES_FIXTURE/judge.out"'
@@ -424,16 +452,20 @@ J
 }
 
 @test "auth-pr: every auth word is a skip_words word, and a key or secret word beside one keeps the row off auth-pr" {
-  local w
+  pr_lane_ready
+  local w i=0
   for w in auth oauth oauth2 authn authz authentication authorization; do
-    re_icase "fix the $w check" "$DISPATCH_T3_SKIP_WORDS" || fail "$w is no skip word"
-    auth_words_only "fix the $w check" || fail "$w is no auth-only row"
+    grep -qiE "$DISPATCH_T3_SKIP_WORDS" <<<"fix the $w check" || fail "$w is no skip word"
+    row agent-runtime agent "auth $((i += 1))" "- [ ] feat(web): fix the $w check #tier/3"
   done
   # NEGATIVE CONTROL: other words of the list are never auth-pr's
   for w in 'the auth token secret' 'auth for prod' 'auth api key' 'the auth billing page' 'the sudo prompt'; do
-    run auth_words_only "fix $w"
-    assert_failure
+    row agent-runtime agent "no $((i += 1))" "- [ ] feat(web): fix $w #tier/3"
   done
+  # The judge's walk passes any row that names auth words alone, so it lists those and no other.
+  run walk_store t3 '' judging
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'auth 1,auth 2,auth 3,auth 4,auth 5,auth 6,auth 7'
 }
 
 @test "auth-pr: the brief runs --pr-only with a security-engineer review and parks the PR with pr_owner human" {
@@ -520,13 +552,14 @@ J
   verdict app human ap-1 dispatch S 1 menu
   verdict game human gm-9 dispatch S 1 crash
   # Negative control: with no sprint in the feed the other project's row is next.
-  [[ "$(DRY=1 JUDGE_RC='' fill_day 1)" == *ap-1* ]] || fail "no sprint: ap-1 should be next: $(DRY=1 JUDGE_RC='' fill_day 1)"
+  assert_equal "$(picks_order)" 'ap-1 gm-9'
   # A sprint of game with the row open and one done, and a queued sprint of app that has not started.
   jq -nc '[{project: "game", queued: false, tasks: [{id: "gm-9", state: "open"}, {id: "gm-8", state: "done"}]},
            {project: "app", queued: true, tasks: [{id: "ap-1", state: "open"}]}]' > "$NOTES_FIXTURE/board.sprints"
-  DRY=0 JUDGE_RC='' fill_day 1
-  [ -n "$(qitem queued gm-9)" ] || fail "the sprint row was not queued first: $(ls "$AGENT_QUEUE_DIR/queued")"
-  [ -z "$(qitem queued ap-1)" ] || fail "a queued sprint's row ranked as the open sprint's"
+  assert_equal "$(picks_order)" 'gm-9 ap-1'
+  DRY=0 JUDGE_RC='' fill_day
+  [ -n "$(qitem queued gm-9)" ] || fail "the sprint row was not queued: $(ls "$AGENT_QUEUE_DIR/queued")"
+  ! grep -q '^tags:.*sprint' "$(qitem queued ap-1)" || fail "a queued sprint's row ranked as the open sprint's: $(cat "$(qitem queued ap-1)")"
   grep -q '^tags:.*sprint' "$(qitem queued gm-9)" || fail "the item has no sprint tag: $(cat "$(qitem queued gm-9)")"
 }
 
@@ -549,8 +582,8 @@ J
   jq -nc '[{project: "game", queued: false, tasks: [{id: "gm-9", state: "open"}], uncommitted: ["gm-7", "gm-9"]},
            {project: "app", queued: true, tasks: [], uncommitted: ["ap-1"]}]' > "$NOTES_FIXTURE/board.sprints"
   assert_equal "$(picks_order)" 'gm-9 gm-7 ap-1'
-  [[ "$(DRY=1 JUDGE_RC='' fill_day 4)" == *'open sprint, uncommitted'* ]] || fail "the why does not name it: $(DRY=1 JUDGE_RC='' fill_day 4)"
-  DRY=0 JUDGE_RC='' fill_day 2
+  [[ "$(DRY=1 JUDGE_RC='' fill_day)" == *'open sprint, uncommitted'* ]] || fail "the why does not name it: $(DRY=1 JUDGE_RC='' fill_day)"
+  DRY=0 JUDGE_RC='' fill_day
   grep -q '^tags:.*sprint' "$(qitem queued gm-7)" || fail "the uncommitted row's item has no sprint tag: $(cat "$(qitem queued gm-7)")"
 }
 
@@ -594,7 +627,7 @@ J
   assert_success
   # A dispatch hold is on purpose: nothing trips, and the clock restarts.
   age_sightings 61
-  stub agent-hold 'exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; exit 1'
   run cmd_sprint_stalled
   assert_success
   assert_output --partial 'dispatch is held (agent-hold)'
@@ -633,8 +666,14 @@ J
   assert_failure 2
   assert_output --partial 'unreadable: notes board --json failed or has no sprints'
   grep -q "^game$(printf '\t')gm-1$(printf '\t')" "$FLEET_DISPATCH_DIR/sprint-stalled.tsv" || fail "an unreadable pass wiped the sightings"
-  # Control: with both reads restored the same sightings trip.
+  # A walk that fails on a board that reads keeps them too (ar-10975).
   cp "$SANDBOX/notes.keep" "$SANDBOX/bin/notes"
+  echo 'not json' > "$SANDBOX/bad-kinds.json"   # a kind registry that does not parse fails every walk
+  DISPATCH_KINDS="$SANDBOX/bad-kinds.json" run cmd_sprint_stalled
+  assert_failure 2
+  assert_output --partial 'unreadable: the candidates walk failed'
+  grep -q "^game$(printf '\t')gm-1$(printf '\t')" "$FLEET_DISPATCH_DIR/sprint-stalled.tsv" || fail "a failed walk wiped the sightings"
+  # Control: with every read restored the same sightings trip.
   run cmd_sprint_stalled
   assert_failure 1
   assert_output --partial '  gm-1 (game, 61 min)'
@@ -681,7 +720,7 @@ J
   DISPATCH_OFF_PROJECTS='' run cmd_requested_stalled
   assert_failure 1
   assert_output --regexp '  gm-1 \(game, [0-9]+h\): '
-  stub agent-hold 'exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; exit 1'
   run cmd_requested_stalled
   assert_success
   assert_output --partial 'dispatch is held (agent-hold)'
@@ -693,11 +732,9 @@ J
   assert_output --partial 'unreadable: notes board --json failed or has no rows'
   cp "$SANDBOX/notes.keep" "$SANDBOX/bin/notes"
   # A candidates read that fails is unreadable, not "dispatch does not list it" for every row.
-  cmd_candidates() { return 1; }
-  run cmd_requested_stalled
+  DISPATCH_T3_OBSERVER='(' run cmd_requested_stalled
   assert_failure 2
   assert_output --partial 'unreadable: fleet-dispatch candidates failed'
-  unset -f cmd_candidates; source "$REPO_ROOT/.local/src/fleet-dispatch/lib/row-facts.sh"
   stub agent-queue 'exit 1'
   run cmd_requested_stalled
   assert_failure 2
@@ -705,8 +742,7 @@ J
 
 @test "requested-stalled: a #plan row says inbox-plan is off when the human switched it off; on, it only waits on it (ar-6987)" {
   project game beta "$SANDBOX/repos/game"
-  row game agent gm-1 "- [ ] fix(game): old ask #requested since:$(date -u -d '-4 days' +%F) $T <!-- id:gm-1 -->"
-  cmd_candidates() { jq -cn '{project: "game", owner: "agent", key: "gm-1", plan: true}'; }
+  row game agent gm-1 "- [ ] fix(game): old ask #requested #plan since:$(date -u -d '-4 days' +%F) $T <!-- id:gm-1 -->"
   stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && { echo "inbox-plan is off (ENABLED=no); agentctl enable inbox-plan turns it on" >&2; exit 1; }; exit 0'
   run cmd_requested_stalled
   assert_failure 1
@@ -716,7 +752,6 @@ J
   run cmd_requested_stalled
   assert_failure 1
   assert_output --regexp '  gm-1 \(game, [0-9]+h\): #plan, waits on inbox-plan; never judged'
-  unset -f cmd_candidates; source "$REPO_ROOT/.local/src/fleet-dispatch/lib/row-facts.sh"
 }
 
 # 2026-12-15 (ar-9843): the probe read gates only from candidates, which omits a draft project's rows, so it named rows
@@ -761,9 +796,9 @@ J
   echo 3 > "$NOTES_FIXTURE/busy"
   [ "$(DISPATCH_CLASSES=/dev/null picks_order)" = "ap-1 gm-9" ] || fail "no knob: $(DISPATCH_CLASSES=/dev/null picks_order)"
   [ "$(picks_order)" = "gm-9 ap-1" ] || fail "idle pool: $(picks_order)"
-  [[ "$(DRY=1 JUDGE_RC='' fill_day 1)" == *"gm-9 [idle pool unity,"* ]] || fail "why: $(DRY=1 JUDGE_RC='' fill_day 1)"
+  [[ "$(DRY=1 JUDGE_RC='' fill_day)" == *"gm-9 [idle pool unity,"* ]] || fail "why: $(DRY=1 JUDGE_RC='' fill_day)"
   # A real pick logs the term.
-  DRY=0 JUDGE_RC='' fill_day 1
+  DRY=0 JUDGE_RC='' fill_day
   [ -n "$(qitem queued gm-9)" ] || fail "gm-9 was not queued: $(ls "$AGENT_QUEUE_DIR/queued")"
   grep -q 'rank term idle pool unity: game human row gm-9' "$FLEET_DISPATCH_JOURNAL" || fail "no rank-term log line: $(cat "$FLEET_DISPATCH_JOURNAL")"
 }

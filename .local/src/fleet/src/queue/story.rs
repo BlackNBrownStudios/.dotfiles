@@ -1,6 +1,6 @@
 //! An add's story row: the board row an item closes when it lands, filed, linked or looked up
 //! through `notes ptask` (the rows' one writer). `agent-queue store` reaches it through storyops;
-//! add.rs calls the steps directly, and add --plan (lib/plan.sh) the ops. This file holds
+//! add.rs calls the steps directly, and add --plan (planrun.rs) the ops. This file holds
 //! what the rest share: the notes runner, a row's words and brief, the board a project's rows go on;
 //! storyfile files and links a row, storyprio reads priorities and the rows a task names.
 //!
@@ -21,6 +21,9 @@ use std::process::{Command, Stdio};
 pub struct Said {
     pub out: Vec<String>,
     pub err: Vec<String>,
+    /// notes' own line when the board's intake turned the row away (file_story's `gated`, or a kept
+    /// row's `inbox`): the refusal says it, since notes' output is read, never printed.
+    pub refused: String,
 }
 
 /// What one notes call adds to its arguments.
@@ -57,56 +60,62 @@ impl Notes for Real {
             cmd.args(["--profile", prof]);
         }
         cmd.args(args);
-        for (k, v) in &x.env {
-            cmd.env(k, v);
-        }
-        cmd.stdin(if x.stdin.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        });
-        let ended = |rc: Option<i32>, out: &[u8]| {
-            (
-                rc.unwrap_or(127),
-                String::from_utf8_lossy(out)
-                    .trim_end_matches('\n')
-                    .to_string(),
-            )
-        };
-        if !x.merged {
-            cmd.stdout(Stdio::piped()).stderr(Stdio::null());
-            let Ok(mut child) = crate::spawn(&mut cmd) else {
-                return (127, String::new());
-            };
-            feed(&mut child, x.stdin);
-            return match child.wait_with_output() {
-                Ok(o) => ended(status_code(&o.status), &o.stdout),
-                Err(_) => (127, String::new()),
-            };
-        }
-        let Ok((mut rd, wr)) = std::io::pipe() else {
-            return (127, String::new());
-        };
-        let Ok(wr2) = wr.try_clone() else {
-            return (127, String::new());
-        };
-        cmd.stdout(wr).stderr(wr2);
-        let spawned = crate::spawn(&mut cmd);
-        // The command holds the write ends: dropped, the read below ends when the child does.
-        drop(cmd);
-        let Ok(mut child) = spawned else {
-            return (127, String::new());
-        };
-        feed(&mut child, x.stdin);
-        let mut buf = Vec::new();
-        let _ = std::io::Read::read_to_end(&mut rd, &mut buf);
-        let rc = child.wait().ok().and_then(|s| status_code(&s));
-        ended(rc, &buf)
+        exec(cmd, x)
     }
 
     fn gate(&self, row: &str, prof: &str, lane: &str, tags: &[String]) -> (String, bool) {
         writers::gate_row(row, prof, lane, tags)
     }
+}
+
+/// Run `cmd` with the call's env and stdin: its exit (127 when it cannot start, 128 + the signal that
+/// killed it) and its stdout with the trailing newlines cut, stderr joined when `merged`, else dropped.
+pub(super) fn exec(mut cmd: Command, x: &Extra) -> (i32, String) {
+    for (k, v) in &x.env {
+        cmd.env(k, v);
+    }
+    cmd.stdin(if x.stdin.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    });
+    let ended = |rc: Option<i32>, out: &[u8]| {
+        (
+            rc.unwrap_or(127),
+            String::from_utf8_lossy(out)
+                .trim_end_matches('\n')
+                .to_string(),
+        )
+    };
+    if !x.merged {
+        cmd.stdout(Stdio::piped()).stderr(Stdio::null());
+        let Ok(mut child) = crate::spawn(&mut cmd) else {
+            return (127, String::new());
+        };
+        feed(&mut child, x.stdin);
+        return match child.wait_with_output() {
+            Ok(o) => ended(status_code(&o.status), &o.stdout),
+            Err(_) => (127, String::new()),
+        };
+    }
+    let Ok((mut rd, wr)) = std::io::pipe() else {
+        return (127, String::new());
+    };
+    let Ok(wr2) = wr.try_clone() else {
+        return (127, String::new());
+    };
+    cmd.stdout(wr).stderr(wr2);
+    let spawned = crate::spawn(&mut cmd);
+    // The command holds the write ends: dropped, the read below ends when the child does.
+    drop(cmd);
+    let Ok(mut child) = spawned else {
+        return (127, String::new());
+    };
+    feed(&mut child, x.stdin);
+    let mut buf = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut rd, &mut buf);
+    let rc = child.wait().ok().and_then(|s| status_code(&s));
+    ended(rc, &buf)
 }
 
 fn status_code(s: &std::process::ExitStatus) -> Option<i32> {
@@ -145,7 +154,7 @@ pub(super) fn merged(n: &dyn Notes, prof: &str, args: &[&str]) -> (i32, String) 
 // A row's words and brief
 
 /// `<!--...-->` of one line, each marker whole: its text has no `>` before the closing `-->`.
-fn cut_markers(line: &str) -> String {
+pub(crate) fn cut_markers(line: &str) -> String {
     let mut out = String::new();
     let mut rest = line;
     while let Some(i) = rest.find("<!--") {
@@ -292,6 +301,47 @@ pub(super) fn board_all(n: &dyn Notes) -> Option<Value> {
     json::parse(&out)
 }
 
+/// Every closed row: `notes board --done-days` takes a window, and this one is older than any board.
+const ALL_DONE_DAYS: &str = "3650";
+
+/// [`board_all`] with the rows of each sheet's `## Waiting` after the board's own: a plan's gated
+/// phases wait there, and the plain feed leaves them out (ar-11114).
+pub(super) fn board_waiting(n: &dyn Notes) -> Option<Value> {
+    with_waiting(n, &["board", "--json", "--waiting"])
+}
+
+/// What add --plan reads of the board: [`board_waiting`]'s `rows`, and in `done` every row closed done,
+/// never a dropped one.
+pub(super) fn board_of_plans(n: &dyn Notes) -> Option<Value> {
+    let ask = ["board", "--json", "--waiting", "--done-days", ALL_DONE_DAYS];
+    with_waiting(n, &ask)
+}
+
+/// The feed `ask` prints, its `waiting` rows moved behind `rows`.
+fn with_waiting(n: &dyn Notes, ask: &[&str]) -> Option<Value> {
+    let (rc, out) = call(n, "", ask);
+    let Value::Obj(feed) = json::parse(&out).filter(|_| rc == 0)? else {
+        return None;
+    };
+    // Moved, never cloned: the closed rows are most of a 25 MB feed.
+    let (mut rows, mut waiting, mut done) = (Vec::new(), Vec::new(), Value::Null);
+    for (k, v) in feed {
+        match (k.as_str(), v) {
+            ("rows", Value::Arr(a)) => rows = a,
+            ("waiting", Value::Arr(a)) => waiting = a,
+            ("done", v) => done = v,
+            _ => {}
+        }
+    }
+    rows.append(&mut waiting);
+    Some(Value::obj(vec![("rows", Value::Arr(rows)), ("done", done)]))
+}
+
+/// Whether a [`board_waiting`] row is held in its sheet's `## Waiting`.
+pub(super) fn in_waiting(row: &Value) -> bool {
+    row.at("section").as_str() == Some("waiting")
+}
+
 /// The slug of the first live item that works `board:id`, as live_owner's first line named it.
 pub fn row_owner(items: &[Item], row: &str, own_plan: &str) -> Result<Option<String>, String> {
     let q = super::owners::Ask {
@@ -299,6 +349,7 @@ pub fn row_owner(items: &[Item], row: &str, own_plan: &str) -> Result<Option<Str
         value: row,
         me: "",
         own_plan,
+        ..super::owners::Ask::default()
     };
     Ok(super::owners::owners(items, &q)?
         .first()

@@ -33,7 +33,7 @@ fn costs() -> Costs {
             landed: 3,
             landed_n: 4,
             priced: 3,
-            cost_usd: Some(9.0),
+            work_usd: Some(9.0),
             source: "list".into(),
             ..Eval::default()
         }],
@@ -120,9 +120,7 @@ fn fleet_block() -> FleetCost {
         cash: Shown::chip("$310"),
         burn: Shown::chip("$538"),
         as_of: Some(1_000_000),
-        coverage: Shown::note(
-            "71% of tokens estimated: 280 of 458 sessions have no cost telemetry",
-        ),
+        coverage: Shown::note("71% of tokens estimated, in 280 of 458 sessions"),
         unpriced: vec![Shown::note(
             "32M tokens of claude-sonnet-4-6 in 3 sessions not in the total, no billed sessions",
         )],
@@ -236,7 +234,7 @@ fn the_spend_table_opens_on_the_live_day_by_who_and_g_v_and_the_day_keys_drive_i
     };
     let s = page(&v);
     assert!(
-        s.contains("SPEND TABLE  last 24h: 3 sessions"),
+        s.contains("SPEND TABLE  last 24h\n"),
         "the live last 24h is the default: {s}"
     );
     assert!(s.lines().all(|l| l.chars().count() <= 80), "{s}");
@@ -278,10 +276,10 @@ fn the_spend_table_opens_on_the_live_day_by_who_and_g_v_and_the_day_keys_drive_i
     // , leaves the live day for the newest snapshot, and . returns.
     v.fold(KeyCode::Char(','), None, None);
     let s = page(&v);
-    assert!(s.contains("SPEND TABLE  2026-11-09: 1 sessions"), "{s}");
+    assert!(s.contains("SPEND TABLE  2026-11-09\n"), "{s}");
     v.fold(KeyCode::Char('.'), None, None);
     let s = page(&v);
-    assert!(s.contains("SPEND TABLE  last 24h: 3 sessions"), "{s}");
+    assert!(s.contains("SPEND TABLE  last 24h\n"), "{s}");
 }
 
 #[test]
@@ -637,7 +635,7 @@ fn spend_charts_the_days_and_ranks_the_picked_days_sessions_by_session_within_80
     );
     v.fold(KeyCode::Char(','), None, None);
     let s = page(&v);
-    assert!(s.contains("SPEND TABLE  2026-11-07: 2 sessions"), "{s}");
+    assert!(s.contains("SPEND TABLE  2026-11-07\n"), "{s}");
     v.fold(KeyCode::Char('v'), None, None);
     v.fold(KeyCode::Char('v'), None, None);
     let s = page(&v);
@@ -921,76 +919,6 @@ fn screen(v: &CostsView, w: usize) -> String {
         .map(crate::fit::plain)
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn paced() -> Costs {
-    use hub_core::settings::{Allowance, View};
-    let mut c = burning();
-    c.pace = View {
-        error: None,
-        allowance: Some(Allowance {
-            key: "pace.BURN_OVER_PCT".into(),
-            in_force: hub_core::display::Shown::chip("400%"),
-            source: "window to Tue 22:00".into(),
-            default: Some(hub_core::display::Shown::chip("200%")),
-            level: "warn".into(),
-            lagging: false,
-            allowed: Some(5.5),
-            sustain: Some(1.37),
-            burn: Some(4.52),
-            spare: Some(3),
-            as_of: Some(1_000_000 - 120),
-            note: hub_core::display::Shown::note("Loosens only committed."),
-        }),
-    };
-    c
-}
-
-#[test]
-fn limits_shows_the_allowance_read_only_and_points_at_settings() {
-    let s = screen_of(&paced(), &on("limits"), 100);
-    assert!(s.lines().all(|l| l.chars().count() <= 100), "{s}");
-    let at = |n: &str| s.find(n).unwrap_or_else(|| panic!("{n} missing\n{s}"));
-    assert!(
-        at("BURN  ") < at("ALLOWANCE  400% (window to Tue 22:00), default 200%")
-            && at("ALLOWANCE  400%") < at("CONSUMERS"),
-        "burn, allowance, consumers\n{s}"
-    );
-    assert!(
-        s.contains("4.52/h now against 1.37/h sustainable and 5.50/h allowed, 3 spare sessions"),
-        "{s}"
-    );
-    assert!(s.contains("Set or end a window in Settings"), "{s}");
-    // the pace config table and the schedule moved to the Settings tab
-    assert!(
-        !s.contains("PACE CONFIG") && !s.contains("pace.RESERVE_PCT"),
-        "{s}"
-    );
-}
-
-#[test]
-fn a_figure_from_before_the_change_says_so_and_the_verdict_is_the_views_not_the_burns() {
-    let mut c = paced();
-    if let Some(a) = c.pace.allowance.as_mut() {
-        a.lagging = true;
-    }
-    let s = screen_of(&c, &on("limits"), 200);
-    assert!(
-        s.contains("figures are for the allowance before this one"),
-        "{s}"
-    );
-    // the control: in step, the plain line
-    let s = screen_of(&paced(), &on("limits"), 200);
-    assert!(s.contains("claude-acct wrote the figures"), "{s}");
-    assert!(!s.contains("before this one"), "{s}");
-}
-
-#[test]
-fn an_unreadable_pace_config_says_why_in_the_allowance() {
-    let mut c = paced();
-    c.pace = hub_core::settings::view(Err("settings: boom".into()), &c.burn);
-    let s = screen_of(&c, &on("limits"), 100);
-    assert!(s.contains("ALLOWANCE  settings: boom"), "{s}");
 }
 
 #[test]

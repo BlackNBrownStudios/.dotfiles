@@ -27,6 +27,9 @@ pub use settle::*;
 mod filing;
 pub use filing::*;
 
+mod inbox_verbs;
+pub use inbox_verbs::*;
+
 mod joining;
 use joining::*;
 
@@ -42,6 +45,9 @@ use proposed::*;
 mod similar;
 pub use similar::*;
 
+mod closest;
+use closest::*;
+
 mod overlap;
 pub(crate) use overlap::*;
 
@@ -56,17 +62,32 @@ pub(crate) use decision::{ask_if_decision, ASK_RUNNER};
 mod ready;
 use ready::*;
 
+mod brief_limit;
+use brief_limit::*;
+
 mod closing;
 pub use closing::*;
 
 mod unfile;
 pub use unfile::*;
 
+mod release;
+pub use release::*;
+
+mod release_proof;
+use release_proof::*;
+
+mod wait;
+pub use wait::*;
+
 mod split;
 pub use split::*;
 
 mod sweep;
 pub use sweep::*;
+
+mod show;
+pub use show::*;
 
 /// The version a directory's rows are read against: its own sheet's `Version:` line, else, for
 /// a game the playground versions, the playground's ([`projects::version_parent_dir`]).
@@ -244,6 +265,19 @@ impl Pick {
         }
     }
 
+    /// The pick for a line of a store (an inbox, the outbox, the captures), never resolved against
+    /// the board's rows: its words, or with `exact` its whole line or whole words.
+    pub(crate) fn line(query: &str, exact: bool) -> Result<Pick> {
+        if !exact {
+            return Pick::new(query, false);
+        }
+        let whole = query.trim();
+        if whole.is_empty() {
+            bail!("which line? (--exact takes the whole line or its whole words)");
+        }
+        Ok(Pick::Exact(whole.to_string()))
+    }
+
     /// The query as words from the task, lowercased, refusing an empty one; a row id stays words.
     pub(crate) fn words(query: &str) -> Result<Pick> {
         let q = query.trim().to_lowercase();
@@ -281,9 +315,27 @@ impl Pick {
         Ok(())
     }
 
+    /// The lines of `## Tasks`, then of `## Waiting`, this pick hits: every row a verb could act
+    /// on. None when the sheet has neither section.
+    fn hits_in<'a>(&self, content: &'a str) -> Option<Vec<&'a str>> {
+        let lines: Vec<&str> = content.lines().collect();
+        let spans: Vec<_> = sheet::LIVE
+            .into_iter()
+            .filter_map(|h| md::section_span(&lines, h))
+            .collect();
+        (!spans.is_empty()).then(|| {
+            spans
+                .into_iter()
+                .flatten()
+                .map(|i| lines[i])
+                .filter(|l| self.hits(l))
+                .collect()
+        })
+    }
+
     /// The pick a verb on `sheet` acts on, refused when it could act on the wrong row (nc-47).
     /// [`Pick::sole_in`] refuses twin exact lines. Words that hit more than one open row of
-    /// `## Tasks` are refused with each row's id, unless exactly one of them is those words
+    /// `## Tasks` or `## Waiting` are refused with each row's id, unless exactly one of them is those words
     /// whole (its [`md::task_key`]), which is picked by its line. An id on two open rows is
     /// refused. A missing sheet passes: the verb itself reports that.
     pub(crate) fn resolve_in(self, sheet: &Path) -> Result<Pick> {
@@ -294,15 +346,9 @@ impl Pick {
         let Ok(content) = fs::read_to_string(sheet) else {
             return Ok(self);
         };
-        let lines: Vec<&str> = content.lines().collect();
-        let Some(span) = md::section_span(&lines, sheet::TASKS) else {
+        let Some(rows) = self.hits_in(&content) else {
             return Ok(self);
         };
-        let rows: Vec<&str> = lines[span]
-            .iter()
-            .copied()
-            .filter(|l| self.hits(l))
-            .collect();
         self.sole_among(&rows, sheet)
     }
 
@@ -316,15 +362,9 @@ impl Pick {
         let Ok(content) = fs::read_to_string(sheet) else {
             return Ok(self);
         };
-        let lines: Vec<&str> = content.lines().collect();
-        let Some(span) = md::section_span(&lines, sheet::TASKS) else {
+        let Some(hits) = self.hits_in(&content) else {
             return Ok(self);
         };
-        let hits: Vec<&str> = lines[span]
-            .iter()
-            .copied()
-            .filter(|l| self.hits(l))
-            .collect();
         let owned: Vec<&str> = hits
             .iter()
             .copied()
@@ -416,6 +456,10 @@ pub fn list_epics(p: &Profile, name: &str, lane: Lane) -> Result<i32> {
 /// `path<TAB>line<TAB>key<TAB>text` - because the cockpit parses it. A version SELECTOR adds a
 /// fifth column (the row's version, `-` when the sheet has none) rather than changing the
 /// first four, so a reader that only wants `$1..$4` is unaffected either way.
+///
+/// `--all` is how a machine finds a row by its id or cause, so it reads the rows `add`'s twin
+/// check reads ([`sheet::identity_rows`]), a `## Waiting` one included. Read from Tasks alone, a
+/// gated red had no row to fleet-triage and a twin to `add`, and every pass failed (ar-11433).
 pub fn list(p: &Profile, name: &str, version: Option<&str>, all: bool, lane: Lane) -> Result<i32> {
     let dir = projects::project_dir(p, name)?;
     let Some(path) = task_sheet(&dir) else {
@@ -439,7 +483,12 @@ pub fn list(p: &Profile, name: &str, version: Option<&str>, all: bool, lane: Lan
     }
 
     let want = version.map(parse_to).transpose()?;
-    for (n, l) in sheet::open_rows(&content) {
+    let open = if all {
+        sheet::identity_rows(&content)
+    } else {
+        sheet::open_rows(&content)
+    };
+    for (n, l) in open {
         if crate::epics::is_epic(l) || other(l) {
             continue;
         }

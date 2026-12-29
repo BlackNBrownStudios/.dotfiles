@@ -5,13 +5,13 @@ use super::ci;
 use super::refuse;
 use super::sys::{self, Env, Lock};
 use super::text::{resume_cmd, resume_prompt, split_target, Dest, Resume, GATEWAY_FROM};
-use crate::acct::accounts::{stdout_of, Ctx};
+use crate::acct::accounts::Ctx;
 use crate::acct::{link, token};
 use crate::json::{self, Value};
+use crate::queue;
 use agent_core::parked::{self, Parked};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 fn base_name(file: &Path) -> String {
     file.file_name()
@@ -29,7 +29,6 @@ fn ledger_session(file: &Path, text: &str) -> String {
 
 /// The ledger an unpark or move is working on, for the drops below.
 struct Ledger<'a> {
-    env: &'a Env,
     verb: &'a str,
     what: &'a str,
     file: &'a Path,
@@ -48,7 +47,7 @@ fn drop_ledger(l: &Ledger, lock: &mut Lock, why: &str, note: &str) -> i32 {
         l.file.display(),
         l.p.resume
     );
-    sys::record(l.env, l.what, &format!("dropped: {note}"), None, "");
+    sys::record(l.what, &format!("dropped: {note}"), None, "");
     i32::from(l.verb == "move")
 }
 
@@ -58,7 +57,8 @@ fn gone(l: &Ledger, lock: &mut Lock) -> Option<i32> {
     if !Path::new(&l.p.cwd).is_dir() {
         return Some(drop_gone(l, lock));
     }
-    (!sys::has_session(&l.p.server, &l.p.tmux_session)).then(|| session_gone(l, lock))
+    (!agent_core::tmux::has_session(&l.p.server, &l.p.tmux_session, crate::status))
+        .then(|| session_gone(l, lock))
 }
 
 /// The ledger of a worktree that is gone is dropped: claude finds a session by its folder, so
@@ -69,7 +69,7 @@ fn drop_gone(l: &Ledger, lock: &mut Lock) -> i32 {
     let p = l.p;
     let (srv, pane) = (p.server.as_str(), p.pane.as_str());
     if p.direct
-        && sys::has_session(srv, &p.tmux_session)
+        && agent_core::tmux::has_session(srv, &p.tmux_session, crate::status)
         && sys::tmux_read(srv, &["display-message", "-p", "-t", pane, "#{pane_dead}"]).as_deref()
             == Some("1")
     {
@@ -89,21 +89,16 @@ fn drop_gone(l: &Ledger, lock: &mut Lock) -> i32 {
 /// Its tmux session is gone. One that ended while parked whose item has left running (reap settled
 /// it, a later start took it, or its PR or ask owns it) has nothing left that resumes it: kept, its
 /// ledger failed every dispatch pass's unpark (ar-8403), so it is dropped, its page and audit line
-/// carrying the resume command. An item still running, none, or one agent-queue cannot read keeps
+/// carrying the resume command. An item still running, none, or one the queue cannot read keeps
 /// the ledger and refuses.
 fn session_gone(l: &Ledger, lock: &mut Lock) -> i32 {
     let p = l.p;
     let state = if p.item.is_empty() {
         String::new()
     } else {
-        stdout_of(
-            Command::new("agent-queue")
-                .args(["show", &p.item, "--json"])
-                .stderr(Stdio::null()),
-        )
-        .and_then(|t| json::parse(&t))
-        .and_then(|v| v.get("state").and_then(Value::as_str).map(str::to_string))
-        .unwrap_or_default()
+        json::parse(&queue::TOOL.call(&["show", &p.item, "--json"]).run().out)
+            .and_then(|v| v.get("state").and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default()
     };
     if state.is_empty() || state == "running" {
         let by_hand = format!("resume it by hand in {} with {}", p.cwd, p.resume);
@@ -174,7 +169,7 @@ fn type_resume(
         );
         return Ok(());
     }
-    if !sys::leave_mode(env, srv, pane) {
+    if !sys::leave_mode(&env.libs(), srv, pane) {
         return Err(refuse(
             verb,
             what,
@@ -192,23 +187,12 @@ fn type_resume(
 /// The item of a session that was on the gateway bills this account now; left as the gateway
 /// harness it would keep a max_live slot.
 fn rebill(sid: &str, name: &str) {
-    let item = stdout_of(
-        Command::new("agent-queue")
-            .args(["mine", "--sid", sid, "--newest"])
-            .stderr(Stdio::null()),
-    )
-    .unwrap_or_default();
-    if item.is_empty() {
+    let Some(item) = sys::live_item(sid) else {
         return;
-    }
-    let set = crate::status(
-        Command::new("agent-queue")
-            .args(["set", &item, "agent=claude", &format!("account={name}")])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null()),
-    );
-    if !set.is_ok_and(|s| s.success()) {
+    };
+    let account = format!("account={name}");
+    let set = queue::TOOL.call(&["set", &item, "agent=claude", &account]);
+    if set.run().rc != 0 {
         eprintln!("claude-acct: {item} still reads as on the gateway: agent-queue set failed");
     }
 }
@@ -230,7 +214,6 @@ pub fn unpark_ledger(
         Err(code) => return code,
     };
     let l = Ledger {
-        env,
         verb,
         what: &what,
         file,
@@ -364,7 +347,6 @@ fn say_resumed(c: &Ctx, env: &Env, verb: &str, what: &str, p: &Parked, d: &Dest)
             d.name
         );
         sys::record(
-            env,
             what,
             &format!("moved from {} to {}", c.name_of(&p.from), d.name),
             Some("unparked"),
@@ -376,7 +358,6 @@ fn say_resumed(c: &Ctx, env: &Env, verb: &str, what: &str, p: &Parked, d: &Dest)
             d.name, d.note
         );
         sys::record(
-            env,
             what,
             &format!("unparked on {}", d.name),
             Some("unparked"),
@@ -419,6 +400,27 @@ fn window_ledgers(env: &Env, session: &str, window: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// One wake from the budget for `k`: a fault (the budget unreadable or unrecorded) is said, sets
+/// `rc`, and wakes nobody, as no room does.
+fn took(env: &Env, k: &str, rc: &mut i32) -> bool {
+    sys::wake(env).take("unpark", k).unwrap_or_else(|e| {
+        eprintln!("claude-acct: unpark: {e}");
+        *rc = 1;
+        false
+    })
+}
+
+/// The line for the `left` that stay parked: the budget and when to try again, or why there is none.
+fn say_left(env: &Env, left: usize) {
+    if left == 0 {
+        return;
+    }
+    match sys::wake(env).words() {
+        Ok(b) => println!("claude-acct: unpark: {left} stay parked: {b}, none while fleet-assess reads HOLD; run unpark --all again then"),
+        Err(e) => println!("claude-acct: unpark: {left} stay parked: the wake budget is unreadable: {e}"),
+    }
+}
+
 /// `unpark --all`: every ledger this verb owns (why=park), taken from the shared wake budget; a
 /// preempt, a pr park or another owner's is left to it.
 fn unpark_all(c: &Ctx, env: &Env) -> i32 {
@@ -441,7 +443,7 @@ fn unpark_all(c: &Ctx, env: &Env) -> i32 {
             owned.push(o);
             continue;
         }
-        // wake_take refuses every later call once it refuses one: skip the lock wait for those.
+        // A bulk walk's later items would read the same HOLD or spent batch: skip their lock wait.
         if refused {
             left += 1;
             continue;
@@ -457,7 +459,7 @@ fn unpark_all(c: &Ctx, env: &Env) -> i32 {
             n -= 1;
             continue;
         }
-        if sys::wake_take(env, "unpark", &k) {
+        if took(env, &k, &mut rc) {
             if unpark_ledger(c, env, "unpark", &f, &mut lock, None, "") != 0 {
                 rc = 1;
             }
@@ -473,10 +475,7 @@ fn unpark_all(c: &Ctx, env: &Env) -> i32 {
     for o in &owned {
         println!("claude-acct: unpark: left to its owner: {o}");
     }
-    if left > 0 {
-        let (budget, min) = sys::wake_limits(env);
-        println!("claude-acct: unpark: {left} stay parked: the wake budget is {budget} per {min} min, none while fleet-assess reads HOLD; run unpark --all again then");
-    }
+    say_left(env, left);
     rc
 }
 

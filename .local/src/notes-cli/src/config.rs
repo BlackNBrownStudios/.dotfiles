@@ -14,7 +14,7 @@
 
 use agent_core::paths::expand_home;
 use agent_core::session::home;
-use anyhow::{anyhow, bail, Context, Result};
+use anyhow::{anyhow, Context, Result};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -147,44 +147,6 @@ pub fn intake_gated() -> Vec<String> {
 /// Whether `project` is in the gated list `gated` ([`intake_gated`]): named, or [`GATED_ALL`].
 pub fn gated_in(gated: &[String], project: &str) -> bool {
     gated.iter().any(|g| g == project || g == GATED_ALL)
-}
-
-/// `settings get KEY`, trimmed; a value that cannot be read is an error, never a default.
-#[cfg_attr(test, allow(dead_code))]
-fn settings_cli_get(key: &str) -> Result<String> {
-    let out = std::process::Command::new("settings")
-        .args(["get", key])
-        .output()
-        .with_context(|| {
-            format!("cannot run `settings get {key}` (is ~/.local/bin/settings on PATH?)")
-        })?;
-    if !out.status.success() {
-        bail!(
-            "`settings get {key}` failed: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        );
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
-/// The two bars `notes doctor` holds a board's urgent rows to: `kpi.urgent_per_board_max` (more
-/// than this and urgent says nothing about what starts first) and `kpi.stale_urgent_d_max` (an urgent
-/// row open longer is not being treated as urgent), each the `kpi-thresholds` line under any live
-/// override, through the `settings` CLI. A value that cannot be read is an error, never a default.
-pub fn urgent_bars() -> Result<(usize, i64)> {
-    #[cfg(test)]
-    return Ok((5, 3)); // no `settings` CLI on PATH in a unit test
-    #[cfg(not(test))]
-    {
-        let max = settings_cli_get("kpi.urgent_per_board_max")?;
-        let days = settings_cli_get("kpi.stale_urgent_d_max")?;
-        Ok((
-            max.parse()
-                .with_context(|| format!("kpi.urgent_per_board_max printed {max:?}"))?,
-            days.parse()
-                .with_context(|| format!("kpi.stale_urgent_d_max printed {days:?}"))?,
-        ))
-    }
 }
 
 /// `[release]`: a project's release cadence by stage (`stages.md`, "Versions"). The defaults
@@ -408,29 +370,17 @@ struct RawProfile {
     /// schedule, a `backlog.md` sibling of the daily dir.
     #[serde(default)]
     backlog: Option<String>,
-    #[serde(default = "default_carryover")]
-    carryover: String,
     /// The daily note's phone section: the heading `notes phone` writes and `notes today`
     /// carries forward. Config rather than a constant so a profile can rename it.
     #[serde(default = "default_phone_heading")]
     phone_heading: String,
-    /// Scheduled/deferred-task backlog (the holding pen for future-dated tasks).
-    /// Optional so configs predating this field keep working — resolve() falls back
-    /// to a `scheduled.md` sibling of `carryover`.
-    #[serde(default)]
-    scheduled: Option<String>,
-    /// Standing recurring-task backlog (`(every:…)` cadence lines). Optional — resolve()
-    /// falls back to a `recurring.md` sibling of `scheduled`.
-    #[serde(default)]
-    recurring: Option<String>,
     /// The SCHEDULE: every task carrying a time trigger, `[date]` (once) or `(every:…)`
-    /// (repeating). Supersedes `scheduled` + `recurring`, which were two files for one
-    /// idea. Optional — resolve() falls back to a `schedule.md` sibling of the daily dir,
+    /// (repeating). Optional — resolve() falls back to a `schedule.md` sibling of the daily dir,
     /// a file of its own: a backlog has no time trigger, a schedule does.
     #[serde(default)]
     schedule: Option<String>,
     /// Which files the daily-note footer links, in order. Each entry is a known name
-    /// (`backlog` | `schedule` | `scheduled` | `recurring`) or a vault-relative
+    /// (`backlog` | `schedule`) or a vault-relative
     /// path. Optional, defaults to `["backlog", "schedule"]`: one backlog, one schedule.
     /// `footer_backlogs` is the legacy key name, kept as a serde alias.
     #[serde(default, alias = "footer_backlogs")]
@@ -444,11 +394,6 @@ struct RawProfile {
     /// `~/.local/state/watch-companion` when `watches` is set.
     #[serde(default)]
     watches_state: Option<String>,
-    /// ClickUp list id whose in-progress tickets assigned to me are mirrored into the
-    /// daily note's `## Focus` (`notes clickup sync`). Optional — unset means the ClickUp
-    /// bridge is off (opt-in, per-profile: only the work profile sets it). An id, NOT a path.
-    #[serde(default)]
-    clickup_list: Option<String>,
     #[serde(default = "default_summaries")]
     summaries: String,
     #[serde(default = "default_archive")]
@@ -545,10 +490,6 @@ fn default_refs() -> String {
     "refs".to_string()
 }
 
-fn default_carryover() -> String {
-    "backlogs/carryover.md".to_string()
-}
-
 /// A heading setting as its name: `## Phone` and `Phone` both give `Phone`; blank or a section of the note's own (Focus, Notes) gives the default.
 fn heading_name(raw: &str) -> String {
     let name = raw.trim().trim_start_matches('#').trim();
@@ -599,16 +540,10 @@ pub struct Profile {
     /// vault-relative refs path (e.g. "journal/refs") used to build `[[wikilinks]]`
     pub refs_rel: String,
     pub backlog: PathBuf,
-    pub carryover: PathBuf,
     /// The daily note's phone section heading (`## Phone` by default).
     pub phone_heading: String,
-    pub scheduled: PathBuf,
-    /// Standing recurring-task backlog — `(every:…)` cadence lines emitted into the
-    /// daily note's Due on matching days. Sibling `recurring.md` by default.
-    pub recurring: PathBuf,
     /// The SCHEDULE — one file for every task with a time trigger. `[date]` fires once and
-    /// is consumed; `(every:…)` fires each cycle and is kept. Supersedes `scheduled` +
-    /// `recurring`, which are still resolved above so a pre-migration vault keeps working.
+    /// is consumed; `(every:…)` fires each cycle and is kept.
     pub schedule: PathBuf,
     /// Resolved backlog paths the daily-note footer links, in order (config-driven).
     /// Files the daily-note footer links, as `(label, path)`. The LABEL travels with the
@@ -621,9 +556,6 @@ pub struct Profile {
     pub watches: Option<PathBuf>,
     /// Dir of per-watch `<name>.state` files (runtime).
     pub watches_state: PathBuf,
-    /// ClickUp list id whose in-progress tickets are mirrored into `## Focus`. `None`
-    /// disables the ClickUp bridge (`notes clickup sync` is a no-op), opt-in via config.
-    pub clickup_list: Option<String>,
     /// Profile NAMES whose alpha/beta projects this profile's daily note links. Empty = own only.
     ///
     /// Deliberately left unresolved: `resolve()` calling itself for each entry would
@@ -770,15 +702,11 @@ fn builtin_default() -> RawConfig {
             daily: "journal/daily".into(),
             refs: "journal/refs".into(),
             backlog: None,
-            carryover: "journal/backlogs/carryover.md".into(),
             phone_heading: default_phone_heading(),
-            scheduled: None,
-            recurring: None,
             schedule: None,
             footer_links: None,
             watches: None,
             watches_state: None,
-            clickup_list: None,
             summaries: "journal/summaries".into(),
             archive: "journal/daily_archive".into(),
             zettel: "journal/permanent".into(),
@@ -934,18 +862,10 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
     let summaries = join(&rp.summaries);
     let state_dir = home().join(".local/state/notes");
 
-    // Scheduled (one-shot future dates) and its recurring sibling. Both optional so
-    // configs predating the fields keep working: scheduled falls back to a `scheduled.md`
-    // sibling of carryover, recurring to a `recurring.md` sibling of scheduled.
-    let scheduled =
-        opt(&rp.scheduled).unwrap_or_else(|| join(&rp.carryover).with_file_name("scheduled.md"));
-    let recurring = opt(&rp.recurring).unwrap_or_else(|| scheduled.with_file_name("recurring.md"));
     let backlog = opt(&rp.backlog).unwrap_or_else(|| join(&rp.daily).with_file_name("backlog.md"));
 
     // The SCHEDULE: one file for every task with a time trigger, `[date]` (fires once,
-    // consumed) or `(every:…)` (fires each cycle, kept). `scheduled` and `recurring` were
-    // two files for one idea — the difference is a TOKEN, not a location, and both already
-    // surfaced into the same section by the same helpers.
+    // consumed) or `(every:…)` (fires each cycle, kept).
     //
     // It is its own file on purpose. A backlog is what has no time trigger; a
     // schedule is what does. Calling all three "backlogs" is what made the daily note's
@@ -956,17 +876,12 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
     // Which backlogs the daily-note footer links, in order. Known names map to their
     // resolved paths; anything else is treated as a vault-relative path. Defaults to
     // backlog + schedule.
-    // `scheduled` and `recurring` still RESOLVE to their old names so a pre-migration
-    // vault keeps working and the migration has something to read; they simply are not
-    // linked any more. The default is now one backlog + one schedule.
     // A label travels with each path. An unknown entry is a vault-relative path, and its
     // label falls back to the file stem so a custom link is still self-describing.
     let label_path = |n: &str| -> (String, PathBuf) {
         match n {
             "backlog" => ("Backlog".into(), backlog.clone()),
             "schedule" => ("Schedule".into(), schedule.clone()),
-            "scheduled" | "carryover" | "carry" => ("Schedule".into(), scheduled.clone()),
-            "recurring" => ("Schedule".into(), recurring.clone()),
             other => {
                 let p = join(other);
                 let stem = p
@@ -1024,16 +939,11 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
         refs: join(&rp.refs),
         refs_rel: rp.refs.trim_end_matches('/').to_string(),
         backlog,
-        carryover: join(&rp.carryover),
         phone_heading: heading_name(&rp.phone_heading),
-        scheduled,
-        recurring,
         schedule,
         footer_links,
         watches,
         watches_state,
-        // A list id (not a path) — carried through verbatim; `None` keeps the bridge off.
-        clickup_list: rp.clickup_list.clone(),
         rollup: rp.rollup.clone(),
         index_orgs: rp.index_orgs.clone(),
         continuous: summaries.join("continuous"),
@@ -1257,29 +1167,6 @@ pub fn print_comms(c: &Comms) {
     }
 }
 
-/// Run a stub a test just wrote, once, until its exec stops failing with ETXTBSY (26): another
-/// test's fork holds the stub's write fd until that child execs, an event no API reports. A test
-/// calls this before the runs it asserts on, so those start after the last writer is gone. `env`
-/// is set for this run alone, and the stub must exit at once on it: this run is waited on.
-#[cfg(test)]
-pub(crate) fn test_exec_ready(stub: &Path, env: &[(&str, &str)]) {
-    const ETXTBSY: i32 = 26;
-    loop {
-        match std::process::Command::new(stub)
-            .envs(env.iter().copied())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-        {
-            Err(e) if e.raw_os_error() == Some(ETXTBSY) => std::thread::yield_now(),
-            r => {
-                r.unwrap();
-                return;
-            }
-        }
-    }
-}
-
 /// A fully-populated profile rooted at `root`, for unit tests across the crate.
 #[cfg(test)]
 pub(crate) fn test_profile(root: &str) -> Profile {
@@ -1292,10 +1179,7 @@ pub(crate) fn test_profile(root: &str) -> Profile {
         refs: r.join("journal/refs"),
         refs_rel: "journal/refs".into(),
         backlog: r.join("journal/backlog.md"),
-        carryover: r.join("journal/backlogs/carryover.md"),
         phone_heading: "Phone".into(),
-        scheduled: r.join("journal/backlogs/scheduled.md"),
-        recurring: r.join("journal/backlogs/recurring.md"),
         schedule: r.join("journal/schedule.md"),
         footer_links: vec![
             ("Backlog".into(), r.join("journal/backlog.md")),
@@ -1303,7 +1187,6 @@ pub(crate) fn test_profile(root: &str) -> Profile {
         ],
         watches: None,
         watches_state: r.join("state/watch-companion"),
-        clickup_list: None,
         rollup: Vec::new(),
         index_orgs: Vec::new(),
         summaries: r.join("journal/summaries"),
@@ -1349,7 +1232,6 @@ pub fn print(p: &Profile) {
     println!("daily       {}", p.daily.display());
     println!("refs        {}", p.refs.display());
     println!("backlog     {}", p.backlog.display());
-    println!("carryover   {}", p.carryover.display());
     println!("phone       ## {}", p.phone_heading);
     println!("schedule    {}", p.schedule.display());
     println!(
@@ -1415,9 +1297,6 @@ pub fn print(p: &Profile) {
     if let Some(w) = &p.watches {
         println!("watches     {}", w.display());
         println!("watch-state {}", p.watches_state.display());
-    }
-    if let Some(cl) = &p.clickup_list {
-        println!("clickup     list {cl}");
     }
     if let Some(pr) = &p.projects {
         println!("projects    {}", pr.display());

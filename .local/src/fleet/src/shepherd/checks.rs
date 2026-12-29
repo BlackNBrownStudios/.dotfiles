@@ -1,11 +1,10 @@
 //! The due lines a check of its own raises: findings, the KPI to improve, an overdue phase, a
 //! slow landing queue, a held critical path, an account out of usage, a process stuck on I/O.
 
-use super::due::epoch_of;
 use super::rows::{ask_wait, kept, move_cmd, or, or_empty, ptag, s, say_ref, tostring, tsv, Doc};
-use super::shared::values;
 use super::{sys, Ctx};
-use crate::json::{cmp, group_by, Value};
+use crate::clock::epoch_of;
+use crate::json::{cmp, group_by, values, Value};
 use std::cmp::Ordering;
 
 /// The `<field>: ` lines of the ledger's file for `id`, joined as `sed -n 's/^<field>: //p'` prints them.
@@ -45,14 +44,13 @@ fn max_by<'a>(rows: &[&'a Value], k: &str) -> Option<&'a Value> {
 /// A shared fault fleet-bench found that no pass has escalated; a line naming it unreadable when
 /// it fails, so silence never reads as no fault.
 pub fn findings_due(ctx: &Ctx) -> Vec<String> {
-    let out = sys::run(sys::cmd(&["fleet-bench", "findings", "--json"]));
-    if out.rc != 0 {
+    let Ok((open, _)) = crate::bench_store::findings::open_now() else {
         return vec![
             "finding: fleet-bench findings unreadable, so shared faults are unread".into(),
         ];
-    }
+    };
     let mut lines = Vec::new();
-    for f in values(&out.out) {
+    for f in open {
         if s(f.at("decision_class")) == "report"
             || cmp(f.at("epoch"), f.at("episode")) != Ordering::Greater
         {
@@ -116,7 +114,7 @@ pub fn improve_due() -> Vec<String> {
         .collect()
 }
 
-/// A row whose `overdue` verdict is set (fleet-sessions overdue_of holds the rule) and that can
+/// A row whose `overdue` verdict is set (sessions/tick.rs overdue holds the rule) and that can
 /// take a nudge now: WORKING, or NEEDS carrying on past its question, not mid-turn, not kept. No
 /// other line looks at a WORKING row (2026-11-03: agent-53 sat 22h at 0/4). The phase is the fact,
 /// so it is nudged once, and once that nudge is the verdict's escalate_min old with the phase
@@ -371,7 +369,7 @@ const GATEWAY_LIMIT_RE: &str = "Budget has been exceeded";
 /// cover still gets the pane line, since only the pane says it stopped; an escalated row and one
 /// waiting on its own ask are the human's, so they get none.
 pub fn limit_due(ctx: &Ctx, doc: &Doc) -> Vec<String> {
-    let room = crate::json::parse(&sys::run(sys::cmd(&["claude-acct", "room", "--json"])).out)
+    let room = crate::json::parse(&sys::tool(crate::acct::TOOL.call(&["room", "--json"])).out)
         .unwrap_or(Value::Null);
     let mut capped: Vec<String> = room
         .at("accounts")

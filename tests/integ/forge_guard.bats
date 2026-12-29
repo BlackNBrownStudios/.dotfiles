@@ -206,7 +206,7 @@ git log -1'
   run at "$T/ps" 'gh pr merge 1 --squash --delete-branch'
   denied
   assert_output --partial 'agent-land 1'
-  assert_output --partial 'ledger_coverage'
+  assert_output --partial 'untracked_merged_prs'
   run at /tmp 'gh pr merge 563 --squash -R Kblack0610/.dotfiles-private'
   denied
   assert_output --partial 'agent-land 563 --repo Kblack0610/.dotfiles-private'
@@ -231,7 +231,7 @@ git log -1'
   denied
   assert_output --partial 'forgejo-ops'
   assert_output --partial 'agent-land <N>'
-  refute_output --partial 'ledger_coverage'
+  refute_output --partial 'untracked_merged_prs'
 }
 
 @test "a merge through a forge's PR API is denied naming agent-land, anywhere (ar-1213)" {

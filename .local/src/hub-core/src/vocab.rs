@@ -135,6 +135,7 @@ const TONES: &[(&str, Level)] = &[
     ("on track", Level::Ok),
     ("done", Level::Ok),
     ("ended today", Level::Ok),
+    ("ended 7d", Level::Ok),
     ("attention", Level::Warn),
     ("needs you", Level::Warn),
     ("stalled", Level::Warn),

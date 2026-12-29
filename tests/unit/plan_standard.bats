@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # plan-standard.sh: the gate reads planning.md, so these run against the real doc. It checks the
-# Epic, Phases and Chain rules only; a plan with thin or missing sections passes.
+# Epic, Phases, Chain, Owners, Removes and Rejected rules only; a plan with thin or missing sections passes.
 
 load '../vendor/bats-support/load'
 load '../vendor/bats-assert/load'
@@ -22,7 +22,7 @@ setup() {
 JSON
   for p in agame anapp aninfra untyped gig; do mkdir -p "$HOME/work/$p"; done
   unset PROJECT_MAP_FILE
-  export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides" SETTINGS_HOOK_REPORT="$BATS_TEST_TMPDIR/hook-report.jsonl"
+  export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides"
 }
 
 # base -> a plan that passes the base standard.
@@ -33,7 +33,7 @@ base() {
 ## Changes
 
 Adds: one doc row.
-Removes: nothing.
+Removes: none: a doc row replaces nothing.
 Files: no rows.
 Net: +1 row.
 
@@ -66,8 +66,8 @@ EOF
 # without <section> reads a plan on stdin and drops that section.
 without() { awk -v h="## $1" '/^## /{skip = ($0 == h)} !skip'; }
 
-@test "the sections table is not checked: a plan with none of them passes" {
-  run gate aninfra "$(printf '# A plan\n\nDo the thing.\n')"
+@test "the sections table is not checked: a plan with none of them but a Removes: line passes" {
+  run gate aninfra "$(printf '# A plan\n\n## Changes\n\nRemoves: none: one new doc row, nothing replaced.\n')"
   assert_output ''
   run gate agame "$(base | without Verification | without Risks)"
   assert_output ''
@@ -151,6 +151,77 @@ phases() { printf '\n## Phases\n\n- [x] P1 done (#1)\n'; for i in $(seq "$1"); d
   assert_output ''
 }
 
+# removes <line> -> a base plan whose ## Changes carries <line> in place of its Removes: line (empty: none).
+removes() { base | L="$1" awk '/^Removes: / { if (ENVIRON["L"] != "") print ENVIRON["L"]; next } 1'; }
+
+@test "a plan with no Removes: line under ## Changes is denied, one naming items or none: <why> passes (Subtract First)" {
+  # POSITIVE CONTROLS: items, a bullet, a label after a sentence, bold, and none with a reason.
+  run gate untyped "$(removes 'Removes: the old reader in foo.sh (40 lines).')"
+  assert_output ''
+  run gate untyped "$(removes '- Removes: `bar.sh`, folded into baz.')"
+  assert_output ''
+  run gate untyped "$(removes 'Adds: about 80 lines. Removes: the duplicate loop in gates.sh.')"
+  assert_output ''
+  run gate untyped "$(removes '**Removes:** the shim.')"
+  assert_output ''
+  run gate untyped "$(removes 'Removes: `docs/old.md`')"
+  assert_output ''
+  run gate untyped "$(removes "$(printf 'Removes:\n\n- the old reader in foo.sh\n- its test')")"
+  assert_output ''
+  run gate untyped "$(removes 'Removes: None: one new doc row, nothing replaced.')"
+  assert_output ''
+  run gate untyped "$(removes 'Removes: nothing, the row is new and replaces no reader.')"
+  assert_output ''
+  # NEGATIVE CONTROLS: no line, a none with no reason, and a label only in backticks, a fence or another section.
+  run gate untyped "$(removes '')"
+  assert_output --partial 'plan-standard: 1 gap'
+  assert_output --partial '## Changes has no Removes: line'
+  for l in 'Removes: nothing.' 'Removes: none' 'Removes: none: n/a' 'Removes: NONE: n/a' 'Removes: n/a'; do
+    run gate untyped "$(removes "$l")"
+    assert_output --partial 'plan-standard: 1 gap'
+    assert_output --partial 'Removes: line says'
+  done
+  run gate untyped "$(removes 'Removes:')"
+  assert_output --partial 'plan-standard: 1 gap'
+  assert_output --partial 'Removes: line is empty'
+  run gate untyped "$(removes 'It reads the `Removes:` line.')"
+  assert_output --partial '## Changes has no Removes: line'
+  run gate untyped "$(removes "$(printf '```\nRemoves: an example.\n```')")"
+  assert_output --partial '## Changes has no Removes: line'
+  run gate untyped "$(removes ''; printf '\n## Notes\n\nRemoves: the old reader.\n')"
+  assert_output --partial '## Changes has no Removes: line'
+}
+
+@test "an open phase that keeps an old path alive is denied unless it names its caller and the phase that deletes it" {
+  ph() { base; printf '\n## Phases\n\n'; printf -- '- [ ] %s\n' "$@"; }
+  for l in 'P1 port the verb, leave a one-line wrapper' 'P1 move the reader, keep the old one behind a shim' \
+    'P1 add a compat layer for v1 callers' 'P1 fall back to bash when the binary is absent' \
+    'P1 keep the old path for now' 'P1 port depth 2 helpers' 'P1 keep the wrapper, delete the shim' \
+    'P1 keep a wrapper, deleted in P2'; do
+    run gate untyped "$(ph "$l" 'P2 the rest')"
+    assert_output --partial 'plan-standard: 1 gap'
+    assert_output --partial 'keeps an old path alive'
+    assert_output --partial '(wrapper for <caller>, deleted in P<n>)'
+  done
+  # POSITIVE CONTROLS: the named form, a removal, a negation, a word that only starts like one, and quoted text.
+  for l in 'P1 port the verb (wrapper for fleet-bench, deleted in P2)' 'P1 drop the shim' \
+    'P1 the bash fallback is deleted' 'P1 port it with no wrapper' 'P1 make the parser compatible with v2' \
+    'P1 rename `fallback_path`' 'P1 the line "keep the old" goes in the doc'; do
+    run gate untyped "$(ph "$l" 'P2 the rest')"
+    assert_output ''
+  done
+  # A landed or deferred phase is not read.
+  run gate untyped "$(base; printf '\n## Phases\n\n- [x] P1 leave a wrapper (#1)\n- [-] P2 keep a shim: deferred, ar-1\n- [ ] P3 the rest\n')"
+  assert_output ''
+  # The deleting phase must be another open phase of this plan.
+  run gate untyped "$(ph 'P1 port it (wrapper for fleet-bench, deleted in P7)' 'P2 the rest')"
+  assert_output --partial 'deleted in P7, which is no open phase of this plan'
+  run gate untyped "$(ph 'P1 port it (wrapper for fleet-bench, deleted in P1)' 'P2 the rest')"
+  assert_output --partial 'deleted in P1, which is this phase'
+  run gate untyped "$(base; printf '\n## Phases\n\n- [x] P2 done (#1)\n- [ ] P1 port it (wrapper for fleet-bench, deleted in P2)\n')"
+  assert_output --partial 'deleted in P2, which is no open phase of this plan'
+}
+
 edit() { # edit <file> <old> <new>: an Edit payload, as the tool sends it
   jq -nc --arg f "$1" --arg o "$2" --arg n "$3" \
     '{hook_event_name: "PreToolUse", tool_name: "Edit", tool_input: {file_path: $f, old_string: $o, new_string: $n}}' \
@@ -180,7 +251,7 @@ edit() { # edit <file> <old> <new>: an Edit payload, as the tool sends it
   assert_output --partial 'names no result it consumes'
 }
 
-@test "the edit-time check denies only a break: a failing plan, a new file, another path or report mode pass (ar-9988)" {
+@test "the edit-time check denies only a break: a failing plan, a new file, another path or the hook off pass (ar-9988)" {
   plan="$HOME/.agent/plans/p.md"
   mkdir -p "${plan%/*}"
   # A plan already failing can be fixed one edit at a time.
@@ -197,10 +268,64 @@ edit() { # edit <file> <old> <new>: an Edit payload, as the tool sends it
   printf '# p\n\n## Phases\n\n- [ ] P1 one (independent)\n- [ ] P2 two (after 1; needs it)\n' > "$plan"
   run edit "$plan" 'not in the file' '- [-] P1 one'
   assert_output ''
-  printf 'hook.plan-standard.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
-  run edit "$plan" '- [ ] P1 one' '- [-] P1 one'
-  assert_success; assert_output ''
-  [ "$(jq -r .hook "$SETTINGS_HOOK_REPORT")" = plan-standard ]
+}
+
+# write <file> <content> -> the hook's answer to a Write of that plan file.
+write() {
+  jq -nc --arg f "$1" --arg c "$2" '{hook_event_name: "PreToolUse", tool_name: "Write", tool_input: {file_path: $f, content: $c}}' \
+    | bash "$HOOK"
+}
+
+@test "a second plan written over a plan with ticked boxes is denied with a fresh name; the first plan stays (ar-10607)" {
+  live="$HOME/.agent/plans/_live"
+  mkdir -p "$live" "$HOME/.claude"
+  # Claude Code's plan dir is a link to the _live store (claude-acct plans-store), so both paths are one file.
+  ln -s "$live" "$HOME/.claude/plans"
+  plan="$live/buzzing.md"
+  printf '# old\n\n## Phases\n\n- [x] P1 one (#1)\n- [x] P2 two (#2)\n- [ ] P3 three\n' > "$plan"
+  first=$(cat "$plan")
+  # NEGATIVE CONTROL: a new plan through the session's own path reopens P1 and P2.
+  run write "$HOME/.claude/plans/buzzing.md" $'# new\n\n## Phases\n\n- [ ] P1 other\n- [ ] P2 more\n'
+  assert_success
+  assert_output --partial '"permissionDecision":"deny"'
+  assert_output --partial 'has P1, P2 ticked as landed'
+  assert_output --partial "write it to $HOME/.claude/plans/buzzing-2.md"
+  [ "$(cat "$plan")" = "$first" ]
+  # The fresh name is free and takes the new plan; a taken one moves the name on.
+  run write "$live/buzzing-2.md" $'# new\n\n## Phases\n\n- [ ] P1 other\n- [ ] P2 more\n'
+  assert_output ''
+  : > "$live/buzzing-2.md"
+  run write "$plan" $'# new\n\n## Phases\n\n- [ ] P1 other\n'
+  assert_output --partial "write it to $live/buzzing-3.md"
+  # POSITIVE CONTROL: a revision that keeps the ticked boxes ticked passes, and so does ticking P3.
+  run write "$plan" $'# old, revised\n\n## Phases\n\n- [x] P1 one (#1)\n- [x] P2 two (#2)\n- [ ] P3 three\n- [ ] P4 four\n'
+  assert_output ''
+  run edit "$plan" '- [ ] P3 three' '- [x] P3 three (#3)'
+  assert_output ''
+  # An edit that unticks a box is the same fault; a box ticked inside a code fence is no phase.
+  run edit "$plan" '- [x] P2 two (#2)' '- [ ] P2 two'
+  assert_output --partial 'has P2 ticked'
+  printf '# old\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P2 two\n- [ ] P3 three\n\n```\n- [x] P9 example\n```\n' > "$plan"
+  run edit "$plan" '- [x] P9 example' '- [ ] P9 example'
+  assert_output ''
+  # A box with a row mark is matched by it, as dispatch finds it: a step inserted above it passes. One with
+  # none is matched by its number, as plan_landed places it, so the same insert above it is denied.
+  printf '# old\n\n## Phases\n\n- [x] P1 one <!-- row:ar-1 --> (#1)\n- [ ] P2 two <!-- row:ar-2 -->\n' > "$plan"
+  run edit "$plan" '- [x] P1 one' $'- [ ] P0 first <!-- row:ar-9 -->\n- [x] P1 one'
+  assert_output ''
+  printf '# old\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P2 two\n' > "$plan"
+  run edit "$plan" '- [x] P1 one' $'- [ ] P0 first\n- [x] P1 one'
+  assert_output --partial 'has P1 ticked'
+  # A new plan written to a path its plan left (archived) that done items still name is denied; a path no
+  # item names is a new plan like any other.
+  done_dir="$HOME/.agent/queue/done/2026-12-18"
+  mkdir -p "$done_dir"
+  printf 'slug: ar-1\nstatus: ok\nplan: %s\nphases: 1\npr: o/r#1\n---\nP1 one\n' "$live/gone.md" > "$done_dir/a-ar-1.md"
+  run write "$live/gone.md" $'# new\n\n## Phases\n\n- [ ] P1 other\n'
+  assert_output --partial 'done items still name the plan path'
+  assert_output --partial "Write it to $live/gone-2.md"
+  run write "$live/never.md" $'# new\n\n## Phases\n\n- [ ] P1 other\n'
+  assert_output ''
 }
 
 @test "an open phase sized L or XL is denied, an all S or M plan passes (ar-7752)" {
@@ -225,6 +350,7 @@ edit() { # edit <file> <old> <new>: an Edit payload, as the tool sends it
   assert_output --partial 'Chain: a plan with more than one'
   assert_output --partial 'Phases: a plan with more than one'
   assert_output --partial 'Owners: a plan whose'
+  assert_output --partial 'Removes: a plan'
   refute_output --partial 'three rules'
   refute_output --partial 'Epic:'
   refute_output --partial '## Target'
@@ -268,6 +394,17 @@ labbed() {
   labbed
   run gate labbed "$(printf 'epic: lb-1\n\n'; base; printf '\n## Phases\n\n- [ ] one\n\n```\n- [ ] a\n- [ ] b\n```\n')"
   assert_output ''
+}
+
+@test "a stale agent-queue (no count line) falls back to the stricter rule, never a silent pass" {
+  labbed
+  printf '#!/bin/sh\nexit 0\n' > "$BATS_TEST_TMPDIR/stale-aq"
+  chmod +x "$BATS_TEST_TMPDIR/stale-aq"
+  plan="$(printf 'epic: lb-1\n\n'; base; printf '\n## Phases\n\n- [ ] one\n')"
+  run gate labbed "$plan"
+  assert_output ''
+  _PP_AQ="$BATS_TEST_TMPDIR/stale-aq" run gate labbed "$plan"
+  assert_output --partial 'is a standing'
 }
 
 @test "a plan with Phases needs a feature epic, not a standing to-standard one" {
@@ -350,7 +487,7 @@ owned() {
 }
 
 @test "an Owners: line with a real row key, writer file or store passes, and so does none: rg <query>" {
-  run gate untyped "$(owned '`.local/bin/foo`.' '`kinds`, .local/src/agent-queue/lib/holds.sh')"
+  run gate untyped "$(owned '`.local/bin/foo`.' '`kinds`, .local/src/fleet/src/queue/add.rs')"
   assert_success
   assert_output ''
   run gate untyped "$(owned '`.local/bin/foo`.' 'none: rg -n "my_fact" .local/bin')"
@@ -383,11 +520,44 @@ owned() {
   assert_output --partial 'has no Owners: line'
 }
 
+# rejected <changes> <line> -> a base plan with <changes> on Adds: and <line> for its Rejected: line.
+rejected() { base | sed "s|^Adds: .*|Adds: $1|" | L="$2" awk '/^Rejected: / { if (ENVIRON["L"] != "") print ENVIRON["L"]; next } 1'; }
+
+@test "a plan changing code needs a filled Rejected: line under ## Approach (the Rejected rule)" {
+  local l
+  for l in '' 'Rejected:' 'Rejected: none' 'Rejected: none: this is the only way' 'Rejected: n/a'; do
+    run gate untyped "$(rejected '`src/foo.ts` (20 lines).' "$l")"
+    assert_output --partial 'plan-standard: 1 gap'
+    assert_output --partial '## Changes names src/foo.ts but ## Approach has no filled Rejected: line'
+  done
+  run gate untyped "$(rejected '`src/foo.ts`.' 'Rejected: a null guard at the caller, which leaves the bad write.')"
+  assert_output ''
+  run gate untyped "$(rejected '`src/foo.ts`.' "$(printf 'Rejected:\n\n- a retry, which hides the race')")"
+  assert_output ''
+  # Code by its extension, or by its place when it has none.
+  for l in .zshrc.d/x.zsh game/Player.gd web/App.vue src/main.cpp .githooks/pre-commit scripts/release/deploy; do
+    run gate untyped "$(rejected "a guard in \`$l\`." '')"
+    assert_output --partial "## Changes names $l but ## Approach has no filled Rejected: line"
+  done
+  # A plan that changes only docs or data needs none.
+  for l in docs/foo.md scripts/README.md .githooks/sensitive-tokens.txt app/config.json '~/.claude/transcripts/archive'; do
+    run gate untyped "$(rejected "\`$l\` (4 lines)." '')"
+    assert_output ''
+  done
+  # Nor does docs or data in the script tree (the Owners rule still reads it), but code beside it does.
+  for l in .local/src/agent-queue/docs/contract.md .local/src/hub-core/prose-fields.txt; do
+    run gate untyped "$(rejected "\`$l\` (4 lines)." '')"
+    refute_output --partial 'no filled Rejected: line'
+    run gate untyped "$(rejected "\`$l\`, \`.local/bin/foo\`." '')"
+    assert_output --partial '## Changes names .local/bin/foo but ## Approach has no filled Rejected: line'
+  done
+}
+
 @test "the Owners rule reads a bare directory, a wrapped line and a private writer path" {
   run gate untyped "$(owned 'a helper in .local/bin (30 lines).' '')"
   assert_output --partial 'names .local/bin but'
   run gate untyped "$(owned '`.local/bin/foo`.' 'kinds
-  .local/src/agent-queue/lib/holds.sh.')"
+  .local/src/fleet/src/queue/add.rs.')"
   assert_output ''
   run gate untyped "$(owned '`.local/bin/foo`.' 'kinds landed
 ')"
@@ -595,20 +765,4 @@ SH
   run gate aninfra ''
   assert_success
   assert_output ''
-}
-
-@test "hook.plan-standard.MODE: report logs the gaps under the hook's name and lets the plan through, off skips the gate" {
-  bad="$(base; printf '\nRun with /one-shot, one phase after another in this session.\n'; phases 2)"
-  printf 'hook.plan-standard.MODE|report|0||t\n' > "$SETTINGS_OVERRIDES"
-  run gate untyped "$bad"
-  assert_success; assert_output ''
-  [ "$(jq -r .hook "$SETTINGS_HOOK_REPORT")" = plan-standard ]
-  rm -f "$SETTINGS_HOOK_REPORT"
-  printf 'hook.plan-standard.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
-  run gate untyped "$bad"
-  assert_success; assert_output ''
-  [ ! -e "$SETTINGS_HOOK_REPORT" ]
-  rm -f "$SETTINGS_OVERRIDES"
-  run gate untyped "$bad"
-  assert_output --partial 'plan-standard: 1 gap'
 }

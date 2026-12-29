@@ -5,10 +5,12 @@
 //! the delivery: the id on stdout, the card in an attended pane, or the answer with `--wait`.
 
 use super::due::Out;
-use super::reply::oneline;
 use super::sys::{self, run, Env, Opt};
 use super::view::{render_ask, Facts, Look};
-use super::{check, delay, floor, judge, options, route, scope, set, EX_BAD_CALL, EX_MISSING};
+use super::{check, delay, floor, judge, options, route, scope, EX_BAD_CALL, EX_MISSING};
+use crate::store::set;
+use crate::store::text::oneline;
+use crate::var;
 use agent_core::asks::{self, Ask, Scope};
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
@@ -55,13 +57,11 @@ struct Post {
     /// The blocker came from human-actions.conf's wording match, not --blocker.
     blocker_derived: bool,
     previews: String,
+    /// --file-answer: the asker reads no answer, so one given at post goes out through delivery.
+    file_answer: bool,
     wait: bool,
     question: String,
     owner: String,
-}
-
-fn var(k: &str) -> String {
-    std::env::var(k).unwrap_or_default()
 }
 
 /// `<owner/repo>:<cause>`, as the bash glob `?*/?*:?*` reads it.
@@ -182,6 +182,10 @@ fn parse(words: &[String]) -> Res<Post> {
             }
             "--wait" => {
                 p.wait = true;
+                i += 1;
+            }
+            "--file-answer" => {
+                p.file_answer = true;
                 i += 1;
             }
             "--" => {
@@ -372,8 +376,7 @@ fn derive_blocker(env: &Env, p: &Post, text: &str, floortext: &str) -> String {
         .map(|r| r.split_once('=').map_or(r, |(k, _)| k))
         .collect();
     match keys.as_slice() {
-        // A bridge that cannot say derives none: the ask stays its own.
-        [k] if floor::human_floor(env, floortext, None, None) == Ok(None) => (*k).to_string(),
+        [k] if floor::human_floor(env, floortext, None, None).is_none() => (*k).to_string(),
         _ => String::new(),
     }
 }
@@ -407,6 +410,12 @@ fn files_with(env: &Env, line: &str) -> Vec<PathBuf> {
     fs_
 }
 
+/// The characters an ask's question may hold when AGENT_ASK_QUESTION_MAX sets no other number.
+pub const QUESTION_MAX: usize = 150; // limit(size): a question is read on a phone; no work waits on it
+
+/// How the refusal of a session's second open ask starts; the open ask's id and question follow.
+pub const HOLDS_ONE: &str = "agent-ask post: this session already has pending ask ";
+
 /// One open question per session: a pending ask of this session (that no queue item waits on)
 /// refuses the post, unless both share no blocker... the same blocker joins it instead.
 fn one_per_session(env: &Env, owner: &str, blocker: &str) -> Res<()> {
@@ -418,7 +427,7 @@ fn one_per_session(env: &Env, owner: &str, blocker: &str) -> Res<()> {
         if a.get("status") != "pending" {
             continue;
         }
-        let mine = stem(&f);
+        let mine = agent_core::paths::file_stem(&f);
         if env.queue().waits(&mine) {
             continue;
         }
@@ -426,18 +435,10 @@ fn one_per_session(env: &Env, owner: &str, blocker: &str) -> Res<()> {
         if !b.is_empty() && (blocker.is_empty() || b == blocker) {
             continue;
         }
-        eprintln!(
-            "agent-ask post: this session already has pending ask {mine}: \"{}\"",
-            a.get("question")
-        );
-        return no(&format!("One open question per session. Fold this decision into that one: agent-ask cancel {mine} superseded, then post one question that covers both (several decisions -> options like 'take-all=<each recommendation>|one-by-one=go through them here', the per-decision detail in --context). If {mine} is moot, cancel it and post this one."), EX_BAD_CALL);
+        eprintln!("{HOLDS_ONE}{mine}: \"{}\"", a.get("question"));
+        return no(&format!("One open question per session. Fold this decision into that one: agent-ask drop {mine} superseded, then post one question that covers both (several decisions -> options like 'take-all=<each recommendation>|one-by-one=go through them here', the per-decision detail in --context). If {mine} is moot, drop it and post this one."), EX_BAD_CALL);
     }
     Ok(())
-}
-
-fn stem(f: &Path) -> String {
-    f.file_stem()
-        .map_or(String::new(), |s| s.to_string_lossy().into_owned())
 }
 
 /// question, gate or approval; an ask that would take work the human asked for off the queue is
@@ -452,16 +453,11 @@ fn kind_floor(env: &Env, kind: &str, text: &str) -> Res<String> {
         return Ok(kind.into());
     }
     match floor::human_floor(env, text, None, None) {
-        Ok(Some(floor)) => {
+        Some(floor) => {
             eprintln!("agent-ask post: the ask {floor}, so it is an approval for the human");
             Ok("approval".into())
         }
-        Ok(None) => Ok(kind.into()),
-        // post.sh read a failed human_floor as no floor; the ask still goes to the judge.
-        Err(rc) => {
-            eprintln!("agent-ask post: the human_floor check failed (exit {rc}), so the ask keeps its kind");
-            Ok(kind.into())
-        }
+        None => Ok(kind.into()),
     }
 }
 
@@ -570,15 +566,9 @@ fn sets_check(p: &mut Post) -> Res<()> {
         apply_sets(p)?;
     }
     let named = format!("|{}|", p.sets);
+    let settings = crate::front::settings().ok();
     for k in settings_read(&p.check) {
-        if !sys::bash(
-            &["settings.sh"],
-            "settings_who_human \"$1\"",
-            &[&k],
-            &Opt::quiet(),
-        )
-        .ok()
-            || named.contains(&format!("|{k}="))
+        if !settings.as_ref().is_some_and(|s| s.who_human(&k)) || named.contains(&format!("|{k}="))
         {
             continue;
         }
@@ -598,6 +588,10 @@ fn apply_sets(p: &mut Post) -> Res<()> {
         return no(&format!("agent-ask post: --set has {} entries and --options {opts} options; one entry per option, empty for an option that sets nothing (a value holds no '|')", ss.len()), EX_BAD_CALL);
     }
     let mut notes: Vec<String> = p.option_notes.split('|').map(String::from).collect();
+    let settings = match crate::front::settings() {
+        Ok(s) => s,
+        Err(e) => return no(&format!("agent-ask post: --set: {e}"), EX_BAD_CALL),
+    };
     for (i, e) in ss.iter().enumerate() {
         if e.is_empty() {
             continue;
@@ -608,37 +602,14 @@ fn apply_sets(p: &mut Post) -> Res<()> {
                 EX_BAD_CALL,
             );
         };
-        if sys::bash(
-            &["settings.sh"],
-            "settings_locked \"$1\"",
-            &[k],
-            &Opt::quiet(),
-        )
-        .ok()
-        {
-            let words = sys::bash(
-                &["settings.sh"],
-                "settings_locked_words \"$1\"",
-                &[k],
-                &Opt::quiet(),
-            )
-            .out;
+        if settings.locked(k) {
             return no(
-                &format!("agent-ask post: --set: {}", words.trim_end_matches('\n')),
+                &format!("agent-ask post: --set: {}", settings.locked_words(k)),
                 EX_BAD_CALL,
             );
         }
-        let r = sys::bash(
-            &["settings.sh"],
-            "settings_check \"$1\" \"$2\"",
-            &[k, v],
-            &Opt::quiet(),
-        );
-        if !r.ok() {
-            return no(
-                &format!("agent-ask post: --set: {}", r.out.trim_end_matches('\n')),
-                EX_BAD_CALL,
-            );
+        if let Err(why) = settings.check(k, v) {
+            return no(&format!("agent-ask post: --set: {why}"), EX_BAD_CALL);
         }
         if notes.len() <= i {
             notes.resize(i + 1, String::new());
@@ -649,21 +620,42 @@ fn apply_sets(p: &mut Post) -> Res<()> {
     Ok(())
 }
 
-/// The pending ask (or the routed one whose sheet row is still open) that already carries `blocker`, the
-/// oldest first; one a reopen made is that ask again.
-fn blocker_ask(env: &Env, blocker: &str) -> Option<PathBuf> {
+/// The pending ask (or the routed one whose sheet row is still open) that already carries the post's
+/// blocker, the oldest first; one a reopen made is that ask again. With none, the answered one whose
+/// answer to the same question is still being carried out (`answer_holds`).
+fn blocker_ask(env: &Env, p: &Post) -> Option<PathBuf> {
     let reopen = env.ctx.s("REOPEN_RESUME");
-    files_with(env, &format!("blocker: {blocker}"))
+    files_with(env, &format!("blocker: {}", p.blocker))
         .into_iter()
         .filter_map(|f| {
             let a = env.ask(&f);
             let open = still_open(&a);
+            let stands = open || answer_holds(p, &a);
             let resume = a.get("resume");
-            (open && (resume.is_empty() || resume == reopen))
-                .then(|| (a.get("created").to_string(), f))
+            (stands && (resume.is_empty() || resume == reopen))
+                .then(|| (!open, a.get("created").to_string(), f))
         })
         .min()
-        .map(|(_, f)| f)
+        .map(|(_, _, f)| f)
+}
+
+/// A `--file-answer` post asks what `ask` was answered, and that answer is still being carried out
+/// (`route::answer_stands`): its asker is a script on any machine, and only this store knows the
+/// question was answered. The same question has the same options and names no capability the ask did
+/// not; its words carry counts that move. A session's post is never held, since it waits for its own answer.
+fn answer_holds(p: &Post, ask: &Ask) -> bool {
+    p.file_answer
+        && ask.get("options") == oneline(&p.options)
+        && names_every_capability(ask.get("context"), &p.context)
+        && route::answer_stands(ask)
+}
+
+/// Every human-only step `context` names is one the answered context named: joined reds each add theirs.
+fn names_every_capability(answered: &str, context: &str) -> bool {
+    let known = route::named_capabilities(answered);
+    route::named_capabilities(context)
+        .iter()
+        .all(|c| known.contains(c))
 }
 
 /// The ask still open: pending, or routed with its sheet row still open (`routed_stands`).
@@ -746,7 +738,7 @@ fn attended() -> bool {
 /// The session joined ask `file`: say so, then its id, or its answer with `--wait`.
 fn joined_reply(env: &Env, file: &Path, subj: &str, head: &str, wait: bool) -> Out {
     let a = env.ask(file);
-    let id = stem(file);
+    let id = agent_core::paths::file_stem(file);
     if a.routed() {
         eprintln!("agent-ask post: no ask filed: {head} is already an action on the human's sheet; ask {id} stands for it while the row is open, and closing the row answers it and tells this session.");
         return (String::new(), EX_BAD_CALL);
@@ -872,6 +864,9 @@ fn body(env: &Env, p: &Post, id: &str) -> String {
             rows.push((k, v));
         }
     }
+    if p.file_answer {
+        rows.push(("file_answer", "yes".into()));
+    }
     if !p.check.is_empty() {
         rows.push(("check", p.check.clone()));
         rows.push(("host", env.ctx.s("FLEET_HOST").into()));
@@ -956,7 +951,7 @@ fn human_work_options(env: &Env, file: &Path) -> Res<()> {
             .or_else(|e| no(&format!("agent-ask post: {e}"), EX_MISSING));
     }
     let _ = fs::remove_file(file);
-    no(&format!("agent-ask post: the ask could take {floor} off the queue, work the human asked for, and agent-queue cancels or drops it only on a drop or cancel answer: post it again with --options 'drop=<what dropping does>|keep=<what keeping does>'"), EX_BAD_CALL)
+    no(&format!("agent-ask post: the ask could take {floor} off the queue, work the human asked for, and agent-queue drops it only on a drop or cancel answer: post it again with --options 'drop=<what dropping does>|keep=<what keeping does>'"), EX_BAD_CALL)
 }
 
 /// The judge's first pass: a verdict that joins another ask, a knowledge route, a standing
@@ -985,7 +980,7 @@ fn judge_step(env: &Env, file: &Path, kind: &str, extra: &str, wait: bool) -> Ou
         let out = if wait {
             a.get("answer").to_string()
         } else {
-            stem(file)
+            agent_core::paths::file_stem(file)
         };
         return (format!("{out}\n"), 0);
     }
@@ -994,7 +989,7 @@ fn judge_step(env: &Env, file: &Path, kind: &str, extra: &str, wait: bool) -> Ou
 
 /// The id on stdout (the card first in an attended pane), or the answer with `--wait`.
 fn deliver(env: &Env, file: &Path, wait: bool) -> Out {
-    let id = stem(file);
+    let id = agent_core::paths::file_stem(file);
     if attended() {
         eprint!("{}", shown(env, &env.ask(file)));
         eprintln!("End your turn on this question and its numbered options as written above, never on 'filed as ask {id}'.");
@@ -1013,7 +1008,8 @@ fn ready(env: &Env, words: &[String]) -> Res<Post> {
         return no("agent-ask post: no question given", EX_BAD_CALL);
     }
     p.question = oneline(&p.question);
-    let max = usize::try_from(env.ctx.n("AGENT_ASK_QUESTION_MAX", 150)).unwrap_or(150);
+    let max = env.ctx.s("AGENT_ASK_QUESTION_MAX").trim().parse();
+    let max = max.unwrap_or(QUESTION_MAX);
     question_form(&p.question, max)?;
     resume_form(&p.resume, env.ctx.s("ASK_BIN"))?;
     if !p.options.is_empty() {
@@ -1082,6 +1078,34 @@ fn scope_question(p: &Post) -> bool {
             ))
 }
 
+/// The reply of a post whose blocker ask `shared` already carries, `held` let go before any wait; none
+/// when the session could not be added to it, so the post files its own.
+fn take_shared(env: &Env, p: &Post, shared: &Path, held: &mut Option<fs::File>) -> Option<Out> {
+    let theirs = env.ask(shared);
+    let id = theirs.get("id");
+    if answer_holds(p, &theirs) {
+        // No id on stdout: a caller that kept it would read this post as asked, and never ask again.
+        eprintln!("agent-ask post: no ask filed: blocker {} was answered \"{}\" in ask {id}, and that answer is still being carried out; post again once its board row is closed", p.blocker, theirs.get("answer"));
+        return Some((String::new(), EX_BAD_CALL));
+    }
+    // A join writes no set: line, and a set is positional against --options: a post whose set or options
+    // differ from the shared ask's would be dropped silently.
+    if set_would_drop(p, theirs.get("set"), theirs.get("options")) {
+        eprintln!(
+            "agent-ask post: blocker {} already has ask {id}, whose --options or --set differ from this post, and a join keeps the ask's own; post the same --options and --set to join it",
+            p.blocker
+        );
+        return Some((String::new(), EX_BAD_CALL));
+    }
+    if !p.owner.is_empty() && !attach_session(env, shared, &p.owner) {
+        return None;
+    }
+    add_context(env, shared, &p.context);
+    *held = None;
+    let head = format!("blocker {}", p.blocker);
+    Some(joined_reply(env, shared, "This blocker", &head, p.wait))
+}
+
 pub fn post(env: &Env, words: &[String]) -> Out {
     let p = match ready(env, words) {
         Ok(p) => p,
@@ -1098,29 +1122,9 @@ pub fn post(env: &Env, words: &[String]) -> Out {
             .open(env.root.join(".blocker.lock"))
             .ok()
             .filter(|f| f.lock().is_ok());
-        if let Some(shared) = blocker_ask(env, &p.blocker) {
-            // A join writes no set: line, and a set is positional against --options: a post whose set or options
-            // differ from the shared ask's would be dropped silently.
-            let theirs = env.ask(&shared);
-            if set_would_drop(&p, theirs.get("set"), theirs.get("options")) {
-                eprintln!(
-                    "agent-ask post: blocker {} already has ask {}, whose --options or --set differ from this post, and a join keeps the ask's own; post the same --options and --set to join it",
-                    p.blocker,
-                    theirs.get("id")
-                );
-                return (String::new(), EX_BAD_CALL);
-            }
-            let joined = p.owner.is_empty() || attach_session(env, &shared, &p.owner);
-            if joined {
-                add_context(env, &shared, &p.context);
-                drop(held);
-                return joined_reply(
-                    env,
-                    &shared,
-                    "This blocker",
-                    &format!("blocker {}", p.blocker),
-                    p.wait,
-                );
+        if let Some(shared) = blocker_ask(env, &p) {
+            if let Some(out) = take_shared(env, &p, &shared, &mut held) {
+                return out;
             }
         }
     }
@@ -1160,6 +1164,18 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn an_answered_context_covers_only_the_steps_it_named() {
+        let answered = "Red a capability: sudo-workstation What Red b capability: physical What";
+        assert!(names_every_capability(answered, "capability: physical"));
+        assert!(names_every_capability(answered, "no step"));
+        assert!(!names_every_capability(
+            answered,
+            "capability: outside-credential"
+        ));
+        assert!(!names_every_capability("no step", "capability: physical"));
+    }
 
     #[test]
     fn blocker_key_names_the_repo_and_cause() {

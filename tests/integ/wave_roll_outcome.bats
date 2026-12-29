@@ -97,12 +97,12 @@ HOOKS
   [ ! -e "$OUTCOME" ]
 }
 
-# The real project-name.sh, with the repo, the shipped tag ($1, empty for none) and the registry
+# The real project-name.sh, with the repo (CHECKOUT, else REPO), the shipped tag ($1, empty for none) and the registry
 # type (TYPE) stubbed; the type is there to prove project_version_owner does not read it.
 hooks() {
   cat > "$WAVE_ROLL_HOOKS" <<HOOKS
 . "$REPO_ROOT/.config/shared-hooks/project-name.sh"
-project_repo_path() { printf '%s' "$REPO"; }
+project_repo_path() { printf '%s' "${CHECKOUT:-$REPO}"; }
 project_release_version() { printf '%s' '$1'; }
 project_field() { [ "\$2" = type ] && printf '%s' '${TYPE:-}'; return 0; }
 project_release_tags_since() { printf '%s\n' '${SINCE_TAGS:-}'; }
@@ -156,6 +156,28 @@ shipped_at() { # $1=tag the app shipped; the sheet's open version is the same, s
   assert_output --partial 'would roll personal/demoapp: v1.0.0 -> v1.0.1 (tag v1.0.0'
 }
 
+@test "stats that cannot be read roll nothing and publish STALLED, never NOOP (ar-11373)" {
+  shipped_at v1.0.0
+  touch "$NOTES_FIXTURE/stats.fail"
+  run "$WAVE_ROLL"
+  run cat "$OUTCOME"
+  assert_output STALLED
+  run cat "$AGENTCTL_INBOX/activity.log"
+  assert_output --partial 'FAILED demoapp: cannot read its stats, so it is not rolled'
+  refute_output --partial 'released demoapp'
+}
+
+@test "stats past a pipe's size are read with no temp file: a full disk hides no automation = false (ar-11373)" {
+  shipped_at v1.0.0
+  jq -nc '[{profile: "personal", name: "demoapp", automation: false}, {profile: "x", name: "pad", pad: ("x" * 200000)}]' > "$NOTES_FIXTURE/stats.json"
+  # A full /tmp: with SIGXFSZ ignored, a file past 40 KB fails its write, as bash's here-string file did.
+  run bash -c 'trap "" XFSZ; ulimit -f 40; exec "$1"' _ "$WAVE_ROLL"
+  assert_success
+  refute_output --partial 'cannot create temp file'
+  run cat "$OUTCOME"
+  assert_output NOOP
+}
+
 @test "a tag that is not vX.Y.Z rolls nothing" {
   shipped_at v0.0.1-dev-baseline
   printf 'Version: v0.0.1 #draft\n' > "$LAB/README.md"
@@ -189,6 +211,43 @@ due() { # $1=due $2=backlog $3=bump [$4=cut]: the project's `release` facts in `
   grep -q 'projects --release demoapp --carry' "$NOTES_FIXTURE/calls.log"
   refute_output --partial 'FAILED'
   grep -q 'rolled demoapp v1.0.0 -> v1.0.1 (cadence 7d, minor' "$AGENTCTL_STATE_DIR/wave-roll/activity.log"
+}
+
+@test "a project whose checkout is missing here is never cadence-rolled, and the pass reads STALLED (ar-10536)" {
+  # ctl-hel1 held the fleet lease with no playground clone: no tag read, so the sheet looked like
+  # the owner and v0.6.0 rolled to v0.6.1 with nothing cut (2026-12-17).
+  due true false minor v1.1.0
+  export RELEASE_CUT_CONF="$SANDBOX/release-cut.json"
+  echo '{"demoapp": {}}' > "$RELEASE_CUT_CONF"
+  CHECKOUT="$SANDBOX/not-cloned-here" hooks ''
+  run "$WAVE_ROLL" --dry-run demoapp
+  assert_success
+  refute_output --partial 'would roll'
+  assert_output --partial "skip demoapp: due, but no checkout at $SANDBOX/not-cloned-here here, so its tags are unread"
+  run "$WAVE_ROLL" demoapp
+  assert_success
+  run cat "$OUTCOME"
+  assert_output STALLED
+  run cat "$AGENTCTL_STATE_DIR/wave-roll/activity.log"
+  assert_output --partial "due, but no checkout here, so their tags are unread and they were not rolled: demoapp at $SANDBOX/not-cloned-here"
+  refute_output --partial 'rolled demoapp'
+  # Not due, the same project is no stall: a quiet pass stays quiet.
+  rm -f "$OUTCOME"
+  due false false minor
+  run "$WAVE_ROLL" demoapp
+  assert_success
+  run cat "$OUTCOME"
+  refute_output STALLED
+  # NEGATIVE CONTROL: the same due project with its checkout here is cut on its cadence.
+  due true false minor v1.1.0
+  hooks ''
+  run "$WAVE_ROLL" --dry-run demoapp
+  assert_output --partial 'would roll personal/demoapp: v1.0.0 -> v1.1.1 (cadence 7d, minor, cut as v1.1.0'
+  # NEGATIVE CONTROL: with no clone here, a project release-window does not cut is the sheet's and rolls.
+  echo '{}' > "$RELEASE_CUT_CONF"
+  CHECKOUT="$SANDBOX/not-cloned-here" hooks ''
+  run "$WAVE_ROLL" --dry-run demoapp
+  assert_output --partial 'would roll personal/demoapp: v1.0.0 -> v1.1.1 (cadence 7d, minor, cut as v1.1.0'
 }
 
 @test "a cut logs the old window's score and the new window's commit" {

@@ -32,12 +32,12 @@ propose() {
   run "$TRIAGE" --answer "$id"
   assert_success
   grep -q 'the menu flickers after a match' "$HOME/.notes/outbox.md" && fail "the line is still in the outbox"
-  inbox | grep -q 'the menu flickers after a match' || fail "not in scratch's inbox: $(cat "$SHEET")"
+  grep -q 'the menu flickers after a match' <<<"$(inbox)" || fail "not in scratch's inbox: $(cat "$SHEET")"
   answer '{"n": 1, "action": "file", "rows": ["fix(ui): the menu flickers after a match #size/s"]}'
   run "$TRIAGE"
   assert_success
   grep -qx '1. \[scratch\] the menu flickers after a match' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
-  tasks | grep -q 'fix(ui): the menu flickers after a match' || fail "$(cat "$SHEET")"
+  grep -q 'fix(ui): the menu flickers after a match' <<<"$(tasks)" || fail "$(cat "$SHEET")"
 }
 
 @test "outbox: a drop answer takes the asked line out and files nothing; an answer naming no project leaves it" {
@@ -53,7 +53,8 @@ propose() {
   agent-ask answer "$menu" drop
   run "$TRIAGE" --answer "$menu"
   assert_success
-  grep -q 'menu flickers' "$HOME/.notes/outbox.md" && fail "a dropped line stayed"
+  grep -q 'menu flickers' <<<"$(notes outbox list)" && fail "a dropped line stayed"
+  grep -q 'not-work, ask .*menu flickers' <<<"$(notes outbox dropped)" || fail "not under ## Dropped with its why"
   jq -e 'select(.action == "dropped" and .text == "the menu flickers after a match")' "$HOME/.local/state/notes/ingest.jsonl" >/dev/null || fail "no dropped record"
   agent-ask answer "$lunch" nowhere
   run "$TRIAGE" --answer "$lunch"
@@ -73,7 +74,7 @@ propose() {
   assert_success
   assert_output --partial 'asked you 0'
   [ -z "$(the_ask 2>/dev/null)" ] || fail "an ask was posted: $(the_ask)"
-  inbox | grep -q 'the gun sound is off' || fail "the inbox line moved"
+  grep -q 'the gun sound is off' <<<"$(inbox)" || fail "the inbox line moved"
 }
 
 @test "outbox: over the per-sweep cap a line is held unrecorded, and the next sweep asks it" {
@@ -112,7 +113,7 @@ propose() {
   assert_failure 2
   run "$TRIAGE" --answer "$id"
   assert_success
-  inbox | grep -q 'the menu flickers after a match' || fail "$(cat "$SHEET")"
+  grep -q 'the menu flickers after a match' <<<"$(inbox)" || fail "$(cat "$SHEET")"
 }
 
 # A session's follow-up (`#from/<writer>`) is never filed with no model: the model sees the open
@@ -186,7 +187,7 @@ propose() {
   assert_success
   assert_output --partial 'filed 2'
   agent="$(agent_rows)"
-  grep -E 'pause menu flickers' "$agent" | grep -vq '#requested' || fail "a session row was stamped: $(cat "$agent")"
+  [ -n "$(grep -E 'pause menu flickers' "$agent" | grep -v '#requested')" ] || fail "a session row was stamped: $(cat "$agent")"
   grep -qE 'gun sound plays late .*#requested' "$agent" || fail "the human row lost its stamp: $(cat "$agent")"
   [ "$(jq -r 'select(.action == "filed" and (.text | test("#from/"))) | .want // "none"' "$HOME/.local/state/notes/ingest.jsonl")" = none ] || fail "a session filing named a channel"
 }
@@ -214,9 +215,11 @@ propose() {
   answer '{"n": 1, "action": "skip", "why": "no work"}' '{"n": 2, "action": "skip"}'
   run "$TRIAGE"
   assert_success
-  run cat "$HOME/.notes/outbox.md"
+  run notes outbox list
   refute_output --partial 'note to self'
   assert_output --partial 'a human thought'
+  run notes outbox dropped
+  assert_output --partial 'note to self'
   run jq -r 'select(.action == "dropped") | .from + " | " + .why' "$HOME/.local/state/notes/ingest.jsonl"
   assert_line 'outbox | model: no work'
 }
@@ -261,6 +264,8 @@ propose() {
   refute_output --partial 'empty state'
   run tasks
   refute_output --partial 'empty state'
+  run dropped
+  assert_output --partial 'a nicer empty state for the lobby #agent #from/ab12cd34 <!-- box:_ at:0 dropped: improvement: kept in scratch improvements.md'
   run grep -c 'could also' "$HOME/.notes/outbox.md"
   assert_output 0
   run cat "$PROJ/scratch/improvements.md"
@@ -329,6 +334,46 @@ propose() {
   assert_output --partial '- chore(ui): a nicer empty state for the lobby ('
   run jq -r 'select(.action == "improvement") | .why' "$HOME/.local/state/notes/ingest.jsonl"
   assert_output --partial 'intake gate'
+}
+
+# ar-11375, the 2026-12-20 sweep: home-config#2622 left a held After deploy step, triage kept it in
+# improvements.md, and nobody read what the merge had cut.
+@test "session line: a merged PR's after-deploy check is filed on a gated board, whether the model files it or calls it an improvement (ar-11375)" {
+  sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
+  sheet '- [ ] #agent #from/ar-10700 check(deploy): read rust jobs created_at to started_at over the #high #at/2099-12-21/2200 #needs/cluster #owner/agent\n  check(deploy): read rust jobs created_at to started_at over the 24 hours after the merge (left by o/home-config#2622)\n- [ ] #agent #from/ar-10701 check(deploy): the lobby page lists the new hosts #high #needs/cluster #owner/agent\n- [ ] #agent #from/ar-10703 check(deploy): the wall panel page, the tablet page and the phone page each list every new host once the rollout has finished on every node #high #at/2099-12-21/2200 #needs/cluster #owner/agent\n- [ ] #agent #from/ar-10702 chore(deploy): a nicer progress line #owner/agent\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["check(deploy): read rust jobs created_at to started_at over the 24 hours after the merge #low #why/upkeep #size/s"], "lane": "agent"}' \
+    '{"n": 2, "action": "improvement", "project": "scratch", "why": "not critical", "goal": "the page lists the new hosts", "check": "the page is read"}' \
+    '{"n": 3, "action": "improvement", "project": "scratch", "why": "not critical", "goal": "each page lists them", "check": "the pages are read"}' \
+    '{"n": 4, "action": "improvement", "project": "scratch", "why": "polish"}'
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 2'
+  assert_output --partial 'left in the inbox for the planner: '   # line 3: a row cut at its length would lose its hold
+  assert_output --partial 'improvements 1'
+  agent="$(agent_rows)"
+  grep -q 'check(deploy): read rust jobs created_at .*#at/2099-12-21/2200 #needs/cluster' "$agent" || fail "the held check is no row, or lost its hold or its machine: $(cat "$agent")"
+  grep -q 'check(deploy): the lobby page lists the new hosts .*#needs/cluster' "$agent" || fail "the check called an improvement is no row: $(cat "$agent")"
+  run inbox
+  assert_output --partial 'finished on every node #high #at/2099-12-21/2200 #needs/cluster'
+  run cat "$PROJ/scratch/improvements.md"
+  refute_output --partial 'check(deploy)'
+  assert_output --partial 'a nicer progress line'
+}
+
+# ar-10738: a line both the gate and improve refused was left in its Inbox, and no later sweep asked about it.
+@test "session line: a line the intake gate and improve both refuse leaves the Inbox in the same sweep (ar-10738)" {
+  sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
+  sheet '- [ ] check(scratch): verify ab12cd34 (plan ~/.claude/plans/ab12cd34.md): poll the log #agent #from/ab12cd34\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["check(scratch): verify ab12cd34 #normal #why/fault #size/s"], "lane": "agent"}'
+  assert_equal "$(inbox | grep -c 'verify ab12cd34')" 1
+  run "$TRIAGE"
+  assert_success
+  run inbox
+  refute_output --partial 'verify ab12cd34'
+  run dropped
+  assert_output --partial 'verify ab12cd34'
+  assert_output --partial 'and notes improve refuses it too'
+  [ ! -e "$PROJ/scratch/improvements.md" ] || fail "a plan pointer kept as an improvement"
 }
 
 # ar-9162, the 2026-12-11 22:02 sweep: ar-8824 (P2 of a plan) added its blocker from its item and
@@ -428,9 +473,10 @@ blocker_and_nice() {
 
 # ar-5824, the 2026-11-25 02:23 sweep: one session (sc-9, a row a plan filed) split its phase into
 # focus passes. The CI pass's title words are all the notes pass's (`CI` is under 3 letters), so the
-# writer's near-twin check folded it into the notes row, and the rest pass's #why/fault is no
-# urgent reason, so the gate kept it as an improvement.
-@test "session lines: each pass a plan phase split into files its own row on a gated board; an exact twin still joins, and polish from the phase or a fault from no plan row is still kept" {
+# writer's near-twin check folded it into the notes row, and the rest pass's reason is no urgent
+# one, so the gate kept it as an improvement. A normal fault the phase finds is a phase or an
+# improvement, never a pass (ar-10721).
+@test "session lines: each pass a plan phase split into files its own row on a gated board; an exact twin still joins, and polish or a normal fault from the phase or a fault from no plan row is still kept" {
   sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
   mkdir -p "$HOME/.local/state/notes"
   # an hour ago, inside KEEP_DAYS: a dated fixture ages out of the record on the first append
@@ -438,28 +484,32 @@ blocker_and_nice() {
   printf '%s\n' '{"ts":"'"$ts"'","action":"added","from":"scratch","to":"","lane":"agent","text":"feat(notes): P3 focus passes","id":"sc-9","by":"agent-queue","stage":"backlog","origin":"plan"}' \
     '{"ts":"'"$ts"'","action":"added","from":"scratch","to":"","lane":"agent","text":"fix(ui): the lobby","id":"sc-7","by":"agent-queue","stage":"backlog","origin":"agent-queue"}' \
     >"$HOME/.local/state/notes/ingest.jsonl"
-  sheet '- [ ] fix(notes): focus pass, notes: 32 rows, reds first #agent #from/sc-9\n- [ ] fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-9\n- [ ] fix(rest): focus pass, views and the rest: 43 rows, reds first #agent #from/sc-9\n- [ ] fix(notes): the notes focus pass once more #agent #from/sc-9\n- [ ] chore(ui): a nicer empty state for the lobby #agent #from/sc-9\n- [ ] fix(ui): the lobby list is slow #agent #from/sc-7\n' ''
+  sheet '- [ ] fix(notes): focus pass, notes: 32 rows, reds first #agent #from/sc-9\n- [ ] fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-9\n- [ ] fix(rest): focus pass, views and the rest: 43 rows, reds first #agent #from/sc-9\n- [ ] fix(notes): the notes focus pass once more #agent #from/sc-9\n- [ ] chore(ui): a nicer empty state for the lobby #agent #from/sc-9\n- [ ] fix(ui): the lobby list is slow #agent #from/sc-7\n- [ ] fix(hub): the clock shows the wrong hour #agent #from/sc-9\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(notes): focus pass over the 32 notes rows, reds first #high #why/runtime-fault #size/m"], "lane": "agent"}' \
     '{"n": 2, "action": "file", "rows": ["fix(ci): focus pass over the 65 CI rows, reds first #high #why/runtime-fault #size/m"], "lane": "agent"}' \
-    '{"n": 3, "action": "file", "rows": ["fix(views): focus pass over the 43 views rows, reds first #normal #why/fault #size/m"], "lane": "agent"}' \
+    '{"n": 3, "action": "file", "rows": ["fix(views): focus pass over the 43 views rows, reds first #normal #why/epic-turn #size/m"], "lane": "agent"}' \
     '{"n": 4, "action": "file", "rows": ["fix(notes): focus pass over the 32 notes rows, reds first #high #why/runtime-fault #size/m"], "lane": "agent"}' \
     '{"n": 5, "action": "file", "rows": ["chore(ui): a nicer empty state for the lobby #low #why/upkeep #size/s"], "lane": "agent"}' \
-    '{"n": 6, "action": "file", "rows": ["fix(ui): the lobby list is slow #normal #why/fault #size/s"], "lane": "agent"}'
+    '{"n": 6, "action": "file", "rows": ["fix(ui): the lobby list is slow #normal #why/fault #size/s"], "lane": "agent"}' \
+    '{"n": 7, "action": "file", "rows": ["fix(hub): the clock shows the wrong hour after midnight #normal #why/fault #size/s"], "lane": "agent"}'
   run "$TRIAGE"
   assert_success
-  assert_output --partial 'improvements 2'
+  assert_output --partial 'improvements 3'
+  # the rubric tells the model a plan phase's own pass is epic-turn, so a real one is not tagged fault and gated
+  grep -qF "a pass a plan phase's own session splits that phase into is epic-turn, not fault" "$NOTES_FIXTURE/prompt.txt" || fail "the fault reason does not send a plan phase's pass to epic-turn"
   agent="$(agent_rows)"
   grep -q 'focus pass over the 65 CI rows' "$agent" || fail "the CI pass was folded into the notes pass: $(cat "$agent")"
   grep -q 'focus pass over the 43 views rows' "$agent" || fail "the rest pass was gated: $(cat "$agent")"
   [ "$(grep -c 'focus pass over the 32 notes rows' "$agent")" = 1 ] || fail "$(cat "$agent")"
   [ "$(grep -c '<!-- id:' "$agent")" = 3 ] || fail "not one row per pass: $(cat "$agent")"
-  # NEGATIVE CONTROLS: the same pass filed twice joins its row; the phase's polish and a fault
-  # from a row no plan filed are gated.
+  # NEGATIVE CONTROLS: the same pass filed twice joins its row; the phase's polish, its normal
+  # fault and a fault from a row no plan filed are gated.
   grep -q '  was: fix(notes): the notes focus pass once more #agent #from/sc-9' "$agent" || fail "the exact twin did not join: $(cat "$agent")"
-  grep -q 'empty state\|lobby list' "$agent" && fail "the gate let them onto the board: $(cat "$agent")"
+  grep -q 'empty state\|lobby list\|wrong hour' "$agent" && fail "the gate let them onto the board: $(cat "$agent")"
   run cat "$PROJ/scratch/improvements.md"
   assert_output --partial 'a nicer empty state for the lobby'
   assert_output --partial 'the lobby list is slow'
+  assert_output --partial 'the clock shows the wrong hour'
   refute_output --partial 'focus pass'
   run jq -r 'select(.action == "dup") | .text' "$HOME/.local/state/notes/ingest.jsonl"
   refute_output --partial 'CI'
@@ -494,6 +544,18 @@ blocker_and_nice() {
   run inbox
   refute_output --partial 'notes: 32 rows'
   refute_output --partial '#from/sc-1'
+}
+
+# A systemd unit writes a line on every run, so its second line about one red is no sibling of its first (ar-11563).
+# Line 2 is a dup of line 1, the half route.sh judges; the row's half is notes-cli's (inbox_tests/closest.rs).
+@test "session lines: a systemd unit's second line on one red joins the row its first filed, a unit being no session" {
+  sheet '- [ ] fix(asks): the watch store-sync-fresh is red again #agent #from/ask-deliver@home.service\n- [ ] fix(asks): store-sync-fresh tripped once more and waits on a call #agent #from/ask-deliver@home.service\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["fix(asks): the watch store-sync-fresh is red again #high #why/runtime-fault #size/s"], "lane": "agent", "goal": "store-sync-fresh reads OK", "check": "the watch reads OK on two probes"}' \
+    '{"n": 2, "action": "dup", "line": 1, "why": "the same red"}'
+  run "$TRIAGE"
+  assert_success
+  refute_output --partial 'two lines of'
+  grep -q '  was: fix(asks): store-sync-fresh tripped once more' "$(agent_rows)" || fail "the second line did not join: $(cat "$(agent_rows)" "$HOME/.local/state/notes/ingest.jsonl")"
 }
 
 @test "session line: on a gated board a new epic whose rows the gate refuses is dropped again, never left with none" {
@@ -758,7 +820,7 @@ blocker_and_nice() {
 @test "epic proposal: an improvement verdict notes improve refuses as board work files the epic instead of leaving it for every later sweep to skip" {
   systems ui
   sheet '' ''
-  propose 'epic(ui): a pause menu the player can open #plan/menu-stuck-x'
+  propose 'epic(ui): a pause menu the player can open when stuck #plan/menu-x'
   answer '{"n": 1, "action": "improvement", "project": "scratch", "why": "polish"}'
   run "$TRIAGE"
   assert_success
@@ -767,8 +829,8 @@ blocker_and_nice() {
   assert_output --regexp 'epic\(ui\): a pause menu the player can open.*id:sc-[0-9]+'
   eid="$(grep -o 'epic(ui): a pause menu the player can open.*id:sc-[0-9]*' "$SHEET" | grep -o 'sc-[0-9]*$')"
   run events
-  assert_line --regexp "^dup \| $eid \| epic proposal: filed as new epic $eid; board work, not an improvement; model: polish \| .*#plan/menu-stuck-x"
-  refute_line --regexp '^left \| .*#plan/menu-stuck-x'
+  assert_line --regexp "^dup \| $eid \| epic proposal: filed as new epic $eid; board work, not an improvement; model: polish \| .*#plan/menu-x"
+  refute_line --regexp '^left \| .*#plan/menu-x'
   [ ! -e "$PROJ/scratch/improvements.md" ] || fail "kept as an improvement: $(cat "$PROJ/scratch/improvements.md")"
 }
 

@@ -3,14 +3,15 @@
 use super::*;
 
 impl App {
-    /// Whether the page shown draws a Boards read: the card tabs and Projects (the fleet state),
-    /// Log (its days, history and rundowns), Flow (done's merges by hour, `Boards::today`) and
-    /// Sessions' Sessions inner tab (the table's states); Runners and Shepherd read their own
-    /// (rule 10).
+    /// Whether the page shown draws a Boards read: Home and the Overview, Projects and Tasks (the fleet state),
+    /// Log (its days, history and changes), Flow (done's merges by hour, `Boards::today`),
+    /// Reports' Rundowns and Sessions' Sessions inner tab (the table's states); Runners and
+    /// Shepherd read their own (rule 10).
     pub(super) fn boards_shown(&self) -> bool {
         match self.tab {
-            Tab::Projects | Tab::Log | Tab::Flow => true,
-            t => t.cards() || (t == Tab::Sessions && self.sessions_inner == "sessions"),
+            Tab::Projects | Tab::Tasks | Tab::Log | Tab::Flow => true,
+            Tab::Reports => self.on.reports == "rundowns",
+            t => t.home_reads() || (t == Tab::Sessions && self.sessions_inner == "sessions"),
         }
     }
 
@@ -43,23 +44,12 @@ impl App {
     }
 
     /// fleet-bench writes no file to watch, so the Sessions tab reads it on the tick, and only
-    /// while it is shown: each read is three jq passes over the progress history.
+    /// while it is shown: each read is a `fleet-bench forecast --json` over the progress history.
     pub fn read_forecast(&mut self) {
         if self.forecast_read.want() {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
                 let _ = tx.send(Msg::Forecast(Box::new(Forecast::read())));
-            });
-        }
-    }
-
-    /// The outcome rows change once a night, so the ranked list is read only when its fold
-    /// opens and on `r` while it is open.
-    pub fn read_ranked(&mut self) {
-        if self.ranked_read.want() {
-            let (tx, runner) = (self.tx.clone(), self.runner.clone());
-            std::thread::spawn(move || {
-                let _ = tx.send(Msg::Ranked(outcomes::ranked(runner.as_ref())));
             });
         }
     }
@@ -78,25 +68,11 @@ impl App {
         }
     }
 
-    /// The Stack tab reads on entering, on `r`, and on the tick while it is shown once
-    /// `STACK_REFRESH` has passed: its stores (skills, hooks, rules) have no one file to watch.
-    pub fn read_stack(&mut self) {
-        if self.polls.stack.read.want() {
-            let (tx, runner) = (self.tx.clone(), self.runner.clone());
-            std::thread::spawn(move || {
-                let paths = hub_core::stack::Paths::from_env();
-                let s = hub_core::stack::read(&paths, runner.as_ref(), jobs::now());
-                let _ = tx.send(Msg::Stack(Box::new(s)));
-            });
-        }
-    }
-
     /// The tabs no file feeds read on entering and on `r`, and on the tick only once their refresh
     /// has passed.
     pub fn read_polled(&mut self, tab: Tab, tick: bool) {
         self.read_trader_due(tab);
         match tab {
-            Tab::Stack if !tick || self.polls.stack.due(STACK_REFRESH) => self.read_stack(),
             Tab::Settings if !tick || self.polls.settings.due(SETTINGS_REFRESH) => {
                 self.read_settings()
             }
@@ -148,7 +124,7 @@ impl App {
     /// view and on the tick while it shows, at most every `DELIVERABLES_REFRESH`, and on `r`.
     pub(super) fn read_deliverables_due(&mut self) {
         if self.tab == Tab::Projects
-            && self.pv.deliverables_shown(&self.tv)
+            && self.pv.deliverables_shown()
             && self
                 .deliverables_at
                 .is_none_or(|t| t.elapsed() >= DELIVERABLES_REFRESH)
@@ -273,7 +249,7 @@ impl App {
     }
 
     pub fn ladder_shown(&self) -> bool {
-        self.tab == Tab::Projects && self.pv.ladder_shown(&self.tv)
+        self.tab == Tab::Projects && self.pv.ladder_shown()
     }
 
     /// One `hub_core::stages::read` in a worker, unless one is already out.
@@ -306,7 +282,7 @@ impl App {
     }
 
     pub fn coverage_shown(&self) -> bool {
-        self.tab == Tab::Projects && self.pv.coverage_shown(&self.tv)
+        self.tab == Tab::Projects && self.pv.coverage_shown()
     }
 
     /// One `hub_core::departments::read` in a worker, unless one is already out.
@@ -659,17 +635,14 @@ impl App {
         }
     }
 
-    /// Log reads only what its shown inner tab draws (dashboards rule 10; the day, changes and
-    /// rundowns come with the board files).
+    /// Log reads only what its shown inner tab draws (dashboards rule 10; the day and changes
+    /// come with the board files).
     pub(super) fn read_log_tab(&mut self) {
         let shown = hub_core::layout::inner_tab(innertabs::of("log"), Some(self.log_inner));
         for name in shown.map_or(&[][..], |i| i.sections) {
             match *name {
                 "work" => self.read_work(),
                 "actions" => self.read_actions(),
-                "verdicts" => self.read_fleet(),
-                "forecast" => self.read_forecast(),
-                "ranked" => self.read_ranked(),
                 _ => {}
             }
         }
@@ -831,6 +804,7 @@ impl App {
         match self.sessions_inner {
             "runners" => self.read_fleet_shown(),
             "shepherd" => self.read_shepherd(),
+            "lanes" => self.read_lanes(),
             _ => {
                 self.read_forecast();
                 self.read_sessions();
@@ -875,11 +849,16 @@ impl App {
         match self.sessions_inner {
             "runners" => self.fleet = Some(hub_core::fleet::files(&paths)),
             "shepherd" => self.shepherd_once(),
+            "lanes" => {
+                self.polls
+                    .lanes
+                    .got(hub_core::kept::read::<hub_core::agent_lanes::Lanes>());
+            }
             _ => {}
         }
     }
 
-    /// The flow strip's inbox and agent backlog are fleet-bench's snapshot, a file with no watch on it: read
+    /// The flow strips, ages and link moves are fleet-bench's snapshot, a file with no watch on it: read
     /// on entering Home or Queue, on `r` and on the tick while one is shown, with the stages and their holds.
     pub fn read_pipeline(&mut self) {
         if self.pipeline_read.want() {
@@ -1048,23 +1027,10 @@ impl App {
         let tx = self.tx.clone();
         let (runner, gather) = (self.runner.clone(), self.seams.gather);
         std::thread::spawn(move || {
-            let ctx = action_table::Ctx {
-                gather,
-                ..action_table::Ctx::new(runner.as_ref())
-            };
-            let def = action_table::find(&name);
-            let r = def
-                .as_ref()
-                .ok_or_else(|| format!("no action {name}"))
-                .and_then(|d| {
-                    action_table::run(d, &action_table::Args::new(), true, &ctx)
-                        .map_err(String::from)
-                });
-            let action = def.map_or_else(
-                || "action.refused".into(),
-                |d| action_table::audit_action(&d),
-            );
-            audited(entry(&action, ""), &r);
+            let actor = hub_core::audit::local_actor();
+            let ctx = table_ctx(runner.as_ref(), gather, &actor);
+            let r = action_table::run_named(&name, &action_table::Args::new(), true, &ctx)
+                .map_err(String::from);
             let _ = tx.send(Msg::Acted(said(&name, r)));
         });
     }
@@ -1078,22 +1044,13 @@ impl App {
         let tx = self.tx.clone();
         let (runner, gather) = (self.runner.clone(), self.seams.gather);
         std::thread::spawn(move || {
-            let ctx = action_table::Ctx {
-                gather,
-                ..action_table::Ctx::new(runner.as_ref())
-            };
+            let actor = hub_core::audit::local_actor();
+            let ctx = table_ctx(runner.as_ref(), gather, &actor);
             let mut args = action_table::Args::new();
             args.insert("target".into(), target.clone());
             args.extend(account.clone().map(|a| ("account".to_string(), a)));
-            let r = action_table::find(a.name())
-                .ok_or_else(|| format!("no action {}", a.name()))
-                .and_then(|def| action_table::run(&def, &args, true, &ctx).map_err(String::from));
+            let r = action_table::run_named(a.name(), &args, true, &ctx).map_err(String::from);
             queuedue::forget_memo(runner.as_ref());
-            let action = format!("session.{}", hub_core::audit::past(a.name()));
-            audited(
-                entry(&action, &target).to(serde_json::json!({ "account": account })),
-                &r,
-            );
             let r = said(&label, r);
             let _ = tx.send(Msg::Acted(r));
         });
@@ -1129,7 +1086,6 @@ impl App {
     pub(super) fn queue_act(
         &mut self,
         label: String,
-        e: hub_core::audit::Entry,
         f: impl FnOnce(&dyn Runner) -> Result<String, String> + Send + 'static,
     ) {
         self.qv.running = Some(label.clone());
@@ -1139,7 +1095,6 @@ impl App {
         std::thread::spawn(move || {
             let r = f(runner.as_ref());
             queuedue::forget_memo(runner.as_ref());
-            audited(e, &r);
             let r = said(&label, r);
             let _ = tx.send(Msg::QueueActed(r));
         });
@@ -1159,6 +1114,8 @@ impl App {
         if self.tasks_read.done() {
             self.read_tasks();
         }
+        self.open_wanted();
+        self.want_proj_page();
         self.read_sprint_due();
     }
 
@@ -1177,6 +1134,13 @@ impl App {
                 ))));
             });
         }
+    }
+
+    /// The Flow rail's reads: the snapshot (strips, ages, link moves) and the board feed (its inbox
+    /// and Board counts).
+    pub fn read_rail(&mut self) {
+        self.read_pipeline();
+        self.read_tasks();
     }
 
     /// Home's reads beside the fleet state: the human-sheet rows, the proposals and, at most
@@ -1224,7 +1188,7 @@ impl App {
     }
 
     /// Queue a fix for the first bad area not queued yet (`hometab::next_fix`), through the
-    /// same `agent-queue add` agent-web's Queue a fix posts to.
+    /// same `item-add` row agent-web's Queue a fix posts to.
     pub(super) fn queue_fix(&mut self) {
         let Some((name, fix)) = self
             .night
@@ -1236,18 +1200,15 @@ impl App {
         };
         self.fixes.insert(name.clone(), None);
         let (tx, runner) = (self.tx.clone(), self.runner.clone());
+        let gather = self.seams.gather;
         std::thread::spawn(move || {
-            let add = hub_core::queue::Add {
-                project: fix.project.into(),
-                item_text: fix.item_text,
-                ..Default::default()
-            };
-            let r = hub_core::queue::add(runner.as_ref(), &add).map(|o| o.trim().to_string());
+            let args = action_table::Args::from([
+                ("project".into(), fix.project.into()),
+                ("task".into(), fix.item_text),
+            ]);
+            let r =
+                run_table(runner.as_ref(), gather, "item-add", &args).map(|o| o.trim().to_string());
             queuedue::forget_memo(runner.as_ref());
-            audited(
-                entry("queue.added", &add.project).to(serde_json::json!({ "task": add.item_text })),
-                &r,
-            );
             let _ = tx.send(Msg::FixQueued(name, r));
         });
     }
@@ -1289,7 +1250,7 @@ impl App {
         self.read_cards();
     }
 
-    /// The open card's name and stage; None on the list or with All open.
+    /// The open card's name and stage; None on the list or with every project's rows open.
     pub fn open_card(&self) -> Option<(String, String)> {
         opened(&self.pv, &self.tv, self.cards().cards)
     }
@@ -1385,14 +1346,21 @@ impl App {
         )
     }
 
-    /// Open the project a `hub tab projects <name>` named, once the cards are read.
+    /// Open the project a `hub tab projects <name>` named, once the cards, the queue that orders
+    /// them and the feed that lists the sprint windows have all answered. The caller asks for the
+    /// project's page (`want_proj_page`): `--once` has read it already.
     pub(super) fn open_wanted(&mut self) {
-        if self.projects.is_none() {
+        if self.projects.is_none() || self.queue.is_none() || self.tasks.is_none() {
             return;
         }
         if let Some(name) = self.pv.want.take() {
             let cards = self.cards().cards;
             self.pv.go(&mut self.tv, &cards, &name);
+            // A name that is no project searches every project's rows, which are Tasks'; the
+            // projects are read, so the switch needs none of `go`'s reads.
+            if self.tab == Tab::Projects && self.pv.open && self.tv.project.is_none() {
+                self.tab = Tab::Tasks;
+            }
             self.scroll = 0;
             self.read_deliverables_due();
             self.read_ladder_due();
@@ -1407,10 +1375,9 @@ impl App {
         self.tv.said = None;
         let tx = self.tx.clone();
         let runner = self.runner.clone();
+        let gather = self.seams.gather;
         std::thread::spawn(move || {
-            let e = w.audit_entry(&hub_core::audit::local_actor(), "hub");
-            let r = hub_core::tasks::apply(runner.as_ref(), &w);
-            audited(e, &r);
+            let r = run_table(runner.as_ref(), gather, "board-write", &w.action_args());
             let _ = tx.send(Msg::TasksActed(said(&label, r)));
         });
     }
@@ -1418,36 +1385,42 @@ impl App {
     /// Toggle one project's focus in a worker; the answer comes back like a board write.
     pub(super) fn prio_act(&mut self, profile: String, name: String, value: &'static str) {
         let label = format!("{name} prio {value}");
-        self.tv.running = Some(label.clone());
-        self.tv.said = None;
-        let tx = self.tx.clone();
-        let runner = self.runner.clone();
-        std::thread::spawn(move || {
-            let r = hub_core::projects::set_prio(runner.as_ref(), &profile, &name, value, None);
-            audited(
-                entry("project.prio-set", &name).to(serde_json::json!({ "prio": value })),
-                &r,
-            );
-            let _ = tx.send(Msg::TasksActed(said(&label, r)));
-        });
+        let args = action_table::Args::from([
+            ("profile".into(), profile),
+            ("target".into(), name),
+            ("prio".into(), value.into()),
+        ]);
+        self.project_act(label, "project-focus", args);
     }
 
     /// Pause or reopen one project's intake in a worker; the answer comes back like a board write.
     pub(super) fn intake_act(&mut self, profile: String, name: String, value: &'static str) {
         let label = format!("{name} intake {value}");
+        let args = action_table::Args::from([
+            ("profile".into(), profile),
+            ("target".into(), name),
+            ("field".into(), "intake".into()),
+            ("value".into(), value.into()),
+        ]);
+        let def = action_table::find("project-switch").expect("project-switch row");
+        let e = crate::actmenu::Entry::row(&def, args).named(label);
+        self.pv.menu = crate::actmenu::Menu::new("project", vec![e]).armed(def.name);
+        self.scroll = 0;
+    }
+
+    pub(super) fn project_act(
+        &mut self,
+        label: String,
+        name: &'static str,
+        args: action_table::Args,
+    ) {
         self.tv.running = Some(label.clone());
         self.tv.said = None;
         let tx = self.tx.clone();
         let runner = self.runner.clone();
+        let gather = self.seams.gather;
         std::thread::spawn(move || {
-            let r =
-                hub_core::projects::set_switch(runner.as_ref(), &profile, &name, "intake", value);
-            audited(
-                entry("settings.project-set", &name).to(
-                    serde_json::json!({ "profile": profile, "field": "intake", "value": value }),
-                ),
-                &r,
-            );
+            let r = run_table(runner.as_ref(), gather, name, &args);
             let _ = tx.send(Msg::TasksActed(said(&label, r)));
         });
     }
@@ -1460,11 +1433,25 @@ impl App {
             });
         }
         // Apart from the gather, so a slow status feed never holds the Prometheus numbers; the
-        // answer is kept for `providers::KEEP_SECS`, so most of these reads are a file read.
+        // answer is kept for `Providers`' `Kept::KEEP_SECS`, so most of these reads are a file read.
         if self.polls.providers.read.want() {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(Msg::Providers(Box::new(hub_core::providers::read())));
+                let _ = tx.send(Msg::Providers(Box::new(hub_core::kept::read::<
+                    hub_core::providers::Providers,
+                >())));
+            });
+        }
+    }
+    /// Sessions' Lanes: fleet-bench's canary grades joined with its real work. The answer is
+    /// kept for `Lanes`' `Kept::KEEP_SECS`, so most of these reads are a file read.
+    pub fn read_lanes(&mut self) {
+        if self.polls.lanes.read.want() {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::Lanes(Box::new(hub_core::kept::read::<
+                    hub_core::agent_lanes::Lanes,
+                >())));
             });
         }
     }

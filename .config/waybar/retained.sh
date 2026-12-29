@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034 # the RETAINED* results are read by the chip that sources this
 # retained.sh: the newest retained agents/<host>/summary/<kind> document agent-mqtt-publish sends, for the
-# chips that lay one out (needs.sh: overview, projects.sh: projects, chain.sh: bar). Sourced. A host that left the fleet
+# chips that lay one out (needs.sh: overview, projects.sh: projects, chain.sh, fleet_switch.sh and health.sh: bar). Sourced. A host that left the fleet
 # lease keeps its last retained copy, so the newest `as_of` wins; each line is parsed alone, so one host's
 # broken payload hides no other's document. The broker is the one the publisher sends to, from its env file.
 
@@ -39,4 +39,41 @@ retained_newest() {
   RETAINED_AS_OF="$(jq -r '.doc.as_of // 0 | floor' <<< "$RETAINED")"
   age=$(( ${RETAINED_NOW:-$(date +%s)} - RETAINED_AS_OF ))
   ((age <= RETAINED_STALE_SECS)) || { RETAINED_WHY="the newest $3 is $((age / 60))m old (from $RETAINED_HOST)"; return 1; }
+}
+
+# The lease holder sends summary/bar every minute (agent-mqtt-bar.timer, `agent-mqtt-publish --bar`), so
+# three missed sends is a stopped publisher, not a slow one.
+BAR_STALE_SECS=180
+# The chips that read summary/bar tick together: the first takes the broker read under the lock and the
+# rest take its copy while it is this young, so a tick is one read, not one per chip.
+BAR_SHARE_SECS=10
+# A chip waits this long for another chip's read before it reads on its own.
+BAR_LOCK_SECS=5
+
+# retained_bar -> rc 0 with BAR_DOC (the newest summary/bar document) and BAR_AS_OF; rc 1 with
+# RETAINED_WHY. The shared copy is "ok <as_of>" then the document, or "no <why>"; a young one is read as
+# it is (mv replaces it whole), an old one is re-read under the lock.
+# Env: CHAIN_CACHE (the copy), CHAIN_NOW (the clock).
+retained_bar() {
+  local cache="${CHAIN_CACHE:-${XDG_RUNTIME_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}/waybar-chain.$UID}" status='' at='' lock
+  BAR_DOC='' BAR_AS_OF=0
+  if ! _bar_fresh "$cache"; then
+    exec {lock}>"$cache.lock"
+    flock -w "$BAR_LOCK_SECS" "$lock" || true
+    _bar_fresh "$cache" || { _bar_read > "$cache.tmp.$$"; mv -f "$cache.tmp.$$" "$cache"; }
+    exec {lock}>&-
+  fi
+  { read -r status at; IFS= read -rd '' BAR_DOC; } < "$cache"
+  RETAINED_WHY="${at:-cannot read the shared copy $cache}"
+  [ "$status" = ok ] || return 1
+  BAR_AS_OF="$at"
+}
+_bar_fresh() { ((EPOCHSECONDS - $(stat -c %Y "$1" 2>/dev/null || echo 0) <= BAR_SHARE_SECS)); }
+_bar_read() {
+  local RETAINED_STALE_SECS=$BAR_STALE_SECS RETAINED_NOW="${CHAIN_NOW:-$EPOCHSECONDS}"
+  if retained_newest bar '.as_of | type == "number"' summary/bar; then
+    printf 'ok %s\n%s\n' "$RETAINED_AS_OF" "$(jq -c .doc <<< "$RETAINED")"
+  else
+    printf 'no %s\n' "$RETAINED_WHY"
+  fi
 }

@@ -55,6 +55,61 @@ allowed() { assert_success; assert_output ""; }
   allowed
 }
 
+@test "a bounded sample, a counted for whose sleeps total at most 600 s, is allowed (ar-11898)" {
+  run fg 'for i in $(seq 1 12); do r=$(gh run list --json databaseId); [ -n "$r" ] && break; sleep 10; done'
+  allowed
+  run fg $'# Forgejo sends no event: one bounded sample loop\nCADENCE=20; for i in $(seq 1 26); do s=$(curl -s x); [ "$s" = ok ] && break; sleep $CADENCE; done'
+  allowed
+  run fg 'w=60; for i in 1 2 3 4; do sleep ${w}; gh run view 5 && break; done'
+  allowed
+  run fg 'for n in {1..55}; do curl -sf x && break; sleep 10; done'
+  allowed
+  run fg 'for ((i=0; i<30; i++)); do curl -sf localhost:8080/health && break; sleep 0.5; done'
+  allowed
+  run fg 'for i in 1 2 3; do x && break; sleep 1m; done'
+  allowed
+}
+
+@test "a for poll past 600 s, or whose count or sleep the command does not fix, is still denied" {
+  run fg 'for i in {1..100}; do x && break; sleep 10; done'
+  denied
+  run fg 'for i in $(seq $N); do x && break; sleep 5; done'
+  denied
+  run fg 'for i in 1 2 3; do x && break; sleep $W; done'
+  denied
+  run fg 'W=5; W=900; for i in 1 2; do x && break; sleep $W; done'
+  denied
+  run fg 'for ((;;)); do x && break; sleep 1; done'
+  denied
+  run fg 'for f in *; do x && break; sleep 1; done'
+  denied
+  # A nested loop multiplies the count, and a sleep that changes per pass is not one length.
+  run fg 'for i in $(seq 1 30); do for j in $(seq 1 30); do x && break; sleep 10; done; done'
+  denied
+  run fg 'for ((i=0; i<30; i--)); do x && break; sleep 1; done'
+  denied
+  run fg 'for ((i=0; i<30; )); do x && break; sleep 1; done'
+  denied
+  run fg 'W=1; for i in 1 2 3; do x && break; sleep $W; ((W*=100)); done'
+  denied
+  run fg 'W=1; for i in 1 2 3; do x && break; sleep $W; W+=0; done'
+  denied
+}
+
+# The Monitor tool reaches the hook as a Bash call that carries Monitor's own timeout_ms.
+mon() { jq -nc --arg c "$1" '{tool_name:"Bash", tool_input:{command:$c, description:"d", timeout_ms:300000}}' | python3 "$GUARD"; }
+
+@test "a Monitor wait, as the live hook sees it, is allowed; its pgrep -f wait is still denied (ar-11898)" {
+  run mon 'until id=$(gh run list --json databaseId --jq ".[0].databaseId") && [ -n "$id" ]; do sleep 30; done; echo "run $id"'
+  allowed
+  run mon "tail -f $BATS_TEST_TMPDIR/tasks/b1.output | grep --line-buffered done"
+  allowed
+  run mon 'while pgrep -f "agent-land 7193" >/dev/null; do sleep 15; done'
+  denied
+  run fg 'until id=$(gh run list --json databaseId --jq ".[0].databaseId") && [ -n "$id" ]; do sleep 30; done'
+  denied
+}
+
 @test "loops that do not sleep, and while-read with a sleep, are allowed" {
   run fg 'git ls-files | while read -r f; do wc -l "$f"; done'
   allowed

@@ -61,8 +61,8 @@ in_pane() {
 @test "ensure from either world opens playground and dotfiles on hub" {
   "$TMX" ensure lab unity-core-playground
   "$TMX" ensure lab dotfiles
-  sessions_of hub | grep -qxF unity-core-playground || fail "playground is not on hub"
-  sessions_of hub | grep -qxF dotfiles || fail "dotfiles is not on hub"
+  grep -qxF unity-core-playground <<<"$(sessions_of hub)" || fail "playground is not on hub"
+  grep -qxF dotfiles <<<"$(sessions_of hub)" || fail "dotfiles is not on hub"
   [ -z "$(sessions_of lab)" ] || fail "lab holds a session the human opened: $(sessions_of lab)"
 }
 
@@ -96,7 +96,7 @@ in_pane() {
   in_pane hub dotfiles "cd $(printf '%q' "$HOME/.dotfiles") && $(printf '%q' "$AQ") add --running --project dotfiles --slug hand 'by hand'"
   f="$(ls "$AGENT_QUEUE_DIR"/running/*-hand.md)"
   assert_equal "$(field "$f" session)" ''
-  "$AQ" cancel hand
+  "$AQ" drop hand
   "$REAL_TMUX" -L hub has-session -t =dotfiles || fail "cancel killed hub dotfiles"
 }
 

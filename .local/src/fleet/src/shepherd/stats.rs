@@ -2,16 +2,20 @@
 //! publishes and the hub reads in process through [`Reader`]), `stuck` (the Sentinel watch
 //! shepherd-stuck's check), `passes [n]` and `budget <task text>`. Each reads the ledger as it is
 //! and writes nothing. The settings, the live sessions and tmux are read through their own homes:
-//! settings.sh, live-sessions.sh and the tmux server.
+//! agent_core::settings, agent-core's `live` and the tmux server.
 
 use super::budget::size_of;
 use super::conf;
 use super::ledger::die;
 use super::sys::{self, cmd};
-use crate::acct::accounts::env_set;
-use crate::acct::park::sys::bridge_out;
-use crate::json::Value;
+use crate::env_set;
+use crate::json::{count as num, str_or_null, Value};
+use agent_core::settings::{Paths, Settings};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// Minutes a due line may wait for its pass before the shepherd reads as stuck.
+const STUCK_MIN: i64 = 60; // mechanism: the watch shepherd-stuck trips past an hour with no pass
 
 /// The due lines that start a pass on the next run, past the debounce: a red (nightly, shared,
 /// infra, a tripped watch), a STALLED row (past fleet-sessions' stall threshold already) and a
@@ -28,10 +32,12 @@ pub fn urgent_re() -> String {
     env_set("FLEET_SHEPHERD_URGENT_RE").unwrap_or_else(|| URGENT_RE.to_string())
 }
 
-/// The ledger and the checkout's `.local` (its `lib/` holds settings.sh and live-sessions.sh).
+/// The ledger and where the settings layer lives, its registry read once, on the first setting a
+/// verb needs.
 pub struct Reader {
-    local: PathBuf,
     ledger: PathBuf,
+    settings_at: Paths,
+    settings: OnceLock<Result<Settings, String>>,
 }
 
 /// `.pass`: `<id> <start epoch> <due count> <pane>`, split as `read -r` splits it.
@@ -57,7 +63,12 @@ pub(super) fn read_pass(ledger: &Path) -> Pass {
 
 impl Reader {
     pub fn new(local: PathBuf, ledger: PathBuf) -> Reader {
-        Reader { local, ledger }
+        let settings_at = Paths::from_env(&agent_core::settings::checkout(&local));
+        Reader {
+            ledger,
+            settings_at,
+            settings: OnceLock::new(),
+        }
     }
 
     /// The ledger the shepherd writes: FLEET_SHEPHERD_DIR, else the shepherd store
@@ -75,46 +86,42 @@ impl Reader {
         self.ledger.join(name)
     }
 
-    fn lib(&self, name: &str) -> PathBuf {
-        self.local.join("lib").join(name)
-    }
-
-    /// The setting runner.shepherd.FLEET_SHEPHERD_<key>, read when a verb needs it.
-    fn setting(&self, key: &str) -> Result<String, String> {
-        let full = format!("runner.shepherd.FLEET_SHEPHERD_{key}");
-        bridge_out(&self.lib("settings.sh"), "settings_require", &[&full], &[])
-            .ok_or_else(|| format!("no readable value for {full}"))
-    }
-
-    fn minutes(&self, key: &str) -> Result<i64, String> {
-        let v = self.setting(key)?;
-        v.trim().parse().map_err(|_| {
-            format!("runner.shepherd.FLEET_SHEPHERD_{key} is {v:?}, not whole minutes")
-        })
+    /// The setting runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN, read when a verb needs it. Its error is
+    /// one line: it lands in a one-line field of the hub's shepherd card.
+    fn debounce_min(&self) -> Result<i64, String> {
+        const KEY: &str = "runner.shepherd.FLEET_SHEPHERD_DEBOUNCE_MIN";
+        let v = self
+            .settings
+            .get_or_init(|| Settings::load(self.settings_at.clone()))
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|s| s.get(KEY))
+            .map_err(|e| format!("no readable value for {KEY}: {}", e.replace('\n', "; ")))?;
+        v.trim()
+            .parse()
+            .map_err(|_| format!("{KEY} is {v:?}, not whole minutes"))
     }
 
     fn pass(&self) -> Pass {
         read_pass(&self.ledger)
     }
 
-    /// The registry file of the live claude holding session `id`, in any account.
-    fn entry(&self, id: &str) -> Option<Value> {
-        let rows = bridge_out(&self.lib("live-sessions.sh"), "live_session_rows", &[], &[])?;
-        let f = rows.lines().find_map(|l| {
-            let mut c = l.split('\t');
-            let f = c.next()?;
-            (c.nth(1)? == id).then(|| f.to_string())
-        })?;
-        Some(crate::json::parse(&sys::slurp(Path::new(&f))).unwrap_or(Value::Null))
+    /// The registry file of the live claude holding session `id`, in any account; Err when the
+    /// registry cannot be read, so the session is unseen, not gone.
+    fn entry(&self, id: &str) -> std::io::Result<Option<Value>> {
+        let row = agent_core::live::rows()?.into_iter().find(|r| r.sid == id);
+        Ok(row.map(|r| crate::json::parse(&sys::slurp(&r.file)).unwrap_or(Value::Null)))
     }
 
     /// The pass session's claude status (idle, busy, shell, waiting), `gone` when no live claude
-    /// holds it, empty when its registry file reads as no object.
+    /// holds it, `unknown` when the registry cannot be read (readers take it for a pass still working
+    /// until PASS_MAX_MIN, and `replace_pass` leaves its live pane alone), empty when its registry file reads as no object.
     pub fn status(&self, id: &str) -> String {
         match self.entry(id) {
-            None => "gone".into(),
-            Some(Value::Null) => String::new(),
-            Some(e) => match e.at("status") {
+            Err(_) => "unknown".into(),
+            Ok(None) => "gone".into(),
+            Ok(Some(Value::Null)) => String::new(),
+            Ok(Some(e)) => match e.at("status") {
                 Value::Null | Value::Bool(false) => "idle".into(),
                 Value::Str(s) => s.to_string(),
                 v => v.to_json(),
@@ -144,6 +151,8 @@ impl Reader {
             .collect();
         let at = self
             .entry(id)
+            .ok()
+            .flatten()
             .and_then(|e| e.at("tmux").as_str().map(str::to_string))
             .unwrap_or_default();
         let found = if at.is_empty() {
@@ -182,10 +191,10 @@ impl Reader {
         let n = |w: &str| num(verbs.iter().filter(|v| *v == w).count());
         let due_text = sys::slurp(&self.file(".due"));
         let due = lines(&due_text);
-        let due_lines: Vec<&str> = split_lines(&due_text).map(cut4).collect();
-        let unhandled = due_lines
+        let due_rows = due_rows(&due_text);
+        let unhandled = due_rows
             .iter()
-            .filter(|l| l.starts_with("unhandled: "))
+            .filter(|(_, l)| l.starts_with("unhandled: "))
             .count();
         let streak = split_lines(&sys::slurp(&self.file(".unhandled")))
             .map(|l| awk_num(l.split('\t').nth(1).unwrap_or("")))
@@ -196,7 +205,7 @@ impl Reader {
             .count();
         let start = pstart.or(lstart);
         let age = start.map(|s| now as f64 - s);
-        let stuck_why = self.stuck_why(due, &due_lines, age, streak)?;
+        let stuck_why = self.stuck_why(due, &due_rows, now as f64, start, streak)?;
         let fnum = |v: Option<f64>| v.map_or(Value::Null, Value::Num);
         Ok(Value::obj(vec![
             ("state", num(due)),
@@ -212,14 +221,14 @@ impl Reader {
             ("takeovers_failed_24h", n("takeover-failed")),
             ("passes_24h", num(passes_24h)),
             ("pass_running", Value::Bool(!pass.id.is_empty())),
-            ("pass_id", opt(&pass.id)),
-            ("pass_status", opt(&st)),
+            ("pass_id", str_or_null(&pass.id)),
+            ("pass_status", str_or_null(&st)),
             ("pass_age_s", fnum(pstart.map(|p| now as f64 - p))),
             ("attach", attach),
             ("last_pass_epoch", fnum(start)),
             ("last_pass_age_s", fnum(age)),
-            ("last_pass_id", opt(lid)),
-            ("last_verdict", opt(lverdict)),
+            ("last_pass_id", str_or_null(lid)),
+            ("last_verdict", str_or_null(lverdict)),
             ("stuck", Value::Bool(stuck_why.is_some())),
             ("stuck_why", stuck_why.map_or(Value::Null, Value::Str)),
         ]))
@@ -253,25 +262,25 @@ impl Reader {
         format!("tmux -L {server} attach -t {target}")
     }
 
-    /// Why the shepherd reads as stuck: lines due with no pass started for longer than the stuck
-    /// minutes, or an unhandled due line at two checks in a row. The minutes are read only here:
-    /// nothing due, or no pass on record, needs no setting.
+    /// Why the shepherd reads as stuck: a due line past the stuck minutes with no pass started
+    /// ([`Reader::late`]), or an unhandled due line at two checks in a row.
     fn stuck_why(
         &self,
         due: usize,
-        due_lines: &[&str],
-        age: Option<f64>,
+        rows: &[(f64, &str)],
+        now: f64,
+        start: Option<f64>,
         streak: f64,
     ) -> Result<Option<String>, String> {
-        let late = match age {
+        let late = match start {
             _ if due == 0 => false,
             None => true,
-            Some(a) => a > self.stuck_min(due_lines)? as f64 * 60.0,
+            Some(s) => self.late(rows, now, s)?,
         };
         Ok(if late {
-            let when = match age {
+            let when = match start {
                 None => "the ledger".to_string(),
-                Some(a) => format!("{}m", crate::json::num((a / 60.0).floor())),
+                Some(s) => format!("{}m", crate::json::num(((now - s) / 60.0).floor())),
             };
             Some(format!("{due} due and no pass started in {when}"))
         } else if streak >= 2.0 {
@@ -284,16 +293,16 @@ impl Reader {
         })
     }
 
-    /// Minutes with lines due and no pass before the shepherd reads as stuck: STUCK_MIN when a
-    /// due line is urgent, else DEBOUNCE_MIN on top, the wait a debounced line may get.
-    fn stuck_min(&self, due_lines: &[&str]) -> Result<i64, String> {
-        let stuck = self.minutes("STUCK_MIN")?;
+    /// Whether a due line has waited past STUCK_MIN for its pass ([`waited`]). DEBOUNCE_MIN is read
+    /// only when a line the debounce can hold is due, so nothing else needs a setting.
+    fn late(&self, rows: &[(f64, &str)], now: f64, start: f64) -> Result<bool, String> {
         let urgent = crate::ere::Ere::new(&urgent_re());
-        if due_lines.iter().any(|l| urgent.is_match(l)) {
-            Ok(stuck)
+        let debounce = if rows.iter().all(|(_, l)| urgent.is_match(l)) {
+            0
         } else {
-            Ok(stuck + self.minutes("DEBOUNCE_MIN")?)
-        }
+            self.debounce_min()?
+        };
+        Ok(waited(rows, now, start, &urgent, debounce) > STUCK_MIN as f64 * 60.0)
     }
 
     /// The `stuck` verb's text and exit code: 1 naming why when the shepherd has stopped passing,
@@ -354,17 +363,6 @@ impl Reader {
         }
         out
     }
-
-    /// The size an item's text is held to and its dollars: by its `#size/` tag, and an xl or
-    /// unsized item gets the unsized budget, having none of its own.
-    pub fn budget(&self, task: &str) -> Result<(&'static str, String), String> {
-        let (size, key) = size_of(task);
-        Ok((size, self.setting(&format!("BUDGET_{key}"))?))
-    }
-}
-
-fn num(n: usize) -> Value {
-    Value::Num(n as f64)
 }
 
 /// A value as jq's string interpolation writes it: a string bare, anything else as JSON.
@@ -401,6 +399,34 @@ pub(super) fn cut4(l: &str) -> &str {
     } else {
         l
     }
+}
+
+/// Each `.due` row with something on it as its first-seen epoch (0 when it has none) and its line.
+fn due_rows(text: &str) -> Vec<(f64, &str)> {
+    split_lines(text)
+        .filter(|l| !l.is_empty())
+        .map(|l| (l.split('\t').nth(2).map_or(0.0, awk_num), cut4(l)))
+        .collect()
+}
+
+/// The longest any due line has waited for its pass, in seconds: from the later of the time a
+/// pass was owed it (the last pass start, DEBOUNCE_MIN after it for a line the debounce can hold)
+/// and its first-due (the `.due` row's first-seen epoch, 0 when it has none). Timed from the pass
+/// start alone, a watch line first due under one runner tick before the run that passed it read as
+/// stuck (shepherd-stuck at 10:35 on 2026-12-18, the pass started 10:35:06).
+fn waited(
+    rows: &[(f64, &str)],
+    now: f64,
+    start: f64,
+    urgent: &crate::ere::Ere,
+    debounce: i64,
+) -> f64 {
+    rows.iter()
+        .map(|&(seen, l)| {
+            let hold = if urgent.is_match(l) { 0 } else { debounce };
+            now - (start + hold as f64 * 60.0).max(seen)
+        })
+        .fold(f64::NEG_INFINITY, f64::max)
 }
 
 /// `date -u '+%F %H:%M'` of `t`.
@@ -507,15 +533,6 @@ fn log_verbs(log: &str, now: i64) -> Vec<String> {
         .collect()
 }
 
-/// `s` as a JSON string, null when empty.
-fn opt(s: &str) -> Value {
-    if s.is_empty() {
-        Value::Null
-    } else {
-        Value::Str(s.into())
-    }
-}
-
 fn reader() -> Result<Reader, i32> {
     crate::front::local().map(Reader::at).map_err(|e| die(&e))
 }
@@ -577,17 +594,9 @@ pub fn budget_verb(words: &[String]) -> i32 {
     let [task] = words else {
         return die("usage: fleet-shepherd budget <task text>");
     };
-    let r = match reader() {
-        Ok(r) => r,
-        Err(rc) => return rc,
-    };
-    match r.budget(task) {
-        Ok((size, usd)) => {
-            println!("{size} {usd}");
-            0
-        }
-        Err(e) => die(&e),
-    }
+    let (size, usd) = size_of(task);
+    println!("{size} {usd}");
+    0
 }
 
 #[cfg(test)]
@@ -613,6 +622,10 @@ mod tests {
         assert_eq!(cut4("a\tb\tc\td\te"), "d");
         assert_eq!(cut4("a\tb"), "");
         assert_eq!(cut4("plain"), "plain");
+        assert_eq!(
+            due_rows("k\tr\t7\tx\n\nplain\n"),
+            [(7.0, "x"), (0.0, "plain")]
+        );
     }
 
     #[test]
@@ -633,6 +646,27 @@ mod tests {
                    - 01:00 UTC 01-01 nudged no colon\n\
                    ## heading";
         assert_eq!(log_verbs(log, now), ["nudged", "takeover-failed"]);
+    }
+
+    #[test]
+    fn a_line_waits_from_its_first_due_not_the_last_pass() {
+        let re = crate::ere::Ere::new(URGENT_RE);
+        let (start, now, stuck) = (0.0, 70.0 * 60.0, 60.0 * 60.0);
+        // the last pass 70m ago, a watch line first due 50s ago, under one tick before the run
+        // that starts its pass: 0 minutes waited, so STUCK_MIN 60 trips no shepherd-stuck
+        let fresh = [(now - 50.0, "watch: x tripped (high)")];
+        let w = waited(&fresh, now, start, &re, 30);
+        assert_eq!((w / 60.0).floor(), 0.0);
+        assert!(w <= stuck);
+        // Negative control: due since before that pass, it waits from the pass start and trips
+        let old = [(start - 600.0, "watch: x tripped (high)")];
+        assert_eq!(waited(&old, now, start, &re, 30), now);
+        assert!(waited(&old, now, start, &re, 30) > stuck);
+        // a held line is owed its pass DEBOUNCE_MIN after the last one started, or at its first-due
+        let held = [(start - 600.0, "escalate NEEDS: a")];
+        assert_eq!(waited(&held, now, start, &re, 30), 40.0 * 60.0);
+        let later = [(now - 60.0, "escalate NEEDS: a"), (now - 50.0, "watch: y")];
+        assert_eq!(waited(&later, now, start, &re, 30), 60.0);
     }
 
     #[test]

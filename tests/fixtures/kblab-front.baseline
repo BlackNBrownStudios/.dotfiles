@@ -1,0 +1,4 @@
+# Files a view still calls a backend from, with the count `tests/unit/kblab_front.bats` finds. Only shrinks: a view moved onto kblab lowers its line, a line too high fails the gate.
+# agent-panel, the nvim cockpit and Termux move in a later phase of the kblab plan (ar-10162, P5 follow-up).
+.local/bin/termux-lease	2
+.local/src/agent-panel/src/fzf.rs	4

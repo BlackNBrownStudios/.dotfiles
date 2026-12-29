@@ -1,0 +1,562 @@
+#!/usr/bin/env python3
+"""The Rust port's ratchet (plan plesa-wlak-me-through-expressive-hamster P122): the port may not add bridges, and the bash it replaces may not grow.
+
+    lint-port-ratchet.py --base REV [--title TEXT] [--root DIR]
+    lint-port-ratchet.py --self-test
+
+Four counts, read from the tracked tree at head and at REV (tests/lint.sh passes its rule-5 base: a PR's
+merge commit's first parent in CI, else the merge base with origin/main):
+
+- bridge: in the fleet crate (.local/src/fleet/src, not a test file or module by .local/lib/rust_tests.py),
+  a shell script that sources its `$0`/`$1` (`. "$1" && fn`), or a bash file named in a string literal
+  (LIB_LITERAL): where Rust crosses into a bash lib, or runs a bash script. Counted per lib (its
+  basename), and per crate file for a sourcing script whose lib comes from elsewhere.
+- storeop: a call in bash under .local/src, .local/lib or .local/bin to a Rust store op, an internal
+  verb that exists so bash can call into Rust (`<tool> store <op>` or its wrapper, STORE_WRAPPERS).
+  Counted per call, per file, so a second call on a line already counted is one more. A store op is the
+  bottom-up step of a port; it is retired when the bash that calls it is ported, and the op with it.
+- lines: the shell-side lines (every tracked file but .md, tests/ and .bats) of each tool the port
+  targets (TOOLS), under .local/src/<tool>, and its entry at .local/bin/<tool> while that is a file and
+  not yet a link into the tree, so moving the entry reads as a move and not as new bash. A file's
+  `# Rust or bash:` verdict line is not counted.
+- cases: `@test` cases under tests/ named for the tool: in tests/<tier>/<tool>/ or tests/<tier>/<tool>[_*].bats, the
+  tool's name with _ for -.
+
+The rules:
+
+1. bridge and storeop: a count over its count at REV fails, naming both: a new bridge or store-op call
+   is the inside-out port the plan rejected. A count under it passes with nothing to edit, so port PRs
+   share no file to race on in the merge queue (ar-10458, ar-10691); only the files changed since REV
+   are counted again, since an unchanged file counts the same at REV. The storeop counts of a tool's
+   files under .local/src/<tool>/ may rise when that tool's lines (rule 2) fall against REV in the same
+   PR by at least as many as its store-op calls rise, never a bridge or a call outside the tool's
+   tree: the re-cut port (the plan's P144 on) replaces a bash function body with one store-op call, so
+   those counts rise as the bash shrinks, until the tool's last phase deletes them. A lib's bridge
+   count may rise only by the sourcing scripts that named no lib and, in the same crate file, now name
+   it (named_in_place): a tool whose bash entry handed Rust the lib's path loses that entry in its last
+   phase, so the same script names the lib itself, and the crate has no more bridges than before.
+2. lines: with a PR title (--title), a tool's lines may not rise over REV's, unless the title is a
+   `fix` (a fix to live bash is not blocked; a feature is written in Rust). No title (a merge queue
+   run, a local run with none given) skips this rule and says so.
+3. ratio: for each tool a `port` line of RATIO_CONF (read at REV, so a PR cannot loosen its own bar)
+   names, its port ratio is the Rust code lines added under its crate dir since the line's start (not a
+   test file or module) over its bash code lines (`lines`, comments and blank lines left out) removed
+   since then. A change that adds `floor` Rust code lines or more there, leaves the ratio over `ratio`,
+   and itself adds more than `ratio` Rust lines per bash line it deletes fails, so a tool over the bar
+   comes down to it. A small fix is under the floor. The conf at head is parsed too: a bad line fails
+   the change that writes it, and a bad conf at REV skips the rule rather than block every PR. Why: rules 1 and 2 stop the bash growing but never ask a port to
+   delete it, so a port can become a second copy with the bash still running; Rust takes 5 to 7 times
+   the lines of the bash it replaces, so the bar is on the tool over its whole port, never on one PR
+   (the measurement is in RATIO_CONF).
+4. cases: a tool's bats cases may not rise over REV's: a Rust tool's behaviour is tested in Rust, beside the code. A tool that
+   still has bash (rule 2's lines) is held to rule 2's terms: a `fix` title may add a case for its live bash, and with no
+   title it is skipped. A case that proves the command line itself takes the place of one a Rust test covers. Why: 4,174
+   cases drove eight Rust tools through a shell and took 112 of the full run's 192 test-minutes (2026-12-28).
+
+What retires each site left is the port plan's business (its phases), not this file's. --self-test runs
+the negative controls (self_test). Exit 0 clean, 1 on a finding, 2 on a usage or read error, a missing
+--base included. Why: the plan's rules (no front calling Rust helpers, no bridges) were prose, and the
+port drifted past them; the counts here are the check that fails when it happens again.
+"""
+import argparse
+import collections
+import os
+import re
+import subprocess
+import sys
+
+from ratchet_git import ratchet_git, read_at, scratch_commit, scratch_put, scratch_run
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".local", "lib"))
+from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
+
+CRATE = ".local/src/fleet/src/"
+TOOLS = ("agent-queue", "agent-land", "fleet-dispatch", "fleet-sessions", "fleet-bench", "judge-eval",
+         "fleet-triage", "claude-acct", "agent-ask", "fleet-shepherd", "agentctl-session-outcomes",
+         "day-log")
+# A shell -c script that sources the lib it is handed: `. "$1"`, `. \"$1\"`, `. "$0"`.
+SOURCES = re.compile(r'\.\s+\\?"\$[0-9]\\?"')
+# A bash file named in a string literal: a lib or script Rust runs (`sys::shared("lib/mem0.sh", ..)`,
+# `libs.join("tmux-pane.sh")`). Every call names its file somewhere, so a new lib crossed is a new
+# literal; a new call through an existing helper (pane_run, sys::ok) is not counted, and the helper
+# retires with its lib.
+LIB_LITERAL = re.compile(r'([\w./-]+\.sh)"')
+# A bash call into a Rust store op: the tool run with `store`, or a wrapper that does.
+STORE_WRAPPERS = ("aq_store", "bench_store", "acct_store", "_watch_store", "dispatch_store")
+STORE_CALL = re.compile(
+    r"(?:\b(?:agent-queue|fleet-bench|fleet-sessions|claude-acct|agent-ask|fleet-shepherd|agent-land|fleet-dispatch)"
+    r'|"\$[A-Za-z_]+(?:/[a-z-]+)?")"?\s+store\s'
+    r"|(?<![\w-])(?:" + "|".join(STORE_WRAPPERS) + r")(?![\w-])"
+)
+STORE_SCOPE = (".local/src/", ".local/lib/", ".local/bin/")
+# A symlink (.local/bin/<tool> -> ../src/<tool>/<tool>) is counted at its target, not twice.
+FIX_TITLE = re.compile(r"^fix(?:\([^)]*\))?!?:")
+RATIO_CONF = ".config/port-ratchet/ratio.conf"
+CASE = re.compile(r"^@test ", re.M)
+# The suite name of each tool; agentctl-session-outcomes keeps its own under session_outcomes.
+SUITES = {t.removeprefix("agentctl-").replace("-", "_"): t for t in TOOLS}
+CASE_FILE = re.compile(r"^tests/[^/]+/(?:(" + "|".join(SUITES) + r")(?:/.+|(?:_[^/]*)?)\.bats)$")
+
+
+def files_at(root, rev=None):
+    if rev:
+        return ratchet_git(root, "ls-tree", "-r", "--name-only", rev).splitlines()
+    return ratchet_git(root, "ls-files").splitlines()
+
+
+def is_shell(path, text):
+    if path.endswith((".sh", ".bash")):
+        return True
+    first = text.split("\n", 1)[0]
+    return first.startswith("#!") and re.search(r"\b(?:ba)?sh\b", first) is not None
+
+
+def code_line(line):
+    s = line.lstrip()
+    return s and not s.startswith(("#", "//"))
+
+
+def crate_code_lines(root, files, rev=None, under=CRATE):
+    """(path, line) for each code line of the crate's Rust files under <under>: not a test file, above the test module."""
+    for path in files:
+        if not path.startswith(under) or not path.endswith(".rs") or is_rust_test_file(path):
+            continue
+        text = read_at(root, path, rev)
+        if text is None:
+            continue
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            if heads_test_module(lines, i):
+                break
+            if code_line(line):
+                yield path, line
+
+
+def bridge_sites(root, files, rev=None):
+    """Bridge sites keyed by (crate file, the bash file named by its basename, else None for a sourcing script that names none)."""
+    sites = collections.Counter()
+    for path, line in crate_code_lines(root, files, rev):
+        libs = LIB_LITERAL.findall(line)
+        for lib in libs:
+            sites[path, lib.rsplit("/", 1)[-1]] += 1
+        if not libs and SOURCES.search(line):
+            sites[path, None] += 1
+    return sites
+
+
+def bridges(sites):
+    """Those sites counted by the bash file named, else by the crate file."""
+    counts = collections.Counter()
+    for (path, lib), n in sites.items():
+        counts[lib or path] += n
+    return counts
+
+
+def named_in_place(now, was):
+    """lib -> its sites that stand where the same crate file had a sourcing script naming no lib: the
+    same bridge with its lib written down, so the crate gains none."""
+    took = collections.Counter()
+    room = {path: was[path, None] - now[path, None] for path, lib in was if lib is None}
+    for path, lib in sorted(k for k in now if k[1]):
+        n = min(now[path, lib] - was[path, lib], room.get(path, 0))
+        if n > 0:
+            took[lib] += n
+            room[path] -= n
+    return took
+
+
+def storeops(root, files, rev=None):
+    counts = collections.Counter()
+    for path in files:
+        if not path.startswith(STORE_SCOPE) or path.endswith((".md", ".rs", ".bats")) or "/tests/" in path:
+            continue
+        text = read_at(root, path, rev)
+        if text is None or not is_shell(path, text):
+            continue
+        for line in text.splitlines():
+            if not code_line(line) or re.match(r"^\s*(?:" + "|".join(STORE_WRAPPERS) + r")\(\)", line):
+                continue
+            n = len(STORE_CALL.findall(line.split(" #", 1)[0]))
+            if n:
+                counts[path] += n
+    return counts
+
+
+# A file's `# Rust or bash:` verdict line (docs/architecture.md "Rust or bash") is metadata, not bash to port.
+VERDICT = re.compile(r"^# Rust or bash: .*\n", re.M)
+
+
+def tool_lines(root, files, rev=None, code=False):
+    """tool -> its lines under .local/src/<tool> and in a .local/bin/<tool> that is no link (code=True: only code lines, for rule 3)."""
+    counts = collections.Counter()
+    for path in files:
+        parts = path.split("/")
+        in_tree = len(parts) > 3 and parts[:2] == [".local", "src"]
+        entry = len(parts) == 3 and parts[:2] == [".local", "bin"]
+        if not (in_tree or entry) or parts[2] not in TOOLS:
+            continue
+        tool = parts[2]
+        if path.endswith((".md", ".bats")) or "/tests/" in path or "/test/" in path:
+            continue
+        text = read_at(root, path, rev)
+        if text is not None:
+            counts[tool] += sum(1 for ln in text.splitlines() if code_line(ln)) if code else text.count("\n") - len(VERDICT.findall(text))
+    return counts
+
+
+def tool_cases(root, files, rev=None):
+    """tool -> the `@test` cases of its bats files (rule 4)."""
+    counts = collections.Counter()
+    for path in files:
+        m = CASE_FILE.match(path)
+        text = read_at(root, path, rev) if m else None
+        if text is not None:
+            counts[SUITES[m.group(1)]] += len(CASE.findall(text))
+    return counts
+
+
+def ratio_conf(text):
+    """RATIO_CONF -> (ratio, floor, {tool: (bash code lines at start, rust code lines at start, crate dir)})."""
+    ratio, floor, ports = None, 0, {}
+    for raw in text.splitlines():
+        w = raw.split("#", 1)[0].split()
+        if w[:1] == ["ratio"] and len(w) == 2:
+            ratio = float(w[1])
+        elif w[:1] == ["floor"] and len(w) == 2:
+            floor = int(w[1])
+        elif w[:1] == ["port"] and len(w) == 5 and w[1] in TOOLS:
+            ports[w[1]] = (int(w[2]), int(w[3]), w[4].rstrip("/") + "/")
+        elif w:
+            raise ValueError(f"{RATIO_CONF}: not 'ratio <r>', 'floor <n>' or 'port <tool> <bash> <rust> <dir>': {raw.strip()}")
+    return ratio, floor, ports
+
+
+def port_counts(root, files, rev, ports):
+    """tool -> (Rust code lines under its crate dir, its bash code lines) over <files> at <rev>."""
+    bash = tool_lines(root, files, rev, code=True)
+    return {t: (sum(1 for _ in crate_code_lines(root, files, rev, d)), bash[t]) for t, (_, _, d) in ports.items()}
+
+
+def ratio_findings(root, base, files, now_c, then_c):
+    """Rule 3's findings, and a line to print when it is skipped. The bar is the conf at REV; the conf
+    at head is only parsed, so a broken one fails the change that writes it, never the ones after."""
+    out = []
+    mine = read_at(root, RATIO_CONF)
+    if RATIO_CONF in now_c and mine is not None:
+        try:
+            ratio_conf(mine)
+        except ValueError as e:
+            out.append(f"{e}. Fix the line")
+    text = read_at(root, RATIO_CONF, base)
+    if text is None:
+        return out, f"no {RATIO_CONF} at {base}, the ratio rule skipped"
+    try:
+        ratio, floor, ports = ratio_conf(text)
+    except ValueError as e:
+        return out, f"{e} (at {base}), the ratio rule skipped"
+    if ratio is None:
+        return out, f"no ratio line in {RATIO_CONF} at {base}, the ratio rule skipped"
+    ports = {t: v for t, v in ports.items() if any(p.startswith(v[2]) for p in now_c + then_c)}
+    head, cut_now, cut_then = (port_counts(root, files, None, ports), port_counts(root, now_c, None, ports),
+                               port_counts(root, then_c, base, ports))
+    for t, (bash0, rust0, _) in sorted(ports.items()):
+        # REV's totals: head's, less the changed files at head, plus the same files at REV.
+        rust, bash = head[t]
+        was_rust, was_bash = (rust - cut_now[t][0] + cut_then[t][0], bash - cut_now[t][1] + cut_then[t][1])
+        added, gone = rust - rust0, bash0 - bash
+        now_x, was_x = added / max(gone, 1), (was_rust - rust0) / max(bash0 - was_bash, 1)
+        # Over the bar, the change's own Rust per bash line deleted must be at or under it, so the
+        # ratio falls toward the bar; a lower ratio alone would let a tool at 15x port at 14x.
+        step_x = (rust - was_rust) / max(was_bash - bash, 1)
+        if rust - was_rust >= floor and now_x > ratio and step_x > ratio:
+            out.append(f"ratio {t}: Rust +{added} against bash -{max(gone, 0)} since its start, {was_x:.1f}x at {base} -> "
+                       f"{now_x:.1f}x here, over {ratio:g}x, and this change ports at {step_x:.1f}x. Delete the bash this Rust replaces "
+                       f"(its callers too, not a wrapper), or port less here")
+    return out, None
+
+
+def moved_controls(d, put, against, commit):
+    """self_test's controls on a bridge that moves: a renamed crate file, and a sourcing script that
+    names its lib in place, which passes where one beside it or in another file fails."""
+    checks = []
+    put(".local/src/fleet/src/v.rs", 'fn h() {\n    c.arg(lib("y.sh"));\n}\n')
+    commit("split")
+    ratchet_git(d, "mv", ".local/src/fleet/src/v.rs", ".local/src/fleet/src/w.rs")
+    checks.append(("a crate file renamed with its bridge passes", against() == 0))
+    commit("rename")
+    handed, naming = '    c.arg(r#". "$1" && g"#);\n', '    c.arg(r#". "$1/z.sh" && g"#);\n'
+    put(".local/src/fleet/src/n.rs", "fn n() {\n" + handed + "}\n")
+    commit("handed")
+    put(".local/src/fleet/src/n.rs", "fn n() {\n" + naming + "}\n")
+    checks.append(("a sourcing script that names its lib in place passes", against() == 0))
+    put(".local/src/fleet/src/n.rs", "fn n() {\n" + naming * 2 + "}\n")
+    checks.append(("a second one naming it beside that fails", against() == 1))
+    put(".local/src/fleet/src/n.rs", "fn n() {\n" + handed + naming + "}\n")
+    checks.append(("one naming it beside a script that still names none fails", against() == 1))
+    put(".local/src/fleet/src/n.rs", "fn n() {}\n")
+    put(".local/src/fleet/src/o.rs", "fn o() {\n" + naming + "}\n")
+    checks.append(("one naming it in another crate file fails", against() == 1))
+    put(".local/src/fleet/src/o.rs", "")
+    commit("named")
+    return checks
+
+
+def self_test_cases(root, put, commit, run, against):
+    """Rule 4's controls, on self_test's repo: each (what it proves, whether it held)."""
+    checks = []
+    bats = "#!/usr/bin/env bats\n" + '@test "one" {\n  true\n}\n'
+    put("tests/unit/fleet_shepherd/a.bats", bats)
+    put("tests/unit/agent_ask_x.bats", bats)
+    commit("cases")
+    put("tests/unit/fleet_shepherd_b.bats", bats)
+    rc, out = run("--base", "HEAD", "--title", "fix(shepherd): x")
+    checks.append(("a new bats case for a tool with no bash fails, a fix too", rc == 1 and "cases fleet-shepherd: 1 more" in out))
+    checks.append(("so it does with no title", against() == 1))
+    ratchet_git(root, "rm", "-q", "tests/unit/fleet_shepherd/a.bats")
+    checks.append(("one that replaces another passes", against() == 0))
+    commit("replaced")
+    put("tests/unit/agent_ask_x.bats", bats + bats)
+    checks.append(("a feat's new case for a tool that still has bash fails", against("--title", "feat(ask): x") == 1))
+    checks.append(("a fix's passes", against("--title", "fix(ask): x") == 0))
+    commit("fixed")
+    put("tests/unit/agent_asker.bats", bats)
+    checks.append(("another tool's file passes", against("--title", "feat(x): x") == 0))
+    commit("asker")
+    put("tests/unit/session_outcomes/x.bats", bats)
+    rc, out = run("--base", "HEAD")
+    checks.append(("a suite not named for its tool counts under it", rc == 1 and "cases agentctl-session-outcomes: 1 more" in out))
+    commit("outcomes")
+    return checks
+
+
+def self_test():
+    """The negative controls, in a scratch repo, each against its last commit: a planted bridge and
+    store-op call, a count over its base, a site re-added after a shrink and a second store-op call on a
+    counted line fail, naming the base count; the same sites once committed, a shrink and a renamed
+    crate file pass with nothing to edit; no --base refuses; a feat that grows a tool's bash fails where
+    a fix passes; and a tool whose bash shrinks may raise its own store-op calls by no more than the
+    lines it cut, never a bridge or a call outside its tree. Rule 3: Rust over the floor with no bash
+    deleted fails where the same Rust with bash deleted, Rust under the floor, test code and a lowered
+    ratio pass; over the bar, a change porting over it fails though the ratio falls; a change writing a
+    bad conf line fails, and a bad or missing conf at the base skips."""
+    import shutil
+    import tempfile
+    me = os.path.abspath(__file__)
+    d = tempfile.mkdtemp(prefix="port-ratchet.")
+    checks = []
+    try:
+        def put(path, text):
+            scratch_put(d, path, text)
+
+        def run(*args):
+            return scratch_run(d, me, *args)
+
+        def against(*args):
+            return run("--base", "HEAD", *args)[0]
+
+        def commit(msg):
+            scratch_commit(d, msg)
+
+        def rs(*libs):
+            return 'fn f() {\n    c.args(["-c", r#". "$1" && g"#]);\n' + "".join(f'    c.arg(lib("{l}"));\n' for l in libs) + "}\n"
+
+        ratchet_git(d, "init", "-q")
+        put(".local/src/agent-queue/lib/a.sh", "#!/usr/bin/env bash\nf() { :; }\n")
+        commit("base")
+        checks.append(("a clean tree passes", against() == 0))
+        checks.append(("no --base refuses", run()[0] == 2))
+        put(".local/src/fleet/src/x.rs", rs("y.sh"))
+        put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; }\n')
+        rc, out = run("--base", "HEAD")
+        checks.append(("a planted bridge and store-op call fail, naming the base count",
+                       rc == 1 and "bridge y.sh: 0 at HEAD -> 1 here" in out and "storeop .local/src/agent-queue/lib/a.sh: 0 at HEAD -> 1 here" in out))
+        commit("sites")
+        checks.append(("the same sites once committed pass", against() == 0))
+        put(".local/src/fleet/src/x.rs", rs("y.sh", "y.sh"))
+        checks.append(("a count over its base fails", against() == 1))
+        put(".local/src/fleet/src/x.rs", rs())
+        checks.append(("a shrink passes with nothing to edit", against() == 0))
+        commit("shrink")
+        put(".local/src/fleet/src/x.rs", rs("y.sh"))
+        checks.append(("a site re-added after a shrink fails", against() == 1))
+        put(".local/src/fleet/src/x.rs", rs())
+        checks += moved_controls(d, put, against, commit)
+        put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; aq_store x; }\n')
+        checks.append(("a second store-op call on a counted line fails", against() == 1))
+        put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; }\ng() { :; }\n')
+        checks.append(("a feat that grows a tool's bash fails", against("--title", "feat(q): more") == 1))
+        checks.append(("a fix that grows it passes", against("--title", "fix(q): more") == 0))
+        put(".local/src/agent-queue/lib/a.sh", ratchet_git(d, "show", "HEAD:.local/src/agent-queue/lib/a.sh") +
+            "# Rust or bash: Rust, agent-queue | carried by: P1 | system: dispatch\n")
+        checks.append(("a feat that adds only a verdict line passes", against("--title", "feat(q): verdict") == 0))
+        put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; aq_store x; }\nh() { :; }\nk() { :; }\nm() { :; }\n')
+        commit("long")
+        put(".local/src/agent-queue/lib/b.sh", '#!/usr/bin/env bash\ng() { aq_store y; }\n')
+        checks.append(("store-op calls rising while the tool's bash grows fail", against() == 1))
+        put(".local/src/agent-queue/lib/a.sh", '#!/usr/bin/env bash\nf() { "$AQ_BIN/agent-queue" store op; aq_store x; }\n')
+        checks.append(("store-op calls rising as the tool's bash shrinks pass", against() == 0))
+        put(".local/src/agent-queue/lib/b.sh", '#!/usr/bin/env bash\ng() { aq_store y; aq_store z; }\n')
+        checks.append(("store-op calls rising past the lines deleted fail", against() == 1))
+        put(".local/src/agent-queue/lib/b.sh", '#!/usr/bin/env bash\ng() { aq_store y; }\n')
+        put(".local/src/fleet/src/x.rs", rs("y.sh"))
+        checks.append(("a shrink never lifts a bridge", against() == 1))
+        put(".local/src/fleet/src/x.rs", rs())
+        put(".local/lib/c.sh", '#!/usr/bin/env bash\nc() { aq_store w; }\n')
+        checks.append(("a shrink never lifts a store-op call outside the tool's tree", against() == 1))
+        commit("lifts")
+        put(".local/bin/agent-ask", "#!/usr/bin/env bash\nf() { :; }\ng() { :; }\n")
+        commit("entry in bin")
+        os.makedirs(os.path.join(d, ".local/src/agent-ask"))
+        ratchet_git(d, "mv", ".local/bin/agent-ask", ".local/src/agent-ask/agent-ask")
+        os.symlink("../src/agent-ask/agent-ask", os.path.join(d, ".local/bin/agent-ask"))
+        checks.append(("an entry moved from .local/bin into the tool's tree is no new bash", against("--title", "feat(ask): move") == 0))
+        put(".local/src/agent-ask/more.sh", "#!/usr/bin/env bash\nh() { :; }\n")
+        checks.append(("a feat that moves it and adds bash fails", against("--title", "feat(ask): move") == 1))
+        commit("entry moved")
+        checks += self_test_cases(d, put, commit, run, against)
+        dsh, drs = ".local/src/fleet-dispatch/d.sh", ".local/src/fleet/src/dispatch/m.rs"
+
+        def code(n, name="f"):
+            return "".join(f"fn {name}{i}() {{}}\n" for i in range(n))
+
+        put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(10)))
+        put(drs, code(12))
+        rc, out = run("--base", "HEAD")
+        checks.append(("no ratio conf at the base skips rule 3, saying so", rc == 0 and "the ratio rule skipped" in out))
+        put(drs, "")
+        put(RATIO_CONF, "ratio 7.5\nfloor 10\nport fleet-dispatch 10 0 .local/src/fleet/src/dispatch\n")
+        commit("ratio base")
+        put(drs, code(12))
+        rc, out = run("--base", "HEAD")
+        checks.append(("Rust over the floor with no bash deleted fails, naming the tool and both ratios",
+                       rc == 1 and "ratio fleet-dispatch: Rust +12 against bash -0 since its start, 0.0x at HEAD -> 12.0x here" in out))
+        put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(8)))
+        checks.append(("the same Rust with the bash it replaces deleted passes", against() == 0))
+        put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(10)))
+        put(drs, code(9))
+        checks.append(("Rust under the floor passes", against() == 0))
+        put(drs, "")
+        put(".local/src/fleet/src/dispatch/tests.rs", code(12))
+        put(".local/src/fleet/src/dispatch/n.rs", "#[cfg(test)]\nmod tests {\n" + code(12) + "}\n")
+        checks.append(("a test file and a test module are not counted", against() == 0))
+        put(drs, code(16))
+        put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(9)))
+        commit("over")
+        put(drs, code(16) + code(12, "g"))
+        put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(7)))
+        checks.append(("over the bar, a change porting at or under the bar passes", against() == 0))
+        put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(8)))
+        rc, out = run("--base", "HEAD")
+        checks.append(("over the bar, a change porting over it fails though the ratio falls",
+                       rc == 1 and "this change ports at 12.0x" in out))
+        put(dsh, "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(9)))
+        put(drs, code(16))
+        put(RATIO_CONF, "ratio 7.5\nfloor ten\n")
+        checks.append(("a change writing a bad ratio conf line fails", against() == 1))
+        commit("bad conf")
+        rc, out = run("--base", "HEAD")
+        checks.append(("a bad ratio conf at the base skips rule 3, saying so", rc == 0 and "the ratio rule skipped" in out))
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    bad = [name for name, ok in checks if not ok]
+    for name in bad:
+        print(f"port-ratchet: self-test: {name}: NO (tests/lint-port-ratchet.py is broken)", file=sys.stderr)
+    return 1 if bad else 0
+
+
+def storeop_tool(key):
+    """The tool of a storeop count under .local/src/<tool>/, else None: only those may be lifted (rule 1)."""
+    parts = key[1].split("/")
+    if key[0] == "storeop" and parts[:2] == [".local", "src"] and len(parts) > 3 and parts[2] in TOOLS:
+        return parts[2]
+    return None
+
+
+def site_counts(root, files, rev=None):
+    out = {("bridge", p): n for p, n in bridges(bridge_sites(root, files, rev)).items()}
+    out.update({("storeop", p): n for p, n in storeops(root, files, rev).items()})
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--root", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    ap.add_argument("--base", default=None)
+    ap.add_argument("--title", default=None)
+    ap.add_argument("--self-test", action="store_true")
+    a = ap.parse_args()
+    if a.self_test:
+        return self_test()
+    if not a.base:
+        print("port-ratchet: refusing to pass - it counts against --base REV (tests/lint.sh passes the merge base with origin/main; git fetch origin)", file=sys.stderr)
+        return 2
+    root = os.path.abspath(a.root)
+    try:
+        files, base_files = files_at(root), files_at(root, a.base)
+        changed = set(ratchet_git(root, "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", a.base).splitlines())
+    except subprocess.CalledProcessError as e:
+        print(f"port-ratchet: {e}", file=sys.stderr)
+        return 2
+    have = site_counts(root, files)
+    now_c, then_c = sorted(changed & set(files)), sorted(changed & set(base_files))
+    # Unchanged files count the same at REV, so the delta over the changed ones is the whole delta.
+    grew, was = site_counts(root, now_c), site_counts(root, then_c, a.base)
+    now = tool_lines(root, files)
+    cut_now, cut_then = tool_lines(root, now_c), tool_lines(root, then_c, a.base)
+    then = {t: now[t] - cut_now[t] + cut_then[t] for t in TOOLS}
+
+    named = named_in_place(bridge_sites(root, now_c), bridge_sites(root, then_c, a.base))
+
+    up = {key: grew.get(key, 0) - was.get(key, 0) for key in set(grew) | set(was)}
+    rise = collections.Counter()
+    for key, n in up.items():
+        if storeop_tool(key) and n > 0:
+            rise[storeop_tool(key)] += n
+    # A tool whose bash shrinks by at least as many lines as its store-op calls rise: each call
+    # stands for a body deleted, so a one-line cut buys one call, not a free hand.
+    lifted = {t for t in TOOLS if 0 < rise[t] <= then[t] - now[t]}
+
+    out = []
+    for key in sorted(k for k, n in up.items() if n > 0):
+        kind, path = key
+        n, t = have.get(key, 0), storeop_tool(key)
+        if t in lifted:
+            print(f"port-ratchet: {kind} {path}: {n - up[key]} at {a.base} -> {n} here, allowed: {t} cuts {then[t] - now[t]} lines of bash for {rise[t]} store-op call(s)")
+            continue
+        if kind == "bridge" and up[key] <= named[path]:
+            print(f"port-ratchet: {kind} {path}: {n - up[key]} at {a.base} -> {n} here, allowed: {named[path]} sourcing script(s) that named no lib name it in place")
+            continue
+        out.append(f"{kind} {path}: {n - up[key]} at {a.base} -> {n} here. The port adds no {kind}; port the callee instead")
+    if a.title is not None:
+        fix = FIX_TITLE.match(a.title) is not None
+        for t in TOOLS:
+            if now[t] > then[t]:
+                if fix:
+                    print(f"port-ratchet: {t} grows {then[t]} -> {now[t]} lines of bash, allowed for a fix")
+                else:
+                    out.append(f"lines {t}: {then[t]} -> {now[t]}. A non-fix change to a tool the port targets adds no net bash: write it in Rust, or delete as much as it adds")
+    else:
+        print("port-ratchet: no PR title, the lines rule skipped")
+    cases, cases_then = tool_cases(root, now_c), tool_cases(root, then_c, a.base)
+    for t in TOOLS:
+        rose = cases[t] - cases_then[t]
+        if rose <= 0:
+            continue
+        if now[t] and (a.title is None or FIX_TITLE.match(a.title)):
+            print(f"port-ratchet: {t} gains {rose} bats case(s), allowed: it still has bash, and the title is " + ("a fix" if a.title else "not given"))
+            continue
+        out.append(f"cases {t}: {rose} more bats case(s) than at {a.base}. Test it in Rust, beside the code; a case that proves the command line itself replaces one a Rust test covers")
+    found, skipped = ratio_findings(root, a.base, files, now_c, then_c)
+    out += found
+    if skipped:
+        print(f"port-ratchet: {skipped}")
+    for line in out:
+        print(f"port-ratchet: {line}", file=sys.stderr)
+    if out:
+        print("port-ratchet: rules: tests/lint-port-ratchet.py header", file=sys.stderr)
+        return 1
+    print(f"port-ratchet: {sum(n for k, n in have.items() if k[0] == 'bridge')} bridges, {sum(n for k, n in have.items() if k[0] == 'storeop')} store-op calls, none new against {a.base}")
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())

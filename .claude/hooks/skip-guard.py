@@ -7,9 +7,15 @@ is never used", the global "if on the default branch, branch first"):
 
 - `--no-verify` on a git command (commit, push, merge, ...) and `git commit -n`, also in a short
   flag cluster (`-nm msg`): they skip the committed pre-commit leak scan and the pre-push checks.
-- core.hooksPath moved: for one command (`git -c core.hooksPath=...`, `--config-env`, a
+- core.hooksPath moved: for one hooked command (`git -c core.hooksPath=...`, `--config-env`, a
   GIT_CONFIG_PARAMETERS or GIT_CONFIG_KEY_<n> prefix) or written by `git config`, which points git
-  at a directory with no hooks. Reading it passes. The global config that sets it is dropped the
+  at a directory with no hooks. Reading it passes, and so does a one-command move on a read-only
+  verb (NO_HOOK: log, status, diff, fetch, stash...), which runs no hook, or to the repo's own
+  `.githooks`, which still runs the committed hooks (ar-11899).
+- Neither rule applies to a command that writes only a scratch repo (hooklib.scratch_repo: a repo
+  whose common git dir is under /tmp or ~/.cache): its hooks guard nothing another session shares.
+  A push (it reaches a real remote), a --global, --system or --file config write, and a command
+  pointed at another repo (--git-dir, --work-tree, GIT_DIR) are still checked (ar-11899). The global config that sets it is dropped the
   same way, so a hooked verb under a GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, GIT_CONFIG_NOSYSTEM,
   HOME or XDG_CONFIG_HOME prefix is denied, and so is `git config --edit`.
 - a `git push` to origin (or the remote origin/HEAD names, forgejo in home-config), by name or
@@ -39,6 +45,11 @@ import os
 import hooklib
 
 HOOKED = {"commit", "push", "merge", "pull", "am", "rebase", "cherry-pick", "revert"}
+# Verbs that run no hook, so a core.hooksPath moved for one of them skips nothing. Any other verb may
+# (checkout, switch, worktree and clone run post-checkout), so a move on it is denied.
+NO_HOOK = {"stash", "log", "status", "diff", "show", "rev-parse", "rev-list", "ls-files", "ls-tree", "ls-remote",
+             "cat-file", "grep", "blame", "describe", "for-each-ref", "show-ref", "merge-base", "name-rev",
+             "shortlog", "reflog", "fetch", "config", "check-ignore", "diff-tree", "version", "help", "var"}
 # git commit's flags that take a value: a short one ends its cluster, so `-mn` is a message "n".
 COMMIT_SHORT_VALUE = set("mFCct")
 COMMIT_SHORT_OPTIONAL = set("uS")  # take only an attached value: `-uno` is not -n
@@ -57,10 +68,6 @@ VERB_VALUE = {
 }
 # Prefixes that drop the global or system config, where the hook dispatcher's core.hooksPath lives.
 CONFIG_ENV = {"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "HOME", "XDG_CONFIG_HOME"}
-CONFIG_VALUE_OPTS = {"-f", "--file", "--blob", "--type", "--default", "--comment", "--value"}
-CONFIG_READ = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "-l", "--list"}
-CONFIG_EDIT = {"-e", "--edit", "edit"}
-CONFIG_WRITE = {"--unset", "--unset-all", "--add", "--replace-all"}
 PUSH_ALL = {"--all", "--branches", "--mirror"}
 KEY = "core.hookspath"  # git config keys are case-insensitive
 
@@ -170,46 +177,30 @@ def applies_label(argv, label):
     return False
 
 
-def env_hookspath(env):
-    """True when an inline GIT_CONFIG_* assignment sets core.hooksPath for the command."""
+def hookspaths(env, opts):
+    """The values one command's inline GIT_CONFIG_* assignments and git options (before the verb: -c,
+    --config-env) give core.hooksPath; None for one the hook cannot read (GIT_CONFIG_PARAMETERS, an
+    env var --config-env names)."""
+    out = []
     for k, v in env.items():
         if k == "GIT_CONFIG_PARAMETERS" and KEY in v.lower():
-            return True
+            out.append(None)
         if k.startswith("GIT_CONFIG_KEY_") and v.strip().lower() == KEY:
-            return True
-    return False
-
-
-def option_hookspath(opts):
-    """True when git's own options (before the verb) set core.hooksPath: -c or --config-env."""
+            out.append(env.get("GIT_CONFIG_VALUE_" + k.removeprefix("GIT_CONFIG_KEY_")))
     for j, a in enumerate(opts):
+        env_form = a == "--config-env" or a.startswith("--config-env=")
         val = opts[j + 1] if a in ("-c", "--config-env") and j + 1 < len(opts) else a.split("=", 1)[1] if a.startswith("--config-env=") else ""
-        if val.split("=", 1)[0].strip().lower() == KEY:
-            return True
-    return False
+        key, _, v = val.partition("=")
+        if key.strip().lower() == KEY:
+            out.append(None if env_form else v)
+    return out
 
 
-def config_writes_hookspath(args):
-    """True when `git config <args>` sets, unsets or opens an editor on the config; a read passes."""
-    words, write, read, it = [], False, False, iter(args)
-    for a in it:
-        if a in CONFIG_EDIT and not words:
-            return True  # an editor can set anything, core.hooksPath included
-        if a in CONFIG_VALUE_OPTS:
-            next(it, None)
-        elif a in CONFIG_WRITE:
-            write = True
-        elif a in CONFIG_READ:
-            read = True
-        elif not a.startswith("-"):
-            words.append(a)
-    if words[:1] in (["set"], ["unset"]):
-        write, words = True, words[1:]
-    elif words[:1] in (["get"], ["list"]):
-        return False
-    if not words or words[0].lower() != KEY:
-        return False
-    return write or (not read and len(words) > 1)
+def own_hooks(d, val):
+    """True when val points core.hooksPath at the repo's committed `.githooks`: git reads a relative
+    one from the top of the working tree."""
+    top = FORGE.git(d, "rev-parse", "--show-toplevel") if val and d and os.path.isdir(d) else ""
+    return bool(top) and os.path.realpath(os.path.join(top, os.path.expanduser(val))) == os.path.realpath(os.path.join(top, ".githooks"))
 
 
 def skips_verify(verb, args):
@@ -285,6 +276,34 @@ def canonical_remote(top, target, default_remote):
     return target.rstrip("/").removesuffix(".git") in {u.rstrip("/").removesuffix(".git") for u in urls}
 
 
+def hook_skip(d, verb, args, opts, env):
+    """Why a git command with these args, git options and env skips the repo's hooks, or None."""
+    if verb not in NO_HOOK and not all(own_hooks(d, v) for v in hookspaths(env, opts)):
+        return HOOKSPATH_MSG.format(what="`git %s%s`" % ("".join(o + " " for o in opts), verb))
+    dropped = sorted(CONFIG_ENV & env.keys())
+    if verb in HOOKED and dropped:
+        return HOOKSPATH_MSG.format(what="`%s=... git %s`" % (dropped[0], verb))
+    w = hooklib.config_write(args) if verb == "config" else None
+    if w and (w[1] == "edit" or w[0] == KEY):
+        return HOOKSPATH_MSG.format(what="`git config %s`" % " ".join(args[:3]))
+    if verb in HOOKED and skips_verify(verb, args):
+        return VERIFY_MSG.format(what="`git %s`" % " ".join([verb] + args[:3]))
+    return None
+
+
+def scratch_only(d, verb, args, opts, env):
+    """True when the command writes nothing but the scratch repo at d: not a push (it reaches a real
+    remote), not a config write outside the repo (--global, --system, --file), and not one that points
+    git at another repo (--git-dir, --work-tree, GIT_DIR, GIT_WORK_TREE)."""
+    if verb == "push" or {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"} & env.keys():
+        return False
+    if any(o.startswith(("--git-dir", "--work-tree")) for o in opts):
+        return False
+    if verb == "config" and any(a in ("--global", "--system", "-f", "--file") or a.startswith("--file=") for a in args):
+        return False
+    return hooklib.scratch_repo(d)
+
+
 def check(head, argv, env, cwd):
     if head == "gh":
         if posts_status(argv):
@@ -296,18 +315,13 @@ def check(head, argv, env, cwd):
     if head != "git":
         return None
     d, i = FORGE.git_verb(cwd, argv)
-    if env_hookspath(env) or option_hookspath(argv[1:i]):
-        return HOOKSPATH_MSG.format(what="`%s`" % " ".join(argv[: i + 1]))
     if i >= len(argv):
         return None
     verb, args = argv[i], argv[i + 1 :]
-    dropped = sorted(CONFIG_ENV & env.keys())
-    if verb in HOOKED and dropped:
-        return HOOKSPATH_MSG.format(what="`%s=... git %s`" % (dropped[0], verb))
-    if verb == "config" and config_writes_hookspath(args):
-        return HOOKSPATH_MSG.format(what="`git config %s`" % " ".join(args[:3]))
-    if verb in HOOKED and skips_verify(verb, args):
-        return VERIFY_MSG.format(what="`git %s`" % " ".join(argv[i : i + 4]))
+    r = hook_skip(d, verb, args, argv[1:i], env)
+    if r:
+        # read only once a rule fires: it runs git, and this hook sees every git call
+        return None if scratch_only(d, verb, args, argv[1:i], env) else r
     if verb != "push" or not d or not os.path.isdir(d):
         return None
     top = FORGE.git(d, "rev-parse", "--show-toplevel")

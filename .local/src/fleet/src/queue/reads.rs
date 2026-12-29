@@ -1,24 +1,25 @@
-//! The queue's read verbs that run native: `mine`, `ask-holds` and `lock-miss`. Each refusal says
+//! The queue's read verbs that run native: `mine`, `ask-holds`, `after-open` and `lock-miss` (`human-work` is humanwork.rs). Each refusal says
 //! what the bash verb said (`agent-queue: <why>` on stderr, exit 1); a lock that stays busy exits 75.
-//! The rest of lib/list.sh's read verbs are still the bash entry's (plan phase P9 and its splits).
+//! `list`, `next` and `show` are lists.rs, `stats` is stats.rs, and `mix`, `admission`, `overlaps` and `owner-check` are tallies.rs.
 
 use super::add::{self, Setting};
 use super::addops::die;
+use super::hold::Eval;
+use super::moveverbs::world;
+use super::setverbs::find;
 use super::{board, cli, store};
-use crate::front;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
 /// The queue's settings as the bash entry sets them, else the exit of the refusal it printed.
-fn setting() -> Result<Setting, i32> {
-    let exe = front::own_exe().map_err(|e| die(format!("cannot resolve its own path: {e}")))?;
-    add::settings(&exe).map_err(die)
+pub(super) fn setting() -> Result<Setting, i32> {
+    add::settings().map_err(die)
 }
 
 /// `read` under the shared queue lock, as lock_read took it; `Err` is the exit when it cannot be had.
-fn locked<T>(s: &Setting, read: impl FnOnce() -> T) -> Result<T, i32> {
+pub(super) fn locked<T>(s: &Setting, read: impl FnOnce() -> T) -> Result<T, i32> {
     let c = add::call("read", &add::world_args(s), vec![]).map_err(die)?;
     match cli::read_shared(&c, &s.dir, read) {
         Ok(Ok(v)) => Ok(v),
@@ -27,7 +28,12 @@ fn locked<T>(s: &Setting, read: impl FnOnce() -> T) -> Result<T, i32> {
     }
 }
 
-fn print(lines: &[String]) {
+/// The lines on stdout, or kept for hub-core when the verb runs in its process (hub.rs). A kept
+/// read takes no stdout lock: a caller that holds it while waiting on the read would never return.
+pub(super) fn print(lines: &[String]) {
+    if super::hub::keep(lines) {
+        return;
+    }
     let mut out = std::io::stdout().lock();
     for l in lines {
         let _ = writeln!(out, "{l}");
@@ -116,6 +122,30 @@ pub fn ask_holds(args: &[String]) -> i32 {
     }
 }
 
+/// `agent-queue after-open <slug>`: the first item or board row the item waits after that is not finished, as its
+/// hold reads it (Eval::first_open); exit 1, printing nothing, when none is.
+pub fn after_open(args: &[String]) -> i32 {
+    let [slug] = args else {
+        return die("after-open needs one slug");
+    };
+    let open = || -> Result<Option<String>, i32> {
+        let s = setting()?;
+        let w = world(&s)?;
+        locked(&s, || {
+            let f = find(&s, slug, false)?;
+            Ok(f.and_then(|f| Eval::new(&w).first_open(&store::field(&f, "after"))))
+        })?
+    };
+    match open() {
+        Ok(Some(on)) => {
+            print(&[on]);
+            0
+        }
+        Ok(None) => 1,
+        Err(rc) => rc,
+    }
+}
+
 /// An active item as mine reads it.
 struct Mine {
     slug: String,
@@ -149,7 +179,7 @@ fn mine_items(s: &Setting) -> Result<Vec<Mine>, i32> {
 }
 
 /// The caller's own session as an item records it, `<tmux server>:<session>` (core.sh own_session).
-fn own_session() -> Option<String> {
+pub(super) fn own_session() -> Option<String> {
     let tmux = std::env::var("TMUX").ok().filter(|t| !t.is_empty())?;
     let out = crate::output(
         Command::new("tmux")
@@ -289,7 +319,7 @@ fn mine_pick(s: &Setting, o: &MineArgs, sid: &str) -> Result<String, i32> {
         [one] => Ok(one.slug.clone()),
         _ if !o.newest => {
             let names: String = found.iter().map(|m| format!("{} ", m.slug)).collect();
-            eprintln!("agent-queue: more than one item is this session's: {names}");
+            super::addops::note(format!("more than one item is this session's: {names}"));
             Err(2)
         }
         _ => newest(&found)

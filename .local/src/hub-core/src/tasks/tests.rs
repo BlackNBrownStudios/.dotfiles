@@ -664,13 +664,13 @@ fn a_row_under_an_epic_carries_its_title_and_links_it() {
     );
     assert_eq!(
         f.rows[1].link("epic").map(|l| l.href()),
-        Some("#projects/all?q=id:=ucp-1".to_string()),
+        Some("#tasks?q=id:=ucp-1".to_string()),
         "an open epic's link is a row link: the default chip pins the id it names"
     );
     assert!(f.rows[0].link("epic").is_none());
     assert_eq!(
         f.rows[4].link("epic").map(|l| l.href()),
-        Some("#projects/all?q=id:=ucp-7".to_string()),
+        Some("#tasks?q=id:=ucp-7".to_string()),
         "a closed epic's link is the same row link"
     );
 }
@@ -754,7 +754,7 @@ fn an_epic_counts_its_open_and_closed_rows_and_lists_only_on_its_chip() {
     assert_eq!(kids(2), None, "a task has no count");
     assert_eq!(
         f.rows[0].link("rows").map(|l| l.href()),
-        Some("#projects/all?q=tag:=of/ucp-1&s=all".to_string())
+        Some("#tasks?q=tag:=of/ucp-1&s=all".to_string())
     );
     assert!(f.rows[2].link("rows").is_none());
     let rows = f.board_rows(None);
@@ -1239,14 +1239,26 @@ fn a_stale_row_comes_back_as_the_error_and_nothing_else_runs() {
         out: Err("no open task matches"),
         calls: RefCell::default(),
     };
-    let e = apply(&f, &w("human", drop(Some("stale"), None))).unwrap_err();
-    assert_eq!(e, "no open task matches");
+    let e = crate::action_table::run_named(
+        "board-write",
+        &w("human", drop(Some("stale"), None)).action_args(),
+        false,
+        &crate::action_table::Ctx::new(&f),
+    )
+    .unwrap_err();
+    assert_eq!(e.to_string(), "no open task matches");
     assert_eq!(f.calls.borrow().len(), 1);
     let none = Fake {
         out: Ok(""),
         calls: RefCell::default(),
     };
-    assert!(apply(&none, &w("focus", drop(Some("stale"), None))).is_err());
+    assert!(crate::action_table::run_named(
+        "board-write",
+        &w("focus", drop(Some("stale"), None)).action_args(),
+        false,
+        &crate::action_table::Ctx::new(&none)
+    )
+    .is_err());
     assert!(
         none.calls.borrow().is_empty(),
         "a refused write runs nothing"

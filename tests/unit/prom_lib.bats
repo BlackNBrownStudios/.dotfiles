@@ -18,3 +18,32 @@ setup() {
   run grep -nE '^\s*local\b.*\b(path|status|argv)\b' "$BATS_TEST_TMPDIR/bad.sh"
   [ "$status" -eq 0 ]
 }
+
+# vm_q reads VictoriaMetrics over curl at CC_VM_URL, so a fleet host with no kube context reads it (ar-10574).
+vm_setup() {
+  export HOME="$BATS_TEST_TMPDIR" PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/curl.log"\necho "{\\"status\\":\\"success\\",\\"data\\":{\\"result\\":[]}}"\n' "$BATS_TEST_TMPDIR" > "$BATS_TEST_TMPDIR/bin/curl"
+  chmod +x "$BATS_TEST_TMPDIR/bin/curl"
+}
+
+@test "vm_q queries CC_VM_URL's /api/v1/query over curl, with the time when given" {
+  vm_setup
+  run bash -c "CC_VM_URL=http://vm.test; . '$ROOT/.local/lib/prom.sh'; vm_q 'up{a=\"b\"}' 1700000000 | jq -r .status"
+  [ "$status" -eq 0 ]
+  [ "$output" = success ]
+  run cat "$BATS_TEST_TMPDIR/curl.log"
+  [[ "$output" == *"-G http://vm.test/api/v1/query --data-urlencode query=up{a=\"b\"} --data-urlencode time=1700000000"* ]]
+}
+
+@test "vm_q with no CC_VM_URL is rc 1 and asks nothing" {
+  vm_setup
+  run bash -c "unset CC_VM_URL; . '$ROOT/.local/lib/prom.sh'; vm_q up"
+  [ "$status" -eq 1 ]
+  [ ! -e "$BATS_TEST_TMPDIR/curl.log" ]
+}
+
+@test "prom.sh reads no store through kubectl" {
+  run grep -n 'kubectl' "$ROOT/.local/lib/prom.sh"
+  [ "$status" -eq 1 ]
+}

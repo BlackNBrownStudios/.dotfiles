@@ -1,24 +1,12 @@
-//! fleet-bench's lead time (`fleet-bench store lead-queries`, `lead-time-json` and
-//! `lead-untrusted`): request to live for the items the human asked for, over what chain.sh's
-//! `lead_time_json` gathers (the done items, the release graph `hub releases --json` prints and
-//! each project's `release-state released` lines), and the gate that holds the KPI at `?` while
-//! a ledger KPI it rests on is under its bound. The field rules are documented at
-//! `lead_time_json` in chain.sh. Each reads the way the jq it replaced did: a value jq's `.key`
-//! refuses (a string, a number) fails the op, `//` takes null and false alike, and a number
-//! prints as `json::num` writes it (a -0 as 0).
+//! fleet-bench's lead time (`fleet-bench store lead-queries` and `lead-time-json`): request to
+//! live for the items the human asked for, over what `lead-read` gathers (the done items, the
+//! release graph `hub releases --json` prints and each project's `release-state released` lines). A value with no fields (a string, a number) fails the op, a
+//! fallback takes null and false alike, and a number prints as `json::num` writes it (a -0 as 0).
 
 use super::vals::{each, ep, round1};
-use crate::json::{cmp, Value};
+use crate::json::{cmp, index, Value};
 use std::collections::HashMap;
 use std::path::Path;
-
-/// jq's `.key`: the value, null for a missing key or a null, an error for any other non-object.
-pub(super) fn index<'a>(v: &'a Value, key: &str) -> Result<&'a Value, String> {
-    match v {
-        Value::Obj(_) | Value::Null => Ok(v.at(key)),
-        _ => Err(format!("cannot index {} with \"{key}\"", v.to_json())),
-    }
-}
 
 /// `.[]?`: `each`, and nothing for a value that is neither.
 fn each_or_none(v: &Value) -> Vec<&Value> {
@@ -61,7 +49,7 @@ fn shas(merged: &str) -> impl Iterator<Item = &str> {
 }
 
 /// jq's `from_entries` key: a string; jq 1.8 refuses any other value as an object key.
-pub(super) fn entry_key(v: &Value) -> Result<String, String> {
+fn entry_key(v: &Value) -> Result<String, String> {
     match v {
         Value::Str(s) => Ok(s.clone()),
         other => Err(format!("cannot use {} as an object key", other.to_json())),
@@ -215,16 +203,9 @@ fn lead_of(d: &Done, g: &Graph, tags: &HashMap<String, &Value>) -> Result<Lead, 
     Ok(lead(Kind::InRelease, at.and_then(|a| a.as_f64())))
 }
 
-/// jq's `median` of numbers: the middle one, or the mean of the middle two; null for none.
+/// jq's `median` of numbers rounded to a tenth; null for none.
 fn median(xs: &[f64]) -> Value {
-    let mut s = xs.to_vec();
-    s.sort_by(|a, b| a.total_cmp(b));
-    let n = s.len();
-    match n {
-        0 => Value::Null,
-        _ if n % 2 == 1 => Value::Num(round1(s[n / 2])),
-        _ => Value::Num(round1((s[n / 2 - 1] + s[n / 2]) / 2.0)),
-    }
+    agent_core::median(xs).map_or(Value::Null, |m| Value::Num(round1(m)))
 }
 
 /// The window the lead time reads: `t` now, and `days` back from it for the hours and the p50.
@@ -266,74 +247,6 @@ pub fn lead_time(
         field("unreleased", Value::Num(n(Kind::Unreleased))),
         field("unknown", Value::Num(n(Kind::Unknown))),
     ]))
-}
-
-/// The last `<key>=` value in a `key=value` text (sed's `s/^key=//p` then `tail -1`).
-fn last_value<'a>(text: &'a str, k: &str) -> Option<&'a str> {
-    let prefix = format!("{k}=");
-    text.split('\n')
-        .filter_map(|l| l.strip_prefix(&prefix))
-        .next_back()
-}
-
-/// awk's `x + 0`: the number the text starts with, 0 for none.
-fn awk_num(s: &str) -> f64 {
-    let b = s.trim_start().as_bytes();
-    let digits = |i: usize| b[i..].iter().take_while(|c| c.is_ascii_digit()).count();
-    let mut end = usize::from(matches!(b.first(), Some(b'+' | b'-')));
-    let int = digits(end);
-    end += int;
-    let frac = if b.get(end) == Some(&b'.') {
-        digits(end + 1)
-    } else {
-        0
-    };
-    if int + frac == 0 {
-        return 0.0;
-    }
-    end += if b.get(end) == Some(&b'.') {
-        1 + frac
-    } else {
-        0
-    };
-    if matches!(b.get(end), Some(b'e' | b'E')) {
-        let sign = usize::from(matches!(b.get(end + 1), Some(b'+' | b'-')));
-        let exp = digits(end + 1 + sign);
-        end += if exp > 0 { 1 + sign + exp } else { 0 };
-    }
-    let text = std::str::from_utf8(&b[..end]).unwrap_or("0");
-    text.parse().unwrap_or(0.0)
-}
-
-/// One `<kpi> <value> (min <bound>)` line for each KPI in `trust` that is unread, has no min in
-/// `bars`, or sits under it; none when all hold. `kv` is the chain's `key=value` lines and `bars`
-/// kpi-thresholds'. A share over nothing (`-`) holds: it misses no merge.
-pub fn untrusted(kv: &str, bars: &str, trust: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for k in trust.split_whitespace() {
-        let v = last_value(kv, k).unwrap_or("");
-        if v == "-" {
-            continue;
-        }
-        shown_line(
-            k,
-            v,
-            last_value(bars, &format!("{k}_min")).unwrap_or(""),
-            &mut out,
-        );
-    }
-    out
-}
-
-/// Adds `k`'s line to `out` when `v` is not a number of at least `min`.
-fn shown_line(k: &str, v: &str, min: &str, out: &mut Vec<String>) {
-    let shown = if v.is_empty() { "?" } else { v };
-    let number = !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit() || c == b'.');
-    if min.is_empty() {
-        out.push(format!("{k} {shown} (no min)"));
-    } else if !(number && awk_num(v) >= awk_num(min)) {
-        out.push(format!("{k} {shown} (min {min})"));
-    }
 }
 
 #[cfg(test)]
@@ -459,53 +372,5 @@ mod tests {
         let shas: Vec<_> = r.iter().map(|v| v.at("sha").text()).collect();
         assert_eq!(shas, ["a", "b", "c"]);
         assert!(released(&s.0.join("none")).is_err());
-    }
-
-    #[test]
-    fn trust_names_each_kpi_unread_without_a_bound_or_under_it() {
-        let bars = "ledger_coverage_min=0.95\nepic_linked_share_min=0.8\nother_min=1\n";
-        let run = |kv: &str, trust: &str| untrusted(kv, bars, trust);
-        let both = "ledger_coverage epic_linked_share";
-        assert!(run("ledger_coverage=0.95\nepic_linked_share=1\n", both).is_empty());
-        assert_eq!(
-            run("ledger_coverage=0.667\nepic_linked_share=0.9\n", both),
-            ["ledger_coverage 0.667 (min 0.95)"]
-        );
-        // unread reads ?, a share over nothing holds, a non-number is under any bound
-        assert_eq!(
-            run("epic_linked_share=?\nledger_coverage=-\n", both),
-            ["epic_linked_share ? (min 0.8)"]
-        );
-        assert_eq!(run("", "ledger_coverage"), ["ledger_coverage ? (min 0.95)"]);
-        assert_eq!(run("x=1\n", "x"), ["x 1 (no min)"]);
-        assert_eq!(run("x=\n", "x"), ["x ? (no min)"]);
-        // the last of a repeated key wins; no trust KPIs trust nothing to check
-        assert!(run(
-            "ledger_coverage=0.1\nledger_coverage=1\n",
-            "ledger_coverage"
-        )
-        .is_empty());
-        assert!(run("ledger_coverage=0", "").is_empty());
-        // 1.2.3 reads as 1.2 in awk, so it holds against a min of 1
-        assert!(run("other=1.2.3\n", "other").is_empty());
-        assert_eq!(run("other=0.5\n", "other"), ["other 0.5 (min 1)"]);
-    }
-
-    #[test]
-    fn awk_reads_the_number_a_text_starts_with() {
-        for (s, want) in [
-            ("0.95", 0.95),
-            ("1", 1.0),
-            ("1.2.3", 1.2),
-            (".5", 0.5),
-            ("-3x", -3.0),
-            ("1e2", 100.0),
-            ("1e", 1.0),
-            ("abc", 0.0),
-            (".", 0.0),
-            ("", 0.0),
-        ] {
-            assert_eq!(awk_num(s), want, "{s:?}");
-        }
     }
 }

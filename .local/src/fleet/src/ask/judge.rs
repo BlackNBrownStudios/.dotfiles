@@ -3,9 +3,9 @@
 
 use super::floor;
 use super::learn;
-use super::reply::oneline;
 use super::sys::{self, fm_drop, fm_set, Env, Opt};
 use crate::json;
+use crate::store::text::oneline;
 use agent_core::asks::Ask;
 use std::path::{Path, PathBuf};
 
@@ -173,11 +173,13 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
     let mut lines: Vec<String> = Vec::new();
     let mem0 = env.ctx.s("AGENT_ASK_MEM0_CMD");
     let hits = if mem0.is_empty() {
-        sys::bash(
-            &["mem0.sh"],
-            "mem0_load >/dev/null 2>&1 && MEM0_TRIES=1 MEM0_TIMEOUT=5 mem0_search \"$1\" 3",
-            &[&q],
-            &Opt::quiet(),
+        sys::shared(
+            "lib/mem0.sh",
+            &["search", "-n", "3", "--", &q],
+            &Opt {
+                env: &[("MEM0_TRIES", "1"), ("MEM0_TIMEOUT", "5")],
+                ..Opt::quiet()
+            },
         )
     } else {
         sys::run(&sys::with(mem0, &[&q]), &Opt::quiet())
@@ -186,7 +188,7 @@ pub fn human_said(env: &Env, ask: &Ask) -> String {
         hits.out
             .lines()
             .filter(|l| !l.is_empty())
-            .map(|l| format!("- mem0: {l}")),
+            .map(|l| format!("- mem0: {}", l.rsplit('\t').next().unwrap_or(l))),
     );
     let lf = format!(
         "{}/{}.md",
@@ -234,16 +236,8 @@ fn field(v: &json::Value, key: &str) -> String {
 /// own authority, or words that set one. One that could take the human's work off the queue is
 /// judged: only an answer that would is held for them (`decide`).
 fn floor(env: &Env, text: &str, file: &Path) -> Option<String> {
-    match floor::human_floor(env, text, None, None) {
-        Ok(Some(name)) => Some(name),
-        // A floor that cannot be read is the human's, never "no floor".
-        Err(_) => Some(BRIDGE_DOWN.into()),
-        Ok(None) => floor::sets_words_of(file),
-    }
+    floor::human_floor(env, text, None, None).or_else(|| floor::sets_words_of(file))
 }
-
-/// What a guard names when its bash bridge failed: the ask stays with the human.
-const BRIDGE_DOWN: &str = "a check that could not run (the bash bridge failed)";
 
 /// `agent-ask judge <id>`: what the answer judge would do with this ask, recorded on it. Runs
 /// once per pending ask; an approval is the human's without a model call. `said` is what the
@@ -283,7 +277,7 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
     // one of which may be this same question.
     let older = older_asks(env, &ask).join("\n");
     let prompt = prompt_of(&ask, &precedents, &older, &said_in);
-    let cid = sys::ok(&["judge.sh"], "judge_call_id", &[]).unwrap_or_default();
+    let cid = crate::calls::new_id();
     let out = match call_model(env, &f, id, &prompt, &cid) {
         Ok(out) => out,
         Err(rc) => return rc,
@@ -310,12 +304,7 @@ pub fn judge(env: &Env, id: &str, said: Option<String>) -> i32 {
 /// The precedents the prompt carries, up to runner.ask-judge.PRECEDENTS; a cap that cannot be
 /// read records an error verdict and ends the call with its exit.
 fn precedents_for(env: &Env, f: &Path, ask: &Ask) -> Result<String, i32> {
-    let cap = sys::ok(
-        &["settings.sh"],
-        "settings_require runner.ask-judge.PRECEDENTS",
-        &[],
-    )
-    .and_then(|c| c.trim().parse::<usize>().ok());
+    let cap = precedents_cap();
     let created = ask.get("created");
     let Some(cap) = cap.filter(|_| !created.is_empty()) else {
         let why = "the precedents could not be read (runner.ask-judge.PRECEDENTS)";
@@ -325,19 +314,18 @@ fn precedents_for(env: &Env, f: &Path, ask: &Ask) -> Result<String, i32> {
     Ok(learn::precedents(env, created, cap).join("\n"))
 }
 
+/// runner.ask-judge.PRECEDENTS as a count; a value that cannot be read is said and is None.
+pub(crate) fn precedents_cap() -> Option<usize> {
+    crate::front::settings()
+        .and_then(|s| s.require("runner.ask-judge.PRECEDENTS"))
+        .map_err(|e| agent_core::settings::say("agent-ask", &e))
+        .ok()
+        .and_then(|c| c.trim().parse::<usize>().ok())
+}
+
 /// The reply is the schema's one object (SCHEMA in the agent's conf); anything else is no verdict.
 fn derive(out: &str) -> Option<json::Value> {
-    let derived = sys::bash(
-        &["judge.sh"],
-        "judge_derive",
-        &[],
-        &Opt {
-            stdin: Some(&format!("{out}\n")),
-            quiet: true,
-            ..Opt::default()
-        },
-    );
-    json::parse(derived.out.trim()).filter(|v| matches!(v, json::Value::Obj(_)))
+    crate::judge::derive(out)
 }
 
 /// The asks the judge needs no model call for: an approval, a floor name, or a switched-off judge.
@@ -495,12 +483,18 @@ struct Decided {
 }
 
 /// The call and the rule the verdict gives before the floor looks at it: an approval is never
-/// answered, only scored, under the gate rule judge-eval leaves out.
+/// answered, only scored, under the gate rule, or under takes-away, which keeps it out of the
+/// daily batch so that it pages (`list::batched`).
 fn first_call(ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String) {
-    if ask.get("kind") == "approval" {
-        return ("human".into(), "gate".into());
-    }
     let (rule, answer) = (v("rule"), v("answer"));
+    if ask.get("kind") == "approval" {
+        let kept = if rule == "takes-away" {
+            rule.as_str()
+        } else {
+            "gate"
+        };
+        return ("human".into(), kept.into());
+    }
     if v("answerable") != "true" {
         return ("human".into(), rule);
     }
@@ -520,23 +514,14 @@ fn level_of(env: &Env, ask: &Ask, v: &dyn Fn(&str) -> String) -> (String, String
     let (level, lev_ev) = (v("level"), v("level_evidence"));
     if level == "self" || level == "repo" {
         let policy = env.ctx.conf("PROMPT", "");
-        match sys::probe(
-            &["judge.sh"],
-            "judge_floor_hit \"$1\" \"$2\" \"Fleet floor\"",
-            &[&policy, &ask_text(ask)],
-        ) {
-            sys::Probe::Yes(floor) => {
-                return ("fleet".into(), format!("the ask names {floor}"), true)
-            }
-            // A floor that cannot be read raises the level, never lowers it.
-            sys::Probe::Failed => return ("fleet".into(), BRIDGE_DOWN.into(), true),
-            sys::Probe::No => {}
+        if let Some(floor) = crate::judge::floor_hit(&policy, &ask_text(ask), &["Fleet floor"]) {
+            return ("fleet".into(), format!("the ask names {floor}"), true);
         }
     }
     (level, lev_ev, false)
 }
 
-/// The human-stop flag beside the level (external, or not reversible), never a level.
+/// The human-stop flag beside the level (external, takes-away, or not reversible), never a level.
 fn human_only_kv(v: &dyn Fn(&str) -> String) -> Vec<(&'static str, String)> {
     if v("human_only") != "true" {
         return Vec::new();
@@ -806,6 +791,44 @@ mod tests {
     fn an_ask_text_is_its_judged_fields_each_followed_by_a_space() {
         let a = Ask::parse("task: t\nquestion: q\nrecommend_why: w\nother: x\n");
         assert_eq!(ask_text(&a), "t q    w ");
+    }
+
+    #[test]
+    fn an_approval_is_the_humans_under_gate_unless_it_takes_something_away() {
+        let ask = Ask::parse("kind: approval\nrecommend: yes\n");
+        for (rule, kept) in [
+            ("takes-away", "takes-away"),
+            ("fleet-scope", "gate"),
+            ("ship_deploy", "gate"),
+        ] {
+            let v = |k: &str| {
+                if k == "rule" {
+                    rule.into()
+                } else {
+                    "true".into()
+                }
+            };
+            assert_eq!(first_call(&ask, &v), ("human".into(), kept.into()));
+        }
+    }
+
+    #[test]
+    fn a_question_takes_the_judges_answer_then_the_recommendation_and_else_stays_the_humans() {
+        let call = |ask: &str, answerable: &str, answer: &str| {
+            let v = |k: &str| match k {
+                "rule" => "t".to_string(),
+                "answerable" => answerable.to_string(),
+                "answer" => answer.to_string(),
+                _ => String::new(),
+            };
+            first_call(&Ask::parse(ask), &v)
+        };
+        let t = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let rec = "recommend: yes\n";
+        assert_eq!(call(rec, "true", "no"), t("answer:no", "t"));
+        assert_eq!(call(rec, "true", ""), t("take-recommend", "t"));
+        assert_eq!(call("", "true", ""), t("human", "grounded"));
+        assert_eq!(call(rec, "false", "no"), t("human", "t"));
     }
 
     #[test]

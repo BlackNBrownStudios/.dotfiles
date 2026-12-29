@@ -12,15 +12,16 @@ setup() {
 #!/usr/bin/env bash
 # The URL is the last argument; STUB_CURL_FAIL names the query (dog|fleet) that fails like curl -f.
 url=${!#}
-case "$url" in *alertname%3D%22Watchdog%22*) q=dog ;; *) q=fleet ;; esac
+case "$url" in *alertname%3D%22Watchdog%22*) q=dog ;; *silenced=true*) q=sil ;; *) q=fleet ;; esac
 echo "$url" >> "$STUB_URLS"
 [ "${STUB_CURL_FAIL-}" != "$q" ] || exit 22
 cat "$STUB_DIR/$q.json"
 EOF
   chmod +x "$BATS_TEST_TMPDIR/bin/curl"
   export PATH="$BATS_TEST_TMPDIR/bin:$PATH" STUB_DIR="$BATS_TEST_TMPDIR" STUB_URLS="$BATS_TEST_TMPDIR/urls"
+  export SENTINEL_STATE="$BATS_TEST_TMPDIR/state"; mkdir -p "$SENTINEL_STATE"
   echo '[]' > "$STUB_DIR/dog.json"
-  echo '[]' > "$STUB_DIR/fleet.json"
+  echo '[]' > "$STUB_DIR/fleet.json"; echo '[]' > "$STUB_DIR/sil.json"
 }
 
 watchdog() { echo '[{"labels":{"alertname":"Watchdog","severity":"none"},"startsAt":"2026-12-13T00:00:00.123Z"}]' > "$STUB_DIR/dog.json"; }
@@ -73,6 +74,26 @@ EOF
   refute_output --partial "kube-state-metrics"
 }
 
+@test "many jobs waiting in one CI pool are one line, so triage files one red (ar-11295)" {
+  watchdog
+  # The 2026-12-22 series: nine home-config jobs waiting on the docker pool (ar-11180, ar-11269 to ar-11276).
+  printf '%s\n' kustomize-builds ci-disk-prune copies fleet-roster frigate-config-scope prometheus-rules zomboid-scripts build-gallery lint \
+    | jq -R '{labels: {alertname: "ForgejoJobQueuedTooLong", severity: "warning", fleet: "fix", system: "ci", repo: "home-config", job_name: ., labels: "docker"}, startsAt: "2026-12-22T10:16:00Z"}' \
+    | jq -s . > "$STUB_DIR/fleet.json"
+  run "$BIN" --url https://am.example
+  assert_failure 1
+  assert_line --index 0 "ForgejoJobQueuedTooLong docker"
+  assert_line --index 1 --regexp '^since: '
+  assert_line "fleet=fix firing: ForgejoJobQueuedTooLong docker"
+  refute_output --partial "ci-disk-prune"
+  # A second label set is a second pool, so a second cause; a host still wins over labels.
+  jq '. + [{labels: {alertname: "ForgejoJobQueuedTooLong", severity: "warning", fleet: "fix", repo: "platform", job_name: "Build", labels: "unity"}},
+           {labels: {alertname: "ForgejoJobQueuedTooLong", severity: "warning", fleet: "fix", host: "ms-a2", job_name: "x", labels: "docker"}}]' \
+    "$STUB_DIR/fleet.json" > "$STUB_DIR/f2" && mv "$STUB_DIR/f2" "$STUB_DIR/fleet.json"
+  run "$BIN" --url https://am.example
+  assert_line "fleet=fix firing: ForgejoJobQueuedTooLong docker; ForgejoJobQueuedTooLong ms-a2; ForgejoJobQueuedTooLong unity"
+}
+
 @test "a lone critical, with or without a category, pages high: only an urgent watch is red" {
   watchdog
   for cat in '' ',"category":"cost"'; do
@@ -123,4 +144,20 @@ EOF
   assert_failure 64
   assert_output --partial "--url needs a value"
   [ ! -e "$STUB_URLS" ]
+}
+
+@test "a silenced fleet=fix alert leaves the watch OK, is kept beside the state, and a failed read keeps the record (ar-11354)" {
+  watchdog
+  echo '[{"labels":{"alertname":"HomeMetricsMissing","fleet":"fix"},"status":{"silencedBy":["s1"]}},{"labels":{"alertname":"Other","fleet":"fix"},"status":{"silencedBy":[]}}]' > "$STUB_DIR/sil.json"
+  run "$BIN" --url https://am.example
+  assert_success
+  assert_output ""
+  assert_equal "$(cat "$SENTINEL_STATE/alertmanager-fleet.silenced")" "HomeMetricsMissing"
+  STUB_CURL_FAIL=sil run "$BIN" --url https://am.example
+  assert_success
+  assert_equal "$(cat "$SENTINEL_STATE/alertmanager-fleet.silenced")" "HomeMetricsMissing"
+  echo '[]' > "$STUB_DIR/sil.json"
+  run "$BIN" --url https://am.example
+  assert_success
+  [ ! -e "$SENTINEL_STATE/alertmanager-fleet.silenced" ]
 }

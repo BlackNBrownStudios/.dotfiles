@@ -1,5 +1,5 @@
-//! fleet-bench epics' idle fields and the epic_idle_h chain KPI (`store epic-idle`, which
-//! lib/epic-idle.sh feeds): how long each open epic has sat still and what holds it. Why: ar-8003's
+//! fleet-bench epics' idle fields and the epic_idle_h chain KPI (native/epics_run.rs gathers
+//! its reads): how long each open epic has sat still and what holds it. Why: ar-8003's
 //! head sat six days behind an ask parked behind another ask, and no watch paged (plan
 //! pasted-content-id-d60e-it-swift-panda, P2).
 //!
@@ -13,10 +13,11 @@
 //!   any of its rows, and its head waits on no time still ahead: the epics epic_idle_h grades. A
 //!   human row waits on the human by design; a time gate is a set wait.
 //! - `head`: the open agent row filed first (oldest since, then lowest number).
-//! - `blocked_by`: the steps from head to its cause: `after <row or item>` hops, then an open ask,
-//!   a hold, an item in review, the queue's own hold, a queue position, a gate tag, a row the human
-//!   owns (`owner human`) or `no owner`; five hops at most. An after/ or ask/ tag whose row closed
-//!   or whose ask was answered holds nothing.
+//! - `blocked_by`: the steps from head to its cause: `after <row or item>` hops (an after/ row of
+//!   another project too, found by its id), then an open ask, a hold, an item in review (with the
+//!   merge ask or the second agent's validate item it waits on), the queue's own hold, a queue
+//!   position, a gate tag, a row the human owns (`owner human`) or `no owner`; five hops at most.
+//!   An after/ or ask/ tag whose row closed or whose ask was answered holds nothing.
 //!
 //! and the object gains `idle_sources {items, feed, asks, moves, read}`.
 
@@ -96,11 +97,6 @@ const GATES: [&str; 8] = [
     "hold/", "ask/", "after/", "at/", "pr/", "rbw/", "nightly/", "outbox/",
 ];
 
-/// `.k // ""` of an object as a string.
-fn field<'v>(v: &'v Value, k: &str) -> &'v str {
-    v.at(k).as_str().unwrap_or("")
-}
-
 /// The ask ids of a row's `ask/<id>/...` gate tags.
 fn tag_asks<'g>(g: &'g [&str]) -> impl Iterator<Item = String> + 'g {
     g.iter()
@@ -109,7 +105,7 @@ fn tag_asks<'g>(g: &'g [&str]) -> impl Iterator<Item = String> + 'g {
 }
 
 fn rank(i: &Value) -> u8 {
-    match field(i, "state") {
+    match i.str_at("state") {
         "running" => 3,
         "review" => 2,
         "queued" => 1,
@@ -117,14 +113,22 @@ fn rank(i: &Value) -> u8 {
     }
 }
 
-/// The asks an item waits on: its `ask` field and each `ask:<id>` or `ask:<id>=...` tag.
+/// The asks an item waits on: its `ask` field, its `merge_ask` (`<id> <head sha>`, the approval
+/// agent-land waits on) and each `ask:<id>` or `ask:<id>=...` tag.
 fn item_asks(i: &Value) -> Vec<String> {
-    let tags = field(i, "tags")
+    let tags = i
+        .str_at("tags")
         .split(' ')
         .filter_map(|t| t.strip_prefix("ask:"));
     let mut v: Vec<String> = tags
         .map(|t| t.split('=').next().unwrap_or("").into())
         .collect();
+    v.extend(
+        i.str_at("merge_ask")
+            .split_whitespace()
+            .next()
+            .map(String::from),
+    );
     if i.at("ask").truthy() {
         v.insert(0, i.at("ask").text());
     }
@@ -203,15 +207,15 @@ impl<'a> Ctx<'a> {
             );
         }
         for i in items {
-            c.all.insert(field(i, "slug"), i);
-            if field(i, "state") == "done" {
+            c.all.insert(i.str_at("slug"), i);
+            if i.str_at("state") == "done" {
                 continue;
             }
-            c.active.insert(field(i, "slug"), i);
-            if field(i, "state") == "queued" {
-                c.queued.push(field(i, "slug"));
+            c.active.insert(i.str_at("slug"), i);
+            if i.str_at("state") == "queued" {
+                c.queued.push(i.str_at("slug"));
             }
-            let row = field(i, "row");
+            let row = i.str_at("row");
             if row.contains(':') && c.on_row.get(row).is_none_or(|o| rank(i) > rank(o)) {
                 c.on_row.insert(row, i);
             }
@@ -229,6 +233,21 @@ impl<'a> Ctx<'a> {
             .filter_map(Value::as_str)
             .filter(|t| GATES.iter().any(|g| t.starts_with(g)))
             .collect()
+    }
+
+    /// The key of an after/ gate's row: in project `p`, else the one row of another project with
+    /// that id (mkt-57 waits after db-722, a dodginballs row); an id two projects share holds none.
+    fn after_key(&self, p: &str, id: &str) -> Option<String> {
+        let k = format!("{p}:{id}");
+        if self.rows.contains_key(&k) {
+            return Some(k);
+        }
+        let mut m = self
+            .rows
+            .keys()
+            .filter(|k| k.split_once(':').is_some_and(|(_, x)| x == id));
+        let (a, b) = (m.next(), m.next());
+        a.filter(|_| b.is_none()).cloned()
     }
 
     /// `ask <id>`, with `, parked to MM-DD HH:MM` while it is parked, for a pending or stale ask.
@@ -272,9 +291,9 @@ impl<'a> Ctx<'a> {
         let after = g
             .iter()
             .filter_map(|t| t.strip_prefix("after/"))
-            .find(|x| self.rows.contains_key(&format!("{p}:{x}")));
+            .find_map(|x| Some((x, self.after_key(p, x)?)));
         let (st, slug, hold) = i.map_or(("", "", ""), |i| {
-            (field(i, "state"), field(i, "slug"), field(i, "hold"))
+            (i.str_at("state"), i.str_at("slug"), i.str_at("hold"))
         });
         let qafter = hold
             .strip_prefix("after ")
@@ -292,31 +311,74 @@ impl<'a> Ctx<'a> {
             vec![format!("running {slug}")]
         } else if !holds.is_empty() {
             holds
-        } else if st == "review" {
-            let pr = i
-                .map(|i| i.at("pr"))
-                .filter(|v| v.truthy())
-                .map_or(String::new(), |v| format!(" ({})", v.text()));
-            [vec![format!("review {slug}{pr}")], wait].concat()
+        } else if let Some(i) = i.filter(|_| st == "review") {
+            self.review_steps(i, wait)
         } else if !wait.is_empty() {
             wait
         } else if let Some(q) = qafter {
             hop(
                 format!("after {q}"),
-                self.active.get(q).map_or("", |x| field(x, "row")),
+                self.active.get(q).map_or("", |x| x.str_at("row")),
             )
-        } else if let Some(a) = after {
-            hop(format!("after {a}"), &format!("{p}:{a}"))
+        } else if let Some((a, next)) = after {
+            hop(format!("after {a}"), &next)
         } else {
             vec![self.rest(r, i, &g)]
         }
+    }
+
+    /// An item in review: `review <slug> (<pr>)`, then the open asks it waits on (a merge ask among
+    /// them), then its second agent's check.
+    fn review_steps(&self, i: &Value, wait: Vec<String>) -> Vec<String> {
+        let pr = Some(i.at("pr"))
+            .filter(|v| v.truthy())
+            .map_or(String::new(), |v| format!(" ({})", v.text()));
+        let head = format!("review {}{pr}", i.str_at("slug"));
+        let mut v = vec![head];
+        v.extend(wait);
+        v.extend(self.validate_step(i));
+        v
+    }
+
+    /// `queued <slug>, #<place> of <all queued>`.
+    fn queue_pos(&self, slug: &str) -> String {
+        let pos = self
+            .queued
+            .iter()
+            .position(|x| *x == slug)
+            .map_or(0, |x| x + 1);
+        format!("queued {slug}, #{pos} of {}", self.queued.len())
+    }
+
+    /// The step a review item's second-agent check adds: the item its `validate:` names, else a
+    /// live `validate` item filed `after:` it (the link chain_local reads too); a queued one by its
+    /// place, since its own hold only points back at the review.
+    fn validate_step(&self, review: &Value) -> Option<String> {
+        let slug = review.str_at("slug");
+        let linked = |v: &&Value| {
+            v.str_at("after") == slug && v.str_at("tags").split(' ').any(|t| t == "validate")
+        };
+        let by_after = || {
+            let vs = self.active.values().copied().filter(linked);
+            vs.min_by(|a, b| a.str_at("slug").cmp(b.str_at("slug")))
+        };
+        let v = self
+            .active
+            .get(review.str_at("validate"))
+            .copied()
+            .or_else(by_after)?;
+        let vs = v.str_at("slug");
+        Some(match v.str_at("state") {
+            "queued" => self.queue_pos(vs),
+            st => format!("{st} {vs}"),
+        })
     }
 
     /// The cause of a row nothing above holds: the queue's own hold, its queue position, a human
     /// owner, a gate tag, or no owner.
     fn rest(&self, r: Option<&Value>, i: Option<&Value>, g: &[&str]) -> String {
         let (st, slug, hold) = i.map_or(("", "", ""), |i| {
-            (field(i, "state"), field(i, "slug"), field(i, "hold"))
+            (i.str_at("state"), i.str_at("slug"), i.str_at("hold"))
         });
         let owner = r
             .map(|r| r.at("owner"))
@@ -328,12 +390,7 @@ impl<'a> Ctx<'a> {
         if !hold.is_empty() {
             hold.into()
         } else if st == "queued" {
-            let pos = self
-                .queued
-                .iter()
-                .position(|x| *x == slug)
-                .map_or(0, |x| x + 1);
-            format!("queued {slug}, #{pos} of {}", self.queued.len())
+            self.queue_pos(slug)
         } else if owner != "agent" {
             format!("owner {owner}")
         } else {
@@ -342,7 +399,7 @@ impl<'a> Ctx<'a> {
     }
 
     /// The newest move across an epic's rows and items: a row's start, merge or close, an item's
-    /// start, review or finish, an answer to an ask they wait on.
+    /// start, review or finish, an answer to an ask they wait on (a merge ask's approval too).
     fn last_moved(
         &self,
         p: &str,
@@ -374,7 +431,7 @@ impl<'a> Ctx<'a> {
         let filed = self
             .rows
             .get(k)
-            .map(|r| field(r, "since"))
+            .map(|r| r.str_at("since"))
             .filter(|d| !d.is_empty());
         let filed = filed.and_then(|d| clock::epoch(&format!("{}T00:00:00", json::head(d, 10))));
         [filed, moves.and_then(|m| m.start)]
@@ -396,32 +453,32 @@ impl<'a> Ctx<'a> {
             .at("rows")
             .items()
             .iter()
-            .filter(|r| field(r, "state") != "done");
+            .filter(|r| r.str_at("state") != "done");
         let agent: Vec<String> = open
             .map(|r| r.at("id").text())
             .filter(|id| {
                 self.rows
                     .get(&key(id))
-                    .is_some_and(|r| field(r, "owner") == "agent")
+                    .is_some_and(|r| r.str_at("owner") == "agent")
             })
             .collect();
         let its: Vec<&Value> = e
             .at("items")
             .items()
             .iter()
-            .filter_map(|x| self.all.get(field(x, "slug")).copied())
+            .filter_map(|x| self.all.get(x.str_at("slug")).copied())
             .collect();
         let last = self.last_moved(p, &rows, &its, moves);
-        let since = |id: &str| self.rows.get(&key(id)).map_or("", |r| field(r, "since"));
+        let since = |id: &str| self.rows.get(&key(id)).map_or("", |r| r.str_at("since"));
         let head = agent.iter().min_by_key(|id| (since(id), id_order(id)));
         let from = last.or_else(|| self.idle_from(&key(&e.at("id").text()), moves));
         let blocked = head.map_or(Vec::new(), |h| self.cause(&key(h), 5));
-        let step = field(e, "step");
-        let counts = field(e, "state") == "open"
+        let step = e.str_at("step");
+        let counts = e.str_at("state") == "open"
             && step != "landed"
             && step != "verified"
             && !agent.is_empty()
-            && !its.iter().any(|i| field(i, "state") == "running")
+            && !its.iter().any(|i| i.str_at("state") == "running")
             && blocked.last().and_then(|l| at_ep(l)).unwrap_or(0) <= self.t;
         let num = |x: Option<i64>| x.map_or(Value::Null, |x| Value::Num(x as f64));
         vec![
@@ -500,7 +557,7 @@ pub fn chain_line(ej: &Value) -> String {
 }
 
 /// `RED epic <project>/<id>: head <row>, blocked by <steps>` for each counted epic idle past
-/// `bound` hours. The line keys a red (chain_check), so it holds no hours, queue position or park
+/// `bound` hours. The line keys a red (chain_verbs.rs check), so it holds no hours, queue position or park
 /// date.
 pub fn reds(ej: &Value, bound: f64) -> String {
     let past = counted(ej).filter(|(_, e)| e.at("idle_h").as_f64().unwrap_or(0.0) > bound);

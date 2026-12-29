@@ -171,6 +171,22 @@ fn items(vals: &[Value]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// `number TAB base` of each MERGED PR the store names a base for: the branch its merge landed on.
+fn merged_bases(vals: &[Value]) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    for v in vals {
+        for pr in each(v)? {
+            if pr.at("state").as_str() != Some("MERGED") {
+                continue;
+            }
+            if let Some(base) = pr.at("base").as_str().filter(|b| !b.is_empty()) {
+                out.push(format!("{}\t{base}", json::tsv_cell(pr.at("number"))?));
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Write `<key>.<ext>` with `lines`; on an error, an empty file and `what` to name unreadable.
 fn land(
     key: &str,
@@ -187,9 +203,9 @@ fn land(
 }
 
 /// The rows of a repo's PR list (`text`, the store's JSON), with its files written beside `key`:
-/// trains, queued, slot, mq and items, each skipped when its label is empty. Err when the list
-/// is not the store's (then nothing is written); Ok carries the rows and the files it could not
-/// read, by the name `fills::store_fill` reports them.
+/// trains, queued, slot, mq, items and bases, the first three skipped when their label is empty.
+/// Err when the list is not the store's (then nothing is written); Ok carries the rows and the
+/// files it could not read, by the name `fills::store_fill` reports them.
 pub fn fill(key: &str, text: &str, l: &Labels) -> Result<(Vec<String>, Vec<&'static str>), String> {
     let vals = values(text)?;
     let mut rows = Vec::new();
@@ -216,6 +232,7 @@ pub fn fill(key: &str, text: &str, l: &Labels) -> Result<(Vec<String>, Vec<&'sta
     let mq = numbers(&vals, |p| Ok(p.at("merge_queue") == &Value::Bool(true)));
     bad.extend(land(key, "mq", mq, "merge queue"));
     bad.extend(land(key, "items", items(&vals), "items"));
+    bad.extend(land(key, "bases", merged_bases(&vals), "bases"));
     Ok((rows, bad))
 }
 
@@ -303,7 +320,7 @@ mod tests {
           {"branch":"train/1","number":30,"state":"OPEN","ci":"PASS","head_sha":"h30","red":"","title":"train: #7 and #8"},
           {"branch":"a","number":9,"state":"OPEN","ci":null,"red":"j1","labels":["queued"],"merge_queue":true,"items":["ar-9"]},
           {"number":7,"state":"OPEN","labels":["queued","urgent","slot"],"items":[]},
-          {"branch":"b","number":5,"state":"MERGED","labels":["queued"],"items":["ar-5"]}
+          {"branch":"b","number":5,"state":"MERGED","base":"main","labels":["queued"],"items":["ar-5"]}
         ]"#;
         let (rows, bad) = fill(&k, list, &LABELS).unwrap();
         assert_eq!(rows[0], "train/1\t30\tOPEN\tPASS\th30\t");
@@ -316,6 +333,7 @@ mod tests {
         assert_eq!(read(&s, "queued"), "7\n9\n", "urgent first, then by number");
         assert_eq!(read(&s, "slot"), "7\n");
         assert_eq!(read(&s, "mq"), "9\n");
+        assert_eq!(read(&s, "bases"), "5\tmain\n", "merged PRs only");
         assert_eq!(
             read(&s, "items"),
             "9\tar-9\n",
@@ -366,6 +384,9 @@ mod tests {
         assert_eq!(merged_prs("[]").0, vec!["-"]);
         assert_eq!(prs_cell(prs), (vec!["2/3?".to_string()], None));
         assert_eq!(prs_cell(r#"[{"state":"OPEN"}]"#).0, vec!["0/1"]);
+        // a closed PR counts in the total, never as merged (was a fleet_sessions_prs.bats test, ar-10985)
+        let shut = r#"[{"state":"MERGED"},{"state":"OPEN"},{"state":"CLOSED"}]"#;
+        assert_eq!(prs_cell(shut).0, vec!["1/3"]);
         assert_eq!(prs_cell("[]").0, vec!["-"]);
         assert!(
             prs_cell("true").1.is_some(),

@@ -14,8 +14,8 @@
 # widget key, on the fleet lease holder, where agent-web runs (agent-web-key.sh `web_base`; no key or
 # no holder known, no figure): sessions_headline (live sessions, every host, less the fleet's own),
 # sessions_working, sessions_need_you (equals needs_sessions; absent while Home cannot be read),
-# sessions_stalled, sessions_ready_to_close; done_shipped and done_checks (queue items closed today with and without a
-# merge; done_headline equals done_shipped, and done_prs_merged is the day-log record's PRs merged); costs_headline (the fleet cost over 24h,
+# sessions_stalled, sessions_ready_to_close; done_headline and done_checks (queue items closed today with and without a
+# merge; done_prs_merged is the day-log record's PRs merged); costs_headline (the fleet cost over 24h,
 # agent-usage fleet-cost, whole dollars), costs_api_cash and costs_sub_burn, its two parts by who bills them;
 # health_machines_up and health_machines_total (the Health card's N of M machines up). A card
 # figure absent from the answer is a card whose reader failed.
@@ -32,12 +32,11 @@
 # waits for a fresh count, and prints "?" when that fails. --fresh always waits for a fresh count (a
 # page, a report); for a card figure that is agent-web's answer now, over reads it keeps for
 # seconds (the Sessions read 15s, agent-web src/sessions.rs CACHE_SECS). With nothing to serve, one caller reads hub and the rest wait for it; a failed
-# read holds every other read off for $HUB_FIGURE_BACKOFF seconds, so a hub that is down is asked
+# read holds every other read off for BACKOFF seconds, so a hub that is down is asked
 # once, not once per tick.
 #
 # Env: HUB_FIGURE_HUB (the hub binary), AGENT_WEB_URL (agent-web-key.sh), HUB_FIGURE_CACHE, HUB_FIGURE_TTL (default 60),
-# HUB_FIGURE_MAX_AGE (default 900, the stale limit of waybar's needs chip), HUB_FIGURE_BACKOFF
-# (default 30), HUB_FIGURE_LOCK_WAIT (default 30).
+# HUB_FIGURE_MAX_AGE (default 900, the stale limit of waybar's needs chip).
 
 set -u
 
@@ -45,8 +44,8 @@ HUB="${HUB_FIGURE_HUB:-hub}"
 CACHE="${HUB_FIGURE_CACHE:-${XDG_RUNTIME_DIR:-/tmp}/hub-figure.$(id -u).json}"
 TTL="${HUB_FIGURE_TTL:-60}"
 MAX_AGE="${HUB_FIGURE_MAX_AGE:-900}"
-BACKOFF="${HUB_FIGURE_BACKOFF:-30}"   # mechanism: seconds after a failed hub read before another is started
-LOCK_WAIT="${HUB_FIGURE_LOCK_WAIT:-30}"   # the longest a caller waits on another caller's hub read
+BACKOFF=30   # mechanism: seconds after a failed hub read before another is started
+LOCK_WAIT=30   # the longest a caller waits on another caller's hub read
 WEB_TIMEOUT=20   # mechanism: seconds one agent-web cards read may take before it counts as failed
 # web_base and web_key, the widget key as curl options (one definition, agent-mqtt-publish's too).
 # shellcheck source=../lib/agent-web-key.sh
@@ -131,3 +130,4 @@ out="$(serve)"
 [ -n "$out" ] || out='?'
 echo "$out"
 [ "$out" != '?' ]
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: views

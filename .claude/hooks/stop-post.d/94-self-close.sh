@@ -37,11 +37,6 @@ command -v jq >/dev/null 2>&1 || exit 0
 hook_payload || exit 0
 hook_context "$PAYLOAD"
 case "$SID" in ''|*/*|.|..) exit 0 ;; esac
-# shellcheck source=/dev/null
-. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/settings.sh" 2>/dev/null || hook_mode() { echo deny; }
-# hook.self-close.MODE report: the block is still printed (pre-stop-checks logs it and lets the Stop through),
-# but the item is not claimed and the once-per-session marker is not written.
-MODE=$(hook_mode self-close)
 
 SPIN_DIR="${AGENT_SPIN_DOWN_DIR:-$(store_dir spin-down)}" || exit 0
 [ -f "$SPIN_DIR/$SID.request" ] && exit 0
@@ -84,14 +79,13 @@ esac
 
 verdict=$("${FLEET_SESSIONS_BIN:-fleet-sessions}" close --self "$SID" 2>/dev/null) ||
   { why "close --self: $(head -n1 <<<"${verdict:-no verdict}")"; exit 0; }
-if [ "$MODE" != report ]; then
-  [ "$by" != session ] || "${AGENT_QUEUE_BIN:-agent-queue}" claim "$item" --sid "$SID" >/dev/null 2>&1 || true
-  mkdir -p "$MARKS" 2>/dev/null && : > "$MARKS/$SID"
-  find "$MARKS" -type f -mtime +7 -delete 2>/dev/null || true
-fi
+[ "$by" != session ] || "${AGENT_QUEUE_BIN:-agent-queue}" claim "$item" --sid "$SID" >/dev/null 2>&1 || true
+mkdir -p "$MARKS" 2>/dev/null && : > "$MARKS/$SID"
+find "$MARKS" -type f -mtime +7 -delete 2>/dev/null || true
 
 # gate: hook-stop-self-close
 jq -n --arg i "$item" --arg v "$(head -n1 <<<"$verdict")" '{decision: "block", reason: (
   "self-close: your queue item \($i) is closed and your close verdict reads \($v). "
   + "Your report is already written, so do not repeat it: run /wind-down auto now, in this turn, so the shepherd does not type it an hour from now into a cold context.")}'
 exit 0
+# Rust or bash: Bash: glue, a Claude hook that reads its payload and calls our tools as programs | carried by: stays | system: sessions

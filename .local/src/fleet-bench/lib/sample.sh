@@ -3,7 +3,7 @@
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # sample_rows -> the live session rows as progress lines (NIGHTLY, CHECKOUT and SHARED rows have no session)
-# A row held open on the human's word (kept.jq, the shepherd's definition) is sampled held: true, so
+# A row held open on the human's word (shepherd::kept, src/fleet/src/shepherd/rows.rs) is sampled held: true, so
 # window_stats counts its STALLED minutes as HELD, not as the fleet's stall (ar-5151: the 11-23 Stalled
 # row named dotfiles-agent-14, labelled manual by the human, at 23.7h). A row a failed source fed
 # (fleet-sessions `blind`) is sampled blind: true and counted BLIND, not STALLED (ar-5878). A row the shepherd
@@ -11,24 +11,29 @@
 # human, so the fleet-bottleneck watch's stall now (stalled_now_min) leaves it out (ar-8560). A STALLED row
 # parked on an active hold (session_holds) is sampled held: true, hold: <resource>: it waits on the hold, not
 # on itself (ar-9602).
-# Status 2 when the reader says the state document is stale or missing (its status 1, fleet_state_rows'
+# Status 2 when the reader says the state document is stale or missing (its status 1, `agent-core state rows`'
 # contract: fleet-state's red to fix), 1 for any other failure: a reader that crashed or could not parse a
-# fresh document, or a step of this sampler. jq's own statuses (2 parse, 5 runtime) are folded into 1.
+# fresh document, or a step of this sampler, the sample-rows op included (src/fleet/src/bench/sample.rs session_rows).
 sample_rows() {
-  local t="$1" kept doc holds rc=0
-  kept="$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/kept.jq")" || return 1
-  doc=$($BENCH_SESSIONS_CMD "$STATE_FILE" "$t") || rc=$?
+  local t="$1" state doc holds rc=0
+  state=$("$BENCH_BIN/agent-core" state file) || return 1
+  doc=$($BENCH_SESSIONS_CMD "$state" "$t") || rc=$?
   case $rc in 0) ;; 1) return 2 ;; *) return 1 ;; esac
   holds=$(session_holds "$doc") && [ -n "$holds" ] || holds={}
-  # bounded: t is an epoch, the argjson lint asks; the rows come on stdin
-  jq -c --argjson t "$t" --argjson holds "$holds" "$JQ_LIB$kept"'
-    select(type == "object" and (.session_id // "") != "" and (.bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") | not))
-    | $holds[.session_id] as $hold
-    | {epoch: $t, at: ($t | iso), session_id, target, project, bucket,
-       phases_done, phases_total, next_phase, finished: (.finished // false), idle_min, active_min,
-       context_tokens, nudged, escalated, pr, plan_file, held: (kept or $hold != null)}
-       + (if $hold then {hold: $hold} else {} end) + (if .blind == true then {blind: true} else {} end)
-       + (if .takeover_paged == true then {paged: true} else {} end)' <<<"$doc" || return 1
+  bench_store sample-rows --t "$t" --holds "$holds" <<<"$doc" || return 1
+}
+
+# findings_run <now>: gather what the rules read (Prometheus now and a sample and two back, the merges, a day of progress) and
+# hand it to one `store findings-run`, which evaluates, stamps and appends to findings.jsonl (src/fleet/src/bench/cli/findings_cmd.rs;
+# the rules and their whys: src/bench/findings.rs). A source that cannot be read is null there, and the pass says so on stderr.
+# Never fails the sample that calls it, and a pass that read no Prometheus or failed is not recorded, so the store reads as not current.
+findings_run() {
+  local t="$1" s0 s1 s2
+  s0=$(bench_store prom-snapshot --now "$t" --match) && s1=$(bench_store prom-snapshot --now "$t" --back 1) && s2=$(bench_store prom-snapshot --now "$t" --back 2) \
+    || s0='null' s1='null' s2='null'
+  mkdir -p "$DIR"
+  bench_store findings-run --now "$t" --dir "$DIR" --kpi "$KPI_THRESHOLDS" \
+    --prom <(printf '%s\n' "$s0" "$s1" "$s2") --merges <(bench_store merge-rows --until "$t") --progress <(progress_cat $((t - 86400))) || :
 }
 
 # carry_runs <now> <rows> -> the rows, each stamped by `store run-carry` with the seconds its stall or wait
@@ -126,7 +131,7 @@ cmd_sample() {
   sc=$(new_scores) || { report_outcome FAILED "score step failed"; return 1; }
   [ -n "$sc" ] && printf '%s\n' "$sc" >> "$SCORES"
   local fs
-  fs=$(new_forecast_scores "$t") || { report_outcome FAILED "forecast score step failed"; return 1; }
+  fs=$(bench_store new-forecast-scores --dir "$DIR" --now "$t" --horizon "$BENCH_FORECAST_HORIZON_H") || { report_outcome FAILED "forecast score step failed"; return 1; }
   [ -n "$fs" ] && printf '%s\n' "$fs" >> "$FORECAST_SCORES"
   local n e s
   n=$(grep -c . <<<"$rows"); e=$(grep -c . <<<"$est"); s=$(grep -c . <<<"$sc")
@@ -174,7 +179,7 @@ fleet_cost_step() {
 # epics_step <now>: freeze the epic baselines and write the scores this sample owes. A failure is
 # said and the sample goes on: the session ETAs do not wait on the roadmaps.
 epics_step() {
-  epics_sample "$1" || say "epics: the step failed; nothing frozen or scored"
+  bench_store epics-sample --now "$1" --read-cache "${BENCH_READ_CACHE:-}" || say "epics: the step failed; nothing frozen or scored"
 }
 
 # latest_live -> the newest sample's rows joined with each session's newest estimate, and
@@ -182,18 +187,15 @@ epics_step() {
 # it is scored as it was made. phase_since_epoch is the first sample at the session's current
 # phases_done: when its open phase started, as near as the sample cadence can say. phase_active_base is
 # the session's active_min (fleet-sessions' work time) at the first sample in that phase that has one,
-# which fleet-sessions' overdue_of subtracts so a phase ages by work, not wall clock.
+# which fleet-sessions' overdue rule (the fleet crate's src/sessions/tick.rs overdue) subtracts so a phase ages by work, not wall clock.
 latest_live() {
   has_progress || return 0
   bench_store live --phases --progress <(progress_cat) --estimates "$ESTIMATES"
 }
 
 # live_now -> latest_live without the phase history (phase_since_epoch, phase_active_base): the newest
-# sample alone (progress_newest), for a reader of where each session stands now (the forecast, requests)
-live_now() {
-  has_progress || return 0
-  bench_store live --progress <(progress_newest) --estimates "$ESTIMATES"
-}
+# sample alone (`store live-now`, src/bench/native/reads.rs), for a reader of where each session stands now (the forecast, requests)
+live_now() { bench_store live-now; }
 
 cmd_eta() {
   case "${1:-}" in
@@ -268,7 +270,7 @@ bench_prom() {
   local t="$1" kpis
   kpis=$(kpi_now "$t") || kpis='{}'
   bench_store bench-prom --window-h "$BENCH_WINDOW_H" --vitals "$BENCH_VITALS" --pipeline <(printf '%s\n' "$2") \
-    --kpis <(printf '%s\n' "$kpis") --windows <(window_stats "$t") --requested <(oldest_requested "$t") --prio <(prio_defaults)
+    --kpis <(printf '%s\n' "$kpis") --windows <(window_stats "$t") --requested <(bench_read $BENCH_BOARD_CMD 2>/dev/null | bench_store oldest-requested --now "$t" 2>/dev/null) --prio <(BENCH_READ_CACHE=${BENCH_READ_CACHE:-} "$SPLIT_BIN/fleet-bench" prio-defaults --json 2>/dev/null)
 }
 
 # projects_prom -> the fleet_projects.prom lines: each project's state and its open release window,
@@ -304,7 +306,7 @@ pipeline_snapshot() {
 }
 
 # pipeline_push: on the fleet lease holder, every peer on the roster gets the snapshot just written, as its
-# own pipeline.json (fleet_put, the one write path a push uses, beside worker_state_push's state.json).
+# own pipeline.json (fleet_put, the one write path a push uses, beside fleet-sessions' state.json).
 # fleet-bench runs only on the holder, so without it each peer's Flow and Home read the copy from the last
 # time it held the lease (ar-7718). Off the holder (a hand run) nothing leaves, and neither does a snapshot
 # written anywhere but the default path every peer reads. A peer that does not answer keeps its last copy,
@@ -329,7 +331,7 @@ pipeline_push() {
   return 0
 }
 
-# publish_window <now>: one pipeline_json for the snapshot and the gauges, so the line and Grafana
+# publish_window <now>: one pipeline-read for the snapshot and the gauges, so the line and Grafana
 # cannot disagree, then bench_prom where node_exporter reads it. The snapshot comes first: it does
 # not depend on the session progress the gauges need, and neither does fleet_projects.prom, which
 # is removed when hub cannot be read: its series go stale rather than flatlining on old numbers.
@@ -337,7 +339,7 @@ pipeline_push() {
 # trusting an old list of owned hosts.
 publish_window() {
   local pl d
-  if pl=$(pipeline_json "$1"); then
+  if pl=$(bench_store pipeline-read --now "$1" ${BENCH_READ_CACHE:+--read-cache "$BENCH_READ_CACHE"}); then
     if pipeline_snapshot "$pl"; then pipeline_push; else say "could not write $PIPELINE_SNAPSHOT"; fi
   else
     say "pipeline: the rollup failed; the last snapshot stays"
@@ -354,3 +356,4 @@ publish_window() {
   has_progress || return 0
   prom_textfile fleet_bench.prom bench_prom "$1" "$pl" || say "could not write fleet_bench.prom"
 }
+# Rust or bash: Rust, `src/bench/`: the compute is there, and the gathering that stayed bash goes with the entry | carried by: ar-8112 (P38) | system: telemetry

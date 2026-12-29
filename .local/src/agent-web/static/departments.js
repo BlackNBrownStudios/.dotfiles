@@ -1,17 +1,16 @@
 "use strict";
-// Projects > Coverage (/api/coverage: every typed project's department cells, worst first) and an
+// Coverage, under Projects > Ladder's tables (/api/coverage: every typed project's department cells, worst first) and an
 // opened product's department tabs (/api/projects/{name}/departments), both from
 // hub_core::departments, the cells and words the hub TUI draws. Coverage keeps c-prefixed view
 // keys because the list keeps the plain ones; a row opens its product, a cell that department.
 
 const C_COLS = { project: ["project"], type: ["type"], stage: ["stage", "", true], product: ["product"], engineering: ["engineering"], ops: ["ops"], design: ["design"], analytics: ["analytics"], marketing: ["marketing"], legal: ["legal", "", true], support: ["support"], money: ["money", "", true] };
-const cShown = () => st.tab === "projects" && !pst.open && pTab() === "coverage";
+const cShown = () => st.tab === "projects" && !pst.open && pTab() === "ladder";
 
 const covst = tblTab({
   tab: "projects", id: "p-cv", el: "p-cov", pre: "c", api: "/api/coverage", hint: "search, or type:game stage:beta",
   shown: cShown, wait: "Reading every product's departments (it probes their URLs)...",
-  got: (t) => pCountSet("coverage", t.data?.failing),
-  head: (t) => pageHead("coverage", "Coverage", t.data.head, null, t.data.red ? "bad" : null) +
+  head: (t) => secHead("coverage", "Coverage", t.data.head, t.data.red ? "bad" : "") +
     errPanels((t.data.says || []).map(shownFull)),
   body: (t) => cBody(t.data),
 });
@@ -25,8 +24,7 @@ function cRow(r, i, t, depts) {
 
 function cBody(d) {
   const t = d.table;
-  const legend = t.legend ? `<div class="muted qstats">${esc(shownFull(t.legend))}</div>` : "";
-  if (d.rows.length) return tblPanel(tblHead(t, C_COLS), d.rows.map((r, i) => cRow(r, i, t, d.departments))) + legend;
+  if (d.rows.length) return tblPanel(tblHead(t, C_COLS), d.rows.map((r, i) => cRow(r, i, t, d.departments)));
   return `<div class="kb-card muted">${esc(t.total ? "No product matches." : "No typed project: project-map.json gives none a type.")}</div>`;
 }
 
@@ -100,7 +98,7 @@ const D_PART = {
     : `<div class="kb-card muted">${d.due_at ? `Nothing; ${esc(shownFull(d.title))} is due at ${esc(d.due_at)}.` : "Nothing."}</div>`),
   "-outbound": (d, sec) => secHead(sec, "Outbound", d.outbound.length ? `${d.outbound.filter((i) => i.state === "sent").length} sent in 30d` : null) + (d.outbound.length
     ? `<div data-plist="outbound"></div>`
-    : `<div class="kb-card muted">${esc(shownFull(d.outbound_says) || "Nothing in the outbound ledger: mkt draft opens an item, mkt log records a hand post.")}</div>`),
+    : `<div class="kb-card muted">${esc(shownFull(d.outbound_says) || "Nothing in the outbound ledger.")}</div>`),
   "-checks": (d, sec) => secHead(sec, "Checklist", d.checks.length ? `${d.checks.filter((c) => c.state === "ok").length} of ${d.checks.length}` : null) + (d.checks.length
     ? `<div data-plist="checks"></div>`
     : `<div class="kb-card muted">No store file yet: game.json or mobile/metadata.yaml.</div>`),

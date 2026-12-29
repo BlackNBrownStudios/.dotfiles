@@ -24,7 +24,7 @@ thread_local! {
     static RAN: RefCell<HashMap<(String, String), bool>> = RefCell::new(HashMap::new());
 }
 
-/// Whether `cmd` exits 0 on `host` (`fleet_host_run` runs it here when it names this machine),
+/// Whether `cmd` exits 0 on `host` (`fleet-host-run` runs it here when it names this machine),
 /// cut at AGENT_ASK_CHECK_TIMEOUT seconds, its output dropped.
 pub(super) fn passes(env: &Env, host: &str, cmd: &str) -> bool {
     let key = (host.to_string(), cmd.to_string());
@@ -32,10 +32,9 @@ pub(super) fn passes(env: &Env, host: &str, cmd: &str) -> bool {
         return ok;
     }
     let secs = env.ctx.n("AGENT_ASK_CHECK_TIMEOUT", 10).to_string();
-    let ok = sys::bash(
-        &["fleet-hosts.sh"],
-        "fleet_host_run \"$@\"",
-        &[host, "timeout", &secs, "bash", "-c", cmd],
+    let bin = crate::hosts::host_run();
+    let ok = sys::run(
+        &[&bin, host, "timeout", &secs, "bash", "-c", cmd],
         &Opt::silent(),
     )
     .ok();
@@ -70,13 +69,10 @@ fn answer_of(env: &Env, a: &Ask) -> Option<String> {
 }
 
 /// The floor the ask's words name, and with an answer the floor that answer meets
-/// (floor.rs `human_floor`); a floor that could not be read holds the ask for the human.
+/// (floor.rs `human_floor`).
 fn floor(env: &Env, a: &Ask, file: &Path, ans: Option<&str>) -> Option<String> {
     let text = format!("{} {}", a.get("question"), a.get("options"));
-    match floor::human_floor(env, &text, ans.map(|_| file), ans) {
-        Ok(f) => f,
-        Err(_) => Some("names a check that could not run (the bash bridge failed)".into()),
-    }
+    floor::human_floor(env, &text, ans.map(|_| file), ans)
 }
 
 /// Answer the pending ask in `file` as the judge when its check passes on its host, a parked one

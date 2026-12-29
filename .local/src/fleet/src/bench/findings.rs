@@ -1,19 +1,15 @@
-//! fleet-bench findings (lib/findings.sh): conclusions that want a decision, reached by rules over
-//! counted facts, and what answered them. The bash gathers the files (the Prometheus snapshots, the
-//! merge rows, the progress tail, the findings and responses stores, Sentinel's watch states) and
-//! runs the other tools; these compute over them and print what the jq and awk they replaced
-//! printed, byte for byte.
+//! fleet-bench findings (verbs.rs): conclusions that want a decision, reached by rules over counted
+//! facts, and what answered them. The `findings-run` op and the verbs read the files (the Prometheus
+//! snapshots sample.sh gathers, the merge rows, the progress tail, the findings and responses stores,
+//! Sentinel's watch states); these compute over them.
 
 use super::vals::{opt, round1};
 use super::watch;
+pub use crate::bench_store::findings::{kpi_limits, open, stale, Limits, DEFAULTS};
+use crate::bench_store::findings::{newest_each, num_of, vs_num};
 use crate::clock;
 use crate::json::{self, Value};
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
-
-fn num_of(v: &Value) -> Option<f64> {
-    v.as_f64()
-}
 
 /// jq's `tonumber` on a string: `None` where it fails (a space, a hex, a word other than inf or
 /// infinity) or reads `nan`; an overflow is an infinity, as jq reads it.
@@ -33,74 +29,20 @@ fn units(x: Option<f64>) -> String {
     x.map_or("?".into(), |x| json::num(round1(x)))
 }
 
-/// `to_entries[]` of `. // {}`: an object's pairs, none for anything else.
-fn entries(v: &Value) -> &[(String, Value)] {
-    match v {
-        Value::Obj(kv) => kv,
-        _ => &[],
-    }
-}
+/// The seconds between the snapshots an evaluation reads: the sampler's cadence, so "on 2 samples" holds
+/// on replay.
+pub const SAMPLE_S: i64 = 600; // mechanism: the sampler timer's cadence, which a replay has to match
 
-/// jq's comparison of a value with a number (`.epoch > $t` and the like).
-fn vs_num(v: &Value, x: f64) -> Ordering {
-    json::cmp(v, &Value::Num(x))
-}
-
-/// The finding_* bars: FINDING_DEFAULTS under kpi-thresholds, as `finding_limits` prints them.
-pub struct Limits {
-    pool_wait_s: f64,
-    pool_idle_share: f64,
-    pool_admitted_share: f64,
-    merge_ratio: f64,
-    demand_ratio: f64,
-    merge_floor_h: f64,
-    live_floor: f64,
-    host_load_per_core: f64,
-    clear_min: f64,
-    human_after_min: f64,
-}
-
-impl Limits {
-    pub fn parse(s: &str) -> Result<Limits, String> {
-        let v = json::parse(s).ok_or("--limits is not JSON")?;
-        let f = |k: &str| {
-            num_of(v.at(&format!("finding_{k}")))
-                .ok_or(format!("--limits has no number finding_{k}"))
-        };
-        Ok(Limits {
-            pool_wait_s: f("pool_wait_s")?,
-            pool_idle_share: f("pool_idle_share")?,
-            pool_admitted_share: f("pool_admitted_share")?,
-            merge_ratio: f("merge_ratio")?,
-            demand_ratio: f("demand_ratio")?,
-            merge_floor_h: f("merge_floor_h")?,
-            live_floor: f("live_floor")?,
-            host_load_per_core: f("host_load_per_core")?,
-            clear_min: f("clear_min")?,
-            human_after_min: f("human_after_min")?,
-        })
-    }
-
-    /// `$l.finding_clear_min * 60`: how long a finding outlives its last firing.
-    fn clear_s(&self) -> f64 {
-        self.clear_min * 60.0
-    }
-}
-
-/// finding_limits: `defaults` with each of `overrides` (kv_json of the kpi-thresholds finding_*
-/// lines, null where a value is no number) that is not null over it.
-pub fn limits(defaults: &Value, overrides: &Value) -> Result<Value, String> {
-    if !matches!(defaults, Value::Obj(_)) || !matches!(overrides, Value::Obj(_)) {
-        return Err("--defaults and --overrides are objects".into());
-    }
-    let mut out = defaults.clone();
-    for (k, v) in entries(overrides) {
-        if *v != Value::Null {
-            out.put(k, v.clone());
-        }
-    }
-    Ok(out)
-}
+/// The series whose absence turns rules off: a rule whose series is missing cannot fire, so it must not
+/// read as healthy. cc:pool_oldest_wait_seconds is left out: it is only there while something waits.
+pub const REQUIRED_SERIES: [&str; 6] = [
+    "cc:host_load1",
+    "cc:host_cores",
+    "cc:host_cpu_busy_ratio",
+    "cc:pool_waiting",
+    "cc:pool_busy",
+    "cc:pool_slots",
+];
 
 /// finding_facts: everything the rules read, as one object. `prom` is the three snapshots, now
 /// and one and two samples back (null when unreadable), and any other count fails it; `merges` the merge_rows text ("!project"
@@ -109,7 +51,6 @@ pub fn limits(defaults: &Value, overrides: &Value) -> Result<Value, String> {
 /// one with no project, fails it, as jq's `.epoch` and `from_entries` did.
 pub fn facts(
     t: i64,
-    every: f64,
     prom: Vec<Value>,
     merges: &str,
     progress: impl IntoIterator<Item = Result<Value, String>>,
@@ -139,7 +80,7 @@ pub fn facts(
             .iter()
             .filter(|e| vs_num(e, (t - span) as f64).is_gt())
             .count();
-        Value::Num(n as f64 * every / span as f64)
+        Value::Num(n as f64 * SAMPLE_S as f64 / span as f64)
     };
     let live = live
         .iter()
@@ -209,46 +150,37 @@ fn row(
     ])
 }
 
-/// finding_blind: one unstamped row for a source no rule could read.
-pub fn blind(scope: &str, source: &str, conclusion: &str) -> Value {
-    let ev = (Value::obj(vec![]), "now", source);
-    row(
-        "blind",
-        scope.into(),
-        "report",
-        ev,
-        conclusion.into(),
-        String::new(),
-    )
-}
-
 /// finding_rows: one row per rule firing now over `f` (finding_facts). Pure: the same facts give
-/// the same rows. `required` is FINDING_REQUIRED, the series whose absence turns rules off.
-pub fn rows(f: &Value, l: &Limits, required: &Value) -> Vec<Value> {
+/// the same rows. A rule whose source is unread fires nothing; `prom_read` and `missing` say which.
+pub fn rows(f: &Value, l: &Limits) -> Vec<Value> {
     let mut out = Vec::new();
-    for u in f.at("unfetched").items() {
-        let u = u.text();
-        let why = format!("merges for {u} unreadable (no mapped repo, or the fetch failed), so throughput-drop is off for it");
-        out.push(blind(&format!("merges:{u}"), "git log", &why));
-    }
     let p = f.at("prom").items();
     let snap = |i: usize| p.get(i).unwrap_or(&Value::Null);
     let a = snap(0);
-    if *a == Value::Null {
-        let why = "prometheus unreadable, so starved and host-overload are off";
-        out.push(blind("prom", "prometheus", why));
-    } else {
-        for r in required.items().iter().map(Value::text) {
-            if *a.at(&r) == Value::Null {
-                let why = format!("{r} is missing, so the rules that read it are off");
-                out.push(blind(&format!("prom:{r}"), "prometheus", &why));
-            }
-        }
+    if prom_read(f) {
         out.extend(starved(a, l));
         out.extend(host_overload([a, snap(1), snap(2)], l));
     }
     out.extend(throughput_drop(f, l));
     out
+}
+
+/// Whether the newest Prometheus snapshot of `f` was read: without it starved and host-overload
+/// are off, so the pass is no evaluation.
+pub fn prom_read(f: &Value) -> bool {
+    f.at("prom")
+        .items()
+        .first()
+        .is_some_and(|a| *a != Value::Null)
+}
+
+/// The REQUIRED_SERIES a snapshot that was read does not carry.
+pub fn missing(f: &Value) -> Vec<&'static str> {
+    let Some(a) = f.at("prom").items().first().filter(|_| prom_read(f)) else {
+        return Vec::new();
+    };
+    let unread = |r: &&str| *a.at(r) == Value::Null;
+    REQUIRED_SERIES.into_iter().filter(unread).collect()
 }
 
 /// Busy over slots, either unread.
@@ -332,6 +264,19 @@ impl Pool<'_> {
             && sc.pods == Some(0.0)
             && sc.pending == Some(0.0)
     }
+
+    /// Demand is over the capacity of the registered slots that match its jobs' labels: the
+    /// conclusion that ends "demand is over the matching slots' capacity", which more runners
+    /// with those labels answer (shepherd/capacity.rs files that row). Every other read names
+    /// another binding: off, node room, a set's listener, a pin, labels or admission.
+    fn over_matching(&self, bind: &str) -> bool {
+        bind == "capacity"
+            && self.ms.is_some_and(|s| s > 0.0)
+            && self.mu.is_some()
+            && !self.pod_backed()
+            && !self.set_idle()
+            && !pinned(self)
+    }
 }
 
 /// The repos whose jobs wait in a pool, null when unread.
@@ -350,7 +295,8 @@ fn repos_of(a: &Value, name: &str) -> Value {
 /// `[keys[] | select(startswith(pool + "/")) | ltrimstr(pool + "/")]` of `v // {}`, keys sorted.
 fn pool_keys(v: &Value, pool: &str) -> Vec<String> {
     let lead = format!("{pool}/");
-    let mut ks: Vec<String> = entries(v)
+    let mut ks: Vec<String> = v
+        .entries()
         .iter()
         .filter_map(|(k, _)| k.strip_prefix(&lead).map(str::to_string))
         .collect();
@@ -363,11 +309,13 @@ fn pool_keys(v: &Value, pool: &str) -> Vec<String> {
 /// (ar-1836). The fleet sum counts slots no job of the kind can take (2026-12-01: unity read
 /// 22/640 with 12 slots of its own, hc-1457), so it stands in only for a pool with no slots row.
 fn fleet_slots(a: &Value) -> Slots {
-    let ps = entries(a.at("cc:pool_slots"));
+    let ps = a.at("cc:pool_slots").entries();
     if ps.is_empty() {
         return Slots { u: None, s: None };
     }
-    let busy = entries(a.at("cc:pool_busy"))
+    let busy = a
+        .at("cc:pool_busy")
+        .entries()
         .iter()
         .filter(|(k, _)| k != "gates")
         .filter_map(|(_, v)| num_of(v));
@@ -604,7 +552,7 @@ fn pool_conclusion(p: &Pool, bind: &str, l: &Limits) -> String {
 fn starved(a: &Value, l: &Limits) -> Vec<Value> {
     let fleet = fleet_slots(a);
     let mut out = Vec::new();
-    for (name, wait) in entries(a.at("cc:pool_oldest_wait_seconds")) {
+    for (name, wait) in a.at("cc:pool_oldest_wait_seconds").entries() {
         let Some(p) = pool_of(a, name, wait, fleet, l) else {
             continue;
         };
@@ -620,6 +568,7 @@ fn starved(a: &Value, l: &Limits) -> Vec<Value> {
             why,
             format!("{} jobs waiting", json::num(p.waiting)),
         );
+        r.put("over_capacity", Value::Bool(p.over_matching(bind)));
         r.put("repos", p.repos);
         r.put("bind", Value::Str(bind.into()));
         out.push(r);
@@ -630,7 +579,7 @@ fn starved(a: &Value, l: &Limits) -> Vec<Value> {
 /// host-overload: a host whose load per core is over its bar on all three samples.
 fn host_overload(snaps: [&Value; 3], l: &Limits) -> Vec<Value> {
     let mut out = Vec::new();
-    for (h, v) in entries(snaps[0].at("cc:host_load1")) {
+    for (h, v) in snaps[0].at("cc:host_load1").entries() {
         let Some(n) = num_of(snaps[0].at("cc:host_cores").at(h)).filter(|n| *n > 0.0) else {
             continue;
         };
@@ -672,7 +621,7 @@ fn throughput_drop(f: &Value, l: &Limits) -> Vec<Value> {
     let t = num_of(f.at("t")).unwrap_or(0.0);
     let unfetched = f.at("unfetched").items();
     let mut out = Vec::new();
-    for (proj, e) in entries(f.at("merges")) {
+    for (proj, e) in f.at("merges").entries() {
         if unfetched.iter().any(|u| u.as_str() == Some(proj)) {
             continue;
         }
@@ -706,7 +655,7 @@ fn throughput_drop(f: &Value, l: &Limits) -> Vec<Value> {
         let ev = (
             numbers,
             "2h against 24h",
-            "git log --first-parent, progress.jsonl",
+            "PR store merged_at, git log --first-parent, progress.jsonl",
         );
         let (b, l2, l24) = (
             json::num(round1(base)),
@@ -719,29 +668,6 @@ fn throughput_drop(f: &Value, l: &Limits) -> Vec<Value> {
             json::num(((base - now) * 2.0).round())
         );
         out.push(row("throughput-drop", proj.clone(), "human", ev, why, cost));
-    }
-    out
-}
-
-/// The newest row of each `[rule, scope]` among `rows`, in jq's `group_by` order (the last of
-/// equal epochs, as `max_by` keeps it).
-fn newest_each<'a>(rows: impl Iterator<Item = &'a Value>) -> Vec<&'a Value> {
-    // `[.rule, .scope]` compared as jq compares the pair, without building it
-    let key = |a: &Value, b: &Value| {
-        json::cmp(a.at("rule"), b.at("rule")).then_with(|| json::cmp(a.at("scope"), b.at("scope")))
-    };
-    let mut rs: Vec<&Value> = rows.collect();
-    rs.sort_by(|a, b| key(a, b));
-    let mut out: Vec<&Value> = Vec::new();
-    for r in rs {
-        match out.last_mut() {
-            Some(last) if key(last, r).is_eq() => {
-                if json::cmp(r.at("epoch"), last.at("epoch")).is_ge() {
-                    *last = r;
-                }
-            }
-            _ => out.push(r),
-        }
     }
     out
 }
@@ -788,40 +714,6 @@ pub fn stamp(rows: Vec<Value>, prior: &[Value], t: i64, l: &Limits) -> Vec<Value
             r
         })
         .collect()
-}
-
-/// findings_open: the newest row of each finding still inside its episode, worst class first. A
-/// store nobody has evaluated since `last` (findings.last, 0 for never) says so first, because its
-/// emptiness is not health.
-pub fn open(store: &[Value], t: i64, last: i64, l: &Limits) -> Vec<Value> {
-    let mut out = Vec::new();
-    if t - last > l.clear_s().floor() as i64 {
-        let since = if last == 0 {
-            "ever".to_string()
-        } else {
-            clock::local_hm(last)
-        };
-        let why = format!("no evaluation since {since}, so this list is not current");
-        out = stamp(vec![blind("sampler", "findings.last", &why)], store, t, l);
-    }
-    let tf = t as f64;
-    let mut rows: Vec<&Value> =
-        newest_each(store.iter().filter(|r| vs_num(r.at("epoch"), tf).is_le()))
-            .into_iter()
-            .filter(|r| num_of(r.at("epoch")).is_some_and(|e| tf - e <= l.clear_s()))
-            .collect();
-    let rank = |r: &Value| {
-        let class = match r.at("decision_class").as_str() {
-            Some("human") => Value::Num(0.0),
-            Some("shepherd") => Value::Num(1.0),
-            Some("report") => Value::Num(2.0),
-            _ => Value::Null,
-        };
-        Value::Arr(vec![class, r.at("episode").clone()])
-    };
-    rows.sort_by(|a, b| json::cmp(&rank(a), &rank(b)));
-    out.extend(rows.into_iter().cloned());
-    out
 }
 
 /// The first of `rows` with the least epoch (`min_by(.epoch)`), its epoch; null when none.
@@ -972,8 +864,9 @@ pub fn health_rows(parts: &str, tags: &str) -> String {
 /// with live watches unprobed (2026-12-17, ar-10182). watch-companion-loop writes `.since` beside every
 /// reading, so with no `.since` and no reading in the lines the state has not begun: it began `now`.
 pub fn pending_tags(tags: &str, watches: &str, state: &str, now: i64) -> String {
-    let since =
-        |w: &str| watch::cat(&format!("{state}/{w}.since")).and_then(|s| s.parse::<i64>().ok());
+    let since = |w: &str| {
+        crate::text::cat(format!("{state}/{w}.since")).and_then(|s| s.parse::<i64>().ok())
+    };
     let lines: Vec<Vec<&str>> = tags
         .split_terminator('\n')
         .map(|l| l.split('\t').collect())
@@ -1026,7 +919,6 @@ pub fn health_coverage(rows: &str) -> String {
 mod tests {
     use super::*;
 
-    const DEFAULTS: &str = r#"{"finding_pool_wait_s":3600,"finding_pool_idle_share":0.75,"finding_pool_admitted_share":0.5,"finding_merge_ratio":0.5,"finding_demand_ratio":0.7,"finding_merge_floor_h":2,"finding_live_floor":0.9,"finding_host_load_per_core":2,"finding_clear_min":60,"finding_human_after_min":60}"#;
     const T: i64 = 1_800_000_000;
 
     fn v(s: &str) -> Value {
@@ -1066,27 +958,6 @@ mod tests {
     }
 
     #[test]
-    fn limits_lay_each_override_that_is_a_number_over_the_defaults() {
-        let o = v(r#"{"finding_clear_min":30,"finding_demand_ratio":null,"finding_new":1}"#);
-        let l = limits(&v(DEFAULTS), &o).expect("limits");
-        assert_eq!(l.at("finding_clear_min"), &Value::Num(30.0));
-        assert_eq!(
-            l.at("finding_demand_ratio"),
-            &Value::Num(0.7),
-            "null keeps the default"
-        );
-        assert_eq!(l.at("finding_new"), &Value::Num(1.0));
-        let keys: Vec<&str> = entries(&l).iter().map(|(k, _)| k.as_str()).collect();
-        assert_eq!(
-            keys[8], "finding_clear_min",
-            "an override keeps the default's place"
-        );
-        assert!(limits(&v("[]"), &v("{}")).is_err());
-        assert!(limits(&v(DEFAULTS), &v("null")).is_err());
-        assert!(Limits::parse("{}").is_err(), "a missing bar fails");
-    }
-
-    #[test]
     fn facts_take_three_snapshots_and_average_live_sessions_per_project() {
         let progress = [
             v(r#"{"epoch":1799999400,"project":"a","bucket":"WORKING"}"#),
@@ -1096,10 +967,10 @@ mod tests {
         ];
         let none = || vec![Value::Null; 3];
         assert!(
-            facts(T, 600.0, vec![Value::Null; 2], "", ok(&[])).is_err(),
+            facts(T, vec![Value::Null; 2], "", ok(&[])).is_err(),
             "a missing snapshot"
         );
-        let f = facts(T, 600.0, none(), "!x\na\t1799990000\n", ok(&progress)).expect("facts");
+        let f = facts(T, none(), "!x\na\t1799990000\n", ok(&progress)).expect("facts");
         assert_eq!(f.at("prom").to_json(), "[null,null,null]");
         assert_eq!(f.at("unfetched").to_json(), r#"["x"]"#);
         assert_eq!(f.at("merges").to_json(), r#"{"a":[1799990000]}"#);
@@ -1115,10 +986,10 @@ mod tests {
             &Value::Null,
             "a DONE sample is not live"
         );
-        assert!(facts(T, 600.0, none(), "a\tnot-a-time\n", ok(&[])).is_err());
-        assert!(facts(T, 600.0, none(), "", ok(&[v("1")])).is_err());
+        assert!(facts(T, none(), "a\tnot-a-time\n", ok(&[])).is_err());
+        assert!(facts(T, none(), "", ok(&[v("1")])).is_err());
         let nameless = v(r#"{"epoch":1799999400,"bucket":"WORKING"}"#);
-        assert!(facts(T, 600.0, none(), "", ok(&[nameless])).is_err());
+        assert!(facts(T, none(), "", ok(&[nameless])).is_err());
     }
 
     fn ok(vs: &[Value]) -> Vec<Result<Value, String>> {
@@ -1141,28 +1012,27 @@ mod tests {
     }
 
     #[test]
-    fn rows_say_blind_for_what_they_cannot_read_and_fire_host_overload_on_3_samples() {
-        let req = v(r#"["cc:host_load1","cc:pool_slots","cc:none"]"#);
+    fn an_unread_source_fires_no_rule_and_host_overload_takes_3_samples() {
         let f = v(
             r#"{"t":1800000000,"prom":[null,null,null],"unfetched":["x"],"merges":{},"live":{}}"#,
         );
-        let r = rows(&f, &lim(), &req);
-        assert_eq!(rule_scopes(&r), ["blind merges:x", "blind prom"]);
-        assert_eq!(r[1].at("decision_class").as_str(), Some("report"));
+        assert!(rows(&f, &lim()).is_empty());
+        assert!(!prom_read(&f));
+        assert!(missing(&f).is_empty(), "said once, as Prometheus unread");
         let mut f = v(r#"{"t":1800000000,"unfetched":[],"merges":{},"live":{}}"#);
         f.put("prom", snaps([40.0, 33.0, 32.0]));
-        let r = rows(&f, &lim(), &req);
-        assert_eq!(rule_scopes(&r), ["blind prom:cc:none", "host-overload h"]);
+        assert!(prom_read(&f));
+        assert!(missing(&f).is_empty());
+        let r = rows(&f, &lim());
+        assert_eq!(rule_scopes(&r), ["host-overload h"]);
         assert_eq!(
-            r[1].at("conclusion").text(),
+            r[0].at("conclusion").text(),
             "load 40 on 16 cores for 20m (2.5x)"
         );
         f.put("prom", snaps([40.0, 33.0, 31.0]));
-        assert_eq!(
-            rule_scopes(&rows(&f, &lim(), &req)),
-            ["blind prom:cc:none"],
-            "one sample under"
-        );
+        assert!(rows(&f, &lim()).is_empty(), "one sample under");
+        f.put("prom", v(r#"[{"cc:host_load1":{"h":1}},null,null]"#));
+        assert_eq!(missing(&f), REQUIRED_SERIES[1..]);
     }
 
     /// ar-8796: arc-unity-test read 0/0 matching slots with 5 runner pods placed and 5 Pending.
@@ -1176,6 +1046,11 @@ mod tests {
         let one = |a: &Value| {
             let r = starved(a, &lim());
             assert_eq!(r.len(), 1, "{r:?}");
+            assert_eq!(
+                r[0].at("over_capacity"),
+                &Value::Bool(false),
+                "pods, not slots"
+            );
             (r[0].at("bind").text(), r[0].at("conclusion").text())
         };
         assert_eq!(
@@ -1201,6 +1076,37 @@ mod tests {
             "admission",
             "parked runners are not masked by a pod"
         );
+    }
+
+    /// ar-11977: pool macos waited 4h23m on its one matching slot, read DARK on pages alone.
+    #[test]
+    fn only_demand_over_the_matching_slots_is_over_capacity() {
+        let one = |s: &str| {
+            let r = starved(&v(s), &lim());
+            assert_eq!(r.len(), 1, "{r:?}");
+            (
+                r[0].at("over_capacity").clone(),
+                r[0].at("conclusion").text(),
+            )
+        };
+        let (over, why) = one(
+            r#"{"cc:pool_waiting":{"macos":5},"cc:pool_oldest_wait_seconds":{"macos":15815},"cc:pool_match_slots":{"macos":1},"cc:pool_match_busy":{"macos":1},"cc:pool_match_runners":{"macos":1},"cc:pool_match_labels":{"macos/macos,self-hosted,unity-mac":1}}"#,
+        );
+        assert_eq!(over, Value::Bool(true));
+        assert!(
+            why.ends_with("demand is over the matching slots' capacity"),
+            "{why}"
+        );
+        // No matching slots read: the pool's own slots, which may hold other kinds.
+        let (over, why) = one(
+            r#"{"cc:pool_waiting":{"unity-build":1},"cc:pool_oldest_wait_seconds":{"unity-build":9316},"cc:pool_slots":{"unity-build":3},"cc:pool_busy":{"unity-build":3}}"#,
+        );
+        assert_eq!(over, Value::Bool(false), "{why}");
+        // Free matching slots: labels bind.
+        let (over, _) = one(
+            r#"{"cc:pool_waiting":{"macos":5},"cc:pool_oldest_wait_seconds":{"macos":15815},"cc:pool_match_slots":{"macos":4},"cc:pool_match_busy":{"macos":1},"cc:pool_match_runners":{"macos":4},"cc:pool_match_labels":{"macos/macos":1}}"#,
+        );
+        assert_eq!(over, Value::Bool(false));
     }
 
     #[test]
@@ -1240,50 +1146,6 @@ mod tests {
         );
         assert_eq!(r[0].at("epoch"), &Value::Num(T as f64));
         assert_eq!(r[0].at("at").text(), clock::local_iso(T));
-    }
-
-    #[test]
-    fn open_lists_the_newest_row_of_each_live_finding_worst_class_first() {
-        let store = [
-            v(
-                r#"{"epoch":1799999000,"rule":"blind","scope":"prom","decision_class":"report","episode":1799990000}"#,
-            ),
-            v(
-                r#"{"epoch":1799998000,"rule":"starved","scope":"pool:a","decision_class":"shepherd","episode":1799998000}"#,
-            ),
-            v(
-                r#"{"epoch":1799999400,"rule":"starved","scope":"pool:a","decision_class":"human","episode":1799998000}"#,
-            ),
-            v(
-                r#"{"epoch":1799990000,"rule":"starved","scope":"pool:old","decision_class":"human","episode":1799990000}"#,
-            ),
-            v(
-                r#"{"epoch":1800000600,"rule":"starved","scope":"pool:later","decision_class":"human","episode":1800000600}"#,
-            ),
-        ];
-        let r = open(&store, T, T, &lim());
-        assert_eq!(rule_scopes(&r), ["starved pool:a", "blind prom"]);
-        assert_eq!(
-            r[0].at("decision_class").as_str(),
-            Some("human"),
-            "the newest row of pool:a"
-        );
-        let r = open(&store, T, 0, &lim());
-        assert_eq!(rule_scopes(&r)[0], "blind sampler");
-        assert_eq!(
-            r[0].at("conclusion").text(),
-            "no evaluation since ever, so this list is not current"
-        );
-        let r = open(&[], T, T - 3601, &lim());
-        let want = format!(
-            "no evaluation since {}, so this list is not current",
-            clock::local_hm(T - 3601)
-        );
-        assert_eq!(r[0].at("conclusion").text(), want);
-        assert!(
-            open(&[], T, T - 3600, &lim()).is_empty(),
-            "an hour is inside the clear window"
-        );
     }
 
     #[test]
@@ -1349,6 +1211,18 @@ mod tests {
             "C\nstale flows name: w9 names Ghost\n"
         );
         assert_eq!(health_coverage("A\tOK\tw1=OK\n"), "");
+    }
+
+    #[test]
+    fn a_part_takes_its_worst_reading_error_over_trip_over_ok() {
+        assert_eq!(
+            health_rows("R\n", "a\tR\tOK\nb\tR\tTRIP\n"),
+            "R\tTRIP\ta=OK, b=TRIP\n"
+        );
+        assert_eq!(
+            health_rows("R\n", "a\tR\tOK\nb\tR\tTRIP\nc\tR\tERROR\n"),
+            "R\tERROR\ta=OK, b=TRIP, c=ERROR\n"
+        );
     }
 
     #[test]

@@ -1,6 +1,11 @@
 # shellcheck shell=bash
-# This file is SOURCED, never executed, so it carries a shell directive rather
-# than a shebang (SC2148).
+# This file is SOURCED by a shell, so it carries a shell directive rather than a shebang (SC2148).
+# A caller that is no shell runs it as a program, `bash claude-telemetry.sh <verb>`:
+#   launch-env [dir]    print claude_launch_env's launch-line prefix (claude-acct park, unpark, move)
+#   exec <command...>   exec the command with this file's environment (the shepherd's pass)
+#   launch <command...> the same, labelled for this directory and queue item (claude-acct run reads it
+#                       from `launch env -0`, then starts claude itself); a label that fails says why
+#                       and leaves the ones the caller had
 #
 # claude-telemetry.sh — the ONE definition of Claude Code's OTel export env.
 #
@@ -36,6 +41,25 @@
 # On-LAN it resolves in a few ms (telemetry on); off-LAN it is killed at 0.3s and
 # telemetry stays off, which is the intent. That timeout matters even more on the headless
 # path: a runner fires every 12 minutes, and an 8s stall on each would be permanent.
+# A cut lookup (rc 124) is asked once more: one stalled lookup kept a queue session dark for its whole
+# 98 minutes (2026-12-22, ar-11353). The second answer counts only when it is the home address, since a
+# resolver on another network may by then have cached what it was too slow to say the first time.
+
+# The labels and the launch line are computed in Rust (`agent-core telemetry`, the fleet crate's
+# core_cli/telemetry.rs); these functions wrap it. Its agent-core is the one beside this lib (its
+# checkout's .local/bin link to the release build), never PATH's, found once at source time.
+_CT_CORE="$(readlink -f "${BASH_SOURCE[0]:-$0}")"
+_CT_CORE="${_CT_CORE%/*/*/*}/.local/bin/agent-core"
+
+# _ct_core <verb> <args...>: `agent-core telemetry <verb>`, rc 127 with the build command when it is
+# not built: never a silent fallback.
+_ct_core() {
+    [ -x "$_CT_CORE" ] || {
+        echo "claude-telemetry: $_CT_CORE is not built; build it: cargo build --release --manifest-path ${_CT_CORE%/*/*}/src/fleet/Cargo.toml --bin agent-core" >&2
+        return 127
+    }
+    "$_CT_CORE" telemetry "$@"
+}
 
 # --- Launch env every Claude start shares (outside the LAN guard) -----------
 # This file is the one env that both .ai-rc and the agentctl unit source, so a launch
@@ -67,14 +91,20 @@ case "$CLAUDE_AUTO_DROP_TOOLS" in
 esac
 export CLAUDE_AUTO_DROP_TOOLS
 
-if timeout 0.3 getent hosts hp-victus >/dev/null 2>&1; then
-    # claude_otel_attr <key> [value] -> OTEL_RESOURCE_ATTRIBUTES with <key> set to <value>, or
-    # dropped when there is none, and every other attribute kept: a value someone else set
+# _ct_home_answers: hp-victus resolves within 0.3s to CC_OTLP_ADDR, its address in the private
+# command-center env. No address there: rc 1, and telemetry stays off.
+_ct_home_answers() {
+    local home got
+    # shellcheck source=/dev/null
+    home="$(. "$HOME/.config/command-center/env" 2>/dev/null && printf '%s' "${CC_OTLP_ADDR:-}")"
+    [ -n "$home" ] && got="$(timeout 0.3 getent hosts hp-victus 2>/dev/null)" && [ "${got%%[[:space:]]*}" = "$home" ]
+}
+
+if timeout 0.3 getent hosts hp-victus >/dev/null 2>&1 || { [ $? = 124 ] && _ct_home_answers; }; then
+    # claude_otel_attr <key>[=<value>]... -> OTEL_RESOURCE_ATTRIBUTES with each <key> set to <value>,
+    # or dropped when there is none, and every other attribute kept: a value someone else set
     # survives, and sourcing this twice never stacks copies.
-    claude_otel_attr() {
-        printf '%s' "${OTEL_RESOURCE_ATTRIBUTES:-}" | tr ',' '\n' | awk -F= -v k="$1" 'NF && $1 != k' |
-            { cat; [ -z "${2:-}" ] || printf '%s=%s\n' "$1" "$2"; } | paste -sd, -
-    }
+    claude_otel_attr() { _ct_core attr "${OTEL_RESOURCE_ATTRIBUTES:-}" "$@"; }
 
     export CLAUDE_CODE_ENABLE_TELEMETRY=1
     export OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus:4318
@@ -115,11 +145,8 @@ if timeout 0.3 getent hosts hp-victus >/dev/null 2>&1; then
     # front of. Without it every runner lands in the same bucket as interactive work
     # and the one question this whole extraction exists to answer — "what is the poll loop
     # actually costing me" — stays unanswerable even with the metrics flowing.
-    OTEL_RESOURCE_ATTRIBUTES="$(claude_otel_attr service.name "${CLAUDE_TELEMETRY_SERVICE:-claude-code}")"
-    OTEL_RESOURCE_ATTRIBUTES="$(claude_otel_attr host.name "$(uname -n)")"
     # `agentctl.runner` names which runner spent it (agentctl@.service sets AGENTCTL_NAME), so
     # Costs can show $ per runner. Dropped when unset, so nothing else carries one.
-    OTEL_RESOURCE_ATTRIBUTES="$(claude_otel_attr agentctl.runner "${AGENTCTL_NAME:-}")"
     # `project` (the canonical name project-name.sh gives the directory Claude starts in, as
     # every hook names it) is added per launch by claude_telemetry_launch, which the .ai-rc
     # claude and cl wrappers call, and never exported here. This env is inherited by everything
@@ -128,8 +155,9 @@ if timeout 0.3 getent hosts hp-victus >/dev/null 2>&1; then
     # dropped for the same reason. `queue.item` (the agent-queue item the session works,
     # AGENT_QUEUE_ITEM, which fleet-dispatch sets on its launch line) is per launch for the same
     # reason, so spend joins the item's chain log (`notes log --item`).
-    OTEL_RESOURCE_ATTRIBUTES="$(claude_otel_attr project)"
-    OTEL_RESOURCE_ATTRIBUTES="$(claude_otel_attr queue.item)"
+    _ct_attrs="$(claude_otel_attr "service.name=${CLAUDE_TELEMETRY_SERVICE:-claude-code}" "host.name=$(uname -n)" \
+        "agentctl.runner=${AGENTCTL_NAME:-}" project queue.item)" && OTEL_RESOURCE_ATTRIBUTES=$_ct_attrs
+    unset _ct_attrs
     export OTEL_RESOURCE_ATTRIBUTES
 
     # claude_telemetry_launch [dir] -> OTEL_RESOURCE_ATTRIBUTES with project= for dir (default $PWD) and queue.item=
@@ -137,16 +165,7 @@ if timeout 0.3 getent hosts hp-victus >/dev/null 2>&1; then
     # (service.name=claude-agentctl, agentctl.runner=fleet-dispatch) whoever ran the start: the caller's
     # runner leaked in before, so on 2026-11-11 16 of 24 queue sessions past 1h exported as shepherd,
     # inbox-plan or claude-code. `agent-usage export check` reads this label.
-    claude_telemetry_launch() {
-        local a="${OTEL_RESOURCE_ATTRIBUTES:-}"
-        if [ -n "${AGENT_QUEUE_ITEM:-}" ]; then
-            a="$(OTEL_RESOURCE_ATTRIBUTES="$a" claude_otel_attr service.name claude-agentctl)"
-            a="$(OTEL_RESOURCE_ATTRIBUTES="$a" claude_otel_attr agentctl.runner fleet-dispatch)"
-        fi
-        a="$(OTEL_RESOURCE_ATTRIBUTES="$a" claude_otel_attr project "$(bash -c '. "$1" && resolve_project_name "$2"' _ \
-            "$HOME/.config/shared-hooks/project-name.sh" "${1:-$PWD}" 2>/dev/null)")"
-        OTEL_RESOURCE_ATTRIBUTES="$a" claude_otel_attr queue.item "${AGENT_QUEUE_ITEM:-}"
-    }
+    claude_telemetry_launch() { _ct_core launch "${OTEL_RESOURCE_ATTRIBUTES:-}" "${AGENT_QUEUE_ITEM:-}" "${1:-$PWD}"; }
 fi
 
 # claude_launch_env [dir] -> the launch-line prefix for a claude started as a tmux pane command in dir (default $PWD)
@@ -156,21 +175,27 @@ fi
 # such a pane, and it gets the tmux server's environment; a server started from inside a Claude
 # session holds that session's id, CHILD_SESSION and ATTENDED flags and messaging socket, and no
 # telemetry endpoint. Measured 2026-11-08: 16 of 16 live queue sessions exported no cost.
-# tests/unit/claude_telemetry.bats checks this list against every `export` above.
+# The export is added only where the guard above defined claude_telemetry_launch: off the LAN
+# nothing is. tests/unit/claude_telemetry.bats checks the verb's list against every `export` above.
 claude_launch_env() {
-    local v val
-    printf 'claude-acct scope env -u CLAUDECODE -u CLAUDE_PID -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION -u CLAUDE_CODE_SESSION_ATTENDED -u CLAUDE_CODE_BRIDGE_SESSION_ID -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN -u CLAUDE_CODE_OAUTH_TOKEN '
-    # CLAUDE_AUTO_DROP_TOOLS is read by the launcher (as --disallowedTools), never by claude.
-    for v in ENABLE_CLAUDEAI_MCP_SERVERS CLAUDE_CODE_ARTIFACT; do
-        val=$(printenv "$v") && printf '%s=%q ' "$v" "$val"
-    done
-    # The export, only where the guard above defined it: off the LAN nothing is added.
-    command -v claude_telemetry_launch >/dev/null 2>&1 || return 0
-    for v in CLAUDE_CODE_ENABLE_TELEMETRY OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_PROTOCOL \
-        OTEL_METRICS_EXPORTER OTEL_LOGS_EXPORTER OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE OTEL_METRIC_EXPORT_INTERVAL \
-        CLAUDE_CODE_ENHANCED_TELEMETRY_BETA OTEL_TRACES_EXPORTER OTEL_LOG_USER_PROMPTS \
-        OTEL_LOG_ASSISTANT_RESPONSES OTEL_LOG_TOOL_DETAILS OTEL_LOG_TOOL_CONTENT; do
-        val=$(printenv "$v") && printf '%s=%q ' "$v" "$val"
-    done
-    printf 'OTEL_RESOURCE_ATTRIBUTES=%q ' "$(claude_telemetry_launch "${1:-}")"
+    local lan=off
+    command -v claude_telemetry_launch >/dev/null 2>&1 && lan=on
+    _ct_core launch-env "$lan" "${OTEL_RESOURCE_ATTRIBUTES:-}" "${AGENT_QUEUE_ITEM:-}" "${1:-$PWD}"
 }
+
+# Run as a program, not sourced. An exec keeps the pid, so a caller's scope and signals reach the command.
+if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
+    case "${1:-}:$#" in
+        launch-env:1 | launch-env:2) claude_launch_env "${@:2}"; exit ;;
+        exec:1 | launch:1) ;;
+        exec:*) exec "${@:2}" ;;
+        launch:*)
+            if declare -F claude_telemetry_launch >/dev/null && _ct_attrs="$(claude_telemetry_launch)"; then
+                export OTEL_RESOURCE_ATTRIBUTES="$_ct_attrs"
+            fi
+            exec "${@:2}" ;;
+    esac
+    echo "usage: claude-telemetry.sh launch-env [dir] | exec <command...> | launch <command...>" >&2
+    exit 2
+fi
+# Rust or bash: Bash: glue, a hook or sourced helper that calls our tools as programs or sets env | carried by: stays | system: telemetry

@@ -1,8 +1,9 @@
 //! A product's department tabs and Projects > Coverage, both surfaces, from one read
 //! (dashboards rule 8). Stores: pipelines from `~/.config/agentctl/departments.tsv` checked
 //! against this machine, numbers from VictoriaMetrics `kb_project_number`, Marketing's outbound
-//! ledger (`outbound`), Legal from `game.json` or `metadata.yaml` with each URL probed, and the
-//! stage that makes a department due from stages.md. A cell is `ok` (fed, no gap), `amber` (a gap not due yet), `red` (a gap
+//! ledger (`outbound`), Legal from
+//! `game.json` or `metadata.yaml` with each URL probed, and the stage that makes a department
+//! due from stages.md. A cell is `ok` (fed, no gap), `amber` (a gap not due yet), `red` (a gap
 //! its stage requires) or `off` (nothing feeds it, nothing due). Only the product's own
 //! sources count: a `*` catalog row serves every product, so it is listed, never counted.
 
@@ -109,7 +110,7 @@ pub struct Paths {
     pub home: PathBuf,
     /// `schedules-sync`'s state.json, the last runs of scheduled workflows.
     pub ci: PathBuf,
-    /// The outbound ledger `mkt` writes, which Marketing lists.
+    /// The outbound ledger, which Marketing lists.
     pub outbound: PathBuf,
 }
 
@@ -437,14 +438,6 @@ impl Coverage {
         parts.push(cells(self.off, "off"));
         parts.join("  |  ")
     }
-
-    /// Products with a red cell: the Coverage strip's count on both surfaces.
-    pub fn failing(&self) -> usize {
-        self.products
-            .iter()
-            .filter(|p| p.depts.iter().any(|d| d.cell == Cell::Red))
-            .count()
-    }
 }
 
 /// What one read gathered, handed to [`build`] so a test can feed each store.
@@ -499,6 +492,14 @@ pub fn read(runner: &(dyn Runner + Sync), paths: &Paths) -> Coverage {
         now: chrono::Utc::now().timestamp(),
     };
     build(&inputs, paths, &|url: &str| probe(runner, url))
+}
+
+/// Marketing's own read of product `key`: its outbound ledger; none for another department.
+fn marketing_ledger(dept: &str, paths: &Paths, key: &str) -> Result<Vec<Item>, String> {
+    if dept != "marketing" {
+        return Ok(vec![]);
+    }
+    outbound::read(&paths.outbound, key)
 }
 
 /// The HTTP status `url` answers with, redirects followed.
@@ -661,11 +662,7 @@ pub fn build(
                     vec![]
                 };
                 let due = due_at(d, kind, reqs);
-                let ledger = if d.id == "marketing" {
-                    outbound::read(&paths.outbound, key)
-                } else {
-                    Ok(vec![])
-                };
+                let ledger = marketing_ledger(&d.id, paths, key);
                 let own = Own {
                     pipes,
                     checks: legal,
@@ -764,7 +761,6 @@ fn dept(
             Shown::note(&State::NotRead(e).sentence("outbound ledger")),
         ),
     };
-    needs.extend(ledger_needs(&items, now));
     let fed = pipes.iter().any(|p| !p.shared && p.found == FOUND)
         || checks.iter().any(|c| c.state == MET)
         || numbers.as_ref().is_some_and(|n| !n.is_empty())
@@ -779,14 +775,8 @@ fn dept(
             )),
         });
     }
-    // The worst need colors the cell: a Bad need is red, a Warn one (a stale review) amber.
     needs.sort_by_key(|n| n.level);
-    let cell = match (needs.first().map(|n| n.level), fed) {
-        (Some(Level::Bad), _) => Cell::Red,
-        (Some(_), _) => Cell::Amber,
-        (None, true) => Cell::Ok,
-        (None, false) => Cell::Off,
-    };
+    let cell = cell_of(needs.first().map(|n| n.level), fed);
     Dept {
         id: d.id.clone(),
         title: Shown::title(d.title.full()),
@@ -805,6 +795,17 @@ fn dept(
     }
 }
 
+/// The worst need colors the cell: a Bad need is red, a Warn one (a stale review) amber; with
+/// none, a fed department is ok and an unfed one off.
+fn cell_of(worst: Option<Level>, fed: bool) -> Cell {
+    match (worst, fed) {
+        (Some(Level::Bad), _) => Cell::Red,
+        (Some(_), _) => Cell::Amber,
+        (None, true) => Cell::Ok,
+        (None, false) => Cell::Off,
+    }
+}
+
 /// What NUMBERS says when it has no rows: not read, or read with no series; nothing beside rows.
 fn numbers_says<T>(numbers: Option<&[T]>) -> Shown {
     match numbers {
@@ -812,33 +813,6 @@ fn numbers_says<T>(numbers: Option<&[T]>) -> Shown {
         Some([]) => Shown::note(reading::NO_DATA),
         Some(_) => Shown::default(),
     }
-}
-
-/// What the ledger asks of the human: each draft that has waited `STALE_DAYS` on review (a
-/// fresh one is on Waiting and in Outbound), and each one approved for a hand post.
-fn ledger_needs(items: &[Item], now: i64) -> Vec<Need> {
-    let mut out = vec![];
-    for i in items {
-        let what = format!("{} \"{}\" on {}", i.kind, i.title.full(), i.channel);
-        match (i.state.as_ref(), i.waited_days(now)) {
-            ("review", Some(w)) if w >= outbound::STALE_DAYS => out.push(Need {
-                level: Level::Warn,
-                says: Shown::note(&format!(
-                    "{what} has waited {w} days on your review (ask {})",
-                    i.ask_id
-                )),
-            }),
-            ("approved", _) if i.verdict == "hand" => out.push(Need {
-                level: Level::Warn,
-                says: Shown::note(&format!(
-                    "{what} is approved: post it by hand, then: mkt log {} <url>",
-                    i.id
-                )),
-            }),
-            _ => {}
-        }
-    }
-    out
 }
 
 fn numbers_of(series: &[Series], project: &str, dept: &str) -> Vec<Number> {
@@ -936,7 +910,7 @@ fn look(paths: &Paths, reg: &Registry, ci: Option<&CiState>, kind: &str, src: &s
             let flat = paths.skills.join(src).join("SKILL.md").is_file();
             have(flat || !glob(&paths.skills.join("*").join(src).join("SKILL.md")).is_empty())
         }
-        "exporter" => have(is_executable(&paths.bin.join(src))),
+        "exporter" => have(agent_core::paths::executable(&paths.bin.join(src))),
         "workflow" => {
             let Some((repo, file)) = src.split_once(':') else {
                 return have(false);
@@ -992,11 +966,6 @@ fn look(paths: &Paths, reg: &Registry, ci: Option<&CiState>, kind: &str, src: &s
         }
         _ => have(false),
     }
-}
-
-fn is_executable(p: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
 /// The newest run of scheduled workflow `file` in repo key `repo`, from schedules-sync's state.

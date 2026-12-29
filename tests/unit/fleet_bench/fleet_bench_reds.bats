@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, reds (lib/reds.sh): each red fix's outcome against what is red now, its project, board row, area and name.
+# fleet-bench, reds (the native reds verb, src/fleet/src/bench/native/reds): each red fix's outcome against what is red now, its project, board row, area and name.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 8 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
@@ -39,7 +39,7 @@ load 'common'
   assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 3
 }
 
-# 2026-12-07: fleet-bottleneck read 9 "fixed" merges in 7 days, each green at the read and red again a day later.
+# 2026-12-07: one watch read 9 "fixed" merges in 7 days, each green at the read and red again a day later.
 @test "reds: a merged fix its red was queued again after came back, red now or not; the loops head the text" {
   log_triage_setup
   : > "$AGENTCTL_STATE_DIR/runs.jsonl"
@@ -67,9 +67,6 @@ load 'common'
   parses 'check(watch): pend tripped since 2026-11-01, expected: pend' check watch 'pend tripped since 2026-11-01, expected: pend'
   run "$SUBJECT" reds
   assert_line 'looping (queued again after 2 or more closes): watch loop 3'
-  # NEGATIVE CONTROL: two closes followed by a later item are no loop under a bar of three
-  TRIAGE_CAUSE_BACKS=3 run "$SUBJECT" reds
-  refute_line --partial 'looping'
 }
 
 # ar-9159: ar-9156 found 46 misses, each with a later item or an open board row as its owner, yet the
@@ -110,6 +107,49 @@ load 'common'
   assert_line 'unreadable: reds_unfixed could not be counted'
 }
 
+# ar-11103 (2026-12-23): three reds, each 11 to 25 minutes old and so not yet triage's to file, read
+# unowned in three hourly probes, so chain-reds_unfixed tripped and queued a fix with nothing to fix.
+@test "reds: a fix that came back is triage's until a pass reads its red, then counts unless triage keeps it in improvements.md" {
+  log_triage_setup
+  local reds="$HOME/.local/state/agentctl/triage-reds"
+  : > "$AGENTCTL_STATE_DIR/runs.jsonl"
+  printf '%s\n' reds_unfixed_max=0 >> "$KPI_THRESHOLDS"
+  red_item c done 'check(watch): stuck tripped since 2026-11-01, expected: stuck' -7200 -3600 r#3 sha3
+  parses 'check(watch): stuck tripped since 2026-11-01, expected: stuck' check watch 'stuck tripped since 2026-11-01, expected: stuck'
+  owner() { "$SUBJECT" reds --json | jq -r '"\(.outcome) \(.owner)"'; }
+  probe() { rm -f "$FLEET_BENCH_DIR"/chain.*.counts; run "$SUBJECT" chain --check --kpi reds_unfixed; }
+  # the pass runs at the fixture's T0, so its record is stamped then, not at the wall clock
+  pass() { run "$SUBJECT_TRIAGE" triage; touch -d "@$T0" "$reds"; }
+  # tripped ten minutes ago: the pass leaves it out, and the miss waits for one that reads it
+  watch stuck TRIP -600 high
+  pass
+  assert_success
+  assert_equal "$(cat "$reds")" ''
+  assert_equal "$(owner)" 'came back triage'
+  probe; assert_success
+  # NEGATIVE CONTROL: a pass past its patience still left it out, so none will file it and it counts
+  watch stuck TRIP -3000 high
+  assert_equal "$(owner)" 'came back null'
+  probe; assert_failure 1
+  # the next pass reads it and files the row that owns it
+  pass
+  assert_equal "$(cat "$reds")" $'check(watch): stuck tripped since\t#high'
+  [[ "$(owner)" == 'came back row:'* ]]
+  # NEGATIVE CONTROL: that row gone, a pass has read the red and nothing owns it, so it counts
+  : > "$BOARD"; : > "$BOARD.agent-runtime"
+  assert_equal "$(owner)" 'came back null'
+  probe; assert_failure 1; assert_output 'reds_unfixed 1 (max 0)'
+  # below high triage files no row and keeps it in improvements.md (ar-10988)
+  watch stuck TRIP -3000 normal
+  pass
+  : > "$BOARD"; : > "$BOARD.agent-runtime"   # the stub's add has no intake gate, so it filed a row notes refuses
+  assert_equal "$(owner)" 'came back improvements'
+  probe; assert_success
+  # NEGATIVE CONTROL: triage stopped, so its last pass is no evidence
+  touch -d "@$((T0 - 7200))" "$reds"
+  probe; assert_failure 1
+}
+
 @test "reds: a fix in hand names its session and is due at the p90 of the window's merged fix times" {
   log_triage_setup
   : > "$AGENTCTL_STATE_DIR/runs.jsonl"
@@ -117,19 +157,22 @@ load 'common'
   red_item a done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -3600 r#1 sha1   # 60 min
   red_item b done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -6000 r#2 sha2   # 20 min
   red_item c done 'check(watch): fine tripped since 2026-11-01, expected: fine' -9000 -3600 r#3 sha3   # 90 min
+  red_item d done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -6600 r#4 sha4   # 10 min
+  red_item f done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -5400 r#5 sha5   # 30 min
   red_item e running 'fix(runner): beta is FAILED: x' -600 - - -
   red_item q queued 'fix(runner): gamma is FAILED: x' -60 - - -
   jq -c 'if .slug == "e" then . + {session: "lab:dotfiles-agent-7"} else . end' "$ITEMS" > "$ITEMS.new" && mv "$ITEMS.new" "$ITEMS"
   parses "check(watch): fine tripped since 2026-11-01, expected: fine" check watch "fine tripped since 2026-11-01, expected: fine"
   parses 'fix(runner): beta is FAILED: x' fix runner 'beta is FAILED: x'
   parses 'fix(runner): gamma is FAILED: x' fix runner 'gamma is FAILED: x'
-  # Three merged fixes, 20, 60 and 90 minutes: the nearest-rank p90 is 90
-  REDS_ETA_SAMPLES=3 run "$SUBJECT" reds --json
+  # Five merged fixes, 10 to 90 minutes: the nearest-rank p90 is 90
+  run "$SUBJECT" reds --json
   assert_success
   run jq -rs 'map("\(.slug) \(.session) \(.due)") | .[]' <<<"$output"
-  assert_output "$(printf '%s\n' 'a null null' 'b null null' 'c null null' "e lab:dotfiles-agent-7 $((T0 - 600 + 5400))" "q null $((T0 - 60 + 5400))")"
+  assert_output "$(printf '%s\n' 'a null null' 'b null null' 'c null null' 'd null null' 'f null null' "e lab:dotfiles-agent-7 $((T0 - 600 + 5400))" "q null $((T0 - 60 + 5400))")"
   # Too few merged fixes for a basis: no due time, never a guessed one
-  REDS_ETA_SAMPLES=4 run "$SUBJECT" reds --json
+  jq -c 'select(.slug != "f")' "$ITEMS" > "$ITEMS.new" && mv "$ITEMS.new" "$ITEMS"
+  run "$SUBJECT" reds --json
   assert_equal "$(jq -rs 'map(.due) | unique | @json' <<<"$output")" '[null]'
 }
 
@@ -148,49 +191,6 @@ load 'common'
   run "$SUBJECT" reds --json
   assert_success
   assert_equal "$(jq -c '.project' <<<"$output")" '""'
-}
-
-@test "reds: each row names its board row id, the ticket the Alerts tab links, from row: or a board: from; none reads null" {
-  log_triage_setup
-  : > "$AGENTCTL_STATE_DIR/runs.jsonl"
-  watch fine OK -100 normal
-  red_item a done 'check(watch): fine tripped since 2026-11-01, expected: fine' -7200 -3600 r#1 sha1
-  parses 'check(watch): fine tripped since 2026-11-01, expected: fine' check watch 'fine tripped since 2026-11-01, expected: fine'
-  jq -c '. + {row: "agent-runtime:ar-5133"}' "$ITEMS" > "$ITEMS.p" && mv "$ITEMS.p" "$ITEMS"
-  run "$SUBJECT" reds --json
-  assert_success
-  assert_equal "$(jq -r '.row' <<<"$output")" ar-5133
-  jq -c 'del(.row) + {from: "board:home-config:hc-9"}' "$ITEMS" > "$ITEMS.p" && mv "$ITEMS.p" "$ITEMS"
-  run "$SUBJECT" reds --json
-  assert_success
-  assert_equal "$(jq -r '.row' <<<"$output")" hc-9
-  # negative control: an item with no row and no board: from keeps its line, with row null
-  jq -c 'del(.row) + {from: "human"}' "$ITEMS" > "$ITEMS.p" && mv "$ITEMS.p" "$ITEMS"
-  run "$SUBJECT" reds --json
-  assert_success
-  assert_equal "$(jq -c '.row' <<<"$output")" null
-  assert_equal "$(jq -r '.slug' <<<"$output")" a
-}
-
-@test "reds: a merged fix whose red is routed to alert reads alert route and is not unfixed; with no alert line it counts" {
-  log_triage_setup
-  : > "$AGENTCTL_STATE_DIR/runs.jsonl"
-  printf '^check.watch.: (paged|repaged) tripped\talert\t-\tthe watch pages\t-\n' > "$TRIAGE_ROUTES"
-  watch paged TRIP -90000 normal; watch repaged TRIP -600 normal; watch stuck TRIP -90000 normal
-  red_item a done 'check(watch): paged tripped since 2026-11-01, expected: paged' -7200 -3600 r#1 sha1
-  red_item b done 'check(watch): stuck tripped since 2026-11-01, expected: stuck' -7200 -3600 r#2 sha2
-  red_item c done 'check(watch): repaged tripped since 2026-11-01, expected: repaged' -7200 -3600 r#3 sha3   # tripped again after the merge
-  for w in paged repaged stuck; do parses "check(watch): $w tripped since 2026-11-01, expected: $w" check watch "$w tripped since 2026-11-01, expected: $w"; done
-  run "$SUBJECT" reds --json
-  assert_success
-  run jq -rs 'map("\(.slug) \(.outcome)") | .[]' <<<"$output"
-  assert_output "$(printf '%s\n' 'a alert route' 'b still red' 'c alert route')"
-  run "$SUBJECT" chain --json
-  assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 1
-  # NEGATIVE CONTROL: with no alert line for it, the same red counts as unfixed
-  : > "$TRIAGE_ROUTES"
-  run "$SUBJECT" chain --json
-  assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 3
 }
 
 @test "reds: a red's area and name come from one notes row parse; a title it does not parse reads as itself, and a failed parse fails" {
@@ -230,6 +230,8 @@ load 'common'
   assert_equal "$(jq -rs 'map(select(.slug == "s7")) | .[0].red' <<<"$output")" 'watch w7'
 }
 
+# 2026-12-19 (ar-10644): ar-4554 merged at 07:23Z, its watch was quarantined at 07:28Z and the item was closed
+# at 08:33Z; the close time stood in for the merge time, so the owner's red counted as unfixed.
 @test "reds: an unreadable queue fails and says so, and its KPIs read ? instead of 0" {
   log_triage_setup
   TRIAGE_ITEMS_CMD=false run "$SUBJECT" reds

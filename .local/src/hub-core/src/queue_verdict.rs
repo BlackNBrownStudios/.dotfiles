@@ -81,19 +81,20 @@ fn fold_item(exceptions: &[Line], gate: Option<&str>, item: Option<&str>) -> (Ve
 
 /// The queue-starved probe's branches as `fleet-dispatch stats` publishes them (`starve_<branch>`,
 /// the record `fleet-dispatch starved` writes), in the order their lines are raised. Hold and item
-/// are dispatch's (queued -> running); unowned rows, unjudged rows, low water and a held fill are
+/// are dispatch's (queued -> running); unowned rows, unjudged rows and a held fill are
 /// promote's (backlog -> queued), which a dispatch pass cannot clear. A twin (one slug in two active
 /// queue files) rides its own line too: no pass or gate clears it, only deleting the extra copy. So
 /// does a row-state record that fails to write every pass (`rowstate`), which leaves rows unnamed. Failing
 /// (`failing`: run passes failed more starts than they made) is dispatch's and leads its line: it is
-/// the cause an item or hold trip would otherwise only show the effect of. Stalled (`stalled`: at the
-/// pace target with most live dispatch sessions STALLED) rides its own line on the running sessions,
+/// the cause an item or hold trip would otherwise only show the effect of. Stalled (`stalled`: out of
+/// run units with most live dispatch sessions STALLED) rides its own line on the running sessions,
 /// beside the slots pause it explains: only closing those sessions frees the slots. Held (`held`: a queue
 /// item with a board row held over an hour on what that row could carry) rides its own line too: no start
-/// clears it, only reap returning the item to its row.
+/// clears it, only reap returning the item to its row. Checkout (`checkout`: a queue item held over an hour
+/// for a repo no machine that would take it has cloned) rides its own line: only a clone clears it.
 const TRIPS: &[&str] = &[
-    "failing", "stalled", "hold", "item", "twin", "held", "rows", "rowstate", "unjudged", "low",
-    "fill",
+    "failing", "stalled", "hold", "item", "twin", "held", "checkout", "rows", "rowstate",
+    "unjudged", "fill",
 ];
 
 /// A branch whose line rides dispatch's starve sentence; the rest each say their own line. `unnamed`
@@ -131,7 +132,7 @@ fn starve_says<'a>(paused: &Option<String>, gate: &'a str, trips: &[&str]) -> (S
 /// branch and the rows it counts.
 fn promote_says(trip: &str, rows: i64) -> String {
     match trip {
-        "stalled" => "Dispatch is at its pace target with most of its live sessions STALLED, holding the slots".into(),
+        "stalled" => "Dispatch is out of run units with most of its live sessions STALLED, holding the slots".into(),
         "rows" => format!(
             "{rows} board row(s) stuck: unowned two passes with no route move, or on a gate that never clears"
         ),
@@ -140,7 +141,8 @@ fn promote_says(trip: &str, rows: i64) -> String {
         "rowstate" => "The row-state record failed to write on every pass, so no stuck row can be named".into(),
         "fill" => "The fill held pass after pass on a board behind origin, with rows to pick".into(),
         "held" => "Queue items sat held over an hour on a gate their board row could carry".into(),
-        _ => "Up next ran low with rows to pick and no start".into(),
+        "checkout" => "Queue items sat held over an hour for a repo no machine that takes them has cloned".into(),
+        _ => format!("The queue-starved watch tripped on {trip}"),
     }
 }
 
@@ -161,13 +163,12 @@ fn cut_line(cut: Option<i64>, runnable: Option<i64>) -> Option<(Level, String, &
 /// a renamed command is one edit here.
 fn act(key: &str) -> &'static str {
     match key {
-        "pace" | "units" | "state" | "low" => "Run fleet-dispatch headroom",
+        "units" | "state" => "Run fleet-dispatch headroom",
         "rows" | "rowstate" => "Run fleet-dispatch row-state --dry-run",
         "unjudged" => "Run agentctl logs fleet-dispatch",
         "fill" => "Run store-sync, which says why the store cannot reach origin",
-        "unnamed" | "twin" | "held" => "Run fleet-dispatch starved",
+        "unnamed" | "twin" | "held" | "checkout" => "Run fleet-dispatch starved",
         "machine" => "See the fleet-pace skill",
-        "github" => "Run fleet-assess --github",
         "room" | "usage" => "Run claude-acct status",
         "hold" => "Run agent-hold list",
         "restore" => "Run systemctl --user status fleet-restore.service",
@@ -206,22 +207,22 @@ pub const BACKLOG: &str = "#flow/candidates";
 /// promote did not move, the runner that failed, the shepherd. Content, like `act`.
 fn to(key: &str) -> &'static str {
     match key {
-        "pace" | "units" | "machine" | "room" | "usage" | "github" | "hold" | "restore"
-        | "state" | "cut" | "blocked" | "starved" | "unnamed" | "twin" | "held" => UP_NEXT,
-        "rows" | "rowstate" | "unjudged" | "low" | "fill" => BACKLOG,
+        "units" | "machine" | "room" | "usage" | "hold" | "restore" | "state" | "cut"
+        | "blocked" | "starved" | "unnamed" | "twin" | "held" | "checkout" => UP_NEXT,
+        "rows" | "rowstate" | "unjudged" | "fill" => BACKLOG,
         "flapping" | "failed" | "failing" | "stopped" | "late" | "nofeed" => "#sessions/runners",
         "shepherd" | "stalled" => "#sessions/shepherd",
         _ => "",
     }
 }
 
-/// The rail node each exception is drawn under (`flow.json` state or arrow id): the pass and its gates
+/// The rail node each exception is drawn under (pipeline state or arrow id): the pass and its gates
 /// are dispatch's, a backlog that did not move is promote's, the shepherd's triage is the running
 /// sessions'. Content, like `act`.
 fn node(key: &str) -> &'static str {
     match key {
         "shepherd" | "stalled" => "running",
-        "rows" | "rowstate" | "unjudged" | "low" | "fill" => "promote",
+        "rows" | "rowstate" | "unjudged" | "fill" => "promote",
         _ => "dispatch",
     }
 }
@@ -276,7 +277,7 @@ pub struct Line {
     pub to: String,
     /// The runner whose Run now answers the line ([`run`]); empty for none.
     pub run: &'static str,
-    /// The rail node (a `flow.json` state or arrow id) the Flow tab draws the line under; empty for
+    /// The rail node (a pipeline state or arrow id) the Flow tab draws the line under; empty for
     /// a line about the verdict itself (it could not be read, or nothing is wrong).
     pub node: &'static str,
 }
@@ -445,12 +446,7 @@ impl Verdict {
 
     /// The words of the gate `k` (a gates.tsv id) that paused the last pass, with its numbers.
     fn paused_by(&self, k: &str) -> String {
-        let d = |n: &str| self.get(&format!("dispatch.{n}"));
         match k {
-            "pace" => format!(
-                "the fleet is at its session target of {}",
-                d("room_max_live").map_or("-".to_string(), |n| n.to_string())
-            ),
             "units" => "every run unit here and on the workers is in use".into(),
             // The load the gate judged on the pass it held (with its recent starts), never
             // the live reading, which can sit under the cap beside the hold. A machine hold
@@ -467,7 +463,6 @@ impl Verdict {
             },
             "room" => "no account has room".into(),
             "usage" => "account usage cannot be read".into(),
-            "github" => "the GitHub API budget is low or unreadable".into(),
             "hold" => "dispatch is held (agent-hold dispatch)".into(),
             "restore" => "a restore walk is reopening sessions".into(),
             "state" => {
@@ -791,7 +786,7 @@ pub(crate) mod tests {
             ("summary_dispatch.runnable_urgent", 32.0),
             ("summary_dispatch.oldest_urgent_s", 46758.0),
             ("summary_dispatch.last_pass_epoch", (NOW - 180) as f64),
-            ("summary_dispatch.room_max_live", 24.0),
+            ("summary_dispatch.room_units_max", 24.0),
             ("summary_dispatch.room_load", 27.4),
             ("summary_dispatch.room_load_cap", 36.0),
             ("runner_fleet_dispatch.failed", 0.0),
@@ -1006,12 +1001,12 @@ pub(crate) mod tests {
             ("promote", BACKLOG, "")
         );
         // A gate that paused the pass is no cause of a rows trip: it stays its own amber line.
-        let paused = judge(&[kv[0], kv[1], "summary_dispatch.room_held_pace=1"]);
+        let paused = judge(&[kv[0], kv[1], "summary_dispatch.room_held_units=1"]);
         assert_eq!(
             texts(&paused, &Ready::default()),
             [
                 "13 board row(s) stuck: unowned two passes with no route move, or on a gate that never clears | Run fleet-dispatch row-state --dry-run",
-                "Paused: the fleet is at its session target of 24",
+                "Paused: every run unit here and on the workers is in use",
             ]
         );
     }
@@ -1023,7 +1018,7 @@ pub(crate) mod tests {
         let twin = judge(&[
             "watch_queue_starved.tripped=1",
             "summary_dispatch.starve_twin=1",
-            "summary_dispatch.room_held_pace=1",
+            "summary_dispatch.room_held_units=1",
         ]);
         let l = twin.lines(Ready::default);
         let t = l
@@ -1085,11 +1080,11 @@ pub(crate) mod tests {
 
     #[test]
     fn a_stalled_trip_is_its_own_line_beside_the_slots_pause() {
-        // 2026-12-15: idle landers held about 30 of 39 slots and dispatch at its target started nothing.
+        // 2026-12-15: idle landers held about 30 of 39 slots and dispatch, out of run units, started nothing.
         let s = judge(&[
             "watch_queue_starved.tripped=1",
             "summary_dispatch.starve_stalled=1",
-            "summary_dispatch.room_held_pace=1",
+            "summary_dispatch.room_held_units=1",
         ]);
         let l = s.lines(Ready::default);
         let t = l
@@ -1136,17 +1131,7 @@ pub(crate) mod tests {
             "watch_queue_starved.tripped=1",
             "summary_dispatch.starve_rows=13",
         ];
-        // Low water and unjudged rows are promote's too.
-        let low = judge(&[kv[0], "summary_dispatch.starve_low=1"]);
-        let l = low.lines(Ready::default);
-        assert_eq!(
-            (l[0].text.full(), l[0].act.full(), l[0].node),
-            (
-                "Up next ran low with rows to pick and no start",
-                "Run fleet-dispatch headroom",
-                "promote"
-            )
-        );
+        // Unjudged rows are promote's too.
         let unjudged = judge(&[kv[0], "summary_dispatch.starve_unjudged=1"]);
         assert_eq!(unjudged.lines(Ready::default)[0].node, "promote");
         // An item trip beside a rows trip: dispatch's line leads, promote's follows.
@@ -1315,7 +1300,7 @@ pub(crate) mod tests {
             &format!("h2:summary_dispatch.last_pass_epoch={}", NOW - 10),
         ]);
         assert_eq!(w.get("dispatch.runnable"), Some(5));
-        assert_eq!(w.get("dispatch.room_max_live"), None);
+        assert_eq!(w.get("dispatch.room_units_max"), None);
     }
 
     #[test]
@@ -1450,14 +1435,14 @@ pub(crate) mod tests {
 
     #[test]
     fn a_finished_pass_is_an_ok_line_after_flowing() {
-        let fin = r#"{"ts":"2026-12-17T13:30:00-08:00","host":"razer-laptop","secs":257,"stopped":false,"steps":"reap rows 1s","open":0,"outcome":"NOOP","gate":"at the pace target","started":3}"#;
+        let fin = r#"{"ts":"2026-12-17T13:30:00-08:00","host":"razer-laptop","secs":257,"stopped":false,"steps":"reap rows 1s","open":0,"outcome":"NOOP","gate":"every run unit in use","started":3}"#;
         let v = with_steps(&[], fin, 180);
         assert_eq!(v.level(), Level::Ok);
         assert_eq!(
             texts(&v, &Ready::default()),
             [
                 "Flowing",
-                "Last pass on razer-laptop 3m ago: ran 4m, NOOP (at the pace target), 3 started"
+                "Last pass on razer-laptop 3m ago: ran 4m, NOOP (every run unit in use), 3 started"
             ]
         );
         assert_eq!(v.lines(Ready::default)[1].node, "dispatch");

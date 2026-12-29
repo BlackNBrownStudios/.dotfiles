@@ -20,7 +20,7 @@
 # Verdict: WORKED when it filed a pass. NOOP when there was no drift, every drifted area's pass is
 # still open, or the board's intake gate refused the pass (the human's policy, no fault). FAILED when
 # a count could not be taken, an add failed, or an area's open pass has sat unstarted (on the board,
-# or queued) past DOCS_CLEANUP_STARVED_DAYS; the other areas are filed first.
+# or queued) past STARVED_DAYS; the other areas are filed first.
 set -uo pipefail
 # shellcheck source=/dev/null
 . "$HOME/.local/lib/agent-proof.sh" || { echo "agentctl-docs-cleanup: agent-proof.sh not found; cannot publish an outcome" >&2; exit 1; }
@@ -30,7 +30,7 @@ SLUG=docs-cleanup-pass
 # Provisional, confidence medium: 2 nights unstarted is a starved pass, not a busy queue. The pass
 # queued 2026-11-06 at low sat 5 nights behind 678 high and urgent items, each night a quiet NOOP.
 # Revisit when a pass at high still waits more than one night.
-STARVED_DAYS="${DOCS_CLEANUP_STARVED_DAYS:-2}"
+STARVED_DAYS=2
 DRY=0; [ "${1:-}" = --dry-run ] && DRY=1
 case "${1:-}" in '' | --dry-run | --history) ;; *) echo "usage: agentctl-docs-cleanup [--dry-run | --history [N]]" >&2; exit 2 ;; esac
 # A dry run publishes no outcome: it is a look, not a run.
@@ -77,8 +77,8 @@ if grep -q '^fixed' "$dir/renames.tsv"; then
     snap skills --json
     snap docs --docs --json
 fi
-# --check exits 1 over the dup_pairs_max baseline in kpi-thresholds and still prints the JSON; with no
-# such row it exits 2 with no JSON, so a lost baseline reads FAILED, never "no drift".
+# --check exits 1 on any pair and still prints the JSON; one that cannot count exits 2 with no JSON, so
+# it reads FAILED, never "no drift".
 snap dups --dups --check --json
 # The copy stock of each repo in copy-stock-repos (`<name> <url>` lines) against copy-stock-baseline:
 # `over` lines are the copy_stock_over KPI and `<repo>_fn_over_cap` lines the fn_over_cap one, not drift a pass fixes.
@@ -86,16 +86,24 @@ snap dups --dups --check --json
 # workstation checkout: those sat hundreds of commits behind (unity-core 374, asset-library 232), and one
 # that was deleted (ebay-lister) failed every night's scan (ar-7544). A scan that cannot run (a failed fetch,
 # an empty list, exit 2 such as a baseline not deployed yet, 124 the timeout) is no reason to skip the pass:
-# it leaves no stock.txt, so the KPI reads ?, and the error stays in stock.err. (dup_pairs is counted live, not from dups.json.)
+# it leaves no stock.txt, and the error stays in stock.err. (dup_pairs is counted live, not from dups.json.)
 # fleet-bench reads the result on every machine while the fleet lease moves between them, so it is published whole to the synced
 # bench store as stock.last, as the night's counts are (ar-7919): read from this host's inbox, a night run on razer-laptop left the
-# KPI on a three-day-old night here. A scan that could not run removes stock.last, so the KPI reads ?; its `# scanned <epoch>` line
-# lets fleet-bench read ? for a scan past BENCH_STOCK_MAX_AGE_H too, which covers a night that failed before this step or never ran.
+# KPI on a three-day-old night here. A scan that could not run leaves stock.last as it is: it may be the good scan another host
+# published that night (ar-10225: ctl-hel1's failed fetch deleted razer-laptop's). Its `# scanned <epoch>` line is the one staleness
+# rule: fleet-bench reads ? for a scan past BENCH_STOCK_MAX_AGE_H, which covers a night that failed, before this step or in it.
 STOCK_REPOS="${COPY_STOCK_REPOS:-$HOME/.config/agentctl/copy-stock-repos}"
 STOCK_MIRRORS="${COPY_STOCK_MIRRORS:-$HOME/.cache/agentctl/copy-stock}"
 STOCK_REF=refs/stock/tip
+# A fleet worker's global helper (`store`) has no entry for Forgejo; home-config sets the one that answers
+# with its bot token only in the clones it makes, never in these mirrors (ar-10226: ctl-hel1 "could not read
+# Username"). So the scan asks the configured helpers once per Forgejo host (`fleet-forge hosts`): where they
+# answer (the workstation's `store`) a fetch runs as configured; where they do not, a fetch from that host
+# resets them and answers from forgejo-token alone (git-credential-forgejo), so `store` never saves a copy of
+# the token in ~/.git-credentials. A host fleet-forge does not list never gets the token.
 stock_scan() {
-    local name url m mirrors=()
+    local name url m host hosts= mirrors=() auth=()
+    local -A asked=() # host -> the configured helpers' exit on it: 0 they answer
     [ -r "$STOCK_REPOS" ] || { echo "no $STOCK_REPOS"; return 2; }
     while read -r name url _; do
         [ -n "$name" ] || continue
@@ -103,19 +111,29 @@ stock_scan() {
         # The mirror's dir name is the repo's key prefix in the baseline (shape-grow repo_name: `-` reads `_`).
         m="$STOCK_MIRRORS/$name.git"
         [ -d "$m" ] || git init -q --bare "$m" || return 2
+        auth=() host=${url#https://} host=${host%%/*}
+        if [ "https://$host" != "$url" ]; then
+            [ -n "$hosts" ] || hosts=" $("$HERE/fleet-forge" hosts) " || echo "copy-stock: fleet-forge hosts failed, so no fetch answers with forgejo-token"
+            if [[ $hosts == *" $host "* ]]; then
+                # mechanism: a hang guard on a helper that waits on an unlock; a stored answer takes under 1 s.
+                [ -n "${asked[$host]-}" ] || { printf 'url=https://%s\n\n' "$host" \
+                    | GIT_TERMINAL_PROMPT=0 timeout 60 git credential fill > /dev/null 2>&1; asked[$host]=$?; }
+                [ "${asked[$host]}" = 0 ] || auth=(-c "credential.https://$host.helper=" -c "credential.https://$host.helper=$HERE/git-credential-forgejo")
+            fi
+        fi
         # mechanism: a hang guard on one fetch (each takes 1-40 s, 2026-12-07), so the worst case is 180 s a repo, 13 repos 39 min; no operator choice.
         GIT_TERMINAL_PROMPT=0 timeout 180 \
-            git -C "$m" fetch -q --depth 1 --no-tags "$url" "+HEAD:$STOCK_REF" \
+            git "${auth[@]}" -C "$m" fetch -q --depth 1 --no-tags "$url" "+HEAD:$STOCK_REF" \
             || { echo "copy-stock: fetch of $name ($url) failed"; return 2; }
         mirrors+=("$m")
     done < <(sed -e 's/#.*//' "$STOCK_REPOS")
     [ ${#mirrors[@]} -gt 0 ] || { echo "$STOCK_REPOS names no repo"; return 2; }
-    timeout "${COPY_STOCK_TIMEOUT:-900}" "$HERE/shape-grow" --stock --check --ref "$STOCK_REF" "${mirrors[@]}" > "$dir/stock.txt"
+    timeout 900 "$HERE/shape-grow" --stock --check --ref "$STOCK_REF" "${mirrors[@]}" > "$dir/stock.txt"
 }
 publish_stock() {
     local d
+    [ -r "$dir/stock.txt" ] || return 0
     d="$(store_dir bench --write)" && mkdir -p "$d" || return 1
-    [ -r "$dir/stock.txt" ] || { rm -f "$d/stock.last" && return 0; return 1; }
     { printf '# scanned %s night %s on %s\n' "$(date +%s)" "$stamp" "$(uname -n)"; cat "$dir/stock.txt"; } > "$d/stock.last.tmp" \
         && mv -f "$d/stock.last.tmp" "$d/stock.last"
 }
@@ -147,10 +165,8 @@ knowledge_n="$(jq '.total' "$dir/knowledge.json")"
 skills_n="$(jq '[.findings[] | select(.type != "UNUSED" and .type != "STALE" and .type != "PROMOTE")] | length' "$dir/skills.json")"
 docs_n="$(jq '.drift' "$dir/docs.json")"
 dups_n="$(jq '.pairs' "$dir/dups.json")"
-dups_over="$(jq '.over' "$dir/dups.json")"
-dups_max="$(jq '.max' "$dir/dups.json")"
 lessons_kb="$(awk '{s += $1} END {printf "%d", s / 1024}' "$dir/lessons.tsv")"
-summary="skills $skills_n, global docs $docs_n, restated pairs $dups_n (baseline $dups_max), lessons ${lessons_kb} KB, correction chains $chains_n, knowledge $knowledge_n"
+summary="skills $skills_n, global docs $docs_n, restated pairs $dups_n, lessons ${lessons_kb} KB, correction chains $chains_n, knowledge $knowledge_n"
 printf '%s\n' "$summary" > "$dir/summary.txt"
 # A count that cannot be published must not stop the pass it records: the summary says so, so the outcome carries it.
 if [ "$DRY" != 1 ]; then
@@ -167,7 +183,7 @@ fi
 declare -A said=()
 [ "$skills_n" = 0 ] || said[skills]="skills $skills_n"
 [ "$docs_n" = 0 ] || said[docs]="global docs $docs_n"
-[ "$dups_over" = 0 ] || said[dups]="restated pairs $dups_n (baseline $dups_max)"
+[ "$dups_n" = 0 ] || said[dups]="restated pairs $dups_n"
 [ "$chains_n" = 0 ] || said[chains]="correction chains $chains_n, lessons ${lessons_kb} KB"
 [ "$knowledge_n" = 0 ] || said[knowledge]="knowledge $knowledge_n"
 AREAS="skills docs dups chains knowledge"
@@ -262,7 +278,7 @@ for a in $AREAS; do
     fi
     # An automated filer: the add files a board row and exits 5 (QUEUE.md "Admission"); exit 0 is a
     # pulled run (a dispatch caller), queued under $slug. High plus `cleanup` is where the queue orders
-    # the fleet's own housekeeping (agent-queue ORDER); a row the add files keeps the priority, not the
+    # the fleet's own housekeeping (agent-queue's order, item-list --order); a row the add files keeps the priority, not the
     # tag, and an open twin row it lands on takes both, with this brief (agent-queue file_story).
     out="$(agent-queue add --project dotfiles --from auto:docs-cleanup --slug "$slug" --repeat --priority high --tags cleanup "$task" 2>&1)"
     rc=$?
@@ -317,3 +333,4 @@ elif [ "$DRY" != 1 ] && [ "${#gated[@]}" = 0 ]; then rm -f "$HELDF"; fi
 if [ "${#filed[@]}" -gt 0 ]; then report WORKED "$(join "${filed[@]}" ${held[@]+"${held[@]}"} ${gated[@]+"${gated[@]}"}) ($summary)"
 elif [ "${#held[@]}" -gt 0 ] || [ "${#gated[@]}" -gt 0 ]; then report NOOP "$(join ${held[@]+"${held[@]}"} ${gated[@]+"${gated[@]}"} ${open[@]+"${open[@]}"}) ($summary)"
 else report NOOP "passes still open: $(join "${open[@]}") ($summary)"; fi
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: notes

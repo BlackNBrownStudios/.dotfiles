@@ -1,5 +1,5 @@
 //! agent-ask, all of it: `main` is the tool. The read verbs (`list`, `count`, `show`, `decision`,
-//! `answer-names`, `resumable`) run here on agent-core's `Ask`, the one reader of an ask file; every
+//! `answer-names`, `resumable`, `dropped`) run here on agent-core's `Ask`, the one reader of an ask file; every
 //! other verb is a `store` op of the same name (`STORE_VERBS`), so a verb and its op are one code
 //! path. `--help` prints `usage.txt`; the design behind the verbs is `.config/agent-ask/README.md`.
 //! `store` is also callable by name (`agent-ask store <op> [-- words]`, what judge-eval and the
@@ -8,7 +8,7 @@
 //! - `named-options OPTIONS TEXT`: each option of `a|b|c` the text names, one a line.
 //! - `picks`: `id TAB options TAB answer` rows on stdin -> `id TAB option` for each answer that
 //!   names exactly one option (the judge's scoring reads them in one call, not one per ask).
-//! - `drop [--held] FILE KEY...`: remove those keys' lines in one locked rewrite; `--held`: the
+//! - `unset [--held] FILE KEY...`: remove those keys' lines in one locked rewrite; `--held`: the
 //!   caller holds the project's lock already.
 //! - `queue-changed`: touch the store's `.changed` marker.
 //! - `live-rules`: the live judge cells (ops.rs).
@@ -17,9 +17,10 @@
 //!
 //! A call the op does not know exits EX_USAGE; a verb's usage error exits 2 (EX_BAD_CALL).
 
-use super::{drop, list, state, EX_BAD_CALL, EX_MISSING};
+use super::{list, state, EX_BAD_CALL, EX_MISSING};
 use crate::call::{Call, EX_USAGE};
 use crate::clock;
+use crate::store::drop;
 use agent_core::asks::{self, find, named_options, Ask, Scope};
 use agent_core::now_secs;
 use std::io::{Read, Write};
@@ -33,6 +34,10 @@ const VERBS: &[(&str, crate::front::Verb)] = &[
     ("decision", decision_verb),
     ("answer-names", answer_names_verb),
     ("resumable", resumable_verb),
+    ("dropped", dropped_verb),
+    ("typed", typed_verb),
+    ("harness-prefixes", harness_prefixes_verb),
+    ("launch-ready", launch_ready_verb),
 ];
 
 /// The project the current directory belongs to: what a call with no project names.
@@ -87,6 +92,11 @@ fn list_rows(
     }
     let rows = list::rows(root, scope_of(&key), &f, now.max(0) as u64);
     Ok(rows.iter().map(|r| format!("{r}\n")).collect())
+}
+
+/// What `list --all` prints: every ask of every project.
+pub fn list_all() -> Result<String, String> {
+    list_rows(&asks::root(), &["--all".into()], here, clock::now())
 }
 
 fn list_verb(args: &[String]) -> i32 {
@@ -156,25 +166,89 @@ fn show_in(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
         .map_err(|e| (EX_MISSING, format!("agent-ask: {}: {e}", path.display())))
 }
 
-/// The human's answer on one line, empty for an ask they have not answered.
+/// The human's answer on one line, empty for an ask they have not answered: merges and sign-offs rest
+/// on it, so no other answerer's prints. `--brief` after the id prints whoever's answer stands
+/// (`brief_line`), empty for an ask not answered.
 fn decision_in(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
     let (_, ask) = ask_named(root, args, "decision")?;
-    let human = matches!(ask.get("answered_by"), "" | "human");
-    Ok(if ask.get("status") == "answered" && human {
+    let brief = match args.get(1..).unwrap_or_default() {
+        [] => false,
+        [flag] if flag == "--brief" => true,
+        _ => {
+            return Err((
+                EX_BAD_CALL,
+                "usage: agent-ask decision <id> [--brief]".into(),
+            ))
+        }
+    };
+    Ok(if brief && ask.get("status") == "answered" {
+        format!("{}\n", brief_line(&ask))
+    } else if !brief && by_human(&ask) {
         format!("{}\n", ask.decision_line(ask.get("answer")))
     } else {
         String::new()
     })
 }
 
+/// The line that tells a queue item what the ask that released it was answered, and by whom. Any
+/// answer releases an item, the judge's too, and no session is left to hear it but the item's next
+/// (ar-10766).
+fn brief_line(ask: &Ask) -> String {
+    let (said, by) = standing_answer(ask);
+    let who = match by {
+        "human" => "The human already decided this".to_string(),
+        "agent" => "Another agent session, not the human, answered this".to_string(),
+        "hold" => "The action it waited on is done, which answered this".to_string(),
+        by => format!("The {by}, not the human, answered this"),
+    };
+    let line = ask.decision_line(said);
+    format!("{who} in ask {}, so follow it: {line}", ask.get("id"))
+}
+
+/// The answer that stands on an answered ask and who gave it: the human's latest over the judge's or
+/// a hold's (`human_answer`; an ask from before that field has only `judge_override`, whose `kept`
+/// and `none` can also be an option's name), else the ask's own. An empty `answered_by` is the
+/// human's (legacy).
+fn standing_answer(ask: &Ask) -> (&str, &str) {
+    let beside = ask.get("human_answer");
+    if !beside.is_empty() {
+        return (beside, "human");
+    }
+    match (ask.get("answered_by"), ask.get("judge_override")) {
+        ("judge", over) if !matches!(over, "" | "kept" | "none") => (over, "human"),
+        ("", _) => (ask.get("answer"), "human"),
+        (by, _) => (ask.get("answer"), by),
+    }
+}
+
+/// The human's decision on ask `id` as `decision` prints it, empty for one they have not answered
+/// or one that cannot be read.
+pub(crate) fn human_decision(root: &Path, id: &str) -> String {
+    decision_in(root, &[id.to_string()]).unwrap_or_default()
+}
+
+/// The brief's line for ask `id` as `decision --brief` prints it: whoever's answer stands and who gave
+/// it, empty for one not answered or one that cannot be read.
+#[cfg_attr(not(feature = "front"), allow(dead_code))]
+pub(crate) fn brief_decision(root: &Path, id: &str) -> String {
+    decision_in(root, &[id.to_string(), "--brief".to_string()]).unwrap_or_default()
+}
+
+/// The human's own words on ask `id`, None for one they have not answered or one that cannot be read.
+pub(crate) fn human_answer(root: &Path, id: &str) -> Option<String> {
+    let (_, ask) = ask_named(root, &[id.to_string()], "decision").ok()?;
+    by_human(&ask).then(|| ask.get("answer").to_string())
+}
+
+fn by_human(ask: &Ask) -> bool {
+    ask.get("status") == "answered" && matches!(ask.get("answered_by"), "" | "human")
+}
+
 /// Each option the answer names, one a line; nothing for an ask with no options or no answer.
 fn answer_names_in(root: &Path, args: &[String]) -> Result<String, (i32, String)> {
     let (_, ask) = ask_named(root, args, "answer-names")?;
-    let (options, answer) = (ask.get("options"), ask.get("answer"));
-    if options.is_empty() || answer.is_empty() {
-        return Ok(String::new());
-    }
-    Ok(named_options(options, answer)
+    Ok(ask
+        .answer_names()
         .iter()
         .map(|o| format!("{o}\n"))
         .collect())
@@ -243,6 +317,101 @@ fn resumable_verb(args: &[String]) -> i32 {
     0
 }
 
+/// `closed_at TAB by TAB reason TAB id TAB project TAB question` for each dropped ask of the
+/// project `args[0]` names (`--all`: every project; none: the caller's), newest first: the store
+/// contract's `dropped` (a drop stores `status: cancelled`; `restore` takes one back). An ask
+/// dropped before `closed_by` existed reads `-`.
+fn dropped_in(root: &Path, args: &[String], here: impl Fn() -> String) -> String {
+    let key = args
+        .first()
+        .filter(|k| !k.is_empty())
+        .cloned()
+        .unwrap_or_else(here);
+    // Each row leads with `closed_at`, so sorting the rows sorts by the drop's time.
+    let mut rows: Vec<String> = asks::files(root, scope_of(&key))
+        .iter()
+        .filter_map(|p| Ask::read(p))
+        .filter(|a| a.get("status") == "cancelled")
+        .map(|a| {
+            let by = a.get("closed_by");
+            format!(
+                "{}\t{}\t{}\t{}\t{}\t{}\n",
+                a.get("closed_at"),
+                if by.is_empty() { "-" } else { by },
+                a.get("closed_reason"),
+                a.get("id"),
+                a.get("project"),
+                a.get("question")
+            )
+        })
+        .collect();
+    rows.sort_by(|a, b| b.cmp(a));
+    rows.concat()
+}
+
+fn dropped_verb(args: &[String]) -> i32 {
+    print(&dropped_in(&asks::root(), args, here));
+    0
+}
+
+/// `typed <text...>`: exit 0 when the tables say the text is not the human typing (a prompt the
+/// fleet types or a notice the harness submits: what `settle-session` checks), 1 when neither
+/// does, 2 with the reason on stderr when a table has no entries.
+fn typed_verb(args: &[String]) -> i32 {
+    use agent_core::prefixes as p;
+    let table = args.first().map(String::as_str);
+    let text = if matches!(table, Some("--fleet" | "--harness")) {
+        args[1..].join(" ")
+    } else {
+        args.join(" ")
+    };
+    let read = match table {
+        Some("--fleet") => p::fleet_typed_checked(&text),
+        Some("--harness") => p::harness_text_checked(&text),
+        _ => p::typed_by_fleet(&text),
+    };
+    match read {
+        Ok(true) => 0,
+        Ok(false) => 1,
+        Err(why) => {
+            eprintln!("{why}");
+            2
+        }
+    }
+}
+
+/// `harness-prefixes`: the harness-notice table as a compact JSON array, for a jq reader; exit 1
+/// and nothing when it has no entries.
+fn harness_prefixes_verb(_args: &[String]) -> i32 {
+    match agent_core::prefixes::harness_prefixes_json() {
+        Some(json) => {
+            print(&format!("{json}\n"));
+            0
+        }
+        None => 1,
+    }
+}
+
+/// `launch-ready <harnesses.json> <harness> <mode>`: the text the harness's pane shows once <mode> is
+/// on (empty when it has none to wait for), rc 0; rc 2 with the reason on stdout when the map cannot
+/// say. The harness contract test reads the map by it; a start calls `agent_core::launch_ready` itself.
+fn launch_ready_verb(args: &[String]) -> i32 {
+    let [map, harness, mode] = args else {
+        eprintln!("usage: agent-ask launch-ready <harnesses.json> <harness> <permission mode>");
+        return EX_BAD_CALL;
+    };
+    match agent_core::launch_ready::launch_ready(map, harness, mode) {
+        Ok(text) => {
+            print(&text);
+            0
+        }
+        Err(why) => {
+            print(&why);
+            2
+        }
+    }
+}
+
 /// A state op's end: its message on stderr, and its exit.
 pub(super) fn said(r: state::Said) -> i32 {
     let (code, msg) = match r {
@@ -304,14 +473,14 @@ fn dispatch(c: &Call) -> Result<Out, String> {
                 .map_err(|e| format!("picks: stdin: {e}"))?;
             Ok((picks(&rows), 0))
         }
-        "drop" => {
+        "unset" => {
             let file = c.word(0, "a file")?;
             let keys = &c.words[1..];
             let held = c.flag("--held").is_some();
             Ok(match drop::drop_keys(Path::new(file), keys, held) {
                 Ok(()) => (String::new(), 0),
                 Err(e) => {
-                    eprintln!("agent-ask: store: drop {file}: {e}");
+                    eprintln!("agent-ask: store: unset {file}: {e}");
                     (String::new(), EX_MISSING)
                 }
             })
@@ -358,7 +527,9 @@ const STORE_VERBS: &[&str] = &[
     "answer",
     "return",
     "said",
-    "cancel",
+    "drop",
+    "restore",
+    "edit",
     "released",
     "settle-session",
     "unpark",
@@ -426,30 +597,9 @@ pub fn main(args: &[String]) -> i32 {
         }
     };
     if !READ_VERBS.contains(&verb.as_str()) {
-        sync_after(&asks::root());
+        crate::store::sync_after(&asks::root());
     }
     code
-}
-
-/// A write reaches the other machines at once: store-sync pushes the queue and asks (it does
-/// nothing when they are clean). Only when `dir` is in the store, and never under the hook's
-/// own sync (AGENT_STORE_HOOK, as in agent-queue). A read verb starts none: the hub reads `list`
-/// twice per board read, and each read's sync committed and merged the store it watches, whose
-/// merge started the next read (razer, 2026-12-07: about 1800 lists and 187 store-sync commits an
-/// hour). A read sees the store as of the last sync, the trade agent-queue made in ar-7705.
-pub(crate) fn sync_after(dir: &std::path::Path) {
-    if std::env::var_os("AGENT_STORE_HOOK").is_some_and(|v| !v.is_empty())
-        || !dir.starts_with(agent_core::store::root())
-    {
-        return;
-    }
-    let _ = crate::status(
-        std::process::Command::new("store-sync")
-            .args(["--now", "--bg"])
-            .env("AGENT_STORE_HOOK", "1")
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null()),
-    );
 }
 
 /// The keys of capabilities.md's human-only table, one a line (fleet-bench triage reads them).
@@ -461,26 +611,27 @@ fn capability_keys() -> i32 {
             return EX_BAD_CALL;
         }
     };
-    let r = super::sys::bash(
-        &["capabilities.sh"],
-        "capability_keys \"$1\"",
-        &[ctx.s("AGENT_ASK_CAPABILITIES_DOC")],
-        &super::sys::Opt::default(),
-    );
-    print(&r.out);
-    r.code
+    let doc = std::path::Path::new(ctx.s("AGENT_ASK_CAPABILITIES_DOC"));
+    for k in agent_core::capabilities::keys(doc) {
+        print(&format!("{k}\n"));
+    }
+    0
 }
 
 /// The Claude session ids running now, one a line: the questions panel marks the rest dead.
 fn live_sessions() -> i32 {
-    let r = super::sys::bash(
-        &["live-sessions.sh"],
-        "live_session_ids",
-        &[],
-        &super::sys::Opt::default(),
-    );
-    print(&r.out);
-    r.code
+    let rows = match agent_core::live::rows() {
+        Ok(rows) => rows,
+        Err(e) => {
+            eprintln!("agent-ask: the session registry cannot be listed: {e}");
+            return 2;
+        }
+    };
+    let ids = agent_core::live::ids(&rows);
+    if !ids.is_empty() {
+        print(&(ids.join("\n") + "\n"));
+    }
+    0
 }
 
 /// Claude session ids on stdin -> `id TAB title` for each the session registry has a title for.
@@ -581,6 +732,16 @@ mod tests {
         assert_eq!(pending_count(&root, "other", now_secs()), 0);
         assert_eq!(pending_count(&root, "--all", now_secs()), 1);
         assert_eq!(pending_count(&root, "nobody", now_secs()), 0);
+        write(
+            &root.join("demo/A3.md"),
+            "id: A3\nproject: demo\nstatus: cancelled\nquestion: no?\n",
+        );
+        write(&root.join("demo/A4.md"), "id: A4\nproject: demo\nstatus: pending\nquestion: lapsed?\nparked_until: 2000-01-01T00:00:00Z\n");
+        assert_eq!(
+            pending_count(&root, "demo", now_secs()),
+            2,
+            "a cancelled ask is out, a park past its date is back"
+        );
     }
 
     #[test]
@@ -613,15 +774,68 @@ mod tests {
         assert_eq!(answer_names_in(&root, &args(&[])).unwrap_err().0, 2);
     }
 
+    /// Every way an ask stands answered, by the id its test names it.
+    fn answered_asks(root: &Path) {
+        let judge = "status: answered\nanswered_by: judge\nanswer: a\n";
+        let by = |who: &str| judge.replace("judge", who);
+        let over = |more: &str| format!("{judge}judge_override: {more}\n");
+        for (id, state) in [
+            ("J", by("judge")),
+            ("kept", over("kept")),
+            ("none", over("none")),
+            ("over", over("b")),
+            ("optnone", over("none\nhuman_answer: none")),
+            ("beside", over("a\nhuman_answer: b\ndelivery_answer: ")),
+            ("agent", by("agent")),
+            ("human", by("human")),
+            ("legacy", "status: answered\nanswer: a\n".into()),
+            (
+                "hold",
+                "status: answered\nanswered_by: hold\nanswer: done\n".into(),
+            ),
+            ("open", "status: pending\n".into()),
+        ] {
+            let text =
+                format!("id: {id}\nquestion: q?\noptions: a|b\noption_notes: go|stop\n{state}");
+            write(&root.join(format!("p/{id}.md")), &text);
+        }
+    }
+
     #[test]
-    fn a_decision_is_only_the_humans() {
+    fn a_decision_is_only_the_humans_and_a_brief_names_who_answered() {
         let s = Scratch::new("ask-decision");
         let root = s.0.join("asks");
-        write(
-            &root.join("p/J.md"),
-            "id: J\nstatus: answered\nanswered_by: judge\nquestion: q?\nanswer: a\n",
+        answered_asks(&root);
+        let plain = |id: &str| decision_in(&root, &args(&[id])).unwrap();
+        let brief = |id: &str| decision_in(&root, &args(&[id, "--brief"])).unwrap();
+        let told = |who: &str, id: &str, said: &str| {
+            format!("{who} in ask {id}, so follow it: q? Answer: {said}\n")
+        };
+        let human = "The human already decided this";
+        let judge = "The judge, not the human, answered this";
+        for id in ["J", "kept", "none", "over", "beside", "agent", "open"] {
+            assert_eq!(plain(id), "", "{id}: not the human's answer");
+        }
+        for id in ["human", "legacy"] {
+            assert_eq!(plain(id), "q? Answer: a (go)\n");
+            assert_eq!(brief(id), told(human, id, "a (go)"));
+        }
+        for id in ["J", "kept", "none"] {
+            assert_eq!(brief(id), told(judge, id, "a (go)"));
+        }
+        assert_eq!(brief("optnone"), told(human, "optnone", "none"));
+        for id in ["over", "beside"] {
+            assert_eq!(brief(id), told(human, id, "b (stop)"));
+        }
+        let agent = "Another agent session, not the human, answered this";
+        assert_eq!(brief("agent"), told(agent, "agent", "a (go)"));
+        let hold = "The action it waited on is done, which answered this";
+        assert_eq!(brief("hold"), told(hold, "hold", "done"));
+        assert_eq!(brief("open"), "", "not answered");
+        assert_eq!(
+            decision_in(&root, &args(&["J", "--all"])).unwrap_err().0,
+            EX_BAD_CALL
         );
-        assert_eq!(decision_in(&root, &args(&["J"])).unwrap(), "");
     }
 
     fn run(a: &[&str]) -> Result<Out, String> {
@@ -684,7 +898,7 @@ mod tests {
         assert_eq!(run(&["parked", "/no/such"]).unwrap().1, 1);
         let a2 = format!("{r}/demo/A2.md");
         assert_eq!(
-            run(&["drop", "--", &a2, "answer", "answered_by"])
+            run(&["unset", "--", &a2, "answer", "answered_by"])
                 .unwrap()
                 .1,
             0
@@ -697,7 +911,7 @@ mod tests {
             "{left}"
         );
         assert_eq!(
-            run(&["drop", "--held", "--", &format!("{r}/demo/none.md"), "x"])
+            run(&["unset", "--held", "--", &format!("{r}/demo/none.md"), "x"])
                 .unwrap()
                 .1,
             1
@@ -740,6 +954,39 @@ mod tests {
         let mut all: Vec<_> = ids(&go(&["--all"])).iter().map(|s| s.to_string()).collect();
         all.sort();
         assert_eq!(all, ["R1", "R5"]);
+        assert_eq!(go(&["nobody"]), "");
+    }
+
+    #[test]
+    fn dropped_lists_cancelled_asks_newest_first_with_who_and_why() {
+        let s = Scratch::new("ask-dropped");
+        let root = s.0.join("asks");
+        write(
+            &root.join("alpha/D1.md"),
+            "id: D1\nproject: alpha\nstatus: cancelled\nclosed_at: 2026-12-01T10:00:00+00:00\nclosed_reason: dup\nclosed_by: human\nquestion: old?\n",
+        );
+        write(
+            &root.join("alpha/D2.md"),
+            "id: D2\nproject: alpha\nstatus: cancelled\nclosed_at: 2026-12-02T10:00:00+00:00\nclosed_reason: stale\nquestion: new?\n",
+        );
+        write(
+            &root.join("alpha/P1.md"),
+            "id: P1\nproject: alpha\nstatus: pending\nquestion: open?\n",
+        );
+        write(
+            &root.join("beta/D3.md"),
+            "id: D3\nproject: beta\nstatus: cancelled\nclosed_at: 2026-12-03T10:00:00+00:00\nquestion: b?\n",
+        );
+        let go = |a: &[&str]| dropped_in(&root, &args(a), || "alpha".into());
+        assert_eq!(
+            go(&[]),
+            "2026-12-02T10:00:00+00:00\t-\tstale\tD2\talpha\tnew?\n\
+             2026-12-01T10:00:00+00:00\thuman\tdup\tD1\talpha\told?\n"
+        );
+        let all = go(&["--all"]);
+        let order: Vec<_> = all.lines().filter_map(|l| l.split('\t').nth(3)).collect();
+        assert_eq!(order, ["D3", "D2", "D1"]);
+        // NEGATIVE CONTROL: a project with no dropped ask lists nothing.
         assert_eq!(go(&["nobody"]), "");
     }
 

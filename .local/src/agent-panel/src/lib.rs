@@ -1,6 +1,8 @@
 //! agent-panel as a library: the chooser's own modules (fzf wiring, rows, sorts, the dialog
 //! card). Every session fact it shows comes from `agent_core`, the layer hub-core and agent-web
 //! read too, so the panel only renders.
+// The dead-code gate rustc can run (ar-10441): tests/rust.sh's clippy -D warnings fails on a dependency this crate never uses.
+#![warn(unused_crate_dependencies)]
 
 pub mod callbacks;
 pub mod card;

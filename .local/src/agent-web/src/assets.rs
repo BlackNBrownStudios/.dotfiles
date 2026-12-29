@@ -36,8 +36,8 @@ const WOFF2: &str = "font/woff2";
 /// `(name, content type, body)`. tokens.css, shell.css, ui.css, components.css, kb-shell.js, kb-ui.js and the fonts are web-kit's
 /// (`../../web-kit`, shared with every kblab site), served flat beside agent-web's own.
 /// ui.js is the shared helpers, query.js the one read layer, md.js the markdown renderer,
-/// app.js the open session and the event stream, sessions.js the Sessions table, waiting.js the answer cards, cards.js the status card Home
-/// draws, home.js the Home tab; each other script is one board tab.
+/// app.js the open session and the event stream, sessions.js the Sessions table, waiting.js the answer cards, cards.js the status card the
+/// Overview draws, home.js the Home tab; each other script is one board tab.
 const FILES: &[(&str, &str, &[u8])] = &[
     (
         "tokens.css",
@@ -79,7 +79,6 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("jobs.js", JS, include_bytes!("../static/jobs.js")),
     ("ci.js", JS, include_bytes!("../static/ci.js")),
     ("schedules.js", JS, include_bytes!("../static/schedules.js")),
-    ("stack.js", JS, include_bytes!("../static/stack.js")),
     (
         "settings-live.js",
         JS,
@@ -99,8 +98,8 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ),
     ("alerts.js", JS, include_bytes!("../static/alerts.js")),
     ("releases.js", JS, include_bytes!("../static/releases.js")),
-    ("nav.js", JS, include_bytes!("../static/nav.js")),
     ("costs.js", JS, include_bytes!("../static/costs.js")),
+    ("lanes.js", JS, include_bytes!("../static/lanes.js")),
     ("sessions.js", JS, include_bytes!("../static/sessions.js")),
     ("queue.js", JS, include_bytes!("../static/queue.js")),
     ("board.js", JS, include_bytes!("../static/board.js")),
@@ -191,8 +190,8 @@ fn page(nav: &str, brand: &str, meta: &str, title: &str) -> String {
 /// With `only` a site id (a host of the site list), the switcher above names the site, so its tabs
 /// sit under their category headings (`Tab.group`), and the
 /// tabs of the other sites stay in the page (app.js wires every tab) but hidden, with no heading.
-/// A tab whose id is the site's (kblab, agents, ops) is hidden too, to avoid repeating the site
-/// name. The switcher opens the site's first tab; Ops' cards stay reachable at `#ops`.
+/// A tab whose id is the site's (kblab, the Overview) is hidden too, to avoid repeating the site
+/// name. The switcher opens the site's first tab.
 /// With no site (a bare router, no switcher) every tab shows under its site's heading.
 fn nav_html(only: Option<&str>) -> String {
     let mut html = String::new();
@@ -483,19 +482,6 @@ mod tests {
     }
 
     #[test]
-    fn the_stack_headers_are_hub_cores_columns() {
-        // Each Stack table writes its cells in its map's order, so each map is COLUMNS, in order.
-        use hub_core::stack::{Agent, Flow, Hook, Rule, Skill};
-        use hub_core::table::Row;
-        let js = include_str!("../static/stack.js");
-        assert_eq!(col_keys(js, "const FLOW_COLS = {"), Flow::COLUMNS);
-        assert_eq!(col_keys(js, "const SKILL_COLS = {"), Skill::COLUMNS);
-        assert_eq!(col_keys(js, "const AGENT_COLS = {"), Agent::COLUMNS);
-        assert_eq!(col_keys(js, "const HOOK_COLS = {"), Hook::COLUMNS);
-        assert_eq!(col_keys(js, "const RULE_COLS = {"), Rule::COLUMNS);
-    }
-
-    #[test]
     fn the_release_lists_prefixes_are_the_servers() {
         // The page sends each list's view keys under its REL_TABLES prefix; the server reads them
         // under releases::TABLES', so the two are one map.
@@ -687,14 +673,28 @@ mod tests {
     }
 
     #[test]
+    fn the_lane_headers_are_hub_cores_columns() {
+        // Rule 8, as above: Sessions > Lanes heads every column the server words a cell for.
+        use hub_core::table::Row;
+        assert_eq!(
+            col_keys(include_str!("../static/lanes.js"), "const LANE_COLS = {"),
+            hub_core::agent_lanes::Lane::COLUMNS
+        );
+    }
+
+    #[test]
     fn the_queue_tab_draws_the_line_and_a_click_picks_a_step() {
         let flow = include_str!("../static/flow.js");
         let queue = include_str!("../static/queue.js");
         assert!(flow.contains("function railHtml(") && flow.contains("data-rail="));
         assert!(queue.contains("railHtml(r, qPicked())") && queue.contains("[data-rail]"));
         assert!(
-            queue.contains("railPanel(e, isLink, qst.open, acts, railSnap("),
-            "the picked entry's panel is under the rail"
+            queue.contains("railPanel(e, isLink, acts)"),
+            "the picked entry's panel is under the rail on Work"
+        );
+        assert!(
+            queue.contains("railFigures(e, p[1], qst.open, railSnap(r))"),
+            "the picked entry's figures are under the rail on Stats"
         );
         assert!(
             !queue.contains("qfl.data.flow"),
@@ -725,7 +725,7 @@ mod tests {
         assert!(include_str!("../static/queue.js").contains("TABS.flow = {"));
         assert!(include_str!("../src/index.html").contains("<section id=\"flow\""));
         // The rail is a header, never a fold, drawn in hub-core's order with each state's loops
-        // and exits in its own panel (flow.js `railPanel`).
+        // and exits in its own figures on Stats (flow.js `railFigures`).
         let flow = include_str!("../static/flow.js");
         assert!(flow.contains("r.order.map") && flow.contains("railMoves(e.moves)"));
         assert!(!flow.contains("pfold"));
@@ -754,26 +754,31 @@ mod tests {
 
     #[test]
     fn the_flow_page_is_one_table_under_the_rail() {
-        // The rail picks a state and one table lists it: the layout keeps the rail, that table, the
-        // inbox's waiting lines, the candidates and the intake and dispatch link panels.
+        // The rail picks a state and one table lists it: Work keeps the rail, that table, the
+        // inbox's waiting lines, the candidates, the intake and dispatch link panels and the
+        // intake trace under the intake panel; Stats the figures (P2 of
+        // we-ned-stats-on-composed-thunder.md).
         let tab = hub_core::layout::resolve("flow").expect("flow");
-        assert_eq!(
-            tab.sections,
-            [
-                "flow",
-                hub_core::flow::STATE_TABLE,
-                hub_core::flow::INBOX_TABLE,
-                "candidates",
-                "gates",
-                "controls"
-            ]
-        );
+        let work = [
+            "flow",
+            hub_core::flow::STATE_TABLE,
+            hub_core::flow::INBOX_TABLE,
+            "candidates",
+            "gates",
+            "intake",
+            "controls",
+        ];
+        let groups: Vec<(&str, &[&str])> = tab.inner.iter().map(|i| (i.id, i.sections)).collect();
+        assert_eq!(groups, [("work", &work[..]), ("stats", &["stats"][..])]);
+        // Work's panels share one slot under the panel head, and the rail draws on both: queue.js
+        // puts the slot in Work's group and the figures in Stats'.
         let js = include_str!("../static/queue.js");
-        let secs: Vec<String> = tab.sections.iter().map(|s| format!("\"{s}\"")).collect();
-        assert!(
-            js.contains(&format!("const Q_SECS = [{}];", secs.join(", "))),
-            "queue.js Q_SECS is the layout's flow sections"
-        );
+        for s in ["state", "stats"] {
+            assert!(
+                js.contains(&format!("innerWrap(\"flow\", \"{s}\"")),
+                "queue.js never puts {s} in its inner tab"
+            );
+        }
         assert!(
             !js.contains("Q_PRE") && !js.contains("/api/queue/stats") && !js.contains("counts=1")
         );
@@ -832,8 +837,8 @@ mod tests {
     fn a_site_page_lists_its_tabs_under_their_category_headings() {
         // docs/dashboards.md Sidebar: on a site's host the switcher names the site, then its tabs
         // follow under their `Tab.group` headings in layout order, with no heading repeating the
-        // site's name, no button for its root (the switcher opens it) and no heading for another
-        // site's hidden tabs.
+        // site's name and no heading for another site's hidden tabs. Agents has no root tab (P4 of
+        // after-teh-kblab-refafotdc-cached-teacup.md): the switcher opens Flow.
         let list = crate::sites::SiteList::parse(crate::sites::TEST_LIST, "https").unwrap();
         let page = index_for(&list, "agents", None);
         let nav = &page[page
@@ -847,10 +852,14 @@ mod tests {
         let mut at = 0;
         let mut group = "";
         assert!(
-            nav.contains("<button id=\"tab-agents\" hidden>"),
-            "the root's button repeats the switcher's link"
+            !page.contains("id=\"tab-agents\"") && !page.contains("id=\"tab-ops\""),
+            "the retired roots have no button"
         );
-        for t in hub_core::layout::site_tabs("agents").filter(|t| t.id != "agents") {
+        assert_eq!(
+            hub_core::layout::site_tabs("agents").next().map(|t| t.id),
+            Some("flow")
+        );
+        for t in hub_core::layout::site_tabs("agents") {
             if t.group != group {
                 group = t.group;
                 let head = format!(
@@ -984,6 +993,11 @@ mod tests {
                 "infra.js",
                 "PROV_PRE",
                 format!("\"{}\"", crate::infra::PROVIDERS_PRE),
+            ),
+            (
+                "lanes.js",
+                "LANES_PRE",
+                format!("\"{}\"", crate::agent_lanes::LANES_PRE),
             ),
         ]
         .into_iter()
@@ -1227,11 +1241,11 @@ mod tests {
         assert_eq!(got, serde_json::Value::Object(want));
         // Every section a group names is one the page wraps in its inner tab's group, so a
         // section never shows under every inner tab or under none. Releases is checked per
-        // inner tab below: its table and detail share one group.
-        for t in hub_core::layout::TABS
-            .iter()
-            .filter(|t| !t.inner.is_empty() && !["releases", "log", "sessions"].contains(&t.id))
-        {
+        // inner tab below: its table and detail share one group. Flow's is
+        // `the_flow_page_is_one_table_under_the_rail`.
+        for t in hub_core::layout::TABS.iter().filter(|t| {
+            !t.inner.is_empty() && !["releases", "log", "sessions", "flow"].contains(&t.id)
+        }) {
             // A tab's page is its own `<id>.js`.
             let (_, _, bytes) = FILES
                 .iter()
@@ -1249,8 +1263,7 @@ mod tests {
             }
         }
         // Log's sections are index.html's `sec-` anchors, which log.js puts in their inner tab's
-        // group by id; one log.js draws (the day's history) it wraps where it draws it. The
-        // forecast is the TUI's alone, as `log_folds_are_the_layout` says.
+        // group by id; one log.js draws (the day's history) it wraps where it draws it.
         let log_js = include_str!("../static/log.js");
         assert!(
             log_js.contains(r#"innerHide("log", el.id.slice(4), el)"#),
@@ -1261,7 +1274,7 @@ mod tests {
             let id = format!("id=\"sec-{s}\"");
             let drawn = log_js.contains(&format!("innerWrap(\"log\", \"{s}\", `<div {id}"));
             assert!(
-                *s == "forecast" || index.contains(&id) || drawn,
+                index.contains(&id) || drawn,
                 "Log's {s} has no {id} in its inner tab's group"
             );
         }
@@ -1299,12 +1312,12 @@ mod tests {
     fn log_folds_are_the_layout() {
         // Rule 8 for sections: each folded Log section in hub_core::layout is a `sec-<name>`
         // fold in index.html, in its order. The day and its history are the day view
-        // (log.js); the forecast's burn-up and baseline are the TUI's alone so far.
+        // (log.js).
         let html = include_str!("index.html");
         let log = hub_core::layout::resolve("log").expect("log is a tab");
         let mut at = 0;
         for s in log.sections {
-            if ["day", "history", "forecast"].contains(s) {
+            if ["day", "history"].contains(s) {
                 continue;
             }
             let id = format!("id=\"sec-{s}\"");

@@ -1,10 +1,8 @@
 //! The call a `store` front parses: an op, its words and its `--flag value` pairs. Each tool's
 //! `cli` adds what its ops read (the flags it refuses, the values it needs) as methods of its own.
 
+pub use crate::{EX_TEMPFAIL, EX_USAGE};
 use std::io::Write;
-
-pub const EX_USAGE: i32 = 64; // mechanism: sysexits
-pub const EX_TEMPFAIL: i32 = 75; // mechanism: sysexits, a lock or a turn that stayed busy
 
 /// A call's flags and words. Every flag but the switches takes one value; a repeated flag keeps
 /// its last.
@@ -12,6 +10,11 @@ pub struct Call {
     pub op: String,
     pub words: Vec<String>,
     pub(crate) flags: Vec<(String, String)>,
+}
+
+/// The value of `flag`, or the refusal that names the op and the flag.
+pub fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
+    c.flag(flag).ok_or_else(|| format!("{} needs {flag}", c.op))
 }
 
 impl Call {
@@ -58,6 +61,26 @@ impl Call {
             .map(String::as_str)
             .ok_or(format!("{} needs {what}", self.op))
     }
+
+    /// All of stdin as bytes; a read error names the op.
+    pub fn stdin_bytes(&self) -> Result<Vec<u8>, String> {
+        let mut b = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::stdin(), &mut b)
+            .map_err(|e| format!("{}: stdin: {e}", self.op))?;
+        Ok(b)
+    }
+
+    /// All of stdin as text, lossy on bad UTF-8; a read error names the op.
+    pub fn stdin_text(&self) -> Result<String, String> {
+        Ok(String::from_utf8_lossy(&self.stdin_bytes()?).into_owned())
+    }
+
+    /// A file's text, lossy UTF-8, its error naming the op and `label`.
+    pub fn read_file(&self, label: &str, path: &str) -> Result<String, String> {
+        std::fs::read(path)
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .map_err(|e| format!("{}: {label}: {e}", self.op))
+    }
 }
 
 /// A store front's run: parse `args` with its `switches`, hand the call to `dispatch`, and turn a
@@ -77,11 +100,45 @@ pub fn front(
     }
 }
 
-/// One answer line on stdout: the bytes, then a newline. A closed pipe is no error.
+/// Owned copies of `a`, for an argv built from literals.
+pub fn strs(a: &[&str]) -> Vec<String> {
+    a.iter().map(|s| s.to_string()).collect()
+}
+
+/// A flag's value parsed as a number, or a refusal naming the op and the flag.
+pub fn whole<T: std::str::FromStr>(c: &Call, flag: &str) -> Result<T, String> {
+    need(c, flag)?
+        .parse()
+        .map_err(|_| format!("{}: {flag} is a whole number", c.op))
+}
+
+/// One answer line on stdout: the bytes, then a newline. A write that fails is not said: an op whose
+/// reader takes a short answer for a whole one uses `answer`.
 pub fn emit(out: impl AsRef<[u8]>) {
+    let _ = answer(out);
+}
+
+/// `emit`, failing when the line was not written whole (a full disk under a redirect). A closed pipe
+/// is no error: its reader has what it wanted.
+pub fn answer(out: impl AsRef<[u8]>) -> Result<(), String> {
     let mut o = std::io::stdout().lock();
-    let _ = o.write_all(out.as_ref());
-    let _ = o.write_all(b"\n");
+    let wrote = o
+        .write_all(out.as_ref())
+        .and_then(|()| o.write_all(b"\n"))
+        .and_then(|()| o.flush());
+    match wrote {
+        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+            Err(format!("the answer was not written: {e}"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A bash tool's `say`: `<tool>: <msg>` on stderr; SAY_QUIET=1 drops it, as it does there.
+pub fn say(tool: &str, msg: &str) {
+    if std::env::var("SAY_QUIET").as_deref() != Ok("1") {
+        eprintln!("{tool}: {msg}");
+    }
 }
 
 #[cfg(test)]

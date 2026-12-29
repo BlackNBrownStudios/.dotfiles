@@ -479,17 +479,39 @@ install_rust() {
 }
 
 # The local Rust tools, one name:relative-source-dir a line: the one list build_local_rust_tools
-# builds, and what readers outside the installer (home-config's fleet-worker install key) read.
+# builds, and what readers outside the installer read. The dir is the crate's own, never the workspace
+# root its binary lands under (bin_path): home-config's fleet-worker role hashes each dir as its install
+# key, and .local/src changes with nearly every merge.
 local_rust_tools() {
     printf '%s\n' agent-panel:.local/src/agent-panel agent-web:.local/src/agent-web hub:.local/src/hub-tui \
-        hub-cases:.local/src/hub-core agent-action:.local/src/hub-core timebox:.local/src/timebox
+        hub-cases:.local/src/hub-core kblab:.local/src/kblab timebox:.local/src/timebox
+}
+
+# build_tool <name> <build dir>: its release build, in the host's one build slot and its own scope (build-scope.sh). A
+# failure is said and returned; rc 76 when no room came for it, and then no later tool is worth a wait of its own.
+build_tool() {
+    local rc=0
+    log_info "Building $1 (cargo build --release --bin $1)..."
+    (cd "$2" && build_run '' '' cargo build --release --bin "$1") || rc=$?
+    case $rc in
+        0) ;;
+        76) log_warn "$(build_slot_why "$rc") past ${BUILD_ROOM_SECS}s: $1 and the tools after it not built; re-run with memory free." ;;
+        *) log_warn "$1 build failed; existing binary (if any) left in place." ;;
+    esac
+    return "$rc"
 }
 
 # Build local Rust tools that live in the dotfiles and symlink them onto PATH.
 # Single static binaries, identical on macOS and Linux. Failures are non-fatal so
 # the rest of the install proceeds. Mirrors notes-bootstrap's build_notes_cli.
 # With names (build_local_rust_tools agent-panel agent-web) it builds just those.
-# shellcheck disable=SC2120 # names are passed by hand (agentctl's hint), not by a caller here
+# In a git checkout dotfiles-autopull --build makes the binaries, in the one build tree its passes keep
+# warm, so a tool a pass already built at HEAD costs a no-op and not a second compile (ctl-hel1, hc-2333).
+# A tree with no .git (the fleet-agent image's snapshot, which no autopull keeps) builds in place; there,
+# with FLEET_PREBUILT_TOOLS set, a tool whose binary is already in its target/release is not built: the
+# image copies in the binaries a content-keyed earlier build made (containers/fleet-agent/collect-tools.sh),
+# so a run compiles only what that build lacks.
+# shellcheck disable=SC2120 # names are passed by hand (a PR's After deploy line), not by a caller here
 build_local_rust_tools() {
     log_section "Building local Rust tools${*:+: $*}"
 
@@ -500,41 +522,53 @@ build_local_rust_tools() {
 
     mkdir -p "$HOME/.local/bin"
 
-    # Each build runs the way dotfiles-autopull's do (build-scope.sh): its own memory-capped scope, so a
-    # build on a fleet node cannot fill the user slice and get a session killed (ctl-hel1, ar-10035).
-    # shellcheck source=../../lib/build-scope.sh
-    . "$HOME/.dotfiles/.local/lib/build-scope.sh"
-    build_argv '' cargo build --release
-
-    local entry name src
-    while IFS= read -r entry; do
-        name="${entry%%:*}"
-        [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
-        src="$HOME/.dotfiles/${entry#*:}"
-        log_info "Building $name (cargo build --release)..."
-        if ( cd "$src" && "${BUILD_ARGV[@]}" ); then
-            ln -sf "$src/target/release/$name" "$HOME/.local/bin/$name"
-            log_info "✓ Installed $name -> ~/.local/bin/$name"
-        else
-            log_warn "$name build failed; existing binary (if any) left in place."
-        fi
-    done < <(local_rust_tools)
-
     # A link the checkout tracks into a crate's build (crate_links: agent-queue) is stow's to place, so
     # it gets no ln here, only the build it dangles without.
     # shellcheck source=../../lib/crate-links.sh
     . "$HOME/.dotfiles/.local/lib/crate-links.sh"
-    local bin
-    while IFS=$'\t' read -r name bin; do
+    local name bin how dir names=() bins=() hows=() dirs=()
+    while IFS=$'\t' read -r name bin how dir; do
         [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
-        src="${bin%/target/release/*}"
-        log_info "Building $name (cargo build --release)..."
-        if ( cd "$src" && "${BUILD_ARGV[@]}" ); then
-            log_info "Built $name, linked by stow as ~/.local/bin/$name"
-        else
-            log_warn "$name build failed; existing binary (if any) left in place."
+        names+=("$name") bins+=("$bin") hows+=("$how") dirs+=("$dir")
+    done < <(
+        local_rust_tools | while IFS=: read -r name dir; do
+            printf '%s\t%s\tln\t%s\n' "$name" "$(bin_path "$HOME/.dotfiles" "$dir" "$name")" "$HOME/.dotfiles/$dir"
+        done
+        crate_links "$HOME/.dotfiles" | while IFS=$'\t' read -r name bin; do
+            printf '%s\t%s\tstow\t%s\n' "$name" "$bin" "$(bin_build_dir "$HOME/.dotfiles" "${bin%/target/release/*}" "$name")"
+        done
+    )
+    [[ ${#names[@]} -gt 0 ]] || return 0
+
+    local by_autopull=''
+    if [[ -d "$HOME/.dotfiles/.git" ]]; then
+        by_autopull=1
+        bash "$HOME/.dotfiles/.local/bin/dotfiles-autopull" --build "${names[@]}" ||
+            log_warn "dotfiles-autopull --build did not end every build; existing binaries (if any) left in place."
+    else
+        # Each build runs the way dotfiles-autopull's do (build-scope.sh): its own memory-capped scope, so a
+        # build on a fleet node cannot fill the user slice and get a session killed (ctl-hel1, ar-10035), and
+        # in the host's one build slot (ar-10550).
+        # shellcheck source=../../lib/build-scope.sh
+        . "$HOME/.dotfiles/.local/lib/build-scope.sh"
+    fi
+
+    local i
+    for i in "${!names[@]}"; do
+        name=${names[i]} bin=${bins[i]}
+        if [[ -z "$by_autopull" ]] && ! [[ -n "${FLEET_PREBUILT_TOOLS:-}" && -x "$bin" ]]; then
+            build_tool "$name" "${dirs[i]}" || { [[ $? -ne 76 ]] || return 0; continue; }
+        elif [[ ! -x "$bin" ]]; then
+            log_warn "$name has no build; dotfiles-autopull's next pass tries it again."
+            continue
         fi
-    done < <(crate_links "$HOME/.dotfiles")
+        if [[ "${hows[i]}" == ln ]]; then
+            ln -sf "$bin" "$HOME/.local/bin/$name"
+            log_info "$name -> ~/.local/bin/$name"
+        else
+            log_info "$name in place, linked by stow as ~/.local/bin/$name"
+        fi
+    done
 }
 
 # --- fleet: what an agent session runs (fleet-node install) -----------------
@@ -748,7 +782,7 @@ install_gitleaks_release() {
 }
 
 # Every local Rust tool, not a subset: a node may hold the fleet lease, and the holder runs them all
-# (agent-action for agentctl's fall-through, hub for hub-needs-page.service's `hub needs --page`; ar-7433).
+# (kblab for the action table's rows, hub for hub-needs-page.service's `hub needs --page`; ar-7433).
 build_fleet_tools() {
     build_local_rust_tools
 }
@@ -1022,7 +1056,8 @@ post_install_notes() {
 
 # Modules: every line of install_all is `step <module> <function>`, and the
 # INSTALL_ONLY / INSTALL_WITH / INSTALL_WITHOUT / INSTALL_MODE env vars (set
-# by install.sh flags) pick which run. See README.md "Modules".
+# by install.sh flags) pick which run. INSTALL_SKIP_STEPS (--skip-steps) then drops single
+# steps by function name from the selected modules. See README.md "Modules".
 
 # Modules install_all names, in first-seen order, and the steps under each.
 declare -ga _INSTALL_MODULES=()
@@ -1059,11 +1094,12 @@ step() {
             return 0
             ;;
         dry-run)
-            module_selected "$module" && printf '  %-12s %s\n' "$module" "$fn"
+            module_selected "$module" && ! _csv_has "${INSTALL_SKIP_STEPS:-}" "$fn" && printf '  %-12s %s\n' "$module" "$fn"
             return 0
             ;;
     esac
     module_selected "$module" || return 0
+    _csv_has "${INSTALL_SKIP_STEPS:-}" "$fn" && return 0
     "$fn"
 }
 
@@ -1074,12 +1110,26 @@ _collect_modules() {
     INSTALL_MODE=list install_all
 }
 
-# Fail loudly on a module name this OS does not have; a typo must not turn
+# Fail loudly on a module or step name this OS does not have; a typo must not turn
 # `--only musik` into an install that silently does nothing.
 validate_module_names() {
     local known
     known=$(IFS=,; echo "${_INSTALL_MODULES[*]}")
-    local var name bad=0
+    local var name bad=0 module steps
+    local all_steps=""
+    for module in "${_INSTALL_MODULES[@]}"; do
+        steps="${_INSTALL_MODULE_STEPS[$module]}"
+        all_steps+="${all_steps:+,}${steps// /,}"
+    done
+    local IFS=,
+    for name in ${INSTALL_SKIP_STEPS:-}; do
+        [[ -z "$name" ]] && continue
+        if ! _csv_has "$all_steps" "$name"; then
+            log_error "Unknown step '$name' (INSTALL_SKIP_STEPS). Available here: $all_steps"
+            bad=1
+        fi
+    done
+    unset IFS
     for var in INSTALL_ONLY INSTALL_WITH INSTALL_WITHOUT; do
         local IFS=,
         for name in ${!var:-}; do
@@ -1191,3 +1241,4 @@ export -f setup_keyd setup_theme install_music post_install_notes
 export -f _csv_has module_selected step _collect_modules validate_module_names print_modules run_install
 export -f install_all
 export -f _resolve_pkg_name install_package_list
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

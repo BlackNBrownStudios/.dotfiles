@@ -86,7 +86,9 @@ echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"; rm -f "$HOME/.agent/parked/
   assert_success
   assert_not_called 'claude-acct unpark'
   stub agent-hold 'exit 0'
-  WAKE_BUDGET=0 DRY=0 run unpark_pr_waits
+  export WAKE_PACE_LEDGER="$BATS_TEST_TMPDIR/wakes"
+  printf '%s\tprior\twake\n' "$(date +%s)" "$(date +%s)" "$(date +%s)" > "$WAKE_PACE_LEDGER"
+  DRY=0 run unpark_pr_waits
   assert_success
   assert_not_called 'claude-acct unpark'
   assert_output --partial 'unpark s1 (PR o/r#7 merged) waits for the wake budget'

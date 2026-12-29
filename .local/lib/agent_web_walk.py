@@ -6,9 +6,9 @@ in (agent-queue pull_ok, lib/caller.sh); any other is filed on the board, leavin
 the walk adds by who calls it (`agent-panel caller`): the human's add is held behind a far `at:`
 (WALK_HOLD), so dispatch never starts it; a session's is `--running --session <its own tmux session>`
 with the same hold, pulled as a session's own record, then moved back to queued, where agent-web
-draws Return to board (flow.json's actions) and the hold keeps it. With the session named, agent-queue
+draws Return to board (the pipeline's actions) and the hold keeps it. With the session named, agent-queue
 records no window (add.rs session), and the move to queued drops the session, so neither the walk's cancel nor
-agent-web's Return closes anything of the caller's (settle.sh cancel_close). Any other caller is
+agent-web's Return closes anything of the caller's (cancelverbs.rs close, fleet src/queue/). Any other caller is
 refused, writing nothing. On every exit path (an error, Ctrl-C, SIGTERM or SIGHUP) the item is
 cancelled if still active and its row, when it has one, dropped.
 
@@ -64,8 +64,8 @@ WALK_TAG = "walked"
 WALK_FROM, WALK_TO = "low", "normal"
 WALK_WHY = "agent-web-shot --walk: its own test item"
 # Each control, in the order it runs, and the audit action its ok write leaves (hub-core audit names,
-# prefix-matched: item.returned, queue.bumped, board.tagged), or None for a control that writes nothing.
-CONTROLS = (("return-no-why", None), ("bump", "queue.bump"), ("tag", "board.tag"), ("action-load", None),
+# prefix-matched: item.returned, item.bumped, board.tagged), or None for a control that writes nothing.
+CONTROLS = (("return-no-why", None), ("bump", "item.bump"), ("tag", "board.tag"), ("action-load", None),
             ("return-why", "item.return"))
 # The session controls, run before the item's, and the audit action each ok leaves (session.parked,
 # session.unparked: hub-core audit past()).
@@ -203,7 +203,7 @@ class Record:
         if not self.added:
             return True
         clean, row = True, self.row
-        cancel = ["agent-queue", "cancel", self.slug, "--as", "moot", "--why", WALK_WHY]
+        cancel = ["agent-queue", "drop", self.slug, "--as", "moot", "--why", WALK_WHY]
         try:
             i = item_of(self.slug, self.run)
         except QueueUnread as e:
@@ -230,12 +230,11 @@ def claude_start_script(name):
     """sh, on agent-web's host: start the walk's claude in tmux session `name` of CLAUDE_SERVER, typed into
     the pane's shell (a park exits claude and keeps the pane, an unpark types its resume there), step the
     folder trust prompt and wait for its answer (claude-acct trust, bounded by CLAUDE_ACCT_MOVE_TIMEOUT),
-    and print `<pane> <window index> <session id>`, the id from the running sessions live-sessions.sh lists.
-    Under bash, as live-sessions.sh is, whatever sh the host has."""
+    and print `<pane> <window index> <session id>`, the id from the running sessions `agent-core live files` lists
+    (a failed list exits 1 naming it, never "no registry entry"). Under bash, for its herestring, whatever sh the host has."""
     q, srv = shlex.quote(name), shlex.quote(CLAUDE_SERVER)
     launch = shlex.quote(f"claude-acct run --model {CLAUDE_MODEL} --setting-sources project {shlex.quote(CLAUDE_ASK)}")
     return "exec bash -c " + shlex.quote(f"""set -eu
-. "$HOME/.local/lib/live-sessions.sh"
 n={q}; d="$HOME/.cache/aw-walk/$n"
 mkdir -p "$d"
 pw=$(tmux -L {srv} new-session -d -s "$n" -c "$d" -x 200 -y 50 -P -F '#{{pane_id}} #{{window_index}}')
@@ -243,10 +242,11 @@ set -- $pw
 tmux -L {srv} send-keys -t "$1" -l {launch}
 tmux -L {srv} send-keys -t "$1" Enter
 claude-acct trust {srv} "$1" {shlex.quote(CLAUDE_SAID)} >&2 || {{ echo "its pane never showed the answer {CLAUDE_SAID}" >&2; exit 1; }}
+fs=$("$HOME/.local/bin/agent-core" live files) || {{ echo "agent-core live files failed, so its session id is unknown" >&2; exit 1; }}
 s=$(while IFS= read -r f; do
   jq -r --arg n "$n" --arg p "$1" 'select((.tmux // "") | startswith($n + ":") and endswith("." + $p)) | .sessionId' "$f" 2>/dev/null || true
-done < <(live_session_files) | head -n 1)
-[ -n "$s" ] || {{ echo "its claude in $1 has no live session registry entry (live-sessions.sh)" >&2; exit 1; }}
+done <<<"$fs" | head -n 1)
+[ -n "$s" ] || {{ echo "its claude in $1 has no live session registry entry (agent-core live files)" >&2; exit 1; }}
 printf '%s %s %s\\n' "$1" "$2" "$s"
 """)
 
@@ -380,7 +380,7 @@ const armReturn = async () => {
 """
 
 # The item's bar once agent-web shows the item queued, holding that state's own Return to board
-# (flow.json gives item-return to queued alone), or the failed read's line (not read): true once there.
+# (the pipeline gives item-return to queued alone), or the failed read's line (not read): true once there.
 # A session's item is added running and moved queued, and agent-web may still draw the running bar
 # (Comment, Stop and cancel) after the move (measured: over a minute in 2 of 3 live walks, 2026-12-16,
 # ar-10021), so any button is not enough (ar-10029).
@@ -603,10 +603,10 @@ class Walk:
         return r, self.shoot("bump")
 
     def tag(self):
-        rid = self.rec.row.partition(":")[2]
-        # The row link's pinned term (hub-core links::Kind::Row): Board opens on `mine`, the human's
-        # rows, and lists an agent's row there only when an exact `id:=` names it (table.rs on_chip).
-        if not self.seen(f"projects/all?q=id:={rid}", SEEN_ROW, rid, self.prio):
+        board, _, rid = self.rec.row.partition(":")
+        # The row on its project's Rows, where Board's verbs are: they open on `mine`, the human's
+        # rows, and list an agent's row there only when an exact `id:=` names it (table.rs on_chip).
+        if not self.seen(f"projects/{board}/rows?q=id:={rid}", SEEN_ROW, rid, self.prio):
             at = f" at priority {self.prio}" if self.prio else ""
             return {"fail": f"row {rid} never showed on the Board{at}"}, self.shoot("tag")
         r = self.js(TAG, rid, WALK_TAG)

@@ -1,10 +1,12 @@
 //! One session's page on both surfaces: everything joined to it, each part read from the store
 //! that owns it, as label and text so a surface only draws. The session comes from a
 //! `session_table` row; on top of that the queue item (`agent-queue show`), its board row (`notes
-//! board`), its budget (the shepherd's, `shepherd::Reader::budget`, in process), the asks its session filed (agent-ask's store,
+//! board`), its budget (the shepherd's, `shepherd::size_of`, in process), the asks its session filed (agent-ask's store,
 //! by `claude_session`), the shepherd's ledger file for it and, once it has ended, its outcome
-//! card. The transcript is not part of the read (dashboards rule 10): it loads when it is opened,
-//! and only its model and skill counts are taken here, for the Model and Skills parts.
+//! card, and for a canary run its grade (`fleet-bench canary verdict <run> --json`, so the scoring
+//! stays in fleet-bench). The transcript is not part of the read (dashboards rule 10): it loads when it is opened,
+//! and only its model and skill counts are taken here, for the Model and Skills parts, on the host
+//! that wrote it when the file is not on this disk.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -18,12 +20,14 @@ use crate::home::str_of;
 use crate::links::{Kind, Link};
 use crate::outcomes;
 use crate::queue::{self, Item};
+use crate::reading;
 use crate::reds;
-use crate::session_actions::Runner;
+use crate::session_actions::{argv, Runner};
 use crate::session_table::{self, SessionRow, Source};
 use crate::shepherd::Reader;
 use crate::tasks;
 use crate::text::{cap, headline, TITLE_MAX};
+use crate::transcript::GONE_EXIT;
 use agent_core::transcript::{self, Uses};
 
 /// What a page says when its outcome card has not been written, for a session that has ended.
@@ -32,6 +36,10 @@ pub const NO_CARD: &str = "No outcome card yet: the nightly run writes it.";
 const NO_ROW: &str = "no outcome row";
 /// How many skills or models a part names before it says how many more.
 const COUNTED: usize = 4;
+/// What `fleet-bench canary verdict` says, on exit 1, for a run with no score row yet.
+const NO_SCORE: [&str; 2] = ["has no score", "no run is scored yet"];
+/// How much of the oracle's reason a Canary part shows, scrubbed; the whole log is fleet-bench's.
+const CANARY_REASON_MAX: usize = 200; // mechanism: one line of the page, the log keeps the rest
 
 /// One labelled line of the page.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -163,8 +171,7 @@ fn old_row(id: &str, card: &str) -> SessionRow {
     }
 }
 
-/// The page for `id`, or None when nothing names it. `shepherd` reads the shepherd's ledger and
-/// the item's budget. A source that fails leaves its part saying so and its reason in `errors`.
+/// The page for `id`, or None when nothing names it. `shepherd` reads the shepherd's ledger. A source that fails leaves its part saying so and its reason in `errors`.
 pub fn read(
     runner: &dyn Runner,
     shepherd: &Reader,
@@ -188,15 +195,9 @@ pub fn read(
     });
     let mut errors = vec![];
     let mut fail = |source: &str, why: String| errors.push(format!("{source}: {why}"));
-    let item = (!row.slug.is_empty())
-        .then(|| {
-            queue::show(runner, &row.slug)
-                .map_err(|e| fail("agent-queue", e))
-                .ok()
-        })
-        .flatten();
+    let item = item_of(runner, &row.slug, &mut fail);
     let words = item.as_ref().map(|i| i.item_text.as_str());
-    let budget = words.and_then(|t| budget(shepherd, t).map_err(|e| fail("budget", e)).ok());
+    let budget = words.map(budget);
     let board = item
         .as_ref()
         .and_then(|i| i.board_row())
@@ -212,8 +213,11 @@ pub fn read(
     } else {
         asks(runner, &row.session_id)
     };
-    let uses = uses_of(registry, &row.session_id);
-    let parts = vec![
+    let uses = uses_of(runner, registry, &row.session_id);
+    let canary = item
+        .as_ref()
+        .and_then(|i| canary_part(runner, i, &mut fail));
+    let mut parts = vec![
         item_part(&row, item.as_ref(), live),
         match project {
             Some(p) => Part::new("Project", p).link(Link::to(Kind::Project, p)),
@@ -228,6 +232,9 @@ pub fn read(
         worktree_part(live, item.as_ref()),
         pr_part(&row, live, item.as_ref()),
         ci_part(&row, live, item.as_ref()),
+    ];
+    parts.extend(canary);
+    parts.extend([
         spend_part(&row, budget.as_ref()),
         account_part(&row),
         model_part(&uses),
@@ -235,9 +242,9 @@ pub fn read(
         skills_part(&uses),
         asks_part(asks.as_deref()),
         shepherd_part(&Ledger::read(shepherd.ledger(), &row.session_id), live),
-    ];
+    ]);
     if let Err(e) = &uses {
-        fail("transcript", e.clone());
+        fail("transcript", e.why.clone());
     }
     let outcome = outcome_text(card, ended, &mut fail);
     Some(SessionPage {
@@ -252,6 +259,16 @@ pub fn read(
         errors: Shown::notes(errors),
         now: Now::of(live),
     })
+}
+
+/// The row's queue item, None for a row with none or one that could not be read (said in `fail`).
+fn item_of(runner: &dyn Runner, slug: &str, fail: &mut dyn FnMut(&str, String)) -> Option<Item> {
+    if slug.is_empty() {
+        return None;
+    }
+    queue::show(runner, slug)
+        .map_err(|e| fail("agent-queue", e))
+        .ok()
 }
 
 fn name(r: &SessionRow) -> String {
@@ -439,13 +456,49 @@ fn ci_part(r: &SessionRow, live: Option<&Value>, item: Option<&Item>) -> Part {
     }
 }
 
-/// The item's size and its dollars, from the shepherd, which owns the sizes and their numbers.
-fn budget(shepherd: &Reader, task: &str) -> Result<(String, f64), String> {
-    let (size, usd) = shepherd.budget(task)?;
-    match usd.trim().parse() {
-        Ok(n) => Ok((size.to_string(), n)),
-        Err(_) => Err(format!("not dollars: {}", cap(&usd, 40))),
+/// A canary run's grade: its task, verdict and the oracle's reason, from `fleet-bench canary
+/// verdict <run> --json` (the item's slug is the run). None for an item no canary queued.
+fn canary_part(runner: &dyn Runner, i: &Item, fail: &mut dyn FnMut(&str, String)) -> Option<Part> {
+    if i.source() != Some("canary") {
+        return None;
     }
+    let label = "Canary";
+    let task = i.extra.get("canary").and_then(known).unwrap_or("-");
+    let out = runner.run(&argv(&[
+        "fleet-bench",
+        "canary",
+        "verdict",
+        &i.slug,
+        "--json",
+    ]));
+    let row = match out.map(|o| serde_json::from_str::<Value>(o.trim()).map_err(|e| e.to_string()))
+    {
+        Ok(Ok(v)) => v,
+        Err(e) if NO_SCORE.iter().any(|n| e.contains(n)) => {
+            return Some(Part::new(label, format!("{task}: not scored yet")))
+        }
+        Ok(Err(e)) | Err(e) => {
+            fail("fleet-bench canary", e);
+            return Some(Part::new(label, format!("{task}: could not be read")).warn(true));
+        }
+    };
+    let task = known(&row["id"]).unwrap_or(task);
+    let verdict = known(&row["verdict"]).map_or("-".into(), |v| v.replace('-', " "));
+    let text = match known(&row["reason"]) {
+        // a log line can carry a remote's token or a home path, so it is scrubbed as a failure is
+        Some(why) => format!(
+            "{task}: {verdict}, {}",
+            cap(&reading::failure(why), CANARY_REASON_MAX)
+        ),
+        None => format!("{task}: {verdict}"),
+    };
+    Some(Part::new(label, text))
+}
+
+/// The item's size and its dollars, from the shepherd, which owns the sizes and their numbers.
+fn budget(task: &str) -> (String, f64) {
+    let (size, usd) = crate::shepherd::size_of(task);
+    (size.to_string(), f64::from(usd))
 }
 
 fn spend_part(r: &SessionRow, budget: Option<&(String, f64)>) -> Part {
@@ -475,20 +528,69 @@ fn spend_part(r: &SessionRow, budget: Option<&(String, f64)>) -> Part {
     }
 }
 
+/// Why a session's counts could not be read, and the host that was asked for them, when one was.
+struct Unread {
+    host: Option<String>,
+    why: String,
+}
+
 /// The transcript's counts, `Ok(None)` when the registry names no transcript for the session or
-/// the file it names is gone (Claude Code purges old ones, which is not a fault).
-fn uses_of(registry: &Path, session: &str) -> Result<Option<Uses>, String> {
+/// the file it names is gone from the host that wrote it (Claude Code purges old ones, which is
+/// not a fault).
+fn uses_of(runner: &dyn Runner, registry: &Path, session: &str) -> Result<Option<Uses>, Unread> {
     if session.is_empty() {
         return Ok(None);
     }
-    let Some(path) = session_table::transcript(registry, session) else {
+    let Some(session_table::Recorded { path, host }) = session_table::transcript(registry, session)
+    else {
         return Ok(None);
     };
     match transcript::uses(&path) {
         Ok(u) => Ok(Some(u)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("{}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => match host {
+            Some(host) => uses_on(runner, &host, &path).map_err(|why| Unread {
+                why: format!("{host}: {why}"),
+                host: Some(host),
+            }),
+            None => Ok(None),
+        },
+        Err(e) => Err(Unread {
+            host: None,
+            why: format!("{}: {e}", path.display()),
+        }),
     }
+}
+
+// mechanism: the bound agent-web gives the same host's page of the same file (remote::CALL_TIMEOUT)
+const HOST_READ_SECS: u64 = 30;
+
+/// The counts `host` reads with its own `hub transcript PATH --uses`, over the one ssh path, which
+/// runs it here when `host` is this machine. The ssh has a deadline: a host that answers and then
+/// hangs would hold the page, and every page opened after it, for as long as the runner waits.
+fn uses_on(runner: &dyn Runner, host: &str, path: &Path) -> Result<Option<Uses>, String> {
+    let path = path.to_string_lossy();
+    let deadline = format!("FLEET_SSH_DEADLINE={HOST_READ_SECS}");
+    let call = argv(&[
+        "env",
+        &deadline,
+        "fleet-host-run",
+        host,
+        "hub",
+        "transcript",
+        &path,
+        "--uses",
+    ]);
+    // The first line only: a `hub` without the flag answers with its whole usage.
+    let said = runner
+        .run_ok(&call, &[GONE_EXIT])
+        .map_err(|e| e.lines().next().unwrap_or_default().to_string())?;
+    // The gone exit prints no counts, and counts are never empty text.
+    if said.trim().is_empty() {
+        return Ok(None);
+    }
+    serde_json::from_str(&said)
+        .map(Some)
+        .map_err(|e| format!("hub transcript --uses: {e}"))
 }
 
 /// `a x3, b x1` for the first few names, most used first.
@@ -514,7 +616,7 @@ fn account_part(r: &SessionRow) -> Part {
     }
 }
 
-fn model_part(uses: &Result<Option<Uses>, String>) -> Part {
+fn model_part(uses: &Result<Option<Uses>, Unread>) -> Part {
     uses_part("Model", uses, |u| &u.models, "none answered yet")
 }
 
@@ -523,13 +625,13 @@ fn lane_part(r: &SessionRow) -> Part {
     Part::new("Lane", if r.by.is_empty() { "-" } else { &r.by })
 }
 
-/// The skills it called, each linking to the skill's page when there is exactly one.
-fn skills_part(uses: &Result<Option<Uses>, String>) -> Part {
+/// The skills it called, linking to that skill's spend on Costs when there is exactly one.
+fn skills_part(uses: &Result<Option<Uses>, Unread>) -> Part {
     let part = uses_part("Skills", uses, |u| &u.skills, "none called");
     match uses {
         Ok(Some(u)) if u.skills.len() == 1 => {
             let only = u.skills.keys().next().map_or("", String::as_str);
-            part.link(Link::to(Kind::Skill, only))
+            part.link(Link::to(Kind::SkillCost, only))
         }
         _ => part,
     }
@@ -538,11 +640,14 @@ fn skills_part(uses: &Result<Option<Uses>, String>) -> Part {
 /// One part of the transcript's counts: its words, or why there are none.
 fn uses_part(
     label: &'static str,
-    uses: &Result<Option<Uses>, String>,
+    uses: &Result<Option<Uses>, Unread>,
     by: impl Fn(&Uses) -> &BTreeMap<String, u64>,
     none: &str,
 ) -> Part {
     match uses {
+        Err(Unread { host: Some(h), .. }) => {
+            Part::new(label, format!("could not be read from {h}")).warn(true)
+        }
         Err(_) => Part::new(label, "could not be read").warn(true),
         Ok(None) => Part::new(label, "no transcript"),
         Ok(Some(u)) if by(u).is_empty() => Part::new(label, none),
@@ -694,8 +799,9 @@ mod tests {
             vec![
                 ("agent-queue show the-item --json", Ok(item.to_string())),
                 ("notes board --json", Ok(board.to_string())),
+                // Only the session it keeps has a card, as the tool answers.
                 (
-                    "agentctl-session-outcomes card",
+                    "agentctl-session-outcomes card 6f296b73",
                     Ok("Its title (6f296b73)\n  Time  1h".into()),
                 ),
             ],
@@ -733,22 +839,9 @@ mod tests {
         found.map_or("", |x| x.text.full())
     }
 
-    /// The shared libs the shepherd reads its budgets from: every size costs $25. Written once,
-    /// as tests run in parallel and one could source it mid-write.
-    fn libs() -> PathBuf {
-        static LOCAL: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-        LOCAL
-            .get_or_init(|| {
-                let d = std::env::temp_dir().join(format!("hub-page-local-{}", std::process::id()));
-                std::fs::create_dir_all(d.join("lib")).unwrap();
-                std::fs::write(
-                    d.join("lib/settings.sh"),
-                    "settings_require() { echo 25; }\n",
-                )
-                .unwrap();
-                d
-            })
-            .clone()
+    /// The shepherd over `ledger`; the page asks it for no setting.
+    fn reader(ledger: PathBuf) -> Reader {
+        Reader::new(std::env::temp_dir(), ledger)
     }
 
     /// A ledger directory of its own for each test, which run in parallel.
@@ -756,13 +849,13 @@ mod tests {
         let d = std::env::temp_dir().join(format!("hub-page-{test}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join(SID), body).unwrap();
-        Reader::new(libs(), d)
+        reader(d)
     }
 
     /// No shepherd file for any session.
     fn no_ledger() -> Reader {
         let d = std::env::temp_dir().join(format!("hub-page-none-{}", std::process::id()));
-        Reader::new(libs(), d)
+        reader(d)
     }
 
     /// A registry with no session in it, so no transcript is named.
@@ -779,6 +872,55 @@ mod tests {
         let row = json!({"session_id": SID, "transcript": t});
         std::fs::write(d.join("dotfiles/sessions.jsonl"), format!("{row}\n")).unwrap();
         d
+    }
+
+    /// `registry_of` whose row names host `far` and a transcript that is not on this disk.
+    fn registry_far(test: &str) -> PathBuf {
+        let d = registry_of(test, "");
+        std::fs::remove_file(d.join("t.jsonl")).unwrap();
+        let row = json!({"session_id": SID, "transcript": d.join("t.jsonl"), "host": "far"});
+        std::fs::write(d.join("dotfiles/sessions.jsonl"), format!("{row}\n")).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_transcript_on_another_host_is_counted_there() {
+        let reg = registry_far("far");
+        // Only this call answers: the counts verb, on the row's host, for the row's path.
+        let path = reg.join("t.jsonl");
+        let call: &'static str = format!(
+            "env FLEET_SSH_DEADLINE=30 fleet-host-run far hub transcript {} --uses",
+            path.display()
+        )
+        .leak();
+        let page = |said: Result<String, String>| {
+            let mut tools = tools();
+            tools.0.push((call, said));
+            read(&tools, &no_ledger(), SID, &[live_row()], &[], &reg).unwrap()
+        };
+
+        let p = page(Ok(
+            r#"{"skills":{"shepherd":2},"models":{"claude-opus-5-5":2}}"#.into(),
+        ));
+        assert_eq!(text(&p, "Model"), "claude-opus-5-5 x2");
+        assert_eq!(text(&p, "Skills"), "shepherd x2");
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+
+        // The gone exit prints nothing: purged on its own host.
+        let p = page(Ok(String::new()));
+        assert_eq!(text(&p, "Model"), "no transcript");
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+
+        // A host that does not answer is not a purged file, and only its first line is shown.
+        let p = page(Err("far did not answer\nusage: hub".into()));
+        assert_eq!(text(&p, "Model"), "could not be read from far");
+        assert_eq!(text(&p, "Skills"), "could not be read from far");
+        assert!(
+            said(&p, "transcript: far: far did not answer"),
+            "{:?}",
+            p.errors
+        );
+        assert!(!p.errors.iter().any(|e| e.full().contains("usage")));
     }
 
     const USES: &str = concat!(
@@ -811,7 +953,7 @@ mod tests {
         assert_eq!(text(&p, "Lane"), "dispatch");
         assert_eq!(text(&p, "Skills"), "shepherd x2");
         let skills = p.parts.iter().find(|x| x.label == "Skills").unwrap();
-        assert_eq!(skills.link, Some(Link::to(Kind::Skill, "shepherd")));
+        assert_eq!(skills.link, Some(Link::to(Kind::SkillCost, "shepherd")));
         assert!(p.errors.is_empty(), "{:?}", p.errors);
 
         // No transcript named: the parts say so, and it is not an error.
@@ -933,8 +1075,8 @@ mod tests {
         let some = |s: &str| Some(s.to_string());
         assert_eq!(link("Queue item"), some("#flow/the-item"));
         assert_eq!(link("Project"), some("#projects/agent-runtime"));
-        assert_eq!(link("Board row"), some("#projects/all?q=id:=ar-455"));
-        assert_eq!(link("Epic"), some("#projects/all?q=id:=ar-400"));
+        assert_eq!(link("Board row"), some("#tasks?q=id:=ar-455"));
+        assert_eq!(link("Epic"), some("#tasks?q=id:=ar-400"));
         assert_eq!(link("PR"), some("https://github.com/o/r/pull/12"));
         assert_eq!(
             (text(&p, "CI"), link("CI")),
@@ -948,6 +1090,101 @@ mod tests {
             .iter()
             .any(|x| x["link"] == "#flow/the-item"));
         assert_eq!(p.card_md, "", "a live session has no card to show");
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+    }
+
+    /// A canary run's item, and the verdict fleet-bench gives it.
+    fn canary(verdict: Result<String, String>) -> Fake {
+        let item = json!({"slug": "canary-greet-2026w51-codex-sol", "state": "done", "priority": "low",
+            "project": "agent-runtime", "from": "canary", "canary": "greet", "task": "check(canary): greet #size/s"});
+        Fake(
+            vec![
+                (
+                    "agent-queue show canary-greet-2026w51-codex-sol --json",
+                    Ok(item.to_string()),
+                ),
+                (
+                    "fleet-bench canary verdict canary-greet-2026w51-codex-sol --json",
+                    verdict,
+                ),
+            ],
+            no_asks(),
+        )
+    }
+
+    /// A canary session's page, read through `t`.
+    fn canary_page(t: Fake) -> SessionPage {
+        let row = SessionRow {
+            slug: "canary-greet-2026w51-codex-sol".into(),
+            ..live_row()
+        };
+        read(&t, &no_ledger(), SID, &[row], &[], &no_registry()).unwrap()
+    }
+
+    #[test]
+    fn a_canary_session_shows_its_task_grade_and_the_oracles_reason_after_ci() {
+        let fail = json!({"run": "canary-greet-2026w51-codex-sol", "id": "greet", "harness": "codex",
+            "model": "sol", "effort": null, "end_reason": null, "verdict": "fail",
+            "reason": "not ok 1 the greeting says hello"});
+        let p = canary_page(canary(Ok(fail.to_string() + "\n")));
+        assert_eq!(
+            text(&p, "Canary"),
+            "greet: fail, not ok 1 the greeting says hello"
+        );
+        let labels: Vec<&str> = p.parts.iter().map(|x| x.label).collect();
+        assert_eq!(labels[7..10], ["CI", "Canary", "Spend"]);
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+
+        // A pass has no reason; not-run reads as words.
+        let pass = json!({"id": "greet", "verdict": "pass", "reason": ""});
+        assert_eq!(
+            text(&canary_page(canary(Ok(pass.to_string()))), "Canary"),
+            "greet: pass"
+        );
+        let cut = json!({"id": "greet", "verdict": "not-run", "reason": "the session ended outside the model (limit)"});
+        assert_eq!(
+            text(&canary_page(canary(Ok(cut.to_string()))), "Canary"),
+            "greet: not run, the session ended outside the model (limit)"
+        );
+
+        // A log line that carries a remote's token shows scrubbed.
+        let leak = json!({"id": "greet", "verdict": "fail",
+            "reason": "error: failed to fetch https://bot:s3cr3t@github.com/o/r.git"});
+        let shown = text(&canary_page(canary(Ok(leak.to_string()))), "Canary").to_string();
+        assert!(shown.starts_with("greet: fail, "), "{shown}");
+        assert!(!shown.contains("s3cr3t"), "{shown}");
+    }
+
+    #[test]
+    fn a_canary_part_says_a_run_not_scored_yet_an_unreadable_verdict_and_nothing_for_other_items() {
+        // A run still going has no score yet, which is no fault.
+        let p = canary_page(canary(Err(
+            "fleet-bench: canary verdict: canary-greet-2026w51-codex-sol has no score".into(),
+        )));
+        assert_eq!(text(&p, "Canary"), "greet: not scored yet");
+        assert!(p.errors.is_empty(), "{:?}", p.errors);
+
+        // fleet-bench that cannot answer says so, amber, and names why.
+        let p = canary_page(canary(Err("fleet-bench: not found".into())));
+        let part = p.parts.iter().find(|x| x.label == "Canary").unwrap();
+        assert_eq!(
+            (part.text.full(), part.warn),
+            ("greet: could not be read", true)
+        );
+        assert!(said(&p, "fleet-bench canary: "));
+
+        // Negative control: a session whose item no canary queued has no Canary part and asks
+        // fleet-bench nothing (tools() would fail the call).
+        let p = read(
+            &tools(),
+            &no_ledger(),
+            SID,
+            &[live_row()],
+            &[],
+            &no_registry(),
+        )
+        .unwrap();
+        assert!(p.parts.iter().all(|x| x.label != "Canary"));
         assert!(p.errors.is_empty(), "{:?}", p.errors);
     }
 

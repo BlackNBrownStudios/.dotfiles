@@ -1,14 +1,9 @@
 //! The Settings tab: `hub_core::settings_page`, the page model the hub TUI draws too. One read
-//! runs `settings --json` and words every registry key; Fleet and Bars are each one shared table of
-//! those keys (`hub_core::settings_rows::SettingRow`, a section column and facet), cut to the view
-//! their keys ask for, and `groups` keeps only the sections Flow's link panels draw. The writers (`set`, `end`) go through
-//! `hub_core::settings`, which checks the key against the registry and the value's type, bounds and
-//! times before any argv is built. What the CLI says on a refusal is the 400's body. History is read
-//! when asked: one key's, or with no key the newest changes of every key (Fleet's Recent changes), a shared table under its own view keys. The project switches (intake and inbox on the Intake inner tab, dispatch and share on Projects) are
-//! tags on each project's page: `POST /api/settings/project {profile, name, field, value}` writes
-//! one through `projects::set_switch`, the one writer. The Apps inner tab is `hub_core::app_flags`: the
-//! flags of home-config's apps read from Forgejo master, and one audited write, a commit that Flux
-//! rolls out. The same read cut to one Releases app is that app's page's Flags (`?app=`), and its
+//! runs `settings --json` and words every registry key; Fleet is one shared table of those keys
+//! (`hub_core::settings_rows::SettingRow`, a section column and facet), cut to the view its keys
+//! ask for, and `groups` keeps only the sections Flow's link panels draw. History is read
+//! when asked: one key's, or with no key the newest changes of every key (Fleet's Recent changes), a shared table under its own view keys. The writes are action table rows through `/api/action` (`hub_core::action_table`, `write_rows`): `setting-set` and `setting-end` check the key against the registry and the value's type, bounds and times before any argv is built, `project-switch` sets a project's switch (intake and inbox on the Intake inner tab, dispatch and share on Projects) through `notes projects`, `machine-mode` switches the live mode and `flag-set` flips an app flag; `action::written` drops these reads after each. The Apps inner tab is `hub_core::app_flags`: the
+//! flags of home-config's apps read from Forgejo master; a flip is a commit that Flux rolls out. The same read cut to one Releases app is that app's page's Flags (`?app=`), and its
 //! sizes are the counts on a project's Releases tab (`/api/settings/apps/counts`).
 
 use axum::extract::Query;
@@ -16,16 +11,13 @@ use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing;
 use axum::{Json, Router};
-use hub_core::app_flags::{self, Set as FlagSet};
+use hub_core::app_flags;
 use hub_core::layout;
 use hub_core::projects;
 use hub_core::release_lists;
-use hub_core::session_actions::{Runner, System};
-use hub_core::settings::{End, Set};
-use hub_core::settings_live::{
-    self, Live, ModeReq, QuarantineReq, UnquarantineReq, WatchReq, WatchRow,
-};
-use hub_core::settings_page::{self, Event, Item, Page, ProjectsGroup};
+use hub_core::session_actions::System;
+use hub_core::settings_live::{self, Live};
+use hub_core::settings_page::{self, Event, Page, ProjectsGroup};
 use hub_core::settings_rows::{setting_rows, DispatchSwitches, IntakeSwitches};
 use hub_core::table::{Keys, Row};
 use serde::{Deserialize, Serialize};
@@ -35,7 +27,6 @@ use std::sync::Arc;
 
 use crate::cache::{off, ReadCache};
 use crate::infra::ViewQuery;
-use crate::queue::{act, act_as};
 use crate::{bad, ApiResult};
 
 /// A change arrives as an event (the watcher follows the overrides file) and a write drops the
@@ -51,7 +42,7 @@ const PROJECTS_SECS: u64 = 60; // mechanism: a freshness bound on one read, as S
 pub(crate) static PROJECTS: ReadCache<ProjectsGroup, PROJECTS_SECS> =
     ReadCache::new("settings-projects");
 
-/// The live switches (holds, the machine mode, the watches) are files and a CLI no event
+/// The live switches (holds, the machine mode) are files and a CLI no event
 /// follows, so they are read again after this long, and at once after any write made here. The Settings
 /// tab polls at the same pace.
 const LIVE_SECS: u64 = 15;
@@ -64,23 +55,15 @@ const APPS_SECS: u64 = 30;
 
 pub(crate) static APPS: ReadCache<app_flags::Page, APPS_SECS> = ReadCache::new("settings-apps");
 
-/// The Settings tab's routes: the page, the history (one key's or every key's), the live switches, the Apps group, the project switches and the audited writes.
+/// The Settings tab's routes: the page, the history (one key's or every key's), the live switches and the Apps group. The registry, project switch, machine mode and app flag writes are `/api/action` rows.
 pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/api/settings", routing::get(get))
         .route("/api/settings/projects", routing::get(projects_get))
         .route("/api/settings/history", routing::get(history))
-        .route("/api/settings/set", routing::post(set))
-        .route("/api/settings/end", routing::post(end))
-        .route("/api/settings/project", routing::post(set_project))
         .route("/api/settings/live", routing::get(live))
-        .route("/api/settings/mode", routing::post(mode))
-        .route("/api/settings/watch", routing::post(watch))
-        .route("/api/settings/quarantine", routing::post(quarantine))
-        .route("/api/settings/unquarantine", routing::post(unquarantine))
         .route("/api/settings/apps", routing::get(apps))
         .route("/api/settings/apps/counts", routing::get(counts))
-        .route("/api/settings/apps/set", routing::post(flip))
 }
 
 /// The page, unless it is the error page: that is answered and tried again on the next request.
@@ -96,15 +79,13 @@ pub async fn projects_read() -> Result<Arc<ProjectsGroup>, String> {
 }
 
 /// The view keys' prefixes of the registry, switch and history tables, the same in each page's URL
-/// and here: Settings' Fleet and Bars (settings.js), Flow's intake link (flow-intake.js) and dispatch
-/// link (flow-dispatch.js), Settings' Holds and Watches (settings-live.js) and Recent changes
+/// and here: Settings' Fleet (settings.js), Flow's intake link (flow-intake.js) and dispatch
+/// link (flow-dispatch.js), Settings' Holds (settings-live.js) and Recent changes
 /// (settings.js).
 const FLEET_PRE: &str = "f";
-const BARS_PRE: &str = "k";
 const INTAKE_PRE: &str = "gb";
 const DISPATCH_PRE: &str = "dp";
 const HOLDS_PRE: &str = "h";
-const WATCHES_PRE: &str = "w";
 const RECENT_PRE: &str = "ch";
 
 /// One switch table cut to the view `pre`'s keys ask for and paged at `section`'s size: the rows
@@ -132,8 +113,8 @@ fn projects_shown(g: &ProjectsGroup, q: &HashMap<String, String>) -> Value {
     })
 }
 
-/// The registry page as Settings and Flow draw it: Fleet's and Bars' keys each one table cut to its
-/// view (`f` and `k` keys), and `groups` only the sections Flow's link panels draw, so no key rides
+/// The registry page as Settings and Flow draw it: Fleet's keys one table cut to its view (`f`
+/// keys), and `groups` only the sections Flow's link panels draw, so no key rides
 /// twice. Its `projects` is Flow's, at `/api/settings/projects`, so it is not sent empty here.
 fn page_shown(p: &Page, q: &HashMap<String, String>) -> Value {
     let flow: Vec<_> = p
@@ -146,7 +127,6 @@ fn page_shown(p: &Page, q: &HashMap<String, String>) -> Value {
         "tally": p.tally,
         "groups": flow,
         "fleet": cut(&setting_rows(&p.groups, "fleet"), q, FLEET_PRE, "settings/fleet"),
-        "bars": cut(&setting_rows(&p.groups, "bars"), q, BARS_PRE, "settings/bars"),
     })
 }
 
@@ -181,54 +161,13 @@ fn history_shown(events: &[Event], q: &HashMap<String, String>) -> Value {
     cut(events, q, RECENT_PRE, "settings/recent")
 }
 
-/// A standing override or a window for a registry key: answers with the key's item as the store now holds it.
-pub async fn set(Json(b): Json<Set>) -> ApiResult<Json<Item>> {
-    let r = act_as(move |r| settings_page::set_item(r, &b)).await;
-    if r.is_ok() {
-        written();
-    }
-    r.map(Json)
-}
-
-/// End a window (by its start) or the standing override: answers with the key's item as the store now holds it.
-pub async fn end(Json(b): Json<End>) -> ApiResult<Json<Item>> {
-    let r = act_as(move |r| settings_page::end_item(r, &b)).await;
-    if r.is_ok() {
-        written();
-    }
-    r.map(Json)
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProjectBody {
-    profile: String,
-    name: String,
-    /// One of `projects::SWITCHES`.
-    field: String,
-    value: String,
-}
-
-/// Set one project's switch. The cards read intake, so their read is dropped with the page's.
-pub async fn set_project(Json(b): Json<ProjectBody>) -> ApiResult<StatusCode> {
-    let r = crate::queue::act(move |r| {
-        projects::set_switch(r, &b.profile, &b.name, &b.field, &b.value)
-    })
-    .await;
-    if r.is_ok() {
-        crate::projects::GATHERED.clear();
-        written();
-    }
-    r
-}
-
 /// The live switches as they are now. A section that cannot be read says so itself; only a read that
 /// did not run at all is an error, never an empty list that would show a held fleet as free.
 pub async fn live_read() -> Result<Arc<Live>, String> {
     LIVE.get((), off(|| settings_live::read(&System))).await
 }
 
-/// The switches, the holds and the watches each cut to the view the query asks for. `held` names
+/// The switches and the holds cut to the view the query asks for. `held` names
 /// every hold in force whatever the view shows, so a hold's toast says what it replaced and a
 /// standing hold warns the Switches head even when a search hides it.
 fn live_shown(l: &Live, q: &HashMap<String, String>) -> Result<Value, String> {
@@ -240,12 +179,9 @@ fn live_shown(l: &Live, q: &HashMap<String, String>) -> Result<Value, String> {
         .map(|r| json!({ "resource": r.resource, "by": r.by, "until": r.until, "level": r.level }))
         .collect();
     let holds = cut(&l.holds.rows, q, HOLDS_PRE, "settings/holds");
-    let watches = cut::<WatchRow>(&l.watches.rows, q, WATCHES_PRE, "settings/watches");
     v["holds"]["rows"] = holds["rows"].clone();
     v["holds"]["table"] = holds["table"].clone();
     v["holds"]["held"] = held.into();
-    v["watches"]["rows"] = watches["rows"].clone();
-    v["watches"]["table"] = watches["table"].clone();
     Ok(v)
 }
 
@@ -258,42 +194,25 @@ pub async fn live(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Va
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
-/// Switch the machine mode, or `auto` to give it back to the clock.
-pub async fn mode(Json(b): Json<ModeReq>) -> ApiResult<StatusCode> {
-    live_act(move |r| settings_live::mode(r, &b)).await
+/// One key's row as the store holds it now, what a `setting-set` or `setting-end` answers with so
+/// the page shows it before its re-read lands; the read refills the page's cache, which `written`
+/// cleared. None when the registry cannot be read or holds no such key.
+pub(crate) async fn shown(key: &str) -> Option<serde_json::Value> {
+    let page = read().await.ok()?;
+    let item = page
+        .groups
+        .iter()
+        .flat_map(|g| &g.items)
+        .find(|i| i.key == key)?;
+    serde_json::to_value(item).ok()
 }
 
-/// Pause or resume one Sentinel watch.
-pub async fn watch(Json(b): Json<WatchReq>) -> ApiResult<StatusCode> {
-    live_act(move |r| settings_live::watch(r, &b)).await
-}
-
-/// Park a red watch under its owner for a span (`watch-companion-loop quarantine`).
-pub async fn quarantine(Json(b): Json<QuarantineReq>) -> ApiResult<StatusCode> {
-    live_act(move |r| settings_live::quarantine(r, &b)).await
-}
-
-/// End a quarantine early (`watch-companion-loop unquarantine`).
-pub async fn unquarantine(Json(b): Json<UnquarantineReq>) -> ApiResult<StatusCode> {
-    live_act(move |r| settings_live::unquarantine(r, &b)).await
-}
-
-/// A live write; the switches are read afresh whether it worked or not, since a refusal can come from
-/// what changed under the page.
-async fn live_act(
-    f: impl FnOnce(&dyn Runner) -> Result<String, String> + Send + 'static,
-) -> ApiResult<StatusCode> {
-    let r = act(f).await;
-    live_written();
-    r
-}
-
-/// The live switches read afresh: a live write, or an `/api/action` row that set or lifted a hold.
+/// The live switches read afresh: an `/api/action` row that set or lifted a hold or switched the machine mode.
 pub(crate) fn live_written() {
     LIVE.clear();
 }
 
-/// The page, and Costs' allowance line, read afresh. The Projects tab's focus write calls it too, because the page's projects group shows the focus.
+/// The page, and Costs, which shows the runners' budgets, read afresh. The Projects tab's focus write calls it too, because the page's projects group shows the focus.
 pub(crate) fn written() {
     LAST.clear();
     PROJECTS.clear();
@@ -301,7 +220,7 @@ pub(crate) fn written() {
 }
 
 /// The flags read, kept `APPS_SECS`. An unread page is answered and tried again on the next request.
-async fn flags() -> ApiResult<Arc<app_flags::Page>> {
+pub(crate) async fn flags() -> ApiResult<Arc<app_flags::Page>> {
     let read = off(|| app_flags::read(&System));
     APPS.get_if((), read, |p| p.error.is_none())
         .await
@@ -364,21 +283,11 @@ pub async fn counts(Query(q): Query<CountsQuery>) -> ApiResult<Json<app_flags::C
     Ok(Json(app_flags::counts(&p, &rel, &q.project)))
 }
 
-/// Flip one flag on master: a commit that Flux rolls out, so the page reads again at once and shows
-/// it pending until the cluster holds it.
-pub async fn flip(Json(b): Json<FlagSet>) -> ApiResult<StatusCode> {
-    let r = act(move |r| app_flags::set(r, &b)).await;
-    if r.is_ok() {
-        APPS.clear();
-    }
-    r
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use hub_core::display::Shown;
-    use hub_core::settings_live::{HoldRow, WatchRow};
+    use hub_core::settings_live::HoldRow;
     use hub_core::settings_page::ProjectRow;
 
     fn q(pairs: &[(&str, &str)]) -> HashMap<String, String> {
@@ -407,24 +316,14 @@ mod tests {
             level: "ok",
             ..HoldRow::default()
         };
-        let watch = |name: &str, state: &str| WatchRow {
-            watch: name.into(),
-            state: state.into(),
-            system: "fleet".into(),
-            ..WatchRow::default()
-        };
         let mut l = Live::default();
         l.holds.rows = vec![hold("dispatch", "human"), hold("gpu", "agent-3")];
-        l.watches.rows = vec![
-            watch("disk-pressure", "TRIP"),
-            watch("gateway-latency", "OK"),
-        ];
         l
     }
 
     #[test]
-    fn each_live_table_takes_its_own_view_and_held_keeps_every_hold() {
-        let v = live_shown(&live(), &q(&[("hq", "by:agent-3"), ("ws", "red")])).unwrap();
+    fn the_holds_take_their_own_view_and_held_keeps_every_hold() {
+        let v = live_shown(&live(), &q(&[("hq", "by:agent-3")])).unwrap();
         assert_eq!(names(&v["holds"], "resource"), ["gpu"]);
         assert_eq!(v["holds"]["table"]["total"], 2);
         assert_eq!(
@@ -432,8 +331,6 @@ mod tests {
             2,
             "a search must not hide what a hold replaces"
         );
-        assert_eq!(names(&v["watches"], "name"), ["disk-pressure"]);
-        assert_eq!(v["watches"]["table"]["state"], "red");
     }
 
     #[test]
@@ -459,18 +356,15 @@ mod tests {
             g.get("rows").is_none(),
             "the one list is gone, each panel draws its own table"
         );
-        assert_eq!(
-            g["dispatch_words"],
-            serde_json::json!(["on", "core", "backfill", "off"])
-        );
+        assert_eq!(g["dispatch_words"], serde_json::json!(["on", "off"]));
         assert_eq!(names(&g["intake"], "name"), ["home-config"]);
         assert_eq!(names(&g["dispatch"], "name"), ["dotfiles"]);
         assert_eq!(g["intake"]["table"]["total"], 2);
     }
 
     #[test]
-    fn fleet_and_bars_are_tables_with_their_own_views_and_groups_keep_flows_sections() {
-        use hub_core::settings_page::Group;
+    fn fleet_is_one_table_with_its_own_view_and_groups_keep_flows_sections() {
+        use hub_core::settings_page::{Group, Item};
         let item = |key: &str| Item {
             key: key.into(),
             label: hub_core::display::Shown::name(key),
@@ -486,21 +380,16 @@ mod tests {
             groups: vec![
                 group("capacity", "Capacity", "fleet", &["pace.A"]),
                 group("hooks", "Hooks", "fleet", &["hook.B", "hook.C"]),
-                group("kpi", "KPI bars", "bars", &["kpi.D"]),
                 group("queue", "Queue", "intake", &["queue.E"]),
                 group("dispatch", "Dispatch", "dispatch", &["dispatch.F"]),
             ],
             ..Page::default()
         };
-        let v = page_shown(&p, &q(&[("fq", "section:hooks"), ("ks", "changed")]));
+        let v = page_shown(&p, &q(&[("fq", "section:hooks")]));
         assert_eq!(names(&v["fleet"], "key"), ["hook.B", "hook.C"]);
         assert_eq!(v["fleet"]["table"]["total"], 3);
         assert_eq!(v["fleet"]["rows"][0]["section"]["text"], "Hooks");
-        assert_eq!(
-            v["bars"]["table"]["state"], "changed",
-            "the k keys are Bars' own"
-        );
-        assert_eq!(v["bars"]["table"]["total"], 1);
+        assert!(v.get("bars").is_none());
         let ids: Vec<_> = v["groups"]
             .as_array()
             .unwrap()

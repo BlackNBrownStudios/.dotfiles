@@ -1,6 +1,6 @@
 # fleet|human<TAB>a prompt, \n for a newline. Whether .config/agent-panel/typed-prefixes.conf calls it
-# fleet-typed. Read by agent-core's cargo test (transcript::prompt::fleet_typed), tests/unit/typed_prefixes.bats
-# (typed-prefixes.sh and claude-recall fleet_typed), so the three matchers cannot diverge.
+# fleet-typed. Read by agent-core's cargo test (prefixes::fleet_typed), tests/unit/typed_prefixes.bats
+# (claude-recall fleet_typed), so the matchers cannot diverge; agent-ask typed is the same Rust.
 fleet	/wind-down
 fleet	/wind-down auto
 fleet	/wind-down quiet

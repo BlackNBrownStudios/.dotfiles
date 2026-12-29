@@ -773,6 +773,66 @@ fn a_tag_ships_by_its_own_or_a_later_release_and_odd_ones_only_by_their_own() {
     }
 }
 
+/// The link facts of `the_link_checks_name_each_gap_from_the_day_they_are_held`'s app and lib.
+fn app_links(since: i64) -> Links {
+    let v = |version: &str, rolled: i64, prs: Vec<u64>| LabVersion {
+        version: version.into(),
+        rolled: Some(rolled),
+        prs,
+        ..Default::default()
+    };
+    let mut links = Links {
+        since,
+        ..Default::default()
+    };
+    links.environments.insert(
+        "app".into(),
+        Envs {
+            slug: "Acme/app".into(),
+            names: vec!["app-prod".into(), "production".into()],
+            error: None,
+        },
+    );
+    let wf = |p: &str, deploy| Workflow {
+        path: format!(".github/workflows/{p}"),
+        deploy,
+    };
+    links.workflows.insert(
+        "app".into(),
+        Workflows {
+            branch: "main".into(),
+            files: vec![
+                wf("deploy.yml", true),
+                wf("deploy-early.yml", true),
+                wf("image.yml", true),
+                wf("ci.yml", false),
+                wf("bad.yml", false),
+                wf("odd.yml", false),
+            ],
+            error: None,
+        },
+    );
+    links.versions.insert(
+        "app".into(),
+        Versions {
+            // v1.1.0 predates the day; v1.4.0's #11 is in the earlier app-v1.3.0, a late close.
+            list: vec![
+                v("v1.1.0", since - 50, vec![]),
+                v("v1.4.0", since + 5, vec![11, 13]),
+            ],
+            error: None,
+        },
+    );
+    links.versions.insert(
+        "lib".into(),
+        Versions {
+            list: vec![v("v0.1.0", since - 50, vec![])],
+            error: None,
+        },
+    );
+    links
+}
+
 #[test]
 fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
     let since = 1_794_384_000; // 2026-11-11
@@ -787,7 +847,10 @@ fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
                     ".github/workflows/deploy.yml": ["app-prod"],
                     ".github/workflows/gone.yml": "retired",
                     ".github/workflows/bad.yml": ["nope"],
-                    ".github/workflows/odd.yml": 3}},
+                    ".github/workflows/odd.yml": 3},
+                  "deployJobs": {
+                    ".github/workflows/deploy.yml": [],
+                    ".github/workflows/gone.yml": ["upload"]}},
                 "early": {"repo": "app", "type": "app"},
                 "lib": {"github": "Acme/lib", "type": "app"}}}"#,
     )
@@ -860,61 +923,7 @@ fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
         "agent-runtime:ar-1",
     )];
     items[0].finished = Some(ts(now - 10));
-    let v = |version: &str, rolled: i64, prs: Vec<u64>| LabVersion {
-        version: version.into(),
-        rolled: Some(rolled),
-        prs,
-        ..Default::default()
-    };
-    let mut links = Links {
-        since,
-        ..Default::default()
-    };
-    links.environments.insert(
-        "app".into(),
-        Envs {
-            slug: "Acme/app".into(),
-            names: vec!["app-prod".into(), "production".into()],
-            error: None,
-        },
-    );
-    let wf = |p: &str, deploy| Workflow {
-        path: format!(".github/workflows/{p}"),
-        deploy,
-    };
-    links.workflows.insert(
-        "app".into(),
-        Workflows {
-            branch: "main".into(),
-            files: vec![
-                wf("deploy.yml", true),
-                wf("deploy-early.yml", true),
-                wf("image.yml", true),
-                wf("ci.yml", false),
-                wf("bad.yml", false),
-                wf("odd.yml", false),
-            ],
-            error: None,
-        },
-    );
-    links.versions.insert(
-        "app".into(),
-        Versions {
-            // v1.1.0 predates the day; v1.4.0's #11 is in the earlier app-v1.3.0, a late close.
-            list: vec![
-                v("v1.1.0", since - 50, vec![]),
-                v("v1.4.0", since + 5, vec![11, 13]),
-            ],
-            error: None,
-        },
-    );
-    links.versions.insert(
-        "lib".into(),
-        Versions {
-            list: vec![v("v0.1.0", since - 50, vec![])],
-            error: None,
-        },
-    );
+    let links = app_links(since);
     let deploy_run = |id, conclusion: &str| Run {
         path: ".github/workflows/deploy.yml".into(),
         result: Some(conclusion.into()),
@@ -942,6 +951,7 @@ fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
     });
     let facts = Facts {
         runs: Some(&runs),
+        jobs: None,
         links: Some(&links),
         synced: Some(&synced),
     };
@@ -960,6 +970,8 @@ fn the_link_checks_name_each_gap_from_the_day_they_are_held() {
                 "app app-steam: deployed: manual with no reason",
                 "app app-v1.3.0: acme/app#14 has no board row",
                 "app app-v1.3.0: no lab version v1.3.0",
+                "app deployJobs .github/workflows/deploy.yml: give the names of the jobs that deploy, as the job archive records them",
+                "app deployJobs .github/workflows/gone.yml: not a workflow deployWorkflows maps to targets",
                 "app deployWorkflows .github/workflows/bad.yml: \"nope\" is no registry target",
                 "app deployWorkflows .github/workflows/gone.yml: not a workflow on origin/main",
                 "app deployWorkflows .github/workflows/odd.yml: give the targets it deploys, or a reason it deploys none",
@@ -1066,6 +1078,108 @@ fn a_pr_on_no_items_record_reaches_its_item_by_its_body() {
     assert_eq!(rows, ["app app-v1.3.0: acme/app#17 has no board row"]);
 }
 
+/// The items of `a_pr_maps_by_any_item_its_takes_its_parent_or_its_trains_members`, one case per PR.
+fn mapping_items() -> Vec<Item> {
+    let bare = |slug: &str, pr: &str| Item {
+        row_id: None,
+        ..item(slug, "app", pr, "lab:s", "")
+    };
+    let promoted = |slug: &str, pr: &str, row: &str| Item {
+        from: Some(format!("board:{row}")),
+        ..bare(slug, pr)
+    };
+    let train = |slug: &str, pr: &str, body: &str| Item {
+        from: Some("auto:train".into()),
+        item_text: body.into(),
+        ..bare(slug, pr)
+    };
+    let spawned = |slug: &str, pr: &str, parent: &str| Item {
+        from: Some(format!("item:{parent}")),
+        ..bare(slug, pr)
+    };
+    vec![
+        // 20: the human item has no row, the adopt item that also names it does.
+        bare("human-20", "Acme/app#20"),
+        item("adopt-20", "app", "Acme/app#20", "lab:s", "app:a-20"),
+        // 21: a land item carries its rows on takes: and has no row:.
+        Item {
+            takes: Some("app:a-21 app:a-22".into()),
+            ..bare("land-21", "Acme/app#21")
+        },
+        // 22: a train whose members each have a row; 25: one member (26) has none.
+        train("train-22", "Acme/app#22", "land train #22: #23, #24\nwords"),
+        promoted("m-23", "Acme/app#23", "app:a-23"),
+        promoted("m-24", "Acme/app#24", "app:a-24"),
+        train("train-25", "Acme/app#25", "land train #25: #23 #26"),
+        bare("m-26", "Acme/app#26"),
+        // 27: its members map, but a list read short (#23 alone) is no list to trust.
+        train("t-27", "Acme/app#27", "land train #27: #23 (rebased) #24"),
+        // 28: a perf round an item queued maps by that item's row; 29's parent has none.
+        promoted("round-parent", "", "app:a-28"),
+        spawned("round-28", "Acme/app#28", "round-parent"),
+        spawned("step-29", "Acme/app#29", "human-20"),
+    ]
+}
+
+#[test]
+fn a_pr_maps_by_any_item_its_takes_its_parent_or_its_trains_members() {
+    let since = 1_794_384_000; // 2026-11-11
+    let nums = [20, 21, 22, 25, 27, 28, 29];
+    let mut t = tag("app-v1.3.0", "1.3.0", since + 10);
+    t.prs = nums.to_vec();
+    let line = Line {
+        kind: "release".into(),
+        repo: Some("Acme/app".into()),
+        tags: vec![t],
+        ..Default::default()
+    };
+    let lines = HashMap::from([("app".to_string(), line)]);
+    let human = |n| Pr {
+        author: Some("kb".into()),
+        ..pr("Acme/app", n, "x", "2026-11-05T00:00:00Z", None, None)
+    };
+    let prs: Vec<Pr> = nums.into_iter().map(human).collect();
+    let (items, live) = (mapping_items(), HashMap::new());
+    let g = Graph::new(Inputs {
+        lines: &lines,
+        channels: &[],
+        items: &items,
+        prs: &prs,
+        live: &live,
+        registry: None,
+        since,
+        run_tags: &[],
+    });
+    let mut links = Links {
+        since,
+        ..Default::default()
+    };
+    links.versions.insert("app".into(), Versions::default());
+    let facts = Facts {
+        links: Some(&links),
+        ..Default::default()
+    };
+    let check = g.check(&facts, since + 5000);
+    let rows: Vec<&String> = check.iter().filter(|l| l.contains("board row")).collect();
+    assert_eq!(
+        rows,
+        [
+            "app app-v1.3.0: acme/app#25 has no board row",
+            "app app-v1.3.0: acme/app#27 has no board row",
+            "app app-v1.3.0: acme/app#29 has no board row",
+        ]
+    );
+    assert_eq!(g.pr_rows("Acme/app", 20), [("app", "a-20")]);
+    assert_eq!(
+        g.pr_rows("Acme/app", 21),
+        [("app", "a-21"), ("app", "a-22")]
+    );
+    assert_eq!(
+        g.pr_rows("Acme/app", 22),
+        [("app", "a-23"), ("app", "a-24")]
+    );
+}
+
 #[test]
 fn the_link_checks_skip_what_came_before_the_line_starts() {
     let since = 1_794_384_000; // 2026-11-11
@@ -1084,8 +1198,8 @@ fn the_link_checks_skip_what_came_before_the_line_starts() {
         version: version.into(),
         state: "shipped".into(),
         rolled: Some(since + 5),
-        prs: vec![],
         provenance: provenance.into(),
+        ..Default::default()
     };
     let links = |list: Vec<LabVersion>| Links {
         since,
@@ -1251,6 +1365,119 @@ fn a_deploy_run_on_the_proof_tag_that_recorded_no_deployment_is_no_red() {
         reds,
         ["Acme/app run 70 (.github/workflows/deploy.yml) deployed and resolves to no release"]
     );
+}
+
+const PLATFORM: &str = "Acme/platform";
+const STORE_WF: &str = ".github/workflows/mobile-local-release.yml";
+
+/// The deploy-runs reds of `PLATFORM`'s `STORE_WF` runs `ids`, a workflow whose `deployJobs` are
+/// submit-ios and submit-android, read with the job archive at `jobs`.
+fn store_deploy_reds(ids: &[u64], jobs: Option<&std::path::Path>) -> Vec<String> {
+    let since = 1_794_384_000;
+    let ts = chrono::DateTime::from_timestamp(since + 20, 0)
+        .unwrap()
+        .to_rfc3339();
+    let reg = Registry::parse(&format!(
+        r#"{{"trackers": {{"platform": {{"github": "{PLATFORM}", "type": "app",
+                "targets": [{{"id": "pmp-android-internal", "pinned": {{"deployed": true}}}}],
+                "deployWorkflows": {{"{STORE_WF}": ["pmp-android-internal"]}},
+                "deployJobs": {{"{STORE_WF}": ["submit-ios", "submit-android"]}}}}}}}}"#
+    ))
+    .unwrap();
+    let mut links = Links {
+        since,
+        ..Default::default()
+    };
+    let files = vec![Workflow {
+        path: STORE_WF.into(),
+        deploy: true,
+    }];
+    let branch = "main".to_string();
+    let error = None;
+    links.workflows.insert(
+        "platform".into(),
+        Workflows {
+            branch,
+            files,
+            error,
+        },
+    );
+    let runs: Vec<Run> = ids
+        .iter()
+        .map(|&id| Run {
+            forge: "github".into(),
+            attempt: 1,
+            path: STORE_WF.into(),
+            result: Some("success".into()),
+            ..run(PLATFORM, id, "main", "s", &ts)
+        })
+        .collect();
+    let (lines, live) = (HashMap::new(), HashMap::new());
+    let g = Graph::new(Inputs {
+        lines: &lines,
+        channels: &[],
+        items: &[],
+        prs: &[],
+        live: &live,
+        registry: Some(&reg),
+        since,
+        run_tags: &[],
+    });
+    let facts = Facts {
+        runs: Some(&runs),
+        jobs,
+        links: Some(&links),
+        ..Default::default()
+    };
+    let reds = g.check(&facts, since + 5000).into_iter();
+    reds.filter(|l| l.contains(" run ")).collect()
+}
+
+/// One job archive line: run `id` of `PLATFORM`, attempt 1, with `jobs` as (name, conclusion).
+fn job_record(id: u64, complete: bool, jobs: &[(&str, &str)]) -> String {
+    let jobs: Vec<String> = jobs
+        .iter()
+        .map(|(n, c)| format!(r#"{{"id":1,"name":"{n}","conclusion":"{c}"}}"#))
+        .collect();
+    format!(
+        r#"{{"forge":"github","repo":"{PLATFORM}","run_id":{id},"attempt":1,"complete":{complete},"jobs":[{}]}}"#,
+        jobs.join(",")
+    )
+}
+
+/// The platform monorepo's mobile-local-release.yml: a dispatch with submit=false builds and skips
+/// every submit job (run 50408300939, 2026-12-18), so it deployed nothing and resolves to no
+/// release by right; run 47725673565's submit-android succeeded and recorded no Deployment, a red.
+/// The job archive lacks run 1, holds run 2 only partly read, and holds run 3 without submit-ios,
+/// a name that matches no job: each still counts.
+#[test]
+fn a_deploy_run_counts_only_when_one_of_its_deploy_jobs_succeeded() {
+    let skipped = [
+        ("build-android", "success"),
+        ("submit-ios", "skipped"),
+        ("submit-android", "skipped"),
+    ];
+    let shipped = [("submit-ios", "skipped"), ("submit-android", "success")];
+    let dir = std::env::temp_dir().join(format!("hub-deploy-jobs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let archive = dir.join("jobs.jsonl");
+    let lines = [
+        job_record(50408300939, true, &skipped),
+        job_record(47725673565, true, &shipped),
+        job_record(2, false, &skipped[..1]),
+        job_record(3, true, &skipped[2..]),
+    ];
+    std::fs::write(&archive, lines.join("\n")).unwrap();
+    let ids = [50408300939, 47725673565, 1, 2, 3];
+    let red =
+        |id: u64| format!("{PLATFORM} run {id} ({STORE_WF}) deployed and resolves to no release");
+    let counted = store_deploy_reds(&ids, Some(&archive));
+    assert_eq!(counted, [red(1), red(2), red(3), red(47725673565)]);
+    // With no archive to read, nothing shows a run deployed nothing, so every one counts.
+    let unread = store_deploy_reds(&ids, None);
+    let all = [1, 2, 3, 47725673565, 50408300939].map(red);
+    assert_eq!(unread, all);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

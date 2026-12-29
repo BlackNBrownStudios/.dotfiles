@@ -937,7 +937,7 @@ fn red_keys(row: &Schedule, mine: &[&Watch]) -> Vec<String> {
 
 /// What `nightly:<repo>` holds keep back. Held work is a board row carrying its gate as
 /// `#nightly/<repo>`, or `#nightly/<repo>/<day>` for the night of that day (agent-queue
-/// `gate_board_tag`); a promoted row is a queued item that keeps the gate as its `nightly:<repo>`
+/// fleet tags.rs `board_tag`); a promoted row is a queued item that keeps the gate as its `nightly:<repo>`
 /// tag, which agent-queue judges again on each new day. Repos are lower-cased, as the board's tags.
 #[derive(Debug, Default)]
 struct Held {

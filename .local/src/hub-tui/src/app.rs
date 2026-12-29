@@ -11,12 +11,10 @@ use hub_core::alerts::Alert;
 use hub_core::boards::{self, DayRow, Watch};
 use hub_core::builds::{self, Builds, Scope};
 use hub_core::fleet::who::Who;
-use hub_core::fleet::ASK_FILTERS;
 use hub_core::home::Need;
 use hub_core::infra::Infra;
 use hub_core::jobs::{self, Job, Jobs, LogRef, Opts, Paths};
 use hub_core::links::{Kind, Link};
-use hub_core::outcomes::{self, Ranked};
 use hub_core::proposals::{self, Proposal};
 use hub_core::queue::{Candidate, Candidates, Queue};
 use hub_core::releases::{App as ReleaseApp, Changelog, Releases};
@@ -43,7 +41,6 @@ use crate::proptab::ProposalsView;
 use crate::queuetab::{self, QueueView};
 use crate::releases::{self, ReleasesView};
 use crate::schedules::{self, SchedulesView};
-use crate::stacktab::StackView;
 use crate::tasktab::{self, TaskView};
 use crate::{
     board, day, fleet, fleettab, focustab, hometab, innertabs, logtab, outboxtab, reportstab,
@@ -65,9 +62,6 @@ pub const DELIVERABLES_REFRESH: Duration = Duration::from_secs(300);
 /// A Schedules read shells out to systemd and Prometheus for seconds, and a schedule changes by
 /// the hour: agent-web's cache keeps one this long too.
 pub const SCHEDULES_REFRESH: Duration = Duration::from_secs(60);
-/// The stack changes by the PR and no one file is watched, so the tick re-reads it this often
-/// while the tab is shown, agent-web's cache age (`stack::CACHE_SECS`); `r` reads it at once.
-pub const STACK_REFRESH: Duration = Duration::from_secs(120);
 /// A setting changes by hand (agent-web or the `settings` CLI) and no file is watched, so the tick
 /// re-reads the registry this often while the tab is shown; `r` reads it at once.
 pub const SETTINGS_REFRESH: Duration = Duration::from_secs(60);
@@ -98,8 +92,6 @@ pub enum Opened {
 pub enum Tab {
     Overview,
     Home,
-    Agents,
-    Ops,
     Daily,
     Reports,
     Flow,
@@ -112,45 +104,42 @@ pub enum Tab {
     Schedules,
     Costs,
     Releases,
-    Stack,
     Settings,
 }
 
 impl Tab {
-    /// The site roots (the Overview, Home, Agents, Ops) draw the headline cards, so each keeps
-    /// the cards' reads fresh.
+    /// The Overview draws the headline cards, so it keeps every card's reads fresh.
     pub fn cards(self) -> bool {
-        matches!(self, Tab::Home | Tab::Overview | Tab::Agents | Tab::Ops)
+        self == Tab::Overview
+    }
+    /// Home, and the Overview, whose Needs you card is Home's count: both keep Home's reads fresh.
+    pub fn home_reads(self) -> bool {
+        self == Tab::Home || self.cards()
     }
     /// hub-core's layout order, every page the TUI can show (`tabs_are_the_layout` checks).
-    pub const ALL: [Tab; 18] = [
+    pub const ALL: [Tab; 15] = [
         Tab::Overview,
         Tab::Home,
         // The daily note; `o` shows the outbox under it (`hub --tab outbox` opens it there).
         Tab::Daily,
         Tab::Reports,
         Tab::Projects,
-        // The Tasks list is agent-web's; a request for it opens Projects' Board (`tabreq::parse`).
+        // Every project's rows, off the bar: Tab from Projects reaches it.
         Tab::Tasks,
-        Tab::Agents,
         Tab::Flow,
         Tab::Sessions,
         Tab::Log,
         Tab::Costs,
-        Tab::Stack,
         Tab::Settings,
-        Tab::Infra,
         Tab::Alerts,
-        Tab::Ops,
+        Tab::Infra,
         Tab::Releases,
         Tab::Schedules,
     ];
     /// The tabs on the bar, in `ALL`'s order; digit N opens `SHOWN[N - 1]` and 0 the tenth, past
     /// which a tab has no digit and Tab reaches it (`hub_core::layout::bar_digit`). Daily is left
-    /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it. So are the
-    /// Agents and Ops roots: the Overview draws their cards and the vitals on one screen, and a
-    /// place on the bar would cost Stack and Settings their digits; `hub --tab agents` opens one.
-    pub const SHOWN: [Tab; 14] = [
+    /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it.
+    pub const SHOWN: [Tab; 13] = [
         Tab::Overview,
         Tab::Home,
         Tab::Reports,
@@ -159,10 +148,9 @@ impl Tab {
         Tab::Sessions,
         Tab::Log,
         Tab::Costs,
-        Tab::Stack,
         Tab::Settings,
-        Tab::Infra,
         Tab::Alerts,
+        Tab::Infra,
         Tab::Releases,
         Tab::Schedules,
     ];
@@ -170,8 +158,6 @@ impl Tab {
         match self {
             Tab::Overview => "Overview",
             Tab::Home => "Home",
-            Tab::Agents => "Agents",
-            Tab::Ops => "Ops",
             Tab::Daily => "Daily",
             Tab::Reports => "Reports",
             Tab::Flow => "Flow",
@@ -184,7 +170,6 @@ impl Tab {
             Tab::Schedules => "Schedules",
             Tab::Costs => "Costs",
             Tab::Releases => "Releases",
-            Tab::Stack => "Stack",
             Tab::Settings => "Settings",
         }
     }
@@ -199,14 +184,15 @@ impl Tab {
         by_title(s).or_else(|| by_title(hub_core::layout::resolve(s)?.title))
     }
     /// The next tab in layout order (`ALL`), or the one before when `back`, wrapping, so the
-    /// off-bar site roots are reached too; Daily and Tasks, which only agent-web lists, are stepped over.
+    /// tabs past the tenth digit and Tasks are reached too; Daily, which only agent-web lists, is stepped over.
     fn step(self, back: bool) -> Tab {
-        let tabs: Vec<Tab> = Tab::ALL
-            .into_iter()
-            .filter(|t| !matches!(t, Tab::Daily | Tab::Tasks))
-            .collect();
+        let tabs: Vec<Tab> = Tab::ALL.into_iter().filter(|t| *t != Tab::Daily).collect();
         let at = tabs.iter().position(|t| *t == self).unwrap_or(0);
         tabs[(at + if back { tabs.len() - 1 } else { 1 }) % tabs.len()]
+    }
+    /// The tabs that draw the board's rows: Projects (a project's) and Tasks (every project's).
+    pub fn rows(self) -> bool {
+        matches!(self, Tab::Projects | Tab::Tasks)
     }
     /// The digit that opens this tab, as the tab bar shows it; a tab off the bar, or past the
     /// tenth, has none.
@@ -227,11 +213,8 @@ impl Tab {
         match self {
             Tab::Home => Some("kb-command-center"),
             Tab::Infra => Some("kb-ci-runners"),
-            Tab::Overview | Tab::Agents | Tab::Flow | Tab::Costs => {
-                Some(hub_core::costs::DASHBOARD)
-            }
+            Tab::Overview | Tab::Flow | Tab::Costs => Some(hub_core::costs::DASHBOARD),
             Tab::Daily
-            | Tab::Ops
             | Tab::Reports
             | Tab::Projects
             | Tab::Tasks
@@ -240,7 +223,6 @@ impl Tab {
             | Tab::Log
             | Tab::Schedules
             | Tab::Releases
-            | Tab::Stack
             | Tab::Settings => None,
         }
     }
@@ -249,15 +231,7 @@ impl Tab {
 /// Log's sections after Work, the day and its history, their keys and headings, in the page's
 /// order (hub_core::layout's Log sections; `log_folds_are_the_layout` checks). A key opens the
 /// inner tab holding its section.
-const FOLDS: [(&str, char, &str); 7] = [
-    ("actions", 'a', "ACTIONS"),
-    ("changes", 'c', "CHANGES"),
-    ("intake", 'i', "INTAKE TRACE"),
-    ("rundowns", 's', "RUNDOWNS"),
-    ("verdicts", 'v', "JUDGES' VERDICTS"),
-    ("ranked", 'w', "RANKED SESSIONS"),
-    ("forecast", 'f', "FORECAST"),
-];
+const FOLDS: [(&str, char, &str); 2] = [("actions", 'a', "ACTIONS"), ("changes", 'c', "CHANGES")];
 
 /// A Log table's keys. Esc or Backspace with nothing to clear gives the keys back to Log; a key
 /// that is not the table's is Log's, so `n` still jumps and `a` still folds.
@@ -453,6 +427,8 @@ pub enum Msg {
     Infra(Box<Infra>),
     /// provider-status's answer (`hub_core::providers`), read beside each Infra read.
     Providers(Box<hub_core::providers::Providers>),
+    /// Sessions' Lanes table (`hub_core::agent_lanes`), read while it is shown.
+    Lanes(Box<hub_core::agent_lanes::Lanes>),
     Jobs(Box<Jobs>),
     Schedules(Box<Schedules>),
     Releases(Box<Releases>),
@@ -477,8 +453,6 @@ pub enum Msg {
     /// The history of the queue item whose detail is open, by slug.
     ItemHistory(Box<(String, Result<hub_core::item_history::History, String>)>),
     Forecast(Box<Forecast>),
-    /// `agentctl-session-outcomes worst`, or why it failed.
-    Ranked(Result<Vec<Ranked>, String>),
     /// `fleet-bench reds`, split for Alerts' Fixes section and its owners, or why it failed.
     Reds(Result<hub_core::reds::Reds, String>),
     /// The Alerts tab's join (hub_core::alerts) over the held Infra and reds.
@@ -503,8 +477,6 @@ pub enum Msg {
     Costs(Box<hub_core::costs::Costs>),
     /// The Trader card's read of the paper accounts since midnight (hub_core::money::trader_today).
     Trader(Vec<hub_core::money::Source>),
-    /// The Stack tab's read of what the agent system is made of (hub_core::stack::read).
-    Stack(Box<hub_core::stack::Stack>),
     /// The Settings tab's read: the registry and the live switches (settingstab::read).
     Settings(Box<crate::settingstab::Read>),
     Fleet(Box<hub_core::fleet::Fleet>),
@@ -587,13 +559,16 @@ impl Read {
     }
 }
 
-/// The polled reads: the Stack tab's (`STACK_REFRESH`) and the Settings tab's (`SETTINGS_REFRESH`);
-/// Infra's Providers, read beside each Infra read; the Trader card's (`TRADER_REFRESH`).
+/// The polled reads: the Settings tab's (`SETTINGS_REFRESH`);
+/// Infra's Providers, read beside each Infra read; Sessions' Lanes, read while it is shown;
+/// the Trader card's (`TRADER_REFRESH`).
 #[derive(Default)]
 pub struct Polls {
-    pub stack: Polled<hub_core::stack::Stack>,
     pub settings: Polled<crate::settingstab::Read>,
     pub providers: Polled<hub_core::providers::Providers>,
+    pub lanes: Polled<hub_core::agent_lanes::Lanes>,
+    /// Sessions' Lanes table: `/` query, `f` state, `s`/`S` sort, `x` clear; no row is picked.
+    pub lanes_table: DataTable,
     pub trader: Polled<Vec<hub_core::money::Source>>,
 }
 
@@ -667,8 +642,6 @@ pub struct App {
     session_want: Option<String>,
     pub files: BoardFiles,
     pub boards: Option<Boards>,
-    pub forecast: Option<Forecast>,
-    pub ranked: Option<Result<Vec<Ranked>, String>>,
     /// `fleet-bench reds`, the Alerts tab's Fixes and owners; None until the first read.
     pub reds: Option<Result<hub_core::reds::Reds, String>>,
     /// The Alerts tab's join; None until Prometheus and the reds have both answered.
@@ -687,10 +660,8 @@ pub struct App {
     pub costs: Option<hub_core::costs::Costs>,
     /// The Costs tab's cut, window, query and sort.
     pub cv: crate::coststab::CostsView,
-    /// The reads no file feeds: Stack and Settings.
+    /// The reads no file feeds: Settings, Providers and the Trader card.
     pub polls: Polls,
-    /// The Stack tab's inner tab, its four tables' views and its pane.
-    pub stv: StackView,
     pub fleet: Option<hub_core::fleet::Fleet>,
     /// The Flow tab's pipeline line's sources.
     pub line: LineRead,
@@ -699,8 +670,8 @@ pub struct App {
     pub fleet_table: DataTable,
     /// A key moved the Runners selection: the next draw scrolls its row into view.
     fleet_follow: bool,
-    /// The Sessions inner tab shown (`hub_core::layout`'s Sessions groups): Sessions, Runners or
-    /// Shepherd; only the shown one is read.
+    /// The Sessions inner tab shown (`hub_core::layout`'s Sessions groups): Sessions, Runners,
+    /// Shepherd or Lanes; only the shown one is read.
     pub sessions_inner: &'static str,
     /// Shepherd's read of `fleet-shepherd`'s ledger; None until the first.
     pub shepherd: Option<boards::Due>,
@@ -767,8 +738,6 @@ pub struct App {
     pub hist_sel: usize,
     /// Log's inner tab shown (`hub_core::layout`'s Log groups): only its sections are drawn and read.
     pub log_inner: &'static str,
-    /// Which of `ASK_FILTERS` the answer judge's verdict list shows.
-    pub ask_filter: usize,
     /// Log's Work table; None until Log is first read.
     pub work: Option<hub_core::worklog::Gathered>,
     /// The view of Log's Work table.
@@ -781,7 +750,7 @@ pub struct App {
     pub actions: Option<hub_core::actions::Gathered>,
     /// The view of Log's Actions table.
     pub actions_table: DataTable,
-    /// The Actions table has the keys: its `f` and `s` are not the Forecast and Rundowns folds.
+    /// The Actions table has the keys: its own letters are not Log's.
     log_actions: bool,
     /// Where the page's sections start, from the last draw (n/N jump between them on Log and
     /// Infra), with the `hub_core::layout` section names.
@@ -808,7 +777,6 @@ pub struct App {
     /// A board file changed while no page shown draws it (`boards_shown`): read it when one shows.
     boards_stale: bool,
     forecast_read: Read,
-    ranked_read: Read,
     reds_read: Read,
     deliverables_read: Read,
     ladder_read: Read,
@@ -865,6 +833,7 @@ mod handle;
 mod keys;
 
 mod draw;
+mod entered;
 mod queuedue;
 mod shepherd;
 mod trader;
@@ -875,9 +844,9 @@ mod trader;
 pub struct InnerOn {
     /// Reports: Today or Archive.
     pub reports: &'static str,
-    /// Settings: Fleet, Bars, Switches or Watches.
+    /// Settings: Fleet or Switches.
     pub settings: &'static str,
-    /// Settings' Fleet and Bars table views (`settingstab::Tables`).
+    /// Settings' Fleet table view (`settingstab::Tables`).
     pub tables: crate::settingstab::Tables,
 }
 
@@ -919,10 +888,13 @@ impl App {
         self.seams.now.unwrap_or_else(jobs::now)
     }
 
-    /// The Flow tab's rail over the queue `q` at `now`.
+    /// The Flow tab's rail over the queue `q` at `now`; the inbox and Board counts are the board
+    /// feed's (`tasks`, `-` until it is read).
     pub fn rail(&self, q: &hub_core::queue::Queue, now: i64) -> hub_core::flow::Rail {
         let l = &self.line;
-        hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), &l.stages, now)
+        let feed = self.tasks.as_ref().and_then(|r| r.as_ref().ok());
+        let board = hub_core::flow::Board::of(feed);
+        hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), board, &l.stages, now)
     }
 
     pub fn new(tab: Tab, tx: Sender<Msg>) -> App {
@@ -948,8 +920,6 @@ impl App {
             session_want: None,
             files: BoardFiles::from_env(),
             boards: None,
-            forecast: None,
-            ranked: None,
             reds: None,
             alerts: None,
             av: AlertsView::default(),
@@ -959,7 +929,6 @@ impl App {
             coverage: None,
             costs: None,
             polls: Polls::default(),
-            stv: StackView::default(),
             cv: crate::coststab::CostsView::default(),
             fleet: None,
             line: LineRead::default(),
@@ -999,7 +968,6 @@ impl App {
             log_days: false,
             hist_sel: 0,
             log_inner: innertabs::first("log"),
-            ask_filter: 0,
             actions: None,
             actions_table: DataTable::default(),
             work: None,
@@ -1022,7 +990,6 @@ impl App {
             boards_read: Read::default(),
             boards_stale: false,
             forecast_read: Read::default(),
-            ranked_read: Read::default(),
             reds_read: Read::default(),
             deliverables_read: Read::default(),
             ladder_read: Read::default(),
@@ -1240,6 +1207,37 @@ fn audited<T>(e: hub_core::audit::Entry, r: &Result<T, String>) {
         return;
     }
     hub_core::audit::record(&e);
+}
+
+/// The context an action-table row runs under from this terminal: the table (`action_table::run`)
+/// writes its audit line under `actor` as `hub`. This crate's tests drive rows with a fake runner,
+/// so there it records nothing.
+fn table_ctx<'a>(
+    runner: &'a dyn Runner,
+    gather: fn(&dyn Runner) -> Snapshot,
+    actor: &'a str,
+) -> action_table::Ctx<'a> {
+    let ctx = action_table::Ctx {
+        gather,
+        ..action_table::Ctx::new(runner)
+    };
+    if cfg!(test) {
+        ctx
+    } else {
+        ctx.audited(actor, "hub")
+    }
+}
+
+/// Run a row selected by a key or an already confirmed menu.
+fn run_table(
+    runner: &dyn Runner,
+    gather: fn(&dyn Runner) -> Snapshot,
+    name: &str,
+    args: &action_table::Args,
+) -> Result<String, String> {
+    let actor = hub_core::audit::local_actor();
+    let ctx = table_ctx(runner, gather, &actor);
+    action_table::run_named(name, args, true, &ctx).map_err(String::from)
 }
 
 /// The card the views have open, by name and stage; None on the list or with All open.

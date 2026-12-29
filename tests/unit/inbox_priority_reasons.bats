@@ -123,3 +123,13 @@ setup() {
   assert_equal "$(wc -l < "$LOG/calls")" '2'
   assert_equal "$(cat "$LOG/pt")" "$(printf '%s\n' 'scratch human tag --why blocks-work sc-9' 'scratch human tag --why runtime-fault sc-10')"
 }
+
+@test "the runtime-fault reason asks for the live evidence (a red, FAILED or STALLED), so a perf target or refactor does not get it" {
+  local line
+  line="$(awk -F'\t' '$1 == "runtime-fault"' "$REPO_ROOT/.config/inbox-triage/rules/priority-reasons.tsv")"
+  [ "$(printf '%s\n' "$line" | wc -l)" -eq 1 ]
+  [ "$(printf '%s' "$line" | awk -F'\t' '{print NF}')" -eq 3 ]
+  [[ "$line" == *'FAILED run'* ]]
+  [[ "$line" == *'STALLED item'* ]]
+  [[ "$line" == *'red check or tripped watch'* ]]
+}

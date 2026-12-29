@@ -203,6 +203,54 @@ fn the_agent_web_walks_story_row_files_at_once_and_any_other_story_row_waits_in_
 }
 
 #[test]
+fn a_plan_phase_row_files_at_once_so_the_next_phase_can_wait_on_its_id() {
+    // notes-admit-plan-phase (ar-10518, ask c2zLZo): add --plan gates each later phase's row on
+    // the row before it, so a phase row skips the outbox while triage reads it.
+    let v = vault("plan-phase", "", "");
+    let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
+    let add = |name: Option<&str>, plan: bool, text: &str| {
+        let w = Writer::of(None, Some("c1".into()), None, name, &parent, plan);
+        intake::file(
+            &v.p,
+            &v.log,
+            "scratch",
+            text,
+            &brief(),
+            None,
+            None,
+            Lane::Agent,
+            &w,
+            None,
+        )
+        .unwrap()
+    };
+    let board =
+        || fs::read_to_string(v.root.join("projects/scratch/README.md")).unwrap_or_default();
+    assert_eq!(
+        add(Some(ORIGIN_PLAN), true, "feat(ui): phase one #size/s"),
+        0
+    );
+    assert!(board().contains("phase one"), "{}", board());
+    assert!(crate::outbox::lines(&v.p).unwrap().is_empty());
+    // NEGATIVE CONTROL: a plan origin no add --plan vouched for, and a story row, wait in the
+    // outbox as before.
+    assert_eq!(
+        add(Some(ORIGIN_PLAN), false, "feat(ui): not vouched #size/s"),
+        EXIT_INBOXED
+    );
+    assert_eq!(
+        add(
+            Some(crate::ingest::ORIGIN_STORY),
+            false,
+            "feat(ui): a story row #size/s"
+        ),
+        EXIT_INBOXED
+    );
+    assert!(!board().contains("not vouched"), "{}", board());
+    assert_eq!(crate::outbox::lines(&v.p).unwrap().len(), 2);
+}
+
+#[test]
 fn the_walk_makes_its_item_slug_from_walk_item() {
     // The walk's slug and WALK_ITEM change together: a walk item named another way would wait in
     // the outbox and the walk would refuse setup.
@@ -222,7 +270,7 @@ fn a_watch_red_from_fleet_benchs_own_shell_waits_in_the_outbox_and_is_paused_lik
     let s = |v: &str| Some(v.to_string());
     for key in [
         "check(watch): intake-stuck tripped since",
-        "check(watch): chain-chain_inbox_drift",
+        "check(watch): chain-chain_drift",
         "check(watch): fleet-liveness tripped since",
     ] {
         let red = Writer::of(None, None, s("fleet-bench"), None, &[], false).keyed(s(key));
@@ -282,7 +330,7 @@ fn a_keyed_proposal_is_written_once_and_not_again_while_triage_dropped_it() {
     assert_eq!(open().len(), 1, "{:?}", open());
     // Triage drops the line; within DROPPED_DAYS that trip is not proposed again, tags aside.
     let raw = open()[0].raw.clone();
-    crate::outbox::drop_line(&v.p, &v.log, &raw, Some("noise")).unwrap();
+    crate::outbox::drop_line(&v.p, &v.log, &Pick::line(&raw, true).unwrap(), "noise").unwrap();
     assert_eq!(
         add(&format!("{key} 2026-11-29 #size/m"), Some(key)),
         EXIT_INBOXED
@@ -332,7 +380,7 @@ fn a_keys_next_trip_after_triage_dropped_its_last_is_proposed() {
     let open = || crate::outbox::lines(&v.p).unwrap();
     assert_eq!(add(&format!("{key} 2026-12-07 #size/s")), EXIT_INBOXED);
     let raw = open()[0].raw.clone();
-    crate::outbox::drop_line(&v.p, &v.log, &raw, Some("noise")).unwrap();
+    crate::outbox::drop_line(&v.p, &v.log, &Pick::line(&raw, true).unwrap(), "noise").unwrap();
     // NEGATIVE CONTROL: the dropped trip itself is still held, its detail reworded too.
     assert_eq!(add(&format!("{key} 2026-12-07 #high")), EXIT_INBOXED);
     assert_eq!(
@@ -379,7 +427,7 @@ fn a_red_or_alert_back_after_triage_dropped_it_is_proposed() {
         };
         assert_eq!(add(format!("{key} since 2026-12-07{rest}")), EXIT_INBOXED);
         let raw = open()[0].raw.clone();
-        crate::outbox::drop_line(&v.p, &v.log, &raw, Some("noise")).unwrap();
+        crate::outbox::drop_line(&v.p, &v.log, &Pick::line(&raw, true).unwrap(), "noise").unwrap();
         // NEGATIVE CONTROL: the dropped red itself is still held.
         assert_eq!(add(format!("{key} since 2026-12-07{rest}")), EXIT_INBOXED);
         assert!(open().is_empty(), "{key}: {:?}", open());
@@ -388,7 +436,7 @@ fn a_red_or_alert_back_after_triage_dropped_it_is_proposed() {
         assert_eq!(open().len(), 1, "{key}: {:?}", open());
         assert!(open()[0].text.contains("2026-12-09"), "{:?}", open());
         let raw = open()[0].raw.clone();
-        crate::outbox::drop_line(&v.p, &v.log, &raw, Some("clear")).unwrap();
+        crate::outbox::drop_line(&v.p, &v.log, &Pick::line(&raw, true).unwrap(), "clear").unwrap();
     }
 }
 
@@ -411,6 +459,26 @@ fn a_key_dropped_more_than_a_week_ago_is_proposed_again() {
     // ar-9640: the key's next trip is another line, which the drop does not hold.
     let next = format!("{key} 2026-11-03");
     assert!(!proposed_earlier(&v.p, "scratch", key, &next).unwrap());
+}
+
+/// A watch shelved at normal that escalates in the same trip still gets its row: the drop of a
+/// line that was not critical holds no critical one (ar-10988).
+#[test]
+fn a_shelved_normal_row_does_not_hold_the_same_trip_at_high() {
+    let v = vault("keyed-escalates", "", "");
+    let key = "check(watch): bench-stale tripped since";
+    let normal = format!("#from/x {key} 2026-12-08 #normal #why/fault");
+    let high = format!("#from/x {key} 2026-12-08 #high #why/runtime-fault");
+    let drop = |text: &str| {
+        let e = crate::ingest::Event::new("dropped", "outbox", "", text);
+        crate::ingest::record(&v.p, &e);
+    };
+    drop(&normal);
+    assert!(proposed_earlier(&v.p, "scratch", key, &normal).unwrap());
+    assert!(!proposed_earlier(&v.p, "scratch", key, &high).unwrap());
+    // NEGATIVE CONTROL: a critical line triage turned away holds the next one.
+    drop(&high);
+    assert!(proposed_earlier(&v.p, "scratch", key, &high).unwrap());
 }
 
 /// A key with no incident marker after it (`fix(unit): u failed: <result>`, a `fix(logs)` key
@@ -616,10 +684,12 @@ fn a_key_ends_at_punctuation_as_at_a_space_but_not_inside_a_longer_name() {
 }
 
 #[test]
-fn a_plan_phase_waits_in_the_outbox_as_origin_plan_and_no_writer_can_forge_the_tag() {
+fn no_writer_can_forge_the_origin_plan_tag() {
+    // A vouched plan phase files at once while notes-admit-plan-phase is on
+    // (a_plan_phase_row_files_at_once_so_the_next_phase_can_wait_on_its_id); with it off its
+    // outbox line carries the origin, which triage files below.
     let v = vault("origin-carry", "", "");
     let s = |x: &str| Some(x.to_string());
-    let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
     let add = |w: &Writer, text: &str, lane| {
         intake::file(
             &v.p,
@@ -634,9 +704,6 @@ fn a_plan_phase_waits_in_the_outbox_as_origin_plan_and_no_writer_can_forge_the_t
             None,
         )
     };
-    let phase = Writer::of(s("q1"), s("c1"), None, Some(ORIGIN_PLAN), &parent, true);
-    let added = add(&phase, "feat(x): P2 the switch #size/s", Lane::Agent);
-    assert_eq!(added.unwrap(), EXIT_INBOXED);
     // NEGATIVE CONTROL: no caller claims the origin by writing the tag itself: not a runner, nor
     // a queue session's untyped words on the human lane (they go to the sheet's own inbox).
     let runner = Writer::of(None, None, Some("fleet-bench".into()), None, &[], false);
@@ -656,16 +723,7 @@ fn a_plan_phase_waits_in_the_outbox_as_origin_plan_and_no_writer_can_forge_the_t
     ] {
         assert!(add(w, text, lane).is_err(), "{text}");
     }
-    let open: Vec<String> = crate::outbox::lines(&v.p)
-        .unwrap()
-        .into_iter()
-        .map(|l| l.raw)
-        .collect();
-    assert_eq!(open.len(), 1, "{open:?}");
-    assert!(
-        open[0].contains("#origin/plan") && open[0].contains("P2 the switch"),
-        "{open:?}"
-    );
+    assert!(crate::outbox::lines(&v.p).unwrap().is_empty());
     assert!(!v.read().contains("#origin/"), "{}", v.read());
     assert!(crate::outbox::add(&v.p, &v.log, "#p:scratch a forged #origin/plan line").is_err());
 }
@@ -695,6 +753,55 @@ fn triage_files_a_carried_origin_plan_line_with_the_origin_on_its_event_never_on
         .map(|e| e.origin)
         .collect();
     assert_eq!(origins, [Some(ORIGIN_PLAN.to_string()), None]);
+}
+
+/// ar-11141: the reason's priority was asked for, not filled in, so the filing exited 1 and the
+/// line stayed in the Inbox.
+#[test]
+fn a_line_with_a_reason_and_no_priority_is_filed_and_leaves_the_inbox() {
+    let line = "fix(telemetry): the approved items are logged #why/fault";
+    // As written, and as the rows a model wrote with `--as`.
+    let as_row = "fix(telemetry): log the approved items #why/fault";
+    for (tag, texts) in [("why-as-is", &[][..]), ("why-as-row", &[as_row][..])] {
+        let v = vault(tag, &format!("- {line}\n"), "");
+        let pick = Pick::new("approved items", false).unwrap();
+        assert_eq!(
+            file(&v.p, &v.log, "scratch", &pick, &rows(texts)).unwrap(),
+            0,
+            "{tag}"
+        );
+        let sheet = v.read();
+        let (inbox, tasks) = sheet.split_once("## Tasks").unwrap();
+        assert!(!inbox.contains("approved items"), "{sheet}");
+        let row = tasks.lines().find(|l| l.starts_with("- [ ]")).unwrap();
+        assert!(
+            row.contains("#why/fault") && row.contains("#normal"),
+            "{sheet}"
+        );
+    }
+}
+
+/// A session's row waits in the outbox as words, so the reason's priority goes on that line too.
+#[test]
+fn an_outbox_line_with_a_reason_and_no_priority_takes_the_reasons() {
+    let v = vault("why-outbox", "", "");
+    let parent = ["bash".to_string(), "/x/agent-queue".to_string()];
+    let w = Writer::of(None, Some("c1".into()), None, None, &parent, false);
+    let rc = intake::file(
+        &v.p,
+        &v.log,
+        "scratch",
+        "fix(telemetry): the approved items are logged #why/fault",
+        &brief(),
+        None,
+        None,
+        Lane::Agent,
+        &w,
+        None,
+    );
+    assert_eq!(rc.unwrap(), EXIT_INBOXED);
+    let lines = crate::outbox::lines(&v.p).unwrap();
+    assert!(lines[0].raw.contains("#why/fault #normal"), "{lines:?}");
 }
 
 /// A plans store holding `plan` (named `<slug>.md`, with `epic: new <title>`) and an approved-plan

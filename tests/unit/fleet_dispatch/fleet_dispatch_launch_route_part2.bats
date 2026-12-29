@@ -6,28 +6,31 @@ load 'main'
 bats_require_minimum_version 1.5.0
 
 
-@test "route keeps a fleet worker's item and a sandboxed one on claude" {
+@test "route_place keeps a fleet worker's item on a harness the worker runs, and a sandboxed one on claude" {
   route_ready
   HARNESSES=$DISPATCH_HARNESSES   # the sourced script read it before route_ready set it
   local it='{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu"}' v ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST=''
   v='{"candidates":[{"harness":"claude","model":"sonnet","fit":0},{"harness":"codex","model":"sol","fit":0}]}'
   ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
-  route "$it" "$v" || fail "nothing set: codex with room did not take it ($ROUTE_WHY)"
+  route_place "$it" "$v" || fail "nothing set: codex with room did not take it ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'codex sol'
   PLACE_HOST=razer-laptop HOST_KIT[razer-laptop]=claude   # the worker has claude, and lists no codex
-  ! route "$it" "$v" || fail "a worker's item routed to $ROUTE_HARNESS"
-  assert_equal "$ROUTE_WHY" 'codex: placed on razer-laptop, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts); claude: no account has room'
-  # Negative control: a worker whose kit has no claude does not take the claude pick either.
+  ! route_place "$it" "$v" || fail "a worker's item routed to $ROUTE_HARNESS"
+  assert_equal "$ROUTE_WHY" 'claude: no account has room; codex: placed on razer-laptop, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)'
+  # With an account's room the worker takes the claude pick; a worker whose kit has no claude takes neither.
+  ACCT_RC=0
+  route_place "$it" "$v" || fail "the worker runs claude, and the item did not route to it ($ROUTE_WHY)"
+  assert_equal "$ROUTE_HARNESS $ROUTE_HOST" 'claude razer-laptop'
   HOST_KIT[razer-laptop]=''
-  ! route "$it" "$v" || fail "a kit-less worker's item routed to $ROUTE_HARNESS"
-  assert_equal "$ROUTE_WHY" 'codex: placed on razer-laptop, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts); claude: placed on razer-laptop, which does not run it (fleet-dispatch hosts)'
-  PLACE_HOST='' DISPATCH_SANDBOX_PROFILE=lane
-  ! route "$it" "$v" || fail "a sandboxed item routed to $ROUTE_HARNESS"
+  ! route_place "$it" "$v" || fail "a kit-less worker's item routed to $ROUTE_HARNESS"
+  assert_equal "$ROUTE_WHY" 'codex: placed on razer-laptop, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts); claude: placed on razer-laptop, which does not run it (its kit and fleet_harnesses, fleet-dispatch hosts)'
+  ACCT_RC=1 PLACE_HOST='' DISPATCH_SANDBOX_PROFILE=lane
+  ! route_place "$it" "$v" || fail "a sandboxed item routed to $ROUTE_HARNESS"
   assert_equal "$ROUTE_WHY" "codex: it lacks the lane_sandbox capability (capabilities in $HARNESSES): no launcher applies a lane profile; claude: no account has room"
 }
 
 
-# A capability the map declares gates what route() hands a harness: a stack-bound one (unity_gate) gates the
+# A capability the map declares gates what a route hands a harness: a stack-bound one (unity_gate) gates the
 # PR-opening kinds of that stack's projects, so a harness lacking it is refused and one listing it is not;
 # adding a harness or a capability is a map entry, never code.
 @test "route refuses a PR item of a capability's stack to a harness that lacks it, and takes it once the map lists it" {
@@ -36,32 +39,14 @@ bats_require_minimum_version 1.5.0
   local it='{"slug":"x","project":"arena","mode":"oneshot","title":"fix the arena menu"}' v ACCT_RC=1 ACCT_DIR='' DISPATCH_SANDBOX_PROFILE='' PLACE_HOST=''
   v='{"candidates":[{"harness":"codex","model":"sol","fit":0},{"harness":"lazer-reserve","model":"sonnet","fit":1}]}'
   ACCT_ROWS='{"accounts":[],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}},{"name":"reserve","rank":2,"room":{"ok":true,"why":"it has room"}}]}'
-  route "$it" "$v" || fail "lazer-reserve lists unity_gate and was refused ($ROUTE_WHY)"
+  route_place "$it" "$v" || fail "lazer-reserve lists unity_gate and was refused ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS" lazer-reserve
   # codex lists none: it is refused with the map's why, and lazer-reserve takes it.
-  assert_equal "$(harness_needs_why codex "$it" 1 0 || true)" "it lacks the unity_gate capability (capabilities in $HARNESSES): a unity PR needs the CI gate line"
+  assert_equal "$ROUTE_WHY" "codex: it lacks the unity_gate capability (capabilities in $HARNESSES): a unity PR needs the CI gate line"
   # A harness map entry is all it takes: listing it there lets codex take the item.
   harness_set '.harnesses.codex.capabilities = ["unity_gate"]'
-  route "$it" "$v" || fail "codex lists unity_gate and was refused ($ROUTE_WHY)"
+  route_place "$it" "$v" || fail "codex lists unity_gate and was refused ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS" codex
-  # A project outside the stack needs nothing.
-  harness_set '.harnesses.codex.capabilities = []'
-  harness_needs_why codex '{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu"}' 1 0
-  # A verify row only reports (kinds.json does not register it), so it needs no gate either.
-  harness_needs_why codex '{"slug":"x","project":"arena","type":"verify","mode":"oneshot","title":"verify the arena menu"}' 1 0
-  # A canary replays a merged PR and opens none, so it needs no gate.
-  harness_needs_why codex '{"slug":"x","project":"arena","mode":"oneshot","title":"canary","from":"canary","tags":"canary","canary":"c1"}' 1 0
-}
-
-
-@test "an unreadable stack list fails the capability check closed" {
-  route_ready
-  HARNESSES=$DISPATCH_HARNESSES
-  local it='{"slug":"x","project":"arena","mode":"oneshot","title":"fix the arena menu"}' rc=0 out
-  printf 'not json\n' > "$HOME/.config/fleet-bench/matrix.json"
-  out=$(harness_needs_why codex "$it" 1 0) || rc=$?
-  assert_equal "$rc" 2
-  assert_equal "$out" "the stack list $MATRIX is unreadable, so what arena needs is unknown"
 }
 
 
@@ -72,16 +57,16 @@ bats_require_minimum_version 1.5.0
   v='{"lane":"sonnet","by":"llm","trial":"codex:sol","candidates":[{"harness":"codex","model":"sol","fit":0},{"harness":"claude","model":"sonnet","fit":1}]}'
   # Codex behind its week's pace (model-lane's fill target made it the trial pick) and a Claude account with room: codex still takes it.
   ACCT_ROWS='{"accounts":[{"dir":"/home/u/.claude-personal","rank":1}],"sources":[{"name":"codex","rank":1,"room":{"ok":true,"why":"it has room"}}]}'
-  route "$it" "$v" || fail "the codex trial pick was refused with Claude open ($ROUTE_WHY)"
+  route_place "$it" "$v" || fail "the codex trial pick was refused with Claude open ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'codex sol'
   # Every Claude account full: the same.
   ACCT_RC=1
-  route "$it" "$v" || fail "the codex trial pick was refused with Claude full ($ROUTE_WHY)"
+  route_place "$it" "$v" || fail "the codex trial pick was refused with Claude full ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'codex sol'
   # Negative control: the Codex source out of room (its reserve, rpm cap or pace) sends the item to claude, never past the source's own cap.
   ACCT_RC=0
   ACCT_ROWS='{"accounts":[{"dir":"/home/u/.claude-personal","rank":1}],"sources":[{"name":"codex","rank":1,"room":{"ok":false,"reasons":["reserve"],"why":"inside its reserve"}}]}'
-  route "$it" "$v" || fail "claude with room did not take it when codex was full ($ROUTE_WHY)"
+  route_place "$it" "$v" || fail "claude with room did not take it when codex was full ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS" claude
 }
 
@@ -101,28 +86,28 @@ bats_require_minimum_version 1.5.0
   ACCT_ROWS='{"accounts":[{"dir":"/home/u/.claude-personal","rank":1}],"sources":[{"name":"paid","rank":0.5,"room":{"ok":true,"why":"it has room"}}]}'
   # A plain fallback fit: paid has room and ranks first, but no score put it there.
   v='{"candidates":[{"harness":"claude","model":"opus","fit":0},{"harness":"paid","model":"glm","fit":1}]}'
-  ! route "$it" "$v" || fail "an unscored paid fallback took the item"
+  ! route_place "$it" "$v" || fail "an unscored paid fallback took the item"
   assert_equal "$ROUTE_WHY" 'claude: no account has room; paid: pay-per-use, so it takes only a class it was promoted for or its trial pick'
   # Promoted for the class, with no account room: the overflow takes it.
   v='{"promoted":["paid:glm"],"candidates":[{"harness":"paid","model":"glm","fit":0},{"harness":"claude","model":"opus","fit":0}]}'
-  route "$it" "$v" || fail "a promoted paid with room did not take the item ($ROUTE_WHY)"
+  route_place "$it" "$v" || fail "a promoted paid with room did not take the item ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS $ROUTE_MODEL" 'paid glm'
   # The trial pick counts the same.
   v='{"trial":"paid:glm","candidates":[{"harness":"paid","model":"glm","fit":0},{"harness":"claude","model":"opus","fit":1}]}'
-  route "$it" "$v" || fail "the paid trial pick did not take the item ($ROUTE_WHY)"
+  route_place "$it" "$v" || fail "the paid trial pick did not take the item ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS" paid
   # Negative control: an account with room takes it, though paid ranks first at the same fit.
   ACCT_RC=0
   v='{"promoted":["paid:glm"],"candidates":[{"harness":"paid","model":"glm","fit":0},{"harness":"claude","model":"opus","fit":0}]}'
-  route "$it" "$v" || fail "nothing set: claude with room did not take it ($ROUTE_WHY)"
+  route_place "$it" "$v" || fail "nothing set: claude with room did not take it ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS" claude
   # Past tier 1 it waits rather than spend.
   ACCT_RC=1 it='{"slug":"x","project":"game","mode":"oneshot","title":"fix the menu","tags":"tier2"}'
-  ! route "$it" "$v" || fail "a tier-2 item went to paid"
+  ! route_place "$it" "$v" || fail "a tier-2 item went to paid"
   assert_equal "$ROUTE_WHY" 'paid: pay-per-use takes tier-1 work only, and this is tier 2; claude: no account has room'
   # A pinned item (a canary) is the human's pairing: none of this applies.
   it='{"slug":"x","project":"game","mode":"oneshot","title":"canary","agent":"paid","model":"glm","tags":"tier2"}'
-  route "$it" '' || fail "a pinned paid item was refused ($ROUTE_WHY)"
+  route_place "$it" '' || fail "a pinned paid item was refused ($ROUTE_WHY)"
   assert_equal "$ROUTE_HARNESS" paid
 }
 
@@ -152,7 +137,8 @@ bats_require_minimum_version 1.5.0
 
 @test "hosts lists the roster with what a pass reads from each worker" {
   project game beta "$SANDBOX/repos/game"
-  worker '2.0 16 1 50'
+  # 96 cores, so its memory is the bound and not its CPU.
+  worker '2.0 96 1 50'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
   assert_success
   assert_equal "$(jq -r '"\(.name) \(.dest) \(.free) \(.why)"' <<<"$output")" 'razer-laptop kb@192.0.2.26 47 '
@@ -222,7 +208,7 @@ echo in > "$NOTES_FIXTURE/in.wt"
 wait'
   local kpid wt_pid child_pid srv_pid
   # Its own session, so a kick that never returns (the base, unbounded) dies whole: an orphaned child of it
-  # (the wake inotifywait) holds bats's output open and the run hangs until its job guard.
+  # (a launch) holds bats's output open and the run hangs until its job guard.
   INVOCATION_ID=kick1 DISPATCH_START_WT_S=1 setsid "$REPO_ROOT/.local/bin/fleet-dispatch" kick > "$SANDBOX/kick.out" 2>&1 &
   kpid=$!
   timeout 30 cat "$NOTES_FIXTURE/in.wt" >/dev/null || { kill -9 -- -"$kpid" 2>/dev/null || true; wait "$kpid" 2>/dev/null || true; fail "kick never reached wt new: $(cat "$SANDBOX/kick.out")"; }
@@ -431,36 +417,6 @@ echo game-agent-1'
 }
 
 
-@test "promote: a #needs/cluster row's item carries needs:cluster, a tag in its proof stamp does not" {
-  project app beta "$SANDBOX/repos/app"
-  row app agent 'login one' '- [ ] login one #needs/cluster <!-- id:gm-7 -->'
-  row app agent 'plain one' '- [ ] plain one <!-- id:gm-8 note:#needs/cluster -->'
-  for k in 7 8; do
-    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", owner: "agent", key: $k}')" "" task
-    assert_success
-  done
-  assert_equal "$(qfield "$(qitem queued gm-7)" tags)" needs:cluster
-  assert_equal "$(qfield "$(qitem queued gm-8)" tags)" ''
-  row app agent 'tagged one' '- [ ] tagged one #needs/cluster <!-- id:gm-9 -->'
-  run promote "$(jq -cn '{profile: "bnb", project: "app", owner: "agent", key: "gm-9"}')" needs:cluster task
-  assert_success
-  assert_equal "$(qfield "$(qitem queued gm-9)" tags)" needs:cluster
-}
-
-
-# ar-9651: a session's `agent-queue add --tags needs:workflow-scope` goes to the outbox; the line triage files
-# carries #needs/workflow-scope (file_story), and the item promoted from that row must carry the tag again.
-@test "promote: an inboxed add's #needs/workflow-scope row gives its item needs:workflow-scope" {
-  project app beta "$SANDBOX/repos/app"
-  row app agent 'scoped one' '- [ ] scoped one #high #needs/workflow-scope <!-- id:gm-7 -->'
-  row app agent 'lease one' '- [ ] lease one #needs/lease <!-- id:gm-8 -->'
-  for k in 7 8; do
-    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", owner: "agent", key: $k}')" "" task
-    assert_success
-  done
-  assert_equal "$(qfield "$(qitem queued gm-7)" tags)" needs:workflow-scope
-  assert_equal "$(qfield "$(qitem queued gm-8)" tags)" needs:lease
-}
 
 # 2026-12-12: hc-1553, "Run kubectl on the workstation", was a hand-filed row with no #needs/cluster; promoted, it
 # started on hp-victus, which has no cluster login, as the word match needed kubectl --context (ar-9392).
@@ -480,13 +436,13 @@ echo game-agent-1'
   for k in 7 8 10; do
     it=$(agent-queue list --json --state queued | jq -c --arg s "gm-$k" 'select(.slug == $s)')
     [ -n "$it" ] || fail "gm-$k was not queued"
-    cluster_login_item "$it" || fail "gm-$k does not read as needing the cluster login: $it"
+    assert_equal "$(lease_causes "$it")" 'cluster login'
     run lease_why "$it" hp-victus
     assert_output 'it needs the cluster login (needs:cluster), which only this machine, the tools lease holder, has'
   done
   # Negative control: a plain row's item may start on the worker.
   it=$(agent-queue list --json --state queued | jq -c 'select(.slug == "gm-9")')
-  ! cluster_login_item "$it" || fail "a plain row reads as needing the cluster login: $it"
+  ! lease_causes "$it" || fail "a plain row is tied to a lease holder: $it"
   run lease_why "$it" hp-victus
   assert_output ''
 }
@@ -497,7 +453,7 @@ echo game-agent-1'
   project app beta "$SANDBOX/repos/app"
   agent-queue add --project app --slug a1 --priority low "app work" >/dev/null
   focus_on game
-  run cmd_starved
+  run starved_run
   assert_success
   refute_output --partial 'focus:'
 }

@@ -8,32 +8,31 @@ setup() {
   load '../../helpers/sandbox'
   sandbox_init basic
   ACCT="$REPO_ROOT/.local/bin/claude-acct"
-  # What a test sources: $ACCT is the Rust front, which a shell cannot source.
-  ACCT_SRC="$REPO_ROOT/.local/src/claude-acct/claude-acct"
   ALT="$HOME/.claude-alt"
   mkdir -p "$HOME/.claude" "$ALT" "$XDG_CACHE_HOME/claude-acct" "$SANDBOX/proc"
   # The host's own claude processes count as live sessions, which now move the rank.
   export CLAUDE_ACCT_PROC="$SANDBOX/proc"
   export CLAUDE_ACCT_CONFIG="$SANDBOX/accounts"
-  # the verdicts below are at a week held to its reset, a standing 0 over pace.conf's allowance,
-  # which has its own tests (settings.bats pins the row format), and every test source alerts over pace
-  # (source.ALERT all: the registry default names the shipped sources, not these)
+  # no live override: a test that needs one writes its own row (settings.bats pins the row format)
   export SETTINGS_OVERRIDES="$SANDBOX/overrides" SETTINGS_BIN="$REPO_ROOT/.local/bin/settings"
-  printf 'pace.BURN_OVER_PCT|0|0||test\nsource.ALERT|all|0||test\n' > "$SETTINGS_OVERRIDES"
   # the verdicts below are at 5 points of slack and 10 kept back, held in a copy of pace.conf so a
   # verdict's arithmetic does not move when the shipped numbers do (10 and 7 since 2026-12-08)
   sed -e 's/^PACE_SLACK_PCT=.*/PACE_SLACK_PCT=5/' -e 's/^RESERVE_PCT=.*/RESERVE_PCT=10/' \
     "$REPO_ROOT/.config/claude-acct/pace.conf" > "$SANDBOX/pace.conf"
   export CLAUDE_ACCT_PACE_CONF="$SANDBOX/pace.conf"
   printf 'main -\nalt %s\n' "$ALT" > "$CLAUDE_ACCT_CONFIG"
+  # The Prometheus reads run in process (agent_core::prom) over the curl stub; unset, they ask nothing.
+  export CC_PROM_URL=http://prom.test
   printf '#!/usr/bin/env bash\nexit 22\n' > "$SANDBOX/bin/curl"
   printf '#!/usr/bin/env bash\necho "2.1.0 (Claude Code)"\n' > "$SANDBOX/bin/claude"
   chmod +x "$SANDBOX/bin/curl" "$SANDBOX/bin/claude"
 }
 
-# session_rates RATE -- the queue-item and Claude session rates (pace.SESSION_RATE, pace.CLAUDE_SESSION_RATE)
-# held at RATE as standing overrides, so a verdict's arithmetic does not move when pace.conf's numbers do
-session_rates() { printf 'pace.SESSION_RATE|%s|0||test\npace.CLAUDE_SESSION_RATE|%s|0||test\n' "$1" "$1" >> "$SETTINGS_OVERRIDES"; }
+# session_rates RATE -- measured rates kept for Claude and the test's paced Codex source.
+session_rates() {
+  printf '%s\n' "$1" > "$XDG_CACHE_HOME/claude-acct/session_rate"
+  printf '%s\n' "$1" > "$XDG_CACHE_HOME/claude-acct/session_rate.codex"
+}
 
 # usage <account> <5h%> <7d%> [resets_at] -- a fresh cached answer from the usage endpoint;
 # without resets_at the week counts as fully ahead
@@ -61,8 +60,13 @@ ratelimit_curl() {
   }
 }
 
-# --- move: the decisions, sourced. The flow itself is tests/integ/claude_acct/claude_acct_move.bats. ---
-src() { CLAUDE_ACCT_PROC="$SANDBOX/proc" source "$ACCT_SRC"; }
+# acct_rust -- claude-acct's code, the fleet crate's src/acct and src/acct/park without their test
+# modules (rust_text), for the guards that grep what it may never hold
+acct_rust() {
+  local s="$REPO_ROOT/.local/src/fleet/src" f
+  f=("$s"/acct/*.rs "$s"/acct/park/*.rs)
+  rust_text "${f[@]#"$s"/}"
+}
 
 # week <account> <used%> <hours-until-reset> -- a fresh answer with a weekly window, now at NOW
 NOW=1800000000
@@ -124,7 +128,7 @@ case "$url" in
   */v1/model/info) cat "$SANDBOX/gw/model-info.json" 2>/dev/null || exit 22 ;;
   */v1/chat/completions) if [[ -f "$SANDBOX/gw/route-spent" ]]; then cat "$SANDBOX/gw/route-spent"; else echo '{"choices":[{"message":{"content":"x"}}]}'; fi ;;
   query=*litellm_deployment_state*) cat "$SANDBOX/gw/shed.json" 2>/dev/null || exit 22 ;;
-  # store route-rpd (prom_q) passes time= last, so its query is matched in the whole argv
+  # route_rpd passes time= last, so its query is matched in the whole argv
   *) [[ "$*" == *litellm_proxy_total_requests* ]] && { cat "$SANDBOX/gw/rpd.json" 2>/dev/null || exit 22; exit 0; }; exit 22 ;;
 esac
 EOS
@@ -171,6 +175,22 @@ refused() { printf '{"error":{"message":"%s","type":"budget_exceeded"}}\n' "$2" 
 # item <slug> <agent> <state> [tags] [model] [started epoch]
 item() { jq -nc --arg s "$1" --arg a "$2" --arg st "$3" --arg t "${4:-}" --arg m "${5:-}" --arg at "$(date -u -d "@${6:-$NOW}" +%FT%TZ)" \
   '{slug: $s, agent: $a, state: $st, tags: $t, model: $m, started: $at}'; }
+
+# queue_items <item json>... -- the queue holds exactly these items (from `item`): claude-acct reads it in process,
+# so they are real item files. A done item is filed under the local day of $NOW.
+queue_items() {
+  local q="$HOME/.agent/queue" it slug state dir
+  rm -rf "$q"
+  for it in "$@"; do
+    slug="$(jq -r .slug <<<"$it")" state="$(jq -r .state <<<"$it")"
+    dir="$q/$state"
+    [ "$state" != done ] || dir="$dir/$(date -d "@$NOW" +%F)"
+    mkdir -p "$dir"
+    jq -r '"slug: \(.slug)\nproject: demo\nmode: oneshot\npriority: high\nfrom: human\nagent: \(.agent)\nqueued: \(.started)\nstarted: \(.started)",
+      (if .tags != "" then "tags: \(.tags)" else empty end), (if .model != "" then "model: \(.model)" else empty end),
+      "---\n\(.slug)"' <<<"$it" > "$dir/20261103-100000-$slug.md"
+  done
+}
 
 # --- long-lived tokens (setup-token) ---------------------------------------------------
 # rbw is a stub over $SANDBOX/vault: one file per entry, the password on line 1, the notes after a

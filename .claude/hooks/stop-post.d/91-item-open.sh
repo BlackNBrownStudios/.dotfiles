@@ -19,9 +19,6 @@
 # whose start has not reached this clone yet reads as running, not as the done copy of an earlier run (ar-9389).
 # Blocks once per turn (stop_hook_active guards the loop), the JSON-on-stdout protocol of
 # 88-ask-filed.sh, with the closes to choose from.
-#
-# Off or report: hook.item-open.MODE (settings set hook.item-open.MODE off --for 2h), read by
-# pre-stop-checks.sh, which runs this script.
 
 set -uo pipefail
 
@@ -69,3 +66,4 @@ jq -n --arg i "$item" '{decision: "block", reason: (
   + "the work is already done: agent-queue drop \($i) --done-by <owner/repo#N> --why \"<what that PR did>\" when a merged PR did it, else agent-queue move \($i) done --status ok --why \"<why it opened no PR>\"; "
   + "a red this run did not cause, or a decision for the human: agent-ask post --task \($i) (one-shot step 7, blocked mode), and end: once this session is gone, reap holds the item on that ask (its row, else queued/).")}'
 exit 0
+# Rust or bash: Bash: glue, a Claude hook that reads its payload and calls our tools as programs | carried by: stays | system: sessions

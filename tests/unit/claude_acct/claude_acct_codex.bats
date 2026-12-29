@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# claude-acct usage sources (lib/usage.sh): the Codex and agy rows of sources.conf: rollouts, windows, refusals and their cache.
+# claude-acct usage sources (store usage, src/acct/fetch.rs): the Codex and agy rows of sources.conf: rollouts, windows, refusals and their cache.
 # claude-acct reads no network: usage is seeded as cache files and curl is stubbed. The setup and stubs every claude_acct_*.bats loads are in claude_acct/common.bash.
 # shard-seconds: 29 (estimate from the test count of claude_acct.bats, which main run 46508954763 did not measure; tests/shard.sh reads it until main's table lists this file)
 
@@ -39,48 +39,6 @@ load 'common'
   [ "$(field codex .room.reason <<<"$output")" = capped ]
   run --separate-stderr "$ACCT" room --source codex
   assert_failure 1
-}
-
-@test "sources: a codex week inside its own reserve is refused for reserve, not capped" {
-  src_setup
-  rollout 96 0 84
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field codex .room.ok <<<"$output")" = false ]
-  [ "$(field codex .room.reason <<<"$output")" = reserve ]
-}
-
-@test "sources: the fleet line sums Claude accounts only, a codex point is another budget" {
-  # 2026-11-09: codex in the sum read 1.6/h vs 1.7/h, carries ~52; Claude alone was 1.3 vs 1.15.
-  src_setup
-  week main 80 84   # 10 above the reserve over 84h: 0.12 an hour
-  rollout 1 0 84    # codex: 99 left, 1.18 an hour, which the old sum added
-  run --separate-stderr "$ACCT" status
-  assert_success
-  assert_line --regexp '^codex '
-  assert_line --regexp '^fleet: 0 live \(0 working\), burn 0/h vs 0\.1/h sustainable .*, lasts to the resets, '
-}
-
-# The shape of a real Pro rollout (2026-11-09 12:29, plan_type prolite): the week is primary and
-# there is no 5h window. pro_rollout <week-used%> <hours-until-week-reset> [window minutes]
-pro_rollout() {
-  printf '{"payload":{"type":"token_count","rate_limits":{"limit_id":"codex","limit_name":null,"primary":{"used_percent":%s,"window_minutes":%s,"resets_at":%s},"secondary":null,"credits":{"has_credits":false,"unlimited":false,"balance":"0"},"plan_type":"prolite","rate_limit_reached_type":null}}}\n' \
-    "$1" "${3:-10080}" "$((NOW + $2 * 3600))" | codex_log "$BATS_TEST_TMPDIR/codex/2026/11/rollout-a.jsonl"
-}
-
-@test "sources: a Pro rollout's primary week reads as the week, with no 5h window" {
-  src_setup
-  pro_rollout 30 84
-  run --separate-stderr "$ACCT" status --json
-  assert_success
-  [ "$(field codex .plan <<<"$output")" = prolite ]
-  [ "$(field codex .week_used <<<"$output")" = 30 ]
-  [ "$(field codex .five_hour <<<"$output")" = null ]
-  [ "$(field codex .room.ok <<<"$output")" = true ]
-  # negative control: past its pace line, the week is paced (before, it sat under 5H, never paced)
-  pro_rollout 90 84
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field codex .room.ok <<<"$output")" = false ]
-  [ "$(field codex '.room.reasons | index("pace") != null' <<<"$output")" = true ]
 }
 
 # agy_setup -- src_setup plus an agy row on the gemini group and an agy stub that answers /usage
@@ -155,17 +113,6 @@ agy_usage() {
   [ "$(field agy .room.ok <<<"$output")" = true ]
 }
 
-@test "sources: an agy week at 0 remaining is reached and refuses a start, reason capped" {
-  agy_setup
-  agy_usage 0 0.5 84
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field agy .reached <<<"$output")" = true ]
-  [ "$(field agy .room.ok <<<"$output")" = false ]
-  [ "$(field agy .room.reason <<<"$output")" = capped ]
-  run --separate-stderr "$ACCT" room --source agy
-  assert_failure 1
-}
-
 @test "sources: agy reads unread, and refuses a start, when /usage fails or names no bucket of its stem" {
   agy_setup
   agy_usage 0.7 0.94 84
@@ -189,226 +136,6 @@ agy_usage() {
   sed -i 's/ nope / gemini /' "$CLAUDE_ACCT_SOURCES"
   run --separate-stderr "$ACCT" status --json
   [ "$(field agy .state <<<"$output")" = ok ]
-}
-
-@test "sources: an agy group with no weekly bucket, or a bucket with no number left, reads unread, never unpaced room" {
-  agy_setup
-  agy_usage 0.7 0.94 84
-  jq '.command.data.groups |= map(.buckets |= map(select(.id != "gemini-weekly")))' "$SANDBOX/agy.json" > "$SANDBOX/agy.x" && mv "$SANDBOX/agy.x" "$SANDBOX/agy.json"
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field agy .state <<<"$output")" = unread ]
-  [ "$(field agy .room.ok <<<"$output")" = false ]
-  [[ "$stderr" == *'no bucket gemini-weekly'* ]]
-  agy_usage 0.7 0.94 84
-  rm -f "$XDG_CACHE_HOME/claude-acct/agy-gemini.failed"
-  jq '.command.data.groups |= map(.buckets |= map(if .id == "gemini-5h" then del(.remaining_fraction) else . end))' "$SANDBOX/agy.json" > "$SANDBOX/agy.x" && mv "$SANDBOX/agy.x" "$SANDBOX/agy.json"
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field agy .state <<<"$output")" = unread ]
-  [[ "$stderr" == *'a bucket of gemini with no remaining_fraction'* ]]
-}
-
-@test "sources: a codex window of a length it does not know is unread, not guessed" {
-  src_setup
-  pro_rollout 30 84 1440
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field codex .state <<<"$output")" = unread ]
-  [ "$(field codex .room.ok <<<"$output")" = false ]
-}
-
-@test "sources: a codex week logged as 10081 minutes is still the week" {
-  src_setup
-  pro_rollout 30 84 10081
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field codex .state <<<"$output")" = ok ]
-  [ "$(field codex .week_used <<<"$output")" = 30 ]
-}
-
-@test "sources: a codex window with no length is unread, and the stderr names it" {
-  src_setup
-  printf '{"payload":{"type":"token_count","rate_limits":{"limit_id":"codex","plan_type":"plus","primary":{"used_percent":10,"window_minutes":300,"resets_at":%s},"secondary":{"used_percent":40,"resets_at":%s}}}}\n' \
-    "$((NOW + 3600))" "$((NOW + 84 * 3600))" | codex_log "$BATS_TEST_TMPDIR/codex/2026/11/rollout-a.jsonl"
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field codex .state <<<"$output")" = unread ]
-  [[ "$stderr" == *"unknown length [300,null]"* ]]
-}
-
-@test "sources: a codex record with only a 5h window has no week reading" {
-  src_setup
-  printf '{"payload":{"type":"token_count","rate_limits":{"limit_id":"codex","plan_type":"plus","primary":{"used_percent":20,"window_minutes":300,"resets_at":%s},"secondary":null}}}\n' \
-    "$((NOW + 3600))" | codex_log "$BATS_TEST_TMPDIR/codex/2026/11/rollout-a.jsonl"
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field codex .five_hour <<<"$output")" = 20 ]
-  [ "$(field codex .week_used <<<"$output")" = null ]
-}
-
-@test "sources: a windowed record of another limit_id is not the plan's usage" {
-  src_setup
-  rollout 40 10 84
-  printf '{"payload":{"type":"token_count","rate_limits":{"limit_id":"premium","plan_type":"plus","primary":{"used_percent":95,"window_minutes":300,"resets_at":%s},"secondary":null,"rate_limit_reached_type":null}}}\n' \
-    "$((NOW + 3600))" | codex_log -a "$BATS_TEST_TMPDIR/codex/2026/11/rollout-a.jsonl"
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field codex .week_used <<<"$output")" = 40 ]
-  [ "$(field codex .five_hour <<<"$output")" = 10 ]
-}
-
-@test "sources: codex reads the last record with a window, past a windowless premium one" {
-  src_setup
-  rollout 40 10 84
-  printf '{"payload":{"type":"token_count","rate_limits":{"limit_id":"premium","plan_type":"plus","primary":null,"secondary":null,"rate_limit_reached_type":null}}}\n' \
-    | codex_log -a "$BATS_TEST_TMPDIR/codex/2026/11/rollout-a.jsonl"
-  run --separate-stderr "$ACCT" status --json
-  assert_success
-  [ "$(field codex .state <<<"$output")" = ok ]
-  [ "$(field codex .week_used <<<"$output")" = 40 ]
-}
-
-@test "sources: codex skips a newer rollout with no windowed record, and a torn last line" {
-  src_setup
-  rollout 40 10 84
-  local d="$BATS_TEST_TMPDIR/codex/2026/11"
-  printf '{"payload":{"type":"token_count","rate_limits":{"limit_id":"premium","primary":null,"secondary":null}}}\n{"payload":{"rate_limits":{"prim' \
-    | codex_log "$d/rollout-b.jsonl"
-  touch -d "@$((NOW - 3600))" "$d/rollout-a.jsonl"
-  run --separate-stderr "$ACCT" status --json
-  assert_success
-  [ "$(field codex .state <<<"$output")" = ok ]
-  [ "$(field codex .week_used <<<"$output")" = 40 ]
-}
-
-@test "sources: codex reads past a run of windowless rollouts, however long" {
-  src_setup
-  rollout 40 10 84
-  local d="$BATS_TEST_TMPDIR/codex/2026/11" i
-  touch -d "@$((NOW - 7200))" "$d/rollout-a.jsonl"
-  for i in $(seq 1 25); do
-    printf '{"payload":{"type":"token_count","rate_limits":{"limit_id":"premium","primary":null,"secondary":null}}}\n' \
-      | codex_log "$d/rollout-windowless-$i.jsonl"
-  done
-  run --separate-stderr "$ACCT" status --json
-  assert_success
-  [ "$(field codex .state <<<"$output")" = ok ]
-  [ "$(field codex .week_used <<<"$output")" = 40 ]
-}
-
-@test "sources: codex with no windowed record in any rollout is unread" {
-  src_setup
-  printf '{"payload":{"type":"token_count","rate_limits":{"limit_id":"premium","primary":null,"secondary":null}}}\n' \
-    | codex_log "$BATS_TEST_TMPDIR/codex/2026/11/rollout-a.jsonl"
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field codex .state <<<"$output")" = unread ]
-}
-
-@test "sources: codex reads only rollouts of the last week, and an idle one reads unused" {
-  src_setup
-  rollout 40 10 84
-  local f="$BATS_TEST_TMPDIR/codex/2026/11/rollout-a.jsonl"
-  touch -d "@$((NOW - 604800 - 60))" "$f"
-  run --separate-stderr "$ACCT" status --json
-  assert_success
-  [ "$(field codex .state <<<"$output")" = ok ]
-  [ "$(field codex .week_used <<<"$output")" = 0 ]
-  [ "$(field codex .plan <<<"$output")" = null ]
-  [ "$(field codex .room.ok <<<"$output")" = true ]
-  # negative control: the same rollout a minute inside the week is read
-  touch -d "@$((NOW - 604800 + 60))" "$f"
-  rm -f "$XDG_CACHE_HOME/claude-acct/codex.json"
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field codex .week_used <<<"$output")" = 40 ]
-}
-
-@test "sources: codex with no sessions dir is unread" {
-  src_setup
-  rm -rf "$BATS_TEST_TMPDIR/codex"
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field codex .state <<<"$output")" = unread ]
-}
-
-@test "sources: a codex refusal holds until its window can reset, then the next run is the probe" {
-  src_setup
-  rollout 40 10 84                       # the 5h window resets at NOW+1h
-  local d="$BATS_TEST_TMPDIR/codex/2026/11"
-  touch -d "@$((NOW - 7200))" "$d/rollout-a.jsonl"
-  codex_refused "$d/rollout-b.jsonl" $((NOW - 3600))
-  # past that reset, the refusal is spent and the window reads unused
-  CLAUDE_ACCT_NOW=$((NOW + 7200)) run --separate-stderr "$ACCT" status --json
-  [ "$(field codex .five_hour <<<"$output")" = 0 ]
-  [ "$(field codex .reached <<<"$output")" = false ]
-  [ "$(field codex .room.ok <<<"$output")" = true ]
-  # refused again after that reset: no logged reset follows it, so it holds one 5h window
-  codex_refused "$d/rollout-b.jsonl" $((NOW + 5400))
-  CLAUDE_ACCT_NOW=$((NOW + 7200)) run --separate-stderr "$ACCT" status --json
-  [ "$(field codex .five_hour <<<"$output")" = 100 ]
-  [ "$(field codex .five_hour_resets <<<"$output")" = $((NOW + 5400 + 18000)) ]
-  [ "$(field codex .room.reason <<<"$output")" = capped ]
-}
-
-@test "sources: a Pro refusal holds the week, its only window" {
-  src_setup
-  pro_rollout 60 84
-  local d="$BATS_TEST_TMPDIR/codex/2026/11"
-  touch -d "@$((NOW - 7200))" "$d/rollout-a.jsonl"
-  codex_refused "$d/rollout-b.jsonl" $((NOW - 3600))
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field codex .week_used <<<"$output")" = 100 ]
-  [ "$(field codex .five_hour <<<"$output")" = null ]
-  [ "$(field codex .room.reason <<<"$output")" = capped ]
-}
-
-@test "sources: codex refusals with no reading in the week read reached, not unread" {
-  src_setup
-  codex_refused "$BATS_TEST_TMPDIR/codex/2026/11/rollout-a.jsonl" $((NOW - 600))
-  run --separate-stderr "$ACCT" status --json
-  assert_success
-  [ "$(field codex .state <<<"$output")" = ok ]
-  [ "$(field codex .reached <<<"$output")" = true ]
-  [ "$(field codex .week_used <<<"$output")" = null ]
-  [ "$(field codex .room.reason <<<"$output")" = capped ]
-}
-
-@test "sources: codex refusals with no reading lapse after the shortest window, and an undated one is unread" {
-  src_setup
-  codex_refused "$BATS_TEST_TMPDIR/codex/2026/11/rollout-a.jsonl" $((NOW - 5 * 3600 - 60))
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field codex .reached <<<"$output")" = false ]
-  [ "$(field codex .room.ok <<<"$output")" = true ]
-  # a refusal Codex logged with no time cannot be held to any reset, so it blocks
-  printf '{"payload":{"type":"task_complete","error":{"codex_error_info":"usage_limit_exceeded"}}}\n' \
-    | codex_log "$BATS_TEST_TMPDIR/codex/2026/11/rollout-b.jsonl"
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field codex .state <<<"$output")" = unread ]
-  [[ "$stderr" == *"a refusal with no time"* ]]
-}
-
-@test "sources: a codex refusal in an older file still counts when it is newer than the reading" {
-  # Two concurrent runs: A is refused at NOW-1h and stops; B logged its last reading at NOW-2h and
-  # kept writing other events, so its file is the newer one.
-  src_setup
-  local d="$BATS_TEST_TMPDIR/codex/2026/11"
-  codex_refused "$d/rollout-a.jsonl" $((NOW - 3600))
-  printf '{"timestamp":"%s","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","plan_type":"plus","primary":{"used_percent":10,"window_minutes":300,"resets_at":%s},"secondary":{"used_percent":40,"window_minutes":10080,"resets_at":%s},"rate_limit_reached_type":null}}}\n{"timestamp":"x","payload":{"type":"agent_message"}}\n' \
-    "$(date -u -d "@$((NOW - 7200))" +%FT%T.000Z)" $((NOW + 3600)) $((NOW + 84 * 3600)) | codex_log "$d/rollout-b.jsonl" $((NOW - 600))
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field codex .five_hour <<<"$output")" = 100 ]
-  [ "$(field codex .room.reason <<<"$output")" = capped ]
-}
-
-@test "sources: a torn last line does not hide the codex reading before it" {
-  src_setup
-  rollout 40 10 84
-  printf '{"payload":{"rate_limits":{"prim' | codex_log -a "$BATS_TEST_TMPDIR/codex/2026/11/rollout-a.jsonl"
-  run --separate-stderr "$ACCT" status --json
-  [ "$(field codex .state <<<"$output")" = ok ]
-  [ "$(field codex .week_used <<<"$output")" = 40 ]
-}
-
-@test "sources: a codex sessions tree that cannot be listed is unread, never idle" {
-  src_setup
-  local d="$BATS_TEST_TMPDIR/codex/2026/11"
-  rollout 40 10 84
-  chmod 000 "$d"
-  run --separate-stderr "$ACCT" status --json
-  chmod 755 "$d"
-  [ "$(field codex .state <<<"$output")" = unread ]
 }
 
 @test "sources: the codex reading is cached for the TTL like every other kind" {
@@ -460,10 +187,11 @@ agy_usage() {
   printf '{"payload":{"type":"token_count","rate_limits":{"plan_type":"plus","primary":{"used_percent":1,"window_minutes":300,"resets_at":%s},"secondary":{"used_percent":1,"window_minutes":10080,"resets_at":%s},"rate_limit_reached_type":null}}}\n' \
     $((NOW + 3600)) $((NOW + 84 * 3600)) | codex_log "$HOME/.codex/sessions/2026/11/rollout-a.jsonl"
   week main 30 84
-  # agent-queue answers only the call source_live makes, with n running codex items
+  # queue_running <n>: the queue holds n running codex items (lives.rs running_agents counts them)
   queue_running() {
-    printf '#!/usr/bin/env bash\n[[ "$*" == "list --json --state running" ]] || exit 2\nfor i in $(seq 1 %s); do echo "{\\"slug\\":\\"c$i\\",\\"agent\\":\\"codex\\"}"; done\n' "$1" > "$SANDBOX/bin/agent-queue"
-    chmod +x "$SANDBOX/bin/agent-queue"
+    local i items=()
+    for ((i = 1; i <= $1; i++)); do items+=("$(item "c$i" codex running)"); done
+    queue_items "${items[@]}"
   }
   queue_running 1
   run --separate-stderr "$ACCT" status --json

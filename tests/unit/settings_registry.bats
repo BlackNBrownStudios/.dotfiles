@@ -13,18 +13,17 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
   REG="$TESTS_DIR/fixtures/settings/settings.json"
-  # shellcheck source=/dev/null
-  source "$REPO_ROOT/.local/lib/settings.sh"
 }
 
 @test "every row has a namespaced key, a known type, its fields, and bounds a value can sit between" {
   run jq -r '
     . as $reg | .settings[] | . as $r
     | [ (if (.key | test("^[a-z][a-z0-9_-]*\\.[A-Za-z0-9_.-]+$")) then empty else "key is not <group>.<NAME>" end),
-        (if (.type | IN("int", "float", "bool", "enum", "list", "locked")) then empty else "type \(.type) is not int, float, bool, enum, list or locked" end),
+        (if (.type | IN("int", "float", "bool", "enum", "list", "model", "locked")) then empty else "type \(.type) is not int, float, bool, enum, list, model or locked" end),
         (["label", "scope", "reader", "description"][] | select(($r[.] // "") == "") | "no \(.)"),
         (if (.description // "") | (length > 80 or test("\n")) then "description is over 80 characters or has a newline: the longer text goes in detail" else empty end),
         (if has("detail") and (.detail // "") == "" then "detail is present but empty" else empty end),
+        (if has("raise_needs_end") and (.raise_needs_end != true or (.type | IN("int", "float") | not)) then "raise_needs_end is only true, on an int or float" else empty end),
         (if (.scope | IN("fleet", "host")) then empty else "scope \(.scope) is not fleet or host" end),
         (if .type == "enum" and ((.values // []) | length) == 0 then "an enum with no values" else empty end),
         (if .min != null and .max != null and .min > .max then "min \(.min) over max \(.max)" else empty end),
@@ -42,7 +41,7 @@ setup() {
   assert_output ''
   run jq -r '[.settings[].key] | group_by(.)[] | select(length > 1) | "\(.[0]) has \(length) rows"' "$REG"
   assert_output ''
-  # a pending entry is a key with * globs and nothing else: settings_covers joins them into one @(a|b) pattern
+  # a pending entry is a key with * globs and nothing else: agent-core settings covers joins them into one @(a|b) pattern
   run jq -r '(.pending // [])[] | select(test("^[a-z][a-z0-9_-]*\\.[A-Za-z0-9_.*-]+$") | not) | "pending \(.): not <group>.<NAME> with * globs"' "$REG"
   assert_success
   assert_output ''
@@ -56,14 +55,6 @@ setup() {
   [[ -z "$bad" ]] || fail "a locked row names a file this repo does not have: $bad"
 }
 
-@test "human.in_loop is one who: human off/on row, off by default, with its reason (ar-8563)" {
-  run jq -r '.settings[] | select(.key == "human.in_loop") | [.type, (.values | join("/")), .who, .default, .rule, ((.detail // .description) | test("Why it is human only"))] | join(" ")' "$REG"
-  assert_success
-  assert_output 'enum off/on human off settings-who-human true'
-  run jq -r '[.settings[] | select(.key | startswith("human."))] | length' "$REG"
-  assert_output 1
-}
-
 @test "every pace.conf line has a pace.* row and every pace.* row a pace.conf line" {
   local conf="$REPO_ROOT/$(jq -r '.confs.pace.path' "$REG")"
   run diff <(sed -n 's/^\([A-Z][A-Z0-9_]*\)=.*/pace.\1/p' "$conf" | sort) \
@@ -75,50 +66,9 @@ setup() {
   assert_failure
 }
 
-# The dispatch group: its conf is the stowed fleet-dispatch.conf (private), whose test copy is the fixture the sandbox
-# points DISPATCH_CONF at; the private repo's CI checks the real one. The five space-separated word lists have no
-# registry type, so they stay conf lines with no row.
-DISPATCH_CONF_ONLY='DISPATCH_CLEANUP_PROJECTS DISPATCH_PROFILES DISPATCH_ROLLUP_BOARD DISPATCH_ROLLUP_TAGS'
-
-dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' '\n' <<<"$DISPATCH_CONF_ONLY") | sed 's/^DISPATCH_/dispatch./' | sort -u; }
-
-@test "every DISPATCH_ line of fleet-dispatch.conf but the word lists has a dispatch.* row, and every row a line" {
-  local conf="$DISPATCH_CONF"
-  [[ -z "${SETTINGS_PRIVATE_REPO:-}" ]] || conf="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
-  [ "$(jq -r '.confs.dispatch.prefix' "$REG")" = DISPATCH_ ]
-  run diff <(dispatch_lines "$conf") <(jq -r '.settings[] | select(.conf == "dispatch") | .key' "$REG" | sort)
-  assert_success
-  # negative control: a conf line with no row is caught
-  run diff <({ cat "$conf"; echo DISPATCH_NEW_KNOB=1; } | dispatch_lines /dev/stdin) <(jq -r '.settings[] | select(.conf == "dispatch") | .key' "$REG" | sort)
-  assert_failure
-}
-
-@test "every kinds.json kind has a kinds.<kind>.enabled row and every row a kind; the json confs are marked json" {
-  run diff <(jq -r 'keys[] | "kinds.\(.).enabled"' "$REPO_ROOT/.config/fleet-dispatch/kinds.json" | sort) \
-    <(jq -r '.settings[] | select(.conf == "kinds") | .key' "$REG" | sort)
-  assert_success
-  [ "$(jq -r '[.confs.kinds.json, .confs.classes.json, .confs.workers.json] | map(tostring) | join(" ")' "$REG")" = "true true true" ]
-}
-
-# classes.json: its top-level numbers and, per class, share and (where the class has one) min_live; workers.json:
-# each worker's max_tier. A row's `path` names the element, an array's by its `name`.
-classes_keys() {
-  jq -r '"classes.on", "classes.window_days", "classes.starve_days",
-    (.classes[] | .name as $n | "classes.\($n).share", (select(.min_live != null) | "classes.\($n).min_live"))' "$REPO_ROOT/.config/fleet-dispatch/classes.json" | sort
-}
-
-@test "every class of classes.json has its share row (and min_live row when it sets one), every worker its max_tier row, and no row is left over" {
-  run diff <(classes_keys) <(jq -r '.settings[] | select(.conf == "classes") | .key' "$REG" | sort)
-  assert_success
-  run diff <(jq -r 'to_entries[] | select(.value.max_tier != null) | "workers.\(.key).max_tier"' "$REPO_ROOT/.config/fleet-dispatch/workers.json" | sort) \
-    <(jq -r '.settings[] | select(.conf == "workers") | .key' "$REG" | sort)
-  assert_success
-  # a per-class row names its path, which is its key
-  run jq -r '.settings[] | select(.conf == "classes" and (.key | split(".") | length) == 3) | select(.path != .key) | "\(.key): path \(.path)"' "$REG"
+@test "a source, class, kind, worker or model lane has no registry row: its own file is the one home of its values" {
+  run jq -r '[.settings[], (.confs | keys[] | {key: "\(.).", conf: .}) | select((.key | split(".")[0]) | IN("source", "classes", "kinds", "workers", "human", "model")) | .key] | join(" ")' "$REG"
   assert_output ''
-  # negative control: a class with no row is caught
-  run diff <({ classes_keys; echo classes.newclass.share; } | sort) <(jq -r '.settings[] | select(.conf == "classes") | .key' "$REG" | sort)
-  assert_failure
 }
 
 # The runner group: its confs are the private agents/*.conf, which this repo's CI cannot see, so the
@@ -133,18 +83,18 @@ classes_keys() {
   assert_output ''
 }
 
-@test "every runner conf has a runner.<id>.ENABLED row, and a row has a conf iff the conf has the line" {
+# A runner's ENABLED needs no row (any runner with a conf has the switch): a row is one the Settings page lists.
+@test "a runner.<id>.ENABLED row is of a runner with a conf, and names the conf iff the conf has the line" {
   [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
-  local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" c id bad=""
-  for c in "$dir"/*.conf; do
-    id=$(basename "$c" .conf)
-    jq -e --arg k "runner.$id.ENABLED" '.settings[] | select(.key == $k)' "$REG" >/dev/null || { bad+="$id has no ENABLED row"$'\n'; continue; }
-    if grep -q '^ENABLED=' "$c"; then
-      [[ "$(jq -r --arg k "runner.$id.ENABLED" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" == runner ]] || bad+="$id has an ENABLED line but its row has no conf"$'\n'
+  local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" id conf bad=""
+  while read -r id conf; do
+    if [[ ! -f "$dir/$id.conf" ]]; then bad+="$id has an ENABLED row and no conf"$'\n'
+    elif grep -q '^ENABLED=' "$dir/$id.conf"; then
+      [[ "$conf" == runner ]] || bad+="$id has an ENABLED line but its row has no conf"$'\n'
     else
-      [[ "$(jq -r --arg k "runner.$id.ENABLED" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" == "" ]] || bad+="$id has no ENABLED line but its row names the conf"$'\n'
+      [[ -z "$conf" ]] || bad+="$id has no ENABLED line but its row names the conf"$'\n'
     fi
-  done
+  done < <(jq -r '.settings[] | select(.key | test("^runner\\.[^.]+\\.ENABLED$")) | "\(.key | split(".")[1]) \(.conf // "")"' "$REG")
   [[ -z "$bad" ]] || fail "$bad"
 }
 
@@ -179,82 +129,68 @@ classes_keys() {
     export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" AGENTCTL_KPI_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl" DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
     export MODEL_LANE_YAML="$SETTINGS_PRIVATE_REPO/.claude/skills/ops/model-lane/lanes.yaml"
   else runner_confs=0; fi
-  # classes.*, workers.* and kinds.*.enabled read the repo's own files, not the sandbox's tier3-only classes copy
-  export DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json" DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json" DISPATCH_WORKERS="$REPO_ROOT/.config/fleet-dispatch/workers.json"
+  # classes.* reads the repo's own file, not the sandbox's tier3-only classes copy
+  export DISPATCH_CLASSES="$REPO_ROOT/.config/fleet-dispatch/classes.json"
   while IFS= read -r k; do
     # the kpi conf (the KPI thresholds file) and the model conf (model-lane's lanes.yaml) are private too
     [[ "$runner_confs" == 1 || ( "$k" != runner.* && ! "$(jq -r --arg k "$k" '.settings[] | select(.key == $k) | .conf // ""' "$REG")" =~ ^(kpi|model)$ ) ]] || continue
     # a locked row has no default: it is never set
-    ! settings_locked "$k" || continue
-    why=$(settings_check "$k" "$(settings_default "$k")") || bad+="$k: $why"$'\n'
-  done < <(settings_keys)
+    ! agent-core settings locked "$k" || continue
+    why=$(agent-core settings check "$k" "$(agent-core settings default "$k")") || bad+="$k: $why"$'\n'
+  done < <(agent-core settings keys)
   [[ -z "$bad" ]] || fail "$bad"
-  [ "$(settings_keys | wc -l)" -eq "$(jq '.settings | length' "$REG")" ]
-}
-
-@test "session.KEEP_HAND_OPEN defaults to false: a stay or chat session closes once its work is queued (ar-8545)" {
-  [ "$(settings_default session.KEEP_HAND_OPEN)" = false ]
+  [ "$(agent-core settings keys | wc -l)" -eq "$(jq '.settings | length' "$REG")" ]
 }
 
 @test "the fixture is the private registry, byte for byte" {
   [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO; queue-doc.yml runs it)"
-  run cmp "$REG" "$SETTINGS_PRIVATE_REPO/.config/agentctl/settings.json"
+  # diff, not cmp: every drifted row is in the output, so agent-land's overlay gate reads more drift as a new red (ar-11865).
+  run diff "$REG" "$SETTINGS_PRIVATE_REPO/.config/agentctl/settings.json"
   assert_success
 }
 
-# The private half of settings_coverage.bats (which checks the public surfaces): every runner conf line and every
-# KPI bar has a registry row, settable or locked, or an entry in the registry's `pending` list, and each pending
-# runner or kpi entry still matches a line with no row, so the list only shrinks.
+# The surfaces settings cover (settings.md, "Coverage"): every runner conf line has a
+# registry row, settable or locked, or an entry in the registry's `pending` list, and each pending runner
+# entry still matches a line with no row, so the list only shrinks. The KPI bars are no surface: their
+# one home is kpi-thresholds, changed by a PR (ar-11681); nor are fleet-dispatch's DISPATCH_ lines, read as conf
+# lines whether or not a row names them (P4, ar-11760).
 
 # private_surfaces -> one line per private switch, `<key> <file>:<name>`: each agents/*.conf line as
-# runner.<id>.<NAME> (a fleet-dispatch DISPATCH_ line as dispatch.<NAME>) and each kpi-thresholds bar as
-# kpi.<name>. The key is what a pending entry names; the file:name is what a row's conf resolves to.
+# runner.<id>.<NAME>, a fleet-dispatch DISPATCH_ line left out. The key is what a pending entry names; the
+# file:name is what a row's conf resolves to.
 private_surfaces() {
   local dir="$SETTINGS_PRIVATE_REPO/.config/agentctl" c id k pre
   pre=$(jq -r '.confs.dispatch.prefix' "$REG")
   for c in "$dir"/agents/*.conf; do
     id=$(basename "$c" .conf)
     for k in $(grep -oE '^[A-Z_][A-Z0-9_]*=' "$c" | tr -d =); do
-      if [[ "$id" == fleet-dispatch && "$k" == "$pre"* ]]; then echo "dispatch.${k#"$pre"} $c:$k"
-      else echo "runner.$id.$k $c:$k"; fi
+      [[ "$id" == fleet-dispatch && "$k" == "$pre"* ]] || echo "runner.$id.$k $c:$k"
     done
   done
-  for k in $(grep -oE '^[a-z][a-z0-9_]*=' "$dir/kpi-thresholds" | tr -d =); do echo "kpi.$k $dir/kpi-thresholds:$k"; done
 }
 
-@test "every runner conf line and KPI bar has a row or a pending entry, and no pending runner or kpi entry is stale" {
+@test "every runner conf line has a row or a pending entry, and no pending runner entry is stale" {
   [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
   export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" AGENTCTL_KPI_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl" DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
   local s at k n p bad="" uncovered=""
   local -A rows=()
-  # a row covers the conf line its default resolves to, whatever its group (notify.buzzes_per_day_max
-  # is the kpi bar buzzes_per_day_max); a runner ENABLED row with a registry default covers by its key.
+  # a row covers the conf line its default resolves to, whatever its group; a runner ENABLED row with a
+  # registry default covers by its key.
   # A set, looked up once per surface: under bats each shell command is costly.
   while IFS= read -r k; do
-    n=$(settings_conf_name "$k")
-    if [[ -n "$n" ]]; then rows["$(settings_conf_file "$k"):$n"]=1; fi
-  done < <(settings_keys)
+    n=$(agent-core settings conf-name "$k")
+    if [[ -n "$n" ]]; then rows["$(agent-core settings conf-file "$k"):$n"]=1; fi
+  done < <(agent-core settings keys)
   while read -r s at; do
-    if settings_has "$s" || [[ -n "${rows[$at]-}" ]]; then continue; fi
+    if agent-core settings has "$s" || [[ -n "${rows[$at]-}" ]]; then continue; fi
     uncovered+="$s"$'\n'
-    settings_covers "$s" || bad+="$s has no registry row and no pending entry"$'\n'
+    agent-core settings covers "$s" || bad+="$s has no registry row and no pending entry"$'\n'
   done < <(private_surfaces | sort -u)
   [[ -z "$bad" ]] || fail "$bad(add the row, or while its phase is open a pending entry, in the registry)"
   while IFS= read -r p; do
     grep -qx -- "$(sed 's/[.]/\\./g; s/\*/.*/g' <<<"$p")" <<<"$uncovered" || bad+="pending $p matches no conf line without a row: delete it"$'\n'
-  done < <(jq -r '.pending[] | select(startswith("runner.") or startswith("kpi.") or startswith("dispatch."))' "$REG")
+  done < <(jq -r '.pending[] | select(startswith("runner."))' "$REG")
   [[ -z "$bad" ]] || fail "$bad"
-}
-
-# The model group (P14): each lane of model-lane's lanes.yaml that runs a trial split has its model.TRIAL_SHARE row, so a
-# lane added with a trial_share is settable too (the default check above proves each row's path is a line the file has).
-@test "every lanes.yaml lane with a trial_share has its model.TRIAL_SHARE.<lane> row" {
-  [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
-  local lane bad=""
-  while IFS= read -r lane; do
-    jq -e --arg k "model.TRIAL_SHARE.$lane" '.settings[] | select(.key == $k and .conf == "model")' "$REG" >/dev/null || bad+="$lane "
-  done < <(python3 -I -c 'import sys, yaml; [print(k) for k, v in yaml.safe_load(open(sys.argv[1]))["lanes"].items() if "trial_share" in v]' "$SETTINGS_PRIVATE_REPO/.claude/skills/ops/model-lane/lanes.yaml")
-  [[ -z "$bad" ]] || fail "lanes with a trial_share and no model.TRIAL_SHARE row: $bad"
 }
 
 # A locked row is a safety switch under an invariant rule or a tuned bar under a provisional one (model-lane's promote

@@ -350,18 +350,21 @@ impl Need {
     }
 
     /// Whether the daily Decisions batch lists it, and Needs you and the needs pager leave it
-    /// out: an ask the judge levelled below critical (`Ask::batchable`), or a session waiting on
-    /// a plan approval. What is not a decision waits on the human today.
+    /// out: an ask the judge levelled below critical (`Ask::batchable`) that holds no idle epic, or a
+    /// session waiting on a plan approval. What is not a decision waits on the human today.
     pub fn is_decision(&self) -> bool {
         match self.kind {
-            Kind::Ask => self.ask.as_ref().is_some_and(boards::Ask::batchable),
+            Kind::Ask => {
+                self.ask.as_ref().is_some_and(boards::Ask::batchable)
+                    && self.score.as_ref().is_none_or(|s| s.epic.is_none())
+            }
             Kind::Session => self.need == NeedKind::Plan,
             _ => false,
         }
     }
 
     /// Whether the needs pager may page it: an ask that is not a decision and holds a session,
-    /// a queue item or later work, or any other row that is not a decision (a session at a
+    /// a queue item, an idle epic or later work, or any other row that is not a decision (a session at a
     /// dialog, a queue item). A decision waits for the briefing's daily batch.
     pub fn pages(&self) -> bool {
         match self.kind {
@@ -768,7 +771,7 @@ fn parked_of(state: &Value) -> Vec<Parked> {
             id: str_of(a, "id").into(),
             project: str_of(a, "project").into(),
             parked_until: str_of(a, "parked_until").into(),
-            title: crate::display::Shown::title(str_of(a, "question")),
+            title: boards::Ask::deserialize(a).map_or_else(|e| unreadable(&e), |a| a.title),
         })
         .collect();
     out.sort_by(|a, b| a.parked_until.cmp(&b.parked_until));
@@ -956,8 +959,13 @@ pub fn running(state: &Value, q: &Queue, board: Option<&Feed>) -> Vec<Running> {
         .collect()
 }
 
-/// One pending ask's row: its record rides along as `ask`, the card's source. The queued item it
-/// holds (`item`) shows here, first in `holds`, and nowhere else.
+/// What an ask that is no `boards::Ask` shows for its question: why, never a blank.
+fn unreadable(e: &serde_json::Error) -> Shown {
+    Shown::note(&format!("This ask could not be read: {e}"))
+}
+
+/// One pending ask's row: its record rides along as `ask`, the source of the card and of the row's
+/// words. The queued item it holds (`item`) shows here, first in `holds`, and nowhere else.
 fn ask_need(
     a: &Value,
     item: Option<&Item>,
@@ -968,18 +976,21 @@ fn ask_need(
     if let Some(i) = item.filter(|i| i.state == State::Queued) {
         score.holding(&i.slug);
     }
-    let recommend = str_of(a, "recommend");
+    let ask = boards::Ask::deserialize(a);
+    let text = (ask.as_ref()).map_or_else(unreadable, |a| a.question.clone());
+    let ask = ask.ok();
+    let recommend = ask.as_ref().map_or("", |a| a.recommended.as_str());
     Need {
         queue_item: item.map(|i| i.slug.clone()),
         kind: Kind::Ask,
         need: NeedKind::Ask,
         rank: 0,
-        ask: boards::Ask::deserialize(a).ok(),
         project: str_of(a, "project").into(),
-        text: Shown::note(&short(str_of(a, "question"))),
+        text,
         id: str_of(a, "id").into(),
         score: Some(score),
         recommend: (!recommend.is_empty()).then(|| Shown::note(recommend)),
+        ask,
         target,
         since,
     }
@@ -1095,18 +1106,41 @@ impl Home {
 /// the board feed and, when asked, infra, the slow one, read beside the others.
 pub fn gather(with_infra: bool) -> (Value, Queue, Result<Feed, String>, Option<Infra>) {
     use crate::session_actions::System;
-    let state = boards::state(&boards::fleet_state(), &System);
-    std::thread::scope(|s| {
+    let mut state = boards::state(&boards::fleet_state(), &System);
+    let (queue, board, infra, holds) = std::thread::scope(|s| {
         let infra = with_infra.then(|| s.spawn(crate::infra::gather));
+        let holds = s.spawn(|| epic_holds(&System));
         let queue = Queue::read(&System);
         let board = crate::tasks::feed(&System);
         (
-            state,
             queue,
             board,
             infra.map(|i| i.join().unwrap_or_default()),
+            holds.join().unwrap_or_default(),
         )
-    })
+    });
+    if state.is_object() {
+        state["epic_holds"] = serde_json::to_value(holds).unwrap_or_default();
+    }
+    (state, queue, board, infra)
+}
+
+/// The asks that block an epic idle past `kpi.epic_idle_h_max` (`epics::idle_asks`), for the
+/// state's `epic_holds`. A read that fails holds nothing: the ask stays a decision, as before.
+fn epic_holds(runner: &dyn crate::session_actions::Runner) -> Vec<crate::epics::IdleAsk> {
+    let max = runner
+        .run(&[
+            "settings".into(),
+            "get".into(),
+            "kpi.epic_idle_h_max".into(),
+        ])
+        .ok()
+        .and_then(|t| t.trim().parse::<f64>().ok());
+    let chains = crate::epics::all(runner);
+    match (max, chains) {
+        (Some(m), Ok(c)) => crate::epics::idle_asks(&c, m),
+        _ => Vec::new(),
+    }
 }
 
 /// The Hold rows of `state["holds"]` (`signals::join`: the standing holds the human set), one a
@@ -1137,6 +1171,28 @@ fn hold_needs(state: &Value) -> Vec<Need> {
     .collect()
 }
 
+/// What the state document could not say, and what is not shown for it. `boards::state` joins the
+/// live asks to the document, so with none it read no ask.
+fn unread_sources(state: Option<&Value>) -> Vec<String> {
+    let Some(state) = state else {
+        return Vec::new();
+    };
+    if !state.is_object() {
+        return vec!["agent-ask was not read, so no asks are shown".into()];
+    }
+    let said = |u: &str| {
+        let what = match u {
+            "ntfy" => "no janitor lines are shown",
+            "agentctl" => "no budget stops are shown",
+            "holds" => "no standing holds are shown",
+            _ => return None,
+        };
+        Some(format!("{u} could not be read, so {what}"))
+    };
+    let unread = state["unreadable"].as_array().into_iter().flatten();
+    unread.filter_map(Value::as_str).filter_map(said).collect()
+}
+
 /// Home from fleet-sessions' `state.json` (null when missing), the queue, the board feed,
 /// and infra: NEEDS YOU in `needs` order, the vitals and the chips.
 pub fn build(
@@ -1159,21 +1215,10 @@ pub fn build(
             r.words("fleet state")
         )),
     }
-    let state = state.unwrap_or(&Value::Null);
-    for u in state["unreadable"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
-        let what = match u {
-            "ntfy" => "no janitor lines are shown",
-            "agentctl" => "no budget stops are shown",
-            "holds" => "no standing holds are shown",
-            _ => continue,
-        };
-        h.errors.note(format!("{u} could not be read, so {what}"));
+    for e in unread_sources(state) {
+        h.errors.note(e);
     }
+    let state = state.unwrap_or(&Value::Null);
     if let Some(Err(e)) = board {
         h.errors
             .note(format!("{e}, so no human-sheet rows are shown"));
@@ -1204,6 +1249,8 @@ pub fn build(
     h
 }
 
+#[cfg(test)]
+mod bench_tests;
 #[cfg(test)]
 mod parked_tests;
 #[cfg(test)]

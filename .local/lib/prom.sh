@@ -1,7 +1,8 @@
 # shellcheck shell=bash disable=SC2034  # PROM_URL and W are for the scripts that source this
 # prom.sh - the one bash Prometheus reader, for the waybar load, health and trader chips
-# (.config/waybar/load.sh, health.sh, trader.sh) and the fleet scripts. The hub board
-# is Rust (.local/src/hub-tui) and reads through hub-core's prom module.
+# (.config/waybar/load.sh, health.sh, trader.sh) and the fleet scripts. Its functions are
+# wrappers over `agent-core prom <verb>` (agent_core::prom, .local/src/agent-core/src/prom.rs),
+# the reader hub-core and the shepherd call in process; tests/unit/prom_lib.bats holds them to it.
 #
 # All of them draw the cc:* recording rules and runner-exporter series (home-config
 # apps/monitoring/prometheus-rules-command-center.yaml, apps/github-runner-exporter), so
@@ -13,63 +14,47 @@
 # from the private overlay):
 #   CC_PROM_URL=https://prometheus.your.lan
 #   CC_GRAFANA_URL=https://grafana.your.lan/d/kb-ci-runners   a dashboard link; the boards link from its base
-#   CC_KUBE_CONTEXT, CC_VM_SERVICE                             VictoriaMetrics for reads over days (vm_q)
+#   CC_VM_URL=https://vm.your.tailnet                          VictoriaMetrics for reads over days (vm_q)
 
 # shellcheck source=/dev/null
 [ -r "$HOME/.config/command-center/env" ] && . "$HOME/.config/command-center/env"
 PROM_URL="${CC_PROM_URL:-https://prometheus.example.com}"
-# uri_enc for vm_q. A zsh caller has no BASH_SOURCE, and there $0 is the sourced file.
-# shellcheck source=fmt.sh
-. "$(dirname "${BASH_SOURCE[0]:-$0}")/fmt.sh"
 
 # Scrape-target labels, stripped so two exporter pods during a rollout read as one row.
 W='max without (instance, pod, job, namespace, service, endpoint, container)'
 
+# The agent-core beside this lib (its checkout's .local/bin link to the release build), never PATH's,
+# so a bar module or unit whose PATH lacks ~/.local/bin still reads, and a worktree reads its own
+# build. Found once at source time: zsh has no BASH_SOURCE, and a sourced file's $0 is its path there.
+_PROM_CORE="$(readlink -f "${BASH_SOURCE[0]:-$0}")"
+_PROM_CORE="${_PROM_CORE%/*/*}/bin/agent-core"
+
+# _prom_core <verb> <args...>: `agent-core prom <verb>` on this shell's endpoints (the env file above
+# sets them as shell variables, so they are handed over), rc 127 with the build command when it is
+# not built: never a silent fallback.
+_prom_core() {
+  [ -x "$_PROM_CORE" ] || {
+    echo "prom.sh: $_PROM_CORE is not built; build it: cargo build --release --manifest-path ${_PROM_CORE%/*/*}/src/fleet/Cargo.toml --bin agent-core" >&2
+    return 127
+  }
+  CC_PROM_URL="$PROM_URL" CC_VM_URL="${CC_VM_URL:-}" PROM_TIMEOUT="${PROM_TIMEOUT:-}" "$_PROM_CORE" prom "$@"
+}
+
 # prom_label_re <json array> -> its values as one PromQL `=~` alternation, each cut to [A-Za-z0-9_-] so
-# config text cannot break out of the matcher; nothing for no value or a malformed array.
-prom_label_re() {
-  jq -r 'map(tostring | gsub("[^A-Za-z0-9_-]"; "") | select(. != "")) | join("|")' <<<"$1" 2>/dev/null
-}
+# config text cannot break out of the matcher; nothing for a malformed array.
+prom_label_re() { _prom_core label-re "$1"; }
 
-# _prom_get <api path> <curl args...> -> the raw /api/v1/<path> JSON, or rc 1 when it did not answer
-# success. PROM_TIMEOUT: the board waits 10s; a bar module sets less, so a dead endpoint cannot
-# stall the bar.
-_prom_get() {
-  local api=$1 out; shift   # not `path`: zsh ties $path to PATH, so a zsh caller lost curl
-  out="$(curl -sf -m "${PROM_TIMEOUT:-10}" -G "$PROM_URL/api/v1/$api" "$@" 2>/dev/null)" || return 1
-  [ "$(jq -r .status <<< "$out" 2>/dev/null)" = success ] || return 1
-  printf '%s' "$out"
-}
+# prom_q <promql> [epoch] -> an instant query's JSON, or rc 1 when it did not answer success.
+# PROM_TIMEOUT: the board waits 10s; a bar module sets less, so a dead endpoint cannot stall the bar.
+prom_q() { _prom_core q "$@"; }
 
-# prom_q <promql> [epoch] -> an instant query's JSON.
-prom_q() { _prom_get query --data-urlencode "query=$1" ${2:+--data-urlencode "time=$2"}; }
-
-# vm_q <promql> [epoch] -> an instant query's JSON from VictoriaMetrics, or rc 1 when it did not answer
-# success. Prometheus keeps about 52 h (its retentionSize evicts first), so a read over days goes here:
-# VM holds every remote-written series for 2y. It has no ingress, so this goes through the API server's
-# service proxy as hub-core's prom::vm does: CC_KUBE_CONTEXT and CC_VM_SERVICE (namespace/name:port) in
-# the env file above. With no kubeconfig (any host but the workstation) it is unreadable.
-vm_q() {
-  local svc="${CC_VM_SERVICE:-}" ns name port out
-  [[ "$svc" =~ ^([a-z0-9-]+)/([a-z0-9-]+):([0-9]+)$ ]] && [ -n "${CC_KUBE_CONTEXT:-}" ] || return 1
-  ns=${BASH_REMATCH[1]} name=${BASH_REMATCH[2]} port=${BASH_REMATCH[3]}
-  out="$(kubectl --context "$CC_KUBE_CONTEXT" --request-timeout="${PROM_TIMEOUT:-10}s" get --raw \
-    "/api/v1/namespaces/$ns/services/$name:$port/proxy/api/v1/query?query=$(uri_enc "$1")${2:+&time=$2}" 2>/dev/null)" || return 1
-  [ "$(jq -r .status <<< "$out" 2>/dev/null)" = success ] || return 1
-  printf '%s' "$out"
-}
+# vm_q <promql> [epoch] -> an instant query's JSON from VictoriaMetrics (CC_VM_URL), which holds every
+# remote-written series for 2y where Prometheus keeps about 52 h; rc 1 with none set.
+vm_q() { _prom_core vm "$@"; }
 
 # prom_range <promql> <start> <end> <step> -> a range query's JSON (epochs, step in seconds).
-prom_range() {
-  _prom_get query_range --data-urlencode "query=$1" --data-urlencode "start=$2" --data-urlencode "end=$3" --data-urlencode "step=$4"
-}
+prom_range() { _prom_core range "$@"; }
 
 # prom_dur <seconds> -> 45s, 36m, 2h28m, 3d4h; - for anything that is not a number.
-prom_dur() {
-  local s="${1%%.*}"
-  [[ "$s" =~ ^[0-9]+$ ]] || { printf -- '-'; return; }
-  if (( s < 60 )); then printf '%ds' "$s"
-  elif (( s < 3600 )); then printf '%dm' $((s / 60))
-  elif (( s < 86400 )); then printf '%dh%02dm' $((s / 3600)) $((s % 3600 / 60))
-  else printf '%dd%dh' $((s / 86400)) $((s % 86400 / 3600)); fi
-}
+prom_dur() { _prom_core dur "$1"; }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: telemetry

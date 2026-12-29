@@ -9,8 +9,9 @@
   "stacks": {
     "bats": {
       "tests": "^tests/.*\\.bats$",
-      "lay": "^tests/(?!vendor/)",
-      "name": "^@test \"(?<n>[^\"$`\\\\]+)\" \\{",
+      "lay": "^tests/",
+      "skip": "^tests/vendor/",
+      "name": "^@test \"([^\"$`\\\\]+)\" \\{",
       "cmd": ["tests/vendor/bats-core/bin/bats", "-f", "{filter}", "{tests}"]
     }
   }

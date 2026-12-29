@@ -17,3 +17,4 @@ elif [[ "$os" == "Linux" ]]; then
 else
   echo "Unsupported operating system."
 fi
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

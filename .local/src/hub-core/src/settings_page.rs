@@ -3,8 +3,8 @@
 //! override has outlived `stale_days`, and the bounds a typed editor needs; and a key's history,
 //! or the newest changes of every key. Both come from the `settings` CLI (`settings --json`,
 //! `settings history [KEY] --json`), the same
-//! read `settings_get` answers from, so the page shows the value the readers act on. The writers
-//! are `settings::set_argv` and `settings::end_argv` (run by `set_item` and `end_item`); this module only words what to draw, once for agent-web
+//! read `agent-core settings get` answers from, so the page shows the value the readers act on. The writers
+//! are `settings::set_argv` and `settings::end_argv` (run by the action table's `setting-set` and `setting-end` rows); this module only words what to draw, once for agent-web
 //! and the hub TUI.
 
 use std::borrow::Cow;
@@ -23,23 +23,15 @@ use crate::settings::{at, source_text, text, Row, Setting, Settings};
 /// giant list"). A group listed nowhere is its own section, its id with a capital, after these;
 /// the locked rows are one section whatever their group's.
 pub const SECTIONS: &[(&str, &str, &[&str])] = &[
-    ("human", "Human in loop", &["human"]),
-    ("capacity", "Capacity", &["pace", "source", "gh"]),
+    ("capacity", "Capacity", &["pace", "gh"]),
     ("runners", "Runners", &["runner"]),
-    ("hooks", "Hooks", &["hook"]),
     (
         "sessions",
         "Sessions and landing",
-        &[
-            "session", "land", "workers", "propose", "notify", "settings",
-        ],
+        &["session", "land", "propose", "notify", "settings"],
     ),
-    ("models", "Models and CI", &["model", "ci"]),
-    ("kpi", "KPI bars", &["kpi"]),
     ("queue", "Queue", &["queue"]),
     ("dispatch", "Dispatch", &["dispatch"]),
-    ("classes", "Class mix", &["classes"]),
-    ("kinds", "Row kinds", &["kinds"]),
     // `locked` is no registry group: every locked row comes here, whatever its key's
     ("locked", "Locked", &["locked"]),
 ];
@@ -51,11 +43,7 @@ pub const INTAKE_GROUPS: &[&str] = &["queue"];
 /// The registry groups Flow's dispatch link draws: what fleet-dispatch reads to pick and start a row
 /// (2026-12-07, the human: dispatch's controls go where intake's went). Every other group is
 /// Settings' Fleet.
-pub const DISPATCH_GROUPS: &[&str] = &["dispatch", "classes", "kinds"];
-
-/// The sections Settings' Bars inner tab draws: the scorecard's bars, targets the work is held to
-/// rather than controls the fleet runs on, so they no longer fill half of Fleet.
-pub const BARS_GROUPS: &[&str] = &["kpi"];
+pub const DISPATCH_GROUPS: &[&str] = &["dispatch"];
 
 /// One entry of a setting's schedule, worded: the value, when it runs, who set it and its state.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -152,7 +140,7 @@ pub struct Group {
     pub title: Shown,
     pub items: Vec<Item>,
     /// Where it is drawn: `intake` (`INTAKE_GROUPS`) or `dispatch` (`DISPATCH_GROUPS`), each a Flow
-    /// link's panel, `bars` (`BARS_GROUPS`), Settings' Bars, or `fleet`, Settings' Fleet.
+    /// link's panel, or `fleet`, Settings' Fleet.
     pub inner: Cow<'static, str>,
 }
 
@@ -186,12 +174,8 @@ pub struct ProjectRow {
     pub intake: Cow<'static, str>,
     /// `on` or `off`: inbox-triage leaves an off project's inbox lines waiting.
     pub inbox: Cow<'static, str>,
-    /// One of `projects::dispatch_words`: dispatch starts none of an off project's rows, only the
-    /// core rows of a core project, and a backfill project's only once no other board has a row
-    /// that qualifies.
+    /// One of `projects::dispatch_words`: dispatch starts none of an off project's rows.
     pub dispatch: Cow<'static, str>,
-    /// The most of the starts dispatch gives it, in percent; none with no cap.
-    pub share: Option<u32>,
     /// `focus` while the page carries a live `#prio/focus`, else `normal`.
     pub prio: Cow<'static, str>,
     /// When the focus ends (`MM-DD HH:MM`), while `prio` is focus.
@@ -486,14 +470,12 @@ pub fn page(s: Result<Settings, String>) -> Page {
     }
 }
 
-/// Where a section is drawn ([`Group::inner`]): a Flow link's panel, Settings' Bars, or Fleet.
+/// Where a section is drawn ([`Group::inner`]): a Flow link's panel or Settings' Fleet.
 pub fn inner_of(section: &str) -> &'static str {
     if INTAKE_GROUPS.contains(&section) {
         "intake"
     } else if DISPATCH_GROUPS.contains(&section) {
         "dispatch"
-    } else if BARS_GROUPS.contains(&section) {
-        "bars"
     } else {
         "fleet"
     }
@@ -532,7 +514,6 @@ pub fn projects_group(stats: Result<Vec<Stats>, String>) -> ProjectsGroup {
                     .copied()
                     .unwrap_or("on")
                     .into(),
-                share: s.share,
                 prio: if s.prio == "focus" {
                     "focus".into()
                 } else {
@@ -571,45 +552,6 @@ pub fn read_fleet(runner: &dyn Runner) -> Page {
 /// The projects group alone, from its own read of `notes projects --stats --json`.
 pub fn read_projects(runner: &dyn Runner) -> ProjectsGroup {
     projects_group(crate::projects::stats(runner))
-}
-
-/// One key's item as `settings --json --group <its group>` holds it now.
-fn fresh_item(runner: &dyn Runner, group: &str, key: &str) -> Result<Item, String> {
-    let p = page(crate::settings::read_group(runner, group));
-    if let Some(e) = p.error {
-        return Err(e.full().to_string());
-    }
-    p.groups
-        .into_iter()
-        .flat_map(|g| g.items)
-        .find(|i| i.key == key)
-        .ok_or_else(|| format!("{key} is not in the {group} group"))
-}
-
-fn group_of(s: &crate::settings::Settings, key: &str) -> Result<String, String> {
-    s.settings
-        .iter()
-        .find(|k| k.key == key)
-        .map(|k| k.group_id.clone())
-        .ok_or_else(|| format!("{key} is not a registry key"))
-}
-
-/// `settings set`, answered with the key's item as the store now holds it.
-pub fn set_item(runner: &dyn Runner, req: &crate::settings::Set) -> Result<Item, String> {
-    let s = crate::settings::read(runner)?;
-    let argv = crate::settings::set_argv(&s, req)?;
-    let group = group_of(&s, &req.key)?;
-    runner.run(&argv)?;
-    fresh_item(runner, &group, &req.key)
-}
-
-/// `settings end`, answered with the key's item as the store now holds it.
-pub fn end_item(runner: &dyn Runner, e: &crate::settings::End) -> Result<Item, String> {
-    let s = crate::settings::read(runner)?;
-    let argv = crate::settings::end_argv(&s, e)?;
-    let group = group_of(&s, &e.key)?;
-    runner.run(&argv)?;
-    fresh_item(runner, &group, &e.key)
 }
 
 /// Read the registry and the projects, and word the page.
@@ -712,14 +654,14 @@ mod tests {
             r#"{{"now":{NOW},"window_max_days":7,{stale_days}
         "settings":[
           {{"key":"pace.PACE_SLACK_PCT","group":"pace","label":"Pace slack","type":"int","value":9,"default":5,"source":"override","min":0,"max":50,"description":"d","reader":"claude-acct room"}},
-          {{"key":"pace.SESSION_RATE","group":"pace","type":"float","value":0.07,"default":0.07,"source":"default","min":0,"max":1}},
-          {{"key":"pace.BURN_OVER_PCT","group":"pace","type":"int","value":300,"default":400,"source":"window","until":{NOW_END},"min":0,"max":1000}},
+          {{"key":"pace.WAKE_SETTLE_MIN","group":"pace","type":"int","value":5,"default":5,"source":"default","min":1,"max":60}},
+          {{"key":"pace.EXAMPLE_PCT","group":"pace","type":"int","value":300,"default":400,"source":"window","until":{NOW_END},"min":0,"max":1000}},
           {{"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":null,"default":10,"source":"malformed"}},
           {{"key":"runner.shepherd.ENABLED","group":"runner","type":"bool","value":true,"default":true,"source":"default"}}],
         "schedule":[
           {{"key":"pace.PACE_SLACK_PCT","value":9,"from":{OLD},"until":null,"by":"hand","state":"in_force"}},
-          {{"key":"pace.BURN_OVER_PCT","value":300,"from":{FROM},"until":{NOW_END},"by":"agent-web","state":"in_force"}},
-          {{"key":"pace.BURN_OVER_PCT","value":200,"from":{LATER},"until":{LATER_END},"by":"hand","state":"upcoming"}}]}}"#,
+          {{"key":"pace.EXAMPLE_PCT","value":300,"from":{FROM},"until":{NOW_END},"by":"agent-web","state":"in_force"}},
+          {{"key":"pace.EXAMPLE_PCT","value":200,"from":{LATER},"until":{LATER_END},"by":"hand","state":"upcoming"}}]}}"#,
             NOW_END = NOW + 70_000,
             OLD = NOW - 20 * 86_400,
             FROM = NOW - 600,
@@ -754,22 +696,21 @@ mod tests {
             (slack.min, slack.max, slack.range.text()),
             (Some(0.0), Some(50.0), "0 to 50")
         );
-        assert_eq!(it[1].label, "SESSION_RATE", "no label: the key's own name");
+        assert_eq!(
+            it[1].label, "WAKE_SETTLE_MIN",
+            "no label: the key's own name"
+        );
         assert_eq!(it[4].range, "true, false");
         assert_eq!(slack.default_str, "5");
     }
 
     #[test]
-    fn intakes_and_dispatchs_groups_are_their_flow_links_kpi_is_bars_and_the_rest_fleet() {
+    fn intakes_and_dispatchs_groups_are_their_flow_links_and_the_rest_fleet() {
         let s: Settings = serde_json::from_str(
             r#"{"now":1795516600,"settings":[
               {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default"},
-              {"key":"queue.AQ_HELD_DAYS","group":"queue","type":"int","value":7,"default":7,"source":"default"},
-              {"key":"dispatch.LOW_WATER","group":"dispatch","type":"int","value":2,"default":2,"source":"default"},
-              {"key":"classes.on","group":"classes","type":"bool","value":true,"default":true,"source":"default"},
-              {"key":"kinds.fix.enabled","group":"kinds","type":"bool","value":true,"default":true,"source":"default"},
-              {"key":"kpi.judge_precision_min","group":"kpi","type":"int","value":90,"default":90,"source":"default"},
-              {"key":"ci.gate.on","group":"ci","type":"bool","value":true,"default":true,"source":"default"}],
+              {"key":"queue.HANDOFF_KEEP_D","group":"queue","type":"int","value":14,"default":14,"source":"default"},
+              {"key":"dispatch.FIX_TRIES","group":"dispatch","type":"int","value":2,"default":2,"source":"default"}],
               "schedule":[]}"#,
         )
         .unwrap();
@@ -783,12 +724,8 @@ mod tests {
             inner,
             [
                 ("capacity", "fleet"),
-                ("models", "fleet"),
-                ("kpi", "bars"),
                 ("queue", "intake"),
                 ("dispatch", "dispatch"),
-                ("classes", "dispatch"),
-                ("kinds", "dispatch"),
             ]
         );
     }
@@ -802,7 +739,7 @@ mod tests {
               {"key":"land.REVIEW_SHARE","group":"land","type":"int","value":50,"default":50,"source":"default"},
               {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default"},
               {"key":"session.AWAY_AFTER_MIN","group":"session","type":"int","value":30,"default":30,"source":"default"},
-              {"key":"pace.SESSION_RATE","group":"pace","type":"float","value":0.07,"default":0.07,"source":"default"}],
+              {"key":"pace.WAKE_SETTLE_MIN","group":"pace","type":"int","value":5,"default":5,"source":"default"}],
               "schedule":[]}"#,
         )
         .unwrap();
@@ -821,7 +758,11 @@ mod tests {
                 (
                     "capacity",
                     "Capacity",
-                    vec!["pace.RESERVE_PCT", "pace.SESSION_RATE", "gh.BUDGET_RESERVE"]
+                    vec![
+                        "pace.RESERVE_PCT",
+                        "pace.WAKE_SETTLE_MIN",
+                        "gh.BUDGET_RESERVE"
+                    ]
                 ),
                 (
                     "sessions",
@@ -838,11 +779,7 @@ mod tests {
     fn every_id_inner_of_routes_is_a_section_id() {
         // inner_of matches section ids, so a renamed section would fall back to Fleet unseen
         let ids: Vec<&str> = SECTIONS.iter().map(|(id, _, _)| *id).collect();
-        for id in INTAKE_GROUPS
-            .iter()
-            .chain(DISPATCH_GROUPS)
-            .chain(BARS_GROUPS)
-        {
+        for id in INTAKE_GROUPS.iter().chain(DISPATCH_GROUPS) {
             assert!(ids.contains(id), "{id} is no SECTIONS id");
         }
     }
@@ -1009,65 +946,6 @@ mod tests {
         }
     }
 
-    /// A runner whose `settings --json` answers with the value the last `set` or `end` left.
-    struct Store(RefCell<Vec<String>>, RefCell<u32>);
-    impl Runner for Store {
-        fn run(&self, argv: &[String]) -> Result<String, String> {
-            self.0.borrow_mut().push(argv.join(" "));
-            if argv.iter().any(|a| a == "--json") {
-                let v = *self.1.borrow();
-                return Ok(format!(
-                    r#"{{"now":{NOW},"settings":[
-                      {{"key":"pace.PACE_SLACK_PCT","group":"pace","type":"int","value":{v},"default":5,"source":"{}"}},
-                      {{"key":"pace.SESSION_RATE","group":"pace","type":"float","value":0.07,"default":0.07,"source":"default"}}],"schedule":[]}}"#,
-                    if v == 5 { "default" } else { "override" }
-                ));
-            }
-            *self.1.borrow_mut() = if argv.get(1).map(String::as_str) == Some("end") {
-                5
-            } else {
-                12
-            };
-            Ok("ok".into())
-        }
-    }
-
-    #[test]
-    fn set_and_end_answer_with_the_keys_item_as_the_store_now_holds_it() {
-        let r = Store(RefCell::new(vec![]), RefCell::new(5));
-        let req = crate::settings::Set {
-            key: "pace.PACE_SLACK_PCT".into(),
-            to: "12".into(),
-            ..Default::default()
-        };
-        let it = set_item(&r, &req).unwrap();
-        assert_eq!((it.value_str.as_str(), &*it.source), ("12", "override"));
-        let ran = r.0.borrow();
-        assert_eq!(
-            ran.last().unwrap(),
-            "settings --json --group pace",
-            "the answer reads the key's group alone, not every setting"
-        );
-        drop(ran);
-        let it = end_item(
-            &r,
-            &crate::settings::End {
-                key: "pace.PACE_SLACK_PCT".into(),
-                from: None,
-            },
-        )
-        .unwrap();
-        assert_eq!((it.value_str.as_str(), &*it.source), ("5", "default"));
-        assert!(set_item(
-            &r,
-            &crate::settings::Set {
-                key: "no.SUCH".into(),
-                ..req
-            }
-        )
-        .is_err());
-    }
-
     #[test]
     fn history_is_newest_first_and_worded() {
         let r = Fake(
@@ -1077,8 +955,11 @@ mod tests {
                 {"at":200,"op":"set","key":"k","value":"3","from":200,"until":900,"by":"agent-web"}]"#
                 .into(),
         );
-        let h = history(&r, Some("pace.WAKE_BUDGET")).unwrap();
-        assert_eq!(r.0.borrow()[0], "settings history pace.WAKE_BUDGET --json");
+        let h = history(&r, Some("pace.WAKE_SETTLE_MIN")).unwrap();
+        assert_eq!(
+            r.0.borrow()[0],
+            "settings history pace.WAKE_SETTLE_MIN --json"
+        );
         let ops: Vec<_> = h.iter().map(|e| e.op.as_str()).collect();
         assert_eq!(ops, ["end", "set", "set"]);
         assert_eq!(h[0].what.full(), "ended the standing override");
@@ -1115,7 +996,7 @@ mod tests {
         assert_eq!(h[0].when, RECENT_MAX as i64 + 4);
         // negative control: one key keeps every change, past the cap
         assert_eq!(
-            history(&r, Some("pace.WAKE_BUDGET")).unwrap().len(),
+            history(&r, Some("pace.WAKE_SETTLE_MIN")).unwrap().len(),
             RECENT_MAX + 5
         );
     }
@@ -1127,7 +1008,7 @@ mod tests {
             assert!(history(&r, Some(bad)).is_err(), "{bad:?}");
         }
         assert!(r.0.borrow().is_empty(), "no command ran");
-        assert!(history(&r, Some("pace.WAKE_BUDGET")).is_ok());
+        assert!(history(&r, Some("pace.WAKE_SETTLE_MIN")).is_ok());
     }
 
     #[test]
@@ -1135,7 +1016,7 @@ mod tests {
     {
         let stats: Vec<Stats> = serde_json::from_str(
             r#"[{"profile":"bnb","name":"zed","stage":"live","intake":"open","inbox":"on","dispatch":"on"},
-                {"profile":"bnb","name":"apo","intake":"paused","inbox":"off","dispatch":"off","share":30},
+                {"profile":"bnb","name":"apo","intake":"paused","inbox":"off","dispatch":"off"},
                 {"profile":"acme","name":"web"}]"#,
         )
         .unwrap();
@@ -1148,14 +1029,14 @@ mod tests {
         assert_eq!(names, [("acme", "web"), ("bnb", "apo"), ("bnb", "zed")]);
         let apo = &g.rows[1];
         assert_eq!(
-            (&*apo.intake, &*apo.inbox, &*apo.dispatch, apo.share),
-            ("paused", "off", "off", Some(30))
+            (&*apo.intake, &*apo.inbox, &*apo.dispatch),
+            ("paused", "off", "off")
         );
         // a notes that sends none of the switches reads every one at its default
         let web = &g.rows[0];
         assert_eq!(
-            (&*web.intake, &*web.inbox, &*web.dispatch, web.share),
-            ("open", "on", "on", None)
+            (&*web.intake, &*web.inbox, &*web.dispatch),
+            ("open", "on", "on")
         );
         // A focus is a project's prio and its end; a project off focus reads normal with no end.
         let stats: Vec<Stats> = serde_json::from_str(
@@ -1175,9 +1056,7 @@ mod tests {
         assert_eq!(g.focus_hours, crate::projects::FOCUS_HOURS);
         // Each dispatch word notes sends is shown as it is, and a word it does not know reads `on`.
         let stats: Vec<Stats> = serde_json::from_str(
-            r#"[{"profile":"bnb","name":"a","dispatch":"core"},
-                {"profile":"bnb","name":"b","dispatch":"backfill"},
-                {"profile":"bnb","name":"c","dispatch":"off"},
+            r#"[{"profile":"bnb","name":"c","dispatch":"off"},
                 {"profile":"bnb","name":"d","dispatch":"paused"}]"#,
         )
         .unwrap();
@@ -1186,7 +1065,7 @@ mod tests {
             .iter()
             .map(|r| r.dispatch.to_string())
             .collect();
-        assert_eq!(words, ["core", "backfill", "off", "on"]);
+        assert_eq!(words, ["off", "on"]);
         let bad = projects_group(Err("notes: boom".into()));
         assert!(bad.rows.is_empty() && bad.error.as_ref().map(Shown::text) == Some("notes: boom"));
     }

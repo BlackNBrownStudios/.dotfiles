@@ -407,9 +407,9 @@ pub(super) const QUEUE_EVENT: &str = r#"{"kind":"queue"}"#;
 /// The outbox or notes' ingest log moved, which `notes` appends each row write to: the board
 /// feed and its stats read afresh.
 pub(super) const OUTBOX_EVENT: &str = r#"{"kind":"outbox"}"#;
-/// A runner ledger moved: Runners, a runner's page, Log's Judges and the judge-eval cache read afresh.
+/// A runner ledger moved: Runners, a runner's page and the judge-eval cache read afresh.
 pub(super) const FLEET_EVENT: &str = r#"{"kind":"fleet"}"#;
-/// `settings` wrote the overrides file: the Settings tab and Costs' allowance line read afresh.
+/// `settings` wrote the overrides file: the Settings tab reads afresh.
 pub(super) const SETTINGS_EVENT: &str = r#"{"kind":"settings"}"#;
 /// schedules-sync wrote state.json: the Pipelines section reads afresh.
 pub(super) const PIPELINES_EVENT: &str = r#"{"kind":"pipelines"}"#;
@@ -442,7 +442,7 @@ pub(super) const ALERTS_EVENT: &str = r#"{"kind":"alerts"}"#;
 
 /// The events a changed path stands for: its `classify` kind, and for the chain record (notes'
 /// `ingest.jsonl`) `costs` too. Its `outbox` refreshes Daily's outbox, the board feed and Runners
-/// (dispatch's day, the ingest runner's steps); `costs` refreshes Burn's dispatch drip. Not
+/// (dispatch's day, the intake runner's steps); `costs` refreshes Burn's dispatch drip. Not
 /// `fleet`: that outdates judge-eval (35 s), which does not read the record.
 pub(super) fn events(p: &Path) -> Vec<String> {
     let mut events: Vec<String> = classify(p).into_iter().collect();

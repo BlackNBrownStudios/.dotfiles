@@ -1,0 +1,117 @@
+{
+  "totals": {
+    "turns": 6,
+    "calls": 4,
+    "input_tokens": 100,
+    "cache_creation_input_tokens": 200,
+    "cache_read_input_tokens": 900,
+    "output_tokens": 50,
+    "chars": 48,
+    "carried": 480
+  },
+  "rows": {
+    "project": [
+      {
+        "key": "demo",
+        "turns": 6,
+        "input_tokens": 100,
+        "cache_creation_input_tokens": 200,
+        "cache_read_input_tokens": 900,
+        "output_tokens": 50,
+        "chars": 48,
+        "carried": 480
+      }
+    ],
+    "command": [
+      {
+        "key": "rg",
+        "calls": 2,
+        "chars": 32,
+        "carried": 320,
+        "ms_total": 120,
+        "timed": 2
+      }
+    ],
+    "session,tool": [
+      {
+        "key": [
+          "one",
+          "Bash"
+        ],
+        "calls": 2,
+        "chars": 32,
+        "carried": 320,
+        "ms_total": 120,
+        "timed": 2
+      },
+      {
+        "key": [
+          "one",
+          "Read"
+        ],
+        "calls": 2,
+        "chars": 16,
+        "carried": 160
+      }
+    ],
+    "session,skill": [
+      {
+        "key": [
+          "one",
+          "one-shot"
+        ],
+        "spans": 1,
+        "turns": 4,
+        "input_tokens": 100,
+        "cache_creation_input_tokens": 200,
+        "cache_read_input_tokens": 400,
+        "output_tokens": 40
+      },
+      {
+        "key": [
+          "one",
+          "(no skill)"
+        ],
+        "spans": 0,
+        "turns": 2,
+        "cache_read_input_tokens": 500,
+        "output_tokens": 10
+      }
+    ],
+    "tool,filetype": [
+      {
+        "key": [
+          "Read",
+          "md"
+        ],
+        "calls": 2,
+        "chars": 16,
+        "carried": 160
+      }
+    ]
+  },
+  "long_runs": {
+    "turns_over": 150,
+    "stretches": 2,
+    "long": 0
+  },
+  "context_split": {
+    "start": 600,
+    "tool": 120,
+    "conversation": 480
+  },
+  "cache_write_by_cause": {
+    "start": 100,
+    "later": 100
+  },
+  "sessions": {
+    "count": 2,
+    "p50": 3,
+    "p90": 5,
+    "single": 1
+  },
+  "hook_turns": {
+    "stop_feedback": 1,
+    "tool_denied": 0
+  }
+}

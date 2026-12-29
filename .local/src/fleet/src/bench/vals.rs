@@ -2,6 +2,7 @@
 //! libs spelled inline. A reader imports what it uses from here and defines none of them again.
 //! An object literal and `. + {k: v}` are `Value::obj` and `Value::put` (json.rs).
 
+pub(crate) use crate::bench_store::{bars, kv_json};
 use crate::clock;
 use crate::json::Value;
 
@@ -45,6 +46,14 @@ pub(crate) fn s(t: &str) -> Value {
     Value::Str(t.into())
 }
 
+/// jq's `from_entries` key: a string as it is, any other value as its JSON.
+pub(crate) fn entry_key(v: &Value) -> String {
+    match v {
+        Value::Str(k) => k.clone(),
+        v => v.to_json(),
+    }
+}
+
 /// A string field of a row or item, else "" (`.k // ""` on null or absent).
 pub(crate) fn str_or_empty<'a>(v: &'a Value, k: &str) -> &'a str {
     v.at(k).as_str().unwrap_or("")
@@ -63,4 +72,44 @@ pub(crate) fn round1(x: f64) -> f64 {
 /// Two decimals, a half away from zero as jq's `round`.
 pub(crate) fn round2(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
+}
+
+/// jq's `add`: null is its identity, so none or only nulls add to null, and one number keeps its text.
+pub(crate) fn add<'a>(vs: impl IntoIterator<Item = &'a Value>) -> Value {
+    vs.into_iter()
+        .fold(Value::Null, |a, v| match (a.as_f64(), v.as_f64()) {
+            (_, None) => a,
+            (None, Some(_)) => v.clone(),
+            (Some(x), Some(y)) => Value::Num(x + y),
+        })
+}
+
+/// What the last `key=` line of `text` gives `key`.
+pub(crate) fn kv_text<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    (text.split('\n').rev()).find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
+}
+
+/// The value of the last `key=` line, when it is a plain decimal
+/// (`^[0-9]+(\.[0-9]+)?$`); none when the key is unset or its value is anything else.
+pub(crate) fn kv_last<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let v = kv_text(text, key)?;
+    let (whole, frac) = v.split_once('.').unwrap_or((v, "0"));
+    let digits = |d: &str| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit());
+    (digits(whole) && digits(frac)).then_some(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kv_last_takes_the_last_plain_number() {
+        let t = "a_max=3\nb_max=2.5\na_max=4\nab_max=9\nc_max=1.\nd_max=x\n";
+        assert_eq!(kv_last(t, "a_max"), Some("4"));
+        assert_eq!(kv_last(t, "b_max"), Some("2.5"));
+        assert_eq!(kv_last(t, "c_max"), None);
+        assert_eq!(kv_last(t, "d_max"), None);
+        assert_eq!(kv_last(t, "e_max"), None);
+        assert_eq!(kv_last("a_max=5\na_max=no\n", "a_max"), None);
+    }
 }

@@ -22,7 +22,7 @@ setup() {
 
   # Mirror the stow layout: the hook sources this by absolute $HOME path.
   mkdir -p "$HOME/.config/shared-hooks"
-  cp "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
+  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
 
   # resolve_project_name falls back to the basename, so the project is "alpha".
   PROJECT="$SANDBOX/alpha"
@@ -320,8 +320,8 @@ epic_map() {
 }
 
 @test "a plan with an epic: line is filed under the project that epic's row code names" {
-  # A game plan written from the playground checkout counts on the game, so the
-  # backfill (credit-backfill) can move it there and the next sync keeps it there.
+  # A game plan written from the playground checkout counts on the game, and a plan
+  # moved there stays there on the next sync.
   epic_map
   f=$(plan gamey)
   printf 'epic: bt-12\n' >> "$f"

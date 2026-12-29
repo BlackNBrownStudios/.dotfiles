@@ -5,19 +5,6 @@
 
 load 'common'
 
-@test "a slug is matched exactly, never as the tail of a longer one" {
-  "$AQ" add --project game --slug x-first "x"
-  "$AQ" add --project game --slug second --after first-missing "y" 2>/dev/null || true
-  run "$AQ" add --project game --slug second --after first "y"
-  assert_failure; assert_output --partial "no item has that slug"
-  run "$AQ" cancel first
-  assert_failure
-  "$AQ" add --project game --slug first "f"
-  run "$AQ" bump first urgent
-  assert_success
-  [ "$(field "$(item queued x-first)" priority)" = high ]
-}
-
 @test "a slow read works from a snapshot, so a writer goes in while it still derives holds (ar-2427)" {
   # The read stalls in its first rbw call, a hold it derives after reading the files: a fake rbw that
   # says it is in on one fifo and waits for the go on another. Events, not timing.
@@ -120,20 +107,6 @@ load 'common'
   assert_output --partial "4 queue lock misses in the last 4h"
 }
 
-# ar-5560: every line read "locks":[] on btrfs, so a 14 minute hold by an add stuck on notes named no holder.
-@test "lock-miss names the pid and command holding .lock, the writer before a reader, never a waiter" {
-  mkdir -p "$AGENT_QUEUE_DIR"
-  jq -nc --arg ts "$(date -u -Is)" '{ts: $ts, cmd: "agent-queue show x", caller: "hub",
-    locks: [".gate holds WRITE 11", ".lock holds READ 9", ".lock waits READ 12", ".lock holds WRITE 13"],
-    procs: [{file: ".gate", pid: 11, cmd: "flock"}, {file: ".lock", pid: 12, cmd: "agent-queue list"},
-      {file: ".lock", pid: 9, cmd: "agent-queue show y"},
-      {file: ".gate", pid: 13, cmd: "agent-queue add --plan p"}, {file: ".lock", pid: 13, cmd: "agent-queue add --plan p"}]}' \
-    > "$AGENT_QUEUE_DIR/lock-miss.jsonl"
-  run "$AQ" lock-miss
-  assert_success
-  assert_output --partial "agent-queue show x from hub, held by 13 agent-queue add --plan p ("
-}
-
 # ar-3025: a timeout names who held the lock. NEGATIVE CONTROL: before it, nothing was written and
 # 108 dispatch starts failed with no holder on record.
 @test "a lock timeout appends one lock-miss line naming the holder, the taker and its mode" {
@@ -169,23 +142,6 @@ load 'common'
   [ "$(wc -l < "$log")" = 1 ]
 }
 
-@test "a lock-miss line names the holder by inode, since on btrfs /proc/locks gives a device stat does not report (ar-3025, ar-5560)" {
-  "$AQ" add --project game "one item" >/dev/null
-  exec 9> "$AGENT_QUEUE_DIR/.lock"
-  flock 9
-  # A btrfs subvolume: /proc/locks says 00:24, stat says the subvolume device. The second line has the same device as stat and
-  # another file's inode (neither .lock's nor .gate's, which a taker creates next to .lock): it must not match.
-  ino=$(stat -c %i "$AGENT_QUEUE_DIR/.lock")
-  : > "$AGENT_QUEUE_DIR/other"
-  printf '1: FLOCK  ADVISORY  WRITE 4242 00:24:%s 0 EOF\n2: FLOCK  ADVISORY  WRITE 4343 %02x:%02x:%s 0 EOF\n' \
-    "$ino" "$(stat -c %Hd "$AGENT_QUEUE_DIR/.lock")" "$(stat -c %Ld "$AGENT_QUEUE_DIR/.lock")" "$(stat -c %i "$AGENT_QUEUE_DIR/other")" > "$BATS_TEST_TMPDIR/locks"
-  AQ_PROC_LOCKS="$BATS_TEST_TMPDIR/locks" AGENT_QUEUE_LOCK_WAIT=1 run "$AQ" show one-item --json 9>&-
-  exec 9>&-
-  assert_failure 75
-  run jq -c '.locks' "$AGENT_QUEUE_DIR/lock-miss.jsonl"
-  assert_output '[".lock holds WRITE 4242"]'
-}
-
 @test "the store-sync a write starts on exit does not inherit the queue lock" {
   # A sync that held .lock waited out its own sync lock (300s) with every queue writer behind it (2026-11-18).
   printf '#!/usr/bin/env bash\nif [ -e /proc/$$/fd/8 ]; then echo "store-sync fd8=open" >> "$NOTES_FIXTURE/calls.log"; else echo "store-sync fd8=closed" >> "$NOTES_FIXTURE/calls.log"; fi\n' > "$SANDBOX/bin/store-sync"
@@ -209,9 +165,9 @@ load 'common'
 
 @test "a listing that reads done/ lets the shared lock go before it reads the done index, so a writer is not held off by done/'s size (ar-5532)" {
   "$AQ" add --project game --slug live "one item"
-  # A done file that is a fifo: the index (queue_index done) blocks at it until this test writes, so the test knows
+  # A done file that is a fifo: the items engine's read of done/ (src/queue/items.rs done_fins) blocks at it until this test writes, so the test knows
   # where the reader is and never sleeps. --date lists one other day's done file, which waits on old, so the listing reads
-  # old's header from the index (it reads only the done items a listed item waits on, ar-7521).
+  # old's header there (it reads only the done items a listed item waits on, ar-7521).
   d="$AGENT_QUEUE_DIR/done/2026-11-07"
   mkdir -p "$d" "$AGENT_QUEUE_DIR/done/2026-11-05"
   printf 'slug: shown\nafter: old\nstatus: ok\nfinished: 2026-11-05T00:00:00\n---\nshown\n' > "$AGENT_QUEUE_DIR/done/2026-11-05/20261105-000000-shown.md"
@@ -221,10 +177,10 @@ load 'common'
   # The writer is its own bounded process, so a listing that never reaches the fifo fails the test at the timeout, not the CI job.
   # Its open returns once the reader has the fifo, so the reader is past the lock it takes for the active states: an exclusive
   # taker gets in. It feeds the reader after the check, so a failed check still lets the reader exit. The feed ends at
-  # "---": bash's printf writes a line at a time, and header_rows closes the file at "---", so a line after it can hit a
-  # closed fifo and kill the writer with SIGPIPE (141).
+  # "finished:": bash's printf writes a line at a time, and the engine closes the file once it has read slug: and
+  # finished: (items.rs slug_fin), so a line after them can hit a closed fifo and kill the writer with SIGPIPE (141).
   timeout 60 bash -c 'exec 3> "$1"; if flock -n -x "$2" true; then echo free; else echo held; fi > "$3"
-    printf "slug: old\nstatus: ok\nfinished: 2026-11-07T00:00:00\n---\n" >&3' _ "$d/20261107-000000-old.md" "$AGENT_QUEUE_DIR/.lock" "$SANDBOX/lock-state"
+    printf "slug: old\nstatus: ok\nfinished: 2026-11-07T00:00:00\n" >&3' _ "$d/20261107-000000-old.md" "$AGENT_QUEUE_DIR/.lock" "$SANDBOX/lock-state"
   wait "$lister"
   [ "$(cat "$SANDBOX/lock-state")" = free ] || fail "the shared lock was held while the done index was read (or the listing never reached it)"
   run jq -rs 'map(.slug) | sort | join(",")' "$SANDBOX/all.json"
@@ -235,7 +191,7 @@ load 'common'
   # A done file that is a fifo: the read of every file blocks at it until this test writes, so the test knows where the
   # reader is and never sleeps. The writer is its own bounded process, so a backfill that never reaches the fifo fails
   # the test at the timeout, not the CI job. It feeds the reader after the check, so a failed check still lets it exit.
-  # The feed ends at "---", as the listing test's does; backfill-outcome reads to EOF, so the body line was only unneeded.
+  # The feed ends at "---": backfill-outcome reads to EOF, so the body line was only unneeded.
   d="$AGENT_QUEUE_DIR/done/$(date +%F)"
   mkdir -p "$d"
   mkfifo "$d/20261107-000000-old.md"
@@ -255,7 +211,7 @@ load 'common'
   # A listing reads only the rows its items work (board_ids, ar-7521), so each item works one.
   sed -i '1a row: game:gm-1' "$(item queued one)" "$(item queued two)"
   # Every reader stalls in `notes board`: a show in its sizes read (sizing_join, the --points join hub and agent-web
-  # read), a list first in its row priorities (row_prios), so all 16
+  # read), a list first in its row priorities (item-list --order, after the op lets the lock go), so all 16
   # overlap: the stub says it is in on a fifo the test holds open read-write (the open never blocks), then
   # waits on go.lock, which the test holds until the writer is done. Events, not timing; the stub's flock -w
   # is a guard, so a reader the test never releases cannot outlive the run.

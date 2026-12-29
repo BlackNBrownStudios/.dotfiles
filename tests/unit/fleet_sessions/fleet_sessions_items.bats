@@ -1,464 +1,15 @@
 #!/usr/bin/env bats
-# fleet-sessions queue items (lib/core.sh): the item a session runs, carried_by, the asks an item holds and
+# fleet-sessions queue items (src/sessions/items.rs, facts.rs): the item a session runs, the asks an item holds and
 # the rows an item hands off, joined to a session by id.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
 # shard-seconds: 39 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
-@test "a pending ask is NEEDS whatever the status; one still working past it reads carrying on" {
-  # 2026-10-28: agent-12's ask sat 14h behind "WORKING busy", so it never reached the human.
-  # Busy, or a gate shell under FLEET_SHELL_STALE_MIN, is what WORKING would call it with no ask.
-  run b busy 0 1 0 0 1 0 0 - - - 1
-  assert_output 'NEEDS 1 pending ask(s), carrying on'
-  run b shell 0 2 0 5 1 3 0 - - - 1
-  assert_output 'NEEDS 2 pending ask(s), carrying on'
-  run b shell 0 1 0 30 1 0 0 - - - 1 - - - - gate
-  assert_output 'NEEDS 1 pending ask(s), carrying on'
-  # negative controls: a stale gate shell, a non-gate shell, a heavy child, idle, and a prompt
-  run b shell 0 1 0 130 1 0 0 - - - 1 - - - - gate
-  assert_output 'NEEDS 1 pending ask(s)'
-  run b shell 0 1 0 30 1 0 0 - - - 1 - - - - none
-  assert_output 'NEEDS 1 pending ask(s)'
-  run b idle 0 1 1 0 1 0 0 - - - 1
-  assert_output 'NEEDS 1 pending ask(s)'
-  run b idle 0 1 0 0 1 0 0 - - - 1
-  assert_output 'NEEDS 1 pending ask(s)'
-  run b waiting 0 1 0 0 1 0 0 - - - 1
-  assert_output 'NEEDS waiting on a prompt or permission'
-}
-
-@test "an item whose filed items run elsewhere is WORKING, not STALLED, and still keeps its window (ar-4015)" {
-  # 2026-11-20: the coordinator hub/unity-core-playground:2 read STALLED "its item nightly-green-ucp-2823
-  # is running here" while two fix sessions it filed carried the work.
-  run b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - 'own:coord' - - - ucp-1,ucp-2
-  assert_output 'WORKING clean, nothing on the branch, no plan file, its item coord is carried by live items: ucp-1,ucp-2'
-  # the item is still its own running work: not finished, and the blocker stays for the close chain
-  ! session_finished idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - 'own:coord' - - - ucp-1
-  run work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - 'own:coord'
-  assert_output 'no plan file and nothing merged; its item coord is running here'
-  # a merged PR with no plan, or a single-phase plan, the same
-  run b idle 0 0 0 30 1 0 0 7 MERGED PASS 1 - - - - - - - 'own:coord' - - - ucp-1
-  assert_output 'WORKING PR #7 merged, tree clean, its item coord is carried by live items: ucp-1'
-  # every phase done or queued, and a merged PR: the same
-  run b idle 0 0 0 30 1 0 0 7 MERGED PASS 1 - 2/2 - - - - - 'own:coord' - - - ucp-1
-  assert_output 'WORKING PR #7 merged, tree clean, its item coord is carried by live items: ucp-1'
-  # no carried items is the old read, and unlanded work still wins
-  run b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - 'own:coord' - - - -
-  assert_output 'STALLED clean, nothing on the branch, no plan file, its item coord is running here'
-  run b idle 0 0 0 30 1 3 0 - - - 1 - - - - - - - 'own:coord' - - - ucp-1
-  assert_output 'STALLED 3 dirty file(s), no PR'
-}
-
-@test "carried_by names the live items filed from a running item, only running ones in other sessions (ar-4015)" {
-  local q
-  q='{"slug":"coord","state":"running","sessions":"sidA"}
-{"slug":"fix-1","state":"running","from":"item:coord","sessions":"sidB"}
-{"slug":"fix-2","state":"review","from":"item:coord","sessions":"sidC"}
-{"slug":"fix-8","state":"running","from":"item:coord","session":"lab:other"}
-{"slug":"fix-9","state":"running","from":"item:coord","session":"lab:me"}
-{"slug":"fix-3","state":"done","from":"item:coord","sessions":"sidD"}
-{"slug":"fix-4","state":"queued","from":"item:coord"}
-{"slug":"fix-5","state":"running","from":"item:coord-other","sessions":"sidE"}
-{"slug":"fix-6","state":"running","from":"item:coord","sessions":"sidA"}
-{"slug":"fix-7","state":"running","from":"board:p:x","sessions":"sidF"}'
-  run carried_by "$q" sidA own:coord lab:me
-  assert_output 'fix-1,fix-8'
-  run carried_by "$q" sidA own:other lab:me
-  [ "$output" = - ]
-  run carried_by "$q" sidA 'moved:coord moved on (done)' lab:me
-  [ "$output" = - ]
-}
-
-@test "a running item whose recorded PR is open elsewhere carries the session: WORKING, not STALLED (ar-3580)" {
-  # 2026-11-19: ucp-671's PR #2506 rode agent-37's branch, in train #2919, and agent-15's idle session read STALLED
-  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
-  printf 'agent-37-x\t2506\tOPEN\tPASS\tabc\t-\t\nold\t2400\tMERGED\tPASS\tdef\t-\t\nred\t2407\tOPEN\tFAIL\tghi\t-\t\n' > "$LEDGER_DIR/prs.tsv"
-  printf 'b\t9\tOPEN\tPENDING\tjkl\t-\t\n' > "$LEDGER_DIR/prs_o_s.tsv"
-  local q='{"slug":"ucp-671","state":"running","sessions":"sidA","open_pr":"o/r#2506"}
-{"slug":"ucp-672","state":"running","sessions":"sidA","pr":"o/r#2400"}
-{"slug":"ucp-673","state":"running","sessions":"sidA","pr":"o/r#2506 o/s#9 o/r#2400","open_pr":"o/r#2506"}
-{"slug":"ucp-675","state":"running","sessions":"sidA","pr":"o/r#2407"}
-{"slug":"ucp-674","state":"done","sessions":"sidC","pr":"o/r#2506"}'
-  run item_open_prs "$q" ucp-671
-  assert_output 'o/r#2506'
-  # both fields, several refs and a second repo: each open one once; a merged one drops
-  run item_open_prs "$q" ucp-673
-  assert_output 'o/r#2506,o/s#9'
-  # only the slugs passed count, never every running item: a merged PR, a red one, a done item, a stranger carry nothing
-  for s in ucp-672 ucp-675 ucp-674 nope; do
-    run item_open_prs "$q" "$s"
-    [ "$output" = - ]
-  done
-  # a store that cannot answer carries nothing (the old STALLED read)
-  rm -rf "$CACHE"; mkdir -p "$CACHE"; touch "$LEDGER_DIR/PRS_FAIL"
-  run item_open_prs "$q" ucp-671
-  [ "$output" = - ]
-  # session_carried joins them with the items filed from it; only an own: answer reads the store
-  q="$q"$'\n''{"slug":"fix-1","state":"running","from":"item:ucp-671","sessions":"sidB"}'
-  rm -rf "$CACHE"; mkdir -p "$CACHE"; rm -f "$LEDGER_DIR/PRS_FAIL"
-  run session_carried "$q" sidA own:ucp-671 lab:me ucp-671
-  assert_output 'fix-1,o/r#2506'
-  run session_carried "$q" sidA 'moved:ucp-671 moved on (done)' lab:me ucp-671
-  [ "$output" = - ]
-  # the bucket: carried by the open PR is WORKING; none is the old STALLED
-  run b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - 'own:ucp-671' - - - 'o/r#2506'
-  assert_output 'WORKING clean, nothing on the branch, no plan file, its item ucp-671 is carried by live items: o/r#2506'
-  run b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - 'own:ucp-671' - - - -
-  assert_output 'STALLED clean, nothing on the branch, no plan file, its item ucp-671 is running here'
-}
-
-@test "an idle clean lander is not carried by its own PR: DONE, and its close verdict reads now (ar-9777)" {
-  # 2026-12-12..14: each lander agent-land refused on hold forgejo stopped, and its idle session read
-  # "clean, nothing on the branch ... carried by live items: <its own PR>" for days, holding a dispatch slot.
-  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
-  printf 'agent-9-x\t5801\tOPEN\tPASS\tabc\t-\t\n' > "$LEDGER_DIR/prs.tsv"
-  local q='{"slug":"ar-9624","state":"running","sessions":"sidA","pr":"o/r#5801","pr_owner":"land","land_tries":"1 abc"}
-{"slug":"ar-1","state":"running","sessions":"sidA","pr":"o/r#5801"}
-{"slug":"ar-2","state":"review","sessions":"sidA","pr":"o/r#5801","pr_owner":"land"}' bkt blk
-  # the lander's own PR is its own landing, not someone else's: it carries nothing
-  run session_carried "$q" sidA own:ar-9624 lab:me ar-9624
-  [ "$output" = - ]
-  run item_landers "$q" ar-9624,ar-1,ar-2
-  assert_output 'ar-9624'
-  bkt="$(b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624)"
-  [ "$bkt" = 'DONE clean, nothing on the branch, its lander item ar-9624 ended its turn: reap hands it back to own_parked_pr' ]
-  blk="$(work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624)"
-  [ -z "$blk" ]
-  [ "$(verdict "$(jq -nc --arg b "${bkt%% *}" --arg k "$blk" '{bucket: $b, blockers: ($k | split("; ") | map(select(. != "")))}')" | cut -d: -f1)" = now ]
-  session_finished idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624
-  # its one-shot plan's open phase is the landing the item carries: still DONE
-  run b idle 0 0 0 30 1 0 0 - - - 1 0/1 'land it' - - - - - own:ar-9624 - - - - - ar-9624
-  assert_output --partial 'DONE clean, nothing on the branch, its lander item ar-9624'
-  run work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 0/1 'land it' - - - - - own:ar-9624 - - - - - ar-9624
-  assert_output ''
-  # negative controls: a dirty tree, a branch ahead, a non-lander item beside it, and idle under the threshold still hold
-  run b idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624
-  assert_output 'STALLED 2 dirty file(s), no PR'
-  run work_blockers '' idle 0 0 0 30 1 0 3 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624
-  assert_output '3 file(s) not on the default branch, no PR; no plan file and nothing merged; its item ar-9624 is running here'
-  run b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - own:ar-9624,ar-1 - - - - - ar-9624
-  assert_output 'STALLED clean, nothing on the branch, no plan file, its item ar-1 is running here'
-  run work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - own:ar-9624,ar-1 - - - - - ar-9624
-  assert_output 'no plan file and nothing merged; its item ar-1 is running here'
-  run b idle 0 0 0 5 1 0 0 - - - 1 - - - - - - - own:ar-9624 - - - - - ar-9624
-  assert_output 'WORKING idle 5m'
-  # its agent-land still running, in a background shell or detached, is the lander landing: WORKING, never DONE
-  run b shell 0 0 0 30 1 0 0 - - - 1 - - - - queue - - own:ar-9624 - - - - - ar-9624
-  assert_output --partial 'WORKING'
-  run b idle 0 0 0 30 1 0 0 - - - 1 - - - - queue - - own:ar-9624 - - - - none ar-9624
-  assert_output --partial 'WORKING'
-  run work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - - - - queue - - own:ar-9624 - - - - none ar-9624
-  assert_output --partial 'its item ar-9624 is running here'
-}
-
-@test "a green PR no one has touched past FLEET_GREEN_IDLE_MIN carries nothing: STALLED, so the shepherd nudges it" {
-  # 2026-12-15: 17 green PRs sat 2 days after agent-land died on the private forge's 403; their sessions read WORKING
-  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
-  local old fresh
-  old=$(date -u -d '-5 hours' +%Y-%m-%dT%H:%M:%SZ) fresh=$(date -u -d '-10 minutes' +%Y-%m-%dT%H:%M:%SZ)
-  printf 'a\t1\tOPEN\tPASS\th1\t-\t\t\t\t\t\t%s\nb\t2\tOPEN\tPASS\th2\t-\t\t\t\t\t\t%s\nc\t3\tOPEN\tPENDING\th3\t-\t\t\t\t\t\t%s\nd\t4\tOPEN\tPASS\th4\t-\t\ne\t5\tOPEN\tPASS\th5\t-\t\t\t\t\tq\t%s\nf\t6\tOPEN\tPASS\th6\t-\t\t\t\t\t\t%s\n' \
-    "$old" "$fresh" "$old" "$old" "${old%Z}.123Z" > "$LEDGER_DIR/prs.tsv"
-  local q='{"slug":"s1","state":"running","pr":"o/r#1"}
-{"slug":"s2","state":"running","pr":"o/r#2"}
-{"slug":"s3","state":"running","pr":"o/r#3"}
-{"slug":"s4","state":"running","pr":"o/r#4"}
-{"slug":"s5","state":"running","pr":"o/r#5"}
-{"slug":"s6","state":"running","pr":"o/r#6"}'
-  # green and idle 5h: no one lands it; fractional seconds in the time read the same
-  for s in s1 s6; do
-    run item_open_prs "$q" "$s"
-    [ "$output" = - ]
-  done
-  # touched 10 min ago, checks still running however old, no time in the store, or in the merge queue: still carried
-  for s in s2:2 s3:3 s4:4 s5:5; do
-    run item_open_prs "$q" "${s%%:*}"
-    assert_output "o/r#${s#*:}"
-  done
-  FLEET_GREEN_IDLE_MIN=600 run item_open_prs "$q" s1
-  assert_output 'o/r#1'
-}
-
-@test "a queued <slug>-close item held by its at: time carries the open item, so the session is not STALLED (ar-4582)" {
-  local q
-  q='{"slug":"ar-4554","state":"running","sessions":"sidA"}
-{"slug":"ar-4554-close","state":"queued","ready":"2099-01-01T00:00:00Z"}
-{"slug":"ar-4555-close","state":"queued","ready":"2099-01-01T00:00:00Z"}
-{"slug":"ar-4556-close","state":"done","ready":"2099-01-01T00:00:00Z"}
-{"state":"queued"}'
-  run carried_by "$q" sidA own:ar-4554 lab:me
-  assert_output 'ar-4554-close'
-  run carried_by "$q" sidA own:ar-4556 lab:me
-  [ "$output" = - ]
-  # a slugless queued row does not drop a running carrier
-  q="$q"$'\n''{"slug":"fix-1","state":"running","from":"item:ar-4554","sessions":"sidB"}'
-  run carried_by "$q" sidA own:ar-4554 lab:me
-  assert_output 'ar-4554-close,fix-1'
-  # every phase done or queued, a merged PR, and the close item held: WORKING, not the nudged STALLED
-  run b idle 0 0 0 30 1 0 0 7 MERGED PASS 1 - 2/2 - - - - - 'own:ar-4554' - - - ar-4554-close
-  assert_output 'WORKING PR #7 merged, tree clean, its item ar-4554 is carried by live items: ar-4554-close'
-  # its at: time passed and it is still queued (starved), or it has no ready time: not carried
-  q='{"slug":"ar-4554-close","state":"queued","ready":"2020-01-01T00:00:00Z"}
-{"slug":"ar-4554-close","state":"queued"}'
-  run carried_by "$q" sidA own:ar-4554 lab:me
-  [ "$output" = - ]
-}
-
-@test "a merged side PR is not DONE while an item still runs here: every running item names the session" {
-  # 2026-11-06: unity-core-playground-agent-6 merged #1922 for steam-untested-reason, read DONE and
-  # was told to wind down while its own steam-beta-cut-1106 was running (three release.yml runs).
-  local own='own:steam-beta-cut-1106' why='its item steam-beta-cut-1106 is running here'
-  run b idle 0 0 0 30 1 0 0 1922 MERGED PASS 1 - - - - - - - "$own"
-  assert_output "STALLED PR #1922 merged, tree clean, $why"
-  ! session_finished idle 0 0 0 30 1 0 0 1922 MERGED PASS 1 - - - - - - - "$own"
-  run work_blockers '' idle 0 0 0 30 1 0 0 1922 MERGED PASS 1 - - - - - - - "$own"
-  assert_output "$why"
-  # with every phase ticked the item is the one thing left open, and the reason says so
-  run b idle 0 0 0 30 1 0 0 1922 MERGED PASS 1 - 2/2 - - - - - "$own"
-  assert_output 'STALLED PR #1922 merged, tree clean, its item steam-beta-cut-1106 is still open with every phase done or queued'
-  # the same with a single-phase plan, or the PR found only in the transcript
-  run b idle 0 0 0 30 1 0 0 1922 MERGED PASS 1 - none - - - - - "$own"
-  assert_output "STALLED PR #1922 merged, tree clean, $why"
-  run b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - '#1922' "$own"
-  assert_output "STALLED clean, nothing on the branch, its PRs #1922 merged, $why"
-  # a plan with a phase left still names that phase; a removed worktree has nothing left to land
-  run b idle 0 0 0 30 1 0 0 1922 MERGED PASS 1 - 1/2 'P2' - - - - "$own"
-  assert_output 'LANDED PR #1922 merged, tree clean, next phase: P2'
-  run b idle 0 0 0 30 gone 0 0 - - - 1 - - - - - - - "$own"
-  assert_output 'DONE its worktree was removed'
-  # negative control: once its own item is done too (moved on), the merge is DONE
-  run b idle 0 0 0 30 1 0 0 1922 MERGED PASS 1 - - - - - - - 'moved:steam-beta-cut-1106 moved on (done)'
-  assert_output 'DONE PR #1922 merged, tree clean, no plan file, its PR landed'
-  session_finished idle 0 0 0 30 1 0 0 1922 MERGED PASS 1 - - - - - - - 'moved:steam-beta-cut-1106 moved on (done)'
-  # two running here: the row names the first (a side item coming or going is not a new fact),
-  # the blockers name each, so `agent-queue move <slug>` gets a real slug
-  run b idle 0 0 0 30 1 0 0 1922 MERGED PASS 1 - - - - - - - 'own:a,b'
-  assert_output 'STALLED PR #1922 merged, tree clean, its item a is running here'
-  run work_blockers '' idle 0 0 0 30 1 0 0 1922 MERGED PASS 1 - - - - - - - 'own:a,b'
-  assert_output 'its item a is running here; its item b is running here'
-}
-
-@test "an item parked in review owns its open PR: the session is DONE and finished, a running one still blocks" {
-  # 2026-11-11: sessions that parked their item read "PR open" as unfinished, so wind-down refused
-  # and fleet-dispatch's reap, which gives a red parked PR a fix-ci session once the session ends, never ran
-  local v r='review:ucp-355 pr 9'
-  for v in 'FAIL' 'PENDING' 'PASS'; do
-    run b idle 0 0 0 30 1 0 2 9 OPEN "$v" 1 - - - - - - - "$r"
-    assert_output 'DONE PR #9 parked for review, its item ucp-355 owns it'
-    session_finished idle 0 0 0 30 1 0 2 9 OPEN "$v" 1 - - - - - - - "$r"
-    [ -z "$(work_blockers '' idle 0 0 0 30 1 0 2 9 OPEN "$v" 1 - - - - - - - "$r")" ]
-  done
-  # a plan still decides: a phase left is LANDED and named, a ticked or queued one is DONE
-  run b idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - 1/3 'Phase 2' - - - - "$r"
-  assert_output 'LANDED PR #9 parked for review, its item ucp-355 owns it, next phase: Phase 2'
-  run work_blockers '' idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - 1/3 'Phase 2' - - - - "$r"
-  assert_output 'next phase: Phase 2'
-  session_finished idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - 3/3 - - - - - "$r"
-  session_finished idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - none - - - - - "$r"
-  # negative controls: a running item, no item, another PR than the item's, dirt, or HEAD outside the PR
-  run b idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - 'own:ucp-355'
-  assert_output 'STALLED PR #9 CI red'
-  run work_blockers '' idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - 'own:ucp-355'
-  assert_output 'PR #9 open, CI FAIL; no plan file and nothing merged; its item ucp-355 is running here'
-  ! session_finished idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - -
-  run b idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - 'review:ucp-355 pr 5'
-  assert_output 'STALLED PR #9 CI red'
-  run b idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - 'review:ucp-355 pr -'
-  assert_output 'STALLED PR #9 CI red'
-  ! session_finished idle 0 0 0 30 1 3 2 9 OPEN FAIL 1 - - - - - - - "$r"
-  ! session_finished idle 0 0 0 30 1 0 2 9 OPEN FAIL 0 - - - - - - - "$r"
-  # parked with no PR open is not handed off: files off the branch are still its own
-  run work_blockers '' idle 0 0 0 30 1 0 2 - - - 1 - - - - - - - "$r"
-  assert_output '2 file(s) not on the default branch, no PR; no plan file and nothing merged'
-  # a live waiter (gate or queue) keeps the open PR from being handed off: unfinished and blocked (ar-3923)
-  local j
-  for j in 'gate' 'queue'; do
-    run b idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - "$j" - - "$r"
-    assert_output 'STALLED PR #9 CI red'
-    ! session_finished idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - "$j" - - "$r"
-    run work_blockers '' idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - "$j" - - "$r"
-    assert_output 'PR #9 open, CI FAIL; no plan file and nothing merged'
-  done
-  # an open ask still decides first
-  run b idle 0 1 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - "$r"
-  assert_output 'NEEDS 1 pending ask(s)'
-}
-
-@test "an open PR another open item names in its pr: is handed to it: DONE naming the item, close --self now (ar-5184)" {
-  # 2026-11-24: agent-60 handed red #3320 to the re-gate item ucp-3413 and read STALLED CI red, close --self keep
-  local h='handed:ucp-3413 pr 9'
-  run b idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - "$h"
-  assert_output 'DONE PR #9 handed to item ucp-3413, which owns it'
-  session_finished idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - "$h"
-  [ -z "$(work_blockers '' idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - "$h")" ]
-  [ "$(SELF=s1 verdict '{session_id: "s1", bucket: "DONE", idle_min: 30, reason: "PR #9 handed to item ucp-3413, which owns it"}' | cut -d: -f1)" = now ]
-  # negative controls: dirt, HEAD past the PR, a live gate or queue job, or the item naming another PR
-  run b idle 0 0 0 30 1 3 2 9 OPEN FAIL 1 - - - - - - - "$h"
-  assert_output 'STALLED PR #9 CI red'
-  run b idle 0 0 0 30 1 0 2 9 OPEN FAIL 0 - - - - - - - "$h"
-  assert_output 'STALLED PR #9 CI red'
-  local j
-  for j in 'gate' 'queue'; do
-    run b idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - "$j" - - "$h"
-    assert_output 'STALLED PR #9 CI red'
-  done
-  run b idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - 'handed:ucp-3413 pr 5'
-  assert_output 'STALLED PR #9 CI red'
-  ! session_finished idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - 'handed:ucp-3413 pr 5'
-  # pr_owner: an open item whose pr: lists <repo>#<pr>, the repo the clone's origin (any case) or a sibling repo's
-  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:O/c.git'
-  local q
-  q="$(jq -nc '{slug: "own", state: "done", pr: "o/c#9"}, {slug: "bare", state: "queued", pr: "9"},
-    {slug: "other", state: "queued", pr: "o/c#90 o/d#9"}, {slug: "ucp-3413", state: "queued", pr: "o/x#1 O/C#9"},
-    {slug: "sib", state: "running", pr: "o/s#9"}')"
-  run pr_owner "$q" "$SANDBOX/c" - 9
-  assert_output 'ucp-3413'
-  run pr_owner "$q" "$SANDBOX/c" o/s 9
-  assert_output 'sib'
-  # no open item names it: a done one, a bare number, another repo's or another number's
-  run pr_owner "$(grep -v ucp-3413 <<<"$q")" "$SANDBOX/c" - 9
-  assert_output ''
-  run pr_owner "$q" - - 9
-  assert_output ''
-  run pr_owner "$q" "$SANDBOX/c" - -
-  assert_output ''
-  # an item running or in review in this session is its own even when item_of could not join it; a queued
-  # one that last ran here was requeued and owns the PR, and a stateless row stops nothing
-  local mine
-  mine="$(jq -nc '{slug: "x"}, {slug: "r1", state: "running", session: "lab:s1", pr: "o/c#9"},
-    {slug: "r2", state: "review", sessions: "sid-1 sid-9", pr: "o/c#9"}, {slug: "q1", state: "queued", session: "lab:s1", pr: "o/c#9"}')"
-  run pr_owner "$mine" "$SANDBOX/c" - 9 sid-9 lab:s1
-  assert_output 'q1'
-  run pr_owner "$(grep -v q1 <<<"$mine")" "$SANDBOX/c" - 9 sid-9 lab:s1
-  assert_output ''
-  run pr_owner "$(grep -v q1 <<<"$mine")" "$SANDBOX/c" - 9 sid-2 lab:s2
-  assert_output 'r1'
-  # a fleet worker's own item records its bare server:session; with its id it owns nothing here, without it it does (ar-5878)
-  local wk
-  wk="$(jq -nc '{slug: "w1", state: "running", session: "lab:s1", sessions: "sid-9", pr: "o/c#9"}')"
-  run pr_owner "$wk" "$SANDBOX/c" - 9 sid-9 razer-laptop@lab:s1
-  assert_output ''
-  run pr_owner "$wk" "$SANDBOX/c" - 9 sid-2 razer-laptop@lab:s1
-  assert_output 'w1'
-  # handed_item: only an open PR of a session whose item is - or moved on is handed, and only when handed_off passes on
-  # it; a running or parked item keeps its own, and a moved: one keeps its relation while the PR is still this session's
-  local m='moved:a moved on (queued)'
-  run handed_item - - OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
-  assert_output 'handed:ucp-3413 pr 9'
-  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
-  assert_output 'handed:ucp-3413 pr 9'
-  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 2 1 - sid-9 lab:s1
-  assert_output "$m"
-  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 0 - sid-9 lab:s1
-  assert_output "$m"
-  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 gate sid-9 lab:s1
-  assert_output "$m"
-  run handed_item 'own:a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
-  assert_output 'own:a'
-  run handed_item 'review:a pr 9' review OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
-  assert_output 'review:a pr 9'
-  run handed_item - - MERGED "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
-  [ "$output" = - ]
-}
-
-@test "an open PR its item's queued land step names is handed to that step: DONE naming it, close --self now (ar-9523)" {
-  # 2026-12-13: agent-33 filed land-ar-9360-once-git-kblab-me-answers to land #5733 behind hold:forgejo, with ar-9360 running
-  # here, and sat keep "land it": the step names the PR only in its title (pr: takes only a PR whose body names the item),
-  # and an own: item was never read as handed
-  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:O/c.git'
-  local q h='handed:land-a pr 9' t
-  step() { jq -nc --arg t "$1" --arg st "${2:-queued}" '{slug: "a", state: "running", session: "lab:s1", sessions: "sid-9", pr: "o/c#9"},
-    {slug: "land-a", state: $st, after: "hc-2047", from: "item:a", title: $t}'; }
-  q="$(step 'land O/C#9 (a) once the forge answers')"
-  run handed_item 'own:a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
-  assert_output "$h"
-  run handed_item - - OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
-  assert_output "$h"
-  run handed_item 'own:a' own OPEN "$(step 'Land: https://github.com/O/C/pull/9')" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
-  assert_output "$h"
-  # `agent-queue add "<task>"` stores no title: the first task line is the headline
-  run handed_item 'own:a' own OPEN "$(jq -nc '{slug: "land-a", state: "queued", task: "\nland o/c#9 (a) once the forge answers\nmore"}')" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
-  assert_output "$h"
-  run b idle 0 0 0 30 1 0 0 9 OPEN PASS 1 - - - - none - - "$h"
-  assert_output 'DONE PR #9 handed to item land-a, which owns it'
-  session_finished idle 0 0 0 30 1 0 0 9 OPEN PASS 1 - - - - none - - "$h"
-  [ -z "$(work_blockers '' idle 0 0 0 30 1 0 0 9 OPEN PASS 1 - - - - none - - "$h")" ]
-  [ "$(SELF=s1 verdict '{session_id: "s1", bucket: "DONE", idle_min: 30, reason: "PR #9 handed to item land-a, which owns it"}' | cut -d: -f1)" = now ]
-  # negative controls: no land step of this PR (another number, a bare #9, a title that is no land word, a done step),
-  # or something here outside the PR (dirt, HEAD past it, a live gate); with own:, a pr: owner alone stays the item's
-  for t in 'land o/c#90 once the forge answers' 'land #9 once the forge answers' 'landing o/c#9' 'fix o/c#9'; do
-    run handed_item 'own:a' own OPEN "$(step "$t")" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
-    assert_output 'own:a'
-  done
-  run handed_item 'own:a' own OPEN "$(step 'land o/c#9' done)" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
-  assert_output 'own:a'
-  run handed_item 'own:a' own OPEN "$q" "$SANDBOX/c" - 9 2 1 none sid-9 lab:s1
-  assert_output 'own:a'
-  run handed_item 'own:a' own OPEN "$q" "$SANDBOX/c" - 9 0 0 none sid-9 lab:s1
-  assert_output 'own:a'
-  run handed_item 'own:a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 gate sid-9 lab:s1
-  assert_output 'own:a'
-  run handed_item 'own:a' own OPEN "$(jq -nc '{slug: "ucp-3413", state: "queued", pr: "o/c#9"}')" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
-  assert_output 'own:a'
-  # the lander's own step, requeued while its session holds it, is no owner of its PR: the session is landing it
-  run handed_item 'own:land-a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
-  assert_output 'own:land-a'
-  run handed_item 'own:b,land-a' own OPEN "$q" "$SANDBOX/c" - 9 0 1 none sid-9 lab:s1
-  assert_output 'own:b,land-a'
-}
-
-@test "an open PR its returned item's gated board row names was handed back to that row: DONE naming it, close --self now (ar-8167)" {
-  # 2026-12-03: agent-20 handed unity-core#1271 back to row db-527 behind at/2026-12-04/0600 and read keep forever
-  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
-  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:O/c.git'
-  local q m='moved:db-527 moved on (cancelled)' h='handed:row:db-527 pr 9'
-  q="$(jq -nc '{slug: "db-527", state: "done", from: "board:dodginballs:db-527"}')"
-  board() {
-    jq -n --arg t "$1" --argjson g "$2" '{rows: [{project: "dodginballs", id: "db-527", state: "open", tags: $g, text: "feat(gameplay): dive", details: [$t]},
-      {project: "dodginballs", id: "db-9", state: "open", tags: ["after/x"], text: "follow-up from o/c#9"}]}' > "$CACHE/board.json"
-  }
-  board 'land the branch and C#9 once the gate clears' '["at/2026-12-04/0600"]'
-  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-527
-  assert_output "$h"
-  run b idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - "$h"
-  assert_output 'DONE PR #9 handed back to board row db-527, which owns it'
-  session_finished idle 0 0 0 30 1 0 2 9 OPEN PASS 1 - - - - - - - "$h"
-  [ -z "$(work_blockers '' idle 0 0 0 30 1 0 2 9 OPEN PASS 1 - - - - - - - "$h")" ]
-  [ "$(SELF=s1 verdict '{session_id: "s1", bucket: "DONE", idle_min: 30, reason: "PR #9 handed back to board row db-527, which owns it"}' | cut -d: -f1)" = now ]
-  # a full name or a pull URL names it; an open item that names it outranks the row
-  board 'land o/c#9' '["hold/gpu"]'
-  run gated_row_owner dodginballs:db-527 o/c 9
-  assert_output 'row:db-527'
-  board 'see https://github.com/O/C/pull/9' '["ask/abc"]'
-  run gated_row_owner dodginballs:db-527 o/c 9
-  assert_output 'row:db-527'
-  run handed_item "$m" moved OPEN "$(jq -nc '{slug: "ucp-3413", state: "queued", pr: "o/c#9"}')" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-527
-  assert_output 'handed:ucp-3413 pr 9'
-  # no new owner, so the PR stays the session's: a session with no item (another row naming the PR is no hand-back),
-  # an item with no row, or its row with no gate, gated on the PR itself, naming another repo or number, or closed
-  run handed_item - - OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-9
-  [ "$output" = - ]
-  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 -
-  assert_output "$m"
-  local t
-  for t in 'land o/c#9|["size/s"]' 'land o/c#9 #pr/o/c/9|["pr/o/c/9"]' 'land other/c#9, c-d#9 and c#90|["after/x"]'; do
-    board "${t%|*}" "${t#*|}"
-    run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1 dodginballs:db-527
-    assert_output "$m"
-  done
-  board 'land o/c#9' '["after/x"]'; jq '.rows[0].state = "done"' "$CACHE/board.json" > "$CACHE/b" && mv "$CACHE/b" "$CACHE/board.json"
-  run gated_row_owner dodginballs:db-527 o/c 9
-  assert_output ''
-  # handed back but with work outside the PR: still the session's
-  board 'land o/c#9' '["after/x"]'
-  run handed_item "$m" moved OPEN "$q" "$SANDBOX/c" - 9 2 1 - sid-9 lab:s1 dodginballs:db-527
-  assert_output "$m"
-}
-
 @test "end to end: a pending ask pages once across a branch switch and a push, and the next ask pages again (ar-233)" {
   landed_fixture
   CLAUDE_CODE_SESSION_ID=sid-9 "$AGENT_ASK" post --project demo --session s1 'ship it?' >/dev/null
-  id="$(basename "$(find "${AGENT_ASK_ROOT:-$HOME/.agent/asks}" -name '*.md' | head -1)" .md)"
+  id="$(basename "$(find "${AGENT_ASK_ROOT:-$HOME/.agent/asks}" -name '*.md' | awk 'NR<=1')" .md)"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
   "$REPO_ROOT/.local/bin/fleet-sessions" escalate sid-9 "$(jq -r .fact <<<"$output")"
@@ -577,15 +128,16 @@ load 'common'
 
 @test "end to end: a failed agent-queue read is unreadable and keeps the rows' last cells, never 'no items' (ar-2839)" {
   clean_fixture
-  cp -P "$SANDBOX/bin/agent-queue" "$SANDBOX/agent-queue.ok"
   local doc="$XDG_STATE_HOME/fleet/state.json"
   # running here with nothing on the branch: STALLED by its item
   queue_item running lab:s1
   "$REPO_ROOT/.local/bin/fleet-sessions" tick
   [ "$(cut -f10 "$FLEET_SHEPHERD_DIR/watch.state")" = STALLED ]
   cp "$FLEET_SHEPHERD_DIR/watch.state" "$SANDBOX/state.ok"
-  # the lock busy past LOCK_WAIT: exit 1, nothing printed. Read as no items, the row would be CHAT.
-  printf '#!/usr/bin/env bash\necho "agent-queue: lock busy" >&2\nexit 1\n' > "$SANDBOX/bin/agent-queue"
+  # the lock busy past LOCK_WAIT: the read is refused. Read as no items, the row would be CHAT.
+  export AGENT_QUEUE_LOCK_WAIT=1
+  exec 9> "$AGENT_QUEUE_DIR/.lock"
+  flock 9
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
   [ "$(jq -c .unreadable "$doc")" = '["agent-queue"]' ]
@@ -598,7 +150,7 @@ load 'common'
 
   # NEGATIVE CONTROL: a good read that really has no item logs the move, names nothing unreadable,
   # and the same CHAT row closes now
-  cp -P "$SANDBOX/agent-queue.ok" "$SANDBOX/bin/agent-queue"
+  flock -u 9
   rm -r "$HOME/.agent/queue/running"
   run "$REPO_ROOT/.local/bin/fleet-sessions" tick
   assert_success
@@ -769,7 +321,7 @@ load 'common'
 
 @test "end to end: a session whose own ask the human parked waits on the human's later step: NEEDS, never STALLED, and its window reopens on the answer (ar-7872)" {
   # 2026-11-29 06:55: parks moved dotfiles-agent-29, -55 and platform-agent-3 to STALLED for about an hour, so they
-  # counted in the fleet-bottleneck KPI (fleet-bench counts STALLED samples only): pending_asks dropped a parked ask.
+  # counted as stalled time (fleet-bench counts STALLED samples only): pending_asks dropped a parked ask.
   landed_fixture
   export ASK_ROOT="$HOME/.agent/asks"
   mkdir -p "$ASK_ROOT/demo"
@@ -803,6 +355,27 @@ load 'common'
   [ "$(jq -r .bucket <<<"$output")" = STALLED ]
 }
 
+@test "end to end: a quiet session whose running item waits on its own ask closes; an ask for another item keeps it" {
+  # 2026-12-23: 12 sessions sat open up to 6 days. The item read running here, which kept the window, and it leaves
+  # running/ only once the window closes.
+  PANEL_IDLE_S=9000 clean_fixture
+  export ASK_ROOT="$HOME/.agent/asks"
+  mkdir -p "$ASK_ROOT/apociseum"
+  queue_item running lab:s1
+  local a="$ASK_ROOT/apociseum/Wa1.md"
+  printf 'id: Wa1\nstatus: pending\ntask: fix-wave-save\nsession: s1\nclaude_session: sid-9\n' > "$a"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
+  [ "$(jq -r '.blockers[-1]' <<<"$output")" = 'its item fix-wave-save waits on ask Wa1' ]
+  [ "$(jq -r .close.verdict <<<"$output")" = now ]
+  # negative control: filed for another item, reap would end this one as failed, so the window stays
+  sed -i 's/^task: .*/task: other-item/' "$a"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r '.blockers[-1]' <<<"$output")" = 'its item fix-wave-save is running here' ]
+  [ "$(jq -r .close.verdict <<<"$output")" = keep ]
+}
+
 @test "end to end: a session that joined an ask a queued item holds still waits on it; the hand-over leaves only a joiner its ask (ar-5878)" {
   # 2026-12-02: razer ucp-3993 joined Qk1a5F (agent-ask attach_session), which home-config-agent-2 posted and its queued
   # item held through ask:Qk1a5F=ssh+token; the ar-764 hand-over took the ask from every waiter, so it read STALLED 4.5h.
@@ -831,14 +404,7 @@ load 'common'
   hold_item 'sid-poster sid-9'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .asks <<<"$output")" = 0 ]
-  # handed_asks itself: a sibling's ask this session never joined, and a row with no session id, hand over as before
-  PENDING_ASKS=$'sid-poster\tJn1\nsid-9\tJn1\nsid-old\tSb1'
-  run handed_asks $'Jn1\tsid-poster\nSb1\t' sid-9
-  assert_output 'Sb1'
-  run handed_asks $'Jn1\tsid-poster\nSb1\t' ''
-  assert_output $'Jn1\nSb1'
-  run handed_asks $'Jn1\tsid-poster\nSb1\t' sid-poster
-  assert_output $'Jn1\nSb1'
+  # handed_asks itself, a sibling's ask and a row with no session id: facts.rs
 }
 
 @test "end to end: a fleet worker's row joins its running item, which records the bare server:session, by session id (ar-5878)" {
@@ -864,7 +430,7 @@ load 'common'
 @test "end to end: a red PR on a red base that another live item claims waits on that item, not STALLED CI red (ar-1513)" {
   # platform#1493 sat red behind develop's Android E2E red while fix-ci-android-mobile-e2e-red-on-develop worked it.
   landed_fixture
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  export MAIN_CACHE="$SANDBOX/cache"
   local tip repo q="$HOME/.agent/queue"
   tip="$(git -C "$SANDBOX/wt" rev-parse origin/main)"
   # A ref names <owner>/<repo>, which the sandbox path (with its space) is not: the clone reads as a GitHub one.
@@ -903,34 +469,6 @@ load 'common'
   owner running "$repo#12"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r 'select(.bucket != "NIGHTLY") | .reason' <<<"$output")" = 'PR #9 CI red' ]
-}
-
-@test "a running canary with a dirty tree names its score and close, never a PR (ar-5878)" {
-  # 2026-11-30: lab agent-9 and razer agent-8 read "dirty file(s), no PR", took the shepherd's open-the-PR
-  # nudge as against their canary brief, and sat STALLED 9h with nothing telling them to score again.
-  local step='canary canary-x-2026w49 still open: fleet-bench canary score unless one is recorded (a run that recorded none is not the one score), then fleet-dispatch canary-close canary-x-2026w49; a canary opens no PR'
-  run b idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - 'own:canary-x-2026w49'
-  assert_output "STALLED 2 dirty file(s), $step"
-  run work_blockers '' idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - 'own:canary-x-2026w49'
-  assert_output "2 dirty file(s), $step; no plan file and nothing merged; its item canary-x-2026w49 is running here"
-  run b idle 0 0 0 30 1 0 3 - - - 1 - - - - - - - 'own:canary-x-2026w49'
-  assert_output "STALLED 3 file(s) not on the default branch, $step"
-  # a worker's run reads moved: while its item runs under the hub's name
-  run b idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - 'moved:canary-x-2026w49 moved on (running in lab:dotfiles-agent-8)'
-  assert_output "STALLED 2 dirty file(s), $step"
-  # every lane's canary runs that brief: a claude lane with a model (hp-victus agent-1 read "no PR" for 7h on
-  # 2026-12-07), a harness lane, and one beside a side item
-  for it in 'own:canary-x-2026w50-haiku-ma' 'own:canary-x-2026w50-codex' 'own:ar-2,canary-x-2026w50-sonnet-me'; do
-    local slug="canary-${it##*canary-}"
-    run b idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - "$it"
-    assert_output "STALLED 2 dirty file(s), ${step//canary-x-2026w49/$slug}"
-  done
-  # negative controls: a closed canary, an item that only starts with canary-, one with no week, and any other
-  # item keep the PR wording
-  for it in 'moved:canary-x-2026w49 moved on (done)' 'own:canary-score-fix' 'own:canary-x-w49-haiku' 'own:ar-1'; do
-    run b idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - "$it"
-    assert_output 'STALLED 2 dirty file(s), no PR'
-  done
 }
 
 @test "close --self on a fleet worker: an item requeued here since the holder read it reads moved, not running here (ar-8986)" {

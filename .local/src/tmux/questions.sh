@@ -5,7 +5,7 @@
 # d then enter drops it, p then enter puts a parked one back (parking is agent-web's Park button),
 # g goes to the asking session (reopening it when it has ended), P shows or hides the parked
 # asks (hidden when the panel opens: the human does not want them in view). Data and delivery are
-# agent-ask's (list, card, answer, cancel, unpark, target). An answer is recorded at once and goes
+# kblab ask's (list, show, answer, drop, release, target), which run agent-ask. An answer is recorded at once and goes
 # out in the background (agent-ask deliver): its row stays, tagged sending, until it went, and a
 # delivery that failed stays tagged failed with why until d then enter clears it. Nothing locks:
 # the next question is answered while the last one sends, and closing the panel stops no send.
@@ -45,7 +45,7 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 # now_utc: the clock a parked card's date is read against.
 . "${SELF%/*}/../../lib/fmt.sh" || exit 1
 
-QUESTIONS_ASK="${QUESTIONS_ASK:-$HOME/.local/bin/agent-ask}"
+QUESTIONS_KBLAB="${QUESTIONS_KBLAB:-$HOME/.local/bin/kblab}"
 # The Needs you count the bar shows: Home's, read once and cached (.local/bin/hub-figure).
 QUESTIONS_NEEDS="${QUESTIONS_NEEDS:-hub-figure}"
 # fleet-sessions' state document: a worker host's sessions, which no local read can see.
@@ -58,13 +58,15 @@ QUESTIONS_STATE="${QUESTIONS_STATE:-}"
 QUESTIONS_PARKED="${QUESTIONS_PARKED:-}"
 QUESTIONS_KEYS='1-9 pick . enter send . t type . g go . d drop . p unpark . P parked . C-d/C-u pgup/pgdn scroll card . C-/ layout . esc close'
 
-# A row is "LIVE|none|dead <slug>:<agent number>  <age>  <question>" and, under the question, the judge
+# A row is "LIVE|none|dead|unknown <slug>:<agent number>  <age>  <question>" and, under the question, the judge
 # when it would answer rather than defer ("judge leans answer", "judge answers at HH:MM", "judge error";
 # a deferral, most asks, and an unjudged ask are bare, and the card says which) then what the session is (its registry
 # title): short enough for the list column beside the card (a third of
 # the panel). LIVE is a running session waiting (agent-ask live-sessions, or an open dialog), dead an
 # ask whose session has ended, none an ask no session filed (intake, headless), as its card says
-# "no session is waiting" (human, 2026-11-10). none sorts with LIVE, since its answer still acts.
+# "no session is waiting" (human, 2026-11-10), unknown an ask whose session cannot be told live from
+# ended, as the running sessions cannot be read. none and unknown sort with LIVE: an answer still acts
+# (cmd_rows' live is "?" then, so no session is called dead).
 # park is an ask parked until a revisit date (agent-web's Park button), shown last with that date in the
 # age column, so it is in reach but not in the count. sending is an answer agent-ask deliver has
 # not sent yet and failed one it could not, its why under the question; both sort after the open
@@ -106,12 +108,12 @@ prompt_list() {
 
 cmd_rows() {
   local list prompts here live epochs names name slugs="" titles
-  list="$("$QUESTIONS_ASK" list --all --open --undelivered)"
+  list="$("$QUESTIONS_KBLAB" ask list --all --open --undelivered)"
   prompts="$(prompt_list)"
   [ -n "$list$prompts" ] || return 0
   here="$(panel_in_tmux && tmux display-message -p '#{session_name}' 2>/dev/null)"
-  live="$("$QUESTIONS_ASK" live-sessions 2>/dev/null | tr '\n' ' ')"
-  titles="$(cut -f16 <<<"$list" | sort -u | "$QUESTIONS_ASK" titles 2>/dev/null)"
+  if live="$("$QUESTIONS_KBLAB" ask live 2>/dev/null)"; then live="${live//$'\n'/ } "; else live='?'; fi
+  titles="$(cut -f16 <<<"$list" | sort -u | "$QUESTIONS_KBLAB" ask titles 2>/dev/null)"
   # Every created stamp to epoch seconds in one date call; on a line date cannot read, the
   # ages go blank rather than shift onto the wrong rows.
   epochs="$(cut -f12 <<<"$list" | date -f - +%s 2>/dev/null)" || epochs=""
@@ -173,7 +175,7 @@ cmd_rows() {
         who = slug($2 != "" ? "p:" $2 : "s:" $13)
         if (match($13, /agent-[0-9]+$/)) who = who ":" substr($13, RSTART + 6)
         W[NR] = who; if (length(who) > w) w = length(who)
-        M[NR] = ($16 == "") ? 1 : (index(live, " " $16 " ") > 0) ? 2 : 0
+        M[NR] = ($16 == "") ? 1 : (live == " ?") ? 6 : (index(live, " " $16 " ") > 0) ? 2 : 0
         # The last two fields are the created and the parked_until epochs pasted on above.
         L[NR] = sprintf("%d\t%s\t%s\t", ($13 == here && here != "") ? 0 : M[NR] ? 1 : 3, $(NF - 1), $1)
         A[NR] = age($(NF - 1)); Q[NR] = $6
@@ -203,7 +205,7 @@ cmd_rows() {
       # the rows are sorted.
       END {
         if (w > 12) w = 12
-        split("dead none LIVE park sending failed", G, " "); tw = 4
+        split("dead none LIVE park sending failed unknown", G, " "); tw = 4
         # The tag alone carries a palette colour, as fleet.sh paints its glyph: LIVE needs you
         # (yellow), sending is on its way (green), failed did not go (red). The rest is bold and
         # faint, which take the selection bar white (a coloured name or age vanished there).
@@ -298,7 +300,7 @@ ask_load() {
     project) project="${line#*: }" ;;
     session) session="${line#*: }" ;;
     esac
-  done < <("$QUESTIONS_ASK" show "$1" 2>/dev/null)
+  done < <("$QUESTIONS_KBLAB" ask file "$1" 2>/dev/null)
   # Who asked, as the rows name it: the project's slug and the session's agent number.
   A_WHO="$(project_slug "${project:-$(session_project "$session")}")"
   [[ "$session" =~ agent-([0-9]+)$ ]] && A_WHO+=":${BASH_REMATCH[1]}"
@@ -371,7 +373,7 @@ prompt_card() {
 cmd_card() {
   case "${1:-}" in
   @*) agent-panel dialog "${1#@}" 2>/dev/null || prompt_card "${1#@}" ;;
-  *) "$QUESTIONS_ASK" card "$@" ;;
+  *) "$QUESTIONS_KBLAB" ask show "$@" ;;
   esac
 }
 
@@ -456,7 +458,7 @@ cmd_key() {
     # agent-ask resolves the session (its live_row) and reopens an ended one through
     # fleet-dispatch; agent-panel owns the cross-server hop.
     local to
-    if to="$("$QUESTIONS_ASK" target --reopen "$id" 2>&1)"; then
+    if to="$("$QUESTIONS_KBLAB" ask target --reopen "$id" 2>&1)"; then
       printf 'execute-silent(agent-panel jump %s)+abort' "$(printf '%q' "$to")"
     else footer "${to:-no session to go to}"; fi
     ;;
@@ -562,7 +564,7 @@ cmd_key() {
   delivered)
     # In the background after an answer: once agent-ask deliver has sent it (or failed), the rows
     # again, and what came of it when nothing else is armed.
-    local d; d="$("$QUESTIONS_ASK" wait-delivered "$id" 2>/dev/null)"
+    local d; d="$("$QUESTIONS_KBLAB" ask wait "$id" 2>/dev/null)"
     ask_load "$id"
     case "$d" in
     done) QUESTIONS_BG=1 after "delivered to $A_WHO: ${A_NOTE:-sent}" ;;
@@ -592,27 +594,27 @@ key_enter() {
   armed)
     if [[ "$sid" == @* ]]; then dialog_send "$opt" "$sid" "$seen"; return 0; fi
     ask_load "$sid"
-    if err="$("$QUESTIONS_ASK" answer "$sid" "${A_OPTS[opt - 1]}" 2>&1 >/dev/null)"; then
+    if err="$("$QUESTIONS_KBLAB" ask answer "$sid" "answer=${A_OPTS[opt - 1]}" 2>&1 >/dev/null)"; then
       after "answered \"${A_OPTS[opt - 1]}\" . sending it to $A_WHO" "$sid"
-    else st_write ""; footer "not sent: ${err:-agent-ask answer failed}"; fi
+    else st_write ""; footer "not sent: ${err:-kblab ask answer failed}"; fi
     ;;
   typing)
     [ -n "$q" ] || { footer "type an answer first . esc cancels"; return 0; }
     if [[ "$sid" == @* ]]; then dialog_send "$opt" "$sid" "$seen" "$q"; return 0; fi
-    if err="$("$QUESTIONS_ASK" answer "$sid" "$q" 2>&1 >/dev/null)"; then after "answered . sending it" "$sid"
-    else footer "not sent: ${err:-agent-ask answer failed}"; fi
+    if err="$("$QUESTIONS_KBLAB" ask answer "$sid" "answer=$q" 2>&1 >/dev/null)"; then after "answered . sending it" "$sid"
+    else footer "not sent: ${err:-kblab ask answer failed}"; fi
     ;;
   seen)
-    if err="$("$QUESTIONS_ASK" delivery-seen "$sid" 2>&1 >/dev/null)"; then after "cleared $sid"
-    else st_write ""; footer "not cleared: ${err:-agent-ask delivery-seen failed}"; fi
+    if err="$("$QUESTIONS_KBLAB" ask seen "$sid" 2>&1 >/dev/null)"; then after "cleared $sid"
+    else st_write ""; footer "not cleared: ${err:-kblab ask seen failed}"; fi
     ;;
   drop)
-    if err="$("$QUESTIONS_ASK" cancel "$sid" dropped by the human 2>&1 >/dev/null)"; then after "dropped $sid"
-    else st_write ""; footer "not dropped: ${err:-agent-ask cancel failed}"; fi
+    if err="$("$QUESTIONS_KBLAB" ask drop "$sid" dropped by the human 2>&1 >/dev/null)"; then after "dropped $sid"
+    else st_write ""; footer "not dropped: ${err:-kblab ask drop failed}"; fi
     ;;
   unpark)
-    if err="$("$QUESTIONS_ASK" unpark "$sid" 2>&1)"; then after "${err:-unparked $sid}"
-    else st_write ""; footer "not unparked: ${err:-agent-ask unpark failed}"; fi
+    if err="$("$QUESTIONS_KBLAB" ask release "$sid" 2>&1)"; then after "${err:-unparked $sid}"
+    else st_write ""; footer "not unparked: ${err:-kblab ask release failed}"; fi
     ;;
   *) footer "press a number, t, d or p first . $QUESTIONS_KEYS" ;;
   esac
@@ -668,3 +670,4 @@ card) shift; cmd_card "$@" ;;
 -h | --help) panel_usage ;;
 *) panel_die "unknown verb: $1 (try --help)" ;;
 esac
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: views

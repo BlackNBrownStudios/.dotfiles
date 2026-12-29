@@ -1,14 +1,17 @@
 //! The Reports tab: every report an agent filed for the human, from `hub_core::reports`, the
 //! reader agent-web's Reports tab uses. Today holds what needs the human, then the stream, then
-//! the day's digests and the human's own captures, one line each; Archive is every other day.
+//! the day's digests and the human's own captures, one line each; Archive is every other day;
+//! Rundowns lists the shepherd's kept sum-ups (`hub_core::boards::rundowns`).
 //! Read-only: `notes report read` is agent-web's open, so the terminal never marks a report read.
 
+use hub_core::boards::Rundown;
+use hub_core::layout::FOLD_ROWS;
 use hub_core::outbox::clock;
 use hub_core::reports::{Row, Section, View};
 use ratatui::text::{Line, Span};
 
 use crate::fit::{clip_line, len};
-use crate::fmt::Palette;
+use crate::fmt::{older, Palette};
 use crate::innertabs;
 
 /// The inner tab a request's word names: `archive`, or a date that is not today's (a day's
@@ -46,13 +49,16 @@ pub fn lines(
     vec![strip(inner, false, p, w), said]
 }
 
+/// Whether something in the view needs the human, which flags Today on the strip.
+fn needs(v: &View) -> bool {
+    v.sections
+        .iter()
+        .any(|s| s.id == "needs" && !s.rows.is_empty())
+}
+
 /// The page: the strip, the headline counts, then the inner tab's sections.
 pub fn page(v: &View, inner: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let needs = v
-        .sections
-        .iter()
-        .any(|s| s.id == "needs" && !s.rows.is_empty());
-    let mut out = vec![strip(inner, needs, p, w)];
+    let mut out = vec![strip(inner, needs(v), p, w)];
     out.push(clip_line(tiles(v, p), w));
     if inner == "archive" {
         out.extend(archive(v, p, w));
@@ -71,6 +77,42 @@ fn tiles(v: &View, p: Palette) -> Line<'static> {
         s.push(Span::styled(format!("  {} {}", t.n, t.label), style));
     }
     Line::from(s)
+}
+
+/// The Rundowns inner tab: the strip, then the kept rundowns (`kept`, the board files' read with
+/// how many there are; None while it runs), newest first, when and its title, every one the
+/// read kept (at most `FOLD_ROWS`), then how many it left out; agent-web shows the body.
+pub fn rundowns(
+    view: Option<&Result<View, String>>,
+    kept: Option<(&[Rundown], usize)>,
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
+    let flagged = matches!(view, Some(Ok(v)) if needs(v));
+    let mut out = vec![strip("rundowns", flagged, p, w)];
+    let Some((rs, total)) = kept else {
+        out.push(Line::styled("Reading the rundowns...", p.dim()));
+        return out;
+    };
+    out.extend(head("Rundowns", total, p, w));
+    if rs.is_empty() {
+        out.push(Line::styled(
+            "  none kept yet: fleet-shepherd log --rundown writes one",
+            p.dim(),
+        ));
+        return out;
+    }
+    out.extend(rs.iter().take(FOLD_ROWS).map(|r| {
+        clip_line(
+            Line::from(vec![
+                Span::styled(format!("  {}  ", r.stamp), p.dim()),
+                Span::raw(r.title.text().to_string()),
+            ]),
+            w,
+        )
+    }));
+    out.extend(older(total, rs.len().min(FOLD_ROWS), p));
+    out
 }
 
 /// `HEAD  n`, a blank line before it.
@@ -266,7 +308,32 @@ mod tests {
     }
 
     #[test]
+    fn rundowns_list_stamp_and_title_and_count_the_rest() {
+        let p = Palette { no_color: true };
+        let r = |n: usize| Rundown {
+            file: format!("2026-11-05T12{n:02}Z.md"),
+            title: hub_core::display::Shown::name(&format!("what needs me {n}")),
+            stamp: format!("2026-11-05 12:{n:02} UTC"),
+            body_md: "x".into(),
+        };
+        let v = Ok(view());
+        let t = text(&rundowns(Some(&v), Some((&[r(1), r(0)], 4)), p, 120)).join("\n");
+        assert!(
+            t.lines().next().unwrap().contains("Rundowns"),
+            "the strip leads: {t}"
+        );
+        assert!(t.contains("RUNDOWNS  4"), "{t}");
+        assert!(t.find("12:01 UTC  what needs me 1") < t.find("12:00 UTC  what needs me 0"));
+        assert!(t.ends_with("+2 older"), "{t}");
+        let none = text(&rundowns(None, Some((&[], 0)), p, 120)).join("\n");
+        assert!(none.contains("none kept yet"), "{none}");
+        let reading = text(&rundowns(None, None, p, 120)).join("\n");
+        assert!(reading.contains("Reading the rundowns"), "{reading}");
+    }
+
+    #[test]
     fn a_request_word_picks_the_inner_tab() {
+        assert_eq!(inner_of("rundowns", "2026-11-24"), "rundowns");
         assert_eq!(inner_of("archive", "2026-11-24"), "archive");
         assert_eq!(inner_of("2026-11-20", "2026-11-24"), "archive");
         assert_eq!(inner_of("2026-11-24", "2026-11-24"), "today");

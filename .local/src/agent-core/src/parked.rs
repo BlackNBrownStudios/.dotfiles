@@ -161,13 +161,7 @@ pub fn set_ci_cancelled(file: &Path, ids: &str) -> std::io::Result<()> {
         .collect();
     out.push_str(&format!("ci_cancelled={ids}\n"));
     // Beside the ledger and renamed over it, so a reader never sees it half written.
-    let tmp = file.with_file_name(format!(
-        ".{}.ci-{}",
-        file.file_name()
-            .map_or(String::new(), |n| n.to_string_lossy().into_owned()),
-        std::process::id()
-    ));
-    crate::files::replace_private(&tmp, file, out.as_bytes())
+    crate::files::replace_private(file, out.as_bytes())
 }
 
 /// Delete a ledger; one already gone is fine.

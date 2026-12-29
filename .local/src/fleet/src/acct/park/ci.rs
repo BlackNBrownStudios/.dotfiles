@@ -34,13 +34,14 @@ impl Sh for Real<'_> {
         eprintln!("{line}");
     }
     fn git(&self, cwd: &str, args: &[&str]) -> Option<String> {
-        stdout_of(Command::new("git").arg("-C").arg(cwd).args(args))
+        agent_core::forge::remote::git(cwd, args)
     }
     fn gh(&self, args: &[&str]) -> Option<String> {
         stdout_of(Command::new("gh").args(args))
     }
     fn default_branch(&self, cwd: &str) -> Option<String> {
-        sys::merge_proof_branch(self.0, cwd)
+        use agent_core::merge_proof::{env_branch, env_remote, merge_proof_branch};
+        merge_proof_branch(cwd, &env_remote(), &env_branch())
     }
     fn prs(&self, args: &[&str]) -> (i32, String) {
         let out = crate::output(
@@ -61,7 +62,7 @@ impl Sh for Real<'_> {
         }
     }
     fn audit(&self, key: &str, msg: &str) {
-        sys::audit_append(self.0, &sys::pwd_base(), "park.ci_cancelled", key, msg);
+        sys::audit_append(&sys::pwd_base(), "park.ci_cancelled", key, msg);
     }
 }
 

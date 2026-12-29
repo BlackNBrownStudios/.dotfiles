@@ -3,48 +3,11 @@
 //! the working directory, the priority an add files at, and the item file it writes. The ops that
 //! call them are in addops.rs; the add verb that calls every step in order is add.rs.
 
+use crate::machine::{Machine, Runner};
 use project_map::Registry;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-
-/// A program's stdout, its trailing newlines cut, and its exit: `hold::run`'s shape.
-pub type Runner<'a> = &'a dyn Fn(&str, &[&str]) -> (i32, String);
-
-/// This machine's own notes profile (`notes config --machine-profile`), read once and kept.
-/// `PROJECT_MACHINE_PROFILE` stands in for it when set. When notes cannot say, the warning goes on
-/// stderr and the answer is `personal`, so the box hides work rather than listing it
-/// (project_machine_profile in project-name.sh).
-pub struct Machine<'a> {
-    env: Option<String>,
-    run: Runner<'a>,
-    kept: Option<String>,
-}
-
-impl<'a> Machine<'a> {
-    pub fn new(env: Option<String>, run: Runner<'a>) -> Self {
-        Machine {
-            env: env.filter(|p| !p.is_empty()),
-            run,
-            kept: None,
-        }
-    }
-
-    pub fn profile(&mut self) -> String {
-        if let Some(p) = self.kept.as_ref().or(self.env.as_ref()) {
-            return p.clone();
-        }
-        let (_, out) = (self.run)("notes", &["config", "--machine-profile"]);
-        let p = if out.is_empty() {
-            eprintln!("project-name: `notes config --machine-profile` failed, so work projects are hidden here; rebuild notes (notes-bootstrap --build-only)");
-            "personal".to_string()
-        } else {
-            out
-        };
-        self.kept = Some(p.clone());
-        p
-    }
-}
 
 /// Whether an add with these arguments files work: anything but a `--running` record or a plan
 /// `--dry-run` or `--check`, read from the arguments before any `--`.
@@ -70,7 +33,7 @@ fn named_project(args: &[String]) -> String {
     project
 }
 
-/// `client-refuse`: a client's work project (its tracker names a `client`) is refused on every
+/// client_refuse: a client's work project (its tracker names a `client`) is refused on every
 /// machine but that client's. A project that names no client is visible everywhere, and no
 /// profile is read for it.
 pub fn client_refuse(reg: Option<&Registry>, key: &str, m: &mut Machine) -> Result<(), String> {
@@ -177,18 +140,22 @@ pub struct Ask<'a> {
 /// the source), and a phase that takes an urgent row still rises to it (plan_takes_rank). 63 of 85
 /// urgent items in 3 days were session plan phases that inherited urgent (ar-4349). A machine
 /// filer's plan (--from auto:*) names none: its phases go at normal, so a session that runs the
-/// filer, or a dispatch pass that inherited AGENT_QUEUE_ITEM, is not refused for it.
+/// filer, or a dispatch pass that inherited AGENT_QUEUE_ITEM, is not refused for it. An approved
+/// plan's (urgent) phase rises past this cap (may_mark_urgent).
 pub fn priority(a: &Ask) -> Result<(String, Option<&'static str>), String> {
     let filer_plan = a.plan && a.from.len() > "auto:".len() && a.from.starts_with("auto:");
     if !a.named && a.in_session && !filer_plan {
         return Err("a session's add passes --priority: urgent for what the human needs now, high when it blocks a release or a red on main, normal for real work in its turn, low for upkeep or cleanup".into());
     }
-    let red = format!(" {} ", a.tags).contains(" red ");
     Ok(
-        if a.plan && a.given == "urgent" && a.in_session && !red && !a.from.starts_with("board:") {
+        if a.plan
+            && a.given == "urgent"
+            && capped(a.in_session, a.tags)
+            && !a.from.starts_with("board:")
+        {
             (
                 "high".into(),
-                Some("a session's plan queues at high at most; urgent is the human's own add or a red"),
+                Some("a session's plan queues at high at most; urgent is the human's own add, a red or an approved plan's (urgent) phase"),
             )
         } else if filer_plan && !a.named {
             ("normal".into(), None)
@@ -196,6 +163,19 @@ pub fn priority(a: &Ask) -> Result<(String, Option<&'static str>), String> {
             (a.given.into(), None)
         },
     )
+}
+
+/// Whether the session cap holds an urgent ask: a session is around the add and it is no red.
+fn capped(in_session: bool, tags: &str) -> bool {
+    in_session && !format!(" {tags} ").contains(" red ")
+}
+
+/// Whether a plan phase marked `(urgent)` files at urgent; each phase's own add does not cap it. The
+/// mark is for an urgent human bug, whose phases an approved plan files (`auto:plans`, the
+/// plan-approved hook and its reconcile; `auto:plan-row`, dispatch's promote of a plan row). Any
+/// other session's plan stays at high (ar-4349).
+pub fn may_mark_urgent(from: &str, tags: &str, in_session: bool) -> bool {
+    matches!(from, "auto:plans" | "auto:plan-row") || !capped(in_session, tags)
 }
 
 /// The priority an add with `--why <slug>` files at, checked against `reasons` (priority-reasons.tsv, the list
@@ -246,7 +226,6 @@ pub struct Item<'a> {
     pub pr: &'a str,
     pub plan: &'a str,
     pub phases: &'a str,
-    pub phase_keys: &'a str,
     pub from: &'a str,
     pub agent: &'a str,
     pub now: &'a str,
@@ -257,6 +236,8 @@ pub struct Item<'a> {
     pub host: &'a str,
     pub sid: &'a str,
     pub account: &'a str,
+    /// The model the session `sid` runs on (addops::model), empty when none reads.
+    pub model: &'a str,
     /// `<board>:<id>` of its story row, with the row's notes profile.
     pub row: &'a str,
     pub profile: &'a str,
@@ -294,7 +275,6 @@ impl Item<'_> {
             ),
             ("plan", self.plan, plan),
             ("phases", self.phases, plan),
-            ("phase_keys", self.phase_keys, plan && has(self.phase_keys)),
             ("from", self.from, true),
             ("agent", self.agent, true),
             ("queued", self.now, true),
@@ -304,6 +284,7 @@ impl Item<'_> {
             ("host", self.host, has(self.host)),
             ("sessions", self.sid, sid),
             ("account", self.account, sid),
+            ("model", self.model, sid && has(self.model)),
             ("row", self.row, row),
             ("owner", "agent", row),
             ("profile", self.profile, row),
@@ -521,6 +502,11 @@ mod tests {
         );
         let (p, warn) = priority(&ask("urgent", true, true, "", "session", true)).unwrap();
         assert_eq!((p.as_str(), warn.is_some()), ("high", true));
+        assert_eq!(
+            priority(&ask("urgent", true, true, "", "human", false)).unwrap(),
+            ("urgent".into(), None),
+            "the human's own plan keeps urgent"
+        );
         for (tags, from) in [("x red", "session"), ("", "board:p:k")] {
             assert_eq!(
                 priority(&ask("urgent", true, true, tags, from, true))
@@ -539,6 +525,21 @@ mod tests {
             priority(&ask("high", false, true, "", "auto:", true)).is_err(),
             "auto: names no filer"
         );
+    }
+
+    #[test]
+    fn a_marked_phase_is_urgent_only_from_an_approved_plan_a_red_or_no_session() {
+        for (from, tags, in_session) in [
+            ("auto:plans", "", true),
+            ("auto:plan-row", "", true),
+            ("session", "x red", true),
+            ("human", "", false),
+        ] {
+            assert!(may_mark_urgent(from, tags, in_session), "{from} {tags}");
+        }
+        for from in ["human", "auto:epics"] {
+            assert!(!may_mark_urgent(from, "", true), "{from}");
+        }
     }
 
     #[test]
@@ -569,13 +570,13 @@ mod tests {
             intake: "1",
             pr: "o/r#1",
             plan: "/p.md",
-            phase_keys: "k",
             running: "1",
             session: "hub:s",
             window: "w",
             host: "h",
             sid: "id",
             account: "acct",
+            model: "opus",
             row: "ar:ar-1",
             profile: "pr",
             takes: "ar:ar-2",
@@ -590,7 +591,7 @@ mod tests {
             .collect();
         assert_eq!(
             keys.join(" "),
-            "slug project mode priority weight run title type area tags after overlaps intake review_pr plan phases phase_keys from agent queued started session window host sessions account row owner profile takes shape_sig"
+            "slug project mode priority weight run title type area tags after overlaps intake review_pr plan phases from agent queued started session window host sessions account model row owner profile takes shape_sig"
         );
         assert!(
             t.contains("\narea: \n") && t.contains("\nphases: \n"),

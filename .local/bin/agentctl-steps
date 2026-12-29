@@ -30,6 +30,10 @@ die() { echo "agentctl-steps: $*" >&2; proof_runner_outcome FAILED "$*"; exit 2;
 # and one that runs past it is FAILED, saying so. It is exported, so a step that waits on something
 # (release-cut on its cut run) can check that its wait fits.
 LIMIT="${STEP_TIMEOUT:-3600}"
+# A runner whose limit is a setting takes its live value: the conf's line under any override.
+if agent-core settings has "runner.$RUNNER.STEP_TIMEOUT"; then
+  LIMIT="$(agent-core settings require "runner.$RUNNER.STEP_TIMEOUT")" || die "runner.$RUNNER.STEP_TIMEOUT has no readable value"
+fi
 [[ "$LIMIT" =~ ^[1-9][0-9]*$ ]] || die "STEP_TIMEOUT='$LIMIT' is not a whole number of seconds"
 export STEP_TIMEOUT="$LIMIT"
 exit_words() { case "$1" in 124) printf 'ran past STEP_TIMEOUT=%ss' "$LIMIT" ;; *) printf 'exit %s' "$1" ;; esac; }
@@ -112,7 +116,7 @@ done
 joined="$(printf '%s; ' "${summary[@]}")"
 if [ -n "$RUNNER" ]; then
   # A bad runner word carries the reasons of the steps that set it, word for word, so a hold's
-  # held_why is the step's own reason and proof_unhold can match it.
+  # held_why is the step's own reason and the budget gate's unhold (fleet src/proof.rs) can match it.
   case "$worst" in
     WORKED | NOOP) ;;
     *) for i in "${!names[@]}"; do [ "${words_of[$i]}" != "$worst" ] || proof_why "${why_of[$i]}"; done ;;
@@ -134,3 +138,4 @@ case "$worst" in
   BLOCKED) exit 75 ;;
   *) exit 1 ;;
 esac
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

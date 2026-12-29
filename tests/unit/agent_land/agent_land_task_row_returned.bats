@@ -33,7 +33,7 @@ board_rows() {
   returned_phase p83 ar-1
   adopt_item pr-o-r-42 ar-9
   board_rows
-  printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nTask: ar-1\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item pr-o-r-42
   assert_success
   assert_line "item-row: Task: ar-1 is the row of p83, returned unfinished, so it is not linked: once #42 merges it goes back to open with \"$NOTE\""
@@ -52,7 +52,7 @@ board_rows() {
   returned_phase p83 ar-1
   adopt_item pr-o-r-42
   jq -n --arg n "$NOTE" '{rows: [{profile: "personal", project: "dotfiles", owner: "agent", id: "ar-1", state: "open", details: [$n]}]}' >"$NOTES_FIXTURE/board.json"
-  printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nTask: ar-1\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item pr-o-r-42
   assert_success
   assert_line 'board: "ar-1" already notes #42'
@@ -70,7 +70,7 @@ board_rows() {
   item p83-again 'board:dotfiles:ar-1' agent personal
   adopt_item pr-o-r-42 ar-9
   board_rows
-  printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nTask: ar-1\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item pr-o-r-42
   assert_success
   assert_line 'board: "ar-1" left as is, p83-again works it now'
@@ -85,7 +85,7 @@ board_rows() {
   agent-queue move p83 done --status cancelled --why "dropped by hand" >/dev/null
   adopt_item tidy-loader
   board_rows
-  printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nTask: ar-1\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item tidy-loader
   assert_success
   refute_line --partial 'returned unfinished'
@@ -99,7 +99,7 @@ board_rows() {
   returned_phase p83 ar-1
   item tidy-loader
   board_rows
-  printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nTask: ar-1\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item tidy-loader
   assert_success
   refute_line --partial 'returned unfinished'
@@ -113,7 +113,7 @@ board_rows() {
   returned_phase p83 ar-1
   item ph9 'board:dotfiles:ar-9' agent personal
   board_rows
-  printf 'The change.\nTask: ar-1\n' >"$NOTES_FIXTURE/body"
+  printf 'The change.\nTask: ar-1\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
   run "$LAND" 42 --item ph9
   assert_success
   refute_line --partial 'item-row:'

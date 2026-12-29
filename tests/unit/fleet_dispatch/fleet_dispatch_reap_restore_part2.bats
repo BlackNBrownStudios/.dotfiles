@@ -180,7 +180,7 @@ claude_end_item() {
   assert_output stopped
   # and record-end writes what item-end says onto the item, the one record of why it ended
   claude_end_item cl-rec '{"type":"assistant","timestamp":"2026-11-24T09:01:00.000Z","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: 503 unavailable"}]}}'
-  run cmd_record_end cl claude cl-rec
+  run env DISPATCH_CLAUDE_PROJECTS="$CLAUDE_PROJECTS" DISPATCH_HARNESSES="$HARNESSES" "$REPO_ROOT/.local/bin/fleet-dispatch" record-end cl claude cl-rec
   assert_success
   assert_equal "$(qfield "$(qitem running cl)" end_reason)" provider
 }
@@ -199,63 +199,5 @@ claude_end_item() {
   run item_end "$(agent-queue show cl --json)"
   assert_success
   assert_output ''
-}
-
-@test "backfill-end: a failed close that named no end takes the one its harness's record says over the default stopped, and one with no record keeps stopped (negative control)" {
-  claude_end_item cl-bf '{"type":"assistant","timestamp":"2026-11-24T09:01:00.000Z","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: 529 overloaded"}]}}'
-  started_item nr lab:game-agent-2 run
-  agent-queue claim nr --sid cl-none >/dev/null
-  agent-queue move cl done --status failed >/dev/null
-  agent-queue move nr done --status failed >/dev/null
-  run cmd_backfill_end 30
-  assert_success
-  assert_line 'cl end_reason=provider'
-  assert_line 'backfill-end: 1 item(s) of the last 30d given an end_reason'
-  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-cl.md)" end_reason)" provider
-  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-nr.md)" end_reason)" stopped
-  run cmd_backfill_end 30
-  assert_line 'backfill-end: 0 item(s) of the last 30d given an end_reason'
-  run cmd_backfill_end soon
-  assert_failure 2
-}
-
-# ar-9955: a failed item closed before ar-9764 has no end_reason, and no harness record to read one from; the rollup
-# files it as "fail with no reason recorded" until backfill-end gives it the default every failed close now records.
-@test "backfill-end: a legacy failed item with no end_reason and no harness record gets stopped, and a landed one is left alone (negative control)" {
-  started_item lg lab:game-agent-4 run
-  agent-queue claim lg --sid cl-none >/dev/null
-  agent-queue move lg done --status failed >/dev/null
-  sed -i '/^end_reason: /d' "$AGENT_QUEUE_DIR"/done/*/*-lg.md
-  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-lg.md)" end_reason)" ''
-  started_item ok1 lab:game-agent-5 run
-  agent-queue move ok1 done --status ok --why "no PR needed" >/dev/null
-  run cmd_backfill_end 30
-  assert_success
-  assert_line 'lg end_reason=stopped'
-  assert_line 'backfill-end: 1 item(s) of the last 30d given an end_reason'
-  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-lg.md)" end_reason)" stopped
-  assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-ok1.md)" end_reason)" ''
-}
-
-# ar-8502: set --file writes the failed run's own file, so its end lands on it and never on the later run.
-@test "backfill-end: a failed close whose slug a later item took gets its own end, and the later run none (negative control)" {
-  claude_end_item cl-old '{"type":"assistant","timestamp":"2026-11-24T09:01:00.000Z","isApiErrorMessage":true,"message":{"content":[{"type":"text","text":"API Error: 529 overloaded"}]}}'
-  agent-queue move cl done --status failed >/dev/null
-  started_item cl lab:game-agent-3 run
-  agent-queue move cl done --status ok >/dev/null
-  run cmd_backfill_end 30
-  assert_success
-  assert_line 'cl end_reason=provider'
-  assert_line 'backfill-end: 1 item(s) of the last 30d given an end_reason'
-  refute_line --partial 'left as they are'
-  local f n=0
-  for f in "$AGENT_QUEUE_DIR"/done/*/*-cl*.md; do
-    n=$((n + 1))
-    case "$(qfield "$f" status)" in
-      failed) assert_equal "$(qfield "$f" end_reason)" provider ;;
-      *) assert_equal "$(qfield "$f" end_reason)" '' ;;
-    esac
-  done
-  assert_equal "$n" 2
 }
 

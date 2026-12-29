@@ -3,6 +3,7 @@
 //! the judge review and the relay proof read every reply through these (the `store` ops
 //! `not-an-answer`, `agrees`, `picked` and `quote-picks`).
 
+use crate::store::text::oneline;
 use agent_core::asks::{named_options, pipe_fields, word_at};
 
 /// The approval words of a bare yes ([`bare_yes`]). A word of 4+ letters also matches a listed word
@@ -224,16 +225,6 @@ fn card_number(clause: &str) -> Option<(usize, String)> {
     })
 }
 
-/// A value on one line: tabs and line breaks become spaces, runs of spaces one, and no space at
-/// either end (fmt.sh `oneline`).
-pub(crate) fn oneline(s: &str) -> String {
-    s.replace(['\n', '\t'], " ")
-        .split(' ')
-        .filter(|w| !w.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 /// Ok when the human's words `quote` pick `opt` of `options`: they name it, or they and its note
 /// in `notes` (`option_notes`, in the options' order) hold one another (either may be the longer,
 /// a fragment of 8+ characters), and they name no other option. Else why, with code 1 when they
@@ -453,10 +444,5 @@ mod tests {
                 .0,
             2
         );
-    }
-
-    #[test]
-    fn oneline_joins_lines_and_squeezes_spaces() {
-        assert_eq!(oneline("  a\tb\n\nc  "), "a b c");
     }
 }

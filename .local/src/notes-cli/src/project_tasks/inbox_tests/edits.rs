@@ -208,43 +208,34 @@ fn a_rolled_off_sheet_row_reopens_from_the_agent_note() {
     assert!(!fs::read_to_string(&note).unwrap().contains("sc-1"));
 }
 
-// NEGATIVE CONTROL: without `--on` the close carries today, which is what stamped the apply
-// day on every backfilled row; redate moves only a closed row's `done:` day.
+// NEGATIVE CONTROL: without `--on` the close carries today.
 #[test]
-fn done_takes_the_close_day_and_redate_moves_a_closed_rows_day() {
+fn done_takes_the_close_day_and_refuses_a_future_one() {
     let v = vault(
-        "redate",
+        "close-day",
         "",
         "- [ ] feat(ui): one #high <!-- id:sc-1 -->\n\
-             - [ ] feat(ui): two, not done:2026-10-05 yet #high <!-- id:sc-2 -->\n",
+             - [ ] feat(ui): two, not done:2026-10-05 yet #high <!-- id:sc-2 -->\n\
+             - [ ] feat(ui): three #high <!-- id:sc-3 -->\n",
     );
     let sheet = v.root.join("projects/scratch/README.md");
-    let (one, two) = (Pick::Id("sc-1".into()), Pick::Id("sc-2".into()));
+    let close = |id: &str, proof: &str, on: Option<&str>| {
+        let pick = Pick::Id(id.into());
+        done(
+            &v.p,
+            &v.log,
+            "scratch",
+            &pick,
+            Some(proof),
+            None,
+            on,
+            Lane::Human,
+            None,
+        )
+    };
     let today = done_token(chrono::Local::now().date_naive());
-    done(
-        &v.p,
-        &v.log,
-        "scratch",
-        &one,
-        Some("pr:7"),
-        None,
-        Some("2026-10-03"),
-        Lane::Human,
-        None,
-    )
-    .unwrap();
-    done(
-        &v.p,
-        &v.log,
-        "scratch",
-        &two,
-        Some("pr:8"),
-        None,
-        None,
-        Lane::Human,
-        None,
-    )
-    .unwrap();
+    close("sc-1", "pr:7", Some("2026-10-03")).unwrap();
+    close("sc-2", "pr:8", None).unwrap();
     // A close older than the Done window rolls off the sheet into the agent note.
     let note = v.root.join("projects/scratch/agent/versions/v0.1.0.md");
     let read = || {
@@ -258,19 +249,9 @@ fn done_takes_the_close_day_and_redate_moves_a_closed_rows_day() {
     );
     assert!(text.contains("id:sc-1 done:2026-10-03 pr:7"), "{text}");
     assert!(text.contains(&format!("id:sc-2 {today} pr:8")), "{text}");
-    assert_eq!(
-        redate(&v.p, &v.log, "scratch", "sc-2", "2026-10-05", false,).unwrap(),
-        0
-    );
-    let text = read();
-    assert!(text.contains("id:sc-2 done:2026-10-05 pr:8"), "{text}");
     assert!(text.contains("two, not done:2026-10-05 yet"), "{text}");
-    assert!(text.contains("id:sc-1 done:2026-10-03 pr:7"), "{text}");
-    assert_eq!(
-        redate(&v.p, &v.log, "scratch", "sc-9", "2026-10-05", false,).unwrap(),
-        1
-    );
-    assert!(redate(&v.p, &v.log, "scratch", "sc-2", "2999-01-01", false,).is_err());
+    let err = close("sc-3", "pr:9", Some("2999-01-01")).unwrap_err();
+    assert!(err.to_string().contains("in the future"), "{err}");
 }
 
 /// nc-1: a row aimed at a later release sits in `## Tasks` like any other, so `edit` and
@@ -592,6 +573,25 @@ fn the_pause_holds_every_writer_of_new_work_and_passes_work_already_on_the_board
         !plan.held_by_pause(),
         "a plan's phase is work already on the board"
     );
+    // agent-land's record row of a PR it merged is no new work: the pause, the evidence gate and
+    // the outbox pass it (ar-10649). NEGATIVE CONTROL: the same origin from another script is
+    // unvouched, so it is any session's row.
+    let land = |script: &str| {
+        let parent = ["bash".to_string(), format!("/x/{script}")];
+        Writer::of(
+            None,
+            Some("c1".into()),
+            None,
+            Some(ORIGIN_LANDED),
+            &parent,
+            false,
+        )
+    };
+    let landed = land("agent-land");
+    assert!(landed.landed_row() && !landed.held_by_pause() && !landed.inboxes_row("x", &[]));
+    assert!(!landed.triage(Triage::Off).gated());
+    let forged = land("other");
+    assert!(!forged.landed_row() && forged.held_by_pause() && forged.inboxes_row("x", &[]));
 }
 
 #[test]
@@ -943,27 +943,30 @@ fn filing_moves_the_line_to_a_typed_row_that_keeps_the_human_words() {
     );
 }
 
+/// The words of the lines left in `## Inbox`.
+fn inbox_texts(s: &str) -> Vec<String> {
+    sheet::inbox_lines(s).into_iter().map(|l| l.text).collect()
+}
+
 #[test]
-fn a_skipped_inbox_line_leaves_and_is_recorded_dropped_with_its_why() {
+fn a_dropped_inbox_line_leaves_is_recorded_with_its_why_and_restores() {
     let v = vault(
-        "skip",
+        "drop",
         "- a thought, not a task\n- keep this one\n",
         "- [ ] fix(ui): menu <!-- id:sc-4 -->\n",
     );
-    let skip = Filing {
-        project: None,
-        lane: Lane::Human,
-        want: None,
-        why: Some("model: a note to self".into()),
-        how: How::Skip,
-    };
     let pick = Pick::new("a thought", false).unwrap();
-    assert_eq!(file(&v.p, &v.log, "scratch", &pick, &skip).unwrap(), 0);
+    let drop = || inbox_drop(&v.p, &v.log, "scratch", &pick, "model: a note to self");
+    assert_eq!(drop().unwrap(), 0);
     let s = v.read();
-    assert!(!s.contains("a thought"), "{s}");
-    assert!(
-        s.contains("- keep this one"),
+    assert_eq!(
+        inbox_texts(&s),
+        ["keep this one"],
         "only the named line leaves:\n{s}"
+    );
+    assert!(
+        s.contains("## Dropped\n- a thought, not a task <!-- at:0 dropped: model: a note to self "),
+        "{s}"
     );
     assert_eq!(
         s.matches("fix(ui): menu").count(),
@@ -978,29 +981,48 @@ fn a_skipped_inbox_line_leaves_and_is_recorded_dropped_with_its_why() {
         ("dropped", Some("model: a note to self"))
     );
     // a line that is not there drops nothing (negative control)
-    assert_eq!(file(&v.p, &v.log, "scratch", &pick, &skip).unwrap(), 1);
+    assert_eq!(drop().unwrap(), 1);
+    assert_eq!(inbox_restore(&v.p, &v.log, "scratch", &pick).unwrap(), 0);
+    let s = v.read();
+    assert_eq!(
+        inbox_texts(&s),
+        ["a thought, not a task", "keep this one"],
+        "back at its place:\n{s}"
+    );
+    assert!(
+        !s.contains("## Dropped"),
+        "an emptied Dropped section goes:\n{s}"
+    );
+    let ev = crate::ingest::on_day(&v.p, &today);
+    assert_eq!(ev.last().map(|e| e.action.as_str()), Some("restored"));
+    assert_eq!(
+        inbox_restore(&v.p, &v.log, "scratch", &pick).unwrap(),
+        1,
+        "nothing left to restore"
+    );
 }
 
 #[test]
-fn an_exact_skip_takes_the_line_by_its_raw_line_or_its_whole_words() {
+fn an_exact_drop_takes_the_line_by_its_raw_line_or_its_whole_words() {
     // two answered asks as `ptask inbox` prints them: their words, no `- [ ] `
     let asked = "chore(ask): Click Merge on PR 3718 (agents cannot merge a workflow permissions change); done? -> answered: merged (ask Oa4OaW) #size/s #agent";
     let sheet = "chore(ask): Decision sheet: file, drop or leave each older Inbox line below (213 lines, P3)? -> answered: recs (ask Av8bzF) #size/s #agent";
     let v = vault(
-        "exact-skip",
+        "exact-drop",
         &format!(
             "- [ ] {sheet}\n- [ ] {asked}\n- [ ] fix(look): measure the cost #agent\n- [x] chore: ticked\n- [ ] chore: twin\n- chore: twin\n"
         ),
         "- [ ] fix(ui): menu <!-- id:sc-4 -->\n",
     );
-    let skip = Filing {
-        project: None,
-        lane: Lane::Human,
-        want: None,
-        why: Some("answered".into()),
-        how: How::Skip,
+    let run = |whole: &str| {
+        inbox_drop(
+            &v.p,
+            &v.log,
+            "scratch",
+            &Pick::Exact(whole.into()),
+            "answered",
+        )
     };
-    let run = |whole: &str| file(&v.p, &v.log, "scratch", &Pick::Exact(whole.into()), &skip);
     assert_eq!(run(sheet).unwrap(), 0, "by its words");
     assert_eq!(
         run(&format!("- [ ] {asked}")).unwrap(),
@@ -1008,7 +1030,10 @@ fn an_exact_skip_takes_the_line_by_its_raw_line_or_its_whole_words() {
         "by its raw line"
     );
     let s = v.read();
-    assert!(!s.contains("chore(ask)"), "both asks leave:\n{s}");
+    assert!(
+        inbox_texts(&s).iter().all(|t| !t.contains("chore(ask)")),
+        "both asks leave:\n{s}"
+    );
     assert!(
         s.contains("- [ ] fix(look): measure the cost #agent"),
         "{s}"
@@ -1022,13 +1047,17 @@ fn an_exact_skip_takes_the_line_by_its_raw_line_or_its_whole_words() {
         assert_eq!(run(stale).unwrap(), 1, "{stale}");
     }
     // words two lines share name neither, so nothing is written; the raw line names one
+    let before = v.read();
     assert!(run("chore: twin").is_err());
-    assert_eq!(v.read().matches("chore: twin").count(), 2);
+    assert_eq!(v.read(), before);
     assert_eq!(run("- chore: twin").unwrap(), 0);
     let s = v.read();
+    let left = inbox_texts(&s);
     assert!(
-        s.contains("- [ ] chore: twin")
-            && s.contains("fix(look): measure the cost #agent")
+        left.iter().filter(|t| t.contains("chore: twin")).count() == 1
+            && left
+                .iter()
+                .any(|t| t.contains("fix(look): measure the cost #agent"))
             && s.contains("- [x] chore: ticked"),
         "{s}"
     );
@@ -1130,4 +1159,28 @@ fn a_row_filed_with_a_bad_at_gate_still_takes_an_edit_and_a_remove() {
     assert_eq!(edit_at(&v, None, Some("more words")).unwrap(), 0);
     assert_eq!(tag_at(&v, &[], &["at/2026-12-31"]).unwrap(), 0);
     assert!(!v.read().contains("#at/2026-12-31"), "{}", v.read());
+}
+
+// ucp-4844: a cause that is back starts now, so its row reopens without the `#at/` date set for the
+// last trip. A plain reopen, which undoes a false close, keeps it, and `#after/` clears on its own event.
+#[test]
+fn a_reopen_that_drops_holds_loses_the_at_gate_a_plain_one_keeps() {
+    let row = |n: u8| {
+        format!("- [x] fix(ui): one #size/s #after/sc-9 #at/2999-12-25/0900 #owner/agent <!-- id:sc-{n} done:2026-12-20 pr:{n} -->\n  goal: g\n  check: c\n")
+    };
+    let v = vault("reopen-unheld", "", &(row(1) + &row(2)));
+    let why = "red again";
+    for id in ["sc-1", "sc-2"] {
+        assert_eq!(
+            reopen(&v.p, &v.log, "scratch", id, why, Lane::Human).unwrap(),
+            0
+        );
+    }
+    drop_holds(&v.p, &v.log, "scratch", "sc-1", why).unwrap();
+    let sheet = v.read();
+    let line = |id: &str| sheet.lines().find(|l| l.contains(id)).unwrap_or_default();
+    assert!(line("id:sc-1 ").starts_with("- [ ]"), "{sheet}");
+    assert!(!line("id:sc-1 ").contains("#at/"), "{sheet}");
+    assert!(line("id:sc-1 ").contains("#after/sc-9"), "{sheet}");
+    assert!(line("id:sc-2 ").contains("#at/2999-12-25/0900"), "{sheet}");
 }

@@ -10,7 +10,7 @@ load 'common'
   row game agent gm-1 '- [/] tidy the loader <!-- id:gm-1 -->'
   printf '/one-shot tidy the loader\n' > "$SANDBOX/brief.md"
   agent-queue add --project game --slug gm-1 --from board:game:gm-1 'tidy the loader' >/dev/null
-  agent-queue cancel gm-1 --why 'superseded' >/dev/null 2>&1
+  agent-queue drop gm-1 --why 'superseded' >/dev/null 2>&1
   agent-queue add --project game --slug other --from board:game:gm-1 'tidy the loader again' >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent --row gm-1 --brief "$SANDBOX/brief.md"
   assert_failure
@@ -45,7 +45,7 @@ load 'common'
 # 2026-11-22 (ar-4654): a red's row whose item closed ok with no PR sat started 72h with no owner.
 @test "promote --restart files a fresh item for a row its item closed ok with no PR; one with a PR, or without --restart, is refused" {
   project game beta "$SANDBOX/repos/game"
-  # the ok close closes its row (close_row_on_item); the row is written after it, as one whose close failed
+  # the ok close closes its row (the close-row store op); the row is written after it, as one whose close failed
   agent-queue add --project game --slug gm-1 --from board:game:gm-1 'tidy the loader' >/dev/null
   agent-queue move gm-1 done --status ok >/dev/null 2>&1
   row game agent gm-1 '- [/] tidy the loader <!-- id:gm-1 -->'
@@ -69,8 +69,24 @@ load 'common'
 }
 
 
+@test "start --brief --queue-only queues the row as a plan item with the brief as its task, and starts nothing" {
+  project game beta "$SANDBOX/repos/game"
+  row game human gm-1 '- [ ] a brand kit #plan <!-- id:gm-1 -->'
+  echo 'Plan this board row first' > "$SANDBOX/brief.md"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --queue-only --project game --row gm-1 --brief "$SANDBOX/brief.md" --mode plan
+  assert_success
+  f=$(qitem queued gm-1); [ -n "$f" ] || fail "gm-1 was not queued"
+  assert_equal "$(qfield "$f" mode)" plan
+  grep -q 'Plan this board row first' "$f" || fail "the brief is not the task: $(cat "$f")"
+  assert_not_called 'wt new'
+  # negative control: with no brief there is nothing to queue
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --queue-only --item gm-1
+  assert_failure 2
+}
+
+
 # 2026-12-01 (ar-7228): a loop of promotes (one per row) read the whole board three times each in fleet-dispatch's
-# own code (parent_gate, sprint_rows_ready, the brief), on top of the one agent-queue gate makes.
+# own code (its parent check, its sprint check, the brief), on top of the one agent-queue gate makes.
 @test "a promote reads the board through promote_feed: once for the promote, none for the next inside the time to live" {
   project game beta "$SANDBOX/repos/game"
   row game agent 'tidy the loader' '- [ ] tidy the loader <!-- id:gm-1 -->'
@@ -93,7 +109,7 @@ load 'common'
   [ -n "$(qitem queued gm-3)" ] || fail "gm-3 was not queued"
   b3=$(boards)
   assert_equal "$(( (b1 - b0) - (b2 - b1) ))" 1
-  [ $(( b3 - b2 )) -ge $(( b1 - b0 + 1 )) ] || fail "reads: $(( b1 - b0 )) with the cache cold, $(( b2 - b1 )) warm, $(( b3 - b2 )) with none"
+  assert_equal "$(( b3 - b2 ))" "$(( b1 - b0 ))"
 }
 
 
@@ -193,7 +209,7 @@ load 'common'
 
 # 2026-11-12: every restored or scratch-sent hand session came back labelled dispatch, and so
 # did each window the human opened in it with Prefix+c.
-@test "start --resume of a hand item (no origin) does not tag the session; the item records origin resume" {
+@test "start --resume of a hand item (no origin) does not tag the session; the item records no origin, a scratch one keeps scratch (ar-11643)" {
   project game beta "$SANDBOX/repos/game"
   started_item mine hub:dotfiles
   : > "$NOTES_FIXTURE/tmux.sessions.default"
@@ -202,7 +218,17 @@ load 'common'
   assert_success
   assert_not_called '@dispatch'
   f=$(qitem running mine)
-  assert_equal "$(qfield "$f" session) $(qfield "$f" origin) $(qfield "$f" sessions)" 'default:mine resume abc-123'
+  # No origin: origin=resume would read as a fleet item, whose next resume carries the model pin.
+  assert_equal "$(qfield "$f" session)|$(qfield "$f" origin)|$(qfield "$f" sessions)" 'default:mine||abc-123'
+  # A scratch send's item keeps scratch, and only a fleet item resumed records origin=resume.
+  started_item sent hub:dotfiles scratch
+  started_item ran hub:dotfiles run
+  for s in sent:def-456 ran:ghi-789; do
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" start --server default --session "${s%%:*}" \
+      --cwd "$SANDBOX/repos/game" --resume "${s#*:}" --item "${s%%:*}"
+    assert_success
+  done
+  assert_equal "$(qfield "$(qitem running sent)" origin)|$(qfield "$(qitem running ran)" origin)" 'scratch|resume'
 }
 
 
@@ -261,7 +287,7 @@ load 'common'
   assert_success
   assert_called 'CLAUDE_CONFIG_DIR=/home/u/.claude-personal claude --model'
   # The session id is chosen at launch and claimed on the item here, before the session's preflight.
-  sid=$(grep -o -- '--session-id [0-9a-f-]*' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d' ' -f2)
+  sid=$(grep -o -- '--session-id [0-9a-f-]*' "$NOTES_FIXTURE/calls.log" | awk 'NR<=1' | cut -d' ' -f2)
   [[ "$sid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || fail "no session id in the launch: $sid"
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/running/*.md)" sessions)" "$sid"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --server default \
@@ -406,6 +432,20 @@ load 'common'
 }
 
 
+# ar-10375: classify exits 3 with no fallback row on a host with no gateway key, so the start names it in the journal.
+@test "a hand start whose model-lane has no gateway key starts opus and says so in the journal" {
+  game_ready
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"; exit 3'
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
+  assert_success
+  assert_called 'claude --model opus'
+  assert_not_called 'model-lane log'
+  grep -q '^queue item fix-menu starts with no lane pick: model-lane classify has no gateway key on this host' "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the missing key"
+}
+
+
 @test "an explicit --model wins over the lane: no classify, no log" {
   game_ready
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
@@ -441,9 +481,51 @@ load 'common'
   assert_not_called 'model-lane'
   f=$(qitem running fix-menu)
   assert_equal "$(qfield "$f" model) $(qfield "$f" lane_run)" 'haiku '
-  # A model a start recorded (the item has sessions) is no pin, so a requeued item is picked afresh.
-  assert_equal "$(claude_pin '{"model": "haiku", "sessions": "s1"}')" ''
-  assert_equal "$(claude_pin '{"agent": "codex", "model": "sol"}')" ''
+  # A model a start recorded (the item has sessions) is no pin unless that start ran it as one (pin:),
+  # so a requeued item the lane picked for is picked afresh.
+  assert_equal "$(dispatch_store claude-pin <<<'{"model": "haiku", "sessions": "s1"}')" ''
+  assert_equal "$(dispatch_store claude-pin <<<'{"model": "haiku", "sessions": "s1", "pin": "1"}')" 'haiku'
+  assert_equal "$(dispatch_store claude-pin <<<'{"agent": "codex", "model": "sol"}')" ''
+}
+
+
+@test "an item pinned to sonnet and requeued after an oom kill or a validate fail restarts on sonnet, as its first start did (ar-10913)" {
+  game_ready
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  agent-queue set fix-menu model=sonnet >/dev/null
+  # the lane would pick opus: what P240 and P222 restarted on
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"
+    case "$1" in classify) echo "{\"lane\":\"opus\",\"by\":\"rule\",\"model\":\"opus\",\"dispatch_model\":\"opus\"}" ;; log) echo run-8 ;; esac'
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
+  assert_success
+  assert_called 'claude --model sonnet'
+  f=$(qitem running fix-menu)
+  assert_equal "$(qfield "$f" model) $(qfield "$f" pin)" 'sonnet 1'
+  [ -n "$(qfield "$f" sessions)" ] || fail "the start claimed no session"
+  for cause in lost reject; do
+    # lost with oom: is reap's oom requeue (settle.sh); reject is a validate fail verdict's
+    agent-queue move fix-menu queued --cause "$cause" >/dev/null
+    [ "$cause" != lost ] || agent-queue set fix-menu oom=razer >/dev/null
+    : > "$NOTES_FIXTURE/calls.log"
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
+    assert_success
+    assert_called 'claude --model sonnet'
+    run grep -c 'claude --model opus' "$NOTES_FIXTURE/calls.log"
+    assert_output 0
+    assert_not_called 'model-lane classify'
+    f=$(qitem running fix-menu)
+    assert_equal "$(qfield "$f" model) $(qfield "$f" pin)" 'sonnet 1'
+  done
+  # NEGATIVE CONTROL: a model the lane picked is no pin, so its requeue is picked afresh and records none
+  agent-queue add --project game --slug fix-side --priority high "Fix the side menu" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-side
+  assert_success
+  assert_called 'model-lane classify Fix the side menu'
+  f=$(qitem running fix-side)
+  assert_equal "$(qfield "$f" model) $(qfield "$f" pin)" 'opus '
+  agent-queue move fix-side queued --cause lost >/dev/null
+  assert_equal "$(dispatch_store claude-pin <<<"$(agent-queue show fix-side --json)")" ''
 }
 
 
@@ -465,10 +547,7 @@ load 'common'
   [ -n "$(qitem queued fix-menu)" ] || fail "a refused item left the queue"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
   assert_success
-  assert_called 'claude --model haiku --effort low --setting-sources local --disable-slash-commands --settings \{\"disableAllHooks\":true\} --disallowedTools'
-  # full is the normal launch: no flag at all.
-  assert_equal "$(claude_context '{"context": "full"}')$(claude_context '{}')" ''
-  assert_equal "$(claude_context '{"context": "domain"}')" ' --setting-sources project,local --disable-slash-commands --settings \{\"disableAllHooks\":true\}'
+  assert_called 'claude --model haiku --effort low --setting-sources local --disable-slash-commands --settings \{\"disableAllHooks\":true,\"skipDangerousModePermissionPrompt\":true\} --disallowedTools'
 }
 
 
@@ -485,53 +564,27 @@ load 'common'
 }
 
 
-@test "DISPATCH_COMPACT_WINDOW puts half the claude starts, by slug, on the earlier window and records each arm; 0 or a window claude ignores runs none" {
+@test "no start or resume sets a compaction window, even with a stale knob in the environment or a stale arm on the item" {
   game_ready
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-$$"'
-  # fix-save's slug cksum is odd (treated), fix-menu's even (control).
+  # fix-save's slug cksum is odd: the deleted A/B put it on the 130000 arm.
   agent-queue add --project game --slug fix-save --priority high "Fix the save" >/dev/null
-  agent-queue add --project game --slug fix-menu --priority high "Fix the menu" >/dev/null
   DISPATCH_COMPACT_WINDOW=130000 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-save
   assert_success
-  assert_equal "$(grep -c 'CLAUDE_CODE_AUTO_COMPACT_WINDOW=130000 .*claude --model' "$NOTES_FIXTURE/calls.log")" 1
-  assert_equal "$(qfield "$(qitem running fix-save)" compact_window)" 130000
-  DISPATCH_COMPACT_WINDOW=130000 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
-  assert_success
-  assert_equal "$(grep -c CLAUDE_CODE_AUTO_COMPACT_WINDOW "$NOTES_FIXTURE/calls.log")" 1
-  assert_equal "$(qfield "$(qitem running fix-menu)" compact_window)" control
-  # A requeue drops the arm: the next start records its own.
-  agent-queue move fix-save queued >/dev/null
-  assert_equal "$(qfield "$(qitem queued fix-save)" compact_window)" ''
-  # Off (the fixture's 0), or under claude's floor: no window on the line and no arm on the item.
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-save
-  assert_success
-  assert_equal "$(grep -c CLAUDE_CODE_AUTO_COMPACT_WINDOW "$NOTES_FIXTURE/calls.log")" 1
+  assert_called 'claude --model'
+  assert_not_called 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
   assert_equal "$(qfield "$(qitem running fix-save)" compact_window)" ''
-  agent-queue move fix-save queued >/dev/null
-  DISPATCH_COMPACT_WINDOW=50000 run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-save
-  assert_success
-  assert_output --partial 'DISPATCH_COMPACT_WINDOW=50000 is neither 0 nor a window of at least 100000 tokens'
-  assert_equal "$(grep -c CLAUDE_CODE_AUTO_COMPACT_WINDOW "$NOTES_FIXTURE/calls.log")" 1
-  assert_equal "$(qfield "$(qitem running fix-save)" compact_window)" ''
-}
-
-
-@test "start --resume keeps the compaction arm its start recorded, with the knob off" {
+  # An item an A/B start recorded keeps its header, and its resume still runs on the setting.
   project game beta "$SANDBOX/repos/game"
   started_item fix-crash lab:game-agent-9 run
-  agent-queue set fix-crash compact_window=130000 >/dev/null
+  # A header line written as the A/B wrote it: agent-queue set no longer takes the key.
+  sed -i '0,/^---$/s//compact_window: 130000\n---/' "$AGENT_QUEUE_DIR/running/20261103-100000-fix-crash.md"
   : > "$NOTES_FIXTURE/tmux.sessions.default"
+  : > "$NOTES_FIXTURE/calls.log"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --server default --session fix-crash \
     --cwd "$SANDBOX/repos/game" --resume abc-123 --item fix-crash
   assert_success
-  assert_called 'CLAUDE_CODE_AUTO_COMPACT_WINDOW=130000 '
-  started_item fix-load lab:game-agent-8 run
-  agent-queue set fix-load compact_window=control >/dev/null
-  : > "$NOTES_FIXTURE/calls.log"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --server default --session fix-load \
-    --cwd "$SANDBOX/repos/game" --resume abc-456 --item fix-load
-  assert_success
-  assert_called '--resume abc-456'
+  assert_called '--resume abc-123'
   assert_not_called 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
 }
 
@@ -596,7 +649,7 @@ load 'common'
   project game beta "$SANDBOX/repos/game"
   transcript abc-123 '{"permissionMode":"plan"}'
   printf 'dotfiles\n' > "$NOTES_FIXTURE/tmux.sessions.default"
-  cp "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
+  ln -s "$REPO_ROOT/.config/shared-hooks/project-name.sh" "$HOME/.config/shared-hooks/"
   stub getent 'exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --project game --server default --session dotfiles \
     --window crash --cwd "$SANDBOX/repos/game" --resume abc-123
@@ -661,7 +714,7 @@ load 'common'
   # The session filed its own item (no origin): a hand session, so no @dispatch label.
   assert_not_called '@dispatch'
   f=$(qitem running plan-work)
-  assert_equal "$(qfield "$f" session) $(qfield "$f" origin)" 'default:planned resume'
+  assert_equal "$(qfield "$f" session)|$(qfield "$f" origin)" 'default:planned|'
 
   # Once the transcript shows the plan approved, the resume goes on in the mode it ran in.
   transcript conv-plan '{"permissionMode":"plan"}

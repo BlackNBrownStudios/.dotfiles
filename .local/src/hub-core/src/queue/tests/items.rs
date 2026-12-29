@@ -107,15 +107,6 @@ fn add_holds_after_items() {
     assert!(add_argv(&a).is_err(), "an option in after");
 }
 
-// A board row is queued by promote (the Start list), never by an add: agent-queue refuses a bare
-// --row (ar-7240), so the hub's Add has no row to send, and a client that sends one is refused.
-#[test]
-fn add_takes_no_board_row() {
-    let r: Result<Add, _> =
-        serde_json::from_str(r#"{"project":"dotfiles","task":"x","row":"ar-7155"}"#);
-    assert!(r.is_err(), "row is not a field of Add");
-}
-
 #[test]
 fn an_add_agent_queue_held_is_its_answer() {
     struct Held;
@@ -213,7 +204,7 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
                 "#sessions/sessions/ops-center-p6"
             ),
             want("project", "dotfiles", "#projects/dotfiles"),
-            want("row", "ar-1726", "#projects/all?q=id:=ar-1726"),
+            want("row", "ar-1726", "#tasks?q=id:=ar-1726"),
             want(
                 "pr",
                 ".dotfiles#1930",
@@ -895,9 +886,6 @@ fn done_days_total_each_local_day_by_when_the_item_finished() {
     let d = &days[&day_of("2026-11-06T12:00:00Z").unwrap()];
     assert_eq!((d.done, d.failed, d.cost), (2, 1, 3.0));
     assert_eq!(day_of("not a time"), None);
-    assert_eq!(day_label(&days_ago(0)), "Today");
-    assert_eq!(day_label(&days_ago(1)), "Yesterday");
-    assert_eq!(day_label("2026-11-04"), "Wed 4 Nov");
 }
 
 #[test]

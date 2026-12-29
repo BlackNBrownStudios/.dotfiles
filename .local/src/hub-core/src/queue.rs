@@ -1,7 +1,9 @@
 //! The agent queue as `agent-queue` lists it, for agent-web's Queue tab, the hub TUI's and the
 //! session actions. agent-queue is the store's only reader and writer (design:
 //! `~/.config/agentctl/QUEUE.md`): this module runs `agent-queue list --json` and
-//! `agent-queue stats --json` through a `Runner` and types what they print, and opens no item.
+//! `agent-queue stats --json` through a `Runner` and types what they print. The real runner runs
+//! them in this process through fleet's queue module (`in_process`), a fake runner serves canned
+//! output; either way hub-core opens no item file itself.
 //! It stats the store's file names, sizes and mtimes, the key of `Memo`, which keeps today's
 //! list (every active item and today's finished ones), the window's earlier finished days and the
 //! stats until the store or a board sheet moves, so every view in a process shares one run of
@@ -165,13 +167,13 @@ pub struct Item {
     /// `ok`, `failed` or `cancelled`, once done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
-    /// The landing verdict agent-queue stamps at close (`OUTCOME_JQ`): `landed`, `no-pr`,
+    /// The landing verdict agent-queue stamps at close (fleet `src/queue/outcome.rs`): `landed`, `no-pr`,
     /// `unrated`, `failed` or `cancelled`. Every reader of whether an item landed reads this.
     /// Sent as `outcome`.
     #[serde(rename = "outcome", default, skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
     /// Who cancelled it: a session id, or the slug of the item the caller works; agent-queue's
-    /// `cancel_stamp` writes it. None for a cancel from before it did, or one a human made at
+    /// `close-stamp` store op writes it. None for a cancel from before it did, or one a human made at
     /// a terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancelled_by: Option<String>,
@@ -290,7 +292,7 @@ fn words(v: Option<&str>) -> impl Iterator<Item = &str> {
 }
 
 /// A header's text, trimmed, or None when it is blank.
-fn said(v: &Option<String>) -> Option<&str> {
+pub(crate) fn said(v: &Option<String>) -> Option<&str> {
     v.as_deref().map(str::trim).filter(|v| !v.is_empty())
 }
 
@@ -913,22 +915,6 @@ pub fn done_today<'a>(items: impl IntoIterator<Item = &'a Item>, midnight: i64) 
     }
 }
 
-/// A day (`YYYY-MM-DD`) as the Queue headings word it, by the same clock `day_of` uses: Today,
-/// Yesterday, else `Thu 6 Nov`.
-pub fn day_label(day: &str) -> String {
-    let today = chrono::Local::now().date_naive();
-    let Ok(d) = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d") else {
-        return day.into();
-    };
-    if d == today {
-        "Today".into()
-    } else if Some(d) == today.pred_opt() {
-        "Yesterday".into()
-    } else {
-        d.format("%a %-d %b").to_string()
-    }
-}
-
 /// Each day's finished items totalled, by the day they finished. An item with no readable
 /// `finished` counts on no day.
 pub fn done_days(items: &[Item]) -> BTreeMap<String, DayTotal> {
@@ -1108,6 +1094,22 @@ pub fn list_since(runner: &dyn Runner, state: &str, since: &str) -> Result<Vec<I
         }
     }
     run_list(runner, &["--state", state, "--since", since])
+}
+
+/// An `agent-queue` read verb (`list`, `stats`, `show <slug> --json`) run in this process through
+/// fleet's queue module (`fleet::queue::hub`), its stdout or its refusal as the spawned verb gave
+/// it; None for any other argv, which the runner spawns. The one place hub-core reads the queue
+/// store: `System` calls it first, so a real read spawns no `agent-queue`.
+pub fn in_process(argv: &[String]) -> Option<Result<String, String>> {
+    match argv.split_first() {
+        Some((tool, args)) if tool == CLI => fleet_tools::queue::hub::run(args),
+        _ => None,
+    }
+}
+
+/// Whether [`in_process`] answers `argv`: an `agent-queue` read verb with `--json`.
+pub fn runs_in_process(argv: &[String]) -> bool {
+    matches!(argv.split_first(), Some((tool, args)) if tool == CLI && fleet_tools::queue::hub::runs(args))
 }
 
 /// Whether this process's lists join each item's board row ([`join_points`]).
@@ -1339,17 +1341,6 @@ impl Queue {
             .iter()
             .filter(|r| r.item.state == State::Running && r.stuck.is_some())
             .count()
-    }
-
-    /// `1 running, 2 on deck`: the phone widget's queue line, on deck as the Queue card counts it.
-    /// Without the stats it says `queued` and the item count, so the label never claims a runnable count.
-    pub fn counts_line(&self) -> String {
-        let running = self.count(State::Running);
-        let q = self.queued_counts();
-        match q.ready {
-            Some(n) => format!("{running} running, {n} on deck"),
-            None => format!("{running} running, {} queued", q.all),
-        }
     }
 }
 

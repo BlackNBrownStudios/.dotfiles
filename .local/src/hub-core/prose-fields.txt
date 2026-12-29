@@ -26,6 +26,7 @@ key arm_key
 key artifact
 key artifacts
 key as_of
+key ask # the id of an ask that holds an idle epic (epics.rs IdleAsk)
 key ask_id
 key assignee
 key assignee_href
@@ -39,6 +40,7 @@ key bar_label # a chart bar's axis word, a day or a month (spend_history.rs)
 key base
 key before_version
 key board # a queue item's board, a work class rule's match (spend_work.rs)
+key blocked_by # the steps holding an epic (ids and states), read for `ask <id>`, never shown (epics.rs)
 key body_md
 key branch
 key brief_path
@@ -83,6 +85,7 @@ key command
 key completed_at
 key component # a ci domain part, the component label of cc:component_status (ci.rs)
 key consumer
+key context # a canary context condition, `minimal` (agent_lanes.rs)
 key context_md
 key count
 key coverage_state
@@ -113,6 +116,7 @@ key due
 key due_at
 key due_on
 key effect_mode
+key effort # a model effort word, `high` (agent_lanes.rs)
 key ended
 key ended_at
 key ends
@@ -139,7 +143,6 @@ key firing
 key fixer
 key fixers # the agent sessions fixing a red cut, joined (version_page.rs)
 key flag
-key flow_id # a Flows table row's name, which the flow and picture routes find it by (stack.rs)
 key focus_until
 key fold_keys
 key forecast
@@ -396,6 +399,7 @@ key tree
 key ts
 key unchecked
 key uncovered
+key uncut # the version a closed-uncut lab version moved its rows to (release_graph.rs)
 key undo_at
 key unit
 key unpriced
@@ -414,6 +418,7 @@ key verdict
 key version
 key version_href
 key via
+key vs_claude # `above`, `below` or `overlap`, fleet-bench's interval word (agent_lanes.rs)
 key waiting
 key watch
 key weight

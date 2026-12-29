@@ -11,7 +11,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
   Q="$REPO_ROOT/.local/src/tmux/questions.sh"
-  export QUESTIONS_ASK="$AGENT_ASK"
+  export QUESTIONS_KBLAB="$SANDBOX/bin/kblab"
   export QUESTIONS_STATE="$BATS_TEST_TMPDIR/state"
   : >"$QUESTIONS_STATE"
   # The bar's count is Home's, read through hub-figure: a stub prints $NOTES_FIXTURE/hub-figure,
@@ -78,6 +78,15 @@ rows() { env "$@" "$Q" rows | tr '\n\0' '~\n' | sed 's/\x1b\[[0-9;]*m//g'; }
   assert_line --regexp "^$untitled	dead demo +[0-9]+m  untitled[?]\$"
   # An ask with no session (intake, headless) is none, not LIVE: its card says no session is waiting.
   assert_line --regexp "^$loose	none demo +[0-9]+m  headless[?]\$"
+  # A registry that cannot be read (a sessions path linked to itself) says nothing ended: each ask with
+  # a session is unknown, in the live group (oldest first with the rest), never dead.
+  mkdir -p "$HOME/.claude-x"; ln -s sessions "$HOME/.claude-x/sessions"
+  run rows
+  assert_success
+  assert_line --regexp "^$live	unknown demo +[0-9]+m  live[?]"
+  assert_line --regexp "^$ended	unknown demo +[0-9]+m  ended[?]"
+  assert_line --regexp "^$loose	none +demo +[0-9]+m  headless[?]\$"
+  refute_output --partial 'dead'
 }
 
 @test "a row marks an ask the judge leans to answer or errored on, and leaves a deferral or an unjudged ask bare" {
@@ -474,7 +483,7 @@ plan_dialog() {
   "$Q" key t "$id" >/dev/null
   run "$Q" key submit "$id" ''
   assert_output --partial 'type an answer first'
-  QUESTIONS_ASK=false run "$Q" key submit "$id" 'after lunch'
+  QUESTIONS_KBLAB=false run "$Q" key submit "$id" 'after lunch'
   assert_output --partial 'not sent'
   refute_output --partial 'bg-transform'
   assert_equal "$(status_of "$id")" pending

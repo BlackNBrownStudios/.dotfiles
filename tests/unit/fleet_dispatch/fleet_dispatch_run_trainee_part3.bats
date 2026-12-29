@@ -11,8 +11,7 @@ load 'fleet_dispatch_run_trainee'
 @test "fleet_first: a trainee floor start goes to a worker that lists trainee and runs its harness, while this machine has room" {
   trainee_ready
   srcs go:ok:0.1 codex:reserve:5
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
   # Negative control: the worker lists trainee but does not run gotrain, so the run starts here.
   worker '2.0 16 1 50' true '[trainee]' '[gotrain]'
@@ -34,15 +33,14 @@ load 'fleet_dispatch_run_trainee'
 # razer-laptop at load 4 (ar-3507); an unreadable Claude usage shut it too, though a trainee spends none.
 @test "trainee floor: with no Claude usage readable and this machine over its pace it starts on a free worker; an agent-hold still shuts it" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   acct main:unread
   over_pace_here
   worker '2.0 16 1 50' true '[trainee]' '[gotrain]'
   printf 'harnesses\ngotrain\n' >> "$NOTES_FIXTURE/ssh.probe"
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
   # Negative control first: the dispatch hold still shuts the floor, and nothing starts.
-  stub agent-hold '[ "$1" = check ] || exit 0; echo "held: dispatch since 2026-11-20T00:00:00Z by human: a test"; exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; [ "$1" = check ] || exit 0; echo "held: dispatch since 2026-11-20T00:00:00Z by human: a test"; exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
   assert_equal "$(jq -c '.floor' <<<"$output")" '{"state":"shut","why":"held (agent-hold dispatch) by human: a test"}'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -79,11 +77,10 @@ load 'fleet_dispatch_run_trainee'
   assert_equal "$(cat "$SANDBOX/refused")" "$(printf 'game\ttr-big')"
 }
 
-# 2026-11-19: the floor read only judged day_picks rows, about 9 a day, while 653 open rows were #pts/1-3 (ar-3727).
+# 2026-11-19: the floor read only judged day-pick rows, about 9 a day, while 653 open rows were #pts/1-3 (ar-3727).
 @test "trainee floor: it draws from every open agent row, unjudged ones too; a row a failed or skip verdict holds, or a human row, stays out; a tier-3 row keeps the tier-3 gate" {
   trainee_ready
-  export ACCT_FLEET_CAP=6 DISPATCH_LOW_WATER=0
-  fleet_state 8
+  run_room 1
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"
   printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"
@@ -111,8 +108,6 @@ load 'fleet_dispatch_run_trainee'
   assert_success
   assert_equal "$(jq -r 'select(.key | startswith("tr-")) | .key' <<<"$output")" tr-ok
   assert_equal "$(jq -r 'select(.key == "t3-a") | "\(.worker) \(.area)"' <<<"$output")" 'tier3 wt'
-  run row_task "$(jq -c 'select(.key == "t3-a")' <<<"$output")"
-  assert_output 'wt done never reaps (worktree.sh:213) #tier/3 #high'
   # Negative control: a route that matches but queues nothing (an alert route, the row no watch) leaves it to the floor.
   printf '%s\talert\t-\tpage\t-\n' '^fix\(unit\): ([^ ]+) failed' > "$SANDBOX/alert-routes"
   TRIAGE_ROUTES="$SANDBOX/alert-routes" run trainee_rows
@@ -127,7 +122,7 @@ load 'fleet_dispatch_run_trainee'
   assert_equal "$(jq -r 'select(.key == "tr-ok") | .state' <<<"$output")" unjudged
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'trainee floor: promoted row tr-ok to queue item tr-ok for gotrain'
+  assert_output --partial 'started queue item tr-ok on gotrain'
   for k in human dead skip; do
     [ -z "$(agent-queue show "tr-$k" --json 2>/dev/null)" ] || fail "the trainee floor promoted tr-$k"
   done

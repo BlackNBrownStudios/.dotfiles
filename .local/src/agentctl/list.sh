@@ -4,13 +4,17 @@
 # which defines confs, call_last and held_by (cmd_list's maps), the conf and systemd readers these call, and fmt_dur.
 
 # list_hold_lead <name>... -> while a runners hold stands, its line and the CRITICAL runners among
-# <name>s that still start through it; nothing while none does.
+# <name>s that still start through it, and the HOLD_SELF ones that read it themselves; nothing while none does.
 list_hold_lead() {
-    local held n crit=()
+    local held n crit=() self=()
     held=$(runners_held) || return 0
-    printf '%s - no oneshot runner starts until: agent-hold release %s\n' "$held" "$(runners_held_res "$held")"
-    for n in "$@"; do [ "$(agent_field "$n" CRITICAL)" = yes ] && crit+=("$n"); done
+    printf '%s - no oneshot runner starts until: kblab hold release %s\n' "$held" "$(runners_held_res "$held")"
+    for n in "$@"; do
+        [ "$(agent_field "$n" CRITICAL)" = yes ] && crit+=("$n")
+        [ "$(agent_field "$n" HOLD_SELF)" = yes ] && self+=("$n")
+    done
     [ "${#crit[@]}" -eq 0 ] || printf 'still starting (CRITICAL=yes): %s\n' "${crit[*]}"
+    [ "${#self[@]}" -eq 0 ] || printf 'still starting, reading the hold itself (HOLD_SELF=yes): %s\n' "${self[*]}"
 }
 
 # _list_call_last: when cmd_list's confs hold a KIND=call agent, fill its call_last map with
@@ -70,7 +74,7 @@ AGENTCTL_HOLDER_READ_S=20
 # days old after a handover (the workstation, 2026-12-07, ar-7982). A holder that gives no rows reads `unread`,
 # never this machine's copy; each read waits up to AGENTCTL_HOLDER_READ_S, so two silent holders hold a list
 # twice that. No holder known shows this machine's rows under a line saying so, as fleet-bench's
-# pipeline_record reads its record here; no fleet-lease (a Mac) reads every row here.
+# fleet-bench pipeline-read (chain_run.rs steps_record) reads its record here; no fleet-lease (a Mac) reads every row here.
 _list_holder_rows() {
     local n l rc holder got line
     declare -A members=() rows=() answered=()
@@ -131,3 +135,4 @@ _list_row() {
     next=$(unit_next_run "$1")
     printf '%s\t%s\t%s\n' "$state" "$(_list_last "$1" "$(kv_get KIND <<<"$2")" "$3")" "${next:--}"
 }
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch

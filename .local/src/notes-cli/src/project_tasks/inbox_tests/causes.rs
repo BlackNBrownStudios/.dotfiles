@@ -139,22 +139,22 @@ fn triage_filing_an_inbox_line_stamps_its_cause_or_joins_the_row_that_has_it() {
     let base = "## Tasks\n- [ ] fix(telemetry): gc keeps dying <!-- id:sc-7 cause:runner:gc origin:fleet-bench -->\n";
     let as_is = rows(&[]).how;
     assert_eq!(
-        dup_target(&as_is, true, false, base, &caused).as_deref(),
+        dup_target(&as_is, true, None, base, &caused).as_deref(),
         Some("sc-7")
     );
     let modelled = rows(&["fix(red): gc down"]).how;
     assert_eq!(
-        dup_target(&modelled, false, false, base, &caused).as_deref(),
+        dup_target(&modelled, false, None, base, &caused).as_deref(),
         Some("sc-7")
     );
     // NEGATIVE CONTROLS: another cause, or none, joins nothing by cause.
     let other = line("#agent fix(red): gc is down <!-- cause:runner:disk origin:fleet-bench -->");
-    assert_eq!(dup_target(&as_is, true, false, base, &other), None);
+    assert_eq!(dup_target(&as_is, true, None, base, &other), None);
     assert_eq!(
         dup_target(
             &as_is,
             true,
-            false,
+            None,
             base,
             &line("#agent fix(red): gc is down")
         ),
@@ -202,12 +202,12 @@ fn a_caused_line_never_joins_another_causes_row_by_its_words() {
     // A title fallback never joins a row keyed by another cause; with no cause it does.
     let disk = "## Tasks\n- [ ] fix(red): gc is down <!-- id:sc-8 cause:runner:disk origin:fleet-bench -->\n";
     let modelled = rows(&["fix(red): gc is down"]).how;
-    assert_eq!(dup_target(&modelled, false, false, disk, &caused), None);
+    assert_eq!(dup_target(&modelled, false, None, disk, &caused), None);
     assert_eq!(
         dup_target(
             &modelled,
             false,
-            false,
+            None,
             disk,
             &line("#agent fix(red): gc is down")
         )
@@ -430,12 +430,7 @@ fn the_cause_door_refuses_a_vouched_machine_origin_with_no_cause() {
         .cause_door(Some("fleet-bench"))
         .is_ok());
     // An origin whose rows another record owns passes while its admission row is active.
-    for owned in [
-        "agent-ask",
-        "project-stage-check",
-        "credit-backfill",
-        "comms",
-    ] {
+    for owned in ["agent-ask", "project-stage-check", "comms", "agent-land"] {
         assert!(runner(owned).cause_door(Some(owned)).is_ok(), "{owned}");
     }
     // A person's --origin, a session's unvouched one and no --origin at all are no machine origin.
@@ -444,4 +439,38 @@ fn the_cause_door_refuses_a_vouched_machine_origin_with_no_cause() {
     let session = Writer::of(None, s("abc123"), None, Some("fleet-bench"), &[], false);
     assert!(session.cause_door(Some("fleet-bench")).is_ok());
     assert!(runner("fleet-bench").cause_door(None).is_ok());
+}
+
+/// A watch's line carries its since-date in the title, so each day's trip is a new text with the
+/// same cause: the board inbox kept one line per day (playground-train-stuck and queue-starved,
+/// 2026-12-23 and 12-24, ar-11672). The second move keeps the line already there.
+#[test]
+fn a_caused_line_moved_to_the_board_inbox_twice_is_one_line_whatever_its_since_date() {
+    let v = vault("cause-inbox-twin", "", "");
+    let trip =
+        |day: &str| format!("check(watch): q tripped since {day} #size/s #normal #why/fault");
+    let move_out = |v: &Vault| {
+        let raw = crate::outbox::lines(&v.p).unwrap().remove(0).raw;
+        assert_eq!(
+            crate::outbox::move_line(&v.p, &v.log, "scratch", None, &raw).unwrap(),
+            0
+        );
+    };
+    let watch = || bench("check.watch:q+tripped+since", Triage::On);
+    assert_eq!(add(&v, &watch(), &trip("2026-12-23")), EXIT_INBOXED);
+    move_out(&v);
+    assert_eq!(add(&v, &watch(), &trip("2026-12-24")), EXIT_INBOXED);
+    move_out(&v);
+    let held = sheet::inbox_lines(&board(&v));
+    assert_eq!(held.len(), 1, "{}", board(&v));
+    assert!(held[0].raw.contains("since 2026-12-23"), "{}", held[0].raw);
+    assert!(
+        crate::outbox::lines(&v.p).unwrap().is_empty(),
+        "the repeat left the outbox"
+    );
+    // NEGATIVE CONTROL: another cause with the same words is another fault and gets its line.
+    let other = bench("check.watch:r+tripped+since", Triage::On);
+    assert_eq!(add(&v, &other, &trip("2026-12-24")), EXIT_INBOXED);
+    move_out(&v);
+    assert_eq!(sheet::inbox_lines(&board(&v)).len(), 2, "{}", board(&v));
 }

@@ -46,8 +46,6 @@ pub const CAUSE_STORY: &str = "notes-cause-story";
 pub const CAUSE_ASK: &str = "notes-cause-ask";
 /// The cause door: project-stage-check's rows, which its PASS closer closes.
 pub const CAUSE_STAGE: &str = "notes-cause-stage";
-/// The cause door: credit-backfill's reviewed epic and story rows.
-pub const CAUSE_CREDIT: &str = "notes-cause-credit";
 /// The cause door: comms's critical mail rows on the human sheet, which the human closes.
 pub const CAUSE_MAIL: &str = "notes-cause-mail";
 /// The outbox: agent-queue's story row of an `agent-web-shot --walk` item, filed at once so the walk
@@ -56,6 +54,12 @@ pub const ADMIT_WALK: &str = "notes-admit-walk";
 /// The outbox: the `epic: new` of a plan the human approved in the session they opened, filed at
 /// once so the plan's chain is not held behind inbox-triage.
 pub const PLAN_APPROVED_EPIC: &str = "notes-plan-approved-epic";
+/// The outbox: a plan's phase row `agent-queue add --plan` files, filed at once so the next phase's
+/// row can wait on its id (`#after/<id>`) and only the first phase is queued (ar-10518).
+pub const ADMIT_PLAN_PHASE: &str = "notes-admit-plan-phase";
+/// The outbox, evidence gate, pause and cause door: the record row agent-land files and closes for a
+/// PR it merged for an item with no board row, so the PR is named by a closed row (ar-10649).
+pub const ADMIT_LANDED: &str = "notes-admit-landed";
 
 /// The fixture's table: every row active.
 #[cfg(test)]
@@ -110,10 +114,10 @@ mod tests {
             CAUSE_STORY,
             CAUSE_ASK,
             CAUSE_STAGE,
-            CAUSE_CREDIT,
             CAUSE_MAIL,
             ADMIT_WALK,
             PLAN_APPROVED_EPIC,
+            ADMIT_PLAN_PHASE,
         ] {
             assert!(t.on(id), "{id} is no active row of the fixture");
         }

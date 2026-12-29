@@ -99,7 +99,7 @@ last_line() { grep ' outcome=' "$AGENTCTL_STATE_DIR/$1/activity.log" | tail -n 1
   assert_equal "$(state gc)" FAILED
 }
 
-@test "a held runner's held_why is the blocked step's own reason, so proof_unhold can match it" {
+@test "a held runner's held_why is the blocked step's own reason, so the budget gate's unhold can match it" {
   export AGENTCTL_NAME=gc
   run "$STEPS_BIN" 'a=say WORKED; b=say BLOCKED day-cap'
   assert_failure 75
@@ -138,6 +138,18 @@ last_line() { grep ' outcome=' "$AGENTCTL_STATE_DIR/$1/activity.log" | tail -n 1
   STEP_TIMEOUT=soon run "$STEPS_BIN" 'a=say WORKED'
   assert_failure 2
   assert_output --partial "STEP_TIMEOUT='soon' is not a whole number of seconds"
+}
+
+@test "a runner whose STEP_TIMEOUT is a setting runs its steps under the live override, not the conf line it was started with" {
+  export AGENTCTL_NAME=nightly-measure STEP_TIMEOUT=7200
+  printf 'STEP_TIMEOUT=7200\n' > "$AGENTCTL_CONF_DIR/nightly-measure.conf"
+  printf '#!/usr/bin/env bash\necho "limit $STEP_TIMEOUT"\n' > "$SANDBOX/bin/limit"
+  chmod +x "$SANDBOX/bin/limit"
+  run "$STEPS_BIN" 'a=limit'
+  assert_output --partial 'limit 7200'
+  "$REPO_ROOT/.local/bin/settings" set runner.nightly-measure.STEP_TIMEOUT 5400
+  run "$STEPS_BIN" 'a=limit'
+  assert_output --partial 'limit 5400'
 }
 
 @test "a step's bad streak spans the runner's passes, and a FAILED with no count on file carries as one" {
