@@ -1538,6 +1538,7 @@ jobs:
         with:
           path: base
           fronts: agent-queue
+          merge-base: true
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # Every build lands under base/ (FAIL_BEFORE_BASE_BUILD below); queue-bin-base saved its paths with that prefix.

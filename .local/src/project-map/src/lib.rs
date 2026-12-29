@@ -27,15 +27,18 @@ pub struct Registry {
 /// The shell side is `project_map_file` in `project-name.sh` and `AQ_MAP` in agent-queue. Read it
 /// through `agent_core::paths::map_path`, the one accessor the views use.
 pub fn map_path() -> PathBuf {
-    let set = |k| {
-        std::env::var_os(k)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
+    map_path_by(|k| std::env::var(k).unwrap_or_default())
+}
+
+/// [`map_path`] with each variable read by VAR, "" being unset: a caller whose tests set variables per thread passes
+/// its own reader.
+pub fn map_path_by(var: impl Fn(&str) -> String) -> PathBuf {
+    let set = |k| Some(var(k)).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let home = Some(var("HOME")).filter(|v| !v.is_empty());
     map_path_from(
         set("AGENT_QUEUE_PROJECT_MAP"),
         set("PROJECT_MAP_FILE"),
-        std::env::var("HOME").unwrap_or_else(|_| ".".into()),
+        home.unwrap_or_else(|| ".".into()),
     )
 }
 

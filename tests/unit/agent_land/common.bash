@@ -44,8 +44,6 @@ case "$1 $2" in
     if [ -s "$q" ]; then head -1 "$q"; sed -i 1d "$q"; else echo '0123456789abcdef MERGEABLE'; fi ;;
   # the base...head pair so_gh_pr_files diffs when GitHub cannot render the diff
   *baseRefOid,headRefOid*) printf '{"baseRefOid":"5eedbase5eedbase","headRefOid":"0123456789abcdef"}' | jq -r "${@: -1}" || exit 1 ;;
-  # sup.json: the PR --supersedes names, its state, head, body and open time (closed, its body naming ship, by default)
-  *state,headRefOid,body,createdAt*) { cat "$NOTES_FIXTURE/sup.json" 2>/dev/null || echo '{"state":"CLOSED","headRefOid":"5eed","body":"Item: ship","createdAt":"2026-11-11T03:00:00Z"}'; } | jq -r "${@: -1}" || exit 1 ;;
   # merged.at: when the PR merged
   *'--json mergedAt '*) cat "$NOTES_FIXTURE/merged.at" 2>/dev/null || echo 2026-11-11T08:39:08Z ;;
   *headRefOid*)
@@ -79,10 +77,8 @@ case "$1 $2" in
   jq -c --arg s "$st" --arg c "$cx" --arg d "$ds" '[{state: $s, context: $c, description: $d}] + .' <<<"$(cat "$NOTES_FIXTURE/review.json" 2>/dev/null || echo '[]')" >"$NOTES_FIXTURE/review.json.new"
   mv "$NOTES_FIXTURE/review.json.new" "$NOTES_FIXTURE/review.json"
   echo '{}' ;;
-# files: the PR's changed paths, one a line (none when absent); files.fail: the call fails;
-# files.toobig: GitHub cannot render the diff (422 not_available, its body on stdout)
+# files: the PR's changed paths, one a line (none when absent); files.fail: the call fails
 'api '*) [ ! -f "$NOTES_FIXTURE/files.fail" ] || { echo 'HTTP 502'; exit 1; }
-  [ ! -f "$NOTES_FIXTURE/files.toobig" ] || { echo '{"message":"Server Error: Sorry, this diff is taking too long to generate.","errors":[{"resource":"PullRequest","field":"diff","code":"not_available"}],"status":"422"}'; echo 'gh: Server Error (HTTP 422)' >&2; exit 1; }
   case "$*" in *users/*) [ ! -f "$NOTES_FIXTURE/users.absent" ] || exit 1; echo '{}'; exit 0 ;; esac
   cat "$NOTES_FIXTURE/files" 2>/dev/null || true ;;
 # recent.json: the base's last merged PRs ([] when absent); open.seq: the open PRs landing_turn reads, one answer popped a read, then [] (a line ERR fails that read)
@@ -203,12 +199,11 @@ ls-remote) [ ! -f "$NOTES_FIXTURE/remote.fail" ] && [ ! -f "$NOTES_FIXTURE/remot
 for-each-ref) cat "$NOTES_FIXTURE/cached.of.$key" 2>/dev/null || true ;;
 # worktree.list: what `git worktree list --porcelain` prints (nothing when absent); add makes the tree, remove takes it
 worktree) case "$2" in add) mkdir -p "${*: -2:1}" ;; remove) rmdir "${*: -1}" ;; *) cat "$NOTES_FIXTURE/worktree.list" 2>/dev/null || true ;; esac ;;
-# not.ancestor: the merge commit is not on the base branch (merge_proof refuses)
 # head.foreign: the PR's head commit is not in this checkout's HEAD
-# merge-base A B: prints a fixed base; --is-ancestor X HEAD fails on head.foreign (origin/main HEAD on base.ahead), X <base> on not.ancestor
+# merge-base A B: prints a fixed base; --is-ancestor X HEAD fails on head.foreign (origin/main HEAD on base.ahead)
 # behind.<oid>: an open PR's head <oid> lacks the base's tip (merge-base --is-ancestor origin/main <oid> fails)
 # off.base.<rev>: <rev> (a merge's parent, <oid>^1 or <oid>^2) is not on the base
-merge-base) if [ "$2" != --is-ancestor ]; then echo 5eedbase5eedbase; elif [ "$*" = 'merge-base --is-ancestor origin/main HEAD' ]; then [ ! -f "$NOTES_FIXTURE/base.ahead" ]; elif [ "${*: -1}" = HEAD ]; then [ ! -f "$NOTES_FIXTURE/head.foreign" ]; elif [ "$3" = origin/main ] && [ -f "$NOTES_FIXTURE/behind.${*: -1}" ]; then false; elif [ -f "$NOTES_FIXTURE/off.base.$3" ]; then false; else [ ! -f "$NOTES_FIXTURE/not.ancestor" ]; fi ;;
+merge-base) if [ "$2" != --is-ancestor ]; then echo 5eedbase5eedbase; elif [ "$*" = 'merge-base --is-ancestor origin/main HEAD' ]; then [ ! -f "$NOTES_FIXTURE/base.ahead" ]; elif [ "${*: -1}" = HEAD ]; then [ ! -f "$NOTES_FIXTURE/head.foreign" ]; elif [ "$3" = origin/main ] && [ -f "$NOTES_FIXTURE/behind.${*: -1}" ]; then false; else [ ! -f "$NOTES_FIXTURE/off.base.$3" ]; fi ;;
 # msg.<rev>: the message of <rev>'s commit (git log -1 --format=%B <rev>; nothing when absent)
 log) cat "$NOTES_FIXTURE/msg.${*: -1}" 2>/dev/null || true ;;
 merge) [ "$2" = --abort ] || [ ! -f "$NOTES_FIXTURE/merge.conflicts" ] || { echo 'CONFLICT (content)'; exit 1; } ;;
@@ -366,12 +361,6 @@ clock_sleep() {
 twin_entry() { printf '{"name":"%s","workflowName":"%s","status":"COMPLETED","conclusion":"%s","detailsUrl":"https://github.com/o/r/actions/runs/%s/job/%s"}' "$@"; }   # <name> <workflow> <conclusion> <run> <job>
 twin_rollup() { printf '{"statusCheckRollup":[%s]}\n' "$(IFS=,; echo "$*")" >"$NOTES_FIXTURE/checks.rollup"; }
 
-# repo_map -> a registry where o/r's checkout is the project `tools` and `level` is a game inside repo `game`
-repo_map() {
-  export PROJECT_MAP_FILE="$SANDBOX/map.json"
-  jq -n '{paths: {"/x/r": "tools", "/x/game": "game"}, trackers: {level: {repo: "game", path: "Assets/Level"}, tools: {}}}' >"$PROJECT_MAP_FILE"
-}
-
 # untouched <slug> -> asserts nothing past the refusal ran: no body edit, check, merge or board write, and the item has no PR
 untouched() {
   run grep -c 'pr edit\|pr checks\|pr merge' "$LOG"
@@ -472,25 +461,6 @@ EOF
 # gate_alone <landing json> <name> [word...]: one gate of the shipped agent-land over this checkout (fleet src/land/run/one.rs).
 gate_alone() { "$LAND" store gate -- "${@:2}" <<<"$1"; }
 
-# lock_busy <verb> <n>: the sandbox agent-queue answers its next <n> <verb> calls with exit 75, what
-# the real one exits when its lock wait runs out, then runs for real.
-lock_busy() {
-  export FLEET_TOOL_STUBS="$SANDBOX/bin"   # the gates call the queue in process (kept.rs)
-  mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
-  cat >"$SANDBOX/bin/agent-queue" <<EOS
-#!/usr/bin/env bash
-if [ "\$1" = "$1" ]; then
-  n=\$(cat "$SANDBOX/busy.n" 2>/dev/null || echo $2)
-  if [ "\$n" -gt 0 ]; then
-    echo \$((n - 1)) >"$SANDBOX/busy.n"
-    echo "agent-queue: the queue is locked by another writer" >&2
-    exit 75
-  fi
-fi
-exec "$SANDBOX/bin/agent-queue.real" "\$@"
-EOS
-  chmod +x "$SANDBOX/bin/agent-queue"
-}
 
 # --- validate gate: critical work merges only on a second agent's pass (ar-1689) ---
 

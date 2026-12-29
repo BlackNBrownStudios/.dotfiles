@@ -369,7 +369,8 @@ impl Land {
     /// A step that leads with an `at:` tag is held until then: the tag goes on the item, not in its step (ar-8144). A
     /// step that is a command goes in as a job the deploy-step runner runs on the tools host with no Claude session, and
     /// reap files one session with its output only when it fails: each step was a full session, about half of them one
-    /// command (ar-10195). A step in prose stays a session: run as shell it would do something nobody wrote.
+    /// command (ar-10195). The deploy-cmd gate refuses a prose step before an agent-land merge (ar-12004), so one reaches
+    /// here only from a PR merged outside it; it stays a session, since run as shell it would do something nobody wrote.
     ///
     /// A job waits (`--after`) on AFTER, the items this merge's after-merge steps are in: deploy-step runs one job at a
     /// time, so a check started before its own apply polls for a value only that apply sets and holds the runner the
