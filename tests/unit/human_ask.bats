@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
-# lib/human-ask.sh: the one home of "did the human ask for this", read by agent-queue and fleet-dispatch.
-# The item tests are written twice, in jq (dispatch) and in shell (agent-queue's drop guard), so the first
-# test holds the two to one truth table; the rest pin each predicate. The caller questions are lib/caller.sh's
-# (tests/unit/caller_lib.bats).
+# lib/human-ask.sh: the one home of "did the human ask for this" in jq, read by fleet-dispatch.
+# Rust holds the twins (fleet src/queue/tags.rs requested, src/queue/hold.rs human_work), so the first test
+# holds the jq `requested` def to their truth table; the rest pin each predicate. The caller questions are
+# lib/caller.sh's (tests/unit/caller_lib.bats).
 
 setup() {
   load '../vendor/bats-support/load'
@@ -10,33 +10,33 @@ setup() {
   LIB="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)/.local/lib/human-ask.sh"
 }
 
-TAGS=("" "requested" "#requested" "a requested b" "unrequested" "#requestedx" "red")
+# tags -> what tags::requested answers for them: a whole word requested or #requested
+TABLE=("|false" "requested|true" "#requested|true" "a requested b|true" "unrequested|false" "#requestedx|false" "red|false")
 
-# agree <lib> -> each tags answered the same by shell requested_tag and the jq `requested` def (human_work
-# is from human or requested_tag); prints each difference.
+# agree <lib> -> each tags answered by the jq `requested` def as TABLE says; prints each difference.
 agree() {
   local out
   out=$(
     . "$1"
-    for t in "${TAGS[@]}"; do
-      sr=false; requested_tag "$t" && sr=true
+    for row in "${TABLE[@]}"; do
+      t=${row%|*} want=${row##*|}
       jr=$(jq -nr --arg t "$t" "$HUMAN_ASK_JQ"'{tags: $t} | requested')
-      [ "$sr" = "$jr" ] || echo "requested: shell $sr, jq $jr for tags='$t'"
+      [ "$want" = "$jr" ] || echo "requested: want $want, jq $jr for tags='$t'"
     done
   )
   [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
 }
 
-@test "human_ask: the shell and jq item tests agree on every item" {
+@test "human_ask: the jq requested def answers the Rust truth table on every item" {
   run agree "$LIB"
   assert_success
   assert_output ''
 }
 
-@test "human_ask: negative control, a jq def that drifts from the shell test fails the agreement" {
+@test "human_ask: negative control, a jq def that drifts from the truth table fails it" {
   sed 's/test(" #?requested ")/test(" #requested ")/' "$LIB" > "$BATS_TEST_TMPDIR/lib.sh"
   run agree "$BATS_TEST_TMPDIR/lib.sh"
-  assert_output --partial "requested: shell true, jq false for tags='requested'"
+  assert_output --partial "requested: want true, jq false for tags='requested'"
 }
 
 # jq_item <item json> <expr> -> the expr over one item, with the defs

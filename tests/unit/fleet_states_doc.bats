@@ -321,6 +321,19 @@ check_owner_copies() { # <doc> <file>...
   assert_output --partial 'past FLEET_SHEPHERD_CHECK_WAIT exits 75"'
 }
 
+@test "negative controls for a constant writer: a renamed constant and a jq def planted outside its lib both fail" {
+  local t="$BATS_TEST_TMPDIR" row='/^| Whether the human asked for this work/'
+  sed "$row s/human-ask.sh:HUMAN_ASK_JQ\`/human-ask.sh:HUMAN_ASK_JQS\`/" "$DOC" > "$t/no-const.md"
+  run check_owner_cells "$t/no-const.md"
+  assert_failure
+  assert_output --partial '.local/lib/human-ask.sh has no function HUMAN_ASK_JQS'
+  mapfile -t files < <(owned_files)
+  printf '%s\n' "ASK='def human_ask: true;'" > "$t/twin"
+  run check_owner_copies "$DOC" "${files[@]}" "$t/twin"
+  assert_failure
+  assert_output --partial "$t/twin:1:"
+}
+
 @test "negative controls for a Rust writer: a planted raw typer, a missing fn, a fn that skips the lock, a lock with no flock and a dead Rust pin all fail" {
   local t="$BATS_TEST_TMPDIR" row='/^| Keystrokes into a Claude pane/'
   mapfile -t files < <(owned_files)
