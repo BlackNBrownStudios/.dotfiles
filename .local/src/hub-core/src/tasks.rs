@@ -1321,6 +1321,8 @@ pub use sprints::*;
 #[cfg(test)]
 mod active_tests;
 #[cfg(test)]
+mod board_tests;
+#[cfg(test)]
 mod lane_tests;
 #[cfg(test)]
 mod parked_tests;

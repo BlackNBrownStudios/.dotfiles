@@ -1124,6 +1124,25 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
 /// The `board` card's title: the tab it counts and opens.
 const BOARD_TITLE: &str = "Tasks";
 
+/// Where a row ranks among the places to look: late (started or not, it is still late), then asked
+/// for and not started, then Now and Next not started; None is not a place to look, which a row held
+/// to a date or parked is not: it counts as open, and nobody can work on it yet.
+fn look_at(r: &crate::tasks::Row, today: &str) -> Option<Level> {
+    if r.held() || r.parked {
+        None
+    } else if r.due.as_deref().is_some_and(|d| d < today) {
+        Some(Level::Red)
+    } else if r.doing() {
+        None
+    } else if r.requested {
+        Some(Level::Warn)
+    } else if matches!(r.section_id.as_deref(), Some("now" | "next")) {
+        Some(Level::Ok)
+    } else {
+        None
+    }
+}
+
 /// Tasks: every open row on the boards, an agent row that cannot start yet included, the feed's `totals.open`
 /// (`tasks::Totals`), the rows the Tasks table lists. Its id stays `board`, which saved `?cards=`
 /// lists name; Board is the chain's word for the agent rows not started (`Totals::board`). Late rows (past
@@ -1132,26 +1151,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     use crate::tasks::Row;
     let today = f.day.as_str();
     let open = f.counted_rows();
-    let doing = |r: &Row| r.state == "doing";
-    // Where a row ranks among the places to look: late (started or not, it is still late), then
-    // asked for and not started, then Now and Next not started; None is not a place to look, which a
-    // row held to a date or parked is not: it counts as open, and nobody can work on it yet.
-    let look_at = |r: &Row| {
-        if r.held() || r.parked {
-            None
-        } else if r.due.as_deref().is_some_and(|d| d < today) {
-            Some(Level::Red)
-        } else if doing(r) {
-            None
-        } else if r.requested {
-            Some(Level::Warn)
-        } else if matches!(r.section_id.as_deref(), Some("now" | "next")) {
-            Some(Level::Ok)
-        } else {
-            None
-        }
-    };
-    let looked: Vec<_> = open.iter().map(|r| (*r, look_at(r))).collect();
+    let looked: Vec<_> = open.iter().map(|r| (*r, look_at(r, today))).collect();
     let at = |l: Level| looked.iter().filter(|(_, x)| *x == Some(l)).count();
     let Some(t) = &f.totals else {
         return Card::failed(

@@ -1,7 +1,7 @@
 //! [`FeedRow::on_agent_board`]: the rows the tiers line's Today counts, the hub's AGENTS chip.
 
-use super::FeedRow;
-use agent_core::board_count::{count, place, BoardCount, Counted, Record};
+use super::{totals_of, FeedProject, FeedRow, Totals};
+use agent_core::board_count::{count, place, record_file, BoardCount, Counted, Record};
 
 impl FeedRow {
     /// Open, and its `#at/` gate is still ahead ([`crate::at_gate::feed_label`]): dispatch cannot
@@ -30,6 +30,15 @@ impl FeedRow {
             Some("agent") => self.on_agent_board(),
             _ => false,
         }
+    }
+}
+
+/// The feed's totals, its agent board sorted by the record dispatch last wrote on this machine.
+pub(super) fn totals(rows: &mut [FeedRow], projects: &[FeedProject]) -> Totals {
+    let record = Record::read(&record_file(), chrono::Local::now().timestamp());
+    Totals {
+        board: Some(sort(rows, record.as_ref())),
+        ..totals_of(rows, projects)
     }
 }
 

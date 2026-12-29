@@ -850,7 +850,6 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         }],
         totals: Some(crate::tasks::Totals {
             open: 80,
-            agent: 75,
             board: Some(crate::flow::tests::agents(5)),
             ..Default::default()
         }),
