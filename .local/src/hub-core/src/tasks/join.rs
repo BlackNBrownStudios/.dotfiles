@@ -19,6 +19,7 @@ use super::{Feed, Row};
 use crate::display::Shown;
 use crate::intake_review::Line;
 use crate::queue::{Candidate, Item, State};
+use agent_core::board_count::row_key;
 
 /// The label vocabulary of a task, one name each, as a query key (`stage:running`): the columns
 /// `tasks::Row` answers that name a label. Any other tag stays `tag:<x>`.
@@ -43,8 +44,11 @@ pub struct Sources<'a> {
     pub done_since: i64,
 }
 
-pub fn stage_of(state: State) -> &'static str {
-    match state {
+/// The stage of a task a queue item works: up next is the items that can start now, and one
+/// something keeps from starting is held (`Item::held_by`).
+pub fn stage_of(i: &Item) -> &'static str {
+    match i.state {
+        State::Queued if i.held_by().is_some() => HELD,
         State::Queued => "queued",
         State::Running => "running",
         State::Review => "review",
@@ -61,10 +65,6 @@ fn state_of(state: State) -> &'static str {
     }
 }
 
-fn lower(project: &str, id: &str) -> (String, String) {
-    (project.to_lowercase(), id.to_lowercase())
-}
-
 /// Each row's item: its live one when it has one (the earliest state in the store's order), else
 /// a done one that finished last.
 fn by_row(items: &[Item]) -> HashMap<(String, String), &Item> {
@@ -73,7 +73,7 @@ fn by_row(items: &[Item]) -> HashMap<(String, String), &Item> {
         let Some((p, id)) = i.board_row() else {
             continue;
         };
-        let k = lower(p, id);
+        let k = row_key(p, id);
         let better = match by.get(&k) {
             None => true,
             Some(cur) => match (cur.state == State::Done, i.state == State::Done) {
@@ -123,7 +123,7 @@ fn put_item(r: &mut Row, i: &Item) {
 fn join_row(mut r: Row, by: &HashMap<(String, String), &Item>) -> Row {
     r.stage = if r.state == "done" { "done" } else { "backlog" }.into();
     let key = match (r.project.as_deref(), r.id.as_deref()) {
-        (Some(p), Some(id)) => lower(p, id),
+        (Some(p), Some(id)) => row_key(p, id),
         _ => return r,
     };
     if let Some(i) = by.get(&key) {
@@ -132,7 +132,7 @@ fn join_row(mut r: Row, by: &HashMap<(String, String), &Item>) -> Row {
             put_item(&mut r, i);
         }
         if live {
-            r.stage = stage_of(i.state).into();
+            r.stage = stage_of(i).into();
         }
     }
     r
@@ -147,7 +147,7 @@ fn put_candidate(r: &mut Row, cands: &HashMap<(String, String), &Candidate>) {
     let (Some(p), Some(id)) = (r.project.as_deref(), r.id.as_deref()) else {
         return;
     };
-    let Some(c) = cands.get(&lower(p, id)) else {
+    let Some(c) = cands.get(&row_key(p, id)) else {
         return;
     };
     r.why = (!c.why.is_empty()).then(|| c.why.clone());
@@ -182,7 +182,7 @@ fn item_row(i: &Item, profiles: &HashMap<String, String>) -> Row {
         points: i.points,
         id: i.board_row().map(|(_, id)| id.to_string()),
         row_text: i.item_text.clone(),
-        stage: stage_of(i.state).into(),
+        stage: stage_of(i).into(),
         title: Shown::name(&i.title()),
         // The day it finished, local as the feed's `today`: what `done`'s preset matches.
         closed: i.finished_at().filter(|_| i.state == State::Done).map(|t| {
@@ -232,13 +232,13 @@ pub fn all(src: &Sources) -> Vec<Row> {
     let cands: HashMap<(String, String), &Candidate> = src
         .candidates
         .iter()
-        .map(|c| (lower(&c.project, &c.key), c))
+        .map(|c| (row_key(&c.project, &c.key), c))
         .collect();
     let mut rows: Vec<Row> = src.inbox.iter().map(line_row).collect();
     let mut held: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
     for r in src.feed.rows.iter().chain(&src.feed.done) {
         if let (Some(p), Some(id)) = (r.project.as_deref(), r.id.as_deref()) {
-            held.insert(lower(p, id));
+            held.insert(row_key(p, id));
         }
         let mut row = join_row(r.clone(), &by);
         put_candidate(&mut row, &cands);
@@ -248,7 +248,7 @@ pub fn all(src: &Sources) -> Vec<Row> {
         // An item of a board row is that row's: drawn on its line when the feed has it, else once,
         // by the item `by_row` keeps (the row's live item, else its last done one).
         if let Some((p, id)) = i.board_row() {
-            let k = lower(p, id);
+            let k = row_key(p, id);
             if held.contains(&k) || by.get(&k).is_some_and(|b| b.slug != i.slug) {
                 continue;
             }
@@ -280,13 +280,16 @@ pub fn finished(items: &[Item]) -> Vec<Row> {
 /// The pipeline states that list tasks, each with a [`preset`], plus `active`, the work in
 /// progress across them ([`ACTIVE`]): Flow's chip for it is no pipeline state, so no rail node
 /// reads its count (ar-8550).
-pub const PRESET_STAGES: [&str; 7] = [
-    "inbox", "backlog", "queued", "running", "review", "done", "active",
+pub const PRESET_STAGES: [&str; 8] = [
+    "inbox", "backlog", "queued", HELD, "running", "review", "done", "active",
 ];
 
-/// The stages that are work in progress: up next, running and on a PR. The `active`
+/// The queued items that cannot start yet, a stage of their own beside `queued`.
+const HELD: &str = "held";
+
+/// The stages that are work in progress: up next, held, running and on a PR. The `active`
 /// preset lists them together, a repeated key being an OR (`table`).
-pub const ACTIVE: [State; 3] = [State::Queued, State::Running, State::Review];
+pub const ACTIVE: [&str; 4] = ["queued", HELD, "running", "review"];
 
 /// The states whose rail count is one figure every surface reads, never their table's total: done
 /// (`Queue::done_today`) and the inbox and the agent backlog (the board feed's two counts,
@@ -303,7 +306,7 @@ pub fn preset(stage: &str, today: &str) -> Option<String> {
         // start yet included; never one a `run:` marker says is doing with no live item behind it.
         "backlog" => "stage:backlog owner:agent -state:doing".to_string(),
         "done" => format!("stage:done closed:{today}"),
-        "active" => ACTIVE.map(|s| format!("stage:{}", stage_of(s))).join(" "),
+        "active" => ACTIVE.map(|s| format!("stage:{s}")).join(" "),
         s if PRESET_STAGES.contains(&s) => format!("stage:{s}"),
         _ => return None,
     })

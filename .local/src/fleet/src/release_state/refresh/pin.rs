@@ -18,7 +18,7 @@ pub fn pinned(run: &Run, proj: &str, t: &Value, d: &Value, tag: &str) -> Value {
             return Value::obj(vec![
                 ("value", Value::Null),
                 ("source", text("manual")),
-                ("reason", or_null(pin.at("reason"))),
+                ("reason", json::truthy_or_null(pin.at("reason"))),
             ])
         }
         // No file pins a store channel: the pin is what the newest successful upload said it put
@@ -140,15 +140,6 @@ fn deployed(d: &Value) -> Value {
         ("build", ok.at("build").clone()),
         ("provenance", ok.at("provenance").clone()),
     ])
-}
-
-/// jq's `x // null`.
-fn or_null(v: &Value) -> Value {
-    if v.truthy() {
-        v.clone()
-    } else {
-        Value::Null
-    }
 }
 
 /// When the pin took `v`: the epoch of the newest commit on `rf` that changed how often `v`

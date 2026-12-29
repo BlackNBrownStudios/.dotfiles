@@ -424,6 +424,15 @@ pub fn truthy_text(v: &Value) -> String {
     }
 }
 
+/// jq's `x // null`: the value, null for false.
+pub fn truthy_or_null(v: &Value) -> Value {
+    if v.truthy() {
+        v.clone()
+    } else {
+        Value::Null
+    }
+}
+
 /// Each item's text.
 pub fn texts(v: &Value) -> Vec<String> {
     v.items().iter().map(Value::text).collect()

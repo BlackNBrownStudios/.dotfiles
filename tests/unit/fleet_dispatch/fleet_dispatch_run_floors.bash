@@ -11,8 +11,7 @@ plan_queued() {
   agent-queue add --plan "$SANDBOX/$name.md" --project game --priority high "$@" >/dev/null
 }
 
-# A machine with every run unit held: only
-# urgent items preempt, so a high item waits for room, as the 8 playground phases did from 11-13 (ar-2832).
+# A machine with every run unit held: urgent and high items alike wait for room, as the 8 playground phases did from 11-13 (ar-2832).
 full_fleet() {
   project game beta "$SANDBOX/repos/game"
   run_room 0

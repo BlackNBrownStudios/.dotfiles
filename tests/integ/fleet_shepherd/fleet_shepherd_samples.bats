@@ -412,10 +412,10 @@ esac'
   refute_output --partial 'pace: parked'
   STUB_VERDICT=HOLD run "$SH" due
   assert_output 'pace: machine reads HOLD with no hold set'
-  # The ledger's why is its owner: fleet-dispatch resumes a preempt, and a budget park waits for the
+  # The ledger's why is its owner: fleet-dispatch resumes a pr wait, and a budget park waits for the
   # human it paged, so neither is a pace line; a why=park one still is, and so is r with no ledger.
   export CLAUDE_ACCT_PARKED_DIR="$HOME/parked"; mkdir -p "$CLAUDE_ACCT_PARKED_DIR"
-  printf 'session=p\ntarget=lab/p:1\nwhy=preempt\n' > "$CLAUDE_ACCT_PARKED_DIR/p"
+  printf 'session=p\ntarget=lab/p:1\nwhy=pr\n' > "$CLAUDE_ACCT_PARKED_DIR/p"
   printf 'session=q\ntarget=lab/q:1\nwhy=budget\n' > "$CLAUDE_ACCT_PARKED_DIR/q"
   run "$SH" due
   assert_output 'pace: parked lab/r:1 while the machine reads CLEAR with no hold; then: claude-acct unpark each'

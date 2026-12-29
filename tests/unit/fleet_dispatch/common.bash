@@ -792,7 +792,7 @@ five_of_six_units() {
   printf 'game-agent-h1\ngame-agent-h2\ngame-agent-l1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
 }
 
-# --- preempt: an urgent item takes a runner session's unit (plan urgent-runs-now P2) -----------
+# --- parks: the stub a full-fleet test asserts no park against ---------------------------------
 
 # park_stub -- claude-acct park and unpark log to calls.log; park writes the ledger claude-acct would
 # (session, server, why, for), unpark removes it, and park.refuse makes park refuse as a busy session.
@@ -904,7 +904,7 @@ state_of() { awk -F'\t' -v k="$1" '$1 == k { print substr($2, 1, 5) }' "$NOTES_F
 # pr_lane_keys -> the fixture names of the rows behind the queued tier-3 PR items (not the cleanup ones), sorted.
 pr_lane_keys() {
   local id
-  agent-queue list --json --state queued | jq -r 'select(((" " + (.tags // "") + " ") as $t | ($t | contains(" tier3 ")) and (($t | contains(" cleanup ")) | not))) | .from | ltrimstr("board:agent-runtime:")' |
+  agent-queue list --json --state queued,held | jq -r 'select(((" " + (.tags // "") + " ") as $t | ($t | contains(" tier3 ")) and (($t | contains(" cleanup ")) | not))) | .from | ltrimstr("board:agent-runtime:")' |
     while read -r id; do awk -F'\t' -v q="id:$id " 'index($2, q) { print $1 }' "$NOTES_FIXTURE/rows.agent-runtime.agent"; done | sort | paste -sd, -
 }
 

@@ -1,7 +1,7 @@
-//! The one `fleet-bench epics --json` read over every project, kept for `EPICS_SECS`. Its
-//! forecast places every queue item on the dispatcher's slots, so it takes about 9s whatever
-//! project is asked for, and an epic moves in hours: the Deliverables section and every project
-//! page take their chains from this one read instead of each running it.
+//! The one `fleet-bench epics --json` read over every project, kept for `EPICS_SECS`. It joins
+//! every project's board, plans and queue whatever project is asked for, and an epic moves in
+//! hours: the Deliverables section and every project page take their chains from this one read
+//! instead of each running it.
 
 use std::sync::Arc;
 

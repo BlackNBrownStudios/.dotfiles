@@ -1,5 +1,5 @@
-//! The one budget every bulk wake draws from: fleet-dispatch restore, its unpark of preempted
-//! sessions and PR waits, `claude-acct unpark --all`. A wake is a session told to carry on, which
+//! The one budget every bulk wake draws from: fleet-dispatch restore, its unpark of
+//! sessions on PR waits, `claude-acct unpark --all`. A wake is a session told to carry on, which
 //! reruns its gate, suite or Unity run, so it costs load the 1-minute average does not show for
 //! minutes. bash reaches it as `agent-core wake take|room`.
 //!

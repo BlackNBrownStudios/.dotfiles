@@ -11,7 +11,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// A program's exit and its stdout less the last newlines, stdin and stderr shut.
-pub(super) fn quiet(prog: &str, args: &[&str]) -> (i32, String) {
+pub(crate) fn quiet(prog: &str, args: &[&str]) -> (i32, String) {
     let mut c = Command::new(prog);
     c.args(args).stdin(Stdio::null()).stderr(Stdio::null());
     let (code, out) = crate::code_and_out(&mut c);

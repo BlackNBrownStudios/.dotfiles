@@ -141,6 +141,14 @@ pub trait Row {
     fn val(&self, col: &str) -> Val;
     /// Whether the row is under the chip `state`, one of `STATES` past the first.
     fn in_state(&self, state: &str) -> bool;
+    /// Whether `chip` can be counted over `rows`, the table's rows before any query: a chip whose
+    /// source was not read is left out, never drawn as 0.
+    fn counted(_rows: &[&Self], _chip: &str) -> bool
+    where
+        Self: Sized,
+    {
+        true
+    }
     /// Whether the first chip, the view the table opens on, keeps the row: every row, unless the
     /// table opens on less (Queue's `active` leaves done out, one chip away).
     fn in_default(&self) -> bool {
@@ -203,6 +211,9 @@ impl<T: Row> Row for &T {
     }
     fn in_state(&self, state: &str) -> bool {
         (*self).in_state(state)
+    }
+    fn counted(rows: &[&Self], chip: &str) -> bool {
+        T::counted(&rows.iter().map(|r| **r).collect::<Vec<_>>(), chip)
     }
     fn in_default(&self) -> bool {
         (*self).in_default()
@@ -849,6 +860,7 @@ impl View {
     pub fn states<R: Row>(&self, rows: &[R]) -> Vec<Chip> {
         let ts = terms::<R>(&self.q);
         let kept: Vec<&R> = rows.iter().filter(|r| keeps(&ts, *r)).collect();
+        let all: Vec<&R> = rows.iter().collect();
         R::STATES
             .iter()
             .enumerate()
@@ -870,6 +882,7 @@ impl View {
                         .map(|(_, m)| crate::display::Shown::note_kept(m)),
                 }
             })
+            .filter(|c| R::counted(&all, &c.state))
             .enumerate()
             .filter(|(i, c)| !R::HIDE_EMPTY || *i == 0 || c.n > 0 || c.state == self.state)
             .map(|(_, c)| c)
