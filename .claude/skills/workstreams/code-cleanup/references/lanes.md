@@ -40,6 +40,6 @@ Per lane: where candidates come from, the proof a row needs, and what is not a f
 
 - Find: verbs, flags, views, panels, reports and timers inside a tool, with little or no use. Start with the ones `--help` lists and no caller uses.
 - Count, over 30 days: runs by sessions, by the human (shell history, read only), by timers and by other scripts, and who reads the output. A timer that writes a file nobody opens is not use.
-- Session runs of a whole tool: `claude-recall tool-output --days 30 --by command --top 0` (it takes minutes; run it once, in the background). It counts the first command of a Bash call, not the verb, so for a verb or flag search the transcripts (`claude-recall roots` names the dirs) for the tool and verb together, and read the hits: a mention is not a run. Not `stats --kind script`, which sees only scripts inside skills.
+- Session runs of a whole tool: `claude-recall tool-output --days 30 --by command --top 0` (it takes minutes; run it once, in the background). It counts only the first command of a Bash call. For a verb or flag, search the transcripts (`claude-recall roots` names the dirs) for the tool and verb together, and read the hits: a mention is not a run. Not `stats --kind script`, which sees only scripts inside skills.
 - Say what the count misses, and never write 0 for a use no command could see. A key press or a page view is not logged, so a feature reached only that way is a question for the human.
 - Fix: delete the feature with its tests, docs, settings, watch and data store in one PR.
