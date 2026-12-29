@@ -97,8 +97,9 @@ allowed() { assert_success; assert_output ''; }
     run at "$c" "$T/wt"
     allowed
   done
+  # A dir with no repo yet is not a scratch repo: git config there reaches ~/.gitconfig's includes and the caller's repo.
   run at "git init -q $T/new && git -C $T/new config user.email t@t"
-  allowed
+  denied
   run at "cd $W && git config user.name v" "$T/repo"
   denied
 }

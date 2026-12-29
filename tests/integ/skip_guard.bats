@@ -173,8 +173,11 @@ each() {
     'gh pr create -t t -b b -lbug' "gh pr list --label $label"
 }
 
-@test "in a scratch repo a hooks skip passes on any verb but push, which still reaches a real remote (ar-11899)" {
+@test "in a scratch repo a hooks skip passes unless it reaches a remote, global config or another repo (ar-11899)" {
   each allowed "$T/wt" 'git commit --no-verify -m x' 'git -c core.hooksPath=/dev/null commit -m x' 'git config core.hooksPath h' \
-    'GIT_CONFIG_GLOBAL=/dev/null git commit -m x' "git init -q $T/new && git -C $T/new commit -qm x --no-verify"
-  each denied "$T/wt" 'git push --no-verify origin feat/x' 'git -c core.hooksPath=/dev/null push origin feat/x'
+    'GIT_CONFIG_GLOBAL=/dev/null git commit -m x'
+  # A push reaches a real remote; --global and --git-dir write outside the scratch repo; a dir with no repo yet is not one.
+  each denied "$T/wt" 'git push --no-verify origin feat/x' 'git -c core.hooksPath=/dev/null push origin feat/x' \
+    'git config --global core.hooksPath /dev/null' "git --git-dir=$R/.git commit --no-verify -m x" \
+    "GIT_DIR=$R/.git git commit --no-verify -m x" "git init -q $T/new && git -C $T/new commit -qm x --no-verify"
 }

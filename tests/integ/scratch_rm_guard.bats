@@ -84,9 +84,10 @@ allowed() { assert_success; assert_output ''; }
     run at /tmp "$c"
     allowed
   done
-  # A prefix does not move them, since bash expands ~ before it; and a literal path is still the dir it names.
+  # A prefix does not move them, since bash expands ~ before it; nor does a move after the rm or in a subshell; a literal path is still the dir it names.
   for c in "HOME=$T/fake rm -rf ~/.cache/tool" "rm -rf \$XDG_CACHE_HOME/hub-spend-history" \
-    "export HOME=$T/fake; rm -rf $C/hub-spend-history"; do
+    "export HOME=$T/fake; rm -rf $C/hub-spend-history" "rm -rf ~/.cache/tool; export HOME=$T/fake" \
+    "(export HOME=$T/fake); rm -rf ~/.cache/tool" "bash -c 'export HOME=$T/fake'; rm -rf ~/.cache/tool"; do
     run at /tmp "$c"
     denied
   done

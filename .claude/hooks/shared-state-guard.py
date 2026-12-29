@@ -14,9 +14,8 @@ makes every later commit of the clone author as it (2026-12-12: a probe's `v <v@
 days of playground commits). Denied: setting a `user.*` key in a repo's config (not `--global`,
 `--system` or `--file`), naming `git -c`. A read and an unset pass.
 
-Both git rules pass in a scratch repo (hooklib.scratch_repo: /tmp, $TMPDIR, ~/.cache...): one whose
-common git dir is scratch, or a scratch dir with no repo yet (`git init $(mktemp -d)` in the same
-command). No other session shares its stash or config. A linked worktree in /tmp of a real clone
+Both git rules pass in a scratch repo (hooklib.scratch_repo): one whose common git dir is under
+/tmp, $TMPDIR or ~/.cache. No other session shares its stash or config. A linked worktree in /tmp of a real clone
 shares that clone's, so it is still denied (ar-11899).
 
 An agentctl runner is switched off in its conf: `systemctl --user stop`, `kill`, `disable` or `mask`

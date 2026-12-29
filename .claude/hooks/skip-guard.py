@@ -12,9 +12,10 @@ is never used", the global "if on the default branch, branch first"):
   at a directory with no hooks. Reading it passes, and so does a one-command move on a read-only
   verb (NO_HOOK: log, status, diff, fetch, stash...), which runs no hook, or to the repo's own
   `.githooks`, which still runs the committed hooks (ar-11899).
-- Neither rule applies to a verb but push in a scratch repo (hooklib.scratch_repo: a `mktemp -d`
-  fixture, a ~/.cache copy): its hooks guard nothing another session shares. A push from one still
-  reaches a real remote, so it is checked (ar-11899). The global config that sets it is dropped the
+- Neither rule applies to a command that writes only a scratch repo (hooklib.scratch_repo: a repo
+  whose common git dir is under /tmp or ~/.cache): its hooks guard nothing another session shares.
+  A push (it reaches a real remote), a --global, --system or --file config write, and a command
+  pointed at another repo (--git-dir, --work-tree, GIT_DIR) are still checked (ar-11899). The global config that sets it is dropped the
   same way, so a hooked verb under a GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, GIT_CONFIG_NOSYSTEM,
   HOME or XDG_CONFIG_HOME prefix is denied, and so is `git config --edit`.
 - a `git push` to origin (or the remote origin/HEAD names, forgejo in home-config), by name or
@@ -290,6 +291,19 @@ def hook_skip(d, verb, args, opts, env):
     return None
 
 
+def scratch_only(d, verb, args, opts, env):
+    """True when the command writes nothing but the scratch repo at d: not a push (it reaches a real
+    remote), not a config write outside the repo (--global, --system, --file), and not one that points
+    git at another repo (--git-dir, --work-tree, GIT_DIR, GIT_WORK_TREE)."""
+    if verb == "push" or {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"} & env.keys():
+        return False
+    if any(o.startswith(("--git-dir", "--work-tree")) for o in opts):
+        return False
+    if verb == "config" and any(a in ("--global", "--system", "-f", "--file") or a.startswith("--file=") for a in args):
+        return False
+    return hooklib.scratch_repo(d)
+
+
 def check(head, argv, env, cwd):
     if head == "gh":
         if posts_status(argv):
@@ -307,7 +321,7 @@ def check(head, argv, env, cwd):
     r = hook_skip(d, verb, args, argv[1:i], env)
     if r:
         # read only once a rule fires: it runs git, and this hook sees every git call
-        return None if verb != "push" and hooklib.scratch_repo(d) else r
+        return None if scratch_only(d, verb, args, argv[1:i], env) else r
     if verb != "push" or not d or not os.path.isdir(d):
         return None
     top = FORGE.git(d, "rev-parse", "--show-toplevel")

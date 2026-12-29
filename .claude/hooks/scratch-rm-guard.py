@@ -14,7 +14,8 @@ input's session_id. A process still carrying a session's id may still be using i
 counts as live even after that session's own process exits. The caller's own <id> dir, a dir no
 live session owns, and files by name pass. Each command is walked with forge-guard's walker (cd,
 subshells, bash -c, eval); brace lists and globs in a target are expanded. A command that sets HOME
-or XDG_CACHE_HOME as a statement of its own (`export HOME=$(mktemp -d)`, `HOME=x;`) moves what `~`
+or XDG_CACHE_HOME as a statement of its own before its first rm, outside a subshell
+(`export HOME=$(mktemp -d)`, `HOME=x;`), moves what `~`
 and that variable mean, so a target that uses them is one the hook cannot see and passes (ar-11899);
 a prefix (`HOME=x rm -r ~/y`) does not move them, since bash expands `~` first. Not covered: find
 -delete, xargs, a target built by $(...) or a shell variable the hook cannot see, rmtree from a
@@ -134,12 +135,19 @@ def recursive_flag(a):
 
 
 def reassigned(cmd):
-    """The MOVABLE variables cmd sets as a statement of its own: a bare assignment or a DECLARE word."""
-    out = set()
+    """The MOVABLE variables cmd sets as a statement of its own (a bare assignment or a DECLARE word)
+    before its first rm, outside any subshell: one set after the rm, or in a ( ) or bash -c that ends
+    before it, does not change what the rm's ~ means."""
+    out, depth = set(), 0
     for seg in FORGE.segments(FORGE._strip_heredocs()(cmd)):
         if isinstance(seg, str):
+            depth += seg.count("(") - seg.count(")")
             continue
         argv, env = FORGE.unwrap(seg)
+        if argv and os.path.basename(argv[0]) == "rm":
+            break
+        if depth:
+            continue
         if not argv:
             out |= env.keys()
         elif os.path.basename(argv[0]) in DECLARE:

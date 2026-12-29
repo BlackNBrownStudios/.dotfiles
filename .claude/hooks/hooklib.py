@@ -54,18 +54,19 @@ def scratch(p):
 
 
 def scratch_repo(d):
-    """True when the repo at d is scratch: its common git dir is (a linked worktree in /tmp of a real
-    clone shares that clone's stash, config and hooks, so it is not), or d is while it holds no repo
-    (`git init $(mktemp -d)` earlier in the same command)."""
-    if not d:
+    """True when d is in a git repo whose common git dir is scratch. A linked worktree in /tmp of a
+    real clone shares that clone's stash, config and hooks, so it is not; nor is a dir with no repo,
+    or one git cannot answer for (fail closed: the guard keeps its deny)."""
+    if not d or not os.path.isdir(d):
         return False
     import subprocess
-    common = ""
-    if os.path.isdir(d):
+    try:
         r = subprocess.run(["git", "-C", d, "rev-parse", "--path-format=absolute", "--git-common-dir"],
                            capture_output=True, text=True, timeout=3)
-        common = r.stdout.strip() if r.returncode == 0 else ""
-    return scratch(common or d)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    common = r.stdout.strip() if r.returncode == 0 else ""
+    return bool(common) and scratch(common)
 
 
 CONFIG_VALUE_OPTS = {"-f", "--file", "--blob", "--type", "--default", "--comment", "--value"}
