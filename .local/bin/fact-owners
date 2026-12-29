@@ -92,9 +92,13 @@ def debt_entries(r):
 
 
 def fn_body(path, fn):
+    """The lines of function `fn` in `path` (Rust or shell); a shell writer may also be a top-level constant
+    (`NAME='...`), whose body is its first line: a lib of jq defs has no function to name."""
     rs = path.endswith(".rs")
     out, on, end = [], False, None
     for ln in read(path).splitlines():
+        if not on and not rs and re.match(re.escape(fn) + r"=", ln) and fn.isupper():
+            return [ln]
         if not on:
             if rs and re.match(r"^ *(pub(\([a-z]+\))? )?fn " + re.escape(fn) + r"[(<]", ln) and not ln.rstrip().endswith(";"):
                 on, end = True, "^" + re.match(r"^ *", ln).group(0) + "}"
