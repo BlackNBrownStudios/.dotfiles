@@ -257,7 +257,7 @@ mod tests {
     fn a_dry_run_says_every_step_in_order_and_runs_none() {
         let c = crate::test_util::calls::Script::new();
         c.ok("store json-watch", "");
-        let mut l = super::super::tests::scripted("");
+        let mut l = super::super::tests::scripted(&c, "");
         l.c.item = "ship".into();
         l.c.it = crate::json::parse(r#"{"row":"dotfiles:ship it"}"#).unwrap();
         l.set_row();

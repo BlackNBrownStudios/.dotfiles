@@ -1,9 +1,28 @@
 #!/usr/bin/env bats
-# agent-land's board side, end to end: the joins of a landing with the real notes and agent-queue. Each other case is a Rust test (land::run::finish::{plan,rows}_tests, land::gate::{item,pin}, land::run::submodules).
+# agent-land's board side: the joins of a landing with the real notes and agent-queue, end to end, and the hand plan close (ar-11443). Each other case is a Rust test (land::run::finish::{plan,rows}_tests, land::gate::{item,pin}, land::run::submodules).
 # gh and git are stubbed; every call lands in calls.log in order. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 6 (the old 44, pro rata to the 6 of 48 cases left)
+# shard-seconds: 7 (the old 44, pro rata to the 7 of 48 cases left)
 
 load 'common'
+
+@test "--plan on an item that names none leaves the plan kept for its row alone; with no --plan the close ticks that one (ar-11443)" {
+  local own="$HOME/.agent/plans/_live/ar-7074.md"
+  mkdir -p "${own%/*}"
+  printf '%s\n' '# later work' '' '## Phases' '' '- [ ] 1. later' >"$own"
+  item hand 'board:dotfiles:ar-7074' agent
+  run "$LAND" 42 --item hand --plan "$PLAN" --phase "6. agent-land"
+  assert_success
+  assert_line 'plan: ticked "6. agent-land"'
+  run tail -n 1 "$own"
+  assert_output '- [ ] 1. later'
+  # NEGATIVE CONTROL: a landing that names no plan has the close tick it.
+  item bare 'board:dotfiles:ar-7074' agent
+  printf 'OPEN\n' >"$NOTES_FIXTURE/state"
+  run "$LAND" 43 --item bare
+  assert_success
+  run tail -n 1 "$own"
+  assert_output --partial '- [x] 1. later ('
+}
 
 # The real notes against a sandbox vault, because the stubs on both sides of the join would agree
 # on a text key too. The CI rust job builds it and sets NOTES_BIN; a stale binary left in target/

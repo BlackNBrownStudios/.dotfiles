@@ -1408,7 +1408,7 @@ if [ "${1:-}" = --now ]; then
         export DOTFILES_AUTOPULL_BG=1 DOTFILES_AUTOPULL_ASKED
         DOTFILES_AUTOPULL_ASKED=$(date +%s%N)
         if [[ "$cg" == *.service ]]; then
-          systemd-run --user --scope --quiet --collect setsid -f bash "${BASH_SOURCE[0]}" --now "$2" </dev/null >/dev/null 2>&1 && exit 0
+          systemd-run --user --scope --expand-environment=no --quiet --collect setsid -f bash "${BASH_SOURCE[0]}" --now "$2" </dev/null >/dev/null 2>&1 && exit 0
           log "--now $2 (background): systemd-run gave the pass no scope; it runs in ${cg#0::}, whose stop may kill it"
         fi
         exec setsid -f bash "${BASH_SOURCE[0]}" --now "$2" </dev/null >/dev/null 2>&1 ) 2>/dev/null

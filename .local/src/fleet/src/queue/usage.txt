@@ -119,7 +119,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       the row, so nothing is un-started (set row= un-starts it). Prints one line per item; no item works the row: no output, rc 0.
       --to with --slug: that one item follows its row to a new id, as store-sync's board driver renumbers a row two hosts both
       minted (ar-6517); the old id is the other host's row then, so it is not un-started either.
-  set <slug> [--file <done item file>] <key=value>... | move <slug> <state> [--status ok|failed|cancelled] [--end <reason>] [--cause <cause>] [--why <text>] [--as done|duplicate|moot] [--ask <id>] [--if <state>]
+  set <slug> [--file <done item file>] <key=value>... | move <slug> <state> [--status ok|failed|cancelled] [--end <reason>] [--cause <cause>] [--why <text>] [--as done|duplicate|moot] [--ask <id>] [--if <state>] [--plan <file>]
       set after= takes slugs and board row ids: the item stays in queued/ until each slug closed ok and each row is done; a dropped row, the item's own row or a cycle is refused
       set title= retitles an item, a done one too, on one line as add --title writes it
       set writes the slug's active item, else its newest finished one; --file names one finished item of the slug by its file
@@ -166,6 +166,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
   requeue <slug> --hold <resource> [--class c]   a started item back to queued, held on that agent-hold resource (hold:<res>): dispatch starts it once that frees
   handoff <slug> --note <file> [--dir <checkout>]   a running item to a fresh session with its work pushed: salvage: (or its pr:),
       handoff: <note>, back to queued with end_reason: handoff (unrated), AGENT_HANDOFF_MAX (2) per item; see fleet src/queue/handverbs.rs
+  handoff-prune   remove the handoffs store's notes older than queue.HANDOFF_KEEP_D that no open item names; the gc runner's nightly step
   start <slug>   start a queued item's session now, through add's start guards (a low one, a desk wait or the dispatch hold keep it queued)
   ask-holds [<id>]   `<slug or row id><TAB><ask id><TAB><releasing options>` per active item, and per open board row gated
       #ask/<id>, held on an ask (that ask only, given one)

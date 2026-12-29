@@ -190,7 +190,7 @@ pass_room() {
   room_parts=$parts
 }
 
-# serve_events -- run what the queue asked for (src/dispatch/events.rs), without the kick's lock fd (9), which a session it starts would keep; a failure stops no pass
+# serve_events -- a pass's resync of what the queue asked for (src/dispatch/events.rs; fleet-dispatch-events.path serves it on the write, beside any kick round, ar-11126), without the lock fd (9), which a session it starts would keep; a failure stops no pass
 serve_events() { "$SPLIT_BIN/fleet-dispatch" serve-events </dev/null 9>&- || :; }
 
 # cmd_kick -- the fast path an event runs: start what is already queued against the room, all of it at once (start_items).
@@ -203,7 +203,7 @@ cmd_kick() {
   KICK=1 DRY=0
   local KICK_BEGIN=$EPOCHSECONDS   # every line this kick settles names it (settle, ar-9151)
   mkdir -p "$DIR"
-  kick_wake; serve_events   # before the lock, so a stand-down names the wake it leaves to the pass, and what the queue asked for waits on no pass
+  kick_wake   # before the lock, so a stand-down names the wake it leaves to the pass
   exec 9>"$DIR/.lock"
   local locked=1
   if ! flock -n 9; then
@@ -229,7 +229,7 @@ cmd_kick() {
   PASS_TIMES='' PASS_MARK=$SECONDS GATES_LOADED=''
   rm -f "$(kick_cache live)" "$(kick_cache acct-room)"   # what this kick's reads keep for its later rounds (kick_cache)
   for ((round = 0; round < rounds; round++)); do
-    KICK_ROUND=""; [ "$round" = 0 ] || { KICK_ROUND="round $((round + 1)): "; kick_wake; serve_events; }
+    KICK_ROUND=""; [ "$round" = 0 ] || { KICK_ROUND="round $((round + 1)): "; kick_wake; }
     dispatch_wake_note "$DIR" "$KICK_SEEN"   # this round's queue read serves it; the unit's stop rewakes for a later one
     kick_start; start_failed_end $?; rc=$?
     [ -z "$kick_yielded" ] || break
@@ -459,7 +459,7 @@ kick_serve() {
   # The round's own per-pass state (pass_reset) is its, not the serve's.
   local HUMAN_PASS=0 RUN_GATED=0 QUEUE_HELD='' CHECKOUT_HELD='' NO_ROOM=''
   local -a NO_ROUTE=()
-  ! pass_waiting || return 1; serve_events
+  ! pass_waiting || return 1
   ! stage_held dispatch >/dev/null || return 1
   # The round's launches until this wake, so the serve's own marks time only its reads and starts.
   pass_mark "${round_of}launches until a wake"

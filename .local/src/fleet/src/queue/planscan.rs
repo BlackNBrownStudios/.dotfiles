@@ -2,7 +2,7 @@
 //! (the bash `landed_phase_rows`, `plan_landed`), the board rows that stand for a plan's phases
 //! (`plan_phase_rows`), and the boxes one close lands, which its tick writes (`landed_by`).
 
-use super::{owners, plan, store, story};
+use super::{closerows, owners, plan, store, story};
 use crate::json::Value;
 use crate::plans;
 use std::collections::HashMap;
@@ -88,17 +88,22 @@ pub(super) struct Landed {
 
 /// A done item as LANDED_ITEMS_AWK read it: the first value of each header key, and the task (its
 /// first body line, then each later line opening `Phase N`).
-struct Rec {
-    slug: String,
-    plan: String,
+pub(super) struct Rec {
+    pub slug: String,
+    /// The item's board row, `<board>:<key>` (closerows::row_of).
+    pub row: String,
+    pub plan: String,
     phases: String,
-    /// The board row it works (`row:`, else `from: board:`), `<project>:<id>`; empty with none.
-    row: String,
-    pr: String,
-    task: String,
+    pub pr: String,
+    /// The `merged:` oids its landing wrote (agent-land, reap of a merged PR).
+    pub merged: String,
+    /// The rows it takes (`takes:`), space-separated.
+    pub takes: String,
+    pub task: String,
 }
 
-fn record(text: &str) -> Option<Rec> {
+/// The item as a landing, none for one whose close lands no phase.
+pub(super) fn record(text: &str) -> Option<Rec> {
     let mut h: HashMap<&str, String> = HashMap::new();
     let (mut body, mut n) = (false, 0);
     let mut task = String::new();
@@ -138,16 +143,12 @@ fn record(text: &str) -> Option<Rec> {
     }
     Some(Rec {
         slug: get("slug"),
+        row: closerows::row_of(&get("row"), &get("from")).to_string(),
         plan: get("plan"),
         phases: get("phases"),
-        row: match get("row") {
-            r if r.is_empty() => get("from")
-                .strip_prefix("board:")
-                .unwrap_or_default()
-                .to_string(),
-            r => r,
-        },
         pr: get("pr"),
+        merged: get("merged"),
+        takes: get("takes"),
         task,
     })
 }
