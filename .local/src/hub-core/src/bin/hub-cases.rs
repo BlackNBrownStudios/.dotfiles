@@ -40,7 +40,7 @@
 //! the GitHub budget reserve); exit 1 when a fetch or a write failed. The summary goes to stderr,
 //! which a unit's journal keeps.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -53,7 +53,7 @@ use hub_core::flake_watch;
 use hub_core::junit;
 use hub_core::main_green::{self, Filed, Verdict};
 use hub_core::red_main;
-use hub_core::session_actions::System;
+use hub_core::session_actions::{Runner, System};
 
 /// The wall time a pass keeps to when no `--budget-secs` is given: under the unit's 600 s start
 /// timeout, which `schedules-sync` has used some of.
@@ -157,24 +157,28 @@ fn parse_score(args: &[String]) -> Result<ScoreArgs, String> {
     Ok(o)
 }
 
-/// The repo's cause table when this machine has its checkout; an unreadable table is an error, a
-/// missing one is said and the score carries no causes.
+/// The repo's cause table at `flake::CAUSES_REF` in its checkout here; a table that does not
+/// parse is an error, one git cannot show there (no checkout, no such ref or file) is said and the
+/// score carries no causes.
 fn causes_of(
+    runner: &dyn Runner,
     registry: Option<&project_map::Registry>,
     repo: &str,
 ) -> Result<Option<flake::Causes>, String> {
-    let Some(path) = registry.and_then(|r| r.flake_causes_file(repo)) else {
+    let Some((checkout, rel)) = registry.and_then(|r| r.flake_causes(repo)) else {
         eprintln!("hub-cases: {repo}: no checkout here, so no cause table: causes are not named");
         return Ok(None);
     };
-    if !path.is_file() {
-        eprintln!(
-            "hub-cases: {repo}: no {}: causes are not named",
-            path.display()
-        );
-        return Ok(None);
+    let at = format!("{}:{rel}", flake::CAUSES_REF);
+    let dir = checkout.to_string_lossy();
+    let argv = ["git", "-C", &dir, "show", &at].map(String::from);
+    match runner.run(&argv) {
+        Ok(text) => flake::Causes::parse(&text, Path::new(&at)).map(Some),
+        Err(e) => {
+            eprintln!("hub-cases: {repo}: no {at} in {dir} ({e}): causes are not named");
+            Ok(None)
+        }
     }
-    flake::Causes::load(&path).map(Some)
 }
 
 /// `hub-cases score` and `hub-cases causes`: the flake score of the ledger.
@@ -208,7 +212,7 @@ fn score_main(args: &[String], causes_only: bool) -> ExitCode {
     let mut scores = vec![];
     let mut failed = false;
     for repo in &repos {
-        let scored = causes_of(registry.as_ref(), repo).and_then(|c| {
+        let scored = causes_of(&System, registry.as_ref(), repo).and_then(|c| {
             let opts = flake::Opts {
                 since: a.opts.since,
                 until: a.opts.until,
@@ -604,6 +608,63 @@ mod tests {
     const MAP: &str = r#"{"paths":{},"trackers":{
         "dotfiles":{"github":"acme/dot","testWorkflows":["tests.yml"]},
         "runtime":{"repo":"dotfiles"},"plain":{"github":"acme/plain"}}}"#;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = std::process::Command::new("git")
+            .args(["-c", "user.email=t@t", "-c", "user.name=t", "-C"])
+            .arg(dir)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .expect("git runs")
+            .status
+            .success();
+        assert!(ok, "git {args:?} in {}", dir.display());
+    }
+
+    #[test]
+    fn the_cause_table_is_read_at_origin_main_not_the_working_tree() {
+        let root = std::env::temp_dir().join(format!("hub-cases-causes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (origin, clone) = (root.join("origin"), root.join("clone"));
+        let rel = "config/ci/flake-causes.json";
+        std::fs::create_dir_all(origin.join("config/ci")).unwrap();
+        git(&origin, &["init", "-q", "-b", "main"]);
+        git(&origin, &["commit", "-q", "--allow-empty", "-m", "before the move"]);
+        std::fs::write(
+            origin.join(rel),
+            r#"{"causes": [{"name": "frame-timing", "signatures": [{"regex": "frame"}]}],
+                "policy": {"gateFalseRedBudget": {"value": 0.01}}}"#,
+        )
+        .unwrap();
+        git(&origin, &["add", rel]);
+        git(&origin, &["commit", "-q", "-m", "the table moves to config/ci"]);
+        git(&root, &["clone", "-q", &origin.to_string_lossy(), "clone"]);
+        // the checkout sits behind main, with a stale table of its own in the working tree
+        git(&clone, &["reset", "-q", "--hard", "HEAD~1"]);
+        std::fs::create_dir_all(clone.join("config/ci")).unwrap();
+        std::fs::write(clone.join(rel), r#"{"causes": []}"#).unwrap();
+        let reg = |table: &str| {
+            project_map::Registry::parse(&format!(
+                r#"{{"paths": {{"{}": "ucp"}},
+                    "trackers": {{"ucp": {{"github": "Org/Unity", "flakeCauses": "{table}"}}}}}}"#,
+                clone.display()
+            ))
+            .unwrap()
+        };
+        let c = causes_of(&System, Some(&reg(rel)), "Org/Unity").unwrap().unwrap();
+        assert_eq!(c.classify("a frame was late"), Some("frame-timing"));
+        let s = flake::Scorer::new(flake::Opts::default()).finish("Org/Unity", Some(&c), 0);
+        assert_eq!(s.false_red_window.budget, 0.01);
+        assert_eq!(
+            s.false_red_window.budget_from,
+            "origin/main:config/ci/flake-causes.json"
+        );
+        // negative control: a table origin/main does not hold names no causes and is not an error
+        let none = causes_of(&System, Some(&reg("no.json")), "Org/Unity").unwrap();
+        assert!(none.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     fn args(words: &str) -> Result<MainGreenArgs, String> {
         let words: Vec<String> = words.split(' ').map(String::from).collect();
