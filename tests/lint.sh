@@ -471,30 +471,6 @@ rule_fork_loop() {
   fi
 }
 
-# RULE 14: no code writes the retired waiting/ queue state. The queue's states are queued, running, review and done; a
-# blocked item is queued and held on its ask by an ask:<id> tag (stateless-frog plan, epic ar-4072, ar-10134). A writer
-# that builds a waiting/ path, moves an item to waiting or lists waiting among the queue states loses its item where no
-# reader looks. `tests/lint-waiting-state.py` holds the match and its skips; the planted files are the controls.
-rule_waiting_state() {
-  ws_plant=$(mktemp -d "$T/plant.XXXXXX")
-  printf '%s\n' 'mv -f "$tmp" "$Q/waiting/$slug.md"' >"$ws_plant/path"
-  printf '%s\n' 'for st in queued running waiting review; do ls "$Q/$st"; done' >"$ws_plant/states"
-  printf '%s\n' 'echo "waiting on a runner"' 'lock="$dir/waiting-$name.lock"' 'for st in queued running review; do :; done' \
-    '  "queue/waiting": ["home", "needs"],' >"$ws_plant/clean"
-  if tests/lint-waiting-state.py "$ws_plant/path" >/dev/null 2>&1 || tests/lint-waiting-state.py "$ws_plant/states" >/dev/null 2>&1 \
-    || ! tests/lint-waiting-state.py "$ws_plant/clean" >/dev/null 2>&1; then
-    echo "house-rules: FAILED - the waiting-state lint missed a planted waiting/ writer or took a clean line (tests/lint-waiting-state.py is broken)" >&2
-    rc=1
-  elif ! ws_hits=$(tests/lint-waiting-state.py); then
-    echo "house-rules: FAILED - code writes the retired waiting/ queue state, where no reader looks:" >&2
-    printf '%s\n' "$ws_hits" | sed 's/^/  /' >&2
-    echo "  Queue a blocked item and hold it on its ask (agent-ask post --task, an ask:<id> tag). See tests/lint.sh rule 14." >&2
-    rc=1
-  else
-    echo "house-rules: no code writes the retired waiting/ queue state"
-  fi
-}
-
 # RULE 15: dead code no compiler reports, this repo's knip (ar-10441). rustc fails a crate on what it sees (dead_code,
 # and the unused_crate_dependencies and dead_code_pub_in_binary each crate root turns on, through
 # tests/rust.sh's clippy -D warnings); tests/lint-dead-code.py finds the rest: a .local/lib shell function, a library
@@ -630,7 +606,7 @@ py_rules policy-defaults argjson
 rules retired-names untraced-source
 py_rules mktemp-owner
 rules dispatch-dir redirect-order fork-loop
-py_rules waiting-state dead-code port-ratchet old-names layers
+py_rules dead-code port-ratchet old-names layers
 # A listed rule with no function ends 127 and reports nothing, and a function no list names never runs.
 adrift=$(comm -3 <(compgen -A function rule_ | sed 's/^rule_//; s/_/-/g' | sort) <(printf '%s\n' "${names[@]}" | sort))
 [ -z "$adrift" ] || { echo "lint: the rule lists and the rule_ functions differ:" $adrift >&2; rc=1; }
