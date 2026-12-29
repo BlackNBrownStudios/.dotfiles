@@ -715,6 +715,53 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_plan_copy_says_why_it_keeps_after_and_a_newer_one_drops_a_wait() {
+        let w = world("pr-stale");
+        let after = "mp-p12 mp-p13 mp-p14";
+        let f = w.item("queued", "mp-p7", "7", "P7: re-measure", after);
+        for n in ["12", "13", "14"] {
+            let key = format!("P{n}: fix {n}");
+            w.item("queued", &format!("mp-p{n}"), n, &key, "");
+        }
+        let sib = ["12", "13", "14"];
+        let behind = |w: &World| {
+            let text = fs::read_to_string(format!("{}.json", w.plan)).unwrap();
+            let list = super::plan::phases(&text).unwrap();
+            super::behind(&f, &w.plan, &list, &sib)
+        };
+
+        // Written after the item, with no line for the phases after: names (ar-7949).
+        w.lines(&["P7: re-measure (independent)"]);
+        let why = behind(&w).unwrap();
+        assert!(why.starts_with("has no line for phase 12"), "{why}");
+        assert_eq!(w.all(), 0);
+        assert_eq!(w.field("queued", "mp-p7", "after"), after);
+
+        // On the newer copy, an edit that drops one wait of several clears it (ar-7789).
+        let lines = |seven: &str| {
+            w.lines(&[
+                "P12: fix 12 (independent)",
+                "P13: fix 13 (independent)",
+                "P14: fix 14 (independent)",
+                seven,
+            ]);
+        };
+        lines("P7: re-measure (after P12, P13, P14; needs the count)");
+        assert_eq!(behind(&w), None);
+        assert_eq!(w.all(), 0);
+        assert_eq!(w.field("queued", "mp-p7", "after"), after);
+        lines("P7: re-measure (after P13, P14; needs the count)");
+        assert_eq!(w.all(), 0);
+        assert_eq!(w.field("queued", "mp-p7", "after"), "mp-p13 mp-p14");
+
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_765_000_000);
+        let plan = fs::File::options().write(true).open(&w.plan).unwrap();
+        plan.set_modified(old).unwrap();
+        let why = behind(&w).unwrap();
+        assert!(why.starts_with("is older than the item"), "{why}");
+    }
+
+    #[test]
     fn the_op_refuses_a_call_it_cannot_make() {
         let w = mp("pr-usage");
         w.lines(&["P3: the return path"]);

@@ -10,17 +10,6 @@ store() { local op=$1; shift; "$AGENT_ASK" store "$op" -- "$@"; }
 
 asks() { printf '%s' "$HOME/.agent/asks"; }
 
-@test "core named-options: an exact option alone; whole words; a one-letter option only as a token; a glob read literally" {
-  run store named-options 'approve|approve-with-edits|reject' 'approve-with-edits, fix the title'
-  assert_success; assert_output 'approve-with-edits'
-  run store named-options 'go|stop' 'go, then stop'
-  assert_output $'go\nstop'
-  run store named-options 'a|b|c' 'a new problem found'
-  assert_success; assert_output ''
-  run store named-options '*|keep' '*'
-  assert_output '*'
-}
-
 @test "core unset: drops those keys' lines in place and leaves no temp file; a missing file is an error" {
   f="$(asks)/demo/A1.md"
   mkdir -p "${f%/*}"

@@ -889,4 +889,112 @@ mod tests {
         assert_eq!((r[0].filed.as_str(), r[0].placed), ("2", false));
         assert_eq!((r[1].phases.as_str(), r[1].gated), ("3 4", false));
     }
+
+    /// A plan of three phases and the done items that name it.
+    struct Drift {
+        s: Scratch,
+        path: String,
+    }
+
+    impl Drift {
+        fn new(name: &str) -> Self {
+            let s = Scratch::new(name);
+            let path = s.0.join("mp.md").display().to_string();
+            Drift { s, path }
+        }
+        fn put(&self, boxes: &[&str]) {
+            let text = format!("# mp\n\n## Phases\n\n{}\n", boxes.join("\n"));
+            write(Path::new(&self.path), &text);
+        }
+        fn done(&self, slug: &str, head: &str, task: &str) {
+            let f = format!("done/2026-12-08/20261208-100000-{slug}.md");
+            let text = format!("slug: {slug}\nstatus: ok\n{head}\n---\n{task}\n");
+            write(&self.s.0.join(f), &text);
+        }
+        /// A done item add --plan filed for row `slug` at phase `n`, landed by `BNB/x#<pr>`.
+        fn rowed(&self, slug: &str, n: u64, pr: u64) {
+            let path = &self.path;
+            let head = format!("plan: {path}\nphases: {n}\nrow: game:{slug}\npr: BNB/x#{pr}");
+            self.done(slug, &head, "t");
+        }
+        /// P1 landed by its header and P2 by its brief.
+        fn two_landed(&self) {
+            let filed = format!("plan: {}\nphases: 1\npr: BNB/x#1", self.path);
+            self.done("ar-1", &filed, "P1: the reader");
+            let task = format!("Phase 2 of the plan {}: the writer", self.path);
+            self.done("ar-2", "pr: BNB/x#2", &task);
+        }
+        fn row(&self, n: u64, slug: &str, pr: &str) -> String {
+            format!("{}\tP{n}\t{slug}\t{pr}", realpath_m(&self.path))
+        }
+        fn read(&self) -> Vec<String> {
+            drift(&self.s.0).unwrap()
+        }
+        fn landed(&self) -> Vec<(u64, String)> {
+            plan_landed(&self.s.0, &self.path)
+        }
+    }
+
+    const P1: &str = "- [x] P1 the reader";
+    const P2: &str = "- [x] P2 the writer";
+    const P3: &str = "- [ ] P3 docs";
+
+    #[test]
+    fn plan_drift_names_each_landed_phase_whose_box_is_open() {
+        let d = Drift::new("planscan-drift");
+        d.two_landed();
+        d.put(&[P1, P2, P3]);
+        assert!(d.read().is_empty());
+        d.put(&[P1, "- [ ] P2 the writer", P3]);
+        assert_eq!(d.read(), [d.row(2, "ar-2", "BNB/x#2")]);
+        d.put(&["- [-] P1 the reader", P2, P3]);
+        assert!(d.read().is_empty(), "a deferred box is no drift");
+        fs::remove_file(&d.path).unwrap();
+        assert!(d.read().is_empty(), "nor is a plan that is gone");
+    }
+
+    // ar-10505
+    #[test]
+    fn only_a_close_with_proof_lands_a_phase() {
+        let d = Drift::new("planscan-proof");
+        d.two_landed();
+        d.put(&[P1, P2, P3]);
+        let docs = format!("Phase 3 of the plan {}: docs", d.path);
+        for head in ["close_why: re-planned", "pr: BNB/x#3\npartial: yes"] {
+            d.done("ar-3", head, &docs);
+            assert!(d.read().is_empty(), "{head}");
+            assert_eq!(d.landed(), [(1, "ar-1".into()), (2, "ar-2".into())]);
+        }
+        for head in ["end_reason: landed_by_other", "report: r.md"] {
+            d.done("ar-3", head, &docs);
+            assert_eq!(d.read(), [d.row(3, "ar-3", "-")], "{head}");
+        }
+    }
+
+    // ar-10542, ar-11368
+    #[test]
+    fn a_step_inserted_mid_list_moves_an_item_with_the_line_that_carries_its_row() {
+        let d = Drift::new("planscan-rows");
+        let (reader, step) = ("- [x] the reader", "- [ ] a new step");
+        let writer = "- [x] the writer <!-- row:ar-5 -->";
+        d.put(&[
+            reader,
+            step,
+            "- [x] the writer <!-- row:ar-5 --> (BNB/x#2)",
+            "- [ ] docs <!-- row:ar-6 -->",
+        ]);
+        d.rowed("ar-5", 2, 2);
+        assert!(d.read().is_empty());
+        d.rowed("ar-6", 3, 3);
+        assert_eq!(d.read(), [d.row(4, "ar-6", "BNB/x#3")]);
+        assert_eq!(d.landed(), [(3, "ar-5".into()), (4, "ar-6".into())]);
+        // A row no line carries (docs lost its mark) is no drift and keeps the number it was filed with.
+        d.put(&[reader, step, writer, "- [ ] docs, renamed"]);
+        d.rowed("ar-6", 4, 3);
+        assert!(d.read().is_empty());
+        assert!(d.landed().contains(&(4, "ar-6".into())));
+        let by_hand = format!("plan: {}\nphases: 2\npr: BNB/x#9", d.path);
+        d.done("ar-9", &by_hand, "by hand");
+        assert_eq!(d.read(), [d.row(2, "ar-9", "BNB/x#9")]);
+    }
 }

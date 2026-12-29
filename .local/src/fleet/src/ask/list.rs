@@ -171,6 +171,35 @@ mod tests {
         assert!(cells[2].is_empty() && cells[33].is_empty());
     }
 
+    /// fleet-bench, the hub and agent-web cut by number, so a column never moves.
+    #[test]
+    fn the_columns_readers_cut_by_number_stay_in_place() {
+        assert_eq!(COLUMNS.len(), 34);
+        for (n, name) in [
+            (1, "id"),
+            (2, "project"),
+            (4, "status"),
+            (9, "answered_at"),
+            (10, "resumed_at"),
+            (12, "created"),
+            (13, "session"),
+            (16, "claude_session"),
+            (19, "option_notes"),
+            (20, "context"),
+            (21, "recommend_why"),
+            (22, "judge_rule"),
+            (23, "judge_reason"),
+            (24, "answer_note"),
+            (25, "assume_at"),
+            (27, "parked_until"),
+            (32, "previews"),
+            (33, "audit_of"),
+            (34, "judge_level"),
+        ] {
+            assert_eq!(COLUMNS[n - 1], name, "column {n}");
+        }
+    }
+
     #[test]
     fn pending_parked_and_open_split_on_the_park_date() {
         let pending = ask("status: pending\n");

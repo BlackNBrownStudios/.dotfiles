@@ -502,6 +502,11 @@ mod tests {
         );
         let (p, warn) = priority(&ask("urgent", true, true, "", "session", true)).unwrap();
         assert_eq!((p.as_str(), warn.is_some()), ("high", true));
+        assert_eq!(
+            priority(&ask("urgent", true, true, "", "human", false)).unwrap(),
+            ("urgent".into(), None),
+            "the human's own plan keeps urgent"
+        );
         for (tags, from) in [("x red", "session"), ("", "board:p:k")] {
             assert_eq!(
                 priority(&ask("urgent", true, true, tags, from, true))

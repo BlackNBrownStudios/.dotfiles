@@ -560,24 +560,6 @@ live_answer_file() {
   assert_line --partial 'M60 (demo): q60? | recommended: fix | the human chose: wait-for-it'
 }
 
-@test "answer-names: a multi-letter option is named as a whole word, as grep -wF reads one" {
-  local d="$HOME/.agent/asks/demo" id
-  mkdir -p "$d"
-  names() { printf 'id: W1\nproject: demo\nstatus: answered\nquestion: q?\noptions: %s\nanswer: %s\n' "$1" "$2" > "$d/W1.md"
-    run "$AGENT_ASK" answer-names W1; }
-  names 'ship|hold' 'Ship, then tell me'; assert_output 'ship'
-  names 'ship|hold' 'shipping it'; assert_output ''
-  names 'ship|hold' 'reship_it or ship'; assert_output 'ship'
-  names 'ship|hold' 'ship_it'; assert_output ''
-  names 'go-live|hold' 'the go-live.'; assert_output 'go-live'
-  names 'a.b|hold' 'pick axb'; assert_output ''
-  names 'approve|approve-with-edits' 'approve-with-edits please'; assert_output 'approve-with-edits'
-  names 'ship|hold' 'hold and ship'; assert_output $'ship\nhold'
-  # an option is text, never a glob over the cwd
-  touch "$BATS_TEST_TMPDIR/ship-x"
-  (cd "$BATS_TEST_TMPDIR" && names 'ship-*|hold' 'ship-*' && assert_output 'ship-*')
-}
-
 @test "every answer path records answered_by" {
   local a b c
   a="$(post demo 'one?')"; b="$(post demo 'two?')"

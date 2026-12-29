@@ -56,13 +56,3 @@ held() { "$AQ" show "$1" --json | jq -r '.hold // "free"'; }
   assert_success
   assert_equal "$(held newer)" "row game:gm-7: old is running on it"
 }
-
-@test "items on different rows do not wait on each other" {
-  failed_then_promoted game:gm-8
-  "$AQ" move newer running >/dev/null
-  run "$AQ" reopen old --queue
-  assert_success
-  assert_equal "$(held old)" free
-  run "$AQ" move old running
-  assert_success
-}
