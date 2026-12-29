@@ -269,8 +269,9 @@ LANDING
   assert_success
 }
 
-@test "a pass's request no full round served gets one after a --build round, which builds only its names (hc-2333)" {
+@test "a pass's request no full round served goes to a pass request of its own after a --build round, which builds only its names (hc-2333, ar-12040)" {
   command -v flock >/dev/null || skip 'no flock'
+  command -v setsid >/dev/null 2>&1 || skip 'no setsid here'
   build_fixture
   # A pass asked, and --build took the after lock before that pass's round could.
   local c="$XDG_CACHE_HOME/dotfiles-autopull"
@@ -278,7 +279,11 @@ LANDING
   date +%s%N >"$c/after-asked"
   run "$PULL" --build agent-web
   assert_success
-  assert_line '~: rebuilt hub (cargo build --release)'
+  assert_line '~: rebuilt agent-web (cargo build --release)'
+  refute_line '~: rebuilt hub (cargo build --release)'
+  # The detached pass it requested runs the full round: hub is built in the after tree.
+  timeout 60 flock -x "$c/bg.lock" true
+  assert_called "in $(build_dir)/after/src/.local/src/hub-tui"
   # Served, it is not built for again. Every built key gone, so each tool has something to compile and a
   # full round would build hub-tui too (a build at its last key runs no cargo, ar-11118).
   find "$c" -name 'built-key.*' -delete
