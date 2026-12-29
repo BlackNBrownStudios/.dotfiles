@@ -354,7 +354,7 @@ pub(crate) const OPS: &Ops = &[
     ("start-opens", &["--harness", "--origin"], 0, |c| {
         // jq -e read a text that is no JSON as no pin
         let it = json::parse(c.stdin_text()?.trim()).unwrap_or(Value::Null);
-        let said = |k: &str| c.flags.get(k).filter(|v| !v.is_empty()).map(String::from);
+        let said = |k: &str| c.flag(k).filter(|v| !v.is_empty()).map(String::from);
         let harness = said("--harness").unwrap_or_else(|| start_harness(&it));
         let origin = said("--origin").unwrap_or_else(|| start_origin(&Caller::load()).into());
         emit(format!("{harness}\x1f{origin}"));
