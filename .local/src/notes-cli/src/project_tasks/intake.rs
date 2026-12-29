@@ -73,7 +73,10 @@ pub(crate) fn file(
         path,
         content,
     };
-    if d.joins_twin(p, writer) || owned_elsewhere(name, &d.content, writer) {
+    if d.joins_twin(p, writer)
+        || d.refiles_human_drop(writer)
+        || owned_elsewhere(name, &d.content, writer)
+    {
         return Ok(3);
     }
     propose(p, log, &d, writer, systems, inbox)
@@ -139,6 +142,27 @@ impl Draft<'_> {
                 eprintln!("could not mark the open row #requested: {e}");
             }
         }
+        true
+    }
+}
+
+impl Draft<'_> {
+    /// Whether the row files again one the human dropped ([`human_dropped_twin`]), refused (exit 3)
+    /// unless the words are the human's: a person at a terminal, or a human `--want` channel.
+    fn refiles_human_drop(&self, writer: &Writer) -> bool {
+        if writer.person || self.want.is_some_and(crate::projects::human_channel) {
+            return false;
+        }
+        let Some((at, row)) =
+            human_dropped_twin(&self.proj_dir, &self.path, &self.content, self.text)
+        else {
+            return false;
+        };
+        eprintln!(
+            "the human dropped this row on {}: {}; only the human files it again, so nothing was added",
+            at.display(),
+            row.trim()
+        );
         true
     }
 }
