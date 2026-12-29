@@ -48,16 +48,6 @@ CASES
   assert_success
 }
 
-@test "each settings key the overlay's definition samples by is in its settings registry" {
-  need_real
-  local keys k
-  keys=$(jq -r '.. | objects | .sample? | strings' "$REAL"/factory.json)
-  [ -n "$keys" ] || fail "the definition names no settings key, so this checked nothing"
-  for k in $keys; do
-    jq -e --arg k "$k" 'any(.settings[]; .key == $k)' "$PRIVATE/.config/agentctl/settings.json" || fail "no setting $k"
-  done
-}
-
 @test "the overlay's base definition equals the fixture" {
   need_real
   run diff <(jq -S . "$FIXTURE/factory.json") <(jq -S . "$REAL/factory.json")

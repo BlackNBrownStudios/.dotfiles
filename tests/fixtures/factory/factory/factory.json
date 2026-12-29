@@ -41,7 +41,7 @@
         {"stage": "review", "when": {"work_level": ["critical"]}, "why": "it is critical work"},
         {"stage": "review", "when": {"forge": ["github"], "paths": [".github/workflows/"]}, "why": "it changes .github/workflows; check it for a leaked secret, a widened permissions grant or a pull_request_target checkout of the PR head"},
         {"stage": "review", "when": {"gate_label": true}, "why": "the human's label says it loosens a gate"},
-        {"stage": "review", "when": {"tier": [3], "sample": "land.REVIEW_SHARE"}, "why": "a tier-3 item sampled for a fresh review"},
+        {"stage": "review", "when": {"tier": [3], "sample": 10}, "why": "a tier-3 item sampled for a fresh review"},
         {"stage": "done"}
       ]
     }
