@@ -105,6 +105,11 @@ fn n_label(n: &Value) -> Option<Label> {
     }
 }
 
+/// Whether all of `s` is a phase label, `2` or `1b`: the phase a `<prefix>-p<label>` slug names.
+pub fn is_label(s: &str) -> bool {
+    label_at(s.as_bytes(), 0).is_some_and(|(e, _)| e == s.len())
+}
+
 /// `[0-9]+([a-z](?![A-Za-z0-9]))?` at `i`: a phase label in a marker, its end and the label. A
 /// letter is a sub-phase's only when it ends the word, as plans.rs sub_label reads `P3b`.
 fn label_at(b: &[u8], i: usize) -> Option<(usize, Label)> {
@@ -853,10 +858,14 @@ pub fn at_row(list: &[Phase], id: &str) -> Option<String> {
     (!ns.is_empty()).then(|| ns.join(" "))
 }
 
-/// The numbers of the lines whose P<N> label is their number, space-joined (phase_after).
+/// The numbers of the lines whose P<N> label is their number, space-joined (phase_after); a
+/// sub-phase's label (`1b`) is its line's own, never its place, so it is always one.
 pub fn labelled(list: &[Phase]) -> String {
     list.iter()
-        .filter(|p| phase_label(&p.name) == Some(n_text(&p.n).as_str()))
+        .filter(|p| {
+            phase_label(&p.name) == Some(n_text(&p.n).as_str())
+                || n_label(&p.n).is_some_and(|l| l.sub.is_some())
+        })
         .map(|p| n_text(&p.n))
         .collect::<Vec<_>>()
         .join(" ")
@@ -1309,6 +1318,10 @@ mod tests {
         assert_eq!(at_row(&l, "ab-1").as_deref(), Some("1"));
         assert_eq!(at_row(&l, "ab-9"), None);
         assert_eq!(labelled(&l), "1 2 3 4");
+        let sub = list(&[("open", "P1 a"), ("open", "P1b b"), ("open", "plain")]);
+        assert_eq!(labelled(&sub), "1 1b");
+        assert!(is_label("12") && is_label("1b"));
+        assert!(!is_label("1st") && !is_label("b") && !is_label("") && !is_label("1B"));
         assert_eq!(open_of(&l, "4", "p:ab-2").as_deref(), Some("2 3"));
         assert_eq!(open_of(&l, "1", "p:ab-1").as_deref(), Some(""));
         // A row no line carries judges nothing; an item with no row is judged by its numbers.
