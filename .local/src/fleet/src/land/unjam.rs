@@ -56,11 +56,53 @@ const PR_FIELDS: &str =
 
 /// One line on stdout. A terminal that is gone is no error: the bypass still has to close.
 fn out(line: impl AsRef<str>) {
+    #[cfg(test)]
+    if term::said(line.as_ref()) {
+        return;
+    }
     let _ = writeln!(std::io::stdout(), "{}", line.as_ref());
 }
 
 fn err(line: impl AsRef<str>) {
-    let _ = writeln!(std::io::stderr(), "agent-land: {}", line.as_ref());
+    let line = format!("agent-land: {}", line.as_ref());
+    #[cfg(test)]
+    if term::said(&line) {
+        return;
+    }
+    let _ = writeln!(std::io::stderr(), "{line}");
+}
+
+/// Whether a test holds this thread's terminal (`term`): its signals are the test's, not the process's.
+#[cfg(test)]
+use term::held;
+#[cfg(not(test))]
+fn held() -> bool {
+    false
+}
+
+/// Who runs this.
+fn caller() -> Caller {
+    #[cfg(test)]
+    if let Some(c) = term::caller() {
+        return c;
+    }
+    Caller::load()
+}
+
+/// The signal caught so far, None while none was.
+fn caught() -> Option<i32> {
+    #[cfg(test)]
+    if let Some(n) = term::signal() {
+        return n;
+    }
+    signals::caught()
+}
+
+/// Unwind to `force` once a signal was caught.
+fn stop_if_caught() {
+    if let Some(n) = caught() {
+        resume_unwind(Box::new(n));
+    }
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -608,17 +650,17 @@ impl Force<'_> {
     /// Open the bypass and merge each PR in order.
     fn run(&mut self, prs: &[Facts]) -> Result<(), String> {
         let put = self.at.put(ON);
-        signals::stop_if_caught();
+        stop_if_caught();
         put?;
         let open = self.at.open();
-        signals::stop_if_caught();
+        stop_if_caught();
         if !open? {
             return Err("it still reads off".into());
         }
         for f in prs {
-            signals::stop_if_caught();
+            stop_if_caught();
             let r = self.merge(f);
-            signals::stop_if_caught();
+            stop_if_caught();
             self.done.push((f.n.clone(), r));
         }
         Ok(())
@@ -631,7 +673,7 @@ impl Force<'_> {
                 pause(MERGE_WAIT_S);
             }
             let mut now = Facts::load(self.at, &shown.n)?;
-            signals::stop_if_caught();
+            stop_if_caught();
             if now.state == "MERGED" {
                 return Ok(());
             }
@@ -647,7 +689,7 @@ impl Force<'_> {
                 Err((true, e)) => why = e,
                 Err((false, e)) => return Err(e),
             }
-            signals::stop_if_caught();
+            stop_if_caught();
         }
         Err(why)
     }
@@ -662,7 +704,7 @@ impl Force<'_> {
                 .map_err(|e| (true, last(e)))?;
             self.taken.push(f.n.clone());
         }
-        signals::stop_if_caught();
+        stop_if_caught();
         let path = format!("repos/{}/pulls/{}/merge", self.at.repo, f.n);
         let sha = format!("sha={}", f.head);
         let a = strs(&[
@@ -675,10 +717,13 @@ impl Force<'_> {
             "-f",
             &sha,
         ]);
-        gh(&a, None, &pr).map(|_| ()).map_err(|f| {
+        let merged = gh(&a, None, &pr).map(|_| ()).map_err(|f| {
             let text = f.text();
             (text.contains("HTTP 405"), last(text))
-        })
+        });
+        #[cfg(test)]
+        term::merged(&f.n);
+        merged
     }
 
     /// One line for PR F; whether it merged. A PR a signal cut off is read again.
@@ -705,9 +750,14 @@ impl Force<'_> {
 
 /// One y/N at the terminal; no answer is no.
 fn yes(question: &str) -> bool {
+    let mut line = String::new();
+    #[cfg(test)]
+    if let Some(said) = term::answer() {
+        term::said(&format!("{question} [y/N]"));
+        return matches!(said.trim(), "y" | "Y" | "yes");
+    }
     let _ = write!(std::io::stdout(), "{question} [y/N] ");
     let _ = std::io::stdout().flush();
-    let mut line = String::new();
     let _ = std::io::stdin().lock().read_line(&mut line);
     matches!(line.trim(), "y" | "Y" | "yes")
 }
@@ -734,9 +784,13 @@ fn force(at: &Place, anyway: &[String], prs: &[Facts]) -> i32 {
         done: Vec::new(),
         taken: Vec::new(),
     };
-    signals::catch(&[SIGHUP, SIGINT, SIGTERM]);
+    if !held() {
+        signals::catch(&[SIGHUP, SIGINT, SIGTERM]);
+    }
     let ended = catch_unwind(AssertUnwindSafe(|| f.run(prs)));
-    let signal = signals::caught();
+    let signal = caught();
+    #[cfg(test)]
+    term::ending();
     signals::ending();
     let shut = shut(at);
     let mut all = true;
@@ -811,7 +865,7 @@ fn act(a: &Args) -> Result<i32, String> {
     if go.is_empty() && !a.close {
         return Err("none of these can be merged".into());
     }
-    if !at_terminal(&Caller::load()) {
+    if !at_terminal(&caller()) {
         return Err(format!(
             "only the human turns the bypass on or off, from their own terminal. Give them this line: {}",
             at.cmd(&again(a))
@@ -862,6 +916,11 @@ pub(super) fn main(argv: &[String]) -> i32 {
         NO_ANSWER
     })
 }
+
+#[cfg(test)]
+mod flow;
+#[cfg(test)]
+mod term;
 
 #[cfg(test)]
 mod tests {

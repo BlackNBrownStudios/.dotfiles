@@ -365,7 +365,7 @@ fn after_a_watch_timeout_a_failed_check_of_an_older_run_no_newer_entry_shares_a_
 
 /// The wait is green after one more watch, a minute after the first.
 fn green_after_one_wait(s: &Script) {
-    let mut l = scripted(&s, "");
+    let mut l = scripted(s, "");
     assert_eq!(l.wait_checks(), Ok(()));
     assert_eq!(s.count(WATCH), 2);
     assert_eq!(s.sleeps(), ["sleep 60"]);
