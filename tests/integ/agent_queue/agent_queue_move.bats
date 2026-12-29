@@ -341,12 +341,12 @@ load 'common'
   "$REPO_ROOT/.local/bin/agent-hold" release mac-desktop --by other >/dev/null
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = code ]
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "hold:mac-desktop (behind code, auth)"
   # Control: its at: is what keeps the older at-tonight behind code, up to the minute it is due.
-  AGENT_QUEUE_NOW=23:58 run "$AQ" list --state queued
+  AGENT_QUEUE_NOW=23:58 run "$AQ" list --state queued,held
   assert_output --partial "hold:mac-desktop (behind code, auth)"
-  AGENT_QUEUE_NOW=23:59 run "$AQ" list --state queued
+  AGENT_QUEUE_NOW=23:59 run "$AQ" list --state queued,held
   assert_output --partial "hold:mac-desktop (behind at-tonight, auth)"
   AGENT_QUEUE_NOW=23:59 run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = at-tonight ]
@@ -354,7 +354,7 @@ load 'common'
   presence away
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = signup ]
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "hold:mac-desktop (desk:auth waits for the human, away)"
   assert_output --partial "hold:mac-desktop (behind signup, legal)"
   # Started, the item drops its hold: and keeps its class, and the desktop stays its own until its
@@ -364,7 +364,7 @@ load 'common'
   [ "$(field "$(item running signup)" desk_start)" = mac-desktop ]
   run "$AQ" next --json
   assert_failure
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "hold:mac-desktop (behind signup, starting)"
   # A session that never claims holds the line only AQ_DESK_START_MIN; then the next best (listing over no class) is head.
   sed -i "s/^started: .*/started: $(date -u -d '11 minutes ago' +%Y-%m-%dT%H:%M:%SZ)/" "$(item running signup)"
@@ -381,11 +381,11 @@ load 'common'
   legacy waits "after: blocker\ntags: hold:mac-desktop desk:listing" --project game --priority urgent "held by after" >/dev/null
   legacy hot "tags: hold:mac-desktop desk:listing" --project game --priority urgent "urgent" >/dev/null
   legacy late "tags: hold:mac-desktop desk:listing" --project game --priority low "low" >/dev/null
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "hold:mac-desktop (behind hot, listing)"
   # Control: with hot gone, the oldest heads (late waits behind it), not waits, which its after: holds.
   "$AQ" drop hot --why "test" >/dev/null
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "hold:mac-desktop (behind old, listing)"
   refute_output --partial "behind waits"
 }
@@ -395,10 +395,10 @@ load 'common'
   "$REPO_ROOT/.local/bin/agent-hold" set dispatch --kind resource --by fleet-dispatch "pause" >/dev/null
   legacy one "tags: tier2 hold:dispatch" --project game "ship" >/dev/null
   legacy two "tags: tier3 hold:dispatch" --project game "fix" >/dev/null
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "hold:dispatch (since"
   "$REPO_ROOT/.local/bin/agent-hold" release dispatch --by fleet-dispatch >/dev/null
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   refute_output --partial "hold:dispatch ("
 }
 

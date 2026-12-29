@@ -608,11 +608,17 @@ fn recent(all: &[&Value], done: &[&Value], now: f64) -> Result<Value, String> {
     Ok(out)
 }
 
+/// Whether a queued item can start as soon as there is room: nothing of its own or of another item's holds
+/// it. The one rule `list --state queued` and the stats' runnable count both read.
+pub(super) fn starts(it: &Value) -> bool {
+    matches!(it.at("hold"), Value::Null) && !set(it, "outside_hold")
+}
+
 /// One runnable queued item: its slug, project and minutes since queued.
 fn runnable(queued: &[&Value], now: f64) -> Result<Vec<Value>, String> {
     let mut out = Vec::new();
     for it in queued {
-        if !matches!(it.at("hold"), Value::Null) || set(it, "outside_hold") {
+        if !starts(it) {
             continue;
         }
         let minutes = match it.at("queued") {

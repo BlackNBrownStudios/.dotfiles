@@ -48,7 +48,7 @@ pub(crate) const OPS: &Ops = &[
     }),
 ];
 
-const QUEUED: [&str; 4] = ["list", "--json", "--state", "queued"];
+const QUEUED: [&str; 4] = ["list", "--json", "--state", "queued,held"];
 
 /// The ask an item waits on, and the state the item was read in: a move is made only from that state.
 struct Wait<'a> {

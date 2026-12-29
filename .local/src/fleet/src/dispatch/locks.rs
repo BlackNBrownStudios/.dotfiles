@@ -694,7 +694,7 @@ fn pass_queue_op(c: &Call) -> Result<i32, String> {
     let want = need(c, "--want")?;
     let mut list = vec!["list", "--json"];
     list.extend(c.flag("--points").map(|_| "--points"));
-    list.extend(["--state", "queued"]);
+    list.extend(["--state", "queued,held"]);
     let r = sys::queue_read(&list);
     let queued = match json::slurp(&r.out, "agent-queue list")
         .ok()
