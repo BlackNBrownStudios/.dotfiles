@@ -862,7 +862,7 @@ spent_asks() { agent-ask list --all | awk -F'\t' 'index($6, "Epic gm-") == 1 && 
   assert_success
   refute_output --partial 'could not ask'
   run spent_asks
-  assert_equal "$(cut -d' ' -f2-4 <<<"$output" | sort | paste -sd,)" 'pending approval gm-5,pending approval gm-8'
+  assert_equal "$(cut -d' ' -f2-4 <<<"$output" | sort | paste -sd,)" 'pending question gm-5,pending question gm-8'
   assert_equal "$(grep -c 'Epic gm-5 (3 leaves landed) has no check left' <<<"$output")" 1
   assert_equal "$(grep -c 'Epic gm-8 (1 leaves landed) has no check left' <<<"$output")" 1
   # its resume carries each answer out, and its context names the last check
