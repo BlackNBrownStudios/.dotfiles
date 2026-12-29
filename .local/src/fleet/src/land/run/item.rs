@@ -194,11 +194,8 @@ impl Land {
                 return die(format!("#{pr} is in {} ({got}), and {item}, taken from {from}, is a {project} item in {want}: a PR outside the item's repo names its item. Pass --item {item} if this PR is that item's work (with --partial while its own PR is still to land), or give it its own item (agent-queue add --running --project {got} \"<type(area): title>\") and pass --item <that slug>", self.c.nwo().unwrap_or("")));
             }
         }
-        let recorded = self
-            .item_prs()
-            .iter()
-            .chain([&self.c.of("open_pr")])
-            .any(|r| !r.is_empty() && self.same_pr(r));
+        let (prs, open_pr) = (self.item_prs(), self.c.of("open_pr"));
+        let recorded = item_refs(&prs, &open_pr).any(|r| self.same_pr(r));
         if !self.sup_ref.is_empty() || recorded {
             return Ok(());
         }
@@ -291,12 +288,8 @@ impl Land {
             return die(format!("--supersedes {sup}: #{pr} merged before #{sup} was opened, so it did not replace it"));
         }
         let head = old.str_at("headRefOid");
-        let open_pr = self.c.of("open_pr");
-        let recorded = self
-            .item_prs()
-            .iter()
-            .chain([&open_pr])
-            .any(|r| *r == own || *r == sup);
+        let (prs, open_pr) = (self.item_prs(), self.c.of("open_pr"));
+        let recorded = item_refs(&prs, &open_pr).any(|r| r == own || r == sup);
         if !has_item(old.str_at("body"), &item) && !in_head(head) && !recorded {
             // gate: none
             return die(format!("--supersedes {sup}: nothing ties #{sup} to {item}: its body has no \"Item: {item}\" line, its head {} is not in this checkout's HEAD, and the item does not record it", cut(head)));
@@ -680,9 +673,26 @@ fn named_now(repo: &str) -> String {
     }
 }
 
+/// Every PR ref the item records: its `pr:` list and each word of `open_pr:`, which lists all its open PRs (ar-11430).
+fn item_refs<'a>(prs: &'a [String], open_pr: &'a str) -> impl Iterator<Item = &'a str> {
+    prs.iter()
+        .map(String::as_str)
+        .chain(open_pr.split_whitespace())
+        .filter(|r| !r.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_ref_of_a_multi_pr_open_pr_counts_as_the_items() {
+        // NEGATIVE CONTROL: own_item read open_pr: as one ref, so "o/r#42 o/p#9" never matched #42 (ar-11430).
+        let prs = vec!["o/q#1".to_string(), String::new()];
+        let refs: Vec<&str> = item_refs(&prs, "o/r#42 o/p#9").collect();
+        assert_eq!(refs, ["o/q#1", "o/r#42", "o/p#9"]);
+        assert_eq!(item_refs(&[], "").count(), 0);
+    }
 
     #[test]
     fn a_ref_is_split_only_when_it_names_a_repo() {

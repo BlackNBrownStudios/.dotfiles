@@ -145,7 +145,6 @@ impl Land {
             state: String::new(),
             url: String::new(),
             oid: String::new(),
-            prior_open: crate::var("AGENT_LAND_PRIOR_OPEN"),
             prior_oid: HashMap::new(),
             canon_seen: HashMap::new(),
             row: None,
@@ -369,11 +368,7 @@ impl Land {
     /// The gates that need no check result, cheapest first, before anything waits.
     // gate: none
     fn gates(&mut self) -> Gate {
-        let open = item::record_open(&self.c);
-        // A fresh run before the merge keeps the open_pr its first run read, before that run put this PR there.
-        if crate::var("AGENT_LAND_RERUN").is_empty() {
-            self.prior_open = open;
-        }
+        item::record_open(&self.c, &self.sup_ref);
         let tool = format!("{}/fleet-dispatch", self.c.land_bin);
         let (rc, tier, _) = run(std::process::Command::new(tool).args(["item-tier", &self.c.item]));
         self.c.tier = if rc == 0 { tier } else { TIER_UNREAD.into() };
