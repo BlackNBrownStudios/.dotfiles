@@ -100,8 +100,6 @@ work_blockers() { fs store blockers -- "$@"; }
 
 main_state() { fs store main-state; }
 pr_stuck() { fs store pr-stuck; }
-dirty_names() { fs store dirty-names -- "$1"; }
-merged_inpr() { fs store merged-inpr -- "$@"; }
 phases_word() { fs store phases-word -- "$@"; }
 pr_made_here() { fs store pr-made-here -- "$@"; }
 carried_by() { fs store carried-by -- "$2" "$3" "$4" <<<"$1"; }
@@ -115,14 +113,11 @@ self_wait() { fs store self-wait -- "$1"; }
 # in_pass <op> <word>...: an op over a pass, its scratch dir $CACHE; CLOSE_SELF names a `close --self` pass.
 in_pass() { fs store "$1" --cache "${CACHE:-}" --close-self "${CLOSE_SELF:-}" -- "${@:2}"; }
 pr_of_head() { in_pass pr-of-head "$@"; }
-pr_for_head() { in_pass pr-for-head "$@"; }
-pr_holding_head() { in_pass pr-holding-head "$@"; }
 branch_runs() { in_pass branch-runs "$@"; }
 gate_ci() { in_pass gate-ci "$@"; }
 gated_row_owner() { in_pass gated-row-owner "$@"; }
 activity_line() { in_pass activity "$@"; }
 item_open_prs() { in_pass item-open-prs "$2" <<<"$1"; }
-superseded_here() { in_pass superseded-here "${@:2:4}" <<<"$1"; }
 
 # A test that starts stand-in processes lists them here, so they die even when it fails.
 teardown() {
