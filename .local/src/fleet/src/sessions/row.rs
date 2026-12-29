@@ -80,7 +80,7 @@ pub fn row_waits(
         if found.is_none() && ojob != "gate" && r.local && !r.me {
             found = watched();
         }
-        if ojob == "gate" && found != Some("queue") {
+        if ojob == "gate" && !matches!(found, Some("queue" | "marked")) {
             found = None;
         }
         if let Some(k) = found {
@@ -495,6 +495,10 @@ mod tests {
         let mut idle = row("idle", "test");
         idle.me = true;
         assert_eq!(job(&idle, None, None, Some("hung")), "none");
+        // a subagent makes no Bash call, so it is never the asking one: it stays
+        let mut agent = row("busy", "agent");
+        agent.me = true;
+        assert_eq!(job(&agent, None, None, None), "agent");
     }
 
     fn ask_pass() -> AskPass {

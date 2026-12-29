@@ -4,7 +4,7 @@
 .local/src/agent-core  .config/agent-panel/time-use.conf
 .local/src/agent-core  .config/agent-panel/typed-prefixes.conf
 .local/src/agent-core  .config/agent-panel/harness-prefixes.conf
-.local/src/agent-core  tests/fixtures/flow/flow.json
+.local/src/agent-core  tests/fixtures/factory/
 .local/src/agent-core  .config/agent-panel/edit-tools.conf
 .local/src/agent-core  tests/fixtures/typed-prompts.tsv
 .local/src/agent-core  tests/fixtures/time-use-commands.tsv
@@ -30,9 +30,10 @@
 .local/src/agent-core  tests/fixtures/merge-proof-refs.tsv
 .local/src/hub-core    .config/comms-lint/
 .local/src/hub-core    .config/areas/groups
+.local/src/hub-core    .config/agent-hold/groups.conf
 .local/src/hub-core    .local/bin/comms-lint
 .local/src/hub-core    tests/fixtures/fix-human-stamp.tsv
-.local/src/hub-core    tests/fixtures/flow/flow.json
+.local/src/hub-core    tests/fixtures/factory/
 .local/src/hub-core    tests/fixtures/agent-board.tsv
 .local/src/hub-core    .config/spend-work/classes
 .local/src/notes-cli   .config/comms-lint/channels.toml
@@ -41,7 +42,7 @@
 .local/src/notes-cli   tests/fixtures/at-gates.tsv
 .local/src/notes-cli   tests/fixtures/fleet-dispatch.conf
 .local/src/notes-cli   tests/fixtures/admission/admission.json
-.local/src/notes-cli   tests/fixtures/flow/flow.json
+.local/src/notes-cli   tests/fixtures/factory/
 .local/src/notes-cli   tests/fixtures/settings/settings.json
 .local/src/notes-cli   .local/bin/settings
 .local/src/notes-cli   tests/fixtures/agent-board.tsv
@@ -74,6 +75,7 @@
 .local/src/fleet       .local/lib/pr-ci.sh
 .local/src/fleet       .local/lib/scratch.sh
 .local/src/fleet       .local/lib/human-ask.sh
+.local/src/fleet       tests/fixtures/requested-tags.tsv
 .local/src/fleet       tests/fixtures/project-relations.json
 .local/src/fleet       tests/fixtures/project-relations.tsv
 .local/src/fleet       tests/fixtures/version-next-ok.tsv
@@ -98,6 +100,7 @@
 .local/src/agent-web   .local/src/Cargo.lock
 .local/src/fleet       .local/src/Cargo.toml
 .local/src/fleet       .local/src/Cargo.lock
+.local/src/fleet       tests/fixtures/factory/
 .local/src/hub-core    .local/src/Cargo.toml
 .local/src/hub-core    .local/src/Cargo.lock
 .local/src/hub-tui     .local/src/Cargo.toml

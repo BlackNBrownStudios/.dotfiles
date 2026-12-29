@@ -5,9 +5,11 @@
 #   dispatch-wake.sh wake|holder <why> run as a program (bash <path> ...): dispatch_wake or dispatch_wake_holder, for
 #                                      a caller that is no shell (agent-queue, fleet src/queue/itemevent.rs; agent-ask, fleet-sessions)
 #   dispatch-wake.sh worker <worker> <ns> <why>   dispatch_wake_worker, for the minute record (fleet src/dispatch/record.rs)
+#   dispatch_wake_green <why>         dispatch_wake plus the .green marker a kick's reap clears (store green-reap, greenreap.rs)
 #   dispatch_wake_note <dir> <mtime>   a kick round's note of the .wake it reads (cmd_kick)
 #   dispatch_rewake                    the kick unit's ExecStopPost: start it again for a wake it did not read
 #   dispatch_wake_unread <dir> [id]    rc 0 when .wake moved after the last noted read ([id]'s)
+#   dispatch_events_mark, dispatch_events_rewake   the events unit's start mark and ExecStopPost: start it again for an event it did not read
 #   dispatch_kick_start <dir> <why>    start the kick unit now, without a .wake write (dispatch_rewake, beside_reopen)
 #   dispatch_wake_mtime <dir>          the .wake mtime a read notes and compares (stat %y)
 #   dispatch_wake_holder <why>         a close on a worker wakes the lease holder's kick now (agent-queue item_event)
@@ -27,7 +29,7 @@
 # one that did not reach it, and for a worker's add: worker_wake), a fleet-sessions
 # write of the state document (its live count dropped: a session that just finished is live in it until a
 # write drops it), schedules-sync's PR sync (a PR merged or closed, or a red head: a session parked on it
-# resumes, unpark_pr_waits). The 15-minute `fleet-dispatch run` stays the resync for a start the gates held.
+# resumes, unpark_pr_waits; a green head: the kick starts the reap that lands it, store green-reap). The 15-minute `fleet-dispatch run` stays the resync for a start the gates held.
 #
 # Never fails and never waits: a wake that is not written is read by the next timed pass.
 # shellcheck source=agent-store.sh
@@ -37,6 +39,17 @@ dispatch_wake() {
   d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write 2>/dev/null)}" || return 0
   [ -d "$d" ] || mkdir -p "$d" 2>/dev/null || return 0
   printf '%(%s)T %s\n' -1 "$*" > "$d/.wake" 2>/dev/null || true
+}
+
+# dispatch_wake_green <why> -- dispatch_wake for a PR whose head turned green (schedules-sync pr_events), after it
+# leaves the marker .green, which the kick clears once it started the reap that lands it (store green-reap, greenreap.rs): .wake holds only
+# the newest wake, cut to 160 characters, so a later write or a long event list loses the green one.
+dispatch_wake_green() {
+  local d
+  d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write 2>/dev/null)}" || return 0
+  [ -d "$d" ] || mkdir -p "$d" 2>/dev/null || return 0
+  : > "$d/.green" 2>/dev/null || true
+  dispatch_wake "$1"
 }
 
 # dispatch_release_wake <why> -- a lifted hold starts back what it held: the kick starts queued items, and a touch
@@ -77,6 +90,29 @@ dispatch_rewake() {
   d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch 2>/dev/null)}" || return 0
   dispatch_wake_unread "$d" "$INVOCATION_ID" || return 0
   dispatch_kick_start "$d" "the kick stopped before it read the wake"
+}
+
+# dispatch_events_mark / dispatch_events_rewake -- the events unit's ExecStartPre and ExecStopPost
+# (agentctl@fleet-dispatch-events.service.d/rewake.conf). fleet-dispatch-events.path drops a write to the queue's
+# events dir that lands while the unit runs; `serve-events` reads again until it finds none, so only one written
+# after its last read, as it exits or while the stop hooks run, is left. The rewake starts the unit again for
+# one: on a run that exited 0, for an event file newer than the mark this run left as it started. A skipped
+# start (ExecCondition: not the lease holder, a hold) exits non-zero and leaves no mark, and an event the run
+# could not take is older than the next run's mark, so neither starts the unit in a loop (ar-11126).
+dispatch_events_dir() { local q; q="${AGENT_QUEUE_DIR:-$(store_dir queue 2>/dev/null)}" || return 1; printf '%s/events' "$q"; }
+dispatch_events_mark() { local s="${AGENTCTL_INBOX:-}"; [ -n "$s" ] && mkdir -p "$s" 2>/dev/null && : > "$s/.events-run" 2>/dev/null || true; }
+dispatch_events_rewake() {
+  # The mark is read once and removed, so a start ExecCondition skipped (no ExecStartPre, stale EXIT_*) finds none.
+  local d f m="${AGENTCTL_INBOX:-}/.events-run" hit=
+  if [ "${EXIT_CODE:-}" = exited ] && [ "${EXIT_STATUS:-}" = 0 ] && [ -e "$m" ] && d=$(dispatch_events_dir); then
+    for f in "$d"/*; do
+      [ -f "$f" ] && [ "$f" -nt "$m" ] && { hit=$f; break; }
+    done
+  fi
+  rm -f "$m" 2>/dev/null
+  [ -n "$hit" ] || return 0
+  printf 'dispatch_events_rewake: %s was written after the last read; starting the events unit\n' "${hit##*/}" >&2
+  agentctl start fleet-dispatch-events --no-block >/dev/null 2>&1 || true
 }
 
 # dispatch_kick_start <dir> <why> -- start the kick unit with --no-block, naming <why> and the .wake words on
@@ -182,3 +218,4 @@ if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
     *) echo "usage: dispatch-wake.sh wake|holder <why> | worker <worker> <ns> <why>" >&2; exit 2 ;;
   esac
 fi
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

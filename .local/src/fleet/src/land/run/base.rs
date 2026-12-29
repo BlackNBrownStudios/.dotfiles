@@ -36,7 +36,7 @@ pub(super) struct Policy {
 }
 
 /// `<key> <value>` lines, a key left out keeping its default.
-fn policy_of(lines: &str) -> Policy {
+pub(super) fn policy_of(lines: &str) -> Policy {
     let of = |key: &str| {
         let line = lines.lines().rfind(|l| l.split(' ').next() == Some(key));
         line.map(|l| l[key.len()..].trim())
@@ -116,6 +116,15 @@ impl Land {
     /// Whether the PR may sit in a merge queue: the base has one, or its rules could not be read.
     pub(super) fn may_queue(&mut self) -> bool {
         self.c.fj.is_empty() && (self.policy().queue || self.policy().unread)
+    }
+
+    /// The `base` gate, before the checks: an outage landing's own gate, else the base caught up with.
+    pub(super) fn base_gate(&mut self) -> Gate {
+        if self.c.outage {
+            self.outage_gate()
+        } else {
+            self.catch_up_before()
+        }
     }
 
     /// Whether the merge goes through the base's merge queue. Its merge_group run tests the head merged with the base
@@ -405,6 +414,33 @@ impl Land {
         Ok(())
     }
 
+    /// Before the checks: a queue base only refuses a head that conflicts with it, and any other base is merged into a
+    /// head behind it, unless the head's own checks are live (head_checks_live).
+    pub(super) fn catch_up_before(&mut self) -> Gate {
+        if self.queue_base() {
+            return self.queue_conflict();
+        }
+        if !self.head_checks_live() {
+            self.catch_up(Up::Before)?;
+        }
+        Ok(())
+    }
+
+    /// The checks, then the base that moved during them: a queue base only refuses a conflict, and any other is caught
+    /// up with, each merged-up head waiting on its own checks.
+    pub(super) fn checks_caught_up(&mut self) -> Gate {
+        self.wait_checks()?;
+        if self.queue_base() {
+            return self.queue_conflict();
+        }
+        let mut waits = self.before_waits;
+        while self.catch_up(Up::After(waits))? {
+            self.wait_checks()?;
+            waits += 1;
+        }
+        Ok(())
+    }
+
     /// Merge the base into a head behind it and push; true once pushed, false when nothing was merged. Before and after
     /// may land or wait behind a move that cannot touch the head.
     pub(super) fn catch_up(&mut self, when: Up) -> Gate<bool> {
@@ -505,6 +541,13 @@ fn trial_merge(dir: &str, head: &str, onto: &str) -> (i32, String, String) {
         onto,
     ]))
 }
+
+#[cfg(test)]
+pub(in crate::land::run) mod catchup;
+#[cfg(test)]
+mod forgejo;
+#[cfg(test)]
+mod moves;
 
 #[cfg(test)]
 mod tests {

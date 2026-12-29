@@ -75,3 +75,4 @@ else
 fi
 
 exit 0
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: telemetry

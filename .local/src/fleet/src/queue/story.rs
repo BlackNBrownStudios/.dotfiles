@@ -21,6 +21,9 @@ use std::process::{Command, Stdio};
 pub struct Said {
     pub out: Vec<String>,
     pub err: Vec<String>,
+    /// notes' own line when the board's intake turned the row away (file_story's `gated`, or a kept
+    /// row's `inbox`): the refusal says it, since notes' output is read, never printed.
+    pub refused: String,
 }
 
 /// What one notes call adds to its arguments.

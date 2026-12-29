@@ -142,7 +142,7 @@
 #   skill-drift --overrides [--json]
 #                                the skill-usage toggle: the skillOverrides object that keeps
 #                                "name-only" on the skills used in no more than
-#                                SKILL_TOGGLE_MAX_SESSIONS (5) sessions in SKILL_TOGGLE_DAYS (30),
+#                                SKILL_TOGGLE_MAX_SESSIONS (5) sessions in TOGGLE_DAYS (30),
 #                                by any of the six signals, and lists one again past twice that
 #                                (the band stops a skill at the bar flipping nightly), from the settings
 #                                file SKILL_SETTINGS (~/.claude/settings.json). A skill another
@@ -216,9 +216,9 @@ SD_LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/skill-drift/lib"
 AGENTCTL_DIR="${AGENTCTL_CONF:-$HOME/.config/agentctl}"
 COMMANDS="${CLAUDE_COMMANDS:-$HOME/.claude/commands}"
 CLAUDE_MD="${CLAUDE_MD:-$HOME/.claude/CLAUDE.md}"
-STALE_DAYS="${SKILL_STALE_DAYS:-180}"
-USAGE_DAYS="${SKILL_USAGE_DAYS:-90}"
-TOGGLE_DAYS="${SKILL_TOGGLE_DAYS:-30}"
+STALE_DAYS=180
+USAGE_DAYS=90
+TOGGLE_DAYS=30
 # A listed skill used in this many sessions or fewer in TOGGLE_DAYS goes name-only, and a name-only
 # one is listed again past twice it. One audit session reading a SKILL.md is a use, so a bar of 0
 # brought 19 of 35 name-only skills back on 2026-11-08 (about 4.5K chars on every request) for one
@@ -828,3 +828,4 @@ for f in "${FINDINGS[@]}"; do
 done
 grep -v '^#' "$FIXES"
 exit 1
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: notes

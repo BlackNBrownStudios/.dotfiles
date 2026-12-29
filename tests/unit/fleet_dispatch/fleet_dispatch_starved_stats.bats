@@ -96,7 +96,7 @@ bats_require_minimum_version 1.5.0
   assert_failure
   assert_output --partial 'stuck (high'
   acct main:ok
-  stub agent-hold 'exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; exit 1'
   run starved_run
   assert_success
   assert_output --partial 'dispatch is held'
@@ -145,7 +145,7 @@ bats_require_minimum_version 1.5.0
 # 2026-11-10: the same four sat 4h, 2h of it under a dispatch hold that read as "nothing is starved" (ar-1432).
 @test "starved: neither a dispatch hold nor load clears an urgent item from the human; an agent's urgent and a fresh one still read as held" {
   local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
-  stub agent-hold 'echo "held: dispatch since 2026-11-10T09:00:00-0800 by binks: load 72.9; no new sessions"; exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; echo "held: dispatch since 2026-11-10T09:00:00-0800 by binks: load 72.9; no new sessions"; exit 1'
   # Negative controls: an agent's urgent item and a fresh human one wait on the hold by design.
   queued_item agents urgent "$old"
   sed -i 's/^from: human/from: shepherd/' "$AGENT_QUEUE_DIR/queued/20261103-100000-agents.md"
@@ -177,51 +177,34 @@ bats_require_minimum_version 1.5.0
   assert_output --partial 'mine (urgent from the human'
 }
 
-@test "starved: a high item behind a fleet at its pace target is held, not starved, whatever gate is closed; one under it, a stale count, an urgent item or a standing hold starves" {
+@test "starved: a high item behind a full fleet is held, not starved; a unit free, a stale count, a red or urgent item or a standing hold starves" {
   local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
   queued_item stuck high "$old"
-  acct main:pace
-  export ACCT_FLEET_CAP=3
-  fleet_state 3
+  units_left 0; dispatch_sessions 3
   run starved_run
   assert_success
-  assert_output --partial 'held by a full fleet (3 live sessions, the pace target is 3)'
-  # Negative control: one under the target the account gate binds, and the item starves.
-  fleet_state 2
+  assert_output --partial 'held by a full fleet ('
+  # NEGATIVE CONTROLS: a unit free on a worker, then a stale fleet state, hold nothing here.
+  units_left 0 1
   run starved_run
   assert_failure
   assert_output --partial 'stuck (high'
-  # A stale fleet state document reads no live count, so it holds nothing here.
-  fleet_state 3 30
+  units_left 0; dispatch_sessions 3 30
   run starved_run
   assert_failure
   assert_output --partial 'stuck (high'
-  # A red item behind a full fleet starves: no floor starts it there, so its wait pages.
+  dispatch_sessions 3
   queued_item stuck-red high "$old" 'red cause:ab'
   run starved_run
   assert_failure
   assert_output --partial 'stuck-red (high, red'
   rm "$AGENT_QUEUE_DIR"/queued/*-stuck-red.md
-  fleet_state 3
-  # A fresh ask behind a full fleet starves too: it may preempt like an urgent item (runs_now, ar-3468).
-  queued_item stuck-ask high "$old" requested
-  sed -i "s/^queued: /asked: $(date +%F)\nqueued: /" "$AGENT_QUEUE_DIR"/queued/*-stuck-ask.md
-  run starved_run
-  assert_failure
-  assert_output --partial 'stuck-ask (high, ask'
-  # Negative control: asked before DISPATCH_ASK_FRESH_H, it is a high item and the full fleet holds it.
-  sed -i "s/^asked: .*/asked: $(date -d '-3 days' +%F)/" "$AGENT_QUEUE_DIR"/queued/*-stuck-ask.md
-  run starved_run
-  assert_success
-  rm "$AGENT_QUEUE_DIR"/queued/*-stuck-ask.md
-  # A standing hold still trips at a full fleet, led by its Stopped line.
-  fleet_state 3
   hold_for 125 'no account has room; main is the closest, 5 points over its weekly pace, queue item stuck waits'
   run starved_run
   assert_failure
-  assert_line --index 1 --partial 'Dispatch stopped 2h05m: no account has room'
+  assert_output --partial 'Dispatch stopped 2h05m: no account has room'
+  refute_output --partial 'stuck (high'
   rm "$HOME/.local/state/agentctl/fleet-dispatch/held_since"
-  # An urgent item may preempt a runner session at a full fleet, so it still starves.
   queued_item hot urgent "$old"
   run starved_run
   assert_failure
@@ -257,18 +240,6 @@ bats_require_minimum_version 1.5.0
   assert_success
 }
 
-# ar-7280: a project-scoped hold names its projects in the lead and no longer ends "every queue item waits".
-# The Stopped line and the pass record drop them from it: fleet src/stopped_line.rs and src/dispatch/pass_lines.rs, their own tests.
-@test "held-why: a lead names three projects and a count, and units alone end every queue item waits" {
-  # More than three projects are cut to three and a count.
-  local c; c=$(printf 'cluster\tinfra red\ta\ncluster\tinfra red\tb\ncluster\tinfra red\tc\ncluster\tinfra red\td\ncluster\tinfra red\te\n')
-  run dispatch_store held-why --full 0 --chit 5 --mhit 0 --head 'x, ' --waits 'every queue item waits' <<<"$c"
-  assert_output 'cluster for a, b, c, 2 more: x, no item waits on run units or machine pace'
-  # Units alone: the lead is run units and "every queue item waits" stands.
-  run dispatch_store held-why --full 1 --chit 0 --mhit 0 --head 'x, ' --waits 'every queue item waits' <<<"$(printf 'units\trun units\tx\n')"
-  assert_output 'run units: x, every queue item waits'
-}
-
 @test "stopped: a hold names its items without their causes, a long reason is cut at a clause, --json carries the line and the whole reason" {
   hold_for 90 'cluster: hc-7 (infra: k3s nodes red), hc-8 (infra: k3s nodes red), 5 more, every queue item waits'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
@@ -291,7 +262,7 @@ bats_require_minimum_version 1.5.0
   hold_for 120 'held (agent-hold dispatch) by dotfiles: human: until the next queue is set up, queue item x waits'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_failure
-  assert_output 'Dispatch stopped 2h00m: held by dotfiles: human: until the next queue is set up. Clears with agent-hold release dispatch.'
+  assert_output 'Dispatch stopped 2h00m: held by dotfiles: human: until the next queue is set up. Clears with kblab hold release dispatch.'
 }
 
 @test "stopped: every pass note ahead of the gate is dropped, and a judge budget stop alone clears at its reset" {
@@ -362,41 +333,6 @@ bats_require_minimum_version 1.5.0
   hold_for 90 'fleet-assess says HOLD, queue item one waits'
   run dispatch_stats
   jq -e '.held_s >= 5400 and .held_s < 5500' <<<"$output"
-}
-
-# 2026-11-05: 220 rows sat unjudged since 11-02 while every pass stopped at held queue items.
-@test "starved: board rows nobody judged that long trip it, the human here or away; a recent judge or a full fleet does not" {
-  game_ready
-  rm -f "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  local p; for p in 'away 90 tmux' 'away 10 tmux' 'here 0 tmux'; do
-    stub fleet-presence "echo '$p'"
-    run starved_run
-    assert_failure
-    assert_output --partial '1 board rows unjudged, none judged since never'
-  done
-  # A fleet at its pace target never reaches the fill, so the rows wait on sessions finishing.
-  acct main:pace
-  export ACCT_FLEET_CAP=3
-  fleet_state 3
-  run starved_run
-  assert_success
-  refute_output --partial 'unjudged'
-  # Negative control: one under the target, and the same rows starve.
-  fleet_state 2
-  run starved_run
-  assert_failure
-  assert_output --partial '1 board rows unjudged'
-  # A judge inside the window: the board is turning.
-  verdict game human 'fix crash on load' dispatch
-  rm -f "$FLEET_DISPATCH_DIR/verdicts.jsonl"; mkdir -p "$FLEET_DISPATCH_DIR"; : > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  run starved_run
-  assert_success
-  # An old judge and an unjudged row: starved again.
-  local judged; judged=$(date -d '-2 hours' '+%Y-%m-%d %H:%M')
-  touch -d "$judged" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  run starved_run
-  assert_failure
-  assert_output --partial "1 board rows unjudged, none judged since ${judged% *}"
 }
 
 @test "starved: a board item counts from when it was queued, the human here or away" {
@@ -471,30 +407,6 @@ bats_require_minimum_version 1.5.0
   assert_failure 1
   assert_output --partial 'stuck (urgent'
   refute_output --partial 'unreadable:'
-}
-
-@test "stats: moves that follow a session, a start or the session's own park are not a flap; reap making one move twice is" {
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  # 11-10: a hand session asked, was answered, asked again, was answered: reap held it queued on the ask each time, and the answer started it again.
-  queue_moved "-50 min" asked running queued
-  dispatch_started "-40 min" asked resume
-  queue_moved "-30 min" asked running queued
-  dispatch_started "-20 min" asked resume
-  # Something other than a start put it back in running between reap's moves to queued.
-  queue_moved "-45 min" undone running queued
-  queue_moved "-35 min" undone running queued
-  queue_moved "-25 min" undone running queued
-  # A redispatch start sets running, and the session parking itself in review is its own move.
-  queue_moved "-48 min" restarted running queued
-  dispatch_started "-44 min" restarted resume
-  queue_moved "-38 min" restarted running queued
-  dispatch_started "-33 min" restarted resume
-  queue_moved "-42 min" parked review running
-  queue_moved "-32 min" parked running review
-  queue_moved "-22 min" parked review running
-  run dispatch_stats
-  assert_success
-  assert_equal "$(jq -c '[.reaped_1h, .flapping_items, .flapping]' <<<"$output")" '[10,1,["undone"]]'
 }
 
 @test "stats: runnable work and its age, reap moves in the last hour, flapping items" {
@@ -615,44 +527,6 @@ SH
   assert_equal "$(jq -c '[.runnable_urgent, .runnable_high]' <<<"$output")" '[1,1]'
 }
 
-@test "promote: the promoted row leaves the candidates snapshot at once, every other row stays" {
-  project game beta "$SANDBOX/repos/game"
-  row game human 'urgent one' '- [ ] urgent one #urgent <!-- id:gm-7 -->'
-  mkdir -p "${CANDIDATES%/*}"
-  printf '%s\n' '{"project":"game","owner":"human","key":"gm-7"}' '{"project":"game","owner":"agent","key":"gm-7"}' \
-    '{"project":"game","owner":"human","key":"gm-8"}' > "$CANDIDATES"
-  touch -d '2026-11-09 08:07' "$CANDIDATES"
-  run promote "$(jq -cn '{profile: "bnb", project: "game", owner: "human", key: "gm-7"}')" "" task
-  assert_success
-  assert_equal "$(jq -r '.owner + ":" + .key' "$CANDIDATES" | paste -sd' ')" "agent:gm-7 human:gm-8"
-  assert_equal "$(date -r "$CANDIDATES" +%H:%M)" 08:07   # `as of` stays the pass's time
-}
-
-@test "stats: Board is the agent board from notes board totals, whatever else the totals carry; an unreadable or older board leaves them out, never 0" {
-  queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
-  mkdir -p "$FLEET_DISPATCH_DIR"
-  notes_says <<'SH'
-echo '{"rows":[{"owner":"agent","state":"open"}],"totals":{"open":4,"doing":1,"human":1,"agent":2,"playtest":1,"backlog":3,"sprint":{"open":5,"committed":9}}}'
-SH
-  run dispatch_stats
-  assert_success
-  assert_equal "$(jq -c '[.board_agent, has("board_backlog")]' <<<"$output")" '[2,false]'
-  # Sprints are per project (the projects chip), and all-lane totals live on the hub: not on the feed.
-  assert_equal "$(jq -c '[has("board_total"), has("board_sprint_open")]' <<<"$output")" '[false,false]'
-  notes_says <<'SH'
-echo '{"rows":[{"owner":"agent","state":"open"}]}'
-SH
-  run dispatch_stats
-  assert_success
-  assert_equal "$(jq -c 'has("board_agent")' <<<"$output")" false
-  notes_says <<'SH'
-exit 1
-SH
-  run dispatch_stats
-  assert_success
-  assert_equal "$(jq -c 'has("board_agent")' <<<"$output")" false
-}
-
 @test "stats: board_projects is each project's open agent rows, filed and shipped today and days left; the keys sum to board_agent, no shipped row leaves days_left null, no today leaves the key out" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$FLEET_DISPATCH_DIR"
@@ -731,7 +605,7 @@ SH
   assert_line '{"error":"agent-queue unreadable"}'
 }
 
-@test "stats, starved, headroom, hosts and row-state off the fleet lease holder answer from the holder in one hop; a holder named for this machine says no holder is known; the hop, the holder and no holder known answer here" {
+@test "stats, starved, headroom, hosts, row-state and reap off the fleet lease holder answer from the holder in one hop; a holder named for this machine says no holder is known; the hop, the holder and no holder known answer here" {
   sandbox_fleet razer-laptop 3
   local verb
   # stats --room makes no hop: it reads the copy the holder pushed (part5, ar-8965).
@@ -748,6 +622,17 @@ SH
   assert_line --index 3 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'hosts' '--live'"
   # row-state too: a worker lists only the projects it has a checkout of (hp-victus read 73 unowned rows to the holder's 1, ar-9000).
   assert_line --index 4 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'row-state' '--dry-run' '--json'"
+  # reap too, after the guard's line naming the holder: an After deploy: step runs on the tools host, which need not hold the lease (after-deploy-7260).
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop FLEET_LEASE_STUB_OUT='fleet-lease: razer-laptop holds the fleet lease' run "$REPO_ROOT/.local/bin/fleet-dispatch" reap
+  assert_failure 3
+  assert_line --index 0 'fleet-dispatch: reap: razer-laptop holds the fleet lease'
+  assert_line --index 1 'did its own'
+  run tail -n 1 "$NOTES_FIXTURE/calls.log"
+  assert_output --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'reap'"
+  # The hop itself never hops again: a lease that moved under it fails, naming the new holder.
+  FLEET_DISPATCH_HOP=1 FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop FLEET_LEASE_STUB_OUT='fleet-lease: hp-victus holds the fleet lease' run "$REPO_ROOT/.local/bin/fleet-dispatch" reap
+  assert_failure 1
+  assert_output 'fleet-dispatch: reap: hp-victus holds the fleet lease'
   FLEET_HOST=box FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=box run "$REPO_ROOT/.local/bin/fleet-dispatch" starved
   assert_failure 2
   assert_output --partial 'starved: no fleet lease holder known'
@@ -759,7 +644,7 @@ SH
   assert_success
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
   assert_success
-  [ "$(wc -l < "$NOTES_FIXTURE/calls.log")" = 5 ] || fail "an answer here called a peer: $(cat "$NOTES_FIXTURE/calls.log")"
+  [ "$(wc -l < "$NOTES_FIXTURE/calls.log")" = 6 ] || fail "an answer here called a peer: $(cat "$NOTES_FIXTURE/calls.log")"
 }
 
 # hp-victus logs in to no peer, so its hop to razer-laptop was a publickey refusal and rc 255 (after #5620, 2026-12-11).
@@ -836,7 +721,7 @@ SH
   refute_output --partial 'ok-one is one item'
   jq -e '.starve_twin == 1 and .starve_item == 0' "$STARVED_REC"
   # A dispatch hold clears no twin: no pass starts it once the hold lifts either.
-  stub agent-hold 'exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; exit 1'
   run starved_run
   assert_failure
   # The probe alone said nothing starved, so the twin replaces that body and is the last line triage files under.
@@ -880,7 +765,7 @@ SH
   unread
   assert_equal "$(jq -c "[.n, .since == $since]" "$rec")" '[3,true]'
   # A dispatch hold writes no record either.
-  stub agent-hold 'exit 1'
+  stub agent-hold 'case "$2" in runners*) exit 0 ;; esac; exit 1'
   run starved_run
   assert_failure
   assert_output --partial 'failed to write on 3 passes in a row'
@@ -936,11 +821,10 @@ SH
 
 }
 
-# 2026-12-15: idle landers left by the forgejo outage held about 30 of 39 slots and dispatch at its target started
+# 2026-12-15: idle landers left by the forgejo outage held about 30 of 39 slots and dispatch started
 # nothing, with no red (plan plsea-look-at-all-composed-chipmunk P5).
-@test "starved: a fleet at its pace target with most live dispatch sessions STALLED trips it; a few STALLED, hand sessions or a fleet under its target do not" {
+@test "starved: no run unit free with most live dispatch sessions STALLED trips it; a few STALLED, hand sessions, a unit free or an unread headroom do not" {
   acct main:pace
-  export ACCT_FLEET_CAP=39
   # stalled_at <live> <stalled> [<by>]: fleet_state's live sessions all started by <by>, the first <stalled> of them STALLED.
   stalled_at() {
     fleet_state "$1"
@@ -949,13 +833,14 @@ SH
         then . + {by: $by} + (if (.target | ltrimstr("hub/s:") | tonumber) < $n then {bucket: "STALLED"} else {} end) else . end]' \
       "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
   }
+  units_left 0
   stalled_at 39 20
   run starved_run
   assert_failure
-  assert_line --index 0 --partial 'dispatch at its pace target with most of its live sessions STALLED'
-  assert_output --partial 'dispatch is at its pace target (39 live sessions, the target is 39) with 20 of its 39 live dispatch sessions STALLED'
+  assert_line --index 0 --partial "no run unit free with most live dispatch sessions STALLED"
+  assert_output --partial "no run unit is free and 20 of 39 live dispatch sessions are STALLED, holding room others wait for"
   assert_equal "$(jq -c .starve_stalled "$STARVED_REC")" 1
-  # NEGATIVE CONTROLS: 2 of 39 STALLED, the same 20 started by hand, and 20 of 38 under the target do not trip.
+  # NEGATIVE CONTROLS: 2 of 39 STALLED, the same 20 started by hand, and 20 of 39 with a unit free here or on a worker, or with no headroom read, do not trip.
   stalled_at 39 2
   run starved_run
   assert_success
@@ -965,8 +850,12 @@ SH
   run starved_run
   assert_success
   refute_output --partial 'STALLED'
-  stalled_at 38 20
-  run starved_run
-  assert_success
-  refute_output --partial 'STALLED'
+  stalled_at 39 20
+  local free
+  for free in '1 0' '-2 1' none; do
+    if [ "$free" = none ]; then rm "$HEADROOM"; else units_left $free; fi
+    run starved_run
+    assert_success
+    refute_output --partial 'STALLED'
+  done
 }

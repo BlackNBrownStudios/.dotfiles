@@ -31,9 +31,9 @@ use std::process::{Command, Stdio};
 /// A start of dotfiles-autopull that fails on a host that answers is a fault to say, not a minute retry.
 const PULL_TRIES: u32 = 3; // mechanism: tries before the pair is dropped, said with the command to run
 /// A lost server this soon after a planned reboot's boot does not page.
-const PLANNED_REBOOT_WINDOW_S: i64 = 1800; // mechanism: the boot window in which a lost server is the planned reboot's own; env of this name
+const PLANNED_REBOOT_WINDOW_S: i64 = 1800; // mechanism: the boot window in which a lost server is the planned reboot's own
 /// One worker's read; ssh answers or the next minute asks again.
-const WORKER_RECORD_SECS: i64 = 20; // mechanism: bounds one read inside the minute tick, which the next tick repeats; env of this name
+const WORKER_RECORD_SECS: i64 = 20; // mechanism: bounds one read inside the minute tick, which the next tick repeats
 /// The longest local end of each worker call of the fan-out; a tighter FLEET_SSH_DEADLINE wins. The
 /// `timeout` inside a worker call runs on the worker, where a wedged one (hp-victus, sshd up and the
 /// command never returned, 2026-12-10, ar-8759) never starts it.
@@ -215,7 +215,7 @@ fn record_world(panes: &Path, server: &str, panel: Option<&[Value]>) {
     }
     let at = clock::local_is(clock::now());
     let doc = world(server, inst, &at, &listed.out, panel);
-    if let Err(e) = replace(&file, &format!("{}\n", doc.to_pretty())) {
+    if let Err(e) = replace(&file, format!("{}\n", doc.to_pretty())) {
         say(TOOL, &format!("record: {}: {e}", file.display()));
     }
 }
@@ -309,13 +309,17 @@ fn planned_reboot() -> bool {
                 .find_map(|l| l.strip_prefix("btime "))
                 .and_then(|v| v.trim().parse().ok())
         });
-    let window = number("PLANNED_REBOOT_WINDOW_S", PLANNED_REBOOT_WINDOW_S);
-    boot.is_some_and(|b: i64| (marked.as_secs() as i64) < b && clock::now() - b < window)
+    boot.is_some_and(|b| planned(marked.as_secs() as i64, b, clock::now()))
+}
+
+/// The marker set at `marked` predates the boot at `boot`, and the boot is under the window old at `now`.
+fn planned(marked: i64, boot: i64, now: i64) -> bool {
+    marked < boot && now - boot < PLANNED_REBOOT_WINDOW_S
 }
 
 /// A walk that left wakes owed walks again once the wake budget has room.
 fn restore_tick() {
-    let owed = crate::dispatch_conf::dir().join("panes/.restore-owed");
+    let owed = super::restore::owed_file();
     if !owed.exists() {
         return;
     }
@@ -329,17 +333,7 @@ fn restore_tick() {
     if !room.out.trim().parse::<i64>().is_ok_and(|n| n > 0) {
         return;
     }
-    let start = run(
-        &[
-            "systemctl",
-            "--user",
-            "start",
-            "--no-block",
-            "fleet-restore.service",
-        ],
-        &Opt::default(),
-    );
-    if start.code != 0 {
+    if super::restore::start_walk() != 0 {
         say(TOOL, &format!("restore: could not start fleet-restore.service; {} still wait (fleet-dispatch restore)", waiting()));
     }
 }
@@ -456,7 +450,7 @@ fn worker_records(names: &[String], env: &Env) {
 fn worker_record_one(name: &str, dir: &Path, env: &Env) {
     let cursor = dir.join(name);
     let cur = text(&cursor);
-    let secs = number("WORKER_RECORD_SECS", WORKER_RECORD_SECS).to_string();
+    let secs = WORKER_RECORD_SECS.to_string();
     let read = r#"f="$HOME/.local/state/notes/ingest.jsonl"; [ -r "$f" ] && awk -v c="$1" 'substr($0, 8, length(c)) >= c' "$f""#;
     let host_run = hosts::host_run();
     let got = run(
@@ -646,7 +640,7 @@ fn take_rewind(ingest: &str, rewound: &Path) {
         .filter_map(|l| l.trim().parse::<u64>().ok())
         .min();
     if let Some(low) = lowest {
-        let _ = replace(rewound, &format!("{low}\n"));
+        let _ = replace(rewound, format!("{low}\n"));
     }
     let _ = fs::remove_file(taken);
 }
@@ -805,7 +799,14 @@ fn pull_here(dir: &str) -> i32 {
     let mut cmd = match var("INVOCATION_ID") {
         Some(_) => {
             let mut c = Command::new("systemd-run");
-            c.args(["--user", "--scope", "--quiet", "--collect", &autopull]);
+            c.args([
+                "--user",
+                "--scope",
+                "--expand-environment=no",
+                "--quiet",
+                "--collect",
+                &autopull,
+            ]);
             c
         }
         None => Command::new(&autopull),
@@ -857,6 +858,8 @@ mod tests {
         );
         let (_, ts) = newest_event(lines).unwrap();
         assert_eq!(ts, "2026-11-01T01:10:00-08:00");
+        // NEGATIVE CONTROL: a start on a worker frees no slot and adds nothing, so it wakes nothing.
+        assert_eq!(newest_event(lines.lines().nth(2).unwrap()), None);
         assert_eq!(epoch_ns("1970-01-01T00:00:01.5Z"), Some(1_500_000_000));
     }
 
@@ -896,6 +899,17 @@ mod tests {
             recorded_instance("{\"instance\":\"7 8\"}\n").as_deref(),
             Some("7 8")
         );
+    }
+
+    #[test]
+    fn a_lost_server_is_the_planned_reboot_s_only_when_the_marker_predates_a_recent_boot() {
+        let now = 1_000_000;
+        // session-snapshot down 10 minutes ago, the boot 2 minutes ago: no page.
+        assert!(planned(now - 600, now - 120, now));
+        // A marker newer than the boot (down, no reboot yet) still pages.
+        assert!(!planned(now, now - 3600, now));
+        // A marker an `up` never cleared, before a boot past the window, pages too.
+        assert!(!planned(now - 10_000, now - PLANNED_REBOOT_WINDOW_S, now));
     }
 
     #[test]

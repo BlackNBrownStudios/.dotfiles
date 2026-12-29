@@ -189,7 +189,7 @@ fn registry(env: &Env, headless: &[Value]) -> Result<String, String> {
 /// scans the windows again.
 fn lessons(env: &Env) -> String {
     match effect::refresh(env) {
-        Ok(n) => format!("lessons: {n} window(s) scanned"),
+        Ok(said) => format!("lessons: {said}"),
         Err(why) => {
             warn(&format!("lessons: {why}"));
             "lessons: scan failed".to_string()

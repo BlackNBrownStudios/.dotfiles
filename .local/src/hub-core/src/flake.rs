@@ -7,7 +7,7 @@
 //! | fact                    | home                                                                   |
 //! |-------------------------|------------------------------------------------------------------------|
 //! | the executions          | `cases::files` and `cases::read_file`, one ledger file per run attempt |
-//! | the cause table, the lift bound | the repo's `flake-causes.json` (`project_map::Registry::flake_causes_file`) |
+//! | the cause table, the lift bound | the repo's `flake-causes.json` at `CAUSES_REF` (`project_map::Registry::flake_causes`) |
 //! | the score               | `<state>/ci/flake.json` (`$HUB_FLAKE_JSON` moves it), `hub-cases score` |
 //!
 //! A case's executions are grouped by tested commit (`sha`), in the order they started:
@@ -60,6 +60,9 @@ pub const BROKEN_STREAK: usize = 2;
 pub const DEFAULT_LIFT_BOUND: f64 = 0.05;
 /// The branches a commit is tested on that are expected to be green.
 pub const MAIN_BRANCHES: [&str; 2] = ["main", "master"];
+/// The commit the cause table is read at, in the repo's checkout: the base as last fetched, never
+/// the working tree, which may sit on a branch or behind a move of the table (ar-11932).
+pub const CAUSES_REF: &str = "origin/main";
 /// The lane whose runs the false-red rate counts.
 pub const GATE_LANE: &str = "gate";
 /// The gate false-red budget when no cause table gives one: 0.5% of gate runs. Provisional: the
@@ -113,11 +116,8 @@ pub struct Causes {
 }
 
 impl Causes {
-    pub fn load(path: &Path) -> Result<Causes, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Causes::parse(&text, path)
-    }
-
+    /// The table in `text`; `path` names where it was read (`origin/main:<file>`) in errors and in
+    /// the score's `*_from` fields.
     pub fn parse(text: &str, path: &Path) -> Result<Causes, String> {
         let v: Value =
             serde_json::from_str(text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -791,11 +791,8 @@ pub fn write_json(path: &Path, doc: &Value) -> Result<(), String> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
-    let mut part = path.file_name().unwrap_or_default().to_os_string();
-    part.push(".part");
-    let part = path.with_file_name(part);
-    std::fs::write(&part, format!("{doc}\n")).map_err(|e| format!("{}: {e}", part.display()))?;
-    std::fs::rename(&part, path).map_err(|e| format!("{}: {e}", path.display()))
+    agent_core::files::replace(path, format!("{doc}\n"))
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// The cases with flake evidence or a break, worst first: verdict, cause, counts, name.

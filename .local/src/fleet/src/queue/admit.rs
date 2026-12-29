@@ -178,7 +178,7 @@ pub fn land_step(
 /// `<owner>/<repo>#<n>` or forge URL on `line`. None when the title is not the word land, or `line`
 /// has a bare `#7`, which names no repo. owners.rs `lands_pr` reads it for every owner check (the
 /// shell asks `owner-check --land-steps`), and `fleet-bench prs` here, so a land step owns its PR there
-/// as dispatch counts it.
+/// as dispatch counts it, but for one queued behind a review of a PR it only waits for (`Item::awaits`).
 pub fn land_step_refs(title: &str, line: &str, pr: &str) -> Vec<String> {
     let word = title
         .strip_prefix("land")
@@ -202,6 +202,30 @@ pub fn land_step_refs(title: &str, line: &str, pr: &str) -> Vec<String> {
     let mut refs = pr_list(pr);
     refs.extend(found.iter().map(|&(a, z)| listed[a..z].to_string()));
     refs
+}
+
+/// The PRs a land headline lands, not those it only names: the refs right after the word land, past any
+/// "PR", "and" or "+" (`land o/r#1 and o/s#2 once o/t#3 merges` lands the first two). A review of one of
+/// these never holds the step (hold.rs unmerged_review), or it would wait on its own merge.
+pub fn land_objects(head: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if land_step_refs(head, head, "").is_empty() {
+        return out;
+    }
+    let listed = pr_list(head).join(" ");
+    for w in listed.split(' ').skip(1) {
+        match repo_refs(w).first() {
+            Some(&(0, z)) => {
+                out.push(w[..z].to_string());
+                if z < w.len() {
+                    break;
+                }
+            }
+            _ if ["pr", "prs", "and", "+", "&"].contains(&w.to_ascii_lowercase().as_str()) => {}
+            _ => break,
+        }
+    }
+    out
 }
 
 /// The last `<key>=` value of an agentctl conf, its quotes dropped (`sed -n 's/^K=//p' | tail -1 |
@@ -345,9 +369,32 @@ pub fn row_door(row: &str, running: &str, promote: &str) -> Option<String> {
     })
 }
 
-/// An add whose own story row was refused (`gated`, file_story's) queues nothing: why, exit EX_GATED.
-pub fn story_refused(story: &str, slug: &str) -> Option<String> {
-    (story == "gated").then(|| format!("agent-queue: {slug} is not queued: its board row was refused by the board's intake (the reason is above)"))
+/// An add whose own story row was refused (`gated`, file_story's) queues nothing: why, with notes'
+/// own refusal line `why`, exit EX_GATED. The reason ends the line because callers keep only the
+/// last one (dispatch's and agent-land's `last_line`, ar-11834).
+pub fn story_refused(story: &str, slug: &str, why: &str) -> Option<String> {
+    (story == "gated").then(|| {
+        format!(
+            "agent-queue: {slug} is not queued: the board's intake refused its row: {}",
+            notes_said(why)
+        )
+    })
+}
+
+/// A second agent's review (`auto:validate`) whose row the board's intake refused still queues, with
+/// no row: it is a landing's own gate, which admission never holds either (add.rs queue_holds), and
+/// triage off (the runners hold) refuses every new row, so the author's PR could not land (ar-11834).
+pub fn refused_row_queues(story: &str, from: &str) -> bool {
+    story == "gated" && from == "auto:validate"
+}
+
+/// notes' refusal line, or what to say when it printed none.
+fn notes_said(why: &str) -> &str {
+    if why.trim().is_empty() {
+        "notes gave no reason"
+    } else {
+        why.trim()
+    }
 }
 
 /// What an add the queue does not take says once its board row was filed: lines for stderr, the
@@ -372,16 +419,17 @@ fn hashed(gates: &str) -> String {
 /// overflow_row's answer to file_story's `kept` (`inbox`, `gated`, `taken`, `<board>\t<profile>\t<id>`, or
 /// empty when the project has no board): the row left un-started with its rank and brief, gated on
 /// `gates` when it waits on any; a project with no board gets the command to run by hand and exit 1.
-pub fn overflow_said(kept: &str, project: &str, name: &str, gates: &str) -> Said {
+pub fn overflow_said(kept: &str, project: &str, name: &str, gates: &str, why: &str) -> Said {
     let g = hashed(gates);
+    let why = notes_said(why);
     match kept {
         "inbox" => Said {
-            err: vec![format!("agent-queue: {name} is no board row: notes sent it to the outbox (a session's follow-up, for inbox-triage) or to {project}'s Inbox (not ready for the board, the reason is above)")],
+            err: vec![format!("agent-queue: {name} is no board row: notes sent it to the outbox (a session's follow-up, for inbox-triage) or to {project}'s Inbox (not ready for the board): {why}")],
             out: Some(format!("inboxed {name} -> inbox")),
             rc: 0,
         },
         "gated" => Said {
-            err: vec![format!("agent-queue: {project}'s board refused {name} (the reason is above): nothing was filed or kept, so file it again tomorrow, or keep it with notes improve {project}")],
+            err: vec![format!("agent-queue: nothing was filed or kept for {name}, so file it again tomorrow, or keep it with notes improve {project}; {project}'s board refused it: {why}")],
             out: None,
             rc: EX_GATED,
         },
@@ -506,6 +554,12 @@ mod tests {
         let u2 = r#"{"at":"2026-12-04T00:00:00Z","from":"y","project":"p","slug":"b","title":"land #2","why":"under-way"}"#;
         let log = [old, a, "not json", a2, u, u2].join("\n");
         assert_eq!(counts(&log, &s), (1, 1), "retries count once");
+        let lone = old.replace(r#""slug":"a""#, r#""slug":"z""#);
+        assert_eq!(
+            counts(&lone, &s),
+            (0, 0),
+            "a line past the window counts for nothing"
+        );
         let line = [
             ("at", "2026-12-08T12:00:00Z"),
             ("from", "item:x"),
@@ -540,6 +594,7 @@ mod tests {
         );
     }
 
+    // ar-1228
     #[test]
     fn pr_list_writes_each_url_as_its_ref_once() {
         assert_eq!(
@@ -565,6 +620,28 @@ mod tests {
         );
         assert!(land_step_refs("landing o/r#1", "landing o/r#1", "").is_empty());
         assert!(land_step_refs("land #7 o/r#1", "land #7 o/r#1", "").is_empty());
+    }
+
+    #[test]
+    fn land_objects_are_the_prs_landed_and_not_those_waited_for() {
+        let at = |h: &str| land_objects(h).join(" ");
+        assert_eq!(at("Land PR o/r#1 (branch b) once o/s#2 merges"), "o/r#1");
+        assert_eq!(
+            at("land: https://h/o/r/pull/1, o/s#2 and o/t#3 after o/u#4"),
+            "o/r#1 o/s#2 o/t#3"
+        );
+        assert_eq!(at("land o/r#1: o/s#2 merges first"), "o/r#1");
+        assert_eq!(at("land o/r#12"), "o/r#12");
+        // NEGATIVE CONTROLS: a PR named after other words, a bare number and no land step.
+        for h in [
+            "land the private half once o/r#1 merges",
+            "land #7 o/r#1",
+            "landing o/r#1",
+            "land",
+            "",
+        ] {
+            assert_eq!(at(h), "", "{h}");
+        }
     }
 
     #[test]
@@ -702,26 +779,52 @@ mod tests {
             "dotfiles",
             "x",
             "after/ar-1 night",
+            "",
         );
         assert_eq!(
             s.out.as_deref(),
             Some("held x -> agent-runtime:ar-9 (#after/ar-1 #night)")
         );
         assert!(s.err[0].contains("waits on #after/ar-1 #night"));
-        let s = overflow_said("p\t\tp-2", "p", "x", "");
+        let s = overflow_said("p\t\tp-2", "p", "x", "", "");
         assert_eq!((s.out.as_deref(), s.rc), (Some("held x -> p:p-2"), 0));
         assert_eq!(
-            overflow_said("inbox", "p", "x", "").out.as_deref(),
+            overflow_said("inbox", "p", "x", "", "").out.as_deref(),
             Some("inboxed x -> inbox")
         );
-        assert_eq!(overflow_said("gated", "p", "x", "").rc, EX_GATED);
-        let s = overflow_said("taken", "p", "x", "at/2026-12-22/0900");
+        assert_eq!(overflow_said("gated", "p", "x", "", "").rc, EX_GATED);
+        let s = overflow_said("taken", "p", "x", "at/2026-12-22/0900", "");
         assert_eq!((s.out, s.rc), (None, super::super::addcheck::EX_OWNED));
-        let s = overflow_said("", "p", "x", "night");
+        let s = overflow_said("", "p", "x", "night", "");
         assert_eq!(s.rc, 1);
         assert!(s.err[0].ends_with("#size/s #night\""));
-        assert!(story_refused("gated", "x").is_some());
-        assert_eq!(story_refused("p\tlab\tp-1", "x"), None);
+        assert_eq!(story_refused("p\tlab\tp-1", "x", ""), None);
+    }
+
+    #[test]
+    fn only_a_review_queues_past_a_refused_row() {
+        assert!(refused_row_queues("gated", "auto:validate"));
+        // NEGATIVE CONTROL: any other add, and a review whose row was filed, keep their path.
+        assert!(!refused_row_queues("gated", "human"));
+        assert!(!refused_row_queues("gated", "auto:adopt"));
+        assert!(!refused_row_queues("p\tlab\tp-1", "auto:validate"));
+    }
+
+    #[test]
+    fn a_refusal_ends_on_notes_own_line_not_a_pointer_above() {
+        // Callers keep only the last line (dispatch validate, agent-land), so the reason ends it (ar-11834).
+        let why = "agent-runtime: the evidence gate needs a check: line";
+        let msg = story_refused("gated", "x", why).unwrap();
+        assert!(msg.ends_with(why), "{msg}");
+        assert!(!msg.contains("above"), "{msg}");
+        // NEGATIVE CONTROL: notes printed nothing, and the line says so instead of pointing above.
+        let msg = story_refused("gated", "x", " ").unwrap();
+        assert!(msg.ends_with("notes gave no reason"), "{msg}");
+        for kept in ["gated", "inbox"] {
+            let s = overflow_said(kept, "p", "x", "", why);
+            assert!(s.err[0].ends_with(why), "{kept}: {:?}", s.err);
+            assert!(!s.err[0].contains("above"), "{kept}: {:?}", s.err);
+        }
     }
 
     #[test]

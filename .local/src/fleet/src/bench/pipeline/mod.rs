@@ -6,7 +6,7 @@
 //!
 //! The snapshot says where every item sits and how each step scores: {since, drift, doors_24h,
 //! out_24h, bottleneck, headline, steps, stages}. The steps are the stage registry's states and the stages its stages
-//! (flow.json, stage-hold.sh's stage_file), each in the registry's order: a state object is {step: <id>, ...}, a stage object
+//! (the pipeline, stage-hold.sh's stage_source), each in the registry's order: a state object is {step: <id>, ...}, a stage object
 //! {stage: <id>, from, to, ...} with the same fields, so a stage's verdict sits on the arrow, never on a step of its
 //! own (plan lib-caller-sh-69-caller-hand-breezy-prism P5). A registry that cannot be read is a failed rollup,
 //! never a list of our own. WIP and the age of what sits in a

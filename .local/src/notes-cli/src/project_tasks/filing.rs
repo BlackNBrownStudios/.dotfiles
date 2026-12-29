@@ -985,8 +985,7 @@ pub(super) fn file_via(
     let as_is = files_as_written(&how.how);
     let details = filing_details(&line, as_is);
     let dest = resolve_dest(p, name, how, &line.text, &src, &rest)?;
-    let linked = pass.linked().is_some();
-    let dup_id = dup_target(&how.how, as_is, linked, &dest.base, &line);
+    let dup_id = dup_target(&how.how, as_is, pass.linked(), &dest.base, &line);
     let spec = RowSpec::of(&how.how, &details, as_is);
     let (new_dest, written) = match (dup_id.as_deref(), spec) {
         (Some(id), _) => join_row(&dest.base, &dest.path, id, &details)?,

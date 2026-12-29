@@ -6,7 +6,7 @@
 
 use crate::cmd::stdout_of;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 
 /// The files whose presence says Forgejo is the repo's canonical forge (home-config's mirror
 /// workflow). forge-guard.py's canonical() reads the same two.
@@ -96,10 +96,50 @@ pub fn conf_value(conf: &str, key: &str) -> Option<String> {
     found
 }
 
-/// One git call in `dir` (`git -C dir`, so an empty `dir` is the current directory, as in bash):
-/// its stdout without the trailing newline, or None when it fails.
+/// `git -C dir args`; an empty `dir` is the current directory, so no `-C` (a scripted test's call
+/// log reads `git <args>`).
+fn git_cmd(dir: &str, args: &[&str]) -> Command {
+    let mut c = Command::new("git");
+    if !dir.is_empty() {
+        c.arg("-C").arg(dir);
+    }
+    c.args(args);
+    c
+}
+
+/// One git call in `dir`: its stdout without the trailing newline, or None when it fails.
 pub fn git(dir: &str, args: &[&str]) -> Option<String> {
-    stdout_of(Command::new("git").arg("-C").arg(dir).args(args))
+    stdout_of(&mut git_cmd(dir, args))
+}
+
+/// One git call in `dir`, run by RUN (a caller's own `Command::output`, which retries a busy exec or
+/// answers a test's script): its stdout without the trailing newlines, or the error text: stderr,
+/// else stdout, else why git did not start. The caller shapes it (its last line, a prefix).
+pub fn git_via(
+    run: impl FnOnce(&mut Command) -> std::io::Result<Output>,
+    dir: &str,
+    args: &[&str],
+) -> Result<String, String> {
+    let out = run(git_cmd(dir, args).stdin(Stdio::null())).map_err(|e| format!("git: {e}"))?;
+    let text = |b: &[u8]| {
+        String::from_utf8_lossy(b)
+            .trim_end_matches('\n')
+            .to_string()
+    };
+    if out.status.success() {
+        return Ok(text(&out.stdout));
+    }
+    let err = text(&out.stderr);
+    Err(if err.is_empty() {
+        text(&out.stdout)
+    } else {
+        err
+    })
+}
+
+/// [`git_via`] run directly.
+pub fn git_result(dir: &str, args: &[&str]) -> Result<String, String> {
+    git_via(|c| c.output(), dir, args)
 }
 
 /// The remote that names `dir`'s repo: its only remote, else `origin` (origin-repo.sh's
@@ -375,6 +415,53 @@ pub fn checkout_store_key(dir: &str, hosts: &Hosts, state: &Path, map: &Path) ->
 mod tests {
     use super::*;
 
+    fn answer(code: i32, out: &str, err: &str) -> std::io::Result<Output> {
+        use std::os::unix::process::ExitStatusExt;
+        Ok(Output {
+            status: std::process::ExitStatus::from_raw(code << 8),
+            stdout: out.into(),
+            stderr: err.into(),
+        })
+    }
+
+    #[test]
+    fn git_via_returns_stdout_or_the_error_text() {
+        let via = |r| git_via(|_| r, "", &["status"]);
+        assert_eq!(via(answer(0, "abc\n\n", "warn")), Ok("abc".to_string()));
+        assert_eq!(
+            via(answer(1, "out", "fatal: no\n")),
+            Err("fatal: no".to_string())
+        );
+        assert_eq!(
+            via(answer(1, "only out\n", "")),
+            Err("only out".to_string())
+        );
+        let gone = std::io::Error::other("no git");
+        assert_eq!(via(Err(gone)), Err("git: no git".to_string()));
+    }
+
+    #[test]
+    fn git_via_names_no_dir_for_the_current_one() {
+        let seen = |dir: &str| {
+            let mut line = String::new();
+            let _ = git_via(
+                |c| {
+                    let a: Vec<_> = c
+                        .get_args()
+                        .map(|a| a.to_string_lossy().into_owned())
+                        .collect();
+                    line = a.join(" ");
+                    answer(0, "", "")
+                },
+                dir,
+                &["rev-parse", "HEAD"],
+            );
+            line
+        };
+        assert_eq!(seen(""), "rev-parse HEAD");
+        assert_eq!(seen("/r"), "-C /r rev-parse HEAD");
+    }
+
     #[test]
     fn a_linked_worktree_is_linked_and_a_main_checkout_or_a_plain_directory_is_not() {
         let root = std::env::temp_dir().join(format!("linked-{}", std::process::id()));
@@ -567,6 +654,35 @@ mod tests {
         assert_eq!(store_name("github.com", "o/r"), "o/r");
         assert_eq!(store_name("", "o/r"), "o/r");
         assert_eq!(store_name("Git.Example", "o/r"), "git.example/o/r");
+    }
+
+    /// A Forgejo-canonical checkout (the mirror marker) with no remote on a listed host is Unlisted
+    /// (agent-land's fj-detect stops at exit 2), never GitHub, so nothing falls back to gh.
+    #[test]
+    fn a_marked_checkout_with_no_remote_on_a_listed_host_is_unlisted_never_github() {
+        let root = std::env::temp_dir().join(format!("unlisted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let c = root.join("hc");
+        std::fs::create_dir_all(c.join(".forgejo/workflows")).unwrap();
+        std::fs::write(c.join(MARKERS[0]), "").unwrap();
+        let (dir, state) = (c.to_str().unwrap(), root.join("state"));
+        let hosts = Hosts("elsewhere.example".into());
+        let git_ok = |args: &[&str]| assert!(git(dir, args).is_some(), "git {args:?}");
+        git_ok(&["init", "-q"]);
+        git_ok(&["remote", "add", "origin", "https://github.com/o/hc.git"]);
+        assert_eq!(forge_remote(dir, &hosts, &state), Err(NotForgejo::Unlisted));
+        // NEGATIVE CONTROL: a remote on the listed host is the one it lands on
+        git_ok(&[
+            "remote",
+            "add",
+            "forgejo",
+            "https://elsewhere.example/o/hc.git",
+        ]);
+        assert_eq!(
+            forge_remote(dir, &hosts, &state),
+            Ok(("forgejo".to_string(), "elsewhere.example/o/hc".to_string()))
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     // fleet_sessions_prs.bats "so_checkout_store_key" cases, which now run through this function.

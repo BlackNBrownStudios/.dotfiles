@@ -29,6 +29,9 @@ const ON: &str =
 const OFF: &str = r#"{"bypass_actors":[]}"#;
 const ADMIN_ROLE: f64 = 5.0; // mechanism: GitHub's id of the repository admin role, the actor in ON
 /// The most commits GitHub lists for a PR; a longer list is cut, so it does not say what the head merged in.
+/// What tests every PR: a red change here is never merged past its check.
+const CI_PATHS: [&str; 3] = [".github/workflows/", ".github/actions/", "tests/"]; // mechanism: the repo layout
+const LISTED_FILES: usize = 3000; // mechanism: GitHub's cap on pulls/<n>/files
 const LISTED_COMMITS: usize = 250; // mechanism: GitHub's cap on pulls/<n>/commits
 
 /// GitHub answers 405 while it works a PR's mergeable state out again after another merge, and sends no event when it
@@ -53,10 +56,18 @@ const PR_FIELDS: &str =
 
 /// One line on stdout. A terminal that is gone is no error: the bypass still has to close.
 fn out(line: impl AsRef<str>) {
+    #[cfg(test)]
+    if crate::test_util::calls::said(line.as_ref()) {
+        return;
+    }
     let _ = writeln!(std::io::stdout(), "{}", line.as_ref());
 }
 
 fn err(line: impl AsRef<str>) {
+    #[cfg(test)]
+    if crate::test_util::calls::said(&format!("agent-land: {}", line.as_ref())) {
+        return;
+    }
     let _ = writeln!(std::io::stderr(), "agent-land: {}", line.as_ref());
 }
 
@@ -423,6 +434,10 @@ struct Facts {
     lacks: Vec<String>,
     /// Its head has no review status at all.
     unruled: bool,
+    /// A check the base requires has not passed on its head.
+    ungated: bool,
+    /// The first file its head changes that tests every PR, read at the first look.
+    ci: Option<String>,
 }
 
 impl Facts {
@@ -445,7 +460,20 @@ impl Facts {
         let each = ".[] | {sha, parents: [.parents[].sha]}";
         let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
         f.never.extend(unsquashable(&f.head, &ans, &at.base));
+        let path = format!("repos/{}/pulls/{n}/files?per_page=100", at.repo);
+        let each = ".[] | .filename, (.previous_filename // empty)";
+        let ans = gh_text(&strs(&["api", "--paginate", &path, "--jq", each]), &pr)?;
+        f.hold_ci(changes_ci(&ans));
         Ok(f)
+    }
+
+    /// Keep what the head changes in CI, and stop the PR for it while its required check has not passed. A check can be
+    /// re-run on the same head, so the re-read before the merge asks this again.
+    fn hold_ci(&mut self, ci: Option<String>) {
+        if let (true, Some(what)) = (self.ungated, &ci) {
+            self.never.push(format!("it changes CI ({what}) and its required check has not passed, so land it green or revert what broke CI"));
+        }
+        self.ci = ci;
     }
 
     fn read(n: &str, at: &Place, ans: &str, set: &Settings) -> Result<Facts, String> {
@@ -475,6 +503,7 @@ impl Facts {
             f.never
                 .push(format!("it merges into {}", text("baseRefName")));
         }
+        f.ungated = !at.required.iter().all(|r| passed(&v, r));
         match Checks::read(&v, set)?.ci() {
             "PASS" => {
                 let mut need = at.required.iter();
@@ -522,6 +551,18 @@ fn passed(pr: &Value, name: &str) -> bool {
         c.or("name", c.at("context")).as_str() == Some(name)
             && c.or("conclusion", c.at("state")).as_str() == Some("SUCCESS")
     })
+}
+
+/// The first of FILES, one path a line, that tests every other PR. Merging one red stops the queue for all of them
+/// (#7129, 2026-12-28), so its PR stays out until its required check passes, whatever the human says.
+fn changes_ci(files: &str) -> Option<String> {
+    let f = files
+        .lines()
+        .find(|f| CI_PATHS.iter().any(|p| f.starts_with(p)));
+    if f.is_none() && files.lines().count() < LISTED_FILES {
+        return None;
+    }
+    Some(f.unwrap_or("more files than GitHub lists").into())
 }
 
 /// Why a squash would lose history, as the landing's merge-method step reads it (gate/tree.rs foreign): on the head's
@@ -597,7 +638,7 @@ impl Force<'_> {
             if n > 0 {
                 pause(MERGE_WAIT_S);
             }
-            let now = Facts::load(self.at, &shown.n)?;
+            let mut now = Facts::load(self.at, &shown.n)?;
             signals::stop_if_caught();
             if now.state == "MERGED" {
                 return Ok(());
@@ -605,6 +646,7 @@ impl Force<'_> {
             if now.head != shown.head {
                 return Err("its head changed after it was shown".into());
             }
+            now.hold_ci(shown.ci.clone());
             if let Some(stop) = now.stop(self.anyway.contains(&shown.n)) {
                 return Err(stop);
             }
@@ -671,6 +713,10 @@ impl Force<'_> {
 
 /// One y/N at the terminal; no answer is no.
 fn yes(question: &str) -> bool {
+    #[cfg(test)]
+    if let Some(r) = crate::test_util::calls::answer("tty", &strs(&[question])) {
+        return r.rc == 0 && matches!(r.out.trim(), "y" | "Y" | "yes");
+    }
     let _ = write!(std::io::stdout(), "{question} [y/N] ");
     let _ = std::io::stdout().flush();
     let mut line = String::new();
@@ -692,6 +738,16 @@ fn shut(at: &Place) -> bool {
     }
 }
 
+/// Whether this run takes the process's signals: not under a test's held script, whose process runs every other test
+/// too, so a handler set there would swallow the TERM that ends a hung run and `ending` would outlive the test.
+fn owns_signals() -> bool {
+    #[cfg(test)]
+    if crate::test_util::calls::held() {
+        return false;
+    }
+    true
+}
+
 /// Merge PRS past the queue. The bypass closes however this ends, a signal or a panic included.
 fn force(at: &Place, anyway: &[String], prs: &[Facts]) -> i32 {
     let mut f = Force {
@@ -700,10 +756,15 @@ fn force(at: &Place, anyway: &[String], prs: &[Facts]) -> i32 {
         done: Vec::new(),
         taken: Vec::new(),
     };
-    signals::catch(&[SIGHUP, SIGINT, SIGTERM]);
+    let own = owns_signals();
+    if own {
+        signals::catch(&[SIGHUP, SIGINT, SIGTERM]);
+    }
     let ended = catch_unwind(AssertUnwindSafe(|| f.run(prs)));
     let signal = signals::caught();
-    signals::ending();
+    if own {
+        signals::ending();
+    }
     let shut = shut(at);
     let mut all = true;
     match ended {
@@ -830,6 +891,8 @@ pub(super) fn main(argv: &[String]) -> i32 {
 }
 
 #[cfg(test)]
+mod flow_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -895,6 +958,33 @@ mod tests {
                 "{gate}"
             );
         }
+    }
+
+    #[test]
+    fn a_ci_change_without_its_required_check_is_never_merged() {
+        assert!(facts("OPEN", "FAILURE", "").ungated);
+        assert!(!facts("OPEN", "SUCCESS", "").ungated);
+        assert_eq!(changes_ci("docs/a.md\n.local/src/tests/a.rs\n"), None);
+        for f in [
+            ".github/workflows/tests.yml",
+            ".github/actions/queue-bin/action.yml",
+            "tests/unit/a.bats",
+        ] {
+            let ci = changes_ci(&format!("docs/a.md\n{f}\n"));
+            assert_eq!(ci.as_deref(), Some(f));
+        }
+        assert!(
+            changes_ci(&"a\n".repeat(LISTED_FILES)).is_some(),
+            "a cut list"
+        );
+        let mut red = facts("OPEN", "FAILURE", "");
+        red.hold_ci(None);
+        assert_eq!(red.stop(true), None);
+        red.hold_ci(Some("tests/a".into()));
+        assert!(red.stop(true).unwrap().contains("tests/a"));
+        let mut green = facts("OPEN", "SUCCESS", "");
+        green.hold_ci(Some("tests/a".into()));
+        assert_eq!(green.stop(false), None);
     }
 
     #[test]

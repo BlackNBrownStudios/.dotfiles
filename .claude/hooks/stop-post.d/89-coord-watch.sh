@@ -68,3 +68,4 @@ jq -n --arg plan "$PLAN" '{decision: "block", reason: (
   + " with Bash run_in_background, never Monitor (step 3): it wakes you once, on an event, with no 30 minute expiry. "
   + "Every line ticked: step 6 (report and close), not a re-arm. Coordinating is over: fleet-sessions label self -stay -coordinator.")}'
 exit 0
+# Rust or bash: Bash: glue, a Claude hook that reads its payload and calls our tools as programs | carried by: stays | system: sessions

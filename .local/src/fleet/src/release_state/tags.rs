@@ -17,9 +17,20 @@ pub fn prerelease(tag: &str) -> bool {
     Ere::new(PRERELEASE).is_match(tag)
 }
 
-/// `[ -d "$repo/.git" ]`: every git-release read needs a checkout (a worktree's `.git` file is none).
+/// Whether `repo` is a checkout of its own, which every git-release read needs: its `.git` is a
+/// directory, or a submodule's file naming its git dir under the parent's `.git/modules/`. A
+/// worktree's `.git` file names `.git/worktrees/` and is none. git-release.sh's `git_checkout` is
+/// the same rule in the shell.
 pub fn has_git(repo: &str) -> bool {
-    !repo.is_empty() && Path::new(repo).join(".git").is_dir()
+    if repo.is_empty() {
+        return false;
+    }
+    let dot = Path::new(repo).join(".git");
+    dot.is_dir()
+        || std::fs::read_to_string(dot).is_ok_and(|s| {
+            s.strip_prefix("gitdir: ")
+                .is_some_and(|d| d.contains(".git/modules/") && !d.contains("/worktrees/"))
+        })
 }
 
 /// `git -C repo <args>`'s stdout and whether it succeeded; stderr dropped, stdin closed.
@@ -65,13 +76,13 @@ pub fn default_branch(repo: &str) -> String {
     .unwrap_or_default()
 }
 
-/// How long a probe of an outside service or remote may take: RELEASE_PROBE_TIMEOUT, else this.
+/// How long a probe of an outside service or remote may take.
 const PROBE_TIMEOUT: &str = "20"; // mechanism: a guard on each external call
 
-/// `timeout <RELEASE_PROBE_TIMEOUT> <prog>`, its stdin closed and its stderr dropped.
+/// `timeout <PROBE_TIMEOUT> <prog>`, its stdin closed and its stderr dropped.
 pub fn probe(prog: &str) -> Command {
     let mut c = Command::new("timeout");
-    c.args([&crate::var_or("RELEASE_PROBE_TIMEOUT", PROBE_TIMEOUT), prog])
+    c.args([PROBE_TIMEOUT, prog])
         .stdin(Stdio::null())
         .stderr(Stdio::null());
     c
@@ -634,6 +645,23 @@ mod tests {
         sh(r, None, &["tag", "app-v0.0.0-tree", &tree]);
         let late = commit("d");
         (base, sha, side, late)
+    }
+
+    #[test]
+    fn a_submodule_is_a_checkout_and_a_worktree_is_not() {
+        let d = std::env::temp_dir().join(format!("has-git-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let has = |git_file: &str| {
+            std::fs::write(d.join(".git"), git_file).unwrap();
+            has_git(d.to_str().unwrap())
+        };
+        assert!(has("gitdir: ../../.git/modules/src/app\n"));
+        // NEGATIVE CONTROL: a worktree, of a repo or of a submodule, and a file that names nothing
+        assert!(!has("gitdir: /r/.git/worktrees/app\n"));
+        assert!(!has("gitdir: /r/.git/modules/src/app/worktrees/x\n"));
+        assert!(!has(""));
+        assert!(!has_git(""));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

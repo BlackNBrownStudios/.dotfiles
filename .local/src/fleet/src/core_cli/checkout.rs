@@ -8,7 +8,8 @@
 //! - `ahead-paths <dir> <base>`: the paths ahead of the base, one a line
 //! - `unlanded <dir> <base> [<super base>]`: the count off both the base and the superproject's pin
 //! - `pin <dir> [<super base>]`: the commit the superproject's base pins for the submodule `<dir>`
-//! - `dirty <dir> <edited files> [<foreign>]`: the session's dirty paths, one a line
+//! - `dirty <dir> <edited files> [<foreign>] [<base>]`: the session's dirty paths, one a line, less
+//!   the untracked ones `<base>` ignores
 
 use super::{print_lines, usage};
 use crate::checkout_work::{self as work, Work};
@@ -41,12 +42,9 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         ["pin", d] | ["pin", d, _] => print_lines(work::submodule_pin(d, base_of(2))),
-        ["dirty", d, edited] | ["dirty", d, edited, _] => print_lines(work::dirty_paths(
-            &work::worktrees(),
-            d,
-            edited,
-            !arg(3).is_empty(),
-        )),
+        ["dirty", d, edited] | ["dirty", d, edited, _] | ["dirty", d, edited, _, _] => print_lines(
+            work::dirty_paths(&work::worktrees(), d, edited, !arg(3).is_empty(), &arg(4)),
+        ),
         _ => usage("checkout: work, ahead-paths, unlanded, pin or dirty, with their arguments"),
     }
 }

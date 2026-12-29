@@ -24,6 +24,7 @@ pub mod cli;
 pub mod cmd;
 pub mod conf;
 pub mod dialog;
+pub mod factory;
 pub mod files;
 pub mod fleet_state;
 pub mod fmt;
@@ -84,4 +85,46 @@ pub fn now_secs() -> u64 {
 /// clock `fleet::clock::now` and `hub_core::jobs::now` re-export.
 pub fn now() -> i64 {
     now_secs() as i64
+}
+
+/// Days from 1970-01-01 to the civil date (Howard Hinnant's days_from_civil); a day past its month's
+/// end carries into the next, as timegm does.
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// jq's `median` over numbers: the middle one, or the mean of the middle two; none of none.
+pub fn median(v: &[f64]) -> Option<f64> {
+    let mut s = v.to_vec();
+    s.sort_by(f64::total_cmp);
+    let n = s.len();
+    match n {
+        0 => None,
+        _ if n % 2 == 1 => Some(s[n / 2]),
+        _ => Some((s[n / 2 - 1] + s[n / 2]) / 2.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn median_follows_jq() {
+        assert_eq!(median(&[3.0, 1.0, 2.0]), Some(2.0));
+        assert_eq!(median(&[4.0, 1.0]), Some(2.5));
+        assert_eq!(median(&[]), None);
+    }
+
+    #[test]
+    fn days_from_civil_counts_leap_days_and_carries_past_month_end() {
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        assert_eq!(days_from_civil(2000, 3, 1), 11_017);
+        assert_eq!(days_from_civil(2026, 2, 29), days_from_civil(2026, 3, 1));
+    }
 }

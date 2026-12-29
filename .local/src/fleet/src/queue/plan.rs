@@ -8,13 +8,9 @@
 //! appends, so it is found again when lines move or are reworded around it (ar-3190, ar-7789).
 
 use super::planafter::unread_after;
-use super::planscan::same_plan;
 use super::plantags::{self, line_tags};
 use crate::ere::word_char;
 use crate::json::{self, Value};
-use agent_core::lines::one_line;
-use std::cell::OnceCell;
-use std::collections::HashSet;
 
 /// One checklist line as plan_phase_list gives it.
 #[derive(Debug, Clone)]
@@ -24,8 +20,8 @@ pub struct Phase {
     pub name: String,
     /// Its P<N> label or its place (a number), or a sub-phase's label (`1b`, a string).
     pub n: Value,
-    /// titles_of this line, built once: plan-drift asks for them once per done item.
-    titles: OnceCell<Vec<String>>,
+    /// The board row its line names (`<!-- row:<id> -->`): the phase's identity, whatever its words.
+    pub row: Option<String>,
 }
 
 impl Phase {
@@ -34,12 +30,12 @@ impl Phase {
             state,
             name,
             n,
-            titles: OnceCell::new(),
+            row: None,
         }
     }
 }
 
-/// The checklist plan_phase_list printed: a JSON array of `{state, name, n}`.
+/// The checklist plan_phase_list printed: a JSON array of `{state, name, n[, row]}`.
 pub fn phases(text: &str) -> Result<Vec<Phase>, String> {
     let v = json::parse(text).ok_or("the phase list on stdin is not JSON")?;
     let Value::Arr(list) = v else {
@@ -48,11 +44,14 @@ pub fn phases(text: &str) -> Result<Vec<Phase>, String> {
     list.iter()
         .map(|p| {
             let s = |k: &str| p.at(k).as_str().map(str::to_string);
-            Ok(Phase::new(
-                s("state").ok_or("a phase with no state")?,
-                s("name").ok_or("a phase with no name")?,
-                p.at("n").clone(),
-            ))
+            Ok(Phase {
+                row: s("row"),
+                ..Phase::new(
+                    s("state").ok_or("a phase with no state")?,
+                    s("name").ok_or("a phase with no name")?,
+                    p.at("n").clone(),
+                )
+            })
         })
         .collect()
 }
@@ -194,62 +193,6 @@ pub fn unmarked(s: &str) -> String {
     let s = strip(&s, indep_at);
     let s = strip(&s, urgent_at);
     strip(&s, |b, i| at_at(b, i).map(|(e, _)| e))
-}
-
-/// `(\s*\([^()]*#[0-9]+[^()]*\))+\s*$` matches all of `t`: one or more parenthesised PR ticks.
-fn pr_ticks(t: &str) -> bool {
-    let mut rest = t;
-    let mut groups = 0;
-    loop {
-        let r = rest.trim_start_matches(char::is_whitespace);
-        if r.is_empty() {
-            return groups > 0;
-        }
-        let Some(inner) = r.strip_prefix('(') else {
-            return false;
-        };
-        let Some(close) = inner.find(['(', ')']) else {
-            return false;
-        };
-        let b = inner.as_bytes();
-        let tick = b[..close]
-            .windows(2)
-            .any(|w| w[0] == b'#' && w[1].is_ascii_digit());
-        if b[close] != b')' || !tick {
-            return false;
-        }
-        groups += 1;
-        rest = &inner[close + 1..];
-    }
-}
-
-/// phase_key: the words of a line without its wait markers and the PR ticks a landing appends, its
-/// runs of white space one space, none at either end.
-pub fn phase_key(s: &str) -> String {
-    let u = unmarked(s);
-    let cut = u
-        .char_indices()
-        .map(|(i, _)| i)
-        .find(|&i| pr_ticks(&u[i..]))
-        .unwrap_or(u.len());
-    let mut out = String::with_capacity(cut);
-    let mut ws = false;
-    for c in u[..cut].chars() {
-        if c.is_whitespace() {
-            ws = true;
-            continue;
-        }
-        if ws {
-            out.push(' ');
-            ws = false;
-        }
-        out.push(c);
-    }
-    if ws {
-        out.push(' ');
-    }
-    let out = out.strip_prefix(' ').unwrap_or(&out);
-    out.strip_suffix(' ').unwrap_or(out).to_string()
 }
 
 /// phase_label: the digits of a line's `P<N>` label (`^[Pp][0-9]+` not followed by a letter or digit).
@@ -427,6 +370,8 @@ struct Line<'a> {
     at: Option<String>,
     /// The `needs:<x>` tags of its `#needs/` tags (plantags).
     needs: Vec<String>,
+    /// The `size/<x>` of its `#size/` tag (plantags).
+    size: Option<String>,
     urgent: bool,
 }
 
@@ -446,6 +391,8 @@ pub struct Group {
     pub urgent: bool,
     /// The `needs:` tags of its lines, each once.
     pub needs: Vec<String>,
+    /// The first `size/<x>` its lines carry, empty with none: its row's `#size/` (ar-11986).
+    pub size: String,
     pub names: Vec<String>,
 }
 
@@ -516,6 +463,7 @@ impl Group {
             ("at", Value::Str(self.at.clone())),
             ("urgent", Value::Bool(self.urgent)),
             ("needs", strs(self.needs.clone())),
+            ("size", Value::Str(self.size.clone())),
             ("names", strs(self.names.clone())),
             ("titles", strs(self.titles())),
             ("full", Value::Str(self.full())),
@@ -578,6 +526,7 @@ pub fn groups(list: &[Phase]) -> Result<Vec<Group>, String> {
             at: ls[0].at.clone().unwrap_or_default(),
             urgent: ls.iter().any(|l| l.urgent),
             needs: needs_of(&ls),
+            size: ls.iter().find_map(|l| l.size.clone()).unwrap_or_default(),
             names: ls.iter().map(|l| bare_name(&l.p.name)).collect(),
         })
         .collect())
@@ -621,6 +570,7 @@ fn lines_of(list: &[Phase]) -> Result<Vec<Line<'_>>, String> {
             },
             at: at.or(tags.at),
             needs: tags.needs,
+            size: tags.size,
             urgent: first(&p.name, urgent_at).is_some(),
         });
     }
@@ -759,105 +709,27 @@ pub fn goal_check(phases: &str, full: &str) -> String {
 /// What follows the phase titles in a brief item_rows wrote.
 const BRIEF_TAIL: &str = ". Read the plan whole, then do ONLY ";
 
-/// The phase titles in a brief item_rows wrote, from its text after `of the plan `: none for a brief
-/// of another plan than `plan`, or one written by hand (it lacks item_rows' own sentence).
-pub fn brief_titles(rest: &str, plan: &str) -> Option<String> {
-    let (path, titles) = written_titles(rest)?;
-    same_plan(path, plan).then_some(titles)
-}
-
-/// The path and the phase titles of a brief item_rows wrote, whatever plan it names.
-pub(super) fn written_titles(rest: &str) -> Option<(&str, String)> {
-    let (path, words) = rest.split_once(": ")?;
+/// The numbers of the lines whose titles are the ones a brief item_rows wrote names (`rest`: its text after
+/// ` of the plan `), each title on exactly one line: none for a brief written by hand or a title on two lines (its
+/// filed number tells those apart), empty when a title is on no line. Only planfollow reads it: two rows minted on
+/// one id are the one case the id cannot tell apart.
+pub fn titled_lines(list: &[Phase], rest: &str) -> Option<String> {
+    let (_, words) = rest.split_once(": ")?;
     let (titles, _) = words.split_once(BRIEF_TAIL)?;
-    Some((path, one_line(titles)))
-}
-
-/// The titles item_rows gives `p`, with and without what a landing appended to its line (its PR
-/// ticks, or `(no PR: ...)`).
-fn titles_of(p: &Phase) -> &[String] {
-    p.titles.get_or_init(|| {
-        let bare = p.name.split(" (no PR").next().unwrap_or_default();
-        [p.name.clone(), phase_key(&p.name), phase_key(bare)]
+    let mut ns = Vec::new();
+    let mut lost = false;
+    for t in titles.split("; ") {
+        let hits: Vec<&Phase> = list
             .iter()
-            .map(|n| one_line(&json::tsv_escape(&title(&bare_name(n)))))
-            .collect()
-    })
-}
-
-/// Whether the lines numbered `phases` are still the phases `titles` names: they have those titles, or they
-/// are those lines reworded, each title against its own line (no line has the title, most of its words are
-/// still on this one, and no other line holds more of them). Why the second: most live rows whose titles were gone stood for a line
-/// someone had only edited, and one dropped for that would be filed again without its gates (ar-11114).
-pub fn stands(list: &[Phase], phases: &str, titles: &str) -> bool {
-    let ns: Vec<&str> = phases.split_whitespace().collect();
-    if titled(list, &ns, titles) {
-        return true;
+            .filter(|p| title(&bare_name(&p.name)) == t)
+            .collect();
+        match hits[..] {
+            [p] => ns.push(n_text(&p.n)),
+            [] => lost = true,
+            _ => return None,
+        }
     }
-    let each: Vec<&str> = titles.split("; ").collect();
-    if ns.len() > 1 && each.len() == ns.len() {
-        return each.iter().zip(&ns).all(|(t, n)| stands(list, n, t));
-    }
-    let (here, other): (Vec<&Phase>, Vec<&Phase>) = list
-        .iter()
-        .partition(|p| ns.contains(&n_text(&p.n).as_str()));
-    let want = words(titles);
-    let held = |ps: &[&Phase]| {
-        let have: HashSet<String> = ps.iter().flat_map(|p| words(&p.name)).collect();
-        want.intersection(&have).count()
-    };
-    let near = held(&here);
-    near > 0
-        && near * 2 > want.len()
-        && titled_at(list, titles).is_none()
-        && other.iter().all(|p| held(&[p]) <= near)
-}
-
-/// Words of three characters or more that say nothing of which phase a line is.
-const FILLER: [&str; 12] = [
-    "the", "and", "for", "with", "from", "into", "its", "that", "each", "per", "are", "not",
-];
-
-/// The words of `s` that tell one phase from another: three characters or more, lower case, no [`FILLER`].
-pub(super) fn words(s: &str) -> HashSet<String> {
-    s.split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.chars().count() > 2)
-        .map(str::to_lowercase)
-        .filter(|w| !FILLER.contains(&w.as_str()))
-        .collect()
-}
-
-/// Whether `titles` (brief_titles) are the titles of the lines numbered `ns`, in that order.
-fn titled(list: &[Phase], ns: &[&str], titles: &str) -> bool {
-    let Some((n, more)) = ns.split_first() else {
-        return false;
-    };
-    list.iter()
-        .filter(|p| n_text(&p.n) == *n)
-        .flat_map(titles_of)
-        .filter_map(|t| titles.strip_prefix(t.as_str()))
-        .any(|r| match (more.is_empty(), r.strip_prefix("; ")) {
-            (true, _) => r.is_empty(),
-            (false, Some(r)) => titled(list, more, r),
-            (false, None) => false,
-        })
-}
-
-/// The number of the one line titled `titles`, or of each line of the titles joined in it: none when a title
-/// is on no line, or on two.
-pub fn titled_at(list: &[Phase], titles: &str) -> Option<String> {
-    one_titled(list, titles).or_else(|| {
-        let ns: Option<Vec<String>> = titles.split("; ").map(|t| one_titled(list, t)).collect();
-        ns.map(|ns| ns.join(" "))
-    })
-}
-
-fn one_titled(list: &[Phase], titles: &str) -> Option<String> {
-    let mut hit = list
-        .iter()
-        .filter(|p| titles_of(p).iter().any(|t| t == titles));
-    let p = hit.next()?;
-    hit.next().is_none().then(|| n_text(&p.n))
+    Some(if lost { String::new() } else { ns.join(" ") })
 }
 
 const GOAL_TAIL: &str = ", merged as the plan lays out";
@@ -871,7 +743,7 @@ pub fn goal_check_line(l: &str) -> bool {
 
 /// plan_item_rows: one TSV row per item of plan_groups' output: slug, dep, phases, brief, the full
 /// name, the names joined by ` | `, the at: tag (empty with none), `urgent` for a marked item (empty
-/// with none), and its needs: tags joined by a space.
+/// with none), its needs: tags joined by a space, and its size/ tag (empty with none).
 pub fn item_rows(prefix: &str, plan: &str, groups: &Value) -> Result<Vec<String>, String> {
     let Value::Arr(gs) = groups else {
         return Err("the groups on stdin are not an array".into());
@@ -906,6 +778,7 @@ pub fn item_rows(prefix: &str, plan: &str, groups: &Value) -> Result<Vec<String>
                     _ => String::new(),
                 }),
                 Value::Str(text(g.at("needs")).join(" ")),
+                g.at("size").clone(),
             ];
             Ok(cells
                 .iter()
@@ -916,78 +789,20 @@ pub fn item_rows(prefix: &str, plan: &str, groups: &Value) -> Result<Vec<String>
         .collect()
 }
 
-/// phase_keys_of: the keys of the phases numbered `words`, in that order; none when a number names
-/// no line, or two.
-pub fn keys_of(list: &[Phase], words: &str) -> Option<Vec<String>> {
-    words
-        .split(' ')
-        .filter(|w| !w.is_empty())
-        .map(|w| {
-            let hit: Vec<&Phase> = list.iter().filter(|p| n_text(&p.n) == w).collect();
-            match hit.as_slice() {
-                [p] => Some(phase_key(&p.name)),
-                _ => None,
-            }
-        })
-        .collect()
+/// The phases of plan `file` as it reads now: none when it is gone.
+pub fn of_file(file: &str) -> Vec<Phase> {
+    phases(&Value::Arr(crate::plans::phase_list(file)).to_json()).unwrap_or_default()
 }
 
-/// The strings of a keys value (an item's phase_keys:), none for one that is not a list of strings.
-fn key_strings(keys: &Value) -> Option<Vec<&str>> {
-    let vals: Vec<&Value> = match keys {
-        Value::Arr(a) => a.iter().collect(),
-        Value::Obj(kv) => kv.iter().map(|(_, v)| v).collect(),
-        _ => return None,
-    };
-    vals.into_iter().map(Value::as_str).collect()
-}
-
-/// The lines `key` finds: by its words, else by its P<N> label.
-fn lines_of_key<'a>(list: &'a [Phase], key: &str) -> Vec<&'a Phase> {
-    let w = phase_key(key);
-    let hit: Vec<&Phase> = list.iter().filter(|p| phase_key(&p.name) == w).collect();
-    match phase_label(&w).filter(|_| hit.is_empty()) {
-        Some(lab) => list
-            .iter()
-            .filter(|p| phase_label(&p.name) == Some(lab))
-            .collect(),
-        None => hit,
-    }
-}
-
-/// Whether the plan lost one of an item's phases, `phases` as filed: its key finds no line, and the line at
-/// its number is not that one reworded ([`stands`]), by the whole key or by the title a brief gives it, as
-/// the item's row is read. A line written twice is not lost ([`resolve`] gives
-/// `?` for both).
-pub fn key_gone(list: &[Phase], keys: &Value, phases: &str) -> bool {
-    let ns = phases.split_whitespace();
-    key_strings(keys).is_some_and(|ks| {
-        ks.iter().zip(ns).any(|(k, n)| {
-            let short = one_line(&title(&bare_name(k)));
-            lines_of_key(list, k).is_empty() && !stands(list, n, k) && !stands(list, n, &short)
-        })
-    })
-}
-
-/// phases_resolve's match: each key found again by its words, else by its P<N> label when exactly one
-/// line carries it. `?` when a key finds no line or two; else `<numbers>\t<keys now>`, the keys as
-/// their lines read now. None for keys that are not a list of strings.
-pub fn resolve(list: &[Phase], keys: &Value) -> Option<String> {
-    let mut found = Vec::new();
-    for k in key_strings(keys)? {
-        match lines_of_key(list, k).as_slice() {
-            [p] => found.push(*p),
-            _ => return Some("?".into()),
-        }
-    }
-    let ns: Vec<String> = found.iter().map(|p| n_text(&p.n)).collect();
-    let now = Value::Arr(
-        found
-            .iter()
-            .map(|p| Value::Str(phase_key(&p.name)))
-            .collect(),
-    );
-    Some(format!("{}\t{}", ns.join(" "), now.to_json()))
+/// The numbers of the lines that carry board row `id`, in checklist order and space-joined: the phases
+/// the row stands for wherever they sit now and however they read. None when no line carries it.
+pub fn at_row(list: &[Phase], id: &str) -> Option<String> {
+    let ns: Vec<String> = list
+        .iter()
+        .filter(|p| p.row.as_deref() == Some(id))
+        .map(|p| n_text(&p.n))
+        .collect();
+    (!ns.is_empty()).then(|| ns.join(" "))
 }
 
 /// The numbers of the lines whose P<N> label is their number, space-joined (phase_after).
@@ -999,32 +814,20 @@ pub fn labelled(list: &[Phase]) -> String {
         .join(" ")
 }
 
-/// close-check's open phases (close.rs): the open lines an item's keys find (by key), or with no keys its
-/// phase numbers, space-joined. None for keys that are not a list.
-pub fn open_of(list: &[Phase], words: &str, keys: &Value) -> Option<String> {
-    let keyed = match keys {
-        Value::Null => None,
-        k => Some(match k {
-            Value::Arr(a) => a.iter().collect::<Vec<_>>(),
-            Value::Obj(kv) => kv.iter().map(|(_, v)| v).collect(),
-            _ => return None,
-        }),
+/// close-check's open phases (close.rs): the open lines of `list` among the ones that carry board row
+/// `row`, or for an item that works no row its phase numbers `words`, space-joined. None for a row no line
+/// carries: that item is not judged.
+pub fn open_of(list: &[Phase], words: &str, row: &str) -> Option<String> {
+    let ns: Vec<String> = match row.rsplit(':').next().filter(|id| !id.is_empty()) {
+        Some(id) => at_row(list, id)?.split(' ').map(str::to_string).collect(),
+        None => words.split_whitespace().map(str::to_string).collect(),
     };
-    let ws: Vec<&str> = words.split(' ').filter(|w| !w.is_empty()).collect();
-    Some(
-        list.iter()
-            .filter(|p| p.state == "open")
-            .filter(|p| match &keyed {
-                Some(ks) => {
-                    let nk = Value::Str(phase_key(&p.name));
-                    ks.iter().any(|k| **k == nk)
-                }
-                None => ws.contains(&n_text(&p.n).as_str()),
-            })
-            .map(|p| n_text(&p.n))
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
+    let open = list
+        .iter()
+        .filter(|p| p.state == "open")
+        .map(|p| n_text(&p.n))
+        .filter(|n| ns.contains(n));
+    Some(open.collect::<Vec<_>>().join(" "))
 }
 
 #[cfg(test)]
@@ -1256,7 +1059,7 @@ mod tests {
         assert_eq!(gs[0].full(), "fix the thing. More words here; the other");
         assert_eq!(
             gs[0].to_value().to_json(),
-            r#"{"dep":"base","marked":false,"phases":[1,2],"at":"at:2026-12-01T09:30","urgent":false,"needs":[],"names":["fix the thing. More words here","the other"],"titles":["fix the thing","the other"],"full":"fix the thing. More words here; the other"}"#
+            r#"{"dep":"base","marked":false,"phases":[1,2],"at":"at:2026-12-01T09:30","urgent":false,"needs":[],"size":"","names":["fix the thing. More words here","the other"],"titles":["fix the thing","the other"],"full":"fix the thing. More words here; the other"}"#
         );
         assert_eq!(bare_name("3. step three"), "step three");
         assert_eq!(bare_name("3) step three"), "step three");
@@ -1266,15 +1069,7 @@ mod tests {
     }
 
     #[test]
-    fn a_key_drops_markers_and_pr_ticks_and_the_label_is_its_digits() {
-        assert_eq!(
-            phase_key(
-                "P4 store  core (after 3; needs x) (#5004) (kblack0610-lab/.dotfiles#5013)  "
-            ),
-            "P4 store core"
-        );
-        assert_eq!(phase_key("P4 a (see #12) b"), "P4 a (see #12) b");
-        assert_eq!(phase_key("P4 a (no PR: none)"), "P4 a (no PR: none)");
+    fn the_label_is_its_digits() {
         assert_eq!(phase_label("P12 x"), Some("12"));
         assert_eq!(phase_label("p3:"), Some("3"));
         assert_eq!(phase_label("P2P sync"), None);
@@ -1356,10 +1151,6 @@ mod tests {
         assert_eq!(gs[3].names, vec!["document the `(urgent)` mark"]);
         assert_eq!(gs[0].names, vec!["fix the crash"]);
         assert_eq!(gs[2].names, vec!["rank the (urgent seat) row"]);
-        assert_eq!(
-            phase_key("P1 fix (urgent) the crash (#12)"),
-            "P1 fix the crash"
-        );
         let v = Value::Arr(gs.iter().map(Group::to_value).collect());
         let rows = item_rows("pre", "/p/plan.md", &v).unwrap();
         assert_eq!(rows[0].split('\t').nth(7), Some("urgent"));
@@ -1382,92 +1173,25 @@ mod tests {
     }
 
     #[test]
-    fn a_brief_stands_for_its_line_until_the_line_is_other_work() {
-        let one = |path: &str| {
-            format!(
-                "{path}: move the reader. Read the plan whole, then do ONLY this phase, to merged."
-            )
-        };
-        assert_eq!(
-            brief_titles(&one("/x/../x/p.md"), "/x/p.md").as_deref(),
-            Some("move the reader")
-        );
-        assert_eq!(brief_titles(&one("/y/p.md"), "/x/p.md"), None);
-        assert_eq!(
-            brief_titles(&one("/a dir/p.md"), "/a dir/p.md").as_deref(),
-            Some("move the reader")
-        );
-        // By hand: no sentence of item_rows.
-        assert_eq!(brief_titles("/x/p.md: move the reader.", "/x/p.md"), None);
-
-        let l = list(&[
-            ("done", "P1 move the reader: all of it (o/r#3)"),
-            (
-                "open",
-                "P2 port the writer (after 1; needs it) and its tests",
-            ),
-            ("open", "flip the switch"),
-            ("done", "measure the lag (no PR: measured)"),
-        ]);
-        assert!(stands(&l, "1", "move the reader"));
-        assert!(stands(&l, "3 4", "flip the switch; measure the lag"));
-        // Reworded: most of its words are still on its line, and on no line more.
-        assert!(stands(&l, "2", "port the writer"));
-        assert!(stands(&l, "2", "port the old writer, tests too"));
-        // Another line has the words, or no line does.
-        assert!(!stands(&l, "1", "flip the switch"));
-        assert_eq!(titled_at(&l, "flip the switch").as_deref(), Some("3"));
-        assert!(!stands(&l, "2", "draw the hub page"));
-        assert_eq!(titled_at(&l, "draw the hub page"), None);
-        assert!(!stands(&l, "9", "port the writer"));
-        // One word of two is other work: `the` says nothing.
-        assert!(!stands(&l, "2", "port the reader"));
-        // Joined titles are read each on its own line, not pooled.
-        assert!(!stands(&l, "2 3", "flip the switch; measure the lag"));
-        assert_eq!(
-            titled_at(&l, "flip the switch; measure the lag").as_deref(),
-            Some("3 4")
-        );
-    }
-
-    #[test]
-    fn a_key_is_gone_when_neither_words_label_nor_number_find_its_line() {
-        let l = list(&[("open", "P1 one thing"), ("open", "port the writer now")]);
-        let keys = |k: &str| Value::Arr(vec![Value::Str(k.into())]);
-        assert!(!key_gone(&l, &keys("P1 anything"), "2"));
-        assert!(!key_gone(&l, &keys("port the writer"), "2"));
-        assert!(key_gone(&l, &keys("draw the hub page"), "2"));
-        // Its description rewritten, its title the same: the item stands as its row does.
-        let l = list(&[("open", "port the writer: in one pass, native")]);
-        let was =
-            "port the writer: read each header, then write every file under the exclusive lock";
-        assert!(!key_gone(&l, &keys(was), "1"));
-    }
-
-    #[test]
-    fn keys_resolve_by_words_then_by_label() {
-        let l = list(&[
+    fn a_row_id_finds_its_lines_whatever_their_words_or_place() {
+        let mut l = list(&[
             ("done", "P1 one (#3)"),
             ("open", "P2 two reworded"),
             ("open", "P3 three"),
+            ("open", "P4 four"),
         ]);
-        assert_eq!(
-            keys_of(&l, "1 3"),
-            Some(vec!["P1 one".into(), "P3 three".into()])
-        );
-        assert_eq!(keys_of(&l, "9"), None);
-        let keys = json::parse(r#"["P1 one","P2 two"]"#).unwrap();
-        assert_eq!(
-            resolve(&l, &keys).unwrap(),
-            "1 2\t[\"P1 one\",\"P2 two reworded\"]"
-        );
-        let gone = json::parse(r#"["no such line"]"#).unwrap();
-        assert_eq!(resolve(&l, &gone).unwrap(), "?");
-        assert_eq!(resolve(&l, &Value::Str("x".into())), None);
-        assert_eq!(labelled(&l), "1 2 3");
-        let keys = json::parse(r#"["P3 three"]"#).unwrap();
-        assert_eq!(open_of(&l, "", &keys).unwrap(), "3");
-        assert_eq!(open_of(&l, "1 2", &Value::Null).unwrap(), "2");
+        l[1].row = Some("ab-2".into());
+        l[2].row = Some("ab-2".into());
+        l[0].row = Some("ab-1".into());
+        assert_eq!(at_row(&l, "ab-2").as_deref(), Some("2 3"));
+        assert_eq!(at_row(&l, "ab-1").as_deref(), Some("1"));
+        assert_eq!(at_row(&l, "ab-9"), None);
+        assert_eq!(labelled(&l), "1 2 3 4");
+        assert_eq!(open_of(&l, "4", "p:ab-2").as_deref(), Some("2 3"));
+        assert_eq!(open_of(&l, "1", "p:ab-1").as_deref(), Some(""));
+        // A row no line carries judges nothing; an item with no row is judged by its numbers.
+        assert_eq!(open_of(&l, "1 4", "p:ab-9"), None);
+        assert_eq!(open_of(&l, "1 4", "").as_deref(), Some("4"));
     }
 
     #[test]

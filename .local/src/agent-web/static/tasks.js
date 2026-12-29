@@ -3,7 +3,7 @@
 // The table is the shared one (table.js): the server filters and sorts by the view in the URL, so
 // `stage:running project:dotfiles type:fix` is the same query on every list that reads it. A row
 // opens under itself with the facts its stage gives it and, when a queue item works it, the
-// actions flow.json names for that stage (the server's `actions`), each on the item's slug. The
+// actions the pipeline names for that stage (the server's `actions`), each on the item's slug. The
 // board's own verbs (start, move, edit, done) and the inbox's stay on an opened project's Rows
 // (board.js) until the Tasks table carries them by stage.
 

@@ -93,3 +93,4 @@ echo "$REPORT" > "$OUT_DIR/system-health-$DATE_FILE.md"
 ls -1t "$OUT_DIR"/system-health-*.md 2>/dev/null | tail -n +61 | xargs -r rm -f
 
 echo "Health check complete: $STATUS"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

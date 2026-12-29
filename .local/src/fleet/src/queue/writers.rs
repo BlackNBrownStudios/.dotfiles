@@ -50,7 +50,8 @@ pub(crate) fn row_id(row: &str) -> &str {
 /// `ask:` tag goes back answered or not, so the human's answer still reaches the work when the row is
 /// promoted again. An `after:` slug that closed ok is met, and one that closed otherwise is the dead
 /// cause the return settles, so neither goes, but the failed item a settle-after return keeps goes as
-/// `after/<its row's id>`, since that row runs again. Nor does an `after:` item with no row that is in
+/// `after/<its row's id>`, since that row runs again. A validate item goes as `pr/<the PR it reviews>` until
+/// that PR merges: it has no row, and its close is no merge (ar-11105). Nor does an `after:` item with no row that is in
 /// the chain: it closes here undelivered. Refuses a hold with no board form, or any other `after:` item
 /// with no row.
 pub fn pending_gates(w: &World, p: &Pending) -> Result<String, String> {
@@ -70,12 +71,22 @@ fn no_row(p: &Pending, s: &str) -> String {
     }
 }
 
-/// One `after/<row id>` gate for each `after:` slug still live or kept by a settle-after return; a board
-/// row's id no item has as its slug is that row's gate, dropped or not: the board settles a dead gate.
+/// One `after/<row id>` gate for each `after:` slug still live or kept by a settle-after return, or the
+/// `pr/` gate of a review's PR; a board row's id no item has as its slug is that row's gate, dropped or not:
+/// the board settles a dead gate.
 fn after_gates(w: &World, e: &mut Eval, p: &Pending) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
+    let own = own_prs(&w.dir, p.slug, p.own_pr_set)?;
     for s in p.after.split_whitespace() {
         let st = e.after_status(s);
+        if matches!(st.as_str(), "" | "ok") && !p.chain.contains(&format!(" {s} ")) {
+            // One closed unmerged goes too: the board settles that gate (fleet-dispatch status.sh).
+            let open = e.unmerged_review(s, &own);
+            if let Some(g) = open.and_then(|(r, _)| tags::board_tag(&format!("pr:{r}"), None)) {
+                out.push(g);
+                continue;
+            }
+        }
         let g = if st.is_empty() || st == hold::ROW_DROPPED {
             find_item(&w.dir, s)?
         } else if has_word(p.keep_after, s) {
@@ -248,13 +259,15 @@ fn after_row(w: &World, s: &str) -> Result<Option<(State, String)>, String> {
 /// held on its red's fix waits there, never started into review (ar-9763). A row that missed the swap
 /// (triage filed the fix first, or between this check and the filing) reads its gate dead, which
 /// dispatch's route moves onto the open rows filed `#from/<slug>` (outbox_copy, ar-8441). Refuses a hold that never
-/// releases. `rows_filed`: the rows `add --plan` just filed, open with no board read to say so.
+/// releases. `rows_filed`: the rows `add --plan` just filed, open with no board read to say so. `prs`: the
+/// PRs the add works (its --pr, and those its headline lands).
 pub fn add_gates(
     w: &World,
     slug: &str,
     after: &str,
     tags: &str,
     rows_filed: &str,
+    prs: &str,
 ) -> Result<AddGates, String> {
     let (mut items, mut rows) = (Vec::new(), Vec::new());
     for s in after.split_whitespace() {
@@ -284,7 +297,7 @@ pub fn add_gates(
     }
     let items = items.join(" ");
     check_after(&w.dir, "", &items, slug)?;
-    let h = Eval::new(w).hold(&items, tags, "", "", false);
+    let h = Eval::new(w).owning(prs).hold(&items, tags, "", "", false);
     if h.dead {
         return Err(format!("{slug} would never start: {}", h.why));
     }
@@ -383,9 +396,10 @@ fn check_wait(
 
 /// A start by hand (add --running, move running of a queued item) waits on what holds the item, as the
 /// queue does: a live or dead `after:` or a tag gate that is not clear refuses it, naming `fix`
-/// (ar-3260). `item_file`: the queued item, for the stack check; none for an add.
+/// (ar-3260). `item_file`: the queued item, for the stack check; none for an add, whose PRs `e` is told
+/// (`Eval::owning`).
 pub fn start_gate(
-    w: &World,
+    mut e: Eval,
     slug: &str,
     after: &str,
     tags: &str,
@@ -394,7 +408,7 @@ pub fn start_gate(
     item_file: &str,
 ) -> Result<(), String> {
     // gate: aq-hold-for
-    let h = Eval::new(w).hold(after, tags, "", item_file, false);
+    let h = e.hold(after, tags, "", item_file, false);
     if h.dead {
         return Err(format!("{slug} cannot {verb}: {}", h.why));
     }
@@ -447,7 +461,7 @@ pub fn dispatch_held(w: &World, slugs: &str) -> Option<String> {
         .then(|| format!("agent-queue: dispatch is held ({why}), so {slugs} stays queued for the next dispatch pass"))
 }
 
-/// Ask dispatch to start a just-queued item now (an event it takes on its next kick, events.rs): a plan
+/// Ask dispatch to start a just-queued item now (an event served on its write, fleet-dispatch-events.path and events.rs): a plan
 /// session, the human's urgent ask (it waited up to a dispatch pass, ar-2944), what the human adds from
 /// their own interactive session or with --want, and each queued phase of the human's urgent or high
 /// --plan. Not a normal or low one (waits_turn), not one a hold keeps (hold_reason: a free desk resource
@@ -689,6 +703,26 @@ mod tests {
         );
     }
 
+    // ar-11105: a review has no row and closes ok on a fail, so its row waits on the PR.
+    #[test]
+    fn an_after_on_a_review_goes_back_as_the_gate_of_the_pr_until_it_merges() {
+        let s = Scratch::new("pg-review");
+        let w = world(&s);
+        item(&w, "running", "live", "tags: validate\nreview_pr: o/r#6\n");
+        done(&w, "v", "ok", "tags: validate\nreview_pr: o/r#7\n");
+        let g = |own: &str| {
+            let mut p = pending("x", "live v", "", "", "hold");
+            p.own_pr_set = own;
+            pending_gates(&w, &p)
+        };
+        assert_eq!(g("").unwrap(), "pr/o/r/6 pr/o/r/7");
+        assert_eq!(g("o/r#7").unwrap(), "pr/o/r/6", "never on its own PR");
+        write(&w.pr_cache.join("o_r_7"), "CLOSED\n");
+        assert_eq!(g("").unwrap(), "pr/o/r/6 pr/o/r/7", "the board settles it");
+        write(&w.pr_cache.join("o_r_7"), "MERGED\n");
+        assert_eq!(g("").unwrap(), "pr/o/r/6");
+    }
+
     #[test]
     fn an_after_with_no_row_refuses_unless_this_return_closes_it() {
         let s = Scratch::new("pg-norow");
@@ -806,7 +840,7 @@ mod tests {
         item(&w, "queued", "d2", "after: p11 d1\n");
         assert!(check_after(&w.dir, "", "d2", "new").is_ok());
         // add_gates refuses it the same way.
-        let e = add_gates(&w, "p11", "p14", "", "").unwrap_err();
+        let e = add_gates(&w, "p11", "p14", "", "", "").unwrap_err();
         assert!(e.contains("would wait in a cycle"), "{e}");
     }
 
@@ -815,26 +849,26 @@ mod tests {
         let s = Scratch::new("add-gates");
         let w = world(&s);
         item(&w, "running", "a", "");
-        let g = add_gates(&w, "x", "a", "", "").unwrap();
+        let g = add_gates(&w, "x", "a", "", "", "").unwrap();
         assert_eq!((g.items.as_str(), g.rows.as_str()), ("a", ""));
         assert!(g.hold.starts_with("after a"), "{}", g.hold);
-        let e = add_gates(&w, "x", "zz", "", "").unwrap_err();
+        let e = add_gates(&w, "x", "zz", "", "", "").unwrap_err();
         assert_eq!(e, "--after zz: no item has that slug");
-        let g = add_gates(&w, "x", "a ar-9", "", "ar-9 ar-10").unwrap();
+        let g = add_gates(&w, "x", "a ar-9", "", "ar-9 ar-10", "").unwrap();
         assert_eq!(
             (g.items.as_str(), g.rows.as_str()),
             ("a", "ar-9"),
             "a row just filed is open"
         );
         done(&w, "ar-9", "cancelled", "");
-        let g = add_gates(&w, "x", "ar-9", "", "ar-9").unwrap();
+        let g = add_gates(&w, "x", "ar-9", "", "ar-9", "").unwrap();
         assert_eq!(
             (g.items.as_str(), g.rows.as_str()),
             ("", "ar-9"),
             "a row just filed is its gate though a cancelled item returned to it has its id"
         );
         item(&w, "running", "ar-10", "");
-        let g = add_gates(&w, "x", "ar-10", "", "ar-9 ar-10").unwrap();
+        let g = add_gates(&w, "x", "ar-10", "", "ar-9 ar-10", "").unwrap();
         assert_eq!(
             (g.items.as_str(), g.rows.as_str()),
             ("ar-10", ""),
@@ -860,12 +894,20 @@ mod tests {
         let s = Scratch::new("start-gate");
         let w = world(&s);
         item(&w, "running", "a", "");
-        let e = start_gate(&w, "x", "a", "", "start", "clear it first", "").unwrap_err();
+        let e = start_gate(Eval::new(&w), "x", "a", "", "start", "clear it first", "").unwrap_err();
         assert!(
             e.starts_with("x waits on ") && e.ends_with(", so it cannot start: clear it first"),
             "{e}"
         );
-        assert!(start_gate(&w, "x", "", "", "start", "f", "").is_ok());
+        assert!(start_gate(Eval::new(&w), "x", "", "", "start", "f", "").is_ok());
+        // A review whose PR has not merged holds a start by hand, but not of that PR's own work.
+        done(&w, "v", "ok", "tags: validate\nreview_pr: o/r#7\n");
+        let of = |prs: &str| {
+            let e = Eval::new(&w).owning(prs);
+            start_gate(e, "x", "v", "", "start", "f", "")
+        };
+        assert!(of("").unwrap_err().contains("pr:o/r#7 not merged"));
+        assert!(of("o/r#7").is_ok());
         assert_eq!(
             waits_turn("x", "normal").unwrap(),
             "agent-queue: x is normal priority, so a dispatch pass starts it in its turn"

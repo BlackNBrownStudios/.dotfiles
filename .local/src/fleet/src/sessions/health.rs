@@ -338,7 +338,7 @@ fn stuck_fill(p: &Pass, dir: &str, repo: &str, r: &Rules) {
     if lines.is_empty() {
         return;
     }
-    super::git::land(&p.file(&format!("prstuck_{slug}")), &lines);
+    let _ = agent_core::files::replace(&p.file(&format!("prstuck_{slug}")), &lines);
 }
 
 /// The red workflows of `dir`'s main whose suspects name `pr`, comma-joined; None for none. Only
@@ -458,10 +458,13 @@ pub fn own_slugs(owner: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
+mod cases;
+
+#[cfg(test)]
+pub(crate) mod tests {
     use super::*;
 
-    const RULES: Rules = Rules {
+    pub(super) const RULES: Rules = Rules {
         partial: r"\((named|affected)\)$",
         stale_hours: 72.0,
         deploy_probes: "Production Smoke",
@@ -473,7 +476,7 @@ mod tests {
         )
     }
 
-    fn arr(rows: &[String]) -> String {
+    pub(super) fn arr(rows: &[String]) -> String {
         format!("[{}]", rows.join(","))
     }
 
@@ -604,7 +607,7 @@ mod tests {
 
     /// A Forgejo-canonical clone whose master went red at a commit (#7) after a green one, pushed
     /// to both remotes, with the forgejo run ledger of the two in `fj-runs.json`; the red sha.
-    fn forgejo_red_main(s: &crate::test_util::Scratch, wt: &std::path::Path) -> String {
+    pub(crate) fn forgejo_red_main(s: &crate::test_util::Scratch, wt: &std::path::Path) -> String {
         use super::super::git::tests::sh;
         let d = wt.to_str().unwrap();
         let sha = |r: &str| agent_core::forge::remote::git(d, &["rev-parse", r]).unwrap();

@@ -8,6 +8,7 @@ pub mod acct;
 pub mod ancestry;
 pub mod ask;
 pub mod bench;
+pub mod bench_store;
 pub mod board_keys;
 pub mod budget;
 pub mod call;
@@ -25,6 +26,7 @@ pub mod dispatch_constants;
 pub mod ere;
 pub mod forge;
 pub mod hash;
+pub mod host_ssh;
 pub mod hosts;
 pub mod json;
 pub mod jsonl;
@@ -107,6 +109,10 @@ pub(crate) fn busy_retry<T>(
 /// `cmd.output()` through `busy_retry`: the one raw call clippy.toml allows.
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn output(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
+    #[cfg(test)]
+    if let Some(o) = test_util::calls::ran(cmd) {
+        return Ok(o);
+    }
     busy_retry(BUSY_BUDGET, || cmd.output())
 }
 
@@ -143,8 +149,12 @@ pub(crate) fn status(cmd: &mut std::process::Command) -> std::io::Result<std::pr
     busy_retry(BUSY_BUDGET, || cmd.status())
 }
 
-/// `$k`, empty when unset or not unicode.
+/// `$k`, empty when unset or not unicode. A test's held script may set it for its own thread (`test_util::calls`).
 pub(crate) fn var(k: &str) -> String {
+    #[cfg(test)]
+    if let Some(v) = test_util::calls::var(k) {
+        return v;
+    }
     std::env::var(k).unwrap_or_default()
 }
 
@@ -161,7 +171,7 @@ pub(crate) fn var_or(k: &str, default: &str) -> String {
 
 /// A variable as bash's `${NAME:-}` reads it: empty is unset.
 pub(crate) fn env_set(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
+    Some(var(name)).filter(|v| !v.is_empty())
 }
 
 /// The first executable `name` on PATH, as `command -v` finds it.
@@ -421,6 +431,9 @@ pub mod front {
 
 #[cfg(test)]
 pub(crate) mod test_util {
+    pub mod calls;
+    pub mod sub;
+
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -444,6 +457,12 @@ pub(crate) mod test_util {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
+
+    /// The shipped time-use.conf, as the panel and fleet-sessions read it.
+    pub const TIME_USE_CONF: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.config/agent-panel/time-use.conf"
+    );
 
     pub fn write(p: &Path, body: &str) {
         fs::create_dir_all(p.parent().unwrap()).unwrap();

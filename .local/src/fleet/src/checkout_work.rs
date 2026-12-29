@@ -85,19 +85,24 @@ fn bytes(c: &mut Command) -> Vec<u8> {
 
 /// `input | git -C dir patch-id --stable`: "<patch id> <commit>" lines.
 fn patch_ids(dir: &str, input: Vec<u8>) -> String {
+    let mut c = git(dir);
+    c.args(["patch-id", "--stable"]);
+    String::from_utf8_lossy(&fed(c, input)).into_owned()
+}
+
+/// `input | c`: its raw stdout, whatever its exit; nothing for no input.
+fn fed(mut c: Command, input: Vec<u8>) -> Vec<u8> {
     if input.is_empty() {
-        return String::new();
+        return Vec::new();
     }
     let Ok(mut child) = crate::spawn(
-        git(dir)
-            .args(["patch-id", "--stable"])
-            .stdin(Stdio::piped())
+        c.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null()),
     ) else {
-        return String::new();
+        return Vec::new();
     };
-    // Written on its own thread: patch-id answers as it reads, so a long log would fill both pipes.
+    // Written on its own thread: git answers as it reads, so a long input would fill both pipes.
     let feeder = child.stdin.take().map(|mut stdin| {
         std::thread::spawn(move || {
             let _ = stdin.write_all(&input);
@@ -111,7 +116,7 @@ fn patch_ids(dir: &str, input: Vec<u8>) -> String {
     if let Some(f) = feeder {
         let _ = f.join();
     }
-    String::from_utf8_lossy(&got).into_owned()
+    got
 }
 
 /// The first patch id of a diff, empty for none.
@@ -466,7 +471,7 @@ fn scratch_dir() -> std::io::Result<PathBuf> {
     b.mode(0o700);
     loop {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let d = std::env::temp_dir().join(format!("patch-at.{}.{n}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("checkout-work.{}.{n}", std::process::id()));
         match b.create(&d) {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             r => return r.map(|()| d),
@@ -549,7 +554,7 @@ pub fn work(
         } else {
             Vec::new()
         },
-        dirty: dirty_paths(&worktrees(), dir, edited, foreign),
+        dirty: dirty_paths(&worktrees(), dir, edited, foreign, base),
     }
 }
 
@@ -564,8 +569,14 @@ pub fn worktrees() -> String {
 /// count: the human's half-done config is not this session's to land. `foreign` marks a worktree the
 /// session edited that is not its own cwd (edited_work_blockers): there a submodule pointer is
 /// another writer's (`foreign_pin`). Status -z: no quoting of odd names; --no-renames: one record a
-/// path.
-pub fn dirty_paths(worktrees: &str, dir: &str, edited: &str, foreign: bool) -> Vec<String> {
+/// path. An untracked file `base`'s .gitignore files cover is not dirt (`base_unignored`).
+pub fn dirty_paths(
+    worktrees: &str,
+    dir: &str,
+    edited: &str,
+    foreign: bool,
+    base: &str,
+) -> Vec<String> {
     let entries = |at: &str, extra: &[&str]| -> Vec<String> {
         let mut c = Command::new("git");
         c.args(SERIAL)
@@ -574,10 +585,12 @@ pub fn dirty_paths(worktrees: &str, dir: &str, edited: &str, foreign: bool) -> V
             .args(["status", "--porcelain", "-z", "--no-renames"])
             .args(extra);
         let got = bytes(&mut c);
-        got.split(|b| *b == 0)
+        let recs = got
+            .split(|b| *b == 0)
             .filter(|e| e.len() > 3)
             .map(|e| String::from_utf8_lossy(e).into_owned())
-            .collect()
+            .collect();
+        base_unignored(dir, base, recs)
     };
     if !worktrees.is_empty() && format!("{dir}/").starts_with(&format!("{worktrees}/")) {
         return entries(dir, &[])
@@ -599,6 +612,66 @@ pub fn dirty_paths(worktrees: &str, dir: &str, edited: &str, foreign: bool) -> V
         .filter(|e| !submodule_noise(&top, e))
         .filter(|e| mine.contains(&format!("{top}/{}", &e[3..])))
         .map(|e| e[3..].to_string())
+        .collect()
+}
+
+/// `recs` (status records) less each untracked one the .gitignore files on `base` cover. A branch cut
+/// before the base ignored a path holds it untracked until it merges the base, and that is build
+/// output, not dirt (ar-11625: dotfiles-agent-8 read STALLED on .local/src/target/, ignored on main
+/// since #6691). check-ignore runs on a scratch tree holding only the base's .gitignore files, so
+/// every level reads as the base has it; info/exclude and the user's still apply.
+fn base_unignored(dir: &str, base: &str, recs: Vec<String>) -> Vec<String> {
+    let untracked: Vec<&str> = recs.iter().filter_map(|e| e.strip_prefix("?? ")).collect();
+    if base.is_empty() || untracked.is_empty() {
+        return recs;
+    }
+    // A branch whose .gitignore files match the base's already reads its rules: no scratch tree a tick.
+    let mut same = git(dir);
+    same.args([
+        "diff",
+        "--quiet",
+        "HEAD",
+        base,
+        "--",
+        ":(glob)**/.gitignore",
+    ]);
+    if ok(same) {
+        return recs;
+    }
+    let Some(gd) = out(dir, &["rev-parse", "--absolute-git-dir"]) else {
+        return recs;
+    };
+    let Ok(t) = scratch_dir() else {
+        return recs;
+    };
+    let listed = out_bytes(dir, &["ls-tree", "-r", "-z", "--name-only", base]).unwrap_or_default();
+    for p in listed.split(|b| *b == 0).map(String::from_utf8_lossy) {
+        if p != ".gitignore" && !p.ends_with("/.gitignore") {
+            continue;
+        }
+        let at = t.join(&*p);
+        let blob = out_bytes(dir, &["cat-file", "blob", &format!("{base}:{p}")]);
+        if let (Some(parent), Some(blob)) = (at.parent(), blob) {
+            let _ = std::fs::create_dir_all(parent).and_then(|()| std::fs::write(&at, blob));
+        }
+    }
+    let mut check = Command::new("git");
+    check
+        .arg(format!("--git-dir={gd}"))
+        .arg(format!("--work-tree={}", t.display()))
+        .args(["check-ignore", "--no-index", "-z", "--stdin"]);
+    let input: Vec<u8> = untracked
+        .iter()
+        .flat_map(|p| [p.as_bytes(), b"\0"].concat())
+        .collect();
+    let got = fed(check, input);
+    let _ = std::fs::remove_dir_all(&t);
+    let gone: HashSet<&[u8]> = got.split(|b| *b == 0).filter(|p| !p.is_empty()).collect();
+    recs.into_iter()
+        .filter(|e| {
+            !e.strip_prefix("?? ")
+                .is_some_and(|p| gone.contains(p.as_bytes()))
+        })
         .collect()
 }
 

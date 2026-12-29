@@ -1,4 +1,4 @@
-//! The store ops of the gate verb and the gate writers (gate.rs, writers.rs). Each reads the hold
+//! The store ops of the gate verb, outbox-filed and the Waiting reads (gate.rs, writers.rs, waiting.rs). Each reads the hold
 //! world its caller passes (`cli::HOLD_WORLD`; front.rs `held_op`).
 //!
 //! Exit: 0 done (the answer on stdout); 1 the op's own no; 2 release-waiting or held-tasks could not read
@@ -6,28 +6,18 @@
 //! a refusal the op prints as `agent-queue: <why>`.
 
 use super::board::NOTES;
-use super::cli::{hold_world, only_world as only, EX_NO};
+use super::cli::{hold_world, only_world as only};
 use super::{gate, waiting, writers};
 use crate::call::Call;
 use std::io::Write;
 
 /// The gate ops, each with the flags it reads beyond the hold world.
-const OPS: [(&str, &[&str]); 9] = [
+const OPS: [(&str, &[&str]); 4] = [
     ("gate", &["--json", "--all"]),
-    ("add-gates", &["--rows-filed"]),
-    ("start-gate", &[]),
-    ("hold-reason", &[]),
-    ("dispatch-held", &[]),
-    ("waits-turn", &[]),
     ("outbox-filed", &[]),
     ("release-waiting", &["--dry-run"]),
     ("held-tasks", &[]),
 ];
-
-/// The usage a missing word names.
-fn word<'a>(c: &'a Call, i: usize, what: &str) -> Result<&'a str, String> {
-    c.word(i, what)
-}
 
 fn out(s: &str) {
     let _ = std::io::stdout().lock().write_all(s.as_bytes());
@@ -49,68 +39,6 @@ fn op_gate(c: &Call) -> Result<i32, String> {
     }
     out(&o);
     Ok(rc)
-}
-
-/// `add-gates <slug> <after> <tags>`: `items\x1frows\x1fhold\x1e`.
-fn op_add_gates(c: &Call) -> Result<i32, String> {
-    let w = hold_world(c)?;
-    let g = writers::add_gates(
-        &w,
-        word(c, 0, "a slug")?,
-        word(c, 1, "after")?,
-        word(c, 2, "tags")?,
-        c.flag("--rows-filed").unwrap_or(""),
-    )?;
-    out(&format!("{}\x1f{}\x1f{}\x1e", g.items, g.rows, g.hold));
-    Ok(0)
-}
-
-/// `start-gate <slug> <after> <tags> <verb> <fix> [<item file>]`.
-fn op_start_gate(c: &Call) -> Result<i32, String> {
-    let w = hold_world(c)?;
-    let g = |i, n| word(c, i, n);
-    writers::start_gate(
-        &w,
-        g(0, "a slug")?,
-        g(1, "after")?,
-        g(2, "tags")?,
-        g(3, "a verb")?,
-        g(4, "a fix")?,
-        c.words.get(5).map_or("", String::as_str),
-    )?;
-    Ok(0)
-}
-
-fn op_hold_reason(c: &Call) -> Result<i32, String> {
-    let w = hold_world(c)?;
-    let why = writers::hold_reason(&w, word(c, 0, "an item file")?);
-    if !why.is_empty() {
-        println!("{why}");
-    }
-    Ok(0)
-}
-
-fn op_dispatch_held(c: &Call) -> Result<i32, String> {
-    let w = hold_world(c)?;
-    Ok(match writers::dispatch_held(&w, word(c, 0, "slugs")?) {
-        Some(m) => {
-            eprintln!("{m}");
-            0
-        }
-        None => EX_NO,
-    })
-}
-
-fn op_waits_turn(c: &Call) -> Result<i32, String> {
-    Ok(
-        match writers::waits_turn(word(c, 0, "a slug")?, word(c, 1, "a priority")?) {
-            Some(m) => {
-                println!("{m}");
-                0
-            }
-            None => EX_NO,
-        },
-    )
 }
 
 fn op_outbox_filed(c: &Call) -> Result<i32, String> {
@@ -183,11 +111,6 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
     }
     Some(match c.op.as_str() {
         "gate" => op_gate(c),
-        "add-gates" => op_add_gates(c),
-        "start-gate" => op_start_gate(c),
-        "hold-reason" => op_hold_reason(c),
-        "dispatch-held" => op_dispatch_held(c),
-        "waits-turn" => op_waits_turn(c),
         "outbox-filed" => op_outbox_filed(c),
         "release-waiting" => op_release_waiting(c),
         "held-tasks" => op_held_tasks(c),

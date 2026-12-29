@@ -2,11 +2,11 @@
 """PreToolUse(Bash) guard: a python write Edit or Write would make one-for-one, of a file an Edit/Write guard checks, is denied.
 walker-guards.py runs it.
 
-The Edit/Write guards (manual-mode-investigate and hosted-runner-guard before, context-budget-guard
-after) match those tools only, and settings.json allows all of Bash, so a python heredoc that
+The Edit/Write guards (manual-mode-investigate and hosted-runner-guard) match those tools only, and settings.json allows all of Bash, so a python heredoc that
 patches a file skips every one of them. Usage-cleanup pass 6 (7 days to 2026-11-09) counted 11.2k
-of 15k python3 calls as `open().read().replace()` patches (ar-2018). Outside manual mode only two of
-those guards check anything, each on its own files, so the deny is held to those files (guarded):
+of 15k python3 calls as `open().read().replace()` patches (ar-2018). Outside manual mode only
+hosted-runner-guard and the permission denies check anything, each on its own files, so the deny is
+held to those files (guarded); context-budget-guard only warns, after the write, so it is not one (ar-11899):
 in the 7 days to 2026-11-22, 94% of about 1,700 denies were of other files, each a turn spent to
 repeat the change through Edit with no guard to run (teapot P7, ar-2780).
 
@@ -16,8 +16,7 @@ resolves from a literal, a name assigned once, Path(...), `/`, os.path.join and 
 
 Denied, outside scratch (/tmp, /var/tmp, /dev, $TMPDIR, ~/.cache, $XDG_CACHE_HOME), of a guarded
 file: a workflow file (hosted-runner-guard's WORKFLOW, in any repo: its owner and label checks need
-git and gh, and a workflow write is rare), a budget file (budget(), context-budget-guard's paths), or
-a path settings.json permissions.deny denies to Edit or Write (.env, ssh keys, ~/.config/gh), which
+git and gh, and a workflow write is rare), or a path settings.json permissions.deny denies to Edit or Write (.env, ssh keys, ~/.config/gh), which
 Edit then refuses:
 - a text patch: the code reads a named file as text and writes it back, and calls nothing but
   open, path and plain str methods (replace, find, count...), so Edit makes the same change;
@@ -47,7 +46,6 @@ PATCH_FUNCS = PATH_CALLS | SAME_PATH | {"open", "print", "len", "exit", "quit", 
 PATCH_METHODS = {"read", "read_text", "write", "write_text", "replace", "count", "find", "rfind", "index",
                  "close", "seek", "truncate", "expanduser", "resolve", "absolute", "exists", "is_file",
                  "startswith", "endswith", "encode", "decode"}
-SCRATCH = None  # the scratch roots, normalised and resolved, built on first need
 WORKFLOW = None  # hosted-runner-guard's workflow path pattern, loaded on first need
 FORGE = None  # loaded past decide's prefilter, or set by walker-guards.py
 DENIED = None  # settings.json's Edit/Write permission denies as path regexes, built on first need
@@ -57,7 +55,7 @@ EDIT_MSG = (
     "python-write-guard: this python {verb} {path}, a change {tool} makes one-for-one, so the Edit/Write "
     "guard hooks never see it. Use {tool}: Edit takes old_string/new_string (replace_all for a repeated "
     "string), Write takes the whole text. Python still passes for files no Edit/Write guard checks (any "
-    "but workflow files, budget files like CLAUDE.md, SKILL.md, lessons and memory, and paths the "
+    "but workflow files and paths the "
     "permission deny list holds), when it computes the "
     "content (regex, json, generated text), changes files it finds in a loop, or writes scratch (/tmp, ~/.cache)."
 )
@@ -263,15 +261,6 @@ def patchy(tree):
                for n in ast.walk(tree) if isinstance(n, ast.Call))
 
 
-def scratch(p):
-    global SCRATCH
-    if SCRATCH is None:
-        roots = ["/tmp", "/var/tmp", "/dev", os.path.expanduser("~/.cache")]
-        roots += [os.environ[k] for k in ("TMPDIR", "XDG_CACHE_HOME") if os.environ.get(k)]
-        SCRATCH = {f(r).rstrip("/") + "/" for r in roots for f in (os.path.normpath, os.path.realpath)}
-    return any((c + "/").startswith(r) for c in (p, os.path.realpath(p)) for r in SCRATCH)
-
-
 def literal(node):
     if isinstance(node, ast.Constant):
         return isinstance(node.value, str)
@@ -294,7 +283,7 @@ def verdict(code, cwd, manual, resolve):
         if not manual and (p is None or content is None or "b" in mode or "a" in mode):
             continue
         target = resolve(cwd, p) if p is not None else None
-        if target is not None and (scratch(target) or not manual and target.startswith(VIRTUAL)):
+        if target is not None and (hooklib.scratch(target) or not manual and target.startswith(VIRTUAL)):
             continue
         if manual:
             return MANUAL_MSG.format(path=target or "a file it computes")
@@ -305,14 +294,6 @@ def verdict(code, cwd, manual, resolve):
         if tool:
             return EDIT_MSG.format(verb=VERB[tool], path=target, tool=tool)
     return None
-
-
-def budget(target):
-    """context-budget-guard.sh's path test past its cheap exit, less its git-toplevel check for a
-    CLAUDE.md or AGENTS.md (a nested one is denied too): tests/unit/python_write_guard.bats pins it."""
-    base, parent = os.path.basename(target), os.path.dirname(target)
-    return (base in ("CLAUDE.md", "AGENTS.md", "SKILL.md") or target.endswith(".md")
-            and ("/memory/" in parent + "/" or parent.endswith("/.agent/lessons")))
 
 
 def glob_re(glob):
@@ -352,14 +333,14 @@ def denied_paths():
 
 def guarded(target):
     """True when an Edit or Write of target meets a check python would skip: a guard hook that runs
-    outside manual mode (hosted-runner-guard on a workflow, context-budget-guard on a budget file) or
-    a settings.json permission deny. Any other file has none to skip."""
+    outside manual mode (hosted-runner-guard on a workflow) or a settings.json permission deny. Any
+    other file has none to skip: context-budget-guard only warns, after the write, so a budget file passes."""
     global WORKFLOW, DENIED
     if WORKFLOW is None:
         WORKFLOW = hooklib.load("hosted-runner-guard").WORKFLOW
     if DENIED is None:
         DENIED = denied_paths()
-    return budget(target) or bool(WORKFLOW.search(target)) or any(d.match(target) for d in DENIED)
+    return bool(WORKFLOW.search(target)) or any(d.match(target) for d in DENIED)
 
 
 def reason(cmd, cwd, manual):

@@ -116,6 +116,7 @@ real_epic_board() {
   park_stub
   ledger game-agent-l1 preempt
   ledger game-agent-h1 park
+  run_room 4   # the memory the two parked sessions left
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_called 'claude-acct unpark game-agent-l1'
@@ -125,6 +126,7 @@ real_epic_board() {
 @test "unpark: a preempt ledger waits while an urgent item is runnable, or while its units are not free" {
   six_of_six_units
   ledger game-agent-l2 preempt
+  run_room 1   # the memory l2 left
   agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_not_called 'claude-acct unpark'
@@ -133,17 +135,19 @@ real_epic_board() {
   # l2 parked frees its unit, which a new runner session then took: 6 of 6 again
   started_item l3 lab:game-agent-l3 run area-l3
   echo game-agent-l3 >> "$NOTES_FIXTURE/tmux.sessions.lab"
+  run_room 0
   : > "$NOTES_FIXTURE/calls.log"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_not_called 'claude-acct unpark'
 }
 
 @test "unpark: a preempt ledger is resumed when the free units fit it beside the urgent item that waits (ar-3467)" {
-  # l1 parked: h1 and h2 hold 4 of 6 units, so 2 are free, one for l1 and one for the light urgent item.
+  # l1 parked: h1 and h2 hold 4 units and 2 are free, one for l1 and one for the light urgent item.
   # The negative control, units that fit only the urgent item, is the test above: l2 stays parked.
   five_of_six_units
   park_stub
   ledger game-agent-l1 preempt
+  run_room 2
   agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -155,6 +159,7 @@ real_epic_board() {
   five_of_six_units
   park_stub
   ledger game-agent-l1 preempt
+  run_room 2
   agent-queue add --project game --slug big-one --priority urgent --weight heavy "big one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -167,6 +172,7 @@ real_epic_board() {
   # (the negative control): here load holds the urgent item, so it could not take l2's unit.
   six_of_six_units
   ledger game-agent-l2 preempt
+  run_room 1   # the memory l2 left
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -790,6 +796,19 @@ died() {
   assert_output --partial 'Verify epic gm-5 on game'
   assert_output --partial 'The last one (verify-gm-5-3) closed with the epic open'
   assert_output --partial 'Do not file a closed gap again'
+  # its close/refile/drop ask carries a resume that queues the chosen action (ar-11605: c97dYi and HPsNAy were
+  # answered refile with none, and both epics sat in landed_unverified); ask-resume runs it as `<cmd> "$1"`
+  local resume; resume=$(sed -n "s/.*--resume 'run: \(.*\)'\$/\1/p" <<<"$output")
+  [ -n "$resume" ] || fail "the second check's brief names no run: resume"
+  stub agent-ask '[ "$1 $2" = "answer-names Xy12Zw" ] && echo refile'
+  bash -c "$resume"' "$1"' ask-resume Xy12Zw
+  run jq -r '[.title, .from] | join("|")' <<<"$(agent-queue show gm-5-refile-xy12zw --json)"
+  assert_output 'check(epics): refile epic gm-5, the answer to ask Xy12Zw|auto:epics'
+  run jq -r .task <<<"$(agent-queue show gm-5-refile-xy12zw --json)"
+  assert_output --partial 'ask Xy12Zw was answered refile'
+  assert_output --partial 'notes --profile bnb ptask game --owner agent add'
+  agent-queue drop gm-5-refile-xy12zw >/dev/null
+  stub agent-ask 'cat "$NOTES_FIXTURE/asks" 2>/dev/null'
   # a first check's brief carries no such line (NEGATIVE CONTROL for the line above)
   run jq -r .task <<<"$(agent-queue show verify-gm-5-3 --json)"
   refute_output --partial 'second check'
@@ -800,6 +819,11 @@ died() {
   stub agent-ask 'exit 1'
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+  # an answered ask whose resume has not run yet still holds its epic: a check queued first would own the row
+  # its resume adds to (ar-11605)
+  stub agent-ask '[ "$1" != resumable ] || printf "Ab12Cd\tgame\trun: echo Epic gm-6 on game | agent-queue add --epic gm-6\trefile\n"'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | paste -sd,)" 'verify-gm-7-4-t2,verify-gm-8-1-t2'
   # their gaps gone too, each gets its second check; the cancelled gm-9 stays spent
   stub agent-ask 'true'
   reconcile_epics
@@ -820,7 +844,7 @@ spent_asks() { agent-ask list --all | awk -F'\t' 'index($6, "Epic gm-") == 1 && 
   reconcile_epics
   # NEGATIVE CONTROL: a check still queued is no spent one
   assert_equal "$(spent_asks)" ''
-  # gm-5's check was cancelled; gm-6's closed ok with its gap live in the outbox; gm-7's was returned to its row by hand;
+  # gm-5's check was cancelled; gm-6's closed ok with its gap live in the outbox; gm-7's was returned by hand with no row to start it;
   # gm-8's ran DISPATCH_FIX_TRIES (2) times, each closed ok with no gap live
   agent-queue drop verify-gm-5-3 >/dev/null
   agent-queue move verify-gm-6-2 done --status ok >/dev/null
@@ -830,15 +854,16 @@ spent_asks() { agent-ask list --all | awk -F'\t' 'index($6, "Epic gm-") == 1 && 
   run reconcile_epics
   assert_success
   refute_output --partial 'could not ask'
-  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-8-1-t2'
-  # only the cancelled gm-5 is spent with nothing live: gm-6's gap waits, gm-7's row holds it, gm-8 has a try left
+  # gm-7's return left no row to start it and no gap live, so its next try is queued (ar-11962); gm-8 has a try left too
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | paste -sd,)" 'verify-gm-7-4-t2,verify-gm-8-1-t2'
+  # only the cancelled gm-5 is spent with nothing live: gm-6's gap waits, gm-7 and gm-8 have a try left
   assert_equal "$(spent_asks | awk '{ print $4 }')" 'gm-5'
   agent-queue move verify-gm-8-1-t2 done --status ok >/dev/null
   run reconcile_epics
   assert_success
   refute_output --partial 'could not ask'
   run spent_asks
-  assert_equal "$(cut -d' ' -f2-4 <<<"$output" | sort | paste -sd,)" 'pending approval gm-5,pending approval gm-8'
+  assert_equal "$(cut -d' ' -f2-4 <<<"$output" | sort | paste -sd,)" 'pending question gm-5,pending question gm-8'
   assert_equal "$(grep -c 'Epic gm-5 (3 leaves landed) has no check left' <<<"$output")" 1
   assert_equal "$(grep -c 'Epic gm-8 (1 leaves landed) has no check left' <<<"$output")" 1
   # its resume carries each answer out, and its context names the last check
@@ -855,7 +880,7 @@ spent_asks() { agent-ask list --all | awk -F'\t' 'index($6, "Epic gm-") == 1 && 
   # a gap landing raises the done count: its check is queued, and no ask
   epics_fixture '[{"name": "game", "profile": "bnb", "epics": [{"id": "gm-8", "title": "replays", "system": "ui", "open": 0, "done": 2}]}]'
   reconcile_epics
-  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-8-2'
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | paste -sd,)" 'verify-gm-7-4-t2,verify-gm-8-2'
   assert_equal "$(spent_asks | wc -l)" 2
 }
 
