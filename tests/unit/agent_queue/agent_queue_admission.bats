@@ -35,18 +35,21 @@ HELD_RE='-eq "?5"?|-eq "?\$AQ_EX_HELD"?|^[[:space:]]*5\)|\^held '
 # The callers the code cannot classify by itself. <file>|<fixed string on the call line>|<class>|<proof>|<why>
 #   human  <proof> is a string the call line must not hold: with no --from the add is the human's
 KNOWN=(
+  'propose.rs|"agent-queue", "add"|human|--from|run by the human accepting a proposal (hub, agent-propose accept)'
 )
 
 # calls <root> -> "<file>\t<line>\t<text>" for each line under <root>/.local/bin, or in a split tool's folder
-# (<root>/.local/src/<tool>/<tool> and its lib/; grep -r skips the bin symlink), that runs an add: the
+# (<root>/.local/src/<tool>/<tool> and its lib/; grep -r skips the bin symlink) or in the Rust fleet crate
+# (<root>/.local/src/fleet/src, whose argv arrays the JSON-argv form matches), that runs an add: the
 # command at the start of a line, after $( or |, after env assignments, or as a JSON argv. Prose
 # naming it (a die message, a brief) and agent-queue itself are not callers.
 calls() {
   local d="$1/.local/bin" ds=("$1/.local/bin") l
   [ -d "$d" ] || return 0
   for l in "$1"/.local/src/*/lib; do [ -d "$l" ] && ds+=("$l" "${l%/lib}/$(basename "${l%/lib}")"); done
+  [ -d "$1/.local/src/fleet/src" ] && ds+=("$1/.local/src/fleet/src")
   grep -rnE '(^[[:space:]]*|\$\(|\|[[:space:]]*|[A-Z_]+=[^[:space:]]+[[:space:]]+)agent-queue add|"agent-queue", *"add"|\$[A-Z_]*QUEUE_CMD add' "${ds[@]}" 2>/dev/null \
-    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' \
+    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(#|//)' \
     | sed -E 's/^([^:]+):([0-9]+):/\1\t\2\t/' \
     | awk -F'\t' '$1 !~ /\/agent-queue$/'
 }
@@ -157,7 +160,7 @@ conds() {
     awk '{o = gsub(/\(/, "("); c = gsub(/\)/, ")"); while (o > c && sub(/^\(/, "")) o--; while (c > o && sub(/\)$/, "")) c--; print "hand;" $0}'
   for fn in caller_pull caller_start caller_land; do
     fn_body "$CLIB" "$fn" | grep -vE '^[[:space:]]*#' | sed -E 's/^[a-z_]+\(\) \{//' |
-      grep -oE '\[ [^]]+ \]|caller_is [a-z]+|caller_(pull|start|land)' | sed -E "s/^/$fn;/"
+      grep -oE '\[ [^]]+ \]|caller_(pull|start|land)' | sed -E "s/^/$fn;/"
   done
   } | sort -u
 }

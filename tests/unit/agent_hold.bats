@@ -38,6 +38,14 @@ setup() {
   assert_equal "$(wc -l < "$SANDBOX/sync.log")" 2
 }
 
+@test "a hold file is written 0600, as the bash's mktemp left it" {
+  umask 022
+  "$HOLD" set arc-pod-docker --kind resource --by fleet-dispatch "pod docker"
+  local f
+  f="$(grep -rl '^resource: arc-pod-docker$' "$AGENT_HOLD_DIR")"
+  assert_equal "$(stat -c %a "$f")" 600
+}
+
 @test "set then check reports the hold and exits 1" {
   run "$HOLD" set unity-tests --by coordinator "96 C, too many editors"
   assert_success

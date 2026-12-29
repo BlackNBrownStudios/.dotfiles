@@ -161,6 +161,10 @@ fn run_resume(env: &Env, dry: bool, id: &str, project: &str, cmd: &str) -> i32 {
                 eprintln!("{TOOL}: {id}: its start target has ended and no queued item holds its row; the answer's release starts the row's next item, so nothing runs");
                 return 0;
             }
+            Live::Unread => {
+                eprintln!("{TOOL}: {id}: the queue could not be read for its start target; ask-resume --all retries it");
+                return 1;
+            }
         }
     }
     let shell = cmd.strip_prefix("run:").map(str::to_string);
@@ -530,6 +534,8 @@ enum Live {
     Cmd(String),
     /// The start target ended and no queued item holds its row: nothing runs.
     Gone,
+    /// The queue list could not be read: the ask stays resumable for `--all` to retry.
+    Unread,
 }
 
 /// A `run:` that starts an ended queue item, pointed at the item queued on that item's board row (a
@@ -555,7 +561,7 @@ fn live_start_item(cmd: &str, q: &dyn Queue) -> Live {
         return Live::Gone;
     }
     let Some(list) = q.queued() else {
-        return Live::Gone;
+        return Live::Unread;
     };
     let live = json::values(&list)
         .into_iter()
@@ -769,11 +775,15 @@ mod tests {
             queued: Some("{\"slug\":\"other\",\"row\":\"p:other\"}"),
         };
         assert_eq!(live_start_item(CMD, &none_on_row), Live::Gone);
+    }
+
+    #[test]
+    fn an_unreadable_queue_list_keeps_the_ask_for_a_retry() {
         let unread = Fake {
             show: Some(r#"{"state":"done","row":"p:ar-1"}"#),
             queued: None,
         };
-        assert_eq!(live_start_item(CMD, &unread), Live::Gone);
+        assert_eq!(live_start_item(CMD, &unread), Live::Unread);
     }
 
     #[test]

@@ -16,7 +16,8 @@ use std::process::Command;
 const LOW_CPU_WEIGHT: &str = "CPUWeight=1";
 
 /// The user units that are agent batch work: the tmux pane scopes, the agent session scopes
-/// (claude-acct scope) and the agentctl units, as `prefix*suffix` globs.
+/// (claude-acct scope) and the agentctl units, as `prefix*suffix` globs: lib/agent-units.sh
+/// AGENT_BATCH_UNITS for the bash readers, held equal by tests/unit/agent_units.bats.
 const BATCH_UNITS: &[(&str, &str)] = &[
     ("tmux-spawn-", ".scope"),
     ("agent-", ".scope"),
