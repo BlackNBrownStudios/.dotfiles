@@ -1,0 +1,16 @@
+[Unit]
+Description=Run the runner starts a runners hold skipped, once the hold lifts
+# Only an agent-store peer has the holds store (store-sync join writes this file).
+ConditionPathExists=%h/.agent/.sync/peer
+
+# A timer fire that a runners hold skips is never retried, so a nightly lane waited for its next night
+# (ar-11820). Any change to the holds store (agent-hold set, grant, release, or a store-sync pull of
+# another machine's release) starts one `agentctl catch-up`, which does nothing while a runners hold
+# stands. PathChanged= is an edge: a change that lands mid-run is dropped, and the run already read the
+# store as it is.
+[Path]
+PathChanged=%h/.agent/holds
+Unit=runners-catch-up.service
+
+[Install]
+WantedBy=default.target
