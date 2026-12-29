@@ -3,17 +3,14 @@
 //! it. Forgejo has no merge queue and no landing turns, so each base read is one fetch and one rev-list count. These
 //! were agent_land_forgejo.bats cases.
 
-use super::super::tests::scripted;
+use super::super::tests::{scripted, FJ_CHECKS as READ, HEAD};
 use super::super::{Gate, Land, Stop, EX_CONFLICT};
 use super::Up;
 use crate::test_util::calls::Script;
 
-const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 const GREEN: &str =
     r#"[{"state":"SUCCESS","name":"checks / test","context":"checks / test","detailsUrl":""}]"#;
 const PENDING_RED: &str = r#"[{"state":"FAILURE","name":"checks / lint","context":"checks / lint","detailsUrl":""},{"state":"PENDING","name":"checks / test","context":"checks / test","detailsUrl":""}]"#;
-/// The head's statuses read (`pr-head-checks`), once by the pre-check of a non-strict base and once per checks wait.
-const READ: &str = "pr-head-checks";
 /// How far HEAD is behind the base, read once per catch-up after the fetch.
 const BEHIND: &str = "git rev-list --count HEAD..origin/main";
 /// The pre-check's "is the head behind" read: rc 0 is current, 1 behind.

@@ -397,6 +397,14 @@ impl Land {
 mod tests {
     use super::*;
 
+    /// The head a scripted checkout holds.
+    pub const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+    /// A Forgejo head's checks read, as agent-core's statuses reading prints them.
+    pub const FJ_CHECKS: &str = "pr-head-checks";
+    /// The read of the head's workflow directories (has_workflows): only a head with one waits for a first run or an
+    /// outage.
+    pub const TREE: &str = "git ls-tree";
+
     /// A landing of PR 42 before its first step.
     pub fn landing() -> Land {
         let a = args::Args {

@@ -3,17 +3,12 @@
 //! agent-core `forge::api::checks` rows, whose newest post per context and run, paging and proxy retries are tested
 //! there. These were agent_land_forgejo.bats and agent_land_checks.bats cases.
 
-use super::super::tests::scripted;
+use super::super::tests::{scripted, FJ_CHECKS as READ, HEAD, TREE};
 use super::super::Land;
 use super::flow::checks_failed;
 use crate::test_util::calls::Script;
 
-/// The head's checks, as agent-core's statuses reading prints them.
-const READ: &str = "pr-head-checks";
-const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 const GREEN: &str = r#"[{"state":"SUCCESS","name":"checks / test","context":"checks / test","detailsUrl":"/o/r/actions/runs/2/jobs/0"}]"#;
-/// The tree read of a land that would refuse none (has_workflows).
-const TREE: &str = "git ls-tree";
 const RESET: &str = "curl: (56) Recv failure: Connection reset by peer\n";
 /// agent-core's error once the proxy refused every try of one call.
 const PROXY: &str = "forgejo.example: the proxy in front of Forgejo refused commits/0123456789abcdef0123456789abcdef01234567/statuses 4 times with a plain-text 403 \"Forbidden\", not Forgejo's (the CrowdSec bouncer in home-config apps/crowdsec: a banned IP, or a stale decision sync)\n";
