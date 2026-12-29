@@ -148,6 +148,14 @@ test("the main table draws the server's columns, order and sort under the tab's 
   assert.match(h, /placeholder="search the cut"/, "the main bar searches the cut");
 });
 
+test("a line of dim runs is a caption; one with a plain figure is body text", () => {
+  const a = answer();
+  a.page.push({ id: "budget", parts: [line(runOf("By group ", "dim"), runOf("ai $980 so far, $1,370 by month end"))] });
+  const h = show(a);
+  assert.match(h, /<div class="cline"><span class="muted">2 of 2 rows/, "the dim line under the table stays a caption");
+  assert.match(h, /<div class="cline cbody"><span class="muted">By group <\/span> ai \$980/, "a line with a figure is body text");
+});
+
 test("a head says its count and verdict in its tone; a section that folds keeps the reader's fold", () => {
   run("cost.open = {}");
   let h = show(answer());

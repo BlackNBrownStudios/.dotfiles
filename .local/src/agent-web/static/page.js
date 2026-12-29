@@ -89,7 +89,9 @@ function viewChart(c) {
 // A part, by its kind. Keys are the TUI's alone.
 function viewPart(p, open) {
   switch (p.kind) {
-    case "line": return `<div class="cline">${viewRuns(p.runs)}</div>`;
+    // A line of dim runs is a caption (one row at phone width); one that carries a plain figure
+    // is body text and may wrap.
+    case "line": return `<div class="cline${p.runs.every((r) => r.tone === "dim") ? "" : " cbody"}">${viewRuns(p.runs)}</div>`;
     case "tiles": return `<div class="kb-tiles roomy">` + p.tiles.map((t) =>
       tile(esc(shownFull(t.label)), esc(shownFull(t.value)), viewHue(t.hue), viewRuns(t.sub))).join("") + `</div>`;
     case "switch": return viewSwitch(p);
