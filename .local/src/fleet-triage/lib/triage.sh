@@ -37,7 +37,7 @@ upsert_split() {
 # for the key, so nothing new was written; named so a tripped watch with no row shows why (ar-8684).
 say_outbox() {
   local held
-  if held=$(grep -m 1 '^inboxed earlier' <<<"$2"); then say "$1: held, notes says '${held:0:100}': it has no new row: a line for it waits in the outbox or was turned away"
+  if held=$(grep -m 1 '^inboxed earlier' <<<"$2"); then say "$1: held, notes says '$held': it has no new row: a line for it waits in the outbox or was turned away"
   else say "$1: sent to the outbox, where inbox-triage files it"; fi
 }
 

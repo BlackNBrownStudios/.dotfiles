@@ -284,10 +284,12 @@ EOS
   assert_output --partial "triage: $cause ($key) has a fix its probe cannot read yet: no row"
   # no fix, and the board holds the row back: the pass says the whole key has no row
   : > "$ITEMS"
-  printf '#!/usr/bin/env bash\nif [ "$5" = add ] && [[ "$6" == *"trader-kalshi"* ]]; then echo "inboxed earlier: x"; exit 4; fi\nexec notes "$@"\n' > "$SANDBOX/bin/notes-held"
+  printf '#!/usr/bin/env bash\nif [ "$5" = add ] && [[ "$6" == *"trader-kalshi"* ]]; then echo "inboxed earlier: #from/fleet-bench $6"; exit 4; fi\nexec notes "$@"\n' > "$SANDBOX/bin/notes-held"
   chmod +x "$SANDBOX/bin/notes-held"
   BENCH_NOTES_CMD=notes-held run "$SUBJECT_TRIAGE" triage
   assert_output --partial "triage: $key has no open board row, so no red item yet"
+  # notes' own reply names the row, so it is said whole too: here the key ends past its 100th character
+  assert_output --partial "held, notes says 'inboxed earlier: #from/fleet-bench $key"
 }
 
 @test "triage: a cleared alert's row closes while the others stay" {
