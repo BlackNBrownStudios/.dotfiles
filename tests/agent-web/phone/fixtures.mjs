@@ -787,6 +787,10 @@ const CARD_ORDER = ids("ORDER");
 // The Overview (hub_core::cards::overview): each section's cards by cards::SECTION, here in ORDER, over the vitals and a Directory of two systems.
 const SECTION = new Map([...CARDS_RS.match(/pub const SECTION: &\[\(&str, &str\)\] = &\[([^\]]*)\]/)[1].matchAll(/\("(\w+)", "(\w+)"\)/g)].map((m) => [m[1], m[2]]));
 const overview = [["work", "Work"], ["agents", "Agents"], ["ops", "Ops"]].map(([site, title]) => ({ site, title, cards: CARD_ORDER.filter((t) => SECTION.get(t) === site).map(byTab) }));
+// /api/factory: hub_core::factory::definitions, the base and one project file merged over it.
+const factoryStage = (stage, worker, to, when) => ({ stage, worker, outputs: ["verdict"], routes: to ? [{ to, when }] : [], max_runs: stage === "build" ? 5 : null });
+const factoryRow = (project, hash, changes) => ({ project, file: project ? `projects/${project}.json` : "factory.json", hash, changes, stages: [factoryStage("plan", "planner: plan on claude, opus, effort high", "build", ""), factoryStage("build", "builder: build on claude, sonnet (floor sonnet), effort medium", "land", "verdict pr"), factoryStage("land", "the session before (agent-land)", "", "")], gates: [{ gate: "subtract", when: "" }, { gate: "review", when: "tier 3" }] });
+const factory = { errors: [], rows: [factoryRow(null, "a9f0bfa06a0c", []), factoryRow(pick(PROJECTS, 0), "0b1c2d3e4f50", [{ path: "stages.build.max_runs", base: "5", value: "3" }])] };
 const vital = (question, tone, part) => ({ question: shown("title", question), tone, parts: [shown("note", part)] });
 const vitals = { grafana: "", vitals: { head: shown("sub", "1 of 2 off target"), line: shown("note", "1 of 2 off target: Outcome"), all_ok: false, rows: [vital("Cost", "ok", "$12.54 per merged item"), vital("Outcome", "warn", "Oldest request 340h, limit 72h")] } };
 const systems = ["Photos", "Grafana"].map((name) => ({ name: shown("title", name), section: shown("title", "Ops"), host: `${name.toLowerCase()}.example`, url: `https://${name.toLowerCase()}.example` }));
@@ -794,7 +798,7 @@ const directory = { rows: systems, skipped: [], unlisted: [], table: { ...table(
 export const FIXTURES = {
   "/api/agents": [], "/api/asks/parked": { rows: [], table: { total: 0, shown: 0, state: "all", states: [], facets: [], columns: [], sort: "back", dir: "asc", page: 1, pages: 1, from: 0 } }, "/api/home/waiting": { count: home.needs.length, sessions: 0, href: "#home" }, "/api/session-options": { accounts: [] },
   "/api/home": home, "/api/overview": overview, "/api/vitals": vitals, "/api/directory": directory, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
-  "/api/tasks/queued": queue, "/api/flow": flow, "/api/flow/lanes": flowLanes, "/api/flow/stats": flowStats, "/api/tasks/backlog": candidates, "/api/queue/projects": PROJECTS.slice(0, 5),
+  "/api/tasks/queued": queue, "/api/flow": flow, "/api/flow/lanes": flowLanes, "/api/flow/stats": flowStats, "/api/factory": factory, "/api/tasks/backlog": candidates, "/api/queue/projects": PROJECTS.slice(0, 5),
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/tasks": tasks, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage, ...Object.fromEntries(Object.entries(projectLists).map(([k, v]) => [`/api/projects/${BIG_PROJECT.name}/lists/${k}`, v])),
   "/api/lanes": agentLanes, "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/sessions/snapshot": { down: false, text: shown("note", "up: nothing spun down") }, "/api/watch": watch, "/api/shepherd": shepherd,
   "/api/alerts": alerts, "/api/action": [...runnerRows, ...sentinelRows], "/api/infra": infra, "/api/jobs": jobs,
