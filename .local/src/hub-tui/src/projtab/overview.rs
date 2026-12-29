@@ -120,9 +120,9 @@ pub(super) fn overview(
     let mut t = Table {
         header: SYS_HEADER.to_vec(),
         rows: pg.systems.iter().map(sys_row).collect(),
-        keep: vec![0, 1, 4, 5, 7, 2, 6, 3],
-        right: vec![1, 2, 3, 4, 5, 6],
-        cap: vec![(7, 40)],
+        keep: vec![0, 1, 4, 6, 2, 5, 3],
+        right: vec![1, 2, 3, 4, 5],
+        cap: vec![(6, 40)],
         ..Default::default()
     }
     .fit(w, p.head());

@@ -228,15 +228,8 @@ pub fn read(
             _ => Part::new("Board row", "no board row"),
         }),
         epic.unwrap_or_else(|| Part::new("Epic", "no epic")),
-        plan_part(live, item.as_ref()),
     ];
-    parts.extend(phase_parts(live, item.as_ref()));
-    parts.extend([
-        worktree_part(live, item.as_ref()),
-        pr_part(&row, live, item.as_ref()),
-        ci_part(&row, live, item.as_ref()),
-    ]);
-    parts.extend(canary);
+    parts.extend(work_parts(&row, live, item.as_ref(), canary));
     parts.extend([
         spend_part(&row, budget.as_ref()),
         account_part(&row),
@@ -360,6 +353,25 @@ fn known(v: &Value) -> Option<&str> {
 fn plan_file<'a>(live: Option<&'a Value>, item: Option<&'a Item>) -> Option<&'a str> {
     live.and_then(|s| known(&s["plan_file"]))
         .or_else(|| item.and_then(|i| i.extra.get("plan")).and_then(known))
+}
+
+/// The parts of the work itself, in reading order: the plan and each open phase, the worktree, the
+/// PR and CI, then the canary verdict when the item has one.
+fn work_parts(
+    r: &SessionRow,
+    live: Option<&Value>,
+    item: Option<&Item>,
+    canary: Option<Part>,
+) -> Vec<Part> {
+    let mut parts = vec![plan_part(live, item)];
+    parts.extend(phase_parts(live, item));
+    parts.extend([
+        worktree_part(live, item),
+        pr_part(r, live, item),
+        ci_part(r, live, item),
+    ]);
+    parts.extend(canary);
+    parts
 }
 
 fn plan_part(live: Option<&Value>, item: Option<&Item>) -> Part {
