@@ -417,9 +417,13 @@ mod tests {
     /// verb and a pass gate one start the same way until the entry goes.
     #[test]
     fn the_bash_twins_of_the_start_settings_match() {
-        let temp = include_str!("../../../../lib/cpu-temp.sh");
+        let read = |rel: &str| {
+            std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel))
+                .unwrap()
+        };
+        let temp = read("../../lib/cpu-temp.sh");
         assert!(temp.contains(&format!(": \"${{FLEET_CRIT_TCTL:={CRIT_TCTL}}}\"")));
-        let entry = include_str!("../../../fleet-dispatch/fleet-dispatch");
+        let entry = read("../fleet-dispatch/fleet-dispatch");
         assert!(entry.contains("\nLANE_CACHE=\"$DIR/lane-cache\""));
         assert!(entry.contains(
             "\nITEM_SKIPS=\"${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/item-skips.tsv\""
