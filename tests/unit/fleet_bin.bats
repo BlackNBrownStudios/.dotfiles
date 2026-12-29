@@ -51,16 +51,25 @@ for n in sorted(b["name"] for b in tomllib.load(open(sys.argv[1], "rb"))["bin"])
   run "$co/.github/actions/fleet-bin/fleet-bin.sh" fronts
   assert_success
   assert_output .local/src/target/release/new-front
-  # main-fronts.yml checks out only .github/actions: the list comes from HEAD, not the working tree.
-  rm "$co/.local/src/fleet/Cargo.toml"
-  run "$co/.github/actions/fleet-bin/fleet-bin.sh" fronts
-  assert_success
-  assert_output .local/src/target/release/new-front
   printf '[package]\nname = "fleet"\n' >"$co/.local/src/fleet/Cargo.toml"
   git -C "$co" add -A && git -C "$co" commit -q -m none
   run "$co/.github/actions/fleet-bin/fleet-bin.sh" fronts
   assert_failure 1
   assert_output --partial 'no [[bin]] name read'
+}
+
+@test "fronts read the crate's Cargo.toml from HEAD, so main-fronts' sparse checkout of .github/actions lists them" {
+  local co="$BATS_TEST_TMPDIR/sparse"
+  git init -q -b main "$co"
+  mkdir -p "$co/.github/actions/fleet-bin" "$co/.local/src/fleet"
+  cp "$SUBJECT" "$co/.github/actions/fleet-bin/"
+  printf '[package]\nname = "fleet"\n\n[[bin]]\nname = "new-front"\npath = "a.rs"\n' >"$co/.local/src/fleet/Cargo.toml"
+  git -C "$co" add -A && git -C "$co" -c user.email=t@t -c user.name=t commit -q -m fronts
+  rm "$co/.local/src/fleet/Cargo.toml"
+  # The listed fronts are the check: the shell's own error on a missing file is not.
+  run --separate-stderr "$co/.github/actions/fleet-bin/fleet-bin.sh" fronts
+  assert_output .local/src/target/release/new-front
+  assert_success
 }
 
 @test "the key holds across a commit outside the inputs and moves on an input's change or arrival" {
