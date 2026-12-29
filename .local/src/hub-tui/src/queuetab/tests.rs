@@ -93,7 +93,7 @@ fn text_with(q: &Queue, v: &QueueView, c: Option<&Result<Candidates, String>>, w
 }
 
 /// Three ranked rows: an auto one with a verdict, a held auto one, a human-owned manual one. The
-/// heading and the fold hold the two agent rows, the agent backlog (`Candidates::backlog`).
+/// heading and the fold hold the two agent rows, never the human's.
 pub fn cands() -> Candidates {
     hub_core::queue::parse_candidates(concat!(
         r##"{"profile":"bnb","project":"shape-city","owner":"agent","key":"bar-17","text":"- [ ] fix the jump arc #high <!-- id:bar-17 -->","why":"due today, #high, beta","auto":true,"verdict":"dispatch","held":false}"##,
@@ -835,7 +835,7 @@ fn candidates_start_open_and_c_folds_them_to_their_counts_below_the_queue() {
         ..QueueView::default()
     };
     let s = text_with(&q, &shut, Some(&c), 200);
-    assert!(s.contains("+ CANDIDATES (2, 2 auto)  C opens"), "{s}");
+    assert!(s.contains("+ CANDIDATES (2 auto)  C opens"), "{s}");
     assert!(
         s.find("Sweep").unwrap() < s.find("CANDIDATES").unwrap(),
         "below the queue\n{s}"
@@ -853,7 +853,7 @@ fn candidates_start_open_and_c_folds_them_to_their_counts_below_the_queue() {
     stamped.written = Some(today.and_local_timezone(chrono::Local).unwrap().into());
     let s = text_with(&q, &shut, Some(&Ok(stamped)), 200);
     assert!(
-        s.contains("+ CANDIDATES (2, 2 auto)  as of 08:07  C opens"),
+        s.contains("+ CANDIDATES (2 auto)  as of 08:07  C opens"),
         "{s}"
     );
 }
@@ -865,7 +865,7 @@ fn open_candidates_list_ranked_rows_with_auto_or_man_and_held() {
     let v = QueueView::default();
     let s = text_with(&q, &v, Some(&c), 200);
     assert!(
-        s.contains("- CANDIDATES (2, 2 auto)  C folds, p promotes"),
+        s.contains("- CANDIDATES (2 auto)  C folds, p promotes"),
         "{s}"
     );
     let (a, b) = (line(&s, "bar-17"), line(&s, "ucp-408"));
@@ -893,7 +893,7 @@ fn open_candidates_list_ranked_rows_with_auto_or_man_and_held() {
     let many = hub_core::queue::parse_candidates(&many.join("\n"));
     let s = text_with(&q, &v, Some(&Ok(many)), 200);
     assert!(
-        s.contains("CANDIDATES (35, 0 auto)") && s.contains("+5 more"),
+        s.contains("CANDIDATES (0 auto)") && s.contains("+5 more"),
         "{s}"
     );
     assert!(s.contains("k-29") && !s.contains("k-30"), "{s}");

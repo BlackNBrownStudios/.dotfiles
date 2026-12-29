@@ -1155,7 +1155,7 @@ fn the_queue_tab_reads_candidates_and_p_promotes_through_fleet_dispatch() {
         !ran.iter().any(|c| c.contains("suggest")),
         "the snapshot is read, never a live suggest: {ran:?}"
     );
-    assert!(screen(&mut a, 160, 40).contains("- CANDIDATES (0, 0 auto)"));
+    assert!(screen(&mut a, 160, 40).contains("- CANDIDATES (0 auto)"));
     a.handle(Msg::Candidates(Ok(queuetab::tests::cands())));
     for _ in 0..4 {
         a.handle(key('j'));
