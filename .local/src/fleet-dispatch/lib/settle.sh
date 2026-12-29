@@ -125,7 +125,7 @@ claude_gone() {
 }
 
 # park_lapsed <ledger> -- exit 0 for a budget park (why=budget, fleet-shepherd's checkpoint) older than
-# DISPATCH_ORPHAN_HOURS. Every other park has an owner that resumes it (preempt and pr by fleet-dispatch,
+# DISPATCH_ORPHAN_HOURS. Every other park has an owner that resumes it (pr by fleet-dispatch,
 # human and park by a person's own unpark), but a budget park waits for an unpark by name after one page,
 # so an unanswered one held its item running with no Claude for good: ar-5774 from 2026-11-25 05:35 until
 # the human requeued it by hand on 11-30 (ar-7078). Lapsed, its Claude reads as gone and the item settles
@@ -947,8 +947,6 @@ reap_steps() {
 reap_sweep() {
   # A stuck marker no pass has rewritten in a day is an item that settled (reap_stuck).
   [ ! -d "$DIR/stuck" ] || find "$DIR/stuck" -type f -mmin +1440 -delete 2>/dev/null
-  # A preempt marker past the rest window no longer spares its session (preempted_lately).
-  [ ! -d "$DIR/preempted" ] || find "$DIR/preempted" -type f -mmin +"${DISPATCH_PREEMPT_REST}" -delete 2>/dev/null
   # A re-post's record outlives any pass that could still find a row on its cancelled ask, an archive try any review its item sits in (reap_archive).
   find "$DIR/reposed" "$DIR/archived" -type f -mtime +30 -delete 2>/dev/null
   return 0

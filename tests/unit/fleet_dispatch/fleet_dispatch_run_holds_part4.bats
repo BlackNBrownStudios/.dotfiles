@@ -139,7 +139,6 @@ load 'fleet_dispatch_run_holds'
   kick_yields() { return 1; }
   acct_rows() { echo '{}'; }
   start_units() { :; }
-  preempt_pick() { return 1; }
   pick_stop() { echo "$PICK_WHY" > "$SANDBOX/stop.why"; }
   # The pick of w-1 (a worker's) keeps the units urgent-1 waits on: the pool after it holds urgent-1, not held-1.
   start_item_prep() { printf '%s\n' "$pool" > "$SANDBOX/pool.$1"; return 1; }

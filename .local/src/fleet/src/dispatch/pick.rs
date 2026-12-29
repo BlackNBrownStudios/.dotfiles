@@ -6,8 +6,8 @@
 //! with fleet workers to go to or on the trainee floor, its own pace (`var self_pace`, empty while
 //! open). An item whose run was OOM-killed here is never placed here (`oom:`, ar-9741). With no row
 //! taking it, the wait is this machine's: its units or memory, its pace, then what it lacks (holds).
-//! The first urgent item or fresh ask waiting only on run units keeps the free ones (the reserve,
-//! which preempt may make room for): a later item that would use them waits too, or a stream of light
+//! The first urgent item or fresh ask waiting only on run units keeps the free ones (the reserve):
+//! a later item that would use them waits too, or a stream of light
 //! items starves a heavy one.
 //!
 //! Its `fleet-dispatch store` op, with the machine table on stdin (place_store in hosts.sh) and the

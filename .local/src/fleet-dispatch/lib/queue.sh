@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/queue.sh: Picks which queue items a pass starts, in order, including preemption of runner sessions and the per-item start.
+# fleet-dispatch lib/queue.sh: Picks which queue items a pass starts, in order, and the per-item start.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # runs_now <item json> -- the item is urgent or a fresh ask (ASK_JQ).
@@ -202,7 +202,7 @@ start_round_pick() {
   return "$rc"
 }
 
-# round_picks -- start_round_pick's picks, in the round it opened. A later pick reads only its pool, the items behind the last pick and the one it reserved units for (PICK_RESERVED): pick_item takes the first item nothing holds, and a round only takes units, slots and account room until it launches, so each item ahead of a pick stays held until the next round reads them all again; with nothing pending, the pick that ends the round reads every item, so pick_stop names them all (after a park, preempt_pick, the items ahead of the reserved one wait a round). Why: each pick re-read every held item, so an 11-pick round spent 463 s picking (round-steps pick p90 166 s, 2026-12-23, ar-11624).
+# round_picks -- start_round_pick's picks, in the round it opened. A later pick reads only its pool, the items behind the last pick and the one it reserved units for (PICK_RESERVED): pick_item takes the first item nothing holds, and a round only takes units, slots and account room until it launches, so each item ahead of a pick stays held until the next round reads them all again; with nothing pending, the pick that ends the round reads every item, so pick_stop names them all. Why: each pick re-read every held item, so an 11-pick round spent 463 s picking (round-steps pick p90 166 s, 2026-12-23, ar-11624).
 round_picks() {
   local START_PENDING=0 rc i PICK_ACCT_ROWS='' pool=$items
   # A kick's serve beside its round's launches (kick_serve): each launch still running is a pick of this round on
@@ -218,13 +218,12 @@ round_picks() {
     fi
     if ! pick_item "${pool:-$items}"; then
       # A pick that fails with launches pending launches them first: the next round picks against what they
-      # freed or took (a serve's, beside its round's launches: cmd_kick's next round, as start_items ends a serve). A park (preempt_pick) reads the live units, which a pending launch is not in yet, nor a
-      # round's launch still running beside a kick's serve (LAUNCHING_N).
+      # freed or took (a serve's, beside its round's launches: cmd_kick's next round, as start_items ends a serve).
       if [ $(( START_PENDING + ${LAUNCHING_N:-0} )) -gt 0 ]; then   # mechanism: no serve is none launching
         [ "$START_PENDING" -gt 0 ] || say "kick: $PICK_WHY beside the $LAUNCHING_N launching, the next round reads it with them done"
         return 0
       fi
-      { [ "${pool:-$items}" != "$items" ] && pick_item "$items"; } || { PICK_ACCT_ROWS=''; rm -f "${CLAUDE_ACCT_BASE:-/nonexistent}"; preempt_pick || { pick_stop; return 1; }; }   # a pool's failed pick reads every item first; a park frees an account: its pick reads the room, inputs too, afresh
+      { [ "${pool:-$items}" != "$items" ] && pick_item "$items"; } || { pick_stop; return 1; }   # a pool's failed pick reads every item first
     fi
     items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
     pool=$(jq -sc --arg s "$(jq -r .slug <<<"$PICKED")" --arg r "$(jq -r '.slug // ""' <<<"${PICK_RESERVED:-null}")" '(map(.slug) | index($s)) as $k | to_entries[] | select(.value.slug != $s and ($k == null or .key > $k or .value.slug == $r)) | .value' <<<"$pool")
@@ -541,7 +540,7 @@ start_failed_end() {
 
 # pick_item <item json lines> -- PICKED is the first item that has a place and nothing holds, PLACE_HOST its place
 # (empty: a start here), or rc 1 with the reason in PICK_WHY when every one is held; PICK_RESERVED is the first urgent
-# item or fresh ask waiting only on run units, whose free units a later item may not take (preempt_pick may make room),
+# item or fresh ask waiting only on run units, whose free units a later item may not take,
 # and PICK_FULL is 1 when units alone held them all. The pick is the store op pick-item (fleet src/dispatch/pick.rs,
 # which says what holds an item and in what order); this shell reads what it reads from the pass's own state first:
 # the account room (acct_room, for the route of each item's harness), this machine's row, and its pace (SELF_PACE,
@@ -571,130 +570,8 @@ pick_item() {
   return "${f[0]}"
 }
 
-# preempt_victims <units> -> "<slug> <server> <session>" for each runner session (`by` dispatch, a
-# Claude on this machine, neither urgent nor a fresh ask): those whose weight alone covers <units> run units first, then
-# the rest (a heavy urgent item among light sessions takes one a pass, the reserve keeping what each
-# frees); within each, lowest priority first, then the newest start. A hand or restored session is
-# never one, nor another fleet worker's (park is local; one here under its own name is local), nor another harness's (park exits a Claude), nor
-# one preempted in the last DISPATCH_PREEMPT_REST minutes (preempted_lately, in preempt_for).
-preempt_victims() {
-  active_items | dispatch_store preempt-victims --units "$1" --me "${FLEET_HOST:-}" --now "$(date +%s)" --fresh-h "$DISPATCH_ASK_FRESH_H" 2>/dev/null
-  return 0
-}
-
-# preempted_lately <slug> -- preempt_for parked <slug> in the last DISPATCH_PREEMPT_REST minutes: the
-# mtime of its $DIR/preempted/<slug> marker, written at the park. The run log's wording or a rotate of
-# it cannot reset the rest window (ar-3470); reap prunes a marker past the window.
-preempted_lately() {
-  [ "${DISPATCH_PREEMPT_REST}" -gt 0 ] 2>/dev/null && [ -f "$DIR/preempted/$1" ] || return 1
-  [ -n "$(find "$DIR/preempted/$1" -mmin -"$DISPATCH_PREEMPT_REST" 2>/dev/null)" ]
-}
-
-# preempt_for <item json> -- park one runner session (preempt_victims) so the urgent item or fresh ask fits
-# this machine's run units (UNITS_FREE). claude-acct park refuses a session mid-turn, so a busy one
-# waits for the next pass and the next one in line is tried now; it never kills a turn. One park a
-# pass (PREEMPTED). A dry run names the victim it would park and parks nothing. Rc 0 once one is parked.
-preempt_for() {
-  [ "${PREEMPTED:-0}" = 0 ] || return 1
-  local slug need free v server sess out tried=0 kind
-  slug=$(jq -r .slug <<<"$1") kind=$(runs_now_label "$1")
-  need=$(dispatch_store item-units <<<"$1")
-  free=${UNITS_FREE:-0}; [ "$free" -ge 0 ] || free=0
-  [ "$need" -gt "$free" ] || return 1
-  while read -r v server sess sids; do
-    [ -n "$sess" ] || continue
-    ! parked "$sess" "$sids" && session_live "$sess" "$server" || continue
-    if preempted_lately "$v"; then say "preempt spares $v: preempted under ${DISPATCH_PREEMPT_REST}m ago"; continue; fi
-    tried=1
-    if [ "$DRY" = 1 ]; then say "would preempt $v ($server/$sess) for $kind $slug"; return 1; fi
-    if out=$(claude-acct park "$server/$sess" --why preempt --for "$slug" 2>&1); then
-      PREEMPTED=1
-      { mkdir -p "$DIR/preempted" && : > "$DIR/preempted/$v"; } 2>/dev/null \
-        || logline "preempt marker for $v not written: $v gets no ${DISPATCH_PREEMPT_REST}m rest"
-      say "preempted $v ($server/$sess) for $kind $slug"
-      logline "preempted $v ($server/$sess) for $kind $slug"
-      return 0
-    fi
-    out=$(tail -n 1 <<<"$out" | sed 's/^claude-acct: park [^ ]*: //')
-    say "preempt waits: $v: $out"
-    logline "preempt waits: $v: $out"
-  done < <(preempt_victims $(( need - free )))
-  [ "$DRY" = 1 ] || [ "$tried" = 1 ] || say "preempt: no runner session to park for $kind $slug"
-  return 1
-}
-
-# preempt_pick -- pick_item left the first urgent item or fresh ask waiting only on run units (PICK_RESERVED):
-# park a victim for it (preempt_for), re-read the units, and pick that item alone, so the units the
-# park freed go to it and to no item ahead of it. Rc 1, with pick_item's PICK_WHY kept, when nothing parks.
-preempt_pick() {
-  # A park frees units here, so while this machine's own pace holds (the gate let the pass on for an
-  # open worker) it would interrupt a session for a start that cannot run here.
-  [ -n "${PICK_RESERVED:-}" ] && [ -z "$(machine_why)" ] && preempt_for "$PICK_RESERVED" || return 1
-  PREEMPT_PARKED=1
-  own_room
-  pick_item "$PICK_RESERVED"
-}
-
-# preempt_items -> with preempt on, the runnable urgent items and fresh asks (runs_now),
-# in queue order: what a pass at full run units goes on to pick (preempt_pick) instead of
-# stopping there. rc 1, said on stderr, when the queue cannot be read.
-preempt_items() {
-  local q; q=$(queued_items) || { echo "preempt_items: the queue's runnable items could not be read" >&2; return 1; }
-  # bounded: now and h are each one integer
-  jq -c --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
-    select(runs_now($now; $h))' 2>/dev/null <<<"$q"
-  return 0
-}
-
 # parked_by <why> -> "<parked epoch>\t<ledger path>" for each park ledger of that owner, oldest park first.
 parked_by() { dispatch_store parked-by --dir "$PARKED_DIR" "$1"; }
-
-# unpark_preempted -- resume the sessions preempt_for parked (ledger why=preempt), oldest park first,
-# while their run units fit beside the ones the first urgent item or fresh ask that waits to preempt
-# (preempt_items) needs. An ask the gate (account room) or this machine's own
-# pace (machine_why) holds keeps none, since the pass would not start it or preempt for it (cmd_run,
-# preempt_pick): any runnable ask used to hold every victim, up to DISPATCH_ASK_FRESH_H (ar-3467). A
-# budget (why=budget), agent (why=park) or human (why=human) park is never this pass's to resume, and a PR
-# wait (why=pr) is unpark_pr_waits'. It runs before a pass picks, so a victim gets
-# its units back ahead of any new start; a dispatch hold holds it too.
-unpark_preempted() {
-  local ledgers f free key sess server w units out items urgent keep=0 held first UNITS_FREE
-  ledgers=$(parked_by preempt)
-  [ -n "$ledgers" ] || return 0
-  ! stage_held dispatch >/dev/null || return 0
-  urgent=$(preempt_items) || { say "unpark: the queue's runnable items could not be read, so no preempted session resumes this pass"; return 0; }
-  if [ -n "$urgent" ]; then
-    first=$(head -n 1 <<<"$urgent")
-    # Hosts are probed later (pass_room), so gate cannot drop this machine's pace for an open worker;
-    # machine_why is read as preempt_pick reads it. An unreadable source is no hold here: a failed read
-    # keeps the units, as a gate keeps a start.
-    held=$(gate); [ -n "$held" ] || held=$(machine_why)
-    case $held in *unreadable*) held='' ;; esac
-    if [ -z "$held" ]; then keep=$(dispatch_store item-units <<<"$first")
-    else
-      held="unpark keeps no run units for $(runs_now_label "$first") $(jq -r .slug <<<"$first"): $held"
-      say "$held"
-    fi
-  fi
-  own_room; free=$(( UNITS_FREE - keep ))
-  items=$(item_sessions)
-  while IFS=$'\t' read -r _ f; do
-    key=${f##*/}
-    sess=$(sed -n '/^session=/{s///p;q;}' "$f"); server=$(sed -n '/^server=/{s///p;q;}' "$f")
-    w=$(awk -F'\x1f' -v v="$server" -v s="$sess" '$2 == v && $3 == s { print $8; exit }' <<<"$items")
-    units=$(weight_units "${w:-light}")
-    [ "$units" -le "$free" ] || break
-    if [ "$DRY" = 1 ]; then say "would unpark $key"; free=$(( free - units )); continue; fi
-    wake_take preempt "$key" || { say "unpark $key $WAKE_REFUSED"; break; }   # a bulk wake; the rest wait for a later pass
-    if out=$(claude-acct unpark "$key" 2>&1); then
-      say "unparked $key"
-    else
-      out=$(tail -n 1 <<<"$out"); say "unpark $key failed: $out"; continue
-    fi
-    free=$(( free - units ))
-  done <<<"$ledgers"
-  return 0
-}
 
 # start_run <cmd_start args> -- cmd_start with its stderr kept: replayed when it returns (not live: a start is seconds), and its last three lines (the wrapper's and what a child printed before it) in START_CAUSE, so a pass that could not start an item names the cause in its FAILED reason (activity.log, the outcome) and not only in a journal line a silent return never wrote (ar-3995). Empty when it said nothing.
 start_run() {

@@ -394,7 +394,7 @@ CANARY_JQ='def canary_item: (.from // "") == "canary";'
 # shellcheck source=../src/fleet-dispatch/canary-return.sh
 . "$HERE/../src/fleet-dispatch/canary-return.sh"   # canary_return
 
-# ASK_JQ: HUMAN_ASK_JQ (fresh_ask, human_ask: lib/human-ask.sh) plus `runs_now`, what preempts and reserves
+# ASK_JQ: HUMAN_ASK_JQ (fresh_ask, human_ask: lib/human-ask.sh) plus `runs_now`, what reserves
 # run units: urgent, or a fresh ask.
 # shellcheck disable=SC2016
 ASK_JQ="$HUMAN_ASK_JQ"'
@@ -473,8 +473,6 @@ FLOOR_SHUT=10
 # session runs. The start is `agentctl start <runner> --no-block -- <args>`; the runner's own ledger line
 # (agentctl's runs.jsonl, written when the run stops) closes the item, in reap_jobs: WORKED and NOOP close it
 # ok, any other word failed. No process watches the run, so a dispatch restart orphans nothing.
-
-# --- preempt: an urgent item or fresh ask waiting only on run units takes them from a runner session
 
 # --- fleet workers (fleet-hosts.sh): where a pass may place a session besides this machine --------
 
