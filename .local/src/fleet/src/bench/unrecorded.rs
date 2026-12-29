@@ -1,15 +1,21 @@
 //! unrecorded_model_share, a KPI read off the models report (`store unrecorded-kpi`): how much of the window ran on a model nothing recorded.
 
-use super::kpi::round_to;
+use super::kpi::ratio;
+use super::kpi_why::{read, windows_of, Read};
 use crate::json::Value;
 
 /// unrecorded_model_share: the `unrecorded` pairing's done and returned items, canaries apart,
 /// over every pairing's: an item a model ran whose model no start or add stamped and no session
 /// outcome row names. 7d reads the models window `j` and 28d the 28-day report `wide` (null when
-/// it is unread or empty); n is the 7d window's. An empty 7d window gives no key, so the row reads `-`.
+/// it is unread or empty); n is the 7d window's. A null says why.
 pub fn unrecorded_share(j: &Value, wide: &Value) -> Value {
-    let share = |j: &Value| {
-        let models = j.at("models").items();
+    let share = |j: &Value, days: &str| -> (Read, f64) {
+        let Value::Arr(models) = j.at("models") else {
+            return (
+                Err(format!("unread: the {days} fleet-bench models report")),
+                0.0,
+            );
+        };
         let n = |r: &Value| {
             ["done", "returned"]
                 .iter()
@@ -22,22 +28,12 @@ pub fn unrecorded_share(j: &Value, wide: &Value) -> Value {
             .filter(|r| r.at("model").as_str() == Some("unrecorded"))
             .map(n)
             .sum();
-        (all != 0.0).then(|| (lost / all, all))
+        (read(ratio(lost, all), "no item done or returned"), all)
     };
-    let Some((s7, all)) = share(j) else {
-        return Value::Obj(Vec::new());
-    };
-    Value::Obj(vec![(
-        "unrecorded_model_share".into(),
-        Value::Obj(vec![
-            ("7d".into(), round_to(s7, 3)),
-            (
-                "28d".into(),
-                share(wide).map_or(Value::Null, |(s, _)| round_to(s, 3)),
-            ),
-            ("n".into(), Value::Num(all)),
-        ]),
-    )])
+    let (d7, all) = share(j, "7-day");
+    let mut o = windows_of(d7, share(wide, "28-day").0);
+    o.push(("n".into(), Value::Num(all)));
+    Value::Obj(vec![("unrecorded_model_share".into(), Value::Obj(o))])
 }
 
 #[cfg(test)]
@@ -58,14 +54,14 @@ mod tests {
             unrecorded_share(&d7, &d28).to_json(),
             r#"{"unrecorded_model_share":{"7d":0.75,"28d":0.25,"n":4}}"#
         );
-        // an unread 28d report reads 28d null; an empty 7d window gives no key
+        // an unread report and an empty window read apart
         assert_eq!(
             unrecorded_share(&d7, &Value::Null).to_json(),
-            r#"{"unrecorded_model_share":{"7d":0.75,"28d":null,"n":4}}"#
+            r#"{"unrecorded_model_share":{"7d":0.75,"28d":null,"why":{"28d":"unread: the 28-day fleet-bench models report"},"n":4}}"#
         );
         assert_eq!(
             unrecorded_share(&v(r#"{"models":[]}"#), &d28).to_json(),
-            "{}"
+            r#"{"unrecorded_model_share":{"7d":null,"28d":0.25,"why":{"7d":"no item done or returned"},"n":0}}"#
         );
     }
 }

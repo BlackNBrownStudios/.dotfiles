@@ -10,8 +10,7 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee floor: a diff waiting past DISPATCH_TRAINEE_REVIEW_HOURS files the batch short of review_batch; one under it does not" {
   trainee_ready
   acct "main:ok"
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
   local lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":5,"reviewer":"opus","reviewer_model":"opus"}'
   for s in w-1 w-2; do
@@ -35,11 +34,10 @@ load 'fleet_dispatch_run_trainee'
 }
 
 
-@test "trainee floor: a trainee PR's queued lander starts past the pace target, one trainee review live at a time" {
+@test "trainee floor: a trainee PR's queued lander starts on the floor, one trainee review live at a time" {
   trainee_ready
   acct "main:ok"
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
   local s lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":5,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"}'
   trainee_lander() {
@@ -74,8 +72,8 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee floor: a waiting row whose fix landed on main since its trainee's base is dropped as done, not left in review (ar-9100)" {
   trainee_ready
   acct "main:ok"
-  export ACCT_FLEET_CAP=6 GIT_ALLOW_PROTOCOL=file
-  fleet_state 8
+  run_room 1
+  export GIT_ALLOW_PROTOCOL=file
   local g="$SANDBOX/repos/game" d="$HOME/.local/state/agentctl/dispatch/trainee" base it b s t
   git init -q --bare "$SANDBOX/o/game.git"
   git -C "$g" remote add origin "$SANDBOX/o/game.git"
@@ -117,23 +115,23 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: a queued pick route refuses gives way to the next row the harness can start, and a queued row with an open PR is never offered (ar-11528)" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
+  run_room 1
   # One trainee pair, held from the menu class: route refuses it a menu row, as it refused nim ar-10762 46 times in 27 hours.
   export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"reviewer":"opus","reviewer_model":"opus"}'
   export LANE_HELD=gotrain:glm LANE_HELD_WHEN=menu
-  fleet_state 8
   # A land retry (its PR open) and three held rows lead the queue, more than any fixed count of tries; f-ok, last, is one the pair takes.
-  agent-queue add --project game --slug f-pr --priority urgent --tags tier1 "Fix the save label #pts/1" >/dev/null
-  agent-queue set f-pr "pr=o/game#9" pr_owner=land mode=oneshot >/dev/null
+  # The queue orders one second's items by slug, so e-pr leads whether or not the clock ticks between the adds.
+  agent-queue add --project game --slug e-pr --priority urgent --tags tier1 "Fix the save label #pts/1" >/dev/null
+  agent-queue set e-pr "pr=o/game#9" pr_owner=land mode=oneshot >/dev/null
   for s in f-held f-held2 f-held3; do agent-queue add --project game --slug "$s" --priority urgent --tags tier1 "Fix the menu title of $s #pts/1" >/dev/null; done
   agent-queue add --project game --slug f-ok --priority low --tags tier1 "Fix the save border #pts/1" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --regexp 'started queue item f-ok on gotrain \(glm\), a trainee run .*, on the trainee floor'
   # The other-source pass may start these rows on codex; the trainee takes none of them.
-  refute_output --regexp 'started queue item f-(pr|held[0-9]*) on gotrain'
+  refute_output --regexp 'started queue item (e-pr|f-held[0-9]*) on gotrain'
   # The harness started a row, so the floor names neither row as a cause: no slug heads its line pass after pass.
-  ! grep -qE 'f-(pr|held[0-9]*)' "$FLEET_DISPATCH_DIR/trainee-floor.jsonl" 2>/dev/null || fail "the floor still names a row it passed over: $(cat "$FLEET_DISPATCH_DIR/trainee-floor.jsonl")"
+  ! grep -qE '(e-pr|f-held[0-9]*)' "$FLEET_DISPATCH_DIR/trainee-floor.jsonl" 2>/dev/null || fail "the floor still names a row it passed over: $(cat "$FLEET_DISPATCH_DIR/trainee-floor.jsonl")"
 }
 
 # 2026-12-22: ar-11188 and ar-11156, approved and waiting on CI with open_pr: set, held agy-claude at max_waiting and
@@ -141,8 +139,7 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee floor: an approved diff whose PR waits on CI counts toward neither max_waiting nor the next batch, and its batch holds none" {
   trainee_ready
   acct "main:ok"
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
   local s b lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_waiting":3,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"}'
   for s in a-1 w-2 w-3; do

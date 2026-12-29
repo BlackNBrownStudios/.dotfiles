@@ -170,7 +170,9 @@ fn file_outcome(id: &str, it: &Value, outcome: &str, why: &str, cause: &str) -> 
     run(&log, &Opt::silent()).ok() && run(&words, &Opt::silent()).ok()
 }
 
-/// The row back on the normal queue on claude, the note saying why.
+/// The row back on the normal queue on claude, the note saying why. The reject is the trainee run's
+/// rating, so its approval record goes (review_fix, trainee_run): the row Claude lands next is no
+/// approved diff, and its close rates no trainee run ok (agent-queue move, trainee_outcome; ar-11913).
 fn requeue(slug: &str, note: &str, cause: &str, end: &str) -> bool {
     let note = format!("note={note}");
     let set = [
@@ -180,6 +182,8 @@ fn requeue(slug: &str, note: &str, cause: &str, end: &str) -> bool {
         "model=",
         "pin=",
         "routed=",
+        "review_fix=",
+        "trainee_run=",
         &note,
     ];
     let mut moved = vec!["move", slug, "queued"];

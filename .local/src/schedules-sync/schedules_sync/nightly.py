@@ -272,7 +272,7 @@ def tag_runs(repo, paths, last, out, spent=lambda: False):
 def release_paths(pmap, repo):
     """The workflow files whose runs release <repo> (owner/name), from each project-map tracker
     with that GitHub slug: its `buildWorkflows`, and each `deployWorkflows` file mapped to targets
-    (a string value says why the file deploys nothing), as release-legacy-archive reads them."""
+    (a string value says why the file deploys nothing)."""
     out = set()
     for t in (pmap.get("trackers") or {}).values():
         if isinstance(t, dict) and str(t.get("github") or "").lower() == repo.lower():

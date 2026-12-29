@@ -329,7 +329,6 @@ pub const TABS: [Tab; 15] = [
             "table",
             "sections",
             "burn",
-            "allowance",
             "consumers",
             "cpu",
             "tokens",
@@ -349,7 +348,7 @@ pub const TABS: [Tab; 15] = [
             Inner {
                 id: "limits",
                 title: "Limits",
-                sections: &["burn", "allowance", "consumers", "cpu"],
+                sections: &["burn", "consumers", "cpu"],
             },
             Inner {
                 id: "tokens",
@@ -661,9 +660,8 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     // Costs' Models inner tab is Tokens: it holds where the tokens go and what Langfuse sees,
     // while the per-model table is Spend's model cut (P15 of how-comd-hwen-iopen-stateless-quill).
     ("costs", "models", "costs", "tokens"),
-    // Costs' Pace config table, and the form and schedule of its Allowance: every pace number is a
-    // Settings row now, edited there; Limits keeps the burn, what the allowance lets through and a
-    // link (2026-11-30, P2 of settings-page.md).
+    // Costs' Pace config table: every pace number is a Settings row, edited there; Limits keeps the
+    // burn (2026-11-30, P2 of settings-page.md).
     ("costs", "pace", "settings", "settings"),
     // Settings' Intake, Projects and Apps groups, each its own inner tab under the Fleet strip
     // (2026-12-01, P2 of let-do-a-pass-dapper-forest.md): the old anchors open it.

@@ -13,7 +13,7 @@ use super::base::Up;
 use super::{outage, place, Gate, Knobs, Land};
 use crate::land::gate::ctx::{cut, last, run, Ctx};
 use crate::land::gate::{
-    die, fail, handoff, hold, item, overlay, pin, quarantine, review, split, tree, validate,
+    die, fail, handoff, hold, item, overlay, pin, quarantine, review, split, tree, validate, Stop,
 };
 use crate::land::plumb::lastline;
 use crate::queue::planscan::realpath_m;
@@ -420,7 +420,12 @@ impl Land {
         hold::gate(&self.c)?;
         pin::gate(&self.c)?;
         quarantine::gate(&self.c)?;
-        validate::gate(&mut self.c)?;
+        if let Err(stop) = validate::gate(&mut self.c) {
+            if matches!(&stop, Stop::Fail(step, _) if *step == "protected") {
+                self.unarm();
+            }
+            return Err(stop);
+        }
         if self.c.outage {
             self.outage_note()?;
         }
@@ -464,6 +469,23 @@ impl Land {
         self.c.landed = true;
         println!("merge: #{} MERGED at {}", self.c.pr, cut(&self.c.head));
         self.rerun_if_moved()
+    }
+
+    /// The protected-file gate asked or held the PR: its auto-merge comes off and its queue entry out now, whoever set
+    /// them (an earlier run, a push GitHub queued), so nothing merges it before the human's yes (ar-11521).
+    fn unarm(&mut self) {
+        if self.c.pr_ref.is_empty() || !self.may_queue() {
+            return;
+        }
+        // Out of the queue first: pr-disarm leaves a queued PR alone.
+        if !self.dequeue() {
+            eprintln!(
+                "agent-land: #{} may still be in the merge queue (ar-11521)",
+                self.c.pr
+            );
+        }
+        let r = self.queue_op("pr-disarm", &[]);
+        print!("{}", r.out);
     }
 
     /// One `pr-merge` op: the enqueue (or the direct merge) and the queue's wait, handed off at HANDOFF seconds.

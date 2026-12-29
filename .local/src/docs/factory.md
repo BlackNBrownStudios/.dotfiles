@@ -1,8 +1,8 @@
 # The factory definition
 
-One definition says how work moves through the factory: the stages, the worker each runs on, the rules that route between them and the merge gates. It is `~/.config/agentctl/factory/factory.json` in the private overlay, read only by `agent_core::factory` (`.local/src/agent-core/src/factory.rs`).
+One definition says how work moves through the factory: the pipeline of states and arrows, the stages, the worker each runs on, the rules that route between them and the merge gates. It is `~/.config/agentctl/factory/factory.json` in the private overlay, read only by `agent_core::factory` (`.local/src/agent-core/src/factory.rs`).
 
-**Nothing runs from it yet.** The definition states what dispatch and agent-land do today. The plan's later phases (epic ar-11655) switch each of them to read it and delete the code it replaces. Until a part is switched, an edit to it changes no behavior. `max_runs` is the one value with no counterpart in today's code, which has no limit.
+**Nothing runs from it yet.** The definition states what dispatch and agent-land do today. The plan's later phases (epic ar-11655) switch each of them to read it and delete the code it replaces. Until a part is switched, an edit to it changes no behavior. `max_runs` is the one value with no counterpart in today's code, which has no limit. The `pipeline` part holds the same flow as `flow.json` while that file's readers move to it (P2, ar-11657); the last step deletes `flow.json`.
 
 ## Commands
 
@@ -18,6 +18,7 @@ To check an edit before it lands: `AGENT_FACTORY_DIR=<worktree>/.config/agentctl
 
 | Part | Holds |
 | --- | --- |
+| `pipeline` | The states work sits in, the arrows between them (each switched by its `hold`, one agent-hold resource), the loops back and the exits out, with the ledger names each one counts; what each word means is `~/.config/agentctl/ARCHITECTURE.md` "Words". Only the base sets it: the fleet runs one flow |
 | `entry` | The rules that pick the stage a new item starts at |
 | `stages` | Each stage's `worker` and `prompt`, the `outputs` (verdicts) it can end on, the `to` rules that route them, and `max_runs`, the most times one item may run it |
 | `workers` | `role` (a file in `roles/`), `harness` (a key of `harnesses.json`), `model`, `floor` and `effort`; `auto` lets the system pick, and `floor` is the lowest lane `model-lane` may pick |
@@ -47,7 +48,8 @@ Rules are read in order and the first that matches wins. A rule holds when every
 
 An invalid definition is an error that names the file and the fault, never a default. The loader refuses:
 
-- an unknown field, stage, worker, prompt, role, harness or gate;
+- an unknown field, stage, worker, prompt, role, harness or gate (inside `pipeline`, a field the loader does not type is kept for the reader that uses it, such as the ledger's);
+- a `pipeline` in a project file, or one a view cannot draw: no states, a state, arrow, loop or exit with no id, an arrow that feeds no state, or one loop or exit id twice;
 - a definition where `hold`, `pin`, `quarantine`, `protected` or `redmain` is missing after `checks`, or has a `when`, or where `checks` is not there exactly once. Why: these gates are safety, so config can add to them and never drop them;
 - a stage nothing reaches, or one that never reaches `done`;
 - a loop with no `max_runs` on any of its stages;

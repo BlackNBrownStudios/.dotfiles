@@ -598,6 +598,71 @@ EOS
   refute_line --partial "$WT_ROOT/repo-agent-1" < <(git -C "$MAIN" worktree list)
 }
 
+@test "reap holds the slot's claim while it removes the tree, so a new beside it cuts another slot (ar-11282)" {
+  # A closing session's reap removed an idle tree that a dispatch start had just picked to recycle, and the
+  # start failed "could not reset idle worktree". A git wrapper parks the reap in its worktree remove.
+  make_repo
+  add_wt repo-agent-1
+  local real st="$HOME/.local/state/wt"
+  real=$(command -v git)
+  mkdir -p "$SANDBOX/gitbin"
+  mkfifo "$SANDBOX/at-remove" "$SANDBOX/go-remove"
+  cat > "$SANDBOX/gitbin/git" <<EOS
+#!/usr/bin/env bash
+case " \$* " in *" worktree remove "*)
+  if mkdir "$SANDBOX/held-remove" 2>/dev/null; then # each wait has a guard: a failed check leaves none hung
+    timeout 30 bash -c 'echo in > "\$1"' _ "$SANDBOX/at-remove"; timeout 30 cat "$SANDBOX/go-remove" >/dev/null
+  fi ;;
+esac
+exec $(printf '%q' "$real") "\$@"
+EOS
+  chmod +x "$SANDBOX/gitbin/git"
+  PATH="$SANDBOX/gitbin:$PATH" "$WT" reap "$WT_ROOT/repo-agent-1" > "$SANDBOX/reap.out" 2>&1 3>&- &
+  local reaper=$!
+  bail() { kill "$reaper" 2>/dev/null; fail "$1: $(cat "$SANDBOX/reap.out")"; }
+  timeout 30 cat "$SANDBOX/at-remove" >/dev/null || bail "the reap never reached its remove"
+  [ "$(readlink "$st/slot-repo-agent-1.claim")" = "$reaper" ] || bail "the reap holds no claim on its slot"
+  WT_LOCK_WAIT=0 run "$WT" new -c "$MAIN"
+  timeout 10 bash -c ': > "$1"' _ "$SANDBOX/go-remove" || true
+  wait "$reaper" || fail "the reap failed: $(cat "$SANDBOX/reap.out")"
+  assert_success
+  assert_equal "${lines[-1]}" repo-agent-2
+  refute_output --partial 'reusing idle repo-agent-1'
+  [ ! -d "$WT_ROOT/repo-agent-1" ] || fail "the reap kept the tree"
+  [ ! -L "$st/slot-repo-agent-1.claim" ] || fail "the reap's claim outlived it"
+}
+
+@test "reap keeps a tree a wt new has claimed, and leaves that claim alone (ar-11282)" {
+  make_repo
+  add_wt repo-agent-1
+  local st="$HOME/.local/state/wt"
+  mkdir -p "$st"
+  ln -s "$$" "$st/slot-repo-agent-1.claim"
+  run "$WT" reap "$WT_ROOT/repo-agent-1"
+  assert_failure
+  assert_output --partial 'kept repo-agent-1: a wt new is preparing it'
+  [ -d "$WT_ROOT/repo-agent-1" ] || fail "removed a tree a wt new had claimed"
+  assert_equal "$(readlink "$st/slot-repo-agent-1.claim")" "$$"
+}
+
+@test "a dead claim is taken over by one taker at a time, and a guard a killed taker left goes after a minute (ar-11282)" {
+  make_repo
+  add_wt repo-agent-1
+  local st="$HOME/.local/state/wt" dead
+  mkdir -p "$st/slot-repo-agent-1.claim.take"
+  sh -c 'exit 0' & dead=$!; wait "$dead"
+  ln -s "$dead" "$st/slot-repo-agent-1.claim"
+  # Another taker is inside its takeover: this one keeps out, so the two never both hold the slot.
+  run "$WT" reap "$WT_ROOT/repo-agent-1"
+  assert_failure
+  [ -d "$WT_ROOT/repo-agent-1" ] || fail "took over a claim another taker was taking over"
+  touch -d '2 minutes ago' "$st/slot-repo-agent-1.claim.take"
+  run "$WT" reap "$WT_ROOT/repo-agent-1"
+  assert_success
+  [ ! -d "$WT_ROOT/repo-agent-1" ] || fail "a stale guard pinned the slot"
+  [ ! -e "$st/slot-repo-agent-1.claim" ] && [ ! -e "$st/slot-repo-agent-1.claim.take" ] || fail "the takeover left its claim or guard"
+}
+
 # ── gc ───────────────────────────────────────────────────────────────────────
 
 @test "gc reaps the eligible and NAMES the ones it kept, with the reason" {

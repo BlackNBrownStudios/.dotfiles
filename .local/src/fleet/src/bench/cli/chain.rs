@@ -244,7 +244,7 @@ fn ready_cmd(c: &Call) -> Result<(), Fail> {
         state: at("--state")
             .filter(|p| ready::written_within(p, now, gap))
             .and_then(|p| board::first(p).ok()),
-        room: at("--room").and_then(ready::last_line),
+        room: at("--room").and_then(ready::last_room),
         candidates: at("--candidates")
             .and_then(|p| board::values(p).ok())
             .unwrap_or_default(),

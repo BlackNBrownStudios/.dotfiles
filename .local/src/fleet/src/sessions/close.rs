@@ -29,8 +29,6 @@ pub struct Cfg {
     pub idle_close: Value,
     /// FLEET_CHAT_CLOSE_H, hours.
     pub chat_close_h: Value,
-    /// session.KEEP_HAND_OPEN: off releases a stay or chat label once the row is DONE.
-    pub keep_hand_open: bool,
     /// The session asking about itself (close --self), else empty.
     pub asker: String,
 }
@@ -174,11 +172,10 @@ impl<'a> Facts<'a> {
         };
         let own_asks = row.at("own_asks").f();
         let done = bucket == DONE;
-        let released = !cfg.keep_hand_open
-            && done
-            && own_asks == 0.0
-            && !ask_open
-            && !labels.contains(&"coordinator");
+        // A stay or chat label is released once the row is DONE with no open ask, so the quiet
+        // timer closes it; a `coordinator` row never is: its ledger outlives its own item
+        // (2026-12-18, the human).
+        let released = done && own_asks == 0.0 && !ask_open && !labels.contains(&"coordinator");
         let hand_held = !released && quiet.f() < cfg.chat_close_h.f() * 60.0;
         Facts {
             bucket,
@@ -357,7 +354,6 @@ mod tests {
         Cfg {
             idle_close: Value::Num(60.0),
             chat_close_h: Value::Num(24.0),
-            keep_hand_open: false,
             asker: String::new(),
         }
     }

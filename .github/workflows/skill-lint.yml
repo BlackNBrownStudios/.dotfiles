@@ -60,7 +60,7 @@ jobs:
       # unverified; tests/unit/skill_lint_workflow.bats keeps them equal. The public-repo checkout
       # below takes no filter, so it has no lazy fetch and the action's own retry covers it.
       - id: checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 2
         continue-on-error: true
         with:
@@ -76,7 +76,7 @@ jobs:
         run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a GitHub 5xx or a silent transfer); checking out once more"
       - name: Check out again after a failed checkout
         if: steps.checkout.outcome != 'success'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         timeout-minutes: 2
         with:
           fetch-depth: 0
@@ -94,7 +94,7 @@ jobs:
       # .local/src/skill-drift its own function libs.
       # The caller's project map, when it has one (the private repo), adds the own system ids.
       # The public dotfiles repo: BlackNBrownStudios/.dotfiles on GitHub; its Forgejo mirror, where the private overlay calls this workflow, keeps the old name.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: ${{ github.server_url == 'https://github.com' && 'BlackNBrownStudios/.dotfiles' || 'Kblack0610/.dotfiles' }}
           ref: ${{ github.repository == 'BlackNBrownStudios/.dotfiles' && github.sha || 'main' }}

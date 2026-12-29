@@ -1,7 +1,8 @@
 //! Two checks of `fleet-bench pipeline --check` over the active queue items (native/chain_verbs.rs
 //! `probe`), each the one line the check prints, or None when it passes: `ask-hold`, a
 //! queued item a pending ask names as its task with no `ask:<id>` tag holding it, and `held`, a queued
-//! item a reap step returns to its board row (dispatch/heldrows.rs, the reap's own selection, ar-10535).
+//! item a reap step returns to its board row (dispatch/heldrows.rs, the reap's own selection, ar-10535)
+//! or one its own row's dead gate strands with unmerged work, which waits on a person (ar-11570).
 
 use crate::ask::list::COLUMNS;
 use crate::bench::R;
@@ -24,13 +25,13 @@ fn text<'a>(it: &'a Value, key: &str) -> R<&'a str> {
     }
 }
 
-/// `held`: each queued item a reap step returns, with its hold.
+/// `held`: each item of `heldrows::Queue::held`, with its hold.
 pub fn held(items: &[Value], now: i64) -> Option<String> {
     let held = heldrows::Queue::of(items, now).held();
     let hits = held
         .iter()
         .map(|it| format!("{} ({})", key_text(it, "slug"), heldrows::why(it)));
-    line(hits.collect(), "queued on a gate its board row can carry")
+    line(hits.collect(), "queued on the gate of its board row")
 }
 
 /// `ask-hold`: each queued item a pending ask (a row of `agent-ask list --all`, by

@@ -6,7 +6,7 @@
 load 'run'
 
 @test "a plan item goes to a headless harness only when it resumes; the same item in oneshot mode always may" {
-  export ACCT_FLEET_CAP=1
+  run_room 1
   route_ready
   srcs codex:ok:1 reserve:ok:20
   harness_set '.harnesses.codex |= del(.resume)'
@@ -16,6 +16,7 @@ load 'run'
   assert_not_called 'agent-codex'
   # With resume, codex takes a plan item: it posts the plan and is resumed on the answer.
   harness_set '.harnesses.codex.resume = true'
+  run_room 2   # a plan item is heavy
   agent-queue add --project game --slug plan-next --mode plan --priority urgent "Plan the next menu" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item plan-next on codex (sol)'

@@ -801,11 +801,11 @@ rpd_reads() { jq -nc --arg n "$1" '{status: "success", data: {resultType: "vecto
 }
 
 # ar-10060: a dispatch round's picks share one read of the room inputs (CLAUDE_ACCT_BASE), and each pick's verdict still
-# counts the picks before it (CLAUDE_ACCT_PENDING), so a shared base never overcommits an account.
-@test "room --json over a round's shared inputs (CLAUDE_ACCT_BASE) reads them once and refuses the second of two picks on a one-slot account (ar-10060)" {
+# counts the picks before it (CLAUDE_ACCT_PENDING).
+@test "room --json over a round's shared inputs (CLAUDE_ACCT_BASE) reads them once and counts the pick before it (ar-10060)" {
   src_setup
   session_rates 1   # one working session burns 1 point an hour
-  week main 30 84   # 70 points over 84h sustain 0.83 an hour (BURN_OVER_PCT 0): one session commits it
+  week main 30 84
   week alt 99 84    # alt is in its reserve, so main is the only account with room
   local base="$BATS_TEST_TMPDIR/acct-base"
   # Pick one: no base yet, so the inputs are read live and kept, one read counted.
@@ -815,16 +815,17 @@ rpd_reads() { jq -nc --arg n "$1" '{status: "success", data: {resultType: "vecto
   assert_equal "$(wc -l < "$base.reads")" 1
   # main's week moves after the base was read: the round's picks still read the kept inputs.
   week main 99 84
-  # Pick two: pick one pending on main takes its one slot, over the same inputs (no second read).
+  # Pick two: pick one pending on main counts as live there, over the same inputs (no second read).
   CLAUDE_ACCT_BASE=$base CLAUDE_ACCT_PENDING=$'claude\t\n' run --separate-stderr "$ACCT" room --json
-  assert_failure 1
-  assert_equal "$(field main '[.live, .room.reason]' <<<"$output" | jq -c .)" '[1,"committed"]'
+  assert_success
+  assert_equal "$(field main '[.live, .room.reason]' <<<"$output" | jq -c .)" '[1,"ok"]'
   assert_equal "$(wc -l < "$base.reads")" 1
-  # Negative controls: with nothing pending the kept inputs still give main room, and without the base the live read
+  # Negative controls: with nothing pending main has no live session, and without the base the live read
   # sees main's week in its reserve.
   CLAUDE_ACCT_BASE=$base run --separate-stderr "$ACCT" room --json
   assert_success
   assert_equal "$(jq -r .pick <<<"$output")" main
+  assert_equal "$(field main .live <<<"$output")" 0
   run --separate-stderr "$ACCT" room --json
   assert_failure 1
   assert_equal "$(field main .room.reason <<<"$output")" reserve
