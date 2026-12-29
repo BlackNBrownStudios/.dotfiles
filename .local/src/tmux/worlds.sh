@@ -178,3 +178,4 @@ session) world_of_session "${2:?session needs a name}" ;;
   exit 2
   ;;
 esac
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: sessions

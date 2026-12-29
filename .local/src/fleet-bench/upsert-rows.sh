@@ -37,3 +37,4 @@ upsert_reason() {
   [ -n "$pri" ] && r=$(upsert_why "$1" "#$pri") && [ -n "$r" ] || return 0
   printf ' #why/%s' "$r"
 }
+# Rust or bash: Rust, `src/bench/`: the entry and the top-level scripts go once every verb is native | carried by: hamster P255 | system: telemetry

@@ -641,6 +641,8 @@ mod flow;
 #[cfg(test)]
 mod forgejo;
 #[cfg(test)]
+mod handoff;
+#[cfg(test)]
 mod none;
 #[cfg(test)]
 mod reds;

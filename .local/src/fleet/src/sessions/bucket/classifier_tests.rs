@@ -803,3 +803,114 @@ fn a_headless_runs_replay_is_done_whatever_its_facts_until_reap_closes_it() {
         "DONE headless run ended; its window shows the transcript until fleet-dispatch reap closes it"
     );
 }
+
+#[test]
+fn a_clean_session_with_no_plan_pr_or_item_is_chat_and_so_is_one_outside_git() {
+    // 2026-11-05: hub/dotfiles:3 and :17, the human's own Q&A, read UNCLEAR and were escalated once
+    // and never acted on. CHAT names whose they are; the close verdict waits FLEET_IDLE_CLOSE_MIN.
+    let r = conf();
+    assert_eq!(
+        b(&r, "idle 0 0 0 30 1 0 0 - - - 1"),
+        "CHAT clean, nothing on the branch, no plan file, no queue item: the human's conversation"
+    );
+    assert_eq!(
+        b(&r, "idle 0 0 0 30 0 0 0 - - - 1"),
+        "CHAT not in a git repo"
+    );
+    // not finished, so a self-initiated /wind-down auto refuses it; only the shepherd's CHAT nudge closes it
+    assert!(!finished(&r, "idle 0 0 0 30 1 0 0 - - - 1"));
+    // under FLEET_IDLE_MIN it is still WORKING: the human may be mid-thought
+    assert_eq!(b(&r, "idle 0 0 0 5 1 0 0 - - - 1"), "WORKING idle 5m");
+}
+
+#[test]
+fn a_queue_item_decides_a_clean_planless_branch_moved_on_done_running_here_stalled() {
+    // 2026-11-05: agent-21's item was requeued and agent-26's moved on; both read UNCLEAR for a day
+    let r = conf();
+    let clean = "idle 0 0 0 30 1 0 0 - - - 1 - - - - - - -";
+    let q = "'moved:dbr-p8 moved on (queued)'";
+    assert_eq!(
+        b(&r, &format!("{clean} {q}")),
+        "DONE clean, nothing on the branch, no plan file, its item dbr-p8 moved on (queued)"
+    );
+    assert!(finished(&r, &format!("{clean} {q}")));
+    assert_eq!(wb(&r, &format!("'' {clean} {q}")), "");
+    assert_eq!(
+        b(&r, &format!("{clean} own:dbr-p8")),
+        "STALLED clean, nothing on the branch, no plan file, its item dbr-p8 is running here"
+    );
+    assert!(!finished(&r, &format!("{clean} own:dbr-p8")));
+    assert_eq!(
+        wb(&r, &format!("'' {clean} own:dbr-p8")),
+        "no plan file and nothing merged; its item dbr-p8 is running here"
+    );
+    // unlanded work and a plan still win over the item
+    assert_eq!(
+        b(
+            &r,
+            &format!("idle 0 0 0 30 1 3 0 - - - 1 - - - - - - - {q}")
+        ),
+        "STALLED 3 dirty file(s), no PR"
+    );
+    assert_eq!(
+        b(
+            &r,
+            &format!("idle 0 0 0 30 1 0 0 - - - 1 - 1/2 'Phase 2' - - - - {q}")
+        ),
+        "LANDED clean, nothing on the branch, next phase: Phase 2"
+    );
+    // a removed worktree has nothing left to land
+    assert_eq!(
+        b(&r, "idle 0 0 0 30 gone 0 0 - - - 1"),
+        "DONE its worktree was removed"
+    );
+    assert!(finished(&r, "idle 0 0 0 30 gone 0 0 - - - 1"));
+    assert_eq!(wb(&r, "'' idle 0 0 0 30 gone 0 0 - - - 1"), "");
+    assert_eq!(b(&r, "idle 0 0 0 5 gone 0 0 - - - 1"), "WORKING idle 5m");
+}
+
+#[test]
+fn a_deferred_phase_counts_as_done_every_phase_done_or_queued_holds_the_item_open() {
+    // ar-2244, 2026-11-13 agent-32, fuzzy-napping-music-p3: the session parked its phase with [-]
+    // under a board row. plan_phases reading [-] as done is plan-phases.sh's, still in its bats case.
+    assert_eq!(
+        b(
+            &conf(),
+            "idle 0 0 0 30 1 0 0 2337 MERGED PASS 1 - 2/2 - - - - - own:fuzzy-napping-music-p3"
+        ),
+        "STALLED PR #2337 merged, tree clean, its item fuzzy-napping-music-p3 is still open with every phase done or queued"
+    );
+}
+
+#[test]
+fn a_missing_recorded_plan_is_stalled_never_done_unless_its_item_moved_on() {
+    // ar-2368
+    let r = conf();
+    let merged = "idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - missing -";
+    assert_eq!(
+        b(&r, merged),
+        "STALLED PR #875 merged, tree clean, its plan file is missing"
+    );
+    assert!(!finished(&r, merged));
+    assert_eq!(wb(&r, &format!("'' {merged}")), "its plan file is missing");
+    // an item still running here is never read as every phase done or queued
+    assert_eq!(
+        wb(
+            &r,
+            "'' idle 0 0 0 30 1 0 0 - - - 1 - missing - - - - - own:x-1"
+        ),
+        "its plan file is missing; its item x-1 is running here"
+    );
+    // negative control: no plan recorded at all is still one phase, DONE once its PR merged
+    assert_eq!(
+        b(&r, "idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - - -"),
+        "DONE PR #875 merged, tree clean, no plan file, its PR landed"
+    );
+    // an item that moved on took the work with it
+    let moved = "idle 0 0 0 30 1 0 0 - - - 1 - missing - - - - - 'moved:x-1 moved on (done)'";
+    assert_eq!(
+        b(&r, moved),
+        "DONE clean, nothing on the branch, its plan file is missing, its item x-1 moved on (done)"
+    );
+    assert_eq!(wb(&r, &format!("'' {moved}")), "");
+}

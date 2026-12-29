@@ -93,3 +93,4 @@ case "${1:-}" in
   status) status ;;
   *) echo "usage: bose-audio {grab|release|toggle|guard|status}" >&2; exit 2 ;;
 esac
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

@@ -79,3 +79,4 @@ anchor_inject() {
 anchor_section() {
   _anchor_render "${1:-}" keep "${2:-}"
 }
+# Rust or bash: Bash: glue, a hook or sourced helper that calls our tools as programs or sets env | carried by: stays | system: notes

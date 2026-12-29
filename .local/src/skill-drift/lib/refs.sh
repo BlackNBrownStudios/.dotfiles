@@ -363,3 +363,4 @@ check_names() {
     END { for (k in n) print k "\t" n[k] "\t" first[k] }' | sort)
   return 0
 }
+# Rust or bash: Bash: text checks over skill docs | carried by: stays | system: notes

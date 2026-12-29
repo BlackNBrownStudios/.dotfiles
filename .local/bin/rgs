@@ -48,3 +48,4 @@ rc=0
 rg -n --with-filename "${cut[@]}" "$@" | awk -v n="$list" 'NR <= n' || rc=$?
 echo "rgs: $hits hits in $files files, over $max, so listed without context; narrow the pattern or path for their lines"
 exit "$rc"
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: sessions
