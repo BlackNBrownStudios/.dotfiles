@@ -23,8 +23,7 @@ setup() {
 }
 
 stub() { # <name> <body>: a stub that logs its argv, then runs BODY
-  printf '#!/usr/bin/env bash\nprintf "%s %%s\\n" "$*" >> "$NOTES_FIXTURE/calls.log"\n%s\n' "$1" "$2" > "$SANDBOX/bin/$1"
-  chmod +x "$SANDBOX/bin/$1"
+  stub_bin "$1" 'printf "%s\n" "${0##*/} $*" >> "$NOTES_FIXTURE/calls.log"'$'\n'"$2"
 }
 
 row() { # <pane> <target> [status] [idle_since]

@@ -9,7 +9,7 @@
 //! `sprint` one (its row is held by an open sprint, fleet-dispatch promote), then the human's own asks
 //! (human_ask), then priority; inside each of those buckets the class mix when `--classes` is on; then
 //! queued time. No project rank: the order comes from the item and its row; load and cost alone bound
-//! how many start (fleet-dispatch pace_target). `after` and other tags hold, not reorder. Cleanup gets
+//! how many start (fleet-dispatch gate). `after` and other tags hold, not reorder. Cleanup gets
 //! its turns from the mix's cleanup share.
 //!
 //! An item that works an open board row ranks by that row's priority (row_prio, from

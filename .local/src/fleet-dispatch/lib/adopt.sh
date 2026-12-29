@@ -114,7 +114,8 @@ stall_try_back() {
 
 # pr_twin_owner <slug> <item json> -> the other live queue item that owns this one's PR, by agent-queue's one owner
 # rule (owner-check --twin, fleet src/queue/owners.rs): one queued or running that names any PR of this item's pr: (in
-# its pr: or open_pr:) or lands it, else the item in review queued first (slug order on a tie). Prints nothing when
+# its pr: or open_pr:) or lands it, else the item in review queued first (slug order on a tie); an item
+# adopt-prs filed stands in for the PR's own item and outranks no other (owners.rs stand_in). Prints nothing when
 # this item is the owner, or the queue cannot be read. `add --pr` refuses a twin (agent-queue add_owners,
 # src/queue/addcheck.rs), but `set pr=` never does, so two items can park on one PR: ucp-486 and ucp-486-finish-landing
 # both named #2127 and each got an owner (2026-11-29, ar-6427). A land step of the PR (its title names it) owns it too:
@@ -242,11 +243,12 @@ pr_open_at_filing() {
 }
 
 # parked_twin <slug> <item json> <pr> <note> <color> <head> -- own_parked_pr's one owner per PR: rc 0 when another live
-# item outranks this one on its PR (pr_twin_owner), which then stays in review, said once in its note.
+# item outranks this one on its PR (pr_twin_owner), which then stays in review, said once in its note. An item adopt-prs
+# filed is dropped as that owner's duplicate instead, so the PR keeps one live item: .dotfiles#6832's adopted item and
+# ar-11167 each got an author, a validator and a requeue on one failed head (ar-11516).
 parked_twin() {
-  local twin
-  twin=$(pr_twin_owner "$1" "$2")
-  [ -n "$twin" ] || return 1
+  local twin; twin=$(pr_twin_owner "$1" "$2") && [ -n "$twin" ] || return 1
+  [ "$(jq -r '.from // ""' <<<"$2")" != auto:adopt ] || ! agent-queue drop "$1" --dup-of "$twin" --why "PR $3 is worked by queue item $twin" >/dev/null 2>&1 || { logline "queue item $1: PR $3 $5 at ${6:0:12} is worked by queue item $twin, so its adopted item is dropped as a duplicate"; return 0; }
   [ "$4" = "PR $3 is worked by queue item $twin" ] || {
     agent-queue set "$1" "note=PR $3 is worked by queue item $twin" >/dev/null
     logline "queue item $1: PR $3 $5 at ${6:0:12}, left to queue item $twin, which owns it"

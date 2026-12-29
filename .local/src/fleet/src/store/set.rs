@@ -243,8 +243,8 @@ mod tests {
         };
         let item = "slug: a-p4\nafter: a-p3\nphases: 4\n---\nphases: 9 in the body\nafter: body\n";
         assert_eq!(
-            head(item, &[("phases", "5"), ("phase_keys", "[]")], &["after"]),
-            "slug: a-p4\nphases: 5\nphase_keys: []\n---\nphases: 9 in the body\nafter: body\n",
+            head(item, &[("phases", "5"), ("takes", "[]")], &["after"]),
+            "slug: a-p4\nphases: 5\ntakes: []\n---\nphases: 9 in the body\nafter: body\n",
             "fm_set and header_del touch the header alone"
         );
         assert_eq!(

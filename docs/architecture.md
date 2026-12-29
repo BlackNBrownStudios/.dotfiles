@@ -289,6 +289,7 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `.local/lib` | `fmt.sh` | Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | stays | views |
 | `.local/lib` | `forge-pr.sh` | Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | stays | dispatch |
 | `.local/lib` | `frontmatter.sh` | Rust: a Rust twin already holds the rule, so the lib goes with its last bash reader | outbox: delete each shared rule lib with a Rust twin | dispatch |
+| `.local/lib` | `gh-budget.sh` | Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | stays | telemetry |
 | `.local/lib` | `git-locks.sh` | Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | stays | dispatch |
 | `.local/lib` | `git-release.sh` | Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | stays | dispatch |
 | `.local/lib` | `gone-units.sh` | Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | stays | dispatch |
