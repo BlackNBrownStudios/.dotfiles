@@ -660,3 +660,4 @@ archive_mark() {
   [ -z "$1" ] || { mkdir -p "${1%/*}" && : >"$1"; } ||
     logline "reap: could not write the archive mark $1; the next pass tries that tree again"
 }
+# Rust or bash: Rust, `src/dispatch/` | carried by: ar-8104 (P30) | system: dispatch

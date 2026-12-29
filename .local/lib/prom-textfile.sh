@@ -78,3 +78,4 @@ prom_tool_scratch() {
   TMP="$(mktemp -d)" || die "cannot make a scratch dir"
   trap 'rm -rf "$TMP"' EXIT
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: telemetry

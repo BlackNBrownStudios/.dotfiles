@@ -63,3 +63,4 @@ echo
 echo "Verify:"
 echo "  powershell.exe -NoProfile -Command \"Get-ScheduledTask -TaskName dotfiles-glazewm-winkey | Select-Object TaskName,State\""
 echo "  powershell.exe -NoProfile -Command \"Get-Process AutoHotkey* | Select-Object Name,Id\""
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
