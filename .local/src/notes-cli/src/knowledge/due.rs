@@ -3,6 +3,9 @@
 use super::*;
 use std::cmp::Reverse;
 
+/// How `due` orders a page: fits the limit, outside core, smaller (oversize only), `reviewed`, path.
+type Rank = (bool, bool, Reverse<usize>, String, PathBuf);
+
 /// The `n` articles that most need a whole-article review. A page over [`PAGE_MAX`] comes first,
 /// so the curate pass splits it (the schema's "Size" rule): core domains before the rest, the
 /// largest first, and its line names its size. Oversize pages take at most `n - 1` slots (all of
@@ -10,7 +13,7 @@ use std::cmp::Reverse;
 /// missing one counting as oldest, ties by path. Vault-relative paths.
 pub fn due(p: &Profile, n: usize) -> Result<Vec<String>> {
     let reg = registry::load(p)?;
-    let mut rows: Vec<((bool, bool, Reverse<usize>, String, PathBuf), String)> = articles(p)
+    let mut rows: Vec<(Rank, String)> = articles(p)
         .into_iter()
         .map(|f| {
             let content = fs::read_to_string(&f).unwrap_or_default();
