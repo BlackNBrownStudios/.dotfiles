@@ -1421,3 +1421,12 @@ test("a release re-reads the shown changelog", async () => {
   await vm.runInContext(`projQ.settle()`, ctx);
   assert.deepEqual(clAsked(), [CL]);
 });
+
+test("the server's fresh changelog is read once it is ready", async () => {
+  await changelogTab(changelog());
+  ctx.answers[CL] = changelog({ tag: "v0.3.0", tags: ["v0.3.0", "v0.2.0"], text: "- newest" });
+  ctx.sent.length = 0;
+  vm.runInContext(`queryReady("changelog")`, ctx);
+  await vm.runInContext(`projQ.settle()`, ctx);
+  assert.deepEqual(clAsked(), [CL]);
+});
