@@ -508,6 +508,9 @@ pub fn session_finished(f: &Facts, rule: &Rule) -> bool {
 /// ask waits on the human, and a PR that is otherwise ready but cannot merge wastes the wait.
 pub fn session_bucket(f: &Facts, rule: &Rule) -> String {
     let st = f.status();
+    if gt(f.asks(), 0) {
+        return ask_bucket(f, rule);
+    }
     // Parked on purpose: its claude is gone, so a message would wake nothing.
     if st == "parked" {
         return "PARKED claude exited to save usage; claude-acct unpark resumes it".into();
