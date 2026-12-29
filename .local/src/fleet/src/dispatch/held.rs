@@ -9,12 +9,14 @@
 //! pass-held --file PASS_HELD             the runnable items' JSON lines -> `[{kind, cause, n}]`, what the pass held each for (headroom.sh)
 //! claude-only-items --cache LANE_CACHE --ttl S --short-pass 0|1  items' JSON lines -> those claude alone may run (queue.sh claude_only_of)
 //! lane-cached SLUG                       the verdict LANE_CACHE keeps today for the item no source could take, or nothing (queue.sh lane_cached)
+//! lane-cache-sync                        re-key LANE_CACHE to the lanes.yaml and harnesses.json now in force, dropping its verdicts when they changed (queue.sh lane_cache)
 //! could-start --slots N --runnable N     pass-held's answer -> the count pick_item would start (headroom.sh)
 
 use super::op::{int, line, lines, Ops};
 use crate::call::{emit, need, Call};
 use crate::clock;
 use crate::json::{self, Value};
+use crate::sha256;
 
 /// `pass-held`: the last record of each runnable item in PASS_HELD (`<slug>\t<gate id>[\t<cause>]`
 /// lines, `rec`), counted by gate id and cause as `[{kind, cause, n}]` in jq's order of
@@ -70,10 +72,62 @@ fn lane_cached(cache: &str, slug: &str, (day, now, ttl): (&str, f64, f64)) -> Va
         .unwrap_or(Value::Null)
 }
 
+/// The first line of LANE_CACHE: `#key\t<hash>`, the config its verdicts were made under.
+const KEY_LINE: &str = "#key\t";
+
+/// What the verdicts depend on: a hash of the contents of lanes.yaml (MODEL_LANE_YAML) and harnesses.json
+/// (DISPATCH_HARNESSES); a missing file hashes as empty. A new fit (codex:astra) is in one of them.
+fn config_key() -> String {
+    let home = crate::var("HOME");
+    let path = |k: &str, rest: &str| match crate::var(k) {
+        p if p.is_empty() => format!("{home}/{rest}"),
+        p => p,
+    };
+    let files = [
+        path("MODEL_LANE_YAML", ".claude/skills/model-lane/lanes.yaml"),
+        path("DISPATCH_HARNESSES", ".config/agentctl/harnesses.json"),
+    ];
+    let each: String = files
+        .iter()
+        .map(|f| sha256::hex(&std::fs::read(f).unwrap_or_default()))
+        .collect();
+    sha256::hex(each.as_bytes())[..16].to_string()
+}
+
+/// The verdict lines `cache` holds under `key`: none when its `#key` line names another config, all
+/// when it has no key line (written before there was one; lane-cache-sync stamps it).
+fn lane_body<'a>(cache: &'a str, key: &str) -> &'a str {
+    match cache.strip_prefix(KEY_LINE) {
+        Some(rest) => match rest.split_once('\n') {
+            Some((k, body)) if k == key => body,
+            _ => "",
+        },
+        None => cache,
+    }
+}
+
+/// `lane-cache-sync`: LANE_CACHE leads with `key`, its verdicts kept only when they were made under it.
+fn lane_synced(cache: &str, key: &str) -> String {
+    format!("{KEY_LINE}{key}\n{}", lane_body(cache, key))
+}
+
+fn lane_cache_sync_op(_: &Call) -> Result<i32, String> {
+    let path = crate::var("LANE_CACHE");
+    let cache = String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
+    let synced = lane_synced(&cache, &config_key());
+    if synced != cache {
+        let tmp = format!("{path}.tmp");
+        std::fs::write(&tmp, synced)
+            .and_then(|()| std::fs::rename(&tmp, &path))
+            .map_err(|e| format!("lane-cache-sync: {path}: {e}"))?;
+    }
+    Ok(0)
+}
+
 /// lane_cached over this machine's LANE_CACHE, for today.
 pub(crate) fn lanes() -> impl Fn(&str) -> Value {
     let cache = std::fs::read(crate::var("LANE_CACHE")).unwrap_or_default();
-    let cache = String::from_utf8_lossy(&cache).into_owned();
+    let cache = lane_body(&String::from_utf8_lossy(&cache), &config_key()).to_string();
     let (now, ttl) = (
         crate::clock::now(),
         super::pace::num(&crate::var("LANE_FALLBACK_TTL")),
@@ -281,6 +335,7 @@ pub(crate) const OPS: &Ops = &[
         let verdict = lanes()(&c.words[0]);
         Ok(line((verdict != Value::Null).then(|| verdict.to_json())))
     }),
+    ("lane-cache-sync", &[], 0, lane_cache_sync_op),
     ("could-start", &["--slots", "--runnable"], 0, could_start_op),
 ];
 
@@ -300,7 +355,8 @@ fn claude_only_items_op(c: &Call) -> Result<i32, String> {
     let day = clock::local_day(now as i64);
     let short_pass = need(c, "--short-pass")? == "1";
     let at = (day.as_str(), now, int(c, "--ttl")? as f64);
-    let only = claude_only_items(&items, &String::from_utf8_lossy(&cache), at, short_pass);
+    let cache = String::from_utf8_lossy(&cache);
+    let only = claude_only_items(&items, lane_body(&cache, &config_key()), at, short_pass);
     lines(only.into_iter().map(Value::to_json).collect())
 }
 
@@ -320,6 +376,17 @@ mod tests {
             .iter()
             .map(|s| json::parse(&format!("{{\"slug\":\"{s}\"}}")).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn a_cache_keyed_to_another_config_holds_no_verdict_and_a_keyless_one_all() {
+        let line = "2026-12-29\tfix-a\t{\"by\":\"llm\"}\n";
+        assert_eq!(lane_body(&format!("#key\tk1\n{line}"), "k1"), line);
+        assert_eq!(lane_body(&format!("#key\tk1\n{line}"), "k2"), "");
+        assert_eq!(lane_body(line, "k2"), line);
+        assert_eq!(lane_synced(&format!("#key\tk1\n{line}"), "k2"), "#key\tk2\n");
+        assert_eq!(lane_synced(line, "k2"), format!("#key\tk2\n{line}"));
+        assert_eq!(lane_synced("", "k2"), "#key\tk2\n");
     }
 
     #[test]

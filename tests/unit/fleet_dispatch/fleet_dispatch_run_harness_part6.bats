@@ -103,11 +103,9 @@ load 'fleet_dispatch_run_harness_part2'
   printf 'lanes: [a]\n' > "$MODEL_LANE_YAML"
   printf '{"harnesses": {}}\n' > "$HARNESSES"
   lane_cache fix-a '{"lane": "sonnet", "by": "llm", "candidates": [{"harness": "claude", "model": "sonnet", "fit": 0}]}'
-  lane_cache_sync
   run lane_cached fix-a
   assert_output --partial '"by":"llm"'
   printf 'lanes: [a, b]\n' > "$MODEL_LANE_YAML"
-  lane_cache_sync
   run lane_cached fix-a
   assert_output ''
   lane_cache fix-a '{"lane": "sonnet", "by": "llm", "candidates": []}'

@@ -38,31 +38,9 @@ lane_cached() { route_store lane-cached "$1"; }   # <slug> (held.rs lane_cached)
 # the day; claude_only marks one whose route had claude alone to try (route rc 2), which claude_only_skip drops
 # unrouted while no account has room. A verdict cached before keeps its cached_at, so a fallback's TTL is not reset.
 lane_cache() {
-  local d; d=$(date +%F); mkdir -p "$DIR"
-  lane_cache_sync
+  local d; d=$(date +%F); mkdir -p "$DIR"; route_store lane-cache-sync   # re-keys the cache to lanes.yaml and harnesses.json now, dropping verdicts made under others
   # bounded: a 0 or 1 flag
   { awk -F'\t' -v d="$d" -v s="$1" '$1 == "#key" || ($1 == d && $2 != s)' "$LANE_CACHE" 2>/dev/null; printf '%s\t%s\t%s\n' "$d" "$1" "$(jq -c --argjson c "${3:-0}" '.cached_at //= (now | floor) | if $c == 1 then .claude_only = true else del(.claude_only) end' <<<"$2")"; } > "$LANE_CACHE.tmp" &&
-    mv -f "$LANE_CACHE.tmp" "$LANE_CACHE"
-}
-
-# lane_cache_key -> a hash of the lanes.yaml and harnesses.json contents (a missing file hashes as empty): what a
-# verdict was made under. The readers (held.rs) match a line on its day and skip the `#key` line.
-lane_cache_key() {
-  local f
-  for f in "${MODEL_LANE_YAML:-$HOME/.claude/skills/model-lane/lanes.yaml}" "$HARNESSES"; do
-    { cat "$f" 2>/dev/null || true; } | sha256sum
-  done | sha256sum | cut -c1-16
-}
-
-# lane_cache_sync -- keep LANE_CACHE's first line, `#key<TAB><hash>`, the lane_cache_key of now: when it differs,
-# every verdict goes, so the next pass routes each item again and a new fit (codex:astra) reaches it the same day.
-# A cache with no key line (written before it) is kept and stamped once.
-lane_cache_sync() {
-  local key have; key=$(lane_cache_key)
-  have=$(awk -F'\t' '$1 == "#key" { print $2; exit }' "$LANE_CACHE" 2>/dev/null)
-  [ "$have" = "$key" ] && return 0
-  mkdir -p "$DIR"
-  { printf '#key\t%s\n' "$key"; if [ -z "$have" ]; then cat "$LANE_CACHE" 2>/dev/null || true; fi; } > "$LANE_CACHE.tmp" &&
     mv -f "$LANE_CACHE.tmp" "$LANE_CACHE"
 }
 
