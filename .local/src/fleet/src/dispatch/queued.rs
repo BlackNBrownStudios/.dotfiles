@@ -150,7 +150,7 @@ mod tests {
         // The first round's read, as the cache holds it.
         let first = dir.join(format!("merge-queue.{}", landers_key(&[&a])));
         std::fs::write(&first, "a\to/r#7\n").unwrap();
-        assert_eq!(held(scratch, &[a.clone()])["a"], "o/r#7");
+        assert_eq!(held(scratch, std::slice::from_ref(&a))["a"], "o/r#7");
         // A later round with a new lander reads again instead of the first round's map (bare refs: no forge).
         assert!(held(scratch, &[a, b]).is_empty());
         assert!(!first.exists(), "the older key's copy is dropped");
