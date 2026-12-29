@@ -407,8 +407,6 @@ mod tests {
     /// The read of the head's workflow directories (`has_workflows`): only a head with one waits for a first run or an
     /// outage.
     pub const TREE: &str = "git ls-tree";
-    /// The fetch of the base before a merge-up or an outage run.
-    pub const FETCH: &str = "forge-pr fetch . 0 origin";
 
     /// The head a scripted landing's checkout reads (`git rev-parse HEAD`).
     pub const HEAD: &str = "0123456789abcdef";

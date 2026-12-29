@@ -4,7 +4,8 @@
 //! Actions incident, no run ever came, and the land gave up after 20 minutes of reads; GitHub never replays a dropped
 //! event.
 
-use super::super::tests::{scripted, FETCH, HEAD, TREE};
+use super::super::base::catchup::{BEHIND, FETCH};
+use super::super::tests::{scripted, HEAD, TREE};
 use super::super::Land;
 use super::flow::{checks_failed, HEAD_RUNS, LISTED, OPEN_COUNT, WATCH};
 use super::none::{NONE, OUTAGE};
@@ -12,7 +13,6 @@ use crate::test_util::calls::Script;
 
 const INCIDENT: &str = "Actions delayed (major)";
 const REOPEN: &str = "pr-reopen";
-const BEHIND: &str = "git rev-list --count HEAD..origin/main";
 const RAN_CHECKS_REFUSAL: &str =
     "none reported, and --ran-checks lands only on checks that ran green";
 

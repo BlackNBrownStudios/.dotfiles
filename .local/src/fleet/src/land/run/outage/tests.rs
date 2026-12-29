@@ -2,8 +2,9 @@
 //! note and the record step. The outage ops' own reads are `land::outage`'s tests. These were
 //! agent_land_outage_land.bats cases.
 
+use super::super::base::catchup::FETCH;
 use super::super::checks::flow::OPEN_COUNT;
-use super::super::tests::{scripted, FETCH, HEAD, TREE};
+use super::super::tests::{scripted, HEAD, TREE};
 use super::super::Land;
 use crate::land::gate::fail;
 use crate::test_util::calls::Script;
