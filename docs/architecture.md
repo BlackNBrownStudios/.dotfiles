@@ -18,6 +18,7 @@ This is a stow repo: its tree mirrors `$HOME`, so the table documents the home t
 | `.fonts/` | Bundled font files, left out of stow; `install_fonts` downloads its Nerd Fonts to `~/.local/share/fonts` on its own |
 | `.bin/` | One command kept off `.local/bin` (`sysz`) |
 | `.githooks/` | The pre-commit leak scan and its token list |
+| `.agent-land/` | What `kblab land merge` reads for this repo: the steps it queues after a merge (`after-merge`) and the checks `--outage` runs in place of CI (`outage`) |
 | `.github/` | CI workflows |
 | `containers/` | Container image definitions (the fleet agent) |
 | `etc/` | System files copied to `/etc` by provisioning |
