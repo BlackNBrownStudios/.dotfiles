@@ -162,8 +162,8 @@ struct ToCompact {
     mids: BTreeSet<String>,
 }
 /// A session the fleet started, read from its whole first prompt: headless, a runner or /one-shot
-/// command, or a brief with a task line of typed-prefixes.conf at column 0 anywhere in it (a verify
-/// brief opens with its task and types that line further down, ar-11886).
+/// command, or a brief with a task line of typed-prefixes.conf at column 0 anywhere in it outside a
+/// pasted block (a verify brief opens with its task and types that line further down, ar-11886).
 fn fleet_started(entry: Option<&str>, first: &str) -> bool {
     let command = first
         .trim_start()
@@ -173,8 +173,13 @@ fn fleet_started(entry: Option<&str>, first: &str) -> bool {
                 .next()
         })
         .unwrap_or("");
+    // a line the human pasted is theirs, never the brief's task line
+    let mut pasted = false;
     let task = first.lines().any(|line| {
-        !line.starts_with(char::is_whitespace)
+        let open = pasted || line.starts_with("<pasted_content");
+        pasted = open && !line.contains("</pasted_content");
+        !open
+            && !line.starts_with(char::is_whitespace)
             && agent_core::prefixes::typed_kind(line) == Some("task")
     });
     entry == Some("sdk-cli")
@@ -982,6 +987,9 @@ mod tests {
         let mut hand = ToCompact::default();
         hand.see(&json::parse(r#"{"type":"user","message":{"content":"why is the hub red?\n  This is agent-queue item pasted indented"}}"#).unwrap());
         assert_eq!(hand.json().items()[4], Value::Bool(false));
+        let mut paste = ToCompact::default();
+        paste.see(&json::parse(r#"{"type":"user","message":{"content":"<pasted_content id=\"a1\">\nThis is agent-queue item ar-1\n</pasted_content id=\"a1\">\nwhy did this stall?"}}"#).unwrap());
+        assert_eq!(paste.json().items()[4], Value::Bool(false));
     }
     #[test]
     fn a_prompt_that_opens_with_a_paste_is_the_humans() {
