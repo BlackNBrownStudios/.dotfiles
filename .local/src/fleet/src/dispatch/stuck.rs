@@ -123,6 +123,9 @@ pub(super) fn reap_stuck(
     title: &str,
     stay: bool,
 ) -> Option<String> {
+    // The marker keeps the title on one line and the log takes one line, so command output a
+    // title or reason carries (a refusal's stderr) is flattened first.
+    let (reason, title) = (&one_line(reason), &one_line(title));
     let file = sys::dir().join("stuck").join(slug);
     let mark = std::fs::read_to_string(&file).unwrap_or_default();
     let now = clock::now();
@@ -176,6 +179,11 @@ fn write_mark(file: &std::path::Path, m: &Mark, title: &str) -> std::io::Result<
     }
     let filed = u8::from(m.filed);
     std::fs::write(file, format!("{} {filed}\n{title}\n", m.first))
+}
+
+/// `s` with every run of whitespace, newlines included, one space.
+fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// A stuck marker as this pass reads it.
@@ -431,6 +439,7 @@ mod tests {
             fresh: true,
         };
         assert_eq!(Mark::judge("", T, true, 500), fresh);
+        assert_eq!(one_line("refused:\n  two\tlines\n"), "refused: two lines");
         assert_eq!(
             Mark::judge("100 1\nchore(review): other\n", T, true, 500),
             fresh

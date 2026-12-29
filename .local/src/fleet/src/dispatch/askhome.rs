@@ -5,7 +5,7 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! ask-home --tag T --state S --why W SLUG   where the item on stdin went; exit 1 when neither took it (settle.sh ask_home)
 //! queue-on-ask --tags TAGS --tag T --state S SLUG   exit 0 once the item waits queued on the ask (asks.sh queue_on_ask)
-//! reap-ask-held --hours H        send each queued item a pending ask holds back to a row that can carry the wait now; a stuck one prints as closers::tell prints it, for settle.sh `settled` (settle.sh reap_ask_held)
+//! reap-ask-held --hours H        send each queued item a pending ask holds back to a row that can carry the wait now; a stuck one prints as closers::tell prints it, (stuck.rs reap_stuck) (settle.sh reap_ask_held)
 //! T is item_ask's `<id>[=<option>[+<option>]]`.
 
 use super::closers::{tell, Did};

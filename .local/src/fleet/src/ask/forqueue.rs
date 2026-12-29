@@ -92,10 +92,16 @@ fn posted(code: i32, stdout: &[u8], stderr: &[u8]) -> Result<String, String> {
         .rsplit('\n')
         .next()
         .unwrap_or("");
-    if is_id(aid) {
+    if code == 0 && is_id(aid) {
         return Ok(aid.to_string());
     }
+    // The reason lands in log lines and ask text: printable ASCII, 200 characters at most.
     let line = stderr.lines().find(|l| !l.is_empty()).unwrap_or("");
+    let line: String = line
+        .chars()
+        .filter(|c| (' '..='~').contains(c))
+        .take(200)
+        .collect();
     Err(format!("exit {code}: {line}"))
 }
 
@@ -104,8 +110,11 @@ fn standing(stderr: &str) -> Option<&str> {
     stderr.match_indices(" stands for it").find_map(|(at, _)| {
         let head = &stderr[..at];
         let id = &head[head.rfind(' ')? + 1..];
-        let ask = head[..head.len() - id.len()].trim_end();
-        (is_id(id) && ask.to_ascii_lowercase().ends_with("ask")).then_some(id)
+        let word = head[..head.len() - id.len()]
+            .trim_end()
+            .rsplit(' ')
+            .next()?;
+        (is_id(id) && word.eq_ignore_ascii_case("ask")).then_some(id)
     })
 }
 
@@ -119,6 +128,12 @@ mod tests {
         assert_eq!(
             posted(1, b"", b"\nagent-ask: no such project\nmore\n"),
             Err("exit 1: agent-ask: no such project".into())
+        );
+        // NEGATIVE CONTROL: an id-shaped word from a failed post is no ask
+        assert!(posted(1, b"kxL6vp\n", b"boom\n").is_err());
+        assert_eq!(
+            posted(1, b"", "bad\u{7}\u{e9}x\n".as_bytes()),
+            Err("exit 1: badx".into())
         );
     }
 
