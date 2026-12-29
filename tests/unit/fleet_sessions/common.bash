@@ -106,9 +106,6 @@ pr_made_here() { fs store pr-made-here -- "$@"; }
 live_wait() { fs store live-wait --snap "${PROC_SNAP:-}" --wait "${3:-}" -- "$1" "${2:-0}"; }
 watched_gate() { fs store watched-gate --cwd "${2:-}" -- "$1"; }
 self_wait() { fs store self-wait -- "$1"; }
-resume_killed_gate() { fs store resume-killed-gate -- "$1"; }
-pending_wakes() { fs store pending-wakes -- "$@"; }
-wake_phrase() { fs store wake-phrase; }
 
 # in_pass <op> <word>...: an op over a pass, its scratch dir $CACHE; CLOSE_SELF names a `close --self` pass.
 in_pass() { fs store "$1" --cache "${CACHE:-}" --close-self "${CLOSE_SELF:-}" -- "${@:2}"; }
@@ -462,30 +459,8 @@ killed_gate_transcript() {
 JSONL
 }
 
-# pending_wakes reads a transcript's CronCreate results ("Scheduled recurring job <id>") less its CronDelete
-# ones ("Cancelled job <id>"); a "cron" line is a live recurring job.
-cron_line() {   # <ts> <result text>
-  jq -nc --arg ts "$1" --arg c "$2" '{type: "user", timestamp: $ts, message: {content: [{type: "tool_result", tool_use_id: "t", content: $c}]}}'
-}
-
-# A session-only job a --resume carried over keeps firing: its "Running scheduled task" rows
-# (scheduled_task_fire, taskId = the job id) after the claude start prove it live (ar-2604: hub/dotfiles:1).
-fire_line() {   # <ts> <task id>
-  jq -nc --arg ts "$1" --arg id "$2" '{type: "system", subtype: "scheduled_task_fire", content: "Running scheduled task (Nov 16 9:36am)", timestamp: $ts, taskId: $id}'
-}
-
-# pending_wakes <transcript> <start epoch|-> <now epoch>: what will wake the session by itself, read from the
-# shapes Claude Code writes (probed 2026-11-20 for ar-3598): a tool_result line with its toolUseResult, the
-# assistant tool_use of ScheduleWakeup, the <task-notification> and the TaskStop result that end a Monitor.
+# result_line: a tool_result line with its toolUseResult, the shape Claude Code writes (probed 2026-11-20 for ar-3598).
 result_line() {   # <ts> <result text> <toolUseResult json>
   # bounded: a test fixture value
   jq -nc --arg ts "$1" --arg c "$2" --argjson r "$3" '{type: "user", timestamp: $ts, toolUseResult: $r, message: {content: [{type: "tool_result", tool_use_id: "t", content: $c}]}}'
-}
-wakeup_line() {   # <ts> <ScheduleWakeup input json>
-  # bounded: a test fixture value
-  jq -nc --arg ts "$1" --argjson i "$2" '{type: "assistant", timestamp: $ts, message: {content: [{type: "tool_use", id: "w", name: "ScheduleWakeup", input: $i}]}}'
-}
-notice_line() {   # <ts> <task id> <status>
-  jq -nc --arg ts "$1" --arg id "$2" --arg s "$3" '{type: "queue-operation", operation: "enqueue", timestamp: $ts,
-    content: "<task-notification>\n<task-id>\($id)</task-id>\n<tool-use-id>t</tool-use-id>\n<status>\($s)</status>\n<summary>Monitor \"x\" stream ended</summary>\n</task-notification>"}'
 }

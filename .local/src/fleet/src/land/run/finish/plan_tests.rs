@@ -25,9 +25,9 @@ fn plan(s: &Scratch, name: &str, text: &str) -> String {
     p.display().to_string()
 }
 
-/// The merged landing of PR 42 (o/r#42) for ITEM, whose record is IT, ticking PHASE of PLAN.
-fn landed(item: &str, it: &str, plan: &str, phase: &str) -> Land {
-    let mut l = scripted("");
+/// The merged landing of PR 42 (o/r#42), answered from C, for ITEM, whose record is IT, ticking PHASE of PLAN.
+fn landed(c: &Script, item: &str, it: &str, plan: &str, phase: &str) -> Land {
+    let mut l = scripted(c, "");
     l.c.item = item.into();
     l.c.it = crate::json::parse(it).unwrap();
     (l.c.plan, l.c.phase) = (plan.into(), phase.into());
@@ -51,7 +51,7 @@ fn the_tick_names_its_phase_to_plan_tick_and_a_plan_with_a_phase_left_closes_no_
     );
     let c = Script::new();
     c.ok(TICK, "");
-    let l = landed("one", "{}", &p, "1. first");
+    let l = landed(&c, "one", "{}", &p, "1. first");
     l.tick();
     assert_eq!(c.log(), [format!("{TICK} {p} o/r#42 --phase 1. first")]);
 }
@@ -67,7 +67,7 @@ fn the_plans_rows_close_with_the_prs_proof_once_its_last_phase_is_ticked() {
     );
     let c = Script::new();
     c.ok(TICK, "").ok(CLOSE, "");
-    let l = landed("two", "{}", &p, "2. last");
+    let l = landed(&c, "two", "{}", &p, "2. last");
     l.tick();
     // each id once, lower case: close-merged finds each row's board and lane, and says one that is no open row
     assert_eq!(
@@ -80,7 +80,7 @@ fn the_plans_rows_close_with_the_prs_proof_once_its_last_phase_is_ticked() {
     // NEGATIVE CONTROL: a --partial landing finishes no phase, so it closes no row
     let c = Script::new();
     c.ok(TICK, "");
-    let mut l = landed("two", "{}", &p, "2. last");
+    let mut l = landed(&c, "two", "{}", &p, "2. last");
     l.c.partial = true;
     l.tick();
     assert_eq!(c.count(CLOSE), 0);
@@ -97,7 +97,7 @@ fn a_deferred_phase_or_a_superseded_plan_leaves_the_plans_rows_open_3466() {
         let p = plan(&s, name, text);
         let c = Script::new();
         c.ok(TICK, "");
-        let l = landed("ship", "{}", &p, "2. last");
+        let l = landed(&c, "ship", "{}", &p, "2. last");
         l.tick();
         assert_eq!((c.count(TICK), c.count(CLOSE)), (1, 0), "{name}");
     }
@@ -115,7 +115,7 @@ fn a_close_merged_that_fails_after_the_merge_is_a_line_and_the_plan_still_ticks_
     // reaches close_plan_rows), and the landing goes on.
     let c = Script::new();
     c.ok(TICK, "").on(CLOSE, 75, "", "");
-    let l = landed("ship", "{}", &p, "1. only");
+    let l = landed(&c, "ship", "{}", &p, "1. only");
     l.tick();
     assert_eq!(c.log()[1], close_of("ship", "ar-9"));
     let ids = ["ar-9".to_string()];
@@ -140,12 +140,12 @@ fn the_rows_an_item_takes_close_with_its_own_pr_not_the_plans_last_phase_6921() 
     let c = Script::new();
     c.ok(CLOSE, "");
     let it = r#"{"row":"dotfiles:first","takes":"game:ucp-134 dotfiles:first"}"#;
-    let l = landed("one", it, &p, "1. first");
+    let l = landed(&c, "one", it, &p, "1. first");
     assert_eq!(l.taken_rows(), ["ucp-134"]);
     l.close_rows(&l.taken_rows());
     assert_eq!(c.log(), [close_of("one", "ucp-134")]);
     // NEGATIVE CONTROL: an item with no takes: closes nothing, whatever its plan line says
-    let l = landed("two", r#"{"row":"dotfiles:last"}"#, &p, "2. last");
+    let l = landed(&c, "two", r#"{"row":"dotfiles:last"}"#, &p, "2. last");
     assert!(l.taken_rows().is_empty());
     l.close_rows(&l.taken_rows());
     assert_eq!(c.count(CLOSE), 1);
@@ -156,13 +156,13 @@ fn a_rerun_on_an_item_already_done_closes_the_rows_it_takes_11160() {
     let c = Script::new();
     c.ok(CLOSE, "");
     let it = r#"{"row":"agent-runtime:ar-7","takes":"agent-runtime:ar-8"}"#;
-    let mut l = landed("phase", it, "", "");
+    let mut l = landed(&c, "phase", it, "", "");
     l.c.done_as = "rerun".into();
     assert_eq!(l.record_item(), Ok(String::new()));
     assert_eq!(c.log(), [close_of("phase", "ar-8")]);
     // NEGATIVE CONTROL: a --partial re-run closes none
     let c = Script::new();
-    let mut l = landed("phase", it, "", "");
+    let mut l = landed(&c, "phase", it, "", "");
     (l.c.done_as, l.c.partial) = ("rerun".into(), true);
     assert_eq!(l.record_item(), Ok(String::new()));
     assert!(c.log().is_empty());
@@ -175,7 +175,7 @@ fn a_phase_that_matches_no_unchecked_line_is_refused_before_anything_runs() {
     let c = Script::new();
     let said = "agent-queue: 0 unchecked lines start with \"- [ ] 9. missing\" under ## Phases, need exactly 1\n";
     c.on(TICK, 2, "", said);
-    let mut l = landed("ship", "{}", &p, "9. missing");
+    let mut l = landed(&c, "ship", "{}", &p, "9. missing");
     match l.check_plan() {
         Err(Stop::Die(why)) => assert!(
             why.starts_with("plan: ") && why.contains("0 unchecked lines"),
@@ -204,7 +204,7 @@ fn a_pointer_stub_ticks_its_canonical_plan_and_the_stubs_own_line_beside_it_2513
     );
     let c = Script::new();
     c.ok(TICK, "");
-    let mut l = landed("ship", "{}", &stub, "2. gate-then-land");
+    let mut l = landed(&c, "ship", "{}", &stub, "2. gate-then-land");
     assert_eq!(l.check_plan(), Ok(()));
     assert_eq!(
         (l.c.plan.as_str(), l.c.stub.as_str()),
@@ -231,9 +231,9 @@ fn row() -> Row {
     }
 }
 
-/// The item fix's landing, its row set.
-fn with_row() -> Land {
-    let mut l = landed("fix", r#"{"row":"game:gm-1"}"#, "", "");
+/// The item fix's landing, answered from C, its row set.
+fn with_row(c: &Script) -> Land {
+    let mut l = landed(c, "fix", r#"{"row":"game:gm-1"}"#, "", "");
     l.row = Some(row());
     l
 }
@@ -242,19 +242,19 @@ fn with_row() -> Land {
 fn the_items_row_another_open_item_still_works_stays_open_for_that_ones_landing_1793() {
     let c = Script::new();
     c.on(OWNER, 3, "twin\tgame:gm-1\n", "");
-    assert_eq!(with_row().board_step(), Ok(()));
+    assert_eq!(with_row(&c).board_step(), Ok(()));
     // no notes call: a script with no notes rule would have panicked on one
     assert_eq!(c.log(), [format!("{OWNER} --self fix --row game:gm-1")]);
     // an owner-check that fails is not known free, so the row is left too
     let c = Script::new();
     c.on(OWNER, 1, "", "");
-    assert_eq!(with_row().board_step(), Ok(()));
+    assert_eq!(with_row(&c).board_step(), Ok(()));
     assert_eq!(c.count("notes "), 0);
     // NEGATIVE CONTROL: the last item on the row to land closes it
     let c = Script::new();
     c.ok(OWNER, "").ok("notes board --json", r#"{"rows":[]}"#);
     c.ok(" done ", "");
-    assert_eq!(with_row().board_step(), Ok(()));
+    assert_eq!(with_row(&c).board_step(), Ok(()));
     assert_eq!(c.count(&format!("notes ptask game done gm-1 {PROOF}")), 1);
 }
 
@@ -271,7 +271,7 @@ fn a_row_already_closed_or_neither_open_nor_done_on_its_board_lands_as_a_line_41
             .ok("--done-days", feed)
             .ok("notes board --json", r#"{"rows":[]}"#);
         c.on(" done ", 1, "", refused);
-        let mut l = with_row();
+        let mut l = with_row(&c);
         assert_eq!(l.board_step(), Ok(()));
         assert_eq!(c.count("--done-days"), 1);
         // no un-start: that is for a parent refused over its open children
@@ -289,7 +289,7 @@ fn a_row_already_closed_or_neither_open_nor_done_on_its_board_lands_as_a_line_41
     c.on(" done ", 1, "", "board locked")
         .on("row-parent-unstart", 1, "", "");
     assert!(matches!(
-        with_row().board_step(),
+        with_row(&c).board_step(),
         Err(Stop::Fail("board", _))
     ));
 }
@@ -297,8 +297,9 @@ fn a_row_already_closed_or_neither_open_nor_done_on_its_board_lands_as_a_line_41
 #[test]
 fn the_dry_run_names_the_plans_rows_on_its_last_phase_only_3466() {
     let s = Scratch::new("land-dry-rows");
+    let c = Script::new();
     let at = |name: &str, text: &str| {
-        let l = landed("ship", "{}", &plan(&s, name, text), "2. last");
+        let l = landed(&c, "ship", "{}", &plan(&s, name, text), "2. last");
         last_phase_rows(&l.c)
     };
     assert!(at(

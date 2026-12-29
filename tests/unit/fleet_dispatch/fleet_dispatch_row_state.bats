@@ -348,6 +348,11 @@ route_board() {
   assert_output --regexp '^Shape agent row gd-1 of game, '
   # a split closes the shaping item with a close agent-queue takes: move to done refuses with no --status (ar-8832)
   assert_output --partial 'a split: agent-queue move gd-1 done --status ok'
+  # the judge reads a brief cut to the loaded DISPATCH_DETAIL_CHARS, so the session is told that limit, read from it, not copied (ar-11438)
+  assert_output --partial "The judge reads only the first $DISPATCH_DETAIL_CHARS characters of a brief, so put goal, do and check inside them"
+  # NEGATIVE CONTROL: the value is the loaded one, so a changed limit shows in the text
+  DISPATCH_DETAIL_CHARS=123 run shape_brief game gd-2 - 'judge: bundle: r' 'fix(game): two tasks in one'
+  assert_output --partial 'the first 123 characters of a brief'
 }
 
 @test "route: each unowned row takes its move (shape starts a shaping item on the row, sheet joins the decision sheet, gate); a ready row stays (ar-7824, plan naur P4)" {

@@ -251,13 +251,13 @@ fi
 # SHARD_DEADLINE is the epoch second a full-run fast shard stops its bats run (tests/Makefile test-files),
 # SHARD_TREE_AT the one a fast shard still running prints its process tree at (tests/run-bats.sh),
 # LINT_DEADLINE the one the lint job's shellcheck pass stops at (tests/lint.sh shellcheck_batch), LINT_PR_TITLE
-# the pull request's title rule 16 reads.
+# the pull request's title rule 16 reads, GITHUB_EVENT_NAME the event that tells lint.sh HEAD is a PR merge (lint_base).
 # UI_FILES is the ui files to run, relative to tests/ (tests/Makefile test-ui-inner).
 # No path goes through: the checkout is /work in here and elsewhere in a CI job container, so a path
 # is passed relative to the checkout's root.
 # Each goes by name alone, so docker reads the value from this environment and a token never
 # sits in the docker command line.
-for v in BATS_FLAGS CI CI_CPU_MILLI JUNIT RUST_JOBS CARGO_BUILD_JOBS LINT_DEADLINE LINT_PR_TITLE SHARD_DEADLINE SHARD_TREE_AT TILECAST_READ_TOKEN UI_FILES "${CARGO_CI_VARS[@]}"; do
+for v in BATS_FLAGS CI CI_CPU_MILLI GITHUB_EVENT_NAME JUNIT RUST_JOBS CARGO_BUILD_JOBS LINT_DEADLINE LINT_PR_TITLE SHARD_DEADLINE SHARD_TREE_AT TILECAST_READ_TOKEN UI_FILES "${CARGO_CI_VARS[@]}"; do
   [ -n "${!v:-}" ] && export "${v?}" && run_args+=(--env "$v")
 done
 

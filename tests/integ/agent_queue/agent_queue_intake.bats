@@ -202,7 +202,7 @@ STUB
   AGENT_QUEUE_START=0 AGENT_QUEUE_ITEM=sess-1 run "$AQ" add --plan "$SANDBOX/proj-plan.md" --project level --from auto:plans
   assert_success
   assert_output --partial "$own now points at phase 2 of $canon"
-  assert_equal "$(plan_pointer "$own")" "$canon	2"
+  assert_equal "$("$AQ" store plan-pointer -- "$own")" "$canon	2"
   grep -qxF -- '- [ ] do it all' "$own.queued"
   # NEGATIVE CONTROL: a stub already is left as it is, and so is a session whose own plan is the one queued.
   cp "$own" "$SANDBOX/stub-before"
@@ -217,7 +217,7 @@ STUB
   printf '# mine\n\n## Phases\n- [ ] do it all\n' > "$HOME/.claude/plans/sess-3.md"
   AGENT_CALLER_FAKE='{"kind":"dispatch","claude":true}' AGENT_QUEUE_ITEM=sess-3 run "$AQ" add --plan "$SANDBOX/proj-plan.md" --project level --priority low
   assert_success
-  assert_equal "$(plan_pointer "$HOME/.claude/plans/sess-3.md")" "$canon	2"
+  assert_equal "$("$AQ" store plan-pointer -- "$HOME/.claude/plans/sess-3.md")" "$canon	2"
   # NEGATIVE CONTROL: a session whose task does not name the plan it queues keeps its own plan.
   printf '# O\n\n## Phases\n\n- [ ] alpha\n- [ ] beta\n' > "$SANDBOX/other-plan.md"
   printf '# mine\n\n## Phases\n- [ ] fix the menu\n' > "$HOME/.claude/plans/sess-4.md"
