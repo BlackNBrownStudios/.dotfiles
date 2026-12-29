@@ -5,7 +5,7 @@
 
 use super::lane;
 use super::review::{epoch, number, split};
-use super::vals::{n, str_or_empty};
+use super::vals::n;
 use crate::json::{self, Value};
 use crate::queue::admit::land_step_refs;
 use crate::queue::store::headline;
@@ -32,7 +32,7 @@ pub fn pr_repos(prs: &[Value]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// What prs_json reads: the open PRs, the live queue items, the pushed branches no PR owns, the
+/// What prs_json reads: the open PRs, the live queue items and the returned ones, the pushed branches no PR owns, the
 /// KPI limits (`pr_idle_h_max`, `pr_blocked_h_max`, `pr_window_d`, `pr_queued_h_max`), the repos of projects off or
 /// hidden on this machine (a client's), the Forgejo repos as `host/owner/repo`, and `ref verdict`
 /// lines: each unread PR's own REST read of `mergeable` (true, false or null), which the search never
@@ -92,13 +92,23 @@ fn live(i: &Value) -> bool {
     matches!(i.at("state").as_str(), Some("running" | "queued"))
 }
 
+/// A done item dispatch handed back to its board row (cancelled, `end_reason: returned`): the row waits
+/// on its gate (an ask, a hold) and its promote reopens this item with its PR (addrun returned_work), so
+/// it still owns that PR while the row is open (native/prs.rs returned_items reads the row). Read as no owner, #7086 (ar-11496, waiting on the human's ask XIurjr) went
+/// stranded and adopt-prs would have started a second lander on it (ar-12038).
+pub(crate) fn returned(i: &Value) -> bool {
+    i.at("state").as_str() == Some("done")
+        && i.at("status").as_str() == Some("cancelled")
+        && i.at("end_reason").as_str() == Some("returned")
+}
+
 /// The refs of the open PRs whose body names the live item `i` on an `Item:` line. An item records its
 /// PR only once agent-land starts on it, so between the PR's opening and its landing the body is the only
 /// tie: ar-11238 ran, waiting on a CI rerun of .dotfiles#6858, while its `pr:` held only the PR it had
 /// landed, and adopt-prs gave #6858 a second session whose push cancelled the rerun (ar-11358). An item
 /// in any other state has no session to work it, so it owns only the PRs it records.
 fn body_refs<'a>(i: &Value, prs: &'a [Value]) -> impl Iterator<Item = &'a str> {
-    let slug = Some(str_or_empty(i, "slug").to_owned()).filter(|s| live(i) && !s.is_empty());
+    let slug = Some(crate::json::field(i, "slug").to_owned()).filter(|s| live(i) && !s.is_empty());
     prs.iter()
         .filter(move |p| {
             slug.as_deref()
@@ -119,60 +129,18 @@ fn item_refs(i: &Value) -> Vec<String> {
     };
     let mut refs: Vec<String> = fields
         .iter()
-        .flat_map(|f| str_or_empty(i, f).split([' ', ',']))
+        .flat_map(|f| crate::json::field(i, f).split([' ', ',']))
         .filter(|r| !r.is_empty())
         .map(str::to_owned)
         .collect();
     let head = headline(i);
-    let waits = str_or_empty(i, "awaits").to_ascii_lowercase();
+    let waits = crate::json::field(i, "awaits").to_ascii_lowercase();
     refs.extend(
         land_step_refs(&head, &head, "")
             .into_iter()
             .filter(|r| !waits.split(' ').any(|w| r.eq_ignore_ascii_case(w))),
     );
     refs
-}
-
-/// The returned items that keep a PR, each with its board row's id (`rowkey`): the newest of each row in `done`
-/// whose end is `returned` (ar-11992: a held item with a PR goes back to its row, and the row's promote
-/// reopens it). While that row is open it owns the PR, waiting on the row's gate, so prs_json adds
-/// each one whose row the board reads open to the items, its state `returned` (ar-11823: #6347 read
-/// stranded and was adopted twice while its row hc-1046 waited on the human's ask mdHvRs).
-pub fn returned(done: &[Value]) -> Vec<(String, Value)> {
-    let mut newest: HashMap<String, &Value> = HashMap::new();
-    for i in done {
-        let key = super::chain::rowkey(i);
-        let row = key
-            .as_deref()
-            .and_then(|k| k.split_once(':'))
-            .map(|(_, id)| id);
-        let kept = str_or_empty(i, "status") == "cancelled"
-            && str_or_empty(i, "end_reason") == "returned"
-            && !str_or_empty(i, "pr").is_empty();
-        let Some(row) = row.filter(|r| kept && !r.is_empty()) else {
-            continue;
-        };
-        let later = |o: &&Value| str_or_empty(o, "finished") < str_or_empty(i, "finished");
-        if newest.get(row).is_none_or(later) {
-            newest.insert(row.to_owned(), i);
-        }
-    }
-    let mut out: Vec<(String, Value)> = newest
-        .into_iter()
-        .map(|(row, i)| {
-            let mut i = i.clone();
-            i.put("state", Value::Str("returned".into()));
-            (row, i)
-        })
-        .collect();
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    out
-}
-
-/// A PR whose owner is a returned item: it waits on its board row's gate, and the session the row's
-/// promote starts works it, so it is neither stranded nor blocked meanwhile.
-fn parked(p: &Value) -> bool {
-    p.at("owner").at("state").as_str() == Some("returned")
 }
 
 /// The queue item that owns each PR ref (`item_refs` by `canon_ref`, and `body_refs`, lowercased: dispatch's pr_twin_pick matches
@@ -184,7 +152,10 @@ fn owners(
     forgejo: &[String],
 ) -> Result<HashMap<String, (u8, Value)>, String> {
     let mut own: HashMap<String, (u8, Value)> = HashMap::new();
-    for i in items {
+    for i in items
+        .iter()
+        .filter(|i| i.at("state").as_str() != Some("done") || returned(i))
+    {
         let refs: Vec<String> = item_refs(i)
             .iter()
             .map(|r| canon_ref(r, forgejo))
@@ -209,15 +180,18 @@ fn owners(
         if let Value::Str(_) = i.at("started") {
             who.put("started", i.at("started").clone());
         }
+        if returned(i) {
+            who.put("returned", i.at("row").clone());
+        }
         // the human merges it: stamped pr_owner human, or a legal-pr or auth-pr item whatever its pr_owner, as
         // fleet-dispatch's human_merges_pr (adopt.sh) reads it, so no watch asks an agent to land it
-        if str_or_empty(i, "pr_owner") == "human"
-            || crate::row_tags::human_approves(str_or_empty(i, "tags"))
+        if crate::json::field(i, "pr_owner") == "human"
+            || crate::row_tags::human_approves(crate::json::field(i, "tags"))
         {
             who.put("human_merges", Value::Bool(true));
         }
         // the approval ask dispatch files for it (merge_ask in fleet-dispatch's asks.sh, `<id> <head>`)
-        if !str_or_empty(i, "merge_ask").is_empty() {
+        if !crate::json::field(i, "merge_ask").is_empty() {
             who.put("merge_ask", i.at("merge_ask").clone());
         }
         for r in refs {
@@ -294,11 +268,10 @@ fn class_pr(
     // A PR in GitHub's merge queue is landing with no session, whatever its item or head's rollup
     // reads: #6074 sat at queue position 1 with its running item's session ended and was classed
     // blocked (ar-10350).
-    let stuck = !parked(&p)
-        && (!enqueued && (matches!(checks, Some("PENDING" | "EXPECTED")) || unlanded)
-            || !worked
-                && (matches!(checks, Some("FAILURE" | "ERROR"))
-                    || p.at("mergeable").as_str() == Some("CONFLICTING")));
+    let stuck = !enqueued && (matches!(checks, Some("PENDING" | "EXPECTED")) || unlanded)
+        || !worked
+            && (matches!(checks, Some("FAILURE" | "ERROR"))
+                || p.at("mergeable").as_str() == Some("CONFLICTING"));
     // `.draft or ...`: a draft reads neither its created time nor the window, as jq's `or` skips them
     let old = p.at("draft").truthy()
         || (t - epoch(p.at("created"))?) as f64 > number(b.at("window_d"))? * 86_400.0;
@@ -322,6 +295,16 @@ fn class_pr(
     };
     p.put("class", Value::Str(class.into()));
     Ok(p)
+}
+
+/// The class bounds from the KPI limits, each with its default: idle_h, blocked_h, window_d, queued_h.
+pub fn bounds(lim: &Value) -> Value {
+    Value::obj(vec![
+        ("idle_h", lim.or("pr_idle_h_max", &n(24.0)).clone()),
+        ("blocked_h", lim.or("pr_blocked_h_max", &n(4.0)).clone()),
+        ("window_d", lim.or("pr_window_d", &n(30.0)).clone()),
+        ("queued_h", lim.or("pr_queued_h_max", &n(4.0)).clone()),
+    ])
 }
 
 /// The PR with `queued_h`, the hours since GitHub's merge queue took it, and classed queued at
@@ -358,7 +341,6 @@ fn worked(p: &Value) -> bool {
 fn unread_conflict(p: &Value, b: &Value) -> bool {
     p.at("class").as_str() == Some("none")
         && !worked(p)
-        && !parked(p)
         && json::cmp(p.at("idle_h"), b.at("blocked_h")) != Ordering::Less
         && p.at("mergeable").as_str() == Some("UNKNOWN")
         && p.at("ref")
@@ -372,12 +354,7 @@ fn unread_conflict(p: &Value, b: &Value) -> bool {
 /// last 100 dotfiles PRs the merge queue landed took p50 11 min, p90 2.0h, p99 3.0h and at most
 /// 3.07h from enqueue to merge (measured: 2026-12-21).
 pub fn prs(t: i64, r: &PrsIn) -> Result<Value, String> {
-    let b = Value::obj(vec![
-        ("idle_h", r.lim.or("pr_idle_h_max", &n(24.0)).clone()),
-        ("blocked_h", r.lim.or("pr_blocked_h_max", &n(4.0)).clone()),
-        ("window_d", r.lim.or("pr_window_d", &n(30.0)).clone()),
-        ("queued_h", r.lim.or("pr_queued_h_max", &n(4.0)).clone()),
-    ]);
+    let b = bounds(&r.lim);
     let own = owners(&r.items, &r.prs, &r.forgejo)?;
     let prs = r
         .prs
@@ -532,6 +509,51 @@ mod tests {
     }
 
     #[test]
+    fn a_returned_item_owns_its_pr_while_its_row_waits() {
+        // idle 48h at as_of, green: past idle_h
+        let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#;
+        let first = |items: &str| {
+            let r = PrsIn {
+                prs: vals(pr),
+                items: vals(items),
+                branches: Vec::new(),
+                lim: one("{}"),
+                off: Vec::new(),
+                forgejo: Vec::new(),
+                mergeable: Vec::new(),
+            };
+            prs(1_796_688_000, &r).unwrap().at("prs").items()[0].clone()
+        };
+        // ar-12038: #7086's item went back to its row behind ask XIurjr, and the PR read stranded
+        let p = first(
+            r#"{"slug":"i","state":"done","status":"cancelled","end_reason":"returned","pr":"o/a#1","row":"agent-runtime:ar-1"}"#,
+        );
+        assert_eq!(p.at("class"), &Value::Str("none".into()));
+        assert_eq!(
+            p.at("owner").at("returned"),
+            &Value::Str("agent-runtime:ar-1".into())
+        );
+        // NEGATIVE CONTROLS: a done item that landed, failed or was dropped owns nothing
+        for end in [
+            r#""status":"ok""#,
+            r#""status":"failed""#,
+            r#""status":"cancelled","end_reason":"dropped""#,
+        ] {
+            let p = first(&format!(
+                r#"{{"slug":"i","state":"done",{end},"pr":"o/a#1"}}"#
+            ));
+            assert_eq!(p.at("class"), &Value::Str("stranded".into()), "{end}");
+            assert_eq!(p.at("owner"), &Value::Null, "{end}");
+        }
+        // a live item still outranks the returned one
+        let p = first(
+            r#"{"slug":"r","state":"done","status":"cancelled","end_reason":"returned","pr":"o/a#1","row":"x:1"}
+{"slug":"q","state":"queued","pr":"o/a#1"}"#,
+        );
+        assert_eq!(p.at("owner").at("slug"), &Value::Str("q".into()));
+    }
+
+    #[test]
     fn a_review_item_strands_its_pr_unless_the_human_merges_it() {
         // idle 48h at as_of, green: past idle_h
         let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"MERGEABLE","checks":"SUCCESS"}"#;
@@ -572,55 +594,6 @@ mod tests {
                 r#"{"slug":"i","state":"review","pr":"o/a#1","pr_owner":"human","merge_ask":"x h"}"#
             ),
             Value::Str("none".into())
-        );
-    }
-
-    #[test]
-    fn a_returned_item_parks_its_pr_on_its_open_row() {
-        // idle 48h at as_of, red and conflicting: stranded with no owner, blocked with a review one
-        let pr = r#"{"ref":"o/a#1","branch":"x","draft":false,"created":"2026-12-06T00:00:00Z","updated":"2026-12-06T00:00:00Z","commit":"2026-12-06T00:00:00Z","mergeable":"CONFLICTING","checks":"FAILURE"}"#;
-        let class = |items: Vec<Value>| {
-            let r = PrsIn {
-                prs: vals(pr),
-                items,
-                branches: Vec::new(),
-                lim: one("{}"),
-                off: Vec::new(),
-                forgejo: Vec::new(),
-                mergeable: Vec::new(),
-            };
-            prs(1_796_688_000, &r).unwrap().at("prs").items()[0]
-                .at("class")
-                .clone()
-        };
-        let done = vals(concat!(
-            r#"{"slug":"old","state":"done","status":"cancelled","end_reason":"returned","from":"board:p:r-1","pr":"o/a#9","finished":"2026-12-05T00:00:00Z"}"#,
-            "\n",
-            r#"{"slug":"i","state":"done","status":"cancelled","end_reason":"returned","from":"board:p:r-1","pr":"o/a#1","finished":"2026-12-06T00:00:00Z"}"#,
-            "\n",
-            r#"{"slug":"x","state":"done","status":"cancelled","end_reason":"returned","from":"board:p:r-2","finished":"2026-12-06T00:00:00Z"}"#,
-            "\n",
-            r#"{"slug":"y","state":"done","status":"ok","from":"board:p:r-3","pr":"o/a#3","finished":"2026-12-06T00:00:00Z"}"#,
-            "\n",
-            r#"{"slug":"z","state":"done","status":"cancelled","end_reason":"returned","from":"item:a","pr":"o/a#4","finished":"2026-12-06T00:00:00Z"}"#,
-            "\n",
-            r#"{"slug":"w","state":"done","status":"cancelled","end_reason":"returned","from":"story:s","row":"p:r-9","pr":"o/a#5","finished":"2026-12-06T00:00:00Z"}"#
-        ));
-        // only the newest item of a row that keeps a PR and went back to it
-        let back = returned(&done);
-        let slugs: Vec<_> = back
-            .iter()
-            .map(|(r, i)| format!("{r} {}", str_or_empty(i, "slug")))
-            .collect();
-        assert_eq!(slugs, ["r-1 i", "r-9 w"]);
-        assert_eq!(back[0].1.at("state"), &Value::Str("returned".into()));
-        assert_eq!(class(vec![back[0].1.clone()]), Value::Str("none".into()));
-        // NEGATIVE CONTROLS: with its row closed prs_json adds no item, so the PR is stranded, as it
-        // is with a review owner
-        assert_eq!(class(Vec::new()), Value::Str("stranded".into()));
-        assert_eq!(
-            class(vals(r#"{"slug":"i","state":"review","pr":"o/a#1"}"#)),
-            Value::Str("stranded".into())
         );
     }
 

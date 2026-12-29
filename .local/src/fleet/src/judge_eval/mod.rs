@@ -29,16 +29,9 @@ pub(crate) struct Confs {
 
 impl Confs {
     pub fn from_env() -> Confs {
-        let home = agent_core::session::home();
-        let set = crate::var("AGENTCTL_CONF_DIR");
-        let dir = if set.is_empty() {
-            home.join(".config/agentctl/agents")
-        } else {
-            PathBuf::from(set)
-        };
         Confs {
-            dir,
-            home: home.to_string_lossy().into_owned(),
+            dir: agent_core::conf::runner_dir(),
+            home: agent_core::session::home().to_string_lossy().into_owned(),
         }
     }
 

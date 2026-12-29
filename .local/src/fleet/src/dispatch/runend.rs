@@ -198,7 +198,7 @@ fn agy_end(ids: &[String], t: &str, p: &EndPaths) -> Option<String> {
 fn claude_end(ids: &[String], projects: &str) -> Option<String> {
     let t = ids
         .iter()
-        .filter(|id| sys::id_word(id))
+        .filter(|id| crate::queue::asks::is_id(id))
         .find_map(|id| glob(&format!("{projects}/*/{id}.jsonl")).into_iter().next())?;
     let text = std::fs::read(&t).unwrap_or_default();
     let text = String::from_utf8_lossy(&text);
@@ -306,7 +306,7 @@ fn end_of_words(verb: &str, args: &[String]) -> Result<Option<String>, i32> {
         return Err(2);
     }
     let ids = &args[1..];
-    if let Some(id) = ids.iter().find(|id| !sys::id_word(id)) {
+    if let Some(id) = ids.iter().find(|id| !crate::queue::asks::is_id(id)) {
         say(TOOL, &format!("{verb}: {id} is not a session id"));
         return Err(2);
     }

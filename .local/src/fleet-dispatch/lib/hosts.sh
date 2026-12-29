@@ -2,6 +2,10 @@
 # fleet-dispatch lib/hosts.sh: Fleet worker probing and placement, and `hosts`' live read; its rules are the fleet crate's (dispatch/place.rs, route.rs, hostrows.rs), one store op each over place_store's table; the verbs a worker answers for the dispatcher (`kit`, mem, harness-ready, harness-prep, lane-sandbox) and `hosts`' read of the last probe are in the fleet crate (dispatch/worker.rs, dispatch/ready.rs, dispatch/hosts.rs).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
+# PLACE_MAPS -- each map of the machine table by its place.rs name: place_store hands them over, probe_hosts reads them back.
+declare -gA PLACE_MAPS=([probe]=HOST_PROBE [kit]=HOST_KIT [harn]=HOST_HARN [harn_why]=HOST_HARN_WHY [room]=HOST_ROOM [taken]=HOST_TAKEN
+  [missing]=HOST_MISSING [mem]=HOST_MEM [slot_full]=_slot_full)
+
 # place_map <name> <associative array> -- one map of the machine table, as place.rs reads it: `<map> NUL <key> NUL <value> NUL` an entry.
 place_map() {
   local -n _map=$2
@@ -19,8 +23,8 @@ place_store() {
   local -A vars=([booked]=$HOST_BOOKED [self_pace]=${SELF_PACE:-} [units_free]=${UNITS_FREE:-} [item]=${PLACE_ITEM:-} [agent]=$agent
     [agent_read]=$agent_read [queue]=${PLACE_QUEUE:-} [own]=${PLACE_OWN:-} [fails]=${PLACE_FAILS:-})
   {
-    for k in probe:HOST_PROBE kit:HOST_KIT harn:HOST_HARN harn_why:HOST_HARN_WHY room:HOST_ROOM taken:HOST_TAKEN \
-      missing:HOST_MISSING mem:HOST_MEM slot_full:_slot_full var:vars; do place_map "${k%%:*}" "${k#*:}"; done
+    for k in "${!PLACE_MAPS[@]}"; do place_map "$k" "${PLACE_MAPS[$k]}"; done
+    place_map var vars
   } | route_store "$@"
 }
 
@@ -31,14 +35,6 @@ place_routed() { trainee_load; load_gateway_down; place_store "$@"; }
 # host_start_why <worker> <item> <harness> -> why `start --host` cannot open the item there, rc 1, or nothing (place.rs start_why).
 host_start_why() { place_store host-start-why "$@"; }
 
-# table_rows -> the inventory row of each machine in the table probe_hosts fills and host_rows prints: every worker, then
-# this machine, tagged `holder: true`, while it holds the fleet lease and the roster lists it. Off the lease this machine is another holder's worker.
-table_rows() {
-  fleet_peer_rows
-  if fleet-lease held >/dev/null 2>&1; then fleet_host "$FLEET_HOST" | jq -c '.holder = true'; fi
-  return 0
-}
-
 # probed_workers -> the workers the last probe_hosts read, one a line: HOST_PROBE without this machine's own row. Every count
 # over the workers reads this one; placement reads every row, this machine's too (host_takers).
 probed_workers() {
@@ -46,16 +42,15 @@ probed_workers() {
   for h in "${!HOST_PROBE[@]}"; do [ "$h" = "${FLEET_HOST:-}" ] || printf '%s\n' "$h"; done
 }
 
-# probe_hosts -- fill the HOST_* maps from one probe of each placed worker and, on the lease holder, of this
-# machine (table_rows), all at once. The probe, its fan-out and its parse: fleet src/dispatch/probe.rs.
+# probe_hosts -- fill the HOST_* maps from one probe of each placed worker and, on the lease holder, of this machine, all at
+# once, with each one's room. Which machines, the probe, its parse and the rooms: fleet src/dispatch/probe.rs (fill), over the table
+# place_store hands it, read back here.
 probe_hosts() {
-  local map name value out gpid
-  # A kick's later rounds keep each worker's kit and harnesses (`--kept`, probe.rs) and the first round's booked read,
+  local map name value gpid
+  # A kick's later rounds keep each worker's kit and harnesses (probe.rs fill) and the first round's booked read,
   # which is two Prometheus queries. A worker no full probe reached gets one again.
-  [ "${KICK:-0}" = 1 ] || HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=()   # mechanism: KICK is cmd_kick's own mark, never a setting
+  [ "${KICK:-0}" = 1 ] || HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=() HOST_BOOKED=''   # mechanism: KICK is cmd_kick's own mark, never a setting
   HOST_PROBE=() HOST_MISSING=() HOST_TAKEN=() HOST_ROOM=() HOST_MEM=()
-  fleet_hosts >/dev/null
-  [ "${KICK:-0}" = 1 ] && [ -n "$HOST_BOOKED" ] || HOST_BOOKED=$(dispatch_store booked)   # mechanism: KICK is cmd_kick's own mark, never a setting
   route_store bot-grants & gpid=$!   # the forge bot's grants, read beside the ssh and kept for this machine (DISPATCH_GRANT_CACHE, grants.rs)
   # The trainee lane and gateway state every item's route reads (host_agent), in this shell while the ssh runs: the per-item loops after
   # a probe (pick_item, unplaced) call host_agent in a subshell, so unread here each ran `model-lane trainee`,
@@ -63,13 +58,11 @@ probe_hosts() {
   {
     { trainee_load; load_gateway_down; } </dev/null
     while IFS= read -r -d '' map && IFS= read -r -d '' name && IFS= read -r -d '' value; do
-      printf -v "${map}[$name]" %s "$value"
+      if [ "$map" = var ]; then HOST_BOOKED=$value
+      elif [ -n "${PLACE_MAPS[$map]-}" ]; then printf -v "${PLACE_MAPS[$map]}[$name]" %s "$value"; fi
     done
-  } < <(table_rows | with_roster dispatch_store probe-hosts --kept "${!HOST_KIT[*]}")
+  } < <(place_store probe-table)
   wait "$gpid" || :
-  # Each worker's room, and this machine's from its own memory, as a start here reads it, whether the roster lists it or not.
-  while IFS= read -r -d '' name && IFS= read -r -d '' out; do HOST_ROOM[$name]=$out
-  done < <(place_store host-rooms --own 1)
 }
 
 # host_free <name> -> the run units free on a probed worker: its room's slots (HOST_ROOM) less what this pass's starts
@@ -79,9 +72,6 @@ host_free() { local k=${HOST_ROOM[$1]:-0}; echo $(( ${k%% *} - ${HOST_TAKEN[$1]:
 # workers_free -> the run units free on every placed worker that takes a session now: the room a pass adds to this
 # machine's own (place.rs workers_free). pass_room and headroom both read it.
 workers_free() { place_store workers-free || echo 0; }
-
-# host_why <name> [units] -> why the machine takes no session of that many run units (1) now, or nothing (place.rs why).
-host_why() { held_on place_store host-why --need "${2:-1}" "$1"; }
 
 # hand_host_why <host> <item json> -> why a hand start of the item on that worker would overfill it, or nothing (place.rs hand_why,
 # from a probe of that one worker now, as a pass reads it).

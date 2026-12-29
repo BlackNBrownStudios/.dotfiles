@@ -4,7 +4,7 @@
 //! a null no source explained is `unread:` and names the reader, so a cannot never looks like a
 //! broken probe.
 
-use super::kpi::{put, string, Obj};
+use super::kpi::{put, Obj};
 use crate::json::Value;
 
 /// A window's value, or why it has none.
@@ -61,7 +61,7 @@ pub(super) fn explain(mut row: Obj, why: impl Fn(&str) -> String) -> Obj {
             .collect::<Vec<_>>()
             .join("; "),
     };
-    put(&mut row, "why", string(&line));
+    put(&mut row, "why", super::vals::s(&line));
     row
 }
 
@@ -140,13 +140,16 @@ mod tests {
         assert_eq!(why(row(n.clone(), n.clone()), |_| "x".into()), Value::Null);
         assert_eq!(
             why(row(Value::Null, Value::Null), |_| "x".into()),
-            string("7d, 28d: x")
+            crate::bench::vals::s("7d, 28d: x")
         );
         assert_eq!(
             why(row(Value::Null, Value::Null), |w| format!("no {w}")),
-            string("7d: no 7d; 28d: no 28d")
+            crate::bench::vals::s("7d: no 7d; 28d: no 28d")
         );
-        assert_eq!(why(row(n, Value::Null), |_| "x".into()), string("28d: x"));
+        assert_eq!(
+            why(row(n, Value::Null), |_| "x".into()),
+            crate::bench::vals::s("28d: x")
+        );
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use super::due::When;
 use crate::clock;
-use crate::dispatch::sys::var;
+use crate::env_set;
 use crate::json::{self, Value};
 use crate::outcome_rows::DAY;
 use crate::outcomes;
@@ -25,7 +25,7 @@ pub(super) struct Env {
 
 impl Env {
     pub fn load() -> Result<Env, String> {
-        let days = |name: &str, default: i64| match var(name) {
+        let days = |name: &str, default: i64| match env_set(name) {
             Some(v) => v
                 .parse()
                 .map_err(|_| format!("{name}='{v}' is not a whole number")),
@@ -34,7 +34,7 @@ impl Env {
         Ok(Env {
             sessions: agent_core::store::env_dir("SO_SESSIONS", "sessions"),
             out: out_dir()?,
-            map: var("SO_PROJECT_MAP").map_or_else(
+            map: env_set("SO_PROJECT_MAP").map_or_else(
                 || agent_core::session::home().join(".config/shared-hooks/project-map.json"),
                 PathBuf::from,
             ),

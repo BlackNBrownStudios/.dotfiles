@@ -51,12 +51,22 @@ pub fn show(args: &[String]) -> i32 {
             p => proj = p,
         }
     }
+    match snapshot(proj) {
+        Ok(snap) if json => emit(snap.to_pretty()),
+        Ok(snap) => table(&snap, clock::now_f64()).iter().for_each(emit),
+        Err(msg) => return die(&msg),
+    }
+    0
+}
+
+/// The snapshot, its rows cut to `proj` unless that is empty; Err is the refusal `show` dies with.
+pub(super) fn snapshot(proj: &str) -> Result<Value, String> {
     let file = state_file();
     if !file.is_file() {
-        return die("no snapshot yet; run: release-state refresh");
+        return Err("no snapshot yet; run: release-state refresh".into());
     }
     let Some(mut snap) = read_snapshot(&file) else {
-        return die(&format!("cannot read the snapshot at {}", file.display()));
+        return Err(format!("cannot read the snapshot at {}", file.display()));
     };
     if !proj.is_empty() {
         let rows = snap.at("rows").items().iter();
@@ -64,12 +74,7 @@ pub fn show(args: &[String]) -> i32 {
         let own = Value::Arr(own.cloned().collect());
         snap.put("rows", own);
     }
-    if json {
-        emit(snap.to_pretty());
-    } else {
-        table(&snap, clock::now_f64()).iter().for_each(emit);
-    }
-    0
+    Ok(snap)
 }
 
 /// Whole minutes from `since` to `now`.

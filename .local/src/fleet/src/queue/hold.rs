@@ -177,7 +177,7 @@ fn starts_word(s: &str, i: usize) -> bool {
 }
 
 /// `s` split after its leading digits, at least one: the number and the rest.
-fn split_digits(s: &str) -> Option<(&str, &str)> {
+pub(super) fn split_digits(s: &str) -> Option<(&str, &str)> {
     let e = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
     (e > 0).then(|| s.split_at(e))
 }
@@ -301,6 +301,24 @@ pub fn item_grant_names(f: &str) -> String {
     };
     let text = format!("{}\n{}", head(f, "title"), body(Path::new(f)));
     grant_names(&id, &text, &head(f, "plan"))
+}
+
+/// The machine filers whose item a return may file a row for while an ask holds it: each files one
+/// item per PR or head, never again once it exists in any state (adopt.rs, validate.rs), so the row is
+/// the item's only home while the human decides (ar-12008).
+const ASK_ROW_FILERS: [&str; 2] = ["auto:adopt", "auto:validate"];
+
+/// files_row_kind: an item with no row whose return files it a new one (humanwork return_files_row
+/// adds the board check): not a machine filer's (`from: auto:*`), which files it again when due,
+/// unless it is one of ASK_ROW_FILERS returned behind an ask (`asked`: the return names an ask gate,
+/// not a stale `ask:` tag). The one home of that rule, which dispatch's row_home reads too.
+pub(crate) fn files_row_kind(from: &str, asked: bool) -> bool {
+    !from.starts_with("auto:") || (asked && ASK_ROW_FILERS.contains(&from))
+}
+
+/// Whether a return's gates, in board form and each pending (returnverbs named_gates), hold an ask.
+pub(crate) fn ask_gated(gates: &str) -> bool {
+    gates.split_whitespace().any(|g| g.starts_with("ask/"))
 }
 
 /// human_work: the human asked for this work: added --from human, or a #requested row.

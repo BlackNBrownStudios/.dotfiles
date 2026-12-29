@@ -733,4 +733,25 @@ mod tests {
     fn the_first_bad_tag_is_the_one_refused() {
         assert!(refuse("at:09:00 hold:.. needs:gpu").starts_with("a hold tag"));
     }
+
+    /// tests/fixtures/requested-tags.tsv: the table human_ask.bats holds the jq `requested` def to.
+    #[test]
+    fn requested_answers_the_shared_tag_table() {
+        let rows = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/requested-tags.tsv"
+        ))
+        .unwrap();
+        let mut n = 0;
+        for line in rows
+            .lines()
+            .filter(|l| !l.starts_with("# ") && !l.is_empty())
+        {
+            let (tags, want) = line.split_once('\t').unwrap();
+            let tags = if tags == "-" { "" } else { tags };
+            assert_eq!(requested(tags), want == "true", "tags={tags:?}");
+            n += 1;
+        }
+        assert!(n >= 7, "{n} rows read");
+    }
 }

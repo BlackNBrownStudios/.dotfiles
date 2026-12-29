@@ -21,7 +21,7 @@
 use crate::ere::{collate, Ere, Grep, Subject};
 use agent_core::pick::graph::Repo;
 use agent_core::pick::state::{self, Change, Var};
-use agent_core::pick::{reads, records, uncomment};
+use agent_core::pick::{blank, code, reads, records, uncomment};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
@@ -167,7 +167,7 @@ impl Res {
         let chmod = || {
             let r = &l[skip_space(l, 0)..];
             r.strip_prefix(b"chmod")
-                .is_some_and(|t| t.first().is_some_and(|c| space(*c)))
+                .is_some_and(|t| t.first().is_some_and(|c| blank(*c)))
                 .then(|| self.chmod.find(&s, 0))
                 .flatten()
         };
@@ -333,7 +333,7 @@ fn parents(v: &Vars) -> Vec<(Vec<u8>, Vec<u8>)> {
 fn verb_no(v: &Vars) -> HashSet<(Vec<u8>, Vec<u8>)> {
     lines(v.get("_TEST_PICK_VERB_NO"))
         .map(|l| {
-            let mut f = l.split(|c| space(*c)).filter(|w| !w.is_empty());
+            let mut f = l.split(|c| blank(*c)).filter(|w| !w.is_empty());
             let a = f.next().unwrap_or_default().to_vec();
             (a, f.next().unwrap_or_default().to_vec())
         })
@@ -681,8 +681,8 @@ impl Judge {
         add
     }
 
-    /// The code of each shared helper the test loads (`load ../helpers/<rel>`): settings_seed.bash
-    /// reads `$SETTINGS_REGISTRY` for the tests that load it ([`FIXTURE_READERS`]).
+    /// The code of each shared helper the test loads (`load ../helpers/<rel>`), so a helper that
+    /// reads `$SETTINGS_REGISTRY` counts for the tests that load it ([`FIXTURE_READERS`]).
     fn helpers_loaded(&self, code: &[u8]) -> Vec<u8> {
         let mut out = vec![];
         for l in lines(code) {
@@ -770,13 +770,13 @@ impl Judge {
             return add;
         }
         for l in lines(self.v.get("_TEST_PICK_ALIASES")) {
-            let mut f = l.split(|c| space(*c)).filter(|w| !w.is_empty());
+            let mut f = l.split(|c| blank(*c)).filter(|w| !w.is_empty());
             let var = f.next().unwrap_or_default();
             if !used.contains(var) {
                 continue;
             }
             let r = trim_read(l);
-            let r = trim_read(&r[r.iter().position(|c| space(*c)).unwrap_or(r.len())..]);
+            let r = trim_read(&r[r.iter().position(|c| blank(*c)).unwrap_or(r.len())..]);
             add.extend_from_slice(b"\n$REPO_ROOT/");
             add.extend_from_slice(r);
         }
@@ -948,7 +948,7 @@ impl Judge {
                     continue;
                 };
                 let mut e = k;
-                while l.get(e).is_some_and(|c| ident_byte(*c)) {
+                while l.get(e).is_some_and(|c| code::ident(*c)) {
                     e += 1;
                 }
                 used.insert(&l[k..e]);
@@ -1084,7 +1084,7 @@ impl Judge {
         let i = skip_space(line, 0);
         let for_line = line[i..]
             .strip_prefix(b"for")
-            .is_some_and(|t| t.first().is_some_and(|c| space(*c)));
+            .is_some_and(|t| t.first().is_some_and(|c| blank(*c)));
         if for_line || find(line, b"=(").is_some() {
             return line.to_vec();
         }
@@ -1192,7 +1192,7 @@ impl Judge {
                 let r = &r[skip_space(r, 0)..];
                 if r.first().is_some_and(u8::is_ascii_alphabetic) {
                     let e = r.iter().position(|c| !name_byte(*c)).unwrap_or(r.len());
-                    let ends = r.get(e).is_none_or(|c| space(*c) || b"\"';|&)".contains(c));
+                    let ends = r.get(e).is_none_or(|c| blank(*c) || b"\"';|&)".contains(c));
                     if ends && self.no.contains(&(name.to_vec(), r[..e].to_vec())) {
                         continue;
                     }

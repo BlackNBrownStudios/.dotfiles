@@ -15,13 +15,6 @@ fn context_share(a: f64, b: f64) -> Value {
         Value::Null
     }
 }
-fn optional(x: &str) -> Value {
-    if x.is_empty() {
-        Value::Null
-    } else {
-        Value::Str(x.into())
-    }
-}
 fn ordered(v: &Value, key: &str) -> Value {
     let mut rows = members(v).to_vec();
     rows.sort_by(|(a, x), (b, y)| y.at(key).f().total_cmp(&x.at(key).f()).then(a.cmp(b)));
@@ -328,7 +321,8 @@ fn session_row(
         ),
         (
             "size",
-            item.map(|i| optional(&i.size)).unwrap_or(Value::Null),
+            item.map(|i| json::str_or_null(&i.size))
+                .unwrap_or(Value::Null),
         ),
         ("models", session_models(v)),
         ("subagent_turns", Value::Num(v.at("subagent_turns").f())),

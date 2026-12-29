@@ -7,10 +7,10 @@
 //! their place (wp_wait, read on the worker, which stays bash: fleet-hosts.sh ships it there). No
 //! event API names a session's processes, so these read /proc.
 
-use super::facts::lines;
 use super::{git, tasks, waits};
 use crate::json::{self, Value};
 use crate::procs::ppid_of;
+use crate::text::records;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -28,7 +28,7 @@ impl Snap {
     /// The snapshot in the text of its two files, `pid<TAB>ppid` and `pid<TAB>cwd` lines.
     fn parse(ppid: &str, cwd: &str) -> Snap {
         let pairs = |t: &str| -> Vec<(String, String)> {
-            lines(t)
+            records(t)
                 .filter_map(|l| l.split_once('\t'))
                 .map(|(a, b)| (a.to_string(), b.to_string()))
                 .collect()
@@ -53,7 +53,7 @@ impl Snap {
         let (p, c) = take();
         if !prefix.is_empty() {
             for (text, ext) in [(&p, "ppid"), (&c, "cwd")] {
-                git::land(Path::new(&format!("{prefix}.{ext}")), text);
+                let _ = agent_core::files::replace(Path::new(&format!("{prefix}.{ext}")), text);
             }
         }
         Snap::parse(&p, &c)
@@ -188,7 +188,7 @@ pub fn checkout_alone(cwd: &str, target: &str, panel: &str, home: &str) -> bool 
         return false;
     }
     let inside = format!("{top}/");
-    !lines(panel).filter_map(json::parse).any(|r| {
+    !records(panel).filter_map(json::parse).any(|r| {
         if !matches!(r, Value::Obj(_)) || r.get("target").and_then(Value::as_str) == Some(target) {
             return false;
         }
@@ -350,7 +350,7 @@ fn ps_ages(pids: &[&str]) -> Vec<(u64, String)> {
     ps.args(["-o", "etimes=,pid=", "-p", &pids.join(",")]);
     // ps exits 1 when one of the pids is gone, and still prints the others
     let out = crate::output(&mut ps).map(|o| o.stdout).unwrap_or_default();
-    lines(&String::from_utf8_lossy(&out))
+    records(&String::from_utf8_lossy(&out))
         .filter_map(|l| {
             let mut w = l.split_whitespace();
             Some((w.next()?.parse().ok()?, w.next()?.to_string()))
@@ -446,7 +446,7 @@ fn flag_value<'a>(cmd: &'a str, flag: &str) -> Option<&'a str> {
 fn item_repo(queue: &str, slug: &str, pr: &str) -> String {
     let text = text_of(queue).unwrap_or_default();
     let end = format!("#{pr}");
-    let repo = lines(&text)
+    let repo = records(&text)
         .filter(|l| l.contains(slug))
         .filter_map(json::parse)
         .filter(|v| v.get("slug").and_then(Value::as_str) == Some(slug))

@@ -724,7 +724,7 @@ esac'
   # A value that is not 0 or 1 says so and runs dry.
   agent_conf_set shepherd FLEET_SHEPHERD_GHOST_CANCEL yes
   run "$SH" ghost-runs
-  assert_line "ghost-runs: runner.shepherd.FLEET_SHEPHERD_GHOST_CANCEL is unreadable (not 0 or 1), so this is a dry run"
+  assert_line "ghost-runs: FLEET_SHEPHERD_GHOST_CANCEL in the shepherd's conf is unreadable (\"yes\" is not 0 or 1), so this is a dry run"
   assert_line 'ghost-runs: would-cancel https://github.com/o/r/actions/runs/1 (48h)'
 }
 

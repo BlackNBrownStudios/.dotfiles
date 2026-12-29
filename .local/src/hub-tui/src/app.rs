@@ -33,7 +33,6 @@ use crate::controls::{Ask, Controls};
 use crate::datatable::{DataTable, Took};
 use crate::flowline;
 use crate::fmt::{clock, Palette};
-use crate::forecast::{self, Forecast};
 use crate::infrapage::InfraPage;
 use crate::jobs::{log_lines, row_id, JobsView, LogPane};
 use crate::projtab::{self, ProjView};
@@ -293,7 +292,7 @@ impl BoardFiles {
             state: boards::fleet_state(),
             asks: boards::asks_dir(),
             proposals: boards::proposals_dir(),
-            sessions: boards::claude_sessions_dir(),
+            sessions: agent_core::session::sessions_dir(),
             shepherd: boards::shepherd_dir(),
             daylog: boards::daylog_dir(),
             tokens: boards::token_usage_dir(),
@@ -436,6 +435,8 @@ pub enum Msg {
     ReleaseFile,
     /// One project's changelog for the ask numbered first, or why it could not be read.
     Changelog(Result<Changelog, String>),
+    /// The opened project's Changelog tab: the read asked for (`App::read_proj_changelog`).
+    ProjChangelog(String, Result<Changelog, String>),
     /// One app's checks (`hub_core::app_status`), for the project named.
     AppStatus(String, Box<Result<hub_core::app_status::AppStatus, String>>),
     /// A release or version page read (`ReleasesView::answer`).
@@ -452,7 +453,6 @@ pub enum Msg {
     SessionPage(Box<(String, Option<hub_core::session_page::SessionPage>)>),
     /// The history of the queue item whose detail is open, by slug.
     ItemHistory(Box<(String, Result<hub_core::item_history::History, String>)>),
-    Forecast(Box<Forecast>),
     /// `fleet-bench reds`, split for Alerts' Fixes section and its owners, or why it failed.
     Reds(Result<hub_core::reds::Reds, String>),
     /// The Alerts tab's join (hub_core::alerts) over the held Infra and reds.
@@ -776,7 +776,6 @@ pub struct App {
     boards_read: Read,
     /// A board file changed while no page shown draws it (`boards_shown`): read it when one shows.
     boards_stale: bool,
-    forecast_read: Read,
     reds_read: Read,
     deliverables_read: Read,
     ladder_read: Read,
@@ -824,6 +823,7 @@ pub struct App {
 /// The Sessions tab's open detail, as a section `seek` goes to.
 const DETAIL: &str = "detail";
 
+mod changelog;
 mod read;
 
 mod acts;
@@ -989,7 +989,6 @@ impl App {
             feed_read: Read::default(),
             boards_read: Read::default(),
             boards_stale: false,
-            forecast_read: Read::default(),
             reds_read: Read::default(),
             deliverables_read: Read::default(),
             ladder_read: Read::default(),

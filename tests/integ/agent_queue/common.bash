@@ -187,7 +187,7 @@ EOS
 # the item's board row instead. no_held fails on any queued item list --json reads a hold for.
 no_held() {
   local held
-  held="$("$AQ" list --state queued --json | jq -r 'select((.hold // "") != "") | "\(.slug): \(.hold)"')"
+  held="$("$AQ" list --state queued,held --json | jq -r 'select((.hold // "") != "") | "\(.slug): \(.hold)"')"
   [ -z "$held" ] || fail "queued items that hold: $held"
 }
 

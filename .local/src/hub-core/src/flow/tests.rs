@@ -16,13 +16,24 @@ pub(crate) fn stages() -> Stages {
     Stages::of(Ok(agent_core::stages::fixture()), &Holds::default())
 }
 
+/// An agent board of `not_started` rows, all under a hold but the 5 that are ready.
+pub(crate) fn agents(not_started: usize) -> BoardCount {
+    let blocked = not_started - 5;
+    serde_json::from_value(serde_json::json!({
+        "started": 70, "not_started": not_started,
+        "sorted": {"as_of": 1, "ready": 5, "blocked": blocked,
+            "reasons": [{"reason": "hold", "says": "under a hold", "n": blocked}]},
+    }))
+    .unwrap()
+}
+
 /// The board feed's two counts the fixture rails draw: 4 lines waiting, 312 agent rows on Board.
 /// The fixture snapshot's inbox and backlog steps carry the same figures, so a test that reads
 /// them still lines up; `the_inbox_and_backlog_read_the_feed_never_the_snapshot` tells them apart.
 pub(crate) fn fed() -> Board {
     Board {
         inbox: Some(4),
-        backlog: Some(312),
+        agents: Some(agents(312)),
     }
 }
 
@@ -43,17 +54,18 @@ pub(crate) fn queue() -> Queue {
         state,
         ..Item::default()
     };
-    // A `hold` line from an older agent-queue rides in `extra` and splits nothing.
-    let mut old_hold = item("c", State::Queued);
-    old_hold.extra.insert("hold".into(), "after b".into());
+    // Held on another item, in the words agent-queue lists it with.
+    let mut after = item("c", State::Queued);
+    after.extra.insert("hold".into(), "after b".into());
     // Held on an ask: queued, the human's answer due.
     let mut asked = item("d", State::Queued);
     asked.tags = "ask:a1".into();
+    asked.extra.insert("hold".into(), "ask:a1 (pending)".into());
     Queue {
         items: vec![
             item("a", State::Running),
             item("b", State::Queued),
-            old_hold,
+            after,
             asked,
             item("e", State::Review),
         ],
@@ -183,7 +195,7 @@ fn six_states_and_four_links_in_flow_order_each_with_its_count() {
         [
             Some("4"),
             Some("312"),
-            Some("3"),
+            Some("1"),
             Some("1"),
             Some("1"),
             Some("1")
@@ -973,7 +985,7 @@ fn negative_control_nothing_read_is_dash_never_zero() {
     );
     assert_eq!(bad.error.as_ref().map(|s| s.full()), Some("broken"));
     assert_eq!(node_at(&bad, "inbox").count, None);
-    assert_eq!(node_at(&bad, "queued").count.as_deref(), Some("3"));
+    assert_eq!(node_at(&bad, "queued").count.as_deref(), Some("1"));
     assert!(Rail::build(None, Some(&Ok(None)), fed(), &stages(), now).absent);
 }
 
@@ -1026,17 +1038,8 @@ fn on_a_pr_says_why_its_items_wait() {
 }
 
 #[test]
-fn up_next_says_its_ready_part_and_running_its_stuck_part() {
-    use crate::queue::Sitting;
+fn up_next_says_its_held_part_and_running_its_stuck_part() {
     let mut q = queue();
-    q.stats = Some(Stats {
-        sitting: Some(Sitting {
-            queued: 2,
-            runnable: 1,
-            ..Sitting::default()
-        }),
-        ..Stats::default()
-    });
     q.items[0].started = Some("2026-11-06T10:00:00Z".into());
     let now = chrono::DateTime::parse_from_rfc3339("2026-11-06T12:00:00Z")
         .unwrap()
@@ -1051,12 +1054,14 @@ fn up_next_says_its_ready_part_and_running_its_stuck_part() {
         },
     )]));
     let r = Rail::build(Some(&q), None, fed(), &stages(), now);
-    assert_eq!(subs(node_at(&r, "queued")), ["1 ready"]);
+    assert_eq!(subs(node_at(&r, "queued")), ["2 held"]);
     let running = node_at(&r, "running");
     assert_eq!(subs(running), ["1 stuck"]);
     assert!(running.subs[0].hot);
-    // NEGATIVE CONTROL: a queue with no stats has no ready part to say.
-    let r = build(Some(&queue()), None, &stages());
+    // NEGATIVE CONTROL: a queue with nothing held says no held part.
+    let mut free = queue();
+    free.items.retain(|i| i.held_by().is_none());
+    let r = build(Some(&free), None, &stages());
     assert!(node_at(&r, "queued").subs.is_empty());
 }
 

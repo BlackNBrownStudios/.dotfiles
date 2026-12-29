@@ -16,6 +16,7 @@ pub mod admission;
 pub mod agent;
 pub mod asks;
 pub mod audit;
+pub mod board_count;
 pub mod board_feed;
 pub mod caller;
 pub mod capabilities;
@@ -110,6 +111,12 @@ pub fn median(v: &[f64]) -> Option<f64> {
     }
 }
 
+/// The nearest-rank `pct`th percentile of `sorted`: its item at rank ceil(n * pct / 100); none of none.
+pub fn percentile<T>(sorted: &[T], pct: usize) -> Option<&T> {
+    let rank = (sorted.len() * pct).div_ceil(100);
+    sorted.get(rank.saturating_sub(1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,6 +126,17 @@ mod tests {
         assert_eq!(median(&[3.0, 1.0, 2.0]), Some(2.0));
         assert_eq!(median(&[4.0, 1.0]), Some(2.5));
         assert_eq!(median(&[]), None);
+    }
+
+    #[test]
+    fn percentile_is_the_nearest_rank() {
+        let ten: Vec<i64> = (1..=10).collect();
+        assert_eq!(percentile(&ten, 50), Some(&5));
+        assert_eq!(percentile(&ten, 90), Some(&9));
+        assert_eq!(percentile(&ten, 95), Some(&10));
+        assert_eq!(percentile(&[10, 15], 90), Some(&15));
+        assert_eq!(percentile(&[7], 90), Some(&7));
+        assert_eq!(percentile::<i64>(&[], 90), None);
     }
 
     #[test]

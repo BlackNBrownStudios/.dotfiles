@@ -9,7 +9,7 @@
 //! could not read (no slug, a time that is not one) fails the whole answer with nothing printed.
 
 use crate::clock;
-use crate::json::{self, Value};
+use crate::json::{self, field, Value};
 use std::cmp::Ordering;
 use std::path::Path;
 
@@ -66,16 +66,12 @@ pub fn last_rundown(ledger: &Path) -> Option<i64> {
     Some(at.map_or(0, |d| d.as_secs() as i64))
 }
 
-fn s_at<'a>(v: &'a Value, k: &str) -> &'a str {
-    v.at(k).as_str().unwrap_or("")
-}
-
 fn live(i: &Value) -> bool {
     *i.at("state") != Value::Str("done".into())
 }
 
 fn asked(i: &Value) -> bool {
-    s_at(i, "priority") == "urgent" && matches!(s_at(i, "from"), "human" | "shepherd")
+    field(i, "priority") == "urgent" && matches!(field(i, "from"), "human" | "shepherd")
 }
 
 /// The slug of an item, which jq's `sub` and `capture` would fail on without a string.
@@ -219,12 +215,12 @@ fn eta_of(s: &Value, etas: &Value) -> Result<Value, String> {
 
 /// What a request waits on: its hold while queued, else why its session is not working.
 fn waits_of(cur: &Value, s: &Value) -> Result<Value, String> {
-    if s_at(cur, "state") == "queued" {
+    if field(cur, "state") == "queued" {
         return Ok(cur
             .or("hold", &Value::Str("a dispatch slot".into()))
             .clone());
     }
-    if *s == Value::Null || s_at(s, "bucket") == "WORKING" {
+    if *s == Value::Null || field(s, "bucket") == "WORKING" {
         return Ok(Value::Null);
     }
     match s.at("reason") {
@@ -285,7 +281,7 @@ fn active_row(r: &Reads, c: &[&Value], key: &str) -> Result<(Value, Value), Stri
         ("report", last_of(reports)),
     ]);
     let order = Value::Arr(vec![
-        Value::Bool(s_at(cur, "from") != "shepherd"),
+        Value::Bool(field(cur, "from") != "shepherd"),
         cur.at("queued").clone(),
     ]);
     Ok((order, out))
@@ -375,7 +371,7 @@ pub fn report(r: &Reads) -> Result<Value, String> {
 pub fn done_from(items: &[Value], since: i64) -> Result<i64, String> {
     let mut first = since;
     for i in items {
-        if s_at(i, "priority") == "urgent" && *i.at("after") != Value::Null {
+        if field(i, "priority") == "urgent" && *i.at("after") != Value::Null {
             let q = i.at("queued");
             let t = q
                 .as_str()
@@ -401,7 +397,7 @@ fn active_line(a: &Value) -> String {
         Value::Null => String::new(),
         b => format!("/{}", b.text()),
     };
-    p.push(format!("{}{bucket}", s_at(a, "state")));
+    p.push(format!("{}{bucket}", field(a, "state")));
     p.extend(cell("", a.at("session")));
     p.push(match a.at("pr") {
         Value::Null => "no open PR".into(),
