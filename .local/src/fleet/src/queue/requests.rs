@@ -13,9 +13,9 @@ use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::path::Path;
 
-/// The hours a requests answer reaches back when no rundown came before it: BENCH_WINDOW_H's
-/// default, which `fleet-bench requests` and the shepherd's first rundown both read.
-pub const WINDOW_H: &str = "24";
+/// The hours a requests answer reaches back when no rundown came before it, for `fleet-bench
+/// requests` and the shepherd's first rundown: the fixed BENCH_WINDOW_H.
+pub const WINDOW_H: i64 = 24; // mechanism: the scorecard day in hours, held equal to the fixed BENCH_WINDOW_H by a test; nothing sets it
 
 /// The queue cut of the live items a requests answer reads, as listing flags.
 macro_rules! active_cut {
@@ -30,18 +30,6 @@ macro_rules! done_cut {
     };
 }
 pub(crate) use {active_cut, done_cut};
-
-/// The window in hours: the environment's BENCH_WINDOW_H when set, else WINDOW_H; Err names a
-/// value that is no whole number.
-pub fn window_h() -> Result<i64, String> {
-    let v = std::env::var("BENCH_WINDOW_H")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| WINDOW_H.into());
-    v.trim()
-        .parse()
-        .map_err(|_| format!("BENCH_WINDOW_H is {v:?}, not a whole number"))
-}
 
 /// What a caller gathers: every item (the live ones, then the done ones), the state document's
 /// session rows (`None` where it could not be read), the ETA cell of each target and T.

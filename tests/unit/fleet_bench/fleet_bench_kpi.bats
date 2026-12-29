@@ -558,7 +558,7 @@ q2=sessions =x y= ' run "$SUBJECT" kpi --vitals --json
 }
 
 @test "sizes: work minutes per row size from the item's row on its roadmap, calibrated at BENCH_SIZES_MIN, and cycle time per kind" {
-  export ITEMS="$SANDBOX/done.jsonl" BENCH_SIZES_MIN=2
+  export ITEMS="$SANDBOX/done.jsonl"
   export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROADMAP_CMD=roadmap-stub
   printf '#!/usr/bin/env bash\n[ "$1" = --keys ] && shift 2; [ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
   # two projects' roadmaps; ar-9 is unsized, ar-4 sits in an older version
@@ -581,10 +581,12 @@ STUB
        + (if $r == "" then {} else {row: $r} end) + (if $w == "" then {} else {work_min: $w} end) + (if $t == "" then {} else {type: $t} end)'
   }
   {
-    item a ar:ar-1 10 ok 5 4 2
-    item b ar:ar-2 30 ok 5 4 3
-    item c ar:ar-3 60 ok 9 6 1
-    item d ar:ar-4 90 failed 9 8 2
+    for _ in 1 2 3 4 5; do   # ten of size s and ten of size m, the fewest a size is calibrated on
+      item a ar:ar-1 10 ok 5 4 2
+      item b ar:ar-2 30 ok 5 4 3
+      item c ar:ar-3 60 ok 9 6 1
+      item d ar:ar-4 90 failed 9 8 2
+    done
     item e game:g-1 200 ok 9 8 1
     item f ar:ar-9 15 ok 3 2 1
     item g "" 5 ok 3 2 1 research
@@ -597,17 +599,17 @@ STUB
   [ "$(cat "$ITEMS.since")" = "$(date -d "@$((T0 - 28 * 86400))" +%F)" ]
   # s: 10 and 30 (the cancelled 999 and the item past the window left out); m: 60 and 90, failed included
   assert_equal "$(jq -c '[.sizes[] | [.size, .n, .calibrated, .work_p50, .work_p75, .per_point, .measured_weight]]' <<<"$output")" \
-    '[["s",2,true,10,30,10,1],["m",2,true,60,90,20,6],["l",1,false,200,200,null,null]]'
-  assert_equal "$(jq -c '[.base, .unsized, .min_n, .days]' <<<"$output")" '["s",2,2,28]'
+    '[["s",10,true,10,30,10,1],["m",10,true,60,90,20,6],["l",1,false,200,200,null,null]]'
+  assert_equal "$(jq -c '[.base, .unsized, .min_n, .days]' <<<"$output")" '["s",2,10,28]'
   # kinds: the row's kind, the item's own type with no row; i has no work_min but still has a cycle
   assert_equal "$(jq -c '[.kinds[] | [.kind, .done, .landed, .work_p50, .cycle_p50_h, .lead_p50_h]]' <<<"$output")" \
-    '[["feat",4,3,60,1,2],["docs",1,1,15,1,2],["fix",1,1,10,2,3],["perf",1,1,200,7,8],["research",1,1,5,1,2]]'
+    '[["feat",16,11,60,5,7],["fix",5,5,10,2,3],["docs",1,1,15,1,2],["perf",1,1,200,7,8],["research",1,1,5,1,2]]'
   run env BENCH_NOW=$T0 "$SUBJECT" sizes
   assert_success
-  assert_line '| m | 3 | 2 | 60 | 90 | 20 | 6 |'
-  assert_line '| l | 8 | 1 | - | - | - | too few (1 of 2) |'
+  assert_line '| m | 3 | 10 | 60 | 90 | 20 | 6 |'
+  assert_line '| l | 8 | 1 | - | - | - | too few (1 of 10) |'
   assert_line '- base size: s; items with work_min and no sized row: 2'
-  assert_line '| feat | 4 | 3 | 60 | 1 | 6 | 2 |'
+  assert_line '| feat | 16 | 11 | 60 | 5 | 6 | 7 |'
   run "$SUBJECT" sizes --bogus
   assert_failure 2
   run env BENCH_DONE_ITEMS_CMD=false "$SUBJECT" sizes
@@ -623,16 +625,16 @@ STUB
 }
 
 @test "sizes --check: median work by #pts band over BENCH_BANDS_DAYS of closes, exit 1 when l is not slower than m or m not slower than s" {
-  export ITEMS="$SANDBOX/done.jsonl" BENCH_SIZES_MIN=2
+  export ITEMS="$SANDBOX/done.jsonl"
   export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROADMAP_CMD=roadmap-stub
   printf '#!/usr/bin/env bash\n[ "$1" = --keys ] && shift 2; [ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
   printf '#!/usr/bin/env bash\necho %s\n' \
     "'[{\"rows\":[{\"id\":\"ar-1\",\"size\":\"s\",\"weight\":1,\"pts\":1},{\"id\":\"ar-2\",\"size\":\"m\",\"weight\":5,\"pts\":5},{\"id\":\"ar-3\",\"size\":\"l\",\"weight\":8,\"pts\":8},{\"id\":\"ar-4\",\"size\":\"s\",\"weight\":1,\"pts\":null}]}]'" \
     > "$SANDBOX/bin/roadmap-stub"
   chmod +x "$SANDBOX/bin/done-stub" "$SANDBOX/bin/roadmap-stub"
-  items() {  # <row>:<work>:<finished hours ago>[:<status>] ...
+  items() {  # <row>:<work>:<finished hours ago>[:<status>] ..., each five times, so two are the ten a band needs
     local a
-    for a in "$@"; do
+    for a in "$@" "$@" "$@" "$@" "$@"; do
       IFS=: read -r r w h st <<<"$a"
       jq -cn --arg r "ar:$r" --arg w "$w" --arg st "${st:-ok}" --arg f "$(date -u -d "@$((T0 - h * 3600))" +%FT%TZ)" \
         '{slug: "x", status: $st, row: $r, work_min: $w, started: $f, finished: $f}'
@@ -643,12 +645,9 @@ STUB
   items ar-1:10:1 ar-1:10:2 ar-2:30:1 ar-2:30:2 ar-3:90:1 ar-3:90:2 ar-3:5:192 ar-3:1:1:failed ar-3:1:2:failed ar-4:500:1 ar-4:500:2 ar-4:500:3
   run env BENCH_NOW=$T0 "$SUBJECT" sizes --check
   assert_success
-  assert_output '- work p50 by #pts band, last 7d of closes: s 10 min (2), m 30 min (2), l 90 min (2): climbs'
+  assert_output '- work p50 by #pts band, last 7d of closes: s 10 min (10), m 30 min (10), l 90 min (10): climbs'
   # one read covers both windows, the size table's 28 days and the bands' 7
   [ "$(cat "$ITEMS.since")" = "$(date -d "@$((T0 - 28 * 86400))" +%F)" ]
-  run env BENCH_NOW=$T0 BENCH_SIZES_DAYS=3 "$SUBJECT" sizes --check
-  assert_success
-  [ "$(cat "$ITEMS.since")" = "$(date -d "@$((T0 - 7 * 86400))" +%F)" ]
   # m no slower than s, l faster than m
   items ar-1:30:1 ar-1:30:2 ar-2:30:1 ar-2:30:2 ar-3:20:1 ar-3:20:2
   run env BENCH_NOW=$T0 "$SUBJECT" sizes --check
@@ -657,17 +656,17 @@ STUB
   run env BENCH_NOW=$T0 "$SUBJECT" sizes --json
   assert_equal "$(jq -c '.bands | [.status, .s.p50, .m.p50, .l.p50, .days]' <<<"$output")" '["inverted",30,30,20,7]'
   run env BENCH_NOW=$T0 "$SUBJECT" sizes
-  assert_line '- work p50 by #pts band, last 7d of closes: s 30 min (2), m 30 min (2), l 20 min (2): inverted, m not slower than s, l not slower than m'
+  assert_line '- work p50 by #pts band, last 7d of closes: s 30 min (10), m 30 min (10), l 20 min (10): inverted, m not slower than s, l not slower than m'
   # a band under BENCH_SIZES_MIN items orders nothing, so it does not trip
   items ar-1:10:1 ar-1:10:2 ar-2:30:1 ar-2:30:2 ar-3:20:1
   run env BENCH_NOW=$T0 "$SUBJECT" sizes --check
   assert_success
-  assert_output --partial 's 10 min (2), m 30 min (2), l 20 min (1): too few to order l (under 2)'
+  assert_output --partial 's 10 min (10), m 30 min (10), l 20 min (5): too few to order l (under 10)'
   # but it does not hide an inversion between the two bands that have the items
   items ar-1:30:1 ar-1:30:2 ar-2:10:1 ar-2:10:2 ar-3:20:1
   run env BENCH_NOW=$T0 "$SUBJECT" sizes --check
   assert_failure 1
-  assert_output --partial 'l 20 min (1): inverted, m not slower than s; too few to order l (under 2)'
+  assert_output --partial 'l 20 min (5): inverted, m not slower than s; too few to order l (under 10)'
   # a roadmap with no pts key on any row (a notes binary from before it) is unreadable, never a quiet week
   printf '#!/usr/bin/env bash\necho %s\n' "'[{\"rows\":[{\"id\":\"ar-1\",\"size\":\"s\",\"weight\":1}]}]'" > "$SANDBOX/bin/roadmap-stub"
   run env BENCH_NOW=$T0 "$SUBJECT" sizes --check
