@@ -209,7 +209,7 @@ def newest_prs(name, rows, last):
 def dispatch_wake(why, green=False):
     """Wake a fleet-dispatch kick through the one wake signal, dispatch-wake.sh's dispatch_wake (it writes
     .wake in the dispatch store), or with `green` its dispatch_wake_green, which also leaves the marker the
-    kick's reap clears (kick_reap). Never fails: a wake not written is read by the next timed pass."""
+    kick's reap clears (store green-reap, greenreap.rs). Never fails: a wake not written is read by the next timed pass."""
     fn = "dispatch_wake_green" if green else "dispatch_wake"
     try:
         subprocess.run(["bash", "-c", f'. "$1" && {fn} "$2"', "_", WAKE_LIB, why], timeout=10, check=False)
@@ -221,7 +221,7 @@ def pr_events(forge, repo, rows, was, last, finished):
     """The PR events a sync saw, for the wake: each PR `was` (number -> state before the write) held OPEN
     that a row of this read has MERGED or CLOSED, and each open PR of `last` (the store after the write)
     whose head a run that finished this pass (`finished`, its shas) left FAIL or PASS (pr_checks): red or
-    green, the green one landed by the reap the kick starts (fleet-dispatch kick_reap). A PR the store did
+    green, the green one landed by the reap the kick starts (fleet-dispatch store green-reap, greenreap.rs). A PR the store did
     not hold yet (a cold read) is no event."""
     out = [f"#{r['number']} {r['state'].lower()}" for r in rows
            if r.get("state") in ("MERGED", "CLOSED") and was.get(r["number"]) == "OPEN"]
@@ -270,7 +270,7 @@ def sync_prs(forge, repo, host, t, wait=True, finished=()):
     A stored OPEN PR that now reads MERGED or CLOSED, or an open PR's head that a run in `finished` (the
     shas of the runs this pass saw finish) left red or green, wakes a fleet-dispatch kick once (dispatch_wake),
     which resumes a session parked on that PR (fleet-dispatch unpark_pr_waits) and, on a green one, starts the
-    reap that lands it (kick_reap)."""
+    reap that lands it (store green-reap, greenreap.rs)."""
     name = pr_name(forge, repo, host)
     events = []
     os.makedirs(PRS_DIR, exist_ok=True)

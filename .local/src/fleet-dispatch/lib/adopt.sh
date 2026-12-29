@@ -394,7 +394,7 @@ own_parked_pr() {
 # live land unit counts in that load as a session start does until the load shows it (load.rs land_epochs), so a backlog of
 # green PRs (11 on 2026-11-12) starts as many as the load has room for, never all at once; one a pass left six green
 # PRs unlanded for hours with passes 15 to 30 minutes apart (ar-11873). Held, it returns 0 and says why: the PR stays
-# parked with no lander, and the next pass or green wake (kick_reap) asks again. Under this machine's load with a fleet worker open (remote_open), it returns 1 with no stamp instead, so
+# parked with no lander, and the next pass or green wake (store green-reap, greenreap.rs) asks again. Under this machine's load with a fleet worker open (remote_open), it returns 1 with no stamp instead, so
 # a lander placed on that worker lands it now, as machine_here_why lets any session start there. settle_item also calls
 # it for a handed-off item whose PR merged, <head> its merge commit: agent-land then only records, and it waits out the load.
 headless_land() {

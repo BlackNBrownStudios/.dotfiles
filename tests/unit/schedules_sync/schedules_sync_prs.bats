@@ -471,7 +471,7 @@ label = "ubuntu-*"'
   rm "$wake"
   SCHEDULES_NOW=1762431600 run "$SUBJECT"
   [ ! -e "$wake" ] || fail "the same red woke dispatch again: $(cat "$wake")"
-  # A rerun attempt that passes leaves the head green: a wake of its own, so the kick's reap lands it (kick_reap).
+  # A rerun attempt that passes leaves the head green: a wake of its own, so the kick's reap lands it (store green-reap, greenreap.rs).
   runs "$(gh_run 41 .github/workflows/checks.yml 2025-11-06T11:30:00Z completed failure 1 pull_request 9)" \
        "$(gh_run 41 .github/workflows/checks.yml 2025-11-06T11:40:00Z completed success 2 pull_request 9)" | page1
   echo '{"jobs":[]}' | serve 'repos/o/game/actions/runs/41/attempts/2/jobs?per_page=30'

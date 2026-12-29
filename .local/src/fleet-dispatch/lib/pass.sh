@@ -411,26 +411,6 @@ fresh_starts() {
   TOTAL_LIVE=$(( TOTAL_LIVE + ${fresh:-0} ))
 }
 
-# kick_reap -- a PR whose head turned green (schedules-sync's dispatch_wake_green left $DIR/.green) starts
-# `fleet-dispatch reap` as the transient unit fleet-dispatch-reap, so a parked green PR starts its headless land
-# (own_parked_pr, headless_land) when it turns green, not at the next timed pass 15 to 30 minutes on (ar-11873). The
-# marker, not the wake's words: .wake holds only the newest wake, cut to 160 characters. It is cleared before the
-# start, so a PR that turns green after it leaves a new one; a start that fails (that unit runs already, or no user
-# manager) puts it back, said, for the next kick. Its own unit: a reap takes seconds to minutes, past a kick's, and
-# outlives the kick's oneshot cgroup. It runs from / with this PATH, as dispatch_land does.
-kick_reap() {
-  [ -e "$DIR/.green" ] || return 0
-  rm -f "$DIR/.green"
-  if systemd-run --user --unit fleet-dispatch-reap --collect --quiet -p WorkingDirectory=/ "--setenv=PATH=$PATH" -- \
-    "$SPLIT_BIN/fleet-dispatch" reap </dev/null 9>&- 2>/dev/null; then
-    say "kick: a PR turned green, reap started in unit fleet-dispatch-reap to land it"
-  else
-    : > "$DIR/.green"
-    say "kick: a PR turned green, but no reap started (unit fleet-dispatch-reap runs already, or no user manager): the next kick tries again"
-  fi
-  pass_mark "${KICK_ROUND:-}green reap"
-}
-
 # kick_start -- cmd_kick past its lock: the gates, the room, the starts.
 kick_start() {
   local live room gap
@@ -438,9 +418,9 @@ kick_start() {
   # The dispatch stage's hold (stage_held, stage-hold.sh) starts nothing, as cmd_run reads it.
   ! stage_held dispatch >/dev/null || { settle NOOP "kick: held (agent-hold dispatch), starting nothing"; return 0; }
   # A PR's merge, close or red head is a wake of its own (schedules-sync): its parked session resumes here,
-  # within a kick, not at the next timed pass. A green head starts the reap that lands it (kick_reap).
+  # within a kick, not at the next timed pass. A green head starts the reap that lands it (greenreap.rs).
   unpark_pr_waits; pass_mark "${KICK_ROUND:-}pr waits"
-  kick_reap
+  dispatch_store green-reap --bin "$SPLIT_BIN/fleet-dispatch"; pass_mark "${KICK_ROUND:-}green reap"
   # The gates (agent-queue gate --all, a board read) once a kick, in its first round (cmd_kick): a later round
   # starts queue items, which no gate read holds, and a read a round cost 1 to 8 s of each (ar-7539). A failed
   # read (GATES_FAILED) stays failed for the kick; only board-row paths read it, and a kick starts none.
