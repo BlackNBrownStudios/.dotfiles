@@ -103,6 +103,33 @@ EOF
   assert_output --partial 'item: tool done with pr:o/r#43'
 }
 
+@test "a side fix in the item's own repo, its body naming no item, does not close the session's item (ar-3970)" {
+  # unity-core-playground#2985, 2026-11-20: a coordinator's bare agent-land on an iOS side fix took
+  # its overnight release watch from agent-queue mine, stamped "Item:" on the body and closed it.
+  item watch-beta 'board:dotfiles:watch the beta cut'
+  agent-queue claim watch-beta --sid sid-coord >/dev/null
+  printf 'The iOS export fix.\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  CLAUDE_CODE_SESSION_ID=sid-coord run "$LAND" 42
+  assert_failure 2
+  assert_output --partial "#42 (o/r#42) may be a side fix, not watch-beta's work, taken from agent-queue mine: its body has no \"Item: watch-beta\" line"
+  assert_output --partial 'add that line to the body or pass --item watch-beta; else give it its own item'
+  untouched watch-beta
+  # A placeholder names no item either.
+  printf 'The iOS export fix.\n\nItem: <slug>\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
+  AGENT_QUEUE_ITEM=watch-beta run "$LAND" 42
+  assert_failure 2
+  assert_output --partial 'taken from $AGENT_QUEUE_ITEM: its body has no "Item: watch-beta" line'
+  # NEGATIVE CONTROL: the side fix's own item, named by --item, takes it and the placeholder is rewritten.
+  item ios-export
+  AGENT_QUEUE_ITEM=watch-beta run "$LAND" 42 --item ios-export
+  assert_success
+  assert_output --partial 'item: ios-export done with pr:o/r#42'
+  run grep -cx 'Item: ios-export' "$NOTES_FIXTURE/body"
+  assert_output 1
+  run agent-queue show watch-beta --json
+  assert_equal "$(jq -r '.state + " " + (.pr // "")' <<<"$output")" 'running '
+}
+
 @test "a re-run on the PR the item records as open lands with no Item: line (ar-3047)" {
   item fix-crash
   agent-queue set fix-crash open_pr=o/r#42 >/dev/null

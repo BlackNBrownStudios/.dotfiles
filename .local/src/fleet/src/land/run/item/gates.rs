@@ -1,5 +1,5 @@
 //! The gates that tie a PR to its item before anything is touched: an item taken from the session takes only its own
-//! PR (own_item), and a MERGED PR is the item's only by a tie (own_merged). These were agent_land_item.bats cases.
+//! PR (own_item), and a MERGED PR is the item's only by a tie (own_merged).
 
 use super::super::tests::scripted;
 use super::super::Land;
@@ -70,7 +70,8 @@ fn a_side_fix_whose_body_names_no_item_or_a_placeholder_does_not_take_the_sessio
         ("The iOS export fix.\n\nItem: <slug>\n", "$AGENT_QUEUE_ITEM"),
     ] {
         let s = Script::new();
-        s.ok(BODY, body);
+        // a placeholder names a slug no item has
+        s.ok(BODY, body).on("agent-queue show", 1, "", "");
         let mut l = taken("watch-beta", from, "{}");
         let why = refused(l.own_item());
         assert!(
@@ -85,8 +86,8 @@ fn a_side_fix_whose_body_names_no_item_or_a_placeholder_does_not_take_the_sessio
             ),
             "{why}"
         );
-        // a placeholder names no item, so the queue is never asked about it
-        assert_eq!(s.count("agent-queue"), 0);
+        // nothing but reads: the body, and the queue for the slug it names
+        assert_eq!(s.count("pr-edit") + s.count("agent-queue set"), 0);
     }
 }
 
