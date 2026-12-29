@@ -18,7 +18,7 @@ const ROLE_TARGETS_FILE: &str = ".agent-land/role-targets";
 /// What a step says where it wants the roles the merge changed.
 const ROLE: &str = "{role}";
 /// The role a change no single role's stands for: every play of the repo.
-const ALL: &str = "all";
+const ALL_ROLES: &str = "all";
 /// ssh(1)'s option letters that take a value.
 const SSH_VALUED: &str = "BbcDEeFIiJLlmOoPpQRSWw";
 
@@ -197,7 +197,7 @@ fn roles_of(files: &str, paths: &[&str]) -> Vec<String> {
             };
             match role {
                 Some(r) => out.push(r.to_string()),
-                None => return vec![ALL.into()],
+                None => return vec![ALL_ROLES.into()],
             }
             break;
         }
@@ -241,11 +241,11 @@ fn uncovered(
             .is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     };
     for (q, have) in queued.iter().filter(|(q, _)| of_step(q)) {
-        if have == ALL {
+        if have == ALL_ROLES {
             return (Vec::new(), vec![q.clone()]);
         }
         let before = left.len();
-        left.retain(|r| r == ALL || !have.split_whitespace().any(|h| h == r));
+        left.retain(|r| r == ALL_ROLES || !have.split_whitespace().any(|h| h == r));
         if left.len() < before {
             by.push(q.clone());
         }
@@ -285,12 +285,12 @@ impl AfterMerge<'_> {
         let Some(roles) = self.roles(&ps, step, &sha) else {
             return;
         };
-        if roles.is_empty() || roles == [ALL] {
+        if roles.is_empty() || roles == [ALL_ROLES] {
             let (role, slug) = (roles.join(" "), format!("after-merge-{sha}-{pr}-{repo}"));
             // ar-10930: the all item checks every host with the command role-targets gives `all`, when it gives one.
             let cmd = match roles.is_empty() {
                 true => None,
-                false => self.target(ALL),
+                false => self.target(ALL_ROLES),
             };
             let cmd = match cmd {
                 Some(Target::Cmd(c)) => c.clone(),
@@ -316,7 +316,7 @@ impl AfterMerge<'_> {
         }
         let changed = Some(roles_of(&self.files, paths))
             .filter(|r| !r.is_empty())
-            .unwrap_or_else(|| vec![ALL.into()]);
+            .unwrap_or_else(|| vec![ALL_ROLES.into()]);
         let (left, by) = uncovered(&changed, &self.queued, sha);
         self.applies.extend(by.iter().cloned());
         if !left.is_empty() {
@@ -531,7 +531,7 @@ impl Land {
                 .find_map(|l| l.strip_prefix("Roles: "))
                 .unwrap_or("");
             let slug = i.str_at("slug").to_string();
-            if roles == ALL && task.lines().any(|l| l.starts_with("Command: ")) {
+            if roles == ALL_ROLES && task.lines().any(|l| l.starts_with("Command: ")) {
                 checks.push(slug.clone());
             }
             of.push((slug, roles.to_string()));
@@ -560,7 +560,7 @@ impl Land {
             "{task} {step}{}",
             crate::land::gate::ctx::opt("\nRoles: ", role)
         );
-        if role == ALL && !cmd.is_empty() {
+        if role == ALL_ROLES && !cmd.is_empty() {
             body += &format!("\nCommand: {cmd}\n({ROLE_TARGETS_FILE} at {} printed it for all. Check only: deploy-step runs it with --check --diff on every host and applies nothing; a host its PLAY RECAP shows changed, failed or unreachable is a session's to apply, with --limit)", json::head(&self.oid, 12));
         } else if !cmd.is_empty() {
             body += &format!("\nCommand: {cmd}\n({ROLE_TARGETS_FILE} at {} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)", json::head(&self.oid, 12));
