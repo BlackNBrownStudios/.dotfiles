@@ -404,21 +404,6 @@ fn epic_project(p: &Value) -> String {
     )
 }
 
-/// forecast_section's baseline: the label of the newest forecast frozen 1 to 48 hours before `t`.
-fn forecast_label(rows: &[Value], t: i64) -> String {
-    let (hi, lo) = (
-        Value::Num((t - 3600) as f64),
-        Value::Num((t - 172_800) as f64),
-    );
-    let last = (rows.iter()).rev().find(|r| {
-        json::cmp(r.at("made_epoch"), &hi).is_le() && json::cmp(r.at("made_epoch"), &lo).is_ge()
-    });
-    match last.map(|r| r.at("label")) {
-        Some(l) if l.truthy() => l.text() + "\n",
-        _ => String::new(),
-    }
-}
-
 /// wakes_lines: calls per passing background-task wake against the target, and per wake of any
 /// kind; an error when `agent-usage wakes` gave no `.all`.
 fn wakes(w: &Value, target: &Value, win: &str) -> Result<String, String> {
@@ -877,14 +862,13 @@ impl Time<'_> {
 }
 
 /// The ops this module answers; cli dispatches each here.
-pub(super) const OPS: [&str; 9] = [
+pub(super) const OPS: [&str; 8] = [
     "headline",
     "session-rows",
     "depth-table",
     "session-time",
     "windows",
     "epics",
-    "forecast-label",
     "wakes",
     "time-table",
 ];
@@ -933,10 +917,6 @@ fn show_op(c: &Call) -> Result<String, Fail> {
             flags_only(c, &["--data", "--now", "--win"])?;
             let win = f(&arg_json(c, "--win")?);
             epics(&first_at(c, "--data")?, whole(c, "--now")?, win)
-        }
-        "forecast-label" => {
-            flags_only(c, &["--file", "--now"])?;
-            forecast_label(&rows(c, "--file")?, whole(c, "--now")?)
         }
         "wakes" => {
             flags_only(c, &["--data", "--target", "--win"])?;
@@ -1118,15 +1098,6 @@ mod tests {
             epics(&v(r#"{"projects":[]}"#), 0, 24.0),
             "- no epic has a frozen ETA yet\n"
         );
-    }
-
-    #[test]
-    fn forecast_label_is_the_newest_in_its_hours() {
-        let rows = vs(
-            r#"{"made_epoch":1000,"label":"old"}{"made_epoch":90000,"label":"b"}{"made_epoch":99000,"label":"new"}"#,
-        );
-        assert_eq!(forecast_label(&rows, 100_000), "b\n");
-        assert_eq!(forecast_label(&rows, 500_000), "");
     }
 
     #[test]

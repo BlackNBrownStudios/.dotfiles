@@ -119,7 +119,7 @@ pub(super) fn overview(
     let sel = pv.sys.min(pg.systems.len() - 1);
     let mut t = Table {
         header: SYS_HEADER.to_vec(),
-        rows: pg.systems.iter().map(|s| sys_row(s, p)).collect(),
+        rows: pg.systems.iter().map(sys_row).collect(),
         keep: vec![0, 1, 4, 5, 7, 2, 6, 3],
         right: vec![1, 2, 3, 4, 5, 6],
         cap: vec![(7, 40)],

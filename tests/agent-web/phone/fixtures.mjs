@@ -148,10 +148,10 @@ const projects = {
 
 // Deliverables: hub_core::deliverables, one row per open feature epic.
 const deliverables = {
-  table: table(5, ["project", "epic", "sys", "step", "brief", "plan", "done", "prs", "eta", "track"], ["all", "behind", "on track", "verify"], { project: PROJECTS.slice(0, 3), sys: ["gameplay", "ui", "save"] }),
-  rows: rows(5, (i) => ({ project: pick(PROJECTS, i), profile: "personal", id: `ep-${i + 1}`, title: shown("title", TEXT[i]), system: pick(["gameplay", "ui", "save"], i), done: 9 - i, total: 15, percent: 60 - i * 7, done_says: shown("chip", `${60 - i * 7}% ${9 - i}/15`), step: pick(["rows", "landed", "plan"], i), brief_says: shown("chip", pick(["yes", "no"], i)), plan_says: shown("chip", `${i}/5`), prs: i, eta: ago(-1440 * (i + 1)), eta_day: `11-${14 + i}`, track: pick(["behind", "verify", "on track"], i) })),
-  verify: 2, on_track: 1, behind: 2, coverage: { linked: 1013, open_rows: 2600, none: ["infra", "demo-web"] },
-  says: "Deliverables (5 open, 2 ready to verify, 1 on track, 2 behind)",
+  table: table(5, ["project", "epic", "sys", "step", "brief", "plan", "done", "prs", "left"], ["all", "verify"], { project: PROJECTS.slice(0, 3), sys: ["gameplay", "ui", "save"] }),
+  rows: rows(5, (i) => ({ project: pick(PROJECTS, i), profile: "personal", id: `ep-${i + 1}`, title: shown("title", TEXT[i]), system: pick(["gameplay", "ui", "save"], i), done: 9 - i, total: 15, percent: 60 - i * 7, done_says: shown("chip", `${60 - i * 7}% ${9 - i}/15`), step: pick(["rows", "landed", "plan"], i), brief_says: shown("chip", pick(["yes", "no"], i)), plan_says: shown("chip", `${i}/5`), prs: i, left: 6 + i })),
+  verify: 2, coverage: { linked: 1013, open_rows: 2600, none: ["infra", "demo-web"] },
+  says: "Deliverables (5 open, 2 ready to verify)",
   coverage_says: shown("note", "Coverage: 1,013 linked / 2,600 open rows (39%)"), no_epic_says: shown("note", "no feature epic: infra, demo-web"),
 };
 
@@ -207,14 +207,14 @@ const bigPage = {
   need_groups: [needs("verify", 600, "epics landed with no live proof"), needs("ask", 250, "asks waiting on you"), needs("red", 150, "red watches on this project")],
   next_rows: rows(29, (i) => ({ result: pick(["FAIL", "HUMAN", "PASS", "PASS", "PASS"], i), requirement: TEXT[i % TEXT.length], stage: "beta" })),
   systems_says: "16 systems, 30 open epics",
-  systems: SYSTEMS.map((id, i) => ({ id, percent: 5 + i * 6, features: 2 + i % 3, features_done: i % 2, standing: 1, open_rows: 40 + i * 7, behind: i % 3, criteria_met: i % 5, criteria_total: 5, wave: { title: shown("title", TEXT[i % TEXT.length]), percent: 30 + i, more: i % 4 } })),
+  systems: SYSTEMS.map((id, i) => ({ id, percent: 5 + i * 6, features: 2 + i % 3, features_done: i % 2, standing: 1, open_rows: 40 + i * 7, criteria_met: i % 5, criteria_total: 5, wave: { title: shown("title", TEXT[i % TEXT.length]), percent: 30 + i, more: i % 4 } })),
   shipped_says: "3 versions", shipped: ["0.4.0 (Nov 10)", "0.3.2 (Oct 28)", "0.3.1 (Oct 14)"],
   timeline: { says: "40 events in 14 days", notes: [], lines: rows(40, (i) => ({ line: shown("note", `11-${String(12 - (i % 12)).padStart(2, "0")} ${TEXT[i % TEXT.length]}`), url: "", level: pick(["ok", "ok", "warn"], i) })), older: 160 },
   release_tab: bigReleases,
 };
 
 // The Project page's lists (hub_core::project_lists): each answers its rows and a table summary under its own view prefix.
-const SYS_COLS = ["system", "done", "features", "standard", "open", "behind", "criteria", "wave"];
+const SYS_COLS = ["system", "done", "features", "standard", "open", "criteria", "wave"];
 const VER_COLS = ["version", "status", "line", "rows", "cut"], APP_COLS = ["app", "status", "deployed", "released", "line", "flags"];
 const VER_STATES = ["all", "released", "cut", "unreleased", "legacy"];
 const listOf = (items, columns, states, facets) => ({ rows: items, table: table(items.length, columns, states, facets) });

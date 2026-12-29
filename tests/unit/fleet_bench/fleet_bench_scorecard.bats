@@ -464,7 +464,7 @@ esac"
   refute_output --partial 'fleet-bench-nightly'
 }
 
-@test "scorecard carries the KPI table right after the headline, then the forecast, before the breakdown, the queue, the epics, the release windows, the models, the trainee line, the sources, the canary lanes, the task matrix, the sizes, the sections, the agent depth and the session time" {
+@test "scorecard carries the KPI table right after the headline, before the breakdown, the queue, the epics, the release windows, the models, the trainee line, the sources, the canary lanes, the task matrix, the sizes, the sections, the agent depth and the session time" {
   kpi_setup; kpi_fixture
   export BENCH_SCORECARD_DIR="$HOME/lab/bench"
   rowj 'phases_done: 1' > "$SNAP"; sample_at 0
@@ -472,21 +472,20 @@ esac"
   run grep -e '^## [^V]' -e '^| revert_rate ' "$BENCH_SCORECARD_DIR/latest.md"
   assert_line --index 0 '## KPIs'
   assert_line --index 1 '| revert_rate | 0.25 | 0.2 | max 0.1 | past |'
-  assert_line --index 2 '## Forecast'
-  assert_line --index 3 '## Bottlenecks'
-  assert_line --index 4 '## Where the time went'
-  assert_line --index 5 '## Queue'
-  assert_line --index 6 '## Epic ETAs'
-  assert_line --index 7 '## Release windows'
-  assert_line --index 8 '## Models'
-  assert_line --index 9 '## Trainee'
-  assert_line --index 10 '## Sources'
-  assert_line --index 11 '## Canary lanes'
-  assert_line --index 12 '## Task matrix'
-  assert_line --index 13 '## Sizes and kinds'
-  assert_line --index 14 '## Sections'
-  assert_line --index 15 '## Agent depth'
-  assert_line --index 16 '## Session time'
+  assert_line --index 2 '## Bottlenecks'
+  assert_line --index 3 '## Where the time went'
+  assert_line --index 4 '## Queue'
+  assert_line --index 5 '## Epic ETAs'
+  assert_line --index 6 '## Release windows'
+  assert_line --index 7 '## Models'
+  assert_line --index 8 '## Trainee'
+  assert_line --index 9 '## Sources'
+  assert_line --index 10 '## Canary lanes'
+  assert_line --index 11 '## Task matrix'
+  assert_line --index 12 '## Sizes and kinds'
+  assert_line --index 13 '## Sections'
+  assert_line --index 14 '## Agent depth'
+  assert_line --index 15 '## Session time'
   refute_line '## Sessions'
 }
 

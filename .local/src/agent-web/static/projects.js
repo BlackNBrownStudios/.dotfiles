@@ -91,17 +91,16 @@ async function pFocusClear(key) {
 // opened project's Deliverables inner tab (`scope`), the element moved there (dMount). Its view
 // keys are d-prefixed (dq, ds, dsort, ddir) because the list and the rows keep the plain ones. On
 // the list a row opens its project's Deliverables at that epic; there it opens the epic's rows.
-const D_COLS = { project: ["project"], epic: ["epic"], sys: ["sys"], step: ["step"], brief: ["brief"], plan: ["plan", "n"], done: ["done", "n"], prs: ["prs", "n"], eta: ["eta", "n"], track: ["track"] };
+const D_COLS = { project: ["project"], epic: ["epic"], sys: ["sys"], step: ["step"], brief: ["brief"], plan: ["plan", "n"], done: ["done", "n"], prs: ["prs", "n"], left: ["left", "n", true] };
 const dst = tblTab({
-  tab: "projects", id: "p-del", el: "p-deliv", pre: "d", api: "/api/deliverables", hint: "search, or sys:ui track:behind -project:x",
+  tab: "projects", id: "p-del", el: "p-deliv", pre: "d", api: "/api/deliverables", hint: "search, or sys:ui step:landed -project:x",
   shown: () => dShown(), wait: "Reading fleet-bench epics (about 10s when cold)...",
   params: (p) => { if (pst.open) p.set("scope", pst.open); },
   got: (t) => { if (!new URLSearchParams(t.q).has("scope")) pCountSet("deliverables", t.data?.table?.total); },
   draw: (html) => paint($("p-deliv"), `<div data-tbl="d">${html}</div>`),
-  // An epic behind its ETA hues the head; the track counts are the table's state chips.
   // An opened project's pane is a section of its page; the inner tab is a page of its own.
-  head: (t) => pst.open ? secHead("p-build", "Deliverables", tblCount(t.data.table), t.data.behind ? "warn" : null)
-    : pageHead("deliverables", "Deliverables", tblCount(t.data.table), null, t.data.behind ? "warn" : null),
+  head: (t) => pst.open ? secHead("p-build", "Deliverables", tblCount(t.data.table))
+    : pageHead("deliverables", "Deliverables", tblCount(t.data.table)),
   body: (t) => dBody(t.data),
 });
 
@@ -117,7 +116,7 @@ const dLine = (r) => `<tr class="jr" tabindex="0" data-open="${esc(r.profile + "
   `<td class="n" title="plan phases ticked of all">${pDash(shownFull(r.plan_says))}</td>` +
   `<td class="n" title="${r.done} of ${r.total} rows done; the percent is by size">${esc(shownFull(r.done_says))}</td>` +
   `<td class="n" title="PRs on the epic's rows">${esc(r.prs ?? 0)}</td>` +
-  `<td class="n">${pDash(r.eta_day)}</td><td${r.track === "behind" ? ` class="warn"` : ""}>${pDash(r.track)}</td></tr>`;
+  `<td class="n" title="rows not done yet">${esc(r.left ?? 0)}</td></tr>`;
 
 // The rows (or why there are none), then the coverage line and the projects with no feature epic.
 function dBody(d) {
@@ -385,7 +384,7 @@ function pOverview(c, pg) {
   return html;
 }
 // One row per system (P_LISTS.systems): its percent, features done of counted, open standard epics,
-// open rows, epics behind, criteria met and its current wave. The section's table is the list's.
+// open rows, criteria met and its current wave. The section's table is the list's.
 const pSysTable = (systems) => (systems.length ? pListSlot("systems") : `<div class="kb-card muted">No systems.</div>`);
 
 // Stage: the next stage's requirements not met, in hub-core's order (failing first). The
@@ -563,7 +562,6 @@ const P_SYS_CELLS = {
   features: (s) => `<td class="n">${s.features ? `${s.features_done} of ${s.features}` : "-"}</td>`,
   standard: (s) => `<td class="n">${s.standing || "-"}</td>`,
   open: (s) => `<td class="n">${s.open_rows || "-"}</td>`,
-  behind: (s) => `<td class="n${s.behind ? " warn" : ""}">${s.behind || "-"}</td>`,
   criteria: (s) => `<td class="n">${s.criteria_total == null ? "-" : `${s.criteria_met} of ${s.criteria_total}`}</td>`,
   wave: (s) => `<td class="wrap">${s.wave ? esc(shownFull(s.wave.title)) + (s.wave.percent == null ? "" : ` ${s.wave.percent}%`) + (s.wave.more ? ` <span class="muted">+${s.wave.more}</span>` : "") : "-"}</td>`,
 };
@@ -608,8 +606,8 @@ const P_DOC = (file, note) => ({
 // cell of each, `attrs` a row's own attributes.
 const P_LISTS = {
   systems: {
-    inner: "overview", hint: "search, or -state:behind", empty: "No system matches.",
-    labels: { system: ["system"], done: ["done", "n", true], features: ["features", "n"], standard: ["standard", "n"], open: ["open rows", "n"], behind: ["behind", "n", true], criteria: ["criteria", "n"], wave: ["current wave"] },
+    inner: "overview", hint: "search, or state:open", empty: "No system matches.",
+    labels: { system: ["system"], done: ["done", "n", true], features: ["features", "n"], standard: ["standard", "n"], open: ["open rows", "n", true], criteria: ["criteria", "n"], wave: ["current wave"] },
     cells: P_SYS_CELLS,
     attrs: (s) => ` class="jr"${s.id ? ` tabindex="0" data-psys="${esc(s.id)}"` : ""}`,
   },

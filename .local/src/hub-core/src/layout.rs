@@ -596,9 +596,8 @@ pub const RETIRED: &[(&str, &str)] = &[
     ("today", "log"),
     ("history", "log"),
     ("actions", "log"),
-    // The TUI's Forecast: its timeline is the Sessions ETA column and detail pane. Its burn-up
-    // and baseline were Log's Forecast section until P5 of after-teh-kblab-refafotdc-cached-teacup.md
-    // removed it with Ranked (`fleet-bench forecast` stays).
+    // The TUI's old Forecast tab, whose last reader (the Sessions ETA and detail timeline) went
+    // with epic ar-12039: an old link opens Sessions.
     ("forecast", "sessions"),
     // The Outbox tab (the landing page until 2026-11-05) is a section of Daily, opened from its
     // nav; Focus is Daily, the daily note's own name.
