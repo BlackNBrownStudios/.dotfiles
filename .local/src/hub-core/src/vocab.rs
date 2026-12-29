@@ -23,6 +23,10 @@ pub const QUEUE: &[(&str, &str)] = &[
         "starts when dispatch has a slot for it; # is agent-queue's order, which dispatch may pass over for load, a lane's tier or a host in use",
     ),
     (
+        "held",
+        "cannot start yet: a date, another item, an ask or a hold comes first; the HOLD cell names it",
+    ),
+    (
         "cancelled",
         "closed without running to an end; hover the state for who and why; the done chip counts these too",
     ),
@@ -246,9 +250,12 @@ mod tests {
         };
         let mut cancelled = item("x", State::Done);
         cancelled.status = Some("cancelled".into());
+        let mut held = item("h", State::Queued);
+        held.extra.insert("hold".into(), "after r".into());
         let q = Queue {
             items: vec![
                 cancelled,
+                held,
                 item("r", State::Queued),
                 item("s", State::Running),
                 item("n", State::Running),
