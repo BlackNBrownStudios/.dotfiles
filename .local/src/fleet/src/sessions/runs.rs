@@ -5,7 +5,7 @@
 //! its `.down` mark, `ledger_down`, `job_facts_<id>`, `job_refused_<id>`), so a pass a bash step
 //! started is read here; the pass itself is `pass::Pass`.
 
-use super::git::{self, land, pass_fill};
+use super::git::{self, pass_fill};
 pub use super::pass::Pass;
 use super::prs;
 use crate::ere::Ere;
@@ -393,7 +393,7 @@ fn keep(file: &Path, text: &str) {
     if let Some(parent) = file.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    land(file, &format!("{text}\n"));
+    let _ = agent_core::files::replace(file, format!("{text}\n"));
 }
 
 const JOB_Q: &str =

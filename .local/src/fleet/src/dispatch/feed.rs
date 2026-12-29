@@ -11,7 +11,6 @@ use super::sys;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 pub(super) const OPS: &Ops = &[("promote-feed", &[], 0, |_| {
@@ -37,17 +36,7 @@ fn keep(file: &Path, text: &str) -> std::io::Result<()> {
     if let Some(d) = file.parent() {
         std::fs::create_dir_all(d)?;
     }
-    let tmp = PathBuf::from(format!("{}.{}", file.display(), std::process::id()));
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)?;
-    f.write_all(text.as_bytes())?;
-    std::fs::rename(&tmp, file).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    agent_core::files::replace_private(file, text.as_bytes())
 }
 
 /// promote_feed: the board feed, `## Waiting` rows with it, a copy reused DISPATCH_FEED_TTL seconds (0 reads
