@@ -92,7 +92,7 @@ fetched=0 fetch_failed=0
 fetch_tags() { # $1=project
   local repo err rc remote
   repo="$(project_repo_path "$1")"
-  [ -n "$repo" ] && [ -d "$repo/.git" ] && [ -z "${FETCHED[$repo]:-}" ] || return 0
+  [ -n "$repo" ] && git_checkout "$repo" && [ -z "${FETCHED[$repo]:-}" ] || return 0
   FETCHED[$repo]=1
   fetched=$((fetched + 1))
   rc=0; remote="$(so_forge_remote "$repo")" || rc=$?
