@@ -199,27 +199,35 @@ impl Run<'_> {
         self.promoted_holder(r, phases)
     }
 
-    /// The live item that works every row a phase takes holds the phase: filed beside it, the phase
-    /// started a second session on the same work while it ran (ar-11954). Some rows worked, not all: the
-    /// phase stays fresh and waits after their items (`taken_by`). Empty when no taken row is worked.
-    fn taken_holder(&mut self, slug: &str, phases: &str) -> R<String> {
-        let rows = plantakes::rows(&self.ranked, slug).to_vec();
+    /// The live item that works every row a fresh phase takes holds the phase: filed beside it, the
+    /// phase started a second session on the same work while it ran (ar-11954). Some rows worked, not
+    /// all: the phase stays fresh and waits after their items (`taken_by`). Empty when no taken row is
+    /// worked. An item is matched by the row's id, since its `row:` names the board and the board feed
+    /// the project, and an item of this plan is a sibling phase, not the row's own work.
+    fn taken_holder(&mut self, slug: &str, phases: &str) -> String {
+        let ids: Vec<String> = plantakes::rows(&self.ranked, slug)
+            .iter()
+            .map(|r| r.rsplit(':').next().unwrap_or(r).to_ascii_lowercase())
+            .collect();
+        if ids.is_empty() {
+            return String::new();
+        }
+        let items = owners::active_items(&self.s.dir);
+        let id_of = |w: &str| w.rsplit(':').next().unwrap_or(w).to_ascii_lowercase();
         let me = add::env("AGENT_QUEUE_ITEM").unwrap_or_default();
-        let mut by: Vec<String> = Vec::new();
-        let mut all = !rows.is_empty();
-        let items = if rows.is_empty() {
-            Vec::new()
-        } else {
-            owners::active_items(&self.s.dir)
-        };
-        for row in &rows {
-            match story::row_owner(&items, row, "").map_err(addops::die)? {
-                Some(o) if o != slug => {
-                    if !by.contains(&o) {
-                        by.push(o);
-                    }
-                }
-                _ => all = false,
+        let (mut by, mut all): (Vec<String>, bool) = (Vec::new(), true);
+        for id in &ids {
+            let own = items.iter().find(|it| {
+                it.slug != slug
+                    && !it.names_plan(&self.planf)
+                    && std::iter::once(it.row.as_str())
+                        .chain(it.takes.split_whitespace())
+                        .any(|w| !w.is_empty() && id_of(w) == *id)
+            });
+            match own {
+                Some(it) if !by.contains(&it.slug) => by.push(it.slug.clone()),
+                Some(_) => {}
+                None => all = false,
             }
         }
         if all && by.len() == 1 {
@@ -232,9 +240,9 @@ impl Run<'_> {
             eprintln!(
                 "agent-queue: phase {phases} of {} takes {}, which {o} ({who}) already works: no second item",
                 self.planf,
-                rows.join(" ")
+                ids.join(" ")
             );
-            return Ok(o);
+            return o;
         }
         if !by.is_empty() {
             eprintln!(
@@ -244,7 +252,7 @@ impl Run<'_> {
             );
             self.taken_by.insert(slug.to_string(), by);
         }
-        Ok(String::new())
+        String::new()
     }
 
     /// plan_claimless_holder: the live item `slug` holds the one phase its slug stands for, though it claims
@@ -460,9 +468,6 @@ impl Run<'_> {
         if by.is_empty() {
             by = self.phase_row_holder(s, ph)?;
         }
-        if by.is_empty() {
-            by = self.taken_holder(s, ph)?;
-        }
         if !by.is_empty() {
             self.holder.insert(s.clone(), by);
         } else if let Some(id) = self.rowof.get(s).cloned() {
@@ -485,6 +490,11 @@ impl Run<'_> {
             }
             self.holder.insert(s.clone(), s.clone());
         } else if self.phase_picked(ph) {
+            let by = self.taken_holder(s, ph);
+            if !by.is_empty() {
+                self.holder.insert(s.clone(), by);
+                return Ok(());
+            }
             self.fresh.push(s.clone());
             self.check_deps(r)?;
         } else {
