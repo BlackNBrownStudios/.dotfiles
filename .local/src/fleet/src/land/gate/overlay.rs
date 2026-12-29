@@ -473,10 +473,11 @@ fn watched(
                 let Some(why) = conflict(c, dir) else {
                     continue;
                 };
-                let _ = Command::new("kill")
-                    .args(["-TERM", "--", &format!("-{group}")])
-                    .stderr(Stdio::null())
-                    .status();
+                let _ = crate::status(
+                    Command::new("kill")
+                        .args(["-TERM", "--", &format!("-{group}")])
+                        .stderr(Stdio::null()),
+                );
                 let _ = ended.recv();
                 crate::signals::release_group();
                 return handoff::conflicted(c, &why).map(|()| Err(std::io::Error::other(why)));
