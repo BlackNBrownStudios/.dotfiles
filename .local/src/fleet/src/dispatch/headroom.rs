@@ -321,6 +321,34 @@ fn room_held(c: &Call, rows: &str, items: &[Value]) -> Result<Value, String> {
     Ok(Value::Arr(if n == 0 { Vec::new() } else { vec![row] }))
 }
 
+/// The active queue items (snap.rs active), None when they do not read.
+fn active_items(scratch: &str) -> Option<Vec<Value>> {
+    let (rc, active) = super::snap::active(scratch);
+    json::slurp(&active, "active items")
+        .ok()
+        .filter(|_| rc == 0)
+}
+
+/// The fleet state document's counts, None when it does not read or the run types do not.
+fn counts(c: &Call) -> Result<Option<Value>, String> {
+    Ok(match need(c, "--profiles")? {
+        "ok" => super::live::read(c)?.and_then(|d| crate::live_sessions::counts(&d)),
+        _ => None,
+    })
+}
+
+/// The runnable items held: the pass's record `held` of them (PASS_HELD), else room_held's.
+fn held_items(c: &Call, held: Option<&str>, rows: &str, items: &[Value]) -> Result<Value, String> {
+    Ok(match held {
+        // an unreadable record is none, as the bash's `cat 2>/dev/null` read it
+        Some(f) => pass_held(
+            &String::from_utf8_lossy(&std::fs::read(f).unwrap_or_default()),
+            items,
+        ),
+        None => room_held(c, rows, items)?,
+    })
+}
+
 /// The run units this runner's own live sessions hold here, and the count started by hand.
 fn sessions(c: &Call, t: &Table, active: &[Value]) -> Result<(i64, i64), String> {
     let sessions = item_sessions(active, &t.me).join("\n");
@@ -378,14 +406,8 @@ fn now(c: &Call, held: Option<&str>) -> Result<Option<Value>, String> {
     let mut t = Table::load(c)?;
     let rows = super::sys::acct(&["room", "--json"]).out;
     let scratch = c.flag("--scratch").unwrap_or("");
-    let (rc, active) = super::snap::active(scratch);
-    let active = json::slurp(&active, "active items")
-        .ok()
-        .filter(|_| rc == 0);
-    let counts = match need(c, "--profiles")? {
-        "ok" => super::live::read(c)?.and_then(|d| crate::live_sessions::counts(&d)),
-        _ => None,
-    };
+    let active = active_items(scratch);
+    let counts = counts(c)?;
     let (live, hand) = sessions(c, &t, active.as_deref().unwrap_or_default())?;
     let (own_free, workers_free) = free(&mut t);
     let me = t.me.clone();
@@ -403,14 +425,7 @@ fn now(c: &Call, held: Option<&str>) -> Result<Option<Value>, String> {
     };
     let runnable = items.len() as i64;
     let why = gate(c, &t, &rows, record)?;
-    let held = match held {
-        // an unreadable record is none, as the bash's `cat 2>/dev/null` read it
-        Some(f) => pass_held(
-            &String::from_utf8_lossy(&std::fs::read(f).unwrap_or_default()),
-            &items,
-        ),
-        None => room_held(c, &rows, &items)?,
-    };
+    let held = held_items(c, held, &rows, &items)?;
     let could = if why.is_empty() {
         could_start(slots, runnable, Some(&held))
     } else {
@@ -430,12 +445,7 @@ fn now(c: &Call, held: Option<&str>) -> Result<Option<Value>, String> {
         counts: counts.unwrap_or_default(),
         cores: num(need(c, "--cores")?),
         max: num(need(c, "--max")?),
-        load: [
-            r.load().into(),
-            r.load1().into(),
-            r.busy().into(),
-            r.load15().into(),
-        ],
+        load: [r.load(), r.load1(), r.busy(), r.load15()].map(String::from),
         pending,
         why,
         focus_runnable,
