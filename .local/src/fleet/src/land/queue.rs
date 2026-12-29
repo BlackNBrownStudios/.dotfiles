@@ -874,7 +874,7 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
 }
 
 #[cfg(test)]
-mod waits;
+pub(crate) mod waits;
 #[cfg(test)]
 mod writes;
 

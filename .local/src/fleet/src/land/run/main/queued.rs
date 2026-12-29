@@ -5,9 +5,9 @@
 use super::super::tests::scripted;
 use super::super::Land;
 use crate::land::gate::Stop;
+use crate::land::queue::waits::HEAD;
 use crate::test_util::calls::Script;
 
-const HEAD: &str = "0123456789abcdef";
 const PR_MERGE: &str = "agent-land-store pr-merge";
 const DEQUEUE: &str = "agent-land-store pr-dequeue";
 const DISARM: &str = "agent-land-store pr-disarm";

@@ -4,7 +4,7 @@
 use super::*;
 use crate::test_util::calls::Script;
 
-pub(super) const HEAD: &str = "0123456789abcdef";
+pub(crate) const HEAD: &str = "0123456789abcdef";
 /// The wait's read (WAIT_QUERY), apart from the entry read of a dequeue or a disarm.
 const READ: &str = "state mergeable isInMergeQueue";
 const RUNS: &str = "gh run list";
