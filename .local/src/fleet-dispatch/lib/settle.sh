@@ -728,9 +728,8 @@ settle_closed() {
 # <sha>). The comment with the close is the newest one made at most DISPATCH_CLOSE_COMMENT_S before closedAt
 # (gh pr close -c posts it a second before), so an older note or any reply after the close is no reason. rc 1 for
 # any other item, a close with no such comment or one that cites none; rc 2 when the PR cannot be read, so reap
-# waits for the next pass instead of failing it. GitHub only, though adopt-prs adopts Forgejo PRs too (ar-9902):
-# so_forgejo_pr carries no closedAt or comments, so a Forgejo PR's close reads as citing none (rc 1) and fails. The comment
-# goes on the row's id comment, so "<!--", "-->" and non-ASCII are blanked.
+# waits for the next pass instead of failing it. A Forgejo PR reads the same: so_pr_view adds its closedAt and comments
+# (ar-10706). The comment goes on the row's id comment, so "<!--", "-->" and non-ASCII are blanked.
 adopt_close_decision() {
   local raw text id ask ans slug about
   # from: is adopt-prs' own stamp, kept when a session rewrites tags: whole (agent-queue set tags=...).

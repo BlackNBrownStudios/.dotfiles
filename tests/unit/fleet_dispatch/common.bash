@@ -923,12 +923,18 @@ pr_item() {
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state"'
 }
 
-# fj_item <state> <status> [merge sha] -- pr_item's fix-crash on a checkout whose canonical forge is
-# Forgejo, as home-config is: it commits the mirror workflow, its `forgejo` remote is on a listed host
-# and origin is the GitHub mirror, where gh finds no PR. Forgejo's API answers PR 12 as <state> (open,
-# closed, merged) at head h1, with one check of <status> beside a green one.
+# fj_item <state> <status> [merge sha] -- pr_item's fix-crash on fj_checkout's Forgejo checkout. Forgejo's API
+# answers PR 12 as <state> (open, closed, merged) at head h1, with one check of <status> beside a green one.
 fj_item() {
   pr_item OPEN
+  fj_checkout
+  fj_pr "$1" "${3:-}"
+  jq -cn --arg s "$2" '[{id: 2, status: $s, context: "checks / test"}, {id: 1, status: "success", context: "checks / lint"}]' > "$NOTES_FIXTURE/fj.status"
+}
+# fj_checkout -- pr_item's checkout made one whose canonical forge is Forgejo, as home-config is: it commits the
+# mirror workflow, its `forgejo` remote is on a listed host and origin is the GitHub mirror, where gh finds no PR.
+# Forgejo's API answers PR 12 from fj.pr, its head's statuses from fj.status and its comments from fj.comments.
+fj_checkout() {
   mkdir -p "$SANDBOX/repos/game/.forgejo/workflows"; : > "$SANDBOX/repos/game/.forgejo/workflows/mirror-to-github.yaml"
   git -C "$SANDBOX/repos/game" remote add forgejo https://git.example.test/o/game.git
   # merge proof reads the forgejo remote's main, as fetched; https is refused, so its fetch leaves it as set here
@@ -937,9 +943,8 @@ fj_item() {
   printf 'sekret-token' > "$RBW_FIXTURE/forgejo_repo_admin"
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; exit 1'
   stub curl-fj 'url=${*: -1}; printf "%s\n" "$url" >> "$NOTES_FIXTURE/fj.urls"; printf "%s %s\n" "$url" "$(cat)" >> "$NOTES_FIXTURE/fj.auth"
-case "$url" in */pulls/12) cat "$NOTES_FIXTURE/fj.pr" ;; */commits/*/statuses*) cat "$NOTES_FIXTURE/fj.status" ;; *) exit 22 ;; esac'
-  fj_pr "$1" "${3:-}"
-  jq -cn --arg s "$2" '[{id: 2, status: $s, context: "checks / test"}, {id: 1, status: "success", context: "checks / lint"}]' > "$NOTES_FIXTURE/fj.status"
+case "$url" in */pulls/12) cat "$NOTES_FIXTURE/fj.pr" ;; */commits/*/statuses*) cat "$NOTES_FIXTURE/fj.status" ;;
+  */issues/12/comments*) cat "$NOTES_FIXTURE/fj.comments" ;; *) exit 22 ;; esac'
 }
 # fj_pr <state> [merge sha] [body] -- what Forgejo's API says of PR 12
 fj_pr() {
