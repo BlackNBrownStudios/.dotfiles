@@ -23,6 +23,7 @@ const CONSTANT_OPS: &Ops = &[("constants", &["--name"], 0, |c| {
 /// Every op table, asked in this order.
 const TABLES: &[&Ops] = &[
     CONSTANT_OPS,
+    super::epicask::OPS,
     super::launch::OPS,
     super::restore::OPS,
     super::start::OPS,

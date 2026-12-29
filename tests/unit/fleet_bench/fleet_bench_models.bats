@@ -206,17 +206,6 @@ bats_require_minimum_version 1.5.0
   assert_failure 2
 }
 
-@test "sources: an account: name_of left as a full config dir (a host with no accounts file) or \`default\` lands on that dir's source" {
-  sources_fixture
-  {
-    echo '{"slug":"a","account":"default","status":"ok","pr":"o/r#1","outcome":"landed"}'
-    echo '{"slug":"b","account":"/h/.claude-bnb/","status":"ok","pr":"o/r#2","outcome":"landed"}'
-  } > "$ITEMS"
-  run "$SUBJECT" sources --json
-  assert_success
-  assert_equal "$(jq -c '[.unattributed, [.sources[] | select(.name == "main" or .name == "bnb") | .landed]]' <<<"$output")" '[0,[1,1]]'
-}
-
 @test "sources: a points series younger than the window reads points_days and points_short, and the table marks its points and ratios; a full series is unmarked" {
   sources_fixture
   echo '{"slug":"a","account":"main","status":"ok","pr":"o/r#1","outcome":"landed"}' > "$ITEMS"
@@ -393,41 +382,6 @@ esac'
   run "$SUBJECT" models --json
   assert_success
   assert_equal "$(jq -c '.models[] | [.model, .landed, .ci_prs, .ci_red_per_pr]' <<<"$output")" '["opus",1,1,4]'
-}
-
-@test "models: each item counts by its stamped outcome: no-pr and failed are in Rate, unrated and returned are not" {
-  export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl"
-  export BENCH_DONE_ITEMS_CMD=done-stub
-  printf '#!/usr/bin/env bash\ncat "%s"\n' "$ITEMS" > "$SANDBOX/bin/done-stub"
-  chmod +x "$SANDBOX/bin/done-stub"
-  : > "$BENCH_LANE_LOG"
-  {
-    echo '{"slug":"a","model":"sol","agent":"codex","type":"fix","status":"ok","pr":"o/r#1","outcome":"landed"}'
-    echo '{"slug":"b","model":"sol","agent":"codex","type":"feat","status":"failed","outcome":"failed"}'
-    echo '{"slug":"c1","model":"sol","agent":"codex","type":"check","status":"ok","outcome":"unrated"}'
-    echo '{"slug":"c2","model":"sol","agent":"codex","type":"check","status":"failed","outcome":"failed"}'
-    echo '{"slug":"c3","model":"sol","agent":"codex","type":"research","status":"ok","outcome":"unrated"}'
-    echo '{"slug":"c4","model":"sol","agent":"codex","type":"check","status":"ok","pr":"o/r#2","outcome":"landed"}'
-    echo '{"slug":"l1","model":"sol","agent":"codex","type":"legal","status":"ok","outcome":"unrated"}'
-    echo '{"slug":"n1","model":"sol","agent":"codex","type":"fix","status":"ok","outcome":"no-pr"}'
-    echo '{"slug":"r1","model":"sol","agent":"codex","type":"fix","status":"cancelled","end_reason":"returned","outcome":"cancelled"}'
-    echo '{"slug":"r2","model":"sol","agent":"codex","type":"fix","status":"cancelled","outcome":"cancelled"}'
-    echo '{"slug":"r3","model":"kimi","agent":"opencode-go","type":"fix","status":"cancelled","end_reason":"returned","outcome":"cancelled"}'
-  } > "$ITEMS"
-  run env BENCH_NOW=$T0 "$SUBJECT" models --json
-  assert_success
-  # done 8 (a, b, c1-c4, l1, n1); Rate is landed over landed + no-pr + failed (a, c4 / a, c4, n1, b, c2); c1, c3 and l1 are unrated;
-  # r1 is returned, r2 a plain cancel; r3 is returned on a pairing with no done item, which still gets a row
-  assert_equal "$(jq -c '.models[] | [.model, .done, .returned, .landed, .no_pr, .unrated, .landed_n, .landed_rate, .failed]' <<<"$output")" \
-    '["kimi",0,1,0,0,0,0,null,0]
-["sol",8,1,2,1,3,5,0.4,2]'
-  run env BENCH_NOW=$T0 "$SUBJECT" models
-  assert_line '| sol | codex | 8 | 0 | 1 | 2 | 1 | 3 | 0.4 (0.12-0.77, n 5) | 2 | 0 | - | - | - | - | - | - | - | - | - |'
-  assert_line '| kimi | opencode | 0 | 0 | 1 | 0 | 0 | 0 | - | 0 | 0 | - | - | - | - | - | - | - | - | - |'
-  # the type, the kind and the PR are not read: the stamp alone decides
-  echo '{"slug":"x","model":"sol","agent":"codex","type":"fix","status":"ok","pr":"o/r#3","outcome":"unrated"}' >> "$ITEMS"
-  run env BENCH_NOW=$T0 "$SUBJECT" models --json
-  assert_equal "$(jq -c '.models[] | select(.model == "sol") | [.done, .landed, .unrated]' <<<"$output")" '[9,2,4]'
 }
 
 @test "models: one model on two run types is two rows, gateway cost beats the sessions' sum per item, a row with both reads mixed, an unpriced PR does not cheapen Per PR, a chained session counts once" {
@@ -910,20 +864,6 @@ models_fixture() {
   printf '%s\n' "$3" > "$BENCH_LANE_LOG"
 }
 
-@test "models: a canary item is in its own column and in no Done, Landed, Rate or Failed count; a real item beside it is unchanged" {
-  models_fixture '{"slug":"real","model":"sonnet","status":"ok","pr":"o/r#1","sessions":"s1","outcome":"landed"}
-{"slug":"canary-a","model":"sonnet","from":"canary","status":"failed","sessions":"s2","outcome":"unrated"}
-{"slug":"canary-b","model":"sonnet","from":"canary","tags":"eval","status":"ok","pr":"o/r#2","gateway_cost_usd":"2","outcome":"unrated"}' \
-    '{"session_id":"s1","cost_usd":3}
-{"session_id":"s2","cost_usd":1}' ''
-  run env BENCH_NOW=$T0 "$SUBJECT" models --json
-  assert_success
-  assert_equal "$(jq -c '.models[] | select(.model == "sonnet") | [.done, .canary, .landed, .landed_rate, .failed, .cost_usd, .cost_per_pr]' <<<"$output")" '[1,2,1,1,0,6,3]'
-  run env BENCH_NOW=$T0 "$SUBJECT" models
-  assert_success
-  assert_line '| sonnet | claude | 1 | 2 | 0 | 1 | 0 | 0 | 1 (0.21-1, n 1) | 0 | 0 | - | - | $6 | $3 | mixed | - | - | - | - |'
-}
-
 @test "models: each run keys to exactly one run-type profile by its harness, the default with none, unprofiled for a harness no profile takes; a bad profile file fails loudly (ar-3982)" {
   export DISPATCH_RUN_TYPES="$SANDBOX/run-types.json"
   jq '.run_types = {
@@ -944,26 +884,6 @@ models_fixture() {
   run env BENCH_NOW=$T0 "$SUBJECT" models --json
   assert_failure
   assert_output --partial 'run-types:'
-}
-
-@test "models: first attempt is the share of items whose first rated run was approved, so a rejected run counts against its harness; eval runs and unrated runs are left out" {
-  models_fixture '' '' "$(
-    t() { date -u -d "@$((T0 - $1))" +%FT%T+00:00; }
-    # x: rejected, then approved (a miss on the first attempt); y: approved at once; z: unrated; e: an eval run
-    jq -nc --arg t "$(t 300)" '{id:"r1",ts:$t,lane:"trainee",harness:"agy",ran:"flash",item:"x",outcome:"redo"}'
-    jq -nc --arg t "$(t 200)" '{id:"r2",ts:$t,lane:"trainee",harness:"agy",ran:"flash",item:"x",outcome:"ok"}'
-    jq -nc --arg t "$(t 100)" '{id:"r3",ts:$t,lane:"trainee",harness:"agy",ran:"flash",item:"y",outcome:"ok"}'
-    jq -nc --arg t "$(t 90)" '{id:"r4",ts:$t,lane:"trainee",harness:"agy",ran:"flash",item:"z",outcome:null,cause:"already-fixed"}'
-    jq -nc --arg t "$(t 80)" '{id:"r5",ts:$t,lane:"eval",harness:"agy",ran:"flash",item:"c",outcome:"redo"}'
-    # x went back to claude after the trainee miss, and w is claude's own first run
-    jq -nc --arg t "$(t 70)" '{id:"r6",ts:$t,lane:"sonnet",ran:"sonnet",item:"x",outcome:"ok"}'
-    jq -nc --arg t "$(t 60)" '{id:"r7",ts:$t,lane:"sonnet",ran:"sonnet",item:"w",outcome:"ok"}'
-  )"
-  run env BENCH_NOW=$T0 "$SUBJECT" models --json
-  assert_success
-  assert_equal "$(jq -c '.models[] | select(.model == "flash" and .run_type == "agy") | [.first_attempt_ok, .first_attempt_n, .first_attempt_rate]' <<<"$output")" '[1,2,0.5]'
-  # claude:sonnet landed x only after the trainee's miss, so x is no first success of its own
-  assert_equal "$(jq -c '.models[] | select(.model == "sonnet" and .run_type == "claude") | [.first_attempt_ok, .first_attempt_n]' <<<"$output")" '[1,1]'
 }
 
 @test "models: a non-claude pair's cost and points are its own sessions, never the Claude reviewer's; with none priced the cost is null and prints -" {

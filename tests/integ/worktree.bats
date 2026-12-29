@@ -15,6 +15,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/git_repo'
   sandbox_init basic
 
   WT="$REPO_ROOT/.local/src/tmux/worktree.sh"
@@ -32,20 +33,6 @@ setup() {
   # The stub answers has-session with EXISTS by default (wind-down.sh needs that shape).
   # For a worktree nobody is sitting in, "gone" is the honest answer.
   : > "$NOTES_FIXTURE/tmux.no-session"
-}
-
-# make_repo [dir] -- a repo with one pushed commit, at $SANDBOX/repo unless told otherwise.
-make_repo() {
-  ORIGIN="$SANDBOX/origin.git"
-  MAIN="${1:-$SANDBOX/repo}"
-  git init --quiet --bare -b main "$ORIGIN"
-  git init --quiet -b main "$MAIN"
-  printf 'seed\n' > "$MAIN/file.txt"
-  git -C "$MAIN" add file.txt
-  git -C "$MAIN" commit --quiet -m seed
-  git -C "$MAIN" remote add origin "$ORIGIN"
-  git -C "$MAIN" push --quiet -u origin main
-  export ORIGIN MAIN
 }
 
 # add_wt <name> [branch] -- a linked worktree off origin/main

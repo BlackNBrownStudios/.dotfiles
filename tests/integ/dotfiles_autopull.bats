@@ -783,11 +783,11 @@ git_spy() {
   printf '#!/bin/sh\nprintf "systemd-run %%s\\n" "$*" >>"%s/scope.log"\ncase "$1" in true) exit 0;; esac\nwhile :; do case "$1" in -p) shift 2;; --*) shift;; *) break;; esac; done\nexec "$@"\n' "$SANDBOX" >"$SANDBOX/bin/systemd-run"
   chmod +x "$SANDBOX/bin/cargo" "$SANDBOX/bin/nproc" "$SANDBOX/bin/choom" "$SANDBOX/bin/systemd-run"
   python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$XDG_RUNTIME_DIR/bus"
-  # 8 CPUs would give 4 jobs; 6000 MiB of budget holds 2 jobs of 2800.
-  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run "$PULL" --now "$PUB"
+  # 8 CPUs would give 4 jobs; 6400 MiB of budget holds 2 jobs of 3111.
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run "$PULL" --now "$PUB"
   assert_success
   assert_equal "$(head -n 1 "$SANDBOX/cargo.env")" jobs=2
-  run grep -c 'systemd-run --user --scope --quiet --collect -p MemoryMax=6000M -p MemorySwapMax=0 ' "$SANDBOX/scope.log"
+  run grep -c 'systemd-run --user --scope --quiet --collect -p MemoryMax=6400M -p MemorySwapMax=0 ' "$SANDBOX/scope.log"
   assert_output 1
   run grep -c 'choom -n 1000 -- ' "$SANDBOX/scope.log"
   assert_output --regexp '^[1-9]'
@@ -799,7 +799,7 @@ git_spy() {
   rm "$SANDBOX/cargo.env" "$SANDBOX/scope.log"
   mkdir -p "$FLEET_CAP_DROPIN_DIR/app-agentctl.slice.d"
   printf '[Slice]\nAllowedCPUs=2-3\n' >"$FLEET_CAP_DROPIN_DIR/app-agentctl.slice.d/50-agent-cpus.conf"
-  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run "$PULL" --now "$PUB"
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run "$PULL" --now "$PUB"
   assert_success
   run grep -c -- '-p MemorySwapMax=0 -p AllowedCPUs=2-3 ' "$SANDBOX/scope.log"
   assert_output 1
@@ -1163,10 +1163,9 @@ STUB
   assert_success
   assert_line --index 0 '~: rebuilt q (cargo build --release)'
   assert_line --index 1 --regexp '^~/\.dotfiles: fast-forwarded main '
-  # The incoming head's build ran before the move; the pass's own build of the new head is a no-op.
+  # The incoming head's build ran before the move; the pass's own build of the new head has nothing to compile and runs no cargo.
   run grep '^cargo' "$NOTES_FIXTURE/calls.log"
-  assert_output "$(printf '%s\n' "cargo in $(build_dir)/src/.local/src/fleet into $(build_dir)/target/.local/src, checkout unmoved" \
-    "cargo in $(build_dir)/src/.local/src/fleet into $(build_dir)/target/.local/src, checkout moved")"
+  assert_output "cargo in $(build_dir)/src/.local/src/fleet into $(build_dir)/target/.local/src, checkout unmoved"
   ! compgen -G "$PUB/.local/src/target/release/q.new.*" >/dev/null || fail 'the copy was left beside the binary'
   run "$HOME/.local/bin/q"
   assert_success
@@ -1178,7 +1177,7 @@ STUB
   assert_success
   refute_output --partial 'rebuilt'
   run grep -c '^cargo' "$NOTES_FIXTURE/calls.log"
-  assert_output 2
+  assert_output 1
 }
 
 @test "negative control: a merge a local file will refuse builds no incoming head and puts nothing in the checkout (ar-8495, ar-9873)" {
@@ -1296,15 +1295,15 @@ notes_install() {
   assert_equal "$(cat "$PUB/f")" v2
 }
 
-@test "a staged build runs under the pass lock and any other after it, under the after lock, each holding the one build slot, and the shell pass skips silently while another holds the pass lock, stamp unwritten (ar-7, ar-10369)" {
+@test "a staged build runs under the pass lock and any other after it, under the after lock, each holding the one build slot, the staged one under the deploy's claim on the slot that it does not inherit, and the shell pass skips silently while another holds the pass lock, stamp unwritten (ar-7, ar-10369, ar-11632)" {
   command -v flock >/dev/null 2>&1 || skip 'no flock here'
   rust_tool fleet agent-queue 500 front
   rust_tool agent-web agent-web 500
-  sed -i '2i c="$XDG_CACHE_HOME/dotfiles-autopull"; flock -n "$c/pass.lock" true && p=free || p=held; flock -n "$c/after.lock" true && a=free || a=held; flock -n "$c/build/build.lock" true && b=free || b=held; for l; do :; done; echo "cargo of $l: pass lock $p, after lock $a, build slot $b" >>"$NOTES_FIXTURE/calls.log"' "$SANDBOX/bin/cargo"
+  sed -i '2i c="$XDG_CACHE_HOME/dotfiles-autopull"; flock -n "$c/pass.lock" true && p=free || p=held; flock -n "$c/after.lock" true && a=free || a=held; flock -n "$c/build/build.lock" true && b=free || b=held; flock -n "$c/build/build.first" true && f=free || f=held; ls -l /proc/$$/fd 2>/dev/null | grep -q build.first && i=inherited || i=closed; for l; do :; done; echo "cargo of $l: pass lock $p, after lock $a, build slot $b, deploy claim $f ($i)" >>"$NOTES_FIXTURE/calls.log"' "$SANDBOX/bin/cargo"
   run "$PULL" --now "$PUB"
   assert_success
-  assert_called 'cargo of agent-queue: pass lock held, after lock free, build slot held'
-  assert_called 'cargo of agent-web: pass lock free, after lock held, build slot held'
+  assert_called 'cargo of agent-queue: pass lock held, after lock free, build slot held, deploy claim held (closed)'
+  assert_called 'cargo of agent-web: pass lock free, after lock held, build slot held, deploy claim free (closed)'
   assert_not_called 'cargo of agent-web: pass lock held'
   run grep -E '\] --now .+: the pass held the pass lock [0-9]+s$' "$XDG_CACHE_HOME/dotfiles-autopull/autopull.log"
   assert_success
@@ -1427,6 +1426,25 @@ reload_says() {
   assert_success
   assert_called 'agentctl reload --if-stale'
   refute_line --partial 'reload'
+}
+
+@test "a host with no systemctl runs no agentctl reload, so the pass says no exit 127 (ar-11534)" {
+  local nosd="$SANDBOX/nosystemctl" d f n dirs
+  mkdir -p "$nosd"
+  IFS=: read -ra dirs <<<"$PATH"
+  for d in "${dirs[@]}"; do
+    for f in "$d"/*; do
+      n=${f##*/}
+      [ "$n" = systemctl ] || [ -e "$nosd/$n" ] || ln -s "$f" "$nosd/$n"
+    done
+  done
+  reload_says 127 'agentctl: line 1364: systemctl: command not found'
+  merge pub v2
+  PATH="$nosd" run "$PULL" --now "$PUB"
+  assert_success
+  assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
+  assert_not_called 'agentctl reload --if-stale'
+  refute_line --partial 'reload --if-stale failed'
 }
 
 @test "a failed reload is named on the line and logged, and the pull still succeeds" {

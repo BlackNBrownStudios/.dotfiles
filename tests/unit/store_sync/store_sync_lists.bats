@@ -6,16 +6,6 @@
 
 load 'common'
 
-# run_item <machine> <slug>: a running item as a worker's start writes it, on origin.
-run_item() {
-  mkdir -p "$SANDBOX/$1/queue/running"
-  { printf 'slug: %s\nproject: p\nagent: ocfree\nqueued: 2026-11-23T21:19:07Z\nowner: agent\n' "$2"
-    printf 'session: lab:w-29\naccount: ocfree\norigin: run\nmodel: beam\nhost: b\nstarted: 2026-11-23T21:38:06Z\n'
-    printf 'sessions: ses_1\nlane_run: caff\n---\nfix(x): a task title long enough to read as one item\n'
-    printf 'The body of the item, so a requeue that drops the run header is still the same file to git rename detection.\n'; } > "$SANDBOX/$1/queue/running/$2.md"
-  on "$1" --now >/dev/null
-}
-
 @test "a running item two hosts each record a landing on keeps both landed_by: pairs and both sessions:, with no lost file, whichever syncs first (ar-10030)" {
   local s
   # ucp-4732: its worker's agent-land on the fleet home and a coordinator's land train on razer-laptop each wrote

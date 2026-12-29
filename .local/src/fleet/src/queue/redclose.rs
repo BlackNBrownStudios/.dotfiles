@@ -9,11 +9,15 @@
 //!
 //! The cause check: a red item with a cause: and no watch (a runner, unit, alert, log or hold red) closes ok while
 //! triage still lists that cause (`fleet-triage triage --causes`) only once it holds its proof: merged:, which
-//! triage reads as the cause's owner past the close (cause_tries), or proves_at:, its fixer's time the probe can
+//! triage reads as the cause's owner past the close (bench/causes.rs), or proves_at:, its fixer's time the probe can
 //! first read the fix. Else triage reads the close as a try that did not hold, reopens the row and escalates
 //! (ar-9703, plan pasted-content-id-4d39-abstract-llama P7). A landed_by_other close names no merge of its own, so
 //! triage reads it as a try too and it needs proves_at the same way. The list takes seconds, hence before the
 //! lock; one that cannot be read is said on stderr and lets the close through, as a watch not known here does.
+//!
+//! A CronJob's alert clears only on the job's next run (ar-10954), so a merged close of one with no proves_at: takes
+//! that run's time from Prometheus (`cron_run`, read before the lock; close.rs proves_stamp writes it with the close),
+//! and the refusal of an unmerged one names it.
 //!
 //! The helpers are the one home of the red item's watch reads: agent-land's watch gates and fleet-dispatch's reap call
 //! them as store ops (below), and fleet-sessions' watch_wait_text reads json_watch and watch_close_held
@@ -37,8 +41,9 @@ use super::cli::{find_item, EX_TEMPFAIL};
 use super::hold::{body, has_word, head};
 use super::story::{self, last_line, Extra};
 use super::writers;
-use crate::board_keys::{key_watch, WATCH_KEY_ERE};
+use crate::board_keys::{key_watch, owned_route, WATCH_KEY_ERE};
 use crate::call::Call;
+use crate::clock;
 use crate::ere::Ere;
 use crate::json::Value;
 use std::path::{Path, PathBuf};
@@ -67,6 +72,10 @@ const EX_WATCH_OPEN: i32 = 6;
 pub(crate) trait Progs {
     fn on_path(&self, prog: &str) -> bool;
     fn run(&self, prog: &str, args: &[&str], merged: bool) -> (i32, String);
+    /// An instant Prometheus query's JSON; None when it cannot be read.
+    fn prom(&self, _query: &str) -> Option<String> {
+        None
+    }
 }
 
 pub(crate) struct Real;
@@ -86,6 +95,10 @@ impl Progs for Real {
                 ..Extra::default()
             },
         )
+    }
+
+    fn prom(&self, query: &str) -> Option<String> {
+        agent_core::prom::q(query, None).ok()
     }
 }
 
@@ -305,19 +318,7 @@ fn close_check(c: &Call) -> Result<i32, String> {
         Ok(None) => return Ok(0),
         Ok(Some(f)) => f,
     };
-    let fs = f.to_string_lossy();
-    let mut title = head(&fs, "title");
-    if title.is_empty() {
-        title = body(&f).split('\n').next().unwrap_or("").to_string();
-    }
-    let item = Red {
-        slug,
-        tags: head(&fs, "tags"),
-        title,
-        merged: head(&fs, "merged"),
-        proves_at: head(&fs, "proves_at"),
-    };
-    let (rc, said) = check(&item, &Real, &Causes::from_env());
+    let (rc, said) = check(&Red::read(slug, &f), &Real, &Causes::from_env());
     for l in said {
         eprintln!("{l}");
     }
@@ -331,6 +332,94 @@ struct Red<'a> {
     title: String,
     merged: String,
     proves_at: String,
+}
+
+impl<'a> Red<'a> {
+    fn read(slug: &'a str, f: &Path) -> Self {
+        let fs = f.to_string_lossy();
+        let mut title = head(&fs, "title");
+        if title.is_empty() {
+            title = body(f).split('\n').next().unwrap_or("").to_string();
+        }
+        Red {
+            slug,
+            tags: head(&fs, "tags"),
+            title,
+            merged: head(&fs, "merged"),
+            proves_at: head(&fs, "proves_at"),
+        }
+    }
+}
+
+/// The next run of the CronJob the red alert item in `f` is about, for its close ok to stamp (close.rs proves_stamp),
+/// else empty: the item is no red alert's, has neither a merge nor a proves_at: and so claims no fix, or its alert's
+/// subject is no CronJob. A Prometheus that cannot be read is said on stderr and leaves the close as it is.
+pub(super) fn cron_run(slug: &str, f: &Path) -> String {
+    let (at, said) = close_run(&Red::read(slug, f), &Real);
+    if let Some(l) = said {
+        eprintln!("{l}");
+    }
+    at
+}
+
+fn close_run(i: &Red, p: &dyn Progs) -> (String, Option<String>) {
+    let own = !i.proves_at.is_empty();
+    if i.merged.is_empty() && !own {
+        return (String::new(), None);
+    }
+    match next_run(i, p) {
+        Ok(at) => (at.unwrap_or_default(), None),
+        Err(job) => (String::new(), Some(format!("agent-queue: {}: {}, since Prometheus could not be asked whether {job} is a CronJob: if it is, triage may queue its red again before its next run", i.slug, if own { "proves_at counts at most a day past this close" } else { "proves_at not set" }))),
+    }
+}
+
+/// When the CronJob a red alert item is about has made its next run, as proves_at: takes it: its next schedule time, plus the
+/// median length of its runs when Prometheus holds any, since the alert clears on a run's success and some run for two
+/// hours (forgejo-backup-pull). A next schedule time in the past is a run the controller missed (HomelabCronJobNotScheduling
+/// fires on one), and it starts that run as soon as it can, so it counts from now; a job past its startingDeadlineSeconds
+/// waits for its next schedule instead, which no metric gives, so there its fixer sets proves_at:. A run that starts after the merge but before its deploy is taken as that run, though it
+/// runs the old code: no metric gives the run after next. The title names no kind or namespace, so a subject that only
+/// shares a CronJob's name takes that job's run. Ok(None) when the alert's subject is no CronJob, Err the
+/// subject when Prometheus could not be read.
+fn next_run(i: &Red, p: &dyn Progs) -> Result<Option<String>, String> {
+    if !has_word(&i.tags, "red") || !has_word(&i.tags, "alert") {
+        return Ok(None);
+    }
+    let Some(job) = alert_subject(&i.title) else {
+        return Ok(None);
+    };
+    // An alert on one Job names the Job: its CronJob's name, then the run's minute since the epoch (8 digits), which a
+    // host's number (deskslim-1) is not. One on the Job's pod adds the pod's own suffix.
+    let run_no = |r: &str| r.len() >= 8 && r.bytes().all(|b| b.is_ascii_digit());
+    let of_job = |j: &str| {
+        let (cron, run) = j.rsplit_once('-')?;
+        (!cron.is_empty() && run_no(run)).then_some(cron.len())
+    };
+    let of_pod = || of_job(job.rsplit_once('-')?.0);
+    let cron = &job[..of_job(job).or_else(of_pod).unwrap_or(job.len())];
+    // min: of two namespaces' jobs of one name the earlier, as a hold too long hides a fix that failed.
+    let runs = format!("{{job_name=~\"{cron}-[0-9]+\"}}");
+    let query = format!("clamp_min(min(kube_cronjob_next_schedule_time{{cronjob=\"{cron}\"}}), time()) + (quantile(0.5, kube_job_status_completion_time{runs} - kube_job_status_start_time{runs}) or vector(0))");
+    let doc = p
+        .prom(&query)
+        .and_then(|out| crate::json::parse(&out))
+        .ok_or(job)?;
+    let Value::Arr(series) = doc.at("data").at("result") else {
+        return Err(job.into());
+    };
+    let at = series
+        .first()
+        .and_then(|s| s.at("value").items().get(1)?.as_str()?.parse::<f64>().ok());
+    Ok(at.map(|t| clock::utc_z(t as i64)))
+}
+
+/// The subject of an alert item's title, `<type>(<area>): <AlertName> <subject> firing ...`, without the kind triage
+/// puts after a slash; None for one that is no Kubernetes name.
+fn alert_subject(title: &str) -> Option<&str> {
+    let subject = title.split_once(": ")?.1.split_whitespace().nth(1)?;
+    let name = subject.split('/').next()?;
+    let ok = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.';
+    (name.starts_with(|c: char| c.is_ascii_alphanumeric()) && name.bytes().all(ok)).then_some(name)
 }
 
 /// Both checks: the exit and the stderr lines.
@@ -383,7 +472,11 @@ fn cause_check(i: &Red, p: &dyn Progs, causes: &Causes, said: &mut Vec<String>) 
     let Some(c) = listed(&out, &cs) else {
         return 0;
     };
-    said.push(format!("agent-queue: {slug} is a red item whose cause {c} triage still lists, and done ok with no merge would say that red is gone. Set when its probe can first read the fix (agent-queue set {slug} proves_at=<UTC, e.g. 2026-11-22T12:00:00Z>) and close it again, or leave it in review (agent-queue move {slug} review) until the red clears"));
+    let at = match next_run(i, p) {
+        Ok(Some(at)) => format!("{at}, its CronJob's next run"),
+        _ => "<UTC, e.g. 2026-11-22T12:00:00Z>".into(),
+    };
+    said.push(format!("agent-queue: {slug} is a red item whose cause {c} triage still lists, and done ok with no merge would say that red is gone. Set when its probe can first read the fix (agent-queue set {slug} proves_at={at}) and close it again, or leave it in review (agent-queue move {slug} review) until the red clears"));
     // gate: aq-red-close
     EX_WATCH_OPEN
 }
@@ -528,7 +621,7 @@ fn route_owned(p: &dyn Progs, w: &str) -> Option<String> {
         .map(|l| l.split('\t').nth(1).unwrap_or(l))
         .collect::<Vec<_>>()
         .join("\n");
-    let owned = r == "alert" || r.strip_prefix("owned:").is_some_and(|x| !x.is_empty());
+    let owned = owned_route(&r);
     owned.then_some(r)
 }
 
@@ -620,6 +713,10 @@ mod tests {
                 .iter()
                 .find(|(s, _, _)| line.contains(s))
                 .map_or((127, String::new()), |(_, rc, out)| (*rc, out.to_string()))
+        }
+        fn prom(&self, query: &str) -> Option<String> {
+            let (rc, out) = self.run("prom", &[query], false);
+            (rc == 0).then_some(out)
         }
     }
 
@@ -748,6 +845,110 @@ mod tests {
         assert_eq!(
             check(&red("cause:runner-y", "t"), &p, &no_file()),
             (0, vec![])
+        );
+    }
+
+    const NEXT: &str =
+        r#"{"status":"success","data":{"result":[{"metric":{},"value":[1,"1797996000"]}]}}"#;
+    const NO_SERIES: &str = r#"{"status":"success","data":{"result":[]}}"#;
+
+    fn alert(title: &str, merged: &str) -> Red<'static> {
+        Red {
+            merged: merged.into(),
+            ..red("red alert cause:c1", title)
+        }
+    }
+
+    #[test]
+    fn a_cronjob_alerts_close_takes_the_jobs_next_run() {
+        let p = fake(
+            &[],
+            &[("cronjob=\"pg-backup\"", 0, NEXT), ("prom", 0, NO_SERIES)],
+        );
+        let at = |i: &Red| close_run(i, &p);
+        let set = || ("2026-12-23T03:20:00Z".to_string(), None);
+        let none = || (String::new(), None);
+        for title in [
+            "check(alert): WorkloadCpuOverRequest pg-backup firing since 2026-12-19",
+            "check(telemetry): HomelabCronJobFailed pg-backup/walk firing",
+            "check(alert): KubeJobFailed pg-backup-29966600 firing",
+            "check(alert): KubePodNotReady pg-backup-29966600-x7k2p firing",
+            "check(alert): KubePodNotReady pg-backup-29966600-24789 firing",
+        ] {
+            assert_eq!(at(&alert(title, "abc")), set(), "{title}");
+        }
+        assert_eq!(
+            p.calls.borrow()[2],
+            "prom clamp_min(min(kube_cronjob_next_schedule_time{cronjob=\"pg-backup\"}), time()) + (quantile(0.5, kube_job_status_completion_time{job_name=~\"pg-backup-[0-9]+\"} - kube_job_status_start_time{job_name=~\"pg-backup-[0-9]+\"}) or vector(0))"
+        );
+        // A subject that is no CronJob has no series.
+        assert_eq!(
+            at(&alert("check(alert): NodeDown pg-backup2 firing", "abc")),
+            none()
+        );
+        // A host's number is no run's, so the host is not read as the CronJob pg-backup.
+        assert_eq!(
+            at(&alert("check(alert): NodeDown pg-backup-1 firing", "abc")),
+            none()
+        );
+        // A fixer's own proves_at: is held in full up to the run, merged or not (causes.rs settling).
+        let title = "check(alert): X pg-backup firing";
+        let own = |merged: &str| Red {
+            proves_at: "2026-12-22T04:00:00Z".into(),
+            ..alert(title, merged)
+        };
+        assert_eq!((at(&own("abc")), at(&own(""))), (set(), set()));
+        // Never asked: no fix claimed, no alert, or a subject that is no Kubernetes name.
+        p.calls.borrow_mut().clear();
+        assert_eq!(at(&alert(title, "")), none());
+        let runner = Red {
+            merged: "abc".into(),
+            ..red("red cause:c1", title)
+        };
+        assert_eq!(at(&runner), none());
+        assert_eq!(at(&alert("check(alert): X - firing", "abc")), none());
+        assert_eq!(at(&alert("check(alert): X a\"} firing", "abc")), none());
+        assert!(p.calls.borrow().is_empty());
+    }
+
+    #[test]
+    fn an_unread_prometheus_is_said_and_sets_nothing() {
+        for out in [vec![], vec![("prom", 0, "{}")]] {
+            for (own, what) in [
+                ("", "proves_at not set"),
+                (
+                    "2026-12-29T04:00:00Z",
+                    "proves_at counts at most a day past this close",
+                ),
+            ] {
+                let item = Red {
+                    proves_at: own.into(),
+                    ..alert("check(alert): X pg-backup firing", "abc")
+                };
+                let (at, said) = close_run(&item, &fake(&[], &out));
+                assert_eq!(at, "");
+                assert!(said.unwrap().starts_with(&format!("agent-queue: fix-w: {what}, since Prometheus could not be asked whether pg-backup is a CronJob")));
+            }
+        }
+    }
+
+    #[test]
+    fn an_unmerged_cronjob_alerts_refusal_names_the_jobs_next_run() {
+        let p = fake(
+            &["fleet-triage"],
+            &[("--causes", 0, "red alert cause:c1\tk"), ("prom", 0, NEXT)],
+        );
+        let (rc, said) = check(
+            &alert("check(alert): X pg-backup firing", ""),
+            &p,
+            &no_file(),
+        );
+        assert_eq!(rc, EX_WATCH_OPEN);
+        assert!(
+            said[0].contains(
+                "agent-queue set fix-w proves_at=2026-12-23T03:20:00Z, its CronJob's next run)"
+            ),
+            "{said:?}"
         );
     }
 

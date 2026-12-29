@@ -1,6 +1,6 @@
 //! The fleet roster: home-config's `ansible/inventory.yml` read as the fleet's hosts, its fetch, and
-//! the worker panel file, the reads `.local/lib/fleet-hosts.sh` sends to `agent-core hosts`. The ssh
-//! path (`fleet_host`, `_fh_ssh`, the panel walk) stays in that lib: it runs ssh and tmux.
+//! the worker panel file, the reads `.local/lib/fleet-hosts.sh` sends to `agent-core hosts`. The
+//! panel walk stays in that lib: it runs ssh and tmux; the ssh path is `host_ssh.rs`.
 //!
 //! The defaults (FLEET_HOSTS_GROUP, FLEET_CI_HOSTS_GROUP and the three roster times) are [`DEFAULTS`];
 //! [`Cfg::from_env`] reads each from the environment and falls back to it, so a Rust caller
