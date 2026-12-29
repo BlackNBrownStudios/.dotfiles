@@ -82,12 +82,12 @@ bench_stats() {
 
 cmd_scorecard() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads cmd_scorecard "$@"; return; }
-  local t day out counts kpis PAR PAR_PIDS SOURCE_ATTR_JSON=""
+  local t day out counts kpis PAR PAR_PIDS
   t=$(now); day=$(date -d "@$t" +%F)
   has_progress || { say "no samples yet"; return 1; }
   mkdir -p "$BENCH_SCORECARD_DIR" || return 1
   out="$BENCH_SCORECARD_DIR/$day.md"
-  SOURCE_ATTR_JSON=$(source_attr "$t")   # counts, models and sources all read it: one status probe, one VictoriaMetrics read
+  bench_store source-read --now "$t" --read-cache "$BENCH_READ_CACHE" >/dev/null   # counts, models and sources read it back from the read cache: one status probe, one VictoriaMetrics read
   par_open || return 1
   par_go counts ledger_now
   par_go live kpi_live "$t"
@@ -126,7 +126,7 @@ cmd_scorecard() {
     echo
     windows_section
     echo
-    models_section "$t"
+    bench_store models-section --now "$t" --read-cache "$BENCH_READ_CACHE"
     echo
     trainee_section "$t"
     echo
