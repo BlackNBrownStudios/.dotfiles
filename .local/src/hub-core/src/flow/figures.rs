@@ -10,6 +10,7 @@ use crate::view::{Cell, Col, Fold, Kind, Part, Row, Run, Table, Tone};
 
 /// Problems listed under the open entry; the head counts them all, and more would push the table
 /// off a laptop screen.
+// mechanism: a display cut so the table fits a laptop screen, no operator choice
 pub const SHOWN_PROBLEMS: usize = 4;
 
 pub fn problems<'a>(e: &Pick<'a>) -> &'a [Trouble] {
