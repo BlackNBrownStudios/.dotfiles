@@ -1,6 +1,6 @@
 //! A project's knowledge space: the one read behind the page's Knowledge tab, on agent-web and
 //! the hub TUI. `notes projects <name> --json` owns the files and the sheet's numbers (the lab
-//! dir's docs, the repo's docs, ADRs and CHANGELOG head, the agent runtime's plans, lessons,
+//! dir's docs, the repo's docs, and ADRs, the agent runtime's plans, lessons,
 //! sessions and outcomes, the knowledge notes that name the project, the stage, the waves, the
 //! cadence); this module adds what `notes` does not own, the project's open asks (agent-ask's
 //! store, read in process) and live queue items (`agent-queue`), and says the words. A source
@@ -139,9 +139,6 @@ pub struct Repo {
     pub readme: bool,
     pub docs: Vec<Doc>,
     pub adrs: Vec<Doc>,
-    /// The CHANGELOG's first lines, kept as written.
-    #[serde(deserialize_with = "crate::display::read::notes_kept")]
-    pub changelog_head: Vec<Shown>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

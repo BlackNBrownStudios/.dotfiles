@@ -923,6 +923,55 @@ mod tests {
         assert!(!String::from_utf8_lossy(&out.stdout).contains("refused"));
     }
 
+    /// What `a_row_a_session_runs_still_reads_as_that_session` runs in two processes of this binary.
+    #[test]
+    #[ignore = "a process of the test below"]
+    #[cfg(target_os = "linux")]
+    fn caller_probe() {
+        const ME: &str = "session_actions::tests::caller_probe";
+        let id = |k: &str| std::env::var(k).unwrap_or_default();
+        if id("CALLER_PROBE") == "claude" {
+            // The claude: its row, run as `kblab item cancel` runs one.
+            let me = std::env::current_exe().unwrap();
+            let me = me.to_str().unwrap();
+            let row = argv(&[
+                "env",
+                "CALLER_PROBE=row",
+                me,
+                "--exact",
+                ME,
+                "--ignored",
+                "--nocapture",
+            ]);
+            print!("{}", System.run(&row).unwrap());
+        } else {
+            // The row's command, agent-queue's place.
+            let ids = id("CLAUDE_CODE_SESSION_ID") + &id("AGENT_QUEUE_ITEM");
+            let c = agent_core::caller::current();
+            println!("\nprobe ids=[{ids}] {} {} {}", c.claude, c.session, c.item);
+        }
+    }
+
+    // ar-11243: a hub's runner clears the ids, so what holds a session's cancel is that its claude is
+    // still found above the command (fleet store/caller.rs, agent_queue_settle.bats).
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_row_a_session_runs_still_reads_as_that_session() {
+        use std::os::unix::process::CommandExt;
+        let out = Command::new(std::env::current_exe().unwrap())
+            .arg0("claude")
+            .args(["--exact", "session_actions::tests::caller_probe"])
+            .args(["--ignored", "--nocapture"])
+            .env("CALLER_PROBE", "claude")
+            .env("CLAUDE_CODE_SESSION_ID", "sess-9")
+            .env("AGENT_QUEUE_ITEM", "x-p1")
+            .env_remove("AGENT_CALLER_FAKE")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains("probe ids=[] true sess-9 x-p1"), "{said}");
+    }
+
     #[test]
     fn a_reason_said_on_stdout_is_shown() {
         let say = "echo 'busy: lab/x:1: its prompt takes no keys'; exit 75";

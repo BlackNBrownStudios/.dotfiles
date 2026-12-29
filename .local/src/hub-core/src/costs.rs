@@ -36,7 +36,7 @@ use crate::spend_work::{Classes, Facts};
 use crate::table::{self, Keys, Row, Summary, Val, View};
 
 mod evals;
-pub use evals::{evals_of, joins, summed, Summed};
+pub use evals::{evals_of, summed, Summed};
 mod page;
 pub use page::{page, page_of, part_key, sort_mark, Opts};
 

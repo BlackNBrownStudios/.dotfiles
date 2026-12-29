@@ -215,6 +215,37 @@ build_fixture() {
   assert_line --partial 'the staged builds of agent-queue did not end'
 }
 
+@test "--build on a main that moves every round exits 1 after HOLD_PASSES more after rounds, and hands the round a pass asked for to a request of its own (ar-12040)" {
+  command -v flock >/dev/null || skip 'no flock'
+  command -v setsid >/dev/null 2>&1 || skip 'no setsid here'
+  build_fixture
+  local c="$XDG_CACHE_HOME/dotfiles-autopull"
+  # Each --build round of agent-web is stopped as a landing's staged build stops it: main moves, that pass asks for
+  # a round (its after_build found the lock held), and the after build gives way. A pass's own round builds it.
+  cat >"$SANDBOX/landing" <<LANDING
+#!/usr/bin/env bash
+[ -n "\${DOTFILES_AUTOPULL_BUILD_NAMES:-}" ] || exit 0
+n=\$((\$(cat "$SANDBOX/landings" 2>/dev/null || echo 0) + 1)) && echo "\$n" >"$SANDBOX/landings"
+printf 'v%s\n' "\$((n + 1))" >"$SANDBOX/pub-up/f"
+git -C "$SANDBOX/pub-up" commit -qam "v\$((n + 1))" && git -C "$SANDBOX/pub-up" push -q origin HEAD:main
+date +%s%N >"$c/after-asked"
+touch "$(build_dir)/after-yield"
+exit 143
+LANDING
+  chmod +x "$SANDBOX/landing"
+  sed -i "2i case \" \$* \" in *' --bin agent-web '*) \"$SANDBOX/landing\" || exit \$? ;; esac" "$SANDBOX/bin/cargo"
+  run timeout 120 "$PULL" --build agent-web
+  assert_failure 1
+  assert_equal "$(grep -c '^~: the build of agent-web gave way to a staged build' <<<"$output")" 4
+  assert_line '~: the after builds of agent-web gave way to a staged build 4 rounds in a row; rerun: dotfiles-autopull --build agent-web'
+  assert_equal "$(cat "$SANDBOX/landings")" 4
+  # The pass the last landing asked for runs detached: it moves to the head main reached and builds agent-web there.
+  timeout 60 flock -x "$c/bg.lock" true
+  assert_equal "$(cat "$PUB/f")" v5
+  run cat "$PUB/.local/src/target/release/agent-web"
+  assert_output --partial 'built from f=v5 '
+}
+
 @test "--build still exits 1 when a pass deletes the shared failed record before it reads it (hc-2333 review)" {
   command -v flock >/dev/null || skip 'no flock'
   build_fixture
@@ -238,8 +269,9 @@ build_fixture() {
   assert_success
 }
 
-@test "a pass's request no full round served gets one after a --build round, which builds only its names (hc-2333)" {
+@test "a pass's request no full round served goes to a pass request of its own after a --build round, which builds only its names (hc-2333, ar-12040)" {
   command -v flock >/dev/null || skip 'no flock'
+  command -v setsid >/dev/null 2>&1 || skip 'no setsid here'
   build_fixture
   # A pass asked, and --build took the after lock before that pass's round could.
   local c="$XDG_CACHE_HOME/dotfiles-autopull"
@@ -247,7 +279,11 @@ build_fixture() {
   date +%s%N >"$c/after-asked"
   run "$PULL" --build agent-web
   assert_success
-  assert_line '~: rebuilt hub (cargo build --release)'
+  assert_line '~: rebuilt agent-web (cargo build --release)'
+  refute_line '~: rebuilt hub (cargo build --release)'
+  # The detached pass it requested runs the full round: hub is built in the after tree.
+  timeout 60 flock -x "$c/bg.lock" true
+  assert_called "in $(build_dir)/after/src/.local/src/hub-tui"
   # Served, it is not built for again. Every built key gone, so each tool has something to compile and a
   # full round would build hub-tui too (a build at its last key runs no cargo, ar-11118).
   find "$c" -name 'built-key.*' -delete
@@ -287,9 +323,9 @@ build_fixture() {
   printf '#!/bin/sh\necho "jobs=$CARGO_BUILD_JOBS" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
   printf '#!/bin/sh\necho 8\n' >"$SANDBOX/bin/nproc"
   chmod +x "$SANDBOX/bin/cargo" "$SANDBOX/bin/nproc"
-  # 6400 MiB of budget would give 2 jobs; the 3464 MiB of room gives 1.
-  slice_fixture "$SANDBOX/cg" 9216 5900
-  DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run "$PULL" --now "$PUB"
+  # 6500 MiB of budget would give 2 jobs; the 3564 MiB of room gives 1.
+  slice_fixture "$SANDBOX/cg" 9216 5800
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run "$PULL" --now "$PUB"
   assert_success
   assert_equal "$(cat "$SANDBOX/cargo.env")" jobs=1
   rm "$SANDBOX/cargo.env"
@@ -305,7 +341,7 @@ build_fixture() {
   printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
   DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
   assert_success
-  assert_line 'waiting for memory: a build needs 3422 MiB and the user slice has 1208 MiB of room'
+  assert_line 'waiting for memory: a build needs 3532 MiB and the user slice has 1208 MiB of room'
   assert_line '~: the user slice had no room for a build past 1s, agent-web not rebuilt and the round ends'
   [ ! -e "$SANDBOX/cargo.env" ] || fail 'a build ran in a slice with no room'
 }
@@ -340,7 +376,7 @@ build_fixture() {
   rust_tool fleet agent-queue 500 front
   add_upstream pub tests/rust-inputs.txt '.local/src/fleet conf/embedded'
   add_upstream pub conf/embedded v1
-  slice_fixture "$SANDBOX/cg" 9216 5900
+  slice_fixture "$SANDBOX/cg" 9216 5800
   run "$PULL" --now "$PUB"
   assert_success
   slice_fixture "$SANDBOX/cg" 9216 8156
@@ -364,7 +400,7 @@ build_fixture() {
   rust_tool fleet agent-queue 500 front
   rust_tool kblab kblab 500 front
   sed -i "2i case \" \$* \" in *' --bin agent-queue '*) echo 'error: stub'; exit 101 ;; esac" "$SANDBOX/bin/cargo"
-  slice_fixture "$SANDBOX/cg" 9216 5900
+  slice_fixture "$SANDBOX/cg" 9216 5800
   run "$PULL" --now "$PUB"
   assert_line --partial '~: cargo build of agent-queue failed (exit 101)'
   refute_line --partial 'cargo build of kblab failed'
@@ -416,7 +452,7 @@ build_fixture() {
   printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
   add_upstream pub tests/rust-inputs.txt '.local/src/agent-web conf/embedded'
   echo 'rustc 1' >"$SANDBOX/rustc.version"
-  slice_fixture "$SANDBOX/cg" 9216 5900
+  slice_fixture "$SANDBOX/cg" 9216 5800
   run "$PULL" --now "$PUB"
   assert_success
   # Negative control: the same toolchain has nothing to compile.
@@ -610,7 +646,10 @@ BODY
   merge pub v2
   run "$PULL" --now "$PUB"
   assert_success
-  wait "$round"
+  # A round that gave way exits 77, so --build knows its names are not built yet (ar-12040).
+  local rc=0
+  wait "$round" || rc=$?
+  assert_equal "$rc" 77
   assert_line '~: rebuilt agent-queue (cargo build --release)'
   assert_line --regexp '^~/\.dotfiles: fast-forwarded main '
   run cat "$SANDBOX/after.out"
@@ -628,8 +667,7 @@ BODY
   touch "$SANDBOX/cargo.builds"
   # A live pid stands for the staged build waiting on the slot: this test's own shell.
   mkdir -p "$(build_dir)" && printf '%s\n' "$$" >"$(build_dir)/staged-wait.pid"
-  run "$PULL" --after-round
-  assert_success
+  run -77 "$PULL" --after-round
   assert_line '~: the build of agent-web gave way to a staged build, and the next round finishes it'
   refute_output --partial 'failed'
   # Negative control: a mark whose writer is gone stops nothing.

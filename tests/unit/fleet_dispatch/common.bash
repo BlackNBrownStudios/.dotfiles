@@ -124,10 +124,10 @@ while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l";
   export DISPATCH_GATES="$REPO_ROOT/.config/fleet-dispatch/gates.tsv"
   # The tier-3 regexes the repo ships, held in the environment so a case that points DISPATCH_CLASSES at its own file keeps them.
   local t3
-  t3=$(jq -r '.tier3 | "DISPATCH_T3_SKIP=\(.skip | @sh) DISPATCH_T3_SKIP_WORDS=\(.skip_words // "" | @sh) DISPATCH_T3_OBSERVER=\(.observer | @sh)
-    DISPATCH_CLEANUP_NOT=\(.cleanup_not | @sh) DISPATCH_T3_AUTHPR=\(.authpr | @sh)"' "$REPO_ROOT/.config/fleet-dispatch/classes.json") || return
+  t3=$(jq -r '.tier3 | "DISPATCH_T3_SKIP=\(.skip | @sh) DISPATCH_T3_OBSERVER=\(.observer | @sh)
+    DISPATCH_CLEANUP_NOT=\(.cleanup_not | @sh)"' "$REPO_ROOT/.config/fleet-dispatch/classes.json") || return
   eval "$t3"
-  export DISPATCH_T3_SKIP DISPATCH_T3_SKIP_WORDS DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT DISPATCH_T3_AUTHPR
+  export DISPATCH_T3_SKIP DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_LOADAVG="$SANDBOX/loadavg"
   # This machine's memory as `fleet-dispatch mem` reads it: 64 GiB, 60 available, no cgroups (no k3s pods, no slice cap, no sessions).
@@ -142,7 +142,6 @@ while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l";
   # No live run unless a test is about it (codex_run): process_run_live reads this empty /proc, so a sibling test's
   # agent-codex stub on the CI runner is not a live run here (run 49658115630 read one as cx's and failed a start).
   export DISPATCH_PROC="$SANDBOX/proc"
-  export DISPATCH_CANARY_IDLE_MIN=0   # every pass asks unless a test is about canary_idle, so one run's stamp holds no later run
   export DISPATCH_GRANT_CACHE="$SANDBOX/bot-grants"
   export DISPATCH_FEED_TTL=0 DISPATCH_FEED_CACHE="$SANDBOX/promote-feed.json"   # promote reads the board every time unless a test is about promote_feed
   export DISPATCH_KEPT_MIN=0   # headroom and hosts read now unless a test is about kept_read, as a test changes the fixtures after a pass
@@ -599,15 +598,14 @@ line_of() {
   [ -z "$text" ] || row_sig "$text"
 }
 
-# walk_of <row text> -> "worker|nobody|authpr" for one agent-lane row, as a walk reads it (walk.rs facts).
+# walk_of <row text> -> "worker|nobody" for one agent-lane row, as a walk reads it (walk.rs facts).
 walk_of() {
   local -a f; local holds
-  holds=$(printf '%s' "?$ROW_US$1$ROW_RS" | dispatch_store row-holds --skip "$DISPATCH_T3_SKIP" \
-    --skip-words "${DISPATCH_T3_SKIP_WORDS:-}" --cleanup-not "$DISPATCH_CLEANUP_NOT")
+  holds=$(printf '%s' "?$ROW_US$1$ROW_RS" | dispatch_store row-holds --skip "$DISPATCH_T3_SKIP" --cleanup-not "$DISPATCH_CLEANUP_NOT")
   IFS=$ROW_US read -r -a f <<<"${holds%"$ROW_RS"}"
-  IFS=$ROW_US read -r -a f <<<"$(printf '%s' "k$ROW_US$1$ROW_US${f[1]}$ROW_US${f[2]}${ROW_US}1$ROW_US\"\"$ROW_RS" |
+  IFS=$ROW_US read -r -a f <<<"$(printf '%s' "k$ROW_US$1$ROW_US${f[1]}${ROW_US}1$ROW_US\"\"$ROW_RS" |
     dispatch_store walk-facts --lane agent --file "$DISPATCH_WORKERS" --ceiling "$UNATTENDED_TIER_CEILING")"
-  echo "${f[4]}|${f[6]}|${f[7]}"
+  echo "${f[4]}|${f[6]}"
 }
 
 # verdict <project> <lane> <key> <verdict> [size] [tier] [area] -- made under the current policy for the row's current text
@@ -860,6 +858,18 @@ t3_taken() { picks_store day-ranked '' | jq -c '.[]'; }
 picks() {
   [ "$2" -gt 0 ] && [ -n "$1" ] || return 0
   (walk_env; export TRIAGE_ROUTES; dispatch_store picks --room "$2" <<<"$1")
+}
+
+# all_open -> candidates without the judged filter: every open, eligible row.
+all_open() { VERDICTS=/dev/null cmd_candidates; }
+
+# latest_verdicts -> the latest verdict in force per row, a JSON line each (`store latest-verdicts`): a
+# skip older than DISPATCH_SKIP_TTL_HOURS (0: none expires) and a row past its tries read as the walk reads them.
+latest_verdicts() {
+  [ -f "$VERDICTS" ] || return 0
+  local cut=''
+  [ "$DISPATCH_SKIP_TTL_HOURS" = 0 ] || cut=$(( $(date +%s) - DISPATCH_SKIP_TTL_HOURS * 3600 ))
+  dispatch_store latest-verdicts --file "$VERDICTS" --tries "$DISPATCH_FIX_TRIES" --skip-cut "$cut" 2>/dev/null
 }
 
 # unjudged_rows -> the rows the judge has yet to read, a JSON line each, as a dry fill lists them.

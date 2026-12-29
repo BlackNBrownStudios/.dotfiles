@@ -283,8 +283,7 @@ project_release_lib() {
 project_tag_scope() {
   local repo not
   _PTS_REPO="$(project_repo_path "$1")"
-  [ -n "$_PTS_REPO" ] && [ -d "$_PTS_REPO/.git" ] || return 1
-  project_release_lib || return 1
+  project_release_lib && git_checkout "$_PTS_REPO" || return 1
   repo="$(project_repo_name "$1")"
   _PTS_GLOB="$(project_field "$1" tagGlob)"
   { IFS= read -r _PTS_BUILDS; IFS= read -r not; } < <(jq -r --arg n "$1" --arg r "$repo" '

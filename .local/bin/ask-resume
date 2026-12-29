@@ -131,8 +131,8 @@ run_resume() { # $1=id $2=project $3=command
   [ -z "${INVOCATION_ID:-}" ] || detach=(systemd-run --user --scope --expand-environment=no --quiet setsid -f)
   if [[ "$cmd" == run:* ]]; then
     # shellcheck disable=SC2016 # $0 and $1 are the inner shell's: the label and the ask id
-    # A start is a whole command: fleet-dispatch start refuses the ask id the other run: commands take as $1.
-    if [ "$start" = 1 ]; then "${detach[@]}" bash -c "${cmd#run:}" ask-resume >>"$log/${project}.log" 2>&1 </dev/null
+    # A start is a whole command: fleet-dispatch start refuses the ask id the other run: commands take as $1. Detached, it would read as the human's own, so it names the ask.
+    if [ "$start" = 1 ]; then START_ORIGIN=ask "${detach[@]}" bash -c "${cmd#run:}" ask-resume >>"$log/${project}.log" 2>&1 </dev/null
     else "${detach[@]}" bash -c "${cmd#run:}"' "$1"' ask-resume "$id" >>"$log/${project}.log" 2>&1 </dev/null; fi
     return 0
   fi

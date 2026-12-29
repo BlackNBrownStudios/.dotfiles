@@ -36,9 +36,31 @@ _claude_org_ok() {
     return 1
 }
 
+# A session start, `claude --resume <id>` included, goes through `claude-acct run` as cl does: only that
+# gives it an account's setup token, and without one Claude falls back to an old browser login and asks
+# for /login. A caller that set CLAUDE_CONFIG_DIR or CLAUDE_CODE_OAUTH_TOKEN chose its account: it keeps
+# it, on that account's token. A work machine (its one login) and a subcommand run the bare binary.
 claude() {
     _claude_org_ok "$@" || return 1
-    _claude_launch --allow-dangerously-skip-permissions "$@"
+    if [ "${DOTFILES_ROLE:-}" = work ] || _claude_subcommand "${1:-}"; then
+        _claude_launch --allow-dangerously-skip-permissions "$@"
+    elif [ -n "${CLAUDE_CONFIG_DIR:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+        CLAUDE_CODE_OAUTH_TOKEN="${CLAUDE_CODE_OAUTH_TOKEN:-$(claude-acct token "$CLAUDE_CONFIG_DIR")}" \
+            _claude_launch --allow-dangerously-skip-permissions "$@"
+    else
+        claude-acct run --allow-dangerously-skip-permissions "$@"
+    fi
+}
+
+# _claude_subcommand <first arg> -> 0 when it is one of `claude --help`'s commands, which act on the
+# inherited account, or only prints; 1 when claude would start a session.
+_claude_subcommand() {
+    case "$1" in
+        accept-program | agents | attach | auth | auto-mode | doctor | gateway | import | install | logs | mcp) return 0 ;;
+        plugin | plugins | purge | respawn | rm | setup-token | stop | kill | ultrareview | update | upgrade) return 0 ;;
+        -v | --version | -h | --help) return 0 ;;
+    esac
+    return 1
 }
 
 # Claude Code reads OTEL_RESOURCE_ATTRIBUTES once, at start, so the project of the directory
@@ -55,8 +77,7 @@ _claude_launch() {
 # cl starts on whichever Claude account is cheapest to spend from (`claude-acct run`, the one
 # launcher every human start goes through; accounts in ~/.config/claude-acct/accounts);
 # `cl --acct <name>` forces one. `cl --lazer` runs on the paid Lazer reserve instead
-# (claude-lazer: Sonnet only, capped). Plain `claude` keeps the inherited account, for
-# `claude mcp`, `claude update` and the like.
+# (claude-lazer: Sonnet only, capped).
 # Every hand start opens in plan mode, where the human almost always begins; Shift+Tab still
 # reaches bypass, and `cl --permission-mode <mode>` overrides it (the last flag wins).
 # On a work machine cl is plain claude in plan mode on the one logged-in account: no account registry,

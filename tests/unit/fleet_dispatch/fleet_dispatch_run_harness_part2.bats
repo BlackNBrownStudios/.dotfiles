@@ -224,8 +224,8 @@ load 'fleet_dispatch_run_harness_part2'
 }
 
 
-# ar-8162: about 29 hand starts OOM-rebooted razer-laptop 2026-12-05; only a pass asked host_why.
-@test "a hand start --host on a worker whose memory has no room, or one with young sessions filling it, is refused with host_why's reason (ar-8162)" {
+# ar-8162: about 29 hand starts OOM-rebooted razer-laptop 2026-12-05; only a pass asked the host verdict.
+@test "a hand start --host on a worker whose memory has no room, or one with young sessions filling it, is refused with the host's reason (ar-8162)" {
   game_ready
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   export DISPATCH_HOST_MEM_MIN_PCT=20

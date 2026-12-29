@@ -15,7 +15,9 @@ use super::review::map_file;
 use super::{conf, io, reads};
 use crate::ask::sys::{run, Opt};
 use crate::bench::{board, prs, prs_view};
+use crate::clock;
 use crate::json::{self, Value};
+use crate::queue::board as qboard;
 use std::time::Instant;
 
 const USAGE: &str =
@@ -335,6 +337,53 @@ fn mergeable(r#ref: &str) -> String {
     .to_string()
 }
 
+/// The header keys of a done item `prs::owners` reads, and the profile its row is read in.
+const RETURNED_KEYS: &str =
+    "slug state status end_reason pr open_pr pr_owner tags merge_ask row profile";
+
+/// The items returned to a board row that is still open, finished within the PR window (`window_d`;
+/// an older PR is aged whatever owns it): each still owns its PR (`prs::returned`, ar-12038). A row
+/// closed or dropped since will never reopen its item, so that item owns nothing and its PR strands. A
+/// done queue or a board that cannot be read fails the answer, as the live queue does: read as no
+/// owner, their PRs would go to adopt-prs.
+fn returned_items(cache: &io::Cache, t: i64, lim: &Value) -> Result<Vec<Value>, String> {
+    let days = crate::bench::review::number(prs::bounds(lim).at("window_d"))?;
+    let since = clock::local_day(t - (days * 86_400.0) as i64);
+    let mut argv = io::words(&conf::get("BENCH_DONE_ITEMS_CMD"));
+    argv.extend(["--keys", RETURNED_KEYS, "--since", &since].map(String::from));
+    let (rc, done) = cache.read(&argv);
+    if rc != 0 {
+        return Err("the done queue items cannot be read".into());
+    }
+    let at = |i: &Value, k: &str| i.at(k).as_str().unwrap_or("").to_owned();
+    let mut back: Vec<Value> = board::values_in(&done, "the done queue items")?
+        .into_iter()
+        .filter(|i| prs::returned(i) && at(i, "row").contains(':'))
+        .collect();
+    let mut open: Vec<String> = Vec::new();
+    let mut profiles: Vec<String> = back.iter().map(|i| at(i, "profile")).collect();
+    profiles.sort();
+    profiles.dedup();
+    for prof in profiles {
+        let ids: Vec<String> = back
+            .iter()
+            .filter(|i| at(i, "profile") == prof)
+            .filter_map(|i| at(i, "row").split_once(':').map(|(_, id)| id.to_owned()))
+            .collect();
+        let feed = qboard::read(qboard::NOTES, &prof, &ids).ok_or_else(|| {
+            format!("the board rows of the returned items cannot be read ({prof})")
+        })?;
+        open.extend(
+            feed.rows
+                .iter()
+                .filter(|r| r.open())
+                .filter_map(|r| r.id.as_ref().map(|id| format!("{}:{id}", r.project))),
+        );
+    }
+    back.retain(|i| open.contains(&at(i, "row")));
+    Ok(back)
+}
+
 /// {as_of, bounds, prs, branches}, classed by `bench::prs::prs` (its doc says how). Each PR the
 /// search read UNKNOWN that would be blocked on a conflict is read on its own, starting none past
 /// BENCH_MERGEABLE_BUDGET_S (30s; measured: one read's p99 0.7s, 15 reads 2026-12-18), then all are
@@ -354,9 +403,11 @@ fn prs_json(t: i64) -> Result<Value, String> {
         return Err("the queue items cannot be read".into());
     }
     let lim = json::parse(&reads::kpi_limits()).unwrap_or(Value::Null);
+    let mut items = board::values_in(&items, "the queue items")?;
+    items.extend(returned_items(&cache, t, &lim)?);
     let mut input = prs::PrsIn {
         prs: all,
-        items: board::values_in(&items, "the queue items")?,
+        items,
         branches,
         lim,
         off,

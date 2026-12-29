@@ -33,7 +33,7 @@ use agent_core::forge::remote;
 
 use super::checks::TIMED_OUT;
 use super::cli::NO_ANSWER;
-use super::gate::ctx::run;
+use super::gate::ctx::{git, run};
 use super::plumb::{lastline, push_why};
 use super::pr::{body_of, gh, gh_text, pr_args, Pr, PR_FLAGS};
 use crate::call::{emit, need, strs, Call};
@@ -130,11 +130,6 @@ fn read_incidents() -> Option<String> {
         .args(["--json", "GitHub"])
         .stdin(Stdio::null()));
     incidents(&out)
-}
-
-/// git in the cwd: its stdout without the trailing newlines, else the line naming the cause.
-fn git(args: &[&str]) -> Result<String, String> {
-    run_text(Command::new("git").args(args))
 }
 
 fn run_text(cmd: &mut Command) -> Result<String, String> {

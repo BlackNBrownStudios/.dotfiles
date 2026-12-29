@@ -338,7 +338,7 @@ fn stuck_fill(p: &Pass, dir: &str, repo: &str, r: &Rules) {
     if lines.is_empty() {
         return;
     }
-    super::git::land(&p.file(&format!("prstuck_{slug}")), &lines);
+    let _ = agent_core::files::replace(&p.file(&format!("prstuck_{slug}")), &lines);
 }
 
 /// The red workflows of `dir`'s main whose suspects name `pr`, comma-joined; None for none. Only
@@ -441,7 +441,7 @@ fn ci_word(text: &str, head: &str, now: i64) -> Option<String> {
 /// A row's PHASES cell: `-` for no plan (or one the row is in whose file is gone), `missing` for a
 /// plan file that is gone, `none` for a plan with no phases, else `<done>/<total>`.
 pub fn phases_word(plan: &str, inplan: &str, done: &str, total: &str) -> String {
-    let there = plan != "-" && Path::new(plan).is_file();
+    let there = plan != "-" && Path::new(&agent_core::paths::plan_file(plan)).is_file();
     match () {
         _ if plan == "-" || (inplan == "1" && !there) => "-".into(),
         _ if !there => "missing".into(),

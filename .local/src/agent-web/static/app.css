@@ -570,6 +570,8 @@ table.rrep tr.wdet > td { overflow-wrap: anywhere; }
 .dref { display: block; margin: var(--sp-2) 0; text-decoration: none; color: var(--ink); }
 /* Releases: a long changelog scrolls inside the opened row. */
 .rel-cl { max-height: 320px; overflow: auto; margin-top: var(--sp-1); }
+/* A project's Changelog tab is all changelog, so the page scrolls and the text is whole. */
+[data-pin="changelog"] .rel-cl { max-height: none; }
 /* Run page: its sections, and the Jobs stage graph (a column per depth of needs:, scrolls sideways). */
 .rsec { margin-bottom: var(--sp-4); }
 .rhead { font-size: var(--fs-sm); margin-bottom: var(--sp-2); padding-bottom: var(--sp-1); border-bottom: 1px solid color-mix(in srgb, var(--ink) 14%, transparent); }

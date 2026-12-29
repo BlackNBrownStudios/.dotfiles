@@ -365,10 +365,10 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
     let _ = std::fs::remove_dir_all(&bare);
 }
 
-// `open` is `agent + human`: a parked agent row and an agent epic are in the feed and in neither
+// `open` is `agent + human`: a parked agent row is on the board and an agent epic is in neither
 // count, so the bar's A + H and the Overview's Tasks card read the same rows (ar-7922: 333 vs 253 + 71).
 #[test]
-fn open_is_agent_plus_human_with_a_parked_row_and_an_epic_left_out_of_both() {
+fn open_is_agent_plus_human_with_a_parked_row_in_and_an_epic_left_out() {
     let dir = sheet(
         "feed-open-sum",
         "# demo\nVersion: v0.3.0\n\n## Tasks\n- [ ] human task <!-- id:dm-1 -->\n- [/] human doing <!-- id:dm-2 -->\n",
@@ -387,11 +387,7 @@ fn open_is_agent_plus_human_with_a_parked_row_and_an_epic_left_out_of_both() {
         "the fixture has a parked row"
     );
     let t = totals_of(&rows, &[proj]);
-    assert_eq!(
-        (t.human, t.agent),
-        (2, 2),
-        "dm-5 and dm-6 are counted nowhere"
-    );
+    assert_eq!((t.human, t.agent), (2, 3), "dm-5 counts and dm-6 does not");
     assert_eq!(
         t.open,
         t.agent + t.human,
@@ -466,7 +462,6 @@ fn the_feed_reads_both_owners_into_one_count() {
             queued: 1,
             human: 2,
             agent: 1,
-            backlog: 1,
             ..Default::default()
         },
         "the board's count: every open row of the sheet, never a Focus or closed row"

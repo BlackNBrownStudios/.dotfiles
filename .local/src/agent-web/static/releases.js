@@ -34,7 +34,7 @@ const relst = tblTab({
   // page opens (a read with no app closes it), so a reopened app shows its newest tags. The read
   // carries the app's channels, history and builds, each under its own view.
   params: (p) => { if (relApp()) { p.set("app", relApp()); relParams(p, "channels", "history", "builds"); } },
-  got: (t) => { relDialog(); const a = t.data?.app; if (!a) relOpened = null; else if (relOpened !== a.project) { relOpened = a.project; relClOpen(a.project); } },
+  got: (t) => { relDialog(); const a = t.data?.app; if (!a) relOpened = null; else if (relOpened !== a.project) { relOpened = a.project; clOpen(relcl, a.project); } },
   draw: (html) => relListRepaint() || paint($("releases"), relDetail() ? innerStrip("releases", relFlagged()) + innerWrap("releases", "detail", relVersion() ? versionPage() : relVer() ? releasePage() : appPage(relst.data)) : html, REL_OPEN),
   head: (t) => innerStrip("releases", relFlagged()) + innerWrap("releases", "table", releasesHead(t.data)),
   lead: () => innerStrip("releases", relFlagged()),
@@ -244,32 +244,18 @@ function releaseWatch(w) {
 }
 
 // The opened app's changelog at its picked tag ("" is its newest), read while its page shows: an
-// answer read for another app or tag is not this one's (REL_READS).
+// answer read for another app or tag is not this one's (REL_READS). Drawn by changelog.js.
 const relcl = { project: null, tag: "", data: null, err: null };
 const relClPath = () => (relcl.project && relPage() && !relVer() && relcl.project === relApp()
-  ? `/api/releases/changelog?project=${encodeURIComponent(relcl.project)}${relcl.tag ? "&tag=" + encodeURIComponent(relcl.tag) : ""}` : null);
-function relClOpen(project, tag = "") {
-  if (relcl.project !== project) Object.assign(relcl, { data: null, err: null });
-  Object.assign(relcl, { project, tag });
-}
+  ? clPath(relcl.project, relcl.tag) : null);
 // A picked tag (or a history row): its changelog is read now, the last one up until it lands.
 function loadChangelog(project, tag = "") {
-  relClOpen(project, tag);
+  clOpen(relcl, project, tag);
   relTab.read();
   relst.render();
 }
 
-// What the tag shipped, with every tag of the project to pick from, newest first.
-function releaseChangelog(r) {
-  const c = relcl, d = c.data, path = relClPath(), loading = !!(path && queryPeek(path)?.fetching);
-  if (c.project !== r.project) return "";
-  const warn = c.err ? `<span class="warn">${esc(c.err)}</span>` : "";
-  if (!d) return warn || `<span class="muted">reading...</span>`;
-  const opts = d.tags.map((t) => `<option${t === d.tag ? " selected" : ""}>${esc(t)}</option>`).join("");
-  const says = warn || `<span class="muted">${esc(d.range)}, from ${esc(d.source)}${loading ? ", reading..." : ""}</span>`;
-  const text = c.err ? "" : d.text ? `<div class="md rel-cl">${md(d.text)}</div>` : `<div class="muted">No merged PRs in ${esc(d.range)}.</div>`;
-  return `<select class="rel-tag" aria-label="Changelog tag" data-project="${esc(r.project)}">${opts}</select> ${says}${text}`;
-}
+const releaseChangelog = (r) => (relcl.project === r.project ? clHtml(relcl, relClPath()) : "");
 
 function releaseDeploy(d) {
   const run = /^https:/.test(d.url || "") ? ` <a href="${esc(d.url)}" target="_blank" rel="noopener">run</a>` : "";

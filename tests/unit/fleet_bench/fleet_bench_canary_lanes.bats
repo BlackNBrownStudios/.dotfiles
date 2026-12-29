@@ -493,7 +493,7 @@ echo "$2: room"; exit 0
   assert_line --partial $'codex/sol@high\t1 runs'
 }
 
-@test "canary lanes: list --by harness,model compares lanes on outcome rows and with claude on their shared tasks, and the canary_ KPIs read the claude lane alone" {
+@test "canary lanes: list --by harness,model compares lanes on outcome rows and with claude on their shared tasks, and its sessions leave the human KPIs" {
   kpi_setup; kpi_fixture; canary_fixture
   out_row game '{session_id: "c1", project: "game", updated_epoch: ($t - 86400), cost_usd: 3, duration_s: 600, activity: {api_messages: 40}}'
   out_row game '{session_id: "x1", project: "game", updated_epoch: ($t - 86400), duration_s: 1200, tokens_total: 3000000, activity: {api_messages: 90}}'
@@ -545,15 +545,14 @@ echo "$2: room"; exit 0
   assert_output --partial 'is not a task (id, project, base, merge or oracle.script with oracle.answer, task, pts,'
   rm "$BENCH_CANARY_DIR/big.json" "$BENCH_CANARY_DIR/nopts.json"
   mv "$SANDBOX/canary.before" "$FLEET_BENCH_DIR/canary.jsonl"
-  # Both codex sessions leave the human KPIs too (an eval is not work), but only the claude baseline scores canary_:
-  # the haiku lane pins an effort, so it is a lane beside claude, not a claude run; so is a claude run on a context
-  # condition, whose failed run moves no canary_ KPI and lists as a lane of its own.
+  # Both codex sessions leave the human KPIs too (an eval is not work). A claude run on a context condition lists as
+  # a lane of its own.
   jq -cn --argjson t "$T0" '{epoch: ($t - 86000), run: "m", id: "greet", session_id: "c9", context: "minimal", pass: false}' >> "$FLEET_BENCH_DIR/canary.jsonl"
   run "$SUBJECT" canary list --by harness,model
   assert_line --partial $'claude/-#minimal\t'
   run "$SUBJECT" kpi --json
-  run jq -c '[.sessions["7d"], .canary_runs["7d"], .canary_pass_rate["7d"], .canary_cost_per_task["7d"]]' <<<"$output"
-  assert_output '[1,1,1,3]'
+  run jq -c '.sessions["7d"]' <<<"$output"
+  assert_output 1
 }
 
 @test "canary score: an item whose first run scored not run scores again when it is queued again; a run that scored is refused a second score" {
@@ -621,9 +620,6 @@ echo "$2: room"; exit 0
   assert_line --partial $'go/glm\t2 runs (+2 not run)\t1 tasks\tpass 0.5'
   run "$SUBJECT" canary list
   assert_output $'greet\to/r#7\t6 runs\tg4: not run (timeout)\t2 pts'
-  run "$SUBJECT" kpi --json
-  run jq -c '[.canary_runs["7d"], .canary_pass_rate["7d"]]' <<<"$output"
-  assert_output '[1,1]'
 }
 
 @test "canary score: a queue item's row records its harness and model, the launcher's own when the item has none yet; an item with no model is refused before the oracle runs; verdict reads the run's row" {
