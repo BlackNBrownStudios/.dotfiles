@@ -266,6 +266,30 @@ EOS
   [ ! -s "$PLOG" ]
 }
 
+# ar-11998: triage cut a key to 60 characters in its log lines, so a longer alert's lost "firing", fleet-bench's log
+# reader no longer took it for a key, and the "Failed" in HomelabCronJobFailed filed a fix(logs) red about the red.
+@test "triage: a red's key longer than 60 characters is said whole in each line that names it" {
+  alert_setup
+  local o="$TRIAGE_WATCH_STATE/alertmanager-fleet.out" cause key='check(alert): HomelabCronJobFailed nas/trader-kalshi-demo-drill firing'
+  [ "${#key}" -gt 60 ]
+  printf 'TRIP exit 1 (want 0)\nHomelabCronJobFailed nas/trader-kalshi-demo-drill\nsince: %s HomelabCronJobFailed nas/trader-kalshi-demo-drill\n' "$((T0 - 7200))" > "$o"
+  cause=$("$SUBJECT_TRIAGE" triage --causes | awk -F'\t' '/trader-kalshi/ { sub(/.*cause:/, "", $1); print $1 }')
+  [ -n "$cause" ]
+  # a fix merged and proving at the job's next run
+  at() { date -u -d "@$((T0 + $1))" +%FT%TZ; }
+  jq -cn --arg t "red alert cause:$cause" --arg q "$(at -4200)" --arg f "$(at -3600)" --arg p "$(at 86400)" \
+    '{slug: "ar-1", tags: $t, state: "done", status: "ok", queued: $q, finished: $f, pr: "o/r#5", merged: "abc", proves_at: $p, proves_run: $p}' > "$ITEMS"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  assert_output --partial "triage: $cause ($key) has a fix its probe cannot read yet: no row"
+  # no fix, and the board holds the row back: the pass says the whole key has no row
+  : > "$ITEMS"
+  printf '#!/usr/bin/env bash\nif [ "$5" = add ] && [[ "$6" == *"trader-kalshi"* ]]; then echo "inboxed earlier: x"; exit 4; fi\nexec notes "$@"\n' > "$SANDBOX/bin/notes-held"
+  chmod +x "$SANDBOX/bin/notes-held"
+  BENCH_NOTES_CMD=notes-held run "$SUBJECT_TRIAGE" triage
+  assert_output --partial "triage: $key has no open board row, so no red item yet"
+}
+
 @test "triage: a cleared alert's row closes while the others stay" {
   alert_setup
   board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'

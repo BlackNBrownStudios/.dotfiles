@@ -45,7 +45,7 @@ say_outbox() {
 # said, since a silent skip left playground-nightly with no row, no item and no log line (ar-8684).
 # One in UPSERT_OWNED is held, which board_upsert said.
 say_rowless() {
-  [ -z "$1" ] || [ -n "$2" ] || grep -qxF -- "$3" < <(printf '%s\n' "${UPSERT_OWNED[@]}") || say "triage: ${3:0:60} has no open board row, so no red item yet"
+  [ -z "$1" ] || [ -n "$2" ] || grep -qxF -- "$3" < <(printf '%s\n' "${UPSERT_OWNED[@]}") || say "triage: $3 has no open board row, so no red item yet"
 }
 
 # board_upsert <rows: key TAB text TAB priority[ TAB route TAB members], one a line> keeps exactly one open agent-board row
@@ -335,20 +335,20 @@ triage_filed() {
     if [[ "$route" == owned:?* ]]; then
       trip=$(watch_trip "$key")
       if trip_items "$items" "$trip" </dev/null && cause_op closed "$citems" "$cause" "$trip" 2>/dev/null; then
-        say "triage: $cause (${key:0:60}) closed ok this trip, ${route#owned:} owns it: no row" >&2
+        say "triage: $cause ($key) closed ok this trip, ${route#owned:} owns it: no row" >&2
         continue
       fi
     fi
     if [ "$route" = alert ]; then
       [[ "$standing" != *" $cause "* ]] || continue
       if ask=$(triage_ask_stands "$items" "$cause"); then
-        say "triage: $cause (${key:0:60}) stands on ask $ask: no row" >&2
+        say "triage: $cause ($key) stands on ask $ask: no row" >&2
         standing+="$cause "
         continue
       fi
     fi
     if [ "$cause" != - ] && cause_op proving "$items" "$cause" 2>/dev/null; then
-      say "triage: $cause (${key:0:60}) has a fix its probe cannot read yet: no row" >&2
+      say "triage: $cause ($key) has a fix its probe cannot read yet: no row" >&2
       continue
     fi
     printf '%s\n' "$line"
@@ -610,7 +610,7 @@ triage_promote() {
     if [ "$route" = alert ]; then
       [[ "$standing" != *" $cause "* ]] || continue
       if ask=$(triage_ask_stands "$items" "$cause"); then
-        say "triage: $cause (${key:0:60}) stands on ask $ask: no item"
+        say "triage: $cause ($key) stands on ask $ask: no item"
         standing+="$cause "
         continue
       fi
@@ -620,14 +620,14 @@ triage_promote() {
     # the window spends it on earlier firings' fixes and asks the human (alert_trip)
     if [[ "$key" == 'check(alert): '* ]]; then
       trip=$(alert_trip "$key")
-      [ -n "$trip" ] || { say "triage: $cause (${key:0:60}) has no firing start in $TRIAGE_ALERT_WATCH's evidence: no item"; continue; }
+      [ -n "$trip" ] || { say "triage: $cause ($key) has no firing start in $TRIAGE_ALERT_WATCH's evidence: no item"; continue; }
     fi
     # An alert or owned route's trip stands on an item closed ok since it, however long ago (cause_op tries), and one alert's
     # firing outlasts the window when its CronJob runs less often (ar-10954), so a trip older than that reads the items from the
     # trip: ar-2692 closed ok on mkt-costs-stale's owned:mkt-27 trip, aged out of the 7 days, and the red was filed again (ar-6326).
     citems=$items
     [[ "$route" != alert && "$route" != owned:?* && "$kind" != ' alert' ]] || trip_items "$items" "$trip" </dev/null ||
-      { say "triage: $cause (${key:0:60}) cannot read the queue since its trip: no item"; continue; }
+      { say "triage: $cause ($key) cannot read the queue since its trip: no item"; continue; }
     tries=$(cause_op tries "$citems" "$cause" "$trip" "$route" "$(runner_verdict_at "$key")")
     # An unreadable count is neither spent nor a try.
     [[ "$tries" =~ ^-?[0-9]+$ ]] || continue
