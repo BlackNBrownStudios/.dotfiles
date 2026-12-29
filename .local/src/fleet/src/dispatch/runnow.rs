@@ -161,12 +161,10 @@ fn fresh(c: &Call) -> Result<(i64, f64), String> {
     Ok((whole(c, "--now")?, whole(c, "--fresh-h")?))
 }
 
-pub(crate) const OPS: &Ops = &[
-    ("pass-order", &["--now", "--fresh-h"], 0, |c| {
-        let (now, h) = fresh(c)?;
-        lines(pass_order(&slurp(&c.stdin_text()?)?, now, h)?)
-    }),
-];
+pub(crate) const OPS: &Ops = &[("pass-order", &["--now", "--fresh-h"], 0, |c| {
+    let (now, h) = fresh(c)?;
+    lines(pass_order(&slurp(&c.stdin_text()?)?, now, h)?)
+})];
 
 #[cfg(test)]
 mod tests {
