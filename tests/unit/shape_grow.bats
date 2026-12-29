@@ -578,6 +578,16 @@ EOF
   assert_output ''
 }
 
+@test "copy: the #[cfg(test)] over each out-of-line test module goes with its mod line, so a run of them is no copy" {
+  cnf 'block-lines 6'
+  mods() { for m in "$@"; do printf '#[cfg(test)]\nmod %s;\n' "$m"; done; }
+  mods a b c d e f >"$R/a.rs"; a=$(commit)
+  mods g h i j k l >"$R/b.rs"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+}
+
 @test "copy: a block moved from one file to another adds no copy, though an untouched file holds it too" {
   cnf 'block-lines 6'
   { echo '#!/usr/bin/env bash'; echo 'one() {'; blk | sed 's/^/  /'; echo '}'; } >"$R/x.sh"
