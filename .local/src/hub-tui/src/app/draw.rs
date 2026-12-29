@@ -236,7 +236,7 @@ impl App {
                 "<-/-> view  j/k pick  Enter open  / query  f state  s/S sort  x clear  PgUp/PgDn scroll  r refresh  {tabs}/Tab pages  q quit"
             ),
             "lanes" if self.polls.lanes_table.typing.is_some() => {
-                "type a query (harness:codex vs_claude:below -model:x), Enter applies, Esc drops it"
+                "type a query (harness:codex -model:x), Enter applies, Esc drops it"
                     .into()
             }
             "lanes" => format!(
@@ -536,7 +536,7 @@ impl App {
                 l.insert(0, self.sessions_strip(w));
                 (l, at)
             }
-            // Lanes: each harness and model's canary grade beside its real work, under the strip.
+            // Lanes: each harness and model's real work, under the strip.
             "lanes" => {
                 let mut l = crate::lanestab::page(
                     self.polls.lanes.data.as_ref(),

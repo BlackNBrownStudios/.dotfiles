@@ -6,7 +6,7 @@
 
 use crate::clock;
 use crate::json::{self, Value};
-use crate::plans::records;
+use crate::text::records;
 use std::collections::{HashMap, HashSet};
 
 /// awk's `$i` on a tab-split line: 1-based, empty past the last cell.

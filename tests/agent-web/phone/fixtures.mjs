@@ -102,13 +102,13 @@ const queue = (() => {
   const p = paged({ rows: rows(QUEUE_BAR.total, (i) => qRow(qItem(i, "queued", { start: i + 1 }), "queued", { order: i + 1 })), table: QUEUE_BAR }, "flow/state");
   return { at: NOW, stage: "queued", preset: "stage:queued", today: "2026-11-21", errors: [], table: p.table, rows: p.rows, all: QUEUE_BAR.total, stuck: 0, only: "", needs_you: 6, sel: null };
 })();
-// The agent backlog's panel: /api/tasks/backlog (preset `stage:backlog owner:agent state:open`), the agent
+// The agent backlog's panel: /api/tasks/backlog (preset `stage:backlog owner:agent -state:doing`), the agent
 // board's open rows with fleet-dispatch's ranking joined on, the first page of rows on the shared table.
 const candRow = (i) => ({ key: `ar-${1400 + i}`, stage: "backlog", profile: "personal", project: pick(PROJECTS, i), owner: "agent", id: `ar-${1400 + i}`, raw: `- [ ] ${TEXT[i % TEXT.length]} #id/ar-${1400 + i}`, text: TEXT[i % TEXT.length], title: shown("name", TEXT[i % TEXT.length]), priority: i % 7 ? pick(["high", "normal"], i) : "urgent", why: shown("note", `${pick(PROJECTS, i)} is behind its pace and this row unblocks ${TEXT[(i + 2) % TEXT.length]}`), verdict: i % 5 ? "start" : "hold", held: i % 5 === 0, area: "ui", blocked: i % 4 ? [] : [shown("note", "no worker covers the project"), shown("note", "size l over the slot")], start: pick(["oneshot", "plan"], i) });
 const CAND_TABLE = table(2612, TASK_COLS, [], { project: PROJECTS.slice(0, 3), blocked: ["no worker", "size"] });
 CAND_TABLE.states = [];
 CAND_TABLE.state = "";
-const candidates = { stage: "backlog", preset: "stage:backlog owner:agent state:open", today: "2026-11-21", errors: [], ...paged({ rows: rows(CAND_TABLE.total, (i) => ({ order: i + 1, ...candRow(i) })), table: CAND_TABLE }, "candidates"), all: CAND_TABLE.total, stuck: null, only: "", needs_you: 6, sel: null, auto: 412, urgent_blocked: 3, uncovered: PROJECTS.slice(2, 4), as_of: "13:10" };
+const candidates = { stage: "backlog", preset: "stage:backlog owner:agent -state:doing", today: "2026-11-21", errors: [], ...paged({ rows: rows(CAND_TABLE.total, (i) => ({ order: i + 1, ...candRow(i) })), table: CAND_TABLE }, "candidates"), all: CAND_TABLE.total, stuck: null, only: "", needs_you: 6, sel: null, auto: 412, urgent_blocked: 3, uncovered: PROJECTS.slice(2, 4), as_of: "13:10" };
 // /api/flow: hub_core::flow::Rail as `line`: six states, the link feeding each before it, the head's
 // entry open and the head naming it: up next past its bound, so the page opens on its table.
 const RAIL = [["inbox", "inbox", { tab: "daily", state: "", section: "" }], ["backlog", "agent backlog", { tab: "flow", state: "", section: "candidates" }], ["queued", "up next", { tab: "flow", state: "ready", section: "state" }], ["running", "running", { tab: "flow", state: "running", section: "state" }], ["review", "on a PR", { tab: "flow", state: "on a PR", section: "state" }], ["done", "done today", { tab: "log", state: "", section: "" }]];
@@ -269,11 +269,11 @@ const sessions = {
 };
 Object.assign(sessions, paged(sessions, "sessions/sessions"));
 // Sessions > Lanes: hub_core::agent_lanes as /api/lanes serves it, 12 lanes (9 live on 2026-12-21).
-const LANE_COLS = ["harness", "model", "effort", "context", "runs", "pass", "claude", "vs_claude", "min_run", "items", "landed", "redo", "per_pr"];
-const LANE = [["codex", "sol", "high", "-", "162", "69% (62-76)", "65%", "overlap", "9.5", "4", "75%", "1", "-"], ["claude", "opus", "-", "-", "66", "68% (56-78)", "-", "-", "4", "10", "75%", "2", "$5.00"], ["opencode-go", "glm", "-", "-", "13", "8% (1-33)", "61%", "below", "3.2", "-", "-", "3", "-"]];
+const LANE_COLS = ["harness", "model", "items", "landed", "redo", "per_pr"];
+const LANE = [["codex", "sol", "4", "75%", "1", "-"], ["claude", "opus", "10", "75%", "2", "$5.00"], ["opencode", "glm", "-", "-", "-", "-"]];
 const agentLanes = {
-  table: { ...table(12, LANE_COLS, ["all", "below", "canary", "work"], { harness: ["claude", "codex"], vs_claude: ["overlap", "below"] }), links: rows(12, (i) => ({ model: `#sessions/sessions?q=harness%3A%3D${pick(LANE, i)[0]}%20model%3A%3D${pick(LANE, i)[1]}&s=all` })) },
-  rows: rows(12, (i) => ({ below: pick(LANE, i)[7] === "below", cells: Object.fromEntries(LANE_COLS.map((c, k) => [c, pick(LANE, i)[k]])) })),
+  table: { ...table(12, LANE_COLS, ["all", "work"], { harness: ["claude", "codex"] }), links: rows(12, (i) => ({ model: `#sessions/sessions?q=harness%3A%3D${pick(LANE, i)[0]}%20model%3A%3D${pick(LANE, i)[1]}&s=all` })) },
+  rows: rows(12, (i) => ({ cells: Object.fromEntries(LANE_COLS.map((c, k) => [c, pick(LANE, i)[k]])) })),
   errors: [], work_days: 7,
 };
 const capacity = { parts: [{ text: { role: "note", text: "14 hand, 18 dispatched (0/40 run units), 7 other" }, warn: false, quiet: true, action: null, confirm: { role: "note", text: "" } }, { text: { role: "note", text: "dispatch on, next 20:30, held: load 41.2 (1-min load 41.2, 15-min 38.9, 39.5 cores busy; the pace reads the lower while the 15-min load is within it) on 14 cores is over the 0.7 pace" }, warn: false, quiet: false, action: null, confirm: { role: "note", text: "" } }, { text: { role: "note", text: "shepherd timer stopped" }, warn: true, quiet: false, action: "runners-reload", confirm: { role: "note", text: "Reload the runners?" } }], unlinked: 0, errors: [] };

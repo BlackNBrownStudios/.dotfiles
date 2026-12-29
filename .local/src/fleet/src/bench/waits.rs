@@ -4,7 +4,7 @@
 
 use super::forecast::max_of;
 use super::pipeline::epoch;
-use super::vals::{add, cnt, entry_key, opt, s};
+use super::vals::{add, cnt, entry_key, s};
 use crate::json::{self, or_dash, Value};
 use std::collections::{BTreeSet, HashMap};
 
@@ -28,7 +28,7 @@ fn kind(js: &[&Value], to: i64) -> Value {
         ("n", cnt(js.iter().filter(ran).count())),
         ("queued", cnt(js.iter().filter(queued).count())),
         ("unrun", cnt(js.iter().filter(unrun).count())),
-        ("max", opt(max.map(|m| m as f64))),
+        ("max", crate::json::num_or_null(max.map(|m| m as f64))),
     ])
 }
 

@@ -5,8 +5,9 @@
 //! checkout lands on, or the mirror's ref), else the working tree. REPO, DOC_REF and DOC_SUB come in
 //! the environment, as the predicate has them.
 
+use crate::call::put;
+use crate::registry;
 use crate::release_state::{scope, version};
-use crate::{put, registry};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};

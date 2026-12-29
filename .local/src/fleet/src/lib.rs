@@ -116,12 +116,6 @@ pub(crate) fn output(cmd: &mut std::process::Command) -> std::io::Result<std::pr
     busy_retry(BUSY_BUDGET, || cmd.output())
 }
 
-/// Write to stdout; a reader that stopped early (`| grep -q`) is not an error.
-pub(crate) fn put(text: &str) {
-    use std::io::Write;
-    let _ = std::io::stdout().lock().write_all(text.as_bytes());
-}
-
 /// The bash `die` of a front: TOOL's message on stderr, exit 2 (a usage or config error).
 pub(crate) fn die(tool: &str, msg: &str) -> i32 {
     eprintln!("{tool}: {msg}");

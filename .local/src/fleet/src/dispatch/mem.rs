@@ -33,7 +33,7 @@ impl Knobs {
     /// From the environment place_store exports; a figure that is missing or no number refuses.
     pub fn load() -> Result<Knobs, String> {
         let figure = |k: &str| {
-            let v = super::sys::var(k).unwrap_or_default();
+            let v = crate::env_set(k).unwrap_or_default();
             v.parse::<f64>()
                 .map(|_| v.clone())
                 .map_err(|_| format!("{k} is no number ({v:?})"))
@@ -151,7 +151,7 @@ fn section(cg: &Path, meminfo: &str, uid: &str, now: i64, reserve: i64) -> Strin
 /// This machine's section, now. DISPATCH_CGROUP and DISPATCH_MEMINFO point it at another tree (tests).
 pub(crate) fn this_machine() -> String {
     let at =
-        |k: &str, dflt: &str| PathBuf::from(super::sys::var(k).unwrap_or_else(|| dflt.to_string()));
+        |k: &str, dflt: &str| PathBuf::from(crate::env_set(k).unwrap_or_else(|| dflt.to_string()));
     let cg = at("DISPATCH_CGROUP", "/sys/fs/cgroup");
     let meminfo = fs::read_to_string(at("DISPATCH_MEMINFO", "/proc/meminfo")).unwrap_or_default();
     let uid = agent_core::procmap::euid().to_string();

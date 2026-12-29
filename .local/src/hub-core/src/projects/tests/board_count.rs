@@ -1,20 +1,18 @@
 //! The projects view's Board figure and the chain's Board node are one count, the board feed's.
 
 use super::*;
-use crate::flow::tests::{pipe, queue, stages};
+use crate::flow::tests::{agents, pipe, queue, stages};
 
 const NOW: i64 = 1_794_000_000;
 
-/// A feed whose two board figures differ: 616 open agent rows, 156 of them picked up by no item.
+/// A feed of 226 open agent rows, 156 of them not started.
 fn feed() -> crate::tasks::Feed {
     crate::tasks::Feed {
         totals: Some(crate::tasks::Totals {
-            open: 706,
+            open: 316,
             human: 90,
-            agent: 616,
-            agent_running: 300,
-            agent_queued: 160,
-            backlog: 156,
+            agent: 226,
+            board: Some(agents(156)),
             ..Default::default()
         }),
         ..Default::default()
@@ -72,12 +70,12 @@ fn a_card_and_a_chain_node_of_one_name_show_one_figure() {
     let found = clashes(&cards, &chain);
     assert!(found.is_empty(), "one word, two figures: {found:?}");
     let card = cards.iter_mut().find(|c| c.tab == "board").unwrap();
-    assert_eq!((card.title, card.big.full()), ("Tasks", "706"));
+    assert_eq!((card.title, card.big.full()), ("Tasks", "316"));
     // NEGATIVE CONTROL: the same card under the chain's word is a clash.
     card.title = "Board";
     assert_eq!(
         clashes(&cards, &chain),
-        [("Board".to_string(), "706".to_string(), "156".to_string())]
+        [("Board".to_string(), "316".to_string(), "156".to_string())]
     );
 }
 
@@ -91,17 +89,15 @@ fn the_projects_board_count_is_the_chains_board_node_from_one_feed() {
         .find(|n| n.key == "backlog")
         .expect("backlog node");
     let mut p = Projects::default();
-    p.set_board(feed.totals.clone());
+    p.set_board(Some(&feed));
     let j = serde_json::to_value(&p).unwrap();
     assert_eq!(
-        j["board_backlog"].as_u64().map(|n| n.to_string()),
+        j["board"]["not_started"].as_u64().map(|n| n.to_string()),
         node.count,
         "the chip's agent count and the chain's Board node are one figure"
     );
-    // The open rows are the board's other number and never the chip's: running and queued rows
-    // add to them.
-    assert_eq!((p.board_open, p.board_backlog), (Some(616), Some(156)));
+    assert_eq!(j["board"]["sorted"]["blocked"], 151);
     // NEGATIVE CONTROL: a failed feed is no count, never 0.
     p.set_board(None);
-    assert_eq!(p.board_backlog, None);
+    assert_eq!(p.board, None);
 }
