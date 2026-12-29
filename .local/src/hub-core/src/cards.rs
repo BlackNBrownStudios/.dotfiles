@@ -1124,9 +1124,9 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
 /// The `board` card's title: the tab it counts and opens.
 const BOARD_TITLE: &str = "Tasks";
 
-/// Tasks: every open row on the boards, held ones left out, the feed's `totals.open`
+/// Tasks: every open row on the boards, an agent row that cannot start yet included, the feed's `totals.open`
 /// (`tasks::Totals`), the rows the Tasks table lists. Its id stays `board`, which saved `?cards=`
-/// lists name; Board is the chain's word for the agent backlog (`totals.backlog`). Late rows (past
+/// lists name; Board is the chain's word for the agent rows not started (`Totals::board`). Late rows (past
 /// their `#due`) and rows the human asked for that nothing has started come first.
 pub fn board(f: &crate::tasks::Feed) -> Card {
     use crate::tasks::Row;
@@ -1134,9 +1134,12 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     let open = f.counted_rows();
     let doing = |r: &Row| r.state == "doing";
     // Where a row ranks among the places to look: late (started or not, it is still late), then
-    // asked for and not started, then Now and Next not started; None is not a place to look.
+    // asked for and not started, then Now and Next not started; None is not a place to look, which a
+    // row held to a date or parked is not: it counts as open, and nobody can work on it yet.
     let look_at = |r: &Row| {
-        if r.due.as_deref().is_some_and(|d| d < today) {
+        if r.held() || r.parked {
+            None
+        } else if r.due.as_deref().is_some_and(|d| d < today) {
             Some(Level::Red)
         } else if doing(r) {
             None
@@ -1163,7 +1166,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     let mut c = Card::new(
         "board",
         BOARD_TITLE,
-        "open tasks on every sheet, human and agent (notes board), never an epic, a parked agent row or a row held to a later date; the chain's Board is a smaller count, only the agent rows no queue item has picked up; requested is asked \
+        "open tasks on every sheet, human and agent (notes board), never an epic; an agent row that waits for a date or is parked counts here, and is never called late or requested; the chain's Board is a smaller count, only the agent rows no queue item has picked up; requested is asked \
          for and not started, late is past its due day; sprint is the \
          release windows' rows still open of the rows they hold, left out when none is recorded",
     )

@@ -67,10 +67,14 @@ fn a_row_its_at_gate_holds_is_held_not_open_and_cannot_be_started() {
     let shown = |s: &str| View::new::<Row>("", s, "", "").apply(&rows).len();
     assert_eq!(
         shown("agents"),
-        1,
-        "the agent board lists work that can start"
+        2,
+        "the agent board lists every open row, one that cannot start yet too"
     );
-    assert_eq!(shown("all"), 1, "and so does every owner's");
+    assert_eq!(
+        shown("all"),
+        1,
+        "every owner's tasks leave a held row to its chip"
+    );
     assert_eq!(shown("held"), 1);
     // A started or closed row is not held, whatever its tag says.
     let doing = Row {
@@ -1351,10 +1355,10 @@ fn the_agents_chip_matches_the_shared_agent_board_fixture() {
         };
         let on = View::new::<Row>("", "agents", "", "").apply(std::slice::from_ref(&row));
         assert_eq!(on.len(), usize::from(want == "1"), "{l}");
-        // The Flow backlog is the board's `totals.backlog`: its open rows no item picked up, so
+        // The Flow backlog is `totals.board.not_started`: the open rows no item picked up, so
         // an open row counts there exactly when the chip counts it. A started row is running's.
         let listed = Row {
-            stage: "backlog".into(),
+            stage: if state == "done" { "done" } else { "backlog" }.into(),
             ..row.clone()
         };
         let q = preset("backlog", "2026-12-08").unwrap();

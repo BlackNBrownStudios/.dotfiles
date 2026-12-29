@@ -496,8 +496,10 @@ struct FeedRow {
     held_until: Option<String>,
     /// An open row dispatch will not take and nobody is working: the human's `#hold/row-<id>` is on
     /// it ([`crate::dispatch_hold`]). Never a started row.
-    /// Neither the AGENTS chip nor its count lists it, since it cannot move.
     parked: bool,
+    /// Where dispatch has the row on the agent board and why ([`agent_board::sort`]). `None` on a
+    /// row off that board, and on an open one while dispatch's record cannot be read.
+    group: Option<agent_core::board_count::RowGroup>,
     /// `<!-- id:<code>-<n> -->`: the row's stable id, which every `ptask` verb takes as a query.
     id: Option<String>,
     /// The `type(area):` prefix split out; `None` on a row without a well-formed one.
@@ -593,8 +595,9 @@ struct FeedProject {
 
 /// The board's one count ([`Totals`], agent-core's, which hub-core reads), counted here: every
 /// open task (open or doing) on the project sheets of every profile, never an epic, a
-/// Focus or a closed row, nor a held or parked one ([`FeedRow::on_board`]); `agent` is the agent
-/// board dispatch pulls from ([`FeedRow::on_agent_board`]), and `sprint` the windows of the
+/// Focus or a closed row, nor a human row held to a later date ([`FeedRow::on_board`]); `agent` is
+/// the agent board dispatch pulls from ([`FeedRow::on_agent_board`]), whose split in `board`
+/// [`agent_board::sort`] fills, and `sprint` the windows of the
 /// projects that run sprints summed ([`tiers`]: `Sprint O/C | Today N | Release epics E | Epic
 /// backlog B`).
 fn totals_of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
@@ -614,9 +617,8 @@ fn totals_of(rows: &[FeedRow], projects: &[FeedProject]) -> Totals {
     {
         t.sprint += s;
     }
-    // `open` is `agent + human` by one rule each ([`FeedRow::on_board`]): a row held to a
-    // future `#at/` date, a parked one and an epic are in the feed (their chips list them)
-    // and in no count.
+    // `open` is `agent + human` by one rule each ([`FeedRow::on_board`]): a human row held to a
+    // future `#at/` date and an epic are in the feed (their chips list them) and in no count.
     for r in rows.iter().filter(|r| r.on_board()) {
         if r.owner == Some("human") {
             t.human += 1;
@@ -1001,6 +1003,7 @@ fn feed_row(
         ask,
         held_until: crate::at_gate::feed_label(line, today),
         parked: crate::dispatch_hold::parks(row_state(line), &tags),
+        group: None,
         id: md::row_id(line),
         r#type: ty,
         area,

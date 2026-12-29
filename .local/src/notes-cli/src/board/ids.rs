@@ -1,6 +1,7 @@
 //! rows by id, focus rows and the json view
 
 use super::*;
+use agent_core::board_count::{self, Record};
 
 /// A sheet row as [`row_of`] takes it: its 1-based line, text and details.
 pub(super) type Row<'a> = (usize, &'a str, Vec<String>);
@@ -324,6 +325,8 @@ pub fn print_json(done_days: Option<i64>, with_later: bool, with_waiting: bool) 
     feed.done
         .sort_by_key(|r| std::cmp::Reverse(r.closed.clone()));
     feed.totals = totals_of(&feed.rows, &feed.projects);
+    let record = Record::read(&board_count::record_file(), Local::now().timestamp());
+    feed.totals.board = Some(agent_board::sort(&mut feed.rows, record.as_ref()));
     feed.tiers = totals_tiers(&feed.totals);
     feed.inbox = waiting_of(&feed.projects);
     let now = Local::now().naive_local();

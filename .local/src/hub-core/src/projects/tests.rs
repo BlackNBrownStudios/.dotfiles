@@ -851,6 +851,7 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
         totals: Some(crate::tasks::Totals {
             open: 80,
             agent: 75,
+            board: Some(crate::flow::tests::agents(5)),
             ..Default::default()
         }),
         ..Feed::default()
@@ -870,7 +871,7 @@ fn queue_items_join_by_ledger_row_or_shared_name_and_the_rest_are_unlinked() {
     // strip's Board is the agent board (totals.agent, the Today count), never every lane's open.
     assert!(counts(trader).ends_with("; Today 75 | Release epics 3 | Epic backlog 9"));
     assert_eq!(trader.agent_tiers.as_ref().map(|t| t.board), Some(75));
-    assert_eq!(p.board_open, Some(75));
+    assert_eq!(p.board.as_ref().map(BoardCount::open), Some(75));
     assert!(
         !counts(&p.cards[2]).contains("Today"),
         "no feed project, no tiers"
@@ -1245,51 +1246,37 @@ fn net7d_reads_the_boards_flow_signed_amber_only_above_zero_and_a_dash_when_unre
 }
 
 #[test]
-fn the_board_splits_into_running_queued_and_waiting_with_epics_apart() {
-    let mut p = Projects::default();
-    p.set_board(Some(crate::tasks::Totals {
-        open: 80,
-        agent: 75,
-        agent_running: 10,
-        agent_queued: 20,
-        epic_open: 3,
-        epic_backlog: 9,
-        human: 5,
-        profiles: vec![crate::tasks::ProfileTotal {
-            profile: "bnb".into(),
+fn the_board_is_the_feeds_count_with_epics_and_human_rows_apart() {
+    let feed = Feed {
+        totals: Some(crate::tasks::Totals {
+            open: 80,
             agent: 75,
+            board: Some(crate::flow::tests::agents(45)),
+            epic_open: 3,
+            epic_backlog: 9,
             human: 5,
-        }],
+            profiles: vec![crate::tasks::ProfileTotal {
+                profile: "bnb".into(),
+                agent: 75,
+                human: 5,
+            }],
+            ..Default::default()
+        }),
         ..Default::default()
-    }));
-    assert_eq!(
-        (p.board_open, p.board_running, p.board_queued),
-        (Some(75), Some(10), Some(20))
-    );
-    assert_eq!(
-        p.board_human,
-        Some(5),
-        "the human sheets' rows ride beside the agent board's"
-    );
+    };
+    let mut p = Projects::default();
+    p.set_board(Some(&feed));
+    let board = p.board.as_ref().unwrap();
+    assert_eq!((board.not_started, board.open()), (45, 115));
+    assert_eq!((p.board_human, p.board_epics), (Some(5), Some(12)));
     assert_eq!(p.board_profiles[0].profile, "bnb");
-    assert_eq!(
-        (p.board_waiting, p.board_epics),
-        (Some(45), Some(12)),
-        "waiting is what is left of the board, and epics are never in it"
-    );
     // A failed feed states no figure, so a surface draws ? and never a 0 that reads as idle.
     p.set_board(None);
     assert_eq!(
-        (
-            p.board_open,
-            p.board_running,
-            p.board_queued,
-            p.board_waiting,
-            p.board_epics
-        ),
-        (None, None, None, None, None)
+        (&p.board, p.board_epics, p.board_human),
+        (&None, None, None)
     );
-    assert_eq!((p.board_human, p.board_profiles.len()), (None, 0));
+    assert_eq!(p.board_profiles.len(), 0);
 }
 
 #[test]

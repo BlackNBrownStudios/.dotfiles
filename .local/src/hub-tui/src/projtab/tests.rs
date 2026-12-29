@@ -55,7 +55,6 @@ pub fn fixture() -> Projects {
         cards: vec![card("garden", 3, 1), card("demo", 0, 2)],
         unlinked: vec![Shown::note("dotfiles: fix the hook")],
         errors: vec![],
-        board_open: Some(4),
         board_7d: None,
         ..Default::default()
     }
