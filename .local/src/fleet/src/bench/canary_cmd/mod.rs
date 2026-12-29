@@ -128,7 +128,8 @@ impl Env {
             })
             .into(),
             queue: Queue::from_env(),
-            timeout: or("BENCH_CANARY_TIMEOUT", || "900".into()),
+            // seconds an oracle may run
+            timeout: "900".into(),
             wrap: var("BENCH_CANARY_WRAP"),
             harness: var("BENCH_CANARY_HARNESS"),
             model: var("BENCH_CANARY_MODEL"),
@@ -613,16 +614,10 @@ pub(crate) fn retire(queue: &Queue, week: &str) -> bool {
         say("canary: the queue is unreadable, so no earlier week's run is retired");
         return false;
     };
-    let title = crate::ere::Ere::new("^check\\(canary\\): [^ ]+ ([0-9]{4}w[0-9]{2})( |$)");
     let (mut ok, mut n) = (true, 0);
     let why = format!("canary: superseded by the {week} set");
     for v in json::values(&items) {
-        let none = Value::Str(String::new());
-        let t = v.at("title").as_str().unwrap_or("");
-        let old = v.at("from").as_str() == Some("canary")
-            && matches!(v.or("context", &none), Value::Str(c) if c.is_empty())
-            && title.captures(t).is_some()
-            && title.group(t, 1).as_str() < week;
+        let old = crate::dispatch::ladder::canary_superseded(&v, week);
         let Some(slug) = v.at("slug").as_str().filter(|s| old && !s.is_empty()) else {
             continue;
         };

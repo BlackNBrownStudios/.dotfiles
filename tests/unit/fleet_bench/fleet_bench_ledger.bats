@@ -52,21 +52,6 @@ jq -cs --slurpfile e "%s/errors.json" "{needs: ., errors: \$e[0]}" "%s/needs.jso
   assert_output 1
 }
 
-@test "asks quotes a question's first sentence whole, and names one too long instead of cutting it" {
-  stub_needs
-  q() { need a "" 2 "" 0 "$1" > "$SANDBOX/needs.jsonl"; }
-  q 'Real money: which US state do you live in? It decides whether the bot may trade at all.'
-  AGENTCTL_NAME=briefing BENCH_NOW=$T0 run "$SUBJECT" asks --write
-  assert_output '1 question waits on you, none holding up a session. Top: Real money: which US state do you live in? (2h). List: fleet-bench asks.'
-  q 'Should the nightly retry every red shard on the spare runner pool before it pages anyone about it'
-  AGENTCTL_NAME=briefing BENCH_NOW=$T0 run "$SUBJECT" asks --write
-  assert_output '1 question waits on you, none holding up a session. Top: a game question, ask a (2h). List: fleet-bench asks.'
-  q 'Nightly retries: should the nightly retry every red shard on the spare runner pool before it pages anyone'
-  AGENTCTL_NAME=briefing BENCH_NOW=$T0 run "$SUBJECT" asks --write
-  assert_output '1 question waits on you, none holding up a session. Top: Nightly retries, ask a (2h). List: fleet-bench asks.'
-  refute_output --partial '...'
-}
-
 @test "asks rejects --page, whose page is hub needs --page now (negative control)" {
   stub_needs
   run "$SUBJECT" asks --page

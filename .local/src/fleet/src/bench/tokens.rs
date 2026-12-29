@@ -63,6 +63,7 @@ fn kpi_row(d: &Value) -> Value {
         keep("hand_to_compact"),
         keep("context_split"),
         keep("reads"),
+        keep("hub_opens"),
         keep("start_context_median"),
         ("sessions", add(kinds.into_iter().map(|k| k.at("sessions")))),
         ("totals", d.at("totals").fields(&totals)),
@@ -88,7 +89,7 @@ mod tests {
         assert_eq!(
             rows.iter().map(Value::to_json).collect::<Vec<_>>(),
             [
-                r#"{"date":"2026-12-01","merged_prs":2,"compactions":null,"hand_to_compact":null,"context_split":null,"reads":null,"start_context_median":null,"sessions":7,"totals":{"responses":9,"context":null,"cache_write":null,"tool_chars":null,"tool_calls":null}}"#,
+                r#"{"date":"2026-12-01","merged_prs":2,"compactions":null,"hand_to_compact":null,"context_split":null,"reads":null,"hub_opens":null,"start_context_median":null,"sessions":7,"totals":{"responses":9,"context":null,"cache_write":null,"tool_chars":null,"tool_calls":null}}"#,
                 r#"{"date":"2026-12-02","unread":true}"#,
                 r#"{"date":"2026-12-03","unread":true}"#,
             ]

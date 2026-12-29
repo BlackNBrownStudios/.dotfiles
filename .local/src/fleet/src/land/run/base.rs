@@ -36,7 +36,7 @@ pub(super) struct Policy {
 }
 
 /// `<key> <value>` lines, a key left out keeping its default.
-fn policy_of(lines: &str) -> Policy {
+pub(super) fn policy_of(lines: &str) -> Policy {
     let of = |key: &str| {
         let line = lines.lines().rfind(|l| l.split(' ').next() == Some(key));
         line.map(|l| l[key.len()..].trim())

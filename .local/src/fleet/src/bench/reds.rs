@@ -1251,6 +1251,33 @@ not json
     }
 
     #[test]
+    fn only_a_still_red_or_came_back_fix_unowned_and_finished_since_the_cut_is_unfixed() {
+        let rows = [
+            v(r#"{"slug":"a","outcome":"owned","finished":"2026-12-08T11:00:00Z"}"#),
+            v(r#"{"slug":"b","outcome":"alert route","finished":"2026-12-08T11:00:00Z"}"#),
+            v(r#"{"slug":"c","outcome":"still red","finished":"2026-12-08T11:00:00Z"}"#),
+            v(
+                r#"{"slug":"d","outcome":"came back","finished":"2026-12-08T11:00:00Z","owner":"row:ar-1"}"#,
+            ),
+            v(r#"{"slug":"e","outcome":"came back","finished":"2026-12-08T11:00:00Z"}"#),
+        ];
+        let n = |fix: f64| counts(&rows, fix, false).unwrap();
+        let fin = ep(&v(r#""2026-12-08T11:00:00Z""#)).unwrap().unwrap();
+        assert!(
+            n(0.0).starts_with("reds_unfixed=2\n"),
+            "owned, routed and row-owned fixes are left out"
+        );
+        assert!(
+            n(fin).starts_with("reds_unfixed=2\n"),
+            "finished at the cut still counts"
+        );
+        assert!(
+            n(fin + 1.0).starts_with("reds_unfixed=0\n"),
+            "a cut after every finish counts none"
+        );
+    }
+
+    #[test]
     fn titles_are_the_red_ones_flattened_unique_and_sorted_and_join_their_parse_lines() {
         let items = v(r#"[
           {"tags":"red","title":"fix(watch): w1 down\nagain"},

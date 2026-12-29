@@ -19,6 +19,8 @@
 //! - `uses`: what it reached for, by name. A subagent's own calls are in its transcript, not here;
 //!   `claude-recall stats` folds those in.
 //! - `subagent_runs`: each subagent transcript's agent type, model and start (`subagents.rs`).
+//! - `effort`: the reasoning effort the last assistant line ran at (Claude Code writes `effort` on each);
+//!   `effort_mixed` is true when the session's lines name more than one.
 
 use super::{claims_value, subagents, subagents_dir};
 use crate::ask::sys::{run, Opt};
@@ -160,6 +162,8 @@ struct Fold<'a> {
     subagents: Tally,
     skills: Tally,
     slash: Tally,
+    effort: Value,
+    efforts: HashSet<String>,
 }
 
 impl<'a> Fold<'a> {
@@ -191,6 +195,8 @@ impl<'a> Fold<'a> {
             subagents: Tally::default(),
             skills: Tally::default(),
             slash: Tally::default(),
+            effort: Value::Null,
+            efforts: HashSet::new(),
         }
     }
 
@@ -214,6 +220,10 @@ impl<'a> Fold<'a> {
 
     fn assistant(&mut self, r: &Value, content: &Value) {
         self.api_error += usize::from(is_api_error(r));
+        if let Some(effort) = r.at("effort").as_str().filter(|e| !e.is_empty()) {
+            self.efforts.insert(effort.to_string());
+            self.effort = Value::Str(effort.to_string());
+        }
         if let Some(id) = r.at("message").at("id").as_str() {
             let usage = r.at("message").at("usage");
             let spent = [
@@ -375,6 +385,8 @@ impl<'a> Fold<'a> {
         Ok(Value::obj(vec![
             ("prs", prs),
             ("entrypoint", self.entrypoint),
+            ("effort", self.effort),
+            ("effort_mixed", Value::Bool(self.efforts.len() > 1)),
             (
                 "corrections",
                 counts(&[

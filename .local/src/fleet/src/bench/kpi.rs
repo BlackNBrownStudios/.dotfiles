@@ -33,7 +33,7 @@ const REWORK: [(&str, i64, &str); 2] = [
 ];
 
 /// Which way is better: -1 lower, 1 higher, 0 neither (sessions is volume, not quality).
-const BETTER: [(&str, i8); 26] = [
+const BETTER: [(&str, i8); 27] = [
     ("sessions", 0),
     ("merged_prs", 0),
     ("revert_rate", -1),
@@ -52,6 +52,7 @@ const BETTER: [(&str, i8); 26] = [
     ("tool_chars_per_call", -1),
     ("locate_read_share", -1),
     ("reread_share", -1),
+    ("hub_open_share", 1),
     ("cache_write_share", -1),
     ("start_share", -1),
     ("start_context_median", -1),
@@ -574,10 +575,12 @@ fn token_ratios(tw: &[&Value]) -> Reads {
     let total = |a: &str, b: &str| per(tw, &["totals", a], &["totals", b]);
     let reads = |k: &str| per(tw, &["reads", k], &["reads", "reads"]);
     let start = per(&ts, &["context_split", "start"], &["totals", "context"]);
+    let hub = per(tw, &["hub_opens", "opened"], &["hub_opens", "sessions"]);
     let no_pr = "no token-usage snapshot counts a merged PR";
     let no_call = "the token-usage snapshots count no tool call";
     let no_read = "the token-usage snapshots count no file read";
     let no_context = "the token-usage snapshots count no context";
+    let no_hub = "the token-usage snapshots count no session for hub opens";
     let rows = [
         ("responses_per_merged_pr", per_pr("responses"), no_pr),
         ("context_per_merged_pr", ctx, no_pr),
@@ -588,6 +591,7 @@ fn token_ratios(tw: &[&Value]) -> Reads {
         ),
         ("locate_read_share", reads("locate_then_read"), no_read),
         ("reread_share", reads("reread_same_lines"), no_read),
+        ("hub_open_share", hub, no_hub),
         (
             "cache_write_share",
             total("cache_write", "context"),

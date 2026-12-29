@@ -15,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from .base import BOLD, c, days_ago, DIM, HOME, iter_files, parse_line, project_of, result_text, window_bound
-from .commands import bash_head, EXT_CLASS, HEREDOC_RE, READ_HEADS, seg_words, SEGMENTS, USAGE_FIELDS
+from .commands import bash_commands, bash_head, EXT_CLASS, HEREDOC_RE, READ_HEADS, seg_words, SEGMENTS, USAGE_FIELDS
 from .classify import BODY_RE, edit_tools, hook_module, human_prompt, session_kind, stats_repo, user_text
 
 
@@ -146,6 +146,22 @@ VOLATILE = {"output", "data"}
 RULE_DOC = re.compile(os.environ.get("RECALL_RULE_DOC_RE",
                       r"/\.agent/lessons/|/agentctl/ARCHITECTURE\.md$|/\.(?:claude|agent)/plans/"
                       r"|/docs/planning\.md$|/shepherd/orders\.md$"))
+
+
+# A hub open: a read of a compiled knowledge page, or its show verb. Counted once per work session
+# (hand or dispatched; a subagent or runner is not deciding what to read), the fleet-bench KPI
+# hub_open_share.
+KNOWLEDGE_DIR = str(HOME / ".notes" / "knowledge") + "/"
+HUB_HEADS = ("kblab", "notes")
+WORK_KINDS = ("hand", "dispatched")
+
+
+def hub_open(name, inp, cwd):
+    """Whether a call opened a knowledge hub page."""
+    if name == "Bash" and any(os.path.basename(w[0]) in HUB_HEADS and w[1:3] == ["knowledge", "show"]
+                              for w in bash_commands(inp.get("command") or "")):
+        return True  # the verb run as a command; a grep or echo of its words opens nothing
+    return any(p.startswith(KNOWLEDGE_DIR) for p, _, _ in read_spans(name, inp, cwd))
 
 
 # The class of file a read cause is cut by, first match wins; a path none match falls to its extension's class.
@@ -701,6 +717,7 @@ def _walk_call(w, r, i, nxt, later, win, call):
         w.agent_texts.append((r["seg"], text[:50000]))
     if win:
         _emit_call(w, r, i, nxt, later, (tid, name, inp, text, err), ro, prior, nctx)
+        w.hub = w.hub or (not err and hub_open(name, inp, r["cwd"]))
     return ro
 
 
@@ -733,7 +750,8 @@ def tool_calls_file(path, since, until, seen_msgs, emit):
         spans={}, recent=deque(maxlen=LOCATE_WINDOW), hot={},  # read discipline: path -> [(seg, lo, hi, call)]
         written={},  # path -> the response index of its last write, older grep hits are stale
         nudged=nudged, pairs=[], fires=[],  # pairs: per read in order, whether it was located; fires: (first, end) in pairs
-        agent_texts=[])  # (seg, report): what an Agent handed back, for reads that re-check it
+        agent_texts=[],  # (seg, report): what an Agent handed back, for reads that re-check it
+        hub=False)  # opened a knowledge hub page in the window
     last_in_seg = {}
     for i, r in enumerate(resps):
         last_in_seg[r["seg"]] = i
@@ -757,6 +775,10 @@ def tool_calls_file(path, since, until, seen_msgs, emit):
             _emit_serial(w, nxt, r)
         w.edits += mutated
     _emit_nudge_effect(w)
+    if kind in WORK_KINDS and any(since <= r["ts"] < until for r in resps):
+        emit("n", kind, project, "work_sessions", 1, 0)
+        if w.hub:
+            emit("n", kind, project, "hub_open_sessions", 1, 0)
     for p, ctx in w.hot.items():  # one per session, so a target's calls are the sessions that read it
         emit("group", "hot_target", p.replace(str(HOME), "~", 1), 1, 0, ctx)
 

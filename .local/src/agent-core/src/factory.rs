@@ -1,0 +1,649 @@
+//! The factory definition: the stages work moves through, the worker each stage runs on, the rules that
+//! route between them and the ordered merge gates. The base is `factory.json`; `projects/<project>.json`
+//! beside it lays over the base by key (JSON Merge Patch, RFC 7396: an object merges, any other value
+//! replaces, null removes). This is its one loader, merger and validator; what each field means is
+//! `.local/src/docs/factory.md`. The directory is `$AGENT_FACTORY_DIR`, else `~/.config/agentctl/factory`
+//! (the private overlay).
+//!
+//! A definition that does not validate is an error that names the file and the fault, never a default.
+
+pub mod view;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU32;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+/// The gate that waits for the PR's checks: the gates before it need no result, the ones after it judge
+/// the head that merges.
+pub const CHECKS: &str = "checks";
+
+/// Every gate agent-land can run. A gate is a name here and a function there.
+pub const GATES: &[&str] = &[
+    "split",
+    "review-line",
+    "hold",
+    "loose",
+    "base",
+    "workflow",
+    "pin",
+    "quarantine",
+    "shape",
+    "subtract",
+    "dups",
+    CHECKS,
+    "overlay",
+    "protected",
+    "second-review",
+    "redmain",
+];
+
+/// The gates no definition may drop, or run only when a rule matches: each is run on the head that
+/// merges, so each comes after [`CHECKS`].
+pub const REQUIRED: &[&str] = &["hold", "pin", "quarantine", "protected", "redmain"];
+
+/// The briefs a stage's `prompt` may name.
+pub const PROMPTS: &[&str] = &["plan", "item", "review"];
+
+/// Where a finished item goes: the one route target that is no stage.
+pub const DONE: &str = "done";
+
+/// "The system picks", for a worker's harness, model or effort.
+pub const AUTO: &str = "auto";
+
+const LANES: &[&str] = &["haiku", "sonnet", "opus"];
+const EFFORTS: &[&str] = &[AUTO, "low", "medium", "high", "xhigh", "max"];
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Factory {
+    pub version: u32,
+    #[serde(default)]
+    pub about: String,
+    /// The stage a new item starts at: the first rule that matches.
+    pub entry: Vec<Route>,
+    pub stages: BTreeMap<String, Stage>,
+    pub workers: BTreeMap<String, Worker>,
+    pub gates: Gates,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stage {
+    /// None: agent-land runs the stage in the session that finished the one before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    /// The verdicts the stage can end on, each routed by `to`.
+    pub outputs: Vec<String>,
+    /// Where the work goes next: the first rule that matches.
+    pub to: Vec<Route>,
+    /// The most times one item may run this stage; past it the item waits on the human.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_runs: Option<NonZeroU32>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Route {
+    /// A stage, or [`DONE`].
+    pub stage: String,
+    #[serde(default, skip_serializing_if = "When::is_empty")]
+    pub when: When,
+    /// The words an item or a landing gives for taking this route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
+/// The closed set of facts a rule may read. Every fact named must hold; a list holds when it has the
+/// item's value. No fact at all always holds.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct When {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<Vec<Size>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tier: Option<Vec<u8>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_level: Option<Vec<WorkLevel>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub forge: Option<Vec<Forge>>,
+    /// Path prefixes: holds when a changed path starts with one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paths: Option<Vec<String>>,
+    /// Whether the PR carries the human-only label gate-guard names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gate_label: Option<bool>,
+    /// Whether the review passed the head that would merge; merges of the base alone keep a pass.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reviewed: Option<bool>,
+    /// What the stage ended on, one of its `outputs`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sample: Option<Sample>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Size {
+    S,
+    M,
+    L,
+    Xl,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkLevel {
+    Repo,
+    Fleet,
+    Critical,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Forge {
+    Github,
+    Forgejo,
+}
+
+/// One item in how many: the number, or the settings key that owns it.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Sample {
+    OneIn(NonZeroU32),
+    Setting(String),
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Worker {
+    pub role: String,
+    pub harness: String,
+    pub model: String,
+    /// The lowest lane model-lane may pick when `model` is auto.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floor: Option<String>,
+    pub effort: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gates {
+    /// The gates in the order a landing runs them. One may run on both sides of [`CHECKS`].
+    pub order: Vec<String>,
+    /// The gates that run only when their rule matches.
+    #[serde(default)]
+    pub when: BTreeMap<String, When>,
+}
+
+impl When {
+    pub fn is_empty(&self) -> bool {
+        *self == When::default()
+    }
+
+    /// Reads the stage's verdict and nothing else.
+    fn verdict_only(&self) -> bool {
+        When {
+            verdict: None,
+            ..self.clone()
+        }
+        .is_empty()
+    }
+
+    /// Why the rule can never be judged as written, None when it can.
+    fn fault(&self) -> Option<String> {
+        let lists = [
+            ("project", self.project.as_ref().map(Vec::len)),
+            ("kind", self.kind.as_ref().map(Vec::len)),
+            ("size", self.size.as_ref().map(Vec::len)),
+            ("tier", self.tier.as_ref().map(Vec::len)),
+            ("work_level", self.work_level.as_ref().map(Vec::len)),
+            ("forge", self.forge.as_ref().map(Vec::len)),
+            ("paths", self.paths.as_ref().map(Vec::len)),
+            ("verdict", self.verdict.as_ref().map(Vec::len)),
+        ];
+        if let Some((k, _)) = lists.iter().find(|(_, n)| *n == Some(0)) {
+            return Some(format!("its {k} list is empty, so it never holds"));
+        }
+        if let Some(t) = self.tier.iter().flatten().find(|t| !(1..=3).contains(*t)) {
+            return Some(format!("tier {t} is not 1, 2 or 3"));
+        }
+        if self.paths.iter().flatten().any(String::is_empty) {
+            return Some("an empty path matches every change".into());
+        }
+        None
+    }
+}
+
+/// The config a definition names entries of but never copies: the roles and harnesses beside it.
+pub struct Names {
+    pub roles: BTreeSet<String>,
+    pub harnesses: BTreeSet<String>,
+}
+
+impl Names {
+    /// The names in `dir`: `roles/<name>.role` and the keys of `harnesses.json`'s `harnesses`.
+    pub fn read(dir: &Path) -> Result<Names, String> {
+        let roles = stems(&dir.join("roles"), "role")?;
+        let file = dir.join("harnesses.json");
+        let harnesses = object(&file)?
+            .get("harnesses")
+            .and_then(Value::as_object)
+            .ok_or_else(|| format!("{} has no harnesses", file.display()))?
+            .keys()
+            .cloned()
+            .collect();
+        Ok(Names { roles, harnesses })
+    }
+}
+
+/// One project's definition with where each value came from.
+#[derive(Debug)]
+pub struct Effective {
+    pub factory: Factory,
+    /// The merged JSON.
+    pub value: Value,
+    /// Each leaf's dotted path to the file that set it, relative to the factory directory.
+    pub set_by: BTreeMap<String, String>,
+}
+
+/// The factory directory.
+pub fn dir() -> PathBuf {
+    match std::env::var_os("AGENT_FACTORY_DIR").filter(|v| !v.is_empty()) {
+        Some(d) => PathBuf::from(d),
+        None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+            .join(".config/agentctl/factory"),
+    }
+}
+
+/// The projects `dir` has a file for.
+pub fn projects(dir: &Path) -> Result<BTreeSet<String>, String> {
+    let sub = dir.join("projects");
+    match sub.try_exists() {
+        Ok(false) => Ok(BTreeSet::new()),
+        Ok(true) => stems(&sub, "json"),
+        Err(e) => Err(format!("{}: {e}", sub.display())),
+    }
+}
+
+/// The definition `project` runs on, the base alone for None or a project with no file of its own.
+pub fn load(dir: &Path, project: Option<&str>) -> Result<Effective, String> {
+    let own = match project {
+        Some(p) if projects(dir)?.contains(p) => Some(format!("projects/{p}.json")),
+        _ => None,
+    };
+    let names = Names::read(dir.parent().unwrap_or(dir))?;
+    let mut value = Value::Object(object(&dir.join("factory.json"))?);
+    let mut set_by = BTreeMap::new();
+    mark(&value, "", "factory.json", &mut set_by);
+    if let Some(file) = &own {
+        let over = object(&dir.join(file))?;
+        lay(&mut value, &over, "", file, &mut set_by)
+            .map_err(|e| format!("{}: {e}", dir.join(file).display()))?;
+    }
+    let at = dir.join(own.as_deref().unwrap_or("factory.json"));
+    let fault = |e: String| format!("the factory definition {} is not valid: {e}", at.display());
+    let factory: Factory = serde_path(&value)
+        .map_err(|e| fault(format!("{e}; see docs/factory.md for the fields")))?;
+    validate(&factory, &names).map_err(fault)?;
+    Ok(Effective {
+        factory,
+        value,
+        set_by,
+    })
+}
+
+/// The leaves on which `b` differs from `a`: path, `a`'s value, `b`'s.
+pub fn diff(a: &Value, b: &Value) -> Vec<(String, Option<Value>, Option<Value>)> {
+    let (a, b) = (leaves(a), leaves(b));
+    let paths: BTreeSet<&String> = a.keys().chain(b.keys()).collect();
+    paths
+        .into_iter()
+        .filter(|p| a.get(*p) != b.get(*p))
+        .map(|p| (p.clone(), a.get(p).cloned(), b.get(p).cloned()))
+        .collect()
+}
+
+/// Each leaf of `v` (a value that is no object, or an empty one) by its dotted path.
+pub fn leaves(v: &Value) -> BTreeMap<String, Value> {
+    fn walk(v: &Value, at: &str, out: &mut BTreeMap<String, Value>) {
+        match v.as_object().filter(|m| !m.is_empty()) {
+            Some(m) => m.iter().for_each(|(k, v)| walk(v, &join(at, k), out)),
+            None => drop(out.insert(at.to_string(), v.clone())),
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(v, "", &mut out);
+    out
+}
+
+/// Every rule the types cannot hold: each name exists, each stage is reached and routes every verdict,
+/// each loop has a limit, and no required gate is missing, conditional or before the checks.
+pub fn validate(f: &Factory, names: &Names) -> Result<(), String> {
+    if f.version != 1 {
+        return Err(format!("version {} is not 1", f.version));
+    }
+    for (name, w) in &f.workers {
+        worker(w, names).map_err(|e| format!("worker {name}: {e}"))?;
+    }
+    routes(f, &f.entry, None).map_err(|e| format!("entry: {e}"))?;
+    for (name, s) in &f.stages {
+        stage(f, name, s).map_err(|e| format!("stage {name}: {e}"))?;
+    }
+    let idle = |w: &&String| !f.stages.values().any(|s| s.worker.as_ref() == Some(w));
+    if let Some(w) = f.workers.keys().find(idle) {
+        return Err(format!("worker {w} works no stage"));
+    }
+    reached(f)?;
+    looped(f)?;
+    gates(&f.gates).map_err(|e| format!("gates: {e}"))
+}
+
+fn worker(w: &Worker, names: &Names) -> Result<(), String> {
+    if !names.roles.contains(&w.role) {
+        return Err(format!("no role {:?} in roles/", w.role));
+    }
+    if w.harness != AUTO && !names.harnesses.contains(&w.harness) {
+        return Err(format!("no harness {:?} in harnesses.json", w.harness));
+    }
+    if w.model.is_empty() {
+        return Err("its model is empty".into());
+    }
+    if !EFFORTS.contains(&w.effort.as_str()) {
+        return Err(format!("effort {:?} is not one of {EFFORTS:?}", w.effort));
+    }
+    match &w.floor {
+        Some(l) if !LANES.contains(&l.as_str()) => {
+            Err(format!("floor {l:?} is not one of {LANES:?}"))
+        }
+        Some(_) if w.model != AUTO => Err("a floor binds only model auto".into()),
+        _ => Ok(()),
+    }
+}
+
+fn stage(f: &Factory, name: &str, s: &Stage) -> Result<(), String> {
+    if name == DONE {
+        return Err(format!("{DONE} is where work ends, not a stage"));
+    }
+    if let Some(w) = s.worker.as_ref().filter(|w| !f.workers.contains_key(*w)) {
+        return Err(format!("no worker {w:?}"));
+    }
+    if s.worker.is_some() != s.prompt.is_some() {
+        return Err("a worker and a prompt come together".into());
+    }
+    if let Some(p) = s.prompt.as_ref().filter(|p| !PROMPTS.contains(&p.as_str())) {
+        return Err(format!("prompt {p:?} is not one of {PROMPTS:?}"));
+    }
+    if s.outputs.is_empty() {
+        return Err("it has no outputs".into());
+    }
+    if let Some(o) = repeated(&s.outputs) {
+        return Err(format!("output {o:?} is listed twice"));
+    }
+    routes(f, &s.to, Some(&s.outputs))
+}
+
+/// `rules` over the outputs they route, None for the entry, which has no verdict to read.
+fn routes(f: &Factory, rules: &[Route], outputs: Option<&[String]>) -> Result<(), String> {
+    for r in rules {
+        if r.stage != DONE && !f.stages.contains_key(&r.stage) {
+            return Err(format!("it routes to {:?}, which is no stage", r.stage));
+        }
+        if let Some(e) = r.when.fault() {
+            return Err(format!("the rule to {}: {e}", r.stage));
+        }
+        let known = |v: &&String| outputs.is_some_and(|o| o.contains(v));
+        if let Some(v) = r.when.verdict.iter().flatten().find(|v| !known(v)) {
+            return Err(format!(
+                "the rule to {} reads verdict {v:?}, which is no output",
+                r.stage
+            ));
+        }
+    }
+    if let Some(r) = dead(rules, outputs) {
+        return Err(format!(
+            "the rule to {} is never taken: the rules before it match first",
+            r.stage
+        ));
+    }
+    let Some(outputs) = outputs else {
+        let always = rules.iter().any(|r| r.when.is_empty());
+        return always.then_some(()).ok_or_else(|| {
+            "an item no rule matches has no stage: end on a rule with no when".into()
+        });
+    };
+    let routed = |o: &&String| {
+        rules
+            .iter()
+            .any(|r| r.when.verdict_only() && r.when.verdict.as_ref().is_none_or(|v| v.contains(o)))
+    };
+    match outputs.iter().find(|o| !routed(o)) {
+        Some(o) => Err(format!("an item that ends on {o:?} can match no rule")),
+        None => Ok(()),
+    }
+}
+
+/// The first rule no item gets to: the rules before it that read no fact but the verdict take each verdict
+/// it could match.
+fn dead<'a>(rules: &'a [Route], outputs: Option<&[String]>) -> Option<&'a Route> {
+    let mut open: Vec<Option<&String>> = match outputs {
+        Some(o) => o.iter().map(Some).collect(),
+        None => vec![None],
+    };
+    let takes = |r: &Route, o: Option<&String>| {
+        let v = r.when.verdict.as_ref();
+        v.is_none_or(|v| o.is_some_and(|o| v.contains(o)))
+    };
+    rules.iter().find(|r| {
+        let dead = !open.iter().any(|o| takes(r, *o));
+        if r.when.verdict_only() {
+            open.retain(|o| !takes(r, *o));
+        }
+        dead
+    })
+}
+
+/// Each stage is on a path from the entry, and each one reached has a path on to done.
+fn reached(f: &Factory) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    let mut next: Vec<&str> = f.entry.iter().map(|r| r.stage.as_str()).collect();
+    while let Some(n) = next.pop() {
+        if let Some(s) = f.stages.get(n).filter(|_| seen.insert(n)) {
+            next.extend(s.to.iter().map(|r| r.stage.as_str()));
+        }
+    }
+    if let Some(n) = f.stages.keys().find(|n| !seen.contains(n.as_str())) {
+        return Err(format!("stage {n} is never reached: nothing routes to it"));
+    }
+    let mut ends = BTreeSet::from([DONE]);
+    loop {
+        let more: Vec<&str> = f
+            .stages
+            .iter()
+            .filter(|(n, s)| {
+                !ends.contains(n.as_str()) && s.to.iter().any(|r| ends.contains(r.stage.as_str()))
+            })
+            .map(|(n, _)| n.as_str())
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        ends.extend(more);
+    }
+    match f.stages.keys().find(|n| !ends.contains(n.as_str())) {
+        Some(n) => Err(format!("stage {n} never reaches {DONE}")),
+        None => Ok(()),
+    }
+}
+
+/// Every loop has a stage with `max_runs`: with those stages out, what is left has no loop.
+fn looped(f: &Factory) -> Result<(), String> {
+    let mut left: BTreeMap<&str, &Stage> = f
+        .stages
+        .iter()
+        .filter(|(_, s)| s.max_runs.is_none())
+        .map(|(n, s)| (n.as_str(), s))
+        .collect();
+    loop {
+        let out = left
+            .iter()
+            .find(|(_, s)| s.to.iter().all(|r| !left.contains_key(r.stage.as_str())))
+            .map(|(n, _)| *n);
+        match out {
+            Some(n) => drop(left.remove(n)),
+            None => break,
+        }
+    }
+    if left.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<&str> = left.into_keys().collect();
+    Err(format!(
+        "a loop through {} has no limit: give a stage in it max_runs",
+        names.join(", ")
+    ))
+}
+
+fn gates(g: &Gates) -> Result<(), String> {
+    let known = |n: &str| GATES.contains(&n);
+    if let Some(n) = g.order.iter().chain(g.when.keys()).find(|n| !known(n)) {
+        return Err(format!("no gate {n:?}; there are {}", GATES.join(", ")));
+    }
+    let mut parts = g.order.split(|n| n == CHECKS);
+    let (Some(before), Some(after), None) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(format!("{CHECKS} must be in the order once"));
+    };
+    if let Some(n) = repeated(before).or(repeated(after)) {
+        return Err(format!("{n} runs twice on one side of {CHECKS}"));
+    }
+    if let Some(n) = REQUIRED.iter().find(|n| after.iter().all(|a| a != *n)) {
+        return Err(format!("{n} is required after {CHECKS}"));
+    }
+    for (n, w) in &g.when {
+        if n == CHECKS || REQUIRED.contains(&n.as_str()) {
+            return Err(format!("{n} is required, so it takes no when"));
+        }
+        if !g.order.contains(n) {
+            return Err(format!("{n} has a when and is not in the order"));
+        }
+        if w.is_empty() || w.verdict.is_some() {
+            return Err(format!(
+                "{n}: a gate's when reads a fact other than verdict"
+            ));
+        }
+        if let Some(e) = w.fault() {
+            return Err(format!("{n}: {e}"));
+        }
+    }
+    Ok(())
+}
+
+fn repeated(names: &[String]) -> Option<&String> {
+    let mut seen = BTreeSet::new();
+    names.iter().find(|n| !seen.insert(*n))
+}
+
+fn join(at: &str, k: &str) -> String {
+    if at.is_empty() {
+        k.to_string()
+    } else {
+        format!("{at}.{k}")
+    }
+}
+
+/// Lays `over` on `base`, marking each leaf it sets. A null for a key the base lacks is a typo, refused.
+fn lay(
+    base: &mut Value,
+    over: &Map<String, Value>,
+    at: &str,
+    file: &str,
+    set_by: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
+    if !base.is_object() {
+        *base = Value::Object(Map::new());
+    }
+    let Some(b) = base.as_object_mut() else {
+        return Ok(());
+    };
+    for (k, v) in over {
+        let path = join(at, k);
+        if let (Value::Object(o), Some(Value::Object(_))) = (v, b.get(k)) {
+            if !o.is_empty() {
+                let inner = b.entry(k.clone()).or_insert(Value::Null);
+                lay(inner, o, &path, file, set_by)?;
+            }
+            continue;
+        }
+        let under = format!("{path}.");
+        set_by.retain(|p, _| *p != path && !p.starts_with(&under));
+        if v.is_null() {
+            b.remove(k)
+                .ok_or_else(|| format!("it removes {path}, which the base does not have"))?;
+        } else {
+            b.insert(k.clone(), v.clone());
+            mark(v, &path, file, set_by);
+        }
+    }
+    Ok(())
+}
+
+fn mark(v: &Value, at: &str, file: &str, set_by: &mut BTreeMap<String, String>) {
+    for p in leaves(v).into_keys() {
+        let path = if p.is_empty() {
+            at.into()
+        } else {
+            join(at, &p)
+        };
+        set_by.insert(path, file.to_string());
+    }
+}
+
+/// The typed definition. Each part is read apart, so an error says which one it is in.
+fn serde_path(v: &Value) -> Result<Factory, String> {
+    fn each<T: serde::de::DeserializeOwned>(v: &Value, part: &str) -> Result<(), String> {
+        for (k, v) in v.get(part).and_then(Value::as_object).into_iter().flatten() {
+            T::deserialize(v).map_err(|e| format!("{part}.{k}: {e}"))?;
+        }
+        Ok(())
+    }
+    each::<Stage>(v, "stages")?;
+    each::<Worker>(v, "workers")?;
+    if let Some(g) = v.get("gates") {
+        Gates::deserialize(g).map_err(|e| format!("gates: {e}"))?;
+    }
+    Factory::deserialize(v).map_err(|e| e.to_string())
+}
+
+fn object(file: &Path) -> Result<Map<String, Value>, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    match serde_json::from_str(&text) {
+        Ok(Value::Object(m)) => Ok(m),
+        Ok(_) => Err(format!("{} is not a JSON object", file.display())),
+        Err(e) => Err(format!("{}: {e}", file.display())),
+    }
+}
+
+/// The names of `dir`'s `*.<ext>` files, without the extension.
+fn stems(dir: &Path, ext: &str) -> Result<BTreeSet<String>, String> {
+    let bad = |e: std::io::Error| format!("{}: {e}", dir.display());
+    let mut out = BTreeSet::new();
+    for f in std::fs::read_dir(dir).map_err(bad)? {
+        let f = f.map_err(bad)?.path();
+        if f.extension().is_some_and(|x| x == ext) {
+            out.extend(f.file_stem().map(|s| s.to_string_lossy().into_owned()));
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests;

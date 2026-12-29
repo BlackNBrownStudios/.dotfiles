@@ -382,7 +382,7 @@ fn git_stdin(dir: &str, args: &[&str], input: String) -> Option<String> {
 /// line, `\x1e` after them) and its unlanded-file count. `PB` is the superproject's base, which
 /// `unlanded_files` reads for a submodule's pin (empty for a checkout that is none).
 const CHECKOUT_READS: &str = r#". "$1/fleet-worker-panel.sh" && { rb() { printf '%s\n' "$PB"; }
-dirty_paths "$2" "$3" "$4"; printf '\036%s\n' "$(unlanded_files "$2" "$5" rb)"; }"#;
+dirty_paths "$2" "$3" "$4" "$5"; printf '\036%s\n' "$(unlanded_files "$2" "$5" rb)"; }"#;
 
 /// The dirty paths and the unlanded-file count of `dir` against `base` (fleet-worker-panel.sh
 /// `dirty_paths` and `unlanded_files`, the rules every fleet worker reads too).
@@ -1425,6 +1425,43 @@ mod tests {
         git(&sm, &["push", "-q", "origin", "HEAD:master"]);
         git(&sm, &["fetch", "-q", "origin"]);
         assert_eq!(ahead(), "0");
+    }
+
+    /// ar-11625: dotfiles-agent-8, behind main, read STALLED on .local/src/target/, which main's
+    /// nested .local/src/.gitignore had ignored since #6691 and the branch's tree did not.
+    #[test]
+    fn a_branch_behind_its_base_is_not_stalled_on_a_path_the_base_now_ignores() {
+        let s = Scratch::new("gf-base-ignore");
+        let root = s.0.to_str().unwrap();
+        git(root, &["init", "-q", "--bare", "o.git"]);
+        git(root, &["clone", "-q", &format!("{root}/o.git"), "wt"]);
+        let wt = format!("{root}/wt");
+        std::fs::create_dir_all(format!("{wt}/src/target")).unwrap();
+        commit(&wt, "src/keep");
+        git(&wt, &["push", "-q", "origin", "HEAD:main"]);
+        std::fs::write(format!("{wt}/src/.gitignore"), "target/\n").unwrap();
+        git(&wt, &["add", "src/.gitignore"]);
+        git(&wt, &["commit", "-qm", "ignore target"]);
+        git(&wt, &["push", "-q", "origin", "HEAD:main"]);
+        git(&wt, &["fetch", "-q", "origin"]);
+        git(&wt, &["remote", "set-head", "origin", "main"]);
+        git(&wt, &["checkout", "-q", "-b", "old", "HEAD~1"]);
+        std::fs::write(format!("{wt}/src/target/out"), "out").unwrap();
+        std::fs::write(format!("{wt}/stray"), "stray").unwrap();
+        let (pass_dir, main) = (s.0.join("pass"), s.0.join("main"));
+        std::fs::create_dir_all(&pass_dir).unwrap();
+        let (cache, main) = (pass_dir.to_str().unwrap(), main.to_str().unwrap());
+        let sync = super::super::fills::tests::sync(&s.0, "exit 3");
+        let p = Pass {
+            main_cache: main,
+            lib_dir: lib_dir(),
+            ..super::super::fills::tests::pass(cache, &sync)
+        };
+        std::fs::write(runs::prs_key(&wt, cache).unwrap(), "").unwrap();
+        assert_eq!(edited(&p, root, &format!("{wt}/src/target/out")), "");
+        // NEGATIVE CONTROL: an untracked file the base does not ignore is still dirt.
+        let why = edited(&p, root, &format!("{wt}/stray"));
+        assert!(why.contains("1 dirty file(s) (stray)"), "{why}");
     }
 
     #[test]

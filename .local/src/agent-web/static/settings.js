@@ -4,7 +4,7 @@
 // too): every setting, its value in force, where that came from, and the one place to change it.
 // Fleet's keys are one shared table (hub_core::settings_rows::SettingRow, cut by the server to the
 // view keys under FLEET_PRE): its section
-// (hub_core::settings_page::SECTIONS, one per system: Capacity, Runners, Hooks, ...) is a column and a
+// (hub_core::settings_page::SECTIONS, one per system: Capacity, Runners, Models, ...) is a column and a
 // facet, and each row is a setrow.js `setRow` (the input, how long it lasts, Set and End on the row; a
 // click on the label opens its detail). A runner's keys are rows of section Runners. Each
 // write is the action table's row setting-set or setting-end (/api/action), which audits it as
@@ -115,7 +115,7 @@ const settingsRegBody = (v, none) => (v.rows.length
   ? tblPanel(tblHead(v.table, SETTING_COLS), v.rows.map((it) => setRow(it, { ...settingsRowOpts(), section: true })), "setrows")
   : tblEmpty(v.table, none, "panel muted"));
 const settingsTable = (id, pre, part, hint, none) => settingsTbl(id, pre, hint, () => sset.data?.[part], () => settingsRefresh(), (v) => settingsRegBody(v, none));
-const fleetT = settingsTable("set-fleet", FLEET_PRE, "fleet", "search, or section:Hooks", "No setting is in the registry.");
+const fleetT = settingsTable("set-fleet", FLEET_PRE, "fleet", "search, or section:Runners", "No setting is in the registry.");
 const settingsBody = (d) => settingsTally(d) + fleetT.html() + settingsRecent();
 
 // The field in use keeps focus through a repaint: a timed re-read or a pushed event redraws the tab.
