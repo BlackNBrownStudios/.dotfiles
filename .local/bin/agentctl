@@ -1271,9 +1271,13 @@ timers_lag() {
 
 # cmd_reload [--if-stale]: --if-stale is the unattended form (dotfiles-autopull runs it after every
 # pull, so a landed conf is armed): silent unless a timer lags, and a persistent runner that is
-# not running stays down, since a human may have stopped it.
+# not running stays down, since a human may have stopped it. A conf that exists but fails to load
+# keeps its timer and makes reload exit 1; with no agent-core every conf fails that way, so reload
+# refuses before touching anything (2026-12-22, #6691: a missing agent-core removed 26 timers).
 cmd_reload() {
     local if_stale=0 lag
+    agent-core --version >/dev/null 2>&1 \
+        || die "reload refused: agent-core does not run (not built?), so no conf can be read and no timer is touched"
     if [ "${1:-}" = --if-stale ]; then
         if_stale=1
         lag=$(timers_lag | paste -sd ' ' -)
@@ -1291,6 +1295,7 @@ cmd_reload() {
     local configured_oneshots=()
     local configured_persistent_autostart=()
     local disabled=()
+    local failed=()
     local count=0 errors=0
     while IFS= read -r name; do
         [ -n "$name" ] || continue
@@ -1299,6 +1304,7 @@ cmd_reload() {
             err=$(load_agent "$name" 2>&1 1>/dev/null || true)
             printf 'agentctl: skipping invalid config %s: %s\n' "$name" "$err" >&2
             errors=$((errors + 1))
+            failed+=("$name")
             continue
         fi
         count=$((count + 1))
@@ -1339,9 +1345,13 @@ cmd_reload() {
         printf 'agentctl: removed orphan drop-in: %s\n' "$dn" >&2
     done
 
-    # Remove orphaned timers
+    # Remove orphaned timers: a conf gone, switched off or no longer scheduled. A conf that failed
+    # to load keeps its timer, since what it would want is unknown.
     if [ "${#existing_timers[@]}" -gt 0 ]; then
         for t in "${existing_timers[@]}"; do
+            case " ${failed[*]-} " in
+                *" $t "*) printf 'agentctl: kept the timer of unreadable conf: %s\n' "$t" >&2; continue ;;
+            esac
             local found=0
             if [ "${#configured_oneshots[@]}" -gt 0 ]; then
                 for o in "${configured_oneshots[@]}"; do
@@ -1382,6 +1392,7 @@ cmd_reload() {
     [ "${#disabled[@]}" -gt 0 ] && printf ', %d off' "${#disabled[@]}"
     [ "$errors" -gt 0 ] && printf ', %d error(s)' "$errors"
     printf '\n'
+    [ "$errors" -eq 0 ]
 }
 
 cmd_help() {
