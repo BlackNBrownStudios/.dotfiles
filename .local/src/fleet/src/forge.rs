@@ -12,7 +12,8 @@
 //! - `get REPO PATH [CURL ARG...]`: one call, curl's stderr and exit code, the body on stdout.
 //! - `pages REPO PATH [MAX]`: every item, one JSON array.
 //! - `pr REPO N`: gh's `pr view` shape, rc 3 when the forge lost the PR. `checks REPO SHA`: gh's
-//!   statusCheckRollup. `pr-files REPO N`: each path the PR changes, one a line, a rename's old path too.
+//!   statusCheckRollup. `pr-files REPO N`: each path the PR changes, one a line, a rename's old path too;
+//!   `pr-lines REPO N` the same, each as `<lines added and deleted> TAB <path>` (`-` for no count).
 //!
 //! REPO is `HOST/OWNER/REPO`. Every API verb checks the host and reads the token itself: the one on
 //! stdin when the caller already holds one (fleet_forge sends bash's SO_FORGEJO_TOKEN there, so it is
@@ -26,7 +27,7 @@ use agent_core::forge::api::{self, Client, Curl, Fail};
 use agent_core::forge::remote::{self, Hosts, NotForgejo};
 
 fn usage(msg: &str) -> i32 {
-    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, failover-file, failover-on, checkout-key, auth, get, pages, pr, pr-files, checks)");
+    eprintln!("fleet-forge: {msg} (verbs: hosts, forge-remote, marked, canonical, repo-name, failover-file, failover-on, checkout-key, auth, get, pages, pr, pr-files, pr-lines, checks)");
     EX_USAGE
 }
 
@@ -190,7 +191,7 @@ fn store_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
 fn api_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
     let n = match verb {
         "auth" => 1,
-        "get" | "pages" | "checks" | "pr" | "pr-files" => 2,
+        "get" | "pages" | "checks" | "pr" | "pr-files" | "pr-lines" => 2,
         _ => return Err(usage(&format!("unknown verb {verb}"))),
     };
     need(verb, rest, n)?;
@@ -217,6 +218,13 @@ fn api_verb(verb: &str, rest: &[String]) -> Result<i32, i32> {
         "pr-files" => {
             for path in c.pr_files(repo, arg).map_err(fail)? {
                 println!("{path}");
+            }
+            0
+        }
+        "pr-lines" => {
+            for (lines, path) in c.pr_file_lines(repo, arg).map_err(fail)? {
+                let lines = lines.map_or("-".into(), |n| n.to_string());
+                println!("{lines}\t{path}");
             }
             0
         }

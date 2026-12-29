@@ -583,8 +583,8 @@ PY
   assert_line "left: "
 }
 
-@test "agent-web-shot --walk opens its item only on a button flow.json gives the queued state alone, not the running bar's (ar-10029)" {
-  run python3 -I - "$BATS_TEST_DIRNAME/../../.local/lib" "$BATS_TEST_DIRNAME/../fixtures/flow/flow.json" <<'PY'
+@test "agent-web-shot --walk opens its item only on a button the pipeline gives the queued state alone, not the running bar's (ar-10029)" {
+  run python3 -I - "$BATS_TEST_DIRNAME/../../.local/lib" "$BATS_TEST_DIRNAME/../fixtures/factory/factory/factory.json" <<'PY'
 import json, re, sys
 sys.path.insert(0, sys.argv[1])
 import agent_web_walk as w
@@ -594,7 +594,7 @@ print("bare: " + str("[data-abn]" in probe))
 # action-load opens on a bar that failed its read: that line still counts as shown
 print("not read: " + str("Actions not read" in probe))
 for verb in re.findall(r'\[data-abn="([^"]+)"\]', probe):
-    states = [s["id"] for s in json.load(open(sys.argv[2]))["states"] if verb in s.get("actions", [])]
+    states = [s["id"] for s in json.load(open(sys.argv[2]))["pipeline"]["states"] if verb in s.get("actions", [])]
     print(f"{verb}: {' '.join(states)}")
 PY
   assert_success

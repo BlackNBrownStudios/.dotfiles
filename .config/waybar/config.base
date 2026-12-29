@@ -136,7 +136,7 @@
     // runtime: while a module is off the gate prints nothing and waybar drops it.
     // "signal": 10 is the shared re-run signal every gated module listens on.
     // See modules.registry and PIN.md.
-    // The status cluster: the fleet switch, the heart, Needs, then the work chain in flow.json order (Noctalia's
+    // The status cluster: the fleet switch, the heart, Needs, then the work chain in pipeline order (Noctalia's
     // `work` pod), one divider line between each VISIBLE member (layout.css). A member added here
     // gets its divider for free, and one that is hidden (toggled off, or shown on the pin) takes
     // its line with it. Timebox, fleet and printer sit in config.desktop and config.laptop beside

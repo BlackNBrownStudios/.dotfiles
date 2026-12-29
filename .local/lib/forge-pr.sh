@@ -195,27 +195,30 @@ so_repo_remote() {
 # so_repo_here <checkout> <owner/repo> -- a remote of <checkout> is that repo (so_repo_remote).
 so_repo_here() { so_repo_remote "$@" >/dev/null; }
 
-# so_pr_files <owner/repo> <N> [checkout] [remote] -> every path PR <N> changes, a rename's old path too, one a line,
+# so_pr_files [--lines] <owner/repo> <N> [checkout] [remote] -> every path PR <N> changes, a rename's old path too, one a line,
+# with --lines each as `<lines added and deleted> TAB <path>` (`-` when the forge or git gives no count, a binary file),
 # read on the PR's own forge (so_ref_forgejo, over the checkout given or so_pr_dir's): Forgejo's API when its repo
 # there is exactly <owner/repo>, else so_gh_pr_files. so_ref_forgejo answers a ref no remote names with the repo the
 # checkout lands on, where the same number is another PR, whose files would lock the wrong paths. Asked of GitHub
 # alone, a home-config PR was a 404 and its item locked by task text (ar-11166).
 # A failure's reason is on stderr for Forgejo, on stdout for GitHub (so_gh_pr_files). One try at a proxy refusal:
 # fleet-dispatch reads a list per open PR in one pass and keeps the last one it had (fleet src/dispatch/locks.rs).
-# Callers, through forge-pr files: fleet-dispatch's file locks and workflow-scope (src/dispatch/scope.rs).
+# Callers, through forge-pr files: fleet-dispatch's file locks (--lines, src/dispatch/locks.rs) and workflow-scope
+# (src/dispatch/scope.rs).
 so_pr_files() {
-  local repo rc=0 SO_FORGEJO_GATE_TRIES=1
+  local repo rc=0 lines='' verb=pr-files SO_FORGEJO_GATE_TRIES=1
+  [ "${1:-}" != --lines ] || { lines=1 verb=pr-lines; shift; }
   repo=$(so_ref_forgejo "$1#$2" "${3:-$(so_pr_dir "$1#$2" "")}") || rc=$?
   [ "$rc" != 0 ] || [ "${repo#*/}" = "$1" ] || rc=1
   case $rc in
-    0) fleet_forge pr-files "$repo" "$2" ;;
-    1) so_gh_pr_files "$@" ;;
+    0) fleet_forge "$verb" "$repo" "$2" ;;
+    1) so_gh_pr_files ${lines:+--lines} "$@" ;;
     *) echo "the forge of $1#$2 could not be told (so_ref_forgejo rc $rc)" >&2; return 1 ;;
   esac
 }
 
-# so_gh_pr_files <owner/repo> <N> [checkout] [remote] -> every path GitHub PR <N> changes, a rename's old path too,
-# one a line. GitHub answers 422 "diff is taking too long to generate" (code not_available) for every page of a
+# so_gh_pr_files [--lines] <owner/repo> <N> [checkout] [remote] -> every path GitHub PR <N> changes, a rename's old
+# path too, one a line (--lines: so_pr_files'). GitHub answers 422 "diff is taking too long to generate" (code not_available) for every page of a
 # diff too big to render, so that one answer reads the same list from git in <checkout>: the base...head diff
 # GitHub shows, both fetched from <remote> (origin by default). Any other failure fails, with the API's error body
 # on stdout; a too-big diff with no checkout, a failed `gh pr view` and a failed git read fail the same way, each
@@ -224,9 +227,10 @@ so_pr_files() {
 # went unstamped (ar-8572), and its log line read "()" (ar-9057).
 # Callers: so_pr_files, agent-land's gates (forge-pr gh-files), which know the PR's forge.
 so_gh_pr_files() {
-  local out oids base head diff err why cause
+  local out oids base head diff err why cause lines='' pre='""'
+  [ "${1:-}" != --lines ] || { lines=1; pre='(.additions + .deletions | tostring) + "\t"'; shift; }
   # stdout only: gh's stderr carries a hint even on success, and on a failure the API's error body is on stdout.
-  out=$(gh api "repos/$1/pulls/$2/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)') && { [ -z "$out" ] || printf '%s\n' "$out"; return 0; }
+  out=$(gh api "repos/$1/pulls/$2/files" --paginate --jq ".[] | ($pre) as \$p | \$p + .filename, (.previous_filename // empty | \$p + .)") && { [ -z "$out" ] || printf '%s\n' "$out"; return 0; }
   case $out in *not_available*) ;; '') echo "gh api failed for $1#$2 with no error body on stdout"; return 1 ;; *) printf '%s\n' "$out"; return 1 ;; esac
   why="the diff of $1#$2 is too big for GitHub to list"
   [ -n "${3:-}" ] || { echo "$why and no checkout was given to read it from"; return 1; }
@@ -236,10 +240,18 @@ so_gh_pr_files() {
   cause=$(repo_fetch "$3" 0 "${4:-origin}" "$base" "$head" 2>/dev/null) ||
     { echo "$why, and git fetch in $3 failed: $cause"; rm -f "$err"; return 1; }
   # A success keeps its stderr to itself: a huge diff warns about skipped rename detection.
-  diff=$(git -C "$3" diff --name-status -M "$base...$head" 2>"$err") ||
+  # --numstat --no-renames lists a rename as its two paths, each counted.
+  local stat=(--name-status -M)
+  [ -z "$lines" ] || stat=(--numstat --no-renames)
+  diff=$(git -C "$3" diff "${stat[@]}" "$base...$head" 2>"$err") ||
     { echo "$why, and git diff $base...$head in $3 failed: $(tail -n 1 "$err")"; rm -f "$err"; return 1; }
   rm -f "$err"
-  [ -z "$diff" ] || awk -F'\t' '{ print $NF } $1 ~ /^R/ { print $2 }' <<<"$diff"
+  [ -z "$diff" ] && return 0
+  if [ -n "$lines" ]; then
+    awk -F'\t' '{ print ($1 == "-" ? "-" : $1 + $2) "\t" $3 }' <<<"$diff"
+  else
+    awk -F'\t' '{ print $NF } $1 ~ /^R/ { print $2 }' <<<"$diff"
+  fi
 }
 
 # so_pr_dir <pr ref> [project] -> the checkout a recorded PR's repo lives in, for so_pr_view: the repo

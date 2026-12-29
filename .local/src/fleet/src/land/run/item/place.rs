@@ -10,7 +10,7 @@ use agent_core::forge::remote::Hosts;
 use super::super::args::Args;
 use super::super::main::{config_env, forge_git};
 use super::super::place::unmapped;
-use super::super::tests::{failed, script, scripted, BODY, HEAD};
+use super::super::tests::{checkout, failed, scripted, BODY, HEAD};
 use super::super::Land;
 use crate::json::{self, Value};
 use crate::land::gate::Stop;
@@ -44,7 +44,7 @@ fn superseding(s: &Script, item: &str, it: &str) -> Land {
 /// A script for SUP's read answering OLD (the superseded PR as JSON), #42 merged at 2026-11-11 08:39:08Z, its body
 /// naming another session's item, and no head in HEAD.
 fn sup_script(old: &str) -> Script {
-    let s = script();
+    let s = checkout();
     s.ok(SUP, old)
         .ok(MERGED_AT, "2026-11-11T08:39:08Z")
         .ok(
@@ -137,7 +137,7 @@ fn supersedes_refuses_an_open_pr_and_a_superseded_one_open_merged_untied_or_newe
             0
         );
     }
-    let s = script();
+    let s = checkout();
     let mut l = superseding(&s, "ship", "{}");
     l.state = "OPEN".into();
     let why = died(l.supersedes_mine());
@@ -167,7 +167,7 @@ fn supersedes_reads_when_the_prs_opened_and_merged_offset_or_not() {
 #[test]
 fn repo_names_the_repo_in_every_gh_call_and_a_checkout_of_another_repo_is_refused_before_anything_is_touched(
 ) {
-    let s = script();
+    let s = checkout();
     s.ok("gh ", "").ok("pr-merge", "");
     let mut l = on_item(&s, "ship", "{}");
     (l.c.repo, l.c.pr_ref, l.repo_from) = ("o/p".into(), "o/p#42".into(), "--repo".into());
@@ -225,7 +225,7 @@ const NOWHERE: &str = "/nowhere is not a usable git checkout";
 fn repo_outside_a_checkout_clones_the_repo_sparse_enters_the_prs_branch_and_the_landing_removes_the_clone(
 ) {
     let scratch = Scratch::new("land-clone");
-    let s = script();
+    let s = checkout();
     let (mut l, dir) = cloning(&s, &scratch);
     // the scripted clone makes no dir, so the test does
     std::fs::create_dir_all(&dir).unwrap();
@@ -253,7 +253,7 @@ fn repo_outside_a_checkout_clones_the_repo_sparse_enters_the_prs_branch_and_the_
 #[test]
 fn a_rerun_reuses_the_prs_clone_and_a_fork_pr_stays_on_the_default_branch() {
     let scratch = Scratch::new("land-clone-again");
-    let s = script();
+    let s = checkout();
     let (mut l, dir) = cloning(&s, &scratch);
     std::fs::create_dir_all(format!("{dir}/.git")).unwrap();
     // a fork's head is no same-repo branch: the query prints nothing
@@ -269,7 +269,7 @@ fn a_rerun_reuses_the_prs_clone_and_a_fork_pr_stays_on_the_default_branch() {
 #[test]
 fn a_clone_that_fails_refuses_the_landing_saying_why_and_leaves_no_clone_dir() {
     let scratch = Scratch::new("land-clone-fail");
-    let s = script();
+    let s = checkout();
     let (mut l, dir) = cloning(&s, &scratch);
     std::fs::create_dir_all(&dir).unwrap();
     s.on(
@@ -327,7 +327,7 @@ fn repo_naming_a_forgejo_repo_from_another_repos_checkout_lands_from_the_mapped_
 ) {
     let scratch = Scratch::new("land-home");
     let clone = scratch.0.display().to_string();
-    let s = script();
+    let s = checkout();
     let mut l = from_dot(&s, &clone);
     assert_eq!(l.home(None), Ok(true));
     assert_eq!(l.home_dir, clone);
@@ -430,7 +430,7 @@ fn repo_takes_owner_slash_repo_only() {
 
 #[test]
 fn the_items_own_pr_ref_names_the_repo_for_a_bare_number_and_makes_a_merged_pr_its_own() {
-    let s = script();
+    let s = checkout();
     s.ok("gh ", "");
     let mut l = superseding(&s, "wait1", r#"{"pr":"o/p#42","state":"review"}"#);
     (l.sup, l.c.pr_ref) = (String::new(), "o/p#42".into());
@@ -456,7 +456,7 @@ fn the_items_own_pr_ref_names_the_repo_for_a_bare_number_and_makes_a_merged_pr_i
 
 #[test]
 fn an_item_recording_the_number_in_two_repos_needs_repo() {
-    let s = script();
+    let s = checkout();
     let mut l = on_item(&s, "two", r#"{"pr":"o/r#42 o/p#42"}"#);
     assert_eq!(
         died(l.find_repo("")),

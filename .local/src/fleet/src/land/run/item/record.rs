@@ -5,7 +5,7 @@
 //! the queue writes, as the bats one read their result back with agent-queue show.
 
 use super::super::args::Args;
-use super::super::tests::{failed, refused, script, scripted};
+use super::super::tests::{checkout, failed, refused, scripted};
 use super::super::Land;
 use crate::json;
 use crate::land::gate::Stop;
@@ -95,7 +95,7 @@ fn why_recorded(s: &Script) -> String {
 
 #[test]
 fn a_partial_landing_whose_proof_fails_after_the_merge_keeps_the_partial_marker_ar_2904() {
-    let s = script();
+    let s = checkout();
     s.on("merge-proof", 1, "", REFUSING);
     around(&s, "ship", "{}");
     let mut l = partial(&s, "ship", "{}");
@@ -108,7 +108,7 @@ fn a_partial_landing_whose_proof_fails_after_the_merge_keeps_the_partial_marker_
 
 #[test]
 fn a_merge_commit_not_on_origin_base_is_refused_the_item_stays_open_and_no_row_closes() {
-    let s = script();
+    let s = checkout();
     s.on("merge-proof", 1, "", REFUSING);
     around(&s, "fix", r#"{"row":"game:fix it"}"#);
     let mut l = merged(&s, "fix", r#"{"row":"game:fix it"}"#);
@@ -122,7 +122,7 @@ fn a_merge_commit_not_on_origin_base_is_refused_the_item_stays_open_and_no_row_c
 
 #[test]
 fn the_item_records_the_proven_merge_commit() {
-    let s = script();
+    let s = checkout();
     around(&s, "ship", "{}");
     s.env("CLAUDE_CODE_SESSION_ID", "sid-m");
     let mut l = merged(&s, "ship", "{}");
@@ -137,7 +137,7 @@ fn the_item_records_the_proven_merge_commit() {
 
 #[test]
 fn no_queue_item_is_refused_before_any_gh_or_git_call_naming_how_to_add_one() {
-    let s = script();
+    let s = checkout();
     s.env("AGENT_QUEUE_ITEM", "").ok("agent-queue mine", "");
     let mut l = scripted(&s, "");
     let why = refused(l.find_item(""));
@@ -151,7 +151,7 @@ fn no_queue_item_is_refused_before_any_gh_or_git_call_naming_how_to_add_one() {
 #[test]
 fn project_title_and_sheet_are_gone_the_item_is_the_record() {
     // A held script with no rule: any call would fail the test.
-    let s = script();
+    let s = checkout();
     let read = |w: &[&str]| refused(Args::read(&mut crate::call::strs(w)));
     let why = read(&["42", "--project", "dotfiles", "--title", "ship it"]);
     assert!(why.starts_with("--project is gone"), "{why}");
@@ -167,7 +167,7 @@ fn the_prs_changed_files_credit_the_item_through_agent_queue_attribute() {
     // Which project owns the most of them is agent-queue attribute's (queue/setverbs.rs); the landing hands it the
     // list and says its answer. A diff too big for GitHub to list is read from git inside forge-pr gh-files
     // (so_gh_pr_files, fleet_dispatch_adopt.bats), so the landing makes the same one call for it.
-    let s = script();
+    let s = checkout();
     s.ok(
         "forge-pr gh-files o/r 42 . origin",
         "Assets/Arena/A.cs\nAssets/Arena/B.cs\nAssets/Level/L.cs\nAssets/Shared/S.cs\n",
@@ -189,7 +189,7 @@ fn the_prs_changed_files_credit_the_item_through_agent_queue_attribute() {
 
 #[test]
 fn files_that_cannot_be_read_leave_the_items_project_and_never_fail_the_landing() {
-    let s = script();
+    let s = checkout();
     s.on("forge-pr gh-files o/r", 1, "", "gh: HTTP 502");
     around(&s, "unread", "{}");
     let mut l = merged(&s, "unread", "{}");
@@ -204,7 +204,7 @@ fn a_file_list_past_a_pipes_buffer_that_attribute_leaves_unread_credits_nothing_
 ) {
     // The list goes to attribute as a scratch file (kept.rs), never a pipe, so a reader that exits unread is no
     // SIGPIPE: its exit 0 with no word is no credit and no "not credited ()".
-    let s = script();
+    let s = checkout();
     let files: String = (1..=5000)
         .map(|n| format!("docs/wide/file-{n:05}.md\n"))
         .collect();
@@ -216,7 +216,7 @@ fn a_file_list_past_a_pipes_buffer_that_attribute_leaves_unread_credits_nothing_
 #[test]
 fn an_attribute_that_fails_with_no_output_names_its_exit_code_and_the_landing_still_lands_ar_10711()
 {
-    let s = script();
+    let s = checkout();
     s.on("agent-queue attribute mute", 3, "", "")
         .ok("forge-pr gh-files o/r", "README.md\n");
     around(&s, "mute", "{}");
@@ -231,7 +231,7 @@ fn an_attribute_that_fails_with_no_output_names_its_exit_code_and_the_landing_st
 
 #[test]
 fn a_lock_timeout_on_the_item_step_is_retried_and_the_item_still_gets_the_pr_and_moves_to_done() {
-    let s = script();
+    let s = checkout();
     let set = "agent-queue set tidy-loader pr=";
     s.on(set, crate::EX_TEMPFAIL, "", LOCKED)
         .on(set, crate::EX_TEMPFAIL, "", LOCKED)
@@ -245,7 +245,7 @@ fn a_lock_timeout_on_the_item_step_is_retried_and_the_item_still_gets_the_pr_and
 
 #[test]
 fn a_lock_that_stays_busy_past_every_try_fails_the_item_step_naming_the_lock() {
-    let s = script();
+    let s = checkout();
     s.on(
         "agent-queue set tidy-loader pr=",
         crate::EX_TEMPFAIL,
@@ -261,7 +261,7 @@ fn a_lock_that_stays_busy_past_every_try_fails_the_item_step_naming_the_lock() {
 
 #[test]
 fn a_warning_agent_queue_show_prints_on_stderr_stays_out_of_the_item_json() {
-    let s = script();
+    let s = checkout();
     let it = r#"{"slug":"tidy-loader","state":"running"}"#;
     s.on(
         "show tidy-loader --json",
@@ -279,7 +279,7 @@ fn a_warning_agent_queue_show_prints_on_stderr_stays_out_of_the_item_json() {
 #[test]
 fn a_warning_the_move_to_done_prints_leaves_the_landing_closing_the_item_ar_10954() {
     // The warning is said on stderr (record_merge), which a test cannot read; the move's exit 0 is the close.
-    let s = script();
+    let s = checkout();
     s.on(
         "agent-queue move tidy-loader done",
         0,
@@ -295,7 +295,7 @@ fn a_warning_the_move_to_done_prints_leaves_the_landing_closing_the_item_ar_1095
 #[test]
 fn a_busy_lock_on_the_move_to_done_after_the_merge_names_the_re_run_which_closes_the_item_ar_3089()
 {
-    let s = script();
+    let s = checkout();
     let mv = "agent-queue move tidy-loader done --status ok";
     for _ in 0..3 {
         s.on(mv, crate::EX_TEMPFAIL, "", LOCKED);
@@ -321,7 +321,7 @@ fn a_busy_lock_on_the_move_to_done_after_the_merge_names_the_re_run_which_closes
 
 #[test]
 fn a_failure_before_the_merge_names_no_re_run_of_a_merged_pr_negative_control() {
-    let s = script();
+    let s = checkout();
     s.ok("notes ingest", "");
     let l = merged(&s, "ship", "{}");
     assert_eq!(l.c.stopped(Stop::Fail("checks", "Checks failed".into())), 1);
@@ -330,7 +330,7 @@ fn a_failure_before_the_merge_names_no_re_run_of_a_merged_pr_negative_control() 
 
 #[test]
 fn a_lock_timeout_on_the_pre_merge_item_read_is_retried() {
-    let s = script();
+    let s = checkout();
     let show = "agent-queue show tidy-loader --json";
     s.on(show, crate::EX_TEMPFAIL, "", LOCKED)
         .on(show, crate::EX_TEMPFAIL, "", LOCKED)
@@ -342,7 +342,7 @@ fn a_lock_timeout_on_the_pre_merge_item_read_is_retried() {
 
 #[test]
 fn a_pre_merge_item_read_whose_lock_never_clears_says_so_and_nothing_merges() {
-    let s = script();
+    let s = checkout();
     s.env("AGENT_QUEUE_ITEM", "").on(
         "agent-queue show second --json",
         crate::EX_TEMPFAIL,
@@ -360,7 +360,7 @@ fn a_pre_merge_item_read_whose_lock_never_clears_says_so_and_nothing_merges() {
 
 #[test]
 fn agent_land_gates_nothing_on_after_and_a_landing_clears_open_pr_ar_10427() {
-    let s = script();
+    let s = checkout();
     let it = r#"{"after":"base"}"#;
     around(&s, "tidy-loader", it);
     s.env("CLAUDE_CODE_SESSION_ID", "sid-l");
@@ -375,7 +375,7 @@ fn a_partial_landing_takes_only_its_own_pr_out_of_open_pr_ar_3852_ar_9167() {
     // open_pr=-<ref> is the store's edit under its lock: the item's other open PR (o/r#9) stays, and one naming only
     // this PR is cleared, so the item never parks on a merged PR.
     for open in ["o/r#9", "o/r#42"] {
-        let s = script();
+        let s = checkout();
         // o/r#9 is open on its forge, so it stays.
         s.ok("forge-pr dir o/r#9", ".\n")
             .ok("forge-pr view o/r#9", "OPEN\n");
@@ -399,7 +399,7 @@ fn a_partial_landing_takes_only_its_own_pr_out_of_open_pr_ar_3852_ar_9167() {
 
 #[test]
 fn a_partial_landing_on_an_item_another_session_owns_records_the_pr_without_claiming_it_ar_3368() {
-    let s = script();
+    let s = checkout();
     let it = r#"{"sessions":"sid-owner"}"#;
     around(&s, "ship", it);
     s.env("CLAUDE_CODE_SESSION_ID", "sid-lander");
@@ -416,7 +416,7 @@ fn a_partial_landing_on_an_item_another_session_owns_records_the_pr_without_clai
     let it = format!(
         r#"{{"sessions":"sid-owner","pr":"o/r#42","merged":"{prior}","partial":"yes","landed_by":"sid-lander=o/r#42"}}"#
     );
-    let s = script();
+    let s = checkout();
     around(&s, "ship", &it);
     s.env("CLAUDE_CODE_SESSION_ID", "sid-lander");
     let mut l = merged(&s, "ship", &it);
@@ -432,7 +432,7 @@ fn a_partial_landing_on_an_item_another_session_owns_records_the_pr_without_clai
 
 #[test]
 fn a_hand_land_from_a_non_worker_session_leaves_the_items_sessions_unchanged_ar_8585() {
-    let s = script();
+    let s = checkout();
     let it = r#"{"sessions":"sid-worker"}"#;
     around(&s, "handed", it);
     s.env("CLAUDE_CODE_SESSION_ID", "sid-coord");
@@ -442,7 +442,7 @@ fn a_hand_land_from_a_non_worker_session_leaves_the_items_sessions_unchanged_ar_
     assert!(recorded(&s, "handed").ends_with(" landed_by=sid-coord=o/r#42"));
 
     // Negative control: the item's own worker (AGENT_QUEUE_ITEM names it) is recorded.
-    let s = script();
+    let s = checkout();
     let it = r#"{"sessions":"sid-old"}"#;
     around(&s, "mine", it);
     s.env("CLAUDE_CODE_SESSION_ID", "sid-new")
@@ -455,7 +455,7 @@ fn a_hand_land_from_a_non_worker_session_leaves_the_items_sessions_unchanged_ar_
 /// A --partial landing from session sid-new, in tmux session dotfiles-agent-9 of server `default` when TMUX is set,
 /// on an item whose `session:` is SESSION: whether it claimed the item.
 fn claims(session: &str, tmux: &str) -> bool {
-    let s = script();
+    let s = checkout();
     let it = format!(r#"{{"session":"{session}","sessions":"sid-old"}}"#);
     s.ok(
         "tmux display-message -p #{session_name}",

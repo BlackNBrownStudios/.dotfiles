@@ -2,7 +2,7 @@
 //! (reopen_returned), refs under a moved repo's old name (canon_item_refs), one PR per repo on a done item
 //! (item_pr_gate), the record's writes (record_item) and the board step's close (board_step, close_row).
 
-use super::super::tests::{refused, script, scripted};
+use super::super::tests::{checkout, refused, scripted};
 use super::super::Land;
 use crate::json;
 use crate::land::gate::Stop;
@@ -17,7 +17,7 @@ const CHILDREN: &str =
 
 /// A script with no session id and no session item, whatever the test process has.
 fn quiet() -> Script {
-    let s = script();
+    let s = checkout();
     s.env("CLAUDE_CODE_SESSION_ID", "")
         .env("AGENT_QUEUE_ITEM", "");
     s

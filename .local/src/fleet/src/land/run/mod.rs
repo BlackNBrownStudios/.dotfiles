@@ -388,7 +388,6 @@ impl Land {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::calls::Script;
 
     /// The checkout's HEAD in a scripted landing, the bats stub's default: the head of PR 42 unless a test says else.
     pub const HEAD: &str = "0123456789abcdef";
@@ -411,13 +410,6 @@ mod tests {
             Err(Stop::Fail(step, why)) => (step, why),
             other => panic!("not a failed step: {other:?}"),
         }
-    }
-
-    /// A script for a landing: the checkout's HEAD reads [`HEAD`], so a test never reads the crate's own checkout.
-    pub fn script() -> Script {
-        let s = Script::new();
-        s.ok("git rev-parse HEAD", HEAD);
-        s
     }
 
     /// A landing of PR 42 before its first step.
@@ -445,5 +437,15 @@ mod tests {
         l.k.first_run_tries = 0;
         l.policy = Some(base::policy_of(policy));
         l
+    }
+
+    /// The SHA a scripted landing's checkout reads for HEAD (`Land::here`).
+    pub const CHECKOUT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// A held script for a scripted landing whose checkout's HEAD reads CHECKOUT; the test scripts every other call.
+    pub fn checkout() -> crate::test_util::calls::Script {
+        let s = crate::test_util::calls::Script::new();
+        s.ok("git rev-parse HEAD", CHECKOUT);
+        s
     }
 }
