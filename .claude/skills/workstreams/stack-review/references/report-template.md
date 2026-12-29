@@ -38,6 +38,6 @@ Copy to `~/.agent/evals/{project}/stack-review-<YYYY-MM-DD>/report.md`. Plain AS
 - <claim>: <what the first-hand check showed>
 
 ## Next
-- fix: <safe-tier rows, grouped into PRs>
+- code-cleanup: <safe-tier rows, grouped into PRs>
 - plan: <rows for the board / kb-architect>
 ```

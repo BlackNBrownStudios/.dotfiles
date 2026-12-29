@@ -1,7 +1,7 @@
 ---
 name: stack-review
 description: >-
-  Whole-repo health review: broken, slow, duplicated or will not scale, file:line evidence by impact. Use for "review the stack", "how healthy is this codebase", "DRY this up", "tech debt scan". One diff: final-pass.
+  Whole-repo health review: broken, slow, duplicated or will not scale, file:line evidence by impact. Use for "review the stack", "how healthy is this codebase", "tech debt scan". Landing the cleanup: code-cleanup; one diff: final-pass.
 metadata:
   category: workstreams
   tags: [audit, architecture, performance, refactor, tech-debt]
@@ -11,17 +11,16 @@ metadata:
 
 # stack-review
 
-A codebase rots in five ways that no diff review sees: wiring breaks silently (a unit points at a moved file and fails every hour), a hot path grows O(n) with data nobody prunes, the same helper is copied until one copy drifts, module and folder boundaries stop matching how the code is actually used, and the gates that would have caught all of it run at the wrong severity or not at all. This skill finds those, proves each one, and ranks them so the first fix is the one that matters most. The output is a report; fixes happen only when asked.
+A codebase rots in five ways that no diff review sees: wiring breaks silently (a unit points at a moved file and fails every hour), a hot path grows O(n) with data nobody prunes, the same helper is copied until one copy drifts, module and folder boundaries stop matching how the code is actually used, and the gates that would have caught all of it run at the wrong severity or not at all. This skill finds those, proves each one, and ranks them so the first fix is the one that matters most. The output is a report; `code-cleanup` lands what it finds.
 
 It is stack-agnostic. The procedure is fixed; the tools come from whatever the repo already uses (`references/tools.md`).
 
 ## Scope and triggers
 
-Whole-repo, current-state health review of any codebase and any stack - what is broken right now, what is slow on the hot path, what is duplicated or has drifted between copies, where module boundaries and folder structure will not scale, and which quality gates are missing - with a file:line, a measured or first-hand-verified piece of evidence, and a concrete why for every finding, ranked by impact x effort. Use when the user asks "any cleanup we should do", "review the stack", "how healthy is this codebase", "what should we fix before this scales", "DRY this up", "is the folder structure right", "performance pass", "tech debt scan", or "make the components modular". Verbs - review (default, report only) | fix (land the safe tier as scoped PRs, only on request) | plan (rest into board rows and kb-architect specs). Differs from day-log Review (a time window of recent work), code-hygiene and simplify (one diff), bug-bash (functional bugs), ui-audit (screens). kb-architect's audit / debt-scan commands point here for the procedure; kb-architect designs the fixes this hands over.
+Whole-repo, current-state health review of any codebase and any stack - what is broken right now, what is slow on the hot path, what is duplicated or has drifted between copies, where module boundaries and folder structure will not scale, and which quality gates are missing - with a file:line, a measured or first-hand-verified piece of evidence, and a concrete why for every finding, ranked by impact x effort. Use when the user asks "any cleanup we should do", "review the stack", "how healthy is this codebase", "what should we fix before this scales", "is the folder structure right", "performance pass", "tech debt scan", or "make the components modular". Verbs - review (default, report only) | plan (rest into board rows and kb-architect specs). Differs from day-log Review (a time window of recent work), code-hygiene and simplify (one diff), bug-bash (functional bugs), ui-audit (screens). kb-architect designs the fixes this hands over.
 
 - "any cleanup we should do", "review the stack / codebase", "tech debt scan", "what breaks first when this grows"
 - Before a big feature or a team scaling up on a repo, to know what to fix first
-- When `kb-architect` is asked to `audit` or `debt-scan` (it points here)
 
 Not for: work that landed in a recent window (`day-log`, Review), one diff (`code-hygiene`, `simplify`, `code-review`), functional bugs (`bug-bash`), live UI (`ui-audit`), security review (`security-review` / `security-engineer`).
 
@@ -30,11 +29,10 @@ Not for: work that landed in a recent window (`day-log`, Review), one diff (`cod
 | Verb | Does | Edits? |
 |---|---|---|
 | `review` (default) | Steps 1-6, writes the report | No |
-| `fix` | Lands the report's **safe tier** (below) as one PR per concern | Yes, only when asked |
 | `plan` | Turns the remaining findings into agent-board rows; hands design-heavy ones to `kb-architect` as a spec request | Board only |
 | `research` | The nightly research run: `review` scoped to the task's paths and lenses, then `plan` with nobody to ask, then one retro row | Board only |
 
-`fix` and `plan` take an existing report. If none exists for today, run `review` first.
+`plan` takes an existing report. If none exists for today, run `review` first.
 
 ## Steps
 
@@ -102,7 +100,7 @@ Every finding carries a concrete **why**: the failure it causes or will cause, f
 
 One finding, one tier: pick the tier of the harm. A red CI job nobody reads is Tier 1 if the thing it tests is broken, and the "nobody is told" half is a separate Tier 5 row that references it.
 
-**Safe tier** (what `fix` may touch): verified, mechanical, behavior-preserving or a clear bug fix, small, inside one concern, and with a check that proves it. Everything else is a `plan` item.
+**Safe tier** (what can land without a design; dead code, copies and structure go to `code-cleanup`, a bug to `debug`): verified, mechanical, behavior-preserving or a clear bug fix, small, inside one concern, and with a check that proves it. Everything else is a `plan` item.
 
 ### 6. Write the report
 
@@ -113,13 +111,6 @@ Run as a subagent, you may not be allowed to write files: return the full report
 Run in the main session with the Artifact tool (the Artifact tool is off by default; a session started with `CLAUDE_CODE_ARTIFACT=1` has it), offer in one line to publish it as an Artifact when the user will share it; publish without asking if they said a team or reviewer will read it.
 
 In the chat reply give the top findings per tier with their why, the verified/unverified count, and the report path. The full report stays in the file.
-
-## fix
-
-1. Re-read the report; take only safe-tier rows with verdict `verified`.
-2. Group by concern; one branch + PR per concern, cut from the remote tip in a worktree (`ingest-prs` "Dirty working tree" for a mixed tree; the repo's own landing rules otherwise).
-3. Each fix lands with the check that proves it (a test, a timing, a unit that now starts). A perf fix states before/after numbers in the PR body.
-4. Update the report's rows with the PR reference. Anything that turned out bigger than safe goes back to `plan`.
 
 ## plan
 
