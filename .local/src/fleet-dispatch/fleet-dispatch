@@ -172,6 +172,7 @@ esac
 # unreadable (`fleet-shepherd infra`: its nodes and components, not its watches; `store cluster-item`, pick_item). On 2026-11-23 a failing cluster-janitor watch turned the k3s domain red
 # twice for 15 minutes and the machine-wide gate held every start, Unity included.
 : "${DISPATCH_CLUSTER_PROJECTS:=home-config}"
+: "${DISPATCH_GRANT_READ_S:=10}"   # mechanism: how long one read of the forge bot's grant on a repo may take (one try); a forge that misses it skips the rest of the probe's reads
 : "${DISPATCH_FORGE_BOT:=fleet-worker}"   # the Forgejo user whose token fleet workers push and merge with: a repo granting it less than write starts only on the tools lease holder (lease_item)
 : "${DISPATCH_CLUSTER_WORDS:=kubectl|home-k3s|port-forward|trader-db|rbw (get|add|list|unlock)}"   # ERE, case-blind: an item whose title or task names one needs the cluster login (rbw lives only where the login is) with no needs:cluster tag (store lease-why, fleet src/dispatch/lease.rs)
 : "${DISPATCH_FLEET_SSH_WORDS:=mac[- ]?mini|agent-machine|\b(on|an|use)( an| the)?( android)? emulator|emulator (run|screenshots?|bench)\b|device or emulator}"   # ERE, case-blind: an item whose title or task names one needs a host that trusts only fleet_clients (a run on the Android emulator too, not a CI row about its job: no fleet worker has the SDK, and pmp-528 filled razer-laptop's slice with its own, ar-11404), so it starts on the tools lease holder with no needs:fleet-ssh tag (store lease-why, fleet src/dispatch/lease.rs)

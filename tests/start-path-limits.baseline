@@ -5,6 +5,7 @@
 .local/lib/fleet-hosts.sh FLEET_SSH_TIMEOUT
 .local/lib/fleet-hosts.sh _FH_PANEL_SECS
 .local/src/fleet-dispatch/fleet-dispatch DISPATCH_CLOSE_COMMENT_S
+.local/src/fleet-dispatch/fleet-dispatch DISPATCH_GRANT_READ_S
 .local/src/fleet-dispatch/fleet-dispatch KICK_WAIT_S
 .local/src/fleet-dispatch/fleet-dispatch REAP_WAIT_S
 .local/src/fleet-dispatch/fleet-dispatch REAP_WATCH_WAIT_S
