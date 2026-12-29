@@ -32,7 +32,7 @@ fn fresh(file: &Path, ttl: u64) -> Option<String> {
 
 /// The feed holds every project's rows, so the owner alone reads the copy. One that cannot be written is
 /// only a read the next promote makes again.
-fn keep(file: &Path, text: &str) -> std::io::Result<()> {
+fn keep_feed(file: &Path, text: &str) -> std::io::Result<()> {
     if let Some(d) = file.parent() {
         std::fs::create_dir_all(d)?;
     }
@@ -56,7 +56,7 @@ pub(super) fn feed_text() -> Option<String> {
     }
     let text = read_feed()?;
     if ttl > 0 {
-        let _ = keep(&file, &text);
+        let _ = keep_feed(&file, &text);
     }
     Some(text)
 }
@@ -217,7 +217,7 @@ mod tests {
         let d = Scratch::new("promote-feed");
         let f = d.0.join("sub/feed.json");
         assert_eq!(fresh(&f, 20), None);
-        keep(&f, "{}").unwrap();
+        keep_feed(&f, "{}").unwrap();
         assert_eq!(fresh(&f, 20).as_deref(), Some("{}"));
         assert_eq!(fresh(&f, 0), None);
         let mode =

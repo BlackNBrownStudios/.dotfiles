@@ -389,7 +389,7 @@ fn gh_api(dir: &str, path: &str, q: &str) -> Option<String> {
 }
 
 /// `text` kept in the main cache, which a fresh machine may not have made yet.
-fn keep(file: &Path, text: &str) {
+fn keep_in_main_cache(file: &Path, text: &str) {
     if let Some(parent) = file.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -422,7 +422,7 @@ fn job_facts(p: &Pass, dir: &str, id: &str) -> Option<Value> {
         p.blind_row();
         return None;
     };
-    keep(&file, &out);
+    keep_in_main_cache(&file, &out);
     // gh's answer is kept as it came, as the bash kept it; one that is not JSON reads as no facts.
     json::parse(&out).or(Some(Value::Null))
 }
@@ -521,7 +521,7 @@ fn refused_by(p: &Pass, dir: &str, id: &str) -> Option<String> {
     if out.is_empty() {
         let _ = std::fs::write(&pass, "");
     } else {
-        keep(&file, &out);
+        keep_in_main_cache(&file, &out);
     }
     Some(out)
 }
