@@ -44,7 +44,7 @@ LINES="${LINES:-45}" WIDTH="${WIDTH:-120}"
 # The chip word with no document: the registry's, else the state id.
 word() {
   local w
-  w="$(agent-core factory show --json 2>/dev/null |
+  w="$(kblab factory show --json 2>/dev/null |
     jq -r --arg k "$key" '.definition.pipeline.states[]? | select(.id == $k) | .chip // empty' 2>/dev/null)"
   printf '%s' "${w:-$key}"
 }
