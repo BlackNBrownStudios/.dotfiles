@@ -137,7 +137,7 @@ set -uo pipefail
 # matching vocabulary the judge policy names, and switches whose empty value is off.
 export DISPATCH_CONF="${DISPATCH_CONF:-$HOME/.config/agentctl/agents/fleet-dispatch.conf}"   # exported, as DISPATCH_WORKERS/KINDS/CLASSES are: `agent-core settings` reads each as a conf path
 DISPATCH_CONF_KEYS=(
-  DISPATCH_PROFILES DISPATCH_MAX_LOAD DISPATCH_HOST_MEM_MIN_PCT DISPATCH_SLICE_BURST_MIB
+  DISPATCH_PROFILES DISPATCH_MAX_LOAD DISPATCH_HOST_MEM_MIN_PCT DISPATCH_SLICE_BURST_MIB DISPATCH_YOUNG_SESSION_MIB
   DISPATCH_FIX_TRIES DISPATCH_CLEANUP_PROJECTS DISPATCH_PLAN_RULES
 )
 # EX_CONFIG and EX_TEMPFAIL: dispatch_conf_load below exits with the first, so this loads before it.
