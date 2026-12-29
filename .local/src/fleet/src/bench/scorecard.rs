@@ -5,7 +5,7 @@
 
 use super::board::values;
 use super::cli::{first_at, flags_only, print, whole, Fail};
-use super::kpi::{median, tot};
+use super::kpi::tot;
 use super::vals::{add, round1, round2, s};
 use crate::call::{need, Call};
 use crate::clock;
@@ -74,7 +74,7 @@ fn headline(win: &str, w: &[Value], scores: &[Value], ci: &[Value]) -> Result<St
         json::num(h(tot(&w, &["stalled_min"])))
     );
     let mid = |k: &str| {
-        let m = median(
+        let m = json::median(
             scores
                 .iter()
                 .map(|r| r.at(k))

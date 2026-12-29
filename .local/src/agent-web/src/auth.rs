@@ -16,7 +16,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Mutex;
@@ -77,25 +77,12 @@ pub fn read_token(path: &std::path::Path) -> Option<String> {
 /// renamed over the old, so a reader sees the old content or the new, never half, and an old file
 /// with looser bits does not keep them.
 pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
-    use std::io::Write;
     let dir = path.parent().context("the path has no directory")?;
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    // Its own temp name per write, so two writes at once never share one.
-    let tmp = path.with_extension(format!("new.{}", random_hex(6)?));
-    let wrote = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)
-        .and_then(|mut f| f.write_all(bytes))
-        .and_then(|()| fs::rename(&tmp, path));
-    if wrote.is_err() {
-        let _ = fs::remove_file(&tmp);
-    }
-    Ok(wrote?)
+    Ok(agent_core::files::replace_private(path, bytes)?)
 }
 
 /// The sign-in key that does not depend on Forgejo (`login.key` beside the sessions file, mode
