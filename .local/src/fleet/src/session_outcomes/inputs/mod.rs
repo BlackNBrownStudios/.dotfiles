@@ -8,7 +8,7 @@ pub(super) mod prs;
 mod tests;
 
 use super::due::{self, When};
-use super::lessons::{self, Lesson};
+use super::lessons;
 use crate::json::{self, Value};
 use agent_core::forge::remote::{store_host_read, store_key, Hosts};
 use std::collections::{BTreeMap, BTreeSet};
@@ -99,16 +99,14 @@ pub(super) struct Notes {
 impl Inputs {
     /// `due`'s inputs, read. Err is an input a run cannot go on without.
     pub fn load(asked: Asked) -> Result<Inputs, String> {
+        let (sigs, sigs_note) = lessons::run_sigs(&lessons::dir());
         let mut inputs = Inputs {
             all: asked.all,
             when: asked.when,
             due: asked.due,
             seen: asked.seen,
             landed: asked.landed,
-            sigs: lessons::sigs(&lessons::dir())
-                .iter()
-                .map(Lesson::dated)
-                .collect(),
+            sigs,
             repos: Repos::load(asked.map)?,
             metrics: BTreeMap::new(),
             time_use: BTreeMap::new(),
@@ -117,7 +115,10 @@ impl Inputs {
             held_repos: vec![],
             unread: BTreeSet::new(),
             prs: prs::Prs::default(),
-            notes: Notes::default(),
+            notes: Notes {
+                host: sigs_note.into_iter().collect(),
+                ..Notes::default()
+            },
         };
         inputs.read()?;
         Ok(inputs)

@@ -48,6 +48,10 @@ sources: [journal/daily/2026-10-14.md, journal/refs/2026-10-14/gateway.md]
 
 Keep the claims, numbers, commands, paths and decisions with their reasons. Drop chatter, task lists and anything that is only true for one day.
 
+## Size
+
+A page holds at most {{page_max}} bytes, the most `kblab knowledge show` prints; `notes knowledge lint` counts a longer one as `oversize`. The curate pass lists an oversize page first, with its size. Split it by topic into pages under the limit in the same domain: the old path keeps the main topic, each split-off topic becomes its own page, and the pages link each other from the sentences that relate them. Every fact moves to one of the pages in the same batch. Never split by date or by length alone.
+
 ## Links
 
 - Use plain vault-relative wikilinks with no alias: `[[knowledge/subjects/software/litellm-gateway]]`. They resolve from any note.

@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# stage-key.sh base|tools -- the content key of one prebuilt stage of the fleet-agent image (Containerfile): 16 hex
+# stage-key.sh os|base|tools -- the content key of one prebuilt stage of the fleet-agent image (Containerfile): 16 hex
 # digits over the tracked files that stage is built from, so the image `fleet-agent-<stage>:<key>` is the stage
 # for exactly this input and a pull of it replaces its build (build.sh). Names no file by content: git's own
 # index (mode, blob, path) is hashed, so the key is the same on every clone of one tree.
-#   base   the OS layer and the installer's fleet node (everything but the Rust tools): the Containerfile's `base`
-#          stage, the Debian installer and its package lists, say.sh, the patched tmux's patch. An OS this image
-#          is not (mac, windows, android, arch, wsl) and the installer's README are not inputs.
+#   os     debian, the user and the apt packages of the installer's catalogs: the Containerfile's `os` stage,
+#          packages.conf and os-packages.sh. The installer's scripts are not inputs, so an edit to them reinstalls
+#          no apt package (ar-11878).
+#   base   the installer's fleet node (everything but the Rust tools) on os: the Containerfile's `os-in` and `base`
+#          stages, the os key, the Debian installer and its package lists, say.sh, the patched tmux's patch. An OS
+#          this image is not (mac, windows, android, arch, wsl) and the installer's README are not inputs.
 #   tools  the Rust tools: the Containerfile's `base-in`, `tools-build` and `tools` stages, the base key (the
 #          binaries are built on that base and run on it), every crate dir under .local/src (one with a
 #          Cargo.toml; crates path-depend on one another), every file outside a crate that a crate embeds or
@@ -31,8 +34,12 @@ stage_text() {
 }
 
 case ${1:-} in
+  os)
+    text=$(stage_text os)
+    paths=("$src/installation_scripts/packages.conf" containers/fleet-agent/os-packages.sh)
+    ;;
   base)
-    text=$(stage_text base)
+    text=$(stage_text os-in base; "$self" os)
     paths=("$src/installation_scripts" .local/lib/say.sh "$src/tmux/patched"
       ":(exclude)$src/installation_scripts/README.md" ":(exclude)$src/installation_scripts/mac"
       ":(exclude)$src/installation_scripts/windows" ":(exclude)$src/installation_scripts/android"
@@ -53,6 +60,6 @@ case ${1:-} in
       case $(readlink "$f" 2>/dev/null) in ../src/target/release/*) echo "$f" ;; esac
     done)
     ;;
-  *) echo "usage: stage-key.sh base|tools" >&2; exit 2 ;;
+  *) echo "usage: stage-key.sh os|base|tools" >&2; exit 2 ;;
 esac
 { echo "$1"; echo "$text"; git ls-files -s -- "${paths[@]}"; } | sha256sum | cut -c1-16

@@ -30,7 +30,7 @@ pub struct StateDef {
 }
 
 /// One fleet-owned arrow: from a state (or a point, `want`) to a state, switched by its `hold`.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct ArrowDef {
     pub id: String,
     pub from: String,
@@ -81,7 +81,7 @@ impl MoveDef {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Registry {
     pub states: Vec<StateDef>,
     pub arrows: Vec<ArrowDef>,
@@ -114,6 +114,12 @@ pub fn file() -> PathBuf {
 /// from such a list would leave an arrow out. An arrow with no hold is drawn with no switch.
 pub fn parse(text: &str) -> Result<Registry, String> {
     let r: Registry = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    check(&r).map(|()| r)
+}
+
+/// Why a view could not draw `r`, None when it can: the rules [`parse`] holds a registry to, and the
+/// factory definition's `pipeline` part too.
+pub fn check(r: &Registry) -> Result<(), String> {
     if r.states.is_empty() {
         return Err("it lists no states".into());
     }
@@ -141,7 +147,7 @@ pub fn parse(text: &str) -> Result<Registry, String> {
     if let Some(m) = r.loops.iter().chain(&r.exits).find(|m| !seen.insert(&m.id)) {
         return Err(format!("loop or exit id {:?} appears twice", m.id));
     }
-    Ok(r)
+    Ok(())
 }
 
 /// The registry at `path`, or why it could not be read, naming the file.

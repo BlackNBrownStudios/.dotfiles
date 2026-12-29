@@ -17,3 +17,4 @@ pick_core() {
   "$_UNCOMMENT_CORE" pick "$@"
 }
 uncomment() { pick_core uncomment; }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

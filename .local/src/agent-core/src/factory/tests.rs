@@ -197,6 +197,42 @@ fn a_rule_the_ones_before_it_always_beat_is_refused() {
     );
 }
 
+#[test]
+fn a_pipeline_a_view_cannot_draw_is_refused_and_only_the_base_sets_it() {
+    let f = with(json!({})).unwrap();
+    assert_eq!(
+        f.pipeline.states.first().map(|s| s.id.as_str()),
+        Some("inbox")
+    );
+    refused(
+        json!({"pipeline": {"states": []}}),
+        "pipeline: it lists no states",
+    );
+    refused(
+        json!({"pipeline": {"arrows": [{"id": "land", "from": "review", "to": "dnoe"}]}}),
+        "pipeline: arrow \"land\" feeds \"dnoe\"",
+    );
+    let dir = tree("pipeline", r#"{"pipeline": {"loops": []}}"#);
+    assert!(load(&dir, None).is_ok());
+    let e = load(&dir, Some("p")).unwrap_err();
+    assert!(
+        e.contains("projects/p.json") && e.contains("cannot set pipeline"),
+        "{e}"
+    );
+    std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+}
+
+/// While flow.json's readers move to the pipeline part (ar-11657), the two are one flow: the fixture's
+/// pipeline is the flow fixture but its version, and factory_definition.bats holds the overlay to this fixture.
+#[test]
+fn the_pipeline_is_the_flow_fixture() {
+    let mut flow: Value =
+        serde_json::from_str(include_str!("../../../../../tests/fixtures/flow/flow.json")).unwrap();
+    flow.as_object_mut().unwrap().remove("version");
+    let base: Value = serde_json::from_str(FIXTURE).unwrap();
+    assert_eq!(base["pipeline"], flow);
+}
+
 /// A passed head goes on to done before any rule can send it back to the review it passed.
 #[test]
 fn a_reviewed_head_is_not_reviewed_again() {

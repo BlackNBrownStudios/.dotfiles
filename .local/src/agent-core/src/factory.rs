@@ -1,4 +1,4 @@
-//! The factory definition: the stages work moves through, the worker each stage runs on, the rules that
+//! The factory definition: the pipeline work moves through (its states and arrows), the stages, the worker each stage runs on, the rules that
 //! route between them and the ordered merge gates. The base is `factory.json`; `projects/<project>.json`
 //! beside it lays over the base by key (JSON Merge Patch, RFC 7396: an object merges, any other value
 //! replaces, null removes). This is its one loader, merger and validator; what each field means is
@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+use crate::stages::Registry;
 
 /// The gate that waits for the PR's checks: the gates before it need no result, the ones after it judge
 /// the head that merges.
@@ -50,6 +52,9 @@ pub const PROMPTS: &[&str] = &["plan", "item", "review"];
 /// Where a finished item goes: the one route target that is no stage.
 pub const DONE: &str = "done";
 
+/// The part only the base sets: one fleet has one flow, and each arrow's hold is a fleet-wide switch.
+pub const PIPELINE: &str = "pipeline";
+
 /// "The system picks", for a worker's harness, model or effort.
 pub const AUTO: &str = "auto";
 
@@ -62,6 +67,9 @@ pub struct Factory {
     pub version: u32,
     #[serde(default)]
     pub about: String,
+    /// The states work sits in and the arrows, loops and exits between them: the fleet's one flow, which
+    /// the views draw and each arrow's hold switches. Only the base sets it ([`PIPELINE`]).
+    pub pipeline: Registry,
     /// The stage a new item starts at: the first rule that matches.
     pub entry: Vec<Route>,
     pub stages: BTreeMap<String, Stage>,
@@ -287,6 +295,12 @@ pub fn load(dir: &Path, project: Option<&str>) -> Result<Effective, String> {
     mark(&value, "", "factory.json", &mut set_by);
     if let Some(file) = &own {
         let over = object(&dir.join(file))?;
+        if over.contains_key(PIPELINE) {
+            return Err(format!(
+                "{}: a project file cannot set {PIPELINE}: the fleet runs one flow, set in factory.json",
+                dir.join(file).display()
+            ));
+        }
         lay(&mut value, &over, "", file, &mut set_by)
             .map_err(|e| format!("{}: {e}", dir.join(file).display()))?;
     }
@@ -332,6 +346,7 @@ pub fn validate(f: &Factory, names: &Names) -> Result<(), String> {
     if f.version != 1 {
         return Err(format!("version {} is not 1", f.version));
     }
+    crate::stages::check(&f.pipeline).map_err(|e| format!("{PIPELINE}: {e}"))?;
     for (name, w) in &f.workers {
         worker(w, names).map_err(|e| format!("worker {name}: {e}"))?;
     }

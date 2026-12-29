@@ -60,25 +60,26 @@ load 'fleet_dispatch_run_trainee'
   assert_output 'it names web/index.js, which is no markdown file, nor a shell or bats file outside a cargo or npm tree'
   pub scripts/gone.sh; assert_failure; assert_output "it names scripts/gone.sh, which $r does not track"
   pub 'scripts/setup secretword'; assert_failure; assert_output "its words match $r/.githooks/sensitive-tokens.txt"
-  # A row that names no file passes: the lane sandbox keeps the work in the repo, and the diff's files are checked (ar-4739).
-  pub 'the menu'; assert_success
+  # In a repo with a cargo or npm tree, a row that names no file is refused: its fix mostly sat in that tree, a .yml or
+  # another repo, and 9 of 13 such runs ended blocked (ar-11912). With no such tree it still passes (ar-4739, trainee-pool below).
+  pub 'the menu'; assert_failure; assert_output "it names no file the sandbox can build, and $r holds a cargo or npm tree"
   pub scripts/setup; assert_success
   # A bare word the repo does not track (a jq field, a runtime file) and a template path are no file
   # the row names, so they do not refuse it (ar-71, ar-77 on 2026-11-18).
   pub 'scripts/setup when .fact in state.json differs'; assert_success
   pub 'scripts/setup and its unit@<name>.service.d/x.conf'; assert_success
-  # A row that names no file reaches a trainee, so its brief names the files the diff review takes,
-  # with the repo's cargo and npm trees, and the way out when the task needs another (ar-5117).
-  HARNESSES=$DISPATCH_HARNESSES run item_brief '{"project":"game","task":"fix the menu"}' gotrain
+  # A trainee's brief names the files the diff review takes, with the repo's cargo and npm trees, and the way out
+  # when the task needs another (ar-5117).
+  HARNESSES=$DISPATCH_HARNESSES run item_brief '{"project":"game","task":"fix scripts/setup"}' gotrain
   assert_success
-  assert_line --index 0 'fix the menu'
+  assert_line --index 0 'fix scripts/setup'
   assert_output --partial 'in no directory holding a Cargo.toml or package.json (crate, web), and leave no scratch file'
   assert_output --partial 'If the task needs another file, change nothing and write blocked in .no-diff.'
   # The end-of-run contract: edits or a .no-diff, a final message counts for nothing, and a command is run in the foreground (ar-4265).
   assert_output --partial 'Before you stop, the worktree holds one of two things: your edits, or a file named .no-diff whose first line is already-fixed'
   assert_output --partial 'Your final message is thrown away'
   assert_output --partial 'Run each command in the foreground and wait for it'
-  pub 'the .fact in state.json'; assert_success
+  pub 'the .fact in state.json'; assert_failure; assert_output "it names no file the sandbox can build, and $r holds a cargo or npm tree"
   # Words with one slash and no dot, or no letter, are no path (ar-5747), and a :line suffix names its file.
   pub 'scripts/setup and/or 0/5 of 11-20/21 per /86400, see /wind-down and ar-60/#3320'; assert_success
   pub 'scripts/setup:12 and scripts/setup:3-9. and scripts/setup:12:5'; assert_success
@@ -130,7 +131,7 @@ load 'fleet_dispatch_run_trainee'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
   assert_success
   # The fixture board holds one more row of its own, so count by reason, and the rows by their sum.
-  # A row that names no file is one a trainee takes (ar-4739).
+  # In a repo with no cargo or npm tree, a row that names no file is one a trainee takes (ar-4739, ar-11912).
   assert_equal "$(jq -r '.eligible' <<<"$output")" 4
   assert_equal "$(jq -r '.rows - .eligible - ([.refused[].count] | add)' <<<"$output")" 0
   assert_equal "$(jq -r '[.refused[] | select(.why | test("names no file"))] | length' <<<"$output")" 0

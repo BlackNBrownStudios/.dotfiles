@@ -48,3 +48,4 @@ awk '
 ' "$daily" > "$SHARED/tasks.txt" 2>/dev/null || : > "$SHARED/tasks.txt"
 
 exit 0
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
