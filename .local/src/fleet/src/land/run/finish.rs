@@ -493,6 +493,9 @@ impl Land {
 }
 
 #[cfg(test)]
+mod plan_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -506,5 +509,35 @@ mod tests {
         );
         let some = Merges(vec![one("o/a#1", None), one("o/b#2", Some("bb"))]);
         assert_eq!((some.open(), some.oids().as_str()), (vec!["o/a#1"], ""));
+    }
+
+    #[test]
+    fn a_partial_landing_on_a_two_ref_open_pr_takes_out_only_its_own() {
+        use std::os::unix::fs::PermissionsExt;
+        // NEGATIVE CONTROL: the bash partial record read "o/r#42 o/r#9" as one ref, so so_pr_dir died on '$2: unbound
+        // variable' and open_pr= went out empty, clearing o/r#9 (ar-11107, ar-11487). The store's half, the edit
+        // applied to the list, is openpr.rs's test.
+        let s = crate::test_util::Scratch::new("land-next-open");
+        let tool = s.0.join("forge-pr");
+        std::fs::write(&tool, "#!/bin/sh\n[ \"$1\" = dir ] && exit 0\necho OPEN\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut l = super::super::tests::landing();
+        l.c.land_bin = s.0.display().to_string();
+        l.c.pr_ref = "o/r#42".into();
+        l.c.partial = true;
+        l.c.it = crate::json::parse(r#"{"open_pr":"o/r#42 o/r#9"}"#).unwrap();
+        let merged = |rest: &[(&str, Option<&str>)]| {
+            let mut v = vec![("o/r#42".to_string(), Some("aa".to_string()))];
+            v.extend(
+                rest.iter()
+                    .map(|(r, o)| (r.to_string(), o.map(str::to_string))),
+            );
+            Merges(v)
+        };
+        assert_eq!(l.next_open(&merged(&[])), "-o/r#42");
+        // A pr: ref still open is put back, the other open_pr: ref left to the store to keep.
+        assert_eq!(l.next_open(&merged(&[("o/r#9", None)])), "-o/r#42 +o/r#9");
+        l.c.partial = false;
+        assert_eq!(l.next_open(&merged(&[])), "");
     }
 }

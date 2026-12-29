@@ -87,7 +87,7 @@ fn part(p: &Pass, which: &str, since: &str, stamps: &Value) -> Result<Vec<String
             if !r.ok() {
                 return Err(());
             }
-            rollup::ends(&r.out, since, stamps)
+            rollup::ends(&r.out, since, stamps, super::jobs::fails_to_session)
         }
         _ => match std::fs::read(&p.lane_events) {
             Ok(b) => rollup::events(&String::from_utf8_lossy(&b), since, stamps),

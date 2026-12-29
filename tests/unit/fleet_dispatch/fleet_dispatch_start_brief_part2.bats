@@ -537,7 +537,7 @@ load 'common'
   [ -n "$(qitem queued fix-menu)" ] || fail "a refused item left the queue"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu
   assert_success
-  assert_called 'claude --model haiku --effort low --setting-sources local --disable-slash-commands --settings \{\"disableAllHooks\":true\} --disallowedTools'
+  assert_called 'claude --model haiku --effort low --setting-sources local --disable-slash-commands --settings \{\"disableAllHooks\":true,\"skipDangerousModePermissionPrompt\":true\} --disallowedTools'
 }
 
 

@@ -239,6 +239,23 @@ job_running() {
   assert_not_called "reset-failed"
 }
 
+@test "reap: a failed job files its -fix before the close, so an item waiting --after on it goes to the -fix with no ask (ar-11973)" {
+  job_fixture
+  echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
+  job_add gated; job_running gated 600
+  legacy waiter "after: gated" --project game "runs once the deploy step is done"
+  job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  reap_jobs
+  [ "$(agent-queue show gated --json | jq -r '.state + " " + .status')" = "done failed" ] || fail "the job did not close failed"
+  [ "$(agent-queue show gated-fix --json | jq -r .state)" = queued ] || fail "no -fix was filed"
+  run agent-queue show waiter --json
+  assert_success
+  [ "$(jq -r .state <<<"$output")" = queued ] || fail "the waiting item left the queue: $output"
+  [ "$(jq -r .after <<<"$output")" = gated-fix ] || fail "the waiting item was not re-gated onto the -fix: $output"
+  [ -z "$(jq -r '.dead_ask // ""' <<<"$output")" ] || fail "an ask was stamped on the waiting item"
+  [ -z "$(ls "$HOME"/.agent/asks/*/*.md 2>/dev/null)" ] || fail "settle-after filed an ask"
+}
+
 @test "reap: a re-queued job that fails again after its -fix closed ok files a session again" {
   job_fixture
   echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"

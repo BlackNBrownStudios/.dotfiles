@@ -343,7 +343,7 @@ wp_git() {
   ahead="$(unlanded_files "$d" "$base")"
   # The names only for a short list: superseded_here needs them for a draft branch, and a stale clone far
   # behind its base would ship thousands per row. Past the cap the list is empty, which holds the branch.
-  [ "${ahead:-0}" = 0 ] || [ "$ahead" -gt "${WP_AHEAD_PATHS_MAX:-100}" ] || apaths="$(ahead_paths "$d" "$base")"
+  [ "${ahead:-0}" = 0 ] || [ "$ahead" -gt 100 ] || apaths="$(ahead_paths "$d" "$base")"
   dirty_paths "$d" "$edited" "" "$base" | jq -Rsc \
     --arg main "$main" \
     --arg origin "$origin" \
