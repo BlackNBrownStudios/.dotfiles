@@ -614,31 +614,6 @@ fn dry_run_writes_nothing() {
 }
 
 #[test]
-fn due_puts_never_reviewed_first_and_skips_logs_and_schema() {
-    let root = vault("due");
-    let k = root.join("knowledge");
-    fs::write(k.join("SCHEMA.md"), SCHEMA_TEMPLATE).unwrap();
-    fs::create_dir_all(k.join("_log/2026/10")).unwrap();
-    fs::write(k.join("_log/2026/10/2026-10-13.md"), "x").unwrap();
-    fs::write(
-        k.join("old.md"),
-        "---\ntitle: o\nreviewed: 2026-01-01\n---\n",
-    )
-    .unwrap();
-    fs::write(
-        k.join("new.md"),
-        "---\ntitle: n\nreviewed: 2026-10-01\n---\n",
-    )
-    .unwrap();
-    fs::write(k.join("never.md"), "# never\n").unwrap();
-    assert_eq!(
-        due(&profile(&root), 5),
-        vec!["knowledge/never.md", "knowledge/old.md", "knowledge/new.md"]
-    );
-    let _ = fs::remove_dir_all(&root);
-}
-
-#[test]
 fn an_unknown_tag_is_refused() {
     let root = vault("tags");
     let a = article("a", "b").replace("[software, reference]", "[software, madeup]");

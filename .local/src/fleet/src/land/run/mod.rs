@@ -182,8 +182,6 @@ struct Land {
     url: String,
     /// The merge commit, once the forge names it.
     oid: String,
-    /// The `open_pr:` this landing's own replaced.
-    prior_open: String,
     /// The merge commit of each other PR the item records.
     prior_oid: HashMap<String, String>,
     /// The name the forge gives each repo the item's refs name.
@@ -191,8 +189,6 @@ struct Land {
     /// The item's row, and one an item returned unfinished left started.
     row: Option<record::Row>,
     part_row: Option<record::PartRow>,
-    /// Each plan phase this landing finishes, as (plan, N).
-    land_phases: Vec<(String, String)>,
 }
 
 /// SECS as a refusal says it: seconds under two minutes, else whole minutes.
@@ -408,10 +404,14 @@ mod tests {
         Land::of(c, Knobs::new(), &a, vec![a.pr.clone()])
     }
 
-    /// A landing of PR 42 for a test whose gh calls and store ops answer from a held `test_util::calls::Script`: the
-    /// base's policy is POLICY (`branch-policy`'s `KEY VALUE` lines), the item's session never hands it off, and a land
-    /// with no check reported waits for no first run, as the bats setup had it.
-    pub fn scripted(policy: &str) -> Land {
+    /// The checkout's HEAD in a scripted landing.
+    pub const HEAD: &str = "0123456789abcdef";
+
+    /// A landing of PR 42 for a test whose program calls and store ops answer from S: the checkout's HEAD reads
+    /// [`HEAD`], the base's policy is POLICY (`branch-policy`'s `KEY VALUE` lines), the item's session never hands it
+    /// off, and a land with no check reported waits for no first run, as the bats setup had it.
+    pub fn scripted(s: &crate::test_util::calls::Script, policy: &str) -> Land {
+        s.ok("git rev-parse HEAD", HEAD);
         let mut l = landing();
         l.k.handoff_after = 0;
         l.k.first_run_tries = 0;

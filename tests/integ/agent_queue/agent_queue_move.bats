@@ -242,17 +242,17 @@ load 'common'
 }
 
 # 2026-12-15 (ar-9764): sessions, ask-resume and the canary close failed with no --end, so hc-2137 and 10 more since
-# 2026-12-08 said nothing about how their run ended. Every failed close with none records stopped.
-@test "a failed close with no --end records end_reason stopped from any filer; --end, a reason already on the item, a cancel and a canary are left as given" {
+# 2026-12-08 said nothing about how their run ended. Every failed close with none records failed, not stopped (ar-11268).
+@test "a failed close with no --end records end_reason failed from any filer; --end, a reason already on the item, a cancel and a canary are left as given" {
   "$AQ" add --running --project game --from session --slug s1 "s1" >/dev/null
   CLAUDE_CODE_SESSION_ID= AGENT_QUEUE_ITEM=s1 run "$AQ" move s1 done --status failed
   assert_success
-  assert_equal "$(field "$(done_item s1)" end_reason)" stopped
+  assert_equal "$(field "$(done_item s1)" end_reason)" failed
   [[ "$(field "$(done_item s1)" note)" == "closed failed with no reason given"*"(s1)" ]] || fail "note: $(field "$(done_item s1)" note)"
   "$AQ" add --running --project game --slug s2 "s2" >/dev/null
   run "$AQ" move s2 done --status failed --why "the gate stayed red"
   assert_success
-  assert_equal "$(field "$(done_item s2)" end_reason) $(field "$(done_item s2)" note)" "stopped the gate stayed red"
+  assert_equal "$(field "$(done_item s2)" end_reason) $(field "$(done_item s2)" note)" "failed the gate stayed red"
   # NEGATIVE CONTROLS: a given --end, an end the run already recorded, and a cancel keep what they had.
   "$AQ" add --running --project game --slug s3 "s3" >/dev/null
   run "$AQ" move s3 done --status failed --end timeout
@@ -714,29 +714,29 @@ notes --profile bnb ptask game --owner agent run gm-9"
   [ "$(field "$(item queued m)" handoffs)" = 1 ]
 }
 
-@test "a handoff whose note is in the handoffs store removes the notes there older than AGENT_HANDOFF_KEEP_D that no open item names, never a named or fresh one, nor a plan file (ar-10961)" {
+@test "handoff-prune removes the handoffs store's notes older than AGENT_HANDOFF_KEEP_D that no open item names, never a named or fresh one, with no handoff to fire it (ar-10961, ar-11664)" {
   handoff_repo
   git -C "$WT" push -q origin feat 2>/dev/null
   H="$HOME/.agent/handoffs"; mkdir -p "$H"
   for n in gone open fresh; do echo x > "$H/$n.md"; done
-  touch -d '20 days ago' "$H/gone.md" "$H/open.md"
-  touch -d '20 days ago' "$NOTE"
-  cp "$NOTE" "$H/now.md"
-  # NEGATIVE CONTROL: a keep longer than the oldest note keeps every one. Queued o now names open.md.
+  # Queued o names open.md; the handoff itself prunes nothing.
   "$AQ" add --project game --running --slug o "o" >/dev/null
-  AGENT_HANDOFF_KEEP_D=30 run "$AQ" handoff o --note "$H/open.md" --dir "$WT"
+  run "$AQ" handoff o --note "$H/open.md" --dir "$WT"
   assert_success
+  touch -d '20 days ago' "$H/gone.md" "$H/open.md"
+  # NEGATIVE CONTROL: a keep longer than the oldest note keeps every one.
+  AGENT_HANDOFF_KEEP_D=30 run "$AQ" handoff-prune
+  assert_success
+  assert_output --partial "no stale handoff note"
   [ -f "$H/gone.md" ] || fail "a 30-day keep removed a 20-day note"
-  "$AQ" add --project game --running --slug a "a" >/dev/null
-  # A note outside the store judges nothing.
-  "$AQ" add --project game --running --slug b "b" >/dev/null
-  run "$AQ" handoff b --note "$NOTE" --dir "$WT"
+  run "$AQ" handoff-prune
   assert_success
-  [ -f "$H/gone.md" ] || fail "a plan-file handoff pruned the store"
-  run "$AQ" handoff a --note "$H/now.md" --dir "$WT"
-  assert_success
+  assert_output --partial "removed 1"
   [ ! -e "$H/gone.md" ] || fail "the 20-day note no open item names was kept"
-  [ -f "$H/open.md" ] && [ -f "$H/fresh.md" ] && [ -f "$H/now.md" ] && [ -f "$NOTE" ]
+  [ -f "$H/open.md" ] && [ -f "$H/fresh.md" ]
+  AGENT_HANDOFF_KEEP_D=0 run "$AQ" handoff-prune
+  assert_failure
+  [ -f "$H/open.md" ] || fail "an unreadable keep pruned"
 }
 
 # 2026-12-17: a home-config worktree has only its `forgejo` remote, and agent-land's handoff past the cache
@@ -1197,7 +1197,7 @@ EOS
 
 # ar-10925's fix merged and closed with no proves_at at 05:05Z on 2026-12-21; its CronJob next ran a day later, and triage
 # queued the red again at 05:47Z.
-@test "move done ok on a merged red alert item stamps proves_at from its CronJob's next run; its own proves_at stays, and another subject or an unread Prometheus stamps none (ar-10954)" {
+@test "move done ok on a merged red alert item stamps proves_at from its CronJob's next run; its own later proves_at stays, an earlier one gives way to the run, and another subject or an unread Prometheus stamps none (ar-10954)" {
   bats_require_minimum_version 1.5.0
   export CC_PROM_URL=http://prom.test
   cat > "$SANDBOX/bin/curl" <<'EOS'
@@ -1227,15 +1227,21 @@ EOS
   assert_success
   assert_equal "$(field "$(item running cron)" proves_at)$(field "$(item running cron)" proves_run)" ''
   rm "$(item running cron)"   # it holds the cause, so no other item of it could be reopened
-  # NEGATIVE CONTROLS: the fixer's own time stands, the job's run beside it, and an alert on no CronJob gets neither.
-  alert_item own pg-backup "${merged}"$'proves_at: 2026-12-22T04:00:00Z\n'
+  # NEGATIVE CONTROLS: the fixer's own time, later than the job's run, stands, the run beside it, and an alert on no CronJob gets neither.
+  alert_item own pg-backup "${merged}"$'proves_at: 2026-12-29T04:00:00Z\n'
   run "$AQ" move own done --status ok
   assert_success
-  assert_equal "$(field "$(done_item own)" proves_at) $(field "$(done_item own)" proves_run)" '2026-12-22T04:00:00Z 2026-12-23T03:20:00Z'
+  assert_equal "$(field "$(done_item own)" proves_at) $(field "$(done_item own)" proves_run)" '2026-12-29T04:00:00Z 2026-12-23T03:20:00Z'
   # Taking its PR off drops the job's run alone: no close would set the fixer's time again.
   run "$AQ" reopen own --unland o/game#12
   assert_success
-  assert_equal "$(field "$(item running own)" proves_at) $(field "$(item running own)" proves_run)" '2026-12-22T04:00:00Z '
+  assert_equal "$(field "$(item running own)" proves_at) $(field "$(item running own)" proves_run)" '2026-12-29T04:00:00Z '
+  rm "$(item running own)"
+  # A fixer's time at or before the run, one a slow merge queue let pass, gives way to the run (ar-11525).
+  alert_item early pg-backup "${merged}"$'proves_at: 2026-12-22T04:00:00Z\n'
+  run "$AQ" move early done --status ok
+  assert_success
+  assert_equal "$(field "$(done_item early)" proves_at) $(field "$(done_item early)" proves_run)" '2026-12-23T03:20:00Z 2026-12-23T03:20:00Z'
   alert_item node deskslim-1 "$merged"
   run --separate-stderr "$AQ" move node done --status ok
   assert_success

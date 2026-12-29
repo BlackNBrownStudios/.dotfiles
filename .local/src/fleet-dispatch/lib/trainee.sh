@@ -320,7 +320,7 @@ trainee_board_pick() { trainee_store trainee-board-pick --harness "$1" ${3:+--re
 
 # trainee_walk_env -- export what the candidate walk and the pool read over it (trainee-rows,
 # trainee-pool): call it in the subshell that runs the op, after load_gates.
-trainee_walk_env() { walk_env; export TRIAGE_SPENT_FILE TRIAGE_SPENT_STALE_MIN TRIAGE_ROUTES; }
+trainee_walk_env() { walk_env; export TRIAGE_SPENT_FILE TRIAGE_ROUTES; }
 
 # trainee_rows -> the open agent rows the floor draws from, one JSON line each in rank order, each with
 # its area and full brief (`store trainee-rows`, trainee_pool.rs).
@@ -487,3 +487,4 @@ ladder_counts() {
 
 # ladder_open_why <harness> -> why the harness takes no more ladder rows, rc 1, or nothing (`store ladder-open`, source_gate.rs).
 ladder_open_why() { trainee_store ladder-open "$1"; }
+# Rust or bash: Rust, `src/dispatch/`; its ladder verbs went in hamster P220, the ladder gates it shares with a direct run moved here to go with it | carried by: ar-8101 (P27), hamster P225 | system: dispatch

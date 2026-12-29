@@ -100,7 +100,7 @@ FJ_GATED = []
 KEEP = timedelta(days=30)  # the ledger's window, and how far back a cold pass reads
 RUNS_KEPT = int(os.environ.get("SCHEDULES_RUNS", "14"))
 PER_PAGE = int(os.environ.get("SCHEDULES_PER_PAGE", "100"))
-MAX_PAGES = int(os.environ.get("SCHEDULES_MAX_PAGES", "20"))  # a cold start of a busy repo
+MAX_PAGES = 20  # limit(size): pages one read takes, enough for a cold start of a busy repo
 GH_JOB_TIMEOUT_MIN = 360  # GitHub's default timeout-minutes for a job that sets none
 OVERLAP = timedelta(hours=1)  # re-read this far behind the last sync
 FAILED = ("failure", "timed_out")

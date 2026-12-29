@@ -100,16 +100,13 @@ case "$1 $2" in
 'pr edit') cat >"$NOTES_FIXTURE/body" ;;
 'run list')
   case "$*" in
-  # runs.open: the head's runs as JSON, one answer per read, popped as read; [] once empty.
-  # A line "ERR <text>": that read fails with <text>
+  # runs.open: the head's runs as JSON, one answer per read, popped as read; [] once empty
   *workflowName*) q="$NOTES_FIXTURE/runs.open" r='[]'
     if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; fi
-    case "$r" in 'ERR '*) echo "${r#ERR }" >&2; exit 1 ;; esac
     echo "$r" ;;
-  # runs.queued: one count per poll, popped as read; 0 once empty. A line "ERR <text>": that read fails with <text>
+  # runs.queued: one count per poll, popped as read; 0 once empty
   *) q="$NOTES_FIXTURE/runs.queued" r=0
     if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; fi
-    case "$r" in 'ERR '*) echo "${r#ERR }" >&2; exit 1 ;; esac
     echo "$r" ;;
   esac ;;
 'pr checks')
@@ -120,13 +117,12 @@ case "$1 $2" in
   *'"fail" or'*) cat "$NOTES_FIXTURE/checks.failed" ;;
   # checks.stale: the failed checks as JSON after a failed watch, and head_run_replaces' cancelled and failed ones ([] when absent)
   *'"fail"))'*) cat "$NOTES_FIXTURE/checks.stale" 2>/dev/null || echo '[]' ;;
-  # checks.skipping: whether all checks on the PR are in the skipping bucket (false when absent)
-  *'"skipping"'*) cat "$NOTES_FIXTURE/checks.skipping" 2>/dev/null || echo false ;;
+  # whether all checks on the PR are in the skipping bucket: never, in these cases
+  *'"skipping"'*) echo false ;;
   # checks.cancelled: the checks as JSON after a green watch (agent-land picks the cancelled ones), one
-  # answer per read, popped as read; [] once empty. A line "ERR <text>": that read fails with <text>
+  # answer per read, popped as read; [] once empty
   *--json*) q="$NOTES_FIXTURE/checks.cancelled" r='[]'
     if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; fi
-    case "$r" in 'ERR '*) echo "${r#ERR }" >&2; exit 1 ;; esac
     echo "$r" ;;
   # checks.seq: one plain read's result per call (green, pending: gh's exit 8, or the output of a failed read), popped as read; then checks.out
   *) q="$NOTES_FIXTURE/checks.seq"
@@ -327,34 +323,12 @@ item() {
   } >"$AGENT_QUEUE_DIR/running/20261103-100000-$1.md"
 }
 
-# second_wait: the catch-up push was followed by a second checks wait, before the merge
-second_wait() {
-  assert_success
-  assert_line 'checks: waiting on them for the pushed head'
-  assert_line 'landed #42'
-  run grep -c 'pr checks 42$' "$LOG"
-  assert_output 2
-  [ "$(grep -n '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG" | cut -d: -f1)" -lt "$(grep -n 'pr checks' "$LOG" | tail -1 | cut -d: -f1)" ]
-  [ "$(grep -n 'pr checks' "$LOG" | tail -1 | cut -d: -f1)" -lt "$(grep -n 'gh pr merge 42' "$LOG" | cut -d: -f1)" ]
-}
-
 # own_lines_move: the base's move changes a file the head changes, with no readable hunk (which counts
 # as near), so base_touches_head holds and a moved base is merged up and re-checked on any base: the
 # cases about the merge-up itself use it, since a non-strict base lands any other move behind (ar-6934)
 own_lines_move() {
   printf '%s\n' .local/bin/agent-land >"$NOTES_FIXTURE/base.files"
   printf '%s\n' .local/bin/agent-land >"$NOTES_FIXTURE/head.files"
-}
-
-# moved_again <pushes> <checks>: the base moved on during the checks (after any merge-up before them)
-# and the head landed; <pushes> catch-up pushes and <checks> check waits in all
-moved_again() {
-  assert_success
-  assert_line 'landed #42'
-  run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
-  assert_output "$1"
-  run grep -c 'pr checks 42$' "$LOG"
-  assert_output "$2"
 }
 
 # gh's watch exits 0 when the only Checks is a cancelled run, while the newer run on the same head
@@ -396,15 +370,6 @@ clock_sleep() {
 # twin_entry and twin_rollup: a rollup entry, and the rollup a watch that timed out reads (checks.rollup).
 twin_entry() { printf '{"name":"%s","workflowName":"%s","status":"COMPLETED","conclusion":"%s","detailsUrl":"https://github.com/o/r/actions/runs/%s/job/%s"}' "$@"; }   # <name> <workflow> <conclusion> <run> <job>
 twin_rollup() { printf '{"statusCheckRollup":[%s]}\n' "$(IFS=,; echo "$*")" >"$NOTES_FIXTURE/checks.rollup"; }
-
-# The edit that adds the gate line re-runs Checks; a watch read seconds later still saw the old red,
-# and unity-core-playground#2492 gave its landing slot back (2026-11-21, ar-3447).
-STALE='[{"name":"Checks","bucket":"fail","workflow":"Checks","event":"pull_request","completedAt":"2026-11-21T15:05:34Z"}]'
-
-# The Item-line edit re-ran Checks while the gate-line edit's run was still cancelling: the re-run opened
-# 28s before the cancelled run's aggregate Checks failed, so only its run id says it is newer
-# (unity-core-playground#3108, 2026-11-21 22:25 local, so 06:25Z on the 22nd, ar-2940).
-STALE_LINKED='[{"name":"Checks","bucket":"fail","workflow":"Checks","event":"pull_request","completedAt":"2026-11-22T06:26:12Z","link":"https://github.com/o/r/actions/runs/44993658091/job/137120075783"}]'
 
 # loose gate: a row a phase's item filed is the plan's work (planning.md, Found work:), so the phase lands only once
 # a phase line takes it. ship files ar-77 (inbox-triage, #from/ship) and ar-78 (a direct add); ar-79 is another

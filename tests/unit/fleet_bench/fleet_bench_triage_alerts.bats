@@ -31,6 +31,8 @@ bats_require_minimum_version 1.5.0
 # alert_setup: the aggregate Alertmanager watch tripped, its evidence one alert a line
 alert_setup() {
   log_triage_setup
+  # these tests count readings; the clear hold has its own test
+  export TRIAGE_CLEAR_HOLD=0
   : > "$TRIAGE_ROUTES"; route '^check\(alert\): ([^ ]+ [^ ]+) firing' agent fix-red 'fix this alert' -
   route '^check\(watch\): alertmanager-fleet tripped' agent fix-red 'fallback' -
   watch alertmanager-fleet TRIP -25200 high
@@ -314,6 +316,23 @@ EOS
   alert_rows 0 'ForgejoJobQueuedTooLong build'
 }
 
+@test "triage: an alert row stays while a silenced HomeMetricsMissing is on, with the watch OK and no red filed (ar-11354)" {
+  alert_setup
+  board_row ' ' 'check(alert): ForgejoJobQueuedTooLong lint firing, x #high'
+  alert_seen 'check(alert): forgejojobqueuedtoolong lint firing'
+  # the probe reads OK (a silenced alert never trips it) and leaves the silenced name beside the state
+  alert_list
+  printf 'HomeMetricsMissing\n' > "$TRIAGE_WATCH_STATE/alertmanager-fleet.silenced"
+  for m in 0 15 30; do alert_pass "$m"; alert_rows 1 'ForgejoJobQueuedTooLong lint'; done
+  alert_rows 0 'HomeMetricsMissing'
+  assert_equal "$(cat "$TRIAGE_WATCH_STATE/alertmanager-fleet.state")" OK
+  # the silence ends: the last blind reading (30) holds the row for TRIAGE_ALERT_BLIND_HOLD (90m), then it closes
+  rm "$TRIAGE_WATCH_STATE/alertmanager-fleet.silenced"
+  for m in 45 60 75 90 105; do alert_pass "$m"; alert_rows 1 'ForgejoJobQueuedTooLong lint'; done
+  alert_pass 125
+  alert_rows 0 'ForgejoJobQueuedTooLong lint'
+}
+
 @test "triage: a cause group's row led by a cleared unit stays while its alert member's series are gone (ar-11297)" {
   alert_setup
   board_row ' ' 'fix(unit): agentctl@gc.service failed: exit-code <!-- id:ar-7001 -->'
@@ -385,4 +404,18 @@ EOS
   route '^check\(alert\): ([^ ]+ [^ ]+) firing' agent fix-red 'fix this alert' -
   run "$SUBJECT_TRIAGE" triage --coverage
   assert_success
+}
+
+@test "triage: a cleared alert's row stays on clear readings under TRIAGE_CLEAR_HOLD and closes past it (ar-11671)" {
+  alert_setup
+  export TRIAGE_CLEAR_HOLD=3600
+  board_row ' ' 'check(alert): NodeDown windows-media-ci firing, x #high'
+  alert_list 'NodeDown windows-media-ci'
+  alert_pass 0
+  alert_list
+  # three clear readings, under the hour since the alert was last listed
+  for m in 15 30 45 60; do alert_pass "$m"; alert_rows 1 'NodeDown windows-media-ci'; done
+  # clear since the reading at 15, past the hold at 75: it closes
+  alert_pass 75
+  alert_rows 0 'NodeDown windows-media-ci'
 }

@@ -28,3 +28,4 @@ jq -n --arg i "$item" '{decision: "block", reason: ("Queue item \($i) is still r
   + " Blocked on the human: agent-ask post --task \($i) with your options and --recommend, then stop: reap puts the item back on its board row behind the ask, and the answer starts it again."
   + " Done another way your brief names (proof, a doc and an ask): close it that way."
   + " Not doable: agent-queue move \($i) done --status failed --why \"<why>\".")}'
+# Rust or bash: Bash: glue, a Claude hook that reads its payload and calls our tools as programs | carried by: stays | system: sessions

@@ -86,7 +86,7 @@ fn superseded_text(text: &str) -> bool {
     false
 }
 
-/// plan_superseded: the plan file is there and superseded.
+/// The plan file is there and superseded.
 pub fn superseded(file: &str) -> bool {
     read(file).is_some_and(|t| superseded_text(&t))
 }
@@ -267,9 +267,14 @@ pub fn picked<'a>(text: &'a str, pick: &Pick) -> Vec<(usize, u8, &'a str)> {
 /// `text` with the box on line `row` (from `picked` or `open_row`) ticked and `(proof)` after its
 /// line. Bytes, so a plan keeps one that is not UTF-8; its lossy read has the same lines.
 pub fn ticked(text: &[u8], row: usize, proof: &str) -> Vec<u8> {
+    boxed(text, row, b'x', proof)
+}
+
+/// `text` with the box on line `row` marked `mark` (`x` landed, `-` deferred) and `(note)` after its line.
+pub fn boxed(text: &[u8], row: usize, mark: u8, note: &str) -> Vec<u8> {
     let mut lines: Vec<Vec<u8>> = text.split(|&b| b == b'\n').map(<[u8]>::to_vec).collect();
-    lines[row][3] = b'x';
-    lines[row].extend_from_slice(format!(" ({proof})").as_bytes());
+    lines[row][3] = mark;
+    lines[row].extend_from_slice(format!(" ({note})").as_bytes());
     lines.join(&b'\n')
 }
 
@@ -359,7 +364,7 @@ pub fn phase_key(file: &str) -> Vec<String> {
 }
 
 /// The `<path>.md` a stub line names after `Phase N of `: `~` or `/`, then the longest run before
-/// any `(` or `:` that ends in `.md`, as plan_pointer's sed reads it.
+/// any `(` or `:` that ends in `.md`.
 fn pointed(rest: &str) -> Option<&str> {
     if !rest.starts_with(['~', '/']) {
         return None;
@@ -368,7 +373,7 @@ fn pointed(rest: &str) -> Option<&str> {
     rest[1..run].rfind(".md").map(|i| &rest[..i + 4])
 }
 
-/// plan_pointer: `(canonical plan, N)` when `file` is a pointer stub, a file of at most 40 lines
+/// `(canonical plan, N)` when `file` is a pointer stub, a file of at most 40 lines
 /// whose first 8 hold a line `Phase N of <path>.md` (agent-queue writes one into ~/.claude*/plans/)
 /// whose plan exists (`~` read as `home`); else None. The queue items name the canonical plan and
 /// hold its phase numbers, so a stub's open phase is the canonical's phase N. 2026-11-14: three

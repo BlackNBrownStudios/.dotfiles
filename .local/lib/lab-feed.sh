@@ -256,3 +256,4 @@ lab_stage_at_least() {
   case "$below" in *" $1 "*) return 1 ;; esac
   return 0
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: notes

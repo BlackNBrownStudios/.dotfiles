@@ -207,7 +207,7 @@ wt_recycle() {
   local path="$1" branch base="$3" old main
   wt_end_leftovers "$path" || return 1
   old="$(wt_branch_of "$path")"
-  main=$(wt_main_repo "$path") || return 1
+  main=$(wt_main_repo "$path") || panel_fail "$path is no worktree of a repo now" || return 1
   branch=$(wt_branch_name "$main" "$2") || return 1
   host_creds git -C "$path" switch --quiet -c "$branch" "$base" >&2 || return 1
   # Bring the already-initialised submodules to what <base> records; wt_dirty_count waved
@@ -311,15 +311,48 @@ wt_repo_lock() {
 # `wt new` claims the slot it chose and lets the repo lock go, so the next `wt new` of the repo picks while this
 # one fetches and checks out (a dispatch round starts several at once); the claim keeps that slot out of the
 # next pick (wt_next_slot), and out of reap, gc and revive (wt_occupied_reason), until its session holds it.
-# A claim whose process is gone holds nothing.
+# A claim whose process is gone holds nothing. `reap` takes the same claim for its check and removal
+# (wt_slot_take), so the two never work one slot at once: reap took no claim, and a `new` that picked a
+# tree reap was removing failed "could not reset idle worktree" (ar-11282, 2026-12-28).
 wt_slot_claim_path() { printf '%s/slot-%s.claim' "$WT_LOCK_DIR" "$1"; }
 wt_slot_claim() {
   local claim
   claim=$(wt_slot_claim_path "$1")
-  ln -sfn "$$" "$claim" || panel_die "could not claim $1 at $claim"
+  wt_slot_take "$1" || return 1
   # shellcheck disable=SC2064 # expand $claim now: it is local, and gone by the time EXIT fires
   trap "rm -f $(printf '%q' "$claim")" EXIT
   rm -f "$WT_LOCK_DIR/new-$2.lock"
+}
+# wt_slot_take <name> -- take the claim on slot <name> for this process: rc 1 while another live process
+# holds it, or another taker is taking over a dead one. `ln -s` without -f is the atomic step, so of two
+# takers one gets it. Taking over a dead claim is a read, a remove and a link, so it runs inside a
+# `mkdir` guard: without one, two takers that both read the dead pid could each remove and link, and the
+# second's remove dropped the first's new claim, leaving both holding it. A guard older than a minute was
+# left by a taker killed inside those three steps, and goes.
+wt_slot_take() {
+  local claim pid guard rc=1
+  claim=$(wt_slot_claim_path "$1")
+  guard="$claim.take"
+  mkdir -p "${claim%/*}" 2>/dev/null
+  ln -s "$$" "$claim" 2>/dev/null && return 0
+  pid=$(readlink "$claim" 2>/dev/null)
+  [ "$pid" != "$$" ] || return 0
+  [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null || return 1
+  [ -z "$(find "$guard" -maxdepth 0 -mmin +1 2>/dev/null)" ] || rmdir "$guard" 2>/dev/null
+  mkdir "$guard" 2>/dev/null || return 1
+  pid=$(readlink "$claim" 2>/dev/null)
+  if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+    rm -f "$claim"
+    ln -s "$$" "$claim" 2>/dev/null && rc=0
+  fi
+  rmdir "$guard" 2>/dev/null
+  return "$rc"
+}
+# wt_slot_drop <name> -- let go of this process's claim on <name>; another's stays.
+wt_slot_drop() {
+  local claim
+  claim=$(wt_slot_claim_path "$1")
+  [ "$(readlink "$claim" 2>/dev/null)" != "$$" ] || rm -f "$claim"
 }
 wt_slot_claimed() {
   local pid
@@ -381,3 +414,4 @@ cmd_run() {
   rm -f -- "$1"
   exec "${SHELL:-/bin/sh}" -c "$cmd"
 }
+# Rust or bash: Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | carried by: stays | system: dispatch

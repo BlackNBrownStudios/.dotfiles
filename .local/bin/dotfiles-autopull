@@ -87,14 +87,14 @@ LOG="$CACHE_DIR/autopull.log"
 # The public checkout's own copy, so a pull that changed it runs the new one.
 DEPLOY="${DOTFILES_DEPLOY:-${REPOS[0]}/.local/bin/dotfiles-deploy}"
 SKILL_DEPLOY="${DOTFILES_SKILL_DEPLOY:-${REPOS[0]}/.local/bin/skill-deploy}"
-DEPLOY_SECS="${DOTFILES_AUTOPULL_DEPLOY_SECS:-120}" # mechanism: a guard on a hung deploy
+DEPLOY_SECS=120 # mechanism: a guard on a hung deploy
 RECALL="${DOTFILES_RECALL:-${REPOS[0]}/.local/src/claude-recall/claude-recall}"
-RECALL_SECS="${DOTFILES_AUTOPULL_RECALL_SECS:-300}" # mechanism: a guard on a hung scan; a full rebuild measured 4.7 to 9.2s on razer-laptop
+RECALL_SECS=300 # mechanism: a guard on a hung scan; a full rebuild measured 4.7 to 9.2s on razer-laptop
 BENCH="${DOTFILES_BENCH:-${REPOS[0]}/.local/bin/fleet-bench}"
-BENCH_SECS="${DOTFILES_AUTOPULL_BENCH_SECS:-300}" # mechanism: a guard on a hung read; rules --json measured 18s cold off the holder
-FETCH_SECS="${DOTFILES_AUTOPULL_FETCH_SECS:-60}" # mechanism: a guard on a hung fetch
-MANAGER_SECS="${DOTFILES_AUTOPULL_MANAGER_SECS:-30}" # mechanism: a guard on a hung user bus; `show '*'` measured 0.4s
-TMUX_SECS="${DOTFILES_AUTOPULL_TMUX_SECS:-10}" # mechanism: a guard on a wedged tmux server, which holds its socket and never answers
+BENCH_SECS=300 # mechanism: a guard on a hung read; rules --json measured 18s cold off the holder
+FETCH_SECS=60 # mechanism: a guard on a hung fetch
+MANAGER_SECS=30 # mechanism: a guard on a hung user bus; `show '*'` measured 0.4s
+TMUX_SECS=10 # mechanism: a guard on a wedged tmux server, which holds its socket and never answers
 BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # the staged builds of one pass, which hold the pass lock and the fast-forward
 # A guard on one hung crate build after the pass, never a budget: a build's finished units are kept, so a cut one resumes.
 # On ctl-hel1 (4 cores, 1 job) hub-core's lib alone took 7.5 min after a fleet change, 2026-12-18 (ar-10369).
@@ -109,7 +109,7 @@ STAGING=''
 PASS_MOVED=''
 # The tools --build was asked for, space separated; empty in a pass, which builds every tool of rust_targets.
 BUILD_NAMES="${DOTFILES_AUTOPULL_BUILD_NAMES:-}"
-CHECK_SECS="${DOTFILES_AUTOPULL_CHECK_SECS:-600}" # mechanism: a guard on a hung deploy check
+CHECK_SECS=600 # mechanism: a guard on a hung deploy check
 BIN_DIR="${DOTFILES_AUTOPULL_BIN:-$HOME/.local/bin}"
 # Where every Rust tool is built (build_at): the public checkout's sources at the head being built and
 # each build root's target dir (the workspace's, timebox's), kept between passes so a build is incremental.
@@ -1408,7 +1408,7 @@ if [ "${1:-}" = --now ]; then
         export DOTFILES_AUTOPULL_BG=1 DOTFILES_AUTOPULL_ASKED
         DOTFILES_AUTOPULL_ASKED=$(date +%s%N)
         if [[ "$cg" == *.service ]]; then
-          systemd-run --user --scope --quiet --collect setsid -f bash "${BASH_SOURCE[0]}" --now "$2" </dev/null >/dev/null 2>&1 && exit 0
+          systemd-run --user --scope --expand-environment=no --quiet --collect setsid -f bash "${BASH_SOURCE[0]}" --now "$2" </dev/null >/dev/null 2>&1 && exit 0
           log "--now $2 (background): systemd-run gave the pass no scope; it runs in ${cg#0::}, whose stop may kill it"
         fi
         exec setsid -f bash "${BASH_SOURCE[0]}" --now "$2" </dev/null >/dev/null 2>&1 ) 2>/dev/null
@@ -1491,3 +1491,4 @@ build_first_end
 [[ ! -t 1 || -z "$line" ]] || echo "$line"
 [ -n "${DOTFILES_AUTOPULL_LOCKED:-}" ] || after_pass "$@"
 exit 0
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

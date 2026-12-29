@@ -9,11 +9,10 @@ use std::time::Instant;
 use agent_core::forge::remote::{url_host, url_repo};
 
 use super::args::{self, Args};
-use super::base::Up;
 use super::{outage, place, Gate, Knobs, Land};
 use crate::land::gate::ctx::{cut, last, run, Ctx};
 use crate::land::gate::{
-    die, fail, handoff, hold, item, overlay, pin, quarantine, review, split, tree, validate,
+    die, fail, handoff, hold, item, overlay, pin, quarantine, review, split, tree, validate, Stop,
 };
 use crate::land::plumb::lastline;
 use crate::queue::planscan::realpath_m;
@@ -145,12 +144,10 @@ impl Land {
             state: String::new(),
             url: String::new(),
             oid: String::new(),
-            prior_open: crate::var("AGENT_LAND_PRIOR_OPEN"),
             prior_oid: HashMap::new(),
             canon_seen: HashMap::new(),
             row: None,
             part_row: None,
-            land_phases: Vec::new(),
         }
     }
 
@@ -197,9 +194,7 @@ impl Land {
         self.c.project = self.c.of("project");
         self.on_forge()?;
         self.set_row();
-        self.hand_plan();
         self.check_plan()?;
-        self.landed_phases();
         if self.c.of("state") == "done" {
             let item = &self.c.item;
             if self.c.partial {
@@ -275,7 +270,7 @@ impl Land {
 
     /// `--plan` and `--phase` name one open phase, read before the merge so the tick after it cannot miss.
     // gate: none
-    fn check_plan(&mut self) -> Gate {
+    pub(super) fn check_plan(&mut self) -> Gate {
         let c = &mut self.c;
         if c.plan.is_empty() && c.phase.is_empty() {
             return Ok(());
@@ -371,11 +366,7 @@ impl Land {
     /// The gates that need no check result, cheapest first, before anything waits.
     // gate: none
     fn gates(&mut self) -> Gate {
-        let open = item::record_open(&self.c);
-        // A fresh run before the merge keeps the open_pr its first run read, before that run put this PR there.
-        if crate::var("AGENT_LAND_RERUN").is_empty() {
-            self.prior_open = open;
-        }
+        item::record_open(&self.c, &self.sup_ref);
         let tool = format!("{}/fleet-dispatch", self.c.land_bin);
         let (rc, tier, _) = run(std::process::Command::new(tool).args(["item-tier", &self.c.item]));
         self.c.tier = if rc == 0 { tier } else { TIER_UNREAD.into() };
@@ -384,10 +375,8 @@ impl Land {
         item::loose(&self.c)?;
         if self.c.outage {
             self.outage_gate()?;
-        } else if self.queue_base() {
-            self.queue_conflict()?;
-        } else if !self.head_checks_live() {
-            self.catch_up(Up::Before)?;
+        } else {
+            self.catch_up_before()?;
         }
         review::workflow(&self.c)?;
         pin::gate(&self.c)?;
@@ -403,16 +392,7 @@ impl Land {
         if self.c.outage {
             self.outage_run()?;
         } else {
-            self.wait_checks()?;
-            if self.queue_base() {
-                self.queue_conflict()?;
-            } else {
-                let mut waits = self.before_waits;
-                while self.catch_up(Up::After(waits))? {
-                    self.wait_checks()?;
-                    waits += 1;
-                }
-            }
+            self.checks_caught_up()?;
         }
         self.c.head = self.here();
         // Before the gates below: it may wait long for the host's build slot, and a hold set meanwhile stops the merge.
@@ -420,7 +400,12 @@ impl Land {
         hold::gate(&self.c)?;
         pin::gate(&self.c)?;
         quarantine::gate(&self.c)?;
-        validate::gate(&mut self.c)?;
+        if let Err(stop) = validate::gate(&mut self.c) {
+            if matches!(&stop, Stop::Fail(step, _) if *step == "protected") {
+                self.unarm();
+            }
+            return Err(stop);
+        }
         if self.c.outage {
             self.outage_note()?;
         }
@@ -464,6 +449,23 @@ impl Land {
         self.c.landed = true;
         println!("merge: #{} MERGED at {}", self.c.pr, cut(&self.c.head));
         self.rerun_if_moved()
+    }
+
+    /// The protected-file gate asked or held the PR: its auto-merge comes off and its queue entry out now, whoever set
+    /// them (an earlier run, a push GitHub queued), so nothing merges it before the human's yes (ar-11521).
+    fn unarm(&mut self) {
+        if self.c.pr_ref.is_empty() || !self.may_queue() {
+            return;
+        }
+        // Out of the queue first: pr-disarm leaves a queued PR alone.
+        if !self.dequeue() {
+            eprintln!(
+                "agent-land: #{} may still be in the merge queue (ar-11521)",
+                self.c.pr
+            );
+        }
+        let r = self.queue_op("pr-disarm", &[]);
+        print!("{}", r.out);
     }
 
     /// One `pr-merge` op: the enqueue (or the direct merge) and the queue's wait, handed off at HANDOFF seconds.

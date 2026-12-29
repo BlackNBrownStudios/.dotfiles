@@ -234,7 +234,6 @@ fn an_org_is_one_line() {
     assert_eq!(raw.daily, "daily");
     assert_eq!(raw.refs, "refs");
     assert_eq!(raw.backlog, None);
-    assert_eq!(raw.carryover, "backlogs/carryover.md");
     assert_eq!(raw.summaries, "summaries");
     assert_eq!(raw.archive, "daily_archive");
     assert_eq!(raw.zettel, "permanent");

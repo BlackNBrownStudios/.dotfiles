@@ -1241,3 +1241,4 @@ export -f setup_keyd setup_theme install_music post_install_notes
 export -f _csv_has module_selected step _collect_modules validate_module_names print_modules run_install
 export -f install_all
 export -f _resolve_pkg_name install_package_list
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

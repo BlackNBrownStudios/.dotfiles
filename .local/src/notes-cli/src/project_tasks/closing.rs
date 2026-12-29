@@ -532,7 +532,8 @@ pub fn step(
 ///   instinct: `n/a - <why>` mandatory rather than blank.
 ///
 /// Either way the stamp stays on the row, which is what turns a pile of ticked boxes into an
-/// evidence trail somebody can audit.
+/// evidence trail somebody can audit. A `#security` or `#prod-data` row's `--proof` also names
+/// the release tag that ships it (`tag:<T>`, [`check_release_proof`]).
 #[allow(clippy::too_many_arguments)]
 pub fn done(
     p: &Profile,
@@ -549,11 +550,15 @@ pub fn done(
     let day = close_day(on)?;
     if proof.is_some() {
         refuse_landed_as_proof(p, name, pick, &stamp)?;
+        refuse_unreleased(p, name, pick, &stamp)?;
     }
     let on = done_token(day);
     let close = |l: &str| md::add_marker(&md::add_marker(&closed(l), &on), &stamp);
     let check = |row: &str| match proof {
-        Some(_) => check_epic_proof(row, &stamp),
+        Some(_) => check_epic_proof(row, &stamp).and_then(|()| match is_release_gated(row) {
+            true => check_release_proof(row, &stamp, checkout_of(name)),
+            false => Ok(()),
+        }),
         None => Ok(()),
     };
     settle_children(

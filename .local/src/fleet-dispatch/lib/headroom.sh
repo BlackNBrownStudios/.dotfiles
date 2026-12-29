@@ -167,7 +167,7 @@ cmd_requested_stalled() { stalled_read requested-stalled --ingest "$NOTES_INGEST
 # Board contract, its records and the exits). The gates load in this shell first, so a pass reads them once.
 row_state_read() {
   load_gates
-  (export DISPATCH_PLAN_RULES DISPATCH_HUMAN_RULES DISPATCH_GATES DISPATCH_UNOWNED_KEEP \
+  (export DISPATCH_PLAN_RULES DISPATCH_HUMAN_RULES DISPATCH_GATES \
     BOARD_GATED_RE TRIAGE_ROUTES ROW_STATE ROW_STATE_PREV ROW_STATE_FAIL UNOWNED_LOG
   stalled_read "$@")
 }
@@ -220,3 +220,4 @@ kept_said() {
   m=$(stat -c %Y -- "$1" 2>/dev/null) || return 0
   echo "  kept:      from the pass at $(date -d "@$m" +%H:%M), $(( ($(date +%s) - m) / 60 )) min ago; --live reads now${2:-}"
 }
+# Rust or bash: Rust, `src/dispatch/`; the fill (`fill.rs`) and the starved probe (`starved.rs`) already are | carried by: ar-8100 (P26) | system: dispatch

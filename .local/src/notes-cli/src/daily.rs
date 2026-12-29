@@ -5,7 +5,7 @@
 //!   - **`## Focus`** = today's list. Unfinished items carry forward, day-stamped. There is
 //!     no second list: `## Due` ("on deck", formerly `## Priority`) was removed because two
 //!     lists in one note make every glance a merge, and anything a schedule surfaces IS
-//!     today's work. A pre-migration note's Due items fold into Focus so nothing strands.
+//!     today's work.
 //!   - **backlog** (`backlog.md`) = no time trigger. A someday list you pull from by hand;
 //!     a task left there `backlog::MAX_DAYS` returns to Focus at `#low`.
 //!   - **schedule** (`schedule.md`) = a time trigger. `[YYYY-MM-DD]` fires ONCE within
@@ -15,11 +15,6 @@
 //!   - **parked** (`#parked` in Focus) = set aside but kept in view, under `### Parked`. Its
 //!     `#due` is the follow-up, `PARK_DAYS` out when none was given; that day it returns to
 //!     its priority lane ([`follow_up`]). It never moves to the schedule.
-//!
-//! `scheduled.md` + `recurring.md` merged into `schedule.md`: they were two files for one
-//! idea, differing only in consume-vs-keep, which the TOKEN already decides. Only one of
-//! the three files was ever a backlog, which is why the footer used to list three
-//! "backlogs" for two concepts.
 //!
 //! The line directly under the `# <date>` title is `Briefing: <headline> [[link]]`, once the
 //! briefing is written. Below the human's own lists the note carries one generated section,
@@ -46,8 +41,8 @@ use std::path::{Path, PathBuf};
 mod refs;
 pub use refs::*;
 
-mod migrate;
-pub(crate) use migrate::*;
+mod scaffold;
+use scaffold::*;
 
 pub fn today_path(p: &Profile) -> PathBuf {
     let today = Local::now().date_naive().format("%Y-%m-%d").to_string();
@@ -75,10 +70,7 @@ pub fn resolve_path(p: &Profile, target: &str) -> Option<PathBuf> {
         "root" => p.root.clone(),
         // `backlog` is the name that describes it: the standing list with NO time trigger.
         "backlog" => p.backlog.clone(),
-        // `scheduled`/`recurring`/`carryover` are back-compat aliases. Both files merged
-        // into the one schedule, so every old name resolves there rather than to a path
-        // that no longer exists — an editor alias pointing at a dead file fails silently.
-        "schedule" | "scheduled" | "carryover" | "carry" | "recurring" => p.schedule.clone(),
+        "schedule" => p.schedule.clone(),
         "zettel" => p.zettel.clone(),
         "meetings" => p.meetings.clone(),
         "index" => p.index.clone(),
@@ -101,7 +93,6 @@ pub fn resolve_path(p: &Profile, target: &str) -> Option<PathBuf> {
 
 pub fn run(p: &Profile, log: &Logger) -> Result<()> {
     let today = Local::now().date_naive();
-    migrate_log_to_daily(p, log)?;
     fs::create_dir_all(&p.daily)
         .with_context(|| format!("creating daily dir {}", p.daily.display()))?;
     ensure_backlogs(p, log)?;
@@ -113,7 +104,6 @@ pub fn run(p: &Profile, log: &Logger) -> Result<()> {
         create_note(p, log, today, &note)?;
         log.info("today", &format!("created {}", note.display()));
     }
-    conform_legacy_sections(&note, log)?;
     link_refs_on(p, log, today)?;
     ensure_footer(p, &note)?;
     space_headings(&note)?;
@@ -153,9 +143,8 @@ fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Resu
         let prev_date = file_date(&prev).unwrap_or(today);
         let mut content = fs::read_to_string(&prev)
             .with_context(|| format!("reading previous note {}", prev.display()))?;
-        // Drop the trailing backlog footer before extracting sections. The last H2
-        // (`## Due`, or legacy `## Priority`) sits directly above `\n---\nBacklogs:`,
-        // and `capture` only stops at the next H2 — so without this the footer bleeds
+        // Drop the trailing backlog footer before extracting sections. The last H2 sits
+        // directly above `\n---\nBacklogs:`, and `capture` only stops at the next H2 — so without this the footer bleeds
         // into the carried section and re-seeds a stale `Backlogs:` line downstream.
         strip_backlog_footer(&mut content);
 
@@ -172,22 +161,6 @@ fn create_note(p: &Profile, log: &Logger, today: NaiveDate, note: &Path) -> Resu
         }
 
         phone_block = crate::phone::carry_block(&content, &p.phone_heading);
-
-        // `## Due` is GONE — one task list, not two. It existed as "on deck" beside Focus's
-        // "now", but the split cost more than it bought: two lists in one note means every
-        // glance is a merge, and a surfaced item routinely sat in Due while the work it
-        // named was already in Focus. Anything a schedule surfaces IS today's work.
-        //
-        // Still READ here (and its `## Priority` ancestor) so a pre-migration note does not
-        // strand its items: they fold into Focus and carry forward normally from then on.
-        let legacy_due =
-            md::section_lines(&content, "Due").or_else(|| md::section_lines(&content, "Priority"));
-        if let Some(lines) = legacy_due {
-            let carried = carry(&lines, today, prev_date);
-            let (keep, defer) = route_by_due(&carried, today);
-            focus_keep.extend(keep);
-            focus_defer.extend(defer);
-        }
     }
 
     // The SCHEDULE: one pass surfaces both kinds of trigger into Focus — a `[date]` within
@@ -329,22 +302,6 @@ fn follow_up(line: &str, today: NaiveDate, prev_date: NaiveDate) -> String {
             &md::due_tag(today + chrono::Duration::days(PARK_DAYS), today),
         ),
     }
-}
-
-/// Drop checked + empty items; day-stamp the rest. Non-task lines pass through.
-fn carry(lines: &[String], today: NaiveDate, prev_date: NaiveDate) -> Vec<String> {
-    lines
-        .iter()
-        .filter_map(|l| {
-            if md::is_checked(l) || md::is_empty_unchecked(l) {
-                None
-            } else if md::is_task(l) {
-                Some(md::stamp_line(l, today, prev_date))
-            } else {
-                Some(l.clone())
-            }
-        })
-        .collect()
 }
 
 /// A line indented under a task that is no task itself: a note, which goes where its task goes.

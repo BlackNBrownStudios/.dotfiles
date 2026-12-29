@@ -24,8 +24,8 @@ set -uo pipefail
 # shellcheck source=../lib/scratch.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/scratch.sh"   # scratch_open, scratch_mktemp
 AP_DIR="${AGENT_PROPOSE_DIR:-$(store_dir proposals --write)}" || exit 2
-AP_TTL_DAYS="${AGENT_PROPOSE_TTL_DAYS:-30}"   # an unread proposal is stale: dream's block expiry
-AP_KEEP_DAYS="${AGENT_PROPOSE_KEEP_DAYS:-90}" # a decided record, long enough to stop a repeat
+AP_TTL_DAYS=30   # an unread proposal is stale: dream's block expiry
+AP_KEEP_DAYS=90 # a decided record, long enough to stop a repeat
 # A stream whose evidence goes stale before the TTL, as "stream=days ...": an open proposal of it filed
 # longer ago reads as expired and closes with no ask. A ci-failures proposal cites runs, and past the
 # window ci-failures.py counts (3 days) they no longer say what CI does; a cause still red is filed
@@ -272,3 +272,4 @@ case "${1:-}" in
   answered) shift; cmd_answered "$@" ;;
   *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac
+# Rust or bash: Rust: the hold and proposal stores and the ask resumes decide over store records | carried by: outbox: agent-hold, agent-propose, ask-resume and ask-sweep logic in Rust | system: sessions

@@ -54,3 +54,4 @@ _tmux_new_window_after() {
 if [[ "${BASH_SOURCE[0]:-}" == "$0" ]]; then
     _tmux_new_window_after "$1"
 fi
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

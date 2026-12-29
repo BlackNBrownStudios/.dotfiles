@@ -16,8 +16,9 @@
 
 # signal_exit [sig...] -- trap each of HUP, INT and TERM (all three by default) to `exit 128+n`, which runs the EXIT
 # trap. A tool that traps one of them for a while puts it back with this, never `trap - <sig>`, which brings back the
-# default and with it the second signal that skips the EXIT trap. A trapped signal waits for a foreground child to
-# end; a group kill (timeout, a systemd stop) ends that child too.
+# default and with it the second signal that skips the EXIT trap (stop_work alone takes that, for a TERM it must
+# not lose). A trapped signal waits for a foreground child to end; a group kill (timeout, a systemd stop) ends that
+# child too.
 signal_exit() {
   local sig
   [ "$#" -gt 0 ] || set -- HUP INT TERM
@@ -30,17 +31,36 @@ signal_exit() {
   done
 }
 
+# stop_work <cmd> -- run <cmd> if this shell ends, by a TERM or an exit, before `stop_work ''` clears it. Its own exit
+# hook (exit_trap_add) runs it, so before a scratch dir opened earlier goes, and with none (scratch_open failed) too.
+# <cmd> reads how the shell ended in EXIT_RC: an exit's code, or for a TERM the last command's status, never 143.
+# Never a TERM trap that does the work: bash 5.2 runs a trap that lands while it parses a `$(...)` inside that parse,
+# where every trap string fails ("trap: line 2: unexpected EOF while looking for matching `)'"), so the TERM was lost
+# and the tool ran on, or bash aborted (134); 5.3 does not (ar-11138, ar-11638). A TERM left to its default ends the
+# shell from there too, its EXIT trap run, and does not wait for a foreground child. So TERM is at its default while
+# <cmd> is set, and an exit again after.
+STOP_WORK='' STOP_WORK_SHELL=''
+stop_work() {
+  STOP_WORK=$1
+  if [ -n "$1" ] && [ "$STOP_WORK_SHELL" != "$BASHPID" ]; then
+    STOP_WORK_SHELL=$BASHPID
+    exit_trap_add 'eval "$STOP_WORK"'
+  fi
+  if [ -n "$1" ]; then trap - TERM; else signal_exit TERM; fi
+}
+
 # exit_trap_add <cmd> -- run <cmd> on exit, then the EXIT trap already set: a second `trap ... EXIT` replaces the first.
 # In the entry shell it also traps HUP, INT and TERM to an exit (signal_exit), each one that has no trap yet. In a
 # subshell it keeps none: there `trap -p` prints the parent's trap, which would run the parent's cleanup (its
-# SCRATCH removed) when the subshell ends.
+# SCRATCH removed) when the subshell ends. EXIT_RC is the status the shell ended with, for a <cmd> that asks.
+unset EXIT_RC
 exit_trap_add() {
   local was='' sig
   # shellcheck disable=SC2064 # the command is fixed now
   [ "$BASHPID" = "$$" ] || { trap "$1" EXIT; return; }
   was=$(trap -p EXIT); was=${was#"trap -- "}; was=${was%" EXIT"}
   # shellcheck disable=SC2064 # the command and the kept trap are fixed now
-  trap "trap : TERM INT HUP; $1${was:+; eval $was}" EXIT
+  trap "EXIT_RC=\${EXIT_RC-\$?}; trap : TERM INT HUP; $1${was:+; eval $was}" EXIT
   for sig in HUP INT TERM; do [ -n "$(trap -p "$sig")" ] || signal_exit "$sig"; done
 }
 
@@ -76,3 +96,4 @@ scratch_mktemp() {
   [ -n "${SCRATCH:-}" ] || { echo "scratch_mktemp: no SCRATCH; the entry point calls scratch_open first (scratch.sh)" >&2; return 1; }
   mktemp "$@" "$SCRATCH/tmp.XXXXXX"
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

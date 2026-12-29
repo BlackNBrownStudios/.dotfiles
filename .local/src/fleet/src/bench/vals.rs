@@ -84,13 +84,15 @@ pub(crate) fn add<'a>(vs: impl IntoIterator<Item = &'a Value>) -> Value {
         })
 }
 
+/// What the last `key=` line of `text` gives `key`.
+pub(crate) fn kv_text<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    (text.split('\n').rev()).find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
+}
+
 /// The value of the last `key=` line, when it is a plain decimal
 /// (`^[0-9]+(\.[0-9]+)?$`); none when the key is unset or its value is anything else.
 pub(crate) fn kv_last<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    let v = text
-        .split('\n')
-        .rev()
-        .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))?;
+    let v = kv_text(text, key)?;
     let (whole, frac) = v.split_once('.').unwrap_or((v, "0"));
     let digits = |d: &str| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit());
     (digits(whole) && digits(frac)).then_some(v)

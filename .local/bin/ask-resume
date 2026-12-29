@@ -128,7 +128,7 @@ run_resume() { # $1=id $2=project $3=command
   # A unit kills whatever its oneshot cgroup leaves behind (assume-due answers from agent-ask-due.service), so
   # under one the run gets its own scope. systemd sets INVOCATION_ID for a unit's processes.
   local detach=(setsid -f)
-  [ -z "${INVOCATION_ID:-}" ] || detach=(systemd-run --user --scope --quiet setsid -f)
+  [ -z "${INVOCATION_ID:-}" ] || detach=(systemd-run --user --scope --expand-environment=no --quiet setsid -f)
   if [[ "$cmd" == run:* ]]; then
     # shellcheck disable=SC2016 # $0 and $1 are the inner shell's: the label and the ask id
     # A start is a whole command: fleet-dispatch start refuses the ask id the other run: commands take as $1.
@@ -151,7 +151,7 @@ run_resume() { # $1=id $2=project $3=command
     if [ -n "$(jq -r ".pr // empty" <<<"$it")" ]; then close review
     elif [ "$rc" = 0 ]; then close done --status ok --why "ask answered, the session ended clean with no PR"
     else close done --status failed --why "ask-resume run exited $rc with the item still running"; fi
-    exit "$rc"' ask-resume "$cmd" "${ASK_RESUME_MAX_TURNS:-60}" "$slug" "$sid" \
+    exit "$rc"' ask-resume "$cmd" 60 "$slug" "$sid" \
     >>"$log/${project}.log" 2>&1 </dev/null
 }
 
@@ -219,3 +219,4 @@ while IFS=$'\t' read -r id project cmd _answer; do
 done < <(agent-ask resumable --all 2>/dev/null)
 [ "$n" -gt 0 ] && echo "ask-resume: resumed $n" >&2
 exit "$failed"
+# Rust or bash: Rust: the hold and proposal stores and the ask resumes decide over store records | carried by: outbox: agent-hold, agent-propose, ask-resume and ask-sweep logic in Rust | system: sessions

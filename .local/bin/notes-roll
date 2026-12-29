@@ -264,3 +264,4 @@ case "${1:-}" in
 esac
 roll_now "${1:-}" "${2:-}" "${3:-auto}" "${4:-}"
 exit $?
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: notes

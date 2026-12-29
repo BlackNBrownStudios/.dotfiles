@@ -6,58 +6,6 @@
 
 load 'common'
 
-@test "a dirty reason names its files, so the nudge says what to land or restore" {
-  # 2026-11-04: agent-18 read "1 dirty file(s) left" and guessed; the file was a re-imported submodule.
-  run b idle 0 0 0 30 1 1 0 875 MERGED PASS 1 - 3/3 - no - External/asset-library
-  assert_output 'STALLED PR #875 merged, 1 dirty file(s) left (External/asset-library)'
-  run b idle 0 0 0 30 1 5 0 - - - 1 - - - no jobs 'a b.txt, c, d, +2 more'
-  assert_output 'STALLED 5 dirty file(s) (a b.txt, c, d, +2 more), no PR'
-  run work_blockers '' busy 0 0 0 0 1 1 0 875 MERGED PASS 1 - 3/3 - no - External/asset-library
-  assert_output '1 dirty file(s) (External/asset-library)'
-  # a session that checks its own row reads the same verdict with names as without
-  run session_finished busy 0 0 0 0 1 1 0 875 MERGED PASS 1 - 3/3 - no - External/asset-library
-  assert_failure
-}
-
-@test "dirty_names lists up to 3 paths, then a count; - when clean" {
-  run dirty_names ''
-  [ "$output" = - ] # assert_output - would read the expected text from stdin
-  run dirty_names $'a\nb'
-  assert_output 'a, b'
-  run dirty_names $'a\nb\nc\nd\ne'
-  assert_output 'a, b, c, +2 more'
-}
-
-@test "pr_for_head: with files ahead, a finished PR that does not hold HEAD yields to the open PR that does; one that holds it stays (ar-1582)" {
-  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:o/c.git'
-  local g=(git -C "$SANDBOX/c" -c user.name=t -c user.email=t@t) head top side unk
-  "${g[@]}" commit -q --allow-empty -m one; head="$("${g[@]}" rev-parse HEAD)"
-  "${g[@]}" commit -q --allow-empty -m two; top="$("${g[@]}" rev-parse HEAD)"; "${g[@]}" reset -q --hard "$head"
-  side="$("${g[@]}" commit-tree "$head^{tree}" -m side)"; unk="$(printf '%040d' 7)"
-  # store <by-name merged head>: the slot name's merged PR, newest, then an open PR on another branch holding HEAD
-  store() { CACHE="$SANDBOX/pass$RANDOM"; mkdir -p "$CACHE"
-    printf 'agent-69\t9\tMERGED\tPASS\t%s\t-\nfeat/y\t3\tOPEN\tPASS\t%s\t-\n' "$1" "$top" > "$LEDGER_DIR/prs_o_c.tsv"; }
-  store "$side"
-  run pr_for_head "$SANDBOX/c" agent-69 1
-  assert_output "$(printf 'feat/y\t3\tOPEN\tPASS\t%s\t-' "$top")"
-  # a worker's checkout passes its head: the same answer
-  run pr_for_head "$SANDBOX/c" agent-69 1 "$head" ''
-  assert_output "$(printf 'feat/y\t3\tOPEN\tPASS\t%s\t-' "$top")"
-  # negative controls: the merged PR holds HEAD, its head is unknown here, nothing is ahead, or the
-  # worker's HEAD is not in this clone: the by-name row stays
-  store "$top"
-  run pr_for_head "$SANDBOX/c" agent-69 1
-  assert_output "$(printf 'agent-69\t9\tMERGED\tPASS\t%s\t-' "$top")"
-  store "$unk"
-  run pr_for_head "$SANDBOX/c" agent-69 1
-  assert_output "$(printf 'agent-69\t9\tMERGED\tPASS\t%s\t-' "$unk")"
-  store "$side"
-  run pr_for_head "$SANDBOX/c" agent-69 0
-  assert_output "$(printf 'agent-69\t9\tMERGED\tPASS\t%s\t-' "$side")"
-  run pr_for_head "$SANDBOX/c" agent-69 1 "$unk" ''
-  assert_output "$(printf 'agent-69\t9\tMERGED\tPASS\t%s\t-' "$side")"
-}
-
 @test "ahead counts content missing from the base, not commits: a local merge of landed work is 0" {
   git init -q --bare "$SANDBOX/origin.git"
   git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
@@ -463,22 +411,6 @@ SH
   [ "$(jq -r 'select(.session_id == "sid-9") | .ahead' <<<"$output")" = 0 ]
 }
 
-@test "superseded_here: only a done-ok item whose merged commits changed every ahead path (ar-5157)" {
-  superseded_fixture
-  local q before after
-  q="$(jq -nc --arg m "$MERGED_SHA" '{slug: "s", state: "done", status: "ok", outcome: "landed", merged: $m}')"
-  after=$(( $(git -C "$SANDBOX/other" log -1 --format=%ct HEAD) + 60 )); before=$(( after - 120 ))
-  run superseded_here "$q" s "$SANDBOX/wt" f "$before"; assert_success
-  run superseded_here "$q" s "$SANDBOX/wt" f "$after"; assert_failure
-  run superseded_here "$q" s "$SANDBOX/wt" f ''; assert_failure
-  run superseded_here "$q" s "$SANDBOX/wt" "$(printf 'f\ng')" "$before"; assert_failure
-  run superseded_here "$q" s "$SANDBOX/wt" '' "$before"; assert_failure
-  run superseded_here "$q" s - f "$before"; assert_failure
-  run superseded_here "$(jq -c '.status = "failed" | .outcome = "failed"' <<<"$q")" s "$SANDBOX/wt" f "$before"; assert_failure
-  run superseded_here "$(jq -c 'del(.merged)' <<<"$q")" s "$SANDBOX/wt" f "$before"; assert_failure
-  run superseded_here "$q" other "$SANDBOX/wt" f "$before"; assert_failure
-}
-
 @test "end to end: a clean session reads its queue item from any state, and a removed worktree is DONE" {
   clean_fixture
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -663,47 +595,6 @@ SH
   [ "$(jq -r '.blockers | join("; ")' <<<"$output")" = "1 dirty file(s) (synced), no PR; 1 file(s) not on the default branch, no PR" ]
 }
 
-@test "branch_runs reads a Forgejo-canonical checkout's run ledger under its Forgejo repo, not origin (ar-2727)" {
-  # main_health over the same ledger: health.rs a_forgejo_canonical_main_reads_its_forgejo_run_ledger
-  local g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t) green red
-  git init -q --bare "$SANDBOX/gh-mirror.git"; git init -q --bare "$SANDBOX/fj.git"
-  git clone -q "$SANDBOX/gh-mirror.git" "$SANDBOX/wt" 2>/dev/null
-  "${g[@]}" remote add forgejo "$SANDBOX/fj.git"
-  mkdir -p "$SANDBOX/wt/.forgejo/workflows"; touch "$SANDBOX/wt/.forgejo/workflows/mirror-to-github.yaml"
-  "${g[@]}" add .forgejo; "${g[@]}" commit -q -m init; green="$("${g[@]}" rev-parse HEAD)"
-  "${g[@]}" commit -q --allow-empty -m 'feat: x (#7)'; red="$("${g[@]}" rev-parse HEAD)"
-  "${g[@]}" push -q forgejo HEAD:master 2>/dev/null; "${g[@]}" push -q origin HEAD:master 2>/dev/null
-  "${g[@]}" fetch -q forgejo; "${g[@]}" fetch -q origin
-  "${g[@]}" remote set-head forgejo master; "${g[@]}" remote set-head origin master
-  "${g[@]}" remote set-url forgejo "https://fj.example/o/r.git"
-  gh_script 'exit 1'
-  export SO_FORGEJO_HOSTS="fj.example"
-  CACHE="$SANDBOX/pass"; MAIN_CACHE="$SANDBOX/main"; mkdir -p "$CACHE"
-  # the ledger syncs the Forgejo repo only: the GitHub mirror is not in it (exit 3)
-  ledger master "[$(r Tests success "$green" 1),$(r Tests failure "$red" 2)]"
-  cp "$LEDGER_DIR/master.json" "$SANDBOX/fj-runs.json"; rm "$LEDGER_DIR/master.json"
-  ss_script <<SS
-echo "\$*" >> "$LEDGER_DIR/calls"
-[ "\$1 \$2" = "runs forgejo:o/r" ] && { cat "$SANDBOX/fj-runs.json"; exit 0; }
-exit 3
-SS
-  # gate_ci and activity_line read these rows
-  run branch_runs "$SANDBOX/wt" master
-  assert_success
-  [ "$(jq 'length' <<<"$output")" = 2 ]
-  grep -qx 'runs forgejo:o/r' "$LEDGER_DIR/calls"
-  # NEGATIVE CONTROL: without the mirror marker the checkout lands on origin, whose ledger has no runs
-  # (a fetched Forgejo branch with the marker counts too, hc-1694, so the control drops that ref)
-  rm "$SANDBOX/wt/.forgejo/workflows/mirror-to-github.yaml"
-  "${g[@]}" remote set-head forgejo -d; "${g[@]}" update-ref -d refs/remotes/forgejo/master
-  rm -rf "$CACHE" "$MAIN_CACHE"; mkdir -p "$CACHE"; : > "$LEDGER_DIR/calls"
-  run branch_runs "$SANDBOX/wt" master
-  assert_success
-  [ "$(jq 'length' <<<"$output")" = 0 ]
-  grep -q '^runs ' "$LEDGER_DIR/calls"
-  [ -z "$(grep 'forgejo:' "$LEDGER_DIR/calls")" ]
-}
-
 @test "end to end: behind and conflicts measure the branch against the remote tip" {
   landed_fixture
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
@@ -826,17 +717,6 @@ SS
   local w; w="$(jq -c 'select(.host == "razer-laptop")' <<<"$output")"
   assert_equal "$(jq -r '[.bucket, .pr, .pr_state] | join(" ")' <<<"$w")" 'DONE 875 MERGED'
   refute_output --partial 'commits after merged PR'
-}
-
-@test "merged_inpr: commits past a merged PR are nothing new only at a measured 0 ahead (ar-5151)" {
-  run merged_inpr MERGED 0 1; assert_output 1
-  # Negative controls: a file the base lacks, an ahead 0 with no merge base (ahead_files measured
-  # nothing: an orphan HEAD, or a worker row without git.based), and a PR that is not merged.
-  run merged_inpr MERGED 1 1; assert_output 0
-  run merged_inpr MERGED 0 0; assert_output 0
-  run merged_inpr MERGED 0 ''; assert_output 0
-  run merged_inpr OPEN 0 1; assert_output 0
-  run merged_inpr - 0 1; assert_output 0
 }
 
 @test "dirty_paths bounds index reader threads in worktrees and submodules without hiding dirt" {
@@ -989,87 +869,4 @@ SS
   run unlanded_files "$sm" origin/master; assert_output 1
   # outside a submodule there is no pin
   run submodule_pin "$SANDBOX/wt"; assert_output ''
-}
-
-@test "pr_holding_head: one walk names the oldest open PR whose head holds HEAD; a head the clone lacks, a side branch and a closed PR hold nothing (ar-8333)" {
-  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:o/c.git'
-  local g=(git -C "$SANDBOX/c" -c user.name=t -c user.email=t@t) head mid top side unk
-  "${g[@]}" commit -q --allow-empty -m one; head="$("${g[@]}" rev-parse HEAD)"
-  "${g[@]}" commit -q --allow-empty -m two; mid="$("${g[@]}" rev-parse HEAD)"
-  "${g[@]}" commit -q --allow-empty -m three; top="$("${g[@]}" rev-parse HEAD)"; "${g[@]}" reset -q --hard "$head"
-  side="$("${g[@]}" commit-tree "$head^{tree}" -m side)"; unk="$(printf '%040d' 7)"
-  CACHE="$SANDBOX/pass$RANDOM"; mkdir -p "$CACHE"
-  # newest first: the stack's top (#5), an unknown head (#4), a side branch (#3), the stack's base (#2), a closed PR on mid (#1)
-  printf 'b5\t5\tOPEN\tPASS\t%s\t-\nb4\t4\tOPEN\tPASS\t%s\t-\nb3\t3\tOPEN\tPASS\t%s\t-\nb2\t2\tOPEN\tPASS\t%s\t-\nb1\t1\tCLOSED\tPASS\t%s\t-\n' \
-    "$top" "$unk" "$side" "$mid" "$mid" > "$LEDGER_DIR/prs_o_c.tsv"
-  run pr_holding_head "$SANDBOX/c" "$head"
-  assert_output "$(printf 'b2\t2\tOPEN\tPASS\t%s\t-' "$mid")"
-  run pr_holding_head "$SANDBOX/c"   # HEAD, read from the clone
-  assert_output --partial $'b2\t2\t'
-  run pr_holding_head "$SANDBOX/c" "$top"   # a PR whose head is HEAD itself holds it
-  assert_output --partial $'b5\t5\t'
-  run pr_holding_head "$SANDBOX/c" "$unk"
-  assert_output ''
-}
-
-@test "two sessions on one HEAD under stacked PRs each read the PR their own item records, and STALLED names it (ar-10315)" {
-  # 2026-12-17: dotfiles-agent-20 sat at 52577d3b, held by its own #6164 and by agent-31's older #6145,
-  # read STALLED "PR #6145 CI red, conflicts", and the shepherd nudged it for agent-31's PR.
-  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:o/c.git'
-  local g=(git -C "$SANDBOX/c" -c user.name=t -c user.email=t@t) shared one two q n s c
-  "${g[@]}" commit -q --allow-empty -m base; "${g[@]}" commit -q --allow-empty -m shared; shared="$("${g[@]}" rev-parse HEAD)"
-  one="$("${g[@]}" commit-tree "$shared^{tree}" -p "$shared" -m one)"; two="$("${g[@]}" commit-tree "$shared^{tree}" -p "$shared" -m two)"
-  CACHE="$SANDBOX/pass$RANDOM"; mkdir -p "$CACHE"
-  # newest first: session 1's #11 on its head, session 2's older #10 on its own; both stack on the shared commit
-  printf 'agent-22\t11\tOPEN\tFAIL\t%s\t-\nagent-15\t10\tOPEN\tFAIL\t%s\t-\n' "$one" "$two" > "$LEDGER_DIR/prs_o_c.tsv"
-  q="$(printf '%s\n' '{"slug":"s1","pr":"O/C#11"}' '{"slug":"s2","open_pr":"o/c#10","pr":"other/r#11"}' '{"slug":"x","pr":"o/c#12"}')"
-  # own-prs: the clone's repo only, case-blind, from the session's own items and its transcript
-  run fs store own-prs --dir "$SANDBOX/c" --prs '[]' -- s1 <<<"$q"
-  assert_output '11'
-  run fs store own-prs --dir "$SANDBOX/c" --prs '[{"repo":"o/c","number":13},{"repo":"other/r","number":14}]' -- s2 <<<"$q"
-  assert_output '10 13'
-  run fs store own-prs --dir "$SANDBOX/c" --prs '[]' -- - <<<"$q"
-  assert_output ''
-  # each session reads its own PR, and its STALLED verdict names that PR
-  run pr_for_head "$SANDBOX/c" agent-20 1 "$shared" '' 11
-  assert_output "$(printf 'agent-22\t11\tOPEN\tFAIL\t%s\t-' "$one")"
-  IFS=$'\t' read -r _ n s c _ <<<"$output"
-  run b idle 0 0 0 30 1 0 0 "$n" "$s" "$c" 1
-  assert_output 'STALLED PR #11 CI red'
-  run pr_for_head "$SANDBOX/c" agent-31 1 "$shared" '' 10
-  assert_output "$(printf 'agent-15\t10\tOPEN\tFAIL\t%s\t-' "$two")"
-  IFS=$'\t' read -r _ n s c _ <<<"$output"
-  run b idle 0 0 0 30 1 0 0 "$n" "$s" "$c" 1
-  assert_output 'STALLED PR #10 CI red'
-  # a local checkout reads HEAD from the clone: the same answer
-  run pr_of_head "$SANDBOX/c" agent-20 '' '' 11
-  assert_output --partial $'agent-22\t11\t'
-  # a worker's facts carry the owned PR through: gitfacts.rs a_workers_facts_read_the_pr_it_owns_on_a_shared_head
-  # negative controls: an owned PR that does not hold HEAD, or no owned PR, falls back to the oldest holder
-  run pr_for_head "$SANDBOX/c" agent-20 1 "$shared" '' 12
-  assert_output --partial $'agent-15\t10\t'
-  run pr_for_head "$SANDBOX/c" agent-20 1 "$shared" ''
-  assert_output --partial $'agent-15\t10\t'
-  # nothing ahead of the base: every later PR holds such a HEAD, so an owned one is not read as its PR
-  run pr_for_head "$SANDBOX/c" agent-20 0 "$shared" '' 11
-  assert_output ''
-}
-
-@test "the tick's commit probes run with GIT_NO_LAZY_FETCH=1, so a commit missing from a blob:none clone reads absent, not a lazy pack fetch (ar-8487)" {
-  # 2026-12-07 razer-laptop: the tick's cat-file -e fetched a 56802-object pack and fleet-state.service timed out.
-  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:o/c.git'
-  local g=(git -C "$SANDBOX/c" -c user.name=t -c user.email=t@t) head top side unk real
-  "${g[@]}" commit -q --allow-empty -m one; head="$("${g[@]}" rev-parse HEAD)"
-  "${g[@]}" commit -q --allow-empty -m two; top="$("${g[@]}" rev-parse HEAD)"; "${g[@]}" reset -q --hard "$head"
-  side="$("${g[@]}" commit-tree "$head^{tree}" -m side)"; unk="$(printf '%040d' 7)"
-  CACHE="$SANDBOX/pass$RANDOM"; mkdir -p "$CACHE"
-  printf 'agent-69\t9\tMERGED\tPASS\t%s\t-\nfeat/y\t3\tOPEN\tPASS\t%s\t-\n' "$side" "$top" > "$LEDGER_DIR/prs_o_c.tsv"
-  real="$(command -v git)"
-  printf '#!/usr/bin/env bash\ncase " $* " in *" cat-file "* | *" merge-base "*) echo "lazy=${GIT_NO_LAZY_FETCH:-unset} $*" >> "%s" ;; esac\nexec "%s" "$@"\n' "$SANDBOX/git_calls" "$real" > "$SANDBOX/bin/git"
-  chmod +x "$SANDBOX/bin/git"; hash -r # the setup already ran git: its path is cached
-  run pr_for_head "$SANDBOX/c" agent-69 1
-  run cat "$SANDBOX/git_calls"
-  assert_output --partial 'cat-file'
-  assert_output --partial 'merge-base --is-ancestor'
-  refute_output --partial 'lazy=unset'
 }

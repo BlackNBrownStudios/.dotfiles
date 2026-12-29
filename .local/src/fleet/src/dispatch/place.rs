@@ -14,7 +14,6 @@
 //! remote-open                      exit 0 when some worker takes a session now
 //! hand-host-why NAME ITEM          why a hand start of the item (its JSON) would overfill that worker, from a probe of it now (the table's maps are not read)
 //! host-lacks-clone NAME DIR        exit 0 when the roster lists DIR for the worker and its probe found no checkout there
-//! store-split-why                  why no worker can see what this machine writes to the store now, or nothing
 //! booked                           `hub booked --json` as one line, or the line saying why it is unread
 
 use super::ladder::{harness_map, launcher_of};
@@ -525,9 +524,6 @@ pub(crate) const OPS: &Ops = &[
     }),
     ("remote-open", &[], 0, |c| {
         Ok(verdict(Table::load(c)?.remote_open()))
-    }),
-    ("store-split-why", &[], 0, |c| {
-        Ok(text_out(Table::load(c)?.split_why().unwrap_or("")))
     }),
     ("booked", &[], 0, |_| Ok(text_out(&read_booked()))),
 ];

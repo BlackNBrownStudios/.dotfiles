@@ -8,7 +8,7 @@
 //! rows (ar-10103), and held by every file a PR lists, one header line in 366 files held 21.
 //!
 //! The `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! runnable --want kept|held|holders --active F < queued   kept: the queued items a pass may start; held: those a gate holds back, each with `held: {gate, by}`; holders: `<slug> TAB <key>` of each lock held
+//! runnable --want kept|held|holders --active F < queued   kept: the queued items a pass may start; held: those a gate holds back, each with `held: {gate, by}` (live and merge-queue add `say`, the clause held_mark logs); holders: `<slug> TAB <key>` of each lock held
 //! pass-queue --want kept|held [--points 1] [--snap 1] [--scratch D] [< active]   runnable over its own reads, the active items on stdin with --snap, rc 1 and a stderr line when either does not read (core.sh runnable_read)
 
 use super::op::{lines, Ops};
@@ -563,12 +563,15 @@ pub(super) struct Runnable {
 /// item whose first sat idle (ar-8533). Held on gate `files`: an item that names a path another
 /// holds, and of several queued ones naming one path all but the first in queue order (the start
 /// order), since 9 dispatch fixes ran at once on 2026-12-14. One with work in flight is never held,
-/// nor a red, so work that waits on its fix is never stuck behind it. A job is no session: it takes
+/// nor a red, so work that waits on its fix is never stuck behind it. Held on gate `merge-queue`, a red
+/// too: a lander for which `queued_pr` names its PR in its merge queue (queued::held), since the queue
+/// merges it with no session. A job is no session: it takes
 /// no run unit, start_jobs starts it, and neither list has it.
 pub(super) fn split(
     queued: &[Value],
     holders: &[(String, String)],
     live: &HashSet<String>,
+    mut queued_pr: impl FnMut(&Value) -> Option<String>,
 ) -> Runnable {
     let mut taken: HashMap<String, String> = holders
         .iter()
@@ -582,10 +585,8 @@ pub(super) fn split(
         let slug = it.at("slug").text();
         let mut row = it.clone();
         let text = |s: &str| Value::Str(s.to_string());
-        let mut held = None;
-        if let Some(sid) = words(it, "sessions").into_iter().find(|s| live.contains(s)) {
-            held = Some(vec![("gate", text("live")), ("by", Value::Str(sid))]);
-        } else if !in_flight(it) && !tagged(it, "red") {
+        let mut held = run_held(it, live, &mut queued_pr);
+        if held.is_none() && !in_flight(it) && !tagged(it, "red") {
             let keys = lock_keys(it);
             let other = |k: &&String| taken.get(*k).is_some_and(|by| *by != slug);
             if let Some(k) = keys.iter().find(other) {
@@ -615,13 +616,41 @@ pub(super) fn split(
     out
 }
 
-/// `split` over what this machine reads now: the active items' locks and its live Claude sessions.
-/// A failed read of those is refused, never taken for none live.
-pub(super) fn read(queued: &[Value], active: &[Value]) -> Result<Runnable, String> {
+/// The gates ahead of the file locks, as `held:` fields: `live` while a session of the item's own is live,
+/// else `merge-queue` when `queued_pr` names its PR in its merge queue. `say` is the clause held_mark logs.
+fn run_held(
+    it: &Value,
+    live: &HashSet<String>,
+    queued_pr: &mut impl FnMut(&Value) -> Option<String>,
+) -> Option<Vec<(&'static str, Value)>> {
+    let sid = words(it, "sessions").into_iter().find(|s| live.contains(s));
+    let (gate, by, say) = match sid {
+        Some(sid) => ("live", sid.clone(), format!("session {sid} is still live")),
+        None => {
+            let pr = queued_pr(it)?;
+            let say = format!("PR {pr} is in its merge queue");
+            ("merge-queue", pr, say)
+        }
+    };
+    Some(vec![
+        ("gate", Value::Str(gate.to_string())),
+        ("by", Value::Str(by)),
+        ("say", Value::Str(say)),
+    ])
+}
+
+/// `split` over what this machine reads now: the active items' locks and its live Claude sessions, with
+/// `queued_pr` as the merge-queue gate (a pass's pick reads queued::held, once a pass; a count such as stats
+/// passes one that holds nothing, so a poll makes no forge call). A failed read is refused, never taken for none live.
+pub(super) fn read(
+    queued: &[Value],
+    active: &[Value],
+    queued_pr: impl FnMut(&Value) -> Option<String>,
+) -> Result<Runnable, String> {
     let live = agent_core::live::rows()
         .map_err(|e| format!("this machine's live sessions do not read ({e})"))?;
     let live = agent_core::live::ids(&live).into_iter().collect();
-    Ok(split(queued, &holders(active), &live))
+    Ok(split(queued, &holders(active), &live, queued_pr))
 }
 
 fn runnable_op(c: &Call) -> Result<i32, String> {
@@ -635,12 +664,16 @@ fn runnable_op(c: &Call) -> Result<i32, String> {
         return lines(held.iter().map(|(s, k)| format!("{s}\t{k}")).collect());
     }
     let queued = json::slurp(&c.stdin_text()?, "stdin")?;
-    pick(want, &queued, &active)
+    pick(want, &queued, &active, "")
 }
 
 /// The rows of `want` (kept or held) over this machine's reads: rc 1 and a stderr line when they do not read.
-fn pick(want: &str, queued: &[Value], active: &[Value]) -> Result<i32, String> {
-    let r = match read(queued, active) {
+/// `scratch` is the pass's dir, where the merge-queue gate keeps its one read.
+fn pick(want: &str, queued: &[Value], active: &[Value], scratch: &str) -> Result<i32, String> {
+    let in_queue = super::queued::held(scratch, queued);
+    let r = match read(queued, active, |it| {
+        in_queue.get(&it.at("slug").text()).cloned()
+    }) {
         Ok(r) => r,
         Err(why) => {
             say(sys::TOOL, &why);
@@ -687,7 +720,7 @@ fn pass_queue_op(c: &Call) -> Result<i32, String> {
         );
         return Ok(1);
     };
-    pick(want, &queued, &active)
+    pick(want, &queued, &active, c.flag("--scratch").unwrap_or(""))
 }
 
 pub(crate) const OPS: &Ops = &[
@@ -808,6 +841,8 @@ mod tests {
             r#"{"slug":"f","project":"p","sessions":"s0 s1"}"#,
             r#"{"slug":"g","project":"p","hold":"at:x"}"#,
             r#"{"slug":"h","project":"p","mode":"job"}"#,
+            r#"{"slug":"i","project":"p","pr":"o/r#7","pr_owner":"land","task":"fix x/i.sh"}"#,
+            r#"{"slug":"j","project":"p","task":"fix x/i.sh"}"#,
         ]
         .map(item)
         .into();
@@ -815,9 +850,14 @@ mod tests {
             &q,
             &[("z".into(), "p:x/held.sh".into())],
             &HashSet::from(["s1".to_string()]),
+            |it| (it.at("slug").text() == "i").then(|| "o/r#7".into()),
         );
         let slugs = |v: &[Value]| v.iter().map(|i| i.at("slug").text()).collect::<String>();
-        assert_eq!(slugs(&r.kept), "ade");
+        assert_eq!(
+            slugs(&r.kept),
+            "adej",
+            "a lander held for its queue takes no file lock"
+        );
         assert_eq!(r.kept[0].at("t"), &Value::Num(1_796_083_200.0));
         let why: Vec<String> = r.held.iter().map(|i| i.at("held").to_json()).collect();
         assert_eq!(
@@ -825,7 +865,8 @@ mod tests {
             [
                 r#"{"gate":"files","by":"a","lock":"p:x/a.sh"}"#,
                 r#"{"gate":"files","by":"z","lock":"p:x/held.sh"}"#,
-                r#"{"gate":"live","by":"s1"}"#,
+                r#"{"gate":"live","by":"s1","say":"session s1 is still live"}"#,
+                r#"{"gate":"merge-queue","by":"o/r#7","say":"PR o/r#7 is in its merge queue"}"#,
             ]
         );
     }

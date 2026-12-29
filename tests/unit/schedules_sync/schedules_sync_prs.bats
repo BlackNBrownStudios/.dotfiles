@@ -429,6 +429,61 @@ label = "ubuntu-*"'
   assert_equal "$(jq -r '.[0].ci' <<<"$output")" FAIL
 }
 
+@test "prs --checks: a rerun cancelled before its twin's rerun passed is no verdict, though its run was created later (ar-11519)" {
+  # ucp runs 47916461713 (attempt 5 passed) and 47916470594 (created 3 s later, attempt 4 cancelled while 5 ran)
+  game_files
+  prs_page o/game "$(gh_pr 9 open null feat-y 'pr 9' '' abc)"
+  runs "$(gh_run 47916461713 .github/workflows/checks.yml 2025-11-06T11:30:52Z completed success 5 pull_request 9 '' 2025-11-06T13:58:31Z 2025-11-06T14:28:46Z)" \
+       "$(gh_run 47916470594 .github/workflows/checks.yml 2025-11-06T11:30:55Z completed cancelled 4 pull_request 9 '' 2025-11-06T13:41:56Z 2025-11-06T14:05:21Z)" | page1
+  run "$SUBJECT"
+  assert_success
+  run "$SUBJECT" prs o/game --checks
+  assert_success
+  assert_equal "$(jq -r '.[0].ci' <<<"$output")" PASS
+  # NEGATIVE CONTROL: its next rerun, cancelled once the pass had ended, is the verdict, though it never started
+  runs "$(gh_run 47916470594 .github/workflows/checks.yml 2025-11-06T11:30:55Z completed cancelled 5 pull_request 9 '' '' 2025-11-06T15:16:46Z | jq -c '.run_started_at = null')" | page1
+  echo '{"jobs":[]}' | serve 'repos/o/game/actions/runs/47916470594/attempts/5/jobs?per_page=30'
+  SCHEDULES_NOW=1762442400 run "$SUBJECT"
+  assert_success
+  run "$SUBJECT" prs o/game --checks
+  assert_equal "$(jq -r '.[0].ci' <<<"$output")" FAIL
+}
+
+@test "prs --checks: a same-second twin that skipped every job never clears a cancelled run, whatever its id (ar-11535)" {
+  # fleet src/pr_ci.rs outweighed clears a cancel only for a twin with a passed job; GitHub concludes an all-skipped run `skipped`
+  game_files
+  prs_page o/game "$(gh_pr 9 open null feat-y 'pr 9' '' abc)"
+  runs "$(gh_run 41 .github/workflows/checks.yml 2025-11-06T11:30:00Z completed skipped 1 pull_request 9 '' 2025-11-06T11:30:02Z 2025-11-06T11:30:20Z)" \
+       "$(gh_run 42 .github/workflows/checks.yml 2025-11-06T11:30:00Z completed cancelled 1 pull_request 9 '' 2025-11-06T11:30:05Z 2025-11-06T11:30:30Z)" | page1
+  echo '{"jobs":[]}' | serve 'repos/o/game/actions/runs/42/attempts/1/jobs?per_page=30'
+  run "$SUBJECT"
+  assert_success
+  run "$SUBJECT" prs o/game --checks
+  assert_success
+  assert_equal "$(jq -r '.[0].ci' <<<"$output")" FAIL
+}
+
+@test "prs --checks: a higher-id twin that skipped every job does not replace a cancelled run of the same second (ar-11535)" {
+  game_files
+  prs_page o/game "$(gh_pr 9 open null feat-y 'pr 9' '' abc)"
+  runs "$(gh_run 41 .github/workflows/checks.yml 2025-11-06T11:30:00Z completed cancelled 1 pull_request 9 '' 2025-11-06T11:30:05Z 2025-11-06T11:30:30Z)" \
+       "$(gh_run 42 .github/workflows/checks.yml 2025-11-06T11:30:00Z completed skipped 1 pull_request 9 '' 2025-11-06T11:30:02Z 2025-11-06T11:30:20Z)" | page1
+  echo '{"jobs":[]}' | serve 'repos/o/game/actions/runs/41/attempts/1/jobs?per_page=30'
+  run "$SUBJECT"
+  assert_success
+  run "$SUBJECT" prs o/game --checks
+  assert_success
+  assert_equal "$(jq -r '.[0].ci' <<<"$output")" FAIL
+  # NEGATIVE CONTROL: a skipped run created later, beside the same pair, is the newest one's verdict
+  runs "$(gh_run 41 .github/workflows/checks.yml 2025-11-06T11:30:00Z completed cancelled 1 pull_request 9 '' 2025-11-06T11:30:05Z 2025-11-06T11:30:30Z)" \
+       "$(gh_run 42 .github/workflows/checks.yml 2025-11-06T11:30:00Z completed skipped 1 pull_request 9 '' 2025-11-06T11:30:02Z 2025-11-06T11:30:20Z)" \
+       "$(gh_run 43 .github/workflows/checks.yml 2025-11-06T11:40:00Z completed skipped 1 pull_request 9)" | page1
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  run "$SUBJECT" prs o/game --checks
+  assert_equal "$(jq -r '.[0].ci' <<<"$output")" PASS
+}
+
 @test "prs --checks: a pending run beside a passed gate guard reads PENDING, not PASS (ar-11306)" {
   prs_page o/game "$(gh_pr 9 open null a)"
   "$SUBJECT"

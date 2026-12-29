@@ -1,6 +1,165 @@
 {
   "version": 1,
-  "about": "The factory definition every project starts from: stages, routes, workers and merge gates. The fields, the merge and the checks are in ~/.local/src/docs/factory.md. projects/<project>.json holds only what a project changes.",
+  "about": "The factory definition every project starts from: the pipeline work moves through, stages, routes, workers and merge gates. The fields, the merge and the checks are in ~/.local/src/docs/factory.md. projects/<project>.json holds only what a project changes.",
+  "pipeline": {
+    "about": "The one list of the work flow (plans lib-caller-sh-69-caller-hand-breezy-prism, ar-7244, and expressive-conjuring-twilight, ar-7261): its states, the arrows between them, the loops back and the exits out. A state is where work sits: its store holds the items, its `chip` is the short word the bar shows (a state with one is a node of the work chain, hub-core chain.rs). An arrow is a fleet-owned forward move with its owner, its switch (one agent-hold resource) and its ledger stage, actions and `forward` (the events that count its 24h moves: a capture that only reached the inbox, a held promote, a reap and a failed land are no forward move; `distinct` names the field it counts once, dispatch by item); each arrow's hold is its only switch: stage_held (.local/lib/stage-hold.sh) and the notes gate read it, and a registry that cannot be read holds every arrow (docs/settings.md, Stage switches). A loop is a move back up the line, an exit a way out of it; each is counted by its ledger event: stage and action, and when `where` is set, every field it names starts with one of its prefixes; when `has` is set, every field it names is set; when `unless` is set, no field it names starts with one of its prefixes. The ledger fields are what notes ingest record accepts. Each state and arrow points at its one home (plan can-we-do-a-frolicking-mitten, ar-7719): `doc` is the doc section that defines it (`~/<path>#<heading anchor>`, a file of either dotfiles repo), `table` is the view that lists it (`<tab>/<section>` of hub-core layout.rs `TABS`: a state's own table, an arrow's connector panel on the Flow rail), and `actions` are the hub-core action_table rows that act on its records. A state's `switch` is its own per-project page tag (null when it has none); an arrow's switch is its `hold`, with its `tag` for one board, so an arrow has no `switch` field; its `passes`, when set, says what goes through while its hold stands (the human's own adds), which its connector panel shows. A state's or arrow's `question`, when set, is the one sentence its Flow panel says under its title. Each loop and exit names `governed_by`, the arrow it belongs to, whose switch its panel shows (null for a move no arrow owns: the session's or the human's). The names mean what ARCHITECTURE.md Words says; tests/unit/agent_queue/flow_registry.bats pins this file against its public fixture tests/fixtures/flow/flow.json.",
+    "states": [
+      {"id": "inbox", "label": "inbox", "chip": "󰇮", "store": "the outbox and each project's sheet ## Inbox (notes inbox)", "doc": "~/.config/agentctl/QUEUE.md#inbox", "table": "flow/inbox", "switch": "#inbox/off", "actions": ["intake-propose", "intake-change", "intake-apply", "outbox-move", "outbox-drop"], "question": "Where does a new line wait until intake routes it?"},
+      {"id": "backlog", "label": "agent backlog", "chip": "Board", "store": "the agent board (notes ptask --owner agent)", "doc": "~/.config/agentctl/QUEUE.md#board", "table": "flow/candidates", "switch": null, "actions": ["start", "promote", "demote", "prio", "drop"], "question": "Which filed rows wait on the agent board for promote to move them to up next?"},
+      {"id": "queued", "label": "up next", "chip": "󰉻", "store": "~/.agent/queue/queued/", "doc": "~/.config/agentctl/QUEUE.md#states", "table": "flow/state", "switch": null, "actions": ["dispatch-start", "item-return", "item-comment", "item-cancel", "item-link"], "question": "Which items are picked and wait for dispatch to start them?"},
+      {"id": "running", "label": "running", "chip": "\udb81\udea9", "store": "~/.agent/queue/running/", "doc": "~/.config/agentctl/QUEUE.md#states", "table": "flow/state", "switch": null, "actions": ["interrupt", "park", "stop", "item-comment", "item-cancel", "item-link"], "question": "Which sessions are working now, and how old is the oldest?"},
+      {"id": "review", "label": "on a PR", "chip": "󰒋", "store": "~/.agent/queue/review/", "doc": "~/.config/agentctl/QUEUE.md#states", "table": "flow/state", "switch": null, "actions": ["item-requeue", "hold-repo", "item-comment", "item-cancel", "item-link"], "question": "Which items wait for their PR to merge?"},
+      {"id": "done", "label": "done today", "chip": "󰗠", "store": "~/.agent/queue/done/", "doc": "~/.config/agentctl/QUEUE.md#work-ledger", "table": "flow/state", "switch": null, "actions": ["item-reopen", "item-link"], "question": "What finished today, and how did each one end?"}
+    ],
+    "points": ["want"],
+    "arrows": [
+      {
+        "id": "intake",
+        "from": "want",
+        "to": "backlog",
+        "owner": "agentctl-inbox-triage, agentctl-inbox-plan, notes gate",
+        "code": "agents/inbox-triage.conf",
+        "tag": "#intake/paused",
+        "passes": "the human's own adds: a row they ask a session to file goes in with --want human, and a line they write on their own sheet or in their daily note is theirs, not intake's",
+        "question": "Does triage file each inbox line as a row, join it to its twin, send it to a sheet or drop it?",
+        "doc": "~/.config/agentctl/ARCHITECTURE.md#words",
+        "table": "flow/flow",
+        "actions": [],
+        "ledger": {"stage": "intake", "actions": ["added", "filed", "dup", "dropped", "left", "asked", "refused", "capped", "planned", "sweep", "sweep-stopped"], "forward": [{"action": "planned"}, {"action": "filed", "where": {"lane": ["agent"]}}]},
+        "folds": ["capture doors", "triage", "plan filing"]
+      },
+      {
+        "id": "promote",
+        "from": "backlog",
+        "to": "queued",
+        "owner": "fleet-dispatch promote (fill.sh)",
+        "code": "fleet-dispatch promote",
+        "hold": "promote",
+        "tag": null,
+        "question": "Do board rows pass admission and move to up next as fast as there is room?",
+        "doc": "~/.config/agentctl/ARCHITECTURE.md#words",
+        "table": "flow/flow",
+        "actions": [],
+        "lanes": "the agent board, and a human-sheet row only when the judge picks it for the board worker (a row it skips stays on the sheet, exit hold)",
+        "passes": "the human's own Start on a row",
+        "ledger": {"stage": "promote", "actions": ["promoted", "held", "refused"], "forward": [{"action": "promoted"}]},
+        "folds": ["fill", "pull-after", "take_epic", "trainee floor", "admission"]
+      },
+      {
+        "id": "dispatch",
+        "from": "queued",
+        "to": "running",
+        "owner": "fleet-dispatch run, kick, start",
+        "code": "fleet-dispatch run",
+        "hold": "dispatch",
+        "tag": "#dispatch/off",
+        "question": "What starts an up-next item in a session, and what holds it back?",
+        "doc": "~/.local/src/fleet-dispatch/docs/contract.md#fleet-dispatch",
+        "table": "flow/flow",
+        "actions": ["dispatch-reap", "dispatch-restore"],
+        "ledger": {"stage": "dispatch", "actions": ["started", "reaped", "parked", "unparked", "requeued", "rerun", "skipped", "floor-short"], "forward": [{"action": "started"}], "distinct": "item"},
+        "folds": ["park and unpark", "reap", "requeue", "rerun"]
+      },
+      {
+        "id": "land",
+        "from": "review",
+        "to": "done",
+        "owner": "agent-land",
+        "code": "agent-land",
+        "hold": "land",
+        "tag": null,
+        "question": "Do finished items merge and close, or stall on a red gate?",
+        "doc": "~/.config/agentctl/ARCHITECTURE.md#words",
+        "table": "flow/flow",
+        "actions": [],
+        "ledger": {"stage": "land", "actions": ["merged", "land-failed", "settled"], "forward": [{"action": "merged"}]},
+        "folds": ["review gates", "CI wait", "settle (merged -> done: row close on merge proof, orphan un-start, epic verify)"]
+      }
+    ],
+    "loops": [
+      {
+        "id": "requeue",
+        "from": ["running"],
+        "to": ["queued"],
+        "owner": "fleet-dispatch settle (reap, takeover), claude-acct park",
+        "governed_by": "dispatch",
+        "causes": ["dispatch reaped", "dispatch requeued", "dispatch parked"],
+        "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["running -> queued"]}, "unless": {"why": ["running -> queued: on ask"]}}
+      },
+      {
+        "id": "back-to-queue",
+        "from": ["review"],
+        "to": ["queued"],
+        "owner": "agent-land, fleet-dispatch adopt",
+        "governed_by": "land",
+        "causes": ["land land-failed", "dispatch requeued"],
+        "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["review -> queued"]}, "unless": {"why": ["review -> queued: on ask"]}}
+      },
+      {
+        "id": "ask",
+        "from": ["running", "review"],
+        "to": ["queued"],
+        "owner": "fleet-dispatch reap (queue_on_ask): the item waits in queued/ held on its ask:<id> tag, and the answer, a cancel or the ask's death lifts the hold",
+        "governed_by": null,
+        "causes": ["an ask filed", "a human-only step"],
+        "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["running -> queued: on ask", "review -> queued: on ask"]}}
+      },
+      {
+        "id": "reopen",
+        "from": ["done"],
+        "to": ["running"],
+        "owner": "agent-queue reopen (a failed close, the human)",
+        "governed_by": "land",
+        "causes": ["a failed close reopened"],
+        "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["done ("]}}
+      },
+      {
+        "id": "restore",
+        "from": ["done"],
+        "to": ["queued"],
+        "owner": "agent-queue restore (the human, a session undoing a drop)",
+        "governed_by": null,
+        "causes": ["a dropped item restored"],
+        "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["restored: "]}}
+      },
+      {
+        "id": "follow-up",
+        "from": ["done"],
+        "to": ["inbox"],
+        "owner": "the session (notes ptask --owner agent add)",
+        "governed_by": "intake",
+        "causes": ["a session's outbox add"],
+        "ledger": {"stage": "intake", "action": "added", "where": {"from": ["outbox"]}, "has": ["item"]}
+      },
+      {
+        "id": "return",
+        "from": ["queued", "running"],
+        "to": ["backlog"],
+        "owner": "agent-queue return (fleet-dispatch pace, the human)",
+        "governed_by": "promote",
+        "causes": ["the human paused it", "made room", "blocked"],
+        "ledger": {"stage": "queue", "action": "item-cancelled", "where": {"why": ["returned"]}}
+      }
+    ],
+    "exits": [
+      {"id": "dropped", "from": ["inbox"], "owner": "agentctl-inbox-triage, the human", "ledger": {"stage": "intake", "action": "dropped"}, "governed_by": "intake"},
+      {"id": "dup", "from": ["inbox"], "owner": "agentctl-inbox-triage, notes gate", "ledger": {"stage": "intake", "action": "dup"}, "governed_by": "intake"},
+      {"id": "refused", "from": ["want"], "owner": "notes gate", "ledger": {"stage": "intake", "action": "refused"}, "governed_by": "intake"},
+      {"id": "capped", "from": ["want"], "owner": "notes gate (admission cap)", "ledger": {"stage": "intake", "action": "capped"}, "governed_by": "intake"},
+      {"id": "to-sheet", "from": ["inbox"], "owner": "agentctl-inbox-triage", "ledger": {"stage": "intake", "action": "filed", "where": {"lane": ["human"]}}, "governed_by": "intake"},
+      {"id": "cancelled", "from": ["queued", "running", "review"], "owner": "agent-queue drop", "ledger": {"stage": "queue", "action": "item-cancelled", "unless": {"why": ["returned"]}}, "governed_by": null}
+    ],
+    "ledger_other": [
+      {"stage": "queue", "actions": ["item-added", "item-moved", "item-set", "item-claimed", "item-cancelled"], "why": "agent-queue's own item writes; no arrow"}
+    ],
+    "not_arrows": [
+      {"id": "running -> review", "why": "the session's own work, not a fleet arrow"},
+      {"id": "release", "why": "release windows have their own stages (~/.local/src/docs/stages.md)"},
+      {"id": "runner.<n>.ENABLED", "why": "machine level: this runner is installed"},
+      {"id": "runners hold", "why": "fleet level: stops every machine's oneshot runners"},
+      {"id": "machine-mode", "why": "machine level: sets the pace"}
+    ]
+  },
   "entry": [
     {"stage": "plan", "when": {"size": ["l", "xl"]}, "why": "an L or XL row is planned before it is built"},
     {"stage": "plan", "when": {"kind": ["plan"]}, "why": "the row asks for a plan"},
@@ -41,7 +200,7 @@
         {"stage": "review", "when": {"work_level": ["critical"]}, "why": "it is critical work"},
         {"stage": "review", "when": {"forge": ["github"], "paths": [".github/workflows/"]}, "why": "it changes .github/workflows; check it for a leaked secret, a widened permissions grant or a pull_request_target checkout of the PR head"},
         {"stage": "review", "when": {"gate_label": true}, "why": "the human's label says it loosens a gate"},
-        {"stage": "review", "when": {"tier": [3], "sample": "land.REVIEW_SHARE"}, "why": "a tier-3 item sampled for a fresh review"},
+        {"stage": "review", "when": {"tier": [3], "sample": 10}, "why": "a tier-3 item sampled for a fresh review"},
         {"stage": "done"}
       ]
     }

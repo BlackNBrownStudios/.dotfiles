@@ -147,3 +147,4 @@ case ${1-} in
   status) shift; [ $# -eq 0 ] || usage; sites_status ;;
   *) usage ;;
 esac
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

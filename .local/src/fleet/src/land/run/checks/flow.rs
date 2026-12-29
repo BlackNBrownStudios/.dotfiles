@@ -8,19 +8,25 @@ use crate::land::gate::Stop;
 use crate::test_util::calls::Script;
 
 /// The watch op (`pr-checks-watch`, `gh pr checks --watch` under a timeout).
-const WATCH: &str = "pr-checks-watch";
+pub(in crate::land::run) const WATCH: &str = "pr-checks-watch";
 /// The check list read after a watch that ended green (after_watch).
-const LISTED: &str = "pr checks 42 --json name,bucket,workflow";
+pub(in crate::land::run) const LISTED: &str = "pr checks 42 --json name,bucket,workflow";
 /// The head's runs, as the green hold reads them (head_runs).
-const HEAD_RUNS: &str = "attempt,startedAt,createdAt";
+pub(in crate::land::run) const HEAD_RUNS: &str = "attempt,startedAt,createdAt";
 /// The head's runs, as a red or cancelled check's replacement is looked for (newer_runs).
-const NEWER_RUNS: &str = "event,createdAt,startedAt";
+pub(in crate::land::run) const NEWER_RUNS: &str = "event,createdAt,startedAt";
 /// The count of open runs on the head while no check is reported (head_open_runs).
-const OPEN_COUNT: &str = "--json status,conclusion -q";
-const ROLLUP: &str = "pr view 42 --json statusCheckRollup";
-const NO_ROLLUP: &str = r#"{"statusCheckRollup":[]}"#;
+pub(in crate::land::run) const OPEN_COUNT: &str = "--json status,conclusion -q";
+pub(in crate::land::run) const ROLLUP: &str = "pr view 42 --json statusCheckRollup";
+/// ci-lost-runner, read for a red check's note; "" is a red no reboot cut.
+/// The failed checks with their workflow, event, end and link (failed_or_replaced); it goes before LISTED, whose needle
+/// it holds.
+pub(in crate::land::run) const STALE_READ: &str = "completedAt,link";
+pub(super) const LOST_RUNNER: &str = "ci-lost-runner";
+pub(in crate::land::run) const NO_ROLLUP: &str = r#"{"statusCheckRollup":[]}"#;
 
-const CANCELLED: &str = r#"[{"name":"Checks","bucket":"cancel","workflow":"Checks"}]"#;
+pub(in crate::land::run) const CANCELLED: &str =
+    r#"[{"name":"Checks","bucket":"cancel","workflow":"Checks"}]"#;
 /// gh run rerun --failed, then agent-land a second later: the watch listed only the passed jobs, read green, and GitHub
 /// refused the merge BLOCKED (dotfiles#3546, ar-6084).
 const RERUN_GAP: &str = r#"[{"name":"shard weights","bucket":"pass","workflow":"shell tests"},{"name":"ui tier","bucket":"pass","workflow":"shell tests"}]"#;
@@ -64,7 +70,7 @@ fn new_fast() -> String {
 }
 
 /// The cause of a stop at the checks step; it panics on any other end.
-fn checks_failed(end: Result<(), Stop>) -> String {
+pub(in crate::land::run) fn checks_failed(end: Result<(), Stop>) -> String {
     match end {
         Err(Stop::Fail("checks", why)) => why,
         other => panic!("not a stop at checks: {other:?}"),
@@ -78,7 +84,7 @@ fn no_checks_while_a_run_is_queued_waits_past_the_bound_a_minute_apart() {
     for n in ["1", "1", "1", "0"] {
         s.ok(OPEN_COUNT, n);
     }
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     (l.k.poll, l.k.tries) = (0, 2);
     assert_eq!(l.wait_checks(), Ok(()));
     // 3 reads see a queued run (the bound never counts it), then 2 more see none
@@ -108,7 +114,7 @@ fn a_cancelled_check_no_run_of_its_workflow_replaces_stops_at_checks_after_the_b
         NEWER_RUNS,
         r#"[{"status":"queued","workflowName":"Deploy"}]"#,
     );
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     (l.k.poll, l.k.tries) = (0, 2);
     let why = checks_failed(l.wait_checks());
     assert!(
@@ -127,7 +133,7 @@ fn a_cancelled_check_whose_replacement_registers_during_the_bounded_reads_reads_
     s.ok(NEWER_RUNS, "[]")
         .ok(ROLLUP, NO_ROLLUP)
         .ok(HEAD_RUNS, "[]");
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     (l.k.poll, l.k.tries) = (0, 3);
     assert_eq!(l.wait_checks(), Ok(()));
     assert_eq!(s.sleeps(), ["sleep 0"]);
@@ -154,7 +160,7 @@ fn a_green_watch_beside_a_pending_run_of_a_workflow_no_check_lists_waits_for_it_
         r#"[{"status":"pending","workflowName":"shell tests","attempt":1},{"status":"completed","conclusion":"success","workflowName":"gate guard","attempt":1}]"#,
     );
     s.ok(HEAD_RUNS, "[]");
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     assert_eq!(l.wait_checks(), Ok(()));
     assert_eq!(s.count(WATCH), 2);
 }
@@ -168,7 +174,7 @@ fn a_green_watch_beside_its_own_first_attempt_or_a_run_waiting_on_approval_is_gr
         HEAD_RUNS,
         r#"[{"status":"pending","workflowName":"shell tests","attempt":1},{"status":"waiting","workflowName":"Deploy","attempt":1},{"status":"completed","conclusion":"success","workflowName":"shell tests","attempt":2}]"#,
     );
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     assert_eq!(l.wait_checks(), Ok(()));
     assert!(s.sleeps().is_empty());
 }
@@ -178,7 +184,7 @@ fn a_failed_read_of_the_runs_behind_a_green_watch_is_never_green() {
     let s = Script::new();
     s.ok(WATCH, "").ok(LISTED, RERUN_GAP);
     s.on(HEAD_RUNS, 1, "", "gh: API rate limit exceeded (HTTP 403)\n");
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     let why = checks_failed(l.wait_checks());
     assert_eq!(
         why,
@@ -194,7 +200,7 @@ fn a_green_watch_that_lists_no_check_the_base_requires_waits_for_it_to_register_
         .ok(LISTED, GATE_GUARD_ONLY)
         .ok(LISTED, GATE_LISTED);
     s.ok(HEAD_RUNS, "[]");
-    let mut l = scripted(REQUIRES_GATE);
+    let mut l = scripted(&s, REQUIRES_GATE);
     l.k.first_run_tries = 5;
     assert_eq!(l.wait_checks(), Ok(()));
     assert_eq!(s.count(WATCH), 3);
@@ -207,7 +213,7 @@ fn a_required_check_the_head_never_registers_stops_at_checks_naming_it_ar_6328()
     s.ok(WATCH, "")
         .ok(LISTED, GATE_GUARD_ONLY)
         .ok(HEAD_RUNS, "[]");
-    let mut l = scripted(REQUIRES_GATE);
+    let mut l = scripted(&s, REQUIRES_GATE);
     l.k.first_run_tries = 2;
     let why = checks_failed(l.wait_checks());
     assert!(
@@ -230,7 +236,7 @@ fn a_required_check_unlisted_beside_an_open_run_waits_on_the_run_without_spendin
         r#"[{"status":"queued","workflowName":"shell tests","attempt":1}]"#,
     );
     s.ok(HEAD_RUNS, "[]");
-    let mut l = scripted(REQUIRES_GATE);
+    let mut l = scripted(&s, REQUIRES_GATE);
     l.k.first_run_tries = 1;
     assert_eq!(l.wait_checks(), Ok(()));
     assert_eq!(s.count(WATCH), 3);
@@ -240,7 +246,7 @@ fn a_required_check_unlisted_beside_an_open_run_waits_on_the_run_without_spendin
 fn a_green_watch_that_lists_every_required_check_is_green_with_no_wait_ar_6328() {
     let s = Script::new();
     s.ok(WATCH, "").ok(LISTED, GATE_LISTED).ok(HEAD_RUNS, "[]");
-    let mut l = scripted(REQUIRES_GATE);
+    let mut l = scripted(&s, REQUIRES_GATE);
     assert_eq!(l.wait_checks(), Ok(()));
     assert_eq!(s.count(WATCH), 1);
     assert!(s.sleeps().is_empty());
@@ -255,7 +261,7 @@ fn a_check_that_registers_pending_after_a_green_watch_is_watched_again() {
         r#"[{"name":"gate guard","bucket":"pass","workflow":"gate guard"},{"name":"gate","bucket":"pending","workflow":"shell tests"}]"#,
     );
     s.ok(LISTED, "[]").ok(HEAD_RUNS, "[]");
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     assert_eq!(l.wait_checks(), Ok(()));
     assert_eq!(s.count(WATCH), 2);
 }
@@ -271,7 +277,7 @@ fn a_cancelled_check_of_an_older_run_of_its_workflow_is_no_verdict_ar_3095() {
         &rollup(&[template(), old_gate(), new_gate(), new_fast()]),
     );
     s.ok(HEAD_RUNS, "[]");
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     assert_eq!(l.wait_checks(), Ok(()));
     assert_eq!(s.count(WATCH), 1);
     assert!(s.sleeps().is_empty());
@@ -282,7 +288,7 @@ fn cancelled_stays(listed: &str, entries: &[String], named: &str) {
     let s = Script::new();
     s.ok(WATCH, "").ok(LISTED, listed).ok(NEWER_RUNS, "[]");
     s.ok(ROLLUP, &rollup(entries));
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     (l.k.poll, l.k.tries) = (0, 1);
     let why = checks_failed(l.wait_checks());
     let want = format!("cancelled: {named}, and no run of its workflow is left on the head");
@@ -329,8 +335,10 @@ fn a_cancelled_check_the_rollup_does_not_list_is_never_green_on_it_ar_3095() {
 fn after_timeout(rollup: &str) -> Result<(), Stop> {
     let s = Script::new();
     s.on(WATCH, TIMED_OUT, "", "").ok(ROLLUP, rollup);
-    s.ok(HEAD_RUNS, "[]").ok(NEWER_RUNS, "[]");
-    scripted("").wait_checks()
+    s.ok(HEAD_RUNS, "[]")
+        .ok(NEWER_RUNS, "[]")
+        .ok(LOST_RUNNER, "");
+    scripted(&s, "").wait_checks()
 }
 
 #[test]
@@ -365,7 +373,7 @@ fn after_a_watch_timeout_a_failed_check_of_an_older_run_no_newer_entry_shares_a_
 
 /// The wait is green after one more watch, a minute after the first.
 fn green_after_one_wait(s: &Script) {
-    let mut l = scripted("");
+    let mut l = scripted(s, "");
     assert_eq!(l.wait_checks(), Ok(()));
     assert_eq!(s.count(WATCH), 2);
     assert_eq!(s.sleeps(), ["sleep 60"]);
