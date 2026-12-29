@@ -71,7 +71,10 @@ impl Script {
     pub(crate) fn takes(&self, program: &str) -> &Script {
         HELD.with(|h| {
             let mut h = h.borrow_mut();
-            h.as_mut().expect("a held script").takes.push(program.into());
+            h.as_mut()
+                .expect("a held script")
+                .takes
+                .push(program.into());
         });
         self
     }
