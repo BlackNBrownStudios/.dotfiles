@@ -4,7 +4,7 @@
 
 use super::super::args::Args;
 use super::super::handoff::{HANDED_OFF, REPO_LAND_WRAPPER};
-use super::super::tests::scripted;
+use super::super::tests::{checkout, scripted};
 use super::super::Land;
 use super::flow::{checks_failed, HEAD_RUNS, ROLLUP, WATCH};
 use crate::land::checks::TIMED_OUT;
@@ -44,7 +44,7 @@ struct World {
 /// A script whose watch times out on a check still pending, in a session whose own item is SESSION, with the
 /// handoffs store in a scratch dir and the checkout's top at TOP.
 fn pending(session: &str, top: Scratch) -> World {
-    let (s, store) = (Script::new(), Scratch::new("handoff-store"));
+    let (s, store) = (checkout(), Scratch::new("handoff-store"));
     s.on(WATCH, TIMED_OUT, "", "")
         .ok(ROLLUP, PENDING)
         .ok(HEAD_RUNS, "[]");
