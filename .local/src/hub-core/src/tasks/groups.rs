@@ -2,22 +2,21 @@
 //! machine's own dispatch record, which only the lease holder writes; anywhere else the groups are
 //! the ones the holder publishes with its `hub projects --json`.
 
-use agent_core::board_count::{
-    count, place, BoardCount, Counted, Entry, Record, BLOCKED, READY, SCHEDULED,
-};
+use agent_core::board_count::{count, place, BoardCount, Counted, Entry, Record, UNSORTED};
 
 use super::Feed;
 use crate::holder;
 use crate::projects::Projects;
 use crate::session_actions::Runner;
 
-/// The groups dispatch gave the rows that are not started, for the holder to publish.
+/// The groups dispatch gave the open rows, for the holder to publish: a row it started and the
+/// sheet does not mark yet too, or a reader would take it for one no pass has seen.
 pub fn entries(f: &Feed) -> Vec<Entry> {
-    let sorted = |g: &str| matches!(g, READY | BLOCKED | SCHEDULED);
     f.rows
         .iter()
+        .filter(|r| !r.doing())
         .filter_map(|r| {
-            let group = r.group.clone().filter(|g| sorted(&g.group))?;
+            let group = r.group.clone().filter(|g| g.group != UNSORTED)?;
             Some(Entry {
                 project: r.project.clone()?,
                 key: r.id.clone()?,
@@ -85,6 +84,7 @@ pub(super) fn fill(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_core::board_count::{BLOCKED, STARTED};
     use serde_json::json;
     use std::cell::RefCell;
 
@@ -110,15 +110,16 @@ mod tests {
         }
     }
 
-    /// Three open agent rows, one doing, and a human row, with `why` in place of their groups.
+    /// Four open agent rows, one doing, and a human row, with `why` in place of their groups.
     fn unsorted() -> Feed {
         serde_json::from_value(json!({
-            "totals": {"board": {"started": 1, "not_started": 2, "why": "no record here"}},
+            "totals": {"board": {"started": 1, "not_started": 3, "why": "no record here"}},
             "rows": [
                 {"project": "ar", "id": "ar-1", "owner": "agent", "state": "open", "text": "one #size/s"},
                 {"project": "ar", "id": "ar-2", "owner": "agent", "state": "open", "text": "two"},
                 {"project": "ar", "id": "ar-3", "owner": "agent", "state": "doing", "text": "three"},
-                {"project": "ar", "id": "ar-4", "owner": "human", "state": "open", "text": "four"}],
+                {"project": "ar", "id": "ar-4", "owner": "human", "state": "open", "text": "four"},
+                {"project": "ar", "id": "ar-5", "owner": "agent", "state": "open", "text": "five"}],
         }))
         .unwrap()
     }
@@ -129,7 +130,8 @@ mod tests {
         for r in &mut f.rows {
             r.group = match r.id.as_deref() {
                 Some("ar-1") => Some(group(BLOCKED, "ask")),
-                Some("ar-3") => Some(group("started", "")),
+                Some("ar-2") => Some(group(UNSORTED, "")),
+                Some("ar-3" | "ar-5") => Some(group(STARTED, "")),
                 _ => None,
             };
         }
@@ -141,9 +143,9 @@ mod tests {
         let mut p = Projects::default();
         p.set_board(Some(&f));
         assert_eq!(
-            p.board_rows.len(),
-            1,
-            "a started or unsorted row is not sent"
+            (p.board_rows.iter().map(|e| e.key.as_str())).collect::<Vec<_>>(),
+            ["ar-1", "ar-5"],
+            "what the reader places without it is not sent"
         );
         let mut doc = serde_json::to_value(&p).unwrap();
         doc["as_of"] = json!(as_of);
@@ -176,13 +178,19 @@ mod tests {
             board.words().as_deref(),
             Some("0 ready, 1 blocked, 0 scheduled, 1 not sorted yet")
         );
-        assert_eq!((board.started, board.open(), board.why), (1, 3, None));
+        assert_eq!((board.started, board.open(), board.why), (2, 4, None));
         let groups: Vec<_> = (f.rows.iter())
             .map(|r| r.group.as_ref().map(|g| g.group.as_str()))
             .collect();
         assert_eq!(
             groups,
-            [Some(BLOCKED), Some("unsorted"), Some("started"), None]
+            [
+                Some(BLOCKED),
+                Some(UNSORTED),
+                Some(STARTED),
+                None,
+                Some(STARTED)
+            ]
         );
     }
 
@@ -198,7 +206,7 @@ mod tests {
         ] {
             let (f, _) = filled(unsorted(), 1, sent);
             let board = f.totals.unwrap().board.unwrap();
-            assert_eq!((board.not_started, &board.sorted), (2, &None));
+            assert_eq!((board.not_started, &board.sorted), (3, &None));
             let said = board.why.unwrap();
             assert!(said.contains(why), "{said}");
         }

@@ -22,6 +22,8 @@ pub const OWNERS: [&str; 2] = ["human", "agent"];
 pub const TREE: &str = "tree";
 
 /// The feed's wire types, defined once in agent-core: notes-cli writes them, this module reads them.
+use agent_core::board_count::STARTED;
+
 pub use agent_core::board_count::RowGroup;
 pub use agent_core::board_feed::{ProfileTotal, Project, Sprint, Totals};
 
@@ -386,6 +388,11 @@ impl Row {
             .flatten()
     }
 
+    /// In the group dispatch calls started, whatever its sheet says.
+    fn started(&self) -> bool {
+        self.group.as_ref().is_some_and(|g| g.group == STARTED)
+    }
+
     /// Started (`[/]`).
     pub fn doing(&self) -> bool {
         self.state == "doing"
@@ -440,6 +447,8 @@ impl crate::table::Row for Row {
             "priority" => text(&self.priority),
             "project" => some(self.project.as_deref()),
             "owner" => text(self.who()),
+            // Its queue item is live and the sheet does not say so yet: the count has it started.
+            "state" if self.state == "open" && self.started() => text("doing"),
             "state" if self.held() => text("held"),
             // An open row the human parked is no more open work than a held one.
             "state" if self.parked && self.state == "open" => text("parked"),

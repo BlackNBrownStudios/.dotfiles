@@ -1368,6 +1368,16 @@ fn the_agents_chip_matches_the_shared_agent_board_fixture() {
             usize::from(want == "1" && state == "open"),
             "backlog: {l}"
         );
+        // Dispatch started it and the sheet still says open: in no count of rows to start.
+        let begun = Row {
+            group: Some(RowGroup {
+                group: STARTED.into(),
+                ..RowGroup::default()
+            }),
+            ..listed
+        };
+        let still = View::new::<Row>(&q, "", "", "").apply(std::slice::from_ref(&begun));
+        assert_eq!(still.len(), 0, "started: {l}");
         n += 1;
     }
     assert!(n >= 8, "the fixture lost its rows");
