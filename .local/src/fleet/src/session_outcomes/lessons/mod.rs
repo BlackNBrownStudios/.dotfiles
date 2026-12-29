@@ -99,6 +99,14 @@ pub(super) fn sigs(dir: &Path) -> (Vec<Lesson>, bool) {
     (first.into_values().collect(), part)
 }
 
+/// What a `run` reads of the corpus: each lesson's `{sig, since}`, and the note it gives when a lesson
+/// file did not read.
+pub(super) fn run_sigs(dir: &Path) -> (Vec<Value>, Option<String>) {
+    let (lessons, part) = sigs(dir);
+    let note = part.then(|| format!("{PART}, its hits are not counted"));
+    (lessons.iter().map(Lesson::dated).collect(), note)
+}
+
 /// A line's last well-formed sig marker: the text before it, its date and its regex.
 fn marker(line: &str) -> Option<(&str, &str, &str)> {
     line.rmatch_indices("<!-- sig:").find_map(|(at, open)| {

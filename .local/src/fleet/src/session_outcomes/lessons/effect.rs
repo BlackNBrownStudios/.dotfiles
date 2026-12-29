@@ -82,7 +82,12 @@ fn is_window(row: &Value, lesson: &Lesson, window: &str) -> bool {
 /// Scans every whole window of the default length not yet in the cache, for `run`: what it says of the
 /// scan, how many windows it added and whether a lesson file did not read.
 pub fn refresh(env: &Env) -> Result<String, String> {
-    let (lessons, part) = sigs(&super::dir());
+    refresh_in(env, &super::dir())
+}
+
+/// `refresh` over a given lesson corpus.
+pub(super) fn refresh_in(env: &Env, dir: &Path) -> Result<String, String> {
+    let (lessons, part) = sigs(dir);
     let n = scan(env, &lessons, DAYS)?;
     Ok(format!(
         "{n} window(s) scanned{}",

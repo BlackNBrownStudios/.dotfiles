@@ -210,3 +210,33 @@ fn a_cache_that_does_not_read_fails_and_another_projects_window_is_not_this_less
     let got = effect::report_in(&env, &lessons, &BAR, &ask(true)).unwrap_err();
     assert!(got.contains("did not read"), "{got}");
 }
+
+#[test]
+fn a_run_counts_the_lessons_that_read_and_names_the_file_that_did_not() {
+    let (dir, env) = held_fixture("proj");
+    let lessons = dir.0.join("lessons");
+    let killall = r#"{"sig":"(^|[;&|]\\s*)killall\\s","since":"2026-10-10"}"#;
+    let (got, note) = run_sigs(&lessons);
+    assert_eq!(
+        got.iter().map(Value::to_json).collect::<Vec<_>>(),
+        [killall]
+    );
+    assert_eq!(note, None);
+    // now 0: no window is whole, so the scan reads no registry and adds none
+    assert_eq!(
+        effect::refresh_in(&env, &lessons).unwrap(),
+        "0 window(s) scanned"
+    );
+    std::os::unix::fs::symlink(dir.0.join("gone"), lessons.join("a.md")).unwrap();
+    let (got, note) = run_sigs(&lessons);
+    assert_eq!(
+        got.iter().map(Value::to_json).collect::<Vec<_>>(),
+        [killall]
+    );
+    assert_eq!(
+        note.as_deref(),
+        Some("a lesson file did not read, its hits are not counted")
+    );
+    let said = effect::refresh_in(&env, &lessons).unwrap();
+    assert_eq!(said, "0 window(s) scanned, a lesson file did not read");
+}
