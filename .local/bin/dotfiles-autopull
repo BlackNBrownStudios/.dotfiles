@@ -15,7 +15,8 @@
 #   dotfiles-autopull --build <name>...  the installer's builds (build_local_rust_tools): the named tools at
 #                                   the public checkout's HEAD, put in its target/release; it pulls and
 #                                   links nothing, waits for a pass or round that runs, and exits 1 when
-#                                   a named build failed at HEAD or a fleet front's did not end in its budget (build_named)
+#                                   a named build failed at HEAD, a fleet front's did not end in its budget, or an after build
+#                                   gave way to a staged build in each of its rounds (build_named)
 #   dotfiles-autopull --flight-secs print the longest a fetched merge waits for a pass to check it out:
 #                                   the lock wait, then that pass's builds, and the builds of the pass
 #                                   it may give way to, before the fast-forward; the grace
@@ -686,6 +687,7 @@ build_at() {
       CUT=1
     elif [ "$rc" -ge 75 ] && [ "$rc" -le 77 ]; then
       announce "~: $(round_end_why "$rc" "$bins")"
+      [ "$rc" -ne 77 ] || YIELDED=1
       return 0
     else
       printf '%s %s %s\n' "$rev" "$rel" "$bins" >>"$BUILD_TREE/failed"
@@ -871,9 +873,10 @@ restart_built() {
 # pass let the pass lock go. Each build gets AFTER_SECS, a guard on a hung one, so a slow host finishes
 # the build a fleet change needs instead of cutting it at the pass's budget and starting it over. A build
 # the pass's own staged round failed at this head ($BUILD_DIR/failed) is not tried or said again. A round that put
-# a binary in place runs the agentctl reload a pass skips while a front has none (attach_timers).
+# a binary in place runs the agentctl reload a pass skips while a front has none (attach_timers). Returns 77 when
+# a build gave way to a staged build (YIELDED), so --build knows its names are not built yet (after_named).
 after_round() {
-  local rev BUILT='' REBUILT='' BUILD_TREE="$BUILD_DIR/after"
+  local rev BUILT='' REBUILT='' YIELDED='' BUILD_TREE="$BUILD_DIR/after"
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || return 0
   rm -f "$BUILD_TREE/failed"
   [ ! -f "$BUILD_DIR/failed" ] || { mkdir -p "$BUILD_TREE" && cp "$BUILD_DIR/failed" "$BUILD_TREE/failed"; }
@@ -883,6 +886,8 @@ after_round() {
   relink_moved
   restart_built < <(rust_targets "$rev" after)
   [ -z "$REBUILT" ] || attach_timers
+  [ -z "$YIELDED" ] || return 77
+  return 0
 }
 
 # after_build -> what after_round says, run as a child under after.lock once the pass let the pass lock
@@ -890,33 +895,26 @@ after_round() {
 # the request's stamp ($CACHE_DIR/after-asked) is newer than the start of the last full round that ended
 # ($CACHE_DIR/after-served), so the running one goes round once more and builds the head this pass moved
 # to; no request waits on the lock. A missing or failing flock runs the round here. A work machine builds
-# no fleet crate in a pass. --build waits for a running round instead. Its round builds only
-# its names and so serves no request: one a pass made before or during it gets a full round next.
+# no fleet crate in a pass. --build runs its own rounds (after_named) and serves no request.
 after_build() {
-  local f="$CACHE_DIR/after-asked" served="$CACHE_DIR/after-served" started asked last rc wait=(-n)
-  if [ -n "$BUILD_NAMES" ]; then wait=(); elif [ -n "$WORK" ]; then return 0; fi
+  local f="$CACHE_DIR/after-asked" served="$CACHE_DIR/after-served" started asked rc
+  [ -z "$WORK" ] || return 0
   mkdir -p "$CACHE_DIR" 2>/dev/null
-  [ -n "$BUILD_NAMES" ] || write_stamp "$f" "$(date +%s%N)"
+  write_stamp "$f" "$(date +%s%N)"
   command -v flock >/dev/null 2>&1 || { after_round; return 0; }
   while :; do
     started=$(date +%s%N)
-    DOTFILES_AUTOPULL_BUILD_NAMES="$BUILD_NAMES" flock -o ${wait[@]+"${wait[@]}"} -E 75 "$CACHE_DIR/after.lock" bash "${BASH_SOURCE[0]}" --after-round
+    DOTFILES_AUTOPULL_BUILD_NAMES='' flock -o -n -E 75 "$CACHE_DIR/after.lock" bash "${BASH_SOURCE[0]}" --after-round
     rc=$?
     case $rc in
-      0) ;;
+      0 | 77) ;; # a round that gave way: the pass that stopped it asks for the next one
       75) return 0 ;;
       *) after_round; return 0 ;;
     esac
     asked=$(cat "$f" 2>/dev/null)
     # A full round goes by its own start, never the file read back: one it cannot write would loop it.
-    if [ -z "$BUILD_NAMES" ]; then
-      write_stamp "$served" "$started"
-      last=$started
-    else
-      last=$(cat "$served" 2>/dev/null) || last=0
-    fi
-    [[ "$asked" =~ ^[0-9]+$ && "$last" =~ ^[0-9]+$ ]] && [ "$asked" -gt "$last" ] || return 0
-    BUILD_NAMES='' wait=(-n)
+    write_stamp "$served" "$started"
+    [[ "$asked" =~ ^[0-9]+$ ]] && [ "$asked" -gt "$started" ] || return 0
   done
 }
 
@@ -1145,9 +1143,15 @@ held_checkout() {
 # pass's lock marker and waiting place behind, so it queues as any other request does (code review, hc-2234).
 backstop() {
   gave_way || held_checkout || return 0
+  request_pass || log "~: left the checkout behind, and the backstop request did not start; the next landing or shell pass moves it"
+}
+
+# request_pass -> a detached --now request for the public checkout, as agent-land files one, free of this process's
+# lock marker, waiting place, ask time and --build's names and failed record, so it queues as any other request does.
+request_pass() {
   env -u DOTFILES_AUTOPULL_LOCKED -u DOTFILES_AUTOPULL_BG -u DOTFILES_AUTOPULL_ASKED \
-    bash "${BASH_SOURCE[0]}" --now "${REPOS[0]}" --bg >/dev/null 2>&1 8>&- ||
-    log "~: left the checkout behind, and the backstop request did not start; the next landing or shell pass moves it"
+    -u DOTFILES_AUTOPULL_BUILD_NAMES -u DOTFILES_AUTOPULL_FAILED_OUT \
+    bash "$AUTOPULL_SELF" --now "${REPOS[0]}" --bg >/dev/null 2>&1 8>&-
 }
 
 # restore_no_work <checkout> <name> <refused merge output> -> succeeds when it restored every file
@@ -1381,7 +1385,7 @@ pulled_since() {
 }
 
 # The after round, as after_build runs it under after.lock.
-[ "${1:-}" != --after-round ] || { after_round; exit 0; }
+[ "${1:-}" != --after-round ] || { after_round; exit; }
 [ "${1:-}" != --staged-round ] || { staged_round; exit; }
 
 if [ "${1:-}" = --build ]; then
