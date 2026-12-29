@@ -76,19 +76,9 @@ pub(super) struct PartRow {
     noted: bool,
 }
 
-/// `notes <args>` run: its exit, stdout and stderr. A test's held script answers it in place (test_util::calls), so a
-/// landing under test never writes a real board.
-fn notes_ran(args: &[&str]) -> (i32, String, String) {
-    #[cfg(test)]
-    if let Some(r) = crate::test_util::calls::answer("notes", &crate::call::strs(args)) {
-        return (r.rc, r.out, r.err);
-    }
-    run(Command::new("notes").args(args))
-}
-
 /// `notes <args>`: its exit and both streams.
 pub(super) fn notes(args: &[&str]) -> (i32, String) {
-    let (rc, out, err) = notes_ran(args);
+    let (rc, out, err) = run(Command::new("notes").args(args));
     let both = [out, err]
         .into_iter()
         .filter(|s| !s.is_empty())
@@ -111,7 +101,7 @@ pub(super) fn close_failed(rc: i32, ids: &[String]) -> Option<String> {
 /// `notes board --json <args>` read, None when it failed.
 pub(super) fn board(args: &[&str]) -> Option<Value> {
     let words: Vec<&str> = ["board", "--json"].iter().chain(args).copied().collect();
-    let (rc, out, _) = notes_ran(&words);
+    let (rc, out, _) = run(Command::new("notes").args(words));
     (rc == 0).then(|| json::parse(&out)).flatten()
 }
 
