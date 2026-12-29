@@ -441,6 +441,139 @@ mod tests {
     }
 
     #[test]
+    fn runnable_urgent_counts_only_urgent_items_a_start_would_take() {
+        let now = 1_800_000_000;
+        let old = clock::utc_z(now - 3 * 3600);
+        let it = |slug: &str, prio: &str, extra: &str| {
+            js(&format!(
+                r#"{{"slug":"{slug}","priority":"{prio}","agent":"claude","queued":"{old}"{extra}}}"#
+            ))
+        };
+        let read = |q: &[Value]| {
+            let kept = super::locks::split(q, &[], &Default::default(), |_| None).kept;
+            obj(runnable(&kept, now, DISPATCH_ASK_FRESH_H as f64).unwrap())
+        };
+        let field = |doc: &str, k: &str| js(doc).at(k).to_json();
+        let mut q = vec![
+            it("urgent-ok", "urgent", ""),
+            it("urgent-chained", "urgent", r#","hold":"after never-done""#),
+            it("high-a", "high", ""),
+            it("high-b", "high", ""),
+            it("urgent-gateway", "urgent", ""),
+        ];
+        q[4].put("agent", Value::Str("opencode".into()));
+        let doc = read(&q);
+        let three_h = (3 * 3600).to_string();
+        assert_eq!(
+            [
+                "runnable_urgent",
+                "runnable_high",
+                "oldest_urgent_s",
+                "oldest_high_s"
+            ]
+            .map(|k| field(&doc, k)),
+            ["2", "2", three_h.as_str(), three_h.as_str()],
+            "{doc}"
+        );
+        // No urgent item a start would take: none counted and no age, not the high ones' age.
+        q.retain(|i| !matches!(i.at("slug").as_str(), Some("urgent-ok" | "urgent-gateway")));
+        let doc = read(&q);
+        assert_eq!(
+            [
+                "runnable_urgent",
+                "runnable_high",
+                "oldest_urgent_s",
+                "oldest_high_s"
+            ]
+            .map(|k| field(&doc, k)),
+            ["0", "2", "null", three_h.as_str()],
+            "{doc}"
+        );
+        // A fresh ask counts as urgent and not as high, since it runs now as one does (runs_now, ar-3468).
+        let today = &clock::utc_z(now)[..10];
+        let high_a = q
+            .iter_mut()
+            .find(|i| i.at("slug").as_str() == Some("high-a"));
+        let high_a = high_a.unwrap();
+        high_a.put("asked", Value::Str(today.into()));
+        high_a.put("tags", Value::Str("requested".into()));
+        let doc = read(&q);
+        assert_eq!(
+            ["runnable_urgent", "runnable_high"].map(|k| field(&doc, k)),
+            ["1", "1"],
+            "{doc}"
+        );
+    }
+
+    #[test]
+    fn board_projects_is_each_projects_open_rows_shipped_and_days_left() {
+        let b = js(r#"{"today":"2026-11-30","totals":{"open":5,"agent":4},
+          "rows":[{"owner":"agent","project":"ops","state":"open","filed":"2026-11-30","since":null},
+                  {"owner":"agent","project":"ops","state":"doing","filed":null,"since":"2026-11-20"},
+                  {"owner":"agent","project":"game","state":"open","filed":null,"since":"2026-11-01"},
+                  {"owner":"agent","project":null,"state":"open"},
+                  {"owner":"human","project":"ops","state":"open","filed":"2026-11-30"}],
+          "done":[{"owner":"agent","project":"ops","state":"done","filed":"2026-11-30","closed":"2026-11-30","prs":["o/r#1"]},
+                  {"owner":"agent","project":"ops","state":"done","filed":null,"since":"2026-11-10","closed":"2026-11-24","prs":["o/r#2"]},
+                  {"owner":"agent","project":"ops","state":"done","closed":"2026-11-30","prs":[],"dup":"ops-1"},
+                  {"owner":"human","project":"game","state":"done","closed":"2026-11-30","prs":["o/r#3"]}]}"#);
+        let doc = js(&obj(board(&b)));
+        assert_eq!(
+            doc.at("board_projects").to_json(),
+            r#"{"-":{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null},"game":{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null},"ops":{"open":2,"filed_today":2,"closed_today":1,"closed_7d":2,"days_left":7}}"#
+        );
+        let open: f64 = match doc.at("board_projects") {
+            Value::Obj(kv) => kv.iter().filter_map(|(_, p)| p.at("open").as_f64()).sum(),
+            _ => 0.0,
+        };
+        assert_eq!(Some(open), doc.at("board_agent").as_f64());
+        // No row shipped in the window: days_left is null, the counts stay.
+        let b = js(
+            r#"{"today":"2026-11-30","totals":{"open":1,"agent":1},"rows":[{"owner":"agent","project":"ops","state":"open"}],"done":[{"owner":"agent","project":"ops","state":"done","closed":"2026-11-28","prs":[]}]}"#,
+        );
+        assert_eq!(
+            js(&obj(board(&b))).at("board_projects").at("ops").to_json(),
+            r#"{"open":1,"filed_today":0,"closed_today":0,"closed_7d":0,"days_left":null}"#
+        );
+        // NEGATIVE CONTROL: no `today` (an older notes) leaves the key out, so a reader shows -, never 0.
+        let b = js(
+            r#"{"totals":{"open":1,"agent":1},"rows":[{"owner":"agent","project":"ops","state":"open"}]}"#,
+        );
+        assert_eq!(obj(board(&b)), r#"{"board_agent":1}"#);
+    }
+
+    #[test]
+    fn sprints_is_one_object_per_open_sprint() {
+        let b = js(
+            r#"{"today":"2026-11-27","totals":{"open":4,"agent":2},"sprints":[
+          {"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30","opened":"2026-11-25","queued":false,"uncommitted":["gm-9"],"tasks":[]},
+          {"project":"web","version":"v2","committed":3,"done":0,"due":"2026-12-10","opened":"2026-12-01","queued":true,"uncommitted":[],"tasks":[]},
+          {"project":"ops","version":"v3","committed":1,"done":1,"due":null,"opened":"2026-11-20","queued":false,"uncommitted":[],"tasks":[]}]}"#,
+        );
+        assert_eq!(
+            js(&obj(board(&b))).at("sprints").to_json(),
+            r#"[{"project":"game","version":"v1","size":5,"rows_in":1,"rows_out":2,"opened":"2026-11-25","due":"2026-11-30","days_left":3},{"project":"ops","version":"v3","size":1,"rows_in":0,"rows_out":1,"opened":"2026-11-20","due":null,"days_left":null}]"#
+        );
+        // No `today`, or a due day that is not a plain date, costs only that sprint's days_left: the totals stay.
+        let b = js(
+            r#"{"totals":{"open":4,"agent":2},"sprints":[{"project":"game","version":"v1","committed":5,"done":2,"due":"2026-11-30T10:00","opened":"2026-11-25","queued":false,"uncommitted":[],"tasks":[]}]}"#,
+        );
+        let doc = js(&obj(board(&b)));
+        assert_eq!(
+            [
+                doc.at("board_agent"),
+                doc.at("sprints").items()[0].at("size"),
+                doc.at("sprints").items()[0].at("days_left")
+            ]
+            .map(Value::to_json),
+            ["2", "5", "null"]
+        );
+        // NEGATIVE CONTROL: a board without sprints leaves the key out: a reader shows -, never 0.
+        let b = js(r#"{"today":"2026-11-27","totals":{"open":4,"agent":2}}"#);
+        assert_eq!(obj(board(&b)), r#"{"board_agent":2}"#);
+    }
+
+    #[test]
     fn the_rooms_hold_is_a_flag_a_gate() {
         let kv = room_fields(&js(r#"{"units_max":5,"held_kind":"pace"}"#));
         let on = |k: &str| kv.iter().find(|(n, _)| n == k).unwrap().1.to_json();
