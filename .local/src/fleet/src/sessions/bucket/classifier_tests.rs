@@ -1102,3 +1102,5 @@ fn self_wait_reads_a_tail_pid_on_another_process_as_an_event_wait_and_the_row_st
         "LANDED PR #875 merged, tree clean, next phase: x, background shell is not a gate or test"
     );
 }
+
+mod items;
