@@ -19,19 +19,6 @@ pub fn need<'a>(c: &'a Call, flag: &str) -> Result<&'a str, String> {
 }
 
 impl Call {
-    /// Refuses any number of words but `n`.
-    pub fn takes_words(&self, n: usize) -> Result<(), String> {
-        if self.words.len() == n {
-            Ok(())
-        } else {
-            Err(format!(
-                "{} takes {n} word(s), got {}",
-                self.op,
-                self.words.len()
-            ))
-        }
-    }
-
     /// `switches` are the flags that take no value. A bare `--` ends the flags: every argument after
     /// it is a word, so a text that opens with `--` is not read as one.
     pub fn parse(args: &[String], switches: &[&str]) -> Result<Call, String> {
@@ -94,6 +81,15 @@ impl Call {
         std::fs::read(path)
             .map(|b| String::from_utf8_lossy(&b).into_owned())
             .map_err(|e| format!("{}: {label}: {e}", self.op))
+    }
+}
+
+/// Refuses any number of words but `n`.
+pub fn takes_words(c: &Call, n: usize) -> Result<(), String> {
+    if c.words.len() == n {
+        Ok(())
+    } else {
+        Err(format!("{} takes {n} word(s), got {}", c.op, c.words.len()))
     }
 }
 

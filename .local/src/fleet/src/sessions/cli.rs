@@ -37,7 +37,7 @@ use super::pass::Pass;
 use super::runs;
 use super::{collect, driver, gitfacts, health, items, proof};
 use super::{probes, tick, verbs, waits};
-use crate::call::{emit, front, need, Call};
+use crate::call::{emit, front, need, takes_words, Call};
 use crate::hosts;
 use crate::json;
 use std::path::Path;
@@ -66,7 +66,7 @@ fn between(c: &Call, lo: usize, hi: usize) -> Result<(), String> {
 
 /// Exactly `n` words, as an array.
 fn words<const N: usize>(c: &Call) -> Result<[&str; N], String> {
-    c.takes_words(N)?;
+    takes_words(c, N)?;
     Ok(std::array::from_fn(|i| c.words[i].as_str()))
 }
 
@@ -97,7 +97,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         }
         "publish" => {
             only(c, &["--state"])?;
-            c.takes_words(0)?;
+            takes_words(c, 0)?;
             driver::publish::all(Path::new(need(c, "--state")?), &hosts::roster_text());
             Ok(0)
         }
@@ -138,7 +138,7 @@ fn pass_of<'a>(c: &'a Call, conf: &'a Conf) -> Result<Pass<'a>, String> {
 
 fn collect_op(c: &Call, conf: &Conf) -> Result<i32, String> {
     only(c, &["--cache", "--close-self"])?;
-    c.takes_words(0)?;
+    takes_words(c, 0)?;
     let me = c.flag("--close-self").unwrap_or_default();
     let cfg = conf.collect(need(c, "--cache")?, me)?;
     collect::run(&cfg, &mut std::io::stdout().lock())?;
@@ -280,7 +280,7 @@ fn health_op(c: &Call, conf: &Conf) -> Result<i32, String> {
         return Ok(0);
     }
     only(c, &[])?;
-    c.takes_words(0)?;
+    takes_words(c, 0)?;
     let (runs, rules) = (c.stdin_text()?, conf.rules()?);
     crate::call::put(&match c.op.as_str() {
         "main-state" => health::main_state(&runs, rules.partial, rules.stale_hours)?,
@@ -295,7 +295,7 @@ fn runs_op(c: &Call, conf: &Conf) -> Result<i32, String> {
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
     match c.op.as_str() {
         "branch-runs" => {
-            c.takes_words(2)?;
+            takes_words(c, 2)?;
             match runs::branch_runs(&p, w(0), w(1)) {
                 Ok(text) => emit(text.trim_end()),
                 Err(rc) => return Ok(rc),
