@@ -75,7 +75,6 @@ fn why(c: &Ctx) -> Gate<Option<String>> {
         // gate: al-validate-gate
         fail("validate", format!("could not read #{pr}'s changed files ({e}), so whether its work is critical is unknown; re-run"))
     })?;
-    protected(c)?;
     let policy = judge::conf(
         "PROMPT",
         &format!("{}/../../.config/agent-ask/policy.md", c.land_bin),
@@ -103,7 +102,7 @@ fn why(c: &Ctx) -> Gate<Option<String>> {
 
 /// A PR that changes a file `.config/agent-ask/protected-files.md` names merges only on the human's own yes, whatever
 /// else holds it (`land/protected.rs`, which posts the ask).
-fn protected(c: &Ctx) -> Gate {
+pub fn protected(c: &Ctx) -> Gate {
     let list = format!("{}/../../.config/agent-ask/protected-files.md", c.land_bin);
     let project = c.of("project");
     let mut flags = vec!["--base", &c.base, "--remote", &c.remote];

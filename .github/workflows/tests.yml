@@ -1471,8 +1471,8 @@ jobs:
   # A fix's new or changed bats tests must fail on the merge base for the bug's reason
   # (tests/fail-before.sh, whose header holds the rule). It checks a pull request whose title type
   # is fix and whose diff adds or changes a tests/unit or tests/integ file. The image job decides
-  # that (its fail-before output); otherwise it skips and the gate reads the skip as passed. After a retitle, rerun the whole run (`gh run rerun <id>`): a --failed rerun
-  # reuses the image job's answer.
+  # that (its fail-before output); otherwise it skips and the gate reads the skip as passed. After a retitle, rerun the whole run
+  # (`gh run rerun <id>  # retitle: <old> -> <new>`, the form the hand-methods guard allows): a --failed rerun reuses the image job's answer.
   # A changed file that reads NOTES_BIN skips without a built notes, which reads as skipped on the
   # base and turns a real fix red (ar-7956). The image job flags such a pull request
   # (fail-before-notes); the job then takes the rust stage as its job container, restores or builds

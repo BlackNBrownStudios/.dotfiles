@@ -34,6 +34,7 @@ pub const GATES: &[&str] = &[
     "quarantine",
     "shape",
     "subtract",
+    "deploy-cmd",
     "dups",
     CHECKS,
     "overlay",
@@ -41,6 +42,12 @@ pub const GATES: &[&str] = &[
     "second-review",
     "redmain",
 ];
+
+/// The gate that, when in the order, leads it: it runs when the landing owns its item, on a merged PR too.
+pub const LEADS: &str = "split";
+
+/// The facts a gate's `when` may read: what agent-land knows before its first gate.
+pub const GATE_FACTS: &[&str] = &["project", "tier", "forge"];
 
 /// The gates no definition may drop, or run only when a rule matches: each is run on the head that
 /// merges, so each comes after [`CHECKS`].
@@ -193,9 +200,37 @@ pub struct Gates {
     pub when: BTreeMap<String, When>,
 }
 
+/// What a rule is judged on. A fact with no value holds for no list that names it.
+#[derive(Clone, Debug, Default)]
+pub struct Facts {
+    pub project: Option<String>,
+    pub tier: Option<u8>,
+    pub forge: Option<Forge>,
+}
+
 impl When {
     pub fn is_empty(&self) -> bool {
         *self == When::default()
+    }
+
+    /// The facts the rule names, by their field names.
+    pub fn reads(&self) -> Vec<String> {
+        match serde_json::to_value(self) {
+            Ok(Value::Object(m)) => m.keys().cloned().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether the rule holds on `f`. It reads only [`GATE_FACTS`]; the validator refuses a gate's rule
+    /// that names any other.
+    pub fn holds(&self, f: &Facts) -> bool {
+        fn has<T: PartialEq>(list: &Option<Vec<T>>, v: Option<&T>) -> bool {
+            list.as_ref()
+                .is_none_or(|l| v.is_some_and(|v| l.contains(v)))
+        }
+        has(&self.project, f.project.as_ref())
+            && has(&self.tier, f.tier.as_ref())
+            && has(&self.forge, f.forge.as_ref())
     }
 
     /// Reads the stage's verdict and nothing else.
@@ -540,6 +575,11 @@ fn gates(g: &Gates) -> Result<(), String> {
     if let Some(n) = repeated(before).or(repeated(after)) {
         return Err(format!("{n} runs twice on one side of {CHECKS}"));
     }
+    if g.order.iter().skip(1).any(|n| n == LEADS) {
+        return Err(format!(
+            "{LEADS} runs when the item is owned, so it comes first or not at all"
+        ));
+    }
     if let Some(n) = REQUIRED.iter().find(|n| after.iter().all(|a| a != *n)) {
         return Err(format!("{n} is required after {CHECKS}"));
     }
@@ -550,9 +590,17 @@ fn gates(g: &Gates) -> Result<(), String> {
         if !g.order.contains(n) {
             return Err(format!("{n} has a when and is not in the order"));
         }
-        if w.is_empty() || w.verdict.is_some() {
+        if w.is_empty() {
+            return Err(format!("{n}: its when names no fact"));
+        }
+        if let Some(f) = w
+            .reads()
+            .into_iter()
+            .find(|f| !GATE_FACTS.contains(&f.as_str()))
+        {
             return Err(format!(
-                "{n}: a gate's when reads a fact other than verdict"
+                "{n}: a gate's when reads only {}, not {f}",
+                GATE_FACTS.join(", ")
             ));
         }
         if let Some(e) = w.fault() {
