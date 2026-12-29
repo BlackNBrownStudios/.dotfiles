@@ -20,7 +20,6 @@
 //!   pass's /proc snapshot at prefix S, or with `--wait J` a worker's wait), `live-wait --snap S --wait
 //!   J -- CWD CPID`; over transcript TX: `watched-gate [--cwd D] -- TX`; `self-wait -- PID`. A
 //!   transcript that is `-`, empty or unreadable reads no task and no wake.
-//! - The wakes (wakes): `pending-wakes -- TX SINCE NOW`.
 //! - A row's item reads, queue lines on stdin: `carried-by -- SID ANSWER ME`, `pr-owner --fields F --
 //!   CLONE XR PR OWN SID ME`; and `plan-facts --store S --cache C -- HOST SLUGS STARTED PLAN INPLAN` (the
 //!   row's plan, its counts, phases word and phase list, merged with a queued copy; `\x1f`-separated).
@@ -47,7 +46,7 @@ use super::conf::Conf;
 use super::pass::Pass;
 use super::runs;
 use super::{collect, driver, git, gitfacts, handed, handoffs, health, items, own_prs, proof};
-use super::{probes, tick, verbs, waits, wakes};
+use super::{probes, tick, verbs, waits};
 use crate::call::{emit, front, need, Call};
 use crate::clock::now;
 use crate::hosts;
@@ -121,7 +120,6 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             waits::self_wait(pid).iter().for_each(emit);
             Ok(0)
         }
-        "pending-wakes" => wakes_op(c),
         "publish" => {
             only(c, &["--state"])?;
             exactly(c, 0)?;
@@ -292,25 +290,6 @@ fn items_op(c: &Call) -> Result<i32, String> {
                 need(c, "--store")?,
                 cache,
             ));
-        }
-        op => return Err(format!("no op {op}")),
-    }
-    Ok(0)
-}
-
-/// The wake reads. NOW is an epoch; one that is not a number reads no wake.
-fn wakes_op(c: &Call) -> Result<i32, String> {
-    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
-    let now = || w(2).trim().parse::<f64>().ok().filter(|n| n.is_finite());
-    match c.op.as_str() {
-        "pending-wakes" => {
-            only(c, &[])?;
-            exactly(c, 3)?;
-            if let (Some(tx), Some(now)) = (probes::transcript(w(0)), now()) {
-                for l in wakes::pending_wakes(&tx, w(1), now) {
-                    emit(&l);
-                }
-            }
         }
         op => return Err(format!("no op {op}")),
     }

@@ -112,7 +112,6 @@ pr_owner() { fs store pr-owner --fields pr -- "$2" "$3" "$4" - "${5:-}" "${6:-}"
 live_wait() { fs store live-wait --snap "${PROC_SNAP:-}" --wait "${3:-}" -- "$1" "${2:-0}"; }
 watched_gate() { fs store watched-gate --cwd "${2:-}" -- "$1"; }
 self_wait() { fs store self-wait -- "$1"; }
-pending_wakes() { fs store pending-wakes -- "$@"; }
 
 # in_pass <op> <word>...: an op over a pass, its scratch dir $CACHE; CLOSE_SELF names a `close --self` pass.
 in_pass() { fs store "$1" --cache "${CACHE:-}" --close-self "${CLOSE_SELF:-}" -- "${@:2}"; }
@@ -473,9 +472,7 @@ killed_gate_transcript() {
 JSONL
 }
 
-# pending_wakes <transcript> <start epoch|-> <now epoch>: what will wake the session by itself, read from the
-# shapes Claude Code writes (probed 2026-11-20 for ar-3598): a tool_result line with its toolUseResult, the
-# assistant tool_use of ScheduleWakeup, the <task-notification> and the TaskStop result that end a Monitor.
+# result_line: a tool_result line with its toolUseResult, the shape Claude Code writes (probed 2026-11-20 for ar-3598).
 result_line() {   # <ts> <result text> <toolUseResult json>
   # bounded: a test fixture value
   jq -nc --arg ts "$1" --arg c "$2" --argjson r "$3" '{type: "user", timestamp: $ts, toolUseResult: $r, message: {content: [{type: "tool_result", tool_use_id: "t", content: $c}]}}'

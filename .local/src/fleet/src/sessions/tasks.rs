@@ -315,11 +315,7 @@ mod tests {
     fn resume_killed_gate_names_the_newest_notices_first_killed_gate_or_test_until_any_gate_runs() {
         // ar-1902, by the shipped conf. The row it makes: fleet_sessions_waits.bats "a resume that
         // killed its background gate is STALLED with its own fact until the gate runs again".
-        let conf = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../.config/agent-panel/time-use.conf"
-        ))
-        .unwrap();
+        let conf = std::fs::read_to_string(crate::test_util::TIME_USE_CONF).unwrap();
         let at = |g: &str| Some((g.to_string(), "2026-11-12T15:43".to_string()));
         let run = killed_gate("scripts/test/run.sh --filter Playground.PlayTests.OutfitsPlayTests");
         assert_eq!(

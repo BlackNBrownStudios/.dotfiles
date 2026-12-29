@@ -405,7 +405,7 @@ fn tail_wait(up: &HashMap<String, String>, p: &str, a: &[String], root: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use crate::test_util::{write, Scratch, TIME_USE_CONF};
 
     const GATES: &str = "gate-and-land.sh|ci-gate.sh|gate-line.py --recheck|agent-land";
 
@@ -543,12 +543,6 @@ mod tests {
         assert_eq!(live_wait(&p(&["cat gate-test-run"]), GATES, c), None);
     }
 
-    /// The shipped time-use.conf, as the panel and fleet-sessions read it.
-    const SHIPPED: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../.config/agent-panel/time-use.conf"
-    );
-
     /// `(pid, argv)` pairs from argv texts, each ending in the space a /proc cmdline read leaves.
     fn argvs(cmds: &[&str]) -> Vec<(String, String)> {
         cmds.iter()
@@ -598,7 +592,7 @@ mod tests {
             ),
             ("bash scripts/preview-gate.sh --no-e2e", "gate"),
         ] {
-            assert_eq!(wait_of(&[argv], GATES, SHIPPED), Some(want), "{argv}");
+            assert_eq!(wait_of(&[argv], GATES, TIME_USE_CONF), Some(want), "{argv}");
         }
         // ar-3521, 2026-11-18: the short lines (bats, make test, gh pr view) matched as a substring of
         // any command line, so `vim x.bats` and `grep make test` read as a test run
@@ -609,7 +603,7 @@ mod tests {
             "less pytest.log",
             "vim scripts/test/run.sh",
         ] {
-            assert_eq!(wait_of(&[argv], GATES, SHIPPED), None, "{argv}");
+            assert_eq!(wait_of(&[argv], GATES, TIME_USE_CONF), None, "{argv}");
         }
         for (argv, want) in [
             ("bats x.bats", "test"),
@@ -620,7 +614,7 @@ mod tests {
             ("node vitest run", "test"),
             ("env gh-run-wait 12 checks", "gate"),
         ] {
-            assert_eq!(wait_of(&[argv], GATES, SHIPPED), Some(want), "{argv}");
+            assert_eq!(wait_of(&[argv], GATES, TIME_USE_CONF), Some(want), "{argv}");
         }
     }
 
