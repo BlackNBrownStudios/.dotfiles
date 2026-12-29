@@ -115,9 +115,7 @@ fn prompt(args: &[String]) -> (String, Vec<String>) {
 /// A file holding `text`, already unlinked, to stand as a process's stdin (as bash's `<<<` does).
 fn input(text: &str) -> std::io::Result<std::fs::File> {
     let dir = std::env::temp_dir();
-    let at = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
+    let at = crate::clock::nanos();
     let path = dir.join(format!("agentctl-run.{}.{at}", std::process::id()));
     let mut f = std::fs::OpenOptions::new()
         .read(true)

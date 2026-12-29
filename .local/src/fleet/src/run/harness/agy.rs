@@ -113,9 +113,7 @@ pub(super) fn sandbox(profile: &Value) -> Result<Held, String> {
                 crate::sandbox::agy_bin()
             )
         })?;
-    let nonce = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
+    let nonce = crate::clock::nanos();
     let file = runs.join(format!("srt-run.{}.{nonce}", std::process::id()));
     std::fs::write(&file, settings.to_json())
         .map_err(|_| format!("no settings file in {}", runs.display()))?;

@@ -105,7 +105,7 @@ impl Scratch {
         let dir = Scratch(std::env::temp_dir().join(format!(
             "agentctl-raw.{}.{}",
             std::process::id(),
-            nonce()
+            crate::clock::nanos()
         )));
         std::fs::DirBuilder::new().mode(0o700).create(&dir.0)?;
         std::fs::OpenOptions::new()
@@ -188,12 +188,6 @@ fn chat(input: &str) -> (i32, String) {
     }
     let resp = std::fs::read_to_string(dir.0.join("out")).unwrap_or_default();
     reply(&code, resp.trim_end_matches('\n'), &key)
-}
-
-fn nonce() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos())
 }
 
 /// The route's base URL, its key and the request body, or the exit a refusal takes.
