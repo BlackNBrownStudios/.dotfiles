@@ -133,11 +133,7 @@ kpi_now() {
   kpi_json "$1" "$(cat "$PAR/counts")" "$(cat "$PAR/live")"
 }
 
-# kpi_lines -> the bars of KPI_THRESHOLDS as name=value lines, each under its live kpi.<name> setting (agent-core settings kpi-lines): the one
-# reading of them; nothing for an unreadable file, so a caller keeps its no-bars path
-kpi_lines() { agent-core settings kpi-lines "$KPI_THRESHOLDS"; }
-
-# kpi_limits -> the bars as one object (kpi_lines | store kv-json), {} when KPI_THRESHOLDS is unreadable: what each store op's --limits reads
+# kpi_limits -> the bars as one object (the name=value lines of KPI_THRESHOLDS, its one home, through store kv-json), {} when KPI_THRESHOLDS is unreadable: what each store op's --limits reads
 kpi_limits() { bench_store kpi-limits; }
 
 effect_lines() { cat "$EFFECT" 2>/dev/null || true; }
@@ -169,7 +165,7 @@ watch_since() { bench_store triage-watch-since --watch-state "$TRIAGE_WATCH_STAT
 failed_units() { bench_store failed-units; }
 # triage_rows -> the runner, failed-unit (less TRIAGE_GONE's) and watch rows: key, text and priority
 triage_rows() { TRIAGE_GONE=${TRIAGE_GONE:-} bench_store triage-rows; }
-# log_lines and triage_log_rows -> the error lines of the runs of the last TRIAGE_LOG_HOURS and their rows; in a triage pass (TRIAGE_LOG_READ set) from its one read, TRIAGE_LOG_LINES
+# log_lines and triage_log_rows -> the error lines of the runs of the last 24 hours and their rows; in a triage pass (TRIAGE_LOG_READ set) from its one read, TRIAGE_LOG_LINES
 log_lines() { bench_store log-lines ${TRIAGE_LOG_READ:+--read "$TRIAGE_LOG_READ"} <<<"${TRIAGE_LOG_LINES:-}"; }
 triage_log_rows() { bench_store log-rows ${TRIAGE_LOG_READ:+--read "$TRIAGE_LOG_READ"} <<<"${TRIAGE_LOG_LINES:-}"; }
 # bench_red_items <epoch> -> the cc:red_now items red now and TRIAGE_WATCH_AFTER ago; rc 1 when unread

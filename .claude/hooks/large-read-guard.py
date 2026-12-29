@@ -152,4 +152,4 @@ def decide(data):
 
 
 if __name__ == "__main__":
-    hooklib.run(decide, "large-read-guard")
+    hooklib.run(decide)

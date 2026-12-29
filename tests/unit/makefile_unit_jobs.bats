@@ -62,7 +62,7 @@ dry_run() {
   assert_equal "$(grep -c -- '/bin/true' <<<"$output")" 1
 }
 
-# ar-9862: UI_FILES is the ui files the picks job picked; unset or blank, the ui tier runs every file.
+# ar-9862: UI_FILES names the ui files to run; unset or blank, the ui tier runs every file.
 @test "test-ui-inner runs the UI_FILES it is given, and every ui file with none" {
   run dry_run test-ui-inner UI_FILES="ui/a.bats ui/b.bats"
   assert_success

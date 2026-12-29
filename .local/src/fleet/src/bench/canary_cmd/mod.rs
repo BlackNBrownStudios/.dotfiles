@@ -130,7 +130,8 @@ impl Env {
             })
             .into(),
             queue: Queue::from_env(),
-            timeout: or("BENCH_CANARY_TIMEOUT", || "900".into()),
+            // seconds an oracle may run
+            timeout: "900".into(),
             wrap: var("BENCH_CANARY_WRAP"),
             harness: var("BENCH_CANARY_HARNESS"),
             model: var("BENCH_CANARY_MODEL"),

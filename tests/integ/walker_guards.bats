@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# walker-guards.py: the Bash guards (forge, checkout, release, scratch-rm, empty-var, gh-login, host-power, remote-build,
+# walker-guards.py: the Bash guards (forge, checkout, release, scratch-rm, empty-var, unattended-rm, gh-login, host-power, remote-build,
 # shared-state, block-pip, block-poll, python-write-guard, skip) run in one process, each still refusing what it refused as its own hook. Each guard's
 # own cases are in its <name>_guard.bats; this checks the dispatch. The repos, the gh dir and the
 # cache are fixtures under the test dir; the other session is a real process holding a fixture id,
@@ -22,7 +22,8 @@ setup() {
   export PROJECT_MAP_FILE="$T/map.json"
   printf '{"paths": {"%s": "game"}}' "$T/game" >"$PROJECT_MAP_FILE"
   export HOME="$T/home" XDG_CACHE_HOME="$T/cache"
-  unset XDG_CONFIG_HOME GH_CONFIG_DIR
+  # AGENT_QUEUE_ITEM: a dispatched session running this file would add unattended-rm-guard denies.
+  unset XDG_CONFIG_HOME GH_CONFIG_DIR AGENT_QUEUE_ITEM
   mkdir -p "$HOME/.config/gh"
   echo 'github.com:' > "$HOME/.config/gh/hosts.yml"
   OTHER=0b7e5a00-0000-4000-8000-$(printf '%012x' "$BASHPID")
@@ -127,14 +128,11 @@ denied_by() { assert_success; assert_output --partial '"deny"'; assert_output --
   refute_output --partial '"deny"'
 }
 
-@test "hook.<guard>.MODE: off skips the guard, and a locked guard ignores an override" {
+@test "an old hook.<guard>.MODE off override skips no guard: each still denies (ar-11682)" {
   export SETTINGS_REGISTRY="$ROOT/tests/fixtures/settings/settings.json" SETTINGS_OVERRIDES="$T/overrides"
   printf 'hook.block-pip.MODE|off|0||t\nhook.release-guard.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
   run at /tmp 'pip install x'
-  assert_success; assert_output ''
+  denied_by block-pip
   run at "$T/game" 'git tag v0.5.5'
   denied_by release-guard
-  rm -f "$SETTINGS_OVERRIDES"
-  run at /tmp 'pip install x'
-  denied_by block-pip
 }
