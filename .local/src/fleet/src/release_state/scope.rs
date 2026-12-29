@@ -21,6 +21,12 @@ pub fn cut_conf() -> String {
     }
 }
 
+/// The release-cut lane's state: `$RELEASE_CUT_STATE`, else the release-window runner's INBOX, where
+/// its release-cut step keeps one cuts mark per version (`agentctl-release-cut`, cut_state).
+pub fn cut_state() -> std::path::PathBuf {
+    agent_core::paths::home_state_dir("RELEASE_CUT_STATE", "agentctl/release-window")
+}
+
 /// The release-cut registry's rows, null when it is missing or does not parse.
 pub fn cut_rows() -> Value {
     std::fs::read_to_string(cut_conf())
