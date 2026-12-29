@@ -20,7 +20,7 @@
 .config/shared-hooks/session-preflight.sh 384
 .local/bin/agent-codex 95
 .local/bin/agentctl 1040
-.local/bin/agentctl-deploy-step 108
+.local/bin/agentctl-deploy-step 106
 .local/bin/agentctl-docs-cleanup 217
 .local/bin/agentctl-inbox-plan 453
 .local/bin/agentctl-inbox-triage 424
