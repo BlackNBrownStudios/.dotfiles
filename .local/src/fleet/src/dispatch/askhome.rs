@@ -62,7 +62,8 @@ impl Wait<'_> {
     }
 }
 
-/// ask_home: with a board row that can carry the wait (row_carries) the item goes back to it gated
+/// ask_home: with a board row that can carry the wait (row_carries; one the return files for an item
+/// with none counts) the item goes back to it gated
 /// `#ask/<id>[/<option>...]`, its PR, pushed branch or salvage kept on the returned item, which the
 /// row's promote reopens (ar-11992); else it is queued on the ask. None when neither took it, or when
 /// the ask's gate read clear or dead (answered or closed meanwhile: the next pass settles it).
@@ -195,6 +196,16 @@ mod tests {
         assert!(row_home(&v(r#"{"slug":"s","row":"p:1"}"#)));
         assert!(row_home(&v(r#"{"slug":"s","from":"board:p:1"}"#)));
         assert!(!row_home(&v(r#"{"slug":"s","from":"auto:red"}"#)));
+        // no row yet, but the return files one (ar-12008)
+        assert!(row_home(&v(r#"{"slug":"s","from":"session"}"#)));
+        let validate = r#"{"slug":"s","from":"auto:validate","tags":"validate ask:Ab1=x"}"#;
+        assert!(row_home(&v(validate)));
+        assert!(!row_home(&v(
+            r#"{"slug":"s","from":"auto:validate","tags":"validate"}"#
+        )));
+        assert!(!row_home(&v(
+            r#"{"slug":"s","from":"auto:red","tags":"red ask:Ab1"}"#
+        )));
         // its PR, branch or salvage stays on the returned item (ar-11992)
         for kept in ["pr", "branch", "salvage"] {
             assert!(row_home(&v(&format!(r#"{{"row":"p:1","{kept}":"x"}}"#))));

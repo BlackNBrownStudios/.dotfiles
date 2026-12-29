@@ -15,6 +15,7 @@ use crate::ask::sys::Ran;
 use crate::clock;
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::queue::hold;
 use std::collections::{HashMap, HashSet};
 
 /// The hold of an item a pending ask holds, group 1 the ask's tag.
@@ -88,10 +89,14 @@ fn dead_own_gate(row: &str, hold: &str) -> bool {
         && hold.contains(" never clears: ")
 }
 
-/// Whether a pending ask's item has a board row its return goes back to: its own, or the one it came
-/// from. One with none waits queued on the ask (askhome queue_on_ask, ar-10131).
+/// Whether a pending ask's item has a board row its return goes back to: its own, the one it came
+/// from, or the new one the return files (hold::files_row_kind, ar-12008). One the return refuses, a
+/// project with no board say, waits queued on the ask (askhome queue_on_ask).
 pub(super) fn row_home(it: &Value) -> bool {
-    has(it, &["row"]) || key_text(it, "from").starts_with("board:")
+    let from = key_text(it, "from");
+    has(it, &["row"])
+        || from.starts_with("board:")
+        || hold::files_row_kind(&from, &key_text(it, "tags"))
 }
 
 /// A queued item a board row can stand in for: it has a row (its PR, branch or salvage stay on the
@@ -310,8 +315,7 @@ impl<'a> Queue<'a> {
             .collect()
     }
 
-    /// Held on a pending ask its row can carry, which `reap_ask_held` returns. Any other item waits
-    /// queued on its ask by design (settle_item, ar-10131).
+    /// Held on a pending ask its row, old or filed by the return, can carry, which `reap_ask_held` returns.
     fn ask_carried(&self, it: &Value) -> bool {
         self.ask.is_match(&key_text(it, "hold"))
             && row_home(it)
@@ -643,11 +647,24 @@ mod tests {
                 r##"{"after":"also out","open_pr":"o/r#3"}"##,
             ),
             it("out", "", r##"{"open_pr":"o/r#4"}"##),
+            // no row, but the return files one (ar-12008): a session's item, or an adopt or validate
+            // item the ask holds; an auto:adopt one with no ask tag is its filer's to file again
+            it("session", ask, r#"{"row":"","from":"session"}"#),
+            it(
+                "adopt",
+                ask,
+                r#"{"row":"","from":"auto:adopt","tags":"adopt ask:k=a+b"}"#,
+            ),
+            it(
+                "untagged",
+                ask,
+                r#"{"row":"","from":"auto:adopt","tags":"adopt"}"#,
+            ),
         ];
         // led goes back with next, which has its own row and keeps its PR on its item (ar-12003)
         assert_eq!(
             held(&items),
-            ["next", "asked", "board", "owned", "branched", "led"]
+            ["next", "asked", "board", "owned", "branched", "led", "session", "adopt"]
         );
         assert_eq!(roots(&items), ["next"]);
     }

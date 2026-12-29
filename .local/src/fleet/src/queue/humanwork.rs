@@ -246,7 +246,7 @@ fn resume_slugs(s: &super::add::Setting, line: &str) -> BTreeSet<String> {
 }
 
 /// return_files_row: a return of the item files it a new row, so its work waits on the board
-/// and is not lost (ar-10197): it has none, no machine filer (`from: auto:*`) files it again when due, and
+/// and is not lost (ar-10197): it has none, it is of a kind a row stands in for (hold::files_row_kind), and
 /// its project's rows go on a lab sheet. Otherwise a return of it with no row is the cancel guard's.
 pub(super) fn return_files_row(s: &super::add::Setting, f: &str) -> bool {
     project_map::Registry::from_path(&s.map).is_some_and(|reg| files_row(&reg, f))
@@ -255,7 +255,7 @@ pub(super) fn return_files_row(s: &super::add::Setting, f: &str) -> bool {
 fn files_row(reg: &project_map::Registry, f: &str) -> bool {
     let item = Path::new(f);
     hold::item_row(f).is_empty()
-        && !store::field(item, "from").starts_with("auto:")
+        && hold::files_row_kind(&store::field(item, "from"), &store::field(item, "tags"))
         && !super::story::project_board(reg, &store::field(item, "project"))
             .1
             .is_empty()
