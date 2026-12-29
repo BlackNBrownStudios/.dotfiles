@@ -241,12 +241,11 @@ impl Item {
     /// and its `sessions:` lists `sid`.
     pub fn of_session(&self, me: &str, sid: &str) -> bool {
         (!me.is_empty() && self.session == me)
-            || (self.reads_sessions(me)
-                && !sid.is_empty()
-                && self.sessions.split(' ').any(|x| x == sid))
+            || (self.reads_sessions(me) && self.builds_for(sid))
     }
 
-    /// The session `sid` works this item: its `sessions:` lists it. False for no id.
+    /// The session `sid` works this item: its `sessions:` lists it (bare ids, as the plan ledger writes
+    /// them). False for no id.
     pub fn builds_for(&self, sid: &str) -> bool {
         !sid.is_empty() && self.sessions.split(' ').any(|x| x == sid)
     }
