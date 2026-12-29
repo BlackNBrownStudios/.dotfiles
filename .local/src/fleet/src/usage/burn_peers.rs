@@ -260,7 +260,7 @@ fn validate_transcripts(shard: &Value) -> Result<(), String> {
         .any(|(_, v)| v.items().len() != 3)
         || fields(shard.at("h2c"))
             .iter()
-            .any(|(_, v)| v.items().len() != 6)
+            .any(|(_, v)| v.items().len() != 5)
     {
         return Err("invalid transcript metadata".into());
     }
@@ -471,15 +471,15 @@ mod tests {
     fn a_partial_peer_is_rejected_without_adding_its_first_counter() {
         let mut acc = empty();
         let before = acc.clone();
-        let bad = json::parse(r#"{"schema":2,"meta":{},"kind":{"main":{"input":999}}}"#).unwrap();
+        let bad = json::parse(r#"{"schema":3,"meta":{},"kind":{"main":{"input":999}}}"#).unwrap();
         assert_eq!(merge(&mut acc, &bad, "bad"), Err("'model'".into()));
         assert_eq!(acc, before);
-        // a peer on schema 1 has no lanes, so it is refused whole, never merged without them
+        // a peer on schema 2 ships each h2c row's first prompt, not its fleet flag, so it is refused whole
         let mut old = empty();
-        old.put("schema", Value::Num(1.0));
+        old.put("schema", Value::Num(2.0));
         assert_eq!(
             merge(&mut acc, &old, "old"),
-            Err("shard schema 1, this burn reads 2".into())
+            Err("shard schema 2, this burn reads 3".into())
         );
     }
 

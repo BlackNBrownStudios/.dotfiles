@@ -327,6 +327,10 @@ impl Land {
             .chain(paths)
             .copied()
             .collect();
+        #[cfg(test)]
+        if let Some(r) = crate::test_util::calls::answer("git", &crate::call::strs(&args)) {
+            return r.rc == 0 && !r.out.is_empty();
+        }
         git(&args).is_ok_and(|out| !out.is_empty())
     }
 
