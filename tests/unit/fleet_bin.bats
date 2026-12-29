@@ -130,3 +130,33 @@ base_key() { (cd "$REPO" && "$SUBJECT" base-key "$@"); }
   run base_key
   assert_failure 2
 }
+
+# main_fronts_ok <workflow>: main-fronts.yml runs on each push to main, and when the registry has no fronts
+# for the pushed tip and no queue run tested it (a merge around the queue), it starts tests.yml on main,
+# whose manual run saves them, and only then.
+main_fronts_ok() {
+  local wf=$1 step
+  { grep -qE '^  push:$' "$wf" && grep -qF 'branches: [main]' "$wf"; } || { echo "no push trigger on main"; return 1; }
+  grep -qE '^  actions: write' "$wf" || { echo "no actions: write for the dispatch"; return 1; }
+  [ "$(grep -cE '^ +gh workflow run' "$wf")" -eq 1 ] || { echo "a merge around the queue does not start tests.yml on main"; return 1; }
+  step=$(grep -B6 -E '^ +gh workflow run' "$wf")
+  [[ $step == *"if: steps.bin.outputs.cache-hit != 'true' && steps.run.outputs.id == ''"* ]] || { echo "tests.yml is started outside a miss with no queue run"; return 1; }
+  [[ $step == *'gh workflow run tests.yml --repo "$GITHUB_REPOSITORY" --ref main'* ]] || { echo "the dispatch is not tests.yml on main"; return 1; }
+}
+
+@test "a merge around the queue that left no fronts starts the tests.yml run that stores them (ar-11871)" {
+  local wf="$BATS_TEST_DIRNAME/../../.github/workflows/main-fronts.yml"
+  run main_fronts_ok "$wf"
+  assert_success
+  # The run it starts stores them: queue-bin-save saves on a manual run.
+  grep -qE '^  workflow_dispatch:' "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml"
+  # Negative controls: no dispatch, and a dispatch on every miss, queue run or not.
+  sed '/gh workflow run tests.yml/d' "$wf" >"$BATS_TEST_TMPDIR/nodispatch.yml"
+  run main_fronts_ok "$BATS_TEST_TMPDIR/nodispatch.yml"
+  assert_failure
+  assert_output 'a merge around the queue does not start tests.yml on main'
+  sed "s/ && steps.run.outputs.id == ''//" "$wf" >"$BATS_TEST_TMPDIR/always.yml"
+  run main_fronts_ok "$BATS_TEST_TMPDIR/always.yml"
+  assert_failure
+  assert_output 'tests.yml is started outside a miss with no queue run'
+}

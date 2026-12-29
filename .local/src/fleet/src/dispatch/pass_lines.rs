@@ -5,7 +5,7 @@
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
 //! pass-record --outcome O --gate G --started N --floor 0|1 --paced 0|1 WHY   an outcome a pass published (pass.sh settle)
-//! room-log --picks N|null|none --kick 0|1 LINE   a room read, `<epoch> <runnable> <room|null> <live> <target> [<wake>]`, once its picks are known (pass.sh room_flush)
+//! room-log --picks N|null|none --kick 0|1 LINE   a room read, `<epoch> <runnable> <room|null> <live> <free> [<wake>]`, once its picks are known (pass.sh room_flush)
 //! pass-steps --file F --host H --stopped 0|1 --settled O --started N --secs S --open S --steps T [HELD]   a pass's step times (pass.sh pass_steps_record)
 
 use super::op::{int, Ops};
@@ -65,12 +65,9 @@ fn said(c: &Call, file: &Path, wrote: std::io::Result<()>) -> i32 {
 }
 
 /// A pass's gate in a few words, the form fleet-bench tallies: the reason without its notes
-/// (`held_short`), then its first clause with each number as N. The two named gates match on the
-/// whole reason, as `held_short` would cut their parentheses.
+/// (`held_short`), then its first clause with each number as N. The named gate matches on the
+/// whole reason, as `held_short` would cut its parentheses.
 pub fn gate(why: &str) -> String {
-    if why.contains("pace target is") {
-        return "at the pace target".into();
-    }
     if why.contains("held (agent-hold") {
         return "held by agent-hold".into();
     }
@@ -128,6 +125,13 @@ fn pass_record(c: &Call) -> Result<i32, String> {
 fn room_line(read: &str, picks: &str) -> Option<Value> {
     let f: Vec<&str> = read.split_whitespace().collect();
     let num = |i: usize| f.get(i)?.parse::<u32>().ok().map(f64::from);
+    // A read its launches emptied (room null) is no read of the room, so its free units are null too (ready.rs last_room).
+    let free = num(4)?;
+    let free = if *f.get(2)? == "null" {
+        Value::Null
+    } else {
+        Value::Num(free)
+    };
     let room = match *f.get(2)? {
         "null" => Value::Null,
         _ => match (num(2)?, picks) {
@@ -142,7 +146,7 @@ fn room_line(read: &str, picks: &str) -> Option<Value> {
         ("runnable", Value::Num(num(1)?)),
         ("room", room),
         ("live", Value::Num(num(3)?)),
-        ("target", Value::Num(num(4)?)),
+        ("free", free),
         ("wake", num(5).map_or(Value::Null, Value::Num)),
     ]))
 }
@@ -256,7 +260,6 @@ mod tests {
                 "cluster for game, app: fix-game (x), every queue item waits",
                 "cluster",
             ),
-            ("45 live, the pace target is 45", "at the pace target"),
             ("held (agent-hold dispatch: a reboot)", "held by agent-hold"),
             (
                 "queue item a-1 waits: load 91.2 over 64; more",
@@ -277,18 +280,21 @@ mod tests {
     fn a_room_read_owes_no_more_than_its_picks_readied() {
         let line = |read: &str, picks| {
             let v = room_line(read, picks).unwrap();
-            v.fields(&["runnable", "room", "live", "target", "wake"])
+            v.fields(&["runnable", "room", "live", "free", "wake"])
                 .to_json()
         };
         let want = |room: &str, wake: &str| {
-            format!(r#"{{"runnable":4,"room":{room},"live":7,"target":9,"wake":{wake}}}"#)
+            format!(r#"{{"runnable":4,"room":{room},"live":7,"free":9,"wake":{wake}}}"#)
         };
         assert_eq!(line("1000 4 3 7 9", "1"), want("1", "null"));
         assert_eq!(line("1000 4 3 7 9 990", "5"), want("3", "990"));
         assert_eq!(line("1000 4 3 7 9 990", "0"), want("0", "990"));
         // NEGATIVE CONTROL: a read a fault stopped owes what fit, and one its launches emptied stays null
         assert_eq!(line("1000 4 3 7 9", "null"), want("3", "null"));
-        assert_eq!(line("1000 4 null 7 9", "0"), want("null", "null"));
+        assert_eq!(
+            line("1000 4 null 7 9", "0"),
+            r#"{"runnable":4,"room":null,"live":7,"free":null,"wake":null}"#
+        );
         // a serve that readied nothing beside its launches is no read of the room; one with no room is
         assert_eq!(line("1000 4 3 7 9", "none"), want("null", "null"));
         assert_eq!(line("1000 4 0 7 9", "none"), want("0", "null"));

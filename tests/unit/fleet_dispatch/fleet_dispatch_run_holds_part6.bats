@@ -44,17 +44,6 @@ load 'fleet_dispatch_run_holds'
 }
 
 
-@test "an urgent heavy item that can never fit the run units holds nothing back" {
-  project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=1
-  agent-queue add --project game --slug big-urgent --priority urgent --weight heavy "big urgent"
-  agent-queue add --project game --slug small-high --priority high --weight light "small high"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  [ -n "$(qitem running small-high)" ] || fail "the light item waited for an urgent item that cannot fit"
-}
-
-
 @test "preempt: at 6 of 6 units an urgent item parks the low runner session and starts in the same pass" {
   six_of_six_units
   assert_equal "$(live_units)" 6
@@ -70,27 +59,25 @@ load 'fleet_dispatch_run_holds'
 }
 
 
-@test "preempt: at the pace target with run units free, an urgent item still parks a runner session and starts; a high one waits" {
+@test "preempt: with no run unit free an urgent item parks a runner session and starts; a high one waits" {
   six_of_six_units
-  export ACCT_FLEET_CAP=10
-  fleet_state 10
   agent-queue add --project game --slug later-one --priority high "later one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'at 10 live sessions, the pace target is 10, starting nothing'
+  assert_output --partial 'run units held, none free'
   assert_not_called 'claude-acct park'
   agent-queue add --project game --slug now-one --priority urgent "now one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_called 'claude-acct park lab/game-agent-l2 --why preempt --for now-one'
-  [ -n "$(qitem running now-one)" ] || fail "the urgent item waited behind the pace target"
-  [ -n "$(qitem queued later-one)" ] || fail "the high item started past the pace target"
+  [ -n "$(qitem running now-one)" ] || fail "the urgent item waited for a unit"
+  [ -n "$(qitem queued later-one)" ] || fail "the high item started with no unit free"
 }
 
 
 @test "preempt: a heavy urgent item among light sessions parks one a pass, lowest priority first, and starts once two are free" {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=2
+  run_room 0
   started_item l1 lab:game-agent-l1 run area-l1
   started_item l2 lab:game-agent-l2 run area-l2
   sed -i 's/^priority: high/priority: low/' "$AGENT_QUEUE_DIR"/running/*-l1.md

@@ -14,7 +14,7 @@
 //! mark <sid> <fact>: the claim on a nudge, taken before the message goes out. Exit 1 when the fact
 //! is already nudged, whichever pass nudged it, and the ledger is left as it is (a second mark would
 //! clear the escalation the first one earned).
-//! mark --close <sid>: the claim on the close, which only fleet-shepherd's close_sample sends (it
+//! mark_close(sid): the claim on the close, which only fleet-shepherd's close_sample sends (it
 //! types /wind-down auto). A session is sent one for good: a coordinator that worked again after
 //! /wind-down and went DONE again was typed the same close every half hour (2026-11-17:
 //! hub/dotfiles:1, four times in 90 minutes). `.closed/<sid>` is the claim, apart from the fact

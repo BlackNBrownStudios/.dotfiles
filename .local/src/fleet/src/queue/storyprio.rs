@@ -321,6 +321,14 @@ mod tests {
         assert_eq!(row_prios(&down, &w.dir, &["queued"]), None);
         let empty = Fake::new(&[("board", 0, r#"{"rows":[]}"#)]);
         assert_eq!(row_prios(&empty, &w.dir, &["queued"]).unwrap().0, "{}");
+        // ar-4885: a #normal row is normal, the queue's own word, never mapped to high.
+        let normal =
+            r#"{"rows":[{"id":"ar-7","project":"ar","state":"open","priority":"normal"}]}"#;
+        let n = Fake::new(&[("board", 0, normal)]);
+        assert_eq!(
+            row_prios(&n, &w.dir, &["queued"]).unwrap().0,
+            r#"{"ar:ar-7":"normal"}"#
+        );
     }
 
     #[test]

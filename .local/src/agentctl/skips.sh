@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # agentctl skips and leases: why a start was skipped (the stop hook), and which skipped or bad
-# passes liveness holds a runner to. Sourced by .local/bin/agentctl, which defines STATE_DIR,
+# passes liveness holds a runner to, and the catch-up of a start a runners hold skipped. Sourced by .local/bin/agentctl, which defines STATE_DIR,
 # runners_held, _stage_held, the LIVENESS_* tunables (the fault-count ones and LIVENESS_PEEK are set below) and the systemd readers these call.
 
 # _lease_of <name> -> the singleton lease its conf names (LEASE=), fleet when it names none.
@@ -38,6 +38,39 @@ _skip_kvs() {
     n=$((n + 1))
     { mkdir -p "${sf%/*}" && printf '%s' "$n" > "$sf"; } 2>/dev/null || :
     printf '%s\n' state=idle "detail=skipped on the lease holder ($n in a row)"
+}
+
+# cmd_catch_up: start once each runner whose newest start a runners hold skipped, now that none stands.
+# The skip's mark is its status line `detail=held: <runners hold>` (_skip_kvs), which the next start
+# clears. A timer fire skipped by a hold is never retried, so a nightly lane missed every night of a
+# pause until its next fire: the human's runners hold of 2026-12-23..28 left project-index's sheet sweep
+# unrun and 40 closed rows past the Done window (ar-11820). runners-catch-up.path runs it on any change
+# to the holds store: a release here, or one store-sync pulls. A singleton whose lease another machine
+# holds is the holder's to run, so it is left alone. A hold that only lapses by --until changes no file;
+# its lanes run at their next fire.
+cmd_catch_up() {
+    [ $# -eq 0 ] || die "usage: agentctl catch-up"
+    local hrc=0 f n d started=0
+    runners_held >/dev/null || hrc=$?
+    case $hrc in
+        0) echo "catch-up: $RUNNERS_HELD is held, nothing started"; return 0 ;;
+        2) echo "catch-up: the runners holds could not be read, nothing started" >&2; return 1 ;;
+    esac
+    for f in "$STATE_DIR"/*/status; do
+        [ -f "$f" ] || continue
+        d=$(kv_get detail < "$f")
+        case "$d" in "held: "*) d=${d#held: } ;; *) continue ;; esac
+        case " ${RUNNERS_HOLDS[*]} " in *" $d "*) ;; *) continue ;; esac
+        n=${f%/status}; n=${n##*/}
+        # Only a timer's fire: a called or path-started runner's start carried its caller's arguments or
+        # event, which a replay would not (agent-hold release wakes fleet-dispatch-kick itself).
+        [ -n "$(load_agent "$n" 2>/dev/null | kv_get SCHEDULE)" ] || continue
+        fleet-lease "$n" >/dev/null 2>&1 || continue
+        if systemctl --user start --no-block "agentctl@$n.service"; then
+            echo "catch-up: started $n, its last start skipped by $d"; started=$((started + 1))
+        fi
+    done
+    echo "catch-up: $started started"
 }
 
 # _lease_skipped <name>: exit 0 when its armed timer's newest fire was skipped here because another machine

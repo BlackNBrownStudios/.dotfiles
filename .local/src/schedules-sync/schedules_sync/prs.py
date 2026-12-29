@@ -207,11 +207,13 @@ def newest_prs(name, rows, last):
     return list(out.values())
 
 
-def dispatch_wake(why):
+def dispatch_wake(why, green=False):
     """Wake a fleet-dispatch kick through the one wake signal, dispatch-wake.sh's dispatch_wake (it writes
-    .wake in the dispatch store). Never fails: a wake not written is read by the next timed pass."""
+    .wake in the dispatch store), or with `green` its dispatch_wake_green, which also leaves the marker the
+    kick's reap clears (store green-reap, greenreap.rs). Never fails: a wake not written is read by the next timed pass."""
+    fn = "dispatch_wake_green" if green else "dispatch_wake"
     try:
-        subprocess.run(["bash", "-c", '. "$1" && dispatch_wake "$2"', "_", WAKE_LIB, why], timeout=10, check=False)
+        subprocess.run(["bash", "-c", f'. "$1" && {fn} "$2"', "_", WAKE_LIB, why], timeout=10, check=False)
     except (OSError, subprocess.TimeoutExpired):
         pass
 
@@ -219,14 +221,16 @@ def dispatch_wake(why):
 def pr_events(forge, repo, rows, was, last, finished):
     """The PR events a sync saw, for the wake: each PR `was` (number -> state before the write) held OPEN
     that a row of this read has MERGED or CLOSED, and each open PR of `last` (the store after the write)
-    whose head a run that finished this pass (`finished`, its shas) left FAIL (pr_checks). A PR the store
-    did not hold yet (a cold read) is no event."""
+    whose head a run that finished this pass (`finished`, its shas) left FAIL or PASS (pr_checks): red or
+    green, the green one landed by the reap the kick starts (fleet-dispatch store green-reap, greenreap.rs). A PR the store did
+    not hold yet (a cold read) is no event."""
     out = [f"#{r['number']} {r['state'].lower()}" for r in rows
            if r.get("state") in ("MERGED", "CLOSED") and was.get(r["number"]) == "OPEN"]
     heads = [dict(r) for r in last.values() if r.get("state") == "OPEN" and r.get("head_sha") in finished] if finished else []
     if heads:
         pr_checks(forge, repo, heads)
-        out += [f"#{r['number']} red" for r in heads if r.get("ci") == "FAIL"]
+        out += [f"#{r['number']} {color}" for r in heads
+                for color in [{"FAIL": "red", "PASS": "green"}.get(r.get("ci"))] if color]
     return out
 
 
@@ -265,8 +269,9 @@ def sync_prs(forge, repo, host, t, wait=True, finished=()):
     agent-land never stalls behind a pass's cold read. A deferred read (GhDeferred) is None too, with
     the entry keeping it: the reserve never defers agent-land, the one verb caller that needs the answer.
     A stored OPEN PR that now reads MERGED or CLOSED, or an open PR's head that a run in `finished` (the
-    shas of the runs this pass saw finish) left red, wakes a fleet-dispatch kick once (dispatch_wake), which
-    resumes a session parked on that PR (fleet-dispatch unpark_pr_waits)."""
+    shas of the runs this pass saw finish) left red or green, wakes a fleet-dispatch kick once (dispatch_wake),
+    which resumes a session parked on that PR (fleet-dispatch unpark_pr_waits) and, on a green one, starts the
+    reap that lands it (store green-reap, greenreap.rs)."""
     name = pr_name(forge, repo, host)
     events = []
     os.makedirs(PRS_DIR, exist_ok=True)
@@ -308,7 +313,7 @@ def sync_prs(forge, repo, host, t, wait=True, finished=()):
         state[name] = entry
         write_json(PRS_SYNC, {"generated_at": iso(t), "repos": state})
     if events:  # once a sync, outside the lock
-        dispatch_wake(f"pr-event {name} " + ", ".join(events))
+        dispatch_wake(f"pr-event {name} " + ", ".join(events), green=any(e.endswith(" green") for e in events))
     return err
 
 
