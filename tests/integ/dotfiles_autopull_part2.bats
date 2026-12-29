@@ -661,7 +661,7 @@ BODY
   assert_output --partial 'built from f=v2 '
 }
 
-@test "an after build that starts while a staged build already waits for the slot gives way at once, and one with no live waiter builds (ar-11118)" {
+@test "an after build that starts while a staged build already waits for the slot gives way at once, twice in a row at most, and one with no live waiter builds (ar-11118)" {
   command -v timeout >/dev/null 2>&1 || skip 'no timeout here'
   rust_tool agent-web agent-web 500
   touch "$SANDBOX/cargo.builds"
@@ -670,13 +670,21 @@ BODY
   run -77 "$PULL" --after-round
   assert_line '~: the build of agent-web gave way to a staged build, and the next round finishes it'
   refute_output --partial 'failed'
+  # Every merge starts such a build, so a crate stopped twice in a row builds on its third try, and its stops count anew.
+  run -77 "$PULL" --after-round
+  run "$PULL" --after-round
+  assert_success
+  assert_line '~: rebuilt agent-web (cargo build --release)'
+  merge pub v2
+  git -C "$PUB" pull -q
+  run -77 "$PULL" --after-round
   # Negative control: a mark whose writer is gone stops nothing.
   sh -c 'printf "%s\n" "$$"' >"$(build_dir)/staged-wait.pid"
   run "$PULL" --after-round
   assert_success
   refute_output --partial 'gave way'
   run cat "$PUB/.local/src/target/release/agent-web"
-  assert_output --partial 'built from f=v1'
+  assert_output --partial 'built from f=v2'
 }
 
 # moved_q -> #6691's shape: the checkout tracks .local/bin/q into the fleet crate's own target, where a built q

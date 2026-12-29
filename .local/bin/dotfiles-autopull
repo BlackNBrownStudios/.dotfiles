@@ -99,6 +99,7 @@ BUILD_SECS="${DOTFILES_AUTOPULL_BUILD_SECS:-900}" # the staged builds of one pas
 # A guard on one hung crate build after the pass, never a budget: a build's finished units are kept, so a cut one resumes.
 # On ctl-hel1 (4 cores, 1 job) hub-core's lib alone took 7.5 min after a fleet change, 2026-12-18 (ar-10369).
 AFTER_SECS="${DOTFILES_AUTOPULL_AFTER_SECS:-3600}" # mechanism: a guard on a hung build, 8x the slowest crate seen
+AFTER_STOPS=2 # measured: razer-laptop 2026-12-29, 9 of 13 agent-web streaks ended at 1 or 2 stops, the rest ran to 6 (after_give_way)
 # Parallel jobs of an autopull build (cargo's CARGO_BUILD_JOBS); default build_argv's (.local/lib/build-scope.sh).
 BUILD_JOBS="${DOTFILES_AUTOPULL_BUILD_JOBS:-}"
 # One deadline for every staged build of a pass, the pre-merge one included, fixed when the pass takes the lock (pass_start).
@@ -744,15 +745,14 @@ build_crate() {
     # In the background, so its timeout's pid is the one after_give_way stops, and that stop reaches every rustc.
     build_argv "$BUILD_JOBS" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" || return
     timeout "$left" "${BUILD_ARGV[@]}" 2>&1 7>&- &
-    write_stamp "$AFTER_PID" "$!"
-    # A staged build that began its wait before that pid was written found nothing to stop, so this build stops itself:
-    # by its own child's pid, since that child may not have exec'd timeout yet for after_give_way's args check to see.
-    ! staged_waits || stop_after "$!"
+    # A staged build that began its wait before that pid was written found nothing to stop, so this build stops itself: by its
+    # own child's pid, since that child may not have exec'd timeout yet for after_give_way to see. Past AFTER_STOPS it writes no pid.
+    [ "$(($(wc -l 2>/dev/null <"$built.stops") + 0))" -ge "$AFTER_STOPS" ] || { write_stamp "$AFTER_PID" "$!" && { ! staged_waits || stop_after "$!"; }; }
     wait "$!"
     rc=$?
     rm -f "$AFTER_PID"
-    [ "$rc" -eq 0 ] || [ ! -e "$AFTER_YIELD" ] || { rm -f "$AFTER_YIELD"; return 77; }
-    rm -f "$AFTER_YIELD"
+    [ "$rc" -eq 0 ] || [ ! -e "$AFTER_YIELD" ] || { rm -f "$AFTER_YIELD"; mkdir -p "$2" && echo stopped >>"$built.stops"; return 77; }
+    rm -f "$AFTER_YIELD" "$built.stops"
   else
     building "$left" env CARGO_TARGET_DIR="$2" cargo build --release --quiet "${args[@]}" 2>&1 7>&-
     rc=$?
@@ -781,8 +781,8 @@ staged_waits() {
 # after_give_way -> stops the after build that is compiling now, if one is, so the staged build that calls it takes the
 # build slot at once. The after build keeps the units it finished, and the pass's own after round (after_pass) builds the
 # rest. Why: on 2026-12-23, 26 of 53 staged cuts on ctl-hel1 spent the 900s budget waiting on the slot while an after
-# round of 22 to 63 minutes rebuilt hub-core for agent-web and hub at 1 job (ar-11118). Only its own process is stopped:
-# the pid file must name a timeout that builds into the after tree.
+# round of 22 to 63 minutes rebuilt hub-core for agent-web and hub at 1 job (ar-11118). A crate's build stopped AFTER_STOPS
+# times in a row is not stopped again: razer-laptop's hub ran old code for 2h (2026-12-29). Only its own timeout, building into the after tree, is stopped.
 after_give_way() {
   local pid
   pid=$(cat "$AFTER_PID" 2>/dev/null) && [[ "$pid" =~ ^[0-9]+$ ]] || return 0
