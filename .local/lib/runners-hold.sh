@@ -39,3 +39,4 @@ runners_held() {
 
 # runners_held_res <held line> -> the resource a `held: <res> since ...` line names.
 runners_held_res() { local l="${1#held: }"; printf '%s\n' "${l%% *}"; }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

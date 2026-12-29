@@ -63,3 +63,4 @@ printf '%s\n' "$out"
 case "$out" in *"mercury "*) exit "$rc" ;; esac
 echo "unreadable: the $deploy pod in $ctx/$ns (kubectl exec)"
 exit 2
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

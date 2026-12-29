@@ -1,4 +1,4 @@
-//! `notes backlog [name]`: tidy a standing list and print its path (for editor integration).
+//! `notes backlog`: tidy the backlog and print its path (for editor integration).
 //! Tidying = sweep checked items into `## Done`, stamped `#dYYMMDD`, and restamp the rest.
 //!
 //! The backlog is the list with no time trigger. A task enters it with a `#bYYMMDD` stamp, the
@@ -22,41 +22,16 @@ pub const DESC: &str =
     "Tasks with no date. `<leader>tb` files one here; one left 90 days returns to Focus at #low.";
 
 /// `task` is `--task`: with `add`, the one task filed in place of stdin.
-pub fn run(p: &Profile, log: &Logger, name: &str, add: bool, task: Option<&str>) -> Result<()> {
-    let file = match name {
-        "backlog" => &p.backlog,
-        // `carryover`/`carry` name the file that became scheduled.md.
-        "scheduled" | "carryover" | "carry" => &p.scheduled,
-        "recurring" => &p.recurring,
-        other => bail!("unknown backlog '{other}' (want: backlog | scheduled | recurring)"),
-    };
-    if add && name != "backlog" {
-        bail!("--add files into the backlog only, not '{name}'");
-    }
-    if name == "backlog" {
-        crate::daily::migrate_fun(p, log)?;
-    }
-
+pub fn run(p: &Profile, log: &Logger, add: bool, task: Option<&str>) -> Result<()> {
+    let file = &p.backlog;
     if !file.exists() {
         if let Some(parent) = file.parent() {
             fs::create_dir_all(parent)?;
         }
-        let (title, tags, desc) = match name {
-            "backlog" => ("Backlog", "backlog", DESC),
-            "recurring" => ("Recurring", "backlog, recurring","Standing habits: a task with an `(every:…)` token surfaces into a daily note's Due each matching day. Cadences: every:fri · every:mon,thu · every:weekday · every:day · every:1st · every:last."),
-            _ => ("Scheduled", "backlog, scheduled", "Holding pen for future-dated tasks — they surface in a daily note's Due section near their date."),
-        };
         fs::write(
             file,
-            format!("---\ntags: [{tags}]\n---\n\n# {title}\n\n{desc}\n\n## Active\n\n## Done\n"),
+            format!("---\ntags: [backlog]\n---\n\n# Backlog\n\n{DESC}\n\n## Active\n\n## Done\n"),
         )?;
-    }
-
-    // The recurring master is never checked off, so sweeping checked to Done would be wrong,
-    // so just ensure it exists and print its path (for editor integration).
-    if name == "recurring" {
-        println!("{}", file.display());
-        return Ok(());
     }
 
     let input = to_add(add, task)?;

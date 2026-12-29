@@ -5,7 +5,6 @@
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table); both read the item on stdin:
 //! item-brief --harness H --tries N --codex-sessions DIR   the item's whole brief on harness H, N the tries a parked PR gets (start.sh item_brief)
 //! merge-approved --head SHA    exit 0 when the human answered approve on the merge ask the item records for SHA (adopt.sh human_merges_pr)
-//! partial-landed               the PRs a partial has merged, space-joined (adopt.sh, settle.sh)
 //! partial-waits                the PRs a parked partial's final landing waits on, space-joined; exit 1 when none (adopt.sh partial_waits_on)
 //! partial-left                 the PRs a partial has still to land, space-joined (adopt.sh, settle.sh)
 
@@ -56,9 +55,6 @@ pub(super) const OPS: &Ops = &[
         Ok(verdict(item_is(c, |it| {
             merge_approved(it, head).is_some()
         })?))
-    }),
-    ("partial-landed", &[], 0, |c| {
-        Ok(text_out(&partial_landed(&item(c)?).join(" ")))
     }),
     ("partial-waits", &[], 0, |c| {
         let rest = partial_rest(&item(c)?);
