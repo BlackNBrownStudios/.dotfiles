@@ -301,6 +301,31 @@ bats_require_minimum_version 1.5.0
   assert_output --partial 'held by load (fleet-assess says HOLD)'
 }
 
+@test "stats: starve_<branch> is what the last starved run tripped on, left out with no record" {
+  queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+  rm -f "$STARVED_REC"
+  run dispatch_stats
+  assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged]' <<<"$output")" '[null,null,null,null]'
+  mkdir -p "${STARVED_REC%/*}"
+  local rec='"starve_hold":0,"starve_item":0,"starve_rows":13,"starve_unjudged":1}'
+  echo "{\"ts\":$(date +%s),$rec" > "$STARVED_REC"
+  run dispatch_stats
+  assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged]' <<<"$output")" '[0,0,13,1]'
+  jq -e 'has("ts") | not' <<<"$output"
+  # A record older than twice DISPATCH_STARVED_MIN (another host's, or a watch that stopped) is left out, and so is a
+  # broken one, while the rest of stats stands.
+  echo "{\"ts\":$(( $(date +%s) - DISPATCH_STARVED_MIN * 121 )),$rec" > "$STARVED_REC"
+  run dispatch_stats
+  assert_equal "$(jq -c '[.starve_rows, .runnable != null]' <<<"$output")" '[null,true]'
+  echo '{"ts":' > "$STARVED_REC"
+  run dispatch_stats
+  assert_equal "$(jq -c '[.starve_rows, .runnable != null]' <<<"$output")" '[null,true]'
+  # NEGATIVE CONTROL: a run that passes records every branch 0.
+  run starved_run
+  assert_success
+  assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged]' "$STARVED_REC")" '[0,0,0,0]'
+}
+
 @test "stats: held_s is how long the hold has stood, 0 with none" {
   queued_item one high "$(date -u -d '-5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
   run dispatch_stats
