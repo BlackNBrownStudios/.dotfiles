@@ -29,11 +29,11 @@
 //! - Over a pass, each taking `--cache C [--close-self SID]`:
 //!   - the run ledger reads (runs): `branch-runs -- DIR BRANCH` (exit 1 for a read that failed, 4 for a
 //!     ledger down), `gate-ci -- DIR BRANCH OID CI [JOBS [SHELL]]`;
-//!   - the handed-on reads (handed): over the queue lines on stdin `superseded-here -- SLUG CLONE PATHS
-//!     HEAD_AT` (exit 1 for no);
 //!   - the PR rows of a checkout (gitfacts): `pr-of-head -- DIR BRANCH [HEAD UP OWN]`, `pr-for-head -- DIR BRANCH AHEAD [HEAD UP OWN]`, `pr-holding-head -- DIR
 //!     [HEAD]`;
 //!   - `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW` (health).
+//! - `superseded-here [PASS FLAGS] -- SLUG CLONE PATHS HEAD_AT` over the queue lines on stdin
+//!   (handed; exit 1 for no), which reads no pass and ignores its flags.
 //! - The rest read no pass: `dirty-names -- PATHS`, `merged-inpr -- STATE
 //!   AHEAD BASED` (1 or 0), `phases-word -- PLAN INPLAN DONE TOTAL`, and over run ledger rows on stdin
 //!   `main-state` and `pr-stuck`.
@@ -133,7 +133,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "main-state" | "pr-stuck" | "activity" => with_conf(c, health_op),
         "collect" => with_conf(c, collect_op),
         "branch-runs" | "gate-ci" => with_conf(c, runs_op),
-        "superseded-here" => with_conf(c, prs_op),
+        "superseded-here" => superseded_op(c),
         "pr-of-head" | "pr-for-head" | "pr-holding-head" => with_conf(c, gitfacts_op),
         op => Err(format!("no op {op}")),
     }
@@ -392,7 +392,9 @@ fn runs_op(c: &Call, conf: &Conf) -> Result<i32, String> {
 }
 
 /// Whether a session's PR was handed on: superseded by a later item's work in its clone.
-fn prs_op(c: &Call, _conf: &Conf) -> Result<i32, String> {
+/// It reads no pass, so it takes the pass flags its callers send and ignores them.
+fn superseded_op(c: &Call) -> Result<i32, String> {
+    only(c, PASS_FLAGS)?;
     let [slug, dir, paths, head_at] = words(c)?;
     let q = c.stdin_text()?;
     Ok(yes(handed::superseded_here(&q, slug, dir, paths, head_at)))

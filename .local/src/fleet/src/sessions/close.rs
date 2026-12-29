@@ -920,7 +920,8 @@ mod tests {
     }
 
     /// ar-5184, ar-9523, ar-8167: a finished session that handed its open PR to an item or a board row
-    /// closes itself now, under the quiet timer.
+    /// closes itself now, under the quiet timer. The verdict reads the DONE bucket and `finished`, not
+    /// the reason; that a handed-on PR reads DONE is pinned in bucket/classifier_tests.rs.
     #[test]
     fn an_open_pr_handed_on_closes_self_now() {
         let me = Cfg {
