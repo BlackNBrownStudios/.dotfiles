@@ -64,13 +64,9 @@ what the fleet pays this month, one line per bill, and what each fee carries
   --write     keep the budget as $BUDGET_JSON (the fleet-budget runner)
 ";
 
-fn round_to(x: f64, places: usize) -> f64 {
-    format!("{x:.places$}").parse().unwrap_or(x)
-}
-
 /// Cents, as the file keeps every dollar figure.
 fn r2(x: f64) -> f64 {
-    round_to(x, 2)
+    agent_core::fmt::round_to(x, 2)
 }
 
 /// The budget's clock: an instant and the UTC offset its dates are read in, `$BUDGET_NOW`'s own

@@ -143,14 +143,15 @@ impl Record {
     /// The groups by board row, for [`place`].
     pub fn by_row(&self) -> ByRow<'_> {
         let rows = self.rows.iter();
-        rows.map(|r| (key(&r.project, &r.key), &r.group)).collect()
+        rows.map(|r| (row_key(&r.project, &r.key), &r.group))
+            .collect()
     }
 }
 
 pub type ByRow<'a> = HashMap<(String, String), &'a RowGroup>;
 
 /// A board row in [`ByRow`]; ids and projects match without case.
-fn key(project: &str, id: &str) -> (String, String) {
+pub fn row_key(project: &str, id: &str) -> (String, String) {
     (project.to_lowercase(), id.to_lowercase())
 }
 
@@ -164,7 +165,7 @@ pub fn place(doing: bool, project: &str, id: &str, record: Option<&ByRow>) -> Op
     if doing {
         return Some(plain(STARTED));
     }
-    let of = record?.get(&key(project, id));
+    let of = record?.get(&row_key(project, id));
     Some(of.map_or_else(|| plain(UNSORTED), |g| (*g).clone()))
 }
 
@@ -407,7 +408,7 @@ mod tests {
         .unwrap();
         let r = Record::read(&file, now).unwrap();
         assert_eq!(
-            r.by_row()[&key("demo", "dm-1")].words(),
+            r.by_row()[&row_key("demo", "dm-1")].words(),
             "waiting on another row: dm-2"
         );
         let old = Record::read(&file, now + STALE_SECS + 60).unwrap_err();
