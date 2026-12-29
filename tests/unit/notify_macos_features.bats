@@ -9,6 +9,6 @@ load '../vendor/bats-support/load'
 load '../vendor/bats-assert/load'
 
 @test "no crate turns notify's default features off" {
-  run rg -n '^notify\b.*default-features *= *false' "$BATS_TEST_DIRNAME/../../.local/src" --glob Cargo.toml
+  run grep -rnE --exclude-dir=target --include=Cargo.toml '^notify\b.*default-features *= *false' "$BATS_TEST_DIRNAME/../../.local/src"
   assert_failure 1
 }
