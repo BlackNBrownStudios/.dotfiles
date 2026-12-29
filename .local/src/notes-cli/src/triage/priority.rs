@@ -21,7 +21,8 @@ use std::collections::HashMap;
 pub(super) fn closest_reason(why: &str, target: &str, list: &[reasons::Reason]) -> Option<String> {
     let why = why.replace('_', "-");
     let kind = match why.as_str() {
-        "outage" | "quick-fault" | "red-main" | "runtime-fault" | "firing-alert" | "fault" | "minor-fault" => "fault",
+        "outage" | "quick-fault" | "red-main" | "runtime-fault" | "firing-alert" | "fault"
+        | "minor-fault" => "fault",
         "live-exposure" | "access-hole" => "sec",
         _ => "work",
     };
@@ -37,18 +38,26 @@ pub(super) fn closest_reason(why: &str, target: &str, list: &[reasons::Reason]) 
         ("work", "low") => "upkeep",
         _ => "",
     };
-    let gives = |slug: &str| list.iter().find(|r| r.slug == slug).map(|r| r.priority.as_str());
+    let gives = |slug: &str| {
+        list.iter()
+            .find(|r| r.slug == slug)
+            .map(|r| r.priority.as_str())
+    };
     if !cand.is_empty() && gives(cand) == Some(target) {
         return Some(cand.to_string());
     }
-    list.iter().find(|r| r.priority == target).map(|r| r.slug.clone())
+    list.iter()
+        .find(|r| r.priority == target)
+        .map(|r| r.slug.clone())
 }
 
 /// Each priority's reasons in list order, `slug, slug`, for the listing.
 fn levels(list: &[reasons::Reason]) -> HashMap<&str, String> {
     let mut m: HashMap<&str, Vec<&str>> = HashMap::new();
     for r in list {
-        m.entry(r.priority.as_str()).or_default().push(r.slug.as_str());
+        m.entry(r.priority.as_str())
+            .or_default()
+            .push(r.slug.as_str());
     }
     m.into_iter().map(|(k, v)| (k, v.join(", "))).collect()
 }
@@ -78,10 +87,21 @@ impl Asked {
                 field(r, "id").to_string()
             } else {
                 let t: String = field(r, "text").chars().take(40).collect();
-                format!("line {} ({t})", r.get("line").map(|v| v.to_string()).unwrap_or_default())
+                format!(
+                    "line {} ({t})",
+                    r.get("line").map(|v| v.to_string()).unwrap_or_default()
+                )
             },
-            raw: if has_id { String::new() } else { field(r, "raw").to_string() },
-            cur: if untriaged { String::new() } else { field(r, "priority").to_string() },
+            raw: if has_id {
+                String::new()
+            } else {
+                field(r, "raw").to_string()
+            },
+            cur: if untriaged {
+                String::new()
+            } else {
+                field(r, "priority").to_string()
+            },
             cur_why: field(r, "prio_why").to_string(),
             open: field(r, "state") == "open",
         }
@@ -91,11 +111,27 @@ impl Asked {
 impl Pass {
     /// The rows this pass asks, from the board with `later` and `waiting` read.
     fn priority_rows(&self, board: &Value) -> Vec<Value> {
-        let list = |k: &str| board.get(k).and_then(Value::as_array).cloned().unwrap_or_default();
+        let list = |k: &str| {
+            board
+                .get(k)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        };
         let all: Vec<Value> = [list("rows"), list("later"), list("waiting")].concat();
-        let key = |r: &Value| format!("{}\0{}\0{}", field(r, "project"), field(r, "owner"), field(r, "raw"));
+        let key = |r: &Value| {
+            format!(
+                "{}\0{}\0{}",
+                field(r, "project"),
+                field(r, "owner"),
+                field(r, "raw")
+            )
+        };
         let mut twins: HashMap<String, u32> = HashMap::new();
-        for r in all.iter().filter(|r| r.get("id").is_none_or(Value::is_null)) {
+        for r in all
+            .iter()
+            .filter(|r| r.get("id").is_none_or(Value::is_null))
+        {
             *twins.entry(key(r)).or_default() += 1;
         }
         all.into_iter()
@@ -108,16 +144,22 @@ impl Pass {
                     && ((state == "open"
                         && (r.get("untriaged") == Some(&Value::Bool(true))
                             || (!self.retag.is_empty() && field(r, "priority") == self.retag)))
-                        || (self.reasons && (state == "open" || state == "doing") && field(r, "prio_why").is_empty()))
+                        || (self.reasons
+                            && (state == "open" || state == "doing")
+                            && field(r, "prio_why").is_empty()))
             })
             .collect()
     }
 
     /// The pass: 0, 1 when a batch failed, or the budget stop.
     pub(super) fn priority_pass(&mut self) -> i32 {
-        let Some(board) = self.board(&["--later", "--waiting"]) else { return 1 };
+        let Some(board) = self.board(&["--later", "--waiting"]) else {
+            return 1;
+        };
         let rows = self.priority_rows(&board);
-        let mut pairs = grouped(&rows, |r| format!("{}\0{}", field(r, "project"), field(r, "owner")));
+        let mut pairs = grouped(&rows, |r| {
+            format!("{}\0{}", field(r, "project"), field(r, "owner"))
+        });
         pairs.sort_by_key(|(_, v)| std::cmp::Reverse(v.len()));
         let mut failed = false;
         for (k, v) in pairs {
@@ -158,15 +200,25 @@ impl Pass {
         let rows: Vec<Asked> = batch.iter().map(Asked::of).collect();
         let lv = levels(&list);
         let listing = self.listing(batch, &rows, &lv);
-        let label = format!("{p} ({lane}) priority{}", if again { ", asked again" } else { "" });
-        let answers = match self.ask("priority.md", &[("p", p), ("lane", lane), ("listing", &listing)], rows.len(), &label) {
+        let label = format!(
+            "{p} ({lane}) priority{}",
+            if again { ", asked again" } else { "" }
+        );
+        let answers = match self.ask(
+            "priority.md",
+            &[("p", p), ("lane", lane), ("listing", &listing)],
+            rows.len(),
+            &label,
+        ) {
             Ok(a) => a,
             Err(rc) => return rc,
         };
         let mut seen = vec![false; rows.len() + 1];
         let mut redo: Vec<usize> = Vec::new();
         for line in &answers {
-            let Some((n, v)) = answer_object(line) else { continue };
+            let Some((n, v)) = answer_object(line) else {
+                continue;
+            };
             if n < 1 || n as usize > rows.len() || seen[n as usize] {
                 continue; // one answer per row
             }
@@ -211,23 +263,41 @@ impl Pass {
             .map(|(i, (r, a))| {
                 let id = r.get("id").and_then(Value::as_str).unwrap_or("-");
                 let note = if self.reasons && !a.cur.is_empty() && a.cur != self.retag {
-                    format!("(keeps #{}: {}) ", a.cur, lv.get(a.cur.as_str()).map_or("", String::as_str))
+                    format!(
+                        "(keeps #{}: {}) ",
+                        a.cur,
+                        lv.get(a.cur.as_str()).map_or("", String::as_str)
+                    )
                 } else if field(r, "state") == "doing" && a.cur.is_empty() {
                     "(started, never below #normal) ".to_string()
                 } else {
                     String::new()
                 };
-                format!("{}. [{id}] {note}{}", i + 1, field(r, "text")).chars().take(300).collect::<String>()
+                format!("{}. [{id}] {note}{}", i + 1, field(r, "text"))
+                    .chars()
+                    .take(300)
+                    .collect::<String>()
             })
             .collect::<Vec<_>>()
             .join("\n")
     }
 
     /// What one answer comes to: write its reason, skip the row, or ask it again on its own.
-    fn settle(&mut self, list: &[reasons::Reason], a: &Asked, answer: (String, String), at: (&str, &str), again: bool) -> Settled {
+    fn settle(
+        &mut self,
+        list: &[reasons::Reason],
+        a: &Asked,
+        answer: (String, String),
+        at: (&str, &str),
+        again: bool,
+    ) -> Settled {
         let (mut prio, mut why) = answer;
         let (p, lane) = at;
-        let reason_prio = |w: &str| list.iter().find(|r| r.slug == w).map(|r| r.priority.clone());
+        let reason_prio = |w: &str| {
+            list.iter()
+                .find(|r| r.slug == w)
+                .map(|r| r.priority.clone())
+        };
         let mut want = reason_prio(&why);
         // --reasons adds a reason and keeps the priority a row has, whoever set it, unless --retag names that priority.
         if self.reasons && !a.cur.is_empty() && a.cur != self.retag {
@@ -238,12 +308,21 @@ impl Pass {
             } else {
                 let closest = closest_reason(&why, &a.cur, list);
                 let what = if want.is_none() {
-                    format!("answered #why/{}, which is not on the reasons list", if why.is_empty() { "none" } else { &why })
+                    format!(
+                        "answered #why/{}, which is not on the reasons list",
+                        if why.is_empty() { "none" } else { &why }
+                    )
                 } else {
                     format!("would go #{} -> #{prio} (#why/{why})", a.cur)
                 };
-                let written = closest.as_ref().map(|c| format!(", written #{} #why/{c}", a.cur)).unwrap_or_default();
-                self.say(&format!("{p} ({lane}): {} {what}: --reasons keeps a row's own priority{written}", a.id));
+                let written = closest
+                    .as_ref()
+                    .map(|c| format!(", written #{} #why/{c}", a.cur))
+                    .unwrap_or_default();
+                self.say(&format!(
+                    "{p} ({lane}): {} {what}: --reasons keeps a row's own priority{written}",
+                    a.id
+                ));
                 want = closest.as_ref().map(|_| a.cur.clone());
                 prio = a.cur.clone();
                 why = closest.unwrap_or_default();
@@ -293,12 +372,24 @@ mod tests {
     #[test]
     fn closest_reason_keeps_the_kind_at_the_target_level() {
         let l = list();
-        assert_eq!(closest_reason("fault", "high", &l).unwrap(), "runtime-fault");
-        assert_eq!(closest_reason("runtime_fault", "normal", &l).unwrap(), "fault");
-        assert_eq!(closest_reason("runtime-fault", "low", &l).unwrap(), "minor-fault");
+        assert_eq!(
+            closest_reason("fault", "high", &l).unwrap(),
+            "runtime-fault"
+        );
+        assert_eq!(
+            closest_reason("runtime_fault", "normal", &l).unwrap(),
+            "fault"
+        );
+        assert_eq!(
+            closest_reason("runtime-fault", "low", &l).unwrap(),
+            "minor-fault"
+        );
         assert_eq!(closest_reason("upkeep", "high", &l).unwrap(), "blocks-work");
         assert_eq!(closest_reason("feature", "low", &l).unwrap(), "upkeep");
-        assert_eq!(closest_reason("access-hole", "urgent", &l).unwrap(), "live-exposure");
+        assert_eq!(
+            closest_reason("access-hole", "urgent", &l).unwrap(),
+            "live-exposure"
+        );
     }
 
     #[test]
@@ -319,7 +410,11 @@ mod tests {
         });
         let mut p = pass(false, "");
         p.only = "s".into();
-        let ids = |rows: Vec<Value>| rows.iter().map(|r| field(r, "id").to_string()).collect::<Vec<_>>();
+        let ids = |rows: Vec<Value>| {
+            rows.iter()
+                .map(|r| field(r, "id").to_string())
+                .collect::<Vec<_>>()
+        };
         assert_eq!(ids(p.priority_rows(&board)), ["a", "c", "d"]);
         p.reasons = true;
         assert_eq!(ids(p.priority_rows(&board)), ["a", "b", "c", "d", "f"]);
@@ -336,8 +431,16 @@ mod tests {
     fn settle_writes_a_matching_answer_and_refuses_a_mismatch_or_an_unknown_reason() {
         let l = list();
         let mut p = pass(false, "");
-        let a = Asked { id: "s-1".into(), raw: String::new(), cur: String::new(), cur_why: String::new(), open: true };
-        let w = |p: &mut Pass, prio: &str, why: &str| p.settle(&l, &a, (prio.into(), why.into()), ("s", "agent"), false);
+        let a = Asked {
+            id: "s-1".into(),
+            raw: String::new(),
+            cur: String::new(),
+            cur_why: String::new(),
+            open: true,
+        };
+        let w = |p: &mut Pass, prio: &str, why: &str| {
+            p.settle(&l, &a, (prio.into(), why.into()), ("s", "agent"), false)
+        };
         assert!(matches!(w(&mut p, "normal", "fault"), Settled::Write(s) if s == "fault"));
         assert!(matches!(w(&mut p, "high", "fault"), Settled::Skip));
         assert!(matches!(w(&mut p, "high", "no-such-reason"), Settled::Skip));
@@ -346,19 +449,77 @@ mod tests {
     #[test]
     fn settle_never_lowers_a_started_row_and_asks_again_under_reasons() {
         let l = list();
-        let started = Asked { id: "s-2".into(), raw: String::new(), cur: String::new(), cur_why: String::new(), open: false };
+        let started = Asked {
+            id: "s-2".into(),
+            raw: String::new(),
+            cur: String::new(),
+            cur_why: String::new(),
+            open: false,
+        };
         let mut p = pass(false, "");
-        assert!(matches!(p.settle(&l, &started, ("low".into(), "upkeep".into()), ("s", "agent"), false), Settled::Skip));
-        assert!(matches!(p.settle(&l, &started, ("high".into(), "requested".into()), ("s", "agent"), false), Settled::Write(_)));
-        let keeps = Asked { id: "s-3".into(), raw: String::new(), cur: "high".into(), cur_why: String::new(), open: true };
+        assert!(matches!(
+            p.settle(
+                &l,
+                &started,
+                ("low".into(), "upkeep".into()),
+                ("s", "agent"),
+                false
+            ),
+            Settled::Skip
+        ));
+        assert!(matches!(
+            p.settle(
+                &l,
+                &started,
+                ("high".into(), "requested".into()),
+                ("s", "agent"),
+                false
+            ),
+            Settled::Write(_)
+        ));
+        let keeps = Asked {
+            id: "s-3".into(),
+            raw: String::new(),
+            cur: "high".into(),
+            cur_why: String::new(),
+            open: true,
+        };
         let mut p = pass(true, "");
         // an answer with another level's reason is asked once more, then written at the row's own level
-        assert!(matches!(p.settle(&l, &keeps, ("normal".into(), "feature".into()), ("s", "agent"), false), Settled::Ask));
-        assert!(matches!(p.settle(&l, &keeps, ("normal".into(), "feature".into()), ("s", "agent"), true), Settled::Write(s) if s == "blocks-work"));
-        assert!(matches!(p.settle(&l, &keeps, ("high".into(), "requested".into()), ("s", "agent"), false), Settled::Write(s) if s == "requested"));
+        assert!(matches!(
+            p.settle(
+                &l,
+                &keeps,
+                ("normal".into(), "feature".into()),
+                ("s", "agent"),
+                false
+            ),
+            Settled::Ask
+        ));
+        assert!(
+            matches!(p.settle(&l, &keeps, ("normal".into(), "feature".into()), ("s", "agent"), true), Settled::Write(s) if s == "blocks-work")
+        );
+        assert!(
+            matches!(p.settle(&l, &keeps, ("high".into(), "requested".into()), ("s", "agent"), false), Settled::Write(s) if s == "requested")
+        );
         // the human lane's lowering is said, never written
-        let human = Asked { id: "s-4".into(), raw: String::new(), cur: "high".into(), cur_why: String::new(), open: true };
+        let human = Asked {
+            id: "s-4".into(),
+            raw: String::new(),
+            cur: "high".into(),
+            cur_why: String::new(),
+            open: true,
+        };
         let mut p = pass(true, "high");
-        assert!(matches!(p.settle(&l, &human, ("low".into(), "upkeep".into()), ("s", "human"), false), Settled::Skip));
+        assert!(matches!(
+            p.settle(
+                &l,
+                &human,
+                ("low".into(), "upkeep".into()),
+                ("s", "human"),
+                false
+            ),
+            Settled::Skip
+        ));
     }
 }

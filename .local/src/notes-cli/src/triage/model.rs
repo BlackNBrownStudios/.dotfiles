@@ -83,7 +83,10 @@ impl Pass {
         let prompt = match render(&file, vars) {
             Ok(p) => p,
             Err(e) => {
-                self.say(&format!("{label}: its prompt {} did not render", file.display()));
+                self.say(&format!(
+                    "{label}: its prompt {} did not render",
+                    file.display()
+                ));
                 eprintln!("{e}");
                 self.why(&format!("{label}: its prompt did not render"));
                 return Err(1);
@@ -99,7 +102,9 @@ impl Pass {
                 fleet::budget::batch_note(&self.env, NAME, true, items as i64);
                 let next = fleet::budget::batch(&self.env, NAME, self.max);
                 self.say(&format!("{label}: the call stopped at its per-call cap with {items} items; the next carries {next}"));
-                self.why(&format!("{label}: a call of {items} stopped at the per-call cap"));
+                self.why(&format!(
+                    "{label}: a call of {items} stopped at the per-call cap"
+                ));
                 return Err(rc);
             }
             r if r == fleet::EX_TEMPFAIL => {
@@ -115,7 +120,11 @@ impl Pass {
                     .find(|l| !l.trim().is_empty())
                     .map(|l| clean(l, 120))
                     .unwrap_or_default();
-                let first = if first.is_empty() { "no output".to_string() } else { first };
+                let first = if first.is_empty() {
+                    "no output".to_string()
+                } else {
+                    first
+                };
                 self.say(&format!("{label}: model call failed: {first}"));
                 self.why(&format!("model call failed: {first}"));
                 return Err(1);
@@ -186,7 +195,11 @@ impl Pass {
 
 /// The template filled from `vars`; a name it uses that `vars` lacks is the renderer's to refuse.
 fn render(file: &Path, vars: &[(&str, &str)]) -> Result<String, String> {
-    let val = |n: &str| vars.iter().find(|(k, _)| *k == n).map(|(_, v)| v.as_bytes());
+    let val = |n: &str| {
+        vars.iter()
+            .find(|(k, _)| *k == n)
+            .map(|(_, v)| v.as_bytes())
+    };
     let bytes = fleet::prompt::render(file, val)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }

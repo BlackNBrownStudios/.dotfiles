@@ -15,13 +15,21 @@ pub(super) fn key(owner: &str, raw: &str) -> String {
 
 impl Pass {
     pub(super) fn link_cache(&self, p: &str) -> PathBuf {
-        self.env.state_dir.join(NAME).join(format!("link-{p}.jsonl"))
+        self.env
+            .state_dir
+            .join(NAME)
+            .join(format!("link-{p}.jsonl"))
     }
 
     /// The cached answers whose row is still among `rows` (those of project `p` count), one
     /// object each. A line cut short (a run killed mid-write) is dropped alone, never the whole
     /// cache. A dry run rewrites the cache to those and appends its new answers after.
-    pub(super) fn answers_kept(&self, cache: &Path, p: &str, rows: &[Value]) -> std::io::Result<Vec<Value>> {
+    pub(super) fn answers_kept(
+        &self,
+        cache: &Path,
+        p: &str,
+        rows: &[Value],
+    ) -> std::io::Result<Vec<Value>> {
         if let Some(d) = cache.parent() {
             std::fs::create_dir_all(d)?;
         }
@@ -63,7 +71,10 @@ impl Pass {
     /// retry writes the same verdicts rather than new ones.
     pub(super) fn answers_done(&self, p: &str, cache: &Path, failed_before: u32) {
         if self.dry {
-            self.say(&format!("{p}: answers kept in {}; the apply writes them, and deleting the file asks afresh", cache.display()));
+            self.say(&format!(
+                "{p}: answers kept in {}; the apply writes them, and deleting the file asks afresh",
+                cache.display()
+            ));
         } else if self.failed == failed_before {
             let _ = std::fs::remove_file(cache);
         }
@@ -100,9 +111,13 @@ mod tests {
         let cache = dir.join("link-s.jsonl");
         std::fs::create_dir_all(&dir).unwrap();
         let a = json!({"owner": "agent", "raw": "- [ ] a", "system": "x", "of": "", "epic": ""});
-        let gone = json!({"owner": "agent", "raw": "- [ ] old", "system": "x", "of": "", "epic": ""});
+        let gone =
+            json!({"owner": "agent", "raw": "- [ ] old", "system": "x", "of": "", "epic": ""});
         std::fs::write(&cache, format!("{a}\n{gone}\n{{\"owner\": \"ag")).unwrap();
-        let rows = [json!({"project": "s", "owner": "agent", "raw": "- [ ] a"}), json!({"project": "t", "owner": "agent", "raw": "- [ ] old"})];
+        let rows = [
+            json!({"project": "s", "owner": "agent", "raw": "- [ ] a"}),
+            json!({"project": "t", "owner": "agent", "raw": "- [ ] old"}),
+        ];
         let p = pass(true);
         assert_eq!(p.answers_kept(&cache, "s", &rows).unwrap(), vec![a.clone()]);
         assert_eq!(std::fs::read_to_string(&cache).unwrap(), format!("{a}\n"));

@@ -108,8 +108,9 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
         }
         Cmd::Projects(a) => cmd_projects(prof, log, a)?,
         Cmd::Comms { sub } => cmd_comms(prof, log, sub)?,
-        Cmd::Row { .. } => unreachable!("handled before the profile resolves"),
-        Cmd::InboxTriage(_) => unreachable!("handled before the profile resolves"),
+        Cmd::Row { .. } | Cmd::InboxTriage(_) => {
+            unreachable!("handled before the profile resolves")
+        }
         Cmd::SheetSweep {
             path,
             stdin,

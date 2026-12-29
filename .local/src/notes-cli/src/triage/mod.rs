@@ -195,11 +195,21 @@ impl Pass {
                     .map(|l| model::clean(l, 120))
                     .unwrap_or_default();
                 let code = o.status.code().unwrap_or(1);
-                format!("failed (exit {code}){}", if first.is_empty() { String::new() } else { format!(": {first}") })
+                format!(
+                    "failed (exit {code}){}",
+                    if first.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {first}")
+                    }
+                )
             }
             Err(e) => format!("did not start: {e}"),
         };
-        let line = format!("notes board --json{} {why}", flags.iter().map(|f| format!(" {f}")).collect::<String>());
+        let line = format!(
+            "notes board --json{} {why}",
+            flags.iter().map(|f| format!(" {f}")).collect::<String>()
+        );
         self.say(&line);
         self.why(&line);
         None
@@ -213,7 +223,10 @@ impl Pass {
         }
         argv.extend_from_slice(args);
         if self.dry {
-            let q: Vec<String> = argv.iter().map(|a| agent_core::conf::shell_quote(a)).collect();
+            let q: Vec<String> = argv
+                .iter()
+                .map(|a| agent_core::conf::shell_quote(a))
+                .collect();
             println!("would run: notes {}", q.join(" "));
             return true;
         }
@@ -245,7 +258,11 @@ impl Pass {
     /// Walk `rows` (one project and lane, in order) in batches `budget::batch` sizes: a capped
     /// call is retried smaller, a budget stop ends the walk. `f` returns the call's exit.
     /// Returns (some batch failed, the budget stopped).
-    fn walk(&mut self, rows: &[Value], mut f: impl FnMut(&mut Pass, &[Value]) -> i32) -> (bool, bool) {
+    fn walk(
+        &mut self,
+        rows: &[Value],
+        mut f: impl FnMut(&mut Pass, &[Value]) -> i32,
+    ) -> (bool, bool) {
         let (mut failed, mut off) = (false, 0usize);
         while off < rows.len() {
             let size = fleet::budget::batch(&self.env, NAME, self.max).max(1) as usize;
@@ -274,9 +291,12 @@ fn managed(mut b: Value) -> Value {
     b
 }
 
-/// A row's string field, empty when it is absent or null.
+/// A row's string field, empty when it is absent or not a string.
 pub(super) fn field<'a>(r: &'a Value, k: &str) -> &'a str {
-    r.get(k).and_then(Value::as_str).unwrap_or("")
+    match r.get(k) {
+        Some(Value::String(s)) => s,
+        _ => "",
+    }
 }
 
 /// Rows grouped by `key`, the key sorted, as `jq group_by` does.
@@ -312,7 +332,11 @@ mod tests {
 
     #[test]
     fn grouped_sorts_by_key_and_by_line_orders_rows() {
-        let rows = vec![json!({"p": "b", "line": 5}), json!({"p": "a", "line": 9}), json!({"p": "b", "line": 2})];
+        let rows = vec![
+            json!({"p": "b", "line": 5}),
+            json!({"p": "a", "line": 9}),
+            json!({"p": "b", "line": 2}),
+        ];
         let g = grouped(&rows, |r| field(r, "p").to_string());
         assert_eq!(g[0].0, "a");
         assert_eq!(by_line(g[1].1.clone())[0]["line"], 2);
