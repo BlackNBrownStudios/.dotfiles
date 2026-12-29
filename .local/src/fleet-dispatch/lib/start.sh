@@ -253,7 +253,7 @@ start_resumed() {
   [ -z "$item" ] || { agent-queue set "$item" "${rec[@]}" >/dev/null && agent-queue claim "$item" --sid "$resume" >/dev/null; } ||
     say "restored $session, but could not record it on queue item $item"
   # A resume loads the machine like a fresh start, so it is a `started` event too, its why opening origin=resume
-  # (pending_load counts it; last_run_start reads only origin=run).
+  # (load.rs pending_load counts it; pace.rs last_run_start reads only origin=run).
   local text="resume $resume"; [ -z "$item" ] || text=$(item_headline "$it")
   dispatch_event started "$project" "$text" ${item:+--item "$item"} --to "$server:$session" --why "origin=$origin${model:+ $model}"
   return 0

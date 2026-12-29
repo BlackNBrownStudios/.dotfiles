@@ -111,7 +111,7 @@ export DISPATCH_CPUS_ALLOWED=0-3
 
 # ar-10092: a chain record notes could not read counted as no starts and no reap moves, so the load gate let starts
 # through on a load its recent starts had not shown yet, and the feed read 0 moves.
-@test "an unreadable chain record fails closed: pending_load errs, the load gate holds, stats reports it" {
+@test "an unreadable chain record fails closed: the load gate holds, stats reports it" {
   two_items
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   dispatch_started now a
@@ -120,10 +120,6 @@ export DISPATCH_CPUS_ALLOWED=0-3
   jq -nc --arg ts "$(date -d '-4 min' --iso-8601=seconds)" '{ts: $ts, stage: "queue", action: "item-moved", from: "game", item: "c", to: "queued", why: "running -> queued: on ask x", by: "fleet-dispatch", text: "c"}' >> "$NOTES_FIXTURE/log.jsonl"
   mkdir -p "$FLEET_DISPATCH_DIR"
   touch "$NOTES_FIXTURE/log.fail"
-  run pending_load 4
-  assert_failure
-  assert_output --partial "pending_load: the chain record (notes log --days 2 --json) could not be read"
-  refute_output --partial "0 0.0"
   run load_why
   assert_output --partial "load unknown: the chain record (notes log --days 2 --json) could not be read"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json

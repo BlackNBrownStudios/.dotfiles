@@ -145,10 +145,6 @@ oom_here() {
   [ -n "${FLEET_HOST:-}" ] && [[ "$1" == *'"oom":"'?* ]] && [[ " $(jq -r '.oom // empty' <<<"$1") " == *" $FLEET_HOST "* ]]
 }
 
-# host_sizes -> {"<worker>": <size>} for each worker the last probe read, the sessions it held then plus the ones its room
-# took (hostrows.rs sizes), which headroom keeps so a worker's fleet-assess publishes its own from the store's copy.
-host_sizes() { place_store host-sizes; }
-
 # host_rows [active queue JSON] [fails] -- one `hosts --json` line per machine in the table (hostrows.rs), from the probe
 # this process holds; the lease holder's row takes holder_row's figures, or is the probe's alone when they do not build,
 # which is said. With no queue, stuck is null. [fails] is host_fails' object when the caller read it already.
@@ -176,7 +172,7 @@ host_fails() {
 holder_row() {
   local hr at='' mw='' open=''
   fleet-lease held >/dev/null 2>&1 || return 0
-  hr=$(headroom_last)
+  hr=$(kept_read "$HEADROOM" "$PASS_STALE_MIN") || hr=null
   [ "$hr" = null ] || at=$(stat -c %Y "$HEADROOM" 2>/dev/null)
   jq -e '.held // "" | . != ""' <<<"$hr" >/dev/null || { mw=$(machine_why); ! remote_open || open=1; }
   route_store holder-row --name "$FLEET_HOST" --machine "$mw" --open "$open" --read "$at" --boot "$(awk '/^btime/ {print $2}' /proc/stat 2>/dev/null)" \

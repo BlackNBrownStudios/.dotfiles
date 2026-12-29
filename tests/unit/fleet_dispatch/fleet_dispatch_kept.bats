@@ -141,7 +141,6 @@ probe_here() { probe_hosts || :; }
   assert_equal "$(workers_free)" 0
   run remote_open
   assert_failure
-  assert_equal "$(host_sizes | jq -c .)" '{}'
   run place_host '{"slug":"fix-menu","project":"game"}'
   assert_output state
   # Its own pace closes its row (machine_why, read by the caller as SELF_PACE).
@@ -150,7 +149,6 @@ probe_here() { probe_hosts || :; }
   # Negative control: the same figures on the worker are room, a size and an open fleet.
   HOST_PROBE[razer-laptop]=${HOST_PROBE[state]} HOST_ROOM[razer-laptop]=${HOST_ROOM[state]}
   assert_equal "$(workers_free)" 9
-  assert_equal "$(host_sizes | jq -c .)" '{"razer-laptop":9}'
   remote_open || fail "a free worker did not open the fleet"
 }
 
