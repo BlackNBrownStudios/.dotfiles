@@ -32,17 +32,20 @@ function snapLine() {
   const said = !v ? "Spin state unread" : v.down ? "Spun down for a reboot" : "Fleet up";
   names.push("fleet-hold", "fleet-release");   // the fleet's pause (kblab fleet hold), beside the reboot's spin
   const bar = actBar("fleet", names, {}, () => { refreshSnap(); refreshCapacity(); });
-  return `<div class="capline"><span class="${v && !v.down ? "muted" : "capwarn"}"${v ? ` title="${esc(shownFull(v.text))}"` : ""}>${esc(said)}</span> ${bar}</div>`;
+  return `<div class="capline"><span class="captext ${v && !v.down ? "muted" : "capwarn"}"${v ? ` title="${esc(shownFull(v.text))}"` : ""}>${esc(said)}</span> ${bar}</div>`;
 }
 // One header line per part with something to act on (hub_core::capacity::Part, `quiet` false): a
 // held dispatch, a stuck shepherd, a stopped or unread timer. A quiet part is left out: the live
 // split asks for nothing, a timer that is on says nothing. A part with an action (a stopped
 // timer's Reload) carries its action-table row and the confirm's words; its bar is keyed by the
-// part's place, since its text moves with the timer's last run.
+// part's place, since its text moves with the timer's last run. A line is one row (README, captions):
+// a long one (dispatch held, with its load reason) ends in an ellipsis, its whole words on hover,
+// and Flow's Dispatch now panel holds the held reason in full.
 function capPart(p, i) {
   if (p.quiet) return "";
   const act = p.action ? " " + actBar(`cap:${i}`, [p.action], {}, refreshCapacity, { ask: shownFull(p.confirm) }) : "";
-  return `<div class="capline"><span class="${p.warn ? "capwarn" : "muted"}">${esc(shownFull(p.text))}</span>${act}</div>`;
+  const words = esc(shownFull(p.text));
+  return `<div class="capline"><span class="captext ${p.warn ? "capwarn" : "muted"}" title="${words}">${words}</span>${act}</div>`;
 }
 
 function sessionsHead() {

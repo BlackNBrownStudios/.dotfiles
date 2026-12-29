@@ -180,8 +180,8 @@ fn item_ok(gate: &Gate, it: &Value, h: &str) -> bool {
     gate.why(it, None).is_none() && gate.harness_takes(h, word(it, "project"))
 }
 
-/// The first queued item, in queue order, the harness's trainees may run: unpinned, with points or
-/// a size (row, #pts/N or any #size/ tag; the gate judges the band).
+/// The first queued item, in queue order, the harness's trainees may run: unpinned, with no PR of its own
+/// (a land retry is its owner's), with points or a size (row, #pts/N or any #size/ tag; the gate judges the band).
 fn queued_pick<'a>(gate: &Gate, h: &str, queued: &'a [Value], sized: &Ere) -> Option<&'a Value> {
     queued.iter().find(|it| {
         let points = match it.at("points") {
@@ -192,7 +192,8 @@ fn queued_pick<'a>(gate: &Gate, h: &str, queued: &'a [Value], sized: &Ere) -> Op
         let measured = (!points.is_empty() && points.bytes().all(|b| b.is_ascii_digit()))
             || has_size
             || sized.is_match(word(it, "task"));
-        measured && start_harness(it) == "claude" && item_ok(gate, it, h)
+        let has_pr = !word(it, "pr").is_empty();
+        measured && !has_pr && start_harness(it) == "claude" && item_ok(gate, it, h)
     })
 }
 

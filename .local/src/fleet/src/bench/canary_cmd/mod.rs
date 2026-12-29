@@ -4,7 +4,7 @@
 //! - this file: the settings (each the entry's default, read here since the bash `: "${X:=...}"`
 //!   defaults are never exported), the dispatch, list, verdict, ablate, release, the scorecard's two sections, and what fleet-triage asks through the store (canary-tasks,
 //!   canary-retire, canary-source-why) until it is ported (P23);
-//! - `pairs`: the model pair set's due lanes, which fleet-triage asks as canary-pair-due;
+//! - `pairs`: the model pair sets' due lanes, which fleet-triage asks as canary-pair-due;
 //! - `tree`: start, score and verify, which move a checkout and run an oracle in it;
 //! - `harvest_run`: the harvest pass, merged PRs that added their own tests turned into tasks;
 //! - `matrix`: the task matrix of one harness.

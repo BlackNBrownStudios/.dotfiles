@@ -796,6 +796,19 @@ died() {
   assert_output --partial 'Verify epic gm-5 on game'
   assert_output --partial 'The last one (verify-gm-5-3) closed with the epic open'
   assert_output --partial 'Do not file a closed gap again'
+  # its close/refile/drop ask carries a resume that queues the chosen action (ar-11605: c97dYi and HPsNAy were
+  # answered refile with none, and both epics sat in landed_unverified); ask-resume runs it as `<cmd> "$1"`
+  local resume; resume=$(sed -n "s/.*--resume 'run: \(.*\)'\$/\1/p" <<<"$output")
+  [ -n "$resume" ] || fail "the second check's brief names no run: resume"
+  stub agent-ask '[ "$1 $2" = "answer-names Xy12Zw" ] && echo refile'
+  bash -c "$resume"' "$1"' ask-resume Xy12Zw
+  run jq -r '[.title, .from] | join("|")' <<<"$(agent-queue show gm-5-refile-xy12zw --json)"
+  assert_output 'check(epics): refile epic gm-5, the answer to ask Xy12Zw|auto:epics'
+  run jq -r .task <<<"$(agent-queue show gm-5-refile-xy12zw --json)"
+  assert_output --partial 'ask Xy12Zw was answered refile'
+  assert_output --partial 'notes --profile bnb ptask game --owner agent add'
+  agent-queue drop gm-5-refile-xy12zw >/dev/null
+  stub agent-ask 'cat "$NOTES_FIXTURE/asks" 2>/dev/null'
   # a first check's brief carries no such line (NEGATIVE CONTROL for the line above)
   run jq -r .task <<<"$(agent-queue show verify-gm-5-3 --json)"
   refute_output --partial 'second check'
@@ -806,6 +819,11 @@ died() {
   stub agent-ask 'exit 1'
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+  # an answered ask whose resume has not run yet still holds its epic: a check queued first would own the row
+  # its resume adds to (ar-11605)
+  stub agent-ask '[ "$1" != resumable ] || printf "Ab12Cd\tgame\trun: echo Epic gm-6 on game | agent-queue add --epic gm-6\trefile\n"'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | paste -sd,)" 'verify-gm-7-4-t2,verify-gm-8-1-t2'
   # their gaps gone too, each gets its second check; the cancelled gm-9 stays spent
   stub agent-ask 'true'
   reconcile_epics
