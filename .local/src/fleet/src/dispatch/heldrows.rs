@@ -15,7 +15,7 @@ use crate::ask::sys::Ran;
 use crate::clock;
 use crate::ere::Ere;
 use crate::json::{self, Value};
-use crate::queue::hold;
+use crate::queue::{hold, humanwork};
 use std::collections::{HashMap, HashSet};
 
 /// The hold of an item a pending ask holds, group 1 the ask's tag.
@@ -90,13 +90,19 @@ fn dead_own_gate(row: &str, hold: &str) -> bool {
 }
 
 /// Whether a pending ask's item has a board row its return goes back to: its own, the one it came
-/// from, or the new one the return files (hold::files_row_kind, ar-12008). One the return refuses, a
-/// project with no board say, waits queued on the ask (askhome queue_on_ask).
-pub(super) fn row_home(it: &Value) -> bool {
+/// from, or the new one the return behind that ask files (hold::files_row_kind, ar-12008) on a project
+/// `boarded` names. Any other waits queued on the ask (askhome queue_on_ask).
+pub(super) fn row_home(it: &Value, boarded: &dyn Fn(&str) -> bool) -> bool {
     let from = key_text(it, "from");
     has(it, &["row"])
         || from.starts_with("board:")
-        || hold::files_row_kind(&from, &key_text(it, "tags"))
+        || (hold::files_row_kind(&from, true) && boarded(&key_text(it, "project")))
+}
+
+/// Whether a project's rows go on a lab sheet, read from the project map once per call of `boards`.
+pub(super) fn boards() -> impl Fn(&str) -> bool {
+    let reg = project_map::Registry::from_path(&sys::map_path());
+    move |p| reg.as_ref().is_some_and(|r| humanwork::boarded(r, p))
 }
 
 /// A queued item a board row can stand in for: it has a row (its PR, branch or salvage stay on the
@@ -128,10 +134,17 @@ pub struct Queue<'a> {
     pause: Ere,
     pr: Ere,
     ask: Ere,
+    /// The projects of the queued items whose rows go on a lab sheet (row_home).
+    boarded: HashSet<String>,
 }
 
 impl<'a> Queue<'a> {
     pub fn of(active: &'a [Value], now: i64) -> Queue<'a> {
+        Self::with(active, now, &boards())
+    }
+
+    /// `of`, with `boarded` saying which projects have a lab sheet.
+    fn with(active: &'a [Value], now: i64, boarded: &dyn Fn(&str) -> bool) -> Queue<'a> {
         let mut named = HashMap::new();
         for row in active.iter().map(|it| key_text(it, "row")) {
             *named.entry(row).or_insert(0) += 1;
@@ -155,6 +168,11 @@ impl<'a> Queue<'a> {
             pause: Ere::new(PAUSE),
             pr: Ere::new(OPEN_PR),
             ask: Ere::new(PENDING_ASK),
+            boarded: active
+                .iter()
+                .map(|it| key_text(it, "project"))
+                .filter(|p| boarded(p))
+                .collect(),
         }
     }
 
@@ -318,7 +336,7 @@ impl<'a> Queue<'a> {
     /// Held on a pending ask its row, old or filed by the return, can carry, which `reap_ask_held` returns.
     fn ask_carried(&self, it: &Value) -> bool {
         self.ask.is_match(&key_text(it, "hold"))
-            && row_home(it)
+            && row_home(it, &|p| self.boarded.contains(p))
             && self.followers_carried(&key_text(it, "slug"))
     }
 
@@ -430,13 +448,18 @@ mod tests {
         v
     }
 
+    /// Every project has a lab sheet but `nosheet`.
+    fn q(items: &[Value]) -> Queue<'_> {
+        Queue::with(items, 0, &|p| p != "nosheet")
+    }
+
     fn roots(items: &[Value]) -> Vec<String> {
-        let roots = Queue::of(items, 0).roots();
+        let roots = q(items).roots();
         roots.into_iter().map(|(slug, _)| slug).collect()
     }
 
     fn held(items: &[Value]) -> Vec<String> {
-        let held = Queue::of(items, 0).held();
+        let held = q(items).held();
         held.into_iter().map(|it| key_text(it, "slug")).collect()
     }
 
@@ -647,18 +670,16 @@ mod tests {
                 r##"{"after":"also out","open_pr":"o/r#3"}"##,
             ),
             it("out", "", r##"{"open_pr":"o/r#4"}"##),
-            // no row, but the return files one (ar-12008): a session's item, or an adopt or validate
-            // item the ask holds; an auto:adopt one with no ask tag is its filer's to file again
+            // no row, but the return behind the ask files one (ar-12008): a session's item, or an
+            // adopt or validate item; another machine filer's is its filer's to file again
             it("session", ask, r#"{"row":"","from":"session"}"#),
+            it("adopt", ask, r#"{"row":"","from":"auto:adopt"}"#),
+            it("red", ask, r#"{"row":"","from":"auto:red"}"#),
+            // a project with no lab sheet: the return files no row, so it stays queued on the ask
             it(
-                "adopt",
+                "nosheet",
                 ask,
-                r#"{"row":"","from":"auto:adopt","tags":"adopt ask:k=a+b"}"#,
-            ),
-            it(
-                "untagged",
-                ask,
-                r#"{"row":"","from":"auto:adopt","tags":"adopt"}"#,
+                r#"{"row":"","from":"session","project":"nosheet"}"#,
             ),
         ];
         // led goes back with next, which has its own row and keeps its PR on its item (ar-12003)

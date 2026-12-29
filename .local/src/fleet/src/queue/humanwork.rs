@@ -231,7 +231,7 @@ fn resume_slugs(s: &super::add::Setting, line: &str) -> BTreeSet<String> {
             ("return", "drop") => setops::chain_of(&s.dir.join("queued"), &t.slug, &g),
             ("return", _) => setops::chain_of(&s.dir.join("queued"), &t.slug, &g)
                 .into_iter()
-                .filter(|(_, f)| hold::item_row(f).is_empty() && !return_files_row(s, f))
+                .filter(|(_, f)| hold::item_row(f).is_empty() && !return_files_row(s, f, false))
                 .collect(),
             _ => continue,
         };
@@ -248,17 +248,21 @@ fn resume_slugs(s: &super::add::Setting, line: &str) -> BTreeSet<String> {
 /// return_files_row: a return of the item files it a new row, so its work waits on the board
 /// and is not lost (ar-10197): it has none, it is of a kind a row stands in for (hold::files_row_kind), and
 /// its project's rows go on a lab sheet. Otherwise a return of it with no row is the cancel guard's.
-pub(super) fn return_files_row(s: &super::add::Setting, f: &str) -> bool {
-    project_map::Registry::from_path(&s.map).is_some_and(|reg| files_row(&reg, f))
+/// `asked`: the return goes behind an ask gate (hold::files_row_kind).
+pub(super) fn return_files_row(s: &super::add::Setting, f: &str, asked: bool) -> bool {
+    project_map::Registry::from_path(&s.map).is_some_and(|reg| files_row(&reg, f, asked))
 }
 
-fn files_row(reg: &project_map::Registry, f: &str) -> bool {
+fn files_row(reg: &project_map::Registry, f: &str, asked: bool) -> bool {
     let item = Path::new(f);
     hold::item_row(f).is_empty()
-        && hold::files_row_kind(&store::field(item, "from"), &store::field(item, "tags"))
-        && !super::story::project_board(reg, &store::field(item, "project"))
-            .1
-            .is_empty()
+        && hold::files_row_kind(&store::field(item, "from"), asked)
+        && boarded(reg, &store::field(item, "project"))
+}
+
+/// Whether the project's rows go on a lab sheet, so a return can file one (dispatch row_home reads it too).
+pub(crate) fn boarded(reg: &project_map::Registry, project: &str) -> bool {
+    !super::story::project_board(reg, project).1.is_empty()
 }
 
 /// The active items the ask's text names whole, of those the human asked for.
@@ -435,16 +439,35 @@ mod tests {
             f.display().to_string()
         };
         let r = reg();
-        assert!(files_row(&r, &item("a.md", "project: ar\nfrom: human")));
-        assert!(!files_row(
+        assert!(files_row(
             &r,
-            &item("b.md", "project: ar\nfrom: human\nrow: home:1")
+            &item("a.md", "project: ar\nfrom: human"),
+            false
         ));
         assert!(!files_row(
             &r,
-            &item("c.md", "project: ar\nfrom: auto:sweep")
+            &item("b.md", "project: ar\nfrom: human\nrow: home:1"),
+            false
         ));
-        assert!(!files_row(&r, &item("d.md", "project: nolab\nfrom: human")));
+        assert!(!files_row(
+            &r,
+            &item("c.md", "project: ar\nfrom: auto:sweep"),
+            true
+        ));
+        assert!(!files_row(
+            &r,
+            &item("d.md", "project: nolab\nfrom: human"),
+            false
+        ));
+        // an adopt or validate item gets one only behind an ask (ar-12008)
+        let adopt = item(
+            "e.md",
+            "project: ar\nfrom: auto:adopt\ntags: adopt ask:Ab1=x",
+        );
+        assert!(files_row(&r, &adopt, true));
+        assert!(!files_row(&r, &adopt, false));
+        assert!(hold::ask_gated("after/ar-1 ask/Ab1/x"));
+        assert!(!hold::ask_gated("after/ar-1 at/2026-12-30/0900"));
         std::fs::remove_dir_all(&d).unwrap();
     }
 
