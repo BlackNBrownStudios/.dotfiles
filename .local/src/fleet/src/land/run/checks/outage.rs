@@ -4,15 +4,14 @@
 //! Actions incident, no run ever came, and the land gave up after 20 minutes of reads; GitHub never replays a dropped
 //! event.
 
-use super::super::tests::{scripted, HEAD};
+use super::super::tests::{scripted, FETCH, HEAD, TREE};
 use super::super::Land;
 use super::flow::{checks_failed, HEAD_RUNS, LISTED, OPEN_COUNT, WATCH};
-use super::none::{NONE, OUTAGE, TREE};
+use super::none::{NONE, OUTAGE};
 use crate::test_util::calls::Script;
 
 const INCIDENT: &str = "Actions delayed (major)";
 const REOPEN: &str = "pr-reopen";
-const FETCH: &str = "forge-pr fetch . 0 origin";
 const BEHIND: &str = "git rev-list --count HEAD..origin/main";
 const RAN_CHECKS_REFUSAL: &str =
     "none reported, and --ran-checks lands only on checks that ran green";
@@ -40,15 +39,6 @@ fn base_current(s: &Script) {
     s.ok(FETCH, "").ok(BEHIND, "0");
 }
 
-/// Where the first logged line holding NEEDLE is, and the last.
-fn at(s: &Script, needle: &str) -> (usize, usize) {
-    let log = s.log();
-    let mut hits = log.iter().enumerate().filter(|(_, l)| l.contains(needle));
-    let first = hits.next().map(|(i, _)| i).expect(needle);
-    let last = hits.next_back().map_or(first, |(i, _)| i);
-    (first, last)
-}
-
 #[test]
 fn no_checks_while_github_has_an_actions_incident_waits_it_out_then_reopens_the_pr_and_lands_on_that_runs_green(
 ) {
@@ -69,9 +59,9 @@ fn no_checks_while_github_has_an_actions_incident_waits_it_out_then_reopens_the_
     // one read inside the tries at CHECKS_POLL, then each read during the incident at the queued cadence
     assert_eq!(s.sleeps(), ["sleep 0", "sleep 7", "sleep 7", "sleep 7"]);
     // the reopen comes after the last empty watch and before the watch that went green
-    let (reopen, _) = at(&s, REOPEN);
-    let (_, last_watch) = at(&s, WATCH);
-    let (_, last_outage) = at(&s, OUTAGE);
+    let (reopen, _) = s.span(REOPEN);
+    let (_, last_watch) = s.span(WATCH);
+    let (_, last_outage) = s.span(OUTAGE);
     assert!(last_outage < reopen && reopen < last_watch, "{:?}", s.log());
     assert_eq!(s.count(REOPEN), 1);
 }
@@ -148,8 +138,8 @@ fn a_base_that_moved_on_during_the_outage_re_triggers_ci_by_the_merge_up_push_wi
     assert_eq!(l.wait_checks(), Ok(()));
     assert_eq!(s.count("git push -q origin HEAD:refs/heads/pr-42"), 1);
     assert_eq!(s.count(REOPEN), 0);
-    let (push, _) = at(&s, "git push");
-    let (_, last_watch) = at(&s, WATCH);
+    let (push, _) = s.span("git push");
+    let (_, last_watch) = s.span(WATCH);
     assert!(push < last_watch, "{:?}", s.log());
 }
 

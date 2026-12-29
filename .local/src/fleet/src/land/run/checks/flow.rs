@@ -16,7 +16,7 @@ pub(super) const HEAD_RUNS: &str = "attempt,startedAt,createdAt";
 /// The head's runs, as a red or cancelled check's replacement is looked for (newer_runs).
 pub(super) const NEWER_RUNS: &str = "event,createdAt,startedAt";
 /// The count of open runs on the head while no check is reported (head_open_runs).
-pub(super) const OPEN_COUNT: &str = "--json status,conclusion -q";
+pub(in crate::land::run) const OPEN_COUNT: &str = "--json status,conclusion -q";
 pub(super) const ROLLUP: &str = "pr view 42 --json statusCheckRollup";
 pub(super) const NO_ROLLUP: &str = r#"{"statusCheckRollup":[]}"#;
 

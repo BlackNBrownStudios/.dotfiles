@@ -1,7 +1,7 @@
 //! The checks wait on a head with no check reported: the bounded reads, the first-run wait of a land that would refuse
 //! none, the refusals, and the open-runs count read meanwhile. These were agent_land_checks.bats cases.
 
-use super::super::tests::scripted;
+use super::super::tests::{scripted, TREE};
 use super::super::Land;
 use super::flow::{checks_failed, HEAD_RUNS, LISTED, OPEN_COUNT, WATCH};
 use crate::test_util::calls::Script;
@@ -9,8 +9,6 @@ use crate::test_util::calls::Script;
 pub(super) const NONE: &str = "no checks reported on the 'x' branch\n";
 /// The outage read a land that would refuse none asks before it refuses (outage_wait); "" is no incident.
 pub(super) const OUTAGE: &str = "outage-incident";
-/// The read of the head's workflow directories (has_workflows): only a head with one waits for a first run or an outage.
-pub(super) const TREE: &str = "git ls-tree";
 const WORKFLOWS: &str = ".github/workflows";
 
 /// A watch that reports no check N times, then ends green on a head that lists no check and has no open run.

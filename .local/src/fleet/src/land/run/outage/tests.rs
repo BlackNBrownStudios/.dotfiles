@@ -2,14 +2,12 @@
 //! note and the record step. The outage ops' own reads are `land::outage`'s tests. These were
 //! agent_land_outage_land.bats cases.
 
-use super::super::tests::{scripted, HEAD};
+use super::super::checks::flow::OPEN_COUNT;
+use super::super::tests::{scripted, FETCH, HEAD, TREE};
 use super::super::Land;
 use crate::land::gate::fail;
 use crate::test_util::calls::Script;
 
-const TREE: &str = "git ls-tree -d --name-only HEAD";
-const FETCH: &str = "forge-pr fetch . 0 origin";
-const OPEN_COUNT: &str = "--json status,conclusion -q";
 const TIP: &str = "git rev-parse origin/main";
 const BASE: &str = "fedcba9876543210";
 
@@ -36,10 +34,7 @@ fn the_gate_hands_the_store_its_reads_and_keeps_the_files_and_incident() {
         "{:?}",
         s.log()
     );
-    assert!(
-        s.log().iter().position(|c| c.contains(FETCH))
-            < s.log().iter().position(|c| c.contains("outage-gate"))
-    );
+    assert!(s.span(FETCH).0 < s.span("outage-gate").0);
     assert_eq!(
         (l.outage.files.as_str(), l.outage.inc.as_str()),
         ("tests/unit/a.bats", "Actions delayed (major)")

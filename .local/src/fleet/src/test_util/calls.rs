@@ -83,6 +83,14 @@ impl Script {
         self.log().iter().filter(|l| l.contains(needle)).count()
     }
 
+    /// Where the first logged line holding NEEDLE is and the last, for an order a test asserts; panics on none.
+    pub(crate) fn span(&self, needle: &str) -> (usize, usize) {
+        let log = self.log();
+        let mut hits = log.iter().enumerate().filter(|(_, l)| l.contains(needle));
+        let first = hits.next().map(|(i, _)| i).expect(needle);
+        (first, hits.next_back().map_or(first, |(i, _)| i))
+    }
+
     /// The waits so far, as `sleep <secs>` lines.
     pub(crate) fn sleeps(&self) -> Vec<String> {
         let log = self.log();
