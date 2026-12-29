@@ -71,10 +71,10 @@ pub fn own_label(words: &str) -> Option<(String, &str)> {
     (!tail.is_empty()).then(|| (format!("P{}", &rest[..digits + letter]), tail))
 }
 
-/// A plan's file: `plan` itself when it is a path, else where the planner writes one by that
+/// A plan's file where it is now (`plan_file`): `plan` itself when it is a path, else where the planner writes one by that
 /// name (`ucp-145` in fleet-sessions' rows, `<plan file>` in an old title).
 pub fn path(plan: &str) -> String {
-    agent_core::paths::plan_file(&path_in(&home(), plan))
+    path_in(&home(), plan)
 }
 
 /// The home directory the planner's files are under, `""` when `HOME` is unset.
@@ -85,9 +85,9 @@ pub fn home() -> String {
 /// [`path`] under `home`.
 fn path_in(home: &str, plan: &str) -> String {
     if plan.contains('/') {
-        return plan.to_string();
+        return agent_core::paths::plan_file(plan);
     }
-    format!("{home}/.claude/plans/{plan}.md")
+    agent_core::paths::plan_file(&format!("{home}/.claude/plans/{plan}.md"))
 }
 
 /// The plan file, phase tag and words of a title `agent-queue add --plan` built before titles
@@ -132,7 +132,7 @@ pub fn split_title(
                 .map_or(title, |(.., w)| w);
             let phases: Vec<&str> = phases.split_whitespace().collect();
             let tag = format!("P{}", phases.join("+"));
-            (plan.to_string(), tag, words, phases.len() == 1)
+            (path(plan), tag, words, phases.len() == 1)
         }
         (None, Some((b, tag, words))) if Path::new(&path(b)).is_file() => {
             (path(b), tag.to_string(), words, !tag.contains('+'))
@@ -268,6 +268,33 @@ mod tests {
             "quiet-ocean",
             "a removed plan falls back to its file name"
         );
+    }
+
+    #[test]
+    fn an_archived_plan_keeps_its_heading_as_its_name() {
+        let d = std::env::temp_dir().join(format!("plans-archived-{}", std::process::id()));
+        let live = d.join("plans/_live");
+        std::fs::create_dir_all(&live).unwrap();
+        std::fs::create_dir_all(d.join("plans/_archive/_live")).unwrap();
+        std::fs::create_dir_all(d.join(".claude")).unwrap();
+        std::os::unix::fs::symlink(&live, d.join(".claude/plans")).unwrap();
+        std::fs::write(
+            d.join("plans/_archive/_live/quiet-ocean.md"),
+            "# Boards you can read: one source\n",
+        )
+        .unwrap();
+        let home = d.to_str().unwrap();
+        let was = live.join("quiet-ocean.md");
+        assert_eq!(name(&path_in(home, "quiet-ocean")), "Boards you can read");
+        assert_eq!(
+            split_title(home, "Fourth thing", Some((was.to_str().unwrap(), "4"))),
+            Some(("Boards you can read P4".into(), "Fourth thing".into()))
+        );
+        assert_eq!(
+            split_title(home, "quiet-ocean P4: Fourth thing", None),
+            Some(("Boards you can read P4".into(), "Fourth thing".into()))
+        );
+        std::fs::remove_dir_all(&d).ok();
     }
 
     #[test]
