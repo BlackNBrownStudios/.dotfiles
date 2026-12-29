@@ -347,17 +347,18 @@ load 'common'
 # 2026-12-05, razer-laptop: the tmux server a start's `wt new` created kept the start lock (fd 7) for its whole life,
 # so every later start and kick waited DISPATCH_START_WAIT and failed. A child that can outlive the start runs under
 # no_inherit, with none of the start's descriptors past stderr.
-@test "a start's wt new, which may start the tmux server, inherits no lock descriptor of the start" {
+@test "a start's wt new, which may start the tmux server, inherits no lock descriptor of the start and none of its START_ words" {
   two_items
-  stub wt 'for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/wt.fds"; echo game-agent-1'
+  stub wt 'for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/wt.fds"; env | grep "^START_" > "$NOTES_FIXTURE/wt.env"; echo game-agent-1'
   # Negative control: the probe sees a lock descriptor its caller passes down.
   mkdir -p "$FLEET_DISPATCH_DIR/.start"; exec 7>"$FLEET_DISPATCH_DIR/.start/fix-app.lock"
   wt >/dev/null; exec 7>&-
   grep -q '/\.start/fix-app\.lock$' "$NOTES_FIXTURE/wt.fds" || fail "the fd probe missed an inherited lock: $(cat "$NOTES_FIXTURE/wt.fds")"
   rm "$NOTES_FIXTURE/wt.fds"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  START_ORIGIN=run START_VERDICT='' START_PULL=round run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
   assert_success
   [ -s "$NOTES_FIXTURE/wt.fds" ] || fail "wt new never ran: $output"
+  assert_equal "$(cat "$NOTES_FIXTURE/wt.env")" ''
   run grep -E '/\.(start/[^/]+\.lock|lock|beside)$' "$NOTES_FIXTURE/wt.fds"
   assert_failure
 }
@@ -446,7 +447,7 @@ load 'common'
   row game agent 'tidy the loader' '- [ ] tidy the loader'
   printf '/one-shot tidy the loader\n' > "$SANDBOX/brief.md"
   stub wt 'printf "%s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; printf "%s\n" "$WT_NEW_CMD" > "$NOTES_FIXTURE/cmd"; echo "game-agent-1"'
-  AGENT_CALLER_FAKE='{"kind":"human"}' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent \
+  AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}' run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game --agent \
     --row 'tidy the loader' --brief "$SANDBOX/brief.md"
   assert_success
   assert_output --partial 'started game-agent-1: game: gm-1'
