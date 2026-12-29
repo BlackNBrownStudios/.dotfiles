@@ -3,8 +3,8 @@
 //! `scores` scores each estimate whose session has since finished, `window` sums a window of
 //! samples per session, and `live` joins the newest sample with each session's newest estimate.
 //! The arithmetic of one ETA (`shown_eta`, `phase_s`, `basis_label`, `eta_cell`), the pace pick
-//! and the calibration (`accuracy`) live here once; `eta` and `forecast` (forecast.rs) both read
-//! them. Each prints what the jq it replaced printed, line for line.
+//! and the calibration (`accuracy`) live here once, for `eta` and the bench report. Each prints
+//! what the jq it replaced printed, line for line.
 
 use super::{board, flow};
 use crate::clock;
@@ -138,7 +138,7 @@ pub fn accuracy(scores: &[Value], cal: &Cal) -> Result<Vec<Value>, String> {
 }
 
 /// The accuracy rows with their error medians null: all an estimate's factor reads, so a score
-/// with no error_min does not stop the sampler or the forecast.
+/// with no error_min does not stop the sampler.
 pub(crate) fn factors(scores: &[Value], cal: &Cal) -> Result<Vec<Value>, String> {
     accuracy_rows(scores, cal, false)
 }
@@ -362,14 +362,11 @@ pub fn shown_eta(est: &Value) -> Value {
     }
 }
 
-/// The JQ_LIB `phase_s` (`raw` false) and `phase_raw_s` (`raw` true): the seconds a phase takes
-/// as the estimate shows it and as measured, both read off its own ETA, so eta and the forecast
-/// never rebuild it from the floored per_phase_min. With no phases left it is the whole rest.
-pub fn phase_s(est: &Value, raw: bool) -> f64 {
-    let eta = match raw {
-        true => est.at("eta_epoch").clone(),
-        false => shown_eta(est),
-    };
+/// The JQ_LIB `phase_s`: the seconds a phase takes as the estimate shows it, read off its own
+/// ETA, so eta never rebuilds it from the floored per_phase_min. With no phases left it is the
+/// whole rest.
+pub fn phase_s(est: &Value) -> f64 {
+    let eta = shown_eta(est);
     let left = (est.at("phases_total").f() - est.at("phases_done").f()).max(1.0);
     (eta.f() - est.at("made_epoch").f()) / left
 }
@@ -444,7 +441,7 @@ pub fn eta_json(r: &Value) -> Value {
     let phase_min = match est {
         Value::Null => Value::Null,
         e if json::cmp(e.at("phases_total"), e.at("phases_done")).is_gt() => {
-            Value::Num((phase_s(e, false).round() / 60.0).floor())
+            Value::Num((phase_s(e).round() / 60.0).floor())
         }
         e => e.at("per_phase_min").clone(),
     };
@@ -870,7 +867,7 @@ pub fn live(p: &[Value], e: &[Value], phases: bool) -> Result<Vec<Value>, String
         .collect())
 }
 
-/// The session fields a state row names it by, as a progress line and the forecast copy them.
+/// The session fields a state row names it by, as a progress line copies them.
 pub(super) const SESSION_KEYS: [&str; 6] = [
     "session_id",
     "target",
@@ -1018,13 +1015,12 @@ mod tests {
     }
 
     #[test]
-    fn eta_and_forecast_read_one_pace_off_the_estimate() {
+    fn eta_reads_its_pace_off_the_estimate() {
         let e = json::parse(
             r#"{"made_epoch":1000,"eta_epoch":4600,"cal_eta_epoch":8200,"phases_done":1,"phases_total":3,"basis":"session-median(4)","factor":2,"factor_n":5}"#,
         )
         .unwrap();
-        assert_eq!(phase_s(&e, false), 3600.0, "shown: the calibrated ETA");
-        assert_eq!(phase_s(&e, true), 1800.0, "raw: the measured ETA");
+        assert_eq!(phase_s(&e), 3600.0, "shown: the calibrated ETA");
         assert_eq!(
             basis_label(&e),
             Value::Str("session-median(4) x2 (n=5)".into())
@@ -1032,7 +1028,7 @@ mod tests {
         assert_eq!(basis_label(&Value::Null), Value::Null);
         let done = json::parse(r#"{"made_epoch":1000,"eta_epoch":1600,"phases_done":3,"phases_total":3,"basis":"default"}"#).unwrap();
         assert_eq!(
-            phase_s(&done, false),
+            phase_s(&done),
             600.0,
             "no phases left: the whole rest"
         );

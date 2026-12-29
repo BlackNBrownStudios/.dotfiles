@@ -1,6 +1,6 @@
 //! Row throughput: how fast a project closes its board rows and when each open row should close,
 //! from what `notes projects --stats --json` counts over the last 28 days. Session and phase time
-//! is forecast.rs and sample.rs; this is the board's side of the same question, so every ETA the
+//! is sample.rs; this is the board's side of the same question, so every ETA the
 //! hub and fleet-bench show is worked out in fleet-bench (ar-7996). hub-core's version ETA, its
 //! project state and its row forecast all call these, and none keeps a copy.
 
