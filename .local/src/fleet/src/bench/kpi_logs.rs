@@ -9,11 +9,13 @@ use crate::clock;
 use crate::json::{self, Value};
 use std::collections::{BTreeMap, HashSet};
 
-/// One room line kept: its time, the closes it owes a start, and the wake its kick served.
+/// One room line kept: its time, the closes it owes a start, the wake its kick served, and whether
+/// it names what held its picks (room.jsonl `held`, ar-10368).
 struct Room {
     e: f64,
     owed: f64,
     w: Option<f64>,
+    held: bool,
 }
 
 /// `lb($x)`: the first index of the sorted `v` whose value is not below `x`.
@@ -63,6 +65,7 @@ fn room_lines(c: &CloseStart, s: f64, t: f64) -> Vec<Room> {
                 e,
                 owed,
                 w: r.at("wake").as_f64(),
+                held: r.at("held").as_str().is_some_and(|h| !h.is_empty()),
             })
         })
         .collect();
@@ -146,9 +149,11 @@ fn owed(rm: &[Room], re: &[f64], closes: Vec<f64>, look: f64) -> Vec<(usize, f64
     list
 }
 
-/// The `{close_to_start_p90_s: {"7d", "28d", n, unserved}}`: the seconds from a
+/// The `{close_to_start_p90_s: {"7d", "28d", n, held, unserved}}`: the seconds from a
 /// close that left a start owed (a room line within `look` after it shows runnable work and room)
-/// to the start that served it, or to the line that ended the room, or to now (unserved).
+/// to the start that served it, or to the line that ended the room, or to now. Of the 7d closes a
+/// line ended, `held` counts those whose line names a hold and `unserved` the rest, an older line
+/// with no `held` among them (ar-10368).
 pub fn close_start(c: &CloseStart) -> Value {
     let (t, s) = (c.t as f64, c.since as f64);
     let rm = room_lines(c, s, t);
@@ -156,18 +161,22 @@ pub fn close_start(c: &CloseStart) -> Value {
     let st = starts(c);
     // each owed close takes the first start after its room opened that no earlier close took
     let mut p = 0;
-    let gaps: Vec<(f64, f64, bool)> = owed(&rm, &re, closes(c, s, t), c.look)
+    let gaps: Vec<(f64, f64, End)> = owed(&rm, &re, closes(c, s, t), c.look)
         .into_iter()
         .map(|(j, f, t0)| {
-            let end = (j + 1..rm.len())
-                .find(|&k| rm[k].owed <= 0.0)
-                .map_or(t, |k| re[k]);
+            let line = (j + 1..rm.len()).find(|&k| rm[k].owed <= 0.0);
+            let end = line.map_or(t, |k| re[k]);
             let k = lb(&st, t0).max(p);
             if k < st.len() && st[k] <= end {
                 p = k + 1;
-                (f, st[k] - t0, false)
+                (f, st[k] - t0, End::Start)
             } else {
-                (f, end - t0, end < t)
+                let by = match line {
+                    Some(k) if end < t && rm[k].held => End::Held,
+                    Some(_) if end < t => End::Unserved,
+                    _ => End::Now,
+                };
+                (f, end - t0, by)
             }
         })
         .collect();
@@ -186,9 +195,20 @@ pub fn close_start(c: &CloseStart) -> Value {
     let p7 = read(p90(week.iter().map(|g| g.1).collect()), none);
     let mut o = windows_of(p7, p28);
     o.push(("n".into(), cnt(week.len())));
-    let unserved = week.iter().filter(|g| g.2).count();
-    o.push(("unserved".into(), cnt(unserved)));
+    let ended = |by: End| cnt(week.iter().filter(|g| g.2 == by).count());
+    o.push(("held".into(), ended(End::Held)));
+    o.push(("unserved".into(), ended(End::Unserved)));
     Value::obj(vec![("close_to_start_p90_s", Value::Obj(o))])
+}
+
+/// What ended a close's gap: the start that served it, a line that named a hold, any other line,
+/// or now.
+#[derive(Clone, Copy, PartialEq)]
+enum End {
+    Start,
+    Held,
+    Unserved,
+    Now,
 }
 
 /// The JSON objects among a log's lines, a line that is not one skipped (`fromjson? | objects`).
@@ -301,7 +321,20 @@ mod tests {
         // 10:40 line ends the room: 1260, unserved
         assert_eq!(
             close_start(&c).to_json(),
-            r#"{"close_to_start_p90_s":{"7d":1260,"28d":1260,"n":2,"unserved":1}}"#
+            r#"{"close_to_start_p90_s":{"7d":1260,"28d":1260,"n":2,"held":0,"unserved":1}}"#
+        );
+        // the 10:40 line names the hold that capped its room: d counts in held, the p90 as it was
+        let mut named = room.clone();
+        named[3] = v(r#"{"ts":"2026-12-19T10:40:00Z","runnable":2,"room":0,"held":"route"}"#);
+        assert_eq!(
+            close_start(&CloseStart { room: &named, ..c }).to_json(),
+            r#"{"close_to_start_p90_s":{"7d":1260,"28d":1260,"n":2,"held":1,"unserved":0}}"#
+        );
+        // NEGATIVE CONTROL: the same line with no hold named is unserved
+        named[3] = v(r#"{"ts":"2026-12-19T10:40:00Z","runnable":2,"room":0,"held":null}"#);
+        assert_eq!(
+            close_start(&CloseStart { room: &named, ..c }).to_json(),
+            r#"{"close_to_start_p90_s":{"7d":1260,"28d":1260,"n":2,"held":0,"unserved":1}}"#
         );
         let short = CloseStart {
             ten: Some(t - 86400),

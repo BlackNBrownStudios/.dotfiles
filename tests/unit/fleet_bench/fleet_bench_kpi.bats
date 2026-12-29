@@ -878,7 +878,7 @@ esac'
 close_fixture() {
   local iso='def iso: (. + $t) | todate;'
   jq -c --argjson t "$T0" "$iso"'{slug, mode: "oneshot", started: (.s | iso), finished: (.f | iso)}' <<<"$1" > "$SANDBOX/done.jsonl"
-  jq -c --argjson t "$T0" "$iso"'{ts: (.ts | iso), runnable: .r, room: (if .n then null else (.m // ([.g - .l, 0] | max)) end), live: .l, free: ([.g - .l, 0] | max), wake: (if .w then .w + $t else null end)}' <<<"$2" > "$SANDBOX/room.jsonl"
+  jq -c --argjson t "$T0" "$iso"'{ts: (.ts | iso), runnable: .r, room: (if .n then null else (.m // ([.g - .l, 0] | max)) end), live: .l, free: ([.g - .l, 0] | max), wake: (if .w then .w + $t else null end), held: .h}' <<<"$2" > "$SANDBOX/room.jsonl"
   printf '#!/usr/bin/env bash\ncat "%s"\n' "$SANDBOX/done.jsonl" > "$SANDBOX/bin/done-stub"; chmod +x "$SANDBOX/bin/done-stub"
   export BENCH_DONE_ITEMS_CMD=done-stub BENCH_ROOM_LOG="$SANDBOX/room.jsonl" FLEET_LEASE=true   # the room log is the lease holder's
 }
@@ -936,6 +936,26 @@ close_fixture() {
   run "$SUBJECT" kpi --json
   run jq -c '.close_to_start_p90_s | [.["7d"], .["28d"], .n, .unserved]' <<<"$output"
   assert_output '[50,50,1,1]'
+}
+
+# ar-10368: a read whose every pick a hold kept writes room 0 and names the hold; the close it ends was held, not a start
+# dispatch lost, and unserved counted 430 of 1166 such closes on 2026-12-22.
+@test "kpi: close_to_start_p90_s counts a close a held read ended in held, not unserved; the same read with no hold is unserved" {
+  kpi_setup
+  # a closed at -3000 and the read at -2990 owes it; the read at -2950 has work but its picks were held (room 0, held
+  # route), so it ends the close at 50 s, and x's start at -2850 is too late to serve it.
+  close_fixture '{"slug":"a","s":-4000,"f":-3000} {"slug":"x","s":-2850,"f":-2800}' \
+    '{"ts":-2990,"r":3,"l":4,"g":7,"m":3} {"ts":-2950,"r":3,"l":4,"g":7,"m":0,"h":"route"} {"ts":-2700,"r":0,"l":6,"g":7}'
+  run "$SUBJECT" kpi --json
+  assert_success
+  run jq -c '.close_to_start_p90_s | [.["7d"], .n, .held, .unserved]' <<<"$output"
+  assert_output '[50,1,1,0]'
+  # NEGATIVE CONTROL: the same read with no hold named (an older line) counts in unserved, the p90 as it was
+  close_fixture '{"slug":"a","s":-4000,"f":-3000} {"slug":"x","s":-2850,"f":-2800}' \
+    '{"ts":-2990,"r":3,"l":4,"g":7,"m":3} {"ts":-2950,"r":3,"l":4,"g":7,"m":0} {"ts":-2700,"r":0,"l":6,"g":7}'
+  run "$SUBJECT" kpi --json
+  run jq -c '.close_to_start_p90_s | [.["7d"], .n, .held, .unserved]' <<<"$output"
+  assert_output '[50,1,0,1]'
 }
 
 @test "kpi: off the lease holder close_to_start_p90_s reads null, and --check names it unreadable with rc 2, never clear" {

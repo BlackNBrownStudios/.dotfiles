@@ -73,12 +73,12 @@ load 'fleet_dispatch_run_holds'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   [ -s "$f" ] || fail "no room record: $output"
   assert_not_called 'wt new'
-  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,0]'
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .held]')" '[1,0,"pace"]'   # what held it (ar-10368)
   # NEGATIVE CONTROL: under the load pace the same item starts, and the read that started it owed that start
   echo "1.00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_called 'wt new'
-  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room]')" '[1,1]'
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .held]')" '[1,1,null]'
 }
 
 # ar-11042: a judge that failed ends the pass FAILED, but after its queue pass: the picks were known, so an item they held

@@ -3,7 +3,7 @@
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # kpi_live <now> -> the comms, judge, ask, sandbox, pool, close-to-start, churn and owners KPIs and unrecorded_model_share as one
-# object (store kpi-live, src/bench/live.rs, says what each is). comms and judge are their snapshot's KPI
+# object (store kpi-live, src/bench/live.rs, says what each is; close-to-start carries n, held and unserved, kpi_logs.rs close_start). comms and judge are their snapshot's KPI
 # object, none when there is none or it is stale, so both KPIs show - rather than an old number. owners is
 # `fact-owners count --json`'s {owner_debt, unowned}, counted there and never here, read as now rows. An
 # agent-ask that cannot be read gives no ask KPIs. Every read runs at once (par_go).

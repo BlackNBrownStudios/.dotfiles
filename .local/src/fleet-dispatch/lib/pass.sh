@@ -65,7 +65,7 @@ room_record() {
   [ "$ACCT_RC" = 0 ] || free=0
   [ -z "$kept" ] || [ -z "$ACCT_ROWS" ] || [ -s "$kept" ] || printf '%s' "$ACCT_ROWS" >"$kept"
   read -r fits runnable < <(place_routed room-fits --room "$2" --before "$3") || :
-  [ -z "$runnable" ] || room_picks=0 room_line="$EPOCHSECONDS $runnable $fits $TOTAL_LIVE $free ${wake%% *}"
+  [ -z "$runnable" ] || room_picks=0 room_held='' room_line="$EPOCHSECONDS $runnable $fits $TOTAL_LIVE $free ${wake%% *}"
   [ "$3" = 0 ] || room_picks=''   # beside launches: no pick yet is no read of the room (room_flush)
 }
 
@@ -76,13 +76,19 @@ room_record() {
 # reads were about half of close_to_start_p90_s's 1556 s). A read stopped by a fault or a yield
 # (a nonzero rc: usage unreadable, a run of failed launches, a kick yielding to a pass, a stopped pass) owed what fit.
 # A kick serve's read that readied nothing beside its round's launches (picks none) is no read of the room: a 0 there
-# would end the closes the round's own read still owes. Called by the next room read, the end of a run or kick (main) and a stopped pass (pass_stopped).
+# would end the closes the round's own read still owes. A read its picks capped to 0 names what held them (room_hold), so
+# close_to_start_p90_s tells a close a hold ended from a start lost (ar-10368).
+# Called by the next room read, the end of a run or kick (main) and a stopped pass (pass_stopped).
 room_flush() {
   [ -n "${room_line:-}" ] || return 0
   local line=$room_line p=${room_picks:-none}; room_line=''
   [ "${1:-0}" = 0 ] || p=null   # a fault: no cap
-  dispatch_store room-log --picks "$p" --kick "${KICK:-0}" "$line" || :   # mechanism: KICK is cmd_kick's own mark, never a setting
+  dispatch_store room-log --picks "$p" --kick "${KICK:-0}" --held "${room_held:-}" "$line" || :   # mechanism: KICK is cmd_kick's own mark, never a setting
 }
+
+# room_hold <why> -- keep why the pending room read's picks readied nothing more (pick_stop, start_items), the last stop's:
+# room-log writes it as a word on a line it caps to 0.
+room_hold() { [ -z "${room_line:-}" ] || room_held=$1; }
 
 # settle_board <outcome> <why> -- settle a pass on its board step. A pass that came here past held
 # queue items and starts nothing is BLOCKED by the hold, never a NOOP that dashboards read as green.
