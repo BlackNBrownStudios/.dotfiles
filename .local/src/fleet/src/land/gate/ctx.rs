@@ -51,6 +51,8 @@ pub struct Ctx {
     pub cross: bool,
     pub partial: bool,
     pub dry: bool,
+    /// This session's launch item (`AGENT_QUEUE_ITEM`), empty in a hand session.
+    pub launch_item: String,
     pub outage: bool,
     /// The checkout is agent-land's own clone, or a worktree it cut.
     pub clone: bool,
@@ -302,7 +304,7 @@ impl Ctx {
 
     /// The item's own session, and no dry run, so it may move the item.
     pub fn own_run(&self) -> bool {
-        !self.item.is_empty() && !self.dry && crate::var("AGENT_QUEUE_ITEM") == self.item
+        !self.item.is_empty() && !self.dry && self.launch_item == self.item
     }
 
     /// The repo a re-run's checkout is of: `--repo`, else the Forgejo PR's `OWNER/REPO`.

@@ -159,6 +159,8 @@ struct Land {
     turn_spent: bool,
     outage: outage::Outage,
     handoff_off: bool,
+    /// Where a handoff note goes; None is the handoffs store, read on use. A test names its own.
+    handoff_store: Option<std::path::PathBuf>,
     /// The PR is proven the item's, so an unmerged end takes its auto-merge off.
     armed: bool,
     /// The checkout agent-land cut a worktree from, and its own clone: the landing sits in one it made.
@@ -327,11 +329,21 @@ impl Land {
             .chain(paths)
             .copied()
             .collect();
+        self.git_read(&args).is_ok_and(|out| !out.is_empty())
+    }
+
+    /// `git ARGS`' output, for a read a test scripts (`test_util::calls`): under cargo test the cwd is the crate dir,
+    /// so the real read answers for this repo, never the checkout a test means.
+    fn git_read(&self, args: &[&str]) -> Result<String, String> {
         #[cfg(test)]
-        if let Some(r) = crate::test_util::calls::answer("git", &crate::call::strs(&args)) {
-            return r.rc == 0 && !r.out.is_empty();
+        if let Some(r) = crate::test_util::calls::answer("git", &crate::call::strs(args)) {
+            return if r.rc == 0 {
+                Ok(r.out.trim_end_matches('\n').to_string())
+            } else {
+                Err(r.err)
+            };
         }
-        git(&args).is_ok_and(|out| !out.is_empty())
+        git(args)
     }
 
     /// Push HEAD to the PR's head branch; a refusal shows the end of git's output and stops the landing.

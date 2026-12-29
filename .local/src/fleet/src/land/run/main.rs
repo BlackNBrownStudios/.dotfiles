@@ -131,6 +131,7 @@ impl Land {
             turn_spent: false,
             outage: outage::Outage::default(),
             handoff_off: false,
+            handoff_store: None,
             armed: false,
             cut_from: String::new(),
             clone_dir: String::new(),

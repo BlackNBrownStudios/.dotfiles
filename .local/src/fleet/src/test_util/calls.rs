@@ -1,6 +1,6 @@
 //! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
-//! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op) and agent-land's read of the
-//! head's workflow directories (`git ls-tree`, `Land::has_workflows`) made on its thread answers from the script in
+//! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op) and agent-land's reads of the
+//! checkout (`Land::git_read`: the head's workflow directories, the toplevel) made on its thread answers from the script in
 //! place of running, and agent-land's waits (`land::pr::pause`) return at once. Each call and each
 //! wait is logged in order, as `<program> <args>` and `sleep <secs>`. A thread with no script runs everything for real,
 //! so tests on other threads are untouched.

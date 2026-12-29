@@ -2,7 +2,7 @@
 //! with a note a fresh session lands it from.
 
 use super::{Gate, Land};
-use crate::land::gate::ctx::{git, last};
+use crate::land::gate::ctx::last;
 use crate::land::gate::Stop;
 
 pub(super) const HANDED_OFF: i32 = 6; // mechanism: the exit one-shot and the wind-down read as handed off
@@ -56,7 +56,7 @@ impl Land {
             return Ok(());
         }
         self.handoff_off = true; // tried once: a refusal waits on
-        let Some(dir) = store() else {
+        let Some(dir) = self.handoff_store.clone().or_else(store) else {
             eprintln!(
                 "wait: not handed off (no handoffs store, store_dir says why above), waiting on"
             );
@@ -104,7 +104,9 @@ impl Land {
     /// wrapper, since a bare agent-land never takes its seat (ar-8795).
     fn handoff_cmd(&self) -> (String, &'static str) {
         let c = &self.c;
-        let top = git(&["rev-parse", "--show-toplevel"]).unwrap_or_else(|_| cwd());
+        let top = self
+            .git_read(&["rev-parse", "--show-toplevel"])
+            .unwrap_or_else(|_| cwd());
         let own = format!("{top}/{}", REPO_LAND_WRAPPER.trim_end());
         let plain =
             c.verdict.is_empty() && self.sup.is_empty() && self.repo_from.is_empty() && !self.admin;
@@ -157,6 +159,9 @@ impl Land {
         )
     }
 }
+
+#[cfg(test)]
+mod flow;
 
 #[cfg(test)]
 mod tests {

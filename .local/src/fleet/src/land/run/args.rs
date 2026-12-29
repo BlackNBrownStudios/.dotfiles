@@ -328,6 +328,7 @@ pub(super) fn places(a: &Args, tries: u32) -> Result<Ctx, String> {
         .into(),
         partial: a.partial,
         dry: a.dry,
+        launch_item: crate::var("AGENT_QUEUE_ITEM"),
         outage: a.outage,
         hold_bin: crate::var_or("AGENT_LAND_HOLD", &format!("{bin}/agent-hold")),
         land_bin: bin,
