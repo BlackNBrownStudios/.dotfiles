@@ -25,7 +25,7 @@ Per lane: where candidates come from, the proof a row needs, and what is not a f
 ## guards
 
 - Find: every hook in `settings.json` and every check behind it (`~/.claude/hooks/README.md` is the map), plus lint rules and gates that refuse work.
-- Count, over 14 days: blocks per guard. `claude-recall stats --kind denied` covers only the rows skills declare in `metadata.replaces`; for the rest, count the deny messages in the transcripts and say in the report that you did.
+- Count, over 14 days: blocks per guard. `claude-recall stats --kind denied --top 0` covers only the rows skills declare in `metadata.replaces`; for the rest, count the deny messages in the transcripts and say in the report that you did.
 - Proof: read a sample of its blocks, 20 or all of them when there are fewer, and mark each right (it stopped a real mistake) or wrong (it stopped good work). Give both numbers.
 - Picks: mostly wrong, narrow it or delete it; two guards on one mistake, merge them; the fault it stopped can no longer happen, delete it. A low count alone is never the reason: a guard against a rare loss is meant to be quiet.
 - Never listed: a rule marked invariant (`fleet-bench rules`), and anything protecting logins, secrets, releases or data.
@@ -39,6 +39,7 @@ Per lane: where candidates come from, the proof a row needs, and what is not a f
 ## features
 
 - Find: verbs, flags, views, panels, reports and timers inside a tool, with little or no use. Start with the ones `--help` lists and no caller uses.
-- Count, over 30 days: runs by sessions (`claude-recall stats --kind script`), by the human (shell history, read only) and by timers, and who reads the output. A timer that writes a file nobody opens is not use.
-- Say what the count misses. A key press or a page view is not logged, so a feature reached only that way is a question for the human.
+- Count, over 30 days: runs by sessions, by the human (shell history, read only), by timers and by other scripts, and who reads the output. A timer that writes a file nobody opens is not use.
+- Session runs of a whole tool: `claude-recall tool-output --days 30 --by command --top 0` (it takes minutes; run it once, in the background). It counts the first command of a Bash call, not the verb, so for a verb or flag search the transcripts (`claude-recall roots` names the dirs) for the tool and verb together, and read the hits: a mention is not a run. Not `stats --kind script`, which sees only scripts inside skills.
+- Say what the count misses, and never write 0 for a use no command could see. A key press or a page view is not logged, so a feature reached only that way is a question for the human.
 - Fix: delete the feature with its tests, docs, settings, watch and data store in one PR.

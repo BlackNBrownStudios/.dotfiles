@@ -29,7 +29,7 @@ Not for: work that landed in a recent window (`day-log`, Review), one diff (`cod
 | Verb | Does | Edits? |
 |---|---|---|
 | `review` (default) | Steps 1-6, writes the report | No |
-| `plan` | Turns the remaining findings into agent-board rows; hands design-heavy ones to `kb-architect` as a spec request | Board only |
+| `plan` | Turns every finding nobody is landing now into agent-board rows; hands design-heavy ones to `kb-architect` as a spec request | Board only |
 | `research` | The nightly research run: `review` scoped to the task's paths and lenses, then `plan` with nobody to ask, then one retro row | Board only |
 
 `plan` takes an existing report. If none exists for today, run `review` first.
@@ -100,7 +100,7 @@ Every finding carries a concrete **why**: the failure it causes or will cause, f
 
 One finding, one tier: pick the tier of the harm. A red CI job nobody reads is Tier 1 if the thing it tests is broken, and the "nobody is told" half is a separate Tier 5 row that references it.
 
-**Safe tier** (what can land without a design; dead code, copies and structure go to `code-cleanup`, a bug to `debug`): verified, mechanical, behavior-preserving or a clear bug fix, small, inside one concern, and with a check that proves it. Everything else is a `plan` item.
+**Safe tier** (what can land without a design; dead code, copies and structure go to `code-cleanup`, a bug to `debug`, a performance or gate fix to `plan`): verified, mechanical, behavior-preserving or a clear bug fix, small, inside one concern, and with a check that proves it. Everything outside the tier is a `plan` item too.
 
 ### 6. Write the report
 
@@ -114,7 +114,7 @@ In the chat reply give the top findings per tier with their why, the verified/un
 
 ## plan
 
-1. For each non-safe finding, one agent-board follow-up (`notes ptask <project> --owner agent add --detail "report: <path>" "<type(area): short title> #size/s #<priority>"`: the title stays within 80 characters with evidence in `--detail` lines, and a session row must carry `#urgent`, `#high`, `#normal` or `#low` or `add` refuses it; depending on whether inbox-triage is on, it files the row or sends it to the outbox, exit 4) or a row in the repo's tracker, with the report path. Skip a finding an open row already says in other words.
+1. For each finding nobody is landing now, safe tier included, one agent-board follow-up (`notes ptask <project> --owner agent add --detail "report: <path>" "<type(area): short title> #size/s #<priority>"`: the title stays within 80 characters with evidence in `--detail` lines, and a session row must carry `#urgent`, `#high`, `#normal` or `#low` or `add` refuses it; depending on whether inbox-triage is on, it files the row or sends it to the outbox, exit 4) or a row in the repo's tracker, with the report path. Skip a finding an open row already says in other words.
 2. Findings that need a design (a module split, a workspace, a new shared lib with several callers) go to `kb-architect` as a spec request quoting the finding, its evidence and its why.
 3. Never place rows into a planned release/wave - that is the human's call.
 
