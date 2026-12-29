@@ -78,7 +78,7 @@
 //!   over the window, compact JSON (`hourly` only with `--hourly`), or with `--text` flow's lines.
 //! - `vs --rows FILE --baseline FILE --now EPOCH [--text]`: the frozen forecast in FILE against
 //!   what the fleet did since, compact JSON or with `--text` its lines.
-//! - `pipeline-json --now EPOCH --registry FILE --profile P --intake-dir DIR
+//! - `pipeline-json --now EPOCH --factory-dir DIR --profile P --intake-dir DIR
 //!   --intake-tail N [--ingest FILE] [--conf-dir DIR] [--stopped FILE] [--items FILE] [--done FILE]
 //!   [--feed FILE] [--record FILE] [--verdicts FILE] [--headroom FILE] [--passes FILE]
 //!   [--holder HOST]`: the pipeline snapshot, compact, over the reads its caller
@@ -705,12 +705,12 @@ fn pipeline_cmd(c: &Call) -> Result<(), Fail> {
         "--holder",
         "--intake-dir",
     ];
-    let required = ["--now", "--registry", "--profile", "--intake-tail"];
+    let required = ["--now", "--factory-dir", "--profile", "--intake-tail"];
     flags_only(c, &[&OPTIONAL[..], &required].concat())?;
     let path = |f: &str| c.flag(f).map(Path::new);
     let src = pipeline::Sources {
         t: whole(c, "--now")?,
-        registry: Path::new(need(c, "--registry")?),
+        factory: Path::new(need(c, "--factory-dir")?),
         profile: need(c, "--profile")?,
         ingest: path("--ingest"),
         conf_dir: path("--conf-dir"),

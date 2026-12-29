@@ -456,7 +456,7 @@ sys.exit(1 if bad else 0)
 
 @test "noctalia's work pod is waybar's group/status: the fleet switch, the heart, Providers, Needs, then the chain in flow order" {
   # The two bars show one cluster (plan jsut-vectorized-crown P3); a chain chip added to one
-  # and not the other, or out of the flow.json order hub-core's chain.rs emits, shows here.
+  # and not the other, or out of the pipeline's order hub-core's chain.rs emits, shows here.
   waybar_ids="$(sed -n '/"group\/status": {/,/\]/p' "$REPO_ROOT/.config/waybar/config.base" | grep -o '"custom/[^"]*"' | tr -d '"')"
   chain="custom/fleet-switch custom/health custom/providers custom/needs custom/chain-inbox custom/projects custom/chain-queued custom/chain-running custom/ci custom/chain-done"
   run python3 -c '

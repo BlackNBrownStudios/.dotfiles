@@ -41,7 +41,7 @@ pub struct Paths {
     pub state: PathBuf,
     /// Each watch's quarantine, in the store (`fleet::runner::quarantine_dir`).
     pub quarantine: PathBuf,
-    /// The stage registry (`agent_core::stages::file`).
+    /// The factory definition's directory, whose pipeline names the stages (`agent_core::factory::dir`).
     pub stages: PathBuf,
 }
 
@@ -56,7 +56,7 @@ impl Paths {
             quarantine: crate::fleet::runner::quarantine_dir(&home, |k| {
                 std::env::var(k).unwrap_or_default()
             }),
-            stages: agent_core::stages::file(),
+            stages: agent_core::factory::dir(),
         }
     }
 
