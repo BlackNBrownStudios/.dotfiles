@@ -397,6 +397,7 @@ pub fn plan_facts(w: [&str; 5], home: &str, store: &str, cache: &Path) -> String
         "-" => row_plan(slugs, started, fallback, home, store),
         _ => planf.to_string(),
     };
+    let plan = agent_core::paths::plan_file(&plan);
     let [mut done, mut total, mut next] = plans::counts(&plan);
     let mut phases = health::phases_word(&plan, inplan, &done, &total);
     let mut list = plans::phase_list(&plan);

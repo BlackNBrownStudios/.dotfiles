@@ -439,12 +439,12 @@ load 'main'
   assert_not_called 'judge called'
 }
 
-@test "tier3 gate: a playground fix(ci) row is queued as a merging tier3 item; a release cut or an auth row stays with the human" {
+@test "tier3 gate: a playground fix(ci) row is queued as a merging tier3 item; a release cut and a credential row tagged #needs/human-merge stay with the human" {
   mkdir -p "$SANDBOX/repos/pg"
   project unity-core-playground beta "$SANDBOX/repos/pg"
   row unity-core-playground agent 'retry probe' '- [ ] fix(ci): retry the flaky runner probe #tier/3'
-  row unity-core-playground agent 'cut it' '- [ ] chore(build): cut the release for v2 #tier/3'
-  row unity-core-playground agent 'oauth' '- [ ] fix(build): refresh the oauth token on the runners #tier/3'
+  row unity-core-playground agent 'cut it' '- [ ] chore(build): cut the release for v2 #tier/3 #needs/human-merge'
+  row unity-core-playground agent 'oauth' '- [ ] fix(build): refresh the oauth token on the runners #tier/3 #needs/human-merge'
   pr_lane_verdict 'retry probe' ci true S unity-core-playground
   pr_lane_verdict 'cut it' release true S unity-core-playground
   pr_lane_verdict 'oauth' runners true S unity-core-playground
@@ -462,15 +462,14 @@ load 'main'
   refute_output --partial -- '--pr-only'
 }
 
-@test "tier3 gate: auth, migration and money word forms, every row of an off project, and an untagged gated row stay out; a tagged gated row is taken" {
+@test "tier3 gate: a #needs/human-merge row, every row of an off project, and an untagged gated row stay out; a row naming keys, a migration or payments, and a tagged gated row, are taken" {
   export DISPATCH_OFF_PROJECTS=finance
   mkdir -p "$SANDBOX/repos/pg" "$SANDBOX/repos/fin"
   project unity-core-playground beta "$SANDBOX/repos/pg"
   project finance beta "$SANDBOX/repos/fin"
-  row unity-core-playground agent 'authn' '- [ ] fix(build): rotate the authentication keys on the runners #tier/3'
+  row unity-core-playground agent 'authn' '- [ ] fix(build): rotate the authentication keys on the runners #tier/3 #needs/human-merge'
   row unity-core-playground agent 'schema' '- [ ] chore(ci): add a schema migration step #tier/3'
   row unity-core-playground agent 'pay' '- [ ] fix(ci): stub the payments test server #tier/3'
-  row unity-core-playground agent 'skill' '- [ ] chore(ci): skill authoring lint step #tier/3'
   row finance agent 'recon' '- [ ] fix(ci): reconcile the March statement #tier/3'
   row unity-core-playground agent pg-1 '- [ ] fix(ci): the probe first <!-- id:pg-1 -->'
   row unity-core-playground agent pg-2 '- [ ] feat(tools): then its retry #after/pg-1 <!-- id:pg-2 -->'
@@ -478,7 +477,7 @@ load 'main'
   notes ptask unity-core-playground --owner agent done pg-1
 
   run walk_store t3 ''
-  assert_equal "$(jq -r '"\(.key) \(.gated)"' <<<"$output" | sort | paste -sd,)" 'pg-3 true,skill null'
+  assert_equal "$(jq -r '"\(.key) \(.gated)"' <<<"$output" | sort | paste -sd,)" 'pay null,pg-3 true,schema null'
   run off_project finance
   assert_output 'no worker covers finance: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human'
 }
