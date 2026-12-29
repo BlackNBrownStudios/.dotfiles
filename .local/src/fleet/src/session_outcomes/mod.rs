@@ -43,7 +43,7 @@ pub mod index;
 pub mod inputs;
 pub mod join;
 mod lessons;
-pub use lessons::effect::cached_json as lessons_cached_json;
+pub use lessons::effect::lessons_cached_json;
 mod push;
 pub mod reads;
 mod run;

@@ -257,7 +257,7 @@ pub fn verb(args: &[String]) -> i32 {
 }
 
 /// `lessons --cached --json`, made in this process: the JSON fleet-bench's ledger reads (bench/own_reads.rs).
-pub fn cached_json() -> Result<String, String> {
+pub fn lessons_cached_json() -> Result<String, String> {
     report(&Ask {
         days: DAYS,
         as_json: true,
