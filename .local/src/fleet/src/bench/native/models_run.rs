@@ -230,7 +230,7 @@ fn models_json(
     cache: &Cache,
 ) -> Result<String, String> {
     let rt = run_types_file();
-    crate::runtypes::RunTypes::load(&rt)?;
+    crate::runtypes::RunTypes::load(&rt).map_err(|e| format!("run-types: {e}"))?;
     models::RunTypes::load(std::path::Path::new(&rt)).map_err(|e| format!("run-types: {e}"))?;
     let esc = conf::escape_days();
     let (qday, eday) = (
@@ -447,7 +447,12 @@ fn merged_at(reference: &str) -> Result<i64, i32> {
     }
     clock::epoch(info)
         .or_else(|| clock::epoch_of(info))
-        .ok_or(1)
+        .ok_or_else(|| {
+            io::say(&format!(
+                "effect: cannot read the time {info:?} of {reference}"
+            ));
+            1
+        })
 }
 
 /// One token snapshot cut to the token KPIs' inputs.
@@ -504,7 +509,7 @@ pub(super) fn kpi_tokens() -> String {
         .map(|e| e.path())
         .filter(|p| {
             p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                n.len() == 15 && n.ends_with(".json") && clock::day_shape(&n[..10])
+                n.is_ascii() && n.len() == 15 && n.ends_with(".json") && clock::day_shape(&n[..10])
             })
         })
         .collect();
@@ -611,10 +616,10 @@ fn effect_plan(args: &[String]) -> Result<EffectPlan, i32> {
         io::say(use_);
         return Err(2);
     }
-    let Some(days) = days
-        .parse::<i64>()
-        .ok()
-        .filter(|d| *d > 0 && !days.starts_with('+'))
+    // the bash's ^[1-9][0-9]*$, capped so days * 86400 cannot overflow
+    let Some(days) = Some(days.as_str())
+        .filter(|d| d.len() <= 6 && !d.starts_with('0') && d.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|d| d.parse::<i64>().ok())
     else {
         io::say("effect: --days takes a day count");
         return Err(2);
