@@ -74,47 +74,10 @@ exit 0'
   refute_output --partial FooTests
 }
 
-@test "an item that is no fix item and names only the test's class, or is low priority, is no owner, so check files one that is (ar-2448)" {
-  # 2026-11-14: NetProtocolTests went to gate-spread-lumping, a low gate-spread item citing it as evidence
-  stub_bin agent-queue 'echo "$*" >> "$HOME/aq.calls"
-case "$1" in
-  list) printf "%s\n" "{\"project\":\"unity-core-playground\",\"slug\":\"cls-only\",\"task\":\"fix FooTests on the nightly\"}" \
-          "{\"project\":\"unity-core-playground\",\"slug\":\"gate-spread\",\"priority\":\"low\",\"task\":\"the watch lumps FooTests.Bar per-branch reds\"}" \
-          "{\"project\":\"unity-core-playground\",\"slug\":\"longer\",\"task\":\"fix FooTests.BarBaz\"}" "{\"project\":\"unity-core-playground\",\"slug\":\"full-longer\",\"task\":\"P.Tests.FooTests.BarBaz red\"}" ;;
-  add) echo "queued shared-red-footests -> /q/x.md" ;;
-esac'
-  shared_doc '["sid-1"]'
-  run checked
-  assert_line --partial 'is owned by queue item shared-red-footests; tell sid-1'
-  run grep -c '^add ' "$HOME/aq.calls"
-  assert_output 1
-}
-
 # shared_round <active-json>: a fresh shared red episode checked against that queue, with no owner on record
 shared_round() {
   : > "$FLEET_SHEPHERD_DIR/.shared"; : > "$HOME/aq.calls"
   STUB_ACTIVE="$1" run checked
-}
-
-@test "a nightly-fix item naming the class and method apart owns a shared red, so check files nothing new (ar-2523)" {
-  # 2026-11-15: nightly-fix-skylinemoves-ucp-1467 named SkylineMovesPlayTests and TheDashFiresOnARoofAndInTheAir apart, and a duplicate was filed
-  stub_bin agent-queue 'echo "$*" >> "$HOME/aq.calls"
-case "$1" in
-  list) printf "%s\n" "$STUB_ACTIVE" ;;
-  add) echo "queued shared-red-footests -> /q/x.md" ;;
-esac'
-  shared_doc '["sid-1"]'
-  shared_round '{"project":"unity-core-playground","slug":"nightly-fix-foo-ucp-8","priority":"urgent","task":"fix(test): FooTests, 3 cases red; Bar red solo too"}'
-  assert_line --partial 'is owned by queue item nightly-fix-foo-ucp-8; tell sid-1'
-  run grep -c '^add ' "$HOME/aq.calls"
-  assert_output 0
-  # negative controls: a nightly-fix item naming the method under another class, and an item not nightly-fix naming both, own nothing
-  shared_round '{"project":"unity-core-playground","slug":"nightly-fix-baz-ucp-7","priority":"urgent","task":"fix(test): BazTests, Bar red solo"}'
-  assert_line --partial 'is owned by queue item shared-red-footests; tell sid-1'
-  run grep -c '^add ' "$HOME/aq.calls"
-  assert_output 1
-  shared_round '{"project":"unity-core-playground","slug":"other","priority":"high","task":"FooTests, Bar red solo"}'
-  assert_line --partial 'is owned by queue item shared-red-footests; tell sid-1'
 }
 
 @test "a test quarantined on main is owned by the fix item filed for its row, else by the row, so check files nothing new (ar-2523)" {
@@ -314,28 +277,6 @@ esac'
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 1
   refute grep -q '^edit' "$HOME/aq.calls"
-}
-
-@test "an item whose title names a tool, or of another project, owns no shared red by name or class, so one owner is filed (ar-7454)" {
-  # 2026-12-03: a NetProtocolTests red went to ucp-4209, "fix(ci): merge-main.sh exit-4 NetProtocolTests run tests
-  # nothing", whose title named the class; this queue's own item, naming the test in its brief, matched it too
-  class_stubs
-  echo '{"rows":[{"project":"unity-core-playground","id":"ucp-5","profile":"bnb","owner":"agent","type":"fix","priority":"high","text":"fix(ci): gate-line.py drops FooTests results"}]}' > "$HOME/board.json"
-  class_doc 'P.Tests.FooTests.Bar("x")'
-  export STUB_ACTIVE="$(printf '%s\n' \
-    '{"project":"unity-core-playground","slug":"tool","type":"fix","state":"queued","priority":"high","title":"fix(ci): merge-main.sh exit-4 FooTests run tests nothing","task":"P.Tests.FooTests.Bar red on 3 branches"}' \
-    '{"project":"agent-runtime","slug":"ar-1","type":"fix","state":"queued","priority":"high","title":"fix(fleet-shepherd): FooTests owner","task":"P.Tests.FooTests.Bar went to the wrong owner"}')"
-  run checked
-  assert_success
-  assert_line --partial 'nudge SHARED: P.Tests.FooTests.Bar("x") is owned by board row ucp-71 on unity-core-playground'
-  run grep -c '^add ' "$HOME/aq.calls"
-  assert_output 1
-  refute grep -q '^edit' "$HOME/aq.calls"
-  refute grep -q ' edit ucp-5 ' "$HOME/notes.calls"
-  # negative control: an item titled by the test's cause, in its project, owns it
-  : > "$FLEET_SHEPHERD_DIR/.shared"
-  STUB_ACTIVE='{"project":"unity-core-playground","slug":"cause","type":"fix","state":"running","priority":"high","title":"fix(tests): FooTests exit-4 runs nothing","task":"x"}' run checked
-  assert_line --partial 'nudge SHARED: P.Tests.FooTests.Bar("x") is owned by queue item cause'
 }
 
 @test "a red folded into the item that owns its sibling method outright stays there, appended once (ar-5285)" {

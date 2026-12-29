@@ -4,6 +4,7 @@ A part of .local/bin/schedules-sync, which keeps `main` and the usage text; a pa
 """
 
 import fcntl
+import functools
 import json
 import os
 import re
@@ -351,6 +352,16 @@ def prune_sync(sync, repos):
     return bool(gone)
 
 
+@functools.lru_cache(maxsize=None)
+def no_verdict():
+    """The pattern of the workflow names whose runs say nothing about the PR's own branch, from its one home,
+    pr-ci.sh's PR_CI_NO_VERDICT; None when it is empty (off)."""
+    lib = os.path.join(LIB_DIR, "pr-ci.sh")
+    ere = subprocess.run(["bash", "-c", '. "$1" && printf %s "$PR_CI_NO_VERDICT"', "_", lib],
+                         timeout=10, check=True, capture_output=True, text=True).stdout
+    return re.compile(ere) if ere else None
+
+
 def pr_checks(forge, repo, rows):
     """One repo's `pr_checks_all`."""
     pr_checks_all([(forge, repo, rows)])
@@ -359,7 +370,7 @@ def pr_checks(forge, repo, rows):
 def pr_checks_all(groups):
     """Each PR's CI on its head commit, from the run ledger, for every (forge, repo, rows) of `groups`:
     `ci` NONE, PENDING, FAIL or PASS (the newest run of each workflow file, a workflow_dispatch run aside:
-    a PR's checks never hold one, fleet-sessions' gate_ci folds those in), and `red`, the failed runs'
+    a PR's checks never hold one, fleet-sessions' gate_ci folds those in; so is one no_verdict names), and `red`, the failed runs'
     failed job ids from the job archive, comma-separated, `-` for a run the archive has no jobs of yet.
     The run ledger is read once for every group's head shas and the job archive once for every failed run
     id, parsing only the lines that name one (read_ledger's pick): a read of each file per repo was 11.8 of
@@ -369,9 +380,11 @@ def pr_checks_all(groups):
     shas = {r.get("head_sha") for _, _, rows in groups for r in rows} - {None}
     only = f'"repo":"{groups[0][1].lower()}"' if len(groups) == 1 else None  # one repo: skip the others' lines unparsed
     last, _, _ = read_ledger(only, pick=lambda line: any(h in shas for h in SHA_RE.findall(line)))
+    skip = no_verdict()
     by_repo = {}  # (forge, repo) -> the runs of its PR heads, newest attempt of each
     for r in (last or {}).values():
-        if r.get("sha") in shas and r.get("event") != "workflow_dispatch":
+        if (r.get("sha") in shas and r.get("event") != "workflow_dispatch"
+                and not (skip and skip.search(r.get("workflow") or ""))):
             by_repo.setdefault((r["forge"], r["repo"].lower()), []).append(r)
     failed_of = {}  # (group, row index) -> its head's failed runs
     for g, (forge, repo, rows) in enumerate(groups):
