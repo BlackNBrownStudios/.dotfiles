@@ -18,6 +18,8 @@ pub(super) const NEWER_RUNS: &str = "event,createdAt,startedAt";
 /// The count of open runs on the head while no check is reported (head_open_runs).
 pub(super) const OPEN_COUNT: &str = "--json status,conclusion -q";
 pub(super) const ROLLUP: &str = "pr view 42 --json statusCheckRollup";
+/// The lost-runner read a red makes (lost_runner_note); "" names no lost runner.
+pub(super) const LOST_RUNNER: &str = "/ci-lost-runner ";
 pub(super) const NO_ROLLUP: &str = r#"{"statusCheckRollup":[]}"#;
 
 pub(super) const CANCELLED: &str = r#"[{"name":"Checks","bucket":"cancel","workflow":"Checks"}]"#;
@@ -329,7 +331,9 @@ fn a_cancelled_check_the_rollup_does_not_list_is_never_green_on_it_ar_3095() {
 fn after_timeout(rollup: &str) -> Result<(), Stop> {
     let s = checkout();
     s.on(WATCH, TIMED_OUT, "", "").ok(ROLLUP, rollup);
-    s.ok(HEAD_RUNS, "[]").ok(NEWER_RUNS, "[]");
+    s.ok(HEAD_RUNS, "[]")
+        .ok(NEWER_RUNS, "[]")
+        .ok(LOST_RUNNER, "");
     scripted("").wait_checks()
 }
 

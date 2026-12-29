@@ -4,7 +4,8 @@
 
 use super::super::tests::{checkout, scripted};
 use super::flow::{
-    checks_failed, CANCELLED, HEAD_RUNS, LISTED, NEWER_RUNS, NO_ROLLUP, OPEN_COUNT, ROLLUP, WATCH,
+    checks_failed, CANCELLED, HEAD_RUNS, LISTED, LOST_RUNNER, NEWER_RUNS, NO_ROLLUP, OPEN_COUNT,
+    ROLLUP, WATCH,
 };
 use crate::land::checks::TIMED_OUT;
 use crate::test_util::calls::Script;
@@ -220,6 +221,7 @@ fn a_watch_that_times_out_on_a_check_in_progress_with_conclusion_success_is_gree
 fn a_watch_that_times_out_on_a_check_in_progress_with_conclusion_failure_stops_at_checks_naming_it_ar_4595(
 ) {
     let s = checkout();
+    s.ok(LOST_RUNNER, "");
     s.on(WATCH, TIMED_OUT, "", "");
     s.ok(ROLLUP, &docs("IN_PROGRESS", "FAILURE"))
         .ok(NEWER_RUNS, "[]");
@@ -231,6 +233,7 @@ fn a_watch_that_times_out_on_a_check_in_progress_with_conclusion_failure_stops_a
 fn a_red_read_after_a_watch_timeout_waits_on_a_newer_run_of_its_workflow_then_stops_once_none_is_left_ar_4595(
 ) {
     let s = checkout();
+    s.ok(LOST_RUNNER, "");
     s.on(WATCH, TIMED_OUT, "", "");
     s.ok(ROLLUP, &docs("COMPLETED", "CANCELLED"));
     s.ok(
