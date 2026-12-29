@@ -17,9 +17,9 @@ const BEHIND: &str = "git rev-list --count HEAD..origin/main";
 const MERGE_TREE: &str = "git -C . merge-tree --write-tree HEAD origin/main";
 const QUEUE: &str = "queue yes";
 
-/// A landing of o/r#42 at HEAD on a base whose policy is POLICY.
-fn landing(policy: &str) -> Land {
-    let mut l = scripted(policy);
+/// A landing of o/r#42 at HEAD on a base whose policy is POLICY, its programs answered by S.
+fn landing(s: &Script, policy: &str) -> Land {
+    let mut l = scripted(s, policy);
     l.c.pr_ref = "o/r#42".into();
     l.c.head = HEAD.into();
     l
@@ -29,7 +29,7 @@ fn landing(policy: &str) -> Land {
 fn merge_line(policy: &str, admin: bool) -> String {
     let s = Script::new();
     s.ok(PR_MERGE, "");
-    let mut l = landing(policy);
+    let mut l = landing(&s, policy);
     l.admin = admin;
     assert_eq!(l.merge_op("1797292920", None).rc, 0);
     let log = s.log();
@@ -63,7 +63,7 @@ fn a_queue_conflict_verdict_exits_3_and_records_the_conflict() {
     let s = Script::new();
     let why = "#42 never entered main's merge queue: its head conflicts with main (mergeable CONFLICTING), and GitHub never enqueues a conflicting PR; merge origin/main in, resolve, push, then re-run agent-land";
     s.on(PR_MERGE, 3, "", &format!("{why}\n")).ok(RECORD, "");
-    assert_eq!(landing(QUEUE).merge(), Err(Stop::Exit(3)));
+    assert_eq!(landing(&s, QUEUE).merge(), Err(Stop::Exit(3)));
     assert_eq!(s.count(&format!("--why conflict: {why}")), 1);
 }
 
@@ -75,7 +75,7 @@ const ADD: &str = "agent-queue add --project dotfiles --priority high --from aut
 fn validated(s: &Script, author: &str, rc: i32, why: &str) -> Result<(), Stop> {
     s.on(PR_MERGE, rc, "", &format!("{why}\n"));
     s.ok(SHOW, author);
-    let mut l = landing(QUEUE);
+    let mut l = landing(s, QUEUE);
     (l.c.verdict, l.c.item) = ("pass".into(), "crit".into());
     l.merge()
 }
@@ -124,8 +124,8 @@ fn negative_control_an_author_in_review_or_a_pr_closed_in_the_queue_queues_no_re
 }
 
 /// A landing that armed its PR's auto-merge (`own`), on POLICY.
-fn armed(policy: &str) -> Land {
-    let mut l = landing(policy);
+fn armed(s: &Script, policy: &str) -> Land {
+    let mut l = landing(s, policy);
     l.armed = true;
     l
 }
@@ -137,7 +137,7 @@ fn a_run_that_ends_unmerged_disarms_on_a_queue_base_or_one_whose_rules_were_unre
     for policy in [QUEUE, "queue unread"] {
         let s = Script::new();
         s.ok(DISARM, "");
-        armed(policy).disarm();
+        armed(&s, policy).disarm();
         assert_eq!(s.count(DISARM), 1, "{policy}");
     }
 }
@@ -145,13 +145,13 @@ fn a_run_that_ends_unmerged_disarms_on_a_queue_base_or_one_whose_rules_were_unre
 #[test]
 fn negative_control_a_landed_run_an_unarmed_one_or_a_base_with_no_queue_disarms_nothing() {
     let s = Script::new();
-    let mut landed = armed(QUEUE);
+    let mut landed = armed(&s, QUEUE);
     landed.c.landed = true;
     landed.disarm();
-    let mut unarmed = armed(QUEUE);
+    let mut unarmed = armed(&s, QUEUE);
     unarmed.armed = false;
     unarmed.disarm();
-    armed("").disarm();
+    armed(&s, "").disarm();
     assert!(s.log().is_empty());
 }
 
@@ -163,13 +163,13 @@ fn the_protected_gate_takes_the_pr_out_of_the_queue_then_off_auto_merge_even_whe
     for dequeue_rc in [0, 1] {
         let s = Script::new();
         s.on(DEQUEUE, dequeue_rc, "", "").ok(DISARM, "");
-        landing(QUEUE).unarm();
+        landing(&s, QUEUE).unarm();
         let log = s.log();
         assert_eq!(log.len(), 2);
         assert!(log[0].starts_with(DEQUEUE) && log[1].starts_with(DISARM));
     }
     let s = Script::new();
-    landing("").unarm();
+    landing(&s, "").unarm();
     assert!(s.log().is_empty());
 }
 
@@ -189,11 +189,11 @@ fn moved(s: &Script, behind: &str, rc: i32) {
 fn a_queued_head_behind_its_base_with_no_conflict_is_neither_dequeued_nor_merged_up() {
     let s = Script::new();
     moved(&s, "0", 0);
-    assert_eq!(landing(QUEUE).queue_conflict(), Ok(()));
+    assert_eq!(landing(&s, QUEUE).queue_conflict(), Ok(()));
     assert_eq!(s.count(MERGE_TREE), 0);
     let s = Script::new();
     moved(&s, "2", 0);
-    assert_eq!(landing(QUEUE).queue_conflict(), Ok(()));
+    assert_eq!(landing(&s, QUEUE).queue_conflict(), Ok(()));
     assert_eq!(s.count(MERGE_TREE), 1);
     assert_eq!(
         s.count(DEQUEUE) + s.count("git merge ") + s.count("git push"),
@@ -209,7 +209,7 @@ fn a_head_that_conflicts_with_its_moved_base_leaves_the_queue_and_exits_3_even_w
         let s = Script::new();
         moved(&s, "1", 1);
         s.on(DEQUEUE, dequeue_rc, "", "").ok(RECORD, "");
-        assert_eq!(landing(QUEUE).queue_conflict(), Err(Stop::Exit(3)));
+        assert_eq!(landing(&s, QUEUE).queue_conflict(), Err(Stop::Exit(3)));
         assert_eq!(s.count(DEQUEUE), 1);
         assert_eq!(
             s.count("--why conflict: behind origin/main by 1 and merging it conflicts"),

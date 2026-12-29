@@ -109,7 +109,7 @@ pub(crate) fn busy_retry<T>(
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn output(cmd: &mut std::process::Command) -> std::io::Result<std::process::Output> {
     #[cfg(test)]
-    if let Some(o) = test_util::calls::output_of(cmd) {
+    if let Some(o) = test_util::calls::ran(cmd) {
         return Ok(o);
     }
     busy_retry(BUSY_BUDGET, || cmd.output())
@@ -455,6 +455,12 @@ pub(crate) mod test_util {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
+
+    /// The shipped time-use.conf, as the panel and fleet-sessions read it.
+    pub const TIME_USE_CONF: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.config/agent-panel/time-use.conf"
+    );
 
     pub fn write(p: &Path, body: &str) {
         fs::create_dir_all(p.parent().unwrap()).unwrap();

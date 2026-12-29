@@ -156,6 +156,18 @@ load 'common'
   grep -qF 'done gm-9 --proof pr:o/game#12' "$NOTES_FIXTURE/calls.log" || fail "the finished plan's row did not close"
 }
 
+@test "reap: a PR GitHub merged with no session ticks the plan its item never named, the one kept under the item's name (ar-11443)" {
+  local plan="$HOME/.agent/plans/_live/fix-crash.md"
+  pr_item MERGED
+  mkdir -p "${plan%/*}"
+  printf '# p\n\n## Phases\n\n- [ ] the crash is fixed\n' > "$plan"
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .status] | join("|")')" 'done|ok'
+  run cat "$plan"
+  assert_line '- [x] the crash is fixed (o/game#12)'
+}
+
 # 2026-12-24: a pause ended 51 sessions, and their items read Running for 12 hours; a reap then would have closed each
 # one failed, a stop the human chose counted as a failed try (ar-11644).
 @test "reap under a pause requeues an item whose session ended with no PR, tries unchanged; a live one stays; no pause fails it (ar-11644)" {

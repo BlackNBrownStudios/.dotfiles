@@ -1,7 +1,8 @@
 //! The hand-off of a landing whose session has waited out the prompt cache: the item goes to review awaiting its PR,
 //! with a note a fresh session lands it from.
 
-use super::{git, Gate, Land};
+use super::{Gate, Land};
+use crate::land::gate::ctx::git;
 use crate::land::gate::ctx::last;
 use crate::land::gate::Stop;
 

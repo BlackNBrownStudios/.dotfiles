@@ -13,7 +13,11 @@ carries its id in CLAUDE_CODE_SESSION_ID (Claude) or CODEX_THREAD_ID (Codex); th
 input's session_id. A process still carrying a session's id may still be using its dir, so it
 counts as live even after that session's own process exits. The caller's own <id> dir, a dir no
 live session owns, and files by name pass. Each command is walked with forge-guard's walker (cd,
-subshells, bash -c, eval); brace lists and globs in a target are expanded. Not covered: find
+subshells, bash -c, eval); brace lists and globs in a target are expanded. A command that sets HOME
+or XDG_CACHE_HOME as a statement of its own before its first rm, outside a subshell
+(`export HOME=$(mktemp -d)`, `HOME=x;`), moves what `~`
+and that variable mean, so a target that uses them is one the hook cannot see and passes (ar-11899);
+a prefix (`HOME=x rm -r ~/y`) does not move them, since bash expands `~` first. Not covered: find
 -delete, xargs, a target built by $(...) or a shell variable the hook cannot see, rmtree from a
 script. Fail-open: any error allows the command.
 
@@ -30,6 +34,8 @@ import re
 import hooklib
 
 ID_VARS = (b"CLAUDE_CODE_SESSION_ID=", b"CODEX_THREAD_ID=")
+MOVABLE = {"HOME", "XDG_CACHE_HOME"}  # the variables a target's ~ and cache paths expand from
+DECLARE = {"export", "declare", "typeset", "local", "readonly"}
 RECURSIVE = re.compile(r"-[a-zA-Z]*[rR][a-zA-Z]*")
 
 MSG = (
@@ -44,7 +50,7 @@ ROOT_MSG = (
 
 
 FORGE = None  # loaded past decide's prefilter, or set by walker-guards.py: it runs on every Bash call
-STATE = {}  # caller id, live ids (read once, on first need)
+STATE = {}  # caller id, moved variables, live ids (read once, on first need)
 
 
 def cache_roots():
@@ -128,9 +134,37 @@ def recursive_flag(a):
     return bool(RECURSIVE.fullmatch(a))
 
 
+def reassigned(cmd):
+    """The MOVABLE variables cmd sets as a statement of its own (a bare assignment or a DECLARE word)
+    before its first rm, outside any subshell: one set after the rm, or in a ( ) or bash -c that ends
+    before it, does not change what the rm's ~ means."""
+    out, depth = set(), 0
+    for seg in FORGE.segments(FORGE._strip_heredocs()(cmd)):
+        if isinstance(seg, str):
+            depth += seg.count("(") - seg.count(")")
+            continue
+        argv, env = FORGE.unwrap(seg)
+        if argv and os.path.basename(argv[0]) == "rm":
+            break
+        if depth:
+            continue
+        if not argv:
+            out |= env.keys()
+        elif os.path.basename(argv[0]) in DECLARE:
+            out |= {a.split("=", 1)[0] for a in argv[1:] if "=" in a}
+    return out & MOVABLE
+
+
+def unseen(word):
+    """True when word expands from a variable the command moved, so the hook's own value is not rm's."""
+    vs = STATE.get("moved") or set()
+    return ("HOME" in vs and word.startswith("~")) or any(re.search(r"\$\{?%s\b" % v, word) for v in vs)
+
+
 def targets(argv, cwd):
     """The paths rm argv names, braces and globs expanded, resolved against cwd as rm resolves
-    them; None for a non-recursive rm. A word the hook cannot see ($var unset, $(...)) is skipped."""
+    them; None for a non-recursive rm. A word the hook cannot see ($var unset, $(...), a moved
+    HOME or XDG_CACHE_HOME) is skipped."""
     args, recursive, opts = [], False, True
     for a in argv[1:]:
         if opts and a == "--":
@@ -143,6 +177,8 @@ def targets(argv, cwd):
         return None
     out = []
     for word in args:
+        if unseen(word):
+            continue
         for a in braces(word):
             p = os.path.expandvars(os.path.expanduser(a))
             if "$" in p or (cwd is None and not os.path.isabs(p)):
@@ -184,6 +220,9 @@ def decide(data):
     if cmd is None or not re.search(r"(?<![\w.-])rm(?![\w.-])", cmd):
         return None
     STATE["me"] = data.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
+    global FORGE
+    FORGE = FORGE or hooklib.load("forge-guard")
+    STATE["moved"] = reassigned(cmd) if any(v + "=" in cmd for v in MOVABLE) else set()
     return hooklib.forge_reason(globals(), cmd, data)
 
 
