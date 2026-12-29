@@ -95,66 +95,76 @@ struct Fx {
     tweak: fn(&mut Conf),
 }
 
+/// A bare repo at TOP/NAME.git, cloned to TOP/NAME with FILE holding BODY pushed as main; the clone's path.
+fn repo(top: &str, name: &str, file: &str, body: &str) -> String {
+    let (bare, dir) = (format!("{top}/{name}.git"), format!("{top}/{name}"));
+    git(&["init", "-q", "--bare", "-b", "main", &bare]).unwrap();
+    git(&["clone", "-q", &bare, &dir]).unwrap();
+    put(&format!("{dir}/{file}"), body);
+    g(&dir, &["add", "-A"]);
+    g(&dir, &["commit", "-qm", "base"]);
+    g(&dir, &["push", "-q", "origin", "HEAD:main"]);
+    dir
+}
+
+/// The public repo: main names id a, and the PR's branch pr-42 names b too.
+fn public_repo(top: &str) -> String {
+    let public = repo(top, "pub", "code.ids", "a\n");
+    put(
+        &format!("{public}/{WORKFLOW}"),
+        "jobs:\n  run: bats public/tests/unit/ids.bats\n",
+    );
+    put(&format!("{public}/tests/unit/ids.bats"), IDS);
+    g(&public, &["add", "-A"]);
+    g(&public, &["commit", "-qm", "the suite"]);
+    g(&public, &["push", "-q", "origin", "HEAD:main"]);
+    g(&public, &["checkout", "-qb", "pr-42"]);
+    put(&format!("{public}/code.ids"), "a\nb\n");
+    g(&public, &["commit", "-qam", "names b"]);
+    public
+}
+
+/// The private repo: main has row a, and PR #7 adds row b. Its origin reads as ORIGIN.
+fn private_repo(top: &str) -> String {
+    let private = repo(top, "priv", "rows", "a\n");
+    let to = format!("url.{top}/priv.git.insteadOf");
+    g(&private, &["config", &to, ORIGIN]);
+    g(&private, &["remote", "set-url", "origin", ORIGIN]);
+    g(&private, &["checkout", "-qb", "row-b"]);
+    put(&format!("{private}/rows"), "a\nb\n");
+    g(&private, &["commit", "-qam", "row b"]);
+    g(&private, &["push", "-q", "origin", "HEAD:refs/pull/7/head"]);
+    g(&private, &["checkout", "-q", "main"]);
+    private
+}
+
+/// The vendored bats and the tools beside agent-land: the real forge-pr, its fetch lock under TOP, and the
+/// build-scope stub.
+fn tools(top: &str) {
+    exe(&format!("{top}/vendor/bats-core/bin/bats"), BATS);
+    for d in ["bats-support", "bats-assert"] {
+        std::fs::create_dir_all(format!("{top}/vendor/{d}")).unwrap();
+    }
+    let real = format!("{}/../../bin/forge-pr", env!("CARGO_MANIFEST_DIR"));
+    exe(
+        &format!("{top}/bin/forge-pr"),
+        &format!("#!/bin/sh\nWT_LOCK_DIR={top}/locks exec {real} \"$@\"\n"),
+    );
+    exe(&format!("{top}/bin/build-scope"), BUILD_SCOPE);
+}
+
 impl Fx {
     fn new(name: &str) -> Fx {
         let s = Scratch::new(name);
         let top = s.0.display().to_string();
-        let at = |sub: &str| format!("{top}/{sub}");
-        let (public, private) = (at("pub"), at("priv"));
-
-        git(&["init", "-q", "--bare", "-b", "main", &at("pub.git")]).unwrap();
-        git(&["clone", "-q", &at("pub.git"), &public]).unwrap();
-        put(
-            &format!("{public}/{WORKFLOW}"),
-            "jobs:\n  run: bats public/tests/unit/ids.bats\n",
-        );
-        put(&format!("{public}/tests/unit/ids.bats"), IDS);
-        put(&format!("{public}/code.ids"), "a\n");
-        g(&public, &["add", "-A"]);
-        g(&public, &["commit", "-qm", "base"]);
-        g(&public, &["push", "-q", "origin", "HEAD:main"]);
-        g(&public, &["checkout", "-qb", "pr-42"]);
-        put(&format!("{public}/code.ids"), "a\nb\n");
-        g(&public, &["commit", "-qam", "names b"]);
-
-        git(&["init", "-q", "--bare", "-b", "main", &at("priv.git")]).unwrap();
-        git(&["clone", "-q", &at("priv.git"), &private]).unwrap();
-        g(
-            &private,
-            &[
-                "config",
-                &format!("url.{}.insteadOf", at("priv.git")),
-                ORIGIN,
-            ],
-        );
-        g(&private, &["remote", "set-url", "origin", ORIGIN]);
-        put(&format!("{private}/rows"), "a\n");
-        g(&private, &["add", "-A"]);
-        g(&private, &["commit", "-qm", "base"]);
-        g(&private, &["push", "-q", "origin", "HEAD:main"]);
-        g(&private, &["checkout", "-qb", "row-b"]);
-        put(&format!("{private}/rows"), "a\nb\n");
-        g(&private, &["commit", "-qam", "row b"]);
-        g(&private, &["push", "-q", "origin", "HEAD:refs/pull/7/head"]);
-        g(&private, &["checkout", "-q", "main"]);
-
-        exe(&at("vendor/bats-core/bin/bats"), BATS);
-        for d in ["bats-support", "bats-assert"] {
-            std::fs::create_dir_all(at(&format!("vendor/{d}"))).unwrap();
-        }
-        let real = format!("{}/../../bin/forge-pr", env!("CARGO_MANIFEST_DIR"));
-        exe(
-            &at("bin/forge-pr"),
-            &format!("#!/bin/sh\nWT_LOCK_DIR={top}/locks exec {real} \"$@\"\n"),
-        );
-        exe(&at("bin/build-scope"), BUILD_SCOPE);
-
+        let (public, private) = (public_repo(&top), private_repo(&top));
+        tools(&top);
         let c = Ctx {
             pr: "42".into(),
             item: "hc-x".into(),
             base: "main".into(),
             remote: "origin".into(),
-            land_bin: at("bin"),
+            land_bin: format!("{top}/bin"),
             hold_bin: "true".into(),
             ..Ctx::default()
         };
