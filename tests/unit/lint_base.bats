@@ -6,10 +6,12 @@
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
-  R="$BATS_TEST_TMPDIR/repo"
-  mkdir -p "$R/tests"
-  cp "$BATS_TEST_DIRNAME/../lint.sh" "$R/tests/lint.sh"
-  g() { git -C "$R" -c user.name=t -c user.email=t@t "$@"; }
+  W="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$W/tests"
+  # A fixture copy in $W, never the repo's own lint.sh (prepush_hook.bats, ar-11461).
+  f=lint.sh
+  cp "$BATS_TEST_DIRNAME/../$f" "$W/tests/$f"
+  g() { git -C "$W" -c user.name=t -c user.email=t@t "$@"; }
   g init -q -b main
   g commit -q --allow-empty -m fork
   FORK=$(g rev-parse HEAD)
@@ -26,7 +28,7 @@ setup() {
 @test "a branch that merged origin/main counts against the merge base, not its old head" {
   g checkout -q branch
   g merge -q --no-edit origin/main
-  run "$R/tests/lint.sh" --base
+  run "$W/tests/lint.sh" --base
   assert_success
   assert_output "$MAIN"
   refute_output "$OLD_HEAD"
@@ -35,15 +37,15 @@ setup() {
 @test "on a pull_request run, HEAD is GitHub's PR merge and its first parent is the base tip" {
   g checkout -q main
   g merge -q --no-ff --no-edit branch
-  GITHUB_EVENT_NAME=pull_request run "$R/tests/lint.sh" --base
+  GITHUB_EVENT_NAME=pull_request run "$W/tests/lint.sh" --base
   assert_success
   assert_output "$MAIN"
 }
 
 @test "a plain branch counts against its fork point; LINT_BASE wins over both" {
   g checkout -q branch
-  run "$R/tests/lint.sh" --base
+  run "$W/tests/lint.sh" --base
   assert_output "$FORK"
-  LINT_BASE=abc123 run "$R/tests/lint.sh" --base
+  LINT_BASE=abc123 run "$W/tests/lint.sh" --base
   assert_output abc123
 }
