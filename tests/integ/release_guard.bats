@@ -206,18 +206,3 @@ allowed() { assert_success; assert_output ''; }
     allowed
   done
 }
-
-@test "a branch pushed to a new name that looks like a release tag makes a branch and passes; a tag name stays denied (ar-11899)" {
-  local c
-  for c in 'git push -u origin HEAD:fix-v1.2-bug' 'git push origin main:agent-v2.0-port' 'git push origin fix-v1.2-bug:fix-v1.3-bug'; do
-    run at "$T/game" "$c"
-    allowed
-  done
-  # The name is a tag here or on origin, git writes the tag; a tag source, a refs/tags/ target and a delete are tags too.
-  g -C "$T/game" tag v0.6.0
-  for c in 'git push origin HEAD:v0.5.2' 'git push origin main:v0.6.0' 'git push origin v0.5.2:v0.9.0' 'git push origin HEAD:refs/tags/v0.9.0' \
-    'git push origin :v0.9.0'; do
-    run at "$T/game" "$c"
-    denied
-  done
-}

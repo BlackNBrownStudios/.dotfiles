@@ -22,7 +22,7 @@ workflow's `untested-reason` input). Wrappers (`timeout`, `nice`, `setsid`, `std
 walked through.
 Allowed: a re-send, `gh workflow run <release workflow> -f tag=<t>` (or `--ref <t>`) when every
 release tag it names is already on origin, `steam.yml -f run-id=<release run>` (an upload of a built tag), and
-`gh run rerun`, and a branch pushed to a new name that looks like a release tag (`HEAD:fix-v1.2-bug`), which git makes a branch when the name is a tag neither here nor on origin. `phone-release.yml` and `ios-release.yml` also need `--ref <t>` naming that same tag,
+`gh run rerun`. `phone-release.yml` and `ios-release.yml` also need `--ref <t>` naming that same tag,
 since their game job refuses any other ref. A release workflow dispatch that
 names no release tag is denied, since it could only cut.
 
@@ -129,19 +129,6 @@ def pushes_tag(d, side):
                 and not FORGE.git(d, "rev-parse", "-q", "--verify", "refs/tags/" + side))
 
 
-def branch_side(d, side):
-    """True when one side of a push refspec is a local branch: HEAD on a branch, refs/heads/<x>, or a
-    bare name that is a branch and no tag."""
-    if not d or not side:
-        return False
-    if side == "HEAD":
-        return bool(FORGE.git(d, "symbolic-ref", "-q", "HEAD"))
-    if side.startswith("refs/"):
-        return side.startswith("refs/heads/")
-    return bool(FORGE.git(d, "rev-parse", "-q", "--verify", "refs/heads/" + side)
-                and not FORGE.git(d, "rev-parse", "-q", "--verify", "refs/tags/" + side))
-
-
 def check_push(d, argv, i):
     _, specs, flags = FORGE.push_argv(argv[i + 1 :])
     every = next((a for a in flags if a in PUSH_ALL_TAGS), None)
@@ -154,14 +141,7 @@ def check_push(d, argv, i):
     for k, spec in enumerate(specs):
         if spec == "tag" and k + 1 < len(specs):
             spec = specs[k + 1]
-        src, _, dst = spec.lstrip("+").partition(":")
-        # git names a bare destination after its source's kind, so a branch pushed to a new name
-        # (`HEAD:fix-v1.2-bug`) makes a branch, unless that name is a tag here or on origin, which
-        # git would write instead; an origin that does not answer keeps the deny (ar-11899)
-        if dst and release_tag(dst) and not dst.startswith("refs/") and branch_side(d, src) and not (
-                FORGE.git(d, "rev-parse", "-q", "--verify", "refs/tags/" + dst)) and origin_tags(d, None, [dst]) == set():
-            dst = ""
-        if any(pushes_tag(d, side) for side in (src, dst) if side):
+        if any(pushes_tag(d, side) for side in spec.lstrip("+").split(":") if side):
             return deny("git push %s" % spec, "push or delete a release tag")
     return None
 
