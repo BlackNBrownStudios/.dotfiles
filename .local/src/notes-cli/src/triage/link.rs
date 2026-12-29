@@ -114,6 +114,33 @@ fn printed_id(out: &str) -> Option<String> {
         .last()
 }
 
+/// The row's text with its area made a system of the project, and that system ("" when none):
+/// an area that already names one stays, else the model's pick replaces it, and a row whose text
+/// does not start with its `type(area):` keeps its text (the area cannot be swapped in place).
+fn retarget(raw: &str, pick_sys: &str, systems: &[System]) -> (String, String) {
+    let text = row_text(raw);
+    let parsed = crate::projects::row_parse_tsv(&text);
+    let mut cols = parsed.split('\t');
+    let ty = cols.next().unwrap_or("-");
+    let area = cols.next().filter(|a| *a != "-").unwrap_or("");
+    if let Some(own) = system_of(systems, area) {
+        return (text.clone(), own.to_string());
+    }
+    let named = system_of(systems, pick_sys).unwrap_or("");
+    let paren = if area.is_empty() {
+        String::new()
+    } else {
+        format!("({area})")
+    };
+    match text.strip_prefix(&format!("{ty}{paren}:")) {
+        Some(rest) if !named.is_empty() => (
+            format!("{ty}({named}): {}", rest.trim_start_matches(' ')),
+            named.to_string(),
+        ),
+        _ => (text.clone(), String::new()),
+    }
+}
+
 impl Pass {
     /// The model's new feature epic filed on the project's human sheet, tagged `#new`; an open
     /// twin's id when it is already there. None when the text is not
@@ -170,27 +197,7 @@ impl Pass {
     ) {
         let (p, lane) = at;
         let (pick_sys, of, epic) = pick;
-        let mut text = row_text(raw);
-        let parsed = crate::projects::row_parse_tsv(&text);
-        let mut cols = parsed.split('\t');
-        let ty = cols.next().unwrap_or("-");
-        let area = cols.next().filter(|a| *a != "-").unwrap_or("");
-        let mut sys = system_of(systems, area).unwrap_or("").to_string();
-        if sys.is_empty() {
-            let named = system_of(systems, pick_sys).unwrap_or("");
-            let paren = if area.is_empty() {
-                String::new()
-            } else {
-                format!("({area})")
-            };
-            if let (false, Some(rest)) = (
-                named.is_empty(),
-                text.strip_prefix(&format!("{ty}{paren}:")),
-            ) {
-                text = format!("{ty}({named}): {}", rest.trim_start_matches(' '));
-                sys = named.to_string();
-            }
-        }
+        let (text, sys) = retarget(raw, pick_sys, systems);
         let mut of = if epic_known(of, p, epics) {
             of.to_string()
         } else {
