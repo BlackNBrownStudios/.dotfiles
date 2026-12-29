@@ -221,14 +221,14 @@ push_retries() {
   refute grep -q latest "$DOCKER_LOG"
 }
 
-# build_plan <pullable stage>... -- a docker stub: `pull` succeeds for a ref ending in -<stage>:<key> named here and
-# fails for any other; every call is logged.
+# build_plan <pullable stage>... -- a docker stub: `pull` and `manifest inspect` succeed for a ref ending in
+# -<stage>:<key> named here and fail for any other; every call is logged.
 build_plan() {
   export PULLABLE="$*"
   cat >"$SANDBOX/bin/docker" <<'STUB'
 #!/bin/sh
 echo "$*" >>"$DOCKER_LOG"
-[ "$1" = pull ] || exit 0
+[ "$1" = pull ] || [ "$1" = manifest ] || exit 0
 for s in $PULLABLE; do case "$3" in *-"$s":*) exit 0 ;; esac; done
 exit 1
 STUB
@@ -280,6 +280,33 @@ STUB
   assert_output 1
   run grep -c -- '--target tools' "$DOCKER_LOG"
   assert_output 0
+}
+
+@test "build.sh plan lists no stage when both images are in the registry, and pulls neither (ar-11876)" {
+  build_plan base tools
+  run "$REPO_ROOT/containers/fleet-agent/build.sh" plan
+  assert_success
+  assert_output ''
+  run grep -c '^manifest inspect img-' "$DOCKER_LOG"
+  assert_output 2
+  refute grep -qE '^(pull|build) ' "$DOCKER_LOG"
+}
+
+@test "build.sh plan lists each stage whose key has no image, which the workflow then builds hosted (ar-11876)" {
+  build_plan base
+  run "$REPO_ROOT/containers/fleet-agent/build.sh" plan
+  assert_success
+  assert_output tools
+  build_plan
+  run "$REPO_ROOT/containers/fleet-agent/build.sh" plan
+  assert_output $'base\ntools'
+}
+
+@test "build.sh plan lists the daily run's fresh base though the registry has its key (ar-11876)" {
+  build_plan base tools
+  FLEET_AGENT_REFRESH=1 run "$REPO_ROOT/containers/fleet-agent/build.sh" plan
+  assert_success
+  assert_output base
 }
 
 # A scratch checkout of the files a stage key reads, so a change can be staged and its effect on each key read.
