@@ -48,6 +48,14 @@ MD
   refute_output --partial 'stale copy'
 }
 
+@test "an archived plan with a _live twin of the same name is listed once, as the _live one" {
+  mkdir -p "$P/_archive/_live"
+  printf '# An older twin about kubernetes\n' > "$P/_archive/_live/ar-1.md"
+  run "$SUBJECT" plans kubernetes twin
+  assert_success
+  refute_output --partial 'older twin'
+}
+
 @test "a plan with Results says so, and an unrelated topic finds no plan" {
   run "$SUBJECT" plans dotfiles runner queueing
   assert_success
