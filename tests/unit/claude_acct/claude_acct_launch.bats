@@ -111,6 +111,20 @@ seen_claude() {
   printf '#!/usr/bin/env bash\nprintf "%%s|%%s\\n" "${CLAUDE_CONFIG_DIR:-<main>}" "$*"\n' > "$SANDBOX/bin/claude"
 }
 
+@test "pick <name> prints that account's dir whatever the usage, and refuses an unknown one" {
+  usage main 10 10
+  usage alt 90 90
+  run --separate-stderr "$ACCT" pick alt
+  assert_success
+  assert_output "$ALT"
+  run --separate-stderr "$ACCT" pick main
+  assert_success
+  assert_output ''
+  run --separate-stderr "$ACCT" pick nope
+  assert_failure
+  [[ "$stderr" == *"no account 'nope'"*"have: main alt"* ]]
+}
+
 @test "run execs claude on the picked account with its arguments" {
   seen_claude
   usage main 10 80
@@ -490,6 +504,15 @@ STUB
 @test "setup-token: a token that runs no call is not stored" {
   setup_stubs
   printf '#!/usr/bin/env bash\ncase "$1" in -p) exit 1 ;; *) exit 0 ;; esac\n' > "$SANDBOX/bin/claude"
+  run "$ACCT" setup-token alt <<< "$TOK_ALT"
+  assert_failure
+  assert_output --partial 'nothing stored'
+  [[ ! -e "$SANDBOX/vault/claude-oauth-alt" ]]
+}
+
+@test "setup-token: a call that exits 0 without answering is not a verified token" {
+  setup_stubs
+  printf '#!/usr/bin/env bash\ncase "$1" in -p) echo "login required" ;; esac\n' > "$SANDBOX/bin/claude"
   run "$ACCT" setup-token alt <<< "$TOK_ALT"
   assert_failure
   assert_output --partial 'nothing stored'
