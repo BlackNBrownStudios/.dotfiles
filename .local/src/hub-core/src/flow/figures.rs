@@ -151,8 +151,8 @@ fn moves(n: &Node) -> Option<Part> {
 fn cols_problems() -> Vec<Col> {
     vec![
         Col::new("time", "time", false, 0),
-        Col::new("what", "what happened", false, 1),
-        Col::new("subject", "about", false, 2),
+        Col::new("what", "what happened", false, 1).capped(24),
+        Col::new("subject", "about", false, 2).capped(10),
     ]
 }
 

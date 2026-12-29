@@ -851,12 +851,11 @@ mod tests {
         v.key(KeyCode::Char(']'), &r);
         let t = text(&r, &v, 44);
         assert!(
-            t.iter()
-                .any(|l| l.starts_with("01:16  failed session ended")),
+            t.iter().any(|l| l.starts_with("01:16  failed session")),
             "{t:?}"
         );
         assert!(
-            t.iter().any(|l| l.starts_with("00:01  refused no project")),
+            t.iter().any(|l| l.starts_with("00:01  refused no pro")),
             "{t:?}"
         );
         assert!(t.iter().all(|l| l.chars().count() <= 44), "{t:?}");
