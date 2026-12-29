@@ -106,9 +106,9 @@ epic_verify_slug() {
   while it=$(agent-queue show "$slug" --json 2>/dev/null </dev/null); do
     try=$((try + 1)); [ "$try" -le "$DISPATCH_FIX_TRIES" ] || return 1
     st=$(jq -r '"\(.state // "") \(.status // "") \(.end_reason // "")"' <<<"$it" 2>/dev/null); st=${st% }
-    if [[ "$st" == "done failed"* ]] && [[ "$(note_head "$it")" == "session "*"$REAP_DIED_NOTE"* ]]; then again=
+    if { [[ "$st" == "done failed"* ]] && [[ "$(note_head "$it")" == "session "*"$REAP_DIED_NOTE"* ]]; } \
+      || { [ "$st" = "done cancelled returned" ] && ! epic_gaps_live "$1" "$2"; }; then again=
     elif [[ "$st" == "done ok"* ]] && ! epic_gaps_live "$1" "$2"; then again=$slug
-    elif [ "$st" = "done cancelled returned" ] && ! epic_gaps_live "$1" "$2"; then again=
     else return 1; fi
     slug="verify-$2-$3-t$try"
   done
