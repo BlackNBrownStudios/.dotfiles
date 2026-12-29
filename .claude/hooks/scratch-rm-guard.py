@@ -133,7 +133,7 @@ def recursive_flag(a):
     return bool(RECURSIVE.fullmatch(a))
 
 
-def moved(cmd):
+def reassigned(cmd):
     """The MOVABLE variables cmd sets as a statement of its own: a bare assignment or a DECLARE word."""
     out = set()
     for seg in FORGE.segments(FORGE._strip_heredocs()(cmd)):
@@ -214,7 +214,7 @@ def decide(data):
     STATE["me"] = data.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
     global FORGE
     FORGE = FORGE or hooklib.load("forge-guard")
-    STATE["moved"] = moved(cmd) if any(v + "=" in cmd for v in MOVABLE) else set()
+    STATE["moved"] = reassigned(cmd) if any(v + "=" in cmd for v in MOVABLE) else set()
     return hooklib.forge_reason(globals(), cmd, data)
 
 
