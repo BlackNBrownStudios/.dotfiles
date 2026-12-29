@@ -609,8 +609,7 @@ SH
   sandbox_fleet razer-laptop 3
   local verb
   # stats --room makes no hop: it reads the copy the holder pushed (part5, ar-8965).
-  # reap too: an After deploy: step runs on the tools host, which need not hold the lease (after-deploy-7260).
-  for verb in stats starved 'headroom --json' 'hosts --live' 'row-state --dry-run --json' reap; do
+  for verb in stats starved 'headroom --json' 'hosts --live' 'row-state --dry-run --json'; do
     # shellcheck disable=SC2086 # the verb and its flag are two words
     FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" $verb
     assert_failure 3
@@ -623,7 +622,13 @@ SH
   assert_line --index 3 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'hosts' '--live'"
   # row-state too: a worker lists only the projects it has a checkout of (hp-victus read 73 unowned rows to the holder's 1, ar-9000).
   assert_line --index 4 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'row-state' '--dry-run' '--json'"
-  assert_line --index 5 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'reap'"
+  # reap too, after the guard's line naming the holder: an After deploy: step runs on the tools host, which need not hold the lease (after-deploy-7260).
+  FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop FLEET_LEASE_STUB_OUT='fleet-lease: razer-laptop holds the fleet lease' run "$REPO_ROOT/.local/bin/fleet-dispatch" reap
+  assert_failure 3
+  assert_line --index 0 'fleet-dispatch: reap: razer-laptop holds the fleet lease'
+  assert_line --index 1 'did its own'
+  run tail -n 1 "$NOTES_FIXTURE/calls.log"
+  assert_output --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'reap'"
   # The hop itself never hops again: a lease that moved under it fails, naming the new holder.
   FLEET_DISPATCH_HOP=1 FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop FLEET_LEASE_STUB_OUT='fleet-lease: hp-victus holds the fleet lease' run "$REPO_ROOT/.local/bin/fleet-dispatch" reap
   assert_failure 1
@@ -646,8 +651,7 @@ SH
 @test "a hop whose ssh fails (rc 255) is rc 2 and an unreadable: line naming the holder and why, for every hopping verb; any other rc of the hop passes through" {
   sandbox_fleet razer-laptop 255
   local verb
-  # reap too: an After deploy: step runs on the tools host, which need not hold the lease (after-deploy-7260).
-  for verb in stats starved 'headroom --json' 'hosts --live' 'row-state --dry-run --json' reap; do
+  for verb in stats starved 'headroom --json' 'hosts --live' 'row-state --dry-run --json'; do
     # shellcheck disable=SC2086 # the verb and its flag are two words
     FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" $verb
     assert_failure 2
