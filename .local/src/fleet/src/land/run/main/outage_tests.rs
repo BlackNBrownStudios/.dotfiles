@@ -37,17 +37,17 @@ fn outage(s: &Script) -> Land {
     ] {
         s.ok(quiet, "");
     }
+    s.env(
+        "AGENT_FACTORY_DIR",
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/factory/factory"
+        ),
+    );
     let mut l = scripted(s, "");
-    let def = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../tests/fixtures/factory/factory"
-    );
-    l.gates = Some(
-        agent_core::factory::load(std::path::Path::new(def), None)
-            .unwrap()
-            .factory
-            .gates,
-    );
+    l.read_definition().unwrap();
+    // The checkout's tools dir, so the validate gate reads the repo's ask policy and protected list.
+    l.c.land_bin = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bin").into();
     (l.c.item, l.c.pr_ref) = ("ship".into(), "o/r#42".into());
     (l.c.outage, l.admin) = (true, true);
     l.c.body = "The change.\n\nRemoved: none, a test body".into();

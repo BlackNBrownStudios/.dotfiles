@@ -20,6 +20,7 @@
 .local/src/fleet       .config/agent-panel/edit-tools.conf
 .local/src/fleet       .local/src/tmux/lib/worktree-repo.sh
 .local/src/fleet       .config/fleet-dispatch/kinds.json
+.local/src/fleet       .config/agent-ask/
 .local/src/hub-core    .config/fleet-sessions/state.conf
 .local/src/hub-core    .config/fleet-dispatch/kinds.json
 .local/src/agent-core  .local/lib/agent-proof.sh
