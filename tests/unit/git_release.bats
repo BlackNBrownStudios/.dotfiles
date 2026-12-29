@@ -472,3 +472,17 @@ train_land() {
   done < "$REPO_ROOT/tests/fixtures/version-next-ok.tsv"
   [ "$yes" -gt 0 ] && [ "$no" -gt 0 ]
 }
+
+@test "git_checkout: a submodule is a checkout, a worktree of it or of a repo is not" {
+  git_checkout "$REPO"
+  commit "one"
+  git -C "$REPO" worktree add -q "$BATS_TEST_TMPDIR/wt"
+  run ! git_checkout "$BATS_TEST_TMPDIR/wt"
+  git init -q "$BATS_TEST_TMPDIR/parent"
+  git -C "$BATS_TEST_TMPDIR/parent" -c protocol.file.allow=always submodule add -q "$REPO" sub
+  git_checkout "$BATS_TEST_TMPDIR/parent/sub"
+  git -C "$BATS_TEST_TMPDIR/parent/sub" worktree add -q "$BATS_TEST_TMPDIR/subwt"
+  run ! git_checkout "$BATS_TEST_TMPDIR/subwt"
+  run ! git_checkout "$BATS_TEST_TMPDIR"
+  run ! git_checkout ""
+}

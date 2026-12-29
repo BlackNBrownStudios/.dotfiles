@@ -1,6 +1,7 @@
 //! release-state's native verbs, each the bash it replaced: the same arguments, output, error
 //! lines and exit codes (2 for a refusal, as the bash `die` and `usage` exit).
 
+use super::board;
 use super::prov::{epoch_value, Line};
 use super::scope;
 use super::tags;
@@ -18,8 +19,9 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("check", view::check),
 ];
 
-/// Most merged-PR lines a tag's changelog lists when it has no CHANGELOG.md section.
-const CHANGELOG_LINES: usize = 100; // mechanism: a display length, the list's cut for a reader, no operator choice
+/// Most merged-PR lines a tag's changelog lists when it has no CHANGELOG.md section, and most rows
+/// of one kind a board version's does.
+pub(super) const CHANGELOG_LINES: usize = 100; // mechanism: a display length, the list's cut for a reader, no operator choice
 /// The cap on subjects a read collects before any cut, as the bash passed it.
 const ALL_SUBJECTS: usize = 100_000; // mechanism: git log -n's stand-in for no cap, every subject in range
 
@@ -172,8 +174,8 @@ fn cl_list(subjects: &[String]) -> String {
 }
 
 /// `changelog [--json|--list] <project> [tag]`: what a tag shipped (default: the newest release),
-/// its CHANGELOG.md section, else the merged PRs since the release before it; `--list` names every
-/// tag to pick from.
+/// its CHANGELOG.md section, else the merged PRs since the release before it. A project with no
+/// release tag ships by its board's versions, and reads those. `--list` names every tag to pick from.
 fn changelog(args: &[String]) -> i32 {
     let (mut json, mut list) = (false, false);
     let (mut proj, mut tag) = (String::new(), String::new());
@@ -196,7 +198,8 @@ fn changelog(args: &[String]) -> i32 {
         return die(&format!("{proj} has no checkout, so no tags to read"));
     };
     let (all, glob) = match release_tags(&proj, &s) {
-        Ok(t) => t,
+        Ok(Some(t)) => t,
+        Ok(None) => return board_changelog(json, list, &proj, &tag),
         Err(msg) => return die(&msg),
     };
     if list {
@@ -212,7 +215,37 @@ fn changelog(args: &[String]) -> i32 {
     }
     let prev = tags::prev_tag(&s.repo, &proj, s.scoped, &glob, &tag);
     let found = shipped(&reg, &proj, &s, &tag, &prev);
-    show_changelog(json, &proj, &s.repo, &tag, &prev, found, all);
+    // at: when the tag was made (epoch; a lightweight tag's commit date), so a caller can tell a
+    // new one
+    let at = epoch_value(tags::at_field(&tags::tag_at(&s.repo, &tag), 1));
+    show_changelog(json, &proj, at, &tag, &prev, found, all);
+    0
+}
+
+/// [`changelog`] for a project with no release tag: a version its board shipped, by the rows it
+/// closed. `at` is null: the board keeps no time for a version.
+fn board_changelog(json: bool, list: bool, proj: &str, version: &str) -> i32 {
+    let shipped = match board::Shipped::read(proj) {
+        Ok(s) => s,
+        Err(why) => return die(&format!("{proj} has no release tags, and {why}")),
+    };
+    let all = shipped.versions();
+    let Some(newest) = all.first() else {
+        return die(&format!(
+            "{proj} has no release tags and no shipped board version"
+        ));
+    };
+    if list {
+        all.iter().for_each(emit);
+        return 0;
+    }
+    let version = if version.is_empty() { newest } else { version }.to_string();
+    if !all.contains(&version) {
+        return die(&format!("{version} is not a shipped version of {proj}"));
+    }
+    let found = ("board rows", shipped.text(&version));
+    let prev = shipped.prev(&version);
+    show_changelog(json, proj, Value::Null, &version, &prev, found, all);
     0
 }
 
@@ -220,7 +253,7 @@ fn changelog(args: &[String]) -> i32 {
 fn show_changelog(
     json: bool,
     proj: &str,
-    repo: &str,
+    at: Value,
     tag: &str,
     prev: &str,
     (source, text): (&str, String),
@@ -228,14 +261,11 @@ fn show_changelog(
 ) {
     let range = tags::range(prev, tag);
     if json {
-        // at: when the tag was made (epoch; a lightweight tag's commit date), so a caller can tell
-        // a new one
-        let at = tags::tag_at(repo, tag);
         let v = Value::obj(vec![
             ("project", Value::Str(proj.into())),
             ("tag", Value::Str(tag.into())),
             ("prev", str_or_null(prev)),
-            ("at", epoch_value(tags::at_field(&at, 1))),
+            ("at", at),
             ("source", Value::Str(source.into())),
             ("range", Value::Str(range)),
             ("text", Value::Str(text)),
@@ -256,28 +286,25 @@ fn show_changelog(
 }
 
 /// The project's release tags newest first and the glob that read them: a game with no release
-/// family yet reads its per-build tags, as history does. Err says there are none.
-fn release_tags(proj: &str, s: &scope::Scope) -> Result<(Vec<String>, String), String> {
+/// family yet reads its per-build tags, as history does. None when it has neither; Err when git
+/// does not list the checkout's tags, which is not the same as having none.
+fn release_tags(proj: &str, s: &scope::Scope) -> Result<Option<(Vec<String>, String)>, String> {
     // Resolved here, so prev_tag reads the glob these tags came by without probing the ladder again.
     let glob = tags::tag_glob(&s.repo, proj, s.scoped, &s.glob);
     let all = tags::tags(&s.repo, proj, s.scoped, &glob);
     if !all.is_empty() {
-        return Ok((all, glob));
+        return Ok(Some((all, glob)));
     }
-    let builds = if s.builds.is_empty() {
-        Vec::new()
-    } else {
-        tags::tags(&s.repo, proj, s.scoped, &s.builds)
-    };
-    if builds.is_empty() {
-        let b = if s.builds.is_empty() {
-            ""
-        } else {
-            " and no build tags"
-        };
-        return Err(format!("{proj} has no release tags{b}"));
+    if !s.builds.is_empty() {
+        let builds = tags::tags(&s.repo, proj, s.scoped, &s.builds);
+        if !builds.is_empty() {
+            return Ok(Some((builds, s.builds.clone())));
+        }
     }
-    Ok((builds, s.builds.clone()))
+    if !tags::git(&s.repo, &["tag", "--list"]).0 {
+        return Err(format!("{proj}: git did not list the tags of {}", s.repo));
+    }
+    Ok(None)
 }
 
 /// What `tag` shipped and where that came from: its CHANGELOG.md section, the tag's own file first
