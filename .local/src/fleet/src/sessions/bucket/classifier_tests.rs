@@ -1160,8 +1160,7 @@ fn an_open_pr_another_open_item_names_in_its_pr_is_handed_to_it_done_naming_the_
 }
 
 #[test]
-fn an_open_pr_its_items_queued_land_step_names_is_handed_to_that_step_done_naming_it_close_self_now(
-) {
+fn an_open_pr_its_items_queued_land_step_names_is_handed_to_that_step_close_self_now() {
     // ar-9523, 2026-12-13: agent-33 filed a land step for #5733 behind hold:forgejo and sat keep "land it".
     // handed_item: handed.rs an_open_pr_its_items_queued_land_step_names_is_handed_to_that_step.
     let r = conf();
