@@ -1,6 +1,8 @@
 //! `fleet-bench models [--by class,role,lane] [--json]` and `fleet-bench effect <T | owner/repo#N>
 //! [--days N] [--compare C] [--json]`, with the gathers they and the scorecard share:
 //!
+//! - `models-read --now T [--by LIST] [--read-cache DIR]`: models_json's object, one line; exit 1
+//!   when the queue, the outcomes or the run-type profiles cannot be read (lib/trainee.sh's pairs).
 //! - `models-section --now T [--by LIST] [--read-cache DIR]`: the scorecard's "## Models" section.
 //!
 //! The counting is `bench::models` (store `models-json`, `unrecorded-kpi`); this is
@@ -641,19 +643,25 @@ fn canary_rows() -> String {
 }
 
 pub(super) fn op(c: &Call) -> Option<i32> {
-    (c.op == "models-section").then(|| {
-        let r = (|| -> Result<i32, String> {
-            let now = crate::call::whole(c, "--now")?;
-            let cache = super::ops::cache(c)?;
-            let by = c.flag("--by").unwrap_or("");
-            io::out(&section(now, by, &cache).0);
-            Ok(0)
-        })();
-        r.unwrap_or_else(|e| {
-            eprintln!("fleet-bench: store: {e}");
-            1
+    ["models-read", "models-section"]
+        .contains(&c.op.as_str())
+        .then(|| {
+            let r = (|| -> Result<i32, String> {
+                let now = crate::call::whole(c, "--now")?;
+                let cache = super::ops::cache(c)?;
+                let by = c.flag("--by").unwrap_or("");
+                if c.op == "models-read" {
+                    io::out(&models_json(now, days(), by, Some(&cache), &cache)?);
+                } else {
+                    io::out(&section(now, by, &cache).0);
+                }
+                Ok(0)
+            })();
+            r.unwrap_or_else(|e| {
+                eprintln!("fleet-bench: store: {e}");
+                1
+            })
         })
-    })
 }
 
 #[cfg(test)]
