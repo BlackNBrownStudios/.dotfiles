@@ -236,7 +236,7 @@ tail --pid="$(cat "$FLEET_DISPATCH_DIR/.beside-open")" -f /dev/null >/dev/null 2
 
 # ar-10368: room_flush caps a read's room at the picks it readied, so a read whose every pick a hold kept wrote room 0 with
 # nothing to say why, and close_to_start_p90_s counted the closes it ended as unserved (430 of 1166 on 2026-12-22).
-@test "kick room read: a read whose every pick a hold kept names the hold; one that readies a pick names none (ar-10368)" {
+@test "kick room read: a read a pick hold or the gate kept names the hold; one that readies a pick names none (ar-10368)" {
   local f="$HOME/.local/state/agentctl/fleet-dispatch/room.jsonl"
   game_ready
   agent-queue add --project game --slug mine "mine"
@@ -246,6 +246,13 @@ tail --pid="$(cat "$FLEET_DISPATCH_DIR/.beside-open")" -f /dev/null >/dev/null 2
   assert_not_called 'wt new'
   [ -s "$f" ] || fail "no room record: $output"
   assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .held]')" '[1,0,"pace"]'
+  # Past the machine-wide gate's load (run_queue), the gate holds the read before any pick: gate_id names it
+  echo '99.00 99.00 99.00 1/1 1' > "$DISPATCH_LOADAVG"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_output --partial 'load 99.00 on'
+  assert_not_called 'wt new'
+  assert_equal "$(tail -n 1 "$f" | jq -c '[.runnable, .room, .held]')" '[1,0,"machine"]'
   # NEGATIVE CONTROL: under the load pace the same item starts, and the read that readied it names no hold
   echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" kick

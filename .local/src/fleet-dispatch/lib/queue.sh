@@ -64,7 +64,7 @@ run_queue() {
     short_floor_start "$items" $(( $2 - ${STARTED:-0} + before )) "$why"; frc=$?
     [ "$frc" = "$FLOOR_SHUT" ] || return "$frc"
     [ "${STARTED:-0}" -eq "$before" ] || return 0
-    settle BLOCKED "$why, queue item $(jq -r .slug <<<"$head") waits"
+    room_held="gate: $why"; settle BLOCKED "$why, queue item $(jq -r .slug <<<"$head") waits"   # the gate held the room read (room_flush)
     item_skip "$head" "$(dispatch_store gate-id -- "$why")"
     [ "$DRY" = 1 ] || return 0
   fi

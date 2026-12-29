@@ -120,7 +120,8 @@ fn pass_record(c: &Call) -> Result<i32, String> {
 
 /// The kinds of hold a read's picks name (pass.sh room_held: pick_stop's why, held.rs `why`'s lead, or
 /// start_items' own), each with the word room.jsonl's `held` writes for it; the first a reason holds
-/// wins, so the route clause pick_stop leads with comes before the pick's own lead.
+/// wins, so the route clause pick_stop leads with comes before the pick's own lead. run_queue's gate
+/// marks its reason `gate: `, and pace.rs `gate_id` names it (hold, restore, room, usage, machine).
 const HOLDS: &[(&str, &str)] = &[
     ("no source with room", "route"),
     ("source with room it may run on", "route"),
@@ -133,7 +134,7 @@ const HOLDS: &[(&str, &str)] = &[
     ("oom-killed here", "oom"),
     ("cluster", "cluster"),
     ("machine pace", "pace"),
-    ("a hold set after the pick", "hold"),
+    ("a hold set after the pick", "late"),
     ("another start took", "taken"),
 ];
 
@@ -142,6 +143,9 @@ const HOLDS: &[(&str, &str)] = &[
 fn hold_word(why: &str) -> Option<&'static str> {
     if why.trim().is_empty() {
         return None;
+    }
+    if let Some(gate) = why.strip_prefix("gate: ") {
+        return Some(super::pace::gate_id(gate));
     }
     let first = HOLDS
         .iter()
@@ -377,6 +381,10 @@ mod tests {
             r#""slot""#
         );
         assert_eq!(held("1000 4 3 7 9", "0", "something new"), r#""other""#);
+        let gate = "gate: held (agent-hold dispatch: a reboot)";
+        assert_eq!(held("1000 4 3 7 9", "0", gate), r#""hold""#);
+        let gate = "gate: account usage unreadable (x)";
+        assert_eq!(held("1000 4 3 7 9", "0", gate), r#""usage""#);
         // NEGATIVE CONTROL: no reason, real room, no room to cap, a fault's or a serve's read: none
         assert_eq!(held("1000 4 3 7 9", "0", ""), "null");
         assert_eq!(held("1000 4 3 7 9", "1", route), "null");
