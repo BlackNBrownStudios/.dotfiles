@@ -232,6 +232,8 @@ The `rust` job runs `make test-rust` on every crate, on a pull request, in the m
 
 The `notes` job (the bats cases that need a real notes binary) runs every step on every run. The built binary has its own cache, keyed on notes-cli, its path dependencies, `tests/rust-toolchain` and `tests/Dockerfile`, so a run whose sources match main's skips the shared cargo restore and the build. The time budget is in the comment above `notes:` in tests.yml, and `unit/ci_gate.bats` checks the gating and the key (ar-5836).
 
+The break-the-code check, `.github/workflows/mutants.yml` running `tests/mutants.sh` (cargo-mutants, in the image's `rust` stage), is not a gate: nightly it breaks each Rust function merged to main that day, one change at a time, and the run summary lists every break no test noticed; it goes red only when a function had every break missed. By hand on a branch: `gh workflow run mutants.yml --ref <branch>` (its diff against main), `-f file='fleet/src/dispatch/**'` for a whole glob, `-f sample=100` for 1/100 of it. A port PR fixes or explains each miss on its diff; a break no test could see is named in `.local/src/.cargo/mutants.toml` (`exclude_re`) with its reason.
+
 ### Troubleshooting
 
 | Symptom | Cause and fix |

@@ -27,6 +27,8 @@ no_events() { [ -z "$(ls -A "$AGENT_QUEUE_DIR/events" 2>/dev/null)" ] || fail "a
   run flock "$FLEET_DISPATCH_DIR/.lock" "$REPO_ROOT/.local/bin/fleet-dispatch" serve-events
   assert_success
   [ -n "$(qitem running mine)" ] || fail "the asked item did not start: $output"
+  # No human opened it, so its session gets no human's trust (caller.rs reads origin hand as theirs).
+  assert_equal "$(qfield "$(qitem running mine)" origin)" run
   [ -n "$(qitem queued other)" ] || fail "an item nobody asked for started with no run unit free"
   no_events
   : > "$NOTES_FIXTURE/calls.log"

@@ -12,7 +12,7 @@ Each Claude account in `~/.config/claude-acct/accounts` holds one long-lived tok
 
 ## How a session gets its token
 
-- `claude-acct run` / `cl` / the picker: exports the chosen account's token and unsets any inherited one (a parent session's token belongs to another account).
+- `claude-acct run` / `cl` / plain `claude` typed in a shell (`--resume` included; `.ai-rc`) / the picker: exports the chosen account's token and unsets any inherited one (a parent session's token belongs to another account).
 - `fleet-dispatch start` and `claude-acct move/unpark`: the launch line carries `CLAUDE_CODE_OAUTH_TOKEN="$(claude-acct token <dir>)"`, which the pane's shell runs at launch. The token is never typed into a pane, an argument list or a file. The launch env (`claude_launch_env`) drops any inherited token first.
 - `agentctl-run` (timer runners): `route_account` sets the chosen account's token after the scrub.
 - An account with no entry, or a locked rbw on a machine with no pushed copy (one stderr line naming the fix), starts with no token and stops on "Not logged in". rbw stays unlocked for its `lock_timeout` after `rbw unlock` (`rbw config show`), and a reboot locks it at once, so an unattended start needs an unlock since the last boot or a pushed copy. The same lock makes `check tokens` exit 2 with an `unreadable:` line, so the `claude-acct-tokens` watch reads UNKNOWN, and ERROR (a low page) once that outlasts `SENTINEL_UNKNOWN_HOLD`, until someone unlocks it. While rbw stays locked no token expiry is checked, so that low page is the only signal.
@@ -44,6 +44,7 @@ Claude may run on any of the human's machines (the 2026-11-12 "no Claude on any 
 | `the token did not run a call; nothing stored` | The token was cut off or the account has no plan. Re-run, signed in to an account with a plan. |
 | `rbw is locked and this machine has no pushed copy, so <acct> starts with no setup token` | The unattended start found rbw locked. `rbw unlock`, or `claude-acct token push <host>` from a machine where it is unlocked; running sessions are not affected. |
 | Session still stops with a login error | The account has no entry (`claude-acct check tokens` names it) or the token expired; run `setup-token --renew`. |
+| A session you started by hand says `Login reached its time limit` | It started with no token: a shell opened before plain `claude` went through `claude-acct run`, or the binary run by its path. Exit, open a new shell, and run `cl --resume <id>`; no /login is needed while `claude-acct check tokens` is good. |
 | A child `claude -p` fails with `this login reached its time limit` or `Run claude auth login` | It was started as the bare binary, and Claude keeps the token out of the shells it opens. Start it with `claude-acct run -p`; no sign-in is needed while `claude-acct check tokens` is good. |
 | `claude-oauth-<acct> carries no expires date` or `has an unreadable expiry` | The rbw entry's notes lack a line `expires: YYYY-MM-DD` (or it holds another text). Add it to the notes; a token whose note says `expires: never` or has no note is not tracked, so a token that does expire needs the date. |
 | `check tokens` exits 2 (`unreadable:`) | rbw is missing or locked on this machine, usually since a reboot: `rbw unlock`. |

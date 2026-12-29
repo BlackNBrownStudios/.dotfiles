@@ -43,6 +43,7 @@ inputs() {
 .config/machine-mode/levels
 .config/machine-mode/modes
 .config/priority/priorities.json
+.config/shared-hooks/project-name.sh
 .local/lib/agent-proof.sh
 .local/lib/board-keys.sh
 .local/lib/chain-kpis.conf
@@ -69,7 +70,6 @@ inputs() {
 .local/src/fleet-dispatch
 .local/src/judge-eval
 .local/src/project-map
-.local/src/release-state
 .local/src/tmux/lib/worktree-repo.sh
 .local/src/tmux/panel-palette.sh
 tests/Dockerfile
