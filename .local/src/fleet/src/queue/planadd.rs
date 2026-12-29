@@ -48,7 +48,10 @@ fn picked(raw: &str) -> Result<Vec<String>, i32> {
     for w in raw.replace(',', " ").split_whitespace() {
         let n = w.strip_prefix(['P', 'p']).unwrap_or(w);
         let digits = n.bytes().take_while(u8::is_ascii_digit).count();
-        if digits == 0 || !n[digits..].bytes().all(|b| b.is_ascii_lowercase()) {
+        if digits == 0
+            || n.len() - digits > 1
+            || !n[digits..].bytes().all(|b| b.is_ascii_lowercase())
+        {
             return Err(die(format!(
                 "--phase is a phase number, P<N> or <N>, with an optional sub-phase letter, not {w}"
             )));
@@ -100,7 +103,8 @@ fn pointed_phase(phases: Vec<Value>, queued_phases: &[String]) -> Option<Value> 
     let mut open: Vec<Value> = phases
         .into_iter()
         .filter(|p| {
-            p.at("state").text() == "open" && matches!(p.at("n"), Value::Num(_) | Value::Lit(..))
+            p.at("state").text() == "open"
+                && matches!(p.at("n"), Value::Num(_) | Value::Lit(..) | Value::Str(_))
         })
         .collect();
     let at = open
@@ -108,6 +112,17 @@ fn pointed_phase(phases: Vec<Value>, queued_phases: &[String]) -> Option<Value> 
         .position(|p| queued_phases.contains(&p.at("n").text()))
         .unwrap_or(0);
     (at < open.len()).then(|| open.swap_remove(at))
+}
+
+/// Whether `text` has a `Plan: <path>` or `Phase N of <path>` line naming `plan` (a canonical path). A bare
+/// mention of the path does not count: a session that only files the plan still gets its stub (ar-5445).
+fn names_phase_of(text: &str, plan: &str) -> bool {
+    text.lines()
+        .map(str::trim_start)
+        .filter(|l| l.starts_with("Plan:") || l.starts_with("Phase "))
+        .flat_map(str::split_whitespace)
+        .map(|w| w.trim_matches(|c| matches!(c, ',' | '.' | ';' | '`' | '<' | '>' | '(' | ')')))
+        .any(|w| w.contains('/') && realpath_m(w) == plan)
 }
 
 /// A session that queued a plan at another path than its own leaves its own open phases behind, so it reads
@@ -126,9 +141,9 @@ fn own_plan_pointer(s: &add::Setting, plan: &str, queued_phases: &[String]) {
     if std::fs::canonicalize(&own).is_ok_and(|p| p.to_string_lossy() == plan) {
         return;
     }
-    // A session whose own plan names the queued plan works a phase of it and splits its own phase, with or
+    // A session whose own plan says it works a phase of the queued plan splits its own phase, with or
     // without --phase: its plan stays its own (ar-12109: a "(P236)" brief left own_phase_session false).
-    if std::fs::read_to_string(&own).is_ok_and(|t| t.contains(plan)) {
+    if std::fs::read_to_string(&own).is_ok_and(|t| names_phase_of(&t, plan)) {
         return;
     }
     let Ok(Some(f)) = gate::find_item(&s.dir, &item) else {
@@ -296,9 +311,18 @@ mod tests {
     }
 
     #[test]
+    fn only_a_plan_or_phase_line_names_the_plan() {
+        let t = "# x\n\nPlan: /a/p.md, Phase 236.\n";
+        assert!(names_phase_of(t, "/a/p.md"));
+        assert!(names_phase_of("Phase 2 of /a/p.md\n", "/a/p.md"));
+        assert!(!names_phase_of("queue the rest of /a/p.md\n", "/a/p.md"));
+        assert!(!names_phase_of("Plan: /a/p.md.bak\n", "/a/p.md"));
+    }
+
+    #[test]
     fn picked_takes_a_lettered_sub_phase() {
         assert_eq!(picked("P236b, 40").unwrap(), ["236b", "40"]);
-        assert!(picked("Pb").is_err() && picked("P2B").is_err());
+        assert!(picked("Pb").is_err() && picked("P2B").is_err() && picked("P2bc").is_err());
     }
 
     #[test]
