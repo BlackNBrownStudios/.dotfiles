@@ -332,6 +332,33 @@ mod tests {
         );
     }
 
+    /// ar-8942: agent-land --outage files its recheck under a check title, whose kinds.json exit is a report, so a green
+    /// run closed with no PR is no miss; the ci kind it had ends in a PR, and that same close read no-pr.
+    #[test]
+    fn the_outage_recheck_kind_closed_clean_is_unrated_and_the_old_ci_kind_no_pr() {
+        let real = Rule {
+            kinds: json::parse(
+                &std::fs::read_to_string(
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../../.config/fleet-dispatch/kinds.json"),
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+            unrated: vec![],
+        };
+        let close = |kind: &str| {
+            let h = [
+                ("status".to_string(), "ok".to_string()),
+                ("type".into(), kind.into()),
+            ]
+            .into();
+            outcome(&h, &real)
+        };
+        assert_eq!(close("check"), Some("unrated"));
+        assert_eq!(close("ci"), Some("no-pr"));
+    }
+
     #[test]
     fn a_repeated_key_reads_its_last_value_as_the_record_does() {
         let s = Scratch::new("outcome-last");

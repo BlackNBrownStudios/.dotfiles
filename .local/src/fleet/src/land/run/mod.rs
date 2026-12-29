@@ -424,14 +424,15 @@ mod tests {
         Land::of(c, Knobs::new(), &a, vec![a.pr.clone()])
     }
 
-    /// The checkout's HEAD in a scripted landing.
+    /// The head a scripted landing's checkout reads (`git rev-parse HEAD`).
     pub const HEAD: &str = "0123456789abcdef";
 
-    /// A landing of PR 42 for a test whose program calls and store ops answer from S: the checkout's HEAD reads
-    /// [`HEAD`], the base's policy is POLICY (`branch-policy`'s `KEY VALUE` lines), the item's session never hands it
-    /// off, and a land with no check reported waits for no first run, as the bats setup had it.
+    /// A landing of PR 42 for a test whose calls answer from S: the checkout's HEAD is [`HEAD`], no red lost its runner
+    /// (`ci-lost-runner` prints nothing), the base's policy is
+    /// POLICY (`branch-policy`'s `KEY VALUE` lines), the item's session never hands it off, and a land with no check
+    /// reported waits for no first run, as the bats setup had it.
     pub fn scripted(s: &crate::test_util::calls::Script, policy: &str) -> Land {
-        s.ok("git rev-parse HEAD", HEAD);
+        s.ok("git rev-parse HEAD", HEAD).ok("ci-lost-runner", "");
         let mut l = landing();
         l.k.handoff_after = 0;
         l.k.first_run_tries = 0;

@@ -243,8 +243,8 @@ diff) case "$*" in *' -U0 '*)
   HEAD) cat "$NOTES_FIXTURE/head.files" 2>/dev/null || true ;;
   *) cat "$NOTES_FIXTURE/own.${*: -1}" 2>/dev/null || cat "$NOTES_FIXTURE/diff.status" 2>/dev/null || true ;;
   esac ;;
-# no.workflows: the head has no Actions workflow dir (it has .github/workflows by default); tree: more paths it lists
-ls-tree) [ -f "$NOTES_FIXTURE/no.workflows" ] || echo .github/workflows; cat "$NOTES_FIXTURE/tree" 2>/dev/null || true ;;
+# the head has an Actions workflow dir; tree: more paths it lists
+ls-tree) echo .github/workflows; cat "$NOTES_FIXTURE/tree" 2>/dev/null || true ;;
 # ci.shape: a workflow at HEAD runs shape-grow (none does by default, so agent-land runs it);
 # ci.shape.dir: only a workflow in the directory it names does, so the grep must read that one
 grep) if [ -f "$NOTES_FIXTURE/ci.shape.dir" ]; then [[ " $* " == *" $(cat "$NOTES_FIXTURE/ci.shape.dir") "* ]]; else [ -f "$NOTES_FIXTURE/ci.shape" ]; fi ;;
@@ -276,16 +276,11 @@ EOF
   # schedules-sync: the shared stub; it logs its call, exits ss.rc (0 by default) with ss.err on stderr
   ss_stub
 
-  # provider-status: outage_wait's read. Each call is logged to provider.calls (not calls.log, which the
-  # call-order cases read) and answers the next line of provider.seq, popped as read, then provider.json,
-  # then GitHub all clear; it exits 1 on an incident as the real one does
+  # provider-status: outage_wait's read, always GitHub all clear, so no case reads the real status page
+  # (the outage cases run in Rust: src/land/run/checks/none/outage.rs)
   cat >"$SANDBOX/bin/provider-status" <<'EOF'
 #!/usr/bin/env bash
-printf 'provider-status %s\n' "$*" >>"$NOTES_FIXTURE/provider.calls"
-q="$NOTES_FIXTURE/provider.seq"
-if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; else r=$(cat "$NOTES_FIXTURE/provider.json" 2>/dev/null || echo '[{"name":"GitHub","state":"ok","incidents":[]}]'); fi
-echo "$r"
-case "$r" in *'"incident"'*) exit 1 ;; esac
+echo '[{"name":"GitHub","state":"ok","incidents":[]}]'
 EOF
   chmod +x "$SANDBOX/bin/provider-status"
 

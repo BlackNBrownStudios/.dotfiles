@@ -1,8 +1,9 @@
 //! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
 //! (`land::pr::gh`, its stdin logged after `<<< `), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op),
-//! every program run through `crate::output` (git, forge-pr, agent-land's `notes` board reads and closes, the caller
-//! read `agent-panel caller --json`, each logged by its file name) and unjam's y/N (`tty <question>`) made on its thread
-//! answers from the script in place of running, and agent-land's waits (`land::pr::pause`) return at once. Each call
+//! every program run through `crate::output` or `land::gate::ctx::piped` (git, forge-pr, agent-land's `notes` board
+//! reads and closes, the caller read `agent-panel caller --json`, each logged by its file name) and unjam's y/N
+//! (`tty <question>`) made on its thread answers from the script in place of running, and agent-land's waits
+//! (`land::pr::pause`) return at once. Each call
 //! and each wait is logged in order, as `<program> <args>` and `sleep <secs>`, and each line unjam prints as `> <line>`.
 //! A variable the script sets ([`Script::env`]) is what `crate::var` reads on that thread, as a bats `VAR=x run` set it
 //! for one run; a clock it sets ([`Script::clock`]) is what `crate::clock::now_f64` reads there, a
@@ -150,6 +151,14 @@ impl Script {
     /// How many logged lines hold NEEDLE.
     pub(crate) fn count(&self, needle: &str) -> usize {
         self.log().iter().filter(|l| l.contains(needle)).count()
+    }
+
+    /// Where the first logged line holding NEEDLE is and the last, for an order a test asserts; panics on none.
+    pub(crate) fn span(&self, needle: &str) -> (usize, usize) {
+        let log = self.log();
+        let mut hits = log.iter().enumerate().filter(|(_, l)| l.contains(needle));
+        let first = hits.next().map(|(i, _)| i).expect(needle);
+        (first, hits.next_back().map_or(first, |(i, _)| i))
     }
 
     /// The lines printed so far (`said`), in order.

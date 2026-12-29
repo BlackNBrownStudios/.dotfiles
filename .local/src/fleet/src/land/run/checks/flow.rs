@@ -335,9 +335,7 @@ fn a_cancelled_check_the_rollup_does_not_list_is_never_green_on_it_ar_3095() {
 fn after_timeout(rollup: &str) -> Result<(), Stop> {
     let s = Script::new();
     s.on(WATCH, TIMED_OUT, "", "").ok(ROLLUP, rollup);
-    s.ok(HEAD_RUNS, "[]")
-        .ok(NEWER_RUNS, "[]")
-        .ok(LOST_RUNNER, "");
+    s.ok(HEAD_RUNS, "[]").ok(NEWER_RUNS, "[]");
     scripted(&s, "").wait_checks()
 }
 
