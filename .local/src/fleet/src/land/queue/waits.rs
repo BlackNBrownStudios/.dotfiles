@@ -37,6 +37,34 @@ fn runs(status: &str, conclusion: &str) -> String {
     )
 }
 
+/// The read of the head's earlier queue removals (headred), before the enqueue.
+const PRIOR: &str = "isInMergeQueue timelineItems";
+/// The head's first check suite, its push to the forge: removals from here on are this head's.
+const PUSHED: &str = r#"{"committedDate":"2026-12-14T23:50:00Z","checkSuites":{"nodes":[{"createdAt":"2026-12-15T00:01:00Z"},{"createdAt":"2026-12-15T00:00:00Z"}]}}"#;
+
+/// The prior read's answer: the PR as PULL and the head commit as COMMIT.
+fn prior(pull: &str, commit: &str) -> String {
+    format!(r#"{{"data":{{"repository":{{"pullRequest":{pull},"object":{commit}}}}}}}"#)
+}
+
+/// PR #42 out of the queue, removed on failed checks at each of AT.
+fn ejected(at: &[&str]) -> String {
+    let nodes: Vec<String> = at
+        .iter()
+        .map(|t| format!(r#"{{"reason":"failed_checks","createdAt":"{t}"}}"#))
+        .collect();
+    format!(
+        r#"{{"isInMergeQueue":false,"timelineItems":{{"nodes":[{}]}}}}"#,
+        nodes.join(",")
+    )
+}
+
+/// An enqueue of a head the queue never removed: the prior read finds no removal, then gh pr merge.
+fn enqueues(s: &Script) {
+    s.ok(PRIOR, &prior(&ejected(&[]), PUSHED));
+    s.ok("gh pr merge", "");
+}
+
 /// The queue reads PULLS answer in order, the last one repeating.
 fn reads(s: &Script, pulls: &[&str]) {
     for p in pulls {
@@ -71,13 +99,14 @@ fn queued() -> (i32, String) {
 #[test]
 fn a_queue_base_enqueues_the_pr_pinned_to_head_with_auto_and_waits_one_read_a_poll_for_merged() {
     let s = Script::new();
-    s.ok("gh pr merge", "");
+    enqueues(&s);
     // one read in the gap before isInMergeQueue shows the enqueue is no removal
     reads(&s, &[IN_QUEUE, GONE, IN_QUEUE, MERGED]);
     assert_eq!(queued(), (0, String::new()));
     let log = s.log();
+    assert!(log[0].contains(PRIOR), "{}", log[0]);
     assert_eq!(
-        log[0],
+        log[1],
         format!("gh pr merge 42 --squash --auto --match-head-commit {HEAD}")
     );
     assert_eq!(s.count(READ), 4);
@@ -88,7 +117,7 @@ fn a_queue_base_enqueues_the_pr_pinned_to_head_with_auto_and_waits_one_read_a_po
 #[test]
 fn a_removed_pr_fails_naming_the_reason_and_its_merge_group_runs_failed_jobs() {
     let s = Script::new();
-    s.ok("gh pr merge", "");
+    enqueues(&s);
     let red = removed(r#""failed status checks""#, "null");
     reads(&s, &[IN_QUEUE, &red, &red]);
     s.ok(RUNS, &runs("completed", "failure"));
@@ -130,7 +159,7 @@ fn negative_control_no_queue_or_admin_merges_directly_with_no_auto_and_no_queue_
 #[test]
 fn a_pr_github_cleared_with_no_removal_event_and_no_run_never_entered_and_reads_no_jobs() {
     let s = Script::new();
-    s.ok("gh pr merge", "");
+    enqueues(&s);
     reads(&s, &[GONE]);
     s.ok(RUNS, "[]");
     assert_eq!(queued(), (1, "#42 never entered main's merge queue: GitHub cleared its auto-merge with no removal event and no merge_group run (a conflict with main or an unmet requirement); merge main in, push, then re-run".into()));
@@ -141,7 +170,7 @@ fn a_pr_github_cleared_with_no_removal_event_and_no_run_never_entered_and_reads_
 #[test]
 fn a_conflicting_pr_with_auto_merge_set_exits_3_saying_merge_main_in_and_reads_no_run() {
     let s = Script::new();
-    s.ok("gh pr merge", "");
+    enqueues(&s);
     reads(&s, &[CONFLICTING]);
     let (rc, line) = queued();
     assert_eq!(rc, 3);
@@ -154,7 +183,7 @@ fn a_conflicting_pr_with_auto_merge_set_exits_3_saying_merge_main_in_and_reads_n
 #[test]
 fn a_merge_conflict_removal_exits_3_saying_merge_origin_main_in_never_fix_the_red() {
     let s = Script::new();
-    s.ok("gh pr merge", "");
+    enqueues(&s);
     let conflict = removed(r#""merge_conflict""#, r#""2026-12-15T00:03:00Z""#);
     reads(&s, &[IN_QUEUE, &conflict]);
     let (rc, line) = queued();
@@ -174,7 +203,7 @@ fn negative_control_no_reason_or_an_event_before_the_enqueue_still_names_the_run
         ),
     ] {
         let s = Script::new();
-        s.ok("gh pr merge", "");
+        enqueues(&s);
         reads(&s, &[&event]);
         s.ok(RUNS, &runs("completed", "failure"));
         s.ok(JOBS, "gate");
@@ -187,7 +216,7 @@ fn negative_control_no_reason_or_an_event_before_the_enqueue_still_names_the_run
 /// A queued merge whose entry a person removed while run 9 read STATUS and CONCLUSION, its jobs read answering JOBS.
 fn by_hand(status: &str, conclusion: &str, jobs: &[(i32, &str, &str)]) -> (Script, (i32, String)) {
     let s = Script::new();
-    s.ok("gh pr merge", "");
+    enqueues(&s);
     let manual = removed(r#""manual""#, r#""2026-12-15T00:03:00Z""#);
     reads(&s, &[IN_QUEUE, &manual]);
     s.ok(RUNS, &runs(status, conclusion));
@@ -250,7 +279,7 @@ fn a_manual_removals_jobs_read_that_fails_otherwise_names_the_failed_read_never_
 #[test]
 fn an_enqueue_with_no_since_reads_an_old_removal_event_as_an_earlier_entrys() {
     let s = Script::new();
-    s.ok("gh pr merge", "");
+    enqueues(&s);
     reads(
         &s,
         &[&removed(
@@ -277,7 +306,7 @@ fn a_failed_run_list_read_names_gh_and_the_removal_reason_never_never_entered() 
         ),
     ] {
         let s = Script::new();
-        s.ok("gh pr merge", "");
+        enqueues(&s);
         reads(&s, &[&pull]);
         s.on(RUNS, 1, "", "HTTP 404: Not Found\n");
         let (rc, line) = queued();
@@ -291,7 +320,7 @@ fn a_failed_run_list_read_names_gh_and_the_removal_reason_never_never_entered() 
 fn negative_control_a_run_list_read_lost_to_the_network_is_read_again_and_the_wait_goes_on_to_merged(
 ) {
     let s = Script::new();
-    s.ok("gh pr merge", "");
+    enqueues(&s);
     reads(&s, &[IN_QUEUE, GONE, GONE, MERGED]);
     s.on(RUNS, 1, "", "read: connection reset by peer\n");
     assert_eq!(queued(), (0, String::new()));
@@ -302,7 +331,7 @@ fn negative_control_a_run_list_read_lost_to_the_network_is_read_again_and_the_wa
 #[test]
 fn a_rate_limited_read_waits_a_poll_more_and_reads_again_to_merged() {
     let s = Script::new();
-    s.ok("gh pr merge", "");
+    enqueues(&s);
     s.on(
         READ,
         1,
@@ -318,7 +347,8 @@ fn a_rate_limited_read_waits_a_poll_more_and_reads_again_to_merged() {
 #[test]
 fn a_wait_that_times_out_queued_stamps_the_items_queue_stall_with_its_head() {
     let s = Script::new();
-    s.ok("gh pr merge", "").ok("agent-queue set", "");
+    enqueues(&s);
+    s.ok("agent-queue set", "");
     let got = merge_of("0", &["--queue", "--since", SINCE, "--item", "ship"]);
     assert_eq!(got, (1, "#42 is still in main's merge queue after 0s: re-run agent-land to wait again, or read its merge_group run".into()));
     assert_eq!(
@@ -356,4 +386,125 @@ fn a_queue_wait_op_that_times_out_says_its_line_on_stderr_and_exits_1() {
     ];
     assert_eq!(said_of(&a), (1, "#42 is still in main's merge queue after 0s: re-run agent-land to wait again, or read its merge_group run".into()));
     assert_eq!(s.count("agent-queue set ship queue_stall="), 1);
+}
+
+/// ar-12031: dispatch and lander sessions enqueued #7302, #7283, #7286 and #7325 again at a head the queue had
+/// removed on failed checks, three merge_group runs each failing the same tests and restarting the entries behind.
+#[test]
+fn a_head_the_queue_removed_on_failed_checks_since_its_push_is_not_enqueued_again() {
+    let s = Script::new();
+    s.ok(PRIOR, &prior(&ejected(&["2026-12-15T00:30:00Z"]), PUSHED));
+    s.ok(RUNS, &runs("completed", "failure"));
+    s.ok(JOBS, "shell tests (unit, 3)\n");
+    let (rc, line) = queued();
+    assert_eq!(rc, 1);
+    assert!(line.starts_with("#42 left main's merge queue on failed checks at this head (01234567, removed at 2026-12-15T00:30:00Z, run 9, failed: shell tests (unit, 3)): enqueued again it tests the same code"), "{line}");
+    assert_eq!(s.count("gh pr merge"), 0);
+    assert!(s
+        .log()
+        .iter()
+        .any(|l| l.starts_with("gh run view 9 ")
+            && l.contains(r#"select(.conclusion == "failure")"#)));
+}
+
+#[test]
+fn two_removals_at_one_head_are_refused_without_reading_the_runs() {
+    let s = Script::new();
+    s.ok(
+        PRIOR,
+        &prior(
+            &ejected(&["2026-12-15T00:30:00Z", "2026-12-15T01:30:00Z"]),
+            PUSHED,
+        ),
+    );
+    let (rc, line) = queued();
+    assert_eq!(rc, 1);
+    assert!(
+        line.contains("(01234567, removed 2 times, last at 2026-12-15T01:30:00Z)"),
+        "{line}"
+    );
+    assert_eq!(s.count("gh pr merge"), 0);
+    assert_eq!(s.count(RUNS), 0);
+}
+
+/// The one rerun per head an infra red gets: a run that failed no job, only cancelled or timed-out ones.
+#[test]
+fn one_removal_whose_run_failed_no_job_enqueues_once_more() {
+    let s = Script::new();
+    s.ok(PRIOR, &prior(&ejected(&["2026-12-15T00:30:00Z"]), PUSHED));
+    s.ok(RUNS, &runs("completed", "cancelled"));
+    s.ok(JOBS, "\n");
+    s.ok("gh pr merge", "");
+    reads(&s, &[MERGED]);
+    assert_eq!(queued(), (0, String::new()));
+    assert_eq!(s.count("gh pr merge"), 1);
+}
+
+#[test]
+fn a_removal_whose_merge_group_run_is_not_found_is_refused_naming_that() {
+    let s = Script::new();
+    s.ok(PRIOR, &prior(&ejected(&["2026-12-15T00:30:00Z"]), PUSHED));
+    s.ok(RUNS, "[]");
+    let (rc, line) = queued();
+    assert_eq!(rc, 1);
+    assert!(
+        line.contains("removed at 2026-12-15T00:30:00Z, its merge_group run not found"),
+        "{line}"
+    );
+    assert_eq!(s.count("gh pr merge"), 0);
+}
+
+#[test]
+fn negative_control_a_removal_before_the_heads_push_or_on_another_reason_enqueues() {
+    let before = ejected(&["2026-12-14T23:59:59Z"]);
+    let conflict = r#"{"isInMergeQueue":false,"timelineItems":{"nodes":[{"reason":"merge_conflict","createdAt":"2026-12-15T00:30:00Z"},{"reason":"manual","createdAt":"2026-12-15T00:40:00Z"}]}}"#;
+    for pull in [before.as_str(), conflict] {
+        let s = Script::new();
+        s.ok(PRIOR, &prior(pull, PUSHED));
+        s.ok("gh pr merge", "");
+        reads(&s, &[MERGED]);
+        assert_eq!(queued(), (0, String::new()), "{pull}");
+        assert_eq!(s.count(RUNS), 0);
+    }
+}
+
+#[test]
+fn negative_control_a_pr_already_in_the_queue_is_not_refused() {
+    let s = Script::new();
+    let pull = r#"{"isInMergeQueue":true,"timelineItems":{"nodes":[{"reason":"failed_checks","createdAt":"2026-12-15T00:30:00Z"},{"reason":"failed_checks","createdAt":"2026-12-15T01:30:00Z"}]}}"#;
+    s.ok(PRIOR, &prior(pull, PUSHED));
+    s.ok("gh pr merge", "");
+    reads(&s, &[MERGED]);
+    assert_eq!(queued(), (0, String::new()));
+}
+
+/// With no check suite on the head yet its commit date stands in for the push.
+#[test]
+fn a_head_with_no_check_suite_reads_its_push_from_its_commit_date() {
+    let s = Script::new();
+    let commit = r#"{"committedDate":"2026-12-15T00:00:00Z","checkSuites":{"nodes":[]}}"#;
+    s.ok(
+        PRIOR,
+        &prior(
+            &ejected(&[
+                "2026-12-14T23:00:00Z",
+                "2026-12-15T00:30:00Z",
+                "2026-12-15T01:30:00Z",
+            ]),
+            commit,
+        ),
+    );
+    let (rc, line) = queued();
+    assert_eq!(rc, 1);
+    assert!(line.contains("removed 2 times"), "{line}");
+}
+
+#[test]
+fn a_prior_read_that_fails_enqueues_saying_so() {
+    let s = Script::new();
+    s.on(PRIOR, 1, "", "HTTP 502: Bad Gateway\n");
+    s.ok("gh pr merge", "");
+    reads(&s, &[MERGED]);
+    assert_eq!(queued(), (0, String::new()));
+    assert_eq!(s.count("gh pr merge"), 1);
 }

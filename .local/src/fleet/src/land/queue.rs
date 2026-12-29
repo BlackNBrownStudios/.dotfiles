@@ -9,7 +9,8 @@
 //!   returns once the queue merged it (pr-queue-wait); a human's `--admin` landing bypasses the queue,
 //!   as GitHub lets it, so a landing never passes `--queue` with it. A fork head is never enqueued, nor
 //!   a `--merge` (gate_op merge-method's, or a train's): the queue squashes by its rule and would flatten the
-//!   parent that `--merge` keeps. A failed enqueue is 1 whatever gh exits; only the wait's conflict is 3.
+//!   parent that `--merge` keeps, nor a head the queue already removed on failed checks since its push (`headred`;
+//!   one removal whose run failed no job gets one more enqueue). A failed enqueue is 1 whatever gh exits; only the wait's conflict is 3.
 //!   `--handoff S`, from a dispatched session's landing: the wait exits 6 at S seconds with the PR
 //!   still queued, and agent-land hands the item off. `--since T` (epoch seconds, now when not given) is the landing's
 //!   first enqueue: a second run after a refused handoff passes the same one, so it still reads that entry's run and removal.
@@ -97,8 +98,13 @@ fn gh_text(args: &[String], pr: &Pr) -> Result<String, String> {
 
 /// A GraphQL read of the PR: `gh api graphql` with owner, name and number as variables.
 fn graphql(pr: &Pr, query: &str) -> Result<String, String> {
+    graphql_vars(pr, query, &[])
+}
+
+/// `graphql` with VARS, string variables, beside owner, name and number.
+fn graphql_vars(pr: &Pr, query: &str, vars: &[(&str, &str)]) -> Result<String, String> {
     let (o, r) = nwo(pr);
-    let args = strs(&[
+    let mut args = strs(&[
         "api",
         "graphql",
         "-f",
@@ -107,9 +113,11 @@ fn graphql(pr: &Pr, query: &str) -> Result<String, String> {
         &format!("r={r}"),
         "-F",
         &format!("n={}", pr.n),
-        "-f",
-        &format!("query={query}"),
     ]);
+    for (k, v) in vars {
+        args.extend(strs(&["-f", &format!("{k}={v}")]));
+    }
+    args.extend(strs(&["-f", &format!("query={query}")]));
     gh_text(&args, pr)
 }
 
@@ -687,6 +695,29 @@ fn write_stamp(s: &Stamp, head: &str) -> Result<(), String> {
     Err(why)
 }
 
+/// The repo's merge_group run list, newest first.
+fn merge_group_runs(pr: &Pr) -> Result<String, String> {
+    let mut a = strs(&["run", "list"]);
+    a.extend(pr.r());
+    a.extend(strs(&[
+        "--event",
+        "merge_group",
+        "--limit",
+        "200",
+        "--json",
+        "databaseId,headBranch,status,conclusion,createdAt",
+    ]));
+    gh_text(&a, pr)
+}
+
+/// RUN's job names that QUERY (a `gh run view -q`) picks, its final newline dropped.
+fn run_jobs(pr: &Pr, run: &str, query: &str) -> Result<String, String> {
+    let mut a = strs(&["run", "view", run]);
+    a.extend(pr.r());
+    a.extend(strs(&["--json", "jobs", "-q", query]));
+    gh_text(&a, pr).map(|s| s.trim_end_matches('\n').to_string())
+}
+
 /// The wait on the live forge: gh reads, real sleeps, wall time.
 struct Live<'a> {
     pr: &'a Pr,
@@ -700,24 +731,11 @@ impl World for Live<'_> {
     }
 
     fn runs(&mut self) -> Result<String, String> {
-        let mut a = strs(&["run", "list"]);
-        a.extend(self.pr.r());
-        a.extend(strs(&[
-            "--event",
-            "merge_group",
-            "--limit",
-            "200",
-            "--json",
-            "databaseId,headBranch,status,conclusion,createdAt",
-        ]));
-        gh_text(&a, self.pr)
+        merge_group_runs(self.pr)
     }
 
     fn jobs(&mut self, run: &str, query: &str) -> Result<String, String> {
-        let mut a = strs(&["run", "view", run]);
-        a.extend(self.pr.r());
-        a.extend(strs(&["--json", "jobs", "-q", query]));
-        gh_text(&a, self.pr).map(|s| s.trim_end_matches('\n').to_string())
+        run_jobs(self.pr, run, query)
     }
 
     fn sleep(&mut self, s: u64) {
@@ -814,6 +832,9 @@ fn merge(c: &Call, pr: &Pr, head: &str) -> Result<(i32, String), String> {
             None => crate::clock::now_f64() as i64,
         };
         let since = crate::clock::utc_z(first - 120);
+        if let Some(line) = headred::refusal(pr, base, head) {
+            return Ok((NO_ANSWER, line));
+        }
         a.extend(strs(&["--auto", "--match-head-commit", head]));
         if let Err(out) = gh_text(&a, pr) {
             return Ok((failed(out), String::new()));
@@ -910,6 +931,7 @@ pub(crate) fn answer_of(c: &Call) -> Result<Said, String> {
     })
 }
 
+mod headred;
 #[cfg(test)]
 pub(crate) mod waits;
 #[cfg(test)]
