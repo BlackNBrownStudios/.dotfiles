@@ -25,10 +25,21 @@ pub(super) fn lookup(m: &Move, item: Option<&Path>) -> Vec<Pair> {
         return vec![];
     };
     header(
-        &String::from_utf8_lossy(&text),
+        &as_closed(&String::from_utf8_lossy(&text), m),
         &crate::planlinks::store(),
         &crate::var("HOME"),
     )
+}
+
+/// The open item `text` as the close `m` will leave it: planscan::record reads only an item whose status is ok,
+/// and it keeps the first value of a key, so the close's status and end_reason go first.
+fn as_closed(text: &str, m: &Move) -> String {
+    let end = if m.end.is_empty() {
+        String::new()
+    } else {
+        format!("end_reason: {}\n", m.end)
+    };
+    format!("status: {}\n{end}{text}", m.status)
 }
 
 /// Writes the plan [`lookup`] found on the moved item, for plantick to tick. A header that cannot be written is
@@ -168,6 +179,31 @@ mod tests {
     }
 
     const LANDED: &str = "pr: o/game#42\nmerged: abc\n";
+
+    #[test]
+    fn an_open_item_is_read_as_its_close_ok_will_leave_it() {
+        // The lookup runs before the move, on an item that reads no status: ok yet (2026-12-29, the reap of a
+        // merged PR left its box open).
+        let s = Scratch::new("handplan-open");
+        write(
+            &s.0.join("_live/hand.md"),
+            &plan_text("p", "- [ ] 1. fix\n"),
+        );
+        let open = "slug: hand\nstatus: review\npr: o/game#42\nmerged: abc\n---\nfix it\n";
+        let store = s.0.to_string_lossy();
+        // NEGATIVE CONTROL: read as it is, the item has no record and names no plan.
+        assert!(header(open, &store, "/h").is_empty());
+        let m = Move {
+            to: "done".into(),
+            status: "ok".into(),
+            end: "landed_by_other".into(),
+            ..Default::default()
+        };
+        let closed = as_closed(open, &m);
+        assert!(closed.starts_with("status: ok\nend_reason: landed_by_other\n"));
+        let got = header(&closed, &store, "/h");
+        assert_eq!(got.get(1), Some(&pair("phases", "1")));
+    }
 
     fn plan_text(title: &str, boxes: &str) -> String {
         format!("# {title}\n\n## Phases\n\n{boxes}")
