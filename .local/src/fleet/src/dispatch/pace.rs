@@ -2,7 +2,6 @@
 //! start (cluster, lease, workflow scope, short), the pace's arithmetic, and whether another source has room.
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! cluster-item --projects LIST           exit 0 when the item's project is one of the words of LIST (pace.sh)
 //! short-item                             exit 0 when the item is marked `short` (pace.sh)
 //! gate-id WHY                            the gates.tsv id of a gate's hold text: hold, restore, room, usage or machine (pace.sh)
 //! last-run-start < record                the epoch of the newest dispatch start whose why opens `origin=run `, nothing with none (headroom.sh)
@@ -271,10 +270,6 @@ pub fn acct_pick(rows: &Value, floor: &str) -> Pick {
 }
 
 pub(crate) const OPS: &Ops = &[
-    ("cluster-item", &["--projects"], 0, |c| {
-        let list = need(c, "--projects")?;
-        Ok(verdict(item_is(c, |it| cluster_item(it, list))?))
-    }),
     ("short-item", &[], 0, |c| {
         Ok(verdict(item_is(c, short_item)?))
     }),
