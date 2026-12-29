@@ -227,6 +227,20 @@ RUN : "${RUST_TOOLCHAIN:?build through tests/docker.sh, which passes tests/rust-
     && chmod -R a+w "$RUSTUP_HOME" "$CARGO_HOME" \
     && cargo --version && cargo clippy --version && cargo fmt --version
 
+# cargo-mutants, the break-the-code check (tests/mutants.sh, .github/workflows/mutants.yml): the
+# release binary pinned by version and sha256 on amd64, where CI runs it; arm64 has no release
+# binary, so it builds the same version from crates.io with its lockfile.
+ARG CARGO_MUTANTS_VERSION=27.1.0
+RUN case "$(dpkg --print-architecture)" in \
+      amd64) curl -fsSL -o /tmp/cargo-mutants.tar.gz \
+               "https://github.com/sourcefrog/cargo-mutants/releases/download/v${CARGO_MUTANTS_VERSION}/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz" \
+             && echo "dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e  /tmp/cargo-mutants.tar.gz" | sha256sum -c - \
+             && tar -xzf /tmp/cargo-mutants.tar.gz -C "$CARGO_HOME/bin" cargo-mutants \
+             && rm /tmp/cargo-mutants.tar.gz ;; \
+      *) cargo install --locked --version "$CARGO_MUTANTS_VERSION" cargo-mutants && rm -rf "$CARGO_HOME/registry" ;; \
+    esac \
+    && cargo mutants --version
+
 # --- full: the phone harness's chromium and tmux and fzf, for the ui and rust jobs ---
 FROM rust AS full
 # Pinned so a CI run and a laptop run agree. Override to sweep versions:
