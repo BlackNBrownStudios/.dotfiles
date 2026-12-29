@@ -323,9 +323,9 @@ LANDING
   printf '#!/bin/sh\necho "jobs=$CARGO_BUILD_JOBS" >>"%s/cargo.env"\n' "$SANDBOX" >"$SANDBOX/bin/cargo"
   printf '#!/bin/sh\necho 8\n' >"$SANDBOX/bin/nproc"
   chmod +x "$SANDBOX/bin/cargo" "$SANDBOX/bin/nproc"
-  # 6400 MiB of budget would give 2 jobs; the 3464 MiB of room gives 1.
-  slice_fixture "$SANDBOX/cg" 9216 5900
-  DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run "$PULL" --now "$PUB"
+  # 6500 MiB of budget would give 2 jobs; the 3564 MiB of room gives 1.
+  slice_fixture "$SANDBOX/cg" 9216 5800
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6500 run "$PULL" --now "$PUB"
   assert_success
   assert_equal "$(cat "$SANDBOX/cargo.env")" jobs=1
   rm "$SANDBOX/cargo.env"
@@ -341,7 +341,7 @@ LANDING
   printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
   DOTFILES_AUTOPULL_AFTER_SECS=1 run "$PULL" --now "$PUB"
   assert_success
-  assert_line 'waiting for memory: a build needs 3422 MiB and the user slice has 1208 MiB of room'
+  assert_line 'waiting for memory: a build needs 3532 MiB and the user slice has 1208 MiB of room'
   assert_line '~: the user slice had no room for a build past 1s, agent-web not rebuilt and the round ends'
   [ ! -e "$SANDBOX/cargo.env" ] || fail 'a build ran in a slice with no room'
 }
@@ -376,7 +376,7 @@ LANDING
   rust_tool fleet agent-queue 500 front
   add_upstream pub tests/rust-inputs.txt '.local/src/fleet conf/embedded'
   add_upstream pub conf/embedded v1
-  slice_fixture "$SANDBOX/cg" 9216 5900
+  slice_fixture "$SANDBOX/cg" 9216 5800
   run "$PULL" --now "$PUB"
   assert_success
   slice_fixture "$SANDBOX/cg" 9216 8156
@@ -400,7 +400,7 @@ LANDING
   rust_tool fleet agent-queue 500 front
   rust_tool kblab kblab 500 front
   sed -i "2i case \" \$* \" in *' --bin agent-queue '*) echo 'error: stub'; exit 101 ;; esac" "$SANDBOX/bin/cargo"
-  slice_fixture "$SANDBOX/cg" 9216 5900
+  slice_fixture "$SANDBOX/cg" 9216 5800
   run "$PULL" --now "$PUB"
   assert_line --partial '~: cargo build of agent-queue failed (exit 101)'
   refute_line --partial 'cargo build of kblab failed'
@@ -452,7 +452,7 @@ LANDING
   printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/sleep" && chmod +x "$SANDBOX/bin/sleep"
   add_upstream pub tests/rust-inputs.txt '.local/src/agent-web conf/embedded'
   echo 'rustc 1' >"$SANDBOX/rustc.version"
-  slice_fixture "$SANDBOX/cg" 9216 5900
+  slice_fixture "$SANDBOX/cg" 9216 5800
   run "$PULL" --now "$PUB"
   assert_success
   # Negative control: the same toolchain has nothing to compile.

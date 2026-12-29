@@ -11,15 +11,24 @@
 # Sourcing it has no side effects; bash only (BUILD_ARGV and IDLE_ARGV are arrays). `.local/bin/build-scope`
 # is build_run as a program, for a caller that is not bash.
 
-# What one parallel job of a build holds at its peak, which caps the jobs by the build's memory budget
-# (build_mem_mb). measured: one rustc held at most 3111 MiB in a one-job `cargo test --release -p fleet --no-run` on
-# razer-laptop (rustc 1.99.1; a cold release build of each workspace crate peaked at 2548, fleet), 2026-12-28 (hc-2392).
-# Builds held to 3072 MiB on hp-victus died at 3036 MiB anon that day, seven times.
-BUILD_JOB_MB=3111 # mechanism: a measured peak of one rustc, not an operator choice
+# What one parallel job of a release build holds at its peak, which caps the jobs by the build's memory budget
+# (build_mem_mb). measured: one rustc held at most 3211 MiB in a one-job cold `cargo build --release -p fleet`
+# (rustc 1.100.1, hp-victus's toolchain, on the workstation), 2026-12-29 (hc-2417). It was 3111 on razer's 1.99.1 a day earlier.
+BUILD_JOB_MB=3211 # mechanism: a measured peak of one rustc, not an operator choice
 
-# The room a build that compiles waits for, and so the least its scope is capped at (build_room, build_mem_mb):
-# one job's peak and a tenth for file cache.
+# The room a release build waits for, and so the least its scope is capped at (build_room, build_mem_mb):
+# one job's peak and a tenth for file cache. dotfiles-autopull and the installer build release binaries only.
 BUILD_NEED_MB=$((BUILD_JOB_MB + BUILD_JOB_MB / 10))
+
+# What one rustc of a test build holds at its peak: a test build compiles the lib a second time with its tests and
+# debuginfo, so the fleet crate peaks well above its release build. measured: 4548 MiB in a one-job cold
+# `cargo test --lib --no-run -p fleet` (rustc 1.100.1, workstation), 2026-12-29 (hc-2417); 4105 with --release, 3675
+# with line-tables-only debuginfo. Scopes of 3422 MiB on hp-victus killed it at 3384 MiB anon three times that day.
+BUILD_TEST_JOB_MB=4548 # mechanism: a measured peak of one rustc, not an operator choice
+
+# The room build-run waits for: it runs whatever a session or an ssh caller hands it, `cargo test` among them, so it
+# needs the test peak and a tenth for file cache.
+BUILD_TEST_NEED_MB=$((BUILD_TEST_JOB_MB + BUILD_TEST_JOB_MB / 10))
 
 # What a step that compiles nothing needs: a cargo run with nothing to do, or autopull's cache warm-ups.
 # measured: a cold `fleet-bench kept-step` held 498 MiB RSS on hp-victus, one run, so twice that; `claude-recall stats
@@ -285,13 +294,14 @@ build_argv() {
   BUILD_ARGV=(env CARGO_BUILD_JOBS="$jobs" "${IDLE_ARGV[@]}")
 }
 
-# build_run <wait secs|''> <secs|''> <cmd...>: a build from start to end, in a subshell: build_slot, then <cmd> as build_argv
-# wraps it, under a cap of <secs> when given. rc 75 or 76 when it never started (build_slot_why), else the command's.
+# build_run <wait secs|''> <secs|''> <MiB|''> <cmd...>: a build from start to end, in a subshell: build_slot with room
+# for <MiB> (BUILD_NEED_MB with none), then <cmd> as build_argv wraps it, under a cap of <secs> when given. rc 75 or 76
+# when it never started (build_slot_why), else the command's.
 build_run() (
-  local wait=$1 cap=()
+  local wait=$1 need=$3 cap=()
   [ -z "$2" ] || cap=(timeout "$2")
-  shift 2
-  build_slot "$wait" || exit
+  shift 3
+  build_slot "$wait" "$need" || exit
   build_argv '' "$@" && "${cap[@]}" "${BUILD_ARGV[@]}" 7>&-
 )
 
