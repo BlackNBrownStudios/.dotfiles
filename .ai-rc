@@ -38,12 +38,15 @@ _claude_org_ok() {
 
 # A session start, `claude --resume <id>` included, goes through `claude-acct run` as cl does: only that
 # gives it an account's setup token, and without one Claude falls back to an old browser login and asks
-# for /login. The bare binary keeps what must not pick an account: a work machine (its one login), a
-# subcommand, and a caller that already chose one by setting CLAUDE_CODE_OAUTH_TOKEN.
+# for /login. A caller that set CLAUDE_CONFIG_DIR or CLAUDE_CODE_OAUTH_TOKEN chose its account: it keeps
+# it, on that account's token. A work machine (its one login) and a subcommand run the bare binary.
 claude() {
     _claude_org_ok "$@" || return 1
-    if [ "${DOTFILES_ROLE:-}" = work ] || [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ] || _claude_subcommand "${1:-}"; then
+    if [ "${DOTFILES_ROLE:-}" = work ] || _claude_subcommand "${1:-}"; then
         _claude_launch --allow-dangerously-skip-permissions "$@"
+    elif [ -n "${CLAUDE_CONFIG_DIR:-}${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+        CLAUDE_CODE_OAUTH_TOKEN="${CLAUDE_CODE_OAUTH_TOKEN:-$(claude-acct token "$CLAUDE_CONFIG_DIR")}" \
+            _claude_launch --allow-dangerously-skip-permissions "$@"
     else
         claude-acct run --allow-dangerously-skip-permissions "$@"
     fi

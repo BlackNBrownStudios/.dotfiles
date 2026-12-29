@@ -9,9 +9,9 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init basic
   export DOTFILES_MACHINE_ENV="$SANDBOX/machine.env" # absent: a personal machine
-  unset CLAUDE_CODE_OAUTH_TOKEN DOTFILES_ROLE CLAUDE_ORG
-  printf '#!/usr/bin/env bash\necho "launcher: $*"\n' > "$SANDBOX/bin/claude-acct"
-  printf '#!/usr/bin/env bash\necho "binary: $*"\n' > "$SANDBOX/bin/claude"
+  unset CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR DOTFILES_ROLE CLAUDE_ORG
+  printf '#!/usr/bin/env bash\n[ "$1" = token ] && echo "tok-of-$2" || echo "launcher: $*"\n' > "$SANDBOX/bin/claude-acct"
+  printf '#!/usr/bin/env bash\necho "binary: $*"\n[ -z "$CLAUDE_CODE_OAUTH_TOKEN" ] || echo "token: $CLAUDE_CODE_OAUTH_TOKEN dir: ${CLAUDE_CONFIG_DIR:-main}"\n' > "$SANDBOX/bin/claude"
   chmod +x "$SANDBOX/bin/claude-acct" "$SANDBOX/bin/claude"
 }
 
@@ -35,9 +35,12 @@ typed() {
   assert_output 'binary: --allow-dangerously-skip-permissions update'
 }
 
-@test "a caller that set the token already chose its account" {
+@test "a caller that named an account keeps it, on that account's token" {
+  CLAUDE_CONFIG_DIR=/acct/alt run typed --resume sid-1
+  assert_line 'binary: --allow-dangerously-skip-permissions --resume sid-1'
+  assert_line 'token: tok-of-/acct/alt dir: /acct/alt'
   CLAUDE_CODE_OAUTH_TOKEN=chosen run typed --resume sid-1
-  assert_output 'binary: --allow-dangerously-skip-permissions --resume sid-1'
+  assert_line 'token: chosen dir: main'
 }
 
 @test "a work machine stays on its one login" {
