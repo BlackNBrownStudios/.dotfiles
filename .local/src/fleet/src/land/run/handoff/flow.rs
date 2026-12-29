@@ -163,11 +163,14 @@ fn a_landing_the_wrapper_cannot_express_a_merge_commit_keeps_the_bare_agent_land
     assert!(!note.contains(wrapper()));
 }
 
+/// A case: its name, and what it sets on a landing that would hand off.
+type Case = (&'static str, fn(&mut Land));
+
 /// NEGATIVE CONTROL: no handoff is scripted, so any ask of agent-queue panics as an unscripted call.
 #[test]
 fn a_hand_session_another_items_session_a_dry_run_a_short_wait_and_handoff_after_0_wait_to_their_own_bound(
 ) {
-    let cases: [(&str, fn(&mut Land)); 5] = [
+    let cases: [Case; 5] = [
         ("a hand session", |l| l.c.launch_item.clear()),
         ("another item's session", |l| {
             l.c.launch_item = "other".into()
