@@ -321,7 +321,7 @@ EOF
   assert_failure
 }
 
-@test "a roster fetched within FLEET_ROSTER_MAX_SECS is read as it is, with no fetch" {
+@test "a roster fetched within ROSTER_FRESH_SECS (hosts.rs) is read as it is, with no fetch" {
   home_config_fixture
   roster_lists old-worker
   git -C "$HC" fetch -q forgejo
@@ -338,7 +338,7 @@ EOF
   run fleet_roster_fetch
   assert_success
   roster_lists new-worker   # merged on the forge while this machine was off
-  touch -d "@$(($(date +%s) - $(_fh_core default FLEET_ROSTER_MAX_SECS) - 1))" "$(_fh_core stamp "$HC")"
+  touch -d "@$(($(date +%s) - 900 - 1))" "$(_fh_core stamp "$HC")"   # past hosts.rs ROSTER_FRESH_SECS
   unset FLEET_HOSTS_JSON
   assert_equal "$(fleet_hosts | jq -r .name)" new-worker
 }
@@ -354,7 +354,7 @@ EOF
   assert_success
   assert_equal "$stderr" ''
   git -C "$HC" remote set-url forgejo "$SANDBOX/up.git"
-  touch -d "@$(($(date +%s) - $(_fh_core default FLEET_ROSTER_RETRY_SECS)))" "$(_fh_core stamp "$HC").failed"   # the retry window has passed
+  touch -d "@$(($(date +%s) - 60))" "$(_fh_core stamp "$HC").failed"   # the retry window (hosts.rs ROSTER_RETRY_SECS) has passed
   assert_equal "$(fleet_host razer-laptop | jq -r .dest)" 192.0.2.26
 }
 
@@ -890,12 +890,12 @@ YAML
   for name in FLEET_HOSTS_GROUP FLEET_FETCH_SECS; do
     assert_equal "${!name}" "$(_fh_core default "$name")"
   done
-  unset FLEET_CI_HOSTS_GROUP FLEET_ROSTER_MAX_SECS FLEET_ROSTER_RETRY_SECS   # what only Rust reads: _fh_core passes none, so the Rust default is what runs
-  for name in FLEET_CI_HOSTS_GROUP FLEET_ROSTER_MAX_SECS FLEET_ROSTER_RETRY_SECS; do
-    run _fh_core default "$name"
-    assert_success
-    assert_output --regexp '^[a-z0-9_]+$'
-  done
+  unset FLEET_CI_HOSTS_GROUP   # what only Rust reads: _fh_core passes none, so the Rust default is what runs
+  run _fh_core default FLEET_CI_HOSTS_GROUP
+  assert_success
+  assert_output --regexp '^[a-z0-9_]+$'
+  run _fh_core default FLEET_ROSTER_FRESH_SECS   # a constant in hosts.rs, no setting
+  assert_failure 1
   run _fh_core default FLEET_NOT_A_SETTING
   assert_failure 1
   run _fh_core ci-only   # reads the ci group with no FLEET_CI_HOSTS_GROUP set

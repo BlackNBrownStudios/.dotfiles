@@ -12,7 +12,7 @@
 # does.
 set -uo pipefail
 
-THRESHOLD="${TMUX_STATUS_MIN_HEIGHT:-20}"
+THRESHOLD=20
 
 # The whole body lives in a function so the source guard below has something to
 # guard. A flat script cannot honour that seam: sourcing it would run the sweep

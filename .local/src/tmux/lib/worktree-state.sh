@@ -265,7 +265,7 @@ wt_occupied_reason() {
 # WT_IDLE_DAYS. A running queue item, or a park, keeps it: claude-acct names the ledger
 # `<session>` or `<session>:<pane id>`, and its `pane=` line tells a live park from one of an older session.
 # The colon in `=<name>:` matters: without it tmux matches a window of that name first.
-WT_IDLE_DAYS="${WT_IDLE_DAYS:-1}" # mechanism: one gc cycle, so a prompt used since the last nightly pass is kept
+WT_IDLE_DAYS=1 # mechanism: one gc cycle, so a prompt used since the last nightly pass is kept
 wt_idle_prompt() {
   local name srv rows since pane dead pid attached seen last cmd pids=''
   name=$(panel_session_name "$1")
