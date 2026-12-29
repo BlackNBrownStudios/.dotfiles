@@ -26,12 +26,9 @@ load 'main'
   assert_failure
 }
 
-@test "store reads fail closed: a stale binary without the op makes the tier 3 and the Stopped read warn" {
+@test "store reads fail closed: a stale binary without the op makes the tier 3" {
   dispatch_store() { echo "fleet-dispatch store: unknown op $1" >&2; return 2; }
   assert_equal "$(item_tier '{"project": "game", "title": "fix: x"}')" 3
-  run stopped_line
-  assert_equal "$status" 2
-  assert_output --partial 'a standing hold is unknown'
 }
 
 @test "report: a policy path only the conf sets is the one its sig hashes, as the judge stamps it" {

@@ -575,7 +575,9 @@ mod tests {
         assert!(dup.contains("a split: agent-queue move a-1 done --status ok"));
         // the session is told the judge's cut, read from the constant the judge cuts by, not copied (ar-11438)
         let cut = crate::dispatch_constants::DISPATCH_DETAIL_CHARS;
-        assert!(dup.contains(&format!("The judge reads only the first {cut} characters of a brief")));
+        assert!(dup.contains(&format!(
+            "The judge reads only the first {cut} characters of a brief"
+        )));
         assert!(shape_brief(&m(false, "-", "judge: duplicate: ar-1")).contains("--dup-of"));
         assert!(shape_brief(&m(true, "ask", "x")).contains("never a sheet line"));
         assert!(shape_brief(&m(false, "-", "x")).starts_with(

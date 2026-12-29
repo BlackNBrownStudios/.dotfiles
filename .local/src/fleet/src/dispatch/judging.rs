@@ -77,8 +77,7 @@ impl Judge {
             }
         }
         let words = |v: String| v.split_whitespace().map(String::from).collect::<Vec<_>>();
-        let classes =
-            words(crate::var_or("DISPATCH_HUMAN_CLASSES", HUMAN_CLASSES));
+        let classes = words(crate::var_or("DISPATCH_HUMAN_CLASSES", HUMAN_CLASSES));
         let keys = agent_core::capabilities::keys(&doc).join("\n");
         let rules = Value::Arr(
             crate::judge::rules(&policy)
