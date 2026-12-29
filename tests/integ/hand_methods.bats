@@ -383,7 +383,7 @@ print(h.row_problems({"match": "x", "use": "y", "unless_live": ["dead-queue-ref"
   allowed
 }
 
-@test "a row with setting: denies unless hook.<setting>.MODE is off, and a row with the old mode: key is invalid" {
+@test "a row with an old key (setting:, mode:) is invalid, and an old hook.<name>.MODE off override skips no row (ar-11682)" {
   export SETTINGS_REGISTRY="$REPO/tests/fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides"
   cat >"$CLAUDE_SKILLS/fixture/SKILL.md" <<'EOS'
 ---
@@ -393,6 +393,8 @@ metadata:
   replaces:
     - match: 'run-everything'
       use: let CI run it
+    - match: 'old-setting'
+      use: x
       setting: test-suite
     - match: 'old-key'
       use: x
@@ -402,14 +404,13 @@ body
 EOS
   run run_guard 'run-everything now'
   denied
+  run run_guard 'old-setting now'
+  allowed
   run run_guard 'old-key now'
   allowed
-  printf 'hook.test-suite.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
+  printf 'hook.test-suite.MODE|off|0||t\nhook.hand-methods.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
   run run_guard 'run-everything now'
-  allowed
-  printf 'hook.hand-methods.MODE|off|0||t\n' > "$SETTINGS_OVERRIDES"
-  run run_guard 'let x=1; -executeMethod ' /tmp
-  allowed
+  denied
 }
 
 # The one-shot writes: row over a throwaway HOME, so the store is real and empty.

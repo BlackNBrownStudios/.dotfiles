@@ -286,6 +286,11 @@ async fn serve() -> Result<()> {
     // A request is held open while its command runs, so the runner answers at RUN_MAX.
     actions::answer_within(actions::RUN_MAX);
     actions::cap_children(child_data_limit());
+    // Live reader and writer CLIs at once: the two refresh slots, the warm's step, and a few
+    // cold reads and clicks. A slow one past RUN_MAX keeps its place until it ends, so under load
+    // a read waits for one instead of starting beside it (77 processes, 3.1 GB, ar-11780).
+    const CHILDREN_MAX: usize = 8; // limit(load): live CLIs at once, a read waits for a place
+    actions::limit_children(CHILDREN_MAX);
     // The queue table draws a `pts` column, so every list here joins the board rows' points.
     hub_core::queue::join_points();
     let oauth = auth::OAuth::load()?;

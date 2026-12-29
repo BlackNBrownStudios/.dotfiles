@@ -998,3 +998,42 @@ partial_clone() {
   assert_failure 2
   assert_equal "$(git -C "$C" count-objects -v | tr '\n' ' ')" "$OBJS"
 }
+
+# tst <file> <name> <word>... -> a bats file whose helper <name> echoes each word, and one case that calls it
+tst() { mkdir -p "$R/$(dirname "$1")"; { printf '#!/usr/bin/env bats\n\n%s() {\n' "$2"; for w in "${@:3}"; do printf '  echo "%s"\n' "$w"; done; printf '}\n\n@test "x %s" {\n  %s\n}\n' "$1" "$2"; } >"$R/$1"; }
+
+@test "copy: under a test line a helper pasted between .bats files is listed; a differing namesake, a setup and a tool's namesake are not (ar-11785)" {
+  cnf 'block-lines 6' 'test tests/unit/*'
+  tst tests/unit/a.bats row alpha beta gamma; tst tests/unit/s.bats setup alpha beta gamma; shf lib.sh go 3; a=$(commit)
+  tst tests/unit/b.bats row alpha beta gamma; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'tests/unit/b.bats:3 copy function row, also tests/unit/a.bats:3'
+  # negative controls: another body under the name, bats' own hook, and a tool's function
+  tst tests/unit/c.bats row one two three; tst tests/unit/d.bats setup alpha beta gamma; tst tests/unit/e.bats go 1 2 3; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_success
+  assert_output ''
+}
+
+@test "copy: the shipped conf lists a shared test helper pasted into a test (ar-11785)" {
+  mapfile -t lines <"$BATS_TEST_DIRNAME/../../.config/shape-grow/copy.conf"
+  cnf "${lines[@]}"; tst tests/helpers/repo.bash make_repo alpha beta gamma; a=$(commit)
+  tst tests/unit/b.bats make_repo alpha beta gamma; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_failure 1
+  assert_output 'tests/unit/b.bats:3 copy function make_repo, also tests/helpers/repo.bash:3'
+}
+
+@test "copy: a block in test code passes at its second standing and is listed at its third (ar-11785)" {
+  cnf 'block-lines 6' 'test tests/unit/*'; mkdir -p "$R/tests/unit"
+  { echo '@test "a" {'; blk; echo '}'; } >"$R/tests/unit/a.bats"; a=$(commit)
+  { echo '@test "b" {'; blk; echo '}'; } >"$R/tests/unit/b.bats"; b=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$a" "$b"
+  assert_success
+  assert_output ''
+  { echo '@test "c" {'; blk; echo '}'; } >"$R/tests/unit/c.bats"; c=$(commit)
+  run --separate-stderr "$SG" -C "$R" "$b" "$c"
+  assert_failure 1
+  assert_output --partial 'tests/unit/c.bats:2 copy block of 6 lines'
+}

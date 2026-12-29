@@ -6,8 +6,7 @@ remote-build-guard, shared-state-guard, block-pip, block-poll, python-write-guar
 the payload once and asks each one's decide(data). One Python start per Bash call instead of nine,
 and forge-guard's walker is loaded once and shared. Every guard that refuses is named in the one deny, as when they
 ran as separate hooks. A guard that raises is skipped, the others still run: each one fails open on
-its own, as before. block-poll's Read deny is its own hook (settings.json), since this runs on Bash. Each guard's
-hook.<name>.MODE (deny or off) is read here: off skips it; a locked row (the safety guards) is always deny.
+its own, as before. block-poll's Read deny is its own hook (settings.json), since this runs on Bash.
 """
 import sys
 
@@ -20,8 +19,6 @@ GUARDS = ("forge-guard", "checkout-guard", "release-guard", "scratch-rm-guard", 
 def reasons(data):
     out, forge = [], None
     for name in GUARDS:
-        if hooklib.hook_mode(name) == "off":
-            continue
         try:
             mod = hooklib.load(name)
             if name == "forge-guard":

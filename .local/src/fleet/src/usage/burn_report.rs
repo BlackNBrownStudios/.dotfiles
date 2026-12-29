@@ -719,7 +719,7 @@ fn py(v: &Value) -> String {
         v.text()
     }
 }
-fn grouped(x: f64, precision: usize) -> String {
+pub(super) fn grouped(x: f64, precision: usize) -> String {
     let raw = format!("{x:.precision$}");
     let (whole, frac) = raw.split_once('.').unwrap_or((&raw, ""));
     let sign = if whole.starts_with('-') { "-" } else { "" };

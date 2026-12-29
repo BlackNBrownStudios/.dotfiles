@@ -82,7 +82,10 @@ fn unit_live(name: &str) -> bool {
 /// the item had already moved.
 fn close(slug: &str, status: &str, note: &str, from: &str, runner: &str) -> bool {
     sys::queue(&["set", slug, &format!("note={note}")]).run();
-    let moved = sys::queue(&["move", slug, "done", "--status", status, "--if", from]).run();
+    // as reap does, so a pass run by hand in a session still closes a failed job item (ar-11254)
+    let moved = sys::queue(&["move", slug, "done", "--status", status, "--if", from])
+        .env("AGENT_QUEUE_BY", "fleet-dispatch-reap")
+        .run();
     if moved.rc == 0 {
         sys::logline(&format!(
             "reaped job {runner}: queue item {slug} {from} -> done ({note})"
@@ -206,6 +209,8 @@ struct Run {
     /// Its byte ranges in agentctl's appended stdout and stderr logs.
     out: (u64, u64),
     err: (u64, u64),
+    /// When it finished, epoch seconds; None when the line has no readable finish.
+    finished: Option<i64>,
 }
 
 /// The first finished run of `runner` in `ledger` that started at or after `since`.
@@ -223,6 +228,7 @@ fn finished_run(ledger: &str, runner: &str, since: i64) -> Option<Run> {
         word: if word.is_empty() { "NONE".into() } else { word },
         out: (at("out", 0), at("out", 1)),
         err: (at("err", 0), at("err", 1)),
+        finished: r.at("finished").as_f64().map(|f| f as i64),
     })
 }
 
@@ -255,8 +261,16 @@ fn run_output(dir: &Path, runner: &str, r: &Run) -> String {
 /// it, so a later pass files none again. Why: an After deploy: step runs as a job with no session, and
 /// only a failed one needs a model to read why (deploy-step, ar-10195). --repeat: a re-queued job that
 /// fails again after its earlier -fix closed ok is a new fault, and a refused add would leave it with
-/// no owner (ar-10948).
-fn file_session(it: &Value, runner: &str, ended: &str, output: impl FnOnce() -> String) {
+/// no owner (ar-10948). Once the item is filed, `filed_run` (the runner's fail_filed and the run's finish)
+/// gets "<finish> <item>", so agentctl liveness leaves that run's FAILED to the item (_fail_filed,
+/// ar-2940); a run with no record has none, and its FAILED still pages.
+fn file_session(
+    it: &Value,
+    runner: &str,
+    ended: &str,
+    output: impl FnOnce() -> String,
+    filed_run: Option<(PathBuf, i64)>,
+) {
     if !runner_opens_session(runner) {
         return;
     }
@@ -283,14 +297,21 @@ fn file_session(it: &Value, runner: &str, ended: &str, output: impl FnOnce() -> 
     }
     add.extend(["--", &task]);
     let filed = sys::queue(&add).env("AGENT_QUEUE_START", "0").run().rc == 0;
-    sys::logline(&if filed {
-        format!("reaped job {slug}: failed, filed {fix} for a session with its output")
-    } else {
-        format!("reaped job {slug}: failed, and filing its session item {fix} was refused; file it by hand")
-    });
+    if !filed {
+        return sys::logline(&format!(
+            "reaped job {slug}: failed, and filing its session item {fix} was refused; file it by hand"
+        ));
+    }
+    sys::logline(&format!(
+        "reaped job {slug}: failed, filed {fix} for a session with its output"
+    ));
+    let recorded =
+        filed_run.is_some_and(|(path, at)| std::fs::write(path, format!("{at} {fix}\n")).is_ok());
+    if !recorded {
+        sys::logline(&format!("reaped job {slug}: no fail_filed recorded for {runner}'s run, so fleet-liveness still pages a FAILED"));
+    }
 }
 
-/// The conf line `JOB_FAIL=session`, quoted or bare, with nothing after it.
 /// Whether a failed job of `runner` files its own session: its conf sets JOB_FAIL=session (file_session).
 fn runner_opens_session(runner: &str) -> bool {
     runner_name(runner)
@@ -305,6 +326,7 @@ pub(super) fn fails_to_session(it: &Value) -> bool {
         .is_some_and(|name| runner_opens_session(name))
 }
 
+/// The conf line `JOB_FAIL=session`, quoted or bare, with nothing after it.
 fn opens_session(line: &str) -> bool {
     line.strip_prefix("JOB_FAIL=").is_some_and(|v| {
         let v = v.strip_prefix(['"', '\'']).unwrap_or(v);
@@ -337,13 +359,14 @@ fn reap_job(it: &Value, grace: i64) {
             let note = format!("runner {name} ended {}", r.word);
             let status = if ok { "ok" } else { "failed" };
             if close(&slug, status, &note, "running", name) && !ok {
-                file_session(it, name, &r.word, || run_output(&dir, name, &r));
+                let filed_run = r.finished.map(|at| (dir.join(name).join("fail_filed"), at));
+                file_session(it, name, &r.word, || run_output(&dir, name, &r), filed_run);
             }
         }
         None if clock::now() - since >= grace && !unit_live(name) => {
             let note = format!("runner {name} left no run record {grace} s after the start: its start was skipped (a runners hold) or the unit failed; agentctl status {name}");
             if close(&slug, "failed", &note, "running", name) {
-                file_session(it, name, "with no run record", String::new);
+                file_session(it, name, "with no run record", String::new, None);
             }
         }
         None => {}
@@ -383,6 +406,7 @@ mod tests {
             word: String::new(),
             out,
             err,
+            finished: None,
         };
         assert_eq!(
             run_output(dir, "b", &run((8, 16), (0, 5))),
