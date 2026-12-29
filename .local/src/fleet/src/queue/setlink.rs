@@ -732,7 +732,10 @@ fn drops_shaping(old_tags: &str, shape_sig: &str, kvs: &[String]) -> Option<Stri
 fn pr_moves(pr: &str, open_pr: &str, kvs: &[String]) -> (String, Option<String>) {
     let last = |k: &str| kvs.iter().rev().find(|kv| key(kv) == k).map(|kv| val(kv));
     let new_pr = admit::pr_list(last("pr").unwrap_or(pr)).join(" ");
-    let new_open = admit::pr_list(last("open_pr").unwrap_or(open_pr)).join(" ");
+    // An open_pr= edit (+<ref> -<ref>) is judged on the list it leaves, not on its words (ar-11430).
+    let new_open = last("open_pr")
+        .map_or_else(|| admit::pr_list(open_pr), |v| open_pr_list(v, open_pr))
+        .join(" ");
     let kept = format!("{new_pr} {new_open}");
     let gone: Vec<&str> = pr
         .split_whitespace()
@@ -1126,6 +1129,9 @@ mod tests {
         assert_eq!(m("o/r#1", "", &[url]), is("", ""));
         assert_eq!(m("o/r#1", "", &["merged="]), is("", ""));
         assert_eq!(m("o/r#1", "o/r#2", &["note=x"]), is("", ""));
+        // An edit keeps the item's other PRs and takes off only what it drops (ar-11430).
+        assert_eq!(m("", "o/r#42 o/p#9", &["open_pr=+o/r#42"]), is("", ""));
+        assert_eq!(m("", "o/r#42 o/p#9", &["open_pr=-o/p#9"]), is("o/p#9", ""));
     }
 
     #[test]
