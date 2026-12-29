@@ -266,20 +266,7 @@ impl<N: Net> Client<N> {
         let mut all = Vec::new();
         let mut page = 1;
         while max.is_none_or(|m| page <= m) {
-            let r = self.get(repo, &format!("{path}{sep}limit={PAGE}&page={page}"), &[]);
-            let err = String::from_utf8_lossy(&r.err).into_owned();
-            if r.rc != 0 {
-                return Err(Fail::new(1, err));
-            }
-            let Ok(Value::Array(got)) = serde_json::from_slice::<Value>(&r.body) else {
-                return Err(Fail::new(
-                    1,
-                    format!(
-                        "{err}{}: page {page} of {path} is not a JSON array\n",
-                        repo_host(repo)
-                    ),
-                ));
-            };
+            let got = self.list(repo, &format!("{path}{sep}limit={PAGE}&page={page}"))?;
             let full = got.len() >= PAGE;
             all.extend(got);
             if !full {
@@ -288,6 +275,22 @@ impl<N: Net> Client<N> {
             page += 1;
         }
         Ok(all)
+    }
+
+    /// One read of `path` that answers a JSON array; a failed read, or one that is not an array, fails.
+    pub fn list(&mut self, repo: &str, path: &str) -> Result<Vec<Value>, Fail> {
+        let r = self.get(repo, path, &[]);
+        let err = String::from_utf8_lossy(&r.err).into_owned();
+        if r.rc != 0 {
+            return Err(Fail::new(1, err));
+        }
+        match serde_json::from_slice::<Value>(&r.body) {
+            Ok(Value::Array(got)) => Ok(got),
+            _ => Err(Fail::new(
+                1,
+                format!("{err}{}: {path} is not a JSON array\n", repo_host(repo)),
+            )),
+        }
     }
 
     /// One PR in gh's `pr view --json` shape ([`Pr`]). rc 3 when the forge says it does not
@@ -359,9 +362,11 @@ impl<N: Net> Client<N> {
         Ok(out)
     }
 
-    /// Every comment on PR `n`, oldest first, all pages ([`Comment`]).
+    /// Every comment on PR `n`, oldest first ([`Comment`]), in one read: Forgejo's issue comment list
+    /// takes no page or limit (only since and before, 15.0.11) and answers every comment, so a paged
+    /// read of a PR with 50 or more would see a full page each time and never end.
     pub fn comments(&mut self, repo: &str, n: &str) -> Result<Vec<Comment>, Fail> {
-        let all = self.pages(repo, &format!("issues/{n}/comments"), None)?;
+        let all = self.list(repo, &format!("issues/{n}/comments"))?;
         Ok(all.iter().map(Comment::from_api).collect())
     }
 
@@ -820,7 +825,7 @@ mod tests {
         let mut c = client(vec![reply(0, r#"{"message":"x"}"#, "")]);
         let f = c.pages(REPO, "pulls", None).unwrap_err();
         assert!(
-            f.err.contains("page 1 of pulls is not a JSON array"),
+            f.err.contains("pulls?limit=50&page=1 is not a JSON array"),
             "{}",
             f.err
         );
@@ -875,40 +880,43 @@ mod tests {
     }
 
     #[test]
-    fn comments_read_every_page_of_the_issue_in_ghs_shape() {
-        // ar-10706: adopt_close_decision finds the close comment by body and createdAt.
-        let full: Vec<Value> = (0..PAGE)
+    fn comments_read_the_whole_list_in_one_call_in_ghs_shape() {
+        // ar-10706: adopt_close_decision finds the close comment by body and createdAt. Forgejo answers
+        // every comment at once, so a list longer than PAGE is still one call with no page in its URL.
+        let mut api: Vec<Value> = (0..PAGE + 10)
             .map(|i| json!({"id": i, "body": "x", "created_at": "t", "user": {"login": "u"}}))
             .collect();
-        let last = json!([{"id": 99, "body": "Superseded by #3608.", "created_at": "2026-11-28T14:25:04Z"},
-            {"id": 100, "body": null, "created_at": "2026-11-28T14:25:09Z"}]);
-        let mut c = client(vec![
-            reply(0, &Value::Array(full).to_string(), ""),
-            reply(0, &last.to_string(), ""),
-        ]);
+        api.push(
+            json!({"id": 99, "body": "Superseded by #3608.", "created_at": "2026-11-28T14:25:04Z"}),
+        );
+        api.push(json!({"id": 100, "body": null, "created_at": "2026-11-28T14:25:09Z"}));
+        let body = Value::Array(api).to_string();
+        let mut c = client(vec![reply(0, &body, ""), reply(0, &body, "")]);
         let got = c.comments(REPO, "12").unwrap();
-        assert_eq!(got.len(), PAGE + 2);
+        assert_eq!(got.len(), PAGE + 12);
         assert_eq!(
-            serde_json::to_string(&got[PAGE..]).unwrap(),
+            serde_json::to_string(&got[PAGE + 10..]).unwrap(),
             r#"[{"body":"Superseded by #3608.","createdAt":"2026-11-28T14:25:04Z"},{"body":"","createdAt":"2026-11-28T14:25:09Z"}]"#
         );
-        let urls: Vec<String> = c
-            .net
-            .calls
-            .iter()
-            .map(|(a, _)| a.last().unwrap().clone())
-            .collect();
-        assert!(
-            urls[0].ends_with("/issues/12/comments?limit=50&page=1"),
-            "{urls:?}"
+        assert_eq!(
+            c.net.calls.len(),
+            1,
+            "a full list is no reason to read a page 2"
         );
-        assert!(
-            urls[1].ends_with("/issues/12/comments?limit=50&page=2"),
-            "{urls:?}"
-        );
-        // NEGATIVE CONTROL: a failed page fails the read, never a short list
+        assert!(c.net.calls[0]
+            .0
+            .last()
+            .unwrap()
+            .ends_with("/issues/12/comments"));
+        // NEGATIVE CONTROL: a failed read, or one that is no array, fails, never a short list
         let mut bad = client(vec![reply(22, "", "curl: (22) 500\n")]);
         assert_eq!(bad.comments(REPO, "12").unwrap_err().rc, 1);
+        let mut odd = client(vec![reply(0, r#"{"message":"x"}"#, "")]);
+        assert!(odd
+            .comments(REPO, "12")
+            .unwrap_err()
+            .err
+            .contains("is not a JSON array"));
     }
 
     #[test]

@@ -33,7 +33,7 @@ so_forgejo_pr() { fleet_forge pr "$1" "$2"; }
 # fails the read, which callers retry as a lost one.
 so_forgejo_checks() { fleet_forge checks "$1" "$2"; }
 
-# so_forgejo_comments HOST/OWNER/REPO NUMBER - the PR's comments, oldest first, every page, as gh's
+# so_forgejo_comments HOST/OWNER/REPO NUMBER - the PR's comments, oldest first, in one read (the list takes no page), as gh's
 # comments field reads [{body, createdAt}] (agent-core forge/api.rs Client::comments). A failed page fails the read.
 so_forgejo_comments() { fleet_forge comments "$1" "$2"; }
 

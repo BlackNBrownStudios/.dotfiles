@@ -563,7 +563,7 @@ case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.c
 }
 
 # fj_adopt_closed <comment> -- adopt_closed's item and comments, its PR o/game#12 on Forgejo (fj_checkout): the API
-# answers it closed at adopt_closed's closedAt, its comments in the API's own shape (created_at), every page of them.
+# answers it closed at adopt_closed's closedAt, its comments in the API's own shape (created_at), all in one reply as Forgejo sends them.
 fj_adopt_closed() {
   adopt_closed adopt "$1"
   fj_checkout
@@ -580,7 +580,7 @@ fj_adopt_closed() {
   assert_success
   assert_output --partial 'cancelled queue item fix-crash as done (PR o/game#12 closed unmerged by decision)'
   assert_output --partial 'dropped game: gm-7 (queue item fix-crash cancelled: PR o/game#12 closed unmerged by decision: Superseded by #3608'
-  grep -q '/repos/o/game/issues/12/comments?limit=50&page=1$' "$NOTES_FIXTURE/fj.urls" || fail "comments not read from the API: $(cat "$NOTES_FIXTURE/fj.urls")"
+  grep -qx 'https://git.example.test/api/v1/repos/o/game/issues/12/comments' "$NOTES_FIXTURE/fj.urls" || fail "comments not read from the API: $(cat "$NOTES_FIXTURE/fj.urls")"
   assert_not_called 'closedAt,comments'
 }
 
