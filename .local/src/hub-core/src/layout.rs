@@ -223,7 +223,7 @@ pub const TABS: [Tab; 15] = [
         question: "Where is work, and what moves it?",
         // The rail, then the picked state's panel: its one table (`state`, under that state's
         // chip), for the inbox every waiting line with its triage actions (`inbox`), for the
-        // agent backlog the candidates, for the intake link its gates (`gates`: the daily
+        // agent board the candidates, for the intake link its gates (`gates`: the daily
         // cap, the admission window, each board's intake and inbox, and the hours) and every
         // line's trace through them (`intake`), or, for the
         // dispatch link, its controls (`controls`: the dispatch and class mix settings,
