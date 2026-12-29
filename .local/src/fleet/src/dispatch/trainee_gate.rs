@@ -462,7 +462,8 @@ impl Gate {
     }
 
     /// Why a trainee's free provider may not see the row: its repo is not public, its words match the
-    /// repo's secret words, or it names a file the sandbox cannot build.
+    /// repo's secret words, it names a file the sandbox cannot build, or, in a repo with a cargo or
+    /// npm tree, it names no file the sandbox can build.
     fn public_why(&self, it: &Value) -> Option<String> {
         let repo = self.repo_path(&first_text(it, &["project"]));
         if !listed(&self.repos, &repo) {
@@ -493,6 +494,7 @@ impl Gate {
             }
         }
         let tree = self.tree(&repo);
+        let mut names_one = false;
         for word in row_paths(&text, &tree.cmds) {
             let files = self.named(&repo, &word);
             if files.is_empty() {
@@ -506,8 +508,15 @@ impl Gate {
                     "it names {f}, which is no markdown file, nor a shell or bats file outside a cargo or npm tree"
                 ));
             }
+            names_one = true;
         }
-        None
+        // In a repo with a cargo or npm tree, a row that names no file mostly needs one there, a .yml
+        // or another repo: 9 of 13 such trainee runs 2026-12-22..29 ended blocked (ar-11912).
+        (!names_one && !tree.manifests.is_empty()).then(|| {
+            format!(
+                "it names no file the sandbox can build, and {repo} holds a cargo or npm tree"
+            )
+        })
     }
 
     /// Why an item with no points is not sized for a trainee: its size, else its task's #size/
@@ -698,5 +707,61 @@ mod tests {
         assert!(file_ok("/nowhere", "crates/run.sh", &trees));
         assert!(!file_ok("/nowhere", "run.sh", &[".".to_string()]));
         assert!(!file_ok("/nowhere", "a/b.rs", &trees));
+    }
+
+    #[test]
+    fn a_row_naming_no_buildable_file_is_refused_in_a_cargo_or_npm_repo() {
+        let repo = std::env::temp_dir().join(format!("trainee-nofile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        for d in [".githooks", "crate", "scripts"] {
+            std::fs::create_dir_all(repo.join(d)).unwrap();
+        }
+        for (f, body) in [
+            (".githooks/sensitive-tokens.txt", "secretword\n"),
+            ("crate/Cargo.toml", "[package]\n"),
+            ("scripts/setup", "#!/usr/bin/env bash\necho hi\n"),
+            ("README.md", "# r\n"),
+        ] {
+            std::fs::write(repo.join(f), body).unwrap();
+        }
+        let r = repo.to_str().unwrap().to_string();
+        let git = |a: &[&str]| {
+            let ok = std::process::Command::new("git")
+                .args(["-C", &r, "-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(a)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "git {a:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "base"]);
+        let mut gate = Gate::of_kinds("{}");
+        gate.repos = r.clone();
+        gate.projects = json::parse(&format!(r#"{{"paths":{{"{r}":"game"}}}}"#)).unwrap();
+        let why = |task: &str| {
+            let it = format!(r#"{{"project":"game","title":"{task}","task":"{task}"}}"#);
+            gate.public_why(&json::parse(&it).unwrap())
+        };
+        assert_eq!(
+            why("fix the menu").unwrap(),
+            format!("it names no file the sandbox can build, and {r} holds a cargo or npm tree")
+        );
+        // A word the repo does not track is no file either.
+        assert!(why("fix the .fact in state.json").is_some());
+        // NEGATIVE CONTROL: a row naming a shell script or a README outside the tree passes.
+        assert_eq!(why("fix scripts/setup"), None);
+        assert_eq!(why("fix README.md"), None);
+        // With no manifest in the repo, a row that names no file still passes (ar-4739).
+        git(&["rm", "-q", "crate/Cargo.toml"]);
+        git(&["commit", "-qm", "no crate"]);
+        let mut bare = Gate::of_kinds("{}");
+        bare.repos = gate.repos.clone();
+        bare.projects = gate.projects.clone();
+        let it = json::parse(r#"{"project":"game","title":"fix the menu","task":"fix the menu"}"#);
+        assert_eq!(bare.public_why(&it.unwrap()), None);
+        let _ = std::fs::remove_dir_all(&repo);
     }
 }
