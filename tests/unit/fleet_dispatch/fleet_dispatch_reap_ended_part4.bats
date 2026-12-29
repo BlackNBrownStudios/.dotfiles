@@ -26,6 +26,17 @@ load 'fleet_dispatch_reap_ended'
 }
 
 
+@test "reap: a merged red alert item whose close cannot ask Prometheus for its CronJob's run closes ok, and the log says so (ar-10954)" {
+  pr_item MERGED
+  agent-queue set fix-crash "tags=red alert" "title=check(alert): HomelabCronJobFailed pg-backup firing since 2026-12-20" >/dev/null
+  export CC_PROM_URL=http://prom.test
+  stub curl 'exit 7'
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .status] | join("|")')" 'done|ok'
+  assert_equal "$(grep -c 'reap: queue item fix-crash closed: .*fix-crash: proves_at not set, since Prometheus could not be asked' "$FLEET_DISPATCH_JOURNAL")" 1
+}
+
+
 @test "reap: a red watch item in review whose Sentinel reading since its watch hold still trips skips the live recheck; an older reading rechecks (ar-9334)" {
   pr_item MERGED
   agent-queue set fix-crash "tags=red watch" "title=check(watch): spend tripped since 2026-11-20, expected: spend under cap" >/dev/null

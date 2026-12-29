@@ -24,6 +24,7 @@ pub mod dispatch_constants;
 pub mod ere;
 pub mod forge;
 pub mod hash;
+pub mod host_ssh;
 pub mod hosts;
 pub mod json;
 pub mod jsonl;

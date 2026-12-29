@@ -305,9 +305,9 @@ SH
 @test "the agent-core build is held to the room in the user slice, and with none in time the landing is refused, not failed (ar-11029)" {
   core_head
   printf '#!/bin/sh\necho 8\n' >"$T/bin/nproc" && chmod +x "$T/bin/nproc"
-  export DOTFILES_AUTOPULL_BUILD_MEM_MB=6000
-  # 6000 MiB of budget would give 2 jobs; the 3364 MiB of room gives 1.
-  slice_fixture "$T/cg" 9216 6000
+  export DOTFILES_AUTOPULL_BUILD_MEM_MB=6400
+  # 6400 MiB of budget would give 2 jobs; the 3464 MiB of room gives 1.
+  slice_fixture "$T/cg" 9216 5900
   run land
   assert_success
   grep -q ' jobs=1$' "$T/cargo.log"

@@ -20,7 +20,7 @@ Fix a red CI run: the failing checks on the current branch's PR, or a suite red 
 - One PR's red checks: `/fix-ci <pr>`, or the current branch's PR with no argument. fleet-dispatch starts a session on it for a parked PR that went red.
 - A suite red on main (unity-core-playground's `Tests (all)` nightly): the `playground-nightly` route starts this skill the hour the watch trips, or "fix the nightly", "main is red", a Nightly row on Home. Steps 2 to 6 apply to each cause; "A red on main" below adds the owner and rows.
 
-Not for reds that recur across many runs or a whole CI cleanup pass - that is `ci-cleanup`.
+Not for reds that recur across many runs or a whole CI cleanup pass - that is `ci-cleanup`. The human is here and wants to work through several: `fix`.
 
 ## Steps
 

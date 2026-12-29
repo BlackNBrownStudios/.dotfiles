@@ -1456,4 +1456,6 @@ mod tests {
             .collect();
         assert_eq!(rows, ["opus:1", "sonnet:1", "unrecorded:2"]);
     }
+
+    mod outcomes;
 }
