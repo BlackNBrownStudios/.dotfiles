@@ -10,6 +10,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/settings_seed'
   sandbox_init basic
   export SETTINGS_OVERRIDES="$SANDBOX/overrides" SETTINGS_NOW=1800000000 TZ=UTC
   ST="$REPO_ROOT/.local/bin/settings"
@@ -18,6 +19,7 @@ setup() {
   # a suite run from an agent session would be one to `agent-core settings refusal`: each case sets the env it tests
   eval "$(agent-core settings shell)"
   unset $SETTINGS_AGENT_ENV
+  seed_runner_confs
 }
 
 H=3600
@@ -505,7 +507,7 @@ promote_split() {
   mkdir -p "$SANDBOX/pub/tests/fixtures/settings" "$SANDBOX/priv/.config/agentctl/agents"
   cp "$SETTINGS_REGISTRY" "$SANDBOX/pub/tests/fixtures/settings/settings.json"
   cp "$SETTINGS_REGISTRY" "$SANDBOX/priv/.config/agentctl/settings.json"
-  find "$AGENTCTL_CONF_DIR" -maxdepth 1 -name '*.conf' -exec cp -t "$SANDBOX/priv/.config/agentctl/agents/" {} +
+  cp "$AGENTCTL_CONF_DIR"/*.conf "$SANDBOX/priv/.config/agentctl/agents/"
   git_repo "$SANDBOX/pub" pub
   git_repo "$SANDBOX/priv" priv
   export SETTINGS_REPO="$SANDBOX/pub" SETTINGS_REGISTRY="$SANDBOX/priv/.config/agentctl/settings.json" AGENTCTL_CONF_DIR="$SANDBOX/priv/.config/agentctl/agents"
@@ -814,8 +816,7 @@ ROWS
   ! grep -q "|nope|" "$SETTINGS_OVERRIDES" || fail "the malformed row stayed"
   grep -q "^$K|30|$SETTINGS_NOW|$((SETTINGS_NOW + 3600))|" "$SETTINGS_OVERRIDES" || fail "the window was dropped"
   : > "$SETTINGS_OVERRIDES"
-  # negative control: a who: any key sets from the agent session (a runner's switch: its conf is all it needs)
-  printf 'ENABLED=yes\n' > "$AGENTCTL_CONF_DIR/ask-judge.conf"
+  # negative control: a who: any key sets from the agent session
   CLAUDECODE=1 run "$ST" set runner.ask-judge.ENABLED no
   assert_success
   assert_equal "$(agent-core settings get runner.ask-judge.ENABLED)" no
