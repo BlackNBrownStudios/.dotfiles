@@ -154,47 +154,32 @@ drop_diff() {
 
 # run_on_host <command line>: runs it in the checkout on the tools host, its output less its diff lines to stdout and
 # the log; returns its exit code.
-run_on_host() {
-  fleet_host_run "$host" bash -c 'cd "$1" && eval "$2"' deploy-step "$dir" "$1" 2>&1 | drop_diff | tee -a "$log"
-  return "${PIPESTATUS[0]}"
-}
+run_on_host() { fleet_host_run "$host" bash -c 'cd "$1" && eval "$2"' deploy-step "$dir" "$1" 2>&1 | drop_diff | tee -a "$log"; return "${PIPESTATUS[0]}"; }
 
-# skipped: the recap lines of hosts the check run failed or could not reach, which the apply leaves out.
-skipped=''
-apply=$step
+# skipped: the recap lines of hosts the check run left unapplied; apply: what runs after the check, none for the all item.
+skipped='' apply=$step worked=$step
 if [ -n "$check" ]; then
   run="$step --check --diff"
   run_on_host "$run"; rc=$?
   # ansible exits non-zero on a failed or unreachable host, so the recap, not the exit code, says which hosts.
   if [ -n "$check_only" ]; then
-    bad=$(recap_hosts "$log" | awk -F'[ =]' '$3 + $5 + $7 > 0') || step_fail "the check run exited $rc on $host and printed no PLAY RECAP, so no host was read: $run (output: $log)"
-    if [ -n "$bad" ]; then
-      limit=$(cut -d' ' -f1 <<<"$bad" | paste -sd,)
-      step_fail "$(grep -c . <<<"$bad") hosts are not clean in the check run on $host, nothing was applied; a session applies them: $step --limit $limit (recap: ${bad//$'\n'/; }; output: $log)"
-    fi
-    [ "$rc" -eq 0 ] || step_fail "the check run exited $rc on $host though every recap host is clean: $run (output: $log)"
-    step="check only, every host clean: $run" apply=''
+    hosts=$(recap_hosts "$log") || step_fail "the check run exited $rc on $host and printed no PLAY RECAP, so no host was read: $run (output: $log)"
+    skipped=$(awk -F'[ =]' '$3 + $5 + $7 > 0' <<<"$hosts") apply='' worked="check only, every host clean: $run"
+    [ -n "$skipped" ] || [ "$rc" -eq 0 ] || step_fail "the check run exited $rc on $host though every recap host is clean: $run (output: $log)"
   elif [ "$rc" -ne 0 ]; then
-    # One host down must not hold back the rest: apply the hosts the check passed, fail naming the others. Only on
-    # ansible's 2 (a host failed) or 4 (one was unreachable), where every other host ran the whole play; on any other
-    # exit (8: a play broke off, so a host's failed=0 does not mean it was checked) the recap is not trusted.
-    hosts=''
-    case $rc in 2 | 4) hosts=$(recap_hosts "$log") || hosts='' ;; esac
+    # One host down must not hold back the rest (ar-12110): apply the hosts the check passed, fail naming the others.
+    # Only on ansible's 2 (a host failed) or 4 (one was unreachable), where every other host ran the whole play; on
+    # any other exit (8: a play broke off, so a host's failed=0 does not mean it was checked) the recap is not trusted.
+    hosts=$([[ "$rc" = [24] ]] && recap_hosts "$log")
     skipped=$(awk -F'[ =]' '$5 + $7 > 0' <<<"$hosts")
     passed=$(awk -F'[ =]' '$5 + $7 == 0 { print $1 }' <<<"$hosts" | paste -sd,)
     [ -n "$skipped" ] && [ -n "$passed" ] || step_fail "the check run exited $rc on $host, so nothing was applied: $run (output: $log)"
-    apply="$step --limit $passed" check_rc=$rc
+    apply="$step --limit $passed"
   fi
 fi
-if [ -n "$apply" ]; then
-  run_on_host "$apply"; rc=$?
-  [ "$rc" -eq 0 ] || step_fail "exit $rc on $host: $apply (output: $log)"
-fi
-if [ -n "$skipped" ]; then
-  limit=$(cut -d' ' -f1 <<<"$skipped" | paste -sd,)
-  step_fail "the check run exited $check_rc on $host for $(grep -c . <<<"$skipped") hosts it failed or could not reach, so only the others were applied ($apply); a session applies them: $step --limit $limit (recap: ${skipped//$'\n'/; }; output: $log)"
-fi
-echo "deploy-step: WORKED: $step"
-[ "${AGENTCTL_NAME:-}" != "$NAME" ] || proof_report "$NAME" WORKED "$slug: $step"
+[ -z "$apply" ] || run_on_host "$apply" || step_fail "exit $? on $host: $apply (output: $log)"
+[ -z "$skipped" ] || step_fail "$(grep -c . <<<"$skipped") hosts are not clean in the check run on $host, so ${apply:-nothing} was applied; a session applies them: $step --limit $(cut -d' ' -f1 <<<"$skipped" | paste -sd,) (recap: ${skipped//$'\n'/; }; output: $log)"
+echo "deploy-step: WORKED: $worked"
+[ "${AGENTCTL_NAME:-}" != "$NAME" ] || proof_report "$NAME" WORKED "$slug: $worked"
 exit 0
 # Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch
