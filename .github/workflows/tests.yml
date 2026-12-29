@@ -683,7 +683,8 @@ jobs:
       contents: read
       actions: read
     # Each draw step has its own 1-minute guard, so a hung API call fails that step, which
-    # continue-on-error absorbs, and the check still runs inside the job's guard. The draw steps
+    # continue-on-error absorbs, and the check still runs inside the job's guard: four of them and the
+    # naming step's 10 s leave it 50 s. The draw steps
     # run only when a tier ran.
     env:
       DRAW: ${{ needs.fast.result != 'skipped' || needs.ui.result != 'skipped' }}
@@ -701,12 +702,25 @@ jobs:
         with:
           pattern: junit-*
           path: junit
+      # The readers of a finished run (hub_core::junit) spend one API call per artifact, and a run has
+      # about 40: this is all of them as one, named by its attempt, since a rerun keeps the last one's. It goes before the naming step, which edits the files.
+      - name: Upload every JUnit as one artifact
+        if: ${{ env.DRAW == 'true' && steps.junit.outcome == 'success' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit.${{ github.run_attempt }}
+          path: junit
+          if-no-files-found: ignore
+          retention-days: 14
       # bats names a suite by its file's basename, and a basename can exist in two tiers
       # (unit/dotfiles_drift.bats, integ/dotfiles_drift.bats). The artifact name carries the tier.
       - name: Name each suite by tier
         id: tiers
         if: ${{ env.DRAW == 'true' }}
-        timeout-minutes: 1
+        # measured: under 1 s, a sed over local files (run 52404898801)
+        shell: timeout 10 bash -e {0}
         continue-on-error: true
         run: |
           for f in junit/junit-*/*/report.xml; do
