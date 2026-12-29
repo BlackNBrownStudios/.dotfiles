@@ -395,7 +395,11 @@ impl Gate {
             return Some("a ladder run took it once already (model-lane's run log)".into());
         }
         // The sandbox has no push: a land retry or a requeued item with its PR open is its owner's (ar-11528).
-        if !first_text(it, &["pr", "open_pr"]).is_empty() {
+        // Each key on its own: a cleared `pr:` is "", which first_text would keep ahead of open_pr.
+        if ["pr", "open_pr"]
+            .iter()
+            .any(|k| !super::key_text(it, k).is_empty())
+        {
             return Some("it has a PR of its own, which a sandboxed run cannot push to".into());
         }
         if !super::launch::pin(it).is_empty() {
@@ -669,8 +673,13 @@ mod tests {
     fn no_ladder_run_takes_a_row_with_a_pr_of_its_own() {
         let gate = Gate::of_kinds("{}");
         let why = |it: &str| gate.row_why(&json::parse(it).unwrap(), "a trainee", &["1".into()], 0);
-        for key in ["pr", "open_pr"] {
-            let it = format!(r#"{{"slug":"a","type":"fix","tags":"tier1","{key}":"o/r#9"}}"#);
+        // The last is an item whose merged `pr:` was cleared while its open one stays (landed.rs).
+        for prs in [
+            r##""pr":"o/r#9""##,
+            r##""open_pr":"o/r#9""##,
+            r##""pr":"","open_pr":"o/r#9""##,
+        ] {
+            let it = format!(r#"{{"slug":"a","type":"fix","tags":"tier1",{prs}}}"#);
             assert_eq!(
                 why(&it).unwrap(),
                 "it has a PR of its own, which a sandboxed run cannot push to"
