@@ -860,6 +860,18 @@ picks() {
   (walk_env; export TRIAGE_ROUTES; dispatch_store picks --room "$2" <<<"$1")
 }
 
+# all_open -> candidates without the judged filter: every open, eligible row.
+all_open() { VERDICTS=/dev/null cmd_candidates; }
+
+# latest_verdicts -> the latest verdict in force per row, a JSON line each (`store latest-verdicts`): a
+# skip older than DISPATCH_SKIP_TTL_HOURS (0: none expires) and a row past its tries read as the walk reads them.
+latest_verdicts() {
+  [ -f "$VERDICTS" ] || return 0
+  local cut=''
+  [ "$DISPATCH_SKIP_TTL_HOURS" = 0 ] || cut=$(( $(date +%s) - DISPATCH_SKIP_TTL_HOURS * 3600 ))
+  dispatch_store latest-verdicts --file "$VERDICTS" --tries "$DISPATCH_FIX_TRIES" --skip-cut "$cut" 2>/dev/null
+}
+
 # unjudged_rows -> the rows the judge has yet to read, a JSON line each, as a dry fill lists them.
 unjudged_rows() { cmd_fill --dry-run --json | jq -c 'select(.state == "unjudged")'; }
 

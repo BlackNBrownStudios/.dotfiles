@@ -7,7 +7,6 @@
 //! Its `fleet-dispatch store` ops, each with the table on stdin (place_store in hosts.sh writes it):
 //! host-rooms [--own 1]             `<name> NUL <room> NUL` for each probed worker, and this machine's own row with --own
 //! holder-room                      this machine's row's room, from its own memory now
-//! host-why NAME [--need N]         why that machine takes no session of N run units now, or nothing
 //! host-start-why NAME ITEM HARNESS why `start --host` cannot open the item there, exit 1; nothing, exit 0, when it can
 //! own-runs HARNESS                 exit 0 when this machine runs the harness
 //! workers-free                     the run units free on the workers that take a session now
@@ -18,7 +17,7 @@
 
 use super::ladder::{harness_map, launcher_of};
 use super::mem::{cpu_slots, mem_room, session_noun, this_machine, Knobs, Room};
-use super::op::{int, line, text_out, verdict, Ops};
+use super::op::{line, text_out, verdict, Ops};
 use super::pace::{num, over_pace};
 use crate::ask::sys::{run, Opt, Ran};
 use crate::call::{emit, Call};
@@ -504,10 +503,6 @@ pub(crate) const OPS: &Ops = &[
     ("holder-room", &[], 0, |c| {
         emit(Table::load(c)?.own_room());
         Ok(0)
-    }),
-    ("host-why", &["--need"], 1, |c| {
-        let need = c.flag("--need").map_or(Ok(1), |_| int(c, "--need"))?;
-        Ok(line(Table::load(c)?.why(c.word(0, "a machine")?, need)))
     }),
     ("host-start-why", &[], 3, |c| {
         let t = Table::load(c)?;
