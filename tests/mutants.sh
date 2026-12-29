@@ -29,8 +29,8 @@ SRC=.local/src
 
 die() { echo "mutants.sh: $*" >&2; exit 2; }
 
-# report DIR...: every outcomes.json under the DIRs, one table of functions with a missed break.
-report() {
+# summarize DIR...: every outcomes.json under the DIRs, one table of functions with a missed break.
+summarize() {
   [ $# -gt 0 ] || die "report needs a directory of run results"
   local files
   mapfile -t files < <(find "$@" -name outcomes.json -path '*mutants.out/*' | sort)
@@ -64,7 +64,7 @@ report() {
 verb=$1
 shift
 case "$verb" in
-  report) report "$@"; exit ;;
+  report) summarize "$@"; exit ;;
   list | run) ;;
   *) die "unknown verb '$verb': list, run or report" ;;
 esac
