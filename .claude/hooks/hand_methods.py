@@ -36,7 +36,7 @@ had not moved that (skill-refine's propose-only run, retired 2026-11-05), so a f
 is denied, not reported.
 
 The command is matched as code the way block-poll.py parses it (it owns that parse): heredoc
-bodies dropped, quoted text blanked, `sh -c`/`eval`/`ssh` payloads kept. A row also reads a second
+bodies dropped, quoted text blanked, `sh -c`/`eval`/`ssh` and tmux send-keys or new-window payloads kept. A row also reads a second
 parse that leaves each quoted plain word bare (the shell passes it bare), so a quoted kill target is
 seen; the blanked parse stays, so no row loses a match. A grep for the pattern is not the pattern.
 

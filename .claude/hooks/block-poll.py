@@ -48,6 +48,8 @@ BREAK = re.compile(SEP + r"(break|exit)" + END)
 SHELL_C = re.compile(SEP + r"(?:ba|z|da|k)?sh(?:\s+-\S+)*\s+-[a-z]*c\s*$")
 TASK_OUTPUT = re.compile(r"""([^\s'"]*/tasks/([\w.-]+)\.output)""")
 WRAPPER = re.compile(SEP + r"(?:eval|ssh|watch|xargs|su|parallel|pkexec)(?:\s[^;&|(\n]*)?$")
+# a tmux verb whose quoted argument a pane runs or types: send-keys keys, a new window, split or respawn command
+TMUX_RUN = re.compile(SEP + r"tmux\s(?:[^;&|(\n]*\s)?(?:send-keys|send|new-window|neww|split-window|splitw|respawn-pane|respawnp|respawn-window|respawnw|new-session|new)(?:\s[^;&|(\n]*)?$")
 # a pgrep or pidwait on the full command line (-f, --full), unless -x/--exact pins it to one whole line
 PGREP_F = re.compile(r"(?:^|[;&|(){}\s`])(?:pgrep|pidwait)(?![^;&|\n]*?\s(?:-[A-Za-z]*x|--exact))\s"
                      r"(?:[^;&|\n]*?\s)?(?:-[A-Za-z]*f[A-Za-z]*|--full)" + END)
@@ -149,7 +151,8 @@ def code_texts(cmd, guard=False, keep_words=False):
     """The command with quoted text blanked, plus each `-c '<payload>'`, recursively.
 
     guard=True is for a guard that must not miss a search: the quoted string after eval, ssh,
-    watch, xargs or su is code too, and an unterminated quote stays visible instead of
+    watch, xargs or su is code too, and so is one after a tmux send-keys, new-window,
+    split-window, respawn-pane or new-session (the pane runs it), and an unterminated quote stays visible instead of
     swallowing the rest of the command.
 
     keep_words=True also leaves a quoted string that is one plain word as that bare word, which
@@ -177,7 +180,7 @@ def code_texts(cmd, guard=False, keep_words=False):
                 i = j + 1
                 continue
             prefix = "".join(out)
-            if SHELL_C.search(prefix) or (guard and WRAPPER.search(prefix)):
+            if SHELL_C.search(prefix) or (guard and (WRAPPER.search(prefix) or TMUX_RUN.search(prefix))):
                 texts.extend(code_texts("".join(body), guard, keep_words))
                 out.append(" Q ")
             elif keep_words and PLAIN_WORD.fullmatch(cmd[i + 1 : j]):
