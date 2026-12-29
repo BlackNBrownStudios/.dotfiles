@@ -196,34 +196,66 @@ pub(crate) fn job_fail_item(it: &Value, runner: &str, ended: &str, output: &str)
     }
 }
 
-/// The output less every diff body line (a + or - line that is not a +++ or --- header, after any
-/// leading color codes), with one line in place of the first saying how many went. Why: an
-/// after-merge --check --diff prints a templated secret on a diff line, and the -fix task is filed
-/// on the queue and read by a session; a templated password has no shape a pattern scrub could
-/// match, so the whole line goes (ar-10715).
-fn drop_diff_lines(output: &str) -> String {
-    let is_diff = |line: &str| {
-        let mut l = line;
-        while let Some(rest) = l.strip_prefix("\x1b[") {
-            l = rest.find('m').map_or("", |i| &rest[i + 1..]);
+/// A line with its leading color codes (CSI sequences) cut; None when one is cut short, so the
+/// caller treats the line as unreadable.
+fn uncolored(line: &str) -> Option<&str> {
+    let mut l = line;
+    while let Some(rest) = l.strip_prefix("\x1b[") {
+        let params = rest
+            .bytes()
+            .take_while(|b| (0x20..=0x3f).contains(b))
+            .count();
+        match rest.as_bytes().get(params) {
+            Some(0x40..=0x7e) => l = &rest[params + 1..],
+            _ => return None,
         }
-        (l.starts_with('+') && !l.starts_with("+++"))
-            || (l.starts_with('-') && !l.starts_with("---"))
-    };
-    let dropped = output.split('\n').filter(|l| is_diff(l)).count();
-    if dropped == 0 {
-        return output.to_string();
     }
-    let note = format!("[{dropped} diff lines dropped: a --diff can print a templated secret; re-run the check on the tools host to read them]");
-    let mut noted = false;
-    let mut kept = Vec::new();
-    for line in output.split('\n') {
-        if !is_diff(line) {
-            kept.push(line);
-        } else if !noted {
-            noted = true;
-            kept.push(&note);
+    (!l.contains('\x1b')).then_some(l)
+}
+
+/// The output less every line that can quote a changed file: inside a diff block (from a
+/// `--- `/`+++ ` header pair or an `@@` hunk line to the first line that is not diff syntax) every
+/// body line, context included; outside one every line starting + or -; and any line whose color
+/// codes do not parse. Headers and hunk lines stay, and one line in place of the first dropped says
+/// how many went. Why: an after-merge --check --diff prints a templated secret on a diff line or as
+/// context beside one, and the -fix task is filed on the queue and read by a session; a templated
+/// password has no shape a pattern scrub could match, so the whole line goes (ar-10715).
+fn drop_diff_lines(output: &str) -> String {
+    let lines: Vec<Option<&str>> = output.split('\n').map(uncolored).collect();
+    let header = |i: usize| {
+        let (cur, next) = (lines[i], lines.get(i + 1).copied().flatten());
+        let pair = |a: Option<&str>, b: Option<&str>| {
+            a.is_some_and(|a| a.starts_with("--- ")) && b.is_some_and(|b| b.starts_with("+++ "))
+        };
+        pair(cur, next) || (i > 0 && pair(lines[i - 1], cur))
+    };
+    let (mut in_diff, mut kept, mut dropped, mut first) = (false, Vec::new(), 0, None);
+    for (i, (raw, line)) in output.split('\n').zip(&lines).enumerate() {
+        let drop = match line {
+            None => true,
+            Some(_) if header(i) => {
+                in_diff = true;
+                false
+            }
+            Some(l) if l.starts_with("@@") => {
+                in_diff = true;
+                false
+            }
+            Some(l) if in_diff && (l.is_empty() || l.starts_with([' ', '+', '-', '\\'])) => true,
+            Some(l) => {
+                in_diff = false;
+                l.starts_with(['+', '-'])
+            }
+        };
+        if drop {
+            dropped += 1;
+            first.get_or_insert(kept.len());
+        } else {
+            kept.push(raw.to_string());
         }
+    }
+    if let Some(at) = first {
+        kept.insert(at, format!("[{dropped} diff lines dropped: a --diff can print a templated secret; re-run the step's check where it runs to read them]"));
     }
     kept.join("\n")
 }
@@ -614,22 +646,32 @@ mod tests {
 
     #[test]
     fn job_fail_item_drops_diff_body_lines_that_can_hold_a_templated_secret() {
-        // as an after-merge ansible --check --diff prints a changed template
-        let output = "TASK [app : env file] ***\n--- before: /etc/app/env\n+++ after: /etc/app/env\n@@ -1,2 +1,2 @@\n DB_HOST=db\n-DB_PASS=old-s3cret\n+DB_PASS=hunter2-s3cret\n\x1b[0;32m+API_KEY=colored-s3cret\x1b[0m\nfatal: [tools]: FAILED! => changed";
+        // as an after-merge ansible --check --diff prints a changed template: a secret on a changed
+        // line, as context beside one, as a body line that looks like a header, behind color codes
+        let output = "TASK [app : env file] ***\n--- before: /etc/app/env\n+++ after: /etc/app/env\n@@ -1,4 +1,4 @@\n DB_PASS=context-s3cret\n-DB_HOST=old\n+DB_HOST=db\n---token=removed-s3cret\n+++key=added-s3cret\n\\ No newline at end of file\n\x1b[0;32m+API_KEY=colored-s3cret\x1b[0m\n\x1b[K\x1b[0;32m+ERASED=erase-s3cret\n\x1b[1K+NO_M=nom-s3cret\nfatal: [tools]: FAILED! => changed";
         let fix = job_fail_item(
             &v(r#"{"slug":"d","project":"p"}"#),
             "deploy-step",
             "failed",
             output,
         );
-        for secret in ["old-s3cret", "hunter2-s3cret", "colored-s3cret"] {
+        for secret in [
+            "context-s3cret",
+            "removed-s3cret",
+            "added-s3cret",
+            "colored-s3cret",
+            "erase-s3cret",
+            "nom-s3cret",
+        ] {
             assert!(!fix.task.contains(secret), "{secret} leaked: {}", fix.task);
         }
         let tail = fix.task.split("last 40 lines:\n").nth(1).unwrap();
-        assert_eq!(tail, "TASK [app : env file] ***\n--- before: /etc/app/env\n+++ after: /etc/app/env\n@@ -1,2 +1,2 @@\n DB_HOST=db\n[3 diff lines dropped: a --diff can print a templated secret; re-run the check on the tools host to read them]\nfatal: [tools]: FAILED! => changed");
-        // NEGATIVE CONTROL: output with no diff body line is kept whole, with no dropped line
-        let plain = drop_diff_lines("--- header only\nerror: exit 2");
-        assert_eq!(plain, "--- header only\nerror: exit 2");
+        assert_eq!(tail, "TASK [app : env file] ***\n--- before: /etc/app/env\n+++ after: /etc/app/env\n@@ -1,4 +1,4 @@\n[9 diff lines dropped: a --diff can print a templated secret; re-run the step's check where it runs to read them]\nfatal: [tools]: FAILED! => changed");
+        // a +/- line outside any diff block (a set -x trace expands variables) goes too
+        assert_eq!(drop_diff_lines("+ curl -u me:trace-s3cret\nerror: exit 2"), "[1 diff lines dropped: a --diff can print a templated secret; re-run the step's check where it runs to read them]\nerror: exit 2");
+        // NEGATIVE CONTROL: output with no diff or +/- line is kept whole, with no dropped line
+        let plain = "PLAY RECAP ***\n  host : ok=3 changed=1\nerror: exit 2";
+        assert_eq!(drop_diff_lines(plain), plain);
     }
 
     #[test]
