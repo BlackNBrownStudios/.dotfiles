@@ -15,8 +15,7 @@
 #   dotfiles-autopull --build <name>...  the installer's builds (build_local_rust_tools): the named tools at
 #                                   the public checkout's HEAD, put in its target/release; it pulls and
 #                                   links nothing, waits for a pass or round that runs, and exits 1 when
-#                                   a named build failed at HEAD, a fleet front's did not end in its budget, or an after build
-#                                   gave way to a staged build in each of its rounds (build_named)
+#                                   a named build failed at HEAD, a fleet front's did not end in its budget, or each after round gave way (build_named)
 #   dotfiles-autopull --flight-secs print the longest a fetched merge waits for a pass to check it out:
 #                                   the lock wait, then that pass's builds, and the builds of the pass
 #                                   it may give way to, before the fast-forward; the grace
@@ -873,8 +872,7 @@ restart_built() {
 # pass let the pass lock go. Each build gets AFTER_SECS, a guard on a hung one, so a slow host finishes
 # the build a fleet change needs instead of cutting it at the pass's budget and starting it over. A build
 # the pass's own staged round failed at this head ($BUILD_DIR/failed) is not tried or said again. A round that put
-# a binary in place runs the agentctl reload a pass skips while a front has none (attach_timers). Returns 77 when
-# a build gave way to a staged build (YIELDED), so --build knows its names are not built yet (after_named).
+# a binary in place runs the agentctl reload a pass skips while a front has none (attach_timers). 77: a build gave way (after_named).
 after_round() {
   local rev BUILT='' REBUILT='' YIELDED='' BUILD_TREE="$BUILD_DIR/after"
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) || return 0
@@ -887,7 +885,6 @@ after_round() {
   restart_built < <(rust_targets "$rev" after)
   [ -z "$REBUILT" ] || attach_timers
   [ -z "$YIELDED" ] || return 77
-  return 0
 }
 
 # after_build -> what after_round says, run as a child under after.lock once the pass let the pass lock
@@ -1146,8 +1143,7 @@ backstop() {
   request_pass || log "~: left the checkout behind, and the backstop request did not start; the next landing or shell pass moves it"
 }
 
-# request_pass -> a detached --now request for the public checkout, as agent-land files one, free of this process's
-# lock marker, waiting place, ask time and --build's names and failed record, so it queues as any other request does.
+# request_pass -> a detached --now request for the public checkout, as agent-land files one, free of this process's state.
 request_pass() {
   env -u DOTFILES_AUTOPULL_LOCKED -u DOTFILES_AUTOPULL_BG -u DOTFILES_AUTOPULL_ASKED \
     -u DOTFILES_AUTOPULL_BUILD_NAMES -u DOTFILES_AUTOPULL_FAILED_OUT \
