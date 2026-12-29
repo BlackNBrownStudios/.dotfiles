@@ -722,3 +722,9 @@ mod tests {
 
 #[cfg(test)]
 mod gates;
+#[cfg(test)]
+mod named;
+#[cfg(test)]
+mod place;
+#[cfg(test)]
+mod record;
