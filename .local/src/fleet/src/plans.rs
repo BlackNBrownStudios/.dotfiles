@@ -763,12 +763,32 @@ fn title_balance(t: &str) -> &str {
     }
 }
 
+/// The words of `s` without its board tags: a word that opens with `#` and a letter (after any `(`, as
+/// queue::plantags reads one), outside a code span.
+/// A tag is the row's header (queue::plantags carries it there), never a word of its title, where the
+/// cut to 80 halved `#at/2027-01-06/0900` and title_clean left `size/s` as a word (ar-11986).
+fn untagged(s: &str) -> String {
+    let mut ticks = 0;
+    let mut kept = Vec::new();
+    for w in s.split(' ') {
+        let tag = ticks % 2 == 0
+            && w.trim_start_matches('(')
+                .strip_prefix('#')
+                .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_alphabetic()));
+        ticks += w.matches('`').count();
+        if !tag {
+            kept.push(w);
+        }
+    }
+    kept.join(" ")
+}
+
 /// plan_phase_title: the title of a phase's story row, the phase name then `(P<n>, <heading>)`. The
 /// name leads and the heading is cut to what is left of the 80 characters (dropped under 12), so the
 /// row says the work, never the session slug the plan file is named for (2026-11-24, ar-5462).
-/// `phases` is the item's `phases:` value ("2" or "2 3").
+/// `phases` is the item's `phases:` value ("2" or "2 3"). The name's board tags are dropped (untagged).
 pub fn phase_title(heading: Option<&str>, phases: &str, name: &str) -> String {
-    let name = title_clean(name);
+    let name = title_clean(&untagged(name));
     let name = title_balance(&name);
     let tag = format!("P{}", phases.replace(' ', "+"));
     let room = 80 - name.len() as i64 - tag.len() as i64 - 5;
@@ -1085,9 +1105,26 @@ mod tests {
         assert_eq!(phase_title(long.as_deref(), "3", &x), format!("{x} (P3)"));
         let t = phase_title(long.as_deref(), "3", &"word ".repeat(30));
         assert!(t.len() <= 80 && t.ends_with("word (P3)"), "{t}");
-        // a name carrying a tag, a marker or non-ASCII is cleaned as the heading is
+        // a name carrying a marker or non-ASCII is cleaned as the heading is, and its tags are dropped
         let t = phase_title(long.as_deref(), "3", "wire #after/lv-2 <gate> \u{e9}");
-        assert_eq!(&t[..30], "wire after/lv-2 gate (P3, word");
+        assert_eq!(&t[..24], "wire gate (P3, word word");
+        // ar-11986: P5's name; a tag in a code span is prose and stays
+        assert_eq!(
+            phase_title(
+                None,
+                "5",
+                "Keep or delete the hint, decided on 7 days of the KPI #size/s #at/2027-01-06/0900"
+            ),
+            "Keep or delete the hint, decided on 7 days of the KPI (P5)"
+        );
+        assert_eq!(
+            phase_title(None, "2", "wire it (#size/s) now (#6784)"),
+            "wire it now (6784) (P2)"
+        );
+        assert_eq!(
+            phase_title(None, "2", "drop `#size/s` words"),
+            "drop `size/s` words (P2)"
+        );
         // NEGATIVE CONTROL: a plan with no heading gets the name and the tag only
         assert_eq!(
             phase_title(heading("## Phases\n").as_deref(), "2", "Intake gate"),

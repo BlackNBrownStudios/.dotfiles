@@ -2,7 +2,7 @@
 //! exit and re-land, the disarm and dequeue a stopped run leaves, and the base moving under a queued head. These were
 //! agent_land_merge_queue.bats cases; the ops themselves are tested in `land::queue`.
 
-use super::super::base::catchup::FETCH;
+use super::super::base::catchup::{BEHIND, FETCH};
 use super::super::tests::{scripted, PR_MERGE};
 use super::super::Land;
 use crate::land::gate::Stop;
@@ -12,7 +12,6 @@ use crate::test_util::calls::Script;
 const DEQUEUE: &str = "agent-land-store pr-dequeue";
 const DISARM: &str = "agent-land-store pr-disarm";
 const RECORD: &str = "ingest record --stage land --action land-failed";
-const BEHIND: &str = "git rev-list --count HEAD..origin/main";
 const MERGE_TREE: &str = "git -C . merge-tree --write-tree HEAD origin/main";
 const QUEUE: &str = "queue yes";
 

@@ -400,6 +400,11 @@ mod tests {
     /// agent-queue's refusal of a third hand-off of item ship.
     pub const REFUSED: &str =
         "agent-queue: ship has handed off 2 times (AGENT_HANDOFF_MAX 2): finish it in this session\n";
+    /// A Forgejo head's checks read, as agent-core's statuses reading prints them.
+    pub const FJ_CHECKS: &str = "pr-head-checks";
+    /// The read of the head's workflow directories (has_workflows): only a head with one waits for a first run or an
+    /// outage.
+    pub const TREE: &str = "git ls-tree";
 
     /// A landing of PR 42 before its first step.
     pub fn landing() -> Land {

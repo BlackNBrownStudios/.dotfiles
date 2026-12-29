@@ -3,8 +3,8 @@ name: shell tests
 # The jobs, by what they can catch:
 #
 #   fast   the tmux-free tiers (unit + integ), in shards, in the test image with tmux and fzf off
-#          PATH (tests/Dockerfile). A pull request runs three jobs: tests/broad.txt and the bats files
-#          it edits. A merge queue run, the three-hourly schedule and a manual run: every file.
+#          PATH (tests/Dockerfile). A pull request runs three jobs: tests/broad.txt, the bats files
+#          it edits and tests/pins.txt's files for the paths it changes. A merge queue run, the three-hourly schedule and a manual run: every file.
 #   ui     the tmux ui tier, inside the SAME container a developer uses locally
 #          (tests/docker.sh). Dev/CI parity is the point: if the image or the entry script
 #          breaks, this job goes red rather than only the developer's laptop.
@@ -497,7 +497,7 @@ jobs:
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
 
   # The bats tiers with no tmux. The job list is written here, never computed: a pull request runs three
-  # jobs, tests/broad.txt and the bats files it edits, and the merge queue, the schedule and a manual run
+  # jobs, tests/broad.txt, the bats files it edits and tests/pins.txt's files for the paths it changes, and the merge queue, the schedule and a manual run
   # run every file once in the same fixed shards, dealt in name order. So nothing merges without the
   # whole suite, and a red names a file, never a pick. ci_gate.bats fails on a computed matrix.
   # Each shard runs GitHub-hosted, on 4 cores, and loads the image from the Actions cache.
@@ -546,7 +546,11 @@ jobs:
           echo "TIER=$tier" >>"$GITHUB_ENV"
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             edited=$(git diff --name-only --no-renames --diff-filter=d HEAD^1 HEAD -- "tests/$tier/*.bats")
-            files=$({ sed -n "s#^$tier/[^ ]*#tests/&#; s/ .*//; /^tests/p" tests/broad.txt; echo "$edited"; } | sed '/^$/d' | sort -u)
+            # tests/pins.txt: the tier's files that pin a changed path's calls, a <dir>/ entry its bats files.
+            pinned=$(git diff --name-only --no-renames HEAD^1 HEAD | awk -v t="$tier/" '
+              NR == FNR { sub(/[[:space:]]+#.*/, ""); if ($0 !~ /^#/) for (i = 2; i <= NF; i++) if (index($i, t) == 1) p[$1] = p[$1] " tests/" $i; next }
+              $0 in p { print p[$0] }' tests/pins.txt - | tr ' ' '\n' | sed '/^$/d; s#/$#/*.bats#' | sort -u | xargs -r git ls-files --)
+            files=$({ sed -n "s#^$tier/[^ ]*#tests/&#; s/ .*//; /^tests/p" tests/broad.txt; echo "$edited"; echo "$pinned"; } | sed '/^$/d' | sort -u)
           else
             files=$(git ls-files "tests/$tier/*.bats" | sort)
           fi
@@ -727,7 +731,7 @@ jobs:
         if: ${{ env.DRAW == 'true' && steps.junit.outcome == 'success' }}
         timeout-minutes: 1
         continue-on-error: true
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: junit.${{ github.run_attempt }}
           path: junit

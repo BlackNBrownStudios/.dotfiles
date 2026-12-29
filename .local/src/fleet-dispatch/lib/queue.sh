@@ -38,9 +38,9 @@ lane_cached() { route_store lane-cached "$1"; }   # <slug> (held.rs lane_cached)
 # the day; claude_only marks one whose route had claude alone to try (route rc 2), which claude_only_skip drops
 # unrouted while no account has room. A verdict cached before keeps its cached_at, so a fallback's TTL is not reset.
 lane_cache() {
-  local d; d=$(date +%F); mkdir -p "$DIR"
+  local d; d=$(date +%F); mkdir -p "$DIR"; route_store lane-cache-sync   # re-keys the cache to lanes.yaml and harnesses.json now, dropping verdicts made under others
   # bounded: a 0 or 1 flag
-  { awk -F'\t' -v d="$d" -v s="$1" '$1 == d && $2 != s' "$LANE_CACHE" 2>/dev/null; printf '%s\t%s\t%s\n' "$d" "$1" "$(jq -c --argjson c "${3:-0}" '.cached_at //= (now | floor) | if $c == 1 then .claude_only = true else del(.claude_only) end' <<<"$2")"; } > "$LANE_CACHE.tmp" &&
+  { awk -F'\t' -v d="$d" -v s="$1" '$1 == "#key" || ($1 == d && $2 != s)' "$LANE_CACHE" 2>/dev/null; printf '%s\t%s\t%s\n' "$d" "$1" "$(jq -c --argjson c "${3:-0}" '.cached_at //= (now | floor) | if $c == 1 then .claude_only = true else del(.claude_only) end' <<<"$2")"; } > "$LANE_CACHE.tmp" &&
     mv -f "$LANE_CACHE.tmp" "$LANE_CACHE"
 }
 
@@ -145,7 +145,7 @@ start_items() {
 
 # claude_only_of <items> -> those claude alone may run (the claude-only-items op), which wait while no Claude account has
 # room (acct_room rc 1): claude_only_skip and headroom's room_held each ask that.
-claude_only_of() { dispatch_store claude-only-items --cache "$LANE_CACHE" --ttl "$LANE_FALLBACK_TTL" --short-pass "${SHORT_PASS:-0}" <<<"$1"; }   # mechanism: the class floor's own mark
+claude_only_of() { route_store claude-only-items --cache "$LANE_CACHE" --ttl "$LANE_FALLBACK_TTL" --short-pass "${SHORT_PASS:-0}" <<<"$1"; }   # mechanism: the class floor's own mark
 
 # claude_only_skip -- start_items' items less those claude alone may run (claude_only_of) while no Claude account has room (acct_room rc 1), each held
 # as "room" (item_skip) with one say line and one NO_ROUTE entry for them all. Routed, each was refused the same way, about 3 s an item through

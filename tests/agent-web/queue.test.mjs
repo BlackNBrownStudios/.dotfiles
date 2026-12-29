@@ -80,7 +80,7 @@ const links = (over = {}) => [
 const HEADLINE = "Bottleneck: dispatch held.";
 // The drawing order hub-core sends (`Rail::walk`, pinned by its flow tests).
 const ORDER = ["inbox", "intake", "backlog", "promote", "queued", "dispatch", "running", "review", "land", "done"];
-// Each state's row actions, by state id (flow.json `actions`).
+// Each state's row actions, by state id (pipeline `actions`).
 const ACTS = { backlog: ["start", "promote", "demote", "prio", "drop"], review: ["item-requeue", "hold-repo", "item-cancel"], done: ["item-reopen"] };
 const rail = ({ nodes: n, links: l, actions: a, ...o } = {}) => ({ nodes: nodes(n), links: links(l), order: ORDER, unplaced: [], moves_note: null, head: { text: sh("note", HEADLINE), tone: "bad", key: "dispatch" }, open: "dispatch",
   as_of: "10:20", stale: false, reading: false, error: null, absent: false, stages_error: null, actions: { ...ACTS, ...a }, ...o });
@@ -1190,7 +1190,7 @@ const ROWS = [
   { name: "stop", label: "Stop", describe: "stop its session", danger: false, confirm: "once", on: "session", params: [P("target")] },
 ];
 
-test("an opened item carries the row actions its state names in flow.json, and a finished ok one none", () => {
+test("an opened item carries the row actions its state names in the pipeline, and a finished ok one none", () => {
   run(`AB.rows = ${JSON.stringify(ROWS)}`);
   const acts = { queued: ["dispatch-start", "item-return", "item-cancel"], running: ["stop", "item-cancel"] };
   try {
@@ -1578,7 +1578,7 @@ test("the active chip lists up next, running and on a PR in the one table, read 
   let h = draw();
   assert.match(h, /<div class="flow seg"><button data-qactive aria-pressed="false">active<\/button>/, "the chip sits under the rail, off");
   const flow = drawStrip(rail());
-  assert.deepEqual([...flow.matchAll(/data-rail="([^"]+)"/g)].map((m) => m[1]), ORDER, "no rail node for it: active is no flow.json state");
+  assert.deepEqual([...flow.matchAll(/data-rail="([^"]+)"/g)].map((m) => m[1]), ORDER, "no rail node for it: active is no pipeline state");
   const rows = [
     item("q1", { timing: { in_state: 10 } }),
     item("r1", { state: "running", pr: "o/r#7", pr_label: "r#7", pr_url: "https://github.com/o/r/pull/7", ci: "pass", ci_tone: "ok", timing: { in_state: 42, run: 42 } }),
