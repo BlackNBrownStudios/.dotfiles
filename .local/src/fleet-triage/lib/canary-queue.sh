@@ -178,7 +178,7 @@ canary_lane_queue() {
   # public input only) only those projects', and with a malformed one nothing, since fleet-dispatch
   # would refuse every one on every pass. A claude lane, and a harness the map lacks (fleet-dispatch
   # refuses it at start), are held by no list here.
-  local held='' sbx=''
+  local held='' sbx='' rc
   if [ -n "$harness" ] && [ "$harness" != claude ] &&
     jq -e --arg h "$harness" '.harnesses[$h] | type == "object"' "$BENCH_HARNESSES" >/dev/null 2>&1; then
     held=1
@@ -196,9 +196,12 @@ canary_lane_queue() {
     seen[$slug]=$id
     title=$(canary_title "$id" "$week" "$label")
     if canary_known "$title" "$slug"; then had=$((had + 1)); continue; fi
-    $BENCH_CANARY_QUEUE_CMD add --project "$tproject" --from canary --tags canary \
+    # No pass pulls canaries since plan ar-12039 P2, so agent-queue holds this add for the board (exit 5, QUEUE.md "Admission").
+    rc=0; $BENCH_CANARY_QUEUE_CMD add --project "$tproject" --from canary --tags canary \
       --priority low --weight light ${harness:+--agent "$harness"} --slug "$slug" --title "$title" \
-      -- "$(canary_brief "$t" "$slug" "$sbx" "$ctx")" >/dev/null || { say "canary: could not queue $slug"; return 1; }
+      -- "$(canary_brief "$t" "$slug" "$sbx" "$ctx")" >/dev/null || rc=$?
+    [ "$rc" -eq 5 ] && { say "canary: $slug held for the board, since no pass pulls canaries"; continue; }
+    [ "$rc" = 0 ] || { say "canary: could not queue $slug"; return 1; }
     [ -z "$model$sbx$ctx" ] || $BENCH_CANARY_QUEUE_CMD set "$slug" ${model:+"model=$model"} ${effort:+"effort=$effort"} ${sbx:+"canary=$id"} ${ctx:+"context=$ctx"} >/dev/null ||
       { $BENCH_CANARY_QUEUE_CMD drop "$slug" --why "$CANARY_SET_CANCEL" >/dev/null 2>&1
         say "canary: could not set the model, context and canary id of $slug, so it is cancelled and not queued again in its week"; return 1; }
@@ -247,7 +250,7 @@ canary_ablation_take() {
 # repeated slug is said and skipped. No pass calls it since plan ar-12039 P2 (P4 deletes it); the weekly retro queues none.
 # The context ablation's due cells (canary_ablation_due) are one lane of it, right after the baseline since its report has a date, taking one cell a
 # round so the other lanes keep their share, then each lane the pair sets owe a run (`fleet-bench store canary-pair-due`), a claude lane of its due
-# tasks; only dispatch's pull may add a canary (QUEUE.md "Admission"), so this top-up is their one door. Says one line a lane that queued (the ablation
+# tasks; with no pass pulling canaries (plan ar-12039 P2), agent-queue holds each add for the board (QUEUE.md "Admission"). Says one line a lane that queued (the ablation
 # as one), and returns 1 when a lane could not be queued; a registered set or cell that cannot be queued is said but fails nothing, since a failed
 # top-up is asked again on its next call and one bad registered set would hold that for the whole experiment.
 canary_queue_top_up() {
