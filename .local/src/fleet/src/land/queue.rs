@@ -828,46 +828,72 @@ fn merge(c: &Call, pr: &Pr, head: &str) -> Result<(i32, String), String> {
     })
 }
 
-/// An op's exit, its verdict LINE printed on stderr first when it has one.
-fn said((rc, line): (i32, String)) -> i32 {
-    if !line.is_empty() {
-        eprintln!("{line}");
-    }
-    rc
+/// What one op says: its exit, the answer it prints on stdout (None: nothing, Some("") a bare newline) and the verdict
+/// line it prints on stderr (empty: none).
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Said {
+    pub(crate) rc: i32,
+    pub(crate) out: Option<String>,
+    pub(crate) err: String,
 }
 
-/// One op of this module.
+impl Said {
+    fn rc(rc: i32) -> Self {
+        Said {
+            rc,
+            ..Said::default()
+        }
+    }
+
+    fn line((rc, err): (i32, String)) -> Self {
+        Said { rc, out: None, err }
+    }
+
+    fn out(rc: i32, out: impl Into<String>) -> Self {
+        Said {
+            rc,
+            out: Some(out.into()),
+            err: String::new(),
+        }
+    }
+}
+
+/// One op of this module, printed.
 pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
+    let said = answer_of(c)?;
+    if let Some(out) = &said.out {
+        emit(out);
+    }
+    if !said.err.is_empty() {
+        eprintln!("{}", said.err);
+    }
+    Ok(said.rc)
+}
+
+/// What one op of this module says, unprinted.
+pub(crate) fn answer_of(c: &Call) -> Result<Said, String> {
     let n = super::cli::arity(&OPS, &c.op).unwrap_or(0);
     words(c, n)?;
     let w = |i: usize| c.words[i].as_str();
     let pr = Pr::of(c);
     Ok(match c.op.as_str() {
-        "pr-merge" => said(merge(c, &pr, w(0))?),
-        "pr-queue-wait" => said(wait_live(c, &pr, w(0), w(1))?),
+        "pr-merge" => Said::line(merge(c, &pr, w(0))?),
+        "pr-queue-wait" => Said::line(wait_live(c, &pr, w(0), w(1))?),
         "pr-dequeue" => match c.flag("--failed-by") {
-            Some(by) => {
-                if let Some(note) = drop_failed(&pr, need(c, "--base")?, by, whole(c, "--poll")?) {
-                    emit(note);
-                }
-                0
-            }
-            None => dequeue(&pr, need(c, "--base")?),
+            Some(by) => match drop_failed(&pr, need(c, "--base")?, by, whole(c, "--poll")?) {
+                Some(note) => Said::out(0, note),
+                None => Said::rc(0),
+            },
+            None => Said::rc(dequeue(&pr, need(c, "--base")?)),
         },
-        "pr-disarm" => disarm(&pr, need(c, "--base")?),
+        "pr-disarm" => Said::rc(disarm(&pr, need(c, "--base")?)),
         "pr-queued-id" => match entry(&pr) {
-            Ok(e) => {
-                emit(if e.queued { e.id } else { String::new() });
-                0
-            }
-            Err(out) => {
-                emit(out.trim_end_matches('\n'));
-                NO_ANSWER
-            }
+            Ok(e) => Said::out(0, if e.queued { e.id } else { String::new() }),
+            Err(out) => Said::out(NO_ANSWER, out.trim_end_matches('\n')),
         },
         "queue-stall-stamp" => {
             stall_stamp(&stamp_of(c)?, w(0));
-            0
+            Said::rc(0)
         }
         op => return Err(format!("no op {op}")),
     })

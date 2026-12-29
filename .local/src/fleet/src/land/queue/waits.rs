@@ -52,8 +52,15 @@ fn merge_of(wait: &str, extra: &[&str]) -> (i32, String) {
     ];
     a.extend(extra);
     a.extend(["--", HEAD]);
-    let c = Call::parse(&strs(&a), &["--queue", "--cross", "--admin"]).unwrap();
-    merge(&c, &Pr::of(&c), HEAD).unwrap()
+    said_of(&a)
+}
+
+/// The op A says through dispatch: its exit and its stderr line, with nothing on stdout.
+fn said_of(a: &[&str]) -> (i32, String) {
+    let c = Call::parse(&strs(a), &["--queue", "--cross", "--admin"]).unwrap();
+    let said = answer_of(&c).unwrap();
+    assert_eq!(said.out, None, "{a:?} printed an answer on stdout");
+    (said.rc, said.err)
 }
 
 /// A queued merge that waits up to an hour, enqueued at SINCE.
@@ -318,4 +325,35 @@ fn a_wait_that_times_out_queued_stamps_the_items_queue_stall_with_its_head() {
         s.count(&format!("agent-queue set ship queue_stall={HEAD}")),
         1
     );
+}
+
+/// pr-queue-wait, the wait agent-land re-runs after a handoff, says the same timeout line as pr-merge's own wait.
+#[test]
+fn a_queue_wait_op_that_times_out_says_its_line_on_stderr_and_exits_1() {
+    let s = Script::new();
+    s.ok("agent-queue set", "");
+    let a = [
+        "pr-queue-wait",
+        "--pr",
+        "42",
+        "--pr-ref",
+        "o/r#42",
+        "--base",
+        "main",
+        "--wait",
+        "0",
+        "--poll",
+        "30",
+        "--busy",
+        "75",
+        "--tries",
+        "2",
+        "--item",
+        "ship",
+        "--",
+        HEAD,
+        "2026-12-15T00:00:00Z",
+    ];
+    assert_eq!(said_of(&a), (1, "#42 is still in main's merge queue after 0s: re-run agent-land to wait again, or read its merge_group run".into()));
+    assert_eq!(s.count("agent-queue set ship queue_stall="), 1);
 }

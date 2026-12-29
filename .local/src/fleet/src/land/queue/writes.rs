@@ -34,15 +34,6 @@ fn op(name: &str) -> i32 {
     dispatch(&Call::parse(&strs(&a), &[]).unwrap()).unwrap()
 }
 
-fn pr42() -> Pr {
-    Pr {
-        n: "42".into(),
-        repo: String::new(),
-        fj: String::new(),
-        pr_ref: "o/r#42".into(),
-    }
-}
-
 /// ar-11115: GitHub keeps auto-merge across a push, so a PR a failed run left armed merged a later push no run gated.
 #[test]
 fn an_armed_pr_out_of_the_queue_is_disarmed() {
@@ -130,8 +121,27 @@ fn drop_of(pulls: &[&str], write_rc: i32) -> (Script, Option<String>) {
             rc => s.on(w, rc, "", REFUSED),
         };
     }
-    let note = drop_failed(&pr42(), "main", "validate-crit-01234567", 30);
-    (s, note)
+    let a = [
+        "pr-dequeue",
+        "--pr",
+        "42",
+        "--pr-ref",
+        "o/r#42",
+        "--base",
+        "main",
+        "--failed-by",
+        "validate-crit-01234567",
+        "--poll",
+        "30",
+        "--",
+    ];
+    let said = answer_of(&Call::parse(&strs(&a), &[]).unwrap()).unwrap();
+    assert_eq!(
+        (said.rc, said.err.as_str()),
+        (0, ""),
+        "a failed-by drop always exits 0"
+    );
+    (s, said.out)
 }
 
 /// #6935 sat at the head of main's queue with review=failure until a hand dequeue (ar-11467).
