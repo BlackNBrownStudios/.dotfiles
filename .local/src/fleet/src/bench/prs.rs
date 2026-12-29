@@ -194,7 +194,7 @@ fn owners(
         if !crate::json::field(i, "merge_ask").is_empty() {
             who.put("merge_ask", i.at("merge_ask").clone());
         }
-        // the pending ask filed for a review item (native/prs.rs asked)
+        // the pending approval ask filed for a review item (native/prs.rs asked)
         if let Value::Str(_) = i.at("asked") {
             who.put("asked", i.at("asked").clone());
         }
@@ -232,7 +232,7 @@ fn ran_h(p: &Value, t: i64) -> Value {
 /// item the human merges, with the merge ask dispatch filed for it (`merge_ask: <id> <head>`, fleet-dispatch
 /// asks.sh), waits on the human, not an agent (ar-11823: #6855, auth-pr, read stranded 9 days while ask
 /// lJByYs sat parked with them); with no ask recorded nobody was asked, so it stays stranded. So does a
-/// review item a pending ask was filed for (`asked`, as agent-land's protected-file gate files one: ar-11823,
+/// review item a pending approval ask was filed for (`asked`, as agent-land's protected-file gate files one: ar-11823,
 /// home-config#2736 waiting on ask HXlnO2).
 fn orphan(p: &Value) -> bool {
     let o = p.at("owner");
@@ -602,7 +602,7 @@ mod tests {
             ),
             Value::Str("none".into())
         );
-        // a review item a pending ask was filed for (agent-land's protected-file gate) waits on its answer
+        // a review item a pending approval ask was filed for (agent-land's protected-file gate) waits on its answer
         assert_eq!(
             class(r#"{"slug":"i","state":"review","pr":"o/a#1","asked":"HXlnO2"}"#),
             Value::Str("none".into())

@@ -384,19 +384,21 @@ fn returned_items(cache: &io::Cache, t: i64, lim: &Value) -> Result<Vec<Value>, 
     Ok(back)
 }
 
-/// Marks each review item with the pending ask filed for it (`agent-ask post --task`, parked or not) as
-/// `asked: <id>`: its PR waits on the human's answer, not an agent (`prs::orphan`). agent-land's
-/// protected-file gate posts such an ask and records nothing on the item, so home-config#2736 and #2740
-/// read stranded a day while asks HXlnO2 and cgAtGg waited on the human (ar-11823). An asks root that
-/// cannot be read marks none, so its PRs read stranded.
-fn asked(items: &mut [Value], t: i64) {
-    use agent_core::asks;
-    let by_task: std::collections::HashMap<String, String> =
-        asks::pending_all(&asks::root(), t.max(0) as u64)
-            .into_iter()
-            .filter(|p| !p.task.is_empty())
-            .map(|p| (p.task, p.id))
-            .collect();
+/// Marks each review item with the pending approval ask filed for it (`agent-ask post --kind approval
+/// --task`, parked or not) as `asked: <id>`: its PR's merge waits on the human's yes, not an agent
+/// (`prs::orphan`). agent-land's protected-file gate posts such an ask and records nothing on the item,
+/// so home-config#2736 and #2740 read stranded a day while asks HXlnO2 and cgAtGg waited on the human
+/// (ar-11823). Only an approval ask counts: a question filed for the item says nothing about who
+/// merges its PR. An asks root that cannot be read marks none, so its PRs read stranded.
+fn asked(items: &mut [Value]) {
+    use agent_core::asks::{self, Ask, Scope};
+    let by_task: std::collections::HashMap<String, String> = asks::files(&asks::root(), Scope::All)
+        .iter()
+        .filter_map(|f| Ask::read(f).map(|a| (f, a)))
+        .filter(|(_, a)| a.get("status") == "pending" && a.get("kind") == "approval")
+        .filter(|(_, a)| !a.get("task").is_empty())
+        .map(|(f, a)| (a.get("task").to_string(), a.id_or(f).to_string()))
+        .collect();
     for i in items.iter_mut() {
         if i.at("state").as_str() != Some("review") {
             continue;
@@ -428,7 +430,7 @@ fn prs_json(t: i64) -> Result<Value, String> {
     let lim = json::parse(&reads::kpi_limits()).unwrap_or(Value::Null);
     let mut items = board::values_in(&items, "the queue items")?;
     items.extend(returned_items(&cache, t, &lim)?);
-    asked(&mut items, t);
+    asked(&mut items);
     let mut input = prs::PrsIn {
         prs: all,
         items,
