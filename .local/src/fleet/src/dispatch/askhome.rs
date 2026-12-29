@@ -9,13 +9,14 @@
 //! T is item_ask's `<id>[=<option>[+<option>]]`.
 
 use super::closers::{tell, Did};
-use super::heldrows::{followers_carried, row_home, PENDING_ASK};
+use super::heldrows::{active, row_home, Queue, PENDING_ASK};
 use super::key_text;
 use super::op::{int, item, text_out, verdict, Ops};
 use super::sys::{self, TOOL};
 use crate::call::{need, say};
+use crate::clock;
 use crate::ere::Ere;
-use crate::json::Value;
+use crate::json::{self, Value};
 use crate::queue::close::note_over;
 
 pub(crate) const OPS: &Ops = &[
@@ -99,16 +100,16 @@ fn ask_home(slug: &str, it: &Value, wait: &Wait, why: &str) -> Option<String> {
 }
 
 /// Whether the item's board row can carry its wait on the human: it has one (row_home), and each queued
-/// item after it, which the return takes along, has its own (followers_carried).
+/// item after it, which the return takes along, may go back to its own (Queue::followers_carried).
 fn row_carries(it: &Value) -> bool {
     if !row_home(it) {
         return false;
     }
     // Fail closed: no slug or an unread queue counts as followers, so the item is never returned blind.
     let slug = key_text(it, "slug");
-    !slug.is_empty()
-        && sys::queue_items(&QUEUED)
-            .is_some_and(|queued| followers_carried(&queued.iter().collect::<Vec<_>>(), &slug))
+    let read = active();
+    let items = json::values(&read.out);
+    !slug.is_empty() && read.ok() && Queue::of(&items, clock::now()).followers_carried(&slug)
 }
 
 /// queue_on_ask: the one writer of a wait on an ask in the queue. The tag is the hold: dispatch starts
