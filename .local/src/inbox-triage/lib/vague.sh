@@ -260,3 +260,4 @@ vague_wake() {
   done < <(vague_records)
   [ -z "$first" ] || printf '%s\n' $((first + INBOX_VAGUE_ASK_DAYS * 86400))
 }
+# Rust or bash: Rust, notes-cli | carried by: outbox: inbox-triage routing in Rust | system: notes

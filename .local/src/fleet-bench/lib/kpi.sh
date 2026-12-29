@@ -258,3 +258,4 @@ cmd_kpi() {
     if [ "$json" = 1 ]; then vitals_json "$t"; else vitals_table "$t"; fi
   elif [ "$json" = 1 ]; then jq -c . <<<"$t"; else kpi_table "$t"; fi
 }
+# Rust or bash: Rust, `src/bench/`: the compute is there, and the gathering that stayed bash goes with the entry | carried by: ar-8112 (P38) | system: telemetry

@@ -172,3 +172,4 @@ drop_removed_rows() {
   done
   echo "$rows"
 }
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch

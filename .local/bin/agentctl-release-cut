@@ -752,3 +752,4 @@ else
 fi
 [ "$failed" = 0 ] || exit 1
 [ "$deferred" = 0 ] || exit 75
+# Rust or bash: Rust: plans, routes and cuts over the board lines notes-cli owns | carried by: outbox: the inbox runners, wave-roll and release-cut in Rust | system: dispatch

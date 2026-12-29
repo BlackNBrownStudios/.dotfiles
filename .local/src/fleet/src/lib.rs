@@ -148,8 +148,12 @@ pub(crate) fn status(cmd: &mut std::process::Command) -> std::io::Result<std::pr
     busy_retry(BUSY_BUDGET, || cmd.status())
 }
 
-/// `$k`, empty when unset or not unicode.
+/// `$k`, empty when unset or not unicode. A test's held script may set it for its own thread (`test_util::calls`).
 pub(crate) fn var(k: &str) -> String {
+    #[cfg(test)]
+    if let Some(v) = test_util::calls::var(k) {
+        return v;
+    }
     std::env::var(k).unwrap_or_default()
 }
 
@@ -166,7 +170,7 @@ pub(crate) fn var_or(k: &str, default: &str) -> String {
 
 /// A variable as bash's `${NAME:-}` reads it: empty is unset.
 pub(crate) fn env_set(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|v| !v.is_empty())
+    Some(var(name)).filter(|v| !v.is_empty())
 }
 
 /// The first executable `name` on PATH, as `command -v` finds it.

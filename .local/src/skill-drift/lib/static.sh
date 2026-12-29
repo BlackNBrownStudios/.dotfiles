@@ -285,3 +285,4 @@ check_admit() {
     }' "$2")
   return 0
 }
+# Rust or bash: Bash: text checks over skill docs | carried by: stays | system: notes
