@@ -50,7 +50,7 @@ pub fn held_clears(why: &str) -> &'static str {
     }
 }
 
-/// headroom.sh `stopped_line`: the Stopped line (or its JSON) for a standing hold (`held`, the
+/// The Stopped line (or its JSON) for a standing hold (`held`, the
 /// `<since> <why>` of held-state) that has stood `min` minutes or more at `now`; None for no hold or a
 /// younger one. The line is one of at most 160 characters: the reason is cut at the last clause that
 /// fits, and the JSON carries the whole of it.

@@ -792,7 +792,7 @@ load 'main'
   : > "$NOTES_FIXTURE/board.rows"
   for i in 1 2 3 4 5 6; do board_row game agent "gt-$i" '[]' '[]'; done
   verdict game agent gt-1 dispatch; verdict game agent gt-2 dispatch S 3; verdict game agent gt-3 dispatch; verdict game agent gt-4 dispatch; verdict game agent gt-5 dispatch; verdict game agent gt-6 dispatch S 3
-  # the route table queues the hold row (triage_queued_json reads it by its key) and not the lesson guard
+  # the route table queues the hold row (suggest.rs triage_queued reads it by its key) and not the lesson guard
   export TRIAGE_ROUTES="$SANDBOX/triage-routes"
   printf '%s\tagent\t-\tfix it\t-\n' '^fix\(hold\): ' > "$TRIAGE_ROUTES"
   export KPI_BOARD=game

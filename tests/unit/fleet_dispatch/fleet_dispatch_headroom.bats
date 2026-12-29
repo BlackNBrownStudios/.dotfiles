@@ -479,8 +479,8 @@ load 'main'
 
   run walk_store t3 ''
   assert_equal "$(jq -r '"\(.key) \(.gated)"' <<<"$output" | sort | paste -sd,)" 'pg-3 true,skill null'
-  run off_project finance
-  assert_output 'no worker covers finance: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human'
+  run dispatch_off_project "$DISPATCH_OFF_PROJECTS" finance
+  assert_success
 }
 
 @test "tier3 gate: a tier-3 row is never a day pick, even with a dispatch verdict: the tier-3 gate queues it" {

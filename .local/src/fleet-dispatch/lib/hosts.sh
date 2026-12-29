@@ -80,9 +80,6 @@ host_free() { local k=${HOST_ROOM[$1]:-0}; echo $(( ${k%% *} - ${HOST_TAKEN[$1]:
 # machine's own (place.rs workers_free). pass_room and headroom both read it.
 workers_free() { place_store workers-free || echo 0; }
 
-# host_why <name> [units] -> why the machine takes no session of that many run units (1) now, or nothing (place.rs why).
-host_why() { held_on place_store host-why --need "${2:-1}" "$1"; }
-
 # hand_host_why <host> <item json> -> why a hand start of the item on that worker would overfill it, or nothing (place.rs hand_why,
 # from a probe of that one worker now, as a pass reads it).
 hand_host_why() { held_on place_store hand-host-why "$1" "$2"; }

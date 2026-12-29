@@ -196,10 +196,6 @@ start_load_item() {
   [ -n "$area" ] || area=$(jq -r '.area // empty' <<<"$it")
 }
 
-# resume_thread <item json> <harness> -> "<thread> <rollout>" the item's next run on the harness takes up, or nothing
-# (`store resume-thread`, fleet src/dispatch/routing.rs).
-resume_thread() { route_store resume-thread "$2" <<<"$1"; }
-
 # cloud_routed <item> -- the item is one a Claude cloud session takes (`store cloud-routed`, routing.rs).
 cloud_routed() { dispatch_store cloud-routed "$1"; }
 
