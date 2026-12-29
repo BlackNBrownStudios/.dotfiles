@@ -13,13 +13,12 @@ const REOPEN: &str = "pr-reopen";
 /// The fetch and the count of the base's commits the head lacks, which the re-trigger reads before it reopens.
 const FETCH: &str = "forge-pr fetch . 0 origin";
 const BEHIND: &str = "git rev-list --count HEAD..origin/main";
-const HEAD: &str = "git rev-parse HEAD";
 
 /// A land on a tier-3 head (--ran-checks) whose workflow directories read TREE: CHECKS_TRIES 2 reads, no first-run
 /// wait, so the outage read comes right after them, and the queued cadence is 7s.
 fn on_ran_checks(s: &Script, tree: &str) -> Land {
     s.ok(TREE, tree);
-    let mut l = scripted("");
+    let mut l = scripted(s, "");
     l.ran_checks = true;
     (l.k.poll, l.k.queued_poll, l.k.tries) = (0, 7, 2);
     l
@@ -116,7 +115,6 @@ fn an_incident_still_open_at_outage_wait_stops_at_checks_naming_it_with_nothing_
     s.on(WATCH, 1, NONE, "")
         .ok(OPEN_COUNT, "0")
         .ok(OUTAGE, INCIDENT);
-    s.ok(HEAD, "0123456789abcdef\n");
     let mut l = on_ran_checks(&s, WORKFLOWS);
     l.k.outage_wait = 0;
     let why = checks_failed(l.wait_checks());

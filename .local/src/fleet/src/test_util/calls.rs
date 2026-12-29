@@ -1,8 +1,7 @@
 //! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
-//! (`land::pr::gh`, its stdin logged after `<<< `), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store`
-//! op), agent-land's git reads (`gate::ctx::git`; under cargo test the cwd is the crate dir, so a real read would
-//! answer for this repo), forge-pr calls (`Ctx::forge_pr`), its board reads and closes (`notes`, `land::run::record`),
-//! the caller read (`agent-panel caller --json`, `Caller::load`) and unjam's y/N (`tty <question>`) made on its thread
+//! (`land::pr::gh`, its stdin logged after `<<< `), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op),
+//! every program run through `crate::output` (git, forge-pr, agent-land's `notes` board reads and closes, the caller
+//! read `agent-panel caller --json`, each logged by its file name) and unjam's y/N (`tty <question>`) made on its thread
 //! answers from the script in place of running, and agent-land's waits (`land::pr::pause`) return at once. Each call
 //! and each wait is logged in order, as `<program> <args>` and `sleep <secs>`, and each line unjam prints as `> <line>`.
 //! A variable the script sets ([`Script::env`]) is what `crate::var` reads on that thread, as a bats `VAR=x run` set it
@@ -29,8 +28,6 @@ struct Rule {
 #[derive(Default)]
 struct State {
     rules: Vec<Rule>,
-    /// The answers a fixture gives a call no rule matches (`fallback`), so a test's own rule always wins.
-    fallbacks: Vec<Rule>,
     log: Vec<String>,
     env: HashMap<String, String>,
 }
@@ -143,12 +140,7 @@ pub(crate) fn answer_in(program: &str, args: &[String], input: Option<&[u8]>) ->
             line = format!("{line} <<< {}", String::from_utf8_lossy(input));
         }
         st.log.push(line.clone());
-        let State {
-            rules, fallbacks, ..
-        } = st;
-        let found = rules.iter_mut().find(|r| line.contains(&r.needle));
-        let Some(rule) = found.or_else(|| fallbacks.iter_mut().find(|r| line.contains(&r.needle)))
-        else {
+        let Some(rule) = st.rules.iter_mut().find(|r| line.contains(&r.needle)) else {
             drop(h);
             panic!("an unscripted call: {line}");
         };
@@ -160,20 +152,23 @@ pub(crate) fn answer_in(program: &str, args: &[String], input: Option<&[u8]>) ->
     })
 }
 
-/// A call whose line holds NEEDLE and that no rule of the held script answers prints OUT and exits 0: a fixture's
-/// answer, which a rule the test adds before or after it overrides. No-op with no held script.
-pub(crate) fn fallback(needle: &str, out: &str) {
-    HELD.with(|h| {
-        if let Some(st) = h.borrow_mut().as_mut() {
-            st.fallbacks.push(Rule {
-                needle: needle.into(),
-                replies: VecDeque::from([Reply {
-                    rc: 0,
-                    out: out.into(),
-                    err: String::new(),
-                }]),
-            });
-        }
+/// The scripted output of CMD, logged as `<file name> <args>`, None when this thread holds no script.
+pub(crate) fn ran(cmd: &std::process::Command) -> Option<std::process::Output> {
+    use std::os::unix::process::ExitStatusExt;
+    let path = std::path::Path::new(cmd.get_program());
+    let name = path
+        .file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy();
+    let args: Vec<String> = cmd
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let r = answer(&name, &args)?;
+    Some(std::process::Output {
+        status: std::process::ExitStatus::from_raw((r.rc & 0xff) << 8),
+        stdout: r.out.into_bytes(),
+        stderr: r.err.into_bytes(),
     })
 }
 
@@ -261,15 +256,5 @@ mod tests {
         let s = Script::new();
         s.ok("pr view", "OPEN");
         answer("gh", &crate::call::strs(&["pr", "merge", "42"]));
-    }
-
-    #[test]
-    fn a_fallback_answers_only_a_call_no_rule_matches() {
-        let s = Script::new();
-        fallback("rev-parse", "fixture");
-        s.ok("rev-parse HEAD", "test");
-        let call = |a: &[&str]| answer("git", &crate::call::strs(a)).unwrap().out;
-        assert_eq!(call(&["rev-parse", "HEAD"]), "test");
-        assert_eq!(call(&["rev-parse", "origin/main"]), "fixture");
     }
 }

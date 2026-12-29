@@ -19,13 +19,6 @@ pub struct Caller {
 
 impl Caller {
     pub fn load() -> Caller {
-        #[cfg(test)]
-        if let Some(r) = crate::test_util::calls::answer(
-            "agent-panel",
-            &crate::call::strs(&["caller", "--json"]),
-        ) {
-            return Caller::parse(&r.out);
-        }
         let out = crate::output(
             Command::new("agent-panel")
                 .args(["caller", "--json"])
