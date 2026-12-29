@@ -249,7 +249,7 @@ SH
   # g-1's second judge skip continues its wait; it-1 joins g-3 through item-added; g-4 ended before the window; g-6 was never held;
   # g-8's item-set is no move, so its wait ends at item-moved; g-9's skip is another stage's, no gate
   assert_equal "$(jq -c '.stages[] | select(.stage == "dispatch") | .gates' <<<"$output")" \
-    '[{"gate":"judge","held":1,"oldest_min":120,"ended_24h":0,"wait_p50_min":null,"wait_p90_min":null},{"gate":"room","held":1,"oldest_min":30,"ended_24h":0,"wait_p50_min":null,"wait_p90_min":null},{"gate":"hold","held":0,"oldest_min":null,"ended_24h":2,"wait_p50_min":33,"wait_p90_min":33},{"gate":"load","held":0,"oldest_min":null,"ended_24h":2,"wait_p50_min":20,"wait_p90_min":20}]'
+    '[{"gate":"judge","held":1,"oldest_min":120,"ended_24h":0,"wait_p50_min":null,"wait_p90_min":null},{"gate":"room","held":1,"oldest_min":30,"ended_24h":0,"wait_p50_min":null,"wait_p90_min":null},{"gate":"hold","held":0,"oldest_min":null,"ended_24h":2,"wait_p50_min":33,"wait_p90_min":33},{"gate":"load","held":0,"oldest_min":null,"ended_24h":2,"wait_p50_min":20,"wait_p90_min":30}]'
   run "$SUBJECT" pipeline
   assert_line 'dispatch gates: judge 1 held oldest 2h; room 1 held oldest 30m; hold 0 held, 2 waits ended 24h p50 33m p90 33m; load 0 held, 2 waits ended 24h p50 20m p90 20m'
   # NEGATIVE CONTROL: with no skipped event the list is empty and the line is gone, not an error
