@@ -23,10 +23,6 @@ use agent_core::conf::shell_quote as q;
 use agent_core::forge::remote;
 use std::path::Path;
 
-/// What puts a run in an agent-<project>-<item>-<pid>.scope (acct/launch.rs `scope`); every arm's
-/// program goes after it, once.
-const SCOPE: &str = "claude-acct scope";
-
 /// Whether the harness's runs go through the LiteLLM gateway; codex, claude-cloud and claude do not.
 pub(super) fn spends_gateway(map: &Value, h: &str) -> bool {
     matches!(
@@ -113,11 +109,13 @@ impl Start<'_> {
         self.router.sources.text(self.h, key)
     }
 
-    /// The head of every run's program: the run is in an agent scope, as a claude run is (claude-acct
-    /// run), so an OOM kill is logged under the item, which reap reads (hostlive.rs). It goes after the
-    /// line's env assignments and `env -u` drops, so AGENT_QUEUE_ITEM names the scope (ar-11293).
+    /// The head of every headless run's program (codex, opencode, agy): the run is in an
+    /// agent-<project>-<item>-<pid>.scope, as a claude run is (claude-acct run), so an OOM kill is
+    /// logged under the item, which reap reads (hostlive.rs). It goes after the line's env assignments
+    /// and `env -u` drops, so AGENT_QUEUE_ITEM names the scope (ar-11293). claude-lazer's scope is the
+    /// one its telemetry_env prefix opens.
     fn run_head(&self) -> String {
-        format!("{SCOPE} timeout {}m", self.text("timeout_min"))
+        format!("claude-acct scope timeout {}m", self.text("timeout_min"))
     }
 
     fn pair(&self) -> String {
@@ -321,7 +319,7 @@ impl Start<'_> {
         let key = launch::key_file(&self.router.sources.map, self.h, &home).unwrap_or_default();
         let sid = claude_start::new_sid(&self.slug)?;
         let cmd = format!(
-            "AGENT_QUEUE_ITEM={} {}env -u CLAUDE_CONFIG_DIR -u LITELLM_MASTER_KEY CLAUDE_LAZER_KEY={} AGENT_HARNESS={} ANTHROPIC_CUSTOM_HEADERS={} {SCOPE} claude-lazer --model {} --session-id {sid} {} {}",
+            "AGENT_QUEUE_ITEM={} {}env -u CLAUDE_CONFIG_DIR -u LITELLM_MASTER_KEY CLAUDE_LAZER_KEY={} AGENT_HARNESS={} ANTHROPIC_CUSTOM_HEADERS={} claude-lazer --model {} --session-id {sid} {} {}",
             q(&self.slug),
             claude_start::telemetry_env(self.cwd, &self.slug),
             q(&key),
@@ -750,11 +748,10 @@ mod tests {
     }
 
     #[test]
-    fn every_local_launcher_runs_its_program_in_one_agent_scope() {
+    fn every_headless_launcher_runs_its_program_in_one_agent_scope() {
         let map = r#"{"harnesses":{
             "codex":{"timeout_min":60,"models":{"sol":"gpt-sol"}},
-            "oc":{"launcher":"opencode","timeout_min":90,"config":"/c.json","models":{"q":"q/q"}},
-            "reserve":{"launcher":"claude-lazer","models":{"s":"sonnet"}}}}"#;
+            "oc":{"launcher":"opencode","timeout_min":90,"config":"/c.json","models":{"q":"q/q"}}}}"#;
         let r = Router::of(map, "{}");
         let it = parse(r#"{"slug":"x"}"#).unwrap();
         let once = |cmd: &str, after: &str| {
@@ -771,9 +768,6 @@ mod tests {
             "-u LITELLM_MASTER_KEY claude-acct scope timeout 90m opencode run ",
         );
         assert!(oc.starts_with("AGENT_QUEUE_ITEM=x "), "{oc}");
-        let lazer = start(&r, &it, "reserve", "s").lazer().unwrap().cmd;
-        once(&lazer, " claude-acct scope claude-lazer --model sonnet ");
-        assert!(lazer.starts_with("AGENT_QUEUE_ITEM=x "), "{lazer}");
         // Sandboxed opencode and agy put their run through wrap, whose scope holds the run, not the tail.
         let jail = Jail::new("/run", "s1");
         let (run, tail) = start(&r, &it, "oc", "q").wrap("s1", &jail, "CMD");
