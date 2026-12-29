@@ -147,13 +147,16 @@ def strip_heredocs(cmd):
 PLAIN_WORD = re.compile(r"[A-Za-z0-9_.,:@%+=-]+")
 
 
-def code_texts(cmd, guard=False, keep_words=False):
+def code_texts(cmd, guard=False, keep_words=False, panes=False):
     """The command with quoted text blanked, plus each `-c '<payload>'`, recursively.
 
     guard=True is for a guard that must not miss a search: the quoted string after eval, ssh,
-    watch, xargs or su is code too, and so is one after a tmux send-keys, new-window,
-    split-window, respawn-pane or new-session (the pane runs it), and an unterminated quote stays visible instead of
+    watch, xargs or su is code too, and an unterminated quote stays visible instead of
     swallowing the rest of the command.
+
+    panes=True (with guard) also reads the quoted string after a tmux send-keys, new-window,
+    split-window, respawn-pane or new-session as code, which the pane runs or types; off by
+    default, since a nudge typed into a peer's pane is prose that names forms it must not run.
 
     keep_words=True also leaves a quoted string that is one plain word as that bare word, which
     is what the shell passes (a quoted kill target is the bare one); a row sees it. A string with
@@ -180,8 +183,8 @@ def code_texts(cmd, guard=False, keep_words=False):
                 i = j + 1
                 continue
             prefix = "".join(out)
-            if SHELL_C.search(prefix) or (guard and (WRAPPER.search(prefix) or TMUX_RUN.search(prefix))):
-                texts.extend(code_texts("".join(body), guard, keep_words))
+            if SHELL_C.search(prefix) or (guard and (WRAPPER.search(prefix) or (panes and TMUX_RUN.search(prefix)))):
+                texts.extend(code_texts("".join(body), guard, keep_words, panes))
                 out.append(" Q ")
             elif keep_words and PLAIN_WORD.fullmatch(cmd[i + 1 : j]):
                 out.append(cmd[i + 1 : j])

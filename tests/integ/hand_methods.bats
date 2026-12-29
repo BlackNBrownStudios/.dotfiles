@@ -469,3 +469,23 @@ print(h.row_problems({"writes": "*.md", "use": "y"}), h.row_problems({"writes": 
   assert_line "['replaces row needs one non-empty match or writes'] ['replaces row needs one non-empty match or writes']"
   assert_line "['replaces writes must be an absolute or ~/ folder, then a name glob'] ['replaces writes must be an absolute or ~/ folder, then a name glob']"
 }
+
+@test "a row reads a tmux pane payload only with panes: true, so a nudge that names a form passes (ar-11974)" {
+  mkdir -p "$CLAUDE_SKILLS/panes"
+  printf '%s\n' '---' 'name: panes' 'description: test fixture' 'metadata:' '  replaces:' \
+    "    - match: '(?:^|\\s)paned-form(?:\\s|\$)'" '      panes: true' '      use: the paned tool' '---' >"$CLAUDE_SKILLS/panes/SKILL.md"
+  run run_guard "tmux send-keys -t x 'paned-form now' Enter"
+  denied
+  run run_guard "tmux new-window -t s 'paned-form now'"
+  denied
+  run run_guard "tmux send-keys -t w 'stop using gh run watch, use gh-run-wait' Enter"
+  allowed
+  run run_guard "tmux send-keys -t x 'ls' Enter"
+  allowed
+}
+
+@test "panes takes a boolean" {
+  run python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import hand_methods as h
+print(h.row_problems({"match": "x", "use": "y", "panes": "yes"}), h.row_problems({"match": "x", "use": "y", "panes": True}))' "$REPO/.claude/hooks"
+  assert_output "['replaces panes must be true or false'] []"
+}

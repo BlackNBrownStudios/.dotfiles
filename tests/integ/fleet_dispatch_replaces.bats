@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # fleet-dispatch's metadata.replaces rows, read from the real SKILL.md through hand_methods.py: an
 # agent's raw claude --resume or claude-acct run -r is denied, bare or inside a quoted tmux
-# send-keys, new-window or split-window payload (ar-11974); fleet-dispatch start --resume, a
-# headless claude -p, quoted text and a non-claude tmux payload are not.
+# send-keys, new-window or split-window payload, or behind a wrapper (ar-11974); fleet-dispatch
+# start --resume, a headless claude -p, quoted text and a non-claude tmux payload are not.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -24,7 +24,9 @@ setup() {
   for c in "claude --resume 4d42bcf6" "claude -r abc" "cd /w && CLAUDE_CONFIG_DIR=/x claude --model opus --resume abc" \
     "tmux send-keys -t x 'claude --resume 4d42bcf6' Enter" "tmux send -t x \"claude -r abc\" C-m" \
     "tmux new-window -t s -c /w 'claude --model opus --resume abc'" "tmux -L w split-window -h 'exec claude -r abc'" \
-    "tmux respawn-pane -k -t x 'claude --resume abc'" "claude-acct run -r abc" "tmux split-window \"claude-acct run --resume abc\""; do
+    "tmux respawn-pane -k -t x 'claude --resume abc'" "claude-acct run -r abc" "tmux split-window \"claude-acct run --resume abc\"" \
+    "claude --resume abc && mkdir -p /x" "claude -r abc; ls -p" "setsid claude --resume x" "timeout 5 claude -r x" \
+    "sudo -u k claude --resume x" "nice -n 5 claude -r x" "ssh razer claude --resume x" "ssh razer 'claude --resume x'" "if x; then claude -r a; fi"; do
     run decision "$c"
     assert_output deny
   done
@@ -34,7 +36,7 @@ setup() {
 
 @test "the supported path, a headless print, quoted text and a non-claude tmux payload are allowed" {
   for c in "tmux send-keys -t x 'ls' Enter" "fleet-dispatch start --resume abc --item x --session s --cwd /w" \
-    "claude -p --resume abc 'q'" "sessions resume abc" "grep claude -r ." "git commit -m 'claude --resume x'" \
+    "claude -p --resume abc 'q'" "claude --print -r abc" "sessions resume abc" "grep claude -r ." "git commit -m 'claude --resume x'" \
     "tmux send-keys -t x 'git commit -m \"claude --resume\"' Enter" "tmux display-message -p '#S'" "rg -n 'claude -r' ."; do
     run decision "$c"
     assert_output allow
