@@ -16,12 +16,20 @@ use serde_json::Value;
 use std::path::Path;
 
 /// Make one promote edit of FILE (`ty` the key's registry `type`). FILE is left as it was on Err.
-pub fn edit(file: &Path, op: &str, arg: &str, key: &str, val: &str, ty: &str) -> Result<(), String> {
+pub fn edit(
+    file: &Path,
+    op: &str,
+    arg: &str,
+    key: &str,
+    val: &str,
+    ty: &str,
+) -> Result<(), String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read it: {e}"))?;
     let out = match op {
         "line" | "line+" => conf_line_edit(&text, arg, val, op == "line+")?,
         "json" | "default" | "conf" => {
-            let doc: Value = serde_json::from_str(&text).map_err(|_| "it is not JSON".to_string())?;
+            let doc: Value =
+                serde_json::from_str(&text).map_err(|_| "it is not JSON".to_string())?;
             json_edit(&text, &doc, op, arg, key, val, ty)?
         }
         _ => return Err(format!("no promote edit '{op}'")),
@@ -69,7 +77,9 @@ fn json_edit(
         "default" => {
             let rows = doc.get("settings").and_then(Value::as_array);
             let at = rows.and_then(|r| r.iter().position(|s| s["key"] == key));
-            let old = at.and_then(|i| rows?[i].get("default")).unwrap_or(&Value::Null);
+            let old = at
+                .and_then(|i| rows?[i].get("default"))
+                .unwrap_or(&Value::Null);
             let jv = json_value(val, ty, old)?;
             let mut want = doc.clone();
             if let Some(s) = at.and_then(|i| want["settings"].get_mut(i)) {
@@ -79,7 +89,10 @@ fn json_edit(
         }
         _ => {
             let mut want = doc.clone();
-            if let Some(i) = want["settings"].as_array().and_then(|r| r.iter().position(|s| s["key"] == key)) {
+            if let Some(i) = want["settings"]
+                .as_array()
+                .and_then(|r| r.iter().position(|s| s["key"] == key))
+            {
                 if let Some(o) = want["settings"][i].as_object_mut() {
                     o.remove("default");
                     o.insert("conf".into(), Value::from(arg));
@@ -115,7 +128,9 @@ impl Anchor {
         match self {
             Anchor::Literal(s) => line.contains(s.as_str()),
             Anchor::NameIs(n) => line.match_indices("\"name\":").any(|(i, m)| {
-                line[i + m.len()..].trim_start_matches(' ').starts_with(&format!("\"{n}\""))
+                line[i + m.len()..]
+                    .trim_start_matches(' ')
+                    .starts_with(&format!("\"{n}\""))
             }),
         }
     }
@@ -130,7 +145,13 @@ impl Anchor {
 
 /// TEXT with the one `"FIELD": <value>` on the first line at or after ANCHOR's that holds the field
 /// replaced by TO; the result must parse to WANT.
-fn line_edit(text: &str, anchor: &Anchor, field: &str, to: &str, want: &Value) -> Result<String, String> {
+fn line_edit(
+    text: &str,
+    anchor: &Anchor,
+    field: &str,
+    to: &str,
+    want: &Value,
+) -> Result<String, String> {
     let mut lines: Vec<String> = text.split('\n').map(String::from).collect();
     let i = lines.iter().position(|l| anchor.on(l));
     let i = i.ok_or_else(|| format!("no line of it matches {}", anchor.words()))?;
@@ -139,7 +160,11 @@ fn line_edit(text: &str, anchor: &Anchor, field: &str, to: &str, want: &Value) -
     let j = j.ok_or_else(|| format!("no line from {} on holds \"{field}\"", i + 1))?;
     let m = values(&lines[j], &head);
     let [(a, b)] = m[..] else {
-        return Err(format!("its line {} has {} \"{field}\" values, not one", j + 1, m.len()));
+        return Err(format!(
+            "its line {} has {} \"{field}\" values, not one",
+            j + 1,
+            m.len()
+        ));
     };
     lines[j].replace_range(a..b, to);
     let out = lines.join("\n");
@@ -191,10 +216,16 @@ fn value_len(v: &str) -> Option<usize> {
             if !b.get(d)?.is_ascii_digit() {
                 return None;
             }
-            let n = b[d..].iter().take_while(|c| c.is_ascii_digit() || b"-+.eE".contains(c)).count();
+            let n = b[d..]
+                .iter()
+                .take_while(|c| c.is_ascii_digit() || b"-+.eE".contains(c))
+                .count();
             Some(d + n)
         }
-        _ => ["true", "false", "null"].iter().find(|w| v.starts_with(*w)).map(|w| w.len()),
+        _ => ["true", "false", "null"]
+            .iter()
+            .find(|w| v.starts_with(*w))
+            .map(|w| w.len()),
     }
 }
 
@@ -207,7 +238,9 @@ pub fn conf_line_edit(text: &str, name: &str, val: &str, add: bool) -> Result<St
             "the value '{val}' has a quote, $, ` or \\, which a sourced conf would read differently"
         ));
     }
-    let bare = val.chars().all(|c| c.is_ascii_alphanumeric() || "_.,:/+@%-".contains(c));
+    let bare = val
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "_.,:/+@%-".contains(c));
     let quote = |c: Option<char>| match c {
         Some(q @ ('"' | '\'')) => q.to_string(),
         _ if bare => String::new(),
@@ -251,12 +284,29 @@ mod tests {
     #[test]
     fn a_conf_line_keeps_its_quotes_and_comment() {
         let t = "A=1\nPACE=\"3\" # why\nB='x y'\nC=old tail\n";
-        assert_eq!(conf_line_edit(t, "PACE", "5", false).unwrap(), "A=1\nPACE=\"5\" # why\nB='x y'\nC=old tail\n");
-        assert_eq!(conf_line_edit(t, "B", "z", false).unwrap(), "A=1\nPACE=\"3\" # why\nB='z'\nC=old tail\n");
-        assert_eq!(conf_line_edit(t, "C", "a b", false).unwrap(), "A=1\nPACE=\"3\" # why\nB='x y'\nC=\"a b\" tail\n");
-        assert_eq!(conf_line_edit(t, "D", "on", true).unwrap(), format!("{t}D=on\n"));
-        assert_eq!(conf_line_edit(t, "D", "on", false).unwrap_err(), "it has no D= line");
-        assert!(conf_line_edit(t, "A", "$x", false).unwrap_err().contains("a quote, $"));
+        assert_eq!(
+            conf_line_edit(t, "PACE", "5", false).unwrap(),
+            "A=1\nPACE=\"5\" # why\nB='x y'\nC=old tail\n"
+        );
+        assert_eq!(
+            conf_line_edit(t, "B", "z", false).unwrap(),
+            "A=1\nPACE=\"3\" # why\nB='z'\nC=old tail\n"
+        );
+        assert_eq!(
+            conf_line_edit(t, "C", "a b", false).unwrap(),
+            "A=1\nPACE=\"3\" # why\nB='x y'\nC=\"a b\" tail\n"
+        );
+        assert_eq!(
+            conf_line_edit(t, "D", "on", true).unwrap(),
+            format!("{t}D=on\n")
+        );
+        assert_eq!(
+            conf_line_edit(t, "D", "on", false).unwrap_err(),
+            "it has no D= line"
+        );
+        assert!(conf_line_edit(t, "A", "$x", false)
+            .unwrap_err()
+            .contains("a quote, $"));
     }
 
     #[test]
@@ -276,9 +326,15 @@ mod tests {
         let t = "{\"settings\": [\n  {\"key\": \"q.a\", \"default\": [\"x\"]},\n  {\"key\": \"q.b\", \"default\": 1}\n]}";
         let doc: Value = serde_json::from_str(t).unwrap();
         let out = json_edit(t, &doc, "default", "", "q.a", "x,y", "list").unwrap();
-        assert!(out.contains("{\"key\": \"q.a\", \"default\": [\"x\",\"y\"]}"), "{out}");
+        assert!(
+            out.contains("{\"key\": \"q.a\", \"default\": [\"x\",\"y\"]}"),
+            "{out}"
+        );
         let out = json_edit(t, &doc, "conf", "runner", "q.b", "2", "int").unwrap();
-        assert!(out.contains("{\"key\": \"q.b\", \"conf\": \"runner\"}"), "{out}");
+        assert!(
+            out.contains("{\"key\": \"q.b\", \"conf\": \"runner\"}"),
+            "{out}"
+        );
     }
 
     #[test]

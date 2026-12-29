@@ -223,9 +223,16 @@ impl<'a> Promote<'a> {
         let root = std::env::var("SETTINGS_WORKTREES")
             .ok()
             .filter(|v| !v.is_empty())
-            .map_or_else(|| agent_core::session::home().join(".worktrees"), PathBuf::from);
+            .map_or_else(
+                || agent_core::session::home().join(".worktrees"),
+                PathBuf::from,
+            );
         let name = base_name(top);
-        root.join(format!("{}-promote-{}", name.trim_start_matches('.'), self.slug))
+        root.join(format!(
+            "{}-promote-{}",
+            name.trim_start_matches('.'),
+            self.slug
+        ))
     }
 
     /// TOP's remote, Forgejo name and base, read before anything is cut (a dry run too, so it fails
@@ -244,8 +251,12 @@ impl<'a> Promote<'a> {
                 return die(format!("{top} is Forgejo-canonical, but none of its remotes is on a host SO_FORGEJO_HOSTS lists"))
             }
         };
-        let base = agent_core::merge_proof::merge_proof_ref(top, &remote, &agent_core::merge_proof::env_branch())
-            .ok_or_else(|| Stop::Die(format!("cannot tell {top}'s default branch")))?;
+        let base = agent_core::merge_proof::merge_proof_ref(
+            top,
+            &remote,
+            &agent_core::merge_proof::env_branch(),
+        )
+        .ok_or_else(|| Stop::Die(format!("cannot tell {top}'s default branch")))?;
         let wt = self.wt(top);
         if wt.exists() {
             return die(format!(
@@ -268,7 +279,9 @@ impl<'a> Promote<'a> {
             let (rel, arg) = (&e.rel, &e.arg);
             match e.op.as_str() {
                 "line" => println!("{rel}: {arg}={cur} -> {arg}={val}"),
-                "line+" => println!("{rel}: adds {arg}={val} (the line its readers fell back from, {cur})"),
+                "line+" => {
+                    println!("{rel}: adds {arg}={val} (the line its readers fell back from, {cur})")
+                }
                 "json" => println!("{rel}: .{arg} {cur} -> {val}"),
                 "default" => println!("{rel}: {key} default {cur} -> {val}"),
                 _ => println!("{rel}: {key} default {cur} -> conf {arg}"),
@@ -323,20 +336,42 @@ impl<'a> Promote<'a> {
         if !ok(git(top).args(["fetch", "-q", &r.remote, trunk])) {
             return self.fail(format!("cannot fetch {base}"));
         }
-        if !ok(git(top).args(["worktree", "add", "-q", "-b", branch]).arg(&wt).arg(base)) {
+        if !ok(git(top)
+            .args(["worktree", "add", "-q", "-b", branch])
+            .arg(&wt)
+            .arg(base))
+        {
             return self.fail(format!("cannot cut {branch} from {base} in {} (a branch of that name is left from an earlier promote: delete it)", r.top));
         }
         for e in edits.iter().filter(|e| e.top == r.top) {
             if let Err(why) = edit(&wt.join(&e.rel), &e.op, &e.arg, key, &self.val, &self.ty) {
-                return self.undo(top, &wt, format!("cannot promote {key} in {} at {base}: {why}", e.rel));
+                return self.undo(
+                    top,
+                    &wt,
+                    format!("cannot promote {key} in {} at {base}: {why}", e.rel),
+                );
             }
             ok(git(&wt).args(["add", "--", &e.rel]));
         }
         if !ok(git(&wt).args(["commit", "-q", "-m", &self.title])) {
-            return self.undo(top, &wt, format!("nothing to commit: {base} already has {key} at {}", self.val));
+            return self.undo(
+                top,
+                &wt,
+                format!(
+                    "nothing to commit: {base} already has {key} at {}",
+                    self.val
+                ),
+            );
         }
         if !ok(git(&wt).args(["push", "-q", "-u", &r.remote, branch])) {
-            return self.undo(top, &wt, format!("cannot push {branch} to {}: nothing was opened in {}, run it again", r.remote, r.top));
+            return self.undo(
+                top,
+                &wt,
+                format!(
+                    "cannot push {branch} to {}: nothing was opened in {}, run it again",
+                    r.remote, r.top
+                ),
+            );
         }
         let body = self.body(next);
         if !r.fj.is_empty() {
@@ -344,11 +379,14 @@ impl<'a> Promote<'a> {
                 self.fail(format!("cannot open the PR on {} ({why}): {branch} is pushed from {}; open it with the forgejo-ops Pull requests recipe", r.fj, wt.display()))
             })
         } else {
-            let (rc, url) = crate::code_and_out(
-                Command::new("gh")
-                    .current_dir(&wt)
-                    .args(["pr", "create", "--title", &self.title, "--body", &body]),
-            );
+            let (rc, url) = crate::code_and_out(Command::new("gh").current_dir(&wt).args([
+                "pr",
+                "create",
+                "--title",
+                &self.title,
+                "--body",
+                &body,
+            ]));
             let url = url.trim();
             if rc != 0 || url.is_empty() {
                 return self.fail(format!("cannot open the PR: {branch} is pushed from {}; open it by hand with gh pr create there", wt.display()));
@@ -368,7 +406,15 @@ fn forgejo_pr(fj: &str, [title, body, head, base]: [&str; 4]) -> Result<String, 
         ("base", json::text(base)),
     ])
     .to_json();
-    let post = ["-X", "POST", "-H", "Content-Type: application/json", "--data-binary", &data].map(String::from);
+    let post = [
+        "-X",
+        "POST",
+        "-H",
+        "Content-Type: application/json",
+        "--data-binary",
+        &data,
+    ]
+    .map(String::from);
     let (rc, raw) = match crate::forge::client_for(fj, "").map(|mut c| c.get(fj, "pulls", &post)) {
         Ok(rep) => (rep.rc, String::from_utf8_lossy(&rep.body).into_owned()),
         Err(f) => (f.rc.max(1), f.err),
@@ -376,7 +422,10 @@ fn forgejo_pr(fj: &str, [title, body, head, base]: [&str; 4]) -> Result<String, 
     let v = json::parse(&raw).unwrap_or_default();
     match v.at("html_url").as_str() {
         Some(url) if rc == 0 && !url.is_empty() => Ok(url.to_string()),
-        _ => Err(v.at("message").as_str().map_or(raw.trim().to_string(), str::to_string)),
+        _ => Err(v
+            .at("message")
+            .as_str()
+            .map_or(raw.trim().to_string(), str::to_string)),
     }
 }
 

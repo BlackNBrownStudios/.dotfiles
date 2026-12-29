@@ -163,7 +163,11 @@ impl Mm {
         match self.part() {
             None => println!("clock: no part of {} holds the time now", self.hours_name),
             Some([part, window, want, _]) => {
-                let by = if self.value("MODE_BY") == "hand" { "by hand" } else { "by the clock" };
+                let by = if self.value("MODE_BY") == "hand" {
+                    "by hand"
+                } else {
+                    "by the clock"
+                };
                 println!("clock: {part} ({window}) runs {want}; this mode was set {by}");
             }
         }
@@ -175,7 +179,11 @@ impl Mm {
         for r in mm::rows(&self.hours) {
             let mut f = r.splitn(4, '|');
             let [part, window, mode, why] = [(); 4].map(|()| f.next().unwrap_or(""));
-            let mark = if now.as_deref() == Some(part) { "  <- now" } else { "" };
+            let mark = if now.as_deref() == Some(part) {
+                "  <- now"
+            } else {
+                ""
+            };
             println!("{part:<8} {window:<12} {mode:<9} {why}{mark}");
         }
         0
@@ -197,7 +205,11 @@ impl Mm {
 
     /// The state is still what the recorded switch wrote.
     fn undo_matches(&self, undo: &str) -> bool {
-        let now: Vec<String> = undo.lines().filter(|l| l.starts_with("NOW:")).map(String::from).collect();
+        let now: Vec<String> = undo
+            .lines()
+            .filter(|l| l.starts_with("NOW:"))
+            .map(String::from)
+            .collect();
         prefixed(&self.state_text(), "NOW:") == now
     }
 
@@ -267,7 +279,10 @@ impl Mm {
     /// Apply a mode. A hand switch records the part it was made in, so the clock leaves it until the
     /// next part begins; one with `undo` keeps the state before it for `undo`.
     fn switch(&self, mode: &str, by: &str, part: Option<&str>, undo: bool) -> i32 {
-        let part = part.map_or_else(|| self.part().map_or("", |p| p[0]).to_string(), String::from);
+        let part = part.map_or_else(
+            || self.part().map_or("", |p| p[0]).to_string(),
+            String::from,
+        );
         let before = self.state_text();
         let text = format!("MACHINE_MODE={mode}\nMODE_BY={by}\nCLOCK_PART={part}\n");
         if self.write_state(&text).is_err() {

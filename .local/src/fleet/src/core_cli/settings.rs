@@ -101,7 +101,7 @@ fn env_name(s: &str) -> bool {
 }
 
 pub fn run(args: &[String]) -> i32 {
-        let Some((verb, rest)) = args.split_first() else {
+    let Some((verb, rest)) = args.split_first() else {
         return usage("settings: no verb");
     };
     let repo = crate::front::local()
@@ -112,10 +112,12 @@ pub fn run(args: &[String]) -> i32 {
     // answer from an empty registry
     let load = || Settings::load(paths.clone());
     let a = match verb.as_str() {
-        "keys" | "has-row" | "covers" | "overrides" | "json-overlay" | "kpi-lines" => match load() {
-            Ok(s) => ready(&s, verb, rest),
-            Err(e) => Answer::fail(e),
-        },
+        "keys" | "has-row" | "covers" | "overrides" | "json-overlay" | "kpi-lines" => {
+            match load() {
+                Ok(s) => ready(&s, verb, rest),
+                Err(e) => Answer::fail(e),
+            }
+        }
         "get" | "require" => loaded(load(), verb, rest),
         v => quiet(v, rest, &paths).unwrap_or_else(|| plain(v, rest)),
     };

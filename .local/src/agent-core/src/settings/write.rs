@@ -2,10 +2,12 @@
 //! `settings` CLI makes with it: a standing override, a window, an end. A write takes the file's
 //! lock, runs its edit on the rows, drops the windows that have ended (a malformed row is kept, so
 //! it still stops its readers until an end drops it) and replaces the file whole, so a reader never
-//! sees half a write. An edit that fails leaves the file as it was.
+//! sees half a write. An edit that fails leaves the file as it was. Each set, end and refused
+//! change also appends a line to the history beside it (`log`), so this file is the store's one writer.
 
 use super::{live_rows, Paths};
 use crate::files::{flock_within, replace_private, Mode};
+use std::path::Path;
 
 /// How long a write waits for another one's lock.
 const LOCK_SECS: u64 = 10; // mechanism: a write holds the lock for one small file's rewrite
@@ -130,9 +132,11 @@ pub fn drop_row(kept: &Kept, key: &str, from: Option<i64>, now: i64) -> Result<S
     };
     let f = from.to_string();
     let named = |r: &&Row| r.k == key && r.f == f;
-    let live = kept.rows.iter().filter(named).any(|r| {
-        crate::digits(&r.u) && Row::num(&r.u) > now
-    });
+    let live = kept
+        .rows
+        .iter()
+        .filter(named)
+        .any(|r| crate::digits(&r.u) && Row::num(&r.u) > now);
     if !live {
         return Err(NoRow::Window);
     }
@@ -144,7 +148,10 @@ pub fn drop_row(kept: &Kept, key: &str, from: Option<i64>, now: i64) -> Result<S
 /// Run `edit` on the overrides file's text under its lock and write what it returns, less the
 /// windows ended by now. Err is the lock held past its wait, an unwritable file, or the edit's own
 /// error, after which the file is as it was.
-pub fn write(paths: &Paths, edit: impl FnOnce(&str) -> Result<String, String>) -> Result<(), String> {
+pub fn write(
+    paths: &Paths,
+    edit: impl FnOnce(&str) -> Result<String, String>,
+) -> Result<(), String> {
     let file = &paths.overrides;
     if let Some(d) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(d).map_err(|e| format!("cannot make {}: {e}", d.display()))?;
@@ -161,7 +168,64 @@ pub fn write(paths: &Paths, edit: impl FnOnce(&str) -> Result<String, String>) -
     };
     let text = std::fs::read_to_string(file).unwrap_or_default();
     let out = live_rows(&edit(&text)?, paths.now as f64);
-    replace_private(file, out.as_bytes()).map_err(|e| format!("cannot write {}: {e}", file.display()))
+    replace_private(file, out.as_bytes())
+        .map_err(|e| format!("cannot write {}: {e}", file.display()))
+}
+
+/// A string as a JSON string, for a record written in its own key order.
+fn js(s: &str) -> String {
+    Value::from(s).to_string()
+}
+
+/// `tonumber` of a non-empty field, else null.
+fn jn(s: &str) -> Result<String, String> {
+    if s.is_empty() {
+        return Ok("null".into());
+    }
+    s.parse::<serde_json::Number>()
+        .map(|n| n.to_string())
+        .map_err(|_| format!("'{s}' is not a number for the settings history"))
+}
+
+fn append(file: &Path, line: &str) -> Result<(), String> {
+    use std::io::Write;
+    if let Some(d) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(d).map_err(|e| format!("cannot make {}: {e}", d.display()))?;
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file)
+        .and_then(|mut f| f.write_all(format!("{line}\n").as_bytes()))
+        .map_err(|e| format!("cannot append to {}: {e}", file.display()))
+}
+
+/// One line appended to the history, the record `settings history` reads: OP is set, end or refused;
+/// an empty VALUE, FROM or UNTIL is null.
+pub fn log(
+    paths: &Paths,
+    op: &str,
+    key: &str,
+    value: &str,
+    from: &str,
+    until: &str,
+    by: &str,
+) -> Result<(), String> {
+    let value = if value.is_empty() {
+        "null".into()
+    } else {
+        js(value)
+    };
+    let line = format!(
+        "{{\"at\":{},\"op\":{},\"key\":{},\"value\":{value},\"from\":{},\"until\":{},\"by\":{}}}",
+        paths.now,
+        js(op),
+        js(key),
+        jn(from)?,
+        jn(until)?,
+        js(by)
+    );
+    append(&paths.history(), &line)
 }
 
 #[cfg(test)]
@@ -182,13 +246,19 @@ mod tests {
     #[test]
     fn a_standing_set_replaces_the_last_one_and_keeps_windows() {
         let k = kept("a|1|5||h\na|2|5|99|h\n", "a");
-        assert_eq!(put_standing(&k, "a", "3", 10, "hand"), "a|2|5|99|h\na|3|10||hand\n");
+        assert_eq!(
+            put_standing(&k, "a", "3", 10, "hand"),
+            "a|2|5|99|h\na|3|10||hand\n"
+        );
     }
 
     #[test]
     fn a_window_that_overlaps_a_live_one_is_refused_and_one_after_it_is_not() {
         let k = kept("a|1|10|20|h\n", "a");
-        assert_eq!(put_window(&k, "a", "2", (15, 25), 5, "x"), Err(Row::parse("a|1|10|20|h")));
+        assert_eq!(
+            put_window(&k, "a", "2", (15, 25), 5, "x"),
+            Err(Row::parse("a|1|10|20|h"))
+        );
         assert_eq!(
             put_window(&k, "a", "2", (20, 25), 5, "x").unwrap(),
             "a|1|10|20|h\na|2|20|25|x\n"

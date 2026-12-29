@@ -153,7 +153,7 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `.local/src/tmux` | `editor.sh`, `notes-find.sh`, `recent.sh`, `refs.sh`, `sessionizer.sh`, `status-autohide.sh`, `tags.sh`, `window-name.sh` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/bin` | `agentctl` | Rust: kblab fronts the runners and agentctl is retired | ar-10162 | dispatch |
 | `.local/bin` | `agentctl-release-cut` | Rust: plans, routes and cuts over the board lines notes-cli owns | outbox: the inbox runners, wave-roll and release-cut in Rust | dispatch |
-| `.local/bin` | `fleet-assess`, `fleet-lease`, `machine-mode`, `settings` | Rust: lease election, the dispatch gate verdict, the start-rate mode and typed settings | outbox: fleet-lease, fleet-assess, machine-mode and settings logic in Rust | dispatch |
+| `.local/bin` | `fleet-assess`, `fleet-lease` | Rust: lease election and the dispatch gate verdict | outbox: fleet-lease, fleet-assess, machine-mode and settings logic in Rust | dispatch |
 | `.local/bin` | `research-pick` | Rust: a scout that ranks facets and files board rows | outbox: the board scouts in Rust | dispatch |
 | `.local/bin` | `store-sync` | Rust: merge and renumber rules over queue item files | outbox: store-sync's merge and renumber logic in Rust | dispatch |
 | `.local/bin` | `agentctl-inbox-plan`, `agentctl-inbox-triage`, `agentctl-wave-roll` | Rust: plans, routes and cuts over the board lines notes-cli owns | outbox: the inbox runners, wave-roll and release-cut in Rust | notes |

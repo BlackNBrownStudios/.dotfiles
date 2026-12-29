@@ -255,11 +255,16 @@ mod tests {
     fn the_shipped_hours_cover_every_minute_once_with_listed_modes() {
         for r in rows(HOURS) {
             let mode = r.split('|').nth(2).unwrap_or("");
-            assert!(row_of(MODES, mode).is_some_and(|m| m.split('|').next() == Some(mode)), "{r}");
+            assert!(
+                row_of(MODES, mode).is_some_and(|m| m.split('|').next() == Some(mode)),
+                "{r}"
+            );
         }
         for m in 0..24 * 60 {
             let t = format!("{:02}:{:02}", m / 60, m % 60);
-            let n = rows(HOURS).filter(|r| hhmm_in(&t, r.split('|').nth(1).unwrap())).count();
+            let n = rows(HOURS)
+                .filter(|r| hhmm_in(&t, r.split('|').nth(1).unwrap()))
+                .count();
             assert_eq!(n, 1, "{t} is in {n} parts");
         }
     }

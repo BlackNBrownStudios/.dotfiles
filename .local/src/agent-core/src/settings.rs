@@ -14,7 +14,8 @@ mod ops;
 mod ordered;
 pub mod promote;
 pub mod write;
-pub use ops::{agent_session, live_rows, log, stale, AGENT_ENV};
+pub use ops::{agent_session, live_rows, stale, AGENT_ENV};
+pub use write::log;
 
 use crate::{digits, truthy};
 use serde_json::Value;

@@ -67,17 +67,33 @@ fn line(r: &Value, all: bool) -> Option<String> {
         s(r, "until"),
         s(r, "by"),
     );
-    let k = if all { format!("{} ", s(r, "key")) } else { String::new() };
+    let k = if all {
+        format!("{} ", s(r, "key"))
+    } else {
+        String::new()
+    };
     let when = at(&t);
     Some(match op.as_str() {
-        "set" if !u.is_empty() => format!("{when}  {k}set {v} from {} until {}, by {by}", at(&f), at(&u)),
+        "set" if !u.is_empty() => format!(
+            "{when}  {k}set {v} from {} until {}, by {by}",
+            at(&f),
+            at(&u)
+        ),
         "set" => format!("{when}  {k}set {v} standing, by {by}"),
         "end" => {
-            let of = if f.is_empty() { String::new() } else { format!(" of the window from {}", at(&f)) };
+            let of = if f.is_empty() {
+                String::new()
+            } else {
+                format!(" of the window from {}", at(&f))
+            };
             format!("{when}  {k}end{of}, by {by}")
         }
         "refused" => {
-            let what = if v.is_empty() { "end".to_string() } else { format!("set {v}") };
+            let what = if v.is_empty() {
+                "end".to_string()
+            } else {
+                format!("set {v}")
+            };
             format!("{when}  {k}refused {what}, by {by}")
         }
         _ => return None,

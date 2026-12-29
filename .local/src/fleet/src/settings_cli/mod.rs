@@ -106,9 +106,8 @@ impl Cx {
 
     /// The registry read, or the line naming it.
     pub(crate) fn ready(&self) -> Result<Settings, Stop> {
-        Settings::load(self.paths.clone()).map_err(|_| {
-            Stop::Die(format!("cannot read the settings registry {}", self.reg()))
-        })
+        Settings::load(self.paths.clone())
+            .map_err(|_| Stop::Die(format!("cannot read the settings registry {}", self.reg())))
     }
 
     /// The registry read, with KEY a setting in it.
@@ -134,7 +133,8 @@ impl Cx {
     /// pid, this tool's parent, the same test as audit_append in lib/audit.sh) that carries no agent
     /// session (kblab uses that runner too, and leaves its caller's session ids on), else hand.
     pub(crate) fn actor() -> String {
-        let audited = crate::var("AGENT_AUDITED") == std::os::unix::process::parent_id().to_string();
+        let audited =
+            crate::var("AGENT_AUDITED") == std::os::unix::process::parent_id().to_string();
         if audited && settings::agent_session().is_none() {
             "agent-web".into()
         } else {
@@ -209,7 +209,9 @@ impl Cx {
     }
 
     fn set(&self, rest: &[&str]) -> Done {
-        let [key, value, opts @ ..] = rest else { return Err(Stop::Usage) };
+        let [key, value, opts @ ..] = rest else {
+            return Err(Stop::Usage);
+        };
         let [from, until, dur, ask] = set_flags(opts)?;
         let s = self.known(key)?;
         let mut by = Self::actor();
@@ -229,13 +231,29 @@ impl Cx {
             if let Some(why) = s.needs_end(key, value) {
                 return die(why); // gate: settings-raise-needs-end
             }
-            self.write(|t| Ok(w::put_standing(&self.kept(&s, t, key), key, value, now, &by)))?;
+            self.write(|t| {
+                Ok(w::put_standing(
+                    &self.kept(&s, t, key),
+                    key,
+                    value,
+                    now,
+                    &by,
+                ))
+            })?;
             self.log("set", key, value, &now.to_string(), "", &by);
             println!("{key}: {value}, standing, until settings end {key}");
             return Ok(0);
         }
-        let from = if from.is_empty() { now } else { Self::epoch(from)? };
-        let until = if dur.is_empty() { Self::epoch(until)? } else { from + seconds_of(dur)? };
+        let from = if from.is_empty() {
+            now
+        } else {
+            Self::epoch(from)?
+        };
+        let until = if dur.is_empty() {
+            Self::epoch(until)?
+        } else {
+            from + seconds_of(dur)?
+        };
         window_fits((from, until), now, s.window_max_days(), &self.reg()).map_err(Stop::Die)?;
         self.write(|t| {
             w::put_window(&self.kept(&s, t, key), key, value, (from, until), now, &by).map_err(|r| {
@@ -303,7 +321,10 @@ impl Cx {
         self.log("end", key, "", &f, "", &by);
         let s = self.ready()?;
         let v = s.get(key).unwrap_or_default();
-        println!("{key}: {v} now ({})", source_text(&s.source(key).unwrap_or_default()));
+        println!(
+            "{key}: {v} now ({})",
+            source_text(&s.source(key).unwrap_or_default())
+        );
         Ok(0)
     }
 
@@ -339,7 +360,9 @@ impl Cx {
         let max = crate::core_cli::settings::stale_days().map_err(|e| Stop::Die(e.into()))?;
         let reg = Settings::load(self.paths.clone()).ok();
         let now = self.now as f64;
-        let orphans = reg.as_ref().map_or_else(String::new, |s| s.orphans(&text, now));
+        let orphans = reg
+            .as_ref()
+            .map_or_else(String::new, |s| s.orphans(&text, now));
         let orphan = |k: &str| orphans.lines().any(|l| l.split('|').next() == Some(k));
         let mut rc = 0;
         for l in settings::stale(&text, now, max).lines() {
@@ -360,7 +383,10 @@ impl Cx {
             let (what, end) = if until.is_empty() {
                 (format!("standing since {}", at(from)), String::new())
             } else {
-                (format!("a window from {} until {}", at(from), at(until)), format!(" @{from}"))
+                (
+                    format!("a window from {} until {}", at(from), at(until)),
+                    format!(" @{from}"),
+                )
             };
             println!("{k} {v}: {what}, but {k} is not in {}, so nothing reads it; settings end {k}{end} drops it", self.reg());
             rc = 1;
@@ -378,7 +404,10 @@ impl Cx {
         match s.why(key) {
             Some(w) => print!("{w}"),
             None => {
-                let file = s.conf_file(key).filter(|f| !f.is_empty()).unwrap_or_else(|| self.reg());
+                let file = s
+                    .conf_file(key)
+                    .filter(|f| !f.is_empty())
+                    .unwrap_or_else(|| self.reg());
                 println!("{key}: no reason recorded in {file}");
             }
         }
@@ -395,7 +424,9 @@ impl Cx {
             c.next().is_some_and(|c| c.is_ascii_lowercase())
                 && c.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
                 && !id.is_empty()
-                && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
         });
         if !ok {
             return Err(Stop::Usage);
@@ -425,16 +456,23 @@ impl Cx {
     }
 
     fn kpi(&self, rest: &[&str]) -> Done {
-        let [file] = rest else { return Err(Stop::Usage) };
+        let [file] = rest else {
+            return Err(Stop::Usage);
+        };
         let s = Settings::load(self.paths.clone()).map_err(Stop::Die)?;
-        print!("{}", s.kpi_lines(std::path::Path::new(file)).map_err(Stop::Die)?);
+        print!(
+            "{}",
+            s.kpi_lines(std::path::Path::new(file)).map_err(Stop::Die)?
+        );
         Ok(0)
     }
 
     /// The live layer of GROUP, for a reader that holds its defaults: key, value, conf name, type,
     /// tab separated; exit 1, naming the row, on a malformed override of one.
     fn overrides(&self, rest: &[&str]) -> Done {
-        let [group] = rest else { return Err(Stop::Usage) };
+        let [group] = rest else {
+            return Err(Stop::Usage);
+        };
         let mut c = group.chars();
         let ok = c.next().is_some_and(|c| c.is_ascii_lowercase())
             && c.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
@@ -462,7 +500,14 @@ fn set_flags<'a>(opts: &[&'a str]) -> Result<[&'a str; 4], Stop> {
             "--from" => 0,
             "--until" => 1,
             "--for" => 2,
-            "--ask" if !val.is_empty() && val.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') => 3,
+            "--ask"
+                if !val.is_empty()
+                    && val
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') =>
+            {
+                3
+            }
             _ => return Err(Stop::Usage),
         };
         v[i] = val;
@@ -487,7 +532,9 @@ fn window_fits((from, until): (i64, i64), now: i64, days: &str, reg: &str) -> Re
         ));
     }
     if !agent_core::digits(days) {
-        return Err(format!("window_max_days is not set to a whole number in {reg}"));
+        return Err(format!(
+            "window_max_days is not set to a whole number in {reg}"
+        ));
     }
     if until - from > days.parse::<i64>().unwrap_or(0) * 86400 {
         return Err(format!("the window is longer than window_max_days ({days} days, {reg}): a forgotten one must end by itself"));
@@ -512,7 +559,9 @@ fn seconds_of(d: &str) -> Result<i64, Stop> {
 
 /// A value as one shell word: bare when it needs no quotes, else in single quotes.
 fn shell_word(v: &str) -> String {
-    if v.chars().all(|c| c.is_ascii_alphanumeric() || "_.,:/+@%=-".contains(c)) {
+    if v.chars()
+        .all(|c| c.is_ascii_alphanumeric() || "_.,:/+@%=-".contains(c))
+    {
         v.to_string()
     } else {
         crate::quoted(v)

@@ -30,7 +30,11 @@ pub(super) fn run(cx: &Cx, args: &[&str]) -> Done {
         })
         .collect();
     if lines.is_empty() {
-        let within = if group.is_empty() { String::new() } else { format!(" in group {group}") };
+        let within = if group.is_empty() {
+            String::new()
+        } else {
+            format!(" in group {group}")
+        };
         return Err(Stop::Die(format!(
             "no setting{within} in {}",
             cx.paths.registry.display()
@@ -56,8 +60,17 @@ fn col(r: &[String], i: usize) -> &str {
 }
 
 fn text_view(cx: &Cx, lines: &[String], mut rows: Vec<Vec<String>>) {
-    let dash = |s: &str| if s.is_empty() { "-".to_string() } else { s.to_string() };
-    println!("{:<40} {:<7} {:<26} {:<8} RANGE", "KEY", "VALUE", "SOURCE", "DEFAULT");
+    let dash = |s: &str| {
+        if s.is_empty() {
+            "-".to_string()
+        } else {
+            s.to_string()
+        }
+    };
+    println!(
+        "{:<40} {:<7} {:<26} {:<8} RANGE",
+        "KEY", "VALUE", "SOURCE", "DEFAULT"
+    );
     for l in lines {
         let f: Vec<&str> = l.split(US).collect();
         let g = |i: usize| f.get(i).copied().unwrap_or("");
@@ -88,7 +101,11 @@ fn text_view(cx: &Cx, lines: &[String], mut rows: Vec<Vec<String>>) {
         } else {
             // a window shows its start as end takes it, @epoch: the minute alone does not match one
             // set from now
-            let live = if n(f) <= cx.now as f64 { ", in force" } else { "" };
+            let live = if n(f) <= cx.now as f64 {
+                ", in force"
+            } else {
+                ""
+            };
             println!(
                 "  {k} {v} from {} until {}, by {by}{live}; settings end {k} @{f}",
                 at(f),
@@ -141,7 +158,11 @@ fn setting(l: &str, m: &Value) -> Value {
     let ty = m.at("type").as_str().unwrap_or("").to_string();
     let mut src = g(2).split(' ');
     let why = g(4);
-    let why = if why.is_empty() { Value::Null } else { json::text(&why.replace('\x1e', "\n")) };
+    let why = if why.is_empty() {
+        Value::Null
+    } else {
+        json::text(&why.replace('\x1e', "\n"))
+    };
     let mut out = vec![
         ("key", json::text(g(0))),
         ("group", json::text(g(0).split('.').next().unwrap_or(""))),
@@ -152,7 +173,15 @@ fn setting(l: &str, m: &Value) -> Value {
         ("source", json::text(src.next().unwrap_or(""))),
         ("until", num(src.next().unwrap_or(""))),
     ];
-    for k in ["min", "max", "values", "scope", "reader", "description", "detail"] {
+    for k in [
+        "min",
+        "max",
+        "values",
+        "scope",
+        "reader",
+        "description",
+        "detail",
+    ] {
         out.push((k, m.at(k).clone()));
     }
     out.push(("why", why));
@@ -168,7 +197,11 @@ fn scheduled(r: &[String], now: f64, windowed: bool, m: &Value) -> Value {
     let (k, until) = (col(r, 0), num(col(r, 3)));
     let from = num(col(r, 2));
     let state = if until == Value::Null {
-        if windowed { "shadowed" } else { "in_force" }
+        if windowed {
+            "shadowed"
+        } else {
+            "in_force"
+        }
     } else if from.f() > now && from != Value::Null {
         "upcoming"
     } else {
@@ -197,24 +230,33 @@ fn json_view(cx: &Cx, lines: &[String], rows: Vec<Vec<String>>) -> Result<Value,
             ))
         })?;
     let meta = |k: &str| meta_of(&reg, k);
-    let settings: Vec<Value> = lines.iter().map(|l| setting(l, &meta(l.split(US).next().unwrap_or("")))).collect();
+    let settings: Vec<Value> = lines
+        .iter()
+        .map(|l| setting(l, &meta(l.split(US).next().unwrap_or(""))))
+        .collect();
     let windowed = |k: &str| {
         settings
             .iter()
             .any(|s| s.at("key").as_str() == Some(k) && s.at("source").as_str() == Some("window"))
     };
     let now = cx.now as f64;
-    let schedule: Vec<Value> = rows.iter().map(|r| scheduled(r, now, windowed(col(r, 0)), &meta(col(r, 0)))).collect();
+    let schedule: Vec<Value> = rows
+        .iter()
+        .map(|r| scheduled(r, now, windowed(col(r, 0)), &meta(col(r, 0))))
+        .collect();
     let schedule = json::sort_by(schedule, |v| {
         Value::Arr(vec![v.at("key").clone(), v.at("from").clone()])
     });
-    let stale = crate::core_cli::settings::stale_days()
-        .unwrap_or(crate::core_cli::settings::STALE_DAYS);
+    let stale =
+        crate::core_cli::settings::stale_days().unwrap_or(crate::core_cli::settings::STALE_DAYS);
     Ok(Value::obj(vec![
         ("now", Value::Num(now)),
         ("window_max_days", reg.at("window_max_days").clone()),
         ("stale_days", Value::Num(stale)),
-        ("overrides", json::text(&cx.paths.overrides.display().to_string())),
+        (
+            "overrides",
+            json::text(&cx.paths.overrides.display().to_string()),
+        ),
         ("settings", Value::Arr(settings)),
         ("schedule", Value::Arr(schedule)),
     ]))
