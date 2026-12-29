@@ -280,6 +280,46 @@ mod tests {
     }
 
     #[test]
+    fn a_close_a_line_naming_a_hold_ended_counts_in_held_and_one_naming_none_in_unserved() {
+        let line = |held: &str| {
+            [
+                r#"{"ts":"2026-12-19T10:00:00Z","runnable":0,"room":2}"#.to_string(),
+                r#"{"ts":"2026-12-19T10:05:00Z","runnable":1,"room":1}"#.to_string(),
+                format!(r#"{{"ts":"2026-12-19T10:20:00Z","runnable":2,"room":0,"held":{held}}}"#),
+            ]
+            .iter()
+            .map(|l| v(l.as_str()))
+            .collect::<Vec<Value>>()
+        };
+        let done = [v(
+            r#"{"slug":"a","started":"2026-12-19T09:00:00Z","finished":"2026-12-19T10:04:00Z"}"#,
+        )];
+        let t = at("2026-12-19T11:00:00");
+        let read = |room: &[Value]| {
+            close_start(&CloseStart {
+                t,
+                since: t - 28 * 86400,
+                ten: None,
+                look: 600.0,
+                room,
+                done: &done,
+                act: &[],
+            })
+            .to_json()
+        };
+        // a (10:04) is owed by the 10:05 line, and the 10:20 line, its picks held on route, ends it: 960
+        assert_eq!(
+            read(&line(r#""route""#)),
+            r#"{"close_to_start_p90_s":{"7d":960,"28d":960,"n":1,"held":1,"unserved":0}}"#
+        );
+        // NEGATIVE CONTROL: the same line naming no hold, as an older line, is unserved
+        assert_eq!(
+            read(&line("null")),
+            r#"{"close_to_start_p90_s":{"7d":960,"28d":960,"n":1,"held":0,"unserved":1}}"#
+        );
+    }
+
+    #[test]
     fn a_close_is_served_by_the_next_start_or_counted_to_the_line_that_ends_the_room() {
         let room: Vec<Value> = [
             r#"{"ts":"2026-12-19T10:00:00Z","runnable":0,"room":2}"#,
@@ -321,19 +361,6 @@ mod tests {
         // 10:40 line ends the room: 1260, unserved
         assert_eq!(
             close_start(&c).to_json(),
-            r#"{"close_to_start_p90_s":{"7d":1260,"28d":1260,"n":2,"held":0,"unserved":1}}"#
-        );
-        // the 10:40 line names the hold that capped its room: d counts in held, the p90 as it was
-        let mut named = room.clone();
-        named[3] = v(r#"{"ts":"2026-12-19T10:40:00Z","runnable":2,"room":0,"held":"route"}"#);
-        assert_eq!(
-            close_start(&CloseStart { room: &named, ..c }).to_json(),
-            r#"{"close_to_start_p90_s":{"7d":1260,"28d":1260,"n":2,"held":1,"unserved":0}}"#
-        );
-        // NEGATIVE CONTROL: the same line with no hold named is unserved
-        named[3] = v(r#"{"ts":"2026-12-19T10:40:00Z","runnable":2,"room":0,"held":null}"#);
-        assert_eq!(
-            close_start(&CloseStart { room: &named, ..c }).to_json(),
             r#"{"close_to_start_p90_s":{"7d":1260,"28d":1260,"n":2,"held":0,"unserved":1}}"#
         );
         let short = CloseStart {

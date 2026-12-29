@@ -115,8 +115,7 @@ start_items() {
   done
   # No item it tried had a source with room it may run on: held, so BLOCKED, naming what it tried.
   if [ "$n" -eq 0 ] && [ "$taken" -eq 0 ] && [ "$unrouted" = 1 ] && [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" = 00 ]; then
-    why="${NO_ROOM:+$NO_ROOM, and }no queue item has a source with room it may run on: $(no_route_list)"
-    room_hold "$why"; settle BLOCKED "$why"
+    why="${NO_ROOM:+$NO_ROOM, and }no queue item has a source with room it may run on: $(no_route_list)"; room_held=$why; settle BLOCKED "$why"
     return 0
   fi
   # Every item this pass picked was started by someone else, or held after the pick (late_held, slot_held, start_item_done):
@@ -128,9 +127,8 @@ start_items() {
     [ "$slot_held" -eq 0 ] || why+="${why:+, and }$slot_held queue item(s) this pass picked wait for a free worktree slot"
     if [ -z "$why" ]; then why="another start took the $taken queue item(s) this pass picked"
     elif [ "$other" -gt 0 ]; then why+=", and another start took $other"; fi
-    room_hold "$why"
     # A full slot pool is a fault for wt gc to clear, so it is BLOCKED (amber) as pick_stop settles a pick it holds, never a green NOOP.
-    if [ "$slot_held" -eq 0 ]; then settle NOOP "$why"; else held_settle "$why"; fi
+    room_held=$why; if [ "$slot_held" -eq 0 ]; then settle NOOP "$why"; else held_settle "$why"; fi   # room_flush names it
   fi
   [ "$n" -gt 0 ] && [ -n "$items" ] || return 0
   # A limit, not the machine, stopped the pass: say which, so the human can raise it (headroom).
@@ -250,8 +248,7 @@ pick_stop() {
   local act why
   IFS=$'\x1f' read -r act why < <(printf '%s\n' "${NO_ROUTE[@]}" | dispatch_store pick-stop --why "$PICK_WHY" --started "$n" \
     --unrouted "${unrouted:-0}" --no-room "${NO_ROOM:-}" --quiet "${FLOOR_QUIET:-0}" --full "$PICK_FULL" --falls "${HELD_FALLS_THROUGH:-0}")
-  room_hold "${why:-$PICK_WHY}"
-  case $act in
+  room_held=${why:-$PICK_WHY}; case $act in   # what held the room read's picks (room_flush)
     say) say "$why" ;;
     noop) settle NOOP "$why" ;;
     checkout) CHECKOUT_HELD=$why; say "$why" ;;

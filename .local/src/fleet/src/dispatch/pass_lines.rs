@@ -118,7 +118,7 @@ fn pass_record(c: &Call) -> Result<i32, String> {
     Ok(said(c, &file, wrote))
 }
 
-/// The kinds of hold a read's picks name (pass.sh room_hold: pick_stop's why, held.rs `why`'s lead, or
+/// The kinds of hold a read's picks name (pass.sh room_held: pick_stop's why, held.rs `why`'s lead, or
 /// start_items' own), each with the word room.jsonl's `held` writes for it; the first a reason holds
 /// wins, so the route clause pick_stop leads with comes before the pick's own lead.
 const HOLDS: &[(&str, &str)] = &[
