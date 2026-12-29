@@ -66,6 +66,11 @@ pub fn spend_badge() -> String {
 pub const UNPRICED: &str =
     "no snapshot in this window allocates dollars to this cut yet: calls and tokens only";
 
+/// What the direct figure covers and what it cannot, on both surfaces (the pool is a Burn row). opencode's
+/// own DB prices a `lazer/*` session and the nightly snapshot carries it; a direct call from
+/// anything else (a curl probe, another machine) reaches Lazer with no record here.
+pub const DIRECT_NOTE: &str = "opencode lazer/*, nightly; other direct use unseen";
+
 /// One `fleet-bench models --json` row: a model on a run type, and how its queue items went.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -195,6 +200,7 @@ pub struct Direct {
     pub usd: f64,
     /// Sessions that used tokens on a model opencode has no price for: spend unknown, never $0.
     pub unpriced: usize,
+    pub note: &'static str,
 }
 
 /// `now` as a local date in `fmt`: the snapshots are named by local day.
@@ -229,6 +235,7 @@ pub fn direct(days: &[crate::spend_history::Day], now: i64) -> Direct {
         // a fold from 0.0 above, not `sum`: an empty f64 sum is -0.0, which prints as $-0.00
         usd,
         unpriced: unpriced.difference(&priced).count(),
+        note: DIRECT_NOTE,
     }
 }
 

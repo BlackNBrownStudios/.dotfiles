@@ -174,6 +174,16 @@ fn as_of(b: &Board) -> Part {
     Part::Line { runs }
 }
 
+/// What direct Lazer use cannot see, after the unpriced sessions it counts.
+fn direct_sub(d: &super::Direct) -> Vec<Run> {
+    let mut sub = vec![];
+    if d.unpriced > 0 {
+        sub.push(Run::new(&format!("+{} unpriced", d.unpriced), Tone::Warn));
+    }
+    sub.push(Run::new(d.note, Tone::Dim));
+    sub
+}
+
 /// The 24h fleet figure, the window tiles and direct Lazer use, then what each source says.
 fn totals(b: &Board) -> Vec<Part> {
     let mut tiles = vec![fleet_tile(b)];
@@ -184,7 +194,9 @@ fn totals(b: &Board) -> Vec<Part> {
                 warn(format!("no nightly day in {}", t.window)),
             )
         } else {
-            (usd_opt(Some(t.usd)), vec![])
+            let to = t.through.get(5..).unwrap_or(&t.through);
+            let cover = format!("{}d to {to}", t.days);
+            (usd_opt(Some(t.usd)), vec![Run::new(&cover, Tone::Dim)])
         };
         tiles.push(Tile {
             label: Shown::name(&format!("{} {}", crate::vocab::tile("spend"), t.window)),
@@ -198,13 +210,13 @@ fn totals(b: &Board) -> Vec<Part> {
         label: Shown::name(crate::vocab::tile("lazer_direct")),
         value: Shown::name(&usd_opt(Some(d.usd))),
         hue: "c3",
-        sub: if d.unpriced > 0 {
-            warn(format!("+{} unpriced", d.unpriced))
-        } else {
-            vec![]
-        },
+        sub: direct_sub(d),
     });
-    let mut out = vec![Part::Tiles { tiles }, as_of(b)];
+    let mut out = vec![
+        Part::Tiles { tiles },
+        Part::line(b.totals_note, Tone::Dim),
+        as_of(b),
+    ];
     out.extend(warn_lines(&b.errors));
     out
 }

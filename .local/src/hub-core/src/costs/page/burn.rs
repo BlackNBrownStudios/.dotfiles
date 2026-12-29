@@ -10,7 +10,12 @@ pub(super) fn burn(b: &Board) -> Built {
         hotkey: None,
         phone_shut: true,
     });
-    if u.accounts.is_empty() {
+    // A filter that matches nothing keeps the table and its search bar, so it can be cleared.
+    let none = u
+        .table
+        .as_ref()
+        .map_or(u.accounts.is_empty(), |t| t.total == 0);
+    if none {
         return (
             head("Burn", Tone::Dim, Some(u.no_data.full()), fold),
             vec![],

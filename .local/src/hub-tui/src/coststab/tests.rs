@@ -1162,3 +1162,28 @@ fn a_link_names_the_cut_window_and_query() {
         ("project", "30d", "harness:codex")
     );
 }
+
+#[test]
+fn a_burn_filter_that_matches_nothing_keeps_the_table_so_its_search_can_be_cleared() {
+    let c = burning();
+    let mut b = on("limits").board(&c);
+    let q = hub_core::table::Keys {
+        q: "kind:nothing",
+        ..Default::default()
+    };
+    b.burn.view(q, layout::FOLD_ROWS);
+    assert!(b.burn.accounts.is_empty(), "the filter matches no source");
+    let page = hub_core::costs::page_of(&b, &Default::default(), &["burn"]);
+    let parts = &page[0].parts;
+    assert!(
+        parts
+            .iter()
+            .any(|p| matches!(p, hub_core::view::Part::Table(t) if t.id == "costs-burn")),
+        "{parts:?}"
+    );
+    // negative control: with no source at all the head says so and draws no table
+    b.burn.accounts.clear();
+    b.burn.table = None;
+    let page = hub_core::costs::page_of(&b, &Default::default(), &["burn"]);
+    assert!(page[0].parts.is_empty());
+}
