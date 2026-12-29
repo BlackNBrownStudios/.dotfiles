@@ -423,7 +423,7 @@ plans_orphaned() {
   _pp_store plan-orphaned <<<"$unheld"
 }
 
-# plan_tick_taken < <plans_orphaned lines> -> a line for each open phase ticked because every row it takes closed done
+# plan_tick_taken < <plans_orphaned lines> -> a line for each open phase ticked because every row it takes, or its own row, closed done, or deferred because its own row was dropped
 # (crate::queue::plantick tick_taken: the proof, the one board read, why). Fails when the board cannot be read.
 plan_tick_taken() { plan_store_ready || return 2; _pp_store plan-tick-taken; }
 

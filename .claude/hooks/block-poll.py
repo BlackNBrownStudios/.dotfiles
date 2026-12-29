@@ -48,6 +48,8 @@ BREAK = re.compile(SEP + r"(break|exit)" + END)
 SHELL_C = re.compile(SEP + r"(?:ba|z|da|k)?sh(?:\s+-\S+)*\s+-[a-z]*c\s*$")
 TASK_OUTPUT = re.compile(r"""([^\s'"]*/tasks/([\w.-]+)\.output)""")
 WRAPPER = re.compile(SEP + r"(?:eval|ssh|watch|xargs|su|parallel|pkexec)(?:\s[^;&|(\n]*)?$")
+# a tmux verb whose quoted argument a pane runs or types: send-keys keys, a new window, split or respawn command
+TMUX_RUN = re.compile(SEP + r"tmux\s(?:[^;&|(\n]*\s)?(?:send-keys|send|new-window|neww|split-window|splitw|respawn-pane|respawnp|respawn-window|respawnw|new-session|new)(?:\s[^;&|(\n]*)?$")
 # a pgrep or pidwait on the full command line (-f, --full), unless -x/--exact pins it to one whole line
 PGREP_F = re.compile(r"(?:^|[;&|(){}\s`])(?:pgrep|pidwait)(?![^;&|\n]*?\s(?:-[A-Za-z]*x|--exact))\s"
                      r"(?:[^;&|\n]*?\s)?(?:-[A-Za-z]*f[A-Za-z]*|--full)" + END)
@@ -145,12 +147,16 @@ def strip_heredocs(cmd):
 PLAIN_WORD = re.compile(r"[A-Za-z0-9_.,:@%+=-]+")
 
 
-def code_texts(cmd, guard=False, keep_words=False):
+def code_texts(cmd, guard=False, keep_words=False, panes=False):
     """The command with quoted text blanked, plus each `-c '<payload>'`, recursively.
 
     guard=True is for a guard that must not miss a search: the quoted string after eval, ssh,
     watch, xargs or su is code too, and an unterminated quote stays visible instead of
     swallowing the rest of the command.
+
+    panes=True (with guard) also reads the quoted string after a tmux send-keys, new-window,
+    split-window, respawn-pane or new-session as code, which the pane runs or types; off by
+    default, since a nudge typed into a peer's pane is prose that names forms it must not run.
 
     keep_words=True also leaves a quoted string that is one plain word as that bare word, which
     is what the shell passes (a quoted kill target is the bare one); a row sees it. A string with
@@ -177,8 +183,8 @@ def code_texts(cmd, guard=False, keep_words=False):
                 i = j + 1
                 continue
             prefix = "".join(out)
-            if SHELL_C.search(prefix) or (guard and WRAPPER.search(prefix)):
-                texts.extend(code_texts("".join(body), guard, keep_words))
+            if SHELL_C.search(prefix) or (guard and (WRAPPER.search(prefix) or (panes and TMUX_RUN.search(prefix)))):
+                texts.extend(code_texts("".join(body), guard, keep_words, panes))
                 out.append(" Q ")
             elif keep_words and PLAIN_WORD.fullmatch(cmd[i + 1 : j]):
                 out.append(cmd[i + 1 : j])
