@@ -2,7 +2,8 @@
 //! number will do, because mqtt2prom keeps nothing else. What could not be read is left out, so a
 //! chip reads - and never 0; only an unreadable queue fails the verb.
 //!
-//! `--room` prints the run units alone (`units_max`), from the headroom file: fleet-bench wants the slot count,
+//! `--room` prints the fleet's slot count alone (`room_slots`, headroom's `fleet_max`: the live sessions plus every free
+//! run unit, this machine's and the placed workers'), from the headroom file: fleet-bench wants the slot count,
 //! not the queue, board and log reads behind the rest, which took 2.4 s of its read (ar-1737).
 //! `--kick` is kick.rs. The starved verdict is not here: the queue-starved watch publishes it, and
 //! computing it again made stats take 18 s of the publisher's lock (ar-2310). Its record is read.
@@ -56,19 +57,8 @@ pub fn room() -> String {
         });
         headroom(&Path::new(&state).join("agentctl/dispatch"))
     };
-    Value::obj(hr.map(|h| ("room_slots", slots(&h))).into_iter().collect()).to_json()
-}
-
-/// The run units the whole fleet holds: the holder's own (`units_max`) plus each worker's (`hosts`).
-fn slots(hr: &Value) -> Value {
-    let Some(own) = hr.at("units_max").as_f64() else {
-        return Value::Null;
-    };
-    let workers: f64 = match hr.at("hosts") {
-        Value::Obj(h) => h.iter().filter_map(|(_, n)| n.as_f64()).sum(),
-        _ => 0.0,
-    };
-    Value::Num(own + workers)
+    let slots = |h: Value| ("room_slots", h.at("fleet_max").clone());
+    Value::obj(hr.map(slots).into_iter().collect()).to_json()
 }
 
 /// The queue's flow by the hour, from `notes log --steps`: arrivals at queued, running and done over
@@ -448,15 +438,6 @@ mod tests {
             obj(runnable(&q, 1000, 2.0).unwrap()),
             r#"{"state":3,"runnable":3,"runnable_urgent":1,"runnable_high":1,"oldest_runnable_s":900,"oldest_urgent_s":900,"oldest_high_s":600}"#
         );
-    }
-
-    #[test]
-    fn the_slots_are_the_holders_units_and_every_workers() {
-        let n = |s: &str| slots(&js(s)).to_json();
-        assert_eq!(n(r#"{"units_max":60,"hosts":{"w1":48,"w2":6}}"#), "114");
-        assert_eq!(n(r#"{"units_max":60,"hosts":{}}"#), "60");
-        assert_eq!(n(r#"{"units_max":4}"#), "4");
-        assert_eq!(n(r#"{"hosts":{"w1":48}}"#), "null");
     }
 
     #[test]

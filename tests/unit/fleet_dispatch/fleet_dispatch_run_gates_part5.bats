@@ -20,7 +20,7 @@ load 'common'
   run dispatch_stats
   assert_equal "$(jq -r .could_start <<<"$output")" 0
   assert_equal "$(jq -c '[.room_live_runs, .room_units_max, .room_live_hand, .room_held_pace, .room_held_machine, .room_total_live, .room_load_at_hold]' <<<"$output")" '[0,1,0,0,0,0,null]'
-  # stats --room is the slot count alone (ar-1737): the same number, with no queue or board read behind it
+  # stats --room is the slot count alone (ar-1737): the fleet's, 0 live sessions plus the 1 free unit, with no queue or board read behind it
   run dispatch_stats --room
   assert_equal "$output" '{"room_slots":1}'
   touch -d '-46 minutes' "$FLEET_DISPATCH_DIR/headroom.json"
@@ -38,8 +38,8 @@ load 'common'
   local pushed="$XDG_STATE_HOME/agentctl/dispatch/headroom.json"
   mkdir -p "$FLEET_DISPATCH_DIR" "${pushed%/*}"
   # This machine's own snapshot is its last tenure's: a worker never reads it.
-  echo '{"units_max":9}' > "$FLEET_DISPATCH_DIR/headroom.json"
-  echo '{"units_max":4,"hosts":{"cachyos-x8664-main":3}}' > "$pushed"
+  echo '{"fleet_max":9}' > "$FLEET_DISPATCH_DIR/headroom.json"
+  echo '{"fleet_max":7}' > "$pushed"
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
   assert_success
   assert_output '{"room_slots":7}'

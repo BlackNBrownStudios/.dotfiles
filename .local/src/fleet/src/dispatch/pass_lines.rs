@@ -125,6 +125,13 @@ fn pass_record(c: &Call) -> Result<i32, String> {
 fn room_line(read: &str, picks: &str) -> Option<Value> {
     let f: Vec<&str> = read.split_whitespace().collect();
     let num = |i: usize| f.get(i)?.parse::<u32>().ok().map(f64::from);
+    // A read its launches emptied (room null) is no read of the room, so its free units are null too (ready.rs last_room).
+    let free = num(4)?;
+    let free = if *f.get(2)? == "null" {
+        Value::Null
+    } else {
+        Value::Num(free)
+    };
     let room = match *f.get(2)? {
         "null" => Value::Null,
         _ => match (num(2)?, picks) {
@@ -139,7 +146,7 @@ fn room_line(read: &str, picks: &str) -> Option<Value> {
         ("runnable", Value::Num(num(1)?)),
         ("room", room),
         ("live", Value::Num(num(3)?)),
-        ("free", Value::Num(num(4)?)),
+        ("free", free),
         ("wake", num(5).map_or(Value::Null, Value::Num)),
     ]))
 }
@@ -284,7 +291,10 @@ mod tests {
         assert_eq!(line("1000 4 3 7 9 990", "0"), want("0", "990"));
         // NEGATIVE CONTROL: a read a fault stopped owes what fit, and one its launches emptied stays null
         assert_eq!(line("1000 4 3 7 9", "null"), want("3", "null"));
-        assert_eq!(line("1000 4 null 7 9", "0"), want("null", "null"));
+        assert_eq!(
+            line("1000 4 null 7 9", "0"),
+            r#"{"runnable":4,"room":null,"live":7,"free":null,"wake":null}"#
+        );
         // a serve that readied nothing beside its launches is no read of the room; one with no room is
         assert_eq!(line("1000 4 3 7 9", "none"), want("null", "null"));
         assert_eq!(line("1000 4 0 7 9", "none"), want("0", "null"));

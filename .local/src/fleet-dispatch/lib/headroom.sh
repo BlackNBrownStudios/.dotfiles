@@ -56,6 +56,8 @@ headroom_now() {
     def num: if . == "" then null else tonumber end;
     {could_start: $could, level: $level,
      runnable: $runnable, live_runs: $live, live_hand: $hand, units_max: $units_max, slots_free: $own_free, room_why: $room_why, workers_free: $workers_free, hosts: $hosts,
+     # The sessions the whole fleet can run: the live ones plus every free run unit, this machine'"'"'s and the workers'"'"' (stats --room, fleet-bench'"'"'s slots).
+     fleet_max: (if $total_live == "" then null else ($total_live | tonumber) + ([$own_free, 0] | max) + $workers_free end),
      total_live: ($total_live | num), needs: ($needs | num), working: ($working | num),
      load: ($load | num), load1: ($load1 | num), load15: ($load15 | num), cpu_busy: ($busy | num), starting: $starts, load_pending: $pend, load_cap: (($max_load | tonumber) * $cores * 100 | round / 100),
      load_room: (if $load == "" or $pend == null then null else ((($max_load | tonumber) * $cores) - ($load | tonumber) - $pend) * 100 | round / 100 end),

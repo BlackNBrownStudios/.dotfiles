@@ -74,8 +74,8 @@ fn project_map() -> Value {
     board::first(&review::map_file()).unwrap_or(Value::Null)
 }
 
-/// queue_slots: how many sessions fleet-dispatch keeps live: BENCH_QUEUE_SLOTS, else the fleet's run units its
-/// last pass published (`room_slots` of the stats). "" when unread, not a whole number or zero.
+/// queue_slots: how many sessions fleet-dispatch keeps live: BENCH_QUEUE_SLOTS, else the fleet's slot count its
+/// last pass published (`room_slots` of the stats: live sessions plus every free run unit, the placed workers' too). "" when unread, not a whole number or zero.
 fn queue_slots(cache: &Cache) -> String {
     let set = std::env::var("BENCH_QUEUE_SLOTS")
         .ok()

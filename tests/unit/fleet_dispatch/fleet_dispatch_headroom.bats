@@ -185,6 +185,8 @@ load 'main'
   WORKER_MEM=$(mem_slots 2) worker '2.0 16 1 50' true
   run "$REPO_ROOT/.local/bin/fleet-dispatch" headroom --json
   assert_equal "$(jq -r '[.slots_free, .workers_free, .could_start, .held, .hosts["razer-laptop"]] | @tsv' <<<"$output")" $'0\t2\t2\t\t2'
+  # The fleet's count (stats --room, fleet-bench's slots) holds the worker's free units too, not this machine's alone.
+  assert_equal "$(jq -r '.fleet_max - .total_live' <<<"$output")" 2
 }
 
 @test "a worker's room keeps what its k3s pods book, on its agent cores; no k3s reads as before, and an unread cluster is the whole-machine check, named (ar-8155)" {

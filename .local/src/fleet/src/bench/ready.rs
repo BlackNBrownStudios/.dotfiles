@@ -23,11 +23,19 @@ pub struct Inputs<'a> {
     pub candidates: Vec<Value>,
 }
 
-/// The newest JSON line of a file; `None` when it cannot be read or its last line is no object.
-pub fn last_line(p: &Path) -> Option<Value> {
+/// The newest room.jsonl line that read the room: its `free` is a number. A read the round's own launches
+/// emptied carries a null `free` (pass_lines.rs room_line) and is skipped, so it neither ages a row nor starts the
+/// sightings over. `None` when the file cannot be read or its newest non-blank line is no object.
+pub fn last_room(p: &Path) -> Option<Value> {
     let text = fs::read_to_string(p).ok()?;
-    let line = text.lines().rev().find(|l| !l.trim().is_empty())?;
-    json::parse(line).filter(|v| matches!(v, Value::Obj(_)))
+    let mut lines = text.lines().rev().filter(|l| !l.trim().is_empty());
+    let obj = |l: &str| json::parse(l).filter(|v| matches!(v, Value::Obj(_)));
+    let newest = obj(lines.next()?)?;
+    let read = |v: &Value| v.at("free").as_f64().is_some();
+    if read(&newest) {
+        return Some(newest);
+    }
+    lines.filter_map(obj).find(read)
 }
 
 /// Whether the file at `p` was last written less than `gap` seconds before `now`. Row-state
@@ -210,14 +218,20 @@ mod tests {
     }
 
     #[test]
-    fn last_line_reads_the_newest_object() {
+    fn last_room_reads_the_newest_read_of_the_room() {
         let s = Scratch::new("ready-last");
         let f = s.0.join("room.jsonl");
-        write(&f, "{\"live\":1}\n{\"live\":2}\n\n");
-        assert_eq!(last_line(&f).unwrap().at("live").as_f64(), Some(2.0));
-        write(&f, "{\"live\":1}\nnot json\n");
-        assert!(last_line(&f).is_none());
-        assert!(last_line(&s.0.join("none")).is_none());
+        write(&f, "{\"live\":1,\"free\":0}\n{\"live\":2,\"free\":3}\n\n");
+        assert_eq!(last_room(&f).unwrap().at("live").as_f64(), Some(2.0));
+        // a read its launches emptied (free null) is no read of the room: the one before it stands
+        write(&f, "{\"live\":1,\"free\":3}\n{\"live\":2,\"free\":null}\n");
+        assert_eq!(last_room(&f).unwrap().at("live").as_f64(), Some(1.0));
+        // NEGATIVE CONTROL: a read with no unit free is a read, so it is the one returned
+        write(&f, "{\"live\":1,\"free\":3}\n{\"live\":2,\"free\":0}\n");
+        assert_eq!(last_room(&f).unwrap().at("free").as_f64(), Some(0.0));
+        write(&f, "{\"live\":1,\"free\":1}\nnot json\n");
+        assert!(last_room(&f).is_none());
+        assert!(last_room(&s.0.join("none")).is_none());
     }
 
     #[test]
