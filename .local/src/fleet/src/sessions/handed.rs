@@ -352,24 +352,26 @@ mod tests {
         assert_eq!(own(&c), None);
     }
 
+    /// pr_owner over the `pr` field, with no own slugs.
+    fn owner(q: &str, clone: &str, xr: &str, pr: &str, sid: &str, me: &str) -> Option<String> {
+        let o = Owner {
+            clone,
+            xr,
+            pr,
+            fields: "pr",
+            own: "-",
+            sid,
+            me,
+        };
+        pr_owner(q, &o)
+    }
+
     /// ar-5184: an open item whose pr: lists <repo>#<pr>, the repo the clone's origin (any case) or a sibling repo's.
     #[test]
     fn an_open_pr_another_open_item_names_in_its_pr_is_handed_to_it_done_naming_the_item_close_self_now(
     ) {
         let s = Scratch::new("handed-pr-owner");
         let clone = super::super::fills::tests::clone_of(&s.0, "c", "git@github.com:O/c.git");
-        let owner = |q: &str, clone: &str, xr: &str, pr: &str, sid: &str, me: &str| {
-            let o = Owner {
-                clone,
-                xr,
-                pr,
-                fields: "pr",
-                own: "-",
-                sid,
-                me,
-            };
-            pr_owner(q, &o)
-        };
         let q = r#"{"slug":"own","state":"done","pr":"o/c#9"}
 {"slug":"bare","state":"queued","pr":"9"}
 {"slug":"other","state":"queued","pr":"o/c#90 o/d#9"}
@@ -389,6 +391,13 @@ mod tests {
         assert_eq!(owner(&without, &clone, "-", "9", "", ""), None);
         assert_eq!(owner(q, "-", "-", "9", "", ""), None);
         assert_eq!(owner(q, &clone, "-", "-", "", ""), None);
+    }
+
+    /// ar-5184, ar-5878: the session's own running or review item, and a worker's, own nothing here.
+    #[test]
+    fn an_open_pr_this_sessions_own_item_names_is_not_handed_unless_requeued() {
+        let s = Scratch::new("handed-pr-owner-own");
+        let clone = super::super::fills::tests::clone_of(&s.0, "c", "git@github.com:O/c.git");
         // an item running or in review in this session is its own; a queued one that last ran here was
         // requeued and owns the PR, and a stateless row stops nothing
         let mine = r#"{"slug":"x"}

@@ -893,6 +893,12 @@ fn an_idle_clean_lander_is_not_carried_by_its_own_pr_done_and_its_close_verdict_
         "DONE clean, nothing on the branch, its lander item ar-9624",
     );
     assert_eq!(wb(&r, &format!("'' {phase}")), "");
+}
+
+#[test]
+fn an_idle_clean_lander_is_still_held_by_dirt_a_branch_ahead_another_item_or_its_landing() {
+    let r = conf();
+    let tail = "own:ar-9624 - - - - - ar-9624";
     // negative controls: a dirty tree, a branch ahead, a non-lander item beside it, and idle under the threshold
     assert_eq!(
         b(
@@ -1000,6 +1006,11 @@ fn a_merged_side_pr_is_not_done_while_an_item_still_runs_here_every_running_item
         ),
         "DONE its worktree was removed"
     );
+}
+
+#[test]
+fn a_merged_side_pr_is_done_once_its_item_moves_on_and_every_running_item_names_the_session() {
+    let r = conf();
     // negative control: once its own item is done too (moved on), the merge is DONE
     let moved = "idle 0 0 0 30 1 0 0 1922 MERGED PASS 1 - - - - - - - 'moved:steam-beta-cut-1106 moved on (done)'";
     assert_eq!(
@@ -1050,6 +1061,12 @@ fn an_item_parked_in_review_owns_its_open_pr_the_session_is_done_and_finished_a_
         &r,
         &format!("idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - none - - - - - {rv}")
     ));
+}
+
+#[test]
+fn an_item_parked_in_review_owns_only_its_own_clean_pr_a_running_one_still_blocks() {
+    let r = conf();
+    let rv = "'review:ucp-355 pr 9'";
     // negative controls: a running item, no item, another PR than the item's, dirt, or HEAD outside the PR
     let running = "idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - 'own:ucp-355'";
     assert_eq!(b(&r, running), "STALLED PR #9 CI red");
@@ -1086,6 +1103,12 @@ fn an_item_parked_in_review_owns_its_open_pr_the_session_is_done_and_finished_a_
         ),
         "2 file(s) not on the default branch, no PR; no plan file and nothing merged"
     );
+}
+
+#[test]
+fn an_item_parked_in_review_still_blocks_behind_a_live_waiter_or_an_open_ask() {
+    let r = conf();
+    let rv = "'review:ucp-355 pr 9'";
     // a live waiter (gate or queue) keeps the open PR from being handed off: unfinished and blocked (ar-3923)
     for job in ["gate", "queue"] {
         let line = format!("idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - {job} - - {rv}");
@@ -1170,14 +1193,16 @@ fn an_open_pr_its_returned_items_gated_board_row_names_was_handed_back_to_that_r
     assert_eq!(wb(&r, &format!("'' {pass}")), "");
 }
 
+/// The canary brief a running canary item's dirty tree reads.
+fn step(slug: &str) -> String {
+    format!("canary {slug} still open: fleet-bench canary score unless one is recorded (a run that recorded none is not the one score), then fleet-dispatch canary-close {slug}; a canary opens no PR")
+}
+
 #[test]
 fn a_running_canary_with_a_dirty_tree_names_its_score_and_close_never_a_pr() {
     // ar-5878, 2026-11-30: lab agent-9 and razer agent-8 read "dirty file(s), no PR", took the shepherd's
     // open-the-PR nudge as against their canary brief, and sat STALLED 9h.
     let r = conf();
-    let step = |slug: &str| {
-        format!("canary {slug} still open: fleet-bench canary score unless one is recorded (a run that recorded none is not the one score), then fleet-dispatch canary-close {slug}; a canary opens no PR")
-    };
     let s = step("canary-x-2026w49");
     assert_eq!(
         b(
@@ -1202,6 +1227,11 @@ fn a_running_canary_with_a_dirty_tree_names_its_score_and_close_never_a_pr() {
         b(&r, "idle 0 0 0 30 1 2 0 - - - 1 - - - - - - - 'moved:canary-x-2026w49 moved on (running in lab:dotfiles-agent-8)'"),
         format!("STALLED 2 dirty file(s), {s}")
     );
+}
+
+#[test]
+fn a_running_canary_with_a_dirty_tree_names_its_score_and_close_never_a_pr_on_every_lane() {
+    let r = conf();
     // every lane's canary runs that brief: a claude lane with a model, a harness lane, and one beside a side item
     for (it, slug) in [
         ("own:canary-x-2026w50-haiku-ma", "canary-x-2026w50-haiku-ma"),
