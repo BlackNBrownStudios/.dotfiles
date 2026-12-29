@@ -90,9 +90,10 @@ pub fn subtract(c: &Ctx) -> Gate {
 pub fn deploy_cmd(c: &Ctx) -> Gate {
     match body::deploy_cmds(&c.body) {
         Ok(0) => Ok(()),
-        Ok(n) => Ok(println!(
-            "deploy-cmd: {n} After deploy: step(s), each a command"
-        )),
+        Ok(n) => {
+            println!("deploy-cmd: {n} After deploy: step(s), each a command");
+            Ok(())
+        }
         // gate: al-deploy-cmd-gate
         Err(e) => fail("deploy-cmd", e),
     }
