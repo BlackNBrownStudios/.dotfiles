@@ -492,7 +492,7 @@ local_rust_tools() {
 build_tool() {
     local rc=0
     log_info "Building $1 (cargo build --release --bin $1)..."
-    (cd "$2" && build_run '' '' cargo build --release --bin "$1") || rc=$?
+    (cd "$2" && build_run '' '' '' cargo build --release --bin "$1") || rc=$?
     case $rc in
         0) ;;
         76) log_warn "$(build_slot_why "$rc") past ${BUILD_ROOM_SECS}s: $1 and the tools after it not built; re-run with memory free." ;;
