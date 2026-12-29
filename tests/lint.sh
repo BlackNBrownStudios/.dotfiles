@@ -273,10 +273,12 @@ rule_bare_sleep() {
 # .local/{bin,lib,src} is a settings row of its tool or carries a `mechanism: <reason>` comment, and a file holds no
 # more uncovered ones than it did at the base; on the start path a time limit is measured (measured:
 # p99, tests/start-path-limits.baseline the ones before that rule), and a new limit (MAX, CAP, LIMIT, QUOTA, RESERVE,
-# SLOTS) or dispatch gate is load, cost, order or a fact; tests/lint-policy-defaults.py holds the rule. The
+# SLOTS) or dispatch gate is load, cost, order or a fact, and a limit, time or count switch something sets (else a
+# constant); tests/lint-policy-defaults.py holds the rule. The
 # base it counts against: LINT_BASE, else a pull request's merge commit's first parent (CI), else the merge base
 # with origin/main; with none (a merge queue run's shallow checkout) the count is skipped and says so, the start-path rule
-# still runs: each queue entry's PR run held its own delta to its base tip at zero or less. The planted default is the negative control.
+# still runs: each queue entry's PR run held its own delta to its base tip at zero or less. The planted default is the negative control;
+# `sets` sets the plants' switches; `marked` without it is the unset plant, which fails only for being set by nothing.
 rule_policy_defaults() {
   pd_args=(--no-base)
   [ -z "$pd_base" ] || pd_args=(--base "$pd_base")
@@ -284,14 +286,16 @@ rule_policy_defaults() {
   printf 'n="${NEW_TRIES:-10}"\n' >"$pd_plant/planted"
   printf 'n="${NEW_CAP:-10}" # mechanism: a safety cap\n' >"$pd_plant/capped"
   printf 'n="${NEW_TRIES:-10}" # mechanism: retry count\n' >"$pd_plant/marked"
+  printf 'export NEW_TRIES NEW_CAP\n' >"$pd_plant/sets"
   # The start-path plant is #5454's line: a guessed deadline under a mechanism: marker.
   mkdir -p "$pd_plant/.local/src/fleet-dispatch"
   printf 'SSH_DEADLINE=$((WORKER_PULL_SECS + 30))   # mechanism: derived\n' >"$pd_plant/.local/src/fleet-dispatch/start"
-  if tests/lint-policy-defaults.py "$pd_plant/planted" >/dev/null 2>&1 \
-    || tests/lint-policy-defaults.py "$pd_plant/capped" >/dev/null 2>&1 \
-    || ! tests/lint-policy-defaults.py "$pd_plant/marked" >/dev/null 2>&1 \
+  if tests/lint-policy-defaults.py "$pd_plant/planted" "$pd_plant/sets" >/dev/null 2>&1 \
+    || tests/lint-policy-defaults.py "$pd_plant/capped" "$pd_plant/sets" >/dev/null 2>&1 \
+    || ! tests/lint-policy-defaults.py "$pd_plant/marked" "$pd_plant/sets" >/dev/null 2>&1 \
+    || tests/lint-policy-defaults.py "$pd_plant/marked" >/dev/null 2>&1 \
     || tests/lint-policy-defaults.py --start-baseline /dev/null "$pd_plant/.local/src/fleet-dispatch/start" >/dev/null 2>&1; then
-    echo "house-rules: FAILED - the policy-default lint missed a planted default, unclassed limit or guessed start limit, or refused its marked one (tests/lint-policy-defaults.py is broken)" >&2
+    echo "house-rules: FAILED - the policy-default lint missed a planted default, unclassed limit, switch nothing sets or guessed start limit, or refused its marked one (tests/lint-policy-defaults.py is broken)" >&2
     rc=1
   elif ! tests/lint-policy-defaults.py "${pd_args[@]}"; then
     rc=1

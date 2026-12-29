@@ -63,7 +63,6 @@ pub struct Conf {
     pub build_timeout: String,
     /// build-scope's wait for room in the user slice, "" for its own.
     pub room: String,
-    pub ci_timeout: String,
     /// How often the PR is read for a conflict while a build runs.
     pub watch: Duration,
     pub search: Search,
@@ -84,7 +83,6 @@ impl Conf {
             suite_timeout: crate::var_or("AGENT_LAND_OVERLAY_SUITE_TIMEOUT", SUITE_TIMEOUT),
             build_timeout: crate::var_or("AGENT_LAND_OVERLAY_BUILD_TIMEOUT", BUILD_TIMEOUT),
             room: crate::var("AGENT_LAND_OVERLAY_ROOM_SECS"),
-            ci_timeout: crate::var_or("AGENT_LAND_OVERLAY_CI_TIMEOUT", CI_TIMEOUT),
             watch: watch_tick(),
             search: Box::new(split::item_pr),
             said: RefCell::default(),
@@ -506,20 +504,17 @@ impl<'a> Trees<'a> {
         let got = self.dir.join(format!("ci.{id}"));
         if !got.join("fleet-bin.ids").is_file() {
             let _ = std::fs::remove_dir_all(&got);
-            gh(
-                self.conf,
-                &[
-                    "run",
-                    "download",
-                    &id,
-                    "-R",
-                    &self.conf.repo,
-                    "-n",
-                    "fleet-bin",
-                    "-D",
-                    &got.display().to_string(),
-                ],
-            )
+            gh(&[
+                "run",
+                "download",
+                &id,
+                "-R",
+                &self.conf.repo,
+                "-n",
+                "fleet-bin",
+                "-D",
+                &got.display().to_string(),
+            ])
             .map_err(|e| format!("downloading run {id}'s fleet-bin: {e}"))?;
         }
         let ids = std::fs::read_to_string(got.join("fleet-bin.ids"))
@@ -696,7 +691,7 @@ fn conflict(c: &Ctx, dir: &str) -> Option<String> {
 }
 
 /// `gh ARGS` under the guard, its stdout or why it failed.
-fn gh(conf: &Conf, args: &[&str]) -> Result<String, String> {
+fn gh(args: &[&str]) -> Result<String, String> {
     #[cfg(test)]
     if let Some(r) = crate::test_util::calls::answer("gh", &crate::call::strs(args)) {
         return if r.rc == 0 {
@@ -706,7 +701,7 @@ fn gh(conf: &Conf, args: &[&str]) -> Result<String, String> {
         };
     }
     let mut cmd = Command::new("timeout");
-    super::ctx::out_or_why(cmd.arg(&conf.ci_timeout).arg("gh").args(args))
+    super::ctx::out_or_why(cmd.arg(CI_TIMEOUT).arg("gh").args(args))
 }
 
 /// Whether IDS (`fleet-bin.sh ids`: the machine, then "<input> <git id>" a line, the first the script that lists the
@@ -759,28 +754,22 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
 /// The newest tests.yml run on SHA that kept an unexpired `fleet-bin` artifact.
 fn ci_run(conf: &Conf, sha: &str) -> Option<String> {
     let repo = &conf.repo;
-    let runs = gh(
-        conf,
-        &[
-            "api",
-            &format!("repos/{repo}/actions/workflows/tests.yml/runs?head_sha={sha}&per_page=10"),
-            "--jq",
-            ".workflow_runs[].id",
-        ],
-    )
+    let runs = gh(&[
+        "api",
+        &format!("repos/{repo}/actions/workflows/tests.yml/runs?head_sha={sha}&per_page=10"),
+        "--jq",
+        ".workflow_runs[].id",
+    ])
     .ok()?;
     runs.lines()
         .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
         .find(|id| {
-            gh(
-                conf,
-                &[
-                    "api",
-                    &format!("repos/{repo}/actions/runs/{id}/artifacts?name=fleet-bin"),
-                    "--jq",
-                    ".artifacts[] | select(.expired | not) | .id",
-                ],
-            )
+            gh(&[
+                "api",
+                &format!("repos/{repo}/actions/runs/{id}/artifacts?name=fleet-bin"),
+                "--jq",
+                ".artifacts[] | select(.expired | not) | .id",
+            ])
             .is_ok_and(|a| !a.trim().is_empty())
         })
         .map(str::to_string)

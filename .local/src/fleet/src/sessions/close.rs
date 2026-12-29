@@ -919,6 +919,102 @@ mod tests {
         }
     }
 
+    /// The row's verdict as "<verdict>: <why>": a lab session, finished, quiet 90 minutes against the
+    /// 60 minute timer, nothing open, with `over`'s keys (JSON values) put over it.
+    fn verdict_of(over: &[(&str, &str)]) -> String {
+        let mut row = json::parse(
+            r#"{"bucket":"DONE","target":"lab/x-agent-1:1","idle_min":90,"age_min":300,"finished":true,"own_asks":0,"blockers":[],"labels":[],"dispatch":null,"item":null,"phases_done":null,"phases_total":null}"#,
+        )
+        .unwrap();
+        for (k, v) in over {
+            row.put(k, json::parse(v).unwrap());
+        }
+        add(&mut row, &cfg());
+        let c = row.at("close");
+        format!("{}: {}", c.at("verdict").text(), c.at("why").text())
+    }
+
+    /// 2026-12-18: the ar-8003 coordinator was closed mid-ledger. The 5dee01b6 row: DONE, its item
+    /// done, no ask of its own, quiet 66m, labels stay and coordinator.
+    #[test]
+    fn close_verdict_a_coordinators_stay_holds_its_own_item_done() {
+        let both = r#"["stay","coordinator"]"#;
+        assert_eq!(
+            verdict_of(&[("labels", both), ("idle_min", "66")]),
+            "keep: stay: kept open as the human asked, quiet 66m of 24h"
+        );
+        // Past the 24h timer the coordinator closes like any session.
+        assert_eq!(
+            verdict_of(&[("labels", both), ("idle_min", "1500"), ("age_min", "1500")]),
+            "now: quiet 1500m, nothing to land"
+        );
+        // Negative control: the same row with stay alone is released and closes on the idle timer.
+        assert_eq!(
+            verdict_of(&[("labels", r#"["stay"]"#), ("idle_min", "66")]),
+            "now: quiet 66m, nothing to land"
+        );
+    }
+
+    /// ar-10637, the dotfiles-agent-5 row (razer 2026-12-19): its validate failed and requeued p122,
+    /// quiet 41m; dispatch held p122 while it lived.
+    #[test]
+    fn close_verdict_a_done_session_whose_item_is_back_in_the_queue_closes_now_not_after_the_quiet_timer(
+    ) {
+        let item = |at: &str| format!(r#"{{"slug":"p122","is":"moved","at":"{at}"}}"#);
+        let quiet = [("idle_min", "41"), ("age_min", "41")];
+        let of = |at: &str, extra: &[(&str, &str)]| {
+            let it = item(at);
+            let mut over = vec![("item", it.as_str())];
+            over.extend_from_slice(extra);
+            verdict_of(&over)
+        };
+        assert_eq!(
+            of("queued", &quiet),
+            "now: its item p122 is back in the queue and fleet-dispatch holds it while this session lives"
+        );
+        // Negative controls: an item done or running elsewhere holds nothing back, so the quiet
+        // timer still decides.
+        assert_eq!(of("done", &quiet), "after: quiet 41m of 60m");
+        assert_eq!(of("running in hub:x", &quiet), "after: quiet 41m of 60m");
+        // A session not DONE, or with work left, keeps its earlier step.
+        assert_eq!(
+            of("queued", &[("bucket", r#""WORKING""#), ("idle_min", "2")]),
+            "keep: working"
+        );
+        assert_eq!(
+            of(
+                "queued",
+                &[("idle_min", "41"), ("blockers", r#"["2 dirty files"]"#)]
+            ),
+            "keep: land it: 2 dirty files"
+        );
+    }
+
+    /// ar-4141: a claude fleet-dispatch restore started 10 minutes ago on a conversation quiet two
+    /// hours. Its age holds it, plus the quiet the pane had when its server was last seen, never the
+    /// outage between (facts.rs reads that quiet into quiet_before_min).
+    #[test]
+    fn a_restored_pane_adds_its_quiet_before_the_reboot_to_its_age() {
+        let close = |before: &str| {
+            let mut row = json::parse(&format!(
+                r#"{{"bucket":"LANDED","idle_min":120,"age_min":10,"quiet_before_min":{before}}}"#
+            ))
+            .unwrap();
+            add(&mut row, &cfg());
+            let c = row.at("close");
+            format!("{}: {}", c.at("verdict").text(), c.at("why").text())
+        };
+        assert!(
+            close("null").ends_with(": quiet 10m of 60m"),
+            "{}",
+            close("null")
+        );
+        assert_eq!(close("90"), "now: quiet 100m, nothing to land");
+        assert!(close("5").ends_with(": quiet 15m of 60m"), "{}", close("5"));
+        // NEGATIVE CONTROL: the quiet never passes the idle minutes the transcript shows
+        assert_eq!(close("500"), "now: quiet 120m, nothing to land");
+    }
+
     #[test]
     fn a_probe_item_parks_and_names_its_watch() {
         let mut row = json::parse(

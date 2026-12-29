@@ -24,7 +24,6 @@ pub(super) fn conf(dir: &str, private: &str, root: PathBuf) -> Conf {
         suite_timeout: SUITE_TIMEOUT.into(),
         build_timeout: BUILD_TIMEOUT.into(),
         room: String::new(),
-        ci_timeout: CI_TIMEOUT.into(),
         watch: Duration::from_secs(WATCH_SECS),
         search: Box::new(|_, _| Ok(None)),
         said: RefCell::default(),

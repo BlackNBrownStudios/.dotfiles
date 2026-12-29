@@ -320,7 +320,7 @@ trainee_board_pick() { trainee_store trainee-board-pick --harness "$1" ${3:+--re
 
 # trainee_walk_env -- export what the candidate walk and the pool read over it (trainee-rows,
 # trainee-pool): call it in the subshell that runs the op, after load_gates.
-trainee_walk_env() { walk_env; export TRIAGE_SPENT_FILE TRIAGE_SPENT_STALE_MIN TRIAGE_ROUTES; }
+trainee_walk_env() { walk_env; export TRIAGE_SPENT_FILE TRIAGE_ROUTES; }
 
 # trainee_rows -> the open agent rows the floor draws from, one JSON line each in rank order, each with
 # its area and full brief (`store trainee-rows`, trainee_pool.rs).

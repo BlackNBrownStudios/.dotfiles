@@ -275,8 +275,7 @@ fn file_session(
     output: impl FnOnce() -> String,
     filed_run: Option<(PathBuf, i64)>,
 ) -> bool {
-    let conf = std::fs::read_to_string(runner_conf(runner)).unwrap_or_default();
-    if !conf.lines().any(opens_session) {
+    if !runner_opens_session(runner) {
         return false;
     }
     let JobFix {
@@ -341,6 +340,20 @@ fn ran_after(ledger: &str, runner: &str, at: i64) -> bool {
         *r.at("name") == Value::Str(runner.into())
             && r.at("started").as_f64().is_some_and(|s| s > at as f64)
     })
+}
+
+/// Whether a failed job of `runner` files its own session: its conf sets JOB_FAIL=session (file_session).
+fn runner_opens_session(runner: &str) -> bool {
+    runner_name(runner)
+        && std::fs::read_to_string(runner_conf(runner)).is_ok_and(|c| c.lines().any(opens_session))
+}
+
+/// Whether job item `it` failing files its own session, by the runner its `run:` names: the rollup
+/// leaves such a job out, since that session is its follow-up (rollup.rs ends, ar-11268).
+pub(super) fn fails_to_session(it: &Value) -> bool {
+    run_words(it)
+        .first()
+        .is_some_and(|name| runner_opens_session(name))
 }
 
 /// The conf line `JOB_FAIL=session`, quoted or bare, with nothing after it.

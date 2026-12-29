@@ -844,7 +844,7 @@ spent_asks() { agent-ask list --all | awk -F'\t' 'index($6, "Epic gm-") == 1 && 
   reconcile_epics
   # NEGATIVE CONTROL: a check still queued is no spent one
   assert_equal "$(spent_asks)" ''
-  # gm-5's check was cancelled; gm-6's closed ok with its gap live in the outbox; gm-7's was returned to its row by hand;
+  # gm-5's check was cancelled; gm-6's closed ok with its gap live in the outbox; gm-7's was returned by hand with no row to start it;
   # gm-8's ran DISPATCH_FIX_TRIES (2) times, each closed ok with no gap live
   agent-queue drop verify-gm-5-3 >/dev/null
   agent-queue move verify-gm-6-2 done --status ok >/dev/null
@@ -854,8 +854,9 @@ spent_asks() { agent-ask list --all | awk -F'\t' 'index($6, "Epic gm-") == 1 && 
   run reconcile_epics
   assert_success
   refute_output --partial 'could not ask'
-  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-8-1-t2'
-  # only the cancelled gm-5 is spent with nothing live: gm-6's gap waits, gm-7's row holds it, gm-8 has a try left
+  # gm-7's return left no row to start it and no gap live, so its next try is queued (ar-11962); gm-8 has a try left too
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | paste -sd,)" 'verify-gm-7-4-t2,verify-gm-8-1-t2'
+  # only the cancelled gm-5 is spent with nothing live: gm-6's gap waits, gm-7 and gm-8 have a try left
   assert_equal "$(spent_asks | awk '{ print $4 }')" 'gm-5'
   agent-queue move verify-gm-8-1-t2 done --status ok >/dev/null
   run reconcile_epics
@@ -879,7 +880,7 @@ spent_asks() { agent-ask list --all | awk -F'\t' 'index($6, "Epic gm-") == 1 && 
   # a gap landing raises the done count: its check is queued, and no ask
   epics_fixture '[{"name": "game", "profile": "bnb", "epics": [{"id": "gm-8", "title": "replays", "system": "ui", "open": 0, "done": 2}]}]'
   reconcile_epics
-  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-8-2'
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | paste -sd,)" 'verify-gm-7-4-t2,verify-gm-8-2'
   assert_equal "$(spent_asks | wc -l)" 2
 }
 
