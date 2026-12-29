@@ -35,6 +35,8 @@ mod matrix;
 pub(crate) mod pairs;
 mod tree;
 
+pub(crate) use matrix::unrated_ends;
+
 use super::native::conf;
 use super::{canary as can, sample, sources_read};
 use crate::call::strs;

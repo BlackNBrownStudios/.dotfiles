@@ -161,7 +161,6 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `.local/bin` | `aws-rbw-creds` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/bin` | `battlenet` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/bin` | `binks-demo` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
-| `.local/bin` | `bluesky-post` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/bin` | `boot-cause` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | telemetry |
 | `.local/bin` | `bose-audio` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/bin` | `build-run` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | dispatch |
@@ -197,7 +196,6 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `.local/bin` | `gate-test-run` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | sessions |
 | `.local/bin` | `gh` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | dispatch |
 | `.local/bin` | `gh-app` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | dispatch |
-| `.local/bin` | `gh-run-chain` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | dispatch |
 | `.local/bin` | `gh-run-wait` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | dispatch |
 | `.local/bin` | `git-credential-forgejo` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | dispatch |
 | `.local/bin` | `git-store-fsck` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | dispatch |
@@ -213,10 +211,7 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `.local/bin` | `lessons` | Rust: lessons scoring and the project registry lookups and checks over the sheets and the board | outbox: lessons, quarantine-expiry and the project registry checks in Rust | notes |
 | `.local/bin` | `machine-mode` | Rust: lease election, the dispatch gate verdict, the start-rate mode and typed settings | outbox: fleet-lease, fleet-assess, machine-mode and settings logic in Rust | dispatch |
 | `.local/bin` | `machine-role` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | notes |
-| `.local/bin` | `mastodon-post` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/bin` | `mercury-auth-probe` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
-| `.local/bin` | `mkt` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
-| `.local/bin` | `mkt-drafts` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/bin` | `notes-clickup-fetch` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/bin` | `notes-mirror-shared` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/bin` | `notes-mobile` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
@@ -224,7 +219,6 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `.local/bin` | `notes-roll` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | notes |
 | `.local/bin` | `notes-termux-bootstrap` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/bin` | `notes-version-summary` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | notes |
-| `.local/bin` | `path-trace` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | telemetry |
 | `.local/bin` | `phone-backup` | Bash: not agent system (desktop, installer, product or personal tool) | stays | none |
 | `.local/bin` | `plan-epic-answer` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | dispatch |
 | `.local/bin` | `pool-test-failures` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | telemetry |
@@ -237,7 +231,6 @@ Every bash file of the agent system has one verdict here and an owner (ar-8548, 
 | `.local/bin` | `provider-status` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | telemetry |
 | `.local/bin` | `quarantine-expiry` | Rust: lessons scoring and the project registry lookups and checks over the sheets and the board | outbox: lessons, quarantine-expiry and the project registry checks in Rust | notes |
 | `.local/bin` | `rbw-put` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | sessions |
-| `.local/bin` | `release-legacy-archive` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | telemetry |
 | `.local/bin` | `repo-layout-check` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | dispatch |
 | `.local/bin` | `research-pick` | Rust: a scout that ranks facets and files board rows | outbox: the board scouts in Rust | dispatch |
 | `.local/bin` | `rgs` | Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | stays | sessions |

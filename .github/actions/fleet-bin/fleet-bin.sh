@@ -143,7 +143,7 @@ fetch_fronts() {
       echo "::error::fleet-bin: runner ${RUNNER_NAME:-?} could not read the fronts for $(git -C "$dir" rev-parse --short HEAD) from the LAN registry $REGISTRY: $why. A runner that cannot reach the registry cannot run this job (ar-10617)."
       exit 1
     fi
-    echo "::error::fleet-bin: the registry holds no fronts for $(git -C "$dir" rev-parse --short HEAD) ($k) after $(((FRONTS_TRIES - 1) * FRONTS_EVERY_S)) s. main-fronts.yml puts them there after each merge: read its run for that commit, and rerun this job once it is green. A forced merge has none to copy; a workflow_dispatch run of tests.yml on main saves them."
+    echo "::error::fleet-bin: the registry holds no fronts for $(git -C "$dir" rev-parse --short HEAD) ($k) after $(((FRONTS_TRIES - 1) * FRONTS_EVERY_S)) s. main-fronts.yml puts them there after each merge: read its run for that commit, and rerun this job once it is green. A merge around the queue has none to copy: main-fronts.yml then starts tests.yml on main, and its run saves them."
     exit 1
   fi
   rm -f "$out"
