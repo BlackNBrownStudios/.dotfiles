@@ -177,3 +177,4 @@ fi
 [ "$conflicts" -eq 0 ] || exit 1
 [ -n "$apply" ] || [ "$changed" -eq 0 ] || exit 1
 exit 0
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: notes

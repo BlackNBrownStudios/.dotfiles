@@ -731,3 +731,4 @@ case "${1:-}" in
     overrides) shift; cmd_overrides "$@" ;;
     *) usage ;;
 esac
+# Rust or bash: Rust: lease election, the dispatch gate verdict, the start-rate mode and typed settings | carried by: outbox: fleet-lease, fleet-assess, machine-mode and settings logic in Rust | system: dispatch

@@ -57,3 +57,4 @@ progress_append() {
   fi
   printf '%s\n' "$1" >> "$PROGRESS"
 }
+# Rust or bash: Rust, `src/bench/`: the sample verbs native | carried by: hamster P253 | system: telemetry

@@ -179,7 +179,7 @@ esac
 : "${DISPATCH_HUMAN_RULES:=needs-person money prod-write compliance personal design}"   # policy rules whose skip puts an agent row on the decision sheet when the judge names a capabilities.md key, else reads shaping (skip_move)
 : "${DISPATCH_CLOSE_DECISION:=superseded by #[0-9]+|on its base at [0-9a-f]{7,40\}}"   # ERE, case-blind (the \} keeps the brace in the default; bare, it closed the expansion and the sha alternative never matched): the land brief's close reasons that cite a decision; an adopt item's close comment that matches one closes the item cancelled as done and drops its row (adopt_close_decision)
 : "${DISPATCH_CLOSE_ANSWERS:=close|drop|cancel}"   # ERE, case-blind: the answers of a cited ask that decide a close (adopt_close_decision)
-: "${DISPATCH_CLOSE_COMMENT_S:=300}"   # mechanism: how long before closedAt a PR comment may be made to be the close's own (gh pr close -c posts it a second before) (adopt_close_decision)
+DISPATCH_CLOSE_COMMENT_S=300   # mechanism: how long before closedAt a PR comment may be made to be the close's own (gh pr close -c posts it a second before) (adopt_close_decision)
 : "${DISPATCH_HUMAN_CLASSES:=knowledge external taste}"   # the decision classes of the ask policy (.config/agent-ask/policy.md "The human's") a human-rule skip may name in place of a capabilities.md key (the capability-names store op): a choice, so such a skip takes a shaping item that posts it as one ask, never a sheet line (row-state skip_move)
 # The judge's policy is its agent conf's PROMPT (agentctl-run puts it ahead of the rows); read
 # here so a policy edit re-judges rows (policy_sig), and for the rule ids a verdict may name.
@@ -244,7 +244,6 @@ LEVEL=$(machine_level)
 DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}" || exit 2
 VERDICTS="$DIR/verdicts.jsonl"
 UNOWNED_LOG="$DIR/unowned.jsonl"   # one line a real pass, {ts, board_unowned_rows, over, routed, unowned, nomove}: the KPI's per-pass record (row_state_write), which starved reads (unowned_streak)
-: "${DISPATCH_UNOWNED_KEEP:=2880}"   # the records UNOWNED_LOG keeps, 30 days of 15-minute passes # mechanism: a bound on an append-only log, not an operator choice
 AQ_EX_FINISHED=4   # agent-queue add's exit when the slug's item already finished ok (its finished_ok)
 AQ_EX_HELD=5       # agent-queue add's exit when the board took the add instead (a board-only hold)
 AQ_EX_GATED=6      # agent-queue add's exit when the board's gate or daily cap refused its row (story_refused; a --plan meets neither)
@@ -273,7 +272,7 @@ PASS_STALE_MIN=45   # a pass's headroom older than this is no answer for a hosts
 ROUND_STEPS_LOG="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/round-steps.jsonl"   # one line a start round (round_steps_say): its phase seconds and each host's launch and pull, which `stats --kick` reads; local, not in the synced store, since a kick writes one every round
 ROUND_STEPS_KEEP=2000   # mechanism: rounds of 2 or more starts only, a day or more of them, a file of some 600 KB; trimmed once it is 100 lines over
 LAUNCH_LAST="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/launch-last"   # prefix of `launch-last.<host>`, `<ok|fail> <epoch>`: each host's last launch wave from this machine (launch_note), which the next kick's first wave reads (launch_trusted); local, as a kick starts here
-DISPATCH_LAUNCH_TRUST_S=${DISPATCH_LAUNCH_TRUST_S:-21600}   # measured: razer round-steps.jsonl 2026-12-12 to 12-19, gaps between start rounds p50 288s p90 1387s p99 9056s; twice the p99 so nearly every kick has a last wave to judge by, and a wave older than this is none
+DISPATCH_LAUNCH_TRUST_S=21600   # measured: razer round-steps.jsonl 2026-12-12 to 12-19, gaps between start rounds p50 288s p90 1387s p99 9056s; twice the p99 so nearly every kick has a last wave to judge by, and a wave older than this is none
 CANDIDATES="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/candidates.jsonl"   # the last real pass's `suggest --json`, which the hub Candidates fold reads (hub_core::queue::candidates); derived, so out of the autocommitted agent store
 ROW_STATE="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/row-state.json"   # the last real pass's `row-state --dry-run --json` (row_state_write), which starved reads and route moves rows from
 ROW_STATE_PREV="${ROW_STATE%.json}.prev.json"   # the pass before's, so starved names a row unowned on two passes in a row
@@ -284,7 +283,7 @@ ITEM_SKIPS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/item-s
 PASS_HELD="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/pass-held.tsv"   # <slug> TAB <gate id> TAB <cause>: each item the last real pass (and the kicks since) held, every pass (item_skip, pass_held); the pass's own headroom counts it as held_by, and the pass steps line carries that; derived
 HOSTS_SNAP="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/hosts.json"   # the newest probe's `hosts --json` as one array, a pass's or a kick's (hosts_write), which the hub bar's Machines roll-up reads (hub_core::bar)
 ALERTS_WATCH=alertmanager-fleet   # the Sentinel watch whose evidence lists each firing alert and its label (hostrows.rs, the hosts snapshot)
-: "${HOST_FAIL_DAYS:=7}"   # the window of a worker's session failure rate in the hosts snapshot (host_fails) # mechanism: the window the bar line names (7d), not an operator choice
+HOST_FAIL_DAYS=7   # the window of a worker's session failure rate in the hosts snapshot (host_fails) # mechanism: the window the bar line names (7d), not an operator choice
 TRAINEE_DIR="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/trainee"   # <slug>.patch and <slug>.base: the diff a trainee run left and its base, which a batch review applies (the trainee-review verb, trainee_batch_start)
 TRAINEE_DRY="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/trainee-dry"   # <harness> TAB <epoch> a line: since when each trainee harness with a slot has found no queued or board row it takes (trainee_floor_start), which starved reads
 PROVIDER_ENDS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/provider-ends.tsv"   # <slug>@<last session id> TAB <source> TAB <hold until epoch, 0 for a run that did not end on the provider>: each recent ended run provider_hold_scan classified, so a run's end is read once
@@ -528,7 +527,7 @@ SSH_DEADLINE=$((WORKER_PULL_SECS + 30))
 # the rest of the run, and the item stays queued; past `DISPATCH_START_WT_S` a local `wt new` is killed and the item
 # stays queued.
 # measured: 452 starts' "wt" step, start steps lines in fleet-dispatch*.stderr.log on the workstation, razer-laptop and hp-victus, 2026-12-07..14: p50 5 s, p90 34 s, max 84 s (starts past 90 s were cut, so the tail is longer), p99 67s
-: "${DISPATCH_START_SSH_S:=300}"
+DISPATCH_START_SSH_S=300
 # measured: 558 local starts' "wt" step, start steps lines in fleet-dispatch*.stderr.log on the workstation through 2026-12-16: p50 5 s, max 316 s (a validate start that succeeded), p99 41s
 : "${DISPATCH_START_WT_S:=600}"
 
@@ -661,7 +660,7 @@ REAP_WAIT_S=${REAP_WAIT_S:-300}
 # held one reap 994 s and stood the next passes' reaps down (2026-11-29, ar-6530). A busy lock leaves the
 # item in review, and the next pass's close is the recheck; once one close found it busy, the rest of
 # the reap's closes take it only if it is free.
-REAP_WATCH_WAIT_S=${REAP_WATCH_WAIT_S:-30}
+REAP_WATCH_WAIT_S=30
 # The oldest a holder of the pass lock may be before a pass that finds it taken reads dispatch as wedged
 # (pass_lock_busy): it fails and emits dispatch-blind, where a NOOP read green while one wedged holder blinded
 # dispatch for hours (ar-10011). Over twice the p99 and above the longest kick seen, so a slow kick never reads wedged.
@@ -686,3 +685,4 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   scratch_open fleet-dispatch || SCRATCH=''
   main "$@"
 fi
+# Rust or bash: Rust, `src/dispatch/`: the entry goes once every verb is native | carried by: hamster P239 | system: dispatch

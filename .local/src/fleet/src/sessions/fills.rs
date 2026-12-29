@@ -293,6 +293,19 @@ pub(crate) mod tests {
         let unread = std::fs::read_to_string(s.0.join("unreadable")).unwrap();
         assert_eq!(unread, "PR store refresh (o/r): o/r: forge unreachable\n");
         assert!(&s.0.join("blind_row").exists());
+        // a later read of the same repo in the pass is blind too, with no second refresh
+        std::fs::remove_file(s.0.join("blind_row")).unwrap();
+        repo_prs(&p, "o/r").unwrap();
+        assert!(&s.0.join("blind_row").exists());
+        assert_eq!(calls(&s.0).matches("sync-prs").count(), 1);
+        // a repo the store does not list (rc 3) is no fault
+        let u = Scratch::new("fills-refresh-unlisted");
+        let ss = sync(&u.0, r#"[ "$1" = sync-prs ] && exit 3; echo '[]'"#);
+        let c = &u.0.to_string_lossy().into_owned();
+        let mut p = pass(c, &ss);
+        p.close_self = true;
+        repo_prs(&p, "o/r").unwrap();
+        assert!(!u.0.join("blind_row").exists());
         // negative control: outside close --self nothing is refreshed
         let t = Scratch::new("fills-refresh-off");
         let ss = sync(&t.0, "echo '[]'");

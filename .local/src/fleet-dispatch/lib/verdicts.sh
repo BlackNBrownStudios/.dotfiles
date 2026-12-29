@@ -505,12 +505,12 @@ shape_brief() {
 # carries `why`; `auto`, whether a worker in workers.json takes it (widening one is a line there);
 # `verdict`, the latest under this policy for this text, or `unjudged`; and `blocked`, every counted reason it would not start (the walk's nobody,
 # a gate not yet clear (gate_wait), triage's (the ask that holds a cause it spent: TRIAGE_SPENT_FILE, a row of any key
-# of the cause, none once the file is older than TRIAGE_SPENT_STALE_MIN), size, the judge's skip; a row whose gates cleared
+# of the cause, none once the file is older than SPENT_STALE_MIN, triage_files.rs), size, the judge's skip; a row whose gates cleared
 # reads neither size nor skip, as picks does not), with `active` on a row no worker takes when its repo moved
 # in the last day. Display only: it never judges, claims or queues (`store suggest`, suggest.rs).
 cmd_suggest() {
   load_gates; load_pool_idle
-  (walk_env; export TRIAGE_SPENT_FILE TRIAGE_SPENT_STALE_MIN TRIAGE_ROUTES; printf '%s\x1d\x1d%s' "${GATES_OUT:-}" "${POOL_IDLE:-}" | dispatch_store suggest -- "$@")
+  (walk_env; export TRIAGE_SPENT_FILE TRIAGE_ROUTES; printf '%s\x1d\x1d%s' "${GATES_OUT:-}" "${POOL_IDLE:-}" | dispatch_store suggest -- "$@")
 }
 
 # candidates_write -- `suggest --write`: the `suggest --json` lines in CANDIDATES, in place of the last
@@ -559,3 +559,4 @@ cmd_judge_batch() {
 # judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.
 # With none, a read around it failed, which the log names.
 judge_failed() { printf 'could not judge the new rows (%s)' "${JUDGE_WHY:-the open rows could not all be read: agentctl logs fleet-dispatch}"; }
+# Rust or bash: Rust, `src/dispatch/` | carried by: ar-8103 (P29) | system: dispatch

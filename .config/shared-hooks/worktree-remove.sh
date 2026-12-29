@@ -14,3 +14,4 @@ wt="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.local/src/tmux/worktr
   exit 1
 }
 "$wt" reap "$path" >&2
+# Rust or bash: Bash: glue, a hook or sourced helper that calls our tools as programs or sets env | carried by: stays | system: dispatch

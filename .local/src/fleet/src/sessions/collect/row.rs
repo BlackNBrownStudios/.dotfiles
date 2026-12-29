@@ -139,57 +139,7 @@ impl<'a> Row<'a> {
     /// The panel row's own fields and its transcript time-use. A number a source
     /// left empty or null is 0; a text cell the row's tab read takes is `-` when empty.
     fn fields(&mut self, v: &Value) {
-        let s = |x: &Value| one_line(&truthy_text(x), &['\n', '\x1f']);
-        let or_dash = |t: String| if t.is_empty() { "-".to_string() } else { t };
-        let host_text = s(v.at("host"));
-        let worker = !host_text.is_empty();
-        let pane = truthy_text(v.at("pane"));
-        let pane = one_line(pane.rsplit('/').next().unwrap_or(""), &['\n', '\x1f']);
-        // A worker's session: its cwd, pid, plan file and panes are paths and ids on that machine,
-        // so nothing here reads them (a worktree of the same name here is another session's). Its
-        // row says what its agent-panel says; its PR is its queue item's.
-        let planf = if worker {
-            "-".to_string()
-        } else {
-            or_dash(s(v.at("plan_file")))
-        };
-        // wwait: a worker row's live processes, read on the worker (wp_wait); empty for a local
-        // row, which reads /proc here.
-        let wwait = match v.at("wait") {
-            w @ Value::Obj(_) if worker => w.to_json(),
-            _ => String::new(),
-        };
-        let wend = if worker {
-            s(v.at("end"))
-        } else {
-            String::new()
-        };
-        self.set_all(
-            &[
-                "target", "pane", "status", "plan", "sid", "cwd", "since", "ctx", "planf",
-                "started", "cpid", "host", "cwin", "shown", "mman", "wwait", "wend", "asked",
-            ],
-            vec![
-                s(v.at("target")),
-                pane,
-                s(v.at("status")),
-                bit(v.at("plan_mode").truthy()),
-                s(v.at("session_id")),
-                s(v.at("cwd")),
-                num_text(v.at("idle_since")),
-                num_text(v.at("context_tokens")),
-                planf,
-                or_dash(s(v.at("started_at"))),
-                num_text(v.at("pid")),
-                or_dash(host_text),
-                num_text(v.at("context_window")),
-                bit(v.at("attached").truthy()),
-                bit(v.at("manual_mode").truthy()),
-                wwait,
-                wend,
-                bit(v.at("asks_human").truthy()),
-            ],
-        );
+        self.set_all(&PANEL_CELLS, panel_cells(v));
         self.set("edited", edited_of(v));
         self.time_use(v);
         self.set("gd", self.s("cwd"));
@@ -198,21 +148,7 @@ impl<'a> Row<'a> {
     /// The panel row's tab-read cells (TAB_CELLS): its transcript, time-use minutes and texts,
     /// split as the bash `read` over tabs split them.
     fn time_use(&mut self, v: &Value) {
-        let text = |x: &Value| match truthy_text(x) {
-            t if t.is_empty() => "-".to_string(),
-            t => one_line(&t, &['\t', '\n']),
-        };
-        let joined = TAB_CELLS
-            .iter()
-            .map(|(_, src)| match *src {
-                Src::Text(k) => text(v.at(k)),
-                Src::Min(k) => or_zero(v.at("time_use").at(k)),
-                Src::Num(k) => or_zero(v.at(k)),
-            })
-            .collect::<Vec<_>>()
-            .join("\t");
-        let cells = read_ws(&joined, TAB_CELLS.len(), &['\t']);
-        self.set_all(&TAB_CELLS.map(|(n, _)| n), cells);
+        self.set_all(&TAB_CELLS.map(|(n, _)| n), tab_cells(v));
     }
 
     /// The plan approval and open job (row.rs row_waits, where the rules and their
@@ -791,6 +727,62 @@ impl<'a> Row<'a> {
     }
 }
 
+/// The panel row's own cells, in panel_cells' order.
+const PANEL_CELLS: [&str; 18] = [
+    "target", "pane", "status", "plan", "sid", "cwd", "since", "ctx", "planf", "started", "cpid",
+    "host", "cwin", "shown", "mman", "wwait", "wend", "asked",
+];
+
+/// The panel row's own cells (PANEL_CELLS): a number a source left empty or null is 0, a text a
+/// worker's row cannot mean here is `-`.
+fn panel_cells(v: &Value) -> Vec<String> {
+    let s = |x: &Value| one_line(&truthy_text(x), &['\n', '\x1f']);
+    let or_dash = |t: String| if t.is_empty() { "-".to_string() } else { t };
+    let host_text = s(v.at("host"));
+    let worker = !host_text.is_empty();
+    let pane = truthy_text(v.at("pane"));
+    let pane = one_line(pane.rsplit('/').next().unwrap_or(""), &['\n', '\x1f']);
+    // A worker's session: its cwd, pid, plan file and panes are paths and ids on that machine,
+    // so nothing here reads them (a worktree of the same name here is another session's). Its
+    // row says what its agent-panel says; its PR is its queue item's.
+    let planf = if worker {
+        "-".to_string()
+    } else {
+        or_dash(s(v.at("plan_file")))
+    };
+    // wwait: a worker row's live processes, read on the worker (wp_wait); empty for a local
+    // row, which reads /proc here.
+    let wwait = match v.at("wait") {
+        w @ Value::Obj(_) if worker => w.to_json(),
+        _ => String::new(),
+    };
+    let wend = if worker {
+        s(v.at("end"))
+    } else {
+        String::new()
+    };
+    vec![
+        s(v.at("target")),
+        pane,
+        s(v.at("status")),
+        bit(v.at("plan_mode").truthy()),
+        s(v.at("session_id")),
+        s(v.at("cwd")),
+        num_text(v.at("idle_since")),
+        num_text(v.at("context_tokens")),
+        planf,
+        or_dash(s(v.at("started_at"))),
+        num_text(v.at("pid")),
+        or_dash(host_text),
+        num_text(v.at("context_window")),
+        bit(v.at("attached").truthy()),
+        bit(v.at("manual_mode").truthy()),
+        wwait,
+        wend,
+        bit(v.at("asks_human").truthy()),
+    ]
+}
+
 /// Where a tab-read cell of a panel row comes from: a text field, a time-use minute or a count.
 #[derive(Clone, Copy)]
 enum Src {
@@ -817,6 +809,25 @@ const TAB_CELLS: [(&str, Src); 15] = [
     ("mdl", Src::Text("model")),
     ("harn", Src::Text("harness")),
 ];
+
+/// The panel row's TAB_CELLS values: a text left empty is `-`, a minute or count left empty or
+/// null is 0.
+fn tab_cells(v: &Value) -> Vec<String> {
+    let text = |x: &Value| match truthy_text(x) {
+        t if t.is_empty() => "-".to_string(),
+        t => one_line(&t, &['\t', '\n']),
+    };
+    let joined = TAB_CELLS
+        .iter()
+        .map(|(_, src)| match *src {
+            Src::Text(k) => text(v.at(k)),
+            Src::Min(k) => or_zero(v.at("time_use").at(k)),
+            Src::Num(k) => or_zero(v.at(k)),
+        })
+        .collect::<Vec<_>>()
+        .join("\t");
+    read_ws(&joined, TAB_CELLS.len(), &['\t'])
+}
 
 /// The git facts' cells, in git_facts' order.
 const GIT_CELLS: [&str; 13] = [
@@ -1043,6 +1054,70 @@ mod tests {
         assert_eq!(n("true"), "0");
         assert_eq!(int("1734.9"), 1734);
         assert_eq!(int_of("x"), None);
+    }
+
+    /// agent-panel's row keys land in their cells: a field it knows passes through, an unknown or
+    /// empty one is 0 or `-`, never a shifted neighbour (ar-1500: an empty cwd once moved
+    /// plan_file's dash into context_tokens and killed the pass's row reader).
+    #[test]
+    fn a_panel_row_fills_each_cell_from_its_own_key_and_empty_ones_hold_their_slot() {
+        let cells = |line: &str| {
+            let v = json::parse(line).unwrap();
+            let named = |names: &[&'static str], vals: Vec<String>| {
+                names.iter().copied().zip(vals).collect::<HashMap<_, _>>()
+            };
+            let mut m = named(&PANEL_CELLS, panel_cells(&v));
+            m.extend(named(&TAB_CELLS.map(|(n, _)| n), tab_cells(&v)));
+            m
+        };
+        let m = cells(
+            r#"{"target":"lab/s1:1","pane":"lab/%7","status":"shell","session_id":"sid-9","cwd":"/w","idle_since":100,
+               "context_tokens":5,"context_window":200000,"attached":true,"manual_mode":true,"plan_file":"/p.md",
+               "open_job":"queue","model":"claude-sonnet-5-5","harness":"claude","compactions":2,"doing":"Bash: Run the gate",
+               "time_use":{"work_min":190,"gate_min":900,"test_min":7,"parked_min":620}}"#,
+        );
+        for (k, want) in [
+            ("pane", "%7"),
+            ("sid", "sid-9"),
+            ("ctx", "5"),
+            ("cwin", "200000"),
+            ("shown", "1"),
+            ("mman", "1"),
+            ("planf", "/p.md"),
+            ("ojob", "queue"),
+            ("mdl", "claude-sonnet-5-5"),
+            ("harn", "claude"),
+            ("compactions", "2"),
+            ("doing", "Bash: Run the gate"),
+            ("work", "190"),
+            ("gate", "900"),
+            ("test", "7"),
+            ("parked", "620"),
+            ("jobs", "0"),
+        ] {
+            assert_eq!(m[k], want, "{k}");
+        }
+        // NEGATIVE CONTROL: empty strings and missing keys read 0 or the dash, each in its own slot
+        let m = cells(
+            r#"{"target":"lab/s3:1","pane":"lab/%4","status":"idle","session_id":"sid-3","cwd":"","idle_since":"","context_tokens":"","plan_file":""}"#,
+        );
+        for (k, want) in [
+            ("sid", "sid-3"),
+            ("pane", "%4"),
+            ("cwd", ""),
+            ("since", "0"),
+            ("ctx", "0"),
+            ("planf", "-"),
+            ("cwin", "0"),
+            ("shown", "0"),
+            ("mman", "0"),
+            ("ojob", "-"),
+            ("mdl", "-"),
+            ("harn", "-"),
+            ("compactions", "0"),
+        ] {
+            assert_eq!(m[k], want, "{k}");
+        }
     }
 
     #[test]

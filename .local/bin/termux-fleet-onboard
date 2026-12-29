@@ -179,3 +179,4 @@ case "${LEASE_ANS:-N}" in
 esac
 
 printf '\n\033[32mDone.\033[0m This phone is on the fleet (%s). Termux:Boot keeps it wired across reboots.\n' "$GATUS"
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

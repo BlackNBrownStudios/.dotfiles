@@ -154,3 +154,4 @@ backup_verdict() {
   else echo "backup none"
   fi
 }
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch

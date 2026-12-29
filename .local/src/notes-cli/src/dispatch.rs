@@ -51,8 +51,8 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
             archive::run(prof, log, month.as_deref(), dry_run, backfill)?;
             0
         }
-        Cmd::Backlog { name, add, task } => {
-            backlog::run(prof, log, &name, add, task.as_deref())?;
+        Cmd::Backlog { add, task } => {
+            backlog::run(prof, log, add, task.as_deref())?;
             0
         }
         Cmd::Focus { all, sub } => cmd_focus(prof, log, all, sub)?,
