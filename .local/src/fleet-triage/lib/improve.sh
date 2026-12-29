@@ -129,7 +129,7 @@ improve_adopt() {
        | ([($r.details // [])[] | capture("^check: kpi \($kpi) from (?<v>-?[0-9.]+) ") | .v | tonumber] | first) as $from
        | select($from != null or $r.open)
        | {kpi: $kpi, subject: $r.id, open: $r.open, n: ($r.id | sub("^[a-z]+-"; "") | tonumber), value: ($from // $k[$kpi]["7d"])}]
-    | group_by(.kpi)[] | sort_by(.open, .n) | last
+    | sort_by(.open, .n) | reduce .[] as $c ({}; .[$c.kpi] = $c) | .[]
     | {subject, kpi, value, threshold: $k[.kpi].threshold, bound: $k[.kpi].bound}' <<<"$feed" 2>/dev/null |
   while IFS= read -r c; do
     improve_claim_write "$(jq -r .subject <<<"$c")" "$c"
