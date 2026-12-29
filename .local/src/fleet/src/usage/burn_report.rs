@@ -22,19 +22,6 @@ fn optional(x: &str) -> Value {
         Value::Str(x.into())
     }
 }
-pub(super) fn median(v: &[f64]) -> Option<f64> {
-    if v.is_empty() {
-        return None;
-    }
-    let mut x = v.to_vec();
-    x.sort_by(f64::total_cmp);
-    let k = x.len() / 2;
-    Some(if x.len().is_multiple_of(2) {
-        (x[k - 1] + x[k]) / 2.0
-    } else {
-        x[k]
-    })
-}
 fn ordered(v: &Value, key: &str) -> Value {
     let mut rows = members(v).to_vec();
     rows.sort_by(|(a, x), (b, y)| y.at(key).f().total_cmp(&x.at(key).f()).then(a.cmp(b)));
@@ -120,7 +107,10 @@ fn first_context(v: &Value, origins: &BTreeMap<String, Vec<f64>>) -> Value {
                 k.clone(),
                 obj(vec![
                     ("sessions", json::count(v.len())),
-                    ("median", Value::Num(median(v).unwrap_or(0.0).trunc())),
+                    (
+                        "median",
+                        Value::Num(agent_core::median(v).unwrap_or(0.0).trunc()),
+                    ),
                 ]),
             )
         })
@@ -136,7 +126,7 @@ fn first_context(v: &Value, origins: &BTreeMap<String, Vec<f64>>) -> Value {
         ("p10", q(0.1)),
         (
             "median",
-            median(&values)
+            agent_core::median(&values)
                 .map(|v| Value::Num(v.trunc()))
                 .unwrap_or(Value::Null),
         ),
@@ -175,7 +165,7 @@ fn hand_to_compact(acc: &Value, start: f64, end: f64) -> Value {
     prompts.sort_by(f64::total_cmp);
     responses.sort_by(f64::total_cmp);
     let med = |v: &Vec<f64>| {
-        median(v)
+        agent_core::median(v)
             .map(|x| {
                 if v.len().is_multiple_of(2) {
                     rounded(x, 1)
