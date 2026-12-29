@@ -571,11 +571,12 @@ fn epic_plans(s: &Shared, e: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// An open epic whose leaves all landed: none open, some done, and not a standing epic.
+/// An open epic whose leaves all landed: none open, some done, and not a standing or parked epic.
 fn leaves_landed(e: &Value) -> bool {
     *e.at("open") == num(0.0)
         && json::cmp(e.at("done"), &num(0.0)) == Ordering::Greater
         && *e.at("standing") != Value::Bool(true)
+        && *e.at("parked") != Value::Bool(true)
 }
 
 /// The step an epic stands at, from verified down to a bare epic.
@@ -730,6 +731,13 @@ mod tests {
 
     fn vs(s: &str) -> Vec<Value> {
         v(s).items().to_vec()
+    }
+
+    #[test]
+    fn a_parked_or_standing_epic_is_not_landed_work_awaiting_proof() {
+        assert!(leaves_landed(&v(r#"{"open":0,"done":2}"#)));
+        assert!(!leaves_landed(&v(r#"{"open":0,"done":2,"parked":true}"#)));
+        assert!(!leaves_landed(&v(r#"{"open":0,"done":2,"standing":true}"#)));
     }
 
     #[test]

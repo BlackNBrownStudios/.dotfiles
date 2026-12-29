@@ -13,6 +13,7 @@ mod head;
 mod item;
 mod main;
 pub(super) mod one;
+mod order;
 mod outage;
 mod place;
 mod record;
@@ -189,6 +190,8 @@ struct Land {
     /// The item's row, and one an item returned unfinished left started.
     row: Option<record::Row>,
     part_row: Option<record::PartRow>,
+    /// The gates of the factory definition this landing runs on, read once its project is known.
+    gates: Option<agent_core::factory::Gates>,
 }
 
 /// SECS as a refusal says it: seconds under two minutes, else whole minutes.
@@ -412,6 +415,17 @@ mod tests {
         }
     }
 
+    /// The pr-merge store op: the enqueue (or the direct merge) and the queue's wait.
+    pub const PR_MERGE: &str = "agent-land-store pr-merge";
+    /// The queue's hand-off verb.
+    pub const HANDOFF: &str = "agent-queue handoff";
+    /// The read of the checkout's top, where a hand-off note looks for the repo's own landing wrapper.
+    pub const TOP: &str = "git rev-parse --show-toplevel";
+    /// agent-queue's answer to a hand-off of item ship awaiting o/r#42.
+    pub const HANDED: &str = "ship: handed off (1 of 2) to wait on o/r#42 in review\n";
+    /// agent-queue's refusal of a third hand-off of item ship.
+    pub const REFUSED: &str =
+        "agent-queue: ship has handed off 2 times (AGENT_HANDOFF_MAX 2): finish it in this session\n";
     /// A Forgejo head's checks read, as agent-core's statuses reading prints them.
     pub const FJ_CHECKS: &str = "pr-head-checks";
     /// The read of the head's workflow directories (has_workflows): only a head with one waits for a first run or an

@@ -3,13 +3,12 @@
 //! agent_land_merge_queue.bats cases; the ops themselves are tested in `land::queue`.
 
 use super::super::base::catchup::{BEHIND, FETCH};
-use super::super::tests::scripted;
+use super::super::tests::{scripted, PR_MERGE};
 use super::super::Land;
 use crate::land::gate::Stop;
 use crate::land::queue::waits::HEAD;
 use crate::test_util::calls::Script;
 
-const PR_MERGE: &str = "agent-land-store pr-merge";
 const DEQUEUE: &str = "agent-land-store pr-dequeue";
 const DISARM: &str = "agent-land-store pr-disarm";
 const RECORD: &str = "ingest record --stage land --action land-failed";

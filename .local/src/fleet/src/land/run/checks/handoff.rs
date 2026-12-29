@@ -4,7 +4,7 @@
 
 use super::super::args::Args;
 use super::super::handoff::{HANDED_OFF, REPO_LAND_WRAPPER};
-use super::super::tests::{checkout, scripted};
+use super::super::tests::{checkout, scripted, HANDED, HANDOFF, REFUSED, TOP};
 use super::super::Land;
 use super::flow::{checks_failed, HEAD_RUNS, ROLLUP, WATCH};
 use crate::land::checks::TIMED_OUT;
@@ -14,10 +14,6 @@ use crate::test_util::{write, Scratch};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-/// The queue's hand-off verb.
-const HANDOFF: &str = "agent-queue handoff";
-/// The read of the checkout's top, where the note looks for the repo's own landing wrapper.
-const TOP: &str = "git rev-parse --show-toplevel";
 /// A landing of o/r#42 for item ship onto a plan phase.
 const PLANNED: [&str; 7] = [
     "42",
@@ -30,9 +26,6 @@ const PLANNED: [&str; 7] = [
 ];
 const PENDING: &str = r#"{"statusCheckRollup":[{"name":"Checks (docs)","workflowName":"Checks","status":"IN_PROGRESS","conclusion":null,"detailsUrl":"https://github.com/o/r/actions/runs/1/job/137130856490"}]}"#;
 const GREEN: &str = r#"{"statusCheckRollup":[{"name":"Checks (docs)","workflowName":"Checks","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/o/r/actions/runs/1/job/137130856490"}]}"#;
-const HANDED: &str = "ship: handed off (1 of 2) to wait on o/r#42 in review\n";
-const REFUSED: &str =
-    "agent-queue: ship has handed off 2 times (AGENT_HANDOFF_MAX 2): finish it in this session\n";
 
 /// A landing's world: the held script, the handoffs store, and the checkout's top.
 struct World {

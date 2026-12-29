@@ -27,6 +27,10 @@ pub use agent_core::now;
 
 /// jq's `now`: seconds since the epoch with their fraction, for a port of a jq that compares against it.
 pub fn now_f64() -> f64 {
+    #[cfg(test)]
+    if let Some(t) = crate::test_util::calls::tick() {
+        return t as f64;
+    }
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64())
