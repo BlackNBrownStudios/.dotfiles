@@ -84,6 +84,18 @@ pub fn subtract(c: &Ctx) -> Gate {
     Ok(())
 }
 
+/// Each "After deploy:" line of the body is one shell command (body::deploy_cmds holds the rule and its why), so
+/// deploy_steps files it as a deploy-step job: a prose line went in as a session item that took a slot (ar-12004).
+// gate: al-deploy-cmd-gate
+pub fn deploy_cmd(c: &Ctx) -> Gate {
+    match body::deploy_cmds(&c.body) {
+        Ok(0) => Ok(()),
+        Ok(n) => Ok(println!("deploy-cmd: {n} After deploy: step(s), each a command")),
+        // gate: al-deploy-cmd-gate
+        Err(e) => fail("deploy-cmd", e),
+    }
+}
+
 /// The dotfiles repos whose docs skill-drift can score.
 pub const DUPS_REPOS: &str = ".dotfiles .dotfiles-private";
 

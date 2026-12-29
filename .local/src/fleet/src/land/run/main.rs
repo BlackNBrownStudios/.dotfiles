@@ -404,6 +404,7 @@ impl Land {
         quarantine::gate(&self.c)?;
         tree::shape(&self.c)?;
         tree::subtract(&self.c)?;
+        tree::deploy_cmd(&self.c)?;
         tree::dups(&self.c)
     }
 

@@ -273,6 +273,8 @@ step_cmds() {
 
 # ar-8144: #4923's `agent-usage burn --since 2026-12-09` step was added ungated on 12-07, and its session found no data.
 @test "deploy: a step that leads with an at: tag is held until then, the tag on the item and out of its step (ar-8144)" {
+  # a prose line reaches deploy_steps only on a PR merged outside agent-land (deploy-cmd refuses it before a merge), so it is recorded MERGED
+  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   local s1
   s1=after-deploy-42-$(printf '%s' 'agent-usage burn --since 2026-12-09' | sha1sum | cut -c1-7)-dotfiles
   aq_add_stub; step_cmds agent-usage notes
@@ -292,6 +294,8 @@ step_cmds() {
 
 # ar-10279: trader#414's at:2027-01-21 check was queued ungated, the date left in its step, and started on 2026-12-18.
 @test "deploy: a step held to a date with no time is queued gated for that date's 00:00 (ar-10279)" {
+  # a prose line reaches deploy_steps only on a PR merged outside agent-land (deploy-cmd refuses it before a merge), so it is recorded MERGED
+  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   local s1 s2
   s1=after-deploy-42-$(printf '%s' 'Check the trading attempt.' | sha1sum | cut -c1-7)-dotfiles
   s2=after-deploy-42-$(printf '%s' 'at:2027-01-28T00:00 Check the trading attempt.' | sha1sum | cut -c1-7)-dotfiles
@@ -309,6 +313,8 @@ step_cmds() {
 
 # ar-10195: every After deploy: step cost a Claude session, a one-line restart or sync too.
 @test "deploy: a step that is one command line goes in as a deploy-step job item, a step in words as a session item (ar-10195)" {
+  # a prose line reaches deploy_steps only on a PR merged outside agent-land (deploy-cmd refuses it before a merge), so it is recorded MERGED
+  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   local sj
   sj=after-deploy-42-$(printf '%s' 'true' | sha1sum | cut -c1-7)-dotfiles
   aq_add_stub; step_cmds notes
@@ -455,6 +461,8 @@ step_cmds() {
 # hc-2345: home-config#2684's check polled for a value only that merge's own helm upgrade sets. agent-land filed the
 # check first, it held the one deploy-step runner 40 minutes and timed out, and the upgrade ran 2 minutes later.
 @test "deploy: an After deploy: job is filed after its merge's after-merge items and waits --after on them, added or already queued (hc-2345)" {
+  # a prose line reaches deploy_steps only on a PR merged outside agent-land (deploy-cmd refuses it before a merge), so it is recorded MERGED
+  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   local apply='systemctl --user restart monitoring' check='notes doctor' words='Check the shards read 50.' sa sd sd2
   sa=after-merge-$(printf '%s' "$apply" | sha1sum | cut -c1-7)-42-dotfiles
   sd=after-deploy-42-$(printf '%s' "$check" | sha1sum | cut -c1-7)-dotfiles
