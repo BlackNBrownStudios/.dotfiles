@@ -128,51 +128,9 @@ pub(super) fn settled(
     let read = String::from_utf8_lossy(text).into_owned();
     let mut out = text.to_vec();
     let mut said = Vec::new();
-    let name = basename(plan);
     for p in plans::phase_list_text(&read) {
-        if p.str_at("state") != "open" {
+        let Some((n, (mark, note, why))) = phase_n(&p).zip(settle_of(&p, closed)) else {
             continue;
-        }
-        let n = match p.at("n") {
-            Value::Num(_) | Value::Lit(..) => match p.at("n").as_f64() {
-                Some(n) => n as u64,
-                None => continue,
-            },
-            _ => continue,
-        };
-        let takes = plans::phase_takes(p.str_at("name"));
-        let taken = (!takes.is_empty())
-            .then(|| {
-                takes
-                    .iter()
-                    .map(|i| match closed.get(i) {
-                        Some(Close::Done { proof, .. }) => Some(proof.clone()),
-                        _ => None,
-                    })
-                    .collect::<Option<Vec<_>>>()
-            })
-            .flatten();
-        let row = p.at("row").as_str().map(str::to_string);
-        let (mark, note, why) = if let Some(mut proofs) = taken {
-            proofs.sort();
-            proofs.dedup();
-            let proof = proofs.join(", ");
-            let why = format!("the rows it takes ({}) closed ({proof})", takes.join(" "));
-            (b'x', proof, why)
-        } else {
-            match row.as_ref().and_then(|id| closed.get(id).map(|c| (id, c))) {
-                Some((id, Close::Done { proof, word: false })) => (
-                    b'x',
-                    proof.clone(),
-                    format!("its row {id} closed ({proof})"),
-                ),
-                Some((id, Close::Dropped)) => (
-                    b'-',
-                    format!("dropped: row {id}"),
-                    format!("its row {id} was dropped"),
-                ),
-                _ => continue,
-            }
         };
         let Found::Open(at) = find(&read, &Pick::Number(n), &note) else {
             continue;
@@ -183,11 +141,56 @@ pub(super) fn settled(
             (_, false) => "dropped",
             (_, true) => "would drop",
         };
-        said.push(format!("{verb} phase {n} of {name}: {why}"));
+        said.push(format!("{verb} phase {n} of {}: {why}", basename(plan)));
         out = plans::boxed(&out, at, mark, &note);
     }
     let changed = !said.is_empty();
     (said, changed.then_some(out))
+}
+
+/// The number of a phase a box can be found by: none for a sub-phase's label.
+fn phase_n(p: &Value) -> Option<u64> {
+    match p.at("n") {
+        Value::Num(_) | Value::Lit(..) => p.at("n").as_f64().map(|n| n as u64),
+        _ => None,
+    }
+}
+
+/// How an open phase settles on `closed`, as [`settled`] says: `(box mark, note after its line, why)`.
+fn settle_of(p: &Value, closed: &HashMap<String, Close>) -> Option<(u8, String, String)> {
+    if p.str_at("state") != "open" {
+        return None;
+    }
+    let takes = plans::phase_takes(p.str_at("name"));
+    let taken = takes
+        .iter()
+        .map(|i| match closed.get(i) {
+            Some(Close::Done { proof, .. }) => Some(proof.clone()),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()
+        .filter(|_| !takes.is_empty());
+    if let Some(mut proofs) = taken {
+        proofs.sort();
+        proofs.dedup();
+        let proof = proofs.join(", ");
+        let why = format!("the rows it takes ({}) closed ({proof})", takes.join(" "));
+        return Some((b'x', proof, why));
+    }
+    let id = p.at("row").as_str()?;
+    match closed.get(id)? {
+        Close::Done { proof, word: false } => Some((
+            b'x',
+            proof.clone(),
+            format!("its row {id} closed ({proof})"),
+        )),
+        Close::Dropped => Some((
+            b'-',
+            format!("dropped: row {id}"),
+            format!("its row {id} was dropped"),
+        )),
+        Close::Done { .. } => None,
+    }
 }
 
 /// How the board closed a row.
