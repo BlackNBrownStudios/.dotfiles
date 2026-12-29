@@ -448,15 +448,16 @@ pub struct Group {
     pub names: Vec<String>,
 }
 
-/// A phase's name in a brief: no wait markers, no leading `3.`, `3)` or `P3:` label.
+/// A phase's name in a brief: no wait markers, no leading `3.`, `3)` or `P3:` label, nor a
+/// sub-phase's `3b.` or `P3b` (label_at).
 fn bare_name(s: &str) -> String {
     let u = unmarked(s);
     let b = u.as_bytes();
-    let d = digits_end(b, 0);
+    let d = label_at(b, 0).map_or(0, |(e, _)| e);
     let past_label = if d > 0 && matches!(b.get(d), Some(b'.' | b')')) {
         Some(d + 1)
     } else if matches!(b.first(), Some(b'P' | b'p')) {
-        let d = digits_end(b, 1);
+        let d = label_at(b, 1).map_or(1, |(e, _)| e);
         if d == 1 {
             None
         } else if matches!(b.get(d), Some(b'.' | b':' | b')')) && b.get(d + 1) == Some(&b' ') {
@@ -1197,6 +1198,10 @@ mod tests {
         assert_eq!(bare_name("P3 step"), "step");
         assert_eq!(bare_name("P3:step"), "P3:step");
         assert_eq!(bare_name("P2P sync"), "P2P sync");
+        assert_eq!(bare_name("1b. Follow-up"), "Follow-up");
+        assert_eq!(bare_name("P1b the probe (after 1; needs x)"), "the probe");
+        assert_eq!(bare_name("P3b: three b"), "three b");
+        assert_eq!(bare_name("3D models"), "3D models");
     }
 
     #[test]
