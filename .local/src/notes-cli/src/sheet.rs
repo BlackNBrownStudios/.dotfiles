@@ -366,12 +366,6 @@ fn item_end(lines: &[&str], i: usize) -> usize {
         .unwrap_or(end)
 }
 
-/// Is `l` a whole-line comment, which the inbox grammar reads past?
-fn is_comment(l: &str) -> bool {
-    let t = l.trim();
-    t.starts_with("<!--") && t.ends_with("-->")
-}
-
 /// A `---` or `***` line, a separator and never an item.
 fn is_rule(t: &str) -> bool {
     t.len() >= 3 && (t.chars().all(|c| c == '-') || t.chars().all(|c| c == '*'))
@@ -401,7 +395,7 @@ fn dedent_orphans(body: &[&str]) -> Vec<String> {
             // no details, so a run after one and a blank stays an orphan.
             let end = if body[i].trim().is_empty() {
                 i + 1
-            } else if is_comment(body[i]) {
+            } else if crate::md::is_comment_only(body[i]) {
                 md::row_block_end(body, i)
             } else {
                 item_end(body, i)
@@ -546,7 +540,7 @@ pub(crate) fn split_lists(content: &str, heading: &str) -> (String, Vec<(String,
     let mut i = 0;
     while i < seen.len() {
         let l = seen[i];
-        if l.trim().is_empty() || l.starts_with([' ', '\t']) || is_comment(l) {
+        if l.trim().is_empty() || l.starts_with([' ', '\t']) || crate::md::is_comment_only(l) {
             body.push(l.to_string());
             i += 1;
             continue;

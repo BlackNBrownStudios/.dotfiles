@@ -3,7 +3,7 @@
 //! render that report, `tree` lists every open row of both owners as epic trees. Each prints what
 //! the jq it replaced printed, byte for byte.
 
-use super::vals::{cnt, str_or_empty};
+use super::vals::cnt;
 pub use crate::bench_store::{values, values_in, values_with};
 use crate::clock;
 use crate::json::{self, Value};
@@ -76,8 +76,8 @@ pub fn uncomment(s: &str) -> String {
 fn board_of(row: &Value) -> String {
     format!(
         "{}/{}",
-        str_or_empty(row, "profile"),
-        str_or_empty(row, "project")
+        crate::json::field(row, "profile"),
+        crate::json::field(row, "project")
     )
 }
 
@@ -289,7 +289,7 @@ fn oldest_rows(set: &[(usize, &Value)], today: i64, oldest: usize) -> Result<Val
                 ("age_d".into(), Value::Num(a as f64)),
                 (
                     "text".into(),
-                    Value::Str(cut(&untag(str_or_empty(x, "text")), 90)),
+                    Value::Str(cut(&untag(crate::json::field(x, "text")), 90)),
                 ),
             ])
         })
@@ -588,8 +588,8 @@ impl<'a> Tree<'a> {
         }
         let key = format!(
             "{}:{}",
-            str_or_empty(row, "project"),
-            str_or_empty(row, "id")
+            crate::json::field(row, "project"),
+            crate::json::field(row, "id")
         );
         match self.item.get(&key).filter(|v| v.truthy()) {
             Some(slug) => format!("agent: {}", show(slug)),
@@ -599,7 +599,7 @@ impl<'a> Tree<'a> {
 
     fn line(&self, row: &Value, depth: usize, board: &str) -> String {
         let mut title =
-            "+ ".repeat(depth) + &cut(&uncomment(&untag(str_or_empty(row, "text"))), 100);
+            "+ ".repeat(depth) + &cut(&uncomment(&untag(crate::json::field(row, "text"))), 100);
         let own = board_of(row);
         if own != board {
             let _ = write!(title, " [{own}]");

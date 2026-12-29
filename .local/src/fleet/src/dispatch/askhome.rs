@@ -14,7 +14,6 @@ use super::key_text;
 use super::op::{int, item, text_out, verdict, Ops};
 use super::sys::{self, TOOL};
 use crate::call::{need, say};
-use crate::clock;
 use crate::ere::Ere;
 use crate::json::{self, Value};
 use crate::queue::close::note_over;
@@ -48,7 +47,7 @@ pub(crate) const OPS: &Ops = &[
     }),
 ];
 
-const QUEUED: [&str; 4] = ["list", "--json", "--state", "queued"];
+const QUEUED: [&str; 4] = ["list", "--json", "--state", "queued,held"];
 
 /// The ask an item waits on, and the state the item was read in: a move is made only from that state.
 struct Wait<'a> {
@@ -110,7 +109,7 @@ fn row_carries(it: &Value) -> bool {
     let slug = key_text(it, "slug");
     let read = active();
     let items = json::values(&read.out);
-    !slug.is_empty() && read.ok() && Queue::of(&items, clock::now()).followers_carried(&slug)
+    !slug.is_empty() && read.ok() && Queue::of(&items).followers_carried(&slug)
 }
 
 /// queue_on_ask: the one writer of a wait on an ask in the queue. The tag is the hold: dispatch starts

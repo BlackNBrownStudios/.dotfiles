@@ -72,7 +72,7 @@ const plist = (cols, rows, o = {}) => ({
   rows, table: { q: "", state: "", sort: "", dir: "desc", total: rows.length, shown: rows.length, states: [{ name: "all", n: rows.length }],
     columns: cols.map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" })), facets: [], ...o },
 });
-const P_SYS_COLS = ["system", "done", "features", "standard", "open", "behind", "criteria", "wave"];
+const P_SYS_COLS = ["system", "done", "features", "standard", "open", "criteria", "wave"];
 const rows = [
   { profile: "bnb", project: "demo", owner: "agent", state: "open", priority: "high", section: "next", actions: ["start", "done", "promote", "demote", "move", "edit", "prio", "tag", "drop"], label: "NEXT UP (1)", when: "", text: "fix(ui): fix the menu, so back returns", title: { role: "title", text: "fix the menu" }, summary: { role: "sub", text: "so back returns" }, type: "fix", area: "ui", points: 3, epic: "ui to standard", raw: "- [ ] fix(ui): fix the menu, so back returns", sheet: "a.md", tags: [] },
   { profile: "personal", project: "garden", owner: "human", state: "open", priority: "low", section: "backlog", label: "BACKLOG (1)", when: "queued  ~11-12", text: "water the beds", title: { role: "title", text: "water the beds" }, summary: { role: "sub", text: "" }, raw: "- [ ] water the beds", sheet: "b.md", tags: [] },
@@ -200,9 +200,9 @@ const page = {
   checks: { says: shown("note", "Partial outage: api"), level: "bad", link: "#releases/apps/demo" },
   systems: [
     { id: "ui", head: shown("sub", "ui 25% 1 feature, 0 done criteria 5 of 7"), percent: 25, closed: "+1 closed, 1 verified", criteria_met: 5, criteria_total: 7,
-      features: 1, features_done: 0, standing: 1, open_rows: 3, behind: 1, wave: { id: "de-9", title: shown("title", "Menus"), percent: 25, more: 2 },
-      epics: [{ id: "de-9", line: shown("note", "Menus 25% [rows] behind"), behind: true }] },
-    { id: "ci", head: shown("sub", "ci criteria 1 of 2"), percent: null, epics: [], closed: "", criteria_met: 1, criteria_total: 2, features: 0, features_done: 0, standing: 0, open_rows: 0, behind: 0, wave: null },
+      features: 1, features_done: 0, standing: 1, open_rows: 3, wave: { id: "de-9", title: shown("title", "Menus"), percent: 25, more: 2 },
+      epics: [{ id: "de-9", line: shown("note", "Menus 25% [rows]") }] },
+    { id: "ci", head: shown("sub", "ci criteria 1 of 2"), percent: null, epics: [], closed: "", criteria_met: 1, criteria_total: 2, features: 0, features_done: 0, standing: 0, open_rows: 0, wave: null },
   ],
   systems_says: shown("sub", "2 systems, 1 open epics (2 rows with no epic)"), next_says: shown("sub", "beta 4 of 12 met, 1 failing, 1 human, 6 not checkable yet"),
   gate: { stage: "beta", met: 4, total: 12, fail: 1, human: 1 },
@@ -256,8 +256,8 @@ test("an opened project is a header and an inner tab strip over Overview, never 
   assert.match(over, /id="sec-p-systems">Systems <span class="n">2<\/span><\/h2><div data-plist="systems"><\/div>/, "the list is the shared table's, in its placeholder");
   const sys = box("p-l-systems").innerHTML;
   assert.match(sys, /data-tbl="ys"/, "its view keys are the ys prefix");
-  assert.match(sys, /<tr class="jr" tabindex="0" data-psys="ui"><td>ui<\/td><td class="n">25%<\/td><td class="n">0 of 1<\/td><td class="n">1<\/td><td class="n">3<\/td><td class="n warn">1<\/td><td class="n">5 of 7<\/td><td class="wrap">Menus 25% <span class="muted">\+2<\/span><\/td><\/tr>/);
-  assert.match(sys, /data-psys="ci"><td>ci<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">1 of 2<\/td><td class="wrap">-<\/td>/);
+  assert.match(sys, /<tr class="jr" tabindex="0" data-psys="ui"><td>ui<\/td><td class="n">25%<\/td><td class="n">0 of 1<\/td><td class="n">1<\/td><td class="n">3<\/td><td class="n">5 of 7<\/td><td class="wrap">Menus 25% <span class="muted">\+2<\/span><\/td><\/tr>/);
+  assert.match(sys, /data-psys="ci"><td>ci<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">-<\/td><td class="n">1 of 2<\/td><td class="wrap">-<\/td>/);
   // NEGATIVE CONTROL: the leaves the page carries are never drawn.
   assert.doesNotMatch(head + pane, /wire the pause key|data-leaf/);
   // Stage: failing first, then a human's, then the rest.
@@ -320,7 +320,7 @@ test("an inner tab is in the URL, a deep link opens on it, and a system opens De
   await settle(); await settle();
   assert.equal(vm.runInContext(`st.views.projects + "|" + st.arg`, ctx), "dq=sys%3Aui|bnb/demo/deliverables");
   assert.ok(ctx.sent.some((s) => s.u === "/api/deliverables?dq=sys%3Aui&scope=bnb%2Fdemo"), "Deliverables reads this project's epics");
-  assert.match(box("p-deliv").innerHTML, /<h2 class="sec warn" id="sec-p-build">Deliverables <span class="n">2<\/span><\/h2>/);
+  assert.match(box("p-deliv").innerHTML, /<h2 class="sec" id="sec-p-build">Deliverables <span class="n">2<\/span><\/h2>/);
   // An epic's row on Deliverables opens Rows filtered to that epic's rows.
   const o = { dataset: { open: "bnb/demo", epic: "de-9", sys: "ui" } };
   const row = { id: "", dataset: {}, closest: (sel) => (sel === "[data-open]" ? o : null) };
@@ -800,16 +800,16 @@ test("an inner tab reached from an open project with no query of its own leaves 
 // The Summary hub_core::table sends beside the Deliverables rows.
 const deliv = (o = {}) => {
   const rows = [
-    { project: "demo", profile: "bnb", id: "de-9", title: sh("Menus <fast>"), system: "ui", done: 3, total: 4, percent: 75, done_says: shown("chip", "75% 3/4"), step: "rows", brief_says: shown("chip", "yes"), plan_says: shown("chip", "2/7"), prs: 3, eta: 1794537535, eta_day: "11-13", track: "behind" },
-    { project: "garden", profile: "personal", id: "ga-1", title: sh("Water"), system: "save", done: 2, total: 2, percent: 100, done_says: shown("chip", "100% 2/2"), step: "landed", brief_says: shown("chip", "no"), plan_says: shown("note", ""), prs: 0, eta: null, eta_day: "", track: "verify" },
+    { project: "demo", profile: "bnb", id: "de-9", title: sh("Menus <fast>"), system: "ui", done: 3, total: 4, percent: 75, done_says: shown("chip", "75% 3/4"), step: "rows", brief_says: shown("chip", "yes"), plan_says: shown("chip", "2/7"), prs: 3, left: 1 },
+    { project: "garden", profile: "personal", id: "ga-1", title: sh("Water"), system: "save", done: 2, total: 2, percent: 100, done_says: shown("chip", "100% 2/2"), step: "landed", brief_says: shown("chip", "no"), plan_says: shown("note", ""), prs: 0, left: 0 },
   ];
   return {
-    rows, behind: 1, says: "Deliverables (2 open, 1 ready to verify, 0 on track, 1 behind)",
+    rows, verify: 1, says: "Deliverables (2 open, 1 ready to verify)",
     coverage_says: sh("Coverage: 74 linked / 79 open rows (94%)"), no_epic_says: sh("no feature epic: home-config"),
     table: {
       q: "", state: "", sort: "", dir: "desc", total: 2, shown: 2,
-      states: [{ name: "all", n: 2 }, { name: "behind", n: 1 }, { name: "on track", n: 0 }, { name: "verify", n: 1 }],
-      columns: ["project", "epic", "sys", "step", "brief", "plan", "done", "prs", "eta", "track"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" })),
+      states: [{ name: "all", n: 2 }, { name: "verify", n: 1 }],
+      columns: ["project", "epic", "sys", "step", "brief", "plan", "done", "prs", "left"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" })),
       facets: [{ key: "sys", on: [], clear: "", values: [{ value: "ui", n: 1, pct: 50, on: false, q: "sys:ui" }] }],
     },
     ...o,
@@ -824,14 +824,13 @@ const drawDeliv = async (d) => {
 
 test("Deliverables is its own inner tab's table: the head, one row per epic, then the coverage line", async () => {
   const html = await drawDeliv(deliv());
-  assert.match(html, /^<div data-tbl="d"><div id="p-del-head"><div class="kb-phead"><h2 class="sec warn" id="sec-deliverables">Deliverables <span class="n">2<\/span><\/h2>/, "an epic behind hues the head");
-  assert.match(await drawDeliv(deliv({ behind: 0 })), /<h2 class="sec" id="sec-deliverables">/, "the control: none behind, a plain head");
+  assert.match(html, /^<div data-tbl="d"><div id="p-del-head"><div class="kb-phead"><h2 class="sec" id="sec-deliverables">Deliverables <span class="n">2<\/span><\/h2>/, "a plain head: no guessed date hues it");
   assert.match(html, /id="p-del-tiles".*id="p-del-q"/s);
-  assert.match(html, />behind<.*>on track<.*>verify</s);
-  assert.match(html, /data-tsort="project".*data-tsort="epic".*data-tsort="sys".*data-tsort="step".*data-tsort="brief".*data-tsort="plan".*data-tsort="done".*data-tsort="prs".*data-tsort="eta".*data-tsort="track"/s);
+  assert.match(html, /data-ts="verify"><span class="tl">verify<\/span><span class="tv">1<\/span>/, "verify is a tile; the plain all is not drawn (tblTiles)");
+  assert.match(html, /data-tsort="project".*data-tsort="epic".*data-tsort="sys".*data-tsort="step".*data-tsort="brief".*data-tsort="plan".*data-tsort="done".*data-tsort="prs".*data-tsort="left"/s);
   assert.match(html, /no feature epic: home-config<\/div>/);
-  assert.match(html, /<tr class="jr" tabindex="0" data-open="bnb\/demo" data-epic="de-9" data-sys="ui"><td>demo<\/td><td class="wrap" title="de-9">Menus &lt;fast&gt;<\/td><td>ui<\/td><td title="[^"]*">rows<\/td><td>yes<\/td><td class="n" title="plan phases ticked of all">2\/7<\/td><td class="n" title="3 of 4 rows done; the percent is by size">75% 3\/4<\/td><td class="n" title="PRs on the epic's rows">3<\/td><td class="n">11-13<\/td><td class="warn">behind<\/td><\/tr>/);
-  assert.match(html, /<td>save<\/td>.*<td class="n">-<\/td><td>verify<\/td>/s, "no ETA is a dash and only behind is amber");
+  assert.match(html, /<tr class="jr" tabindex="0" data-open="bnb\/demo" data-epic="de-9" data-sys="ui"><td>demo<\/td><td class="wrap" title="de-9">Menus &lt;fast&gt;<\/td><td>ui<\/td><td title="[^"]*">rows<\/td><td>yes<\/td><td class="n" title="plan phases ticked of all">2\/7<\/td><td class="n" title="3 of 4 rows done; the percent is by size">75% 3\/4<\/td><td class="n" title="PRs on the epic's rows">3<\/td><td class="n" title="rows not done yet">1<\/td><\/tr>/);
+  assert.match(html, /<td>save<\/td>.*<td class="n" title="rows not done yet">0<\/td><\/tr>/s, "an epic with every row done shows 0 left");
   assert.match(html, /Coverage: 74 linked \/ 79 open rows \(94%\)<div class="c1 wide" title="no feature epic: home-config">/);
   assert.doesNotMatch(await drawDeliv(deliv({ no_epic_says: null })), /no feature epic/, "none to name, no line");
 });

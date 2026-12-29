@@ -155,8 +155,7 @@ fn append(row: &mut Value, key: &str, more: impl IntoIterator<Item = Value>) {
 /// sessions' items name, one roadmap read per project. An unreadable roadmap leaves its rows out (the
 /// row's last class, else the item's type, then stands in): a class is a label, not a gate.
 pub(super) fn roadmap(queue: &Value, due: &[Value]) -> Value {
-    let command = crate::dispatch::sys::var("SO_ROADMAP")
-        .unwrap_or_else(|| "notes projects --roadmap".into());
+    let command = crate::env_set("SO_ROADMAP").unwrap_or_else(|| "notes projects --roadmap".into());
     let mut rows: Vec<(String, Value)> = Vec::new();
     for project in projects(queue, due) {
         let got = run(&with(&command, &[&project, "--json"]), &Opt::quiet());

@@ -21,7 +21,7 @@ use hub_core::intake_review::{self, Review};
 use hub_core::item_history::History;
 use hub_core::links::Link;
 use hub_core::queue::{Candidate, Candidates, Item, Queue, QueueRow, State};
-use hub_core::tasks::Write;
+use hub_core::tasks::{given, Write};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::{Line, Span};
 
@@ -521,11 +521,6 @@ fn history(
     out
 }
 
-/// A header's text, or None when it is blank.
-fn some(v: &Option<String>) -> Option<&str> {
-    v.as_deref().map(str::trim).filter(|s| !s.is_empty())
-}
-
 /// The selected row in full: every header, then the timeline queued -> ready -> started ->
 /// waiting -> finished -> merged with the minutes from the step before, then its history once
 /// read (`hist`: None not asked, Some(None) reading).
@@ -546,10 +541,10 @@ fn detail(
         w,
     )];
     let mut state_words = format!("{:?}", i.state).to_lowercase();
-    if let Some(s) = some(&i.status) {
+    if let Some(s) = given(&i.status) {
         state_words += &format!(" ({s})");
     }
-    let mode = match some(&i.weight) {
+    let mode = match given(&i.weight) {
         Some(wt) => format!("{} {wt}", i.mode),
         None => i.mode.clone(),
     };
@@ -558,18 +553,18 @@ fn detail(
         ("priority", i.priority.clone()),
         ("project", i.project.clone()),
         ("mode", mode),
-        ("kind", some(&i.kind).unwrap_or("").to_string()),
-        ("size", some(&i.size).unwrap_or("").to_string()),
+        ("kind", given(&i.kind).unwrap_or("").to_string()),
+        ("size", given(&i.size).unwrap_or("").to_string()),
         ("points", i.points.map_or(String::new(), |n| n.to_string())),
-        ("acct", some(&i.account).unwrap_or("").to_string()),
+        ("acct", given(&i.account).unwrap_or("").to_string()),
         ("harness", i.harness_label()),
-        ("session", some(&i.session).unwrap_or("").to_string()),
+        ("session", given(&i.session).unwrap_or("").to_string()),
         ("health", r.state_why().unwrap_or_default()),
         ("tags", i.tags.clone()),
-        ("area", some(&i.area).unwrap_or("").to_string()),
-        ("from", some(&i.from).unwrap_or("").to_string()),
-        ("row", some(&i.row_id).unwrap_or("").to_string()),
-        ("after", some(&i.deps).unwrap_or("").to_string()),
+        ("area", given(&i.area).unwrap_or("").to_string()),
+        ("from", given(&i.from).unwrap_or("").to_string()),
+        ("row", given(&i.row_id).unwrap_or("").to_string()),
+        ("after", given(&i.deps).unwrap_or("").to_string()),
         ("pr", i.pr_words().unwrap_or_default()),
         ("cost", i.cost().map(usd).unwrap_or_default()),
         (

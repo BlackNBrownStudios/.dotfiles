@@ -114,8 +114,8 @@ fn repo_of(map: &Value, hosts: &Hosts, dir: &str) -> Option<String> {
 fn read(dirs: &[String]) -> Vec<Grant> {
     let map = sys::project_map();
     let hosts = Hosts::from_env();
-    let secs = sys::var("DISPATCH_GRANT_READ_S").unwrap_or_default();
-    let bot = sys::var("DISPATCH_FORGE_BOT").unwrap_or_default();
+    let secs = crate::env_set("DISPATCH_GRANT_READ_S").unwrap_or_default();
+    let bot = crate::env_set("DISPATCH_FORGE_BOT").unwrap_or_default();
     let listed: Vec<String> = map
         .at("paths")
         .entries()
@@ -143,7 +143,7 @@ fn read(dirs: &[String]) -> Vec<Grant> {
 }
 
 fn cache() -> PathBuf {
-    PathBuf::from(sys::var("DISPATCH_GRANT_CACHE").unwrap_or_default())
+    PathBuf::from(crate::env_set("DISPATCH_GRANT_CACHE").unwrap_or_default())
 }
 
 /// The item's repo and the bot's grant on it, `<repo> <permission>`, when that is less than write.

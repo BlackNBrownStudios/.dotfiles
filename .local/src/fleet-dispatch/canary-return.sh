@@ -26,7 +26,7 @@ canary_return() {
     fi
     say "returned canary $slug to its lane: its source holds it ($h: $why)"
     logline "returned canary $slug to its lane: held by its source ($h: $why)"
-  done < <(agent-queue list --json --state queued 2>/dev/null |
+  done < <(agent-queue list --json --state active 2>/dev/null | jq -c 'select(.state == "queued")' |
     jq -c --arg cut "$cut" "$CANARY_JQ"'select(canary_item) | select((.queued // "") != "" and .queued <= $cut)' 2>/dev/null)
   return 0
 }

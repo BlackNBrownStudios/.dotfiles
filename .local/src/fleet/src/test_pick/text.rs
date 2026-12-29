@@ -2,7 +2,7 @@
 //! here-string readings, and the scope and shape reads of a test's helpers.
 
 use super::{READERS, WRAPPERS};
-use agent_core::pick::{records, uncomment};
+use agent_core::pick::{blank, code, records, uncomment};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -40,11 +40,6 @@ pub(super) fn find(s: &[u8], n: &[u8]) -> Option<usize> {
     s.windows(n.len()).position(|w| w == n)
 }
 
-/// `[[:space:]]`.
-pub(super) fn space(c: u8) -> bool {
-    matches!(c, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
-}
-
 /// `[A-Za-z0-9_./-]`: a byte a path or a longer name goes on with.
 pub(super) fn path_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'/' | b'-')
@@ -64,17 +59,13 @@ pub(super) fn ident_start(c: u8) -> bool {
     c.is_ascii_alphabetic() || c == b'_'
 }
 
-pub(super) fn ident_byte(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || c == b'_'
-}
-
 /// `^[A-Za-z_][A-Za-z0-9_]*$`.
 pub(super) fn ident(w: &[u8]) -> bool {
-    w.first().is_some_and(|c| ident_start(*c)) && w.iter().all(|c| ident_byte(*c))
+    w.first().is_some_and(|c| ident_start(*c)) && w.iter().all(|c| code::ident(*c))
 }
 
 pub(super) fn skip_space(s: &[u8], mut i: usize) -> usize {
-    while s.get(i).is_some_and(|c| space(*c)) {
+    while s.get(i).is_some_and(|c| blank(*c)) {
         i += 1;
     }
     i
@@ -90,7 +81,7 @@ pub(super) fn split_space(s: &[u8]) -> Vec<&[u8]> {
     let mut i = 0;
     let mut start = 0;
     while i < s.len() {
-        if space(s[i]) {
+        if blank(s[i]) {
             out.push(&s[start..i]);
             i = skip_space(s, i);
             start = i;
@@ -140,13 +131,13 @@ pub(super) fn stub_head(l: &[u8]) -> Option<(usize, &[u8])> {
     while let Some(k) = find(&l[from..], b"stub") {
         let p = from + k;
         from = p + 1;
-        if p > 0 && !matches!(l[p - 1], b';' | b'&' | b'|' | b'(') && !space(l[p - 1]) {
+        if p > 0 && !matches!(l[p - 1], b';' | b'&' | b'|' | b'(') && !blank(l[p - 1]) {
             continue;
         }
         let a = p + 4;
         let n0 = skip_space(l, a);
         let mut n1 = n0;
-        while l.get(n1).is_some_and(|c| !space(*c)) {
+        while l.get(n1).is_some_and(|c| !blank(*c)) {
             n1 += 1;
         }
         let q = skip_space(l, n1);
@@ -194,7 +185,7 @@ pub(super) fn assertion(l: &[u8]) -> bool {
     .iter()
     .any(|w| {
         r.strip_prefix(*w)
-            .is_some_and(|t| t.first().is_none_or(|c| space(*c)))
+            .is_some_and(|t| t.first().is_none_or(|c| blank(*c)))
     })
 }
 
@@ -224,7 +215,7 @@ pub(super) fn alias_var(m: &[u8]) -> &[u8] {
         return m;
     };
     let r = r.strip_prefix(b"{").unwrap_or(r);
-    let e = r.iter().position(|c| !ident_byte(*c)).unwrap_or(r.len());
+    let e = r.iter().position(|c| !code::ident(*c)).unwrap_or(r.len());
     if e == 0 {
         m
     } else {
@@ -369,7 +360,7 @@ pub(super) fn runs(pre: &[u8]) -> bool {
         adj = true;
         q = &q[..q.len() - 1];
     }
-    let e = q.iter().rposition(|c| !space(*c)).map_or(0, |i| i + 1);
+    let e = q.iter().rposition(|c| !blank(*c)).map_or(0, |i| i + 1);
     let q = &q[..e];
     if q.is_empty() || b"|&;({`!=)".contains(q.last().unwrap()) {
         return true;
@@ -443,7 +434,7 @@ pub(super) fn stub_named(q: &[u8]) -> bool {
         return false;
     };
     let j = skip_space(r, 0);
-    j > 0 && j < r.len() && r[j..].iter().all(|c| !space(*c))
+    j > 0 && j < r.len() && r[j..].iter().all(|c| !blank(*c))
 }
 
 /// Whether a name after `pre` is an argument of a command that only reads it: sed, grep, cat, a test.
@@ -480,9 +471,9 @@ pub(super) fn tokens(s: &[u8], used: &mut HashSet<Vec<u8>>) {
     let s = untitle(s, b"@test").unwrap_or_else(|| s.to_vec());
     let cut = s
         .windows(2)
-        .position(|w| space(w[0]) && w[1] == b'#')
+        .position(|w| blank(w[0]) && w[1] == b'#')
         .unwrap_or(s.len());
-    let delim = |c: &u8| space(*c) || b";&|()<>\"`{}'".contains(c);
+    let delim = |c: &u8| blank(*c) || b";&|()<>\"`{}'".contains(c);
     for w in s[..cut].split(delim) {
         if ident(w) {
             used.insert(w.to_vec());
@@ -493,13 +484,13 @@ pub(super) fn tokens(s: &[u8], used: &mut HashSet<Vec<u8>>) {
 /// A column-0 function header: `name() {` or `function name {`, and its name.
 pub(super) fn header(l: &[u8]) -> Option<&[u8]> {
     let (r, kw) = match l.strip_prefix(b"function") {
-        Some(r) if r.first().is_some_and(|c| space(*c)) => (&r[skip_space(r, 0)..], true),
+        Some(r) if r.first().is_some_and(|c| blank(*c)) => (&r[skip_space(r, 0)..], true),
         _ => (l, false),
     };
     if !r.first().is_some_and(|c| ident_start(*c)) {
         return None;
     }
-    let e = r.iter().position(|c| !ident_byte(*c)).unwrap_or(r.len());
+    let e = r.iter().position(|c| !code::ident(*c)).unwrap_or(r.len());
     let mut j = skip_space(r, e);
     let paren = r[j..].starts_with(b"()");
     if paren {

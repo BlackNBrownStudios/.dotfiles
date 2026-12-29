@@ -19,6 +19,7 @@ use super::outage;
 use super::pr;
 use super::protected;
 use super::queue;
+pub(super) use crate::call::takes_words as words;
 use crate::call::{front, Call};
 
 /// The op's answer is "no".
@@ -27,14 +28,6 @@ pub(super) const NO_ANSWER: i32 = 1; // mechanism: the exit code a caller reads 
 /// The words OP takes when OPS, one module's ops with their words, holds it.
 pub(super) fn arity(ops: &[(&str, usize)], op: &str) -> Option<usize> {
     ops.iter().find(|(o, _)| *o == op).map(|(_, n)| *n)
-}
-
-pub(super) fn words(c: &Call, n: usize) -> Result<(), String> {
-    if c.words.len() == n {
-        Ok(())
-    } else {
-        Err(format!("{} takes {n} word(s), got {}", c.op, c.words.len()))
-    }
 }
 
 /// The flags OP takes.

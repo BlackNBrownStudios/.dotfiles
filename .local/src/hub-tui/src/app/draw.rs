@@ -919,7 +919,7 @@ impl App {
         now: i64,
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
-        let table = self.controls.lines(self.p, now, w);
+        let table = self.controls.lines(self.p, w);
         let mut l = vec![self.sessions_strip(w)];
         match b {
             None => {
