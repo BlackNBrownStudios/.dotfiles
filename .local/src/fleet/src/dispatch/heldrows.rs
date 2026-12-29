@@ -594,14 +594,15 @@ mod tests {
             it("lead", pause, r##"{"open_pr":"o/r#1"}"##),
             it("next", "after lead", r#"{"after":"lead","row":"ar:n"}"#),
             it("then", "after next", r#"{"after":"next","row":"ar:t"}"#),
-            // none of these: a validate's review, a PR closed unmerged, an item with no row
+            // none of these: a validate's review, a PR closed unmerged, an item with no row that no
+            // return files one for (a red's on an ask, ar-12008; anything on a pause)
             it("review", "pr:o/r#7 not merged, which v7 reviewed", "{}"),
             it(
                 "closed",
                 "pr:o/r#8 closed unmerged, never releases: drop the item or set its tags without it",
                 "{}",
             ),
-            it("adopt", "ask:k=a+b (pending)", r#"{"row":"","from":"auto:adopt"}"#),
+            it("red", "ask:k=a+b (pending)", r#"{"row":"","from":"auto:red"}"#),
             it("session", pause, r#"{"row":"","from":"session"}"#),
             // a gate on its own PR, which the return drops (ar-4042), so its row would start at once
             it("own", "pr:o/r#9 not merged", r##"{"pr":"o/r#9"}"##),
