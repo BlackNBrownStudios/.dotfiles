@@ -175,7 +175,7 @@ SESSION_RE='(^|[[:space:]])#from/[^[:space:]]'
 KEYED_JQ='sub("^(#[^[:space:]]+[[:space:]]+)+"; "") | test($key)'
 
 # INBOX_SIMILAR_TOP: how many of the closest open rows an inbox line is shown (`notes ptask similar`).
-: "${INBOX_SIMILAR_TOP:=10}"
+INBOX_SIMILAR_TOP=10
 
 # shellcheck source=../src/inbox-triage/lib/priority.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/inbox-triage/lib/priority.sh"   # priority_pass, priority_batch, PRIORITY_JQ

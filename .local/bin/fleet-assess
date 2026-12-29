@@ -21,7 +21,7 @@
 
 set -uo pipefail
 
-# --- thresholds (env overrides) --------------------------------------------------------
+# --- thresholds (a := one takes an env override, which the tests set) ------------------
 : "${FLEET_HOLD_LOAD_X:=1.75}"   # 1-min load / cores at or above this -> HOLD (CPU ~0% idle by here)
 : "${FLEET_CLEAR_LOAD_X:=1}"     # below this (and memory below) -> CLEAR
 : "${FLEET_HOLD_MEM_PCT:=10}"    # MemAvailable % below this -> HOLD
@@ -31,18 +31,18 @@ set -uo pipefail
                                  # Provisional: revisit if fleet-thermal pages on a stall HOLD with no swap-in activity.
 : "${FLEET_CLEAR_STALL_PCT:=5}"  # stall under this -> may CLEAR
 # FLEET_HOT_TCTL, Tctl at the throttle point ..., is set in .local/lib/cpu-temp.sh, shared with boot-cause
-: "${FLEET_HOT_LOAD_X:=1.5}"     # ... with load at least this -> HOLD. FLEET_CRIT_TCTL (same file) holds at any load.
+FLEET_HOT_LOAD_X=1.5            # ... with load at least this -> HOLD. FLEET_CRIT_TCTL (same file) holds at any load.
 : "${FLEET_EXTREME_LOAD_X:=3}"   # 5-min load / cores at or above this on a HOLD -> the thermal probe pages urgent: the human
                                  # asked to hear of extreme load (2026-11-19, ar-3424); 2026-10-23 sat at 4x. The 5-min
                                  # average is the "stays extreme" part: a mid-trip rise pages at once, with no confirm.
 # roots whose subtree sum alone never earns a row (comm of tmux's server is "tmux:")
 : "${FLEET_ROW_TREE_SKIP:=systemd init tmux: kthreadd}"
-: "${FLEET_ROW_CPU:=50}"         # a process at or above this %CPU gets a row
-: "${FLEET_BLOCKED_MIN_AGE:=300}" # a process this old (s) with a thread in D state gets a blocked row
+FLEET_ROW_CPU=50                 # a process at or above this %CPU gets a row
+FLEET_BLOCKED_MIN_AGE=300        # a process this old (s) with a thread in D state gets a blocked row
 : "${FLEET_GH_PROBE_REPO:=BlackNBrownStudios/.dotfiles}" # any repo the token reads: both buckets are per user
 GH_CALLERS_WINDOW_S=600          # gh_callers counts the call log over this many seconds
 : "${FLEET_GH_PROBE_TTL_S:=300}" # the actions/workflows reading is reused this long: fleet-dispatch asks every pass and each ask spent one of that bucket's calls (172 REST an hour, 2026-11-13)
-: "${FLEET_HOST_BUSY_MAX:=90}"  # a host whose CPU busy share (cc:host_cpu_busy_ratio) is at or over this % reads OVER:
+FLEET_HOST_BUSY_MAX=90           # limit(load): a host whose CPU busy share (cc:host_cpu_busy_ratio) is at or over this % reads OVER:
                                  # agent work is capped at 87.5% of each agent host (home-config agent-host-budget,
                                  # the human 2026-11-18), so a host past it has work outside its cap. A CI-only
                                  # host is never judged by it (busy_line, ar-8355).
