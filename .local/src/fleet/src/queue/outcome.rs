@@ -337,9 +337,13 @@ mod tests {
     #[test]
     fn the_outage_recheck_kind_closed_clean_is_unrated_and_the_old_ci_kind_no_pr() {
         let real = Rule {
-            kinds: json::parse(include_str!(
-                "../../../../../.config/fleet-dispatch/kinds.json"
-            ))
+            kinds: json::parse(
+                &std::fs::read_to_string(
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../../.config/fleet-dispatch/kinds.json"),
+                )
+                .unwrap(),
+            )
             .unwrap(),
             unrated: vec![],
         };
