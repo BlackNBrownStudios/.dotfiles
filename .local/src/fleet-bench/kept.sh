@@ -8,9 +8,9 @@
 : "${BENCH_KEPT_MAX_S:=86400}"   # one older, up to this, is still the answer while one refresh runs behind; past it the read runs now; 0 keeps nothing (tests) # mechanism: a day, past which a count is no answer for a daily read
 : "${BENCH_KEPT_WAIT_S:=300}"   # how long a read with no kept result waits on one already running before it runs its own # mechanism: twice the slowest seen, kpi 112 s
 : "${BENCH_KEPT_DIR:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet-bench/kept}"   # <verb>[_<option>].out a kept read; derived, so host-local and out of the agent store
-: "${BENCH_KEPT_KEEP_S:=21600}"   # kept_step refreshes a kept read this old, or never kept, one a sample pass # mechanism: six reads at one a 10-min pass all refresh within an hour, so missed passes still leave each under BENCH_KEPT_MAX_S
+BENCH_KEPT_KEEP_S=21600   # kept_step refreshes a kept read this old, or never kept, one a sample pass # mechanism: six reads at one a 10-min pass all refresh within an hour, so missed passes still leave each under BENCH_KEPT_MAX_S
 : "${BENCH_HOP_VERBS:=kpi}"   # the kept verbs a machine off the lease holder reads from the holder, whose kept result is the answer (ledger and rules read this machine's own sources)
-: "${BENCH_HOP_CONNECT_S:=3}"   # seconds ssh to the holder may take to connect # mechanism: measured: a refused key answered in 0.53 s, 2026-12-16 (ar-10106); 3 s leaves 2 s of the 5 s for the holder's kept answer
+BENCH_HOP_CONNECT_S=3   # seconds ssh to the holder may take to connect # mechanism: measured: a refused key answered in 0.53 s, 2026-12-16 (ar-10106); 3 s leaves 2 s of the 5 s for the holder's kept answer
 : "${BENCH_KEPT_VERBS:=kpi ledger rules}"   # the verbs main answers through kept, which kept_step refreshes, plain and --json
 
 # kept_holder <verb> [option...] -> the lease holder's name, rc 0, when this read is the holder's to answer: a verb in

@@ -988,6 +988,10 @@ validated_item() {
   validated_item queued "validate-fix-wave-save-${oid:0:8}" done fail "$oid"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .reason <<<"$output")" = 'PR #9 green, not merged' ]
+  # nor does a live review of the old head carry to it, so no pass on that head lands the resolution (ar-11515)
+  validated_item running "validate-fix-wave-save-${oid:0:8}" running
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #9 green, not merged' ]
 }
 
 @test "end to end: a PR riding an open landing train is WORKING waiting on the train, not CI red (ar-2160)" {

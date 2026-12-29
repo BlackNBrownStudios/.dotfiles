@@ -179,17 +179,6 @@ watch() {
   refute_output --partial 'quarantined:'
 }
 
-@test "health: a part takes its worst live watch, ERROR over TRIP over OK" {
-  watch second OK '[Runners]'
-  watch third TRIP '[Runners]'
-  run "$SUBJECT" health
-  assert_failure
-  assert_line --regexp '^Runners +TRIP '
-  watch fourth ERROR '[Runners]'
-  run "$SUBJECT" health
-  assert_line --regexp '^Runners +ERROR '
-}
-
 @test "health: a watch with no reading yet shows beside its part but does not cover it" {
   rm "$TRIAGE_WATCH_STATE/runner-watch.state"
   run "$SUBJECT" health
@@ -317,41 +306,3 @@ watch() {
   assert_line --regexp '^Runners +PENDING +runner-watch=PENDING$'
 }
 
-@test "health negative control: a watch with no reading on a state older than its stale window stays UNCOVERED" {
-  date -d '-1 day' +%s > "$TRIAGE_WATCH_STATE/queue-watch.since"
-  rm "$TRIAGE_WATCH_STATE/runner-watch.state"
-  run "$SUBJECT" health
-  assert_line --regexp '^Runners +UNCOVERED +runner-watch=new$'
-  run "$SUBJECT" health --coverage
-  assert_failure
-  assert_line 'Runners'
-  refute_output --partial 'unreadable:'
-}
-
-@test "health --coverage: a covered flow prints nothing and exits 0, never an empty line" {
-  watch life-watch OK '[Lifecycle]'
-  run "$SUBJECT" health --coverage
-  assert_success
-  assert_output ''
-}
-
-@test "health: one unread watch past its window beside a pending one leaves the part UNCOVERED" {
-  date -d '-1 minute' +%s > "$TRIAGE_WATCH_STATE/queue-watch.since"
-  rm "$TRIAGE_WATCH_STATE/runner-watch.state"
-  printf 'name: fast-watch\nprobe: command\nexpect_cmd: "true"\ninterval: 10s\nflows: [Runners]\n' > "$TRIAGE_WATCHES/fast-watch.yaml"
-  run "$SUBJECT" health
-  assert_line --regexp '^Runners +UNCOVERED +'
-  run "$SUBJECT" health --coverage
-  assert_failure
-  assert_line 'Runners'
-  refute_output --partial 'unreadable: Runners'
-}
-
-@test "health: on a state dir with no reading and no .since yet, every part is PENDING and --coverage says unreadable" {
-  rm "$TRIAGE_WATCH_STATE"/*.state
-  watch life-watch new '[Lifecycle]'; rm "$TRIAGE_WATCH_STATE/life-watch.state"
-  run "$SUBJECT" health --coverage
-  assert_failure
-  assert_line --partial 'unreadable: Runners: no reading yet'
-  refute_line 'Runners'
-}

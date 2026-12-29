@@ -4,7 +4,7 @@
     lint-port-ratchet.py --base REV [--title TEXT] [--root DIR]
     lint-port-ratchet.py --self-test
 
-Three counts, read from the tracked tree at head and at REV (tests/lint.sh passes its rule-5 base: a PR's
+Four counts, read from the tracked tree at head and at REV (tests/lint.sh passes its rule-5 base: a PR's
 merge commit's first parent in CI, else the merge base with origin/main):
 
 - bridge: in the fleet crate (.local/src/fleet/src, not a test file or module by .local/lib/rust_tests.py),
@@ -19,6 +19,8 @@ merge commit's first parent in CI, else the merge base with origin/main):
   targets (TOOLS), under .local/src/<tool>, and its entry at .local/bin/<tool> while that is a file and
   not yet a link into the tree, so moving the entry reads as a move and not as new bash. A file's
   `# Rust or bash:` verdict line is not counted.
+- cases: `@test` cases under tests/ named for the tool: in tests/<tier>/<tool>/ or tests/<tier>/<tool>[_*].bats, the
+  tool's name with _ for -.
 
 The rules:
 
@@ -46,6 +48,10 @@ The rules:
    delete it, so a port can become a second copy with the bash still running; Rust takes 5 to 7 times
    the lines of the bash it replaces, so the bar is on the tool over its whole port, never on one PR
    (the measurement is in RATIO_CONF).
+4. cases: a tool's bats cases may not rise over REV's: a Rust tool's behaviour is tested in Rust, beside the code. A tool that
+   still has bash (rule 2's lines) is held to rule 2's terms: a `fix` title may add a case for its live bash, and with no
+   title it is skipped. A case that proves the command line itself takes the place of one a Rust test covers. Why: 4,174
+   cases drove eight Rust tools through a shell and took 112 of the full run's 192 test-minutes (2026-12-28).
 
 What retires each site left is the port plan's business (its phases), not this file's. --self-test runs
 the negative controls (self_test). Exit 0 clean, 1 on a finding, 2 on a usage or read error, a missing
@@ -86,6 +92,10 @@ STORE_SCOPE = (".local/src/", ".local/lib/", ".local/bin/")
 # A symlink (.local/bin/<tool> -> ../src/<tool>/<tool>) is counted at its target, not twice.
 FIX_TITLE = re.compile(r"^fix(?:\([^)]*\))?!?:")
 RATIO_CONF = ".config/port-ratchet/ratio.conf"
+CASE = re.compile(r"^@test ", re.M)
+# The suite name of each tool; agentctl-session-outcomes keeps its own under session_outcomes.
+SUITES = {t.removeprefix("agentctl-").replace("-", "_"): t for t in TOOLS}
+CASE_FILE = re.compile(r"^tests/[^/]+/(?:(" + "|".join(SUITES) + r")(?:/.+|(?:_[^/]*)?)\.bats)$")
 
 
 def files_at(root, rev=None):
@@ -194,6 +204,17 @@ def tool_lines(root, files, rev=None, code=False):
     return counts
 
 
+def tool_cases(root, files, rev=None):
+    """tool -> the `@test` cases of its bats files (rule 4)."""
+    counts = collections.Counter()
+    for path in files:
+        m = CASE_FILE.match(path)
+        text = read_at(root, path, rev) if m else None
+        if text is not None:
+            counts[SUITES[m.group(1)]] += len(CASE.findall(text))
+    return counts
+
+
 def ratio_conf(text):
     """RATIO_CONF -> (ratio, floor, {tool: (bash code lines at start, rust code lines at start, crate dir)})."""
     ratio, floor, ports = None, 0, {}
@@ -277,6 +298,34 @@ def moved_controls(d, put, against, commit):
     checks.append(("one naming it in another crate file fails", against() == 1))
     put(".local/src/fleet/src/o.rs", "")
     commit("named")
+    return checks
+
+
+def self_test_cases(root, put, commit, run, against):
+    """Rule 4's controls, on self_test's repo: each (what it proves, whether it held)."""
+    checks = []
+    bats = "#!/usr/bin/env bats\n" + '@test "one" {\n  true\n}\n'
+    put("tests/unit/fleet_shepherd/a.bats", bats)
+    put("tests/unit/agent_ask_x.bats", bats)
+    commit("cases")
+    put("tests/unit/fleet_shepherd_b.bats", bats)
+    rc, out = run("--base", "HEAD", "--title", "fix(shepherd): x")
+    checks.append(("a new bats case for a tool with no bash fails, a fix too", rc == 1 and "cases fleet-shepherd: 1 more" in out))
+    checks.append(("so it does with no title", against() == 1))
+    ratchet_git(root, "rm", "-q", "tests/unit/fleet_shepherd/a.bats")
+    checks.append(("one that replaces another passes", against() == 0))
+    commit("replaced")
+    put("tests/unit/agent_ask_x.bats", bats + bats)
+    checks.append(("a feat's new case for a tool that still has bash fails", against("--title", "feat(ask): x") == 1))
+    checks.append(("a fix's passes", against("--title", "fix(ask): x") == 0))
+    commit("fixed")
+    put("tests/unit/agent_asker.bats", bats)
+    checks.append(("another tool's file passes", against("--title", "feat(x): x") == 0))
+    commit("asker")
+    put("tests/unit/session_outcomes/x.bats", bats)
+    rc, out = run("--base", "HEAD")
+    checks.append(("a suite not named for its tool counts under it", rc == 1 and "cases agentctl-session-outcomes: 1 more" in out))
+    commit("outcomes")
     return checks
 
 
@@ -364,6 +413,7 @@ def self_test():
         put(".local/src/agent-ask/more.sh", "#!/usr/bin/env bash\nh() { :; }\n")
         checks.append(("a feat that moves it and adds bash fails", against("--title", "feat(ask): move") == 1))
         commit("entry moved")
+        checks += self_test_cases(d, put, commit, run, against)
         dsh, drs = ".local/src/fleet-dispatch/d.sh", ".local/src/fleet/src/dispatch/m.rs"
 
         def code(n, name="f"):
@@ -487,6 +537,15 @@ def main():
                     out.append(f"lines {t}: {then[t]} -> {now[t]}. A non-fix change to a tool the port targets adds no net bash: write it in Rust, or delete as much as it adds")
     else:
         print("port-ratchet: no PR title, the lines rule skipped")
+    cases, cases_then = tool_cases(root, now_c), tool_cases(root, then_c, a.base)
+    for t in TOOLS:
+        rose = cases[t] - cases_then[t]
+        if rose <= 0:
+            continue
+        if now[t] and (a.title is None or FIX_TITLE.match(a.title)):
+            print(f"port-ratchet: {t} gains {rose} bats case(s), allowed: it still has bash, and the title is " + ("a fix" if a.title else "not given"))
+            continue
+        out.append(f"cases {t}: {rose} more bats case(s) than at {a.base}. Test it in Rust, beside the code; a case that proves the command line itself replaces one a Rust test covers")
     found, skipped = ratio_findings(root, a.base, files, now_c, then_c)
     out += found
     if skipped:

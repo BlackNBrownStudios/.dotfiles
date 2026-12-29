@@ -456,7 +456,8 @@ repose_ask() {
   return 0
 }
 
-# reconcile_plans files, every pass and with no daily cap, the loose rows (reconcile_loose) and then each orphan of
+# reconcile_plans ticks the phases each orphan's taken rows already closed (plan_tick_taken, every orphan, old or new),
+# then files, every pass and with no daily cap, the loose rows (reconcile_loose) and then each orphan of
 # every plan approved since PLAN_CUTOVER_EPOCH that no session holds (plans_unheld), the newest first. plan-approved.sh
 # files a chain at approval, so the orphans that reach this are a plan whose epic: new proposal held that add, and a
 # plan approved in a session the hook could not file from. A plan approved before the cutover files only by hand
@@ -466,8 +467,10 @@ repose_ask() {
 reconcile_plans() {
   local unheld orphans c plan project out rc board rows open loose_filed=""
   unheld=$(plans_unheld) || return 0
-  unheld=$(jq -c --argjson t "$PLAN_CUTOVER_EPOCH" 'select((.epoch // 0) >= $t)' <<<"$unheld") || return 0   # bounded: one epoch integer
-  [ -n "$unheld" ] || return 0
+  # Every orphan, old or new, first has the phases its rows already closed ticked (plan_tick_taken); then only the
+  # plans approved since the cutover go on.
+  plans_orphaned <(printf '%s\n' "$unheld") | plan_tick_taken | while IFS= read -r c; do logline "$c"; echo "$c"; done
+  unheld=$(jq -c --argjson t "$PLAN_CUTOVER_EPOCH" 'select((.epoch // 0) >= $t)' <<<"$unheld") && [ -n "$unheld" ] || return 0   # bounded: one epoch integer
   # The orphans are read before the loose rows are filed, and a plan reconcile_loose handed on (loose_filed) is
   # skipped below: its add ran this pass, and one that failed is filed by the next pass, not twice in this one.
   if orphans=$(plans_orphaned <(printf '%s\n' "$unheld")); then plan_fix_retire "$unheld" "$orphans"; else orphans=""; fi

@@ -176,6 +176,8 @@ if [ "\$1" = add ]; then
   ! grep -qxF "\$slug" "$SANDBOX/aq.slugs" 2>/dev/null || { echo "agent-queue: already in the queue: \$slug" >&2; exit 1; }
   # aq.norunner: this host has no stowed runner conf, so a job add is refused as the real one refuses it (ar-10744)
   [ ! -e "$SANDBOX/aq.norunner" ] || ! printf '%s\n' "\$@" | grep -qx -- --run || { echo "agent-queue: --run names no agentctl runner: deploy-step has no /h/.config/agentctl/agents/deploy-step.conf" >&2; exit 1; }
+  # aq.afterfail: an item the add waits on is gone, so the queue refuses its --after (hc-2345)
+  [ ! -e "$SANDBOX/aq.afterfail" ] || ! printf '%s\n' "\$@" | grep -qx -- --after || { echo "agent-queue: --after gone: no item has that slug" >&2; exit 1; }
   printf '%s\n' "\${*%%\$'\n'*}" >>"$SANDBOX/aq.add"
   printf '%s\n---\n' "\${@: -1}" >>"$SANDBOX/aq.task"
   agent-panel caller --json | jq -r .kind >>"$SANDBOX/aq.pull"
@@ -448,6 +450,65 @@ step_cmds() {
   assert_output --regexp "^o/r#42 \(merge [0-9a-f]+\) changed apps/monitoring/prometheus-rules.yaml, .* that changes apps/monitoring/: cd ansible && "
   run grep -c '^Command:' "$SANDBOX/aq.task"
   assert_output 0
+}
+
+# hc-2345: home-config#2684's check polled for a value only that merge's own helm upgrade sets. agent-land filed the
+# check first, it held the one deploy-step runner 40 minutes and timed out, and the upgrade ran 2 minutes later.
+@test "deploy: an After deploy: job is filed after its merge's after-merge items and waits --after on them, added or already queued (hc-2345)" {
+  local apply='systemctl --user restart monitoring' check='notes doctor' words='Check the shards read 50.' sa sd sd2
+  sa=after-merge-$(printf '%s' "$apply" | sha1sum | cut -c1-7)-42-dotfiles
+  sd=after-deploy-42-$(printf '%s' "$check" | sha1sum | cut -c1-7)-dotfiles
+  sd2=after-deploy-42-$(printf '%s' 'notes sync' | sha1sum | cut -c1-7)-dotfiles
+  aq_add_stub; step_cmds notes systemctl
+  printf '%s\n' "apps/monitoring/ $apply" >"$NOTES_FIXTURE/after-merge"
+  printf '%s\n' apps/monitoring/helm-values.yaml >"$NOTES_FIXTURE/files"
+  printf '%s\n' 'The change.' '' "After deploy: $check" "After deploy: $words" 'Removed: none, a test body' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  # the apply goes in first, its slug in the queue's form for a repo with a dot (o/.dotfiles), and the check waits on it
+  assert_line "after-merge: added $sa as a job (deploy-step $sa): $apply"
+  assert_line "deploy: added $sd as a job (deploy-step $sd), after $sa: $check"
+  run cat "$SANDBOX/aq.add"
+  assert_line --index 0 --partial -- "--slug $sa --tags needs:cluster --mode job --run deploy-step $sa check(deploy): $apply"
+  assert_line --index 1 --partial -- "--slug $sd --tags needs:cluster --mode job --run deploy-step $sd --after $sa check(deploy): $check"
+  # NEGATIVE CONTROL: a step in words is a session, which holds no runner and takes no --after
+  assert_line --index 2 --partial -- "--tags needs:cluster check(deploy): $words"
+  refute_line --index 2 --partial -- '--after'
+  # a re-run finds the apply already queued, and a new job step still waits on it
+  printf '%s\n' 'The change.' '' 'After deploy: notes sync' 'Removed: none, a test body' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: $sa already queued: $apply"
+  assert_line "deploy: added $sd2 as a job (deploy-step $sd2), after $sa: notes sync"
+  # NEGATIVE CONTROL: a merge that changes no after-merge path leaves its job step nothing to wait on
+  printf '%s\n' docs/x.md >"$NOTES_FIXTURE/files"
+  : >"$SANDBOX/aq.slugs"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "deploy: added $sd2 as a job (deploy-step $sd2): notes sync"
+  # a wait the queue refuses costs the wait, never the step: it goes in again waiting on nothing, said
+  printf '%s\n' apps/monitoring/helm-values.yaml >"$NOTES_FIXTURE/files"
+  : >"$SANDBOX/aq.slugs"; touch "$SANDBOX/aq.afterfail"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "deploy: warning: $sd2 goes in waiting on nothing: agent-queue: --after gone: no item has that slug"
+  assert_line "deploy: added $sd2 as a job (deploy-step $sd2): notes sync"
+}
+
+@test "deploy: an After deploy: job waits on an earlier merge's queued after-merge item that carries this merge's role (hc-2345)" {
+  local tpl='apply ansible role {role}' check='notes doctor' sha sd
+  sha=$(printf '%s' "$tpl" | sha1sum | cut -c1-7)
+  sd=after-deploy-42-$(printf '%s' "$check" | sha1sum | cut -c1-7)-r
+  aq_add_stub
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/notes"; chmod +x "$SANDBOX/bin/notes"
+  printf '%s\n' "ansible/roles/ $tpl" >"$NOTES_FIXTURE/after-merge"
+  printf '%s\n' ansible/roles/ci-host/tasks/main.yml >"$NOTES_FIXTURE/files"
+  printf '%s\n' 'The change.' '' "After deploy: $check" 'Removed: none, a test body' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+  "$SANDBOX/bin/agent-queue.real" add --project r --slug "after-merge-$sha-41-r" $'check(deploy): earlier\n\nRoles: ci-host time-sync' >/dev/null
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line "after-merge: after-merge-$sha-41-r still queued, applying ci-host, so it carries #42 too: apply ansible role ci-host"
+  assert_line "deploy: added $sd as a job (deploy-step $sd), after after-merge-$sha-41-r: $check"
 }
 
 # ar-5918: the item named no role, and one queued for a role swallowed a later merge of another.

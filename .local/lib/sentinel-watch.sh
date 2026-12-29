@@ -75,7 +75,8 @@ watch_uncovered() {
 # watch_quarantined <state dir> <name> [now] -> exit 0 while a quarantine holds: <name>.quarantine's
 # UNTIL is ahead of now and every red line the watch names now (<state dir>/<name>.out) is one it
 # covers (ar-3916). A quarantined red counts as a warning, not red; past UNTIL, or once it names a red
-# the quarantine was not taken on, it reads red again.
+# the quarantine was not taken on, it reads red again. A reading with a `source held: ` line (its probe's
+# source is stale only because a hold stops the runner that writes it, ar-11648) holds the same way.
 watch_quarantined() {
   local q
   q="$(watch_quarantine_dir)" || return 2   # not "not quarantined": the dir could not be read
