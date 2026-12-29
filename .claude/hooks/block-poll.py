@@ -7,8 +7,15 @@ runs it on Bash; settings.json runs this file on Read.
 turn, and each re-check re-reads the whole context. A background command wakes the session once.
 
 Denied: a foreground loop that sleeps: `until`, `while` (not `while
-read`), or a `for` that breaks out. Allowed: the same loop with run_in_background, a loop inside a
-script file, a heredoc body, and text in quotes, except a `-c` payload, which is checked as code.
+read`), or a `for` that breaks out. Allowed: the same loop with run_in_background or in the Monitor
+tool, a loop inside a script file, a heredoc body, and text in quotes, except a `-c` payload, which
+is checked as code. Also allowed: a bounded sample, a `for` over a counted list (`$(seq N)`,
+`{1..N}`, literal words, `((i=0; i<N; i++))`) whose sleeps, literal or a `NAME=<number>` set in the
+same command, total at most BOUNDED_WAIT_S. That is the shape ~/.claude/CLAUDE.md asks for when no
+event exists, and 2026-12 sessions that wrote it were refused (ar-11898).
+The Monitor tool reaches this hook as a Bash call carrying Monitor's own `timeout_ms`, not under its
+own name: in 14 days 15 Monitor waits were refused as polls while LOOP_MSG itself named Monitor
+(ar-11898). Its pgrep -f wait is still denied, since such a wait never ends there either.
 `gh run watch` is a hand form with a replacement, so its deny is a `metadata.replaces` row of the
 gh-workflows skill, enforced by hand_methods.py, which shares this file's parse.
 
@@ -51,15 +58,27 @@ SSH_BARE = re.compile(r"(?:^|[\s;&|(])ssh(?:\s+-\S+)*\s+[\w.@-]+\s*(?=[;&|)]|$)"
 # a quoted string that is one command substitution: its body runs, so it is code
 SUBST_QUOTED = re.compile(r'"(\$\([^()"]*\)|`[^`"]*`)"')
 
+# The Bash tool's foreground cap (timeout 600000 ms): a wait that fits it is one foreground call.
+BOUNDED_WAIT_S = 600
+SEQ = re.compile(r"\w+\s+in\s+(?:\$\(|`)\s*seq\s+(-?\d+)(?:\s+(-?\d+))?(?:\s+(-?\d+))?\s*(?:\)|`)\s*;?\s*$")
+BRACE = re.compile(r"\w+\s+in\s+\{(\d+)\.\.(\d+)\}\s*;?\s*$")
+WORDS = re.compile(r"\w+\s+in((?:\s+[\w.,:@%+=/-]+)+)\s*;?\s*$")
+CSTYLE = re.compile(r"\(\(\s*\w+\s*=\s*(\d+)\s*;\s*\w+\s*(<=?)\s*(\d+)\s*;[^)]*\)\)\s*;?\s*$")
+SLEEP_ARG = re.compile(SEP + r"sleep\s+([^\s;&|)}]+)")
+SECONDS = re.compile(r"(\d+(?:\.\d+)?)([smh]?)")
+UNIT = {"": 1, "s": 1, "m": 60, "h": 3600}
+
 LOOP_MSG = (
     "This foreground loop polls: it blocks the turn, and every re-check re-reads the whole "
     "context. Start the same wait with run_in_background: true (or the Monitor tool) and act on "
     "the completion notification; do not check its output, gh or git before the notice arrives. "
-    "A loop inside a script file is not affected. For a CI run use `gh-run-wait <run-id> [label]` "
+    "A loop inside a script file is not affected, nor is a bounded sample: a `for` over a counted "
+    "list (`$(seq N)`, `{1..N}`) whose sleeps (a number, or a NAME=<number> set in this command) "
+    "total at most %d s. For a CI run use `gh-run-wait <run-id> [label]` "
     "(in the foreground with timeout 600000 when the run is under 10 minutes), not a wrapper "
     "script of your own: fleet-sessions counts it as a gate, and "
     "reads a script of your own as STALLED."
-)
+) % BOUNDED_WAIT_S
 PGREP_MSG = (
     "This loop waits on `pgrep -f`, which matches its own shell (the name is in that shell's command "
     "line) and any other session's process of that name: a wait for the process to end never ends, and "
@@ -173,6 +192,44 @@ def code_texts(cmd, guard=False, keep_words=False):
     return texts
 
 
+def iterations(cond):
+    """How many times a for loop's list runs it, or None when the list is not counted in the text."""
+    if m := SEQ.match(cond.strip()):
+        a, b, c = (int(g) if g else None for g in m.groups())
+        first, step, last = (1, 1, a) if b is None else (a, 1, b) if c is None else (a, b, c)
+        return max(0, (last - first) // step + 1) if step else None
+    if m := BRACE.match(cond.strip()):
+        return abs(int(m.group(2)) - int(m.group(1))) + 1
+    if m := CSTYLE.match(cond.strip()):
+        first, op, last = int(m.group(1)), m.group(2), int(m.group(3))
+        return max(0, last - first + (op == "<="))
+    if m := WORDS.match(cond.strip()):
+        return len(m.group(1).split())
+    return None
+
+
+def sleep_seconds(body, text):
+    """The seconds one pass of body sleeps, or None when a sleep's length is not in the text. A
+    `$NAME` or `${NAME}` length counts when text sets NAME to a number."""
+    total = 0.0
+    for arg in SLEEP_ARG.findall(body):
+        var = re.fullmatch(r"\$\{?(\w+)\}?", arg)
+        if var:
+            sets = re.findall(r"(?:^|[;&|\s])" + var.group(1) + r"=(\S+?)(?=[;&|\s]|$)", text)
+            arg = sets[-1] if len(set(sets)) == 1 else ""
+        m = SECONDS.fullmatch(arg)
+        if not m:
+            return None
+        total += float(m.group(1)) * UNIT[m.group(2)]
+    return total
+
+
+def bounded(cond, body, text):
+    """True when a for loop's whole wait is counted in the text and fits BOUNDED_WAIT_S."""
+    n, each = iterations(cond), sleep_seconds(body, text)
+    return n is not None and each is not None and n * each <= BOUNDED_WAIT_S
+
+
 def polls(text):
     for k in KEYWORD.finditer(text):
         m = LOOP.match(text, k.start(1))
@@ -183,7 +240,7 @@ def polls(text):
             continue
         if kind == "while" and re.match(r"\s*read" + END, cond):
             continue
-        if kind == "for" and not BREAK.search(body):
+        if kind == "for" and (not BREAK.search(body) or bounded(cond, body, text)):
             continue
         return True
     return False
@@ -268,13 +325,14 @@ def decide(data):
     run as a script it serves the Read hook, which walker-guards does not run on."""
     tool = data.get("tool_name", "Bash")
     tin = data.get("tool_input") or {}
+    monitor = tool == "Monitor" or (tool == "Bash" and "timeout_ms" in tin)
     if tool == "Read":
         reason = live_reason(tin.get("file_path") or "")
-    elif tool != "Bash":
+    elif tool not in ("Bash", "Monitor"):
         return None
     elif any(pgrep_waits(t) for t in shell_texts(tin.get("command") or "")):
         reason = PGREP_MSG
-    elif tin.get("run_in_background"):
+    elif tin.get("run_in_background") or monitor:
         return None
     elif any(polls(t) for t in code_texts(strip_heredocs(tin.get("command") or ""))):
         reason = LOOP_MSG
