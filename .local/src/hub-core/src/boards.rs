@@ -319,7 +319,7 @@ impl Ask {
             )
         });
         let what = match (j, &ans) {
-            ("human", _) => "deferred".to_string(),
+            ("human", _) => assumes.map_or("deferred".into(), |a| format!("deferred, {a}")),
             ("take-recommend", _) if live => "answered".into(),
             ("take-recommend", _) => {
                 assumes.unwrap_or_else(|| format!("would take the recommendation{unproven}"))

@@ -837,6 +837,14 @@ fn an_ask_says_what_the_judge_did_or_would_do() {
         armed.judge_words(),
         "Judge: assumes \"a\" at 14:30 unless you reply (taste) - cheap"
     );
+    // A deferral armed by a grace row (GRACE_RULES, ar-8710) says when its recommendation goes out.
+    let mut grace = ask("human", "");
+    grace.assume_at = "2026-11-06T14:30:00-0800".into();
+    grace.judge_rule = "knowledge".into();
+    assert_eq!(
+        grace.judge_words(),
+        "Judge: deferred, assumes \"a\" at 14:30 unless you reply (knowledge)"
+    );
     let a = &parse_asks(
         "J1\tbnb\t\tpending\tquestion\tWhich?\ta|b\t\t\t\ta\t\t\t\t\tsid\tanswer:b\t\n",
     )[0];

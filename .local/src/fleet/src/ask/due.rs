@@ -113,9 +113,7 @@ fn left_live(cells: &delay::Live, a: &Ask) -> bool {
     a.get("status") == "pending"
         && a.get("assume_at").is_empty()
         && delay::live_answer(cells, a).is_some()
-        && cells
-            .wait(a.get("judge_rule"), a.get("judge_level"))
-            .is_some_and(|w| w <= 0)
+        && cells.ask_wait(a).is_some_and(|w| w <= 0)
 }
 
 /// The key `rejudge_missed` stamps on a left-live ask it judges again: one try an ask, as a timeout

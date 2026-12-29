@@ -743,7 +743,9 @@ mod tests {
         assert_eq!(answer_said(&a, "go", "human"), "go");
         assert_eq!(answer_said(&a, "go", ""), "go");
         // A grace answer (GRACE_RULES, ar-8710): the judge deferred, so the answer is the asker's own.
-        let g = ask("id: A2\njudge: human\njudge_rule: knowledge\njudge_reason: only the human knows\n");
+        let g = ask(
+            "id: A2\njudge: human\njudge_rule: knowledge\njudge_reason: only the human knows\n",
+        );
         assert_eq!(
             answer_said(&g, "fix", "judge"),
             "fix (your own recommendation, taken by the judge's grace: the human gave no reply in its wait on this knowledge ask; the human can override in this session)"

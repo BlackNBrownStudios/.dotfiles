@@ -24,6 +24,8 @@ pub struct Live {
     pub delay: Vec<Cell>,
     pub grace: Vec<Cell>,
     pub human: Vec<String>,
+    /// JUDGE_HARD_STOPS: a grace answers an ask of one of these types only by its `GRACE_TYPES` pair.
+    pub stops: Vec<String>,
 }
 
 impl Live {
@@ -34,6 +36,28 @@ impl Live {
             .or_else(|| find(&self.grace, rule, level))
             .map(|c| c.wait)
     }
+
+    /// The minutes `ask` waits before its live answer goes out: a human call waits the longest grace
+    /// of every criterion it held, so no one criterion's shorter row cuts another's wait.
+    pub fn ask_wait(&self, ask: &Ask) -> Option<i64> {
+        let level = ask.get("judge_level");
+        if ask.get("judge") != "human" {
+            return self.wait(ask.get("judge_rule"), level);
+        }
+        held(self, ask)
+            .map(|c| find(&self.grace, c, level).map(|g| g.wait))
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .max()
+    }
+}
+
+/// The human criteria `ask` held: its `judge_rule`, then each of `judge_met` that is one.
+fn held<'a>(live: &'a Live, ask: &'a Ask) -> impl Iterator<Item = &'a str> {
+    let met = ask.get("judge_met").split_whitespace();
+    std::iter::once(ask.get("judge_rule"))
+        .chain(met.filter(|m| live.human.iter().any(|h| h == m)))
+        .filter(|c| !c.is_empty())
 }
 
 fn find<'a>(cells: &'a [Cell], rule: &str, level: &str) -> Option<&'a Cell> {
@@ -50,6 +74,12 @@ struct Table<'a> {
 
 /// The human criterion no grace answers: judge_derive flags an ask that meets it human-only.
 const NEVER_GRACED: &[&str] = &["external"];
+
+/// The hard-stop type (JUDGE_HARD_STOPS) a grace may still answer, paired with the human criterion
+/// that is its nature: a taste ask is typed product_taste, a knowledge one human_fact. Any other
+/// hard-stop type (ci_capacity_ops, credential_or_account, human_physical_action, other) stays the
+/// human's, as no DELAY_RULES row can name it.
+const GRACE_TYPES: &[(&str, &str)] = &[("knowledge", "human_fact"), ("taste", "product_taste")];
 
 /// One row as `(rule, level, minutes)`, or what is wrong with it. The table's refusal is checked
 /// first, on the text before the first `@` or `=`.
@@ -212,6 +242,7 @@ pub fn live(env: &Env) -> Live {
         delay,
         grace,
         human,
+        stops,
     }
 }
 
@@ -240,8 +271,9 @@ pub fn live_answer(live: &Live, ask: &Ask) -> Option<String> {
 
 /// The grace answer to an ask the judge sent to the human: the asker's recommendation, when every
 /// human criterion it met (`judge_rule` and each in `judge_met`) has a grace cell at its level, the
-/// judge held no answer of its own back for the human floor, and the option recommended is no act
-/// only a person can do (ar-7895: an answer nobody acts on records "answered" while the work stalls).
+/// judge held no answer of its own back for the human floor, its type is no hard stop past its
+/// `GRACE_TYPES` pair, and the option recommended is no act only a person can do (ar-7895: an answer
+/// nobody acts on records "answered" while the work stalls).
 fn grace_answer(live: &Live, ask: &Ask) -> Option<String> {
     let (rule, level, rec) = (
         ask.get("judge_rule"),
@@ -251,9 +283,16 @@ fn grace_answer(live: &Live, ask: &Ask) -> Option<String> {
     if rule.is_empty() || rec.is_empty() || !ask.get("judge_held_answer").is_empty() {
         return None;
     }
-    let met = ask.get("judge_met").split_whitespace();
-    let mut held = std::iter::once(rule).chain(met.filter(|m| live.human.iter().any(|h| h == m)));
-    if !held.all(|c| find(&live.grace, c, level).is_some()) {
+    let crit: Vec<&str> = held(live, ask).collect();
+    if !crit.iter().all(|c| find(&live.grace, c, level).is_some()) {
+        return None;
+    }
+    let ty = ask.get("judge_type");
+    if live.stops.iter().any(|s| s == ty)
+        && !GRACE_TYPES
+            .iter()
+            .any(|(c, t)| *t == ty && crit.contains(c))
+    {
         return None;
     }
     if super::judge::person_option_note(ask, rec).is_some() {
@@ -266,9 +305,7 @@ fn grace_answer(live: &Live, ask: &Ask) -> Option<String> {
 /// `assume_answer`, then `assume_at`, the deadline. The same answer keeps its clock, a different
 /// one starts a full window. `assume_at` stays on a fired ask as its record.
 pub fn due(env: &Env, live: &Live, file: &Path, ask: &Ask, ans: &str) -> bool {
-    let wait = live
-        .wait(ask.get("judge_rule"), ask.get("judge_level"))
-        .unwrap_or(0);
+    let wait = live.ask_wait(ask).unwrap_or(0);
     if wait <= 0 {
         return true;
     }
@@ -478,11 +515,22 @@ mod tests {
         });
         let grace = grace_cells(rules, LEVELS, HUMAN, &[], &mut |e| said.push(e));
         let human = HUMAN.iter().map(|s| s.to_string()).collect();
+        let stops = [
+            "knowledge",
+            "taste",
+            "human_fact",
+            "product_taste",
+            "ci_capacity_ops",
+            "credential_or_account",
+        ]
+        .map(String::from)
+        .to_vec();
         (
             Live {
                 delay,
                 grace,
                 human,
+                stops,
             },
             said,
         )
@@ -569,6 +617,39 @@ mod tests {
             other("judge: human\njudge_rule: t\njudge_level: repo\nrecommend: a\n"),
             None
         );
+    }
+
+    #[test]
+    fn a_human_call_waits_the_longest_grace_of_every_criterion_it_held() {
+        let (live, _) = grace("knowledge@fleet=240 taste@fleet=480");
+        let ask = |met: &str| {
+            Ask::parse(&format!(
+                "judge: human\njudge_rule: knowledge\njudge_met: {met}\njudge_level: repo\nrecommend: a\n"
+            ))
+        };
+        assert_eq!(live.ask_wait(&ask("knowledge")), Some(240));
+        assert_eq!(live.ask_wait(&ask("knowledge taste")), Some(480));
+        assert_eq!(live.ask_wait(&ask("knowledge unclear-ask")), None);
+    }
+
+    #[test]
+    fn a_grace_answers_a_hard_stop_type_only_by_its_criterion_pair() {
+        let (live, _) = grace("knowledge@fleet=240 taste@fleet=240");
+        let ask = |rule: &str, ty: &str| {
+            live_answer(
+                &live,
+                &Ask::parse(&format!(
+                    "judge: human\njudge_rule: {rule}\njudge_type: {ty}\njudge_level: repo\nrecommend: a\n"
+                )),
+            )
+        };
+        assert_eq!(ask("knowledge", "human_fact"), Some("a".into()));
+        assert_eq!(ask("taste", "product_taste"), Some("a".into()));
+        assert_eq!(ask("knowledge", "engineering_design"), Some("a".into()));
+        // a hard-stop type not paired with the criterion held stays the human's
+        assert_eq!(ask("knowledge", "product_taste"), None);
+        assert_eq!(ask("knowledge", "ci_capacity_ops"), None);
+        assert_eq!(ask("taste", "credential_or_account"), None);
     }
 
     #[test]
