@@ -9,6 +9,7 @@
 #   dispatch_wake_note <dir> <mtime>   a kick round's note of the .wake it reads (cmd_kick)
 #   dispatch_rewake                    the kick unit's ExecStopPost: start it again for a wake it did not read
 #   dispatch_wake_unread <dir> [id]    rc 0 when .wake moved after the last noted read ([id]'s)
+#   dispatch_events_mark, dispatch_events_rewake   the events unit's start mark and ExecStopPost: start it again for an event it did not read
 #   dispatch_kick_start <dir> <why>    start the kick unit now, without a .wake write (dispatch_rewake, beside_reopen)
 #   dispatch_wake_mtime <dir>          the .wake mtime a read notes and compares (stat %y)
 #   dispatch_wake_holder <why>         a close on a worker wakes the lease holder's kick now (agent-queue item_event)
@@ -89,6 +90,27 @@ dispatch_rewake() {
   d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch 2>/dev/null)}" || return 0
   dispatch_wake_unread "$d" "$INVOCATION_ID" || return 0
   dispatch_kick_start "$d" "the kick stopped before it read the wake"
+}
+
+# dispatch_events_mark / dispatch_events_rewake -- the events unit's ExecStartPre and ExecStopPost
+# (agentctl@fleet-dispatch-events.service.d/rewake.conf). fleet-dispatch-events.path drops a write to the queue's
+# events dir that lands while the unit runs; `serve-events` reads again until it finds none, so only one written
+# after its last read, as it exits or while the stop hooks run, is left. The rewake starts the unit again for
+# one: on a run that exited 0, for an event file newer than the mark this run left as it started. A skipped
+# start (ExecCondition: not the lease holder, a hold) exits non-zero and leaves no mark, and an event the run
+# could not take is older than the next run's mark, so neither starts the unit in a loop (ar-11126).
+dispatch_events_dir() { local q; q="${AGENT_QUEUE_DIR:-$(store_dir queue 2>/dev/null)}" || return 1; printf '%s/events' "$q"; }
+dispatch_events_mark() { local s="${AGENTCTL_INBOX:-}"; [ -n "$s" ] && mkdir -p "$s" 2>/dev/null && : > "$s/.events-run" 2>/dev/null || true; }
+dispatch_events_rewake() {
+  local d f m="${AGENTCTL_INBOX:-}/.events-run"
+  [ "${EXIT_CODE:-}" = exited ] && [ "${EXIT_STATUS:-}" = 0 ] && [ -e "$m" ] || return 0
+  d=$(dispatch_events_dir) || return 0
+  for f in "$d"/*; do
+    [ -f "$f" ] && [ "$f" -nt "$m" ] || continue
+    printf 'dispatch_events_rewake: %s was written after the last read; starting the events unit\n' "${f##*/}" >&2
+    agentctl start fleet-dispatch-events --no-block >/dev/null 2>&1 || true
+    return 0
+  done
 }
 
 # dispatch_kick_start <dir> <why> -- start the kick unit with --no-block, naming <why> and the .wake words on
