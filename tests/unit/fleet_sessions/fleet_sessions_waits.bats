@@ -759,7 +759,7 @@ load 'common'
   # gate-and-land.sh was queued behind #2559 for the landing slot, so no Tests run was on its head
   # yet, and Checks' Merge gate line refused the head until one is.
   landed_fixture
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache" FLEET_SHELL_STALE_MIN=30
+  export MAIN_CACHE="$SANDBOX/cache" FLEET_SHELL_STALE_MIN=30
   job 77 'Harness tests:success' 'Merge gate line:failure'
   ledger feat/x '[]'; open_pr FAIL 77
   PANEL_STATUS=shell PANEL_JOB=gate panel "$SANDBOX/wt" "$SANDBOX/plan.md"
@@ -797,7 +797,7 @@ load 'common'
   # unity-core-playground-agent-3 (run 42525454189): ci-gate.sh ran on in the worktree after the Bash call that started
   # it with & returned, the session read idle, and live_wait never ran, so the row read STALLED.
   landed_fixture
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache" FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
+  export MAIN_CACHE="$SANDBOX/cache" FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
   printf 'gate ci-gate.sh\n' > "$FLEET_TIME_USE_CONF"
   mkdir -p "$SANDBOX/wt/scripts/test"
   printf 'sleep 60\n' > "$SANDBOX/wt/scripts/test/ci-gate.sh"
@@ -833,7 +833,7 @@ load 'common'
   red="[$(run_row Tests completed '"failure"' h 1),$(run_row Tests completed '"success"' h 2),$(run_row Lint completed '"failure"' h 3),$(run_row Docs completed '"cancelled"' h 4)]"
   # the runs are the ledger's rows on feat/x (src/sessions/runs.rs branch_runs); a new set clears the pass cache
   git init -q "$SANDBOX/one"; git -C "$SANDBOX/one" remote add origin git@github.com:o/one.git
-  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/main"; CACHE="$SANDBOX/pass"
+  export MAIN_CACHE="$SANDBOX/main"; CACHE="$SANDBOX/pass"
   runs() { ledger feat/x "$1"; rm -rf "$CACHE"; mkdir -p "$CACHE"; }
   runs "$open"
   # the ledger is asked only once CI decides the line

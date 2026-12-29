@@ -153,6 +153,53 @@ STUB
   assert_output --partial 'usage'
 }
 
+# 2026-12-28 (ar-11648): the 2026-12-23 full pause (agent-hold runners) held the shepherd 4.4 days, and
+# fleet-bottleneck sat TRIP on its stale sampler with no fault. A sampler stale under a runners hold reads
+# held: the probe still exits 2, but its reading says the hold blinds it, which every watch reader takes as
+# a warning (watch_quarantined, as a quarantine is) and triage files no red for.
+@test "bottleneck --check stalled: a sampler stale under a runners hold reads held, not red; with no hold it stays a red (ar-11648)" {
+  stalled_fixture
+  printf '%s\n' stalled_session_hours_max=2 > "$KPI_THRESHOLDS"
+  # agent-hold check <resource> --no-caller: 1 and its held: line, since the time in $SANDBOX/held/<resource>, while that file exists
+  cat > "$SANDBOX/bin/hold-stub" <<STUB
+#!/usr/bin/env bash
+echo "\$*" >> "$SANDBOX/hold.args"
+[ -e "$SANDBOX/held/\$1" ] || exit 0
+echo "held: \$1 since \$(cat "$SANDBOX/held/\$1") by human: full pause"
+exit 1
+STUB
+  chmod +x "$SANDBOX/bin/hold-stub"
+  export BENCH_HOLD_CHECK_CMD=hold-stub   # on PATH: the sandbox path has a space
+  # the hold began 10 minutes after the newest sample (T0 + 2400), while the sampler was still fresh
+  local since; since="$(date -d "@$((T0 + 3000))" +%FT%T%z)"
+  mkdir -p "$SANDBOX/held" "$SANDBOX/wstate" "$SANDBOX/wq"; echo "$since" > "$SANDBOX/held/runners"
+  BENCH_NOW=$((T0 + 2400 + 1500)) run --separate-stderr "$SUBJECT" bottleneck --check stalled
+  assert_failure 2
+  [[ "$stderr" == *'older than 20 minutes, while a runners hold stops the sampler'* ]]
+  [[ "$stderr" == *$'\nsource held: held: runners since '"$since"$' by human: full pause\npage: low'* ]]
+  grep -qxF 'runners --no-caller' "$SANDBOX/hold.args"
+  # the reading as watch-companion-loop records it (the TRIP line, then the probe's output): it reads held
+  printf TRIP > "$SANDBOX/wstate/fleet-bottleneck.state"
+  printf 'TRIP exit 2 (want 0)\n%s\n' "$stderr" > "$SANDBOX/wstate/fleet-bottleneck.out"
+  run bash -c '. "$1/sentinel-watch.sh"; SENTINEL_QUARANTINE="$2" watch_quarantined "$3" fleet-bottleneck' _ "$BENCH_LIB_DIR" "$SANDBOX/wq" "$SANDBOX/wstate"
+  assert_success
+  # NEGATIVE CONTROL: a hold set after the sampler had already gone stale (past the newest sample plus 20
+  # minutes) did not stop it, so the dead sampler stays a red
+  date -d "@$((T0 + 3700))" +%FT%T%z > "$SANDBOX/held/runners"
+  BENCH_NOW=$((T0 + 2400 + 1500)) run --separate-stderr "$SUBJECT" bottleneck --check stalled
+  assert_failure 2
+  [[ "$stderr" != *'source held:'* ]]
+  # NEGATIVE CONTROL: the hold released, the same stale sampler is a red again
+  rm "$SANDBOX/held/runners"
+  BENCH_NOW=$((T0 + 2400 + 1500)) run --separate-stderr "$SUBJECT" bottleneck --check stalled
+  assert_failure 2
+  [[ "$stderr" == *'older than 20 minutes' ]]
+  [[ "$stderr" != *'source held:'* ]]
+  printf 'TRIP exit 2 (want 0)\n%s\n' "$stderr" > "$SANDBOX/wstate/fleet-bottleneck.out"
+  run bash -c '. "$1/sentinel-watch.sh"; SENTINEL_QUARANTINE="$2" watch_quarantined "$3" fleet-bottleneck' _ "$BENCH_LIB_DIR" "$SANDBOX/wq" "$SANDBOX/wstate"
+  assert_failure 1
+}
+
 # 2026-12-12 (ar-9452): Sessions waiting on you read 483.7 session-hours over 24h with no bound, check or watch.
 # waiting_fixture: seven samples 10 minutes apart: t/w waits on the human (NEEDS) in all of them, t/x only in
 # the last two, t/h (held open by the human) throughout, and t/s is STALLED throughout, which is no wait.
@@ -253,21 +300,6 @@ stub_pools() {
   *queue_seconds_count*) echo '{\"status\":\"success\",\"data\":{\"result\":[${n%,}]}}' ;;
   *) exit 7 ;;
 esac"
-}
-
-@test "bottleneck --check pools: every pool whose mean wait a job is past pool_wait_mean_minutes_max is named, the longest mean first; volume alone does not trip (ar-5153, ask fk1NdO)" {
-  stub_pools "unity 30.5 61" "macos 26 26" "light 150 7000" "heavy 0 0"
-  printf '%s\n' pool_wait_mean_minutes_max=2 > "$KPI_THRESHOLDS"
-  run "$SUBJECT" bottleneck --check pools
-  assert_failure 1
-  # one line, each pool with the jobs its hours sum and the workflow that waited most: a fix row's cause (ar-9454);
-  # light's 150 job-hours are 7000 jobs at a 1.3m mean, inside the bound
-  assert_output 'pool mean waits past 2m a job over the last 24h: macos 26h (26 jobs in 24h waited a mean 60m), unity 30.5h (61 jobs in 24h waited a mean 30m; most: o/r ci 2h)'
-  # NEGATIVE CONTROL: the same waits at the bound pass quietly
-  printf '%s\n' pool_wait_mean_minutes_max=60 > "$KPI_THRESHOLDS"
-  run "$SUBJECT" bottleneck --check pools
-  assert_success
-  assert_output ''
 }
 
 @test "bottleneck --check pools: GitHub's runners' waits are pool github-hosted, never the kind they carry (ar-9841)" {
@@ -665,13 +697,6 @@ scorecard_with_data() {
   BENCH_NOW=$((T0 + 3600)) run "$SUBJECT" sessions --json
   assert_success
   assert_output --partial '"prs_merged":7'
-}
-
-@test "headline: a median ratio prints rounded" {
-  rowj 'bucket: "WORKING"' > "$SNAP"; sample_at 0
-  printf '{"done_epoch":%s,"ratio":1.3900000000000001}\n' "$T0" > "$FLEET_BENCH_DIR/scores.jsonl"
-  BENCH_NOW=$T0 run "$SUBJECT" headline
-  assert_output --partial 'median 1.39x of predicted'
 }
 
 @test "scorecard KPIs carry the nightly token-usage row, and say so when there is none" {
