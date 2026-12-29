@@ -14,33 +14,35 @@ use crate::store::set::{pair, write_header, Pair};
 use std::fs;
 use std::path::Path;
 
-/// A move to done ok whose caller names no plan (`--plan`) first writes the item's hand plan on it, for
-/// plantick to tick; any other move passes through.
-pub(super) fn on_close(m: &Move, mv: Moved) -> Moved {
-    if m.to == "done" && m.status == "ok" && m.plan.is_empty() {
-        stamp(&mv.dest);
+/// The hand plan a move to done ok will write on its item, read before the queue lock: the lookup reads
+/// every plan the approval ledger names, which no lock holder may wait on. Empty for any other move, one whose
+/// caller names a plan (`--plan`), or an item that has none.
+pub(super) fn lookup(m: &Move, item: Option<&Path>) -> Vec<Pair> {
+    if m.to != "done" || m.status != "ok" || !m.plan.is_empty() {
+        return vec![];
     }
-    mv
-}
-
-/// Writes its hand plan on `item`, a done item file, when it landed a PR, names no plan and has one. A
-/// header that cannot be written is a warning, never a failed close: the box stays open, as it was.
-fn stamp(item: &Path) {
-    let Ok(text) = fs::read(item) else { return };
-    let pairs = header(
+    let Some(text) = item.and_then(|f| fs::read(f).ok()) else {
+        return vec![];
+    };
+    header(
         &String::from_utf8_lossy(&text),
         &crate::planlinks::store(),
         &crate::var("HOME"),
-    );
-    if pairs.is_empty() {
-        return;
+    )
+}
+
+/// Writes the plan [`lookup`] found on the moved item, for plantick to tick. A header that cannot be written is
+/// a warning, never a failed close: the box stays open, as it was.
+pub(super) fn on_close(m: &Move, mv: Moved) -> Moved {
+    if !m.hand_plan.is_empty() {
+        if let Err(e) = write_header(&mv.dest, &m.hand_plan, &[]) {
+            eprintln!(
+                "agent-queue: {}: could not name its plan: {e}",
+                mv.dest.display()
+            );
+        }
     }
-    if let Err(e) = write_header(item, &pairs, &[]) {
-        eprintln!(
-            "agent-queue: {}: could not name its plan: {e}",
-            item.display()
-        );
-    }
+    mv
 }
 
 /// The header fields of the plan the done item `text` landed, none when it names a plan or a phase

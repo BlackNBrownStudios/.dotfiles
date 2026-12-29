@@ -194,6 +194,8 @@ pub(super) struct Move {
     pub(super) as_: String,
     /// `--plan`: the plan its caller ticks for this close (agent-land --plan), so no hand plan is looked for.
     pub(super) plan: String,
+    /// No flag: the hand plan this close writes on its item, looked up before the lock (handplan::lookup).
+    pub(super) hand_plan: Vec<(String, String)>,
     /// No flag: the next run of the CronJob an alert item closes on (close_ok_unlocked), for close-stamp's --proves-run.
     pub(super) proves_run: String,
     /// A start's gates, judged before the lock (judge_start).
@@ -866,15 +868,8 @@ pub fn move_(args: &[String]) -> i32 {
         if let Err(e) = close_flags(&m, &who()) {
             return die(e);
         }
-        m.proves_run = match close_ok_unlocked(s, &m) {
-            Ok(at) => at,
-            Err(rc) => return rc,
-        };
-        if m.to == "running" {
-            m.judged = match judge_start(s, &m.slug) {
-                Ok(r) => r,
-                Err(rc) => return rc,
-            };
+        if let Err(rc) = read_unlocked(s, &mut m) {
+            return rc;
         }
         let mv = {
             let _lock = match exclusive(s) {
@@ -911,6 +906,20 @@ pub fn move_(args: &[String]) -> i32 {
         pull_after(s, &dest);
         0
     })
+}
+
+/// The reads a move makes before the queue lock, none of which a lock holder may wait on: the run an alert close
+/// proves (close_ok_unlocked), the hand plan a close ok writes (handplan::lookup) and a start's gates (judge_start).
+fn read_unlocked(s: &Setting, m: &mut Move) -> Result<(), i32> {
+    m.proves_run = close_ok_unlocked(s, m)?;
+    if m.to == "done" && m.status == "ok" && m.plan.is_empty() {
+        let item = read_item(s, &m.slug)?;
+        m.hand_plan = handplan::lookup(m, item.as_deref());
+    }
+    if m.to == "running" {
+        m.judged = judge_start(s, &m.slug)?;
+    }
+    Ok(())
 }
 
 /// The slug's item file, found under a shared lock that is gone on return.
