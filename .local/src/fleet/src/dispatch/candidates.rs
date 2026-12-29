@@ -290,6 +290,42 @@ struct Feed {
     none: Extra,
 }
 
+impl Extra {
+    /// What feed row `r` says, its details cut to `detail_chars`.
+    fn of(r: &Value, detail_chars: usize, gates: &Gates) -> Extra {
+        let details: Vec<String> = r.at("details").items().iter().map(Value::text).collect();
+        let brief = details.join("\n");
+        let cut: String = brief.chars().take(detail_chars).collect();
+        let tags = match r.at("tags_cased") {
+            t if t.truthy() => t,
+            _ => r.at("tags"),
+        };
+        let held: Vec<String> = tags
+            .items()
+            .iter()
+            .map(Value::text)
+            .filter(|t| gates.by_tag.contains_key(t))
+            .collect();
+        let opt = |k: &str| r.at(k).truthy().then(|| r.at(k).text());
+        Extra {
+            planned: details
+                .iter()
+                .any(|d| d.get(..5).is_some_and(|h| h.eq_ignore_ascii_case("goal:"))),
+            details: Value::Str(cut).to_json(),
+            brief,
+            plan: r
+                .at("tags")
+                .items()
+                .iter()
+                .any(|t| t.as_str() == Some("plan")),
+            fault: matches!(r.at("fault"), Value::Bool(true)),
+            rank: opt("rank"),
+            release_due: opt("release_due").unwrap_or_default(),
+            gates: held.join(" "),
+        }
+    }
+}
+
 impl Feed {
     fn parse(text: &str, detail_chars: usize, gates: &Gates) -> Option<Feed> {
         let v = json::parse(text.trim())?;
@@ -309,40 +345,10 @@ impl Feed {
             if matches!(r.at("id"), Value::Null) {
                 continue;
             }
-            let details: Vec<String> = r.at("details").items().iter().map(Value::text).collect();
-            let brief = details.join("\n");
-            let cut: String = brief.chars().take(detail_chars).collect();
-            let tags = match r.at("tags_cased") {
-                t if t.truthy() => t,
-                _ => r.at("tags"),
-            };
-            let held: Vec<String> = tags
-                .items()
-                .iter()
-                .map(Value::text)
-                .filter(|t| gates.by_tag.contains_key(t))
-                .collect();
-            let opt = |k: &str| r.at(k).truthy().then(|| r.at(k).text());
-            let extra = Extra {
-                planned: details
-                    .iter()
-                    .any(|d| d.get(..5).is_some_and(|h| h.eq_ignore_ascii_case("goal:"))),
-                details: Value::Str(cut).to_json(),
-                brief,
-                plan: r
-                    .at("tags")
-                    .items()
-                    .iter()
-                    .any(|t| t.as_str() == Some("plan")),
-                fault: matches!(r.at("fault"), Value::Bool(true)),
-                rank: opt("rank"),
-                release_due: opt("release_due").unwrap_or_default(),
-                gates: held.join(" "),
-            };
             let key = |k: &str| r.at(k).text();
             rows.insert(
                 format!("{}\t{}\t{}", key("project"), key("owner"), key("id")),
-                extra,
+                Extra::of(r, detail_chars, gates),
             );
         }
         Some(Feed {
