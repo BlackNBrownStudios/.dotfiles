@@ -13,7 +13,7 @@
     "audit": {"writer": ".local/src/agent-core/src/audit.rs", "holds": "the operator action audit log"},
     "bench": {"writers": [".local/src/fleet-bench/fleet-bench", ".local/src/fleet-bench/lib/sample.sh", ".local/src/fleet/src/bench/canary_cmd/mod.rs", ".local/src/fleet/src/bench_store/mod.rs", ".local/src/fleet/src/bench/native/chain_verbs.rs", ".local/src/fleet-bench/progress.sh", "private:.local/bin/agentctl-project-index", ".local/bin/agentctl-docs-cleanup"], "holds": "fleet-bench samples, scores, canary rows and doctor record, and the docs-cleanup nightly counts and copy-stock scan (stock.last)"},
     "boots": {"writer": ".local/bin/boot-cause", "holds": "each host's boot-cause records"},
-    "budget": {"writer": ".local/lib/agent-usage-budget.py", "holds": "budget.json, this month's cash by bill, written by the fleet-budget runner on the tools lease holder (the aws and doctl logins) and read on every machine, made on use", "lazy": true},
+    "budget": {"writer": ".local/src/fleet/src/usage/budget/mod.rs", "holds": "budget.json, this month's cash by bill, written by the fleet-budget runner on the tools lease holder (the aws and doctl logins) and read on every machine, made on use", "lazy": true},
     "comms": {"writer": ".local/bin/comms-lint", "holds": "comms-lint KPI snapshots"},
     "compact": {"writer": ".config/shared-hooks/compact-prep.sh", "holds": "this machine's pending-compaction markers"},
     "daylog": {"writers": [".local/src/fleet/src/day_log/settings.rs"], "holds": "day-log JSON records, daily and weekly"},

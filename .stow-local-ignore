@@ -95,7 +95,6 @@ __pycache__
 ^/\.config/brewfile$
 ^/\.config/firefox$
 ^/\.config/Code$
-^/\.config/Windsurf$
 ^/\.config/cups$
 ^/\.config/unity3d$
 ^/\.config/zoomus\.conf$

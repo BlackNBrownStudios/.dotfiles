@@ -64,7 +64,6 @@ inputs() {
 .local/src/agent-core
 .local/src/agent-run/lib/budget.sh
 .local/src/agent-run/lib/calls.sh
-.local/src/agent-usage
 .local/src/docs/capabilities.md
 .local/src/fleet
 .local/src/fleet-bench

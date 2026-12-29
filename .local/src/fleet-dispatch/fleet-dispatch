@@ -187,8 +187,6 @@ DISPATCH_CLOSE_COMMENT_S=300   # mechanism: how long before closedAt a PR commen
 : "${DISPATCH_SCHEMA:=$(. "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/dispatch-judge.conf" 2>/dev/null; printf '%s' "${SCHEMA:-}")}"
 # .local/bin: where the sibling tools and ../lib are (SPLIT_BIN, set by the tool libs block).
 HERE=$SPLIT_BIN
-# shellcheck source=../lib/fmt.sh
-. "$HERE/../lib/fmt.sh"   # JQ_EPOCH: IN_FORCE_JQ reads a stamp with its offset
 # shellcheck source=../lib/judge.sh
 . "$HERE/../lib/judge.sh"
 # shellcheck source=../lib/capabilities.sh
@@ -197,17 +195,14 @@ HERE=$SPLIT_BIN
 # shellcheck source=../lib/human-ask.sh
 . "$HERE/../lib/human-ask.sh"   # HUMAN_ASK_JQ: human_ask, fresh_ask
 # shellcheck source=../lib/board-keys.sh
-. "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-triage triage files by key, whose lane route leaves to it
+. "$HERE/../lib/board-keys.sh"   # SHAPE_TAG_ERE and KPI_BOARD: the shape tags an inbox plan reads, the board fleet-triage files on
 # shellcheck source=../lib/triage-routes.sh
-. "$HERE/../lib/triage-routes.sh"   # triage_queued_rows: the keyed rows triage_promote queues, for triage_queued_json
-BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a jq string literal, for ROW_JQ's bench_keyed
-BOARD_TAGS_JQ=$(jq -rn --arg e "$BOARD_TAGS_ERE" '$e | tojson')   # a row's leading #tags, for ROW_JQ's row_key
-WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's key, either shape, for ROW_JQ's triage_red
+. "$HERE/../lib/triage-routes.sh"   # TRIAGE_SPENT_FILE: the causes triage spent, which the walk reads (suggest.rs)
 # The fleet worker roster (home-config's `fleet_workers` group) and the one ssh path to a worker.
 # shellcheck source=../lib/fleet-hosts.sh
 . "${FLEET_HOSTS_LIB:-$HERE/../lib/fleet-hosts.sh}"
 # shellcheck source=../lib/cpu-temp.sh
-. "$HERE/../lib/cpu-temp.sh"   # FLEET_CRIT_TCTL, the mark host_why skips a worker at
+. "$HERE/../lib/cpu-temp.sh"   # FLEET_CRIT_TCTL, the mark place.rs skips a worker at
 # shellcheck source=../lib/agent-store.sh
 . "$HERE/../lib/agent-store.sh"   # store_dir: the stores below, each by its registry name
 export DISPATCH_WORKERS="${DISPATCH_WORKERS:-$HOME/.config/fleet-dispatch/workers.json}"
@@ -252,7 +247,7 @@ DISPATCH_PROC="${DISPATCH_PROC:-/proc}"                                         
 CODEX_ROLLOUT_JQ="${DISPATCH_CODEX_ROLLOUT_JQ:-$HOME/.local/lib/codex-rollout.jq}"
 OC_SESSION_JQ="${DISPATCH_OPENCODE_SESSION_JQ:-$HOME/.local/lib/opencode-session.jq}"
 OC_DB="${DISPATCH_OPENCODE_DB:-$HOME/.local/share/opencode/opencode.db}"   # the shared opencode.db, where item_end reads why a go or nim run ended
-NOTES_INGEST="${DISPATCH_NOTES_INGEST:-$HOME/.local/state/notes/ingest.jsonl}"   # notes' record of every row write, who and by which channel: where asker_map reads whose words a #requested row is
+NOTES_INGEST="${DISPATCH_NOTES_INGEST:-$HOME/.local/state/notes/ingest.jsonl}"   # notes' record of every row write, who and by which channel: where the chain record and requested-stalled read whose words a #requested row is
 LANE_RUNS="${DISPATCH_LANE_RUNS:-$(store_dir model-lane)/runs.jsonl}" || exit 2   # model-lane's run log: trainee_load reads which slugs a ladder run took, rollup its trainee reject reasons
 LANE_EVENTS="${DISPATCH_LANE_EVENTS:-$(store_dir model-lane)/demotions.jsonl}" || exit 2   # model-lane's demote, promote and retire events: rollup files a row for each demote or retire left standing
 AGY_RUNS="${DISPATCH_AGY_RUNS:-$(store_dir agy)/runs}" || exit 2   # each agy run's log (agent-agy), srt settings and tmp: where item_end reads why it ended
@@ -373,57 +368,6 @@ RUNNERS_HOLD_BIN=${STAGE_HOLD_BIN:-agent-hold}; . "$HERE/../lib/runners-hold.sh"
 # A store call's rows and answers as records, fields split by ROW_US and each ended by ROW_RS (no row text holds either).
 ROW_US=$'\x1f' ROW_RS=$'\x1e'
 
-# The verdict tests over candidates.
-# holds($c): a verdict still covers candidate $c: its text is unchanged and, for a verdict that
-# recorded one, so are its details. Verdicts from before details were read carry no dsig and hold
-# on the text alone, so reading details did not re-judge the 547 held rows that already had some.
-ROW_JQ='
-# row_key: a row'"'"'s text with its checkbox and its leading #tags (BOARD_TAGS_ERE, any tag) cut. fleet-bench files a
-# keyed red as written, opening with `#from/fleet-bench` (ar-8344), so its key is the text after them, as board_key_rows reads it.
-# Read with the tags, an alert row was no triage_red, the fill queued it with no cause tag, and triage reopened it
-# while its landed fix still held the cause (ar-8987).
-def row_key: (.raw // .text // "") | sub("^- \\[.\\] "; "") | sub('"$BOARD_TAGS_JQ"'; "");
-# triage_red: a red row fleet-triage triage filed for a watch (WATCH_KEY_ERE: `check(watch): `, or for one with a
-# `row:` key, `<row>: <name> flipped red <day>`) or an alert (`check(alert): `). Its route skill
-# defines its scope and the expect line of its watch its done state, so it is never unclear (policy.md
-# `clear`): an `unclear` skip of one takes no plan exit and the fill reads past it (dispatch/picks.rs, ar-5240). Only a keyed row
-# (bench_keyed) is one: a hand-filed `check(watch): no watch names ...` matched the loose watch key, so triage_queued
-# hid it from the fill while triage, which reads keyed rows only, never queued it (ar-10559, ar-10761).
-# bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
-# the one writer of its lane, so no move here takes or drops it (row-state; ar-6265).
-def bench_keyed: row_key | test('"$BOARD_KEY_JQ"');
-def triage_red: bench_keyed and (row_key | test("^check\\(alert\\): ") or test('"$WATCH_KEY_JQ"'));
-# triage_queued: a red row on the board fleet-triage files on (KPI_BOARD, lib/board-keys.sh) whose one promoter is
-# triage_promote: a watch or alert row (triage_red), or a keyed row whose route queues it (the jq named arg
-# triage_queued, from triage_queued_json; a call without it reads none). triage_promote tags the item
-# `red cause:<id>`, counts its tries, queues nothing while another item holds the cause, and on an owned: or alert
-# route nothing once one closed ok this trip. No fill takes one, since an untagged item is invisible to all of
-# that, and every close reopened the row for the fill to queue again (playground-gate-budget, owned:hc-182, filled
-# twice on 2026-11-30 after triage read its cause owned, ar-6096; the agentctl@release-window.service unit row,
-# refilled on 2026-12-03 while the nightly red ar-5746 held its cause, ar-7445). A keyed row no route queues (an
-# unrouted runner red, a lesson guard) the fill may take.
-def triage_queued: .project == $ENV.KPI_BOARD and (triage_red
-  or (row_key as $t | any(($ARGS.named.triage_queued[0] // [])[]; . == $t)));
-def holds($c): .line == $c.line and (.dsig == null or .dsig == $c.dsig);
-# compliance_held($c): this verdict, the latest in force on gated $c, is a compliance skip no sign-off on $c lifts
-# (`signed`, candidates.rs). It holds whatever the text since: adding the gate tag changed the row sig, and a gated row is
-# never judged again, so the skip is all that says a human must sign off. A cleared #after/ or #pr/ is none (ar-10537).
-def compliance_held($c): . != null and .verdict == "skip" and .rule == "compliance" and $c.signed != true;
-# usable($rs): a judged verdict (not error or failed) naming a rule the policy still defines, whatever policy it was made under
-def usable($rs): (.verdict == "dispatch" or .verdict == "skip") and (.rule as $r | $rs | index($r) != null);
-# row_area($d; $games): the area a row holds: the first game of its project ($games, `store game-areas`) its text
-# names before the trailing comment, else the area verdict $d named, lowercased; "" with neither.
-def row_area($d; $games): ((.text // "") | split("<!--") | .[0] // "" | ascii_downcase) as $t
-  | (first(($games[.project] // [])[] | select(. as $g | $t | test("\\b\($g)\\b"))) // (if ($d.area | type) == "string" then $d.area | ascii_downcase else "" end));'
-
-# triage_queued_json <rows> -> the jq named arg triage_queued of ROW_JQ, a JSON array: the texts of the keyed
-# rows on KPI_BOARD among <rows> (JSON lines) that are not triage_red and that triage_promote queues by their
-# route (lib/triage-routes.sh). An unreadable route table routes none, so the fill takes them as before ar-7445.
-triage_queued_json() {
-  jq -r "$ROW_JQ"'select(.project == $ENV.KPI_BOARD and bench_keyed and (triage_red | not))
-    | row_key' <<<"$1" | triage_queued_rows | jq -Rsc 'split("\n") | map(select(length > 0))'
-}
-
 # POOL_IDLE, `repo TAB pool` lines: each repo whose CI gates on an idle pool, read once a pass (its entry point
 # calls load_pool_idle before its subshells, as load_gates) from Prometheus, the source the starved-pool
 # hold and the hub Pools tab read. A pool is idle while cc:pool_busy is under `busy_below` of its
@@ -464,32 +408,6 @@ def runs_now($now; $h): .priority == "urgent" or fresh_ask($now; $h);'
 # per pass, and the item routes on the real pick once the classifier answers. A row with no cached_at
 # (written before the TTL) is past it.
 LANE_FALLBACK_TTL=${LANE_FALLBACK_TTL:-900}
-
-# IN_FORCE_JQ: in_force($tries), of one row's verdict records in file order, the ones still in force.
-# A `failed` record (its item ended failed, or its row sat orphaned) expires every verdict before it,
-# so the row is judged again, or picked again when it is `gated` and needs no verdict. Once $tries
-# (DISPATCH_FIX_TRIES) failed records follow the row's last `cleared`, the newest of them holds the
-# row whatever changed, and ask_failed_rows asks the human; the `cleared` it writes with that ask
-# starts the count again. A `failed` with `hold: true` (a cause a retry cannot change, as promote
-# records it) holds at once. `error` records stay in, for the reader to skip or show. A `skip` whose `at`
-# is before $skip_cut (skip_cut: epoch seconds DISPATCH_SKIP_TTL_HOURS ago, "" when off) is no longer in
-# force, so the row is judged again: a skip waits on an event (a PR landing, a run, a date) that the row
-# text never records. A human-lane skip holds past that cut: the row is already on the person's sheet, so
-# a fresh judgement could only cost a judge call every TTL (the retired `hold` exit did this through its stamp;
-# the `exit` an old record carries is not read). Only a skip expires by age: `failed` records count until a `cleared`
-# follows them (ask_failed_rows writes that with its ask), wherever the row moved in between.
-IN_FORCE_JQ="$JQ_EPOCH"'
-  def in_force($tries; $skip_cut):
-    to_entries as $e
-    | ([$e[] | select(.value.verdict == "cleared") | .key] | max // -1) as $c
-    | [$e[] | select(.value.verdict == "failed")] as $f
-    | [$f[] | select(.key > $c)] as $n
-    | if ($n | length) > 0 and (($n | length) >= $tries or any($n[]; .value.hold == true)) then [$f[-1].value]
-      else ([$f[] | .key] | max // -1) as $lf
-        | [$e[] | select(.key > $lf and .value.verdict != "failed" and .value.verdict != "cleared")
-            | select(.value.verdict != "skip" or $skip_cut == "" or .value.owner == "human" or .value.at == null
-                or ((.value.at | epoch) // 0) >= ($skip_cut | tonumber)) | .value]
-      end;'
 
 # --- judgment ------------------------------------------------------------------------
 
