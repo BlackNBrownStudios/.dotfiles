@@ -266,6 +266,9 @@ struct AfterMerge<'a> {
     known: Option<Vec<(String, Target)>>,
     /// The items in the queue that apply this merge: added, already queued, or an earlier merge's that covers a role.
     applies: Vec<String>,
+    /// The all items that only check (a Roles: all with a Command:, ar-10930): they carry the merge but apply nothing,
+    /// so no After deploy: job waits on them. A dirty host makes one FAILED, and a wait on a failed item is dead.
+    checks: Vec<String>,
 }
 
 impl AfterMerge<'_> {
@@ -294,14 +297,11 @@ impl AfterMerge<'_> {
                 _ => String::new(),
             };
             let step = step.replace(ROLE, &role);
-            self.applies.extend(land.add_after_merge(
-                &self.project,
-                slug,
-                &step,
-                &task,
-                &role,
-                &cmd,
-            ));
+            let added = land.add_after_merge(&self.project, slug, &step, &task, &role, &cmd);
+            if !cmd.is_empty() {
+                self.checks.extend(added.iter().cloned());
+            }
+            self.applies.extend(added);
             return;
         }
         for r in &roles {
@@ -455,7 +455,8 @@ impl Land {
     /// its own (hc-1185); "all" stays one item, a check-only job when role-targets prints a command for `all`
     /// (ar-10930), else a session.
     ///
-    /// Returns the items in the queue that apply this merge, each once, for deploy_steps to wait on.
+    /// Returns the items in the queue that apply this merge, each once, for deploy_steps to wait on; an all item that
+    /// only checks is none of them.
     pub(super) fn after_merge_steps(&self) -> Vec<String> {
         let (pr, repo) = (
             &self.c.pr,
@@ -480,9 +481,11 @@ impl Land {
             }
         };
         let project = super::place::registry().map_or(repo.clone(), |r| r.canonical(&repo));
+        let (queued, checks) = self.queued_roles(&project);
         let mut after = AfterMerge {
             land: self,
-            queued: self.queued_roles(&project),
+            queued,
+            checks,
             repo,
             project,
             files,
@@ -503,30 +506,37 @@ impl Land {
             };
             after.line(paths, step);
         }
+        after.applies.retain(|a| !after.checks.contains(a));
         crate::queue::takes::word_list(&after.applies.join(" "))
     }
 
-    /// Each queued item of PROJECT that never started, with the roles its task says it applies.
-    fn queued_roles(&self, project: &str) -> Vec<(String, String)> {
+    /// Each queued item of PROJECT that never started, with the roles its task says it applies, and the slugs of
+    /// those that are all items which only check (a Command: line).
+    fn queued_roles(&self, project: &str) -> (Vec<(String, String)>, Vec<String>) {
         let r = self.c.aq(&["list", "--json", "--state", "queued"]);
         if r.rc != 0 {
             eprintln!("after-merge: could not read the queue, so a {ROLE} step still queued may be added again");
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
         let fresh = |i: &json::Value| {
             let at = |k: &str| i.str_at(k).is_empty();
             i.str_at("project") == project && !at("slug") && at("requeued") && at("first_started")
         };
         let items = json::values(&r.out);
-        let of = items.iter().filter(|i| fresh(i)).map(|i| {
-            let roles = i
-                .str_at("task")
+        let (mut of, mut checks) = (Vec::new(), Vec::new());
+        for i in items.iter().filter(|i| fresh(i)) {
+            let task = i.str_at("task");
+            let roles = task
                 .lines()
                 .find_map(|l| l.strip_prefix("Roles: "))
                 .unwrap_or("");
-            (i.str_at("slug").to_string(), roles.to_string())
-        });
-        of.collect()
+            let slug = i.str_at("slug").to_string();
+            if roles == ALL && task.lines().any(|l| l.starts_with("Command: ")) {
+                checks.push(slug.clone());
+            }
+            of.push((slug, roles.to_string()));
+        }
+        (of, checks)
     }
 
     /// An item with a command is a deploy-step job: the runner fast-forwards the checkout on the tools host to the
