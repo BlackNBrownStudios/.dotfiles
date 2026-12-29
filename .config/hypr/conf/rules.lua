@@ -40,6 +40,10 @@ rule("remote-screen-opaque", { class = "^([Rr]ustdesk|com\\.freerdp\\.client\\.s
 rule("steam-ws9",       { class = "^(steam)$", float = false }, { workspace = "9" })
 rule("steam-game-ws10", { class = "^(steam_app_.+)$" },         { workspace = "10" })
 rule("game-ws10",       { content = "game" },                   { workspace = "10" })
+-- World of Warcraft asks for its full size each time it gains focus, and Hyprland grants that to any
+-- floating X11 window, pinned or not. Read when the window opens. Only the game: Battle.net's popups
+-- share the class and place themselves this way.
+rule("wow-keeps-size", { class = "^(steam_app_.+)$", initial_title = "^(World of Warcraft)$" }, { suppress_event = "x11configurerequest" })
 
 -- The kblab panel (kblab-app): every Chromium app window of its kblab profile, app id
 -- chrome-<host>__<path>-kblab, drops into special:kblab, stacked in one group.

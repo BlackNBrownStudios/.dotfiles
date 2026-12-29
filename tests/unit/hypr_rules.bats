@@ -31,6 +31,13 @@ setup() {
   assert_line $'game-ws10\tcontent=game\t10\t'
 }
 
+@test "World of Warcraft cannot resize itself, and Battle.net's popups, on the same class, still can" {
+  run hypr_dump rules
+  assert_success
+  assert_line $'wow-keeps-size\tclass=^(steam_app_.+)$ initial_title=^(World of Warcraft)$\t\tsuppress_event=x11configurerequest'
+  assert_equal "$(grep -c x11configurerequest <<<"$output")" 1
+}
+
 @test "remote screens (RustDesk, RDP, VNC, scrcpy, Moonlight) are opaque, so the blur never shows through" {
   run hypr_dump rules
   assert_success
