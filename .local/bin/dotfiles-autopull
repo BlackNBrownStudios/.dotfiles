@@ -631,17 +631,15 @@ sync_tree() {
 # tool whatever crate the move touched, and is a no-op of about 0.1s per crate when nothing changed.
 # The staged builds of a pass share one BUILD_SECS budget, since the fast-forward waits on them; an
 # after build gets AFTER_SECS of its own. A crate that failed at <rev> earlier in this pass (pull's
-# build, then attach_rust's) is not built or said again ($BUILD_TREE/failed). Every staged build of a workspace
-# member selects every staged member's package (-p, staged_pkgs), so cargo resolves one feature set in each and a
-# crate they share builds once: built alone, notes compiled agent-core and the fleet lib again with its own features,
-# 5 min of a 12.5 min pass that cut passes at the budget on ctl-hel1 (2026-12-29, ar-11204). --bin still builds only
-# the member's own binaries, so one member's broken build never holds back another's.
+# build, then attach_rust's) is not built or said again ($BUILD_TREE/failed). A staged member's build takes -p for every staged
+# member (member_pkgs), so each resolves one feature set and shares their crates: built alone, notes compiled the fleet lib again,
+# 5 of a 12.5 min pass on ctl-hel1 (ar-11204). --bin keeps each to its own binaries, so one broken member holds back no other.
 build_at() {
   local rev crate bins member b rel out rc left deadline how key new crates pkgs=''
   BUILT=''
   rev=$(git -C "${REPOS[0]}" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || return 0
   crates=$(rust_crates "$rev" "$2")
-  [ "$2" != staged ] || pkgs=$(staged_pkgs "$rev" "$crates")
+  [ "$2" != staged ] || pkgs=$(member_pkgs "${REPOS[0]}" "$rev" <<<"$crates")
   deadline=${BUILD_DEADLINE:-$(($(date +%s) + BUILD_SECS))}
   # A runner's or a unit's PATH often lacks rustup's bin dir.
   command -v cargo >/dev/null 2>&1 || PATH="$HOME/.cargo/bin:$PATH"
@@ -694,16 +692,6 @@ build_at() {
       announce "~: cargo build of $bins failed (exit $rc), the binary on disk stays; report in ${LOG/#"$HOME"/\~}"
     fi
   done <<<"$crates"
-}
-
-# staged_pkgs <rev> <rust_crates lines> -> the package names of the workspace members among them, space separated,
-# as each member's Cargo.toml at <rev> names its [package]: notes-cli builds the package notes.
-staged_pkgs() {
-  local crate bins member
-  while IFS=$'\t' read -r crate bins member; do
-    [ -n "$member" ] || continue
-    crate_file "${REPOS[0]}" "$member/Cargo.toml" "$1" | awk '/^\[/ { p = ($0 == "[package]") } p && $1 == "name" { gsub(/"/, "", $3); print $3; exit }'
-  done <<<"$2" | tr '\n' ' ' | sed 's/ $//'
 }
 
 # build_key <rev> -> what decides whether a crate has anything to compile at <rev>: the toolchain and every tracked
