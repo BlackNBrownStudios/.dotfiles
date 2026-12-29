@@ -2,7 +2,6 @@
 //! health_rows, and the loop summary and its briefing line over loop_episodes. The verbs keep the
 //! reads and their words.
 
-use super::kpi::median;
 use super::reds::key;
 use crate::json::{self, Value};
 use std::collections::HashMap;
@@ -186,7 +185,7 @@ pub fn loop_text(rows: &[Value]) -> R<String> {
             firsts.push(first);
         }
     }
-    let med = match median(firsts) {
+    let med = match json::median(firsts) {
         Value::Null => "no act recorded".to_string(),
         m => format!("first response after {}m median", m.text()),
     };

@@ -234,8 +234,8 @@ fn size_groups(timed: &[&Row], min: f64) -> Vec<Sz> {
             weight: g[0].weight.clone(),
             n: g.len(),
             calibrated: g.len() as f64 >= min,
-            p50: pct(work_of(g), 0.5),
-            p75: pct(work_of(g), 0.75),
+            p50: pct(work_of(g), 50),
+            p75: pct(work_of(g), 75),
         })
         .collect();
     sz.sort_by(|a, c| json::cmp(&a.weight, &c.weight).then_with(|| json::cmp(&a.size, &c.size)));
@@ -283,7 +283,7 @@ fn size_rows(sz: &[Sz], base_p50: Option<&Value>) -> R<Vec<Value>> {
 
 /// Each kind's row, the most done first.
 fn kind_rows(all: &[&Row]) -> Vec<Value> {
-    let hours = |v: Vec<Value>, p: f64| match pct(v.iter().collect(), p).as_f64() {
+    let hours = |v: Vec<Value>, p: usize| match pct(v.iter().collect(), p).as_f64() {
         Some(x) => tenth(x / 3600.0),
         None => Value::Null,
     };
@@ -301,10 +301,10 @@ fn kind_rows(all: &[&Row]) -> Vec<Value> {
                     "landed",
                     Value::Num(g.iter().filter(|r| r.landed).count() as f64),
                 ),
-                ("work_p50", pct(work_of(g), 0.5)),
-                ("cycle_p50_h", hours(secs(g, |r| r.cycle), 0.5)),
-                ("cycle_p90_h", hours(secs(g, |r| r.cycle), 0.9)),
-                ("lead_p50_h", hours(secs(g, |r| r.lead), 0.5)),
+                ("work_p50", pct(work_of(g), 50)),
+                ("cycle_p50_h", hours(secs(g, |r| r.cycle), 50)),
+                ("cycle_p90_h", hours(secs(g, |r| r.cycle), 90)),
+                ("lead_p50_h", hours(secs(g, |r| r.lead), 50)),
             ]);
             (done, g[0].kind.clone(), row)
         })
@@ -327,7 +327,7 @@ fn band_stats(read: &[Row], bsince: f64) -> Vec<(&'static str, (usize, Value))> 
                 .filter(|r| r.size == string(k))
                 .filter_map(|r| r.work.as_ref())
                 .collect();
-            (*k, (w.len(), pct(w, 0.5)))
+            (*k, (w.len(), pct(w, 50)))
         })
         .collect()
 }

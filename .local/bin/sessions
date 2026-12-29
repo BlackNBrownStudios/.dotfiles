@@ -506,7 +506,9 @@ plans_build_into() {
   # The stamp is taken before the walk, so a plan written during it is newer than the cache.
   touch "$tmp.stamp"
   # Every plan file is a row, except a project copy of a plan that also sits in _live.
-  find "$PLAN_STORE" -mindepth 2 -maxdepth 2 -name '*.md' -type f -printf '%T@\t%p\n' 2>/dev/null \
+  # The nightly plan-archive runner moves a finished plan to _archive/_live, a level deeper, and it stays a row.
+  { find "$PLAN_STORE" -mindepth 2 -maxdepth 2 -name '*.md' -type f -printf '%T@\t%p\n' 2>/dev/null
+    find "$PLAN_STORE/_archive/_live" -maxdepth 1 -name '*.md' -type f -printf '%T@\t%p\n' 2>/dev/null; } \
     | awk -F'\t' '{ b = $2; sub(/.*\//, "", b); n++; mt[n] = int($1); p[n] = $2; base[n] = b
         if ($2 ~ /\/_live\/[^\/]*$/) live[b] = 1; else proj[n] = 1 }
         END { for (i = 1; i <= n; i++) if (!(proj[i] && live[base[i]])) printf "%s\t%s\n", mt[i], p[i] }' > "$tmp.m"
