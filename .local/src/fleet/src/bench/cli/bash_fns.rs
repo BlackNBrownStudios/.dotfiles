@@ -1,5 +1,5 @@
 //! Ops that each replace one fleet-bench bash function whole, its body now one call to the op
-//! (bash-callgraph's band 0, plan P144), or the jq of one in band 1 whose reads stay bash (plan
+//! (the call graph's band 0, plan P144), or the jq of one in band 1 whose reads stay bash (plan
 //! P145: waits, trainee-days, vitals; plan P146, `band1`: the jq, awk and sed of
 //! chain, core, findings and scorecard; plan P147, `band2`: those of kpi, forecast and sample at
 //! depth 2 and 3). The canary verb is native (plan P248, bench/canary_cmd), which calls verdict
