@@ -56,6 +56,8 @@ fn post(p: &Post) -> Result<String, String> {
         ("--why", p.why),
         ("--context", p.context),
         ("--resume", p.resume),
+        ("--task", p.task),
+        ("--blocker", p.blocker),
     ] {
         if !val.is_empty() {
             cmd.args([flag, val]);
@@ -69,11 +71,21 @@ fn post(p: &Post) -> Result<String, String> {
         cmd.env_remove(k);
     }
     let out = crate::output(&mut cmd).map_err(|e| format!("{program}: {e}"))?;
-    posted(&out.stdout, &out.stderr)
+    posted(out.status.code().unwrap_or(-1), &out.stdout, &out.stderr)
 }
 
-/// What agent-ask post printed: the ask id, its stdout's last line; else the first line of its stderr.
-fn posted(stdout: &[u8], stderr: &[u8]) -> Result<String, String> {
+/// What agent-ask post printed: the ask id, its stdout's last line. An action is no decision: post routes it
+/// to a human-sheet row or joins one already routed, exit 2 with no id, and names the ask standing for the
+/// act as "ask <id> stands for it" (pinned in agent_ask_post.bats); that ask is the id. Why: read as a failed
+/// post, a cancelled ask was posed again every pass, 28 holds and sheet rows for 13uTud (ar-5747). Else
+/// `exit <code>: ` and the first line of its stderr.
+fn posted(code: i32, stdout: &[u8], stderr: &[u8]) -> Result<String, String> {
+    let stderr = String::from_utf8_lossy(stderr);
+    if code == 2 {
+        if let Some(id) = standing(&stderr) {
+            return Ok(id.to_string());
+        }
+    }
     let stdout = String::from_utf8_lossy(stdout);
     let aid = stdout
         .trim_end_matches('\n')
@@ -83,11 +95,18 @@ fn posted(stdout: &[u8], stderr: &[u8]) -> Result<String, String> {
     if is_id(aid) {
         return Ok(aid.to_string());
     }
-    Err(String::from_utf8_lossy(stderr)
-        .lines()
-        .find(|l| !l.is_empty())
-        .unwrap_or("")
-        .to_string())
+    let line = stderr.lines().find(|l| !l.is_empty()).unwrap_or("");
+    Err(format!("exit {code}: {line}"))
+}
+
+/// The id in "ask <id> stands for it", the first letter either case.
+fn standing(stderr: &str) -> Option<&str> {
+    stderr.match_indices(" stands for it").find_map(|(at, _)| {
+        let head = &stderr[..at];
+        let id = &head[head.rfind(' ')? + 1..];
+        let ask = head[..head.len() - id.len()].trim_end();
+        (is_id(id) && ask.to_ascii_lowercase().ends_with("ask")).then_some(id)
+    })
 }
 
 #[cfg(test)]
@@ -96,10 +115,23 @@ mod tests {
 
     #[test]
     fn posted_reads_the_id_from_the_last_stdout_line_else_the_first_stderr_line() {
-        assert_eq!(posted(b"posted\nkxL6vp\n", b""), Ok("kxL6vp".into()));
+        assert_eq!(posted(0, b"posted\nkxL6vp\n", b""), Ok("kxL6vp".into()));
         assert_eq!(
-            posted(b"", b"\nagent-ask: no such project\nmore\n"),
-            Err("agent-ask: no such project".into())
+            posted(1, b"", b"\nagent-ask: no such project\nmore\n"),
+            Err("exit 1: agent-ask: no such project".into())
         );
+    }
+
+    #[test]
+    fn an_action_routed_or_joined_is_the_ask_that_stands_for_it() {
+        let routed = b"agent-ask post: no ask filed: x is already an action on the human's sheet; ask Ab_1 stands for it while the row is open.\n";
+        assert_eq!(posted(2, b"", routed), Ok("Ab_1".into()));
+        assert_eq!(
+            posted(2, b"", b"Ask kx9 stands for it while the row is open\n"),
+            Ok("kx9".into())
+        );
+        // NEGATIVE CONTROL: only exit 2 says so, and only after the word ask
+        assert!(posted(1, b"", routed).is_err());
+        assert!(posted(2, b"", b"task kx9 stands for it\n").is_err());
     }
 }

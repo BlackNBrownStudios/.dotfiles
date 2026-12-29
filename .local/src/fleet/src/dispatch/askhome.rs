@@ -50,9 +50,9 @@ pub(crate) const OPS: &Ops = &[
 const QUEUED: [&str; 4] = ["list", "--json", "--state", "queued,held"];
 
 /// The ask an item waits on, and the state the item was read in: a move is made only from that state.
-struct Wait<'a> {
-    tag: &'a str,
-    state: &'a str,
+pub(super) struct Wait<'a> {
+    pub(super) tag: &'a str,
+    pub(super) state: &'a str,
 }
 
 impl Wait<'_> {
@@ -66,7 +66,7 @@ impl Wait<'_> {
 /// `#ask/<id>[/<option>...]`, its PR, pushed branch or salvage kept on the returned item, which the
 /// row's promote reopens (ar-11992); else it is queued on the ask. None when neither took it, or when
 /// the ask's gate read clear or dead (answered or closed meanwhile: the next pass settles it).
-fn ask_home(slug: &str, it: &Value, wait: &Wait, why: &str) -> Option<String> {
+pub(super) fn ask_home(slug: &str, it: &Value, wait: &Wait, why: &str) -> Option<String> {
     let ask = wait.ask();
     if row_carries(it) {
         let gate = format!("ask:{}", wait.tag);
@@ -116,7 +116,7 @@ fn row_carries(it: &Value) -> bool {
 /// nothing held on a pending ask, and the answer releases it. False, the tag taken off again, when the
 /// move was refused (the item left its state meanwhile). Its cause is blocked, so the run files unrated:
 /// a wait on the human is no model's redo. The pipeline's ask loop matches the why on the ledger line.
-fn queue_on_ask(slug: &str, tags: &str, wait: &Wait) -> bool {
+pub(super) fn queue_on_ask(slug: &str, tags: &str, wait: &Wait) -> bool {
     let set = |tags: &str| {
         let tags = format!("tags={tags}");
         sys::call_ran(sys::queue(&["set", slug, &tags])).ok()
