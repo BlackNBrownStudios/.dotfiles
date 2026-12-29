@@ -9,6 +9,7 @@
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
+  load '../helpers/installer_stub'
   load '../helpers/slice'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   source "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh"
@@ -28,11 +29,6 @@ setup() {
 while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; exec "$@"'
   python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$XDG_RUNTIME_DIR/bus"
   unset BUILD_SCOPE_OK BUILD_PIN_OK DOTFILES_AUTOPULL_BUILD_MEM_MB
-}
-
-stub() {
-  printf '#!/bin/sh\n%s\n' "$2" >"$BIN/$1"
-  chmod +x "$BIN/$1"
 }
 
 @test "an installer build runs in its own scope with a MemoryMax, jobs capped by it, as the OOM killer's first pick (ar-10035)" {

@@ -111,7 +111,7 @@ agent-ask list [project|--all] [--pending|--parked|--open|--answered] [--undeliv
 agent-ask count [project|--all]             a project's pending asks, parked ones left out; --all is Home's Question count (hub-figure), ? when it cannot be read
 agent-ask show <id>                          print the ask file
 agent-ask card <id>                          print the question card
-agent-ask decision <id>                      the human's answer on one line, for the brief of the item it released
+agent-ask decision <id> [--brief]            the human's answer on one line, nothing for anyone else's (a merge approval and a compliance sign-off rest on it); `--brief` prints whoever's answer stands and who gave it, as the brief of the item it released says it (the human's option when they overrode the judge)
 agent-ask trace <id> [--json]                the Full log: timeline (posted, judged, armed, disarmed, answered and by whom, overridden, delivered or not sent and why, resumed, closed), the judge's calls.jsonl line (agent, model, time, cost, tokens, prompt sha, exit, raw) and its Langfuse session link (`SO_LF_URL` and `SO_LF_PROJECT` of the private nightly-measure.conf)
 agent-ask target [--reopen] <id>             the live asking session as an agent-panel jump target; fails saying why, a session live on a fleet worker included. --reopen starts an ended one through fleet-dispatch start --resume, in its first cwd and that cwd's world, as window ask-<id>
 agent-ask live-sessions                      the Claude session ids running now (what the questions panel and the card read to tell a live session from a dead one)
@@ -180,6 +180,7 @@ judge_live_retried:       # set by `assume-due` when it judged again a live wait
 judge_override:           # on a live answer: kept (the human named the judge's option), the other option they named, or none (silence)
 judge_override_note:      # that message
 judge_override_at:
+human_answer:             # the human's latest answer over the judge's or a hold's, empty when they kept it; it outlives the delivery, and `decision --brief` reads it
 resume: /bug-bash resume
 parked_until:             # set by agent-web's Park button (or `expire`'s idle park): UTC, the ask is off the boards until then
 parked_at:

@@ -102,7 +102,7 @@ impl Limits {
     }
 }
 
-/// finding_limits: DEFAULTS with each `finding_<a-z_>=<number>` line of `kpi` (kpi_lines' text of
+/// finding_limits: DEFAULTS with each `finding_<a-z_>=<number>` line of `kpi` (vals::bars' text of
 /// kpi-thresholds) over it, in the default's place or after them; a value that is no number (null in
 /// kv_json) keeps the default.
 pub fn kpi_limits(kpi: &str) -> Value {
@@ -1383,6 +1383,18 @@ mod tests {
             "C\nstale flows name: w9 names Ghost\n"
         );
         assert_eq!(health_coverage("A\tOK\tw1=OK\n"), "");
+    }
+
+    #[test]
+    fn a_part_takes_its_worst_reading_error_over_trip_over_ok() {
+        assert_eq!(
+            health_rows("R\n", "a\tR\tOK\nb\tR\tTRIP\n"),
+            "R\tTRIP\ta=OK, b=TRIP\n"
+        );
+        assert_eq!(
+            health_rows("R\n", "a\tR\tOK\nb\tR\tTRIP\nc\tR\tERROR\n"),
+            "R\tERROR\ta=OK, b=TRIP, c=ERROR\n"
+        );
     }
 
     #[test]
