@@ -923,7 +923,7 @@ STUB
   [ -z "$(mark)" ]
 }
 
-@test "lessons --json --seen: the sigs, and the highest seen marker of each lesson as the lessons CLI parses them; no corpus is empty, a failed parse fails" {
+@test "lessons --json --seen: the sigs, and the highest seen marker of each lesson as the lessons CLI parses them; no corpus is empty, a failed parse fails; unset, the parser is the one beside the binary" {
   export SO_LESSONS_DIR="$SANDBOX/lessons" SO_LESSONS_CMD="$REPO_ROOT/.local/bin/lessons"
   mkdir -p "$SO_LESSONS_DIR"
   cat > "$SO_LESSONS_DIR/a.md" <<'EOF'
@@ -953,6 +953,10 @@ EOF
 {"title":"**Marker on the title line.** why","seen":2,"last":"2026-11-03","claim":"Marker on the title line.","file":"a.md"}
 {"title":"**Never killall node.** It took the dev server down.","seen":3,"last":"2026-11-07","claim":"Never killall node.","file":"a.md"}
 EOF
+  # Unset, the parser is the checkout's beside the binary, found with no ~/.local/bin on PATH (ar-11631).
+  env -u SO_LESSONS_CMD PATH=/usr/bin:/bin "$SUBJECT" lessons --cached --json --seen > "$SANDBOX/beside.json"
+  run jq -c '[.seen[].seen] | sort' "$SANDBOX/beside.json"
+  assert_output '[1,2,3]'
   SO_LESSONS_CMD=false run "$SUBJECT" lessons --cached --json --seen
   assert_failure 1
   SO_LESSONS_CMD=false "$SUBJECT" lessons --cached --json > "$SANDBOX/lessons.json"
