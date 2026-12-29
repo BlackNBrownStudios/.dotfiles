@@ -639,6 +639,8 @@ impl Land {
 #[cfg(test)]
 mod flow;
 #[cfg(test)]
+mod forgejo;
+#[cfg(test)]
 mod none;
 #[cfg(test)]
 mod reds;

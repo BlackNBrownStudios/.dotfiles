@@ -288,6 +288,72 @@ fn on_base(onto: &str, rev: &str) -> Gate<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::calls::Script;
+
+    /// A squash landing of PR 42 onto origin/main whose head's first-parent merges are MERGES, each rev of OFF off
+    /// the base and every other on it. These were agent_land_forgejo.bats cases.
+    fn method_of(merges: &str, off: &[&str]) -> (Script, Gate<String>) {
+        let s = Script::new();
+        s.takes("git").takes("forge-pr");
+        for rev in off {
+            s.on(&format!("--is-ancestor {rev} origin/main"), 1, "", "");
+        }
+        s.ok("git merge-base --is-ancestor", "")
+            .ok("forge-pr fetch", "");
+        s.ok(
+            "git rev-list --first-parent --merges origin/main..HEAD",
+            merges,
+        );
+        let c = Ctx {
+            pr: "42".into(),
+            remote: "origin".into(),
+            base: "main".into(),
+            method: "--squash".into(),
+            ..Ctx::default()
+        };
+        let got = merge_method(&c);
+        (s, got)
+    }
+
+    /// ar-7535: a merge whose first parent is on the base and whose second is not (a Forgejo catch-up of the GitHub
+    /// mirror's main) lands as a merge commit, so the mirror's push stays a fast-forward; a `git pull` of the PR's own
+    /// branch before it (first parent off the base) does not count, and the second parent is read again after a fetch.
+    #[test]
+    fn a_foreign_history_merged_onto_the_base_lands_as_a_merge_commit() {
+        let (s, got) = method_of(
+            "aaaa1111\ncafe2222cafe2222\n",
+            &["aaaa1111^1", "cafe2222cafe2222^2"],
+        );
+        assert_eq!(got, Ok("--merge".into()));
+        assert_eq!(s.count("forge-pr fetch . 0 origin"), 1);
+        assert_eq!(s.count("--is-ancestor cafe2222cafe2222^2"), 2);
+        // NEGATIVE CONTROL: a merge-up of the base (second parent on it) squashes
+        let (_, got) = method_of("cafe2222cafe2222\n", &[]);
+        assert_eq!(got, Ok("--squash".into()));
+    }
+
+    /// ar-7535: merges whose first parents are all off the base are the PR branch's own pulls, so it squashes, with no
+    /// fetch.
+    #[test]
+    fn merges_whose_first_parents_are_off_the_base_squash() {
+        let off = ["aaaa1111^1", "bbbb2222^1", "bbbb2222^2"];
+        let (s, got) = method_of("aaaa1111\nbbbb2222\n", &off);
+        assert_eq!(got, Ok("--squash".into()));
+        assert_eq!(s.count("forge-pr"), 0);
+    }
+
+    /// A landing that asked for a merge commit reads no merge: only a squash can drop a parent.
+    #[test]
+    fn a_merge_commit_asked_for_is_the_method_with_no_git_read() {
+        let s = Script::new();
+        s.takes("git");
+        let c = Ctx {
+            method: "--merge".into(),
+            ..Ctx::default()
+        };
+        assert_eq!(merge_method(&c), Ok("--merge".into()));
+        assert!(s.log().is_empty());
+    }
 
     #[test]
     fn a_diff_names_each_line_it_adds_and_none_it_deletes() {

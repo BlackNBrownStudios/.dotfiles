@@ -784,6 +784,17 @@ fn failed(out: String) -> i32 {
     NO_ANSWER
 }
 
+/// The body of Forgejo's merge call: METHOD (--squash, --merge, --rebase) as its "Do", pinned to HEAD so a pushed head
+/// refuses.
+fn fj_merge_body(method: &str, head: &str) -> String {
+    let method = method.strip_prefix("--").unwrap_or(method);
+    Value::obj(vec![
+        ("Do", Value::Str(method.into())),
+        ("head_commit_id", Value::Str(head.into())),
+    ])
+    .to_json()
+}
+
 /// pr-merge HEAD.
 fn merge(c: &Call, pr: &Pr, head: &str) -> Result<i32, String> {
     let method = need(c, "--method")?;
@@ -817,16 +828,11 @@ fn merge(c: &Call, pr: &Pr, head: &str) -> Result<i32, String> {
         return wait_live(c, pr, head, &since);
     }
     if !pr.fj.is_empty() {
-        let method = method.strip_prefix("--").unwrap_or(method);
-        let body = Value::obj(vec![
-            ("Do", Value::Str(method.into())),
-            ("head_commit_id", Value::Str(head.into())),
-        ]);
         return Ok(fj_send(
             &pr.fj,
             "POST",
             &format!("pulls/{n}/merge"),
-            &body.to_json(),
+            &fj_merge_body(method, head),
         ));
     }
     if c.flag("--admin").is_some() {
@@ -875,6 +881,22 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
 mod tests {
     use super::*;
     use std::collections::VecDeque;
+
+    /// A Forgejo merge (bnb-game-servers) posts the method as "Do" and pins the head.
+    #[test]
+    fn a_forgejo_merge_posts_the_method_and_pins_the_head() {
+        let field =
+            |method: &str, key: &str| match json::parse(&fj_merge_body(method, "0123456789abcdef"))
+                .unwrap()
+                .at(key)
+            {
+                Value::Str(v) => v.clone(),
+                other => panic!("{key}: {other:?}"),
+            };
+        assert_eq!(field("--squash", "Do"), "squash");
+        assert_eq!(field("--squash", "head_commit_id"), "0123456789abcdef");
+        assert_eq!(field("--merge", "Do"), "merge");
+    }
 
     const SINCE: &str = "2026-12-15T00:00:00Z";
     const Q42: Q = Q {

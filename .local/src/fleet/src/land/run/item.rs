@@ -692,6 +692,32 @@ mod tests {
         }
     }
 
+    /// A Forgejo body edit that fails (agent-core's error once the proxy refused every try) stops at item-line naming
+    /// Forgejo's call and that error; one that goes through stamps the body.
+    #[test]
+    fn a_forgejo_body_edit_that_fails_stops_at_item_line_naming_its_error() {
+        let proxy = "forgejo.example: the proxy in front of Forgejo refused pulls/42 4 times with a plain-text 403 \"Forbidden\", not Forgejo's";
+        let s = crate::test_util::calls::Script::new();
+        s.on("pr-edit-body", 1, "", &format!("{proxy}\n"));
+        let mut l = super::super::tests::scripted("");
+        (l.c.fj, l.c.item, l.c.body) = (
+            "forgejo.example/o/r".into(),
+            "ship".into(),
+            "Fix it.".into(),
+        );
+        assert_eq!(
+            l.stamp_item(),
+            fail("item-line", format!("Forgejo pr edit: {proxy}"))
+        );
+        assert_eq!(l.c.body, "Fix it.");
+        // NEGATIVE CONTROL: an edit that goes through stamps the body
+        let s = crate::test_util::calls::Script::new();
+        s.ok("pr-edit-body", "");
+        assert_eq!(l.stamp_item(), Ok(()));
+        assert!(has_item(&l.c.body, "ship"), "{}", l.c.body);
+        assert_eq!(s.count("pr-edit-body"), 1);
+    }
+
     #[test]
     fn the_first_item_line_names_the_item() {
         assert_eq!(named_item("a\r\nItem:  ship now\r\nItem: other"), "ship");

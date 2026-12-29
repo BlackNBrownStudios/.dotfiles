@@ -507,6 +507,9 @@ fn trial_merge(dir: &str, head: &str, onto: &str) -> (i32, String, String) {
 }
 
 #[cfg(test)]
+mod forgejo;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_util::Scratch;

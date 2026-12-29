@@ -903,6 +903,25 @@ mod tests {
         assert!(checks(&[json!({"id": 1, "context": "x"})]).is_err());
     }
 
+    /// A status with no Actions run (another CI posting each build at its own URL) is one per context: its newest post
+    /// is its state (agent_land_forgejo.bats).
+    #[test]
+    fn a_status_with_no_actions_run_counts_only_its_newest_post_whatever_its_url() {
+        let all = vec![
+            json!({"id": 1, "status": "failure", "context": "ci/build", "target_url": "https://ci.example/builds/10"}),
+            json!({"id": 2, "status": "success", "context": "ci/build", "target_url": "https://ci.example/builds/11"}),
+        ];
+        let got = checks(&all).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].state, "SUCCESS");
+        // NEGATIVE CONTROL: two Actions runs of one context are two rows, for pr_ci.rs to pick the newest run
+        let runs = vec![
+            json!({"id": 1, "status": "failure", "context": "c", "target_url": "/o/r/actions/runs/10/jobs/0"}),
+            json!({"id": 2, "status": "success", "context": "c", "target_url": "/o/r/actions/runs/11/jobs/0"}),
+        ];
+        assert_eq!(checks(&runs).unwrap().len(), 2);
+    }
+
     #[test]
     fn jq_orders_null_first_then_strings_by_code_point() {
         let mut v = vec![json!("b"), json!(null), json!(2), json!("B"), json!(false)];

@@ -59,6 +59,17 @@ fn git_config(pairs: &[(&str, &str)]) {
     }
 }
 
+/// The git config a landing on Forgejo repo FJ (empty: GitHub) runs with: GitHub's ssh urls go over https, and no fetch
+/// recurses into submodules.
+fn forge_config(fj: &str) -> Vec<(&'static str, &'static str)> {
+    let mut pairs = Vec::new();
+    if fj.is_empty() {
+        pairs.extend(GITHUB_SSH.map(|from| ("url.https://github.com/.insteadOf", from)));
+    }
+    pairs.push(("fetch.recurseSubmodules", "false"));
+    pairs
+}
+
 /// Land ARGV's PR; the exit code. The run's marks (its locks, its trees, a queued merge) are taken off however it ends,
 /// a signal included: [`signals::stop_if_caught`] unwinds to here.
 pub fn main(argv: &[String]) -> i32 {
@@ -248,6 +259,17 @@ impl Land {
     /// Which forge the PR is on, and how git and the API reach it.
     // gate: none
     fn on_forge(&mut self) -> Gate {
+        self.find_forge()?;
+        if self.c.fj.is_empty() {
+            std::env::set_var("GIT_TERMINAL_PROMPT", "0");
+        }
+        git_config(&forge_config(&self.c.fj));
+        Ok(())
+    }
+
+    /// The checkout's forge (fj-detect) and, on Forgejo, the token its API calls send; a dry run reads none.
+    // gate: none
+    fn find_forge(&mut self) -> Gate {
         let found = self.c.op("fj-detect", &[], &[]).or_else(die)?;
         if let Some((remote, fj)) = found.split_once(' ') {
             (self.c.remote, self.c.fj) = (remote.into(), fj.into());
@@ -258,12 +280,6 @@ impl Land {
                 return die(format!("#{pr} is in {repo} ({}), but this checkout's Forgejo repo is {own}: run from a checkout of {repo}", self.repo_from));
             }
         }
-        if self.c.fj.is_empty() {
-            let over = GITHUB_SSH.map(|from| ("url.https://github.com/.insteadOf", from));
-            git_config(&over);
-            std::env::set_var("GIT_TERMINAL_PROMPT", "0");
-        }
-        git_config(&[("fetch.recurseSubmodules", "false")]);
         if !self.c.fj.is_empty() && !self.c.dry {
             // gate: none
             self.c.token = crate::forge::client_for(&self.c.fj, "")
@@ -397,6 +413,17 @@ impl Land {
         tree::dups(&self.c)
     }
 
+    /// After a checks run, each catch-up that merges the moved base in runs the checks again, until one merges nothing.
+    // gate: none
+    pub(super) fn recheck_behind(&mut self) -> Gate {
+        let mut waits = self.before_waits;
+        while self.catch_up(Up::After(waits))? {
+            self.wait_checks()?;
+            waits += 1;
+        }
+        Ok(())
+    }
+
     /// The checks, on a head the base has not moved under, then the gates that judge the head that merges.
     // gate: none
     fn checked(&mut self) -> Gate {
@@ -407,11 +434,7 @@ impl Land {
             if self.queue_base() {
                 self.queue_conflict()?;
             } else {
-                let mut waits = self.before_waits;
-                while self.catch_up(Up::After(waits))? {
-                    self.wait_checks()?;
-                    waits += 1;
-                }
+                self.recheck_behind()?;
             }
         }
         self.c.head = self.here();
@@ -574,6 +597,54 @@ mod tests {
         assert_eq!(of("GIT_CONFIG_KEY_1"), Some("a.b"));
         assert_eq!(of("GIT_CONFIG_VALUE_2"), Some("y"));
         assert_eq!(of("GIT_CONFIG_COUNT"), Some("3"));
+    }
+
+    /// ar-7581: a Forgejo landing keeps its ssh remote, and only a GitHub one sends
+    /// git@github.com over https. Both stop fetches recursing into submodules.
+    #[test]
+    fn only_a_github_landing_rewrites_ssh_urls_to_https() {
+        assert_eq!(
+            forge_config("forgejo.example/o/r"),
+            [("fetch.recurseSubmodules", "false")]
+        );
+        let gh = forge_config("");
+        let over: Vec<&str> = gh
+            .iter()
+            .filter(|(k, _)| *k == "url.https://github.com/.insteadOf")
+            .map(|(_, v)| *v)
+            .collect();
+        assert_eq!(over, GITHUB_SSH);
+        assert_eq!(gh.last(), Some(&("fetch.recurseSubmodules", "false")));
+    }
+
+    /// A Forgejo dry run names the forge and reads no token: no rbw, no API call, only fj-detect.
+    #[test]
+    fn a_forgejo_dry_run_finds_its_forge_and_reads_no_token() {
+        let s = crate::test_util::calls::Script::new();
+        s.ok("fj-detect", "origin forgejo.example/o/r\n");
+        let mut l = super::super::tests::scripted("");
+        l.c.dry = true;
+        assert_eq!(l.find_forge(), Ok(()));
+        assert_eq!(
+            (l.c.remote.as_str(), l.c.fj.as_str()),
+            ("origin", "forgejo.example/o/r")
+        );
+        assert_eq!(l.c.token, "");
+        assert_eq!(s.log().len(), 1, "{:?}", s.log());
+    }
+
+    /// A Forgejo-canonical checkout with no remote on a listed host (fj-detect's refusal, agent-core
+    /// `a_marked_checkout_with_no_remote_on_a_listed_host_is_unlisted_never_github`) stops the landing at exit 2 with
+    /// its reason, before any GitHub read.
+    #[test]
+    fn a_refused_forge_detect_stops_the_landing_with_its_reason() {
+        let s = crate::test_util::calls::Script::new();
+        let why = "/hc is Forgejo-canonical, but none of its remotes is on a host SO_FORGEJO_HOSTS lists (elsewhere.example): add the Forgejo remote, or list its host in nightly-measure.conf";
+        s.on("fj-detect", 1, &format!("{why}\n"), "");
+        let mut l = super::super::tests::scripted("");
+        assert_eq!(l.find_forge(), Err(Stop::Die(why.into())));
+        assert_eq!(l.c.fj, "");
+        assert_eq!(s.log().len(), 1, "{:?}", s.log());
     }
 
     #[test]
