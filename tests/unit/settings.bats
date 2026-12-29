@@ -864,6 +864,16 @@ ROWS
   assert_equal "$(agent-core settings get land.CHECKS_WAIT_TIMEOUT)" ''
 }
 
+@test "the checks wait cap is no setting: a set of land.CHECKS_WAIT_TIMEOUT is refused, with or without a row (al-checks-wait-timeout)" {
+  local reg="$SANDBOX/settings.json"
+  jq '.settings |= map(select(.type != "locked"))' "$SETTINGS_REGISTRY" > "$reg"
+  for r in "$SETTINGS_REGISTRY" "$reg"; do
+    SETTINGS_REGISTRY=$r run "$ST" set land.CHECKS_WAIT_TIMEOUT 99
+    assert_failure
+  done
+  [ ! -s "$SETTINGS_OVERRIDES" ] || ! grep -q '^land\.CHECKS_WAIT_TIMEOUT|' "$SETTINGS_OVERRIDES"
+}
+
 @test "the session, land, queue and gh rows read their registry default when nothing overrides them" {
   assert_equal "$(agent-core settings get session.AWAY_AFTER_MIN)" 60
   assert_equal "$(agent-core settings get session.FLEET_IDLE_MIN)" 20

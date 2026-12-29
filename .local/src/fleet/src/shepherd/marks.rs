@@ -35,19 +35,15 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The ledger sweep's keep in days: `FLEET_LEDGER_KEEP_D`, else the setting session.FLEET_LEDGER_KEEP_D (ar-10961).
+/// The ledger sweep's keep in days: `FLEET_LEDGER_KEEP_D`, else defaults.conf (ar-10961).
 pub fn keep_d() -> Result<i64, String> {
-    const KEY: &str = "session.FLEET_LEDGER_KEEP_D";
-    let v = match std::env::var("FLEET_LEDGER_KEEP_D") {
-        Ok(v) if !v.is_empty() => v,
-        _ => crate::front::settings()?.get(KEY)?,
-    };
+    let v = super::conf::value("FLEET_LEDGER_KEEP_D");
     v.trim().parse().ok().filter(|n| *n > 0).ok_or(format!(
-        "prune-ledger: {KEY} {v:?} is not a whole number above 0 (FLEET_LEDGER_KEEP_D wins)"
+        "prune-ledger: FLEET_LEDGER_KEEP_D {v:?} is not a whole number above 0"
     ))
 }
 
-/// `keep_d` for a prune: a setting that cannot be read is said and None, which sweeps the labels alone.
+/// `keep_d` for a prune: a keep that is not a number is said and None, which sweeps the labels alone.
 pub(crate) fn keep_d_or_say() -> Option<i64> {
     keep_d()
         .map_err(|why| {
