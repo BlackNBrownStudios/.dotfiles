@@ -193,9 +193,11 @@ impl Route {
                 )));
             }
             "personal" | "work" | "public" => {}
-            _ => return Err(die(format!(
+            _ => {
+                return Err(die(format!(
                 "REFUSED: unknown DATA_CLASS='{class}'. An unrecognised label is not permissive."
-            ))),
+            )))
+            }
         }
         let hs = self.get("ROUTE_HARNESSES");
         if !hs.is_empty() && !harness.is_empty() && !hs.split_whitespace().any(|h| h == harness) {
