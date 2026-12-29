@@ -8,7 +8,7 @@
 # acct <name:reasons[:dir[:why]]>... -> claude-acct room --json answers these accounts, best rank
 # first (main's dir is empty), with claude-acct's pick (the first with room) and its refusal
 # sentence when there is none. reasons is ok, or every refusal joined by commas (pace, reserve,
-# five_hour, committed, capped, unread); why is the first refusal's words, a stock sentence when not
+# five_hour, capped, unread); why is the first refusal's words, a stock sentence when not
 # given. Each ask is counted in room.n, and acct.<n>.json, when present, answers ask n (from 0).
 # Its `sources` are the rows srcs wrote, none by default. Every other verb exits 0. The same accounts,
 # `<name> <dir>` a line, are the accounts file (CLAUDE_ACCT_CONFIG) the account= a start records is read from.
@@ -21,7 +21,7 @@ acct() {
     rows=$(jq -c --arg n "$name" --arg r "$reasons" --arg d "$dir" --arg w "$why" --argjson k "$rank" '
       ($r | split(",") | map(select(. != "ok"))) as $no
       | {pace: "1 point over its weekly pace", reserve: "90% of its week used, inside the last 15% kept for the human",
-         five_hour: "its 5h window at 90%", committed: "its 2 working sessions use the rest of its week before the reset",
+         five_hour: "its 5h window at 90%",
          capped: "out of its week", unread: "its usage cannot be read"} as $stock
       | . + [{name: $n, dir: $d, state: (if $no == ["unread"] then "unread" else "ok" end), rank: $k,
               room: {ok: ($no == []), reason: ($no[0] // "ok"), reasons: $no, capped: ($no | index("capped") != null),
@@ -29,9 +29,9 @@ acct() {
   done
   jq -c '([.[] | select(.room.ok)] | first | .name) as $p
     | ([.[] | select(.state != "unread")] | first) as $c
-    | {fleet: {spare: 100}, pick: $p, accounts: .,
+    | {pick: $p, accounts: .,
        why: (if $p then null elif any(.[]; .state == "unread") then "no account has room and one cannot be read"
-             elif $c == null then "no account has room under its weekly pace and after its live sessions"
+             elif $c == null then "no account has room under its weekly pace"
              else "no account has room; \($c.name) is the closest, \($c.room.why)" end)}' <<<"$rows" > "$NOTES_FIXTURE/acct.json"
   jq -r '.[] | "\(.name) \(if .dir == "" then "-" else .dir end)"' <<<"$rows" > "$CLAUDE_ACCT_CONFIG"
   rm -f "$NOTES_FIXTURE/room.n"
@@ -55,8 +55,7 @@ fi
 [ "$1 ${2:-}" = "room --json" ] || exit 0
 n=$(cat "$NOTES_FIXTURE/room.n" 2>/dev/null || echo 0); echo $((n + 1)) > "$NOTES_FIXTURE/room.n"
 f="$NOTES_FIXTURE/acct.json"; [ ! -e "$NOTES_FIXTURE/acct.$n.json" ] || f="$NOTES_FIXTURE/acct.$n.json"
-jq -c --slurpfile s <(cat "$NOTES_FIXTURE/sources.json" 2>/dev/null || echo "[]") ".sources = \$s[0]" "$f" |
-  if [ -n "${ACCT_FLEET_CAP:-}" ]; then l=$("$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "$FLEET_STATE_FILE" | jq .live); [ -z "$l" ] || jq -c --argjson c "$ACCT_FLEET_CAP" --argjson l "$l" ".fleet.spare = (\$c - \$l)"; else cat; fi  # bounded: a cap and a session count
+jq -c --slurpfile s <(cat "$NOTES_FIXTURE/sources.json" 2>/dev/null || echo "[]") ".sources = \$s[0]" "$f"
 # room.rc: the exit the real one gives with its answer whole (1: no account to pick).
 [ ! -e "$NOTES_FIXTURE/room.rc" ] || exit "$(cat "$NOTES_FIXTURE/room.rc")"'
 }
@@ -115,7 +114,7 @@ while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l";
   export DISPATCH_PROFILES=bnb
   # The tuning these cases are written against: the code defaults of the keys the agentctl conf sets
   # hold every start ("a key the conf sets gets a neutral default"), and the sandbox has no conf.
-  export ACCT_FLEET_CAP=25 DISPATCH_MAX_LOAD=0.7
+  export DISPATCH_MAX_LOAD=0.7
   export DISPATCH_PROJECT_MAP="$SANDBOX/map.json"
   export DISPATCH_POLICY="$SANDBOX/policy.md"
   export DISPATCH_WORKERS="$SANDBOX/workers.json"
@@ -169,7 +168,7 @@ while [ "${1#-}" != "$1" ]; do [ "$1" != -- ] || { shift; break; }; shift; done
 exec "$@"'
   stub fleet-assess '[ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
   stub fleet-presence 'echo "away 45 tmux"'
-  # A fresh fleet state document with no session in it: the pace target counts none unless a test adds them.
+  # A fresh fleet state document with no session in it, unless a test adds them.
   export FLEET_STATE_FILE="$SANDBOX/state.json"
   fleet_state 0
   stub fleet-bench 'exit 0'
@@ -750,12 +749,12 @@ held_game_app_row() {
   cluster_red game
 }
 
-# state_counts <jq filter> -- that filter over the fleet state document's counts, as pace_target reads them.
+# state_counts <jq filter> -- that filter over the fleet state document's counts, as live_total reads them.
 state_counts() { "$REPO_ROOT/.local/bin/fleet-dispatch" store live-counts --file "$FLEET_STATE_FILE" | jq -c "$1"; }
 
 # fleet_state <live sessions> [<age in minutes>] -- the fleet state document fleet-sessions writes,
 # holding that many live sessions, written that long ago. On top sit a parked, a finished, the
-# shepherd's session and a codex and an opencode run, which the pace target never counts.
+# shepherd's session and a codex and an opencode run, which the live count never holds.
 fleet_state() {
   # bounded: a test fixture value
   jq -cn --argjson n "$1" --argjson at "$(( $(date +%s) - ${2:-0} * 60 ))" \
@@ -763,6 +762,12 @@ fleet_state() {
       sessions: ([range($n) | {target: "hub/s:\(.)", bucket: "WORKING"}]
         + [{target: "lab/p", bucket: "PARKED"}, {target: "lab/d", bucket: "DONE"}, {target: "hub/sh", bucket: "WORKING", labels: ["shepherd"]},
            {target: "lab/cx", bucket: "WORKING", account: "codex"}, {target: "razer-laptop@lab/oc", bucket: "WORKING", account: "opencode"}])}' > "$FLEET_STATE_FILE"
+}
+
+# dispatch_sessions <n> [<minutes old>]: fleet_state's sessions, each started by dispatch.
+dispatch_sessions() {
+  fleet_state "$@"
+  jq -c '.sessions |= map(. + {by: "dispatch"})' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
 }
 
 # line_state <working> <waiting> <project>: fleet_state's <working> sessions plus <waiting> of <project> whose
@@ -778,10 +783,10 @@ line_state() {
 # agentctl calls a run that says nothing STALLED.
 outcome() { cat "$HOME/.local/state/agentctl/fleet-dispatch/last-outcome" 2>/dev/null; }
 
-# 5 of 6 run units held by two heavy and one light live session, as the tests around it do.
+# 5 run units held by two heavy and one light live session, and memory for one more.
 five_of_six_units() {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=6
+  run_room 1
   local s
   for s in h1 h2 l1; do started_item "$s" "lab:game-agent-$s" run "area-$s"; done
   sed -i '/^mode:/a weight: heavy' "$AGENT_QUEUE_DIR"/running/*-h1.md "$AGENT_QUEUE_DIR"/running/*-h2.md
@@ -794,13 +799,14 @@ five_of_six_units() {
 # (session, server, why, for), unpark removes it, and park.refuse makes park refuse as a busy session.
 # Every other verb goes to the acct stub.
 park_stub() {
+  memory_moves
   mv "$SANDBOX/bin/claude-acct" "$SANDBOX/bin/claude-acct-room"
   stub claude-acct 'P="${CLAUDE_ACCT_PARKED_DIR:-$HOME/.agent/parked}"
 case "$1" in
   park) echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"
         [ ! -e "$NOTES_FIXTURE/park.refuse" ] || { echo "claude-acct: park ${2#*/}: busy mid-turn; park it once the turn ends" >&2; exit 1; }
-        mkdir -p "$P"; printf "session=%s\nserver=%s\nwhy=%s\nfor=%s\nparked=%s\n" "${2#*/}" "${2%%/*}" "$4" "$6" "$(date +%s)" > "$P/${2#*/}" ;;
-  unpark) echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"; rm -f "$P/$2" ;;
+        mkdir -p "$P"; printf "session=%s\nserver=%s\nwhy=%s\nfor=%s\nparked=%s\n" "${2#*/}" "${2%%/*}" "$4" "$6" "$(date +%s)" > "$P/${2#*/}"; memory-moves 1 ;;
+  unpark) echo "claude-acct $*" >> "$NOTES_FIXTURE/calls.log"; rm -f "$P/$2"; memory-moves -1 ;;
   *) exec claude-acct-room "$@" ;;
 esac'
 }
@@ -808,6 +814,7 @@ esac'
 # six_of_six_units -- five_of_six_units plus a low light runner session, l2: every unit is held.
 six_of_six_units() {
   five_of_six_units
+  run_room 0
   started_item l2 lab:game-agent-l2 run area-l2
   sed -i 's/^priority: high/priority: low/' "$AGENT_QUEUE_DIR"/running/*-l2.md
   echo game-agent-l2 >> "$NOTES_FIXTURE/tmux.sessions.lab"
@@ -1073,6 +1080,13 @@ queued_item() {
     [ -z "${5:-}" ] || printf 'after: %s\n' "$5"
     printf -- '---\n%s\n' "$1"
   } > "$d/20261103-100000-$1.md"
+}
+
+# units_left <here> [<workers>]: the last pass's headroom, that many run units free here and on the workers.
+units_left() {
+  export DISPATCH_KEPT_MIN=45   # the sandbox's 0 reads no kept headroom at all
+  mkdir -p "$(dirname "$HEADROOM")"
+  printf '{"slots_free":%s,"workers_free":%s}\n' "$1" "${2:-0}" > "$HEADROOM"
 }
 
 # hold_for <minutes ago> <why>: the hold agent-proof.sh keeps for fleet-dispatch.
@@ -1354,6 +1368,23 @@ case "$1 ${2:-}" in "sh -c") cat "$NOTES_FIXTURE/ssh.probe"; cat "$NOTES_FIXTURE
   stub systemd-run "$LAND_UNIT_STUB"'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"; exit "$(cat "$NOTES_FIXTURE/systemd-run.rc" 2>/dev/null || echo 0)"'
   unset FLEET_HOSTS_JSON
 }
+
+# run_room <n> -- this machine's memory holds n more light sessions of the 1 GiB guess: 100 GiB, the 20% floor's 20, then n and
+# a half free. It is the one bound on how many run units start here, whatever runs already; the setup's default holds about 47.
+run_room() {
+  printf 'MemTotal: 104857600 kB\nMemAvailable: %s kB\n' "$(( 20971520 + $1 * 1048576 + 524288 ))" > "$DISPATCH_MEMINFO.tmp"
+  mv "$DISPATCH_MEMINFO.tmp" "$DISPATCH_MEMINFO"
+}
+
+# memory_moves: a `memory-moves <n>` command for a stub, which adds n sessions (below 0 takes them) to the memory run_room set, as
+# a started, parked or resumed session does, so a later read sees it. Not for launches a kick serves beside: it counts those itself.
+memory_moves() {
+  stub memory-moves 'exec 8> "$DISPATCH_MEMINFO.lock"; flock 8
+awk -v n="$1" "/^MemAvailable/ {\$2 += n * 1048576} 1" "$DISPATCH_MEMINFO" > "$DISPATCH_MEMINFO.moved" && mv "$DISPATCH_MEMINFO.moved" "$DISPATCH_MEMINFO"'
+}
+
+# live_units -> the run units this machine's live runner sessions hold.
+live_units() { live_runs | units_on ''; }
 
 # mem_slots <n> -> a `mem` section with room for n sessions of the 1 GiB guess (none settled to measure): 10 GiB, the
 # 20% floor's 2 GiB, then n GiB and a half free.

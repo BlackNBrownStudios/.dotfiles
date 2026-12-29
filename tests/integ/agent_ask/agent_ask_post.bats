@@ -726,7 +726,7 @@ load 'common'
     [[ "$stderr" == *"reads pace.PACE_SLACK_PCT, a who: human setting"* ]] || fail "$c: $stderr"
   done
   # a --set for another key does not cover the key the check reads
-  run "$AGENT_ASK" post --project demo --options 'on=x|off=y' --set 'pace.BURN_OVER_PCT=100|' --check "$chk" 'turn release rows on?'
+  run "$AGENT_ASK" post --project demo --options 'on=x|off=y' --set 'pace.RESERVE_PCT=9|' --check "$chk" 'turn release rows on?'
   assert_failure 2
   # each --set entry is a known, unlocked key with a value of its type, one entry per option at most
   for s in 'pace.PACE_SLACK_PCT=maybe|' 'pace.PACE_SLACK_PCT|' 'no.such.key=1|' 'pace.PACE_SLACK_PCT=12|x=1|y=2'; do

@@ -149,8 +149,6 @@ head_skip() {
   [ -z "$q" ] || item_skip "$(head -n 1 <<<"$q")" "$1"
   return 0   # rc 1 is the unreadable queue alone: a stamp item_skip could not write fails no pass, as before ar-10502
 }
-# full_skip <queued items> <units gap> -- the fleet is full: the queue head waits on run units, or on the pace target.
-full_skip() { head_skip "$([ "$2" -gt 0 ] && echo units || echo pace)" "${1:-}"; }
 # item_skip_clear <slug> -- the item started: a later hold is a new gate.
 item_skip_clear() { ! grep -q "^$1"$'\t' "$ITEM_SKIPS" 2>/dev/null || item_skips_put "$1"; }
 # item_skips_put <slug> [gate id] -- the slug's stamp set to <gate id>, or dropped with none. A stamp 30 days old goes:

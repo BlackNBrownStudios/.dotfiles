@@ -189,7 +189,7 @@ fn written(s: &Shared, on: Record) {
         Record::Watch | Record::Sentinel => s.alerts.written(),
         // A budget raise or a run writes agentctl's state, which Costs and Settings show.
         Record::Runner | Record::Runners => crate::settings::written(),
-        // A registry key set or ended: the Settings page and Costs' allowance line.
+        // A registry key set or ended: the Settings page.
         Record::Setting => crate::settings::written(),
         // An app flag's flip: the flags read, so the flag shows pending at once.
         Record::Flag => crate::settings::APPS.clear(),
