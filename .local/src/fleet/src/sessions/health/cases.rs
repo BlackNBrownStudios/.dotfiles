@@ -5,7 +5,7 @@
 use super::*;
 
 const PARTIAL: &str = r"\((named|affected)\)$";
-const STALE: f64 = 72.0;
+const STALE: f64 = 72.0; // mechanism: the test pins the window the bats suite read, MAIN_STALE_HOURS's default
 
 /// `r <title> <conclusion> <sha> <minute> [path]`: a completed run, the path its title's first word.
 fn r(title: &str, conclusion: &str, sha: &str, minute: u32) -> String {
