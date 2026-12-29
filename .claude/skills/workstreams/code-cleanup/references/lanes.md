@@ -32,7 +32,7 @@ Per lane: where candidates come from, the proof a row needs, and what is not a f
 
 ## settings
 
-- Find: the repo's settings registry and env defaults. In dotfiles, `settings` lists them and `settings history` shows which were ever set by hand.
+- Find: the repo's settings registry and env defaults. In dotfiles, `kblab setting list` lists them and `kblab setting history` shows which were ever set by hand.
 - Proof: one value on every host and project, never changed by hand, and no test that needs another value.
 - Fix: fold it to a constant, and delete its registry row, docs, fixtures and the code for the values nobody picks.
 
