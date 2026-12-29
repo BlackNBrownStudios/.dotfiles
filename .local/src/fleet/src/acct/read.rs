@@ -628,6 +628,177 @@ mod tests {
             .starts_with("a window of unknown length [300,null] minutes"));
     }
 
+    /// One Plus record in a rollout: `primary` and `secondary` are window JSON or `null`.
+    fn record(id: &str, primary: &str, secondary: &str) -> String {
+        format!(
+            "{{\"payload\":{{\"type\":\"token_count\",\"rate_limits\":{{\"limit_id\":\"{id}\",\
+             \"plan_type\":\"plus\",\"primary\":{primary},\"secondary\":{secondary},\
+             \"rate_limit_reached_type\":null}}}}}}\n"
+        )
+    }
+
+    fn window_of(used: u32, minutes: u32, reset: f64) -> String {
+        format!("{{\"used_percent\":{used},\"window_minutes\":{minutes},\"resets_at\":{reset}}}")
+    }
+
+    /// The shape of a real Pro rollout (2026-11-09, plan_type prolite): the week is primary and
+    /// there is no 5h window.
+    fn pro(week: u32, minutes: u32) -> String {
+        format!(
+            "{{\"payload\":{{\"type\":\"token_count\",\"rate_limits\":{{\"limit_id\":\"codex\",\
+             \"primary\":{},\"secondary\":null,\"plan_type\":\"prolite\",\
+             \"rate_limit_reached_type\":null}}}}}}\n",
+            window_of(week, minutes, NOW + 84.0 * 3600.0)
+        )
+    }
+
+    #[test]
+    fn a_window_is_named_by_its_length_never_its_slot() {
+        let s = Scratch::new("acct-read-pro");
+        let f = s.0.join("rollout-a.jsonl");
+        log(&f, &pro(30, 10080), NOW - 60.0);
+        let out = codex(s.0.to_str().unwrap(), NOW, WEEK).unwrap();
+        assert_eq!(out.at("plan").as_str(), Some("prolite"));
+        assert_eq!(out.at("seven_day").at("utilization").f(), 30.0);
+        assert_eq!(out.at("five_hour"), &Value::Null);
+        // rollouts log the week as 10081 minutes too
+        log(&f, &pro(30, 10081), NOW - 60.0);
+        assert_eq!(
+            codex(s.0.to_str().unwrap(), NOW, WEEK)
+                .unwrap()
+                .at("seven_day")
+                .at("utilization")
+                .f(),
+            30.0
+        );
+        // a day is no window the plan logs: unread, never guessed
+        log(&f, &pro(30, 1440), NOW - 60.0);
+        assert!(read(&s.0)
+            .unwrap_err()
+            .starts_with("a window of unknown length [1440] minutes"));
+        // a Plus record with only its 5h window has no week reading
+        let five = window_of(20, 300, NOW + 3600.0);
+        log(&f, &record("codex", &five, "null"), NOW - 60.0);
+        let out = codex(s.0.to_str().unwrap(), NOW, WEEK).unwrap();
+        assert_eq!(out.at("five_hour").at("utilization").f(), 20.0);
+        assert_eq!(out.at("seven_day"), &Value::Null);
+    }
+
+    #[test]
+    fn only_the_plans_own_limit_is_read_past_any_run_of_rollouts_without_it() {
+        let s = Scratch::new("acct-read-own");
+        let a = s.0.join("2026/11/rollout-a.jsonl");
+        // a windowed record of another limit, last in the file, is not the plan's usage
+        let premium = record("premium", &window_of(95, 300, NOW + 3600.0), "null");
+        log(
+            &a,
+            &format!("{}{premium}", reading(40, 10, NOW + 7200.0)),
+            NOW - 7200.0,
+        );
+        // nor are 25 newer rollouts that log no window of its own
+        for i in 0..25 {
+            log(
+                &s.0.join(format!("2026/11/rollout-w{i}.jsonl")),
+                &record("premium", "null", "null"),
+                NOW - 60.0,
+            );
+        }
+        let out = codex(s.0.to_str().unwrap(), NOW, WEEK).unwrap();
+        assert_eq!(out.at("seven_day").at("utilization").f(), 40.0);
+        assert_eq!(out.at("five_hour").at("utilization").f(), 10.0);
+    }
+
+    #[test]
+    fn a_refusal_holds_the_window_it_hit_until_that_can_reset() {
+        let s = Scratch::new("acct-read-hold");
+        let later = NOW + 7200.0;
+        log(
+            &s.0.join("rollout-a.jsonl"),
+            &reading(40, 10, NOW + 84.0 * 3600.0),
+            NOW - 7200.0,
+        );
+        // refused before the 5h window's reset at NOW+1h: read past it, that is spent and unused
+        log(
+            &s.0.join("rollout-b.jsonl"),
+            &refused_at(NOW - 3600.0),
+            NOW - 3600.0,
+        );
+        let out = codex(s.0.to_str().unwrap(), later, WEEK).unwrap();
+        assert_eq!(out.at("five_hour").at("utilization").f(), 0.0);
+        assert_eq!(out.at("reached"), &Value::Bool(false));
+        // refused after that reset: no logged reset follows it, so it holds one 5h window from then
+        log(
+            &s.0.join("rollout-b.jsonl"),
+            &refused_at(NOW + 5400.0),
+            NOW + 5400.0,
+        );
+        let out = codex(s.0.to_str().unwrap(), later, WEEK).unwrap();
+        assert_eq!(out.at("five_hour").at("utilization").f(), 100.0);
+        assert_eq!(
+            out.at("five_hour").at("resets_at"),
+            &todate(NOW + 5400.0 + 18000.0)
+        );
+        assert_eq!(out.at("seven_day").at("utilization").f(), 40.0);
+        assert_eq!(out.at("reached"), &Value::Bool(true));
+    }
+
+    #[test]
+    fn a_pro_refusal_holds_the_week_its_only_window() {
+        let s = Scratch::new("acct-read-pro-hold");
+        log(&s.0.join("rollout-a.jsonl"), &pro(60, 10080), NOW - 7200.0);
+        log(
+            &s.0.join("rollout-b.jsonl"),
+            &refused_at(NOW - 3600.0),
+            NOW - 3600.0,
+        );
+        let out = codex(s.0.to_str().unwrap(), NOW, WEEK).unwrap();
+        assert_eq!(out.at("seven_day").at("utilization").f(), 100.0);
+        assert_eq!(out.at("five_hour"), &Value::Null);
+        assert_eq!(out.at("reached"), &Value::Bool(true));
+    }
+
+    #[test]
+    fn a_refusal_in_an_older_file_counts_when_it_is_newer_than_the_reading() {
+        // Two concurrent runs: A is refused at NOW-1h and stops; B logged its last reading at
+        // NOW-2h and kept writing other events, so its file is the newer one.
+        let s = Scratch::new("acct-read-concurrent");
+        log(
+            &s.0.join("rollout-a.jsonl"),
+            &refused_at(NOW - 3600.0),
+            NOW - 3600.0,
+        );
+        let mut b = reading(40, 10, NOW + 84.0 * 3600.0);
+        b.insert_str(
+            1,
+            &format!("\"timestamp\":\"{}\",", clock::utc_z(NOW as i64 - 7200)),
+        );
+        b.push_str("{\"timestamp\":\"x\",\"payload\":{\"type\":\"agent_message\"}}\n");
+        log(&s.0.join("rollout-b.jsonl"), &b, NOW - 600.0);
+        let out = codex(s.0.to_str().unwrap(), NOW, WEEK).unwrap();
+        assert_eq!(out.at("five_hour").at("utilization").f(), 100.0);
+        assert_eq!(out.at("reached"), &Value::Bool(true));
+    }
+
+    #[test]
+    fn a_sessions_tree_that_cannot_be_listed_is_unread_never_idle() {
+        use std::os::unix::fs::PermissionsExt;
+        let s = Scratch::new("acct-read-unlisted");
+        let d = s.0.join("2026/11");
+        log(
+            &d.join("rollout-a.jsonl"),
+            &reading(40, 10, NOW + 7200.0),
+            NOW - 60.0,
+        );
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o000)).unwrap();
+        // root lists any dir, so the check holds only where the mode is enforced
+        let enforced = fs::read_dir(&d).is_err();
+        let out = read(&s.0);
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+        if enforced {
+            assert_eq!(out.unwrap_err(), format!("cannot list {}", s.0.display()));
+        }
+    }
+
     #[test]
     fn a_cache_is_stale_only_behind_a_refusal_dated_after_it() {
         let s = Scratch::new("acct-read-since");

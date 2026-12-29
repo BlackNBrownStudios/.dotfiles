@@ -18,7 +18,7 @@ pub fn inbox_add(
     }
     let mut block = vec![format!("- {}", words.trim())];
     block.extend(details.iter().map(|d| format!("  {}", d.trim())));
-    let path = inbox_put(p, &projects::project_dir(p, name)?, name, &block)?;
+    let (path, _) = inbox_put(p, &projects::project_dir(p, name)?, name, &block)?;
     log.info("ptask", &format!("added to {name}'s inbox"));
     println!("{}", path.display());
     Ok(0)

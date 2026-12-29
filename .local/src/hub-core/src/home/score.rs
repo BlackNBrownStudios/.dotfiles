@@ -20,6 +20,10 @@ pub struct Score {
     pub value: i64,
     /// What it holds, in words: "session, 3 phases, 2 queued", empty when nothing.
     pub holds: Shown,
+    /// The idle epic this ask holds: its id and idle hours (`epics::idle_asks`). Such an ask holds
+    /// work, so it leaves the daily Decisions batch and pages once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub epic: Option<(String, u64)>,
     /// A sheet row's priority (`urgent` or `high`, `SHEET_PRIORITIES`). Every sheet row ranks
     /// after every live wait with the same `human`, since a live wait stops work already running
     /// and a to-do does not; among sheet rows, `high` follows `urgent`. A live
@@ -52,6 +56,7 @@ impl Score {
                 .saturating_mul(age_min),
             holds: Shown::note(&words.join(", ")),
             priority: None,
+            epic: None,
         }
     }
 
@@ -62,6 +67,17 @@ impl Score {
         } else {
             format!("{slug}, {}", self.holds.full())
         });
+    }
+
+    /// Name the idle epic an ask holds, after the other holds.
+    pub fn holding_epic(&mut self, epic: &str, idle_h: u64) {
+        let words = format!("epic {epic} idle {idle_h}h");
+        self.holds = Shown::note(&if self.holds.is_empty() {
+            words
+        } else {
+            format!("{}, {words}", self.holds.full())
+        });
+        self.epic = Some((epic.to_string(), idle_h));
     }
 
     /// Where the row ranks among the human's: 0 a live wait (an ask, a session, a queue item),

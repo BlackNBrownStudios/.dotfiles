@@ -62,20 +62,29 @@ fn dup_target_takes_a_dup_id_or_a_model_rows_twin() {
     let line = inbox_line("fix the notes pass", &[]);
     let dup = How::Dup("ar-42".into());
     assert_eq!(
-        dup_target(&dup, false, false, SIBLINGS, &line),
+        dup_target(&dup, false, None, SIBLINGS, &line),
         Some("ar-42".to_string())
     );
     let twin = as_rows(&[NOTES_ROW]);
     assert_eq!(
-        dup_target(&twin, false, false, SIBLINGS, &line),
+        dup_target(&twin, false, None, SIBLINGS, &line),
         Some("ar-5776".to_string())
     );
     // NEGATIVE CONTROLS: a standing link's rows and a line filed as written never join a twin,
     // and a text that twins nothing writes its row.
-    assert_eq!(dup_target(&twin, false, true, SIBLINGS, &line), None);
-    assert_eq!(dup_target(&twin, true, false, SIBLINGS, &line), None);
+    assert_eq!(
+        dup_target(
+            &twin,
+            false,
+            Some(&[NOTES_ROW.to_string()][..]),
+            SIBLINGS,
+            &line
+        ),
+        None
+    );
+    assert_eq!(dup_target(&twin, true, None, SIBLINGS, &line), None);
     let fresh = as_rows(&["feat(hub): a brand new tab for gardening"]);
-    assert_eq!(dup_target(&fresh, false, false, SIBLINGS, &line), None);
+    assert_eq!(dup_target(&fresh, false, None, SIBLINGS, &line), None);
 }
 
 #[test]

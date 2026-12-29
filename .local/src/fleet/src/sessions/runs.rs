@@ -107,17 +107,38 @@ pub fn runs_all(p: &Pass, dir: &str) -> Option<PathBuf> {
         "runs_{slug}_{}",
         git::canonical_remote(dir, p.cache)
     ));
-    pass_fill(&all, || runs_all_fill(p, dir, &all));
+    pass_fill(&all, || {
+        let read = ledger_repo(dir, p.cache)
+            .ok_or((1, String::new()))
+            .and_then(|repo| main_runs(p.sync, &repo, None));
+        ledger_text(p, read, base_name(dir), &all)
+    });
     Some(all)
 }
 
-/// runs_all's one ledger read: the rows, `[]` for a repo the ledger does not sync, nothing for
-/// one it cannot answer for (named unreadable), or for a ledger down for every repo, whose cause
-/// is kept once a pass in `ledger_down` and named unreadable once.
-fn runs_all_fill(p: &Pass, dir: &str, all: &Path) -> String {
-    let read = ledger_repo(dir, p.cache)
-        .ok_or((1, String::new()))
-        .and_then(|repo| main_runs(p.sync, &repo, None));
+/// Blinds the row when the ledger cannot answer for `repo` (owner/repo), which has no checkout here
+/// for branch_runs to do it: the store's `ci` is then as old as the ledger's last sync. Asked once a
+/// pass, with `branch`'s runs only, since the answer and not the rows is what counts. A repo the
+/// ledger does not sync is an answer.
+pub fn need_ledger(p: &Pass, repo: &str, branch: &str) {
+    let file = Path::new(p.cache).join(format!("ledger_of_{}", repo.replace('/', "%2F")));
+    let text = pass_fill(&file, || {
+        ledger_text(
+            p,
+            main_runs(p.sync, repo, Some(branch)),
+            base_name(repo),
+            &file,
+        )
+    });
+    if text.trim().is_empty() {
+        p.blind_row();
+    }
+}
+
+/// What a pass file keeps of one ledger `read` of the repo `name`: the rows, `[]` for a repo the
+/// ledger does not sync, nothing for one it cannot answer for (named unreadable), or for a ledger
+/// down for every repo, whose cause is kept once a pass in `ledger_down` and named unreadable once.
+fn ledger_text(p: &Pass, read: Result<String, (i32, String)>, name: &str, all: &Path) -> String {
     match read {
         Ok(rows) => format!("{rows}\n"),
         Err((3, _)) => "[]\n".into(),
@@ -139,7 +160,7 @@ fn runs_all_fill(p: &Pass, dir: &str, all: &Path) -> String {
             String::new()
         }
         Err(_) => {
-            p.unreadable(&format!("run ledger ({})", base_name(dir)));
+            p.unreadable(&format!("run ledger ({name})"));
             String::new()
         }
     }

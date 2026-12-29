@@ -8,6 +8,7 @@
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
+  load '../helpers/installer_stub'
   load '../helpers/slice'
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   source "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh"
@@ -26,11 +27,6 @@ setup() {
 while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; exec "$@"'
   python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$XDG_RUNTIME_DIR/bus"
   unset BUILD_SCOPE_OK BUILD_PIN_OK DOTFILES_AUTOPULL_BUILD_MEM_MB
-}
-
-stub() {
-  printf '#!/bin/sh\n%s\n' "$2" >"$BIN/$1"
-  chmod +x "$BIN/$1"
 }
 
 @test "an installer build runs in its own scope with a MemoryMax, jobs capped by it, as the OOM killer's first pick (ar-10035)" {
@@ -176,6 +172,42 @@ while :; do case "$1" in -p) shift 2 ;; --*) shift ;; *) break ;; esac; done; ex
   slice_fixture "$BATS_TEST_TMPDIR/cg" max 8156
   DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run after
   assert_output 6000
+}
+
+@test "a build that gets the slot while the deploy holds its claim lets it go and waits, and the deploy builds first (ar-11632)" {
+  command -v flock >/dev/null || skip 'no flock'
+  source "$REPO_ROOT/.local/lib/build-scope.sh"
+  BUILD_SLOT="$BATS_TEST_TMPDIR/build.lock" BUILD_FIRST="$BATS_TEST_TMPDIR/build.first"
+  slice_fixture "$BATS_TEST_TMPDIR/cg" 9216 1000
+  build_first
+  # The deploy that holds the claim takes the slot as its own.
+  run build_slot 0
+  assert_success
+  assert_output ''
+  # Any other build lets the slot go and waits on the claim, here past its limit.
+  BUILD_FIRST_HELD='' run build_slot 0
+  assert_failure 75
+  assert_output "waiting for the deploy's build ($BATS_TEST_TMPDIR/build.first), it goes next"
+  # The claim goes while it waits (the wait itself lets it go, so the test waits on no clock), and it builds.
+  flock() { case "$*" in "-w "*" -E 75 5") command flock -u 6 ;; esac; command flock "$@"; }
+  waited() { BUILD_FIRST_HELD='' && build_slot 600 && echo built; }
+  run waited
+  assert_success
+  assert_output "waiting for the deploy's build ($BATS_TEST_TMPDIR/build.first), it goes next"$'\nbuilt'
+  # A claim it cannot read is no claim: the build takes the slot at once, never spinning on it.
+  unset -f flock
+  build_first_end
+  build_first
+  chmod 000 "$BUILD_FIRST"
+  BUILD_FIRST_HELD='' run build_slot 0
+  assert_success
+  assert_output ''
+  # Negative control: with no claim held, a build takes the free slot and says nothing.
+  build_first_end
+  chmod 644 "$BUILD_FIRST"
+  BUILD_FIRST_HELD='' run build_slot 0
+  assert_success
+  assert_output ''
 }
 
 @test "the build-scope program runs the command, and says why on stdout when the slice has no room for it" {

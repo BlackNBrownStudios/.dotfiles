@@ -572,7 +572,6 @@ SH
   # 2026-11-05 hub/dotfiles:8 sat on main with #920 and private #402 merged, and its row read
   # nothing merged: no branch PR, finished false, LANDED, so /wind-down auto would have refused.
   landed_fixture
-  export XDG_CACHE_HOME="$SANDBOX/xdg" # the sibling PR view cache stays in the sandbox
   git -C "$SANDBOX/wt" checkout -q -B main origin/main
   : > "$LEDGER_DIR/prs.tsv"
   pr_transcript "$SANDBOX/t.jsonl"
@@ -593,8 +592,6 @@ SH
   # negative control, the plan back: one still open is the row's PR (sibling_pr), unlanded, so not finished
   PANEL_TRANSCRIPT="$SANDBOX/t.jsonl" panel "$SANDBOX/wt" "$SANDBOX/plan.md"
   printf -- '-\t7\tOPEN\tPASS\t-\t-\n' > "$LEDGER_DIR/prs_o_one.tsv"
-  gh_script "$(printf 'case "$*" in api*) echo "[]" ;; *"pr view 7 --repo o/one"*) echo %q ;; *) exit 1 ;; esac' \
-    '{"headRefOid":"feedface0000beef","statusCheckRollup":[{"conclusion":"SUCCESS"}]}')"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -c '[.bucket, .pr, .finished, .blockers]' <<<"$output")" = '["STALLED","7",false,["PR o/one#7 open, CI PASS"]]' ]
@@ -882,6 +879,30 @@ SS
   assert_output tracked
   jq -es 'any(.[]; .event == "def_param" and .param == "index.threads" and .scope == "command" and .value == "1")' "$trace"
   jq -es 'any(.[]; .event == "def_param" and .param == "core.preloadindex" and .scope == "command" and .value == "false")' "$trace"
+}
+
+@test "dirty_paths: a branch behind its base holds no dirt in a path the base now ignores at any level (ar-11625)" {
+  local g=(git -c user.email=t@t -c user.name=t) d="$HOME/.worktrees/behind"
+  mkdir -p "$HOME/.worktrees"
+  git init -q --bare "$SANDBOX/behind.git"; git clone -q "$SANDBOX/behind.git" "$d" 2>/dev/null
+  mkdir -p "$d/src"; echo keep > "$d/src/keep"; "${g[@]}" -C "$d" add src; "${g[@]}" -C "$d" commit -qm one
+  "${g[@]}" -C "$d" push -q origin HEAD:main
+  # main ignores the build dir in a nested .gitignore (dotfiles: .local/src/.gitignore, #6691); the branch predates it.
+  echo 'target/' > "$d/src/.gitignore"; "${g[@]}" -C "$d" add src; "${g[@]}" -C "$d" commit -qm ignore
+  "${g[@]}" -C "$d" push -q origin HEAD:main; git -C "$d" fetch -q origin
+  "${g[@]}" -C "$d" checkout -q -b old HEAD~1
+  mkdir -p "$d/src/target"; echo out > "$d/src/target/out"; echo stray > "$d/stray"; echo edit >> "$d/src/keep"
+  # NEGATIVE CONTROL: with no base, the branch's own rules list the build dir.
+  run dirty_paths "$d" ''
+  assert_output $'src/keep\nsrc/target/\nstray'
+  run dirty_paths "$d" '' '' origin/main
+  assert_output $'src/keep\nstray'
+  # A shared checkout lists files one by one (-uall) and reads the same way.
+  mv "$d" "$SANDBOX/behind-shared"; d="$SANDBOX/behind-shared"
+  run dirty_paths "$d" "$d/src/target/out"$'\n'"$d/stray" '' origin/main
+  assert_output stray
+  run dirty_paths "$d" "$d/src/target/out" '' origin/main
+  assert_output ''
 }
 
 @test "dirty_paths skips an unstaged moved submodule pin with a clean tree, keeps every other submodule change (ar-4016)" {
