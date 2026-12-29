@@ -8,6 +8,7 @@
 
 use super::candidates::Gates;
 use super::picks::unsigned_rule;
+use super::rowstate_group::{self as group, Group};
 use super::stalled::Id;
 use super::suggest::{word, Keys};
 use crate::ere::Ere;
@@ -87,6 +88,8 @@ struct State {
     after: Vec<String>,
     /// The gated phase rows that own a started row: unowned once no one of them is live (ar-9104).
     after_any: Option<Vec<String>>,
+    /// How the board counts it, read once the state is decided.
+    group: Option<Group>,
 }
 
 fn st(state: &'static str, owner: &'static str, live: bool, why: impl Into<String>) -> State {
@@ -98,6 +101,7 @@ fn st(state: &'static str, owner: &'static str, live: bool, why: impl Into<Strin
         more: Vec::new(),
         after: Vec::new(),
         after_any: None,
+        group: None,
     }
 }
 
@@ -112,9 +116,18 @@ impl State {
         self
     }
 
-    fn moves(&self) -> Option<&str> {
-        let m = self.more.iter().find(|(k, _)| *k == "move");
+    fn with_group(mut self, group: Group) -> State {
+        self.group = Some(group);
+        self
+    }
+
+    fn said(&self, key: &str) -> Option<&str> {
+        let m = self.more.iter().find(|(k, _)| *k == key);
         m.map(|(_, v)| v.as_str())
+    }
+
+    fn moves(&self) -> Option<&str> {
+        self.said("move")
     }
 }
 
@@ -207,10 +220,13 @@ impl<'a> Contract<'a> {
     /// and owner, and every row, those with no live owner first.
     pub(super) fn report(&self) -> Value {
         let rows = self.board.at("rows").items().iter();
-        let mut rows: Vec<(&Value, State)> = rows
-            .filter(|r| self.reads(r))
-            .map(|r| (r, Row::new(self, r).placed()))
-            .collect();
+        let rows = rows.filter(|r| self.reads(r)).map(|r| {
+            let row = Row::new(self, r);
+            let state = row.placed();
+            let group = row.group(&state);
+            (r, state.with_group(group))
+        });
+        let mut rows: Vec<(&Value, State)> = rows.collect();
         chain(&mut rows);
         let unowned = rows.iter().filter(|(_, s)| !s.live).count();
         let counts = counts(&rows);
@@ -748,6 +764,44 @@ impl<'a> Row<'a> {
         };
         s.with("move", "link").with("item", item)
     }
+
+    fn group(&self, s: &State) -> Group {
+        group::of(&group::Facts {
+            state: s.state,
+            open: self.open.iter().map(|g| (g.tag, g.dead)).collect(),
+            coming: s.said("gate"),
+            ahead: s.said("ahead"),
+            besides: self.besides(s),
+        })
+    }
+
+    /// What would still keep the row from starting with its gates clear, for its group's reason.
+    fn besides(&self, s: &State) -> Option<(&'static str, &'a str)> {
+        let f = self.on.facts;
+        let project = &self.id.0;
+        if f.off.contains_key(project)
+            || (self.listed.is_none() && f.unlisted.contains_key(project))
+        {
+            Some(("project", ""))
+        } else if !self.shape.is_empty() || s.state == "shaping" {
+            Some(("plan", ""))
+        } else if s.moves() == Some("sheet") {
+            Some(("ask", ""))
+        } else if self.failed {
+            Some(("failed", ""))
+        } else if let Some(hold) = self.off.strip_prefix("held by the ") {
+            Some(("hold", hold.split(' ').next().unwrap_or("")))
+        } else if s.state == "skipped" {
+            Some(("judge", ""))
+        } else if s.state == "human"
+            || self.off.starts_with("kind ")
+            || !(self.nobody.is_empty() || self.nobody.starts_with("tier3 only:"))
+        {
+            Some(("yours", ""))
+        } else {
+            None
+        }
+    }
 }
 
 fn judged_by(s: State, skip: &Skip) -> State {
@@ -874,6 +928,10 @@ fn shown(row: &Value, s: &State) -> Value {
         ("live", Value::Bool(s.live)),
         ("why", str(&s.why)),
     ];
+    if let Some(g) = &s.group {
+        let said = [("group", g.group), ("reason", g.reason), ("on", &g.on)];
+        out.extend(said.map(|(k, v)| (k, str(v))));
+    }
     out.extend(s.more.iter().map(|(k, v)| (*k, str(v))));
     Value::obj(out)
 }
@@ -942,6 +1000,48 @@ mod tests {
                 "gm-5 shaping false shape",
                 "gm-9 parent true ",
                 "of-1 project off false project",
+            ]
+        );
+    }
+
+    #[test]
+    fn each_row_carries_its_group_and_a_date_is_scheduled_only_when_it_is_all_that_is_left() {
+        let at = ["at/2026-12-31/0900", "pending", "waits"];
+        let mut f = facts(&["gm-1", "gm-2", "gm-3", "gm-4", "gm-5"], &[at]);
+        f.linked.insert(("game".into(), "gm-2".into()));
+        f.ahead.insert(
+            ("game".into(), "gm-5".into()),
+            ("gm-1".into(), "jump".into()),
+        );
+        f.off.insert("off".into(), "switched off".into());
+        let dated = r#","tags":["at/2026-12-31/0900"]"#;
+        let rows = [
+            row("gm-1", ""),
+            row("gm-2", dated),
+            row("gm-3", dated),
+            row("gm-4", &format!(r#"{dated},"size":"L""#)),
+            row("gm-5", ""),
+            row("of-1", dated).replace(r#""game""#, r#""off""#),
+        ];
+        let board = json::parse(&format!(r#"{{"rows":[{}]}}"#, rows.join(","))).unwrap();
+        let report = Contract::new(&f, &board).report();
+        let said = |r: &Value| ["key", "group", "reason", "on"].map(|k| word(r, k).to_string());
+        let mut read: Vec<String> = report
+            .at("rows")
+            .items()
+            .iter()
+            .map(|r| said(r).join(" "))
+            .collect();
+        read.sort();
+        assert_eq!(
+            read,
+            [
+                "gm-1 ready  ",
+                "gm-2 started  ",
+                "gm-3 scheduled date 2026-12-31/0900",
+                "gm-4 blocked plan ",
+                "gm-5 blocked area gm-1",
+                "of-1 blocked project ",
             ]
         );
     }
