@@ -423,7 +423,10 @@ pub fn run(cmd: &mut Command) -> (i32, String, String) {
 #[cfg(test)]
 fn scripted(cmd: &Command) -> Option<(i32, String, String)> {
     let program = cmd.get_program().to_string_lossy().into_owned();
-    let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    let args: Vec<String> = cmd
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
     let r = crate::test_util::calls::answer(&program, &args)?;
     let cut = |s: String| s.trim_end_matches('\n').to_string();
     Some((r.rc, cut(r.out), cut(r.err)))
