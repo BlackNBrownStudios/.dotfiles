@@ -463,3 +463,4 @@ route() {
   for raw in "${raws[@]}"; do [ -n "$raw" ] && KEPT=$((KEPT + 1)); done
   return 0
 }
+# Rust or bash: Rust, notes-cli | carried by: outbox: inbox-triage routing in Rust | system: notes

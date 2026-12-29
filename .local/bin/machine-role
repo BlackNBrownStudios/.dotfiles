@@ -8,3 +8,4 @@ set -euo pipefail
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/machine-role.sh"
 
 if is_work_machine; then echo work; else echo personal; fi
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: notes

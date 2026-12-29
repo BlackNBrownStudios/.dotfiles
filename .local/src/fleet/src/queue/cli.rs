@@ -10,9 +10,8 @@
 //! coupling): `name US dir` a line.
 
 use super::{
-    addops, addstepops, admission, admitops, asks, briefops, close, closerows, gateops, hold,
-    items, lock, miss, outcome, owners, ownstamps, phaseresolve, planfile, planlinkops, redclose,
-    rowparent, setops, setrows, store, story, storyops, tags, takesops,
+    addops, asks, briefops, close, closerows, gateops, hold, items, lock, miss, outcome, owners,
+    ownstamps, phaseresolve, planfile, planlinkops, redclose, rowparent, setrows, store, story,
 };
 use crate::call::Call;
 use crate::clock;
@@ -356,35 +355,6 @@ pub(crate) fn options_of(root: &Path, id: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `gate-queue-tag <board tag>`: the queue tags that gate means; exit 1 when it is no gate.
-fn op_gate_queue_tag(c: &Call) -> Result<i32, String> {
-    let root = asks_root(c)?;
-    let options = |id: &str| options_of(&root, id);
-    Ok(match tags::queue_tag(c.word(0, "a board tag")?, &options) {
-        Some(q) => {
-            println!("{q}");
-            0
-        }
-        None => EX_NO,
-    })
-}
-
-/// `pull-ok --signals a,b`: exit 0 when one of those signals names an active exemption.
-fn op_pull_ok(c: &Call) -> Result<i32, String> {
-    let sig: Vec<&str> = c
-        .need("--signals")?
-        .split(',')
-        .filter(|s| !s.is_empty())
-        .collect();
-    if sig.is_empty() {
-        return Ok(EX_NO);
-    }
-    match admission::pull_ok(&Table::load_or_none(), &sig) {
-        Some(ok) => Ok(i32::from(!ok)),
-        None => Err(format!("pull-ok: no such signal in {}", sig.join(","))),
-    }
-}
-
 /// `admission-exempt <id>`: exit 0 when the row exists and is active; an unreadable table says so
 /// and exempts nothing.
 fn op_admission_exempt(c: &Call) -> Result<i32, String> {
@@ -480,18 +450,6 @@ fn op_hold_for(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// `hold-pending <resource> [<names>]`: who holds that agent-hold resource and why, nothing once
-/// it is free or grants one of `<names>`.
-fn op_hold_pending(c: &Call) -> Result<i32, String> {
-    let w = hold_world(c)?;
-    let names = c.words.get(1).map_or("", String::as_str);
-    let why = hold::Eval::new(&w).hold_pending(c.word(0, "a resource")?, names);
-    if !why.is_empty() {
-        println!("{why}");
-    }
-    Ok(0)
-}
-
 /// `grant-names <item file>`: the names an agent-hold grant can give that item. With no file, one
 /// board row a line on stdin, `<id>\x1f<its text>`, each answered `<id>\x1f<names>` (gate_grants).
 fn op_grant_names(c: &Call) -> Result<i32, String> {
@@ -513,34 +471,17 @@ fn own_flags(op: &str) -> &'static [&'static str] {
     match op {
         "lock" => &["--fd", "--shared"],
         "find" => &["--held", "--sid"],
-        "gate-queue-tag" => &["--asks"],
-        "pull-ok" => &["--signals"],
         "owners" => &["--kind", "--value", "--self", "--own-plan", "--held"],
-        "hold-for" | "hold-pending" => &HOLD_WORLD,
+        "hold-for" => &HOLD_WORLD,
         _ => &[],
     }
 }
 
 /// The ops that read the queue's own files.
 fn queue_op(c: &Call) -> Result<i32, String> {
-    let dir = || c.need("--dir").map(PathBuf::from);
     match c.op.as_str() {
         "lock" => op_lock(c),
         "find" => op_find(c),
-        "done-status" => Ok(
-            store::done_status(&dir()?, c.word(0, "a slug")?).map_or(EX_NO, |s| {
-                println!("{s}");
-                0
-            }),
-        ),
-        "newest-done" => Ok(paths(store::newest_done(
-            std::io::stdin()
-                .lock()
-                .lines()
-                .map_while(Result::ok)
-                .filter(|l| !l.is_empty())
-                .map(PathBuf::from),
-        ))),
         "move" => op_move(c),
         "lock-miss" => op_lock_miss(c),
         "owners" => op_owners(c),
@@ -559,10 +500,7 @@ fn queue_op(c: &Call) -> Result<i32, String> {
 fn gate_op(c: &Call) -> Option<Result<i32, String>> {
     Some(match c.op.as_str() {
         "hold-for" => op_hold_for(c),
-        "hold-pending" => op_hold_pending(c),
         "grant-names" => op_grant_names(c),
-        "gate-queue-tag" => op_gate_queue_tag(c),
-        "pull-ok" => op_pull_ok(c),
         "admission-exempt" => op_admission_exempt(c),
         _ => return None,
     })
@@ -589,13 +527,9 @@ pub fn run(args: &[String]) -> i32 {
     let res = Call::parse(args, &SWITCHES).and_then(|c| {
         // An op module checks its own flags.
         if let Some(r) = gateops::op(&c)
-            .or_else(|| admitops::op(&c))
             .or_else(|| addops::op(&c))
-            .or_else(|| addstepops::op(&c))
             .or_else(|| items::op(&c))
-            .or_else(|| noted(&c, &storyops::OPS, storyops::run))
             .or_else(|| noted(&c, &setrows::OPS, setrows::run))
-            .or_else(|| noted(&c, &takesops::OPS, takesops::run))
             .or_else(|| briefops::op(&c))
             .or_else(|| noted(&c, &planfile::OPS, planfile::run))
             .or_else(|| c.route(&planlinkops::OPS, planlinkops::run))
@@ -603,7 +537,6 @@ pub fn run(args: &[String]) -> i32 {
             .or_else(|| c.route(&outcome::OPS, outcome::run))
             .or_else(|| c.route(&close::OPS, close::run))
             .or_else(|| c.route(&ownstamps::OPS, ownstamps::run))
-            .or_else(|| setops::op(&c))
             .or_else(|| noted(&c, &rowparent::OPS, rowparent::run))
             .or_else(|| noted(&c, &closerows::OPS, closerows::run))
             .or_else(|| c.route(&redclose::OPS, redclose::run))

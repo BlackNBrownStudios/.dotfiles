@@ -286,14 +286,11 @@ impl Land {
             // The rows the item takes close before the move: it pulls the rows gated #after/ the item's own row, as
             // add --plan gates a phase's other rows, so one still open could start as a session of its own (ar-11160).
             self.close_rows(&self.taken_rows());
-            // A plan this landing ticks itself (--plan, or a phase landed_phases read) is named, so the close looks
-            // for no hand plan: it would read the box this landing ticks next as not its own (ar-11443).
+            // A plan this landing ticks itself (--plan) is named, so the close looks for no hand plan: it would
+            // read the box this landing ticks next as not its own (ar-11443).
             let mut close = vec!["move", self.c.item.as_str(), "done", "--status", "ok"];
-            let ticks = Some(self.c.plan.as_str())
-                .filter(|p| !p.is_empty())
-                .or_else(|| self.land_phases.first().map(|(p, _)| p.as_str()));
-            if let Some(plan) = ticks {
-                close.extend(["--plan", plan]);
+            if !self.c.plan.is_empty() {
+                close.extend(["--plan", self.c.plan.as_str()]);
             }
             // A close that goes through still says its warnings, such as a proves_at it could not set (ar-10954).
             let r = self.c.aq(&close);
@@ -482,47 +479,30 @@ impl Land {
         r.rc
     }
 
-    /// The boxes this PR ticks, each by the one writer. The PR is merged, so one that cannot be ticked is a line.
-    fn tick(&mut self) {
-        let (plan, phase, pr_ref) = (
-            self.c.plan.clone(),
-            self.c.phase.clone(),
-            self.c.pr_ref.clone(),
-        );
-        if !plan.is_empty() {
-            match self.plan_tick(&plan, ["--phase", &phase]) {
-                0 => {
-                    if !self.c.stub.is_empty() && self.plan_tick(&self.c.stub, ["--phase", &phase]) != 0 {
-                        println!("plan: could not tick the stub {}", self.c.stub);
-                    }
-                    println!("plan: ticked \"{phase}\"");
-                    self.close_plan_rows();
-                }
-                TICK_SHUT | TICK_UNNAMED => {
-                    println!("plan: no open line of {plan} matches \"- [ ] {phase}\" (a P<N> label by its number): tick it by hand");
-                }
-                _ => println!(
-                    "plan: could not tick \"{phase}\" in {plan}: agent-queue plan-tick {} {} --phase {}",
-                    crate::quoted(&plan),
-                    crate::quoted(&pr_ref),
-                    crate::quoted(&phase)
-                ),
-            }
-        }
-        if self.beside() {
+    /// The box of a session's own plan that --plan --phase names (the item's phases its close ticked). The PR is merged,
+    /// so one that cannot be ticked is a line.
+    fn tick(&self) {
+        let (plan, phase) = (&self.c.plan, &self.c.phase);
+        if plan.is_empty() {
             return;
         }
-        for (file, n) in std::mem::take(&mut self.land_phases) {
-            match self.plan_tick(&file, ["--n", &n]) {
-                0 => {
-                    println!("plan: ticked phase {n} of {file}");
-                    self.c.plan = file;
-                    self.close_plan_rows();
+        match self.plan_tick(plan, ["--phase", phase]) {
+            0 => {
+                if !self.c.stub.is_empty() && self.plan_tick(&self.c.stub, ["--phase", phase]) != 0 {
+                    println!("plan: could not tick the stub {}", self.c.stub);
                 }
-                TICK_SHUT => {}
-                TICK_UNNAMED => println!("plan: phase {n} of {file} is not one line there, or the plan is gone; left as is"),
-                _ => println!("plan: could not tick phase {n} of {file}: agent-queue plan-tick {file} {pr_ref} --n {n}"),
+                println!("plan: ticked \"{phase}\"");
+                self.close_plan_rows();
             }
+            TICK_SHUT | TICK_UNNAMED => {
+                println!("plan: no open line of {plan} matches \"- [ ] {phase}\" (a P<N> label by its number): tick it by hand");
+            }
+            _ => println!(
+                "plan: could not tick \"{phase}\" in {plan}: agent-queue plan-tick {} {} --phase {}",
+                crate::quoted(plan),
+                crate::quoted(&self.c.pr_ref),
+                crate::quoted(phase)
+            ),
         }
     }
 }

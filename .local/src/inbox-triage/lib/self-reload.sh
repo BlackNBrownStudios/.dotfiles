@@ -38,3 +38,4 @@ self_stale() {
   done < <({ self_files; [ -z "${1:-}" ] || readlink -f "$1"; } | sort -u)
   return 1
 }
+# Rust or bash: Rust, notes-cli | carried by: outbox: inbox-triage routing in Rust | system: notes

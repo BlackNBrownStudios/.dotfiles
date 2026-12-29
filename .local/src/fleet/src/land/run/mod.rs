@@ -191,8 +191,6 @@ struct Land {
     /// The item's row, and one an item returned unfinished left started.
     row: Option<record::Row>,
     part_row: Option<record::PartRow>,
-    /// Each plan phase this landing finishes, as (plan, N).
-    land_phases: Vec<(String, String)>,
 }
 
 /// SECS as a refusal says it: seconds under two minutes, else whole minutes.
@@ -327,6 +325,10 @@ impl Land {
             .chain(paths)
             .copied()
             .collect();
+        #[cfg(test)]
+        if let Some(r) = crate::test_util::calls::answer("git", &crate::call::strs(&args)) {
+            return r.rc == 0 && !r.out.is_empty();
+        }
         git(&args).is_ok_and(|out| !out.is_empty())
     }
 

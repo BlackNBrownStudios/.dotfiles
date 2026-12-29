@@ -44,7 +44,7 @@ fn stamp(item: &Path) {
 }
 
 /// The header fields of the plan the done item `text` landed, none when it names a plan or a phase
-/// itself, takes other rows (their briefs may name the phase, agent-land's landed_phases reads them), landed
+/// itself, takes other rows (their briefs may name the phase), landed
 /// no PR, or has no plan [`plan_for_row`] finds. The phases are the open lines that carry the item's row id
 /// when the plan's lines carry row ids (plan::at_row), else its one open phase.
 fn header(text: &str, store: &str, home: &str) -> Vec<Pair> {

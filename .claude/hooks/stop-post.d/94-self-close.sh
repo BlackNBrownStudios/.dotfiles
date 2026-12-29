@@ -88,3 +88,4 @@ jq -n --arg i "$item" --arg v "$(head -n1 <<<"$verdict")" '{decision: "block", r
   "self-close: your queue item \($i) is closed and your close verdict reads \($v). "
   + "Your report is already written, so do not repeat it: run /wind-down auto now, in this turn, so the shepherd does not type it an hour from now into a cold context.")}'
 exit 0
+# Rust or bash: Bash: glue, a Claude hook that reads its payload and calls our tools as programs | carried by: stays | system: sessions

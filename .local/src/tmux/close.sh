@@ -63,3 +63,4 @@ main() {
 
 [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 main "$@"
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: sessions

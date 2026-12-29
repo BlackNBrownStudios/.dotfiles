@@ -416,19 +416,12 @@ jobs:
           if [[ "$title" =~ ^fix(\([^\)]*\))?!?: ]]; then
             fix=$(tests/fail-before.sh --files HEAD^1)
             [ -n "$fix" ] || echo "fail-before: no new or changed test file under tests/unit or tests/integ, nothing to check" | tee -a "$GITHUB_STEP_SUMMARY"
-            # A file whose cases skip without a built notes (ar-7956) gets one built by the job. The
-            # guard is the line ci_gate.bats' notes_bin_unlisted reads, anchored so a file that only
-            # quotes it does not count, in the file or in a helper it loads (load 'common', load common,
-            # load "h/common": quoted or bare, a path from the file's directory). A file whose cases skip
-            # without the pinned toolchain (they call tests/rust.sh --toolchain-ready, prepush_hook.bats)
-            # gets the rust stage, which has it (ar-10674).
+            # A file whose cases skip without a built notes (ar-7956) gets one built by the job, and one whose
+            # cases skip without the pinned toolchain gets the rust stage, which has it (ar-10674). tests/needs.sh
+            # holds both guards, read in the file and the helpers it loads.
             for f in $fix; do
-              files=$f
-              for h in $(sed -nE "s/^load +['\"]?([A-Za-z0-9_./-]+).*/\1/p" "$f" 2>/dev/null); do files="$files ${f%/*}/$h.bash"; done
-              # shellcheck disable=SC2086
-              if grep -qsE '^ *\[ -n "\$\{NOTES_BIN:-\}" \] \|\| skip "NOTES_BIN' $files; then fixnotes=true; fi
-              # shellcheck disable=SC2086
-              if grep -qsE '^[^#]*"\$REPO/tests/rust\.sh" --toolchain-ready' $files; then fixtool=true; fi
+              if tests/needs.sh notes "$f" >/dev/null; then fixnotes=true; fi
+              if tests/needs.sh toolchain "$f" >/dev/null; then fixtool=true; fi
             done
             # git diff exits 1 on a difference; anything above is an error, not a difference.
             rc=0
@@ -1318,8 +1311,8 @@ jobs:
         if: matrix.part == 'triage'
         timeout-minutes: 10
         run: |
-          # Inbox triager sweep and outbox
-          tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/inbox_triage/inbox_triage_sweep.bats integ/inbox_triage/inbox_triage_outbox.bats" BATS_FLAGS="--print-output-on-failure"
+          # Inbox triager sweep, outbox, review, switch and vague
+          tests/docker.sh test-files NOTES_BIN=.local/src/target/debug/notes FILES="integ/inbox_triage/inbox_triage_sweep.bats integ/inbox_triage/inbox_triage_outbox.bats integ/inbox_triage/inbox_triage_review.bats integ/inbox_triage/inbox_triage_switch.bats integ/inbox_triage/inbox_triage_vague.bats" BATS_FLAGS="--print-output-on-failure"
           # The pre-push hook's tests that build a crate (fmt and clippy refusals, each worktree's own build
           # script) need the pinned toolchain, which the fast tier's lean image lacks (they skip there).
           tests/docker.sh test-files FILES="unit/prepush_hook.bats" BATS_FLAGS="--print-output-on-failure --filter 'clippy sort_by|own build script'"

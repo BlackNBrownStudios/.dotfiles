@@ -797,3 +797,4 @@ case "${1:-}" in
   -h|--help|help) usage 0 ;;
   *) usage ;;
 esac
+# Rust or bash: Rust, `src/release_state/`: every read verb is native behind the front, and `refresh` and the entry go next | carried by: plan telemetry-rollups-in-rust P3 | system: telemetry

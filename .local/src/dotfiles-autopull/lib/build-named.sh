@@ -80,3 +80,4 @@ named_failed() {
     $1 == rev { for (i = 3; i <= NF; i++) if (index(names, " " $i " ") && !seen[$i]++) printf "%s ", $i }' "$DOTFILES_AUTOPULL_FAILED_OUT" 2>/dev/null)
   [ -z "$out" ] || printf "%s at %s" "${out% }" "${rev:0:8}"
 }
+# Rust or bash: Bash: glue, the installer's `--build` over autopull's own build rounds and locks, with no store | carried by: stays | system: dispatch

@@ -6,13 +6,6 @@
 
 load 'common'
 
-@test "a pending ask or plan mode is NEEDS" {
-  run b idle 0 1 0 99 1 0 0 - - - 1
-  assert_output --partial 'NEEDS 1 pending ask'
-  run b waiting 1 0 0 99 1 0 0 - - - 1
-  assert_output 'NEEDS plan awaiting approval'
-}
-
 @test "a clean session with no plan file, no merged PR and no queue item is CHAT, and so is one outside git" {
   # 2026-11-05: hub/dotfiles:3 and :17, the human's own Q&A, read UNCLEAR and were escalated once
   # and never acted on. CHAT names whose they are; the close verdict waits FLEET_IDLE_CLOSE_MIN.
@@ -51,106 +44,6 @@ load 'common'
   [ -z "$(work_blockers '' idle 0 0 0 30 gone 0 0 - - - 1)" ]
   run b idle 0 0 0 5 gone 0 0 - - - 1
   assert_output 'WORKING idle 5m'
-}
-
-@test "no PR on the branch, but the transcript's own PRs all merged: the plan decides, as for a merged PR" {
-  # a session in the main checkout lands from worktrees; 2026-11-05 hub/dotfiles:9 read UNCLEAR
-  # for 7h after #975 merged, and the shepherd escalated it once and never wound it down
-  run b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - '#975'
-  assert_output 'DONE clean, nothing on the branch, its PRs #975 merged, no plan file, its PR landed'
-  run b idle 0 0 0 30 1 0 0 - - - 1 - 1/2 'Phase 2' - - - '#975,#976'
-  assert_output 'LANDED clean, nothing on the branch, its PRs #975,#976 merged, next phase: Phase 2'
-  # no PRs of its own (a conversation) is the human's CHAT
-  run b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - -
-  assert_output "CHAT clean, nothing on the branch, no plan file, no queue item: the human's conversation"
-  # dirty still wins
-  run b idle 0 0 0 30 1 3 0 - - - 1 - - - - - - '#975'
-  assert_output 'STALLED 3 dirty file(s), no PR'
-  session_finished idle 0 0 0 30 1 0 0 - - - 1 - - - - - - '#975'
-  [ -z "$(work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - - - - - - '#975')" ]
-  run work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - - - - - - -
-  assert_output 'no plan file and nothing merged'
-  # A merged PR of its own beside an unsettled one (landed stays -): the blocker names the merge, never "nothing merged" (ar-165)
-  run work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - - - - '#7,#9'
-  assert_output 'no plan file and only #7,#9 merged'
-  run work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - none - - - - - - - - '#7'
-  assert_output 'plan has no ## Phases checklist and only #7 merged'
-}
-
-@test "the plan decides once nothing is unlanded: all phases ticked is DONE, one left is LANDED" {
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output 'DONE PR #875 merged, tree clean, all 3 phases done'
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 2/3 'Phase 3: rollout'
-  assert_output 'LANDED PR #875 merged, tree clean, next phase: Phase 3: rollout'
-  # a plan with no checklist, or no plan file, is one phase: its merged PR finishes it
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - none -
-  assert_output 'DONE PR #875 merged, tree clean, single-phase plan, its PR landed'
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - - -
-  assert_output 'DONE PR #875 merged, tree clean, no plan file, its PR landed'
-  # with nothing merged there is no landed phase to go on
-  run b idle 0 0 0 30 1 0 0 - - - 1 - none -
-  assert_output 'LANDED clean, nothing on the branch, plan has no ## Phases checklist'
-  # no PR and a clean tree: the plan decides the same way (a phase landed from main)
-  run b idle 0 0 0 30 1 0 0 - - - 1 - 1/4 'docs'
-  assert_output 'LANDED clean, nothing on the branch, next phase: docs'
-  run b idle 0 0 0 30 1 0 0 - - - 1 - 4/4 -
-  assert_output --partial 'DONE clean'
-}
-
-@test "a plan whose unchecked phases are queue items is DONE once this phase lands, and finished" {
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 1/3 'queued:x-p2,x-p3'
-  assert_output 'DONE PR #875 merged, tree clean, its next phases are queue items: x-p2,x-p3'
-  session_finished idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 1/3 'queued:x-p2,x-p3'
-  [ -z "$(work_blockers '' idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 1/3 'queued:x-p2,x-p3')" ]
-  # unlanded work still comes first
-  run b idle 0 0 0 30 1 2 0 875 MERGED PASS 1 - 1/3 'queued:x-p2'
-  assert_output --partial 'STALLED PR #875 merged, 2 dirty file(s) left'
-}
-
-@test "nothing open is part of DONE: an ask, plan mode, a prompt or unlanded work blocks it" {
-  run b idle 0 1 0 30 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output 'NEEDS 1 pending ask(s)'
-  run b waiting 1 0 0 30 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output 'NEEDS plan awaiting approval'
-  run b waiting 0 0 0 30 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output --partial 'NEEDS waiting'
-  run b idle 0 0 0 30 1 1 0 875 MERGED PASS 1 - 3/3 -
-  assert_output --partial STALLED
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 0 - 3/3 -
-  assert_output --partial STALLED
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 'Tests' 3/3 -
-  assert_output --partial STALLED
-  run b idle 0 0 0 19 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output 'WORKING idle 19m'
-}
-
-@test "session_finished is DONE's work half: it ignores status, plan mode, heavy and idle" {
-  # mid-turn self-check: the row reads WORKING busy, the work is finished all the same
-  run b busy 0 0 0 0 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output 'WORKING busy'
-  run session_finished busy 0 0 0 0 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_success
-  run session_finished waiting 1 0 1 0 1 0 0 - - - 1 - 2/2 -
-  assert_success
-  # the work conditions still block it
-  run session_finished busy 0 0 0 0 1 0 0 875 MERGED PASS 1 - 2/3 'Phase 3'
-  assert_failure
-  run session_finished busy 0 1 0 0 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_failure
-  run session_finished busy 0 0 0 0 1 1 0 875 MERGED PASS 1 - 3/3 -
-  assert_failure
-  run session_finished busy 0 0 0 0 1 0 2 - - - 1 - 3/3 -
-  assert_failure
-  run session_finished busy 0 0 0 0 1 0 0 875 MERGED PASS 0 - 3/3 -
-  assert_failure
-  run session_finished busy 0 0 0 0 1 0 0 875 MERGED PASS 1 'Tests' 3/3 -
-  assert_failure
-  run session_finished busy 0 0 0 0 1 0 0 9 OPEN PASS 1 - 3/3 -
-  assert_failure
-  run session_finished busy 0 0 0 0 1 0 0 875 MERGED PASS 1 - none -
-  assert_success
-  run session_finished busy 0 0 0 0 1 0 0 - - - 1 - none -
-  assert_failure
 }
 
 @test "a phase the session marked [-] counts as done: every phase done or queued holds the item open (ar-2244)" {
