@@ -1027,11 +1027,7 @@ mod tests {
         );
         assert_eq!(basis_label(&Value::Null), Value::Null);
         let done = json::parse(r#"{"made_epoch":1000,"eta_epoch":1600,"phases_done":3,"phases_total":3,"basis":"default"}"#).unwrap();
-        assert_eq!(
-            phase_s(&done),
-            600.0,
-            "no phases left: the whole rest"
-        );
+        assert_eq!(phase_s(&done), 600.0, "no phases left: the whole rest");
         assert_eq!(basis_label(&done), Value::Str("default".into()));
     }
 

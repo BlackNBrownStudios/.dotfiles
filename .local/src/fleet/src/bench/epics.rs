@@ -179,7 +179,6 @@ impl<'a> Shared<'a> {
             .map(|(it, _)| it.at("plan").clone());
         Value::Arr(json::unique(v.collect()))
     }
-
 }
 
 /// epics_json's jq `plan_keyed`: an item that names a plan by its `plan:` or a `.md` in its task.
@@ -399,14 +398,7 @@ fn brief_of(p: &Value, e: &Value) -> Value {
 }
 
 /// One epic's object: its step, plans, rows, items and PRs.
-fn epic(
-    s: &Shared,
-    p: &Value,
-    pname: &str,
-    e: &Value,
-    state: &str,
-    er: &[&Value],
-) -> Value {
+fn epic(s: &Shared, p: &Value, pname: &str, e: &Value, state: &str, er: &[&Value]) -> Value {
     let ei = epic_items(s, pname, er);
     let prs = epic_prs(er, &ei);
     let ep = epic_plans(s, e);
