@@ -190,8 +190,6 @@ DISPATCH_CLOSE_COMMENT_S=300   # mechanism: how long before closedAt a PR commen
 HERE=$SPLIT_BIN
 # shellcheck source=../lib/fmt.sh
 . "$HERE/../lib/fmt.sh"   # JQ_EPOCH: IN_FORCE_JQ reads a stamp with its offset
-# shellcheck source=../lib/caller.sh
-. "$HERE/../lib/caller.sh"   # caller_is: whether the human ran this start
 # shellcheck source=../lib/judge.sh
 . "$HERE/../lib/judge.sh"
 # shellcheck source=../lib/capabilities.sh

@@ -240,20 +240,7 @@ fn harness_agent(
         .then(|| codex_rollout(proc_root, xpid))
         .flatten();
     let run_sid = account::env_of(proc_root, xpid, "AGENT_RUN_SID");
-    let session_id = match &rollout {
-        Some(r) => thread_of_rollout(&r.file_name().unwrap_or_default().to_string_lossy()),
-        None if !run_sid.is_empty() => Some(run_sid.clone()),
-        None if harness == "agy" => arg_after(proc_root, xpid, "--conversation"),
-        None => arg_after(proc_root, xpid, "--session"),
-    };
-    // The argument a headless run has and its replay has not; none for a session that is no such run.
-    let headless_arg = match harness {
-        "opencode" => Some("run"),
-        "agy" if !run_sid.is_empty() => Some("-p"),
-        _ => None,
-    };
-    let replay = headless_arg.is_some_and(|a| has_arg(proc_root, xpid, a) == Some(false));
-    let status = if replay {
+    let status = if is_replay(proc_root, xpid, harness, &run_sid) {
         "done"
     } else {
         activity_status(last_write(rollout.as_deref(), pane.activity), now)
@@ -286,7 +273,7 @@ fn harness_agent(
         labels: pane.labels.clone(),
         dispatched: pane.dispatched,
         pane: format!("{}/{}", pane.server, pane.pane_id),
-        session_id: session_id.unwrap_or_default(),
+        session_id: harness_sid(proc_root, xpid, harness, rollout.as_deref(), run_sid),
         cwd: pane.current_path.clone(),
         status: status.into(),
         server: pane.server.clone(),
@@ -302,6 +289,34 @@ fn harness_agent(
         target,
         ..Agent::default()
     })
+}
+
+/// The session id of a harness row (harness_agent), empty with none: the one its run claimed on its item, first.
+fn harness_sid(
+    proc_root: &Path,
+    pid: u32,
+    harness: &str,
+    rollout: Option<&Path>,
+    run_sid: String,
+) -> String {
+    match rollout {
+        Some(r) => thread_of_rollout(&r.file_name().unwrap_or_default().to_string_lossy()),
+        None if !run_sid.is_empty() => Some(run_sid),
+        None if harness == "agy" => arg_after(proc_root, pid, "--conversation"),
+        None => arg_after(proc_root, pid, "--session"),
+    }
+    .unwrap_or_default()
+}
+
+/// Whether a harness's process is a finished run's replay: it lacks the argument every headless run
+/// has. An agy with no `run_sid` is the human's own, never one.
+fn is_replay(proc_root: &Path, pid: u32, harness: &str, run_sid: &str) -> bool {
+    let headless = match harness {
+        "opencode" => "run",
+        "agy" if !run_sid.is_empty() => "-p",
+        _ => return false,
+    };
+    has_arg(proc_root, pid, headless) == Some(false)
 }
 
 /// How long a harness may go without writing before it reads idle. A working harness redraws
