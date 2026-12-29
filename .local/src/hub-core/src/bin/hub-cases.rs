@@ -630,7 +630,10 @@ mod tests {
         let rel = "config/ci/flake-causes.json";
         std::fs::create_dir_all(origin.join("config/ci")).unwrap();
         git(&origin, &["init", "-q", "-b", "main"]);
-        git(&origin, &["commit", "-q", "--allow-empty", "-m", "before the move"]);
+        git(
+            &origin,
+            &["commit", "-q", "--allow-empty", "-m", "before the move"],
+        );
         std::fs::write(
             origin.join(rel),
             r#"{"causes": [{"name": "frame-timing", "signatures": [{"regex": "frame"}]}],
@@ -638,7 +641,10 @@ mod tests {
         )
         .unwrap();
         git(&origin, &["add", rel]);
-        git(&origin, &["commit", "-q", "-m", "the table moves to config/ci"]);
+        git(
+            &origin,
+            &["commit", "-q", "-m", "the table moves to config/ci"],
+        );
         git(&root, &["clone", "-q", &origin.to_string_lossy(), "clone"]);
         // the checkout sits behind main, with a stale table of its own in the working tree
         git(&clone, &["reset", "-q", "--hard", "HEAD~1"]);
@@ -652,7 +658,9 @@ mod tests {
             ))
             .unwrap()
         };
-        let c = causes_of(&System, Some(&reg(rel)), "Org/Unity").unwrap().unwrap();
+        let c = causes_of(&System, Some(&reg(rel)), "Org/Unity")
+            .unwrap()
+            .unwrap();
         assert_eq!(c.classify("a frame was late"), Some("frame-timing"));
         let s = flake::Scorer::new(flake::Opts::default()).finish("Org/Unity", Some(&c), 0);
         assert_eq!(s.false_red_window.budget, 0.01);
