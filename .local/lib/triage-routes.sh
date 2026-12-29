@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # triage-routes.sh - where a red row goes: the TRIAGE_ROUTES lookup (fleet-bench store triage-routed) and the one rule for which routed rows
 # are queued as red fixes. fleet-triage triage files and promotes by it; fleet-dispatch leaves each row it
-# queues to triage_promote (ROW_JQ triage_queued), so the two read one rule (ar-7445).
+# queues to triage_promote (suggest.rs triage_queued), so the two read one rule (ar-7445).
 
 # shellcheck source=board-keys.sh
 . "$(dirname "${BASH_SOURCE[0]}")/board-keys.sh"   # key_watch: the one parser of a watch red's key

@@ -220,7 +220,6 @@ pub mod front {
     #[cfg(feature = "front")]
     pub fn bash_hash(tool: &str) -> Option<&'static str> {
         match tool {
-            "agent-usage" => Some(env!("FLEET_BASH_HASH_AGENT_USAGE")),
             "fleet-bench" => Some(env!("FLEET_BASH_HASH_FLEET_BENCH")),
             "fleet-dispatch" => Some(env!("FLEET_BASH_HASH_FLEET_DISPATCH")),
             "judge-eval" => Some(env!("FLEET_BASH_HASH_JUDGE_EVAL")),

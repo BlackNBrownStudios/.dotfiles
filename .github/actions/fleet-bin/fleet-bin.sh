@@ -63,7 +63,6 @@ inputs() {
 .local/src/Cargo.lock
 .local/src/Cargo.toml
 .local/src/agent-core
-.local/src/agent-usage
 .local/src/docs/capabilities.md
 .local/src/fleet
 .local/src/fleet-bench
