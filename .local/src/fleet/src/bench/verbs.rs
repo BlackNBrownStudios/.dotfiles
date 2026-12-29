@@ -66,21 +66,10 @@ fn kpi_file() -> PathBuf {
     )
 }
 
-/// The finding_* bars over the kpi-thresholds file `file`: its bars with their live kpi.<name>
-/// overrides laid in (settings' kpi_lines), over findings::DEFAULTS. An unreadable file is no
-/// override; a settings layer that cannot be read is said and is none.
+/// The finding_* bars of the kpi-thresholds file `file` (vals::bars) over findings::DEFAULTS; an
+/// unreadable file sets none.
 pub fn kpi_limits_at(file: &Path) -> Value {
-    let kpi = if std::fs::File::open(file).is_err() {
-        String::new()
-    } else {
-        crate::front::settings()
-            .and_then(|s| s.kpi_lines(file))
-            .unwrap_or_else(|e| {
-                agent_core::settings::say("fleet-bench", &e);
-                String::new()
-            })
-    };
-    findings::kpi_limits(&kpi)
+    findings::kpi_limits(&crate::bench::vals::bars(file))
 }
 
 pub(crate) fn limits() -> Result<findings::Limits, String> {

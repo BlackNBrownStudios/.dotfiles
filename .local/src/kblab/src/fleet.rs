@@ -19,6 +19,7 @@ pub const FLEET: &[Backend] = &[
     b("item", "add", "agent-queue", &["add"], "[--running] --project p [--slug s] [--priority urgent|high|normal|low] [--tags \"t1 t2\"] [--weight heavy|light] [--after slug|row-id|outbox/slug[,...]] [--from source] [--row id] \"<task>\"", "Queue a task, or with --running record the one this session works; every agent-queue add flag passes.", Json::No),
     b("item", "plan", "agent-queue", &["add", "--plan"], "<plan.md> [--dry-run] [--project p]", "Queue every open phase of a plan, each its own item.", Json::No),
     b("item", "set", "agent-queue", &["set"], "<slug> <key=value>...", "Set keys on an item's file.", Json::No),
+    b("item", "tag", "agent-queue", &["tag"], "<slug> +<tag>|-<tag>...", "Add or take off tags under the queue lock, keeping the rest (a concurrent add is never lost).", Json::No),
     b("item", "drop", "agent-queue", &["drop"], "<slug> [--why <text>] [--as done|duplicate|moot] [--ask <id> | --quote <words> | --dup-of <slug> | --done-by <owner/repo#N>]", "Close an item that needs no run: its reason, or another item or a merged PR that covers it.", Json::No),
     b("item", "restore", "agent-queue", &["restore"], "<slug> [--why <text>]", "Put a dropped item back in the queue.", Json::No),
     // ask: agent-ask, with agent-propose's proposals and agent-request's repo notes under the

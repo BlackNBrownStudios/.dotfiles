@@ -10,10 +10,12 @@
 //!   CI-only host names, one a line (nothing when it does not read)
 //! - `default NAME`: the default of one of those settings; exit 1 for any other name
 //! - `ssh-why HOST STDERR`: why an ssh call failed; exit 0 when the cause is lasting, 1 when passing
+//! - `run WORKER CMD...`, `ssh DEST [OPTS...] -- CMD...`: the one ssh path to a worker (`host_ssh.rs`); the command's exit, 255 for a host that did not answer
 //! - `panel-snapshot`: the published panel docs (exit 1 when there is none within its ttl); fleet-sessions'
 //!   pass publishes them (`sessions/collect/remote.rs`)
 
 use super::{print_lines, usage};
+use crate::host_ssh;
 use crate::hosts::{self, Cfg};
 
 fn need<T: Clone>(v: &Result<T, String>) -> Result<T, i32> {
@@ -70,6 +72,16 @@ pub fn run(args: &[String]) -> i32 {
                 i32::from(!lasting)
             }
             ("panel-snapshot", []) => snapshot(),
+            ("run", [worker, cmd @ ..]) => {
+                let cmd = cmd.iter().map(|w| w.to_string()).collect();
+                host_ssh::run(worker, cmd, &host_ssh::Env::from_env())
+            }
+            ("ssh", [dest, rest @ ..]) => {
+                let at = rest.iter().position(|w| *w == "--").unwrap_or(rest.len());
+                let words = |s: &[&str]| s.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+                let cmd = words(rest.get(at + 1..).unwrap_or(&[]));
+                host_ssh::ssh(dest, &words(&rest[..at]), &cmd, &host_ssh::Env::from_env())
+            }
             (v, _) => usage(&format!("hosts: unknown verb or wrong arguments '{v}'")),
         })
     })();

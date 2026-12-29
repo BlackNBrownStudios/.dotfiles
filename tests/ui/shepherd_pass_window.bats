@@ -11,6 +11,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/shepherd_pass'
   load '../helpers/tmux_harness'
   sandbox_init basic
   require_tmux || return 1
@@ -76,10 +77,6 @@ aged() { awk -F'\t' -v OFS='\t' -v t="$(( $(date +%s) - $1 * 60 ))" '{ $2 = t } 
 pass_pane() { cut -f4 "$FLEET_SHEPHERD_DIR/.pass"; }
 # window_of <pane>: its window name; empty when the pane is gone.
 window_of() { t list-panes -a -F '#{pane_id} #{window_name}' | awk -v p="$1" '$1 == p { print $2 }'; }
-live() {
-  mkdir -p "$HOME/.claude/sessions"
-  jq -n --argjson p "$$" --arg s "$1" --arg st "$2" --arg t "${3:-}" '{pid:$p, sessionId:$s, status:$st} + (if $t == "" then {} else {tmux:$t} end)' > "$HOME/.claude/sessions/$(cksum <<<"$1" | cut -d" " -f1).json"   # Claude names the file for its pid: one number per id
-}
 said() {
   mkdir -p "$HOME/.claude/projects/-home"
   jq -nc --arg at "$(date -u -d "@$2" +%FT%T.000Z)" --arg text "$3" '{type:"user", turnOrigin:"human", timestamp:$at, message:{content:$text}}' >> "$HOME/.claude/projects/-home/$1.jsonl"
