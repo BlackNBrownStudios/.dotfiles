@@ -390,7 +390,7 @@ own_parked_pr() {
 # it lands, even once its head moves (agent-land merging its base up). The unit gone with the stamp on this head (it
 # ended without landing), or stamped on another host, which this host cannot read: 1, said in the log, and the
 # lander requeue runs as before, so one headless try per head and no time limit. Also 1, with no start, for a
-# Forgejo PR, a bare number or a split item (agent-land clones only GitHub; a split item's final landing is
+# Forgejo PR, a bare number, a pr: listing several refs (`o/r#N o2/r2#M`: agent-land --repo exits 2 on it, ar-12094) or a split item (agent-land clones only GitHub; a split item's final landing is
 # settle_partial's), a forge pr_fj cannot read, and when the stamp or the unit's start fails (no user manager). The
 # stamp goes first, so a started unit always has one and the bound holds. A start is gated as a session's is: none
 # under the dispatch hold or a runners hold (fleet_paused), or this machine's own load (machine_why: agent-land's overlay_gate runs bats here). Each
@@ -402,7 +402,7 @@ own_parked_pr() {
 # it for a handed-off item whose PR merged, <head> its merge commit: agent-land then only records, and it waits out the load.
 headless_land() {
   local slug=$1 it=$2 pr=$3 head=$4 unit="fleet-land-$1" stamp host why fj plan=()
-  [[ "$pr" == */*#* ]] && [ -z "$(jq -r '(.partial // "") + (.later_prs // "")' <<<"$it")" ] || return 1
+  [[ "$pr" == */*#* && "$pr" != *[[:space:]]* ]] && [ -z "$(jq -r '(.partial // "") + (.later_prs // "")' <<<"$it")" ] || return 1
   # A forge pr_fj cannot read (its rc past 2) is never read as GitHub (brief.rs): the lander's brief says so.
   fj=$(pr_fj "$it" "$pr") && [ -z "$fj" ] || return 1
   host=$(hostname -s 2>/dev/null) || host=$(hostname)

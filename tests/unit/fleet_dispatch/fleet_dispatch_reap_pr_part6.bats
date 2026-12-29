@@ -105,6 +105,18 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '.headless_land // ""')" "$h2 $host"
 }
 
+@test "headless_land: an item whose pr lists two PRs returns 1 with no stamp and no agent-land (ar-12094)" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  fix_ended "$h1" PASS
+  echo 0 > "$NOTES_FIXTURE/land-unit.rc"
+  run headless_land fix-crash "$(agent-queue show fix-crash --json)" "o/game#12 o2/game#13" "$h1"
+  assert_failure 1
+  assert_not_called '--unit fleet-land-fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '.headless_land // ""')" ""
+}
+
 # ar-11411: the queue merges a PR its session handed off, and reap closed the item with its After deploy: steps never added.
 @test "reap: a handed-off item whose PR the queue merged is recorded by a headless agent-land, and is held, not closed, once that ended without recording it" {
   pr_item OPEN
