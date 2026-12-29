@@ -30,7 +30,7 @@
 #                                holding a live session listed first; --write also writes
 #                                asks.md and prints one line (hub needs --page pages them)
 #   fleet-bench ledger [--json|--check|--launches DIR...|--unlisted] [--live]
-#                                ledger, rules and kpi: the plain and --json reads answer from the last run (kept.sh, a refresh behind past 10 min, each sample and kept-step refreshes one past 6 h); --live reads now
+#                                ledger, rules and kpi: the plain and --json reads answer from the last run (src/bench/native/kept_run.rs, a refresh behind past 10 min, each sample and kept-step refreshes one past 6 h); --live reads now
 #                                runners, timers, direct headless launches, verdict words,
 #                                asks, open board rows; --check fails when one may only shrink grew,
 #                                or on --unlisted's lines: a launch file with no row in the PIPELINES.md
@@ -55,7 +55,7 @@
 #                                the gate changes merged in the last N days (7), each with what passed it (the human's label,
 #                                an agent review, neither), its revert command and the PR that reverted it; reviewer fails and
 #                                reverts counted; a reverted one is flagged for the root class. --file files the inbox report
-#   fleet-bench kept-step        refresh the one kept read most due, as each sample does (kept.sh kept_step); off the lease
+#   fleet-bench kept-step        refresh the one kept read most due, as each sample does (kept_run.rs); off the lease
 #                                holder kpi is skipped, its read being the holder's. dotfiles-autopull runs it on every machine
 #   fleet-bench kpi [--json] [--vitals | --at T | --trend DAYS | --check [ERE]] [--live]
 #                                KPIs over 7d and 28d of human sessions (the token ones from the
@@ -66,7 +66,7 @@
 #                                owner_debt and unowned counted now by BENCH_OWNERS_CMD (fact-owners count --json),
 #                                unrecorded_model_share (the models window's items a model ran with no model recorded, from models),
 #                                against KPI_THRESHOLDS; plain and --json off the lease holder are the holder's own kept
-#                                answer over ssh (kept.sh kept_hop), or "unreadable: <why>" and exit 2 within seconds when the holder
+#                                answer over ssh (kept_run.rs hop), or "unreadable: <why>" and exit 2 within seconds when the holder
 #                                does not answer, never a local recompute of what the holder's record holds (--live runs on the holder;
 #                                BENCH_HOLDER_HOP=1 reads this machine's own sources);
 #                                --vitals the BENCH_VITALS rows, the front page every view reads,
@@ -248,8 +248,8 @@
 # Formulas, fields and outcomes: the fleet-bench skill.
 # Seams: FLEET_BENCH_DIR, BENCH_NOW, BENCH_SESSIONS_CMD, BENCH_NEEDS_CMD, BENCH_LIB_DIR, BENCH_OUTCOMES_DIR,
 # BENCH_CI_MATCH_CMD, BENCH_JOBS_CMD, BENCH_CI_RUNS_CMD, BENCH_WAITS_REPO, BENCH_WAITS_JOB (the last four read by the native waits verb, fleet/src/bench/forecast_verbs.rs), BENCH_NOTES_CMD, BENCH_WAKES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP, BENCH_QUEUE_CMD,
-# BENCH_ITEMS_CMD, BENCH_GRANT_NAMES_CMD, BENCH_HOLD_CHECK_CMD, BENCH_MIX_CMD, BENCH_CLASSES, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD, BENCH_QUEUE_SLOTS, BENCH_DISPATCH_STATS_CMD,
-# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_TRAINEE_CMD, BENCH_PROMOTE_CMD, BENCH_TRAINEE_FLOOR_LOG, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_ABLATION, BENCH_CANARY_PAIRS, BENCH_CLAUDE_VERSION_CMD, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
+# BENCH_ITEMS_CMD, BENCH_GRANT_NAMES_CMD, BENCH_HOLD_CHECK_CMD, BENCH_MIX_CMD, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD, BENCH_QUEUE_SLOTS, BENCH_DISPATCH_STATS_CMD,
+# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_ABLATION, BENCH_CANARY_PAIRS, BENCH_CLAUDE_VERSION_CMD, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_STOCK_LAST, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
 # FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_HUB_FIGURE_CMD, BENCH_MERGEABLE_CMD, BENCH_MERGEABLE_BUDGET_S.
 
 # >>> tool libs: sources this tool's libs (docs/architecture.md "Fleet code")
@@ -261,9 +261,6 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/sample.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/scorecard.sh"
-# shellcheck source=/dev/null
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/lib/kpi.sh"
 # <<< tool libs
 
 set -uo pipefail
@@ -326,9 +323,6 @@ BENCH_GAP_CAP_MIN=20         # two sampler cadences: a longer gap is a sampler o
 BENCH_OUTCOMES_DIR="${BENCH_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
 BENCH_TIME_DAYS=7
 : "${BENCH_QUEUE_DAYS:=7}"           # what the queue line and the scorecard's queue tables cover
-: "${BENCH_KINDS:=${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}}"   # fleet-dispatch's kinds: canary matrix reads which kinds open a PR
-: "${BENCH_TRAINEE_CMD:=timeout 120 fleet-dispatch trainee-pool --json}"   # the trainee pool and the floor's state, as dispatch reads them
-: "${BENCH_PROMOTE_CMD:=timeout 120 model-lane score --dry}"   # the promotion verdict of every trainee pair and class, whose bars are model-lane's; the scorecard names the nearest
 : "${BENCH_LESSONS_CMD:=agentctl-session-outcomes lessons --cached --json}"   # each lesson with a sig: did it hold; retro adds --seen
 BENCH_SIZES_DAYS=28          # the done items fleet-bench sizes calibrates on
 BENCH_SIZES_MIN=10           # items with work_min a size needs before it is calibrated
@@ -388,12 +382,9 @@ BENCH_CANARY_RETRIES=1   # canary queue: times a canary a session cancelled is q
 : "${BENCH_WAKES_CMD:=agent-usage wakes}"   # given --since <window>h --json
 : "${BENCH_TOKENS_CMD:=agent-usage tokens line}"   # the newest nightly token-usage snapshot's row
 : "${BENCH_CALLS:=${AGENTCTL_CALLS:-${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/calls.jsonl}}"   # one row per agent call (agent-run lib/calls.sh)
-: "${BENCH_CLASSES:=${DISPATCH_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}}"   # the file fleet-dispatch reads; its idle_pool.pools: the pools pool_busy_share reads (pool_reads)
 BENCH_TOKENS_DIR="${BENCH_TOKENS_DIR:-$(store_dir token-usage)}" || exit 2  # the nightly token-usage snapshots: the token KPIs' days
 : "${BENCH_WEEK_CMD:=day-log week --line}"         # the newest stored week: what moved, against the week before
 : "${BENCH_COMMS_CMD:=comms-lint}"                 # the newest nightly comms snapshot: `line` and `kpi --json`
-: "${BENCH_JUDGE_CMD:=judge-eval}"                 # the judge lanes scored against their ground truth: `kpi --json`
-: "${BENCH_OWNERS_CMD:=fact-owners}"               # the Owners table's counts: `count --json` is {owner_debt, unowned}, the one place they are worked out (kpi_live)
 WAKE_CALLS_TARGET=2          # calls a passing background-task wake should take: read the verdict, nothing else
 BENCH_FORECAST_HORIZON_H=48   # a baseline still open this long is scored as a lower bound
 : "${BENCH_ITEMS_CMD:=queue_view --state active}"   # the queue's items: work already asked for
@@ -419,7 +410,6 @@ BOARD_SHIP_DAYS=7                                    # days of shipped weight bo
 : "${BENCH_PROJECTS_CMD:=notes projects --stats --json}"   # each project's open epics with their rollups
 : "${BENCH_HUB_PROJECTS_CMD:=hub projects --json}"   # each project's card: its state and open window, joined once in hub-core
 BENCH_HUB_TIMEOUT_S=30                               # hub projects --json takes about 1 s; past this the sample drops fleet_projects.prom
-BENCH_TRAINEE_FLOOR_LOG="${BENCH_TRAINEE_FLOOR_LOG:-${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}/trainee-floor.jsonl}" || exit 2   # why the trainee floor started no trainee run, a line when a host's cause changes or a day starts (fleet-dispatch trainee_floor_record): the Trainee section's per-day causes
 : "${BENCH_PASSES:=${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/fleet-dispatch/passes.jsonl}"   # one JSON line per dispatch pass: {ts, outcome, gate, started, floor, paced} (fleet src/dispatch/pass_lines.rs, pass-record)
 : "${BENCH_ROOM_LOG:=${BENCH_PASSES%/*}/room.jsonl}"   # one JSON line per dispatch room read: {ts, runnable, room, live, free, wake} (fleet-dispatch room_record), which close_to_start_p90_s reads
 : "${BENCH_UPSERT_LOCK:=${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/fleet-bench/board-upsert.lock}"   # board_upsert's read-then-write, one process at a time
@@ -576,12 +566,9 @@ def kind: sub("\\(.*"; "");
 # release_overdue and version_tag_drift are the release link (src/bench/native/release.rs): a project a day past its
 # target date with that version uncut, else a sheet-counter project, or a prod app its tag owns, a day past
 # its cadence due date with done rows and no cut; and a tagged project whose sheet is neither its tag nor a next version above it.
-KPI_CHAIN=$(<"$BENCH_BIN/../lib/chain-kpis.conf")   # the chain KPIs, a list `fleet-bench chain` compiles in too
 
 # shellcheck source=../src/fleet-bench/upsert-rows.sh
 . "$BENCH_BIN/../src/fleet-bench/upsert-rows.sh"   # upsert_closed, upsert_unreasoned, upsert_reason: board_upsert's reads
-# shellcheck source=../src/fleet-bench/kept.sh
-. "$BENCH_BIN/../src/fleet-bench/kept.sh"   # kept: kpi, rules and ledger answered from their last run
 
 # fleet-bench prs (src/bench/native/prs.rs) reads the open PRs, the Forgejo repos, the pushed branches and
 # each unread PR's mergeable natively; a test serves each through BENCH_PRS_CMD, BENCH_FORGEJO_CMD,
@@ -589,24 +576,6 @@ KPI_CHAIN=$(<"$BENCH_BIN/../lib/chain-kpis.conf")   # the chain KPIs, a list `fl
 : "${BENCH_PRS_QUERY:=is:pr is:open author:@me archived:false}"
 : "${BENCH_MERGEABLE_BUDGET_S:=30}"   # mechanism: prs starts no mergeable read past this many seconds (measured: one read's p99 0.7s)
 
-# KPIs: ratios over the human sessions session-outcomes saw in the last 7 and 28 days, the comms
-# standard's 7d and 28d numbers from the nightly comms snapshot (comms-lint owns the formulas), the
-# judges' from judge-eval (it owns those; ~/.local/src/docs/judges.md), plus counts taken now. Headless runs are left out: they have no human to interrupt and their
-# cost is the fleet's, not a session's. Each threshold is <kpi>_max or <kpi>_min.
-
-KPI_NOW="runners_bad failed_unexplained board_open board_days points_per_pr loop_dark $KPI_CHAIN cost_per_merged_item red_fix_min_p50 lesson_held_share worktrees_held worktrees_held_over_7d systems_no_skill"
-KPI_CLOSE="close_to_start_p90_s"
-# The live KPIs in table order, a `<reader>: <keys>` line each: a null its reader gave no reason for names that reader.
-KPI_LIVE="comms-lint kpi (no snapshot, or a stale one): buzzes_per_day comms_pass_pct rows_pass_pct pages_held_per_day
-judge-eval kpi: judge_errors judge_precision ask_answered_pct ask_unclear_pct judge_human_only_live_pct ask_human_only_pct dispatch_false_defer_pct review_precision review_recall
-agent-ask list: human_answered_per_day
-the agentctl call log: sandboxed_lane_pct
-VictoriaMetrics: pool_busy_share
-the room log and the queue (only the fleet lease holder keeps the log): $KPI_CLOSE
-fleet-bench models: unrecorded_model_share
-the chain event log: churn_merges_per_day churn_filed_per_closed churn_reopens_per_day churn_followups_per_pr"
-# Each scored runner's runner_score_<name> is judge-eval's too, listed from its output and the
-# thresholds rather than here: the runner confs' SCORE= is the one list of lanes.
 
 # --- improve: one KPI past its threshold at a time, each with a check written before the work ---
 # effect.jsonl holds two kinds of line. A claim, {type: "claim", at, kpi, subject, from, bound,

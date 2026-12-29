@@ -63,6 +63,15 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("LANDED_DAYS", "14"),
     ("BENCH_BASIS_MIN_N", "3"),
     ("BENCH_ASKS_ALL_CMD", "ask_list"),
+    ("BENCH_COMMS_CMD", "comms-lint"),
+    (
+        "BENCH_VITALS",
+        "you=human_answered_per_day,buzzes_per_day outcome=requested_unstarted_h,landed_unverified quality=rework_candidate_7d,first_pass_share cost=cost_per_merged_item",
+    ),
+    (
+        "BENCH_LESSONS_CMD",
+        "agentctl-session-outcomes lessons --cached --json",
+    ),
     ("BENCH_QUEUE_CMD", "dispatch_fill"),
     ("BENCH_PROJECTS_CMD", "notes projects --stats --json"),
     ("BENCH_DISPATCH_STATS_CMD", "dispatch_room"),
@@ -207,6 +216,34 @@ pub const OWN_DEFAULTS: &[(&str, &str)] = &[
     // the config repos by HEAD, colon-separated
     ("BENCH_CANARY_CONFIG_REPOS", "$PUB:$PRIV"),
     ("BENCH_GATES_CMD", "gate-guard"),
+    // the judge lanes scored against their ground truth: `kpi --json`
+    ("BENCH_JUDGE_CMD", "judge-eval"),
+    // the Owners table's counts: `count --json` is {owner_debt, unowned}, the one place they are worked out
+    ("BENCH_OWNERS_CMD", "fact-owners"),
+    // the trainee pool and the floor's state, as dispatch reads them
+    (
+        "BENCH_TRAINEE_CMD",
+        "timeout 120 fleet-dispatch trainee-pool --json",
+    ),
+    // the promotion verdict of every trainee pair and class, whose bars are model-lane's
+    ("BENCH_PROMOTE_CMD", "timeout 120 model-lane score --dry"),
+    // a kept read older than FRESH_S, up to this, is still the answer while one refresh runs behind;
+    // past it the read runs now; 0 keeps nothing (tests)
+    // mechanism: a day, past which a count is no answer for a daily read
+    ("BENCH_KEPT_MAX_S", "86400"),
+    // how long a read with no kept result waits on one already running before it runs its own
+    // mechanism: twice the slowest seen, kpi 112 s
+    ("BENCH_KEPT_WAIT_S", "300"),
+    // <verb>[_json].out a kept read; derived, so host-local and out of the agent store
+    (
+        "BENCH_KEPT_DIR",
+        "${XDG_STATE_HOME:-$HOME/.local/state}/fleet-bench/kept",
+    ),
+    // the kept verbs a machine off the lease holder reads from the holder, whose kept result is the
+    // answer (ledger and rules read this machine's own sources)
+    ("BENCH_HOP_VERBS", "kpi"),
+    // the verbs answered through kept, which kept-step refreshes, plain and --json
+    ("BENCH_KEPT_VERBS", "kpi ledger rules"),
 ];
 
 /// How old a chain count `chain --kpi` reuses: under the chain-<key> watches' 1h interval.
@@ -434,6 +471,38 @@ pub(super) fn tokens_dir() -> Result<PathBuf, String> {
         Some(d) => Ok(PathBuf::from(d)),
         None => agent_core::store::dir("token-usage").map_err(|e| e.to_string()),
     }
+}
+
+/// `BENCH_CLASSES`: the file fleet-dispatch reads (`DISPATCH_CLASSES`); its idle_pool.pools are the
+/// pools pool_busy_share reads.
+pub fn classes() -> String {
+    env_or("BENCH_CLASSES", || {
+        env_or("DISPATCH_CLASSES", || {
+            format!("{}/.config/fleet-dispatch/classes.json", home())
+        })
+    })
+}
+
+/// `BENCH_KINDS`: fleet-dispatch's kinds (`DISPATCH_KINDS`): which kinds open a PR, and which a
+/// trainee may take.
+pub fn kinds() -> String {
+    env_or("BENCH_KINDS", || {
+        env_or("DISPATCH_KINDS", || {
+            format!("{}/.config/fleet-dispatch/kinds.json", home())
+        })
+    })
+}
+
+/// `BENCH_TRAINEE_FLOOR_LOG`: why the trainee floor started no trainee run, a line when a host's
+/// cause changes or a day starts (fleet-dispatch trainee_floor_record), in the dispatch store.
+pub fn trainee_floor_log() -> String {
+    env_or("BENCH_TRAINEE_FLOOR_LOG", || {
+        let dir = match crate::env_set("FLEET_DISPATCH_DIR") {
+            Some(d) => PathBuf::from(d),
+            None => agent_core::store::dir("dispatch").unwrap_or_default(),
+        };
+        dir.join("trainee-floor.jsonl").display().to_string()
+    })
 }
 
 /// `BENCH_OUTCOMES_DIR`: the session-outcomes store.

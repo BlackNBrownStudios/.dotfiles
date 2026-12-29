@@ -1,4 +1,4 @@
-//! fleet-bench kpi (lib/kpi.sh gathers its rows): the windowed KPIs over the outcome, CI and
+//! fleet-bench kpi (native/kpi_run.rs gathers its rows): the windowed KPIs over the outcome, CI and
 //! token rows the bash gathers (its canary rows name sessions the KPIs leave out). `report` grades
 //! them with the live and counted-now KPIs against the thresholds (kpi_json), `table` renders
 //! that (kpi_table), `trend` is one 7d row a day (kpi --trend) and `effect` reads the windows

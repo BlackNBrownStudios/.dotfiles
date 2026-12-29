@@ -1,11 +1,7 @@
 //! `fleet-bench models [--by class,role,lane] [--json]` and `fleet-bench effect <T | owner/repo#N>
 //! [--days N] [--compare C] [--json]`, with the gathers they and the scorecard share:
 //!
-//! - `models-read --now T [--by LIST] [--read-cache DIR]`: models_json's object, one line; exit 1
-//!   when the queue, the outcomes or the run-type profiles cannot be read.
 //! - `models-section --now T [--by LIST] [--read-cache DIR]`: the scorecard's "## Models" section.
-//! - `unrecorded-read --now T [--read-cache DIR]`: unrecorded_model_share's object over the 7d and
-//!   28d models windows (`{}` when the run-type profiles are unreadable).
 //!
 //! The counting is `bench::models` (store `models-json`, `unrecorded-kpi`); this is
 //! what feeds it: the done items cut to what the report reads, the newest outcome rows, the CI rows,
@@ -21,8 +17,6 @@ use crate::clock;
 use crate::json::{self, Value};
 use std::fs;
 use std::path::Path;
-
-const OPS: [&str; 3] = ["models-read", "models-section", "unrecorded-read"];
 
 /// The fields models_json reads of a done item: each item is cut to them before it is held.
 const ITEM_FIELDS: [&str; 14] = [
@@ -222,7 +216,7 @@ fn models_args(m: &ModelsIn) -> Vec<String> {
 
 /// models_json's object for the last `days` days, one line. `sessions` is the cache to read the
 /// sources' sessions through; None reads none, for a caller that counts items only.
-fn models_json(
+pub(super) fn models_json(
     now: i64,
     days: i64,
     by: &str,
@@ -282,7 +276,7 @@ fn models_json(
 /// unrecorded_model_share's object: the 7d models report's `unrecorded` pairing over every pairing
 /// in each window, held by `unrecorded_model_share_max` (ar-10437). It counts items only, so it
 /// reads no sources.
-fn unrecorded(now: i64, cache: &Cache) -> String {
+pub(super) fn unrecorded(now: i64, cache: &Cache) -> String {
     if crate::runtypes::RunTypes::load(&run_types_file()).is_err() {
         return "{}\n".into();
     }
@@ -407,7 +401,7 @@ pub fn models_verb(args: &[String]) -> i32 {
     0
 }
 
-fn days() -> i64 {
+pub(super) fn days() -> i64 {
     conf::whole("BENCH_QUEUE_DAYS").unwrap_or(7)
 }
 
@@ -580,23 +574,12 @@ pub fn effect_verb(args: &[String]) -> i32 {
         cmp,
         days,
     } = plan;
-    let (Ok(outcomes), Ok(ci), Ok(tokens)) = (
-        Temp::new(outcomes_newest().as_bytes()),
-        ci_path().and_then(|p| Temp::new(ci_claimed(&p).as_bytes())),
-        conf::tokens_dir(),
-    ) else {
+    let Some(rows) = kpi_rows() else {
         return 1;
     };
-    let canary = canary_rows();
-    let mut a = strs(&["kpi-effect", "--outcomes"]);
+    let mut a = strs(&["kpi-effect"]);
+    a.extend(rows.args.iter().cloned());
     a.extend([
-        outcomes.arg(),
-        "--ci".into(),
-        ci.arg(),
-        "--canary".into(),
-        canary,
-        "--tokens-dir".into(),
-        tokens.display().to_string(),
         "--ref".into(),
         reference,
         "--at".into(),
@@ -618,7 +601,37 @@ pub fn effect_verb(args: &[String]) -> i32 {
     rc
 }
 
-/// The canary score rows file, or /dev/null when there are none (kpi.sh kpi_canary).
+/// The rows every KPI op reads, as its flags: the newest outcome row of each session, the claimed CI
+/// rows, the canary scores and the token snapshots. The files live as long as this does.
+pub(super) struct KpiRows {
+    pub args: Vec<String>,
+    _files: (Temp, Temp),
+}
+
+/// [`KpiRows`] as of now; none when a file cannot be written or the token store is not set.
+pub(super) fn kpi_rows() -> Option<KpiRows> {
+    let outcomes = Temp::new(outcomes_newest().as_bytes()).ok()?;
+    let ci = ci_path()
+        .and_then(|p| Temp::new(ci_claimed(&p).as_bytes()))
+        .ok()?;
+    let tokens = conf::tokens_dir().ok()?;
+    let args = vec![
+        "--outcomes".into(),
+        outcomes.arg(),
+        "--ci".into(),
+        ci.arg(),
+        "--canary".into(),
+        canary_rows(),
+        "--tokens-dir".into(),
+        tokens.display().to_string(),
+    ];
+    Some(KpiRows {
+        args,
+        _files: (outcomes, ci),
+    })
+}
+
+/// The canary score rows file, or /dev/null when there are none.
 fn canary_rows() -> String {
     conf::bench_dir()
         .map(|d| d.join("canary.jsonl"))
@@ -628,18 +641,12 @@ fn canary_rows() -> String {
 }
 
 pub(super) fn op(c: &Call) -> Option<i32> {
-    OPS.contains(&c.op.as_str()).then(|| {
+    (c.op == "models-section").then(|| {
         let r = (|| -> Result<i32, String> {
             let now = crate::call::whole(c, "--now")?;
             let cache = super::ops::cache(c)?;
             let by = c.flag("--by").unwrap_or("");
-            match c.op.as_str() {
-                "models-read" => {
-                    io::out(&models_json(now, days(), by, Some(&cache), &cache)?);
-                }
-                "models-section" => io::out(&section(now, by, &cache).0),
-                _ => io::out(&unrecorded(now, &cache)),
-            }
+            io::out(&section(now, by, &cache).0);
             Ok(0)
         })();
         r.unwrap_or_else(|e| {

@@ -32,6 +32,8 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("chain", super::chain_verbs::chain),
     ("pipeline", super::chain_verbs::pipeline),
     ("prio-defaults", super::chain_verbs::prio_defaults),
+    ("kpi", super::kpi_run::verb),
+    ("kept-step", super::kept_run::step_verb),
     ("ledger", super::ledger_run::verb),
     ("rules", super::rules_run::verb),
     ("asks", super::asks::verb),

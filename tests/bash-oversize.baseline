@@ -124,9 +124,7 @@
 .local/src/agent-web/seat-check 56
 .local/src/dotfiles-autopull/lib/build-named.sh 74
 .local/src/fleet-bench/fleet-bench 227
-.local/src/fleet-bench/kept.sh 118
 .local/src/fleet-bench/lib/core.sh 116
-.local/src/fleet-bench/lib/kpi.sh 164
 .local/src/fleet-bench/lib/sample.sh 240
 .local/src/fleet-bench/lib/scorecard.sh 219
 .local/src/fleet-dispatch/epics.sh 63
