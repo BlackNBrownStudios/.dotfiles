@@ -23,21 +23,8 @@ pub(super) fn burn(b: &Board) -> Built {
     }
     let h = head("Burn", Tone::of(&u.level), Some(u.head.full()), fold);
     let time = |t: i64| clock(t, u.at);
-    let mut drip = vec![
-        Run::new("Drip ", Tone::Dim),
-        Run::new(u.drip_line.full(), Tone::Plain),
-    ];
-    if u.drip.held.is_some() {
-        drip.push(Run {
-            tone: Tone::Warn,
-            ..Run::link(
-                &format!("   dispatch held -> {}", crate::burn::hold_badge()),
-                Link::tab("sessions").href(),
-            )
-        });
-    }
     let mut out = vec![
-        Part::Line { runs: drip },
+        drip(u),
         Part::labelled("Back on pace ", &u.pace_text(&time), Tone::Plain),
     ];
     let top: Vec<_> = u.accounts.iter().filter(|a| !a.nested).collect();
@@ -200,4 +187,22 @@ fn burn_lines(top: &[&crate::burn::Account], keys: Option<&crate::burn::Keys>) -
         });
     }
     out
+}
+
+/// The dispatch drip, and a link to Sessions when dispatch is held.
+fn drip(u: &crate::burn::Burn) -> Part {
+    let mut drip = vec![
+        Run::new("Drip ", Tone::Dim),
+        Run::new(u.drip_line.full(), Tone::Plain),
+    ];
+    if u.drip.held.is_some() {
+        drip.push(Run {
+            tone: Tone::Warn,
+            ..Run::link(
+                &format!("   dispatch held -> {}", crate::burn::hold_badge()),
+                Link::tab("sessions").href(),
+            )
+        });
+    }
+    Part::Line { runs: drip }
 }
