@@ -70,7 +70,7 @@ note_body() {
 # Uses <prev>..<tag> when both resolve, else recent commits touching the pathfilter.
 git_subjects() {
   local repo="$1" proj="$2" pf="$3" glob="" tag prev="" range=""
-  [ -n "$repo" ] && [ -d "$repo/.git" ] || return 0
+  [ -n "$repo" ] && git_checkout "$repo" || return 0
   project_tag_scope "$proj" 2>/dev/null && glob="$_PTS_GLOB"
   tag="$(git_tag_for_version "$repo" "$proj" "$5" "$glob")"
   if [ -n "$tag" ]; then

@@ -1078,6 +1078,35 @@ mod tests {
     }
 
     #[test]
+    fn a_verify_item_starts_on_its_own_task_and_closes_on_proof_whatever_its_title_parses_as() {
+        let it = r#"{"slug":"verify-gm-5-3","mode":"oneshot","project":"agent-runtime","title":"check(ui): verify gm-5 ranked matches","task":"Verify epic gm-5 on game.","type":"check","tags":"verify","row":"game:gm-9","owner":"agent"}"#;
+        let out = said(it, "claude", |s| s.brief().unwrap());
+        assert!(out.starts_with("Verify epic gm-5 on game.\n"), "{out}");
+        assert!(out.contains("a verify row: it ends on live proof, never a PR or agent-land"));
+        assert!(out.contains(r#"agent-queue set verify-gm-5-3 note="<proof>"; notes ptask game --owner agent done "gm-9" --proof "<proof>"; agent-queue move verify-gm-5-3 done --status ok"#));
+        for absent in ["/one-shot", "red-fix gate", "already opened"] {
+            assert!(!out.contains(absent), "{absent}");
+        }
+        // A headless harness gets no entry skill to read either.
+        let out = said(it, "codex", |s| s.brief().unwrap());
+        assert!(out.starts_with("Verify epic gm-5 on game.\n"), "{out}");
+        assert!(!out.contains("SKILL.md"));
+        // NEGATIVE CONTROL: without the tag the same check item is a /one-shot that lands a PR.
+        let plain = it.replace(r#""tags":"verify","#, "");
+        assert!(said(&plain, "claude", |s| s.brief().unwrap()).starts_with("/one-shot"));
+    }
+
+    #[test]
+    fn a_cloud_brief_names_the_item_and_task_lines_and_leaves_out_local_tooling() {
+        let it = r#"{"slug":"cloud-fix","mode":"oneshot","project":"game","title":"fix(game): x","task":"fix(game): x"}"#;
+        let out = said(it, "claude-cloud", |s| s.brief().unwrap());
+        assert!(out.starts_with("fix(game): x\n"), "{out}");
+        assert!(out.contains(r#"The PR body carries the line "Item: cloud-fix""#));
+        assert!(out.contains("Never merge it"));
+        assert!(!out.contains("/one-shot") && !out.contains("agent-land <N>"));
+    }
+
+    #[test]
     fn a_tag_value_is_the_first_that_is_not_empty() {
         assert_eq!(tag_value("cause: x cause:disk cause:net", "cause"), "disk");
         assert_eq!(tag_value("because:disk", "cause"), "");

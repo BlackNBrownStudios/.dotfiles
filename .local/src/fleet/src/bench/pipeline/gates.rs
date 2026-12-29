@@ -1,6 +1,6 @@
 //! The counts two stages carry: the dispatch stage's `gates` and the promote stage's `promote_24h`.
 
-use super::{counted, max_of, min_since, num, pct_index, st};
+use super::{counted, max_of, min_since, num, st};
 use crate::json::{self, Value};
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -104,8 +104,8 @@ fn gate_rows(mut spans: Vec<(String, i64, Option<i64>)>, t: i64) -> Value {
             ("held", num(open.len() as f64)),
             ("oldest_min", max_of(&open)),
             ("ended_24h", num(w.len() as f64)),
-            ("wait_p50_min", pct_index(&w, 0.5)),
-            ("wait_p90_min", pct_index(&w, 0.9)),
+            ("wait_p50_min", json::pct_of(w.clone(), 50)),
+            ("wait_p90_min", json::pct_of(w, 90)),
         ])
     };
     Value::Arr(out.into_iter().map(row).collect())

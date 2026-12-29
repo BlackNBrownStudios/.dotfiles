@@ -69,6 +69,19 @@ HOOKS
   assert_output NOOP
 }
 
+@test "the tag fetch reads a submodule checkout, whose .git is a file (ar-12019)" {
+  # The remote is missing, so the pass is STALLED only when it tried the fetch: skipping it is a NOOP.
+  rm -r "$REPO"
+  mkdir -p "$SANDBOX/parent/.git/modules"
+  git init -q --separate-git-dir "$SANDBOX/parent/.git/modules/demoapp" "$REPO"
+  [ -f "$REPO/.git" ]
+  git -C "$REPO" remote add origin "$SANDBOX/missing.git"
+  run "$WAVE_ROLL"
+  assert_success
+  run cat "$OUTCOME"
+  assert_output STALLED
+}
+
 @test "the tag fetch carries a worker's Forgejo token for a listed host, and none without one (ar-7456)" {
   # razer-laptop's tilecast fetch asked for a username: the worker's bot token never reached it.
   git -C "$REPO" remote add origin "$SANDBOX/origin.git"

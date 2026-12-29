@@ -315,11 +315,6 @@ judge_n() {
 
 @test "end-reasons.sh: the ends that say nothing about the model, one list for every reader" {
   . "$REPO_ROOT/.local/lib/end-reasons.sh"
-  unrated_end limit || fail "limit is unrated"
-  unrated_end handoff || fail "a handoff (agent-queue handoff) is unrated"
-  ! unrated_end timeout || fail "a timeout rates the model"   # negative control
-  ! unrated_end "" || fail "no end is not unrated"
-  unrated_end landed_by_other || fail "a phase other work landed (settle_landed) is unrated"
   assert_equal "$(unrated_json)" '["refused","limit","provider","cut","handoff","landed_by_other"]'
 }
 

@@ -12,7 +12,9 @@
 #   release-state changelog [--json|--list] <project> [tag]
 #                                         what a tag shipped (default: the newest release): its
 #                                         CHANGELOG.md section, else the merged PRs since the
-#                                         release before it; --list names every tag to pick from
+#                                         release before it; a project with no release tag reads
+#                                         its shipped board versions, the closed rows that name a
+#                                         PR; --list names every tag or version to pick from
 #   release-state merged [--days N] <project>
 #                                         the PRs merged on the project's branch in the last N days
 #                                         (default 7), one "#N subject" a line, newest first
@@ -41,6 +43,7 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 LIB=$SPLIT_DIR/../../lib
 # shellcheck source=../../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$SPLIT_DIR/../../../.config/shared-hooks/project-name.sh}"
+project_release_lib || { echo "release-state: cannot load git-release.sh" >&2; exit 2; }
 # shellcheck source=../../lib/agent-proof.sh
 . "$LIB/agent-proof.sh"
 # shellcheck source=../../lib/origin-repo.sh
@@ -177,7 +180,7 @@ fetch_tags() {
   while IFS= read -r proj; do
     [ -n "$proj" ] || continue
     dir="$(project_repo_path "$proj")"
-    [ -n "$dir" ] && [ -d "$dir/.git" ] && [ -z "${TAGS_FETCHED[$dir]:-}" ] || continue
+    git_checkout "$dir" && [ -z "${TAGS_FETCHED[$dir]:-}" ] || continue
     # The remote the default branch tracks, as branch_ref reads it (home-config's is forgejo).
     remote="$(merge_proof_ref "$dir" 2>/dev/null)" || remote=""
     remote="${remote%%/*}"
@@ -224,7 +227,7 @@ pinned() {
   image="$(jq -r '.pinned.image // empty' <<<"$t")"
   [ -n "$repo" ] && [ -n "$path" ] || { jq -nc '{value: null, error: "pinned needs repo and path, or tag"}'; return; }
   dir="$(repo_dir "$repo")"
-  [ -n "$dir" ] && [ -d "$dir/.git" ] || { jq -nc --arg r "$repo" --arg p "$path" '{value: null, repo: $r, path: $p, error: "no checkout for repo \($r)"}'; return; }
+  git_checkout "$dir" || { jq -nc --arg r "$repo" --arg p "$path" '{value: null, repo: $r, path: $p, error: "no checkout for repo \($r)"}'; return; }
   branch="$(jq -r '.pinned.branch // empty' <<<"$t")"
   [ -n "$branch" ] || branch="$(project_field "$repo" branch)"
   [ -n "$branch" ] || branch="$(merge_proof_branch "$dir")"
@@ -591,7 +594,7 @@ fetch_heads() {
   local proj dir b
   while IFS= read -r proj; do
     dir="$(project_repo_path "$proj")"
-    [ -n "$dir" ] && [ -d "$dir/.git" ] && b="$(head_branch "$proj" "$dir")" || continue
+    git_checkout "$dir" && b="$(head_branch "$proj" "$dir")" || continue
     fetch_branch "$dir" "$b" || true
   done < <(jq -r '.project' <<<"$1" | sort -u)
 }

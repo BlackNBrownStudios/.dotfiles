@@ -1,7 +1,7 @@
 //! The nightly token-usage snapshots (`YYYY-MM-DD.json`; `agent-usage tokens snapshot` is their one
 //! writer): the days on disk, each day cut to what the token KPIs read, and those KPIs.
 
-use super::kpi::{median, ratio, tot};
+use super::kpi::{ratio, tot};
 use super::kpi_why::{read, Reads};
 use super::vals::{add, items};
 use crate::json::{self, Value};
@@ -126,7 +126,7 @@ pub(super) fn sessions(tw: &[&Value]) -> Reads {
         let each = tw
             .iter()
             .flat_map(|r| r.dig(&["hand_to_compact", k]).items());
-        median(each.collect())
+        json::median(each.collect())
     };
     let start_med = (tw.iter().map(|r| r.at("start_context_median")))
         .filter(|v| v.as_f64().is_some())
@@ -136,7 +136,7 @@ pub(super) fn sessions(tw: &[&Value]) -> Reads {
     let no_session = "the token-usage snapshots count no session";
     let no_hand = "the token-usage snapshots list no hand-driven session that compacted";
     let rows = [
-        ("start_context_median", median(start_med), no_start),
+        ("start_context_median", json::median(start_med), no_start),
         ("compactions_per_session", compactions, no_session),
         ("hand_prompts_to_compact", hand("prompts"), no_hand),
         ("hand_responses_to_compact", hand("responses"), no_hand),

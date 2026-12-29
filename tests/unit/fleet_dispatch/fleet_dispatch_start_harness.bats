@@ -16,6 +16,7 @@ agy_ready() {
   mkdir -p "$SANDBOX_AGY_STATE"
   stub agy '[ "$*" != models ] || echo "Gemini 3.8 Flash (Medium)"'   # the start runs only its /usage and models checks; ~/.local/bin, on PATH here, may hold the real one
   cp "$REPO_ROOT/.local/bin/agent-agy" "$SANDBOX/bin/agent-agy"   # copied, never linked (helpers/sandbox.bash)
+  mkdir -p "$SANDBOX/src/agent-run/harnesses" && ln -sf "$REPO_ROOT/.local/src/agent-run/harnesses/agy.sh" "$SANDBOX/src/agent-run/harnesses/agy.sh"   # agent-agy sources it for agy_tmp_prune
   mkdir -p "$HOME/.local/lib" && cp "$REPO_ROOT/.local/lib/agy-result.jq" "$HOME/.local/lib/agy-result.jq"   # item-end reads it at its default path
   canary_item fix-menu c-7
   git init -q "$SANDBOX/repos/game"

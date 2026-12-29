@@ -357,24 +357,68 @@ pub(super) fn open_twin<'a>(content: &'a str, text: &str) -> Option<&'a str> {
 /// [`waits_on`].
 pub(super) fn near_twin<'a>(content: &'a str, text: &str, from: Option<&str>) -> Option<&'a str> {
     let line = format!("- [ ] {text}");
-    let (kind, want) = title_words(&line);
-    if want.len() < 3 {
+    if title_words(&line).1.len() < 3 {
         return None;
     }
-    let own = names(&line);
     let lines: Vec<&str> = content.lines().collect();
     sheet::identity_rows(content)
         .into_iter()
         .find(|&(n, l)| {
-            let (k, have) = title_words(l);
-            row_type(&k) == row_type(&kind)
-                && have.len() >= 3
-                && share(&want, &have) >= NEAR_DUP
-                && names(l) == own
+            near_words(&line, l)
                 && !waits_on(text, l)
                 && !from.is_some_and(|f| sibling(&lines, n - 1, f) || waits_on(f, l))
         })
         .map(|(_, l)| l)
+}
+
+/// Whether row `l` shares [`near_twin`]'s words with the row `line`: the same type, at least
+/// [`NEAR_DUP`] of title words shared, each title having 3 or more, and the same [`names`].
+fn near_words(line: &str, l: &str) -> bool {
+    let ((kind, want), (k, have)) = (title_words(line), title_words(l));
+    row_type(&k) == row_type(&kind)
+        && want.len() >= 3
+        && have.len() >= 3
+        && share(&want, &have) >= NEAR_DUP
+        && names(l) == names(line)
+}
+
+/// The row the human dropped that `text` would file again, with the file it sits in: a closed
+/// row whose `dropped:` stamp opens with the word `human` (`drop --why "human <date>: ..."`),
+/// still on the sheet at `sheet` (its text `content`) or rolled into an agent note of `dir`,
+/// that has `text`'s words ([`md::task_key`]) or nearly ([`near_words`]). Only open rows were
+/// compared, so pmp-458, hc-2273, hc-1451 and hc-1627 were filed again the day the human
+/// dropped them (ar-12065). The caller lets the human's own words through.
+pub(super) fn human_dropped_twin(
+    dir: &Path,
+    sheet: &Path,
+    content: &str,
+    text: &str,
+) -> Option<(PathBuf, String)> {
+    let line = format!("- [ ] {text}");
+    let key = md::task_key(&line);
+    let twin = |l: &str| {
+        md::is_checked(l) && human_dropped(l) && (md::task_key(l) == key || near_words(&line, l))
+    };
+    if let Some(l) = content.lines().find(|l| twin(l)) {
+        return Some((sheet.to_path_buf(), l.to_string()));
+    }
+    projects::version_notes(&projects::agent_versions_dir(dir))
+        .into_iter()
+        .find_map(|(_, note)| {
+            let text = fs::read_to_string(&note).ok()?;
+            let row = note_done_rows(&text).into_iter().find(|l| twin(l))?;
+            Some((note, row))
+        })
+}
+
+/// Whether `line` was dropped by the human: the first word of its drop reason is `human`.
+fn human_dropped(line: &str) -> bool {
+    md::is_dropped(line)
+        && drop_why(line).is_some_and(|w| {
+            w.split(|c: char| c.is_whitespace() || c == ':')
+                .next()
+                .is_some_and(|w| w.eq_ignore_ascii_case("human"))
+        })
 }
 
 /// Whether the words `text` are gated `#after/` the row `line`: work that starts once the row
