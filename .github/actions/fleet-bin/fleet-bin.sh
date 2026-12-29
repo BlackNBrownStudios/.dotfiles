@@ -6,6 +6,7 @@
 #   fleet-bin.sh inputs              what the fronts build from, one path a line (files and folders)
 #   fleet-bin.sh fronts              the front binaries, one path a line
 #   fleet-bin.sh key [rev]           the cache key of rev's fronts (default HEAD), from git object ids
+#   fleet-bin.sh ids [rev]           what that key hashes: the machine, then "<input> <git id>" a line
 #   fleet-bin.sh base-key <rev>      the key rev's own fleet-bin.sh gives rev, the one queue-bin-save saved
 #                                    rev's fronts under even when this checkout edits the inputs
 #   fleet-bin.sh fetch <checkout> <front>...
@@ -42,18 +43,22 @@ inputs() {
 
 front_paths() { printf "$REL/%s\n" agent-queue agent-land agent-usage claude-acct agent-ask day-log fleet-bench fleet-dispatch fleet-sessions judge-eval fleet-forge fleet-shepherd agent-core agentctl-session-outcomes release-state; }
 
-# fronts_key <rev>: an input missing at rev hashes as missing, so adding it later moves the key.
-fronts_key() {
-  local rev=$1 p id sum
+# fronts_ids <rev>: what the key hashes, the machine then "<input> <git id>" a line; an input missing at rev reads as
+# missing, so adding it later moves the key.
+fronts_ids() {
+  local rev=$1 p id
   git rev-parse -q --verify "$rev^{commit}" >/dev/null || { echo "fleet-bin: $rev is not a commit here" >&2; return 1; }
-  sum=$({
-    uname -m
-    while read -r p; do
-      id=$(git rev-parse -q --verify "$rev:$p") || id=missing
-      echo "$p $id"
-    done < <(inputs)
-  } | sha256sum | cut -c1-32)
-  echo "fleet-bin-$sum"
+  uname -m
+  while read -r p; do
+    id=$(git rev-parse -q --verify "$rev:$p") || id=missing
+    echo "$p $id"
+  done < <(inputs)
+}
+
+fronts_key() {
+  local ids
+  ids=$(fronts_ids "$1")
+  echo "fleet-bin-$(printf '%s\n' "$ids" | sha256sum | cut -c1-32)"
 }
 
 # base_key <rev>: rev's own script over rev's own inputs, as queue-bin-save keyed rev when it ran.
@@ -94,10 +99,11 @@ case "${1-}" in
   inputs) inputs ;;
   fronts) front_paths ;;
   key) fronts_key "${2:-HEAD}" ;;
+  ids) fronts_ids "${2:-HEAD}" ;;
   base-key) [ $# -eq 2 ] || { echo "usage: fleet-bin.sh base-key <rev>" >&2; exit 2; }; base_key "$2" ;;
   fetch) [ $# -ge 2 ] || { echo "usage: fleet-bin.sh fetch <checkout> <front>..." >&2; exit 2; }; shift; fetch_fronts "$@" ;;
   *)
-    echo "usage: fleet-bin.sh inputs | fronts | key [rev] | base-key <rev> | fetch <checkout> <front>..." >&2
+    echo "usage: fleet-bin.sh inputs | fronts | key [rev] | ids [rev] | base-key <rev> | fetch <checkout> <front>..." >&2
     exit 2
     ;;
 esac

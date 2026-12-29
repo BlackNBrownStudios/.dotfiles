@@ -292,6 +292,46 @@ SH
   [ -e "$T/cache/dotfiles-autopull/build/build.lock" ]
 }
 
+# ci_build: gh finds tests.yml run 11 on the head, whose fleet-bin artifact holds an agent-core and the git ids of the
+# inputs it was built from: the head's fleet crate, or CI_FLEET_ID when set.
+ci_build() {
+  cat >"$T/forge/gh" <<'SH'
+#!/usr/bin/env bash
+echo "$*" >>"$T/gh.log"
+case "$*" in
+*"runs?head_sha=$(git -C "$T/pub" rev-parse HEAD)"*) echo 11 ;;
+*runs/11/artifacts*) echo 5 ;;
+"run download 11 "*)
+  d=${!#}
+  mkdir -p "$d" && printf '#!/bin/sh\necho core "$@"\n' >"$d/agent-core"
+  printf '%s\n.local/src/fleet %s\n' "$(uname -m)" "${CI_FLEET_ID:-$(git -C "$T/pub" rev-parse HEAD:.local/src/fleet)}" >"$d/fleet-bin.ids" ;;
+*) echo '[]' ;;
+esac
+SH
+  chmod +x "$T/forge/gh"
+}
+
+@test "a head whose CI run built agent-core from its inputs takes that build, builds nothing here, and lands (ar-11875)" {
+  core_head
+  ci_build
+  run land
+  assert_success
+  assert_output --partial "is tests.yml run 11's build of the same inputs, so it builds nothing here"
+  assert_output --partial 'the queue doc suites pass with #42'
+  [ ! -e "$T/cargo.log" ]
+  grep -q '^run download 11 -R o/r -n fleet-bin -D ' "$T/gh.log"
+}
+
+@test "a CI build of other inputs is never taken: the gate builds here, saying why (ar-11875)" {
+  core_head
+  ci_build
+  CI_FLEET_ID=0000000000000000000000000000000000000000 run land
+  assert_success
+  assert_output --partial "builds here: run 11: .local/src/fleet is "
+  assert_output --partial ", CI built 0000000000000000000000000000000000000000"
+  assert_equal "$(wc -l <"$T/cargo.log")" 1
+}
+
 @test "an agent-core build that fails fails the gate, naming the rev and cargo's last line, never a pass" {
   core_head
   export CARGO_FAIL=1
