@@ -160,7 +160,6 @@ esac
 : "${DISPATCH_FEED_CACHE:=$HOME/.cache/fleet-dispatch/promote-feed.json}"   # promote_feed: the board feed a loop of promotes shares, this machine's
 : "${DISPATCH_GRANT_CACHE:=$HOME/.cache/fleet-dispatch/bot-grants}"   # the forge bot's grant on each checkout, as the last probe read them (grants.rs), this machine's
 : "${DISPATCH_FEED_TTL:=20}"   # mechanism: how long a loop of promotes reuses one board read, a cache bound; 0 reads every time (the tests)
-: "${DISPATCH_CANARY_IDLE_MIN:=60}"   # mechanism: how long a canary top-up that queued nothing holds in its week (canary_idle), a cache bound; 0 asks every pass (the tests)
 . "$SPLIT_BIN/../lib/dotfiles-repos.sh"
 : "${DISPATCH_TRAINEE_REPOS:=$PUB}"   # the checkouts a trainee may work in, space-separated: its provider is a free one that sees the row and the repo, so public repos only (`store trainee-why`)
 # The first message restore types into a reopened conversation whose queue item is running (each %s: the
@@ -442,7 +441,7 @@ declare -gA REAP_HOST=()
 # notes' chain event log (asker_map, below).
 
 # The one canary predicate: `from: canary`, the field `fleet-triage canary queue` sets and agent-queue's outcome stamp (fleet src/queue/outcome.rs) reads (847 of 847
-# items agree with the tag it also writes, 2026-11-29). is_canary, canary_top_up, live_canaries and host_takers use it.
+# items agree with the tag it also writes, 2026-11-29). is_canary, live_canaries and host_takers use it.
 # shellcheck disable=SC2016
 CANARY_JQ='def canary_item: (.from // "") == "canary";'
 

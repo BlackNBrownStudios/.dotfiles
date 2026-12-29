@@ -244,12 +244,12 @@ canary_ablation_take() {
 # and each lane in BENCH_CANARY_LANES (`harness model [effort]` a line, # comments) that has room, so the few queued at once run across lanes
 # together instead of one lane's whole set first. A lane has room when the source its harness spends from (harnesses.json `source`) does by
 # BENCH_ROOM_CMD and no provider hold holds it (canary_source_why), as a claude lane does when any Claude account does; a lane with none, no source or a
-# repeated slug is said and skipped. fleet-dispatch calls it (canary_top_up) to keep DISPATCH_CANARY_KEEP canaries queued; the weekly retro queues none.
+# repeated slug is said and skipped. No pass calls it since plan ar-12039 P2 (P4 deletes it); the weekly retro queues none.
 # The context ablation's due cells (canary_ablation_due) are one lane of it, right after the baseline since its report has a date, taking one cell a
 # round so the other lanes keep their share, then each lane the pair sets owe a run (`fleet-bench store canary-pair-due`), a claude lane of its due
 # tasks; only dispatch's pull may add a canary (QUEUE.md "Admission"), so this top-up is their one door. Says one line a lane that queued (the ablation
 # as one), and returns 1 when a lane could not be queued; a registered set or cell that cannot be queued is said but fails nothing, since a failed
-# top-up is asked again every pass (fleet-dispatch canary_idle) and one bad registered set would hold that for the whole experiment.
+# top-up is asked again on its next call and one bad registered set would hold that for the whole experiment.
 canary_queue_top_up() {
   local left=$1 h m e why label lane entry got rc=0 round cell ids
   local -A lanes=() queued=() dead=() due=()
