@@ -888,7 +888,16 @@ pub(super) fn judge_start(s: &Setting, slug: &str) -> Result<Option<Judged>, i32
     let fix = format!("dispatch starts it once that clears, or clear it first: an after: or tag wait by agent-queue set {slug} after= or tags= without it, a `takes <row>` gate by that row's tags, a row wait by closing the item it names");
     let (after, tags) = (store::field(&f, "after"), store::field(&f, "tags"));
     let rows = gate::taken_keys(&fs);
-    let refused = writers::start_gate(&world(s)?, slug, &after, &tags, "start", &fix, &fs).err();
+    let refused = writers::start_gate(
+        hold::Eval::new(&world(s)?),
+        slug,
+        &after,
+        &tags,
+        "start",
+        &fix,
+        &fs,
+    )
+    .err();
     Ok(Some(Judged {
         after,
         tags,

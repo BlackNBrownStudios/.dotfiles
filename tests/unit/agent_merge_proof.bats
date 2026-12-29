@@ -30,6 +30,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/git_repo'
   sandbox_init basic
 
   # No global git config exists under the sandbox HOME, so identity comes from
@@ -40,24 +41,9 @@ setup() {
   # shellcheck source=/dev/null
   source "$MERGE_PROOF_LIB"
 
-  make_repo
-}
-
-# A repo with a real origin, so origin/<branch> and fetch behave normally.
-# Default branch is `develop` on purpose: bnb/platform integrates there, and a
-# library that only ever gets exercised against `main` would not catch a
-# hardcoded "main" until it refused every true claim in production.
-make_repo() {
-  ORIGIN="$SANDBOX/origin.git"
-  MAIN="$SANDBOX/repo"
-  git init --quiet --bare -b develop "$ORIGIN"
-  git init --quiet -b develop "$MAIN"
-  printf 'seed\n' > "$MAIN/file.txt"
-  git -C "$MAIN" add file.txt
-  git -C "$MAIN" commit --quiet -m seed
-  git -C "$MAIN" remote add origin "$ORIGIN"
-  git -C "$MAIN" push --quiet -u origin develop
-  export ORIGIN MAIN
+  # Default branch is `develop` on purpose: bnb/platform integrates there, and a library only ever run
+  # against `main` would hide a hardcoded "main" until it refused every true claim in production.
+  make_repo '' develop
 }
 
 # land <subject> -- a commit pushed to origin/develop. Returns its SHA on stdout.
