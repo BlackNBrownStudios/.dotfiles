@@ -129,6 +129,9 @@ pub struct Row {
     /// The state of the queue item whose `row:` names it (`queued`, `running`, `waiting`,
     /// `review`), set by `queue_states`.
     pub queue: Option<String>,
+    /// When its open queue item should land, worded at the read (`queue::Item::lands_word`):
+    /// `lands ~14:20`, `late`, `no estimate`. It takes the place of `forecast` in `when`.
+    pub lands: Option<String>,
     /// Where the task sits in the flow: a pipeline state id (`inbox`, `backlog`, `queued`,
     /// `running`, `waiting`, `review`, `done`). Set by [`all`], empty on a row read straight from
     /// the feed.
@@ -308,7 +311,7 @@ impl Row {
             let at = forecast.map(|f| format!("~{}", short_day(f)));
             why.into_iter()
                 .chain(self.queue.clone())
-                .chain(at)
+                .chain(self.lands.clone().or(at))
                 .collect()
         };
         words.join("  ")
@@ -441,7 +444,7 @@ impl crate::table::Row for Row {
         "section", "type", "area", "title", "epic", "priority", "state", "when", "project",
         "owner", "id", "version", "size", "pts", "tier", "since", "text", "profile", "tag", "rows",
         "stage", "source", "worker", "account", "order", "in", "run", "hold", "pr", "ci", "stuck",
-        "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished",
+        "status", "start", "why", "blocked", "closed", "answer", "plan", "cost", "finished", "lands",
     ];
     // Three boards first: the human's open tasks (the view Board opens on), the agent's, and the
     // epics; then each project's tree; then every owner's tasks, open and closed, and the slices.
@@ -517,6 +520,7 @@ impl crate::table::Row for Row {
             "plan" => some(self.plan.as_deref()),
             "cost" => self.cost.map_or(Val::None, Val::Num),
             "finished" => some(self.finished.as_deref()),
+            "lands" => some(self.lands.as_deref()),
             _ => Val::None,
         }
     }
@@ -839,9 +843,11 @@ impl Feed {
         rows
     }
 
-    /// Put each active queue item's state on the rows its `row:` (`<project>:<id>`) names.
+    /// Put each active queue item's state, and when it should land, on the rows its `row:`
+    /// (`<project>:<id>`) names.
     pub fn queue_states(&mut self, items: &[crate::queue::Item]) {
-        let mut by: std::collections::HashMap<(&str, &str), &'static str> =
+        let now = chrono::Utc::now().timestamp();
+        let mut by: std::collections::HashMap<(&str, &str), (&'static str, Option<String>)> =
             std::collections::HashMap::new();
         for i in items {
             let word = match i.state {
@@ -851,12 +857,14 @@ impl Feed {
                 crate::queue::State::Done => continue,
             };
             if let Some((p, id)) = i.board_row() {
-                by.insert((p, id), word);
+                by.insert((p, id), (word, i.lands_word(now)));
             }
         }
         for r in &mut self.rows {
             if let (Some(p), Some(id)) = (r.project.as_deref(), r.id.as_deref()) {
-                r.queue = by.get(&(p, id)).map(|w| (*w).to_string());
+                let got = by.get(&(p, id));
+                r.queue = got.map(|(w, _)| (*w).to_string());
+                r.lands = got.and_then(|(_, l)| l.clone());
             }
         }
     }

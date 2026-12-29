@@ -500,6 +500,24 @@ fn feed_text(mut f: File) -> String {
     text
 }
 
+/// Each open item's `lands` field (`bench::landing::field`) from the newest night scored in
+/// `bench`; none while no night has.
+fn put_lands(items: &mut [Value], bench: &Path) {
+    use crate::bench::landing;
+    if !items.iter().any(|i| i.str_at("state") != "done") {
+        return;
+    }
+    let scores = landing::newest(bench);
+    for i in items.iter_mut().filter(|i| i.str_at("state") != "done") {
+        let Some(queued) = clock::iso_epoch(i.str_at("queued")) else {
+            continue;
+        };
+        if let Some(f) = landing::field(&scores, i.str_at("project"), queued) {
+            i.put("lands", Value::Str(f));
+        }
+    }
+}
+
 /// `agent-queue list [--json] [--points] [--cached] [--brief] [--keys K,K] [--state S] [--date D] [--since V]`.
 pub fn list(args: &[String]) -> i32 {
     let env = match env() {
@@ -538,6 +556,9 @@ pub fn list(args: &[String]) -> i32 {
     };
     items.retain(|i| a.queued.keeps(i));
     if a.json_out {
+        if a.keys.is_empty() {
+            put_lands(&mut items, &crate::bench::progress::dir());
+        }
         super::reads::print(&items.iter().map(Value::to_json).collect::<Vec<_>>());
         return 0;
     }
@@ -1046,5 +1067,33 @@ mod tests {
         let ok = table(vals(r#"{"state":"queued","slug":"a\tb"}"#)).unwrap();
         assert!(ok[0].contains("a\\tb"));
         assert!(table(vals(r#"{"state":"queued","slug":"a","tags":["x"]}"#)).is_err());
+    }
+
+    #[test]
+    fn an_open_item_gets_its_lands_field_from_the_newest_night_and_a_done_one_none() {
+        use crate::bench::landing::{self, Est, Score};
+        let dir = std::env::temp_dir().join(format!("lands-list-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut items = vals(concat!(
+            r#"{"state":"queued","project":"p","queued":"2026-12-29T10:00:00Z"}"#,
+            r#"{"state":"done","project":"p","queued":"2026-12-29T10:00:00Z"}"#,
+            r#"{"state":"running","project":"q","queued":"2026-12-29T10:00:00Z"}"#
+        ));
+        put_lands(&mut items, &dir);
+        assert!(items.iter().all(|i| i.get("lands").is_none()), "no night scored yet");
+        let shown = Score {
+            t: 1,
+            project: "p".into(),
+            n: 40,
+            by_p85: 34,
+            n_usual: 40,
+            by_usual: 20,
+            now: Some(Est { usual_s: 600, p85_s: 3600, n: 40 }),
+        };
+        std::fs::write(dir.join(landing::FILE), shown.to_json() + "\n").unwrap();
+        put_lands(&mut items, &dir);
+        let lands: Vec<&str> = items.iter().map(|i| i.str_at("lands")).collect();
+        assert_eq!(lands, ["2026-12-29T11:00:00Z", "", landing::NO_ESTIMATE]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
