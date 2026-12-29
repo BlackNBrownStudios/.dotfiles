@@ -359,7 +359,7 @@ fn propose_row(env: &Env, r: &Standing) {
         r.answer, r.project, r.kind, r.shape
     );
     let why = format!("The human answered the same way {} times running (asks {}). Accepting queues one PR adding the row to standing-orders.conf in the private repo; later asks of this shape then settle with '{}' at post, never one with a resume of its own, a critical one or one at the human floor. Delete the row to undo.", r.n, r.ids, r.answer);
-    let arg = format!("feat(asks): add the standing order `{row}` to standing-orders.conf in the private repo, .config/agentctl/agents (the human accepted it after {} same answers: asks {}) #size/s", r.n, r.ids);
+    let arg = format!("feat(asks): add the standing order `{row}` to standing-orders.conf in the private repo, .config/agent-ask (the human accepted it after {} same answers: asks {}) #size/s", r.n, r.ids);
     let mut words = sys::words(env.ctx.s("AGENT_ASK_PROPOSE_CMD"));
     words.extend([
         "add",
