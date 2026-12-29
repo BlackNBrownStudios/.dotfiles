@@ -1,5 +1,5 @@
 # Files outside a crate's directory that its build or its tests read: <crate dir> <path or dir/>.
-# tests/pick.sh rust (the pre-push hook) picks the crate when a pull request touches one. integ/tree_scans.bats fails when a
+# The pre-push hook (tests/rust-changed.sh) checks the crate when a push changes one. integ/tree_scans.bats fails when a
 # crate source names an outside path (include_str!, include_bytes!, CARGO_MANIFEST_DIR) not listed.
 .local/src/agent-core  .config/agent-panel/time-use.conf
 .local/src/agent-core  .config/agent-panel/typed-prefixes.conf
