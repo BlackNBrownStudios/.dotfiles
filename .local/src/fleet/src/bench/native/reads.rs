@@ -4,7 +4,7 @@
 
 use super::conf;
 use super::io::{self, Cache, Temp};
-use crate::bench::{sources, sources_read};
+use crate::bench::{sources, sources_read, vals};
 use crate::clock;
 use crate::hosts::lease_tool;
 use crate::json::{self, Value};
@@ -286,6 +286,5 @@ pub fn kpi_limits() -> String {
     if !agent_core::paths::readable(Path::new(&file)) {
         return "{}".into();
     }
-    let lines = crate::bench::vals::bars(Path::new(&file));
-    io::store(&["kv-json".into()], lines.as_bytes()).1
+    vals::kv_json(&vals::bars(Path::new(&file))).to_pretty() + "\n"
 }

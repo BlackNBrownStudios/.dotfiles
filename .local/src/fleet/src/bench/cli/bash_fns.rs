@@ -15,8 +15,8 @@ use crate::bench::canary_cmd::pairs::due as pair_due;
 use crate::bench::canary_cmd::{read_tasks, retire, source_why, task_files, Queue};
 use crate::bench::chain_local::{self as chain, Local};
 use crate::bench::kpi_logs;
+use crate::bench::waits;
 use crate::bench::{canary as can, kpi, prio, prom, sample, scorecard};
-use crate::bench::{vals, waits};
 use crate::json::{self, Value};
 
 /// The ops; false for an op that is not one.
@@ -31,10 +31,6 @@ pub(super) fn op(c: &Call) -> Result<bool, Fail> {
             if !past.is_empty() {
                 return Err(Fail::No);
             }
-        }
-        "kv-json" => {
-            flags_only(c, &[])?;
-            print(&(vals::kv_json(&text_of(None)?).to_pretty() + "\n"))?;
         }
         "waits" => waits_op(c)?,
         "trainee-days" => {
