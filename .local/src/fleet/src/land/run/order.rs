@@ -2,7 +2,7 @@
 //! (`agent_core::factory`, `.local/src/docs/factory.md`). A gate is a name there and a function here: [`step`] is the
 //! one registry, and a definition that names a gate with no function stops the landing before any gate runs.
 
-use agent_core::factory::{self, Facts, Forge, Gates, CHECKS, LEADS};
+use agent_core::factory::{self, Facts, Gates, CHECKS, LEADS};
 
 use super::{Gate, Land};
 use crate::land::gate::{
@@ -19,7 +19,6 @@ fn step(name: &str) -> Option<Step> {
         "hold" => |l| hold::gate(&l.c),
         "loose" => |l| item::loose(&l.c),
         "base" => Land::base_gate,
-        "workflow" => |l| review::workflow(&l.c),
         "pin" => |l| pin::gate(&l.c),
         "quarantine" => |l| quarantine::gate(&l.c),
         "shape" => |l| tree::shape(&l.c),
@@ -28,7 +27,13 @@ fn step(name: &str) -> Option<Step> {
         CHECKS => Land::checks_gate,
         "overlay" => |l| overlay::gate(&l.c),
         "protected" => Land::protected_gate,
-        "second-review" => |l| validate::gate(&mut l.c),
+        "second-review" => |l| match &l.def {
+            Some(def) => validate::gate(&mut l.c, def),
+            // gate: none
+            None => {
+                die("the factory definition was not read, so whether a review is due is unknown")
+            }
+        },
         "redmain" => Land::red_main_wait,
         _ => return None,
     };
@@ -42,12 +47,11 @@ impl Land {
         let project = Some(self.c.project.as_str()).filter(|p| !p.is_empty());
         let def = factory::load(&factory::dir(), project)
             .or_else(|e| die(format!("{e}, so nothing was landed")))?;
-        let gates = def.factory.gates;
-        if let Some(n) = gates.order.iter().find(|n| step(n).is_none()) {
+        if let Some(n) = def.factory.gates.order.iter().find(|n| step(n).is_none()) {
             // gate: none
             return die(format!("the factory definition names gate {n:?}, which agent-land has no function for, so nothing was landed"));
         }
-        self.gates = Some(gates);
+        self.def = Some(def.factory);
         Ok(())
     }
 
@@ -70,7 +74,7 @@ impl Land {
     }
 
     fn definition(&self) -> Gate<Gates> {
-        self.gates.clone().ok_or_else(|| {
+        self.def.as_ref().map(|d| d.gates.clone()).ok_or_else(|| {
             Stop::Die("the factory definition was not read, so no gate can run".into())
         })
     }
@@ -89,15 +93,7 @@ impl Land {
 
     /// What a gate's `when` reads (`factory::GATE_FACTS`): the tier is unread until the first gate after the owning one.
     fn facts(&self) -> Facts {
-        Facts {
-            project: Some(self.c.project.clone()).filter(|p| !p.is_empty()),
-            tier: self.c.tier.parse().ok(),
-            forge: Some(if self.c.fj.is_empty() {
-                Forge::Github
-            } else {
-                Forge::Forgejo
-            }),
-        }
+        self.c.gate_facts()
     }
 }
 

@@ -67,6 +67,7 @@ fn an_optional_gate_can_be_dropped_and_two_can_swap() {
         "pin",
         "shape",
         "checks",
+        "second-review",
         "redmain",
         "protected",
         "quarantine",
@@ -173,8 +174,8 @@ fn a_rule_holds_when_each_fact_it_names_has_a_listed_value() {
     };
     let f = Facts {
         project: Some("dotfiles".into()),
-        tier: None,
         forge: Some(Forge::Forgejo),
+        ..Facts::default()
     };
     assert!(!both.holds(&f));
     assert!(both.holds(&Facts {
@@ -293,6 +294,133 @@ fn a_reviewed_head_is_not_reviewed_again() {
     let passed = at(&|r| r.stage == DONE && r.when.reviewed == Some(true));
     assert!(at(&|r| r.stage == "build") < passed);
     assert!(passed < at(&|r| r.stage == "review"));
+}
+
+/// The base's land rules route as agent-land's hardcoded triggers did: critical work, a GitHub workflow change, the
+/// human's label and one tier-3 item in ten wait on a review; a pass, other work and a Forgejo workflow change land.
+#[test]
+fn the_land_rules_say_which_landing_waits_on_a_review() {
+    let f = with(json!({})).unwrap();
+    let ready = Facts {
+        tier: Some(2),
+        forge: Some(Forge::Github),
+        work_level: Some(WorkLevel::Repo),
+        gate_label: Some(false),
+        reviewed: Some(false),
+        verdict: Some(READY.into()),
+        draw: Some(7),
+        ..Facts::default()
+    };
+    let to = |f2: Facts| f.next(LAND, &f2).map(|r| r.stage.clone()).unwrap();
+    assert_eq!(to(ready.clone()), DONE);
+    let crit = Facts {
+        work_level: Some(WorkLevel::Critical),
+        ..ready.clone()
+    };
+    assert_eq!(to(crit.clone()), REVIEW);
+    assert_eq!(
+        to(Facts {
+            reviewed: Some(true),
+            ..crit
+        }),
+        DONE
+    );
+    let wf = Facts {
+        paths: vec!["README.md".into(), ".github/workflows/ci.yml".into()],
+        ..ready.clone()
+    };
+    assert_eq!(to(wf.clone()), REVIEW);
+    assert_eq!(
+        to(Facts {
+            forge: Some(Forge::Forgejo),
+            ..wf
+        }),
+        DONE
+    );
+    let actions = Facts {
+        paths: vec![".github/actions/x.yml".into()],
+        ..ready.clone()
+    };
+    assert_eq!(to(actions), DONE);
+    assert_eq!(
+        to(Facts {
+            gate_label: Some(true),
+            ..ready.clone()
+        }),
+        REVIEW
+    );
+    let t3 = |draw| Facts {
+        tier: Some(3),
+        draw: Some(draw),
+        ..ready.clone()
+    };
+    assert_eq!(to(t3(20)), REVIEW);
+    assert_eq!(to(t3(21)), DONE);
+    assert_eq!(
+        to(Facts {
+            verdict: Some("red".into()),
+            ..ready
+        }),
+        "build"
+    );
+}
+
+/// Critical work and a GitHub workflow change cannot reach done unreviewed, and a head the review passed lands;
+/// other review rules can go.
+#[test]
+fn a_definition_that_lands_critical_or_workflow_work_unreviewed_is_refused() {
+    let land = |rules: Value| json!({"stages": {"land": {"to": rules}}});
+    let red = json!({"stage": "build", "when": {"verdict": ["red"]}});
+    let passed = json!({"stage": "done", "when": {"reviewed": true}});
+    let crit = json!({"stage": "review", "when": {"work_level": ["critical"]}});
+    let wf =
+        json!({"stage": "review", "when": {"forge": ["github"], "paths": [".github/workflows/"]}});
+    let done = json!({"stage": "done"});
+    assert!(
+        with(land(json!([red, passed, crit, wf, done]))).is_ok(),
+        "the label and the sample may go"
+    );
+    refused(
+        land(json!([red, passed, wf, done])),
+        "critical work reaches done with no review",
+    );
+    refused(
+        land(json!([red, passed, crit, done])),
+        "a GitHub .github/workflows change reaches done with no review",
+    );
+    let small = json!({"stage": "done", "when": {"tier": [1]}});
+    refused(
+        land(json!([red, passed, small, crit, wf, done])),
+        "critical work reaches done",
+    );
+    let narrow = json!({"stage": "review", "when": {"forge": ["github"], "paths": [".github/workflows/ci.yml"]}});
+    refused(
+        land(json!([red, passed, crit, narrow, done])),
+        "workflows change reaches done",
+    );
+    let wide = json!({"stage": "review", "when": {"paths": [".github/"]}});
+    assert!(with(land(json!([red, passed, crit, wide, done]))).is_ok());
+    refused(
+        land(json!([red, crit, passed, wf, done])),
+        "critical work the review passed goes back to review",
+    );
+    refused(
+        land(json!([red, crit, wf, done])),
+        "critical work the review passed goes back to review",
+    );
+    let sampled = json!({"stage": "review", "when": {"tier": [3], "sample": 10}});
+    refused(
+        land(json!([red, sampled, passed, crit, wf, done])),
+        "the review passed goes back to review, by a rule to review",
+    );
+    refused(
+        land(json!([red, passed, {"stage": "done", "when": {"kind": ["fix"]}}, crit, wf, done])),
+        "reads kind, which agent-land does not know",
+    );
+    refused(
+        json!({"stages": {"land": {"outputs": ["ok", "red"], "to": [red, passed, crit, wf, {"stage": "done"}]}}}),
+        "no output \"ready\"",
+    );
 }
 
 /// A factory directory with the fixture as its base and `own` as project p's file.

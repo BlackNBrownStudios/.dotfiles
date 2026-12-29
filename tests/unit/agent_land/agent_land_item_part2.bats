@@ -253,9 +253,9 @@ EOF
   assert_line 'item: huge done with pr:o/r#42, credited to arena (touches arena)'
   assert_line 'landed #42'
   run grep -c '^git -C [^ ]* fetch -q origin 5eedbase5eedbase 0123456789abcdef$' "$LOG"
-  assert_output 2  # workflow gate, then validate gate after the catch-up
+  assert_output 1  # the validate gate's read; the steps after the merge reuse its kept list
   run grep -c '^git -C [^ ]* diff --name-status -M 5eedbase5eedbase...0123456789abcdef$' "$LOG"
-  assert_output 2
+  assert_output 1
 }
 
 @test "files that cannot be read leave the item's project and never fail the landing" {
