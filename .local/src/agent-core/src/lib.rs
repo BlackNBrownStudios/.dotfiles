@@ -16,6 +16,7 @@ pub mod admission;
 pub mod agent;
 pub mod asks;
 pub mod audit;
+pub mod board_count;
 pub mod board_feed;
 pub mod caller;
 pub mod capabilities;

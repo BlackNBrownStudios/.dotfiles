@@ -15,7 +15,7 @@ fn sep(c: u8) -> bool {
     blank(c) || b";&|(".contains(&c)
 }
 
-fn ident(c: u8) -> bool {
+pub fn ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
 

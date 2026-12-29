@@ -14,7 +14,7 @@ use super::{sigs, Lesson, PART};
 use crate::ask::sys::{run, Opt};
 use crate::call;
 use crate::clock;
-use crate::dispatch::sys::var;
+use crate::env_set;
 use crate::json::{self, count, Value};
 use crate::jsonl;
 use crate::outcome_rows::{DAY, NAME};
@@ -313,7 +313,7 @@ pub(super) fn report_in(env: &Env, dir: &Path, bar: &Bar, ask: &Ask) -> Result<S
 }
 
 fn setting(name: &str, default: f64) -> Result<f64, String> {
-    let Some(v) = var(name) else {
+    let Some(v) = env_set(name) else {
         return Ok(default);
     };
     v.parse().map_err(|_| format!("{name}='{v}' is no number"))

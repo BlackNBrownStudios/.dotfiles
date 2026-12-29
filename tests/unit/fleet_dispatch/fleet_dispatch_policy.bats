@@ -385,7 +385,7 @@ J
     run cmd_promote --agent --project game --profile bnb --restart --raw "- [/] docs(docs): privacy pages <!-- id:${k% *} -->"
     assert_success
   done
-  assert_equal "$(agent-queue list --state queued --json | jq -r '"\(.slug) \(.tags // "")"' | sort | paste -sd,)" 'gm-22 legal-pr,gm-23 '
+  assert_equal "$(agent-queue list --state queued,held --json | jq -r '"\(.slug) \(.tags // "")"' | sort | paste -sd,)" 'gm-22 legal-pr,gm-23 '
 }
 
 @test "legal-pr: the brief runs --pr-only with compliance-counsel and parks the PR with pr_owner human" {
@@ -431,7 +431,7 @@ J
   assert_success
   grep -qF '"key":"auth unjudged"' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
   assert_equal "$(pr_lane_keys)" 'auth judged'
-  run agent-queue list --json --state queued
+  run agent-queue list --json --state queued,held
   assert_output --partial 'auth-pr'
 }
 

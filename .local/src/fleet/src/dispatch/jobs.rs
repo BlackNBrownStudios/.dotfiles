@@ -25,7 +25,7 @@ pub(crate) const OPS: &Ops = &[
     ("start-jobs", &["--dry"], 0, |c| {
         // The dispatch stage's hold starts nothing.
         if !verbs::held("dispatch") {
-            let queued = sys::queue_items(&["list", "--json", "--state", "queued"]);
+            let queued = sys::queue_items(&["list", "--json", "--state", "queued,held"]);
             for it in queued.unwrap_or_default() {
                 if *it.at("hold") == Value::Null && key_text(&it, "mode") == "job" {
                     start_job(&it, dry(c));

@@ -7,9 +7,9 @@ load 'common'
 
 # ar-10197: on 2026-12-17, 20 queued items were held on an at: days out.
 # An item with its own PR returns too: the PR stays on its returned item (ar-11992).
-# NEGATIVE CONTROLS: an at: within a day, an item with no row, a red item, an
+# An at: hours away returns as well (hc-2407, ar-12064). NEGATIVE CONTROLS: an item with no row, a red item, an
 # after-deploy step another item filed, and one whose row another live item shares stay queued.
-@test "reap: a queued item held on an at: over a day out goes back to its board row; an item with a PR returns too; a near at:, no row, red or a filed step keeps it (ar-10197)" {
+@test "reap: a queued item held on an at: goes back to its board row, however near; an item with a PR returns too; no row, red or a filed step keeps it (ar-10197)" {
   project game beta "$SANDBOX/repos/game"
   # q <slug> <row id or -> [tags]
   q() {
@@ -35,13 +35,15 @@ load 'common'
   assert_success
   grep -q "reap: held item later returned to its board row (held until $far)" "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the at: return"
   grep -q "tag --add at/.* gm-2" "$NOTES_FIXTURE/calls.log" || fail "the at: row was not gated #at/"
-  for s in later owned; do assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md)" end_reason)" returned; done
-  for s in soon norow redi step shared; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
+  # by their absence first: the fail-before check reads a missing done file as a missing piece
+  for s in later soon owned; do [ -z "$(qitem queued "$s")" ] || fail "$s stayed in the queue"; done
+  for s in later soon owned; do assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md)" end_reason)" returned; done
+  for s in norow redi step shared; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
 }
 
 
 # ar-10197: the queue holds only work that can start now, so starved trips on a held item a row could carry.
-@test "starved: a queued item with a row held over the window trips the held branch; a near at: or no row does not (ar-10197)" {
+@test "starved: a queued item with a row held over the window trips the held branch; one with no row does not (ar-10197)" {
   project game beta "$SANDBOX/repos/game"
   q() {
     agent-queue add --project game --slug "$1" "work $1" >/dev/null
@@ -49,7 +51,6 @@ load 'common'
     [ -z "${3:-}" ] || agent-queue set "$1" "tags=$3" >/dev/null
     sed -i 's/^queued: .*/queued: 2026-11-01T10:00:00Z/' "$(qitem queued "$1")"
   }
-  q soon gm-3 "at:$(date -d '+2 hours' +%Y-%m-%dT%H:00)"
   q norow - "at:2099-01-01T09:00"
   q base gm-4
   agent-queue set base open_pr=o/game#4 >/dev/null

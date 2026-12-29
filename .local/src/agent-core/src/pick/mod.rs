@@ -62,7 +62,7 @@ fn code_of(line: &[u8]) -> Option<&[u8]> {
 }
 
 /// POSIX `[[:space:]]` in the C locale: space, tab, newline, vertical tab, form feed, carriage return.
-pub(crate) fn blank(b: u8) -> bool {
+pub fn blank(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r')
 }
 

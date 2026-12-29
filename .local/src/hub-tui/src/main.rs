@@ -22,7 +22,6 @@ mod flowgates;
 mod flowline;
 mod fmt;
 mod focustab;
-mod forecast;
 mod hometab;
 mod infrapage;
 mod infratables;

@@ -53,6 +53,7 @@ pub mod fleet_switch;
 pub mod flow;
 pub mod focus;
 pub mod gateway;
+pub mod holder;
 pub mod holds;
 pub mod home;
 pub mod host_history;

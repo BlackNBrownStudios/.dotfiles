@@ -161,13 +161,13 @@ SH
   pipeline_fixture
   run "$SUBJECT" pipeline --json
   assert_success
-  # the fixture feed's totals.backlog, whatever rows it lists
+  # the fixture feed's totals.board, whatever rows it lists
   assert_equal "$(jq -c '.steps[] | select(.step == "backlog") | .wip' <<<"$output")" 2
   # NEGATIVE CONTROL: with no profile the ages cannot be read, so the step reads null, never a bare count
   run env BENCH_PROFILE= "$SUBJECT" pipeline --json
   assert_success
   assert_equal "$(jq -c '.steps[] | select(.step == "backlog") | .wip' <<<"$output")" null
-  # NEGATIVE CONTROL: a feed that carries no totals.backlog is no count either, never the rows counted here
+  # NEGATIVE CONTROL: a feed that carries no totals.board is no count either, never the rows counted here
   jq -c 'del(.totals)' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   run "$SUBJECT" pipeline --json
   assert_equal "$(jq -c '.steps[] | select(.step == "backlog") | .wip' <<<"$output")" null
@@ -466,10 +466,10 @@ pipeline_flow_fixture() {
 @test "pipeline --check held: counts what a reap step returns, an item with its own PR included, and passes one stacked after a PR, a chain with no rows (ar-10535)" {
   # r <slug> <hold> [extra json]: a queued item with a board row
   r() { item "$1" queued high "board:game:$1" "$(jq -cn --arg s "$1" --arg h "$2" --argjson x "${3:-{\}}" '{row: "game:\($s)", hold: $h} + $x')"; }
-  # NEGATIVE CONTROLS: one stacked after an item with a PR, a plan chain with no rows, a desk turn, a near at:, a running hold
+  # NEGATIVE CONTROLS: one stacked after an item with a PR, a plan chain with no rows, a desk turn, a running hold
   items_stub "$(r base '' '{"open_pr":"o/game#3"}')" "$(r stacked 'after base')" \
     "$(item p1 queued high plan:x)" "$(item p2 queued high plan:x '{"hold":"after p1"}')" "$(item p3 queued high plan:x '{"hold":"after p2"}')" \
-    "$(r desk 'hold:unity (behind c, unity-build)')" "$(r soon "at:$(date -d '+2 hours' +%Y-%m-%dT%H:00)")" \
+    "$(r desk 'hold:unity (behind c, unity-build)')" \
     "$(item run running high board:game:run '{"row":"game:run","hold":"after up"}')"
   export BENCH_ITEMS_CMD=items-stub
   run "$SUBJECT" pipeline --check held
