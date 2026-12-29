@@ -534,7 +534,8 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | pull-after | route) lease_guard "$1" && forge_ready || return 1 ;; starved | headroom | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
+    # reap off the holder runs there (holder_hop), never twice: a deploy step on the tools host failed on it (after-deploy-7260).
+    reap) lease_guard "$1" || { [ $? = 1 ] && [ -z "${FLEET_DISPATCH_HOP:-}" ] || return 1; holder_hop "$@"; return; }; forge_ready || return 1 ;; start | fill | pull-after | route) lease_guard "$1" && forge_ready || return 1 ;; starved | headroom | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
   esac
   case "${1:-}" in
     run)
