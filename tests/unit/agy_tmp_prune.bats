@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # agy's jail TMPDIR (agy/runs/tmp) is shared by every agy run on a host: harness_sandbox prunes each top-level
-# entry with nothing modified in AGY_TMP_KEEP_H hours before a run starts (harnesses/agy.sh, ar-10961).
+# entry with nothing modified in AGY_TMP_KEEP_H hours before a run starts (harnesses/agy.sh, ar-10961), and so does
+# agent-agy, the wrapper of every run fleet-dispatch starts, which never passes harness_sandbox (ar-12060).
 
 setup() {
   load '../vendor/bats-support/load'
@@ -45,4 +46,17 @@ prune() { bash -c '. "$1/.local/src/agent-run/harnesses/agy.sh" && agy_tmp_prune
   rm -rf "$T"
   run prune
   assert_success
+}
+
+@test "agent-agy prunes the jail tmp beside its log before the run: a dispatched run never passes harness_sandbox (ar-12060)" {
+  mkdir -p "$T/old" "$T/live"
+  echo x > "$T/old/f"
+  touch -d '-2 days' "$T/old/f" "$T/old"
+  run "$REPO_ROOT/.local/bin/agent-agy" run --log "$SANDBOX/runs/agy_1.jsonl" -- bash -c 'ls "$1"' _ "$T"
+  assert_success
+  # NEGATIVE CONTROL: the run's own entry, fresh, is there when the run lists the tmp
+  assert_output --partial live
+  refute_output --partial old
+  [ ! -e "$T/old" ]
+  [ -d "$T/live" ]
 }

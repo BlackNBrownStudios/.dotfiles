@@ -38,6 +38,7 @@ harness_supports() {
 # agy_tmp_prune <dir>: the jail's TMPDIR is shared by every agy run on this host and nothing else empties it: 194 MB
 # sat in it on 2026-12-20 (ar-10961). A run is capped at the harness's timeout_min (180), so an entry with nothing
 # modified in AGY_TMP_KEEP_H hours is a finished run's. An unreadable keep prunes nothing and says so on stderr.
+# Called before a run by harness_sandbox (agentctl-run) and by agent-agy (every run fleet-dispatch starts, ar-12060).
 agy_tmp_prune() {
   # mechanism: 24 h is well past the harness's 180 min run cap, a bound on a shared tmp dir; the env wins, for a test
   local e keep="${AGY_TMP_KEEP_H:-24}"
