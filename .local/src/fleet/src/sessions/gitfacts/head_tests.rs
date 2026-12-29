@@ -89,8 +89,8 @@ fn a_commit_a_blob_none_clone_lacks_reads_absent_not_lazy_fetched() {
     let url = format!("file://{src}");
     git(&src, &["clone", "-q", "--filter=blob:none", &url, &dir]);
     commit(&src, "late");
-    let late = git_out(&src, &["rev-parse", "HEAD"]).unwrap();
-    let head = git_out(&dir, &["rev-parse", "HEAD"]).unwrap();
+    let late = remote::git(&src, &["rev-parse", "HEAD"]).unwrap();
+    let head = remote::git(&dir, &["rev-parse", "HEAD"]).unwrap();
     assert!(!has_commit(&dir, &late));
     assert!(commits_among(&dir, &[&late]).is_empty());
     assert!(!is_ancestor(&dir, &head, &late));
