@@ -458,6 +458,9 @@ pub fn own_slugs(owner: &str) -> &str {
 }
 
 #[cfg(test)]
+mod cases;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
