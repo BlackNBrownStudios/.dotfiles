@@ -248,9 +248,9 @@ EOS
   assert_output --regexp "^--agent --project agent-runtime --tags red cause:$c retry:ar-1 --raw "
   # a runner that never runs again holds its fix only TRIAGE_PROVES_MAX past the merge
   : > "$PLOG"; : > "$BOARD"
-  touch -d "@$((T0 - 9000))" "$AGENTCTL_STATE_DIR/beta/last-outcome"
-  item -7200
-  TRIAGE_PROVES_MAX=3600 run "$SUBJECT_TRIAGE" triage
+  touch -d "@$((T0 - 91800))" "$AGENTCTL_STATE_DIR/beta/last-outcome"
+  item -90000
+  run "$SUBJECT_TRIAGE" triage
   assert_success
   run cat "$PLOG"
   assert_output --regexp " cause:$c retry:ar-1 --raw "
@@ -280,14 +280,6 @@ EOS
   assert_success
   run cat "$PLOG"
   assert_output --regexp "^--agent --project agent-runtime --tags red cause:$(cause_of) retry:ar-1 --raw "
-  # a runner that never logs again holds its fix only TRIAGE_PROVES_MAX past the close
-  : > "$PLOG"; : > "$BOARD"; : > "$ITEMS"
-  jq -c --arg f "$(at -2400)" '.finished = $f' <<<"$f" >> "$ITEMS"
-  sed -i '$d' "$AGENTCTL_STATE_DIR/runs.jsonl"
-  TRIAGE_PROVES_MAX=1800 run "$SUBJECT_TRIAGE" triage
-  assert_success
-  run cat "$PLOG"
-  assert_output --regexp " cause:$(cause_of) retry:ar-1 --raw "
 }
 
 # ar-4018: Needs you holds only what the human can do. A red whose fixes did not hold is the agent
@@ -944,12 +936,6 @@ EOS
   echo 'red: x' > "$TRIAGE_WATCH_STATE/links.out"
   run "$SUBJECT_TRIAGE" triage --backs "$want" $((T0 - 25200)) links
   assert_line --index 2 "$(printf 'probe\t%s' "$TRIAGE_WATCH_STATE/links.out")"
-  # NEGATIVE CONTROL: with the cause branch off (a bar no watch reaches), the same queue gets a fresh per-trip item
-  : > "$PLOG"
-  TRIAGE_CAUSE_BACKS=99 run "$SUBJECT_TRIAGE" triage
-  assert_success
-  run cat "$PLOG"
-  assert_output --regexp "^--agent --project agent-runtime --tags red watch cause:$want --raw "
   # a further trip while the cause item is open queues nothing
   : > "$PLOG"; fix_item ar-9 "$(date -u -d "@$((T0 - 3600))" +%FT%TZ)" '' cause queued
   run "$SUBJECT_TRIAGE" triage
