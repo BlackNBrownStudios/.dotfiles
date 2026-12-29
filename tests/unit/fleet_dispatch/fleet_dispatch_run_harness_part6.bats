@@ -97,6 +97,29 @@ load 'fleet_dispatch_run_harness_part2'
 }
 
 
+# ar-10896: a new fit (codex:astra, #613) never reached an item whose verdict the day's cache already held.
+@test "a lanes.yaml or harnesses.json change drops every cached verdict; an unchanged config keeps them" {
+  export MODEL_LANE_YAML="$BATS_TEST_TMPDIR/lanes.yaml"
+  printf 'lanes: [a]\n' > "$MODEL_LANE_YAML"
+  printf '{"harnesses": {}}\n' > "$HARNESSES"
+  lane_cache fix-a '{"lane": "sonnet", "by": "llm", "candidates": [{"harness": "claude", "model": "sonnet", "fit": 0}]}'
+  run lane_cached fix-a
+  assert_output --partial '"by":"llm"'
+  printf 'lanes: [a, b]\n' > "$MODEL_LANE_YAML"
+  run lane_cached fix-a
+  assert_output ''
+  lane_cache fix-a '{"lane": "sonnet", "by": "llm", "candidates": []}'
+  run lane_cached fix-a
+  assert_output --partial '"by":"llm"'
+  printf '{"harnesses": {"codex": {}}}\n' > "$HARNESSES"
+  lane_cache fix-b '{"lane": "opus", "by": "llm", "candidates": []}'
+  run lane_cached fix-a
+  assert_output ''
+  run lane_cached fix-b
+  assert_output --partial '"by":"llm"'
+}
+
+
 # The class mix as a pass sees it (plan can-we-move-our-mellow-sphinx P4): three features started
 # today, an older feature and the human's newer ask queued. The pass takes agent-queue's order.
 @test "run starts the starved class first while the mix is on: the human's ask over an older feature; off, the older one (plan P4)" {
