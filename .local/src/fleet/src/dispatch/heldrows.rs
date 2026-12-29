@@ -25,6 +25,10 @@ pub(super) const PENDING_ASK: &str = "^ask:([^ ]+) \\(pending\\)";
 /// which starts on the next release, nor a check that failed, which reads nothing.
 const PAUSE: &str = "^hold:[A-Za-z0-9._-]+ \\(since ";
 
+/// The hold of an item a `pr:` tag holds on a PR still open, as hold.rs tag_hold prints it: the row
+/// carries it as `#pr/`. Not a validate's "which <slug> reviewed", nor a PR closed unmerged.
+const OPEN_PR: &str = "^pr:[^ ]+#[0-9]+ not merged$";
+
 /// Whether the item's `after:` names the slug.
 pub(super) fn follows(it: &Value, slug: &str) -> bool {
     key_text(it, "after").split([' ', ',']).any(|a| a == slug)
@@ -70,6 +74,12 @@ fn dead_own_gate(row: &str, hold: &str) -> bool {
         && hold.contains(" never clears: ")
 }
 
+/// Whether a pending ask's item has a board row its return goes back to: its own, or the one it came
+/// from. One with none waits queued on the ask (askhome queue_on_ask, ar-10131).
+pub(super) fn row_home(it: &Value) -> bool {
+    has(it, &["row"]) || key_text(it, "from").starts_with("board:")
+}
+
 /// A queued item a board row can stand in for: it has a row (its PR, branch or salvage stay on the
 /// returned item, which the row's promote reopens), no red, validate or shaping tag (their own paths
 /// settle them, ar-10196) and no `from: item:`, since a step or a lander another item filed carries
@@ -97,6 +107,7 @@ pub struct Queue<'a> {
     takes: Ere,
     rbw: Ere,
     pause: Ere,
+    pr: Ere,
     ask: Ere,
 }
 
@@ -123,6 +134,7 @@ impl<'a> Queue<'a> {
             takes: Ere::new("^takes [^ ,]+, whose gate #[^ ]+ waits: (.+)$"),
             rbw: Ere::new("^rbw[: ][^ ]+ \\(not in rbw yet\\)$"),
             pause: Ere::new(PAUSE),
+            pr: Ere::new(OPEN_PR),
             ask: Ere::new(PENDING_ASK),
         }
     }
@@ -145,10 +157,11 @@ impl<'a> Queue<'a> {
     /// - an rbw entry the human has not added. A listing that could not be read is no such hold, so a
     ///   locked rbw moves nothing;
     /// - an agent-hold someone holds (PAUSE): the return writes `#hold/<res>` on the row, and the
-    ///   board queues it again once the hold lifts.
+    ///   board queues it again once the hold lifts;
+    /// - a `pr:` tag on a PR still open (OPEN_PR): the row waits gated `#pr/`.
     fn returnable(&self, it: &Value) -> Option<String> {
         let row = key_text(it, "row");
-        if !row_kind(it) || self.named.get(&row).is_some_and(|n| *n > 1) {
+        if !self.carriable(it) {
             return None;
         }
         let hold = key_text(it, "hold");
@@ -162,8 +175,29 @@ impl<'a> Queue<'a> {
             return Some(format!("held until {at}"));
         }
         let dead = dead_own_gate(&row, &hold);
-        let gate = self.row_gate(&hold) || self.rbw.is_match(&hold) || self.pause.is_match(&hold);
+        let gate = self.row_gate(&hold)
+            || self.rbw.is_match(&hold)
+            || self.pause.is_match(&hold)
+            || self.pr.is_match(&hold);
         (dead || gate).then_some(hold)
+    }
+
+    /// Whether a return may send the item to a row: row_kind, and no other live item names its row.
+    fn carriable(&self, it: &Value) -> bool {
+        let row = key_text(it, "row");
+        row_kind(it) && self.named.get(&row).is_none_or(|n| *n <= 1)
+    }
+
+    /// A queued item outside `with` that waits after items all in it: the return of those takes it
+    /// along, gated `#after/` on their rows (returnchain), so it never keeps them queued.
+    fn carried(&self, with: &HashSet<String>) -> Option<(&'a Value, String)> {
+        self.queued.iter().copied().find_map(|q| {
+            let deps = self.deps(&key_text(q, "hold"))?;
+            let along = !with.contains(&key_text(q, "slug"))
+                && self.carriable(q)
+                && deps.iter().all(|d| with.contains(d));
+            along.then(|| (q, format!("waits after {}", deps.join(" "))))
+        })
     }
 
     /// Whether the hold is a row's waiting gate that lasts: not an `at` within AT_NEAR_H, nor an rbw
@@ -183,17 +217,33 @@ impl<'a> Queue<'a> {
             .any(|q| !with.contains(&key_text(q, "slug")) && follows(q, slug))
     }
 
-    /// Each item the reap step returns with why: the returnable ones no item outside them follows.
+    /// Each item the reap step returns with why: the returnable ones and the followers their return
+    /// carries (carried), less any an item outside them follows, and any carried one whose leader that
+    /// drops (ar-12003: a paused phase stayed queued while the next phase waited after it).
     fn returned(&self) -> Vec<(&'a Value, String)> {
+        let slugs = |kept: &[(&Value, String)]| -> HashSet<String> {
+            kept.iter().map(|(it, _)| key_text(it, "slug")).collect()
+        };
         let mut kept: Vec<(&Value, String)> = self
             .queued
             .iter()
             .filter_map(|it| Some((*it, self.returnable(it)?)))
             .collect();
+        let own: HashSet<String> = slugs(&kept);
+        while let Some(more) = self.carried(&slugs(&kept)) {
+            kept.push(more);
+        }
         loop {
-            let with: HashSet<String> = kept.iter().map(|(it, _)| key_text(it, "slug")).collect();
+            let with = slugs(&kept);
             let before = kept.len();
-            kept.retain(|(it, _)| !self.followed(&key_text(it, "slug"), &with));
+            kept.retain(|(it, _)| {
+                let slug = key_text(it, "slug");
+                let led = own.contains(&slug)
+                    || self
+                        .deps(&key_text(it, "hold"))
+                        .is_some_and(|d| d.iter().all(|d| with.contains(d)));
+                led && !self.followed(&slug, &with)
+            });
             if kept.len() == before {
                 return kept;
             }
@@ -219,7 +269,7 @@ impl<'a> Queue<'a> {
     /// queued on its ask by design (settle_item, ar-10131).
     fn ask_carried(&self, it: &Value) -> bool {
         self.ask.is_match(&key_text(it, "hold"))
-            && (has(it, &["row"]) || key_text(it, "from").starts_with("board:"))
+            && row_home(it)
             && !self.followed(&key_text(it, "slug"), &HashSet::new())
     }
 
@@ -460,6 +510,48 @@ mod tests {
             it("a", "after base", r#"{"after":"base"}"#),
         ];
         assert!(held(&stacked).is_empty());
+    }
+
+    /// ar-12003: a `pr:` hold and a phase a follower its return carries kept queued were gated items
+    /// left queued after ar-11992.
+    #[test]
+    fn an_open_pr_and_a_followed_pause_return() {
+        let pause = "hold:ar-8003-rewrites (since 2026-12-28T15:54:28-0800 by x: paused)";
+        let items = [
+            it("pr", "pr:o/r#7109 not merged", "{}"),
+            it("lead", pause, r##"{"open_pr":"o/r#1"}"##),
+            it("next", "after lead", r#"{"after":"lead","row":"ar:n"}"#),
+            it("then", "after next", r#"{"after":"next","row":"ar:t"}"#),
+            // none of these: a validate's review, a PR closed unmerged, an item with no row
+            it("review", "pr:o/r#7 not merged, which v7 reviewed", "{}"),
+            it(
+                "closed",
+                "pr:o/r#8 closed unmerged, never releases: drop the item or set its tags without it",
+                "{}",
+            ),
+            it("adopt", "ask:k=a+b (pending)", r#"{"row":"","from":"auto:adopt"}"#),
+            it("session", pause, r#"{"row":"","from":"session"}"#),
+        ];
+        assert_eq!(roots(&items), ["pr", "lead"]);
+        // then goes back on its own, after next, a live item with a row; next goes along with lead
+        assert_eq!(held(&items), ["pr", "lead", "then", "next"]);
+    }
+
+    #[test]
+    fn a_leader_stays_queued_while_a_follower_its_return_cannot_carry_waits_on_it() {
+        let pause = "hold:x (since 2026-12-28T15:54:28-0800 by x: paused)";
+        let items = [
+            it("lead", pause, "{}"),
+            it("next", "after lead", r#"{"after":"lead","row":""}"#),
+            it("solo", pause, r#"{"row":"ar:s"}"#),
+            it(
+                "pinned",
+                "after solo other",
+                r#"{"after":"solo other","row":"ar:p"}"#,
+            ),
+            it("other", "", r##"{"row":"ar:o","open_pr":"o/r#2"}"##),
+        ];
+        assert_eq!(held(&items), Vec::<String>::new());
     }
 
     #[test]

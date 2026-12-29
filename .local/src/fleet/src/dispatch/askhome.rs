@@ -9,7 +9,7 @@
 //! T is item_ask's `<id>[=<option>[+<option>]]`.
 
 use super::closers::{tell, Did};
-use super::heldrows::{follows, PENDING_ASK};
+use super::heldrows::{follows, row_home, PENDING_ASK};
 use super::key_text;
 use super::op::{int, item, text_out, verdict, Ops};
 use super::sys::{self, TOOL};
@@ -98,21 +98,18 @@ fn ask_home(slug: &str, it: &Value, wait: &Wait, why: &str) -> Option<String> {
     Some(format!("queued on ask {ask}"))
 }
 
-/// Whether the item's board row can carry its wait on the human: it has one and no queued follower. A
+/// Whether the item's board row can carry its wait on the human: it has one (row_home) and no queued
+/// follower. A
 /// return takes every queued item `after:` it back to its row too, and a returned root reads dead to
 /// one left behind (ar-8774: P83 returned P7r, P8r and P42r with it).
 fn row_carries(it: &Value) -> bool {
-    if !has_row(it) {
+    if !row_home(it) {
         return false;
     }
     // Fail closed: no slug or an unread queue counts as followers, so the item is never returned blind.
     let slug = key_text(it, "slug");
     !slug.is_empty()
         && sys::queue_items(&QUEUED).is_some_and(|queued| !queued.iter().any(|q| follows(q, &slug)))
-}
-
-fn has_row(it: &Value) -> bool {
-    !key_text(it, "row").is_empty() || key_text(it, "from").starts_with("board:")
 }
 
 /// queue_on_ask: the one writer of a wait on an ask in the queue. The tag is the hold: dispatch starts
@@ -194,12 +191,12 @@ mod tests {
 
     #[test]
     fn a_row_carries_an_item_with_a_row_and_its_work() {
-        assert!(has_row(&v(r#"{"slug":"s","row":"p:1"}"#)));
-        assert!(has_row(&v(r#"{"slug":"s","from":"board:p:1"}"#)));
-        assert!(!has_row(&v(r#"{"slug":"s","from":"auto:red"}"#)));
+        assert!(row_home(&v(r#"{"slug":"s","row":"p:1"}"#)));
+        assert!(row_home(&v(r#"{"slug":"s","from":"board:p:1"}"#)));
+        assert!(!row_home(&v(r#"{"slug":"s","from":"auto:red"}"#)));
         // its PR, branch or salvage stays on the returned item (ar-11992)
         for kept in ["pr", "branch", "salvage"] {
-            assert!(has_row(&v(&format!(r#"{{"row":"p:1","{kept}":"x"}}"#))));
+            assert!(row_home(&v(&format!(r#"{{"row":"p:1","{kept}":"x"}}"#))));
         }
     }
 
