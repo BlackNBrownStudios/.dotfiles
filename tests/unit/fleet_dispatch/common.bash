@@ -124,10 +124,10 @@ while IFS= read -r l; do [[ ${l%%: *} != ${u//\\/\\\\} ]] || printf "%s\n" "$l";
   export DISPATCH_GATES="$REPO_ROOT/.config/fleet-dispatch/gates.tsv"
   # The tier-3 regexes the repo ships, held in the environment so a case that points DISPATCH_CLASSES at its own file keeps them.
   local t3
-  t3=$(jq -r '.tier3 | "DISPATCH_T3_SKIP=\(.skip | @sh) DISPATCH_T3_SKIP_WORDS=\(.skip_words // "" | @sh) DISPATCH_T3_OBSERVER=\(.observer | @sh)
-    DISPATCH_CLEANUP_NOT=\(.cleanup_not | @sh) DISPATCH_T3_AUTHPR=\(.authpr | @sh)"' "$REPO_ROOT/.config/fleet-dispatch/classes.json") || return
+  t3=$(jq -r '.tier3 | "DISPATCH_T3_SKIP=\(.skip | @sh) DISPATCH_T3_OBSERVER=\(.observer | @sh)
+    DISPATCH_CLEANUP_NOT=\(.cleanup_not | @sh)"' "$REPO_ROOT/.config/fleet-dispatch/classes.json") || return
   eval "$t3"
-  export DISPATCH_T3_SKIP DISPATCH_T3_SKIP_WORDS DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT DISPATCH_T3_AUTHPR
+  export DISPATCH_T3_SKIP DISPATCH_T3_OBSERVER DISPATCH_CLEANUP_NOT
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   export DISPATCH_LOADAVG="$SANDBOX/loadavg"
   # This machine's memory as `fleet-dispatch mem` reads it: 64 GiB, 60 available, no cgroups (no k3s pods, no slice cap, no sessions).
@@ -599,15 +599,14 @@ line_of() {
   [ -z "$text" ] || row_sig "$text"
 }
 
-# walk_of <row text> -> "worker|nobody|authpr" for one agent-lane row, as a walk reads it (walk.rs facts).
+# walk_of <row text> -> "worker|nobody" for one agent-lane row, as a walk reads it (walk.rs facts).
 walk_of() {
   local -a f; local holds
-  holds=$(printf '%s' "?$ROW_US$1$ROW_RS" | dispatch_store row-holds --skip "$DISPATCH_T3_SKIP" \
-    --skip-words "${DISPATCH_T3_SKIP_WORDS:-}" --cleanup-not "$DISPATCH_CLEANUP_NOT")
+  holds=$(printf '%s' "?$ROW_US$1$ROW_RS" | dispatch_store row-holds --skip "$DISPATCH_T3_SKIP" --cleanup-not "$DISPATCH_CLEANUP_NOT")
   IFS=$ROW_US read -r -a f <<<"${holds%"$ROW_RS"}"
-  IFS=$ROW_US read -r -a f <<<"$(printf '%s' "k$ROW_US$1$ROW_US${f[1]}$ROW_US${f[2]}${ROW_US}1$ROW_US\"\"$ROW_RS" |
+  IFS=$ROW_US read -r -a f <<<"$(printf '%s' "k$ROW_US$1$ROW_US${f[1]}${ROW_US}1$ROW_US\"\"$ROW_RS" |
     dispatch_store walk-facts --lane agent --file "$DISPATCH_WORKERS" --ceiling "$UNATTENDED_TIER_CEILING")"
-  echo "${f[4]}|${f[6]}|${f[7]}"
+  echo "${f[4]}|${f[6]}"
 }
 
 # verdict <project> <lane> <key> <verdict> [size] [tier] [area] -- made under the current policy for the row's current text
