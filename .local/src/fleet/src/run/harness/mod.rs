@@ -159,7 +159,7 @@ fn record(harness: &str, mut cmd: Command, fold: Option<&dyn Fn(&str) -> String>
             }
             Err(e) => {
                 eprintln!("agentctl-run: {}: {e}", cmd.get_program().to_string_lossy());
-                127
+                crate::exec_rc(&e)
             }
         };
         if signals::caught().is_some() && rc <= 128 {

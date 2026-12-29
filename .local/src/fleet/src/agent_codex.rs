@@ -6,7 +6,7 @@ use crate::{rc_of, signals, var};
 use agent_core::cmd::stdout_of;
 use agent_core::forge::remote::git;
 use agent_core::merge_proof::{env_branch, env_remote, merge_proof_ref};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
 const USAGE: &str = "agent-codex - run a queue item on the Codex CLI.
@@ -71,6 +71,12 @@ fn show_line(line: &str) -> Option<String> {
     }
 }
 
+/// One line to the pane. A closed pane (EPIPE: Rust ignores SIGPIPE, so println! would panic) is
+/// dropped, so the run still records its thread and salvages.
+fn show(line: &str) {
+    let _ = writeln!(std::io::stdout(), "{line}");
+}
+
 /// `agent-queue ARGS` with stdout shut, whether it succeeded; its stderr shows.
 fn queue_ok(args: &[&str]) -> bool {
     let mut c = Command::new("agent-queue");
@@ -96,7 +102,7 @@ fn git_ok(args: &[&str]) -> bool {
 /// is claimed on the item at once (the outcome join). codex gets no stdin, so the claim cannot eat its events.
 fn stream(args: &[String]) -> Run {
     let item = var("AGENT_QUEUE_ITEM");
-    let bin = std::env::var("CODEX_BIN").unwrap_or_else(|_| "codex".into());
+    let bin = crate::var_or("CODEX_BIN", "codex");
     let mut run = Run {
         rc: 0,
         tid: String::new(),
@@ -133,7 +139,7 @@ fn stream(args: &[String]) -> Run {
             run.tid = json::parse(line)
                 .map(|e| e.at("thread_id").text())
                 .unwrap_or_default();
-            println!("codex thread {}", run.tid);
+            show(&format!("codex thread {}", run.tid));
             if !item.is_empty() {
                 run.claimed = queue_ok(&["claim", &item, "--sid", &run.tid]);
                 if !run.claimed {
@@ -144,7 +150,7 @@ fn stream(args: &[String]) -> Run {
                 }
             }
         } else if let Some(s) = show_line(line) {
-            println!("{s}");
+            show(&s);
         }
         buf.clear();
     }
@@ -237,7 +243,10 @@ fn salvage(item: &str) {
     if !queue_ok(&["set", item, &format!("salvage={branch}@{sha}")]) {
         eprintln!("agent-codex: pushed {branch}, but could not record it on {item}");
     }
-    println!("salvaged {item} to {branch} at {}", json::head(&sha, 12));
+    show(&format!(
+        "salvaged {item} to {branch} at {}",
+        json::head(&sha, 12)
+    ));
 }
 
 /// `<branch>@<sha>` checked out in this clean worktree's own branch (another worktree may still hold

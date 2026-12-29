@@ -109,6 +109,16 @@ remote_sha() { git --git-dir="$SANDBOX/origin.git" rev-parse -q --verify "refs/h
   [ -n "$(remote_sha salvage/cx)" ] || fail "a signalled run's work was not salvaged"
 }
 
+@test "a run whose pane is closed still claims its thread and salvages its work" {
+  # stdout is a pipe whose reader is gone, so every write fails with EPIPE (a closed fd would not:
+  # Rust's stdout ignores EBADF); the run must not panic before it records and salvages
+  echo two > b
+  run python3 -c 'import os, subprocess, sys; r, w = os.pipe(); os.close(r); sys.exit(subprocess.call(sys.argv[1:], stdout=w))' "$SUBJECT" run "x"
+  assert_success
+  assert_equal "$(item sessions)" th-1
+  [ -n "$(remote_sha salvage/cx)" ] || fail "a closed pane's run was not salvaged"
+}
+
 @test "work a run already pushed to a branch of its own is recorded there, with no salvage copy" {
   echo two > b && git add b && git commit -q -m two
   git push -q origin HEAD:refs/heads/feat/menu

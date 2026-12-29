@@ -95,7 +95,14 @@ fn run(log: &str, cmd: &[String]) -> std::io::Result<i32> {
     let mut out = OpenOptions::new().append(true).open(log)?;
     let rc = match crate::spawn(&mut c) {
         Ok(mut child) => {
-            pump(child.stdout.take().expect("piped"), &mut out)?;
+            // A log write error still waits for CMD and writes what it can: the exit line is the record.
+            if let Err(e) = pump(
+                child.stdout.take().expect("piped"),
+                &mut out,
+                &mut std::io::stdout(),
+            ) {
+                eprintln!("agent-agy: {log}: {e}");
+            }
             child.wait().map_or(1, rc_of)
         }
         Err(e) => {
@@ -125,15 +132,20 @@ fn run(log: &str, cmd: &[String]) -> std::io::Result<i32> {
     Ok(rc)
 }
 
-/// CMD's stdout into the log as written, each line shown readable as it comes.
-fn pump(stdout: impl std::io::Read, out: &mut std::fs::File) -> std::io::Result<()> {
+/// CMD's stdout into the log as written, each line shown readable on `pane` as it comes.
+fn pump(
+    stdout: impl std::io::Read,
+    out: &mut impl Write,
+    pane: &mut impl Write,
+) -> std::io::Result<()> {
     let mut reader = BufReader::new(stdout);
     let mut buf = Vec::new();
     while reader.read_until(b'\n', &mut buf).is_ok_and(|n| n > 0) {
         out.write_all(&buf)?;
         let text = String::from_utf8_lossy(&buf);
+        // A closed pane (EPIPE; Rust ignores SIGPIPE) is dropped, so the log keeps its exit line.
         if let Some(s) = show_line(text.trim_end_matches('\n')) {
-            println!("{s}");
+            let _ = writeln!(pane, "{s}");
         }
         buf.clear();
     }
@@ -236,6 +248,25 @@ mod tests {
         assert!(lines[3].starts_with(r#"{"event":"exit","rc":3,"at":"#));
         assert!(!dir.join("sub/run.jsonl.stderr").exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A pane that refuses every write, as a closed one does.
+    struct Closed;
+    impl Write for Closed {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_closed_pane_still_logs_every_line() {
+        let src = "{\"event\":\"init\"}\nplain\n";
+        let mut log = Vec::new();
+        pump(src.as_bytes(), &mut log, &mut Closed).unwrap();
+        assert_eq!(String::from_utf8(log).unwrap(), src);
     }
 
     /// A dir under the temp dir with an entry last touched two days ago, `old`, and a fresh one.
