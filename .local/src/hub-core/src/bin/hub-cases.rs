@@ -157,9 +157,10 @@ fn parse_score(args: &[String]) -> Result<ScoreArgs, String> {
     Ok(o)
 }
 
-/// The repo's cause table at `flake::CAUSES_REF` in its checkout here; a table that does not
-/// parse is an error, one git cannot show there (no checkout, no such ref or file) is said and the
-/// score carries no causes.
+/// The repo's cause table at `flake::CAUSES_REF` in its checkout here. A table git says is not
+/// there (no checkout, no such ref or file: a non-zero exit) is said and the score carries no
+/// causes; git that could not run, or a table that does not parse, is an error, so a score is
+/// never written on the default bound because a read failed.
 fn causes_of(
     runner: &dyn Runner,
     registry: Option<&project_map::Registry>,
@@ -172,10 +173,12 @@ fn causes_of(
     let at = format!("{}:{rel}", flake::CAUSES_REF);
     let dir = checkout.to_string_lossy();
     let argv = ["git", "-C", &dir, "show", &at].map(String::from);
-    match runner.run(&argv) {
-        Ok(text) => flake::Causes::parse(&text, Path::new(&at)).map(Some),
-        Err(e) => {
-            eprintln!("hub-cases: {repo}: no {at} in {dir} ({e}): causes are not named");
+    match runner.output(&argv)? {
+        (0, text) => flake::Causes::parse(&text, Path::new(&at)).map(Some),
+        (code, _) => {
+            eprintln!(
+                "hub-cases: {repo}: git show {at} in {dir} exited {code} (fetch it?): causes are not named"
+            );
             Ok(None)
         }
     }
