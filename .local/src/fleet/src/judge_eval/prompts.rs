@@ -7,9 +7,10 @@
 //! where its input is built. A PROMPT file that cannot be read, or a lane with no PROMPT, is an
 //! error (exit 1), never a skipped lane.
 
-use super::{blob_sha, colon_list, expand, Confs, TOOL};
+use super::{colon_list, Confs, TOOL};
 use crate::call::say;
 use crate::ere::Ere;
+use crate::prompt::{blob_sha, expand};
 use crate::text::{cat, or_none};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -242,7 +243,7 @@ fn bodies(confs: &Confs, a: &str, errs: &mut Vec<String>) -> String {
     }
     let prompt = or_say(set, errs);
     for p in colon_list(&prompt) {
-        match expand(Path::new(&p), 0) {
+        match expand(Path::new(&p)) {
             Ok(body) => {
                 o += &format!("\n--- PROMPT {p} (sha {}) ---\n", blob_sha(&body));
                 o += &String::from_utf8_lossy(&body);
