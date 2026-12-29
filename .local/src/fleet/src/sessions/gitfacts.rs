@@ -17,6 +17,7 @@ use super::prs;
 use super::runs::{self, OpenCi};
 use crate::field;
 use crate::json::{self, Value};
+use crate::text::dash;
 use agent_core::cmd::stdout_of;
 use agent_core::files::nonempty;
 use agent_core::forge::remote::{self, url_repo};
@@ -478,15 +479,6 @@ impl Pr {
                 chain,
             },
         )
-    }
-}
-
-/// `-` for an empty cell.
-pub(super) fn dash(s: &str) -> &str {
-    if s.is_empty() {
-        "-"
-    } else {
-        s
     }
 }
 

@@ -396,6 +396,20 @@ pub fn tsv_escape(s: &str) -> String {
         .replace('\r', "\\r")
 }
 
+/// The value's text, "" for null or false.
+pub fn truthy_text(v: &Value) -> String {
+    if v.truthy() {
+        v.text()
+    } else {
+        String::new()
+    }
+}
+
+/// Each item's text.
+pub fn texts(v: &Value) -> Vec<String> {
+    v.items().iter().map(Value::text).collect()
+}
+
 /// `s` as a JSON string, null when empty (jq's `if . == "" then null end`).
 pub fn str_or_null(s: &str) -> Value {
     if s.is_empty() {

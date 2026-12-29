@@ -193,7 +193,7 @@ const ROW: Param = req("row", Kind::Target);
 /// id (`notes-cockpit:nc-160`). Checked here so a refusal names the form, not agent-queue's usage.
 fn is_board_row(v: &str) -> bool {
     v.split_once(':')
-        .is_some_and(|(board, id)| sa::is_word(board) && crate::tasks::is_row_id(id))
+        .is_some_and(|(board, id)| crate::projects::safe_name(board) && crate::tasks::is_row_id(id))
 }
 
 /// An item with no board row wired to the row that is its task (nc-160): agent-queue's `link`

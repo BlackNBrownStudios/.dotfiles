@@ -208,10 +208,6 @@ pub struct Page {
     pub chain: Chain,
 }
 
-fn short(s: &str) -> &str {
-    s.get(..7).unwrap_or(s)
-}
-
 fn is_hex(s: &str) -> bool {
     s.len() >= 7 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -626,7 +622,12 @@ fn changes(o: &Env, run: &Run) -> Changes {
             }
         ));
     };
-    let since = format!("#{} ({}, {})", prev.id, short(&prev.sha), prev.state);
+    let since = format!(
+        "#{} ({}, {})",
+        prev.id,
+        crate::run_detail::short_sha(&prev.sha),
+        prev.state
+    );
     if prev.sha == run.sha {
         return none(format!(
             "same commit as #{}: a re-run, nothing changed",
@@ -684,7 +685,7 @@ fn changes(o: &Env, run: &Run) -> Changes {
         .into_iter()
         .map(|(h, subject)| Commit {
             pr: merged_by(&h),
-            sha: short(&h).to_string(),
+            sha: crate::run_detail::short_sha(&h).to_string(),
             subject: Shown::name(&subject),
         })
         .collect();
@@ -716,7 +717,7 @@ fn changes(o: &Env, run: &Run) -> Changes {
 
 fn pick(reg: &Registry, r: &Run) -> PickRun {
     PickRun {
-        sha: short(&r.sha).to_string(),
+        sha: crate::run_detail::short_sha(&r.sha).to_string(),
         rank: reg
             .test_workflows(&r.repo)
             .iter()
@@ -1086,7 +1087,7 @@ fn chain(o: &Env, run: &Run, wf: Result<&Workflow, &str>) -> Chain {
                     None => c.note(&format!(
                         "upstream: no run of {} on {} in the ledger",
                         w.upstream.join(" or "),
-                        short(&run.sha)
+                        crate::run_detail::short_sha(&run.sha)
                     )),
                 }
             }
@@ -1176,7 +1177,7 @@ fn workflow_text(o: &Env, run: &Run) -> Result<String, String> {
     Err(format!(
         "{} at {} is not in the clone ({err})",
         run.path,
-        short(&run.sha)
+        crate::run_detail::short_sha(&run.sha)
     ))
 }
 

@@ -2,9 +2,7 @@
 //! answer to an ask only the human answers going back to them (`return`), and the sessions waiting
 //! on an ask (`sessions`).
 
-use super::answer::{
-    agent_refused, first, named_option, pending_set, record, review, session_sets,
-};
+use super::answer::{agent_refused, named_option, pending_set, record, review, session_sets};
 use super::due::Out;
 use super::reply::{agrees, not_an_answer, picked_option};
 use super::sys::Env;
@@ -56,7 +54,7 @@ pub fn settle_session(env: &Env, args: &[String]) -> Out {
         }
     }
     let full = oneline(&raw);
-    let text = first(&full, 200);
+    let text = crate::store::text::cut(&full, 200);
     let line = format!("claude_session: {owner}");
     let mine: Vec<PathBuf> = files(&env.root, Scope::All)
         .into_iter()
@@ -150,7 +148,7 @@ fn unsettled(
     sessions: usize,
 ) -> Option<String> {
     let (id, opts) = (ask.get("id"), ask.get("options"));
-    let q = first(ask.get("question"), 120);
+    let q = crate::store::text::cut(ask.get("question"), 120);
     if sessions > 1 {
         // A shared blocker ask: other sessions still wait on it, so the reply only takes this one off.
         if let Err(e) = detach(env, f, owner) {

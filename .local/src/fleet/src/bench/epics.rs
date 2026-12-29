@@ -165,10 +165,6 @@ fn num(n: f64) -> Value {
     Value::Num(n)
 }
 
-fn sv(s: &str) -> Value {
-    Value::Str(s.into())
-}
-
 /// A baseline's or a score's `<project>/<epic>`.
 fn epic_key(v: &Value) -> String {
     format!("{}/{}", v.at("project").text(), v.at("epic").text())
@@ -230,7 +226,7 @@ impl<'a> Shared<'a> {
         let act: Vec<(&Value, Item)> = i
             .items
             .iter()
-            .filter(|it| *it.at("state") != sv("done"))
+            .filter(|it| *it.at("state") != super::vals::s("done"))
             .map(|it| (it, Item::from_json(it)))
             .collect();
         let pc = plan_counts(act.iter().map(|(_, n)| n).filter(|n| keyed(n)));
@@ -335,11 +331,11 @@ fn task_of(n: &Item) -> &str {
 fn leaf_ends<'v>(s: &Shared<'v>, pname: &str, er: &[&Value]) -> Vec<Option<&'v Value>> {
     let ends = s.fc.at("ends");
     er.iter()
-        .filter(|r| *r.at("state") != sv("done"))
+        .filter(|r| *r.at("state") != super::vals::s("done"))
         .map(|r| {
             s.row_items(pname, r)
                 .iter()
-                .filter(|it| *it.at("state") != sv("done"))
+                .filter(|it| *it.at("state") != super::vals::s("done"))
                 .filter_map(|it| match it.at("slug") {
                     Value::Str(k) => Some(ends.at(k)).filter(|e| e.truthy()),
                     _ => None,
@@ -361,10 +357,10 @@ fn eta(s: &Shared, pname: &str, er: &[&Value], ep: &[Value], pace: &Value) -> (V
         .sum();
     let tail = (ends.iter().filter(|e| e.is_none()).count() as f64).max(phases);
     if sch.is_empty() && tail == 0.0 {
-        return (Value::Null, sv("no rows or plan phases filed"));
+        return (Value::Null, super::vals::s("no rows or plan phases filed"));
     }
     if tail > 0.0 && *pace == Value::Null {
-        return (Value::Null, sv("no phase pace measured yet"));
+        return (Value::Null, super::vals::s("no phase pace measured yet"));
     }
     let basis = if tail == 0.0 {
         "queue".to_string()
@@ -440,7 +436,9 @@ fn flow(p: &Value, rows: &[&Value], lv: &[(&Value, Option<String>)], eps: &[Valu
     let count = |f: &dyn Fn(&Value) -> bool| num(eps.iter().filter(|e| f(e)).count() as f64);
     let open_decide = rows
         .iter()
-        .filter(|r| *r.at("kind") == sv("decide") && *r.at("state") != sv("done"))
+        .filter(|r| {
+            *r.at("kind") == super::vals::s("decide") && *r.at("state") != super::vals::s("done")
+        })
         .count();
     let linked = lv.iter().filter(|(_, e)| e.is_some()).count();
     Value::obj(vec![
@@ -449,8 +447,14 @@ fn flow(p: &Value, rows: &[&Value], lv: &[(&Value, Option<String>)], eps: &[Valu
         ("plans", num(eps.iter().map(|e| e.at("plans").len()).sum())),
         ("epics", num(eps.len() as f64)),
         ("rows", num(linked as f64)),
-        ("landed", count(&|e| *e.at("step") == sv("landed"))),
-        ("verified", count(&|e| *e.at("step") == sv("verified"))),
+        (
+            "landed",
+            count(&|e| *e.at("step") == super::vals::s("landed")),
+        ),
+        (
+            "verified",
+            count(&|e| *e.at("step") == super::vals::s("verified")),
+        ),
     ])
 }
 
@@ -468,7 +472,10 @@ fn accuracy(s: &Shared, name: &Value) -> Value {
             "median_ratio",
             json::median(ps.iter().map(|x| x.at("ratio")).collect()),
         ),
-        ("on_time", n_of(&|x| *x.at("verdict") == sv("ahead"))),
+        (
+            "on_time",
+            n_of(&|x| *x.at("verdict") == super::vals::s("ahead")),
+        ),
         ("within_slow", n_of(&|x| x.at("within_slow").truthy())),
     ])
 }
@@ -514,7 +521,7 @@ fn project(s: &Shared, p: &Value) -> Value {
         .collect();
     let loose = lv
         .iter()
-        .filter(|(r, e)| e.is_none() && *r.at("state") != sv("done"))
+        .filter(|(r, e)| e.is_none() && *r.at("state") != super::vals::s("done"))
         .map(|(r, _)| r.at("id").clone());
     let unlinked = Value::obj(vec![
         ("rows", Value::Arr(loose.collect())),
@@ -557,7 +564,7 @@ fn epic_plans(s: &Shared, e: &Value) -> Vec<Value> {
             let ph = pl.at("phases").items();
             let open: Vec<Value> = ph
                 .iter()
-                .filter(|x| *x.at("state") == sv("open"))
+                .filter(|x| *x.at("state") == super::vals::s("open"))
                 .map(|x| x.at("name").clone())
                 .collect();
             Value::obj(vec![
@@ -581,7 +588,7 @@ fn leaves_landed(e: &Value) -> bool {
 
 /// The step an epic stands at, from verified down to a bare epic.
 fn step(e: &Value, state: &str, er: &[&Value], ep: &[Value], brief: &Value) -> Value {
-    sv(if state == "closed" && e.at("verified").truthy() {
+    super::vals::s(if state == "closed" && e.at("verified").truthy() {
         "verified"
     } else if state == "closed" || leaves_landed(e) {
         "landed"
@@ -603,7 +610,7 @@ fn track(t: i64, b: Option<&Value>, eta: &Value) -> Value {
         Some(b) if *eta != Value::Null => {
             let late = json::cmp(&num(t as f64), b.at("p50")).is_gt()
                 || json::cmp(eta.at("p50"), b.at("slow")).is_gt();
-            sv(if late { "behind" } else { "on track" })
+            super::vals::s(if late { "behind" } else { "on track" })
         }
         _ => Value::Null,
     }
@@ -637,7 +644,7 @@ fn epic_prs(er: &[&Value], ei: &[Value]) -> Value {
             v => v.text(),
         };
         if !t.is_empty() {
-            prs.extend(t.split(' ').map(sv));
+            prs.extend(t.split(' ').map(super::vals::s));
         }
     }
     Value::Arr(json::unique(prs))
@@ -685,9 +692,9 @@ fn epic(
     Value::obj(vec![
         ("id", e.at("id").clone()),
         ("title", e.at("title").clone()),
-        ("system", e.or("system", &sv("")).clone()),
+        ("system", e.or("system", &super::vals::s("")).clone()),
         ("version", e.at("version").clone()),
-        ("state", sv(state)),
+        ("state", super::vals::s(state)),
         ("verified", e.at("verified").clone()),
         ("proof", e.at("proof").clone()),
         ("open", e.at("open").clone()),

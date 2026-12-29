@@ -10,6 +10,7 @@ use super::ledger::die;
 use super::sys::{self, cmd};
 use crate::env_set;
 use crate::json::{count as num, str_or_null, Value};
+use crate::text::records;
 use agent_core::settings::{Paths, Settings};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -196,11 +197,11 @@ impl Reader {
             .iter()
             .filter(|(_, l)| l.starts_with("unhandled: "))
             .count();
-        let streak = split_lines(&sys::slurp(&self.file(".unhandled")))
+        let streak = records(&sys::slurp(&self.file(".unhandled")))
             .map(|l| awk_num(l.split('\t').nth(1).unwrap_or("")))
             .fold(0.0, f64::max);
         let cut = f_hm(now - 86_400);
-        let passes_24h = split_lines(&passes)
+        let passes_24h = records(&passes)
             .filter(|l| !l.is_empty() && l.split('\t').next().unwrap_or("") >= cut.as_str())
             .count();
         let start = pstart.or(lstart);
@@ -333,7 +334,7 @@ impl Reader {
                 show(s.at("attach"))
             );
         }
-        for l in split_lines(&sys::slurp(&self.file(".due"))).take(5) {
+        for l in records(&sys::slurp(&self.file(".due"))).take(5) {
             out += cut4(l);
             out.push('\n');
         }
@@ -356,7 +357,7 @@ impl Reader {
         } else if tsv.is_empty() {
             return "no passes yet: the runner starts one when something is due (agentctl status shepherd)\n".into();
         }
-        let rows: Vec<&str> = split_lines(&tsv).collect();
+        let rows: Vec<&str> = records(&tsv).collect();
         for l in rows.iter().rev().take(n) {
             out += l;
             out.push('\n');
@@ -374,22 +375,14 @@ fn head8(s: &str) -> String {
     s.chars().take(8).collect()
 }
 
-/// The text's lines, as a line-reading tool sees them: a last line without its newline counts.
-fn split_lines(text: &str) -> impl Iterator<Item = &str> {
-    text.strip_suffix('\n')
-        .unwrap_or(text)
-        .split('\n')
-        .filter(move |_| !text.is_empty())
-}
-
 /// `grep -c .`: the lines with anything on them.
 fn lines(text: &str) -> usize {
-    split_lines(text).filter(|l| !l.is_empty()).count()
+    records(text).filter(|l| !l.is_empty()).count()
 }
 
 /// `tail -n 1`.
 fn last_line(text: &str) -> &str {
-    split_lines(text).last().unwrap_or("")
+    records(text).last().unwrap_or("")
 }
 
 /// `cut -f4`: the fourth tab field, the whole line when it has no tab.
@@ -403,7 +396,7 @@ pub(super) fn cut4(l: &str) -> &str {
 
 /// Each `.due` row with something on it as its first-seen epoch (0 when it has none) and its line.
 fn due_rows(text: &str) -> Vec<(f64, &str)> {
-    split_lines(text)
+    records(text)
         .filter(|l| !l.is_empty())
         .map(|l| (l.split('\t').nth(2).map_or(0.0, awk_num), cut4(l)))
         .collect()
@@ -496,7 +489,7 @@ fn awk_num(s: &str) -> f64 {
 fn log_verbs(log: &str, now: i64) -> Vec<String> {
     let (to, from) = (md_hm(now), md_hm(now - 86_400));
     let d = |c: u8| c.is_ascii_digit();
-    split_lines(log)
+    records(log)
         .filter_map(|l| {
             let b = l.as_bytes();
             let ok = b.len() >= 19

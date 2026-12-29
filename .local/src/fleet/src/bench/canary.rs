@@ -5,7 +5,7 @@
 use super::kpi::{self, graded, put, ratio, Canary, Obj};
 use super::models;
 use super::reds::key;
-use super::vals::{cnt, entry_key, items, round1, round2, s};
+use super::vals::{cnt, entry_key, items, opt, round1, round2, s};
 use crate::json::{self, or_dash, Value};
 use std::collections::HashMap;
 
@@ -464,9 +464,9 @@ impl Lanes<'_> {
             "same_tasks",
             if isbase { Value::Null } else { Value::Num(ns) },
         );
-        put(o, "pass_rate_same", num(ps.map(round2)));
+        put(o, "pass_rate_same", opt(ps.map(round2)));
         put(o, "pass_same_ci", pci.clone());
-        put(o, "claude_pass_rate_same", num(cs.map(round2)));
+        put(o, "claude_pass_rate_same", opt(cs.map(round2)));
         put(o, "claude_same_ci", cci.clone());
         put(o, "vs_claude", vs_ci(&pci, &cci));
     }
@@ -487,25 +487,20 @@ impl Lanes<'_> {
         let joined = rs.iter().filter(|o| o.is_some_and(Value::truthy)).count();
         put(o, "joined", Value::Num(joined as f64));
         let min = per(|o| o.at("duration_s")).map(|m| round1(m / 60.0));
-        put(o, "min_per_run", num(min));
+        put(o, "min_per_run", opt(min));
         let turns = per(|o| o.at("activity").at("api_messages")).map(round1);
-        put(o, "turns_per_run", num(turns));
+        put(o, "turns_per_run", opt(turns));
         put(
             o,
             "cost_per_run",
-            num(per(|o| o.at("cost_usd")).map(round1)),
+            opt(per(|o| o.at("cost_usd")).map(round1)),
         );
         put(
             o,
             "tokens_per_run",
-            num(per(|o| o.at("tokens_total")).map(f64::round)),
+            opt(per(|o| o.at("tokens_total")).map(f64::round)),
         );
     }
-}
-
-/// A mean or rate, null for none.
-fn num(x: Option<f64>) -> Value {
-    x.map_or(Value::Null, Value::Num)
 }
 
 /// The entry's `lane_label`: a canary lane as list and scorecard print it.
