@@ -783,11 +783,11 @@ git_spy() {
   printf '#!/bin/sh\nprintf "systemd-run %%s\\n" "$*" >>"%s/scope.log"\ncase "$1" in true) exit 0;; esac\nwhile :; do case "$1" in -p) shift 2;; --*) shift;; *) break;; esac; done\nexec "$@"\n' "$SANDBOX" >"$SANDBOX/bin/systemd-run"
   chmod +x "$SANDBOX/bin/cargo" "$SANDBOX/bin/nproc" "$SANDBOX/bin/choom" "$SANDBOX/bin/systemd-run"
   python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$XDG_RUNTIME_DIR/bus"
-  # 8 CPUs would give 4 jobs; 6000 MiB of budget holds 2 jobs of 2800.
-  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run "$PULL" --now "$PUB"
+  # 8 CPUs would give 4 jobs; 6400 MiB of budget holds 2 jobs of 3111.
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run "$PULL" --now "$PUB"
   assert_success
   assert_equal "$(head -n 1 "$SANDBOX/cargo.env")" jobs=2
-  run grep -c 'systemd-run --user --scope --quiet --collect -p MemoryMax=6000M -p MemorySwapMax=0 ' "$SANDBOX/scope.log"
+  run grep -c 'systemd-run --user --scope --quiet --collect -p MemoryMax=6400M -p MemorySwapMax=0 ' "$SANDBOX/scope.log"
   assert_output 1
   run grep -c 'choom -n 1000 -- ' "$SANDBOX/scope.log"
   assert_output --regexp '^[1-9]'
@@ -799,7 +799,7 @@ git_spy() {
   rm "$SANDBOX/cargo.env" "$SANDBOX/scope.log"
   mkdir -p "$FLEET_CAP_DROPIN_DIR/app-agentctl.slice.d"
   printf '[Slice]\nAllowedCPUs=2-3\n' >"$FLEET_CAP_DROPIN_DIR/app-agentctl.slice.d/50-agent-cpus.conf"
-  DOTFILES_AUTOPULL_BUILD_MEM_MB=6000 run "$PULL" --now "$PUB"
+  DOTFILES_AUTOPULL_BUILD_MEM_MB=6400 run "$PULL" --now "$PUB"
   assert_success
   run grep -c -- '-p MemorySwapMax=0 -p AllowedCPUs=2-3 ' "$SANDBOX/scope.log"
   assert_output 1

@@ -13,7 +13,7 @@
 # skipped. A write to a plan file, an edit manual mode denies and a check that could not read the queue do
 # not use up the one telling, since none of them is the session starting its work.
 # Warns, never denies: the message is PreToolUse's hookSpecificOutput.additionalContext on stdout, and
-# every error exits 0 with nothing printed. `settings set hook.item-first-edit.MODE off` turns it off.
+# every error exits 0 with nothing printed.
 
 set -uo pipefail
 
@@ -35,7 +35,6 @@ mark="$state/$sid"
 [ "$(jq -r '.permission_mode // empty' <<<"$payload" 2>/dev/null)" != default ] || exit 0
 
 here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.."
-[ "$(agent-core settings hook-mode item-first-edit 2>/dev/null || echo deny)" != off ] || exit 0
 # shellcheck source=/dev/null
 . "$here/.local/lib/caller.sh" 2>/dev/null || exit 0
 command -v agent-queue >/dev/null 2>&1 || exit 0
