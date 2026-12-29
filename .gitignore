@@ -52,26 +52,9 @@ Media/Music
 
 .config/nvim/lazy-lock.json
 
-# Windsurf - ignore everything except settings
-.config/Windsurf/*
-!.config/Windsurf/User/
-.config/Windsurf/User/*
-!.config/Windsurf/User/settings.json
 
 .config/Code/*
 
-.codeium/*
-!.codeium/windsurf/
-.codeium/windsurf/cascade
-.codeium/windsurf/implicit
-.codeium/windsurf/installation_id
-.codeium/windsurf/codemaps/
-!.codeium/windsurf/mcp_config.json
-!.codeium/windsurf/user_settings.pb
-
-.cursor/*
-!.cursor/mcp.json
-!.cursor/user_settings.pb
 
 # Claude Code - DEFAULT-DENY. The personal agent brain (CLAUDE.md, client/infra
 # skills, kb-*/release agents) lives in the private overlay ~/.dotfiles-private.

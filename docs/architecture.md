@@ -11,12 +11,9 @@ This is a stow repo: its tree mirrors `$HOME`, so the table documents the home t
 | `.local/` | `bin/` commands on PATH, `lib/` shared shell and Python, `src/` tool sources and the cross-repo docs, `share/` |
 | `.config/` | Per-tool config deployed to `~/.config` |
 | `.claude/` | Claude Code skills, agents, hooks and path-scoped rules (`.claude/rules` is not stowed) |
-| `.codeium/` | Windsurf config |
-| `.cursor/` | Cursor MCP config |
 | `.aws/` | AWS CLI config (no credentials) |
 | `.termux/` | Termux config for the phone |
 | `.fonts/` | Bundled font files, left out of stow; `install_fonts` downloads its Nerd Fonts to `~/.local/share/fonts` on its own |
-| `.bin/` | One command kept off `.local/bin` (`sysz`) |
 | `.githooks/` | The pre-commit leak scan and its token list |
 | `.agent-land/` | What `kblab land merge` reads for this repo: the steps it queues after a merge (`after-merge`) and the checks `--outage` runs in place of CI (`outage`) |
 | `.github/` | CI workflows |

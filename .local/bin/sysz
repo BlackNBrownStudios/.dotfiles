@@ -70,7 +70,13 @@ Some units are colored based on state:
   green       active
   red         failed
   yellow      not-found
+EOF
+  _sysz_help_examples
+  exit 0
+}
 
+_sysz_help_examples() {
+  cat >&2 <<EOF
 Examples:
   $PROG -u                      User units
   $PROG --sys -s active          Active system units
@@ -84,8 +90,6 @@ Examples with commands:
   $PROG --sys -s active stop    Stop an active system unit
   $PROG -u --state failed r    Restart failed user units
 EOF
-
-  exit 0
 }
 
 _sysz_run() {
