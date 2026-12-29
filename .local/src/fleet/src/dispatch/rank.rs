@@ -78,16 +78,6 @@ impl Regs {
     }
 }
 
-/// Days since 1970-01-01 of the civil date, `d` past the month's end carrying on into the next
-/// month as `timegm` does for jq's `fromdateiso8601`.
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let doy = (153 * ((m + 9) % 12) + 2) / 5;
-    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468 + d - 1
-}
-
 /// jq's `"\($s)T00:00:00Z" | fromdateiso8601` in days: strptime takes a year of up to four digits, a
 /// month of 1 to 12 and a day of 1 to 31 (not checked against the month), and nothing else.
 fn day0(s: &str) -> Option<i64> {
@@ -102,7 +92,11 @@ fn day0(s: &str) -> Option<i64> {
     if it.next().is_some() {
         return None;
     }
-    Some(days_from_civil(part(y, 4, 0, 9999)?, part(m, 2, 1, 12)?, 1) + part(d, 2, 1, 31)? - 1)
+    Some(
+        agent_core::days_from_civil(part(y, 4, 0, 9999)?, part(m, 2, 1, 12)?, 1)
+            + part(d, 2, 1, 31)?
+            - 1,
+    )
 }
 
 /// Days from today to a row's `#<tag>MMDD` this year (jq's `offset`), none for a row with no such

@@ -71,11 +71,15 @@ fn runner_name(s: &str) -> bool {
 
 /// The runner's unit is active, starting or stopping (its stop report still runs).
 fn unit_live(name: &str) -> bool {
-    let unit = format!("agentctl@{name}.service");
     matches!(
-        unit_property(&unit, "ActiveState").as_str(),
+        unit_property(&runner_unit(name), "ActiveState").as_str(),
         "active" | "activating" | "reloading" | "deactivating"
     )
+}
+
+/// The systemd unit agentctl runs runner `name` in.
+fn runner_unit(name: &str) -> String {
+    format!("agentctl@{name}.service")
 }
 
 /// Close a job item in state `from` with its words; the note is what a reader sees first. False when
@@ -263,17 +267,17 @@ fn run_output(dir: &Path, runner: &str, r: &Run) -> String {
 /// fails again after its earlier -fix closed ok is a new fault, and a refused add would leave it with
 /// no owner (ar-10948). Once the item is filed, `filed_run` (the runner's fail_filed and the run's finish)
 /// gets "<finish> <item>", so agentctl liveness leaves that run's FAILED to the item (_fail_filed,
-/// ar-2940); a run with no record has none, and its FAILED still pages.
+/// ar-2940); a run with no record has none, and its FAILED still pages. True once that record is on file.
 fn file_session(
     it: &Value,
     runner: &str,
     ended: &str,
     output: impl FnOnce() -> String,
     filed_run: Option<(PathBuf, i64)>,
-) {
+) -> bool {
     let conf = std::fs::read_to_string(runner_conf(runner)).unwrap_or_default();
     if !conf.lines().any(opens_session) {
-        return;
+        return false;
     }
     let JobFix {
         project,
@@ -299,9 +303,10 @@ fn file_session(
     add.extend(["--", &task]);
     let filed = sys::queue(&add).env("AGENT_QUEUE_START", "0").run().rc == 0;
     if !filed {
-        return sys::logline(&format!(
+        sys::logline(&format!(
             "reaped job {slug}: failed, and filing its session item {fix} was refused; file it by hand"
         ));
+        return false;
     }
     sys::logline(&format!(
         "reaped job {slug}: failed, filed {fix} for a session with its output"
@@ -311,6 +316,31 @@ fn file_session(
     if !recorded {
         sys::logline(&format!("reaped job {slug}: no fail_filed recorded for {runner}'s run, so fleet-liveness still pages a FAILED"));
     }
+    recorded
+}
+
+/// Reset the failed state of `runner`'s unit, which a recorded session item now owns: triage files a
+/// fix(unit) row for any failed unit, so one failed step was two reds (ar-11926). The run, its verdict
+/// and its journal keep the failure; only the unit's second copy of it goes.
+fn reset_owned_unit(slug: &str, runner: &str) {
+    let unit = runner_unit(runner);
+    if !run(
+        &["systemctl", "--user", "reset-failed", unit.as_str()],
+        &Opt::quiet(),
+    )
+    .ok()
+    {
+        sys::logline(&format!("reaped job {slug}: reset-failed {unit} failed, so triage still files a fix(unit) row for it"));
+    }
+}
+
+/// Whether `ledger` holds a run of `runner` that started after `at`: a later run's failure is not the
+/// filed one's, so its unit state is left for triage.
+fn ran_after(ledger: &str, runner: &str, at: i64) -> bool {
+    ledger.lines().filter_map(json::parse).any(|r| {
+        *r.at("name") == Value::Str(runner.into())
+            && r.at("started").as_f64().is_some_and(|s| s > at as f64)
+    })
 }
 
 /// The conf line `JOB_FAIL=session`, quoted or bare, with nothing after it.
@@ -347,7 +377,13 @@ fn reap_job(it: &Value, grace: i64) {
             let status = if ok { "ok" } else { "failed" };
             if close(&slug, status, &note, "running", name) && !ok {
                 let filed_run = r.finished.map(|at| (dir.join(name).join("fail_filed"), at));
-                file_session(it, name, &r.word, || run_output(&dir, name, &r), filed_run);
+                let finished = r.finished;
+                let owned =
+                    file_session(it, name, &r.word, || run_output(&dir, name, &r), filed_run);
+                let ledger = String::from_utf8_lossy(&ledger);
+                if owned && finished.is_some_and(|at| !ran_after(&ledger, name, at)) {
+                    reset_owned_unit(&slug, name);
+                }
             }
         }
         None if clock::now() - since >= grace && !unit_live(name) => {
@@ -364,6 +400,22 @@ fn reap_job(it: &Value, grace: i64) {
 mod tests {
     use super::*;
     use crate::test_util::Scratch;
+
+    #[test]
+    fn ran_after_sees_only_a_later_start_of_the_same_runner() {
+        let ledger = concat!(
+            r#"{"name":"deploy-step","started":100,"finished":110}"#,
+            "\n",
+            r#"{"name":"other","started":200,"finished":210}"#,
+            "\n",
+        );
+        assert!(!ran_after(ledger, "deploy-step", 110));
+        assert!(ran_after(ledger, "deploy-step", 90));
+        assert!(
+            !ran_after(ledger, "deploy-step", 150),
+            "another runner's later run is not this one's"
+        );
+    }
 
     #[test]
     fn finished_run_takes_the_first_run_of_the_runner_since_the_start() {

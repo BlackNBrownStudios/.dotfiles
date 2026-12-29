@@ -22,19 +22,6 @@ fn optional(x: &str) -> Value {
         Value::Str(x.into())
     }
 }
-pub(super) fn median(v: &[f64]) -> Option<f64> {
-    if v.is_empty() {
-        return None;
-    }
-    let mut x = v.to_vec();
-    x.sort_by(f64::total_cmp);
-    let k = x.len() / 2;
-    Some(if x.len().is_multiple_of(2) {
-        (x[k - 1] + x[k]) / 2.0
-    } else {
-        x[k]
-    })
-}
 fn ordered(v: &Value, key: &str) -> Value {
     let mut rows = members(v).to_vec();
     rows.sort_by(|(a, x), (b, y)| y.at(key).f().total_cmp(&x.at(key).f()).then(a.cmp(b)));
@@ -120,7 +107,10 @@ fn first_context(v: &Value, origins: &BTreeMap<String, Vec<f64>>) -> Value {
                 k.clone(),
                 obj(vec![
                     ("sessions", json::count(v.len())),
-                    ("median", Value::Num(median(v).unwrap_or(0.0).trunc())),
+                    (
+                        "median",
+                        Value::Num(agent_core::median(v).unwrap_or(0.0).trunc()),
+                    ),
                 ]),
             )
         })
@@ -136,7 +126,7 @@ fn first_context(v: &Value, origins: &BTreeMap<String, Vec<f64>>) -> Value {
         ("p10", q(0.1)),
         (
             "median",
-            median(&values)
+            agent_core::median(&values)
                 .map(|v| Value::Num(v.trunc()))
                 .unwrap_or(Value::Null),
         ),
@@ -144,29 +134,12 @@ fn first_context(v: &Value, origins: &BTreeMap<String, Vec<f64>>) -> Value {
         ("by_origin", Value::Obj(rows)),
     ])
 }
-fn fleet_hand(entry: &Value, first: &Value) -> bool {
-    let entry = text(entry);
-    let first = text(first);
-    let command = first
-        .trim_start()
-        .strip_prefix("<command-message>")
-        .and_then(|s| {
-            s.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_' && c != ':')
-                .next()
-        })
-        .unwrap_or("");
-    let task = first.lines().any(|line| {
-        !line.starts_with(char::is_whitespace)
-            && agent_core::prefixes::typed_kind(line) == Some("task")
-    });
-    entry == "sdk-cli" || matches!(command, "fleet-lead" | "fleet-overseer" | "one-shot") || task
-}
 fn hand_to_compact(acc: &Value, start: f64, end: f64) -> Value {
     let (mut sessions, mut continued) = (0usize, 0usize);
     let (mut prompts, mut responses) = (Vec::new(), Vec::new());
     for (path, v) in members(acc.at("h2c")) {
         let row = v.items();
-        if row.len() < 6 || path.contains("/subagents/") {
+        if row.len() < 5 || path.contains("/subagents/") {
             continue;
         }
         let sid = std::path::Path::new(path)
@@ -176,7 +149,7 @@ fn hand_to_compact(acc: &Value, start: f64, end: f64) -> Value {
         if acc.at("meta").get(sid).is_none() {
             continue;
         }
-        if fleet_hand(&row[4], &row[5]) {
+        if row[4] == Value::Bool(true) {
             continue;
         }
         if row[3] == Value::Bool(true) {
@@ -192,7 +165,7 @@ fn hand_to_compact(acc: &Value, start: f64, end: f64) -> Value {
     prompts.sort_by(f64::total_cmp);
     responses.sort_by(f64::total_cmp);
     let med = |v: &Vec<f64>| {
-        median(v)
+        agent_core::median(v)
             .map(|x| {
                 if v.len().is_multiple_of(2) {
                     rounded(x, 1)
@@ -1107,7 +1080,7 @@ mod tests {
     }
     #[test]
     fn hand_compaction_excludes_continuations_and_fleet_tasks() {
-        let acc = json::parse(r#"{"meta":{"a":[],"b":[],"c":[]},"h2c":{"/p/a.jsonl":[3,4,50,false,"cli","hello"],"/p/b.jsonl":[9,9,50,true,"cli","hello"],"/p/c.jsonl":[9,9,50,false,"sdk-cli","hello"]}}"#).unwrap();
+        let acc = json::parse(r#"{"meta":{"a":[],"b":[],"c":[]},"h2c":{"/p/a.jsonl":[3,4,50,false,false],"/p/b.jsonl":[9,9,50,true,false],"/p/c.jsonl":[9,9,50,false,true]}}"#).unwrap();
         let h = hand_to_compact(&acc, 0.0, 100.0);
         assert_eq!(h.at("sessions"), &Value::Num(1.0));
         assert_eq!(h.at("continued"), &Value::Num(1.0));

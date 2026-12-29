@@ -85,7 +85,7 @@ Sync is event-driven by a Forgejo push webhook -> in-cluster `notes-sync-bridge`
 
 | Command | What it does |
 |---|---|
-| `notes today` | Idempotent daily note. Carries **Priority** forward (stamped with the `#c1026` created tag); rolls unfinished **Focus** into the carryover backlog; drops checked/empty items; links refs; appends the backlog footer. The `today` alias runs this + opens nvim. |
+| `notes today` | Idempotent daily note. Carries unfinished **Focus** forward (stamped with the `#c1026` created tag), a task due past the lead window out to `schedule.md`; surfaces schedule lines that fire today; drops checked/empty items; links refs; appends the backlog footer. The `today` alias runs this + opens nvim. |
 | `notes path` | Print today's note path (profile-aware). |
 | `notes link-refs` | Rebuild today's refs index and link it from `## Refs` (idempotent). |
 | `notes report add\|list\|read` | The one writer and reader of reports in `inbox/<date>/` (also `archive`, the nightly mover, and `migrate`; filing one: `inbox-report`; contract: notes-cli README, Reports). |

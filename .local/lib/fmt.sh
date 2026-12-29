@@ -33,3 +33,4 @@ json_esc() { local v="${1//\\/\\\\}"; printf '%s' "${v//\"/\\\"}"; }
 oneline() { printf '%s' "$1" | tr '\n\t' '  ' | sed -E 's/  +/ /g; s/^ +//; s/ +$//'; }
 field() { sed -n "/^$2: /{s///p;q;}" "$1" 2>/dev/null; }
 uri_enc() { jq -rn --arg s "$1" '$s|@uri'; }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: views

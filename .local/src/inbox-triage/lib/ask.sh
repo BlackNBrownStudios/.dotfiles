@@ -540,3 +540,4 @@ row_types() {
   say "notes row types failed (an old notes? notes-bootstrap --build-only)"
   proof_why "notes row types failed"; return 1
 }
+# Rust or bash: Rust, notes-cli: the router parses and files board lines, which notes-cli owns, and repeats that parse in jq | carried by: outbox: inbox-triage asks and backlog passes in Rust | system: notes

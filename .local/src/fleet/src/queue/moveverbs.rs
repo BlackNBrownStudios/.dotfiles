@@ -746,6 +746,45 @@ fn lane_outcome(
     Some((o.to_string(), c, why))
 }
 
+/// What a done ok close files on the trainee's run (`trainee_run`, lanepick's stamp) when the item's
+/// `review_fix` records that the batch review approved its diff (none or small): ok, cause close, as
+/// the diff the trainee made is what landed. The approved diff's lander is a later Claude start whose
+/// own run replaced lane_run, and the land requeue between filed the trainee's run unrated, so the
+/// close is the one point that knows the diff landed (ar-11913). A reject leaves review_fix empty, so a
+/// row Claude redid never rates the trainee ok; a close that already rates the trainee's run as its
+/// lane_run, or an end that rates nothing (landed_by_other), files nothing here.
+fn trainee_outcome(
+    ends: &Ends,
+    trainee_run: &str,
+    run: &str,
+    to: &str,
+    status: &str,
+    end: &str,
+    review_fix: &str,
+) -> Option<(String, String, String)> {
+    if trainee_run == run || !matches!(review_fix, "none" | "small") {
+        return None;
+    }
+    lane_outcome(ends, trainee_run, "review", to, status, end, "", "", "")
+        .filter(|(o, _, _)| o == "ok")
+}
+
+/// File an outcome on a model-lane run; a failure is said on stderr and never fails the move.
+fn file_lane(run: &str, o: &str, c: &str, why: &str) {
+    let mut cmd = Command::new("model-lane");
+    cmd.args(["outcome", run, o]);
+    if !why.is_empty() {
+        cmd.args(["--why", why]);
+    }
+    cmd.args(["--cause", c]);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if !crate::status(&mut cmd).is_ok_and(|st| st.success()) {
+        eprintln!("agent-queue: model-lane outcome {run} {o} --cause {c} failed");
+    }
+}
+
 /// After the lock is gone: the item read where it is now (it may have moved on), the "from -> to" line, its
 /// lane run's outcome filed with model-lane (an error never fails the move), and its board row's section
 /// following it: Now while it runs, Next up once back in the queue; review keeps the mark, as the item
@@ -768,22 +807,20 @@ pub(super) fn report(s: &Setting, m: &Move, mv: &Moved, ends: &Ends) -> PathBuf 
         &store::field(&dest, "from"),
     );
     if let Some((o, c, why)) = filed {
-        let mut cmd = Command::new("model-lane");
-        cmd.args(["outcome", &mv.run, &o]);
-        if !why.is_empty() {
-            cmd.args(["--why", &why]);
-        }
-        cmd.args(["--cause", &c]);
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let ok = crate::status(&mut cmd).is_ok_and(|st| st.success());
-        if !ok {
-            eprintln!(
-                "agent-queue: model-lane outcome {} {o} --cause {c} failed",
-                mv.run
-            );
-        }
+        file_lane(&mv.run, &o, &c, &why);
+    }
+    let trainee_run = store::field(&dest, "trainee_run");
+    let approved = trainee_outcome(
+        ends,
+        &trainee_run,
+        &mv.run,
+        &m.to,
+        &m.status,
+        &mv.end,
+        &store::field(&dest, "review_fix"),
+    );
+    if let Some((o, c, why)) = approved {
+        file_lane(&trainee_run, &o, &c, &why);
     }
     let verb = match m.to.as_str() {
         "running" => "run",
@@ -1229,6 +1266,30 @@ mod tests {
         assert_eq!(of("queued", "running", "", "", "", ""), None);
         assert_eq!(of("running", "review", "", "handoff", "", ""), None);
         assert_eq!(of("queued", "queued", "", "", "", ""), None);
+    }
+
+    // ar-11913: an approved diff landed by a later Claude start rates the trainee's run ok as well.
+    #[test]
+    fn an_approved_trainee_diff_that_lands_rates_the_trainee_run_ok() {
+        let e = ends();
+        let of = |trainee: &str, to: &str, st: &str, end: &str, fix: &str| {
+            trainee_outcome(&e, trainee, "c1", to, st, end, fix)
+        };
+        let ok = Some(("ok".to_string(), "close".to_string(), String::new()));
+        assert_eq!(of("t1", "done", "ok", "", "none"), ok);
+        assert_eq!(of("t1", "done", "ok", "", "small"), ok);
+        // a reject (no review_fix), no trainee run, or the close's own run: nothing more to file
+        assert_eq!(of("t1", "done", "ok", "", ""), None);
+        assert_eq!(of("", "done", "ok", "", "none"), None);
+        assert_eq!(
+            trainee_outcome(&e, "c1", "c1", "done", "ok", "", "none"),
+            None
+        );
+        // the diff did not land: another PR did it, the lander failed, or it went back to the queue
+        assert_eq!(of("t1", "done", "ok", "landed_by_other", "none"), None);
+        assert_eq!(of("t1", "done", "failed", "", "none"), None);
+        assert_eq!(of("t1", "done", "cancelled", "", "none"), None);
+        assert_eq!(of("t1", "queued", "", "", "none"), None);
     }
 
     #[test]

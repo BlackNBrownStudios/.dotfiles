@@ -11,3 +11,4 @@ waybar_config_json() {
         if [ -r "$f" ]; then sed '/^[[:space:]]*\/\//d' "$f"; fi
     done | jq -s 'map(if type == "array" then add else . end) | add'
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: views

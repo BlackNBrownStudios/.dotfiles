@@ -521,11 +521,11 @@ impl Registry {
         }
     }
 
-    /// The flake cause table of the repo whose `github` slug is `slug`: `flakeCauses` on its
-    /// tracker (a path inside the repo), else `DEFAULT_FLAKE_CAUSES`, under the repo's checkout
-    /// here. None when the registry does not know the repo or it is not cloned on this machine;
-    /// whether the file is there is the reader's to say.
-    pub fn flake_causes_file(&self, slug: &str) -> Option<PathBuf> {
+    /// The flake cause table of the repo whose `github` slug is `slug`: the repo's checkout here
+    /// and the table's path inside the repo, `flakeCauses` on its tracker, else
+    /// `DEFAULT_FLAKE_CAUSES`. None when the registry does not know the repo or it is not cloned on
+    /// this machine; which commit of the checkout to read it at is the reader's to say.
+    pub fn flake_causes(&self, slug: &str) -> Option<(PathBuf, String)> {
         let (key, t) = self.trackers().find(|(_, t)| {
             t.get("github")
                 .and_then(Value::as_str)
@@ -536,7 +536,7 @@ impl Registry {
             .and_then(Value::as_str)
             .filter(|p| !p.is_empty())
             .unwrap_or(DEFAULT_FLAKE_CAUSES);
-        Some(self.checkout(key)?.join(rel))
+        Some((self.checkout(key)?, rel.to_string()))
     }
 
     /// The workflow files whose runs build something a person or a deploy then takes: `buildWorkflows`
@@ -1000,16 +1000,16 @@ mod tests {
             .unwrap()
         };
         assert_eq!(
-            reg("").flake_causes_file("org/unity"),
-            Some(here.join(DEFAULT_FLAKE_CAUSES))
+            reg("").flake_causes("org/unity"),
+            Some((here.clone(), DEFAULT_FLAKE_CAUSES.to_string()))
         );
         assert_eq!(
-            reg(r#", "flakeCauses": "ci/causes.json""#).flake_causes_file("Org/Unity"),
-            Some(here.join("ci/causes.json"))
+            reg(r#", "flakeCauses": "ci/causes.json""#).flake_causes("Org/Unity"),
+            Some((here.clone(), "ci/causes.json".to_string()))
         );
         // negative control: a repo with no checkout here, and one the registry does not know.
-        assert_eq!(reg("").flake_causes_file("Org/bats"), None);
-        assert_eq!(reg("").flake_causes_file("Org/nobody"), None);
+        assert_eq!(reg("").flake_causes("Org/bats"), None);
+        assert_eq!(reg("").flake_causes("Org/nobody"), None);
     }
 
     #[test]

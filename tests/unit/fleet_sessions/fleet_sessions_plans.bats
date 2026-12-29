@@ -6,153 +6,6 @@
 
 load 'common'
 
-@test "a pending ask or plan mode is NEEDS" {
-  run b idle 0 1 0 99 1 0 0 - - - 1
-  assert_output --partial 'NEEDS 1 pending ask'
-  run b waiting 1 0 0 99 1 0 0 - - - 1
-  assert_output 'NEEDS plan awaiting approval'
-}
-
-@test "a clean session with no plan file, no merged PR and no queue item is CHAT, and so is one outside git" {
-  # 2026-11-05: hub/dotfiles:3 and :17, the human's own Q&A, read UNCLEAR and were escalated once
-  # and never acted on. CHAT names whose they are; the close verdict waits FLEET_IDLE_CLOSE_MIN.
-  run b idle 0 0 0 30 1 0 0 - - - 1
-  assert_output "CHAT clean, nothing on the branch, no plan file, no queue item: the human's conversation"
-  run b idle 0 0 0 30 0 0 0 - - - 1
-  assert_output 'CHAT not in a git repo'
-  # not finished, so a self-initiated /wind-down auto refuses it; only the shepherd's CHAT nudge closes it
-  ! session_finished idle 0 0 0 30 1 0 0 - - - 1
-  # under FLEET_IDLE_MIN it is still WORKING: the human may be mid-thought
-  run b idle 0 0 0 5 1 0 0 - - - 1
-  assert_output 'WORKING idle 5m'
-}
-
-@test "a session's queue item decides a clean branch with no plan: moved on is DONE, still running here is STALLED" {
-  # 2026-11-05: agent-21's item was requeued and agent-26's moved on; both read UNCLEAR for a day
-  local q='moved:dbr-p8 moved on (queued)'
-  run b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - "$q"
-  assert_output 'DONE clean, nothing on the branch, no plan file, its item dbr-p8 moved on (queued)'
-  session_finished idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - "$q"
-  [ -z "$(work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - "$q")" ]
-  run b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - 'own:dbr-p8'
-  assert_output 'STALLED clean, nothing on the branch, no plan file, its item dbr-p8 is running here'
-  ! session_finished idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - 'own:dbr-p8'
-  run work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - 'own:dbr-p8'
-  assert_output 'no plan file and nothing merged; its item dbr-p8 is running here'
-  # unlanded work and a plan still win over the item
-  run b idle 0 0 0 30 1 3 0 - - - 1 - - - - - - - "$q"
-  assert_output 'STALLED 3 dirty file(s), no PR'
-  run b idle 0 0 0 30 1 0 0 - - - 1 - 1/2 'Phase 2' - - - - "$q"
-  assert_output 'LANDED clean, nothing on the branch, next phase: Phase 2'
-  # a removed worktree has nothing left to land
-  run b idle 0 0 0 30 gone 0 0 - - - 1
-  assert_output 'DONE its worktree was removed'
-  session_finished idle 0 0 0 30 gone 0 0 - - - 1
-  [ -z "$(work_blockers '' idle 0 0 0 30 gone 0 0 - - - 1)" ]
-  run b idle 0 0 0 5 gone 0 0 - - - 1
-  assert_output 'WORKING idle 5m'
-}
-
-@test "no PR on the branch, but the transcript's own PRs all merged: the plan decides, as for a merged PR" {
-  # a session in the main checkout lands from worktrees; 2026-11-05 hub/dotfiles:9 read UNCLEAR
-  # for 7h after #975 merged, and the shepherd escalated it once and never wound it down
-  run b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - '#975'
-  assert_output 'DONE clean, nothing on the branch, its PRs #975 merged, no plan file, its PR landed'
-  run b idle 0 0 0 30 1 0 0 - - - 1 - 1/2 'Phase 2' - - - '#975,#976'
-  assert_output 'LANDED clean, nothing on the branch, its PRs #975,#976 merged, next phase: Phase 2'
-  # no PRs of its own (a conversation) is the human's CHAT
-  run b idle 0 0 0 30 1 0 0 - - - 1 - - - - - - -
-  assert_output "CHAT clean, nothing on the branch, no plan file, no queue item: the human's conversation"
-  # dirty still wins
-  run b idle 0 0 0 30 1 3 0 - - - 1 - - - - - - '#975'
-  assert_output 'STALLED 3 dirty file(s), no PR'
-  session_finished idle 0 0 0 30 1 0 0 - - - 1 - - - - - - '#975'
-  [ -z "$(work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - - - - - - '#975')" ]
-  run work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - - - - - - -
-  assert_output 'no plan file and nothing merged'
-  # A merged PR of its own beside an unsettled one (landed stays -): the blocker names the merge, never "nothing merged" (ar-165)
-  run work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - - - - - - - - - - '#7,#9'
-  assert_output 'no plan file and only #7,#9 merged'
-  run work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - none - - - - - - - - '#7'
-  assert_output 'plan has no ## Phases checklist and only #7 merged'
-}
-
-@test "the plan decides once nothing is unlanded: all phases ticked is DONE, one left is LANDED" {
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output 'DONE PR #875 merged, tree clean, all 3 phases done'
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 2/3 'Phase 3: rollout'
-  assert_output 'LANDED PR #875 merged, tree clean, next phase: Phase 3: rollout'
-  # a plan with no checklist, or no plan file, is one phase: its merged PR finishes it
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - none -
-  assert_output 'DONE PR #875 merged, tree clean, single-phase plan, its PR landed'
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - - -
-  assert_output 'DONE PR #875 merged, tree clean, no plan file, its PR landed'
-  # with nothing merged there is no landed phase to go on
-  run b idle 0 0 0 30 1 0 0 - - - 1 - none -
-  assert_output 'LANDED clean, nothing on the branch, plan has no ## Phases checklist'
-  # no PR and a clean tree: the plan decides the same way (a phase landed from main)
-  run b idle 0 0 0 30 1 0 0 - - - 1 - 1/4 'docs'
-  assert_output 'LANDED clean, nothing on the branch, next phase: docs'
-  run b idle 0 0 0 30 1 0 0 - - - 1 - 4/4 -
-  assert_output --partial 'DONE clean'
-}
-
-@test "a plan whose unchecked phases are queue items is DONE once this phase lands, and finished" {
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 1/3 'queued:x-p2,x-p3'
-  assert_output 'DONE PR #875 merged, tree clean, its next phases are queue items: x-p2,x-p3'
-  session_finished idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 1/3 'queued:x-p2,x-p3'
-  [ -z "$(work_blockers '' idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - 1/3 'queued:x-p2,x-p3')" ]
-  # unlanded work still comes first
-  run b idle 0 0 0 30 1 2 0 875 MERGED PASS 1 - 1/3 'queued:x-p2'
-  assert_output --partial 'STALLED PR #875 merged, 2 dirty file(s) left'
-}
-
-@test "nothing open is part of DONE: an ask, plan mode, a prompt or unlanded work blocks it" {
-  run b idle 0 1 0 30 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output 'NEEDS 1 pending ask(s)'
-  run b waiting 1 0 0 30 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output 'NEEDS plan awaiting approval'
-  run b waiting 0 0 0 30 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output --partial 'NEEDS waiting'
-  run b idle 0 0 0 30 1 1 0 875 MERGED PASS 1 - 3/3 -
-  assert_output --partial STALLED
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 0 - 3/3 -
-  assert_output --partial STALLED
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 'Tests' 3/3 -
-  assert_output --partial STALLED
-  run b idle 0 0 0 19 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output 'WORKING idle 19m'
-}
-
-@test "session_finished is DONE's work half: it ignores status, plan mode, heavy and idle" {
-  # mid-turn self-check: the row reads WORKING busy, the work is finished all the same
-  run b busy 0 0 0 0 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_output 'WORKING busy'
-  run session_finished busy 0 0 0 0 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_success
-  run session_finished waiting 1 0 1 0 1 0 0 - - - 1 - 2/2 -
-  assert_success
-  # the work conditions still block it
-  run session_finished busy 0 0 0 0 1 0 0 875 MERGED PASS 1 - 2/3 'Phase 3'
-  assert_failure
-  run session_finished busy 0 1 0 0 1 0 0 875 MERGED PASS 1 - 3/3 -
-  assert_failure
-  run session_finished busy 0 0 0 0 1 1 0 875 MERGED PASS 1 - 3/3 -
-  assert_failure
-  run session_finished busy 0 0 0 0 1 0 2 - - - 1 - 3/3 -
-  assert_failure
-  run session_finished busy 0 0 0 0 1 0 0 875 MERGED PASS 0 - 3/3 -
-  assert_failure
-  run session_finished busy 0 0 0 0 1 0 0 875 MERGED PASS 1 'Tests' 3/3 -
-  assert_failure
-  run session_finished busy 0 0 0 0 1 0 0 9 OPEN PASS 1 - 3/3 -
-  assert_failure
-  run session_finished busy 0 0 0 0 1 0 0 875 MERGED PASS 1 - none -
-  assert_success
-  run session_finished busy 0 0 0 0 1 0 0 - - - 1 - none -
-  assert_failure
-}
-
 @test "a phase the session marked [-] counts as done: every phase done or queued holds the item open (ar-2244)" {
   # 2026-11-13 agent-32, fuzzy-napping-music-p3: the session parked its phase with [-] under a board row.
   cat > "$SANDBOX/plan.md" <<'MD'
@@ -163,8 +16,8 @@ load 'common'
 MD
   run plan_phases "$SANDBOX/plan.md"
   assert_output "$(printf '2\t2\t-')"
-  run b idle 0 0 0 30 1 0 0 2337 MERGED PASS 1 - 2/2 - - - - - 'own:fuzzy-napping-music-p3'
-  assert_output 'STALLED PR #2337 merged, tree clean, its item fuzzy-napping-music-p3 is still open with every phase done or queued'
+  # the bucket that reading gives is classifier_tests.rs's
+  # a_deferred_phase_counts_as_done_every_phase_done_or_queued_holds_the_item_open
 }
 
 @test "plan_phases and plan_phase_list read a failed store call as no checklist, never as all done" {
@@ -631,78 +484,6 @@ MD
   [ "$(jq -r .phase_queued <<<"$output")" = false ]   # no item holds it: the session's own phase
 }
 
-@test "pr_made_here: its own PR by session_prs, plan Phases, URL or a push of the branch; nothing else (ar-455)" {
-  git init -q "$SANDBOX/r"; git -C "$SANDBOX/r" remote add origin https://github.com/O/R.git
-  echo '{"type":"user","message":{"content":"nothing about it"}}' > "$SANDBOX/t.jsonl"
-  phases_plan '- [x] Phase 1: work (#8750)'
-  run pr_made_here "$SANDBOX/r" 875 feat/x '[]' "$SANDBOX/t.jsonl" "$SANDBOX/plan.md"
-  assert_failure
-  run pr_made_here "$SANDBOX/r" 875 feat/x '[{"repo":"o/r","number":875}]' "$SANDBOX/t.jsonl" -
-  assert_success
-  run pr_made_here "$SANDBOX/r" 875 feat/x '[{"repo":"o/other","number":875}]' "$SANDBOX/t.jsonl" -
-  assert_failure
-  phases_plan '- [x] Phase 1: work (o/other#875)'
-  run pr_made_here "$SANDBOX/r" 875 feat/x '[]' "$SANDBOX/t.jsonl" "$SANDBOX/plan.md"
-  assert_failure
-  phases_plan '- [x] Phase 1: work (#875)'
-  run pr_made_here "$SANDBOX/r" 875 feat/x '[]' "$SANDBOX/t.jsonl" "$SANDBOX/plan.md"
-  assert_success
-  echo '{"content":"see https://github.com/o/r/pull/8750 and https://github.com/o/r2/pull/875"}' > "$SANDBOX/t.jsonl"
-  run pr_made_here "$SANDBOX/r" 875 feat/x '[]' "$SANDBOX/t.jsonl" -
-  assert_failure
-  echo '{"content":"opened https://github.com/o/r/pull/875"}' > "$SANDBOX/t.jsonl"
-  run pr_made_here "$SANDBOX/r" 875 feat/x '[]' "$SANDBOX/t.jsonl" -
-  assert_success
-  echo '{"input":{"command":"git push -u origin feat/xy"}}' > "$SANDBOX/t.jsonl"
-  run pr_made_here "$SANDBOX/r" 875 feat/x '[]' "$SANDBOX/t.jsonl" -
-  assert_failure
-  echo '{"content":"   abc..def  feat/x -> origin/feat/x"}' > "$SANDBOX/t.jsonl" # a pull, not a push
-  run pr_made_here "$SANDBOX/r" 875 feat/x '[]' "$SANDBOX/t.jsonl" -
-  assert_failure
-  echo '{"content":"To github.com:o/r.git\n * [new branch]      HEAD -> feat/x\n"}' > "$SANDBOX/t.jsonl" # a bare git push
-  run pr_made_here "$SANDBOX/r" 875 feat/x '[]' "$SANDBOX/t.jsonl" -
-  assert_success
-  for c in 'git push -u origin feat/x' 'git push origin HEAD:feat/x' 'git push origin refs/heads/feat/x'; do
-    printf '{"input":{"command":"%s"}}\n' "$c" > "$SANDBOX/t.jsonl"
-    run pr_made_here "$SANDBOX/r" 875 feat/x '[]' "$SANDBOX/t.jsonl" -
-    assert_success
-  done
-}
-
-@test "pr_made_here: a PR another window's plan names served that plan, unless this plan names it too (ar-492)" {
-  git init -q "$SANDBOX/r"; git -C "$SANDBOX/r" remote add origin https://github.com/O/R.git
-  # calm-lagoon ran `gh pr view` on velvet-pine's #875 and once pushed the recycled branch name.
-  echo '{"content":"https://github.com/o/r/pull/875"}' > "$SANDBOX/t.jsonl"
-  echo '{"input":{"command":"git push -u origin feat/x"}}' >> "$SANDBOX/t.jsonl"
-  mkdir -p "$SANDBOX/a" "$SANDBOX/b"
-  printf '# v\n\n## Phases\n- [x] 5 FreqAI (#875)\n' > "$SANDBOX/b/velvet.md"
-  phases_plan '- [x] Phase 1: costs (#20)' '- [ ] Phase 2: walk-forward'
-  run pr_made_here "$SANDBOX/r" 875 feat/x '[]' "$SANDBOX/t.jsonl" "$SANDBOX/plan.md" "$SANDBOX/b/velvet.md"
-  assert_failure
-  # Opening or merging it is this session's own act: no other plan overrides that.
-  run pr_made_here "$SANDBOX/r" 875 feat/x '[{"repo":"o/r","number":875}]' "$SANDBOX/t.jsonl" "$SANDBOX/plan.md" "$SANDBOX/b/velvet.md"
-  assert_success
-  # Another plan naming #8750, or none at all, leaves the session's own evidence standing.
-  printf '# v\n\n## Phases\n- [x] 5 FreqAI (#8750)\n' > "$SANDBOX/b/velvet.md"
-  run pr_made_here "$SANDBOX/r" 875 feat/x '[]' "$SANDBOX/t.jsonl" "$SANDBOX/plan.md" "$SANDBOX/b/velvet.md"
-  assert_success
-  run pr_made_here "$SANDBOX/r" 875 feat/x '[]' "$SANDBOX/t.jsonl" "$SANDBOX/plan.md" ""
-  assert_success
-  # Its own plan naming #875 wins.
-  printf '# v\n\n## Phases\n- [x] 5 FreqAI (#875)\n' > "$SANDBOX/b/velvet.md"
-  phases_plan '- [x] Phase 1: costs (#875)'
-  run pr_made_here "$SANDBOX/r" 875 feat/x '[]' "$SANDBOX/t.jsonl" "$SANDBOX/plan.md" "$SANDBOX/b/velvet.md"
-  assert_success
-  # A plan with this plan's file name under another dir is its account copy: no veto, even when
-  # only the copy has #875 ticked; with no plan of its own the other window's plan vetoes.
-  cp "$SANDBOX/b/velvet.md" "$SANDBOX/a/plan.md"
-  phases_plan '- [ ] Phase 1: costs'
-  run pr_made_here "$SANDBOX/r" 875 feat/x '[]' "$SANDBOX/t.jsonl" "$SANDBOX/plan.md" "$SANDBOX/a/plan.md"
-  assert_success
-  run pr_made_here "$SANDBOX/r" 875 feat/x '[]' "$SANDBOX/t.jsonl" - "$SANDBOX/a/plan.md"
-  assert_failure
-}
-
 @test "end to end: a session plan that is a pointer stub reads the canonical plan's queued phases as queued (ar-2421)" {
   # 2026-11-14 school-front-foliage-cleanup, camera-npc-pan-beats, hometown-town-simulation: each
   # session's plan was a stub ("Phase 2 of <plan>.md") under another name, and its phase was a
@@ -758,34 +539,6 @@ MD
   printf '%s\0%s\0%s\0' "$d/open.md" "$d/missing.md" "$d/stub.md" > "$d/paths"
   run bash -c ". '$REPO_ROOT/.local/lib/plan-phases.sh'; plan_headings < '$d/paths'"
   assert_output "$d/open.md	open"
-}
-
-@test "phases_word: no plan, a missing recorded plan, plan mode before the plan is written, no checklist, a count (ar-2368, ar-3918)" {
-  printf '# Plan\n' > "$SANDBOX/p.md"
-  [ "$(phases_word - 0 - -)" = - ]
-  [ "$(phases_word "$SANDBOX/nowhere.md" 0 - -)" = missing ]
-  [ "$(phases_word "$SANDBOX/nowhere.md" 1 - -)" = - ]
-  [ "$(phases_word "$SANDBOX/p.md" 1 - -)" = none ]
-  [ "$(phases_word "$SANDBOX/p.md" 0 1 3)" = 1/3 ]
-}
-
-@test "a recorded plan file that is missing is its own verdict: STALLED, never DONE, unless its item moved on (ar-2368)" {
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - missing -
-  assert_output 'STALLED PR #875 merged, tree clean, its plan file is missing'
-  run session_finished idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - missing -
-  [ "$status" -ne 0 ]
-  run work_blockers '' idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - missing -
-  assert_output 'its plan file is missing'
-  # an item still running here is never read as every phase done or queued
-  run work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - missing - - - - - 'own:x-1'
-  assert_output 'its plan file is missing; its item x-1 is running here'
-  # negative control: no plan recorded at all is still one phase, DONE once its PR merged
-  run b idle 0 0 0 30 1 0 0 875 MERGED PASS 1 - - -
-  assert_output 'DONE PR #875 merged, tree clean, no plan file, its PR landed'
-  # an item that moved on took the work with it
-  run b idle 0 0 0 30 1 0 0 - - - 1 - missing - - - - - 'moved:x-1 moved on (done)'
-  assert_output 'DONE clean, nothing on the branch, its plan file is missing, its item x-1 moved on (done)'
-  [ -z "$(work_blockers '' idle 0 0 0 30 1 0 0 - - - 1 - missing - - - - - 'moved:x-1 moved on (done)')" ]
 }
 
 @test "end to end: a recorded plan file that does not exist reads STALLED, and the session closes on the quiet timer (ar-2368)" {

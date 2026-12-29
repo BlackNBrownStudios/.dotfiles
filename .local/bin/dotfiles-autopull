@@ -1491,3 +1491,4 @@ build_first_end
 [[ ! -t 1 || -z "$line" ]] || echo "$line"
 [ -n "${DOTFILES_AUTOPULL_LOCKED:-}" ] || after_pass "$@"
 exit 0
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

@@ -200,3 +200,4 @@ role_denied_tools() {
   [ -n "$ROLE_DENY_EXTRA" ] && d="$d,$ROLE_DENY_EXTRA"
   echo "${d#,}"
 }
+# Rust or bash: Bash: the launcher builds one environment and execs the harness; role, route and budget turn conf files into that environment and read no store, and harness is glue | carried by: stays | system: dispatch

@@ -305,3 +305,4 @@ if command -v proof_report >/dev/null 2>&1; then
   fi
 fi
 [ "$failed" = 0 ]
+# Rust or bash: Rust: plans, routes and cuts over the board lines notes-cli owns | carried by: outbox: the inbox runners, wave-roll and release-cut in Rust | system: notes

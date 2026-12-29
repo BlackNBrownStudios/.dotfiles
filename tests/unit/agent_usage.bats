@@ -645,7 +645,7 @@ host=\$1; shift 5   # host timeout N agent-usage burn -> --transcripts-json ...
 # the native scan honors PROJECTS_ROOT and never asks its peers
 case \$host in
   gone) echo "ssh: connect to host gone: No route to host" >&2; exit 255 ;;
-  bad) echo '{"schema": 2, "meta": {}, "kind": {"main": {"input": 999}}}'; exit 0 ;;   # merges kind, then lacks model
+  bad) echo '{"schema": 3, "meta": {}, "kind": {"main": {"input": 999}}}'; exit 0 ;;   # merges kind, then lacks model
   self) exec "$AU" burn "\$@" ;;
   *) PROJECTS_ROOT="$BATS_TEST_TMPDIR/peers/\$host" exec "$AU" burn "\$@" ;;
 esac
