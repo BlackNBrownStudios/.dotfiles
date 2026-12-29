@@ -751,7 +751,7 @@ promote_json() {
   for l in $JUDGE_LEVELS; do
     [ "$l" = fleet ] && continue
     v="$(agent-core conf get ask-judge "PROMOTE_BAR_${l^^}")" || return 1
-    [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -le 100 ] || { echo "judge-eval: PROMOTE_BAR_${l^^} in ask-judge.conf is '$v', not a whole percent" >&2; return 1; }
+    [[ "$v" =~ ^(0|[1-9][0-9]*)$ ]] && [ "$v" -le 100 ] || { echo "judge-eval: PROMOTE_BAR_${l^^} in ask-judge.conf is '$v', not a whole percent" >&2; return 1; }
     bars="$(jq -c --arg l "$l" --slurpfile v <(printf '%s\n' "$v") '. + {($l): $v[0]}' <<<"$bars")"
   done
   # Demoted: in the demote list and still opened by a row, so deleting the line is all approval takes.
