@@ -9,3 +9,4 @@ swiftc -O "$DIR/meeting-status.swift" -o "$OUT"
 mkdir -p "$HOME/.local/bin"
 ln -sf "$OUT" "$HOME/.local/bin/meeting-status"
 echo "built + linked: $HOME/.local/bin/meeting-status"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

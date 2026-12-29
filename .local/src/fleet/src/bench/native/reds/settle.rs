@@ -93,7 +93,7 @@ fn held(
 
 /// The row keys the aggregate watch lists as firing, lowercase as a row's cause reads back; None when it does
 /// not say: paused, stale, ERROR, a state held over a probe that could not read (`<watch>.unknown`), no evidence,
-/// or a TRIAGE_ALERT_BLIND alert among them.
+/// or a TRIAGE_ALERT_BLIND alert among them, firing or silenced (the probe's `<watch>.silenced` file).
 fn listed(watches: &str, now: i64) -> Option<Vec<String>> {
     let w = set("TRIAGE_ALERT_WATCH");
     let file = |ext: &str| state().join(format!("{w}.{ext}"));
@@ -105,10 +105,17 @@ fn listed(watches: &str, now: i64) -> Option<Vec<String>> {
         return None;
     }
     let read = std::fs::read_to_string(file("state")).ok()?;
+    let blind = set("TRIAGE_ALERT_BLIND");
+    let silenced = std::fs::read_to_string(file("silenced")).unwrap_or_default();
+    if silenced
+        .lines()
+        .any(|n| blind.split_whitespace().any(|b| b == n.trim()))
+    {
+        return None;
+    }
     if read.trim() == "OK" {
         return Some(Vec::new());
     }
-    let blind = set("TRIAGE_ALERT_BLIND");
     let alerts = live::alerts();
     let mut keys = Vec::new();
     for l in alerts.lines() {

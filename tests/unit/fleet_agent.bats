@@ -245,6 +245,19 @@ STUB
   run grep '^build ' "$DOCKER_LOG"
   assert_output --regexp 'build-arg FLEET_REV=abc --build-arg BASE_IMAGE=img-base:[0-9a-f]{16} --build-arg TOOLS_IMAGE=img-tools:[0-9a-f]{16} -t img:abc -t img:latest '
   [ ! -s "$SANDBOX/built" ]
+  # a pulled base needs no os: it is not even asked for
+  refute grep -q 'img-os' "$DOCKER_LOG"
+}
+
+@test "build.sh builds a base whose key has no image on the os image it pulls, so an installer edit reinstalls no apt package (ar-11878)" {
+  build_plan os tools
+  run "$REPO_ROOT/containers/fleet-agent/build.sh" build
+  assert_success
+  assert_line --regexp '^build: os pulled from img-os:[0-9a-f]{16}$'
+  run grep '^build ' "$DOCKER_LOG"
+  assert_line --index 0 --regexp -- '--target base --build-arg OS_IMAGE=img-os:[0-9a-f]{16} -t img-base:[0-9a-f]{16} '
+  run grep -c -- '--target os' "$DOCKER_LOG"
+  assert_output 0
 }
 
 @test "build.sh builds a stage whose key has no image, tools on the base it just built, and lists it for the push (ar-10569)" {
@@ -252,11 +265,12 @@ STUB
   run "$REPO_ROOT/containers/fleet-agent/build.sh" build
   assert_success
   run grep '^build ' "$DOCKER_LOG"
-  assert_line --index 0 --regexp -- '--target base .*-t img-base:[0-9a-f]{16} '
-  assert_line --index 1 --regexp -- '--target tools --build-arg BASE_IMAGE=img-base:[0-9a-f]{16} -t img-tools:[0-9a-f]{16} '
-  assert_line --index 2 --regexp -- '-t img:abc -t img:latest '
+  assert_line --index 0 --regexp -- '--target os -t img-os:[0-9a-f]{16} '
+  assert_line --index 1 --regexp -- '--target base --build-arg OS_IMAGE=img-os:[0-9a-f]{16} -t img-base:[0-9a-f]{16} '
+  assert_line --index 2 --regexp -- '--target tools --build-arg BASE_IMAGE=img-base:[0-9a-f]{16} -t img-tools:[0-9a-f]{16} '
+  assert_line --index 3 --regexp -- '-t img:abc -t img:latest '
   run sed 's/:.*//' "$SANDBOX/built"
-  assert_output $'img-base\nimg-tools'
+  assert_output $'img-os\nimg-base\nimg-tools'
 }
 
 @test "a main push pushes each stage as soon as it is built, before the final image, and lists none for the later push (ar-10569)" {
@@ -264,18 +278,22 @@ STUB
   FLEET_AGENT_PUSH_STAGES=1 PUSH_RETRY_DELAY=0 run "$REPO_ROOT/containers/fleet-agent/build.sh" build
   assert_success
   run grep -E '^(push|build) ' "$DOCKER_LOG"
-  assert_line --index 0 --regexp -- '^build .*--target base '
-  assert_line --index 1 --regexp -- '^push img-base:[0-9a-f]{16}$'
-  assert_line --index 2 --regexp -- '^build .*--target tools '
-  assert_line --index 3 --regexp -- '^push img-tools:[0-9a-f]{16}$'
-  assert_line --index 4 --regexp -- '^build .* -t img:abc -t img:latest '
+  assert_line --index 0 --regexp -- '^build .*--target os '
+  assert_line --index 1 --regexp -- '^push img-os:[0-9a-f]{16}$'
+  assert_line --index 2 --regexp -- '^build .*--target base '
+  assert_line --index 3 --regexp -- '^push img-base:[0-9a-f]{16}$'
+  assert_line --index 4 --regexp -- '^build .*--target tools '
+  assert_line --index 5 --regexp -- '^push img-tools:[0-9a-f]{16}$'
+  assert_line --index 6 --regexp -- '^build .* -t img:abc -t img:latest '
   [ ! -s "$SANDBOX/built" ]
 }
 
-@test "the daily run builds base fresh even where the registry has its key, and still pulls the tools (ar-10569)" {
-  build_plan base tools
+@test "the daily run builds os and base fresh even where the registry has their keys, and still pulls the tools (ar-10569, ar-11878)" {
+  build_plan os base tools
   FLEET_AGENT_REFRESH=1 run "$REPO_ROOT/containers/fleet-agent/build.sh" build
   assert_success
+  run grep -c -- '--target os' "$DOCKER_LOG"
+  assert_output 1
   run grep -c -- '--target base' "$DOCKER_LOG"
   assert_output 1
   run grep -c -- '--target tools' "$DOCKER_LOG"
@@ -318,11 +336,12 @@ key_repo() {
   for f in containers/fleet-agent/Containerfile containers/fleet-agent/collect-tools.sh .local/src/installation_scripts/packages.conf \
     .local/src/installation_scripts/base_functions.sh .local/src/installation_scripts/README.md .local/src/installation_scripts/linux/install_debian.sh \
     .local/src/installation_scripts/linux/install_arch.sh .local/src/agent-panel/Cargo.toml .local/src/agent-panel/src/main.rs .local/src/fleet/Cargo.toml \
-    .local/src/tmux/patched/p.patch .local/lib/say.sh .local/lib/build-scope.sh .local/lib/crate-links.sh .local/bin/fleet-node; do
+    .local/src/tmux/patched/p.patch .local/lib/say.sh .local/lib/build-scope.sh .local/lib/crate-links.sh .local/bin/fleet-node \
+    containers/fleet-agent/os-packages.sh; do
     echo "$f v1" >"$KEYREPO/$f"
   done
   ln -s ../src/target/release/agent-queue "$KEYREPO/.local/bin/agent-queue"
-  printf 'ARG BASE_IMAGE=base\n# a comment\nFROM debian AS base\nRUN base-v1\nFROM ${BASE_IMAGE} AS base-in\nFROM base-in AS tools-build\nRUN tools-v1\nFROM scratch AS tools\nFROM base-in AS image\nRUN image-v1\n' >"$KEYREPO/containers/fleet-agent/Containerfile"
+  printf 'ARG BASE_IMAGE=base\n# a comment\nFROM debian AS os\nRUN os-v1\nFROM ${OS_IMAGE} AS os-in\nFROM os-in AS base\nRUN base-v1\nFROM ${BASE_IMAGE} AS base-in\nFROM base-in AS tools-build\nRUN tools-v1\nFROM scratch AS tools\nFROM base-in AS image\nRUN image-v1\n' >"$KEYREPO/containers/fleet-agent/Containerfile"
   mkdir -p "$KEYREPO/tests" "$KEYREPO/.config/agent-stores"
   echo v1 >"$KEYREPO/.config/agent-stores/stores.json"
   printf '# header\n.local/src/fleet  .config/agent-stores/stores.json\n.local/src/fleet  tests/fixtures/flow.json\n' >"$KEYREPO/tests/rust-inputs.txt"
@@ -345,6 +364,46 @@ key_repo() {
   [ "$(key base)" = "$b" ] && [ "$(key tools)" = "$t" ] || fail "the final stage or a comment moved a key"
   sed -i 's/base-v1/base-v2/' "$KEYREPO/containers/fleet-agent/Containerfile"; git -C "$KEYREPO" add -A
   [ "$(key base)" != "$b" ] || fail "the base stage did not move the base key"
+}
+
+@test "the os key moves with packages.conf, its stage and os-packages.sh, never with the installer's scripts; base moves with it (ar-11878)" {
+  key_repo
+  o=$(key os) b=$(key base)
+  [[ $o =~ ^[0-9a-f]{16}$ ]]
+  for f in .local/src/installation_scripts/base_functions.sh .local/src/installation_scripts/linux/install_debian.sh .local/src/tmux/patched/p.patch; do
+    echo changed >>"$KEYREPO/$f"; git -C "$KEYREPO" add -A
+    [ "$(key os)" = "$o" ] || fail "$f moved the os key"
+    [ "$(key base)" != "$b" ] || fail "$f did not move the base key"
+    git -C "$KEYREPO" reset -q --hard HEAD
+  done
+  for f in .local/src/installation_scripts/packages.conf containers/fleet-agent/os-packages.sh; do
+    echo changed >>"$KEYREPO/$f"; git -C "$KEYREPO" add -A
+    [ "$(key os)" != "$o" ] || fail "$f did not move the os key"
+    [ "$(key base)" != "$b" ] || fail "$f moved os but not base, which is built on it"
+    git -C "$KEYREPO" reset -q --hard HEAD
+  done
+  sed -i 's/os-v1/os-v2/' "$KEYREPO/containers/fleet-agent/Containerfile"; git -C "$KEYREPO" add -A
+  [ "$(key os)" != "$o" ] || fail "the os stage did not move the os key"
+}
+
+# os_packages <categories>... -- os-packages.sh on a packages.conf fixture, with an apt-cache that has a candidate for
+# every name but `openssh`.
+os_packages() {
+  cat >"$SANDBOX/bin/apt-cache" <<'STUB'
+#!/bin/sh
+[ "$2" = openssh ] && { printf 'openssh:\n  Installed: (none)\n  Candidate: (none)\n'; exit 0; }
+printf '%s:\n  Installed: (none)\n  Candidate: 1.0\n' "$2"
+STUB
+  chmod +x "$SANDBOX/bin/apt-cache"
+  printf '%s\n' 'PACKAGES_BASIC="git openssh fd"' 'PACKAGES_BASIC_DEBIAN="build-essential git"' 'PACKAGES_BASIC_ARCH="base-devel"' \
+    'PACKAGES_FLEET_DEBIAN="firefox-esr"' 'PACKAGES_GUI_DEBIAN="hyprland"' 'declare -gA PACKAGE_NAME_DEBIAN=( [fd]=fd-find )' >"$BATS_TEST_TMPDIR/packages.conf"
+  run "$REPO_ROOT/containers/fleet-agent/os-packages.sh" "$BATS_TEST_TMPDIR/packages.conf" "$@"
+}
+
+@test "os-packages names a catalog's Debian packages as the installer resolves them, once each, past one apt has no candidate for (ar-11878)" {
+  os_packages BASIC FLEET
+  assert_success
+  assert_output $'git\nfd-find\nbuild-essential\nfirefox-esr'
 }
 
 @test "the tools key moves with a crate, a file a crate embeds, the build functions, a crate link and the base, not with a test fixture (ar-10569)" {
@@ -390,7 +449,11 @@ collect_tree() {
 
 @test "the Containerfile's stages are the ones build.sh builds and pulls, and its fleet steps are ones the installer has (ar-10569)" {
   cf="$REPO_ROOT/containers/fleet-agent/Containerfile"
-  for st in base tools image; do grep -qE "^FROM .* AS $st\$" "$cf" || fail "no stage $st"; done
+  for st in os base tools image; do grep -qE "^FROM .* AS $st\$" "$cf" || fail "no stage $st"; done
+  # each catalog the os stage installs ahead of the installer is one packages.conf has
+  for c in $(sed -n 's/^ARG OS_CATALOGS="\(.*\)"$/\1/p' "$cf"); do
+    grep -qE "^PACKAGES_${c}(_DEBIAN)?=" "$REPO_ROOT/.local/src/installation_scripts/packages.conf" || fail "packages.conf has no catalog $c"
+  done
   run bash -c 'tail -n +1 "$1" | grep -E "^FROM" | tail -1' _ "$cf"
   assert_output --partial 'AS image'
   done_steps=$(sed -n 's/^ARG BASE_DONE=//p' "$cf")

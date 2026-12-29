@@ -326,3 +326,4 @@ case "$CMD" in
   help|--help|-h|"")  usage ;;
   *)                  die "unknown command: $CMD (try: deck help)" ;;
 esac
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
