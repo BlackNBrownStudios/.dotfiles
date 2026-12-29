@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # fleet-bench, the work chain continued from fleet_bench_chain.bats: the release link, every KPI past its bound on a fixture that breaks its link, and the chain-<key> fix watermarks.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
+# shard-seconds: 95 (the sum of its tests' JUnit means over main runs 50000314882 to 50200703052; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 bats_require_minimum_version 1.5.0

@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 # A part of agent_land_partial_after_merge.bats (see its header), split off so no part of it nears the 175 s per-file ceiling (ar-10230).
+# shard-seconds: 88 (the mean per-test JUnit seconds of the moved tests over main runs 50063425057 to 50247754400; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

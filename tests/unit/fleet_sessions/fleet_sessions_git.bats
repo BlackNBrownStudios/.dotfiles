@@ -2,6 +2,7 @@
 # fleet-sessions git facts (src/sessions/gitfacts.rs): ahead, dirty, behind, submodule pins, edited worktrees and the default branch,
 # the facts that decide whether a branch has anything left to land.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
+# shard-seconds: 63 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

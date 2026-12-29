@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # agent-queue comment (item-comments P1): a dated line in the item's `## Comments` block, returned by show --json as
 # `comments` and kept out of `task`, its author.
+# shard-seconds: 4
 
 load 'common'
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # fleet-shepherd check (src/shepherd/ check.rs, receipts.rs, routes.rs): what is due and the check pass: due lines, skip, stuck, stats, findings, overdue phases, usage limits and trips.
 # fleet-shepherd is the scheduled shepherd's gate; every collaborator is a stub. The setup and stubs every fleet_shepherd_*.bats loads are in fleet_shepherd/common.bash.
+# shard-seconds: 59 (share of fleet_shepherd.bats, 227.5 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

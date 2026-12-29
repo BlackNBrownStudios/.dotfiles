@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # agent-queue story rows: the board row an item files or links, --row, rehome, the row's close, the event log, and a brief that comes back.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
+# shard-seconds: 36 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 load 'real_notes'

@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # agent-queue restore: a dropped item back on the queue, and the warning when the drop was on evidence.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
+# shard-seconds: 6 (a few agent-queue calls per test, like agent_queue_comment.bats)
 
 load 'common'
 bats_require_minimum_version 1.5.0

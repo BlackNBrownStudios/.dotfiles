@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 # A part of agent_ask_answer.bats (see its header), split off so no part of it nears the 175 s per-file ceiling (ar-10231).
+# shard-seconds: 68 (the mean per-test JUnit seconds of the moved tests over main runs 50063425057 to 50224418853; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

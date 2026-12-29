@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # store-sync, the push rounds: a refused push retried, a push lost to another peer's push, an origin that refuses every push.
 # One of the tests/unit/store_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
+# shard-seconds: 3 (estimated by test share of store_sync_clone.bats)
 
 load 'common'
 

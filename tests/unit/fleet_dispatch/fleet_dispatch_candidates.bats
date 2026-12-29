@@ -2,6 +2,7 @@
 # fleet-dispatch, which rows and queue items are candidates, the row gates, and the skip exits.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
+# shard-seconds: 82 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 

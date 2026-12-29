@@ -2,6 +2,7 @@
 # The row id on dispatch and agent-land chain events (ar-10586): fleet-dispatch's dispatch_event (.local/src/fleet-dispatch/lib/core.sh)
 # and agent-land's land_failed and merged (.local/src/fleet/src/land/) name a queue item's board row (--id, chain_row_key in
 # .local/lib/chain-event.sh) as well as the item, so a coord-watch ledger that names only the row id matches them.
+# shard-seconds: 3 (an estimate, never measured)
 
 setup() {
   load '../vendor/bats-support/load'

@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_run.bats (see its header), split off fleet_dispatch_run_part3.bats to keep each file under 220 s (ar-10489).
 # The setup and fixtures all of them use are in run.bash beside it.
+# shard-seconds: 118 (main run 50370465881's per-test JUnit times for these tests, before the two ar-4554 tests joined them; tests/shard.sh reads it until main's table lists this file)
 
 load 'run'
 

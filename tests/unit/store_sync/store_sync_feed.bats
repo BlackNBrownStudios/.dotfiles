@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # store-sync's pull feed (feed-pulled.sh): the chain-shaped lines a pull writes to .sync/pulled.jsonl for coord-watch, from queue moves and peers' intake-ledger lines.
 # One of the tests/unit/store_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
+# shard-seconds: 6 (estimated: three tests of two peers each, cut from store_sync_items.bats)
 
 load 'common'
 

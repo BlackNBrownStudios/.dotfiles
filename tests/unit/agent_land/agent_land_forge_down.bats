@@ -3,6 +3,7 @@
 # split gate's ls-remote and branch-PR read fall back, while the forgejo hold stands, to the last snapshot: the PR
 # store (schedules-sync prs --stale-ok) and the private checkout's cached origin heads. gh, git, curl and schedules-sync
 # are stubbed (common.bash); agent-hold is the real one.
+# shard-seconds: 6 (three landings' worth of the sibling split-gate cases)
 
 load 'common'
 

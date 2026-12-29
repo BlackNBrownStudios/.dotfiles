@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # agent-land: a re-run GitHub took but never started (rerun_stuck), a first run whose job never starts on a workflow the base has since fixed (stale_workflow_run), and no "checks: green" while the base's required check is missing (green_held).
 # gh, git and notes are stubbed; every call lands in calls.log in order. The setup and fixtures are in common.bash beside it.
+# shard-seconds: 16
 
 load 'common'
 

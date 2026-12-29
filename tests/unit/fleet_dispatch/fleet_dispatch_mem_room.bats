@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # fleet-dispatch, a machine's measured memory: the `mem` verb's reading and a worker's room as `hosts` reads it; the
 # booking math is the crate's own tests (dispatch/mem.rs). One of the tests/unit/fleet_dispatch/*.bats files; the fixtures they share are in main.bash.
+# shard-seconds: 16 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 

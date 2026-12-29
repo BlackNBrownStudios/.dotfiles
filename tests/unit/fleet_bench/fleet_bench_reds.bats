@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # fleet-bench, reds (the native reds verb, src/fleet/src/bench/native/reds): each red fix's outcome against what is red now, its project, board row, area and name.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
+# shard-seconds: 8 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # agentctl-inbox-triage, answers and session lines: --answer, inbox and session lines, improvement verdicts, the priority rubric and epic proposals.
 # One of the tests/integ/inbox_triage/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
+# shard-seconds: 54 (estimated by test share of the old inbox_triage.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 # fleet-dispatch's gate reads are store ops: one that fails holds the start instead of reading as open (ar-11231).
+# shard-seconds: 2 (estimated: one bash shell, no sandbox)
 
 setup() {
   load '../vendor/bats-support/load'

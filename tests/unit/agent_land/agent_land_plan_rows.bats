@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # agent-land's board side: the joins of a landing with the real notes and agent-queue, end to end, and the hand plan close (ar-11443). Each other case is a Rust test (land::run::finish::{plan,rows}_tests, land::gate::{item,pin}, land::run::submodules).
 # gh and git are stubbed; every call lands in calls.log in order. The setup and fixtures are in common.bash beside it.
+# shard-seconds: 7 (the old 44, pro rata to the 7 of 48 cases left)
 
 load 'common'
 

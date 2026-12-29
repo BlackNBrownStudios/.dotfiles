@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # worktree.sh, cutting a worktree: its name, slot numbering and recycling, the submodule fill and the trunk it is cut from.
 # One of the tests/unit/worktree/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
+# shard-seconds: 94 (estimated by test share of the old worktree.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

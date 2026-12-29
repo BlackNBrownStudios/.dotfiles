@@ -1,9 +1,9 @@
 //! The cleanup holds: a red now that counts against a merged cleanup. main's red streak counts
-//! against every merge since the last green, and a fleet-liveness trip against a merge that changed
-//! a file a runner the probe names runs from. The
-//! math is holds.rs's; this keeps the reads: the run ledger, the run logs, a merge's files and the
-//! liveness probe's reach. A read that fails says so and counts as nothing, and the caller learns
-//! it (unread), so "not red" and "unknown" stay apart.
+//! against the merges whose changes reach the failed bats files (else every merge since the
+//! last green), and a fleet-liveness trip against a merge that changed a file a runner the probe
+//! names runs from. The math is holds.rs's; this keeps the reads: the run ledger, the run logs, a
+//! merge's files and the liveness probe's reach. A read that fails says so and counts as nothing,
+//! and the caller learns it (unread), so "not red" and "unknown" stay apart.
 
 use super::super::{conf, io};
 use super::live;
@@ -217,10 +217,44 @@ fn paths_of(repo: &str, sha: &str) -> Option<String> {
     })
 }
 
+/// Whether a merge's changed `paths` (one a line) reach the failed bats file `file` with `body`: the file itself, the shared harness (any path under tests/ that is no bats
+/// file), or a path whose basename or stem the body names, bounded by a non-name character on
+/// both sides. That is the reach a red can be held against without a test graph: a test runs what
+/// it names.
+fn reaches(file: &str, body: &str, paths: &str) -> bool {
+    let word = |n: &str| {
+        let (b, n) = (body.as_bytes(), n.as_bytes());
+        let mut from = 0;
+        while let Some(at) = crate::text::find(&b[from..], n) {
+            let (s, e) = (from + at, from + at + n.len());
+            let edge = |i: Option<&u8>| {
+                i.is_none_or(|&c| !crate::text::ident(c) && c != b'-' && c != b'.')
+            };
+            if edge(s.checked_sub(1).and_then(|i| b.get(i))) && edge(b.get(e)) {
+                return true;
+            }
+            from = s + 1;
+        }
+        false
+    };
+    let file = file.strip_prefix("tests/").unwrap_or(file);
+    paths.lines().any(|p| {
+        if p.strip_prefix("tests/")
+            .is_some_and(|t| t == file || !t.ends_with(".bats"))
+        {
+            return true;
+        }
+        let base = p.rsplit('/').next().unwrap_or(p);
+        let stem = base.split('.').next().unwrap_or(base);
+        [base, stem].iter().any(|n| !n.is_empty() && word(n))
+    })
+}
+
 /// The record for main's red streak, if it counts against a merge: one landed at or before the
 /// first red and within HOLD_HOURS of it, each at its own push run (the item finishes after the
-/// push), and since the last green. The failed bats files name the red in the record. Err when the
-/// streak's own reads fail.
+/// push). The failed bats files narrow that to the merges whose changes reach them; a red
+/// that names none (lint, rust, a timeout) leaves the merges since the last green. Err when the
+/// streak's own reads fail; the bool is a merge or file that could not be read.
 fn streak(
     ledger: &Ledger,
     repo: &str,
@@ -228,22 +262,56 @@ fn streak(
     runs: &Value,
     merges: &[Value],
     hold_s: f64,
-) -> Result<Option<Value>, String> {
+) -> Result<(Option<Value>, bool), String> {
     let near = holds::near_streak(merges, streak, runs, repo, hold_s)?;
     if near.is_empty() {
-        return Ok(None);
+        return Ok((None, false));
     }
     let red = streak.at("red");
-    let id = red.at("id").text();
+    let (id, sha) = (red.at("id").text(), red.at("headSha").text());
     let failed = memo(&format!("failed_{}_{id}", slug_key(repo)), || {
         failed(ledger, repo, &id)
     })
     .ok_or_else(|| format!("hold: cannot read the log of run {id} on {repo}"))?;
-    let hits = holds::since_green(&near, streak)?;
+    let mut unread = false;
+    let hits = if failed.is_empty() {
+        holds::since_green(&near, streak)?
+    } else {
+        let sha8 = json::head(&sha, 8);
+        let mut bodies = Vec::new();
+        for f in failed.lines() {
+            let key = format!("test_{}_{sha}_{}", slug_key(repo), slug_key(f));
+            let raw = format!("repos/{repo}/contents/{f}?ref={sha}");
+            let body = memo(&key, || {
+                gh(&["api", "-H", "Accept: application/vnd.github.raw+json", &raw])
+            });
+            if body.is_none() {
+                io::say(&format!("hold: cannot read {f} on {repo} at {sha8}"));
+                unread = true;
+            }
+            bodies.push((f, body.unwrap_or_default()));
+        }
+        let mut hits = Vec::new();
+        for m in near {
+            let msha = m.at("sha").text();
+            let Some(paths) = paths_of(repo, &msha) else {
+                io::say(&format!(
+                    "hold: cannot read the files of {repo} {}",
+                    json::head(&msha, 8)
+                ));
+                unread = true;
+                continue;
+            };
+            if bodies.iter().any(|(f, b)| reaches(f, b, &paths)) {
+                hits.push(m);
+            }
+        }
+        hits
+    };
     if hits.is_empty() {
-        return Ok(None);
+        return Ok((None, unread));
     }
-    Ok(Some(holds::streak_record(streak, &failed, hits)?))
+    Ok((Some(holds::streak_record(streak, &failed, hits)?), unread))
 }
 
 /// readlink -f: every link followed, the last part allowed to be missing (a link a merge left
@@ -477,7 +545,10 @@ fn repo_holds(
         .filter(|s| s.at("green").truthy())
     {
         match streak(ledger, repo, s, &all, merges, hold_s) {
-            Ok(rec) => out.extend(rec),
+            Ok((rec, u)) => {
+                out.extend(rec);
+                unread |= u;
+            }
             Err(e) => {
                 io::say(&e);
                 unread = true;

@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # fleet-triage lib/canary-queue.sh: the slug, lane name, lane check, title and known-item helpers, and the queue's refusals and failed writes.
 # The weekly queue, the lanes and the top-up end to end are in fleet_bench_canary_lanes.bats; the setup and canary_fixture are in common.bash beside it.
+# shard-seconds: 8 (an estimate, never measured)
 
 load 'common'
 

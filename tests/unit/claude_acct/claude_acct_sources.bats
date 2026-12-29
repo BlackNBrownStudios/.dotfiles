@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # claude-acct usage sources (store usage, src/acct/fetch.rs): the gateway rows of sources.conf (teams, keys, route budgets), the gateway snapshot, models, and check pace and underuse.
 # claude-acct reads no network: usage is seeded as cache files and curl is stubbed. The setup and stubs every claude_acct_*.bats loads are in claude_acct/common.bash.
+# shard-seconds: 59 (estimate from the test count of claude_acct.bats, which main run 46508954763 did not measure; tests/shard.sh reads it until main's table lists this file)
 
 bats_require_minimum_version 1.5.0
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_run.bats (see its header), split off fleet_dispatch_run_part2.bats so neither weighs past the 220 s a file may (ci.md, ar-9862).
+# shard-seconds: 200 (main run 49717914442's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'run'
 

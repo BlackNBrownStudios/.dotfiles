@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # release-state, continued from release_state.bats: store channels (steam, play, testflight), the stage ladder
 # and the provenance subcommand. The setup, stubs and helpers are in release_state/common.bash.
+# shard-seconds: 70 (the sum of its tests' JUnit means over main runs 50000314882 to 50200703052; tests/shard.sh reads it until main's table lists this file)
 
 bats_require_minimum_version 1.5.0
 

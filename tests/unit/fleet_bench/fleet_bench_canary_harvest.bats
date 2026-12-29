@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # fleet-bench, the canary harvest (src/fleet/src/bench/canary_cmd/harvest_run.rs): merged PRs that added tests become tasks verify passes, and the queue runs each once a lane.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
+# shard-seconds: 8 (estimated at 0.9 s a test plus the verify worktrees)
 
 load 'common'
 bats_require_minimum_version 1.5.0

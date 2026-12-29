@@ -2,6 +2,7 @@
 # agent-ask deliver: reopen on answer, the worktree and the queue item it runs under, and a session live on a fleet worker.
 # One file per ask at ~/.agent/asks/{project}/{id}.md, flat `key: value`; HOME is sandboxed, so ASKS_ROOT lands inside the test tmpdir.
 # The setup and helpers are in common.bash beside it.
+# shard-seconds: 10 (split from the old agent_ask.bats, pro rata to its lines; an estimate, never measured)
 
 load 'common'
 

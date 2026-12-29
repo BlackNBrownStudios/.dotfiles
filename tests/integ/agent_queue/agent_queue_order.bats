@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # agent-queue list and next: the order by priority and age, the class mix and its minimum, chain successors, focus, and the row priority.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
+# shard-seconds: 18 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 bats_require_minimum_version 1.5.0
 load 'common'

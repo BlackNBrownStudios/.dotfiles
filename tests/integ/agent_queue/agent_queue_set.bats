@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # agent-queue set: the fields it records and refuses, edit, a project rename, the end reason and the plan phases, review_fix and attribute.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
+# shard-seconds: 9 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 

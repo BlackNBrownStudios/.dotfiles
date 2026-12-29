@@ -2,6 +2,7 @@
 # store-sync, a queue item set two ways where neither side requeued or closed it: the list keys landed_by: and sessions: merge
 # as a union, a run's move wins the keys an edit of the other copy also set, and a clash left over costs that key or the body alone.
 # One of the tests/unit/store_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
+# shard-seconds: 9 (estimated: five tests of eighteen peers; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

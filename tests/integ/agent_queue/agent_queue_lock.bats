@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # agent-queue the queue lock: a reader that waits, a writer that gets in, lock-miss lines, and what a child process inherits.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
+# shard-seconds: 10 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 

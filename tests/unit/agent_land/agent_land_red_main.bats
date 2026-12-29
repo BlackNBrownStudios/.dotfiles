@@ -3,6 +3,7 @@
 # reading itself (two queue heads on one base, a later pass, the fix's files) is hub-core's red_main tests;
 # here hub-cases is a stub, so these cases pin what the land does with each of its answers.
 # The setup and fixtures are in common.bash beside it.
+# shard-seconds: 4 (an estimate, never measured)
 
 load 'common'
 

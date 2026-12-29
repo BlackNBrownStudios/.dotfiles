@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # fleet-bench, ready_unstarted_h (src/bench/native/chain_run.rs ready_unstarted, src/bench/ready.rs): the hours the oldest ready row has waited while a run unit was free, and its RED lines naming the row and the reason dispatch gave.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
+# shard-seconds: 6 (estimated at 0.9 s a test plus the chain counts)
 
 load 'common'
 bats_require_minimum_version 1.5.0

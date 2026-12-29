@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # schedules-sync, the run ledger: workflows, pending, ledger rows, Forgejo reads, job logs and runs.
 # One of the tests/unit/schedules_sync/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
+# shard-seconds: 56 (estimated by test share of the old schedules_sync.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

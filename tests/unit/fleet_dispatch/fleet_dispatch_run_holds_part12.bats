@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_run_holds.bats (see its header), split off fleet_dispatch_run_holds_part2.bats to keep each file under 220 s (ar-10489).
+# shard-seconds: 114 (main run 50370465881's per-test JUnit times for these tests; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_run_holds'
 

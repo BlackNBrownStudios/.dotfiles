@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # The fourth part of fleet_dispatch_reap_restore.bats (see its header), split so CI shards can spread them: the whole file ran about 700 s on one core, past a pool shard's 10 min guard (PR run 47961421642, ar-8167).
 # The fixtures and setup they share are in common.bash beside it.
+# shard-seconds: 123 (measured, PR run 47961421642 and main run 47749452614; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 

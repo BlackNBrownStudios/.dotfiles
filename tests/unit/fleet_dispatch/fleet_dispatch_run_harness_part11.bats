@@ -1,5 +1,6 @@
 #!/usr/bin/env bats
 # A part of fleet_dispatch_run_harness.bats (see its header), split off it to keep each file under 220 s (ar-10489).
+# shard-seconds: 81 (main run 50370465881's per-test JUnit times for this test; tests/shard.sh reads it until main's table lists this file)
 
 load 'fleet_dispatch_run_harness'
 
