@@ -244,6 +244,28 @@ filed() {
   for n in later dropped unread none; do assert_line "$n: FAILED"; done
 }
 
+# ar-11940: game-build's FAILED of 2026-12-22 had no item and no schedule to run it again, so it paged for days.
+@test "a FAILED a day old on a runner nothing fires is the trip's red item's; a fresh one, or one a timer or autostart reruns, still pages" {
+  local n
+  runner aged
+  runner fresh
+  runner timed 'SCHEDULE=daily'
+  runner auto 'AUTOSTART=yes'
+  sed -i 's/^KIND=oneshot/KIND=persistent/' "$AGENTCTL_CONF_DIR/auto.conf"
+  show agentctl@auto.service ActiveState active
+  for n in aged fresh timed auto; do
+    outcome "$n" FAILED 90000
+    streak "$n" 3
+  done
+  outcome fresh FAILED 0
+  liveness_run
+  assert_failure
+  refute_line --partial 'aged:'
+  assert_line 'fresh: FAILED'
+  assert_line 'timed: FAILED'
+  assert_line 'auto: FAILED'
+}
+
 @test "a bad verdict with no streak on file pages: a writer other than proof_report fails closed" {
   outcome alpha STALLED 0
   liveness_run

@@ -156,6 +156,18 @@ _fail_filed() {
     agent-queue show "$slug" --json 2>/dev/null | jq -e '.state != "done" or .status == "ok"' >/dev/null
 }
 
+# A FAILED on a runner nothing fires (no SCHEDULE, no AUTOSTART: a job or hand start puts it on the roster) is a
+# liveness fault only this long after its run, by last-outcome's mtime: no later pass will clear it, so past this the
+# watch has paged and the red item its trip filed owns it, as fail_filed's item owns a filed run's (_fail_aged).
+# Why: game-build's FAILED of 2026-12-22 had no item and held fleet-liveness red for days, 9 urgent pages (ar-11940).
+LIVENESS_UNSCHEDULED_FAIL_S=86400
+
+# _fail_aged NAME SCHEDULE AUTOSTART NOW - NAME's FAILED is a runner nothing fires, past LIVENESS_UNSCHEDULED_FAIL_S.
+_fail_aged() {
+    [ -z "$2" ] && [ "$3" != yes ] || return 1
+    [ $(($4 - $(stat -c %Y "$(_outcome_file "$1")"))) -ge "$LIVENESS_UNSCHEDULED_FAIL_S" ]
+}
+
 # Every liveness line pages only when the same fault shows on this many liveness passes in a row (fault_streak
 # in the runner's state dir; a fleet-level line's under $STATE_DIR/.liveness/<key>). A run slow to start or a unit
 # between restarts looks like one for a single 15-minute pass: ar-7120 counted 6 urgent trips in 7 hours, each back
