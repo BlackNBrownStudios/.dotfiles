@@ -544,8 +544,7 @@ span.warn { color: var(--b-stalled); }
 /* An expanded table row: Schedules and Proposals. */
 .tbl tr.wdet > td { white-space: normal; padding: var(--sp-2) var(--sp-3) var(--sp-3); }
 .tbl tr.wdet .tbl { margin-top: var(--sp-2); }
-/* Schedules (a table given the class by tblPanel): an open row reads at the box's width, however far the table is scrolled. */
-.sched { container-type: inline-size; }
+/* An open row's detail reads at the box's width, however far the table is scrolled. */
 .sdet { position: sticky; left: 10px; max-width: calc(100cqw - 20px); overflow-wrap: anywhere; }
 .sdet .why { white-space: pre-line; }
 /* An opened row's head (flow.js, queue.js): its identity and facts. */
