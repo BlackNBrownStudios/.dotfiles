@@ -463,7 +463,7 @@ esac"
   refute_output --partial 'fleet-bench-nightly'
 }
 
-@test "scorecard carries the KPI table right after the headline, before the breakdown, the queue, the epics, the release windows, the models, the trainee line, the sources, the canary lanes, the task matrix, the sizes, the sections, the agent depth and the session time" {
+@test "scorecard carries the KPI table right after the headline, before the breakdown, the queue, the release windows, the models, the trainee line, the sources, the canary lanes, the task matrix, the sizes, the sections, the agent depth and the session time" {
   kpi_setup; kpi_fixture
   export BENCH_SCORECARD_DIR="$HOME/lab/bench"
   rowj 'phases_done: 1' > "$SNAP"; sample_at 0
@@ -474,18 +474,18 @@ esac"
   assert_line --index 2 '## Bottlenecks'
   assert_line --index 3 '## Where the time went'
   assert_line --index 4 '## Queue'
-  assert_line --index 5 '## Epic ETAs'
-  assert_line --index 6 '## Release windows'
-  assert_line --index 7 '## Models'
-  assert_line --index 8 '## Trainee'
-  assert_line --index 9 '## Sources'
-  assert_line --index 10 '## Canary lanes'
-  assert_line --index 11 '## Task matrix'
-  assert_line --index 12 '## Sizes and kinds'
-  assert_line --index 13 '## Sections'
-  assert_line --index 14 '## Agent depth'
-  assert_line --index 15 '## Session time'
+  assert_line --index 5 '## Release windows'
+  assert_line --index 6 '## Models'
+  assert_line --index 7 '## Trainee'
+  assert_line --index 8 '## Sources'
+  assert_line --index 9 '## Canary lanes'
+  assert_line --index 10 '## Task matrix'
+  assert_line --index 11 '## Sizes and kinds'
+  assert_line --index 12 '## Sections'
+  assert_line --index 13 '## Agent depth'
+  assert_line --index 14 '## Session time'
   refute_line '## Sessions'
+  refute_line '## Epic ETAs'
 }
 
 @test "scorecard KPIs end with calls per passing wake and per wake, from agent-usage wakes" {

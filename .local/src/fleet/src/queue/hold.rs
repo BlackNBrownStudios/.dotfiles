@@ -798,7 +798,7 @@ impl<'a> Eval<'a> {
         }
         if let Some((why, dead)) = self
             .tags_hold(tags, file, dep, desk_scan)
-            .or_else(|| self.taken_wait(dep))
+            .or_else(|| self.taken_wait(dep, &h.stack))
             .or_else(|| self.row_wait(dep))
         {
             (h.why, h.dead) = (why, dead);
@@ -825,16 +825,17 @@ impl<'a> Eval<'a> {
     /// The item at `file` waits on the gates of its own row and of each row it `takes:` (gate::Taken,
     /// ar-10219, ar-11125): a plan phase item would otherwise start a row past a gate promote holds it
     /// on. `file` is the item (hold's `dep`: a hand start and the desk scan pass it there). None for no
-    /// file (hold::head reads none), or one that names no row.
-    fn taken_wait(&mut self, file: &str) -> Option<(String, bool)> {
+    /// file (hold::head reads none), or one that names no row. `stack` is the review stack it starts on, if any.
+    fn taken_wait(&mut self, file: &str, stack: &str) -> Option<(String, bool)> {
         let keys = gate::taken_keys(file);
         if keys.is_empty() {
             return None;
         }
+        let reviewed = self.reviewed_rows(stack);
         let w = self.w;
         self.taken
             .get_or_insert_with(|| Box::new(gate::Taken::new(w)))
-            .wait(&keys)
+            .wait(&keys, &reviewed)
     }
 
     /// The queued item at `file` waits while another item is ahead of it on a board row it works

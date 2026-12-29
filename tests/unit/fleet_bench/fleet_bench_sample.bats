@@ -512,7 +512,7 @@ past_scores() {
   brow a lab/game-agent-1:1 WORKING > "$SNAP"
   run sample_at 0
   assert_success
-  grep -qxF -- "--since $(date -ud "@$((T0 - 2 * 86400))" +%F)" "$SANDBOX/items.json.args"   # epics_step reads it too, with no --since
+  grep -qxF -- "--since $(date -ud "@$((T0 - 2 * 86400))" +%F)" "$SANDBOX/items.json.args"
   run grep -v '^#' "$PROM_TEXTFILE_DIR/fleet_after_merge.prom"
   assert_output "$(cat <<PROM
 agent_after_merge_open_since_seconds{project="home-config",item="a",inventory_host="ms-a2"} $T0

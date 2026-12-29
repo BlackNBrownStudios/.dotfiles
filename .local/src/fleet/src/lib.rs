@@ -45,6 +45,7 @@ pub mod planlinks;
 pub mod plans;
 pub mod pr_ci;
 pub mod procs;
+pub mod prompt;
 pub mod promtext;
 pub mod proof;
 pub mod queue;
