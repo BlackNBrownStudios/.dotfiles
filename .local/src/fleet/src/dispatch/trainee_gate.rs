@@ -707,68 +707,62 @@ mod tests {
         assert!(!file_ok("/nowhere", "a/b.rs", &trees));
     }
 
+    /// A committed git repo in the temp dir holding `files` and a secret-words file.
+    fn scratch_repo(tag: &str, files: &[(&str, &str)]) -> String {
+        let dir = std::env::temp_dir().join(format!("trainee-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tokens = (".githooks/sensitive-tokens.txt", "secretword\n");
+        for (f, body) in files.iter().chain([&tokens]) {
+            let path = dir.join(f);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, body).unwrap();
+        }
+        let r = dir.to_str().unwrap().to_string();
+        for a in [
+            &["init", "-q"][..],
+            &["add", "-A"],
+            &["commit", "-qm", "base"],
+        ] {
+            let ok = std::process::Command::new("git")
+                .args(["-C", &r, "-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(a)
+                .status()
+                .is_ok_and(|s| s.success());
+            assert!(ok, "git {a:?}");
+        }
+        r
+    }
+
+    /// Why the public check refuses a row of project game, whose checkout is `repo`, with `task`.
+    fn public(repo: &str, task: &str) -> Option<String> {
+        let mut gate = Gate::of_kinds("{}");
+        gate.repos = repo.to_string();
+        gate.projects = json::parse(&format!(r#"{{"paths":{{"{repo}":"game"}}}}"#)).unwrap();
+        let it = format!(r#"{{"project":"game","title":"{task}","task":"{task}"}}"#);
+        gate.public_why(&json::parse(&it).unwrap())
+    }
+
     #[test]
     fn a_row_naming_no_buildable_file_is_refused_in_a_cargo_or_npm_repo() {
-        let repo = std::env::temp_dir().join(format!("trainee-nofile-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&repo);
-        for d in [".githooks", "crate", "scripts"] {
-            std::fs::create_dir_all(repo.join(d)).unwrap();
-        }
-        for (f, body) in [
-            (".githooks/sensitive-tokens.txt", "secretword\n"),
-            ("crate/Cargo.toml", "[package]\n"),
-            ("scripts/setup", "#!/usr/bin/env bash\necho hi\n"),
-            ("README.md", "# r\n"),
-        ] {
-            std::fs::write(repo.join(f), body).unwrap();
-        }
-        let r = repo.to_str().unwrap().to_string();
-        let git = |a: &[&str]| {
-            let ok = std::process::Command::new("git")
-                .args([
-                    "-C",
-                    &r,
-                    "-c",
-                    "user.name=t",
-                    "-c",
-                    "user.email=t@t",
-                    "-c",
-                    "commit.gpgsign=false",
-                ])
-                .args(a)
-                .output()
-                .unwrap()
-                .status
-                .success();
-            assert!(ok, "git {a:?}");
-        };
-        git(&["init", "-q"]);
-        git(&["add", "-A"]);
-        git(&["commit", "-qm", "base"]);
-        let mut gate = Gate::of_kinds("{}");
-        gate.repos = r.clone();
-        gate.projects = json::parse(&format!(r#"{{"paths":{{"{r}":"game"}}}}"#)).unwrap();
-        let why = |task: &str| {
-            let it = format!(r#"{{"project":"game","title":"{task}","task":"{task}"}}"#);
-            gate.public_why(&json::parse(&it).unwrap())
-        };
-        assert_eq!(
-            why("fix the menu").unwrap(),
-            format!("it names no file the sandbox can build, and {r} holds a cargo or npm tree")
+        let script = ("scripts/setup", "#!/usr/bin/env bash\necho hi\n");
+        let r = scratch_repo(
+            "nofile",
+            &[script, ("README.md", "# r\n"), ("crate/Cargo.toml", "")],
         );
+        let refused =
+            format!("it names no file the sandbox can build, and {r} holds a cargo or npm tree");
+        assert_eq!(public(&r, "fix the menu"), Some(refused.clone()));
         // A word the repo does not track is no file either.
-        assert!(why("fix the .fact in state.json").is_some());
+        assert_eq!(public(&r, "fix the .fact in state.json"), Some(refused));
         // NEGATIVE CONTROL: a row naming a shell script or a README outside the tree passes.
-        assert_eq!(why("fix scripts/setup"), None);
-        assert_eq!(why("fix README.md"), None);
+        assert_eq!(public(&r, "fix scripts/setup"), None);
+        assert_eq!(public(&r, "fix README.md"), None);
         // With no manifest in the repo, a row that names no file still passes (ar-4739).
-        git(&["rm", "-q", "crate/Cargo.toml"]);
-        git(&["commit", "-qm", "no crate"]);
-        let mut bare = Gate::of_kinds("{}");
-        bare.repos = gate.repos.clone();
-        bare.projects = gate.projects.clone();
-        let it = json::parse(r#"{"project":"game","title":"fix the menu","task":"fix the menu"}"#);
-        assert_eq!(bare.public_why(&it.unwrap()), None);
-        let _ = std::fs::remove_dir_all(&repo);
+        let bare = scratch_repo("nofile-bare", &[script]);
+        assert_eq!(public(&bare, "fix the menu"), None);
+        for d in [r, bare] {
+            let _ = std::fs::remove_dir_all(d);
+        }
     }
 }
