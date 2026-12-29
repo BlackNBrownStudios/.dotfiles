@@ -74,7 +74,7 @@ pub fn own_label(words: &str) -> Option<(String, &str)> {
 /// A plan's file: `plan` itself when it is a path, else where the planner writes one by that
 /// name (`ucp-145` in fleet-sessions' rows, `<plan file>` in an old title).
 pub fn path(plan: &str) -> String {
-    path_in(&home(), plan)
+    agent_core::paths::plan_file(&path_in(&home(), plan))
 }
 
 /// The home directory the planner's files are under, `""` when `HOME` is unset.
