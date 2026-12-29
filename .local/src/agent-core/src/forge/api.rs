@@ -117,11 +117,6 @@ impl Net for Curl {
     }
 }
 
-fn trim_newlines(b: &[u8]) -> &[u8] {
-    let end = b.iter().rposition(|&c| c != b'\n').map_or(0, |i| i + 1);
-    &b[..end]
-}
-
 /// May the token go to `repo`'s host, and which token: `have` (a token the caller already read)
 /// when it is not empty, else what `bin` (forgejo-token) prints, asked with
 /// `rbw` and `entry` as its rbw seams. rc 2: the host is not listed, nothing is read. rc 1: no
@@ -160,7 +155,7 @@ pub fn auth(
         Ok(o) => {
             let mut all = o.stdout;
             all.extend_from_slice(&o.stderr);
-            let said = String::from_utf8_lossy(trim_newlines(&all)).into_owned();
+            let said = String::from_utf8_lossy(crate::trim_newlines(&all)).into_owned();
             (o.status.success(), said)
         }
         Err(e) => (false, format!("{}: {e}", bin.display())),
@@ -175,7 +170,7 @@ pub fn auth(
 /// The proxy's refusal: curl's HTTP-error exit with the bare body `Forbidden`. Forgejo's own errors
 /// are JSON, so this one never reached it.
 fn refused(r: &Reply) -> bool {
-    r.rc == 22 && trim_newlines(&r.body) == b"Forbidden"
+    r.rc == 22 && crate::trim_newlines(&r.body) == b"Forbidden"
 }
 
 /// An API client for one token.

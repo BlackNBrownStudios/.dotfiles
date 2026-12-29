@@ -43,6 +43,11 @@ path = "src/bin/fleet-dispatch.rs"
 required-features = ["front"]
 
 [[bin]]
+name = "ask-local"
+path = "src/bin/ask-local.rs"
+required-features = ["front"]
+
+[[bin]]
 name = "agent-ask"
 path = "src/bin/agent-ask.rs"
 required-features = ["front"]

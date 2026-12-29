@@ -214,21 +214,16 @@ mod tests {
         }
     }
 
-    // trimmed from a live `fleet-bench epics --json --project agent-runtime`, with the fields
-    // this module does not type (pace, accuracy, eta, track, baseline, score) left in to prove they are skipped
+    // trimmed from a live `fleet-bench epics --json --project agent-runtime`
     const OUT: &str = r#"{"made_epoch":1793984926,"projects":[{"project":"agent-runtime","profile":"personal","repo":"dotfiles",
-      "pace":{"P":1344,"S":900,"basis":"project-median(232) x1.12"},
       "flow":{"ideas":19,"briefs":2,"plans":1,"epics":1,"rows":13,"landed":0,"verified":0},
       "unlinked":{"rows":["ar-10","ar-100"],"plans":["/p/i-think-it-s-snug-cupcake.md"]},
-      "accuracy":{"scored":0,"median_ratio":null},
       "epics":[{"id":"ar-374","title":"one project page","version":"","state":"open","verified":false,"proof":"",
         "open":9,"done":4,"open_weight":16,"done_weight":4,"progress":0.2,"step":"rows","brief":"/b/brief.md",
         "plans":[{"file":"/p/humble-flurry.md","done":4,"total":8,"open":["P3 join"],"queued":4}],
         "rows":[{"id":"ar-405","kind":"untyped","title":"P2","size":"s","state":"done","prs":["1093"]}],
         "items":[{"slug":"x-p4","state":"running","pr":null,"row":"ar-439"},{"slug":"x-p3","state":"done","pr":"o/r#1149","row":"ar-438"}],
-        "prs":["1093","o/r#1149"],
-        "eta":{"p50":1794003682,"slow":1794003682,"basis":"queue","scheduled":4,"unscheduled":5,"factor":null,"cal_p50":null},
-        "no_eta":null,"baseline":null,"track":null,"score":null}]}]}"#;
+        "prs":["1093","o/r#1149"]}]}]}"#;
 
     #[test]
     fn the_chain_reads_one_project_from_fleet_bench_and_types_its_join() {

@@ -9,7 +9,7 @@
 //! - `holder-remote`: the lease holder's name, exit 1 when this machine holds it or none is known.
 //! - `ingest-path --read-cache DIR`: a file holding the chain record as the holder holds it.
 //! - `live-now`: the newest progress samples as `store live` shapes them (sample.sh `live_now`).
-//! - `epics-read` and `epics-sample`: epics_run.rs.
+//! - `epics-read`: epics_run.rs.
 //! - `prom-snapshot`, `merge-rows` and `runs-between`: throughput_run.rs.
 //! - `sections-section --now T`: the scorecard's sections line (review.rs `op`).
 //! - `bottleneck-section --now T`: bottleneck.rs.
