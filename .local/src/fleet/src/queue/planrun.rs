@@ -274,7 +274,6 @@ impl<'a> Run<'a> {
             },
             &planf,
         )?;
-        Self::say_subphases(&list, &planf);
         if gs.is_empty() {
             return Err(Self::no_phases(&list, &planf));
         }
@@ -403,21 +402,6 @@ impl<'a> Run<'a> {
         match plan::at_row(&self.list, id).filter(|_| !id.is_empty()) {
             Some(now) => now.split_whitespace().all(|n| !word_in(phases, n)),
             None => false,
-        }
-    }
-
-    /// Open sub-phases are never queued by the plan add: say so.
-    fn say_subphases(list: &[plan::Phase], planf: &str) {
-        let subs: Vec<String> = list
-            .iter()
-            .filter(|p| p.state == "open" && matches!(p.n, Value::Str(_)))
-            .map(|p| plan::n_text(&p.n))
-            .collect();
-        if !subs.is_empty() {
-            eprintln!(
-                "agent-queue: skipped open sub-phase(s) {} of {planf}: queue each as an item of its own",
-                subs.join(" ")
-            );
         }
     }
 

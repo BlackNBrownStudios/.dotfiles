@@ -22,7 +22,6 @@ use super::cli::{take_exclusive, twins, EX_DATAERR, EX_IOERR, EX_NO};
 use super::plan::{self, Phase};
 use super::store;
 use crate::call::Call;
-use crate::ere::digits;
 use crate::store::set::write_header;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -104,12 +103,12 @@ fn want_of(groups: &[plan::Group], i: usize) -> Vec<String> {
 }
 
 /// `after:` split into the entries outside the plan, kept as they are, and the phase numbers of the
-/// plan's own siblings (`<sib_of><N>`).
+/// plan's own siblings (`<sib_of><N>`, N a phase label such as `2` or `1b`).
 fn split_sibs<'a>(after: &'a str, sib_of: &str) -> (Vec<String>, Vec<&'a str>) {
     let (mut keep, mut sib) = (Vec::new(), Vec::new());
     for s in after.split_whitespace() {
         match s.strip_prefix(sib_of) {
-            Some(n) if digits(n) => sib.push(n),
+            Some(n) if plan::is_label(n) => sib.push(n),
             _ => keep.push(s.to_string()),
         }
     }
@@ -241,7 +240,7 @@ impl Resolver {
             return Ok(());
         };
         let by_hand = !store::field(f, "after_by_hand").is_empty();
-        if !digits(first) || !digits(n) || prefix.is_empty() || by_hand {
+        if !plan::is_label(first) || !plan::is_label(n) || prefix.is_empty() || by_hand {
             return Ok(());
         }
         let Some(want) = self.wanted(plan, list, first, slug, e) else {
@@ -415,6 +414,14 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     const P4_OLD: &str = "P4: wire the inbox (after P3; needs the return path P3 adds)";
+
+    #[test]
+    fn a_sub_phase_sibling_is_a_sibling() {
+        // ar-11893: P2 (after 1b; ...) is filed after: <prefix>-p1b, which is the plan's own wait.
+        let (keep, sib) = super::split_sibs("pi5-p1b pi5-p2 ar-7 pi5-pfoo", "pi5-p");
+        assert_eq!(sib, vec!["1b", "2"]);
+        assert_eq!(keep, vec!["ar-7", "pi5-pfoo"]);
+    }
 
     /// The queue at `<scratch>/q`, the plan at `<scratch>/mp.md`, and a glue entry whose
     /// `glue plan-phases <plan>` prints `<plan>.json`, the list plan_phase_list would give.
