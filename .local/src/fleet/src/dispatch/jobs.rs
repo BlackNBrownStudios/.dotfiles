@@ -263,7 +263,7 @@ fn run_output(dir: &Path, runner: &str, r: &Run) -> String {
 /// fails again after its earlier -fix closed ok is a new fault, and a refused add would leave it with
 /// no owner (ar-10948). Once the item is filed, `filed_run` (the runner's fail_filed and the run's finish)
 /// gets "<finish> <item>", so agentctl liveness leaves that run's FAILED to the item (_fail_filed,
-/// ar-2940); a run with no record has none, and its FAILED still pages.
+/// ar-2940), and its unit's failed state is reset; a run with no record has none, and its FAILED still pages.
 fn file_session(
     it: &Value,
     runner: &str,
@@ -309,7 +309,15 @@ fn file_session(
     let recorded =
         filed_run.is_some_and(|(path, at)| std::fs::write(path, format!("{at} {fix}\n")).is_ok());
     if !recorded {
-        sys::logline(&format!("reaped job {slug}: no fail_filed recorded for {runner}'s run, so fleet-liveness still pages a FAILED"));
+        return sys::logline(&format!("reaped job {slug}: no fail_filed recorded for {runner}'s run, so fleet-liveness still pages a FAILED"));
+    }
+    // The item owns the run's failure now, so the unit's failed state is a second copy of it: triage
+    // files a fix(unit) row for any failed unit, and one failed step was two reds (ar-11926). A filing
+    // that was refused or not recorded returns above, leaving the unit failed for triage to file.
+    let unit = format!("agentctl@{runner}.service");
+    let reset = ["systemctl", "--user", "reset-failed", unit.as_str()];
+    if !run(&reset, &Opt::quiet()).ok() {
+        sys::logline(&format!("reaped job {slug}: reset-failed {unit} failed, so triage still files a fix(unit) row for it"));
     }
 }
 
