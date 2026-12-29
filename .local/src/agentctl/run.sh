@@ -22,3 +22,4 @@ _missed_run() {
     read -r _ inv _ 2>/dev/null < "$STATE_DIR/$1/run" || return 1
     [ -n "${MONITOR_INVOCATION_ID:-}" ] && [ "$inv" = "$MONITOR_INVOCATION_ID" ]
 }
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch

@@ -155,8 +155,9 @@ fn a_landing_waiting_out_an_outage_holds_the_incident_open_until_ci_is_re_trigge
         .ok(OUTAGE, INCIDENT)
         .ok(OUTAGE, "");
     let mut l = land_outage(&s);
-    l.k.handoff_after = 3600;
-    assert!(l.armed_for(true), "no outage yet");
+    s.env("AGENT_QUEUE_ITEM", "it");
+    (l.k.handoff_after, l.c.item) = (3600, "it".into());
+    assert!(l.handoff_armed(), "no outage yet");
     let mut w = super::Wait {
         tries: 3,
         deadline: 0,
@@ -164,11 +165,11 @@ fn a_landing_waiting_out_an_outage_holds_the_incident_open_until_ci_is_re_trigge
     for _ in 0..2 {
         assert_eq!(l.outage_wait(&mut w), Ok(true));
         assert_eq!(l.outage.open, INCIDENT);
-        assert!(!l.armed_for(true), "no handoff while the outage is open");
+        assert!(!l.handoff_armed(), "no handoff while the outage is open");
         assert_eq!(s.count(REOPEN), 0);
     }
     assert_eq!(l.outage_wait(&mut w), Ok(true));
     assert!(l.outage.open.is_empty());
-    assert!(l.armed_for(true), "the re-triggered run may be handed off");
+    assert!(l.handoff_armed(), "the re-triggered run may be handed off");
     assert_eq!((s.count(REOPEN), w.tries), (1, 0));
 }

@@ -52,3 +52,4 @@ fleet_pulse_roster_load() {
         < <(jq -r '(.roster | join(" ")), (.display // [] | join(" "))' "$cache" 2>/dev/null)
     [ -n "$FLEET_PULSE_ROSTER" ]
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: views

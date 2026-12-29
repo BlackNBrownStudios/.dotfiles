@@ -84,3 +84,4 @@ for r in "${req[@]}"; do
 done
 if ((${#lines[@]})); then printf '%s\n' "${lines[@]}"; exit 1; fi
 echo "$ok tokens good"
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: telemetry

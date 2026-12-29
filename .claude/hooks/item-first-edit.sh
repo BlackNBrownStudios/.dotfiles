@@ -62,3 +62,4 @@ out=$(jq -nc --arg m "$msg" '{hookSpecificOutput: {hookEventName: "PreToolUse", 
 take_mark || exit 0
 find "$state" -type f -mtime +7 -delete 2>/dev/null
 printf '%s\n' "$out"
+# Rust or bash: Bash: glue, a Claude hook that reads its payload and calls our tools as programs | carried by: stays | system: sessions

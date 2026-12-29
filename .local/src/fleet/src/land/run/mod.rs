@@ -182,8 +182,6 @@ struct Land {
     url: String,
     /// The merge commit, once the forge names it.
     oid: String,
-    /// The `open_pr:` this landing's own replaced.
-    prior_open: String,
     /// The merge commit of each other PR the item records.
     prior_oid: HashMap<String, String>,
     /// The name the forge gives each repo the item's refs name.
@@ -191,8 +189,6 @@ struct Land {
     /// The item's row, and one an item returned unfinished left started.
     row: Option<record::Row>,
     part_row: Option<record::PartRow>,
-    /// Each plan phase this landing finishes, as (plan, N).
-    land_phases: Vec<(String, String)>,
 }
 
 /// SECS as a refusal says it: seconds under two minutes, else whole minutes.

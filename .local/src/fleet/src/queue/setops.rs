@@ -1,17 +1,10 @@
 //! The pure parts of the set verbs: what `set` accepts for a field (check_field, read by
-//! setlink.rs), which queued items follow a returned one (`chain-of`), and the order native `place` writes (step_target,
+//! setlink.rs), which queued items follow a returned one (chain_of), and the order native `place` writes (step_target,
 //! place_plan; src/queue/rowverbs.rs).
-//!
-//! Exit: 0 done (the answer on stdout, none when there is none); 1 a refusal as die said it
-//! (`agent-queue: <why>` on stderr) or a map that cannot be read; 64 a bad call.
 
 use super::{hold, store, writers};
-use crate::call::Call;
 use crate::json::{self, Value};
 use std::path::Path;
-
-/// The ops and their own flags.
-pub const OPS: [(&str, &[&str]); 1] = [("chain-of", &["--slug", "--file"])];
 
 /// A comma or space list as its words, each once, joined by single spaces (word_list).
 fn words(v: &str) -> String {
@@ -321,19 +314,6 @@ pub fn chain_of(queued_dir: &Path, slug: &str, file: &str) -> Vec<(String, Strin
         }
     }
     chain
-}
-
-fn op_chain_of(c: &Call) -> Result<i32, String> {
-    let dir = Path::new(c.need("--dir")?).join("queued");
-    for (s, f) in chain_of(&dir, c.need("--slug")?, c.need("--file")?) {
-        println!("{s}\t{f}");
-    }
-    Ok(0)
-}
-
-/// The op `c` names, none when it is not one of these.
-pub fn op(c: &Call) -> Option<Result<i32, String>> {
-    c.route(&OPS, op_chain_of)
 }
 
 #[cfg(test)]
