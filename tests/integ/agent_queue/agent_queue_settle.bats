@@ -694,6 +694,44 @@ tags: validate" --project game --from shepherd "validate a"
   [ -n "$(field "$(item queued dn)" hold_ask)" ] && [ "$(field "$(item queued dn)" hold_ask)" != "$id" ]
 }
 
+# ar-11105: a review closes ok on a fail, so an item after it waits for the PR's merge; closed unmerged, that PR
+# never merges, and the wait goes back to the board as the gate it settles, or to the human as one ask.
+@test "an item after a review whose PR closed unmerged goes back to its row gated on that PR, or asks once with no row" {
+  stack_gh
+  mkdir -p "$AGENT_QUEUE_DIR/done/2026-12-01"
+  printf 'slug: v7\nproject: game\ntags: validate\nreview_pr: Org/game#7\nstatus: ok\nverdict: fail\nfinished: 2026-12-01T00:00:00Z\n---\nreview\n' \
+    > "$AGENT_QUEUE_DIR/done/2026-12-01/1-v7.md"
+  legacy ea "after: v7" --project game --from shepherd "has a row"
+  legacy eb "after: ea" --project game --from shepherd "after it"
+  legacy en "after: v7" --project game --from shepherd "no row"
+  "$AQ" set ea row=game:gm-1; "$AQ" set eb row=game:gm-2
+  # NEGATIVE CONTROL: the PR still open holds them, and nothing is returned or asked.
+  run bash -c "'$AQ' show ea --json | jq -r .hold"
+  assert_output "pr:Org/game#7 not merged, which v7 reviewed"
+  run "$AQ" settle-after --all
+  assert_success
+  [ -n "$(item queued ea)" ]
+  [ -z "$(asks)" ]
+  echo CLOSED > "$SANDBOX/pr-7"; rm -rf "$AGENT_QUEUE_PR_CACHE"
+  run "$AQ" settle-after --all
+  assert_success
+  for s in ea eb; do [ "$(field "$(done_item $s)" end_reason)" = returned ]; done
+  assert_called "ptask game --owner agent tag --add pr/Org/game/7 gm-1"
+  assert_called "ptask game --owner agent tag --add after/gm-1 gm-2"
+  a="$(grep -rl "en waits on a closed PR" "$HOME/.agent/asks")"
+  [ "$(grep -c . <<<"$a")" = 1 ]
+  id="$(basename "$a" .md)"
+  grep -q "^recommend: drop" "$a"
+  [ "$(field "$(item queued en)" hold_ask)" = "$id" ]
+  # Answered release, the review leaves its after:, and it starts.
+  env -u AGENT_CALLER_FAKE "$SANDBOX/bin/agent-ask" answer "$id" release >/dev/null
+  run "$AQ" settle-after en "$id"
+  assert_success
+  assert_output --partial "released en off dead after/v7"
+  [ -z "$(field "$(item queued en)" after)" ]
+  [ -z "$(field "$(item queued en)" hold_ask)" ]
+}
+
 # 2026-11-12: a cleanup cancelled 220 from: human items by looping a dead chain (mkt-17 after
 # mkt-16, then 18, 19, 20). The judge's answer counts as any answer does (ar-4765): its policy keeps a
 # bulk cancel (10 or more records) with the human.
@@ -1240,5 +1278,63 @@ already"
   run "$AQ" set shut merged=deadbeef
   assert_success
   run "$AQ" set shut pr=
+  assert_success
+}
+
+# ar-11254: both passed the cancel guards, found by the security review of #6853.
+@test "another session closes neither the human's item nor one with an unowned open PR as failed; its own session, reap and the human do" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  gh_script "cat \"$SANDBOX/pr-\$3\""
+  echo OPEN > "$SANDBOX/pr-7"
+  "$AQ" add --project game --running --from human --slug asked "asked" >/dev/null
+  "$AQ" add --project game --running --from shepherd --slug pred "open PR" >/dev/null
+  "$AQ" set pred open_pr=Org/game#7 >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move asked done --status failed
+  assert_failure; assert_output --partial "asked is work the human asked for: only its own session or reap closes it failed"
+  AGENT_QUEUE_ITEM=sweeper run "$AQ" move asked done --status failed --why "stale"
+  assert_failure; assert_output --partial "only its own session or reap"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move pred done --status failed
+  assert_failure; assert_output --partial "pred lists PR Org/game#7, OPEN here, and no other live item owns it"
+  [ -n "$(item running asked)" ] && [ -n "$(item running pred)" ]
+  # Its own session, by the item it works or by a session it records.
+  AGENT_QUEUE_ITEM=asked run "$AQ" move asked done --status failed --why "not doable"
+  assert_success
+  "$AQ" claim pred --sid sess-own >/dev/null
+  # A session started for another item does not claim its way past.
+  AGENT_QUEUE_ITEM=sweeper CLAUDE_CODE_SESSION_ID=sess-own run "$AQ" move pred done --status failed
+  assert_failure
+  CLAUDE_CODE_SESSION_ID=sess-own run "$AQ" move pred done --status failed
+  assert_success
+  # reap, run by hand in a session, and the human at a terminal.
+  "$AQ" add --project game --running --from human --slug reaped "reaped" >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 AGENT_QUEUE_BY=fleet-dispatch-reap run "$AQ" move reaped done --status failed --end stopped
+  assert_success
+  "$AQ" add --project game --running --from human --slug term "term" >/dev/null
+  run "$AQ" move term done --status failed
+  assert_success
+}
+
+@test "a session's set takes the human's mark off no item and adds no validate tag, its own item's session included" {
+  "$AQ" add --project game --running --from human --slug asked "asked" >/dev/null
+  "$AQ" add --project game --running --from shepherd --tags requested --slug row "a requested row" >/dev/null
+  "$AQ" add --project game --running --from shepherd --slug pred "open PR" >/dev/null
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set asked from=
+  assert_failure; assert_output --partial "asked is work the human asked for: a session or script does not take that off"
+  AGENT_QUEUE_ITEM=asked run "$AQ" set asked from=shepherd
+  assert_failure; assert_output --partial "does not take that off"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set row tags=
+  assert_failure; assert_output --partial "does not take that off"
+  # Refused before the PR is recorded too, so no order of the two sets passes.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set pred open_pr=Org/game#7 tags=validate
+  assert_failure; assert_output --partial "does not add the validate tag"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" set pred tags=validate
+  assert_failure; assert_output --partial "does not add the validate tag"
+  [ "$(field "$(item running asked)" from)" = human ]
+  [ "$(field "$(item running row)" tags)" = requested ]
+  [ -z "$(field "$(item running pred)" tags)" ]
+  # A set that keeps the mark passes, as reap's and the human's do.
+  AGENT_QUEUE_ITEM=row run "$AQ" set row tags="requested sprint"
+  assert_success
+  run "$AQ" set asked from=
   assert_success
 }

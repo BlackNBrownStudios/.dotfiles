@@ -505,9 +505,12 @@ build_tool() {
 # Single static binaries, identical on macOS and Linux. Failures are non-fatal so
 # the rest of the install proceeds. Mirrors notes-bootstrap's build_notes_cli.
 # With names (build_local_rust_tools agent-panel agent-web) it builds just those.
-# With FLEET_PREBUILT_TOOLS set, a tool whose binary is already in its target/release is not built:
-# the fleet-agent image copies the binaries a content-keyed earlier build made there
-# (containers/fleet-agent/collect-tools.sh), so a run compiles only what that build lacks.
+# In a git checkout dotfiles-autopull --build makes the binaries, in the one build tree its passes keep
+# warm, so a tool a pass already built at HEAD costs a no-op and not a second compile (ctl-hel1, hc-2333).
+# A tree with no .git (the fleet-agent image's snapshot, which no autopull keeps) builds in place; there,
+# with FLEET_PREBUILT_TOOLS set, a tool whose binary is already in its target/release is not built: the
+# image copies in the binaries a content-keyed earlier build made (containers/fleet-agent/collect-tools.sh),
+# so a run compiles only what that build lacks.
 # shellcheck disable=SC2120 # names are passed by hand (a PR's After deploy line), not by a caller here
 build_local_rust_tools() {
     log_section "Building local Rust tools${*:+: $*}"
@@ -519,42 +522,53 @@ build_local_rust_tools() {
 
     mkdir -p "$HOME/.local/bin"
 
-    # Each build runs the way dotfiles-autopull's do (build-scope.sh): its own memory-capped scope, so a
-    # build on a fleet node cannot fill the user slice and get a session killed (ctl-hel1, ar-10035), and
-    # in the host's one build slot, so it never runs beside another install's or autopull's (ar-10550).
-    # shellcheck source=../../lib/build-scope.sh
-    . "$HOME/.dotfiles/.local/lib/build-scope.sh"
-    # shellcheck source=../../lib/crate-links.sh
-    . "$HOME/.dotfiles/.local/lib/crate-links.sh"
-
-    local entry name src bin
-    while IFS= read -r entry; do
-        name="${entry%%:*}"
-        [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
-        src="$HOME/.dotfiles/${entry#*:}"
-        bin=$(bin_path "$HOME/.dotfiles" "${entry#*:}" "$name")
-        if [[ -n "${FLEET_PREBUILT_TOOLS:-}" && -x "$bin" ]]; then
-            ln -sf "$bin" "$HOME/.local/bin/$name"
-            log_info "$name prebuilt -> ~/.local/bin/$name"
-            continue
-        fi
-        build_tool "$name" "$src" || { [[ $? -ne 76 ]] || return 0; continue; }
-        ln -sf "$bin" "$HOME/.local/bin/$name"
-        log_info "✓ Installed $name -> ~/.local/bin/$name"
-    done < <(local_rust_tools)
-
     # A link the checkout tracks into a crate's build (crate_links: agent-queue) is stow's to place, so
     # it gets no ln here, only the build it dangles without.
-    while IFS=$'\t' read -r name bin; do
+    # shellcheck source=../../lib/crate-links.sh
+    . "$HOME/.dotfiles/.local/lib/crate-links.sh"
+    local name bin how dir names=() bins=() hows=() dirs=()
+    while IFS=$'\t' read -r name bin how dir; do
         [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
-        src="${bin%/target/release/*}"
-        if [[ -n "${FLEET_PREBUILT_TOOLS:-}" && -x "$bin" ]]; then
-            log_info "$name prebuilt, linked by stow as ~/.local/bin/$name"
+        names+=("$name") bins+=("$bin") hows+=("$how") dirs+=("$dir")
+    done < <(
+        local_rust_tools | while IFS=: read -r name dir; do
+            printf '%s\t%s\tln\t%s\n' "$name" "$(bin_path "$HOME/.dotfiles" "$dir" "$name")" "$HOME/.dotfiles/$dir"
+        done
+        crate_links "$HOME/.dotfiles" | while IFS=$'\t' read -r name bin; do
+            printf '%s\t%s\tstow\t%s\n' "$name" "$bin" "$(bin_build_dir "$HOME/.dotfiles" "${bin%/target/release/*}" "$name")"
+        done
+    )
+    [[ ${#names[@]} -gt 0 ]] || return 0
+
+    local by_autopull=''
+    if [[ -d "$HOME/.dotfiles/.git" ]]; then
+        by_autopull=1
+        bash "$HOME/.dotfiles/.local/bin/dotfiles-autopull" --build "${names[@]}" ||
+            log_warn "dotfiles-autopull --build did not end every build; existing binaries (if any) left in place."
+    else
+        # Each build runs the way dotfiles-autopull's do (build-scope.sh): its own memory-capped scope, so a
+        # build on a fleet node cannot fill the user slice and get a session killed (ctl-hel1, ar-10035), and
+        # in the host's one build slot (ar-10550).
+        # shellcheck source=../../lib/build-scope.sh
+        . "$HOME/.dotfiles/.local/lib/build-scope.sh"
+    fi
+
+    local i
+    for i in "${!names[@]}"; do
+        name=${names[i]} bin=${bins[i]}
+        if [[ -z "$by_autopull" ]] && ! [[ -n "${FLEET_PREBUILT_TOOLS:-}" && -x "$bin" ]]; then
+            build_tool "$name" "${dirs[i]}" || { [[ $? -ne 76 ]] || return 0; continue; }
+        elif [[ ! -x "$bin" ]]; then
+            log_warn "$name has no build; dotfiles-autopull's next pass tries it again."
             continue
         fi
-        build_tool "$name" "$(bin_build_dir "$HOME/.dotfiles" "$src" "$name")" || { [[ $? -ne 76 ]] || return 0; continue; }
-        log_info "Built $name, linked by stow as ~/.local/bin/$name"
-    done < <(crate_links "$HOME/.dotfiles")
+        if [[ "${hows[i]}" == ln ]]; then
+            ln -sf "$bin" "$HOME/.local/bin/$name"
+            log_info "$name -> ~/.local/bin/$name"
+        else
+            log_info "$name in place, linked by stow as ~/.local/bin/$name"
+        fi
+    done
 }
 
 # --- fleet: what an agent session runs (fleet-node install) -----------------

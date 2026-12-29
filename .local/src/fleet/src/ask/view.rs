@@ -217,12 +217,13 @@ pub fn agent_number(session: &str) -> Option<&str> {
     (digits && (pre.is_empty() || pre.ends_with('-'))).then_some(n)
 }
 
-/// What the card reads about the asking session: whether it is alive, its transcript, its
+/// What the card reads about the asking session: whether it is alive (None when the running
+/// sessions cannot be read, which the card says, never "ended"), its transcript, its
 /// registry title, and the project's short name (project-map `slug`) when the session
 /// is an agent's.
 #[derive(Default)]
 pub struct Facts {
-    pub alive: bool,
+    pub alive: Option<bool>,
     pub transcript: String,
     pub title: String,
     pub slug: String,
@@ -239,7 +240,11 @@ impl Facts {
         if sid.is_empty() && project.is_empty() {
             return Facts::default();
         }
-        let alive = !sid.is_empty() && session::alive(sid).is_ok_and(|a| a);
+        let alive = if sid.is_empty() {
+            Some(false)
+        } else {
+            session::alive(sid).ok()
+        };
         let transcript = session::transcript(sid)
             .map(|t| t.to_string_lossy().into_owned())
             .unwrap_or_default();
@@ -398,9 +403,11 @@ fn answer_route(env: &Env, a: &Ask, f: &Facts) -> String {
         return String::new();
     }
     let sid = a.get("claude_session");
-    let alive = !sid.is_empty() && f.alive;
+    let alive = !sid.is_empty() && f.alive == Some(true);
     let who = if sid.is_empty() {
         "no session is waiting: "
+    } else if f.alive.is_none() {
+        "if its session has ended (the running sessions cannot be read): "
     } else {
         "session gone: "
     };
@@ -439,7 +446,7 @@ fn answer_route(env: &Env, a: &Ask, f: &Facts) -> String {
             a.get("project")
         ));
     }
-    if !sid.is_empty() && !alive && !f.transcript.is_empty() {
+    if !sid.is_empty() && f.alive == Some(false) && !f.transcript.is_empty() {
         out.push_str("  g reopens the session\n");
     }
     out
@@ -633,7 +640,11 @@ fn render_story(env: &Env, a: &Ask, k: &Look, f: &Facts) -> String {
         }
     }
     if !sid.is_empty() {
-        let state = if f.alive { "live" } else { "ended" };
+        let state = match f.alive {
+            Some(true) => "live",
+            Some(false) => "ended",
+            None => "unknown",
+        };
         src.push(format!("claude {} ({state})", chars(sid, 0, 8)));
     }
     let mut out = String::new();

@@ -481,6 +481,21 @@ mod tests {
     }
 
     #[test]
+    fn ratelimit_with_the_week_alone_has_no_5h_window_and_reads_its_fraction_to_the_point() {
+        let got = ratelimit(
+            "anthropic-ratelimit-unified-7d-utilization: 0.29\r\n\
+             anthropic-ratelimit-unified-7d-reset: 1795208400\r\n",
+        )
+        .unwrap()
+        .to_json();
+        assert!(
+            got.starts_with("{\"five_hour\":null,\"seven_day\":{\"utilization\":29,"),
+            "0.29 is 29, not 28.999: {got}"
+        );
+        assert!(got.ends_with(",\"reached\":false}"), "{got}");
+    }
+
+    #[test]
     fn budget_is_percent_spent_and_a_refused_spend_wins() {
         let info =
             json::parse(r#"{"spend":2.5,"max_budget":10,"budget_reset_at":"2026-12-20"}"#).unwrap();

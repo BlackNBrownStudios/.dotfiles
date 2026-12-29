@@ -30,6 +30,7 @@ pub mod changelog;
 mod check;
 mod command_words;
 pub mod export;
+mod fleet_cost;
 pub mod langfuse;
 pub mod registry;
 pub mod requests;
@@ -37,6 +38,9 @@ pub mod session;
 pub mod spend;
 pub mod tokens;
 pub mod transcript;
+mod wakes;
+
+use std::path::{Path, PathBuf};
 
 use crate::front::Verb;
 
@@ -52,6 +56,8 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("langfuse", langfuse::run),
     ("spend", spend::run),
     ("export", export::run),
+    ("fleet-cost", fleet_cost::run),
+    ("wakes", wakes::run),
 ];
 
 /// agent-usage has no store ops: `store` is a usage error, as any other unknown verb is.
@@ -117,6 +123,43 @@ fn put(text: &str) -> i32 {
         }
         _ => 0,
     }
+}
+
+/// The `*.jsonl` files one level under the folders of `root` whose name `dir` passes and whose mtime
+/// (epoch seconds) `fresh` passes, in byte order.
+fn jsonl_under(
+    root: &Path,
+    dir: impl Fn(&str) -> bool,
+    fresh: impl Fn(f64) -> bool,
+) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for d in std::fs::read_dir(root).into_iter().flatten().flatten() {
+        if !dir(&d.file_name().to_string_lossy()) {
+            continue;
+        }
+        for f in std::fs::read_dir(d.path()).into_iter().flatten().flatten() {
+            let p = f.path();
+            let new = f
+                .metadata()
+                .ok()
+                .filter(|m| m.is_file())
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .is_some_and(|t| fresh(t.as_secs_f64()));
+            if new && p.extension().is_some_and(|e| e == "jsonl") {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Where Claude Code keeps its transcripts: `$PROJECTS_ROOT`, else `~/.claude/projects`.
+fn projects_root() -> PathBuf {
+    std::env::var_os("PROJECTS_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(crate::var("HOME")).join(".claude/projects"))
 }
 
 /// A verb called without its positional: its usage line, exit 2.

@@ -186,6 +186,7 @@ impl Resolver {
         if !keep_after && store::state_of(&self.dir, &path) == "queued" {
             let first = now.split(' ').next().unwrap_or("");
             self.after_now(f, &plan, &list, first, &slug, &mut e)?;
+            at_now(f, &plan, &list, first, &slug, &mut e);
         }
         self.write(f, e)
     }
@@ -354,6 +355,45 @@ impl Resolver {
         }
         Ok(0)
     }
+}
+
+/// A queued plan item takes the dated `at:` hold its first line gives now (`(at ...)`, `#at/` or
+/// words, plantags), when no `at:` it has holds as late, so a time written on the line after the
+/// item was filed still holds it: ar-11799's was, and it started 23 hours early (ar-11861). A later
+/// hold replaces the earlier dated ones; one the line no longer gives, or an earlier one, is left
+/// as it is, since a hold is only ever released by its time. An `at:HH:MM` line hold is its filing
+/// day's and is not carried.
+fn at_now(f: &Path, plan: &str, list: &[Phase], first: &str, slug: &str, e: &mut Edit) {
+    let Ok(groups) = plan::groups(list) else {
+        return;
+    };
+    let Some(g) = groups
+        .iter()
+        .find(|g| g.phases.iter().any(|p| p.to_string() == first))
+    else {
+        return;
+    };
+    let tags = store::field(f, "tags");
+    let Some(new) = held_to(&tags, &g.at) else {
+        return;
+    };
+    e.said.push(format!(
+        "agent-queue: {slug}: tags: {} -> {new}, as its line in {plan} holds it now",
+        none_if_empty(&tags)
+    ));
+    e.set("tags", new);
+}
+
+/// `tags` held to the dated `at` (`at:YYYY-MM-DDTHH:MM`): None when `at` is no dated hold or a
+/// dated `at:` of `tags` holds as late already, else `tags` without its earlier dated ones plus `at`.
+fn held_to(tags: &str, at: &str) -> Option<String> {
+    let dated = |t: &str| t.len() == 19 && t.as_bytes()[13] == b'T' && t.starts_with("at:");
+    if !dated(at) || tags.split_whitespace().any(|t| dated(t) && t >= at) {
+        return None;
+    }
+    let mut out: Vec<&str> = tags.split_whitespace().filter(|t| !dated(t)).collect();
+    out.push(at);
+    Some(out.join(" "))
 }
 
 /// Why this host's copy of `plan` is not the one the item `f` was filed from: older than its
@@ -535,6 +575,49 @@ mod tests {
         ]);
         assert_eq!(w.all(), 0);
         assert_eq!(w.field("queued", "mp-p4", "after"), "ext-1 mp-p3");
+    }
+
+    #[test]
+    fn a_time_written_on_the_line_after_filing_holds_the_queued_item() {
+        // ar-11861: the hold went on P2's line in words after its item was filed.
+        let w = world("pr-at");
+        let f = w.item("queued", "mp-p2", "2", "P2: delete the picker", "");
+        let f = f.to_str().unwrap();
+        w.lines(&["P2: delete the picker, merge nothing before 2026-12-29 14:00"]);
+        assert_eq!(w.exit(&[f, "--held"]), 0);
+        assert_eq!(w.field("queued", "mp-p2", "tags"), "at:2026-12-29T14:00");
+        // A later time replaces it; an earlier one, or none, never releases it.
+        w.lines(&["P2: delete the picker (at 2026-12-30 09:00)"]);
+        assert_eq!(w.exit(&[f, "--held", "--quiet"]), 0);
+        assert_eq!(w.field("queued", "mp-p2", "tags"), "at:2026-12-30T09:00");
+        for line in [
+            "P2: delete the picker #at/2026-12-29/0900",
+            "P2: delete the picker",
+        ] {
+            w.lines(&[line]);
+            w.exit(&[f, "--held", "--quiet"]);
+            assert_eq!(w.field("queued", "mp-p2", "tags"), "at:2026-12-30T09:00");
+        }
+    }
+
+    #[test]
+    fn held_to_keeps_other_tags_and_a_later_hold() {
+        use super::held_to;
+        assert_eq!(
+            held_to("needs:x at:09:00", "at:2026-12-30T09:00").as_deref(),
+            Some("needs:x at:09:00 at:2026-12-30T09:00")
+        );
+        assert_eq!(
+            held_to("at:2026-12-29T09:00 a", "at:2026-12-30T09:00").as_deref(),
+            Some("a at:2026-12-30T09:00")
+        );
+        assert_eq!(held_to("at:2026-12-31T00:00", "at:2026-12-30T09:00"), None);
+        assert_eq!(
+            held_to("", "at:09:00"),
+            None,
+            "a day-relative line hold is not carried"
+        );
+        assert_eq!(held_to("", ""), None);
     }
 
     #[test]
