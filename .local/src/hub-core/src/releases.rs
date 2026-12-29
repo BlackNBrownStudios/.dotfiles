@@ -1391,7 +1391,8 @@ pub fn badge(rows: &[Release]) -> Option<Badge> {
 }
 
 /// What one tag of a project shipped, from `release-state changelog --json`: the tag's
-/// CHANGELOG.md section, else the merged PRs since the release before it.
+/// CHANGELOG.md section, else the merged PRs since the release before it. A project with no
+/// release tags has its shipped board versions for tags, and their closed rows for text.
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
 #[serde(default)]
 pub struct Changelog {
@@ -1399,7 +1400,7 @@ pub struct Changelog {
     pub tag: String,
     /// The release this one is compared with; None for the first tag.
     pub prev: Option<String>,
-    /// `CHANGELOG.md` or `merged PRs`.
+    /// `CHANGELOG.md`, `merged PRs` or `board rows`.
     pub source: String,
     /// `v1.0.0..v1.1.0`, the tag alone when it is the first.
     #[serde(rename = "range")]
