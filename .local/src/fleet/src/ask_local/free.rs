@@ -34,17 +34,31 @@ pub fn ledger_path() -> PathBuf {
 /// Why one more call of about `need` tokens may not go at `now`, given the booked `(epoch, tokens)`
 /// calls; `None` when it may.
 pub fn refusal(booked: &[(i64, u64)], now: i64, need: u64) -> Option<String> {
-    let day: u64 = booked.iter().filter(|b| now - b.0 < DAY_S).map(|b| b.1).sum();
-    let minute: Vec<u64> = booked.iter().filter(|b| now - b.0 < MINUTE_S).map(|b| b.1).collect();
+    let day: u64 = booked
+        .iter()
+        .filter(|b| now - b.0 < DAY_S)
+        .map(|b| b.1)
+        .sum();
+    let minute: Vec<u64> = booked
+        .iter()
+        .filter(|b| now - b.0 < MINUTE_S)
+        .map(|b| b.1)
+        .collect();
     let (n, m) = (minute.len(), minute.iter().sum::<u64>());
     if need > TPM {
-        Some(format!("the call is about {need} tokens, over the {TPM} a minute the route takes"))
+        Some(format!(
+            "the call is about {need} tokens, over the {TPM} a minute the route takes"
+        ))
     } else if n + 1 > RPM {
         Some(format!("{n} calls in the last minute, the limit is {RPM}"))
     } else if m + need > TPM {
-        Some(format!("{m} tokens went in the last minute, with this call over {TPM}"))
+        Some(format!(
+            "{m} tokens went in the last minute, with this call over {TPM}"
+        ))
     } else if day + need > DAY_TOKENS {
-        Some(format!("{day} tokens went in the last day, with this call over {DAY_TOKENS}"))
+        Some(format!(
+            "{day} tokens went in the last day, with this call over {DAY_TOKENS}"
+        ))
     } else {
         None
     }

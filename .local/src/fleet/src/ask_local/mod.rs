@@ -92,7 +92,9 @@ fn parse(args: &[String]) -> Result<Option<Opts>, Stop> {
         let a = args[i].as_str();
         let mut value = |needs: &str| {
             i += 1;
-            args.get(i).cloned().ok_or(Stop::Die(format!("{a} needs {needs}")))
+            args.get(i)
+                .cloned()
+                .ok_or(Stop::Die(format!("{a} needs {needs}")))
         };
         match a {
             "-h" | "--help" => return Ok(None),
@@ -115,7 +117,10 @@ fn parse(args: &[String]) -> Result<Option<Opts>, Stop> {
         i += 1;
     }
     if o.free && o.route != LOCAL_ROUTE {
-        return die(format!("--free falls back from the default local route only, not --route {}", o.route));
+        return die(format!(
+            "--free falls back from the default local route only, not --route {}",
+            o.route
+        ));
     }
     Ok(Some(o))
 }
@@ -125,7 +130,11 @@ type Msg = (&'static str, String);
 
 fn messages_json(msgs: &[Msg]) -> String {
     let each = |(role, content): &Msg| {
-        Value::obj(vec![("role", json::text(role)), ("content", json::text(content))]).to_json()
+        Value::obj(vec![
+            ("role", json::text(role)),
+            ("content", json::text(content)),
+        ])
+        .to_json()
     };
     format!("[{}]", msgs.iter().map(each).collect::<Vec<_>>().join(","))
 }
@@ -147,15 +156,26 @@ fn response_format(o: &Opts) -> Result<String, Stop> {
                 ("strict", Value::Bool(true)),
                 ("schema", schema),
             ]);
-            Ok(Value::obj(vec![("type", json::text("json_schema")), ("json_schema", inner)]).to_json())
+            Ok(Value::obj(vec![
+                ("type", json::text("json_schema")),
+                ("json_schema", inner),
+            ])
+            .to_json())
         }
     }
 }
 
 /// The gateway tags: the queue item rides along when its name is plain.
 fn tags(item: &str) -> String {
-    let plain = !item.is_empty() && item.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
-    if plain { format!("ask-local,queue:{item}") } else { "ask-local".into() }
+    let plain = !item.is_empty()
+        && item
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+    if plain {
+        format!("ask-local,queue:{item}")
+    } else {
+        "ask-local".into()
+    }
 }
 
 /// The scratch directory one run keeps the history and the status in, removed at the end.
@@ -187,22 +207,37 @@ struct Session<'a> {
 
 fn agentctl_run() -> String {
     let set = var("AGENTCTL_RUN");
-    if set.is_empty() { "agentctl-run".into() } else { set }
+    if set.is_empty() {
+        "agentctl-run".into()
+    } else {
+        set
+    }
 }
 
 /// Words one line, for a message that gives the harness's lines as one.
 fn one_line(s: &str) -> String {
-    s.split('\n').collect::<Vec<_>>().join(" ").trim_end().to_string()
+    s.split('\n')
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim_end()
+        .to_string()
 }
 
 impl Session<'_> {
     /// One chat completion through agentctl-run's raw harness. The last message is the input; the
     /// ones before it go in as history. Prints the whole response with `raw`, else returns the
     /// answer; or says why on stderr and fails.
-    fn call(&self, msgs: &[Msg], route: &str, class: Option<&str>, raw: bool) -> Result<String, Stop> {
+    fn call(
+        &self,
+        msgs: &[Msg],
+        route: &str,
+        class: Option<&str>,
+        raw: bool,
+    ) -> Result<String, Stop> {
         let (hist, status_file) = (self.scratch.0.join("hist"), self.scratch.0.join("status"));
         let (last, before) = msgs.split_last().expect("a call carries a message");
-        let wrote = std::fs::write(&hist, messages_json(before)).and_then(|()| std::fs::write(&status_file, ""));
+        let wrote = std::fs::write(&hist, messages_json(before))
+            .and_then(|()| std::fs::write(&status_file, ""));
         if let Err(e) = wrote {
             return die(format!("cannot write {}: {e}", self.scratch.0.display()));
         }
@@ -219,13 +254,22 @@ impl Session<'_> {
             let input = last.1.clone();
             std::thread::spawn(move || stdin.write_all(input.as_bytes()))
         });
-        let ran = child.wait_with_output().map_err(|e| Stop::Die(format!("cannot wait for agentctl-run: {e}")))?;
+        let ran = child
+            .wait_with_output()
+            .map_err(|e| Stop::Die(format!("cannot wait for agentctl-run: {e}")))?;
         feeder.map(|f| f.join());
         self.reply(&ran, route, raw, &status_file)
     }
 
     /// The command: agentctl-run's raw harness shaped by the environment it reads.
-    fn command(&self, route: &str, class: Option<&str>, raw: bool, hist: &std::path::Path, status_file: &std::path::Path) -> Command {
+    fn command(
+        &self,
+        route: &str,
+        class: Option<&str>,
+        raw: bool,
+        hist: &std::path::Path,
+        status_file: &std::path::Path,
+    ) -> Command {
         let mut cmd = Command::new(agentctl_run());
         cmd.args(["--role", "observe", "--route", route]);
         cmd.args(class.iter().flat_map(|c| ["--data-class", *c]));
@@ -248,10 +292,19 @@ impl Session<'_> {
     }
 
     /// What the harness answered: its text, or why the call failed.
-    fn reply(&self, ran: &std::process::Output, route: &str, raw: bool, status_file: &std::path::Path) -> Result<String, Stop> {
+    fn reply(
+        &self,
+        ran: &std::process::Output,
+        route: &str,
+        raw: bool,
+        status_file: &std::path::Path,
+    ) -> Result<String, Stop> {
         let code = ran.status.code().unwrap_or(1);
         let err = String::from_utf8_lossy(&ran.stderr).into_owned();
-        let status = std::fs::read_to_string(status_file).unwrap_or_default().trim_end().to_string();
+        let status = std::fs::read_to_string(status_file)
+            .unwrap_or_default()
+            .trim_end()
+            .to_string();
         // Nothing was asked of the model: the route, the key or the request will not do (78, 69),
         // or the gateway turned away a call that carried no key.
         if matches!(code, 69 | 78) || (code != 0 && err.contains("route sent no key")) {
@@ -259,11 +312,17 @@ impl Session<'_> {
         }
         if code != 0 {
             for line in err.lines() {
-                eprintln!("{}", line.strip_prefix("agentctl-run: raw: ").map_or(line.to_string(), |r| format!("ask-local: {r}")));
+                eprintln!(
+                    "{}",
+                    line.strip_prefix("agentctl-run: raw: ")
+                        .map_or(line.to_string(), |r| format!("ask-local: {r}"))
+                );
             }
             if err.contains("has no content") {
                 eprintln!("ask-local: raise --max-tokens?");
-            } else if route == self.o.route && !matches!(status.as_str(), "" | "000" | "200" | "401" | "403") {
+            } else if route == self.o.route
+                && !matches!(status.as_str(), "" | "000" | "200" | "401" | "403")
+            {
                 eprintln!("ask-local: if the route is down, check the workstation: systemctl --user status llama-server");
             }
             return Err(Stop::Failed(status));
@@ -275,7 +334,9 @@ impl Session<'_> {
         }
         let content = out.trim_end_matches('\n').to_string();
         let valid = match self.o.format {
-            Format::Text | Format::Schema => self.o.format == Format::Text || json::parse(&content).is_some(),
+            Format::Text | Format::Schema => {
+                self.o.format == Format::Text || json::parse(&content).is_some()
+            }
             Format::Json => matches!(json::parse(&content), Some(Value::Obj(_))),
         };
         if !valid {
@@ -294,8 +355,22 @@ impl Session<'_> {
             return Err(Stop::Failed(status.into()));
         }
         let mut probe = Command::new(agentctl_run());
-        probe.args(["--explain", "--role", "observe", "--route", free::ROUTE, "--data-class", "public", "--harness", "raw", "-p"]);
-        probe.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+        probe.args([
+            "--explain",
+            "--role",
+            "observe",
+            "--route",
+            free::ROUTE,
+            "--data-class",
+            "public",
+            "--harness",
+            "raw",
+            "-p",
+        ]);
+        probe
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
         let ran = spawn(&mut probe).and_then(|c| c.wait_with_output());
         match ran {
             Ok(r) if r.status.success() => {}
@@ -313,14 +388,20 @@ impl Session<'_> {
             eprintln!("ask-local: --free skipped, {why}");
             return Err(Stop::Failed(String::new()));
         }
-        eprintln!("ask-local: the local model did not answer, trying {} (--free: the input is public)", free::ROUTE);
+        eprintln!(
+            "ask-local: the local model did not answer, trying {} (--free: the input is public)",
+            free::ROUTE
+        );
         self.call(msgs, free::ROUTE, Some("public"), self.o.raw)
     }
 
     /// A REPL that keeps the conversation; `/reset` clears it. Only a failed start ends it.
     fn chat(&self, mut msgs: Vec<Msg>) -> Result<(), Stop> {
         let base = msgs.clone();
-        eprintln!("ask-local chat on route {}. Empty line or Ctrl-D quits, /reset clears the history.", self.o.route);
+        eprintln!(
+            "ask-local chat on route {}. Empty line or Ctrl-D quits, /reset clears the history.",
+            self.o.route
+        );
         let stdin = std::io::stdin();
         let tty = stdin.is_terminal();
         let mut input = stdin.lock();
@@ -333,7 +414,9 @@ impl Session<'_> {
                 break;
             }
             // A byte that is not UTF-8 reads as a replacement character, as `stdin()` does.
-            let line = String::from_utf8_lossy(&raw_line).trim_end_matches('\n').to_string();
+            let line = String::from_utf8_lossy(&raw_line)
+                .trim_end_matches('\n')
+                .to_string();
             if line.is_empty() {
                 break;
             }
@@ -371,13 +454,17 @@ fn piped_stdin() -> String {
         return String::new();
     };
     let file = std::fs::File::from(fd);
-    let Ok(meta) = file.metadata() else { return String::new() };
+    let Ok(meta) = file.metadata() else {
+        return String::new();
+    };
     if !(meta.file_type().is_fifo() || meta.is_file()) {
         return String::new();
     }
     let mut bytes = Vec::new();
     let _ = (&file).read_to_end(&mut bytes);
-    String::from_utf8_lossy(&bytes).trim_end_matches('\n').to_string()
+    String::from_utf8_lossy(&bytes)
+        .trim_end_matches('\n')
+        .to_string()
 }
 
 fn run_with(args: &[String]) -> Result<(), Stop> {
@@ -385,7 +472,12 @@ fn run_with(args: &[String]) -> Result<(), Stop> {
         print!("{LOCAL_USAGE_TEXT}");
         return Ok(());
     };
-    let session = Session { format: response_format(&o)?, tags: tags(&var("AGENT_QUEUE_ITEM")), scratch: Scratch::new()?, o: &o };
+    let session = Session {
+        format: response_format(&o)?,
+        tags: tags(&var("AGENT_QUEUE_ITEM")),
+        scratch: Scratch::new()?,
+        o: &o,
+    };
     let mut msgs: Vec<Msg> = Vec::new();
     if !o.system.is_empty() {
         msgs.push(("system", o.system.clone()));
@@ -402,7 +494,11 @@ fn run_with(args: &[String]) -> Result<(), Stop> {
     let mut text = o.prompt.join(" ");
     let input = piped_stdin();
     if !input.is_empty() {
-        text = if text.is_empty() { input } else { format!("{text}\n\n{input}") };
+        text = if text.is_empty() {
+            input
+        } else {
+            format!("{text}\n\n{input}")
+        };
     }
     if text.is_empty() {
         return Err(Stop::Usage);
