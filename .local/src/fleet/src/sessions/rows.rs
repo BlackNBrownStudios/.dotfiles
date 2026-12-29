@@ -44,7 +44,6 @@
 //! branch's own diff, not a shared cause (ar-2448). A test the `own` ERE names fails by design on
 //! each branch's own change, so it makes no row (ar-7454).
 
-use super::gitfacts::dash;
 use crate::{clock, ere, json};
 use agent_core::forge::remote;
 use std::collections::HashMap;
@@ -242,7 +241,7 @@ fn main_row(slug: &str, line: &str, owners: &[String], down: &mut Vec<String>) -
         sid,
         reason,
         owners_of(owners, slug),
-        dash(&settle).into(),
+        crate::text::dash(&settle).into(),
     ))
 }
 

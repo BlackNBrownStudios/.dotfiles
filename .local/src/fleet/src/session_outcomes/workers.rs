@@ -3,7 +3,7 @@
 
 use super::TOOL;
 use crate::ask::sys::{run, with, Opt, Ran};
-use crate::dispatch::sys::var;
+use crate::env_set;
 use crate::hosts;
 
 /// How long one worker's read may take; past it, what is unread waits for the next run.
@@ -12,7 +12,7 @@ const READ_SECS: &str = "300"; // mechanism: a guard on one worker's read
 /// The workers to read, sorted. `SO_WORKERS` names a command that prints them, one a line. An error is
 /// what the roster said when it failed or listed none, as it said it (often nothing).
 pub fn roster() -> Result<Vec<String>, String> {
-    let mut names: Vec<String> = match var("SO_WORKERS") {
+    let mut names: Vec<String> = match env_set("SO_WORKERS") {
         Some(cmd) => {
             let got = run(
                 &with(&cmd, &[]),
@@ -47,7 +47,7 @@ pub fn plain(name: &str) -> bool {
 
 /// What each worker of `jobs` answered to `verb`, in their order. A job's text is the verb's stdin.
 pub fn on_each(verb: &str, jobs: &[(String, Option<String>)]) -> Vec<Ran> {
-    let runner = var("SO_WORKER_RUN").unwrap_or_else(|| "fleet-host-run".into());
+    let runner = env_set("SO_WORKER_RUN").unwrap_or_else(|| "fleet-host-run".into());
     let read = |(host, stdin): &(String, Option<String>)| {
         let fed: &[(&str, &str)] = match stdin {
             Some(_) => &[("FLEET_SSH_STDIN", "1")],

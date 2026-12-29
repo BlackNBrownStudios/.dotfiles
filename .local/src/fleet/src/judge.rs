@@ -67,9 +67,16 @@ pub fn floor_hit(policy: &str, text: &str, headings: &[&str]) -> Option<String> 
 }
 
 /// AGENT_ASK_<key> when set (empty too), else ask-judge.conf's `<key>` when not empty, else
-/// `default`. The conf's lines are read as it is sourced: quotes dropped, `$HOME` filled.
+/// `default`. The conf's lines are read as it is sourced: quotes dropped, `$HOME` filled. A held script's variable
+/// stands in for the environment's.
 pub fn conf(key: &str, default: &str) -> String {
-    let var = |k: &str| std::env::var(k).ok();
+    let var = |k: &str| {
+        #[cfg(test)]
+        if let Some(v) = crate::test_util::calls::var(k) {
+            return Some(v);
+        }
+        std::env::var(k).ok()
+    };
     conf_from(key, default, &var, &agent_core::session::home())
 }
 

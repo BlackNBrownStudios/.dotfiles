@@ -9,7 +9,6 @@ use super::board::NOTES;
 use super::cli::{hold_world, only_world as only};
 use super::{gate, waiting, writers};
 use crate::call::Call;
-use std::io::Write;
 
 /// The gate ops, each with the flags it reads beyond the hold world.
 const OPS: [(&str, &[&str]); 4] = [
@@ -18,10 +17,6 @@ const OPS: [(&str, &[&str]); 4] = [
     ("release-waiting", &["--dry-run"]),
     ("held-tasks", &[]),
 ];
-
-fn out(s: &str) {
-    let _ = std::io::stdout().lock().write_all(s.as_bytes());
-}
 
 fn op_gate(c: &Call) -> Result<i32, String> {
     let usage = "usage: agent-queue gate [--json] (--all | <tag>...)";
@@ -37,7 +32,7 @@ fn op_gate(c: &Call) -> Result<i32, String> {
         o.push_str(&if json { l.json() } else { l.text() });
         o.push('\n');
     }
-    out(&o);
+    crate::call::put(&o);
     Ok(rc)
 }
 

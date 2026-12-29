@@ -8,9 +8,8 @@
 //! printed them, `five_hour_resets` as fmt.sh's `JQ_EPOCH` read it, jq's `//` (null and false are
 //! absent), and its `max_by`/`min` and `floor`/`ceil` on the numbers.
 
-use super::report::strings;
 use crate::clock;
-use crate::json::{self, Value};
+use crate::json::{self, num_or_null, Value};
 
 /// What bash hands one row: the strings its sources-file reader and its lives awk produced, the
 /// reading, and the settings it owns (pace.conf, the machine-mode level).
@@ -62,10 +61,6 @@ fn number(v: &Value) -> Option<f64> {
         Value::Str(s) => s.trim().parse().ok(),
         other => other.as_f64(),
     }
-}
-
-fn num_or_null(n: Option<f64>) -> Value {
-    n.map_or(Value::Null, Value::Num)
 }
 
 /// A flag text as the row's `num` def read it: empty is null.
@@ -142,14 +137,6 @@ fn kept(v: &Value) -> Value {
     }
 }
 
-fn text_or_null(s: &str) -> Value {
-    if s.is_empty() {
-        Value::Null
-    } else {
-        Value::Str(s.to_string())
-    }
-}
-
 /// The usage reading's numbers: week and 5 hour use, the week's reset and how much of it is gone.
 fn calc_of(i: &Inputs, max_live: &Value) -> Calc {
     let seven = i.usage.at("seven_day");
@@ -221,10 +208,10 @@ pub fn row(i: &Inputs) -> Value {
         ("reserve", Value::Num(i.room_reserve)),
         ("plan", kept(i.usage.at("plan"))),
         ("reached", Value::Bool(r.reached)),
-        ("parent", text_or_null(&i.parent)),
+        ("parent", json::str_or_null(&i.parent)),
         ("alert", Value::Bool(i.alert != "off")),
         ("max_live", max_live),
-        ("max_live_basis", text_or_null(&i.basis)),
+        ("max_live_basis", json::str_or_null(&i.basis)),
         ("run_usd", text_num(&i.run_usd)),
         ("rpd", text_num(&i.rpd)),
         ("usd_used", kept(i.usage.at("usd_used"))),
@@ -477,14 +464,14 @@ pub fn fold(rows: Vec<Value>) -> Vec<Value> {
         rows.iter()
             .rev()
             .find(|r| r.at("name").as_str() == Some(name))
-            .map(|r| strings(r.at("room").at("reasons")))
+            .map(|r| json::texts(r.at("room").at("reasons")))
     };
     let first = |s: &String| matches!(s.as_str(), "unread" | "capped" | "reserve");
     rows.iter()
         .map(|row| {
             let mut row = row.clone();
             let parent = row.at("parent").as_str().unwrap_or("").to_string();
-            let own = strings(row.at("room").at("reasons"));
+            let own = json::texts(row.at("room").at("reasons"));
             let pool = reasons_of(&parent);
             if !parent.is_empty() && pool.is_none() {
                 let mut reasons = vec!["parent".to_string()];

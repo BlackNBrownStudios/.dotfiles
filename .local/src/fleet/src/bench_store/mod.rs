@@ -7,13 +7,13 @@ pub mod canary;
 pub mod findings;
 pub mod prs;
 
+use crate::env_set;
 use crate::json::{self, Value};
-use crate::queue::add::env;
 use std::path::{Path, PathBuf};
 
 /// bash's `now`: `BENCH_NOW`, else the clock.
 pub(crate) fn now() -> Result<i64, String> {
-    match env("BENCH_NOW") {
+    match env_set("BENCH_NOW") {
         Some(v) => v.parse().map_err(|_| format!("BENCH_NOW is no epoch: {v}")),
         None => Ok(crate::clock::now()),
     }
@@ -21,12 +21,12 @@ pub(crate) fn now() -> Result<i64, String> {
 
 /// The bench dir, to read: `FLEET_BENCH_DIR`, else the bench store.
 pub(crate) fn bench_dir() -> PathBuf {
-    env("FLEET_BENCH_DIR").map_or_else(|| agent_core::store::path("bench"), PathBuf::from)
+    env_set("FLEET_BENCH_DIR").map_or_else(|| agent_core::store::path("bench"), PathBuf::from)
 }
 
 /// The bench dir, to write: the store's own writer check.
 pub(crate) fn bench_write_dir() -> Result<PathBuf, String> {
-    match env("FLEET_BENCH_DIR") {
+    match env_set("FLEET_BENCH_DIR") {
         Some(d) => Ok(d.into()),
         None => agent_core::store_write_dir!("bench").map_err(|e| e.to_string()),
     }
