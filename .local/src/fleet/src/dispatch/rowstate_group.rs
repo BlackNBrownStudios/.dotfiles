@@ -46,13 +46,20 @@ fn blocked(reason: &'static str, on: impl Into<String>) -> Group {
     }
 }
 
+/// What a gate names once its kind is off: an ask by its id alone, without its `/line`, `/project` or
+/// `/left`.
+fn named<'a>(prefix: &str, tag: &'a str) -> Option<&'a str> {
+    let rest = tag.strip_prefix(prefix)?;
+    match prefix {
+        "ask/" => rest.split('/').next(),
+        _ => Some(rest),
+    }
+}
+
 /// The first of KINDS among `tags`, with every tag of that kind.
 fn gate<'a>(tags: impl Iterator<Item = &'a str> + Clone) -> Option<Group> {
     KINDS.iter().find_map(|(prefix, reason)| {
-        let on: Vec<&str> = tags
-            .clone()
-            .filter_map(|t| t.strip_prefix(prefix))
-            .collect();
+        let on: Vec<&str> = tags.clone().filter_map(|t| named(prefix, t)).collect();
         (!on.is_empty()).then(|| blocked(reason, on.join(", ")))
     })
 }
@@ -78,7 +85,8 @@ pub(super) fn of(f: &Facts) -> Group {
     let tags = f.open.iter().map(|(t, _)| *t);
     let asked = gate(tags.clone().filter(|t| !left(t)));
     let answered = || {
-        let on: Vec<&str> = tags.clone().filter(|t| left(t)).collect();
+        let tags = tags.clone().filter(|t| left(t));
+        let on: Vec<&str> = tags.filter_map(|t| named("ask/", t)).collect();
         (!on.is_empty()).then(|| blocked("left", on.join(", ")))
     };
     // a question still open comes before the answer, and the answer before what clears by itself
@@ -150,7 +158,7 @@ mod tests {
         );
         assert_eq!(
             read("human", &["ask/a1/line", at]),
-            is("blocked", "ask", "a1/line")
+            is("blocked", "ask", "a1")
         );
     }
 
@@ -169,7 +177,10 @@ mod tests {
     #[test]
     fn an_answered_leave_is_told_from_a_question_still_open() {
         let reason = |open: &[&str]| read("human", open).1;
-        assert_eq!(reason(&["ask/a1/left"]), "left");
+        assert_eq!(
+            read("human", &["ask/a1/left"]),
+            ("blocked", "left", "a1".to_string())
+        );
         assert_eq!(reason(&["ask/a1/left", "after/gm-1"]), "left");
         assert_eq!(reason(&["ask/a1/left", "ask/a2"]), "ask");
     }
