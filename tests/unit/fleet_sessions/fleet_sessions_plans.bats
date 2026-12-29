@@ -1,8 +1,11 @@
 #!/usr/bin/env bats
 # fleet-sessions plans (src/sessions/items.rs, bucket.rs): plan_phases, the phases a queue item holds, a plan stub or a missing plan,
 # and what the plan decides when nothing is left to land.
+# The end-to-end cases left are command-line proofs: plan mode in the row, a symlinked plan, the planner chat read DONE, the
+# checklist in --json and --fresh, and three chains no Rust test joins (ar-475 sessions: to the phase hold, ar-3121 a gated board row, ar-3918 plan mode with no plan file).
+# The other verdicts are Rust's: .local/src/fleet/src/sessions/{bucket.rs,bucket/classifier_tests.rs,plan_items.rs,items.rs,own_prs.rs,proof.rs,close.rs,tick.rs}.
 # The setup and fixtures every fleet_sessions_*.bats loads are in fleet_sessions/common.bash.
-# shard-seconds: 57 (share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 20 (estimate after the P3b deletions; was 57 share of fleet_sessions.bats and fleet_sessions_part2.bats, 313.1 s and 150.7 s in main run 46508954763; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
 
@@ -149,122 +152,6 @@ MD
   [ "$(jq -r .reason <<<"$output")" = 'waiting on a prompt or permission' ]
 }
 
-@test "end to end: a landed session whose next phases are other queue items is DONE once its own item is done; that item is not a next phase" {
-  landed_fixture
-  # its own item names the plan: still LANDED, told to queue the rest
-  queue_item running lab:s1
-  printf 'plan: %s\n' "$SANDBOX/plan.md" > "$SANDBOX/hdr"
-  sed -i "/^session:/r $SANDBOX/hdr" "$HOME/.agent/queue/running/20261103-100000-fix-wave-save.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = LANDED ]
-  # phase 2 queued by hand, its task naming the plan's file from the other plans dir
-  mkdir -p "$HOME/.agent/queue/queued"
-  printf 'slug: rollout\nproject: apociseum\nmode: oneshot\npriority: high\nafter: fix-wave-save\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\n---\nPhase 2 of /elsewhere/plans/plan.md: rollout\n' \
-    > "$HOME/.agent/queue/queued/20261103-100000-rollout.md"
-  # its own item still running is an unrecorded landing (agent-land moves it to done), never DONE;
-  # with every other phase queued, closing that item is the one step left (the requeued case)
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, its item fix-wave-save is still open with every phase done or queued' ]
-  [ "$(jq -r .finished <<<"$output")" = false ]
-  [ "$(jq -r .close.verdict <<<"$output")" = after ]
-  "$SANDBOX/bin/agent-queue" move fix-wave-save done --status ok >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = DONE ]
-  [ "$(jq -r .finished <<<"$output")" = true ]
-  [ "$(jq -r .next_phase <<<"$output")" = 'Phase 2: rollout' ]
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, its next phases are queue items: rollout' ]
-}
-
-@test "end to end: a running item the session owns by sessions: alone does not hold the plan's phase; another session's does (ar-475)" {
-  # 2026-11-05 dotfiles-agent-4 read DONE while P4 was its own item credit-games-p4.
-  landed_fixture
-  mkdir -p "$HOME/.agent/queue/running"
-  printf 'slug: own-p2\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\nsessions: sid-9\nplan: %s\nphases: 2\n---\nPhase 2 of the plan\n' \
-    "$SANDBOX/plan.md" > "$HOME/.agent/queue/running/20261103-100000-own-p2.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = LANDED ]
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, next phase: Phase 2: rollout' ]
-  # a second own item (own:a,b) holds nothing either; a foreign queued item holds the phase alone
-  sed 's/^slug: own-p2/slug: own-p2b/' "$HOME/.agent/queue/running/20261103-100000-own-p2.md" > "$HOME/.agent/queue/running/20261103-100001-own-p2b.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = LANDED ]
-  mkdir -p "$HOME/.agent/queue/queued"
-  printf 'slug: foreign-p2\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\nplan: %s\nphases: 2\n---\nPhase 2 of the plan\n' \
-    "$SANDBOX/plan.md" > "$HOME/.agent/queue/queued/20261103-100000-foreign-p2.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, its item own-p2 is still open with every phase done or queued' ]
-  # negative control: the item running in another session holds the phase
-  rm "$HOME/.agent/queue/running/20261103-100001-own-p2b.md" "$HOME/.agent/queue/queued/20261103-100000-foreign-p2.md"
-  sed -i 's/^sessions: sid-9/session: lab:other\nsessions: sid-other/' "$HOME/.agent/queue/running/20261103-100000-own-p2.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = DONE ]
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, its next phases are queue items: own-p2' ]
-}
-
-@test "end to end: an item that records phases: holds only those; the next phase it does not hold is still this session's (ar-267)" {
-  # 2026-11-04 agent-2 read DONE mid-phase 3 because phases 4 and on were queue items.
-  landed_fixture
-  phases_plan '- [x] Phase 1: fleet-sessions (#875)' '- [ ] Phase 2: rollout' '- [ ] Phase 3: docs'
-  mkdir -p "$HOME/.agent/queue/queued"
-  # phase_item <phases>: phase 3 (or what <phases> names) queued from the plan
-  phase_item() {
-    printf 'slug: docs\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\nplan: %s\nphases: %s\n---\nphase of the plan\n' \
-      "$SANDBOX/plan.md" "$1" > "$HOME/.agent/queue/queued/20261103-100000-docs.md"
-  }
-  phase_item 3
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = LANDED ]
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, next phase: Phase 2: rollout' ]
-  # an item holding the next phase but not a later one leaves that one this session's
-  phase_item 2
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = LANDED ]
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, next phase: Phase 3: docs' ]
-  # holding every open phase, the plan is queued
-  phase_item '2 3'
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = DONE ]
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, its next phases are queue items: docs' ]
-}
-
-@test "end to end: items holding phases 5 and 7 plus two plan: items with no phases: hold every open phase: the plan reads queued, next_phase stays its first open phase (ar-2905)" {
-  landed_fixture
-  phases_plan '- [x] 1. Two light slots (#875)' '- [x] 2. Topology' '- [ ] 3. Governor live on home hosts' '- [ ] 4. One ci-host role' '- [ ] 5. unity-build on LAN hosts' '- [x] 6. Forgejo runners' '- [ ] 7. Measure against the baseline'
-  mkdir -p "$HOME/.agent/queue/queued"
-  plan_item() {
-    printf 'slug: %s\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\nplan: %s\n%s---\n%s\n' \
-      "$1" "$SANDBOX/plan.md" "$3" "$2" > "$HOME/.agent/queue/queued/20261103-100000-$1.md"
-  }
-  plan_item plan-p5 'Phase 5 of the plan plan.md' $'phases: 5\n'
-  plan_item plan-p7 'Phase 7 of the plan plan.md' $'phases: 7\n'
-  plan_item plan-p3-live "plan phase 3 go-live (plan ~/.claude/plans/plan.md, phase 3): replay, then go live" ''
-  plan_item plan-p4-apply "plan p4 apply (plan ~/.claude/plans/plan-p4-rest.md): run ansible, report rc to the plan plan.md" ''
-  # The queued verdict is the bucket and reason; next_phase stays the plan's first open phase, so a row that is
-  # WORKING (no verdict) shows no queued reading.
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = DONE ]
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, its next phases are queue items: plan-p3-live,plan-p4-apply,plan-p5,plan-p7' ]
-  [ "$(jq -r .next_phase <<<"$output")" = '3. Governor live on home hosts' ]
-  # without the two plan:-only items phases 3 and 4 are free: the same session is LANDED with phase 3 next
-  rm "$HOME/.agent/queue/queued/20261103-100000-plan-p3-live.md" "$HOME/.agent/queue/queued/20261103-100000-plan-p4-apply.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = LANDED ]
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, next phase: 3. Governor live on home hosts' ]
-}
-
-@test "end to end: the plan-items op reads the item holding the open phases, and a good read names nothing unreadable (ar-2905)" {
-  landed_fixture
-  phases_plan '- [x] Phase 1: fleet-sessions (#875)' '- [ ] Phase 2: rollout' '- [ ] Phase 3: docs'
-  mkdir -p "$HOME/.agent/queue/queued"
-  printf 'slug: docs\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\nplan: %s\nphases: 2 3\n---\nphase of the plan\n' \
-    "$SANDBOX/plan.md" > "$HOME/.agent/queue/queued/20261103-100000-docs.md"
-  FLEET_STATE_FILE="$SANDBOX/state.json" run "$REPO_ROOT/.local/bin/fleet-sessions" --write
-  [ "$(jq -r '.sessions[0].reason' "$SANDBOX/state.json")" = 'PR #875 merged, tree clean, its next phases are queue items: docs' ]
-  [ "$(jq -r '(.unreadable // []) | map(select(startswith("plan phases"))) | length' "$SANDBOX/state.json")" = 0 ]
-  # a failed read (its holders file or phase list) names the plan unreadable and blinds the row: plan_items.rs's
-  # a_holders_file_or_phase_list_it_cannot_read_names_the_plan_and_blinds_the_row
-}
-
 @test "names_plan reads an item's plan field or a task that cites the plan, and a canary's replay names none (ar-8853)" {
   . "$REPO_ROOT/.local/lib/plan-phases.sh"
   local items='[{plan:"/a/p.md"},{task:"Phase 2 of /a/p.md"},{task:"Phases 2 and 3 of the plan ~/x/p.md: go"},{from:"canary",task:"Phase 1 of /a/p.md"},
@@ -272,30 +159,6 @@ MD
   # which of these hold a plan's phases (holds_plan, holds_any_plan) is owners.rs's, tested there
   # names_plan; the epics join reads it in Rust (Item::names_base, ar-8853)
   assert_equal "$(jq -nc "$PLAN_ITEMS_JQ $items"' | map(names_plan("/b/p.md"))')" '[true,true,true,false,true,true,false,false]'
-}
-
-@test "end to end: phase_runner names the session running the item that holds the open phase, and nothing else (ar-1497)" {
-  landed_fixture
-  phases_plan '- [x] Phase 1: fleet-sessions (#875)' '- [ ] Phase 2: rollout' '- [ ] Phase 3: docs'
-  mkdir -p "$HOME/.agent/queue/queued" "$HOME/.agent/queue/running"
-  # phase_item <dir> <phases> <session line>: an item holding those phases of the plan
-  phase_item() {
-    printf 'slug: rollout\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\n%splan: %s\nphases: %s\n---\nphase of the plan\n' \
-      "$3" "$SANDBOX/plan.md" "$2" > "$HOME/.agent/queue/$1/20261103-100000-rollout.md"
-  }
-  # queued, so no session runs it
-  phase_item queued 2 ''
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .phase_runner <<<"$output")" = null ]
-  # running in another session: that session is the runner
-  rm "$HOME/.agent/queue/queued/20261103-100000-rollout.md"
-  phase_item running 2 $'session: lab:other-agent\n'
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .phase_runner <<<"$output")" = lab/other-agent ]
-  # an item running a later phase does not run the open one
-  phase_item running 3 $'session: lab:other-agent\n'
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .phase_runner <<<"$output")" = null ]
 }
 
 @test "end to end: a session plan symlinked to the plan its phases were queued under reads them as queued" {
@@ -338,105 +201,6 @@ MD
   [[ "$(jq -r .reason <<<"$output")" == 'clean, nothing on the branch, its next phases are queue items: '* ]]
   [ "$(jq -r .finished <<<"$output")" = true ]
   due_has_no_landed_line
-}
-
-@test "end to end: a next phase whose done item still has an open PR is in flight elsewhere, not LANDED (ar-1429 hub/dotfiles:9)" {
-  # 2026-11-10 hub/dotfiles:9: P3 rode urgent-runs-now-p2 as private #733. agent-land closed that item done
-  # on public #1727 while #733 was open, done items held no phase, and the row read LANDED "queue P3".
-  clean_fixture
-  panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  phases_plan '- [x] P1 declare deps (#1725)' '- [x] P2 urgent preempts (#1727)' '- [ ] P3 the rule, private repo (after 2)'
-  phase_item done runs-p2 "$SANDBOX/plan.md" "Phases P2 and P3 of the plan $SANDBOX/plan.md" \
-    "$(printf 'session: lab:dotfiles-agent-4\npr: o/pub#1727 o/priv#733\nstatus: ok\nfinished: %s\n' "$(date -u +%FT%TZ)")"$'\n'
-  printf 'feat/p2\t1727\tMERGED\tPASS\tabc\n' > "$LEDGER_DIR/prs_o_pub.tsv"
-  printf 'feat/p3\t733\tOPEN\tPASS\tdef\n' > "$LEDGER_DIR/prs_o_priv.tsv"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = DONE ]
-  [ "$(jq -r .reason <<<"$output")" = 'clean, nothing on the branch, its next phases are queue items: runs-p2' ]
-  due_has_no_landed_line
-  # negative control: once #733 merged the item holds nothing, and an unticked P3 is this plan's next phase
-  printf 'feat/p3\t733\tMERGED\tPASS\tdef\n' > "$LEDGER_DIR/prs_o_priv.tsv"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = LANDED ]
-  [ "$(jq -r .next_phase <<<"$output")" = 'P3 the rule, private repo (after 2)' ]
-}
-
-@test "end to end: a session whose next phase add --plan filed on its board row behind a gate reads DONE; an ungated row is no phase (ar-3121)" {
-  # A phase gated on a board row stays a row: add --plan files one that waits on another row's id as its
-  # board row, gated #after/<row>, its brief naming the plan. A plan read through the queue alone read LANDED,
-  # next phase, and the shepherd would have asked the session to queue it again.
-  landed_fixture
-  phases_plan '- [x] Phase 1: fleet-sessions (#875)' '- [ ] Phase 2: rollout'
-  panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  printf '{"rows":[{"project":"apociseum","id":"apo-7","state":"open","tags":["after/apo-6"],"details":["Phase 2 of the plan %s: rollout."]}],"done":[]}\n' \
-    "$SANDBOX/plan.md" > "$NOTES_FIXTURE/board.json"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, its next phases are queue items: apo-7' ]
-  [ "$(jq -r .bucket <<<"$output")" = DONE ]
-  # Negative control: the same row with no gate is an un-started return, not this plan's queued phase.
-  sed -i 's|"after/apo-6"|"size/s"|' "$NOTES_FIXTURE/board.json"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = LANDED ]
-}
-
-@test "end to end: a session whose plan add --plan filed as one board row reads DONE while that row waits for dispatch (ar-5445)" {
-  # A dispatched session's add --plan files the whole plan as one row (plan_row_task's brief) that
-  # dispatch later turns into its chain. Until then the row holds every open phase.
-  landed_fixture
-  phases_plan '- [x] Phase 1: fleet-sessions (#875)' '- [ ] Phase 2: rollout' '- [ ] Phase 3: docs'
-  panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  printf '{"rows":[{"project":"apociseum","id":"apo-8","state":"open","tags":["size/m"],"details":["Run the open phases of the approved plan %s in order, one PR each, marking each done in the plan ## Phases."]}],"done":[]}\n' \
-    "$SANDBOX/plan.md" > "$NOTES_FIXTURE/board.json"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, its next phases are queue items: apo-8' ]
-  [ "$(jq -r .bucket <<<"$output")" = DONE ]
-  # Negative control: the row closed (promoted or dropped), nothing holds Phase 2.
-  sed -i 's|"state":"open"|"state":"done"|' "$NOTES_FIXTURE/board.json"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = LANDED ]
-}
-
-@test "end to end: a session whose plan's phases are queued reads DONE, whatever its plan says about a coordinator" {
-  # 2026-11-17: critical work is queued and run by dispatch; no window stays to watch it, so a
-  # `Coordinator:` line left in a plan changes nothing.
-  landed_fixture
-  phases_plan 'Coordinator: d4e8f86f-7eb9-4aba-ab31-65ffb6089a82' '- [x] Phase 1: fleet-sessions (#875)' '- [ ] Phase 2: rollout'
-  mkdir -p "$HOME/.agent/queue/queued"
-  printf 'slug: rollout\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\nplan: %s\nphases: 2\n---\nphase of the plan\n' \
-    "$SANDBOX/plan.md" > "$HOME/.agent/queue/queued/20261103-100000-rollout.md"
-  PANEL_SID=d4e8f86f-7eb9-4aba-ab31-65ffb6089a82 panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -r '"\(.bucket) \(.close.verdict)"' <<<"$output")" = 'DONE now' ]
-  # With no item holding Phase 2 it is LANDED, and still closes on the quiet timer: fleet-dispatch reap
-  # files the phase once the window is gone, so the session has no queue step of its own.
-  rm "$HOME/.agent/queue/queued/20261103-100000-rollout.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r '"\(.bucket) \(.close.verdict)"' <<<"$output")" = 'LANDED now' ]
-  # Negative control: quiet under FLEET_IDLE_CLOSE_MIN it waits the timer out.
-  FLEET_IDLE_CLOSE_MIN=120 run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r '"\(.bucket) \(.close.verdict)"' <<<"$output")" = 'LANDED after' ]
-}
-
-@test "end to end: the requeued case: an own item whose plan is all ticked by other items reads after, close the item (ucp-agent-82)" {
-  # 2026-11-11 ucp-agent-82: apo-120 stayed running after a partial landing while its phases 3 and
-  # 4 landed as their own items in other sessions; the row read LANDED, queue the next phases.
-  landed_fixture
-  phases_plan '- [x] Phase 1: fleet-sessions (#875)' '- [x] Phase 2: rollout (#880)'
-  queue_item running lab:s1
-  printf 'origin: run\n' > "$SANDBOX/hdr"
-  sed -i "/^session:/r $SANDBOX/hdr" "$HOME/.agent/queue/running/20261103-100000-fix-wave-save.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = STALLED ]
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, its item fix-wave-save is still open with every phase done or queued' ]
-  [ "$(jq -r '.blockers | join("; ")' <<<"$output")" = 'its item fix-wave-save is still open with every phase done or queued' ]
-  [ "$(jq -r '"\(.close.verdict): \(.close.why)"' <<<"$output")" = 'after: close its item fix-wave-save (agent-land its last PR without --partial, or agent-queue move <slug> done --status ok --why <why no PR> when it opened none; the shepherd moves it done once quiet): every phase is done or queued' ]
-  # negative control: a phase left that no item holds is this session's work, not a close step
-  phases_plan '- [x] Phase 1: fleet-sessions (#875)' '- [ ] Phase 2: rollout'
-  FLEET_IDLE_CLOSE_MIN=120 run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, next phase: Phase 2: rollout' ]
-  [ "$(jq -r '.blockers | join("; ")' <<<"$output")" = 'next phase: Phase 2: rollout; its item fix-wave-save is running here' ]
-  [ "$(jq -r '"\(.close.verdict): \(.close.why)"' <<<"$output")" = 'keep: work left here: its item fix-wave-save is running here' ]
 }
 
 @test "end to end: the plan's checklist decides DONE, LANDED with next_phase, or null phases" {
@@ -484,32 +248,6 @@ MD
   [ "$(jq -r .phase_queued <<<"$output")" = false ]   # no item holds it: the session's own phase
 }
 
-@test "end to end: a session plan that is a pointer stub reads the canonical plan's queued phases as queued (ar-2421)" {
-  # 2026-11-14 school-front-foliage-cleanup, camera-npc-pan-beats, hometown-town-simulation: each
-  # session's plan was a stub ("Phase 2 of <plan>.md") under another name, and its phase was a
-  # queue item of the canonical plan, so the row read LANDED and drew a queue-next-phases nudge.
-  landed_fixture
-  phases_plan '- [x] Phase 1: fleet-sessions (#875)' '- [ ] Phase 2: rollout' '- [ ] Phase 3: docs'
-  stub() { printf '# stub\n\n%s\n\n## Phases\n\n- [ ] rollout\n' "$1" > "$SANDBOX/stub.md"; }
-  panel "$SANDBOX/wt" "$SANDBOX/stub.md"
-  mkdir -p "$HOME/.agent/queue/queued"
-  printf 'slug: rollout\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\nplan: %s\nphases: 2\n---\nphase of the plan\n' \
-    "$SANDBOX/plan.md" > "$HOME/.agent/queue/queued/20261103-100000-rollout.md"
-  # negative control: a stub that points nowhere is its own plan, and nothing names it
-  stub 'Phase 2 of /nowhere/plan.md'
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = LANDED ]
-  # pointing at the canonical plan, whose phase 2 is the queued item
-  stub "Phase 2 of $SANDBOX/plan.md (Phase 1 landed in #875)"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = DONE ]
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, its next phases are queue items: rollout' ]
-  # the stub's phase is the canonical's phase N: an item holding another phase does not hold it
-  stub "Phase 3 of $SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = LANDED ]
-}
-
 @test "plan_open and plan_headings read through the store ops with the old exit codes and lines" {
   . "$REPO_ROOT/.local/lib/plan-phases.sh"
   local d="$SANDBOX/rd"; mkdir -p "$d"
@@ -531,16 +269,48 @@ MD
   assert_output "$d/open.md	open"
 }
 
-@test "end to end: a recorded plan file that does not exist reads STALLED, and the session closes on the quiet timer (ar-2368)" {
+@test "end to end: a running item the session owns by sessions: alone does not hold the plan's phase; another session's does (ar-475)" {
+  # 2026-11-05 dotfiles-agent-4 read DONE while P4 was its own item credit-games-p4.
   landed_fixture
+  mkdir -p "$HOME/.agent/queue/running"
+  printf 'slug: own-p2\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\nsessions: sid-9\nplan: %s\nphases: 2\n---\nPhase 2 of the plan\n' \
+    "$SANDBOX/plan.md" > "$HOME/.agent/queue/running/20261103-100000-own-p2.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = LANDED ]
-  rm "$SANDBOX/plan.md"
+  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, next phase: Phase 2: rollout' ]
+  # a second own item (own:a,b) holds nothing either; a foreign queued item holds the phase alone
+  sed 's/^slug: own-p2/slug: own-p2b/' "$HOME/.agent/queue/running/20261103-100000-own-p2.md" > "$HOME/.agent/queue/running/20261103-100001-own-p2b.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = STALLED ]
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, its plan file is missing' ]
-  [ "$(jq -r .finished <<<"$output")" = false ]
-  [[ "$(jq -r .close.why <<<"$output")" == quiet* ]]
+  [ "$(jq -r .bucket <<<"$output")" = LANDED ]
+  mkdir -p "$HOME/.agent/queue/queued"
+  printf 'slug: foreign-p2\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\nplan: %s\nphases: 2\n---\nPhase 2 of the plan\n' \
+    "$SANDBOX/plan.md" > "$HOME/.agent/queue/queued/20261103-100000-foreign-p2.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, its item own-p2 is still open with every phase done or queued' ]
+  # negative control: the item running in another session holds the phase
+  rm "$HOME/.agent/queue/running/20261103-100001-own-p2b.md" "$HOME/.agent/queue/queued/20261103-100000-foreign-p2.md"
+  sed -i 's/^sessions: sid-9/session: lab:other\nsessions: sid-other/' "$HOME/.agent/queue/running/20261103-100000-own-p2.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .bucket <<<"$output")" = DONE ]
+  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, its next phases are queue items: own-p2' ]
+}
+
+@test "end to end: a session whose next phase add --plan filed on its board row behind a gate reads DONE; an ungated row is no phase (ar-3121)" {
+  # A phase gated on a board row stays a row: add --plan files one that waits on another row's id as its
+  # board row, gated #after/<row>, its brief naming the plan. A plan read through the queue alone read LANDED,
+  # next phase, and the shepherd would have asked the session to queue it again.
+  landed_fixture
+  phases_plan '- [x] Phase 1: fleet-sessions (#875)' '- [ ] Phase 2: rollout'
+  panel "$SANDBOX/wt" "$SANDBOX/plan.md"
+  printf '{"rows":[{"project":"apociseum","id":"apo-7","state":"open","tags":["after/apo-6"],"details":["Phase 2 of the plan %s: rollout."]}],"done":[]}\n' \
+    "$SANDBOX/plan.md" > "$NOTES_FIXTURE/board.json"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, its next phases are queue items: apo-7' ]
+  [ "$(jq -r .bucket <<<"$output")" = DONE ]
+  # Negative control: the same row with no gate is an un-started return, not this plan's queued phase.
+  sed -i 's|"after/apo-6"|"size/s"|' "$NOTES_FIXTURE/board.json"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .bucket <<<"$output")" = LANDED ]
 }
 
 @test "end to end: a plan-mode session with no plan written yet is not STALLED plan file missing (ar-3918)" {
@@ -553,208 +323,3 @@ MD
   [ "$(jq -r '"\(.in_plan_mode) \(.close.verdict): \(.close.why)"' <<<"$output")" = "true keep: plan mode: the human approves or ends it" ]
 }
 
-@test "end to end: an item whose task names one phase of the plan holds that phase only (ar-2368)" {
-  # 2026-11-14 forgejo-hetzner-tailnet ("Phase Tailnet of ~/.claude/plans/virtual-strolling-nova.md",
-  # no phases:) held all six open phases, and two shepherds told the plan's session to close.
-  landed_fixture
-  phases_plan '- [x] Provision (#875)' '- [ ] Tailnet: VM joined' '- [ ] Seed: rsync the data'
-  mkdir -p "$HOME/.agent/queue/queued"
-  # task_item <slug> <task>: an item queued by hand, its task naming the plan's file, no phases:
-  task_item() {
-    printf 'slug: %s\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\n---\n%s\n' \
-      "$1" "$2" > "$HOME/.agent/queue/queued/20261103-100000-$1.md"
-  }
-  task_item tailnet "Phase Tailnet of $SANDBOX/plan.md: mint the key"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = LANDED ]
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, next phase: Seed: rsync the data' ]
-  # by number, it holds the checklist's phase N
-  task_item tailnet "Phase 3 of $SANDBOX/plan.md: seed"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, next phase: Tailnet: VM joined' ]
-  # every open phase named by an item: the plan is queued
-  task_item seed "Phase seed of $SANDBOX/plan.md"
-  task_item tailnet "Phase Tailnet of $SANDBOX/plan.md: mint the key"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = DONE ]
-  # a name is matched as a whole first word, past a "Phase N:" prefix: "seed" is not "seeding"
-  phases_plan '- [x] Provision (#875)' '- [ ] Phase 2: Tailnet joined' '- [ ] Seeding: rsync the data'
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, next phase: Seeding: rsync the data' ]
-  # a task that only cites the plan's path and names no phase holds none: the session keeps its next
-  # phase (ar-288: "Start from the running plan" made hub/dotfiles:5 read DONE with P7a, P7c open)
-  rm "$HOME/.agent/queue/queued/20261103-100000-seed.md"
-  task_item tailnet "Execute $SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = LANDED ]
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, next phase: Phase 2: Tailnet joined' ]
-  # a phase mention that is not "Phase N of <this plan>" does not make a cited path a holder
-  task_item tailnet "fix: reads DONE when phase 2 of the rollout is open; see $SANDBOX/plan.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = LANDED ]
-  # negative control: the same task with a plan: field is the plan's item and holds every open phase
-  printf 'slug: tailnet\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\nplan: %s\n---\nExecute it\n' \
-    "$SANDBOX/plan.md" > "$HOME/.agent/queue/queued/20261103-100000-tailnet.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = DONE ]
-}
-
-@test "end to end: an item whose task names this session is a report about it and holds none of its phases (ar-2452)" {
-  # 2026-11-15 03:28Z: the bug-report item ar-2449 quoted session 81b68e13's plan path and named no
-  # phase, so it held P3, and close --self told the coordinator "plan finished, nothing open".
-  landed_fixture
-  mkdir -p "$HOME/.agent/queue/queued"
-  report() {
-    printf 'slug: report\nproject: agent-runtime\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\n---\n%s\n' \
-      "$1" > "$HOME/.agent/queue/queued/20261103-100000-report.md"
-  }
-  # by session id, or by its target, after a non-ASCII character too: the phase is still the session's next one
-  for who in 'session sid-9' 'coordinator lab/s1:1,' 'caf\xc3\xa9 \xe2\x80\x94 lab/s1:1'; do
-    who="$(printf '%b' "$who")"
-    report "fix(fleet-sessions): $who reads finished while Phase 2 of $SANDBOX/plan.md is unchecked"
-    run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-    [ "$(jq -r .bucket <<<"$output")" = LANDED ]
-    [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, next phase: Phase 2: rollout' ]
-    [ "$(jq -r .finished <<<"$output")" = false ]
-  done
-  # negative controls: another session's target (lab/s1:12, xlab/s1:1) or id (xsid-9) is not this
-  # one, so the item still holds the phase it names
-  for other in lab/s1:12 xlab/s1:1 xsid-9; do
-    report "fix(fleet-sessions): $other misreads Phase 2 of $SANDBOX/plan.md"
-    run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-    [ "$(jq -r .bucket <<<"$output")" = DONE ]
-  done
-}
-
-@test "end to end: a plan-mode copy of a queued plan under another name reads that plan's queued phases (ar-2426)" {
-  # 2026-11-14 hub/dotfiles:8, :9 and :13: a planner chat's plan was plan mode's random file, its
-  # phases queue items of a named copy (school-front-p*, outskirts-p1, db-soccer-p*), so the row read
-  # LANDED with a next phase and was told to queue them again.
-  landed_fixture
-  phases_plan '- [x] Phase 1: fleet-sessions (#875)' '- [ ] Phase 2: rollout' '- [ ] Phase 3: docs'
-  copy() { { printf '# Plan\n\n## Phases\n\n'; printf '%s\n' "$@"; } > "$SANDBOX/quirky-donut.md"; }
-  copy '- [ ] Phase 1: fleet-sessions' '- [ ] Phase 2: rollout' '- [ ] Phase 3: docs'
-  panel "$SANDBOX/wt" "$SANDBOX/quirky-donut.md"
-  mkdir -p "$HOME/.agent/queue/queued"
-  item() { printf 'slug: %s\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\nplan: %s\nphases: %s\n---\nphase of the plan\n' \
-    "$1" "$2" "$3" > "$HOME/.agent/queue/queued/20261103-100000-$1.md"; }
-  item rollout "$SANDBOX/plan.md" 2
-  item docs "$SANDBOX/plan.md" 3
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .bucket <<<"$output")" = DONE ]
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, its next phases are queue items: docs,rollout' ]
-  [ "$(jq -c '[.phases_done, .phases_total]' <<<"$output")" = '[1,3]' ]
-  # negative controls: a phase the named plan has free is next, and a copy whose phases differ is its own plan
-  rm "$HOME/.agent/queue/queued/20261103-100000-docs.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -c '[.bucket, .reason]' <<<"$output")" = '["LANDED","PR #875 merged, tree clean, next phase: Phase 3: docs"]' ]
-  item docs "$SANDBOX/plan.md" 3
-  copy '- [ ] Phase 1: fleet-sessions' '- [ ] Phase 2: rollout' '- [ ] Phase 3: docs and more'
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -c '[.bucket, .next_phase]' <<<"$output")" = '["LANDED","Phase 1: fleet-sessions"]' ]
-  # a tick the session made in its own copy counts when the named plan lacks it
-  phases_plan '- [ ] Phase 1: fleet-sessions' '- [ ] Phase 2: rollout' '- [ ] Phase 3: docs'
-  copy '- [x] Phase 1: fleet-sessions (#875)' '- [ ] Phase 2: rollout' '- [ ] Phase 3: docs'
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -c '[.bucket, .phases_done, .phases_total]' <<<"$output")" = '["DONE",1,3]' ]
-  # a copy whose phases match two named plans is its own
-  cp "$SANDBOX/plan.md" "$SANDBOX/other.md"; item other "$SANDBOX/other.md" 2
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -c '[.bucket, .reason]' <<<"$output")" = '["LANDED","PR #875 merged, tree clean, next phase: Phase 2: rollout"]' ]
-  rm "$HOME/.agent/queue/queued/20261103-100000-other.md"
-  # a plan an item names by its own file name is never read through a copy
-  copy '- [ ] Phase 1: fleet-sessions' '- [ ] Phase 2: rollout' '- [ ] Phase 3: docs'
-  item own "$SANDBOX/quirky-donut.md" 1
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -c '[.bucket, .reason]' <<<"$output")" = '["LANDED","PR #875 merged, tree clean, next phase: Phase 2: rollout"]' ]
-}
-
-@test "end to end: the plan named for the session's item slug beats the plan its transcript landed against (ar-379)" {
-  # 2026-11-10 agent-34 (item p7-leftovers-..., own plan fully ticked) ticked P7 in submit-logical-spindle.md
-  # through agent-land --plan, so its pane plan was that one and it read LANDED on that plan's P4.
-  local d
-  landed_fixture   # the pane's plan: plan.md, phase 2 open
-  mkdir -p "$HOME/.claude/plans" "$HOME/.agent/queue/running"
-  printf 'slug: p7-leftovers\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\nsessions: sid-9\n---\nleftovers\n' \
-    > "$HOME/.agent/queue/running/20261103-100000-p7-leftovers.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -c '[.bucket, .next_phase]' <<<"$output")" = '["LANDED","Phase 2: rollout"]' ]
-  # its own plan, fully ticked, is the one the row reads
-  printf '# Own\n\n## Phases\n\n- [x] P7 leftovers (#875)\n' > "$HOME/.claude/plans/p7-leftovers.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -c '[.plan_file, .phases_done, .phases_total]' <<<"$output")" = "[\"$HOME/.claude/plans/p7-leftovers.md\",1,1]" ]
-  [ "$(jq -r .reason <<<"$output")" = 'PR #875 merged, tree clean, its item p7-leftovers is still open with every phase done or queued' ]
-  # a plan older than this claude is an earlier run's of a reused slug
-  touch -d '2020-01-01' "$HOME/.claude/plans/p7-leftovers.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .plan_file <<<"$output")" = "$SANDBOX/plan.md" ]
-  touch "$HOME/.claude/plans/p7-leftovers.md"
-  # with several items here, the first one that has a plan names it
-  printf 'slug: side-fix\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T09:00:00Z\nsessions: sid-9\n---\nside\n' \
-    > "$HOME/.agent/queue/running/20261103-090000-side-fix.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .plan_file <<<"$output")" = "$HOME/.claude/plans/p7-leftovers.md" ]
-  rm "$HOME/.agent/queue/running/20261103-090000-side-fix.md"
-  # an item that moved on (done, as after its landing) still names its plan
-  d="$HOME/.agent/queue/done/$(date +%F)"; mkdir -p "$d"
-  mv "$HOME/.agent/queue/running/20261103-100000-p7-leftovers.md" "$d/"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -c '[.item.is, .plan_file]' <<<"$output")" = "[\"moved\",\"$HOME/.claude/plans/p7-leftovers.md\"]" ]
-  rm "$d/20261103-100000-p7-leftovers.md"
-  # negative control: an item of another session names no plan
-  printf 'slug: p7-leftovers\nproject: apociseum\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-03T10:00:00Z\nsessions: sid-other\n---\nleftovers\n' \
-    > "$HOME/.agent/queue/running/20261103-100000-p7-leftovers.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -r .plan_file <<<"$output")" = "$SANDBOX/plan.md" ]
-}
-
-@test "end to end: a merged PR no phase of the plan names is not claimed by the row (ar-2606)" {
-  # 2026-11-16 hub/dotfiles:1 read "its PRs #2118 merged, next phase: P3": #2118 was a chore item of the
-  # session, named by no phase, so the row said a phase landed that did not.
-  landed_fixture
-  local d="$HOME/.agent/queue/done/$(date +%F)"
-  : > "$LEDGER_DIR/prs.tsv"
-  mkdir -p "$d"
-  printf 'slug: chore-x\nproject: p\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-11-08T02:51:57Z\nsessions: sid-9\npr: o/r#2118\nmerged: abc\nstatus: ok\noutcome: landed\nfinished: %s\n---\nchore\n' \
-    "$(date -u +%FT%TZ)" > "$d/20261108-025157-chore-x.md"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [[ "$(jq -r .reason <<<"$output")" != *2118* ]]
-  # the plan naming it makes it the phase's landing
-  phases_plan '- [x] Phase 1: fleet-sessions (#875, #2118)' '- [ ] Phase 2: rollout'
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [[ "$(jq -r .reason <<<"$output")" == *"its PRs #2118 merged"* ]]
-}
-
-@test "end to end: a plan-mode copy under ~/.claude*/plans reads its phases from the canonical ~/.agent/plans plan (ar-3465)" {
-  # 2026-11-18 the tilecast coordinator read 0/5 overdue from a copy while 2/5 had landed in the canonical plan.
-  landed_fixture
-  local cp="$HOME/.claude/plans/quirky-donut.md" live="$HOME/.agent/plans/_live" proj="$HOME/.agent/plans/lab"
-  mkdir -p "$HOME/.claude/plans" "$live" "$proj"
-  copy() { local f="$1"; shift; { printf '# Plan\n\n## Phases\n\n'; printf '%s\n' "$@"; } > "$f"; }
-  copy "$cp" '- [ ] P1 a' '- [ ] P2 b' '- [ ] P3 c'
-  panel "$SANDBOX/wt" "$cp"
-  read_plan() { run "$REPO_ROOT/.local/bin/fleet-sessions" --json; jq -c '[.plan_file, .phases_done, .phases_total]' <<<"$output"; }
-  # no canonical plan: the copy is all there is
-  [ "$(read_plan)" = "[\"$cp\",0,3]" ]
-  # a canonical plan in _live wins, unless it is older than the copy (an earlier run's plan of a reused slug)
-  copy "$live/quirky-donut.md" '- [x] P1 a (#1)' '- [x] P2 b (#2)' '- [ ] P3 c'
-  touch -d '2020-01-01' "$live/quirky-donut.md"
-  [ "$(read_plan)" = "[\"$cp\",0,3]" ]
-  touch "$live/quirky-donut.md"
-  [ "$(read_plan)" = "[\"$live/quirky-donut.md\",2,3]" ]
-  # so does the one project dir that holds a real file of that name
-  rm "$live/quirky-donut.md"; copy "$proj/quirky-donut.md" '- [x] P1 a (#1)' '- [ ] P2 b' '- [ ] P3 c'
-  [ "$(read_plan)" = "[\"$proj/quirky-donut.md\",1,3]" ]
-  # a project plan that is a link is found too
-  mv "$proj/quirky-donut.md" "$SANDBOX/real.md"; ln -s "$SANDBOX/real.md" "$proj/quirky-donut.md"
-  [ "$(read_plan)" = "[\"$proj/quirky-donut.md\",1,3]" ]
-  # negative controls: two project dirs hold it, so which is canonical is unknown
-  mkdir -p "$HOME/.agent/plans/other"; cp "$SANDBOX/real.md" "$HOME/.agent/plans/other/quirky-donut.md"
-  [ "$(read_plan)" = "[\"$cp\",0,3]" ]
-  # a plan already linked into ~/.agent/plans is read where it is, and a plan outside ~/.claude*/plans is untouched
-  rm "$cp"; ln -s "$proj/quirky-donut.md" "$cp"
-  [ "$(read_plan)" = "[\"$cp\",1,3]" ]
-  panel "$SANDBOX/wt" "$SANDBOX/plan.md"
-  [ "$(read_plan | jq -r '.[0]')" = "$SANDBOX/plan.md" ]
-}
