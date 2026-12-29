@@ -62,6 +62,7 @@ room_record() {
   local kept; kept=$(kick_cache acct-room)
   [ -z "$kept" ] || [ ! -s "$kept" ] || ACCT_ROWS=$(<"$kept")
   [ "$2$3" = 00 ] || acct_room || ACCT_RC=$?   # once for every item's route, as unplaced reads it
+  [ "$3" = 0 ] || free=$3   # beside launches: the units free before them
   [ "$ACCT_RC" = 0 ] || free=0
   [ -z "$kept" ] || [ -z "$ACCT_ROWS" ] || [ -s "$kept" ] || printf '%s' "$ACCT_ROWS" >"$kept"
   read -r fits runnable < <(place_routed room-fits --room "$2" --before "$3") || :
