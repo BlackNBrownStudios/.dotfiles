@@ -1042,6 +1042,8 @@ mod tests {
                 r#"{"sessions":[{"session_id":"sid-1","target":"lab/s1:1","project":"p","bucket":"DONE"}]}"#,
             );
             l.mark("sid-1", "DONE clean", T).unwrap();
+            l.escalate("sid-1", "DONE clean", Path::new("unused"), T)
+                .unwrap();
             l.mark_close("sid-1", T).unwrap();
             assert_eq!(
                 l.mark_close("sid-1", T),
@@ -1053,6 +1055,10 @@ mod tests {
             assert!(
                 l.nudged("sid-1", "DONE clean"),
                 "the claim and the fact never block each other"
+            );
+            assert!(
+                l.escalated("sid-1", "DONE clean"),
+                "the claim leaves the escalation alone (ar-1848)"
             );
             l.mark_release("sid-1", T).unwrap();
             l.mark_release("sid-1", T).unwrap();
@@ -1189,6 +1195,17 @@ mod tests {
                 "fleet-sessions: no live session matches 'lab/%9'"
             ))
         );
+        // the same pane id on another server is not this session
+        lv.env_sid = None;
+        lv.tmux = Some("/tmp/tmux-1000/hub,123,0".into());
+        lv.tmux_pane = Some("%3".into());
+        assert_eq!(
+            lv.resolve("self"),
+            Err(refused(
+                2,
+                "fleet-sessions: no live session matches 'hub/%3'"
+            ))
+        );
         assert_eq!(
             lv.resolve("a34ec339"),
             Err(refused(
@@ -1305,6 +1322,120 @@ mod tests {
         assert!(!session_id("6139aee4_d517-40c0-8d54-5c66b698d6ae"));
         assert!(!session_id("agent-11-261115-010927"));
         assert!(!session_id("g139aee4-d517-40c0-8d54-5c66b698d6ae"));
+    }
+
+    /// ar-233: a NEEDS fact is one key across branch and head, so an escalation written with both
+    /// still matches; another NEEDS reason is another fact.
+    #[test]
+    fn a_needs_escalation_matches_across_branch_and_head_and_no_other_needs() {
+        let f = Fix::new("ledger-needs-key");
+        with(&f, |l| {
+            l.escalate(
+                "sid-7",
+                "NEEDS 1 pending ask(s) @feat/x@0123456789ab",
+                Path::new("unused"),
+                T,
+            )
+            .unwrap();
+            assert!(l.escalated("sid-7", "NEEDS 1 pending ask(s)"));
+            assert!(l.escalated("sid-7", "NEEDS 1 pending ask(s) @feat/y"));
+            assert!(!l.escalated("sid-7", "NEEDS waiting on a prompt or permission"));
+        });
+    }
+
+    /// ar-11109, 2026-12-21 dotfiles-agent-9: the dialog timed out before the pass acted on its
+    /// line, and the row read WORKING. A session the document no longer lists has ended.
+    #[test]
+    fn a_needs_the_row_has_left_is_not_escalated() {
+        let f = Fix::new("ledger-needs-left");
+        let fact = "NEEDS waiting on a prompt or permission @feat/x@0123456789ab";
+        with(&f, |l| {
+            write(
+                l.state,
+                r#"{"sessions":[{"session_id":"sid-9","bucket":"WORKING","reason":"busy","fact":"WORKING busy @feat/x"}]}"#,
+            );
+            assert_eq!(
+                l.escalate("sid-9", fact, Path::new("unused"), T),
+                Err(refused(
+                    1,
+                    "fleet-sessions: sid-9 no longer reads that NEEDS, it reads WORKING busy: nothing to escalate"
+                ))
+            );
+            assert!(!l.escalated("sid-9", fact));
+            assert_eq!(
+                l.escalate("sid-gone", fact, Path::new("unused"), T),
+                Err(refused(
+                    1,
+                    "fleet-sessions: sid-gone no longer reads that NEEDS, it reads no row: nothing to escalate"
+                ))
+            );
+            // CONTROL: while the row still reads it, at a newer head, it is escalated
+            write(
+                l.state,
+                r#"{"sessions":[{"session_id":"sid-9","bucket":"NEEDS","fact":"NEEDS waiting on a prompt or permission @feat/x@ffffffffffff"}]}"#,
+            );
+            l.escalate("sid-9", fact, Path::new("unused"), T).unwrap();
+            assert!(l.escalated("sid-9", fact));
+        });
+    }
+
+    /// ar-461: an unreadable document is not a lost nudge, a log it cannot append to leaves the
+    /// claim standing, and a release takes the same id check as a claim.
+    #[test]
+    fn a_claim_stands_without_a_readable_document_or_a_writable_log() {
+        let f = Fix::new("ledger-log-gaps");
+        with(&f, |l| {
+            l.mark("sid-2", "STALLED PR #10 CI red @feat/y", T).unwrap();
+            write(l.state, "{not json");
+            l.mark("sid-3", "STALLED PR #11 CI red @feat/z", T).unwrap();
+            let rows: Vec<String> = fs::read_to_string(l.nudges)
+                .unwrap()
+                .lines()
+                .filter_map(json::parse)
+                .map(|v| format!("{} {}", v.at("kind").text(), v.at("target").to_json()))
+                .collect();
+            assert_eq!(rows, ["nudge null", "nudge null"]);
+            fs::remove_file(l.nudges).unwrap();
+            fs::create_dir(l.nudges).unwrap();
+            l.mark("sid-4", "STALLED PR #12 CI red @feat/w", T).unwrap();
+            assert!(l.nudged("sid-4", "STALLED PR #12 CI red @feat/w"));
+            let bad = Err(refused(2, "fleet-sessions: bad session id"));
+            assert_eq!(l.mark_release("../x", T), bad);
+            assert_eq!(l.mark_close("../x", T), bad);
+        });
+    }
+
+    /// ar-10529, ffc503dc on 2026-12-18: the coordinator left the fleet, its transcript gone, and
+    /// paged until the 24h prune. Its full id takes -name only, and the file goes with the last one.
+    #[test]
+    fn a_gone_session_takes_only_removals_and_only_by_its_full_id() {
+        let f = Fix::new("ledger-gone");
+        let gone = "ffc503dc-59d3-42a8-8f0c-7d6b7e13482b";
+        let ops = |o: &[&str]| o.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        with(&f, |l| {
+            let lv = live("");
+            write(&l.labels.join(gone), "coordinator\nstay\n");
+            assert_eq!(
+                l.label(gone, &ops(&["+manual"]), &lv),
+                Err(refused(
+                    2,
+                    format!("fleet-sessions: {gone} left the fleet; a gone session takes only -name, got '+manual'")
+                ))
+            );
+            assert_eq!(l.labels_of(gone), "coordinator,stay");
+            assert_eq!(l.label(gone, &ops(&["-coordinator"]), &lv).unwrap(), "stay");
+            assert_eq!(l.label(gone, &ops(&["-stay"]), &lv).unwrap(), "-");
+            assert!(!l.labels.join(gone).exists());
+            // NEGATIVE CONTROL: with no label file the id names nothing, a short id never names a
+            // gone session, and a dot file is a replace's temp
+            assert!(l.label(gone, &ops(&["-coordinator"]), &lv).is_err());
+            write(&l.labels.join(gone), "coordinator\n");
+            write(&l.labels.join(".tmp-x"), "coordinator\n");
+            assert!(l.label("ffc503dc", &ops(&["-coordinator"]), &lv).is_err());
+            assert!(l.label(".tmp-x", &ops(&["-coordinator"]), &lv).is_err());
+            assert_eq!(l.labels_of(gone), "coordinator");
+            assert!(l.labels.join(".tmp-x").exists());
+        });
     }
 
     fn now() -> i64 {
