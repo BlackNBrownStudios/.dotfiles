@@ -23,6 +23,7 @@ use crate::session_actions::Runner;
 use crate::table::Val;
 use crate::tasks::Feed;
 use crate::vocab::Level;
+use agent_core::board_count::{BoardCount, Entry};
 /// The row-throughput arithmetic (net rate, days at a rate, pace, the row forecast) is
 /// fleet-bench's; every reader here and in hub-tui calls it through this path.
 pub use fleet_tools::bench::throughput;
@@ -681,24 +682,18 @@ pub struct Projects {
     pub unlinked: Vec<Shown>,
     #[serde(deserialize_with = "crate::display::read::notes")]
     pub errors: Vec<Shown>,
-    /// The agent board's rows, `notes board --json` `totals.agent`, so the Projects strip shows
-    /// the Board its tiers line names without reading the rows. `None` when the feed failed.
-    pub board_open: Option<usize>,
-    /// The Board count every surface draws: the chain's Board node (`flow::Board`'s `backlog`, the
-    /// feed's `totals.backlog`), the agent rows no item has picked up. The bar's Projects chip
-    /// reads this, never `board_open`, which also holds the rows a session runs and the ones
-    /// queued. None when the feed failed.
-    pub board_backlog: Option<usize>,
-    /// `board_open` split into what a session runs now (`board_running`, `run:` in the row's
-    /// marker), what holds a queue item no session has started (`board_queued`) and the open
-    /// rows still waiting (`board_waiting`), so the three add up to `board_open`; and
-    /// `board_epics`, every project's open feature epics, which the board does not count. None
-    /// when the feed failed.
-    pub board_running: Option<usize>,
-    pub board_queued: Option<usize>,
-    pub board_waiting: Option<usize>,
+    /// The agent board's one count (the feed's `Totals::board`): its open rows, started or not,
+    /// and those not started by ready, blocked and scheduled. Every surface draws this one, the
+    /// chain's Board node and the bar's Projects chip among them. None when the feed failed.
+    #[serde(default)]
+    pub board: Option<BoardCount>,
+    /// Each row not started with its group, which the machines dispatch does not run on read back
+    /// (`tasks::groups`).
+    #[serde(default)]
+    pub board_rows: Vec<Entry>,
+    /// Every project's open feature epics, which the board does not count. None when the feed failed.
     pub board_epics: Option<usize>,
-    /// The human sheets' open rows (the feed's `totals.human`), beside `board_open`; and both
+    /// The human sheets' open rows (the feed's `totals.human`), beside `board`; and both
     /// per profile (org). None and empty when the feed failed.
     pub board_human: Option<usize>,
     pub board_profiles: Vec<crate::tasks::ProfileTotal>,
@@ -708,24 +703,13 @@ pub struct Projects {
 }
 
 impl Projects {
-    /// The agent board's figures from the feed's `totals`: `board_open` is `agent`, split into
-    /// the rows a session runs, the doing rows no session has started and the open rows still
-    /// waiting, which add up to it; `board_epics` is every project's open feature epics, which
-    /// the board never counts; `board_backlog` is `backlog`, the chain's Board node. All `None`
-    /// when the feed failed.
-    pub fn set_board(&mut self, totals: Option<crate::tasks::Totals>) {
-        self.board_human = totals.as_ref().map(|t| t.human);
-        self.board_profiles = totals
-            .as_ref()
-            .map(|t| t.profiles.clone())
-            .unwrap_or_default();
-        let totals = totals.as_ref();
-        self.board_open = totals.map(|t| t.agent);
-        self.board_backlog = totals.map(|t| t.backlog);
-        self.board_running = totals.map(|t| t.agent_running);
-        self.board_queued = totals.map(|t| t.agent_queued);
-        self.board_waiting =
-            totals.map(|t| t.agent.saturating_sub(t.agent_running + t.agent_queued));
+    /// The board's figures from the feed. All `None` when it failed or has no `totals`.
+    pub fn set_board(&mut self, feed: Option<&crate::tasks::Feed>) {
+        let totals = feed.and_then(|f| f.totals.as_ref());
+        self.board = totals.and_then(|t| t.board.clone());
+        self.board_rows = feed.map(crate::tasks::entries).unwrap_or_default();
+        self.board_human = totals.map(|t| t.human);
+        self.board_profiles = totals.map(|t| t.profiles.clone()).unwrap_or_default();
         self.board_epics = totals.map(|t| t.epic_open + t.epic_backlog);
     }
 }
@@ -1131,7 +1115,7 @@ pub fn build(
             .then_with(|| a.project.cmp(&b.project))
     });
     out.cards = cards;
-    out.set_board(feed.and_then(|f| f.totals.clone()));
+    out.set_board(feed);
     out
 }
 

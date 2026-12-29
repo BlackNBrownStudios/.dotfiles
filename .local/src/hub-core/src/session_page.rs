@@ -871,9 +871,9 @@ mod tests {
         found.map_or("", |x| x.text.full())
     }
 
-    /// The shepherd over `ledger`; the page asks it for no setting.
+    /// The shepherd over `ledger`.
     fn reader(ledger: PathBuf) -> Reader {
-        Reader::new(std::env::temp_dir(), ledger)
+        Reader::new(ledger)
     }
 
     /// A ledger directory of its own for each test, which run in parallel.

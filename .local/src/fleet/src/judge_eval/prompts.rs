@@ -11,7 +11,6 @@ use super::{blob_sha, colon_list, expand, Confs, TOOL};
 use crate::call::say;
 use crate::ere::Ere;
 use crate::text::{cat, or_none};
-use agent_core::settings::Settings;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -113,11 +112,9 @@ pub fn run(args: &[String]) -> i32 {
     rc
 }
 
-/// What every lane's page reads besides its confs: the settings layer (None when it cannot be
-/// read, so no key has a row, as `agent-core settings has` answers then), the judge's hard stops and
-/// the directories a lane is called from.
+/// What every lane's page reads besides its confs: the judge's hard stops and the directories a lane
+/// is called from.
 struct Ctx {
-    settings: Option<Settings>,
     hard_stops: String,
     call_dirs: Vec<PathBuf>,
 }
@@ -138,19 +135,8 @@ impl Ctx {
             colon_list(&set).into_iter().map(PathBuf::from).collect()
         };
         Ctx {
-            settings: crate::front::settings().ok(),
             hard_stops: agent_core::shlib::judge_words("HARD_STOPS"),
             call_dirs,
-        }
-    }
-
-    /// The setting runner.<id>.<NAME> when it has a registry row (an override or window over its
-    /// conf line; Err naming it when it cannot be read), else the conf line as the conf sets it.
-    fn lane_var(&self, confs: &Confs, id: &str, name: &str) -> Result<String, String> {
-        let key = format!("runner.{id}.{name}");
-        match &self.settings {
-            Some(s) if s.has(&key) => s.require(&key),
-            _ => confs.var(id, name),
         }
     }
 }
@@ -279,7 +265,7 @@ fn bodies(confs: &Confs, a: &str, errs: &mut Vec<String>) -> String {
 fn gates(confs: &Confs, ctx: &Ctx, a: &str, errs: &mut Vec<String>) -> String {
     let mut gates = Vec::new();
     for k in LANE_GATE_VARS {
-        match ctx.lane_var(confs, a, k) {
+        match confs.var(a, k) {
             Ok(v) if !v.is_empty() => gates.push(format!("{k}=\"{v}\"")),
             Ok(_) => {}
             Err(e) => {
