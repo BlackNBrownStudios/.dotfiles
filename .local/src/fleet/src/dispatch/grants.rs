@@ -110,11 +110,15 @@ fn repo_of(map: &Value, hosts: &Hosts, dir: &str) -> Option<String> {
     .then(|| format!("{host}/{slug}"))
 }
 
+/// How long one read of the forge bot's grant on a repo may take, seconds (one try); a forge that
+/// misses it skips the rest of the probe's reads.
+const GRANT_READ_SECS: &str = "10"; // mechanism: one read's guard
+
 /// The live read of `dirs`, or of every checkout the map lists when there are none.
 fn read(dirs: &[String]) -> Vec<Grant> {
     let map = sys::project_map();
     let hosts = Hosts::from_env();
-    let secs = sys::var("DISPATCH_GRANT_READ_S").unwrap_or_default();
+    let secs = GRANT_READ_SECS.to_string();
     let bot = sys::var("DISPATCH_FORGE_BOT").unwrap_or_default();
     let listed: Vec<String> = map
         .at("paths")

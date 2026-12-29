@@ -642,8 +642,7 @@ fn conflict(c: &Ctx, dir: &str) -> Option<String> {
 
 /// `gh ARGS` under the guard, its stdout or why it failed.
 fn gh(args: &[&str]) -> Result<String, String> {
-    let limit = crate::var_or("AGENT_LAND_OVERLAY_CI_TIMEOUT", CI_TIMEOUT);
-    super::ctx::out_or_why(Command::new("timeout").arg(limit).arg("gh").args(args))
+    super::ctx::out_or_why(Command::new("timeout").arg(CI_TIMEOUT).arg("gh").args(args))
 }
 
 /// Whether IDS (`fleet-bin.sh ids`: the machine, then "<input> <git id>" a line, the first the script that lists the

@@ -30,7 +30,7 @@ route_store() {
      ACCT_ROWS ACCT_RC ACCT_DIR GATEWAY_DOWN TRAINEE_CONF TRAINEE_PASS TRAINEE_HARNESS \
      FLEET_HOST FLEET_HOSTS_GROUP FLEET_HOSTS_JSON FLEET_SSH_WEDGED_DIR FLEET_SSH_DEADLINE FLEET_CRIT_TCTL MAX_LOAD WAKE_SETTLE_MIN \
      DISPATCH_HOST_MEM_MIN_PCT DISPATCH_SLICE_BURST_MIB DISPATCH_YOUNG_SESSION_MIB ALERTS_WATCH TRIAGE_WATCH_STATE \
-     DISPATCH_CLUSTER_PROJECTS DISPATCH_CLUSTER_WORDS DISPATCH_FLEET_SSH_WORDS DISPATCH_FORGE_BOT DISPATCH_GRANT_CACHE DISPATCH_GRANT_READ_S \
+     DISPATCH_CLUSTER_PROJECTS DISPATCH_CLUSTER_WORDS DISPATCH_FLEET_SSH_WORDS DISPATCH_FORGE_BOT DISPATCH_GRANT_CACHE \
      LANE_CACHE LANE_FALLBACK_TTL DISPATCH_HARNESSES="$HARNESSES" DISPATCH_LANE_RUNS="$LANE_RUNS" DISPATCH_AGY_RUNS="$AGY_RUNS" \
      DISPATCH_CODEX_SESSIONS="$CODEX_SESSIONS" BENCH_MATRIX="$MATRIX"
    dispatch_store "$@")
@@ -320,7 +320,7 @@ trainee_board_pick() { trainee_store trainee-board-pick --harness "$1" ${3:+--re
 
 # trainee_walk_env -- export what the candidate walk and the pool read over it (trainee-rows,
 # trainee-pool): call it in the subshell that runs the op, after load_gates.
-trainee_walk_env() { walk_env; export TRIAGE_SPENT_FILE TRIAGE_SPENT_STALE_MIN TRIAGE_ROUTES; }
+trainee_walk_env() { walk_env; export TRIAGE_SPENT_FILE TRIAGE_ROUTES; }
 
 # trainee_rows -> the open agent rows the floor draws from, one JSON line each in rank order, each with
 # its area and full brief (`store trainee-rows`, trainee_pool.rs).
