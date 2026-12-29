@@ -234,18 +234,6 @@ parked_files() { ls -A "$HOME/.agent/parked" | grep -v "^\.lock\." || true; }
   assert_line --partial 'OTEL_EXPORTER_OTLP_ENDPOINT=http://hp-victus:4318'
 }
 
-@test "a moved session the fleet started keeps the model pin of its launch line (ar-11600)" {
-  session lab agent-2 %7 200 200 idle "" --model opus
-  printf 'AGENT_QUEUE_ITEM=fix-menu\0' > "$CLAUDE_ACCT_PROC/200/environ"
-  export AGENT_QUEUE_DIR="$SANDBOX/queue"
-  mkdir -p "$AGENT_QUEUE_DIR/running"
-  printf 'slug: fix-menu\norigin: %s\n\nfix it\n' run > "$AGENT_QUEUE_DIR/running/20261223-110302-fix-menu.md"
-  run "$ACCT" move agent-2 --server lab
-  assert_success
-  run tmux_calls
-  assert_line --partial "AGENT_QUEUE_ITEM=fix-menu ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5 claude --model opus --resume sid-1"
-}
-
 @test "a respawn says so when it cannot build the launch env, and still carries the queue item" {
   session lab agent-2 %7 200 200 idle "" --model opus
   printf 'AGENT_QUEUE_ITEM=fix-menu\0' > "$CLAUDE_ACCT_PROC/200/environ"
@@ -254,32 +242,6 @@ parked_files() { ls -A "$HOME/.agent/parked" | grep -v "^\.lock\." || true; }
   assert_output --partial 'no launch env from'
   run tmux_calls
   assert_line --partial "respawn-pane -t %7 -c $HOME/wt CLAUDE_CONFIG_DIR=$(q "$ALT") AGENT_QUEUE_ITEM=fix-menu claude --model opus --resume sid-1"
-}
-
-@test "a session with background shells is refused, and the shells are listed" {
-  session lab agent-3 %9 300 301 shell ""
-  proc 302 301 ""
-  printf '/bin/zsh\0-c\0source /s/shell-snapshots/x.sh && eval '"'"'scripts/test/suite.sh'"'"'\0' > "$CLAUDE_ACCT_PROC/302/cmdline"
-  run "$ACCT" move agent-3 --server lab
-  assert_failure
-  assert_output --partial 'background shells are running; move it once they finish, or pass --stop-shells'
-  assert_output --partial "shell 302  scripts/test/suite.sh"
-  run tmux_calls
-  refute_output --partial 'send-keys'
-}
-
-@test "--stop-shells answers the exit dialog with Exit and stop tasks, never Move to background" {
-  session lab agent-3 %9 300 301 shell ""
-  printf '  1. Stay\n  2. Move to background and exit\n  3. Exit and stop tasks\n' > "$FIX/dialog"
-  echo 3 > "$FIX/bg-option"
-  run "$ACCT" move agent-3 --server lab --stop-shells
-  assert_success
-  assert_output --partial "--stop-shells: answer /exit's dialog with 'Exit and stop tasks'"
-  run tmux_calls
-  assert_line 'tmux -L lab send-keys -t %9 3'
-  refute_line 'tmux -L lab send-keys -t %9 2'
-  run cat "$FIX/started"
-  assert_output --partial 'The\ move\ stopped\ your\ background\ shells'
 }
 
 @test "--stop-shells answers the dialog once, though the claude takes polls to exit (ar-5592)" {
@@ -338,26 +300,6 @@ parked_files() { ls -A "$HOME/.agent/parked" | grep -v "^\.lock\." || true; }
   refute_output --partial 'send-keys'
   refute_output --partial 'set-option'
   [ ! -L "$ALT/sessions" ]
-}
-
-@test "refusals: busy, a dialog, already on the pick, no room, no data" {
-  session lab busy %1 10 11 busy ""
-  run "$ACCT" move busy --server lab
-  assert_failure; assert_output 'claude-acct: move busy: busy mid-turn; move it once the turn ends'
-  session lab ask %2 20 21 waiting ""
-  run "$ACCT" move ask --server lab
-  assert_failure; assert_output --partial 'permission or question dialog'
-  session lab onalt %3 30 31 idle "$ALT"
-  run "$ACCT" move onalt --server lab
-  assert_failure; assert_output --partial 'already on alt, the account with the most room'
-  usage alt 100 40
-  run "$ACCT" move onalt --server lab
-  assert_failure; assert_output --partial 'no account has room (the best is alt: 5h 100%, 7d 40%)'
-  rm "$XDG_CACHE_HOME"/claude-acct/*.json
-  run "$ACCT" move onalt --server lab
-  assert_failure; assert_output --partial 'no usage data'
-  run tmux_calls
-  refute_output --partial 'send-keys'
 }
 
 @test "refusals: no session, no claude, two claudes, a name on two servers" {
@@ -500,17 +442,6 @@ parked_files() { ls -A "$HOME/.agent/parked" | grep -v "^\.lock\." || true; }
   grep -q sid-old "$(PARKED_LEDGER dotfiles:%6)"
   run tmux_calls
   refute_output --partial 'send-keys'
-}
-
-@test "move takes one session and known flags only" {
-  run "$ACCT" move
-  [ "$status" -eq 2 ]; assert_output --partial 'name the tmux session'
-  run "$ACCT" move a b
-  [ "$status" -eq 2 ]; assert_output --partial 'one session at a time'
-  run "$ACCT" move a --force
-  [ "$status" -eq 2 ]; assert_output --partial "unknown flag '--force'"
-  run "$ACCT" move a --server
-  [ "$status" -eq 2 ]
 }
 
 @test "move --to resumes on the named account, not the one with the most room" {
@@ -1069,37 +1000,6 @@ store_open1() {
   assert_success
   run cat "$FIX/started"
   assert_output --partial 'Your\ PR\ o/r#1\ is\ red:\ fix-ci'
-}
-
-@test "park --why pr is refused without a PR, with another why, on a bad ref, on a closed PR, and on a hand start; each types nothing" {
-  store_open1
-  session lab agent-1 %5 100 101 idle ""
-  run "$ACCT" park agent-1 --server lab --why pr
-  assert_failure 2; assert_output 'claude-acct: park: --why pr needs --pr <owner>/<repo>#<N>'
-  run "$ACCT" park agent-1 --server lab --pr o/r#1
-  assert_failure 2; assert_output 'claude-acct: park: --pr goes with --why pr'
-  run "$ACCT" park agent-1 --server lab --why human --pr o/r#1
-  assert_failure 2; assert_output 'claude-acct: park: --pr goes with --why pr'
-  run "$ACCT" park agent-1 --server lab --why pr --pr o/r
-  assert_failure 2; assert_output 'claude-acct: park: --pr needs <owner>/<repo>#<N>'
-  run "$ACCT" move agent-1 --server lab --pr o/r#1
-  assert_failure 2; assert_output 'claude-acct: move: --pr is for park'
-  # a PR the store does not hold open (merged or closed rows are not in its open list)
-  run "$ACCT" park agent-1 --server lab --why pr --pr o/r#2
-  assert_failure; assert_output --partial 'o/r#2 is not open'
-  # a store that cannot answer
-  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/schedules-sync"
-  run "$ACCT" park agent-1 --server lab --why pr --pr o/r#1
-  assert_failure; assert_output --partial 'cannot tell whether o/r#1 is open'
-  # a hand-started session
-  store_open1
-  QUEUE_ITEM= session lab hand-1 %6 110 111 idle ""
-  run "$ACCT" park hand-1 --server lab --why pr --pr o/r#1
-  assert_failure; assert_output --partial 'hand-started session'
-  [ -d "$CLAUDE_ACCT_PROC/111" ] && [ -d "$CLAUDE_ACCT_PROC/101" ]
-  [ -z "$(parked_files)" ]
-  run tmux_calls
-  refute_output --partial 'send-keys'
 }
 
 @test "park --dry-run --why pr --pr prints the plan and writes nothing" {

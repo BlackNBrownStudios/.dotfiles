@@ -181,15 +181,15 @@ setup() {
   sandbox_hold_runners
   run "$AGENTCTL_BIN" list
   assert_success
-  assert_line --index 0 --regexp '^held: runners since .* by test: hot box - no oneshot runner starts until: agent-hold release runners$'
+  assert_line --index 0 --regexp '^held: runners since .* by test: hot box - no oneshot runner starts until: kblab hold release runners$'
   sandbox_release_runners
   run "$AGENTCTL_BIN" list
-  refute_output --partial 'agent-hold release runners'
+  refute_output --partial 'kblab hold release runners'
   # A hold past its until is free: agent-hold check reads it as expired.
   sandbox_hold_runners --until '+1 hour'
   sed -i "s/^until: .*/until: $(date -d '-1 minute' +%Y-%m-%dT%H:%M:%S%z)/" "$HOME/.agent/holds/runners"
   run "$AGENTCTL_BIN" list
-  refute_output --partial 'agent-hold release runners'
+  refute_output --partial 'kblab hold release runners'
 }
 
 @test "a start skipped by the runners hold reports idle, not an error" {
