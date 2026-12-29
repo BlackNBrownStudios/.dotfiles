@@ -19,6 +19,7 @@
 .local/src/fleet       .config/agent-panel/time-use.conf
 .local/src/fleet       .config/agent-panel/edit-tools.conf
 .local/src/fleet       .local/src/tmux/lib/worktree-repo.sh
+.local/src/fleet       .config/agent-ask/
 .local/src/hub-core    .config/fleet-sessions/state.conf
 .local/src/hub-core    .config/fleet-dispatch/kinds.json
 .local/src/agent-core  .local/lib/agent-proof.sh
@@ -57,11 +58,10 @@
 .local/src/hub-core    tests/agent-web/tilecast-schema.sh
 .local/src/hub-core    .config/areas/groups
 .local/src/hub-core    .config/spend-work/classes
-.local/src/fleet       .local/src/agent-usage/
 .local/src/fleet       .local/src/fleet-bench/
 .local/src/fleet       .local/src/fleet-dispatch/
 .local/src/fleet       .local/src/judge-eval/
-.local/src/fleet       .local/src/release-state/
+.local/src/fleet       .config/shared-hooks/project-name.sh
 .local/src/fleet       .local/lib/end-reasons.conf
 .local/src/fleet       .local/lib/chain-kpis.conf
 .local/src/fleet       .local/lib/board-keys.sh

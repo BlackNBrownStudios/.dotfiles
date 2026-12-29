@@ -4,7 +4,7 @@
 //! once into its cache (AskPass).
 
 use super::bucket::{self, Rule};
-use super::facts::{self, lines, values};
+use super::facts::{self, values};
 use super::pass::Pass;
 use super::{handoffs, items, own_prs};
 use crate::json::{self, tsv_cell, Value};
@@ -174,7 +174,7 @@ fn but_last(s: &str) -> &str {
 }
 
 fn ids(text: &str) -> Vec<String> {
-    lines(text)
+    crate::text::records(text)
         .filter(|l| !l.is_empty())
         .map(str::to_string)
         .collect()
@@ -212,7 +212,7 @@ pub fn row_asks(p: &AskPass, r: &AskRow, asks: &Path, host: &str, home: &str) ->
         .collect();
     let server = r.target.split('/').next().unwrap_or("");
     let pane = format!("{server}/{}", r.pane);
-    let heavy = r.local && !r.pane.is_empty() && lines(&p.heavy).any(|l| l == pane);
+    let heavy = r.local && !r.pane.is_empty() && crate::text::records(&p.heavy).any(|l| l == pane);
     if let Some(line) = items::handoff_of(&p.hand, &item, asks, home) {
         let (ask, doc) = line.split_once('\t').unwrap_or((&line, ""));
         if !ask.is_empty() {
@@ -332,6 +332,16 @@ fn item_landed(queue: &[Value], slug: &str, sid: &str, me: &str) -> String {
     none(out.join(","))
 }
 
+/// Who started the session of item `it`: its `by`, or `-`. A requeue takes the item's origin, so the window it
+/// moved from reads `last_by`, who started the run it left.
+fn starter(it: &Value, rel: &str) -> String {
+    let last = match rel {
+        "moved" => it.at("last_by"),
+        _ => &Value::Null,
+    };
+    none(tsv_cell(it.or("by", last)).unwrap_or_default())
+}
+
 /// The row's item facts over `q`, its slice of the queue (q_row), and `prs`, session_prs' JSON.
 /// The board row is the item's `row:`, else its `from: board:<row>`. The canary is an item still
 /// running for this session, for the state doc's item.canary (the shepherd's takeover closes such
@@ -371,7 +381,7 @@ pub fn row_item(p: &Pass, q: &str, prs: &str, r: &ItemRow, canary: &str, now: i6
             _ => from.strip_prefix("board:").unwrap_or("").to_string(),
         };
         f.row = none(row);
-        f.by = none(tsv_cell(it.or("by", &Value::Null)).unwrap_or_default());
+        f.by = starter(it, rel);
     }
     f.carried = own_prs::session_carried(p, q, [r.sid, r.item, r.me, r.slugs], now);
     if rel == "own" {
@@ -625,6 +635,14 @@ mod tests {
             (f.rel.as_str(), f.carried.as_str(), f.canary.as_str()),
             ("-", "-", "-")
         );
+    }
+
+    #[test]
+    fn a_window_whose_item_went_back_to_the_queue_reads_who_started_the_run_it_left() {
+        let it = json::parse(r#"{"slug":"m","state":"queued","last_by":"dispatch"}"#).unwrap();
+        assert_eq!(starter(&it, "moved"), "dispatch");
+        // NEGATIVE CONTROL: the session that takes the item next is not that run.
+        assert_eq!(starter(&it, "own"), "-");
     }
 
     #[test]

@@ -55,7 +55,6 @@ pub fn fixture() -> Projects {
         cards: vec![card("garden", 3, 1), card("demo", 0, 2)],
         unlinked: vec![Shown::note("dotfiles: fix the hook")],
         errors: vec![],
-        board_open: Some(4),
         board_7d: None,
         ..Default::default()
     }
@@ -124,7 +123,7 @@ fn a_page() -> Page {
     }
 }
 
-fn draw(c: &Card, pg: Option<&Page>, pv: &ProjView) -> Vec<String> {
+pub(super) fn draw(c: &Card, pg: Option<&Page>, pv: &ProjView) -> Vec<String> {
     open_lines(c, pg, None, None, pv, Palette { no_color: true }, 200)
         .0
         .iter()
@@ -167,7 +166,7 @@ fn the_opened_card_is_a_header_an_inner_strip_and_overview_with_needs_you_first(
     // An untyped project has no department tabs, so its strip has no break.
     assert_eq!(
             l[7],
-            "[Overview 1] Sprint  Board  Deliverables  Releases  Stage  Activity  Knowledge   <- -> switch"
+            "[Overview 1] Sprint  Board  Deliverables  Releases  Changelog  Stage  Activity  Knowledge   <- -> switch"
         );
     let body = l[9..].join("\n");
     assert!(
@@ -346,7 +345,7 @@ fn knowledge_lists_the_projects_docs_asks_and_queue_and_says_so_when_unread() {
                 "cadence": {"target_days": 14, "measured_days": 16, "cuts": 8, "due_on": "2026-12-02"},
                 "tracker": {"system": "github", "urls": ["https://example.test/garden"]},
                 "lab": {"docs": [{"path": "docs/briefs/menu.md", "title": "Menu brief", "modified": "2026-11-01"}]},
-                "repo": {"repo": "garden", "docs": [], "adrs": [{"path": "docs/adr/0001.md", "title": "Use SQLite"}], "changelog_head": ["## 0.1.0"]},
+                "repo": {"repo": "garden", "docs": [], "adrs": [{"path": "docs/adr/0001.md", "title": "Use SQLite"}]},
                 "agent": {"plans": [{"path": "garden/plan.md", "title": "Plan"}], "lessons": {"path": "garden.md", "count": 3}},
                 "knowledge": [{"path": "projects/garden.md", "title": "Garden", "why": "frontmatter"}]
             }))
@@ -1028,14 +1027,14 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
     let t = lines(&l);
     assert!(t.iter().all(|s| crate::fit::len(s) <= 80), "{t:#?}");
     let s = t.iter().position(|s| s.starts_with("[Overview]")).unwrap();
-    // Departments, the last tab, starts the second line; its chips show only when it is open.
+    // Knowledge and Departments, the last tabs, take the second line; Departments' chips show only when it is open.
     assert_eq!(
         t[s],
-        "[Overview] Sprint  Board  Deliverables  Releases  Stage  Activity  Knowledge "
+        "[Overview] Sprint  Board  Deliverables  Releases  Changelog  Stage  Activity "
     );
-    assert!(t[s + 1].starts_with(" Departments"), "{t:#?}");
+    assert!(t[s + 1].starts_with(" Knowledge  Departments"), "{t:#?}");
     let titles = layout::project_page(&pv.tabs);
-    assert_eq!(titles.len(), 9);
+    assert_eq!(titles.len(), 10);
     assert_eq!(layout::project_depts(&pv.tabs).len(), 9);
     assert!(!t.iter().any(|s| s.contains("Engineering")), "{t:#?}");
 
@@ -1137,11 +1136,11 @@ fn a_game_shows_nine_department_tabs_infra_two_and_an_untyped_project_none_at_80
     assert_eq!(
         t[s..s + 2],
         [
-            "[Overview] Sprint  Board  Deliverables  Releases  Stage  Activity  Knowledge ",
-            " Departments   <- -> switch"
+            "[Overview] Sprint  Board  Deliverables  Releases  Changelog  Stage  Activity ",
+            " Knowledge  Departments   <- -> switch"
         ]
     );
-    assert_eq!(pv.page_tabs().len(), 9);
+    assert_eq!(pv.page_tabs().len(), 10);
     assert_eq!(layout::project_depts(&pv.tabs).len(), 2);
     pv.go(&mut tv, &pr.cards, "demo/legal");
     assert_eq!(

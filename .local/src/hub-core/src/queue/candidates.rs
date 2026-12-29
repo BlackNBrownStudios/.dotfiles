@@ -46,8 +46,8 @@ pub struct Candidate {
 }
 
 impl Candidate {
-    /// On the agent backlog: every row but the human's own. The one rule `Candidates::backlog`,
-    /// the fold and the table's first chip all count by.
+    /// On the agent backlog: every row but the human's own. The one rule the fold and
+    /// the table's first chip list by.
     pub fn in_backlog(&self) -> bool {
         self.owner != "human"
     }
@@ -136,10 +136,9 @@ impl Candidates {
         self.backlog() - self.shown().len()
     }
 
-    /// The agent backlog (`Candidate::in_backlog`). The Candidates heading and the rows the fold
-    /// and the table open on count this one set; the Flow rail's backlog is the board feed's
-    /// `totals.backlog`, not this.
-    pub fn backlog(&self) -> usize {
+    /// The rows the fold and the table open on (`Candidate::in_backlog`), of which `more` says how
+    /// many the fold leaves out. No surface draws it as the backlog: that is `Totals::board`.
+    fn backlog(&self) -> usize {
         self.rows.iter().filter(|r| r.in_backlog()).count()
     }
 

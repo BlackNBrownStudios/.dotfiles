@@ -4,7 +4,8 @@
 //! (PathChanged=, an edge) drops a write that lands while this runs. A start is a queued item (an add the
 //! human waits on), a pull the rows behind a row whose item closed ok. Each runs as its own
 //! fleet-dispatch, as a hand start does: beside the others and beside a pass in its
-//! start phase. A failed start leaves its item queued, and a failed pull its rows on the board, for a pass.
+//! start phase, with the host check a hand start gets. A start names its origin `run`: the human may have asked
+//! for the work, but no human opened the session, and origin `hand` lends one their trust (caller.rs). A failed start leaves its item queued, and a failed pull its rows on the board, for a pass.
 
 use super::sys::logline;
 use crate::queue::events::{taken, Ask};
@@ -13,7 +14,11 @@ use std::process::{Child, Command, Stdio};
 /// This tool started with `args`, its output this one's.
 fn own(args: &[&str]) -> std::io::Result<Child> {
     let mut cmd = Command::new(crate::front::own_exe()?);
-    crate::spawn(cmd.args(args).stdin(Stdio::null()))
+    crate::spawn(
+        cmd.args(args)
+            .env("START_ORIGIN", "run")
+            .stdin(Stdio::null()),
+    )
 }
 
 /// What `ask` runs, and where a failure leaves it.

@@ -212,34 +212,3 @@ EOF
   assert_output --partial 'started queue item ca1'
   refute_output --partial 'canary floor'
 }
-
-
-# 2026-11-18: the weekly retro filed 149 canaries at once, and the queue counts every one of them (ar-3029).
-@test "canary top-up: a pass queues the canaries DISPATCH_CANARY_KEEP lacks as dispatch's pull; a met keep, a held dispatch and a dry run ask for none" {
-  project game beta "$SANDBOX/repos/game"
-  run_room 0
-  stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 2 queued for 2026w47'"
-  agent-queue add --project game --slug ca1 --priority high --from canary --tags canary "check(canary): a $(date +%Gw%V)" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 4'
-  assert_output --partial 'canary top-up (keep 5, 1 queued, 4 wanted): canary: 2 queued for 2026w47'
-  # Negative controls: a keep met by queued items, a held dispatch and a dry run ask for nothing.
-  rm "$SANDBOX/bench.calls"
-  agent-queue add --project game --slug ca2 --priority high --from canary --tags canary "check(canary): b $(date +%Gw%V)" >/dev/null
-  agent-queue add --project game --slug ca3 --priority high --from canary --tags canary "check(canary): c $(date +%Gw%V)" >/dev/null
-  agent-queue add --project game --slug ca4 --priority high --from canary --tags canary "check(canary): d $(date +%Gw%V)" >/dev/null
-  agent-queue add --project game --slug ca5 --priority high --from canary --tags canary "check(canary): e $(date +%Gw%V)" >/dev/null
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  [ ! -e "$SANDBOX/bench.calls" ] || fail "a met keep asked: $(cat "$SANDBOX/bench.calls")"
-  agent-queue move ca3 done --status ok >/dev/null
-  stub agent-hold '[ "$2" = dispatch ] && exit 1; exit 0'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  [ ! -e "$SANDBOX/bench.calls" ] || fail "a held dispatch asked: $(cat "$SANDBOX/bench.calls")"
-  stub agent-hold 'exit 0'
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  [ ! -e "$SANDBOX/bench.calls" ] || fail "a dry run asked: $(cat "$SANDBOX/bench.calls")"
-  # Positive control: the same pass with dispatch free and no dry run asks for the one missing.
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 1'
-}

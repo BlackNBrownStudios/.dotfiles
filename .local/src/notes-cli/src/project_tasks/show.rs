@@ -94,7 +94,7 @@ pub fn dropped(p: &Profile, name: &str, all: bool, json: bool) -> Result<i32> {
 
 /// What closed a row undelivered: the words after `dropped:` in its marker, or its `dup:<id>`.
 /// None for an open row and one closed done.
-fn drop_why(line: &str) -> Option<String> {
+pub(super) fn drop_why(line: &str) -> Option<String> {
     let marker = md::marker_of(line)?;
     if let Some(at) = marker.find("dropped:") {
         let why = marker[at + "dropped:".len()..].trim();

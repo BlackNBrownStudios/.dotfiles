@@ -72,6 +72,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("outbox.js", JS, include_bytes!("../static/outbox.js")),
     ("triage.js", JS, include_bytes!("../static/triage.js")),
     ("watch.js", JS, include_bytes!("../static/watch.js")),
+    ("changelog.js", JS, include_bytes!("../static/changelog.js")),
     ("log.js", JS, include_bytes!("../static/log.js")),
     ("infra.js", JS, include_bytes!("../static/infra.js")),
     ("table.js", JS, include_bytes!("../static/table.js")),

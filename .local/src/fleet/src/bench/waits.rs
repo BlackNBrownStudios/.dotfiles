@@ -3,9 +3,8 @@
 //! the run ledger; this is the report that joins them.
 
 use super::forecast::max_of;
-use super::kpi::median;
 use super::pipeline::epoch;
-use super::vals::{add, cnt, entry_key, opt, s};
+use super::vals::{add, cnt, entry_key, s};
 use crate::json::{self, or_dash, Value};
 use std::collections::{BTreeSet, HashMap};
 
@@ -29,7 +28,7 @@ fn kind(js: &[&Value], to: i64) -> Value {
         ("n", cnt(js.iter().filter(ran).count())),
         ("queued", cnt(js.iter().filter(queued).count())),
         ("unrun", cnt(js.iter().filter(unrun).count())),
-        ("max", opt(max.map(|m| m as f64))),
+        ("max", crate::json::num_or_null(max.map(|m| m as f64))),
     ])
 }
 
@@ -94,7 +93,7 @@ fn kinds_sum(rows: &[Value]) -> Vec<(String, Value)> {
             let top = max_of(maxes.iter().copied());
             let v = Value::obj(vec![
                 ("runs", cnt(ks.len())),
-                ("median", median(maxes)),
+                ("median", json::median(maxes)),
                 ("max", top),
                 ("unrun", add(ks.iter().map(|v| v.at("unrun")))),
                 ("queued", add(ks.iter().map(|v| v.at("queued")))),

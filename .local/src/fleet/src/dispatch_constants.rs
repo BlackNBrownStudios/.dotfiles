@@ -1,8 +1,6 @@
 //! Fixed dispatch policy shared by native readers and the remaining shell readers.
 //! constants [--name NAME]    all constants as NAME TAB VALUE, or one value; unknown names refuse
 
-// mechanism: fixed canary inventory replenished by each pass.
-pub const DISPATCH_CANARY_KEEP: i64 = 5;
 // mechanism: fixed grace before escalating stuck items or expiring budget parks.
 pub const DISPATCH_ORPHAN_HOURS: i64 = 72;
 // mechanism: fixed grace before unstarting a row with no owning item.
@@ -50,7 +48,6 @@ pub const DISPATCH_PREEMPT_REST: i64 = 60;
 pub const DISPATCH_LANE_FLOOR: &str = "sonnet";
 
 const EXPORTS: &[(&str, &dyn std::fmt::Display)] = &[
-    (stringify!(DISPATCH_CANARY_KEEP), &DISPATCH_CANARY_KEEP),
     (stringify!(DISPATCH_ORPHAN_HOURS), &DISPATCH_ORPHAN_HOURS),
     (
         stringify!(DISPATCH_ORPHAN_ROW_HOURS),

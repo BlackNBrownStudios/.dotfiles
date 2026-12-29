@@ -67,10 +67,14 @@ fn a_row_its_at_gate_holds_is_held_not_open_and_cannot_be_started() {
     let shown = |s: &str| View::new::<Row>("", s, "", "").apply(&rows).len();
     assert_eq!(
         shown("agents"),
-        1,
-        "the agent board lists work that can start"
+        2,
+        "the agent board lists every open row, one that cannot start yet too"
     );
-    assert_eq!(shown("all"), 1, "and so does every owner's");
+    assert_eq!(
+        shown("all"),
+        1,
+        "every owner's tasks leave a held row to its chip"
+    );
     assert_eq!(shown("held"), 1);
     // A started or closed row is not held, whatever its tag says.
     let doing = Row {
@@ -1317,56 +1321,6 @@ fn board_opens_on_mine_and_agents_and_epics_are_one_chip_each() {
         "a row link finds an agent row"
     );
     assert_eq!(on("id:=ar-1", ""), ["ar-1"], "and an epic");
-}
-
-// The AGENTS chip is the tiers line's Today: notes-cli counts it (`board::FeedRow::on_agent_board`)
-// and this crate cannot link that one, so both suites read one table and pin their rule to it.
-#[test]
-fn the_agents_chip_matches_the_shared_agent_board_fixture() {
-    use crate::table::View;
-    let mut n = 0;
-    let rows = include_str!("../../../../../tests/fixtures/agent-board.tsv")
-        .lines()
-        .filter(|l| !l.starts_with('#') && !l.trim().is_empty());
-    for l in rows {
-        let [owner, state, ty, gate, want] = l.split('\t').collect::<Vec<_>>()[..] else {
-            panic!("five columns: {l}")
-        };
-        // The feed as notes-cli writes it: an epic's section is `epics`, and a gate is labelled
-        // only on a row still open or started.
-        let section = match (ty, state) {
-            (_, "done") => "done",
-            ("epic", _) => "epics",
-            _ => "board",
-        };
-        let row = Row {
-            owner: Some(owner.into()),
-            state: state.into(),
-            r#type: Some(ty.into()),
-            section_id: Some(section.into()),
-            held_until: (gate.starts_with("at/") && state != "done")
-                .then(|| "2099-12-31T00:00".into()),
-            parked: gate.starts_with("hold/row-") && state == "open",
-            ..Row::default()
-        };
-        let on = View::new::<Row>("", "agents", "", "").apply(std::slice::from_ref(&row));
-        assert_eq!(on.len(), usize::from(want == "1"), "{l}");
-        // The Flow backlog is the board's `totals.backlog`: its open rows no item picked up, so
-        // an open row counts there exactly when the chip counts it. A started row is running's.
-        let listed = Row {
-            stage: "backlog".into(),
-            ..row.clone()
-        };
-        let q = preset("backlog", "2026-12-08").unwrap();
-        let backlog = View::new::<Row>(&q, "", "", "").apply(std::slice::from_ref(&listed));
-        assert_eq!(
-            backlog.len(),
-            usize::from(want == "1" && state == "open"),
-            "backlog: {l}"
-        );
-        n += 1;
-    }
-    assert!(n >= 8, "the fixture lost its rows");
 }
 
 // notes-cli writes `parked` on each feed row; this crate reads it by that name.

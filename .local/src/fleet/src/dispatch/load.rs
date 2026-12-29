@@ -267,16 +267,27 @@ fn load_why(c: &Call) -> Result<Option<String>, String> {
     let r = reading(c)?;
     let (cores, max) = (need(c, "--cores")?, need(c, "--max")?);
     let settle = need(c, "--settle-min")?;
+    Ok(load_hold(&r, cores, max, settle, pending_load(c, &r)?))
+}
+
+/// load_why's hold over a reading and its pending starts (pending_load's answer, None unread).
+fn load_hold(
+    r: &Reading,
+    cores: &str,
+    max: &str,
+    settle: &str,
+    pending: Option<(i64, String)>,
+) -> Option<String> {
     // Unknown starts hold the start (fail closed): read as none, a pass started into a load its starts
     // had not shown yet.
-    let Some((starts, pend)) = pending_load(c, &r)? else {
-        return Ok(Some(format!(
+    let Some((starts, pend)) = pending else {
+        return Some(format!(
             "load unknown: {UNREAD}, so the starts of the last {settle} min cannot be counted against the {max} pace"
-        )));
+        ));
     };
     let load = r.load();
     if !over_pace(load, cores, &pend, max) {
-        return Ok(None);
+        return None;
     }
     let lower = match r.busy.as_ref() {
         Some((busy, _)) => format!(
@@ -293,9 +304,9 @@ fn load_why(c: &Call) -> Result<Option<String>, String> {
             " plus {pend} it does not show yet of the {starts} started in the last {settle} min"
         )
     };
-    Ok(Some(format!(
+    Some(format!(
         "load {load}{lower}{plus} on {cores} cores is over the {max} pace"
-    )))
+    ))
 }
 
 /// fleet-assess's hold on this machine (load, memory, stall, temperature, a local load hold). A
@@ -501,6 +512,73 @@ mod tests {
         assert_eq!(
             assess_why(1, "HOLD tctl 80C (x)").as_deref(),
             Some("fleet-assess says HOLD")
+        );
+    }
+
+    // fleet_dispatch_headroom.bats "headroom counts a session just started against the load room by
+    // the part the 1-min load does not show yet" (ar-11951): starts now, 4 and 30 min ago, a 5-min window.
+    #[test]
+    fn a_session_just_started_holds_the_part_the_1_min_load_does_not_show_yet() {
+        let now = clock::epoch("2026-12-20T10:30:00Z").unwrap();
+        let rows = json::values(
+            r#"{"stage":"dispatch","action":"started","ts":"2026-12-20T10:30:00Z"}
+{"stage":"dispatch","action":"started","ts":"2026-12-20T10:26:00Z"}
+{"stage":"dispatch","action":"started","ts":"2026-12-20T10:00:00Z"}"#,
+        );
+        let epochs = started_epochs(&rows, now, now - 300);
+        let (n, held) = pending(&epochs, now, 300, None, 0);
+        // two in the window: the new one holds about a core, the 4-min one about nothing
+        assert_eq!(n, 2);
+        assert!((0.7..=1.1).contains(&held), "{held}");
+        // NEGATIVE CONTROL: the 30-min start is outside the window, and counts nothing on its own
+        assert_eq!(pending(&[now - 1800], now, 300, None, 0), (0, 0.0));
+    }
+
+    // The load hold's text, as the bats cases "headroom is 0 and names what holds" and "a loop of
+    // hand starts is held ..." read it through cmd_headroom (ar-11951).
+    #[test]
+    fn the_load_hold_names_the_reading_the_unseen_starts_and_the_pace() {
+        let read = |load1: &str, load15: &str, busy: Option<&str>| Reading {
+            load1: Some(load1.into()),
+            load15: Some(load15.into()),
+            busy: busy.map(|b| (b.to_string(), 60)),
+            limit15: 0.9 * 16.0,
+        };
+        let none = || Some((0, "0.0".to_string()));
+        assert_eq!(
+            load_hold(&read("99.0", "99.0", None), "40", "0.7", "5", none()).as_deref(),
+            Some("load 99.0 on 40 cores is over the 0.7 pace")
+        );
+        // a tenth of a core under the pace: open, and one start the load does not show yet fills it
+        assert_eq!(
+            load_hold(&read("27.90", "27.90", None), "40", "0.7", "5", none()),
+            None
+        );
+        assert_eq!(
+            load_hold(
+                &read("27.90", "27.90", None),
+                "40",
+                "0.7",
+                "5",
+                Some((1, "1.0".into()))
+            )
+            .as_deref(),
+            Some("load 27.90 plus 1.0 it does not show yet of the 1 started in the last 5 min on 40 cores is over the 0.7 pace")
+        );
+        // the busy cores judged in place of the 1-min load are named beside it
+        assert_eq!(
+            load_hold(&read("18", "14.4", Some("12.0")), "16", "0.7", "5", none()).as_deref(),
+            Some("load 12.0 (1-min load 18, 15-min 14.4, 12.0 cores busy; the pace reads the lower while the 15-min load is within it) on 16 cores is over the 0.7 pace")
+        );
+        // unread starts hold (fail closed), whatever the load
+        assert_eq!(
+            load_hold(&read("0.1", "0.1", None), "40", "0.7", "5", None).unwrap(),
+            format!("load unknown: {UNREAD}, so the starts of the last 5 min cannot be counted against the 0.7 pace")
+        );
+        // NEGATIVE CONTROL: a load under the pace holds nothing
+        assert_eq!(
+            load_hold(&read("0.10", "0.10", None), "40", "0.7", "5", none()),
+            None
         );
     }
 }

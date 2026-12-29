@@ -130,7 +130,6 @@ To type on an external keyboard set on top of the laptop, turn the laptop keyboa
 
 ## Filesystem conventions
 
-- `~/.bin` — apps
 - `~/src` — source
 - `~/dev` — projects
 - `~/.local/bin` — scripts

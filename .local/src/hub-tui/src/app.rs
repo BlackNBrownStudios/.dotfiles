@@ -293,7 +293,7 @@ impl BoardFiles {
             state: boards::fleet_state(),
             asks: boards::asks_dir(),
             proposals: boards::proposals_dir(),
-            sessions: boards::claude_sessions_dir(),
+            sessions: agent_core::session::sessions_dir(),
             shepherd: boards::shepherd_dir(),
             daylog: boards::daylog_dir(),
             tokens: boards::token_usage_dir(),
@@ -436,6 +436,8 @@ pub enum Msg {
     ReleaseFile,
     /// One project's changelog for the ask numbered first, or why it could not be read.
     Changelog(Result<Changelog, String>),
+    /// The opened project's Changelog tab: the read asked for (`App::read_proj_changelog`).
+    ProjChangelog(String, Result<Changelog, String>),
     /// One app's checks (`hub_core::app_status`), for the project named.
     AppStatus(String, Box<Result<hub_core::app_status::AppStatus, String>>),
     /// A release or version page read (`ReleasesView::answer`).
@@ -824,6 +826,7 @@ pub struct App {
 /// The Sessions tab's open detail, as a section `seek` goes to.
 const DETAIL: &str = "detail";
 
+mod changelog;
 mod read;
 
 mod acts;
