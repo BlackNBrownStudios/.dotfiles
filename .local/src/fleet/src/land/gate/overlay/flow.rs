@@ -633,15 +633,13 @@ fn a_head_whose_suite_runs_the_checkouts_agent_core_gets_it_built_in_dev_under_b
     // for room and the hung-build guard.
     let builds = f.builds();
     assert_eq!(builds.len(), 1, "{builds:?}");
-    let manifest = format!("{}/.local/src/fleet/Cargo.toml", f.public);
+    // It builds the head's tree in the gate's own clone, whose target goes with it: no landing leaves a build behind
+    // (ar-10933).
+    let gate = format!("{}/overlay.{}", f.root().display(), std::process::id());
+    let manifest = format!("{gate}/pub/.local/src/fleet/Cargo.toml");
     let want = format!(" {BUILD_TIMEOUT} sh -c exec \"$@\" 2>&1 sh cargo build --profile dev --locked --quiet --manifest-path {manifest} --bin agent-core");
     assert!(builds[0].ends_with(&want), "{}", builds[0]);
-    // The build went to the gate's own target, which goes with its clones: no landing leaves a build behind (ar-10933).
-    let target = format!(
-        "target={}/overlay.{}/target  ",
-        f.root().display(),
-        std::process::id()
-    );
+    let target = format!("target={gate}/target  ");
     assert!(builds[0].starts_with(&target), "{}", builds[0]);
     assert!(f.clones_gone());
 }
