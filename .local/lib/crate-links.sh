@@ -86,6 +86,22 @@ crate_links_at() {
   done
 }
 
+# gone_entries <checkout> <rev> -> the built binary path of each tool whose bash entry (.local/src/<tool>/<tool>)
+# <checkout>'s HEAD has and <rev> deletes, when a workspace member at <rev> still builds it. The old binary is a
+# front that needs that entry (fleet lib's bash_dir) and exits 78 once a fast-forward deletes it, so
+# dotfiles-autopull stages its native build and puts it in before the fast-forward (ar-11572).
+gone_entries() {
+  local path t
+  git -C "$1" diff --name-only --no-renames --diff-filter=D HEAD "$2" -- .local/src 2>/dev/null |
+    while IFS= read -r path; do
+      t=${path#.local/src/}
+      [ "$t" = "${t%%/*}/${t%%/*}" ] || continue
+      t=${t%%/*}
+      bin_crate "$1" "$t" "$2" >/dev/null || continue
+      printf '%s\n' "$1/.local/src/target/release/$t"
+    done
+}
+
 # bin_crate <checkout> <bin> [rev] -> the workspace member dir (relative to <checkout>) whose Cargo.toml
 # declares [[bin]] <bin>, the crate a tool's code and deploy-check live in now that every member builds
 # into the one .local/src/target; read at [rev] when given (a pull builds a head whose members the checkout
@@ -99,6 +115,16 @@ bin_crate() {
     return 0
   done
   return 1
+}
+
+# member_pkgs <checkout> <rev> -> the [package] names, space separated, of the workspace members in the third field of
+# each rust_crates line on stdin, as each member's Cargo.toml at <rev> names it (notes-cli builds the package notes)
+member_pkgs() {
+  local _c _b m
+  while IFS=$'\t' read -r _c _b m; do
+    [ -n "$m" ] || continue
+    crate_file "$1" "$m/Cargo.toml" "$2" | awk '/^\[/ { p = ($0 == "[package]") } p && $1 == "name" { gsub(/"/, "", $3); print $3; exit }'
+  done | tr '\n' ' ' | sed 's/ $//'
 }
 
 # crate_file <checkout> <path> [rev] -> <path>'s content, at [rev] when given, else on disk

@@ -250,6 +250,21 @@ pub(super) fn open_mode(own: &str) -> String {
     .into()
 }
 
+/// The model pin (`Conf::model_env`) on the launch line: every fresh start, and a resume of an item
+/// a fleet start opened (`fleet_started`), so a resumed fleet session stays on the conf's models; a
+/// resume of the human's own conversation is never pinned.
+fn model_pin(
+    it: &Value,
+    resume: &str,
+    conf: impl FnOnce() -> Result<Conf, String>,
+) -> Result<String, String> {
+    if resume.is_empty() || fleet_started(&key_text(it, "origin")) {
+        conf()?.model_env()
+    } else {
+        Ok(String::new())
+    }
+}
+
 fn claude_start(c: &Call) -> Result<i32, String> {
     let (it, cwd, model) = (item(c)?, need(c, "--cwd")?, need(c, "--model")?);
     Ok(match start(c, &it, cwd, model) {
@@ -286,10 +301,7 @@ fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Launch, i32> {
         flags += &dropped_tools(it);
     }
     cmd += &telemetry_env(cwd, &slug);
-    if resume.is_empty() || fleet_started(&key_text(it, "origin")) {
-        let pin = Conf::load().and_then(|c| c.model_env());
-        cmd += &pin.map_err(|why| refuse(EX_CONFIG, &why))?;
-    }
+    cmd += &model_pin(it, resume, Conf::load).map_err(|why| refuse(EX_CONFIG, &why))?;
     cmd += &token_env(&dir);
     cmd += &account_env(&dir);
     cmd += &format!("{sbx_env}claude");
@@ -428,6 +440,35 @@ mod tests {
         assert_eq!(mode_in("{\"type\":\"user\"}\n"), None);
         assert_eq!(open_mode("plan"), "plan");
         assert_eq!(open_mode("oneshot"), "bypassPermissions");
+    }
+
+    // ar-11643: 4d42bcf6, an origin=run item, ran on opus-5-6 once resumed; and a second resume
+    // read the origin=resume the first one recorded, which took no pin.
+    #[test]
+    fn a_resume_of_a_fleet_item_keeps_the_model_pin_and_the_humans_own_takes_none() {
+        let conf = || {
+            let live = vec![("DISPATCH_OPUS_MODEL".into(), "claude-opus-5-5".into())];
+            Ok(Conf::from(std::path::Path::new("/nonexistent"), live))
+        };
+        let item = |origin: &str| {
+            json::parse(&format!("{{\"slug\":\"s\",\"origin\":\"{origin}\"}}")).unwrap()
+        };
+        let pinned = "ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5 ";
+        for origin in ["run", "hand", "ask", "resume"] {
+            assert_eq!(
+                model_pin(&item(origin), "4d42bcf6", conf).unwrap(),
+                pinned,
+                "{origin}"
+            );
+        }
+        assert_eq!(model_pin(&item(""), "", conf).unwrap(), pinned);
+        for origin in ["", "scratch"] {
+            assert_eq!(
+                model_pin(&item(origin), "4d42bcf6", conf).unwrap(),
+                "",
+                "{origin}"
+            );
+        }
     }
 
     #[test]

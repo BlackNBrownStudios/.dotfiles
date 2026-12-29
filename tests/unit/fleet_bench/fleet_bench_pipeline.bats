@@ -338,37 +338,40 @@ SH
   assert_success
   json=$output
   # every registry id, in its order, and nothing else
-  assert_equal "$(jq -c '[.loops, .exits | keys_unsorted]' <<<"$json")" "$(jq -c '[[.loops[].id], [.exits[].id]]' "$AGENT_FLOW_FILE")"
+  assert_equal "$(jq -c '[.loops, .exits | keys_unsorted]' <<<"$json")" "$(jq -c '.pipeline | [[.loops[].id], [.exits[].id]]' "$AGENT_FACTORY_DIR/factory.json")"
   assert_equal "$(jq -c '.loops' <<<"$json")" '{"requeue":2,"back-to-queue":1,"ask":2,"reopen":1,"restore":1,"follow-up":1,"return":1}'
   assert_equal "$(jq -c '.exits' <<<"$json")" '{"dropped":1,"dup":1,"refused":1,"capped":1,"to-sheet":1,"cancelled":2}'
   # an arrow counts its own forward moves only (its ledger forward): a capture that only reached the inbox (an added
   # with no item, a held promote, a settle) is none, and dispatch counts an item once however often it started
   assert_equal "$(jq -c '[.stages[] | [.stage, .moves_24h]]' <<<"$json")" '[["intake",2],["promote",1],["dispatch",3],["land",1]]'
   # NEGATIVE CONTROL: with no distinct field the four starts count, so the item count above is the field's doing
-  jq 'del(.arrows[2].ledger.distinct)' "$AGENT_FLOW_FILE" > "$SANDBOX/flow.json"
-  AGENT_FLOW_FILE="$SANDBOX/flow.json" run "$SUBJECT" pipeline --json
+  fixture=$AGENT_FACTORY_DIR
+  factory_with 'del(.arrows[2].ledger.distinct)'
+  run "$SUBJECT" pipeline --json
   assert_equal "$(jq -c '.stages[2].moves_24h' <<<"$output")" 4
+  AGENT_FACTORY_DIR=$fixture
   run "$SUBJECT" pipeline
   assert_line 'loops 24h: requeue 2, back-to-queue 1, ask 2, reopen 1, restore 1, follow-up 1, return 1'
   assert_line 'exits 24h: dropped 1, dup 1, refused 1, capped 1, to-sheet 1, cancelled 2'
   # NEGATIVE CONTROL: a loop planted in the registry is counted by its own ledger, so the list is the registry's
-  jq '.loops += [{"id": "planted", "from": ["queued"], "to": ["queued"], "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["queued -> running"]}}}]' "$AGENT_FLOW_FILE" > "$SANDBOX/flow.json"
-  AGENT_FLOW_FILE="$SANDBOX/flow.json" run "$SUBJECT" pipeline --json
+  factory_with '.loops += [{"id": "planted", "from": ["queued"], "to": ["queued"], "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["queued -> running"]}}}]'
+  run "$SUBJECT" pipeline --json
   assert_equal "$(jq -c '.loops.planted' <<<"$output")" 1
+  AGENT_FACTORY_DIR=$fixture
   # an unreadable record leaves them null, never 0
   rm "$BENCH_INGEST"
   run "$SUBJECT" pipeline --json
   assert_equal "$(jq -c '[.loops, .exits, .stages[0].moves_24h]' <<<"$output")" '[null,null,null]'
   # a loop with no ledger action, a where that is not lists of strings and a repeated id each fail the rollup, as an unreadable registry does
   for bad in '.loops[0].ledger |= del(.action)' '.loops[0].ledger.where.why = "running -> queued"' '.exits[0].ledger.has = "item"' '.exits[1].id = .exits[0].id'; do
-    jq "$bad" "$AGENT_FLOW_FILE" > "$SANDBOX/flow.json"
-    AGENT_FLOW_FILE="$SANDBOX/flow.json" run "$SUBJECT" pipeline --json
+    factory_with "$bad"
+    run "$SUBJECT" pipeline --json
     assert_failure 1
   done
   # an empty loops list prints no dangling line
   : > "$BENCH_INGEST"
-  jq 'del(.loops, .exits)' "$AGENT_FLOW_FILE" > "$SANDBOX/flow.json"
-  AGENT_FLOW_FILE="$SANDBOX/flow.json" run "$SUBJECT" pipeline
+  factory_with 'del(.loops, .exits)'
+  run "$SUBJECT" pipeline
   assert_success
   refute_output --partial 'loops 24h'
 }
@@ -689,22 +692,21 @@ $(r asked 'ask:k2=a+b (pending)')"
   run "$SUBJECT" pipeline --json
   assert_success
   json=$output
-  assert_equal "$(jq -c '[.steps[].step]' <<<"$json")" "$(jq -c '[.states[].id]' "$AGENT_FLOW_FILE")"
-  assert_equal "$(jq -c '[.stages[].stage]' <<<"$json")" "$(jq -c '[.arrows[].id]' "$AGENT_FLOW_FILE")"
+  assert_equal "$(jq -c '[.steps[].step]' <<<"$json")" "$(jq -c '[.pipeline.states[].id]' "$AGENT_FACTORY_DIR/factory.json")"
+  assert_equal "$(jq -c '[.stages[].stage]' <<<"$json")" "$(jq -c '[.pipeline.arrows[].id]' "$AGENT_FACTORY_DIR/factory.json")"
   # NEGATIVE CONTROL: a state and a stage planted in the registry show up, so the list is the registry's, not ours
-  jq '.states += [{"id": "planted", "label": "planted"}] | .arrows += [{"id": "sideways", "from": "done", "to": "planted"}]' "$AGENT_FLOW_FILE" > "$SANDBOX/flow.json"
-  export AGENT_FLOW_FILE="$SANDBOX/flow.json"
+  factory_with '.states += [{"id": "planted", "label": "planted"}] | .arrows += [{"id": "sideways", "from": "done", "to": "planted"}]'
   run "$SUBJECT" pipeline --json
   assert_success
   run jq -c '[(.steps | last | [.step, .wip, .verdict]), (.stages | last | [.stage, .from, .to])]' <<<"$output"
   assert_output '[["planted",null,"-"],["sideways","done","planted"]]'
   # a registry that cannot be read fails the rollup and says so; it is never a list of our own
-  echo '{"states": []}' > "$SANDBOX/flow.json"
+  factory_with '.states = []'
   run "$SUBJECT" pipeline --json
   assert_failure 1
-  assert_output --partial "the stage registry $SANDBOX/flow.json cannot be read"
+  assert_output --partial "the pipeline of $AGENT_FACTORY_DIR/factory.json cannot be read"
   # so is a stage with no id, and the chain KPIs then read ? for every key instead of going missing
-  echo '{"states": [{"id": "queued"}], "arrows": [{"from": "queued", "to": "done"}]}' > "$SANDBOX/flow.json"
+  factory_with '.arrows[0] |= del(.id)'
   run "$SUBJECT" pipeline --json
   assert_failure 1
   source "$SUBJECT_SRC"

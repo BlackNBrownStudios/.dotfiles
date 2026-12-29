@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 mod lanes;
 pub use lanes::Lane;
 
-/// The chain's steps, in order: the stage registry's states (`flow.json`, [`crate::stages`]). `done` is
+/// The chain's steps, in order: the pipeline's states (the factory definition's, [`crate::stages`]). `done` is
 /// terminal: it counts arrivals, never what sits in it. Empty when the registry is unreadable, which
 /// [`print`] refuses before any replay.
 fn steps() -> &'static [&'static str] {

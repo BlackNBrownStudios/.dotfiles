@@ -20,8 +20,8 @@ use super::itemevent::{self, Event};
 use super::ownstamps::stamp_own_run;
 use super::setverbs::{env, exclusive, find, transition, who};
 use super::{
-    cli, closerows, gate, hold, outcome, owners, phaseresolve, plantick, redclose, store, story,
-    takes, writers,
+    cli, closerows, gate, handplan, hold, outcome, owners, phaseresolve, plantick, redclose, store,
+    story, takes, writers,
 };
 use crate::call::{Call, EX_TEMPFAIL};
 use crate::clock;
@@ -31,7 +31,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state]";
+const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state] [--plan file]";
 /// The exit of a move whose `--if` state no longer holds: the caller read the item a moment ago, and it
 /// moved on since.
 const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers read
@@ -192,6 +192,10 @@ pub(super) struct Move {
     pub(super) why: String,
     pub(super) ask: String,
     pub(super) as_: String,
+    /// `--plan`: the plan its caller ticks for this close (agent-land --plan), so no hand plan is looked for.
+    pub(super) plan: String,
+    /// No flag: the hand plan this close writes on its item, looked up before the lock (handplan::lookup).
+    pub(super) hand_plan: Vec<(String, String)>,
     /// No flag: the next run of the CronJob an alert item closes on (close_ok_unlocked), for close-stamp's --proves-run.
     pub(super) proves_run: String,
     /// A start's gates, judged before the lock (judge_start).
@@ -258,6 +262,7 @@ fn move_args(args: &[String], ends: &Ends) -> Result<Move, String> {
         ("--why", "--why needs a reason"),
         ("--ask", "--ask needs an ask id"),
         ("--as", "--as needs done, duplicate or moot"),
+        ("--plan", "--plan needs a plan file"),
     ];
     for (flag, v) in flag_values(&args[2..], &need, MOVE_USAGE)? {
         match flag {
@@ -281,6 +286,7 @@ fn move_args(args: &[String], ends: &Ends) -> Result<Move, String> {
             }
             "--why" => m.why = v,
             "--ask" => m.ask = v,
+            "--plan" => m.plan = v,
             _ => {
                 m.as_ = v;
                 if !matches!(m.as_.as_str(), "done" | "duplicate" | "moot") {
@@ -333,7 +339,7 @@ fn move_valid(m: &Move) -> Result<(), String> {
 /// close_flags: --why, --as and --ask record a cancel (cancel_refusal); --why alone, one line, also says why
 /// a close failed or why a close ok opened no PR (close-stamp, close-check), and names the merged PR of a
 /// close ok as landed_by_other, which landed_ref reads. On a move back to queued it is the reason in the
-/// item-moved event (fleet-dispatch queue_on_ask's "on ask <id>", which flow.json's ask loop reads).
+/// item-moved event (fleet-dispatch queue_on_ask's "on ask <id>", which the pipeline's ask loop reads).
 fn close_flags(m: &Move, who: &str) -> Result<(), String> {
     let plain = m.ask.is_empty() && m.as_.is_empty();
     let one_line = || {
@@ -530,12 +536,30 @@ pub(super) fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<M
     }))
 }
 
+/// unowned_review: a queued item that no session ever worked goes to review with no session: or sessions:,
+/// so nothing watches its PR and the ownerless_running KPI counts it until someone closes it. A job item
+/// is owned by its runner. Why: a session split #7247 off as item release-guard-branch-name with item add,
+/// set pr= and move review, and the KPI read 1 for an hour (2026-12-29, ar-11963).
+fn unowned_review(slug: &str, f: &Path, from: &str) -> Option<String> {
+    let field = |k: &str| store::field(f, k);
+    (from == "queued"
+        && field("mode") != "job"
+        && field("session").is_empty()
+        && field("sessions").is_empty())
+    .then(|| format!("{slug} was never started, so in review no session would own its PR: run agent-queue claim {slug} from the session that opened it, then move it to review (or add it with kblab item add --running)"))
+}
+
 /// The move's checks before any write, under the lock: a start's holds, a cancel's guard and row refusal,
 /// a failed close's guard, a close ok's partial landing and close-check. Ok is the why the move records (a cancel's names its ask).
 fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Result<String, i32> {
     let (slug, fs) = (&m.slug, f.to_string_lossy().into_owned());
     if m.to == "running" {
         if let Some(e) = start_held(&s.dir, f, from, m.judged.as_ref()) {
+            return Err(die(e));
+        }
+    }
+    if m.to == "review" {
+        if let Some(e) = unowned_review(slug, f, from) {
             return Err(die(e));
         }
     }
@@ -841,14 +865,14 @@ pub(super) fn mark(f: &Path, verb: &str) {
 }
 
 /// `agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as
-/// done|duplicate|moot] [--ask id] [--if state]`. --end records why the run ended (end_reason:); --if moves
+/// done|duplicate|moot] [--ask id] [--if state] [--plan file]`. --end records why the run ended (end_reason:); --if moves
 /// only while the item is still in that state, else exit 3. A close ok first runs red-close-check (redclose.rs;
 /// its exit is move's: 6 refused, 75 busy) outside the lock, after the --if compare (made again under the
 /// lock), so a caller whose item moved on meanwhile reads 3, not the watch's 6 (ar-5414); a landed_by_other
 /// close asks the forge there too. A failed close then settles the items after it (settle-after), with the
 /// lock already gone, as it may post an ask: one that does not finish never fails the move, as dispatch's reap
-/// runs settle-after --all again. A close ok ticks the plan boxes it
-/// landed (plantick), closes its board rows and pulls the rows after its own.
+/// runs settle-after --all again. A close ok names the item's hand plan on it when neither it nor
+/// --plan names one (handplan), ticks the plan boxes it landed (plantick), closes its board rows and pulls the rows after its own.
 pub fn move_(args: &[String]) -> i32 {
     transition(args, |s| {
         let ends = match Ends::read(s) {
@@ -862,15 +886,8 @@ pub fn move_(args: &[String]) -> i32 {
         if let Err(e) = close_flags(&m, &who()) {
             return die(e);
         }
-        m.proves_run = match close_ok_unlocked(s, &m) {
-            Ok(at) => at,
-            Err(rc) => return rc,
-        };
-        if m.to == "running" {
-            m.judged = match judge_start(s, &m.slug) {
-                Ok(r) => r,
-                Err(rc) => return rc,
-            };
+        if let Err(rc) = read_unlocked(s, &mut m) {
+            return rc;
         }
         let mv = {
             let _lock = match exclusive(s) {
@@ -878,7 +895,7 @@ pub fn move_(args: &[String]) -> i32 {
                 Err(rc) => return rc,
             };
             match move_locked(s, &m, &ends) {
-                Ok(Some(mv)) => mv,
+                Ok(Some(mv)) => handplan::on_close(&m, mv),
                 Ok(None) => return 0,
                 Err(rc) => return rc,
             }
@@ -907,6 +924,20 @@ pub fn move_(args: &[String]) -> i32 {
         pull_after(s, &dest);
         0
     })
+}
+
+/// The reads a move makes before the queue lock, none of which a lock holder may wait on: the run an alert close
+/// proves (close_ok_unlocked), the hand plan a close ok writes (handplan::lookup) and a start's gates (judge_start).
+fn read_unlocked(s: &Setting, m: &mut Move) -> Result<(), i32> {
+    m.proves_run = close_ok_unlocked(s, m)?;
+    if m.to == "done" && m.status == "ok" && m.plan.is_empty() {
+        let item = read_item(s, &m.slug)?;
+        m.hand_plan = handplan::lookup(m, item.as_deref());
+    }
+    if m.to == "running" {
+        m.judged = judge_start(s, &m.slug)?;
+    }
+    Ok(())
 }
 
 /// The slug's item file, found under a shared lock that is gone on return.
@@ -1307,6 +1338,25 @@ mod tests {
         }
         for c in ["conflict", "takeover"] {
             assert_eq!(back("", c), t("redo", c, ""), "{c}");
+        }
+    }
+
+    // ar-11963: a queued item goes to review only once a session owns it; a job item, a started one or
+    // one a session worked before it was requeued goes as it did.
+    #[test]
+    fn review_refuses_a_never_started_item_with_no_session() {
+        let s = crate::test_util::Scratch::new("unowned-review");
+        let item = |head: &str| {
+            let f = s.0.join("queued/1-a.md");
+            crate::test_util::write(&f, &format!("slug: a\n{head}---\nb\n"));
+            f
+        };
+        let bare = item("pr: o/r#1\n");
+        let e = unowned_review("a", &bare, "queued").unwrap();
+        assert!(e.contains("agent-queue claim a"), "{e}");
+        assert_eq!(unowned_review("a", &bare, "running"), None);
+        for head in ["mode: job\n", "session: lab:x-1\n", "sessions: sid1\n"] {
+            assert_eq!(unowned_review("a", &item(head), "queued"), None, "{head}");
         }
     }
 

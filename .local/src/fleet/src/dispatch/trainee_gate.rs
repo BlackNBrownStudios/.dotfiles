@@ -61,8 +61,17 @@ fn git_paths(repo: &str, words: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// The directories of `repo` a Cargo.toml or package.json sits in, "." for the root: a tree there
-/// builds with cargo or npm, which the sandbox cannot run.
+/// Whether the Cargo.toml text declares a crate: a virtual workspace root holds only `[workspace]`
+/// and builds nothing of its own. Text that cannot be read counts as a crate.
+fn has_package(manifest: &str) -> bool {
+    manifest.trim_start_matches('\u{feff}').lines().any(|l| {
+        let l = l.split('#').next().unwrap_or("").trim();
+        l == "[package]" || l.starts_with("package.") || l.starts_with("[package.")
+    })
+}
+
+/// The directories of `repo` a crate's Cargo.toml (one with a `[package]` table) or a package.json
+/// sits in, "." for the root: a tree there builds with cargo or npm, which the sandbox cannot run.
 pub(crate) fn manifests(repo: &str) -> Vec<String> {
     let found = git_paths(
         repo,
@@ -78,6 +87,11 @@ pub(crate) fn manifests(repo: &str) -> Vec<String> {
     );
     found
         .iter()
+        .filter(|p| {
+            !p.ends_with("Cargo.toml")
+                || std::fs::read_to_string(std::path::Path::new(repo).join(p))
+                    .map_or(true, |t| has_package(&t))
+        })
         .map(|p| p.rsplit_once('/').map_or(".", |(d, _)| d).to_string())
         .collect()
 }
@@ -707,6 +721,35 @@ mod tests {
         assert!(!file_ok("/nowhere", "a/b.rs", &trees));
     }
 
+    #[test]
+    fn a_virtual_workspace_root_is_no_build_tree() {
+        let r = scratch_repo(
+            "virtual",
+            &[
+                ("Cargo.toml", "[workspace]\nmembers = [\"crate\"]\n"),
+                ("crate/Cargo.toml", "[package]\nname = \"c\"\n"),
+                ("crate/run.sh", "echo\n"),
+                ("tools/run.sh", "echo\n"),
+            ],
+        );
+        let trees = manifests(&r);
+        assert_eq!(trees, ["crate".to_string()]);
+        assert!(file_ok(&r, "tools/run.sh", &trees));
+        assert!(!file_ok(&r, "crate/run.sh", &trees));
+        assert!(has_package("[package] # core\nname = \"c\"\n"));
+        assert!(has_package("package.name = \"c\"\n"));
+        assert!(!has_package("[workspace]\nmembers = []\n"));
+        // NEGATIVE CONTROL: a root Cargo.toml with a [package] table still builds the whole tree.
+        let pkg = scratch_repo(
+            "virtual-pkg",
+            &[("Cargo.toml", "[package]\nname = \"p\"\n")],
+        );
+        assert_eq!(manifests(&pkg), ["."]);
+        for d in [r, pkg] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
     /// A committed git repo in the temp dir holding `files` and a secret-words file.
     fn scratch_repo(tag: &str, files: &[(&str, &str)]) -> String {
         let dir = std::env::temp_dir().join(format!("trainee-{tag}-{}", std::process::id()));
@@ -747,7 +790,11 @@ mod tests {
         let script = ("scripts/setup", "#!/usr/bin/env bash\necho hi\n");
         let r = scratch_repo(
             "nofile",
-            &[script, ("README.md", "# r\n"), ("crate/Cargo.toml", "")],
+            &[
+                script,
+                ("README.md", "# r\n"),
+                ("crate/Cargo.toml", "[package]\n"),
+            ],
         );
         let refused =
             format!("it names no file the sandbox can build, and {r} holds a cargo or npm tree");

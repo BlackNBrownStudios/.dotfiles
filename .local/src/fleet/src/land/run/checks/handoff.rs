@@ -4,7 +4,7 @@
 
 use super::super::args::Args;
 use super::super::handoff::{HANDED_OFF, REPO_LAND_WRAPPER};
-use super::super::tests::scripted;
+use super::super::tests::{checkout, scripted};
 use super::super::Land;
 use super::flow::{checks_failed, HEAD_RUNS, ROLLUP, WATCH};
 use crate::land::checks::TIMED_OUT;
@@ -44,7 +44,7 @@ struct World {
 /// A script whose watch times out on a check still pending, in a session whose own item is SESSION, with the
 /// handoffs store in a scratch dir and the checkout's top at TOP.
 fn pending(session: &str, top: Scratch) -> World {
-    let (s, store) = (Script::new(), Scratch::new("handoff-store"));
+    let (s, store) = (checkout(), Scratch::new("handoff-store"));
     s.on(WATCH, TIMED_OUT, "", "")
         .ok(ROLLUP, PENDING)
         .ok(HEAD_RUNS, "[]");
@@ -55,10 +55,10 @@ fn pending(session: &str, top: Scratch) -> World {
 }
 
 /// Item ship's landing of o/r#42 as ARGV ran it, HANDOFF_AFTER 1, that has already waited WAITED seconds.
-fn landing(argv: &[&str], waited: u64) -> Land {
+fn landing(s: &Script, argv: &[&str], waited: u64) -> Land {
     let mut argv = crate::call::strs(argv);
     let a = Args::read(&mut argv).ok().unwrap();
-    let mut l = scripted("");
+    let mut l = scripted(s, "");
     l.argv = argv;
     (l.c.item, l.c.plan, l.c.phase) = (a.item, a.plan, a.phase);
     l.c.pr_ref = "o/r#42".into();
@@ -97,7 +97,10 @@ fn top(wrapped: bool) -> Scratch {
 fn handed_off(argv: &[&str], top: Scratch) -> (World, String) {
     let w = pending("ship", top);
     w.s.ok(HANDOFF, HANDED);
-    assert_eq!(landing(argv, 60).wait_checks(), Err(Stop::Exit(HANDED_OFF)));
+    assert_eq!(
+        landing(&w.s, argv, 60).wait_checks(),
+        Err(Stop::Exit(HANDED_OFF))
+    );
     let n = std::fs::read_to_string(note_path(&w)).unwrap();
     (w, n)
 }
@@ -176,7 +179,7 @@ fn negative_control_the_handoff_note_of_a_repo_with_no_landing_wrapper_keeps_the
 /// of 0: the wait runs to its own bound with no hand-off asked, though past the bound it would have handed off first.
 fn ends_at_its_bound(session: &str, after: u64, waited: u64) {
     let w = pending(session, top(false));
-    let mut l = landing(&["42", "--item", "ship"], waited);
+    let mut l = landing(&w.s, &["42", "--item", "ship"], waited);
     (l.k.handoff_after, l.k.wait_timeout) = (after, 0);
     assert_eq!(
         checks_failed(l.wait_checks()),
@@ -204,7 +207,10 @@ fn a_handoff_agent_queue_refuses_is_asked_once_and_the_wait_goes_on_ar_6496() {
     let w = pending("ship", top(false));
     // the check is still pending at the first read and green at the second
     w.s.ok(ROLLUP, GREEN).on(HANDOFF, 2, "", REFUSED);
-    assert_eq!(landing(&["42", "--item", "ship"], 60).wait_checks(), Ok(()));
+    assert_eq!(
+        landing(&w.s, &["42", "--item", "ship"], 60).wait_checks(),
+        Ok(())
+    );
     assert_eq!(w.s.count(HANDOFF), 1);
     assert_eq!(w.s.count(WATCH), 2);
 }

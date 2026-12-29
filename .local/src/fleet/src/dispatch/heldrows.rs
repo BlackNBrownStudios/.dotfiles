@@ -20,6 +20,11 @@ use std::collections::{HashMap, HashSet};
 /// The hold of an item a pending ask holds, group 1 the ask's tag.
 pub(super) const PENDING_ASK: &str = "^ask:([^ ]+) \\(pending\\)";
 
+/// The hold of an item an agent-hold someone holds, as hold.rs resource_hold prints `agent-hold
+/// check`: a pause such as a human's, or a desk a session claimed. Not a desk turn ("behind <slug>"),
+/// which starts on the next release, nor a check that failed, which reads nothing.
+const PAUSE: &str = "^hold:[A-Za-z0-9._-]+ \\(since ";
+
 /// Whether the item's `after:` names the slug.
 pub(super) fn follows(it: &Value, slug: &str) -> bool {
     key_text(it, "after").split([' ', ',']).any(|a| a == slug)
@@ -91,6 +96,7 @@ pub struct Queue<'a> {
     at: Ere,
     takes: Ere,
     rbw: Ere,
+    pause: Ere,
     ask: Ere,
 }
 
@@ -116,6 +122,7 @@ impl<'a> Queue<'a> {
             at: Ere::new("^at[: ]([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2})$"),
             takes: Ere::new("^takes [^ ,]+, whose gate #[^ ]+ waits: (.+)$"),
             rbw: Ere::new("^rbw[: ][^ ]+ \\(not in rbw yet\\)$"),
+            pause: Ere::new(PAUSE),
             ask: Ere::new(PENDING_ASK),
         }
     }
@@ -136,7 +143,9 @@ impl<'a> Queue<'a> {
     ///   the item's own row, where the board's dead-gate steps reach it once no item names the row;
     ///   on another row it needs a person, as an unreadable gate does;
     /// - an rbw entry the human has not added. A listing that could not be read is no such hold, so a
-    ///   locked rbw moves nothing.
+    ///   locked rbw moves nothing;
+    /// - an agent-hold someone holds (PAUSE): the return writes `#hold/<res>` on the row, and the
+    ///   board queues it again once the hold lifts.
     fn returnable(&self, it: &Value) -> Option<String> {
         let row = key_text(it, "row");
         if !row_kind(it) || self.named.get(&row).is_some_and(|n| *n > 1) {
@@ -153,7 +162,8 @@ impl<'a> Queue<'a> {
             return Some(format!("held until {at}"));
         }
         let dead = dead_own_gate(&row, &hold);
-        (dead || self.row_gate(&hold) || self.rbw.is_match(&hold)).then_some(hold)
+        let gate = self.row_gate(&hold) || self.rbw.is_match(&hold) || self.pause.is_match(&hold);
+        (dead || gate).then_some(hold)
     }
 
     /// Whether the hold is a row's waiting gate that lasts: not an `at` within AT_NEAR_H, nor an rbw
@@ -399,6 +409,31 @@ mod tests {
             format!("ar-1 ({}, queued 2026-12-01T10:00:00Z)", own("ar-1"))
         );
         assert_eq!(lines.len(), 3);
+    }
+
+    /// ar-11989: 20 items sat queued on hold:ar-8003-rewrites, the human's pause, that no reap read.
+    #[test]
+    fn a_held_agent_hold_returns_an_item_and_a_desk_turn_or_a_failed_check_does_not() {
+        let pause =
+            "hold:ar-8003-rewrites (since 2026-12-28T15:54:28-0800 by hub/dotfiles:1: paused)";
+        let items = [
+            it("paused", pause, "{}"),
+            // none of these: a desk turn, a failed check, its own PR, a branch, no row
+            it("turn", "hold:mac-desktop (behind ar-2, auth)", "{}"),
+            it("starting", "hold:mac-desktop (behind ar-2, starting)", "{}"),
+            it(
+                "away",
+                "hold:mac-desktop (desk:auth waits for the human, away)",
+                "{}",
+            ),
+            it("unread", "hold:x (agent-hold check failed, exit 2)", "{}"),
+            it("owned", pause, r##"{"open_pr":"o/r#4"}"##),
+            it("branched", pause, r#"{"branch":"b"}"#),
+            it("norow", pause, r#"{"row":""}"#),
+        ];
+        assert_eq!(roots(&items), ["paused"]);
+        assert_eq!(held(&items), ["paused"]);
+        assert_eq!(Queue::of(&items, 0).roots()[0].1, pause);
     }
 
     #[test]

@@ -222,17 +222,6 @@ fn a_pipeline_a_view_cannot_draw_is_refused_and_only_the_base_sets_it() {
     std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
 }
 
-/// While flow.json's readers move to the pipeline part (ar-11657), the two are one flow: the fixture's
-/// pipeline is the flow fixture but its version, and factory_definition.bats holds the overlay to this fixture.
-#[test]
-fn the_pipeline_is_the_flow_fixture() {
-    let mut flow: Value =
-        serde_json::from_str(include_str!("../../../../../tests/fixtures/flow/flow.json")).unwrap();
-    flow.as_object_mut().unwrap().remove("version");
-    let base: Value = serde_json::from_str(FIXTURE).unwrap();
-    assert_eq!(base["pipeline"], flow);
-}
-
 /// A passed head goes on to done before any rule can send it back to the review it passed.
 #[test]
 fn a_reviewed_head_is_not_reviewed_again() {

@@ -318,9 +318,23 @@ impl<N: Net> Client<N> {
         Ok((Pr::from_api(&v), err))
     }
 
-    /// Every path PR `n` changes, a rename's old path after its new one. A file with no name fails the
-    /// read: a caller locks or gates on the list, so a short one must not read as whole.
+    /// Every path PR `n` changes, a rename's old path after its new one.
     pub fn pr_files(&mut self, repo: &str, n: &str) -> Result<Vec<String>, Fail> {
+        Ok(self
+            .pr_file_lines(repo, n)?
+            .into_iter()
+            .map(|(_, p)| p)
+            .collect())
+    }
+
+    /// Every path PR `n` changes with the lines its change adds and deletes (a rename's old path
+    /// after its new one, with the same count; None when the forge sends no count). A file with no
+    /// name fails the read: a caller locks or gates on the list, so a short one must not read as whole.
+    pub fn pr_file_lines(
+        &mut self,
+        repo: &str,
+        n: &str,
+    ) -> Result<Vec<(Option<u64>, String)>, Fail> {
         let path = format!("pulls/{n}/files");
         let mut out = Vec::new();
         for f in self.pages(repo, &path, None)? {
@@ -335,8 +349,12 @@ impl<N: Net> Client<N> {
                     format!("{host}: {path} has a file with no name\n"),
                 ));
             };
-            out.push(new);
-            out.extend(name("previous_filename"));
+            let count = |k: &str| f.get(k).and_then(Value::as_u64);
+            let lines = count("additions")
+                .zip(count("deletions"))
+                .map(|(a, d)| a + d);
+            out.push((lines, new));
+            out.extend(name("previous_filename").map(|old| (lines, old)));
         }
         Ok(out)
     }
@@ -754,6 +772,16 @@ mod tests {
     }
 
     #[test]
+    fn pr_file_lines_counts_what_each_change_adds_and_deletes() {
+        let page = r#"[{"filename":"a","additions":1,"deletions":0},{"filename":"b","previous_filename":"c","additions":3,"deletions":4},{"filename":"d"}]"#;
+        let mut c = client(vec![reply(0, page, "")]);
+        let files = c.pr_file_lines(REPO, "7").unwrap();
+        let want: [(Option<u64>, &str); 4] =
+            [(Some(1), "a"), (Some(7), "b"), (Some(7), "c"), (None, "d")];
+        assert_eq!(files, want.map(|(n, p)| (n, p.to_string())));
+    }
+
+    #[test]
     fn a_failed_or_non_array_page_fails_the_read() {
         let mut c = client(vec![reply(7, "", "curl: (7) refused\n")]);
         assert_eq!(
@@ -901,6 +929,25 @@ mod tests {
         );
         // NEGATIVE CONTROL: a status with no status field fails, as jq's ascii_upcase does
         assert!(checks(&[json!({"id": 1, "context": "x"})]).is_err());
+    }
+
+    /// A status with no Actions run (another CI posting each build at its own URL) is one per context: its newest post
+    /// is its state (agent_land_forgejo.bats).
+    #[test]
+    fn a_status_with_no_actions_run_counts_only_its_newest_post_whatever_its_url() {
+        let all = vec![
+            json!({"id": 1, "status": "failure", "context": "ci/build", "target_url": "https://ci.example/builds/10"}),
+            json!({"id": 2, "status": "success", "context": "ci/build", "target_url": "https://ci.example/builds/11"}),
+        ];
+        let got = checks(&all).unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].state, "SUCCESS");
+        // NEGATIVE CONTROL: two Actions runs of one context are two rows, for pr_ci.rs to pick the newest run
+        let runs = vec![
+            json!({"id": 1, "status": "failure", "context": "c", "target_url": "/o/r/actions/runs/10/jobs/0"}),
+            json!({"id": 2, "status": "success", "context": "c", "target_url": "/o/r/actions/runs/11/jobs/0"}),
+        ];
+        assert_eq!(checks(&runs).unwrap().len(), 2);
     }
 
     #[test]
