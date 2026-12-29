@@ -29,7 +29,7 @@ pub struct Rule {
 ///                <main_red: workflows this session's merged PR is a suspect for, or -> \
 ///                <phases: - (no plan file) | missing (a recorded plan file that is nowhere) | none (no checklist) | done/total> <next phase|-> \
 ///                <conflicts: yes|no|- (merging the default branch in would conflict)> \
-///                <open job: gate|queue|test|build|checkout|agent|human|jobs|none|hung|wait|ended|- (agent-panel's open_job, or a live gate/test/build process in the worktree or under its claude: live_wait; hung: self_wait, a shell waiting on itself; wait: self_wait, a tail --pid on another process or a gh event listen; ended: watched_gate, a pgrep loop on a gate that no longer runs; - unknown)> \
+///                <open job: gate|queue|marked|test|build|checkout|agent|human|jobs|none|hung|wait|ended|- (agent-panel's open_job, or a live gate/test/build process in the worktree or under its claude: live_wait, marked a gate-test-run; hung: self_wait, a shell waiting on itself; wait: self_wait, a tail --pid on another process or a gh event listen; ended: watched_gate, a pgrep loop on a gate that no longer runs; - unknown)> \
 ///                <dirty names: the first dirty paths, shown beside the count, or -> \
 ///                <landed: this session's own PRs ("#N,#M") when its transcript names a merged one,
 ///                 none open and every state known (a closed one was replaced or dropped), else
@@ -633,11 +633,15 @@ fn idle_note(f: &Facts, rule: &Rule, cn: &str) -> ControlFlow<String, String> {
     if detached == "-" || job == "agent" {
         return Continue(note);
     }
-    let what = if job == "test" { "test" } else { "gate" };
+    let what = if matches!(job, "test" | "marked") {
+        "test"
+    } else {
+        "gate"
+    };
     if ge(idle, rule.idle_min) && session_finished(f, rule) {
         return Continue(format!(", detached {what} still running"));
     }
-    if !(lt(idle, stale) || job == "queue") {
+    if !(lt(idle, stale) || matches!(job, "queue" | "marked")) {
         return Continue(format!(", detached {what} idle over {stale}m"));
     }
     // A wait the facts name (CI running, a train, the landing queue) says more.
@@ -670,8 +674,9 @@ fn shell_note(f: &Facts, rule: &Rule, cn: &str) -> ControlFlow<String, String> {
     } else if quiet && (job == "jobs" || job == "none") {
         // Only a gate, test, build, checkout, subagent or event wait is work worth 120m.
         ", background shell is not a gate or test".into()
-    } else if lt(idle, stale) || job == "queue" {
-        // queue: a live landing-queue gate outlasts the threshold by design (ar-2346).
+    } else if lt(idle, stale) || matches!(job, "queue" | "marked") {
+        // queue: a live landing-queue gate outlasts the threshold by design (ar-2346); marked: a
+        // gate-test-run the session marked, which its own cap ends (ar-11860).
         return Break(format!("WORKING shell{cn}"));
     } else {
         // The threshold, not the minutes: a reason that changed every pass would re-nudge.
@@ -855,10 +860,10 @@ fn plan_blockers(f: &Facts, w: &mut Blockers) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn rule() -> Rule {
+    pub(crate) fn rule() -> Rule {
         Rule {
             idle_min: 10,
             stale_min: 120,
@@ -869,7 +874,7 @@ mod tests {
     }
 
     /// Facts from bash-style words: `b idle 0 0 0 30 1 ...`.
-    fn f(words: &str) -> Facts {
+    pub(crate) fn f(words: &str) -> Facts {
         Facts::new(
             &words
                 .split(' ')

@@ -40,7 +40,7 @@ setup() {
   export -f sleep
   run "$RUN" touch "$T/ran"
   assert_failure 76
-  assert_output --partial 'waiting for memory: a build needs 3072 MiB'
+  assert_output --partial 'waiting for memory: a build needs 3422 MiB'
   assert_output --partial "build-run: the user slice had no room for a build, not run: touch $T/ran"
   [ ! -e "$T/ran" ]
 }

@@ -3,11 +3,11 @@
 //! collect` child of a pass load the same Conf from the same env, so no setting crosses a command
 //! line, and each version fleet-close-diff builds judges under its own. The structs each step reads (pass::Pass, collect::Cfg, driver::Cfg) are views of it.
 
-use super::ledger::Ledger;
 use super::pass::Pass;
 use super::{browsers, bucket, close, collect, driver, facts, health};
 use crate::defaults::{whole, Defaults};
 use crate::json::{self, Value};
+use crate::shepherd::marks::Ledger;
 use crate::{env_set, which};
 use agent_core::settings::{checkout, Settings};
 use agent_core::store;
@@ -100,7 +100,7 @@ pub struct Conf {
     pub local: PathBuf,
     /// The state document (agent_core::vocab).
     pub state: PathBuf,
-    /// The shepherd's ledger (shepherd-stores.sh LEDGER). Its files are ledger.rs's: `labels/<sid>`
+    /// The shepherd's ledger (shepherd-stores.sh LEDGER). Its files are marks.rs's: `labels/<sid>`
     /// (one label a line), `.closed/<sid>` (the close claim) and `nudges.jsonl` (every claim taken).
     pub ledger: LedgerPaths,
     /// The bucket order, a space between.
@@ -123,7 +123,6 @@ pub struct Conf {
     stale_hours: String,
     grace_h: String,
     overdue_min: String,
-    ttl: String,
     pub bench: String,
     pub panel: String,
     sync: String,
@@ -187,7 +186,6 @@ impl Conf {
             stale_hours: ENV.value("MAIN_STALE_HOURS"),
             grace_h: ENV.value("FLEET_LABEL_GRACE_H"),
             overdue_min: ENV.value("FLEET_OVERDUE_MIN"),
-            ttl: ENV.value("FLEET_MAIN_TTL"),
             bench: ENV.value("FLEET_BENCH"),
             panel: ENV.value("AGENT_PANEL"),
             sync: env_set("SCHEDULES_SYNC").unwrap_or_else(|| bin("schedules-sync")),
@@ -249,7 +247,6 @@ impl Conf {
             queue_label: &self.queue_label,
             map: &self.map,
             lib_dir: &self.lib_dir,
-            ttl: whole("FLEET_MAIN_TTL", &self.ttl)? as u64,
             gated_re: &self.gated_re,
         })
     }
@@ -410,11 +407,7 @@ mod tests {
             assert!(!v.is_empty() && ENV.of(k).is_some(), "{l}");
         }
         assert_eq!(ENV.of("NO_SUCH_KEY"), None);
-        for k in [
-            "FLEET_MAIN_TTL",
-            "FLEET_SHELL_STALE_MIN",
-            "FLEET_LABEL_GRACE_H",
-        ] {
+        for k in ["FLEET_SHELL_STALE_MIN", "FLEET_LABEL_GRACE_H"] {
             whole(k, &ENV.of(k).unwrap()).unwrap();
         }
         assert!(ENV.of("NOTES_DIR").unwrap().ends_with("/.notes"));
