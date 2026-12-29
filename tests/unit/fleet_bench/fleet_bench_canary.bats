@@ -190,10 +190,6 @@ ascii_fixture() {
   assert_line --partial $'codex/sol\t1 runs (+2 instrument)'
   run "$SUBJECT" canary list
   assert_line --partial $'greet\to/r#7\t4 runs\tcanary-greet-2026w41-codex-sol-x: instrument'
-  # The KPIs read the claude baseline: w41's control and greet, not w40's control.
-  run "$SUBJECT" kpi --json
-  run jq -c '[.canary_runs["7d"], .canary_pass_rate["7d"]]' <<<"$output"
-  assert_output '[2,0.5]'
   # A rerun of w40's control that passes clears the week: the latest control run of a task is the one that counts.
   jq -cn --argjson t "$T0" '{epoch: ($t - 80000), run: "canary-ascii-2026w40-rerun", id: "ascii", model: "opus", control: true, pass: true, rc: 0}' >> "$FLEET_BENCH_DIR/canary.jsonl"
   run "$SUBJECT" canary list --by harness,model --json

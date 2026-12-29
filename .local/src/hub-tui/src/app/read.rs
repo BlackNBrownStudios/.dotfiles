@@ -1102,7 +1102,7 @@ impl App {
         }
         self.open_wanted();
         self.want_proj_page();
-        self.read_sprint_due();
+        self.read_inner_due();
     }
 
     /// The rows and the cards are read through `notes board --json` (hub_core::tasks) and
@@ -1351,7 +1351,7 @@ impl App {
             self.read_deliverables_due();
             self.read_ladder_due();
             self.read_coverage_due();
-            self.read_sprint_due();
+            self.read_inner_due();
         }
     }
 
@@ -1429,7 +1429,7 @@ impl App {
             });
         }
     }
-    /// Sessions' Lanes: fleet-bench's canary grades joined with its real work. The answer is
+    /// Sessions' Lanes: fleet-bench's real work by harness and model. The answer is
     /// kept for `Lanes`' `Kept::KEEP_SECS`, so most of these reads are a file read.
     pub fn read_lanes(&mut self) {
         if self.polls.lanes.read.want() {

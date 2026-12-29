@@ -303,6 +303,7 @@ impl App {
                 self.rv.cl.read = Some(r);
                 self.sync_changelog();
             }
+            Msg::ProjChangelog(want, r) => self.pv.cl.answer(&want, r),
             Msg::AppStatus(project, r) => {
                 self.rv.st.answer(&project, *r);
                 self.sync_changelog();
@@ -738,6 +739,8 @@ impl App {
         }
         if self.tab == Tab::Projects {
             self.read_proj_page();
+            self.pv.cl = Default::default();
+            self.read_proj_changelog();
         }
     }
 

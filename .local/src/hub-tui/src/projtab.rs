@@ -15,6 +15,7 @@ use hub_core::display::Shown;
 use hub_core::layout::{self, Inner};
 use hub_core::page::{NeedGroup, Page, System};
 use hub_core::projects::{self, Card, Projects, Stats};
+use hub_core::releases::Changelog;
 use hub_core::session_actions::Runner;
 use hub_core::sprint_page::{self, SprintRow};
 use hub_core::stages::Ladder;
@@ -26,8 +27,11 @@ use crate::datatable::{DataTable, Took};
 use crate::fit::{cell, clip_line, wrap, Cell, Table};
 use crate::fmt::{dash, rows_beyond, Palette};
 use crate::innertabs;
+use crate::releases::PaneRead;
 use crate::tasktab::TaskView;
 
+mod changelog;
+pub(crate) use changelog::CHANGELOG;
 mod sprint;
 use sprint::*;
 
@@ -102,6 +106,10 @@ pub struct ProjView {
     pub sprint: Option<SprintOpen>,
     /// The opened project's By area across sprints table, read once per opening in a worker.
     pub across: Option<AcrossRead>,
+    /// The opened project's Changelog tab: the version asked for (None is the newest), and its
+    /// read. Its own, not the Releases tab's, whose open pane keeps following its selected app.
+    pub cl_tag: Option<String>,
+    pub cl: PaneRead<Changelog>,
     /// The project page's rows Tasks left (`every`), for Projects to come back to (`back`).
     pub left: Option<TaskView>,
 }
@@ -151,6 +159,8 @@ impl Default for ProjView {
             ssel: 0,
             sprint: None,
             across: None,
+            cl_tag: None,
+            cl: PaneRead::default(),
             left: None,
         }
     }
@@ -192,6 +202,7 @@ impl ProjView {
         self.ssel = 0;
         self.sprint = None;
         self.across = None;
+        self.show_changelog(None);
     }
 
     /// The opened project's inner tabs: the work, then Departments when it has a chip.
@@ -350,8 +361,7 @@ impl ProjView {
                 return true;
             }
         }
-        if let (layout::DEPT_TAB, KeyCode::Char(c @ ('[' | ']'))) = (self.inner, k.code) {
-            self.step_dept(c == '[');
+        if self.bracket(k.code) {
             return true;
         }
         let Some(pg) = pg else { return false };
@@ -995,8 +1005,8 @@ pub fn open_lines(
     if pv.inner == ROWS {
         return (out, None);
     }
-    if let Some(id) = pv.dept() {
-        out.extend(crate::coveragetab::dept(cov, &key, id, p, w));
+    if let Some(lines) = changelog::own_read(pv, cov, &key, p, w) {
+        out.extend(lines);
         return (out, None);
     }
     let Some(pg) = page else {

@@ -143,11 +143,7 @@ headroom_push() {
   return 0
 }
 
-# stopped_line, unowned_last, the stalled and row-state reads, starved_run and the kept-snapshot reads (the row-state and starved records are Rust: rowstate.rs, starved.rs).
-
-# stopped_line [--json] -> rc 1 and the Stopped line (or its JSON) when a hold has stood DISPATCH_STARVED_MIN or longer (the stopped-line store op, reads.rs).
-# Any other rc (a stale binary exits 2 with no output) is unreadable: it warns, so a standing hold is never read as none.
-stopped_line() { local rc=0; dispatch_store stopped-line --min "$DISPATCH_STARVED_MIN" ${1:+json} || rc=$?; [ "$rc" -le 1 ] || warn "stopped: store stopped-line failed (rc $rc), so a standing hold is unknown"; return "$rc"; }
+# unowned_last, the stalled and row-state reads, starved_run and the kept-snapshot reads (the row-state and starved records are Rust: rowstate.rs, starved.rs).
 
 # unowned_last -> one line: the newest usable record of UNOWNED_LOG (of its last 20 lines, so a torn last append still
 # leaves one), its count, time and age ("stale" past DISPATCH_STARVED_MIN, "age unknown" on an unparsed ts), or that there is
