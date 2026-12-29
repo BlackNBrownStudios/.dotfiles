@@ -926,6 +926,7 @@ fn a_silent_agent_land_is_a_queue_gate_whatever_its_output_age() {
 #[test]
 fn a_shell_waiting_on_itself_is_not_working_and_is_a_blocker_on_the_row() {
     // ar-1118, 2026-11-09 agent-51: a shell waited 100m on tail --pid=<its own pid> while the row read WORKING.
+    // the reason is the rule's HUNG_REASON (defaults.conf); the test rule's is HUNG
     let r = conf();
     // an open green PR, 25m idle: a real gate would read WORKING shell
     assert_eq!(
@@ -934,7 +935,7 @@ fn a_shell_waiting_on_itself_is_not_working_and_is_a_blocker_on_the_row() {
     );
     assert_eq!(
         b(&r, "shell 0 0 0 25 1 0 0 875 OPEN PASS 1 - 2/3 next - hung"),
-        "STALLED PR #875 green, not merged, background shell is waiting on itself (tail --pid of its own parent)"
+        "STALLED PR #875 green, not merged, HUNG"
     );
     // just ended a turn: not yet
     assert_eq!(
@@ -946,7 +947,7 @@ fn a_shell_waiting_on_itself_is_not_working_and_is_a_blocker_on_the_row() {
             &r,
             "'' shell 0 0 0 25 1 0 0 875 OPEN PASS 1 - 2/3 next - hung",
         ),
-        "background shell is waiting on itself",
+        "HUNG",
     );
     // negative controls: any other job names no such blocker, nor does a session that is not in a shell
     for line in [
@@ -954,7 +955,7 @@ fn a_shell_waiting_on_itself_is_not_working_and_is_a_blocker_on_the_row() {
         "'' idle 0 0 0 25 1 0 0 875 OPEN PASS 1 - 2/3 next - hung",
     ] {
         let got = wb(&r, line);
-        assert!(!got.contains("waiting on itself"), "{line}: {got}");
+        assert!(!got.contains("HUNG"), "{line}: {got}");
     }
     // a finished plan is DONE and told to stop its shell: not a blocker
     assert_eq!(
