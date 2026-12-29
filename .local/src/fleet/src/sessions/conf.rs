@@ -27,7 +27,7 @@ mod vocab {
     pub const BUCKET_IN_PROGRESS: [&str; 3] = ["WORKING", "NEEDS", "STALLED"];
 }
 
-/// A weekly canary eval item's slug (fleet-triage canary_slug): canary-<id>-<ISO week>, then the
+/// A weekly canary eval item's slug, as the deleted canary command named it (ar-12044): canary-<id>-<ISO week>, then the
 /// lane for any lane but the baseline: -<harness>[-<model>], or -<model> alone for a claude lane with
 /// a model, each with an effort's first two letters. canary_open (bucket.rs) tests it, for the
 /// bucket's wording and the item's `canary` in the state document (row.rs row_item), which the

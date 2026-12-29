@@ -61,14 +61,6 @@ live_total() {
     jq -r '[.live, .needs, .working] | map(. // "" | tostring) | join("\u001f")' <<<"$counts" 2>/dev/null) || :
 }
 
-# held_return -- a canary queue item its pinned source holds goes back to its lane (canary_return) once it has
-# queued DISPATCH_STARVED_MIN or longer. No board item goes back to its row: a gate holds starts, never
-# the queue. Run after the pass.
-held_return() {
-  canary_return "$(date -u -d "-$DISPATCH_STARVED_MIN min" +%Y-%m-%dT%H:%M:%SZ)"
-  return 0
-}
-
 # held_mark -- each queued item runnable leaves out (runnable_held) gets a skipped event naming its gate: files (another item holds a file it names, or an
 # earlier queued one naming it goes first), live (a run of its own is live) or merge-queue (its PR is in its merge queue, ar-11443). item_skip writes one an item a gate, so an item held pass after pass writes one.
 # Run after the pass. A failed runnable_held read names nothing and says so on stderr; its jq -c output has no blank line, so an empty read ends the loop.

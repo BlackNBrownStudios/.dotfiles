@@ -66,11 +66,8 @@ churn_reads() {
 # kpi_unreadable <kpi json> -- rc 2 and an unreadable: line for each KPI in it this machine cannot count now (native/ledger_run.rs)
 kpi_unreadable() { bench_store kpi-unreadable --now "$(now)" <<<"$1"; }
 
-# kpi_canary -> the canary score rows file, or /dev/null when there are none
-kpi_canary() { [ -s "$CANARY" ] && printf '%s' "$CANARY" || printf /dev/null; }
-
-# kpi_store <op> <flag>... -> the store kpi op over the outcome, CI and canary rows and the token snapshots it reads.
-kpi_store() { bench_store "$@" --outcomes <(outcomes_newest) --ci <(ci_claimed) --canary "$(kpi_canary)" --tokens-dir "$BENCH_TOKENS_DIR"; }
+# kpi_store <op> <flag>... -> the store kpi op over the outcome and CI rows and the token snapshots it reads.
+kpi_store() { bench_store "$@" --outcomes <(outcomes_newest) --ci <(ci_claimed) --tokens-dir "$BENCH_TOKENS_DIR"; }
 
 # kpi_json <now> <ledger counts> [live] [past] -> one object keyed by KPI, in table order. live is
 # kpi_live's object, read now when not given. kpi --at gives {}, no counts and past, so the comms and the

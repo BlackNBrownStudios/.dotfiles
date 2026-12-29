@@ -326,7 +326,7 @@ resumes() { harness_flag "$1" resume; }
 # harness_flag <harness> <key> -- that key is true in the harness's map entry.
 harness_flag() { jq -e --arg h "$1" --arg k "$2" '.harnesses[$h][$k] == true' "$HARNESSES" >/dev/null 2>&1; }
 
-# is_canary <item json> -- the item is a fleet-bench canary (CANARY_JQ): it replays a merged PR and is scored fresh.
+# is_canary <item json> -- the item is a canary (CANARY_JQ): a replay of a merged PR, which the deleted canary command queued.
 is_canary() { jq -e "$CANARY_JQ"' canary_item' <<<"$1" >/dev/null 2>&1; }
 
 # harness_sandbox <harness> -> the lane sandbox profile its runs are held to (its `sandbox` in the map), or nothing.
@@ -523,8 +523,8 @@ main() {
       shift; local room_line='' room_picks=0 room_held='' room_reads='' JUDGE_NOWAIT=1; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"; ! runners_held >/dev/null 2>&1 || { pass_steps_end ''; return "$rc"; }   # the pass's last room read (room_record), once its picks are known; a failed pass held none. Under a runners hold (run_paused) none of the tail below runs: no promote, judge or adopt, and its stop work goes, so a paused pass is no stopped one
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
-      # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { held_return; outside_mark; held_mark; }; pass_mark holds
+      # After the pass, under its lock: what stays queued behind another red says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { outside_mark; held_mark; }; pass_mark holds
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || exits_pass; pass_mark route   # after the starts (exits_pass)
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || ! adopt_due || "$SPLIT_BIN/fleet-dispatch" adopt-prs >/dev/null || true

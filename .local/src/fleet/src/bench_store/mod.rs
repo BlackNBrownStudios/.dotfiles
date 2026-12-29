@@ -1,9 +1,7 @@
 //! The bench store (`~/.agent/bench/`) as its readers and its one-line writers use it: where it is,
-//! its values, the open findings (findings.rs), the canary scores (canary.rs), the open-PR report
-//! (prs.rs) and a response to a finding. fleet-bench writes the facts; the shepherd and dispatch read
+//! its values, the open findings (findings.rs), the open-PR report (prs.rs) and a response to a finding. fleet-bench writes the facts; the shepherd and dispatch read
 //! them here, so neither starts fleet-bench to learn one (coupling.conf: an actor runs no observer).
 
-pub mod canary;
 pub mod findings;
 pub mod prs;
 

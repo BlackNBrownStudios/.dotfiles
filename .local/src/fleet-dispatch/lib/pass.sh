@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/pass.sh: The pass loop itself: the run and kick verbs, their lock, wake, timing marks and settle record (run, kick), and two of its steps, the provider-hold scan and the canary top-up.
+# fleet-dispatch lib/pass.sh: The pass loop itself: the run and kick verbs, their lock, wake, timing marks and settle record (run, kick), and one of its steps, the provider-hold scan.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # settle <outcome> <why>: say what this pass did and publish it for fleet-liveness. agentctl turns
@@ -637,13 +637,6 @@ cmd_run() {
   pass_queue && items=$NEXT_QUEUED || { settle FAILED "the queue's runnable items could not be read"; return 1; }
   [ -n "$items" ] || { settle_board NOOP "no row qualifies this pass${FILL_HELD:+; the fill held: $FILL_HELD}${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; }
   wake_loop=1; start_items "$(pass_order "$items")" "$room"
-}
-
-# live_canaries -> the session name of each canary run that is live.
-live_canaries() {
-  local server sess host
-  active_items | dispatch_store canary-sessions | while read -r server sess host; do session_live "$sess" "$server" "$host" && echo "$sess"; done
-  return 0
 }
 
 # provider_hold_scan -- once a pass: the runs of the last hold window that ended (done, in review, or requeued on a

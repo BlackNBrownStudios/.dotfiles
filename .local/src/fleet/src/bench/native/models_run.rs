@@ -9,13 +9,13 @@
 //!
 //! The counting is `bench::models` (store `models-json`, `unrecorded-kpi`); this is
 //! what feeds it: the done items cut to what the report reads, the newest outcome rows, the CI rows,
-//! the run log and the sources' sessions. `effect` feeds `kpi-effect` the same outcome, CI, canary and
-//! token rows the KPIs read (`kpi_rows`).
+//! the run log and the sources' sessions. `effect` feeds `kpi-effect` the same outcome, CI and token
+//! rows the KPIs read (`kpi_rows`).
 
 use super::io::{self, Cache, Temp};
 use super::{conf, models_text, reads, review};
 use crate::ask::sys::{run, Opt};
-use crate::bench::{canary_cmd, models};
+use crate::bench::models;
 use crate::call::{strs, Call};
 use crate::clock;
 use crate::json::{self, Value};
@@ -351,7 +351,9 @@ fn section(now: i64, by: &str, cache: &Cache) -> (String, bool) {
 
 /// UNRATED_ENDS (lib/end-reasons.conf), the ends that say nothing about the model.
 fn unrated_ends() -> Vec<String> {
-    canary_cmd::unrated_ends().unwrap_or_default()
+    crate::dispatch::sys::end_lists()
+        .map(|e| e.unrated().to_vec())
+        .unwrap_or_default()
 }
 
 /// `fleet-bench models [--by class,role,lane] [--json]`.
@@ -587,14 +589,11 @@ pub fn effect_verb(args: &[String]) -> i32 {
     ) else {
         return 1;
     };
-    let canary = canary_rows();
     let mut a = strs(&["kpi-effect", "--outcomes"]);
     a.extend([
         outcomes.arg(),
         "--ci".into(),
         ci.arg(),
-        "--canary".into(),
-        canary,
         "--tokens-dir".into(),
         tokens.display().to_string(),
         "--ref".into(),
@@ -616,15 +615,6 @@ pub fn effect_verb(args: &[String]) -> i32 {
     let (rc, text) = io::store(&a, b"");
     io::out(&text);
     rc
-}
-
-/// The canary score rows file, or /dev/null when there are none (kpi.sh kpi_canary).
-fn canary_rows() -> String {
-    conf::bench_dir()
-        .map(|d| d.join("canary.jsonl"))
-        .ok()
-        .filter(|p| fs::metadata(p).is_ok_and(|m| m.len() > 0))
-        .map_or("/dev/null".into(), |p| p.display().to_string())
 }
 
 pub(super) fn op(c: &Call) -> Option<i32> {

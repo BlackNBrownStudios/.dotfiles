@@ -2,8 +2,6 @@
 //! until the verbs that call them are ported.
 
 pub mod board;
-pub mod canary;
-pub mod canary_cmd;
 mod causes;
 pub mod chain;
 pub mod chain_local;
@@ -20,7 +18,6 @@ pub mod findings_text;
 pub mod flow;
 pub mod forecast;
 pub mod forecast_verbs;
-pub mod harvest;
 pub mod holds;
 pub mod inflow;
 pub mod items;
@@ -50,7 +47,6 @@ pub mod prs;
 pub mod prs_view;
 pub mod queue;
 pub mod ready;
-pub mod records;
 pub mod reds;
 pub mod reds_ops;
 pub mod review;

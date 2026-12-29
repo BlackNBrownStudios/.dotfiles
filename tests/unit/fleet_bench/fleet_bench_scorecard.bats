@@ -464,7 +464,7 @@ esac"
   refute_output --partial 'fleet-bench-nightly'
 }
 
-@test "scorecard carries the KPI table right after the headline, then the forecast, before the breakdown, the queue, the epics, the release windows, the models, the trainee line, the sources, the canary lanes, the task matrix, the sizes, the sections, the agent depth and the session time" {
+@test "scorecard carries the KPI table right after the headline, then the forecast, before the breakdown, the queue, the epics, the release windows, the models, the trainee line, the sources, the sizes, the sections, the agent depth and the session time" {
   kpi_setup; kpi_fixture
   export BENCH_SCORECARD_DIR="$HOME/lab/bench"
   rowj 'phases_done: 1' > "$SNAP"; sample_at 0
@@ -481,12 +481,10 @@ esac"
   assert_line --index 8 '## Models'
   assert_line --index 9 '## Trainee'
   assert_line --index 10 '## Sources'
-  assert_line --index 11 '## Canary lanes'
-  assert_line --index 12 '## Task matrix'
-  assert_line --index 13 '## Sizes and kinds'
-  assert_line --index 14 '## Sections'
-  assert_line --index 15 '## Agent depth'
-  assert_line --index 16 '## Session time'
+  assert_line --index 11 '## Sizes and kinds'
+  assert_line --index 12 '## Sections'
+  assert_line --index 13 '## Agent depth'
+  assert_line --index 14 '## Session time'
   refute_line '## Sessions'
 }
 
