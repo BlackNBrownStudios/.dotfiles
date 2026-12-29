@@ -978,6 +978,18 @@ EOF
   run grep -c "^Phase 89 " "$own"
   assert_output 0
   [ -e "$own.queued" ]
+  # ar-12109: a session with no plan: field whose own plan names the plan keeps it when it queues lettered
+  # sub-phases (its brief "(P236)" is no phase brief, so only the plan's text says it works a phase).
+  printf '# L\n\n## Phases\n\n- [x] P1 one (#1)\n- [ ] P40 forty\n- [ ] P236 build\n- [ ] P236b more\n- [ ] P236c most\n' > "$SANDBOX/lp.md"
+  "$AQ" add --running --project level --slug lsess "(P236)" >/dev/null
+  own="$HOME/.claude/plans/lsess.md"
+  printf '# lsess\n\nPlan: %s, Phase 236.\n\n## Phases\n\n- [ ] build P236\n' "$SANDBOX/lp.md" > "$own"
+  cp "$own" "$SANDBOX/own.before"
+  AGENT_QUEUE_ITEM=lsess run "$AQ" add --plan "$SANDBOX/lp.md" --project level --phase P236b,P236c
+  assert_success
+  [ "$(ls "$AGENT_QUEUE_DIR/queued" | grep -c -e 236b -e 236c)" -eq 2 ]
+  cmp "$own" "$SANDBOX/own.before"
+  [ ! -e "$own.queued" ]
 }
 
 # A phase session finds work its plan needs and adds it as a phase line (planning.md, Found work:): the add

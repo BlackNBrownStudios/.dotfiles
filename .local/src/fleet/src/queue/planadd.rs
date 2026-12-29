@@ -42,14 +42,15 @@ fn flags_ok(a: &Args) -> Result<(), i32> {
     Ok(())
 }
 
-/// `--phase P<n>[,P<m>]` as phase numbers: the commas spaces, a leading P cut.
+/// `--phase P<n>[,P<m>]` as phase labels: the commas spaces, a leading P cut; a sub-phase keeps its letter (P236b).
 fn picked(raw: &str) -> Result<Vec<String>, i32> {
     let mut out = Vec::new();
     for w in raw.replace(',', " ").split_whitespace() {
         let n = w.strip_prefix(['P', 'p']).unwrap_or(w);
-        if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+        let digits = n.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 || !n[digits..].bytes().all(|b| b.is_ascii_lowercase()) {
             return Err(die(format!(
-                "--phase is a phase number, P<N> or <N>, not {w}"
+                "--phase is a phase number, P<N> or <N>, with an optional sub-phase letter, not {w}"
             )));
         }
         out.push(n.to_string());
@@ -123,6 +124,11 @@ fn own_plan_pointer(s: &add::Setting, plan: &str, queued_phases: &[String]) {
         return;
     }
     if std::fs::canonicalize(&own).is_ok_and(|p| p.to_string_lossy() == plan) {
+        return;
+    }
+    // A session whose own plan names the queued plan works a phase of it and splits its own phase, with or
+    // without --phase: its plan stays its own (ar-12109: a "(P236)" brief left own_phase_session false).
+    if std::fs::read_to_string(&own).is_ok_and(|t| t.contains(plan)) {
         return;
     }
     let Ok(Some(f)) = gate::find_item(&s.dir, &item) else {
@@ -287,6 +293,12 @@ mod tests {
             o.push(("n".into(), Value::Num(n as f64)));
         }
         m
+    }
+
+    #[test]
+    fn picked_takes_a_lettered_sub_phase() {
+        assert_eq!(picked("P236b, 40").unwrap(), ["236b", "40"]);
+        assert!(picked("Pb").is_err() && picked("P2B").is_err());
     }
 
     #[test]
