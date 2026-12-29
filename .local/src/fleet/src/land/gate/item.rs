@@ -150,6 +150,7 @@ fn rows(c: &Ctx) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::calls::Script;
 
     #[test]
     fn a_finished_pr_leaves_open_pr_and_one_the_forge_cannot_read_stays() {
@@ -214,5 +215,87 @@ mod tests {
             };
             assert!(closing_rows(&c).is_empty(), "{partial} {done_as}");
         }
+    }
+
+    /// The log and board of loose_fixture in the old bats: ship filed ar-77 (by inbox-triage, #from/ship) and ar-78 to
+    /// ar-82; ar-79 is another item's, ar-80 a phase row of another plan, ar-81 closed, ar-82 on the human lane. The board
+    /// read is narrowed to the agent-lane ids ship filed, so it holds only those.
+    const LOG: &str = concat!(
+        r#"{"action":"filed","id":"ar-77","lane":"agent","by":"inbox-triage","to":"agent-runtime","text":"the blocker #from/ship #size/s"}"#,
+        "\n",
+        r#"{"action":"added","id":"ar-78","lane":"agent","by":"ship","to":"agent-runtime","text":"a second blocker"}"#,
+        "\n",
+        r#"{"action":"filed","id":"ar-79","lane":"agent","by":"inbox-triage","to":"agent-runtime","text":"not ours #from/shipper"}"#,
+        "\n",
+        r#"{"action":"added","id":"ar-80","lane":"agent","by":"ship","to":"agent-runtime","text":"a phase row"}"#,
+        "\n",
+        r#"{"action":"added","id":"ar-81","lane":"agent","by":"ship","to":"agent-runtime","text":"closed already"}"#,
+        "\n",
+        r#"{"action":"added","id":"ar-82","lane":"human","by":"ship","to":"agent-runtime","text":"the human's"}"#,
+        "\n",
+        r#"{"action":"added","lane":"agent","by":"ship","text":"an outbox add has no id"}"#,
+        "\n",
+    );
+    const BOARD: &str = r#"{"rows":[{"project":"agent-runtime","owner":"agent","id":"ar-77","state":"open"},{"project":"agent-runtime","owner":"agent","id":"ar-78","state":"open"},{"project":"agent-runtime","owner":"agent","id":"ar-80","state":"open","details":["Phase 3 of the plan /x/other.md: three."]}],"done":[{"project":"agent-runtime","owner":"agent","id":"ar-81","state":"done"}]}"#;
+
+    /// The loose gate on item ship, whose record names PLAN (none for ""), holding TEXT; its failure, "" for a pass.
+    fn loose_of(text: &str, named: bool, partial: bool) -> (String, String) {
+        let s = crate::test_util::Scratch::new("land-loose");
+        let plan = s.0.join("p.md");
+        std::fs::write(&plan, text).unwrap();
+        let plan = plan.display().to_string();
+        let it = if named {
+            format!(r#"{{"plan":"{plan}"}}"#)
+        } else {
+            "{}".into()
+        };
+        let c = Ctx {
+            item: "ship".into(),
+            it: crate::json::parse(&it).unwrap(),
+            partial,
+            ..Ctx::default()
+        };
+        let why = match loose(&c) {
+            Ok(()) => String::new(),
+            Err(super::super::Stop::Fail("loose", why)) => why,
+            Err(other) => panic!("{other:?}"),
+        };
+        (why, plan)
+    }
+
+    const OPEN: &str = "# plan\n\n## Phases\n\n- [x] 1. first (#1)\n- [ ] 2. last\n";
+
+    #[test]
+    fn a_phase_whose_item_filed_open_rows_no_phase_takes_is_refused_naming_both_ways_out() {
+        let c = Script::new();
+        c.ok("notes log --days 7 --json", LOG).ok(
+            "notes board --json --id ar-77 --id ar-78 --id ar-80 --id ar-81",
+            BOARD,
+        );
+        let (why, plan) = loose_of(OPEN, true, false);
+        assert!(why.starts_with(&format!("ship filed open row(s) ar-77 ar-78 that no phase of {plan} takes. Two ways out: take each into the plan")), "{why}");
+        assert!(
+            why.contains("or ask the human to drop it (agent-ask post)"),
+            "{why}"
+        );
+        // NEGATIVE CONTROL: each row taken, by a phase line or the plan's rows: line, passes
+        let taken = "# plan\nrows: ar-78\n\n## Phases\n\n- [x] 1. first (#1)\n- [ ] 3. fix the blocker, takes ar-77 (after 1)\n- [ ] 2. last\n";
+        assert_eq!(loose_of(taken, true, false).0, "");
+    }
+
+    #[test]
+    fn a_record_it_cannot_read_refuses_and_a_partial_or_an_item_of_no_plan_is_not_checked() {
+        let c = Script::new();
+        c.on("notes log --days 7 --json", 1, "", "");
+        let (why, _) = loose_of(OPEN, true, false);
+        assert!(
+            why.starts_with("could not read the rows ship filed (notes log, notes board)"),
+            "{why}"
+        );
+        // the plan is the item's plan:, not --plan; with none, or on a --partial landing, nothing is read
+        let c = Script::new();
+        assert_eq!(loose_of(OPEN, false, false).0, "");
+        assert_eq!(loose_of(OPEN, true, true).0, "");
+        assert!(c.log().is_empty());
     }
 }

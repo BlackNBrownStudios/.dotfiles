@@ -513,10 +513,14 @@ kinds() {
   # The cheapest stage with the tools each job runs (tests/Dockerfile): the pool's link is shared,
   # so a job that loads more than it uses can run out its timeout in the restore (ar-5632).
   # The fast job runs in editors: some of its files run bun or nvim. lint loads it too, the stage the hosted cache holds.
-  assert_output "$(printf '%s\n' 'fail-before chosen' 'fast editors' 'image editors,rust,full,full,full,full,full' 'lint editors' 'notes rust' 'notes-bin rust' 'queue-bin rust' 'queue-bin-base rust' 'rust full' 'ui full')"
-  # The fail-before job's kind is an expression: editors, or rust when the image job flags a changed file that reads NOTES_BIN or needs the toolchain.
-  run grep -F "TEST_IMAGE_KIND: \${{ (needs.image.outputs.fail-before-notes == 'true' || needs.image.outputs.fail-before-toolchain == 'true') && 'rust' || 'editors' }}" "$WF"
-  assert_success
+  assert_output "$(printf '%s\n' 'fail-before chosen' 'fast editors' 'image editors,rust,full,full,full,full,full,chosen' 'lint editors' 'notes rust' 'notes-bin rust' 'queue-bin rust' 'queue-bin-base rust' 'rust full' 'ui full')"
+  # The fail-before kind is picked once, in the image job's fix step: editors, or rust when a changed file reads NOTES_BIN or needs the toolchain. The fail-before job and the base's seed take it from there.
+  run grep -cF 'fixkind=editors' "$WF"
+  assert_output 1
+  run grep -cF '[ -z "$fixnotes$fixtool" ] || fixkind=rust' "$WF"
+  assert_output 1
+  run grep -cE "TEST_IMAGE_KIND: \\$\\{\\{ (needs\\.image\\.outputs\\.fail-before-kind|steps\\.fix\\.outputs\\.kind) \\}\\}" "$WF"
+  assert_output 2
   # Each branch is a Dockerfile stage, so a typo cannot hide behind the "chosen" label.
   run grep -cE '^FROM .* AS (rust|editors)$' "$BATS_TEST_DIRNAME/../Dockerfile"
   assert_output 2
@@ -524,6 +528,46 @@ kinds() {
   sed '/TEST_IMAGE_KIND: editors   # the stage hosted/d' "$WF" >"$BATS_TEST_TMPDIR/nokind.yml"
   run kinds "$BATS_TEST_TMPDIR/nokind.yml"
   assert_line 'lint -'
+}
+
+@test "a fix that changes the test image runs fail-before on the base in the base's own image (ar-11846)" {
+  # The wiring: the fix step compares the two trees' tags, a seed step builds the base's stage from
+  # the base's copy, the fail-before job's container prefers that ref, and with none it stops as a CI fault.
+  run python3 -I -c 'import sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+img = jobs["image"]
+fix = [s for s in img["steps"] if s.get("id") == "fix"][0]["run"]
+print("archive" if "git archive -o \"$basetree.tar\" HEAD^1 -- \x27:(glob)tests/*\x27 .local/src/tmux/patched" in fix else "no archive")
+print("compare" if "\"$basetree/tests/docker.sh\" --image" in fix and "fiximage=true" in fix else "no compare")
+seed = [s for s in img["steps"] if s.get("id") == "fix-image"]
+print(seed[0]["if"], seed[0]["uses"], seed[0]["with"]["path"], seed[0]["with"]["seed"]) if seed else print("no seed")
+print(img["outputs"]["fail-before-image"])
+fb = jobs["fail-before"]
+print(fb["container"]["image"])
+print(fb["steps"][0]["if"])' "$WF"
+  assert_output "$(printf '%s\n' archive compare \
+    "steps.fix.outputs.image == 'true' ./.github/actions/test-image \${{ steps.fix.outputs.base-tree }} True" \
+    "\${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.fix-image.outputs.ref || '' }}" \
+    "\${{ needs.image.outputs.fail-before-image || (needs.image.outputs.fail-before-kind == 'rust' && needs.image.outputs.rust-image || needs.image.outputs.editors-image) }}" \
+    "needs.image.outputs.fail-before-image-changed == 'true' && needs.image.outputs.fail-before-image == ''")"
+  # The action names and builds the image from the tree its path input gives.
+  ACT="$BATS_TEST_DIRNAME/../../.github/actions/test-image/action.yml"
+  run python3 -I -c 'import sys, yaml
+steps = {s.get("id"): s for s in yaml.safe_load(open(sys.argv[1]))["runs"]["steps"]}
+print(steps["tag"].get("working-directory"), steps["build"].get("working-directory"))' "$ACT"
+  assert_output '${{ inputs.path }} ${{ inputs.path }}'
+  # The premise the compare rests on: a copy of the build inputs whose Dockerfile alone differs (the
+  # PR #7132 case) names another tag, and an untouched copy the same one.
+  local t="$BATS_TEST_TMPDIR" src="$BATS_TEST_DIRNAME/../.."
+  for d in a b; do
+    mkdir -p "$t/$d/tests" "$t/$d/.local/src/tmux"
+    cp "$src/tests/docker.sh" "$src/tests/Dockerfile" "$src/tests/rust-toolchain" "$src/tests/cargo-ci.env" "$src/tests/cpus.sh" "$t/$d/tests/"
+    cp -r "$src/.local/src/tmux/patched" "$t/$d/.local/src/tmux/"
+  done
+  a=$(TEST_IMAGE_KIND=editors "$t/a/tests/docker.sh" --image)
+  [ "$a" = "$(TEST_IMAGE_KIND=editors "$t/b/tests/docker.sh" --image)" ] || fail "two copies of one tree named two tags"
+  echo 'RUN true' >>"$t/b/tests/Dockerfile"
+  [ "$a" != "$(TEST_IMAGE_KIND=editors "$t/b/tests/docker.sh" --image)" ] || fail "a Dockerfile change kept the tag $a"
 }
 
 @test "every test-image and cargo-cache step passes the registry address and secret, and the action hardcodes no address" {

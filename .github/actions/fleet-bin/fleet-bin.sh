@@ -75,8 +75,7 @@ inputs() {
 .local/src/tmux/panel-palette.sh
 tests/Dockerfile
 tests/cargo-ci.env
-tests/fixtures/factory/factory/factory.json
-tests/fixtures/flow/flow.json
+tests/fixtures/factory
 tests/fixtures/time-use-commands.tsv
 tests/fixtures/typed-prompts.tsv
 tests/rust-toolchain

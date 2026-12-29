@@ -463,12 +463,12 @@ fn running_reads_unknown_never_zero_when_the_sessions_were_not_read() {
 
 #[test]
 fn a_registry_that_cannot_be_read_gives_no_node_and_says_why() {
-    let st = Stages::of(Err("flow.json: not found".into()), &Holds::default());
+    let st = Stages::of(Err("pipeline: not found".into()), &Holds::default());
     let c = chain_of(&queue(), &Ok(None), &st);
     assert!(c.nodes.is_empty());
     assert_eq!(
         c.error.as_ref().map(Shown::full),
-        Some("flow.json: not found")
+        Some("pipeline: not found")
     );
 }
 
@@ -535,7 +535,7 @@ fn a_registry_with_no_chip_says_so_instead_of_drawing_nothing() {
     assert!(c.nodes.is_empty());
     assert_eq!(
         c.error.as_ref().map(Shown::full),
-        Some("no state in flow.json has a chip")
+        Some("no state in the pipeline has a chip")
     );
 }
 

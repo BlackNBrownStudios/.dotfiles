@@ -2,7 +2,7 @@
 
 One definition says how work moves through the factory: the pipeline of states and arrows, the stages, the worker each runs on, the rules that route between them and the merge gates. It is `~/.config/agentctl/factory/factory.json` in the private overlay, read only by `agent_core::factory` (`.local/src/agent-core/src/factory.rs`).
 
-**Nothing runs from it yet.** The definition states what dispatch and agent-land do today. The plan's later phases (epic ar-11655) switch each of them to read it and delete the code it replaces. Until a part is switched, an edit to it changes no behavior. `max_runs` is the one value with no counterpart in today's code, which has no limit. The `pipeline` part holds the same flow as `flow.json` while that file's readers move to it (P2, ar-11657); the last step deletes `flow.json`.
+**Only the pipeline runs from it yet.** Every view, gate and count that names a state or arrow reads the `pipeline` part (`agent_core::stages`, and `stage_held` in `.local/lib/stage-hold.sh` for the shell), so an edit to it is live on the next read (P2, ar-11657, which retired `flow.json`). The other parts state what dispatch and agent-land do today; the plan's later phases (epic ar-11655) switch each of them to read it and delete the code it replaces, and until a part is switched an edit to it changes no behavior. `max_runs` is the one value with no counterpart in today's code, which has no limit.
 
 ## Commands
 

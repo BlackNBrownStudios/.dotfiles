@@ -19,6 +19,7 @@ use super::sys::{self, EndPaths, TOOL};
 use super::trainee_gate::{file_ok, manifests};
 use crate::ask::sys::{run, Opt};
 use crate::call::say;
+use crate::clock;
 use crate::json::Value;
 use crate::queue::moveverbs::Ends;
 use crate::runtypes::RunTypes;
@@ -28,6 +29,9 @@ use std::process::{Command, Stdio};
 
 /// The `judged_by` of the run type a trainee's run is (run-types.json).
 const JUDGE: &str = "trainee-review";
+
+/// The end a provider refusal records (END_REASONS), the one whose reject stamps ladder_provider_end:.
+const PROVIDER_END: &str = "provider";
 
 fn saved(slug: &str, ext: &str) -> PathBuf {
     Path::new(&sys::trainee_dir()).join(format!("{slug}.{ext}"))
@@ -173,9 +177,13 @@ fn file_outcome(id: &str, it: &Value, outcome: &str, why: &str, cause: &str) -> 
 /// The row back on the normal queue on claude, the note saying why. The reject is the trainee run's
 /// rating, so its approval record goes (review_fix, trainee_run): the row Claude lands next is no
 /// approved diff, and its close rates no trainee run ok (agent-queue move, trainee_outcome; ar-11913).
+/// A provider end also stamps ladder_provider_end:, which outlives the end_reason: the next start clears:
+/// provider_hold_scan holds the trainee's source from it, even once a kick has started the row on claude
+/// before any pass read it queued (ar-10063 restarted 3 minutes after its end and held nothing, ar-11966).
 fn requeue(slug: &str, note: &str, cause: &str, end: &str) -> bool {
     let note = format!("note={note}");
-    let set = [
+    let stamp = format!("ladder_provider_end={}", clock::utc_z(clock::now()));
+    let mut set = vec![
         "set",
         slug,
         "agent=claude",
@@ -186,6 +194,9 @@ fn requeue(slug: &str, note: &str, cause: &str, end: &str) -> bool {
         "trainee_run=",
         &note,
     ];
+    if end == PROVIDER_END {
+        set.push(&stamp);
+    }
     let mut moved = vec!["move", slug, "queued"];
     if !cause.is_empty() {
         moved.extend(["--cause", cause]);

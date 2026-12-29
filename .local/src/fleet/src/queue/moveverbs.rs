@@ -339,7 +339,7 @@ fn move_valid(m: &Move) -> Result<(), String> {
 /// close_flags: --why, --as and --ask record a cancel (cancel_refusal); --why alone, one line, also says why
 /// a close failed or why a close ok opened no PR (close-stamp, close-check), and names the merged PR of a
 /// close ok as landed_by_other, which landed_ref reads. On a move back to queued it is the reason in the
-/// item-moved event (fleet-dispatch queue_on_ask's "on ask <id>", which flow.json's ask loop reads).
+/// item-moved event (fleet-dispatch queue_on_ask's "on ask <id>", which the pipeline's ask loop reads).
 fn close_flags(m: &Move, who: &str) -> Result<(), String> {
     let plain = m.ask.is_empty() && m.as_.is_empty();
     let one_line = || {

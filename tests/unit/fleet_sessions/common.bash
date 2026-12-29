@@ -102,9 +102,6 @@ main_state() { fs store main-state; }
 pr_stuck() { fs store pr-stuck; }
 phases_word() { fs store phases-word -- "$@"; }
 pr_made_here() { fs store pr-made-here -- "$@"; }
-carried_by() { fs store carried-by -- "$2" "$3" "$4" <<<"$1"; }
-# pr_owner <queue lines> <clone> <other repo> <pr> [<sid> <me>]
-pr_owner() { fs store pr-owner --fields pr -- "$2" "$3" "$4" - "${5:-}" "${6:-}" <<<"$1"; }
 
 live_wait() { fs store live-wait --snap "${PROC_SNAP:-}" --wait "${3:-}" -- "$1" "${2:-0}"; }
 watched_gate() { fs store watched-gate --cwd "${2:-}" -- "$1"; }
@@ -115,9 +112,7 @@ in_pass() { fs store "$1" --cache "${CACHE:-}" --close-self "${CLOSE_SELF:-}" --
 pr_of_head() { in_pass pr-of-head "$@"; }
 branch_runs() { in_pass branch-runs "$@"; }
 gate_ci() { in_pass gate-ci "$@"; }
-gated_row_owner() { in_pass gated-row-owner "$@"; }
 activity_line() { in_pass activity "$@"; }
-item_open_prs() { in_pass item-open-prs "$2" <<<"$1"; }
 
 # A test that starts stand-in processes lists them here, so they die even when it fails.
 teardown() {
