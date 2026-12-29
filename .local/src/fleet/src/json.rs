@@ -51,6 +51,15 @@ impl PartialEq for Value {
     }
 }
 
+/// `Value::put` on any ordered key list: an existing key keeps its place and takes the value, a
+/// new one goes last.
+pub fn put_key<V>(kv: &mut Vec<(String, V)>, key: &str, v: V) {
+    match kv.iter_mut().find(|(k, _)| k == key) {
+        Some(slot) => slot.1 = v,
+        None => kv.push((key.to_string(), v)),
+    }
+}
+
 impl Value {
     /// A number's value, whatever its written form; `None` for any other value (jq's `numbers`).
     pub fn as_f64(&self) -> Option<f64> {
@@ -220,10 +229,7 @@ impl Value {
     /// a new one goes last. A non-object is left as it is.
     pub fn put(&mut self, key: &str, v: Value) {
         if let Value::Obj(kv) = self {
-            match kv.iter_mut().find(|(k, _)| k == key) {
-                Some(slot) => slot.1 = v,
-                None => kv.push((key.to_string(), v)),
-            }
+            put_key(kv, key, v);
         }
     }
 

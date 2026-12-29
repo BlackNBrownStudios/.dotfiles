@@ -77,8 +77,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/pace.sh` | `gate` | branch | a trainee pass skips the gate that holds the others | item_match | keep |
 | `.local/src/fleet-dispatch/lib/pace.sh` | `held_return` | name | sources canary-return.sh and returns a held canary to its lane | item_match | keep |
 | `.local/src/fleet-dispatch/lib/pass.sh` | `cmd_run` | branch | a pass tops up the canary lane, then runs the trainee floor | item_match | keep |
-| `.local/src/fleet-dispatch/lib/pass.sh` | `live_canaries` | branch | selects the live items whose from is canary | item_match | keep |
-| `.local/src/fleet-dispatch/lib/pass.sh` | `provider_hold_scan` | branch | a trainee or direct run that ended on the provider holds its harness | end_reason, ladder_provider_end | ar-3981, ar-11966 |
+| `.local/src/fleet/src/dispatch/provscan.rs` | `scanned` | branch | a trainee or direct run that ended on the provider holds its harness | end_reason, ladder_provider_end | ar-3981, ar-11966 |
 | `.local/src/fleet-dispatch/lib/pass.sh` | `pass_reset` | name | clears the NO_ROUTE list a trainee floor sets | item_match | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `claude_only_skip` | branch | drops the claude_only_of items while no account has room, never on the trainee floor (ar-8640) | item_match | keep |
 | `.local/src/fleet-dispatch/lib/queue.sh` | `pick_item` | branch | a trainee or batch pass names the trainee floor in its wait text and skips the machine read | item_match | keep |

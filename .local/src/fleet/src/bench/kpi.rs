@@ -22,7 +22,7 @@ use super::tokens;
 use super::vals::{add, cnt, kv_text};
 pub(super) use crate::bench_store::canary::{canary_batch, canary_verdict, graded, Canary};
 use crate::clock;
-use crate::json::{self, Value};
+use crate::json::{self, put_key as put, Value};
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::path::Path;
@@ -60,14 +60,6 @@ const BETTER: [(&str, i8); 22] = [
 ];
 
 pub(super) type Obj = Vec<(String, Value)>;
-
-/// jq's `. + {k: v}` on an object: a key it has keeps its place and takes the new value.
-pub(super) fn put(o: &mut Obj, k: &str, v: Value) {
-    match o.iter_mut().find(|(x, _)| x == k) {
-        Some(slot) => slot.1 = v,
-        None => o.push((k.to_string(), v)),
-    }
-}
 
 /// jq's `d` in the tables: `-` for null, else the value's text.
 pub(super) fn dash(v: &Value) -> String {

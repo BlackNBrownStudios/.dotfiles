@@ -2,10 +2,11 @@
 //! `canary_cmd`, P248): the context ablation's verdict over the graded scores, the task list and
 //! the lanes. The cli arm reads the files and the words; this module is the jq each verb ran.
 
-use super::kpi::{self, graded, put, ratio, Canary, Obj};
+use super::kpi::{self, graded, ratio, Canary, Obj};
 use super::models;
 use super::reds::key;
 use super::vals::{cnt, entry_key, items, round1, round2, s};
+use crate::json::put_key as put;
 use crate::json::{self, or_dash, Value};
 use std::collections::HashMap;
 

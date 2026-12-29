@@ -628,62 +628,8 @@ cmd_run() {
   wake_loop=1; start_items "$(pass_order "$items")" "$room"
 }
 
-# live_canaries -> the session name of each canary run that is live.
-live_canaries() {
-  local server sess host
-  active_items | dispatch_store canary-sessions | while read -r server sess host; do session_live "$sess" "$server" "$host" && echo "$sess"; done
-  return 0
-}
-
-# provider_hold_scan -- once a pass: the runs of the last hold window that ended (done, in review, or requeued on a
-# provider end, whose end is its requeued: stamp, ar-3463) on
-# an opencode harness with a source, each classified once by item_end into PROVIDER_ENDS. A run that
-# ended `provider` holds its source until its end plus the harness's provider_hold_min
-# (DISPATCH_PROVIDER_HOLD_MIN when it names none). One ledger row a run, dropped once the run is older
-# than the window; an item whose trainee run was sent back on a provider end (`trainee-reject --end provider`, agent claude)
-# carries ladder_provider_end:, read in any state as that run on its `trainee:` harness, its hold counted from the stamp: the
-# end_reason: a start clears is gone once a kick restarts the row on claude before a pass reads it (ar-10063, ar-11966); a run item_end cannot read (a worker that does not answer) is asked again next pass.
-# The scan is the dispatcher's, so a hold covers runs on every fleet worker, which a worker's own tail could not.
-provider_hold_scan() {
-  local win now it slug src agent end ended hold file run reason key
-  local -A seen=() keep=()
-  # bounded: a numeric setting
-  win=$(jq -r --argjson d "$DISPATCH_PROVIDER_HOLD_MIN" '[.harnesses[] | select(.source != null) | .provider_hold_min // $d] | max // empty' "$HARNESSES" 2>/dev/null) || return 0
-  [[ "$win" =~ ^[0-9]+$ ]] || return 0
-  now=$(date +%s)
-  # A hold still standing is kept whatever the queue read says, so an unreadable queue never lifts one.
-  [ ! -r "$PROVIDER_ENDS" ] || while IFS=$'\t' read -r key src hold; do
-    seen[$key]="$src	$hold"; [ "${hold:-0}" -le "$now" ] || keep[$key]="$src	$hold"
-  done <"$PROVIDER_ENDS"
-  while IFS= read -r it; do
-    [ -n "$it" ] || continue
-    IFS=$'\t' read -r slug agent file ended run reason < <(jq -r '[.slug, .agent, .file // "-", (.scan_end // (if .state == "queued" then .requeued else .finished end)) // "-", .scan_run // (.sessions // "" | tostring | split(" ") | map(select(. != "")) | last) // "-", .end_reason // "-"] | @tsv' <<<"$it")
-    if [ "$ended" != - ]; then ended=$(date -d "$ended" +%s 2>/dev/null) || continue
-    else ended=$(stat -c %Y "$file" 2>/dev/null) || continue; fi
-    [ "$ended" -gt $(( now - win * 60 )) ] || continue
-    key="$slug@$run"   # a requeued slug runs under a new session id, and a ladder end is its stamp, so each run is read once
-    keep[$key]="${seen[$key]:-}"
-    [ -z "${seen[$key]:-}" ] || continue
-    src=$(harness_source "$agent")
-    if [ "$reason" != - ]; then end=$reason; else end=$(item_end "$it"); fi
-    [ -n "$end" ] || continue   # unread: asked again next pass
-    hold=0
-    # bounded: a numeric setting
-    [ "$end" != provider ] || hold=$(( ended + $(jq -r --arg h "$agent" --argjson d "$DISPATCH_PROVIDER_HOLD_MIN" '.harnesses[$h].provider_hold_min // $d' "$HARNESSES") * 60 ))
-    keep[$key]="$src	$hold"
-    [ "$hold" = 0 ] || logline "provider hold: $slug ended on a provider refusal, so $src takes no start until $(date -d "@$hold" "+%F %H:%M")"
-  done < <({ agent-queue list --json --state done --since "$(date -d "-$win minutes" +%F)" 2>/dev/null; agent-queue list --json --state review 2>/dev/null
-    agent-queue list --json --state active 2>/dev/null | jq -c 'select(.state == "queued") | select(.end_reason == "provider" or (.ladder_provider_end // "") != "")'
-    agent-queue list --json --state running 2>/dev/null | jq -c 'select((.ladder_provider_end // "") != "")'; } |
-    jq -c --slurpfile H "$HARNESSES" '
-      # A trainee run sent back on a provider end is on claude, its harness the `trainee:` stamp and its end the
-      # ladder_provider_end: stamp, so that run is what is read, whatever claude ran or ended since. A claude run'"'"'s own end
-      # is no refusal of the ladder'"'"'s source (ar-4264: 9 ocfree trainee runs ended on a refusal with no hold, since the scan read the claude item).
-      (if (.ladder_provider_end // "") != "" and (.trainee // "") != ""
-         then .agent = (.trainee | split(":")[0]) | .end_reason = "provider" | .scan_end = .ladder_provider_end | .scan_run = .ladder_provider_end else . end)
-      | select(.agent != null and ($H[0].harnesses[.agent].source // null) != null and (($H[0].harnesses[.agent].launcher // "") | IN("opencode", "agy")))' 2>/dev/null)
-  mkdir -p "${PROVIDER_ENDS%/*}" && for key in "${!keep[@]}"; do [ -z "${keep[$key]}" ] || printf '%s\t%s\n' "$key" "${keep[$key]}"; done >"$PROVIDER_ENDS.tmp" &&
-    mv "$PROVIDER_ENDS.tmp" "$PROVIDER_ENDS"
-}
+# provider_hold_scan -- once a pass: the runs of the last hold window that ended on a sourced opencode or agy harness, classified
+# into PROVIDER_ENDS so a provider refusal holds its source (fleet src/dispatch/provscan.rs, its doc says the rule).
+provider_hold_scan() { end_store provider-hold-scan "$PROVIDER_ENDS" || :; }   # a failed scan stops no pass
 
 # Rust or bash: Rust, `src/dispatch/` | carried by: ar-8103 (P29) | system: dispatch
