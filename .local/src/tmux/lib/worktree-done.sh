@@ -85,7 +85,7 @@ cmd_done() {
 
   if ! panel_in_tmux && ! wt_session_exists "$name"; then
     # Nothing to defer around: no session to kill and no shell to lose.
-    cmd_reap "$path"
+    wt_reap "$path"
     return
   fi
 
@@ -259,7 +259,7 @@ cmd_gc() {
       ends=$(wt_orphans_inside "$path" | paste -sd, -)
       if [ "$dry" -eq 1 ]; then
         action='would reap' hue=$C_SEL reaped=$((reaped + 1))
-      elif out=$(cmd_reap "$path" 2>&1 >/dev/null); then
+      elif out=$(wt_reap "$path" 2>&1 >/dev/null); then
         action=reaped hue=$C_SEL reaped=$((reaped + 1))
       else
         # Still the state it was judged in; the reason says why the reap refused.
