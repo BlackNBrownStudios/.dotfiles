@@ -16,10 +16,10 @@ setup() {
   W="$REPO_ROOT/.config/waybar"
   export PANGO_PALETTE=/nonexistent AGENT_MQTT_CONF=/nonexistent AGENT_MQTT_HOST=broker.test
   export FX="$BATS_TEST_TMPDIR" CHAIN_NOW=100000 TZ=UTC
-  export CHAIN_CACHE="$FX/cache" AGENT_FLOW_FILE="$FX/flow.json"
+  export CHAIN_CACHE="$FX/cache"
   G="#a6e34a" Y="#ffcc2f" R="#ef5734" D="#7f7f7f"
   : > "$FX/msgs"
-  echo '{"states":[{"id":"inbox","chip":"In"},{"id":"done","chip":"Done"}]}' > "$FX/flow.json"
+  factory_with '.states |= map(.chip = ({inbox: "In", done: "Done"}[.id] // .chip))'
   # The broker (tests/helpers/stubs/mosquitto_sub): each line of $FX/msgs is one retained message,
   # `<topic> <payload>`; it logs its arguments to $FX/msgs.args.
   export MQTT_SUB_FIXTURE="$FX/msgs"

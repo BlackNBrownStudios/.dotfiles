@@ -2,7 +2,7 @@
 
 What each part of agent-web's Flow tab (`#flow`) shows, the question it answers, where its number comes from, how old it can be, and which stall it can show. Read it before changing the rail, and when the page and the fleet disagree. The README's Flow tab row says how the routes fit together; this doc is the per-element map.
 
-Paths are under `.local/src/` and a code ref is `path symbol`, with no line number, so a change elsewhere in the file leaves it right (`tests/unit/flow_doc.bats` checks that the file exists and a line there defines the symbol). The registry is `~/.config/agentctl/flow.json` (private repo): only its states and arrows carry a `question`, quoted below; the other questions are this doc's.
+Paths are under `.local/src/` and a code ref is `path symbol`, with no line number, so a change elsewhere in the file leaves it right (`tests/unit/flow_doc.bats` checks that the file exists and a line there defines the symbol). The registry is `the pipeline of `~/.config/agentctl/factory/factory.json`` (private repo): only its states and arrows carry a `question`, quoted below; the other questions are this doc's.
 
 ## The four clocks
 
@@ -30,15 +30,15 @@ The tab has two inner tabs (`hub-core/src/layout.rs TABS`), each under the rail,
 
 | Element | Question | Field and writer | Refresh | Pain it shows |
 |---|---|---|---|---|
-| Head line | Where does work stop or pile up now, why, and who owns the move out? | `Rail.head`, picked by `hub-core/src/flow.rs worst`: a held link or stopped state (red), then a paused link (amber), then the pile, `hub-core/src/flow.rs pile_rank`: the most up-next items the last pass held on one cause against the largest 24h in-out gap of an in-flight state past its bound (a day's ordinary growth is no pile), worded "Bottleneck: on a PR, 24h in 20, out 2: land failed, checks: fast tier (19). Owner: agent-land." The owner is the `flow.json` `owner` of the arrow out of that state. A verdict line or a past-bound state is said on its own node or link, never as the head; drawn on Stats by `agent-web/static/flow.js railHeadLine` | 60 s poll over the snapshot and the feed | The stage where work piles up, its top cause and the move that drains it (P4). Running and waiting have no arrow owner, so their head names none |
+| Head line | Where does work stop or pile up now, why, and who owns the move out? | `Rail.head`, picked by `hub-core/src/flow.rs worst`: a held link or stopped state (red), then a paused link (amber), then the pile, `hub-core/src/flow.rs pile_rank`: the most up-next items the last pass held on one cause against the largest 24h in-out gap of an in-flight state past its bound (a day's ordinary growth is no pile), worded "Bottleneck: on a PR, 24h in 20, out 2: land failed, checks: fast tier (19). Owner: agent-land." The owner is the pipeline `owner` of the arrow out of that state. A verdict line or a past-bound state is said on its own node or link, never as the head; drawn on Stats by `agent-web/static/flow.js railHeadLine` | 60 s poll over the snapshot and the feed | The stage where work piles up, its top cause and the move that drains it (P4). Running and waiting have no arrow owner, so their head names none |
 | "as of" age | How old are the snapshot figures? | `Rail.as_of` and `Rail.stale` from `hub-core/src/pipeline.rs as_of_label` and `hub-core/src/flow.rs snapshot_age`; drawn by `agent-web/static/flow.js railAge` | 10 min snapshot | A dead `fleet-bench sample`. It says nothing about the feed or the queue, which have their own clocks |
 | Grafana link | Where is the trend? | `agent-web/src/tasks.rs rail` | none | none; a link to the trend |
 
 ### Nodes (states)
 
-A node is a `flow.json` state with a `chip`: inbox, backlog, up next (`queued`), running, on a PR (`review`), done. An item an ask holds is up next with an `ask:` hold (no waiting state since ar-10133); a state with no chip would fold into the one it is said under (`hub-core/src/flow.rs fold_parts`). A node is built by `hub-core/src/flow.rs node` and drawn by `agent-web/static/flow.js railNode`.
+A node is a pipeline state with a `chip`: inbox, backlog, up next (`queued`), running, on a PR (`review`), done. An item an ask holds is up next with an `ask:` hold (no waiting state since ar-10133); a state with no chip would fold into the one it is said under (`hub-core/src/flow.rs fold_parts`). A node is built by `hub-core/src/flow.rs node` and drawn by `agent-web/static/flow.js railNode`.
 
-| Element | Question (flow.json) | Field and writer | Refresh | Pain it shows |
+| Element | Question (pipeline) | Field and writer | Refresh | Pain it shows |
 |---|---|---|---|---|
 | Inbox count | Where does a new line wait until intake routes it? | the board feed's `inbox.total` through `hub-core/src/flow.rs Board`, one of `hub-core/src/tasks/join.rs SOURCED` | 30 s (the kept feed) | A pile intake does not route |
 | Backlog count | Which filed rows wait on the agent board for promote to move them to up next? | the board feed's `totals.backlog` through `hub-core/src/flow.rs Board` | 30 s (the kept feed) | Rows promote does not take. The 98 with no judge verdict show only as the backlog's top reason on Stats |
@@ -52,9 +52,9 @@ A node is a `flow.json` state with a `chip`: inbox, backlog, up next (`queued`),
 
 ### Links (arrows)
 
-A link is a `flow.json` arrow: intake, promote, dispatch, land. Built by `hub-core/src/flow.rs link`, drawn by `agent-web/static/flow.js railLink`.
+A link is a pipeline arrow: intake, promote, dispatch, land. Built by `hub-core/src/flow.rs link`, drawn by `agent-web/static/flow.js railLink`.
 
-| Element | Question (flow.json) | Field and writer | Refresh | Pain it shows |
+| Element | Question (pipeline) | Field and writer | Refresh | Pain it shows |
 |---|---|---|---|---|
 | Intake pill and count | Does triage file each inbox line as a row, join it to its twin, send it to a sheet or drop it? | `Link.count` from the snapshot's `forward` events; `Link.state` from the `#intake/paused` tag | 10 min count, hold per request | Intake paused or idle |
 | Promote pill and count | Do board rows pass admission and move to up next as fast as there is room? | count from the snapshot; hold from the `promote` agent-hold resource | 10 min, hold per request | Promote held or slow |
@@ -98,7 +98,7 @@ Picking a node or link opens its panel head on Work (`agent-web/static/flow.js r
 | Facts grid | What does this stage hold and why? | `hub-core/src/flow.rs state_facts`, `hub-core/src/flow.rs link_facts`, from the snapshot's `why` tallies (`fleet/src/bench/pipeline/steps.rs pass_why`) | 10 min | Held and failed counts with their reasons, the clearest cause text on the page today |
 | Held at gates now, Gate waits 24h | Which gates hold work, and for how long? | Held at gates now: `hub-core/src/flow.rs gate_lines` over the last ended pass's `held` (`hub-core/src/pass_health.rs held`), each `pick_item` kind with its cause and count ("hold 9, memory on razer-laptop 3"), written per item by `fleet-dispatch/lib/core.sh pass_held` to `pass-held.tsv` and folded into the pass-steps line. Gate waits 24h: `fleet/src/bench/pipeline/gates.rs gate_rows` over the chain log's `skipped` events | 30 s held, 10 min waits | Only on the dispatch link's panel; the same `held` gives the up-next node its top 3 sublines (`hub-core/src/flow.rs CAUSE_SUBS`) |
 | Promote lines | Is promote keeping up? | `hub-core/src/flow.rs promote_lines` | 10 min | Promote stalled, or holding and refusing rows |
-| Moves grid | Where does work leave or loop back? | `hub-core/src/flow.rs seat_moves` over `flow.json`'s loops and exits; drawn by `agent-web/static/flow.js railMoves` | 10 min | Rework and drops. The `capped` exit has no writer left (intake has no daily cap), so it counts 0: a removal candidate in `flow.json` |
+| Moves grid | Where does work leave or loop back? | `hub-core/src/flow.rs seat_moves` over the pipeline's loops and exits; drawn by `agent-web/static/flow.js railMoves` | 10 min | Rework and drops. The `capped` exit has no writer left (intake has no daily cap), so it counts 0: a removal candidate in the pipeline |
 | Problems fold | What went wrong in 24h? | `hub-core/src/flow.rs problems`, 5 shown (`agent-web/static/flow.js railProblems`) | 10 min | Failures by item |
 | Stopped line | Is this runner stopped? | `hub-core/src/flow.rs stop_text`, from `fleet-dispatch stopped --json` in the snapshot | 10 min | A runner stopped by hand |
 | Dispatch now (`#flow/controls`) | What did the last pass do, under which limits? | `hub-core/src/pass_health.rs last` over the synced `pass-steps.jsonl` (host, run time, outcome and gate, starts, slowest step, stops in a row); limits from `headroom.json`; drawn by `agent-web/static/flow-dispatch.js dispatchNow` | read while the panel is open; capacity cached 60 s | A pass the unit stopped before it ended, and on which host, on every machine |

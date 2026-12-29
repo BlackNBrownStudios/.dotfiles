@@ -79,9 +79,10 @@ unset AGENT_STORE_HOOK
 # settings_registry.bats keeps equal to the private file. Overrides and history default under HOME,
 # so a suite that calls sandbox_home writes them inside $SANDBOX.
 export SETTINGS_REGISTRY="$TESTS_DIR/fixtures/settings/settings.json"
-# The stage registry (~/.config/agentctl/flow.json, private): `notes ingest record` refuses every chain write
-# without it, so every suite reads the public fixture, which flow_registry.bats keeps equal to the private file.
-export AGENT_FLOW_FILE="$TESTS_DIR/fixtures/flow/flow.json"
+# The factory definition (~/.config/agentctl/factory, private): `notes ingest record` refuses every chain write
+# without its pipeline, so every suite reads the public fixture, which flow_registry.bats and
+# factory_definition.bats keep equal to the private file.
+export AGENT_FACTORY_DIR="$TESTS_DIR/fixtures/factory/factory"
 unset SETTINGS_OVERRIDES SETTINGS_HISTORY SETTINGS_NOW
 
 # sandbox_worlds -- the manifests the fleet scripts ask `tmux-world` about: agents on lab, the
@@ -659,4 +660,14 @@ legacy_hold() {
   local f
   f="$(ls "${AGENT_QUEUE_DIR:-$HOME/.agent/queue}"/queued/*-"$1".md)" || return
   awk -v h="$2" '!d && $0 == "---" { print h; d = 1 } { print }' "$f" > "$f.new" && mv "$f.new" "$f"
+}
+
+# factory_with <jq filter> -- a copy of the fixture factory tree (factory/, roles/, harnesses.json) whose
+# pipeline is the filter applied to the fixture's, exported as AGENT_FACTORY_DIR: a test of a planted flow
+# plants it here. The copy is BATS_TEST_TMPDIR/agentctl, made fresh on each call.
+factory_with() {
+  local top="$BATS_TEST_TMPDIR/agentctl"
+  rm -rf "$top" && cp -r "$TESTS_DIR/fixtures/factory" "$top" || return 1
+  jq ".pipeline |= ($1)" "$TESTS_DIR/fixtures/factory/factory/factory.json" > "$top/factory/factory.json" || return 1
+  export AGENT_FACTORY_DIR="$top/factory"
 }

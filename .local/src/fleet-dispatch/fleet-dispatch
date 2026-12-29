@@ -34,7 +34,7 @@
 #                                    a hop that cannot reach it adds the last pass's count from the synced KPI log (unowned_last), still rc 2
 #   fleet-dispatch stopped [--json]  rc 1 and one line when a hold has stopped every pass for DISPATCH_STARVED_MIN:
 #                                    how long, why, what clears it (hub Home, the briefing, queue-starved); then, without --json,
-#                                    one line per held stage of flow.json (promote, dispatch, land)
+#                                    one line per held stage of the pipeline (promote, dispatch, land)
 #                                    (nothing when it is missing or stale): fleet-sessions wakes a kick when the count drops
 #   fleet-dispatch stats             one JSON object: runnable work, starts and reaps in the last hour, flapping items, and each open sprint's size, rows in and out, days left; off the fleet lease holder, stats (but --room), starved, headroom, hosts and row-state run on the holder (holder_hop), and a hop ssh cannot make exits 2 (unreadable:)
 #   fleet-dispatch stats --room      only room_max_live, the pace target the last pass published ({} when stale): the slots fleet-bench places queue items on;
@@ -357,7 +357,7 @@ PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 # shellcheck source=../lib/chain-event.sh
 . "${CHAIN_EVENT_LIB:-$HERE/../lib/chain-event.sh}"
 # shellcheck source=../lib/stage-hold.sh
-. "$HERE/../lib/stage-hold.sh"   # stage_held: each stage's one switch, its hold in flow.json
+. "$HERE/../lib/stage-hold.sh"   # stage_held: each stage's one switch, its hold in the pipeline
 
 # The kind registry, kinds.json, is keyed by notes-cli's ROW_TYPES (a bats test pins the two): per
 # type its `rank` within a priority, the `entry` skill a session starts on,

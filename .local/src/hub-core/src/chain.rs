@@ -4,7 +4,7 @@
 //! cannot count a state differently, and it rides in `hub bar --json` as `.chain` (MQTT `summary/bar`).
 //! A chip script draws one node and counts nothing (dashboards.md rule 8).
 //!
-//! Which states are on the chain is the registry's: a state with a `chip` in `flow.json` is a node, in
+//! Which states are on the chain is the registry's: a state with a `chip` in the pipeline is a node, in
 //! registry order, so `waiting` (the Needs chip's) has none. A count its source did not give is None
 //! and its node is red, never 0 (dashboards rules 5 and 6). A node is amber past its age bound and red
 //! when its state is stopped or the switch of the arrow leaving it cannot be read; a deliberate hold on
@@ -30,7 +30,7 @@ const NEXT_SHOWN: usize = 3; // mechanism: the bar sends CANDIDATES_SENT of them
 pub struct ChainNode {
     /// The registry's state id (`backlog`, `running`).
     pub key: String,
-    /// The short bar word, `flow.json` `chip`.
+    /// The short bar word, the pipeline's `chip`.
     #[serde(serialize_with = "crate::display::as_text")]
     pub chip: Shown,
     #[serde(serialize_with = "crate::display::as_text")]
@@ -501,7 +501,7 @@ impl Chain {
             .or_else(|| {
                 nodes
                     .is_empty()
-                    .then(|| "no state in flow.json has a chip".to_string())
+                    .then(|| "no state in the pipeline has a chip".to_string())
             });
         let mut c = Chain {
             nodes,

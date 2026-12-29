@@ -20,7 +20,7 @@ fn paths(root: &Path) -> Paths {
         watches: root.join("watches"),
         state: root.join("state"),
         quarantine: root.join("quarantine"),
-        stages: root.join("flow.json"),
+        stages: root.join("factory"),
     }
 }
 
@@ -90,12 +90,10 @@ fn holds_in_force_are_listed_and_a_hold_past_its_until_is_not() {
 #[test]
 fn a_stage_hold_is_on_flow_and_out_of_the_holds_list() {
     let root = scratch("stages");
-    let p = paths(&root);
-    let fixture = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../tests/fixtures/flow/flow.json"
-    );
-    std::fs::copy(fixture, &p.stages).unwrap();
+    let p = Paths {
+        stages: agent_core::stages::fixture_dir(),
+        ..paths(&root)
+    };
     hold_file(
         &root,
         "promote",

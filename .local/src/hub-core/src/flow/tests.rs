@@ -723,7 +723,7 @@ fn a_move_that_leaves_no_state_is_named_not_drawn_under_the_inbox() {
     assert!(r.nodes.iter().all(|n| n.moves.iter().all(|m| m.id != id)));
     assert_eq!(
         r.stages_error,
-        Some(Shown::note(&format!("no from in flow.json: {id}")))
+        Some(Shown::note(&format!("no from in the pipeline: {id}")))
     );
     // NEGATIVE CONTROL: the registry as it is seats every move and says nothing.
     assert_eq!(build(None, None, &stages()).stages_error, None);
@@ -756,7 +756,7 @@ fn unread_holds_hold_every_link_and_an_unread_registry_says_why() {
     assert_eq!(r.nodes.len(), 6);
     assert_eq!(
         r.stages_error.as_ref().map(|s| s.full()),
-        Some("no state in flow.json has a chip")
+        Some("no state in the pipeline has a chip")
     );
 }
 
@@ -1198,7 +1198,7 @@ fn drain_is_added_against_finished_over_six_hours() {
     assert_eq!(drain(&r(5, 5)), "6h +5/-5 steady");
 }
 
-/// Each problem with the homes `flow.json` names for its states and arrows: a `table` that is no
+/// Each problem with the homes the pipeline names for its states and arrows: a `table` that is no
 /// section of its layout tab, an action no action row is (plan can-we-do-a-frolicking-mitten P2).
 fn home_problems(reg: &serde_json::Value) -> Vec<String> {
     let mut bad = Vec::new();
@@ -1243,11 +1243,7 @@ fn home_problems(reg: &serde_json::Value) -> Vec<String> {
 }
 
 fn registry_json() -> serde_json::Value {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../tests/fixtures/flow/flow.json"
-    );
-    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    agent_core::stages::fixture_value()
 }
 
 #[test]

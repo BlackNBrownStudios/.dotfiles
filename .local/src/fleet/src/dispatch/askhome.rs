@@ -120,7 +120,7 @@ fn has_only_a_row(it: &Value) -> bool {
 /// queue_on_ask: the one writer of a wait on an ask in the queue. The tag is the hold: dispatch starts
 /// nothing held on a pending ask, and the answer releases it. False, the tag taken off again, when the
 /// move was refused (the item left its state meanwhile). Its cause is blocked, so the run files unrated:
-/// a wait on the human is no model's redo. flow.json's ask loop matches the why on the ledger line.
+/// a wait on the human is no model's redo. The pipeline's ask loop matches the why on the ledger line.
 fn queue_on_ask(slug: &str, tags: &str, wait: &Wait) -> bool {
     let set = |tags: &str| {
         let tags = format!("tags={tags}");

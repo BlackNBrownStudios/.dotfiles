@@ -81,7 +81,7 @@ Every headless call goes through `agentctl-run`: conf, agent, scrub, role, route
 
 ## Work to a merged PR
 
-- Want to queue item to done: `~/.config/agentctl/ARCHITECTURE.md`, "Words" (the arrows, loops and exits; the list is `flow.json`), and `~/.config/agentctl/QUEUE.md` for the store; the steps from idea to verified: `.local/src/docs/lifecycle.md`.
+- Want to queue item to done: `~/.config/agentctl/ARCHITECTURE.md`, "Words" (the arrows, loops and exits; the list is the pipeline), and `~/.config/agentctl/QUEUE.md` for the store; the steps from idea to verified: `.local/src/docs/lifecycle.md`.
 - Item to session: `.local/src/fleet-dispatch/docs/contract.md` (`fleet-dispatch start`, the one start path).
 - PR to merged: the gates `agent-land` runs, in order, are its `--help` (`.local/src/fleet/src/land/usage.txt`); the merge proof is `.local/lib/agent-merge-proof.sh`.
 - Merged to scored: `.local/src/docs/fleet-states.md`.

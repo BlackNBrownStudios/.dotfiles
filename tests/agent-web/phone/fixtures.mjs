@@ -234,7 +234,7 @@ const board = {
   focus: [{ profile: "personal", open: 12 }],
 };
 
-// Tasks: /api/tasks, hub_core::tasks::all as one list, each row with its flow.json stage and that stage's actions.
+// Tasks: /api/tasks, hub_core::tasks::all as one list, each row with its pipeline stage and that stage's actions.
 const FLOW_STATES = ["inbox", "backlog", "queued", "running", "review", "done"];
 const STAGE_ACTIONS = { backlog: ["start", "promote", "demote", "prio", "drop"], queued: ["dispatch-start", "item-return", "item-cancel"], running: ["interrupt", "park", "stop", "item-cancel"], review: ["item-requeue", "hold-repo", "item-cancel"], done: ["item-reopen"], inbox: [] };
 const tasks = {

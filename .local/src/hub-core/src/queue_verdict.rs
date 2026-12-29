@@ -216,7 +216,7 @@ fn to(key: &str) -> &'static str {
     }
 }
 
-/// The rail node each exception is drawn under (`flow.json` state or arrow id): the pass and its gates
+/// The rail node each exception is drawn under (pipeline state or arrow id): the pass and its gates
 /// are dispatch's, a backlog that did not move is promote's, the shepherd's triage is the running
 /// sessions'. Content, like `act`.
 fn node(key: &str) -> &'static str {
@@ -277,7 +277,7 @@ pub struct Line {
     pub to: String,
     /// The runner whose Run now answers the line ([`run`]); empty for none.
     pub run: &'static str,
-    /// The rail node (a `flow.json` state or arrow id) the Flow tab draws the line under; empty for
+    /// The rail node (a pipeline state or arrow id) the Flow tab draws the line under; empty for
     /// a line about the verdict itself (it could not be read, or nothing is wrong).
     pub node: &'static str,
 }

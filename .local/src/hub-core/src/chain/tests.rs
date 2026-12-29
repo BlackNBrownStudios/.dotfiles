@@ -398,12 +398,12 @@ fn only_the_running_node_sums_up_the_machines_and_the_strip_has_none() {
 
 #[test]
 fn a_registry_that_cannot_be_read_gives_no_node_and_says_why() {
-    let st = Stages::of(Err("flow.json: not found".into()), &Holds::default());
+    let st = Stages::of(Err("pipeline: not found".into()), &Holds::default());
     let c = chain_of(&queue(), &Ok(None), &st);
     assert!(c.nodes.is_empty());
     assert_eq!(
         c.error.as_ref().map(Shown::full),
-        Some("flow.json: not found")
+        Some("pipeline: not found")
     );
 }
 
@@ -470,7 +470,7 @@ fn a_registry_with_no_chip_says_so_instead_of_drawing_nothing() {
     assert!(c.nodes.is_empty());
     assert_eq!(
         c.error.as_ref().map(Shown::full),
-        Some("no state in flow.json has a chip")
+        Some("no state in the pipeline has a chip")
     );
 }
 
