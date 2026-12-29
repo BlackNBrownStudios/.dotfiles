@@ -981,6 +981,9 @@ mod tests {
             .join(", ");
         let tone_word = tone_words(hub_core::home::Level::word);
         let alert_word = tone_words(hub_core::alerts::head_word);
+        let review_kinds = crate::outbox::REVIEW_KINDS
+            .map(|k| format!("\"{k}\""))
+            .join(", ");
         [
             ("app.js", "TAB_NAMES", format!("[{tab_names}]")),
             ("app.js", "TAB_SITE", format!("{{ {tab_site} }}")),
@@ -990,6 +993,7 @@ mod tests {
             ("ui.js", "TONE_WORD", format!("{{ {tone_word} }}")),
             ("ui.js", "TILE_WORD", format!("{{ {} }}", tile_words())),
             ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
+            ("triage.js", "TRI_EVENT_KINDS", format!("[{review_kinds}]")),
             (
                 "infra.js",
                 "PROV_PRE",

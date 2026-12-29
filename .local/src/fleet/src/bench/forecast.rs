@@ -41,15 +41,6 @@ pub struct Input<'a> {
     pub scores: &'a [Value],
 }
 
-/// The value at `floor((n - 1) * q)` of the sorted list.
-fn pct(mut v: Vec<f64>, q: f64) -> Value {
-    v.sort_by(|a, b| a.total_cmp(b));
-    match v.len() {
-        0 => Value::Null,
-        n => Value::Num(v[((n - 1) as f64 * q).floor() as usize]),
-    }
-}
-
 /// jq's `max` over values: the last largest in jq order, null of none.
 pub(super) fn max_of<'a>(vs: impl Iterator<Item = &'a Value>) -> Value {
     vs.fold(None, |m: Option<&Value>, v| match m {
@@ -122,7 +113,10 @@ pub fn fleet_finish(sch: &[Value]) -> Vec<(&'static str, Value)> {
     let mut out = Vec::new();
     for (k, name) in [("finish_p50", "p50"), ("finish_slow", "slow")] {
         let v = ends(k);
-        let (med, p90) = (agent_core::median(&v).map(f64::floor), pct(v.clone(), 0.9));
+        let (med, p90) = (
+            agent_core::median(&v).map(f64::floor),
+            json::pct_of(v.clone(), 90),
+        );
         let last = v.into_iter().reduce(f64::max);
         let keys: [&'static str; 3] = match name {
             "p50" => ["median_p50", "p90_p50", "last_p50"],
@@ -1043,7 +1037,7 @@ mod tests {
         let f = Value::obj(fleet_finish(&sch));
         assert_eq!(
             f.to_json(),
-            r#"{"median_p50":12,"p90_p50":10,"last_p50":15,"median_slow":30,"p90_slow":20,"last_slow":40}"#
+            r#"{"median_p50":12,"p90_p50":15,"last_p50":15,"median_slow":30,"p90_slow":40,"last_slow":40}"#
         );
         let none = Value::obj(fleet_finish(&[]));
         assert_eq!(none.at("median_p50"), &Value::Null);

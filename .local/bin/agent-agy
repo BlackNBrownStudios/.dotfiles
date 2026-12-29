@@ -25,6 +25,14 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$log" ] && [ $# -gt 0 ] || { usage >&2; exit 2; }
 mkdir -p "$(dirname "$log")" || exit 1
+# The jail's TMPDIR (CMD's absolute TMPDIR=, gateway.rs Jail) is pruned of finished runs' entries first: a
+# dispatched run never passes agentctl-run's harness_sandbox, so nothing else empties it (ar-12060). A CMD
+# that sets none, a hand run, prunes nothing.
+# shellcheck source=../src/agent-run/harnesses/agy.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/agent-run/harnesses/agy.sh" || exit 1
+for a in "$@"; do
+  case $a in TMPDIR=/*) agy_tmp_prune "${a#TMPDIR=}"; break ;; esac
+done
 
 # show -- stdin: agy's stream; stdout: one readable line per step that says something.
 show() {

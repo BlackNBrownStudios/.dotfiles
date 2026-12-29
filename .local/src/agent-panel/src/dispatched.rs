@@ -74,10 +74,7 @@ pub fn save(file: &Path, view: View) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
-    let mut tmp = file.as_os_str().to_owned();
-    tmp.push(".tmp");
-    fs::write(&tmp, format!("{}\n", view.word()))?;
-    fs::rename(&tmp, file)
+    agent_core::files::replace(file, format!("{}\n", view.word()))
 }
 
 /// The view the panel was last left in.
