@@ -11,7 +11,7 @@ use crate::json::{self, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const HELP: &str = include_str!("usage.txt");
+const REQUEST_HELP: &str = include_str!("usage.txt");
 /// agent-queue's exit for a request the board took: it waits on a board row.
 const QUEUE_HELD: i32 = 5; // mechanism: agent-queue's exit code, its contract
 /// agent-panel send's exit when the line is typed but Enter was not taken.
@@ -261,7 +261,7 @@ pub fn main(args: &[String]) -> i32 {
         "send" => cmd_send(rest),
         "clear" | "path" => cmd_draft(cmd, rest),
         "-h" | "--help" | "help" | "" => {
-            print!("{HELP}");
+            print!("{REQUEST_HELP}");
             Ok(0)
         }
         _ => fail(format!("unknown command '{cmd}' (see --help)")),
