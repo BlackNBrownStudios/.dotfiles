@@ -304,8 +304,8 @@ pr_snap_live() {
 # queued/ (--if review) as a oneshot stamped `<fix|land>_tries: <n> <head>[ conflict]` and `pr_owner`, which
 # item_brief reads, and the next pass starts it behind every gate a queued item waits on (agent-hold,
 # the weekly pace, load, the run gate). DISPATCH_FIX_TRIES tries of each, then one ask (ask_stuck, keyed by the
-# item's cause, else the PR, so a second item on that cause joins it) holds the item queued/ on that ask until the human
-# answers, and the answer starts it with the decision (an answer the judge gave at post at once: park_on_ask); dispatch files no row about its own item (ar-9811).
+# item's cause, else the PR, so a second item on that cause joins it) sends the item back to its row behind that ask, its PR kept
+# on the item the row's promote reopens (ar-11992), or holds it queued/ on the ask when no row can carry it, until the human answers, and the answer starts it with the decision (an answer the judge gave at post at once: park_on_ask); dispatch files no row about its own item (ar-9811).
 # A second ask at one head is an approval: the judge answers a gate with its recommend (retry) inside the post, so a
 # head that retry did not fix would loop with nobody deciding (ar-9893). The item is stamped `fix_human: <head> <owner>...` (the name kept: hub-core reads it); a head that
 # moves after that ask (a push) starts the count again. The stamp quiets only the owners it
@@ -375,7 +375,7 @@ own_parked_pr() {
   if ! where=$(ask_stuck "$slug" "$it" "$(dispatch_store item-cause --fallback "pr-${repo##*/}-${pr##*#}" <<<"$it")" "PR $pr is $color after $tries $verb tries; retry it with your direction, or close it?" "$said" "$kind"); then
     agent-queue set "$slug" "fix_human=$human" >/dev/null; logline "queue item $slug: $said, and no ask took it ($where); the next pass asks again"; return 0
   fi
-  # Held on it at once (park_on_ask: queued/ with the ask's hold tag, its PR kept); one the move refused stays in review for settle_item.
+  # Held on it at once (park_on_ask: its row behind the ask, or queued/ with the ask's hold tag; its PR kept either way); one the move refused stays in review for settle_item.
   park=$(park_on_ask "$slug" "$said; $where" review) || { agent-queue set "$slug" "note=$said; $where" >/dev/null; park="left in review"; }
   logline "queue item $slug: $said, $where, $park"
   echo "asked about queue item $slug ($said, $where, $park)"
