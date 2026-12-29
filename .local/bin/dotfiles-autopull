@@ -463,16 +463,19 @@ deploy_check() {
 # (after_build), since under it a fleet change rebuilt hub-core, hub-tui and agent-web past the budget
 # on ctl-hel1 every pass, and the next pass started the cut build over (ar-10369). After also takes a
 # tracked link's tool with no binary here at all: another tool or a hand pull may bring its link.
+# Staged also takes each tool whose bash entry <rev> deletes (gone_entries), linked or not.
 # With BUILD_NAMES (--build), only the tools it names, of the tracked links and the installer's list.
 rust_targets() {
-  local link target tracked staged t
+  local link target tracked gone staged t
   tracked=$(crate_links_at "${REPOS[0]}" "$1" | cut -f2)
-  staged=$NOTES_TARGET
+  gone=$(gone_entries "$1")
+  staged=$NOTES_TARGET$'\n'$gone
   while IFS= read -r t; do
     [ "${2:-}" = after ] && [ ! -e "$t" ] || staged+=$'\n'$t
   done <<<"$tracked"
   {
     [ -z "$tracked" ] || printf '%s\n' "$tracked"
+    [ -z "$gone" ] || printf '%s\n' "$gone"
     [ -z "$BUILD_NAMES" ] || { installer_tools | cut -f2; exit; }
     for link in "$BIN_DIR"/*; do
       [ -L "$link" ] || continue
@@ -489,6 +492,23 @@ rust_targets() {
     seen[$0]++ { next }
     names != "" { b = $0; sub(/.*\//, "", b); if (!index(" " names " ", " " b " ")) next }
     want == "" || ($0 in st) == (want == "staged")'
+}
+
+# gone_entries <rev> -> the built binary path of each tool whose bash entry (.local/src/<tool>/<tool>) the
+# public checkout's HEAD has and <rev> deletes, when a workspace member at <rev> still builds it. The old
+# binary is a front that needs that entry (fleet lib's bash_dir) and exits 78 once the fast-forward deletes
+# it, so its native build is staged and goes in before the fast-forward (stage_build): the new binary runs
+# without the entry, which is still there for anything at the old head (agentctl-session-outcomes, ar-11572).
+gone_entries() {
+  local path t
+  git -C "${REPOS[0]}" diff --name-only --no-renames --diff-filter=D HEAD "$1" -- .local/src 2>/dev/null |
+    while IFS= read -r path; do
+      t=${path#.local/src/}
+      [ "$t" = "${t%%/*}/${t%%/*}" ] || continue
+      t=${t%%/*}
+      bin_crate "${REPOS[0]}" "$t" "$1" >/dev/null || continue
+      printf '%s\n' "${REPOS[0]}/.local/src/target/release/$t"
+    done
 }
 
 # moved_target <home link target> -> the path the tool builds at now: a binary in a workspace member's own
@@ -794,15 +814,16 @@ stop_after() {
   if kill -TERM "$1" 2>/dev/null; then log "~: the after build gave way to a staged build"; else rm -f "$AFTER_YIELD"; fi
 }
 
-# install_built [new] -> one line per tool whose binary it put in place, setting REBUILT; with new,
-# only those whose path has no binary yet. For each binary
+# install_built [new [gone]] -> one line per tool whose binary it put in place, setting REBUILT; with new,
+# only those whose path has no binary yet or is a line of gone (gone_entries). For each binary
 # build_at just built, each one that differs from the checkout's copy (cmp: a build that wrote the
 # same bytes changes nothing) is copied in beside it and renamed over it, so a running process keeps
 # its old file and a reader never sees half a binary. A copy, never a link: a fleet front finds its
 # bash from its own canonical path, the checkout's. notes goes over its published copy instead
 # (notes_live). pull runs it right after the fast-forward, so the checkout's bash and its binaries
 # move together, and with new right before it (stage_build): the old head runs nothing at a path that is
-# empty, and the new head's link to it resolves from the moment the checkout switches (ar-11431).
+# empty, and the new head's link to it resolves from the moment the checkout switches (ar-11431); a front
+# whose bash entry the move deletes is native by then, so it never runs without its entry (ar-11572).
 install_built() {
   local target crate bin built into tmp
   while IFS= read -r target; do
@@ -813,7 +834,7 @@ install_built() {
     [ -f "$built" ] || continue
     into=$target
     [ "$target" != "$NOTES_TARGET" ] || into=$(notes_live) || into=$target
-    [ "${1:-}" != new ] || [ ! -e "$into" ] || continue
+    [ "${1:-}" != new ] || [ ! -e "$into" ] || [[ $'\n'${2:-}$'\n' == *$'\n'"$target"$'\n'* ]] || continue
     ! cmp -s "$built" "$into" || continue
     tmp="$into.new.$$"
     # The tag keeps a target/ this makes a cache to dotfiles-deploy's unfold (is_cache), as cargo's own is.
@@ -1269,14 +1290,15 @@ stays() {
 
 # stage_build <checkout> <up>: pull's pre-merge build of the incoming head, unless local files are in
 # the way and the move would leave no tool dangling (lost_tools: restore_no_work may still let it through),
-# then each binary whose path has none yet, put in place (install_built new). A checkout this pass already moved (PASS_MOVED) links first: linked only by attach_all after
+# then each binary whose path has none yet or whose bash entry <up> deletes (gone_entries), put in place
+# (install_built new). A checkout this pass already moved (PASS_MOVED) links first: linked only by attach_all after
 # this build, a private file pulled first sat unlinked through it, and the 6h dotfiles-deploy probe
 # read that gap as a red (ar-10788, #621's agentctl-state-gc unlinked 23:53 to 23:55 on 2026-12-20).
 stage_build() {
   in_the_way "$1" "$2" && [ -z "$(lost_tools "$1" "$2")" ] && return 0
   [ -z "$PASS_MOVED" ] || attach_missing
   STAGING=1 build_at "$2" staged
-  install_built new
+  install_built new "$(gone_entries "$2")"
 }
 
 # unlocked <checkout> <name> <branch> <head> -> succeeds when no lock a fast-forward needs is left: a dead one
@@ -1299,7 +1321,7 @@ unlocked() {
 # lines and one line per file restore_no_work restored; every outcome but "already current" is logged,
 # so the silent shell pass leaves a trace of a checkout it could not move. The public checkout, outside
 # work mode, builds the staged crates at the incoming head before the fast-forward and installs them
-# right after, or right before at a path with no binary yet (stage), so it never runs its new bash with old binaries: razer's fleet fronts refused for the 6 to 12 minutes
+# right after, or right before at a path with no binary yet or for a tool whose bash entry the move deletes (stage_build), so it never runs its new bash with old binaries: razer's fleet fronts refused for the 6 to 12 minutes
 # each landing's builds took after the merge (ar-9873).
 pull() {
   local repo=$1 name branch head up out files creds stage='' BUILT='' CUT=''
