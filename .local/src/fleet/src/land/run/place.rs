@@ -20,6 +20,10 @@ const CONE: &str = ".github .agent-land config docs scripts tests";
 
 /// Work from DIR. `$PWD` moves with it, which a child reads before it asks the kernel.
 pub(super) fn enter(dir: &str) -> std::io::Result<()> {
+    #[cfg(test)]
+    if Path::new(dir).is_dir() && crate::test_util::calls::entered(dir) {
+        return Ok(());
+    }
     std::env::set_current_dir(dir)?;
     std::env::set_var("PWD", std::env::current_dir()?);
     Ok(())
@@ -208,6 +212,16 @@ fn make_clone(c: &Ctx, repo: &str, dir: &str) -> Result<(), String> {
         .map_err(|e| format!("sparse-checkout in the clone failed: {e}"))
 }
 
+/// `home`'s answer when the project map names no clone of REPO: false, for the caller to go on without one, unless MAP
+/// puts REPO on a Forgejo host of HOSTS, which no GitHub read or clone may stand in for. LEAD says where this runs.
+pub(super) fn unmapped(lead: &str, repo: &str, map: &Value, hosts: &Hosts) -> Gate<bool> {
+    if on_forgejo(map, repo, hosts).is_some() {
+        // gate: none
+        return die(format!("{lead}; and {repo} lands on Forgejo, and the project map names no clone of it here, so nothing was read: run it from a checkout of {repo}"));
+    }
+    Ok(false)
+}
+
 impl Land {
     /// Enter the clone the project map names when this is no checkout of the PR's repo; WHY says there is no checkout
     /// at all. False when the map names none and the repo is on GitHub: `clone`'s case outside a checkout, the own-repo
@@ -232,11 +246,7 @@ impl Land {
                 .ok()
                 .and_then(|t| json::parse(&t))
                 .unwrap_or(Value::Null);
-            if on_forgejo(&map, &repo, &Hosts::from_env()).is_some() {
-                // gate: none
-                return die(format!("{lead}; and {repo} lands on Forgejo, and the project map names no clone of it here, so nothing was read: run it from a checkout of {repo}"));
-            }
-            return Ok(false);
+            return unmapped(&lead, &repo, &map, &Hosts::from_env());
         }
         if enter(&dir).is_err() {
             // gate: none

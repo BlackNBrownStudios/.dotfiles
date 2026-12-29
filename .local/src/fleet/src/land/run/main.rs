@@ -37,7 +37,7 @@ const GITHUB_SSH: [&str; 3] = [
 ];
 
 /// The variables that set git's config PAIRS after the N a caller set.
-fn config_env(n: usize, pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+pub(super) fn config_env(n: usize, pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     let of = |(i, (key, value)): (usize, &(&str, &str))| {
         [
             (format!("GIT_CONFIG_KEY_{i}"), key.to_string()),
@@ -49,6 +49,17 @@ fn config_env(n: usize, pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         (n + pairs.len()).to_string(),
     );
     (n..).zip(pairs).flat_map(of).chain([count]).collect()
+}
+
+/// The config every git of a landing runs with: off a Forgejo forge, GitHub's ssh remotes read over HTTPS; on any, no
+/// fetch recurses into submodules, which the pin gate fetches itself.
+pub(super) fn forge_git(github: bool) -> Vec<(&'static str, &'static str)> {
+    let over = GITHUB_SSH.map(|from| ("url.https://github.com/.insteadOf", from));
+    let over = if github { &over[..] } else { &[] };
+    over.iter()
+        .copied()
+        .chain([("fetch.recurseSubmodules", "false")])
+        .collect()
 }
 
 /// Set git's config KEY to VALUE for this run and every git it starts, beside what the caller set.
@@ -218,7 +229,7 @@ impl Land {
 
     /// Every git step below reads this checkout, so a landing starts in one of the PR's repo, or goes to one.
     // gate: none
-    fn checkout(&mut self) -> Gate {
+    pub(super) fn checkout(&mut self) -> Gate {
         let (rc, _, err) =
             run(std::process::Command::new("git").args(["rev-parse", "--show-toplevel"]));
         if rc == 0 {
@@ -256,11 +267,9 @@ impl Land {
             }
         }
         if self.c.fj.is_empty() {
-            let over = GITHUB_SSH.map(|from| ("url.https://github.com/.insteadOf", from));
-            git_config(&over);
             std::env::set_var("GIT_TERMINAL_PROMPT", "0");
         }
-        git_config(&[("fetch.recurseSubmodules", "false")]);
+        git_config(&forge_git(self.c.fj.is_empty()));
         if !self.c.fj.is_empty() && !self.c.dry {
             // gate: none
             self.c.token = crate::forge::client_for(&self.c.fj, "")

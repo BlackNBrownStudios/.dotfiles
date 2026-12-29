@@ -160,6 +160,17 @@ pub(crate) fn var(k: &str) -> Option<String> {
     HELD.with(|h| h.borrow().as_ref().and_then(|st| st.env.get(k).cloned()))
 }
 
+/// Whether this thread's script takes a move into DIR, logged as `cd <dir>`, in place of the process's: a test thread
+/// never moves the cwd every other test reads.
+pub(crate) fn entered(dir: &str) -> bool {
+    HELD.with(|h| {
+        h.borrow_mut()
+            .as_mut()
+            .map(|st| st.log.push(format!("cd {dir}")))
+            .is_some()
+    })
+}
+
 /// Whether this thread's script takes a wait of SECS, logged as `sleep <secs>`, in place of sleeping.
 pub(crate) fn napped(secs: u64) -> bool {
     HELD.with(|h| {
