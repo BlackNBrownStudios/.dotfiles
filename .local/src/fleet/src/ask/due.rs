@@ -307,7 +307,7 @@ pub fn assume_due(env: &Env) -> Out {
         }
         answer_as_judge(env, &id, &ans, true);
     }
-    rowclose::settle_released(env);
+    super::rowclose::settle_released(env);
     out += &expire(env, false).0;
     learn::standing_pass(env);
     // Last, so a stalled call never holds expiry.
