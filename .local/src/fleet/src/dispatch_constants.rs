@@ -111,14 +111,13 @@ pub const SETTINGS: &[(&str, &str)] = &[
     ("FLEET_CRIT_TCTL", "100"),
 ];
 
-/// The default of the setting `name`, None for a name [`SETTINGS`] does not list.
-pub fn default_of(name: &str) -> Option<&'static str> {
-    crate::table_default(SETTINGS, name)
-}
-
 /// The setting `name` in force: the environment's value, else its default.
 pub fn setting(name: &str) -> String {
-    crate::env_set(name).unwrap_or_else(|| default_of(name).unwrap_or_default().to_string())
+    crate::env_set(name).unwrap_or_else(|| {
+        crate::table_default(SETTINGS, name)
+            .unwrap_or_default()
+            .to_string()
+    })
 }
 
 const EXPORTS: &[(&str, &dyn std::fmt::Display)] = &[
@@ -212,8 +211,14 @@ mod tests {
         assert_eq!(setting("DISPATCH_START_WT_S"), "600");
         assert_eq!(output(Some("DISPATCH_FORGE_BOT")).unwrap(), "bot-x");
         drop(s);
-        assert_eq!(default_of("DISPATCH_CLUSTER_PROJECTS"), Some("home-config"));
-        assert_eq!(default_of("DISPATCH_NOT_A_SETTING"), None);
+        assert_eq!(
+            crate::table_default(SETTINGS, "DISPATCH_CLUSTER_PROJECTS"),
+            Some("home-config")
+        );
+        assert_eq!(
+            crate::table_default(SETTINGS, "DISPATCH_NOT_A_SETTING"),
+            None
+        );
         assert!(SETTINGS
             .iter()
             .filter(|(k, _)| k.ends_with("_S") || k.ends_with("_TTL"))
@@ -225,7 +230,7 @@ mod tests {
         let lib = include_str!("../../../lib/cpu-temp.sh");
         let line = format!(
             ": \"${{FLEET_CRIT_TCTL:={}}}\"",
-            default_of("FLEET_CRIT_TCTL").unwrap()
+            crate::table_default(SETTINGS, "FLEET_CRIT_TCTL").unwrap()
         );
         assert!(
             lib.lines().any(|l| l.trim() == line),
