@@ -891,9 +891,8 @@ EOF
   printf 'Priority pass.\n{{> rules/prio.md}}\n' > "$HOME/tpl/priority.md"
   printf 'Area pass.\n' > "$HOME/tpl/area.md"
   printf 'PROMPT="%s:%s"\nSCORE=triage-untouched\n' "$HOME/tpl/priority.md" "$HOME/tpl/area.md" > "$AGENTCTL_CONF_DIR/inbox-triage.conf"
-  . "$REPO_ROOT/.local/lib/prompt-render.sh"
   local p a
-  p="$(prompt_sha "$HOME/tpl/priority.md")"; a="$(prompt_sha "$HOME/tpl/area.md")"
+  p="$(agent-core prompt sha "$HOME/tpl/priority.md")"; a="$(agent-core prompt sha "$HOME/tpl/area.md")"
   { call p1 inbox-triage "$p" 100 0.01; call a1 inbox-triage "$a" 100 0.01; call o1 inbox-triage older 100 0.01; } > "$AGENTCTL_CALLS"
   run "$JUDGE_EVAL" inbox-triage --json
   assert_success

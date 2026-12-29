@@ -99,6 +99,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ),
     ("alerts.js", JS, include_bytes!("../static/alerts.js")),
     ("releases.js", JS, include_bytes!("../static/releases.js")),
+    ("page.js", JS, include_bytes!("../static/page.js")),
     ("costs.js", JS, include_bytes!("../static/costs.js")),
     ("lanes.js", JS, include_bytes!("../static/lanes.js")),
     ("sessions.js", JS, include_bytes!("../static/sessions.js")),
@@ -1223,6 +1224,30 @@ mod tests {
         );
     }
 
+    /// Each section of a tab with inner tabs is put in its inner tab's group by the tab's page.
+    fn assert_page_wraps_its_sections(t: &hub_core::layout::Tab) {
+        // A tab's page is its own `<id>.js`.
+        let (_, _, bytes) = FILES
+            .iter()
+            .find(|f| f.0 == format!("{}.js", t.id))
+            .unwrap_or_else(|| panic!("{} has inner tabs but no page here", t.id));
+        let js = std::str::from_utf8(bytes).expect("a page is UTF-8");
+        // A page drawn from a hub-core description (`viewPage`) wraps each section by the id
+        // the description gives it; hub-core checks every layout id has a builder
+        // (`every_costs_section_the_layout_names_has_a_builder`).
+        if js.contains(&format!("viewPage(\"{}\"", t.id)) {
+            return;
+        }
+        for s in t.inner.iter().flat_map(|i| i.sections) {
+            let at = format!("(\"{}\", \"{s}\"", t.id);
+            assert!(
+                js.contains(&format!("innerWrap{at}")) || js.contains(&format!("innerHide{at}")),
+                "{}'s page never puts {s} in its inner tab",
+                t.id
+            );
+        }
+    }
+
     #[test]
     fn inner_tabs_are_the_layout() {
         // Rule 8 for inner tabs: app.js's INNER_TABS is hub_core::layout's groups, as JSON.
@@ -1252,21 +1277,7 @@ mod tests {
         for t in hub_core::layout::TABS.iter().filter(|t| {
             !t.inner.is_empty() && !["releases", "log", "sessions", "flow"].contains(&t.id)
         }) {
-            // A tab's page is its own `<id>.js`.
-            let (_, _, bytes) = FILES
-                .iter()
-                .find(|f| f.0 == format!("{}.js", t.id))
-                .unwrap_or_else(|| panic!("{} has inner tabs but no page here", t.id));
-            let js = std::str::from_utf8(bytes).expect("a page is UTF-8");
-            for s in t.inner.iter().flat_map(|i| i.sections) {
-                let at = format!("(\"{}\", \"{s}\"", t.id);
-                assert!(
-                    js.contains(&format!("innerWrap{at}"))
-                        || js.contains(&format!("innerHide{at}")),
-                    "{}'s page never puts {s} in its inner tab",
-                    t.id
-                );
-            }
+            assert_page_wraps_its_sections(t);
         }
         // Log's sections are index.html's `sec-` anchors, which log.js puts in their inner tab's
         // group by id; one log.js draws (the day's history) it wraps where it draws it.
