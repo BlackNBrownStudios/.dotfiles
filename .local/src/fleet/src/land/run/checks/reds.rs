@@ -5,16 +5,13 @@
 use super::super::tests::scripted;
 use super::flow::{
     checks_failed, CANCELLED, HEAD_RUNS, LISTED, LOST_RUNNER, NEWER_RUNS, NO_ROLLUP, OPEN_COUNT,
-    ROLLUP, WATCH,
+    ROLLUP, STALE_READ, WATCH,
 };
 use crate::land::checks::TIMED_OUT;
 use crate::test_util::calls::Script;
 
 /// The failed checks' names (after_red_watch).
 const FAILED: &str = "--json name,bucket -q";
-/// The failed checks with their workflow, event, end and link (failed_or_replaced); it goes before LISTED, whose needle
-/// it holds.
-const STALE_READ: &str = "completedAt,link";
 /// Whether every check reads skipping.
 const SKIPPING: &str = "--json bucket -q";
 /// The edit that adds the gate line re-runs Checks; a watch read seconds later still saw the old red, and

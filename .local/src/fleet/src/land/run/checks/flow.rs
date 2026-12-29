@@ -19,6 +19,9 @@ pub(in crate::land::run) const NEWER_RUNS: &str = "event,createdAt,startedAt";
 pub(in crate::land::run) const OPEN_COUNT: &str = "--json status,conclusion -q";
 pub(in crate::land::run) const ROLLUP: &str = "pr view 42 --json statusCheckRollup";
 /// ci-lost-runner, read for a red check's note; "" is a red no reboot cut.
+/// The failed checks with their workflow, event, end and link (failed_or_replaced); it goes before LISTED, whose needle
+/// it holds.
+pub(in crate::land::run) const STALE_READ: &str = "completedAt,link";
 pub(super) const LOST_RUNNER: &str = "ci-lost-runner";
 pub(in crate::land::run) const NO_ROLLUP: &str = r#"{"statusCheckRollup":[]}"#;
 

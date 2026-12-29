@@ -2,7 +2,9 @@
 //! (`test_util::calls`). These were agent_land_head_catchup*.bats cases, which ran the agent-land binary over git and
 //! gh stubs on PATH for the same verdicts.
 
-use super::super::checks::flow::{checks_failed, HEAD_RUNS, LISTED, NEWER_RUNS, OPEN_COUNT, WATCH};
+use super::super::checks::flow::{
+    checks_failed, HEAD_RUNS, LISTED, NEWER_RUNS, OPEN_COUNT, STALE_READ, WATCH,
+};
 use super::super::tests::{scripted, HEAD};
 use super::super::Land;
 use super::CATCHUP_WAITS;
@@ -96,8 +98,6 @@ const MARKED: &str = "Merge origin/main into pr-x\n\nLanding: agent-land";
 const SUPERSEDED: &str = r#"[{"name":"Checks","bucket":"cancel","workflow":"Checks","event":"pull_request","completedAt":"2026-11-27T18:00:00Z","link":"https://github.com/o/r/actions/runs/1/job/2"}]"#;
 /// The newer run of its workflow, queued on the head.
 const QUEUED_RUN: &str = r#"[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"Checks","event":"pull_request","createdAt":"2026-11-27T18:01:00Z","startedAt":""}]"#;
-/// The failed or cancelled checks run_replaces reads.
-const STALE_READ: &str = "completedAt,link";
 
 /// The index of the first logged line holding NEEDLE.
 pub(super) fn at(s: &Script, needle: &str) -> usize {
@@ -135,6 +135,16 @@ fn behind_before(s: &Script, live: &str) {
     s.ok(LIVE, live);
 }
 
+/// A head behind by 2 whose own run is waited on before any merge-up: it lands behind, nothing merged or pushed, one
+/// watch.
+fn waited_on_then_lands_behind(s: &Script) {
+    behind(s, &["2"]);
+    green(s);
+    repo(s);
+    assert_eq!(land(&mut landing(s, LOOSE)), Ok(()));
+    assert_eq!((s.count(MERGE), s.count(PUSH), s.count(WATCH)), (0, 0, 1));
+}
+
 #[test]
 fn behind_before_the_checks_it_is_merged_up_and_pushed_then_the_checks_run_on_that_head() {
     let s = Script::new();
@@ -170,11 +180,7 @@ fn behind_before_the_checks_with_the_heads_run_pending_nothing_is_merged_and_the
 ) {
     let s = Script::new();
     behind_before(&s, "live");
-    behind(&s, &["2"]);
-    green(&s);
-    repo(&s);
-    assert_eq!(land(&mut landing(&s, LOOSE)), Ok(()));
-    assert_eq!((s.count(MERGE), s.count(PUSH), s.count(WATCH)), (0, 0, 1));
+    waited_on_then_lands_behind(&s);
 }
 
 #[test]
@@ -183,11 +189,7 @@ fn behind_before_the_checks_with_a_cancelled_check_whose_newer_run_is_queued_tha
     let s = Script::new();
     behind_before(&s, "stale");
     s.ok(STALE_READ, SUPERSEDED).ok(NEWER_RUNS, QUEUED_RUN);
-    behind(&s, &["2"]);
-    green(&s);
-    repo(&s);
-    assert_eq!(land(&mut landing(&s, LOOSE)), Ok(()));
-    assert_eq!((s.count(MERGE), s.count(PUSH), s.count(WATCH)), (0, 0, 1));
+    waited_on_then_lands_behind(&s);
 }
 
 #[test]
@@ -542,6 +544,15 @@ fn beside_in_flight(s: &Script, marked: bool, their: &str) {
     s.ok(THEIR_MB, "theirbase0000000").ok(THEIR_FILES, their);
 }
 
+/// The base moved by one during the checks and no turn is waited for: the green head lands with no sleep.
+fn lands_with_no_turn(s: &Script) {
+    behind(s, &["0", "1"]);
+    green(s);
+    repo(s);
+    assert_eq!(land(&mut turn_landing(s, LOOSE)), Ok(()));
+    assert!(s.sleeps().is_empty());
+}
+
 #[test]
 fn no_strict_checks_a_marked_merge_up_sharing_a_file_in_its_run_is_waited_for_then_the_head_lands_behind_the_move_ar_7346(
 ) {
@@ -564,11 +575,7 @@ fn no_strict_checks_a_head_that_is_itself_a_marked_merge_up_lands_without_waitin
     let s = Script::new();
     s.ok("log -1 --format=%B HEAD", MARKED);
     beside_in_flight(&s, true, ".local/bin/fleet-dispatch");
-    behind(&s, &["0", "1"]);
-    green(&s);
-    repo(&s);
-    assert_eq!(land(&mut turn_landing(&s, LOOSE)), Ok(()));
-    assert!(s.sleeps().is_empty());
+    lands_with_no_turn(&s);
     assert_eq!(s.count(OPEN_PENDING), 0);
     assert_eq!((s.count(PUSH), s.count(WATCH)), (0, 1));
 }
@@ -577,11 +584,7 @@ fn no_strict_checks_a_head_that_is_itself_a_marked_merge_up_lands_without_waitin
 fn no_strict_checks_a_run_in_flight_that_is_no_marked_merge_up_holds_no_turn_ar_7346() {
     let s = Script::new();
     beside_in_flight(&s, false, ".local/bin/fleet-dispatch");
-    behind(&s, &["0", "1"]);
-    green(&s);
-    repo(&s);
-    assert_eq!(land(&mut turn_landing(&s, LOOSE)), Ok(()));
-    assert!(s.sleeps().is_empty());
+    lands_with_no_turn(&s);
     assert_eq!((s.count(PUSH), s.count(WATCH)), (0, 1));
 }
 
@@ -589,10 +592,6 @@ fn no_strict_checks_a_run_in_flight_that_is_no_marked_merge_up_holds_no_turn_ar_
 fn no_strict_checks_a_marked_run_in_flight_sharing_no_file_with_the_head_holds_no_turn_ar_7346() {
     let s = Script::new();
     beside_in_flight(&s, true, ".local/bin/agent-land");
-    behind(&s, &["0", "1"]);
-    green(&s);
-    repo(&s);
-    assert_eq!(land(&mut turn_landing(&s, LOOSE)), Ok(()));
-    assert!(s.sleeps().is_empty());
+    lands_with_no_turn(&s);
     assert_eq!((s.count(PUSH), s.count(WATCH)), (0, 1));
 }
