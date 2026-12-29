@@ -33,6 +33,7 @@ mod logtab;
 mod machinetab;
 mod outboxtab;
 mod overviewtab;
+mod pagedraw;
 mod pipetab;
 mod pooltab;
 mod printonce;

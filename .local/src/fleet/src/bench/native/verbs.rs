@@ -25,7 +25,6 @@ pub const VERBS: &[(&str, Verb)] = &[
     ("reds", super::reds::reds_verb),
     ("skills", super::reds::skills_verb),
     ("landed", super::reds::landed_verb),
-    ("forecast", super::epics_run::forecast_verb),
     ("epics", super::epics_run::epics_verb),
     ("throughput", super::throughput_run::throughput),
     ("bottleneck", super::bottleneck::verb),

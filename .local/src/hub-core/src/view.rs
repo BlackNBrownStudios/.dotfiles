@@ -1,0 +1,411 @@
+//! A page described once: sections of lines, tiles, switches, tables, charts and folds. Each hub
+//! draws a description with its one drawer (hub-tui `pagedraw.rs`, agent-web `page.js`), so a
+//! figure, a word or a column is written here and nowhere else. Costs is the first page built on it
+//! (`costs::page`).
+
+use chrono::{Local, TimeZone};
+use serde::Serialize;
+
+use crate::display::Shown;
+use crate::table::Summary;
+
+/// One section of a page: its layout id (`layout.rs`), its head, and what is under it.
+#[derive(Serialize, Debug, Default)]
+pub struct Section {
+    pub id: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<Head>,
+    pub parts: Vec<Part>,
+}
+
+/// A section's heading: its name, the row count its table holds, its verdict's colour, the one
+/// line that says how it stands (beside the name in the terminal, first under it on the web), and
+/// its fold when it has one.
+#[derive(Serialize, Debug)]
+pub struct Head {
+    pub name: Shown,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<String>,
+    pub tone: Tone,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub says: Option<Shown>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fold: Option<Fold>,
+}
+
+/// A fold's key (the web keeps its state under it), the terminal key that opens or shuts it (a
+/// fold with none draws open there), and whether a phone starts it shut.
+#[derive(Serialize, Debug, Clone, Copy, Default)]
+pub struct Fold {
+    pub key: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hotkey: Option<char>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub phone_shut: bool,
+}
+
+impl Fold {
+    pub fn web(key: &'static str) -> Fold {
+        Fold {
+            key,
+            ..Fold::default()
+        }
+    }
+
+    pub fn keyed(key: &'static str, hotkey: char) -> Fold {
+        Fold {
+            key,
+            hotkey: Some(hotkey),
+            phone_shut: false,
+        }
+    }
+}
+
+/// A colour by what it means: plain, muted, a label, or a verdict.
+#[derive(Serialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Tone {
+    #[default]
+    Plain,
+    Dim,
+    Head,
+    Ok,
+    Warn,
+    Bad,
+}
+
+impl Tone {
+    /// A level word as the readers write it (`ok`, `warn`, `bad`; anything else is plain).
+    pub fn of(level: &str) -> Tone {
+        match level {
+            "bad" => Tone::Bad,
+            "warn" => Tone::Warn,
+            "ok" => Tone::Ok,
+            _ => Tone::Plain,
+        }
+    }
+
+    /// Warn when `on`, else `or`.
+    pub fn warn_if(on: bool, or: Tone) -> Tone {
+        if on {
+            Tone::Warn
+        } else {
+            or
+        }
+    }
+}
+
+/// One piece of a section.
+#[derive(Serialize, Debug)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Part {
+    /// One line of runs, a space apart.
+    Line {
+        runs: Vec<Run>,
+    },
+    Tiles {
+        tiles: Vec<Tile>,
+    },
+    Switch(Switch),
+    Table(Box<Table>),
+    Chart(Chart),
+    /// A fold inside a section.
+    Fold {
+        fold: Fold,
+        name: Shown,
+        parts: Vec<Part>,
+    },
+    /// The terminal's keys for the section; the web clicks instead.
+    Keys {
+        keys: &'static str,
+    },
+}
+
+impl Part {
+    /// A table part (boxed: a table is far larger than the other parts).
+    pub fn table(t: Table) -> Part {
+        Part::Table(Box::new(t))
+    }
+
+    /// A line of one run.
+    pub fn line(text: &str, tone: Tone) -> Part {
+        Part::Line {
+            runs: vec![Run::new(text, tone)],
+        }
+    }
+
+    /// A label and its words: `label` muted, `text` in `tone`.
+    pub fn labelled(label: &str, text: &str, tone: Tone) -> Part {
+        Part::Line {
+            runs: vec![Run::new(label, Tone::Dim), Run::new(text, tone)],
+        }
+    }
+
+    /// Each text as a line of its own, all in one tone.
+    pub fn lines<'a>(texts: impl IntoIterator<Item = &'a str>, tone: Tone) -> Vec<Part> {
+        texts
+            .into_iter()
+            .filter(|t| !t.is_empty())
+            .map(|t| Part::line(t, tone))
+            .collect()
+    }
+}
+
+/// Words in one tone, a link when `href` is set; a drawer puts a space between two runs.
+#[derive(Serialize, Debug)]
+pub struct Run {
+    pub text: Shown,
+    pub tone: Tone,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
+}
+
+impl Run {
+    pub fn new(text: &str, tone: Tone) -> Run {
+        Run {
+            text: Shown::note_kept(text),
+            tone,
+            href: None,
+        }
+    }
+
+    pub fn link(text: &str, href: String) -> Run {
+        Run {
+            href: Some(href),
+            ..Run::new(text, Tone::Plain)
+        }
+    }
+}
+
+/// A KPI tile: its label, its figure, its hue (`c1`..`c4`, `c-other`) and the runs under it.
+#[derive(Serialize, Debug)]
+pub struct Tile {
+    pub label: Shown,
+    pub value: Shown,
+    pub hue: &'static str,
+    pub sub: Vec<Run>,
+}
+
+/// A row of choices, each a value of one view key; `hotkey` steps it in the terminal.
+#[derive(Serialize, Debug)]
+pub struct Switch {
+    pub label: &'static str,
+    pub key: &'static str,
+    pub opts: Vec<Opt>,
+    pub hotkey: &'static str,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Opt {
+    pub pick: String,
+    pub name: Shown,
+    pub on: bool,
+}
+
+/// A table: its view keys' prefix and element id on the web (`pre` "" is the tab's own table),
+/// the search box's hint, the view (sort, search, pager; None is a plain list), its columns and
+/// rows, and what shows with no row and under the rows.
+#[derive(Serialize, Debug, Default)]
+pub struct Table {
+    pub pre: &'static str,
+    pub id: &'static str,
+    pub hint: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub view: Option<Summary>,
+    pub cols: Vec<Col>,
+    pub rows: Vec<Row>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub empty: Option<Shown>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub more: Option<Shown>,
+}
+
+/// A column: its key, its header words, a figure (right-aligned), its width cap (0: none), and
+/// when it drops as the terminal narrows (lower stays longer; 0 never drops).
+#[derive(Serialize, Debug, Clone, Copy, Default)]
+pub struct Col {
+    pub key: &'static str,
+    pub name: &'static str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub num: bool,
+    #[serde(skip)]
+    pub cap: usize,
+    #[serde(skip)]
+    pub drop: u8,
+}
+
+impl Col {
+    pub fn new(key: &'static str, name: &'static str, num: bool, drop: u8) -> Col {
+        Col {
+            key,
+            name,
+            num,
+            cap: 0,
+            drop,
+        }
+    }
+
+    pub fn capped(self, cap: usize) -> Col {
+        Col { cap, ..self }
+    }
+}
+
+/// What a row is: a plain row, a total over the rows, a heading of the rows under it, or the one
+/// picked.
+#[derive(Serialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    #[default]
+    Plain,
+    Total,
+    Sel,
+}
+
+#[derive(Serialize, Debug, Default)]
+pub struct Row {
+    pub cells: Vec<Cell>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub kind: Kind,
+    /// What a click on it does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub go: Option<Go>,
+    /// How deep a part row sits under the row it opens from.
+    #[serde(skip_serializing_if = "is_default")]
+    pub depth: usize,
+    /// Whether it opens rows under it: Some(open) for one that does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opens: Option<bool>,
+}
+
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
+impl Row {
+    pub fn of(cells: Vec<Cell>) -> Row {
+        Row {
+            cells,
+            ..Row::default()
+        }
+    }
+
+    /// Plain cells from printed figures.
+    pub fn plain<S: AsRef<str>>(cells: impl IntoIterator<Item = S>) -> Row {
+        Row::of(cells.into_iter().map(|c| Cell::new(c.as_ref())).collect())
+    }
+
+    pub fn kind(self, kind: Kind) -> Row {
+        Row { kind, ..self }
+    }
+}
+
+/// A click: set the view key `key` to `pick`. `Flip` clears it when it already holds `pick`,
+/// `Join` adds `pick` to or takes it from its comma list.
+#[derive(Serialize, Debug, Clone)]
+pub struct Go {
+    pub key: &'static str,
+    pub pick: String,
+    pub how: How,
+}
+
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum How {
+    Set,
+    Flip,
+    Join,
+}
+
+/// One cell: its printed figure, its tone, its words on hover, and a meter drawn before it.
+#[derive(Serialize, Debug, Default)]
+pub struct Cell {
+    #[serde(rename = "v")]
+    pub value: String,
+    #[serde(skip_serializing_if = "is_default")]
+    pub tone: Tone,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tip: Option<Shown>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meter: Option<Meter>,
+}
+
+impl Cell {
+    pub fn new(v: &str) -> Cell {
+        Cell {
+            value: v.to_string(),
+            ..Cell::default()
+        }
+    }
+
+    pub fn tone(v: &str, tone: Tone) -> Cell {
+        Cell {
+            tone,
+            ..Cell::new(v)
+        }
+    }
+}
+
+/// A bar: the share filled, a tick at a second share, and its hue (None: the theme's).
+#[derive(Serialize, Debug, Clone, Copy, Default)]
+pub struct Meter {
+    pub frac: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hue: Option<&'static str>,
+}
+
+/// Columns over days, each bar its parts stacked (`segs`): a click on one sets the view key `go`
+/// to its key and scrolls to the section `seek`. `sel` is the bar picked, `every` how many bars
+/// share one label on the web.
+#[derive(Serialize, Debug)]
+pub struct Chart {
+    pub id: &'static str,
+    pub go: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seek: Option<&'static str>,
+    pub name: Shown,
+    pub height: u16,
+    pub sel: String,
+    pub every: usize,
+    pub bars: Vec<Bar>,
+    pub legend: Vec<Swatch>,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Bar {
+    pub key: String,
+    pub bar_label: String,
+    pub tip: Shown,
+    /// No figure that day: a gap, never $0.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub none: bool,
+    pub segs: Vec<Seg>,
+}
+
+#[derive(Serialize, Debug, Clone, Copy)]
+pub struct Seg {
+    pub v: f64,
+    pub hue: &'static str,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Swatch {
+    pub name: Shown,
+    pub hue: &'static str,
+}
+
+/// A unix time as the local clock: HH:MM today, else MM-DD HH:MM.
+pub fn clock(ts: i64, now: i64) -> String {
+    let (Some(t), Some(n)) = (
+        Local.timestamp_opt(ts, 0).single(),
+        Local.timestamp_opt(now, 0).single(),
+    ) else {
+        return "-".into();
+    };
+    if t.date_naive() == n.date_naive() {
+        t.format("%H:%M").to_string()
+    } else {
+        t.format("%m-%d %H:%M").to_string()
+    }
+}

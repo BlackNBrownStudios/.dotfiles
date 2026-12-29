@@ -87,8 +87,6 @@ done
 unset _t _n _max _v
 # shellcheck source=/dev/null
 . "$LIB/inbox-epics.sh"
-# shellcheck source=/dev/null
-. "$LIB/prompt-render.sh"
 # shellcheck source=../lib/chain-event.sh
 . "$LIB/chain-event.sh"
 # shellcheck source=../lib/priority.sh

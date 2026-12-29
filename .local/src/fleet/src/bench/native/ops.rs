@@ -3,7 +3,7 @@
 //! - `source-read --now T [--read-cache DIR]`: `source_attr`'s compact JSON; exits 1 with the reason on
 //!   stderr when the sources are unreadable.
 //! - `live-now`: the newest progress samples as `store live` shapes them (sample.sh `live_now`).
-//! - `epics-read` and `epics-sample`: epics_run.rs.
+//! - `epics-read`: epics_run.rs.
 //! - `prom-snapshot`, `merge-rows` and `runs-between`: throughput_run.rs.
 //! - `sections-section --now T`: the scorecard's sections line (review.rs `op`).
 //! - `bottleneck-section --now T`: bottleneck.rs.
