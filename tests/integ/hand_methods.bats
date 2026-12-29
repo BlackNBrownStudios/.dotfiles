@@ -122,6 +122,12 @@ allowed() { assert_success; assert_output ""; }
   denied
   run run_guard 'gh run rerun 1 --job 2  # retitle: chore -> fix'
   denied
+  run run_guard 'gh run rerun 1 -j 2  # retitle: chore -> fix'
+  denied
+  run run_guard 'gh run rerun 1 --failed; gh run rerun 2  # retitle: chore -> fix'
+  denied
+  run run_guard 'gh run rerun 1 --failed && gh run rerun 2  # retitle: chore -> fix'
+  denied
   run run_guard 'gh run rerun 1  # retitle:'
   denied
   run run_guard 'gh run rerun 1  # retitle: chore'
