@@ -670,8 +670,7 @@ provider_hold_scan() {
   done <"$PROVIDER_ENDS"
   while IFS= read -r it; do
     [ -n "$it" ] || continue
-    IFS=$'\t' read -r slug agent file ended run reason < <(jq -r '[.slug, .agent, .file // "-", (.scan_end // (if .state == "queued" then .requeued else .finished end)) // "-",
-      .scan_run // (.sessions // "" | tostring | split(" ") | map(select(. != "")) | last) // "-", .end_reason // "-"] | @tsv' <<<"$it")
+    IFS=$'\t' read -r slug agent file ended run reason < <(jq -r '[.slug, .agent, .file // "-", (.scan_end // (if .state == "queued" then .requeued else .finished end)) // "-", .scan_run // (.sessions // "" | tostring | split(" ") | map(select(. != "")) | last) // "-", .end_reason // "-"] | @tsv' <<<"$it")
     if [ "$ended" != - ]; then ended=$(date -d "$ended" +%s 2>/dev/null) || continue
     else ended=$(stat -c %Y "$file" 2>/dev/null) || continue; fi
     [ "$ended" -gt $(( now - win * 60 )) ] || continue
