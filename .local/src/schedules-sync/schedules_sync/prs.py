@@ -377,9 +377,9 @@ def gives_way(r, twin):
     `r` gives way to a twin still running, or to one that finished after `r` started and did not skip every
     job: concurrency can cancel either of two twin runs (ar-11108), and a rerun keeps its run's created_at, so
     creation does not order them (ucp runs 47916461713 and 47916470594, ar-11519). A run cancelled once its
-    twin had finished is the verdict. A skipped run (every job skipped) never outranks a cancelled twin, so a
-    skipped `r` created in the same second gives way to it, whatever the ids: fleet src/pr_ci.rs `outweighed`
-    lets only a twin with a passed job clear a cancel (ar-11535)."""
+    twin had finished is the verdict. A skipped run (every job skipped) never clears a cancelled twin of the same
+    second, whatever the ids: fleet src/pr_ci.rs `outweighed` lets only a twin with a passed job clear a cancel
+    (ar-11535). A skipped run created later is the newest, as each check context counts only its newest run there."""
     if not twin:
         return False
     if r.get("conclusion") == "skipped":

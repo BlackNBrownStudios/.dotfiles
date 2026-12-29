@@ -474,8 +474,10 @@ label = "ubuntu-*"'
   run "$SUBJECT" prs o/game --checks
   assert_success
   assert_equal "$(jq -r '.[0].ci' <<<"$output")" FAIL
-  # NEGATIVE CONTROL: a skipped run created later is the newest one's verdict
-  runs "$(gh_run 43 .github/workflows/checks.yml 2025-11-06T11:40:00Z completed skipped 1 pull_request 9)" | page1
+  # NEGATIVE CONTROL: a skipped run created later, beside the same pair, is the newest one's verdict
+  runs "$(gh_run 41 .github/workflows/checks.yml 2025-11-06T11:30:00Z completed cancelled 1 pull_request 9 '' 2025-11-06T11:30:05Z 2025-11-06T11:30:30Z)" \
+       "$(gh_run 42 .github/workflows/checks.yml 2025-11-06T11:30:00Z completed skipped 1 pull_request 9 '' 2025-11-06T11:30:02Z 2025-11-06T11:30:20Z)" \
+       "$(gh_run 43 .github/workflows/checks.yml 2025-11-06T11:40:00Z completed skipped 1 pull_request 9)" | page1
   SCHEDULES_NOW=1762431000 run "$SUBJECT"
   assert_success
   run "$SUBJECT" prs o/game --checks
