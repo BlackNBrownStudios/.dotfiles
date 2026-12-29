@@ -165,6 +165,9 @@ fake_fronts() {
   mkdir -p "$d/.github/actions/fleet-bin" "$d/tests" "$d/base/.local/src/fleet" "$d/.local/src/fleet"
   cp "$FB" "$d/.github/actions/fleet-bin/fleet-bin.sh"
   cp "$BATS_TEST_DIRNAME/../../.local/src/fleet/Cargo.toml" "$d/.local/src/fleet/"
+  # fleet-bin.sh fronts reads the crate's Cargo.toml from HEAD, as on a runner's checkout.
+  git init -q -b main "$d" && git -C "$d" add .github .local/src/fleet/Cargo.toml &&
+    git -C "$d" -c user.email=t@t -c user.name=t commit -q -m fronts
   printf '#!/bin/sh\n[ "$1" = --run ] && shift\nexec "$@"\n' >"$d/tests/docker.sh"
   chmod +x "$d/tests/docker.sh"
   for p in $("$FB" fronts); do

@@ -25,7 +25,7 @@ fn plan(s: &Scratch, name: &str, text: &str) -> String {
     p.display().to_string()
 }
 
-/// The merged landing of PR 42 (o/r#42), its calls answered from C, for ITEM, whose record is IT, ticking PHASE of PLAN.
+/// The merged landing of PR 42 (o/r#42), answered from C, for ITEM, whose record is IT, ticking PHASE of PLAN.
 fn landed(c: &Script, item: &str, it: &str, plan: &str, phase: &str) -> Land {
     let mut l = scripted(c, "");
     l.c.item = item.into();
@@ -231,7 +231,7 @@ fn row() -> Row {
     }
 }
 
-/// The item fix's landing, its row set.
+/// The item fix's landing, answered from C, its row set.
 fn with_row(c: &Script) -> Land {
     let mut l = landed(c, "fix", r#"{"row":"game:gm-1"}"#, "", "");
     l.row = Some(row());

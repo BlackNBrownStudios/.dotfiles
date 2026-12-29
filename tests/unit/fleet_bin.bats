@@ -43,16 +43,33 @@ for n in sorted(b["name"] for b in tomllib.load(open(sys.argv[1], "rb"))["bin"])
   assert_success
   assert_output "$want"
   # A front added to the crate is listed with no other edit; the package name and a dependency are not.
+  git init -q -b main "$co" && git -C "$co" config user.email t@t && git -C "$co" config user.name t
   mkdir -p "$co/.github/actions/fleet-bin" "$co/.local/src/fleet"
   cp "$SUBJECT" "$co/.github/actions/fleet-bin/"
   printf '[package]\nname = "fleet"\n\n[[bin]]\nname = "new-front"\npath = "a.rs"\n\n[[test]]\nname = "t"\n' >"$co/.local/src/fleet/Cargo.toml"
+  git -C "$co" add -A && git -C "$co" commit -q -m fronts
   run "$co/.github/actions/fleet-bin/fleet-bin.sh" fronts
   assert_success
   assert_output .local/src/target/release/new-front
   printf '[package]\nname = "fleet"\n' >"$co/.local/src/fleet/Cargo.toml"
+  git -C "$co" add -A && git -C "$co" commit -q -m none
   run "$co/.github/actions/fleet-bin/fleet-bin.sh" fronts
   assert_failure 1
   assert_output --partial 'no [[bin]] name read'
+}
+
+@test "fronts read the crate's Cargo.toml from HEAD, so main-fronts' sparse checkout of .github/actions lists them" {
+  local co="$BATS_TEST_TMPDIR/sparse"
+  git init -q -b main "$co"
+  mkdir -p "$co/.github/actions/fleet-bin" "$co/.local/src/fleet"
+  cp "$SUBJECT" "$co/.github/actions/fleet-bin/"
+  printf '[package]\nname = "fleet"\n\n[[bin]]\nname = "new-front"\npath = "a.rs"\n' >"$co/.local/src/fleet/Cargo.toml"
+  git -C "$co" add -A && git -C "$co" -c user.email=t@t -c user.name=t commit -q -m fronts
+  rm "$co/.local/src/fleet/Cargo.toml"
+  # The listed fronts are the check, so stderr is dropped: a base that reads the working tree fails on what it lists.
+  run bash -c '"$1" fronts 2>/dev/null' _ "$co/.github/actions/fleet-bin/fleet-bin.sh"
+  assert_output .local/src/target/release/new-front
+  assert_success
 }
 
 @test "the key holds across a commit outside the inputs and moves on an input's change or arrival" {

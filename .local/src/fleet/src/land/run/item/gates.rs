@@ -115,9 +115,8 @@ fn a_queue_locked_while_the_named_item_is_read_refuses_with_a_re_run() {
 fn a_merged_pr_that_is_not_the_items_is_refused_and_one_whose_body_names_the_item_is_taken_crlf_or_not(
 ) {
     let s = Script::new();
-    s.ok(BODY, "Item: some-other-item\r\n");
-    // its head is not in HEAD
-    s.on("git merge-base --is-ancestor", 1, "", "");
+    s.ok(BODY, "Item: some-other-item\r\n")
+        .on("merge-base --is-ancestor", 1, "", "");
     let mut l = taken(&s, "p3", "", "{}");
     l.c.head = "0000000000000000000000000000000000000001".into();
     l.c.head_ref = "agent-7".into();

@@ -4,16 +4,14 @@
 
 use super::super::tests::scripted;
 use super::flow::{
-    checks_failed, CANCELLED, HEAD_RUNS, LISTED, NEWER_RUNS, NO_ROLLUP, OPEN_COUNT, ROLLUP, WATCH,
+    checks_failed, CANCELLED, HEAD_RUNS, LISTED, LOST_RUNNER, NEWER_RUNS, NO_ROLLUP, OPEN_COUNT,
+    ROLLUP, STALE_READ, WATCH,
 };
 use crate::land::checks::TIMED_OUT;
 use crate::test_util::calls::Script;
 
 /// The failed checks' names (after_red_watch).
 const FAILED: &str = "--json name,bucket -q";
-/// The failed checks with their workflow, event, end and link (failed_or_replaced); it goes before LISTED, whose needle
-/// it holds.
-const STALE_READ: &str = "completedAt,link";
 /// Whether every check reads skipping.
 const SKIPPING: &str = "--json bucket -q";
 /// The edit that adds the gate line re-runs Checks; a watch read seconds later still saw the old red, and
@@ -220,6 +218,7 @@ fn a_watch_that_times_out_on_a_check_in_progress_with_conclusion_success_is_gree
 fn a_watch_that_times_out_on_a_check_in_progress_with_conclusion_failure_stops_at_checks_naming_it_ar_4595(
 ) {
     let s = Script::new();
+    s.ok(LOST_RUNNER, "");
     s.on(WATCH, TIMED_OUT, "", "");
     s.ok(ROLLUP, &docs("IN_PROGRESS", "FAILURE"))
         .ok(NEWER_RUNS, "[]");
@@ -231,6 +230,7 @@ fn a_watch_that_times_out_on_a_check_in_progress_with_conclusion_failure_stops_a
 fn a_red_read_after_a_watch_timeout_waits_on_a_newer_run_of_its_workflow_then_stops_once_none_is_left_ar_4595(
 ) {
     let s = Script::new();
+    s.ok(LOST_RUNNER, "");
     s.on(WATCH, TIMED_OUT, "", "");
     s.ok(ROLLUP, &docs("COMPLETED", "CANCELLED"));
     s.ok(
@@ -253,4 +253,45 @@ fn a_rollup_with_no_readable_verdict_after_a_watch_timeout_stops_at_checks_never
         why,
         "reading the checks after the watch timed out: the rollup gave no verdict"
     );
+}
+
+/// A watch that lost its connection, as gh prints it.
+const RESET: &str = "Post \"https://api.github.com/graphql\": read tcp 10.0.0.1:1->10.0.0.2:443: read: connection reset by peer\n";
+
+#[test]
+fn a_watch_that_loses_its_api_connection_watches_again_and_reads_its_green_binks_1531() {
+    let s = Script::new();
+    s.on(WATCH, 1, RESET, "").ok(FAILED, "");
+    then_green(&s);
+    let mut l = scripted(&s, "");
+    l.k.poll = 0;
+    assert_eq!(l.wait_checks(), Ok(()));
+    assert_eq!(s.count(WATCH), 2);
+}
+
+#[test]
+fn a_watch_that_keeps_losing_its_api_connection_stops_at_checks_past_its_retries() {
+    let s = Script::new();
+    s.on(WATCH, 1, RESET, "").ok(FAILED, "");
+    let mut l = scripted(&s, "");
+    (l.k.poll, l.k.net_tries) = (0, 5);
+    let why = checks_failed(l.wait_checks());
+    assert!(
+        why.starts_with("lost the connection to the API 6 times"),
+        "{why}"
+    );
+    assert_eq!(s.count(WATCH), 6);
+}
+
+#[test]
+fn a_red_watch_whose_table_names_a_check_after_a_transport_error_stops_at_checks_not_retried() {
+    let s = Script::new();
+    s.on(WATCH, 1, "retry on HTTP 503\tfail\t1m\n", "");
+    s.ok(STALE_READ, "[]").ok(FAILED, "retry on HTTP 503");
+    s.ok(NEWER_RUNS, "[]").ok(ROLLUP, NO_ROLLUP);
+    assert_eq!(
+        checks_failed(scripted(&s, "").wait_checks()),
+        "retry on HTTP 503"
+    );
+    assert_eq!(s.count(WATCH), 1);
 }

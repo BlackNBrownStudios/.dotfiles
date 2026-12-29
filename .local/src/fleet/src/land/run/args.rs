@@ -453,12 +453,14 @@ mod tests {
         );
     }
 
-    /// The refusal itself reads nothing: no status page, no worker, no PR, no merge (setup runs it before the checkout).
+    /// The refusal reads only who the caller is: no status page, no worker, no PR, no merge (setup runs it before the
+    /// checkout). The caller reads human, so the item's origin alone refuses it.
     #[test]
     fn a_dispatched_outage_land_is_refused_before_any_call() {
         let s = crate::test_util::calls::Script::new();
         let mut l = super::super::tests::scripted(&s, "");
-        let before = s.log().len();
+        s.ok("agent-panel caller --json", r#"{"kind":"human"}"#);
+        let before = s.log().len() + 1;
         (l.admin, l.c.outage) = (true, true);
         l.c.item = "it".into();
         l.c.it = crate::json::parse(r#"{"origin":"dispatch"}"#).unwrap();

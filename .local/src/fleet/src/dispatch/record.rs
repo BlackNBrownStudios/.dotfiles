@@ -796,7 +796,14 @@ fn pull_here(dir: &str) -> i32 {
     let mut cmd = match var("INVOCATION_ID") {
         Some(_) => {
             let mut c = Command::new("systemd-run");
-            c.args(["--user", "--scope", "--quiet", "--collect", &autopull]);
+            c.args([
+                "--user",
+                "--scope",
+                "--expand-environment=no",
+                "--quiet",
+                "--collect",
+                &autopull,
+            ]);
             c
         }
         None => Command::new(&autopull),

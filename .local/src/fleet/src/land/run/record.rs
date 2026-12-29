@@ -76,19 +76,9 @@ pub(super) struct PartRow {
     noted: bool,
 }
 
-/// `notes <args>` run: its exit, stdout and stderr. A test's held script answers it in place (test_util::calls), so a
-/// landing under test never writes a real board.
-fn notes_ran(args: &[&str]) -> (i32, String, String) {
-    #[cfg(test)]
-    if let Some(r) = crate::test_util::calls::answer("notes", &crate::call::strs(args)) {
-        return (r.rc, r.out, r.err);
-    }
-    run(Command::new("notes").args(args))
-}
-
 /// `notes <args>`: its exit and both streams.
 pub(super) fn notes(args: &[&str]) -> (i32, String) {
-    let (rc, out, err) = notes_ran(args);
+    let (rc, out, err) = run(Command::new("notes").args(args));
     let both = [out, err]
         .into_iter()
         .filter(|s| !s.is_empty())
@@ -111,7 +101,7 @@ pub(super) fn close_failed(rc: i32, ids: &[String]) -> Option<String> {
 /// `notes board --json <args>` read, None when it failed.
 pub(super) fn board(args: &[&str]) -> Option<Value> {
     let words: Vec<&str> = ["board", "--json"].iter().chain(args).copied().collect();
-    let (rc, out, _) = notes_ran(&words);
+    let (rc, out, _) = run(Command::new("notes").args(words));
     (rc == 0).then(|| json::parse(&out)).flatten()
 }
 
@@ -130,74 +120,6 @@ fn marker_id(out: &str) -> Option<&str> {
             .find_map(|w| w.strip_prefix("id:"))
             .filter(|id| !id.is_empty())
     })
-}
-
-/// The live plan approved for board row ID or for ITEM: `_live/<id>.md`, `_live/<item>.md`, or one the approval ledger
-/// names whose title opens with the id. None unless it is exactly one, still open.
-fn plan_for_row(store: &str, id: &str, item: &str, home: &str) -> Option<String> {
-    let (id, item) = (id.to_lowercase(), item.to_lowercase());
-    let live = format!("{store}/_live");
-    let plain = |s: &&String| {
-        s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-            && s.bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
-    };
-    let mut found: Vec<String> = [&id, &item]
-        .into_iter()
-        .filter(plain)
-        .map(|n| format!("{live}/{n}.md"))
-        .collect();
-    let code = id.split_once('-').is_some_and(|(c, n)| {
-        !c.is_empty()
-            && c.bytes().all(|b| b.is_ascii_alphanumeric())
-            && !n.is_empty()
-            && n.bytes().all(|b| b.is_ascii_digit())
-    });
-    if code {
-        let ledger = crate::var_or("PLAN_LEDGER", &format!("{store}/approved.jsonl"));
-        let head = format!("# {id}");
-        let titled = |f: &String| {
-            let title = plans::read(f).and_then(|t| {
-                t.lines()
-                    .find(|l| l.starts_with("# "))
-                    .map(str::to_lowercase)
-            });
-            title.is_some_and(|t| {
-                let rest = t.strip_prefix(&head).map(|r| r.chars().next());
-                rest.is_some_and(|c| {
-                    c.is_none_or(|c| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
-                })
-            })
-        };
-        let named = json::values(&std::fs::read_to_string(ledger).unwrap_or_default());
-        let named = named
-            .iter()
-            .filter_map(|v| v.str_at("plan").rsplit('/').next())
-            .filter(|b| !b.is_empty());
-        found.extend(named.map(|b| format!("{live}/{b}")).filter(titled));
-    }
-    let real = found
-        .iter()
-        .filter_map(|f| std::fs::canonicalize(f).ok())
-        .filter(|p| p.is_file());
-    let mut real: Vec<String> = real.map(|p| p.display().to_string()).collect();
-    real.sort();
-    real.dedup();
-    real.retain(|f| {
-        plans::pointer(f, home).is_none() && !plans::superseded(f) && !open_phases(f).is_empty()
-    });
-    match &real[..] {
-        [f] => Some(f.clone()),
-        _ => None,
-    }
-}
-
-fn open_phases(plan: &str) -> Vec<String> {
-    let list = plans::phase_list(plan);
-    list.iter()
-        .filter(|p| p.str_at("state") == "open")
-        .map(|p| p.str_at("name").to_string())
-        .collect()
 }
 
 /// The set arguments that name ROW's lane and profile on an item.
@@ -587,34 +509,6 @@ impl Land {
         }
     }
 
-    /// An item that names no plan, landed with no --plan, ticks the one approved plan its board row has when that plan
-    /// has exactly one open phase: a hand session's plan, whose item no chain carries, read overdue and then orphaned
-    /// (ar-7074, plans_unqueued).
-    pub(super) fn hand_plan(&mut self) {
-        let c = &self.c;
-        if !c.plan.is_empty()
-            || !c.phase.is_empty()
-            || c.partial
-            || self.failing()
-            || !c.of("plan").is_empty()
-        {
-            return;
-        }
-        let row = c.of("row");
-        let key = row.split_once(':').map_or("", |(_, k)| k);
-        let Some(plan) = plan_for_row(&c.plan_store, key, &c.item, &crate::var("HOME")) else {
-            return;
-        };
-        let open: Vec<String> = open_phases(&plan)
-            .into_iter()
-            .filter(|p| !p.is_empty())
-            .collect();
-        let [phase] = &open[..] else { return };
-        let whose = if key.is_empty() { &c.item } else { key };
-        println!("plan: no plan named, {plan} is the approved plan for {whose}; its one open phase is ticked");
-        (self.c.plan, self.c.phase) = (plan, phase.clone());
-    }
-
     pub(super) fn failing(&self) -> bool {
         self.c.verdict == "fail"
     }
@@ -697,30 +591,5 @@ mod tests {
             .join(" "),
             "ptask b"
         );
-    }
-
-    #[test]
-    fn the_rows_plan_is_the_one_open_one() {
-        let store = std::env::temp_dir().join(format!("plan-for-row-{}", std::process::id()));
-        let live = store.join("_live");
-        std::fs::create_dir_all(&live).unwrap();
-        let put = |n: &str, t: &str| std::fs::write(live.join(n), t).unwrap();
-        put("titled.md", "# AR-7: do it\n## Phases\n- [ ] one\n");
-        put("other.md", "# ar-70: no\n## Phases\n- [ ] one\n");
-        std::fs::write(
-            store.join("approved.jsonl"),
-            "{\"plan\":\"/x/titled.md\"}\n{\"plan\":\"/x/other.md\"}\n",
-        )
-        .unwrap();
-        let s = store.display().to_string();
-        let got = |id: &str, item: &str| {
-            plan_for_row(&s, id, item, "/h").map(|p| p.rsplit('/').next().unwrap().to_string())
-        };
-        assert_eq!(got("ar-7", "x"), Some("titled.md".into()));
-        assert_eq!(got("ar-8", "other"), Some("other.md".into()));
-        assert_eq!(got("ar-7", "other"), None); // two
-        put("titled.md", "# AR-7: do it\n## Phases\n- [x] one\n");
-        assert_eq!(got("ar-7", "x"), None);
-        std::fs::remove_dir_all(&store).unwrap();
     }
 }

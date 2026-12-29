@@ -366,29 +366,25 @@ fn a_head_with_checks_an_open_run_a_recent_push_or_no_push_on_record_refuses() {
 #[test]
 fn the_pick_runs_each_tier_against_the_merge_base_and_a_reach_past_integ_refuses() {
     let s = Script::new();
-    s.ok("/r/pick unit mb", "tests/unit/a.bats\ntests/unit/b.bats");
-    s.ok("/r/pick integ mb", "tests/integ/c.bats");
+    s.ok("pick unit mb", "tests/unit/a.bats\ntests/unit/b.bats");
+    s.ok("pick integ mb", "tests/integ/c.bats");
     for tier in ["rust", "notes", "ui"] {
-        s.ok(&format!("/r/pick {tier} mb"), "");
+        s.ok(&format!("pick {tier} mb"), "");
     }
     assert_eq!(
         picked("42", "/r/pick", "mb").as_deref(),
         Ok("tests/unit/a.bats tests/unit/b.bats tests/integ/c.bats")
     );
-    assert_eq!(s.count("/r/pick"), 5);
+    assert_eq!(s.count("pick "), 5);
     let s = Script::new();
-    s.ok("/r/pick unit mb", "").ok("/r/pick integ mb", "");
-    s.ok("/r/pick rust mb", ".local/src/fleet/src/x.rs");
+    s.ok("pick unit mb", "").ok("pick integ mb", "");
+    s.ok("pick rust mb", ".local/src/fleet/src/x.rs");
     let why = picked("42", "/r/pick", "mb").unwrap_err();
     assert!(
         why.starts_with("the change reaches the rust tier (.local/src/fleet/src/x.rs)"),
         "{why}"
     );
-    assert_eq!(
-        s.count("/r/pick notes"),
-        0,
-        "the first refusal ends the pick"
-    );
+    assert_eq!(s.count("pick notes"), 0, "the first refusal ends the pick");
 }
 
 #[test]

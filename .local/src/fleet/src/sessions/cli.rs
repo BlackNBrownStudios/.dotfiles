@@ -16,11 +16,10 @@
 //! - The bucket (bucket), session_bucket's arguments (bucket::Facts) as words: `bucket -- ARGS` prints
 //!   the bucket, `finished -- ARGS` exits 1 when the work half of DONE does not hold, `blockers -- IDS
 //!   ARGS` prints every reason it does not (no newline, empty for none).
-//! - The wait reads (waits, probes, tasks): over the processes of the session in CWD under claude CPID
-//!   (the pass's /proc snapshot at prefix S, or with `--wait J` a worker's wait), `live-wait --snap S
-//!   --wait J -- CWD CPID`; over transcript TX: `watched-gate [--cwd D] -- TX`, `resume-killed-gate --
-//!   TX`; `self-wait -- PID`. A transcript that is `-`, empty or unreadable reads no task and no wake.
-//! - The wakes (wakes): `pending-wakes -- TX SINCE NOW`, `wake-phrase` (its lines on stdin).
+//! - The wait reads (waits, probes): over the processes of the session in CWD under claude CPID (the
+//!   pass's /proc snapshot at prefix S, or with `--wait J` a worker's wait), `live-wait --snap S --wait
+//!   J -- CWD CPID`; over transcript TX: `watched-gate [--cwd D] -- TX`; `self-wait -- PID`. A
+//!   transcript that is `-`, empty or unreadable reads no task and no wake.
 //! - A row's item reads, queue lines on stdin: `carried-by -- SID ANSWER ME`, `pr-owner --fields F --
 //!   CLONE XR PR OWN SID ME`; and `plan-facts --store S --cache C -- HOST SLUGS STARTED PLAN INPLAN` (the
 //!   row's plan, its counts, phases word and phase list, merged with a queued copy; `\x1f`-separated).
@@ -40,7 +39,7 @@ use super::conf::Conf;
 use super::pass::Pass;
 use super::runs;
 use super::{collect, driver, gitfacts, handed, handoffs, health, items, own_prs, proof};
-use super::{probes, tasks, tick, verbs, waits, wakes};
+use super::{probes, tick, verbs, waits};
 use crate::call::{emit, front, need, Call};
 use crate::clock::now;
 use crate::hosts;
@@ -114,7 +113,6 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             waits::self_wait(pid).iter().for_each(emit);
             Ok(0)
         }
-        "pending-wakes" | "wake-phrase" => wakes_op(c),
         "publish" => {
             only(c, &["--state"])?;
             exactly(c, 0)?;
@@ -127,7 +125,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             with_conf(c, |c, conf| Ok(verbs::ledger(conf, &c.op, &c.words)))
         }
         "bucket" | "finished" | "blockers" => with_conf(c, bucket_op),
-        "live-wait" | "watched-gate" | "resume-killed-gate" => with_conf(c, waits_op),
+        "live-wait" | "watched-gate" => with_conf(c, waits_op),
         "main-state" | "pr-stuck" | "activity" => with_conf(c, health_op),
         "collect" => with_conf(c, collect_op),
         "branch-runs" | "gate-ci" => with_conf(c, runs_op),
@@ -262,32 +260,6 @@ fn items_op(c: &Call) -> Result<i32, String> {
     Ok(0)
 }
 
-/// The wake reads. NOW is an epoch; one that is not a number reads no wake.
-fn wakes_op(c: &Call) -> Result<i32, String> {
-    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
-    let now = || w(2).trim().parse::<f64>().ok().filter(|n| n.is_finite());
-    match c.op.as_str() {
-        "pending-wakes" => {
-            only(c, &[])?;
-            exactly(c, 3)?;
-            if let (Some(tx), Some(now)) = (probes::transcript(w(0)), now()) {
-                for l in wakes::pending_wakes(&tx, w(1), now) {
-                    emit(&l);
-                }
-            }
-        }
-        "wake-phrase" => {
-            only(c, &[])?;
-            exactly(c, 0)?;
-            if let Some(p) = wakes::wake_phrase(&c.stdin_text()?) {
-                emit(&p);
-            }
-        }
-        op => return Err(format!("no op {op}")),
-    }
-    Ok(0)
-}
-
 fn bucket_op(c: &Call, conf: &Conf) -> Result<i32, String> {
     only(c, &[])?;
     let rule = conf.rule()?;
@@ -324,17 +296,6 @@ fn waits_op(c: &Call, conf: &Conf) -> Result<i32, String> {
             let [tx] = words(c)?;
             let cwd = c.flag("--cwd").filter(|d| !d.is_empty());
             waits::watched_gate(tx, gates, cwd).iter().for_each(emit);
-        }
-        "resume-killed-gate" => {
-            only(c, &[])?;
-            let [tx] = words(c)?;
-            let time_use = std::fs::read(&conf.time_use);
-            let time_use = time_use.map(|b| String::from_utf8_lossy(&b).into_owned());
-            if let (Some(tx), Ok(f)) = (probes::transcript(tx), time_use) {
-                if let Some((g, at)) = tasks::resume_killed_gate(&tx, &f) {
-                    emit(format!("{g}\t{at}"));
-                }
-            }
         }
         op => return Err(format!("no op {op}")),
     }

@@ -411,25 +411,8 @@ pub fn cut(sha: &str) -> &str {
 
 /// CMD's exit code (128 + the signal that killed it, which is no program's own "no", and 127 when it could not start), stdout and stderr, less the trailing newlines.
 pub fn run(cmd: &mut Command) -> (i32, String, String) {
-    #[cfg(test)]
-    if let Some(r) = scripted(cmd) {
-        return r;
-    }
     let got = crate::output(cmd);
     answer(cmd, got)
-}
-
-/// CMD's answer from the thread's held script (`test_util::calls`), None when it holds none.
-#[cfg(test)]
-fn scripted(cmd: &Command) -> Option<(i32, String, String)> {
-    let program = cmd.get_program().to_string_lossy().into_owned();
-    let args: Vec<String> = cmd
-        .get_args()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
-    let r = crate::test_util::calls::answer(&program, &args)?;
-    let cut = |s: String| s.trim_end_matches('\n').to_string();
-    Some((r.rc, cut(r.out), cut(r.err)))
 }
 
 fn answer(cmd: &Command, got: std::io::Result<std::process::Output>) -> (i32, String, String) {
@@ -452,8 +435,8 @@ fn answer(cmd: &Command, got: std::io::Result<std::process::Output>) -> (i32, St
 /// exit is the answer.
 pub fn piped(cmd: &mut Command, text: &str) -> (i32, String, String) {
     #[cfg(test)]
-    if let Some(r) = scripted(cmd) {
-        return r;
+    if let Some(o) = crate::test_util::calls::ran(cmd) {
+        return answer(cmd, Ok(o));
     }
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
