@@ -5,9 +5,6 @@
 use super::tests::{arr, RULES};
 use super::*;
 
-const PARTIAL: &str = RULES.partial;
-const STALE: f64 = RULES.stale_hours;
-
 /// `r <title> <conclusion> <sha> <minute> [path]`: a completed run, the path its title's first word.
 fn r(title: &str, conclusion: &str, sha: &str, minute: u32) -> String {
     rp(title, conclusion, sha, minute, None)
@@ -42,7 +39,7 @@ fn at(minute: u32) -> i64 {
 
 /// main_state's lines, the newline off the end as bats' `run` leaves it.
 fn ms(rows: &[String]) -> String {
-    main_state(&arr(rows), PARTIAL, STALE)
+    main_state(&arr(rows), RULES.partial, RULES.stale_hours)
         .unwrap()
         .trim_end()
         .to_string()
@@ -198,7 +195,12 @@ fn main_state_passes_over_a_workflow_with_no_run_in_main_stale_hours_before_the_
     );
     assert_eq!(ms(&[undated]), "Multi\tm1\t-\t-");
     // NEGATIVE CONTROL: inside the window the same red reads red
-    let wide = main_state(&arr(&[old, r("Tests", "success", "g1", 1)]), PARTIAL, 200.0).unwrap();
+    let wide = main_state(
+        &arr(&[old, r("Tests", "success", "g1", 1)]),
+        RULES.partial,
+        200.0,
+    )
+    .unwrap();
     assert_eq!(wide.trim_end(), "HD\th1\t-\t-");
 }
 
@@ -256,7 +258,7 @@ fn main_state_a_run_of_part_of_the_suite_neither_clears_nor_raises_a_red_ar_1048
             r("Multi (named)", "failure", "r1", 2),
         ]),
         "^$",
-        STALE,
+        RULES.stale_hours,
     )
     .unwrap();
     assert_eq!(none.trim_end(), "Multi (named)\tr1\tg1\t-");
@@ -278,7 +280,10 @@ fn pr(branch: &str, conclusion: &str, id: u32, minute: u32, event: &str) -> Stri
 }
 
 fn stuck(rows: &[String]) -> String {
-    pr_stuck(&arr(rows), STALE).unwrap().trim_end().to_string()
+    pr_stuck(&arr(rows), RULES.stale_hours)
+        .unwrap()
+        .trim_end()
+        .to_string()
 }
 
 #[test]
