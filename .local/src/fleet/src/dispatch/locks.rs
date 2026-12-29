@@ -17,7 +17,8 @@ use crate::call::{need, say, Call};
 use crate::clock;
 use crate::ere::{word_char, Ere};
 use crate::json::{self, Value};
-use crate::queue::{add::queue_dir, owners};
+use crate::queue::order::{starts_before, Age};
+use crate::queue::{add::queue_dir, lists, owners};
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::os::unix::fs::MetadataExt;
@@ -583,33 +584,49 @@ impl Taken {
         )
     }
 
-    /// The lock the item waits on and who has it, as (slug, key). One with work in flight never waits,
-    /// nor a red, so work that waits on its fix is never stuck behind it.
+    /// The lock the item waits on and who has it, as (slug, key).
     fn held(&self, it: &Value) -> Option<(String, String)> {
+        self.held_by(it, |_| true)
+    }
+
+    /// `held`, of the locks whose holder `counts` lets hold this item.
+    fn held_by(&self, it: &Value, counts: impl Fn(&str) -> bool) -> Option<(String, String)> {
         if never_waits(it) {
             return None;
         }
         let slug = it.at("slug").text();
         lock_keys(it).into_iter().find_map(|k| {
-            let by = self.0.get(&k).filter(|by| **by != slug)?.clone();
-            Some((by, k))
+            let by = self.0.get(&k).filter(|by| **by != slug && counts(by))?;
+            Some((by.clone(), k))
         })
     }
 
-    /// `held`; an item that waits on none takes its own locks.
+    /// `held`; an item that waits on none takes its own locks, but for those another has.
     fn wait(&mut self, it: &Value) -> Option<(String, String)> {
         let held = self.held(it);
-        if held.is_none() && !never_waits(it) {
-            let slug = it.at("slug").text();
-            let keys = lock_keys(it).into_iter();
-            self.0.extend(keys.map(|k| (k, slug.clone())));
+        if held.is_none() && takes_locks(it) {
+            for k in lock_keys(it) {
+                self.0.entry(k).or_insert_with(|| it.at("slug").text());
+            }
         }
         held
     }
 }
 
+/// The tag of an item a person started, which no file lock holds (`promote`'s past_files): the reap would
+/// give its row back without the brief, mode or model it was started with.
+pub(super) const PAST_FILES: &str = "past-files";
+
+/// Whether a queued item takes the locks of the files it names: not one with work in flight, whose own
+/// PR and worktree say what it changes, nor a red.
+fn takes_locks(it: &Value) -> bool {
+    !in_flight(it) && !tagged(it, "red")
+}
+
+/// Whether no lock holds the item: work in flight, a red, so work that waits on its fix is never stuck
+/// behind it, and what a person started.
 fn never_waits(it: &Value) -> bool {
-    in_flight(it) || tagged(it, "red")
+    !takes_locks(it) || tagged(it, PAST_FILES)
 }
 
 /// Whether nothing the queue itself reads holds the item, and it is a session's to run.
@@ -666,59 +683,99 @@ fn put_holds(active: &mut [Value], holders: &[(String, String)], live: &HashSet<
     }
 }
 
+/// The locks taken, and the items that took theirs from the queue with nothing begun.
+struct Line {
+    taken: Taken,
+    queued: HashMap<String, Value>,
+    age: Age,
+}
+
+impl Line {
+    fn of(active: &[Value], holders: &[(String, String)], age: Age) -> Line {
+        let mut taken = Taken::new(holders);
+        let mut queued = HashMap::new();
+        for it in active.iter().filter(|it| startable(it)) {
+            if taken.wait(it).is_none() && !never_waits(it) {
+                queued.insert(it.at("slug").text(), it.clone());
+            }
+        }
+        Line { taken, queued, age }
+    }
+
+    /// The lock a row's item `it` would wait on. One that starts before the queued item that has the file
+    /// waits on nothing: it goes first, and that item back to its own row.
+    fn held(&self, it: &Value) -> Option<(String, String)> {
+        self.taken.held_by(it, |by| {
+            let behind = self.queued.get(by);
+            !behind.is_some_and(|q| starts_before(it, q, &self.age).unwrap_or(false))
+        })
+    }
+}
+
+/// The work a board row's start would queue, as far as its file locks go.
+pub(super) struct Work<'a> {
+    pub project: &'a str,
+    /// The row's id.
+    pub id: &'a str,
+    pub task: &'a str,
+    pub tags: &'a str,
+    pub priority: &'a str,
+}
+
+impl Work<'_> {
+    /// Its item. The asker is not known here, so it claims no place among the human's asks.
+    fn item(&self) -> Value {
+        let text = |s: &str| Value::Str(s.to_string());
+        Value::obj(vec![
+            ("slug", text(self.id)),
+            ("state", text("queued")),
+            ("project", text(self.project)),
+            ("task", text(self.task)),
+            ("tags", text(self.tags)),
+            ("priority", text(self.priority)),
+            ("asker", text("agent")),
+        ])
+    }
+
+    /// Whether it names a file it would change.
+    pub(super) fn names_files(&self) -> bool {
+        !named_paths(&self.item()).is_empty()
+    }
+}
+
 /// The file locks a board row's start would meet: the holders' and those of the items queued to start.
 /// Each read is made once, for the first row that needs it.
 #[derive(Default)]
 pub(super) struct Locks {
     /// None when the queue did not read.
-    taken: OnceCell<Option<Taken>>,
+    line: OnceCell<Option<Line>>,
     /// The rows whose newest item went back to them with a PR or a branch.
     returned: OnceCell<HashSet<String>>,
 }
 
 impl Locks {
-    fn read() -> Option<Taken> {
+    fn read() -> Option<Line> {
         let active = sys::queue_items(&["list", "--json", "--state", "active"])?;
-        Some(Locks::of(&active, &holders(&active)))
+        Some(Line::of(&active, &holders(&active), lists::age()?))
     }
 
-    fn of(active: &[Value], holders: &[(String, String)]) -> Taken {
-        let mut taken = Taken::new(holders);
-        for it in active.iter().filter(|it| startable(it)) {
-            taken.wait(it);
-        }
-        taken
-    }
-
-    /// Why row `id`, whose item would read `task` with `tags`, waits on a file, None when it does not:
-    /// it names none another has, or its start reopens an item with work in flight, which never waits.
-    /// Err when the queue did not read.
-    pub(super) fn wait(
-        &self,
-        project: &str,
-        id: &str,
-        task: &str,
-        tags: &str,
-    ) -> Result<Option<String>, String> {
-        let text = |s: &str| Value::Str(s.to_string());
-        let it = Value::obj(vec![
-            ("slug", text(id)),
-            ("project", text(project)),
-            ("task", text(task)),
-            ("tags", text(tags)),
-        ]);
-        if named_paths(&it).is_empty() {
+    /// Why a row waits on a file, None when it does not: it names none another has, it starts before the
+    /// queued item that has it, or its start reopens an item with work in flight, which never waits. Err
+    /// when the queue did not read.
+    pub(super) fn wait(&self, work: &Work) -> Result<Option<String>, String> {
+        if !work.names_files() {
             return Ok(None);
         }
-        let taken = self.taken.get_or_init(Locks::read);
-        let taken = taken.as_ref().ok_or("the queue did not read")?;
-        let Some((by, key)) = taken.held(&it) else {
+        let line = self.line.get_or_init(Locks::read);
+        let line = line.as_ref().ok_or("the queue did not read")?;
+        let Some((by, key)) = line.held(&work.item()) else {
             return Ok(None);
         };
         let returned = self.returned.get_or_init(|| {
             queue_dir().map_or_else(|_| HashSet::new(), |d| owners::rows_with_returned_work(&d))
         });
-        let own = returned.contains(&format!("{project}:{id}").to_ascii_lowercase());
+        let row = format!("{}:{}", work.project, work.id);
+        let own = returned.contains(&row.to_ascii_lowercase());
         Ok(file_of(&key)
             .filter(|_| !own)
             .map(|path| file_hold(&by, path)))
@@ -1095,6 +1152,8 @@ mod tests {
     }
 
     /// The active queue ar-12064 was filed on: items queued behind another's file with no hold.
+    const AGE: Age = Age { step: 0, now: 0 };
+
     fn locked_queue() -> Vec<Value> {
         let rows = r#"[
             {"slug":"first","task":"edit a/b.rs"},
@@ -1165,7 +1224,7 @@ mod tests {
     #[test]
     fn a_row_waits_on_the_file_its_returned_item_waited_on_until_the_holder_goes() {
         let locks = |holders: &[(String, String)], returned: &[&str]| Locks {
-            taken: OnceCell::from(Some(Locks::of(&locked_queue(), holders))),
+            line: OnceCell::from(Some(Line::of(&locked_queue(), holders, AGE))),
             returned: OnceCell::from(
                 returned
                     .iter()
@@ -1174,8 +1233,14 @@ mod tests {
             ),
         };
         let hc = [("hc-1".to_string(), "p:x/y.rs".to_string())];
-        let wait =
-            |l: &Locks, id: &str, task: &str, tags: &str| l.wait("p", id, task, tags).unwrap();
+        let work = |project, id, task, tags| Work {
+            project,
+            id,
+            task,
+            tags,
+            priority: "medium",
+        };
+        let wait = |l: &Locks, id, task, tags| l.wait(&work("p", id, task, tags)).unwrap();
         let l = locks(&hc, &["p:mine"]);
         let why = Some("file x/y.rs, which hc-1 changes".to_string());
         assert_eq!(wait(&l, "row", "edit x/y.rs", ""), why);
@@ -1185,7 +1250,7 @@ mod tests {
         // none of these: no file, another project's, a red, a shaping, the row of the holder, and one
         // whose returned item has a PR
         assert_eq!(wait(&l, "row", "edit it", ""), None);
-        assert_eq!(l.wait("q", "row", "edit x/y.rs", ""), Ok(None));
+        assert_eq!(l.wait(&work("q", "row", "edit x/y.rs", "")), Ok(None));
         assert_eq!(wait(&l, "row", "edit x/y.rs", "red alert"), None);
         assert_eq!(wait(&l, "row", "edit x/y.rs", "shaping"), None);
         assert_eq!(wait(&l, "hc-1", "edit x/y.rs", ""), None);
@@ -1197,11 +1262,67 @@ mod tests {
         assert_eq!(wait(&locks(&[], &[]), "row", "edit z/w.rs", ""), None);
         // an unread queue is an error, but only for a row that names a file
         let unread = Locks {
-            taken: OnceCell::from(None),
+            line: OnceCell::from(None),
             ..Locks::default()
         };
-        assert!(unread.wait("p", "row", "edit x/y.rs", "").is_err());
-        assert_eq!(unread.wait("p", "row", "edit it", ""), Ok(None));
+        assert!(unread.wait(&work("p", "row", "edit x/y.rs", "")).is_err());
+        assert_eq!(unread.wait(&work("p", "row", "edit it", "")), Ok(None));
+    }
+
+    #[test]
+    fn a_row_that_starts_first_passes_a_queued_holder_but_no_begun_one() {
+        let mut queue = item(
+            r#"[{"slug":"low","task":"edit a/b.rs","priority":"low"},
+                {"slug":"mine","task":"edit c/d.rs","priority":"low","tags":"past-files"}]"#,
+        )
+        .items()
+        .to_vec();
+        for it in &mut queue {
+            it.put("state", Value::Str("queued".into()));
+            it.put("project", Value::Str("p".into()));
+        }
+        let hc = [("hc-1".to_string(), "p:x/y.rs".to_string())];
+        let locks = Locks {
+            line: OnceCell::from(Some(Line::of(&queue, &hc, AGE))),
+            returned: OnceCell::from(HashSet::new()),
+        };
+        let wait = |task, priority| {
+            let work = Work {
+                project: "p",
+                id: "row",
+                task,
+                tags: "",
+                priority,
+            };
+            locks.wait(&work).unwrap()
+        };
+        assert_eq!(wait("edit a/b.rs", "urgent"), None);
+        assert_eq!(wait("edit a/b.rs", "medium"), None);
+        // its equal was queued first, a person's start is not returned, and hc-1 has begun
+        assert!(wait("edit a/b.rs", "low").is_some());
+        assert!(wait("edit c/d.rs", "urgent").is_some());
+        assert!(wait("edit x/y.rs", "urgent").is_some());
+    }
+
+    #[test]
+    fn what_a_person_started_waits_on_no_file_and_still_has_its_own() {
+        let mut active = item(
+            r#"[{"slug":"mine","task":"edit x/y.rs and a/b.rs","tags":"past-files"},
+                {"slug":"next","task":"edit a/b.rs"}]"#,
+        )
+        .items()
+        .to_vec();
+        for it in &mut active {
+            it.put("state", Value::Str("queued".into()));
+            it.put("project", Value::Str("p".into()));
+        }
+        let hc = [("hc-1".to_string(), "p:x/y.rs".to_string())];
+        put_holds(&mut active, &hc, &HashSet::new());
+        let next = (
+            "next".to_string(),
+            "file a/b.rs, which mine changes".to_string(),
+        );
+        assert_eq!(holds_of(&active), [next]);
     }
 
     #[test]

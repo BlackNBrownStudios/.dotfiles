@@ -35,6 +35,8 @@ load 'common'
   assert_success
   grep -q "reap: held item later returned to its board row (held until $far)" "$FLEET_DISPATCH_JOURNAL" || fail "no journal line for the at: return"
   grep -q "tag --add at/.* gm-2" "$NOTES_FIXTURE/calls.log" || fail "the at: row was not gated #at/"
+  # by their absence first: the fail-before check reads a missing done file as a missing piece
+  for s in later soon owned; do [ -z "$(qitem queued "$s")" ] || fail "$s stayed in the queue"; done
   for s in later soon owned; do assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-"$s".md)" end_reason)" returned; done
   for s in norow redi step shared; do [ -n "$(qitem queued "$s")" ] || fail "$s left the queue"; done
 }

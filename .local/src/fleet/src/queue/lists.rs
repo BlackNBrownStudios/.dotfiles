@@ -77,6 +77,15 @@ pub(super) fn env() -> Result<Env, i32> {
     })
 }
 
+/// The aging clock a listing orders by, None when the env was refused.
+pub(crate) fn age() -> Option<super::order::Age> {
+    let env = env().ok()?;
+    Some(super::order::Age {
+        step: env.age_step.parse().ok()?,
+        now: env.age_now.unwrap_or_else(clock::now),
+    })
+}
+
 /// `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$`.
 fn is_minute(s: &str) -> bool {
     s.len() == 16

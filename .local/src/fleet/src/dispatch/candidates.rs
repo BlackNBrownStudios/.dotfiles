@@ -8,7 +8,7 @@
 //! idle-repos CLASSES                          `repo TAB pool` per repo whose CI runs on an idle pool (row-facts.sh)
 //! suggest                                     suggest.rs
 
-use super::locks::Locks;
+use super::locks::{Locks, Work};
 use super::op::{lines, Ops};
 use super::pace::has_tag;
 use super::promote_tags::{row_item_tags, row_task, with_brief};
@@ -868,14 +868,19 @@ impl<'a> Pass<'a> {
         }
         let off = self.off(l, row);
         let mut gate_wait = self.gates.wait(&x.gates, row.key);
-        if off.is_empty() && gate_wait.is_empty() && !x.plan {
-            gate_wait = self.file_wait(p.b.project, row, x);
-        }
-        if !(off.is_empty() && gate_wait.is_empty()) && !self.suggest {
+        let mut free = off.is_empty() && gate_wait.is_empty();
+        if !free && !self.suggest {
             return None;
         }
         let f = self.facts(l, lane, row, x.details());
         if self.is_held(p.b.project, lane, row.key, &f) {
+            return None;
+        }
+        if free {
+            gate_wait = self.file_wait(p.b.project, row, x, &f.priority);
+            free = gate_wait.is_empty();
+        }
+        if !free && !self.suggest {
             return None;
         }
         let taker = self.taker(p, row, &f)?;
@@ -889,12 +894,21 @@ impl<'a> Pass<'a> {
         Some(self.open_object(l, p, row, open))
     }
 
-    /// The file lock the row's start would meet (promote's past_files), empty for none. A queue that did
-    /// not read adds none here: the promote reads it again and refuses.
-    fn file_wait(&self, project: &str, row: &Row, x: &Extra) -> String {
+    /// The file lock the row's start would meet (promote's past_files), empty for none, as for a plan row.
+    /// A queue that did not read adds none here: the promote reads it again and refuses.
+    fn file_wait(&self, project: &str, row: &Row, x: &Extra, priority: &str) -> String {
+        if x.plan || crate::links_rules::row_plan(&x.brief).is_some() {
+            return String::new();
+        }
         let task = with_brief(&row_task(row.text), &x.brief);
         let tags = row_item_tags("", row.text, &task);
-        let wait = self.locks.wait(project, row.key, &task, &tags);
+        let wait = self.locks.wait(&Work {
+            project,
+            id: row.key,
+            task: &task,
+            tags: &tags,
+            priority,
+        });
         wait.ok()
             .flatten()
             .map_or_else(String::new, |why| format!("waits on {why}"))
