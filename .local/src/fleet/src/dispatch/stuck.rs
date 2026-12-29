@@ -23,6 +23,7 @@ use crate::queue::asks;
 use crate::queue::asktool::Post;
 use crate::queue::story::project_board;
 use agent_core::asks::root;
+use agent_core::lines::one_line;
 
 pub(crate) const OPS: &Ops = &[
     ("reap-stuck", &["--reason", "--title"], 2, |c| {
@@ -179,11 +180,6 @@ fn write_mark(file: &std::path::Path, m: &Mark, title: &str) -> std::io::Result<
     }
     let filed = u8::from(m.filed);
     std::fs::write(file, format!("{} {filed}\n{title}\n", m.first))
-}
-
-/// `s` with every run of whitespace, newlines included, one space.
-fn one_line(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// A stuck marker as this pass reads it.
@@ -439,7 +435,6 @@ mod tests {
             fresh: true,
         };
         assert_eq!(Mark::judge("", T, true, 500), fresh);
-        assert_eq!(one_line("refused:\n  two\tlines\n"), "refused: two lines");
         assert_eq!(
             Mark::judge("100 1\nchore(review): other\n", T, true, 500),
             fresh
