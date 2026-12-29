@@ -11,10 +11,10 @@ use std::path::{Path, PathBuf};
 /// A record older than this is not the board as it is, so its groups are not shown.
 /// measured: the gap between two dispatch passes over 12 days to 2026-12-29, 699 gaps: median 15
 /// minutes, p99 47.8.
-const STALE_SECS: i64 = 60 * 60;
+const STALE_SECS: i64 = 60 * 60; // mechanism: set by the measured pass gap, no operator choice
 
 /// How many scheduled rows [`Sorted::next`] names.
-const NEXT: usize = 5;
+const NEXT: usize = 5; // mechanism: the lines a dropdown has room for, no operator choice
 
 /// The groups a count tells apart, as the record and a row's `group` name them.
 pub const STARTED: &str = "started";

@@ -102,7 +102,7 @@ zeta$(sp 24)<span color=\"$D\">parked</span> 1/10 due 11-22
 ship$(sp 24)<span color=\"$R\">late</span> no window
 Not running: done, base</tt>
 
-<b>Board</b>  0 agent rows not started, 0 human
+<b>Board</b>  0 open agent rows, 0 not started; 0 human
 <tt>  ready$(sp 14)0
   blocked$(sp 12)0
   scheduled$(sp 10)0
@@ -240,7 +240,7 @@ Not running: done, base</tt>
   run "$MODULE"
   assert_equal "$(text)" "$ICON $(counts 0 79 18 90)"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
-  assert_line "<b>Board</b>  99 agent rows not started, 90 human"
+  assert_line "<b>Board</b>  182 open agent rows, 99 not started; 90 human"
   assert_line "<tt>  ready$(sp 14)0"
   assert_line "  blocked$(sp 11)79"
   assert_line "      53  waiting on your answer"
@@ -276,7 +276,7 @@ Not running: done, base</tt>
   run "$MODULE"
   assert_equal "$(text)" "$ICON $(counts "$q" "$q" "$q" 90)"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
-  assert_line "<b>Board</b>  99 agent rows not started, 90 human"
+  assert_line "<b>Board</b>  182 open agent rows, 99 not started; 90 human"
   assert_line "<tt>  ready$(sp 14)?"
   assert_line "  <span color=\"$Y\">dispatch last sorted the rows 3h ago</span>"
   # A hub that predates the count sends no `board`.
@@ -289,7 +289,7 @@ Not running: done, base</tt>
   run "$MODULE"
   assert_equal "$(text)" "$ICON $(counts "$q" "$q" "$q" "$q")"
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
-  assert_line "<b>Board</b>  ? agent rows not started, ? human"
+  assert_line "<b>Board</b>  ? open agent rows, ? not started; ? human"
   refute_output --partial "ORG"
   refute_output --partial "7d:"
 }

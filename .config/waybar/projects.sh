@@ -98,7 +98,7 @@ sprints="$(jq -r --arg g "$C_GRN" --arg y "$C_YEL" --arg r "$C_RED" --arg d "$C_
 read -r flying total errors ready blocked scheduled human < <(jq -r '[(.figures.projects_in_flight // "-"), (.figures.projects_headline // "-"),
   (.errors | length), (.board.sorted | .ready // "-", .blocked // "-", .scheduled // "-"), (.board_human // "-")] | @tsv' <<< "$raw")
 
-# The Board block: the agent rows not started and the human rows, then each group with its count: why
+# The Board block: the open agent rows (what the OPEN columns add up to), how many are not started, and the human rows, then each group with its count: why
 # the blocked rows are, and the scheduled rows that start soonest; each org's open agent and human
 # rows; the board's 7-day flow in points, amber when it grew (left out when no day-log record carries
 # points); then one row per project with open agent rows, the most first, with its 7-day net
@@ -107,7 +107,7 @@ boardblock="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
   def n: if . == null then "?" else tostring end;
   def cut($n): if length > $n then .[:$n - 3] + "..." else . end;
   def line($name; $v): "  " + ($name | pad(16)) + ($v | n | lpad(4));
-  "<b>Board</b>  \(.board.not_started | n) agent rows not started, \(.board_human | n) human",
+  "<b>Board</b>  \(.board | if . == null then null else .started + .not_started end | n) open agent rows, \(.board.not_started | n) not started; \(.board_human | n) human",
   (.board.sorted as $s | "<tt>" + ([
       line("ready"; $s.ready),
       line("blocked"; $s.blocked),
