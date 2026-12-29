@@ -28,9 +28,9 @@ use super::pace::cluster_item;
 use super::route::Placer;
 use super::runnow::runs_now;
 use super::startrows::item_units;
-use super::sys;
 use crate::call::{need, Call};
 use crate::json::{self, Value};
+use crate::var;
 use std::io::Write;
 
 /// What holds one item, as item_skip and the held line name it.
@@ -325,7 +325,7 @@ fn pick_op(c: &Call) -> Result<i32, String> {
         now: int(c, "--now")?,
         fresh_h,
         floor: need(c, "--floor")?,
-        cluster_projects: sys::var("DISPATCH_CLUSTER_PROJECTS").unwrap_or_default(),
+        cluster_projects: var("DISPATCH_CLUSTER_PROJECTS"),
         cluster: String::new(),
     };
     let mut p = Placer::load(c)?;
