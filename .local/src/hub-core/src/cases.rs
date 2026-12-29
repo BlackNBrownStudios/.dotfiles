@@ -35,6 +35,9 @@ use serde_json::Value;
 
 use crate::display::{Notes, Shown};
 use crate::junit::{self, PickRun};
+use turns::{Turn, Turns};
+
+mod turns;
 
 /// The ledger's columns, in order. A reader skips lines that start with `#`.
 pub const COLUMNS: &[&str] = &[
@@ -688,60 +691,41 @@ impl Report {
     }
 }
 
-/// Drops a run's none mark: its repo's globs were corrected and it has results.
-fn drop_none(root: &Path, run: &PickRun) {
-    let mark = format!("{}.{NONE_EXT}", stem(run));
-    let _ = std::fs::remove_file(repo_dir(root, &run.repo).join(mark));
-}
-
-/// Whether a pass asks for its next run.
-#[derive(PartialEq)]
-enum Turn {
-    Ask,
-    /// Its owner's budget is spent.
-    Skip,
-    Capped,
-    OutOfTime,
-}
-
-/// What a pass has spent so far, against its limits.
-struct Turns {
-    cap: usize,
-    until: Option<std::time::Instant>,
-    asked: usize,
-    spent: Vec<String>,
-}
-
-impl Turns {
-    fn new(opts: &Opts) -> Turns {
-        Turns {
-            cap: opts.cap,
-            until: opts.until,
-            asked: 0,
-            spent: vec![],
-        }
+/// Writes what a run's results came to, its rows or its mark, and counts it.
+fn record(
+    root: &Path,
+    run: &PickRun,
+    outcome: Outcome,
+    now: i64,
+    rep: &mut Report,
+) -> Result<(), String> {
+    let tag = format!("{} run {}", run.repo, run.id);
+    if !matches!(outcome, Outcome::None) {
+        // a none mark whose globs were corrected
+        let mark = format!("{}.{NONE_EXT}", stem(run));
+        let _ = std::fs::remove_file(repo_dir(root, &run.repo).join(mark));
     }
-
-    fn owner(run: &PickRun) -> &str {
-        run.repo.split('/').next().unwrap_or_default()
-    }
-
-    fn next(&mut self, run: &PickRun) -> Turn {
-        if run.store.is_none() && self.spent.iter().any(|o| o == Self::owner(run)) {
-            return Turn::Skip;
+    match outcome {
+        Outcome::Rows(rows, left) => {
+            let rows = without_earlier_attempts(root, run, rows);
+            rep.ingested += 1;
+            rep.rows += rows.len();
+            rep.left += left.cases + left.files;
+            write_rows(root, run, &rows)
         }
-        if self.asked == self.cap {
-            return Turn::Capped;
+        Outcome::Infra(why) => {
+            rep.infra.push(Shown::note_kept(&format!("{tag}: {why}")));
+            write_mark(root, run, "infra", &why)
         }
-        if self.until.is_some_and(|t| std::time::Instant::now() >= t) {
-            return Turn::OutOfTime;
+        Outcome::Refused(why) => {
+            rep.refused.push(Shown::note_kept(&format!("{tag}: {why}")));
+            write_mark(root, run, "refused", &why)
         }
-        self.asked += 1;
-        Turn::Ask
-    }
-
-    fn deferred(&mut self, run: &PickRun) {
-        self.spent.push(Self::owner(run).to_string());
+        Outcome::None if run.store.is_none() || now - run.started >= NONE_SETTLE_SECS => {
+            rep.none += 1;
+            write_mark(root, run, NONE_EXT, &none_why(run))
+        }
+        Outcome::None => Ok(()),
     }
 }
 
@@ -807,32 +791,7 @@ pub fn ingest(
         let outcome = dir
             .as_deref()
             .map_or(Outcome::None, |d| load_run(d, &run, bundle));
-        if !matches!(outcome, Outcome::None) {
-            drop_none(root, &run);
-        }
-        let wrote = match outcome {
-            Outcome::Rows(rows, left) => {
-                let rows = without_earlier_attempts(root, &run, rows);
-                rep.ingested += 1;
-                rep.rows += rows.len();
-                rep.left += left.cases + left.files;
-                write_rows(root, &run, &rows)
-            }
-            Outcome::Infra(why) => {
-                rep.infra.push(Shown::note_kept(&format!("{tag}: {why}")));
-                write_mark(root, &run, "infra", &why)
-            }
-            Outcome::Refused(why) => {
-                rep.refused.push(Shown::note_kept(&format!("{tag}: {why}")));
-                write_mark(root, &run, "refused", &why)
-            }
-            Outcome::None if run.store.is_none() || now - run.started >= NONE_SETTLE_SECS => {
-                rep.none += 1;
-                write_mark(root, &run, NONE_EXT, &none_why(&run))
-            }
-            Outcome::None => Ok(()),
-        };
-        if let Err(e) = wrote {
+        if let Err(e) = record(root, &run, outcome, now, &mut rep) {
             rep.errors.note(format!("{tag}: {e}"));
         }
     }
