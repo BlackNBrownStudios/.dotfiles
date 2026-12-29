@@ -495,6 +495,42 @@ MD
   assert_output --partial 'no checkout'
 }
 
+@test "changelog: a project with no release tag reads its shipped board versions, and a failed read is an error" {
+  notes_stub '{}'
+  cat > "$SANDBOX/roadmap.json" <<'EOF'
+[{"version": "v0.3.0", "state": "current", "rows": []},
+ {"version": "v0.2.0", "state": "shipped", "rows": [
+   {"kind": "feat", "title": "a tab", "state": "done", "prs": ["me/app#7"]},
+   {"kind": "check", "title": "a watch", "state": "done", "prs": ["me/app#8"]}]},
+ {"version": "v0.1.0", "state": "shipped", "rows": []}]
+EOF
+  run cl web
+  assert_success
+  assert_equal "$(jq -c '[.tag, .prev, .at, .source, .range, .tags]' <<<"$output")" \
+    '["v0.2.0","v0.1.0",null,"board rows","v0.1.0..v0.2.0",["v0.2.0","v0.1.0"]]'
+  assert_equal "$(jq -r .text <<<"$output")" $'### Features (1)\n\n- a tab (app#7)\n\nNot listed: 1 check.'
+  run "$RS" changelog --list web
+  assert_output $'v0.2.0\nv0.1.0'
+  # The open version has shipped nothing yet.
+  run "$RS" changelog web v0.3.0
+  assert_failure 2
+  assert_output --partial 'v0.3.0 is not a shipped version of web'
+  NOTES_FAIL=1 run "$RS" changelog web
+  assert_failure 2
+  assert_output --partial 'its board was not read'
+  # Negative control: a declared tagGlob that matches nothing is a checkout behind, never the board.
+  jq '.trackers.web.tagGlob = "web-v*"' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
+  run "$RS" changelog web
+  assert_failure 2
+  assert_output --partial 'web has no release tags though it declares them'
+  jq 'del(.trackers.web.tagGlob)' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
+  # Negative control: one release tag, and the board is not read at all.
+  ship "first (#1)" web-v1.0.0
+  NOTES_FAIL=1 run cl web
+  assert_success
+  assert_equal "$(jq -c '[.tag, .source]' <<<"$output")" '["web-v1.0.0","merged PRs"]'
+}
+
 @test "changelog: text mode names the range and where it came from; --list names the tags" {
   ship "first (#1)" web-v1.0.0
   ship "second (#2)" web-v1.1.0

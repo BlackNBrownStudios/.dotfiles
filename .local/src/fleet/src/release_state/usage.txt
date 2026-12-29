@@ -9,7 +9,9 @@
   release-state changelog [--json|--list] <project> [tag]
                                         what a tag shipped (default: the newest release): its
                                         CHANGELOG.md section, else the merged PRs since the
-                                        release before it; --list names every tag to pick from
+                                        release before it; a project with no release tag reads
+                                        its shipped board versions, the closed rows that name a
+                                        PR; --list names every tag or version to pick from
   release-state merged [--days N] <project>
                                         the PRs merged on the project's branch in the last N days
                                         (default 7), one "#N subject" a line, newest first

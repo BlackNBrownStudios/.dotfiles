@@ -791,11 +791,8 @@ pub fn write_json(path: &Path, doc: &Value) -> Result<(), String> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
-    let mut part = path.file_name().unwrap_or_default().to_os_string();
-    part.push(".part");
-    let part = path.with_file_name(part);
-    std::fs::write(&part, format!("{doc}\n")).map_err(|e| format!("{}: {e}", part.display()))?;
-    std::fs::rename(&part, path).map_err(|e| format!("{}: {e}", path.display()))
+    agent_core::files::replace(path, format!("{doc}\n"))
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// The cases with flake evidence or a break, worst first: verdict, cause, counts, name.

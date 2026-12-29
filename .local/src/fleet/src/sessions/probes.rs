@@ -53,7 +53,7 @@ impl Snap {
         let (p, c) = take();
         if !prefix.is_empty() {
             for (text, ext) in [(&p, "ppid"), (&c, "cwd")] {
-                git::land(Path::new(&format!("{prefix}.{ext}")), text);
+                let _ = agent_core::files::replace(Path::new(&format!("{prefix}.{ext}")), text);
             }
         }
         Snap::parse(&p, &c)

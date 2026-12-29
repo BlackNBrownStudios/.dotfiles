@@ -196,6 +196,22 @@ _gr_glob() {
   done
 }
 
+# git_checkout <dir> - whether <dir> is a checkout of its own, which every read here needs: its
+# .git is a directory, or a submodule's file naming its git dir under the parent's .git/modules/.
+# A worktree's .git file names .git/worktrees/ and is none. fleet's release_state::tags::has_git
+# is the same rule in Rust.
+git_checkout() {
+  [ -n "${1:-}" ] || return 1
+  [ ! -d "$1/.git" ] || return 0
+  local line=""
+  [ -f "$1/.git" ] && { IFS= read -r line < "$1/.git" || [ -n "$line" ]; } || return 1
+  case "$line" in
+    */worktrees/*) return 1 ;;
+    "gitdir: "*.git/modules/*) return 0 ;;
+  esac
+  return 1
+}
+
 # git_latest_tag <repo> <name> [glob] - the CURRENT RELEASE tag, highest
 # version wins.
 #
@@ -216,7 +232,7 @@ _gr_glob() {
 # worse than the empty string it asked for.
 git_latest_tag() {
   local repo="$1" name="$2" glob="${3:-}" g=""
-  [ -n "$repo" ] && [ -d "$repo/.git" ] && command -v git >/dev/null 2>&1 || return 0
+  [ -n "$repo" ] && git_checkout "$repo" && command -v git >/dev/null 2>&1 || return 0
 
   g=$(_gr_glob "$repo" "$name" 0 "$glob")
   if [ -n "$g" ]; then
@@ -254,7 +270,7 @@ git_latest_tag() {
 # dangerous.
 git_product_tag() {
   local repo="$1" product="$2" glob="${3:-}" g=""
-  [ -n "$repo" ] && [ -n "$product" ] && [ -d "$repo/.git" ] \
+  [ -n "$repo" ] && [ -n "$product" ] && git_checkout "$repo" \
     && command -v git >/dev/null 2>&1 || return 0
   g=$(_gr_glob "$repo" "$product" 1 "$glob")
   [ -n "$g" ] && _gr_highest "$repo" "$g"
@@ -275,7 +291,7 @@ git_product_tag() {
 # only: `v1.13.0-rc1` is not `v1.13.0` shipping.
 git_tag_for_version() {
   local repo="$1" product="$2" version="$3" glob t
-  [ -n "$repo" ] && [ -n "$product" ] && [ -n "$version" ] && [ -d "$repo/.git" ] \
+  [ -n "$repo" ] && [ -n "$product" ] && [ -n "$version" ] && git_checkout "$repo" \
     && command -v git >/dev/null 2>&1 || return 0
   if [ -n "${4:-}" ]; then
     _gr_pats "$4"
@@ -308,7 +324,7 @@ git_tag_for_version() {
 # because the output is read as "what a human would call a change".
 git_shipping_next() {
   local repo="$1" tag="$2" branch="$3" pf="${4:-}" limit="${5:-6}" ref
-  [ -n "$repo" ] && [ -d "$repo/.git" ] && [ -n "$tag" ] && command -v git >/dev/null 2>&1 || return 0
+  [ -n "$repo" ] && git_checkout "$repo" && [ -n "$tag" ] && command -v git >/dev/null 2>&1 || return 0
 
   ref="origin/$branch"
   git -C "$repo" rev-parse --verify -q "$ref" >/dev/null 2>&1 || ref="$branch"
@@ -336,7 +352,7 @@ _gr_subjects() {
 # <scoped> is _gr_glob's: 0 for a project that is its repo, 1 for a product in a monorepo.
 git_tags() {
   local repo="$1" name="$2" scoped="$3" glob="${4:-}" g
-  [ -n "$repo" ] && [ -d "$repo/.git" ] && command -v git >/dev/null 2>&1 || return 0
+  [ -n "$repo" ] && git_checkout "$repo" && command -v git >/dev/null 2>&1 || return 0
   g=$(_gr_glob "$repo" "$name" "$scoped" "$glob")
   [ -n "$g" ] || return 0
   _gr_pats "$g"
@@ -349,7 +365,7 @@ git_tags() {
 # for-each-ref, not one git_tag_date per tag, since a family can hold a hundred tags.
 git_tags_since() {
   local repo="$1" name="$2" scoped="$3" glob="${4:-}" since="$5" g t d
-  [ -n "$repo" ] && [ -d "$repo/.git" ] && [ -n "$since" ] && command -v git >/dev/null 2>&1 || return 0
+  [ -n "$repo" ] && git_checkout "$repo" && [ -n "$since" ] && command -v git >/dev/null 2>&1 || return 0
   g=$(_gr_glob "$repo" "$name" "$scoped" "$glob")
   [ -n "$g" ] || return 0
   _gr_pats "$g"
@@ -362,7 +378,7 @@ git_tags_since() {
 # lightweight tag's commit date), in the tag's own timezone,
 # YYYY-MM-DD, or "". git formats it, so no platform `date` is involved.
 git_tag_date() {
-  [ -n "$1" ] && [ -d "$1/.git" ] && [ -n "$2" ] && command -v git >/dev/null 2>&1 || return 0
+  [ -n "$1" ] && git_checkout "$1" && [ -n "$2" ] && command -v git >/dev/null 2>&1 || return 0
   git -C "$1" for-each-ref --count=1 --format='%(creatordate:short)' "refs/tags/$2" 2>/dev/null || true
 }
 
@@ -376,7 +392,7 @@ git_tag_date() {
 # app's surface from listing another app's PRs.
 git_open_prs() {
   local repo="$1" filt="${2:-}" limit="${3:-4}" name
-  [ -n "$repo" ] && [ -d "$repo/.git" ] || return 0
+  [ -n "$repo" ] && git_checkout "$repo" || return 0
   command -v jq >/dev/null 2>&1 || return 0
   name=$(origin_store_name "$repo") || return 0
   # bounded: a number, flag or timestamp
