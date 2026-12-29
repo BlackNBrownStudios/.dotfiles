@@ -64,7 +64,7 @@ pub fn record_answer(
         let ask = read(file)?;
         let open = match by {
             "judge" | "agent" => ask.get("status") == "pending",
-            "hold" => ask.routed(),
+            "hold" => ask.routed() || ask.row_wait().is_some(),
             _ => true,
         };
         if open {

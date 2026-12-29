@@ -85,6 +85,15 @@ pub fn ask_row_open(notes: &Path, id: &str) -> bool {
     open_row_has(notes, &|t| t.contains(&needle))
 }
 
+/// True while the board row `id` (its `id:<code>-<n>` marker) is open on a sheet: what an ask that
+/// waits on that row (`waits_row:`) reads, so the row's close answers it.
+pub fn board_row_open(notes: &Path, id: &str) -> bool {
+    find_open_row(notes, &|head, t| {
+        (head == t && row_id(head).as_deref() == Some(id)).then_some(())
+    })
+    .is_some()
+}
+
 /// The lead of the agent board row agent-ask's delivery files for an answer nobody is left to act on.
 pub const ANSWER_ROW_LEAD: &str = "chore(ask): ";
 
@@ -163,6 +172,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&n);
         std::fs::create_dir_all(n.join("lab/projects/current/demo")).unwrap();
         n
+    }
+
+    #[test]
+    fn a_board_row_is_open_by_its_own_id_until_ticked() {
+        let n = tree("board-row");
+        let sheet = n.join("lab/projects/current/demo/README.md");
+        let row = |mark: &str| {
+            format!("- [{mark}] run(deploy): add the key #owner/human <!-- id:ar-8847 filed:2026-12-10 -->\n  was: see ar-9 <!-- id:ar-9 -->\n")
+        };
+        std::fs::write(&sheet, row(" ")).unwrap();
+        assert!(board_row_open(&n, "ar-8847"));
+        // Negative controls: a prefix is not the id, a was: line's marker is no row of its own, a ticked row is closed.
+        assert!(!board_row_open(&n, "ar-884"));
+        assert!(!board_row_open(&n, "ar-9"));
+        std::fs::write(&sheet, row("x")).unwrap();
+        assert!(!board_row_open(&n, "ar-8847"));
     }
 
     #[test]

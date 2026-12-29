@@ -121,6 +121,15 @@ impl Ask {
         self.get("status") == "cancelled" && !self.get("routed_row").is_empty()
     }
 
+    /// The board row a pending ask waits on and the option its close answers (`waits_row:` and
+    /// `waits_option:`, set at post when one option's note names one open row): the row's close
+    /// answers it (ask::answer in the fleet crate). None for any other ask.
+    pub fn row_wait(&self) -> Option<(&str, &str)> {
+        let (row, opt) = (self.get("waits_row"), self.get("waits_option"));
+        (self.get("status") == "pending" && !row.is_empty() && !opt.is_empty())
+            .then_some((row, opt))
+    }
+
     /// The answer delivery runs: a human's given beside the judge's or a hold's
     /// (`delivery_answer`), else the ask's own `answer:`.
     pub fn delivered_answer(&self) -> &str {

@@ -264,16 +264,24 @@ pub fn sweep(env: &Env, scope: &str) -> Out {
     (out, 0)
 }
 
-/// Answer each routed ask whose sheet row is closed, as the close does: `done`, delivered, so its
-/// resume runs. One cancelled after it was routed is left, as `answer::released` refuses it.
+/// Answer each ask whose row is closed, as the close does, delivered so its resume runs: a routed
+/// ask `done` once its sheet row closes, and a pending ask waiting on a board row (`waits_row:`)
+/// its waiting option once that row closes (ar-12069). One cancelled after it was routed is left,
+/// as `answer::released` refuses it.
 pub fn settle_released(env: &Env) {
+    settle_released_at(env, &agent_core::sheet_rows::notes_dir());
+}
+
+/// `settle_released`, reading the sheets under `notes`.
+fn settle_released_at(env: &Env, notes: &Path) {
     for (_, a) in all_files(env, Scope::All) {
-        if !a.routed() || !a.get("routed_cancelled").is_empty() {
+        let routed = a.routed() && a.get("routed_cancelled").is_empty();
+        if !routed && a.row_wait().is_none() {
             continue;
         }
-        let (id, row) = (a.get("id"), a.get("routed_row"));
-        if answer::released(env, id).is_ok() {
-            eprintln!("agent-ask: {id} answered done: its sheet row of ask {row} is closed");
+        let id = a.get("id");
+        if let Ok(said) = answer::released_at(env, id, notes) {
+            eprintln!("agent-ask: {said}");
         }
     }
 }
@@ -1389,6 +1397,60 @@ mod tests {
         assert_eq!(park_days("high=2 normal=5", "low"), "5");
         assert_eq!(park_days("high=2", "low"), "7");
         assert_eq!(park_days("", ""), "7");
+    }
+
+    /// F465ZV's shape (ar-12069): an ask whose option waits on board row ar-8847 is answered that
+    /// option, once, by the due pass after the row closes; never while it stands or the sheets are
+    /// unreadable, and never over the human's own answer.
+    #[test]
+    fn closing_the_row_an_ask_waits_on_answers_its_waiting_option_once() {
+        use crate::test_util::{write, Scratch};
+        let s = Scratch::new("row-wait-settle");
+        let notes = s.0.join("notes");
+        let sheet = notes.join("lab/projects/current/agent-runtime/README.md");
+        let row = |mark: &str| {
+            format!("- [{mark}] run(deploy): run the deploy-key script #owner/human <!-- id:ar-8847 -->\n")
+        };
+        write(&sheet, &row(" "));
+        let ask = |id: &str, status: &str| {
+            write(
+                &s.0.join(format!("asks/demo/{id}.md")),
+                &format!("id: {id}\nproject: demo\nstatus: {status}\nquestion: Land #67 once you add its deploy key, or close it?\noptions: land|close\noption_notes: land #67 after you run the deploy-key script (row ar-8847)|close #67\nanswer: {}\nanswered_at:\nanswered_by:\nwaits_row: ar-8847\nwaits_option: land\n", if status == "pending" { "" } else { "close" }),
+            );
+        };
+        ask("F4", "pending");
+        ask("H1", "answered");
+        let env = Env::for_test(s.0.join("asks"), &[]);
+        let read = |id: &str| env.ask(&s.0.join(format!("asks/demo/{id}.md")));
+        // The row stands: nothing is answered.
+        settle_released_at(&env, &notes);
+        assert_eq!(read("F4").get("status"), "pending");
+        // Sheets that cannot be read are no closed row.
+        write(&sheet, &row("x"));
+        settle_released_at(&env, &s.0.join("gone"));
+        assert_eq!(read("F4").get("status"), "pending");
+        // The row closed: answered land by hold, its delivery queued.
+        settle_released_at(&env, &notes);
+        let a = read("F4");
+        assert_eq!(
+            [
+                a.get("status"),
+                a.get("answer"),
+                a.get("answered_by"),
+                a.get("delivery")
+            ],
+            ["answered", "land", "hold", "queued"]
+        );
+        assert_eq!(
+            a.get("answer_note"),
+            "row ar-8847 is closed, so land goes ahead"
+        );
+        // A second pass answers nothing more, and the human's own answer stands.
+        let at = a.get("answered_at").to_string();
+        settle_released_at(&env, &notes);
+        assert_eq!(read("F4").get("answered_at"), at);
+        let h = read("H1");
+        assert_eq!([h.get("answer"), h.get("answered_by")], ["close", ""]);
     }
 
     /// An env over a scratch store holding pending ask `id` in `demo`, PARK_DAYS from `conf`.
