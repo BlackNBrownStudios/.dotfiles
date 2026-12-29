@@ -487,3 +487,4 @@ ladder_counts() {
 
 # ladder_open_why <harness> -> why the harness takes no more ladder rows, rc 1, or nothing (`store ladder-open`, source_gate.rs).
 ladder_open_why() { trainee_store ladder-open "$1"; }
+# Rust or bash: Rust, `src/dispatch/`; its ladder verbs went in hamster P220, the ladder gates it shares with a direct run moved here to go with it | carried by: ar-8101 (P27), hamster P225 | system: dispatch

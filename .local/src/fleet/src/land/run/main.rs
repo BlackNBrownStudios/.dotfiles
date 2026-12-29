@@ -150,7 +150,6 @@ impl Land {
             canon_seen: HashMap::new(),
             row: None,
             part_row: None,
-            land_phases: Vec::new(),
         }
     }
 
@@ -199,7 +198,6 @@ impl Land {
         self.set_row();
         self.hand_plan();
         self.check_plan()?;
-        self.landed_phases();
         if self.c.of("state") == "done" {
             let item = &self.c.item;
             if self.c.partial {

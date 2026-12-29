@@ -53,3 +53,4 @@ log "Building & installing (a few minutes)..."
 makepkg -sif --noconfirm --nocheck
 
 log "Done. Verify: sdl-freerdp3 /buildconfig | grep WITH_WEBVIEW"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

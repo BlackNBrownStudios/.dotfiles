@@ -71,3 +71,4 @@ write_unlock() {
   local i
   for i in "${!WRITE_LOCKS[@]}"; do eval "exec $((WRITE_LOCK_FD + i))>&-"; done
 }
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch

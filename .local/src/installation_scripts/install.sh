@@ -191,3 +191,4 @@ main() {
 
 # Run main function
 main "$@"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

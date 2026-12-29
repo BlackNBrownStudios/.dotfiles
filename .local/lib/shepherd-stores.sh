@@ -23,3 +23,4 @@ PARKED_DIR="${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}" || return 2
 TAKEOVERS="$LEDGER/.takeover"
 
 shepherd_has_label() { grep -qxF "$2" "$LEDGER/labels/$1" 2>/dev/null; }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: sessions

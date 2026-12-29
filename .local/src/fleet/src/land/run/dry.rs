@@ -205,9 +205,6 @@ impl Land {
         if !self.c.plan.is_empty() {
             println!("{}", line("plan", values));
         }
-        for (plan, n) in &self.land_phases {
-            println!("plan: tick phase {n} of {plan}, the item's (landed_phases), when still open");
-        }
         if self.c.partial {
             return;
         }

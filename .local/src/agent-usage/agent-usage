@@ -71,3 +71,4 @@ case "$sub" in
   -h|--help|help|'') usage ;;
   *) echo "agent-usage: unknown command '$sub'" >&2; usage; exit 1 ;;
 esac
+# Rust or bash: Rust, `src/usage/`: `session`, `rows`, `rollup`, `changelog`, `backfill`, `burn`, `tokens`, `langfuse`, `spend`, `export`, `fleet-cost` and `wakes` are native behind the front (`tokens`: [usage and checks](operations/agent-usage-tokens.md)); `burn` scans transcripts and merges peer shards in Rust, and `fleet-cost` prices that scan in process; `budget` and the entry remain for their plan phases | carried by: plan telemetry-rollups-in-rust | system: telemetry

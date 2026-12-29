@@ -93,3 +93,4 @@ fi
 } >&2
 # gate: hook-context-budget-guard
 exit 2
+# Rust or bash: Bash: glue, a Claude hook that reads its payload and calls our tools as programs | carried by: stays | system: notes

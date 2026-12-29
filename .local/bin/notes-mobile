@@ -140,3 +140,4 @@ sync
 # like SYNC_CMD: Termux's PATH has no ~/.local/bin, where notes-phone-setup installs it.
 MIRROR_CMD="${NOTES_MIRROR_CMD:-$HOME/.local/bin/notes-mirror-shared}"
 [ -x "$MIRROR_CMD" ] && "$MIRROR_CMD" >/dev/null 2>&1 || true
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

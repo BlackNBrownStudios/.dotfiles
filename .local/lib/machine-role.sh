@@ -17,3 +17,4 @@ machine_role() {
 }
 
 is_work_machine() { [ "$(machine_role)" = work ]; }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch
