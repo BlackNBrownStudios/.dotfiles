@@ -1092,3 +1092,21 @@ shaping_item() {
   assert_output ''
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | xargs)" 'shape-gone shape-split'
 }
+
+@test "reap puts a row on the decision sheet when its #ask/ gate names an option the open ask does not offer (ar-11937)" {
+  settle_fixture
+  printf 'id: open1\nstatus: pending\nkind: question\nquestion: add the key?\noptions: run|skip\noption_notes: run it|leave it\n' > "$HOME/.agent/asks/game/open1.md"
+  row game agent gm-1 "- [ ] chore(deploy): mirror it $T #ask/open1/done <!-- id:gm-1 -->"
+  row game agent gm-2 "- [ ] chore(deploy): mirror that $T #ask/open1/run <!-- id:gm-2 -->"
+  run settle_answered_gates
+  assert_success
+  local rows; rows=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
+  grep -q '^- \[ \] chore(deploy): mirror it .*#ask/sheet1/line <!-- id:gm-1 -->' <<<"$rows" || fail "$rows"
+  ! grep -q '#ask/open1/done' <<<"$rows" || fail "$rows"
+  grep -q ' - gm-1 (leave): ask open1 is open, but .*offers run' "$HOME/.agent/asks/game/sheet1.md" ||
+    fail "$(cat "$HOME/.agent/asks/game/sheet1.md")"
+  # NEGATIVE CONTROL: a gate on an offered option still waits on the open ask, off the sheet.
+  # Before ar-11937 gm-1 kept its gate too, and row-state counted it unowned every pass.
+  grep -q '^- \[ \] chore(deploy): mirror that .*#ask/open1/run <!-- id:gm-2 -->' <<<"$rows" || fail "$rows"
+  ! grep -q 'gm-2' "$HOME/.agent/asks/game/sheet1.md" || fail "an open, matchable gate went on the sheet"
+}
