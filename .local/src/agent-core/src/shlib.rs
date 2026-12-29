@@ -53,7 +53,9 @@ fn expand(text: &str, s: &str) -> String {
 
 /// exit-codes.sh's `<name>`, the exit code bash tests by that name.
 pub fn exit_code(name: &str) -> i32 {
-    value(EXIT, name).parse().unwrap_or_else(|_| panic!("exit-codes.sh sets no {name}"))
+    value(EXIT, name)
+        .parse()
+        .unwrap_or_else(|_| panic!("exit-codes.sh sets no {name}"))
 }
 
 /// judge.sh's `JUDGE_<key>` word list: HUMAN_CRITERIA, NEEDED_CRITERIA, HARD_STOPS or LEVELS.
