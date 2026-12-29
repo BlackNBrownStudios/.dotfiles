@@ -222,12 +222,7 @@ pub(super) const OPS: &Ops = &[
         let why = gateway_why(need(c, "--harnesses")?, curl);
         Ok(text_out(&why.unwrap_or_default()))
     }),
-    (
-        "outside-mark",
-        &["--cluster"],
-        0,
-        outside_mark,
-    ),
+    ("outside-mark", &["--cluster"], 0, outside_mark),
     ("sprint-tags", &[], 0, sprint_tags),
     (
         "human-urgent",

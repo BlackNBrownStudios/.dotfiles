@@ -80,7 +80,10 @@ pub fn trainee_repos() -> String {
 /// for the rest of the day while lanes.yaml and harnesses.json stay as they were (held.rs). The bash
 /// entry names the same file for queue.sh's writer until the entry goes.
 pub fn lane_cache() -> String {
-    crate::var_or("LANE_CACHE", &dir().join("lane-cache").display().to_string())
+    crate::var_or(
+        "LANE_CACHE",
+        &dir().join("lane-cache").display().to_string(),
+    )
 }
 
 /// LANE_FALLBACK_TTL seconds: a fallback verdict (model-lane could not reach its LLM) is an error, not
