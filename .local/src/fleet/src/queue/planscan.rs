@@ -77,7 +77,7 @@ fn other_file(rest: &str, plan: &str) -> bool {
 #[derive(Debug, PartialEq)]
 pub(super) struct Landed {
     pub plan: String,
-    pub n: u64,
+    pub n: plan::Label,
     pub slug: String,
     /// The plan's lines carry other rows' ids and not its own, so this is the number it was filed with: add --plan
     /// still counts it landed, the close's tick leaves that line's box alone (row_phases).
@@ -209,10 +209,9 @@ fn rows_of(rec: &Rec, lists: &mut Lists) -> Vec<Landed> {
                 .collect()
         });
         for (p, kept) in phases {
-            if !p.bytes().all(|c| c.is_ascii_digit()) {
+            let Some(n) = plan::Label::parse(&p) else {
                 continue;
-            }
-            let Ok(n) = p.parse::<u64>() else { continue };
+            };
             out.push(Landed {
                 plan: canon.clone(),
                 n,
@@ -240,7 +239,7 @@ pub(super) fn landed_by(text: &str) -> Vec<Landed> {
         .filter(|l| !l.kept)
         .map(|mut l| {
             if let Some((canon, n)) = plans::pointer(&l.plan, &home) {
-                (l.plan, l.n) = (realpath_m(&canon), n);
+                (l.plan, l.n) = (realpath_m(&canon), plan::Label::num(n));
             }
             l
         })
@@ -272,7 +271,7 @@ fn landed_on(dir: &Path, plan: &str) -> Vec<Landed> {
 }
 
 /// plan_landed: `(phase, slug)` of each phase another item landed on `plan`, oldest file first.
-pub(super) fn plan_landed(dir: &Path, plan: &str) -> Vec<(u64, String)> {
+pub(super) fn plan_landed(dir: &Path, plan: &str) -> Vec<(plan::Label, String)> {
     landed_on(dir, plan)
         .into_iter()
         .map(|l| (l.n, l.slug))
@@ -663,7 +662,7 @@ mod tests {
         let ok = "slug: a\nstatus: ok\npr: o/r#1\nplan: /x/p.md\nphases: 1 2\n---\ntask\n";
         let r = rows_of(&record(ok).unwrap(), &mut Lists::new());
         assert_eq!(r.len(), 2);
-        assert_eq!((r[1].n, r[1].pr.as_str()), (2, "o/r#1"));
+        assert_eq!((r[1].n.n, r[1].pr.as_str()), (2, "o/r#1"));
         assert!(record("slug: a\nstatus: ok\nplan: /x/p.md\nphases: 1\n---\nt\n").is_none());
         assert!(record("slug: a\nstatus: ok\nend_reason: landed_by_other\n---\nt\n").is_some());
         assert!(record("slug: a\nstatus: ok\npr: o/r#1\npartial: yes\n---\nt\n").is_none());
@@ -671,10 +670,20 @@ mod tests {
     }
 
     #[test]
+    fn a_sub_phase_label_lands_as_its_own_phase() {
+        let ok = "slug: a\nstatus: ok\npr: o/r#1\nplan: /x/p.md\nphases: 1b 2\n---\ntask\n";
+        let r = rows_of(&record(ok).unwrap(), &mut Lists::new());
+        let labels: Vec<String> = r.iter().map(|l| l.n.to_string()).collect();
+        assert_eq!(labels, ["1b", "2"]);
+        let bad = "slug: a\nstatus: ok\npr: o/r#1\nplan: /x/p.md\nphases: 1bc\n---\ntask\n";
+        assert!(rows_of(&record(bad).unwrap(), &mut Lists::new()).is_empty());
+    }
+
+    #[test]
     fn a_hand_queued_item_lands_the_phase_its_task_names() {
         let t = "slug: a\nstatus: ok\npr: o/r#1\n---\nPhase 3 of the plan /x/p.md: do it\n";
         let r = rows_of(&record(t).unwrap(), &mut Lists::new());
-        assert_eq!((r.len(), r[0].n), (1, 3));
+        assert_eq!((r.len(), r[0].n.n), (1, 3));
     }
 
     #[test]
@@ -832,7 +841,7 @@ mod tests {
             landed_by(&text)
                 .into_iter()
                 .inspect(|l| assert_eq!(l.plan, realpath_m(&self.path)))
-                .map(|l| (l.n, l.slug, l.pr))
+                .map(|l| (l.n.n, l.slug, l.pr))
                 .collect()
         }
         /// A done item add --plan filed for row `slug` at phase `n`, landed by `BNB/x#<pr>`.
@@ -843,6 +852,9 @@ mod tests {
         }
         fn landed(&self) -> Vec<(u64, String)> {
             plan_landed(&self.s.0, &self.path)
+                .into_iter()
+                .map(|(l, slug)| (l.n, slug))
+                .collect()
         }
     }
 
