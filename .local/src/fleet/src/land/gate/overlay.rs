@@ -7,9 +7,11 @@ use std::collections::{BTreeSet, HashMap};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::Duration;
 
 use super::ctx::{cut, git, run, Ctx};
-use super::{die, fail, hold, split, Gate};
+use super::{die, fail, handoff, hold, split, Gate};
 use crate::land::outage;
 use crate::land::plumb::{lastline, origin_owner, Forge};
 
@@ -25,6 +27,10 @@ const FETCH_TIMEOUT: &str = "30"; // mechanism: a guard on a hung fetch
 /// The wait for room in the user slice is build-scope.sh's, and the landing is then refused, to be re-run (ar-11029).
 /// measured: a cold dev build took 22s, a no-op one 0s (workstation at load 4, 2026-12-19).
 const BUILD_TIMEOUT: &str = "600"; // mechanism: a guard on a hung build, about 27x the cold build
+
+/// How often the PR is read for a conflict with the base while the build waits for its slot or runs.
+/// No event says the base moved: a push to the forge reaches this host through no hook, so the one loop samples it.
+const WATCH_SECS: u64 = 30; // mechanism: one fetch and a local merge-tree, about the pace of build-scope's own waiting line
 
 /// The public repo whose landings are checked.
 pub fn repo() -> String {
@@ -368,6 +374,71 @@ impl<'a> Trees<'a> {
             })
     }
 
+    /// CMD to its end, in a process group of its own, while the PR is read for a conflict with the base every
+    /// `WATCH_SECS`: a PR that conflicts meanwhile ends the build and the landing exits 3 at once, not after a wait
+    /// for the build slot that ran 87 minutes behind other builds (#7182, ar-11882). The inner Err is a command that
+    /// did not start.
+    fn watched(&self, cmd: &mut Command) -> Gate<std::io::Result<std::process::Output>> {
+        use std::os::unix::process::CommandExt;
+        cmd.stdout(Stdio::piped()).process_group(0);
+        let child = match crate::spawn(cmd) {
+            Ok(child) => child,
+            Err(e) => return Ok(Err(e)),
+        };
+        let group = child.id();
+        crate::signals::end_on_signal(group as i32);
+        let (done, ended) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(child.wait_with_output());
+        });
+        let tick = Duration::from_secs(
+            crate::var("AGENT_LAND_OVERLAY_WATCH")
+                .parse()
+                .ok()
+                .filter(|s| *s > 0)
+                .unwrap_or(WATCH_SECS),
+        );
+        let out = loop {
+            match ended.recv_timeout(tick) {
+                Ok(out) => break out,
+                Err(RecvTimeoutError::Disconnected) => {
+                    break Err(std::io::Error::other(
+                        "the build's wait ended without an answer",
+                    ))
+                }
+                Err(RecvTimeoutError::Timeout) => {
+                    let Some(why) = self.conflict() else { continue };
+                    let _ = Command::new("kill")
+                        .args(["-TERM", "--", &format!("-{group}")])
+                        .stderr(Stdio::null())
+                        .status();
+                    let _ = ended.recv();
+                    crate::signals::release_group();
+                    return match handoff::conflicted(self.c, &why) {
+                        Err(stop) => Err(stop),
+                        Ok(()) => continue,
+                    };
+                }
+            }
+        };
+        crate::signals::release_group();
+        Ok(out)
+    }
+
+    /// Why the head no longer merges with the base as it stands now, None while it does (or the base cannot be read:
+    /// the checks after the build say so then).
+    fn conflict(&self) -> Option<String> {
+        let (c, onto) = (self.c, self.c.onto());
+        c.fetch(".", &[&c.remote, &c.base]).ok()?;
+        let tip = git(&["rev-parse", "--verify", &format!("{onto}^{{commit}}")]).ok()?;
+        if git(&["merge-base", "--is-ancestor", &tip, &c.head]).is_ok() {
+            return None;
+        }
+        let (rc, _, _) =
+            run(Command::new("git").args(["merge-tree", "--write-tree", &c.head, &tip]));
+        (rc == 1).then(|| format!("#{} conflicts with {onto} at {} while the overlay gate waited for its build, so no build ran; merge {onto}, resolve, push, then re-run agent-land", c.pr, cut(&tip)))
+    }
+
     /// The build, in the host's one build slot and scope (`build-scope`), whose waiting line shows as it waits; cargo's
     /// own output is kept for the failure.
     fn build(&self, rev: &str, manifest: &str) -> Gate {
@@ -392,7 +463,7 @@ impl<'a> Trees<'a> {
         cmd.env("CARGO_TARGET_DIR", self.dir.join("target"))
             .stdin(Stdio::null())
             .stderr(Stdio::inherit());
-        let (rc, out) = match crate::output(&mut cmd) {
+        let (rc, out) = match self.watched(&mut cmd)? {
             Ok(o) => (
                 crate::rc_of(o.status),
                 String::from_utf8_lossy(&o.stdout).into_owned(),

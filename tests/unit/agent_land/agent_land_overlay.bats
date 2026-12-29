@@ -353,6 +353,24 @@ slot_held() {
   refute_output --partial 'suites pass'
 }
 
+@test "a head that conflicts with the base while the gate waits for the build slot exits 3 before any build starts (ar-11882)" {
+  command -v flock >/dev/null || skip 'no flock'
+  core_head
+  # The slot never comes. While the gate waits, main takes a change to the line the head changed.
+  git -C "$T/pub" checkout -q main
+  printf 'x\n' >"$T/pub/code.ids" && git -C "$T/pub" commit -qam 'main rewrites the ids'
+  newer=$(git -C "$T/pub" rev-parse HEAD)
+  git -C "$T/pub" checkout -q pr-42
+  slot_held "git -C $(printf %q "$T/pub") push -q origin $newer:refs/heads/main 2>/dev/null; exec tail -f /dev/null"
+  AGENT_LAND_OVERLAY_WATCH=1 run land
+  assert_failure 3
+  assert_output --partial "waiting for the host's build slot"
+  assert_output --partial "#42 conflicts with origin/main at ${newer:0:8} while the overlay gate waited for its build"
+  refute_output --partial 'suites pass'
+  [ ! -e "$T/cargo.log" ]
+  [ -z "$(ls -A "$T/cache/agent-land" 2>/dev/null)" ]
+}
+
 @test "a private row that lands while the gate waits for the build slot counts: private main is read after the builds (ar-11171)" {
   command -v flock >/dev/null || skip 'no flock'
   core_head
