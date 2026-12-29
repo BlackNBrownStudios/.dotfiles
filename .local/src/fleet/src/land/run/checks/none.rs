@@ -27,7 +27,7 @@ fn none_then_green(s: &Script, n: usize) {
 fn never_reported(s: &Script, policy: &str, tries: u32, tree: &str) -> Land {
     s.on(WATCH, 1, NONE, "").ok(OPEN_COUNT, "0").ok(OUTAGE, "");
     s.ok(TREE, tree);
-    let mut l = scripted(policy);
+    let mut l = scripted(s, policy);
     (l.k.poll, l.k.tries) = (0, tries);
     l
 }
@@ -50,7 +50,7 @@ fn no_checks_reported_is_read_a_bounded_number_of_times_then_lands_on_the_local_
 fn no_checks_yet_on_a_land_that_would_refuse_waits_for_the_heads_first_run_then_reads_its_green() {
     let s = Script::new();
     none_then_green(&s, 4);
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     l.ran_checks = true;
     (l.k.poll, l.k.queued_poll, l.k.tries, l.k.first_run_tries) = (0, 7, 2, 5);
     assert_eq!(l.wait_checks(), Ok(()));
@@ -63,7 +63,7 @@ fn no_checks_yet_on_a_land_that_would_refuse_waits_for_the_heads_first_run_then_
 fn a_tier_3_land_whose_first_run_registers_late_waits_for_it_and_reads_its_green_1710() {
     let s = Script::new();
     none_then_green(&s, 3);
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     l.c.tier = "3".into();
     (l.k.poll, l.k.queued_poll, l.k.tries, l.k.first_run_tries) = (0, 7, 2, 5);
     assert_eq!(l.wait_checks(), Ok(()));
@@ -148,7 +148,7 @@ fn a_failed_read_of_the_heads_open_runs_is_never_0_open_a_lost_connection_reads_
     let s = Script::new();
     s.on(WATCH, 1, NONE, "");
     s.on(OPEN_COUNT, 1, "", "gh: Server Error (HTTP 502)\n");
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     l.ran_checks = true;
     (l.k.poll, l.k.tries) = (0, 1);
     // each lost read is retried until the retries are spent, and none is read as no run
@@ -170,7 +170,7 @@ fn a_failed_read_of_the_heads_open_runs_that_is_no_lost_connection_stops_at_chec
         "",
         "gh: API rate limit exceeded (HTTP 403)\n",
     );
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     (l.k.poll, l.k.tries) = (0, 1);
     let why = checks_failed(l.wait_checks());
     assert_eq!(
@@ -184,7 +184,7 @@ fn an_open_runs_answer_that_is_not_a_count_is_a_failed_read_never_0_open_ar_2235
     let s = Script::new();
     s.on(WATCH, 1, NONE, "");
     s.ok(OPEN_COUNT, "A new release of gh is available");
-    let mut l = scripted("");
+    let mut l = scripted(&s, "");
     (l.k.poll, l.k.tries) = (0, 1);
     let why = checks_failed(l.wait_checks());
     assert_eq!(

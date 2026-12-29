@@ -1,6 +1,6 @@
 //! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
-//! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op) and agent-land's read of the
-//! head's workflow directories (`git ls-tree`, `Land::has_workflows`) made on its thread answers from the script in
+//! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op) and every program run through
+//! `crate::output` (git, forge-pr's fetch, each logged by its file name) made on its thread answers from the script in
 //! place of running, and agent-land's waits (`land::pr::pause`) return at once. Each call and each
 //! wait is logged in order, as `<program> <args>` and `sleep <secs>`. A thread with no script runs everything for real,
 //! so tests on other threads are untouched.
@@ -118,6 +118,26 @@ pub(crate) fn answer(program: &str, args: &[String]) -> Option<Reply> {
         } else {
             rule.replies.front()?.clone()
         })
+    })
+}
+
+/// The scripted output of CMD, logged as `<file name> <args>`, None when this thread holds no script.
+pub(crate) fn ran(cmd: &std::process::Command) -> Option<std::process::Output> {
+    use std::os::unix::process::ExitStatusExt;
+    let path = std::path::Path::new(cmd.get_program());
+    let name = path
+        .file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy();
+    let args: Vec<String> = cmd
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let r = answer(&name, &args)?;
+    Some(std::process::Output {
+        status: std::process::ExitStatus::from_raw((r.rc & 0xff) << 8),
+        stdout: r.out.into_bytes(),
+        stderr: r.err.into_bytes(),
     })
 }
 
