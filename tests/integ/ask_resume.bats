@@ -571,7 +571,7 @@ agent-queue move $slug review | sid= item=$slug"
 # -- a start of an item (ar-6089: ask VmlrxU's resume named ar-5588, cancelled when its park requeued it) --
 
 fleet_dispatch_stub() {
-  printf '#!/usr/bin/env bash\nprintf "fleet-dispatch %%s\\n" "$*" >> "$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/fleet-dispatch"
+  printf '#!/usr/bin/env bash\nprintf "origin=%%s\\nfleet-dispatch %%s\\n" "${START_ORIGIN:-}" "$*" >> "$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/fleet-dispatch"
   chmod +x "$SANDBOX/bin/fleet-dispatch"
 }
 
@@ -602,7 +602,8 @@ start_ask() { # $1=resume
   local id; id="$(start_ask 'run: fleet-dispatch start --item ar-1')"
   AQ_STATE=queued ask-resume "$id"
   run calls
-  assert_output --partial 'fleet-dispatch start --item ar-1'
+  # The ask's start, never the human's own: a hand origin would lend its session their trust.
+  assert_output --partial $'origin=ask\nfleet-dispatch start --item ar-1'
 }
 
 @test "a dispatch hold keeps a run: start, unmarked, until the release, and one granted to its row goes" {
