@@ -106,19 +106,22 @@ mod tests {
 
     #[test]
     fn a_clean_detached_checkout_on_the_old_pin_moves_to_the_merged_one_ucp_671() {
+        // Each fixture's own pins: two built in different seconds have different hashes.
+        let moved = |x: &Sub| {
+            format!(
+                "submodule: moved sub from {} to the new pin {}",
+                cut(&x.c1),
+                cut(&x.c2)
+            )
+        };
         let x = Sub::new("sub-moves");
-        let moved = format!(
-            "submodule: moved sub from {} to the new pin {}",
-            cut(&x.c1),
-            cut(&x.c2)
-        );
-        assert_eq!(merged(&x, ""), std::slice::from_ref(&moved));
+        assert_eq!(merged(&x, ""), [moved(&x)]);
         assert_eq!(x.sub_head(), x.c2);
         assert_eq!(x.at("", &["status", "--porcelain"]), "");
         // Run from a subdirectory, the paths are read from the toplevel and the checkout still moves.
         let x = Sub::new("sub-deep");
         std::fs::create_dir(x.top.join("deep")).unwrap();
-        assert_eq!(merged(&x, "deep"), [moved]);
+        assert_eq!(merged(&x, "deep"), [moved(&x)]);
         assert_eq!(x.sub_head(), x.c2);
     }
 
