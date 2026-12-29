@@ -109,3 +109,4 @@ run_type_of_harness() {
   jq -er --arg h "$h" '[.run_types | to_entries[] | select(.value.kind == "harness") | select(if $h == "" then .value.default else (.value.harnesses | index($h)) != null end) | .key] | first // empty' \
     "$DISPATCH_RUN_TYPES" || { echo "run-types: no run type takes harness '$h'" >&2; return 1; }
 }
+# Rust or bash: Rust: a Rust twin already holds the rule, so the lib goes with its last bash reader | carried by: outbox: delete each shared rule lib with a Rust twin | system: dispatch

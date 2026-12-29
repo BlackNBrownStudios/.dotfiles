@@ -12,7 +12,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       the notes writer. Without it the row carries no stamp, as a session's own add does not.
       --why names the reason of the story row (`notes ptask add --why`, a slug of priority-reasons.tsv): the row gets #why/<slug>, which the
       intake gate reads. Each reason names one priority: an add that names none files at it, and a --priority of another is
-      refused before anything is written (add-why, fleet src/queue/additem.rs why_priority; ar-9974). A runner's row with none is kept as an improvement, never a row (agentctl-docs-cleanup files its knowledge pass with --why sot).
+      refused before anything is written (fleet src/queue/additem.rs why_priority; ar-9974). A runner's row with none is kept as an improvement, never a row (agentctl-docs-cleanup files its knowledge pass with --why sot).
       A --plan add files each phase's row with its --why while the phase keeps the plan's priority, else with epic-turn at normal, else with none (phase_why, fleet src/queue/planrun.rs): a phase at high or low needs the plan's own --why to be ranked by it.
       --tags interrupt puts #interrupt on its story row (or an open twin), so a locked sprint takes it (notes' interrupt
       lane, window.rs): for a bounded machine filer whose row must start under any sprint (research-pick, one a night).
@@ -103,11 +103,8 @@ agent-queue - the one intake for agent work, and the only writer of its store.
   phases-resolve --all   each queued add --plan item follows its plan lines as they read now: phases: where the lines that
       carry its row's id (<!-- row:<id> -->) sit, whatever their words, and a queued item's after: the wait its first line's marker gives
       (its plan's other phases only; an after: set by hand stays; no line with its id keeps phases:, said). show and the move to running do the same for one item; fleet-dispatch reap runs --all
-  plan-tick <plan> <proof> (--n <N> | --phase <words>) [--dry-run]   tick one `## Phases` box and put (<proof>) after it: --n its phase number; --phase the line those words start, or
-      the one with the same P<n> label. Exit 0 ticked (or already with this PR), 3 ticked otherwise or deferred, 4 no one line names it, 1 not written
-  plan-drift   each phase a done item landed (ok with pr:, report: or landed_by_other, not partial or validate; plan:/phases:, placed on the lines that carry its row's id, else its phases: or its task's "Phase N of the plan") whose box in its plan
-      is still open: "<plan> P<n> <slug> <pr>" a line, exit 1 with any. Ticks nothing; reap logs it, the queue-plan-drift watch reds on it
-      --plan <file> [--after <text file>]: that plan alone; with --after, the lines writing that text over it would add
+  plan-tick <plan> <proof> --phase <words> [--dry-run]   tick one `## Phases` box of a session's own plan (agent-land --plan --phase) and put (<proof>) after it: the line those words start, or
+      the one with the same P<n> label. A phase a queue item runs is ticked by its close (move done --status ok), never here. Exit 0 ticked (or already with this PR), 3 ticked otherwise or deferred, 4 no one line names it, 1 not written
   gate [--json] (--all | <tag>...)   each board gate tag clear, pending (why) or dead; exit 3 unless all clear.
       Board forms: after/<row-id> at/[<YYYY-MM-DD>/]<HHMM> rbw/<folder>/<name> ask/<id>[/<option>...] pr/<owner>/<repo>/<N>
       hold/<resource> nightly/<repo>[/<YYYY-MM-DD>]; an at/ in neither form (a date-only at/2026-12-31) is dead, so dispatch holds its row (ar-10069); any other tag is "none". --all: every gate tag on the board's open rows

@@ -26,3 +26,4 @@ next)
 scroll) printf -- '--bind=%s\n' "$PANEL_SCROLL_BINDS" ;;
 *) panel_die "usage: panel-layout.sh args <panel> [default] | next <panel> | scroll" ;;
 esac
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: views

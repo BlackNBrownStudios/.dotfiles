@@ -180,3 +180,4 @@ jq -nc \
 
 mv "$TMP" "$REG" 2>/dev/null || rm -f "$TMP"
 exit 0
+# Rust or bash: Rust: joins over the session registry, its transcripts and the stores a session starts from | carried by: outbox: the session registry readers in Rust | system: sessions

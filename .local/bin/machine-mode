@@ -203,3 +203,4 @@ case "${1:-}" in
     MM_RECORD_UNDO=1 switch "$1"
     ;;
 esac
+# Rust or bash: Rust: lease election, the dispatch gate verdict, the start-rate mode and typed settings | carried by: outbox: fleet-lease, fleet-assess, machine-mode and settings logic in Rust | system: dispatch

@@ -7,7 +7,8 @@
 //! lines that still name a retired host or command as live. A cleanup pass reads the `--json`
 //! counts; zero in every class is the goal. A canonical doc links back to its hub page with a
 //! `kblab knowledge show <page>` line; one that opens no page (a page renamed or split) is
-//! `hub_link_broken`.
+//! `hub_link_broken`. A page over `knowledge_read::PAGE_MAX` is `oversize`: `show` would cut it, so
+//! `notes knowledge due` hands it to the engine's curate pass first, to split by topic.
 
 use crate::config::{self, Profile};
 use crate::index;
@@ -15,6 +16,7 @@ use crate::knowledge::{
     articles, core_topics, dated, frontmatter, kind_violation, list_tags, normalize, tag_vocab,
     title_of, REQUIRED,
 };
+use crate::knowledge_read::PAGE_MAX;
 use crate::knowledge_registry::{self as registry, Registry};
 use crate::knowledge_retired::{self as retired, List};
 use agent_core::paths::expand_home;
@@ -26,13 +28,14 @@ use std::fs;
 const NEAR_DUP_PCT: usize = 75;
 
 /// The classes in the order they print, so the output and the JSON keys never reorder.
-const CLASSES: [&str; 12] = [
+const CLASSES: [&str; 13] = [
     "unregistered",
     "dated_slug",
     "no_frontmatter",
     "unknown_tag",
     "near_duplicate_title",
     "broken_link",
+    "oversize",
     "core_no_canonical",
     "project_restates_core",
     "repo_doc_unrouted",
@@ -72,6 +75,28 @@ fn title_words(title: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// The classes one page's file shows on its own: a domain it is in (no registry means nothing is
+/// registered yet, so every page counts), a dated slug, and its size against what `show` prints.
+fn file_classes(
+    f: &std::path::Path,
+    rel: &str,
+    content: &str,
+    unregistered: bool,
+) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    if unregistered {
+        out.push(("unregistered", rel.to_string()));
+    }
+    if dated(&f.file_stem().unwrap_or_default().to_string_lossy()) {
+        out.push(("dated_slug", rel.to_string()));
+    }
+    if content.len() > PAGE_MAX {
+        let why = format!("{rel}: {} bytes, over {PAGE_MAX}", content.len());
+        out.push(("oversize", why));
+    }
+    out
+}
+
 pub fn lint(p: &Profile, gone: &List) -> Result<Report> {
     let reg: Option<Registry> = registry::load(p)?;
     let vocab = tag_vocab(reg.as_ref());
@@ -88,12 +113,8 @@ pub fn lint(p: &Profile, gone: &List) -> Result<Report> {
         let content = fs::read_to_string(&f).unwrap_or_default();
         let fm = frontmatter(&content);
         let domain = reg.as_ref().and_then(|r| r.find(&p.knowledge, &f));
-        // No registry means nothing is registered yet: every page counts.
-        if domain.is_none() {
-            report.class("unregistered").push(rel.clone());
-        }
-        if dated(&f.file_stem().unwrap_or_default().to_string_lossy()) {
-            report.class("dated_slug").push(rel.clone());
+        for (class, line) in file_classes(&f, &rel, &content, domain.is_none()) {
+            report.class(class).push(line);
         }
         let missing: Vec<&str> = match &fm {
             None => vec!["frontmatter"],
@@ -376,6 +397,32 @@ mod tests {
         assert_eq!(count(&r, "broken_link"), 1);
         assert_eq!(count(&r, "core_no_canonical"), 1);
         assert_eq!(count(&r, "project_restates_core"), 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_page_over_the_show_limit_is_oversize_and_one_at_it_is_not() {
+        let root = vault("oversize");
+        let at = page("At the limit", "software", "");
+        let fill = crate::knowledge_read::PAGE_MAX - at.len();
+        write(
+            &root,
+            "knowledge/software/at.md",
+            &page("At the limit", "software", &"x".repeat(fill)),
+        );
+        write(
+            &root,
+            "knowledge/software/over.md",
+            &page("Over the limit", "software", &"y".repeat(fill + 1)),
+        );
+        let p = config::test_profile(root.to_str().unwrap());
+        let r = lint(&p, &List::default()).unwrap();
+        let over = &r.classes.iter().find(|(c, _)| *c == "oversize").unwrap().1;
+        assert_eq!(over.len(), 1, "{over:?}");
+        assert!(
+            over[0].starts_with("knowledge/software/over.md: "),
+            "{over:?}"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

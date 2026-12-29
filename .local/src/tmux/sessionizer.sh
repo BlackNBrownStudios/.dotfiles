@@ -247,3 +247,4 @@ case "${1:-}" in
 -*) panel_die "unknown verb: $1 (try --help)" ;;
 *) go "$1" ;;
 esac
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
