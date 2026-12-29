@@ -162,7 +162,7 @@ pub(super) fn reaped(cmd: &mut Command, pr: &Pr) {
 /// it printed. From a reaped cwd it runs from /, with the PR's repo in GH_REPO unless one is set.
 pub(super) fn gh(args: &[String], input: Option<&[u8]>, pr: &Pr) -> Result<Vec<u8>, GhFail> {
     #[cfg(test)]
-    if let Some(r) = crate::test_util::calls::answer("gh", args) {
+    if let Some(r) = crate::test_util::calls::answer_in("gh", args, input) {
         return match r.rc {
             0 => Ok(r.out.into_bytes()),
             _ => Err(GhFail {

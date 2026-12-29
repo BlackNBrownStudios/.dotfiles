@@ -1,39 +1,31 @@
-//! `agent-land unjam` driven whole over a scripted GitHub (`test_util::calls`) and a held terminal (`term`): the reads,
-//! the y/N, the bypass, each merge and the lines said, in order. These were agent_land_unjam.bats cases, which ran the
-//! agent-land binary over a gh stub that kept the ruleset's bypass as state; here each read of the bypass answers the
-//! state it had at that point of the run, in order.
-
-use std::collections::BTreeMap;
+//! `agent-land unjam` driven whole over a scripted GitHub (`test_util::calls`): the queue read, each PR's reads, the
+//! y/N, the bypass's writes and each merge, read in order. These were agent_land_unjam.bats cases, which ran the
+//! agent-land binary over a gh stub on PATH for the same verdicts. Its Ctrl-C case stays there: it needs a real signal.
 
 use super::main;
-use super::term::Term;
 use crate::call::strs;
-use crate::signals::{SIGHUP, SIGINT};
+use crate::pr_ci::Settings;
 use crate::test_util::calls::Script;
 
+/// The human at their own terminal, an agent's session, and the human's own Claude session.
 const HUMAN: &str = r#"{"kind":"human"}"#;
 const AGENT: &str = r#"{"kind":"session","item":"x","claude":true}"#;
-const HUMANS_CLAUDE: &str = r#"{"kind":"human","claude":true}"#;
-
-/// The read of the repo, its queue and its ruleset's bypass (PLACE_QUERY).
-const PLACE: &str = "bypassActors";
-/// The ruleset write that turns the bypass on or off.
-const PUT: &str = "rulesets/99";
-const OFF: &str = "[]";
+const HUMAN_CLAUDE: &str = r#"{"kind":"human","claude":true}"#;
+/// The bypass write that opens the ruleset, and the one that closes it (`ON`, `OFF`).
+const PUT_ON: &str = r#"<<< {"bypass_actors":[{"#;
+const PUT_OFF: &str = r#"<<< {"bypass_actors":[]}"#;
+/// The one actor this command adds, and one it did not.
 const OURS: &str = r#"[{"repositoryRoleDatabaseId":5}]"#;
 const APP: &str = r#"[{"repositoryRoleDatabaseId":null,"actor":{"__typename":"App"}}]"#;
+const E405: &str = "gh: Base branch was modified. Review and try the merge again. (HTTP 405)\n";
+const E502: &str = "gh: Server Error (HTTP 502)\n";
+/// The place reads of a forced run: the first look, the bypass read before the y/N and again after it, the read after
+/// the bypass opened, and the read after it closed.
+const FORCED: [(u32, &str); 5] = [(0, "[]"), (0, "[]"), (0, "[]"), (1, OURS), (0, "[]")];
 
-/// One read of the place, with BYPASS actors in its ruleset.
-fn place(bypass: &str) -> String {
-    let n = crate::json::parse(bypass).unwrap().items().len();
-    format!(
-        r#"{{"data":{{"repository":{{"defaultBranchRef":{{"name":"main","target":{{"history":{{"nodes":[{{"associatedPullRequests":{{"nodes":[{{"number":5,"mergedAt":"2026-12-22T10:00:00Z"}}]}}}}]}}}}}},"mergeQueue":{{"url":"https://q","entries":{{"totalCount":2,"nodes":[{{"enqueuedAt":"2026-12-22T11:00:00Z","headCommit":{{"oid":"front1"}},"pullRequest":{{"number":7,"title":"seven"}}}}]}}}},"rulesets":{{"nodes":[{{"databaseId":99,"enforcement":"ACTIVE","rules":{{"totalCount":1}},"bypassActors":{{"totalCount":{n},"nodes":{bypass}}}}}]}}}}}}}}"#
-    )
-}
-
-/// PR N as gh pr view answers it: open, green on the required check `gate`, reviewed.
+/// PR N as gh pr view answers it: open, green on the required gate and reviewed, unless EDIT changes it.
 #[derive(Clone)]
-struct View {
+struct Pr {
     state: &'static str,
     draft: bool,
     mergeable: &'static str,
@@ -44,9 +36,9 @@ struct View {
     review: Option<&'static str>,
 }
 
-impl View {
-    fn of(n: &str) -> View {
-        View {
+impl Pr {
+    fn of(n: &str) -> Pr {
+        Pr {
             state: "OPEN",
             draft: false,
             mergeable: "MERGEABLE",
@@ -59,12 +51,12 @@ impl View {
     }
 
     fn json(&self, n: &str) -> String {
-        let review = match self.review {
-            Some(s) => format!(r#",{{"context":"review","state":"{s}"}}"#),
-            None => String::new(),
-        };
+        let review = Settings::from_env().review.expect("a review context");
+        let status = self.review.map_or(String::new(), |s| {
+            format!(r#",{{"context":"{review}","state":"{s}"}}"#)
+        });
         format!(
-            r#"{{"number":{n},"title":"pr {n}","state":"{}","isDraft":{},"mergeable":"{}","headRefOid":"{}","baseRefName":"main","statusCheckRollup":[{{"name":"{}","workflowName":"tests","status":"{}","conclusion":"{}","detailsUrl":"https://x/actions/runs/1/job/2"}}{review}]}}"#,
+            r#"{{"number":{n},"title":"pr {n}","state":"{}","isDraft":{},"mergeable":"{}","headRefOid":"{}","baseRefName":"main","statusCheckRollup":[{{"name":"{}","workflowName":"tests","status":"{}","conclusion":"{}","detailsUrl":"https://x/actions/runs/1/job/2"}}{status}]}}"#,
             self.state,
             self.draft,
             self.mergeable,
@@ -76,565 +68,529 @@ impl View {
     }
 }
 
-/// o/r with a merge queue, and PRs 7 and 8 open, green and reviewed. Each list is the answers in order, the last one
-/// repeating.
-struct Fake {
-    places: Vec<String>,
-    puts: Vec<Result<(), &'static str>>,
-    views: BTreeMap<String, Vec<View>>,
-    queued: BTreeMap<String, Vec<bool>>,
-    commits: BTreeMap<String, String>,
-    files: BTreeMap<String, String>,
-    merges: BTreeMap<String, Vec<Result<(), &'static str>>>,
-    jobs: String,
+/// o/r with a merge queue of two, #7 at its front, whose ruleset 99 holds the queue; the base requires the check gate.
+struct Repo {
+    /// Each PR's gh pr view answers in order, the last repeating.
+    prs: Vec<(&'static str, Vec<Pr>)>,
+    /// Each PR's own commits (one JSON object a line) and the files it changes, when not the plain default.
+    commits: Vec<(&'static str, &'static str)>,
+    files: Vec<(&'static str, &'static str)>,
+    /// Each PR's queue entry reads in order: whether it is in the queue.
+    queued: Vec<(&'static str, Vec<bool>)>,
+    /// The place reads in order: who may bypass the ruleset, and the list of them.
+    place: Vec<(u32, &'static str)>,
+    /// The front build's check runs, one JSON object a line.
+    jobs: &'static str,
+    /// Each merge's answers in order, an error text or "" for merged.
+    merges: Vec<(&'static str, Vec<&'static str>)>,
+    /// What a close of the bypass fails with, "" when it closes.
+    close_err: &'static str,
+    caller: &'static str,
+    /// The y/N's answer, None for a closed stdin.
+    yes: Option<&'static str>,
 }
 
-impl Fake {
-    fn new() -> Fake {
-        let mut f = Fake {
-            places: vec![place(OFF)],
-            puts: vec![Ok(())],
-            views: BTreeMap::new(),
-            queued: BTreeMap::new(),
-            commits: BTreeMap::new(),
-            files: BTreeMap::new(),
-            merges: BTreeMap::new(),
-            jobs: String::new(),
-        };
-        f.pr("7").pr("8");
-        f
+impl Repo {
+    fn new() -> Repo {
+        Repo {
+            prs: vec![("7", vec![Pr::of("7")]), ("8", vec![Pr::of("8")])],
+            commits: vec![],
+            files: vec![],
+            queued: vec![],
+            place: FORCED.to_vec(),
+            jobs: "",
+            merges: vec![],
+            close_err: "",
+            caller: HUMAN,
+            yes: Some("y"),
+        }
     }
 
-    /// PR N, open, green and reviewed, not queued, with its one commit on the base and one docs file.
-    fn pr(&mut self, n: &str) -> &mut Fake {
-        self.views.insert(n.into(), vec![View::of(n)]);
-        self.queued.insert(n.into(), vec![false]);
-        self.commits.insert(
-            n.into(),
-            format!(r#"{{"sha":"head{n}","parents":["base1"]}}"#),
-        );
-        self.files.insert(n.into(), "docs/a.md".into());
-        self.merges.insert(n.into(), vec![Ok(())]);
-        self
-    }
-
-    fn view(&mut self, n: &str) -> &mut View {
-        self.views.get_mut(n).unwrap().last_mut().unwrap()
-    }
-
-    /// The bypass reads of a run that opens it and closes it: off at the first look and at both checks before the
-    /// opening, on once opened, then off.
-    fn forced(&mut self) -> &mut Fake {
-        self.places = vec![place(OFF), place(OFF), place(OFF), place(OURS), place(OFF)];
+    fn pr(mut self, n: &'static str, reads: Vec<Pr>) -> Repo {
+        self.prs.retain(|(m, _)| *m != n);
+        self.prs.push((n, reads));
         self
     }
 
     fn script(&self) -> Script {
         let s = Script::new();
-        for p in &self.places {
-            s.ok(PLACE, p);
-        }
-        for p in &self.puts {
-            match p {
-                Ok(()) => s.ok(PUT, "{}"),
-                Err(e) => s.on(PUT, 1, "", e),
-            };
-        }
-        s.ok("dequeuePullRequest", "{}");
-        for (n, qs) in &self.queued {
-            for q in qs {
-                s.ok(
-                    &format!("-F n={n} "),
-                    &format!(
-                        r#"{{"data":{{"repository":{{"pullRequest":{{"id":"node{n}","state":"OPEN","isInMergeQueue":{q},"autoMergeRequest":null}}}}}}}}"#
-                    ),
+        for (n, reads) in &self.prs {
+            for p in reads {
+                s.ok(&format!("pr view {n} -R o/r"), &p.json(n));
+            }
+            let commits = self.commits.iter().find(|(m, _)| m == n);
+            let own = format!(r#"{{"sha":"head{n}","parents":["base1"]}}"#);
+            s.ok(
+                &format!("pulls/{n}/commits"),
+                commits.map_or(&own, |(_, c)| *c),
+            );
+            let files = self.files.iter().find(|(m, _)| m == n);
+            s.ok(
+                &format!("pulls/{n}/files"),
+                files.map_or("docs/a.md", |(_, f)| *f),
+            );
+            let queued = self.queued.iter().find(|(m, _)| m == n);
+            for q in queued.map_or(&vec![false], |(_, q)| q) {
+                let e = format!(
+                    r#"{{"data":{{"repository":{{"pullRequest":{{"id":"node{n}","state":"OPEN","isInMergeQueue":{q},"autoMergeRequest":null}}}}}}}}"#
                 );
+                s.ok(&format!("-F n={n} -f query"), &e);
+            }
+            let merges = self.merges.iter().find(|(m, _)| m == n);
+            for e in merges.map_or(&vec![""], |(_, e)| e) {
+                let (rc, out) = if e.is_empty() {
+                    (0, r#"{"merged":true}"#)
+                } else {
+                    (1, "")
+                };
+                s.on(&format!("pulls/{n}/merge"), rc, out, e);
             }
         }
+        for (bypass, actors) in &self.place {
+            s.ok("bypassActors", &place(*bypass, actors));
+        }
+        s.ok("dequeuePullRequest", "{}").ok(PUT_ON, "");
+        s.on(
+            PUT_OFF,
+            i32::from(!self.close_err.is_empty()),
+            "",
+            self.close_err,
+        );
         s.ok(
             "rules/branches/main",
             r#"[{"type":"merge_queue"},{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"gate"}]}}]"#,
         );
-        for (n, c) in &self.commits {
-            s.ok(&format!("pulls/{n}/commits"), c);
-        }
-        for (n, c) in &self.files {
-            s.ok(&format!("pulls/{n}/files"), c);
-        }
-        for (n, ms) in &self.merges {
-            for m in ms {
-                match m {
-                    Ok(()) => s.ok(&format!("pulls/{n}/merge"), r#"{"merged":true}"#),
-                    Err(e) => s.on(&format!("pulls/{n}/merge"), 1, "", e),
-                };
-            }
-        }
-        s.ok("check-runs", &self.jobs);
-        for (n, vs) in &self.views {
-            for v in vs {
-                s.ok(&format!("pr view {n} "), &v.json(n));
-            }
-        }
+        s.ok("check-runs", self.jobs)
+            .ok("agent-panel caller", self.caller);
+        match self.yes {
+            Some(y) => s.ok("tty ", y),
+            None => s.on("tty ", 1, "", ""),
+        };
         s
     }
 }
 
-/// `agent-land unjam WORDS --repo o/r` at TERM: its exit and every line it said.
-fn unjam(term: Term, words: &[&str]) -> (i32, Vec<String>) {
+/// The queue read: the base, its newest merge, the queue and ruleset 99 with BYPASS actors listed as ACTORS.
+fn place(bypass: u32, actors: &str) -> String {
+    format!(
+        r#"{{"data":{{"repository":{{"defaultBranchRef":{{"name":"main","target":{{"history":{{"nodes":[{{"associatedPullRequests":{{"nodes":[{{"number":5,"mergedAt":"2026-12-22T10:00:00Z"}}]}}}}]}}}}}},"mergeQueue":{{"url":"https://q","entries":{{"totalCount":2,"nodes":[{{"enqueuedAt":"2026-12-22T11:00:00Z","headCommit":{{"oid":"front1"}},"pullRequest":{{"number":7,"title":"seven"}}}}]}}}},"rulesets":{{"nodes":[{{"databaseId":99,"enforcement":"ACTIVE","rules":{{"totalCount":1}},"bypassActors":{{"totalCount":{bypass},"nodes":{actors}}}}}]}}}}}}}}"#
+    )
+}
+
+fn unjam(words: &[&str]) -> i32 {
     let mut argv = strs(words);
     argv.extend(strs(&["--repo", "o/r"]));
-    let rc = main(&argv);
-    (rc, term.said())
+    main(&argv)
 }
 
-fn has(said: &[String], line: &str) -> bool {
-    said.iter().any(|l| l == line)
-}
-
-fn holds(said: &[String], part: &str) -> bool {
-    said.iter().any(|l| l.contains(part))
-}
-
-/// What changed something, in order: the bypass writes, the dequeues and the merges.
+/// What changed something, in order: the bypass's writes, each dequeue and each merge with the head it named.
 fn steps(s: &Script) -> Vec<String> {
-    let log = s.log();
-    let step = |l: &String| {
-        if l.contains(PUT) {
-            return Some("bypass".to_string());
-        }
-        if l.contains("dequeuePullRequest") {
-            return Some("dequeuePullRequest".to_string());
-        }
-        l.find("pulls/")
-            .filter(|_| l.contains("/merge "))
-            .map(|i| l[i..].to_string())
-    };
-    log.iter().filter_map(step).collect()
+    s.log()
+        .iter()
+        .filter_map(|l| {
+            if l.contains(PUT_ON) {
+                Some("bypass on".to_string())
+            } else if l.contains(PUT_OFF) {
+                Some("bypass off".to_string())
+            } else if l.contains("dequeuePullRequest") {
+                l.split_whitespace()
+                    .find(|w| w.starts_with("id="))
+                    .map(|w| format!("dequeue {w}"))
+            } else if l.contains("/merge -f") {
+                let n = l.split("pulls/").nth(1)?.split('/').next()?;
+                let sha = l.split_whitespace().find(|w| w.starts_with("sha="))?;
+                Some(format!("merge {n} {sha}"))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn said(s: &Script, line: &str) -> bool {
+    s.said().iter().any(|l| l == line)
+}
+
+fn says(s: &Script, part: &str) -> bool {
+    s.said().iter().any(|l| l.contains(part))
 }
 
 #[test]
-fn with_no_pr_it_reads_the_queue_its_front_build_by_what_each_job_waits_on_and_the_bypass_and_changes_nothing(
+fn no_pr_reads_the_queue_its_front_build_by_what_each_job_waits_on_and_the_bypass_and_changes_nothing(
 ) {
-    let mut f = Fake::new();
-    f.jobs = [
+    let mut r = Repo::new();
+    r.jobs = concat!(
         r#"{"name":"seed","status":"completed","conclusion":"success","details_url":"https://x/runs/3/job/1"}"#,
-        r#"{"name":"unit 1","status":"queued","conclusion":null,"details_url":"https://x/runs/3/job/2"}"#,
-    ]
-    .join("\n");
-    let s = f.script();
-    // whoever asks: an agent session gets the reads too
-    let (rc, said) = unjam(Term::new(AGENT, None), &[]);
-    assert_eq!(rc, 0, "{said:?}");
-    assert!(
-        holds(
-            &said,
-            "queue: 2 waiting to merge into main of o/r, last merge #5"
-        ),
-        "{said:?}"
+        "\n",
+        r#"{"name":"unit 1","status":"queued","conclusion":null,"details_url":"https://x/runs/3/job/2"}"#
     );
-    assert!(holds(&said, "front: #7 seven, queued"), "{said:?}");
+    r.caller = AGENT;
+    let s = r.script();
+    assert_eq!(unjam(&[]), 0);
+    let said_ = s.said();
     assert!(
-        has(
-            &said,
-            "build: 1 waiting for a machine (unit 1), 1 passed; https://x/runs/3"
-        ),
-        "{said:?}"
+        said_[0].starts_with("queue: 2 waiting to merge into main of o/r, last merge #5 "),
+        "{said_:?}"
     );
-    assert!(has(&said, "bypass: off"), "{said:?}");
+    assert!(
+        said_[1].starts_with("front: #7 seven, queued "),
+        "{said_:?}"
+    );
+    assert!(said(
+        &s,
+        "build: 1 waiting for a machine (unit 1), 1 passed; https://x/runs/3"
+    ));
+    assert!(said(&s, "bypass: off"));
     assert!(steps(&s).is_empty());
+    // whoever asks: a read-only run never reads the caller
+    assert_eq!(s.count("agent-panel"), 0);
 }
 
 #[test]
 fn a_queued_pr_leaves_the_queue_before_its_merge_each_merges_at_the_head_shown_and_the_bypass_closes(
 ) {
-    let mut f = Fake::new();
-    f.forced();
-    f.queued.insert("7".into(), vec![true]);
-    let s = f.script();
-    let (rc, said) = unjam(Term::new(HUMAN, Some("y")), &["7", "8"]);
-    assert_eq!(rc, 0, "{said:?}");
-    assert!(
-        has(&said, "#7: merged") && has(&said, "#8: merged"),
-        "{said:?}"
-    );
-    assert!(has(&said, "bypass: off"), "{said:?}");
+    let mut r = Repo::new();
+    r.queued = vec![("7", vec![true])];
+    let s = r.script();
+    assert_eq!(unjam(&["7", "8"]), 0);
+    assert!(said(&s, "#7: merged") && said(&s, "#8: merged") && said(&s, "bypass: off"));
     assert_eq!(
         steps(&s),
         [
-            "bypass",
-            "dequeuePullRequest",
-            "pulls/7/merge -f merge_method=squash -f sha=head7",
-            "pulls/8/merge -f merge_method=squash -f sha=head8",
-            "bypass"
+            "bypass on",
+            "dequeue id=node7",
+            "merge 7 sha=head7",
+            "merge 8 sha=head8",
+            "bypass off"
         ]
     );
-    // the second write is the close: the bypass read after it is off
-    assert_eq!(s.count(PLACE), 5);
 }
 
 #[test]
-fn no_yes_is_no_change_an_n_and_a_closed_stdin() {
+fn no_yes_no_change_an_n_and_a_closed_stdin() {
     for answer in [Some("n"), None] {
-        let s = Fake::new().script();
-        let (rc, said) = unjam(Term::new(HUMAN, answer), &["7"]);
-        assert_eq!(rc, 1, "{answer:?}");
-        assert!(has(&said, "nothing was changed"), "{said:?}");
+        let mut r = Repo::new();
+        r.yes = answer;
+        let s = r.script();
+        assert_eq!(unjam(&["7"]), 1, "{answer:?}");
+        assert!(said(&s, "nothing was changed"));
+        assert_eq!(s.count("tty Merge #7 now?"), 1);
         assert!(steps(&s).is_empty());
     }
 }
 
 #[test]
 fn an_agent_and_the_humans_own_claude_session_are_refused_and_given_the_humans_command() {
-    for who in [AGENT, HUMANS_CLAUDE] {
-        let s = Fake::new().script();
-        let (rc, said) = unjam(Term::new(who, Some("y")), &["7", "--anyway", "8"]);
-        assert_eq!(rc, 1, "{who}");
+    for who in [AGENT, HUMAN_CLAUDE] {
+        let mut r = Repo::new();
+        r.caller = who;
+        let s = r.script();
+        assert_eq!(unjam(&["7", "--anyway", "8"]), 1);
         assert!(
-            holds(
-                &said,
+            says(
+                &s,
                 "Give them this line: kblab land unjam 7 --anyway 8 --repo o/r"
             ),
-            "{said:?}"
+            "{:?}",
+            s.said()
         );
-        let (rc, said) = unjam(Term::new(who, Some("y")), &["--close"]);
-        assert_eq!(rc, 1, "{who}: {said:?}");
-        assert!(holds(
-            &said,
+        assert_eq!(unjam(&["--close"]), 1);
+        assert!(says(
+            &s,
             "Give them this line: kblab land unjam --close --repo o/r"
         ));
-        assert!(steps(&s).is_empty(), "{who}");
+        assert!(steps(&s).is_empty());
+        assert_eq!(s.count("tty "), 0);
     }
 }
 
 #[test]
-fn a_red_check_a_pending_one_and_a_missing_review_are_skipped_and_none_is_merged() {
-    let mut f = Fake::new();
-    f.pr("9");
-    f.view("7").conclusion = "FAILURE";
-    f.view("8").review = None;
-    (f.view("9").status, f.view("9").conclusion) = ("IN_PROGRESS", "");
-    let s = f.script();
-    let (rc, said) = unjam(Term::new(HUMAN, Some("y")), &["7", "8", "9"]);
-    assert_eq!(rc, 1);
-    assert!(
-        holds(
-            &said,
+fn a_red_check_a_pending_one_and_a_missing_review_are_skipped_and_anyway_lets_one_past() {
+    let red = Pr {
+        conclusion: "FAILURE",
+        ..Pr::of("7")
+    };
+    let unreviewed = Pr {
+        review: None,
+        ..Pr::of("8")
+    };
+    let pending = Pr {
+        status: "IN_PROGRESS",
+        conclusion: "",
+        ..Pr::of("9")
+    };
+    let r = || {
+        Repo::new()
+            .pr("7", vec![red.clone()])
+            .pr("8", vec![unreviewed.clone()])
+            .pr("9", vec![pending.clone()])
+    };
+    {
+        let s = r().script();
+        assert_eq!(unjam(&["7", "8", "9"]), 1);
+        assert!(said(
+            &s,
             "#7 pr 7: skipped, its checks are red (to merge it all the same: --anyway 7)"
-        ),
-        "{said:?}"
-    );
-    assert!(
-        holds(
-            &said,
+        ));
+        assert!(says(
+            &s,
             "#8 pr 8: skipped, it has no review status and is not in the queue"
-        ),
-        "{said:?}"
-    );
-    assert!(
-        holds(&said, "#9 pr 9: skipped, its checks have not finished"),
-        "{said:?}"
-    );
-    assert!(holds(&said, "none of these can be merged"), "{said:?}");
-    assert!(steps(&s).is_empty());
+        ));
+        assert!(says(&s, "#9 pr 9: skipped, its checks have not finished"));
+        assert!(said(&s, "agent-land: none of these can be merged"));
+        assert!(steps(&s).is_empty());
+    }
+    let s = r().script();
+    // one PR of two merged is no full success
+    assert_eq!(unjam(&["8", "--anyway", "7"]), 1);
+    assert!(said(
+        &s,
+        "#7 pr 7: ready by --anyway, though its checks are red"
+    ));
+    assert!(said(&s, "#7: merged") && !said(&s, "#8: merged"));
+    assert_eq!(steps(&s), ["bypass on", "merge 7 sha=head7", "bypass off"]);
 }
 
 #[test]
-fn anyway_lets_a_red_pr_past_and_the_others_named_are_still_skipped() {
-    let mut f = Fake::new();
-    f.forced();
-    f.view("7").conclusion = "FAILURE";
-    f.view("8").review = None;
-    let s = f.script();
-    let (rc, said) = unjam(Term::new(HUMAN, Some("y")), &["8", "--anyway", "7"]);
-    // a PR named and skipped makes the run a "no"
-    assert_eq!(rc, 1, "{said:?}");
-    assert!(has(&said, "#7: merged"), "{said:?}");
-    assert!(!has(&said, "#8: merged"), "{said:?}");
-    assert!(!steps(&s).iter().any(|l| l.starts_with("pulls/8/")));
-}
-
-#[test]
-fn a_queued_pr_with_no_review_status_is_ready_its_landing_settled_the_review_and_a_failed_review_is_not(
+fn a_queued_pr_with_no_review_status_is_ready_its_landing_settled_the_review_a_failed_review_is_not(
 ) {
-    let mut f = Fake::new();
-    f.forced();
-    f.view("7").review = None;
-    f.view("8").review = Some("FAILURE");
-    // queued at the first look and at the first merge try; out of the queue at the retry
-    f.queued.insert("7".into(), vec![true, true, false]);
-    f.queued.insert("8".into(), vec![true]);
-    f.merges.insert(
-        "7".into(),
-        vec![Err("gh: Base branch was modified. (HTTP 405)"), Ok(())],
+    let mut r = Repo::new()
+        .pr(
+            "7",
+            vec![Pr {
+                review: None,
+                ..Pr::of("7")
+            }],
+        )
+        .pr(
+            "8",
+            vec![Pr {
+                review: Some("FAILURE"),
+                ..Pr::of("8")
+            }],
+        );
+    // the first look, the merge's dequeue, and the retry's read once #7 is out of the queue
+    r.queued = vec![("7", vec![true, true, false]), ("8", vec![true])];
+    r.merges = vec![("7", vec!["gh: Base branch was modified. (HTTP 405)\n", ""])];
+    let s = r.script();
+    assert_eq!(unjam(&["7", "8"]), 1);
+    assert!(said(&s, "#7 pr 7: ready"));
+    assert!(says(&s, "#8 pr 8: skipped, its review is failure"));
+    assert!(said(&s, "#7: merged"));
+    assert_eq!(
+        steps(&s),
+        [
+            "bypass on",
+            "dequeue id=node7",
+            "merge 7 sha=head7",
+            "merge 7 sha=head7",
+            "bypass off"
+        ]
     );
-    let s = f.script();
-    let (rc, said) = unjam(Term::new(HUMAN, Some("y")), &["7", "8"]);
-    assert_eq!(rc, 1, "{said:?}");
-    assert!(has(&said, "#7 pr 7: ready"), "{said:?}");
-    assert!(
-        holds(&said, "#8 pr 8: skipped, its review is failure"),
-        "{said:?}"
-    );
-    assert!(has(&said, "#7: merged"), "{said:?}");
-    assert!(!steps(&s).iter().any(|l| l.starts_with("pulls/8/")));
-    // the retry read #7 again once it was out of the queue, after one MERGE_WAIT_S pause
-    assert_eq!(s.count("pulls/7/merge"), 2);
-    assert_eq!(s.sleeps(), ["sleep 5"]);
 }
 
 #[test]
 fn a_green_pr_whose_required_check_never_reported_is_skipped() {
-    let mut f = Fake::new();
-    f.view("7").gate = "lint";
-    let s = f.script();
-    let (rc, said) = unjam(Term::new(HUMAN, Some("y")), &["7"]);
-    assert_eq!(rc, 1);
-    assert!(
-        holds(
-            &said,
-            "#7 pr 7: skipped, required check gate has not passed"
-        ),
-        "{said:?}"
-    );
+    let s = Repo::new()
+        .pr(
+            "7",
+            vec![Pr {
+                gate: "lint",
+                ..Pr::of("7")
+            }],
+        )
+        .script();
+    assert_eq!(unjam(&["7"]), 1);
+    assert!(says(
+        &s,
+        "#7 pr 7: skipped, required check gate has not passed"
+    ));
     assert!(steps(&s).is_empty());
 }
 
 #[test]
 fn a_pr_that_merges_outside_history_and_a_red_one_that_changes_ci_stay_out_even_with_anyway() {
-    let mut f = Fake::new();
-    f.commits.insert(
-        "7".into(),
-        [
-            r#"{"sha":"x","parents":["base1"]}"#,
-            r#"{"sha":"head7","parents":["base2","x"]}"#,
-        ]
-        .join("\n"),
+    let mut r = Repo::new().pr(
+        "8",
+        vec![Pr {
+            conclusion: "FAILURE",
+            ..Pr::of("8")
+        }],
     );
-    f.view("8").conclusion = "FAILURE";
-    f.files
-        .insert("8".into(), "docs/a.md\n.github/workflows/tests.yml".into());
-    let s = f.script();
-    let (rc, said) = unjam(
-        Term::new(HUMAN, Some("y")),
-        &["--anyway", "7", "--anyway", "8"],
-    );
-    assert_eq!(rc, 1);
-    assert!(
-        holds(
-            &said,
-            "#7 pr 7: skipped, it merges a history from outside main"
-        ),
-        "{said:?}"
-    );
-    assert!(
-        holds(&said, "#8 pr 8: skipped, it changes CI (.github/workflows/tests.yml) and its required check has not passed"),
-        "{said:?}"
-    );
+    r.commits = vec![(
+        "7",
+        "{\"sha\":\"x\",\"parents\":[\"base1\"]}\n{\"sha\":\"head7\",\"parents\":[\"base2\",\"x\"]}",
+    )];
+    r.files = vec![("8", "docs/a.md\n.github/workflows/tests.yml")];
+    let s = r.script();
+    assert_eq!(unjam(&["--anyway", "7", "--anyway", "8"]), 1);
+    assert!(says(
+        &s,
+        "#7 pr 7: skipped, it merges a history from outside main"
+    ));
+    assert!(says(
+        &s,
+        "#8 pr 8: skipped, it changes CI (.github/workflows/tests.yml) and its required check has not passed"
+    ));
     assert!(steps(&s).is_empty());
 }
 
 #[test]
-fn a_bypass_already_on_is_left_as_it_is_and_close_asks_before_it_removes_one_this_command_did_not_add(
+fn a_bypass_that_is_already_on_is_left_as_it_is_and_close_asks_before_it_removes_one_this_command_did_not_add(
 ) {
-    let mut f = Fake::new();
-    f.places = vec![place(APP)];
-    let s = f.script();
-    let (rc, said) = unjam(Term::new(HUMAN, Some("y")), &["7"]);
-    assert_eq!(rc, 1);
-    assert!(holds(&said, "the bypass is already on"), "{said:?}");
-    let (rc, said) = unjam(Term::new(HUMAN, Some("n")), &["--close"]);
-    assert_eq!(rc, 1);
-    assert!(
-        holds(&said, "holds App, which this command did not add"),
-        "{said:?}"
-    );
-    assert!(steps(&s).is_empty());
-    drop(s);
-    // a yes empties the list, and it reads off after
-    f.places = vec![place(APP), place(OFF)];
-    let s = f.script();
-    let (rc, said) = unjam(Term::new(HUMAN, Some("y")), &["--close"]);
-    assert_eq!(rc, 0, "{said:?}");
-    assert!(has(&said, "bypass: off"), "{said:?}");
-    assert_eq!(steps(&s), ["bypass"]);
+    let on = || {
+        let mut r = Repo::new();
+        r.place = vec![(1, APP)];
+        r
+    };
+    {
+        let s = on().script();
+        assert_eq!(unjam(&["7"]), 1);
+        assert!(says(&s, "the bypass is already on"));
+        assert_eq!(s.count("tty "), 0);
+        assert!(steps(&s).is_empty());
+    }
+    {
+        let mut r = on();
+        r.yes = Some("n");
+        let s = r.script();
+        assert_eq!(unjam(&["--close"]), 1);
+        assert_eq!(s.count("holds App, which this command did not add"), 1);
+        assert!(said(&s, "nothing was changed"));
+        assert!(steps(&s).is_empty());
+    }
+    let mut r = on();
+    r.place = vec![(1, APP), (0, "[]")];
+    let s = r.script();
+    assert_eq!(unjam(&["--close"]), 0);
+    assert_eq!(steps(&s), ["bypass off"]);
+    assert!(said(&s, "bypass: off"));
 }
 
 #[test]
 fn a_draft_and_a_conflict_stay_out_even_with_anyway() {
-    let mut f = Fake::new();
-    f.view("7").draft = true;
-    f.view("8").mergeable = "CONFLICTING";
-    let s = f.script();
-    let (rc, said) = unjam(
-        Term::new(HUMAN, Some("y")),
-        &["--anyway", "7", "--anyway", "8"],
-    );
-    assert_eq!(rc, 1);
-    assert!(has(&said, "#7 pr 7: skipped, it is a draft"), "{said:?}");
-    assert!(
-        has(&said, "#8 pr 8: skipped, it conflicts with main"),
-        "{said:?}"
-    );
+    let s = Repo::new()
+        .pr(
+            "7",
+            vec![Pr {
+                draft: true,
+                ..Pr::of("7")
+            }],
+        )
+        .pr(
+            "8",
+            vec![Pr {
+                mergeable: "CONFLICTING",
+                ..Pr::of("8")
+            }],
+        )
+        .script();
+    assert_eq!(unjam(&["--anyway", "7", "--anyway", "8"]), 1);
+    assert!(said(&s, "#7 pr 7: skipped, it is a draft"));
+    assert!(said(&s, "#8 pr 8: skipped, it conflicts with main"));
     assert!(steps(&s).is_empty());
 }
 
 #[test]
-fn a_head_that_moves_after_it_was_shown_is_not_merged_and_the_bypass_closes() {
-    let mut f = Fake::new();
-    f.forced();
-    // #8 gets a push while #7 merges
-    let moved = View {
-        head: "moved".into(),
-        ..View::of("8")
-    };
-    f.views.get_mut("8").unwrap().push(moved);
-    let s = f.script();
-    let (rc, said) = unjam(Term::new(HUMAN, Some("y")), &["7", "8"]);
-    assert_eq!(rc, 1, "{said:?}");
-    only_7_merged(&s, &said, "its head changed after it was shown");
-}
-
-#[test]
-fn a_ci_change_whose_required_check_runs_again_after_it_was_shown_is_not_merged_even_with_anyway() {
-    let mut f = Fake::new();
-    f.forced();
-    f.files.insert("8".into(), "tests/run.sh".into());
-    // green when shown; its gate runs again during #7's merge
-    let rerun = View {
+fn a_head_that_moves_or_a_ci_change_whose_check_runs_again_after_it_was_shown_is_not_merged_and_the_bypass_closes(
+) {
+    {
+        // #8 gets a push during #7's merge
+        let moved = Pr {
+            head: "moved".into(),
+            ..Pr::of("8")
+        };
+        let s = Repo::new().pr("8", vec![Pr::of("8"), moved]).script();
+        assert_eq!(unjam(&["7", "8"]), 1);
+        assert!(said(&s, "#7: merged"));
+        assert!(said(
+            &s,
+            "#8: NOT merged, its head changed after it was shown"
+        ));
+        assert_eq!(steps(&s), ["bypass on", "merge 7 sha=head7", "bypass off"]);
+    }
+    // the same head, green when shown, and its gate runs again during #7's merge
+    let again = Pr {
         status: "IN_PROGRESS",
         conclusion: "",
-        ..View::of("8")
+        ..Pr::of("8")
     };
-    f.views.get_mut("8").unwrap().push(rerun);
-    let s = f.script();
-    let (rc, said) = unjam(Term::new(HUMAN, Some("y")), &["7", "--anyway", "8"]);
-    assert_eq!(rc, 1, "{said:?}");
-    assert!(has(&said, "#8 pr 8: ready"), "{said:?}");
-    assert!(
-        holds(
-            &said,
-            "#8: NOT merged, it changes CI (tests/run.sh) and its required check has not passed"
-        ),
-        "{said:?}"
-    );
-    assert!(!steps(&s).iter().any(|l| l.starts_with("pulls/8/")));
-    assert!(has(&said, "bypass: off"), "{said:?}");
+    let mut r = Repo::new().pr("8", vec![Pr::of("8"), again]);
+    r.files = vec![("8", "tests/run.sh")];
+    let s = r.script();
+    assert_eq!(unjam(&["7", "--anyway", "8"]), 1);
+    assert!(said(&s, "#8 pr 8: ready"));
+    assert!(says(
+        &s,
+        "#8: NOT merged, it changes CI (tests/run.sh) and its required check has not passed"
+    ));
+    assert_eq!(steps(&s), ["bypass on", "merge 7 sha=head7", "bypass off"]);
 }
 
 #[test]
-fn a_405_is_tried_again_after_a_pause_and_merges() {
-    let mut f = Fake::new();
-    f.forced();
-    f.merges.insert(
-        "7".into(),
-        vec![
-            Err("gh: Base branch was modified. Review and try the merge again. (HTTP 405)"),
-            Ok(()),
-        ],
-    );
-    let s = f.script();
-    let (rc, said) = unjam(Term::new(HUMAN, Some("y")), &["7"]);
-    assert_eq!(rc, 0, "{said:?}");
-    assert!(has(&said, "#7: merged"), "{said:?}");
-    assert_eq!(s.count("pulls/7/merge"), 2);
-    assert_eq!(s.sleeps(), ["sleep 5"]);
-}
-
-#[test]
-fn any_other_refusal_is_not_tried_again_names_the_way_back_into_the_queue_and_the_bypass_closes() {
-    let mut f = Fake::new();
-    f.forced();
-    f.queued.insert("8".into(), vec![true]);
-    f.merges
-        .insert("8".into(), vec![Err("gh: Server Error (HTTP 502)")]);
-    let s = f.script();
-    let (rc, said) = unjam(Term::new(HUMAN, Some("y")), &["8"]);
-    assert_eq!(rc, 1, "{said:?}");
+fn a_405_is_tried_again_and_any_other_refusal_is_not_names_the_way_back_into_the_queue_and_the_bypass_closes(
+) {
+    {
+        let mut r = Repo::new();
+        r.merges = vec![("7", vec![E405, ""])];
+        let s = r.script();
+        assert_eq!(unjam(&["7"]), 0);
+        assert!(said(&s, "#7: merged"));
+        assert_eq!(s.sleeps(), ["sleep 5"]);
+    }
+    let mut r = Repo::new();
+    r.queued = vec![("8", vec![true])];
+    r.merges = vec![("8", vec![E502])];
+    let s = r.script();
+    assert_eq!(unjam(&["8"]), 1);
     assert!(
-        holds(&said, "#8: NOT merged, gh: Server Error (HTTP 502); it is out of the queue now, so its session puts it back with: kblab land merge 8"),
-        "{said:?}"
+        said(&s, "#8: NOT merged, gh: Server Error (HTTP 502); it is out of the queue now, so its session puts it back with: kblab land merge 8"),
+        "{:#?}",
+        s.said()
     );
     assert_eq!(s.count("pulls/8/merge"), 1);
-    assert!(has(&said, "bypass: off"), "{said:?}");
-    assert_eq!(steps(&s).last().map(String::as_str), Some("bypass"));
-}
-
-#[test]
-fn ctrl_c_or_a_closed_terminal_in_the_middle_of_a_merge_leaves_the_next_pr_alone_and_the_bypass_closes(
-) {
-    for (sig, rc) in [(SIGINT, 130), (SIGHUP, 129)] {
-        let mut f = Fake::new();
-        f.forced();
-        // the signal lands while #7 merges, so its merge is read back after the run stopped
-        let merged = View {
-            state: "MERGED",
-            ..View::of("7")
-        };
-        f.views
-            .get_mut("7")
-            .unwrap()
-            .extend([View::of("7"), merged]);
-        let s = f.script();
-        let term = Term::new(HUMAN, Some("y")).signal_at("7", sig);
-        let (got, said) = unjam(term, &["7", "8"]);
-        assert_eq!(got, rc, "{said:?}");
-        only_7_merged(&s, &said, "the run stopped first");
-    }
+    assert_eq!(
+        steps(&s),
+        [
+            "bypass on",
+            "dequeue id=node8",
+            "merge 8 sha=head8",
+            "bypass off"
+        ]
+    );
 }
 
 #[test]
 fn a_bypass_that_does_not_close_is_said_loudly_with_the_command_that_closes_it() {
-    let mut f = Fake::new();
-    // it opens, then every close fails and the bypass reads on
-    f.places = vec![place(OFF), place(OFF), place(OFF), place(OURS)];
-    f.puts = vec![Ok(()), Err("gh: Server Error (HTTP 502)")];
-    let s = f.script();
-    let (rc, said) = unjam(Term::new(HUMAN, Some("y")), &["7"]);
-    assert_eq!(rc, 1, "{said:?}");
-    assert!(has(&said, "#7: merged"), "{said:?}");
-    assert!(
-        holds(
-            &said,
+    {
+        let mut r = Repo::new();
+        r.close_err = E502;
+        r.place = vec![(0, "[]"), (0, "[]"), (0, "[]"), (1, OURS)];
+        let s = r.script();
+        assert_eq!(unjam(&["7"]), 1);
+        assert!(said(&s, "#7: merged"));
+        assert!(says(
+            &s,
             "THE BYPASS MAY STILL BE ON (gh: Server Error (HTTP 502))"
-        ),
-        "{said:?}"
-    );
-    assert!(
-        holds(&said, "kblab land unjam --close --repo o/r"),
-        "{said:?}"
-    );
-    // the close is tried CLOSE_TRIES times, CLOSE_WAIT_S apart
-    assert_eq!(s.count(PUT), 1 + 5);
-    assert_eq!(s.sleeps(), ["sleep 2"; 4]);
-    drop(s);
-    // a read says so
-    f.places = vec![place(OURS)];
-    let s = f.script();
-    let (rc, said) = unjam(Term::new(HUMAN, None), &[]);
-    assert_eq!(rc, 0);
-    assert!(holds(&said, "bypass: ON"), "{said:?}");
-    drop(s);
-    // and --close, once GitHub answers, turns it off
-    f.places = vec![place(OURS), place(OFF)];
-    f.puts = vec![Ok(())];
-    let s = f.script();
-    let (rc, said) = unjam(Term::new(HUMAN, None), &["--close"]);
-    assert_eq!(rc, 0, "{said:?}");
-    assert!(has(&said, "bypass: off"), "{said:?}");
-    assert_eq!(steps(&s), ["bypass"]);
-}
-
-/// #7 merged and #8 did not, for WHY, between the bypass going on and off.
-fn only_7_merged(s: &Script, said: &[String], why: &str) {
-    assert!(has(said, "#7: merged"), "{said:?}");
-    assert!(has(said, &format!("#8: NOT merged, {why}")), "{said:?}");
-    assert!(has(said, "bypass: off"), "{said:?}");
-    assert_eq!(
-        steps(s),
-        [
-            "bypass",
-            "pulls/7/merge -f merge_method=squash -f sha=head7",
-            "bypass"
-        ]
-    );
+        ));
+        assert!(says(&s, "kblab land unjam --close --repo o/r"));
+        // each close is tried again a pace apart, then said
+        assert_eq!(s.count(PUT_OFF), 5);
+        assert_eq!(s.sleeps(), ["sleep 2"; 4]);
+    }
+    {
+        let mut r = Repo::new();
+        r.place = vec![(1, OURS)];
+        let s = r.script();
+        assert_eq!(unjam(&[]), 0);
+        assert!(says(&s, "bypass: ON"));
+    }
+    let mut r = Repo::new();
+    r.place = vec![(1, OURS), (0, "[]")];
+    let s = r.script();
+    // the one actor is this command's own, so the close asks nothing
+    assert_eq!(unjam(&["--close"]), 0);
+    assert_eq!(s.count("tty "), 0);
+    assert!(said(&s, "bypass: off"));
+    assert_eq!(steps(&s), ["bypass off"]);
 }

@@ -92,12 +92,7 @@ pub fn sleep(d: std::time::Duration) {
 /// Unwind to the caller's `catch_unwind` once a signal was caught, so the frames between drop and nothing after this
 /// step runs. No message: a stop asked for is no panic.
 pub fn stop_if_caught() {
-    stop_on(caught());
-}
-
-/// [`stop_if_caught`] on a signal read elsewhere (a test's scripted one): unwind with N, nothing on None.
-pub fn stop_on(caught: Option<i32>) {
-    if let Some(n) = caught {
+    if let Some(n) = caught() {
         std::panic::resume_unwind(Box::new(n));
     }
 }

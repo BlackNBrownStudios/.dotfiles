@@ -164,13 +164,13 @@ load 'fleet_dispatch_reap_pr'
   fix_ended "$h2" FAIL
   run cmd_reap
   assert_output --partial 'try 2 of 2'
-  # spent: one ask the item waits on, keyed by its PR, and no board row (ar-9811).
+  # spent: one ask keyed by its PR, which its own row waits on, and no new board row (ar-9811, ar-11992).
   # NEGATIVE CONTROL: before ar-4765 this was a human-sheet row and a page; before ar-9811, a #red #escalate row.
   fix_ended "$h2" FAIL
   run cmd_reap
   local id; id=$(agent-queue show fix-crash --json | jq -r .ask)
-  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h2:0:12} after 2 fix-ci tries, ask $id, queued on ask $id)"
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "queued|$h2 fix"
+  assert_output --partial "asked about queue item fix-crash (PR o/game#12 is red at ${h2:0:12} after 2 fix-ci tries, ask $id, returned to its board row behind ask $id)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "done|$h2 fix"
   grep -q '^blocker: fleet-dispatch/game:pr-game-12$' "$HOME"/.agent/asks/*/"$id".md || fail "ask $id is not keyed by its PR"
   run cmd_reap
   refute_output --partial 'fix-crash'
@@ -178,6 +178,7 @@ load 'fleet_dispatch_reap_pr'
   assert_equal "$(grep -c 'ptask game add' "$NOTES_FIXTURE/calls.log")" 0
   assert_equal "$(grep -c 'agent-notify' "$NOTES_FIXTURE/calls.log")" 0
   ( SETTINGS_OVERRIDES=/dev/null; agent-ask answer "$id" retry && agent-ask deliver --all ) >/dev/null 2>&1
+  promote_back
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
   # a push moved the head and it is red: the count starts again
   fix_ended "$h1" FAIL

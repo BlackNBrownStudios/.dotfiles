@@ -277,7 +277,7 @@ EOF
   ss_stub
 
   # provider-status: outage_wait's read, always GitHub all clear, so no case reads the real status page
-  # (the outage cases run in Rust: src/land/run/checks/outage.rs)
+  # (the outage cases run in Rust: src/land/run/checks/none/outage.rs)
   cat >"$SANDBOX/bin/provider-status" <<'EOF'
 #!/usr/bin/env bash
 echo '[{"name":"GitHub","state":"ok","incidents":[]}]'

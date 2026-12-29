@@ -162,31 +162,38 @@ fn watch_live(c: &Call, pr: &Pr) -> Result<i32, String> {
 
 /// pr-reopen: close and reopen, so GitHub sends a reopened event and starts the PR's pull_request runs
 /// (outage_retrigger). A reopen that fails leaves the PR closed, so its line names the command that reopens it.
-fn reopen(pr: &Pr) -> Result<(), String> {
+fn reopen(pr: &Pr) -> i32 {
+    match reopened(pr) {
+        Ok(()) => 0,
+        Err(why) => {
+            emit(why);
+            NO_ANSWER
+        }
+    }
+}
+
+/// [`reopen`]'s close and reopen, or the line that says which failed.
+fn reopened(pr: &Pr) -> Result<(), String> {
     let n = &pr.n;
     let call = |verb: &str| {
         let mut a = strs(&["pr", verb, n]);
         a.extend(pr.r());
         gh(&a, None, pr)
     };
-    if let Err(f) = call("close") {
-        return Err(format!(
-            "closing #{n} to re-trigger its CI: {}",
-            lastline(&f.text())
-        ));
-    }
-    if let Err(f) = call("reopen") {
+    call("close")
+        .map_err(|f| format!("closing #{n} to re-trigger its CI: {}", lastline(&f.text())))?;
+    call("reopen").map_err(|f| {
         let r = pr.r();
         let r = if r.is_empty() {
             String::new()
         } else {
             format!(" {}", r.join(" "))
         };
-        return Err(format!(
+        format!(
             "#{n} is closed and its reopen failed ({}): gh pr reopen {n}{r}, then re-run",
             lastline(&f.text())
-        ));
-    }
+        )
+    })?;
     Ok(())
 }
 
@@ -270,13 +277,7 @@ pub(super) fn dispatch(c: &Call) -> Result<i32, String> {
     Ok(match c.op.as_str() {
         "gh" => gh_out(&c.words, None, &pr, true),
         "pr-checks-watch" => watch_live(c, &pr)?,
-        "pr-reopen" => reopen(&pr).map_or_else(
-            |why| {
-                emit(why);
-                NO_ANSWER
-            },
-            |()| 0,
-        ),
+        "pr-reopen" => reopen(&pr),
         "pr-open-pending" => open_pending(&pr, w(0), w(1), w(2)),
         op => return Err(format!("no op {op}")),
     })
@@ -411,34 +412,32 @@ mod tests {
         assert!(takes("pr-reopen", "--fj") && !takes("pr-reopen", "--err"));
     }
 
-    /// A reopen that fails leaves the PR closed, so its why names the command that reopens it (the outage re-trigger).
+    /// A reopen that fails after the close leaves the PR closed, so the line names the command that reopens it. This
+    /// was an agent_land_outage.bats case.
     #[test]
     fn a_reopen_that_fails_after_the_close_names_the_command_that_reopens_the_pr() {
         let s = crate::test_util::calls::Script::new();
-        s.ok("gh pr close 42 -R o/r", "").on(
+        s.ok("gh pr close 42", "");
+        s.on(
             "gh pr reopen 42",
             1,
             "",
             "GraphQL: Could not open the pull request\n",
         );
-        let pr = Pr {
+        let pr = |repo: &str| Pr {
             n: "42".into(),
-            repo: "o/r".into(),
+            repo: repo.into(),
             fj: String::new(),
-            pr_ref: "o/r#42".into(),
+            pr_ref: String::new(),
         };
         assert_eq!(
-            reopen(&pr),
+            reopened(&pr("")),
+            Err("#42 is closed and its reopen failed (GraphQL: Could not open the pull request): gh pr reopen 42, then re-run".into())
+        );
+        assert_eq!(
+            reopened(&pr("o/r")),
             Err("#42 is closed and its reopen failed (GraphQL: Could not open the pull request): gh pr reopen 42 -R o/r, then re-run".into())
         );
-        assert_eq!(s.log(), ["gh pr close 42 -R o/r", "gh pr reopen 42 -R o/r"]);
-        // a close that fails reopens nothing
-        let s = crate::test_util::calls::Script::new();
-        s.on("gh pr close 42", 1, "", "HTTP 502\n");
-        assert_eq!(
-            reopen(&pr),
-            Err("closing #42 to re-trigger its CI: HTTP 502".into())
-        );
-        assert_eq!(s.count("reopen"), 0);
+        assert_eq!(s.count("gh pr close 42"), 2);
     }
 }

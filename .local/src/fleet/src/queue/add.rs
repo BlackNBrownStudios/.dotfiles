@@ -552,6 +552,10 @@ pub(super) fn add_with(args: &[String], s: &Setting, phase: Phase, aq_by: String
         Ok(r) => r,
         Err(End::Exit(rc)) => return kept_exit(rc),
         Err(End::Fail(e)) => return die(e),
+        Err(End::Reopen(p)) => match super::reopen::reopen_promoted(s, &p) {
+            Ok(r) => r,
+            Err(rc) => return rc,
+        },
     };
     overlap_settle(&rec, &a, s);
     if starts_at_add(&a, &caller, &phase, &rec) {
