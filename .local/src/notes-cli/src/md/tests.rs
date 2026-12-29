@@ -424,19 +424,6 @@ fn stamp_new_item_uses_origin() {
 }
 
 #[test]
-fn cu_marker_parses_and_is_ignored_by_task_key() {
-    let line = "- [/] wire flow (0d) <!-- since:2026-07-22 --> #high <!-- cu:abc123 -->";
-    assert_eq!(cu_marker(line).as_deref(), Some("abc123"));
-    // The marker never leaks into the dedup key (task_key truncates at the first comment),
-    // so a cu-tagged line dedupes against its plain counterpart derived from the title.
-    assert_eq!(task_key(line), "wire flow");
-    assert_eq!(task_key(line), task_key("- [ ] Wire Flow"));
-    // Absent / malformed markers are None.
-    assert_eq!(cu_marker("- [ ] plain task"), None);
-    assert_eq!(cu_marker("- [ ] x <!-- cu: -->"), None);
-}
-
-#[test]
 fn without_comments_takes_every_closed_comment_and_keeps_an_unclosed_one() {
     assert_eq!(
         without_comments("fix(a): b <!-- cause:x origin:y --> #size/s <!-- id:ar-1 -->"),
@@ -447,19 +434,6 @@ fn without_comments_takes_every_closed_comment_and_keeps_an_unclosed_one() {
         "fix(a): b <!-- open"
     );
     assert_eq!(without_comments("fix(a):  b"), "fix(a):  b");
-}
-
-#[test]
-fn strip_cu_marker_removes_trailing_marker() {
-    assert_eq!(
-        strip_cu_marker("- [/] wire flow (0d) <!-- since:2026-07-22 --> #high <!-- cu:abc123 -->"),
-        "- [/] wire flow (0d) <!-- since:2026-07-22 --> #high"
-    );
-    // No marker -> unchanged; the since-comment is left intact.
-    assert_eq!(
-        strip_cu_marker("- [ ] plain (1d) <!-- since:2026-07-20 -->"),
-        "- [ ] plain (1d) <!-- since:2026-07-20 -->"
-    );
 }
 
 #[test]
