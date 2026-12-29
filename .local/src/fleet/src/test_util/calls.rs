@@ -173,6 +173,11 @@ pub(crate) fn said(line: &str) -> bool {
     })
 }
 
+/// Whether this thread holds a script.
+pub(crate) fn held() -> bool {
+    HELD.with(|h| h.borrow().is_some())
+}
+
 /// Whether this thread's script takes a wait of SECS, logged as `sleep <secs>`, in place of sleeping.
 pub(crate) fn napped(secs: u64) -> bool {
     HELD.with(|h| {
@@ -195,12 +200,12 @@ mod tests {
         assert_eq!(call(&["pr", "view", "42"]), "OPEN");
         assert_eq!(call(&["pr", "view", "42"]), "MERGED");
         assert_eq!(call(&["pr", "view", "42"]), "MERGED");
-        assert!(napped(60));
+        assert!(napped(60) && held());
         assert_eq!(s.count("gh pr view 42"), 3);
         assert_eq!(s.sleeps(), ["sleep 60"]);
         drop(s);
         // NEGATIVE CONTROL: with no script held, nothing is answered and no wait is taken.
-        assert!(answer("gh", &[]).is_none() && !napped(1) && !said("x"));
+        assert!(answer("gh", &[]).is_none() && !napped(1) && !said("x") && !held());
     }
 
     #[test]

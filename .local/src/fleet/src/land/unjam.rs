@@ -738,6 +738,16 @@ fn shut(at: &Place) -> bool {
     }
 }
 
+/// Whether this run takes the process's signals: not under a test's held script, whose process runs every other test
+/// too, so a handler set there would swallow the TERM that ends a hung run and `ending` would outlive the test.
+fn owns_signals() -> bool {
+    #[cfg(test)]
+    if crate::test_util::calls::held() {
+        return false;
+    }
+    true
+}
+
 /// Merge PRS past the queue. The bypass closes however this ends, a signal or a panic included.
 fn force(at: &Place, anyway: &[String], prs: &[Facts]) -> i32 {
     let mut f = Force {
@@ -746,10 +756,15 @@ fn force(at: &Place, anyway: &[String], prs: &[Facts]) -> i32 {
         done: Vec::new(),
         taken: Vec::new(),
     };
-    signals::catch(&[SIGHUP, SIGINT, SIGTERM]);
+    let own = owns_signals();
+    if own {
+        signals::catch(&[SIGHUP, SIGINT, SIGTERM]);
+    }
     let ended = catch_unwind(AssertUnwindSafe(|| f.run(prs)));
     let signal = signals::caught();
-    signals::ending();
+    if own {
+        signals::ending();
+    }
     let shut = shut(at);
     let mut all = true;
     match ended {
