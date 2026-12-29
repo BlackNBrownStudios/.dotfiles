@@ -513,7 +513,10 @@ mod tests {
         l.c.it = crate::json::parse(r#"{"open_pr":"o/r#42 o/r#9"}"#).unwrap();
         let merged = |rest: &[(&str, Option<&str>)]| {
             let mut v = vec![("o/r#42".to_string(), Some("aa".to_string()))];
-            v.extend(rest.iter().map(|(r, o)| (r.to_string(), o.map(str::to_string))));
+            v.extend(
+                rest.iter()
+                    .map(|(r, o)| (r.to_string(), o.map(str::to_string))),
+            );
             Merges(v)
         };
         assert_eq!(l.next_open(&merged(&[])), "-o/r#42");
