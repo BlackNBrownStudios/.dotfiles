@@ -328,7 +328,7 @@ fn check(counts: &str, files: &BTreeSet<String>) -> i32 {
 
 /// The ledger's counts as of now, the `key=value` lines or with `json` the object: the kept read.
 pub(super) fn print_counts(json: bool) -> i32 {
-    let Ok(cache) = verbs::cache() else { return 1 };
+    let Ok(cache) = super::verbs::cache() else { return 1 };
     let all = counts(io::now(), &cache, None);
     if !json {
         io::out(&all);
