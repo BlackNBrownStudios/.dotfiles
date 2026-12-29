@@ -17,7 +17,7 @@ pub const HINT: &str = "search, or kind:ci state:failing -name:dream";
 /// The view key that opens a row's detail, and the one that sends an agentctl row to its runner's
 /// page, which already says all the detail would.
 pub const OPEN: &str = "open";
-pub const RUNNER: &str = "runner";
+pub const GO_RUNNER: &str = "runner";
 /// Runs the detail shows before folding the rest behind "+N older".
 // mechanism: a display length, how many runs a reader sees before the fold, not an operator choice.
 const RUNS_OPEN: usize = 2;
@@ -132,7 +132,7 @@ fn row(r: &Schedule, now: i64, open: bool) -> Row {
         }
     } else {
         Go {
-            key: RUNNER,
+            key: GO_RUNNER,
             pick: r.page.clone(),
             how: How::Set,
         }

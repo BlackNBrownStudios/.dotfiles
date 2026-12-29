@@ -147,22 +147,7 @@ impl Draw<'_> {
         match part {
             Part::Line { runs } => out.push(self.line(self.runs(runs))),
             Part::Keys { keys } => out.push(self.line(vec![Span::styled(*keys, self.p.dim())])),
-            Part::Field { label, runs } => {
-                // A link has no click target here: the tab's own key opens it.
-                let text: Vec<&str> = runs
-                    .iter()
-                    .filter(|r| r.href.is_none())
-                    .map(|r| r.text.full())
-                    .collect();
-                let width = self.w.saturating_sub(LABEL + 3).max(20);
-                out.extend(fit::labelled(
-                    label,
-                    &text.join(" "),
-                    LABEL,
-                    width,
-                    self.p.dim(),
-                ));
-            }
+            Part::Field { label, runs } => out.extend(self.field(label, runs)),
             Part::Tiles { tiles } => {
                 // Tiles fill a line, and one that would pass the pane starts the next.
                 let mut s: Vec<Span<'static>> = vec![];
@@ -240,6 +225,18 @@ impl Draw<'_> {
         if let Some(m) = &t.more {
             out.push(self.line(vec![Span::styled(m.full().to_string(), self.p.dim())]));
         }
+    }
+
+    /// A label with its runs' words wrapped beside it. A link has no click target here: the tab's
+    /// own key opens it.
+    fn field(&self, label: &str, runs: &[hub_core::view::Run]) -> Vec<Line<'static>> {
+        let text: Vec<&str> = runs
+            .iter()
+            .filter(|r| r.href.is_none())
+            .map(|r| r.text.full())
+            .collect();
+        let width = self.w.saturating_sub(LABEL + 3).max(20);
+        fit::labelled(label, &text.join(" "), LABEL, width, self.p.dim())
     }
 
     /// A section drawn as `section` does, less the tab's own table (pre "", with a search), which

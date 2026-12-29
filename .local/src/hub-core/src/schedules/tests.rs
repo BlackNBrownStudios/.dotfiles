@@ -895,7 +895,7 @@ mod the_page {
             (go(0).key, go(0).pick.as_str(), go(0).how),
             (page::OPEN, "ci|app / Tests", How::Flip)
         );
-        assert_eq!((go(1).key, go(1).pick.as_str()), (page::RUNNER, "dream"));
+        assert_eq!((go(1).key, go(1).pick.as_str()), (page::GO_RUNNER, "dream"));
 
         let open = build(&s, &key(&s.rows[2]));
         assert_eq!(table(&open).rows[2].kind, Kind::Sel);
