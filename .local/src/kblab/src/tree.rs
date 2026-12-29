@@ -586,7 +586,7 @@ mod tests {
         ("fleet-lease", &["../../bin/fleet-lease"]),
         ("watch-companion-loop", &[]),
         ("agent-notify", &[]),
-        ("release-state", &["../release-state/release-state"]),
+        ("release-state", &["../fleet/src/release_state/usage.txt"]),
         ("settings", &["../../bin/settings"]),
         ("agent-core", &["../fleet/src/core_cli/mod.rs"]),
         ("machine-mode", &["../../bin/machine-mode"]),

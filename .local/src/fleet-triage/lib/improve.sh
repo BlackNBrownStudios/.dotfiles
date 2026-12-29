@@ -326,8 +326,7 @@ retro_retire() {
     say "retro: the cleared kpi rows were not all retired"
 }
 
-# retro reads each live improvement claim (improve_check), queues no canary (fleet-dispatch
-# keeps DISPATCH_CANARY_KEEP canaries queued, canary_top_up), and keeps exactly one open agent-board row per lesson that keeps recurring
+# retro reads each live improvement claim (improve_check), queues no canary, and keeps exactly one open agent-board row per lesson that keeps recurring
 # (`check(lesson): guard <hash>:`), closing the rest (retro_retire). A KPI past its threshold gets
 # no row here: `fleet-triage improve` names one at a time, and its row carries the check.
 cmd_retro() {

@@ -76,6 +76,7 @@ pub mod rowfacts;
 pub mod rowstate;
 mod rowstate_contract;
 mod rowstate_facts;
+mod rowstate_group;
 pub mod runend;
 pub mod runnow;
 pub mod scope;
