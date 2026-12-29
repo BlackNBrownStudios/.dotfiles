@@ -29,7 +29,18 @@ load 'common'
   printf 'diff --git a/a.sh b/a.sh\n--- a/a.sh\n+++ b/a.sh\n@@ -3 +3 @@\n-old_fn() { :; }\n+kept_fn() { :; }\n' >"$NOTES_FIXTURE/hunks.head"
   run "$LAND" 42 --item ship
   assert_failure 1
-  assert_output --partial 'subtract failed: "Removed:" names kept_fn but this change deletes no line or file of it'
+  assert_output --partial 'subtract failed: "Removed:" names kept_fn but this change deletes no line of it, or neither deletes nor shrinks its file'
+  run grep -c 'pr merge' "$LOG"
+  assert_output 0
+}
+
+@test "subtract: a named file the change leaves whole is refused though a deleted caller line names it (ar-11173)" {
+  printf 'The change.\n\nRemoved: `lib/old.sh`\n' >"$NOTES_FIXTURE/body"
+  printf 'lib/old.sh\nmain.sh\n' >"$NOTES_FIXTURE/tree"
+  printf 'diff --git a/main.sh b/main.sh\n--- a/main.sh\n+++ b/main.sh\n@@ -1 +1 @@\n-. lib/old.sh\n+. lib/new.sh\n' >"$NOTES_FIXTURE/hunks.head"
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial 'subtract failed: "Removed:" names lib/old.sh but'
   run grep -c 'pr merge' "$LOG"
   assert_output 0
 }

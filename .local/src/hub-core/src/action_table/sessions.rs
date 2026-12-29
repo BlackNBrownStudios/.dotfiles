@@ -13,6 +13,8 @@
 //! | resume         | `fleet-dispatch start --resume <sid> ...`, where `tmux-world route` puts its directory |
 //! | spin-down      | `session-snapshot down [<reason>]`                                    |
 //! | spin-up        | `session-snapshot up`                                                 |
+//! | fleet-hold     | `agent-hold set fleet --by human --until released <reason>`           |
+//! | fleet-release  | `agent-hold release fleet --by human`                                 |
 //!
 //! `sessions resume` execs claude in the caller's terminal, so a page cannot run it; the resume row
 //! opens the conversation in tmux the way the reboot restore does. `session-snapshot status` is a
@@ -32,6 +34,9 @@ const LABEL: Param = req("label", Kind::Word);
 const FACT: Param = req("fact", Kind::Arg);
 const SESSION_ID: Param = req("session_id", Kind::Word);
 const SPIN_REASON: Param = opt("reason", Kind::Arg);
+
+/// The human's own words, which a session relays to hold or release the fleet for them (agent-hold --quote).
+const QUOTE: Param = opt("quote", Kind::Arg);
 
 /// A row on a session; a fleet row sets `on` over it.
 const fn row(
@@ -118,7 +123,46 @@ pub(super) const ROWS: &[Def] = &[
             |_, _, _| Ok(vec![checked_step(&["session-snapshot", "up"])]),
         )
     },
+    Def {
+        on: Record::Fleet,
+        noun: "fleet",
+        verb: "hold",
+        ..row(
+            ("fleet-hold", "Hold fleet", "stop new sessions, runners and promotes on every machine until you release them; running sessions go on"),
+            Confirm::No,
+            &[SPIN_REASON, QUOTE],
+            &["agent-hold set"],
+            |_, a, _| {
+                let why = a.get("reason").map_or("paused by the human", String::as_str);
+                let mut v = vec!["agent-hold", "set", "fleet", "--by", "human", "--until", "released"];
+                v.extend(quoted(a));
+                v.extend(["--", why]);
+                Ok(vec![checked_step(&v)])
+            },
+        )
+    },
+    Def {
+        on: Record::Fleet,
+        noun: "fleet",
+        verb: "release",
+        ..row(
+            ("fleet-release", "Release fleet", "end your holds on new sessions, runners and promotes on every machine"),
+            Confirm::Once,
+            &[QUOTE],
+            &["agent-hold release"],
+            |_, a, _| {
+                let mut v = vec!["agent-hold", "release", "fleet", "--by", "human"];
+                v.extend(quoted(a));
+                Ok(vec![checked_step(&v)])
+            },
+        )
+    },
 ];
+
+/// `--quote <words>` when the call gave the human's words.
+fn quoted(a: &Args) -> Vec<&str> {
+    a.get("quote").map_or(vec![], |q| vec!["--quote", q])
+}
 
 fn checked_step(argv: &[&str]) -> Step {
     Step {
@@ -559,6 +603,45 @@ mod tests {
         assert_eq!(audit_name("label-add"), "session.label-added");
         assert_eq!(audit_name("resume"), "session.resumed");
         assert_eq!(audit_name("spin-up"), "fleet.spun-up");
+        assert_eq!(audit_name("fleet-hold"), "fleet.held");
+        assert_eq!(audit_name("fleet-release"), "fleet.released");
+    }
+
+    #[test]
+    fn the_fleet_hold_runs_at_once_and_its_release_asks_once() {
+        assert_eq!(find("fleet-hold").unwrap().confirm, Confirm::No);
+        assert_eq!(find("fleet-release").unwrap().confirm, Confirm::Once);
+        let set = "agent-hold set fleet --by human --until released --";
+        for (args, why) in [
+            (&[][..], "paused by the human"),
+            (
+                &[("reason", "paused until I confirm")][..],
+                "paused until I confirm",
+            ),
+        ] {
+            let (r, ran) = go("fleet-hold", args);
+            r.unwrap();
+            assert_eq!(ran, [format!("{set} {why}")]);
+        }
+        let (r, ran) = go("fleet-release", &[]);
+        r.unwrap();
+        assert_eq!(ran, ["agent-hold release fleet --by human"]);
+        // A session relays the human's words.
+        let (r, ran) = go(
+            "fleet-hold",
+            &[("reason", "x"), ("quote", "hold the fleet")],
+        );
+        r.unwrap();
+        assert_eq!(
+            ran,
+            ["agent-hold set fleet --by human --until released --quote hold the fleet -- x"]
+        );
+        let (r, ran) = go("fleet-release", &[("quote", "release the fleet")]);
+        r.unwrap();
+        assert_eq!(
+            ran,
+            ["agent-hold release fleet --by human --quote release the fleet"]
+        );
     }
 
     #[test]

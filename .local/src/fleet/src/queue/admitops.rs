@@ -19,11 +19,11 @@ const OPS: [(&str, bool, &[&str]); 4] = [
         false,
         &["--log", "--from", "--project", "--slug", "--title", "--why"],
     ),
-    ("story-refused", false, &["--story", "--slug"]),
+    ("story-refused", false, &["--story", "--slug", "--why"]),
     (
         "overflow-say",
         false,
-        &["--kept", "--project", "--name", "--gates"],
+        &["--kept", "--project", "--name", "--gates", "--why"],
     ),
     (
         "board-hold",
@@ -139,7 +139,7 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
     Some(match c.op.as_str() {
         "admission-log" => op_admission_log(c),
         "story-refused" => Ok(refuse(
-            admit::story_refused(v(c, "--story"), v(c, "--slug")),
+            admit::story_refused(v(c, "--story"), v(c, "--slug"), v(c, "--why")),
             admit::EX_GATED,
         )),
         "overflow-say" => Ok(say(&admit::overflow_said(
@@ -147,6 +147,7 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
             v(c, "--project"),
             v(c, "--name"),
             v(c, "--gates"),
+            v(c, "--why"),
         ))),
         "board-hold" => op_board_hold(c),
         _ => return None,

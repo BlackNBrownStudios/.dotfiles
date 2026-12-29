@@ -16,10 +16,14 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ),
     ("BENCH_SOURCES_CMD", "acct_status"),
     ("BENCH_HOLDS_CMD", "dispatch_holds"),
-    ("BENCH_ITEMS_CMD", "queue_view --state active"),
+    (
+        "BENCH_ITEMS_CMD",
+        concat!("queue_view ", crate::queue::requests::active_cut!()),
+    ),
+    ("BENCH_HOLD_CHECK_CMD", "agent-hold check"),
     (
         "BENCH_DONE_ITEMS_CMD",
-        "queue_view --state done --brief",
+        concat!("queue_view ", crate::queue::requests::done_cut!()),
     ),
     (
         "BENCH_CHURN_MERGES_CMD",
@@ -487,6 +491,10 @@ mod tests {
         std::env::set_var("INFLOW_DAYS", "99");
         assert_eq!(get("INFLOW_DAYS"), "14");
         std::env::remove_var("INFLOW_DAYS");
+        assert_eq!(
+            whole("BENCH_WINDOW_H"),
+            Ok(crate::queue::requests::WINDOW_H)
+        );
     }
 
     #[test]

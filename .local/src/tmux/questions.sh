@@ -58,13 +58,15 @@ QUESTIONS_STATE="${QUESTIONS_STATE:-}"
 QUESTIONS_PARKED="${QUESTIONS_PARKED:-}"
 QUESTIONS_KEYS='1-9 pick . enter send . t type . g go . d drop . p unpark . P parked . C-d/C-u pgup/pgdn scroll card . C-/ layout . esc close'
 
-# A row is "LIVE|none|dead <slug>:<agent number>  <age>  <question>" and, under the question, the judge
+# A row is "LIVE|none|dead|unknown <slug>:<agent number>  <age>  <question>" and, under the question, the judge
 # when it would answer rather than defer ("judge leans answer", "judge answers at HH:MM", "judge error";
 # a deferral, most asks, and an unjudged ask are bare, and the card says which) then what the session is (its registry
 # title): short enough for the list column beside the card (a third of
 # the panel). LIVE is a running session waiting (agent-ask live-sessions, or an open dialog), dead an
 # ask whose session has ended, none an ask no session filed (intake, headless), as its card says
-# "no session is waiting" (human, 2026-11-10). none sorts with LIVE, since its answer still acts.
+# "no session is waiting" (human, 2026-11-10), unknown an ask whose session cannot be told live from
+# ended, as the running sessions cannot be read. none and unknown sort with LIVE: an answer still acts
+# (cmd_rows' live is "?" then, so no session is called dead).
 # park is an ask parked until a revisit date (agent-web's Park button), shown last with that date in the
 # age column, so it is in reach but not in the count. sending is an answer agent-ask deliver has
 # not sent yet and failed one it could not, its why under the question; both sort after the open
@@ -110,7 +112,7 @@ cmd_rows() {
   prompts="$(prompt_list)"
   [ -n "$list$prompts" ] || return 0
   here="$(panel_in_tmux && tmux display-message -p '#{session_name}' 2>/dev/null)"
-  live="$("$QUESTIONS_KBLAB" ask live 2>/dev/null | tr '\n' ' ')"
+  if live="$("$QUESTIONS_KBLAB" ask live 2>/dev/null)"; then live="${live//$'\n'/ } "; else live='?'; fi
   titles="$(cut -f16 <<<"$list" | sort -u | "$QUESTIONS_KBLAB" ask titles 2>/dev/null)"
   # Every created stamp to epoch seconds in one date call; on a line date cannot read, the
   # ages go blank rather than shift onto the wrong rows.
@@ -173,7 +175,7 @@ cmd_rows() {
         who = slug($2 != "" ? "p:" $2 : "s:" $13)
         if (match($13, /agent-[0-9]+$/)) who = who ":" substr($13, RSTART + 6)
         W[NR] = who; if (length(who) > w) w = length(who)
-        M[NR] = ($16 == "") ? 1 : (index(live, " " $16 " ") > 0) ? 2 : 0
+        M[NR] = ($16 == "") ? 1 : (live == " ?") ? 6 : (index(live, " " $16 " ") > 0) ? 2 : 0
         # The last two fields are the created and the parked_until epochs pasted on above.
         L[NR] = sprintf("%d\t%s\t%s\t", ($13 == here && here != "") ? 0 : M[NR] ? 1 : 3, $(NF - 1), $1)
         A[NR] = age($(NF - 1)); Q[NR] = $6
@@ -203,7 +205,7 @@ cmd_rows() {
       # the rows are sorted.
       END {
         if (w > 12) w = 12
-        split("dead none LIVE park sending failed", G, " "); tw = 4
+        split("dead none LIVE park sending failed unknown", G, " "); tw = 4
         # The tag alone carries a palette colour, as fleet.sh paints its glyph: LIVE needs you
         # (yellow), sending is on its way (green), failed did not go (red). The rest is bold and
         # faint, which take the selection bar white (a coloured name or age vanished there).

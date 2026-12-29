@@ -377,7 +377,7 @@ EOS
 
 @test "triage --coverage: the alert watch needs a check(alert) line as well as its watch line" {
   coverage_setup
-  printf 'name: alertmanager-fleet\n' > "$TRIAGE_WATCHES/alertmanager-fleet.yaml"
+  printf 'name: alertmanager-fleet\nseverity: high\n' > "$TRIAGE_WATCHES/alertmanager-fleet.yaml"
   route '^check\(watch\): alertmanager-fleet tripped' agent fix-red 'fallback' -
   run "$SUBJECT_TRIAGE" triage --coverage
   assert_failure
