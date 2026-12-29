@@ -158,7 +158,7 @@ mod tests {
 
     #[test]
     fn the_item_ops_refuse_a_call_missing_what_they_name_before_reading_stdin() {
-        assert_eq!(run(&args(&["cluster-item"])), 64);
+        assert_eq!(run(&args(&["cluster-item", "extra"])), 64);
         assert_eq!(run(&args(&["short-item", "extra"])), 64);
     }
 
