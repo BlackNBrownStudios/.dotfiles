@@ -1195,18 +1195,15 @@ mod tests {
         ] {
             assert!(APP_JS.contains(&want), "app.js lacks {want}");
         }
-        // Every section a group names is an anchor projects.js draws or one hub_core::page::view
-        // describes (page.js draws it); a chip's section is one departments.js draws by its
-        // suffix (D_PART).
+        // Every section a group names is an anchor projects.js draws or hub_core::page::view
+        // describes; a chip's section is one departments.js draws by its suffix (D_PART).
         let js = include_str!("../static/projects.js");
         let depts = include_str!("../static/departments.js");
-        let described = |s: &str| {
-            hub_core::page::view::PAGE_SECTIONS.contains(&s) || s == hub_core::page::view::NOTE
-        };
+        use hub_core::page::view::{NOTE, PAGE_SECTIONS};
         for i in hub_core::layout::PROJECT_PAGE {
             for s in i.sections {
                 assert!(
-                    js.contains(&format!("\"{s}\"")) || described(s),
+                    js.contains(&format!("\"{s}\"")) || PAGE_SECTIONS.contains(s) || *s == NOTE,
                     "no script draws {s}"
                 );
             }
