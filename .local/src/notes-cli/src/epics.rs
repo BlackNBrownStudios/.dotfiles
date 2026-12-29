@@ -273,6 +273,23 @@ pub(crate) fn in_some_version(line: &str) -> bool {
     !is_epic(line) || sheet::target(line).is_some()
 }
 
+/// What an open live row's brief says, as (own work, parked). Only an open live row reads its
+/// brief: a closed one has no children left to wait on. `n` is the row's 1-based line in `all`.
+fn brief_flags(
+    l: &str,
+    live: bool,
+    named: &HashSet<String>,
+    all: &[&str],
+    n: usize,
+) -> (bool, bool) {
+    if !live || !md::is_open_task(l) {
+        return (false, false);
+    }
+    let details = md::brief_details(all, n - 1);
+    let own = md::row_id(l).is_some_and(|id| named.contains(&id)) && has_own_work(l, &details);
+    (own, is_epic(l) && has_park_line(&details))
+}
+
 /// Whether the lines under an epic row hold the human's park: a top-level detail line starting
 /// `parked <YYYY-MM-DD> (ask `. Only this text counts; a `#parked` tag or a `#hold/` is another
 /// mechanism and is not read. An indented line (a quote or sub-bullet) is not a park.
@@ -461,22 +478,8 @@ impl Index {
                             .then(|| sheet::version_of(l, cur))
                             .flatten()
                     });
-                    // Only an open live row reads its brief: a closed one has no children left to wait on.
-                    let own = note.is_none()
-                        && md::is_open_task(l)
-                        && md::row_id(l).is_some_and(|id| named.contains(&id))
-                        && has_own_work(l, &md::brief_details(&all, n - 1));
-                    let parked = note.is_none()
-                        && is_epic(l)
-                        && md::is_open_task(l)
-                        && has_park_line(&md::brief_details(&all, n - 1));
-                    ix.add(
-                        l,
-                        v,
-                        note.is_none(),
-                        format!("{label} line {n}"),
-                        (own, parked),
-                    );
+                    let flags = brief_flags(l, note.is_none(), &named, &all, n);
+                    ix.add(l, v, note.is_none(), format!("{label} line {n}"), flags);
                 }
             }
         }
