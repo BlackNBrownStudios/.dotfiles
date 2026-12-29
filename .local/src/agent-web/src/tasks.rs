@@ -57,6 +57,7 @@ fn row_json(r: &Read, t: &Row) -> Value {
     let mut v = json!(t);
     v["key"] = json!(t.key());
     v["when"] = json!(t.when());
+    v["state_word"] = json!(t.state_word());
     v["owner"] = json!(t.who());
     v["actions"] = json!(r.actions.get(&t.stage).cloned().unwrap_or_default());
     v

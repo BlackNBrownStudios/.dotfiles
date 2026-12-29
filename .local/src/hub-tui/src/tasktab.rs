@@ -441,7 +441,7 @@ fn row(r: &Row, section: String, view: &View, p: Palette) -> Vec<Cell> {
     let state = if r.state == "doing" {
         cell("doing", p.good())
     } else {
-        cell(r.state.clone(), Default::default())
+        cell(r.state_word().to_string(), Default::default())
     };
     let mut title = "  ".repeat(if tree { r.depth } else { 0 }) + r.title.text();
     if r.requested {
@@ -513,11 +513,8 @@ pub fn page(f: &Feed, v: &TaskView, p: Palette, w: usize) -> (Vec<Line<'static>>
             w,
         ));
     }
-    for e in &f.errors {
-        out.push(clip_line(
-            Line::styled(format!("no forecast or queue state: {e}"), p.warn()),
-            w,
-        ));
+    for e in &f.unread() {
+        out.push(clip_line(Line::styled(e.to_string(), p.warn()), w));
     }
     out.push(Line::raw(""));
     if rows.is_empty() {
@@ -757,7 +754,7 @@ pub(crate) mod tests {
         // each project's tree are the next three chips.
         let s = text(&f, &v, 120);
         assert!(
-            s.contains("mine 2  agents 1  epics 0  tree 3  all 4  in progress 0  held 0"),
+            s.contains("mine 2  agents 1  epics 0  tree 3  all 4  in progress 0"),
             "{s}"
         );
         v.table.view.state = "all".into();
@@ -768,7 +765,7 @@ pub(crate) mod tests {
             "{s}"
         );
         assert!(
-            s.contains("all 4  in progress 0  held 0  filed today 0  urgent 1"),
+            s.contains("all 4  in progress 0  filed today 0  urgent 1"),
             "{s}"
         );
         // Each section is named once, over its first row, then the closed rows with day and PR.

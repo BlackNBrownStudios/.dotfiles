@@ -187,6 +187,7 @@ fn shown(f: &Feed, q: &BoardQuery) -> Value {
             v["owner"] = json!(r.who());
             v["depth"] = json!(if tree { r.depth } else { 0 });
             v["when"] = json!(r.when());
+            v["state_word"] = json!(r.state_word());
             v["actions"] = json!(r.actions());
             v
         })
@@ -196,7 +197,7 @@ fn shown(f: &Feed, q: &BoardQuery) -> Value {
         "projects": f.projects,
         "rows": rows,
         "focus": f.focus,
-        "errors": f.errors,
+        "errors": f.unread(),
         "totals": f.totals,
         "tiers": f.agent_tiers(q.scope.split_once('/')),
         "inbox": f.inbox(q.scope.split_once('/')),
