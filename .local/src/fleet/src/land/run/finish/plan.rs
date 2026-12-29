@@ -3,9 +3,10 @@
 //! What close-merged does with each row (closed, held by another item, not one open row, refused, un-started) is
 //! queue/closerows.rs's tests, and which box plan-tick ticks is queue/plantick.rs's.
 
-use super::super::record::Row;
+use super::super::record::{close_failed, row_closed, Row};
 use super::super::tests::scripted;
 use super::super::Land;
+use crate::land::gate::item::last_phase_rows;
 use crate::land::gate::Stop;
 use crate::test_util::calls::Script;
 use crate::test_util::Scratch;
@@ -110,13 +111,21 @@ fn a_close_merged_that_fails_after_the_merge_is_a_line_and_the_plan_still_ticks_
         "p.md",
         "# plan\nrows: ar-9\n\n## Phases\n\n- [x] 1. only (o/r#42)\n",
     );
-    // past a row's own exits (a refused or held row is said in its line), the verb itself failed: the queue unread
-    for rc in [1, 75] {
-        let c = Script::new();
-        c.ok(TICK, "").on(CLOSE, rc, "", "");
-        let mut l = landed("ship", "{}", &p, "1. only");
-        l.tick();
-        assert_eq!(c.log()[1], close_of("ship", "ar-9"), "exit {rc}");
+    // exit 75: the queue could not be read. The close is asked after the tick went through (only a tick that exits 0
+    // reaches close_plan_rows), and the landing goes on.
+    let c = Script::new();
+    c.ok(TICK, "").on(CLOSE, 75, "", "");
+    let mut l = landed("ship", "{}", &p, "1. only");
+    l.tick();
+    assert_eq!(c.log()[1], close_of("ship", "ar-9"));
+    let ids = ["ar-9".to_string()];
+    assert_eq!(
+        close_failed(75, &ids).as_deref(),
+        Some("rows: agent-queue close-merged failed (exit 75); close by hand: ar-9")
+    );
+    // NEGATIVE CONTROL: a row's own exit (refused, held by another item, no open row) is said in close-merged's line
+    for rc in [0, 1, 3, 5] {
+        assert_eq!(close_failed(rc, &ids), None, "exit {rc}");
     }
 }
 
@@ -268,6 +277,12 @@ fn a_row_already_closed_or_neither_open_nor_done_on_its_board_lands_as_a_line_41
         // no un-start: that is for a parent refused over its open children
         assert_eq!(c.count("row-parent-unstart"), 0);
     }
+    // which line it says: "was already closed" only for a done row of its own board, never one dropped
+    for (feed, closed) in [(done, true), (gone, false)] {
+        let c = Script::new();
+        c.ok("--done-days", feed);
+        assert_eq!(row_closed(&row()), closed, "{feed}");
+    }
     // NEGATIVE CONTROL: a refusal for another reason is the board step's failure
     let c = Script::new();
     c.ok(OWNER, "").ok("notes board --json", r#"{"rows":[]}"#);
@@ -277,4 +292,29 @@ fn a_row_already_closed_or_neither_open_nor_done_on_its_board_lands_as_a_line_41
         with_row().board_step(),
         Err(Stop::Fail("board", _))
     ));
+}
+
+#[test]
+fn the_dry_run_names_the_plans_rows_on_its_last_phase_only_3466() {
+    let s = Scratch::new("land-dry-rows");
+    let at = |name: &str, text: &str| {
+        let l = landed("ship", "{}", &plan(&s, name, text), "2. last");
+        last_phase_rows(&l.c)
+    };
+    assert!(at(
+        "first.md",
+        "rows: ucp-134\n## Phases\n- [ ] 1. first\n- [ ] 2. last\n"
+    )
+    .is_empty());
+    assert_eq!(
+        at(
+            "last.md",
+            "rows: ucp-134\n## Phases\n- [x] 1. first (#41)\n- [ ] 2. last\n"
+        ),
+        ["ucp-134"]
+    );
+    // the superseded plan of the old bats case, landing its last line while the first is still open
+    let superseded =
+        "# Plan\n\nSuperseded by #7\nrows: ucp-134\n## Phases\n- [ ] 1. first\n- [ ] 2. last\n";
+    assert!(at("superseded.md", superseded).is_empty());
 }
