@@ -118,14 +118,12 @@ fn shipped(pg: &Page) -> Section {
 fn timeline(t: &crate::timeline::Timeline) -> Section {
     let mut parts = Part::lines(t.notes.iter().map(Shown::full), Tone::Dim);
     parts.extend(t.lines.iter().map(|l| {
-        let tone = tone_of(l.level);
-        let run = if l.url.starts_with("http://") || l.url.starts_with("https://") {
-            Run {
-                tone,
-                ..Run::link(l.line.full(), l.url.clone())
-            }
-        } else {
-            Run::new(l.line.full(), tone)
+        // The read's own words, its column spacing kept; only a web address links.
+        let web = l.url.starts_with("http://") || l.url.starts_with("https://");
+        let run = Run {
+            text: l.line.clone(),
+            tone: tone_of(l.level),
+            href: web.then(|| l.url.clone()),
         };
         Part::Line { runs: vec![run] }
     }));

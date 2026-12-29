@@ -25,12 +25,12 @@ fn page() -> Page {
             says: Shown::note("7d: 3 commits, 1 PR"),
             lines: vec![
                 Line {
-                    line: Shown::note("12-29 10:00  PR #9 merged"),
+                    line: Shown::note_lines("12-29 10:00  PR #9 merged"),
                     level: Level::Ok,
                     url: "https://example.test/pr/9".into(),
                 },
                 Line {
-                    line: Shown::note("12-29 09:00  run red"),
+                    line: Shown::note_lines("12-29 09:00  run red"),
                     level: Level::Bad,
                     url: String::new(),
                 },
