@@ -115,6 +115,8 @@ classes_keys() {
   assert_success
   assert_output ''
   export SETTINGS_REGISTRY="$REG" SETTINGS_OVERRIDES="$SANDBOX/overrides"
+  # the runner's conf is all its switch needs
+  printf 'INBOX_TRIAGE_MAX=40\n' > "$AGENTCTL_CONF_DIR/inbox-triage.conf"
   assert_equal "$(agent-core settings get runner.inbox-triage.ENABLED)" yes
   "$REPO_ROOT/.local/bin/settings" set runner.inbox-triage.ENABLED no >/dev/null
   assert_equal "$(agent-core settings get runner.inbox-triage.ENABLED)" no

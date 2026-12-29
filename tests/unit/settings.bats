@@ -504,7 +504,7 @@ promote_split() {
   mkdir -p "$SANDBOX/pub/tests/fixtures/settings" "$SANDBOX/priv/.config/agentctl/agents"
   cp "$SETTINGS_REGISTRY" "$SANDBOX/pub/tests/fixtures/settings/settings.json"
   cp "$SETTINGS_REGISTRY" "$SANDBOX/priv/.config/agentctl/settings.json"
-  cp "$AGENTCTL_CONF_DIR"/*.conf "$SANDBOX/priv/.config/agentctl/agents/"
+  find "$AGENTCTL_CONF_DIR" -maxdepth 1 -name '*.conf' -exec cp -t "$SANDBOX/priv/.config/agentctl/agents/" {} +
   git_repo "$SANDBOX/pub" pub
   git_repo "$SANDBOX/priv" priv
   export SETTINGS_REPO="$SANDBOX/pub" SETTINGS_REGISTRY="$SANDBOX/priv/.config/agentctl/settings.json" AGENTCTL_CONF_DIR="$SANDBOX/priv/.config/agentctl/agents"
@@ -931,7 +931,8 @@ ROWS
   echo "$K|nope|$SETTINGS_NOW||hand" > "$SETTINGS_OVERRIDES"
   CLAUDECODE=1 "$ST" end $K
   [ ! -s "$SETTINGS_OVERRIDES" ]
-  # negative control: a who: any key sets from the agent session
+  # negative control: a who: any key sets from the agent session (a runner's switch: its conf is all it needs)
+  printf 'ENABLED=yes\n' > "$AGENTCTL_CONF_DIR/ask-judge.conf"
   CLAUDECODE=1 run "$ST" set runner.ask-judge.ENABLED no
   assert_success
   assert_equal "$(agent-core settings get runner.ask-judge.ENABLED)" no
