@@ -12,7 +12,7 @@ use crate::view::{Cell, Col, Fold, Kind, Part, Row, Run, Table, Tone};
 /// off a laptop screen.
 pub const SHOWN_PROBLEMS: usize = 4;
 
-fn problems<'a>(e: &Pick<'a>) -> &'a [Trouble] {
+pub fn problems<'a>(e: &Pick<'a>) -> &'a [Trouble] {
     match e {
         Pick::Node(n) => &n.problems,
         Pick::Link(l) => &l.problems,
@@ -66,12 +66,6 @@ fn snapshot(r: &Rail) -> Option<Part> {
     })
 }
 
-fn upper(s: &str) -> String {
-    let mut c = s.chars();
-    c.next()
-        .map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
-}
-
 /// Why it stopped, whole: `Stopped: ...` or `Held: ...` for a state, the hold's own sentence for a
 /// held link and `Paused: ...` for a paused one.
 fn stop(e: &Pick) -> Vec<Part> {
@@ -91,7 +85,7 @@ fn stop(e: &Pick) -> Vec<Part> {
 fn link_stop(l: &Link) -> Vec<Part> {
     let Some(s) = &l.stop else { return vec![] };
     let said = if l.state == LinkState::Held {
-        upper(s.full())
+        crate::vitals::title(s.full())
     } else {
         format!("Paused: {}", s.full())
     };

@@ -9,8 +9,8 @@
 //! and red when nothing can leave it. The head, the one worst thing, leads under the title.
 
 use hub_core::boards::HourGrid;
-use hub_core::flow::figures::{figures, SHOWN_PROBLEMS};
-use hub_core::flow::{Link, LinkState, Node, Pick, Rail, Trouble};
+use hub_core::flow::figures::{figures, problems, SHOWN_PROBLEMS};
+use hub_core::flow::{Link, LinkState, Node, Pick, Rail};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -42,13 +42,6 @@ pub enum Took {
     Moved,
     /// Open the queue item with this slug.
     Open(String),
-}
-
-fn problems<'a>(e: &Pick<'a>) -> &'a [Trouble] {
-    match e {
-        Pick::Node(n) => &n.problems,
-        Pick::Link(l) => &l.problems,
-    }
 }
 
 impl LineView {
@@ -451,7 +444,7 @@ mod tests {
     use super::*;
     use crate::fit::plain;
     use hub_core::display::Shown;
-    use hub_core::flow::{Fact, Head, Move, Said, Sub, Target, Toggle};
+    use hub_core::flow::{Fact, Head, Move, Said, Sub, Target, Toggle, Trouble};
     use hub_core::vocab::Level;
 
     const P: Palette = Palette { no_color: true };
