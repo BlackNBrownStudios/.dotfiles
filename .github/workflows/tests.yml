@@ -944,8 +944,9 @@ jobs:
           tests/docker.sh --run .local/src/target/release/fleet-sessions --version
           tests/docker.sh --run .local/src/target/release/fleet-forge --version
           tests/docker.sh --run .local/src/target/release/fleet-shepherd --version
-      # fleet-bin.ids names the inputs the fronts were built from, so agent-land's overlay gate takes this
-      # run's agent-core for a tree with the same inputs instead of building it on the host (ar-11875).
+      # fleet-bin.ids names the inputs the fronts were built from and the list that names them, so
+      # agent-land's overlay gate takes this run's agent-core for a tree with the same ones instead of
+      # building it on the host (ar-11875).
       - name: The fronts' paths
         id: fronts
         run: |

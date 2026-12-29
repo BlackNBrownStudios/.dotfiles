@@ -293,7 +293,7 @@ SH
 }
 
 # ci_build: gh finds tests.yml run 11 on the head, whose fleet-bin artifact holds an agent-core and the git ids of the
-# inputs it was built from: the head's fleet crate, or CI_FLEET_ID when set.
+# inputs it was built from: the head's fleet crate (or CI_FLEET_ID when set) and fleet-bin.sh, which the sandbox lacks.
 ci_build() {
   cat >"$T/forge/gh" <<'SH'
 #!/usr/bin/env bash
@@ -304,7 +304,7 @@ case "$*" in
 "run download 11 "*)
   d=${!#}
   mkdir -p "$d" && printf '#!/bin/sh\necho core "$@"\n' >"$d/agent-core"
-  printf '%s\n.local/src/fleet %s\n' "$(uname -m)" "${CI_FLEET_ID:-$(git -C "$T/pub" rev-parse HEAD:.local/src/fleet)}" >"$d/fleet-bin.ids" ;;
+  printf '%s\n.github/actions/fleet-bin/fleet-bin.sh missing\n.local/src/fleet %s\n' "$(uname -m)" "${CI_FLEET_ID:-$(git -C "$T/pub" rev-parse HEAD:.local/src/fleet)}" >"$d/fleet-bin.ids" ;;
 *) echo '[]' ;;
 esac
 SH

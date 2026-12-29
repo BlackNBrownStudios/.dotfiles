@@ -493,7 +493,8 @@ fn gh(args: &[&str]) -> Result<String, String> {
     super::ctx::out_or_why(Command::new("timeout").arg(limit).arg("gh").args(args))
 }
 
-/// Whether IDS (`fleet-bin.sh ids`: the machine, then "<input> <git id>" a line) are REV's in the repo at DIR, on this
+/// Whether IDS (`fleet-bin.sh ids`: the machine, then "<input> <git id>" a line, the first the script that lists the
+/// inputs, so a list REV has that the run did not is never passed unchecked) are REV's in the repo at DIR, on this
 /// machine: Err names the first that is not.
 fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
     let mut lines = ids.lines().filter(|l| !l.trim().is_empty());
@@ -501,7 +502,13 @@ fn same_inputs(dir: &str, rev: &str, ids: &str) -> Result<(), String> {
     if arch != std::env::consts::ARCH {
         return Err(format!("built on {arch}, not {}", std::env::consts::ARCH));
     }
-    let pairs: Vec<(&str, &str)> = lines.filter_map(|l| l.rsplit_once(' ')).collect();
+    let mut pairs = Vec::new();
+    for l in lines {
+        match l.trim().rsplit_once(' ') {
+            Some((p, id)) if !p.is_empty() && !id.is_empty() => pairs.push((p, id)),
+            _ => return Err(format!("its fleet-bin.ids has a line with no id: {l}")),
+        }
+    }
     if pairs.is_empty() {
         return Err("its fleet-bin.ids names no input".into());
     }

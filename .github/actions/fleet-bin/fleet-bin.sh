@@ -6,7 +6,8 @@
 #   fleet-bin.sh inputs              what the fronts build from, one path a line (files and folders)
 #   fleet-bin.sh fronts              the front binaries, one path a line
 #   fleet-bin.sh key [rev]           the cache key of rev's fronts (default HEAD), from git object ids
-#   fleet-bin.sh ids [rev]           what that key hashes: the machine, then "<input> <git id>" a line
+#   fleet-bin.sh ids [rev]           what that key hashes (the machine, then "<input> <git id>" a line), with
+#                                    this script's own id second: queue-bin's fleet-bin.ids
 #   fleet-bin.sh base-key <rev>      the key rev's own fleet-bin.sh gives rev, the one queue-bin-save saved
 #                                    rev's fronts under even when this checkout edits the inputs
 #   fleet-bin.sh fetch <checkout> <front>...
@@ -43,12 +44,15 @@ inputs() {
 
 front_paths() { printf "$REL/%s\n" agent-queue agent-land agent-usage claude-acct agent-ask day-log fleet-bench fleet-dispatch fleet-sessions judge-eval fleet-forge fleet-shepherd agent-core agentctl-session-outcomes release-state; }
 
-# fronts_ids <rev>: what the key hashes, the machine then "<input> <git id>" a line; an input missing at rev reads as
-# missing, so adding it later moves the key.
+# fronts_ids <rev> [list]: what the key hashes, the machine then "<input> <git id>" a line; an input missing at rev reads
+# as missing, so adding it later moves the key. With list, the second line is this script's own id at rev, which names
+# the inputs: agent-land's overlay gate checks an artifact's lines against its rev, and an input a newer list adds must
+# not go unchecked (ar-11875).
 fronts_ids() {
-  local rev=$1 p id
+  local rev=$1 p id self=.github/actions/fleet-bin/fleet-bin.sh
   git rev-parse -q --verify "$rev^{commit}" >/dev/null || { echo "fleet-bin: $rev is not a commit here" >&2; return 1; }
   uname -m
+  [ -z "${2-}" ] || echo "$self $(git rev-parse -q --verify "$rev:$self" || echo missing)"
   while read -r p; do
     id=$(git rev-parse -q --verify "$rev:$p") || id=missing
     echo "$p $id"
@@ -99,7 +103,7 @@ case "${1-}" in
   inputs) inputs ;;
   fronts) front_paths ;;
   key) fronts_key "${2:-HEAD}" ;;
-  ids) fronts_ids "${2:-HEAD}" ;;
+  ids) fronts_ids "${2:-HEAD}" list ;;
   base-key) [ $# -eq 2 ] || { echo "usage: fleet-bin.sh base-key <rev>" >&2; exit 2; }; base_key "$2" ;;
   fetch) [ $# -ge 2 ] || { echo "usage: fleet-bin.sh fetch <checkout> <front>..." >&2; exit 2; }; shift; fetch_fronts "$@" ;;
   *)
