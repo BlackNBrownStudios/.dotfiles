@@ -287,6 +287,7 @@ fn group_table(d: &crate::spend_history::DayView, total: Option<Row>) -> Part {
         pre: "gr",
         id: "costs-grp",
         hint: "search, or a name",
+        head: None,
         view: d.group_table.clone(),
         cols: grp_cols(),
         rows,
@@ -402,6 +403,7 @@ fn session_table(d: &crate::spend_history::DayView, st: &Summary) -> Part {
         pre: "d",
         id: "costs-day",
         hint: "",
+        head: None,
         view: Some(st.clone()),
         cols: vec![
             col("session", "session", false, 0),
@@ -559,6 +561,7 @@ fn periods(h: &crate::spend_history::History) -> Part {
         pre: "h",
         id: "costs-per",
         hint: "search, or a month: 2026-11",
+        head: None,
         view: h.table.clone(),
         cols: vec![
             col("period", "period", false, 0),
@@ -681,6 +684,7 @@ fn table(b: &Board) -> Vec<Part> {
         pre: "",
         id: "costs",
         hint: "search, or harness:codex -model:opus project:dotfiles",
+        head: None,
         view: Some(b.table.clone()),
         cols,
         rows,
@@ -915,6 +919,7 @@ fn consumers(b: &Board) -> Option<Built> {
         pre: "c",
         id: "costs-cons",
         hint: "search, or priority:low -status:ok",
+        head: None,
         view: Some(t.clone()),
         cols,
         rows,
@@ -1063,6 +1068,7 @@ fn tool_table(s: &crate::tokens::Split, open: &[String]) -> Part {
         pre: "t",
         id: "costs-tok",
         hint: "search a tool or a command: sed",
+        head: None,
         view: s.table.clone(),
         cols: vec![
             col("tool", "by tool", false, 0),
@@ -1205,6 +1211,7 @@ fn langfuse(b: &Board) -> Option<Built> {
             pre: "l",
             id: "costs-slow",
             hint: "search a tool",
+            head: None,
             view: t.langfuse.table.clone(),
             cols: vec![
                 col("tool", "slowest tools", false, 0),
@@ -1313,6 +1320,7 @@ fn budget(b: &Board) -> Built {
         pre: "b",
         id: "costs-bill",
         hint: "search, or group:ci kind:metered",
+        head: None,
         view: u.table.clone(),
         cols: vec![
             col("bill", "bill", false, 0),

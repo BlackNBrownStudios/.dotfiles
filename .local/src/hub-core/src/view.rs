@@ -85,6 +85,16 @@ impl Tone {
         }
     }
 
+    /// A judged cell's colour: bad and warn as they are, ok plain, no verdict muted.
+    pub fn level(l: crate::vocab::Level) -> Tone {
+        match l {
+            crate::vocab::Level::Bad => Tone::Bad,
+            crate::vocab::Level::Warn => Tone::Warn,
+            crate::vocab::Level::Ok => Tone::Plain,
+            crate::vocab::Level::Neutral => Tone::Dim,
+        }
+    }
+
     /// Warn when `on`, else `or`.
     pub fn warn_if(on: bool, or: Tone) -> Tone {
         if on {
@@ -203,13 +213,16 @@ pub struct Opt {
 }
 
 /// A table: its view keys' prefix and element id on the web (`pre` "" is the tab's own table),
-/// the search box's hint, the view (sort, search, pager; None is a plain list), its columns and
-/// rows, and what shows with no row and under the rows.
+/// the search box's hint, its own head when a section holds more than one table (its state chips
+/// beside it), the view (sort, search, pager; None is a plain list), its columns and rows, and
+/// what shows with no row and under the rows.
 #[derive(Serialize, Debug, Default)]
 pub struct Table {
     pub pre: &'static str,
     pub id: &'static str,
     pub hint: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<Head>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub view: Option<Summary>,
     pub cols: Vec<Col>,
@@ -316,7 +329,8 @@ pub enum How {
     Join,
 }
 
-/// One cell: its printed figure, its tone, its words on hover, and a meter drawn before it.
+/// One cell: its printed figure, its tone, its words on hover, the record it names (a link on
+/// the web; the terminal opens a row with Enter instead), and a meter drawn before it.
 #[derive(Serialize, Debug, Default)]
 pub struct Cell {
     #[serde(rename = "v")]
@@ -325,6 +339,8 @@ pub struct Cell {
     pub tone: Tone,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tip: Option<Shown>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub href: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meter: Option<Meter>,
 }

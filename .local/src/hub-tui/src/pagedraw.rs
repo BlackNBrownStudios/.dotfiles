@@ -16,14 +16,24 @@ use crate::machinetab::BLOCKS;
 const METER_CELLS: usize = 10;
 
 /// How a page draws here: the palette and width, which keyed folds are open, the query being
-/// typed into the tab's own table (pre ""), and the row a cursor sits on (a table id and the
-/// index among its rows that click).
+/// typed into the tab's own table (pre ""), the row a cursor sits on (a table id and the index
+/// among its rows that click, or among all its rows when none clicks), and the table that holds
+/// the table keys on a page of several.
 pub struct Draw<'a> {
     pub p: Palette,
     pub w: usize,
     pub open: &'a dyn Fn(&str) -> bool,
     pub typing: Option<&'a str>,
     pub cursor: Option<(&'a str, usize)>,
+    pub keyed: Option<Keyed<'a>>,
+}
+
+/// The table with the table keys (by its id): the query typed into it and what its keys are.
+#[derive(Clone, Copy)]
+pub struct Keyed<'a> {
+    pub id: &'a str,
+    pub typing: Option<&'a str>,
+    pub keys: &'a str,
 }
 
 impl Draw<'_> {
@@ -135,7 +145,7 @@ impl Draw<'_> {
         }
     }
 
-    fn part(&self, part: &Part, out: &mut Vec<Line<'static>>) {
+    pub fn part(&self, part: &Part, out: &mut Vec<Line<'static>>) {
         match part {
             Part::Line { runs } => out.push(self.line(self.runs(runs))),
             Part::Keys { keys } => out.push(self.line(vec![Span::styled(*keys, self.p.dim())])),
@@ -202,27 +212,100 @@ impl Draw<'_> {
         .map(|s| self.line(vec![s]))
     }
 
+    /// A table's own head: its name, count and line, then its state chips with the query, the
+    /// sort and its keys when it has them, then what its state words mean.
+    fn table_head(&self, t: &Table, h: &Head, out: &mut Vec<Line<'static>>) {
+        out.extend(self.head(h));
+        let Some(v) = &t.view else {
+            return;
+        };
+        let keyed = self.keyed.filter(|k| k.id == t.id);
+        let mut s = vec![];
+        for (i, c) in v.states.iter().enumerate() {
+            let on = if i == 0 {
+                v.state.is_empty()
+            } else {
+                v.state == c.state
+            };
+            let hue = c.tone.map_or(Tone::Plain, |l| match l {
+                hub_core::vocab::Level::Ok => Tone::Ok,
+                l => Tone::level(l),
+            });
+            let style = self.style(hue);
+            s.push(Span::styled(
+                format!("{}{} {}", if i == 0 { "" } else { "  " }, c.state, c.n),
+                if on {
+                    style.patch(self.p.head())
+                } else {
+                    style
+                },
+            ));
+        }
+        match keyed.and_then(|k| k.typing) {
+            Some(typed) => s.push(Span::styled(format!(" | /{typed}_"), self.p.head())),
+            None if !v.q.is_empty() => s.push(Span::raw(format!(" | /{}", v.q))),
+            None => {}
+        }
+        if let Some((k, asc)) = hub_core::costs::sort_mark(v) {
+            s.push(Span::raw(format!(
+                " | sort {k}{}",
+                if asc { " ^" } else { " v" }
+            )));
+        }
+        if let Some(k) = keyed {
+            s.push(Span::styled(format!("   {}", k.keys), self.p.dim()));
+        }
+        if !s.is_empty() {
+            out.push(self.line(s));
+        }
+        if let Some(l) = &v.legend {
+            let words: Vec<&str> = l.full().split(' ').collect();
+            out.extend(
+                fit::wrap(&words, " ", self.w)
+                    .into_iter()
+                    .map(|l| Line::styled(l, self.p.dim())),
+            );
+        }
+    }
+
     fn table(&self, t: &Table, out: &mut Vec<Line<'static>>) {
+        if let Some(h) = &t.head {
+            self.table_head(t, h, out);
+        }
         out.extend(self.query(t));
         if t.rows.is_empty() {
-            if let Some(e) = &t.empty {
-                out.push(self.line(vec![Span::styled(e.full().to_string(), self.p.dim())]));
-            }
+            let narrowed = t.view.as_ref().is_some_and(|v| v.total > 0);
+            let says = match &t.empty {
+                _ if narrowed && t.head.is_some() => "no row matches (/ query, f state, x clears)",
+                Some(e) => e.full(),
+                None => return,
+            };
+            out.push(self.line(vec![Span::styled(says.to_string(), self.p.dim())]));
             return;
         }
         let shown = t.rows.len().min(FOLD_ROWS);
         let cursor = self.cursor.filter(|(id, _)| *id == t.id).map(|(_, i)| i);
+        // A table no row of which clicks is picked through by row (Enter opens its record).
+        let any = t.rows.iter().all(|r| r.go.is_none());
         let mut clicks = 0;
         let rows = t.rows[..shown]
             .iter()
             .map(|r| {
-                let on = r.go.is_some() && {
+                let on = (any || r.go.is_some()) && {
                     clicks += 1;
                     cursor == Some(clicks - 1)
                 };
                 self.cells(r, on)
             })
             .collect();
+        let picked = cursor.and_then(|c| {
+            t.rows[..shown]
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| any || r.go.is_some())
+                .nth(c)
+                .map(|(i, _)| i)
+        });
         let mut keep: Vec<usize> = (0..t.cols.len()).collect();
         keep.sort_by_key(|&i| (i != 0, t.cols[i].drop));
         let mark = t
@@ -246,7 +329,15 @@ impl Draw<'_> {
                 mark,
                 ..fit::Table::default()
             }
-            .fit(self.w, self.p.head()),
+            .fit(self.w, self.p.head())
+            .into_iter()
+            .enumerate()
+            // The picked row's line wears the pick too, so a key that moves it scrolls it into view
+            // (`datatable::ROW`).
+            .map(|(i, l)| match picked {
+                Some(p) if i == p + 1 => l.style(self.p.sel()),
+                _ => l,
+            }),
         );
         out.extend(older(t.rows.len(), shown, self.p));
         if let Some(m) = &t.more {

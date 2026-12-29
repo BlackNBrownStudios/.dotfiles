@@ -29,7 +29,9 @@ function viewCell(c, col) {
   const cls = [col.num ? "n" : "", viewCls(c.tone)].filter(Boolean).join(" ");
   const tip = c.tip ? ` title="${esc(shownFull(c.tip))}"` : "";
   const m = c.meter ? meter(c.meter.frac, c.meter.hue ? viewHue(c.meter.hue) : null, c.meter.mark ?? null) : "";
-  const v = m ? `<span class="mp">${m}${c.v ? `<span>${esc(c.v)}</span>` : ""}</span>` : esc(c.v);
+  // A linked cell is an anchor to its record (tblLink).
+  const text = c.href ? tblLink(c.href, c.v) : esc(c.v);
+  const v = m ? `<span class="mp">${m}${c.v ? `<span>${text}</span>` : ""}</span>` : text;
   return `<td${cls ? ` class="${cls}"` : ""}${tip}>${v}</td>`;
 }
 
@@ -63,14 +65,26 @@ function viewRows(t) {
   return tblPanel(tblHead(v, viewLabels(t), !has), t.rows.map((r) => viewRow(r, t.cols, order)), "", { tail: more, id: has ? "" : t.id });
 }
 
-// A table: with a view and a search, its own bar and pager (its prefix routes their events); with
-// a view and no search, a sortable head alone; with no view, a fixed list. The tab's own table
-// (prefix "") is the tab's tblTab, so its rows alone are drawn here.
+// A head's tone as secHead's level (warn and bad colour it), and its says line under it.
+const viewLevel = (h) => (h.tone === "warn" || h.tone === "bad" ? h.tone : null);
+const viewSays = (h) => (h.says ? `<div class="cline ${h.tone === "ok" || viewLevel(h) ? viewCls(h.tone) : "muted"}">${esc(shownFull(h.says))}</div>` : "");
+
+// The tblTab a tab made for one of its page's tables, by the table's id (infra.js): it draws the
+// table's bar with its state chips, its legend and its repaint. A table with none is drawn here.
+const VIEW_TABS = new Map();
+
+// A table under its own head when it has one: a tab's tblTab for it draws the rest; else, with a
+// view and a search, its own bar and pager (its prefix routes their events); with a view and no
+// search, a sortable head alone; with no view, a fixed list. The tab's own table (prefix "") is
+// the tab's tblTab, so its rows alone are drawn here.
 function viewTable(t) {
   if (!t.pre && t.hint) return "";
-  if (!t.view) return viewRows(t);
-  if (t.hint) return tblBlock(t.pre, t.id, t.view, t.hint, () => viewRows(t));
-  return `<div data-tbl="${esc(t.pre)}"><div id="${esc(t.id)}-body">${tblBodyFirst(t.view, () => viewRows(t))}</div></div>`;
+  const head = t.head ? secHead("", shownFull(t.head.name), t.head.count, viewLevel(t.head), "h3") + viewSays(t.head) : "";
+  const own = VIEW_TABS.get(t.id);
+  if (own) return head + own.html();
+  if (!t.view) return head + viewRows(t);
+  if (t.hint) return head + tblBlock(t.pre, t.id, t.view, t.hint, () => viewRows(t));
+  return head + `<div data-tbl="${esc(t.pre)}"><div id="${esc(t.id)}-body">${tblBodyFirst(t.view, () => viewRows(t))}</div></div>`;
 }
 
 // A chart: a column per bar, labelled every `every`, the picked one marked; a click on a bar sets
@@ -105,8 +119,7 @@ const viewParts = (parts, open) => parts.map((p) => viewPart(p, open)).join("");
 function viewSection(s, open) {
   const h = s.head, parts = viewParts(s.parts, open);
   if (!h) return `<div id="sec-${esc(s.id)}">${parts}</div>`;
-  const level = h.tone === "warn" || h.tone === "bad" ? h.tone : null;
-  const says = h.says ? `<div class="cline ${h.tone === "ok" || level ? viewCls(h.tone) : "muted"}">${esc(shownFull(h.says))}</div>` : "";
+  const level = viewLevel(h), says = viewSays(h);
   if (!h.fold) return secHead(s.id, shownFull(h.name), h.count, level) + says + parts;
   const phone = h.fold.phone_shut && isPhone(), k = phone ? `${h.fold.key}-phone` : h.fold.key;
   return fold("csec", secHead("", shownFull(h.name), h.count, level), says + parts,

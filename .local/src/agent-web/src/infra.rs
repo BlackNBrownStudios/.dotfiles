@@ -23,15 +23,10 @@ use crate::cache::{off, within, ReadCache};
 /// this is its cadence too.
 const CACHE_SECS: u64 = 30;
 
-/// The tables on the tab and the prefix of each one's view keys in the URL (`mq`, `ms`, `msort`,
-/// `mdir` for Machines); infra.js `INFRA_TABLES` is written from it (assets.rs `generated`). Jobs keeps the plain keys.
-pub const TABLES: [(&str, &str); 5] = [
-    ("space", "sp"),
-    ("machines", "m"),
-    ("pools", "p"),
-    ("runners", "r"),
-    ("queued", "w"),
-];
+/// The tables on the tab and the prefix of each one's view keys in the URL (hub-core's, which the
+/// Machines tab's description routes by); infra.js `INFRA_TABLES` is written from it (assets.rs
+/// `generated`). Jobs keeps the plain keys.
+pub use hub_core::infra::page::TABLES;
 
 /// The machine page's tables (`#infra/machines/<host>`) and the prefix of each one's view keys in
 /// the URL, beside the tab's own; infra.js `MACHINE_TABLES` is written from it.
@@ -141,22 +136,6 @@ pub(crate) fn paged<R: Row + Serialize>(rows: &[R], q: &ViewQuery, pre: &str, pe
     json!({ "rows": rows, "table": t })
 }
 
-/// Space's table under its view, each column worded by what heads it (`Space::labels`: a class over
-/// its slot) and a slot no class fills left out, so the phone's sort menu says `sort: ci`, never
-/// `sort: c1`.
-fn space_table(infra: &Infra, q: &ViewQuery, pre: &str) -> Value {
-    let mut t = shown(&infra.space.rows(), q, pre);
-    let labels = &infra.space.labels;
-    if let Some(cols) = t["table"]["columns"].as_array_mut() {
-        cols.retain(|c| c["key"].as_str().is_some_and(|k| labels.contains_key(k)));
-        for c in cols.iter_mut() {
-            let label = c["key"].as_str().and_then(|k| labels.get(k)).copied();
-            c["label"] = json!(label);
-        }
-    }
-    t
-}
-
 /// The answer as JSON less the CI lists, which ride only in `tables`: once per cache fill.
 fn with_base(infra: Infra) -> (Infra, Map<String, Value>) {
     let mut base = match serde_json::to_value(&infra) {
@@ -180,6 +159,8 @@ fn with_base(infra: Infra) -> (Infra, Map<String, Value>) {
 struct Body<'a> {
     #[serde(flatten)]
     base: &'a Map<String, Value>,
+    /// The Machines inner tab described once (`hub_core::infra::page`), drawn by page.js.
+    page: Vec<hub_core::view::Section>,
     tables: Map<String, Value>,
     providers: Value,
 }
@@ -191,19 +172,30 @@ pub fn render(
     providers: &Providers,
     q: &ViewQuery,
 ) -> String {
+    use hub_core::infra::page::{self, Opts};
+    let pre = |name: &str| {
+        TABLES
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map_or("", |(_, p)| *p)
+    };
+    let opts = Opts {
+        space: Keys::of(q, pre("space")).view::<hub_core::workload::HostSpace>(),
+        machines: Keys::of(q, pre("machines")).view::<hub_core::machines::Machine>(),
+        pools: Keys::of(q, pre("pools")).view::<hub_core::machines::Pool>(),
+    };
     let mut tables = Map::new();
-    for (name, pre) in TABLES {
+    for name in ["runners", "queued"] {
         let t = match name {
-            "space" => space_table(infra, q, pre),
-            "machines" => shown(&infra.machines, q, pre),
-            "pools" => shown(&infra.pools, q, pre),
-            "runners" => shown(&infra.ci.rows, q, pre),
-            _ => shown(&infra.ci.queue, q, pre),
+            "runners" => shown(&infra.ci.rows, q, pre(name)),
+            _ => shown(&infra.ci.queue, q, pre(name)),
         };
         tables.insert(name.into(), t);
     }
     serde_json::to_string(&Body {
         base,
+        // A clock is told against the read, so a cached answer draws the same page.
+        page: page::page_of(infra, &opts, infra.at as i64, &page::SECTIONS),
         tables,
         providers: providers_doc(providers, q),
     })
@@ -591,7 +583,8 @@ mod tests {
         assert_eq!(v["tables"]["waiting"]["rows"][0]["job"], "Tests");
     }
 
-    /// Each table reads its own prefixed keys, and the CI lists are sent once, as tables.
+    /// Each table reads its own prefixed keys, the Machines tab's in its page, and the CI lists are
+    /// sent once, as tables.
     #[test]
     fn each_infra_table_takes_its_own_view() {
         let mut infra = Infra {
@@ -617,24 +610,36 @@ mod tests {
         let (infra, base) = with_base(infra);
         let out: Value =
             serde_json::from_str(&render(&infra, &base, &Providers::default(), &q)).unwrap();
-        let m = &out["tables"]["machines"];
-        assert_eq!(m["table"]["state"], "cloud");
+        // The Machines tab's tables ride the page hub-core describes, each under its own keys.
+        let table = |id: &str| {
+            out["page"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|s| s["parts"].as_array().unwrap())
+                .find(|p| p["kind"] == "table" && p["id"] == id)
+                .cloned()
+                .unwrap_or_else(|| panic!("{id}: {}", out["page"]))
+        };
+        let m = table("infra-m");
+        assert_eq!(m["view"]["state"], "cloud");
         assert_eq!(m["rows"].as_array().unwrap().len(), 1);
-        assert_eq!(m["rows"][0]["where"], "cloud");
-        assert_eq!(out["tables"]["pools"]["table"]["state"], "waiting");
-        assert_eq!(out["tables"]["runners"]["table"]["state"], "");
-        assert_eq!(out["tables"]["space"]["table"]["state"], "");
+        assert_eq!(m["rows"][0]["cells"][0]["v"], "a");
+        assert_eq!(table("infra-p")["view"]["state"], "waiting");
+        assert_eq!(table("infra-sp")["view"]["state"], "");
         assert!(
-            out["tables"]["space"]["table"]["columns"]
+            table("infra-sp")["cols"]
                 .as_array()
                 .unwrap()
                 .iter()
                 .all(|c| c["key"] != "c1"),
-            "no class fills a slot here, so none is sent"
+            "no class fills a slot here, so none is a column"
         );
-        for (name, _) in TABLES {
+        assert_eq!(out["tables"]["runners"]["table"]["state"], "");
+        for name in ["runners", "queued"] {
             assert!(out["tables"][name]["table"].is_object(), "{name}");
         }
+        assert!(out["tables"].get("machines").is_none());
         assert!(out["ci"].get("rows").is_none());
         assert!(out["ci"]["red"].is_array());
     }

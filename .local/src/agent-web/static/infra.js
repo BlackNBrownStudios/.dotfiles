@@ -37,32 +37,9 @@ const grafanaBase = () => (ist.data && ist.data.grafana) || "";
 const gLink = (uid, text) => grafanaBase() ? `<a class="glink" href="${esc(grafanaBase())}/d/${uid}" target="_blank" rel="noopener">${esc(text)}</a>` : "";
 
 
-// The head and the waiting line are hub_core::ci::Glance's (`head`, `pending_line`), each a Shown.
-const pendingLine = (g) => (g && g.pending_line ? `<div class="cline warn">${esc(shownFull(g.pending_line))}</div>` : "");
-
-// Machines' one tile row is hub_core::infra::Infra::kpis: the value, the line and the hue, judged
-// once for the hub too. A tile's colour is its tone; a count with no verdict (CORES) has none and is
-// blue.
-function kpis(list = []) {
-  const tiles = list.map((k) => tile(esc(k.name), esc(shownFull(k.value)), k.tone ? KPI_TONE[k.tone] : "var(--b-working)", esc(shownFull(k.sub))));
-  return `<div class="kb-tiles roomy stats">${tiles.join("")}</div>`;
-}
-
-// The Space section (hub_core::workload::Space): one row per machine that reports its cores, split
-// by owner class (INFRA_T.space). The words, cells and amber marks are Rust's, so this only lays
-// them out. `sp` is null before the first read, said as no data.
-function spaceSection(sp) {
-  if (!sp) return `${secHead("", "Space", NO_DATA, "", "h3")}<div class="empty">${NO_DATA}</div>`;
-  const line = (t) => (shownFull(t) ? `<div class="muted">${esc(shownFull(t))}</div>` : "");
-  // Other's share is a line only while it is past its bound (workload::OTHER_HIGH).
-  const other = sp.other_warn ? `<div class="cline warn">${esc(shownFull(sp.other_line))}</div>` : "";
-  return secHead("", "Space", infraN("space"), sp.other_warn ? "warn" : "", "h3") + other +
-    INFRA_T.space.html() + line(sp.notes) + line(sp.no_split_note) + line(sp.no_owner_note);
-}
-
-// The tab's tables, each with its view keys' prefix in the URL, written from agent-web infra.rs TABLES.
-// The rows, their order, chips, facets and links are hub_core's (machines.rs, ci.rs), which the
-// TUI draws too; this file only draws the cells.
+// The tab's tables, each with its view keys' prefix in the URL, written from hub_core::infra::page
+// TABLES. The rows, their order, chips, facets and links are hub_core's (machines.rs, ci.rs), which
+// the TUI draws too; this file only draws the Runners cells, and page.js the Machines tab's tables.
 const INFRA_TABLES = { space: "sp", machines: "m", pools: "p", runners: "r", queued: "w" };
 // The Providers table's prefix (infra.rs PROVIDERS_PRE), and the lists of a machine's and a pool's
 // page with theirs (infra.rs MACHINE_TABLES, POOL_TABLES), each beside the tab's in the one URL.
@@ -149,24 +126,6 @@ const MACH_CELLS = {
   up: (m) => td("n muted", m.boot ? when(m.boot) : "-"),
 };
 
-// One row per job kind: its jobs running and waiting, and the machines that take it.
-const POOL_COLS = { pool: ["kind"], running: ["running", "n"], waiting: ["waiting", "n"], oldest: ["oldest", "n"], done_1h: ["done 1h", "n"], done_5h: ["done 5h", "n"], done: ["done 24h", "n"], usual: ["usual", "n"], pass: ["pass", "n"], machines: ["machines"] };
-const num = (v) => v ?? "-";
-// hub_core::machines::Pool::machines_cell: each machine a link to its page, with its jobs of the kind running.
-const poolSeats = (p) => p.machines.map((s) => tblLink(s.href, s.host) + ` ${s.running}`).join(", ") || "-";
-const POOL_CELLS = {
-  pool: (p, l) => td("", tblLink(l.pool, p.pool)),
-  running: (p) => td("n", num(p.running)),
-  waiting: (p) => td(`n${p.waiting ? " warn" : ""}`, num(p.waiting)),
-  oldest: (p) => td("n", secs(p.oldest)),
-  done_1h: (p) => td("n", num(p.done_1h)),
-  done_5h: (p) => td("n", num(p.done_5h)),
-  done: (p) => td("n", num(p.done)),
-  usual: (p) => td("n muted", secs(p.usual)),
-  pass: (p) => td(`n${lvl(p.pass_level)}`, pct(p.pass)),
-  machines: (p) => td("wrap", poolSeats(p)),
-};
-
 // The CI slots, from hub_core::ci (the one join the TUI and fleet-bench share): each runner
 // with a job and the job it runs and how long against its usual; a late job (past an hour or its
 // usual p90) shows amber.
@@ -208,28 +167,7 @@ const infraTable = (name, labels, cells, hint, empty, chips) =>
   infraTab(INFRA_TABLES[name], () => ist.data?.tables?.[name], () => refreshInfra(), labels, cells, hint, empty, chips);
 // A table's head count: its rows, or "N of M" while the view hides some.
 const infraN = (name) => { const t = ist.data?.tables?.[name]?.table; return t && tblCount(t); };
-// The Space table's headers: hub_core::workload::Space::labels, a class's name over its slot (c1..c8)
-// and none over a slot no class fills, so an empty slot is not drawn. A phone names the free and mem
-// cells beside the machine ("free 3.2"), its runaway cell bare.
-const SPACE_NAMED = new Set(["free", "mem"]);
-const spaceCols = () => Object.fromEntries(Object.entries(ist.data?.space?.labels || {})
-  .map(([k, label]) => [k, [label, k === "machine" || k === "runaway" ? "" : "n", SPACE_NAMED.has(k)]]));
-// A cell as hub_core::workload::HostSpace::cells says it, amber where its `hot` marks it. Other's
-// hover names the classes folded into it past the column cap.
-const spaceCell = (k) => (h) => {
-  const tip = k === "other" ? ist.data?.space?.columns?.find((c) => c.key === "other")?.note : "";
-  return `<td class="${k === "runaway" ? "" : "n"}${h.hot.includes(k) ? " warn" : ""}"${tip ? ` title="${esc(tip)}"` : ""}>${esc(h.cells[k] ?? "-")}</td>`;
-};
-const SPACE_CELLS = {
-  // The machine, and under it its busiest named class (`top`): a phone's biggest class.
-  machine: (h, l) => td("", rec2(tblLink(l.machine, h.host), h.host, esc(h.cells.top), h.cells.top)),
-  ...Object.fromEntries(["cores", "free", "runaway", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk"].map((k) => [k, spaceCell(k)])),
-};
 const INFRA_T = {
-  // The Machines inner tab leads with its one tile row (kpis), so its three tables' states are chips.
-  space: infraTable("space", spaceCols, SPACE_CELLS, "search, or state:runaway", "No machine reports its cores.", true),
-  machines: infraTable("machines", MACH_COLS, MACH_CELLS, "search, or -state:up", "No machine reports.", true),
-  pools: infraTable("pools", POOL_COLS, POOL_CELLS, "search", "No job kind reports.", true),
   runners: infraTable("runners", SLOT_COLS, SLOT_CELLS, "search, or host:razer-laptop pool:unity", "No runner reports."),
   queued: infraTable("queued", QUEUED_COLS, QUEUED_CELLS, "search, or pool:unity can:razer-laptop", "Nothing waiting."),
 };
@@ -578,8 +516,8 @@ function drawInfra() {
   if (!d.ok) { paint(el, strip + head() + stalePanel(ist.err) + errPanel(shownFull(d.error) || "Prometheus did not answer", { card: true }) + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
   const cc = ccIndex(d.instant.cc), t1 = d.at * 1e3;
   let html = strip + head() + stalePanel(ist.err) + `<div class="cline">${overallPill(cc)} <span class="muted">read ${clock(t1)}</span></div>`;
-  html += innerWrap("infra", "machines", `${kpis(d.kpis)}${spaceSection(d.space)}${secHead("machines", "Machines", infraN("machines"))}${INFRA_T.machines.html()}${pendingLine(d.ci.glance)}`);
-  html += innerWrap("infra", "pools", secHead("pools", "Job kinds", infraN("pools")) + INFRA_T.pools.html());
+  viewTables(d.page).forEach(infraPageTable);
+  html += viewPage("infra", d.page, ist.open);
   html += innerWrap("infra", "ci", runnersSection(d.ci)) + innerWrap("infra", "waiting", waitingSection()) +
     innerWrap("infra", "local", localSection(d.ci)) + innerWrap("infra", "providers", providersSection(d.providers));
   paint(el, html, ist.open);
@@ -599,13 +537,28 @@ function overallPill(cc) {
   return `<span class="chip" style="--c:${color}" title="${why}">overall ${word}</span>${warns}`;
 }
 
+// The Machines inner tab's tables (hub_core::infra::page, drawn by page.js), each its tblTab under
+// its prefix, made the first time a read holds it: the tab's bar with its state chips (the tab leads
+// with its tiles), its legend and its repaint.
+const infraFind = (id) => viewTables(ist.data?.page || []).find((x) => x.id === id);
+function infraPageTable(x) {
+  if (VIEW_TABS.has(x.id)) return;
+  VIEW_TABS.set(x.id, tblTab({
+    chips: true, tab: "infra", id: x.id, el: "infra-main", pre: x.pre, hint: x.hint, state: { id: x.id },
+    refresh: () => refreshInfra(), render: () => renderInfra(), table: () => infraFind(x.id)?.view,
+    wrap: (h) => `<div data-tbl="${x.pre}">${h}</div>`,
+    body: () => { const f = infraFind(x.id); return f ? viewRows(f) : ""; },
+  }));
+}
+const infraPageTabs = () => viewTables(ist.data?.page || []).map((x) => VIEW_TABS.get(x.id)).filter(Boolean);
+
 // A table's search or dropdown in use keeps focus: only that table's rows and chips repaint, and
 // the others redraw around it (home.js renderHome).
 // An open page's lists stand in for the tab's tables and Providers.
 function infraTabs() {
   const o = infraPage();
   if (o) return pgst.data ? Object.values(PAGE_T[o.p.word]) : [];
-  return ist.data ? [...Object.values(INFRA_T), PROV_T] : [];
+  return ist.data ? [...Object.values(INFRA_T), ...infraPageTabs(), PROV_T] : [];
 }
 function renderInfra() {
   const tabs = infraTabs(), busy = tabs.find((t) => t.repaint());

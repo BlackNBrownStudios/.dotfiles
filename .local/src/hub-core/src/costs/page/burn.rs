@@ -45,6 +45,7 @@ pub(super) fn burn(b: &Board) -> Built {
         pre: "a",
         id: "costs-burn",
         hint: "search, or kind:claude",
+        head: None,
         view: u.table.clone(),
         cols: burn_cols(),
         rows,
