@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # lib/human-ask.sh: the one home of "did the human ask for this" in jq, read by fleet-dispatch.
-# Rust holds the twins (fleet src/queue/tags.rs requested, src/queue/hold.rs human_work), so the first test
-# holds the jq `requested` def to their truth table; the rest pin each predicate. The caller questions are
+# Rust holds the twins (fleet src/queue/tags.rs requested, src/queue/hold.rs human_work); the first test holds
+# the jq `requested` def to tests/fixtures/requested-tags.tsv, which tags.rs's cargo test reads too; the rest pin each predicate. The caller questions are
 # lib/caller.sh's (tests/unit/caller_lib.bats).
 
 setup() {
@@ -10,24 +10,25 @@ setup() {
   LIB="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)/.local/lib/human-ask.sh"
 }
 
-# tags -> what tags::requested answers for them: a whole word requested or #requested
-TABLE=("|false" "requested|true" "#requested|true" "a requested b|true" "unrequested|false" "#requestedx|false" "red|false")
+TABLE="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)/tests/fixtures/requested-tags.tsv"
 
-# agree <lib> -> each tags answered by the jq `requested` def as TABLE says; prints each difference.
+# agree <lib> -> each tags of TABLE (shared with the fleet crate's tags::requested test) answered by the jq
+# `requested` def as the table says; prints each difference.
 agree() {
   local out
   out=$(
     . "$1"
-    for row in "${TABLE[@]}"; do
-      t=${row%|*} want=${row##*|}
+    while IFS=$'\t' read -r t want; do
+      [[ $t == '# '* ]] && continue
+      [ "$t" != - ] || t=
       jr=$(jq -nr --arg t "$t" "$HUMAN_ASK_JQ"'{tags: $t} | requested')
       [ "$want" = "$jr" ] || echo "requested: want $want, jq $jr for tags='$t'"
-    done
+    done < "$TABLE"
   )
   [ -z "$out" ] || { printf '%s\n' "$out"; return 1; }
 }
 
-@test "human_ask: the jq requested def answers the Rust truth table on every item" {
+@test "human_ask: the jq requested def and Rust tags::requested answer one tag table" {
   run agree "$LIB"
   assert_success
   assert_output ''

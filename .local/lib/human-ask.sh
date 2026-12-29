@@ -5,7 +5,7 @@
 #
 # It answers the item question only: whose work this is, as HUMAN_ASK_JQ's defs for jq (dispatch's pass order,
 # floors and caps). Rust holds its twins: fleet src/queue/tags.rs requested and src/queue/hold.rs human_work
-# (agent-queue's drop guard); tests/unit/human_ask.bats pins the jq `requested` def to their truth table. Who is
+# (agent-queue's drop guard); tests/fixtures/requested-tags.tsv is the one truth table the jq `requested` def (tests/unit/human_ask.bats) and tags.rs are held to. Who is
 # calling is lib/caller.sh's question (agent-panel caller), never this file's.
 # The item questions, in jq (every def reads one queue item):
 #   human_ask       the item came from a #requested row whose words are the human's: dispatch copies the tag
