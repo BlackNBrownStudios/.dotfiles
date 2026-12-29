@@ -69,13 +69,17 @@ header = "CF-Access-Client-Secret: s3c"'
   assert_output 'header = "X-API-Key: m0sk_env"
 header = "CF-Access-Client-Id: id.env"
 header = "CF-Access-Client-Secret: s3c"'
-  MEM0_SECRET=/x MEM0_API_KEY=m0sk_env CF_ACCESS_CLIENT_ID=id.env run bash -c ". '$LIB'; mem0_curl_auth"
-  assert_success
-  assert_output 'header = "X-API-Key: m0sk_env"'
   MEM0_SECRET=/x MEM0_API_KEY="rbw login password" run bash -c ". '$LIB'; mem0_key"
   assert_failure
   assert_output --partial "no mem0 key could be read from the exported MEM0_API_KEY"
   [ ! -e "$BATS_TEST_TMPDIR/sops.ran" ]
+  # an Access name the environment lacks still comes from the sops file
+  printf '#!/bin/sh\necho "CF_ACCESS_CLIENT_ID: \\"id.access\\""\necho "CF_ACCESS_CLIENT_SECRET: \\"s3c\\""\n' > "$BATS_TEST_TMPDIR/bin/sops"
+  MEM0_SECRET=/x MEM0_API_KEY=m0sk_env run bash -c ". '$LIB'; mem0_curl_auth"
+  assert_success
+  assert_output 'header = "X-API-Key: m0sk_env"
+header = "CF-Access-Client-Id: id.access"
+header = "CF-Access-Client-Secret: s3c"'
   run bash -c ". '$LIB'; mem0_key"
   assert_failure
   assert_output --partial "MEM0_API_KEY and MEM0_SECRET are unset"
@@ -219,10 +223,12 @@ reply() { printf '%s\n%s\n' "$2" "$3" > "$REPLIES/$1"; }
   mem0_home
   no_sops
   reply POST 200 "{\"results\":[{\"event\":\"ADD\",\"id\":\"$ID\"}]}"
-  MEM0_API_KEY=m0sk_env run "$LIB" add Prefers plain tables
+  MEM0_API_KEY=m0sk_env CF_ACCESS_CLIENT_ID=id.env CF_ACCESS_CLIENT_SECRET=s3c run "$LIB" add Prefers plain tables
   assert_success
   assert_output "$ID"
   assert_equal "$(cat "$CURL_LOG")" 'POST https://mem0.test/memories 30 {"messages":[{"role":"user","content":"Prefers plain tables"}],"user_id":"me","infer":false}'
-  assert_equal "$(cat "$CURL_LOG.auth")" 'header = "X-API-Key: m0sk_env"'
+  assert_equal "$(cat "$CURL_LOG.auth")" 'header = "X-API-Key: m0sk_env"
+header = "CF-Access-Client-Id: id.env"
+header = "CF-Access-Client-Secret: s3c"'
   [ ! -e "$BATS_TEST_TMPDIR/sops.ran" ]
 }

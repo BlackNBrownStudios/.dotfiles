@@ -11,8 +11,8 @@
 #     Cloudflare Access pair CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET for the public host)
 #
 # The key is never stored in the env file: mem0_key decrypts it at the moment of use, unless MEM0_API_KEY
-# is already in the environment (a model process the nightly sync started holds it, and no sops): then the
-# environment is the source of the key and the Access pair, and sops is never run.
+# is already in the environment (a model process the nightly sync started holds it, and no sops): the
+# exported value wins, name by name, and a process that exports the key and the Access pair never runs sops.
 
 # mem0_load [env file]: source the env file and export the three names. Fails with the reason.
 mem0_load() {
@@ -32,10 +32,10 @@ mem0_secret_field() {
   sops -d "$MEM0_SECRET" 2>/dev/null | awk -v k="$1:" '$1 == k {print $2}' | tr -d '"'
 }
 
-# mem0_cred <NAME>: print one credential. With MEM0_API_KEY set, the environment holds all three names
-# (MEM0_API_KEY, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET) and sops is not run; otherwise the sops file.
+# mem0_cred <NAME>: print one credential (MEM0_API_KEY, CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET): the
+# exported value when there is one, so a process that holds them all never runs sops; else the sops file.
 mem0_cred() {
-  if [ -n "${MEM0_API_KEY:-}" ]; then printf '%s\n' "${!1:-}"; else mem0_secret_field "$1"; fi
+  if [ -n "${!1:-}" ]; then printf '%s\n' "${!1}"; else mem0_secret_field "$1"; fi
 }
 
 # mem0_key: print the m0sk_ client key, from the environment or the sops file MEM0_SECRET names (run
@@ -53,8 +53,8 @@ mem0_key() {
 }
 
 # mem0_curl_auth: print the curl config (-K -) for every mem0 call: the X-API-Key header, plus the
-# Cloudflare Access service-token pair (CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET) when the key's source
-# holds both. The public host sits behind Access and needs the pair; the LAN host never meets Access,
+# Cloudflare Access service-token pair (CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET) when the environment or
+# the sops file holds both. The public host sits behind Access and needs the pair; the LAN host never meets Access,
 # and the extra headers are ignored there. Pipe it to curl's stdin so no argv holds a secret.
 mem0_curl_auth() {
   local key id sec
