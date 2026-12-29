@@ -224,9 +224,11 @@ session_live() {
 # shell in it a machine caller (agent-panel caller). Nor does it keep a TMPDIR inside the unit's RuntimeDirectory,
 # which systemd removes when that unit stops: fleet-state.service sets TMPDIR=%t/fleet-state, and the autopull pass
 # its record started failed every rustc with "couldn't create a temp dir" (2026-12-08, ar-8416). <command> is an
-# executable on PATH, never a function: the subshell execs it.
+# executable on PATH, never a function: the subshell execs it. Nor does it keep what this start was told (START_*): a
+# new server hands its env to every later pane, so a start typed in one would record this one's origin and skip the
+# host's room check.
 no_inherit() {
-  (
+  ( unset START_ORIGIN START_VERDICT START_PULL
     for f in /dev/fd/*; do f=${f##*/}; [[ "$f" =~ ^[0-9]+$ ]] && [ "$f" -gt 2 ] && eval "exec $f>&-"; done
     if [ -n "${RUNTIME_DIRECTORY:-}" ]; then
       local -a rt
