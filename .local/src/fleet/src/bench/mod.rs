@@ -4,6 +4,7 @@
 pub mod board;
 pub mod canary;
 pub mod canary_cmd;
+mod causes;
 pub mod chain;
 pub mod chain_local;
 pub mod chain_view;

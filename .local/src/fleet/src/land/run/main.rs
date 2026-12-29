@@ -122,6 +122,7 @@ impl Land {
             unlisted: 0,
             dead_seen: None,
             stale_done: false,
+            landed_at: Default::default(),
             net: 0,
             policy: None,
             live_said: String::new(),
@@ -348,7 +349,7 @@ impl Land {
                 ));
             }
             self.own_head()?;
-            review::verdict(&mut self.c)?;
+            review::verdict(&mut self.c, self.k.queue_poll)?;
             self.item_again()?;
         }
         self.c.done_as = self.item_pr_gate()?;

@@ -301,6 +301,10 @@ mod tests {
         let v = json::parse(r#"{"items":[{"a":{"file":"/t/a.md","line":1},"b":{"file":"/t/b.md","line":2}},{"a":{"file":"/t/a.md","line":9},"b":{"file":"/t/c.md","line":9}}]}"#).unwrap();
         let hits = restated(&v, &[("/t/b.md".into(), 2)]);
         assert_eq!(hits, ["/t/b.md:2 restates /t/a.md:1"]);
+        // Both sides added: the scorer's a side is named first, once.
+        let both = restated(&v, &[("/t/a.md".into(), 1), ("/t/b.md".into(), 2)]);
+        assert_eq!(both, ["/t/a.md:1 restates /t/b.md:2"]);
+        assert!(restated(&v, &[("/t/a.md".into(), 2)]).is_empty());
     }
 
     #[test]
