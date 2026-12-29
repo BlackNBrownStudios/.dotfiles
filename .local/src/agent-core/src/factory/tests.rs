@@ -296,12 +296,9 @@ fn a_reviewed_head_is_not_reviewed_again() {
     assert!(passed < at(&|r| r.stage == "review"));
 }
 
-/// The base's land rules route as agent-land's hardcoded triggers did: critical work, a GitHub workflow change, the
-/// human's label and one tier-3 item in ten wait on a review; a pass, other work and a Forgejo workflow change land.
-#[test]
-fn the_land_rules_say_which_landing_waits_on_a_review() {
-    let f = with(json!({})).unwrap();
-    let ready = Facts {
+/// A ready landing: tier-2 repo work on GitHub, unlabelled, unreviewed, not drawn; `edit` changes it.
+fn ready(edit: impl FnOnce(&mut Facts)) -> Facts {
+    let mut f = Facts {
         tier: Some(2),
         forge: Some(Forge::Github),
         work_level: Some(WorkLevel::Repo),
@@ -311,58 +308,56 @@ fn the_land_rules_say_which_landing_waits_on_a_review() {
         draw: Some(7),
         ..Facts::default()
     };
-    let to = |f2: Facts| f.next(LAND, &f2).map(|r| r.stage.clone()).unwrap();
-    assert_eq!(to(ready.clone()), DONE);
-    let crit = Facts {
-        work_level: Some(WorkLevel::Critical),
-        ..ready.clone()
-    };
-    assert_eq!(to(crit.clone()), REVIEW);
-    assert_eq!(
-        to(Facts {
-            reviewed: Some(true),
-            ..crit
-        }),
-        DONE
-    );
-    let wf = Facts {
-        paths: vec!["README.md".into(), ".github/workflows/ci.yml".into()],
-        ..ready.clone()
-    };
-    assert_eq!(to(wf.clone()), REVIEW);
-    assert_eq!(
-        to(Facts {
-            forge: Some(Forge::Forgejo),
-            ..wf
-        }),
-        DONE
-    );
-    let actions = Facts {
-        paths: vec![".github/actions/x.yml".into()],
-        ..ready.clone()
-    };
-    assert_eq!(to(actions), DONE);
-    assert_eq!(
-        to(Facts {
-            gate_label: Some(true),
-            ..ready.clone()
-        }),
-        REVIEW
-    );
-    let t3 = |draw| Facts {
-        tier: Some(3),
-        draw: Some(draw),
-        ..ready.clone()
-    };
-    assert_eq!(to(t3(20)), REVIEW);
-    assert_eq!(to(t3(21)), DONE);
-    assert_eq!(
-        to(Facts {
-            verdict: Some("red".into()),
-            ..ready
-        }),
-        "build"
-    );
+    edit(&mut f);
+    f
+}
+
+/// The base's land rules route as agent-land's hardcoded triggers did: critical work, a GitHub workflow change, the
+/// human's label and one tier-3 item in ten wait on a review; a pass, other work and a Forgejo workflow change land.
+#[test]
+fn the_land_rules_say_which_landing_waits_on_a_review() {
+    let f = with(json!({})).unwrap();
+    let wf = || vec!["README.md".to_string(), ".github/workflows/ci.yml".into()];
+    let cases = [
+        ("plain", ready(|_| ()), DONE),
+        (
+            "critical",
+            ready(|f| f.work_level = Some(WorkLevel::Critical)),
+            REVIEW,
+        ),
+        (
+            "critical, passed",
+            ready(|f| (f.work_level, f.reviewed) = (Some(WorkLevel::Critical), Some(true))),
+            DONE,
+        ),
+        ("workflow", ready(|f| f.paths = wf()), REVIEW),
+        (
+            "forgejo workflow",
+            ready(|f| (f.paths, f.forge) = (wf(), Some(Forge::Forgejo))),
+            DONE,
+        ),
+        (
+            "actions",
+            ready(|f| f.paths = vec![".github/actions/x.yml".into()]),
+            DONE,
+        ),
+        ("label", ready(|f| f.gate_label = Some(true)), REVIEW),
+        (
+            "drawn",
+            ready(|f| (f.tier, f.draw) = (Some(3), Some(20))),
+            REVIEW,
+        ),
+        (
+            "not drawn",
+            ready(|f| (f.tier, f.draw) = (Some(3), Some(21))),
+            DONE,
+        ),
+        ("red", ready(|f| f.verdict = Some("red".into())), "build"),
+    ];
+    for (what, facts, want) in cases {
+        let to = f.next(LAND, &facts).map(|r| r.stage.as_str());
+        assert_eq!(to, Some(want), "{what}");
+    }
 }
 
 /// Critical work and a GitHub workflow change cannot reach done unreviewed, and a head the review passed lands;
