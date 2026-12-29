@@ -207,12 +207,7 @@ fn pick(p: &mut Placer, items: Vec<Value>, r: &Reads) -> Picked {
         };
         let slug = key_text(&it, "slug");
         held.push(format!("{slug} ({})", hold.why));
-        let skip_cause = if uwait == 2 {
-            let at = if me.is_empty() { "this machine" } else { &me };
-            format!("memory on {at}")
-        } else {
-            hold.cause.clone()
-        };
+        let skip_cause = skip_cause(&me, uwait, &hold.cause);
         let cause = hold.cause.replace(['\t', '\n'], " ");
         causes += &format!("{}\t{cause}\t{}\n", hold.kind, key_text(&it, "project"));
         out.full &= hold.cause == "run units";
@@ -221,6 +216,16 @@ fn pick(p: &mut Placer, items: Vec<Value>, r: &Reads) -> Picked {
     }
     out.why = held_why(&held, &causes, out.full, (chit, mhit), r.floor);
     out
+}
+
+/// The cause a skip record carries: memory on this machine when its memory held the item, which no
+/// reserved unit frees, else the hold's own.
+fn skip_cause(me: &str, uwait: u8, cause: &str) -> String {
+    match (uwait, me) {
+        (2, "") => "memory on this machine".to_string(),
+        (2, me) => format!("memory on {me}"),
+        _ => cause.to_string(),
+    }
 }
 
 /// What holds an item no row takes: this machine's row's wait, read in turn: an OOM kill here, its
@@ -308,32 +313,30 @@ fn records(p: &Picked) -> String {
     out
 }
 
-pub(crate) const OPS: &Ops = &[(
-    "pick-item",
-    &["--now", "--fresh-h", "--floor"],
-    0,
-    |c: &Call| {
-        let fresh_h = need(c, "--fresh-h")?;
-        let fresh_h = fresh_h
-            .parse::<f64>()
-            .map_err(|_| format!("pick-item: --fresh-h {fresh_h} is no number"))?;
-        let mut r = Reads {
-            now: int(c, "--now")?,
-            fresh_h,
-            floor: need(c, "--floor")?,
-            cluster_projects: sys::var("DISPATCH_CLUSTER_PROJECTS").unwrap_or_default(),
-            cluster: String::new(),
-        };
-        let mut p = Placer::load(c)?;
-        r.cluster = p.t.var("cluster").to_string();
-        let items = json::values(p.t.var("items"));
-        let picked = pick(&mut p, items, &r);
-        let mut o = std::io::stdout().lock();
-        o.write_all(records(&picked).as_bytes())
-            .map_err(|e| format!("pick-item: {e}"))?;
-        Ok(i32::from(picked.item.is_none()))
-    },
-)];
+pub(crate) const OPS: &Ops = &[("pick-item", &["--now", "--fresh-h", "--floor"], 0, pick_op)];
+
+/// The store op pick-item: reads the pass from its flags, env and the piped `var` map.
+fn pick_op(c: &Call) -> Result<i32, String> {
+    let fresh_h = need(c, "--fresh-h")?;
+    let fresh_h = fresh_h
+        .parse::<f64>()
+        .map_err(|_| format!("pick-item: --fresh-h {fresh_h} is no number"))?;
+    let mut r = Reads {
+        now: int(c, "--now")?,
+        fresh_h,
+        floor: need(c, "--floor")?,
+        cluster_projects: sys::var("DISPATCH_CLUSTER_PROJECTS").unwrap_or_default(),
+        cluster: String::new(),
+    };
+    let mut p = Placer::load(c)?;
+    r.cluster = p.t.var("cluster").to_string();
+    let items = json::values(p.t.var("items"));
+    let picked = pick(&mut p, items, &r);
+    let mut o = std::io::stdout().lock();
+    o.write_all(records(&picked).as_bytes())
+        .map_err(|e| format!("pick-item: {e}"))?;
+    Ok(i32::from(picked.item.is_none()))
+}
 
 #[cfg(test)]
 mod tests {
