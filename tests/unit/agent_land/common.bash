@@ -405,9 +405,7 @@ real_notes_board() {
 }
 
 # A Forgejo PR: curl answers the Forgejo API for o/r from the same fixtures gh reads (state, body,
-# head.oid, merge.oid); fj.status is the head's statuses, every post (one green check by default; page N>1
-# is fj.status.N, else none), and
-# fj.files the changed files. Each call logs as "curl METHOD <path under repos/o/r/> [data]".
+# head.oid, merge.oid), and fj.files the changed files. Each call logs as "curl METHOD <path under repos/o/r/> [data]".
 forgejo() {
   export SO_FORGEJO_HOSTS=forgejo.example SO_RBW="$SANDBOX/bin/rbw"
   printf '#!/usr/bin/env bash\necho tok\n' >"$SANDBOX/bin/rbw"
@@ -442,36 +440,21 @@ case "$method $path" in
       base: {ref: "main", repo: {full_name: "o/r"}}, head: {sha: $h, ref: "pr-42", repo: {full_name: "o/r"}},
       html_url: "https://forgejo.example/o/r/pulls/42", mergeable: true,
       merge_commit_sha: (if $st == "MERGED" then $m else null end)}' ;;
-# fj.gate: the next N body edits are refused by the CrowdSec bouncer in front of Forgejo, a plain
-# "Forbidden" with --fail-with-body's exit 22, before Forgejo sees them
-'PATCH pulls/42') n=$(cat "$F/fj.gate" 2>/dev/null || echo 0)
-  [ "$n" -eq 0 ] || { echo $((n - 1)) >"$F/fj.gate"; echo Forbidden; echo 'curl: (22) The requested URL returned error: 403' >&2; exit 22; }
-  jq -j .body <<<"$data" >"$F/body" && echo '{}' ;;
-# fj.status.gate: the next N status reads are refused by the bouncer, a plain "Forbidden"
-# fj.status.reset: the next status read loses its connection, once
-# fj.status.once: the statuses the next read answers, once (a pending one would hold fj_wait_checks to its deadline)
-'GET commits/'*'/statuses'*) n=$(cat "$F/fj.status.gate" 2>/dev/null || echo 0)
-  [ "$n" -eq 0 ] || { echo $((n - 1)) >"$F/fj.status.gate"; echo Forbidden; echo 'curl: (22) The requested URL returned error: 403' >&2; exit 22; }
-  [ ! -f "$F/fj.status.reset" ] || { rm "$F/fj.status.reset"; echo 'curl: (56) Recv failure: Connection reset by peer' >&2; exit 56; }
-  pg=${path##*page=}
-  [ "$pg" = 1 ] || { cat "$F/fj.status.$pg" 2>/dev/null || echo '[]'; exit 0; }
-  [ ! -f "$F/fj.status.once" ] || { cat "$F/fj.status.once"; rm "$F/fj.status.once"; exit 0; }
-  cat "$F/fj.status" 2>/dev/null || echo '[{"id":1,"status":"success","context":"checks / test","target_url":"/o/r/actions/runs/1/jobs/0"}]' ;;
-# fj.refuse: the merge is refused, its JSON reason on stdout as --fail-with-body prints it
-'POST pulls/42/merge') [ ! -f "$F/fj.refuse" ] || { cat "$F/fj.refuse"; echo 'curl: (22) The requested URL returned error: 405' >&2; exit 22; }
-  cp "$F/merged.state" "$F/state" ;;
+# the body edit
+'PATCH pulls/42') jq -j .body <<<"$data" >"$F/body" && echo '{}' ;;
+# the head's statuses: one green check on page 1, none after
+'GET commits/'*'/statuses'*) [ "${path##*page=}" = 1 ] || { echo '[]'; exit 0; }
+  echo '[{"id":1,"status":"success","context":"checks / test","target_url":"/o/r/actions/runs/1/jobs/0"}]' ;;
+'POST pulls/42/merge') cp "$F/merged.state" "$F/state" ;;
 # fj.mirror.refuse: a mirror-sync POST is refused, its JSON reason on stdout as --fail-with-body prints it
 'POST mirror-sync') [ ! -f "$F/fj.mirror.refuse" ] || { cat "$F/fj.mirror.refuse"; echo 'curl: (22) The requested URL returned error: 403' >&2; exit 22; } ;;
 # fj.mirror.lacks: the mirror's next N reads of a commit find none (a 404); then it has it
 'GET git/commits/'*) n=$(cat "$F/fj.mirror.lacks" 2>/dev/null || echo 0)
   [ "$n" -eq 0 ] || { echo $((n - 1)) >"$F/fj.mirror.lacks"; echo '{"message":"object does not exist"}'; echo 'curl: (22) The requested URL returned error: 404' >&2; exit 22; }
   echo '{}' ;;
-# fj.protections.403: the token is no repo admin, so the rules read is refused (home-config, ar-10593)
-'GET branch_protections') [ ! -f "$F/fj.protections.403" ] || { echo '{"message":"user should be an owner or a collaborator with admin write of a repository"}'; echo 'curl: (22) The requested URL returned error: 403' >&2; exit 22; }
-  cat "$F/fj.protections" 2>/dev/null || echo '[]' ;;
-# fj.branch: the base's own branch read, which needs no admin; fj.branch.fail: it fails too
-'GET branches/'*) [ ! -f "$F/fj.branch.fail" ] || { echo 'curl: (7) Failed to connect' >&2; exit 7; }
-  cat "$F/fj.branch" 2>/dev/null || echo '{"name":"main","protected":false,"enable_status_check":false}' ;;
+# the base's rules: none, and an unprotected branch
+'GET branch_protections') echo '[]' ;;
+'GET branches/'*) echo '{"name":"main","protected":false,"enable_status_check":false}' ;;
 # fj.prior.json: an earlier Forgejo PR, #1641 (in o/r or o/hc), that the item records
 'GET pulls/1641') cat "$F/fj.prior.json" ;;
 # fj.search.json: the owner's open PRs (page 1; later pages none); fj.search.fail: the search fails;

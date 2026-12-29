@@ -536,12 +536,30 @@ pub(super) fn move_locked(s: &Setting, m: &Move, ends: &Ends) -> Result<Option<M
     }))
 }
 
+/// unowned_review: a queued item that no session ever worked goes to review with no session: or sessions:,
+/// so nothing watches its PR and the ownerless_running KPI counts it until someone closes it. A job item
+/// is owned by its runner. Why: a session split #7247 off as item release-guard-branch-name with item add,
+/// set pr= and move review, and the KPI read 1 for an hour (2026-12-29, ar-11963).
+fn unowned_review(slug: &str, f: &Path, from: &str) -> Option<String> {
+    let field = |k: &str| store::field(f, k);
+    (from == "queued"
+        && field("mode") != "job"
+        && field("session").is_empty()
+        && field("sessions").is_empty())
+    .then(|| format!("{slug} was never started, so in review no session would own its PR: run agent-queue claim {slug} from the session that opened it, then move it to review (or add it with kblab item add --running)"))
+}
+
 /// The move's checks before any write, under the lock: a start's holds, a cancel's guard and row refusal,
 /// a failed close's guard, a close ok's partial landing and close-check. Ok is the why the move records (a cancel's names its ask).
 fn move_gates(s: &Setting, m: &Move, f: &Path, from: &str, ends: &Ends) -> Result<String, i32> {
     let (slug, fs) = (&m.slug, f.to_string_lossy().into_owned());
     if m.to == "running" {
         if let Some(e) = start_held(&s.dir, f, from, m.judged.as_ref()) {
+            return Err(die(e));
+        }
+    }
+    if m.to == "review" {
+        if let Some(e) = unowned_review(slug, f, from) {
             return Err(die(e));
         }
     }
@@ -1342,6 +1360,25 @@ mod tests {
         }
         for c in ["conflict", "takeover"] {
             assert_eq!(back("", c), t("redo", c, ""), "{c}");
+        }
+    }
+
+    // ar-11963: a queued item goes to review only once a session owns it; a job item, a started one or
+    // one a session worked before it was requeued goes as it did.
+    #[test]
+    fn review_refuses_a_never_started_item_with_no_session() {
+        let s = crate::test_util::Scratch::new("unowned-review");
+        let item = |head: &str| {
+            let f = s.0.join("queued/1-a.md");
+            crate::test_util::write(&f, &format!("slug: a\n{head}---\nb\n"));
+            f
+        };
+        let bare = item("pr: o/r#1\n");
+        let e = unowned_review("a", &bare, "queued").unwrap();
+        assert!(e.contains("agent-queue claim a"), "{e}");
+        assert_eq!(unowned_review("a", &bare, "running"), None);
+        for head in ["mode: job\n", "session: lab:x-1\n", "sessions: sid1\n"] {
+            assert_eq!(unowned_review("a", &item(head), "queued"), None, "{head}");
         }
     }
 

@@ -140,6 +140,7 @@ agent-queue - the one intake for agent work, and the only writer of its store.
       A check(epics) verify item closed ok while its epic is still open is refused unless an open row, outbox or Inbox line carries
       #of/<epic>: the run closes the epic on its proof or files its gap rows first (close-check verify_open, ar-11555)
       move <slug> running of a queued item is refused while its hold is pending (after:, a tag gate), as add --running --after is
+      move <slug> review of a queued item no session worked (no session: or sessions:, not a job) is refused: claim it first, so its PR has an owner (ar-11963)
       --end records why a run ended (end_reason:), one of END_REASONS (lib/end-reasons.sh). An
       UNRATED_ENDS one is not the model's doing, so the run's model-lane outcome is filed unrated, that end its cause.
       A failed close with no --end and no end_reason on the item records `failed` (a canary's: none, its oracle is its cause), so every failed run says how it ended (ar-8501, ar-9764); `stopped` is reap's, a run that ended without closing its item (ar-11268).
