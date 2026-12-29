@@ -28,9 +28,9 @@ section() {
   awk -v h="## $1" '$0 == h {f=1; next} f && /^## / {exit} f' "$DOC"
 }
 
-# default_of <file> <var>: N from `VAR="${ENV:-N}"` or `: "${VAR:=N}"`.
+# default_of <file> <var>: N from `VAR=N`, `VAR="${ENV:-N}"` or `: "${VAR:=N}"`.
 default_of() {
-  sed -nE "s/^$2=\"\\\$\{[A-Z_]+:-([0-9]+)\}\".*/\1/p; s/^: \"\\\$\{$2:=([0-9]+)\}\".*/\1/p" "$1" | awk 'NR<=1'
+  sed -nE "s/^$2=([0-9]+)([[:space:]].*)?$/\1/p; s/^$2=\"\\\$\{[A-Z_]+:-([0-9]+)\}\".*/\1/p; s/^: \"\\\$\{$2:=([0-9]+)\}\".*/\1/p" "$1" | awk 'NR<=1'
 }
 
 # The States table's first column, as bare names (`done/<date>/` is done).

@@ -483,7 +483,7 @@ END {
 '
 
 cmd_seen() {
-  local min="${LESSON_SEEN_MIN:-1}" arg f files=()
+  local min=1 arg f files=()
   while [ $# -gt 0 ]; do
     case "$1" in
       --min) min="${2:-}"; shift $(($# > 1 ? 2 : 1)) ;;
