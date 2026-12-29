@@ -5,14 +5,11 @@
 //! - `outcomes-newest --dir DIR [--rows FILE]`: the newest outcome line of each session in
 //!   `DIR/*/*.jsonl`, one a line, sorted by session id; with `--rows`, only the sessions FILE names.
 //! - `board-json --cache DIR --oldest N --now EPOCH`: board's report over board_reads' files in DIR.
-//! - `board-table --oldest N` and `board-vs --before FILE`: that report, read on stdin, as text.
-//! - `board-tree --feed FILE --items FILE --now EPOCH`: every open row of both owners as epic trees.
 //! - `skills-json`, `landed-json`, `skills-table`, `landed-table`: cli/report.rs.
 //! - The red routes (routes.rs), each taking the settings lib/core.sh routes_store passes (`--routes --watches
 //!   --state --skills --system-skills --alert-watch --notes --key-ere --reserved-ere`):
-//!   `watch-row W`, `watch-fault W`, `watch-title W SINCE`,
-//!   `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage --agents DIR
-//!   --skill-cmd CMD [--count]`; and with none of them, `watch-key TITLE`.
+//!   `watch-fault W`, `triage-route` (rows on stdin), `triage-lookup KEY...`, `triage-coverage
+//!   --agents DIR --skill-cmd CMD [--count]`.
 //! - `finding-limits --kpi FILE`: findings::DEFAULTS with each kpi-thresholds `finding_<name>=<number>` of FILE over them.
 //! - `findings-run --now EPOCH --dir DIR --kpi FILE --prom FILE --merges FILE
 //!   --progress FILE`: one evaluation, from the three snapshots, merge-rows' text and the progress
@@ -52,14 +49,14 @@
 //!   comms, judge, owners and unrecorded are what those readers printed, asks `agent-ask list --all`'s
 //!   lines, calls calls.jsonl, pool the 7d then the 28d VictoriaMetrics answer (nothing with no pool knob),
 //!   room the dispatch room log close_to_start_p90_s counts with the queue (native/close.rs).
-//! - The models report's ops (`models-json`, `models-table`, `trainee-pool`, `nearest-promotion`,
+//! - The models report's ops (`models-json`, `trainee-pool`, `nearest-promotion`,
 //!   `trainee-pairs`, `unrecorded-kpi`): their flags and inputs are in `cli/models_cmd.rs`.
 //! - `churn <churn> --now EPOCH --days N --run-days K [--json|--check]`: churn's table, or its rows;
 //!   `--check` prints the days and exits 1 when filed exceeded closed K complete days running.
 //! - `inflow --ingest FILE --board FILE --project P --days N --now EPOCH [--json]`: inflow's table,
 //!   or its JSON, over the chain event log and the board feed's rows (the first value in FILE with
 //!   a `rows` array).
-//! - `source-attr`, `sources-brief`, `sources-table`, `sizes`: in `cli/sources_cmd.rs`.
+//! - `sources-brief`, `sources-table`, `sizes`: in `cli/sources_cmd.rs`.
 //!
 //! The queue ops read `agent-queue stats` on stdin.
 //!
@@ -79,8 +76,6 @@
 //!   over the window, compact JSON (`hourly` only with `--hourly`), or with `--text` flow's lines.
 //! - `vs --rows FILE --baseline FILE --now EPOCH [--text]`: the frozen forecast in FILE against
 //!   what the fleet did since, compact JSON or with `--text` its lines.
-//! - `forecast-scores --rows FILE --todo FILE --now EPOCH --horizon HOURS`: one compact score a
-//!   line for each frozen forecast in FILE that resolved.
 //! - `pipeline-json --now EPOCH --registry FILE --profile P --intake-dir DIR
 //!   --intake-tail N [--ingest FILE] [--conf-dir DIR] [--stopped FILE] [--items FILE] [--done FILE]
 //!   [--feed FILE] [--record FILE] [--verdicts FILE] [--headroom FILE] [--passes FILE]
@@ -192,7 +187,7 @@ fn newest_rows(
     crate::outcomes::newest(&files, only).map_err(Fail::Read)
 }
 
-/// The settings every routes op but watch-key reads.
+/// The settings every routes op reads.
 const ROUTE_FLAGS: [&str; 9] = [
     "--routes",
     "--watches",
@@ -228,15 +223,6 @@ pub(super) fn routes_ctx<'a>(
         need(c, "--reserved-ere")?,
     );
     Ok((ctx, &c.words))
-}
-
-/// A line of text, or nothing for none.
-fn line(text: &str) -> String {
-    if text.is_empty() {
-        String::new()
-    } else {
-        format!("{text}\n")
-    }
 }
 
 pub(super) fn print<T: AsRef<[u8]> + ?Sized>(text: &T) -> Result<(), Fail> {
@@ -276,29 +262,13 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
             let r = board::report(&reads, t, oldest).map_err(Fail::Read)?;
             print(&(r.to_pretty() + "\n"))?;
         }
-        "board-table" => {
-            flags_only(c, &["--oldest"])?;
-            let oldest = whole::<usize>(c, "--oldest")?;
-            print(&board::table(&stdin_value()?, oldest))?;
-        }
-        "board-vs" => {
-            flags_only(c, &["--before"])?;
-            let before = first_at(c, "--before")?;
-            print(&board::vs(&before, &stdin_value()?))?;
-        }
-        "board-tree" => {
-            flags_only(c, &["--feed", "--items", "--now"])?;
-            let t = whole::<i64>(c, "--now")?;
-            let (feed, items) = (first_at(c, "--feed")?, first_at(c, "--items")?);
-            print(&board::tree(&feed, &items, t))?;
-        }
         _ if findings_cmd::op(c)? || forecast_verbs_cmd::op(c)? => {}
         _ if sample_op(c)? || eta::op(c)? || prom_op(c)? || bash_fns::op(c)? || band2::op(c)? => {}
         _ if super::causes::op(c)? || super::reds_ops::op(c)? || report::op(c)? => {}
         op if op.starts_with("kpi-") => kpi_op(c)?,
         "canary-ablate" => return bash_fns::canary(c),
         "churn" | "inflow" => return events_cmd::op(c),
-        "source-attr" | "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
+        "sources-brief" | "sources-table" | "sizes" => return sources_cmd::op(c),
         _ if queue_requests_op(c)? || flow_op(c)? || chain::op(c)? || super::scorecard::op(c)? => {}
         _ => return routes_op(c).map(|()| 0),
     }
@@ -309,23 +279,9 @@ fn dispatch(c: &Call) -> Result<i32, Fail> {
 /// the route table and jq read one), so one bad row does not fail the batch.
 fn routes_op(c: &Call) -> Result<(), Fail> {
     match c.op.as_str() {
-        "watch-row" => {
-            let (ctx, w) = routes_ctx(c, Some(1), &[])?;
-            print(&line(&ctx.watch_row(&w[0])))?;
-        }
         "watch-fault" => {
             let (ctx, w) = routes_ctx(c, Some(1), &[])?;
             print(&ctx.watch_fault(&w[0]))?;
-        }
-        "watch-title" => {
-            let (ctx, w) = routes_ctx(c, Some(2), &[])?;
-            print(&line(&ctx.watch_title(&w[0], &w[1])))?;
-        }
-        "watch-key" => {
-            if c.words.len() != 1 || !c.flags.is_empty() {
-                return Err(Fail::Usage("watch-key takes one title".into()));
-            }
-            print(&format!("{}\n", routes::watch_key(&c.words[0])))?;
         }
         "triage-route" => {
             let (mut ctx, _) = routes_ctx(c, Some(0), &[])?;
@@ -701,7 +657,6 @@ fn flow_op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
         "flow" => flow_cmd(c)?,
         "vs" => vs_cmd(c)?,
-        "forecast-scores" => scores_cmd(c)?,
         "pipeline-json" => pipeline_cmd(c)?,
         _ => return leadops::op(c),
     }
@@ -728,22 +683,6 @@ fn vs_cmd(c: &Call) -> Result<(), Fail> {
     let rows = values_of(c, "--rows")?;
     let v = flow::vs(&flow::Log::new(&rows), &b, t as f64).map_err(Fail::Read)?;
     render(c, &v, flow::vs_text)
-}
-
-/// forecast-scores: one line per baseline in --todo that resolves at --now.
-fn scores_cmd(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--rows", "--todo", "--now", "--horizon"])?;
-    let (t, hz) = (whole::<i64>(c, "--now")?, number(c, "--horizon")?);
-    let todo = values_of(c, "--todo")?;
-    let rows = values_of(c, "--rows")?;
-    let log = flow::Log::new(&rows);
-    let mut out = String::new();
-    for b in &todo {
-        if let Some(s) = flow::forecast_score(&log, b, t as f64, hz).map_err(Fail::Read)? {
-            out += &(s.to_json() + "\n");
-        }
-    }
-    print(&out)
 }
 
 /// pipeline-json: the pipeline snapshot over the sources its caller gathered.
@@ -805,15 +744,12 @@ const SWITCHES: [&str; 15] = [
 ];
 
 pub fn run(args: &[String]) -> i32 {
-    match Call::parse(
-        args,
-        &[&SWITCHES[..], &sources_cmd::SOURCE_SWITCHES].concat(),
-    )
-    .map_err(Fail::Usage)
-    .and_then(|c| match super::native::answer(&c) {
-        Some(code) => Ok(code),
-        None => models_cmd::op(&c).unwrap_or_else(|| dispatch(&c)),
-    }) {
+    match Call::parse(args, &SWITCHES).map_err(Fail::Usage).and_then(
+        |c| match super::native::answer(&c) {
+            Some(code) => Ok(code),
+            None => models_cmd::op(&c).unwrap_or_else(|| dispatch(&c)),
+        },
+    ) {
         Ok(code) => code,
         Err(Fail::Usage(e)) => {
             eprintln!("fleet-bench: store: {e}");
@@ -863,22 +799,18 @@ mod tests {
 
     #[test]
     fn a_routes_op_without_its_settings_or_words_is_a_usage_error() {
-        assert_eq!(run_args(&["watch-key"]), EX_USAGE, "needs a title");
-        assert_eq!(run_args(&["watch-key", "a", "--x", "1"]), EX_USAGE);
         assert_eq!(
-            run_args(&["watch-row", "w"]),
+            run_args(&["watch-fault", "w"]),
             EX_USAGE,
             "needs the settings"
         );
-        let mut all: Vec<&str> = vec!["watch-row"];
+        let mut all: Vec<&str> = vec!["watch-fault"];
         for f in ROUTE_FLAGS {
             all.extend([f, "1"]);
         }
-        assert_eq!(run_args(&all), EX_USAGE, "watch-row takes one word");
-        all.push("w");
-        assert_eq!(run_args(&all), 0, "a watch with no manifest has no row");
-        all.extend(["--agents", "/d"]);
-        assert_eq!(run_args(&all), EX_USAGE, "watch-row has no --agents");
+        assert_eq!(run_args(&all), EX_USAGE, "watch-fault takes one word");
+        all.extend(["w", "--agents", "/d"]);
+        assert_eq!(run_args(&all), EX_USAGE, "watch-fault has no --agents");
     }
 
     #[test]
@@ -901,12 +833,6 @@ mod tests {
             run_args(&["board-json", "--cache", "/d", "--oldest", "x", "--now", "1"]),
             EX_USAGE
         );
-        assert_eq!(
-            run_args(&["board-tree", "--feed", "/f", "--items", "/i"]),
-            EX_USAGE,
-            "needs --now"
-        );
-        assert_eq!(run_args(&["board-vs"]), EX_USAGE);
         assert_eq!(run_args(&["new-scores", "--progress", "/p"]), EX_USAGE);
         assert_eq!(
             run_args(&[
@@ -1103,24 +1029,6 @@ mod tests {
             1,
             "a null baseline has no made_epoch"
         );
-        let scores = |hz: &str| {
-            run_args(&[
-                "forecast-scores",
-                "--rows",
-                &empty,
-                "--todo",
-                &base,
-                "--now",
-                "2",
-                "--horizon",
-                hz,
-            ])
-        };
-        assert_eq!(scores("0.5"), 0);
-        assert_eq!(scores("x"), EX_USAGE);
-        for bad in ["nan", "inf", "-1"] {
-            assert_eq!(scores(bad), EX_USAGE, "a horizon of {bad}");
-        }
     }
 
     #[test]
