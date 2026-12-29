@@ -405,7 +405,7 @@ fn tail_wait(up: &HashMap<String, String>, p: &str, a: &[String], root: &str) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
+    use crate::test_util::{write, Scratch, TIME_USE_CONF};
 
     const GATES: &str = "gate-and-land.sh|ci-gate.sh|gate-line.py --recheck|agent-land";
 
@@ -543,6 +543,166 @@ mod tests {
         assert_eq!(live_wait(&p(&["cat gate-test-run"]), GATES, c), None);
     }
 
+    /// `(pid, argv)` pairs from argv texts, each ending in the space a /proc cmdline read leaves.
+    fn argvs(cmds: &[&str]) -> Vec<(String, String)> {
+        cmds.iter()
+            .enumerate()
+            .map(|(i, c)| ((i + 2).to_string(), format!("{c} ")))
+            .collect()
+    }
+
+    /// live_wait over `cmds` after wait_procs drops a claude and a shell's `-c` line.
+    fn wait_of(cmds: &[&str], gates: &str, conf: &str) -> Option<&'static str> {
+        let raw: String = argvs(cmds)
+            .iter()
+            .map(|(p, c)| format!("{p}\t{c}\n"))
+            .collect();
+        live_wait(&wait_procs(&raw, ""), gates, conf)
+    }
+
+    #[test]
+    fn a_worker_rows_live_wait_reads_from_the_processes_its_worker_listed() {
+        // ar-7461, 2026-11-29 razer unity-core-playground-agent-10 read STALLED 1.7h while its
+        // gate-and-land.sh ran under a Monitor. A worker's own /proc read: fleet_hosts.bats wp_wait.
+        let s = Scratch::new("waits-worker");
+        let conf = s.0.join("time-use.conf");
+        write(&conf, "gate ci-gate.sh\n");
+        let c = conf.to_str().unwrap();
+        // the cwd names a path on the worker: nothing here is read; `bash ci-gate.sh` with no
+        // argument after it is the conf's gate, not a queue wait
+        let ci =
+            r#"{"procs":[[14,60,"bash scripts/test/ci-gate.sh"]],"alone":true,"log_min":null}"#;
+        assert_eq!(live_wait(&wait_procs("", ci), GATES, c), Some("gate"));
+        // negative control: only a claude and a -c line
+        let none = r#"{"procs":[[12,5,"claude --x"],[13,9,"zsh -c gate-and-land.sh"]],"alone":true,"log_min":null}"#;
+        assert_eq!(live_wait(&wait_procs("", none), GATES, c), None);
+    }
+
+    #[test]
+    fn live_wait_reads_the_shipped_conf_lines_at_the_start_of_an_argv() {
+        // Each argv as /proc shows it for the stand-ins the bats cases ran. Reads the shipped conf, so
+        // dropping a line it names fails here.
+        // ar-1846: the human's night run; ar-8686: an arc-pool apply as `python3 <script>`, the way a
+        // shebang runs it; ar-5160: the platform's release gate.
+        for (argv, want) in [
+            ("bash agentctl-playground-night --sha a99a6eb5b", "test"),
+            (
+                "python3 ansible-playbook playbooks/arc-pool.yml --limit arc-1,arc-2",
+                "build",
+            ),
+            ("bash scripts/preview-gate.sh --no-e2e", "gate"),
+        ] {
+            assert_eq!(wait_of(&[argv], GATES, TIME_USE_CONF), Some(want), "{argv}");
+        }
+        // ar-3521, 2026-11-18: the short lines (bats, make test, gh pr view) matched as a substring of
+        // any command line, so `vim x.bats` and `grep make test` read as a test run
+        for argv in [
+            "vim x.bats",
+            "grep make test",
+            "grep gh pr view",
+            "less pytest.log",
+            "vim scripts/test/run.sh",
+        ] {
+            assert_eq!(wait_of(&[argv], GATES, TIME_USE_CONF), None, "{argv}");
+        }
+        for (argv, want) in [
+            ("bats x.bats", "test"),
+            ("make test", "test"),
+            ("gh pr view 3", "gate"),
+            ("/bin/bash scripts/test/run.sh", "test"),
+            ("python3 pytest -q", "test"),
+            ("node vitest run", "test"),
+            ("env gh-run-wait 12 checks", "gate"),
+        ] {
+            assert_eq!(wait_of(&[argv], GATES, TIME_USE_CONF), Some(want), "{argv}");
+        }
+    }
+
+    #[test]
+    fn live_wait_reads_a_job_below_its_wrappers_and_only_by_a_conf_line() {
+        // ar-41, 2026-11-04 agent-29: scripts/test/run.sh under `timeout -k .. | tail | cut` read
+        // "background shell is not a gate or test"; agent-36: derive.sh's unity-method.sh. Which
+        // processes below the claude are read: probes.rs procs_of_picks_the_checkout_and_the_claude_tree_less_the_pass_and_the_argv_less.
+        // ar-2061: unity-method.sh reads build, after a gate and a test.
+        let s = Scratch::new("waits-wrapped");
+        let conf = s.0.join("time-use.conf");
+        let other = s.0.join("other.conf");
+        write(
+            &conf,
+            "gate agent-land\ntest scripts/test/run.sh\nbuild unity-method.sh\n",
+        );
+        write(&other, "gate agent-land\ntest bats\n");
+        let (c, o) = (conf.to_str().unwrap(), other.to_str().unwrap());
+        let test = [
+            "bash -c timeout -k 5 600 bash scripts/test/run.sh 2>&1 | tail -n 40 | cut -c1-300; :",
+            "timeout -k 5 600 bash scripts/test/run.sh",
+            "bash scripts/test/run.sh",
+            "sleep 60",
+            "tail -n 40",
+            "cut -c1-300",
+        ];
+        let build = [
+            "bash -c bash derive.sh; :",
+            "bash derive.sh",
+            "bash scripts/authoring/unity-method.sh RenderCli",
+            "sleep 60",
+        ];
+        assert_eq!(wait_of(&test, GATES, c), Some("test"));
+        assert_eq!(wait_of(&build, GATES, c), Some("build"));
+        // negative controls: a conf with neither a test nor a build line
+        assert_eq!(wait_of(&test, GATES, o), None);
+        assert_eq!(wait_of(&build, GATES, o), None);
+    }
+
+    #[test]
+    fn live_wait_reads_a_session_checkouts_gates() {
+        // 2026-11-07 unity-core-playground-agent-30: a gate detached with & left only its until-loop
+        // in the transcript, so a Tests run in progress read STALLED. Which processes are the
+        // checkout's: probes.rs session_procs_reads_a_real_gate_in_its_checkout.
+        let s = Scratch::new("waits-checkout");
+        let conf = s.0.join("time-use.conf");
+        write(&conf, "gate ci-gate.sh\ntest bats\n");
+        let c = conf.to_str().unwrap();
+        assert_eq!(
+            wait_of(&["x bash scripts/test/ci-gate.sh"], GATES, c),
+            Some("queue")
+        );
+        // negative controls: the session's own claude (its dispatch prompt names the gate), and a
+        // shell that only holds the script text after -c
+        assert_eq!(
+            wait_of(&["claude bash scripts/test/ci-gate.sh"], GATES, c),
+            None
+        );
+        assert_eq!(
+            wait_of(&["bash -c sleep 60; : scripts/test/ci-gate.sh"], GATES, c),
+            None
+        );
+        // ar-2244, 2026-11-13: a silent agent-land waiting on its checks or the landing slot
+        write(&conf, "gate agent-land\n");
+        assert_eq!(
+            wait_of(&["x bash agent-land 2421 --item x"], GATES, c),
+            Some("queue")
+        );
+        assert_eq!(wait_of(&["claude bash agent-land"], GATES, c), None);
+        // ar-2346: a gate-and-land.sh or gate-line.py --recheck is queue; a gate the conf names that is
+        // not queue-shaped stays a gate, and gate-line.py without --recheck is neither
+        write(&conf, "gate gh-run-wait\n");
+        assert_eq!(
+            wait_of(&["bash gh-run-wait 12 checks"], GATES, c),
+            Some("gate")
+        );
+        assert_eq!(
+            wait_of(&["x bash scripts/test/gate-and-land.sh"], GATES, c),
+            Some("queue")
+        );
+        let recheck = ["x bash gate-line.py --recheck"];
+        assert_eq!(wait_of(&recheck, GATES, c), Some("queue"));
+        // the queue wait does not depend on the conf being readable, and FLEET_QUEUE_GATES replaces the default
+        assert_eq!(wait_of(&recheck, GATES, "/nonexistent"), Some("queue"));
+        assert_eq!(wait_of(&recheck, "nothing-like-it", c), None);
+        assert_eq!(wait_of(&["x bash gate-line.py --check"], GATES, c), None);
+    }
+
     #[test]
     fn pgrep_pattern_reads_the_literal_word() {
         let cases = [
@@ -600,6 +760,12 @@ mod tests {
             Some(false)
         );
         assert_eq!(tail_wait(&up, "12", &a("gh pr view 3"), "5"), None);
+        assert_eq!(tail_wait(&up, "12", &a("gh event list"), "5"), None);
+        // a tail on a shell further up its own tree than its parent is hung, not a wait (ar-2426)
+        assert_eq!(
+            tail_wait(&up, "12", &a("tail --pid=10 -f x"), "5"),
+            Some(true)
+        );
         assert_eq!(self_wait("1"), None);
         assert_eq!(self_wait("x"), None);
     }

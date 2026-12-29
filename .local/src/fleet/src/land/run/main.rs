@@ -203,7 +203,6 @@ impl Land {
         self.read_definition()?;
         self.on_forge()?;
         self.set_row();
-        self.hand_plan();
         self.check_plan()?;
         if self.c.of("state") == "done" {
             let item = &self.c.item;

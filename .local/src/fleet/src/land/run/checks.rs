@@ -1,6 +1,5 @@
 //! The checks step: the wait for the PR's checks to run green on the head, on GitHub or Forgejo.
 
-use super::base::Up;
 use super::{names, Gate, Land};
 use crate::json::{self, Value};
 use crate::land::checks::TIMED_OUT;
@@ -86,16 +85,7 @@ impl Land {
         if self.c.outage {
             self.outage_run()?;
         } else {
-            self.wait_checks()?;
-            if self.queue_base() {
-                self.queue_conflict()?;
-            } else {
-                let mut waits = self.before_waits;
-                while self.catch_up(Up::After(waits))? {
-                    self.wait_checks()?;
-                    waits += 1;
-                }
-            }
+            self.checks_caught_up()?;
         }
         self.c.head = self.here();
         Ok(())
@@ -658,7 +648,7 @@ impl Land {
 }
 
 #[cfg(test)]
-mod flow;
+pub(super) mod flow;
 #[cfg(test)]
 mod handoff;
 #[cfg(test)]

@@ -118,17 +118,12 @@ impl Land {
         self.c.fj.is_empty() && (self.policy().queue || self.policy().unread)
     }
 
-    /// The `base` gate, before the checks: an outage landing's own gate, a queue base's conflict read, else the merge of
-    /// a base that moved under a head whose checks are not live.
+    /// The `base` gate, before the checks: an outage landing's own gate, else the base caught up with.
     pub(super) fn base_gate(&mut self) -> Gate {
         if self.c.outage {
             self.outage_gate()
-        } else if self.queue_base() {
-            self.queue_conflict()
-        } else if !self.head_checks_live() {
-            self.catch_up(Up::Before).map(drop)
         } else {
-            Ok(())
+            self.catch_up_before()
         }
     }
 
@@ -419,6 +414,33 @@ impl Land {
         Ok(())
     }
 
+    /// Before the checks: a queue base only refuses a head that conflicts with it, and any other base is merged into a
+    /// head behind it, unless the head's own checks are live (head_checks_live).
+    pub(super) fn catch_up_before(&mut self) -> Gate {
+        if self.queue_base() {
+            return self.queue_conflict();
+        }
+        if !self.head_checks_live() {
+            self.catch_up(Up::Before)?;
+        }
+        Ok(())
+    }
+
+    /// The checks, then the base that moved during them: a queue base only refuses a conflict, and any other is caught
+    /// up with, each merged-up head waiting on its own checks.
+    pub(super) fn checks_caught_up(&mut self) -> Gate {
+        self.wait_checks()?;
+        if self.queue_base() {
+            return self.queue_conflict();
+        }
+        let mut waits = self.before_waits;
+        while self.catch_up(Up::After(waits))? {
+            self.wait_checks()?;
+            waits += 1;
+        }
+        Ok(())
+    }
+
     /// Merge the base into a head behind it and push; true once pushed, false when nothing was merged. Before and after
     /// may land or wait behind a move that cannot touch the head.
     pub(super) fn catch_up(&mut self, when: Up) -> Gate<bool> {
@@ -519,6 +541,11 @@ fn trial_merge(dir: &str, head: &str, onto: &str) -> (i32, String, String) {
         onto,
     ]))
 }
+
+#[cfg(test)]
+mod catchup;
+#[cfg(test)]
+mod moves;
 
 #[cfg(test)]
 mod tests {

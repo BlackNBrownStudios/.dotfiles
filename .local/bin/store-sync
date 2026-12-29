@@ -1183,7 +1183,7 @@ cmd_sync() {
       [ -r "$cgf" ] && while IFS= read -r cg; do [[ "$cg" == 0::* ]] && break; cg=""; done < "$cgf"
       ( for a in /dev/fd/*; do a="${a##*/}"; [ "$a" -gt 2 ] && eval "exec $a>&-"; done
         if [[ "$cg" == *.service ]]; then
-          systemd-run --user --scope --quiet --collect setsid -f "$0" --store "$STORE_NAME" "${fwd[@]}" && exit 0
+          systemd-run --user --scope --expand-environment=no --quiet --collect setsid -f "$0" --store "$STORE_NAME" "${fwd[@]}" && exit 0
           log "WARN: systemd-run gave the background sync no scope; it runs in ${cg#0::}, whose stop may kill it"
         fi
         exec setsid -f "$0" --store "$STORE_NAME" "${fwd[@]}" ) </dev/null >/dev/null 2>/dev/null
