@@ -50,11 +50,10 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
   # The merge queue (ruleset on main, plan toasty-spindle P4): a queued PR's run tests main plus the
-  # PRs ahead of it plus this one, and `gate` is its verdict. Its jobs take &pool, except
-  # queue-bin and the fast shards, which always run hosted. agent-land's enqueue (gh pr merge --auto) needs the repo's allow_auto_merge on. It
-  # runs every test (fail-before and the shape and secret checks are a pull request's alone), queue-guard first refuses a fork head, and it saves no cargo cache. It saves the
-  # fleet fronts (queue-bin-save) and the notes binary (notes-bin), which the registry keys by tree content,
-  # not ref, so later runs read them, and the private repo's jobs the fronts.
+  # PRs ahead of it plus this one, and `gate` is its verdict. All its jobs run
+  # GitHub-hosted, so a home cluster that is stopped or full never holds a merge. agent-land's enqueue (gh pr merge --auto) needs the repo's allow_auto_merge on. It
+  # runs every test (fail-before and the shape and secret checks are a pull request's alone), queue-guard first refuses a fork head, and it saves no cargo cache. Its fleet
+  # fronts reach the home registry from main-fronts.yml, after the merge.
   merge_group:
     types: [checks_requested]
   schedule:
@@ -109,7 +108,7 @@ env:
 # job container and loads the test image from the Actions cache, as a fork does.
 jobs:
   # A merge queue run carries no pull_request.head.repo for &pool to send a fork's code to a hosted
-  # runner, so it would run that code on the home pool. This job reads the group (no checkout, no
+  # runner, so nothing else keeps a stranger's code off main's queue. This job reads the group (no checkout, no
   # code of the run's) and fails when the PR the run is for, or any entry ahead of it whose code the
   # group's ref holds, has its head on a fork, or when the group cannot be read whole. The root
   # jobs (image, skills) need it, so on a failure none starts, image reads skipped and the gate is red. Every other event skips it, and the root jobs run past a skip.
@@ -119,8 +118,9 @@ jobs:
   queue-guard:
     name: merge queue fork guard
     if: github.event_name == 'merge_group'
-    # The pool's one definition, here because this is the first job; a merge queue run reads the pool.
-    runs-on: &pool ${{ fromJSON((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
+    # The pool's one definition, here because this is the first job. A merge queue run never takes a home
+    # runner: with the home cluster stopped or full no gate could finish, and nothing merged (ar-1304).
+    runs-on: &pool ${{ fromJSON(github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"') }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -242,9 +242,8 @@ jobs:
   # job runs on its own home set, and rust-pod is that set's runs-on, set exactly when full-image is, so
   # rust reads both from this job too; ui-images maps the ui matrix's tmux to that build's full-stage ref
   # (only 3.8 is set outside the sweep).
-  # For job-pod, a merge queue run takes LINUX_RUNNER_JOB_POD_QUEUE instead when it is set: the same
-  # pod in a set whose pods start ahead of PR pods, since a run past the queue's 60 min check limit
-  # leaves the queue and rebuilds every group behind it (ar-11442).
+  # A merge queue run is hosted, where the registry steps are skipped, so every one of these is empty and
+  # each job takes &pool's hosted choice and loads its image from the Actions cache.
   image:
     name: test image in the registry
     needs: queue-guard
@@ -258,7 +257,7 @@ jobs:
       job-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref || '' }}
       editors-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.editors.outputs.ref || '' }}
       rust-image: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.rust.outputs.ref || '' }}
-      job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && (github.event_name == 'merge_group' && vars.LINUX_RUNNER_JOB_POD_QUEUE || vars.LINUX_RUNNER_JOB_POD) || '' }}
+      job-pod: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.lean.outputs.ref != '' && vars.LINUX_RUNNER_JOB_POD || '' }}
       full-image: ${{ vars.LINUX_RUNNER_LIGHT != '' && vars.LINUX_RUNNER_RUST != '' && steps.full.outputs.ref || '' }}
       rust-pod: ${{ vars.LINUX_RUNNER_LIGHT != '' && steps.full.outputs.ref != '' && vars.LINUX_RUNNER_RUST || '' }}
       ui-images: ${{ vars.LINUX_RUNNER_JOB_POD != '' && steps.full.outputs.ref != '' && format('{{"3.8":"{0}","3.4":"{1}","3.5a":"{2}","3.6a":"{3}","3.7b":"{4}"}}', steps.full.outputs.ref, steps.full34.outputs.ref, steps.full35.outputs.ref, steps.full36.outputs.ref, steps.full37.outputs.ref) || '' }}
@@ -307,7 +306,10 @@ jobs:
             !*.webp
             !*.wav
             !*.pb
-      - name: Say the first checkout failed
+      # Every job checks out twice at most (text_only_checkout.bats): GitHub's runners stall about 1 checkout in 100,
+      # and one stall in lint threw a queue build out (run 52424562781, ar-1304).
+      - &checkout-said
+        name: Say the first checkout failed
         if: steps.checkout.outcome != 'success'
         run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
       - name: Check out again after a stalled checkout
@@ -510,9 +512,7 @@ jobs:
         timeout-minutes: 2
         continue-on-error: true
         with: *text-only
-      - name: Say the first checkout failed
-        if: steps.checkout.outcome != 'success'
-        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
+      - *checkout-said
       - name: Check out again after a stalled checkout
         if: steps.checkout.outcome != 'success'
         uses: actions/checkout@v4
@@ -567,7 +567,7 @@ jobs:
     name: ui tier (tmux ${{ matrix.tmux }}, container)
     needs: [image, queue-bin]
     if: ${{ !cancelled() && needs.image.result == 'success' && needs.queue-bin.result == 'success' && github.event_name != 'pull_request' }}
-    runs-on: &job-pod ${{ fromJSON(needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"')) }}
+    runs-on: &job-pod ${{ fromJSON(needs.image.outputs.job-pod != '' && needs.image.outputs.job-pod || (github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || '"ubuntu-24.04"')) }}
     # One ref per matrix tmux (the image job's ui-images); '' runs the job on the runner itself,
     # where tests/docker.sh runs the tier in a container (a fork, no registry).
     container:
@@ -594,8 +594,17 @@ jobs:
         tmux: ${{ fromJSON(needs.image.outputs.sweep == 'true' && '["3.4", "3.5a", "3.6a", "3.7b", "3.8"]' || '["3.8"]') }}
     steps:
       - *group-alive
-      # A stalled checkout fails here. measured: 29 ui checkouts in 40 green runs, 2026-12-22: p99 and max 23 s.
-      - uses: actions/checkout@v4
+      # A stalled checkout ends here and runs once more. measured: 29 ui checkouts in 40 green runs, 2026-12-22: p99 and max 23 s.
+      - &full-checkout
+        id: checkout
+        uses: actions/checkout@v4
+        timeout-minutes: 2
+        continue-on-error: true
+      - *checkout-said
+      - &full-checkout-again
+        name: Check out again after a stalled checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@v4
         timeout-minutes: 2
       # tests/ui/muxpoon_pins.bats loads the plugin at the commit this repo pins; checkout fetches
       # no submodule, and a `docker run` of the tier (a fork, a local run) has no network to fetch it.
@@ -724,7 +733,7 @@ jobs:
           msg="bats results not drawn: checkout ${{ steps.checkout.outcome }}, download ${{ steps.junit.outcome }}, naming ${{ steps.tiers.outcome }}, reporter ${{ steps.draw.outcome }}"
           echo "::warning::$msg"
           echo "$msg" >>"$GITHUB_STEP_SUMMARY"
-      # A pull request saves no fronts and runs no ui tier; fail-before runs when the image job says so.
+      # A pull request saves no fronts and runs no ui tier; a merge queue run saves no fronts; fail-before runs when the image job says so.
       - name: Every gating job passed
         env:
           NEEDS: ${{ toJSON(needs) }}
@@ -732,6 +741,7 @@ jobs:
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<<"$NEEDS"
           idle='[]'
           [ "$GITHUB_EVENT_NAME" != pull_request ] || idle='["queue-bin-save", "ui"]'
+          [ "$GITHUB_EVENT_NAME" != merge_group ] || idle='["queue-bin-save"]'
           jq -e --argjson idle "$idle" '(if .image.outputs["fail-before"] == "true" then $idle else $idle + ["fail-before"] end) as $idle
             | length > 0 and all(to_entries[]; .value.result == (if .key | IN($idle[]) then "skipped" else "success" end))' <<<"$NEEDS"
 
@@ -794,9 +804,7 @@ jobs:
             !*.wav
             !*.pb
             /.local/src/**
-      - name: Say the first checkout failed
-        if: steps.checkout.outcome != 'success'
-        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
+      - *checkout-said
       - name: Check out again after a stalled checkout
         if: steps.checkout.outcome != 'success'
         uses: actions/checkout@v4
@@ -909,13 +917,14 @@ jobs:
     env:
       TEST_IMAGE_KIND: rust   # cargo, nothing else
     steps:
-      # A stalled checkout fails at this step in 2 minutes instead of holding the runner until the job's
-      # 10-minute cap cancels it with no output (run 49605918967, job 152763339601, ar-10235). No retry:
-      # a red is never retried (ci.md). measured: 4, 6 and 7 s hosted (runs 51005500843, 50994397115,
+      # A stalled checkout ends at this step in 2 minutes instead of holding the runner until the job's
+      # 10-minute cap cancels it with no output (run 49605918967, job 152763339601, ar-10235), and runs
+      # once more: no test has run yet, so this retries no red (ci.md). measured: 4, 6 and 7 s hosted (runs 51005500843, 50994397115,
       # 50990222800); 212 checkouts of the job-pod jobs outside fast (this one then, the merge base's
       # fronts, notes binary, notes bats, lint) in 50 runs, 2026-12-18: p99 17 s, max 32 s.
-      - uses: actions/checkout@v4
-        timeout-minutes: 2
+      - *full-checkout
+      - *checkout-said
+      - *full-checkout-again
       # The rust stage from the Actions cache, which hosted-image.yml keeps on main, else a build: cold it
       # took 100 s, and the whole job 163 s (run 50990222800).
       - uses: ./.github/actions/test-image
@@ -966,20 +975,16 @@ jobs:
 
   # queue-bin's fronts in the LAN registry, where fail-before, the pick jobs and the private repo's
   # jobs (.github/actions/fleet-bin) read them: a hosted runner cannot reach it, so a pool pod downloads
-  # the artifact and saves it, over the home downlink and the LAN alone. Only a run that is not a pull
-  # request saves. A merge_group run does, so the tree that lands on main is in the registry before the
-  # Forgejo mirror shows it to the private repo's jobs; the gate waits for this job there, as
-  # queue-guard cancels what is left of a run whose group has merged. In that run a failed or stalled
-  # restore, download or save shows as an error on its step but does not fail the merge: the run's own
-  # jobs read the artifact, and a private job that finds no copy fails with the remedy (fleet-bin.sh).
-  # The schedule's stays red. Each of those steps has its own limit, and with both checkouts' they end
+  # the artifact and saves it, over the home downlink and the LAN alone. Only the schedule's and a manual
+  # run save here. A merge queue run is hosted and saves none: main-fronts.yml copies its artifact into the
+  # registry once it is on main. Each of those steps has its own limit, and with both checkouts' they end
   # inside the job's cap, which no continue-on-error covers (unit/ci_tier_uploads.bats). measured in
   # 2026-12-21 and 22's runs: 1008 restores p99 21 s, max 53 s, 222 pool downloads p99 33 s, max 46 s, 131
   # saves p99 14 s, max 15 s. The save has 2 minutes because it may lose two tries to a stall, 30 s each.
   queue-bin-save:
     name: fleet fronts in the registry
     needs: queue-bin
-    if: ${{ !cancelled() && needs.queue-bin.result == 'success' && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && needs.queue-bin.result == 'success' && github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
     runs-on: *pool
     timeout-minutes: 10
     steps:
@@ -992,9 +997,7 @@ jobs:
         timeout-minutes: 2
         continue-on-error: true
         with: *text-only
-      - name: Say the first checkout failed
-        if: steps.checkout.outcome != 'success'
-        run: echo "::warning::the first checkout ended ${{ steps.checkout.outcome }} (a silent transfer is cut at 20 s, any stall at 2 minutes); checking out once more"
+      - *checkout-said
       - name: Check out again after a stalled checkout
         if: steps.checkout.outcome != 'success'
         uses: actions/checkout@v4
@@ -1013,7 +1016,6 @@ jobs:
       - name: Restore the front binaries
         id: bin
         timeout-minutes: 1
-        continue-on-error: ${{ github.event_name == 'merge_group' }}
         uses: ./.github/actions/cargo-cache
         with:
           name: fleet-bin
@@ -1025,12 +1027,10 @@ jobs:
         id: fronts
         if: steps.bin.outputs.cache-hit != 'true'
         timeout-minutes: 2
-        continue-on-error: ${{ github.event_name == 'merge_group' }}
         uses: ./.github/actions/queue-bin
       - name: Save the front binaries
         if: steps.fronts.outcome == 'success'
         timeout-minutes: 2
-        continue-on-error: ${{ github.event_name == 'merge_group' }}
         uses: ./.github/actions/cargo-cache
         with:
           mode: save
@@ -1074,12 +1074,22 @@ jobs:
       key: ${{ steps.save.outputs.cache-primary-key }}
       paths: ${{ steps.match.outputs.paths }}
     steps:
-      # A stalled checkout fails here, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
-      - uses: actions/checkout@v4
+      # A stalled checkout runs once more, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
+      - &base-checkout
+        id: checkout
+        uses: actions/checkout@v4
         timeout-minutes: 2
-        with:
+        continue-on-error: true
+        with: &with-base
           # The merge commit and its first parent, the base tip fail-before runs against.
           fetch-depth: 2
+      - *checkout-said
+      - &base-checkout-again
+        name: Check out again after a stalled checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@v4
+        timeout-minutes: 2
+        with: *with-base
       - name: The merge base's tree
         shell: bash -eo pipefail {0}
         run: mkdir base && git archive HEAD^1 | tar -x -C base
@@ -1175,9 +1185,9 @@ jobs:
       key: ${{ steps.save.outputs.cache-primary-key || steps.bin.outputs.key }}
     steps:
       - *group-alive
-      # A stalled checkout fails here, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
-      - uses: actions/checkout@v4
-        timeout-minutes: 2
+      - *full-checkout
+      - *checkout-said
+      - *full-checkout-again
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
@@ -1255,9 +1265,9 @@ jobs:
       TEST_IMAGE_KIND: rust   # the pre-push case's clippy needs the toolchain, nothing else heavy
     steps:
       - *group-alive
-      # A stalled checkout fails here, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
-      - uses: actions/checkout@v4
-        timeout-minutes: 2
+      - *full-checkout
+      - *checkout-said
+      - *full-checkout-again
       - if: needs.image.outputs.rust-image == ''
         uses: ./.github/actions/test-image
         with:
@@ -1317,7 +1327,7 @@ jobs:
     if: *queue-clear
     uses: ./.github/workflows/skill-lint.yml
     with:
-      runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || 'ubuntu-24.04' }}
+      runs-on: ${{ github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_RUNNER_LIGHT || 'ubuntu-24.04' }}
 
   lint:
     name: shellcheck + house rules
@@ -1338,7 +1348,7 @@ jobs:
       # The job's clock, as in the fast job: the lint step's deadline counts from here.
       - name: Start the job's clock
         run: echo "LINT_START_S=$(date +%s)" >>"$GITHUB_ENV"
-      # A stalled checkout fails here, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
+      # A stalled checkout runs once more, as in queue-bin. measured: p99 17 s, max 32 s (queue-bin's note).
       # The two steps below run after a red lint, but not after a red checkout: the action empties the
       # workspace, so tests/docker.sh was not there and each ended `exit code 127` under "Executing the
       # custom container implementation failed", which read as a second fault in the pod's container hook
@@ -1346,9 +1356,18 @@ jobs:
       - id: checkout
         uses: actions/checkout@v4
         timeout-minutes: 2
-        with:
+        continue-on-error: true
+        with: &lint-checkout
           # The copy and shape step diffs the PR merge commit against its first parent, the base tip.
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+      - *checkout-said
+      # Its id is read below: a second try that worked must still run the secret scan.
+      - id: checkout-again
+        name: Check out again after a stalled checkout
+        if: steps.checkout.outcome != 'success'
+        uses: actions/checkout@v4
+        timeout-minutes: 2
+        with: *lint-checkout
       # Runs in the image every job shares the base of (the lean stage), which pins shellcheck. Installing
       # it from apt here instead would mean CI lints with a different shellcheck than the
       # developer does, and the first version bump would produce findings nobody can
@@ -1396,7 +1415,7 @@ jobs:
       # agent-land checks that each such row is open and names what it covers. A body that cannot
       # be read counts as empty, so a PR with nothing to escape still passes.
       - name: copy and shape (shape-grow)
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && (steps.checkout.outcome == 'success' || steps.checkout-again.outcome == 'success') }}
         env:
           GH_TOKEN: ${{ github.token }}
           PR_API: ${{ github.event.pull_request.url }}
@@ -1408,7 +1427,7 @@ jobs:
       # gitleaks over the lines the pull request adds (tests/secret-scan.sh, whose header holds the rule).
       # A pull request only: it scans the lines the change adds, and main's history was scanned as each PR.
       - name: secret scan (gitleaks)
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && (steps.checkout.outcome == 'success' || steps.checkout-again.outcome == 'success') }}
         run: tests/docker.sh --run tests/secret-scan.sh
 
   # A fix's new or changed bats tests must fail on the merge base for the bug's reason
@@ -1448,12 +1467,11 @@ jobs:
       # editors: bats and git, as the fast tier, plus bun and nvim, since it reruns any changed fast file on the base; rust when a changed file reads NOTES_BIN or needs the pinned toolchain
       TEST_IMAGE_KIND: ${{ (needs.image.outputs.fail-before-notes == 'true' || needs.image.outputs.fail-before-toolchain == 'true') && 'rust' || 'editors' }}
     steps:
-      # A stalled checkout fails here. measured: 16 checkouts of this job in 40 green runs, 2026-12-22: p99 and max 17 s.
-      - uses: actions/checkout@v4
-        timeout-minutes: 2
-        with:
-          # The merge commit and its first parent, the base tip; the script makes a worktree of that.
-          fetch-depth: 2
+      # The script makes a worktree of the merge commit's first parent, the base tip.
+      # measured: 16 checkouts of this job in 40 green runs, 2026-12-22: p99 and max 17 s.
+      - *base-checkout
+      - *checkout-said
+      - *base-checkout-again
       - if: needs.image.outputs.editors-image == ''
         uses: ./.github/actions/test-image
         with:

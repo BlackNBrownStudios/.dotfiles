@@ -30,6 +30,7 @@ function snapLine() {
   // Never read: both, so a fleet left down can still be brought up (snapErr says why in the head).
   const names = !v ? ["spin-down", "spin-up"] : v.down ? ["spin-up"] : ["spin-down"];
   const said = !v ? "Spin state unread" : v.down ? "Spun down for a reboot" : "Fleet up";
+  names.push("fleet-hold", "fleet-release");   // the fleet's pause (kblab fleet hold), beside the reboot's spin
   const bar = actBar("fleet", names, {}, () => { refreshSnap(); refreshCapacity(); });
   return `<div class="capline"><span class="${v && !v.down ? "muted" : "capwarn"}"${v ? ` title="${esc(shownFull(v.text))}"` : ""}>${esc(said)}</span> ${bar}</div>`;
 }

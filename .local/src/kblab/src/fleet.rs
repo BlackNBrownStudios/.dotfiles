@@ -42,6 +42,7 @@ pub const FLEET: &[Backend] = &[
     b("hold", "show", "agent-hold", &["show"], "<resource>", "One hold's file.", Json::Gap),
     b("hold", "grant", "agent-hold", &["grant"], "<resource> [--ask <id>] <name>...", "Let the named sessions, rows or plans go while the hold stays.", Json::No),
     b("hold", "claim", "agent-hold", &["claim"], "<resource> [--by name] [--class c] \"<what>\"", "Take one session's exclusive use of a resource.", Json::No),
+    b("fleet", "show", "agent-hold", &["show", "fleet"], "", "What each machine reads of the fleet hold.", Json::Gap),
     // session: fleet-sessions and sessions. Its stop, park, nudge and the rest are rows.
     b("session", "list", "fleet-sessions", &[], "[--fresh] [--json]", "Every live session, grouped by bucket, from the fleet state document.", Json::Pass),
     b("session", "show", "fleet-sessions", &["explain"], "<who>", "One session: its task, plan, PRs, where its time went, what it is doing.", Json::Gap),
@@ -93,6 +94,11 @@ pub const FLEET: &[Backend] = &[
     b("release", "show", "release-state", &["show"], "<project> [--json]", "One project's release snapshot.", Json::Pass),
     b("release", "refresh", "release-state", &["refresh"], "[project...]", "Probe the release targets and write the snapshot.", Json::No),
     b("release", "changelog", "release-state", &["changelog"], "[--json|--list] <project> [tag]", "A project's changelog since its last tag, or at one.", Json::Pass),
+    // factory: agent-core factory. check and diff are no standard verb: check judges the whole definition,
+    // and diff compares a project with the base, which show of either one cannot.
+    b("factory", "show", "agent-core", &["factory", "show"], "[project] [--json]", "The stages, routes, workers and gates a project runs on, and the file that set each value.", Json::Pass),
+    b("factory", "diff", "agent-core", &["factory", "diff"], "<project> [--json]", "What a project changes from the base definition.", Json::Pass),
+    b("factory", "check", "agent-core", &["factory", "check"], "[--json]", "Whether the base definition and every project file are valid; exit 1 naming each fault.", Json::Pass),
     // setting: settings and machine-mode. set, end, promote and mode-set are rows.
     b("setting", "list", "settings", &[], "[--group G] [--json]", "Every setting: value in force, source, default, bounds.", Json::Pass),
     b("setting", "show", "settings", &["get"], "<key>", "The value in force for one key.", Json::Gap),

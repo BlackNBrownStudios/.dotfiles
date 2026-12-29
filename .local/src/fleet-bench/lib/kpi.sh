@@ -73,7 +73,7 @@ kpi_canary() { [ -s "$CANARY" ] && printf '%s' "$CANARY" || printf /dev/null; }
 kpi_tokens() {
   local f=("$BENCH_TOKENS_DIR"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].json)
   [ -e "${f[0]}" ] || return 0
-  jq -c '{date, merged_prs, compactions, hand_to_compact, context_split, reads, start_context_median, sessions: ([.by_kind[]?.sessions | numbers] | add),
+  jq -c '{date, merged_prs, compactions, hand_to_compact, context_split, reads, hub_opens, start_context_median, sessions: ([.by_kind[]?.sessions | numbers] | add),
            totals: (.totals // {} | {responses, context, cache_write, tool_chars, tool_calls})}' "${f[@]}" 2>/dev/null || true
 }
 

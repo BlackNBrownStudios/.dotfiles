@@ -1,0 +1,75 @@
+name: main's fleet fronts
+# Copies the fleet fronts of a merged queue run into the home LAN registry, where fail-before and the
+# private repo's jobs (.github/actions/fleet-bin) read them. A merge queue run is all GitHub-hosted and
+# cannot reach the registry, and no merge may wait on a home runner (ar-1304), so the copy runs here,
+# after the merge. The queue moves main to the commit its run tested, so that run is found by the commit.
+# No pull_request trigger, so no fork's code runs on the home pool.
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  actions: read
+# A silent git transfer ends after 20 s, inside the checkout's guard (tests.yml; unit/text_only_checkout.bats).
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1
+  GIT_HTTP_LOW_SPEED_TIME: 20
+jobs:
+  save:
+    name: fleet fronts in the registry
+    if: vars.LINUX_RUNNER_LIGHT != ''
+    runs-on: ${{ fromJSON(vars.LINUX_RUNNER_LIGHT) }}
+    timeout-minutes: 10
+    steps:
+      # The actions alone: the key reads git ids, which blob:none keeps.
+      - uses: actions/checkout@v4
+        timeout-minutes: 2
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            .github/actions
+      - name: The fronts' key
+        id: key
+        run: |
+          echo "key=$(.github/actions/fleet-bin/fleet-bin.sh key)" >>"$GITHUB_OUTPUT"
+          { echo 'paths<<EOF'; .github/actions/fleet-bin/fleet-bin.sh fronts; echo EOF; } >>"$GITHUB_OUTPUT"
+      - name: Restore the front binaries
+        id: bin
+        timeout-minutes: 1
+        uses: ./.github/actions/cargo-cache
+        with:
+          name: fleet-bin
+          paths: ${{ steps.key.outputs.paths }}
+          key: ${{ steps.key.outputs.key }}
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      # Any status: gate has passed, but the run may still draw its results, or be cancelled there by queue-guard.
+      # A forced merge or a direct push has no queue run: the next scheduled tests.yml run saves its fronts.
+      - name: The queue run that tested this commit
+        id: run
+        if: steps.bin.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?event=merge_group&head_sha=$GITHUB_SHA" --jq '.workflow_runs[0].id // empty')
+          [ -n "$id" ] || echo "::warning::no merge queue run tested $GITHUB_SHA; the next scheduled tests run saves its fronts"
+          echo "id=$id" >>"$GITHUB_OUTPUT"
+      - name: Download the front binaries
+        if: steps.run.outputs.id != ''
+        timeout-minutes: 2
+        uses: ./.github/actions/queue-bin
+        with:
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+      - name: Save the front binaries
+        if: steps.run.outputs.id != ''
+        timeout-minutes: 2
+        uses: ./.github/actions/cargo-cache
+        with:
+          mode: save
+          name: fleet-bin
+          paths: ${{ steps.key.outputs.paths }}
+          key: ${{ steps.key.outputs.key }}
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
