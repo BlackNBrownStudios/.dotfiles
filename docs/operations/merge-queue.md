@@ -38,6 +38,7 @@ For when the human sits down to force-merge a batch (`/fix merge`). Steps 1, 6 a
 `kblab land unjam <pr>... --repo <owner>/<repo>` shows each PR and asks y/N once. On a yes it opens the ruleset's bypass, takes each PR out of the queue (GitHub refuses to merge a queued PR), squash merges it at the head it showed, and closes the bypass. It closes it after a failure, Ctrl-C or a closed terminal too, and reads it back. It exits 0 only when every PR named was merged.
 
 - A PR is skipped unless it is named as `--anyway <pr>` when its checks are red or unfinished, a check `main` requires has not passed, or its review failed. The same goes for a PR with no review status that is not in the queue: a landing queues a PR only after it has settled whether the PR needs a review.
+- A PR that changes `.github/workflows`, `.github/actions` or `tests/` is always skipped, `--anyway` or not, until its required check has passed. When CI itself is broken, revert the change that broke it: the revert runs the old CI, so its own check can pass. Why: #7129 was merged red on 2026-12-28 and no PR could merge for 96 minutes.
 - A draft, a conflict, a closed PR or a head that moved after it was shown is always skipped. So is a PR that merges a history from outside `main`, since a squash would drop that history: only `kblab land merge <pr>` lands it.
 - It does not start while a bypass is already on, and `--close` asks before it removes a bypass this command did not add.
 - The merge skips the test against the latest `main`. A bad one breaks `main` for every PR behind it.
