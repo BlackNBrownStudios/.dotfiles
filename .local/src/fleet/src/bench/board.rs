@@ -4,6 +4,7 @@
 //! the jq it replaced printed, byte for byte.
 
 use super::vals::{cnt, str_or_empty};
+pub use crate::bench_store::{values, values_in, values_with};
 use crate::clock;
 use crate::json::{self, Value};
 use crate::store::text::cut;
@@ -15,35 +16,6 @@ use std::path::Path;
 /// A board row dispatch may pull: an agent's, in a project whose automation is on.
 pub fn agent_row(r: &Value) -> bool {
     r.at("owner").as_str() == Some("agent") && r.at("automation") != &Value::Bool(false)
-}
-
-/// Every JSON value in `f` (jq's `--slurpfile`); a file jq could not read fails it.
-pub fn values(f: &Path) -> Result<Vec<Value>, String> {
-    values_with(f, |v| v)
-}
-
-/// `values` with `each` applied to each value as it is read, so a reader that keeps a few fields
-/// never holds the whole of every row.
-pub fn values_with(f: &Path, each: impl FnMut(Value) -> Value) -> Result<Vec<Value>, String> {
-    values_in_with(&crate::outcomes::read(f)?, &f.display().to_string(), each)
-}
-
-/// Every JSON value in `text`, read from `name`; one that is not JSON fails it.
-pub fn values_in(text: &str, name: &str) -> Result<Vec<Value>, String> {
-    values_in_with(text, name, |v| v)
-}
-
-fn values_in_with(
-    text: &str,
-    name: &str,
-    mut each: impl FnMut(Value) -> Value,
-) -> Result<Vec<Value>, String> {
-    json::stream(text)
-        .map(|r| {
-            r.map(|(v, _)| each(v))
-                .map_err(|_| format!("{name}: not JSON"))
-        })
-        .collect()
 }
 
 /// `$f[0]` of `--slurpfile f`: the file's first value, null when it holds none.

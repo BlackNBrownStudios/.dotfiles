@@ -159,7 +159,7 @@ pub fn host_fails(items: &[Value], since: &str, me: &str, ten: Option<&Value>) -
 }
 
 /// `holder-row`: the snapshot's figures for the lease holder, from the pass's headroom `hr`. Its size
-/// and free slots are units_max (its live units plus the ones its memory and the pace target leave)
+/// and free slots are units_max (its live units plus the ones its memory leaves)
 /// and slots_free, room_why the headroom's, which goes with that size; each null when unread. `why`
 /// is the gate that held the pass (`held`); when that held nothing, the hold this machine's own pace
 /// puts on local starts (`machine`); and when that is empty too, `full_why` (ar-8387). `probed` is
@@ -180,7 +180,7 @@ fn holder_row(hr: &Value, machine: &str, open: bool, read: Value, now: i64) -> V
     let free = hr.at("slots_free").as_f64();
     let mut row = Value::obj(vec![
         ("holder", Value::Bool(true)),
-        ("max_live", num(hr.or("units_max", hr.at("max_live")))),
+        ("max_live", num(hr.at("units_max"))),
         ("free", free.map_or(Value::Null, |n| Value::Num(n.max(0.0)))),
         ("why", Value::Str(why)),
         ("room_why", hr.at("room_why").clone()),
@@ -191,27 +191,21 @@ fn holder_row(hr: &Value, machine: &str, open: bool, read: Value, now: i64) -> V
     row
 }
 
-/// Why the holder takes no start of its own with nothing held: no run unit is free, for its memory
-/// when that sets the size below the pace target. None while one is free or the figures are unread.
+/// Why the holder takes no start of its own with nothing held: its memory has no run
+/// unit free. None while one is free or the figures are unread.
 fn full_why(hr: &Value) -> Option<String> {
     let max = hr.at("units_max").as_f64()?;
     hr.at("slots_free").as_f64().filter(|n| *n <= 0.0)?;
-    let mem = hr.at("max_live").as_f64().is_some_and(|m| max < m);
-    let lead = if mem {
-        "memory room full"
-    } else {
-        "run units full"
-    };
     let used = match hr.at("live_runs").as_f64() {
         None => format!("the {max} run units are used"),
         Some(n) if n >= max => format!("{n} run units of {max}"),
         Some(n) => format!("{n} run units and the sessions waiting on the human of {max}"),
     };
     let room = match hr.at("room_why").as_str() {
-        Some(r) if mem && !r.is_empty() => format!(" (this machine's memory: {r})"),
+        Some(r) if !r.is_empty() => format!(" (this machine's memory: {r})"),
         _ => String::new(),
     };
-    Some(format!("{lead}: {used}{room}"))
+    Some(format!("memory room full: {used}{room}"))
 }
 
 /// The memory, kB, one settled session is charged: the mean of the `s <kB> <age>` lines of a
@@ -468,14 +462,18 @@ mod tests {
         // The gate that held the pass wins over the machine's hold, read when the headroom was.
         assert_eq!(
             row(
-                r#"{"max_live":50,"units_max":6,"slots_free":-1,"held":"slots full","room_why":"2 GiB"}"#,
+                r#"{"units_max":6,"slots_free":-1,"held":"slots full","room_why":"2 GiB"}"#,
                 "load",
                 true
             ),
             r#"{"holder":true,"max_live":6,"free":0,"why":"slots full","room_why":"2 GiB","probed":5}"#
         );
         assert_eq!(
-            row(r#"{"max_live":50,"slots_free":34,"held":""}"#, "load", true),
+            row(
+                r#"{"units_max":50,"slots_free":34,"held":""}"#,
+                "load",
+                true
+            ),
             r#"{"holder":true,"max_live":50,"free":34,"why":"starts here held: load; workers take them","room_why":null,"probed":9}"#
         );
         // NEGATIVE CONTROL: an unread headroom is nulls, which clear the probe's figures, never a 0; its
@@ -487,20 +485,19 @@ mod tests {
     }
 
     #[test]
-    fn a_holder_with_no_free_unit_says_whether_its_memory_or_the_target_is_full() {
+    fn a_holder_with_no_free_unit_says_its_memory_is_full() {
         let why = |hr: &str| full_why(&json::parse(hr).unwrap());
         assert_eq!(
-            why(r#"{"max_live":50,"units_max":6,"live_runs":8,"slots_free":0,"room_why":"6 GiB"}"#)
-                .unwrap(),
+            why(r#"{"units_max":6,"live_runs":8,"slots_free":0,"room_why":"6 GiB"}"#).unwrap(),
             "memory room full: 8 run units of 6 (this machine's memory: 6 GiB)"
         );
         assert_eq!(
-            why(r#"{"max_live":50,"units_max":6,"live_runs":4,"slots_free":0}"#).unwrap(),
+            why(r#"{"units_max":6,"live_runs":4,"slots_free":0}"#).unwrap(),
             "memory room full: 4 run units and the sessions waiting on the human of 6"
         );
         assert_eq!(
-            why(r#"{"max_live":6,"units_max":6,"slots_free":0,"room_why":"6 GiB"}"#).unwrap(),
-            "run units full: the 6 run units are used"
+            why(r#"{"units_max":6,"slots_free":0,"room_why":"6 GiB"}"#).unwrap(),
+            "memory room full: the 6 run units are used (this machine's memory: 6 GiB)"
         );
         // NEGATIVE CONTROL: a free unit, or a size that is unread, names nothing.
         assert_eq!(why(r#"{"units_max":6,"slots_free":2}"#), None);

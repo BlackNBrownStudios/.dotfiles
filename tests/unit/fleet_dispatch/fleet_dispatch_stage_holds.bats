@@ -57,7 +57,7 @@ setup_rows() {
   assert_output 1
 }
 
-# 2026-12-01: the board -> queue move ran only under the dispatch hold, so a closed gate or a full pace target left rows on the board (the human: block none).
+# 2026-12-01: the board -> queue move ran only under the dispatch hold, so a closed gate or a full fleet left rows on the board (the human: block none).
 @test "promote_ready promotes every row the board offers with no hold and under the dispatch hold, and starts nothing; with promote held it queues nothing" {
   setup_rows
   DRY=0 JUDGE_RC='' run promote_ready
@@ -159,8 +159,8 @@ setup_rows() {
   hold_stages promote land
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_success
-  assert_line 'Promote held since 2026-12-01T09:00:00Z by human: board audit. Clears with agent-hold release promote.'
-  assert_line 'Land held since 2026-12-01T09:00:00Z by human: board audit. Clears with agent-hold release land.'
+  assert_line 'Promote held since 2026-12-01T09:00:00Z by human: board audit. Clears with kblab hold release promote.'
+  assert_line 'Land held since 2026-12-01T09:00:00Z by human: board audit. Clears with kblab hold release land.'
   refute_line --partial 'Intake held'
   # --json is the pass's line alone: Home shows each hold already.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped --json

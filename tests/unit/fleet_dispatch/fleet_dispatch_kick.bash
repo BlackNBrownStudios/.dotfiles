@@ -8,7 +8,7 @@
 # (the fleet state drops it) and, unless NO_WAKE is set, a wake lands, as that close's would.
 close_during_starts() {
   two_items
-  export ACCT_FLEET_CAP=2
+  run_room 1
   fleet_state 0; cp "$FLEET_STATE_FILE" "$NOTES_FIXTURE/state-closed"
   fleet_state 1 1
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"
@@ -26,7 +26,7 @@ case "$*" in *repos/app*) echo app-agent-1 ;; *) echo game-agent-1 ;; esac'
 five_items() {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
-  export ACCT_FLEET_CAP=5
+  run_room 5
   wt_counted 'echo "game-agent-$k"'
   local i
   for i in 1 2 3; do agent-queue add --project game --slug "g$i" "game $i" >/dev/null; done

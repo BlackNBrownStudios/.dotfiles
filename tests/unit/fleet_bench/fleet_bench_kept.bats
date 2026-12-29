@@ -16,7 +16,7 @@ setup() {
   load '../../vendor/bats-assert/load'
   load '../../helpers/sandbox'
   sandbox_init basic
-  export BENCH_KEPT_MAX_S=86400 BENCH_KEPT_FRESH_S=600 BENCH_KEPT_WAIT_S=5   # BENCH_KEPT_KEEP_S and BENCH_KEPT_VERBS: kept.sh defaults
+  export BENCH_KEPT_MAX_S=86400 BENCH_KEPT_WAIT_S=5   # BENCH_KEPT_FRESH_S, BENCH_KEPT_KEEP_S and BENCH_KEPT_VERBS: kept.sh defaults
   export BENCH_KEPT_DIR="$SANDBOX/kept" KEPT_SRC="$SANDBOX/kpi.src" KEPT_RUNS="$SANDBOX/kpi.runs" KEPT_FAIL="$SANDBOX/kpi.fail"
   mkdir -p "$SANDBOX/kept-bin"
   SUBJECT="$SANDBOX/kept-bin/fleet-bench"

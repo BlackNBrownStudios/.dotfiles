@@ -20,7 +20,7 @@
 #                                    or board rows no pass has judged in that time (the human here or away; not at a full fleet),
 #                                    or any slug in two active queue files (store op queue-twins), which nothing else clears,
 #                                    or a fill held on a board behind origin on every pass for that long with rows to pick, starts or not,
-#                                    or a queue item with a board row held that long on what the row could carry (held_queued), starts or not,
+#                                    or a queue item with a board row held that long on what the row could carry, or with a branch or salvage on its own row's dead gate (held_queued), starts or not,
 #                                    (a trainee pool dry that long is printed, and trips nothing); a trip leads with a
 #                                    `reason:` line naming its branches, and each run records them for stats (STARVED_REC);
 #                                    rc 2 `unreadable:` when the open rows could not be read and nothing else trips
@@ -37,7 +37,7 @@
 #                                    one line per held stage of flow.json (promote, dispatch, land)
 #                                    (nothing when it is missing or stale): fleet-sessions wakes a kick when the count drops
 #   fleet-dispatch stats             one JSON object: runnable work, starts and reaps in the last hour, flapping items, and each open sprint's size, rows in and out, days left; off the fleet lease holder, stats (but --room), starved, headroom, hosts and row-state run on the holder (holder_hop), and a hop ssh cannot make exits 2 (unreadable:)
-#   fleet-dispatch stats --room      only room_max_live, the pace target the last pass published ({} when stale): the slots fleet-bench places queue items on;
+#   fleet-dispatch stats --room      only room_slots, the live sessions plus every free run unit (this machine's and the placed workers') as the last pass published them ({} when stale): the slots fleet-bench places queue items on;
 #                                    off the holder it reads the copy the holder's pass pushed, with no hop
 #   fleet-dispatch item-tier SLUG    the queue item's tier (item_tier): agent-land gates a tier-3 one
 #   fleet-dispatch trainee-pool [--json]  the board rows a trainee takes, how many each refusal turns away, and the floor open or shut
@@ -137,7 +137,7 @@ set -uo pipefail
 # matching vocabulary the judge policy names, and switches whose empty value is off.
 export DISPATCH_CONF="${DISPATCH_CONF:-$HOME/.config/agentctl/agents/fleet-dispatch.conf}"   # exported, as DISPATCH_WORKERS/KINDS/CLASSES are: `agent-core settings` reads each as a conf path
 DISPATCH_CONF_KEYS=(
-  DISPATCH_PROFILES DISPATCH_MAX_LOAD DISPATCH_HOST_MEM_MIN_PCT DISPATCH_SLICE_BURST_MIB
+  DISPATCH_PROFILES DISPATCH_MAX_LOAD DISPATCH_HOST_MEM_MIN_PCT DISPATCH_SLICE_BURST_MIB DISPATCH_YOUNG_SESSION_MIB
   DISPATCH_FIX_TRIES DISPATCH_CLEANUP_PROJECTS DISPATCH_PLAN_RULES
 )
 # EX_CONFIG and EX_TEMPFAIL: dispatch_conf_load below exits with the first, so this loads before it.
@@ -358,6 +358,10 @@ PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 . "${CHAIN_EVENT_LIB:-$HERE/../lib/chain-event.sh}"
 # shellcheck source=../lib/stage-hold.sh
 . "$HERE/../lib/stage-hold.sh"   # stage_held: each stage's one switch, its hold in flow.json
+# runners_held: the fleet's pause, read through the same agent-hold as stage_held. Its conf's HOLD_SELF=yes lets a pass run
+# under it, and the pass then only settles ended sessions (cmd_run, reap_once, settle_item; ar-11644).
+# shellcheck source=../lib/runners-hold.sh
+RUNNERS_HOLD_BIN=${STAGE_HOLD_BIN:-agent-hold}; . "$HERE/../lib/runners-hold.sh"
 
 # The kind registry, kinds.json, is keyed by notes-cli's ROW_TYPES (a bats test pins the two): per
 # type its `rank` within a priority, the `entry` skill a session starts on,
@@ -545,7 +549,7 @@ PR_STATE_JSON=state,mergeCommit,headRefOid,statusCheckRollup,mergeable
 # of one while it reads TRIP (adopt_due).
 : "${ADOPT_WATCH_DIR:=$HOME/.local/state/watch-companion}"
 
-# FLOOR_SHUT: the rc a floor or side start (trainee, sprint, the other-source pass) returns when it is
+# FLOOR_SHUT: the rc a floor or side start (trainee, sprint) returns when it is
 # not due, so the caller goes on as it would have.
 FLOOR_SHUT=10
 

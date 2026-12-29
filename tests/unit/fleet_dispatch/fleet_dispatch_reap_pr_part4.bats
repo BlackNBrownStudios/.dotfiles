@@ -190,6 +190,25 @@ load 'fleet_dispatch_reap_pr'
   assert_output --partial 'fix-ci queue item twin (PR o/game#13'
 }
 
+# ar-11516: adopt-prs filed pr-<owner>-dotfiles-6832 for .dotfiles#6832, then ar-11167 named it in open_pr:; the
+# adopted item was queued first, so it outranked ar-11167, and the PR had two authors and two validators.
+@test "reap: an adopted item parked on a PR another item names in open_pr is dropped as its duplicate, one live item" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  agent-queue set fix-crash open_pr=o/game#12 >/dev/null
+  started_item pr-o-game-12 lab:game-agent-2 '' '' auto:adopt review
+  sed -i 's/^queued: .*/queued: 2026-11-02T10:00:00Z/' "$AGENT_QUEUE_DIR"/review/*-pr-o-game-12.md
+  agent-queue set pr-o-game-12 pr=o/game#12 >/dev/null
+  fix_ended "$h1" FAIL
+  run cmd_reap
+  assert_success
+  refute_output --partial 'fix-ci queue item pr-o-game-12'
+  assert_equal "$(agent-queue list --json --state active | jq -r 'select((.pr // "") + " " + (.open_pr // "") | test("o/game#12")) | .slug')" fix-crash
+  assert_equal "$(agent-queue show pr-o-game-12 --json | jq -r .state)" done
+  assert_equal "$(grep -c 'queue item pr-o-game-12: PR o/game#12 .* is worked by queue item fix-crash, so its adopted item is dropped as a duplicate' "$FLEET_DISPATCH_JOURNAL")" 1
+}
+
 # 2026-12-13: agent-33 filed land-ar-9360-once-git-kblab-me-answers to land #5733 behind hold:forgejo; the step names the PR
 # in its title only (pr: takes only a PR whose body names the item), so reap read no owner and would start a second lander (ar-9523).
 @test "reap: a live land step naming a parked PR in its title owns it; the parked item stays in review, said once" {

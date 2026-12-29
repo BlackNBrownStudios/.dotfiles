@@ -1,4 +1,4 @@
-//! Two KPI readers over the dispatch logs (bash-callgraph band 1, plan P145): the close-to-start p90
+//! Two KPI readers over the dispatch logs (call-graph band 1, plan P145): the close-to-start p90
 //! over the room log and the queue, whose reads native/close.rs makes, and trainee_days' week of
 //! trainee landings with the floor's causes, whose queue reads kpi.sh makes.
 

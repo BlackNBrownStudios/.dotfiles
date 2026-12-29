@@ -252,7 +252,7 @@ impl Table {
     /// Why the machine takes no session of `need` run units now, or none.
     ///
     /// This machine's row is held by its own pace where the caller read it (SELF_PACE), and takes
-    /// the lesser of its memory's room and the pace target's run units (UNITS_FREE). A worker's pace
+    /// the run units its memory has free (UNITS_FREE). A worker's pace
     /// is this runner's over its own load plus the CPU its pods book and its new sessions' unseen cores,
     /// on its agent cores; its room is the sessions its measured memory and pace hold.
     pub fn why(&self, name: &str, need: i64) -> Option<String> {
@@ -544,6 +544,7 @@ pub(crate) mod tests {
             knobs: Knobs {
                 floor_pct: "20".into(),
                 burst_mib: 1024.0,
+                young_mib: 0.0,
                 settle_s: 300.0,
                 max_load: "0.7".into(),
             },

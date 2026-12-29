@@ -10,7 +10,7 @@ load 'fleet_dispatch_run_holds'
   agent-queue add --project game --slug later-one --priority high "later one" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'at 6 of 6 run units'
+  assert_output --partial 'at 6 run units held, none free'
   assert_not_called 'claude-acct park'
   assert_equal "$(outcome)" NOOP
 }
@@ -18,7 +18,7 @@ load 'fleet_dispatch_run_holds'
 
 @test "preempt: a hand-started session is never a victim, however low its priority" {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=1
+  run_room 0
   started_item run1 lab:game-agent-run1 run area-run1
   started_item hand1 lab:game-agent-hand1 hand area-hand1
   sed -i 's/^priority: high/priority: low/' "$AGENT_QUEUE_DIR"/running/*-hand1.md
@@ -52,7 +52,7 @@ load 'fleet_dispatch_run_holds'
 
 @test "preempt: a session running a fresh ask is never a victim, nor one preempted under DISPATCH_PREEMPT_REST ago" {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=2
+  run_room 0
   started_item a1 lab:game-agent-a1 run area-a1
   sed -i 's/^priority: high/priority: low/' "$AGENT_QUEUE_DIR"/running/*-a1.md
   agent-queue set a1 "asked=$(date +%F)" tags=requested >/dev/null
@@ -79,7 +79,7 @@ load 'fleet_dispatch_run_holds'
 
 @test "preempt: with only urgent runner sessions live, nothing is parked and the pass says no runner session" {
   project game beta "$SANDBOX/repos/game"
-  export ACCT_FLEET_CAP=1
+  run_room 0
   started_item u1 lab:game-agent-u1 run area-u1
   sed -i 's/^priority: high/priority: urgent/' "$AGENT_QUEUE_DIR"/running/*-u1.md
   echo game-agent-u1 > "$NOTES_FIXTURE/tmux.sessions.lab"
@@ -136,7 +136,7 @@ load 'fleet_dispatch_run_holds'
 
 
 @test "a red past the ceiling routes only to a harness that can hold the red-fix gate" {
-  export ACCT_FLEET_CAP=1
+  run_room 1
   route_ready
   srcs codex:ok:1 reserve:ok:20
   export DISPATCH_CLEANUP_PROJECTS=game

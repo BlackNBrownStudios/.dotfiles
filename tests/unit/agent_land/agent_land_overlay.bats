@@ -157,6 +157,16 @@ private_pr() {
   assert_output --partial 'the queue doc suites pass with #42'
 }
 
+@test "a case already red at the base that the head fails differently holds the landing (ar-11865)" {
+  echo z >"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'no row a' && git -C "$T/priv" push -q origin main 2>/dev/null
+  printf 'b\na\n' >"$T/pub/code.ids"
+  git -C "$T/pub" commit -qam 'names b first'
+  run land
+  assert_failure
+  assert_output --partial 'tests/unit/ids.bats: every id the code names is a private row [detail '
+}
+
 @test "a fact checked both ways lands the head first, with a line naming the private PR to land next" {
   private_pr 8
   touch "$T/pub/both"
@@ -290,6 +300,46 @@ SH
   grep -q '^target=.*/agent-land/overlay\.[0-9]*/target ' "$T/cargo.log"
   [ -z "$(ls -A "$T/cache/agent-land" 2>/dev/null)" ]
   [ -e "$T/cache/dotfiles-autopull/build/build.lock" ]
+}
+
+# ci_build: gh finds tests.yml run 11 on the head, whose fleet-bin artifact holds an agent-core and the git ids of the
+# inputs it was built from: the head's fleet crate (or CI_FLEET_ID when set) and fleet-bin.sh, which the sandbox lacks.
+ci_build() {
+  cat >"$T/forge/gh" <<'SH'
+#!/usr/bin/env bash
+echo "$*" >>"$T/gh.log"
+case "$*" in
+*"runs?head_sha=$(git -C "$T/pub" rev-parse HEAD)"*) echo 11 ;;
+*runs/11/artifacts*) echo 5 ;;
+"run download 11 "*)
+  d=${!#}
+  mkdir -p "$d" && printf '#!/bin/sh\necho core "$@"\n' >"$d/agent-core"
+  printf '%s\n.github/actions/fleet-bin/fleet-bin.sh missing\n.local/src/fleet %s\n' "$(uname -m)" "${CI_FLEET_ID:-$(git -C "$T/pub" rev-parse HEAD:.local/src/fleet)}" >"$d/fleet-bin.ids" ;;
+*) echo '[]' ;;
+esac
+SH
+  chmod +x "$T/forge/gh"
+}
+
+@test "a head whose CI run built agent-core from its inputs takes that build, builds nothing here, and lands (ar-11875)" {
+  core_head
+  ci_build
+  run land
+  assert_success
+  assert_output --partial "is tests.yml run 11's build of the same inputs, so it builds nothing here"
+  assert_output --partial 'the queue doc suites pass with #42'
+  [ ! -e "$T/cargo.log" ]
+  grep -q '^run download 11 -R o/r -n fleet-bin -D ' "$T/gh.log"
+}
+
+@test "a CI build of other inputs is never taken: the gate builds here, saying why (ar-11875)" {
+  core_head
+  ci_build
+  CI_FLEET_ID=0000000000000000000000000000000000000000 run land
+  assert_success
+  assert_output --partial "builds here: run 11: .local/src/fleet is "
+  assert_output --partial ", CI built 0000000000000000000000000000000000000000"
+  assert_equal "$(wc -l <"$T/cargo.log")" 1
 }
 
 @test "an agent-core build that fails fails the gate, naming the rev and cargo's last line, never a pass" {

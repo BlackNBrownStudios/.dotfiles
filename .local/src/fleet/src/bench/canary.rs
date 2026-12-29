@@ -1,4 +1,4 @@
-//! What the canary verb computes (bash-callgraph band 1, plan P145; the verb itself is
+//! What the canary verb computes (call-graph band 1, plan P145; the verb itself is
 //! `canary_cmd`, P248): the context ablation's verdict over the graded scores, the task list and
 //! the lanes. The cli arm reads the files and the words; this module is the jq each verb ran.
 
