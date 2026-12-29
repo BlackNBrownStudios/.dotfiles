@@ -773,7 +773,7 @@ mod tests {
         assert!(!merged_inpr("-", "0", "1"));
     }
 
-    fn git(dir: &str, args: &[&str]) {
+    pub(super) fn git(dir: &str, args: &[&str]) {
         let ok = crate::status(
             Command::new("git")
                 .arg("-C")
@@ -788,13 +788,13 @@ mod tests {
         assert!(ok, "git {args:?}");
     }
 
-    fn commit(dir: &str, file: &str) {
+    pub(super) fn commit(dir: &str, file: &str) {
         std::fs::write(Path::new(dir).join(file), file).unwrap();
         git(dir, &["add", file]);
         git(dir, &["commit", "-qm", file]);
     }
 
-    fn repo(name: &str) -> (Scratch, String) {
+    pub(super) fn repo(name: &str) -> (Scratch, String) {
         let s = Scratch::new(name);
         let dir = s.0.to_string_lossy().into_owned();
         git(&dir, &["init", "-q", "-b", "main"]);
@@ -886,16 +886,16 @@ mod tests {
 
     /// A repo on `topic` with three commits (b, c, d over main's a), HEAD detached at b; the
     /// shas of b, c, d, and a commit on its own branch `other`.
-    struct Stack {
+    pub(super) struct Stack {
         _repo: Scratch,
         _cache: Scratch,
-        dir: String,
-        cache: String,
-        shas: [String; 3],
-        other: String,
+        pub(super) dir: String,
+        pub(super) cache: String,
+        pub(super) shas: [String; 3],
+        pub(super) other: String,
     }
 
-    fn stack(name: &str, rows: impl Fn(&[String; 3], &str) -> String) -> Stack {
+    pub(super) fn stack(name: &str, rows: impl Fn(&[String; 3], &str) -> String) -> Stack {
         let (repo, dir) = repo(&format!("{name}-r"));
         git(
             &dir,
@@ -927,14 +927,14 @@ mod tests {
         }
     }
 
-    fn rows(shas: &[String; 3], other: &str) -> String {
+    pub(super) fn rows(shas: &[String; 3], other: &str) -> String {
         format!(
             "feat-top\t3\tOPEN\t-\t{}\t-\nfeat-mid\t2\tOPEN\t-\t{}\t-\nold\t1\tCLOSED\t-\t{other}\t-\n",
             shas[2], shas[1]
         )
     }
 
-    fn pass(s: &Stack) -> Pass<'_> {
+    pub(super) fn pass(s: &Stack) -> Pass<'_> {
         super::super::fills::tests::pass(&s.cache, "")
     }
 
@@ -1026,106 +1026,6 @@ mod tests {
         assert_eq!(n(d).as_deref(), Some("3"));
         assert_eq!(n(&s.other), None);
         assert_eq!(n(&"0".repeat(40)), None);
-    }
-
-    /// ar-8333: a closed PR whose head holds HEAD holds nothing, and HEAD is read from the clone.
-    #[test]
-    fn pr_holding_head_skips_a_closed_holder_and_reads_head_from_the_clone() {
-        let s = stack("gf-hold-closed", |shas, _| {
-            format!(
-                "feat-top\t3\tOPEN\t-\t{}\t-\nshut\t1\tCLOSED\t-\t{}\t-\n",
-                shas[2], shas[1]
-            )
-        });
-        let p = pass(&s);
-        let n = |h: &str| pr_holding_head(&p, &s.dir, h).map(|r| field(&r, 1).to_string());
-        assert_eq!(n(&s.shas[0]).as_deref(), Some("3"));
-        assert_eq!(n("HEAD").as_deref(), Some("3"));
-    }
-
-    /// The stack's rows with the slot branch agent-69's merged #9 on the head `slot` picks and
-    /// the open #3 on d, which holds HEAD (b).
-    fn slot_rows(slot: fn(&[String; 3], &str) -> String) -> impl Fn(&[String; 3], &str) -> String {
-        move |shas: &[String; 3], other: &str| {
-            format!(
-                "agent-69\t9\tMERGED\t-\t{}\t-\nfeat-y\t3\tOPEN\t-\t{}\t-\n",
-                slot(shas, other),
-                shas[2]
-            )
-        }
-    }
-
-    /// ar-1582: slot branch agent-69 read the bare name's old merged #2125, not the open PR its
-    /// work went out in. With files ahead, a finished PR of the slot's name that does not hold
-    /// HEAD yields to the open PR that does. It stays when it holds HEAD, when its head is not in
-    /// this clone, with nothing ahead, and for a worker's HEAD this clone lacks.
-    #[test]
-    fn pr_for_head_keeps_a_finished_pr_by_name_unless_it_misses_head() {
-        let n = |s: &Stack, ahead: &str, head: &str| {
-            pr_for_head(&pass(s), &s.dir, "agent-69", ahead, head, "", "")
-                .map(|r| field(&r, 1).to_string())
-        };
-        let side = stack("gf-slot-side", slot_rows(|_, other| other.to_string()));
-        assert_eq!(n(&side, "1", "").as_deref(), Some("3"));
-        let b = side.shas[0].clone();
-        assert_eq!(n(&side, "1", &b).as_deref(), Some("3"), "a worker's head");
-        assert_eq!(n(&side, "0", "").as_deref(), Some("9"), "nothing ahead");
-        let gone = "0".repeat(40);
-        assert_eq!(
-            n(&side, "1", &gone).as_deref(),
-            Some("9"),
-            "a head not here"
-        );
-        let holds = stack("gf-slot-holds", slot_rows(|shas, _| shas[2].clone()));
-        assert_eq!(n(&holds, "1", "").as_deref(), Some("9"));
-        let unknown = stack("gf-slot-unk", slot_rows(|_, _| "0".repeat(40)));
-        assert_eq!(n(&unknown, "1", "").as_deref(), Some("9"));
-    }
-
-    /// ar-10315: two sessions on one HEAD under stacked PRs. An owned PR that holds HEAD wins; one
-    /// that does not, or none, falls back to the oldest open holder.
-    #[test]
-    fn pr_for_head_falls_back_to_the_oldest_holder_when_the_owned_pr_misses_head() {
-        let s = stack("gf-own-miss", rows);
-        let p = pass(&s);
-        let n = |head: &str, own: &str| {
-            pr_for_head(&p, &s.dir, "slot", "1", head, "", own).map(|r| field(&r, 1).to_string())
-        };
-        assert_eq!(n("", "3").as_deref(), Some("3"));
-        assert_eq!(n(&s.shas[0], "3").as_deref(), Some("3"), "a worker's head");
-        assert_eq!(
-            n("", "1").as_deref(),
-            Some("2"),
-            "owned, closed, not holding"
-        );
-        assert_eq!(n("", "12").as_deref(), Some("2"), "owned, not in the store");
-        assert_eq!(n("", "").as_deref(), Some("2"));
-    }
-
-    /// ar-8487: on razer-laptop the tick's `cat-file -e` lazy-fetched a 56802-object pack from a
-    /// blob:none clone and fleet-state.service timed out. A commit such a clone lacks reads
-    /// absent to each probe pr_for_head makes: has_commit, the cat-file batch and merge-base.
-    #[test]
-    fn a_commit_a_blob_none_clone_lacks_reads_absent_not_lazy_fetched() {
-        let (_src_s, src) = repo("gf-lazy-src");
-        git(&src, &["config", "uploadpack.allowFilter", "true"]);
-        git(&src, &["config", "uploadpack.allowAnySHA1InWant", "true"]);
-        let s = Scratch::new("gf-lazy");
-        let dir = s.0.join("c").to_string_lossy().into_owned();
-        let url = format!("file://{src}");
-        git(&src, &["clone", "-q", "--filter=blob:none", &url, &dir]);
-        commit(&src, "late");
-        let late = git_out(&src, &["rev-parse", "HEAD"]).unwrap();
-        let head = git_out(&dir, &["rev-parse", "HEAD"]).unwrap();
-        assert!(!has_commit(&dir, &late));
-        assert!(commits_among(&dir, &[&late]).is_empty());
-        assert!(!is_ancestor(&dir, &head, &late));
-        // NEGATIVE CONTROL: the clone is partial, so a probe without the env fetches the commit.
-        assert!(git_ok(
-            &dir,
-            &["cat-file", "-e", &format!("{late}^{{commit}}")]
-        ));
-        assert!(has_commit(&dir, &late));
     }
 
     #[test]
@@ -1573,3 +1473,6 @@ mod tests {
         assert_eq!(after_slash("main"), "main");
     }
 }
+
+#[cfg(test)]
+mod head_tests;
