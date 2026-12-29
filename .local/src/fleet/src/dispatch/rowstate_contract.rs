@@ -958,6 +958,7 @@ fn shown(row: &Value, s: &State) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json::field;
 
     /// `key state live move` of each row, in the report's order.
     fn read(facts: &Facts, rows: &str) -> Vec<String> {
@@ -1062,8 +1063,7 @@ mod tests {
         ];
         let board = json::parse(&format!(r#"{{"rows":[{}]}}"#, rows.join(","))).unwrap();
         let report = Contract::new(&f, &board).report();
-        let said =
-            |r: &Value| ["key", "group", "reason", "on"].map(|k| json::field(r, k).to_string());
+        let said = |r: &Value| ["key", "group", "reason", "on"].map(|k| field(r, k).to_string());
         let mut read: Vec<String> = report
             .at("rows")
             .items()
