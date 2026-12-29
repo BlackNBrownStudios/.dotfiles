@@ -300,9 +300,8 @@ mod tests {
 
     #[test]
     fn a_session_is_held_by_any_running_starting_or_later_item_on_it() {
-        let read = |line: &str, started| {
-            session_held(&items(line), "me", "mine", "lab:a-1", "", started)
-        };
+        let read =
+            |line: &str, started| session_held(&items(line), "me", "mine", "lab:a-1", "", started);
         for line in [
             // an earlier start, or one sharing this item's Claude, is live there all the same
             r#"{"slug":"p","session":"lab:a-1","state":"running","started":"T1","host":"me"}"#,
@@ -313,7 +312,10 @@ mod tests {
             assert!(read(line, "T2"), "{line}");
         }
         // with no start of its own, any other item on the session holds it
-        assert!(read(r#"{"slug":"r","session":"lab:a-1","state":"review","started":"T1"}"#, ""));
+        assert!(read(
+            r#"{"slug":"r","session":"lab:a-1","state":"review","started":"T1"}"#,
+            ""
+        ));
         // NEGATIVE CONTROL: itself, an earlier review item, another session or host
         for line in [
             r#"{"slug":"mine","session":"lab:a-1","state":"running","started":"T3"}"#,
