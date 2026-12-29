@@ -625,6 +625,7 @@ pub(super) mod tests {
             r#"{"tags":"trainee-batch"}"#,
             r#"{"stacked_on":"x=o/r#1"}"#,
             r#"{"title":"kubectl get pods"}"#,
+            r#"{"tags":"needs:cluster"}"#,
         ] {
             assert_eq!(agent(here), None, "{here}");
         }

@@ -566,7 +566,7 @@ pick_item() {
     esac
   done < <(place_store pick-item --now "$(date +%s)" --fresh-h "$DISPATCH_ASK_FRESH_H" \
     --floor "${TRAINEE_PASS:-0}${BATCH_PASS:-0}")
-  [ "${#f[@]}" = 6 ] || f=(1 '' '' 'held: store pick-item failed, so no item can be picked' 1 '')   # fail closed: no whole pick record, no start
+  [ "${#f[@]}" = 6 ] || f=(1 '' '' 'held: store pick-item failed, so no item can be picked' 0 '')   # fail closed: no whole pick record, no start
   PICKED=${f[1]} PLACE_HOST=${f[2]} PICK_WHY=${f[3]} PICK_FULL=${f[4]} PICK_RESERVED=${f[5]}
   return "${f[0]}"
 }

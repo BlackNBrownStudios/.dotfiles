@@ -54,7 +54,6 @@ load 'fleet_dispatch_run_holds'
   export FLEET_HOST=hp-victus
   HOST_PROBE=()
   holder_takes() { :; }
-  place_host() { return 1; }
   DRY=0 UNITS_FREE=4
   agent-queue add --project game --slug fix-crash "fix the crash" >/dev/null
   agent-queue set fix-crash "oom=hp-victus razer-laptop" >/dev/null
