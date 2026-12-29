@@ -19,18 +19,16 @@
 //! - `outcome-stamp <file> --held --kinds <kinds.json> --unrated <ends>`: write or drop the done item's
 //!   `outcome:` (store/set.rs write_header), the caller holding the exclusive lock; an unchanged item is not
 //!   rewritten. Every close calls it (move done, close in cancelverbs.rs), and so does a set on a done item.
-//! - `outcome-of <file> [--status S] [--end E] --kinds .. --unrated ..`: print the outcome the header gives
-//!   with those fields put in first (close.rs close-check asks the same of a close ok).
 //! - `outcome-backfill --kinds .. --unrated .. -- [--days N] [--dry-run]`: the verb backfill-outcome. The
 //!   done items of the last N days (30) whose outcome is missing or no longer what their header says are
 //!   read with no lock (holding it held every writer off for 10 s and 12 missed, 2026-11-29, ar-5532), then
 //!   each is stamped under its own short lock from its header as it is by then, so a set or reopen in
 //!   between wins and a writer waits for one file at most.
 //!
-//! Exit: 0 done; 1 no such file (outcome-of); EX_IOERR a write that failed; EX_TEMPFAIL the lock stayed
+//! Exit: 0 done; EX_IOERR a write that failed; EX_TEMPFAIL the lock stayed
 //! busy (outcome-backfill).
 
-use super::cli::{take_exclusive, whole, EX_IOERR, EX_NO};
+use super::cli::{take_exclusive, whole, EX_IOERR};
 use super::items::header_last;
 use super::store;
 use crate::call::Call;
@@ -40,9 +38,8 @@ use crate::store::set::write_header;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-pub(crate) const OPS: [(&str, &[&str]); 3] = [
+pub(crate) const OPS: [(&str, &[&str]); 2] = [
     ("outcome-stamp", &["--kinds", "--unrated", "--held"]),
-    ("outcome-of", &["--kinds", "--unrated", "--status", "--end"]),
     ("outcome-backfill", &["--kinds", "--unrated"]),
 ];
 
@@ -148,19 +145,6 @@ fn op_stamp(c: &Call, r: &Rule) -> Result<i32, String> {
     })
 }
 
-fn op_of(c: &Call, r: &Rule) -> Result<i32, String> {
-    let Some(mut h) = header_last(c.word(0, "an item file")?) else {
-        return Ok(EX_NO);
-    };
-    for (flag, key) in [("--status", "status"), ("--end", "end_reason")] {
-        if let Some(v) = c.flag(flag) {
-            h.insert(key.into(), v.into());
-        }
-    }
-    crate::call::emit(outcome(&h, r).unwrap_or(""));
-    Ok(0)
-}
-
 /// The done item files of the days from `since` on (done/<day>/*.md, as the store lists them).
 fn done_since(dir: &Path, since: &str) -> Vec<PathBuf> {
     store::done_days(dir)
@@ -231,7 +215,6 @@ pub(crate) fn run(c: &Call) -> Result<i32, String> {
     let r = Rule::of(c)?;
     match c.op.as_str() {
         "outcome-stamp" => op_stamp(c, &r),
-        "outcome-of" => op_of(c, &r),
         "outcome-backfill" => op_backfill(c, &r),
         _ => unreachable!("OPS lists every op"),
     }

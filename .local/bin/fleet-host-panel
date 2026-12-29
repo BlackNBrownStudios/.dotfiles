@@ -18,3 +18,4 @@ case "${1:-}:$#" in
   [!-]*:1) fleet_host_panel "$1" ;;
   *) echo "usage: fleet-host-panel <worker> | --row <session id>" >&2; exit 2 ;;
 esac
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

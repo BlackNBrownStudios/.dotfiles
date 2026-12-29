@@ -111,3 +111,4 @@ budget_check() { _budget_core check "${_AGENT_PROOF_WHY[@]}" || exit; }
 budget_call_usd() { _budget_core call-usd; }
 
 budget_explain() { _budget_core explain; }
+# Rust or bash: Bash: the launcher builds one environment and execs the harness; role, route and budget turn conf files into that environment and read no store, and harness is glue | carried by: stays | system: dispatch

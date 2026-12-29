@@ -150,6 +150,7 @@ build_block() { # $1=summary-body $2=tickets  -> the full marker-wrapped block
 splice() {
   local file="$1" block="$2" tmp fm_end
   tmp="$(mktemp)" || return 1
+  trap 'rm -f "$tmp"' EXIT
   # strip a previous auto block
   awk '
     /<!-- summary:auto -->/   { inblk=1; next }
@@ -170,7 +171,7 @@ splice() {
       sed '/./,$!d' "$tmp"
     fi
   } > "$file"
-  rm -f "$tmp"
+  rm -f "$tmp"; trap - EXIT
 }
 
 # ── one version ─────────────────────────────────────────────────────
@@ -286,3 +287,4 @@ root="$(root_of "${POS[0]}" "${POS[1]}")"
 vlist="$(all_versions "${root:-$(dirname "${POS[2]}")/..}")"
 [ -n "$vlist" ] || vlist="$(all_versions "$(dirname "${POS[2]}")/..")"
 process_file "${POS[0]}" "${POS[1]}" "${POS[2]}" "$vlist"
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: notes

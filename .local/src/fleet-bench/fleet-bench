@@ -658,3 +658,4 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   scratch_open fleet-bench || exit 1
   main "$@"
 fi
+# Rust or bash: Rust, `src/bench/`: the entry and the top-level scripts go once every verb is native | carried by: hamster P255 | system: telemetry

@@ -29,3 +29,4 @@ git_lock_clear() {
   rm -f "$lk" 2>/dev/null || { echo "$lk is dead and could not be removed"; return 1; }
   echo "removed $lk, left at $at by a git that no longer holds it"
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

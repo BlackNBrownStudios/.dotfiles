@@ -19,8 +19,10 @@ setup() {
   [ ! -e "${lines[0]}" ]
 }
 
+# bats --jobs starts each test with `&`, so INT arrives ignored, and bash 5.3 keeps an ignore it started
+# with through `trap` (POSIX); env --default-signal=INT gives these shells the default a tool sees.
 @test "scratch_open traps HUP, INT and TERM to an exit and keeps a trap the tool set first" {
-  run bash -c '. "$1"; trap "echo mine" INT; scratch_open t || exit 9; trap -p HUP INT TERM' _ "$LIB"
+  run env --default-signal=INT bash -c '. "$1"; trap "echo mine" INT; scratch_open t || exit 9; trap -p HUP INT TERM' _ "$LIB"
   assert_success
   assert_line "trap -- 'exit 129' SIGHUP"
   assert_line "trap -- 'echo mine' SIGINT"
@@ -38,7 +40,7 @@ setup() {
 
 # An ignored signal stays ignored across exec: a cleanup child that inherited one could not be stopped but by SIGKILL.
 @test "a command the cleanup starts keeps TERM, INT and HUP at their default" {
-  run bash -c '. "$1"; scratch_open t || exit 9; exit_trap_add "bash -c \"trap -p TERM INT HUP; echo child\""; kill -TERM $$' _ "$LIB"
+  run env --default-signal=INT bash -c '. "$1"; scratch_open t || exit 9; exit_trap_add "bash -c \"trap -p TERM INT HUP; echo child\""; kill -TERM $$' _ "$LIB"
   assert_equal "$status" 143
   assert_output child
 }

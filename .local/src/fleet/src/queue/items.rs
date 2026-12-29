@@ -6,8 +6,7 @@
 //!
 //! `item-list [--brief] [--heads <keys>] [--states <words> [--date D] [--since D]]`: the files named one a
 //! line on stdin, or with --states the item files in those states (`files_in`: each state oldest first, done one
-//! day or every day from --since on, which wins) -> one JSON array, the listed active files in their order, then the listed done ones. `item-one <file>` -> that item's
-//! object, exit 1 when the file is no item (gone, or an active file with no `slug:` header).
+//! day or every day from --since on, which wins) -> one JSON array, the listed active files in their order, then the listed done ones.
 //! `--unlock-fd <n>`: the bash's shared lock on fd n is let go once the active files are read, before
 //! done/ and any hold probe: the lock covers the active states alone, and done/ holds most of the
 //! queue (12k files), so reading it under the lock held every writer off for seconds while hub,
@@ -51,7 +50,7 @@
 //! --running record, from: session or item:<slug>) has no `by`, which every reader takes as not
 //! dispatch.
 //!
-//! Exit: 0 done; 1 the op's own no (item-one: no item); 64 a call.
+//! Exit: 0 done; 64 a call.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -61,7 +60,7 @@ use std::path::{Path, PathBuf};
 
 use super::addops::map;
 use super::addsteps::weight_of;
-use super::cli::{hold_world, EX_NO};
+use super::cli::hold_world;
 use super::hold::{self, Eval};
 use super::owners::{self, skip_unslugged};
 use super::store::{self, ACTIVE};
@@ -72,27 +71,24 @@ use crate::json::Value;
 use project_map::Registry;
 
 /// The ops, each with whether it reads the hold world, and its own flags.
-const OPS: [(&str, bool, &[&str]); 2] = [
-    (
-        "item-list",
-        true,
-        &[
-            "--brief",
-            "--heads",
-            "--unlock-fd",
-            "--order",
-            "--classes",
-            "--mix-cache",
-            "--age-step",
-            "--age-now",
-            "--feed",
-            "--states",
-            "--date",
-            "--since",
-        ],
-    ),
-    ("item-one", true, &["--unlock-fd"]),
-];
+const OPS: [(&str, bool, &[&str]); 1] = [(
+    "item-list",
+    true,
+    &[
+        "--brief",
+        "--heads",
+        "--unlock-fd",
+        "--order",
+        "--classes",
+        "--mix-cache",
+        "--age-step",
+        "--age-now",
+        "--feed",
+        "--states",
+        "--date",
+        "--since",
+    ],
+)];
 
 /// One item file as read: its header pairs in order, the first value of each key, and its body.
 struct Read1 {
@@ -806,18 +802,7 @@ fn heads_rows(act: &[Read1], old: &[Read1], keys: &[String], need: &[String]) ->
         .collect()
 }
 
-/// `item-one <file>`: one item asks the store for its own `after:` items instead of reading the
-/// whole queue's index, once the lock is let go, as a listing reads done/.
-fn op_item_one(c: &Call) -> Result<i32, String> {
-    let f = c.word(0, "an item file")?;
-    let Some(v) = one_value(c, f, || unlock(c))? else {
-        return Ok(EX_NO);
-    };
-    println!("{}", v.to_json());
-    Ok(0)
-}
-
-/// The `item-one` object for item file `f`, none when the file is no item. `release` lets the caller's
+/// The object `show --json` prints for item file `f`, none when the file is no item. `release` lets the caller's
 /// shared lock go once the file is read.
 pub(super) fn one_value(
     c: &Call,
@@ -896,7 +881,6 @@ pub fn op(c: &Call) -> Option<Result<i32, String>> {
     }
     Some(match c.op.as_str() {
         "item-list" => op_item_list(c),
-        "item-one" => op_item_one(c),
         _ => unreachable!("OPS lists every op"),
     })
 }

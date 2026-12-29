@@ -82,3 +82,4 @@ watch_quarantined() {
   q="$(watch_quarantine_dir)" || return 2   # not "not quarantined": the dir could not be read
   _watch_store watch-quarantined "$1" "$2" "${3:-}" --quarantine "$q"
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: telemetry

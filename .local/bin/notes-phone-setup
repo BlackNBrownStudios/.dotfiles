@@ -271,3 +271,4 @@ Background sync + the widget mirror refresh hourly while Termux runs, and at boo
 once Termux:Boot (same source as Termux) is installed and opened once.
 Test it now:  ~/.shortcuts/notes
 EOF
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
