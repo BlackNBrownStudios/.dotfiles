@@ -390,8 +390,8 @@ own_parked_pr() {
 # it lands, even once its head moves (agent-land merging its base up). The unit gone with the stamp on this head (it
 # ended without landing), or stamped on another host, which this host cannot read: 1, said in the log, and the
 # lander requeue runs as before, so one headless try per head and no time limit. Also 1, with no start, for a
-# Forgejo PR, a bare number, a pr: listing several refs (`o/r#N o2/r2#M`: agent-land --repo exits 2 on it, ar-12094) or a split item (agent-land clones only GitHub; a split item's final landing is
-# settle_partial's), a forge pr_fj cannot read, and when the stamp or the unit's start fails (no user manager). The
+# Forgejo PR, a bare number, a pr: listing several refs (`o/r#N o2/r2#M`; agent-land --repo exits 2 on it, ar-12094)
+# or a split item (agent-land clones only GitHub; a split item's final landing is settle_partial's), a forge pr_fj cannot read, and when the stamp or the unit's start fails (no user manager). The
 # stamp goes first, so a started unit always has one and the bound holds. A start is gated as a session's is: none
 # under the dispatch hold or a runners hold (fleet_paused), or this machine's own load (machine_why: agent-land's overlay_gate runs bats here). Each
 # live land unit counts in that load as a session start does until the load shows it (load.rs land_epochs), so a backlog of
