@@ -128,11 +128,18 @@ no_events() { [ -z "$(ls -A "$AGENT_QUEUE_DIR/events" 2>/dev/null)" ] || fail "a
   assert_success
   assert_not_called 'agentctl start fleet-dispatch-events --no-block'
   printf 'start\tnew\n' > "$AGENT_QUEUE_DIR/events/new.start"
-  touch -d '+1 second' "$AGENT_QUEUE_DIR/events/new.start"
+  touch -d '+1 minute' "$AGENT_QUEUE_DIR/events/new.start"
   # Negative control: a start ExecCondition skipped exits non-zero, so it never starts itself in a loop.
+  hook dispatch_events_mark
   run hook dispatch_events_rewake 1
   assert_success
   assert_not_called 'agentctl start fleet-dispatch-events --no-block'
+  # Negative control: each stop removes the mark, so a later stop with no ExecStartPre (a skipped start whose
+  # EXIT_* read exited 0) starts nothing.
+  run hook dispatch_events_rewake
+  assert_success
+  assert_not_called 'agentctl start fleet-dispatch-events --no-block'
+  hook dispatch_events_mark
   run hook dispatch_events_rewake
   assert_success
   assert_output --partial 'dispatch_events_rewake: new.start was written after the last read'

@@ -102,15 +102,17 @@ dispatch_rewake() {
 dispatch_events_dir() { local q; q="${AGENT_QUEUE_DIR:-$(store_dir queue 2>/dev/null)}" || return 1; printf '%s/events' "$q"; }
 dispatch_events_mark() { local s="${AGENTCTL_INBOX:-}"; [ -n "$s" ] && mkdir -p "$s" 2>/dev/null && : > "$s/.events-run" 2>/dev/null || true; }
 dispatch_events_rewake() {
-  local d f m="${AGENTCTL_INBOX:-}/.events-run"
-  [ "${EXIT_CODE:-}" = exited ] && [ "${EXIT_STATUS:-}" = 0 ] && [ -e "$m" ] || return 0
-  d=$(dispatch_events_dir) || return 0
-  for f in "$d"/*; do
-    [ -f "$f" ] && [ "$f" -nt "$m" ] || continue
-    printf 'dispatch_events_rewake: %s was written after the last read; starting the events unit\n' "${f##*/}" >&2
-    agentctl start fleet-dispatch-events --no-block >/dev/null 2>&1 || true
-    return 0
-  done
+  # The mark is read once and removed, so a start ExecCondition skipped (no ExecStartPre, stale EXIT_*) finds none.
+  local d f m="${AGENTCTL_INBOX:-}/.events-run" hit=
+  if [ "${EXIT_CODE:-}" = exited ] && [ "${EXIT_STATUS:-}" = 0 ] && [ -e "$m" ] && d=$(dispatch_events_dir); then
+    for f in "$d"/*; do
+      [ -f "$f" ] && [ "$f" -nt "$m" ] && { hit=$f; break; }
+    done
+  fi
+  rm -f "$m" 2>/dev/null
+  [ -n "$hit" ] || return 0
+  printf 'dispatch_events_rewake: %s was written after the last read; starting the events unit\n' "${hit##*/}" >&2
+  agentctl start fleet-dispatch-events --no-block >/dev/null 2>&1 || true
 }
 
 # dispatch_kick_start <dir> <why> -- start the kick unit with --no-block, naming <why> and the .wake words on
