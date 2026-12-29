@@ -340,6 +340,7 @@ fn pick_op(c: &Call) -> Result<i32, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::lease::Lease;
     use super::super::route::tests::{placer, repo_at};
     use super::*;
 
@@ -560,6 +561,130 @@ mod tests {
             got.why
         );
         assert!(!got.why.contains("i4"), "{}", got.why);
+    }
+
+    #[test]
+    fn units_hold_past_the_free_count_and_the_memory_not_at_it() {
+        // need equal to free, and to this machine's memory slots, still starts
+        let mut p = here_only("1");
+        p.t.set("room", "here", "1 0 40 1 its memory");
+        assert!(pick(&mut p, items(&[r#"{"slug":"a"}"#]), &reads(""))
+            .item
+            .is_some());
+        let mut p = here_only("1");
+        let got = pick(
+            &mut p,
+            items(&[r#"{"slug":"h","weight":"heavy"}"#]),
+            &reads(""),
+        );
+        assert!(
+            got.why.contains("h (heavy needs 2 run units, 1 free)"),
+            "{}",
+            got.why
+        );
+        // memory, with units to spare, waits on memory however many units are free
+        let mut p = here_only("1");
+        p.t.set("room", "here", "0 0 40 1 its memory");
+        let got = pick(&mut p, items(&[r#"{"slug":"m"}"#]), &reads(""));
+        let Said::Skip(_, _, cause, _) = &got.said[0] else {
+            panic!("{:?}", got.said)
+        };
+        assert_eq!(cause, "memory on here");
+        assert!(
+            got.why.contains("m (this machine's memory has room for 0"),
+            "{}",
+            got.why
+        );
+        // memory with room for exactly the item leaves the wait to this machine's pace
+        let mut p = here_only("3");
+        p.t.set("room", "here", "1 0 40 1 its memory");
+        p.t.set("var", "self_pace", "load high");
+        let got = pick(&mut p, items(&[r#"{"slug":"m"}"#]), &reads(""));
+        let Said::Skip(_, kind, _, _) = &got.said[0] else {
+            panic!("{:?}", got.said)
+        };
+        assert_eq!(*kind, "machine");
+        assert_eq!(skip_cause("", 2, "run units"), "memory on this machine");
+        assert_eq!(skip_cause("", 1, "run units"), "run units");
+    }
+
+    #[test]
+    fn work_for_the_cluster_login_waits_on_its_holder() {
+        let kube = || items(&[r#"{"slug":"k","title":"kubectl get pods"}"#]);
+        let mut p = here_only("3");
+        p.lease = Lease::held_by(Some("w1"));
+        let got = pick(&mut p, kube(), &reads(""));
+        let Said::Skip(_, kind, _, why) = &got.said[0] else {
+            panic!("{:?}", got.said)
+        };
+        assert_eq!(*kind, "login");
+        assert!(why.contains("w1"), "{why}");
+        // this machine's pace names the lease, not a worker that may take it
+        let mut p = here_only("3");
+        p.lease = Lease::held_by(Some("w1"));
+        p.t.set("var", "self_pace", "load high");
+        let got = pick(&mut p, kube(), &reads(""));
+        let Said::Skip(_, kind, _, why) = &got.said[0] else {
+            panic!("{:?}", got.said)
+        };
+        assert_eq!(*kind, "machine");
+        assert!(
+            why.starts_with("load high, and ") && why.contains("w1"),
+            "{why}"
+        );
+        // NEGATIVE CONTROL: with this machine the holder, nothing holds it
+        let mut p = here_only("3");
+        assert!(pick(&mut p, kube(), &reads("")).item.is_some());
+    }
+
+    #[test]
+    fn three_held_items_name_no_more() {
+        let mut p = here_only("0");
+        let list = items(&[r#"{"slug":"i1"}"#, r#"{"slug":"i2"}"#, r#"{"slug":"i3"}"#]);
+        let got = pick(&mut p, list, &reads(""));
+        assert!(
+            got.why.contains("i3 (") && !got.why.contains("more"),
+            "{}",
+            got.why
+        );
+    }
+
+    #[test]
+    fn a_pass_held_more_by_this_machine_s_pace_than_the_cluster_leads_with_the_pace() {
+        let mut p = placer("{}");
+        repo_at(&mut p, "/r/dot", "home-config");
+        p.t.set("var", "units_free", "3");
+        p.t.set("var", "self_pace", "load high");
+        let list = items(&[
+            r#"{"slug":"r1","tags":"red"}"#,
+            r#"{"slug":"r2","tags":"red"}"#,
+            r#"{"slug":"c1","project":"home-config"}"#,
+        ]);
+        let got = pick(&mut p, list, &reads("k3s red"));
+        assert!(got.item.is_none(), "{:?}", got.item);
+        assert!(got.why.starts_with("machine pace"), "{}", got.why);
+        // NEGATIVE CONTROL: one pace hold to the cluster's one, and the cluster leads
+        let mut p = placer("{}");
+        repo_at(&mut p, "/r/dot", "home-config");
+        p.t.set("var", "units_free", "3");
+        p.t.set("var", "self_pace", "load high");
+        let list = items(&[
+            r#"{"slug":"r1","tags":"red"}"#,
+            r#"{"slug":"c1","project":"home-config"}"#,
+        ]);
+        let got = pick(&mut p, list, &reads("k3s red"));
+        assert!(got.why.starts_with("cluster"), "{}", got.why);
+        // units holds are no pace holds: two of them still leave the cluster leading
+        let mut p = placer("{}");
+        repo_at(&mut p, "/r/dot", "home-config");
+        p.t.set("var", "units_free", "0");
+        let list = items(&[
+            r#"{"slug":"r1","tags":"red"}"#,
+            r#"{"slug":"r2","tags":"red"}"#,
+            r#"{"slug":"c1","project":"home-config"}"#,
+        ]);
+        let got = pick(&mut p, list, &reads("k3s red"));
+        assert!(got.why.starts_with("cluster"), "{}", got.why);
     }
 
     #[test]
