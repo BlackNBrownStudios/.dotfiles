@@ -299,7 +299,7 @@ def indent_funcs(text, pattern, lang):
     return out
 
 
-def spans(path, text, lang=None):
+def fn_spans(path, text, lang=None):
     """(name, line, length, top) per function, to its closing line."""
     lang = lang or kind(path, text)
     if lang == 'py':
@@ -312,11 +312,11 @@ def spans(path, text, lang=None):
 
 
 def funcs(path, text):
-    """spans with the length the caps read: a shell function's `# bounded:` lines add none."""
+    """fn_spans with the length the caps read: a shell function's `# bounded:` lines add none."""
     if kind(path, text) != 'sh':
-        return spans(path, text)
+        return fn_spans(path, text)
     marks = [bool(BOUNDED_MARK.match(row)) for row in text.split('\n')]
-    return [(name, line, n - sum(marks[line - 1:line - 1 + n]), top) for name, line, n, top in spans(path, text)]
+    return [(name, line, n - sum(marks[line - 1:line - 1 + n]), top) for name, line, n, top in fn_spans(path, text)]
 
 
 def keyed(found):
@@ -1205,7 +1205,7 @@ def stock_body(lang, text, line, length):
 def top_functions(path, lang, text, conf):
     """(name, line, length) per top function's first definition in the file, conf names left out."""
     seen = set()
-    for name, line, length, top in (indent_funcs(text, TS_DEF, 'x') if lang == 'x' else spans(path, text, lang)):
+    for name, line, length, top in (indent_funcs(text, TS_DEF, 'x') if lang == 'x' else fn_spans(path, text, lang)):
         if top and name not in seen and not ignored(name, conf):
             seen.add(name)
             yield name, line, length
