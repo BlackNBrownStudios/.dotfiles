@@ -186,7 +186,7 @@ pub(super) fn mode_flags(mode: &str) -> String {
 /// as before): built here, or on the worker `host`, from its own HOME, repo and token file, since the
 /// session runs there. Refused when the profile cannot be applied (the item stays queued).
 fn lane_sandbox(cwd: &str, host: &str) -> Result<(String, String), i32> {
-    let knob = |k: &str| sys::var(k).unwrap_or_default();
+    let knob = |k: &str| crate::env_set(k).unwrap_or_default();
     let name = knob("DISPATCH_SANDBOX_PROFILE");
     let token = knob("DISPATCH_SANDBOX_GH_TOKEN_FILE");
     if name.is_empty() {
@@ -277,7 +277,7 @@ fn start(c: &Call, it: &Value, cwd: &str, model: &str) -> Result<Launch, i32> {
     let of = |k: &str| c.flag(k).unwrap_or_default();
     let (host, resume, brief) = (of("--host"), of("--resume"), of("--brief"));
     let slug = key_text(it, "slug");
-    let sandbox = sys::var("DISPATCH_SANDBOX_PROFILE").unwrap_or_default();
+    let sandbox = crate::env_set("DISPATCH_SANDBOX_PROFILE").unwrap_or_default();
     let said = |why: String| {
         say(TOOL, &why);
         2

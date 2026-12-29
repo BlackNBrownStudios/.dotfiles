@@ -171,15 +171,20 @@ fn accuracy_rows(scores: &[Value], cal: &Cal, errors: bool) -> Result<Vec<Value>
                 })
                 .collect::<Result<Vec<f64>, String>>()?;
             let abs: Vec<f64> = errs.iter().map(|e| e.abs()).collect();
-            let opt = |v: Option<f64>| v.map_or(Value::Null, Value::Num);
             Ok(Value::obj(vec![
                 ("basis", g[0].0.clone()),
                 ("n", Value::Num(g.len() as f64)),
                 ("n_ratio", Value::Num(n as f64)),
-                ("median_ratio", opt(mr)),
-                ("median_error_min", opt(agent_core::median(&errs))),
-                ("median_abs_error_min", opt(agent_core::median(&abs))),
-                ("factor", opt(factor)),
+                ("median_ratio", crate::json::num_or_null(mr)),
+                (
+                    "median_error_min",
+                    crate::json::num_or_null(agent_core::median(&errs)),
+                ),
+                (
+                    "median_abs_error_min",
+                    crate::json::num_or_null(agent_core::median(&abs)),
+                ),
+                ("factor", crate::json::num_or_null(factor)),
             ]))
         })
         .collect()

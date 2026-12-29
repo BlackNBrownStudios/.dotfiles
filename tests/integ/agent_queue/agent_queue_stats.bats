@@ -236,7 +236,7 @@ load '../../helpers/pin_zone'
   assert_equal "$(jq -r .ready <<<"$output")" 2026-11-03T12:00:00Z
   # a predecessor that finished before the item was queued leaves ready at queued
   "$AQ" set p finished=2026-11-03T07:00:00Z
-  run "$AQ" list --json --state queued
+  run "$AQ" list --json --state queued,held
   assert_equal "$(jq -r 'select(.slug == "f") | .ready' <<<"$output")" 2026-11-03T08:00:00Z
 }
 
@@ -251,7 +251,7 @@ load '../../helpers/pin_zone'
   mk after_queued 2026-11-19T20:00:00Z at:2026-11-19T09:00 20261119
   mk pending 2026-11-14T17:00:00Z at:2026-11-21T09:00 20261114b
   mk pending_daily 2026-11-14T17:00:00Z at:23:59 20261114c
-  run "$AQ" list --json --state queued
+  run "$AQ" list --json --state queued,held
   assert_success
   ready() { jq -r --arg s "$1" 'select(.slug == $s) | .ready // "none"' <<<"$output"; }
   # 09:00 PST is 17:00Z

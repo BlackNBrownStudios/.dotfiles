@@ -8,12 +8,12 @@
 load 'main'
 bats_require_minimum_version 1.5.0
 
-# queue_wrap <fail: 0|1> -- agent-queue as the sandbox has it, with each `list ... --state queued` logged to
+# queue_wrap <fail: 0|1> -- agent-queue as the sandbox has it, with each `list ... --state queued,held` logged to
 # list.calls and, with 1, failing as a locked queue does; every other call goes through.
 queue_wrap() {
   local real="$SANDBOX/bin/agent-queue.real"
   [ -e "$real" ] || cp -P "$SANDBOX/bin/agent-queue" "$real"
-  stub agent-queue "if [ \"\$1\" = list ] && [[ \" \$* \" == *' queued '* ]]; then echo list >> '$NOTES_FIXTURE/list.calls'; [ $1 = 0 ] || { echo 'agent-queue: the queue is locked by another writer' >&2; exit 1; }; fi; exec '$real' \"\$@\""
+  stub agent-queue "if [ \"\$1\" = list ] && [[ \" \$* \" == *' queued,held '* ]]; then echo list >> '$NOTES_FIXTURE/list.calls'; [ $1 = 0 ] || { echo 'agent-queue: the queue is locked by another writer' >&2; exit 1; }; fi; exec '$real' \"\$@\""
 }
 list_calls() { grep -c . "$NOTES_FIXTURE/list.calls" 2>/dev/null || true; }
 

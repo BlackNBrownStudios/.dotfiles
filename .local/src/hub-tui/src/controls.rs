@@ -1,7 +1,7 @@
 //! The Sessions tab's header and table. The rows are `hub_core::session_table`'s, the ones
 //! agent-web draws: every live and parked session (`hub_core::session_actions`, the same reader
 //! and the same actions as agent-web's session buttons), then what ended this week. The header is
-//! `hub_core::capacity`'s, and each row's ETA comes from `fleet-bench forecast`, by target. One
+//! `hub_core::capacity`'s, and each row's ETA is fleet-sessions' own. One
 //! row is selected, a key per action arms a confirm line before anything runs, and Enter opens
 //! the selected session's detail under the table.
 
@@ -21,8 +21,7 @@ use serde_json::Value;
 use crate::datatable::DataTable;
 use crate::fit::{cell, clip_line, Cell, Table};
 use crate::fleet;
-use crate::fmt::{clock, dash, Palette};
-use agent_core::fmt::dur_secs;
+use crate::fmt::{dash, Palette};
 
 /// The fleet cells the detail leaves to the page's Worktree, PR and Plan parts.
 const ON_PAGE: [&str; 7] = ["SYNC", "CONFLICTS", "TREE", "PR", "PRS", "CI", "PLAN"];
@@ -85,8 +84,6 @@ pub struct Controls {
     vocab: Vocab,
     /// One line per fleet worker the state says did not answer (`session_table::silent`).
     pub silent: Vec<String>,
-    /// fleet-bench forecast's `schedule` rows: each session's phases and finish p50.
-    pub schedule: Vec<Value>,
     /// The selected session's detail is shown under the table (Enter).
     pub open: bool,
     /// The row whose page was last asked for, and its answer once read: None when nothing names it.
@@ -179,21 +176,16 @@ impl Controls {
         self.moved(|c| c.snap = Some(snap));
     }
 
-    /// A new state document or forecast.
-    pub fn read(&mut self, state: Option<&Value>, schedule: Option<Vec<Value>>) {
-        if let Some(s) = schedule {
-            self.schedule = s;
-        }
-        if let Some(doc) = state {
-            let sessions = doc["sessions"].as_array().cloned().unwrap_or_default();
-            let vocab = Vocab::from_state(doc);
-            let silent = session_table::silent(doc);
-            self.moved(|c| {
-                c.state = sessions;
-                c.vocab = vocab;
-                c.silent = silent;
-            });
-        }
+    /// A new state document.
+    pub fn read(&mut self, doc: &Value) {
+        let sessions = doc["sessions"].as_array().cloned().unwrap_or_default();
+        let vocab = Vocab::from_state(doc);
+        let silent = session_table::silent(doc);
+        self.moved(|c| {
+            c.state = sessions;
+            c.vocab = vocab;
+            c.silent = silent;
+        });
     }
 
     /// New ended rows. The open page is read again with them.
@@ -422,7 +414,7 @@ impl Controls {
 
     /// The header, the session table (the selected row reversed), then the confirm, the running
     /// action or the last answer, then the selected session's detail when it is open.
-    pub fn lines(&self, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
+    pub fn lines(&self, p: Palette, w: usize) -> Vec<Line<'static>> {
         let rows = self.rows();
         if self.snap.is_none() && rows.is_empty() {
             return vec![Line::styled("Reading sessions...", p.dim())];
@@ -437,7 +429,7 @@ impl Controls {
             };
             out.push(Line::styled(none, p.dim()));
         } else {
-            let cells: Vec<Vec<Cell>> = rows.iter().map(|r| self.row(r, p, now)).collect();
+            let cells: Vec<Vec<Cell>> = rows.iter().map(|r| self.row(r, p)).collect();
             let mut t = Table {
                 mark: self.table.mark::<SessionRow>(),
                 // The first seventeen are `SessionRow::COLUMNS`, in its order, so the sort mark lands.
@@ -472,7 +464,7 @@ impl Controls {
         }
         out.push(self.status_line(p, w));
         if self.open {
-            out.extend(self.detail(rows.get(self.table.sel), p, now, w));
+            out.extend(self.detail(rows.get(self.table.sel), p, w));
         }
         out
     }
@@ -482,30 +474,15 @@ impl Controls {
         self.above.get()
     }
 
-    /// The forecast's schedule row for a session.
-    fn plan(&self, target: &str) -> Option<&Value> {
-        self.schedule.iter().find(|s| s["target"] == target)
-    }
-
-    /// The ETA: the forecast's finish p50 and how late it runs, else fleet-sessions' own.
-    fn eta(&self, r: &Row, p: Palette, now: i64) -> Cell {
-        if let Some(f) = self.plan(r.target).and_then(|s| s["finish_p50"].as_i64()) {
-            let late = self.plan(r.target).and_then(|s| s["late_min"].as_i64());
-            return match late {
-                Some(m) => cell(
-                    format!("{} late {}", clock(f, now), dur_secs(m as f64 * 60.0)),
-                    p.bad(),
-                ),
-                None => clock(f, now).into(),
-            };
-        }
+    /// The ETA: fleet-sessions' own.
+    fn eta(r: &Row) -> Cell {
         match r.state.and_then(|x| x["eta"].as_str()) {
             Some(e) if !e.is_empty() => e.into(),
             _ => "-".into(),
         }
     }
 
-    fn row(&self, r: &Row, p: Palette, now: i64) -> Vec<Cell> {
+    fn row(&self, r: &Row, p: Palette) -> Vec<Cell> {
         let x = r.row;
         let f = r.state.map(|x| fleet::row(x, p));
         let at = |j: usize| f.as_ref().map_or_else(|| Cell::from("-"), |f| f[j].clone());
@@ -575,7 +552,7 @@ impl Controls {
             x.source.name().into(),
             session.into(),
             cell(dash(&x.runs_on), p.dim()),
-            self.eta(r, p, now),
+            Self::eta(r),
             cell(here, p.good()),
             ask,
             why,
@@ -583,9 +560,8 @@ impl Controls {
     }
 
     /// Everything known about one session: each state-document cell, the live session's own
-    /// fields, what it last said and what blocks it, and the forecast's phases for it (the
-    /// timeline the Forecast tab drew, one session at a time).
-    fn detail(&self, r: Option<&Row>, p: Palette, now: i64, w: usize) -> Vec<Line<'static>> {
+    /// fields (its open phases among them), what it last said and what blocks it.
+    fn detail(&self, r: Option<&Row>, p: Palette, w: usize) -> Vec<Line<'static>> {
         let Some(r) = r else { return vec![] };
         let mut out = vec![
             Line::raw(""),
@@ -648,16 +624,6 @@ impl Controls {
                 out.push(clip_line(Line::raw(format!("  {l}")), w));
             }
             return out;
-        }
-        match self.plan(r.target) {
-            Some(f) => {
-                out.push(field(
-                    "TIMELINE",
-                    "from the forecast, now to the slow finish",
-                ));
-                out.extend(crate::forecast::timeline(f, p, now, w));
-            }
-            None => out.push(field("TIMELINE", "no plan to schedule")),
         }
         out
     }
@@ -906,7 +872,7 @@ pub mod tests {
 
     fn text(c: &Controls, w: usize) -> String {
         let p = Palette { no_color: true };
-        let lines = c.lines(p, 0, w);
+        let lines = c.lines(p, w);
         let plain = lines.iter().map(crate::fit::plain);
         plain.collect::<Vec<_>>().join("\n")
     }
@@ -1054,7 +1020,7 @@ pub mod tests {
         );
         c.capacity = Some(cap);
         let p = Palette { no_color: true };
-        let lines: Vec<String> = c.lines(p, 0, 80).iter().map(crate::fit::plain).collect();
+        let lines: Vec<String> = c.lines(p, 80).iter().map(crate::fit::plain).collect();
         assert!(
             lines[0].starts_with("14 hand") && !lines[0].contains('|'),
             "{lines:?}"

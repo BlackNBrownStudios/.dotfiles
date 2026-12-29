@@ -84,7 +84,7 @@ impl Pass {
 
 /// The dispatch store's pass-steps file.
 pub fn path() -> PathBuf {
-    crate::boards::dispatch_dir().join("pass-steps.jsonl")
+    agent_core::store::dispatch_dir().join("pass-steps.jsonl")
 }
 
 /// The steps of a steps line, `reap wait 50s, ..., headroom, candidates and hosts 19s`: a step ends

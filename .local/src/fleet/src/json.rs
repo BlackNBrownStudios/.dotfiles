@@ -403,6 +403,29 @@ pub fn tsv_escape(s: &str) -> String {
         .replace('\r', "\\r")
 }
 
+/// The value's text, "" for null or false.
+pub fn truthy_text(v: &Value) -> String {
+    if v.truthy() {
+        v.text()
+    } else {
+        String::new()
+    }
+}
+
+/// jq's `x // null`: the value, null for false.
+pub fn truthy_or_null(v: &Value) -> Value {
+    if v.truthy() {
+        v.clone()
+    } else {
+        Value::Null
+    }
+}
+
+/// Each item's text.
+pub fn texts(v: &Value) -> Vec<String> {
+    v.items().iter().map(Value::text).collect()
+}
+
 /// `s` as a JSON string, null when empty (jq's `if . == "" then null end`).
 pub fn str_or_null(s: &str) -> Value {
     if s.is_empty() {
@@ -410,6 +433,16 @@ pub fn str_or_null(s: &str) -> Value {
     } else {
         Value::Str(s.into())
     }
+}
+
+/// The number, null with none.
+pub fn num_or_null(n: Option<f64>) -> Value {
+    n.map_or(Value::Null, Value::Num)
+}
+
+/// The text at `key` as jq's `// ""` reads it: empty for null, false and none.
+pub fn text_at(v: &Value, key: &str) -> String {
+    truthy_text(v.at(key))
 }
 
 /// A count as a JSON number.

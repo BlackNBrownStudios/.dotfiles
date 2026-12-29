@@ -131,9 +131,9 @@ mod tests {
     }
 
     fn page() -> Page {
-        let sys = |id: &str, behind| System {
+        let sys = |id: &str, open_rows| System {
             id: id.into(),
-            behind,
+            open_rows,
             ..Default::default()
         };
         let doc = |path: &str| Doc {
@@ -157,7 +157,7 @@ mod tests {
         assert_eq!(v["rows"].as_array().unwrap().len(), 1);
         assert_eq!(v["rows"][0]["id"], "api");
         assert_eq!(v["table"]["total"], 2);
-        let q = query(&[("yss", "behind")]);
+        let q = query(&[("yss", "open")]);
         let v = page_list(&p, "systems", keys(&q, "systems")).unwrap();
         assert_eq!(v["rows"][0]["id"], "api", "a state chip keeps its rows");
         let q = query(&[("q", "api")]);

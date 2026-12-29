@@ -612,7 +612,7 @@ fn release(env: &Env, args: &[String]) -> i32 {
 /// context, whose cell holds across weeks) cancelled; false when the queue is unreadable or a cancel
 /// fails, each said.
 pub(crate) fn retire(queue: &Queue, week: &str) -> bool {
-    let Some(items) = queue.read(&["list", "--json", "--state", "queued"]) else {
+    let Some(items) = queue.read(&["list", "--json", "--state", "queued,held"]) else {
         say("canary: the queue is unreadable, so no earlier week's run is retired");
         return false;
     };

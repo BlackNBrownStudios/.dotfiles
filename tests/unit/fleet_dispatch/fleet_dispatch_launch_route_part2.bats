@@ -387,7 +387,7 @@ echo game-agent-1'
   assert_equal "$(qfield "$(qitem queued gm-7)" tags)" requested
   assert_equal "$(qfield "$(qitem queued gm-8)" tags)" ''
   assert_equal "$(qfield "$(qitem queued gm-9)" tags)" requested
-  run agent-queue list --json --state queued
+  run agent-queue list --json --state queued,held
   assert_equal "$(jq -r 'select(.slug == "gm-8") | .hold // "none"' <<<"$output")" none
 }
 
@@ -409,13 +409,13 @@ echo game-agent-1'
   assert_equal "$(qfield "$(qitem queued gm-7)" tags)" needs:cluster
   local it
   for k in 7 8 10; do
-    it=$(agent-queue list --json --state queued | jq -c --arg s "gm-$k" 'select(.slug == $s)')
+    it=$(agent-queue list --json --state queued,held | jq -c --arg s "gm-$k" 'select(.slug == $s)')
     [ -n "$it" ] || fail "gm-$k was not queued"
     run lease_why "$it" hp-victus
     assert_output 'it needs the cluster login (needs:cluster), which only this machine, the tools lease holder, has'
   done
   # Negative control: a plain row's item may start on the worker.
-  it=$(agent-queue list --json --state queued | jq -c 'select(.slug == "gm-9")')
+  it=$(agent-queue list --json --state queued,held | jq -c 'select(.slug == "gm-9")')
   run lease_why "$it" hp-victus
   assert_output ''
 }
