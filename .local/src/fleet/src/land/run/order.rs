@@ -24,6 +24,7 @@ fn step(name: &str) -> Option<Step> {
         "quarantine" => |l| quarantine::gate(&l.c),
         "shape" => |l| tree::shape(&l.c),
         "subtract" => |l| tree::subtract(&l.c),
+        "deploy-cmd" => |l| tree::deploy_cmd(&l.c),
         "dups" => |l| tree::dups(&l.c),
         CHECKS => Land::checks_gate,
         "overlay" => |l| overlay::gate(&l.c),

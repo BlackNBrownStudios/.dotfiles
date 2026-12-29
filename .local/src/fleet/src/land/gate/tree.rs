@@ -84,6 +84,21 @@ pub fn subtract(c: &Ctx) -> Gate {
     Ok(())
 }
 
+/// Each "After deploy:" line of the body is one shell command (body::deploy_cmds holds the rule and its why), so
+/// deploy_steps files it as a deploy-step job: a prose line went in as a session item that took a slot (ar-12004).
+// gate: al-deploy-cmd-gate
+pub fn deploy_cmd(c: &Ctx) -> Gate {
+    match body::deploy_cmds(&c.body) {
+        Ok(0) => Ok(()),
+        Ok(n) => {
+            println!("deploy-cmd: {n} After deploy: step(s), each a command");
+            Ok(())
+        }
+        // gate: al-deploy-cmd-gate
+        Err(e) => fail("deploy-cmd", e),
+    }
+}
+
 /// The dotfiles repos whose docs skill-drift can score.
 pub const DUPS_REPOS: &str = ".dotfiles .dotfiles-private";
 
@@ -288,7 +303,34 @@ fn on_base(onto: &str, rev: &str) -> Gate<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::land::gate::Stop;
     use crate::test_util::calls::Script;
+
+    /// ar-12004: a prose After deploy: line went in as a session item that took a slot; the gate refuses it before the
+    /// checks, naming the word, and lets command lines, a fenced line and a placeholder through.
+    #[test]
+    fn deploy_cmd_refuses_a_prose_step_and_takes_command_lines() {
+        let gate = |body: &str| {
+            deploy_cmd(&Ctx {
+                body: body.into(),
+                ..Ctx::default()
+            })
+        };
+        let body = "x\nAfter deploy: true\nAfter deploy: confirm the alert resolves\n";
+        match gate(body) {
+            Err(Stop::Fail("deploy-cmd", why)) => assert!(
+                why.starts_with(
+                    "\"After deploy: confirm the alert resolves\": 'confirm' reads as prose"
+                ) && !why.contains("\"After deploy: true\""),
+                "{why}"
+            ),
+            other => panic!("not a deploy-cmd failure: {other:?}"),
+        }
+        // NEGATIVE CONTROL: commands, a fenced example and a placeholder land
+        let ok = "After deploy: true\nAfter deploy: at:09:30 true\n```\nAfter deploy: confirm it\n```\nAfter deploy: <command>\n";
+        assert_eq!(gate(ok), Ok(()));
+        assert_eq!(gate("no steps\n"), Ok(()));
+    }
 
     /// A squash landing of PR 42 onto origin/main whose head's first-parent merges are MERGES, each rev of OFF off
     /// the base and every other on it. These were agent_land_forgejo.bats cases.

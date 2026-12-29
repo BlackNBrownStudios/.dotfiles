@@ -273,6 +273,8 @@ step_cmds() {
 
 # ar-8144: #4923's `agent-usage burn --since 2026-12-09` step was added ungated on 12-07, and its session found no data.
 @test "deploy: a step that leads with an at: tag is held until then, the tag on the item and out of its step (ar-8144)" {
+  # a prose line reaches deploy_steps only on a PR merged outside agent-land (deploy-cmd refuses it before a merge), so it is recorded MERGED
+  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   local s1
   s1=after-deploy-42-$(printf '%s' 'agent-usage burn --since 2026-12-09' | sha1sum | cut -c1-7)-dotfiles
   aq_add_stub; step_cmds agent-usage notes
@@ -292,6 +294,8 @@ step_cmds() {
 
 # ar-10279: trader#414's at:2027-01-21 check was queued ungated, the date left in its step, and started on 2026-12-18.
 @test "deploy: a step held to a date with no time is queued gated for that date's 00:00 (ar-10279)" {
+  # a prose line reaches deploy_steps only on a PR merged outside agent-land (deploy-cmd refuses it before a merge), so it is recorded MERGED
+  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   local s1 s2
   s1=after-deploy-42-$(printf '%s' 'Check the trading attempt.' | sha1sum | cut -c1-7)-dotfiles
   s2=after-deploy-42-$(printf '%s' 'at:2027-01-28T00:00 Check the trading attempt.' | sha1sum | cut -c1-7)-dotfiles
@@ -315,6 +319,13 @@ step_cmds() {
   printf '%s\n' 'The change.' '' 'After deploy: true' 'After deploy: Check the hub shows the new panel.' \
     'After deploy: run `notes doctor` and confirm it is clean' 'After deploy: no-such-tool-10195 --sync' \
     'After deploy: notes doctor, then confirm the count' 'After deploy: FOO=1 notes sync | grep -c ok' 'Removed: none, a test body' '' 'Item: ship' >"$NOTES_FIXTURE/body"
+  # ar-12004: open, the prose lines stop the landing before the checks, so none goes in as a session item
+  run "$LAND" 42 --item ship
+  assert_failure 1
+  assert_output --partial "deploy-cmd failed: \"After deploy: Check the hub shows the new panel.\": 'the' reads as prose"
+  [ ! -e "$SANDBOX/aq.add" ]
+  # a prose line reaches deploy_steps only on a PR merged outside agent-land (deploy-cmd refuses it before a merge), so it is recorded MERGED
+  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   run "$LAND" 42 --item ship
   assert_success
   assert_line "deploy: added $sj as a job (deploy-step $sj): true"
@@ -455,6 +466,8 @@ step_cmds() {
 # hc-2345: home-config#2684's check polled for a value only that merge's own helm upgrade sets. agent-land filed the
 # check first, it held the one deploy-step runner 40 minutes and timed out, and the upgrade ran 2 minutes later.
 @test "deploy: an After deploy: job is filed after its merge's after-merge items and waits --after on them, added or already queued (hc-2345)" {
+  # a prose line reaches deploy_steps only on a PR merged outside agent-land (deploy-cmd refuses it before a merge), so it is recorded MERGED
+  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
   local apply='systemctl --user restart monitoring' check='notes doctor' words='Check the shards read 50.' sa sd sd2
   sa=after-merge-$(printf '%s' "$apply" | sha1sum | cut -c1-7)-42-dotfiles
   sd=after-deploy-42-$(printf '%s' "$check" | sha1sum | cut -c1-7)-dotfiles
