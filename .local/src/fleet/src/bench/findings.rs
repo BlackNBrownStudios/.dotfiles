@@ -1386,6 +1386,18 @@ mod tests {
     }
 
     #[test]
+    fn a_part_takes_its_worst_reading_error_over_trip_over_ok() {
+        assert_eq!(
+            health_rows("R\n", "a\tR\tOK\nb\tR\tTRIP\n"),
+            "R\tTRIP\ta=OK, b=TRIP\n"
+        );
+        assert_eq!(
+            health_rows("R\n", "a\tR\tOK\nb\tR\tTRIP\nc\tR\tERROR\n"),
+            "R\tERROR\ta=OK, b=TRIP, c=ERROR\n"
+        );
+    }
+
+    #[test]
     fn pending_tags_reads_an_unread_watch_pending_only_inside_its_window_on_a_young_state() {
         use crate::test_util::{write, Scratch};
         let d = Scratch::new("pending-tags");

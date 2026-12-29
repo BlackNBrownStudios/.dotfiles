@@ -572,7 +572,6 @@ SH
   # 2026-11-05 hub/dotfiles:8 sat on main with #920 and private #402 merged, and its row read
   # nothing merged: no branch PR, finished false, LANDED, so /wind-down auto would have refused.
   landed_fixture
-  export XDG_CACHE_HOME="$SANDBOX/xdg" # the sibling PR view cache stays in the sandbox
   git -C "$SANDBOX/wt" checkout -q -B main origin/main
   : > "$LEDGER_DIR/prs.tsv"
   pr_transcript "$SANDBOX/t.jsonl"
@@ -593,8 +592,6 @@ SH
   # negative control, the plan back: one still open is the row's PR (sibling_pr), unlanded, so not finished
   PANEL_TRANSCRIPT="$SANDBOX/t.jsonl" panel "$SANDBOX/wt" "$SANDBOX/plan.md"
   printf -- '-\t7\tOPEN\tPASS\t-\t-\n' > "$LEDGER_DIR/prs_o_one.tsv"
-  gh_script "$(printf 'case "$*" in api*) echo "[]" ;; *"pr view 7 --repo o/one"*) echo %q ;; *) exit 1 ;; esac' \
-    '{"headRefOid":"feedface0000beef","statusCheckRollup":[{"conclusion":"SUCCESS"}]}')"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -c '[.bucket, .pr, .finished, .blockers]' <<<"$output")" = '["STALLED","7",false,["PR o/one#7 open, CI PASS"]]' ]

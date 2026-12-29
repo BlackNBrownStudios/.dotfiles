@@ -323,21 +323,6 @@ queued_order() { "$AQ" list --json | jq -r 'select(.state == "queued") | .slug' 
   assert_failure
 }
 
-@test "a live classes.<class>.min_live and classes.<class>.share setting lays over classes.json for the mix, the file staying as it was" {
-  export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json" SETTINGS_OVERRIDES="$SANDBOX/overrides"
-  jq -n '{on: true, window_days: 7, classes: [
-    {name: "feature", share: 10, default: true},
-    {name: "unity", share: 20, projects: ["unity-core-playground"], min_live: 0}]}' > "$AGENT_QUEUE_CLASSES"
-  run "$AQ" mix --json
-  assert_success
-  assert_equal "$(jq -c '.classes[] | select(.name == "unity") | [.share, .min_live]' <<<"$output")" '[20,0]'
-  printf 'classes.unity.min_live|3|0||t\nclasses.unity.share|35|0||t\n' > "$SETTINGS_OVERRIDES"
-  run "$AQ" mix --json
-  assert_success
-  assert_equal "$(jq -c '.classes[] | select(.name == "unity") | [.share, .min_live]' <<<"$output")" '[35,3]'
-  assert_equal "$(jq -c '.classes[] | select(.name == "unity") | [.share, .min_live]' "$AGENT_QUEUE_CLASSES")" '[20,0]'
-}
-
 @test "the class mix is elastic: 20 places bound how far the window's history holds a class back, and a class with nothing queued gives its turns to the rest" {
   export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
   today="$(date +%F)"

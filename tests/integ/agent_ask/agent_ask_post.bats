@@ -714,33 +714,33 @@ load 'common'
 }
 
 @test "post --set: a check that reads a who: human key needs a --set naming it; the set is checked and shown on its option" {
-  local chk='[ "$(settings get classes.on)" = nope ]'
+  local chk='[ "$(settings get pace.PACE_SLACK_PCT)" = nope ]'
   run --separate-stderr "$AGENT_ASK" post --project demo --options 'on=dispatch release rows|off=leave them' --check "$chk" 'turn release rows on?'
   assert_failure 2
-  [[ "$stderr" == *"reads classes.on, a who: human setting"*"--set 'classes.on=<value>|'"* ]] || fail "$stderr"
+  [[ "$stderr" == *"reads pace.PACE_SLACK_PCT, a who: human setting"*"--set 'pace.PACE_SLACK_PCT=<value>|'"* ]] || fail "$stderr"
   [ -z "$(the_ask)" ] || fail "a refused post filed an ask"
   # a quoted key, or a who: human key read after another key, is caught too
-  for c in '[ "$(settings get "classes.on")" = nope ]' '[ "$(settings get runner.ask-judge.ENABLED)$(settings get classes.on)" = x ]'; do
+  for c in '[ "$(settings get "pace.PACE_SLACK_PCT")" = nope ]' '[ "$(settings get runner.ask-judge.ENABLED)$(settings get pace.PACE_SLACK_PCT)" = x ]'; do
     run --separate-stderr "$AGENT_ASK" post --project demo --options 'on=x|off=y' --check "$c" 'turn release rows on?'
     assert_failure 2
-    [[ "$stderr" == *"reads classes.on, a who: human setting"* ]] || fail "$c: $stderr"
+    [[ "$stderr" == *"reads pace.PACE_SLACK_PCT, a who: human setting"* ]] || fail "$c: $stderr"
   done
   # a --set for another key does not cover the key the check reads
   run "$AGENT_ASK" post --project demo --options 'on=x|off=y' --set 'pace.BURN_OVER_PCT=100|' --check "$chk" 'turn release rows on?'
   assert_failure 2
   # each --set entry is a known, unlocked key with a value of its type, one entry per option at most
-  for s in 'classes.on=maybe|' 'classes.on|' 'no.such.key=1|' 'classes.on=true|x=1|y=2'; do
+  for s in 'pace.PACE_SLACK_PCT=maybe|' 'pace.PACE_SLACK_PCT|' 'no.such.key=1|' 'pace.PACE_SLACK_PCT=12|x=1|y=2'; do
     run "$AGENT_ASK" post --project demo --options 'on=x|off=y' --set "$s" 'turn release rows on?'
     assert_failure 2
   done
-  run "$AGENT_ASK" post --project demo --set 'classes.on=true' 'turn release rows on?'
+  run "$AGENT_ASK" post --project demo --set 'pace.PACE_SLACK_PCT=12' 'turn release rows on?'
   assert_failure 2
   [ -z "$(the_ask)" ] || fail "a refused post filed an ask"
-  run "$AGENT_ASK" post --project demo --options 'on=dispatch release rows|off=leave them' --set 'classes.on=true|' --check "$chk" 'turn release rows on?'
+  run "$AGENT_ASK" post --project demo --options 'on=dispatch release rows|off=leave them' --set 'pace.PACE_SLACK_PCT=12|' --check "$chk" 'turn release rows on?'
   assert_success
   run cat "$(the_ask)"
-  assert_line 'set: classes.on=true|'
-  assert_line 'option_notes: dispatch release rows, sets classes.on to true|leave them'
+  assert_line 'set: pace.PACE_SLACK_PCT=12|'
+  assert_line 'option_notes: dispatch release rows, sets pace.PACE_SLACK_PCT to 12|leave them'
   rm -rf "$HOME/.agent/asks/demo"
   # negative control: a check on a who: any key needs no --set
   run "$AGENT_ASK" post --project demo --options 'on=x|off=y' --check '[ "$(settings get runner.ask-judge.ENABLED)" = nope ]' 'judge on?'
