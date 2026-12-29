@@ -480,10 +480,14 @@ fn merges(repo: &str) -> Option<String> {
     )
 }
 
-/// `merges` in a file of this run's own for `--merges`, None when it cannot be written.
+/// `merges` in a file of this run's own for `--merges`, None when it cannot be written. Written
+/// owner-only through a new temp renamed into place, so a link planted at the name is replaced,
+/// never followed.
 fn keep(merges: &str) -> Option<PathBuf> {
     let path = std::env::temp_dir().join(format!("notes-roll-merges-{}", std::process::id()));
-    std::fs::write(&path, merges).ok().map(|()| path)
+    agent_core::files::replace_private(&path, merges.as_bytes())
+        .ok()
+        .map(|()| path)
 }
 
 /// `$(prog args 2>&1 <<<input)`: whether it exited 0 and its stdout and stderr as one stream in the
