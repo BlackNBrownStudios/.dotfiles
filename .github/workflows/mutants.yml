@@ -93,7 +93,9 @@ jobs:
             scope=(--base origin/main)
           fi
           [[ "$SAMPLE" =~ ^[1-9][0-9]*$ ]] || { echo "::error::sample is a whole number, not '$SAMPLE'"; exit 1; }
-          count=$(tests/docker.sh --run tests/mutants.sh list "${scope[@]}")
+          # docker.sh says which image it used on stdout first; the count is the last line.
+          set -o pipefail
+          count=$(tests/docker.sh --run tests/mutants.sh list "${scope[@]}" | tail -n 1)
           [[ "$count" =~ ^[0-9]+$ ]] || { echo "::error::mutants.sh list printed '$count', not a count"; exit 1; }
           echo "scope=$(printf '%s\n' "${scope[@]}" | jq -Rcs 'split("\n")[:-1]')" >>"$GITHUB_OUTPUT"
           if [ "$count" -eq 0 ]; then
