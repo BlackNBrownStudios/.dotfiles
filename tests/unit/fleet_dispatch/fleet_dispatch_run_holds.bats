@@ -35,7 +35,7 @@ load 'fleet_dispatch_run_holds'
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  run bash -c "agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.slug == \"fix-old\") | [.outside_hold, (.outside_cleared != null)]'"
+  run bash -c "agent-queue list --json --state queued,held 2>/dev/null | jq -c 'select(.slug == \"fix-old\") | [.outside_hold, (.outside_cleared != null)]'"
   assert_output '["",true]'
 }
 
@@ -48,7 +48,7 @@ load 'fleet_dispatch_run_holds'
   sed -i 's/^queued: .*/queued: 2026-01-01T00:00:00Z/' "$(qitem queued fix-hc)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  run bash -c "agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.slug == \"fix-hc\") | [.outside_hold, .ready, .hold]'"
+  run bash -c "agent-queue list --json --state queued,held 2>/dev/null | jq -c 'select(.slug == \"fix-hc\") | [.outside_hold, .ready, .hold]'"
   assert_output '["cluster infra: k3s nodes red",null,null]'
   # Held now by this machine's load alone: the outside hold clears and ready starts at the clear.
   stub fleet-shepherd 'exit 0'
@@ -57,7 +57,7 @@ load 'fleet_dispatch_run_holds'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   [ -n "$(qitem queued fix-hc)" ] || fail "fix-hc started; this step needs it held by load"
-  run bash -c "agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.slug == \"fix-hc\") | [.outside_hold, (.ready == .outside_cleared and .ready > \"2026-01-01T00:00:00Z\"), .hold]'"
+  run bash -c "agent-queue list --json --state queued,held 2>/dev/null | jq -c 'select(.slug == \"fix-hc\") | [.outside_hold, (.ready == .outside_cleared and .ready > \"2026-01-01T00:00:00Z\"), .hold]'"
   assert_output '["",true,null]'
   # Marked again, stats holds it too, and once it starts before a pass clears the mark it is ready at its start.
   agent-queue set fix-hc outside_hold="cluster infra: k3s nodes red" >/dev/null

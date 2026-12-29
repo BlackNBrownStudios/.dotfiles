@@ -5,6 +5,28 @@
 
 load 'common'
 
+# ar-12078: `--state queued` listed dated jobs and held reds too, so a full-looking queue started nothing.
+@test "list --state queued is only what can start; a dated job and a held red wait under held, and the job is due on its date" {
+  "$AQ" add --project game --slug live --running "a" >/dev/null
+  "$AQ" add --project game --slug free "b" >/dev/null
+  legacy dated $'mode: job\nrun: game-build all beta\norigin: board:game:g1\ntags: at:2099-01-02T09:00' --project game "c"
+  legacy stuck $'tags: red cause:abc12345\nafter: live' --project game "d"
+  slugs() { "$AQ" list --json --state "$1" | jq -r .slug | sort | xargs; }
+  assert_equal "$(slugs queued)" free
+  assert_equal "$(slugs held)" "dated stuck"
+  assert_equal "$(slugs queued,held)" "dated free stuck"
+  assert_equal "$(slugs active)" "dated free live stuck"
+  # Held, neither has left the queue though no board row knows them, and the job keeps what it runs and who asked.
+  [ -f "$(item queued dated)" ] && [ -f "$(item queued stuck)" ]
+  assert_equal "$("$AQ" show dated --json | jq -r '"\(.run)|\(.origin)"')" "game-build all beta|board:game:g1"
+  # On its date the job is one that can start, and the red is once its cause closes.
+  export AGENT_QUEUE_NOW=2099-01-02T09:00
+  assert_equal "$(slugs queued)" "dated free"
+  "$AQ" move live done --status ok >/dev/null
+  assert_equal "$(slugs queued)" "dated free stuck"
+  assert_equal "$(slugs held)" ""
+}
+
 @test "an after: successor waits in the queue on its item, uncounted, and is free once that closes ok, whatever the focus" {
   story_notes
   "$AQ" add --project level --slug first --running "a" >/dev/null
@@ -366,7 +388,7 @@ EOF
   ask o1 answered 'c' human
   run "$AQ" next --json
   assert_failure
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial 'answered c, not a+b'
   ask o1 answered 'B, the other' human
   run "$AQ" next --json
@@ -540,7 +562,7 @@ EOF
   "$REPO_ROOT/.local/bin/agent-hold" claim mac-desktop --by unity-agent-6 "steam forms" >/dev/null
   run "$AQ" next --json
   assert_failure
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "hold:mac-desktop (since"
   assert_output --partial "by unity-agent-6: steam forms)"
   run env TMUX=x "$AQ" next --json
@@ -575,20 +597,20 @@ EOF
   # Same name in another folder, and a prefix of a listed name, do not release it.
   run "$AQ" next --json
   assert_failure
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "rbw:trading/manifold-key (not in rbw yet)"
   printf 'trading\tmanifold-key-old\n' >> "$SANDBOX/rbw.list"
   run "$AQ" next --json
   assert_failure
   printf 'trading\tmanifold-key\n' >> "$SANDBOX/rbw.list"
   : > "$SANDBOX/rbw.locked"
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "rbw:trading/manifold-key (rbw locked or missing)"
   run env AGENT_QUEUE_RBW="$SANDBOX/no-such-rbw" "$AQ" next --json
   assert_failure
   rm "$SANDBOX/rbw.locked"
   mv "$SANDBOX/rbw.list" "$SANDBOX/rbw.list.ok"   # list fails while unlocked
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "rbw:trading/manifold-key (rbw list failed)"
   mv "$SANDBOX/rbw.list.ok" "$SANDBOX/rbw.list"
   run "$AQ" next --json
@@ -600,7 +622,7 @@ EOF
   "$AQ" add --project game --slug held --tags "rbw:trading/no-such-key" "held" >/dev/null
   "$AQ" add --project game --running --slug first --tags "rbw:trading/no-such-key" "first" >/dev/null
   "$AQ" move first queued >/dev/null
-  assert_equal "$("$AQ" list --state queued --json | jq -r 'select(.slug == "first") | .hold')" "rbw:trading/no-such-key (not in rbw yet)"
+  assert_equal "$("$AQ" list --state queued,held --json | jq -r 'select(.slug == "first") | .hold')" "rbw:trading/no-such-key (not in rbw yet)"
   [ -s "$SANDBOX/rbw.calls" ]
   [ ! -e "$SANDBOX/rbw.underlock" ]
   [ ! -e "$SANDBOX/rbw.lockfd" ]
@@ -813,7 +835,7 @@ EOF
   "$REPO_ROOT/.local/bin/agent-hold" grant critical forms >/dev/null
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = forms ]
-  run "$AQ" list --state queued
+  run "$AQ" list --state queued,held
   assert_output --partial "hold:critical (since"
 }
 
@@ -1146,7 +1168,7 @@ nrun() {
   printf '# P\n\n## Phases\n\n- [ ] one\n- [ ] two (after 1; needs one)\n- [ ] three (after 2; needs two)\n' > "$SANDBOX/inv.md"
   run "$AQ" add --plan "$SANDBOX/inv.md" --project level
   assert_success
-  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | startswith("inv-"))) | map("\(.slug)=\(.hold // "")") | join(" ")')" "inv-p1="
+  assert_equal "$("$AQ" list --state queued,held --json | jq -rs 'map(select(.slug | startswith("inv-"))) | map("\(.slug)=\(.hold // "")") | join(" ")')" "inv-p1="
   assert_line --regexp '^held inv-p2 -> level:lv-[0-9]+ \(#after/lv-[0-9]+\)$'
   assert_line --regexp '^held inv-p3 -> level:lv-[0-9]+ \(#after/lv-[0-9]+\)$'
   # A set that gives a queued item a hold leaves it queued, held; with a row or without one.
@@ -1159,7 +1181,7 @@ nrun() {
   assert_success
   run "$AQ" set base after=key
   assert_success
-  assert_equal "$("$AQ" list --state queued --json | jq -rs 'map(select(.slug | IN("other", "bare", "base")) | "\(.slug)=\(.hold)") | sort | join(" ")')" "bare=rbw:infra/missing (not in rbw yet) base=after key other=rbw:infra/missing (not in rbw yet)"
+  assert_equal "$("$AQ" list --state queued,held --json | jq -rs 'map(select(.slug | IN("other", "bare", "base")) | "\(.slug)=\(.hold)") | sort | join(" ")')" "bare=rbw:infra/missing (not in rbw yet) base=after key other=rbw:infra/missing (not in rbw yet)"
   # A move back to queued (reap's requeue of a gone session) of an item that now waits keeps it queued, held.
   "$AQ" add --project level --slug mv "feat(menu): moved" >/dev/null
   "$AQ" move mv running >/dev/null
