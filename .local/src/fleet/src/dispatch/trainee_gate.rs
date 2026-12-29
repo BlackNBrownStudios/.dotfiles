@@ -64,7 +64,10 @@ fn git_paths(repo: &str, words: &[&str]) -> Vec<String> {
 /// Whether the Cargo.toml text declares a crate: a virtual workspace root holds only `[workspace]`
 /// and builds nothing of its own. Text that cannot be read counts as a crate.
 fn has_package(manifest: &str) -> bool {
-    manifest.lines().any(|l| l.trim_end() == "[package]")
+    manifest.trim_start_matches('\u{feff}').lines().any(|l| {
+        let l = l.split('#').next().unwrap_or("").trim();
+        l == "[package]" || l.starts_with("package.") || l.starts_with("[package.")
+    })
 }
 
 /// The directories of `repo` a crate's Cargo.toml (one with a `[package]` table) or a package.json
@@ -733,6 +736,9 @@ mod tests {
         assert_eq!(trees, ["crate".to_string()]);
         assert!(file_ok(&r, "tools/run.sh", &trees));
         assert!(!file_ok(&r, "crate/run.sh", &trees));
+        assert!(has_package("[package] # core\nname = \"c\"\n"));
+        assert!(has_package("package.name = \"c\"\n"));
+        assert!(!has_package("[workspace]\nmembers = []\n"));
         // NEGATIVE CONTROL: a root Cargo.toml with a [package] table still builds the whole tree.
         let pkg = scratch_repo(
             "virtual-pkg",
@@ -784,7 +790,11 @@ mod tests {
         let script = ("scripts/setup", "#!/usr/bin/env bash\necho hi\n");
         let r = scratch_repo(
             "nofile",
-            &[script, ("README.md", "# r\n"), ("crate/Cargo.toml", "")],
+            &[
+                script,
+                ("README.md", "# r\n"),
+                ("crate/Cargo.toml", "[package]\n"),
+            ],
         );
         let refused =
             format!("it names no file the sandbox can build, and {r} holds a cargo or npm tree");
