@@ -290,10 +290,10 @@ mod tests {
                 "plan"
             ]
         );
-        assert!(out[14].starts_with("merge: gh pr merge 42 "), "{}", out[14]);
-        assert_eq!(out[21], "item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok");
+        assert!(out[13].starts_with("merge: gh pr merge 42 "), "{}", out[13]);
+        assert_eq!(out[20], "item: agent-queue set ship pr=42 merged=<sha> partial= beside earlier PRs && gh api repos/<owner>/<repo>/pulls/42/files | agent-queue attribute ship && agent-queue move ship done --status ok");
         assert_eq!(
-            out[22],
+            out[21],
             "board: notes ptask dotfiles --owner agent done ship it --proof pr:42"
         );
         // the one call is the watch read, which writes nothing
