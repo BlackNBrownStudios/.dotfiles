@@ -17,7 +17,7 @@ use std::os::unix::fs::{DirBuilderExt, FileTypeExt};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-const USAGE: &str = include_str!("usage.txt");
+const HELP: &str = include_str!("usage.txt");
 const LOCAL_ROUTE: &str = "gateway-local";
 /// What a calling agent exported (its name, model, schema) must not reach this call: it would be
 /// recorded and budgeted as that agent's, on its model.
@@ -206,24 +206,7 @@ impl Session<'_> {
         if let Err(e) = wrote {
             return die(format!("cannot write {}: {e}", self.scratch.0.display()));
         }
-        let mut cmd = Command::new(agentctl_run());
-        cmd.args(["--role", "observe", "--route", route]);
-        cmd.args(class.iter().flat_map(|c| ["--data-class", *c]));
-        cmd.args(["--harness", "raw", "-p"]);
-        CALLER_ENV.iter().for_each(|k| {
-            cmd.env_remove(k);
-        });
-        cmd.env("AGENT_MAX_TOKENS", self.o.max_tokens.to_string())
-            .env("AGENT_TEMPERATURE", TEMPERATURE)
-            .env("RAW_TIMEOUT_S", self.o.timeout.to_string())
-            .env("RAW_TAGS", &self.tags)
-            .env("RAW_MESSAGES", &hist)
-            .env("RAW_RESPONSE_FORMAT", &self.format)
-            .env("RAW_STATUS_FILE", &status_file)
-            .env("RAW_REPLY", if raw { "json" } else { "" })
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let mut cmd = self.command(route, class, raw, &hist, &status_file);
         let mut child = match spawn(&mut cmd) {
             Ok(c) => c,
             Err(e) => {
@@ -235,9 +218,37 @@ impl Session<'_> {
             let _ = stdin.write_all(last.1.as_bytes());
         }
         let ran = child.wait_with_output().map_err(|e| Stop::Die(format!("cannot wait for agentctl-run: {e}")))?;
+        self.reply(&ran, route, raw, &status_file)
+    }
+
+    /// The command: agentctl-run's raw harness shaped by the environment it reads.
+    fn command(&self, route: &str, class: Option<&str>, raw: bool, hist: &std::path::Path, status_file: &std::path::Path) -> Command {
+        let mut cmd = Command::new(agentctl_run());
+        cmd.args(["--role", "observe", "--route", route]);
+        cmd.args(class.iter().flat_map(|c| ["--data-class", *c]));
+        cmd.args(["--harness", "raw", "-p"]);
+        CALLER_ENV.iter().for_each(|k| {
+            cmd.env_remove(k);
+        });
+        cmd.env("AGENT_MAX_TOKENS", self.o.max_tokens.to_string())
+            .env("AGENT_TEMPERATURE", TEMPERATURE)
+            .env("RAW_TIMEOUT_S", self.o.timeout.to_string())
+            .env("RAW_TAGS", &self.tags)
+            .env("RAW_MESSAGES", hist)
+            .env("RAW_RESPONSE_FORMAT", &self.format)
+            .env("RAW_STATUS_FILE", status_file)
+            .env("RAW_REPLY", if raw { "json" } else { "" })
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        cmd
+    }
+
+    /// What the harness answered: its text, or why the call failed.
+    fn reply(&self, ran: &std::process::Output, route: &str, raw: bool, status_file: &std::path::Path) -> Result<String, Stop> {
         let code = ran.status.code().unwrap_or(1);
         let err = String::from_utf8_lossy(&ran.stderr).into_owned();
-        let status = std::fs::read_to_string(&status_file).unwrap_or_default().trim_end().to_string();
+        let status = std::fs::read_to_string(status_file).unwrap_or_default().trim_end().to_string();
         // Nothing was asked of the model: the route, the key or the request will not do (78, 69),
         // or the gateway turned away a call that carried no key.
         if matches!(code, 69 | 78) || (code != 0 && err.contains("route sent no key")) {
@@ -356,7 +367,7 @@ fn piped_stdin() -> String {
 
 fn run_with(args: &[String]) -> Result<(), Stop> {
     let Some(o) = parse(args)? else {
-        print!("{USAGE}");
+        print!("{HELP}");
         return Ok(());
     };
     let session = Session { format: response_format(&o)?, tags: tags(&var("AGENT_QUEUE_ITEM")), scratch: Scratch::new()?, o: &o };
@@ -401,7 +412,7 @@ pub fn cli(args: &[String]) -> i32 {
             2
         }
         Err(Stop::Usage) => {
-            eprint!("{USAGE}");
+            eprint!("{HELP}");
             2
         }
         Err(Stop::Failed(_)) => 1,
