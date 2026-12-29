@@ -68,15 +68,7 @@ fn file_pin(run: &Run, proj: &str, pin: &Value) -> Value {
             ("error", Value::Str(format!("no checkout for repo {repo}"))),
         ]);
     }
-    // The pin's own branch, else the repo's registry branch, else the checkout's default.
-    let branch = [
-        txt(pin.at("branch")),
-        scope::field(&run.reg, &repo, "branch"),
-    ]
-    .into_iter()
-    .find(|b| !b.is_empty())
-    .or_else(|| Some(tags::default_branch(&dir)).filter(|b| !b.is_empty()))
-    .unwrap_or_else(|| "main".into());
+    let branch = pin_branch(run, pin, &repo, &dir);
     let rf = tags::branch_ref(&dir, &branch);
     let src = format!("{repo}:{rf}:{path}");
     let failed = |why: String| {
@@ -113,6 +105,18 @@ fn file_pin(run: &Run, proj: &str, pin: &Value) -> Value {
         ("prev", str_or_null(&was)),
         ("provenance", text(run.prov_value(proj, &v, ""))),
     ])
+}
+
+/// The pin's own branch, else the repo's registry branch, else the checkout's default, else main.
+fn pin_branch(run: &Run, pin: &Value, repo: &str, dir: &str) -> String {
+    [
+        txt(pin.at("branch")),
+        scope::field(&run.reg, repo, "branch"),
+    ]
+    .into_iter()
+    .find(|b| !b.is_empty())
+    .or_else(|| Some(tags::default_branch(dir)).filter(|b| !b.is_empty()))
+    .unwrap_or_else(|| "main".into())
 }
 
 /// A store channel's pin: the newest ok deploy's version and build.
