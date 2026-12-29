@@ -219,3 +219,4 @@ while IFS=$'\t' read -r id project cmd _answer; do
 done < <(agent-ask resumable --all 2>/dev/null)
 [ "$n" -gt 0 ] && echo "ask-resume: resumed $n" >&2
 exit "$failed"
+# Rust or bash: Rust: the hold and proposal stores and the ask resumes decide over store records | carried by: outbox: agent-hold, agent-propose, ask-resume and ask-sweep logic in Rust | system: sessions

@@ -41,3 +41,4 @@ chain_event_row() {
   [ -z "$slug" ] || key=$(chain_row_key "$(agent-queue show "$slug" --json 2>/dev/null)")
   chain_event "$@" ${key:+--id "$key"}
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

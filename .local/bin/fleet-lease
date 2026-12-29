@@ -747,3 +747,4 @@ case "${1:-}" in
   "") die "usage: fleet-lease <lane> | renew | held | tenure | holder | status [--json] | check | log | units | singletons | homes | pin <host> (held, tenure, holder, status, check, log, units, singletons and pin take --lease <${LEASES// /|}>)" ;;
   *) cmd_gate "$1" ;;
 esac
+# Rust or bash: Rust: lease election, the dispatch gate verdict, the start-rate mode and typed settings | carried by: outbox: fleet-lease, fleet-assess, machine-mode and settings logic in Rust | system: dispatch

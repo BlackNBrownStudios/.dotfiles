@@ -559,3 +559,4 @@ cmd_judge_batch() {
 # judge_failed -- the words a pass whose judge failed carries, with the judge's own reason.
 # With none, a read around it failed, which the log names.
 judge_failed() { printf 'could not judge the new rows (%s)' "${JUDGE_WHY:-the open rows could not all be read: agentctl logs fleet-dispatch}"; }
+# Rust or bash: Rust, `src/dispatch/` | carried by: ar-8103 (P29) | system: dispatch

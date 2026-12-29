@@ -70,7 +70,7 @@ pub(super) fn knowledge_cmd(prof: &Profile, log: &Logger, sub: KnowledgeCmd) -> 
             0
         }
         KnowledgeCmd::Due { n } => {
-            for path in knowledge::due(prof, n) {
+            for path in knowledge::due(prof, n)? {
                 println!("{path}");
             }
             0

@@ -549,3 +549,4 @@ project_known() {
 
 # resolve_project_name <dir> -> the project <dir> belongs to (Registry::project_for_path).
 resolve_project_name() { _pn_core for-path "$1"; }
+# Rust or bash: Rust: lessons scoring and the project registry lookups and checks over the sheets and the board | carried by: outbox: lessons, quarantine-expiry and the project registry checks in Rust | system: dispatch

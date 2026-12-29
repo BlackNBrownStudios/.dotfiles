@@ -584,3 +584,4 @@ main() {
     *) usage 19 >&2; return 2 ;;
   esac
 }
+# Rust or bash: Rust, `fleet` crate, new `src/dispatch/` | carried by: ar-8098 (P24) | system: dispatch

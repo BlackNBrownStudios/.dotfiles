@@ -183,7 +183,7 @@ SESSION_RE='(^|[[:space:]])#from/[^[:space:]]'
 KEYED_JQ='sub("^(#[^[:space:]]+[[:space:]]+)+"; "") | test($key)'
 
 # INBOX_SIMILAR_TOP: how many of the closest open rows an inbox line is shown (`notes ptask similar`).
-: "${INBOX_SIMILAR_TOP:=10}"
+INBOX_SIMILAR_TOP=10
 
 # shellcheck source=../src/inbox-triage/lib/priority.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/inbox-triage/lib/priority.sh"   # priority_pass, priority_batch, PRIORITY_JQ
@@ -661,3 +661,4 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   scratch_open inbox-triage || say "no scratch dir under ${TMPDIR:-/tmp}"
   main "$@"
 fi
+# Rust or bash: Rust: plans, routes and cuts over the board lines notes-cli owns | carried by: outbox: the inbox runners, wave-roll and release-cut in Rust | system: notes

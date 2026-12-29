@@ -69,3 +69,4 @@ else
     echo "Drift found. Add the lines above to $BREWFILE (or the commented decide-block at its end)."
 fi
 exit "$drift"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
