@@ -96,7 +96,7 @@ load 'common'
   assert_failure
   assert_output --partial 'reads the slug'"'"'s own item'
   [ -z "$(field "$old" pr)" ]
-  [ "$(field "$(done_item other)" end_reason)" = stopped ]   # its close's default (ar-9764), not the refused limit
+  [ "$(field "$(done_item other)" end_reason)" = failed ]   # its close's default (ar-9764, ar-11268), not the refused limit
 }
 
 @test "set refuses identity fields and records the rest, on a done item too" {

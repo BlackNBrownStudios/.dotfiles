@@ -461,7 +461,7 @@ pub fn dispatch_held(w: &World, slugs: &str) -> Option<String> {
         .then(|| format!("agent-queue: dispatch is held ({why}), so {slugs} stays queued for the next dispatch pass"))
 }
 
-/// Ask dispatch to start a just-queued item now (an event it takes on its next kick, events.rs): a plan
+/// Ask dispatch to start a just-queued item now (an event served on its write, fleet-dispatch-events.path and events.rs): a plan
 /// session, the human's urgent ask (it waited up to a dispatch pass, ar-2944), what the human adds from
 /// their own interactive session or with --want, and each queued phase of the human's urgent or high
 /// --plan. Not a normal or low one (waits_turn), not one a hold keeps (hold_reason: a free desk resource

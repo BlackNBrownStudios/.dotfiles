@@ -151,7 +151,7 @@ run_resume() { # $1=id $2=project $3=command
     if [ -n "$(jq -r ".pr // empty" <<<"$it")" ]; then close review
     elif [ "$rc" = 0 ]; then close done --status ok --why "ask answered, the session ended clean with no PR"
     else close done --status failed --why "ask-resume run exited $rc with the item still running"; fi
-    exit "$rc"' ask-resume "$cmd" "${ASK_RESUME_MAX_TURNS:-60}" "$slug" "$sid" \
+    exit "$rc"' ask-resume "$cmd" 60 "$slug" "$sid" \
     >>"$log/${project}.log" 2>&1 </dev/null
 }
 

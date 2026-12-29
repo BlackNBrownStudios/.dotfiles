@@ -28,7 +28,9 @@ done
 
 CONF="${RELEASE_CUT_CONF:-$HOME/.config/release-cut/projects.json}"
 HOOKS="${RELEASE_CUT_HOOKS:-$HOME/.config/shared-hooks/project-name.sh}"
-STATE="${AGENTCTL_INBOX:-$HOME/.local/state/agentctl/release-cut}"
+# Its state: $RELEASE_CUT_STATE, else the runner's INBOX, else release-window's, the dir release-state
+# provenance reads the cuts marks from (scope.rs cut_state), so a hand run shares the lane's marks.
+STATE="${RELEASE_CUT_STATE:-${AGENTCTL_INBOX:-$HOME/.local/state/agentctl/release-window}}"
 # Each cut workflow's budget: the repo's ci-budgets.json on its branch, `workflows.<stem>.jobs.*.p90` (minutes).
 BUDGETS=config/ci/ci-budgets.json
 # The wait on one cut run is this many times its budget, the hang guard ci.md gives timeout-minutes.
@@ -273,30 +275,43 @@ cut_row() {
 
 # ship_row NAME VER RAN WHY: an owner-tagged project (`tags_by: "owner"`: its cut workflow is a dry run and
 # the owner pushes the tag) whose cut run passed (RAN) with no tag yet: file one human-sheet row naming its
-# `ship_command`, once per version (STATE/shiprow/NAME@VER), with no fail and no page, and wait on the
+# `ship_command`, once per version (cut_state reads `passed`), with no fail and no page, and wait on the
 # owner's tag; the pass that finds the tag reports it tagged (cut_release). Why: a project whose tag ruleset
 # only the owner passes had a passing cut with no tag fail every pass (pmp-497).
 ship_row() {
-  local name="$1" ver="$2" ran="$3" why="$4" mark="$STATE/shiprow/$1@$2" text
-  [ ! -e "$mark" ] || { say "$name $ver: $ran; its ship row is filed, waiting on the owner's $PREFIX$ver tag ($why)"; return 0; }
+  local name="$1" ver="$2" ran="$3" why="$4" text
+  [ "$(cut_state "$1" "$2")" != passed ] || { say "$name $ver: $ran; its ship row is filed, waiting on the owner's $PREFIX$ver tag ($why)"; return 0; }
   [ -n "$SHIP_CMD" ] || { fail "$name $ver: $ran, but its config has tags_by owner and no ship_command, so no ship row is filed ($why)"; return 1; }
   text="ship $name $ver: $SHIP_CMD"
   if [ "$DRY" = 1 ]; then log "would file for $name: $text ($ran; $why)"; actions+=("would file $name $ver ship row"); return 0; fi
   cut_row "$name" "release-cut:ship:$name@$ver" "$text" ||
     { fail "$name $ver: $ran, but notes ptask add of its ship row failed (exit $?) ($why)"; return 1; }
-  mkdir -p "${mark%/*}" && : > "$mark"
+  set_cut_state "$name" "$ver" passed ||
+    { fail "$name $ver: $ran and its ship row is filed, but its cuts mark could not record it, so the next pass files it again ($why)"; return 1; }
   filed=$((filed + 1)); actions+=("filed $name $ver ship row")
   log "$name $ver: $ran and the owner pushes the tag; filed the ship row: $text ($why)"
 }
 
+# cut_state NAME VER: field 5 of VER's cuts mark (sha, time, resends, run id, state), the lane's durable record
+# of an owner-tagged cut that passed: `passed` once its ship row is filed, `tagged` once the owner's tag is
+# seen, empty otherwise. Kept for good, since release-state provenance reads a tag of that x.y.z as flow by it
+# (docs/operations/release-state.md, Provenance): the owner's lightweight tag names no tagger (ar-11970).
+cut_state() { cut -f5 "$STATE/cuts/$1@$2" 2>/dev/null; }
+
+# set_cut_state NAME VER STATE: write STATE as field 5 of VER's cuts mark, which the passed run's dispatch wrote.
+set_cut_state() {
+  local mark="$STATE/cuts/$1@$2"
+  awk -F '\t' -v OFS='\t' -v s="$3" '{ $5 = s; print }' "$mark" > "$mark.tmp" && mv -f -- "$mark.tmp" "$mark"
+}
+
 # owner_waits NAME VER WHY [ID LAST]: 0 when an owner-tagged VER's cut passed, so the ship row is the
-# lane's whole job until the owner's tag: the row is filed already (STATE/shiprow/NAME@VER), or ID, the
+# lane's whole job until the owner's tag: the row is filed already (cut_state reads `passed`), or ID, the
 # newest cut run, is the run this lane dispatched for VER (field 4 of its cuts mark) and LAST says it
 # succeeded, and ship_row files it. 1 otherwise, so the cut goes on as for any project: a passed version
 # is never cut again at a newer green sha, a failed one is, and a new version cuts as usual.
 owner_waits() {
   [ "$TAGS_BY" = owner ] || return 1
-  if [ -e "$STATE/shiprow/$1@$2" ]; then ship_row "$1" "$2" "its cut run passed" "$3"; return 0; fi
+  if [ "$(cut_state "$1" "$2")" = passed ]; then ship_row "$1" "$2" "its cut run passed" "$3"; return 0; fi
   [ -n "${4:-}" ] && [ "${5:-}" = success ] && [ "$(cut -f4 "$STATE/cuts/$1@$2" 2>/dev/null)" = "$4" ] || return 1
   ship_row "$1" "$2" "its cut run $4 passed" "$3"
   return 0
@@ -361,11 +376,11 @@ cut_at() {
 }
 
 # tag_found NAME VER WHY: VER's tag is on origin. The owner's tag for a ship row this lane filed is
-# reported once as tagged (its marker goes), else the tag is a plain no-op.
+# reported once as tagged (its cut_state moves from `passed` to `tagged`, the record kept), else the tag is
+# a plain no-op.
 tag_found() {
-  local mark="$STATE/shiprow/$1@$2"
-  if [ ! -e "$mark" ] || [ "$DRY" = 1 ]; then say "$1 $2: tag already on origin, nothing to cut ($3)"; return 0; fi
-  rm -f -- "$mark"
+  if [ "$(cut_state "$1" "$2")" != passed ] || [ "$DRY" = 1 ]; then say "$1 $2: tag already on origin, nothing to cut ($3)"; return 0; fi
+  set_cut_state "$1" "$2" tagged
   actions+=("$1 $2 tagged"); log "$1 $2: the owner pushed its $PREFIX$2 tag; the roll follows it ($3)"
 }
 
