@@ -1,8 +1,8 @@
-//! fleet-bench kpi (lib/kpi.sh gathers its rows): the windowed KPIs over
-//! the outcome, CI, canary and token rows the bash gathers. `report` grades them with the live and
-//! counted-now KPIs against the thresholds (kpi_json), `table` renders that (kpi_table), `trend` is
-//! one 7d row a day (kpi --trend) and `effect` reads the windows either side of a change. Each
-//! prints what the jq it replaced printed, byte for byte.
+//! fleet-bench kpi (lib/kpi.sh gathers its rows): the windowed KPIs over the outcome, CI and
+//! token rows the bash gathers (its canary rows name sessions the KPIs leave out). `report` grades
+//! them with the live and counted-now KPIs against the thresholds (kpi_json), `table` renders
+//! that (kpi_table), `trend` is one 7d row a day (kpi --trend) and `effect` reads the windows
+//! either side of a change. Each prints what the jq it replaced printed, byte for byte.
 //!
 //! `win($t; $d)` is every ratio over the human sessions whose last update fell in the $d days up to
 //! $t; older outcome lines have no runner field, and `_runner` is where headless runs are filed. The
@@ -10,7 +10,7 @@
 //! sessions (start_context_median is the median of those days' first-turn medians, a
 //! hand_*_to_compact one median over every session they list), so a token lever gets the same kpi,
 //! improve and effect verdicts as a process one. A canary session is an eval, not work: it leaves
-//! the human KPIs and makes the canary ones, scored by the oracle and costed from its outcome row.
+//! the human KPIs.
 //! The rework KPIs are shares of merged PRs (session_outcomes `run::rework`) that a fix rewrote within
 //! 7 days (candidate) or within 30 days and named (verified). Each reads the cohort that has had its
 //! whole window: sessions that ended the lag before the window, counting only PRs observed that long
@@ -24,7 +24,7 @@ pub(super) use crate::bench_store::canary::{canary_batch, canary_verdict, graded
 use crate::clock;
 use crate::json::{self, Value};
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// Each rework KPI: its lag in days and the flag session-outcomes sets on each PR rework.
@@ -34,7 +34,7 @@ const REWORK: [(&str, i64, &str); 2] = [
 ];
 
 /// Which way is better: -1 lower, 1 higher, 0 neither (sessions is volume, not quality).
-const BETTER: [(&str, i8); 27] = [
+const BETTER: [(&str, i8); 22] = [
     ("sessions", 0),
     ("merged_prs", 0),
     ("revert_rate", -1),
@@ -43,11 +43,6 @@ const BETTER: [(&str, i8); 27] = [
     ("ci_red_per_pr", -1),
     ("first_pass_share", 1),
     ("plan_gate_deny_rate", -1),
-    ("canary_runs", 0),
-    ("canary_pass_rate", 1),
-    ("canary_cost_per_task", -1),
-    ("canary_min_per_task", -1),
-    ("canary_turns_per_task", -1),
     ("responses_per_merged_pr", -1),
     ("context_per_merged_pr", -1),
     ("tool_chars_per_call", -1),
@@ -130,16 +125,13 @@ pub(super) fn canary_base(r: &Value) -> bool {
 }
 
 /// The rows a window reads, each as jq's `--slurpfile` read its file: `$o` the newest outcome row
-/// of each session, `$c` the claimed CI rows, `$k` the canary scores; `tk` is the token snapshots, read from their dir.
+/// of each session, `$c` the claimed CI rows; `tk` is the token snapshots, read from their dir.
 pub struct Rows {
     o: Vec<Value>,
     c: Vec<Value>,
-    k: Vec<Canary>,
     tk: Vec<Value>,
     /// the entry's `bots`: runner and canary sessions
     bots: HashSet<String>,
-    /// `$o | INDEX(.session_id)`
-    by_session: HashMap<String, usize>,
 }
 
 /// What of a value a reader keeps: all of it, the named keys of an object (each cut to its own
@@ -162,13 +154,11 @@ const OUTCOME: Keep = Keep::Keys(&[
     ("prs_merged", Keep::All),
     ("reverted_7d", Keep::All),
     ("cost_usd", Keep::All),
-    ("duration_s", Keep::All),
     ("corrections", Keep::Keys(&[("interrupts", Keep::All)])),
     (
         "plan_gate",
         Keep::Keys(&[("denied", Keep::All), ("exits", Keep::All)]),
     ),
-    ("activity", Keep::Keys(&[("api_messages", Keep::All)])),
     (
         "prs",
         Keep::Each(&Keep::Keys(&[(
@@ -231,19 +221,7 @@ impl Rows {
             .chain(k.iter().map(|r| r.at("session_id")).filter(|s| s.truthy()))
             .map(Value::text)
             .collect();
-        let by_session = o
-            .iter()
-            .enumerate()
-            .map(|(i, r)| (r.at("session_id").text(), i))
-            .collect();
-        Rows {
-            o,
-            c,
-            k: graded(k),
-            tk,
-            bots,
-            by_session,
-        }
+        Rows { o, c, tk, bots }
     }
 
     fn bot(&self, r: &Value) -> bool {
@@ -258,16 +236,6 @@ impl Rows {
             .iter()
             .filter(|r| !self.bot(r) && in_win(r.at("updated_epoch"), since, t))
             .collect()
-    }
-
-    /// The outcome row of a canary score's session (`$os[.session_id // ""]`).
-    fn outcome(&self, r: &Value) -> Option<&Value> {
-        let sid = match r.at("session_id") {
-            Value::Str(s) => s.as_str(),
-            Value::Null | Value::Bool(false) => "",
-            _ => return None,
-        };
-        self.by_session.get(sid).map(|&i| &self.o[i])
     }
 
     /// The entry's `reworked`: of the PRs the cohort ending lag days before $t merged and observed
@@ -298,7 +266,6 @@ impl Rows {
     fn reads(&self, t: i64, d: i64) -> Reads {
         let since = t - d * 86400;
         let mut out = self.work_kpis(since, t, d);
-        out.extend(self.canary_kpis(since, t));
         out.extend(self.token_kpis(since, t));
         for (k, lag, flag) in REWORK {
             out.push((k.into(), self.reworked(t, d, lag, flag)));
@@ -355,49 +322,6 @@ impl Rows {
                 read(
                     ratio(gate("denied"), gate("exits")),
                     "no plan was put to the plan gate",
-                ),
-            ),
-        ]
-    }
-
-    fn canary_kpis(&self, since: i64, t: i64) -> Reads {
-        let kw: Vec<&Canary> = (self.k.iter())
-            .filter(|r| canary_base(&r.row) && r.pass != Value::Null)
-            .filter(|r| in_win(r.row.at("epoch"), since, t))
-            .collect();
-        let ks: Vec<&Value> = kw.iter().filter_map(|r| self.outcome(&r.row)).collect();
-        let passed = kw.iter().filter(|r| r.pass == Value::Bool(true)).count();
-        let turns: Vec<f64> = (ks.iter())
-            .filter_map(|r| r.dig(&["activity", "api_messages"]).as_f64())
-            .collect();
-        let per_task = |a: f64| {
-            read(
-                ratio(a, ks.len() as f64),
-                "no baseline canary run has an outcome row",
-            )
-        };
-        vec![
-            ("canary_runs".into(), Ok(cnt(kw.len()))),
-            (
-                "canary_pass_rate".into(),
-                read(
-                    ratio(passed as f64, kw.len() as f64),
-                    "no scored baseline canary run",
-                ),
-            ),
-            (
-                "canary_cost_per_task".into(),
-                per_task(tot(&ks, &["cost_usd"])),
-            ),
-            (
-                "canary_min_per_task".into(),
-                per_task(tot(&ks, &["duration_s"]) / 60.0),
-            ),
-            (
-                "canary_turns_per_task".into(),
-                read(
-                    ratio(turns.iter().fold(0.0, |a, b| a + b), turns.len() as f64),
-                    "no baseline canary run has a message count",
                 ),
             ),
         ]
@@ -1049,8 +973,6 @@ mod tests {
         );
         assert_eq!(key(&w, "first_pass_share"), &v("1"));
         assert_eq!(key(&w, "plan_gate_deny_rate"), &Value::Null);
-        assert_eq!(key(&w, "canary_runs"), &v("1"));
-        assert_eq!(key(&w, "canary_min_per_task"), &v("2"));
         assert_eq!(w[0].0, "sessions");
         assert_eq!(w.last().map(|x| x.0.as_str()), Some("rework_verified_30d"));
         assert_eq!(w.len(), BETTER.len());
@@ -1067,7 +989,7 @@ mod tests {
         let cut: Vec<Value> = o.iter().map(|r| slim(r.clone(), &OUTCOME)).collect();
         assert_eq!(
             cut[0].to_json(),
-            r#"{"session_id":"h1","updated_epoch":1764999000,"prs_merged":2,"cost_usd":3,"reverted_7d":1,"corrections":{"interrupts":4},"plan_gate":{"denied":1,"exits":2},"activity":{"api_messages":9},"prs":[{"rework":{"seen_days":40,"candidate":true,"verified":true}}]}"#
+            r#"{"session_id":"h1","updated_epoch":1764999000,"prs_merged":2,"cost_usd":3,"reverted_7d":1,"corrections":{"interrupts":4},"plan_gate":{"denied":1,"exits":2},"prs":[{"rework":{"seen_days":40,"candidate":true,"verified":true}}]}"#
         );
         assert_eq!(
             cut[1].to_json(),

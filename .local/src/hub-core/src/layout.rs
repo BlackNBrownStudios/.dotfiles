@@ -246,7 +246,7 @@ pub const TABS: [Tab; 15] = [
     },
     // Every agent at work: the sessions (one row each, an opened one's page), the runners that
     // work on their own (agentctl's lanes and budgets, each with its page), the shepherd's pass,
-    // and each harness and model's canary grade beside its real work (`agent_lanes`; an inner tab
+    // and each harness and model's real work (`agent_lanes`; an inner tab
     // here, never a tab of its own: the human, 2026-12-20). Runners keeps the `fleet` section id
     // (Fleet was its own tab until 2026-11-12), so `#fleet` and `hub --tab fleet` land on it, as
     // `ci` does on Infra's CI runners.
