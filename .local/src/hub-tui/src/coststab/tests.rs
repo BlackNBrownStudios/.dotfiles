@@ -258,8 +258,7 @@ fn the_spend_table_opens_on_the_live_day_by_who_and_g_v_and_the_day_keys_drive_i
     );
     // V with nothing highlighted is the total row: back to the groups.
     v.fold(KeyCode::Char('V'), None, None);
-    let s = page(&v);
-    assert!(!s.contains("title a"), "{s}");
+    assert!(!page(&v).contains("title a"), "{}", page(&v));
     // the sessions cut keeps the total row above the sessions
     v.group = 4;
     let s = page(&v);
@@ -497,14 +496,7 @@ fn history_is_a_headline_until_y_opens_its_rows_within_80_columns() {
         ),
         ..burning()
     };
-    let page = |v: &CostsView| {
-        v.lines(&c, Palette::default(), 80)
-            .0
-            .iter()
-            .map(crate::fit::plain)
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
+    let page = |v: &CostsView| screen_of(&c, v, 80);
     let mut v = on("spend");
     assert!(
         page(&v).contains("- Year, month and day rows"),
@@ -579,14 +571,7 @@ fn spend_charts_the_days_and_ranks_the_picked_days_sessions_by_session_within_80
         spend_days: days,
         ..burning()
     };
-    let page = |v: &CostsView| {
-        v.lines(&c, Palette::default(), 80)
-            .0
-            .iter()
-            .map(crate::fit::plain)
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
+    let page = |v: &CostsView| screen_of(&c, v, 80);
     let mut v = on("spend");
     v.group = 4;
     let s = page(&v);

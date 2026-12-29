@@ -219,34 +219,7 @@ impl Draw<'_> {
                     clicks += 1;
                     cursor == Some(clicks - 1)
                 };
-                let row_style = match r.kind {
-                    _ if on => self.p.sel(),
-                    Kind::Sel => self.p.sel(),
-                    Kind::Total | Kind::Group => self.p.head(),
-                    Kind::Plain => Style::new(),
-                };
-                r.cells
-                    .iter()
-                    .enumerate()
-                    .map(|(i, c)| {
-                        let mut text = c.value.clone();
-                        if let Some(m) = c.meter {
-                            let pc = |f: f64| (f.clamp(0.0, 1.0) * 100.0).round() as u32;
-                            let (on, off) = bar(Some(pc(m.frac)), m.mark.map(pc), METER_CELLS);
-                            text = format!("[{on}{off}] {text}");
-                        }
-                        if i == 0 && (r.depth > 0 || r.opens.is_some()) {
-                            let mark = match r.opens {
-                                Some(true) => "- ",
-                                Some(false) => "+ ",
-                                None => "  ",
-                            };
-                            text = format!("{}{mark}{text}", "  ".repeat(r.depth));
-                        }
-                        let tone = self.style(c.tone);
-                        cell(text, row_style.patch(tone))
-                    })
-                    .collect::<Vec<Cell>>()
+                self.cells(r, on)
             })
             .collect();
         let mut keep: Vec<usize> = (0..t.cols.len()).collect();
@@ -280,6 +253,38 @@ impl Draw<'_> {
         }
     }
 
+    /// One table row's cells: a meter cell's bar before its text, the first cell indented by depth
+    /// with its open mark.
+    fn cells(&self, r: &hub_core::view::Row, on: bool) -> Vec<Cell> {
+        let row_style = match r.kind {
+            _ if on => self.p.sel(),
+            Kind::Sel => self.p.sel(),
+            Kind::Total | Kind::Group => self.p.head(),
+            Kind::Plain => Style::new(),
+        };
+        r.cells
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let mut text = c.value.clone();
+                if let Some(m) = c.meter {
+                    let pc = |f: f64| (f.clamp(0.0, 1.0) * 100.0).round() as u32;
+                    let (on, off) = bar(Some(pc(m.frac)), m.mark.map(pc), METER_CELLS);
+                    text = format!("[{on}{off}] {text}");
+                }
+                if i == 0 && (r.depth > 0 || r.opens.is_some()) {
+                    let mark = match r.opens {
+                        Some(true) => "- ",
+                        Some(false) => "+ ",
+                        None => "  ",
+                    };
+                    text = format!("{}{mark}{text}", "  ".repeat(r.depth));
+                }
+                cell(text, row_style.patch(self.style(c.tone)))
+            })
+            .collect()
+    }
+
     /// Columns of blocks, tallest at full height: the first part of a bar in the normal colour,
     /// the rest dim, a day with no figure as a gap mark, and the picked bar highlighted with its
     /// words under the axis.
@@ -287,8 +292,7 @@ impl Draw<'_> {
         if c.bars.iter().all(|b| b.none) {
             return;
         }
-        let total = |b: &hub_core::view::Bar| b.segs.iter().map(|s| s.v).sum::<f64>();
-        let max = c.bars.iter().map(total).fold(0.0, f64::max).max(0.01);
+        let max = c.bars.iter().map(bar_total).fold(0.0, f64::max).max(0.01);
         // 160 web pixels are six terminal rows.
         let height = (c.height as usize * 6 / 160).max(1);
         let step = if self.w >= 2 * c.bars.len() + 9 { 2 } else { 1 };
@@ -296,44 +300,8 @@ impl Draw<'_> {
             format!("  {}", c.name.full()),
             self.p.head(),
         )]));
-        const BLOCKS: [char; 9] = [
-            ' ', '\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}',
-            '\u{2587}', '\u{2588}',
-        ];
         for row in (0..height).rev() {
-            let axis = if row == height - 1 {
-                format!("{:>7} ", agent_core::fmt::usd_est(max))
-            } else {
-                " ".repeat(8)
-            };
-            let mut spans = vec![Span::styled(axis, self.p.dim())];
-            for b in &c.bars {
-                let units = |v: f64| v / max * height as f64;
-                let all = total(b);
-                let mut fill = ((units(all) - row as f64).clamp(0.0, 1.0) * 8.0).round() as usize;
-                // A figure too small to round to a block still shows, never as a gap or $0.
-                if row == 0 && fill == 0 && all > 0.0 {
-                    fill = 1;
-                }
-                let ch = if b.none && row == 0 {
-                    '.'
-                } else {
-                    BLOCKS[fill]
-                };
-                let first = b.segs.first().map_or(0.0, |s| s.v);
-                let style = if b.key == c.sel {
-                    self.p.sel()
-                } else if units(first) >= row as f64 + 0.5 {
-                    Style::new()
-                } else {
-                    self.p.dim()
-                };
-                spans.push(Span::styled(ch.to_string(), style));
-                if step == 2 {
-                    spans.push(Span::raw(" "));
-                }
-            }
-            out.push(self.line(spans));
+            out.push(self.chart_row(c, row, height, max, step));
         }
         let first = c.bars.first().map_or("", |b| b.bar_label.as_str());
         let last = c.bars.last().map_or("", |b| b.bar_label.as_str());
@@ -358,4 +326,57 @@ impl Draw<'_> {
             out.push(self.line(vec![Span::raw(format!("  {}", b.tip.full()))]));
         }
     }
+
+    /// One row of a chart's blocks, the axis figure on the top row.
+    fn chart_row(
+        &self,
+        c: &Chart,
+        row: usize,
+        height: usize,
+        max: f64,
+        step: usize,
+    ) -> Line<'static> {
+        const BLOCKS: [char; 9] = [
+            ' ', '\u{2581}', '\u{2582}', '\u{2583}', '\u{2584}', '\u{2585}', '\u{2586}',
+            '\u{2587}', '\u{2588}',
+        ];
+        let axis = if row == height - 1 {
+            format!("{:>7} ", agent_core::fmt::usd_est(max))
+        } else {
+            " ".repeat(8)
+        };
+        let mut spans = vec![Span::styled(axis, self.p.dim())];
+        for b in &c.bars {
+            let units = |v: f64| v / max * height as f64;
+            let all = bar_total(b);
+            let mut fill = ((units(all) - row as f64).clamp(0.0, 1.0) * 8.0).round() as usize;
+            // A figure too small to round to a block still shows, never as a gap or $0.
+            if row == 0 && fill == 0 && all > 0.0 {
+                fill = 1;
+            }
+            let ch = if b.none && row == 0 {
+                '.'
+            } else {
+                BLOCKS[fill]
+            };
+            let first = b.segs.first().map_or(0.0, |s| s.v);
+            let style = if b.key == c.sel {
+                self.p.sel()
+            } else if units(first) >= row as f64 + 0.5 {
+                Style::new()
+            } else {
+                self.p.dim()
+            };
+            spans.push(Span::styled(ch.to_string(), style));
+            if step == 2 {
+                spans.push(Span::raw(" "));
+            }
+        }
+        self.line(spans)
+    }
+}
+
+/// A bar's height in dollars, its parts summed.
+fn bar_total(b: &hub_core::view::Bar) -> f64 {
+    b.segs.iter().map(|s| s.v).sum()
 }

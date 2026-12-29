@@ -13,6 +13,9 @@ use crate::view::{
     Seg, Swatch, Switch, Table, Tile, Tone,
 };
 
+mod burn;
+use burn::burn;
+
 /// The view keys the page reads past the board's own: the tokens section's window (`tw=day`) and
 /// the tool rows opened (`tok`, each a path like `Bash` or `Other/Edit`).
 #[derive(Debug, Default, Clone)]
@@ -92,10 +95,7 @@ fn cols_of(
         .zip(heads)
         .enumerate()
         .map(|(i, (k, h))| {
-            let at = order
-                .iter()
-                .position(|o| o == k)
-                .unwrap_or(order.len() + i);
+            let at = order.iter().position(|o| o == k).unwrap_or(order.len() + i);
             let drop = if i == 0 { 0 } else { (at + 1).min(250) as u8 };
             col(k, h, num(i), drop)
         })
@@ -116,15 +116,18 @@ fn pct_text(v: f64) -> String {
     }
 }
 
-fn pct(v: Option<f64>) -> String {
+fn pct_tenth(v: Option<f64>) -> String {
     v.map_or("-".into(), |v| format!("{:.1}%", v * 100.0))
 }
 
-/// The 24h fleet figure, the window tiles and direct Lazer use, then what each source says.
-fn totals(b: &Board) -> Vec<Part> {
+fn warn(t: String) -> Vec<Run> {
+    vec![Run::new(&t, Tone::Warn)]
+}
+
+/// The fleet's 24h figure, or why there is none.
+fn fleet_tile(b: &Board) -> Tile {
     let f = &b.fleet_cost;
-    let warn = |t: String| vec![Run::new(&t, Tone::Warn)];
-    let fleet = match &f.why {
+    let (value, sub) = match &f.why {
         Some(why) => ("-".to_string(), warn(why.full().to_string())),
         None => {
             let as_of = f.as_of.map_or("-".into(), |t| clock(t, b.at));
@@ -136,12 +139,35 @@ fn totals(b: &Board) -> Vec<Part> {
             (format!("about {}", f.usd.full()), sub)
         }
     };
-    let mut tiles = vec![Tile {
+    Tile {
         label: Shown::name(crate::vocab::tile("fleet_24h")),
-        value: Shown::name(&fleet.0),
+        value: Shown::name(&value),
         hue: "c2",
-        sub: fleet.1,
-    }];
+        sub,
+    }
+}
+
+/// When each source last read, a stale one warned, and the Grafana link.
+fn as_of(b: &Board) -> Part {
+    let mut runs = vec![Run::new("as of:", Tone::Dim)];
+    for s in &b.sources {
+        let when = s
+            .as_of
+            .map_or(crate::reading::NO_DATA.into(), |t| clock(t, b.at));
+        runs.push(Run::new(
+            &format!("{} {when}", s.name),
+            Tone::warn_if(s.stale, Tone::Dim),
+        ));
+    }
+    if let Some(g) = &b.grafana {
+        runs.push(Run::link("trends in Grafana", g.clone()));
+    }
+    Part::Line { runs }
+}
+
+/// The 24h fleet figure, the window tiles and direct Lazer use, then what each source says.
+fn totals(b: &Board) -> Vec<Part> {
+    let mut tiles = vec![fleet_tile(b)];
     for t in &b.totals {
         let (value, sub) = if t.days == 0 {
             (
@@ -169,20 +195,7 @@ fn totals(b: &Board) -> Vec<Part> {
             vec![]
         },
     });
-    let mut asof = vec![Run::new("as of:", Tone::Dim)];
-    for s in &b.sources {
-        let when = s
-            .as_of
-            .map_or(crate::reading::NO_DATA.into(), |t| clock(t, b.at));
-        asof.push(Run::new(
-            &format!("{} {when}", s.name),
-            Tone::warn_if(s.stale, Tone::Dim),
-        ));
-    }
-    if let Some(g) = &b.grafana {
-        asof.push(Run::link("trends in Grafana", g.clone()));
-    }
-    let mut out = vec![Part::Tiles { tiles }, Part::Line { runs: asof }];
+    let mut out = vec![Part::Tiles { tiles }, as_of(b)];
     out.extend(warn_lines(&b.errors));
     out
 }
@@ -202,6 +215,76 @@ fn sessions(b: &Board) -> Built {
     if let Some(t) = d.table.as_ref().or(d.group_table.as_ref()) {
         h = counted(h, t);
     }
+    let mut out = day_keys(d);
+    if d.total.is_none() {
+        out.push(Part::line("no session on this day", Tone::Dim));
+        return (h, out);
+    }
+    let total = d.total.as_ref().map(|t| tot(t).kind(Kind::Total));
+    let Some(st) = &d.table else {
+        out.push(group_table(d, total));
+        return (h, out);
+    };
+    out.push(open_groups(d, total));
+    out.push(session_table(d, st));
+    if let Some(s) = &d.series {
+        out.push(Part::Chart(Chart {
+            id: "spend-series",
+            go: "day",
+            seek: None,
+            name: Shown::note_kept(&format!("{}  {} in 30 days", s.session, s.total)),
+            height: 80,
+            sel: d.day.clone(),
+            every: 7,
+            bars: bars(&s.bars),
+            legend: vec![],
+        }));
+    }
+    let f = &b.fleet_cost;
+    if f.why.is_none() && d.live {
+        out.push(Part::line(f.coverage.full(), Tone::Dim));
+        out.extend(warn_lines(&f.unpriced));
+    }
+    (h, out)
+}
+
+/// The day's groups under its total row, each opening its sessions.
+fn group_table(d: &crate::spend_history::DayView, total: Option<Row>) -> Part {
+    let mut rows: Vec<Row> = total.into_iter().collect();
+    rows.extend(d.groups.iter().map(|g| Row {
+        go: Some(set("gv", &g.cut_value)),
+        ..tot(g)
+    }));
+    Part::table(Table {
+        pre: "gr",
+        id: "costs-grp",
+        hint: "search, or a name",
+        view: d.group_table.clone(),
+        cols: grp_cols(),
+        rows,
+        empty: Some(Shown::note_kept("no group")),
+        more: None,
+    })
+}
+
+/// The total row on top of the sessions, back to the groups, the opened group's row under it.
+fn open_groups(d: &crate::spend_history::DayView, total: Option<Row>) -> Part {
+    let mut rows = vec![];
+    if let Some(t) = total {
+        let back = (!d.cut_value.is_empty()).then(|| set("gv", ""));
+        rows.push(Row { go: back, ..t });
+    }
+    rows.extend(d.open.iter().map(|o| tot(o).kind(Kind::Sel)));
+    Part::table(Table {
+        id: "spend-groups",
+        cols: grp_cols(),
+        rows,
+        ..Table::default()
+    })
+}
+
+/// The picked day's outside note, its day and group switches and their keys.
+fn day_keys(d: &crate::spend_history::DayView) -> Vec<Part> {
     let mut out = vec![];
     if !d.outside.is_empty() {
         out.push(Part::line(d.outside.full(), Tone::Dim));
@@ -228,60 +311,34 @@ fn sessions(b: &Board) -> Built {
     out.push(Part::Keys {
         keys: "v row, V opens a group",
     });
-    if d.total.is_none() {
-        out.push(Part::line("no session on this day", Tone::Dim));
-        return (h, out);
-    }
-    let grp_cols = vec![
+    out
+}
+
+fn grp_cols() -> Vec<Col> {
+    vec![
         col("name", "name", false, 0),
         col("sessions", "sessions", true, 3),
         col("cost", "cost", true, 1),
         col("share", "of day", true, 2),
         col("per_session", "$/session", true, 4),
         col("est", "est.", true, 5),
-    ];
-    let tot = |t: &crate::spend_history::Tot| {
-        Row::plain([
-            t.cut_value.clone(),
-            t.sessions.to_string(),
-            usd_est(t.cost),
-            pct_text(t.share),
-            usd_est(t.per_session),
-            pct_text(t.est),
-        ])
-    };
-    let total = d.total.as_ref().map(|t| tot(t).kind(Kind::Total));
-    let Some(st) = &d.table else {
-        let mut rows: Vec<Row> = total.into_iter().collect();
-        rows.extend(d.groups.iter().map(|g| Row {
-            go: Some(set("gv", &g.cut_value)),
-            ..tot(g)
-        }));
-        out.push(Part::table(Table {
-            pre: "gr",
-            id: "costs-grp",
-            hint: "search, or a name",
-            view: d.group_table.clone(),
-            cols: grp_cols,
-            rows,
-            empty: Some(Shown::note_kept("no group")),
-            more: None,
-        }));
-        return (h, out);
-    };
-    // The total row stays on top of the sessions, the opened group's row under it.
-    let mut rows = vec![];
-    if let Some(t) = total {
-        let back = (!d.cut_value.is_empty()).then(|| set("gv", ""));
-        rows.push(Row { go: back, ..t });
-    }
-    rows.extend(d.open.iter().map(|o| tot(o).kind(Kind::Sel)));
-    out.push(Part::table(Table {
-        id: "spend-groups",
-        cols: grp_cols,
-        rows,
-        ..Table::default()
-    }));
+    ]
+}
+
+/// A group's or the day's total row.
+fn tot(t: &crate::spend_history::Tot) -> Row {
+    Row::plain([
+        t.cut_value.clone(),
+        t.sessions.to_string(),
+        usd_est(t.cost),
+        pct_text(t.share),
+        usd_est(t.per_session),
+        pct_text(t.est),
+    ])
+}
+
+/// The opened group's sessions, the one whose days are open marked.
+fn session_table(d: &crate::spend_history::DayView, st: &Summary) -> Part {
     let opt_s = |s: &Option<String>| s.clone().unwrap_or_else(|| "-".into());
     let picked = d.series.as_ref().map(|s| s.sid.as_str());
     let rows = d
@@ -313,7 +370,7 @@ fn sessions(b: &Board) -> Built {
             }
         })
         .collect();
-    out.push(Part::table(Table {
+    Part::table(Table {
         pre: "d",
         id: "costs-day",
         hint: "",
@@ -331,26 +388,7 @@ fn sessions(b: &Board) -> Built {
         rows,
         empty: None,
         more: (d.more > 0).then(|| Shown::note_kept(&format!("+{} more sessions", d.more))),
-    }));
-    if let Some(s) = &d.series {
-        out.push(Part::Chart(Chart {
-            id: "spend-series",
-            go: "day",
-            seek: None,
-            name: Shown::note_kept(&format!("{}  {} in 30 days", s.session, s.total)),
-            height: 80,
-            sel: d.day.clone(),
-            every: 7,
-            bars: bars(&s.bars),
-            legend: vec![],
-        }));
-    }
-    let f = &b.fleet_cost;
-    if f.why.is_none() && d.live {
-        out.push(Part::line(f.coverage.full(), Tone::Dim));
-        out.extend(warn_lines(&f.unpriced));
-    }
-    (h, out)
+    })
 }
 
 fn opt(pick: &str, name: &str, on: bool) -> Opt {
@@ -411,6 +449,15 @@ fn spend(b: &Board) -> Built {
     if !h.last_day.is_empty() {
         out.push(Part::labelled("Last day ", &h.last_day, Tone::Plain));
     }
+    out.extend(spend_charts(b));
+    out.push(periods(h));
+    (hd, out)
+}
+
+/// The fleet's $/day over 30 days with its keys, and the months.
+fn spend_charts(b: &Board) -> Vec<Part> {
+    let h = &b.history;
+    let mut out = vec![];
     let legend = vec![
         Swatch {
             name: Shown::name("billed"),
@@ -448,8 +495,12 @@ fn spend(b: &Board) -> Built {
             legend: vec![],
         }));
     }
-    let rows = h
-        .rows
+    out
+}
+
+/// One row per year, month and day, a day plain and a sum a total.
+fn period_rows(h: &crate::spend_history::History) -> Vec<Row> {
+    h.rows
         .iter()
         .map(|r| {
             let row = Row::plain([
@@ -470,7 +521,12 @@ fn spend(b: &Board) -> Built {
                 Kind::Total
             })
         })
-        .collect();
+        .collect()
+}
+
+/// The year, month and day rows, folded under y.
+fn periods(h: &crate::spend_history::History) -> Part {
+    let rows = period_rows(h);
     let mut inner = vec![Part::table(Table {
         pre: "h",
         id: "costs-per",
@@ -502,12 +558,11 @@ fn spend(b: &Board) -> Built {
     if !h.note.is_empty() {
         inner.push(Part::line(h.note.full(), Tone::Dim));
     }
-    out.push(Part::Fold {
+    Part::Fold {
         fold: Fold::keyed("spend-periods", 'y'),
         name: Shown::title("Year, month and day rows"),
         parts: inner,
-    });
-    (hd, out)
+    }
 }
 
 /// A main-table column's header words.
@@ -588,8 +643,35 @@ fn table(b: &Board) -> Vec<Part> {
         sw("window", "w", &b.windows, &b.window, "w"),
         sw("by", "by", b.cuts, &b.by, "b/B"),
     ];
-    let cols = b
-        .columns
+    let (cols, rows) = (main_cols(b), main_rows(b));
+    let empty = if b.table.total > 0 {
+        "nothing matches the query (x clears)"
+    } else {
+        "nothing spent in this window"
+    };
+    out.push(Part::table(Table {
+        pre: "",
+        id: "costs",
+        hint: "search, or harness:codex -model:opus project:dotfiles",
+        view: Some(b.table.clone()),
+        cols,
+        rows,
+        empty: Some(Shown::note_kept(empty)),
+        more: None,
+    }));
+    if let Some(u) = b.unpriced {
+        out.push(Part::line(u, Tone::Warn));
+    }
+    out.push(Part::line(&table_says(b), Tone::Dim));
+    out.push(Part::Keys {
+        keys: "/ searches, s sorts, S flips, x clears, o opens the Grafana trends",
+    });
+    out
+}
+
+/// The main table's columns, each with the width it drops at and its cap.
+fn main_cols(b: &Board) -> Vec<Col> {
+    b.columns
         .iter()
         .enumerate()
         .map(|(i, k)| {
@@ -604,9 +686,12 @@ fn table(b: &Board) -> Vec<Part> {
                 .find(|(n, _)| n == k)
                 .map_or(c, |(_, n)| c.capped(*n))
         })
-        .collect();
-    let rows = b
-        .rows
+        .collect()
+}
+
+/// The main table's rows; an unpriced window's dollar cells read "-".
+fn main_rows(b: &Board) -> Vec<Row> {
+    b.rows
         .iter()
         .map(|l| {
             Row::of(
@@ -628,25 +713,12 @@ fn table(b: &Board) -> Vec<Part> {
                     .collect(),
             )
         })
-        .collect();
-    let empty = if b.table.total > 0 {
-        "nothing matches the query (x clears)"
-    } else {
-        "nothing spent in this window"
-    };
-    out.push(Part::table(Table {
-        pre: "",
-        id: "costs",
-        hint: "search, or harness:codex -model:opus project:dotfiles",
-        view: Some(b.table.clone()),
-        cols,
-        rows,
-        empty: Some(Shown::note_kept(empty)),
-        more: None,
-    }));
-    if let Some(u) = b.unpriced {
-        out.push(Part::line(u, Tone::Warn));
-    }
+        .collect()
+}
+
+/// The line under the main table: rows shown, their sum, the source, and what the evaluation
+/// columns are.
+fn table_says(b: &Board) -> String {
     let sum = if b.unpriced.is_some() {
         "-".to_string()
     } else if matches!(b.by.as_str(), "tool" | "skill") {
@@ -664,11 +736,7 @@ fn table(b: &Board) -> Vec<Part> {
             "; landed, redo, rev and $/PR are fleet-bench models{d}, per family, queue items only"
         );
     }
-    out.push(Part::line(&says, Tone::Dim));
-    out.push(Part::Keys {
-        keys: "/ searches, s sorts, S flips, x clears, o opens the Grafana trends",
-    });
-    out
+    says
 }
 
 /// A Notes fold: what a block's figures cannot say.
@@ -744,184 +812,6 @@ fn sections(b: &Board) -> Option<Built> {
         notes("sections-notes", crate::sections::COUNTS, &s.notes),
     ];
     Some((h, parts))
-}
-
-/// Who pays: the level on the head, the drip, when each source is back on pace, a row per source.
-fn burn(b: &Board) -> Built {
-    let u = &b.burn;
-    let fold = Some(Fold {
-        key: "burn",
-        hotkey: None,
-        phone_shut: true,
-    });
-    if u.accounts.is_empty() {
-        return (
-            head("Burn", Tone::Dim, Some(u.no_data.full()), fold),
-            vec![],
-        );
-    }
-    let h = head("Burn", Tone::of(&u.level), Some(u.head.full()), fold);
-    let time = |t: i64| clock(t, u.at);
-    let mut drip = vec![
-        Run::new("Drip ", Tone::Dim),
-        Run::new(u.drip_line.full(), Tone::Plain),
-    ];
-    if u.drip.held.is_some() {
-        drip.push(Run {
-            tone: Tone::Warn,
-            ..Run::link(
-                &format!("   dispatch held -> {}", crate::burn::hold_badge()),
-                Link::tab("sessions").href(),
-            )
-        });
-    }
-    let mut out = vec![
-        Part::Line { runs: drip },
-        Part::labelled("Back on pace ", &u.pace_text(&time), Tone::Plain),
-    ];
-    let top: Vec<_> = u.accounts.iter().filter(|a| !a.nested).collect();
-    let pc = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{}%", v.floor()));
-    let rate = |v: Option<f64>| v.map_or("-".into(), |v| format!("{v:.2}"));
-    let at = |v: Option<i64>| v.map_or("-".into(), time);
-    let mut rows: Vec<Row> = top
-        .iter()
-        .filter(|a| a.state == "ok")
-        .map(|a| {
-            // A dollar budget has no pace line, so its pace cells say nothing.
-            let paced = |s: String| if a.unpaced { "-".into() } else { s };
-            let mark = a.gone.filter(|_| !a.unpaced).map(|g| g / 100.0);
-            let bar = Cell {
-                meter: Some(Meter {
-                    frac: a.used.unwrap_or(0.0) / 100.0,
-                    mark,
-                    hue: None,
-                }),
-                ..Cell::new("")
-            };
-            let room = match &a.room {
-                Some(r) => Cell::tone(r.text.text(), if r.ok { Tone::Ok } else { Tone::Bad }),
-                None => Cell::tone("-", Tone::Dim),
-            };
-            Row::of(vec![
-                Cell::tone(&a.account, Tone::Head),
-                Cell::new(&a.kind),
-                Cell::new(&a.live.to_string()),
-                bar,
-                Cell::new(a.used_text.text()),
-                Cell::new(&pc(a.gone)),
-                Cell::new(&pc(a.reserve)),
-                room,
-                Cell::tone(
-                    &paced(rate(Some(a.burn))),
-                    Tone::warn_if(a.is_over, Tone::Plain),
-                ),
-                Cell::new(&paced(rate(a.sustain))),
-                Cell::new(&paced(a.on_pace(a.burn_at, u.at, &time))),
-                Cell::new(&paced(a.on_pace(a.idle_at, u.at, &time))),
-                Cell::new(&at(a.run_out)),
-                Cell::new(&at(a.resets)),
-                Cell::new(&pc(a.five_hour)),
-                Cell::new(&at(a.five_hour_resets)),
-                Cell::new(&usd_opt(a.cost_24h)),
-            ])
-        })
-        .collect();
-    // The total is the sum of every source, so it shows only under the whole list.
-    let whole = u
-        .table
-        .as_ref()
-        .is_none_or(|t| t.shown == t.total && t.pager.is_none());
-    if let (Some(f), true) = (&u.total, whole) {
-        let d = || Cell::new("-");
-        rows.push(
-            Row::of(vec![
-                Cell::tone("total", Tone::Head),
-                d(),
-                Cell::new(&f.live.to_string()),
-                Cell::new(""),
-                d(),
-                d(),
-                d(),
-                d(),
-                Cell::tone(
-                    &format!("{:.2}", f.burn),
-                    Tone::warn_if(f.over, Tone::Plain),
-                ),
-                Cell::new(&format!("{:.2}", f.sustain)),
-                d(),
-                d(),
-                Cell::new(&at(f.run_out)),
-                d(),
-                d(),
-                d(),
-                Cell::new(&usd_opt(f.cost_24h)),
-            ])
-            .kind(Kind::Total),
-        );
-    }
-    out.push(Part::table(Table {
-        pre: "a",
-        id: "costs-burn",
-        hint: "search, or kind:claude",
-        view: u.table.clone(),
-        cols: vec![
-            col("source", "source", false, 0),
-            col("kind", "kind", false, 3),
-            col("live", "live", true, 6),
-            col("bar", "bar", false, 10),
-            col("used", "used", true, 2),
-            col("gone", "gone", true, 11),
-            col("reserve", "reserve", true, 12),
-            col("room", "room", false, 1),
-            col("burn", "burn/h", true, 4),
-            col("keeps", "keeps/h", true, 5),
-            col("at_burn", "at burn", false, 8),
-            col("if_idle", "if idle", false, 9),
-            col("runs_out", "runs out", false, 13),
-            col("resets", "resets", false, 14),
-            col("five_hour", "5h", true, 7),
-            col("five_hour_resets", "5h resets", false, 15),
-            col("cost_24h", "$24h", true, 16),
-        ],
-        rows,
-        empty: Some(Shown::note_kept(u.no_data.full())),
-        more: None,
-    }));
-    for a in top.iter().filter(|a| !a.note.is_empty()) {
-        let tone = match a.note_level {
-            crate::vocab::Level::Bad => Tone::Bad,
-            crate::vocab::Level::Warn => Tone::Warn,
-            crate::vocab::Level::Neutral => Tone::Dim,
-            crate::vocab::Level::Ok => Tone::Plain,
-        };
-        out.push(Part::Line {
-            runs: vec![
-                Run::new(&a.account, Tone::Head),
-                Run::new(a.note.full(), tone),
-            ],
-        });
-    }
-    // The keys inside a pool are Consumers rows, so Burn only points there.
-    if let Some(k) = &u.keys {
-        out.push(Part::Line {
-            runs: vec![
-                Run::new("Keys ", Tone::Dim),
-                Run::new(
-                    k.head.full(),
-                    if k.level == "ok" {
-                        Tone::Dim
-                    } else {
-                        Tone::Warn
-                    },
-                ),
-                Run::link(
-                    "rows in Consumers (K)",
-                    Link::to(LinkKind::Section, "costs/consumers").href(),
-                ),
-            ],
-        });
-    }
-    (h, out)
 }
 
 /// Who spends: one row per LLM consumer, a runner with a priority or a gateway key.
@@ -1072,7 +962,7 @@ fn tokens_section(b: &Board, o: &Opts) -> Built {
     let says = format!(
         "7d {}, tool output {}",
         tokens(Some(t.week.context as f64)),
-        pct(Some(t.week.carried_share))
+        pct_tenth(Some(t.week.carried_share))
     );
     let h = head(
         "Where the tokens go",
@@ -1096,7 +986,25 @@ fn tokens_section(b: &Board, o: &Opts) -> Built {
         ],
         hotkey: "U",
     }));
-    let (s, label) = match (o.tok_day, t.stale) {
+    let s = if o.tok_day { &t.day } else { &t.week };
+    out.push(window_line(b, t, o.tok_day));
+    out.push(tool_table(s, &o.tok_open));
+    out.push(Part::Keys {
+        keys: "i opens the next tool's rows, U yesterday | 7d",
+    });
+    let cut = Link::to(LinkKind::CostBy, "tool").href() + "&w=7d";
+    out.push(Part::Line {
+        runs: vec![
+            Run::new("dollars per tool: ", Tone::Dim),
+            Run::link("the tool cut", cut),
+        ],
+    });
+    (h, out)
+}
+
+/// The picked window's context, per-response size and tool-output share, with the snapshot.
+fn window_line(b: &Board, t: &crate::tokens::Tokens, day: bool) -> Part {
+    let (s, label) = match (day, t.stale) {
         (true, false) => (&t.day, "yesterday"),
         (true, true) => (&t.day, t.date.as_str()),
         (false, _) => (&t.week, "7d"),
@@ -1110,13 +1018,17 @@ fn tokens_section(b: &Board, o: &Opts) -> Built {
         "{label}: {} context, {}/response, tool output {}  (snapshot {}, {read}{partial})",
         tokens(Some(s.context as f64)),
         tokens(Some(s.per_response as f64)),
-        pct(Some(s.carried_share)),
+        pct_tenth(Some(s.carried_share)),
         t.date.get(5..).unwrap_or(&t.date),
     );
-    out.push(Part::line(&line, Tone::warn_if(s.partial > 0, Tone::Dim)));
+    Part::line(&line, Tone::warn_if(s.partial > 0, Tone::Dim))
+}
+
+/// One window's tool rows, a row with parts opening to them.
+fn tool_table(s: &crate::tokens::Split, open: &[String]) -> Part {
     let mut rows = vec![];
-    walk(&s.tools, &o.tok_open, 0, "", &mut rows);
-    out.push(Part::table(Table {
+    walk(&s.tools, open, 0, "", &mut rows);
+    Part::table(Table {
         pre: "t",
         id: "costs-tok",
         hint: "search a tool or a command: sed",
@@ -1133,18 +1045,7 @@ fn tokens_section(b: &Board, o: &Opts) -> Built {
         rows,
         empty: Some(Shown::note_kept("no tool output in the window")),
         more: None,
-    }));
-    out.push(Part::Keys {
-        keys: "i opens the next tool's rows, U yesterday | 7d",
-    });
-    let cut = Link::to(LinkKind::CostBy, "tool").href() + "&w=7d";
-    out.push(Part::Line {
-        runs: vec![
-            Run::new("dollars per tool: ", Tone::Dim),
-            Run::link("the tool cut", cut),
-        ],
-    });
-    (h, out)
+    })
 }
 
 /// The tool rows, a row with parts opening to every one of them under it when its path is open.
@@ -1220,8 +1121,8 @@ fn langfuse(b: &Board) -> Option<Built> {
     };
     let says = format!(
         "{lead}tool errors {}, gateway errors {}, gateway cost {}",
-        pct(f.tool_error_share),
-        pct(f.gateway_error_share),
+        pct_tenth(f.tool_error_share),
+        pct_tenth(f.gateway_error_share),
         usd_opt(Some(f.gateway_cost_usd))
     );
     let h = head(name, Tone::warn_if(t.stale, Tone::Plain), Some(&says), fold);
