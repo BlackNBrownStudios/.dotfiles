@@ -9,8 +9,8 @@
 use super::cache::key;
 use super::model::{answer_object, clean, jstr};
 use super::{by_line, field, grouped, Pass, NAME};
+use crate::standing::{self, system_of, System};
 use serde_json::Value;
-use std::path::Path;
 use std::process::Command;
 
 /// An open epic: its id, project and the `id<TAB>project<TAB>title` line the prompt lists.
@@ -53,51 +53,18 @@ fn epic_known(id: &str, p: &str, epics: &[Epic]) -> bool {
     !id.is_empty() && epics.iter().any(|e| e.project == p && e.id == id)
 }
 
-/// The id of the system the word names, by its id or an alias (`id<TAB>?<TAB>alias,alias` lines).
-pub(super) fn system_named(word: &str, tsv: &str) -> String {
-    if word.is_empty() {
-        return String::new();
+/// `<project>: <id>, <id> (also: <alias>=<id>, ...)`, or nothing for a project with no systems.
+fn systems_line(p: &str, systems: &[System]) -> String {
+    let ids: Vec<&str> = systems.iter().map(|s| s.id.as_str()).collect();
+    let aliases: Vec<String> = systems
+        .iter()
+        .flat_map(|s| s.aliases.iter().map(move |a| format!("{a}={}", s.id)))
+        .collect();
+    match (ids.is_empty(), aliases.is_empty()) {
+        (true, _) => String::new(),
+        (_, true) => format!("{p}: {}", ids.join(", ")),
+        _ => format!("{p}: {} (also: {})", ids.join(", "), aliases.join(", ")),
     }
-    let w = word.to_lowercase();
-    for line in tsv.lines() {
-        let cols: Vec<&str> = line.split('\t').collect();
-        let id = cols.first().copied().unwrap_or("");
-        if id.to_lowercase() == w
-            || cols
-                .get(2)
-                .is_some_and(|a| a.to_lowercase().split(',').any(|x| x == w))
-        {
-            return id.to_string();
-        }
-    }
-    String::new()
-}
-
-/// `<project>: <id>, <id> (also: <alias>=<id>, ...)`, or nothing for a list with no ids.
-fn systems_line(p: &str, tsv: &str) -> String {
-    let (mut ids, mut aliases) = (Vec::new(), Vec::new());
-    for line in tsv.lines() {
-        let cols: Vec<&str> = line.split('\t').collect();
-        ids.push(cols.first().copied().unwrap_or(""));
-        for a in cols
-            .get(2)
-            .copied()
-            .unwrap_or("")
-            .split(',')
-            .filter(|a| !a.is_empty())
-        {
-            aliases.push(format!("{a}={}", cols[0]));
-        }
-    }
-    if ids.iter().all(|i| i.is_empty()) {
-        return String::new();
-    }
-    let also = if aliases.is_empty() {
-        String::new()
-    } else {
-        format!(" (also: {})", aliases.join(", "))
-    };
-    format!("{p}: {}{also}", ids.join(", "))
 }
 
 /// The row's words without its checkbox and trailing id comment.
@@ -222,7 +189,7 @@ impl Pass {
         raw: &str,
         pick: (&str, &str, &str),
         epics: &[Epic],
-        tsv: &str,
+        systems: &[System],
     ) {
         let (p, lane) = at;
         let (sys, of, epic) = pick;
@@ -231,11 +198,11 @@ impl Pass {
         let mut cols = parsed.split('\t');
         let ty = cols.next().unwrap_or("-").to_string();
         let area = cols.next().filter(|a| *a != "-").unwrap_or("").to_string();
-        let own = system_named(&area, tsv);
+        let own = system_of(systems, &area).unwrap_or("").to_string();
         let sys = if !own.is_empty() {
             own
         } else {
-            let sys = system_named(sys, tsv);
+            let sys = system_of(systems, sys).unwrap_or("").to_string();
             let prefix = format!(
                 "{ty}{}:",
                 if area.is_empty() {
@@ -288,7 +255,13 @@ impl Pass {
     }
 
     /// One call names each row's system and epic; a `--dry-run` keeps the answers in the cache.
-    fn link_batch(&mut self, at: (&str, &str), batch: &[Value], epics: &[Epic], tsv: &str) -> i32 {
+    fn link_batch(
+        &mut self,
+        at: (&str, &str),
+        batch: &[Value],
+        epics: &[Epic],
+        systems: &[System],
+    ) -> i32 {
         let (p, lane) = at;
         let listing = batch
             .iter()
@@ -301,7 +274,7 @@ impl Pass {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        let systems = systems_line(p, tsv);
+        let listed = systems_line(p, systems);
         let features: Vec<&str> = epics
             .iter()
             .filter(|e| e.project == p && !e.line.to_lowercase().ends_with(" to standard"))
@@ -312,7 +285,7 @@ impl Pass {
             ("p", p),
             ("lane", lane),
             ("listing", listing.as_str()),
-            ("project_systems", systems.as_str()),
+            ("project_systems", listed.as_str()),
             ("feature_epics", &features.join("\n")),
         ];
         let answers = match self.ask("area.md", &vars, batch.len(), &label) {
@@ -336,7 +309,7 @@ impl Pass {
             if self.dry {
                 self.answer_put(&cache, &serde_json::json!({"owner": lane, "raw": raw, "system": sys, "of": of, "epic": epic}));
             }
-            self.link_row((p, lane), &raw, (&sys, &of, &epic), epics, tsv);
+            self.link_row((p, lane), &raw, (&sys, &of, &epic), epics, systems);
         }
         self.kept += seen[1..].iter().filter(|s| !**s).count() as u32;
         0
@@ -383,13 +356,13 @@ impl Pass {
             if p.is_empty() {
                 continue;
             }
-            let tsv = project_systems(&p);
-            if tsv.is_empty() {
+            let systems = standing::systems(standing::SYSTEMS_BIN, &p).unwrap_or_default();
+            if systems.is_empty() {
                 self.say(&format!("{p}: no system list, passed over"));
                 continue;
             }
             self.report_item(&p);
-            match self.link_project(&p, &rows, &epics, &tsv) {
+            match self.link_project(&p, &rows, &epics, &systems) {
                 Ok(f) => failed |= f,
                 Err(true) => return fleet::EX_TEMPFAIL,
                 Err(false) => failed = true,
@@ -408,7 +381,7 @@ impl Pass {
         p: &str,
         rows: &[Value],
         epics: &[Epic],
-        tsv: &str,
+        systems: &[System],
     ) -> Result<bool, bool> {
         let cache = self.link_cache(p);
         let before = self.failed;
@@ -425,7 +398,7 @@ impl Pass {
                 field(a, "raw"),
                 (field(a, "system"), field(a, "of"), field(a, "epic")),
                 epics,
-                tsv,
+                systems,
             );
         }
         let have: std::collections::HashSet<String> = kept
@@ -447,7 +420,7 @@ impl Pass {
             if self.answers_left(&cache, p, lane, mine.len()) {
                 continue;
             }
-            let (f, stop) = self.walk(&mine, |s, b| s.link_batch((p, lane), b, epics, tsv));
+            let (f, stop) = self.walk(&mine, |s, b| s.link_batch((p, lane), b, epics, systems));
             failed |= f;
             if stop {
                 return Err(true);
@@ -458,23 +431,6 @@ impl Pass {
     }
 }
 
-/// `project-stage-check <project> --list`: `id<TAB>?<TAB>alias,alias` per system, empty when
-/// the project has none or the tool is missing.
-fn project_systems(p: &str) -> String {
-    Command::new("project-stage-check")
-        .args([p, "--list"])
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .trim_end_matches('\n')
-                .to_string()
-        })
-        .unwrap_or_default()
-}
-
 /// A model's field with its control characters as spaces, one line.
 fn one_line(s: &str) -> String {
     s.chars()
@@ -482,31 +438,28 @@ fn one_line(s: &str) -> String {
         .collect()
 }
 
-#[allow(dead_code)]
-fn _path_used(_: &Path) {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
-    const TSV: &str = "menu\t-\tmenus,ui\nsave\t-\t";
-
-    #[test]
-    fn a_system_is_named_by_its_id_or_an_alias_in_any_case() {
-        assert_eq!(system_named("Menu", TSV), "menu");
-        assert_eq!(system_named("UI", TSV), "menu");
-        assert_eq!(system_named("nope", TSV), "");
-        assert_eq!(system_named("", TSV), "");
+    fn sys(id: &str, aliases: &[&str]) -> Vec<System> {
+        vec![System {
+            id: id.into(),
+            aliases: aliases.iter().map(|a| a.to_string()).collect(),
+        }]
     }
 
     #[test]
     fn the_systems_line_lists_ids_then_aliases() {
+        let mut l = sys("menu", &["menus", "ui"]);
+        l.extend(sys("save", &[]));
         assert_eq!(
-            systems_line("p", TSV),
+            systems_line("p", &l),
             "p: menu, save (also: menus=menu, ui=menu)"
         );
-        assert_eq!(systems_line("p", ""), "");
+        assert_eq!(systems_line("p", &sys("menu", &[])), "p: menu");
+        assert_eq!(systems_line("p", &[]), "");
     }
 
     #[test]
