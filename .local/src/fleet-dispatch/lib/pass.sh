@@ -417,9 +417,8 @@ kick_start() {
   fleet_hosts >/dev/null
   # The dispatch stage's hold (stage_held, stage-hold.sh) starts nothing, as cmd_run reads it.
   ! stage_held dispatch >/dev/null || { settle NOOP "kick: held (agent-hold dispatch), starting nothing"; return 0; }
-  # A PR's merge, close or red head is a wake of its own (schedules-sync): its parked session resumes here,
-  # within a kick, not at the next timed pass.
-  unpark_pr_waits; pass_mark "${KICK_ROUND:-}pr waits"
+  # A PR event wakes a kick (schedules-sync): a merged, closed or red PR's parked session resumes here, a green one starts its reap (greenreap.rs).
+  unpark_pr_waits; pass_mark "${KICK_ROUND:-}pr waits"; dispatch_store green-reap --bin "$SPLIT_BIN/fleet-dispatch"; pass_mark "${KICK_ROUND:-}green reap"
   # The gates (agent-queue gate --all, a board read) once a kick, in its first round (cmd_kick): a later round
   # starts queue items, which no gate read holds, and a read a round cost 1 to 8 s of each (ar-7539). A failed
   # read (GATES_FAILED) stays failed for the kick; only board-row paths read it, and a kick starts none.
