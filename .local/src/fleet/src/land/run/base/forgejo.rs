@@ -5,15 +5,13 @@
 
 use super::super::tests::{scripted, FJ_CHECKS as READ, HEAD};
 use super::super::{Gate, Land, Stop, EX_CONFLICT};
-use super::catchup::{ABORT, LOOSE, PUSH};
+use super::catchup::{ABORT, BEHIND, LOOSE, PUSH};
 use super::Up;
 use crate::test_util::calls::Script;
 
 const GREEN: &str =
     r#"[{"state":"SUCCESS","name":"checks / test","context":"checks / test","detailsUrl":""}]"#;
 const PENDING_RED: &str = r#"[{"state":"FAILURE","name":"checks / lint","context":"checks / lint","detailsUrl":""},{"state":"PENDING","name":"checks / test","context":"checks / test","detailsUrl":""}]"#;
-/// How far HEAD is behind the base, read once per catch-up after the fetch.
-const BEHIND: &str = "git rev-list --count HEAD..origin/main";
 /// The pre-check's "is the head behind" read: rc 0 is current, 1 behind.
 const AHEAD: &str = "git merge-base --is-ancestor origin/main HEAD";
 const TRIAL: &str = "git -C . merge-tree --write-tree HEAD origin/main";
