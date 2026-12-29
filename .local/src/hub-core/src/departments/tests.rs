@@ -288,7 +288,7 @@ fn a_reworded_requirement_keeps_its_department_and_a_wrong_dept_does_not_count()
     let _ = std::fs::remove_dir_all(&root);
 }
 #[test]
-fn the_ledger_feeds_marketing_and_raises_no_need_of_its_own() {
+fn the_ledger_feeds_marketing_and_a_review_waiting_a_week_turns_it_amber() {
     let root = tmp("ledger");
     let reg = registry(&root.join("mono"));
     let book = root.join("outbound/quiet");
@@ -347,7 +347,11 @@ fn the_ledger_feeds_marketing_and_raises_no_need_of_its_own() {
         );
     write(&(fresh + &stale));
     let m = marketing();
-    assert_eq!(m.cell, Cell::Ok, "no tool writes the ledger now, so it asks nothing");
+    assert_eq!(
+        m.cell,
+        Cell::Ok,
+        "no tool writes the ledger now, so it asks nothing"
+    );
     assert!(m.needs.is_empty());
     assert_eq!(m.outbound.len(), 3);
 
