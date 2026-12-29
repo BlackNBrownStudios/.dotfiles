@@ -601,6 +601,9 @@ trainee_killed() {
   ! grep -E 'run-t-(prov|time|int) redo' "$NOTES_FIXTURE/calls.log" || fail "an end outside the model was filed as a redo"
   assert_equal "$(agent-queue show t-prov --json | jq -r '[.state, .end_reason] | join(" ")')" 'queued provider'
   assert_equal "$(agent-queue show t-time --json | jq -r '[.state, .end_reason] | join(" ")')" 'queued timeout'
+  # A provider end stamps when the ladder run ended, which outlives the end_reason the next start clears (ar-11966); a timeout stamps nothing.
+  [ -n "$(agent-queue show t-prov --json | jq -r '.ladder_provider_end // empty')" ] || fail "a provider end left no ladder_provider_end stamp"
+  assert_equal "$(agent-queue show t-time --json | jq -r '.ladder_provider_end // ""')" ''
   # Negative control: the model finished its turn and left nothing, so that is the trainee's redo.
   grep -qx 'model-lane outcome run-t-stop redo --why paid:glm stopped with no diff and no .no-diff marker (session end: stopped) --cause reject' "$NOTES_FIXTURE/calls.log" || fail "a model that gave up is no redo"
   # --end takes an outside end only.

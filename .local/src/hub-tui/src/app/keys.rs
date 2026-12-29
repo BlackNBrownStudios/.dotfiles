@@ -239,7 +239,7 @@ impl App {
         took
     }
 
-    /// The action menu on the Flow selection: an item's from its state's flow.json actions (at
+    /// The action menu on the Flow selection: an item's from its state's pipeline actions (at
     /// `arm`'s confirm for `c`), a candidate's, or, on an inbox line or with the open inbox below
     /// nothing, the inbox's.
     fn open_menu(&mut self, arm: Option<&'static str>) {

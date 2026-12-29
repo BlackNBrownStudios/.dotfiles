@@ -20,15 +20,12 @@
 //!   pass's /proc snapshot at prefix S, or with `--wait J` a worker's wait), `live-wait --snap S --wait
 //!   J -- CWD CPID`; over transcript TX: `watched-gate [--cwd D] -- TX`; `self-wait -- PID`. A
 //!   transcript that is `-`, empty or unreadable reads no task and no wake.
-//! - A row's item reads, queue lines on stdin: `carried-by -- SID ANSWER ME`, `pr-owner --fields F --
-//!   CLONE XR PR OWN SID ME`; and `plan-facts --store S --cache C -- HOST SLUGS STARTED PLAN INPLAN` (the
-//!   row's plan, its counts, phases word and phase list, merged with a queued copy; `\x1f`-separated).
+//! - A row's item reads: `plan-facts --store S --cache C -- HOST SLUGS STARTED PLAN INPLAN` (the row's
+//!   plan, its counts, phases word and phase list, merged with a queued copy; `\x1f`-separated).
 //! - PR proof (proof): `pr-made-here -- DIR N BRANCH PRS TRANSCRIPT PLAN [OTHERS]` (exit 1 for no).
 //! - Over a pass, each taking `--cache C [--close-self SID]`:
 //!   - the run ledger reads (runs): `branch-runs -- DIR BRANCH` (exit 1 for a read that failed, 4 for a
 //!     ledger down), `gate-ci -- DIR BRANCH OID CI [JOBS [SHELL]]`;
-//!   - the PRs a session's items hold (own_prs), over the queue lines on stdin: `item-open-prs -- OWN`;
-//!   - the handed-on read (handed): `gated-row-owner -- ROW REPO PR`;
 //!   - the PR rows of a checkout (gitfacts): `pr-of-head -- DIR BRANCH [HEAD UP OWN]`;
 //!   - `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW` (health).
 //! - The rest read no pass: `phases-word -- PLAN INPLAN DONE TOTAL`, and over run ledger rows on stdin
@@ -38,10 +35,9 @@ use super::bucket::{self, Facts};
 use super::conf::Conf;
 use super::pass::Pass;
 use super::runs;
-use super::{collect, driver, gitfacts, handed, handoffs, health, items, own_prs, proof};
+use super::{collect, driver, gitfacts, health, items, proof};
 use super::{probes, tick, verbs, waits};
 use crate::call::{emit, front, need, Call};
-use crate::clock::now;
 use crate::hosts;
 use crate::json;
 use std::io::Write;
@@ -106,7 +102,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "phases-word" => facts_op(c),
         "pr-made-here" => proof_op(c),
-        "carried-by" | "pr-owner" | "plan-facts" => items_op(c),
+        "plan-facts" => items_op(c),
         "self-wait" => {
             only(c, &[])?;
             let [pid] = words(c)?;
@@ -129,7 +125,6 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "main-state" | "pr-stuck" | "activity" => with_conf(c, health_op),
         "collect" => with_conf(c, collect_op),
         "branch-runs" | "gate-ci" => with_conf(c, runs_op),
-        "item-open-prs" | "gated-row-owner" => with_conf(c, prs_op),
         "pr-of-head" => with_conf(c, gitfacts_op),
         op => Err(format!("no op {op}")),
     }
@@ -216,34 +211,9 @@ fn claim_of(c: &Call) -> Result<proof::Claim<'_>, String> {
     })
 }
 
-/// A row's item reads, the queue's lines on stdin for all but `plan-facts`.
+/// A row's item reads.
 fn items_op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
-        "carried-by" => {
-            only(c, &[])?;
-            let [sid, answer, me] = words(c)?;
-            emit(handoffs::carried_by(
-                &c.stdin_text()?,
-                sid,
-                answer,
-                me,
-                now(),
-            ));
-        }
-        "pr-owner" => {
-            only(c, &["--fields"])?;
-            let [clone, xr, pr, own, sid, me] = words(c)?;
-            let o = handed::Owner {
-                clone,
-                xr,
-                pr,
-                fields: need(c, "--fields")?,
-                own,
-                sid,
-                me,
-            };
-            handed::pr_owner(&c.stdin_text()?, &o).iter().for_each(emit);
-        }
         "plan-facts" => {
             only(c, &["--store", "--cache"])?;
             let home = crate::var("HOME");
@@ -349,25 +319,6 @@ fn runs_op(c: &Call, conf: &Conf) -> Result<i32, String> {
             between(c, 4, 6)?;
             let opt = |i: usize| c.words.get(i).map_or("-", String::as_str);
             emit(runs::gate_ci(&p, w(0), w(1), w(2), w(3), opt(4), opt(5)));
-        }
-        op => return Err(format!("no op {op}")),
-    }
-    Ok(0)
-}
-
-/// The PRs a session or its items hold, and whether they were handed on.
-fn prs_op(c: &Call, conf: &Conf) -> Result<i32, String> {
-    let p = pass_of(c, conf)?;
-    match c.op.as_str() {
-        "item-open-prs" => {
-            let [own] = words(c)?;
-            emit(own_prs::item_open_prs(&p, &c.stdin_text()?, own, now()));
-        }
-        "gated-row-owner" => {
-            let [row, repo, pr] = words(c)?;
-            handed::gated_row_owner(p.cache, p.gated_re, row, repo, pr)
-                .iter()
-                .for_each(emit);
         }
         op => return Err(format!("no op {op}")),
     }

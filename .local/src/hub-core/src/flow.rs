@@ -1,7 +1,7 @@
 //! The flow rail: where work sits between a captured thought and a landed PR, as the six main states
 //! (`inbox`, `agent backlog`, `up next`, `running`, `on a PR`, `done today`) with a link per stage
 //! between them (`intake`, `promote`, `dispatch`, `land`). Both come from the stage registry
-//! (`stage_switch::Stages`): a state with a `chip` in `flow.json` is a main state, in registry order,
+//! (`stage_switch::Stages`): a state with a `chip` in the pipeline is a main state, in registry order,
 //! and a state with none is a part of the state the first loop into it leaves (else the main state
 //! before it), said under it as `N <label>`. The Flow tab draws it on agent-web (`flow.js`) and the
 //! hub TUI (`flowline.rs`), and the bar's chain (`chain.rs`) counts each state from it, so no two
@@ -228,7 +228,7 @@ pub struct Move {
     pub path: String,
     /// The main state a loop feeds, for its link; None for an exit.
     pub to: Option<String>,
-    /// The arrow whose switch governs it (flow.json `governed_by`); None for a move no arrow owns.
+    /// The arrow whose switch governs it (pipeline `governed_by`); None for a move no arrow owns.
     pub switch: Option<String>,
     /// That arrow's hold stands.
     pub held: bool,
@@ -258,7 +258,7 @@ pub struct Node {
     pub table: Option<Target>,
     /// Why nothing can leave it.
     pub stop: Option<Shown>,
-    /// What the state is for, in a sentence (flow.json `states[].question`).
+    /// What the state is for, in a sentence (pipeline `states[].question`).
     pub question: Option<Shown>,
     /// The panel's lines: the ages against the limit, then what is particular to the state.
     pub facts: Vec<Fact>,
@@ -285,7 +285,7 @@ pub struct Link {
     pub path: String,
     /// Who moves work along it: what its hold stops.
     pub owner: String,
-    /// What goes through while it is held (flow.json `passes`), when anything does.
+    /// What goes through while it is held (pipeline `passes`), when anything does.
     pub passes: Option<Shown>,
     /// The snapshot's 24h moves; None reads `-`.
     pub count: Option<u64>,
@@ -303,7 +303,7 @@ pub struct Link {
     pub held: Option<HoldRow>,
     /// Past its bound: amber.
     pub hot: bool,
-    /// What the stage is for, in a sentence (flow.json `arrows[].question`).
+    /// What the stage is for, in a sentence (pipeline `arrows[].question`).
     pub question: Option<Shown>,
     pub facts: Vec<Fact>,
     pub problems_n: usize,
@@ -400,7 +400,7 @@ pub struct Rail {
     pub absent: bool,
     /// Why the stage registry or the holds could not be read, or that no state has a chip.
     pub stages_error: Option<Shown>,
-    /// The registry's actions on a row in each state (`flow.json` `actions`), by state id, which
+    /// The registry's actions on a row in each state (pipeline `actions`), by state id, which
     /// the Flow table's opened row draws. Every state with any, a part with no node too.
     pub actions: BTreeMap<String, Vec<String>>,
 }
@@ -608,7 +608,7 @@ fn moves_note(p: Option<&Pipeline>, has_moves: bool) -> Option<Shown> {
 /// state chip, or a move no state could seat.
 fn stages_error(stages: &Stages, unseated: Option<String>) -> Option<Shown> {
     let no_chip = (!stages.states.is_empty() && stages.states.iter().all(|s| s.chip.is_empty()))
-        .then(|| "no state in flow.json has a chip".to_string());
+        .then(|| "no state in the pipeline has a chip".to_string());
     (stages.error.clone()).or_else(|| no_chip.or(unseated).map(|e| Shown::note(&e)))
 }
 
@@ -1126,7 +1126,7 @@ impl Ctx<'_> {
     /// Where work piles up (ar-10157): the most items the newest pass held on one cause, on up
     /// next, or the in-flight step past its bound whose 24h out fell furthest below its in, so a
     /// day's ordinary growth is no pile; whichever is more items, a tie to the held cause, which
-    /// names its gate. Its owner is the `owner` of the arrow that drains the state (flow.json).
+    /// names its gate. Its owner is the `owner` of the arrow that drains the state (the pipeline).
     /// Amber, under a hold or a stop. None when no pass held an item and no step past its bound
     /// let out less than came in.
     /// `Bottleneck: up next, 9 held: hold. Owner: fleet-dispatch run, kick, start.`
@@ -1198,7 +1198,7 @@ impl Ctx<'_> {
                 });
             }
         }
-        (!unseated.is_empty()).then(|| format!("no from in flow.json: {}", unseated.join(", ")))
+        (!unseated.is_empty()).then(|| format!("no from in the pipeline: {}", unseated.join(", ")))
     }
 
     /// A link per stage: held while its hold stands, paused while a gate stopped its last pass.
@@ -1288,7 +1288,7 @@ impl Ctx<'_> {
     }
 }
 
-/// Each state's registry actions (`flow.json` `actions`), by state id; a state with none is left out.
+/// Each state's registry actions (pipeline `actions`), by state id; a state with none is left out.
 fn state_actions(stages: &Stages) -> BTreeMap<String, Vec<String>> {
     (stages.states.iter())
         .filter(|s| !s.actions.is_empty())

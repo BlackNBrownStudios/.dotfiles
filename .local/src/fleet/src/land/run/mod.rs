@@ -421,4 +421,14 @@ mod tests {
         l.policy = Some(base::policy_of(policy));
         l
     }
+
+    /// The SHA a scripted landing's checkout reads for HEAD (`Land::here`).
+    pub const CHECKOUT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    /// A held script for a scripted landing whose checkout's HEAD reads CHECKOUT; the test scripts every other call.
+    pub fn checkout() -> crate::test_util::calls::Script {
+        let s = crate::test_util::calls::Script::new();
+        s.ok("git rev-parse HEAD", CHECKOUT);
+        s
+    }
 }

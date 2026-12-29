@@ -676,7 +676,10 @@ mod tests {
     // A chain that could not be drawn says its whole error, cut only by the width.
     #[test]
     fn a_long_chain_error_is_drawn_whole() {
-        let why = format!("{}; flow.json has no chip", "queue read failed ".repeat(14));
+        let why = format!(
+            "{}; the pipeline has no chip",
+            "queue read failed ".repeat(14)
+        );
         let e = hub_core::display::Shown::note(&why);
         assert_ne!(e.text(), why, "the note cuts it");
         let c = hub_core::chain::Chain {
@@ -684,7 +687,7 @@ mod tests {
             ..Default::default()
         };
         let t = plain(&chain_lines(Some(&c), Palette { no_color: true }, 400)[0]);
-        assert!(t.ends_with("flow.json has no chip"), "{t}");
+        assert!(t.ends_with("the pipeline has no chip"), "{t}");
     }
 
     #[test]
