@@ -803,6 +803,32 @@ load 'common'
 
 # ar-7240: one door from board to queue. `agent-queue add --row` without --running queues nothing and names
 # this form, so a row is queued by its id through the same promote as the Board tab's Start (--raw).
+# ar-12064: ten items sat queued up to 11 days behind files other items changed, which the pass skipped and no reap returned.
+@test "promote leaves a row on its board while other work has a file it names, and a queued one goes back at a reap; it queues once the holder is gone (ar-12064)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 "- [ ] fix(game): edit lib/a.sh to drop x $T <!-- id:gm-1 -->"
+  row game agent gm-2 "- [ ] fix(game): edit lib/b.sh to drop x $T <!-- id:gm-2 -->"
+  task_item first '' queued game 'fix lib/a.sh'
+  promote_row() { run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --project game --profile bnb --agent --row "$1"; }
+  promote_row gm-1
+  assert_failure
+  assert_output --partial 'skip game: gm-1: waits on file lib/a.sh, which first changes'
+  assert_not_called 'ptask game --owner agent --exact start -- - [ ] fix(game): edit lib/a.sh'
+  # NEGATIVE CONTROL: a row that names another file.
+  promote_row gm-2
+  assert_success
+  # One queued before the check returns to its row; the item it waits on has no row, so that one stays.
+  agent-queue add --project game --slug late "edit lib/a.sh as well" >/dev/null
+  agent-queue set late row=game:gm-1 >/dev/null
+  run cmd_reap
+  assert_success
+  grep -qF 'reap: held item late returned to its board row (file lib/a.sh, which first changes)' "$FLEET_DISPATCH_JOURNAL" || fail "the blocked item was not returned"
+  [ -n "$(qitem queued first)" ] || fail "the item that has the file left the queue"
+  agent-queue drop first --why "not needed" >/dev/null
+  promote_row gm-1
+  assert_success
+}
+
 @test "promote --row queues a row by its id as --raw does; an id not on the board, or both forms, is refused" {
   project game beta "$SANDBOX/repos/game"
   row game agent 'tidy the loader' '- [ ] tidy the loader <!-- id:gm-1 -->'

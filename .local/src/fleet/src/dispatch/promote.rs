@@ -6,6 +6,7 @@
 //! promote-row [--tags T] [--task T] [--repeat 1] [--mode M] [--now 1] [--restart 1] [--hand 1] [--model M] [--type T] [--clear GATE]   stdin the pass's gates (load_gates' GATES_OUT) and \x1d when it read them, then the candidate; `<first queued item> US <what taking the epic did>`, then what promote says; exit 1, why on stderr, when nothing was promoted (fill.sh promote)
 
 use super::candidates::{latest, load_kinds, ruled, Gates};
+use super::locks::Locks;
 use super::op::Ops;
 use super::promote_tags::{
     add_tag, at_tag, bake_days, hashtags, push_tag, row_item_tags, row_task, title_of, with_brief,
@@ -498,6 +499,34 @@ fn past_start(r: &Row, board: Option<&Value>, rules: &Rules, now: bool) -> Optio
     Some(())
 }
 
+/// A row whose work changes a file another item has waits on its board: queued, it could not start and the
+/// reap would send it back (heldrows.rs, ar-12064). Only `start --now` takes one past it. A plan row is queued
+/// as its phases, whose own rows the reap reads.
+fn past_files(r: &Row, ask: &Ask, line: &str, board: Option<&Value>) -> Option<()> {
+    let (project, key) = (&r.project, &r.key);
+    let brief = feed::details(board.and_then(|b| feed::row_of(b, project, key)));
+    if ask.mode.is_empty() && crate::links_rules::row_plan(&brief).is_some() {
+        return Some(());
+    }
+    let task = with_brief(&ask.task, &brief);
+    let tags = row_item_tags(&ask.tags, line, &task);
+    let why = match Locks::default().wait(project, key, &task, &tags) {
+        Ok(None) => return Some(()),
+        Ok(Some(why)) => format!("waits on {why}"),
+        Err(why) => format!("its file locks could not be read ({why})"),
+    };
+    if ask.now {
+        sys::logline(&format!(
+            "human start past a file lock: {project} {key} {why}"
+        ));
+        return Some(());
+    }
+    skip(
+        project,
+        &format!("{key}: {why} (fleet-dispatch start --now takes it now)"),
+    )
+}
+
 /// The row claimed on its board, and its id: its start stamps one on a row with none. A row still without one
 /// (its project has no code) goes back, since nothing could join an item to it.
 fn claim(r: &Row, line: &str) -> Option<String> {
@@ -890,6 +919,7 @@ fn promote(r: &Row, ask: &Ask, rules: &Rules) -> Option<Took> {
     let feed = feed::feed_text();
     let board = feed.as_deref().and_then(json::parse);
     past_start(r, board.as_ref(), rules, ask.now)?;
+    past_files(r, ask, &line, board.as_ref())?;
     let (id, closed) = match again {
         Some((id, status)) => (id, Some(status)),
         None => (claim(r, &line)?, None),

@@ -508,7 +508,8 @@ item_pinned() {
 runnable() { runnable_read kept "$@"; }
 # runnable_held -> the queued items runnable leaves out, one JSON object a line, each with held: {gate, by}: gate live
 # (by: its live session), merge-queue (by: its PR, in its merge queue) or files (by: the item that holds a lock it names,
-# and lock: that key); live and merge-queue add say, the clause held_mark logs for each.
+# and lock: that key); live and merge-queue add say, the clause held_mark logs for each. One on files with a board row
+# leaves the queue at the next reap (heldrows.rs), so a files line that stays is an item with no row, or a red.
 runnable_held() { runnable_read held; }
 # runnable_read kept|held [--points] -- runnable's rule, once: kept lists what runnable lists, held the rest with why.
 runnable_read() {
