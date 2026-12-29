@@ -756,7 +756,7 @@ pub(super) struct Locks {
 impl Locks {
     fn read() -> Option<Line> {
         let active = sys::queue_items(&["list", "--json", "--state", "active"])?;
-        Some(Line::of(&active, &holders(&active), lists::age()?))
+        Some(Line::of(&active, &holders(&active), lists::aging_clock()?))
     }
 
     /// Why a row waits on a file, None when it does not: it names none another has, it starts before the

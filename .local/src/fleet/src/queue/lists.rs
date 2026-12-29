@@ -78,7 +78,7 @@ pub(super) fn env() -> Result<Env, i32> {
 }
 
 /// The aging clock a listing orders by, None when the env was refused.
-pub(crate) fn age() -> Option<super::order::Age> {
+pub(crate) fn aging_clock() -> Option<super::order::Age> {
     let env = env().ok()?;
     Some(super::order::Age {
         step: env.age_step.parse().ok()?,
