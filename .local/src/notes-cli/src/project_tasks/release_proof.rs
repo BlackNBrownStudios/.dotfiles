@@ -153,7 +153,7 @@ fn squash_commit(repo: &str, base: &str, pr: &str) -> Result<String> {
         .filter_map(|l| l.split_once(' '))
         .filter(|(_, subject)| subject.trim_end().ends_with(&tail))
         .map(|(sha, _)| sha.to_string())
-        .last()
+        .next_back()
         .with_context(|| {
             format!(
                 "pr:{n} has no squash commit on {base} in {repo}: pass --proof with commit:<sha>"
