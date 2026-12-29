@@ -118,4 +118,15 @@ setup() {
   assert_line 'agentctl: loaded 1 agent(s), 1 error(s)'
   [ -f "$TIMERS/agentctl-alpha.timer" ] && [ -f "$TIMERS/agentctl-beta.timer" ] && [ ! -f "$TIMERS/agentctl-gamma.timer" ]
   assert_not_called 'disable --now agentctl-beta.timer'
+  run "$AGENTCTL_BIN" reload --if-stale
+  assert_success
+  assert_output ''
+}
+
+@test "enable of a persistent runner starts it while an unrelated conf is invalid (ar-11414)" {
+  printf 'NAME=pers\nKIND=persistent\nLANE=maintain\nDESCRIPTION=\047persistent\047\nEFFECT=none\nCOMMAND=/bin/true\nENABLED=no\n' > "$AGENTCTL_CONF_DIR/pers.conf"
+  echo 'KIND=bogus' >> "$AGENTCTL_CONF_DIR/beta.conf"
+  run "$AGENTCTL_BIN" enable pers
+  assert_success
+  assert_called 'systemctl --user enable --now agentctl@pers.service'
 }
