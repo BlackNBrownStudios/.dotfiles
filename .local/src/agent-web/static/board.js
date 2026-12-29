@@ -195,7 +195,7 @@ function bLine(r, i) {
     `<td class="btitle"${r.depth ? ` style="--d:${r.depth}"` : ""}><div class="bt">${bWavePick(r, i)}${esc(shownFull(r.title))}</div>${sum}</td>` +
     `<td class="bepic">${epic}</td>` +
     `<td><span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span></td>` +
-    `<td>${r.state === "doing" ? "<b>doing</b>" : esc(r.state)}</td><td class="bwhen">${bDash(r.when)}</td>` +
+    `<td>${r.state === "doing" ? "<b>doing</b>" : esc(r.state_word)}</td><td class="bwhen">${bDash(r.when)}</td>` +
     `<td>${bDash(r.project)}</td><td>${esc(r.owner)}</td><td><code>${bDash(r.id)}</code></td><td class="n">${bDash(r.points)}</td></tr>`;
   return open ? line + `<tr class="bopen"><td colspan="${B_SPAN}">${bRow(r, i)}</td></tr>` : line;
 }
@@ -223,7 +223,7 @@ function bBody() {
   const parts = [esc(bst.feed.tiers || ""), waiting ? `${waiting} waiting in inboxes` : ""].filter(Boolean);
   const said = bst.msg ? (bst.bad ? errPanel(bst.msg, { id: "b-msg" }) : `<div class="cline muted" id="b-msg">${esc(bst.msg)}</div>`) : "";
   return said + (parts.length ? `<div class="muted qstats">${parts.join(" | ")}</div>` : "") +
-    errPanels((bst.feed.errors || []).map((e) => `no forecast or queue state: ${errText(e)}`)) +
+    errPanels((bst.feed.errors || []).map((e) => errText(e))) +
     (rows.length
       ? bEpics() && bEpicGap(t)
         ? errPanel(`The board feed has no ${bEpicGap(t)} column: restart agent-web to match this page.`, { card: true })
@@ -250,9 +250,9 @@ function bSaveDraft() {
 // agent's. hub-core's Row::actions decides the buttons, so the patched row offers what the
 // read one will.
 const B_PATCH = {
-  start: (x) => Object.assign(x, { state: "doing", actions: (x.actions || []).filter((a) => a !== "start") }),
+  start: (x) => Object.assign(x, { state: "doing", state_word: "doing", actions: (x.actions || []).filter((a) => a !== "start") }),
   lane: (x) => Object.assign(x, { owner: "agent", actions: (x.actions || []).filter((a) => a !== "lane") }),
-  done: (x) => Object.assign(x, { state: "done", actions: x.id ? ["reopen"] : [] }),
+  done: (x) => Object.assign(x, { state: "done", state_word: "done", actions: x.id ? ["reopen"] : [] }),
   priority: (x, b) => Object.assign(x, { priority: b.priority }),
 };
 // The keys a board write moves: the rows, the project cards' counts, the task list, Flow's backlog

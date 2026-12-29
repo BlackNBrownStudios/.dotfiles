@@ -9,7 +9,6 @@
 use super::items::LISTING;
 use crate::call::strs;
 use crate::{acct, ask, dispatch, queue};
-use std::process::{Command, Stdio};
 
 /// What a read came to: the verb's exit status and stdout.
 pub type Answer = (i32, String);
@@ -33,7 +32,6 @@ const READS: &[(&str, Read)] = &[
     ("dispatch_holds", |_| {
         (0, dispatch::ladder::provider_holds())
     }),
-    ("dispatch_room", |_| (0, dispatch::stats::room())),
     ("dispatch_verdicts", |_| match dispatch::verbs::verdicts() {
         Ok(lines) => (0, lines.iter().map(|l| format!("{l}\n")).collect()),
         Err(rc) => (rc, String::new()),
@@ -46,7 +44,6 @@ const READS: &[(&str, Read)] = &[
             None => (0, String::new()),
         },
     ),
-    ("dispatch_fill", |_| dispatch_fill()),
 ];
 
 #[cfg(test)]
@@ -75,19 +72,6 @@ fn queue_read(verb: &[&str], args: &[String]) -> Answer {
 /// core.sh queue_view: the queue's listing of `args`.
 fn queue_view(args: &[String]) -> Answer {
     queue_read(&LISTING, args)
-}
-
-/// The rows dispatch would start next. `fill` is still the bash entry's, run from this checkout.
-fn dispatch_fill() -> Answer {
-    let Ok(entry) = dispatch::verbs::bash_entry() else {
-        return (127, String::new());
-    };
-    crate::code_and_out(
-        Command::new(entry)
-            .args(["fill", "--dry-run", "--json"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()),
-    )
 }
 
 #[cfg(test)]

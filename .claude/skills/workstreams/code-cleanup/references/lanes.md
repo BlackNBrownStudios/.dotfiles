@@ -10,7 +10,7 @@ Per lane: where candidates come from, the proof a row needs, and what is not a f
 
 ## copies
 
-- Find: `shape-grow --stock [<dir>...]` for textual copies, then `stack-review` 3b for the same job in other words.
+- Find: `shape-grow --stock [<dir>...]` for textual copies and `shape-grow --bodies [<dir>]` for one body under two names, then `stack-review` 3b for the same job in other words.
 - Proof: a diff of the copies, saying whether they have drifted. A drifted copy is a bug: find which one is right before folding, and test that case.
 - Fix: every caller uses the one owner, and the other copies are deleted in the same PR. In dotfiles the owner is the fact's row in the Owners table (`~/.local/src/docs/fleet-states.md`).
 - Not a finding: look-alikes that change for different reasons.

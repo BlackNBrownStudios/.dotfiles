@@ -315,7 +315,6 @@ pub fn resume_prompt(
         }
     };
     let cause = match why {
-        "preempt" => "so an urgent queue item could take its run unit: its claude exited at the end of a turn".to_string(),
         "budget" => "at a budget checkpoint, its queue item past its budget: its claude exited at the end of a turn, and it now runs one more budget before the next".into(),
         "human" => "by the human (the hub's Park)".into(),
         "pr" => format!("waiting on {}: its claude exited while that PR's checks or merge were pending", ref_or("its PR")),
@@ -711,7 +710,6 @@ mod tests {
         );
         assert!(resume_prompt("human", "main", "alt", "idle", "", "")
             .contains("by the human (the hub's Park)"));
-        assert!(resume_prompt("preempt", "m", "a", "idle", "", "").contains("urgent queue item"));
         assert!(resume_prompt("budget", "m", "a", "idle", "", "").contains("budget checkpoint"));
     }
 

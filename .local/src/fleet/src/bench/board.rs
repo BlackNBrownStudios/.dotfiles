@@ -115,20 +115,6 @@ pub struct Reads {
     pub room: Value,
 }
 
-impl Reads {
-    /// The files board_reads writes: board.{feed,items,owned,doctor,room} in `dir`.
-    pub fn load(dir: &Path) -> Result<Reads, String> {
-        let f = |n: &str| first(&dir.join(format!("board.{n}")));
-        Ok(Reads {
-            feed: f("feed")?,
-            items: f("items")?,
-            owned: f("owned")?,
-            doctor: f("doctor")?,
-            room: f("room")?,
-        })
-    }
-}
-
 /// The counts of a set of rows (board_json's `counts`); `stale` is how many are doing with no
 /// item that owns them, none when the queue was unread.
 fn counts(

@@ -57,6 +57,10 @@ The rules:
    Rust lines per script line deleted. Covers every port PR, since rule 3 sees only the tool dirs of its `port` lines. A
    change that deletes no bash is no port and is not measured. Why: the parked ports repeated helpers and kept bash, and
    rule 3 did not see them (plan how-is-our-bash-misty-quasar, 2026-12-29).
+6. oversize: OVERSIZE, the bash files over 40 code lines that are not bootstrap with each one's code lines, may not
+   name a path it does not name at REV or raise a path's count, whatever the title; no list at REV skips the rule and
+   says so. Why: tests/integ/tree_scans.bats lets a listed file be as long as its count, so a path added or a count
+   raised would let bash grow; the list only shrinks (ar-11685).
 
 What retires each site left is the port plan's business (its phases), not this file's. --self-test runs
 the negative controls (self_test). Exit 0 clean, 1 on a finding, 2 on a usage or read error, a missing
@@ -97,6 +101,7 @@ STORE_SCOPE = (".local/src/", ".local/lib/", ".local/bin/")
 # A symlink (.local/bin/<tool> -> ../src/<tool>/<tool>) is counted at its target, not twice.
 FIX_TITLE = re.compile(r"^fix(?:\([^)]*\))?!?:")
 RATIO_CONF = ".config/port-ratchet/ratio.conf"
+OVERSIZE = "tests/bash-oversize.baseline"
 CASE = re.compile(r"^@test ", re.M)
 # The suite name of each tool; agentctl-session-outcomes keeps its own under session_outcomes.
 SUITES = {t.removeprefix("agentctl-").replace("-", "_"): t for t in TOOLS}
@@ -422,7 +427,8 @@ def self_test():
     lines it cut, never a bridge or a call outside its tree. Rule 3: Rust over the floor with no bash
     deleted fails where the same Rust with bash deleted, Rust under the floor, test code and a lowered
     ratio pass; over the bar, a change porting over it fails though the ratio falls; a change writing a
-    bad conf line fails, and a bad or missing conf at the base skips."""
+    bad conf line fails, and a bad or missing conf at the base skips. Rule 6: a path added to the oversize
+    list or a count raised fails, a dropped path or lowered count passes, and no list at the base skips."""
     import shutil
     import tempfile
     me = os.path.abspath(__file__)
@@ -541,12 +547,54 @@ def self_test():
         commit("bad conf")
         rc, out = run("--base", "HEAD")
         checks.append(("a bad ratio conf at the base skips rule 3, saying so", rc == 0 and "the ratio rule skipped" in out))
+        oversize_cases(put, run, against, commit, checks)
     finally:
         shutil.rmtree(d, ignore_errors=True)
     bad = [name for name, ok in checks if not ok]
     for name in bad:
         print(f"port-ratchet: self-test: {name}: NO (tests/lint-port-ratchet.py is broken)", file=sys.stderr)
     return 1 if bad else 0
+
+
+def oversize_paths(text):
+    """OVERSIZE's `<path> <count>` lines -> {path: count}; a line with no number counts as unbounded."""
+    out = {}
+    for ln in (text or "").splitlines():
+        w = ln.split()
+        if w and not ln.startswith("#"):
+            out[w[0]] = int(w[1]) if len(w) > 1 and w[1].isdigit() else float("inf")
+    return out
+
+
+def oversize_finding(root, base):
+    """(finding or None, skip note or None) for rule 6."""
+    was = read_at(root, OVERSIZE, base)
+    if was is None:
+        return None, f"no {OVERSIZE} at {base}, the oversize rule skipped"
+    now, then = oversize_paths(read_at(root, OVERSIZE)), oversize_paths(was)
+    grew = sorted(p for p, n in now.items() if n > then.get(p, -1))
+    if grew:
+        return (f"oversize: {OVERSIZE} gains or raises {', '.join(grew)}. The list only shrinks: "
+                "write the file in Rust, cut it to 40 code lines, or mark it bootstrap"), None
+    return None, None
+
+
+def oversize_cases(put, run, against, commit, checks):
+    """self_test's cases for rule 6."""
+    rc, out = run("--base", "HEAD")
+    checks.append(("no oversize list at the base skips rule 6, saying so", rc == 0 and "the oversize rule skipped" in out))
+    put(OVERSIZE, "# long files\n.local/bin/a 50\n.local/bin/b 60\n")
+    commit("list")
+    put(OVERSIZE, "# long files\n.local/bin/a 50\n.local/bin/b 60\n.local/bin/c 41\n")
+    rc, out = run("--base", "HEAD", "--title", "fix: x")
+    checks.append(("a path added to the oversize list fails, a fix too", rc == 1 and "raises .local/bin/c" in out))
+    put(OVERSIZE, "# long files\n.local/bin/a 51\n.local/bin/b 60\n")
+    rc, out = run("--base", "HEAD")
+    checks.append(("a count raised on the oversize list fails", rc == 1 and "raises .local/bin/a" in out))
+    put(OVERSIZE, "# long files\n.local/bin/a\n.local/bin/b 60\n")
+    checks.append(("a count dropped from a line fails", against() == 1))
+    put(OVERSIZE, "# long files, fewer\n.local/bin/b 55\n")
+    checks.append(("a path dropped or a count lowered passes", against() == 0))
 
 
 def storeop_tool(key):
@@ -633,6 +681,10 @@ def main():
         out.append(f"cases {t}: {rose} more bats case(s) than at {a.base}. Test it in Rust, beside the code; a case that proves the command line itself replaces one a Rust test covers")
     found, skipped = ratio_findings(root, a.base, files, now_c, then_c)
     out += found
+    if skipped:
+        print(f"port-ratchet: {skipped}")
+    found, skipped = oversize_finding(root, a.base)
+    out += [found] if found else []
     if skipped:
         print(f"port-ratchet: {skipped}")
     for line in out:

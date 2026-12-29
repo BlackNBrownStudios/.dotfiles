@@ -282,11 +282,12 @@ fn pr_ref(s: &str) -> Option<Option<String>> {
 /// only review ones, so an item requeued onto its PR and then held by a start gate never read the merge:
 /// ucp-4534 sat 6 days after unity-core-playground#3821 merged (ar-10522).
 fn queued_merged(jobs: usize, wait: &str, fields: &str) -> bool {
-    let todo: Vec<(String, Value)> = sys::queue_items(&["list", "--json", "--state", "queued"])
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(own_prs)
-        .collect();
+    let todo: Vec<(String, Value)> =
+        sys::queue_items(&["list", "--json", "--state", "queued,held"])
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(own_prs)
+            .collect();
     let mut busy = false;
     for (slug, it, line) in merged_lines(&todo, jobs, fields) {
         let w = if busy { "0" } else { wait };
