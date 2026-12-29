@@ -452,6 +452,17 @@ reads_here() {
   fleet_lease_here
 }
 
+# reap_here -- rc 0 on the fleet lease holder (fleet-lease held, as a hand verb reads it in lease_guard); rc 1 when another machine holds it and this call is no hop
+# (FLEET_DISPATCH_HOP), so the reap goes there; rc 2 when no machine can be named (lease_guard's rc 2) or the hop itself
+# finds the lease moved, which stays a failure rather than a second hop.
+reap_here() {
+  local rc=0 line
+  line=$(fleet-lease held 2>&1) && return 0 || rc=$?
+  [ "$rc" = 1 ] && [ -z "${FLEET_DISPATCH_HOP:-}" ] && return 1
+  say "reap: ${line#fleet-lease: }"
+  return 2
+}
+
 # holder_hop <verb> [args] -- run the verb on the fleet lease holder, one hop (fleet_host_run), with its rc;
 # 2 and a line when `holder` names none, or this machine (its own lapsed record, as fleet_tools_host reads one);
 # 2 and an `unreadable:` line when ssh to the holder fails (rc 255), naming the cause fleet_ssh_why reads
@@ -533,7 +544,10 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | pull-after | route) lease_guard "$1" && forge_ready || return 1 ;; starved | headroom | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
+    # reap by hand off the holder runs on the holder (one hop, holder_hop): the queue it settles is the fleet's, and a step
+    # run on the tools host, which need not hold the lease, failed on it (razer-laptop held it pinned, after-deploy-7260).
+    reap) reap_here || { [ $? = 1 ] || return 1; holder_hop "$@"; return; }; forge_ready || return 1 ;;
+    start | fill | pull-after | route) lease_guard "$1" && forge_ready || return 1 ;; starved | headroom | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
   esac
   case "${1:-}" in
     run)
