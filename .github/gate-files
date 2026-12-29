@@ -9,6 +9,7 @@
 .githooks/pre-commit
 # The pull request's fixed test set (tests.yml and agent-land --outage run it).
 tests/pr-files.sh
+tests/rust-changed.sh
 # The copy and shape gate (P1) and its tuning.
 .local/bin/shape-grow
 .config/shape-grow/*

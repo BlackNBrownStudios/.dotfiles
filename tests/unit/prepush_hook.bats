@@ -59,6 +59,7 @@ stubs() {
   stub tests/lint-files.sh 'printf "%s\n" a.sh b.sh'
   stub tests/lint.sh 'echo "lint $*" >>"$CALLS"'
   stub tests/rust-crates.sh 'printf "%s\n" .local/src/c1 .local/src/c2'
+  cp "$REPO/tests/rust-changed.sh" "$W/tests/"
   printf '.local/src/c2  .config/c2.conf\n' >"$W/tests/rust-inputs.txt"
   stub tests/rust.sh 'echo "rust CLIPPY=$CLIPPY RUST_TESTS=$RUST_TESTS $*" >>"$CALLS"'
   export CALLS
@@ -79,7 +80,7 @@ hook() { (cd "$W" && .githooks/pre-push </dev/null); }
   grep -q 'tests/docker.sh test-rust' "$WF"
   grep -q 'tests/lint.sh --only' "$HOOK"
   grep -q 'tests/rust.sh' "$HOOK"
-  grep -q 'tests/rust-crates.sh' "$HOOK"
+  grep -q 'tests/rust-changed.sh' "$HOOK"
   grep -q '\.local/bin/shape-grow --body ' "$WF"
   grep -q '\.local/bin/shape-grow --body - ' "$HOOK"
 }
@@ -317,7 +318,7 @@ realrepo() {
   mkrepo
   mkdir -p "$W/.local/src/tmux" "$W/.local/src/neg/src"
   mkdir -p "$W/tests/fixtures/settings"
-  for f in lint.sh cpus.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py lint-mktemp.py lint-dead-code.py lint-port-ratchet.py ratchet_git.py lint-old-names.py lint-layers.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json rust.sh rust-crates.sh rust-inputs.txt rust-toolchain; do
+  for f in lint.sh cpus.sh lint-files.sh lint-head.awk lint-bare-sleep.awk lint-policy-defaults.py lint-argjson.py lint-mktemp.py lint-dead-code.py lint-port-ratchet.py ratchet_git.py lint-old-names.py lint-layers.py rust_text.py doc_inventory.py fixtures/kblab-routes.tsv fixtures/settings/settings.json rust.sh rust-crates.sh rust-changed.sh rust-inputs.txt rust-toolchain; do
     cp "$REPO/tests/$f" "$W/tests/$f"
   done
   cp "$REPO/.shellcheckrc" "$W/"

@@ -124,19 +124,7 @@ if command -v agent-hold >/dev/null 2>&1; then
   load_holds=$(agent-hold list --kind load 2>/dev/null | cut -f1 | paste -sd, -)
 fi
 
-# crates_changed: each crate (tests/rust-crates.sh) whose directory or tests/rust-inputs.txt input the change names.
-crates_changed() {
-  local c prefixes all
-  all=$(tests/rust-crates.sh) && [ -r tests/rust-inputs.txt ] || return 1
-  while read -r c; do
-    prefixes=$(printf '%s/\n' "$c"; sed -n "s#^${c}[[:space:]]\{1,\}\([^[:space:]#]*\).*#\1#p" tests/rust-inputs.txt)
-    awk 'NR == FNR { p[++n] = $0; next } { for (i = 1; i <= n; i++) if (index($0, p[i]) == 1) f = 1 } END { exit !f }' \
-      <(printf '%s\n' "$prefixes") - <<<"$changed" && echo "$c"
-  done <<<"$all"
-  return 0
-}
-
-if picked=$(crates_changed); then
+if picked=$(tests/rust-changed.sh <<<"$changed"); then
   if [ -n "$picked" ]; then
     # The workspace builds in its git-ignored target/ (.local/src/target) in this worktree, never one
     # target shared by worktrees: cargo keys a crate's units by its path inside the checkout and calls them fresh by
@@ -175,7 +163,7 @@ if picked=$(crates_changed); then
     fi
   fi
 else
-  echo "pre-push: the changed crates cannot be listed (tests/rust-crates.sh, tests/rust-inputs.txt)" >&2
+  echo "pre-push: the changed crates cannot be listed (tests/rust-changed.sh)" >&2
   rc=1
 fi
 

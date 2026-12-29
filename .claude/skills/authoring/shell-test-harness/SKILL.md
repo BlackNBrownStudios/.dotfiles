@@ -163,7 +163,7 @@ Prefer the cheapest tier that can actually fail. The suite caught a real routing
 The suite's entry points, which CI calls and a human may run in their own terminal (an agent session pushes instead):
 
 ```bash
-make -C tests test-files FILES="$(tests/pr-files.sh unit origin/main)"   # the unit files the PR CI runs for this change
+make -C tests test-files FILES="$(tests/pr-files.sh unit origin/main | xargs)"   # the unit files the PR CI runs for this change
 make -C tests test-fast     # unit + integ, every file: the three-hourly schedule and a manual run run it
 make -C tests test-ui       # delegates to docker.sh; never invokes tmux on the host
 tests/docker.sh test-container   # everything, in the container
