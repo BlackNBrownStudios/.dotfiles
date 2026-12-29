@@ -459,11 +459,12 @@ fn at_hold(step: &str) -> Option<(String, &str)> {
     (!rest.is_empty()).then_some((at, rest))
 }
 
-/// Words that make a step prose, not a command line.
-const PROSE: [&str; 29] = [
-    "the", "a", "an", "and", "then", "shows", "show", "confirm", "confirms", "lists", "returns",
-    "during", "against", "once", "should", "is", "are", "its", "every", "when", "after", "before",
-    "until", "reads", "prints", "check", "verify", "it", "no",
+/// Words that make a step prose, not a command line. None is a subcommand a CLI takes (`flux check`, `git show`,
+/// `cosign verify` are commands): since the deploy-cmd gate refuses a prose step, a word here refuses a merge.
+const PROSE: [&str; 26] = [
+    "the", "a", "an", "and", "then", "shows", "confirm", "confirms", "lists", "returns", "during",
+    "against", "once", "should", "is", "are", "its", "every", "when", "after", "before", "until",
+    "reads", "prints", "it", "no",
 ];
 
 /// STEP is one shell command line, not prose: it parses as bash, its first word after any NAME=VALUE is a
@@ -492,7 +493,7 @@ fn not_cmd(step: &str) -> Option<String> {
     if let Some(w) = words.iter().find(|w| prose(w)) {
         return Some(format!("'{w}' reads as prose (quote it if the command needs it)"));
     }
-    (!runs(step, first)).then(|| format!("it does not parse as bash, or '{first}' is no program on PATH here"))
+    (!runs(step, first)).then(|| format!("it does not parse as bash, or '{first}' is no program on this host's PATH (name a repo script by its path)"))
 }
 
 /// Each `After deploy:` step of BODY is one command line, so it runs as a deploy-step job and never takes a session
@@ -519,9 +520,10 @@ pub fn deploy_cmds(body: &str) -> Result<usize, String> {
     ))
 }
 
-/// STEP parses as bash and FIRST is a program on PATH or a builtin, one bash asked both.
+/// STEP parses as bash and FIRST is a program on PATH or a builtin, one bash asked both. A FIRST with a `/` is a script
+/// of the repo's own checkout on the tools host, where deploy-step runs it, so only the parse is asked.
 fn runs(step: &str, first: &str) -> bool {
-    const ASK: &str = "bash -n -c \"$1\" 2>/dev/null && case $(type -t -- \"$2\") in file | builtin) ;; *) exit 1 ;; esac";
+    const ASK: &str = "bash -n -c \"$1\" 2>/dev/null && case $2 in */*) exit 0 ;; esac && case $(type -t -- \"$2\") in file | builtin) ;; *) exit 1 ;; esac";
     let mut ask = Command::new("bash");
     crate::output(ask.args(["-c", ASK, "_", step, first]).stdin(Stdio::null()))
         .is_ok_and(|o| o.status.success())
@@ -836,6 +838,8 @@ mod tests {
             "FOO=1 ls -la | grep -c ok",
             "ls \"the a\" 'is it' # check it",
             "cd .. && ls ./x.",
+            "git show HEAD",
+            "scripts/no-such-check-12004.sh --live",
         ] {
             assert!(is_cmd(s), "{s:?}");
         }
