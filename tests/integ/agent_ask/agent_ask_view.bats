@@ -207,6 +207,14 @@ outcomes_cli() {
   refute_output --partial 'it said'
   refute_output --partial 'telemetry'
   refute_line --partial 'only-a-title:'
+  # A registry that cannot be read (a sessions path linked to itself) is unknown, never ended.
+  mkdir -p "$HOME/.claude-x"; ln -s sessions "$HOME/.claude-x/sessions"
+  run env COLUMNS=200 "$AGENT_ASK" card "$id"
+  assert_success
+  assert_line 'from      claude sid-t (unknown)'
+  assert_output --partial 'if its session has ended (the running sessions cannot be read)'
+  refute_output --partial 'session gone'
+  rm "$HOME/.claude-x/sessions"
   # A session with no friction still gets the telemetry line from its row.
   mkdir -p "$HOME/.agent/outcomes/demo"; outcomes_cli
   printf '{"session_id":"sid-t","project":"demo","title":"t","updated":"x","updated_epoch":%d,"observed":"%s","prs":[],"prs_merged":0}\n' \

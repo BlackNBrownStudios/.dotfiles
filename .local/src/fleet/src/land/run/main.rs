@@ -163,8 +163,9 @@ impl Land {
             self.outage.line = recall.out.trim_end_matches('\n').into();
             println!("merge: #{} already MERGED, recording it", self.c.pr);
         } else {
-            self.before_merge()
-                .or_else(|stop| self.rerun_on_stop(stop))?;
+            let pre = self.before_merge();
+            self.restart_if_moved(&pre)?;
+            pre?;
             self.merge()?;
         }
         self.finish()

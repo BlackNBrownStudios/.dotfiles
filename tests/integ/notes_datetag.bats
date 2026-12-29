@@ -11,16 +11,9 @@
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
+  load '../helpers/notes_nvim'
   command -v nvim >/dev/null || skip "nvim not installed"
   REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
-  PLUGIN="$REPO_ROOT/.config/nvim/local-plugins/notes.nvim"
-}
-
-# Run a Lua chunk with notes.nvim on the runtimepath; it prints with io.stdout:write.
-lua_run() {
-  printf '%s\n' "$1" > "$BATS_TEST_TMPDIR/t.lua"
-  nvim --headless -u NONE -i NONE --cmd "set rtp^=$PLUGIN" \
-    -c "luafile $BATS_TEST_TMPDIR/t.lua" -c 'qa!' 2>&1
 }
 
 @test "stamp_focus dates bare open Focus tasks and nothing else" {

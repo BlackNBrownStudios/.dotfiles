@@ -119,7 +119,8 @@ stall_try_back() {
 # src/queue/addcheck.rs), but `set pr=` never does, so two items can park on one PR: ucp-486 and ucp-486-finish-landing
 # both named #2127 and each got an owner (2026-11-29, ar-6427). A land step of the PR (its title names it) owns it too:
 # it cannot carry it in pr:, and a blocked session files one to land its item's PR behind the blocker, so a lander here
-# would land around that hold (land-ar-9360-once-git-kblab-me-answers, ar-9523). A validate item reviews a PR it does
+# would land around that hold (land-ar-9360-once-git-kblab-me-answers, ar-9523); one queued behind a review of the PR
+# waits for its merge and owns nothing, else neither would move (ar-11105). A validate item reviews a PR it does
 # not own, and a bare pr: names no repo to match. A land step in review that holds no PR of its own (owner-check's
 # step column) and whose session is gone (session_live) owns nothing, so its parked item's second lander starts
 # (ar-9850: ar-8863's step sat in review with no pr: and held its land try 2). One owner-check per item replaces the
@@ -579,9 +580,8 @@ pr_owner_drop() { dispatch_store pr-owner-drop -- "$1" "${@:3}" <<<"$2"; }
 # parked partial with none left, all from the one list (partial_rest, fleet src/dispatch/locks.rs). Fails when there are none.
 partial_waits_on() { dispatch_store partial-waits <<<"$1"; }
 
-# partial_landed <item json> -> the PRs a partial has merged, space-joined; partial_left -> partial_waits_on's refs that list
-# leaves out, the part still to land (fleet src/dispatch/brief.rs).
-partial_landed() { dispatch_store partial-landed <<<"$1"; }
+# partial_left <item json> -> partial_waits_on's refs that the PRs a partial has merged leave out, the part still to land
+# (fleet src/dispatch/brief.rs).
 partial_left() { dispatch_store partial-left <<<"$1"; }
 
 # partial_said <item json> [rest] -> "<landed> merged as a partial" for reap's notes, rows and asks; with rest, the PRs still to land.
