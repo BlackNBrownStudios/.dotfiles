@@ -161,9 +161,10 @@ load 'fleet_dispatch_reap_pr'
   it=$(agent-queue show fix-crash --json)
   run eval 'pr_fj() { return 3; }; headless_land fix-crash "$it" o/game#12 "$h1"'
   assert_failure
-  # Land units started this second, more than the cores: the load reads idle, but they hold a core each (ar-11873).
-  local now; now=$(date +%s)
-  land_starts() { local i; for ((i = 0; i < $(nproc) * 2; i++)); do printf '%s ' "$now"; done; }
+  # Land units this reap started this second, more than the cores, which systemd does not list yet: the load reads idle,
+  # but they hold a core each (ar-11873).
+  local i; local -A LAND_STARTED=()
+  for ((i = 0; i < $(nproc) * 2; i++)); do LAND_STARTED[fleet-land-x$i.service]=$(date +%s); done
   run headless_land fix-crash "$(agent-queue show fix-crash --json)" o/game#12 "$h1"
   assert_success
   run grep -c "fix-crash: PR o/game#12 green at ${h1:0:12} waits for its headless agent-land, no lander: load .* plus .* it does not show yet of the .* started" "$FLEET_DISPATCH_JOURNAL"
@@ -171,27 +172,9 @@ load 'fleet_dispatch_reap_pr'
   assert_not_called '--unit fleet-land-fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .headless_land // "", .land_tries // ""] | join("|")')" "review||"
   # NEGATIVE CONTROL: with every gate open the same reap starts it; no flag of an earlier start in this reap holds it.
-  unset -f land_starts
+  unset LAND_STARTED
   run cmd_reap
   assert_output --partial "landing queue item fix-crash headless (PR o/game#12 green at ${h1:0:12}, unit fleet-land-fix-crash)"
-}
-
-@test "land_starts: each active or activating fleet-land unit's start, and this reap's starts systemd does not list yet" {
-  stub systemctl 'printf "Id=fleet-land-a.service\nActiveState=active\nActiveEnterTimestamp=@100\n\nId=fleet-land-b.service\nActiveState=inactive\nActiveEnterTimestamp=@200\n\nId=fleet-land-c.service\nActiveState=activating\nActiveEnterTimestamp=\n"'
-  local -A LAND_STARTED=([fleet-land-c.service]=150 [fleet-land-d.service]=160)
-  run land_starts
-  assert_output '100 150 160'
-  # An activating unit no reap of this shell started counts from now.
-  unset LAND_STARTED
-  EPOCHSECONDS=999 run land_starts
-  assert_output '100 999'
-  # NEGATIVE CONTROL: an inactive unit, and a show that fails, count nothing beyond this reap's own starts
-  stub systemctl 'exit 1'
-  run land_starts
-  assert_output ''
-  local -A LAND_STARTED=([fleet-land-d.service]=160)
-  run land_starts
-  assert_output '160'
 }
 
 # The validation of #5882 at cb6368d2: under this machine's load the PR waited with no lander, where a lander could

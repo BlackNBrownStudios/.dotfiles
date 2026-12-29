@@ -265,14 +265,14 @@ record_read() { dispatch_store chain-record --scratch "${SCRATCH:-}" --ingest "$
 load_read() {
   local log='' record=ok
   [ "$1" = pace-load ] || log=$(record_read) || record=unread
-  # --fresh: the starts no event records yet, a dry run's would-starts and `pend`. --lands: the headless lands
-  # running here (land_starts), which no event records and which hold a core as a start does.
+  # --fresh: the starts no event records yet, a dry run's would-starts and `pend`. --lands: the headless land units
+  # this reap started (LAND_STARTED, headless_land), counted until systemd lists them (load.rs land_epochs).
   local pend=${START_PENDING:-0}   # mechanism: the picks of a start_items round not yet launched, a count
   pend=$(( pend + ${LAUNCHING_N:-0} ))   # mechanism: a kick serve's launches still running (kick_serve), a count
   dispatch_store "$1" --cores "$2" --record "$record" --max "$MAX_LOAD" \
     --settle-min "$WAKE_SETTLE_MIN" --loadavg "$DISPATCH_LOADAVG" --proc-stat "$DISPATCH_PROC_STAT" \
     --cpus "$DISPATCH_CPUS_ALLOWED" --all-cpus "$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc --all)" --samples "$DISPATCH_CPU_SAMPLES" \
-    --fresh "$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + pend ))" --lands "$(land_starts)" <<<"$log"
+    --fresh "$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + pend ))" --lands "$(for u in ${LAND_STARTED[@]+"${!LAND_STARTED[@]}"}; do printf '%s=%s ' "$u" "${LAND_STARTED[$u]}"; done)" <<<"$log"
 }
 pending_load() { load_read pending-load "${1:-$(pace_cores)}"; }   # [<cores>] -> "<starts> <cores>" the reading does not show yet
 pace_load() { load_read pace-load "$1"; }   # <cores> -> "<load> <load1> <busy> <load15>", the load this machine's pace judges

@@ -391,7 +391,7 @@ own_parked_pr() {
 # settle_partial's), a forge pr_fj cannot read, and when the stamp or the unit's start fails (no user manager). The
 # stamp goes first, so a started unit always has one and the bound holds. A start is gated as a session's is: none
 # under the dispatch hold or this machine's own load (machine_why: agent-land's overlay_gate runs bats here). Each
-# live land unit counts in that load as a session start does until the load shows it (land_starts), so a backlog of
+# live land unit counts in that load as a session start does until the load shows it (load.rs land_epochs), so a backlog of
 # green PRs (11 on 2026-11-12) starts as many as the load has room for, never all at once; one a pass left six green
 # PRs unlanded for hours with passes 15 to 30 minutes apart (ar-11873). Held, it returns 0 and says why: the PR stays
 # parked with no lander, and the next pass or green wake (kick_reap) asks again. Under this machine's load with a fleet worker open (remote_open), it returns 1 with no stamp instead, so
@@ -445,26 +445,6 @@ dispatch_land() {
   shift
   [ "$unit" = - ] || run=(systemd-run --user --unit "$unit" --collect --quiet -p WorkingDirectory=/ "--setenv=PATH=$PATH" --)
   "${run[@]}" agent-land "$@"
-}
-
-# land_starts -> the start epochs of the headless land units (dispatch_land's fleet-land-*) on this machine, space-
-# separated, for the load gate (load_read --lands): agent-land runs no session, so no start event counts it. A unit
-# active or still activating counts, at its start time or, before systemd has one, now; a unit this reap started
-# (LAND_STARTED, headless_land) that systemd does not list yet counts at its start, so the bound never waits on
-# systemd's timing. A show that fails counts this reap's own starts alone.
-land_starts() {
-  local u own=''
-  for u in ${LAND_STARTED[@]+"${!LAND_STARTED[@]}"}; do own+="$u=${LAND_STARTED[$u]} "; done
-  { systemctl --user show 'fleet-land-*' -p Id,ActiveState,ActiveEnterTimestamp --timestamp=unix 2>/dev/null; echo; } |
-    awk -F'=@?' -v own="$own" -v now="${EPOCHSECONDS:-$(date +%s)}" '
-      function flush() {
-        if (id != "" && (st == "active" || st == "activating")) { out = out sep (ts ~ /^[0-9]+$/ ? ts : (id in mine ? mine[id] : now)); sep = " "; seen[id] = 1 }
-        id = st = ts = ""
-      }
-      BEGIN { n = split(own, o, " "); for (k = 1; k <= n; k++) { split(o[k], p, "="); mine[p[1]] = p[2] } }
-      $0 == "" { flush(); next }
-      $1 == "Id" { id = $2 } $1 == "ActiveState" { st = $2 } $1 == "ActiveEnterTimestamp" { ts = $2 }
-      END { flush(); for (k in mine) if (!(k in seen)) { out = out sep mine[k]; sep = " " } printf "%s", out }'
 }
 
 # adopt_due -- a watch of ADOPT_WATCHES (agent-queue store adopt-watches, fleet src/queue/redclose.rs) reads TRIP and has probed since the last adoption ($DIR/adopt-prs).
