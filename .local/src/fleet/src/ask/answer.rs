@@ -354,18 +354,18 @@ pub(crate) fn review(env: &Env, file: &Path, text: &str, place: &str) {
     }
 }
 
-/// What closed the ask: its routed sheet row, or the board row it waits on, as `(answer, by, note,
-/// said)`; an error when it waits on no row, was cancelled after it was routed, or the row still
-/// stands.
+/// What closed the ask: its routed sheet row, or the board row it waits on ticked done, as
+/// `(answer, by, note, said)`; an error when it waits on no row, was cancelled after it was
+/// routed, the routed row still stands, or the waited row is not found done (a drop is no proof).
 fn release_proof(
     ask: &Ask,
     id: &str,
     notes: &Path,
 ) -> Result<(String, String, String, String), (i32, String)> {
-    use agent_core::sheet_rows::{ask_row_open, board_row_open};
+    use agent_core::sheet_rows::{ask_row_open, board_row_done};
     if let Some((row, opt)) = ask.row_wait() {
-        if route::on_sheets_at(notes, row, board_row_open) {
-            return Err((EX_MISSING, format!("agent-ask: row {row} is still open (or the sheets could not be read); closing it answers {id} {opt}")));
+        if !board_row_done(notes, row) {
+            return Err((EX_MISSING, format!("agent-ask: row {row} is not found ticked done (open, dropped, or unread); closing it done answers {id} {opt}")));
         }
         return Ok((
             opt.to_string(),

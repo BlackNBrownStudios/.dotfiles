@@ -1400,8 +1400,8 @@ mod tests {
     }
 
     /// F465ZV's shape (ar-12069): an ask whose option waits on board row ar-8847 is answered that
-    /// option, once, by the due pass after the row closes; never while it stands or the sheets are
-    /// unreadable, and never over the human's own answer.
+    /// option, once, by the due pass after the row is ticked done; never while it stands, when it
+    /// was dropped or the sheets are unreadable, and never over the human's own answer.
     #[test]
     fn closing_the_row_an_ask_waits_on_answers_its_waiting_option_once() {
         use crate::test_util::{write, Scratch};
@@ -1409,7 +1409,7 @@ mod tests {
         let notes = s.0.join("notes");
         let sheet = notes.join("lab/projects/current/agent-runtime/README.md");
         let row = |mark: &str| {
-            format!("- [{mark}] run(deploy): run the deploy-key script #owner/human <!-- id:ar-8847 -->\n")
+            format!("- [{mark}] run(deploy): run the deploy-key script #owner/human <!-- id:ar-8847{} -->\n", if mark == "x" { " done:2026-12-22" } else { "" })
         };
         write(&sheet, &row(" "));
         let ask = |id: &str, status: &str| {
@@ -1425,7 +1425,10 @@ mod tests {
         // The row stands: nothing is answered.
         settle_released_at(&env, &notes);
         assert_eq!(read("F4").get("status"), "pending");
-        // Sheets that cannot be read are no closed row.
+        // A row dropped, or sheets that cannot be read, are no proof the step was done.
+        write(&sheet, "- [x] run(deploy): run the deploy-key script <!-- id:ar-8847 dropped: not needed -->\n");
+        settle_released_at(&env, &notes);
+        assert_eq!(read("F4").get("status"), "pending");
         write(&sheet, &row("x"));
         settle_released_at(&env, &s.0.join("gone"));
         assert_eq!(read("F4").get("status"), "pending");

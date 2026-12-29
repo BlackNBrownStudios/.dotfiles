@@ -882,9 +882,16 @@ fn body(env: &Env, p: &Post, id: &str) -> String {
     rows.iter().map(|(k, v)| format!("{k}: {v}\n")).collect()
 }
 
-/// The board row the ask waits on and the option it answers: the one option whose note names one
-/// open board row (`<code>-<n>`, not the ask's own task row), as "land once you add the key (row
-/// ar-8847)" does. The row's close answers that option (`settle_released`), so the ask never
+/// Whether an option's note says it waits: one of after, once, until, when, as a whole word.
+fn says_a_wait(note: &str) -> bool {
+    note.to_lowercase()
+        .split(|c: char| !c.is_ascii_lowercase())
+        .any(|w| matches!(w, "after" | "once" | "until" | "when"))
+}
+
+/// The board row the ask waits on and the option it answers: the one option whose note says a
+/// wait and names one open board row (`<code>-<n>`, not the ask's own task row), as "land after
+/// you run the deploy-key script (row ar-8847)" does; a note that only mentions a row links none. The row's close answers that option (`settle_released`), so the ask never
 /// outlives the step it waited on (F465ZV stayed open 7 days after ar-8847 was done, ar-12069).
 /// None when no option, or more than one, names an open row, or the sheets cannot be read.
 fn row_wait(codes: &[String], notes: &Path, p: &Post, task: &str) -> Option<(String, String)> {
@@ -894,6 +901,7 @@ fn row_wait(codes: &[String], notes: &Path, p: &Post, task: &str) -> Option<(Str
     let mut hits = asks::pipe_fields(&p.options)
         .into_iter()
         .zip(asks::pipe_fields(&p.option_notes))
+        .filter(|(_, note)| says_a_wait(note))
         .filter_map(|(opt, note)| {
             let mut rows = due::rows_named(codes, note);
             rows.retain(|r| r != task && agent_core::sheet_rows::board_row_open(notes, r));
@@ -1196,6 +1204,8 @@ mod tests {
         );
         // Negative controls: the row closed, the asker's own task row, two options on rows, one note
         // naming two rows, no tracker codes, unreadable sheets.
+        let mention = post("land|close", "land #67|close #67, tracked in ar-8847");
+        assert_eq!(row_wait(&codes, &s.0, &mention, ""), None);
         let own = post("go|stop", "go once ar-5 is done|stop");
         assert_eq!(row_wait(&codes, &s.0, &own, "ar-5"), None);
         let two = post("a|b", "a after ar-8847|b after ar-5");

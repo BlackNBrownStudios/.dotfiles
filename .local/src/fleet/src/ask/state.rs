@@ -133,6 +133,9 @@ const CLOSE_KEYS: &[&str] = &[
     "closed_reason",
     "closed_by",
     "routed_cancelled",
+    // A restored ask is the human's to reconsider: no closed row answers it behind them.
+    "waits_row",
+    "waits_option",
 ];
 
 /// `restore <id>`: a dropped (cancelled) ask back to pending, its close stamps gone, in one locked
