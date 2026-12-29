@@ -35,6 +35,7 @@ pub mod live;
 pub mod merges;
 pub mod models;
 pub mod native;
+pub mod landed_named;
 pub mod notes;
 pub mod oldest_request;
 pub mod orphans;

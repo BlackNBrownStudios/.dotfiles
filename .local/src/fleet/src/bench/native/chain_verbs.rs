@@ -231,6 +231,7 @@ fn notes(t: i64, cache: &Cache) -> i32 {
         }
     }
     add("--oldest", &oldest_requested(t, cache));
+    add("--landed", &landed_note(cache));
     add(
         "--links",
         &super::board_links::read(t, cache).unwrap_or_default(),
@@ -286,6 +287,23 @@ fn stores_behind(cache: &Cache) -> String {
     } else {
         String::new()
     }
+}
+
+/// The line naming each landed_unverified epic with its last verify check and open ask (bench/landed.rs);
+/// nothing when none landed or the board, the queue or the asks cannot be read.
+fn landed_note(cache: &Cache) -> String {
+    let read = |var: &str| {
+        let (rc, text) = cache.read(&io::words(&conf::get(var)));
+        (rc == 0).then_some(text)
+    };
+    let (Some(epics), Some(items), Some(asks)) = (
+        chain_run::landed_named(cache),
+        read("BENCH_ALL_ITEMS_CMD").and_then(|t| board::values_in(&t, "items").ok()),
+        read("BENCH_ASKS_ALL_CMD"),
+    ) else {
+        return String::new();
+    };
+    crate::bench::landed_named::line(&epics, &items, &asks).unwrap_or_default()
 }
 
 /// The oldest open #requested agent row, the row behind requested_unstarted_h; nothing when there is

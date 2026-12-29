@@ -43,7 +43,7 @@ struct Epic<'a> {
     title: &'a str,
 }
 
-/// The ask's id once posted. None while the last check is active or was returned to its row by hand (a
+/// The ask's id once posted. None while the last check is active (a
 /// check is still owed), or once any ask, answered or closed, asked it at this done count: the question's
 /// head is the key, so it asks once a landing round. An ask that could not be filed is said; the next
 /// pass tries again.
@@ -96,10 +96,10 @@ fn spent_ask(e: &Epic, last: &Value) -> Option<String> {
     }
 }
 
-/// The last check closed: done, and not handed back to its row (status cancelled, end returned).
+/// The last check closed: done, however it ended. A hand return counts: reconcile_epics re-queues a
+/// returned check while a try is left (epic_verify_slug), so one that reaches here has none left.
 fn closed(it: &Value) -> bool {
     key_text(it, "state") == "done"
-        && !(key_text(it, "status") == "cancelled" && key_text(it, "end_reason") == "returned")
 }
 
 fn key(e: &Epic) -> String {
@@ -156,7 +156,7 @@ mod tests {
         assert!(closed(&v(
             r#"{"state":"done","status":"cancelled","end_reason":"dropped"}"#
         )));
-        assert!(!closed(&v(
+        assert!(closed(&v(
             r#"{"state":"done","status":"cancelled","end_reason":"returned"}"#
         )));
         assert!(!closed(&v(r#"{"state":"running"}"#)));
