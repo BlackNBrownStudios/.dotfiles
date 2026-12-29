@@ -43,6 +43,24 @@ fn named(words: &str) -> (String, Option<String>) {
     (name.replace('\t', " "), row)
 }
 
+/// Where plan file `file` is now, the one lookup of a plan by a path written down earlier (a queue item's
+/// `plan:`, a session row, a stub): `file` while it is there, else `_archive/_live/<name>` of the store
+/// its directory is in, where archive-stale-plans.sh moves a finished plan, else `file` as given.
+/// `~/.claude/plans` links to the store's `_live`, so its directory is read through links.
+pub fn locate(file: &str) -> String {
+    let p = Path::new(file);
+    let archived = || {
+        let dir = std::fs::canonicalize(p.parent()?).ok()?;
+        let a = dir.parent()?.join("_archive/_live").join(p.file_name()?);
+        a.is_file().then(|| a.to_string_lossy().into_owned())
+    };
+    match p.is_file() {
+        true => None,
+        false => archived(),
+    }
+    .unwrap_or_else(|| file.to_string())
+}
+
 /// The file's text, or nothing for a path that is not a file. Bytes that are not UTF-8 read as
 /// U+FFFD, as jq reads them.
 pub(crate) fn read(file: &str) -> Option<String> {
@@ -393,6 +411,7 @@ pub fn pointer(file: &str, home: &str) -> Option<(String, u64)> {
         Some(r) => format!("{home}{r}"),
         None => path.to_string(),
     };
+    let path = locate(&path);
     if !Path::new(&path).is_file() {
         return None;
     }
@@ -844,9 +863,10 @@ pub fn rows_due(file: &str) -> Result<Vec<String>, i32> {
     Ok(ids)
 }
 
-/// The canonical plan a pointer stub names (pointer), else `file` itself: `open` and the closerows reads judge a stub as the plan it names.
+/// The canonical plan a pointer stub names (pointer), else `file` itself, each where it is now (`locate`): `open` and the closerows reads judge a stub as the plan it names.
 pub fn canon(file: &str, home: &str) -> String {
-    pointer(file, home).map_or_else(|| file.to_string(), |(c, _)| c)
+    let f = locate(file);
+    pointer(&f, home).map_or(f, |(c, _)| c)
 }
 
 /// plan_open: the plan is live work: a file (a pointer stub is judged as the plan it names), not
@@ -874,6 +894,52 @@ pub fn open(file: &str, home: &str) -> bool {
 mod tests {
     use super::*;
     use crate::test_util::{write, Scratch};
+
+    #[test]
+    fn a_plan_the_archiver_moved_is_found_from_every_path_it_had() {
+        let s = Scratch::new("plans-locate");
+        let at = |r: &str| s.0.join(r).to_string_lossy().into_owned();
+        for d in [
+            "plans/_live",
+            "plans/_archive/_live",
+            "plans/dotfiles",
+            ".claude",
+        ] {
+            std::fs::create_dir_all(at(d)).unwrap();
+        }
+        std::os::unix::fs::symlink(at("plans/_live"), at(".claude/plans")).unwrap();
+        std::fs::write(at("plans/_archive/_live/old.md"), "# Old\nrows: ar-7\n").unwrap();
+        std::fs::write(at("plans/_live/new.md"), "# New\n").unwrap();
+        let old = std::fs::canonicalize(at("plans/_archive/_live/old.md")).unwrap();
+        for was in [
+            "plans/_live/old.md",
+            ".claude/plans/old.md",
+            "plans/dotfiles/old.md",
+        ] {
+            assert_eq!(Path::new(&locate(&at(was))), old, "{was}");
+            assert_eq!(Path::new(&canon(&at(was), "/nowhere")), old, "{was}");
+        }
+        // one that is there, one that is nowhere, and one in no store stay as given
+        std::fs::write(at("plans/_archive/_live/new.md"), "# Older twin\n").unwrap();
+        for same in [
+            at("plans/_live/new.md"),
+            at("plans/_live/none.md"),
+            "/nonexistent/p.md".into(),
+            "-".into(),
+        ] {
+            assert_eq!(locate(&same), same);
+        }
+        // a stub still in _live follows its plan into the archive
+        std::fs::write(
+            at("plans/_live/stub.md"),
+            format!("# s\nPhase 2 of {}: x\n", at("plans/_live/old.md")),
+        )
+        .unwrap();
+        assert_eq!(
+            Path::new(&canon(&at("plans/_live/stub.md"), "/nowhere")),
+            old
+        );
+    }
 
     fn plan(s: &Scratch, name: &str, body: &str) -> String {
         let p = s.0.join(name);

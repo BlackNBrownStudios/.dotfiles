@@ -48,6 +48,18 @@ MD
   refute_output --partial 'stale copy'
 }
 
+@test "a plan the archiver moved to _archive/_live is still found, and a _live twin wins over it (ar-12059)" {
+  mkdir -p "$P/_archive/_live"
+  printf '# Lobby matchmaking rewrite\n' > "$P/_archive/_live/finished-otter.md"
+  printf '# An older twin about kubernetes\n' > "$P/_archive/_live/ar-1.md"
+  run "$SUBJECT" plans lobby matchmaking
+  assert_success
+  assert_output --partial '~/.agent/plans/_archive/_live/finished-otter.md'
+  run "$SUBJECT" plans kubernetes twin
+  assert_success
+  refute_output --partial 'older twin'
+}
+
 @test "a plan with Results says so, and an unrelated topic finds no plan" {
   run "$SUBJECT" plans dotfiles runner queueing
   assert_success

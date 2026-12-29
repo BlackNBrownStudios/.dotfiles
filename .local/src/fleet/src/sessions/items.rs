@@ -301,7 +301,7 @@ fn canonical_plan(f: String, home: &str, store: &str) -> String {
         return f;
     }
     let b = f.rsplit('/').next().unwrap_or("");
-    let live = format!("{store}/_live/{b}");
+    let live = plans::locate(&format!("{store}/_live/{b}"));
     let c = if Path::new(&live).is_file() {
         Some(live)
     } else {
@@ -387,7 +387,7 @@ fn merged(list: &[Value], copy: &[Value]) -> Option<Vec<Value>> {
 }
 
 /// A row's plan facts, `\x1f` between them: its plan (`row_plan` for a row on this machine, HOST
-/// `-`, else PLAN), done, total, next phase, the PHASES cell, the plan its list is read from and
+/// `-`, else PLAN) where it is now (`plans::locate`), done, total, next phase, the PHASES cell, the plan its list is read from and
 /// that list (plan_phase_list's JSON). A copy of a queued plan under another file name with a
 /// phase open reads as that plan (`copy_of`): the items name it and record its phases.
 pub fn plan_facts(w: [&str; 5], home: &str, store: &str, cache: &Path) -> String {
@@ -397,6 +397,7 @@ pub fn plan_facts(w: [&str; 5], home: &str, store: &str, cache: &Path) -> String
         "-" => row_plan(slugs, started, fallback, home, store),
         _ => planf.to_string(),
     };
+    let plan = plans::locate(&plan);
     let [mut done, mut total, mut next] = plans::counts(&plan);
     let mut phases = health::phases_word(&plan, inplan, &done, &total);
     let mut list = plans::phase_list(&plan);
@@ -697,6 +698,18 @@ mod tests {
         let w = ["lab", "-", "-", &plan.to_string_lossy(), "0"];
         let out = plan_facts(w, "/nohome", "/nostore", cache);
         out.split('\x1f').map(String::from).collect()
+    }
+
+    #[test]
+    fn plan_facts_reads_a_finished_plan_the_archiver_moved() {
+        let s = Scratch::new("items-plan-archived");
+        let at = fs::canonicalize(&s.0).unwrap().join("_archive/_live/a.md");
+        fs::create_dir_all(s.0.join("_live")).unwrap();
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        crate::test_util::write(&at, "# P\n\n## Phases\n- [x] P1 one\n- [x] P2 two\n");
+        let facts = facts_of(&s.0.join("_live/a.md"), &s.0.join("c"));
+        assert_eq!(facts[..3], [at.to_string_lossy().as_ref(), "2", "2"]);
+        assert_eq!(facts[4], "2/2");
     }
 
     #[test]
