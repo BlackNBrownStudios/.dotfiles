@@ -192,8 +192,9 @@ EOS
   assert_failure 1
   assert_output --partial 'deploy-step: FAILED: the check run exited 2 on state, so nothing was applied'
   log="$AGENTCTL_INBOX/after-merge-abc-42-x-r.log"
+  stdout=$output
   for secret in context-s3cret old-s3cret new-s3cret; do
-    refute_output --partial "$secret"
+    [[ "$stdout" != *"$secret"* ]] || fail "$secret reached stdout: $stdout"
     run grep -c "$secret" "$log"
     assert_output 0
   done
