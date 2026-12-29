@@ -434,6 +434,10 @@ fn answer(cmd: &Command, got: std::io::Result<std::process::Output>) -> (i32, St
 /// CMD fed TEXT on stdin: as [`run`]. A program that answers before it reads all of TEXT closes the pipe, and its
 /// exit is the answer.
 pub fn piped(cmd: &mut Command, text: &str) -> (i32, String, String) {
+    #[cfg(test)]
+    if let Some(o) = crate::test_util::calls::output(cmd) {
+        return answer(cmd, Ok(o));
+    }
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

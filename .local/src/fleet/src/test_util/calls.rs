@@ -1,7 +1,7 @@
 //! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
-//! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op) and agent-land's git reads of
-//! the checkout (`git ls-tree`, `git rev-parse --show-toplevel`; `land::run::git_read`) made on its thread answers from
-//! the script in place of running, and agent-land's waits (`land::pr::pause`) return at once. Each call and each
+//! (`land::pr::gh`), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op or `agent-queue show`) and every
+//! other program run through `crate::output` or `land::gate::ctx::piped` (git, notes, forge-pr, comms-lint, by the
+//! program's file name) made on its thread answers from the script in place of running, and agent-land's waits (`land::pr::pause`) return at once. Each call and each
 //! wait is logged in order, as `<program> <args>` and `sleep <secs>`. A variable the script sets ([`Script::env`]) is
 //! what `crate::var` reads on that thread, as a bats `VAR=x run` set it for one run; agent-land's handoffs store sits
 //! under the script's `AGENT_STORE_DIR`. A thread with no script runs everything for real, so tests on other threads
@@ -134,6 +134,27 @@ pub(crate) fn answer(program: &str, args: &[String]) -> Option<Reply> {
     })
 }
 
+/// The scripted answer to CMD as `crate::output` returns one, named by its program's file name; None when this thread
+/// holds no script.
+pub(crate) fn output(cmd: &std::process::Command) -> Option<std::process::Output> {
+    use std::os::unix::process::ExitStatusExt;
+    let path = std::path::Path::new(cmd.get_program());
+    let program = path
+        .file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy();
+    let args: Vec<String> = cmd
+        .get_args()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let r = answer(&program, &args)?;
+    Some(std::process::Output {
+        status: std::process::ExitStatus::from_raw((r.rc & 0xff) << 8),
+        stdout: r.out.into_bytes(),
+        stderr: r.err.into_bytes(),
+    })
+}
+
 /// What this thread's script set K to, None when it holds no script or the script left K alone.
 pub(crate) fn var(k: &str) -> Option<String> {
     HELD.with(|h| h.borrow().as_ref().and_then(|st| st.env.get(k).cloned()))
@@ -170,6 +191,21 @@ mod tests {
         drop(s);
         // NEGATIVE CONTROL: with no script held, nothing is answered and no wait is taken.
         assert!(answer("gh", &[]).is_none() && !napped(1) && var("AGENT_QUEUE_ITEM").is_none());
+        assert!(output(&std::process::Command::new("true")).is_none());
+    }
+
+    #[test]
+    fn a_program_run_through_output_answers_by_its_file_name_with_its_exit() {
+        let s = Script::new();
+        s.on("notes ptask game done", 1, "", "board locked\n");
+        let mut cmd = std::process::Command::new("/usr/local/bin/notes");
+        cmd.args(["ptask", "game", "done", "x"]);
+        let o = crate::output(&mut cmd).unwrap();
+        assert_eq!(
+            (o.status.code(), o.stderr),
+            (Some(1), b"board locked\n".to_vec())
+        );
+        assert_eq!(s.log(), ["notes ptask game done x"]);
     }
 
     #[test]

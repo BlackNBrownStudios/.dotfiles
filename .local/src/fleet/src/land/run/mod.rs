@@ -131,16 +131,6 @@ impl Got {
     }
 }
 
-/// `git ARGS` for a read a test's held script answers in place of the checkout (`test_util::calls`): under cargo test
-/// the cwd is the crate dir, so the real read would answer for this repo.
-fn git_read(args: &[&str]) -> Result<String, String> {
-    #[cfg(test)]
-    if let Some(r) = crate::test_util::calls::answer("git", &crate::call::strs(args)) {
-        return if r.rc == 0 { Ok(r.out) } else { Err(r.err) };
-    }
-    git(args)
-}
-
 /// One landing.
 struct Land {
     c: Ctx,
@@ -333,7 +323,7 @@ impl Land {
             .chain(paths)
             .copied()
             .collect();
-        git_read(&args).is_ok_and(|out| !out.is_empty())
+        git(&args).is_ok_and(|out| !out.is_empty())
     }
 
     /// Push HEAD to the PR's head branch; a refusal shows the end of git's output and stops the landing.
@@ -398,6 +388,17 @@ impl Land {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_util::calls::Script;
+
+    /// The checkout's HEAD in a scripted landing, the bats stub's default: the head of PR 42 unless a test says else.
+    pub const HEAD: &str = "0123456789abcdef";
+
+    /// A script for a landing: the checkout's HEAD reads [`HEAD`], so a test never reads the crate's own checkout.
+    pub fn script() -> Script {
+        let s = Script::new();
+        s.ok("git rev-parse HEAD", HEAD);
+        s
+    }
 
     /// A landing of PR 42 before its first step.
     pub fn landing() -> Land {
