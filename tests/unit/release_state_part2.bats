@@ -129,7 +129,7 @@ load 'release_state/common'
   local d; d="$(row shop-prod | jq -c .deploys)"
   assert_equal "$(jq -c '.history | map(.provenance)' <<<"$d")" '["outside","legacy","legacy"]'
   assert_equal "$(jq '[.. | objects | select(has("recorded"))] | length' <<<"$d")" 0
-  # The door release-legacy-archive reads: <value> <epoch> pairs, the same rule.
+  # The door refresh reads for a Deployment: <value> <epoch> pairs, the same rule.
   run "$RS" provenance --dated shop abc1234 1794830400 abc1234 1795701600 1.2.0 1794830400
   assert_success
   assert_equal "$(jq -sc 'map(.provenance)' <<<"$output")" '["legacy","outside","outside"]'

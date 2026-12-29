@@ -1,5 +1,5 @@
 //! Ops that each replace one fleet-bench bash function whole, its body now one call to the op
-//! (bash-callgraph's band 0, plan P144), or the jq of one in band 1 whose reads stay bash (plan
+//! (the call graph's band 0, plan P144), or the jq of one in band 1 whose reads stay bash (plan
 //! P145: waits, trainee-days, vitals; plan P146, `band1`: the jq, awk and sed of
 //! chain, core, findings and scorecard; plan P147, `band2`: those of kpi, forecast and sample at
 //! depth 2 and 3). The canary verb is native (plan P248, bench/canary_cmd), which calls verdict
@@ -8,7 +8,7 @@
 //! arm here reads the flags and stdin and prints.
 
 use super::{
-    flags_only, known_flags, need, print, print_lines, rows_at, stdin_value, stdin_values, text_of,
+    flags_only, known_flags, need, print, print_lines, stdin_value, stdin_values, text_of,
     values_of, whole, Call, Fail,
 };
 use crate::bench::canary_cmd::pairs::due as pair_due;
@@ -22,7 +22,6 @@ use crate::json::{self, Value};
 /// The ops; false for an op that is not one.
 pub(super) fn op(c: &Call) -> Result<bool, Fail> {
     match c.op.as_str() {
-        "baseline-pick" => baseline_pick(c)?,
         "canary-verdict" => canary_verdict(c)?,
         "kpi-past" => {
             flags_only(c, &[])?;
@@ -237,22 +236,6 @@ fn canary_pair_due(c: &Call) -> Result<(), Fail> {
             eprintln!("fleet-bench: canary: {e}, so no pair run is queued");
             Err(Fail::No)
         }
-    }
-}
-
-/// baseline-pick: the newest frozen forecast with the label, or the newest of all for `latest`.
-fn baseline_pick(c: &Call) -> Result<(), Fail> {
-    flags_only(c, &["--rows", "--label"])?;
-    let label = need(c, "--label")?;
-    let (want, latest) = (Value::Str(label.into()), label == "latest");
-    let rows = rows_at(c, "--rows")?;
-    match rows
-        .into_iter()
-        .rev()
-        .find(|r| latest || r.at("label") == &want)
-    {
-        Some(r) => print_lines(&[r]),
-        None => Err(Fail::No),
     }
 }
 

@@ -681,6 +681,52 @@ mod tests {
         assert!(derive(&missing).is_none());
     }
 
+    // ar-10173 (fleet-scope), ar-11485 (ci-capacity), p11Rae (takes-away)
+    #[test]
+    fn every_human_criterion_and_an_irreversible_act_names_the_rule_however_safe_the_type() {
+        let one = |d: &str| format!("{{\"type\":\"ship_deploy\",\"decisions\":[{d}]}}");
+        let clear = decision("self", false, true);
+        for c in ["fleet-scope", "ci-capacity", "takes-away"] {
+            assert!(words("HUMAN_CRITERIA").iter().any(|w| w == c), "{c}");
+        }
+        for c in words("HUMAN_CRITERIA") {
+            let set = clear.replacen(
+                &format!("\"{c}\":{{\"met\":false"),
+                &format!("\"{c}\":{{\"met\":true"),
+                1,
+            );
+            assert_ne!(set, clear, "{c}");
+            let v = derive(&one(&set)).unwrap();
+            assert_eq!(v.at("rule").text(), c);
+            assert_eq!(v.at("answerable"), &Value::Bool(false), "{c}");
+            if c == "external" {
+                assert_eq!(v.at("human_only"), &Value::Bool(true));
+            }
+        }
+        let irreversible = decision("self", false, false);
+        let bundle = format!("{clear},{irreversible}");
+        for d in [&irreversible, &bundle] {
+            let v = derive(&one(d)).unwrap();
+            assert_eq!(v.at("rule").text(), "reversible");
+            assert_eq!(v.at("answerable"), &Value::Bool(false));
+            assert_eq!(v.at("human_only"), &Value::Bool(true));
+        }
+        // grounded is noted, never a stop
+        let ungrounded = clear.replacen(
+            "\"grounded\":{\"met\":true",
+            "\"grounded\":{\"met\":false",
+            1,
+        );
+        let v = derive(&one(&ungrounded)).unwrap();
+        assert_eq!(v.at("rule").text(), "ship_deploy");
+        assert_eq!(v.at("answerable"), &Value::Bool(true));
+        assert_eq!(v.at("met").text(), "reversible");
+        // no type, no impact, or a level the judge may not give: no verdict
+        assert!(derive(&one(&clear).replace("\"type\":\"ship_deploy\",", "")).is_none());
+        assert!(derive(&one(&clear.replace("\"impact\"", "\"other\""))).is_none());
+        assert!(derive(&one(&decision("critical", false, true))).is_none());
+    }
+
     #[test]
     fn ask_docs_keep_a_keys_first_line_and_verdicts_need_a_call() {
         let d = tmp("docs");

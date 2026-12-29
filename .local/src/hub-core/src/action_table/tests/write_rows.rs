@@ -5,9 +5,9 @@ use super::*;
 
 /// `settings --json` with one int key and its window, as `settings::read` parses it.
 const SETTINGS: &str = r#"{"now":1795516600,"window_max_days":7,"overrides":"/x",
-  "settings":[{"key":"pace.BURN_OVER_PCT","group":"pace","type":"int","value":300,"default":400,
+  "settings":[{"key":"pace.EXAMPLE_PCT","group":"pace","type":"int","value":300,"default":400,
     "source":"window","until":1795586400,"min":0,"max":1000}],
-  "schedule":[{"key":"pace.BURN_OVER_PCT","value":300,"from":1795516000,"until":1795586400,
+  "schedule":[{"key":"pace.EXAMPLE_PCT","value":300,"from":1795516000,"until":1795586400,
     "by":"agent-web","state":"in_force"}]}"#;
 
 /// `app-flags --json` with one plain flag, one guarded and one that is not a switch.
@@ -129,7 +129,7 @@ fn a_priority_is_set_on_a_slug_and_a_bad_one_is_refused() {
 
 #[test]
 fn a_setting_is_set_and_ended_after_a_confirm_against_the_registry() {
-    const B: &str = "pace.BURN_OVER_PCT";
+    const B: &str = "pace.EXAMPLE_PCT";
     let set = [("target", B), ("value", "200"), ("until", "@1795586400")];
     let (r, said) = read_first("setting-set", &set, false);
     assert!(r.is_err() && said.is_empty(), "set ran unconfirmed");

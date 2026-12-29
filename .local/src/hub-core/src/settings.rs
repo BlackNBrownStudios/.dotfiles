@@ -2,30 +2,19 @@
 //! from (`settings --json`, which is `agent-core settings get`'s own answer, so the value shown is the value
 //! claude-acct and dispatch use), and the one way to set or end an override from a page (`settings
 //! set` and `settings end` are the only writers). This module checks what a request may carry against
-//! the setting's registry type and bounds before it reaches their argv, and words the burn
-//! allowance in force once for Costs > Limits on the hub TUI and agent-web. The settings page itself
-//! (every key, its schedule and history) is `settings_page`. Spare and allowed points come from
-//! claude-acct's textfile through `burn::Fleet`, so no formula is repeated here.
+//! the setting's registry type and bounds before it reaches their argv. The settings page itself
+//! (every key, its schedule and history) is `settings_page`.
 
 use std::borrow::Cow;
 
 use chrono::{Local, NaiveDateTime, TimeZone};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 
 use agent_core::settings::{model_ok, MODEL_WORDS};
 
-use crate::burn::{Allowance as Named, Burn};
 use crate::display::Shown;
 use crate::session_actions::{argv as argv_of, Runner};
-
-/// How far over the sustainable rate the fleet may burn, in percent: the setting Costs > Limits
-/// shows and Settings > Fleet sets.
-pub const ALLOWANCE_KEY: &str = "pace.BURN_OVER_PCT";
-
-/// What the allowance loosens, said once under the section.
-pub const NOTE: &str =
-    "Loosens only committed: pace, reserve, 5-hour and capped still refuse on their own.";
 
 /// The CLI the page runs.
 const CLI: &str = "settings";
@@ -143,11 +132,6 @@ pub fn at(epoch: i64) -> String {
         .timestamp_opt(epoch, 0)
         .single()
         .map_or("?".into(), |t| t.format("%a %d %b %H:%M").to_string())
-}
-
-/// A percent as the page words it: `400%`, or `-` when the value could not be read.
-fn pct_text(v: &Value) -> String {
-    v.as_f64().map_or("-".into(), |v| format!("{v}%"))
 }
 
 /// `window to Tue 22:00`, `override` or `default`: where a value came from.
@@ -316,99 +300,9 @@ pub(crate) fn end_argv(s: &Settings, e: &End) -> Result<Vec<String>, String> {
     Ok(a)
 }
 
-/// The burn allowance in force, what it lets through and when it changes.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Allowance {
-    pub key: Cow<'static, str>,
-    /// `300%`, or `-` when unreadable.
-    #[serde(deserialize_with = "crate::display::read::chip")]
-    pub in_force: Shown,
-    /// `default`, `override` or `window to Tue 22:00`.
-    pub source: String,
-    /// The default, None when it is the value in force (its source says `default` already).
-    #[serde(default, deserialize_with = "crate::display::read::chip_opt")]
-    pub default: Option<Shown>,
-    /// `ok`, `warn` (burning over the sustainable rate, within the allowance) or `bad` (over the
-    /// allowance): the one verdict both surfaces draw for the burn figure beside it.
-    pub level: Cow<'static, str>,
-    /// claude-acct's figures predate the value in force (`burn::Allowance::lagging`).
-    pub lagging: bool,
-    pub allowed: Option<f64>,
-    pub sustain: Option<f64>,
-    pub burn: Option<f64>,
-    pub spare: Option<u32>,
-    /// When claude-acct wrote the spare and allowed figures: they lag a change by its timer.
-    pub as_of: Option<i64>,
-    #[serde(deserialize_with = "crate::display::read::note")]
-    pub note: Shown,
-}
-
-/// What a surface draws; `error` says so when `settings` could not be read.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct View {
-    #[serde(default, deserialize_with = "crate::display::read::note_opt")]
-    pub error: Option<Shown>,
-    pub allowance: Option<Allowance>,
-}
-
-fn level(allowed: Option<f64>, sustain: f64, burn: Option<f64>) -> &'static str {
-    match burn {
-        Some(b) if allowed.is_some_and(|a| b > a) => "bad",
-        Some(b) if sustain > 0.0 && b > sustain => "warn",
-        _ => "ok",
-    }
-}
-
 impl Settings {
     fn key(&self, k: &str) -> Option<&Setting> {
         self.settings.iter().find(|x| x.key == k)
-    }
-
-    /// The headline's words for the allowance, None when the key is unreadable.
-    pub fn named(&self) -> Option<Named> {
-        let k = self.key(ALLOWANCE_KEY)?;
-        let pct = k.value.as_f64()?;
-        let source = match (k.source.as_str(), k.until) {
-            ("window", Some(u)) => format!("to {}", at(u)),
-            (s, _) => s.to_string(),
-        };
-        Some(Named {
-            pct,
-            source,
-            lagging: false,
-        })
-    }
-}
-
-/// The allowance view from one read and the Burn section it sits beside.
-pub fn view(s: Result<Settings, String>, burn: &Burn) -> View {
-    let s = match s {
-        Ok(s) => s,
-        Err(error) => {
-            return View {
-                error: Some(Shown::note(&error)),
-                ..View::default()
-            }
-        }
-    };
-    let f = &burn.fleet;
-    let allowance = s.key(ALLOWANCE_KEY).map(|k| Allowance {
-        key: ALLOWANCE_KEY.into(),
-        in_force: Shown::chip(&pct_text(&k.value)),
-        source: source_text(k),
-        default: (k.source != "default").then(|| Shown::chip(&pct_text(&k.default))),
-        level: level(f.allowed, f.sustain, burn.stale.is_none().then_some(f.burn)).into(),
-        lagging: burn.allowance.as_ref().is_some_and(|a| a.lagging),
-        allowed: f.allowed,
-        sustain: (f.sustain > 0.0).then_some(f.sustain),
-        burn: burn.stale.is_none().then_some(f.burn),
-        spare: f.spare,
-        as_of: f.as_of,
-        note: Shown::note(NOTE),
-    });
-    View {
-        error: None,
-        allowance,
     }
 }
 
@@ -420,14 +314,14 @@ mod tests {
         "settings":[
           {"key":"pace.PACE_SLACK_PCT","group":"pace","type":"int","value":5,"default":5,"source":"default","until":null,"min":0,"max":50},
           {"key":"dispatch.MAX_LOAD","group":"dispatch","type":"float","value":0.07,"default":0.07,"source":"default","until":null,"min":0,"max":1},
-          {"key":"pace.BURN_OVER_PCT","group":"pace","type":"int","value":300,"default":400,"source":"window","until":1795586400,"min":0,"max":1000},
+          {"key":"pace.EXAMPLE_PCT","group":"pace","type":"int","value":300,"default":400,"source":"window","until":1795586400,"min":0,"max":1000},
           {"key":"runner.shepherd.ENABLED","group":"runner","type":"bool","value":true,"default":true,"source":"default"},
           {"key":"dispatch.MODE","group":"dispatch","type":"enum","value":"run","default":"run","source":"default","values":["run","hold"]},
           {"key":"dispatch.OPUS_MODEL","group":"dispatch","type":"model","value":"claude-opus-5-5","default":"claude-opus-5-5","source":"default"},
           {"key":"hook.release-guard.MODE","group":"hook","type":"locked","value":null,"default":null,"source":"locked","rule":"hook-release-guard","file":".claude/hooks/release-guard.py","reason":"A pushed tag cannot be taken back."}],
         "schedule":[
-          {"key":"pace.BURN_OVER_PCT","value":300,"from":1795516000,"until":1795586400,"by":"agent-web","state":"in_force"},
-          {"key":"pace.BURN_OVER_PCT","value":200,"from":1795700000,"until":1795800000,"by":"hand","state":"upcoming"}]}"#;
+          {"key":"pace.EXAMPLE_PCT","value":300,"from":1795516000,"until":1795586400,"by":"agent-web","state":"in_force"},
+          {"key":"pace.EXAMPLE_PCT","value":200,"from":1795700000,"until":1795800000,"by":"hand","state":"upcoming"}]}"#;
 
     fn conf() -> Settings {
         serde_json::from_str(JSON).unwrap()
@@ -442,7 +336,7 @@ mod tests {
         }
     }
 
-    const B: &str = "pace.BURN_OVER_PCT";
+    const B: &str = "pace.EXAMPLE_PCT";
 
     #[test]
     fn a_model_setting_takes_any_full_claude_id_and_no_short_name() {
@@ -529,23 +423,6 @@ mod tests {
     }
 
     #[test]
-    fn the_allowance_level_is_one_verdict_over_the_allowed_and_sustainable_rates() {
-        assert_eq!(level(Some(5.5), 1.37, Some(4.5)), "warn");
-        assert_eq!(level(Some(4.0), 1.37, Some(4.5)), "bad");
-        assert_eq!(level(Some(5.5), 1.37, Some(1.0)), "ok");
-        assert_eq!(
-            level(None, 1.37, Some(4.5)),
-            "warn",
-            "no allowed figure: the sustainable line"
-        );
-        assert_eq!(
-            level(Some(4.0), 1.37, None),
-            "ok",
-            "a stale textfile has no burn to judge"
-        );
-    }
-
-    #[test]
     fn a_value_of_each_type_inside_its_bounds_reaches_argv() {
         let c = conf();
         for (k, v) in [
@@ -587,10 +464,10 @@ mod tests {
         let c = conf();
         for (s, why) in [
             (set_of("NOPE", "5", "", ""), "not a setting"),
-            (set_of("BURN_OVER_PCT", "5", "", ""), "not a setting"),
+            (set_of("EXAMPLE_PCT", "5", "", ""), "not a setting"),
             (set_of("--until", "5", "", ""), "not a setting"),
-            (set_of(B, "1001", "", ""), "over pace.BURN_OVER_PCT's max"),
-            (set_of(B, "-1", "", ""), "under pace.BURN_OVER_PCT's min"),
+            (set_of(B, "1001", "", ""), "over pace.EXAMPLE_PCT's max"),
+            (set_of(B, "-1", "", ""), "under pace.EXAMPLE_PCT's min"),
             (set_of(B, "1.5", "", ""), "takes a whole number"),
             (set_of(B, "1e3", "", ""), "takes a whole number"),
             (set_of(B, "010", "", ""), "takes a whole number"),
@@ -645,63 +522,5 @@ mod tests {
         assert!(end_argv(&c, &e("NOPE", None))
             .unwrap_err()
             .contains("not a setting"));
-    }
-
-    #[test]
-    fn the_view_words_the_allowance_in_force_and_what_it_lets_through() {
-        let mut burn = Burn::default();
-        burn.fleet.burn = 5.1;
-        burn.fleet.sustain = 2.1;
-        burn.fleet.allowed = Some(6.3);
-        burn.fleet.spare = Some(3);
-        let v = view(Ok(conf()), &burn);
-        crate::assert_reads_back(&v);
-        let a = v.allowance.unwrap();
-        assert_eq!(
-            (a.in_force.text(), a.default.as_ref().map(Shown::text)),
-            ("300%", Some("400%"))
-        );
-        assert_eq!(a.source, format!("window to {}", at(1795586400)));
-        assert_eq!((&*a.level, a.lagging), ("warn", false));
-        assert_eq!((a.allowed, a.spare), (Some(6.3), Some(3)));
-    }
-
-    #[test]
-    fn a_default_in_force_names_the_default_as_its_source() {
-        let c: Settings = serde_json::from_str(
-            r#"{"settings":[{"key":"pace.BURN_OVER_PCT","group":"pace","type":"int","value":400,"default":400,"source":"default","max":1000}]}"#,
-        )
-        .unwrap();
-        let a = view(Ok(c.clone()), &Burn::default()).allowance.unwrap();
-        assert_eq!(a.source, "default");
-        // Its source says default, so the default is not said a second time ("400% (default)").
-        assert_eq!(a.default, None);
-        let n = c.named().unwrap();
-        assert_eq!((n.pct, n.source.as_str()), (400.0, "default"));
-    }
-
-    #[test]
-    fn an_unreadable_value_reads_as_a_dash_and_unreadable() {
-        let c: Settings = serde_json::from_str(
-            r#"{"settings":[{"key":"pace.BURN_OVER_PCT","group":"pace","type":"int","value":null,"default":400,"source":"malformed"}]}"#,
-        )
-        .unwrap();
-        let a = view(Ok(c.clone()), &Burn::default()).allowance.unwrap();
-        assert_eq!((a.in_force.text(), a.source.as_str()), ("-", "unreadable"));
-        assert!(c.named().is_none());
-    }
-
-    #[test]
-    fn a_failed_read_is_the_views_error_and_never_an_empty_all_clear() {
-        let v = view(Err("settings: boom".into()), &Burn::default());
-        assert_eq!(v.error.as_ref().map(Shown::text), Some("settings: boom"));
-        assert!(v.allowance.is_none());
-    }
-
-    #[test]
-    fn the_window_to_a_time_is_in_the_headline_words() {
-        let n = conf().named().unwrap();
-        assert_eq!(n.pct, 300.0);
-        assert_eq!(n.source, format!("to {}", at(1795586400)));
     }
 }

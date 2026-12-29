@@ -1080,6 +1080,22 @@ mod tests {
     }
 
     #[test]
+    fn done_items_are_counted_by_end_reason_and_those_naming_none_are_left_out() {
+        let it = items(&format!(
+            r#"[
+            {{"slug":"a","state":"done","status":"failed","end_reason":"limit","finished":"{f}","queued":"{q}"}},
+            {{"slug":"b","state":"done","status":"failed","end_reason":"limit","finished":"{f}","queued":"{q}"}},
+            {{"slug":"c","state":"done","status":"cancelled","finished":"{f}","queued":"{q}"}}
+            ]"#,
+            f = at(30),
+            q = at(120)
+        ));
+        let v = tally(&it, "2000-01-01", 0, Value::Null, NOW, &Off::default()).unwrap();
+        assert_eq!(v.at("by_end").to_json(), r#"{"limit":2}"#);
+        assert!(lines(&v).unwrap().contains(&"ends:    limit 2".to_string()));
+    }
+
+    #[test]
     fn a_queued_item_with_no_stamp_is_named() {
         let it = items(r#"[{"slug":"a","state":"queued","hold":null}]"#);
         assert_eq!(
@@ -1096,7 +1112,8 @@ mod tests {
             {{"slug":"b","state":"running","after":"x","tags":"pr:o/r#1","ready":"{r}","started":"{s}"}},
             {{"slug":"c","state":"running","after":"x","requeued":"{s}","first_ready":"{r}","first_started":"{r}"}},
             {{"slug":"d","state":"running","after":"x","requeued":"{s}","ready":"{r}","started":"{s}"}},
-            {{"slug":"e","state":"running","after":"x","tags":"xpr:1","ready":"{old}","started":"{old}"}}
+            {{"slug":"e","state":"running","after":"x","tags":"xpr:1","ready":"{old}","started":"{old}"}},
+            {{"slug":"f","state":"running","ready":"{r}","started":"{s}"}}
             ]"#,
             r = at(40),
             s = at(30),
@@ -1120,6 +1137,57 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fixed.at("chain").at("h24").to_json(), "{}");
+        // ar-3263: f has no after:, so it is no handoff above
+        assert!(lines(&fixed).unwrap().contains(
+            &"chain:   handoff p50/p90 min from the predecessor's finish to the start (n): high 0/0 (2), low 10/10 (1); last 24h: none"
+                .to_string()
+        ));
+    }
+
+    #[test]
+    fn a_wait_runs_from_ready_not_from_queued() {
+        let it = items(&format!(
+            r#"[{{"slug":"f","state":"done","status":"ok","after":"p","queued":"{q}","ready":"{r}","started":"{s}","finished":"{f}"}}]"#,
+            q = at(250),
+            r = at(40),
+            s = at(30),
+            f = at(5)
+        ));
+        let v = tally(&it, "2000-01-01", 0, Value::Null, NOW, &Off::default()).unwrap();
+        assert_eq!(v.at("wait_minutes_median"), &Value::Num(10.0));
+        assert_eq!(v.at("wait_minutes_p90"), &Value::Num(10.0));
+    }
+
+    #[test]
+    fn recent_counts_added_by_queued_started_by_started_done_and_failed_by_finished() {
+        let it = items(&format!(
+            r#"[
+            {{"slug":"a","status":"ok","queued":"{h3}","started":"{m30}","finished":"{m30}"}},
+            {{"slug":"b","status":"failed","queued":"{h10}","started":"{h5}","finished":"{h5}"}},
+            {{"slug":"c","status":"ok","queued":"{h30}","started":"{h20}","finished":"{h20}"}},
+            {{"slug":"d","queued":"{now}"}}
+            ]"#,
+            m30 = at(30),
+            h3 = at(180),
+            h5 = at(300),
+            h10 = at(600),
+            h20 = at(1200),
+            h30 = at(1800),
+            now = at(0)
+        ));
+        let all: Vec<&Value> = it.iter().collect();
+        let v = recent(&all, &all[..3], NOW).unwrap();
+        for (key, want) in [
+            ("done", [1, 2, 3]),
+            ("added", [1, 2, 3]),
+            ("failed", [0, 1, 1]),
+            ("started", [1, 2, 3]),
+        ] {
+            for (hours, n) in [1, 6, 24].into_iter().zip(want) {
+                let k = format!("{key}_{hours}h");
+                assert_eq!(v.at(&k), &Value::Num(f64::from(n)), "{k}");
+            }
+        }
     }
 
     #[test]
@@ -1137,7 +1205,7 @@ mod tests {
             format!("{}-08:00", z.trim_end_matches('Z'))
         };
         let passes = format!(
-            "{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"at the pace target\"}}\nnot json\n{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"\"}}\n",
+            "{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"run units\"}}\nnot json\n{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"no account has room\"}}\n{{\"ts\":\"{}\",\"gate\":\"\"}}\n",
             at(300),
             at(200),
             local(90),

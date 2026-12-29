@@ -7,7 +7,7 @@
 //! - `unrecorded-read --now T [--read-cache DIR]`: unrecorded_model_share's object over the 7d and
 //!   28d models windows (`{}` when the run-type profiles are unreadable).
 //!
-//! The counting is `bench::models` (store `models-json`, `models-table`, `unrecorded-kpi`); this is
+//! The counting is `bench::models` (store `models-json`, `unrecorded-kpi`); this is
 //! what feeds it: the done items cut to what the report reads, the newest outcome rows, the CI rows,
 //! the run log and the sources' sessions. `effect` feeds `kpi-effect` the same outcome, CI, canary and
 //! token rows the KPIs read (`kpi_rows`).
@@ -301,7 +301,7 @@ fn unrecorded(now: i64, cache: &Cache) -> String {
     }
 }
 
-/// The "## Models" section: its prose, then the table `models-table` renders from `j`.
+/// The "## Models" section: its prose, then the table `models::table` renders from `j`.
 /// The second answer says whether the report could be read; the text says so either way.
 fn section(now: i64, by: &str, cache: &Cache) -> (String, bool) {
     let days = conf::whole("BENCH_QUEUE_DAYS").unwrap_or(7);

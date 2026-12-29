@@ -187,7 +187,6 @@ fn inputs<'a>(reg: &'a Registry, cards: &[(&str, &str)], catalog: &str) -> Input
         numbers: Ok(vec![]),
         ci: None,
         grafana: Some("https://grafana.test".into()),
-        doctor: Ok(vec![]),
         now: 1_794_787_200,
     }
 }
@@ -348,18 +347,13 @@ fn the_ledger_feeds_marketing_and_a_review_waiting_a_week_turns_it_amber() {
         );
     write(&(fresh + &stale));
     let m = marketing();
-    assert_eq!(m.cell, Cell::Amber);
-    let says: Vec<&str> = m.needs.iter().map(|n| n.says.full()).collect();
-    assert!(
-        says.contains(&"post \"clip\" on reddit has waited 10 days on your review (ask Ef34Gh)"),
-        "{says:?}"
+    assert_eq!(
+        m.cell,
+        Cell::Ok,
+        "no tool writes the ledger now, so it asks nothing"
     );
-    assert!(
-            says.contains(
-                &"post \"page\" on reddit is approved: post it by hand, then: mkt log 261114-cccccc <url>"
-            ),
-            "{says:?}"
-        );
+    assert!(m.needs.is_empty());
+    assert_eq!(m.outbound.len(), 3);
 
     // negative control: an unreadable ledger is said, never a silent empty list
     std::fs::remove_dir_all(&book).unwrap();
@@ -372,75 +366,6 @@ fn the_ledger_feeds_marketing_and_a_review_waiting_a_week_turns_it_amber() {
     );
     assert_eq!(m.cell, Cell::Off);
     let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn marketing_shows_the_doctor_lines_of_its_product_and_the_lab_as_amber_needs() {
-    let root = tmp("doctor");
-    let reg = registry(&root.join("mono"));
-    let marketing = |doctor: Result<Vec<String>, String>| {
-        let mut i = inputs(&reg, &[("quiet", "draft")], "");
-        i.doctor = doctor;
-        let cov = build(&i, &paths(&root), &|_| panic!("nothing to probe"));
-        let p = &cov.products[0];
-        assert!(
-            p.dept("analytics").unwrap().doctor_says.is_empty(),
-            "only Marketing says it"
-        );
-        p.dept("marketing").unwrap().clone()
-    };
-    let m = marketing(Ok(vec![]));
-    assert_eq!(m.doctor_says.full(), "mkt doctor: 0 problems");
-    assert!(m.needs.is_empty());
-    assert_eq!(m.cell, Cell::Off, "a clean lab feeds nothing by itself");
-
-    let lines = [
-        "products/quiet/messaging.yaml: pitch cites c9, which claims.yaml does not have",
-        "products/quieter/claims.yaml: c1 is used twice",
-        "products/listed: no entry in channels.yaml",
-        "studio/brand.md: missing",
-    ];
-    let m = marketing(Ok(lines.iter().map(|l| l.to_string()).collect()));
-    assert_eq!(m.doctor_says.full(), "mkt doctor: 2 problems");
-    let says: Vec<&str> = m.needs.iter().map(|n| n.says.full()).collect();
-    assert_eq!(
-        says,
-        [
-            "mkt doctor: products/quiet/messaging.yaml: pitch cites c9, which claims.yaml does not have",
-            "mkt doctor: studio/brand.md: missing",
-        ],
-        "its own and the lab-wide lines, never another product's"
-    );
-    assert_eq!(m.cell, Cell::Amber);
-
-    // negative control: a doctor that did not answer is said, never a clean 0
-    let m = marketing(Err("unreadable: marketing docs dir /gone".into()));
-    assert!(m.doctor_says.full().contains("/gone"), "{}", m.doctor_says);
-    assert!(m.needs.is_empty());
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn the_doctor_answer_is_its_problem_lines_and_exit_2_is_not_read() {
-    assert_eq!(
-        doctor_answer(0, "0 problems in /d (1 products, 0 strategies)\n"),
-        Ok(vec![])
-    );
-    assert_eq!(
-        doctor_answer(
-            1,
-            "studio/brand.md: missing\n1 problems in /d (1 products, 0 strategies)\n"
-        ),
-        Ok(vec!["studio/brand.md: missing".to_string()])
-    );
-    assert_eq!(
-        doctor_answer(2, "unreadable: marketing docs dir /gone\n"),
-        Err("unreadable: marketing docs dir /gone".to_string())
-    );
-    assert_eq!(
-        doctor_answer(127, ""),
-        Err("mkt doctor exited 127".to_string())
-    );
 }
 
 #[test]

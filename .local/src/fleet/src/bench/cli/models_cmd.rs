@@ -8,7 +8,6 @@
 //!   path, read with its rotations when `--by` has role and not class; outcomes outcomes_latest's rows, one per
 //!   session; sessions source_attr's `.sessions`; `--moved` ci_moved's map; a lane log, voids
 //!   or CI file that cannot be read has no rows.
-//! - `models-table --by LIST`: the rows of models_section's table, from that object on stdin.
 //! - `trainee-pool`: the pool and floor lines of `fleet-dispatch trainee-pool`, read on stdin; exits 1
 //!   with nothing printed when it has no floor.
 //! - `nearest-promotion --kinds FILE`: the scorecard's nearest-promotion line, from `model-lane score
@@ -33,9 +32,8 @@ use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 /// The ops this file answers.
-const OPS: [&str; 7] = [
+const OPS: [&str; 6] = [
     "models-json",
-    "models-table",
     "trainee-pool",
     "nearest-promotion",
     "trainee-pairs",
@@ -52,13 +50,6 @@ pub(super) fn op(c: &Call) -> Option<Result<i32, Fail>> {
 fn run(c: &Call) -> Result<i32, Fail> {
     match c.op.as_str() {
         "models-json" => json_op(c)?,
-        "models-table" => {
-            flags_only(c, &["--by"])?;
-            print(
-                &models::table(&stdin_value()?, c.flag("--by").unwrap_or(""))
-                    .map_err(Fail::Read)?,
-            )?;
-        }
         "trainee-pool" => {
             flags_only(c, &[])?;
             return text_exit(models::trainee_pool(&stdin_value()?));
