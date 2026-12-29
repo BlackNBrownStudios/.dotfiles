@@ -1,0 +1,16 @@
+ask-local - talk to the home-only local model (Qwen3.5-9B on the workstation 4060 Ti).
+Which gateway, model and key come from the agent-run route gateway-local (private
+overlay); that route has no fallback, so a down model fails here instead of spilling
+onto a paid one. The call is `agentctl-run --harness raw -p` (agent-run harnesses/raw.sh).
+Guide: docs/operations/local-llm.md
+
+  ask-local "why is the sky blue"                 one-shot answer on stdout
+  git diff | ask-local "write a commit message"   stdin is appended to the prompt
+  ask-local --json "3 fruits as {\"fruits\": []}"  JSON object out, validated
+  ask-local --schema s.json "extract the dates"   output held to a JSON schema
+  ask-local --chat                                a REPL that keeps the conversation
+Options: --system TEXT, --max-tokens N (1024), --timeout S (120), --route NAME, --raw, --free.
+--free: the input is public (no personal, work or client data), so when the local model is down
+or busy the one call is tried once on route gateway-free (Groq free-qwen, 8K tokens a minute),
+paced by the ledger below. Without it a down model fails here and nothing leaves the LAN.
+Exit: 0 answered, 1 the call failed (down, refused, empty or bad JSON), 2 cannot start.
