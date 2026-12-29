@@ -1,7 +1,7 @@
 //! Scripted program calls, the Rust twin of the bats stubs on PATH. While a test holds a [`Script`], every gh call
 //! (`land::pr::gh`, its stdin logged after `<<< `), every fleet tool verb (`kept::Call`, e.g. an `agent-land-store` op),
-//! every program run through `crate::output` or `land::gate::ctx::piped` (git, forge-pr, agent-land's `notes` board
-//! reads and closes, the caller read `agent-panel caller --json`, each logged by its file name) and unjam's y/N
+//! every program run through `crate::output` or `land::gate::ctx::piped` (git, forge-pr, comms-lint, agent-land's
+//! `notes` board reads and closes, the caller read `agent-panel caller --json`, each logged by its file name) and unjam's y/N
 //! (`tty <question>`) made on its thread answers from the script in place of running, and agent-land's waits
 //! (`land::pr::pause`) return at once. Each call
 //! and each wait is logged in order, as `<program> <args>` and `sleep <secs>`, and each line unjam prints as `> <line>`.
@@ -270,6 +270,17 @@ pub(crate) fn var(k: &str) -> Option<String> {
     HELD.with(|h| h.borrow().as_ref().and_then(|st| st.env.get(k).cloned()))
 }
 
+/// Whether this thread's script takes a move into DIR, logged as `cd <dir>`, in place of the process's: a test thread
+/// never moves the cwd every other test reads.
+pub(crate) fn entered(dir: &str) -> bool {
+    HELD.with(|h| {
+        h.borrow_mut()
+            .as_mut()
+            .map(|st| st.log.push(format!("cd {dir}")))
+            .is_some()
+    })
+}
+
 /// This thread's scripted clock, moved a second on, None when it holds no script or the script set no clock.
 pub(crate) fn tick() -> Option<i64> {
     HELD.with(|h| {
@@ -348,6 +359,21 @@ mod tests {
                 && var("AGENT_QUEUE_ITEM").is_none()
         );
         assert!(tick().is_none() && crate::clock::now_f64() > 1.7e9);
+        assert!(ran(&mut std::process::Command::new("true")).is_none());
+    }
+
+    #[test]
+    fn a_program_run_through_output_answers_by_its_file_name_with_its_exit() {
+        let s = Script::new();
+        s.on("notes ptask game done", 1, "", "board locked\n");
+        let mut cmd = std::process::Command::new("/usr/local/bin/notes");
+        cmd.args(["ptask", "game", "done", "x"]);
+        let o = crate::output(&mut cmd).unwrap();
+        assert_eq!(
+            (o.status.code(), o.stderr),
+            (Some(1), b"board locked\n".to_vec())
+        );
+        assert_eq!(s.log(), ["notes ptask game done x"]);
     }
 
     #[test]
