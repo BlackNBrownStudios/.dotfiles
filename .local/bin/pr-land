@@ -27,7 +27,7 @@ done
 [[ "$pr" =~ ^[0-9]+$ ]] || { usage >&2; exit 2; }
 
 POLL=${PR_LAND_POLL:-30}        # mechanism: GitHub sends no event a CLI can await for a queued merge, so its state is read on this cadence
-TIMEOUT=${PR_LAND_TIMEOUT:-3600} # mechanism: a bound on one wait, which a re-run resumes
+TIMEOUT=3600 # mechanism: a bound on one wait, which a re-run resumes
 
 [ -n "$repo" ] || repo=$(gh repo view --json nameWithOwner -q .nameWithOwner)
 R=(--repo "$repo")

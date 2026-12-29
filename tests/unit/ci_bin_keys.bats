@@ -86,8 +86,8 @@ PY
   run embed_misses "$BATS_TEST_TMPDIR/multi.yml" - .local/src/notes-cli
   assert_output '.config/inbox-triage/rules/priority-reasons.tsv'
   local fb=$BATS_TEST_DIRNAME/../../.github/actions/fleet-bin/fleet-bin.sh
-  sed 's# \.config/agent-panel # #' "$fb" >"$BATS_TEST_TMPDIR/panel.sh"
-  sed 's# \.local/lib/board-keys\.sh # #' "$fb" >"$BATS_TEST_TMPDIR/build.sh"
+  sed '\#^\.config/agent-panel$#d' "$fb" >"$BATS_TEST_TMPDIR/panel.sh"
+  sed '\#^\.local/lib/board-keys\.sh$#d' "$fb" >"$BATS_TEST_TMPDIR/build.sh"
   chmod +x "$BATS_TEST_TMPDIR/panel.sh" "$BATS_TEST_TMPDIR/build.sh"
   run embed_misses "$WF" queue-bin-save .local/src/fleet "$BATS_TEST_TMPDIR/panel.sh"
   assert_output "$(printf '.config/agent-panel/%s\n' edit-tools.conf harness-prefixes.conf time-use.conf typed-prefixes.conf)"

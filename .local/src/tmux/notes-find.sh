@@ -21,7 +21,7 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/panel-lib.sh" || exit 1
 
 NOTES_BIN="${NOTES_BIN:-notes}"
-NOTES_FIND_LIMIT="${NOTES_FIND_LIMIT:-50}"
+NOTES_FIND_LIMIT=50
 NOTES_FIND_VAULT="${NOTES_FIND_VAULT:-$HOME/.notes/}"
 
 # --- Rows ---------------------------------------------------------------------

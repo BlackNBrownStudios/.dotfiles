@@ -234,15 +234,6 @@ fn transcripts(root: &Path, start: i64, project: &str) -> Vec<PathBuf> {
     super::jsonl_under(root, |d| d.contains(project), |m| m > start as f64)
 }
 
-fn median(c: &[f64]) -> Value {
-    let n = c.len();
-    match n {
-        0 => Value::Null,
-        _ if n % 2 == 1 => Value::Num(c[(n - 1) / 2]),
-        _ => Value::Num((c[n / 2 - 1] + c[n / 2]) / 2.0),
-    }
-}
-
 fn stat(w: &[&Wake]) -> Vec<(&'static str, Value)> {
     let mut c: Vec<f64> = w.iter().map(|w| w.calls).collect();
     c.sort_by(f64::total_cmp);
@@ -254,7 +245,10 @@ fn stat(w: &[&Wake]) -> Vec<(&'static str, Value)> {
     vec![
         ("wakes", json::count(w.len())),
         ("calls", Value::Num(c.iter().fold(0.0, |a, b| a + b))),
-        ("median", median(&c)),
+        (
+            "median",
+            agent_core::median(&c).map_or(Value::Null, Value::Num),
+        ),
         ("p90", p90),
         (
             "cache_read_m",

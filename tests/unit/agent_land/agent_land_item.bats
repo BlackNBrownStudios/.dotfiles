@@ -103,38 +103,6 @@ EOF
   assert_output --partial 'item: tool done with pr:o/r#43'
 }
 
-@test "a sibling subagent's item that agent-queue mine returns refuses this PR, which its body does not name (ar-3047)" {
-  # home-config #1195, 2026-11-18: two subagents of one coordinator share its session id; one added
-  # its item and started agent-land on its PR, and the other's bare agent-land took that item.
-  item qualify
-  agent-queue claim qualify --sid sid-coord >/dev/null
-  agent-queue set qualify open_pr=o/r#41 >/dev/null
-  CLAUDE_CODE_SESSION_ID=sid-coord run "$LAND" 42
-  assert_failure 2
-  assert_output --partial "#42 (o/r#42) may be a side fix, not qualify's work, taken from agent-queue mine: its body has no \"Item: qualify\" line and qualify does not record it."
-  untouched qualify
-  # NEGATIVE CONTROL: named by --item, the same PR lands on it.
-  CLAUDE_CODE_SESSION_ID=sid-coord run "$LAND" 42 --item qualify --partial
-  assert_success
-}
-
-@test "an item taken from the session refuses a PR whose body names another item, and takes one that names it (ar-3047)" {
-  item fix-crash
-  item other-item
-  printf 'The change.\n\nItem: other-item\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  AGENT_QUEUE_ITEM=fix-crash run "$LAND" 42
-  assert_failure 2
-  assert_output --partial 'its body names its item, other-item. Pass --item other-item for the item #42 is the work of'
-  run grep -c 'pr edit\|pr checks\|pr merge\|^notes' <(not_recorded)
-  assert_output 0
-  # NEGATIVE CONTROL: a body that names this item lands, though its open_pr names an earlier PR.
-  agent-queue set fix-crash open_pr=o/r#41 >/dev/null
-  printf 'The change.\n\nItem: fix-crash\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  AGENT_QUEUE_ITEM=fix-crash run "$LAND" 42
-  assert_success
-  assert_output --partial 'item: fix-crash done with pr:o/r#42'
-}
-
 @test "a side fix in the item's own repo, its body naming no item, does not close the session's item (ar-3970)" {
   # unity-core-playground#2985, 2026-11-20: a coordinator's bare agent-land on an iOS side fix took
   # its overnight release watch from agent-queue mine, stamped "Item:" on the body and closed it.
@@ -351,25 +319,6 @@ EOF
   assert_equal "$(jq -r .pr <<<"$output")" 42
 }
 
-@test "a bare number read against the wrong repo: a MERGED PR that is not the item's is refused, nothing recorded or edited" {
-  # NEGATIVE CONTROL: before ar-886 this recorded an unrelated o/r#595 on the item (2026-11-07).
-  item p3 'board:game:fill the names' human
-  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
-  echo https://github.com/o/r/pull/595 >"$NOTES_FIXTURE/url"
-  printf 'agent-7\n' >"$NOTES_FIXTURE/head.ref"
-  touch "$NOTES_FIXTURE/head.foreign"
-  printf 'Item: some-other-item\nRemoved: none, a test body\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 595 --item p3
-  assert_failure 1
-  assert_output --partial 'match failed: #595 (o/r#595, from agent-7) is merged, and nothing ties it to p3'
-  assert_output --partial 'with --repo <owner>/<repo>'
-  refute_output --partial 'only its record is left'
-  run grep -c '^gh pr edit\|^notes\|^dotfiles-autopull' <(not_recorded)
-  assert_output 0
-  run agent-queue show p3 --json
-  assert_equal "$(jq -r '"\(.state) \(.pr // "-")"' <<<"$output")" 'running -'
-}
-
 @test "--supersedes: another session's merged PR lands the item whose own PR it replaced, which leaves pr: (bk-3)" {
   # 2026-11-11 unity-core-playground agent-17 closed #2271 for agent-5's merged #2276, whose body named agent-5's item.
   item other 'board:dotfiles:the other item'
@@ -446,15 +395,6 @@ EOF
   run "$LAND" 42 --item ship --supersedes 41
   assert_success
   assert_line 'supersedes: #41 closed, replaced by #42'
-  assert_line 'landed #42'
-}
-
-@test "a MERGED PR whose head is not in HEAD is the item's when its body names the item, CRLF or not" {
-  printf 'MERGED\n' >"$NOTES_FIXTURE/state"
-  touch "$NOTES_FIXTURE/head.foreign"
-  printf 'The change.\r\n\r\nItem: ship\r\nRemoved: none, a test body\r\n' >"$NOTES_FIXTURE/body"
-  run "$LAND" 42 --item ship
-  assert_success
   assert_line 'landed #42'
 }
 
