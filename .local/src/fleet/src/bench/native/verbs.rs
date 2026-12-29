@@ -80,15 +80,11 @@ fn queue(args: &[String]) -> i32 {
 
 /// The newest rundown's mtime, else the last BENCH_WINDOW_H hours: where `requests` starts when no `--since` says.
 fn since_default(now: i64) -> Result<i64, i32> {
-    let window = crate::queue::requests::window_h().map_err(|e| {
-        io::say(&e);
-        1
-    })?;
     let dir = conf::shepherd_dir().map_err(|e| {
         io::say(&e);
         2
     })?;
-    Ok(last_rundown(&dir).unwrap_or(now - window * 3600))
+    Ok(last_rundown(&dir).unwrap_or(now - crate::queue::requests::WINDOW_H * 3600))
 }
 
 /// `fleet-bench requests [--json] [--since T]`: the human's requests, from the queue, the fleet state

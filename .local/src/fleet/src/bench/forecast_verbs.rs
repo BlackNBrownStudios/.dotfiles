@@ -3,7 +3,7 @@
 //! settings are the bash entry's, the same env names and defaults, so a caller or a bats seam that set
 //! one still does. `new_forecast_scores` is sample.sh's scoring of the frozen forecasts that resolved.
 
-use super::native::time_arg;
+use super::native::{conf, time_arg};
 use super::{board, flow, progress, waits};
 use crate::clock;
 use crate::json::Value;
@@ -172,7 +172,10 @@ fn flow_run(args: &[String]) -> Result<i32, i32> {
             }
         }
     }
-    let window_h: i64 = setting("BENCH_WINDOW_H", "24").parse().unwrap_or(24);
+    let window_h: i64 = conf::whole("BENCH_WINDOW_H").map_err(|e| {
+        say(&e);
+        1
+    })?;
     let (from, to) = window(from, to, window_h * 3600)?;
     let log = progress::Log::at(&progress::dir());
     if !log.has() {
