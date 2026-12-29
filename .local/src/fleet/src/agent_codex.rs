@@ -118,7 +118,10 @@ fn stream(args: &[String]) -> Run {
         Ok(c) => c,
         Err(e) => {
             eprintln!("agent-codex: {bin}: {e}");
-            return Run { rc: crate::exec_rc(&e), ..run };
+            return Run {
+                rc: crate::exec_rc(&e),
+                ..run
+            };
         }
     };
     let mut reader = BufReader::new(rd);

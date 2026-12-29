@@ -146,10 +146,14 @@ impl Role {
     /// The model this call runs on: the role's pin, else AGENTCTL_MODEL (the conf's MODEL), else
     /// the route's model. Empty when nothing names one.
     pub fn run_model(&self, model: &str) -> String {
-        [self.model.clone(), model.into(), crate::var("ANTHROPIC_MODEL")]
-            .into_iter()
-            .find(|m| !m.is_empty())
-            .unwrap_or_default()
+        [
+            self.model.clone(),
+            model.into(),
+            crate::var("ANTHROPIC_MODEL"),
+        ]
+        .into_iter()
+        .find(|m| !m.is_empty())
+        .unwrap_or_default()
     }
 
     /// Contract rule 4: ROLE_FAMILY_EXCLUDE (a comma list of families, or `author`, the family in
@@ -178,7 +182,10 @@ impl Role {
         if mine == "unknown" {
             return Err(die(format!("role '{name}': cannot classify its own model '{model}', so independence from\n'{excl}' is unproven. Refusing - see docs/contract.md, rule 4.")));
         }
-        if excl.split(',').any(|f| !f.is_empty() && family_of(f) == mine) {
+        if excl
+            .split(',')
+            .any(|f| !f.is_empty() && family_of(f) == mine)
+        {
             return Err(die(format!("role '{name}' must not share the author's model family, but it would run on\n'{model}' (family: {mine}) and the excluded set is '{}'.\nRefusing. This is NOT a case to fall back on - a same-family review is\nself-review wearing a different persona, and it gets recorded as independent.", self.family_exclude)));
         }
         Ok(())

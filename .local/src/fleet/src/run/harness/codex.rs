@@ -101,10 +101,9 @@ fn fold(events: &str, model: &str, schema: bool) -> String {
         .map(|e| e.at("usage").clone())
         .unwrap_or(Value::Null);
     let cached = u.at("cached_input_tokens");
-    let input = u
-        .at("input_tokens")
-        .as_f64()
-        .map_or(Value::Null, |n| Value::Num(n - cached.as_f64().unwrap_or(0.0)));
+    let input = u.at("input_tokens").as_f64().map_or(Value::Null, |n| {
+        Value::Num(n - cached.as_f64().unwrap_or(0.0))
+    });
     let last_text = last.as_ref().and_then(|v| v.as_str()).unwrap_or("");
     let mut r = Value::obj(vec![
         ("result", last.clone().unwrap_or(Value::Str(String::new()))),
@@ -117,7 +116,10 @@ fn fold(events: &str, model: &str, schema: bool) -> String {
         ),
         (
             "is_error",
-            Value::Bool(ev.iter().any(|e| matches!(e.str_at("type"), "turn.failed" | "error"))),
+            Value::Bool(
+                ev.iter()
+                    .any(|e| matches!(e.str_at("type"), "turn.failed" | "error")),
+            ),
         ),
         ("model", json::str_or_null(model)),
         (
@@ -130,7 +132,10 @@ fn fold(events: &str, model: &str, schema: bool) -> String {
         ),
     ]);
     if schema {
-        r.put("structured_output", json::parse(last_text).unwrap_or(Value::Null));
+        r.put(
+            "structured_output",
+            json::parse(last_text).unwrap_or(Value::Null),
+        );
     }
     r.to_json()
 }
@@ -186,11 +191,23 @@ pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
     let mut cmd = Command::new(bin());
     cmd.arg("exec");
     if named() {
-        cmd.arg("--json").args(&flags).args(&rest).arg("-").stdin(Stdio::from(stdin)).stderr(Stdio::null());
+        cmd.arg("--json")
+            .args(&flags)
+            .args(&rest)
+            .arg("-")
+            .stdin(Stdio::from(stdin))
+            .stderr(Stdio::null());
         let has_schema = !schema.is_empty();
-        return Ok(record("codex", cmd, Some(&|out: &str| fold(out, &model, has_schema))));
+        return Ok(record(
+            "codex",
+            cmd,
+            Some(&|out: &str| fold(out, &model, has_schema)),
+        ));
     }
-    cmd.args(&flags).args(&rest).arg("-").stdin(Stdio::from(stdin));
+    cmd.args(&flags)
+        .args(&rest)
+        .arg("-")
+        .stdin(Stdio::from(stdin));
     Ok(replace(cmd))
 }
 

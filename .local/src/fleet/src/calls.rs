@@ -4,7 +4,6 @@
 //! OTel GenAI conventions where one exists (gen_ai.*); `raw` keeps only the model's final text,
 //! capped at RAW_MAX.
 
-
 use crate::json::{self, Value};
 use crate::var;
 use std::io::Write;

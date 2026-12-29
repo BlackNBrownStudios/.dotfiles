@@ -36,7 +36,9 @@ struct Repo {
 impl Repo {
     /// The repo containing `dir`: its toplevel, project and draft path.
     fn open(dir: &str) -> Result<Repo, i32> {
-        let Some(root) = agent_core::forge::remote::git(dir, &["rev-parse", "--show-toplevel"]).filter(|r| !r.is_empty()) else {
+        let Some(root) = agent_core::forge::remote::git(dir, &["rev-parse", "--show-toplevel"])
+            .filter(|r| !r.is_empty())
+        else {
             return fail(format!("not in a git repo: {dir}"));
         };
         let requests = match agent_core::store_write_dir!("requests") {
@@ -48,7 +50,12 @@ impl Repo {
         };
         let project = project_map::project_for_path(&root);
         let draft = requests.join(&project).join(format!("{}.md", base(&root)));
-        Ok(Repo { root, project, draft, requests })
+        Ok(Repo {
+            root,
+            project,
+            draft,
+            requests,
+        })
     }
 
     fn text(&self) -> String {
@@ -61,9 +68,20 @@ impl Repo {
 
     /// Writes the brief to sent/ and returns its path; the caller removes the draft once the send went.
     fn archive(&self) -> Result<PathBuf, i32> {
-        let out = self.requests.join(&self.project).join("sent").join(format!("{}-{}.md", base(&self.root), crate::clock::local_stamp(crate::clock::now())));
-        let brief = draft::brief(&self.root, &self.git(&["rev-parse", "--abbrev-ref", "HEAD"]), &self.git(&["rev-parse", "--short", "HEAD"]), &self.text());
-        match std::fs::create_dir_all(out.parent().unwrap_or(Path::new("."))).and_then(|()| std::fs::write(&out, brief)) {
+        let out = self.requests.join(&self.project).join("sent").join(format!(
+            "{}-{}.md",
+            base(&self.root),
+            crate::clock::local_stamp(crate::clock::now())
+        ));
+        let brief = draft::brief(
+            &self.root,
+            &self.git(&["rev-parse", "--abbrev-ref", "HEAD"]),
+            &self.git(&["rev-parse", "--short", "HEAD"]),
+            &self.text(),
+        );
+        match std::fs::create_dir_all(out.parent().unwrap_or(Path::new(".")))
+            .and_then(|()| std::fs::write(&out, brief))
+        {
             Ok(()) => Ok(out),
             Err(e) => fail(format!("{}: {e}", out.display())),
         }
@@ -76,7 +94,13 @@ fn base(p: &str) -> &str {
 
 /// `--flag value` pairs and the rest: each of `valued` takes the next word, `flags` stand alone,
 /// `--` ends the options, and the first other word starts the rest.
-fn opts<'a>(cmd: &str, args: &'a [String], valued: &[&str], flags: &[&str], stop_at_word: bool) -> Result<(Pairs<'a>, &'a [String]), i32> {
+fn opts<'a>(
+    cmd: &str,
+    args: &'a [String],
+    valued: &[&str],
+    flags: &[&str],
+    stop_at_word: bool,
+) -> Result<(Pairs<'a>, &'a [String]), i32> {
     let (mut got, mut i) = (Vec::new(), 0);
     while let Some(a) = args.get(i).map(String::as_str) {
         if a == "--" {
@@ -85,7 +109,9 @@ fn opts<'a>(cmd: &str, args: &'a [String], valued: &[&str], flags: &[&str], stop
             got.push((a, ""));
             i += 1;
         } else if valued.contains(&a) {
-            let Some(v) = args.get(i + 1) else { return fail(format!("{cmd}: {a} needs a value")) };
+            let Some(v) = args.get(i + 1) else {
+                return fail(format!("{cmd}: {a} needs a value"));
+            };
             got.push((a, v));
             i += 2;
         } else if stop_at_word && !a.starts_with('-') {
@@ -104,29 +130,69 @@ fn get<'a>(got: &[(&str, &'a str)], k: &str) -> Option<&'a str> {
 }
 
 fn dir_of(got: &[(&str, &str)]) -> String {
-    get(got, "--dir").map_or_else(|| std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default(), String::from)
+    get(got, "--dir").map_or_else(
+        || {
+            std::env::current_dir()
+                .map(|d| d.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        },
+        String::from,
+    )
 }
 
 fn cmd_add(args: &[String]) -> R {
-    let (o, rest) = opts("add", args, &["--file", "--line", "--end", "--id", "--dir"], &[], true)?;
+    let (o, rest) = opts(
+        "add",
+        args,
+        &["--file", "--line", "--end", "--id", "--dir"],
+        &[],
+        true,
+    )?;
     let text = crate::store::text::oneline(&rest.join(" "));
-    let (file, line) = (get(&o, "--file").unwrap_or(""), get(&o, "--line").unwrap_or(""));
+    let (file, line) = (
+        get(&o, "--file").unwrap_or(""),
+        get(&o, "--line").unwrap_or(""),
+    );
     if file.is_empty() || text.is_empty() {
         return fail("add: needs --file, --line and a note");
     }
-    let num = |s: &str| s.parse::<u64>().ok().filter(|_| s.bytes().all(|b| b.is_ascii_digit()));
-    let Some(from) = num(line) else { return fail(format!("add: --line must be a number, got '{line}'")) };
+    let num = |s: &str| {
+        s.parse::<u64>()
+            .ok()
+            .filter(|_| s.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let Some(from) = num(line) else {
+        return fail(format!("add: --line must be a number, got '{line}'"));
+    };
     let end = get(&o, "--end").filter(|e| !e.is_empty());
     if let Some(e) = end.filter(|e| num(e).is_none()) {
         return fail(format!("add: --end must be a number, got '{e}'"));
     }
     let end = end.filter(|e| num(e).is_some_and(|e| e > from));
     let id = get(&o, "--id").filter(|i| !i.is_empty());
-    let path = if file.starts_with('/') { file.to_string() } else { format!("{}/{file}", dir_of(&o)) };
-    let parent = Path::new(&path).parent().map_or(".".into(), |p| p.to_string_lossy().into_owned());
+    let path = if file.starts_with('/') {
+        file.to_string()
+    } else {
+        format!("{}/{file}", dir_of(&o))
+    };
+    let parent = Path::new(&path)
+        .parent()
+        .map_or(".".into(), |p| p.to_string_lossy().into_owned());
     let repo = Repo::open(&parent)?;
-    let real = Path::new(&path).canonicalize().ok().or_else(|| Some(Path::new(&path).parent()?.canonicalize().ok()?.join(Path::new(&path).file_name()?)));
-    let Some(rel) = real.as_deref().and_then(|r| r.strip_prefix(&repo.root).ok()).map(|r| r.to_string_lossy().into_owned()) else {
+    let real = Path::new(&path).canonicalize().ok().or_else(|| {
+        Some(
+            Path::new(&path)
+                .parent()?
+                .canonicalize()
+                .ok()?
+                .join(Path::new(&path).file_name()?),
+        )
+    });
+    let Some(rel) = real
+        .as_deref()
+        .and_then(|r| r.strip_prefix(&repo.root).ok())
+        .map(|r| r.to_string_lossy().into_owned())
+    else {
         return fail(format!("add: {path} is outside {}", repo.root));
     };
     let draft = repo.text();
@@ -134,14 +200,24 @@ fn cmd_add(args: &[String]) -> R {
         println!("already in the request: {rel}:{line}");
         return Ok(0);
     }
-    let src = std::fs::read(Path::new(&repo.root).join(&rel)).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
-    let mut add = if draft.is_empty() && !repo.draft.exists() { format!("# Request: {}\n\n", repo.root) } else { String::new() };
+    let src = std::fs::read(Path::new(&repo.root).join(&rel))
+        .ok()
+        .map(|b| String::from_utf8_lossy(&b).into_owned());
+    let mut add = if draft.is_empty() && !repo.draft.exists() {
+        format!("# Request: {}\n\n", repo.root)
+    } else {
+        String::new()
+    };
     add += &draft::entry(&rel, line, end, &text, id, src.as_deref());
-    let wrote = std::fs::create_dir_all(repo.draft.parent().unwrap_or(Path::new("."))).and_then(|()| agent_core::files::append(&repo.draft, &add));
+    let wrote = std::fs::create_dir_all(repo.draft.parent().unwrap_or(Path::new(".")))
+        .and_then(|()| agent_core::files::append(&repo.draft, &add));
     if let Err(e) = wrote {
         return fail(format!("{}: {e}", repo.draft.display()));
     }
-    println!("noted {rel}:{line} ({} in the request)", draft::count(&repo.text()));
+    println!(
+        "noted {rel}:{line} ({} in the request)",
+        draft::count(&repo.text())
+    );
     Ok(0)
 }
 
@@ -165,11 +241,27 @@ fn one_pane(where_: &str, rows: &[Value]) -> Result<String, (String, String)> {
     let no = |why: String, list: String| Err((format!("agent-request: {why}\n"), list));
     match rows {
         [] => no(format!("no live Claude session in {where_}"), String::new()),
-        [r] if r.str_at("status") == "waiting" => no(format!("the session in {where_} is in a dialog; answer it, then send again"), String::new()),
+        [r] if r.str_at("status") == "waiting" => no(
+            format!("the session in {where_} is in a dialog; answer it, then send again"),
+            String::new(),
+        ),
         [r] => Ok(r.str_at("pane").to_string()),
         _ => {
-            let list = rows.iter().map(|r| format!("{}\t{}\t{}\n", json::tsv_escape(r.str_at("pane")), json::tsv_escape(r.str_at("target")), json::tsv_escape(r.str_at("doing")))).collect();
-            no(format!("{} Claude sessions in {where_}; pick one", rows.len()), list)
+            let list = rows
+                .iter()
+                .map(|r| {
+                    format!(
+                        "{}\t{}\t{}\n",
+                        json::tsv_escape(r.str_at("pane")),
+                        json::tsv_escape(r.str_at("target")),
+                        json::tsv_escape(r.str_at("doing"))
+                    )
+                })
+                .collect();
+            no(
+                format!("{} Claude sessions in {where_}; pick one", rows.len()),
+                list,
+            )
         }
     }
 }
@@ -179,11 +271,21 @@ fn panes_in(root: &str) -> Vec<Value> {
     let (rc, out) = crate::code_and_out(Command::new("agent-panel").args(["list", "--json"]));
     let under = format!("{root}/");
     let ours = |r: &Value| r.str_at("cwd") == root || r.str_at("cwd").starts_with(&under);
-    if rc != 0 { vec![] } else { json::values(&out).into_iter().filter(ours).collect() }
+    if rc != 0 {
+        vec![]
+    } else {
+        json::values(&out).into_iter().filter(ours).collect()
+    }
 }
 
 fn cmd_send(args: &[String]) -> R {
-    let (o, _) = opts("send", args, &["--title", "--pane", "--dir"], &["--queue", "--session"], false)?;
+    let (o, _) = opts(
+        "send",
+        args,
+        &["--title", "--pane", "--dir"],
+        &["--queue", "--session"],
+        false,
+    )?;
     let queue = get(&o, "--queue").is_some();
     if !queue && get(&o, "--session").is_none() {
         return fail("send: --queue or --session");
@@ -193,24 +295,59 @@ fn cmd_send(args: &[String]) -> R {
     if n == 0 {
         return fail(format!("send: no notes in the request for {}", repo.root));
     }
-    let brief = |r: &Repo| draft::brief(&r.root, &r.git(&["rev-parse", "--abbrev-ref", "HEAD"]), &r.git(&["rev-parse", "--short", "HEAD"]), &r.text());
+    let brief = |r: &Repo| {
+        draft::brief(
+            &r.root,
+            &r.git(&["rev-parse", "--abbrev-ref", "HEAD"]),
+            &r.git(&["rev-parse", "--short", "HEAD"]),
+            &r.text(),
+        )
+    };
     if queue {
-        let title = get(&o, "--title").filter(|t| !t.is_empty()).map_or_else(|| format!("{}: {n} notes", base(&repo.root)), String::from);
+        let title = get(&o, "--title")
+            .filter(|t| !t.is_empty())
+            .map_or_else(|| format!("{}: {n} notes", base(&repo.root)), String::from);
         let mut cmd = Command::new("agent-queue");
-        cmd.args(["add", "--project", &repo.project, "--from", "human", "--want", "request", "--title", &crate::store::text::oneline(&title)]).stdin(Stdio::piped()).stdout(Stdio::piped());
+        cmd.args([
+            "add",
+            "--project",
+            &repo.project,
+            "--from",
+            "human",
+            "--want",
+            "request",
+            "--title",
+            &crate::store::text::oneline(&title),
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped());
         let ran = crate::spawn(&mut cmd).and_then(|mut c| {
             if let Some(mut w) = c.stdin.take() {
                 let _ = std::io::Write::write_all(&mut w, brief(&repo).as_bytes());
             }
             c.wait_with_output()
         });
-        let (rc, out) = ran.map_or((127, String::new()), |o| (crate::rc_of(o.status), String::from_utf8_lossy(&o.stdout).trim_end_matches('\n').to_string()));
+        let (rc, out) = ran.map_or((127, String::new()), |o| {
+            (
+                crate::rc_of(o.status),
+                String::from_utf8_lossy(&o.stdout)
+                    .trim_end_matches('\n')
+                    .to_string(),
+            )
+        });
         if rc != 0 && rc != QUEUE_HELD {
             return fail("send: agent-queue add failed; the draft is kept");
         }
         repo.archive()?;
         let _ = std::fs::remove_file(&repo.draft);
-        println!("{}", if rc == QUEUE_HELD { "the board took the request: it waits on a board row, which dispatch promotes and starts as slots open" } else { &out });
+        println!(
+            "{}",
+            if rc == QUEUE_HELD {
+                "the board took the request: it waits on a board row, which dispatch promotes and starts as slots open"
+            } else {
+                &out
+            }
+        );
         return Ok(0);
     }
     let pane = match get(&o, "--pane").filter(|p| !p.is_empty()) {
@@ -225,14 +362,20 @@ fn cmd_send(args: &[String]) -> R {
         },
     };
     let sent = repo.archive()?;
-    let line = format!("My notes from a pass over this repo ({n}): @{} - fold them into what we are doing.", sent.display());
-    let rc = crate::status(Command::new("agent-panel").args(["send", "--pane", &pane, &line])).map_or(127, crate::rc_of);
+    let line = format!(
+        "My notes from a pass over this repo ({n}): @{} - fold them into what we are doing.",
+        sent.display()
+    );
+    let rc = crate::status(Command::new("agent-panel").args(["send", "--pane", &pane, &line]))
+        .map_or(127, crate::rc_of);
     match rc {
         0 => println!("sent {n} notes to {pane}"),
         UNSENT => eprintln!("agent-request: the line is in {pane}'s input box; press Enter there"),
         _ => {
             let _ = std::fs::remove_file(&sent);
-            return fail(format!("send: agent-panel send failed ({rc}); the draft is kept"));
+            return fail(format!(
+                "send: agent-panel send failed ({rc}); the draft is kept"
+            ));
         }
     }
     let _ = std::fs::remove_file(&repo.draft);
@@ -241,7 +384,13 @@ fn cmd_send(args: &[String]) -> R {
 
 /// `clear` and `path` read only a leading `--dir D`.
 fn cmd_draft(cmd: &str, args: &[String]) -> R {
-    let dir = if args.first().is_some_and(|a| a == "--dir") { args.get(1).cloned().map_or_else(|| fail("--dir needs a value"), Ok)? } else { dir_of(&[]) };
+    let dir = if args.first().is_some_and(|a| a == "--dir") {
+        args.get(1)
+            .cloned()
+            .map_or_else(|| fail("--dir needs a value"), Ok)?
+    } else {
+        dir_of(&[])
+    };
     let repo = Repo::open(&dir)?;
     if cmd == "clear" {
         let _ = std::fs::remove_file(&repo.draft);
@@ -274,25 +423,46 @@ mod tests {
     use super::*;
 
     fn row(cwd: &str, pane: &str, status: &str) -> Value {
-        json::parse(&format!(r#"{{"cwd":"{cwd}","pane":"{pane}","target":"hub/x:1","doing":"","status":"{status}"}}"#)).unwrap()
+        json::parse(&format!(
+            r#"{{"cwd":"{cwd}","pane":"{pane}","target":"hub/x:1","doing":"","status":"{status}"}}"#
+        ))
+        .unwrap()
     }
 
     #[test]
     fn one_pane_wants_exactly_one_idle_session() {
-        assert_eq!(one_pane("/r", &[row("/r", "hub/%7", "idle")]), Ok("hub/%7".into()));
+        assert_eq!(
+            one_pane("/r", &[row("/r", "hub/%7", "idle")]),
+            Ok("hub/%7".into())
+        );
         let (why, list) = one_pane("/r", &[]).unwrap_err();
-        assert_eq!((why.as_str(), list.as_str()), ("agent-request: no live Claude session in /r\n", ""));
-        let (why, list) = one_pane("/r", &[row("/r", "hub/%7", "idle"), row("/r/c", "hub/%8", "idle")]).unwrap_err();
+        assert_eq!(
+            (why.as_str(), list.as_str()),
+            ("agent-request: no live Claude session in /r\n", "")
+        );
+        let (why, list) = one_pane(
+            "/r",
+            &[row("/r", "hub/%7", "idle"), row("/r/c", "hub/%8", "idle")],
+        )
+        .unwrap_err();
         assert!(why.contains("2 Claude sessions in /r; pick one"));
         assert_eq!(list, "hub/%7\thub/x:1\t\nhub/%8\thub/x:1\t\n");
-        assert!(one_pane("/r", &[row("/r", "hub/%7", "waiting")]).unwrap_err().0.contains("is in a dialog"));
+        assert!(one_pane("/r", &[row("/r", "hub/%7", "waiting")])
+            .unwrap_err()
+            .0
+            .contains("is in a dialog"));
     }
 
     #[test]
     fn opts_split_flags_from_the_note_words() {
-        let a: Vec<String> = ["--file", "f", "--", "--odd", "note"].map(String::from).to_vec();
+        let a: Vec<String> = ["--file", "f", "--", "--odd", "note"]
+            .map(String::from)
+            .to_vec();
         let (o, rest) = opts("add", &a, &["--file"], &[], true).unwrap();
-        assert_eq!((get(&o, "--file"), rest.join(" ")), (Some("f"), "--odd note".into()));
+        assert_eq!(
+            (get(&o, "--file"), rest.join(" ")),
+            (Some("f"), "--odd note".into())
+        );
         let a: Vec<String> = ["--file", "f", "words", "--x"].map(String::from).to_vec();
         assert_eq!(opts("add", &a, &["--file"], &[], true).unwrap().1.len(), 2);
         assert!(opts("add", &["--bad".to_string()], &[], &[], true).is_err());

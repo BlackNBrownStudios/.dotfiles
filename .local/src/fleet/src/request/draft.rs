@@ -22,7 +22,9 @@ fn digits(s: &str) -> (&str, &str) {
 
 /// `text` without its trailing ` <!-- id:X -->` (X has no space), and X.
 fn split_id(text: &str) -> (&str, Option<&str>) {
-    let tail = text.strip_suffix(" -->").and_then(|t| t.rfind(ID_OPEN).map(|i| (&t[..i], &t[i + ID_OPEN.len()..])));
+    let tail = text
+        .strip_suffix(" -->")
+        .and_then(|t| t.rfind(ID_OPEN).map(|i| (&t[..i], &t[i + ID_OPEN.len()..])));
     match tail {
         Some((head, id)) if !id.is_empty() && !id.contains(' ') => (head, Some(id)),
         _ => (text, None),
@@ -38,7 +40,13 @@ pub fn parse(l: &str) -> Option<Note<'_>> {
     };
     let text = rest.strip_prefix(": ")?;
     let (text, id) = split_id(text);
-    (!file.is_empty() && !line.is_empty()).then_some(Note { file, line, end, text, id })
+    (!file.is_empty() && !line.is_empty()).then_some(Note {
+        file,
+        line,
+        end,
+        text,
+        id,
+    })
 }
 
 pub fn count(draft: &str) -> usize {
@@ -46,13 +54,38 @@ pub fn count(draft: &str) -> usize {
 }
 
 /// The note line, then up to QUOTE_MAX of the source lines it points at, each as `    > <line>`.
-pub fn entry(rel: &str, line: &str, end: Option<&str>, text: &str, id: Option<&str>, src: Option<&str>) -> String {
-    let mut s = format!("- {rel}:{line}{}: {text}{}\n", end.map_or(String::new(), |e| format!("-{e}")), id.map_or(String::new(), |i| format!("{ID_OPEN}{i} -->")));
-    let (from, to) = (line.parse::<u64>().unwrap_or(0), end.unwrap_or(line).parse::<u64>().unwrap_or(0));
-    let last = if to.saturating_sub(from) < QUOTE_MAX { to } else { from + QUOTE_MAX - 1 };
-    let body = src.unwrap_or("").strip_suffix('\n').unwrap_or(src.unwrap_or(""));
+pub fn entry(
+    rel: &str,
+    line: &str,
+    end: Option<&str>,
+    text: &str,
+    id: Option<&str>,
+    src: Option<&str>,
+) -> String {
+    let mut s = format!(
+        "- {rel}:{line}{}: {text}{}\n",
+        end.map_or(String::new(), |e| format!("-{e}")),
+        id.map_or(String::new(), |i| format!("{ID_OPEN}{i} -->"))
+    );
+    let (from, to) = (
+        line.parse::<u64>().unwrap_or(0),
+        end.unwrap_or(line).parse::<u64>().unwrap_or(0),
+    );
+    let last = if to.saturating_sub(from) < QUOTE_MAX {
+        to
+    } else {
+        from + QUOTE_MAX - 1
+    };
+    let body = src
+        .unwrap_or("")
+        .strip_suffix('\n')
+        .unwrap_or(src.unwrap_or(""));
     if from > 0 && !body.is_empty() {
-        for l in body.split('\n').skip(from as usize - 1).take((last - from + 1) as usize) {
+        for l in body
+            .split('\n')
+            .skip(from as usize - 1)
+            .take((last - from + 1) as usize)
+        {
             s += &format!("    > {l}\n");
         }
     }
@@ -61,7 +94,11 @@ pub fn entry(rel: &str, line: &str, end: Option<&str>, text: &str, id: Option<&s
 
 /// `<root>/<file>:<line>: <text>` per note.
 pub fn list_text(root: &str, draft: &str) -> String {
-    draft.lines().filter_map(parse).map(|n| format!("{root}/{}:{}: {}\n", n.file, n.line, n.text)).collect()
+    draft
+        .lines()
+        .filter_map(parse)
+        .map(|n| format!("{root}/{}:{}: {}\n", n.file, n.line, n.text))
+        .collect()
 }
 
 pub fn list_json(root: &str, draft: &str) -> String {
@@ -82,7 +119,10 @@ pub fn list_json(root: &str, draft: &str) -> String {
 /// The request as the agent reads it: a header, then the draft without its title or ids.
 pub fn brief(root: &str, branch: &str, sha: &str, draft: &str) -> String {
     let mut s = format!("Notes from a pass over {root} (branch {branch} at {sha}). Each is file:line (relative to that root), then the lines it points at. Make the change each note asks for.\n\n");
-    let body = draft.lines().filter(|l| !l.starts_with("# Request: ")).skip_while(|l| l.is_empty());
+    let body = draft
+        .lines()
+        .filter(|l| !l.starts_with("# Request: "))
+        .skip_while(|l| l.is_empty());
     for l in body {
         s += split_id(l).0;
         s.push('\n');
@@ -99,7 +139,10 @@ mod tests {
     #[test]
     fn a_note_line_parses_with_range_and_id() {
         let n = parse("- a/b.rs:2-3: raise spawn: to 5").unwrap();
-        assert_eq!((n.file, n.line, n.end, n.text, n.id), ("a/b.rs", "2", Some("3"), "raise spawn: to 5", None));
+        assert_eq!(
+            (n.file, n.line, n.end, n.text, n.id),
+            ("a/b.rs", "2", Some("3"), "raise spawn: to 5", None)
+        );
         let n = parse("- c.md:7: max <!-- id:hunk:n1 -->").unwrap();
         assert_eq!((n.end, n.text, n.id), (None, "max", Some("hunk:n1")));
         assert!(parse("    > - a:1: quoted").is_none());
@@ -109,7 +152,10 @@ mod tests {
 
     #[test]
     fn list_is_quickfix_text_and_jq_shaped_json() {
-        assert_eq!(list_text("/r", DRAFT), "/r/a/b.rs:2: raise spawn: to 5\n/r/c.md:7: max\n");
+        assert_eq!(
+            list_text("/r", DRAFT),
+            "/r/a/b.rs:2: raise spawn: to 5\n/r/c.md:7: max\n"
+        );
         assert_eq!(list_json("/r", ""), "[]");
         assert_eq!(
             list_json("/r", DRAFT),
@@ -120,7 +166,10 @@ mod tests {
     #[test]
     fn an_entry_quotes_its_lines_and_cuts_a_long_selection() {
         let src: String = (1..=20).map(|i| format!("l{i}\n")).collect();
-        assert_eq!(entry("f", "2", Some("3"), "t", Some("i:1"), Some(&src)), "- f:2-3: t <!-- id:i:1 -->\n    > l2\n    > l3\n");
+        assert_eq!(
+            entry("f", "2", Some("3"), "t", Some("i:1"), Some(&src)),
+            "- f:2-3: t <!-- id:i:1 -->\n    > l2\n    > l3\n"
+        );
         let long = entry("f", "1", Some("20"), "t", None, Some(&src));
         assert_eq!(long.lines().count(), 1 + QUOTE_MAX as usize);
         assert!(long.ends_with("    > l8\n"));
@@ -132,6 +181,8 @@ mod tests {
     fn the_brief_drops_the_title_and_ids() {
         let b = brief("/r", "main", "abc", DRAFT);
         assert!(b.starts_with("Notes from a pass over /r (branch main at abc)."));
-        assert!(b.ends_with("\n\n- a/b.rs:2-3: raise spawn: to 5\n    > x\n- c.md:7: max\n    > y\n"));
+        assert!(
+            b.ends_with("\n\n- a/b.rs:2-3: raise spawn: to 5\n    > x\n- c.md:7: max\n    > y\n")
+        );
     }
 }

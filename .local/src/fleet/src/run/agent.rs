@@ -42,7 +42,9 @@ fn sha(file: &str) -> String {
 /// each PROMPT file expands.
 pub(crate) fn load(name: &str) -> Result<Agent, Exit> {
     let named = name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
     if !named {
         return Err(die(format!("--agent '{name}' is not an agent name")));
     }
@@ -55,7 +57,9 @@ pub(crate) fn load(name: &str) -> Result<Agent, Exit> {
     let v = |k: &str| confs.var(name, k).map_err(die);
     let set = v("NAME")?;
     if set != name {
-        return Err(die(format!("agent conf {shown} has NAME='{set}', not '{name}'")));
+        return Err(die(format!(
+            "agent conf {shown} has NAME='{set}', not '{name}'"
+        )));
     }
     let mut a = Agent {
         name: name.into(),
@@ -74,7 +78,11 @@ pub(crate) fn load(name: &str) -> Result<Agent, Exit> {
         ..Agent::default()
     };
     let [call, day, hour] = crate::budget::conf(name);
-    for (k, val) in [("BUDGET_CALL_USD", call), ("BUDGET_DAY_USD", day), ("MAX_CALLS_HOUR", hour)] {
+    for (k, val) in [
+        ("BUDGET_CALL_USD", call),
+        ("BUDGET_DAY_USD", day),
+        ("MAX_CALLS_HOUR", hour),
+    ] {
         std::env::set_var(k, val);
     }
     a.prompts = colon_list(&v("PROMPT")?);
@@ -92,16 +100,24 @@ impl Agent {
     fn check(&self, shown: &str) -> Result<(), Exit> {
         let name = &self.name;
         if !self.schema.is_empty() && !super::json_file(&self.schema) {
-            return Err(die(format!("agent '{name}' SCHEMA={} is not a readable JSON file", self.schema)));
+            return Err(die(format!(
+                "agent '{name}' SCHEMA={} is not a readable JSON file",
+                self.schema
+            )));
         }
         if !matches!(self.call_context.as_str(), "" | "lean") {
-            return Err(die(format!("agent '{name}' CALL_CONTEXT='{}' is not empty or lean ({shown})", self.call_context)));
+            return Err(die(format!(
+                "agent '{name}' CALL_CONTEXT='{}' is not empty or lean ({shown})",
+                self.call_context
+            )));
         }
         if self.role.is_empty() {
             return Err(die(format!("agent '{name}' declares no ROLE ({shown})")));
         }
         if let Some(p) = self.prompts.iter().find(|p| expanded(p).is_err()) {
-            return Err(die(format!("agent '{name}' PROMPT={p} is not readable ({shown})")));
+            return Err(die(format!(
+                "agent '{name}' PROMPT={p} is not readable ({shown})"
+            )));
         }
         Ok(())
     }
@@ -183,7 +199,11 @@ impl Agent {
             )));
         };
         let p = expanded(&self.prompt).unwrap_or_default();
-        args[i + 1] = format!("{}\n\n{}", String::from_utf8_lossy(&p).trim_end_matches('\n'), args[i + 1]);
+        args[i + 1] = format!(
+            "{}\n\n{}",
+            String::from_utf8_lossy(&p).trim_end_matches('\n'),
+            args[i + 1]
+        );
         Ok(())
     }
 
@@ -192,7 +212,10 @@ impl Agent {
         for (k, v) in [
             ("AGENT_PROMPT", self.prompt.as_str()),
             ("AGENT_PROMPT_SHA", &self.sha),
-            ("AGENT_PROMPT_RENDERED", if self.rendered { "1" } else { "" }),
+            (
+                "AGENT_PROMPT_RENDERED",
+                if self.rendered { "1" } else { "" },
+            ),
             ("AGENT_SCHEMA", &self.schema),
             ("AGENT_MAX_TOKENS", &self.max_tokens),
             ("AGENT_TEMPERATURE", &self.temperature),
@@ -210,21 +233,24 @@ impl Agent {
 
 /// Whether a prompt holds a `{{name}}`, `{{#name}}`, `{{^name}}` or `{{/name}}`.
 fn has_vars(t: &str) -> bool {
-    t.match_indices("{{").any(|(i, _)| {
-        let rest = &t[i + 2..];
-        let rest = rest.strip_prefix(['#', '^', '/']).unwrap_or(rest);
-        let name_len = rest
-            .char_indices()
-            .take_while(|(j, c)| {
-                if *j == 0 {
-                    c.is_ascii_lowercase()
-                } else {
-                    c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_'
-                }
-            })
-            .count();
-        name_len > 0 && rest[name_len..].starts_with("}}")
-    })
+    // every offset, not match_indices: `{{{name}}}` holds its variable at the second brace
+    (0..t.len())
+        .filter(|&i| t.as_bytes()[i..].starts_with(b"{{"))
+        .any(|i| {
+            let rest = &t[i + 2..];
+            let rest = rest.strip_prefix(['#', '^', '/']).unwrap_or(rest);
+            let name_len = rest
+                .char_indices()
+                .take_while(|(j, c)| {
+                    if *j == 0 {
+                        c.is_ascii_lowercase()
+                    } else {
+                        c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_'
+                    }
+                })
+                .count();
+            name_len > 0 && rest[name_len..].starts_with("}}")
+        })
 }
 
 #[cfg(test)]
@@ -235,6 +261,8 @@ mod tests {
     fn a_template_is_a_lowercase_name_in_braces() {
         assert!(has_vars("x {{name}} y"));
         assert!(has_vars("{{#rows}}{{/rows}}"));
+        assert!(has_vars("{{{name}}}"));
+        assert!(has_vars("\u{e9}{{name}}"));
         assert!(has_vars("{{^a_1}}"));
         assert!(!has_vars("{{> rule.md}}"));
         assert!(!has_vars("{{Name}} {{ name }} {{1x}}"));

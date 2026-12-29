@@ -147,7 +147,10 @@ fn parse(argv: &[String]) -> Result<Flags, Exit> {
             "--context" => {
                 f.context = value(a)?;
                 if !matches!(f.context.as_str(), "lean" | "full") {
-                    return Err(die(format!("--context '{}' is not lean or full", f.context)));
+                    return Err(die(format!(
+                        "--context '{}' is not lean or full",
+                        f.context
+                    )));
                 }
             }
             "--explain" => {
@@ -178,12 +181,21 @@ fn stdin_prompt(args: &mut Vec<String>) {
 }
 
 /// The transport scrub: unset every name in scrub.list's [scrub] section, and export SCRUBBED,
-/// the ones that were set (names only, never values; empty is the proof it ran and found none).
-fn scrub() {
+/// the ones that were set (names only, never values; empty is the proof it ran and found none). An
+/// unreadable list refuses the run: a scrub that can skip itself is silent egress.
+fn scrub() -> Result<(), Exit> {
     let list = crate::env_set("AGENTCTL_SCRUB_LIST")
         .map(PathBuf::from)
         .or_else(|| lib_dir().map(|d| d.join("lib/scrub.list")));
-    let text = list.and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+    let text = list
+        .as_ref()
+        .and_then(|f| std::fs::read_to_string(f).ok())
+        .ok_or_else(|| {
+            die(format!(
+                "the transport scrub list is unreadable: {}",
+                list.map(|f| f.display().to_string()).unwrap_or_default()
+            ))
+        })?;
     let mut scrubbed = Vec::new();
     let mut inside = false;
     for line in text.lines() {
@@ -207,6 +219,7 @@ fn scrub() {
         std::env::remove_var(&name);
     }
     std::env::set_var("SCRUBBED", scrubbed.join(" "));
+    Ok(())
 }
 
 pub fn main(argv: &[String]) -> i32 {
@@ -238,10 +251,14 @@ fn run(argv: &[String]) -> Result<i32, Exit> {
     // MODEL is the conf key (environment on a supervised runner); AGENTCTL_MODEL, the per-call
     // override, wins over it.
     let mut model = crate::env_set("AGENTCTL_MODEL").unwrap_or_else(|| crate::var("MODEL"));
-    let mut harness = [f.harness.clone(), crate::var("HARNESS"), crate::var("AGENTCTL_HARNESS")]
-        .into_iter()
-        .find(|h| !h.is_empty())
-        .unwrap_or_else(|| "claude".into());
+    let mut harness = [
+        f.harness.clone(),
+        crate::var("HARNESS"),
+        crate::var("AGENTCTL_HARNESS"),
+    ]
+    .into_iter()
+    .find(|h| !h.is_empty())
+    .unwrap_or_else(|| "claude".into());
     stdin_prompt(&mut f.args);
     // A parent agent's, which only the agent load below may set for this call.
     std::env::remove_var("AGENT_CALL_CONTEXT");
@@ -251,12 +268,13 @@ fn run(argv: &[String]) -> Result<i32, Exit> {
         role_name = f.role.clone();
     }
     call_flags(&f, &harness)?;
-    let (declared_route, from) = declare_and_scrub();
+    let (declared_route, from) = declare_and_scrub()?;
 
     let role = role::load(&role_name)?;
     // The lane sandbox fails closed the same way: a named profile that does not read refuses here.
-    let lane = crate::sandbox::load_lane(&role.sandbox_profile, &role.gh_token_file, Path::new("."))
-        .map_err(|w| refuse(&role.name, &harness, &w))?;
+    let lane =
+        crate::sandbox::load_lane(&role.sandbox_profile, &role.gh_token_file, Path::new("."))
+            .map_err(|w| refuse(&role.name, &harness, &w))?;
     gh_token(&role.gh_token_file, lane.is_some());
 
     // ROUTE, then the interlock, BEFORE the harness is chosen: the harness is never invoked on a
@@ -264,7 +282,14 @@ fn run(argv: &[String]) -> Result<i32, Exit> {
     let mut route = route::load(&route::resolve(&declared_route, &role.route, &harness))?;
     let class = crate::env_set("AGENTCTL_DATA_CLASS").unwrap_or_else(|| "personal".into());
     if from.is_empty() {
-        set("ROUTE_FROM", if role.route.is_empty() { "built-in default" } else { "role default" });
+        set(
+            "ROUTE_FROM",
+            if role.route.is_empty() {
+                "built-in default"
+            } else {
+                "role default"
+            },
+        );
     }
     route.check_pair(&class, &harness)?;
     route.apply()?;
@@ -276,7 +301,15 @@ fn run(argv: &[String]) -> Result<i32, Exit> {
         sandbox: lane.as_ref().map(|(file, _)| file.clone()),
     };
     let held = enforce(&harness, &call, lane.as_ref().map(|(_, p)| p))?;
-    launch(&harness, call, &held, &route, &class, &model, loaded.as_ref())
+    launch(
+        &harness,
+        call,
+        &held,
+        &route,
+        &class,
+        &model,
+        loaded.as_ref(),
+    )
 }
 
 /// A refusal recorded against this call's agent, exit 78.
@@ -287,7 +320,11 @@ fn refuse(role: &str, harness: &str, why: &str) -> Exit {
 
 /// Contract rule 3: a harness that cannot enforce the role's denials stops the run, and one that
 /// cannot hold the lane sandbox refuses rather than run it open. Returns what the sandbox holds.
-fn enforce(harness: &str, call: &Call, lane: Option<&crate::json::Value>) -> Result<harness::Held, Exit> {
+fn enforce(
+    harness: &str,
+    call: &Call,
+    lane: Option<&crate::json::Value>,
+) -> Result<harness::Held, Exit> {
     if let Err(why) = harness::supports(harness, call) {
         if !why.is_empty() {
             eprintln!("{why}");
@@ -305,7 +342,15 @@ fn enforce(harness: &str, call: &Call, lane: Option<&crate::json::Value>) -> Res
 }
 
 /// Contract rule 4, the record names, then the budget and the harness (or the audit under --explain).
-fn launch(harness: &str, call: Call, held: &harness::Held, route: &route::Route, class: &str, model: &str, loaded: Option<&agent::Agent>) -> Result<i32, Exit> {
+fn launch(
+    harness: &str,
+    call: Call,
+    held: &harness::Held,
+    route: &route::Route,
+    class: &str,
+    model: &str,
+    loaded: Option<&agent::Agent>,
+) -> Result<i32, Exit> {
     // A role that demands model-family independence from the work's author does not run on the
     // author's family, and refuses on any doubt.
     call.role.family_check(model)?;
@@ -314,10 +359,21 @@ fn launch(harness: &str, call: Call, held: &harness::Held, route: &route::Route,
     if !run_model.is_empty() {
         set("ANTHROPIC_MODEL", &run_model);
     }
-    let profile = if call.sandbox.is_some() { call.role.sandbox_profile.clone() } else { String::new() };
+    let profile = if call.sandbox.is_some() {
+        call.role.sandbox_profile.clone()
+    } else {
+        String::new()
+    };
     let _ = RECORD_ENV.set(vec![
         ("ROLE_NAME", call.role.name.clone()),
-        ("ROUTE_ACCOUNT", route.account.as_ref().map(|(a, _)| a.clone()).unwrap_or_default()),
+        (
+            "ROUTE_ACCOUNT",
+            route
+                .account
+                .as_ref()
+                .map(|(a, _)| a.clone())
+                .unwrap_or_default(),
+        ),
         ("SANDBOX_FILE", call.sandbox.clone().unwrap_or_default()),
         ("SANDBOX_PROFILE", profile),
     ]);
@@ -339,10 +395,17 @@ fn launch(harness: &str, call: Call, held: &harness::Held, route: &route::Route,
 /// --agent: the conf is the definition. Its ROLE, MODEL, ROUTE, DATA_CLASS, SOURCE and HARNESS
 /// replace whatever a parent runner's conf left in the environment; only this call's own flags
 /// still win over it.
-fn load_agent(f: &mut Flags, role_name: &mut String, model: &mut String, harness: &mut String) -> Result<Option<agent::Agent>, Exit> {
+fn load_agent(
+    f: &mut Flags,
+    role_name: &mut String,
+    model: &mut String,
+    harness: &mut String,
+) -> Result<Option<agent::Agent>, Exit> {
     if f.agent.is_empty() {
         if !f.rendered.is_empty() {
-            return Err(die("--rendered-prompt needs --agent: the file must be one of its conf's PROMPT files"));
+            return Err(die(
+                "--rendered-prompt needs --agent: the file must be one of its conf's PROMPT files",
+            ));
         }
         return Ok(None);
     }
@@ -352,7 +415,11 @@ fn load_agent(f: &mut Flags, role_name: &mut String, model: &mut String, harness
     }
     role_name.clone_from(&a.role);
     model.clone_from(&a.model);
-    for (k, v) in [("ROUTE", &a.route), ("DATA_CLASS", &a.data_class), ("SOURCE", &a.source)] {
+    for (k, v) in [
+        ("ROUTE", &a.route),
+        ("DATA_CLASS", &a.data_class),
+        ("SOURCE", &a.source),
+    ] {
         if v.is_empty() {
             std::env::remove_var(k);
         } else {
@@ -390,7 +457,10 @@ fn call_flags(f: &Flags, harness: &str) -> Result<(), Exit> {
     // verdicts this call must return says it here).
     if !f.schema.is_empty() {
         if !json_file(&f.schema) {
-            return Err(die(format!("--schema {} is not a readable JSON file", f.schema)));
+            return Err(die(format!(
+                "--schema {} is not a readable JSON file",
+                f.schema
+            )));
         }
         set("AGENT_SCHEMA", &f.schema);
     }
@@ -401,7 +471,11 @@ fn call_flags(f: &Flags, harness: &str) -> Result<(), Exit> {
     }
     // CALL_CONTEXT=lean is expressed only as claude flags.
     if let Some(c) = crate::env_set("AGENT_CALL_CONTEXT").filter(|_| harness != "claude") {
-        let who = if f.agent.is_empty() { String::new() } else { format!("agent '{}' ", f.agent) };
+        let who = if f.agent.is_empty() {
+            String::new()
+        } else {
+            format!("agent '{}' ", f.agent)
+        };
         return Err(die(format!("{who}CALL_CONTEXT={c} (its conf or --context) needs the claude harness, not '{harness}'")));
     }
     Ok(())
@@ -412,19 +486,20 @@ fn call_flags(f: &Flags, harness: &str) -> Result<(), Exit> {
 /// The declaration is read first: on a supervised runner the conf arrives as environment too, and
 /// where it came from is kept, so the audit line does not report every conf route as --route.
 /// Returns the declared route and where it came from.
-fn declare_and_scrub() -> (String, &'static str) {
+fn declare_and_scrub() -> Result<(String, &'static str), Exit> {
     let declared_route = crate::env_set("AGENTCTL_ROUTE").unwrap_or_else(|| crate::var("ROUTE"));
-    let declared_class = crate::env_set("AGENTCTL_DATA_CLASS").unwrap_or_else(|| crate::var("DATA_CLASS"));
+    let declared_class =
+        crate::env_set("AGENTCTL_DATA_CLASS").unwrap_or_else(|| crate::var("DATA_CLASS"));
     let from = match () {
         _ if crate::env_set("AGENTCTL_ROUTE").is_some() => "--route / $AGENTCTL_ROUTE",
         _ if crate::env_set("ROUTE").is_some() => "$ROUTE (agent .conf)",
         _ => "",
     };
     set("ROUTE_FROM", from);
-    scrub();
+    scrub()?;
     set("AGENTCTL_ROUTE", &declared_route);
     set("AGENTCTL_DATA_CLASS", &declared_class);
-    (declared_route, from)
+    Ok((declared_route, from))
 }
 
 /// GH_TOKEN_FILE: the lane's own repo-scoped token. A sandboxed lane cannot read gh's login and
@@ -448,13 +523,22 @@ fn harness_check(harness: &str, agent: &str) -> Result<(), Exit> {
         return Err(die(format!("agent '{agent}' has a SCHEMA, which needs the claude, codex or agy harness, not '{harness}'")));
     }
     if !harness::NAMES.contains(&harness) {
-        return Err(die(format!("unknown harness '{harness}'.\nAvailable: {} ", harness::NAMES.join(" "))));
+        return Err(die(format!(
+            "unknown harness '{harness}'.\nAvailable: {} ",
+            harness::NAMES.join(" ")
+        )));
     }
     Ok(())
 }
 
 /// The resolved invocation, `--explain`'s audit lines up to the budget.
-fn explain(call: &Call, a: Option<&agent::Agent>, route: &route::Route, class: &str, model: &str) -> Result<String, Exit> {
+fn explain(
+    call: &Call,
+    a: Option<&agent::Agent>,
+    route: &route::Route,
+    class: &str,
+    model: &str,
+) -> Result<String, Exit> {
     let r = &call.role;
     let mut s = String::new();
     if let Some(a) = a {
@@ -465,24 +549,41 @@ fn explain(call: &Call, a: Option<&agent::Agent>, route: &route::Route, class: &
             p => format!(
                 "{p}  sha {}{}",
                 &a.sha[..a.sha.len().min(12)],
-                if a.rendered { "  (rendered by the caller)" } else { "" }
+                if a.rendered {
+                    "  (rendered by the caller)"
+                } else {
+                    ""
+                }
             ),
         };
         s += &format!("prompt:      {prompt}\n");
         if a.prompts.len() > 1 {
             s += &format!("prompts:     {}\n", a.prompts.join(" "));
         }
-        let or_none = |v: String| if v.is_empty() { "(none)".to_string() } else { v };
+        let or_none = |v: String| {
+            if v.is_empty() {
+                "(none)".to_string()
+            } else {
+                v
+            }
+        };
         s += &format!("schema:      {}\n", or_none(crate::var("AGENT_SCHEMA")));
         s += &format!("delay rules: {}\n", or_none(a.delay_rules.clone()));
         s += &format!("call log:    {}\n", crate::calls::path().display());
     }
-    let pinned = if r.model.is_empty() { "" } else { "  (pinned by role)" };
+    let pinned = if r.model.is_empty() {
+        ""
+    } else {
+        "  (pinned by role)"
+    };
     s += &format!(
         "role:        {}\ndescription: {}\nwrite:       {}\ntask:        {}\nbash:        {}\nmcp set:     {}\ndenied:      {}\nmodel:       {model}{pinned}\nfamily:      {}\n",
         r.name, r.desc, r.write, r.task, r.bash, r.mcp, r.denied_tools(), role::family_of(model)
     );
-    s += &format!("env scrubbed: {}\n", crate::env_set("SCRUBBED").unwrap_or_else(|| "(none)".into()));
+    s += &format!(
+        "env scrubbed: {}\n",
+        crate::env_set("SCRUBBED").unwrap_or_else(|| "(none)".into())
+    );
     s += &match &call.sandbox {
         Some(file) => format!("sandbox:     {}  ({file})\n", r.sandbox_profile),
         None => "sandbox:     (none - this lane runs unsandboxed)\n".into(),
@@ -496,7 +597,10 @@ fn explain(call: &Call, a: Option<&agent::Agent>, route: &route::Route, class: &
 fn excludes(r: &Role) -> String {
     let mut s = match r.family_exclude.as_str() {
         "" => "excludes:    (none - this role may run on ANY model family)".to_string(),
-        "author" => format!("excludes:    author -> {}", role::family_of(&crate::var("AGENT_AUTHOR_FAMILY"))),
+        "author" => format!(
+            "excludes:    author -> {}",
+            role::family_of(&crate::var("AGENT_AUTHOR_FAMILY"))
+        ),
         e => format!("excludes:    {e}"),
     };
     if r.write == "no" && r.bash == "yes" {
@@ -520,7 +624,10 @@ fn resolve(args: &[String]) -> i32 {
             Err(Exit(_, msg)) => (Role::default(), format!("agentctl-run: {msg}")),
         },
     };
-    let model = [role.model.as_str(), model].into_iter().find(|m| !m.is_empty()).unwrap_or("");
+    let model = [role.model.as_str(), model]
+        .into_iter()
+        .find(|m| !m.is_empty())
+        .unwrap_or("");
     let name = route::resolve(declared, &role.route, harness);
     let r = route::read(&name).ok().flatten();
     let get = |k: &str| {
@@ -556,19 +663,37 @@ mod tests {
 
     #[test]
     fn flags_are_taken_and_the_rest_passed_through() {
-        let f = parse(&s(&["--role", "build", "-p", "hi", "--explain", "observe", "--max-turns", "3"])).ok().unwrap();
+        let f = parse(&s(&[
+            "--role",
+            "build",
+            "-p",
+            "hi",
+            "--explain",
+            "observe",
+            "--max-turns",
+            "3",
+        ]))
+        .ok()
+        .unwrap();
         assert_eq!(f.role, "observe");
         assert!(f.explain);
         assert_eq!(f.args, s(&["-p", "hi", "--max-turns", "3"]));
         let f = parse(&s(&["--explain", "--role", "x"])).ok().unwrap();
         assert_eq!(f.role, "x");
-        assert!(matches!(parse(&s(&["--context", "wide"])), Err(Exit(78, _))));
+        assert!(matches!(
+            parse(&s(&["--context", "wide"])),
+            Err(Exit(78, _))
+        ));
         assert!(matches!(parse(&s(&["--agent"])), Err(Exit(64, _))));
     }
 
     #[test]
     fn excludes_says_none_and_the_bash_caveat() {
-        let r = Role { write: "no".into(), bash: "yes".into(), ..Role::default() };
+        let r = Role {
+            write: "no".into(),
+            bash: "yes".into(),
+            ..Role::default()
+        };
         let e = excludes(&r);
         assert!(e.starts_with("excludes:    (none"));
         assert!(e.contains("CAVEAT"));

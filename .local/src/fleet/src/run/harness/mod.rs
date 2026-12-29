@@ -181,7 +181,9 @@ fn recorded(harness: &str, run: impl FnOnce() -> (i32, String)) -> i32 {
         std::env::set_var(k, v);
     }
     let (text, rc) = crate::calls::record(harness, &crate::var("AGENTCTL_CALL_ID"), ms, rc, &out);
-    print!("{text}");
+    if !text.is_empty() {
+        println!("{text}");
+    }
     rc
 }
 

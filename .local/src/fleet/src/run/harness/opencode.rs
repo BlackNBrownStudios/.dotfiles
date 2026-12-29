@@ -28,7 +28,10 @@ fn agent(call: &Call) -> &str {
 
 pub(super) fn supports(call: &Call) -> Result<(), String> {
     let (file, name) = (config(), agent(call));
-    let Some(cfg) = std::fs::read_to_string(&file).ok().and_then(|t| json::parse(&t)) else {
+    let Some(cfg) = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|t| json::parse(&t))
+    else {
         return Err(format!(
             "opencode config {file} is unreadable, so the agent's grants cannot be verified."
         ));
@@ -40,9 +43,11 @@ pub(super) fn supports(call: &Call) -> Result<(), String> {
     // An absent key is opencode's own default, which is permissive: read it as granted.
     let granted = |k: &str| match tools.get(k) {
         None => true,
-        Some(v) => !matches!(v, Value::Null | Value::Bool(false))
-            && v.as_f64() != Some(0.0)
-            && v.as_str() != Some(""),
+        Some(v) => {
+            !matches!(v, Value::Null | Value::Bool(false))
+                && v.as_f64() != Some(0.0)
+                && v.as_str() != Some("")
+        }
     };
     let shown = match tools {
         Value::Null => "{}".to_string(),
@@ -50,10 +55,14 @@ pub(super) fn supports(call: &Call) -> Result<(), String> {
     };
     let mut bad = Vec::new();
     if call.role.write == "no" && (granted("write") || granted("edit")) {
-        bad.push(format!("role denies writes but opencode agent '{name}' grants write/edit (tools={shown})"));
+        bad.push(format!(
+            "role denies writes but opencode agent '{name}' grants write/edit (tools={shown})"
+        ));
     }
     if call.role.bash == "no" && granted("bash") {
-        bad.push(format!("role denies bash but opencode agent '{name}' grants bash (tools={shown})"));
+        bad.push(format!(
+            "role denies bash but opencode agent '{name}' grants bash (tools={shown})"
+        ));
     }
     if bad.is_empty() {
         return Ok(());

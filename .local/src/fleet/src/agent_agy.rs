@@ -71,7 +71,10 @@ fn run(log: &str, cmd: &[String]) -> std::io::Result<i32> {
     // The jail's TMPDIR (CMD's absolute TMPDIR=, gateway.rs Jail) is pruned of finished runs'
     // entries first: a dispatched run never passes agentctl-run's sandbox, so nothing else empties
     // it (ar-12060). A CMD that sets none, a hand run, prunes nothing.
-    if let Some(tmp) = cmd.iter().find_map(|a| a.strip_prefix("TMPDIR=").filter(|t| t.starts_with('/'))) {
+    if let Some(tmp) = cmd
+        .iter()
+        .find_map(|a| a.strip_prefix("TMPDIR=").filter(|t| t.starts_with('/')))
+    {
         crate::run::harness::tmp_prune(std::path::Path::new(tmp));
     }
     if let Some(dir) = std::path::Path::new(log)
@@ -101,11 +104,24 @@ fn run(log: &str, cmd: &[String]) -> std::io::Result<i32> {
         }
     };
     let text = std::fs::read_to_string(&err).unwrap_or_default();
-    for l in text.strip_suffix('\n').unwrap_or(&text).split('\n').filter(|_| !text.is_empty()) {
-        writeln!(out, "{}", event("stderr", &format!(",\"text\":{}", json::quote(l))))?;
+    for l in text
+        .strip_suffix('\n')
+        .unwrap_or(&text)
+        .split('\n')
+        .filter(|_| !text.is_empty())
+    {
+        writeln!(
+            out,
+            "{}",
+            event("stderr", &format!(",\"text\":{}", json::quote(l)))
+        )?;
     }
     let _ = std::fs::remove_file(&err);
-    writeln!(out, "{}", event("exit", &format!(",\"rc\":{rc},\"at\":{}", now())))?;
+    writeln!(
+        out,
+        "{}",
+        event("exit", &format!(",\"rc\":{rc},\"at\":{}", now()))
+    )?;
     Ok(rc)
 }
 

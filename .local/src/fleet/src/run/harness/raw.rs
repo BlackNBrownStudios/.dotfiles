@@ -40,7 +40,11 @@ pub(super) fn exec(call: &Call) -> i32 {
             v if v.is_empty() => "<unset>".to_string(),
             v => v,
         };
-        let key = if llm("LLM_API_KEY").is_empty() { "<unset>" } else { "<redacted>" };
+        let key = if llm("LLM_API_KEY").is_empty() {
+            "<unset>"
+        } else {
+            "<redacted>"
+        };
         println!("harness:     raw (no tools; the route decides the endpoint)");
         println!(
             "env set:     LLM_BASE_URL={} LLM_MODEL={} LLM_API_KEY={key}",
@@ -79,7 +83,11 @@ fn print(input: String) -> i32 {
     if crate::var("RAW_REPLY") == "json" {
         print!("{resp}");
     } else if let Some(v) = json::parse(&resp) {
-        let c = v.at("choices").items().first().map(|c| c.dig(&["message", "content"]).clone());
+        let c = v
+            .at("choices")
+            .items()
+            .first()
+            .map(|c| c.dig(&["message", "content"]).clone());
         if let Some(c) = c.filter(Value::truthy) {
             println!("{}", c.text());
         }
@@ -138,18 +146,29 @@ fn chat(input: &str) -> (i32, String) {
         Ok(r) => r,
         Err(rc) => return (rc, String::new()),
     };
-    let dir = Scratch(std::env::temp_dir().join(format!("agentctl-raw.{}.{}", std::process::id(), nonce())));
+    let dir = Scratch(std::env::temp_dir().join(format!(
+        "agentctl-raw.{}.{}",
+        std::process::id(),
+        nonce()
+    )));
     if std::fs::create_dir(&dir.0).is_err() || std::fs::write(dir.0.join("body"), &body).is_err() {
         return (1, String::new());
     }
     let url = format!("{}/chat/completions", base.trim_end_matches('/'));
     let (rc, code, err) = post(&url, &key, &dir.0);
-    let code = if code.is_empty() { "000".to_string() } else { code };
+    let code = if code.is_empty() {
+        "000".to_string()
+    } else {
+        code
+    };
     if let Some(f) = crate::env_set("RAW_STATUS_FILE") {
         let _ = std::fs::write(f, format!("{code}\n"));
     }
     if code == "000" {
-        eprintln!("agentctl-run: raw: no answer from {url}: {}", err.replace('\n', " "));
+        eprintln!(
+            "agentctl-run: raw: no answer from {url}: {}",
+            err.replace('\n', " ")
+        );
         return (rc.max(1), String::new());
     }
     let resp = std::fs::read_to_string(dir.0.join("out")).unwrap_or_default();
@@ -166,7 +185,10 @@ fn nonce() -> u128 {
 fn request(input: &str) -> Result<(String, String, String), i32> {
     let base = crate::var("LLM_BASE_URL");
     if base.is_empty() {
-        eprintln!("agentctl-run: raw: route '{}' set no LLM_BASE_URL", crate::var("ROUTE_NAME"));
+        eprintln!(
+            "agentctl-run: raw: route '{}' set no LLM_BASE_URL",
+            crate::var("ROUTE_NAME")
+        );
         return Err(69);
     }
     let key = crate::var("LLM_API_KEY");
@@ -205,9 +227,14 @@ fn post(url: &str, key: &str, dir: &std::path::Path) -> (i32, String, String) {
     if !key.is_empty() {
         cmd.args(["-K", "-"]);
     }
-    cmd.args(["-sS", "--max-time", &crate::var_or("RAW_TIMEOUT_S", "240"), "-o"])
-        .arg(dir.join("out"))
-        .args(["-w", "%{http_code}", "-H", "Content-Type: application/json"]);
+    cmd.args([
+        "-sS",
+        "--max-time",
+        &crate::var_or("RAW_TIMEOUT_S", "240"),
+        "-o",
+    ])
+    .arg(dir.join("out"))
+    .args(["-w", "%{http_code}", "-H", "Content-Type: application/json"]);
     if let Some(tags) = crate::env_set("RAW_TAGS") {
         cmd.args(["-H", &format!("x-litellm-tags: {tags}")]);
     }
@@ -252,9 +279,15 @@ fn reply(code: &str, resp: &str, key: &str) -> (i32, String) {
                     .map(|m| m.as_str().map_or_else(|| m.to_json(), str::to_string))
             })
             .map(|m| m.chars().take(600).collect::<String>())
-            .unwrap_or_else(|| String::from_utf8_lossy(&resp.as_bytes()[..resp.len().min(300)]).into_owned());
+            .unwrap_or_else(|| {
+                String::from_utf8_lossy(&resp.as_bytes()[..resp.len().min(300)]).into_owned()
+            });
         if matches!(code, "401" | "403") {
-            let what = if key.is_empty() { "call, and the route sent no key" } else { "key" };
+            let what = if key.is_empty() {
+                "call, and the route sent no key"
+            } else {
+                "key"
+            };
             eprintln!("agentctl-run: raw: the gateway refused the {what} ({code}): {msg}");
         } else {
             let model = crate::env_set("LLM_MODEL").unwrap_or_else(|| "the model".into());
@@ -266,11 +299,21 @@ fn reply(code: &str, resp: &str, key: &str) -> (i32, String) {
     if crate::var("RAW_REPLY") == "json" {
         return (0, printed);
     }
-    let choice = v.as_ref().and_then(|v| v.at("choices").items().first().cloned()).unwrap_or(Value::Null);
+    let choice = v
+        .as_ref()
+        .and_then(|v| v.at("choices").items().first().cloned())
+        .unwrap_or(Value::Null);
     let content = choice.dig(&["message", "content"]);
     if !content.truthy() || content.as_str() == Some("") {
-        let finish = choice.at("finish_reason").as_str().unwrap_or("none").to_string();
-        eprintln!("agentctl-run: raw: the reply has no content ({}, finish_reason {finish})", crate::var("LLM_MODEL"));
+        let finish = choice
+            .at("finish_reason")
+            .as_str()
+            .unwrap_or("none")
+            .to_string();
+        eprintln!(
+            "agentctl-run: raw: the reply has no content ({}, finish_reason {finish})",
+            crate::var("LLM_MODEL")
+        );
         return (1, printed);
     }
     (0, printed)

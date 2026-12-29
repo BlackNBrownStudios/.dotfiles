@@ -38,7 +38,11 @@ fn flags(call: &Call, held: &Held, print: bool) -> Result<(Vec<String>, bool), E
     let mcp = role.mcp_file()?;
     let mut denied = role.denied_tools();
     if let Some(drop) = crate::env_set("CLAUDE_AUTO_DROP_TOOLS") {
-        denied = [denied, drop].into_iter().filter(|d| !d.is_empty()).collect::<Vec<_>>().join(",");
+        denied = [denied, drop]
+            .into_iter()
+            .filter(|d| !d.is_empty())
+            .collect::<Vec<_>>()
+            .join(",");
     }
     let mut flags: Vec<String> = Vec::new();
     let mut add = |f: &[&str]| flags.extend(f.iter().map(|s| s.to_string()));
@@ -71,11 +75,18 @@ fn flags(call: &Call, held: &Held, print: bool) -> Result<(Vec<String>, bool), E
     std::env::remove_var("CLAUDE_CODE_DISABLE_CLAUDE_MDS");
     let lean = print && crate::var("AGENT_CALL_CONTEXT") == "lean";
     if lean {
-        let tools = if schema.is_empty() { "" } else { "StructuredOutput" };
+        let tools = if schema.is_empty() {
+            ""
+        } else {
+            "StructuredOutput"
+        };
         add(&["--disable-slash-commands", "--tools", tools]);
         std::env::set_var("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1");
     }
-    add(&["--append-system-prompt", if print { PRINT_RULE } else { SESSION_RULE }]);
+    add(&[
+        "--append-system-prompt",
+        if print { PRINT_RULE } else { SESSION_RULE },
+    ]);
     Ok((flags, lean))
 }
 
@@ -92,13 +103,22 @@ pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
         }
         return Ok(0);
     }
-    let stdin = match &text {
-        Some(t) => Some(input(t).map_err(|e| crate::run::die(format!("no stdin for claude: {e}")))?),
+    // An empty -p value leaves the caller's stdin as it is, as bash's `[ -z "$input" ] ||` did.
+    let stdin = match text.filter(|t| !t.is_empty()) {
+        Some(t) => {
+            Some(input(&t).map_err(|e| crate::run::die(format!("no stdin for claude: {e}")))?)
+        }
         None => None,
     };
-    let own = args.iter().any(|a| a == "--output-format" || a.starts_with("--output-format="));
+    let own = args
+        .iter()
+        .any(|a| a == "--output-format" || a.starts_with("--output-format="));
     let recorded = named() && print && !own;
-    let mut cmd = if call.sandbox.is_some() { hold_cmd() } else { Command::new("claude") };
+    let mut cmd = if call.sandbox.is_some() {
+        hold_cmd()
+    } else {
+        Command::new("claude")
+    };
     if recorded {
         cmd.args(["--output-format", "json"]);
     }
@@ -106,5 +126,9 @@ pub(super) fn exec(call: &Call, held: &Held) -> Result<i32, Exit> {
     if let Some(f) = stdin {
         cmd.stdin(Stdio::from(f));
     }
-    Ok(if recorded { record("claude", cmd, None) } else { replace(cmd) })
+    Ok(if recorded {
+        record("claude", cmd, None)
+    } else {
+        replace(cmd)
+    })
 }

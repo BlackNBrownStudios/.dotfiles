@@ -33,7 +33,10 @@ pub(super) fn supports(call: &Call) -> Result<(), String> {
         return Err("agy runs only in a lane sandbox (it has no headless write boundary); set the role's or runner's SANDBOX.".into());
     }
     if r.write == "no" || r.bash == "no" {
-        return Err("role denies writes or bash; agy cannot remove its write or shell tools for one run.".into());
+        return Err(
+            "role denies writes or bash; agy cannot remove its write or shell tools for one run."
+                .into(),
+        );
     }
     // --settings refuses disabledTools, the one key that would turn its subagents off.
     if r.task == "no" {
@@ -91,7 +94,11 @@ fn prune_older(dir: &Path, hours: u64) {
 pub(super) fn sandbox(profile: &Value) -> Result<Held, String> {
     let runs = crate::env_set("AGY_RUNS")
         .map(PathBuf::from)
-        .or_else(|| agent_core::store_write_dir!("agy").ok().map(|d| d.join("runs")))
+        .or_else(|| {
+            agent_core::store_write_dir!("agy")
+                .ok()
+                .map(|d| d.join("runs"))
+        })
         .ok_or("no agy run dir: the store registry has none (store_dir agy)")?;
     let tmp = runs.join("tmp");
     std::fs::create_dir_all(&tmp).map_err(|_| format!("no run dir {}", runs.display()))?;
@@ -113,7 +120,10 @@ pub(super) fn sandbox(profile: &Value) -> Result<Held, String> {
     std::fs::write(&file, settings.to_json())
         .map_err(|_| format!("no settings file in {}", runs.display()))?;
     Ok(Held {
-        agy: Some(Jail { runs, settings: file }),
+        agy: Some(Jail {
+            runs,
+            settings: file,
+        }),
         ..Held::default()
     })
 }
@@ -132,11 +142,7 @@ fn fold(lines: &str, schema: bool) -> String {
         .map_or(Value::Null, |e| e.at("result").clone());
     let u = r.at("usage");
     let n = |k: &str| u.at(k).as_f64().unwrap_or(0.0);
-    let sum = |k: &str, by: f64| {
-        u.at(k)
-            .as_f64()
-            .map_or(Value::Null, |v| Value::Num(v + by))
-    };
+    let sum = |k: &str, by: f64| u.at(k).as_f64().map_or(Value::Null, |v| Value::Num(v + by));
     let response = r.at("response");
     let result = [response, r.at("error")]
         .into_iter()
@@ -265,7 +271,15 @@ not json
         std::fs::write(t.join("old/nested/f"), "x").unwrap();
         std::fs::write(t.join("live/nested/f"), "x").unwrap();
         std::fs::write(t.join("stale-file"), "x").unwrap();
-        for p in ["old/nested/f", "old/nested", "old", "stale-file", ".hidden-old", "live/nested", "live"] {
+        for p in [
+            "old/nested/f",
+            "old/nested",
+            "old",
+            "stale-file",
+            ".hidden-old",
+            "live/nested",
+            "live",
+        ] {
             age(&t.join(p), 48);
         }
         std::fs::write(t.join("live/nested/f"), "y").unwrap(); // a run still writing: the newest file decides

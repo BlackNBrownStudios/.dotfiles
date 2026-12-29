@@ -22,7 +22,9 @@ const HELD_WHY: &str = "at its budget cap";
 
 /// `$X`, else `default`.
 fn env_or_default(k: &str, default: &str) -> String {
-    Some(var(k)).filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
+    Some(var(k))
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| default.to_string())
 }
 
 fn state(env: &Env, name: &str) -> PathBuf {

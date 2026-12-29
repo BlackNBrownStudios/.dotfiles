@@ -105,7 +105,10 @@ pub(crate) fn read(name: &str) -> Result<Option<Route>, Exit> {
 /// Route `name`, loaded and checked against the invariants a route file must keep.
 pub(crate) fn load(name: &str) -> Result<Route, Exit> {
     let Some(r) = read(name)? else {
-        return Err(die(format!("unknown route '{name}'.\nAvailable: {}", list())));
+        return Err(die(format!(
+            "unknown route '{name}'.\nAvailable: {}",
+            list()
+        )));
     };
     let f = r.file.display();
     for k in REQUIRED {
@@ -190,11 +193,9 @@ impl Route {
                 )));
             }
             "personal" | "work" | "public" => {}
-            _ => {
-                return Err(die(format!(
-                    "REFUSED: unknown DATA_CLASS='{class}'. An unrecognised label is not permissive."
-                )))
-            }
+            _ => return Err(die(format!(
+                "REFUSED: unknown DATA_CLASS='{class}'. An unrecognised label is not permissive."
+            ))),
         }
         let hs = self.get("ROUTE_HARNESSES");
         if !hs.is_empty() && !harness.is_empty() && !hs.split_whitespace().any(|h| h == harness) {
@@ -235,7 +236,8 @@ impl Route {
                     continue;
                 }
                 // mechanism: rbw blocks on a locked vault's pinentry; a key call must not hang
-                let (_, v) = crate::code_and_out(Command::new("timeout").args(["5", "rbw", "get", n]));
+                let (_, v) =
+                    crate::code_and_out(Command::new("timeout").args(["5", "rbw", "get", n]));
                 let v = v.strip_suffix('\n').unwrap_or(&v);
                 if !v.is_empty() {
                     return Ok(v.into());
@@ -310,7 +312,11 @@ impl Route {
             c.stderr(std::process::Stdio::null());
             match crate::code_and_out(&mut c) {
                 (0, out) => out.trim_end_matches('\n').to_string(),
-                _ => return Err(die(format!("{cmd} pick {want} failed: no account to run on."))),
+                _ => {
+                    return Err(die(format!(
+                        "{cmd} pick {want} failed: no account to run on."
+                    )))
+                }
             }
         };
         if dir.is_empty() {
@@ -330,7 +336,11 @@ impl Route {
                 }
             }
         }
-        let shown = if dir.is_empty() { "default".into() } else { dir };
+        let shown = if dir.is_empty() {
+            "default".into()
+        } else {
+            dir
+        };
         self.account = Some((shown, from));
         Ok(())
     }
