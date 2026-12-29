@@ -20,8 +20,8 @@ use super::itemevent::{self, Event};
 use super::ownstamps::stamp_own_run;
 use super::setverbs::{env, exclusive, find, transition, who};
 use super::{
-    cli, closerows, gate, hold, outcome, owners, phaseresolve, plantick, redclose, store, story,
-    takes, writers,
+    cli, closerows, gate, handplan, hold, outcome, owners, phaseresolve, plantick, redclose, store,
+    story, takes, writers,
 };
 use crate::call::{Call, EX_TEMPFAIL};
 use crate::clock;
@@ -31,7 +31,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state]";
+const MOVE_USAGE: &str = "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate|moot] [--ask id] [--if state] [--plan file]";
 /// The exit of a move whose `--if` state no longer holds: the caller read the item a moment ago, and it
 /// moved on since.
 const EX_MOVED_ON: i32 = 3; // mechanism: the exit contract move --if's callers read
@@ -192,6 +192,10 @@ pub(super) struct Move {
     pub(super) why: String,
     pub(super) ask: String,
     pub(super) as_: String,
+    /// `--plan`: the plan its caller ticks for this close (agent-land --plan), so no hand plan is looked for.
+    pub(super) plan: String,
+    /// No flag: the hand plan this close writes on its item, looked up before the lock (handplan::lookup).
+    pub(super) hand_plan: Vec<(String, String)>,
     /// No flag: the next run of the CronJob an alert item closes on (close_ok_unlocked), for close-stamp's --proves-run.
     pub(super) proves_run: String,
     /// A start's gates, judged before the lock (judge_start).
@@ -258,6 +262,7 @@ fn move_args(args: &[String], ends: &Ends) -> Result<Move, String> {
         ("--why", "--why needs a reason"),
         ("--ask", "--ask needs an ask id"),
         ("--as", "--as needs done, duplicate or moot"),
+        ("--plan", "--plan needs a plan file"),
     ];
     for (flag, v) in flag_values(&args[2..], &need, MOVE_USAGE)? {
         match flag {
@@ -281,6 +286,7 @@ fn move_args(args: &[String], ends: &Ends) -> Result<Move, String> {
             }
             "--why" => m.why = v,
             "--ask" => m.ask = v,
+            "--plan" => m.plan = v,
             _ => {
                 m.as_ = v;
                 if !matches!(m.as_.as_str(), "done" | "duplicate" | "moot") {
@@ -841,14 +847,14 @@ pub(super) fn mark(f: &Path, verb: &str) {
 }
 
 /// `agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as
-/// done|duplicate|moot] [--ask id] [--if state]`. --end records why the run ended (end_reason:); --if moves
+/// done|duplicate|moot] [--ask id] [--if state] [--plan file]`. --end records why the run ended (end_reason:); --if moves
 /// only while the item is still in that state, else exit 3. A close ok first runs red-close-check (redclose.rs;
 /// its exit is move's: 6 refused, 75 busy) outside the lock, after the --if compare (made again under the
 /// lock), so a caller whose item moved on meanwhile reads 3, not the watch's 6 (ar-5414); a landed_by_other
 /// close asks the forge there too. A failed close then settles the items after it (settle-after), with the
 /// lock already gone, as it may post an ask: one that does not finish never fails the move, as dispatch's reap
-/// runs settle-after --all again. A close ok ticks the plan boxes it
-/// landed (plantick), closes its board rows and pulls the rows after its own.
+/// runs settle-after --all again. A close ok names the item's hand plan on it when neither it nor
+/// --plan names one (handplan), ticks the plan boxes it landed (plantick), closes its board rows and pulls the rows after its own.
 pub fn move_(args: &[String]) -> i32 {
     transition(args, |s| {
         let ends = match Ends::read(s) {
@@ -862,15 +868,8 @@ pub fn move_(args: &[String]) -> i32 {
         if let Err(e) = close_flags(&m, &who()) {
             return die(e);
         }
-        m.proves_run = match close_ok_unlocked(s, &m) {
-            Ok(at) => at,
-            Err(rc) => return rc,
-        };
-        if m.to == "running" {
-            m.judged = match judge_start(s, &m.slug) {
-                Ok(r) => r,
-                Err(rc) => return rc,
-            };
+        if let Err(rc) = read_unlocked(s, &mut m) {
+            return rc;
         }
         let mv = {
             let _lock = match exclusive(s) {
@@ -878,7 +877,7 @@ pub fn move_(args: &[String]) -> i32 {
                 Err(rc) => return rc,
             };
             match move_locked(s, &m, &ends) {
-                Ok(Some(mv)) => mv,
+                Ok(Some(mv)) => handplan::on_close(&m, mv),
                 Ok(None) => return 0,
                 Err(rc) => return rc,
             }
@@ -907,6 +906,20 @@ pub fn move_(args: &[String]) -> i32 {
         pull_after(s, &dest);
         0
     })
+}
+
+/// The reads a move makes before the queue lock, none of which a lock holder may wait on: the run an alert close
+/// proves (close_ok_unlocked), the hand plan a close ok writes (handplan::lookup) and a start's gates (judge_start).
+fn read_unlocked(s: &Setting, m: &mut Move) -> Result<(), i32> {
+    m.proves_run = close_ok_unlocked(s, m)?;
+    if m.to == "done" && m.status == "ok" && m.plan.is_empty() {
+        let item = read_item(s, &m.slug)?;
+        m.hand_plan = handplan::lookup(m, item.as_deref());
+    }
+    if m.to == "running" {
+        m.judged = judge_start(s, &m.slug)?;
+    }
+    Ok(())
 }
 
 /// The slug's item file, found under a shared lock that is gone on return.

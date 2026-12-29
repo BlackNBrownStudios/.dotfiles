@@ -86,7 +86,7 @@ fn superseded_text(text: &str) -> bool {
     false
 }
 
-/// plan_superseded: the plan file is there and superseded.
+/// The plan file is there and superseded.
 pub fn superseded(file: &str) -> bool {
     read(file).is_some_and(|t| superseded_text(&t))
 }
@@ -364,7 +364,7 @@ pub fn phase_key(file: &str) -> Vec<String> {
 }
 
 /// The `<path>.md` a stub line names after `Phase N of `: `~` or `/`, then the longest run before
-/// any `(` or `:` that ends in `.md`, as plan_pointer's sed reads it.
+/// any `(` or `:` that ends in `.md`.
 fn pointed(rest: &str) -> Option<&str> {
     if !rest.starts_with(['~', '/']) {
         return None;
@@ -373,7 +373,7 @@ fn pointed(rest: &str) -> Option<&str> {
     rest[1..run].rfind(".md").map(|i| &rest[..i + 4])
 }
 
-/// plan_pointer: `(canonical plan, N)` when `file` is a pointer stub, a file of at most 40 lines
+/// `(canonical plan, N)` when `file` is a pointer stub, a file of at most 40 lines
 /// whose first 8 hold a line `Phase N of <path>.md` (agent-queue writes one into ~/.claude*/plans/)
 /// whose plan exists (`~` read as `home`); else None. The queue items name the canonical plan and
 /// hold its phase numbers, so a stub's open phase is the canonical's phase N. 2026-11-14: three

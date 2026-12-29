@@ -243,7 +243,7 @@ no_inherit() {
       done
       unset RUNTIME_DIRECTORY
     fi
-    [ -z "${INVOCATION_ID:-}" ] || set -- systemd-run --user --scope --quiet --collect "$@"
+    [ -z "${INVOCATION_ID:-}" ] || set -- systemd-run --user --scope --expand-environment=no --quiet --collect "$@"
     # This pass's bound (fleet_ssh_bound) never reaches a local server's sessions. A --host call keeps the deadline
     # its caller set: its server is the worker's, over ssh (which forwards no env), and that ssh is the call a wedged
     # worker hangs. A start sets the measured DISPATCH_START_SSH_S there, never the pass's SSH_DEADLINE (start.sh).
@@ -512,7 +512,8 @@ item_pinned() {
 # A job item is no session: it takes no run unit and no pace, so start_jobs starts it and no pick or count sees it.
 runnable() { runnable_read kept "$@"; }
 # runnable_held -> the queued items runnable leaves out, one JSON object a line, each with held: {gate, by}: gate live
-# (by: its live session) or files (by: the item that holds a lock it names, and lock: that key). held_mark names each.
+# (by: its live session), merge-queue (by: its PR, in its merge queue) or files (by: the item that holds a lock it names,
+# and lock: that key); live and merge-queue add say, the clause held_mark logs for each.
 runnable_held() { runnable_read held; }
 # runnable_read kept|held [--points] -- runnable's rule, once: kept lists what runnable lists, held the rest with why.
 runnable_read() {
@@ -533,7 +534,8 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)); forge_ready || return 1 ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | pull-after | route) lease_guard "$1" && forge_ready || return 1 ;; starved | headroom | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
+    # reap off the holder runs there (holder_hop), never twice: a deploy step on the tools host failed on it (after-deploy-7260).
+    reap) lease_guard "$1" || { [ $? = 1 ] && [ -z "${FLEET_DISPATCH_HOP:-}" ] || return 1; holder_hop "$@"; return; }; forge_ready || return 1 ;; start | fill | pull-after | route) lease_guard "$1" && forge_ready || return 1 ;; starved | headroom | hosts | row-state) reads_here || { holder_hop "$@"; return; } ;;
   esac
   case "${1:-}" in
     run)

@@ -32,6 +32,7 @@ pub mod gateops;
 pub mod glob;
 pub mod glue;
 pub mod handoffprune;
+pub mod handplan;
 pub mod handverbs;
 pub mod hold;
 #[cfg(test)]
