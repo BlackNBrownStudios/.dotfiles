@@ -4,9 +4,9 @@
 //! never under whatever version was open when the row closed (`stages.md`, "Versions"). A row
 //! with no `commit:` reads the merge of the PR it names from `--merges` (the PR store's).
 
-use crate::history::git;
 use crate::md;
 use crate::sheet::V;
+use agent_core::forge::remote::git;
 use anyhow::{Context, Result};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -44,9 +44,9 @@ impl Family {
     /// checkout `repo`, which must be a git work tree; and `merges`, one `<PR number><TAB><merge
     /// SHA>` line per merged PR of the repo.
     pub(crate) fn load(repo: &Path, file: &Path, merges: Option<&Path>) -> Result<Self> {
-        git(repo, &["rev-parse", "--git-dir"], &[])
+        git(&repo.to_string_lossy(), &["rev-parse", "--git-dir"])
             .with_context(|| format!("--checkout {} is not a git checkout", repo.display()))?;
-        let name = git(repo, &["remote", "get-url", "origin"], &[])
+        let name = git(&repo.to_string_lossy(), &["remote", "get-url", "origin"])
             .map(|u| repo_name(&u))
             .unwrap_or_else(|| repo_name(&repo.to_string_lossy()));
         let text = std::fs::read_to_string(file)
@@ -99,7 +99,7 @@ impl Family {
         if pr_repo.is_some_and(|r| repo_name(r) != self.name) {
             return Shipped::Elsewhere;
         }
-        let Some(names) = git(&self.repo, &["tag", "--contains", commit], &[]) else {
+        let Some(names) = git(&self.repo.to_string_lossy(), &["tag", "--contains", commit]) else {
             return Shipped::Untagged;
         };
         let names: Vec<&str> = names.lines().map(str::trim).collect();

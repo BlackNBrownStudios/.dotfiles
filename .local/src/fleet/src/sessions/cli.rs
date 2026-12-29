@@ -1,8 +1,8 @@
 //! `fleet-sessions store <op> ...`: the pass's own child (`collect`) and the reads the tests call one
 //! at a time, each over the function the pass calls in process. Not a user verb: those are verbs.rs.
 //! The settings are the call's env, as for every verb (conf.rs); a flag names only what one call
-//! differs in, and an op refuses a flag it does not read. Exit 1 is an op with no answer (`repo-slug`
-//! of a directory with no origin, `nudged` for no), EX_USAGE a call the op does not know.
+//! differs in, and an op refuses a flag it does not read. Exit 1 is an op with no answer (`pr-made-here`
+//! for no PR made here, `nudged` for no), EX_USAGE a call the op does not know.
 //!
 //! - `collect --cache C [--close-self SID]`: the pass's rows, one tab-separated record a line, every
 //!   session's (SID's alone when named) built and handed to its tail, then the NIGHTLY, CHECKOUT and
@@ -16,40 +16,28 @@
 //! - The bucket (bucket), session_bucket's arguments (bucket::Facts) as words: `bucket -- ARGS` prints
 //!   the bucket, `finished -- ARGS` exits 1 when the work half of DONE does not hold, `blockers -- IDS
 //!   ARGS` prints every reason it does not (no newline, empty for none).
-//! - The wait reads (waits, probes, tasks): over the processes of the session in CWD under claude CPID
-//!   (the pass's /proc snapshot at prefix S, or with `--wait J` a worker's wait), `live-wait --snap S
-//!   --wait J -- CWD CPID`; over transcript TX: `watched-gate [--cwd D] -- TX`, `resume-killed-gate --
-//!   TX`; `self-wait -- PID`. A transcript that is `-`, empty or unreadable reads no task and no wake.
-//! - The wakes (wakes): `pending-wakes -- TX SINCE NOW`, `wake-phrase` (its lines on stdin).
-//! - A row's item reads, queue lines on stdin: `carried-by -- SID ANSWER ME`, `pr-owner --fields F --
-//!   CLONE XR PR OWN SID ME`; and `plan-facts --store S --cache C -- HOST SLUGS STARTED PLAN INPLAN` (the
-//!   row's plan, its counts, phases word and phase list, merged with a queued copy; `\x1f`-separated).
-//! - PR proof (proof): `pr-made-here -- DIR N BRANCH PRS TRANSCRIPT PLAN [OTHERS]` (exit 1 for no),
-//!   `own-prs --dir DIR --prs JSON SLUGS`: the session's PR numbers in DIR's repo from its items (queue
-//!   lines on stdin) and its `session_prs` JSON.
+//! - The wait reads (waits, probes): over the processes of the session in CWD under claude CPID (the
+//!   pass's /proc snapshot at prefix S, or with `--wait J` a worker's wait), `live-wait --snap S --wait
+//!   J -- CWD CPID`; over transcript TX: `watched-gate [--cwd D] -- TX`; `self-wait -- PID`. A
+//!   transcript that is `-`, empty or unreadable reads no task and no wake.
+//! - A row's item reads: `plan-facts --store S --cache C -- HOST SLUGS STARTED PLAN INPLAN` (the row's
+//!   plan, its counts, phases word and phase list, merged with a queued copy; `\x1f`-separated).
+//! - PR proof (proof): `pr-made-here -- DIR N BRANCH PRS TRANSCRIPT PLAN [OTHERS]` (exit 1 for no).
 //! - Over a pass, each taking `--cache C [--close-self SID]`:
 //!   - the run ledger reads (runs): `branch-runs -- DIR BRANCH` (exit 1 for a read that failed, 4 for a
 //!     ledger down), `gate-ci -- DIR BRANCH OID CI [JOBS [SHELL]]`;
-//!   - the PRs a session or its items hold (own_prs): `pr-states -- REPO` (exit 1 for a repo the store
-//!     cannot answer for), and over the queue lines on stdin `item-open-prs -- OWN`;
-//!   - the handed-on reads (handed): `gated-row-owner -- ROW REPO PR`, and over the queue lines on stdin
-//!     `superseded-here -- SLUG CLONE PATHS HEAD_AT` (exit 1 for no);
-//!   - the PR rows of a checkout (gitfacts): `prs-for -- DIR` (all of its repo's), `pr-of-head -- DIR
-//!     BRANCH [HEAD UP OWN]`, `pr-for-head -- DIR BRANCH AHEAD [HEAD UP OWN]`, `pr-holding-head -- DIR
-//!     [HEAD]`;
+//!   - the PR rows of a checkout (gitfacts): `pr-of-head -- DIR BRANCH [HEAD UP OWN]`;
 //!   - `activity -- STATUS JOB DOING DIR BRANCH HEAD NOW` (health).
-//! - The rest read no pass: `repo-slug [--cache C] DIR`, `dirty-names -- PATHS`, `merged-inpr -- STATE
-//!   AHEAD BASED` (1 or 0), `phases-word -- PLAN INPLAN DONE TOTAL`, and over run ledger rows on stdin
+//! - The rest read no pass: `phases-word -- PLAN INPLAN DONE TOTAL`, and over run ledger rows on stdin
 //!   `main-state` and `pr-stuck`.
 
 use super::bucket::{self, Facts};
 use super::conf::Conf;
 use super::pass::Pass;
 use super::runs;
-use super::{collect, driver, git, gitfacts, handed, handoffs, health, items, own_prs, proof};
-use super::{probes, tasks, tick, verbs, waits, wakes};
+use super::{collect, driver, gitfacts, health, items, proof};
+use super::{probes, tick, verbs, waits};
 use crate::call::{emit, front, need, Call};
-use crate::clock::now;
 use crate::hosts;
 use crate::json;
 use crate::put;
@@ -107,16 +95,15 @@ pub fn run(args: &[String]) -> i32 {
 /// The op's exit code, or why the call is refused.
 fn dispatch(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
-        "repo-slug" | "dirty-names" | "merged-inpr" | "phases-word" => facts_op(c),
-        "pr-made-here" | "own-prs" => proof_op(c),
-        "carried-by" | "pr-owner" | "plan-facts" => items_op(c),
+        "phases-word" => facts_op(c),
+        "pr-made-here" => proof_op(c),
+        "plan-facts" => items_op(c),
         "self-wait" => {
             only(c, &[])?;
             let [pid] = words(c)?;
             waits::self_wait(pid).iter().for_each(emit);
             Ok(0)
         }
-        "pending-wakes" | "wake-phrase" => wakes_op(c),
         "publish" => {
             only(c, &["--state"])?;
             exactly(c, 0)?;
@@ -129,14 +116,11 @@ fn dispatch(c: &Call) -> Result<i32, String> {
             with_conf(c, |c, conf| Ok(verbs::ledger(conf, &c.op, &c.words)))
         }
         "bucket" | "finished" | "blockers" => with_conf(c, bucket_op),
-        "live-wait" | "watched-gate" | "resume-killed-gate" => with_conf(c, waits_op),
+        "live-wait" | "watched-gate" => with_conf(c, waits_op),
         "main-state" | "pr-stuck" | "activity" => with_conf(c, health_op),
         "collect" => with_conf(c, collect_op),
         "branch-runs" | "gate-ci" => with_conf(c, runs_op),
-        "pr-states" | "item-open-prs" | "gated-row-owner" | "superseded-here" => {
-            with_conf(c, prs_op)
-        }
-        "prs-for" | "pr-of-head" | "pr-for-head" | "pr-holding-head" => with_conf(c, gitfacts_op),
+        "pr-of-head" => with_conf(c, gitfacts_op),
         op => Err(format!("no op {op}")),
     }
 }
@@ -183,24 +167,8 @@ fn overdue_op(c: &Call) -> Result<i32, String> {
 
 /// The facts a row reads that need no setting.
 fn facts_op(c: &Call) -> Result<i32, String> {
-    if c.op == "repo-slug" {
-        only(c, &["--cache"])?;
-        let [dir] = words(c)?;
-        let slug = git::repo_slug(dir, c.flag("--cache").unwrap_or_default());
-        slug.iter().for_each(emit);
-        return Ok(yes(slug.is_some()));
-    }
     only(c, &[])?;
     match c.op.as_str() {
-        "dirty-names" => {
-            let [paths] = words(c)?;
-            emit(gitfacts::dirty_names(paths));
-        }
-        "merged-inpr" => {
-            let [state, ahead, based] = words(c)?;
-            let held = gitfacts::merged_inpr(state, ahead, based);
-            emit(if held { "1" } else { "0" });
-        }
         "phases-word" => {
             let [plan, inplan, done, total] = words(c)?;
             emit(health::phases_word(plan, inplan, done, total));
@@ -212,17 +180,6 @@ fn facts_op(c: &Call) -> Result<i32, String> {
 
 fn proof_op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
-        "own-prs" => {
-            only(c, &["--dir", "--prs"])?;
-            let [slugs] = words(c)?;
-            let repo = git::origin_repo(need(c, "--dir")?);
-            let n = proof::own_prs(&c.stdin_text()?, slugs, need(c, "--prs")?, &repo);
-            let n: Vec<String> = n.iter().map(u64::to_string).collect();
-            if !n.is_empty() {
-                emit(n.join(" "));
-            }
-            Ok(0)
-        }
         "pr-made-here" => {
             only(c, &[])?;
             Ok(yes(proof::pr_made_here(&claim_of(c)?)))
@@ -249,34 +206,9 @@ fn claim_of(c: &Call) -> Result<proof::Claim<'_>, String> {
     })
 }
 
-/// A row's item reads, the queue's lines on stdin for all but `plan-facts`.
+/// A row's item reads.
 fn items_op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
-        "carried-by" => {
-            only(c, &[])?;
-            let [sid, answer, me] = words(c)?;
-            emit(handoffs::carried_by(
-                &c.stdin_text()?,
-                sid,
-                answer,
-                me,
-                now(),
-            ));
-        }
-        "pr-owner" => {
-            only(c, &["--fields"])?;
-            let [clone, xr, pr, own, sid, me] = words(c)?;
-            let o = handed::Owner {
-                clone,
-                xr,
-                pr,
-                fields: need(c, "--fields")?,
-                own,
-                sid,
-                me,
-            };
-            handed::pr_owner(&c.stdin_text()?, &o).iter().for_each(emit);
-        }
         "plan-facts" => {
             only(c, &["--store", "--cache"])?;
             let home = crate::var("HOME");
@@ -287,32 +219,6 @@ fn items_op(c: &Call) -> Result<i32, String> {
                 need(c, "--store")?,
                 cache,
             ));
-        }
-        op => return Err(format!("no op {op}")),
-    }
-    Ok(0)
-}
-
-/// The wake reads. NOW is an epoch; one that is not a number reads no wake.
-fn wakes_op(c: &Call) -> Result<i32, String> {
-    let w = |i: usize| c.words.get(i).map_or("", String::as_str);
-    let now = || w(2).trim().parse::<f64>().ok().filter(|n| n.is_finite());
-    match c.op.as_str() {
-        "pending-wakes" => {
-            only(c, &[])?;
-            exactly(c, 3)?;
-            if let (Some(tx), Some(now)) = (probes::transcript(w(0)), now()) {
-                for l in wakes::pending_wakes(&tx, w(1), now) {
-                    emit(&l);
-                }
-            }
-        }
-        "wake-phrase" => {
-            only(c, &[])?;
-            exactly(c, 0)?;
-            if let Some(p) = wakes::wake_phrase(&c.stdin_text()?) {
-                emit(&p);
-            }
         }
         op => return Err(format!("no op {op}")),
     }
@@ -355,17 +261,6 @@ fn waits_op(c: &Call, conf: &Conf) -> Result<i32, String> {
             let [tx] = words(c)?;
             let cwd = c.flag("--cwd").filter(|d| !d.is_empty());
             waits::watched_gate(tx, gates, cwd).iter().for_each(emit);
-        }
-        "resume-killed-gate" => {
-            only(c, &[])?;
-            let [tx] = words(c)?;
-            let time_use = std::fs::read(&conf.time_use);
-            let time_use = time_use.map(|b| String::from_utf8_lossy(&b).into_owned());
-            if let (Some(tx), Ok(f)) = (probes::transcript(tx), time_use) {
-                if let Some((g, at)) = tasks::resume_killed_gate(&tx, &f) {
-                    emit(format!("{g}\t{at}"));
-                }
-            }
         }
         op => return Err(format!("no op {op}")),
     }
@@ -425,37 +320,6 @@ fn runs_op(c: &Call, conf: &Conf) -> Result<i32, String> {
     Ok(0)
 }
 
-/// The PRs a session or its items hold, and whether they were handed on.
-fn prs_op(c: &Call, conf: &Conf) -> Result<i32, String> {
-    let p = pass_of(c, conf)?;
-    match c.op.as_str() {
-        "pr-states" => {
-            let [repo] = words(c)?;
-            let Some(states) = own_prs::pr_states(&p, repo) else {
-                return Ok(NO_ANSWER);
-            };
-            emit(crate::json::Value::Arr(states).to_json());
-        }
-        "item-open-prs" => {
-            let [own] = words(c)?;
-            emit(own_prs::item_open_prs(&p, &c.stdin_text()?, own, now()));
-        }
-        "gated-row-owner" => {
-            let [row, repo, pr] = words(c)?;
-            handed::gated_row_owner(p.cache, p.gated_re, row, repo, pr)
-                .iter()
-                .for_each(emit);
-        }
-        "superseded-here" => {
-            let [slug, dir, paths, head_at] = words(c)?;
-            let q = c.stdin_text()?;
-            return Ok(yes(handed::superseded_here(&q, slug, dir, paths, head_at)));
-        }
-        op => return Err(format!("no op {op}")),
-    }
-    Ok(0)
-}
-
 /// The git facts that read a pass (its fetch, its PR store).
 fn gitfacts_op(c: &Call, conf: &Conf) -> Result<i32, String> {
     let w = |i: usize| c.words.get(i).map_or("", String::as_str);
@@ -466,30 +330,9 @@ fn gitfacts_op(c: &Call, conf: &Conf) -> Result<i32, String> {
     };
     let p = pass_of(c, conf)?;
     match c.op.as_str() {
-        "prs-for" => {
-            let [dir] = words(c)?;
-            gitfacts::all_rows(&p, dir).iter().flatten().for_each(emit);
-        }
         "pr-of-head" => {
             between(c, 2, 5)?;
             row(gitfacts::pr_of_head(&p, w(0), w(1), w(2), w(3), w(4)));
-        }
-        "pr-for-head" => {
-            between(c, 3, 6)?;
-            row(gitfacts::pr_for_head(
-                &p,
-                w(0),
-                w(1),
-                w(2),
-                w(3),
-                w(4),
-                w(5),
-            ));
-        }
-        "pr-holding-head" => {
-            between(c, 1, 2)?;
-            let head = if w(1).is_empty() { "HEAD" } else { w(1) };
-            row(gitfacts::pr_holding_head(&p, w(0), head));
         }
         op => return Err(format!("no op {op}")),
     }
@@ -508,8 +351,8 @@ mod tests {
     fn an_unknown_op_a_stray_flag_and_a_missing_value_are_refused() {
         assert_eq!(run_args(&[]), EX_USAGE);
         assert_eq!(run_args(&["nope"]), EX_USAGE);
-        assert_eq!(run_args(&["repo-slug", "--key", "k", "/x"]), EX_USAGE);
-        assert_eq!(run_args(&["repo-slug"]), EX_USAGE, "no directory");
+        assert_eq!(run_args(&["phases-word", "--key", "k", "x"]), EX_USAGE);
+        assert_eq!(run_args(&["self-wait"]), EX_USAGE, "no pid");
         assert_eq!(run_args(&["plan-facts", "--store", "s"]), EX_USAGE);
         // an op the bash held: the pass reads it in process, so no call names it
         assert_eq!(run_args(&["queued-in", "--key", "k", "7"]), EX_USAGE);
@@ -521,13 +364,9 @@ mod tests {
         assert_eq!(run_args(&made), EX_USAGE);
         assert_eq!(run_args(&[&made[..], &["-"]].concat()), NO_ANSWER);
         assert_eq!(
-            run_args(&["dirty-names", "--", "-a"]),
+            run_args(&["phases-word", "--", "-a", "0", "1", "2"]),
             0,
             "a word that opens with - after --"
-        );
-        assert_eq!(
-            run_args(&["repo-slug", "/nonexistent/fleet-sessions-test"]),
-            NO_ANSWER
         );
     }
 }

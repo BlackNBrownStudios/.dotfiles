@@ -23,7 +23,7 @@
 cmd_merge_hold() {
   [ $# -eq 4 ] || die "merge-hold needs <base> <ours> <theirs> <path>"
   local tmp w="$2" l="$3" k wu lu wr lr kind human='' rc
-  tmp=$(mktemp) || return 1
+  tmp=$(scratch_mktemp) || return 1
   if git merge-file -q -p "$2" "$1" "$3" > "$tmp"; then
     cat "$tmp" > "$2"; rm -f "$tmp"; return 0
   fi
@@ -95,3 +95,4 @@ hold_union() {
   done
   printf '%s' "$out"
 }
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: sessions

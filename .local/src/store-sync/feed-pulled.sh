@@ -91,3 +91,4 @@ path_state() {
   [[ "$1" =~ ^queue/done/[^/]+/[^/]+\.md$ ]] && { echo "done"; return 0; }
   return 1
 }
+# Rust or bash: Rust: merge and renumber rules over queue item files | carried by: outbox: store-sync's merge and renumber logic in Rust | system: dispatch

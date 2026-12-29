@@ -242,3 +242,4 @@ lab_head_tag() {
 lab_stages() {
   if [ -n "${LAB_STAGES:-}" ]; then printf '%s\n' "$LAB_STAGES"; else notes projects --stages 2>/dev/null; fi
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: notes

@@ -367,12 +367,10 @@ fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
         c
     };
     let rev = |spec: &str| {
-        git()
-            .args(["rev-parse", "--verify", "-q", spec])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        agent_core::forge::remote::git(
+            &checkout.to_string_lossy(),
+            &["rev-parse", "--verify", "-q", spec],
+        )
     };
     // No default branch fetched is a fault to leave visible, not a reason to delete an export.
     let Some(default_ref) =

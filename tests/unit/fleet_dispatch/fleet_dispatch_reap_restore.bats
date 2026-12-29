@@ -80,34 +80,34 @@ load 'common'
 # 2026-11-10 audit: 4 of 24 Codex runs that asked stopped with their item running; their items failed or
 # sat in review, and the answer became a board row instead of restarting the work. A wait on the human
 # lives on the item's board row, or in queued/ held on the ask when the row cannot carry it (ar-10131).
-@test "reap: a gone session's item with an open PR and a pending ask for it waits queued on the ask, keeping its PR, until the answer releases it" {
+# ar-11992: an open PR no longer keeps it in the queue; the returned item keeps it, and the row's promote reopens it.
+@test "reap: a gone session's item with an open PR and a pending ask for it goes back to its row behind the ask, keeping its PR, and the row's promote reopens it" {
   pr_item OPEN
   agent-queue set fix-crash "note=pushed the fix, need a call on the API" >/dev/null
   id=$(agent-ask post --project game --task fix-crash --options 'a=keep it|b=drop it' 'keep the old API?')
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success
-  assert_output --partial "queue item fix-crash queued on ask $id (game-agent-1 ended)"
-  # A returned item would strand its open PR, so its row takes no gate.
-  assert_not_called "tag --add ask/"
+  assert_output --partial "queue item fix-crash returned to its board row behind ask $id (game-agent-1 ended)"
+  assert_called "tag --add ask/$id/a/b fix crash"
   it=$(agent-queue show fix-crash --json)
-  assert_equal "$(jq -r '[.state, .pr, .tags] | join(" ")' <<<"$it")" "queued o/game#12 ask:$id=a+b"
-  assert_equal "$(jq -r .note <<<"$it")" "session game-agent-1 ended on ask $id; it waits queued on that ask, and the answer starts it again; was: pushed the fix, need a call on the API"
-  # The next pass leaves it held on its ask, not in review/ on its open PR, and dispatch starts nothing held.
+  assert_equal "$(jq -r '[.state, .end_reason, .pr] | join(" ")' <<<"$it")" "done returned o/game#12"
+  # The next pass leaves it on its row, not in review/ on its open PR, and dispatch starts nothing.
   run cmd_reap
   assert_success
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .tags] | join(" ")')" "queued ask:$id=a+b"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" done
   run agent-queue next --json
   assert_failure
-  # Any answer releases it, and the brief continues its PR.
+  # The answer clears the row's gate, the row's promote reopens the item with its PR, and the brief continues it.
   agent-ask answer "$id" b >/dev/null 2>&1
+  promote_back
   run agent-queue next --json
   assert_equal "$(jq -r .slug <<<"$output")" fix-crash
   run item_brief "$(agent-queue show fix-crash --json)"
   assert_output --partial 'already opened o/game#12: check out its head branch (gh pr checkout 12 -R o/game)'
 }
 
-@test "reap: a gone session's item held by the ask its ask: field names, with no PR, goes back to its board row gated on it; with no row or a pushed branch it waits queued on the ask" {
+@test "reap: a gone session's item held by the ask its ask: field names, with no PR, goes back to its board row gated on it, a pushed branch kept on the item; with no row it waits queued on the ask" {
   project game beta "$SANDBOX/repos/game"
   started_item p lab:game-agent-1 '' '' human
   id=$(agent-ask post --project game --options 'yes=ship it|no=hold it' 'ship it?')
@@ -119,8 +119,8 @@ load 'common'
   assert_called "tag --add ask/$id/yes/no gm-4"
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-p.md)" end_reason)" returned
   [ -z "$(ls "$AGENT_QUEUE_DIR"/queued/*-p.md 2>/dev/null)" ] || fail "a wait on the human was left in queued/"
-  # An item with no row has nothing to carry the gate, and one with a pushed branch has work a new item
-  # would not start from: each waits queued on the ask, its branch kept.
+  # An item with no row has nothing to carry the gate, so it waits queued on the ask; one with a pushed branch
+  # goes back with it on the item, which the row's promote reopens (ar-11992).
   started_item q lab:game-agent-2
   agent-queue set q ask="$id" >/dev/null
   started_item b lab:game-agent-3
@@ -129,10 +129,10 @@ load 'common'
   run cmd_reap
   assert_success
   assert_output --partial "queue item q queued on ask $id (game-agent-2 ended)"
-  assert_output --partial "queue item b queued on ask $id (game-agent-3 ended)"
+  assert_output --partial "queue item b returned to its board row behind ask $id (game-agent-3 ended)"
   assert_equal "$(agent-queue show q --json | jq -r '[.state, .tags] | join(" ")')" "queued ask:$id=yes+no"
-  assert_equal "$(agent-queue show b --json | jq -r '[.state, .branch, .tags] | join(" ")')" "queued agent-3-fix ask:$id=yes+no"
-  assert_not_called "tag --add ask/"
+  assert_equal "$(agent-queue show b --json | jq -r '[.state, .end_reason, .branch] | join(" ")')" "done returned agent-3-fix"
+  assert_called "tag --add ask/$id/yes/no gm-8"
 }
 
 # ar-8774: agent-queue return takes every queued item `after:` the returned one back to its own row, and a returned
@@ -180,8 +180,9 @@ load 'common'
   assert_not_called "tag --add ask/"
 }
 
-# ar-7309, ar-10131: a queued item held on a pending ask whose row can carry the wait goes back to it; any other stays held.
-@test "reap: a queued item held on a pending ask goes back to its row gated on it, one with a PR stays held on the ask, an answered one stays queued" {
+# ar-7309, ar-10131, ar-11992: a queued item held on a pending ask whose row can carry the wait goes back to it, its PR
+# kept on the item; any other stays held.
+@test "reap: a queued item held on a pending ask goes back to its row gated on it, one with a PR too, an answered one stays queued" {
   project game beta "$SANDBOX/repos/game"
   id=$(agent-ask post --project game --options 'yes=ship it|no=hold it' 'ship it?')
   done_id=$(agent-ask post --project game --options 'yes=ship it|no=hold it' 'ship that?')
@@ -197,7 +198,8 @@ load 'common'
   assert_success
   assert_called "tag --add ask/$id/yes/no gm-5"
   assert_equal "$(qfield "$(ls "$AGENT_QUEUE_DIR"/done/*/*-rowed.md)" end_reason)" returned
-  assert_equal "$(agent-queue show prd --json | jq -r '[.state, .pr, .tags] | join(" ")')" "queued o/game#14 ask:$id=yes+no"
+  assert_called "tag --add ask/$id/yes/no gm-6"
+  assert_equal "$(agent-queue show prd --json | jq -r '[.state, .end_reason, .pr] | join(" ")')" "done returned o/game#14"
   # Negative control: an answered ask holds nothing, so dispatch starts that item as it is.
   [ -n "$(qitem queued answered)" ] || fail "an item its answered ask released left the queue"
   # agent-queue list joins each item's row (`notes board --json --id`, board_ids), a read; nothing else touches gm-7.

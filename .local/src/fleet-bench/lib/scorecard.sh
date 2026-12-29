@@ -21,21 +21,15 @@ cmd_headline() {
 }
 
 # spend_by_session <now> -> {session id: dollars in the window}, the fleet cost's session rows (billed
-# where a session reports cost, priced from tokens otherwise). The 24h window reads BENCH_FLEET_COST_FILE,
-# the file the hub's Costs card reads, unless it is older than four of the sampler's tries
-# (BENCH_FLEET_COST_EVERY_MIN); any other window asks BENCH_FLEET_COST_CMD for its own range. rc 1 when
-# it cannot answer: a replay, or a cost that cannot be read.
+# where a session reports cost, priced from tokens otherwise). Reads BENCH_FLEET_COST_FILE, the 24h
+# file the hub's Costs card reads. rc 1 when it cannot answer: a replay, or a file unreadable or older than
+# four of the sampler's tries (BENCH_FLEET_COST_EVERY_MIN).
 spend_by_session() {
   [ -z "${BENCH_PROM_TSV:-}" ] || return 1
   local rows='(.by_session // []) | map({key: .sid, value: .usd}) | from_entries'
-  if [ "$BENCH_WINDOW_H" = 24 ]; then
-    # bounded: arithmetic, one number
-    jq -ce --argjson oldest "$(($1 - BENCH_FLEET_COST_EVERY_MIN * 240))" "select((.as_of_epoch // 0) >= \$oldest) | $rows" \
-      "$BENCH_FLEET_COST_FILE" 2>/dev/null
-  else
-    $BENCH_FLEET_COST_CMD --since "$(date -d "@$(($1 - BENCH_WINDOW_H * 3600))" -Iseconds)" --before "$(date -d "@$1" -Iseconds)" 2>/dev/null |
-      jq -ce "$rows" 2>/dev/null
-  fi
+  # bounded: arithmetic, one number
+  jq -ce --argjson oldest "$(($1 - BENCH_FLEET_COST_EVERY_MIN * 240))" "select((.as_of_epoch // 0) >= \$oldest) | $rows" \
+    "$BENCH_FLEET_COST_FILE" 2>/dev/null
 }
 
 # fleet_cost_figure -> {usd, cash, burn}: the hub Costs card's figures (whole dollars, the
@@ -82,12 +76,12 @@ bench_stats() {
 
 cmd_scorecard() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads cmd_scorecard "$@"; return; }
-  local t day out counts kpis PAR PAR_PIDS SOURCE_ATTR_JSON=""
+  local t day out counts kpis PAR PAR_PIDS
   t=$(now); day=$(date -d "@$t" +%F)
   has_progress || { say "no samples yet"; return 1; }
   mkdir -p "$BENCH_SCORECARD_DIR" || return 1
   out="$BENCH_SCORECARD_DIR/$day.md"
-  SOURCE_ATTR_JSON=$(source_attr "$t")   # counts, models and sources all read it: one status probe, one VictoriaMetrics read
+  bench_store source-read --now "$t" --read-cache "$BENCH_READ_CACHE" >/dev/null   # counts, models and sources read it back from the read cache: one status probe, one VictoriaMetrics read
   par_open || return 1
   par_go counts ledger_now
   par_go live kpi_live "$t"
@@ -126,7 +120,7 @@ cmd_scorecard() {
     echo
     windows_section
     echo
-    models_section "$t"
+    bench_store models-section --now "$t" --read-cache "$BENCH_READ_CACHE"
     echo
     trainee_section "$t"
     echo
@@ -279,3 +273,4 @@ report_line() {
   l=$($1 2>/dev/null) && [ -n "$l" ] || l="$2: ? (\`$1\` unreadable)"
   echo "- $l"
 }
+# Rust or bash: Rust, `src/bench/`: the compute is there, and the gathering that stayed bash goes with the entry | carried by: ar-8112 (P38) | system: telemetry

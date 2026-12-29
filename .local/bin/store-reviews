@@ -27,7 +27,7 @@ ASC_AT=' def at: epoch // error("createdDate is no time");'
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-proof.sh"
 
 # Timeout guard on every external call, in seconds.
-PROBE_TIMEOUT="${STORE_REVIEWS_TIMEOUT:-15}" # mechanism: a guard on each external call
+PROBE_TIMEOUT=15 # mechanism: a guard on each external call
 # Steam's public review endpoint: no key. It answers 302 to the store front for an app with no
 # public page yet. Valve publishes no limit for it (read 2026-11-15).
 STEAM_REVIEWS=https://store.steampowered.com/appreviews
@@ -202,3 +202,4 @@ if [ "$MODE" = publish ]; then
   else proof_runner_outcome WORKED "$n apps, $unread unread"; fi
 fi
 printf '%s\n' "$doc"
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

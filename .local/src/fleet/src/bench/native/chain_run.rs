@@ -215,7 +215,8 @@ fn routes_line() -> String {
     }
 }
 
-/// request_to_live_h: the lead time's p50, `?` with no lead time read.
+/// request_to_live_h: the lead time's p50; with none, `?` when no lead time was read or a merged item's
+/// tag was not (`unknown`), `-` when no request went live.
 fn request_line(lead: &str) -> String {
     if lead.is_empty() {
         return "request_to_live_h=?\n".into();
@@ -224,7 +225,12 @@ fn request_line(lead: &str) -> String {
         .iter()
         .map(|v| {
             let p50 = v.at("p50");
-            let p50 = if p50.truthy() { p50.text() } else { "-".into() };
+            let unread = v.at("unknown").as_f64().is_some_and(|n| n > 0.0);
+            let p50 = match (p50.truthy(), unread) {
+                (true, _) => p50.text(),
+                (false, true) => "?".into(),
+                (false, false) => "-".into(),
+            };
             format!("request_to_live_h={p50}\n")
         })
         .collect()
@@ -404,7 +410,9 @@ pub(super) fn orphan_ids(items: &str, feed: &str) -> Option<String> {
     row_owners(items, feed, "orphan-ids")
 }
 
-fn landed_epics(board: &Temp, projects: &str) -> Option<Temp> {
+/// The open epics whose every leaf has landed, each `{id, project, done, ...}` (`store landed-epics`
+/// over the board file and the projects text); None when the op failed.
+fn landed_records(board: &Temp, projects: &str) -> Option<Vec<Value>> {
     let (rc, out) = io::store(
         &strs(&[
             "landed-epics",
@@ -416,11 +424,29 @@ fn landed_epics(board: &Temp, projects: &str) -> Option<Temp> {
         projects.as_bytes(),
     );
     (rc == 0).then_some(())?;
-    let Value::Arr(epics) = json::parse(out.trim())? else {
-        return None;
-    };
-    let ids: Vec<Value> = epics.iter().map(|e| e.at("id").clone()).collect();
+    match json::parse(out.trim())? {
+        Value::Arr(epics) => Some(epics),
+        _ => None,
+    }
+}
+
+fn landed_epics(board: &Temp, projects: &str) -> Option<Temp> {
+    let ids: Vec<Value> = landed_records(board, projects)?
+        .iter()
+        .map(|e| e.at("id").clone())
+        .collect();
     Temp::new((Value::Arr(ids).to_json() + "\n").as_bytes()).ok()
+}
+
+/// The landed epics `landed_unverified` counts, as `{id, project, done}` records, for the lines under
+/// the chain table; None when the board or the projects cannot be read.
+pub(super) fn landed_named(cache: &Cache) -> Option<Vec<Value>> {
+    let board = Temp::new(feed_text(cache)?.as_bytes()).ok()?;
+    let projects: String = super::reads::projects(cache)?
+        .iter()
+        .map(|v| v.to_json() + "\n")
+        .collect();
+    landed_records(&board, &projects)
 }
 
 /// orphan_held over the links: the started-orphan lines a session still holds dropped.
@@ -754,8 +780,8 @@ fn pipeline(r: &Run) -> (i32, String) {
         "pipeline-json",
         "--now",
         &t.to_string(),
-        "--registry",
-        &agent_core::stages::file().display().to_string(),
+        "--factory-dir",
+        &agent_core::factory::dir().display().to_string(),
         "--profile",
         &profile(),
         "--conf-dir",
@@ -790,6 +816,15 @@ mod tests {
         let t = Temp::new(b"a\nb\nc\n").unwrap();
         assert_eq!(tail(&t.0, 2).as_deref(), Some("b\nc\n"));
         assert_eq!(tail(&t.0, 9).as_deref(), Some("a\nb\nc\n"));
+    }
+
+    #[test]
+    fn a_request_whose_tag_did_not_read_is_unread_and_not_a_quiet_week() {
+        let cell = |lead: &str| request_line(lead);
+        assert_eq!(cell(""), "request_to_live_h=?\n");
+        assert_eq!(cell(r#"{"p50":null,"unknown":2}"#), "request_to_live_h=?\n");
+        assert_eq!(cell(r#"{"p50":null,"unknown":0}"#), "request_to_live_h=-\n");
+        assert_eq!(cell(r#"{"p50":48,"unknown":2}"#), "request_to_live_h=48\n");
     }
 
     #[test]

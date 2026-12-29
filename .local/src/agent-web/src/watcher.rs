@@ -409,7 +409,7 @@ pub(super) const QUEUE_EVENT: &str = r#"{"kind":"queue"}"#;
 pub(super) const OUTBOX_EVENT: &str = r#"{"kind":"outbox"}"#;
 /// A runner ledger moved: Runners, a runner's page and the judge-eval cache read afresh.
 pub(super) const FLEET_EVENT: &str = r#"{"kind":"fleet"}"#;
-/// `settings` wrote the overrides file: the Settings tab and Costs' allowance line read afresh.
+/// `settings` wrote the overrides file: the Settings tab reads afresh.
 pub(super) const SETTINGS_EVENT: &str = r#"{"kind":"settings"}"#;
 /// schedules-sync wrote state.json: the Pipelines section reads afresh.
 pub(super) const PIPELINES_EVENT: &str = r#"{"kind":"pipelines"}"#;

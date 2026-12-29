@@ -3,13 +3,12 @@
 //! come in on stdin, so each is still read once a pass (row-facts.sh walk_store).
 //!
 //! Its `fleet-dispatch store` ops (cli.rs routes each call to this table):
-//! walk --mode open|t3|t3,open [--judging 1]   stdin `gates GS judged GS idle`; a project's rows in the modes' order (row-facts.sh)
+//! walk --mode open|t3|t3,open                 stdin `gates GS judged GS idle`; a project's rows in the modes' order (row-facts.sh)
 //! judged-keys                                 `project TAB lane TAB key TAB line TAB dsig` of the verdict in force on each row (row-facts.sh)
 //! idle-repos CLASSES                          `repo TAB pool` per repo whose CI runs on an idle pool (row-facts.sh)
 //! suggest                                     suggest.rs
 
 use super::op::{lines, Ops};
-use super::pace::has_tag;
 use super::rank::{open_row, rank_fields, t3_row, Board, Regs, Today};
 use super::rollup::or_text;
 use super::rowfacts::{self, cleanup_of, scope_off, t3_skips, Holds};
@@ -21,12 +20,11 @@ use crate::json::{self, Value};
 use crate::switches::off_why;
 use crate::{row_tags, var};
 use agent_core::sheet_rows::row_id;
-use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub(super) const OPS: &Ops = &[
-    ("walk", &["--mode", "--judging"], 0, walk_op),
+    ("walk", &["--mode"], 0, walk_op),
     ("suggest", &[], 2, super::suggest::op),
     ("judged-keys", &[], 0, |c| match judged_keys() {
         Ok(k) => lines(k).map_err(|e| format!("{}: {e}", c.op)),
@@ -50,18 +48,16 @@ fn walk_op(c: &Call) -> Result<i32, String> {
         "t3,open" => vec![Mode::T3, Mode::Open],
         m => return Err(format!("walk: --mode {m} is no open, t3 or t3,open")),
     };
-    let judging = c.flag("--judging").is_some_and(|j| !j.is_empty());
     let suggest = var("SUGGEST") == "1";
     let text = c.stdin_text()?;
-    let (rc, rows) = Input::parse(&text).walk(&modes, judging, suggest, OnceCell::new())?;
+    let (rc, rows) = Input::parse(&text).walk(&modes, suggest)?;
     lines(rows.iter().map(|(_, r)| r.to_json()).collect())?;
     Ok(rc)
 }
 
 /// suggest's walk: the open rows of every lane, no row held or passed on a verdict.
 pub(super) fn listing(input: Input) -> Result<(i32, Vec<Value>), String> {
-    let seen = OnceCell::from(Vec::new());
-    let (rc, rows) = input.walk(&[Mode::Open], false, true, seen)?;
+    let (rc, rows) = input.walk(&[Mode::Open], true)?;
     Ok((rc, rows.into_iter().map(|(_, r)| r).collect()))
 }
 
@@ -69,7 +65,7 @@ pub(super) fn listing(input: Input) -> Result<(i32, Vec<Value>), String> {
 pub(super) fn t3_open(input: &str) -> Result<(i32, Vec<Value>), String> {
     let suggest = var("SUGGEST") == "1";
     let modes = [Mode::T3, Mode::Open];
-    let (rc, rows) = Input::parse(input).walk(&modes, false, suggest, OnceCell::new())?;
+    let (rc, rows) = Input::parse(input).walk(&modes, suggest)?;
     Ok((rc, rows.into_iter().map(|(_, r)| r).collect()))
 }
 
@@ -116,13 +112,11 @@ impl<'a> Input<'a> {
     pub(super) fn walk(
         self,
         modes: &[Mode],
-        judging: bool,
         suggest: bool,
-        verdicts: OnceCell<Vec<Value>>,
     ) -> Result<(i32, Vec<(Mode, Value)>), String> {
         let today = var("DISPATCH_TODAY");
         let pattern = var("DISPATCH_T3_OBSERVER");
-        let pass = Pass::new(self, (judging, suggest), (&today, &pattern), verdicts)?;
+        let pass = Pass::new(self, suggest, (&today, &pattern))?;
         let mut rows = Vec::new();
         let rc = pass.run(modes, &mut rows)?;
         Ok((rc, rows))
@@ -134,7 +128,7 @@ fn line_set(lines: impl Iterator<Item = String>) -> HashSet<String> {
 }
 
 /// What a pass read of one gate: its state, why it is not clear, the queue words its item takes once it
-/// clears, and gate_wait's clause.
+/// clears, and its wait clause (gate.rs wait_clause).
 #[derive(Default)]
 struct Gate {
     state: String,
@@ -416,7 +410,6 @@ pub(super) fn notes(profile: &str, words: &[&str]) -> String {
 /// What every row of a pass is read against.
 struct Pass<'a> {
     suggest: bool,
-    judging: bool,
     off_say: bool,
     gates_failed: bool,
     gates: Gates,
@@ -430,8 +423,6 @@ struct Pass<'a> {
     requested: Ere,
     observer: Ere,
     observer_any: bool,
-    /// The verdicts in force, read once and only when an auth row asks.
-    verdicts: OnceCell<Vec<Value>>,
 }
 
 /// What one walk loads once.
@@ -461,9 +452,8 @@ struct Project<'a> {
 struct Row<'a> {
     key: &'a str,
     text: &'a str,
-    /// What on the human-merge list holds it: a tag or kind, or also a skip word.
+    /// What on the human-merge list holds it: a tag or kind.
     skip_tag: String,
-    skip_full: String,
     cleanup: u8,
     kind: &'a str,
     scope: String,
@@ -495,7 +485,6 @@ struct Facts {
     worker: String,
     wtier: String,
     nobody: String,
-    authpr: String,
     line: String,
     dsig: String,
     prio: String,
@@ -515,7 +504,6 @@ impl Facts {
             worker: next(),
             wtier: next(),
             nobody: next(),
-            authpr: next(),
             line: next(),
             dsig: next(),
             prio: next(),
@@ -528,16 +516,11 @@ impl Facts {
 impl<'a> Pass<'a> {
     fn new(
         input: Input<'a>,
-        (judging, suggest): (bool, bool),
+        suggest: bool,
         (today, observer): (&'a str, &str),
-        verdicts: OnceCell<Vec<Value>>,
     ) -> Result<Pass<'a>, String> {
         // Unset is no empty list: a walk without the human-merge list would hold nothing.
-        for hold in [
-            "DISPATCH_T3_SKIP",
-            "DISPATCH_T3_SKIP_WORDS",
-            "DISPATCH_CLEANUP_NOT",
-        ] {
+        for hold in ["DISPATCH_T3_SKIP", "DISPATCH_CLEANUP_NOT"] {
             if std::env::var_os(hold).is_none() {
                 return Err(format!("walk: {hold} is unset"));
             }
@@ -550,7 +533,6 @@ impl<'a> Pass<'a> {
         }
         Ok(Pass {
             suggest,
-            judging,
             off_say: var("OFF_SAY") == "1",
             gates_failed: !var("GATES_FAILED").is_empty(),
             gates: Gates::parse(input.gates),
@@ -567,7 +549,6 @@ impl<'a> Pass<'a> {
             requested: Ere::new("(^| )#requested( |$)"),
             observer: ere,
             observer_any: observer.is_empty(),
-            verdicts,
         })
     }
 
@@ -723,14 +704,9 @@ impl<'a> Pass<'a> {
         let cleanup = var("DISPATCH_CLEANUP_PROJECTS")
             .split_whitespace()
             .any(|c| c == p.b.project);
-        let (skip, words, cleanup_not) = (
-            var("DISPATCH_T3_SKIP"),
-            var("DISPATCH_T3_SKIP_WORDS"),
-            var("DISPATCH_CLEANUP_NOT"),
-        );
+        let (skip, cleanup_not) = (var("DISPATCH_T3_SKIP"), var("DISPATCH_CLEANUP_NOT"));
         let holds = Holds {
             skip: &skip,
-            words: &words,
             cleanup_not: &cleanup_not,
             scopes: &self.gates.scopes,
             repo: p.pushed,
@@ -773,7 +749,6 @@ impl<'a> Pass<'a> {
             row.key,
             row.text,
             &row.skip_tag,
-            &row.skip_full,
             &row.cleanup.to_string(),
             details,
         ]
@@ -785,29 +760,8 @@ impl<'a> Pass<'a> {
         covered(&self.held, [project, lane, key], &f.line, &f.dsig)
     }
 
-    /// A row the human-merge list holds may still pass the tier-3 gate under policy.md's
-    /// auth-pr rule: its text names auth words alone, and its item carries the rule or its verdict in
-    /// force is an auth-pr dispatch. Judging passes any such row, so the judge can name the rule.
-    fn authpr(&self, project: &str, row: &Row, judging: bool) -> bool {
-        let text = row_tags::said(row.text);
-        super::verdicts::auth_words_only(
-            text,
-            &var("DISPATCH_T3_SKIP_WORDS"),
-            &var("DISPATCH_T3_AUTHPR"),
-        ) && (judging || self.pr_rule_verdict("auth-pr", project, "agent", row.key))
-    }
-
-    /// The row's item carries the rule as a tag, or the row's verdict in force is a
-    /// dispatch under it.
-    fn pr_rule_verdict(&self, rule: &str, project: &str, lane: &str, key: &str) -> bool {
-        sys::show(key).is_some_and(|it| has_tag(&it, rule)) || {
-            let all = self.verdicts.get_or_init(|| latest().unwrap_or_default());
-            ruled(all, rule, project, lane, key)
-        }
-    }
-
     /// The worker that takes an open row; None for a row none takes that the walk does not list.
-    fn taker(&self, p: &Project, row: &Row, f: &Facts) -> Option<Taker> {
+    fn taker(&self, p: &Project, f: &Facts) -> Option<Taker> {
         if p.off.is_none() && !f.worker.is_empty() {
             return Some(Taker {
                 rank: f.wrank.clone(),
@@ -827,9 +781,6 @@ impl<'a> Pass<'a> {
         };
         let nobody = match &p.off {
             Some(why) => why.clone(),
-            None if !f.authpr.is_empty() && self.authpr(p.b.project, row, false) => {
-                f.authpr.clone()
-            }
             None => f.nobody.clone(),
         };
         Some(Taker {
@@ -861,7 +812,7 @@ impl<'a> Pass<'a> {
         if self.is_held(p.b.project, lane, row.key, &f) {
             return None;
         }
-        let taker = self.taker(p, row, &f)?;
+        let taker = self.taker(p, &f)?;
         let open = Open {
             x,
             off,
@@ -919,7 +870,7 @@ impl<'a> Pass<'a> {
     }
 
     /// Whether a worker may not take an agent-lane row because of tier alone: no tier tag below 3,
-    /// not on the human-merge list and not the human's, save an auth row (authpr).
+    /// not on the human-merge list and not the human's.
     fn tier_alone(&self, l: &Loaded, p: &Project, row: &Row, x: &Extra, f: &Facts) -> bool {
         let body = row.text.strip_prefix("- [ ] ").unwrap_or(row.text);
         (f.tier.is_empty() || f.tier == "3")
@@ -932,8 +883,6 @@ impl<'a> Pass<'a> {
             && (x.gates.is_empty()
                 || (self.gates.wait(&x.gates, row.key).is_empty() && f.tier == "3"))
             && !self.is_held(p.b.project, "agent", row.key, f)
-            // last: it reads the row's item and the verdicts
-            && (row.skip_full.is_empty() || self.authpr(p.b.project, row, self.judging))
     }
 
     /// One open agent-lane row only tier keeps from a worker; None when it is none.
@@ -1103,12 +1052,11 @@ fn read_row<'a>(
     cleanup: &str,
     holds: &Holds,
 ) -> Row<'a> {
-    let (skip_tag, skip_full) = t3_skips(text, kind, holds);
+    let skip_tag = t3_skips(text, kind, holds);
     Row {
         key,
         text,
         skip_tag,
-        skip_full,
         cleanup: cleanup_of(text, cleanup, holds),
         kind,
         scope: if holds.scopes.is_empty() {
@@ -1128,7 +1076,7 @@ fn covered(held: &HashSet<String>, row: [&str; 3], line: &str, dsig: &str) -> bo
         .any(|(l, d)| held.contains(&format!("{k}\t{l}\t{d}")))
 }
 
-/// latest_verdicts over the caller's VERDICTS file (all_open reads /dev/null), else the
+/// latest_verdicts over the caller's VERDICTS file (the bats all_open reads /dev/null), else the
 /// store's.
 pub(super) fn latest() -> Result<Vec<Value>, i32> {
     let file = sys::var("VERDICTS").map(PathBuf::from);

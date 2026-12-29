@@ -159,7 +159,7 @@ load 'run'
 }
 
 @test "with no account room a pass routes a Sonnet-lane item to the source with room, and records the route" {
-  export ACCT_FLEET_CAP=1
+  run_room 1
   route_ready
   srcs codex:ok:5 reserve:ok:20
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run

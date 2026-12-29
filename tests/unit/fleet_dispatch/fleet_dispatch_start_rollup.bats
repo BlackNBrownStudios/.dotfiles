@@ -393,6 +393,39 @@ lane_event() {
   assert_output 'rollup: no new cause since '"$(date -u -d '7 days ago' +%F)"
 }
 
+# ar-11268: three script jobs (deploy steps, a release cut) closed failed by fleet-dispatch's job reap, with no
+# --end, filed "runs end on stopped" for claude:-. A job runs no model, and one whose runner sets JOB_FAIL=session
+# opens its own session when it fails; a job whose runner does not still counts.
+@test "rollup: three failed jobs of a JOB_FAIL=session runner file no fix(runs) row; three of another runner, or three failed sessions, do" {
+  rollup_setup
+  mkdir -p "$SANDBOX/agents"
+  printf 'NAME=deploy-step\nKIND=oneshot\nEFFECT=none\nJOB_FAIL=session\n' > "$SANDBOX/agents/deploy-step.conf"
+  export AGENTCTL_CONF_DIR="$SANDBOX/agents"
+  for i in 1 2 3; do
+    agent-queue add --project agent-runtime --mode job --run "deploy-step job-$i" --slug job-$i >/dev/null
+    agent-queue move job-$i done --status failed --why "runner deploy-step ended FAILED" >/dev/null
+  done
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  refute_output --partial 'fix(runs)'
+  run grep -F 'fix(runs): ' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  # NEGATIVE CONTROL: the same jobs once their runner files no session are a cause.
+  sed -i '/^JOB_FAIL=/d' "$SANDBOX/agents/deploy-step.conf"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup --dry
+  assert_success
+  assert_output --partial 'runs end on failed (3 since'
+  # NEGATIVE CONTROL: three failed closes from model sessions are a cause.
+  printf 'JOB_FAIL=session\n' >> "$SANDBOX/agents/deploy-step.conf"
+  for i in 1 2 3; do
+    agent-queue add --project agent-runtime --slug s-$i "session $i" >/dev/null
+    agent-queue move s-$i done --status failed --why "the gate stayed red" >/dev/null
+  done
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
+  assert_success
+  assert_output --partial 'runs end on failed (3 since'
+}
+
 @test "rollup: a model-lane demote or retire files one row on its first night, joins the open row after, and a promote after it files none" {
   rollup_setup
   lane_event opus demoted fix/m claude:sonnet 1
@@ -673,6 +706,77 @@ EOF
   assert_success
   assert_called 'wt new'
   [ -n "$(qitem running twice)" ] || fail "the start did not move the item to running"
+}
+
+# Origin hand makes an interactive session the human's own (agent-core caller.rs), so only the human's start records it.
+@test "start --item records origin hand for the human and run for an agent or a caller it cannot read; a caller that names one keeps it" {
+  two_items
+  local n=0 want fake named slug
+  while IFS='|' read -r want named fake; do
+    n=$((n + 1)) slug=who-$n
+    agent-queue add --project game --slug "$slug" "$slug" >/dev/null
+    START_ORIGIN=$named AGENT_CALLER_FAKE=$fake run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item "$slug"
+    assert_success
+    assert_equal "$slug $(qfield "$(qitem running "$slug")" origin)" "$slug $want"
+  done <<'CALLERS'
+hand||{"kind":"human"}
+run||{"kind":"session","item":"x","claude":true}
+run||{"kind":"unknown"}
+hand|hand|{"kind":"machine"}
+ask|ask|{"kind":"machine"}
+CALLERS
+}
+
+# 2026-12-22 (ar-11526): ucp-4835 failed validation and went back to the queue while its session dea4a317 still landed
+# the PR on the workstation; razer-laptop held the lease, read only its own Claude, and started 686e076f on it.
+# The requeue keeps the host its run was on as ran_on:, and the start asks that host.
+@test "start --item refuses a requeued item whose Claude still runs on the host it last ran on; once that ends it starts (ar-11526)" {
+  project game beta "$SANDBOX/repos/game"
+  worker '2.0 16 1 50'
+  export WORKER_HOME="$SANDBOX/worker-home"
+  stub wt 'printf "wt %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-2"'
+  started_item far lab:game-agent-1 run
+  sed -i 's/^session: .*/&\nsessions: conv-far\nhost: razer-laptop/' "$(qitem running far)"
+  agent-queue move far queued >/dev/null
+  assert_equal "$(agent-queue show far --json | jq -r '[.state, .host // "", .ran_on // "", .by // "", .last_by // ""] | join("|")')" "queued||razer-laptop||dispatch"
+  # the ssh stub runs the worker's command here with WORKER_HOME as its home: this registry is the worker's live Claude
+  mkdir -p "$WORKER_HOME/.claude/sessions"
+  printf '{"pid":%s,"sessionId":"conv-far"}' "$$" > "$WORKER_HOME/.claude/sessions/$$.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item far
+  assert_failure 6
+  assert_output --partial 'start: far is still live in a Claude conversation on razer-laptop, where it last ran; it stays queued'
+  assert_not_called 'wt new'
+  grep -q 'host-claude-live' "$NOTES_FIXTURE/calls.log" || fail "razer-laptop was not asked for its Claude"
+  [ -n "$(qitem queued far)" ] || fail "the refused item left the queue"
+  # NEGATIVE CONTROL: once that conversation ends there, the same start goes ahead.
+  rm "$WORKER_HOME/.claude/sessions/$$.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item far
+  assert_success
+  assert_called 'wt new'
+  [ -n "$(qitem running far)" ] || fail "the start did not move the item to running"
+}
+
+# ar-11526: 686e076f's brief said ucp-4835's PR was green at 6e66a0d7, its land try's stamp, while dea4a317 had pushed f2eda43f.
+@test "a restart of a requeued land item names the PR's head as its forge reads it now, not the head its land try stamped (ar-11526)" {
+  local old=6e66a0d7aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa new=f2eda43fbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  pr_item OPEN
+  stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-2"'
+  printf 'OPEN - %s PASS MERGEABLE - -\n' "$new" > "$NOTES_FIXTURE/pr.state"
+  agent-queue add --project game --slug land-v --pr o/game#14 "land the fix" >/dev/null
+  agent-queue set land-v pr_owner=land "land_tries=1 $old" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-v
+  assert_success
+  assert_called "Its PR o/game#14 is open and green at ${old:0:12}"
+  assert_called "Its head has moved since that try was stamped at ${old:0:12}: it is at ${new:0:12} now"
+  # NEGATIVE CONTROL: a PR still at the stamped head gets no such line.
+  printf 'OPEN - %s PASS MERGEABLE - -\n' "$old" > "$NOTES_FIXTURE/pr.state"
+  : > "$NOTES_FIXTURE/calls.log"
+  agent-queue add --project game --slug land-w --pr o/game#15 "land the fix again" >/dev/null
+  agent-queue set land-w pr_owner=land "land_tries=1 $old" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item land-w
+  assert_success
+  assert_called "Its PR o/game#15 is open and green at ${old:0:12}"
+  assert_not_called 'Its head has moved'
 }
 
 @test "start --resume of one conversation refuses while another conversation of the same item still runs (ar-8533)" {

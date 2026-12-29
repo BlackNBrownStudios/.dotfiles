@@ -24,3 +24,4 @@ row_size_set() { tag_of "$1" size; SIZE=''; case "${TAG,,}" in s | m | l | xl) S
 # Any `#size/` tag, a word row_size_set does not take included, keeps the row's own: a second tag would split the judge and the budget.
 row_size_default() { local -n _row_text=$1; local TAG; tag_of "$_row_text" size; [ -n "$TAG" ] || _row_text+=" #size/s"; }
 
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: notes

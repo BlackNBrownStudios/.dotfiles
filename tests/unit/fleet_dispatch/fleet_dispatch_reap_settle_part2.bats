@@ -169,3 +169,50 @@ load 'common'
   f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-fix-crash.md)
   assert_equal "$(qfield "$f" status)|$(qfield "$f" merged)" "ok|$OID 0123abcd"
 }
+
+@test "reap: a parked item on two PRs is owned on its first open one, and its brief names that PR alone (ar-11430)" {
+  # NEGATIVE CONTROL: own_parked_pr took pr: whole, so the brief said "gh pr checkout 7 -R o/game#12 o/game-private".
+  local h=1111111111111111111111111111111111111111
+  pr_item OPEN
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/pr.$3"'
+  agent-queue set fix-crash 'pr=o/game#12 o/game-private#7' >/dev/null
+  agent-queue move fix-crash review >/dev/null
+  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.12"; printf 'OPEN - %s FAIL\n' "$h" > "$NOTES_FIXTURE/pr.7"
+  run cmd_reap
+  assert_success
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game-private#7 red at ${h:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr, .own_pr] | join("|")')" "queued|o/game#12 o/game-private#7|o/game-private#7"
+  run item_brief "$(agent-queue show fix-crash --json)"
+  assert_output --partial 'gh pr checkout 7 -R o/game-private here'
+  # Down to one PR, the ref recorded before never outlives the one it is owned on now.
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash pr=o/game#12 session=lab:game-agent-1 >/dev/null
+  agent-queue move fix-crash review >/dev/null
+  printf 'OPEN - %s FAIL\n' "$h" > "$NOTES_FIXTURE/pr.12"
+  run cmd_reap
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h:0:12}, try 2 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .own_pr)" 'o/game#12'
+}
+
+@test "reap: a green PR with a later PR of its item unmerged goes to a lander, and the last one lands headless (ar-11430)" {
+  # NEGATIVE CONTROL: the first PR started a headless full landing, which agent-land refuses while the second is open.
+  local h=1111111111111111111111111111111111111111
+  pr_item OPEN
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/pr.$3"'
+  stub systemctl 'echo "systemctl $*" >> "$NOTES_FIXTURE/calls.log"; false'
+  echo 0 > "$NOTES_FIXTURE/land-unit.rc"
+  agent-queue set fix-crash 'pr=o/game#12 o/game-private#7' >/dev/null
+  agent-queue move fix-crash review >/dev/null
+  printf 'OPEN - %s PASS\n' "$h" | tee "$NOTES_FIXTURE/pr.12" > "$NOTES_FIXTURE/pr.7"
+  run cmd_reap
+  assert_success
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${h:0:12}, try 1 of 2)"
+  assert_not_called 'systemd-run --user --unit fleet-land-fix-crash'
+  # The first merged: nothing is left for agent-land to refuse on.
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
+  agent-queue move fix-crash review >/dev/null
+  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.12"
+  run cmd_reap
+  assert_output --partial "landing queue item fix-crash headless (PR o/game-private#7 green at ${h:0:12}, unit fleet-land-fix-crash)"
+}

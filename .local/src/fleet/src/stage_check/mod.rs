@@ -16,6 +16,7 @@ mod systems;
 mod tests;
 
 use crate::json::Value;
+use agent_core::forge::remote::git;
 use project_map::Registry;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -32,8 +33,7 @@ type R<T> = Result<T, i32>;
 
 /// Say `msg` as this tool's error and give exit 2.
 fn die(msg: &str) -> i32 {
-    eprintln!("project-stage-check: {msg}");
-    2
+    crate::die("project-stage-check", msg)
 }
 
 fn usage(code: i32) -> i32 {
@@ -415,19 +415,6 @@ fn ships_through_store(map: &Path, name: &str, lab_names: &[String]) -> Option<b
         keys.iter()
             .any(|k| matches!(k.as_str(), "steam" | "play" | "testflight")),
     )
-}
-
-/// `git -C <dir> <args>`'s stdout, trimmed, when it succeeds.
-fn git(dir: &str, args: &[&str]) -> Option<String> {
-    let (rc, out) = crate::code_and_out(
-        Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(args)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null()),
-    );
-    (rc == 0).then(|| out.trim_end_matches('\n').to_string())
 }
 
 /// DOC_REF: the tree the doc helpers read. A mirror's tip; else the default branch of the remote the

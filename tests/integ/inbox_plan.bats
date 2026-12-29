@@ -9,6 +9,7 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/lab_sheet'
   sandbox_init basic
   agent_conf_seed
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
@@ -30,10 +31,7 @@ setup() {
 
 # sheet <task lines> [<inbox lines>]: scratch's sheet, its `## Inbox` holding <inbox lines>, the agent's rows
 # (agent_sheet) after its tasks.
-sheet() {
-  printf '# scratch\n\nVersion: v0.1.0\n\n## Inbox\n%b\n## Tasks\n%b\n' "${2:-}" "$1" >"$SHEET"
-  [ -z "${AGENT_SHEET:-}" ] || printf '%s\n' "$AGENT_SHEET" >>"$SHEET"
-}
+sheet() { lab_sheet "${2:-}" "$1" "${AGENT_SHEET:-}"; }
 answer() { { echo INBOX-PLAN-START; echo "$1"; echo INBOX-PLAN-END; } >"$NOTES_FIXTURE/model.out"; }
 # answers <json>...: one answer per model call, in order; a call past the list gets answer's.
 answers() { local i=0 a; for a; do i=$((i + 1)); { echo INBOX-PLAN-START; echo "$a"; echo INBOX-PLAN-END; } >"$NOTES_FIXTURE/model.out.$i"; done; }

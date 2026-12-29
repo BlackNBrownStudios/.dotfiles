@@ -126,7 +126,7 @@ impl App {
             let feed = self.tasks.as_ref().and_then(|t| t.as_ref().ok());
             if self.pv.page_key(&mut self.tv, k, pg, feed, self.page) {
                 self.scroll = 0;
-                self.read_sprint_due();
+                self.read_inner_due();
                 return true;
             }
         }
@@ -239,7 +239,7 @@ impl App {
         took
     }
 
-    /// The action menu on the Flow selection: an item's from its state's flow.json actions (at
+    /// The action menu on the Flow selection: an item's from its state's pipeline actions (at
     /// `arm`'s confirm for `c`), a candidate's, or, on an inbox line or with the open inbox below
     /// nothing, the inbox's.
     fn open_menu(&mut self, arm: Option<&'static str>) {
@@ -773,9 +773,8 @@ impl App {
                 use hub_core::session_table as table;
                 (gather(runner), table::feed(runner, &table::registry()))
             });
-            let costs = s.spawn(|| {
-                hub_core::costs::read_card(runner, &hub_core::costs::Paths::from_env(), now)
-            });
+            let costs =
+                s.spawn(|| hub_core::costs::read_card(&hub_core::costs::Paths::from_env(), now));
             let read_reds = move || reds.get_or_init(|| hub_core::reds::read(runner)).clone();
             let schedules = s.spawn(move || {
                 let paths = hub_core::fleet::Paths::from_env();

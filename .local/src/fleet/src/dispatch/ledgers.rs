@@ -62,7 +62,8 @@ pub(super) fn keep_file(path: &Path, keep: &str) -> Result<(), String> {
     else {
         return Ok(());
     };
-    write_whole(path, &shorts_keep(&text, keep))
+    agent_core::files::replace(path, shorts_keep(&text, keep))
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Stamp `project`'s shortfall in the file at `path`: false when it is stamped within the day (the
@@ -78,23 +79,10 @@ pub(super) fn mark_file(path: &Path, project: &str, short: &str) -> bool {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         let _ = std::fs::create_dir_all(dir);
     }
-    if let Err(e) = write_whole(path, &next) {
-        crate::call::say("fleet-dispatch", &e);
+    if let Err(e) = agent_core::files::replace(path, &next) {
+        crate::call::say("fleet-dispatch", &format!("{}: {e}", path.display()));
     }
     true
-}
-
-/// `text` through a temp file beside `path` and a rename, so a reader never sees half of it.
-pub(super) fn write_whole(path: &Path, text: &str) -> Result<(), String> {
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(format!(".{}", std::process::id()));
-    let tmp = std::path::PathBuf::from(tmp);
-    std::fs::write(&tmp, text)
-        .and_then(|()| std::fs::rename(&tmp, path))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            format!("{}: {e}", path.display())
-        })
 }
 
 /// awk's `a == b` and `a >= b` on two fields: numbers when both read as one, else strings.

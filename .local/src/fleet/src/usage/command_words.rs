@@ -1,7 +1,7 @@
 //! Shell-style command words shared by the usage readers' transport overrides.
 
 #[derive(Debug, PartialEq)]
-pub(super) enum SplitError {
+pub(crate) enum SplitError {
     TrailingEscape { quoted: bool },
     UnclosedQuote,
 }
@@ -16,7 +16,7 @@ impl std::fmt::Display for SplitError {
 }
 
 /// Python shlex.split's quoting rules, without variable, glob or command expansion.
-pub(super) fn split(text: &str) -> Result<Vec<String>, SplitError> {
+pub(crate) fn split(text: &str) -> Result<Vec<String>, SplitError> {
     let (mut out, mut word, mut quote, mut started) = (Vec::new(), String::new(), None, false);
     let mut chars = text.chars();
     while let Some(c) = chars.next() {

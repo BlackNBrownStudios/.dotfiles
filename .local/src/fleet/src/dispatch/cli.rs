@@ -23,6 +23,7 @@ const CONSTANT_OPS: &Ops = &[("constants", &["--name"], 0, |c| {
 /// Every op table, asked in this order.
 const TABLES: &[&Ops] = &[
     CONSTANT_OPS,
+    super::epicask::OPS,
     super::launch::OPS,
     super::restore::OPS,
     super::start::OPS,
@@ -47,6 +48,7 @@ const TABLES: &[&Ops] = &[
     super::route::OPS,
     super::hostrows::OPS,
     super::grants::OPS,
+    super::greenreap::OPS,
     super::hostlive::OPS,
     super::probe::OPS,
     super::board::OPS,
@@ -109,7 +111,6 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::{write, Scratch};
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
@@ -157,40 +158,8 @@ mod tests {
 
     #[test]
     fn the_item_ops_refuse_a_call_missing_what_they_name_before_reading_stdin() {
-        assert_eq!(run(&args(&["item-tag"])), 64);
-        assert_eq!(run(&args(&["item-tag", "a", "b"])), 64);
         assert_eq!(run(&args(&["cluster-item"])), 64);
         assert_eq!(run(&args(&["short-item", "extra"])), 64);
-    }
-
-    #[test]
-    fn canary_idle_answers_by_exit() {
-        let s = Scratch::new("dispatch-ladder");
-        let none = s.0.join("none").to_string_lossy().into_owned();
-        let stamp = s.0.join("idle");
-        write(
-            &stamp,
-            &format!(
-                "{} {}\n",
-                crate::clock::local_iso_week(crate::clock::now()),
-                crate::clock::now()
-            ),
-        );
-        let st = stamp.to_str().unwrap();
-        assert_eq!(
-            run(&args(&["canary-idle", "--stamp", st, "--min", "60"])),
-            0
-        );
-        // NEGATIVE CONTROL: no stamp, a window of 0, and a --min that is no number
-        assert_eq!(
-            run(&args(&["canary-idle", "--stamp", &none, "--min", "60"])),
-            1
-        );
-        assert_eq!(run(&args(&["canary-idle", "--stamp", st, "--min", "0"])), 1);
-        assert_eq!(
-            run(&args(&["canary-idle", "--stamp", st, "--min", "x"])),
-            64
-        );
     }
 
     #[test]

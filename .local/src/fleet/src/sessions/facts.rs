@@ -343,12 +343,18 @@ fn park_pane_gone(p: &Parked, panes: &mut HashMap<String, String>) -> bool {
         let fmt = ["list-panes", "-a", "-F", "#{pane_id} #{session_created}"];
         tmux_read(&p.server, &fmt).unwrap_or_default()
     });
+    pane_gone_in(list, &p.pane, p.parked)
+}
+
+/// [`park_pane_gone`] over one server's `<pane id> <session_created>` lines: an empty list decides
+/// nothing, a pane missing from it is gone, and a listed pane is gone when its session came after the park.
+fn pane_gone_in(list: &str, pane: &str, parked: u64) -> bool {
     if list.is_empty() {
         return false;
     }
     let mut rows = lines(list).map(|l| l.split_whitespace());
-    match rows.find_map(|mut f| (f.next() == Some(p.pane.as_str())).then(|| f.next())) {
-        Some(Some(created)) => parked::made_after(created, p.parked),
+    match rows.find_map(|mut f| (f.next() == Some(pane)).then(|| f.next())) {
+        Some(Some(created)) => parked::made_after(created, parked),
         _ => true,
     }
 }
@@ -658,6 +664,26 @@ mod tests {
             "a ledger with no id says null, as jq did"
         );
         assert_eq!(v.at("idle_since").f(), 0.0);
+    }
+
+    #[test]
+    fn a_park_with_its_pane_gone_or_recycled_is_no_row_but_an_unreadable_server_keeps_it() {
+        // ar-2679, 2026-11-17: ledgers outlived a lab restart, so the pace line unparked into a live window.
+        let at = 1_700_000_000;
+        // the server answers nothing: nothing says the pane is gone, so the park stays
+        assert!(!pane_gone_in("", "%9", at));
+        // its pane is still there, in a session made before the park
+        assert!(!pane_gone_in(
+            &format!("%1 {}\n%9 {}\n", at + 10, at - 7200),
+            "%9",
+            at
+        ));
+        // the server restarted: the pane id is gone ...
+        assert!(pane_gone_in(&format!("%1 {at}\n%2 {at}\n"), "%9", at));
+        // ... or recycled by a session made after the park
+        assert!(pane_gone_in(&format!("%9 {}\n", at + 60), "%9", at));
+        // a park with no time decides nothing about a listed pane
+        assert!(!pane_gone_in(&format!("%9 {}\n", at + 60), "%9", 0));
     }
 
     #[test]

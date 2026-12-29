@@ -14,7 +14,7 @@ job_fixture() {
   export FLEET_TOOL_STUBS="$SANDBOX/bin"   # start-jobs lists the queue in its own process, whose holds must read this file's agent-hold
   stub agentctl 'echo "agentctl $*" >> "$NOTES_FIXTURE/calls.log"; [ ! -e "$NOTES_FIXTURE/agentctl.refuse" ] || { echo "game-build: already running" >&2; exit 1; }'
   stub claude 'echo "claude $*" >> "$NOTES_FIXTURE/calls.log"'
-  stub systemctl 'cat "$NOTES_FIXTURE/unit.state" 2>/dev/null || echo inactive'
+  stub systemctl '[ "$2" != reset-failed ] || { echo "systemctl $*" >> "$NOTES_FIXTURE/calls.log"; exit 0; }; cat "$NOTES_FIXTURE/unit.state" 2>/dev/null || echo inactive'
   stub agent-hold '[ ! -e "$NOTES_FIXTURE/dispatch.held" ] || [ "$2" != dispatch ] || exit 1
 if [ "$1 $2" = "check unity" ] && [ ! -e "$NOTES_FIXTURE/unity.free" ]; then echo "held: unity (since 11:00 by unity-agent-1: a build)"; exit 1; fi; exit 0'
 }
@@ -170,7 +170,7 @@ job_running() {
   job_fixture
   echo 'JOB_FAIL="session"' >> "$SANDBOX/agents/game-build.conf"
   . "$HOME/.local/lib/agent-proof.sh"
-  local d; d=$(proof_state_dir); mkdir -p "$d"
+  local d; d=$(proof_state_dir); mkdir -p "$d/game-build"
   printf 'an earlier run\n' > "$d/game-build.stdout.log"
   printf 'step one ran\n' >> "$d/game-build.stdout.log"
   printf 'boom: exit 3\n' > "$d/game-build.stderr.log"
@@ -193,6 +193,67 @@ job_running() {
   : > "$NOTES_FIXTURE/calls.log"
   reap_jobs
   assert_not_called "filed"
+  # The run's finish time and its item are on file, so agentctl liveness leaves its FAILED to the item (ar-2940).
+  local filed; filed=$(cat "$d/game-build/fail_filed")
+  [[ "$filed" =~ ^[0-9]+\ .+-fix$ ]] || fail "fail_filed does not name the run and its item: $filed"
+}
+
+@test "reap: a filed session item resets the runner's failed unit, so triage files no second red for the run (ar-11926)" {
+  job_fixture
+  echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
+  job_add owned; job_running owned 600
+  job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  mkdir -p "$(proof_state_dir)/game-build"   # where fail_filed goes
+  stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
+  reap_jobs
+  assert_called "filed owned-fix for a session"
+  assert_called "systemctl --user reset-failed agentctl@game-build.service"
+}
+
+@test "reap: a later run of the runner in the ledger keeps the unit's failed state, which no item owns (ar-11926)" {
+  job_fixture
+  echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
+  job_add first; job_running first 600
+  job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  job_run_line FAILED "$(date -d '-100 seconds' +%s)"
+  mkdir -p "$(proof_state_dir)/game-build"   # where fail_filed goes
+  stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
+  reap_jobs
+  assert_called "filed first-fix for a session"
+  [ -s "$(proof_state_dir)/game-build/fail_filed" ] || fail "the filing was not recorded, so this proves nothing"
+  assert_not_called "reset-failed"
+}
+
+@test "reap: a refused session item leaves no fail_filed, so fleet-liveness still pages the failed run" {
+  job_fixture
+  echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
+  job_add refused; job_running refused 600
+  job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  local real="$SANDBOX/bin/agent-queue.real"
+  mv "$SANDBOX/bin/agent-queue" "$real"   # the stub takes its path, so it would exec itself
+  stub agent-queue '[ "$1" != add ] || exit 1; exec "'"$real"'" "$@"'
+  stub logger 'echo "logger $*" >> "$NOTES_FIXTURE/calls.log"'
+  reap_jobs
+  assert_called "was refused; file it by hand"
+  [ ! -e "$HOME/.local/state/agentctl/game-build/fail_filed" ] || fail "a refused filing was recorded as filed"
+  assert_not_called "reset-failed"
+}
+
+@test "reap: a failed job files its -fix before the close, so an item waiting --after on it goes to the -fix with no ask (ar-11973)" {
+  job_fixture
+  echo 'JOB_FAIL=session' >> "$SANDBOX/agents/game-build.conf"
+  job_add gated; job_running gated 600
+  legacy waiter "after: gated" --project game "runs once the deploy step is done"
+  job_run_line FAILED "$(date -d '-300 seconds' +%s)"
+  reap_jobs
+  [ "$(agent-queue show gated --json | jq -r '.state + " " + .status')" = "done failed" ] || fail "the job did not close failed"
+  [ "$(agent-queue show gated-fix --json | jq -r .state)" = queued ] || fail "no -fix was filed"
+  run agent-queue show waiter --json
+  assert_success
+  [ "$(jq -r .state <<<"$output")" = queued ] || fail "the waiting item left the queue: $output"
+  [ "$(jq -r .after <<<"$output")" = gated-fix ] || fail "the waiting item was not re-gated onto the -fix: $output"
+  [ -z "$(jq -r '.dead_ask // ""' <<<"$output")" ] || fail "an ask was stamped on the waiting item"
+  [ -z "$(ls "$HOME"/.agent/asks/*/*.md 2>/dev/null)" ] || fail "settle-after filed an ask"
 }
 
 @test "reap: a re-queued job that fails again after its -fix closed ok files a session again" {

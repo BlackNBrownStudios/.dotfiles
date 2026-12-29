@@ -239,10 +239,7 @@ pub fn save_order(file: &Path, order: &[String]) -> std::io::Result<()> {
     }
     let mut text = order.join("\n");
     text.push('\n');
-    let mut tmp = file.as_os_str().to_owned();
-    tmp.push(".tmp");
-    fs::write(&tmp, text)?;
-    fs::rename(&tmp, file)
+    agent_core::files::replace(file, text)
 }
 
 /// The saved sort, or project when there is none. A file that does not parse says so on
