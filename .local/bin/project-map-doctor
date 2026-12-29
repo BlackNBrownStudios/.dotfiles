@@ -33,9 +33,6 @@ fi
 MAP_FILE="${1:-$(project_map_file)}"
 # shellcheck source=../lib/agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
-# The closed set of tracker types, one home with project-map add: .config/project-map/types.
-PROJECT_TYPES="$(grep -v '^#' "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.config/project-map/types" | tr '\n' ' ')"
-PROJECT_TYPES="${PROJECT_TYPES% }"
 AGENT_DIR="${AGENT_DIR:-$(store_root)}"
 
 fails=0
@@ -625,14 +622,14 @@ while IFS=$'\037' read -r name lab type; do
   [ -n "$name" ] || continue
   n=$((n + 1))
   if [ -n "$type" ]; then
-    case " $PROJECT_TYPES " in
+    case " $(project_types) " in
       *" $type "*) ;;
-      *) fail "trackers.$name has type \"$type\" (one of: $PROJECT_TYPES)"; bad=$((bad + 1)) ;;
+      *) fail "trackers.$name has type \"$type\" (one of: $(project_types))"; bad=$((bad + 1)) ;;
     esac
   fi
   [ -n "$lab" ] || continue
   if [ -z "$type" ]; then
-    fail "trackers.$name has lab \"$lab\" but no type (one of: $PROJECT_TYPES)"
+    fail "trackers.$name has lab \"$lab\" but no type (one of: $(project_types))"
     bad=$((bad + 1))
   fi
   [ -n "$profiles" ] || continue

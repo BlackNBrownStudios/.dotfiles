@@ -68,6 +68,10 @@ _pn_core() {
   AGENT_QUEUE_PROJECT_MAP="$(project_map_file)" WT_ROOT="$(wt_root)" "$core" project "$@"
 }
 
+# project_types -> the closed set of types a map entry may declare, space-joined, from its one home
+# .config/project-map/types (project-map add reads it too); project-map-doctor checks the map against it.
+project_types() { local f; f="$(readlink -f "${BASH_SOURCE[0]}")"; grep -v '^#' "${f%/*/*}/project-map/types" | paste -sd' '; }
+
 # --- the name index: any spelling of a project -> its key ---
 #
 # A key names itself; then, per tracker sorted by key, each of its `names` and each `/`-suffix of
