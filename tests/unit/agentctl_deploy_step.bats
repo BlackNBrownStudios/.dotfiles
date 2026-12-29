@@ -199,7 +199,7 @@ EOS
   assert_failure 1
   assert_equal "$(cat "$SANDBOX/applies")" "--tags x --check --diff
 --tags x --limit h-a,h-c"
-  assert_output --partial 'deploy-step: FAILED: 1 hosts are not clean in the check run on state, so apply-stub --tags x --limit h-a,h-c was applied; a session applies them: apply-stub --tags x --limit h-b (recap: h-b changed=0 failed=0 unreachable=1; output: '
+  assert_output --partial 'deploy-step: FAILED: 1 host(s) not clean in the check run (exit 4) on state, so apply-stub --tags x --limit h-a,h-c was applied; a session applies them: apply-stub --tags x --limit h-b (recap: h-b changed=0 failed=0 unreachable=1; output: '
   refute_output --partial 'h-a changed'
   refute_output --partial 'h-c changed'
 }
@@ -345,7 +345,7 @@ EOS
     'h-d                        : ok=9    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0'
   run "$STEP_BIN" after-merge-abc-42-r
   assert_failure 1
-  assert_output --partial 'deploy-step: FAILED: 3 hosts are not clean in the check run on state, so nothing was applied; a session applies them: apply-stub site --limit h-a,h-c,h-d (recap: h-a changed=2 failed=0 unreachable=0; h-c changed=0 failed=0 unreachable=1; h-d changed=1 failed=0 unreachable=0;'
+  assert_output --partial 'deploy-step: FAILED: 3 host(s) not clean in the check run (exit 4) on state, so nothing was applied; a session applies them: apply-stub site --limit h-a,h-c,h-d (recap: h-a changed=2 failed=0 unreachable=0; h-c changed=0 failed=0 unreachable=1; h-d changed=1 failed=0 unreachable=0;'
   refute_output --partial 'h-b changed'
   assert_equal "$(cat "$SANDBOX/applies")" "site --check --diff"
 }
