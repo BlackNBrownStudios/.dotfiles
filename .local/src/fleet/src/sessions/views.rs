@@ -4,10 +4,10 @@
 //! order and number text are the jq outputs these replaced, and returns what it prints with its
 //! exit code; verbs.rs prints it. The close verdict on each row is close.rs.
 
-use super::ledger::{names, past_server};
 use crate::clock;
 use crate::columns::aligned;
 use crate::json::{self, Value};
+use crate::shepherd::marks::{names, past_server};
 use std::path::Path;
 
 /// What a view prints: its stdout lines, its stderr lines and its exit code.

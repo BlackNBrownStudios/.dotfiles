@@ -5,7 +5,9 @@
 //! every page already there, plus what only shows across pages (near-duplicate titles, broken
 //! links). Given the retired list (`--retired`, see `knowledge_retired.rs`), it also counts the
 //! lines that still name a retired host or command as live. A cleanup pass reads the `--json`
-//! counts; zero in every class is the goal.
+//! counts; zero in every class is the goal. A canonical doc links back to its hub page with a
+//! `kblab knowledge show <page>` line; one that opens no page (a page renamed or split) is
+//! `hub_link_broken`.
 
 use crate::config::{self, Profile};
 use crate::index;
@@ -15,6 +17,7 @@ use crate::knowledge::{
 };
 use crate::knowledge_registry::{self as registry, Registry};
 use crate::knowledge_retired::{self as retired, List};
+use agent_core::paths::expand_home;
 use anyhow::Result;
 use std::collections::BTreeSet;
 use std::fs;
@@ -23,7 +26,7 @@ use std::fs;
 const NEAR_DUP_PCT: usize = 75;
 
 /// The classes in the order they print, so the output and the JSON keys never reorder.
-const CLASSES: [&str; 11] = [
+const CLASSES: [&str; 12] = [
     "unregistered",
     "dated_slug",
     "no_frontmatter",
@@ -33,6 +36,7 @@ const CLASSES: [&str; 11] = [
     "core_no_canonical",
     "project_restates_core",
     "repo_doc_unrouted",
+    "hub_link_broken",
     "retired_host",
     "retired_command",
 ];
@@ -133,14 +137,7 @@ pub fn lint(p: &Profile, gone: &List) -> Result<Report> {
         titles.push((rel, title_words(&title)));
     }
 
-    if let Some(r) = &reg {
-        for doc in crate::knowledge_hubs::unrouted(p, r) {
-            report.class("repo_doc_unrouted").push(format!(
-                "{}/{doc}: no domain routes it",
-                crate::agent_sheet::EXPORT_DIR
-            ));
-        }
-    }
+    doc_classes(p, reg.as_ref(), &mut report);
 
     for (i, (a, wa)) in titles.iter().enumerate() {
         for (b, wb) in &titles[i + 1..] {
@@ -160,6 +157,69 @@ pub fn lint(p: &Profile, gone: &List) -> Result<Report> {
     let broken = broken_links(p, project_map::cached().as_deref())?;
     report.class("broken_link").extend(broken);
     Ok(report)
+}
+
+/// The words of `text` trimmed of the quoting and punctuation around a path or page name.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split_whitespace()
+        .map(|w| w.trim_matches(|c: char| "`'\"()[],;:.".contains(c)))
+}
+
+/// The docs a page's `Canonical:` lines name by path: `~/...md` or `/...md`.
+fn canonical_docs(content: &str) -> Vec<String> {
+    (content.lines())
+        .filter(|l| l.starts_with("Canonical:"))
+        .flat_map(words)
+        .filter(|w| (w.starts_with("~/") || w.starts_with('/')) && w.ends_with(".md"))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The pages a doc's `kblab knowledge show <page>` commands name.
+fn hub_links(text: &str) -> Vec<&str> {
+    (text.match_indices("kblab knowledge show "))
+        .filter_map(|(i, m)| words(&text[i + m.len()..]).next())
+        .filter(|w| !w.is_empty() && !w.starts_with(['-', '<']))
+        .collect()
+}
+
+/// The classes found in docs rather than pages: an exported repo doc no domain routes, and a
+/// canonical doc's hub link that opens no page.
+fn doc_classes(p: &Profile, reg: Option<&Registry>, report: &mut Report) {
+    if let Some(r) = reg {
+        for doc in crate::knowledge_hubs::unrouted(p, r) {
+            report.class("repo_doc_unrouted").push(format!(
+                "{}/{doc}: no domain routes it",
+                crate::agent_sheet::EXPORT_DIR
+            ));
+        }
+    }
+    let hubs = broken_hub_links(p, reg);
+    report.class("hub_link_broken").extend(hubs);
+}
+
+/// The canonical docs' `kblab knowledge show <page>` lines that open no page, one
+/// `<doc>: ... opens no page` each. The docs are the registry's and those each page's `Canonical:`
+/// lines name.
+fn broken_hub_links(p: &Profile, reg: Option<&Registry>) -> Vec<String> {
+    let mut docs: BTreeSet<String> = (reg.iter().flat_map(|r| &r.domain))
+        .flat_map(|d| d.canonical.iter().cloned())
+        .collect();
+    for f in articles(p) {
+        docs.extend(canonical_docs(&fs::read_to_string(&f).unwrap_or_default()));
+    }
+    let mut out = Vec::new();
+    for doc in &docs {
+        let text = fs::read_to_string(expand_home(doc)).unwrap_or_default();
+        for page in hub_links(&text) {
+            if !p.knowledge.join(format!("{page}.md")).is_file() {
+                out.push(format!(
+                    "{doc}: `kblab knowledge show {page}` opens no page"
+                ));
+            }
+        }
+    }
+    out
 }
 
 /// The links from a knowledge page that open nothing, one `<page>.md -> [[<target>]]` each.
@@ -316,6 +376,37 @@ mod tests {
         assert_eq!(count(&r, "broken_link"), 1);
         assert_eq!(count(&r, "core_no_canonical"), 1);
         assert_eq!(count(&r, "project_restates_core"), 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_canonical_doc_s_hub_line_that_opens_no_page_counts() {
+        let root = vault("hublink");
+        let doc = root.join("docs/ci.md");
+        write(
+            &root,
+            "knowledge/core/ops/ci.md",
+            &page(
+                "CI",
+                "ops",
+                &format!("Canonical: `{}`. Findings here.", doc.display()),
+            ),
+        );
+        write(
+            &root,
+            "docs/ci.md",
+            "# CI\n\nHub page: `kblab knowledge show core/ops/ci`.\n",
+        );
+        let p = config::test_profile(root.to_str().unwrap());
+        let r = lint(&p, &List::default()).unwrap();
+        assert_eq!(count(&r, "hub_link_broken"), 0, "{:?}", r.classes);
+        write(
+            &root,
+            "docs/ci.md",
+            "# CI\n\nHub page: `kblab knowledge show core/ops/ci-split`.\n",
+        );
+        let r = lint(&p, &List::default()).unwrap();
+        assert_eq!(count(&r, "hub_link_broken"), 1, "{:?}", r.classes);
         let _ = fs::remove_dir_all(&root);
     }
 

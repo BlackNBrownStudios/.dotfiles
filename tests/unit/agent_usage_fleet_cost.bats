@@ -6,7 +6,9 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   load '../helpers/sandbox'
+  load '../helpers/prom_lib_curl'
   sandbox_init basic
+  prom_lib_curl
   export BURN_PEERS=true
   export AU="$REPO_ROOT/.local/bin/agent-usage"
   export PROJECTS_ROOT="$HOME/.claude/projects" SESS_ROOT="$HOME/sess" OUTCOMES_ROOT="$HOME/outcomes" AGENT_QUEUE_DIR="$HOME/queue"
@@ -314,4 +316,14 @@ result() { # SID MIN_AGO CALL TEXT
   assert_success
   assert_line '["claude-opus-5-5","s",2,1,7,3.5]'   # one: 6/2 + 4/2, two: 4/2, three: no bill
   assert_line '["check",4,1]'
+}
+
+@test "a caller's PROM_TIMEOUT does not cut the store reads below their measured 40 s guard" {
+  turn unbilled claude-opus-5-5 1000 1000 1000 1000
+  PROM_TIMEOUT=1 run "$AU" fleet-cost --json
+  assert_success
+  run grep -c -- '-m 40 ' "$SANDBOX/curl.log"
+  refute_output 0
+  run grep -c -- '-m 1 ' "$SANDBOX/curl.log"
+  assert_output 0
 }

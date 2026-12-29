@@ -105,7 +105,7 @@ function railClick(t, r, paint) {
   const held = { target: l.hold, hours: String(RAIL_HOLD.hours), reason: RAIL_HOLD.reason }, free = { target: l.hold };
   if (l.switch === "hold" && b.dataset.until === RAIL_UNTIL) {
     railWrite(l.key, "hold-set", { ...held, hours: RAIL_UNTIL },
-      `Hold ${name} until you release it? Nothing moves ${l.path} until you release it here or with agent-hold release ${l.hold} --by human; the hold-age watch reminds you after 7 days.`,
+      `Hold ${name} until you release it? Nothing moves ${l.path} until you release it here or with kblab hold release ${l.hold}; the hold-age watch reminds you after 7 days.`,
       { text: `${name} held until released (was ${l.state}).`, undo: { key: l.key, name: "hold-release", body: free } }, paint, `rail:${l.key}:until`);
   } else if (l.switch === "hold") {
     railWrite(l.key, "hold-set", held, `Hold ${name} for ${RAIL_HOLD.hours} hours? Nothing moves ${l.path} until the hold ends or is released.`,

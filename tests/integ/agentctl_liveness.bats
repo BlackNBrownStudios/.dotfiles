@@ -202,6 +202,48 @@ outcome() {
   assert_output 'alpha: FAILED'
 }
 
+# filed <name> <seconds after its last-outcome> <queue item json> - job_fail_session's record of the run, and its item.
+filed() {
+  echo "$(($(stat -c %Y "$AGENTCTL_STATE_DIR/$1/last-outcome") + $2)) $1-fix" > "$AGENTCTL_STATE_DIR/$1/fail_filed"
+  printf '%s\n' "$3" > "$NOTES_FIXTURE/item.$1-fix"
+  printf '#!/bin/sh\ncat "$NOTES_FIXTURE/item.$2" 2>/dev/null\n' > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+}
+
+# ar-2940: game-build has no schedule, so a red release's FAILED stood until the next release.
+@test "a FAILED run a session item was filed for is that item's; the same run STALLED is a fault" {
+  runner release
+  streak release 3
+  outcome release FAILED 0
+  local item
+  for item in '{"state":"queued"}' '{"state":"running"}' '{"state":"done","status":"ok"}'; do
+    filed release 1 "$item"
+    liveness_run
+    assert_success
+    assert_output ''
+  done
+  outcome release STALLED 0
+  filed release 1 '{"state":"running"}'
+  liveness_run
+  assert_failure
+  assert_output 'release: STALLED'
+}
+
+@test "a FAILED run no session item owns is a fault: written after the filed run, its item failed or unread, or none filed" {
+  local n
+  for n in later dropped unread none; do
+    runner "$n" 'JOB_FAIL=session'
+    outcome "$n" FAILED 0
+    streak "$n" 2
+  done
+  filed later -1 '{"state":"running"}'
+  filed dropped 1 '{"state":"done","status":"failed"}'
+  filed unread 1 ''
+  liveness_run
+  assert_failure
+  for n in later dropped unread none; do assert_line "$n: FAILED"; done
+}
+
 @test "a bad verdict with no streak on file pages: a writer other than proof_report fails closed" {
   outcome alpha STALLED 0
   liveness_run
@@ -313,6 +355,27 @@ outcome() {
   runner beta 'SCHEDULE=hourly' 'EFFECT=acts'
   liveness_run
   assert_success
+}
+
+@test "only fleet-dispatch may read the runners hold itself (HOLD_SELF=yes), and list names it under the hold (ar-11644)" {
+  runner beta 'SCHEDULE=hourly' 'HOLD_SELF=yes'
+  liveness_run
+  assert_failure
+  assert_output --partial "beta: invalid conf (HOLD_SELF=yes is fleet-dispatch's alone, not beta"
+  runner beta 'SCHEDULE=hourly' 'HOLD_SELF=maybe'
+  liveness_run
+  assert_output --partial 'beta: invalid conf (invalid HOLD_SELF=maybe'
+  rm "$AGENTCTL_CONF_DIR/beta.conf"
+  # Negative control: fleet-dispatch's own conf takes it, model effect and all.
+  runner fleet-dispatch 'SCHEDULE=hourly' 'EFFECT=acts' 'HOLD_SELF=yes'
+  liveness_run
+  refute_output --partial 'invalid conf'
+  run "$AGENTCTL_BIN" list
+  refute_output --partial 'reading the hold itself'
+  sandbox_hold_runners
+  run "$AGENTCTL_BIN" list
+  assert_success
+  assert_output --partial 'still starting, reading the hold itself (HOLD_SELF=yes): fleet-dispatch'
 }
 
 @test "on a machine that does not hold the fleet lease a singleton's skipped fires are no fault, an every-node lane's still are, and no known holder is one fault" {

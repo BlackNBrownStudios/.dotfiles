@@ -106,7 +106,7 @@ load 'fleet_dispatch_reap_pr'
 }
 
 # ar-11411: the queue merges a PR its session handed off, and reap closed the item with its After deploy: steps never added.
-@test "reap: a handed-off item whose PR the queue merged is recorded by a headless agent-land, and closes here only once that ended or for an item not handed off" {
+@test "reap: a handed-off item whose PR the queue merged is recorded by a headless agent-land, and is held, not closed, once that ended without recording it" {
   pr_item OPEN
   run cmd_reap
   agent-queue set fix-crash end_reason=handoff >/dev/null
@@ -128,12 +128,53 @@ load 'fleet_dispatch_reap_pr'
   assert_output 1
   run cmd_reap
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .merged] | join("|")')" "review|$OID"
-  # It ended with the item still in review: one try per merge, then reap closes it as before.
+  # It ended with the item still in review: one try per merge, then a hold on an ask, never a close without its steps (ar-11665).
   rm "$NOTES_FIXTURE/land-unit.active"
   run cmd_reap
   assert_success
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .status] | join("|")')" 'done|ok'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  run grep -c 'queue item fix-crash held, not closed: PR o/game#12 merged and agent-land never recorded its merge' "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
   run grep -c -- '--unit fleet-land-fix-crash' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+}
+
+# ar-11665: a PR parked in the merge queue gets one headless agent-land at its head (merge_queue_parked); that try failed,
+# the queue merged the PR later, and reap closed the item with its After deploy: and after-merge steps never filed.
+@test "reap: a queue-merged item whose headless agent-land failed is recorded at the merge, held if that fails too, and closes done once not handed off" {
+  local h1=1111111111111111111111111111111111111111 host
+  host=$(hostname -s 2>/dev/null) || host=$(hostname)
+  pr_item OPEN
+  run cmd_reap
+  agent-queue set fix-crash "headless_land=$h1 $host" >/dev/null
+  stub systemctl '[ -e "$NOTES_FIXTURE/land-unit.active" ]'
+  stub journalctl 'echo "agent-land: the merge queue dropped o/game#12"'
+  echo 0 > "$NOTES_FIXTURE/land-unit.rc"
+  echo '0.10 0.10 0.10 1/1 1' > "$DISPATCH_LOADAVG"
+  printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
+  # Its try at the PR head ended: a new one at the merge commit records the merge, and the item stays open meanwhile.
+  run cmd_reap
+  assert_success
+  run grep -c -- '--unit fleet-land-fix-crash .* -- agent-land 12 --repo o/game --item fix-crash$' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .merged, .headless_land] | join("|")')" "review|$OID|$OID $host"
+  # That one ended without recording it too: held in review on its ask, logged once, never closed done.
+  run cmd_reap
+  assert_success
+  run cmd_reap
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  run grep -c 'queue item fix-crash held, not closed: PR o/game#12 merged and agent-land never recorded its merge' "$FLEET_DISPATCH_JOURNAL"
+  assert_output 1
+  run grep -c 'queue item fix-crash done, PR o/game#12 merged' "$FLEET_DISPATCH_JOURNAL"
+  assert_output 0
+  run grep -c -- '--unit fleet-land-fix-crash' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  # An item no agent-land holds closes done on its merge, as before.
+  agent-queue set fix-crash headless_land= >/dev/null
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .status] | join("|")')" 'done|ok'
+  run grep -c 'queue item fix-crash done, PR o/game#12 merged' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
 }
 

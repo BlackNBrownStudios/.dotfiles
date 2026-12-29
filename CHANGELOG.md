@@ -39,6 +39,7 @@ Notable changes to the dotfiles and the agent runtime built on them, newest firs
 
 ### Fixed
 
+- A `git init` that a hook's test runs in a scratch dir from a linked worktree no longer makes the main clone bare: the global hook dispatcher drops the `GIT_DIR` git exports to the hook (hc-2397).
 - `dotfiles-autopull`, `dotfiles-deploy`: a pull that moves where a Rust tool builds has it built and in place before the checkout switches, or keeps the old head, so `agent-land`, `agent-queue` and `agent-core` no longer dangle; `dotfiles-deploy --check` fails on a tracked tool link with no binary, UNBUILT (ar-11431).
 - `fleet-bench prs`: a check counts by its newest run, so a PR whose older run was cancelled by the newer one that passed no longer reads "checks red" in `pr-blocked` (ar-10910).
 - `dotfiles-autopull`: a user timer or path unit a pull deletes is stopped before systemd reloads, so it no longer stays failed and pages through `systemd-user-failed` (ar-11101).
