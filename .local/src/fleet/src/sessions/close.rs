@@ -456,6 +456,28 @@ mod tests {
         }
     }
 
+    /// ar-5184, ar-9523, ar-8167: a finished session that handed its open PR to an item or a board row
+    /// closes itself now, under the quiet timer.
+    #[test]
+    fn an_open_pr_handed_on_closes_self_now() {
+        let me = Cfg {
+            asker: "s1".into(),
+            ..cfg()
+        };
+        for reason in [
+            "PR #9 handed to item ucp-3413, which owns it",
+            "PR #9 handed to item land-a, which owns it",
+            "PR #9 handed back to board row db-527, which owns it",
+        ] {
+            let mut row = json::parse(&format!(
+                r#"{{"session_id":"s1","bucket":"DONE","target":"lab/x-agent-1:1","idle_min":30,"age_min":300,"finished":true,"own_asks":0,"blockers":[],"labels":[],"dispatch":null,"item":null,"phases_done":null,"phases_total":null,"reason":"{reason}"}}"#
+            ))
+            .unwrap();
+            add(&mut row, &me);
+            assert_eq!(row.at("close").at("verdict").text(), "now", "{reason}");
+        }
+    }
+
     #[test]
     fn a_probe_item_parks_and_names_its_watch() {
         let mut row = json::parse(

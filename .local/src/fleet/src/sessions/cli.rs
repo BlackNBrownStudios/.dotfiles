@@ -21,9 +21,8 @@
 //!   --wait J -- CWD CPID`; over transcript TX: `watched-gate [--cwd D] -- TX`, `resume-killed-gate --
 //!   TX`; `self-wait -- PID`. A transcript that is `-`, empty or unreadable reads no task and no wake.
 //! - The wakes (wakes): `pending-wakes -- TX SINCE NOW`, `wake-phrase` (its lines on stdin).
-//! - A row's item reads, queue lines on stdin: `carried-by -- SID ANSWER ME`, `pr-owner --fields F --
-//!   CLONE XR PR OWN SID ME`; and `plan-facts --store S --cache C -- HOST SLUGS STARTED PLAN INPLAN` (the
-//!   row's plan, its counts, phases word and phase list, merged with a queued copy; `\x1f`-separated).
+//! - A row's item reads: `plan-facts --store S --cache C -- HOST SLUGS STARTED PLAN INPLAN` (the row's
+//!   plan, its counts, phases word and phase list, merged with a queued copy; `\x1f`-separated).
 //! - PR proof (proof): `pr-made-here -- DIR N BRANCH PRS TRANSCRIPT PLAN [OTHERS]` (exit 1 for no),
 //!   `own-prs --dir DIR --prs JSON SLUGS`: the session's PR numbers in DIR's repo from its items (queue
 //!   lines on stdin) and its `session_prs` JSON.
@@ -31,9 +30,9 @@
 //!   - the run ledger reads (runs): `branch-runs -- DIR BRANCH` (exit 1 for a read that failed, 4 for a
 //!     ledger down), `gate-ci -- DIR BRANCH OID CI [JOBS [SHELL]]`;
 //!   - the PRs a session or its items hold (own_prs): `pr-states -- REPO` (exit 1 for a repo the store
-//!     cannot answer for), and over the queue lines on stdin `item-open-prs -- OWN`;
-//!   - the handed-on reads (handed): `gated-row-owner -- ROW REPO PR`, and over the queue lines on stdin
-//!     `superseded-here -- SLUG CLONE PATHS HEAD_AT` (exit 1 for no);
+//!     cannot answer for);
+//!   - the handed-on reads (handed): over the queue lines on stdin `superseded-here -- SLUG CLONE PATHS
+//!     HEAD_AT` (exit 1 for no);
 //!   - the PR rows of a checkout (gitfacts): `prs-for -- DIR` (all of its repo's), `pr-of-head -- DIR
 //!     BRANCH [HEAD UP OWN]`, `pr-for-head -- DIR BRANCH AHEAD [HEAD UP OWN]`, `pr-holding-head -- DIR
 //!     [HEAD]`;
@@ -46,7 +45,7 @@ use super::bucket::{self, Facts};
 use super::conf::Conf;
 use super::pass::Pass;
 use super::runs;
-use super::{collect, driver, git, gitfacts, handed, handoffs, health, items, own_prs, proof};
+use super::{collect, driver, git, gitfacts, handed, health, items, own_prs, proof};
 use super::{probes, tasks, tick, verbs, waits, wakes};
 use crate::call::{emit, front, need, Call};
 use crate::clock::now;
@@ -114,7 +113,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
         "repo-slug" | "dirty-names" | "merged-inpr" | "phases-word" => facts_op(c),
         "pr-made-here" | "own-prs" => proof_op(c),
-        "carried-by" | "pr-owner" | "plan-facts" => items_op(c),
+        "plan-facts" => items_op(c),
         "self-wait" => {
             only(c, &[])?;
             let [pid] = words(c)?;
@@ -138,9 +137,7 @@ fn dispatch(c: &Call) -> Result<i32, String> {
         "main-state" | "pr-stuck" | "activity" => with_conf(c, health_op),
         "collect" => with_conf(c, collect_op),
         "branch-runs" | "gate-ci" => with_conf(c, runs_op),
-        "pr-states" | "item-open-prs" | "gated-row-owner" | "superseded-here" => {
-            with_conf(c, prs_op)
-        }
+        "pr-states" | "superseded-here" => with_conf(c, prs_op),
         "prs-for" | "pr-of-head" | "pr-for-head" | "pr-holding-head" => with_conf(c, gitfacts_op),
         op => Err(format!("no op {op}")),
     }
@@ -254,34 +251,9 @@ fn claim_of(c: &Call) -> Result<proof::Claim<'_>, String> {
     })
 }
 
-/// A row's item reads, the queue's lines on stdin for all but `plan-facts`.
+/// A row's item reads.
 fn items_op(c: &Call) -> Result<i32, String> {
     match c.op.as_str() {
-        "carried-by" => {
-            only(c, &[])?;
-            let [sid, answer, me] = words(c)?;
-            emit(handoffs::carried_by(
-                &c.stdin_text()?,
-                sid,
-                answer,
-                me,
-                now(),
-            ));
-        }
-        "pr-owner" => {
-            only(c, &["--fields"])?;
-            let [clone, xr, pr, own, sid, me] = words(c)?;
-            let o = handed::Owner {
-                clone,
-                xr,
-                pr,
-                fields: need(c, "--fields")?,
-                own,
-                sid,
-                me,
-            };
-            handed::pr_owner(&c.stdin_text()?, &o).iter().for_each(emit);
-        }
         "plan-facts" => {
             only(c, &["--store", "--cache"])?;
             let home = crate::var("HOME");
@@ -440,16 +412,6 @@ fn prs_op(c: &Call, conf: &Conf) -> Result<i32, String> {
                 return Ok(NO_ANSWER);
             };
             emit(crate::json::Value::Arr(states).to_json());
-        }
-        "item-open-prs" => {
-            let [own] = words(c)?;
-            emit(own_prs::item_open_prs(&p, &c.stdin_text()?, own, now()));
-        }
-        "gated-row-owner" => {
-            let [row, repo, pr] = words(c)?;
-            handed::gated_row_owner(p.cache, p.gated_re, row, repo, pr)
-                .iter()
-                .for_each(emit);
         }
         "superseded-here" => {
             let [slug, dir, paths, head_at] = words(c)?;

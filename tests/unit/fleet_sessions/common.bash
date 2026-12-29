@@ -105,9 +105,6 @@ dirty_names() { fs store dirty-names -- "$1"; }
 merged_inpr() { fs store merged-inpr -- "$@"; }
 phases_word() { fs store phases-word -- "$@"; }
 pr_made_here() { fs store pr-made-here -- "$@"; }
-carried_by() { fs store carried-by -- "$2" "$3" "$4" <<<"$1"; }
-# pr_owner <queue lines> <clone> <other repo> <pr> [<sid> <me>]
-pr_owner() { fs store pr-owner --fields pr -- "$2" "$3" "$4" - "${5:-}" "${6:-}" <<<"$1"; }
 
 live_wait() { fs store live-wait --snap "${PROC_SNAP:-}" --wait "${3:-}" -- "$1" "${2:-0}"; }
 watched_gate() { fs store watched-gate --cwd "${2:-}" -- "$1"; }
@@ -125,9 +122,7 @@ pr_holding_head() { in_pass pr-holding-head "$@"; }
 pr_states() { in_pass pr-states "$@"; }
 branch_runs() { in_pass branch-runs "$@"; }
 gate_ci() { in_pass gate-ci "$@"; }
-gated_row_owner() { in_pass gated-row-owner "$@"; }
 activity_line() { in_pass activity "$@"; }
-item_open_prs() { in_pass item-open-prs "$2" <<<"$1"; }
 superseded_here() { in_pass superseded-here "${@:2:4}" <<<"$1"; }
 
 # A test that starts stand-in processes lists them here, so they die even when it fails.
