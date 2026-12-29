@@ -75,7 +75,8 @@ load 'fleet_dispatch_reap_pr'
   refute_output --partial 'asked about queue item fix-crash'
   refute_output --partial 'fix-ci queue item fix-crash'
   assert_equal "$(grep -c 'actions/jobs/11' "$NOTES_FIXTURE/calls.log")" 1
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .steps_read, .fix_human] | join("|")')" "queued|$h3 11,13|$h3 fix"
+  # the ask's row carries it, so the item with its PR goes back to that row behind the ask (ar-11992)
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .end_reason, .steps_read, .fix_human] | join("|")')" "done|returned|$h3 11,13|$h3 fix"
 }
 
 # ar-8724: PR 5268 run 48233639630 read FAIL on its ui tier job, whose only failure was the test image the registry

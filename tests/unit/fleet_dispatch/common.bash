@@ -957,6 +957,12 @@ fj_pr() {
 # fix_ended <head> <ci> [mergeable red-runs red-jobs] -- the fix-crash item's PR now reads OPEN at <head> with
 # checks <ci> (and, given, the PR_STATE line's last three fields), and the item is back in review/ with a session
 # that is gone, as a fix-ci session leaves it when it ends.
+# promote_back [tags] -- pr_item's row promoted again once the answer cleared its gate: dispatch's add --from
+# reopens the item it went back with, its PR and stamps kept, the promote's tags (the answer's ask:) added (ar-11992).
+promote_back() {
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 agent-queue add --project game --from 'board:game:fix crash' --slug fix-crash ${1:+--tags "$1"} "fix crash" >/dev/null
+}
+
 fix_ended() {
   printf 'OPEN - %s %s%s\n' "$1" "$2" "${3:+ $3 ${4:--} ${5:--}}" > "$NOTES_FIXTURE/pr.state"
   [ "$(agent-queue show fix-crash --json | jq -r .state)" = review ] && return 0

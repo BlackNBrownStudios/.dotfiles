@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # agent-queue move: requeue, reopen, bump, move and handoff, the end reason, and the done ok merge proof.
 # Everything lives in the sandbox HOME; tmux is the recording stub. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 29 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
+# shard-seconds: 30 (split from the old agent_queue.bats and agent_queue_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 
@@ -478,7 +478,7 @@ notes ptask game --owner agent run gm-7"
 
 # ar-8222: reap returns the item of a session that ended on an ask to its row behind that ask (ask_home), and
 # the ask's resume lands under it with agent-land --item, which reopens it; a plain drop stays refused.
-@test "reopen puts back an item returned behind an answered ask, its cancel stamps off; a closed row, a gate still waiting, no ask or another live item on the row is refused" {
+@test "reopen puts back an item returned behind an answered ask, its cancel stamps off; a closed row, a gate still waiting, no ask or another live item on the row is refused; a promote reopens one with its work to queued" {
   cat > "$SANDBOX/bin/notes" <<'STUB'
 #!/usr/bin/env bash
 echo "notes $*" >> "$NOTES_FIXTURE/calls.log"
@@ -526,6 +526,38 @@ STUB
   run grep ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output "notes ptask game --owner agent start gm-8
 notes ptask game --owner agent run gm-8"
+  # ar-11992: an item that went back with a PR or branch, its row behind any gate: the row's next promote reopens
+  # that item to queued with its work instead of filing a new one.
+  printf '{"rows":[{"project":"game","id":"gm-9","state":"open","tags_cased":["after/gm-1"]}]}' > "$NOTES_FIXTURE/board.json"
+  "$AQ" add --project game --running --slug held "fix the look" >/dev/null
+  "$AQ" set held "row=game:gm-9" "pr=o/game#4" "branch=agent-1-look" "session=lab:game-agent-1" >/dev/null
+  "$AQ" return held --why "held in the queue (after gm-1): it waits on its board row" >/dev/null
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-held.md)" end_reason)" = returned ] || fail "the return did not close it returned"
+  # By hand, --queue takes a row behind any gate once every gate clears, an ask or not; one still waiting is refused.
+  run "$AQ" reopen held --queue
+  assert_failure; assert_output --partial "behind gates that still wait"
+  # The promote: the row's item comes back, PR and branch kept, the return's stamps off, the row started.
+  : > "$NOTES_FIXTURE/calls.log"
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 "$AQ" add --project game --priority high --tags look --from board:game:gm-9 --slug gm-9 "fix the look"
+  assert_success
+  assert_output --partial "held: done -> queued (reopened, was returned)"
+  assert_output --partial "queued held -> $AGENT_QUEUE_DIR/queued/"
+  f="$(item queued held)"
+  assert_equal "$(field "$f" pr) $(field "$f" branch)" "o/game#4 agent-1-look"
+  # The promote's tags (an ask: one is the answer the brief reads) and priority go on it.
+  assert_equal "$(field "$f" tags) $(field "$f" priority)" "look high"
+  for k in status finished end_reason cancelled_by cancel_why session; do
+    [ -z "$(field "$f" "$k")" ] || fail "$k: survived the reopen"
+  done
+  [[ "$(field "$f" note)" == "reopened from done (returned"*"its board row game:gm-9 was promoted again, and it carries its work" ]] || fail "note: $(field "$f" note)"
+  [ -z "$(item queued gm-9 2>/dev/null)" ] || fail "a second item was filed for the row"
+  grep -q ' ptask game --owner agent start gm-9' "$NOTES_FIXTURE/calls.log" || fail "its row was not started"
+  # NEGATIVE CONTROL: a returned item with no work files a new item as before.
+  "$AQ" set held pr= branch= >/dev/null
+  AQ_RETURN_QUEUED=1 "$AQ" return held --why "back again" >/dev/null
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 "$AQ" add --project game --from board:game:gm-9 --slug gm-9 "fix the look"
+  assert_success; assert_output --partial "queued gm-9 -> "
+  refute_output --partial "reopened"
 }
 
 # ar-1031: agent-land closed shape-city-steam-console and its row on dotfiles-private#652, a side PR.
