@@ -73,7 +73,7 @@ load 'fleet_dispatch_run_trainee'
   HARNESSES=$DISPATCH_HARNESSES run item_brief '{"project":"game","task":"fix scripts/setup"}' gotrain
   assert_success
   assert_line --index 0 'fix scripts/setup'
-  assert_output --partial 'in no directory holding a Cargo.toml or package.json (crate, web), and leave no scratch file'
+  assert_output --partial 'in no directory holding a crate's Cargo.toml (one with a [package] table) or a package.json (crate, web), and leave no scratch file'
   assert_output --partial 'If the task needs another file, change nothing and write blocked in .no-diff.'
   # The end-of-run contract: edits or a .no-diff, a final message counts for nothing, and a command is run in the foreground (ar-4265).
   assert_output --partial 'Before you stop, the worktree holds one of two things: your edits, or a file named .no-diff whose first line is already-fixed'
