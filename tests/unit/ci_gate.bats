@@ -661,6 +661,30 @@ notes_bin_unlisted() {
   assert_output 'integ/inbox_triage/inbox_triage_vague.bats'
 }
 
+@test "needs.sh reads a helper's guard at any depth, with one .bash suffix (ar-11390)" {
+  d="$BATS_TEST_TMPDIR/needs"
+  mkdir -p "$d"
+  printf '@test "a" { true; }\n' >"$d/plain.bats"
+  printf "load 'h.bash'\n@test \"a\" { true; }\n" >"$d/direct.bats"
+  printf "load 'outer'\n@test \"a\" { true; }\n" >"$d/nested.bats"
+  printf "load 'unguarded.bash'\n@test \"a\" { true; }\n" >"$d/ctrl.bats"
+  printf 'setup() {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n}\n' >"$d/h.bash"
+  printf "load 'h'\n" >"$d/outer.bash"
+  printf "load 'ctrl_inner'\n" >"$d/unguarded.bash"
+  printf 'true\n' >"$d/ctrl_inner.bash"
+  run "$BATS_TEST_DIRNAME/../needs.sh" notes "$d"/*.bats
+  assert_success
+  assert_output "$d/direct.bats
+$d/nested.bats"
+  # Negative control: a guard function two loads deep reaches only a file that calls it.
+  printf 'guard_notes() {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n}\n' >"$d/ctrl_inner.bash"
+  run "$BATS_TEST_DIRNAME/../needs.sh" notes "$d/ctrl.bats"
+  assert_failure
+  printf "load 'unguarded.bash'\nsetup() { guard_notes; }\n" >"$d/ctrl.bats"
+  run "$BATS_TEST_DIRNAME/../needs.sh" notes "$d/ctrl.bats"
+  assert_output "$d/ctrl.bats"
+}
+
 @test "only a seed run of the test-image action pushes" {
   ACT="$BATS_TEST_DIRNAME/../../.github/actions/test-image/action.yml"
   push=$(sed -n '/^    - id: push$/,/^    # /p' "$ACT")
