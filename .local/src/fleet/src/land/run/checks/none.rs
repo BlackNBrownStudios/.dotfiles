@@ -6,10 +6,10 @@ use super::super::Land;
 use super::flow::{checks_failed, HEAD_RUNS, LISTED, OPEN_COUNT, WATCH};
 use crate::test_util::calls::Script;
 
-pub(super) const NONE: &str = "no checks reported on the 'x' branch\n";
+const NONE: &str = "no checks reported on the 'x' branch\n";
 /// The outage read a land that would refuse none asks before it refuses (outage_wait); "" is no incident.
-pub(super) const OUTAGE: &str = "outage-incident";
-pub(super) const WORKFLOWS: &str = ".github/workflows";
+const OUTAGE: &str = "outage-incident";
+const WORKFLOWS: &str = ".github/workflows";
 
 /// A watch that reports no check N times, then ends green on a head that lists no check and has no open run.
 fn none_then_green(s: &Script, n: usize) {
@@ -190,3 +190,5 @@ fn an_open_runs_answer_that_is_not_a_count_is_a_failed_read_never_0_open_ar_2235
         "reading the runs on the head: not a count: A new release of gh is available"
     );
 }
+
+mod outage;
