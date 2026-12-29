@@ -35,3 +35,4 @@ fan_out() (
   rm -rf "$_fo_d"
   exit "$_fo_rc"
 )
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

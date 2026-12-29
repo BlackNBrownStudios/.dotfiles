@@ -60,3 +60,4 @@ keep_ours() {
   mkdir -p "${lost%/*}" && cp -- "$1" "$lost" || return 1
   QUIET=1 log "merge-item: $2 differs on both sides past what merges${3:+, in$3 alone}; kept this side's copy${3:+ of that}, the other is in ${lost/#"$HOME"/\~}"
 }
+# Rust or bash: Rust: merge and renumber rules over queue item files | carried by: outbox: store-sync's merge and renumber logic in Rust | system: dispatch

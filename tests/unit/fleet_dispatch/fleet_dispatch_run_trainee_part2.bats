@@ -87,7 +87,7 @@ load 'fleet_dispatch_run_trainee'
   assert_equal "$(agent-queue show "$b" --json | jq -r '[.state, .agent, .model] | join(" ")')" 'running claude opus'
 }
 
-@test "trainee floor: a board row that names no file is promoted and started (ar-4739)" {
+@test "trainee floor: a board row that names no file, in a repo with no cargo or npm tree, is promoted and started (ar-4739, ar-11912)" {
   trainee_ready
   run_room 1
   row game agent tr-vague "- [ ] fix(menu): the pause menu title is wrong #pts/1 #high $T <!-- id:tr-vague -->"

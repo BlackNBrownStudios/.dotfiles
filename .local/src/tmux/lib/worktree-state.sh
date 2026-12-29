@@ -438,3 +438,4 @@ wt_state() {
     printf 'landed\t\n'
   fi
 }
+# Rust or bash: Bash: git and tmux glue for `wt` (10 to 22 outside-program lines per 100, no store) | carried by: stays | system: dispatch

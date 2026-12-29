@@ -174,3 +174,4 @@ if [ -n "$ratchet" ]; then
     echo "ratchet: the count is at the bound, so it stays $max"
   fi
 fi
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none

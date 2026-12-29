@@ -94,3 +94,4 @@ fresh_item_changed() {
   done < <(g diff --no-renames --name-only "$1" "$2" -- queue 2>/dev/null)
   return 1
 }
+# Rust or bash: Bash: glue, runs outside programs or our tools as programs, with no store logic | carried by: stays | system: dispatch

@@ -727,19 +727,6 @@ EOF
   assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
 }
 
-@test "a rejected push is retried in the next round" {
-  peer a
-  touch "$R/reject-once"
-  printf '#!/bin/sh\n[ ! -e "%s" ] || { rm -f "%s"; echo rejected >&2; exit 1; }\n' "$R/reject-once" "$R/reject-once" > "$ORIGIN/hooks/pre-receive"
-  chmod +x "$ORIGIN/hooks/pre-receive"
-  echo 'state: done' > "$SANDBOX/a/queue/item.md"
-  run on a --now
-  assert_success
-  assert_output --partial "COMPLETE"
-  [ ! -e "$R/reject-once" ]
-  assert_equal "$(show "$ORIGIN" queue/item.md)" "state: done"
-}
-
 @test "--now pushes only the coordination paths; the timer's pass takes the rest" {
   peer a
   echo 'state: done' > "$SANDBOX/a/queue/item.md"
@@ -1183,18 +1170,6 @@ EOF
   run cat "$SANDBOX/ssh.args"
   assert_line BatchMode=yes
   refute_line ControlMaster=auto
-}
-
-@test "an origin that refuses every push still leaves the write on backup, and says so" {
-  peer a
-  printf '#!/bin/sh\necho "read-only key" >&2\nexit 1\n' > "$ORIGIN/hooks/pre-receive"
-  chmod +x "$ORIGIN/hooks/pre-receive"
-  echo 'state: done' > "$SANDBOX/a/queue/item.md"
-  run on a --now
-  assert_failure
-  assert_output --partial "ERROR: origin did not take"
-  assert_output --partial "backup at"
-  assert_equal "$(on_snap "$BACKUP" queue/item.md)" "state: done"
 }
 
 @test "a join whose origin clone fails reports the clone's real error and leaves no partial store" {

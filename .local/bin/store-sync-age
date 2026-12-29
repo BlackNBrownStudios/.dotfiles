@@ -148,3 +148,4 @@ fi
 printf '%s%s\n' "${out:+$out$'\n'}" "$nline"
 [ "$rc" -ne 0 ] || rc=$nrc
 exit "$rc"
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: telemetry

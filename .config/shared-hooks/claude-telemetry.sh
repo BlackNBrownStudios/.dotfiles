@@ -198,3 +198,4 @@ if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
     echo "usage: claude-telemetry.sh launch-env [dir] | exec <command...> | launch <command...>" >&2
     exit 2
 fi
+# Rust or bash: Bash: glue, a hook or sourced helper that calls our tools as programs or sets env | carried by: stays | system: telemetry
