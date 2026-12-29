@@ -221,7 +221,7 @@ trainee_start_ready() {
   runs="$HOME/.agent/agy/runs" qr=$(printf %q "$HOME/.agent/agy/runs")
   line=$(grep -m1 'agy --output-format' "$NOTES_FIXTURE/calls.log")
   [[ "$line" == *"fleet-bench canary start c-7 2>&1) && printf '%s\\n' \"\$canary_err\" || { fleet-dispatch canary-close fix-menu --no-start \"\$canary_err\"; false; }; } && { AGENT_QUEUE_ITEM=fix-menu claude-acct scope timeout 180m agent-agy run --log $qr/agy_"*".jsonl -- env -i "* ]] || fail "no canary start, then agent-agy outside the jail: $line"
-  [[ "$line" == *"TMPDIR=$qr/tmp CLAUDE_CODE_TMPDIR=$qr/tmp AGENT_QUEUE_ITEM=fix-menu AGENT_RUN_PAIR=agy:flash srt --settings $qr/srt-agy_"*".json -- agy --output-format stream-json --dangerously-skip-permissions --model gemini-3.8-flash-medium -p "* ]] ||
+  [[ "$line" == *"TMPDIR=$qr/tmp CLAUDE_CODE_TMPDIR=$qr/tmp AGENT_QUEUE_ITEM=fix-menu AGENT_RUN_PAIR=agy:flash AGENT_RUN_SID=$(qfield "$(qitem running fix-menu)" sessions) srt --settings $qr/srt-agy_"*".json -- agy --output-format stream-json --dangerously-skip-permissions --model gemini-3.8-flash-medium -p "* ]] ||
     fail "agy is not inside srt, flags ahead of -p: $line"
   [[ "$line" != *LITELLM_MASTER_KEY* ]] || fail "the master key reached the line"
   # The settings: the profile's masks and hosts; the worktree, agy's state and the run's tmp writable, agy's
@@ -248,7 +248,8 @@ trainee_start_ready() {
   assert_line --index 2 'agent-queue set fix-menu end_reason=stopped'
   assert_line --index 3 'fleet-bench canary score c-7'
   assert_line --index 4 'fleet-dispatch canary-close fix-menu'
-  assert_line --index 6 'agy tui --conversation 8138a473-5239-47fc-afb9-b84f14384328'
+  # It trusts the pane's own directory for that session alone, or it sits on agy's trust prompt (ar-12005).
+  assert_line --index 6 "agy tui --settings {\"trustedWorkspaces\":[\"$PWD\"]} --conversation 8138a473-5239-47fc-afb9-b84f14384328"
   log=$(ls "$runs"/agy_*.jsonl)
   assert_equal "$(jq -r .event "$log" | sed -n '1p;$p' | tr '\n' ' ')" 'start exit '
   run ls "$runs"; refute_output --partial srt-agy_

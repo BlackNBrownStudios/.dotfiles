@@ -133,20 +133,16 @@ fn take(gates: &Gates) {
     let doc = sys::var("DISPATCH_CAPABILITIES_DOC").map(Into::into);
     let doc = doc.or_else(|| Some(crate::front::local().ok()?.join("src/docs/capabilities.md")));
     let keys = agent_core::capabilities::keys(&doc.unwrap_or_default());
-    let (skip, words) = (
-        crate::var("DISPATCH_T3_SKIP"),
-        crate::var("DISPATCH_T3_SKIP_WORDS"),
-    );
+    let skip = crate::var("DISPATCH_T3_SKIP");
     let holds = Holds {
         skip: &skip,
-        words: &words,
         cleanup_not: "",
         scopes: "",
         repo: "",
     };
     for ((row, raw), kind) in rows.into_iter().zip(&raws).zip(&kinds) {
         let (id, project) = (word(row, "id"), word(row, "project"));
-        if !eligible.contains(project) || !t3_skips(raw, kind, &holds).1.is_empty() {
+        if !eligible.contains(project) || !t3_skips(raw, kind, &holds).is_empty() {
             continue;
         }
         if let Some(cap) = capability(row, raw, &verdicts, &keys) {

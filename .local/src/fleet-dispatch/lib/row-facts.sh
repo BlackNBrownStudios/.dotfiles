@@ -6,10 +6,10 @@
 
 # row_fact <field> <text> [cleanup] -- one pure fact of one row (walk.rs has the fields); it fails, naming the row, when the store does,
 # so no caller reads a failed call as an empty tier or signature. A walk reads its rows' facts in the store (candidates.rs).
-row_fact() { local r; r=$(printf '%s' "-$ROW_US$2$ROW_US$ROW_US$ROW_US${3:-1}$ROW_US$ROW_RS" | dispatch_store walk-facts --lane agent) || { say "the store could not read the facts of this row: ${2:0:120}"; return 1; }; cut -d "$ROW_US" -f "$1" <<<"$r"; }
+row_fact() { local r; r=$(printf '%s' "-$ROW_US$2$ROW_US$ROW_US${3:-1}$ROW_US$ROW_RS" | dispatch_store walk-facts --lane agent) || { say "the store could not read the facts of this row: ${2:0:120}"; return 1; }; cut -d "$ROW_US" -f "$1" <<<"$r"; }
 
 # row_sig <row text> -> a verdict's cache key: the sig of the text the judge rules on (walk.rs sig_text).
-row_sig() { row_fact 9 "$1"; }
+row_sig() { row_fact 8 "$1"; }
 
 # policy_sig -> changes whenever the policy does: it dates a verdict, it does not void one (the policy-sig store op, reads.rs).
 # Unreadable (a stale binary prints nothing) it fails, and the judge refuses (judge, verdicts.sh), so no verdict is written with an empty sig.
@@ -77,7 +77,7 @@ row_lane() {
 walk_env() {
   export SUGGEST OFF_SAY GATES_FAILED VERDICTS DISPATCH_T3_OBSERVER UNATTENDED_TIER_CEILING DISPATCH_WORKERS \
     DISPATCH_DETAIL_CHARS DISPATCH_KINDS LAB_STAGES DISPATCH_PROFILES DISPATCH_OFF_PROJECTS DISPATCH_CLEANUP_PROJECTS \
-    DISPATCH_T3_SKIP DISPATCH_T3_SKIP_WORDS DISPATCH_CLEANUP_NOT DISPATCH_T3_AUTHPR DISPATCH_POLICY \
+    DISPATCH_T3_SKIP DISPATCH_CLEANUP_NOT DISPATCH_POLICY \
     DISPATCH_CAPABILITIES_DOC DISPATCH_PROJECT_MAP DISPATCH_CONF DISPATCH_FIX_TRIES DISPATCH_SKIP_TTL_HOURS SAY_QUIET
   export DISPATCH_TODAY="${DISPATCH_TODAY:-$(date +%F)}"
 }
