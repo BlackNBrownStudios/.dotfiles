@@ -8,16 +8,12 @@ frontmatter, so the process and the forms it retires have one home:
       replaces:
         - match: '\\s-executeMethod\\s'        # Python regex over the command as code
           use: scripts/authoring/unity-method.sh <Namespace.Class.Method>
-          setting: test-suite                  # optional: off while hook.test-suite.MODE is off
           where: unity-core-playground         # optional regex over the working directory
           unless: 'cd [^;&|]*asset-library'    # optional regex over the command as code
           unless_live: dead-queue-ref          # optional: a LIVE_CHECKS name, run by the guard only
           why: a bare -batchmode skips the hold and the run slots
 
-A row denies. One that names a `setting` is skipped while the registry key hook.<setting>.MODE is
-off, so the Settings page and `settings set` switch every row of that setting at once, with a window,
-and no skill edit or PR: the shell-test-harness rows are the `test-suite` setting. The guard as a
-whole is hook.hand-methods.MODE.
+A row denies.
 
 A row has `match` or `writes`. `writes: <dir>/<name glob>` names files no command may put there by
 hand: it hits when a redirect or `tee` target, or the Write tool's path, resolves to a file in that
@@ -176,10 +172,7 @@ def row_problems(row):
         out.append("replaces writes must be an absolute or ~/ folder, then a name glob")
     if "unless_live" in row and (not isinstance(row["unless_live"], str) or row["unless_live"] not in LIVE_CHECKS):
         out.append(f"replaces unless_live must be one of {'|'.join(LIVE_CHECKS)}")
-    if "setting" in row:
-        if not isinstance(row["setting"], str) or not re.fullmatch(r"[a-z][a-z0-9-]*", row["setting"]):
-            out.append("replaces setting must be a lowercase name such as test-suite")
-    unknown = set(row) - {"match", "writes", "use", "where", "unless", "unless_live", "why", "setting"}
+    unknown = set(row) - {"match", "writes", "use", "where", "unless", "unless_live", "why"}
     if unknown:
         out.append(f"replaces row has unknown keys: {', '.join(sorted(unknown))}")
     return out
@@ -380,12 +373,9 @@ def decide(data):
         cmd, rules = "> " + shlex.quote(given.get("file_path") or ""), [r for r in load_rules() if r.get("writes")]
     else:
         return None
-    for r in matches(cmd, data.get("cwd") or os.getcwd(), rules, live=True):
-        name = r.get("setting")
-        # gate: hook-hand-methods
-        if not (name and hooklib.hook_mode(name) == "off"):
-            return reason(r)
-    return None
+    hit = next(iter(matches(cmd, data.get("cwd") or os.getcwd(), rules, live=True)), None)
+    # gate: hook-hand-methods
+    return reason(hit) if hit else None
 
 
 def list_rows():
@@ -419,4 +409,4 @@ if __name__ == "__main__":
         for line in check_file(sys.argv[2]):
             print(line)
         sys.exit(0)
-    hooklib.run(decide, "hand-methods")
+    hooklib.run(decide)

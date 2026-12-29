@@ -104,21 +104,30 @@ fn first_line(it: &Value) -> String {
     t.split('\n').next().unwrap_or("").to_string()
 }
 
-/// One line per ask: tag naming what the human decided. The ask that released an item has no session
-/// left to hear its answer, so the brief is where the answer reaches the work.
-fn ask_decisions(tags: &str) -> Vec<String> {
-    let root = agent_core::asks::root();
+/// The id of each ask: tag.
+fn tag_asks(tags: &str) -> impl Iterator<Item = &str> {
     tags.split_whitespace()
         .filter_map(|t| t.strip_prefix("ask:"))
         .map(|t| t.split('=').next().unwrap_or(""))
-        .filter_map(|id| {
-            let line = cli::human_decision(&root, id);
-            let line = line.trim_end_matches('\n');
-            (!line.is_empty()).then(|| {
-                format!("The human already decided this in ask {id}, so follow it: {line}")
-            })
-        })
+        .filter(|id| !id.is_empty())
+}
+
+/// One line per ask: tag naming what was decided and by whom (`agent-ask decision --brief`). The ask
+/// that released an item has no session left to hear its answer, so the brief is where the answer
+/// reaches the work; a judge's answer releases one too (ar-10766).
+fn ask_decisions(tags: &str) -> Vec<String> {
+    let root = agent_core::asks::root();
+    tag_asks(tags)
+        .map(|id| cli::brief_decision(&root, id))
+        .map(|line| line.trim_end_matches('\n').to_string())
+        .filter(|line| !line.is_empty())
         .collect()
+}
+
+/// Whether the human answered any ask: tag: a plan builds only on their approval, never a judge's.
+fn human_decided(tags: &str) -> bool {
+    let root = agent_core::asks::root();
+    tag_asks(tags).any(|id| !cli::human_decision(&root, id).is_empty())
 }
 
 /// The merge ask the item records for `head` (`merge_ask: <id> <head>`), when the human answered it
@@ -421,7 +430,7 @@ fn no_human(slug: &str) -> String {
 /// answer resumes the run with the decision in its brief, where a Claude plan item waits in its pane at
 /// the plan. A start that cannot resume, after the human decided, builds on that decision instead.
 fn plan_stage(slug: &str, tags: &str) -> Vec<String> {
-    if !ask_decisions(tags).is_empty() {
+    if human_decided(tags) {
         return vec![
             format!("This is a plan item whose plan, ~/.claude/plans/{slug}.md, the human has decided on below: build it if they approved it, or revise it and post it for approval again if they asked for changes."),
             String::new(),
@@ -498,9 +507,9 @@ impl Start<'_> {
         self.it.at("task").text()
     }
 
-    /// What the human told this item since it last ran: the answers of the asks that released it,
-    /// then its comments.
-    fn human_words(&self) -> Vec<String> {
+    /// What this item was told since it last ran: the answers of the asks that released it, then its
+    /// comments.
+    fn brief_words(&self) -> Vec<String> {
         let mut out = ask_decisions(&self.tags);
         out.extend(comments(self.it));
         out
@@ -560,7 +569,7 @@ impl Start<'_> {
         let key = Self::row_key(&row);
         let slug = &self.slug;
         let mut out = vec![self.task(), String::new()];
-        out.extend(self.human_words());
+        out.extend(self.brief_words());
         out.extend([
             "This runs in a Claude Code cloud session on a fresh clone of the repo: no local skills, hooks, agent-queue or agent-land. Follow the repo's own CLAUDE.md and tooling.".to_string(),
             "Work on a new branch, run the repo's own tests for what you changed, push, and open a pull request. Never merge it.".to_string(),
@@ -582,7 +591,7 @@ impl Start<'_> {
         };
         let first = format!("This is agent-queue item {slug}. Your last run on it {why}");
         let mut out = vec![first];
-        out.extend(self.human_words());
+        out.extend(self.brief_words());
         if key_text(it, "mode") == "plan" {
             out.push("If the human approved your plan, build it now. If they asked for changes, revise the plan and post it for approval again, the same way.".into());
         }
@@ -784,7 +793,7 @@ impl Start<'_> {
             task = format!("{}{} {task}", s.entry, s.pr_only);
         }
         out.extend([task, String::new()]);
-        out.extend(self.human_words());
+        out.extend(self.brief_words());
         out.extend(handoff_line(it));
         out.extend(salvage_line(it));
         out.extend(lost_line(it));
