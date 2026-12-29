@@ -205,8 +205,7 @@ fn main_state_passes_over_a_workflow_with_no_run_in_main_stale_hours_before_the_
 }
 
 #[test]
-fn main_state_reads_a_workflow_by_its_file_so_a_run_title_that_moves_on_leaves_no_red_behind_ar_1048(
-) {
+fn main_state_keys_a_workflow_by_its_file_not_its_title_ar_1048() {
     // NEGATIVE CONTROL: grouped by title, the old title stays red once the file's runs carry a new one
     assert_eq!(
         ms(&[
