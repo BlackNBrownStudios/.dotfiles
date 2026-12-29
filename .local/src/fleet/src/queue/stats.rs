@@ -171,21 +171,14 @@ fn minutes_between(a: &Value, b: &Value) -> Result<Option<i64>, String> {
     Ok(Some((ep(b)? - ep(a)?).div_euclid(60)))
 }
 
-/// `median`: the middle of the sorted list (its upper middle), null for none.
-fn median(mut v: Vec<i64>) -> Value {
-    v.sort_unstable();
-    v.get(v.len() / 2)
-        .map_or(Value::Null, |m| Value::Num(*m as f64))
+/// `agent_core::median` rounded to a whole minute, which the hub reads (`QueueStats`), null for none.
+fn median(m: &[i64]) -> Value {
+    let m: Vec<f64> = m.iter().map(|m| *m as f64).collect();
+    agent_core::median(&m).map_or(Value::Null, |x| Value::Num(x.round()))
 }
 
-/// `p90`: the sorted list's item at ceil(n * 0.9) - 1, null for none.
-fn p90(mut v: Vec<i64>) -> Value {
-    if v.is_empty() {
-        return Value::Null;
-    }
-    v.sort_unstable();
-    let at = (v.len() as f64 * 0.9).ceil() as usize - 1;
-    Value::Num(v[at] as f64)
+fn p90(m: Vec<i64>) -> Value {
+    json::pct_of(m.into_iter().map(|m| m as f64).collect(), 90)
 }
 
 /// `(.k // "")`: the value unless null or false, else "".
@@ -284,7 +277,7 @@ fn to_pr(items: &[&Value]) -> Result<Value, String> {
     for it in items.iter().filter(|it| has_pr(it)) {
         m.extend(minutes_between(it.at("queued"), it.at("finished"))?);
     }
-    Ok(median(m))
+    Ok(median(&m))
 }
 
 fn status_is(it: &Value, s: &str) -> bool {
@@ -300,7 +293,7 @@ fn outcomes(g: &[&Value]) -> Result<Value, String> {
         ("failed", n("failed")),
         ("cancelled", n("cancelled")),
         ("prs", json::count(g.iter().filter(|it| has_pr(it)).count())),
-        ("wait_minutes_median", median(waited(g)?)),
+        ("wait_minutes_median", median(&waited(g)?)),
         ("to_pr_minutes_median", to_pr(g)?),
     ]))
 }
@@ -526,7 +519,7 @@ fn by_priority(h: &[&Handoff]) -> Value {
         let held: i64 = grp.iter().map(|x| x.held).sum();
         let mut kv = vec![
             ("n", json::count(m.len())),
-            ("p50", median(m.clone())),
+            ("p50", median(&m)),
             ("p90", p90(m)),
         ];
         if paced > 0 {
@@ -680,7 +673,11 @@ fn sitting(queued: &[&Value], run: &[Value]) -> Result<Value, String> {
         ("held_by", count_by(&held, kind)?),
         (
             "runnable_age_minutes_median",
-            median(run.iter().map(|r| r.at("minutes").f() as i64).collect()),
+            median(
+                &run.iter()
+                    .map(|r| r.at("minutes").f() as i64)
+                    .collect::<Vec<_>>(),
+            ),
         ),
         (
             "oldest_runnable",
@@ -722,7 +719,7 @@ fn run_minutes(done: &[&Value]) -> Result<Value, String> {
     for it in done {
         run_m.extend(minutes_between(it.at("started"), it.at("finished"))?);
     }
-    Ok(median(run_m))
+    Ok(median(&run_m))
 }
 
 /// `by_end`: the done items with an end reason, counted by it.
@@ -769,7 +766,7 @@ fn tally(
             "done",
             count_by(&done, |it| Ok(it.or("status", &unknown).clone()))?,
         ),
-        ("wait_minutes_median", median(waited(&all)?)),
+        ("wait_minutes_median", median(&waited(&all)?)),
         ("wait_minutes_p90", p90(waited(&all)?)),
         (
             "started_at_once",
@@ -1029,12 +1026,11 @@ mod tests {
     }
 
     #[test]
-    fn median_takes_the_upper_middle_and_p90_the_ceil_rank() {
-        assert_eq!(median(vec![]), Value::Null);
-        assert_eq!(median(vec![5, 1, 3, 2]), Value::Num(3.0));
-        assert_eq!(p90(vec![]), Value::Null);
-        assert_eq!(p90((1..=10).collect()), Value::Num(9.0));
-        assert_eq!(p90(vec![7]), Value::Num(7.0));
+    fn a_median_is_whole_minutes_for_the_hub() {
+        assert_eq!(median(&[]), Value::Null);
+        assert_eq!(median(&[3, 1, 2]).to_json(), "2");
+        assert_eq!(median(&[10, 20]).to_json(), "15");
+        assert_eq!(median(&[10, 15]).to_json(), "13");
     }
 
     #[test]

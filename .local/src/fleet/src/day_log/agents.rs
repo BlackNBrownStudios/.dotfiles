@@ -119,12 +119,7 @@ pub(super) fn ask_ages(asks: &Value, now: f64) -> Result<Value, String> {
     hours.sort_by(f64::total_cmp);
     // An age is a measure, so a whole one keeps its place: 2.0, as every record before it has.
     let age = |x: f64| json::parse(&format!("{:?}", round(x, 1))).unwrap_or(Value::Null);
-    let n = hours.len();
-    let median = match n {
-        0 => Value::Null,
-        n if n % 2 == 1 => age(hours[n / 2]),
-        n => age((hours[n / 2 - 1] + hours[n / 2]) / 2.0),
-    };
+    let median = agent_core::median(&hours).map_or(Value::Null, age);
     Ok(Value::obj(vec![
         ("open", count(asks.len())),
         ("age_h_p50", median),

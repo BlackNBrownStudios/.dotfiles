@@ -238,6 +238,47 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// A dir under the temp dir with an entry last touched two days ago, `old`, and a fresh one.
+    fn stale_tmp(name: &str) -> std::path::PathBuf {
+        let t = std::env::temp_dir().join(format!("agent-agy-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(t.join("old")).unwrap();
+        std::fs::create_dir_all(t.join("live")).unwrap();
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
+        std::fs::File::open(t.join("old"))
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+        t
+    }
+
+    #[test]
+    fn the_jail_tmpdir_is_pruned_before_the_run() {
+        // a dispatched run never passes agentctl-run's sandbox (ar-12060)
+        let t = stale_tmp("jail");
+        let log = t.with_extension("jsonl");
+        let tmp = format!("TMPDIR={}", t.display());
+        let cmd = ["env", &tmp, "sh", "-c", "ls \"$TMPDIR\""]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(run(log.to_str().unwrap(), &cmd).unwrap(), 0);
+        assert!(!t.join("old").exists() && t.join("live").is_dir());
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert!(text.lines().any(|l| l == "live") && !text.lines().any(|l| l == "old"));
+        let _ = (std::fs::remove_dir_all(&t), std::fs::remove_file(&log));
+    }
+
+    #[test]
+    fn a_relative_tmpdir_prunes_nothing() {
+        // negative control: a hand run's relative TMPDIR is left alone
+        let t = stale_tmp("hand");
+        let log = t.with_extension("jsonl");
+        let cmd = ["env", "TMPDIR=old", "true"].map(String::from).to_vec();
+        assert_eq!(run(log.to_str().unwrap(), &cmd).unwrap(), 0);
+        assert!(t.join("old").is_dir());
+        let _ = (std::fs::remove_dir_all(&t), std::fs::remove_file(&log));
+    }
+
     #[test]
     fn a_bad_call_is_usage() {
         let a = |v: &[&str]| main(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());

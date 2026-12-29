@@ -206,7 +206,7 @@ fn gate_state(w: &World, t: &str) -> (Option<State>, String) {
 fn held_check(s: &Setting, a: &ReturnArgs, f: &Path, gates: &str) -> Result<String, i32> {
     let (slug, fs) = (a.slug.as_str(), f.to_string_lossy());
     let row = hold::item_row(&fs);
-    let boarded = !row.is_empty() || return_files_row(s, &fs);
+    let boarded = !row.is_empty() || return_files_row(s, &fs, hold::ask_gated(gates));
     if !gates.is_empty() && !boarded {
         let from = store::field(f, "from");
         return Err(die(format!("cannot return {slug} behind {gates}: it has no board row to carry a gate, and none is filed for it (its project has no lab sheet, or its filer {from} files it again)")));

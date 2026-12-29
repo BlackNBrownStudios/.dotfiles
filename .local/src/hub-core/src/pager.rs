@@ -347,10 +347,8 @@ fn write(f: &Path, ids: &[String]) -> std::io::Result<()> {
     if let Some(dir) = f.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = f.with_extension("tmp");
     let body: String = ids.iter().map(|i| format!("{i}\n")).collect();
-    std::fs::write(&tmp, body)?;
-    std::fs::rename(&tmp, f)
+    agent_core::files::replace(f, body)
 }
 
 #[cfg(test)]
