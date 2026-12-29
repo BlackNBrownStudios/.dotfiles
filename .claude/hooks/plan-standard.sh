@@ -20,7 +20,6 @@ case $(jq -r '.tool_name // empty' <<<"$INPUT" 2>/dev/null) in
     edit_path=$(jq -r '.tool_input.file_path // empty' <<<"$INPUT" 2>/dev/null)
     case "$edit_path" in */.agent/plans/*.md | */.claude*/plans/*.md) ;; *) exit 0 ;; esac ;;
 esac
-[ "$(agent-core settings hook-mode plan-standard 2>/dev/null)" != off ] || exit 0
 # deny <reason>: the PreToolUse deny.
 deny() {
   # gate: hook-plan-standard

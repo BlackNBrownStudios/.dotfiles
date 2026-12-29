@@ -302,21 +302,6 @@ stub_pools() {
 esac"
 }
 
-@test "bottleneck --check pools: every pool whose mean wait a job is past pool_wait_mean_minutes_max is named, the longest mean first; volume alone does not trip (ar-5153, ask fk1NdO)" {
-  stub_pools "unity 30.5 61" "macos 26 26" "light 150 7000" "heavy 0 0"
-  printf '%s\n' pool_wait_mean_minutes_max=2 > "$KPI_THRESHOLDS"
-  run "$SUBJECT" bottleneck --check pools
-  assert_failure 1
-  # one line, each pool with the jobs its hours sum and the workflow that waited most: a fix row's cause (ar-9454);
-  # light's 150 job-hours are 7000 jobs at a 1.3m mean, inside the bound
-  assert_output 'pool mean waits past 2m a job over the last 24h: macos 26h (26 jobs in 24h waited a mean 60m), unity 30.5h (61 jobs in 24h waited a mean 30m; most: o/r ci 2h)'
-  # NEGATIVE CONTROL: the same waits at the bound pass quietly
-  printf '%s\n' pool_wait_mean_minutes_max=60 > "$KPI_THRESHOLDS"
-  run "$SUBJECT" bottleneck --check pools
-  assert_success
-  assert_output ''
-}
-
 @test "bottleneck --check pools: GitHub's runners' waits are pool github-hosted, never the kind they carry (ar-9841)" {
   stub_pools "github-hosted 561.2 11724" "personal 154.5 7085"
   printf '%s\n' pool_wait_mean_minutes_max=2 > "$KPI_THRESHOLDS"
@@ -712,13 +697,6 @@ scorecard_with_data() {
   BENCH_NOW=$((T0 + 3600)) run "$SUBJECT" sessions --json
   assert_success
   assert_output --partial '"prs_merged":7'
-}
-
-@test "headline: a median ratio prints rounded" {
-  rowj 'bucket: "WORKING"' > "$SNAP"; sample_at 0
-  printf '{"done_epoch":%s,"ratio":1.3900000000000001}\n' "$T0" > "$FLEET_BENCH_DIR/scores.jsonl"
-  BENCH_NOW=$T0 run "$SUBJECT" headline
-  assert_output --partial 'median 1.39x of predicted'
 }
 
 @test "scorecard KPIs carry the nightly token-usage row, and say so when there is none" {

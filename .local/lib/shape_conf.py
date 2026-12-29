@@ -1,7 +1,9 @@
-"""The readers of .config/shape-grow's confs that more than one check shares: `conf_lines` for every conf, and
+"""The readers of .config/shape-grow's confs that more than one check shares: `conf_lines` for every conf,
+`parse_copy_conf` for copy.conf, and
 `parse_coupling_conf` for coupling.conf, read by shape-grow (the call edges between the fleet tools' bash) and
 tests/lint-layers.py (the imports between their Rust modules), so both read one table one way."""
 
+COPY_CONF = '.config/shape-grow/copy.conf'
 COUPLING_CONF = '.config/shape-grow/coupling.conf'
 
 
@@ -60,4 +62,22 @@ def parse_coupling_conf(text):
     for tool in sorted(conf['module']):
         if tool not in lay:
             raise ValueError(f'{COUPLING_CONF}: module {tool}: the tool has no layer')
+    return conf
+
+
+def parse_copy_conf(text):
+    """COPY_CONF -> {'names': [glob], 'skip': [path glob], 'test': [path glob], 'block': int}. A line is
+    `name <glob>...` (a function or constant name every tool may define), `skip <path glob>` (never indexed),
+    `test <path glob>` (test code, held to test_copies' rule) or `block-lines <n>`; `#` starts a comment."""
+    conf = {'names': [], 'skip': [], 'test': [], 'block': 6}
+    for n, raw, line in conf_lines(text):
+        key, vals = line[0], line[1:]
+        if key == 'name' and vals:
+            conf['names'] += vals
+        elif key in ('skip', 'test') and len(vals) == 1:
+            conf[key].append(vals[0])
+        elif key == 'block-lines' and len(vals) == 1 and vals[0].isdigit() and int(vals[0]) >= 2:
+            conf['block'] = int(vals[0])
+        else:
+            raise ValueError(f'{COPY_CONF}:{n}: not "name <glob>...", "skip <glob>", "test <glob>" or "block-lines <n>": {raw.strip()}')
     return conf
