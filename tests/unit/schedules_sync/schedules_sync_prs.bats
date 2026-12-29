@@ -472,7 +472,7 @@ label = "ubuntu-*"'
   [ ! -e "$wake" ] || fail "the merged PR woke dispatch again: $(cat "$wake")"
 }
 
-@test "PR store: a run that finishes red on an open PR's head wakes a fleet-dispatch kick once; a pending or passed run wakes nothing (ar-5872)" {
+@test "PR store: a run that finishes red or green on an open PR's head wakes a fleet-dispatch kick once; a pending run wakes nothing (ar-5872, ar-11873)" {
   local wake="$HOME/.agent/dispatch/.wake"
   game_files
   prs_page o/game "$(gh_pr 9 open null feat-y 'pr 9' '' abc)"
@@ -483,15 +483,24 @@ label = "ubuntu-*"'
   SCHEDULES_NOW=1762431000 run "$SUBJECT"
   run cat "$wake"
   assert_output --regexp '^[0-9]+ pr-event o/game #9 red$'
+  [ ! -e "${wake%/*}/.green" ] || fail "a red head left the green marker"
   rm "$wake"
   SCHEDULES_NOW=1762431600 run "$SUBJECT"
   [ ! -e "$wake" ] || fail "the same red woke dispatch again: $(cat "$wake")"
-  # The negative control: a rerun attempt that passes leaves the head green, and wakes nothing.
-  runs "$(gh_run 41 .github/workflows/checks.yml 2025-11-06T11:30:00Z completed failure 1 pull_request 9)" \
-       "$(gh_run 41 .github/workflows/checks.yml 2025-11-06T11:40:00Z completed success 2 pull_request 9)" | page1
+  # A rerun attempt that passes leaves the head green: a wake of its own, so the kick's reap lands it (store green-reap, greenreap.rs).
+  # The pass sees the attempt running first: only a run seen running before is one that finished this pass.
+  runs "$(gh_run 41 .github/workflows/checks.yml 2025-11-06T11:40:00Z in_progress null 2 pull_request 9)" | page1
+  SCHEDULES_NOW=1762431900 run "$SUBJECT"
+  [ ! -e "$wake" ] || fail "a running rerun woke dispatch: $(cat "$wake")"
+  runs "$(gh_run 41 .github/workflows/checks.yml 2025-11-06T11:40:00Z completed success 2 pull_request 9)" | page1
   echo '{"jobs":[]}' | serve 'repos/o/game/actions/runs/41/attempts/2/jobs?per_page=30'
   SCHEDULES_NOW=1762432200 run "$SUBJECT"
-  [ ! -e "$wake" ] || fail "a green rerun woke dispatch: $(cat "$wake")"
+  run cat "$wake"
+  assert_output --regexp '^[0-9]+ pr-event o/game #9 green$'
+  assert [ -e "${wake%/*}/.green" ]   # the marker the kick's reap clears (dispatch_wake_green)
+  rm "$wake" "${wake%/*}/.green"
+  SCHEDULES_NOW=1762432800 run "$SUBJECT"
+  [ ! -e "$wake" ] || fail "the same green woke dispatch again: $(cat "$wake")"
 }
 
 @test "PR store: a fed run that finishes red wakes its PR though the repo's GitHub reads fail in that pass (ar-10373)" {
