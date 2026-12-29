@@ -36,8 +36,7 @@ pub fn over_pace(load: &str, cores: &str, pending: &str, max: &str) -> bool {
     c != 0.0 && (num(load) + num(pending)) / c > num(max)
 }
 
-/// Whether the item's `tags` (one space-separated string) name `tag`, as `[[ " $tags " == *" $tag "* ]]`
-/// read them (needs:lease, needs:workflow-scope).
+/// Whether the item's `tags` (one space-separated string) name `tag` as a whole word.
 pub fn has_tag(it: &Value, tag: &str) -> bool {
     format!(" {} ", key_text(it, "tags")).contains(&format!(" {tag} "))
 }
