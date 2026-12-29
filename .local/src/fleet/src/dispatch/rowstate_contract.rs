@@ -775,6 +775,14 @@ impl<'a> Row<'a> {
         })
     }
 
+    /// The judge's skip outlives its gates: only a person's word lifts it.
+    fn unsigned(&self) -> bool {
+        let rule = self.skip.map(|s| s.rule.as_str());
+        self.listed
+            .zip(rule)
+            .is_some_and(|(r, rule)| unsigned_rule(r, rule))
+    }
+
     /// What would still keep the row from starting with its gates clear, for its group's reason.
     fn besides(&self, s: &State) -> Option<(&'static str, &'a str)> {
         let f = self.on.facts;
@@ -783,6 +791,8 @@ impl<'a> Row<'a> {
             || (self.listed.is_none() && f.unlisted.contains_key(project))
         {
             Some(("project", ""))
+        } else if self.listed.is_none() {
+            Some(("unlisted", ""))
         } else if !self.shape.is_empty() || s.state == "shaping" {
             Some(("plan", ""))
         } else if s.moves() == Some("sheet") {
@@ -791,7 +801,7 @@ impl<'a> Row<'a> {
             Some(("failed", ""))
         } else if let Some(hold) = self.off.strip_prefix("held by the ") {
             Some(("hold", hold.split(' ').next().unwrap_or("")))
-        } else if s.state == "skipped" {
+        } else if s.state == "skipped" || self.unsigned() {
             Some(("judge", ""))
         } else if s.state == "human"
             || self.off.starts_with("kind ")
@@ -1007,8 +1017,23 @@ mod tests {
     #[test]
     fn each_row_carries_its_group_and_a_date_is_scheduled_only_when_it_is_all_that_is_left() {
         let at = ["at/2026-12-31/0900", "pending", "waits"];
-        let mut f = facts(&["gm-1", "gm-2", "gm-3", "gm-4", "gm-5"], &[at]);
+        let mut f = facts(&["gm-1", "gm-2", "gm-3", "gm-4", "gm-5", "gm-7"], &[at]);
         f.linked.insert(("game".into(), "gm-2".into()));
+        // a skip only a person lifts outlives the date (ar-10537)
+        let skip = Skip {
+            rule: "compliance".into(),
+            capability: String::new(),
+            agent_only: false,
+            fits: true,
+            reason: None,
+            call: "c1".into(),
+        };
+        let judged = Judged {
+            line: "*".into(),
+            dsig: "*".into(),
+            skip: Some(skip),
+        };
+        f.judged.insert(("game".into(), "gm-7".into()), judged);
         f.ahead.insert(
             ("game".into(), "gm-5".into()),
             ("gm-1".into(), "jump".into()),
@@ -1021,6 +1046,9 @@ mod tests {
             row("gm-3", dated),
             row("gm-4", &format!(r#"{dated},"size":"L""#)),
             row("gm-5", ""),
+            // dispatch lists its project and not the row
+            row("gm-6", dated),
+            row("gm-7", dated),
             row("of-1", dated).replace(r#""game""#, r#""off""#),
         ];
         let board = json::parse(&format!(r#"{{"rows":[{}]}}"#, rows.join(","))).unwrap();
@@ -1041,6 +1069,8 @@ mod tests {
                 "gm-3 scheduled date 2026-12-31/0900",
                 "gm-4 blocked plan ",
                 "gm-5 blocked area gm-1",
+                "gm-6 blocked unlisted ",
+                "gm-7 blocked judge ",
                 "of-1 blocked project ",
             ]
         );
