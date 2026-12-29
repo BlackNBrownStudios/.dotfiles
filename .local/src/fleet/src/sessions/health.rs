@@ -8,11 +8,11 @@ use super::git::{self, pass_fill, NO_LAZY_FETCH};
 use super::gitfacts::{after_slash, has_commit};
 use super::pass::Pass;
 use super::runs;
+use crate::streaks;
+use agent_core::cmd::stdout_of;
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
-use crate::streaks;
-use agent_core::cmd::stdout_of;
 use std::path::Path;
 use std::process::Command;
 
@@ -607,7 +607,10 @@ pub(crate) mod tests {
 
     /// A Forgejo-canonical clone whose master went red at a commit (#7) after a green one, pushed
     /// to both remotes, with the forgejo run ledger of the two in `fj-runs.json`; the red sha.
-    pub(crate) fn forgejo_red_main(s: &fleet_base::test_util::Scratch, wt: &std::path::Path) -> String {
+    pub(crate) fn forgejo_red_main(
+        s: &fleet_base::test_util::Scratch,
+        wt: &std::path::Path,
+    ) -> String {
         use super::super::git::tests::sh;
         let d = wt.to_str().unwrap();
         let sha = |r: &str| agent_core::forge::remote::git(d, &["rev-parse", r]).unwrap();

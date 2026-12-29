@@ -3,8 +3,8 @@
 //! agent-land binary over a gh stub on PATH for the same verdicts. Its Ctrl-C case stays there: it needs a real signal.
 
 use super::main;
-use fleet_base::call::strs;
 use crate::pr_ci::Settings;
+use fleet_base::call::strs;
 use fleet_base::test_util::calls::Script;
 
 /// The human at their own terminal, an agent's session, and the human's own Claude session.

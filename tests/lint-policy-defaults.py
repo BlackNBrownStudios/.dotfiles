@@ -209,7 +209,7 @@ def switch_reads(path, text):
     lines = text.splitlines()
     above = ""
     for n, line in enumerate(lines, 1):
-        if rust and opens_test_mod(lines, n - 1):
+        if rust and heads_test_module(lines, n - 1):
             return
         for name in line_reads(path, line):
             yield name, n, bool(SET_BY.search(line) or SET_BY.search(above))

@@ -99,6 +99,19 @@ rs() { printf '%s\n' "$@" >>"$R/.local/src/k/src/lib.rs"; }
   assert_success
 }
 
+@test "rs-pub: a file an inline cfg(test) mod declares is test code; the same file under a plain mod is not" {
+  mkdir -p "$R/.local/src/k/src/fixtures"
+  rs '#[cfg(any(test, feature = "fixtures"))]' 'pub mod fixtures {' '    pub mod calls;' '}'
+  printf '%s\n' 'pub fn napped_rs() {}' >"$R/.local/src/k/src/fixtures/calls.rs"
+  lint
+  assert_success
+  # NEGATIVE CONTROL: with no gate the module is shipped code, and its uncalled pub fn fails
+  sed -i '/cfg(any(test/d' "$R/.local/src/k/src/lib.rs"
+  lint
+  assert_failure
+  assert_output --partial 'rs-pub napped_rs'
+}
+
 @test "rs-pub: a bin's own pub fn is rustc's to report, not this lint's" {
   printf '%s\n' 'pub fn bin_only() {}' >>"$R/.local/src/k/src/main.rs"
   mkdir -p "$R/.local/src/k/src/bin"

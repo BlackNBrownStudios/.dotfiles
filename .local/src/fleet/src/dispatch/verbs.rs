@@ -8,10 +8,10 @@
 //! P270's (promote.rs).
 
 use super::reads;
-use fleet_base::call::say;
 use crate::dispatch_conf::{verdicts_file, Conf, EX_CONFIG};
 use crate::dispatch_constants::{DISPATCH_SKIP_TTL_HOURS, DISPATCH_STARVED_MIN};
 use crate::front::Verb;
+use fleet_base::call::say;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 

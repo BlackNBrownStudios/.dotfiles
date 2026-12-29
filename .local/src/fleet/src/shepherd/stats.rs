@@ -9,8 +9,8 @@ use super::conf;
 use super::ledger::die;
 use super::sys::{self, cmd};
 use crate::env_set;
-use fleet_base::json::{count as num, str_or_null, Value};
 use agent_core::settings::{Paths, Settings};
+use fleet_base::json::{count as num, str_or_null, Value};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -534,7 +534,9 @@ fn log_verbs(log: &str, now: i64) -> Vec<String> {
 }
 
 fn reader() -> Result<Reader, i32> {
-    fleet_base::checkout::local().map(Reader::at).map_err(|e| die(&e))
+    fleet_base::checkout::local()
+        .map(Reader::at)
+        .map_err(|e| die(&e))
 }
 
 /// `fleet-shepherd stats`.

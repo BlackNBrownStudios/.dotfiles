@@ -12,8 +12,8 @@ use super::super::main::{config_env, forge_config};
 use super::super::place::unmapped;
 use super::super::tests::{checkout, failed, scripted, BODY, HEAD};
 use super::super::Land;
-use fleet_base::json::{self, Value};
 use crate::land::gate::Stop;
+use fleet_base::json::{self, Value};
 use fleet_base::test_util::calls::Script;
 use fleet_base::test_util::Scratch;
 

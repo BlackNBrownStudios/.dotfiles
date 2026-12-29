@@ -10,9 +10,9 @@
 //! item closes cancelled with that output as its why, and the next canary top-up files the task again.
 
 use super::sys::{self, TOOL};
-use fleet_base::call::say;
 use crate::queue::moveverbs::Ends;
 use crate::runtypes::RunTypes;
+use fleet_base::call::say;
 
 const WHY_MAX: usize = 200; // mechanism: the bash's `cut -c1-200`, one line of a note
 

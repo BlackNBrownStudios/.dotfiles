@@ -3,9 +3,9 @@
 //! only when the landing says `"dry": false`.
 
 use super::{args, place, Knobs};
+use crate::land::gate::{ctx::Ctx, ledger, overlay, pin, quarantine, tree, Gate};
 use fleet_base::call::Call;
 use fleet_base::json::{self, Value};
-use crate::land::gate::{ctx::Ctx, ledger, overlay, pin, quarantine, tree, Gate};
 
 /// The gates it runs, with the words each takes after its name.
 const GATES: &[(&str, usize)] = &[

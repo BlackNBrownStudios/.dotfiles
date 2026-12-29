@@ -1,11 +1,11 @@
 //! What a landing is asked: its words, and the queue item it lands. Each refusal here is exit 2 with nothing touched.
 
 use super::{Gate, Land};
-use fleet_base::json;
 use crate::land::gate::ctx::Ctx;
 use crate::land::gate::{die, Stop};
 use crate::queue::planscan::realpath_m;
 use agent_core::digits;
+use fleet_base::json;
 
 const USAGE: &str = include_str!("../usage.txt");
 
@@ -268,7 +268,8 @@ impl Land {
             eprintln!("item: {item} reopened, but: {e}");
         }
         println!("item: reopened {item}, returned to its board row, to land #{pr} under it");
-        if !fleet_base::var("CLAUDE_CODE_SESSION_ID").is_empty() && self.c.aq(&["claim", &item]).rc != 0
+        if !fleet_base::var("CLAUDE_CODE_SESSION_ID").is_empty()
+            && self.c.aq(&["claim", &item]).rc != 0
         {
             eprintln!("item: could not record this session on {item} (agent-queue claim)");
         }
@@ -301,7 +302,10 @@ pub(super) fn review_share() -> Result<String, String> {
 
 /// The landing's fixed facts: where its tools, its plans and the two dotfiles repos are.
 pub(super) fn places(a: &Args, tries: u32) -> Result<Ctx, String> {
-    let bin = fleet_base::checkout::local()?.join("bin").display().to_string();
+    let bin = fleet_base::checkout::local()?
+        .join("bin")
+        .display()
+        .to_string();
     let home = fleet_base::var("HOME");
     let stowed = [
         format!("{home}/.dotfiles"),

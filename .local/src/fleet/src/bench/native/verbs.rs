@@ -6,9 +6,9 @@
 use super::io::{self, Cache, Temp};
 use super::{conf, reads};
 use crate::bench::{sources, sources_read};
-use fleet_base::clock;
 use crate::front::Verb;
 use crate::queue::requests::last_rundown;
+use fleet_base::clock;
 use std::path::PathBuf;
 
 /// The verbs the front runs itself: every other verb is the bash entry's.

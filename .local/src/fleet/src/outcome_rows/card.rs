@@ -4,9 +4,9 @@
 
 use super::{after_last_edit, friction, newest, title, unknown, usage};
 use super::{Refused, Stores, NAME};
-use fleet_base::json::{self, Value};
 use crate::session_outcomes::headless::plain_id;
 use agent_core::fmt;
+use fleet_base::json::{self, Value};
 
 pub fn answer(s: &Stores, args: &[String]) -> Result<String, Refused> {
     let (mut prefix, mut as_json) = ("", false);

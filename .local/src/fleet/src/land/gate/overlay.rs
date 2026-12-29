@@ -72,7 +72,10 @@ pub struct Conf {
 
 impl Conf {
     pub fn from_env(c: &Ctx) -> Conf {
-        let cache = crate::var_or("XDG_CACHE_HOME", &format!("{}/.cache", fleet_base::var("HOME")));
+        let cache = crate::var_or(
+            "XDG_CACHE_HOME",
+            &format!("{}/.cache", fleet_base::var("HOME")),
+        );
         Conf {
             repo: crate::var_or("AGENT_LAND_OVERLAY_REPO", REPO),
             private: crate::var_or("AGENT_LAND_OVERLAY_PRIVATE", &c.priv_dir),

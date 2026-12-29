@@ -12,10 +12,10 @@
 use super::op::{self, int, text_out, Ops};
 use super::runnow::slurp;
 use super::sys::{self, TOOL};
+use agent_core::pick::graph::find;
 use fleet_base::call::{emit, need, say, Call};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
-use agent_core::pick::graph::find;
 use std::path::{Path, PathBuf};
 
 /// canary_superseded: the queued item is a canary of an earlier ISO week than `week` by its title

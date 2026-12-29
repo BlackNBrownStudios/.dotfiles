@@ -61,9 +61,10 @@ impl Merges {
 /// <oid>` (`test_util::calls`): agent_core runs its git outside `fleet_base::output`.
 fn merge_proof(remote: &str, base: &str, oid: &str) -> Result<String, String> {
     #[cfg(test)]
-    if let Some(r) =
-        fleet_base::test_util::calls::answer("merge-proof", &fleet_base::call::strs(&[remote, base, oid]))
-    {
+    if let Some(r) = fleet_base::test_util::calls::answer(
+        "merge-proof",
+        &fleet_base::call::strs(&[remote, base, oid]),
+    ) {
         return if r.rc == 0 { Ok(r.out) } else { Err(r.err) };
     }
     evidence_proof(".", remote, base, oid)

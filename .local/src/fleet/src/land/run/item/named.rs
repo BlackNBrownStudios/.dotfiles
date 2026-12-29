@@ -4,8 +4,8 @@
 
 use super::super::tests::{checkout, refused, scripted};
 use super::super::Land;
-use fleet_base::json;
 use crate::land::gate::Stop;
+use fleet_base::json;
 use fleet_base::test_util::calls::Script;
 
 /// The merge commit the landing proved, and the proof its row closes with.

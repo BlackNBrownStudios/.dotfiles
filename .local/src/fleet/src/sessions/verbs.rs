@@ -5,8 +5,8 @@
 use super::driver::{self, Mode};
 use super::views::{self, Shown};
 use super::{cli, close as chain, conf::Conf, held};
-use fleet_base::clock::now;
 use crate::shepherd::marks::{Live, Refused};
+use fleet_base::clock::now;
 use std::process::Command;
 
 /// What `fleet-sessions --help` prints.

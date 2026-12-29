@@ -1186,7 +1186,10 @@ fn header(start: f64, end: f64, rates: &Rates, tally: &Tally) -> Vec<(&'static s
         (
             "window",
             Value::obj(vec![
-                ("start", json::text(&fleet_base::clock::local_is(start as i64))),
+                (
+                    "start",
+                    json::text(&fleet_base::clock::local_is(start as i64)),
+                ),
                 ("end", json::text(&fleet_base::clock::local_is(end as i64))),
             ]),
         ),

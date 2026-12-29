@@ -165,7 +165,8 @@ fn parser() -> Result<String, String> {
     if let Some(command) = var("SO_LESSONS_CMD") {
         return Ok(command);
     }
-    let exe = fleet_base::checkout::own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?;
+    let exe = fleet_base::checkout::own_path()
+        .map_err(|e| format!("cannot resolve its own path: {e}"))?;
     beside(&exe)
 }
 

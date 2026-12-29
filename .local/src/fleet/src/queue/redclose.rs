@@ -130,8 +130,8 @@ pub(crate) fn run(c: &Call) -> Result<i32, String> {
         fleet_base::call::emit(adopt_watches().join(" "));
         return Ok(0);
     }
-    let item =
-        fleet_base::json::parse(&c.stdin_text()?).ok_or(format!("{}: stdin is no item JSON", c.op))?;
+    let item = fleet_base::json::parse(&c.stdin_text()?)
+        .ok_or(format!("{}: stdin is no item JSON", c.op))?;
     match c.op.as_str() {
         "watch-gate" => {
             let (refused, said) =
@@ -1041,7 +1041,8 @@ mod tests {
     }
 
     fn gate(tags: &str, title: &str, pr: &str, p: &Fake) -> (Option<String>, Vec<Said>) {
-        let j = fleet_base::json::parse(&format!(r#"{{"tags":"{tags}","title":"{title}"}}"#)).unwrap();
+        let j =
+            fleet_base::json::parse(&format!(r#"{{"tags":"{tags}","title":"{title}"}}"#)).unwrap();
         watch_gate(&j, pr, p, &no_file())
     }
 

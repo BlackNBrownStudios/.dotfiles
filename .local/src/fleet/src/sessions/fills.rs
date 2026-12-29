@@ -393,8 +393,9 @@ pub(crate) mod tests {
         let w = wt.to_string_lossy().into_owned();
         let origin = |url: &str| {
             assert!(fleet_base::status(Command::new("git").args(["init", "-q", &w])).is_ok());
-            let _ =
-                fleet_base::status(Command::new("git").args(["-C", &w, "remote", "remove", "origin"]));
+            let _ = fleet_base::status(
+                Command::new("git").args(["-C", &w, "remote", "remove", "origin"]),
+            );
             assert!(fleet_base::status(
                 Command::new("git").args(["-C", &w, "remote", "add", "origin", url])
             )

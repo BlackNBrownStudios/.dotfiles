@@ -168,8 +168,10 @@ mod tests {
             land_bin: bin,
             pr: "42".into(),
             pr_ref: "o/r#42".into(),
-            it: fleet_base::json::parse(r#"{"open_pr":"o/r#42 o/p#1 o/p#2 o/p#3 o/p#4 o/p#5 o/p#6"}"#)
-                .unwrap(),
+            it: fleet_base::json::parse(
+                r#"{"open_pr":"o/r#42 o/p#1 o/p#2 o/p#3 o/p#4 o/p#5 o/p#6"}"#,
+            )
+            .unwrap(),
             ..Ctx::default()
         };
         assert_eq!(gone_prs(&c, ""), " -o/p#1 -o/p#2 -o/p#4");

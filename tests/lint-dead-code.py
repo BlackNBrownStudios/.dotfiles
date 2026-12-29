@@ -58,6 +58,7 @@ CFG = re.compile(r'#\s*\[\s*cfg\s*\(([^\]]*)\)\s*\]')
 FILE_TEST = re.compile(r'^\s*#!\[\s*cfg\s*\((?:any\s*\()?\s*test\b', re.M)
 USE = re.compile(r'\buse\s[^;]*;')
 TEST_MOD = re.compile(r'\bmod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;')
+INLINE_MOD = re.compile(r'\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{')
 
 KINDS = ("sh-fn", "rs-pub", "py-fn", "bin", "src-dir")
 WHY = {
@@ -122,6 +123,9 @@ def strip_test_items(code, words):
                         break
                 end += 1
             end += 1
+            # An inline gated module's `mod x;` lines load <module>/x, test code too (fleet-base's test_util).
+            if mb := INLINE_MOD.match(code, i, brace + 1):
+                mods += [f"{mb.group(1)}/{n}" for n in TEST_MOD.findall(code, brace, end)]
         code, words = blank(code, m.start(), end), blank(words, m.start(), end)
         pos = m.start()
     return code, words, mods

@@ -9,9 +9,9 @@ use super::addcheck::{self, Checks};
 use super::admitops::v;
 use super::cli::{read_shared, QueueCall, EX_NO};
 use super::{hold, owners};
+use crate::machine::Machine;
 use fleet_base::call::Call;
 use fleet_base::clock;
-use crate::machine::Machine;
 use project_map::Registry;
 use std::path::{Path, PathBuf};
 

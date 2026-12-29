@@ -4,8 +4,8 @@
 
 use super::{say, Env};
 use crate::bench::kpi;
-use fleet_base::json::{self, Value};
 use crate::shepherd::rows::s;
+use fleet_base::json::{self, Value};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -477,7 +477,8 @@ fn git_status(tree: &Path, args: &[&str]) -> bool {
 
 fn mv(from: &Path, to: &Path) -> bool {
     to.parent().is_none_or(|d| fs::create_dir_all(d).is_ok())
-        && fleet_base::status(Command::new("mv").arg("--").args([from, to])).is_ok_and(|s| s.success())
+        && fleet_base::status(Command::new("mv").arg("--").args([from, to]))
+            .is_ok_and(|s| s.success())
 }
 
 /// canary_unkeep: each path start moved aside moved back into the tree and the kept dir removed; a

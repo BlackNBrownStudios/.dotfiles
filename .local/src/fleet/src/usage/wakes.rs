@@ -335,7 +335,10 @@ pub fn run(args: &[String]) -> i32 {
         return 2;
     };
     let start = fleet_base::clock::now() - secs;
-    let iso = format!("{}.000Z", fleet_base::clock::utc_z(start).trim_end_matches('Z'));
+    let iso = format!(
+        "{}.000Z",
+        fleet_base::clock::utc_z(start).trim_end_matches('Z')
+    );
     let files = transcripts(&super::projects_root(), start, a.value("--project", ""));
     let verdicts = Verdicts::new();
     let mut w = Vec::new();

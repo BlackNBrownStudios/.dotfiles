@@ -5,8 +5,8 @@
 use super::conf;
 use super::io::{self, Cache, Temp};
 use crate::bench::{sources, sources_read, vals};
-use fleet_base::clock;
 use crate::hosts::lease_tool;
+use fleet_base::clock;
 use fleet_base::json::{self, Value};
 use std::fs;
 use std::path::{Path, PathBuf};

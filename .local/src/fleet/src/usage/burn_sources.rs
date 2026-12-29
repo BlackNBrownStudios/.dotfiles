@@ -346,7 +346,9 @@ pub fn dreams(start: f64, end: f64) -> Value {
             at = stamp(t);
         } else if line.starts_with("agent: dream") && line.contains("dry-run: 0") {
             if let Some(t) = at.filter(|&n| start <= n && n < end) {
-                *nights.entry(fleet_base::clock::local_day(t as i64)).or_default() += 1.0;
+                *nights
+                    .entry(fleet_base::clock::local_day(t as i64))
+                    .or_default() += 1.0;
             }
         }
     }

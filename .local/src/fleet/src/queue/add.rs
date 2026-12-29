@@ -15,10 +15,10 @@ use super::addrun::{self, End, Record, EX_FINISHED};
 use super::cli::{self, EX_NO, SWITCHES};
 use super::{addcheck, additem, addops, admission, admit, admitops, gate, store, story};
 use super::{takes, writers};
-use fleet_base::call::{Call, EX_TEMPFAIL};
 use crate::store::caller::Caller;
 use agent_core::admission::Table;
 use agent_core::forge::pr_ref;
+use fleet_base::call::{Call, EX_TEMPFAIL};
 use project_map::Registry;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -349,7 +349,10 @@ fn drop_phase_env() {
 /// when it is agent-queue and its file is still there, else the one in that bin, for a verb run inside
 /// another tool (crate::kept, hub.rs) or after a deploy removed this file. Both are found from the binary, never from a path baked in at build time.
 pub(super) fn own_entry() -> Result<(PathBuf, PathBuf), String> {
-    entry_of(&fleet_base::checkout::own_path().map_err(|e| format!("cannot resolve its own path: {e}"))?)
+    entry_of(
+        &fleet_base::checkout::own_path()
+            .map_err(|e| format!("cannot resolve its own path: {e}"))?,
+    )
 }
 
 /// [`own_entry`] of the binary that is or was at EXE (ar-11429: a deploy removed the target folder under an hour-long

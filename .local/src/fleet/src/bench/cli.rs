@@ -89,9 +89,9 @@ mod band2;
 mod bash_fns;
 mod eta;
 use super::{board, churn, flow, kpi, live, native, pipeline, prom, queue, routes, sample};
+use crate::queue::requests;
 use fleet_base::call::Call;
 use fleet_base::json;
-use crate::queue::requests;
 use std::io::{Read, Write};
 use std::path::Path;
 

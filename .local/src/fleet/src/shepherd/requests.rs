@@ -3,9 +3,9 @@
 //! `fleet-bench requests` prints them.
 
 use super::Ctx;
+use crate::queue::{self, requests};
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
-use crate::queue::{self, requests};
 
 /// The requests since the last rundown, at `now`; Err says what could not be read.
 pub(super) fn text(ctx: &Ctx, now: i64) -> Result<String, String> {

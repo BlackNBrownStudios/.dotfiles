@@ -7,10 +7,10 @@
 
 use super::facts::lines;
 use super::tasks::{bash_command, open_tasks};
+use agent_core::cmd::stdout_of;
 use fleet_base::ere::re_quote;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
-use agent_core::cmd::stdout_of;
 use std::collections::HashMap;
 use std::fs;
 use std::process::Command;

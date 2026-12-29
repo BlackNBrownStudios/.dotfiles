@@ -7,8 +7,8 @@
 use super::super::args::Args;
 use super::super::tests::{checkout, failed, refused, scripted};
 use super::super::Land;
-use fleet_base::json;
 use crate::land::gate::Stop;
+use fleet_base::json;
 use fleet_base::test_util::calls::Script;
 
 const MERGE: &str = "fedcba9876543210fedcba9876543210fedcba98";

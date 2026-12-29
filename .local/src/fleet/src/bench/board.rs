@@ -5,9 +5,9 @@
 
 use super::vals::{cnt, str_or_empty};
 pub use crate::bench_store::{values, values_in, values_with};
+use crate::store::text::cut;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
-use crate::store::text::cut;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;

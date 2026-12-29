@@ -23,10 +23,10 @@ use super::{
     cli, closerows, gate, handplan, hold, outcome, owners, phaseresolve, plantick, redclose, store,
     story, takes, writers,
 };
+use crate::store::set::{pair, write_header, Pair};
 use fleet_base::call::{Call, EX_TEMPFAIL};
 use fleet_base::clock;
 use fleet_base::ere::Ere;
-use crate::store::set::{pair, write_header, Pair};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

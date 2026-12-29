@@ -21,9 +21,9 @@
 use super::cli::{take_exclusive, twins, EX_DATAERR, EX_IOERR, EX_NO};
 use super::plan::{self, Phase};
 use super::store;
+use crate::store::set::write_header;
 use fleet_base::call::Call;
 use fleet_base::ere::digits;
-use crate::store::set::write_header;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;

@@ -13,8 +13,8 @@ use super::{outage, place, Gate, Knobs, Land};
 use crate::land::gate::ctx::{cut, last, run, Ctx};
 use crate::land::gate::{die, fail, handoff, item, review, tree, validate, Stop};
 use crate::land::plumb::lastline;
-use crate::queue::planscan::realpath_m;
 use crate::plans;
+use crate::queue::planscan::realpath_m;
 use fleet_base::signals;
 
 /// The PR as the landing first reads it, the branch name last: it may hold a space.

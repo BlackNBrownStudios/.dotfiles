@@ -7,8 +7,8 @@ pub mod canary;
 pub mod findings;
 pub mod prs;
 
-use fleet_base::json::{self, Value};
 use crate::queue::add::env;
+use fleet_base::json::{self, Value};
 use std::path::{Path, PathBuf};
 
 /// bash's `now`: `BENCH_NOW`, else the clock.

@@ -3,8 +3,8 @@
 
 use super::super::tests::{checkout, refused, scripted, BODY};
 use super::super::Land;
-use fleet_base::json;
 use crate::land::gate::Stop;
+use fleet_base::json;
 use fleet_base::test_util::calls::Script;
 
 /// A landing of o/r#42 on ITEM, the item taken from FROM, whose record is IT (JSON).
@@ -89,8 +89,12 @@ fn a_side_fix_whose_body_names_no_item_or_a_placeholder_does_not_take_the_sessio
 #[test]
 fn a_queue_locked_while_the_named_item_is_read_refuses_with_a_re_run() {
     let s = checkout();
-    s.ok(BODY, "Item: other-item\n")
-        .on("agent-queue show other-item", fleet_base::EX_TEMPFAIL, "", "");
+    s.ok(BODY, "Item: other-item\n").on(
+        "agent-queue show other-item",
+        fleet_base::EX_TEMPFAIL,
+        "",
+        "",
+    );
     let mut l = taken(&s, "fix-crash", "agent-queue mine", "{}");
     let why = refused(l.own_item());
     assert_eq!(

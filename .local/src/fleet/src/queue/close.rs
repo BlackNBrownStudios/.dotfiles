@@ -34,10 +34,10 @@ use super::items::header_last;
 use super::outcome::{outcome, Rule};
 use super::plan::{self, Phase};
 use super::{board, gate, hold, setverbs, store};
+use crate::store::set::write_header;
 use fleet_base::call::Call;
 use fleet_base::clock;
 use fleet_base::ere::Ere;
-use crate::store::set::write_header;
 use std::path::Path;
 
 pub(crate) const OPS: [(&str, &[&str]); 2] = [

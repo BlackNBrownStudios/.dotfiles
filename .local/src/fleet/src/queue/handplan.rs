@@ -8,9 +8,9 @@ use super::moveverbs::{Move, Moved};
 use super::owners;
 use super::plan;
 use super::planscan::record;
-use fleet_base::json;
 use crate::plans;
 use crate::store::set::{pair, write_header, Pair};
+use fleet_base::json;
 use std::fs;
 use std::path::Path;
 

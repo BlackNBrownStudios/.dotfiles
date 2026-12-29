@@ -13,11 +13,11 @@ use super::heldrows::{active, row_home, Queue, PENDING_ASK};
 use super::key_text;
 use super::op::{int, item, text_out, verdict, Ops};
 use super::sys::{self, TOOL};
+use crate::queue::close::note_over;
 use fleet_base::call::{need, say};
 use fleet_base::clock;
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
-use crate::queue::close::note_over;
 
 pub(crate) const OPS: &Ops = &[
     ("ask-home", &["--tag", "--state", "--why"], 1, |c| {

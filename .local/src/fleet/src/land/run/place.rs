@@ -9,10 +9,10 @@ use std::time::{Duration, SystemTime};
 use agent_core::forge::remote::{url_repo, Hosts};
 
 use super::{Gate, Land};
-use fleet_base::json::{self, Value};
 use crate::land::gate::ctx::{git, git_ok, run, Ctx};
 use crate::land::gate::{die, fail, Stop};
 use crate::land::plumb::{head_worktree, lastline};
+use fleet_base::json::{self, Value};
 
 const CLONE_KEEP: Duration = Duration::from_secs(8 * 86400); // mechanism: `find -mtime +7`, a cache's sweep
 /// What the gates read of a repo: tests/pick.sh, the workflows, its CI docs.
@@ -265,7 +265,10 @@ impl Land {
     /// branch: its merge proof needs no head.
     pub(super) fn clone(&mut self, why: &str) -> Gate {
         let (repo, pr) = (self.c.repo.clone(), self.c.pr.clone());
-        let cache = crate::var_or("XDG_CACHE_HOME", &format!("{}/.cache", fleet_base::var("HOME")));
+        let cache = crate::var_or(
+            "XDG_CACHE_HOME",
+            &format!("{}/.cache", fleet_base::var("HOME")),
+        );
         let root = crate::var_or("AGENT_LAND_CLONES", &format!("{cache}/agent-land/clones"));
         let dir = format!("{root}/{}-{pr}", repo.replace('/', "--"));
         self.clone_dir = dir.clone();
@@ -343,7 +346,10 @@ impl Land {
         }
         let name = self.c.repo.rsplit('/').next().unwrap_or("");
         let name = name.strip_prefix('.').unwrap_or(name).replace('.', "_");
-        let root = crate::var_or("WT_ROOT", &format!("{}/.worktrees", fleet_base::var("HOME")));
+        let root = crate::var_or(
+            "WT_ROOT",
+            &format!("{}/.worktrees", fleet_base::var("HOME")),
+        );
         let tree = format!("{root}/{name}-land-{}-{}", self.c.pr, std::process::id());
         let remote = self.c.remote.clone();
         if let Err(e) = self.c.fetch(

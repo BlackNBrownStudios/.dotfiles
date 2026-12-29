@@ -31,10 +31,10 @@
 use super::cli::{take_exclusive, whole, EX_IOERR};
 use super::items::header_last;
 use super::store;
+use crate::store::set::write_header;
 use fleet_base::call::Call;
 use fleet_base::clock;
 use fleet_base::json::{self, Value};
-use crate::store::set::write_header;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

@@ -2,9 +2,9 @@
 //! no session logging it.
 
 use super::{window_start, Ctx, Inputs, Pair};
+use agent_core::transcript::model_alias as alias;
 use fleet_base::clock::epoch;
 use fleet_base::json::Value;
-use agent_core::transcript::model_alias as alias;
 use std::collections::BTreeMap;
 
 /// Since when a report split `by` counts subagent runs: only by role, and not by class, which no

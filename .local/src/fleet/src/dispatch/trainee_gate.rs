@@ -14,9 +14,9 @@ use super::source_gate::Sources;
 use super::sys;
 use super::walkload::{row_kinds, Kinds};
 use crate::ask::sys::{run, Opt};
+use crate::kinds::{kind_ok, read_kinds};
 use fleet_base::ere::Ere;
 use fleet_base::json::{self, Value};
-use crate::kinds::{kind_ok, read_kinds};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 

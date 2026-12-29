@@ -39,9 +39,9 @@ pub(crate) use matrix::unrated_ends;
 
 use super::native::conf;
 use super::{canary as can, sample, sources_read};
+use crate::queue;
 use fleet_base::call::strs;
 use fleet_base::json::{self, Value};
-use crate::queue;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 

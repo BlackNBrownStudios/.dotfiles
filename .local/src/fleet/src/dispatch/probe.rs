@@ -6,8 +6,8 @@
 
 use super::op::Ops;
 use crate::ask::sys::{run, Opt};
-use fleet_base::call::{need, Call};
 use crate::hosts;
+use fleet_base::call::{need, Call};
 use fleet_base::json::{self, Value};
 use std::collections::BTreeMap;
 use std::io::Write;
