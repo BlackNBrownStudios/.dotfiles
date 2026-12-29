@@ -59,7 +59,7 @@ pub(super) fn refusal(pr: &Pr, base: &str, head: &str) -> Option<String> {
     };
     let mut red = Vec::new();
     for run in &runs {
-        match run_jobs(pr, run, ".jobs").map(|jobs| code_red_jobs(&jobs)) {
+        match run_jobs(pr, run, ".jobs").and_then(|jobs| code_red_jobs(&jobs)) {
             Ok(jobs) if jobs.is_empty() => {}
             Ok(jobs) => red.push(format!("run {run}, failed: {jobs}")),
             Err(e) => red.push(format!("run {run}'s jobs unread: {}", lastline(&e))),
@@ -74,21 +74,22 @@ pub(super) fn refusal(pr: &Pr, base: &str, head: &str) -> Option<String> {
 }
 
 /// The failed or timed-out jobs of a run (`gh run view --json jobs -q .jobs`) that got past checkout, joined by
-/// ", ". A job whose first step that did not succeed is the runner setup or the checkout never ran the code, so it
+/// ", ". A job whose first step that did not succeed is the checkout never ran the code, so it
 /// is no red of it; a failed job with no steps read stays one.
-fn code_red_jobs(jobs: &str) -> String {
+fn code_red_jobs(jobs: &str) -> Result<String, String> {
     let Some(Value::Arr(list)) = json::parse(jobs) else {
-        return jobs.to_string();
+        return Err("the jobs are not a JSON list".into());
     };
-    list.iter()
+    Ok(list
+        .iter()
         .filter(|j| matches!(j.at("conclusion").as_str(), Some("failure" | "timed_out")))
         .filter(|j| !stopped_at_checkout(j))
         .filter_map(|j| j.at("name").as_str())
         .collect::<Vec<_>>()
-        .join(", ")
+        .join(", "))
 }
 
-/// Whether the first step of JOB that neither succeeded nor was skipped is the runner setup or a checkout.
+/// Whether the first step of JOB that neither succeeded nor was skipped is a checkout.
 fn stopped_at_checkout(job: &Value) -> bool {
     job.at("steps")
         .items()
@@ -97,7 +98,7 @@ fn stopped_at_checkout(job: &Value) -> bool {
         .and_then(|s| s.at("name").as_str())
         .is_some_and(|n| {
             let n = n.to_ascii_lowercase();
-            n == "set up job" || n.contains("checkout")
+            n.starts_with("run actions/checkout") || n == "checkout" || n.starts_with("checkout ")
         })
 }
 

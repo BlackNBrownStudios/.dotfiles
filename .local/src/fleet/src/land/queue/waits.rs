@@ -37,7 +37,6 @@ fn runs(status: &str, conclusion: &str) -> String {
     )
 }
 
-/// The read of the head's earlier queue removals (headred), before the enqueue.
 /// `gh run view --json jobs -q .jobs`: each (name, conclusion, the first step that did not succeed).
 fn jobs(list: &[(&str, &str, &str)]) -> String {
     let each: Vec<String> = list
@@ -47,6 +46,7 @@ fn jobs(list: &[(&str, &str, &str)]) -> String {
     format!("[{}]", each.join(","))
 }
 
+/// The read of the head's earlier queue removals (headred), before the enqueue.
 const PRIOR: &str = "isInMergeQueue timelineItems";
 /// The head's first check suite, its push to the forge: removals from here on are this head's.
 const PUSHED: &str = r#"{"committedDate":"2026-12-14T23:50:00Z","checkSuites":{"nodes":[{"createdAt":"2026-12-15T00:01:00Z"},{"createdAt":"2026-12-15T00:00:00Z"}]}}"#;
@@ -467,7 +467,7 @@ fn a_job_that_failed_at_checkout_is_no_code_red_ar_12081() {
             "failure",
             "Run actions/checkout@v4",
         ),
-        ("lint", "failure", "Set up job"),
+        ("lint", "failure", "Checkout code"),
     ];
     let s = Script::new();
     s.ok(PRIOR, &prior(&ejected(&["2026-12-15T00:30:00Z"]), PUSHED));
