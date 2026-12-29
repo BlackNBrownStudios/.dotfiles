@@ -379,6 +379,43 @@ make_unfillable_submodule() {
   assert_output 'dirty (1 uncommitted)'
 }
 
+# make_drifted_submodule, with agent-1's submodule cloned but never checked out: its HEAD a
+# commit holding a file (pushed, unless `unpushed`), no index, nothing in it but .git.
+make_unfilled_submodule() {
+  make_drifted_submodule
+  printf 'x\n' >"$WT/sub/f.txt"
+  git -C "$WT/sub" add f.txt
+  git -C "$WT/sub" commit --quiet -m c3
+  [ "${1:-}" = unpushed ] || git -C "$WT/sub" push --quiet origin HEAD:refs/heads/c3
+  rm -f "$(git -C "$WT/sub" rev-parse --path-format=absolute --git-path index)" "$WT/sub/f.txt"
+}
+
+@test "a submodule cloned but never checked out, its HEAD pushed, does not make a worktree dirty" {
+  # ar-12006: a recycle whose fill failed leaves this, and it held trees past 7 days.
+  make_unfilled_submodule
+  run git -C "$WT" status --porcelain=v2
+  assert_output --regexp '^1 \.M SCM\. .* sub$' # the fixture really is in the unfilled state
+  run wt_dirty_count "$WT"
+  assert_output '0'
+  run wt_reap_reason "$WT"
+  assert_success
+}
+
+@test "an unfilled submodule on an UNPUSHED commit still pins the worktree" {
+  make_unfilled_submodule unpushed
+  run wt_reap_reason "$WT"
+  assert_failure
+  assert_output 'dirty (1 uncommitted)'
+}
+
+@test "an untracked file in an unfilled submodule still pins the worktree" {
+  make_unfilled_submodule
+  printf 'wip\n' >"$WT/sub/wip.txt"
+  run wt_reap_reason "$WT"
+  assert_failure
+  assert_output 'dirty (1 uncommitted)'
+}
+
 @test "a worktree whose git status FAILS is held, never recycled or listed reapable" {
   # Refusal first. A canary run on razer-laptop left a submodule .git holding a bare sha, so
   # every status there died; read as zero lines, the tree was idle and dispatch tried to
