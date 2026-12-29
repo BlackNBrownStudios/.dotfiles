@@ -17,6 +17,7 @@
 //! through `agent-core prompt` ([`crate::core_cli`]).
 
 use agent_core::pick::graph::find;
+use agent_core::trim_newlines;
 use std::path::Path;
 
 /// How deep `{{> path}}` includes nest before a file is refused as a cycle.
@@ -62,11 +63,6 @@ fn expand_at(file: &Path, depth: usize) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn trim_newlines(b: &[u8]) -> &[u8] {
-    let n = b.iter().rposition(|c| *c != b'\n').map_or(0, |i| i + 1);
-    &b[..n]
-}
-
 /// The git blob hash of `bytes`, as `git hash-object --stdin` prints it.
 pub fn blob_sha(bytes: &[u8]) -> String {
     let mut b = format!("blob {}\0", bytes.len()).into_bytes();
@@ -86,6 +82,14 @@ fn is_name(n: &[u8]) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_')
 }
 
+/// A tag's kind (`#`, `^`, `/` or none for a value) and its name.
+fn split_tag(tag: &[u8]) -> (Option<u8>, &[u8]) {
+    match tag.first() {
+        Some(c @ (b'#' | b'^' | b'/')) => (Some(*c), &tag[1..]),
+        _ => (None, tag),
+    }
+}
+
 /// The variable names the expanded text uses, each once, in first-use order. An empty list is plain
 /// text, which may reach a model as it is; a template must be filled by its caller first.
 pub fn vars(text: &[u8]) -> Vec<String> {
@@ -94,11 +98,7 @@ pub fn vars(text: &[u8]) -> Vec<String> {
     while let Some(at) = find(t, b"{{") {
         t = &t[at + 2..];
         let Some(end) = find(t, b"}}") else { break };
-        let tag = &t[..end];
-        let n = match tag.first() {
-            Some(b'#' | b'^' | b'/') => &tag[1..],
-            _ => tag,
-        };
+        let (_, n) = split_tag(&t[..end]);
         if is_name(n) {
             let n = String::from_utf8_lossy(n).into_owned();
             if !out.contains(&n) {
@@ -123,19 +123,15 @@ pub fn render<'a>(file: &Path, val: impl Fn(&str) -> Option<&'a [u8]>) -> Result
         let Some(end) = find(t, b"}}") else {
             return Err(format!("prompt: {shown}: a {{{{ is not closed with }}}}"));
         };
-        let tag = std::str::from_utf8(&t[..end]).unwrap_or("");
-        let raw = String::from_utf8_lossy(&t[..end]);
+        let tag = String::from_utf8_lossy(&t[..end]).into_owned();
+        let (kind, n) = split_tag(&t[..end]);
         t = &t[end + 2..];
-        let kind = tag.as_bytes().first().copied();
-        let n = match kind {
-            Some(b'#' | b'^' | b'/') => &tag[1..],
-            _ => tag,
-        };
-        if !is_name(n.as_bytes()) {
+        // a name is ASCII, so it is valid UTF-8
+        let Some(n) = is_name(n).then(|| std::str::from_utf8(n).ok()).flatten() else {
             return Err(format!(
-                "prompt: {shown}: {{{{{raw}}}}} is not a variable name"
+                "prompt: {shown}: {{{{{tag}}}}} is not a variable name"
             ));
-        }
+        };
         if kind == Some(b'/') {
             if open.last() != Some(&n) {
                 return Err(format!(
@@ -155,13 +151,9 @@ pub fn render<'a>(file: &Path, val: impl Fn(&str) -> Option<&'a [u8]>) -> Result
                 if (c == b'#') != v.is_empty() {
                     open.push(n);
                 } else {
-                    let close = format!("{{{{/{n}}}}}");
-                    let Some(e) = find(t, close.as_bytes()) else {
-                        return Err(format!(
-                            "prompt: {shown}: {{{{{tag}}}}} is not closed with {close}"
-                        ));
-                    };
-                    t = &t[e + close.len()..];
+                    t = past_close(t, n).ok_or_else(|| {
+                        format!("prompt: {shown}: {{{{{tag}}}}} is not closed with {{{{/{n}}}}}")
+                    })?;
                 }
             }
             _ => out.extend_from_slice(v),
@@ -172,6 +164,12 @@ pub fn render<'a>(file: &Path, val: impl Fn(&str) -> Option<&'a [u8]>) -> Result
     }
     out.extend_from_slice(t);
     Ok(out)
+}
+
+/// The text after the first `{{/name}}` of `t`, None when it has none: a section not kept.
+fn past_close<'t>(t: &'t [u8], n: &str) -> Option<&'t [u8]> {
+    let close = format!("{{{{/{n}}}}}");
+    find(t, close.as_bytes()).map(|e| &t[e + close.len()..])
 }
 
 /// `name=value` records, each ended by a NUL, as a shell caller writes them: the values a render
