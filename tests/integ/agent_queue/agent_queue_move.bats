@@ -1374,15 +1374,15 @@ EOS
   assert_success
   assert_equal "$(field "$(item running cron)" proves_at)$(field "$(item running cron)" proves_run)" ''
   rm "$(item running cron)"   # it holds the cause, so no other item of it could be reopened
-  # NEGATIVE CONTROLS: the fixer's own time stands, the job's run beside it, and an alert on no CronJob gets neither.
-  alert_item own pg-backup "${merged}"$'proves_at: 2026-12-22T04:00:00Z\n'
+  # NEGATIVE CONTROLS: the fixer's own time, later than the job's run, stands, the run beside it, and an alert on no CronJob gets neither.
+  alert_item own pg-backup "${merged}"$'proves_at: 2026-12-29T04:00:00Z\n'
   run "$AQ" move own done --status ok
   assert_success
-  assert_equal "$(field "$(done_item own)" proves_at) $(field "$(done_item own)" proves_run)" '2026-12-22T04:00:00Z 2026-12-23T03:20:00Z'
+  assert_equal "$(field "$(done_item own)" proves_at) $(field "$(done_item own)" proves_run)" '2026-12-29T04:00:00Z 2026-12-23T03:20:00Z'
   # Taking its PR off drops the job's run alone: no close would set the fixer's time again.
   run "$AQ" reopen own --unland o/game#12
   assert_success
-  assert_equal "$(field "$(item running own)" proves_at) $(field "$(item running own)" proves_run)" '2026-12-22T04:00:00Z '
+  assert_equal "$(field "$(item running own)" proves_at) $(field "$(item running own)" proves_run)" '2026-12-29T04:00:00Z '
   alert_item node deskslim-1 "$merged"
   run --separate-stderr "$AQ" move node done --status ok
   assert_success
