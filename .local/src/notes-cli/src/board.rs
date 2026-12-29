@@ -956,6 +956,11 @@ fn sheet_section(line: &str) -> &'static str {
     }
 }
 
+/// A day as the feed writes it.
+fn ymd(d: chrono::NaiveDate) -> String {
+    d.format("%Y-%m-%d").to_string()
+}
+
 /// The feed row for one open task `line`. Priority is the line's tag, else the rank's default
 /// (`md::default_priority`) with `untriaged` set, so a reader orders it and triage still finds it. `tags` are the hashtags no other field already
 /// carries: not the priority, tier, worker, requested, size, release tag or created tag
@@ -1013,7 +1018,7 @@ fn feed_row(
         tags,
         tags_cased,
         marker: md::marker_of(line),
-        since: md::find_since(line, today).map(|d| d.format("%Y-%m-%d").to_string()),
+        since: md::find_since(line, today).map(ymd),
         filed: project_tasks::filed_on(line),
         sheet: o.sheet.display().to_string(),
         line: line_no,
@@ -1027,14 +1032,11 @@ fn feed_row(
         section: o.sheet_row.then(|| sheet_section(line)),
         rank: rank.key(),
         fault: rank.fault == 0,
-        due: md::find_due(line, today).map(|d| d.format("%Y-%m-%d").to_string()),
-        release_due: o
-            .aim
-            .and_then(|a| a.due_of(line))
-            .map(|d| d.format("%Y-%m-%d").to_string()),
+        due: md::find_due(line, today).map(ymd),
+        release_due: o.aim.and_then(|a| a.due_of(line)).map(ymd),
         parent: crate::epics::parent_of(line),
         weight: crate::projects::size_weight(line),
-        closed: project_tasks::done_on(line).map(|d| d.format("%Y-%m-%d").to_string()),
+        closed: project_tasks::done_on(line).map(ymd),
         prs: md::pr_refs(line),
         dup: md::marker_token(line, "dup:")
             .filter(|d| md::is_row_id(d))
