@@ -79,9 +79,7 @@ pub fn request(dir: &Path, t: Tab, query: Option<&str>) -> std::io::Result<()> {
         }
     }
     std::fs::create_dir_all(dir)?;
-    let tmp = dir.join("tab.tmp");
-    std::fs::write(&tmp, word)?;
-    std::fs::rename(&tmp, dir.join("tab"))
+    agent_core::files::replace(&dir.join("tab"), word)
 }
 
 /// Take the request left while no hub ran: read it and remove it, so it is acted on once.
