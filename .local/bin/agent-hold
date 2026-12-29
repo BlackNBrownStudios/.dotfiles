@@ -829,7 +829,7 @@ cmd_list() {
 # a release, so its age is a page, never a timeout (ask GwQIYE, 2026-11-21). The watch hold-age runs it at severity high, since only the human
 # releases one (priority.md). Event-free by necessity: a hold growing old has no event, so the watch samples.
 cmd_aged() {
-  local days=1 hdays="${AGENT_HOLD_AGE_DAYS:-$HUMAN_RELEASED_AGE_DAYS}" f since s age now n=0 kind
+  local days=1 hdays=$HUMAN_RELEASED_AGE_DAYS f since s age now n=0 kind
   case "${1:-}" in
     '') ;;
     --days) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "agent-hold aged: --days takes a whole number" >&2; exit 2; }; days="$2" hdays="$2" ;;
