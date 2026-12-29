@@ -14,7 +14,7 @@ SETTINGS_BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/settings"
 # proof_report: the STALLED promotion writes its verdict through the one writer runners use.
 # shellcheck source=../lib/agent-proof.sh
 . "$(dirname "$SETTINGS_BIN")/../lib/agent-proof.sh"
-# _skip_kvs, _lease_skipped, _skip_standing, _outcome_standing: the stop hook's skip record and what liveness reads of it.
+# _skip_kvs, _lease_skipped, _skip_standing, _outcome_standing, _fail_filed, _fail_handoff: the stop hook's skip record and what liveness reads of it.
 # shellcheck source=../src/agentctl/skips.sh
 . "$(dirname "$SETTINGS_BIN")/../src/agentctl/skips.sh"
 # list_hold_lead, _list_call_last, _list_last, _list_holder_rows, _list_row: what `agentctl list` prints a row from.
@@ -1031,7 +1031,7 @@ _leases_held() {
 #   - last-outcome STALLED or FAILED for LIVENESS_BAD_STREAK passes in a row (a bad verdict
 #     with no bad_streak file was not counted by proof_report, so it pages: fails closed; the
 #     next start's proof_streak_carry records it as one pass), but not the FAILED of a run a
-#     session item was filed for (_fail_filed), or
+#     session item was filed for (_fail_filed), nor a day-old FAILED on a runner with no schedule or autostart once a board row owns it (_fail_handoff), or
 #     PENDING with the unit not running
 #   - a timer fire with no run recorded after it: the start was refused or died before
 #     ExecStartPost, so the verdict on file is an older run's and reads green
@@ -1138,7 +1138,7 @@ cmd_liveness() {
         case "$outcome" in
             # FAILED is a pass that ran and failed (game-build, playground-night). bad_streak counts runs, so a
             # runner firing every few minutes stands inside one pass: the pass count still applies (ar-8865).
-            STALLED|FAILED) if ! { [ "$outcome" = FAILED ] && _fail_filed "$n"; } && _outcome_standing "$n"; then _fault "$n" "${outcome,,}" "$now" '%s: %s' "$n" "$outcome" && rc=1; continue; fi ;;
+            STALLED|FAILED) if ! { [ "$outcome" = FAILED ] && { _fail_filed "$n" || _fail_handoff "$n" "$sched" "$auto" "$now"; }; } && _outcome_standing "$n"; then _fault "$n" "${outcome,,}" "$now" '%s: %s' "$n" "$outcome" && rc=1; continue; fi ;;
             # PENDING is seeded in ExecStartPost and promoted to STALLED by a stop, so one
             # seen with the unit down means the stop hook never ran.
             PENDING) [ "$running" = 1 ] || { _fault "$n" pending "$now" '%s: PENDING but not running' "$n" && rc=1; }; continue ;;
@@ -1244,12 +1244,12 @@ EOF
 # or older than the conf lags too, else its START_LIMIT=off never lands and the fifth wake in 5
 # minutes fails the unit and stops its .path (fleet-dispatch-kick, 2026-11-23). So does one whose
 # RuntimeMaxSec is not the conf's MAX_RUNTIME (written before the cap, or under another default).
-# An invalid conf is not listed (reload writes it nothing either, and liveness names it), so a
+# An invalid conf is not listed, nor is its timer (reload keeps it and liveness names the conf), so a
 # reload clears every line.
 timers_lag() {
     local n conf t d armed=" " listed=" " lag
     for n in $(list_agent_names); do
-        conf=$(load_agent "$n" 2>/dev/null) || continue
+        conf=$(load_agent "$n" 2>/dev/null) || { armed+="$n "; continue; }
         [ "$(kv_get KIND <<<"$conf")" = oneshot ] || continue
         lag=0
         d="$SYSTEMD_USER_DIR/agentctl@$n.service.d/agentctl-oneshot.conf"
@@ -1271,9 +1271,14 @@ timers_lag() {
 
 # cmd_reload [--if-stale]: --if-stale is the unattended form (dotfiles-autopull runs it after every
 # pull, so a landed conf is armed): silent unless a timer lags, and a persistent runner that is
-# not running stays down, since a human may have stopped it.
+# not running stays down, since a human may have stopped it. A conf that exists but fails to load
+# keeps its timer and makes `agentctl reload` exit 1 (RELOAD_ERRORS; enable and disable go on); with no agent-core every conf fails that way, so reload
+# refuses before touching anything (2026-12-22, #6691: a missing agent-core removed 26 timers).
 cmd_reload() {
     local if_stale=0 lag
+    RELOAD_ERRORS=0
+    agent-core --version >/dev/null 2>&1 \
+        || die "reload refused: agent-core does not run (not built?), so no conf can be read and no timer is touched"
     if [ "${1:-}" = --if-stale ]; then
         if_stale=1
         lag=$(timers_lag | paste -sd ' ' -)
@@ -1291,14 +1296,16 @@ cmd_reload() {
     local configured_oneshots=()
     local configured_persistent_autostart=()
     local disabled=()
-    local count=0 errors=0
+    local failed=()
+    local count=0
     while IFS= read -r name; do
         [ -n "$name" ] || continue
         if ! load_agent "$name" >/dev/null 2>&1; then
             local err
             err=$(load_agent "$name" 2>&1 1>/dev/null || true)
             printf 'agentctl: skipping invalid config %s: %s\n' "$name" "$err" >&2
-            errors=$((errors + 1))
+            RELOAD_ERRORS=$((RELOAD_ERRORS + 1))
+            failed+=("$name")
             continue
         fi
         count=$((count + 1))
@@ -1339,48 +1346,39 @@ cmd_reload() {
         printf 'agentctl: removed orphan drop-in: %s\n' "$dn" >&2
     done
 
-    # Remove orphaned timers
-    if [ "${#existing_timers[@]}" -gt 0 ]; then
-        for t in "${existing_timers[@]}"; do
-            local found=0
-            if [ "${#configured_oneshots[@]}" -gt 0 ]; then
-                for o in "${configured_oneshots[@]}"; do
-                    [ "$o" = "$t" ] && { found=1; break; }
-                done
-            fi
-            if [ "$found" -eq 0 ]; then
-                systemctl --user disable --now "agentctl-${t}.timer" 2>/dev/null || true
-                rm -f "$SYSTEMD_USER_DIR/agentctl-${t}.timer"
-                case " ${disabled[*]-} " in
-                    *" $t "*) printf 'agentctl: off (ENABLED=no): %s\n' "$t" >&2 ;;
-                    *)        printf 'agentctl: removed orphan timer: %s\n' "$t" >&2 ;;
-                esac
-            fi
-        done
-    fi
+    # Remove orphaned timers: a conf gone, switched off or no longer scheduled. A conf that failed
+    # to load keeps its timer, since what it would want is unknown.
+    for t in "${existing_timers[@]}"; do
+        case " ${configured_oneshots[*]} " in *" $t "*) continue ;; esac
+        case " ${failed[*]} " in
+            *" $t "*) printf 'agentctl: kept the timer of unreadable conf: %s\n' "$t" >&2; continue ;;
+        esac
+        systemctl --user disable --now "agentctl-${t}.timer" 2>/dev/null || true
+        rm -f "$SYSTEMD_USER_DIR/agentctl-${t}.timer"
+        case " ${disabled[*]} " in
+            *" $t "*) printf 'agentctl: off (ENABLED=no): %s\n' "$t" >&2 ;;
+            *)        printf 'agentctl: removed orphan timer: %s\n' "$t" >&2 ;;
+        esac
+    done
 
     systemctl --user daemon-reload
 
-    if [ "${#configured_oneshots[@]}" -gt 0 ]; then
-        for o in "${configured_oneshots[@]}"; do
-            systemctl --user enable "agentctl-${o}.timer" >/dev/null 2>&1 || true
-            systemctl --user start  "agentctl-${o}.timer" >/dev/null 2>&1 || true
-        done
-    fi
-    if [ "${#configured_persistent_autostart[@]}" -gt 0 ]; then
-        for p in "${configured_persistent_autostart[@]}"; do
-            systemctl --user enable "agentctl@${p}.service" >/dev/null 2>&1 || true
-            local state
-            state=$(unit_state "$p")
-            if [ "$state" != "active" ] && [ "$if_stale" = 0 ]; then
-                systemctl --user start "agentctl@${p}.service" >/dev/null 2>&1 || true
-            fi
-        done
-    fi
+    for o in "${configured_oneshots[@]}"; do
+        systemctl --user enable "agentctl-${o}.timer" >/dev/null 2>&1 || true
+        systemctl --user start  "agentctl-${o}.timer" >/dev/null 2>&1 || true
+    done
+    for p in "${configured_persistent_autostart[@]}"; do
+        systemctl --user enable "agentctl@${p}.service" >/dev/null 2>&1 || true
+        local state
+        state=$(unit_state "$p")
+        if [ "$state" != "active" ] && [ "$if_stale" = 0 ]; then
+            systemctl --user start "agentctl@${p}.service" >/dev/null 2>&1 || true
+        fi
+    done
 
     printf 'agentctl: loaded %d agent(s)' "$count"
     [ "${#disabled[@]}" -gt 0 ] && printf ', %d off' "${#disabled[@]}"
-    [ "$errors" -gt 0 ] && printf ', %d error(s)' "$errors"
+    [ "$RELOAD_ERRORS" -gt 0 ] && printf ', %d error(s)' "$RELOAD_ERRORS"
     printf '\n'
 }
 
@@ -1489,7 +1487,8 @@ case "${1:-}" in
     catch-up)          shift; cmd_catch_up "$@" ;;
     liveness)          shift; cmd_liveness "$@" ;;
     logs)              shift; cmd_logs "$@" ;;
-    reload)            shift; cmd_reload "$@" ;;
+    reload)            shift; cmd_reload "$@"; [ "$RELOAD_ERRORS" = 0 ] || exit 1 ;;
     help|--help|-h|"") cmd_help ;;
     *)  die "unknown subcommand: $1 (see 'agentctl help'; the action table's rows run as kblab <noun> <verb>, kblab help lists them)" ;;
 esac
+# Rust or bash: Rust: kblab fronts the runners and agentctl is retired | carried by: ar-10162 | system: dispatch

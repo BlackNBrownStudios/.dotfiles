@@ -248,7 +248,8 @@ setup() {
   assert_output --partial 'skipping invalid config beta: invalid START_LIMIT=bogus'
   grep -qx 'StartLimitIntervalSec=0' "$TIMERS/agentctl@alpha.service.d/agentctl-oneshot.conf"
   grep -qx 'Restart=no' "$TIMERS/agentctl@alpha.service.d/agentctl-oneshot.conf"
-  # Negative control: a runner without the key keeps the template's limit.
+  # Negative control: a runner without the key keeps the template's limit (beta made valid, so reload succeeds).
+  sed -i '/^START_LIMIT=bogus/d' "$AGENTCTL_CONF_DIR/beta.conf"
   sed -e 's/^NAME=.*/NAME=eps/' -e '/^START_LIMIT=/d' "$AGENTCTL_CONF_DIR/alpha.conf" > "$AGENTCTL_CONF_DIR/eps.conf"
   run "$AGENTCTL_BIN" reload
   assert_success

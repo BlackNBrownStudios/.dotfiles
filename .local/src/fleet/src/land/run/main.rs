@@ -142,12 +142,10 @@ impl Land {
             state: String::new(),
             url: String::new(),
             oid: String::new(),
-            prior_open: crate::var("AGENT_LAND_PRIOR_OPEN"),
             prior_oid: HashMap::new(),
             canon_seen: HashMap::new(),
             row: None,
             part_row: None,
-            land_phases: Vec::new(),
             gates: None,
         }
     }
@@ -174,11 +172,7 @@ impl Land {
     /// step the old code runs.
     // gate: none
     fn before_merge(&mut self) -> Gate {
-        let open = item::record_open(&self.c);
-        // A fresh run before the merge keeps the open_pr its first run read, before that run put this PR there.
-        if crate::var("AGENT_LAND_RERUN").is_empty() {
-            self.prior_open = open;
-        }
+        item::record_open(&self.c, &self.sup_ref);
         let tool = format!("{}/fleet-dispatch", self.c.land_bin);
         let (rc, tier, _) = run(std::process::Command::new(tool).args(["item-tier", &self.c.item]));
         self.c.tier = if rc == 0 { tier } else { TIER_UNREAD.into() };
@@ -211,7 +205,6 @@ impl Land {
         self.set_row();
         self.hand_plan();
         self.check_plan()?;
-        self.landed_phases();
         if self.c.of("state") == "done" {
             let item = &self.c.item;
             if self.c.partial {
@@ -287,7 +280,7 @@ impl Land {
 
     /// `--plan` and `--phase` name one open phase, read before the merge so the tick after it cannot miss.
     // gate: none
-    fn check_plan(&mut self) -> Gate {
+    pub(super) fn check_plan(&mut self) -> Gate {
         let c = &mut self.c;
         if c.plan.is_empty() && c.phase.is_empty() {
             return Ok(());

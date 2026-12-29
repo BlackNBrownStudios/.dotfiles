@@ -77,19 +77,18 @@ PY
   assert_success
   assert_output ''
   # Negative control: the confs' folder dropped from the list names each conf it covered.
-  sed 's# \.config/agent-panel # #' "$FB" >"$BATS_TEST_TMPDIR/fleet-bin.sh"
+  sed '\#^\.config/agent-panel$#d' "$FB" >"$BATS_TEST_TMPDIR/fleet-bin.sh"
   chmod +x "$BATS_TEST_TMPDIR/fleet-bin.sh"
   run outside_inputs "$BATS_TEST_TMPDIR/fleet-bin.sh" "$BATS_TEST_DIRNAME/../rust-inputs.txt"
   assert_line '.config/agent-panel/edit-tools.conf'
   assert_line '.config/agent-panel/time-use.conf'
 }
 
-# fronts_named <wf> <action> <fleet-bin.sh>: queue-bin's uploaded binaries (fleet-bin.sh fronts, by
+# fronts_named <wf> <fleet-bin.sh>: queue-bin's uploaded binaries (fleet-bin.sh fronts, by
 # its fronts step's output), queue-bin-base's saved and --version-checked ones (its match step reads
-# fleet-bin.sh fronts and the save takes what that step copied), the action's chmod list and
-# fleet-bin.sh fronts, each sorted on one line
+# fleet-bin.sh fronts and the save takes what that step copied) and fleet-bin.sh fronts, each sorted on one line
 fronts_named() {
-  python3 -I - "$1" "$2" <<<"$("$3" fronts)" 3<&0 <<'PY'
+  python3 -I - "$1" <<<"$("$2" fronts)" 3<&0 <<'PY'
 import os, re, sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 fronts = sorted(p.rsplit("/", 1)[-1] for p in os.fdopen(3).read().split())
@@ -109,31 +108,39 @@ def up(job):
     if path == "${{ steps.match.outputs.paths }}":
         return checked
     return sorted(l.strip().rsplit("/", 1)[-1] for l in path.splitlines() if l.strip())
-chmod = next(s for s in yaml.safe_load(open(sys.argv[2]))["runs"]["steps"] if "chmod" in s.get("run", ""))["run"]
 print(" ".join(up("queue-bin")) or "none")
 print(" ".join(up("queue-bin-base")) or "none")
 print(" ".join(checked) or "none")
-print(" ".join(sorted(re.findall(r'"\$DIR/([^"]+)"', chmod))) or "none")
 print(" ".join(fronts) or "none")
 PY
 }
 
-@test "queue-bin, queue-bin-base, the action's chmod and fleet-bin.sh name the same fronts (ar-9635)" {
-  run fronts_named "$WF" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml" "$FB"
+@test "queue-bin, queue-bin-base and fleet-bin.sh name the same fronts (ar-9635)" {
+  run fronts_named "$WF" "$FB"
   assert_success
-  [ "${#lines[@]}" -eq 5 ] || fail "want five lists: $output"
+  [ "${#lines[@]}" -eq 4 ] || fail "want four lists: $output"
   [ "${lines[0]}" = "${lines[1]}" ] || fail "queue-bin-base saves other fronts than queue-bin uploads: $output"
   [ "${lines[0]}" = "${lines[2]}" ] || fail "queue-bin-base checks other fronts than queue-bin uploads: $output"
-  [ "${lines[0]}" = "${lines[3]}" ] || fail "the action's chmod names other fronts than queue-bin uploads: $output"
-  [ "${lines[0]}" = "${lines[4]}" ] || fail "fleet-bin.sh fronts (the registry copy) names other fronts than queue-bin uploads: $output"
-  # Negative controls: the base's match step on a hand list, and a front dropped from fleet-bin.sh, are seen.
+  [ "${lines[0]}" = "${lines[3]}" ] || fail "fleet-bin.sh fronts (the registry copy) names other fronts than queue-bin uploads: $output"
+  # Negative control: the base's match step on a hand list is seen.
   sed 's#fronts=\$(\.github/actions/fleet-bin/fleet-bin\.sh fronts)#fronts="agent-queue"#' "$WF" >"$BATS_TEST_TMPDIR/drop.yml"
-  run fronts_named "$BATS_TEST_TMPDIR/drop.yml" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml" "$FB"
+  run fronts_named "$BATS_TEST_TMPDIR/drop.yml" "$FB"
   [ "${lines[0]}" != "${lines[2]}" ] || fail "a match step off fleet-bin.sh went unseen: $output"
-  sed 's# fleet-forge\([ ;]\)#\1#' "$FB" >"$BATS_TEST_TMPDIR/fleet-bin.sh"
-  chmod +x "$BATS_TEST_TMPDIR/fleet-bin.sh"
-  run fronts_named "$WF" "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml" "$BATS_TEST_TMPDIR/fleet-bin.sh"
-  [ "${lines[0]}" != "${lines[3]}" ] || fail "a front dropped from fleet-bin.sh went unseen: $output"
+}
+
+# An artifact drops the mode bits, so a file the action leaves without one is a front no job can run.
+@test "the queue-bin action makes every downloaded file executable, whatever its name" {
+  local d="$BATS_TEST_TMPDIR/fronts"
+  mkdir -p "$d"
+  touch "$d/agent-queue" "$d/a-front-added-later"
+  chmod 644 "$d"/*
+  python3 -I -c 'import sys, yaml
+print(next(s for s in yaml.safe_load(open(sys.argv[1]))["runs"]["steps"] if "chmod" in s.get("run", ""))["run"])' \
+    "$BATS_TEST_DIRNAME/../../.github/actions/queue-bin/action.yml" >"$BATS_TEST_TMPDIR/mode.sh"
+  DIR=$d run bash -e "$BATS_TEST_TMPDIR/mode.sh"
+  assert_success
+  run find "$d" -type f ! -perm -u+x
+  assert_output ''
 }
 
 # base_step <wf> <id|warn>: the run of queue-bin-base's step with that id, or of the step that warns
@@ -155,8 +162,9 @@ PY
 # <bad>'s --version failing
 fake_fronts() {
   local d=$1 p b
-  mkdir -p "$d/.github/actions/fleet-bin" "$d/tests" "$d/base/.local/src/fleet"
+  mkdir -p "$d/.github/actions/fleet-bin" "$d/tests" "$d/base/.local/src/fleet" "$d/.local/src/fleet"
   cp "$FB" "$d/.github/actions/fleet-bin/fleet-bin.sh"
+  cp "$BATS_TEST_DIRNAME/../../.local/src/fleet/Cargo.toml" "$d/.local/src/fleet/"
   printf '#!/bin/sh\n[ "$1" = --run ] && shift\nexec "$@"\n' >"$d/tests/docker.sh"
   chmod +x "$d/tests/docker.sh"
   for p in $("$FB" fronts); do

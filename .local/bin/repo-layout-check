@@ -93,3 +93,4 @@ while IFS= read -r f; do
 done <<<"$files"
 
 exit "$gaps"
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

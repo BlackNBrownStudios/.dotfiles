@@ -37,3 +37,4 @@ requested_tag() { [[ " $1 " == *" requested "* || " $1 " == *" #requested "* ]];
 
 # human_work <from> <tags> -> whether the human asked for this work: added --from human, or a #requested row.
 human_work() { [ "$1" = human ] || requested_tag "$2"; }
+# Rust or bash: Rust: a Rust twin already holds the rule, so the lib goes with its last bash reader | carried by: outbox: delete each shared rule lib with a Rust twin | system: dispatch

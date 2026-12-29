@@ -92,7 +92,7 @@ load 'common'
 }
 
 @test "show and list give an item the same hold, ready and derived weight" {
-  # show reads one item (item-one), a listing the whole queue (item-list); both are src/queue/items.rs.
+  # show reads one item (one_value), a listing the whole queue (item-list); both are src/queue/items.rs.
   mkdir -p "$AGENT_QUEUE_DIR/queued" "$AGENT_QUEUE_DIR/done/2026-11-07"
   hdr='project: game\npriority: high\nqueued: 2026-11-07T01:00:00Z\n'
   printf "slug: b\n${hdr}finished: 2026-11-07T02:00:00Z\nstatus: ok\nweight: light\n---\nb\n" \

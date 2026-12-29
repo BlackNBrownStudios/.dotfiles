@@ -211,7 +211,7 @@ np() {
 # live: every reader counts its units and reap leaves it be. A worker session pass_room already asked is
 # answered from its SESSION_SNAP, so the counts of one room ask it once. A host naming this machine is asked here.
 declare -gA SESSION_SNAP=()
-# PR_SNAP: the PR state lines a reap read at its start (reap_prs); settle_item alone reads them (pr_snap_line), every other reader reads live.
+# PR_SNAP: the PR state lines a reap read at its start (reap_prs); settle_item and own_first_open alone read them (pr_snap_line), every other reader reads live.
 declare -gA PR_SNAP=()
 session_live() {
   if [ -n "${3:-}" ] && [ "$3" != "${FLEET_HOST:-}" ] && [ -n "${SESSION_SNAP["$3|$2|$1"]+x}" ]; then return "${SESSION_SNAP["$3|$2|$1"]}"; fi
@@ -538,7 +538,7 @@ main() {
   case "${1:-}" in
     run)
       PASS_TIMES='' PASS_MARK=$SECONDS
-      shift; local room_line='' room_picks=0 room_reads='' JUDGE_NOWAIT=1; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"; ! runners_held >/dev/null 2>&1 || return "$rc"   # the pass's last room read (room_record), once its picks are known; a failed pass held none. Under a runners hold (run_paused) none of the tail below runs: no promote, judge or adopt
+      shift; local room_line='' room_picks=0 room_reads='' JUDGE_NOWAIT=1; cmd_run "$@"; start_failed_end $?; local rc=$?; room_flush "$rc"; ! runners_held >/dev/null 2>&1 || { pass_steps_end ''; return "$rc"; }   # the pass's last room read (room_record), once its picks are known; a failed pass held none. Under a runners hold (run_paused) none of the tail below runs: no promote, judge or adopt, and its stop work goes, so a paused pass is no stopped one
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
       # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red says so (outside_mark), and what runnable holds is named on the chain log (held_mark).
@@ -564,7 +564,7 @@ main() {
       [ -z "$past" ] || rm -f "$DIR/.beside-open"
       pass_steps_end "$ran" "$held"
       return "$rc" ;;
-    kick) local room_line='' room_picks=0 room_reads='' krc; trap 'room_flush 143; exit 143' TERM; cmd_kick; krc=$?; signal_exit TERM; room_flush "$krc"; return "$krc" ;;   # as run: the round's last room read; a stopped kick (its unit's stop) writes it too, owing what fit
+    kick) local room_line='' room_picks=0 room_reads='' krc; stop_work 'room_flush 143'; cmd_kick; krc=$?; stop_work ''; room_flush "$krc"; return "$krc" ;;   # as run: the round's last room read; a stopped kick (its unit's stop) writes it too, owing what fit
     candidates) load_pool_idle; OFF_SAY=1 cmd_candidates ;;
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;
     fill) shift; cmd_fill "$@" ;;
@@ -584,3 +584,4 @@ main() {
     *) usage 19 >&2; return 2 ;;
   esac
 }
+# Rust or bash: Rust, `fleet` crate, new `src/dispatch/` | carried by: ar-8098 (P24) | system: dispatch

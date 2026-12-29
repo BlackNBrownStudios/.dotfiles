@@ -49,3 +49,4 @@ rm -f "$err"
 # bounded: a number, flag or timestamp; an epoch second or a count
 jq -cn --argjson rc "$rc" --argjson at "$(date +%s)" '{event: "exit", rc: $rc, at: $at}' >> "$log"
 exit "$rc"
+# Rust or bash: Bash: glue, runs git, gh, tmux, ssh, systemd or our tools as programs, with no store logic | carried by: stays | system: dispatch

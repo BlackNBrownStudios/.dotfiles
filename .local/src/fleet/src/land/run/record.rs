@@ -9,8 +9,6 @@ use crate::land::gate::ctx::{opt, run};
 use crate::land::gate::fail;
 use crate::land::plumb::lastline;
 use crate::plans;
-use crate::queue::owners::task_plan_phases;
-use crate::queue::planscan::{expand_home, realpath_m};
 use crate::queue::rowverbs::row_id as is_row_id;
 use crate::queue::writers::row_id;
 
@@ -78,9 +76,19 @@ pub(super) struct PartRow {
     noted: bool,
 }
 
+/// `notes <args>` run: its exit, stdout and stderr. A test's held script answers it in place (test_util::calls), so a
+/// landing under test never writes a real board.
+fn notes_ran(args: &[&str]) -> (i32, String, String) {
+    #[cfg(test)]
+    if let Some(r) = crate::test_util::calls::answer("notes", &crate::call::strs(args)) {
+        return (r.rc, r.out, r.err);
+    }
+    run(Command::new("notes").args(args))
+}
+
 /// `notes <args>`: its exit and both streams.
 pub(super) fn notes(args: &[&str]) -> (i32, String) {
-    let (rc, out, err) = run(Command::new("notes").args(args));
+    let (rc, out, err) = notes_ran(args);
     let both = [out, err]
         .into_iter()
         .filter(|s| !s.is_empty())
@@ -89,10 +97,21 @@ pub(super) fn notes(args: &[&str]) -> (i32, String) {
     (rc, both)
 }
 
+/// The line a close-merged of IDS that exited RC adds: none for a row's own exit, which its line already says; past
+/// those the verb itself failed, so each row is left to close by hand.
+pub(super) fn close_failed(rc: i32, ids: &[String]) -> Option<String> {
+    (rc > ROW_EXITS).then(|| {
+        format!(
+            "rows: agent-queue close-merged failed (exit {rc}); close by hand: {}",
+            ids.join(" ")
+        )
+    })
+}
+
 /// `notes board --json <args>` read, None when it failed.
 pub(super) fn board(args: &[&str]) -> Option<Value> {
     let words: Vec<&str> = ["board", "--json"].iter().chain(args).copied().collect();
-    let (rc, out, _) = run(Command::new("notes").args(words));
+    let (rc, out, _) = notes_ran(&words);
     (rc == 0).then(|| json::parse(&out)).flatten()
 }
 
@@ -546,12 +565,8 @@ impl Land {
         let r = self.c.aq(&args);
         print!("{}", r.out);
         eprint!("{}", r.err);
-        if r.rc > ROW_EXITS {
-            println!(
-                "rows: agent-queue close-merged failed (exit {}); close by hand: {}",
-                r.rc,
-                ids.join(" ")
-            );
+        if let Some(line) = close_failed(r.rc, ids) {
+            println!("{line}");
         }
     }
 
@@ -598,63 +613,6 @@ impl Land {
         let whose = if key.is_empty() { &c.item } else { key };
         println!("plan: no plan named, {plan} is the approved plan for {whose}; its one open phase is ticked");
         (self.c.plan, self.c.phase) = (plan, phase.clone());
-    }
-
-    /// Each plan phase this landing finishes, as (plan, N), whether or not the call names it: the item's `plan:` and
-    /// `phases:`, else the phases its task names, and each phase its row or a row it takes names in that row's brief (a
-    /// "close out ar-N" item of one plan runs another plan's phase through the row). Read before the merge, while the
-    /// rows are open. Why: a phase item filed with no plan:, or run from its row, merged with its box open, as the tick
-    /// waited on a --plan the session had to pass by hand, while plan_landed read it landed (2026-12-17, ar-10389).
-    pub(super) fn landed_phases(&mut self) {
-        if self.c.partial || self.failing() {
-            return;
-        }
-        let of = |k: &str| self.c.of(k);
-        let (plan, phases, row, takes) = (of("plan"), of("phases"), of("row"), of("takes"));
-        let own = row.split_once(':').map_or("", |(_, k)| k);
-        let mut ids: Vec<&str> = takes
-            .split_whitespace()
-            .map(row_id)
-            .chain([own])
-            .filter(|id| is_row_id(id))
-            .collect();
-        ids.sort_unstable();
-        ids.dedup();
-        let mut named = if plan.is_empty() || phases.is_empty() {
-            task_plan_phases(&of("task"))
-        } else {
-            vec![(plan, phases)]
-        };
-        if !ids.is_empty() {
-            let args: Vec<&str> = ids.iter().flat_map(|id| ["--id", id]).collect();
-            for r in board(&args).unwrap_or(Value::Null).at("rows").items() {
-                let d = r.at("details");
-                let brief = d.as_str().map_or_else(
-                    || {
-                        d.items()
-                            .iter()
-                            .map(Value::text)
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    },
-                    str::to_string,
-                );
-                named.extend(task_plan_phases(&brief));
-            }
-        }
-        self.land_phases.clear();
-        for (plan, phases) in named {
-            let plan = realpath_m(&expand_home(&plan));
-            // A pointer stub is one phase of its canonical plan, whatever number named the stub.
-            let (plan, phases) = plans::pointer(&plan, &crate::var("HOME"))
-                .map_or((plan, phases), |(p, n)| (p, n.to_string()));
-            for n in phases.split([',', ' ']).filter(|n| !n.is_empty()) {
-                let one = (plan.clone(), n.to_string());
-                if !self.land_phases.contains(&one) {
-                    self.land_phases.push(one);
-                }
-            }
-        }
     }
 
     pub(super) fn failing(&self) -> bool {

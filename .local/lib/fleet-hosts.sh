@@ -249,3 +249,4 @@ if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then
     *) echo "usage: fleet-hosts.sh put <name> <path> [<stale path>...]" >&2; exit 2 ;;
   esac
 fi
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

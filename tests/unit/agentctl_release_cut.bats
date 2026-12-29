@@ -12,6 +12,7 @@ setup() {
   BIN="$REPO_ROOT/.local/bin/agentctl-release-cut"
   F="$SANDBOX/fx"
   mkdir -p "$F"
+  unset RELEASE_CUT_STATE
   export AGENTCTL_INBOX="$SANDBOX/state" FX="$F" RELEASE_CUT_CONF="$F/conf.json" RELEASE_CUT_HOOKS="$F/hooks.sh"
   export AGENT_PROOF_LIB=/nonexistent
   # The fixture sprint is due 2026-11-20 22:00: a test that reads the real clock goes red once that passes.
@@ -370,6 +371,8 @@ owner_conf() {
   refute_output --partial FAILED
   assert_equal "$(cat "$F/ptask")" '--profile p ptask game add ship game v1.2.0: ./scripts/release/deploy.sh ship all --origin release-cut --cause release-cut:ship:game@v1.2.0'
   run grep -c -- "-p high" "$F/paged"; assert_output 0
+  # The cuts mark keeps the passed cut for release-state provenance (ar-11970): run 99, then `passed`.
+  assert_equal "$(cut -f4- "$AGENTCTL_INBOX/cuts/game@v1.2.0")" $'99\tpassed'
   # A second pass, with a newer green commit that a keyless project would cut again at: no row, no dispatch.
   printf 'tested-sha-ddd 5 2026-11-19T06:00:00Z 120\n' > "$F/store.5"
   echo '[{"status":"completed","conclusion":"success"}]' > "$F/cutruns"
@@ -384,6 +387,8 @@ owner_conf() {
   run "$BIN"
   assert_success
   assert_output --partial 'game v1.2.0: the owner pushed its v1.2.0 tag; the roll follows it'
+  # The record outlives the tag: tagged, never deleted, so the tag still reads flow later.
+  assert_equal "$(cut -f4- "$AGENTCTL_INBOX/cuts/game@v1.2.0")" $'99\ttagged'
   run "$BIN"
   assert_success
   assert_output --partial 'tag already on origin, nothing to cut'
@@ -559,7 +564,8 @@ develop_owner() {
   run "$BIN"
   assert_failure
   assert_output --partial 'notes ptask add of its ship row failed (exit 1)'
-  [ ! -e "$AGENTCTL_INBOX/shiprow/game@v1.2.0" ]
+  # NEGATIVE CONTROL: no row filed, so no passed record either.
+  assert_equal "$(cut -f5 "$AGENTCTL_INBOX/cuts/game@v1.2.0")" ""
 }
 
 @test "the budget clock starts when the cut run leaves the queue: a long wait for a runner is no FAILED, a run past its budget once started is (ar-8613)" {

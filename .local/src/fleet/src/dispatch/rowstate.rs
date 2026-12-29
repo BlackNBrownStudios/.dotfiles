@@ -13,7 +13,6 @@
 //! row-state-write [-- --no-record]      the report to ROW_STATE; exit 1 when it is unreadable or cannot be written, said and counted in ROW_STATE_FAIL, the records left as they were
 //! routed-record                         the UNOWNED_LOG line of a pass that routed
 
-use super::candidates::number;
 use super::op::Ops;
 use super::rowstate_facts::{over, report, Report};
 use super::stalled::answer;
@@ -267,12 +266,14 @@ fn skip_events(was: &Value, now: &Value) {
     }
 }
 
+/// The records UNOWNED_LOG keeps, 30 days of 15-minute passes.
+const UNOWNED_KEEP: usize = 2880; // mechanism: a bound on an append-only log
+
 /// Append the pass's KPI line. A write that fails is said, never fails the pass.
 fn unowned_record(r: &Report) {
     let file = PathBuf::from(var("UNOWNED_LOG"));
     let line = kpi_line(r, !verbs::held("promote"), clock::now());
-    let wrote = number("DISPATCH_UNOWNED_KEEP")
-        .and_then(|keep| append(&file, &line, keep).map_err(|e| e.to_string()));
+    let wrote = append(&file, &line, UNOWNED_KEEP);
     if let Err(why) = wrote {
         let shown = file.display();
         let why = format!("row-state: could not append the KPI record to {shown}: {why}");

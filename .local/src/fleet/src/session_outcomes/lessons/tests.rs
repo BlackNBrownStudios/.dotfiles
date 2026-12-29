@@ -68,6 +68,32 @@ fn a_mark_counts_for_the_lesson_it_sits_in() {
     assert_eq!(rows, [one, three]);
 }
 
+#[test]
+fn the_parser_is_the_lessons_beside_the_binary_in_its_checkout_not_one_on_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = Scratch::new("parser");
+    let local = root.0.join(".local");
+    std::fs::create_dir_all(local.join("lib")).unwrap();
+    let stub = local.join("bin/lessons");
+    write(
+        &stub,
+        "#!/bin/sh\nprintf '%s:3\\t-\\tFrom the checkout <!-- seen:1 2026-11-01 -->\\n' \"$4\"\n",
+    );
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let exe = local.join("src/target/release/agentctl-session-outcomes");
+    let command = beside(&exe).unwrap();
+    assert_eq!(command, stub.to_string_lossy());
+    let got = starts(&command, &root.0.join("a.md")).unwrap();
+    assert_eq!(got, [(3, "From the checkout".to_string())]);
+    let outside = beside(
+        &root
+            .0
+            .join("elsewhere/src/target/release/agentctl-session-outcomes"),
+    )
+    .unwrap_err();
+    assert!(outside.contains("is not under <checkout>/.local/src/target/release"));
+}
+
 /// A transcript whose one Bash call ran `command`.
 fn transcript(path: &Path, command: &str) {
     let call = Value::obj(vec![

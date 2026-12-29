@@ -34,3 +34,4 @@ stage_held() {
 }
 
 stage_free() { ! stage_held "$@" >/dev/null; }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: dispatch

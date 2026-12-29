@@ -430,9 +430,7 @@ impl Land {
             .map(|l| l.join("bin/agent-land"))
             .unwrap_or_else(|_| "agent-land".into());
         let mut cmd = Command::new(bin);
-        cmd.args(args)
-            .env("AGENT_LAND_RERUN", "1")
-            .env("AGENT_LAND_PRIOR_OPEN", &self.prior_open);
+        cmd.args(args).env("AGENT_LAND_RERUN", "1");
         // Outside a tree this run cut, which goes when it ends.
         if !self.cut_from.is_empty() {
             cmd.current_dir(&self.cut_from).env("PWD", &self.cut_from);

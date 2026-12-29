@@ -47,3 +47,4 @@ ask_held() {
   open=$(grep -lxF "${pats[@]}" "$r"/*/*.md 2>/dev/null | ask_open_files)
   [ -n "$open" ]
 }
+# Rust or bash: Bash: glue, a sourced helper over outside programs, paths or conf text, with no store logic | carried by: stays | system: sessions
