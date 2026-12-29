@@ -9,8 +9,7 @@ load 'fleet_dispatch_run_trainee'
 @test "trainee floor: a trainee harness that does not spend the gateway starts on a red cluster (ar-4889)" {
   trainee_ready
   srcs go:ok:0.1 codex:reserve:5
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   stub fleet-shepherd 'echo "infra: k3s nodes red"'
   gateway_up
   agent-queue add --project game --slug t-one --priority low --tags tier1 "Fix the menu title #pts/1" >/dev/null
@@ -24,8 +23,7 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: with no queued row it takes, it promotes and starts the top board row naming only tracked shell, bats or docs files; a cargo-tree, untracked or sensitive row stays" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts" "$r/crate/src"
   printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"
@@ -101,8 +99,7 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee floor: it reads every area's rows, so a row behind a higher one of its area that it cannot take still starts" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"
   printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"
@@ -120,8 +117,7 @@ load 'fleet_dispatch_run_trainee'
 
 @test "trainee-pool: counts the board rows a trainee takes and each refusal of the rest, by the floor's own checks" {
   trainee_ready
-  export ACCT_FLEET_CAP=6
-  fleet_state 8
+  run_room 1
   r="$SANDBOX/repos/game"
   mkdir -p "$r/scripts"
   printf '#!/usr/bin/env bash\necho hi\n' > "$r/scripts/setup"

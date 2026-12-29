@@ -11,7 +11,7 @@ use std::process::Command;
 
 /// What `fleet-sessions --help` prints.
 const SYNOPSIS: &str = include_str!("usage.txt");
-const VERBS: &str = "--fresh|--json|--write|mark|nudged|escalate|label|tick|explain|close|stages";
+const VERBS: &str = "--fresh|--json|--write|mark|escalate|label|tick|explain|close|stages";
 /// A call no verb takes.
 const EX_USAGE: i32 = 2; // mechanism: the usage exit the ledger verbs refuse with too
 
@@ -47,7 +47,6 @@ pub fn main(args: &[String]) -> i32 {
         "stages" => stages,
         "mark" => mark,
         "escalate" => |c, w| as_holder(c, "escalate", w),
-        "nudged" => |c, w| ledger(c, "nudged", w),
         "label" => |c, w| ledger(c, "label", w),
         v => {
             eprintln!("fleet-sessions: unknown verb: {v} ({VERBS})");
@@ -166,12 +165,14 @@ fn stages(conf: &Conf, words: &[String]) -> i32 {
     }
 }
 
+/// `mark <sid> <fact>`; a flag where the sid goes is refused, so a retired `mark --close` call
+/// cannot record a nudge for a session named `--close`. The close claim is the shepherd's, in process.
 fn mark(conf: &Conf, words: &[String]) -> i32 {
-    match words.first().map(String::as_str) {
-        Some("--close") => as_holder(conf, "mark-close", &words[1..]),
-        Some("--release") => as_holder(conf, "mark-release", &words[1..]),
-        _ => as_holder(conf, "mark", words),
+    if words.first().is_some_and(|w| w.starts_with('-')) {
+        eprintln!("usage: fleet-sessions mark <sid> <fact>");
+        return EX_USAGE;
     }
+    as_holder(conf, "mark", words)
 }
 
 /// A ledger write is the shepherd acting: only the pass holding its lease may (fleet-shepherd holds).
@@ -202,10 +203,10 @@ pub(super) fn ledger(conf: &Conf, op: &str, words: &[String]) -> i32 {
         };
     }
     let usage = match op {
-        "mark-close" => "mark --close <sid>",
-        "mark-release" => "mark --release <sid>",
+        "mark-close" => "store mark-close <sid>",
+        "mark-release" => "store mark-release <sid>",
         "mark" => "mark <sid> <fact>",
-        "nudged" => "nudged <sid> <fact>",
+        "nudged" => "store nudged <sid> <fact>",
         "escalated" => "store escalated <sid> <fact>",
         _ => "escalate <sid> <fact>",
     };
@@ -252,6 +253,8 @@ mod tests {
         }
         assert_eq!(run(&["nope"]), EX_USAGE);
         assert_eq!(run(&["--fresh", "nope"]), EX_USAGE);
+        // the shepherd's ledger checks are in process (marks.rs): no verb for them, and no flag as a sid
+        assert_eq!(run(&["nudged", "s", "f"]), EX_USAGE);
         for v in VERBS.split('|') {
             assert!(SYNOPSIS.contains(&format!("fleet-sessions {v}")), "{v}");
         }

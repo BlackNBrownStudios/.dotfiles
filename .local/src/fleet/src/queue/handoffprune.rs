@@ -1,7 +1,7 @@
 //! The handoff notes' retention (ar-10961). A note is read by the session its item starts next and by
 //! nothing after, and 451 sat in the handoffs store on 2026-12-21. Each handoff whose note is in that
 //! store (agent-land's checks-wait handoff writes it there) then removes the store's notes older than
-//! queue.HANDOFF_KEEP_D days (`AGENT_HANDOFF_KEEP_D` wins) that no queued, running or review item names;
+//! HANDOFF_KEEP_D days (`AGENT_HANDOFF_KEEP_D` wins) that no queued, running or review item names;
 //! an item records its note's path in `handoff:`. A note anywhere else (a plan file) is never judged, and
 //! the prune never fails the handoff: an unreadable keep prunes nothing and says why on stderr.
 
@@ -9,19 +9,20 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-const KEY: &str = "queue.HANDOFF_KEEP_D";
+// mechanism: two weeks bounds the handoffs store's age; a note is read by the next start, never two weeks on
+const HANDOFF_KEEP_D: u64 = 14;
 
 /// The queue states whose items may still read their note.
 const OPEN: [&str; 3] = ["queued", "running", "review"];
 
-/// The keep in days, from the env or the setting; Err says why.
+/// The keep in days, from the env or HANDOFF_KEEP_D; Err says why.
 fn keep_days() -> Result<u64, String> {
     let v = match std::env::var("AGENT_HANDOFF_KEEP_D") {
         Ok(v) if !v.is_empty() => v,
-        _ => crate::front::settings()?.get(KEY)?,
+        _ => return Ok(HANDOFF_KEEP_D),
     };
     v.trim().parse().ok().filter(|n| *n > 0).ok_or(format!(
-        "{KEY} {v:?} is not a whole number above 0 (AGENT_HANDOFF_KEEP_D wins)"
+        "AGENT_HANDOFF_KEEP_D {v:?} is not a whole number above 0"
     ))
 }
 
