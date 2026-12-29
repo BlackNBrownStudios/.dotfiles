@@ -386,9 +386,13 @@ def size_controls(put, commit, against, run, code):
     put(".local/src/fleet-dispatch/d.sh", "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(9)))
     put(osh, sh(10))
     rc, out = run("--base", "HEAD")
-    checks.append(("size: a port tool's own dirs are left to rule 3", "size:" not in out))
+    checks.append(("size: a port tool's own dirs are left to rule 3", rc == 1 and "size:" not in out))
     put(ors, code(60))
     put(osh, sh(20))
+    put(".local/src/fleet/src/dispatch/m.rs", code(16))
+    put(".local/src/fleet-dispatch/d.sh", "#!/usr/bin/env bash\n" + "".join(f"f{i}() {{ :; }}\n" for i in range(9)))
+    put(RATIO_CONF, "ratio 7.5\nsize abc\n")
+    checks.append(("size: a change writing a bad size line fails", against() == 1))
     return checks
 
 
