@@ -12,6 +12,7 @@ frontmatter, so the process and the forms it retires have one home:
           unless: 'cd [^;&|]*asset-library'    # optional regex over the command as code
           unless_live: dead-queue-ref          # optional: a LIVE_CHECKS name, run by the guard only
           panes: true                          # optional: also match a tmux pane payload
+          inline: true                         # optional: match also reads each payload in its place
           why: a bare -batchmode skips the hold and the run slots
 
 A row denies.
@@ -42,6 +43,9 @@ reads the quoted command a tmux send-keys, new-window, split-window or respawn-p
 other rows do not, since a nudge typed into a peer's pane is prose that may name a denied form. A row also reads a second
 parse that leaves each quoted plain word bare (the shell passes it bare), so a quoted kill target is
 seen; the blanked parse stays, so no row loses a match. A grep for the pattern is not the pattern.
+A payload is a text of its own, so a row cannot tell which command ran it; one with `inline: true`
+is also matched on the command with each payload in its place, between \\x02 and \\x03
+(`kubectl exec p -- sh -c \\x02python x\\x03`).
 
 The rows are read from every deployed SKILL.md (CLAUDE_SKILLS, default ~/.claude/skills) and
 cached in ~/.cache/claude-hooks/replaces-<root hash>.json, rebuilt when any SKILL.md or this file changes; this module is
@@ -177,7 +181,9 @@ def row_problems(row):
         out.append(f"replaces unless_live must be one of {'|'.join(LIVE_CHECKS)}")
     if "panes" in row and not isinstance(row["panes"], bool):
         out.append("replaces panes must be true or false")
-    unknown = set(row) - {"match", "writes", "use", "where", "unless", "unless_live", "panes", "why"}
+    if "inline" in row and row["inline"] is not True:
+        out.append("replaces inline must be true, or left out")
+    unknown = set(row) - {"match", "writes", "use", "where", "unless", "unless_live", "panes", "inline", "why"}
     if unknown:
         out.append(f"replaces row has unknown keys: {', '.join(sorted(unknown))}")
     return out
@@ -256,25 +262,26 @@ def load_rules(root=None):
 _BP = None
 
 
-def _parse(cmd, keep_words, panes=False):
+def _parse(cmd, keep_words, panes=False, inline=False):
     """block-poll's strict parse of cmd plus each $(...) or backtick body in it."""
-    texts = _BP.code_texts(cmd, True, keep_words, panes)
+    texts = _BP.code_texts(cmd, True, keep_words, panes, inline)
     # Inside single quotes `...` and $(...) are literal (a commit message, a PR body), so only
     # substitutions outside them run. Single-quoted spans are blanked to find the bodies, and the
     # bodies are cut from the original, so a quoted word inside one is still there to read.
     blanked = re.sub(r"'[^']*'", lambda m: "'" + " " * (len(m.group()) - 2) + "'", cmd)
     for m in re.finditer(r"\$\(([^()]*)\)|`([^`]*)`", blanked):
         g = 1 if m.group(1) is not None else 2
-        texts += _BP.code_texts(cmd[m.start(g):m.end(g)], True, keep_words, panes)
+        texts += _BP.code_texts(cmd[m.start(g):m.end(g)], True, keep_words, panes, inline)
     return texts
 
 
-def code_texts(cmd, keep_words=False, panes=False):
+def code_texts(cmd, keep_words=False, panes=False, inline=False):
     """The command as code, block-poll's strict parse plus each $(...) body.
 
     keep_words=True adds the same parse with each quoted plain word left bare (a quoted kill
     target is that word to the shell). The blanked parse stays too: rows written around its
     ` Q ` (a quoted gh api endpoint, FILES='x.bats') keep matching, so this only adds matches.
+    inline=True returns only the parse with each payload in its place, for a row's `inline`.
     """
     global _BP
     if _BP is None:
@@ -282,6 +289,8 @@ def code_texts(cmd, keep_words=False, panes=False):
     cmd = _BP.strip_heredocs(cmd)
     # A backslash-newline outside quotes is one command line to the shell, and so to a row.
     cmd = cmd.replace("\\\n", " ")
+    if inline:
+        return _parse(cmd, keep_words, panes, True)
     texts = _parse(cmd, False, panes)
     if keep_words:
         texts += [t for t in _parse(cmd, True, panes) if t not in texts]
@@ -342,13 +351,15 @@ def matches(cmd, cwd, rules, live=False):
     pane_texts = texts + [t for t in code_texts(cmd, True, True) if t not in texts] if any(r.get("panes") for r in rules) else texts
     wants_files = any(r.get("writes") for r in rules) and (">" in cmd or "tee" in cmd)
     files = shell_outputs(cmd, cwd) if wants_files else []
+    # an inline row reads the parse with each payload in its place, with or without tmux panes
+    inlined = {p: code_texts(cmd, True, p, True) for p in {bool(r.get("panes")) for r in rules if r.get("inline")}}
     hit = []
     for r in rules:
         if r["_where"] and not r["_where"].search(cwd or ""):
             continue
         seen = pane_texts if r.get("panes") else texts
         if r["_match"]:
-            if not any(r["_match"].search(t) for t in seen):
+            if not any(r["_match"].search(t) for t in seen + (inlined[bool(r.get("panes"))] if r.get("inline") else [])):
                 continue
         elif not writes_into(r["writes"], files):
             continue

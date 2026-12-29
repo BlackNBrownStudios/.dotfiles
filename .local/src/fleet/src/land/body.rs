@@ -17,6 +17,7 @@
 //! - `stamp`: the body with its one `Item: ` line.
 //! - `drop_scratch`: deletes each ~/.cache copy of the merged body, saying what went.
 //! - `is_cmd`: whether a step is one shell command line, not prose (deploy_steps).
+//! - `deploy_cmds`: every `After deploy:` step is one command line (the deploy-cmd gate), so each runs as a job.
 //!
 //! Why each piece is here:
 //! - Only the review gate enforced a body line before; Subtract First ("the PR body names what went, or
@@ -39,8 +40,6 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use agent_core::{priority, sheet_rows};
-
-use super::plumb::lastline;
 
 const REVIEW_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 /// A what or a why that says nothing.
@@ -204,14 +203,7 @@ pub fn not_gone<'a>(names: &'a [String], diff: &str, tree: &str) -> Vec<&'a str>
 }
 
 pub(crate) fn git(args: &[&str]) -> Result<String, String> {
-    let fail = |why: &str| format!("git {}: {why}", args.join(" "));
-    let out = crate::output(Command::new("git").args(args).stdin(Stdio::null()))
-        .map_err(|e| fail(&e.to_string()))?;
-    let err = String::from_utf8_lossy(&out.stderr);
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-        .ok_or_else(|| fail(lastline(&err)))
+    super::gate::ctx::git(args).map_err(|why| format!("git {}: {why}", args.join(" ")))
 }
 
 /// The extensions of a code file.
@@ -458,11 +450,12 @@ fn at_hold(step: &str) -> Option<(String, &str)> {
     (!rest.is_empty()).then_some((at, rest))
 }
 
-/// Words that make a step prose, not a command line.
-const PROSE: [&str; 29] = [
-    "the", "a", "an", "and", "then", "shows", "show", "confirm", "confirms", "lists", "returns",
-    "during", "against", "once", "should", "is", "are", "its", "every", "when", "after", "before",
-    "until", "reads", "prints", "check", "verify", "it", "no",
+/// Words that make a step prose, not a command line. None is a subcommand a CLI takes (`flux check`, `git show`,
+/// `cosign verify` are commands): since the deploy-cmd gate refuses a prose step, a word here refuses a merge.
+const PROSE: [&str; 26] = [
+    "the", "a", "an", "and", "then", "shows", "confirm", "confirms", "lists", "returns", "during",
+    "against", "once", "should", "is", "are", "its", "every", "when", "after", "before", "until",
+    "reads", "prints", "it", "no",
 ];
 
 /// STEP is one shell command line, not prose: it parses as bash, its first word after any NAME=VALUE is a
@@ -470,6 +463,11 @@ const PROSE: [&str; 29] = [
 /// clause (a trailing , : or . on a word with no /). A miss stays a session, which runs anything; a false
 /// hit would run a sentence as shell. Of 398 past steps 211 read as commands, every one a command.
 pub fn is_cmd(step: &str) -> bool {
+    not_cmd(step).is_none()
+}
+
+/// Why STEP is no command line (is_cmd), None when it is one.
+fn not_cmd(step: &str) -> Option<String> {
     let bare = bare_words(step);
     let words: Vec<&str> = bare.split_whitespace().collect();
     let first = words.iter().find(|w| !assigns(w)).copied().unwrap_or("");
@@ -477,15 +475,48 @@ pub fn is_cmd(step: &str) -> bool {
         let clause = w.ends_with([',', ':', '.']) && !w.contains('/') && *w != ".." && *w != ".";
         PROSE.contains(w) || clause
     };
-    !step.contains(['`', '\n'])
-        && !first.is_empty()
-        && !words.iter().any(prose)
-        && runs(step, first)
+    if step.contains(['`', '\n']) {
+        return Some("it has a backtick".into());
+    }
+    if first.is_empty() {
+        return Some("it names no program".into());
+    }
+    if let Some(w) = words.iter().find(|w| prose(w)) {
+        return Some(format!(
+            "'{w}' reads as prose (quote it if the command needs it)"
+        ));
+    }
+    (!runs(step, first)).then(|| format!("it does not parse as bash, or '{first}' is no program on this host's PATH (name a repo script by its path)"))
 }
 
-/// STEP parses as bash and FIRST is a program on PATH or a builtin, one bash asked both.
+/// Each `After deploy:` step of BODY is one command line, so it runs as a deploy-step job and never takes a session
+/// slot; Ok with how many there are, else the line the gate fails on. Why: on 2026-12-29 every oneshot after-deploy
+/// item in the queue was a prose step (a session each, one holding a lab slot for a fleet-worker play), which the epic
+/// ar-10179 says never waits on a session slot (ar-12004).
+pub fn deploy_cmds(body: &str) -> Result<usize, String> {
+    let steps = steps(body);
+    let bad: Vec<String> = steps
+        .iter()
+        .filter_map(|s| {
+            let step = s.rsplit('\x1f').next().unwrap_or("");
+            not_cmd(step).map(|why| format!("\"After deploy: {step}\": {why}"))
+        })
+        .collect();
+    if bad.is_empty() {
+        return Ok(steps.len());
+    }
+    Err(format!(
+        "{}. Each After deploy: line is one shell command that exits non-zero when the change is not live (a check: \
+         `kubectl get ... -o json | jq -e '<test>'`), run as a job with no session; a step no command can \
+         check is a board row of its own, not this line",
+        bad.join("; ")
+    ))
+}
+
+/// STEP parses as bash and FIRST is a program on PATH or a builtin, one bash asked both. A FIRST with a `/` is a script
+/// of the repo's own checkout on the tools host, where deploy-step runs it, so only the parse is asked.
 fn runs(step: &str, first: &str) -> bool {
-    const ASK: &str = "bash -n -c \"$1\" 2>/dev/null && case $(type -t -- \"$2\") in file | builtin) ;; *) exit 1 ;; esac";
+    const ASK: &str = "bash -n -c \"$1\" 2>/dev/null && case $2 in */*) exit 0 ;; esac && case $(type -t -- \"$2\") in file | builtin) ;; *) exit 1 ;; esac";
     let mut ask = Command::new("bash");
     crate::output(ask.args(["-c", ASK, "_", step, first]).stdin(Stdio::null()))
         .is_ok_and(|o| o.status.success())
@@ -800,6 +831,8 @@ mod tests {
             "FOO=1 ls -la | grep -c ok",
             "ls \"the a\" 'is it' # check it",
             "cd .. && ls ./x.",
+            "git show HEAD",
+            "scripts/no-such-check-12004.sh --live",
         ] {
             assert!(is_cmd(s), "{s:?}");
         }
@@ -816,7 +849,31 @@ mod tests {
             assert!(!is_cmd(s), "{s:?}");
         }
         assert_eq!(bare_words("a \"b \\\" c\" d 'e f"), "a  d ");
+        assert!(not_cmd("ls the dir")
+            .unwrap()
+            .contains("'the' reads as prose"));
         assert_eq!(bare_words("a#b 'x # y' # c"), "a#b  ");
+    }
+
+    #[test]
+    fn deploy_cmds_takes_command_steps_and_names_each_prose_one() {
+        assert_eq!(
+            deploy_cmds("x\nAfter deploy: true\nAfter deploy: at:09:30 ls -la\n"),
+            Ok(2)
+        );
+        assert_eq!(deploy_cmds("no steps\nAfter deploy: none\n"), Ok(0));
+        let e = deploy_cmds("After deploy: true\nAfter deploy: confirm the alert resolves\n```\nAfter deploy: in a fence\n```\n")
+            .unwrap_err();
+        assert!(
+            e.starts_with("\"After deploy: confirm the alert resolves\": 'confirm' reads as prose"),
+            "{e}"
+        );
+        assert!(
+            !e.contains("in a fence") && !e.contains("After deploy: true\""),
+            "{e}"
+        );
+        let e = deploy_cmds("After deploy: run `ls`\n").unwrap_err();
+        assert!(e.contains("it has a backtick"), "{e}");
     }
 
     #[test]

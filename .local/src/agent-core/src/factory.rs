@@ -34,6 +34,7 @@ pub const GATES: &[&str] = &[
     "quarantine",
     "shape",
     "subtract",
+    "deploy-cmd",
     "dups",
     CHECKS,
     "overlay",

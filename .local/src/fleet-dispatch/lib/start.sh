@@ -347,7 +347,8 @@ start_worker_checks() {
   ! host_lacks_clone "$host" "$cwd" || lacks=1
   dispatch_store start-host-checks --host "$host" --harness "$harness" --cwd "$cwd" --hjson "$hjson" --harnesses "$HARNESSES" \
     --codex-sessions "$CODEX_SESSIONS" ${lacks:+--lacks 1} -- "$item" <<<"$it" || return 2
-  [ "$origin" != hand ] || start_hand_host_check || return 2
+  # A round judged this host as it placed the item (START_VERDICT, set even when empty); any other start is checked here.
+  [ -n "${START_VERDICT+x}" ] || start_hand_host_check || return 2
 }
 
 # start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason, 8 when wt new found no free slot of the repo where it starts
@@ -357,8 +358,8 @@ start_fresh() {
   # A placed start's checkout is the worker's (store start-host-checks), so the lease holder needs none: razer-laptop
   # held the lease with no unity-core clone, and its items failed here for 10h (ar-4554, 2026-12-03).
   [ -n "$cwd" ] && { [ -n "$host" ] || [ -d "$cwd" ]; } || { say "start: no repo to cut a worktree from for $project (--cwd)"; return 2; }
-  origin=${START_ORIGIN:-hand}
-  [ -n "$harness" ] || harness=$(dispatch_store start-harness <<<"$it")
+  origin=$(dispatch_store start-opens --harness "$harness" --origin "${START_ORIGIN:-}" <<<"$it") || return 2
+  harness=${origin%%$'\x1f'*} origin=${origin#*$'\x1f'}
   [ -z "$host" ] || start_worker_checks || return 2
   # Here or on a worker, a needs:cluster or needs:fleet-ssh item, or one in a repo the forge bot only reads, starts only where the tools lease is, a needs:lease one only on the fleet lease holder (lease_why).
   hwhy=$(lease_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }

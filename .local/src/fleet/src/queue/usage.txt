@@ -194,7 +194,7 @@ the human at hand (caller_at_hand), an urgent oneshot and each queued phase of a
 A held add waits in queued/ on its own after: and hold tags (src/queue/hold.rs), and dispatch starts it once they
 clear; only an add that waits on a board row (--after <row-id>) is filed as its board row carrying the gate, and
 exits AQ_EX_HELD (src/queue/add.rs, writers.rs board_gates). A plan phase held on another phase goes to its row gated #after/ once
-both have rows, and a row item with no PR or branch held on an agent-hold someone holds goes to its row gated #hold/ (fleet-dispatch reap_held_rows). An item that closes ok pulls the rows
+both have rows, and a row item held on an agent-hold someone holds or on an open PR its pr: tag names goes to its row gated #hold/ or #pr/, its PR or branch kept on the item and the queued items after it taken along (fleet-dispatch reap_held_rows). An item that closes ok pulls the rows
 gated #after/<its row> at once (a pull event, src/queue/moveverbs.rs pull_after). A low one, or a machine
 filer's, waits for a dispatch pass, which starts the queue in priority order. AGENT_QUEUE_START=0 only queues, a pull included.
 Weight: heavy holds two of fleet-dispatch's run units, light one; see weight_of (src/queue/addsteps.rs).

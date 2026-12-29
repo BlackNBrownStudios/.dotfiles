@@ -256,7 +256,7 @@ test_notifications.sh
 .k8s-rc
 .ssh/config
 .ssh/README.md
-.bin/csa-firefox-auth-bridge
+.local/bin/csa-firefox-auth-bridge
 .config/agentctl/
 # fleet-pulse: GATUS_BASE names real infra, and `token` is the shared
 # bearer token for every heartbeat. Both live in the private overlay.

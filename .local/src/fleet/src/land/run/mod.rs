@@ -392,6 +392,26 @@ impl Land {
 mod tests {
     use super::*;
 
+    /// The read of the PR's body (read_body).
+    pub const BODY: &str = "pr-view";
+
+    /// The cause of a refusal; it panics on any other end.
+    pub fn refused<T>(end: Result<T, Stop>) -> String {
+        match end {
+            Err(Stop::Die(why)) => why,
+            Err(other) => panic!("not a refusal: {other:?}"),
+            Ok(_) => panic!("not refused"),
+        }
+    }
+
+    /// The step and cause of a failed step; it panics on any other end.
+    pub fn failed<T: std::fmt::Debug>(end: Result<T, Stop>) -> (&'static str, String) {
+        match end {
+            Err(Stop::Fail(step, why)) => (step, why),
+            other => panic!("not a failed step: {other:?}"),
+        }
+    }
+
     /// The pr-merge store op: the enqueue (or the direct merge) and the queue's wait.
     pub const PR_MERGE: &str = "agent-land-store pr-merge";
     /// The queue's hand-off verb.

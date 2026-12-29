@@ -23,15 +23,6 @@ fn lb(v: &[f64], x: f64) -> usize {
     v.partition_point(|&e| e < x)
 }
 
-/// The entry's `p90`: the nearest-rank 90th percentile, null over none.
-fn p90(mut v: Vec<f64>) -> Value {
-    v.sort_by(f64::total_cmp);
-    match v.len() {
-        0 => Value::Null,
-        n => Value::Num(v[(n as f64 * 0.9).ceil() as usize - 1]),
-    }
-}
-
 /// The inputs close_start reads: the time it is as of, the window's start (the lease tenure's when
 /// that is later), the tenure's start, the look-ahead after a close, and the room log's lines and
 /// the done and active items as values.
@@ -190,9 +181,9 @@ pub fn close_start(c: &CloseStart) -> Value {
             "this host has held the fleet lease only since {since}"
         ))
     } else {
-        read(p90(win(28.0).map(|g| g.1).collect()), none)
+        read(json::pct_of(win(28.0).map(|g| g.1).collect(), 90), none)
     };
-    let p7 = read(p90(week.iter().map(|g| g.1).collect()), none);
+    let p7 = read(json::pct_of(week.iter().map(|g| g.1).collect(), 90), none);
     let mut o = windows_of(p7, p28);
     o.push(("n".into(), cnt(week.len())));
     let ended = |by: End| cnt(week.iter().filter(|g| g.2 == by).count());

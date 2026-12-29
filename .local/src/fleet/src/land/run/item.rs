@@ -146,7 +146,14 @@ impl Land {
             println!("repo: not checked, this checkout has no origin");
             return Ok(());
         }
-        let Some(want) = c.nwo().filter(|w| !w.eq_ignore_ascii_case(&here)) else {
+        self.repo_is(&here)
+    }
+
+    /// own_repo's refusal of a PR outside HERE, the checkout's repo.
+    // gate: none
+    pub(super) fn repo_is(&self, here: &str) -> Gate {
+        let c = &self.c;
+        let Some(want) = c.nwo().filter(|w| !w.eq_ignore_ascii_case(here)) else {
             return Ok(());
         };
         let pr = &c.pr;
@@ -748,3 +755,9 @@ mod tests {
 
 #[cfg(test)]
 mod gates;
+#[cfg(test)]
+mod named;
+#[cfg(test)]
+mod place;
+#[cfg(test)]
+mod record;

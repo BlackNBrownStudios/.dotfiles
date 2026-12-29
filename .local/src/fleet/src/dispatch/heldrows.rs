@@ -15,6 +15,7 @@ use crate::ask::sys::Ran;
 use crate::clock;
 use crate::ere::Ere;
 use crate::json::{self, Value};
+use crate::queue::{hold, humanwork};
 use std::collections::{HashMap, HashSet};
 
 /// The hold of an item a pending ask holds, group 1 the ask's tag.
@@ -24,6 +25,10 @@ pub(super) const PENDING_ASK: &str = "^ask:([^ ]+) \\(pending\\)";
 /// check`: a pause such as a human's, or a desk a session claimed. Not a desk turn ("behind <slug>"),
 /// which starts on the next release, nor a check that failed, which reads nothing.
 const PAUSE: &str = "^hold:[A-Za-z0-9._-]+ \\(since ";
+
+/// The hold of an item a `pr:` tag holds on a PR still open, as hold.rs tag_hold prints it: the row
+/// carries it as `#pr/`. Not a validate's "which <slug> reviewed", nor a PR closed unmerged.
+const OPEN_PR: &str = "^pr:[^ ]+#[0-9]+ not merged$";
 
 /// Whether the item's `after:` names the slug.
 pub(super) fn follows(it: &Value, slug: &str) -> bool {
@@ -50,7 +55,7 @@ pub fn held_queued(cut: i64) -> Vec<String> {
 const AT_NEAR_H: i64 = 24; // mechanism: the human's rule of 2026-12-17, the edge of "about to start"
 
 /// Every active item, brief: no rule here reads an item's task.
-fn active() -> Ran {
+pub(super) fn active() -> Ran {
     sys::queue_read(&["list", "--json", "--brief", "--state", "active"])
 }
 
@@ -62,12 +67,42 @@ fn has_pr(it: &Value) -> bool {
     has(it, &["pr", "open_pr"])
 }
 
+/// Whether a `pr:` hold names one of the item's own PRs: the return drops that gate (writers.rs
+/// tag_gate, ar-4042), so its row would start at once and the item come straight back.
+fn own_pr_hold(it: &Value, hold: &str) -> bool {
+    let tag = hold.strip_prefix("pr:").and_then(|h| h.split(' ').next());
+    let own = |r: &str| {
+        ["pr", "open_pr"].iter().any(|k| {
+            key_text(it, k)
+                .split([' ', ','])
+                .any(|o| o.eq_ignore_ascii_case(r))
+        })
+    };
+    tag.is_some_and(own)
+}
+
 /// Whether the hold is a gate that never clears on the item's own row (`row`, empty for none).
 fn dead_own_gate(row: &str, hold: &str) -> bool {
     let own = row.rsplit(':').next().unwrap_or("");
     !own.is_empty()
         && hold.starts_with(&format!("takes {own}, whose gate #"))
         && hold.contains(" never clears: ")
+}
+
+/// Whether a pending ask's item has a board row its return goes back to: its own, the one it came
+/// from, or the new one the return behind that ask files (hold::files_row_kind, ar-12008) on a project
+/// `boarded` names. Any other waits queued on the ask (askhome queue_on_ask).
+pub(super) fn row_home(it: &Value, boarded: &dyn Fn(&str) -> bool) -> bool {
+    let from = key_text(it, "from");
+    has(it, &["row"])
+        || from.starts_with("board:")
+        || (hold::files_row_kind(&from, true) && boarded(&key_text(it, "project")))
+}
+
+/// Whether a project's rows go on a lab sheet, read from the project map once per call of `boards`.
+pub(super) fn boards() -> impl Fn(&str) -> bool {
+    let reg = project_map::Registry::from_path(&sys::map_path());
+    move |p| reg.as_ref().is_some_and(|r| humanwork::boarded(r, p))
 }
 
 /// A queued item a board row can stand in for: it has a row (its PR, branch or salvage stay on the
@@ -97,11 +132,19 @@ pub struct Queue<'a> {
     takes: Ere,
     rbw: Ere,
     pause: Ere,
+    pr: Ere,
     ask: Ere,
+    /// The projects of the queued items whose rows go on a lab sheet (row_home).
+    boarded: HashSet<String>,
 }
 
 impl<'a> Queue<'a> {
     pub fn of(active: &'a [Value], now: i64) -> Queue<'a> {
+        Self::with(active, now, &boards())
+    }
+
+    /// `of`, with `boarded` saying which projects have a lab sheet.
+    fn with(active: &'a [Value], now: i64, boarded: &dyn Fn(&str) -> bool) -> Queue<'a> {
         let mut named = HashMap::new();
         for row in active.iter().map(|it| key_text(it, "row")) {
             *named.entry(row).or_insert(0) += 1;
@@ -123,7 +166,13 @@ impl<'a> Queue<'a> {
             takes: Ere::new("^takes [^ ,]+, whose gate #[^ ]+ waits: (.+)$"),
             rbw: Ere::new("^rbw[: ][^ ]+ \\(not in rbw yet\\)$"),
             pause: Ere::new(PAUSE),
+            pr: Ere::new(OPEN_PR),
             ask: Ere::new(PENDING_ASK),
+            boarded: active
+                .iter()
+                .map(|it| key_text(it, "project"))
+                .filter(|p| boarded(p))
+                .collect(),
         }
     }
 
@@ -135,8 +184,9 @@ impl<'a> Queue<'a> {
 
     /// Why the item's row can carry its hold, None when it cannot:
     /// - after items that are each live with a row and no PR: the row waits gated `#after/<their
-    ///   rows>`. One after an item with a PR stays queued: as a plan phase its gate would read clear
-    ///   stacked, promote would queue it and the next pass return it again;
+    ///   rows>`. One after an item with a PR stays queued here (ar-10196) unless its leader goes back
+    ///   too (carried): a leader's open row keeps `#after/` pending whatever PR it has (gate.rs
+    ///   after_line, ar-10426);
     /// - an `at:` more than AT_NEAR_H out;
     /// - a gate a row already carries (hold.rs taken_wait), unless it is one that would keep the item
     ///   queued as its own tag (row_gate). One that `never clears` counts only on
@@ -145,10 +195,12 @@ impl<'a> Queue<'a> {
     /// - an rbw entry the human has not added. A listing that could not be read is no such hold, so a
     ///   locked rbw moves nothing;
     /// - an agent-hold someone holds (PAUSE): the return writes `#hold/<res>` on the row, and the
-    ///   board queues it again once the hold lifts.
+    ///   board queues it again once the hold lifts;
+    /// - a `pr:` tag on a PR still open (OPEN_PR) that is not its own (own_pr_hold): the row waits
+    ///   gated `#pr/`.
     fn returnable(&self, it: &Value) -> Option<String> {
         let row = key_text(it, "row");
-        if !row_kind(it) || self.named.get(&row).is_some_and(|n| *n > 1) {
+        if !self.carriable(it) {
             return None;
         }
         let hold = key_text(it, "hold");
@@ -162,8 +214,58 @@ impl<'a> Queue<'a> {
             return Some(format!("held until {at}"));
         }
         let dead = dead_own_gate(&row, &hold);
-        let gate = self.row_gate(&hold) || self.rbw.is_match(&hold) || self.pause.is_match(&hold);
+        let gate = self.row_gate(&hold)
+            || self.rbw.is_match(&hold)
+            || self.pause.is_match(&hold)
+            || (self.pr.is_match(&hold) && !own_pr_hold(it, &hold));
         (dead || gate).then_some(hold)
+    }
+
+    /// Whether every queued item a return of `slug` takes along (each `after:` it, transitively) may go
+    /// back to its own row (carriable) with every wait it has on that chain, so none is left dead behind
+    /// it (ar-8774), none gets a new row, none's row is un-started under another item, and none loses a
+    /// wait on an item outside it (ar-12003: ar-10968 sat on its ask while a phase with its own row
+    /// waited after it alone).
+    pub(super) fn followers_carried(&self, slug: &str) -> bool {
+        let mut chain: HashSet<String> = HashSet::from([slug.to_string()]);
+        let mut taken: Vec<&Value> = Vec::new();
+        loop {
+            let next: Vec<&Value> = self
+                .queued
+                .iter()
+                .copied()
+                .filter(|q| !chain.contains(&key_text(q, "slug")))
+                .filter(|q| chain.iter().any(|s| follows(q, s)))
+                .collect();
+            if next.is_empty() {
+                break;
+            }
+            chain.extend(next.iter().map(|q| key_text(q, "slug")));
+            taken.extend(next);
+        }
+        taken.iter().all(|q| {
+            let after = key_text(q, "after");
+            let mut deps = after.split([' ', ',']).filter(|d| !d.is_empty());
+            self.carriable(q) && deps.all(|d| chain.contains(d))
+        })
+    }
+
+    /// Whether a return may send the item to a row: row_kind, and no other live item names its row.
+    fn carriable(&self, it: &Value) -> bool {
+        let row = key_text(it, "row");
+        row_kind(it) && self.named.get(&row).is_none_or(|n| *n <= 1)
+    }
+
+    /// A queued item outside `with` that waits after items all in it: the return of those takes it
+    /// along, gated `#after/` on their rows (returnchain), so it never keeps them queued.
+    fn carried(&self, with: &HashSet<String>) -> Option<(&'a Value, String)> {
+        self.queued.iter().copied().find_map(|q| {
+            let deps = self.deps(&key_text(q, "hold"))?;
+            let along = !with.contains(&key_text(q, "slug"))
+                && self.carriable(q)
+                && deps.iter().all(|d| with.contains(d));
+            along.then(|| (q, format!("waits after {}", deps.join(" "))))
+        })
     }
 
     /// Whether the hold is a row's waiting gate that lasts: not an `at` within AT_NEAR_H, nor an rbw
@@ -183,17 +285,33 @@ impl<'a> Queue<'a> {
             .any(|q| !with.contains(&key_text(q, "slug")) && follows(q, slug))
     }
 
-    /// Each item the reap step returns with why: the returnable ones no item outside them follows.
+    /// Each item the reap step returns with why: the returnable ones and the followers their return
+    /// carries (carried), less any an item outside them follows, and any carried one whose leader that
+    /// drops (ar-12003: a paused phase stayed queued while the next phase waited after it).
     fn returned(&self) -> Vec<(&'a Value, String)> {
+        let slugs = |kept: &[(&Value, String)]| -> HashSet<String> {
+            kept.iter().map(|(it, _)| key_text(it, "slug")).collect()
+        };
         let mut kept: Vec<(&Value, String)> = self
             .queued
             .iter()
             .filter_map(|it| Some((*it, self.returnable(it)?)))
             .collect();
+        let own: HashSet<String> = slugs(&kept);
+        while let Some(more) = self.carried(&slugs(&kept)) {
+            kept.push(more);
+        }
         loop {
-            let with: HashSet<String> = kept.iter().map(|(it, _)| key_text(it, "slug")).collect();
+            let with = slugs(&kept);
             let before = kept.len();
-            kept.retain(|(it, _)| !self.followed(&key_text(it, "slug"), &with));
+            kept.retain(|(it, _)| {
+                let slug = key_text(it, "slug");
+                let led = own.contains(&slug)
+                    || self
+                        .deps(&key_text(it, "hold"))
+                        .is_some_and(|d| d.iter().all(|d| with.contains(d)));
+                led && !self.followed(&slug, &with)
+            });
             if kept.len() == before {
                 return kept;
             }
@@ -215,12 +333,11 @@ impl<'a> Queue<'a> {
             .collect()
     }
 
-    /// Held on a pending ask its row can carry, which `reap_ask_held` returns. Any other item waits
-    /// queued on its ask by design (settle_item, ar-10131).
+    /// Held on a pending ask its row, old or filed by the return, can carry, which `reap_ask_held` returns.
     fn ask_carried(&self, it: &Value) -> bool {
         self.ask.is_match(&key_text(it, "hold"))
-            && (has(it, &["row"]) || key_text(it, "from").starts_with("board:"))
-            && !self.followed(&key_text(it, "slug"), &HashSet::new())
+            && row_home(it, &|p| self.boarded.contains(p))
+            && self.followers_carried(&key_text(it, "slug"))
     }
 
     /// Every queued item a reap step returns to its row.
@@ -331,13 +448,18 @@ mod tests {
         v
     }
 
+    /// Every project has a lab sheet but `nosheet`.
+    fn q(items: &[Value]) -> Queue<'_> {
+        Queue::with(items, 0, &|p| p != "nosheet")
+    }
+
     fn roots(items: &[Value]) -> Vec<String> {
-        let roots = Queue::of(items, 0).roots();
+        let roots = q(items).roots();
         roots.into_iter().map(|(slug, _)| slug).collect()
     }
 
     fn held(items: &[Value]) -> Vec<String> {
-        let held = Queue::of(items, 0).held();
+        let held = q(items).held();
         held.into_iter().map(|it| key_text(it, "slug")).collect()
     }
 
@@ -462,6 +584,55 @@ mod tests {
         assert!(held(&stacked).is_empty());
     }
 
+    /// ar-12003: a `pr:` hold and a phase a follower its return carries kept queued were gated items
+    /// left queued after ar-11992.
+    #[test]
+    fn an_open_pr_and_a_followed_pause_return() {
+        let pause = "hold:ar-8003-rewrites (since 2026-12-28T15:54:28-0800 by x: paused)";
+        let items = [
+            it("pr", "pr:o/r#7109 not merged", "{}"),
+            it("lead", pause, r##"{"open_pr":"o/r#1"}"##),
+            it("next", "after lead", r#"{"after":"lead","row":"ar:n"}"#),
+            it("then", "after next", r#"{"after":"next","row":"ar:t"}"#),
+            // none of these: a validate's review, a PR closed unmerged, an item with no row that no
+            // return files one for (a red's on an ask, ar-12008; anything on a pause)
+            it("review", "pr:o/r#7 not merged, which v7 reviewed", "{}"),
+            it(
+                "closed",
+                "pr:o/r#8 closed unmerged, never releases: drop the item or set its tags without it",
+                "{}",
+            ),
+            it("red", "ask:k=a+b (pending)", r#"{"row":"","from":"auto:red"}"#),
+            it("session", pause, r#"{"row":"","from":"session"}"#),
+            // a gate on its own PR, which the return drops (ar-4042), so its row would start at once
+            it("own", "pr:o/r#9 not merged", r##"{"pr":"o/r#9"}"##),
+        ];
+        assert_eq!(roots(&items), ["pr", "lead"]);
+        // then goes back on its own, after next, a live item with a row; next goes along with lead
+        assert_eq!(held(&items), ["pr", "lead", "then", "next"]);
+    }
+
+    #[test]
+    fn a_leader_stays_queued_while_a_follower_its_return_cannot_carry_waits_on_it() {
+        let pause = "hold:x (since 2026-12-28T15:54:28-0800 by x: paused)";
+        let items = [
+            it("lead", pause, "{}"),
+            it("next", "after lead", r#"{"after":"lead","row":""}"#),
+            it("solo", pause, r#"{"row":"ar:s"}"#),
+            it(
+                "pinned",
+                "after solo other",
+                r#"{"after":"solo other","row":"ar:p"}"#,
+            ),
+            it("other", "", r##"{"row":"ar:o","open_pr":"o/r#2"}"##),
+            // on an ask too: a follower whose row another live item works is never un-started under it
+            it("asked", "ask:k=a+b (pending)", "{}"),
+            it("busy", "after asked", r#"{"after":"asked","row":"ar:b"}"#),
+            it("resume", "", r#"{"row":"ar:b"}"#),
+        ];
+        assert_eq!(held(&items), Vec::<String>::new());
+    }
+
     #[test]
     fn an_at_hold_returns_only_past_the_near_hours() {
         let at = |secs: i64| format!("at:{}", clock::local_minute(AT_NEAR_H * 3600 + secs));
@@ -489,11 +660,33 @@ mod tests {
             it("branched", ask, r#"{"branch":"b"}"#),
             it("led", ask, "{}"),
             it("next", "after led", r#"{"after":"led","open_pr":"o/r#2"}"#),
+            // a follower with no row of its own keeps its leader queued on the ask
+            it("kept", ask, "{}"),
+            it("rowless", "after kept", r#"{"after":"kept","row":""}"#),
+            // and so does one that also waits on an item outside the chain, a wait its row would lose
+            it("also", ask, "{}"),
+            it(
+                "both",
+                "after also out",
+                r##"{"after":"also out","open_pr":"o/r#3"}"##,
+            ),
+            it("out", "", r##"{"open_pr":"o/r#4"}"##),
+            // no row, but the return behind the ask files one (ar-12008): a session's item, or an
+            // adopt or validate item; another machine filer's is its filer's to file again
+            it("session", ask, r#"{"row":"","from":"session"}"#),
+            it("adopt", ask, r#"{"row":"","from":"auto:adopt"}"#),
+            it("red", ask, r#"{"row":"","from":"auto:red"}"#),
+            // a project with no lab sheet: the return files no row, so it stays queued on the ask
+            it(
+                "nosheet",
+                ask,
+                r#"{"row":"","from":"session","project":"nosheet"}"#,
+            ),
         ];
-        // led stays while next follows it; next goes back gated after led, its PR kept on its item
+        // led goes back with next, which has its own row and keeps its PR on its item (ar-12003)
         assert_eq!(
             held(&items),
-            ["next", "asked", "board", "owned", "branched"]
+            ["next", "asked", "board", "owned", "branched", "led", "session", "adopt"]
         );
         assert_eq!(roots(&items), ["next"]);
     }

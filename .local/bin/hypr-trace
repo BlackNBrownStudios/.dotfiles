@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# hypr-trace - record Hyprland's event stream and name what fired each workspace switch.
+#
+#   hypr-trace [-t seconds] [-o file]   record until Ctrl-C (or for seconds), print the trace, and copy it to file
+#   hypr-trace off                      remove the hooks a killed run left in Hyprland
+#   hypr-trace annotate                 read stamped lines (epoch<TAB>clock<TAB>event) on stdin; record pipes through it
+#
+# A trace line is clock<TAB>event>>data, plus a third column on each `workspace>>` line naming its trigger:
+#   script <caller>     a process Hyprland started during the trace ran `hyprctl dispatch` (a bind's script)
+#   bind <chords>       a key was pressed just before; chords are the binds that target that workspace
+#   dispatch <name>     a dispatch with no named caller: a process started before the trace (a daemon), or a Lua bind
+#   window <event>      a window event just before or with it (Hyprland sends openwindow after the switch it
+#                       causes): openwindow, urgent, movewindowv2, closewindow
+#   none                none of these within the window
+#
+# Hyprland's socket2 says what changed, never why, and its log records no dispatch, so while recording
+# three hooks are installed through `hyprctl repl`, each writing a `custom>>hypr-trace>>...` line into
+# the same stream, in order:
+#   key        `hl.on("input.keyboard.key")`, on a press: only the time. No key code or name is read.
+#   dispatch   a wrapper around `hl.dispatch`, which `hyprctl dispatch` and the Lua function binds call.
+#   caller     a `hyprctl` shim put first on Hyprland's PATH (`hl.env`), so a script Hyprland starts
+#              (a bind's exec) names itself before its dispatch. A process started earlier keeps its PATH.
+# The hooks come out on exit; after a KILL run `hypr-trace off`. Built for the WoW pull to workspace 10 (hc-2377).
+
+set -uo pipefail
+export LC_NUMERIC=C # EPOCHREALTIME takes the locale's decimal point, and awk reads only "."
+
+# How close a marker must come before a switch to be its trigger. Hyprland runs a dispatch, a bind and a
+# window's focus inside the handler that caused them, so the switch lands in the same breath as its marker.
+# measured 2026-12-29 on Hyprland 0.57.2: Super+0 switched 0-1 ms after its key, a dispatch 0-2 ms after its
+# marker, an openwindow came with its switch; a script's dispatch came 3-4 ms after its caller line (hyprctl
+# starting). CALLER_MS leaves room for that start on a loaded machine. A label, never a gate: every marker is
+# printed, so a reader can judge a switch these miss.
+SAME_MS=30
+CALLER_MS=250
+
+die() { echo "hypr-trace: $*" >&2; exit 1; }
+
+hypr_dir() { echo "${XDG_RUNTIME_DIR:?}/hypr/${HYPRLAND_INSTANCE_SIGNATURE:?not in a Hyprland session}"; }
+shim_dir() { echo "${XDG_RUNTIME_DIR:?}/hypr-trace/bin"; }
+
+# The Lua that removes the hooks; safe to run when none are in.
+off_lua() {
+  cat <<'EOF'
+local t = HYPR_TRACE
+if t then
+  t.key:remove()
+  hl.dispatch = t.dispatch
+  hl.env("PATH", t.path)
+  HYPR_TRACE = nil
+end
+return "off"
+EOF
+}
+
+# on_lua <shim dir>: the Lua that installs the hooks (after removing any stale ones) and answers "on".
+on_lua() {
+  off_lua | sed '$d'
+  cat <<EOF
+local t = { dispatch = hl.dispatch, path = os.getenv("PATH") }
+local function mark(s) t.dispatch(hl.dsp.event("hypr-trace>>" .. s)) end
+t.key = hl.on("input.keyboard.key", function(...)
+  local n = select("#", ...)
+  if n > 0 and select(n, ...) == 1 then mark("key") end
+end)
+hl.dispatch = function(d, ...)
+  local name = tostring(d):match("%((.-)%)") or "?"
+  if name ~= "event" then mark("dispatch " .. name) end
+  return t.dispatch(d, ...)
+end
+hl.env("PATH", "$1:" .. t.path)
+HYPR_TRACE = t
+return "on"
+EOF
+}
+
+# write_shim <dir> <real hyprctl>: a hyprctl that names its caller before each dispatch, then runs the real one.
+write_shim() {
+  mkdir -p "$1" || die "cannot make $1"
+  cat >"$1/hyprctl" <<EOF
+#!/usr/bin/env bash
+# Written by hypr-trace while it records; \`hypr-trace off\` removes it.
+real='$2'
+if [ "\${1-}" = dispatch ]; then
+  read -r -d '' argv </proc/\$PPID/cmdline
+  caller=\$(tr '\\0' ' ' </proc/\$PPID/cmdline | sed "s|\$HOME|~|g" | tr -d '"\\\\' | tr -c '[:print:]' ' ' | cut -c1-160)
+  case "\${argv##*/}" in bash|sh|dash|zsh|python*|perl|env) caller=\${caller#* } ;; esac
+  "\$real" dispatch "hl.dsp.event(\"hypr-trace>>caller \${caller% }\")" >/dev/null 2>&1
+fi
+exec "\$real" "\$@"
+EOF
+  chmod +x "$1/hyprctl"
+}
+
+hooks_off() {
+  hyprctl repl "$(off_lua)" >/dev/null 2>&1
+  rm -rf "$(dirname "$(shim_dir)")"
+}
+
+# bind_targets: workspace<TAB>chord for each bind that switches to a workspace (focus or move-and-follow).
+bind_targets() {
+  hypr-binds 2>/dev/null | awk -F'\t' '$3 == "workspace" || $3 == "movetoworkspace" { print $4 "\t" $1 }'
+}
+
+annotate() {
+  local binds
+  binds=$(bind_targets)
+  awk -F'\t' -v same_ms="$SAME_MS" -v caller_ms="$CALLER_MS" -v binds="$binds" '
+    BEGIN {
+      n = split(binds, rows, "\n")
+      for (i = 1; i <= n; i++) if (split(rows[i], f, "\t") == 2) chords[f[1]] = (f[1] in chords ? chords[f[1]] ", " : "") f[2]
+    }
+    function ms(a, b) { return int((a - b) * 1000 + 0.5) }
+    function near(t, lim) { return t != "" && (now - t) * 1000 <= lim }
+    function bind(ws) { return "bind " (ws in chords ? chords[ws] : "(no bind targets workspace " ws ")") " (key press " ms(now, last_key) " ms before" }
+    # before(ws): the trigger the markers so far name for a switch to ws arriving now, or "".
+    function before(ws) {
+      # Only a press after any window event counts: a player holding movement keys presses one every few ms.
+      key = near(last_key, same_ms) && last_key >= last_win
+      if (key && last_key > last_dsp) return bind(ws) ")"
+      if (near(last_dsp, same_ms)) {
+        if (near(last_caller, caller_ms) && last_caller <= last_dsp) return "script " caller " (" ms(now, last_caller) " ms before)"
+        # A Lua function bind calls hl.dispatch after its key.
+        if (key) return bind(ws) ", then dispatch " dsp ")"
+        return "dispatch " dsp " (" ms(now, last_dsp) " ms before, no named caller)"
+      }
+      if (near(last_win, same_ms)) return "window " win " (" ms(now, last_win) " ms before)"
+      return ""
+    }
+    # flush(with_win): print the held switch, then what came while it was held. Hyprland sends openwindow
+    # after the switch it causes, so a window event in that time names a switch nothing named before it.
+    function flush(with_win,   i) {
+      if (ws_line == "") return
+      if (with_win != "" && (why == "" || why ~ /^window /)) why = "window " with_win " (with the switch)"
+      print ws_line "\t" (why == "" ? "none" : why)
+      for (i = 1; i <= nheld; i++) print held[i]
+      ws_line = ""; nheld = 0
+    }
+    {
+      now = $1; ev = $3
+      name = ev; sub(/>>.*/, "", name)
+      data = substr(ev, length(name) + 3)
+      is_win = name == "openwindow" || name == "urgent" || name == "movewindowv2" || name == "closewindow"
+      if (ws_line != "" && (ms(now, ws_t) > same_ms || name == "workspace")) flush("")
+      if (name == "custom" && data ~ /^hypr-trace>>/) {
+        m = substr(data, 13); out = $2 "\ttrace>>" m
+        if (m == "key") last_key = now
+        else if (m ~ /^caller /) { last_caller = now; caller = substr(m, 8) }
+        else if (m ~ /^dispatch /) { last_dsp = now; dsp = substr(m, 10) }
+      } else out = $2 "\t" ev
+      if (name == "workspace") { ws_t = now; ws_line = out; why = before(data); next }
+      if (ws_line != "") {
+        held[++nheld] = out
+        if (is_win) flush(ev)
+      } else print out
+      if (is_win) { last_win = now; win = ev }
+    }
+    END { flush("") }'
+}
+
+# stamp: prefix each line with its arrival time, as epoch seconds and as a local clock with milliseconds.
+stamp() {
+  local line t clock
+  while IFS= read -r line; do
+    t=$EPOCHREALTIME
+    printf -v clock '%(%H:%M:%S)T' "${t%.*}"
+    printf '%s\t%s.%s\t%s\n' "$t" "$clock" "${t#*.}" "$line"
+  done
+}
+
+# READ_PY <socket>: copy the event socket to stdout a line at a time, until Hyprland closes it.
+READ_PY='
+import socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.connect(sys.argv[1])
+try:
+    for line in s.makefile("rb"):
+        sys.stdout.buffer.write(line)
+        sys.stdout.flush()
+except (KeyboardInterrupt, BrokenPipeError):
+    pass
+'
+
+trace_live() {
+  local secs="" out=/dev/null sock real
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -t) secs=${2:?-t needs seconds}; shift 2 ;;
+      -o) out=${2:?-o needs a file}; shift 2 ;;
+      *) die "unknown argument: $1 (see the header of $0)" ;;
+    esac
+  done
+  sock="$(hypr_dir)/.socket2.sock"
+  [ -S "$sock" ] || die "no event socket at $sock"
+  real=$(command -v hyprctl) || die "hyprctl is not on PATH"
+  write_shim "$(shim_dir)" "$real"
+  trap hooks_off EXIT
+  trap 'exit 130' INT TERM
+  [ "$(hyprctl repl "$(on_lua "$(shim_dir)")" 2>&1)" = on ] || die "hyprctl repl did not install the hooks"
+  echo "# hypr-trace: recording${secs:+ for $secs s}; Ctrl-C stops. Scripts that dispatch:" \
+    "$(grep -lIE 'hyprctl[^|]*dispatch|\.socket\.sock' "$HOME/.local/bin/"* "$HOME/.config/hypr/scripts/"* 2>/dev/null | sed "s|$HOME|~|" | tr '\n' ' ')" >&2
+  ${secs:+timeout "$secs"} python3 -I -c "$READ_PY" "$sock" | stamp | annotate | tee "$out"
+}
+
+case "${1-}" in
+  off) hooks_off; echo "hypr-trace: hooks removed" ;;
+  annotate) annotate ;;
+  -h|--help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *) trace_live "$@" ;;
+esac
+# Rust or bash: Bash: not agent system (desktop, installer, product or personal tool) | carried by: stays | system: none
