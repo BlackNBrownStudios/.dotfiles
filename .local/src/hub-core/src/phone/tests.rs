@@ -619,7 +619,6 @@ fn the_queue_line_is_the_chain_and_says_how_long_the_oldest_waited() {
                 minutes: 37 * 60,
                 ..Default::default()
             }],
-            ..Default::default()
         }),
         ..Default::default()
     });
