@@ -190,8 +190,7 @@ pass_room() {
   room_parts=$parts
 }
 
-# serve_events -- a pass's resync of what the queue asked for (src/dispatch/events.rs), without the lock fd (9), which a session it starts would keep; a failure stops no pass.
-# The event's own server is fleet-dispatch-events.path, which runs it on the write, beside any kick round: from the kick it waited a round, 116 to 324 s (ar-11126).
+# serve_events -- a pass's resync of what the queue asked for (src/dispatch/events.rs; fleet-dispatch-events.path serves it on the write, beside any kick round, ar-11126), without the lock fd (9), which a session it starts would keep; a failure stops no pass
 serve_events() { "$SPLIT_BIN/fleet-dispatch" serve-events </dev/null 9>&- || :; }
 
 # cmd_kick -- the fast path an event runs: start what is already queued against the room, all of it at once (start_items).
