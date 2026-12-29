@@ -2,15 +2,20 @@
 //! session, so a lander started on it only waits out its landing (#6861 at position 73 of 102,
 //! 2026-12-22, ar-11443). Two readers: `fleet-dispatch store pr-queued` < item exits 0 while one waits,
 //! else 1 (merge_queue_parked, lib/adopt.sh), and the pick holds a lander item queued before its PR
-//! entered the queue (`holds`, gate `merge-queue`). A Forgejo PR, one whose forge cannot be read and a
-//! bare number are in none; a GitHub read that fails reads as queued, so one bad answer costs the item
-//! a pass, never a land try.
+//! entered the queue (`held`, gate `merge-queue`). A Forgejo PR, one whose forge cannot be read and a
+//! bare number are in none. For pr-queued a GitHub read that fails reads as queued, so one bad answer
+//! costs the item a pass, never a land try; for the pick it reads as not queued, so a forge outage never
+//! holds every lander (its lander waits on the queue itself).
 
+use super::snap::cached;
 use super::sys::{forge_pr, is_repo_ref, logline, pr_dir};
 use crate::dispatch::key_text;
 use crate::dispatch::op::{item, verdict, Ops};
 use crate::json::Value;
 use crate::land::queue::in_queue;
+use std::collections::hash_map::DefaultHasher;
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 /// The refs of the item's `pr:` that name a repo.
 fn refs(it: &Value) -> Vec<String> {
@@ -41,23 +46,57 @@ fn waits(pr: &str, project: &str) -> bool {
     })
 }
 
-/// Why the pick holds a queued lander item (`pr_owner: land`): a PR its `pr:` names is in its merge
-/// queue, or that read failed. None for any other item, one whose last landing met a conflict (GitHub
-/// cannot merge that from the queue) and one that carries the human's answer (`fix_human:`), which
-/// starts as asked.
-pub(super) fn holds(it: &Value) -> Option<String> {
-    let lander = key_text(it, "pr_owner") == "land"
+/// Whether the pick asks about the item: a queued lander (`pr_owner: land`) whose last landing met no
+/// conflict (GitHub cannot merge that from the queue) and that carries no human answer (`fix_human:`),
+/// which starts as asked.
+fn lander(it: &Value) -> bool {
+    key_text(it, "pr_owner") == "land"
         && key_text(it, "fix_human").is_empty()
-        && !key_text(it, "land_tries").ends_with(" conflict");
-    if !lander {
-        return None;
-    }
+        && !key_text(it, "land_tries").ends_with(" conflict")
+}
+
+/// The lander's first PR in its merge queue; a read that fails is logged and reads as not queued.
+fn in_its_queue(it: &Value) -> Option<String> {
     let project = key_text(it, "project");
-    refs(it).iter().find_map(|pr| match queued(pr, &project) {
-        Ok(true) => Some(format!("PR {pr} is in its merge queue")),
-        Ok(false) => None,
-        Err(why) => Some(format!("PR {pr}'s merge queue could not be read: {why}")),
+    refs(it).into_iter().find(|pr| {
+        queued(pr, &project).unwrap_or_else(|why| {
+            logline(&format!(
+                "merge-queue gate: whether {pr} is in its merge queue could not be read ({why}), so its lander may start"
+            ));
+            false
+        })
     })
+}
+
+/// The pick's `merge-queue` gate over one pass: slug -> the PR of each queued lander held for its
+/// merge queue. Each lander's PR is asked once a pass, kept in the pass scratch dir under the landers it
+/// asked about, since a pass reads the queue up to five times (runnable_read) and up to 24 landers have
+/// queued at once (2026-12-28).
+pub(super) fn held(scratch: &str, queued_items: &[Value]) -> HashMap<String, String> {
+    let landers: Vec<&Value> = queued_items.iter().filter(|it| lander(it)).collect();
+    if landers.is_empty() {
+        return HashMap::new();
+    }
+    let mut h = DefaultHasher::new();
+    for it in &landers {
+        (key_text(it, "slug"), key_text(it, "pr")).hash(&mut h);
+    }
+    let (_, text) = cached(
+        scratch,
+        "merge-queue",
+        Some(format!("{:x}", h.finish())),
+        || {
+            let rows: Vec<String> = landers
+                .iter()
+                .filter_map(|it| Some(format!("{}\t{}", key_text(it, "slug"), in_its_queue(it)?)))
+                .collect();
+            (0, rows.iter().map(|r| format!("{r}\n")).collect())
+        },
+    );
+    text.lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(slug, pr)| (slug.to_string(), pr.to_string()))
+        .collect()
 }
 
 pub(crate) const OPS: &Ops = &[("pr-queued", &[], 0, |c| {
@@ -81,14 +120,18 @@ mod tests {
 
     #[test]
     fn only_a_lander_that_can_merge_from_the_queue_is_asked_about() {
-        // Each reads no forge: a bare number names no repo, so a hold here would be a lander's read.
+        assert!(lander(
+            &parse(r#"{"pr":"o/r#7","pr_owner":"land"}"#).unwrap()
+        ));
         for free in [
             r#"{"pr":"o/r#7","pr_owner":"fix"}"#,
             r#"{"pr":"o/r#7","pr_owner":"land","land_tries":"1 abc conflict"}"#,
             r#"{"pr":"o/r#7","pr_owner":"land","fix_human":"abc land"}"#,
-            r#"{"pr":"7","pr_owner":"land"}"#,
         ] {
-            assert_eq!(holds(&parse(free).unwrap()), None, "{free}");
+            assert!(!lander(&parse(free).unwrap()), "{free}");
         }
+        // A bare number names no repo, so no forge is read and nothing is held.
+        let bare = [parse(r#"{"slug":"a","pr":"7","pr_owner":"land"}"#).unwrap()];
+        assert!(held("", &bare).is_empty());
     }
 }

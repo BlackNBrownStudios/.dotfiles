@@ -549,7 +549,7 @@ pub(super) struct Runnable {
 /// holds, and of several queued ones naming one path all but the first in queue order (the start
 /// order), since 9 dispatch fixes ran at once on 2026-12-14. One with work in flight is never held,
 /// nor a red, so work that waits on its fix is never stuck behind it. Held on gate `merge-queue`: one
-/// `queued_pr` gives a reason for (queued::holds). A job is no session: it takes
+/// `queued_pr` names a PR in its merge queue for (queued::held). A job is no session: it takes
 /// no run unit, start_jobs starts it, and neither list has it.
 pub(super) fn split(
     queued: &[Value],
@@ -601,7 +601,7 @@ pub(super) fn split(
 }
 
 /// The gates ahead of the file locks, as `held:` fields: `live` while a session of the item's own is live,
-/// else `merge-queue` when `queued_pr` gives a reason. `say` is the clause held_mark logs.
+/// else `merge-queue` when `queued_pr` names its PR in its merge queue. `say` is the clause held_mark logs.
 fn run_held(
     it: &Value,
     live: &HashSet<String>,
@@ -611,8 +611,9 @@ fn run_held(
     let (gate, by, say) = match sid {
         Some(sid) => ("live", sid.clone(), format!("session {sid} is still live")),
         None => {
-            let why = queued_pr(it)?;
-            ("merge-queue", why.clone(), why)
+            let pr = queued_pr(it)?;
+            let say = format!("PR {pr} is in its merge queue");
+            ("merge-queue", pr, say)
         }
     };
     Some(vec![
@@ -623,7 +624,7 @@ fn run_held(
 }
 
 /// `split` over what this machine reads now: the active items' locks and its live Claude sessions, with
-/// `queued_pr` as the merge-queue gate (a pass's pick asks the forge, `queued::holds`; a count such as stats
+/// `queued_pr` as the merge-queue gate (a pass's pick reads queued::held, once a pass; a count such as stats
 /// passes one that holds nothing, so a poll makes no forge call). A failed read is refused, never taken for none live.
 pub(super) fn read(
     queued: &[Value],
@@ -647,12 +648,16 @@ fn runnable_op(c: &Call) -> Result<i32, String> {
         return lines(held.iter().map(|(s, k)| format!("{s}\t{k}")).collect());
     }
     let queued = json::slurp(&c.stdin_text()?, "stdin")?;
-    pick(want, &queued, &active)
+    pick(want, &queued, &active, "")
 }
 
 /// The rows of `want` (kept or held) over this machine's reads: rc 1 and a stderr line when they do not read.
-fn pick(want: &str, queued: &[Value], active: &[Value]) -> Result<i32, String> {
-    let r = match read(queued, active, super::queued::holds) {
+/// `scratch` is the pass's dir, where the merge-queue gate keeps its one read.
+fn pick(want: &str, queued: &[Value], active: &[Value], scratch: &str) -> Result<i32, String> {
+    let in_queue = super::queued::held(scratch, queued);
+    let r = match read(queued, active, |it| {
+        in_queue.get(&it.at("slug").text()).cloned()
+    }) {
         Ok(r) => r,
         Err(why) => {
             say(sys::TOOL, &why);
@@ -699,7 +704,7 @@ fn pass_queue_op(c: &Call) -> Result<i32, String> {
         );
         return Ok(1);
     };
-    pick(want, &queued, &active)
+    pick(want, &queued, &active, c.flag("--scratch").unwrap_or(""))
 }
 
 pub(crate) const OPS: &Ops = &[
@@ -829,7 +834,7 @@ mod tests {
             &q,
             &[("z".into(), "p:x/held.sh".into())],
             &HashSet::from(["s1".to_string()]),
-            |it| (it.at("slug").text() == "i").then(|| "PR o/r#7 is in its merge queue".into()),
+            |it| (it.at("slug").text() == "i").then(|| "o/r#7".into()),
         );
         let slugs = |v: &[Value]| v.iter().map(|i| i.at("slug").text()).collect::<String>();
         assert_eq!(
@@ -845,7 +850,7 @@ mod tests {
                 r#"{"gate":"files","by":"a","lock":"p:x/a.sh"}"#,
                 r#"{"gate":"files","by":"z","lock":"p:x/held.sh"}"#,
                 r#"{"gate":"live","by":"s1","say":"session s1 is still live"}"#,
-                r#"{"gate":"merge-queue","by":"PR o/r#7 is in its merge queue","say":"PR o/r#7 is in its merge queue"}"#,
+                r#"{"gate":"merge-queue","by":"o/r#7","say":"PR o/r#7 is in its merge queue"}"#,
             ]
         );
     }
