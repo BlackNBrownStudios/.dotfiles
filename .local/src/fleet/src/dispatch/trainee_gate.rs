@@ -723,12 +723,11 @@ mod tests {
             &["add", "-A"],
             &["commit", "-qm", "base"],
         ] {
-            let ok = std::process::Command::new("git")
-                .args(["-C", &r, "-c", "user.name=t", "-c", "user.email=t@t"])
+            let mut git = std::process::Command::new("git");
+            git.args(["-C", &r, "-c", "user.name=t", "-c", "user.email=t@t"])
                 .args(["-c", "commit.gpgsign=false"])
-                .args(a)
-                .status()
-                .is_ok_and(|s| s.success());
+                .args(a);
+            let ok = crate::status(&mut git).is_ok_and(|s| s.success());
             assert!(ok, "git {a:?}");
         }
         r
