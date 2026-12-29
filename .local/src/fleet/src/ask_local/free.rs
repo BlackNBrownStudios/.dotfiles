@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 pub const ROUTE: &str = "gateway-free";
 const RPM: usize = 14; // mechanism: the gateway route's own rpm, not an operator choice
 const TPM: u64 = 7000; // mechanism: the route's 8000 tpm less headroom
-const DAY_TOKENS: u64 = 100_000;
-const DAY_S: i64 = 86_400;
+const DAY_TOKENS: u64 = 100_000; // mechanism: half the route's 200K a day, so fleet trials keep the rest
+const DAY_S: i64 = 86_400; // mechanism: the route's day window
 const MINUTE_S: i64 = 60; // mechanism: the route's rate window is one minute
 
 /// `ASK_LOCAL_FREE_LEDGER`, else `${XDG_STATE_HOME:-~/.local/state}/ask-local/free-ledger`.
