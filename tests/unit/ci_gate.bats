@@ -177,19 +177,61 @@ print(next(s for s in steps if s.get("name") == "The shard'"'"'s files")["run"])
   git init -q "$BATS_TEST_TMPDIR/r" && cd "$BATS_TEST_TMPDIR/r"
   git config user.email t@t && git config user.name t
   mkdir -p tests/unit/sub tests/integ
+  # tests/pins.txt: lib/x.sh changes, so its pinned dir and integ file run; lib/y.sh does not, so unit/quiet does not.
+  mkdir -p tests/unit/pinned lib
   printf '# why\nunit/broad.bats   # reads the tree\ninteg/tree.bats\n' >tests/broad.txt
-  for s in unit/broad unit/sub/edited unit/gone unit/quiet integ/tree; do echo 1 >"tests/$s.bats"; done
+  printf '# why\nlib/x.sh  unit/pinned/ integ/pin.bats   # pins its calls\nlib/y.sh  unit/quiet.bats\n' >tests/pins.txt
+  for s in unit/broad unit/sub/edited unit/gone unit/quiet unit/pinned/a integ/tree integ/pin; do echo 1 >"tests/$s.bats"; done
+  echo 1 >lib/x.sh && echo 1 >lib/y.sh
   git add -A && git commit -qm base
-  echo 2 >tests/unit/sub/edited.bats && git rm -q tests/unit/gone.bats && git commit -qam change
+  echo 2 >tests/unit/sub/edited.bats && echo 2 >lib/x.sh && git rm -q tests/unit/gone.bats && git commit -qam change
   # Its unit files are dealt over two jobs: one ran the 55 slow files #7109 edits past its 10-minute guard, no test red.
   run shard_files pull_request 'unit 1/2'
   assert_success
-  assert_output unit/broad.bats
+  assert_output "unit/broad.bats"$'\n'"unit/sub/edited.bats"
   run shard_files pull_request 'unit 2/2'
   assert_success
-  assert_output unit/sub/edited.bats
+  assert_output unit/pinned/a.bats
   run shard_files pull_request 'integ 1/1'
-  assert_output integ/tree.bats
+  assert_output "integ/pin.bats"$'\n'"integ/tree.bats"
+}
+
+# A pin that names a path or a test that is gone runs nothing and says nothing, so each must exist (ar-11991).
+@test "every tests/pins.txt path and target exists" {
+  local path t bad=''
+  cd "$BATS_TEST_DIRNAME/../.."
+  while read -r path rest; do
+    [ -n "$path" ] || continue
+    git ls-files --error-unmatch -- "$path" >/dev/null 2>&1 || bad+=" path:$path"
+    [ -n "$rest" ] || bad+=" no-target:$path"
+    for t in $rest; do
+      case $t in
+        */) [ -n "$(git ls-files -- "tests/${t}*.bats")" ] || bad+=" dir:$t" ;;
+        *) [ -f "tests/$t" ] || bad+=" file:$t" ;;
+      esac
+    done
+  done < <(sed 's/[[:space:]]*#.*//' tests/pins.txt)
+  [ -z "$bad" ] || fail "stale pins:$bad"
+}
+
+# A new test that names a pinned path (sources forge-pr.sh, runs forge-pr) and is not pinned to it would run
+# only in the merge queue, as agent_land did for #7249 (ar-11991): every fast-tier file naming a pinned
+# path's basename as a word in its code is one of its targets. A test that reaches it only through a helper is listed by hand.
+@test "every fast-tier file that names a pinned path is pinned to it" {
+  local path rest t f re missing=''
+  cd "$BATS_TEST_DIRNAME/../.."
+  while read -r path rest; do
+    [ -n "$path" ] || continue
+    re="^[^#]*(^|[^A-Za-z0-9._-])$(sed 's/[.]/[.]/g' <<<"${path##*/}")(\$|[^A-Za-z0-9._-])"
+    while read -r f; do
+      [ -n "$f" ] || continue
+      for t in $rest; do
+        case "${f#tests/}" in "$t" | "$t"*) continue 2 ;; esac
+      done
+      missing+=" $path:$f"
+    done < <(git grep -lE "$re" -- 'tests/unit/*.bats' 'tests/integ/*.bats')
+  done < <(sed 's/[[:space:]]*#.*//' tests/pins.txt)
+  [ -z "$missing" ] || fail "fast-tier files that name a pinned path, not in tests/pins.txt:$missing"
 }
 
 # rust_parts <wf> <event>: what each part of the rust job does on <event>, one a line: "<part>: <what its Rust gate

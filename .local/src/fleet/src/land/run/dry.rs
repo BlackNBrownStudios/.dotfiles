@@ -92,6 +92,7 @@ impl Land {
 
     fn dry_values(&self) -> HashMap<&'static str, String> {
         let (c, k) = (&self.c, &self.k);
+        let ov = overlay::Conf::from_env(c);
         let sup = match self.sup.as_str() {
             "" => String::new(),
             sup => format!(", or replace closed #{sup} (--supersedes: #{sup} is the item's and opened before #{} merged; the record drops it from the item's pr:)", c.pr),
@@ -114,10 +115,10 @@ impl Land {
             ("queued", k.queued_poll.to_string()),
             ("outagewait", k.outage_wait.to_string()),
             ("trailer", base::TRAILER.into()),
-            ("ovrepo", overlay::repo()),
+            ("ovrepo", ov.repo),
             ("ovflow", overlay::WORKFLOW.into()),
-            ("ovpriv", overlay::private(c)),
-            ("ovfetch", overlay::fetch_timeout()),
+            ("ovpriv", ov.private),
+            ("ovfetch", ov.fetch_timeout),
             ("share", c.review_share.clone()),
             ("queuepoll", k.queue_poll.to_string()),
             ("redwait", k.red_main_wait.to_string()),

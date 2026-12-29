@@ -1427,7 +1427,7 @@ EOF
   cat >"$SANDBOX/bin/git" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
-  'show '*:.github/workflows/queue-doc.yml) echo 'run: bats public/tests/unit/hold.bats'; exit 0 ;;
+  *'show '*:.github/workflows/queue-doc.yml) echo 'run: bats public/tests/unit/hold.bats'; exit 0 ;;   # read as git -C <checkout> show
   'clone '*/pub) mkdir -p "${*: -1}/tests/unit" && cp "$SANDBOX/hold.suite" "${*: -1}/tests/unit/hold.bats" ;;
 esac
 exec "$SANDBOX/bin/git.stub" "$@"
