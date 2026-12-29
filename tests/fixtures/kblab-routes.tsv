@@ -45,6 +45,7 @@ agent-queue restore	kblab item restore
 agent-queue return	kblab item return
 agent-queue set	kblab item set
 agent-queue show	kblab item show
+agent-queue tag	kblab item tag
 agent-request list	kblab ask requests
 agent-request send	kblab ask send
 agent-usage burn	kblab usage burn
