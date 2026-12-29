@@ -52,9 +52,7 @@ Media/Music
 
 .config/nvim/lazy-lock.json
 
-
 .config/Code/*
-
 
 # Claude Code - DEFAULT-DENY. The personal agent brain (CLAUDE.md, client/infra
 # skills, kb-*/release agents) lives in the private overlay ~/.dotfiles-private.
